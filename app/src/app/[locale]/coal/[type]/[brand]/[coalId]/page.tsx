@@ -7,6 +7,7 @@ import { notFound } from "next/navigation";
 import { getQuery } from "@/lib/server";
 import { getLocale } from "@/utils/helpers";
 import { replaceS3WithCDN } from "@/utils/helpers/replaceS3WithCDN";
+import { withDescriptionHtml } from "@/utils/markdown";
 import { buildAlternates } from "@/utils/seo/alternates";
 import { getProductPath } from "@/utils/seo/productPath";
 
@@ -154,7 +155,7 @@ export default async function CoalProduct({
   return (
     <>
       <Head structuredData={jsonLd} breadcrumbsJsonLd={breadcrumbsJsonLd} />
-      <TobaccoProductPage loading={loading} data={entry} />
+      <TobaccoProductPage loading={loading} data={withDescriptionHtml(entry)} />
     </>
   );
 }

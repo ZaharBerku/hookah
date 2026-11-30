@@ -22,7 +22,7 @@ const ROUTES = {
     with: ["rc-slider"]
   },
   "/[locale]/tobacco/[brand]/[tobaccoId]/page": {
-    without: ["zod", "rc-slider"]
+    without: ["markdown", "zod", "rc-slider"]
   },
   "/[locale]/cart/checkout/page": {
     without: ["swiper", "photoswipe", "markdown"],

@@ -6,6 +6,7 @@ import { notFound } from "next/navigation";
 import { getQuery } from "@/lib/server";
 import { getLocale } from "@/utils/helpers";
 import { replaceS3WithCDN } from "@/utils/helpers/replaceS3WithCDN";
+import { withDescriptionHtml } from "@/utils/markdown";
 import { buildAlternates } from "@/utils/seo/alternates";
 import { getProductPath } from "@/utils/seo/productPath";
 
@@ -35,7 +36,9 @@ export default async function AccessoryProduct({
   params: ProductParams;
 }) {
   const { entry, loading } = await getAccessoryProduct(params);
-  return <AccessoryProductPage loading={loading} data={entry} />;
+  return (
+    <AccessoryProductPage loading={loading} data={withDescriptionHtml(entry)} />
+  );
 }
 
 export async function generateMetadata({ params }: { params: ProductParams }) {

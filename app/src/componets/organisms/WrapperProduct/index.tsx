@@ -32,7 +32,7 @@ const WrapperProduct: FC<WrapperProductProps> = ({ data, children }) => {
         <WrapperInfoProduct label={t("description")}>
           <DescriptionProduct
             descriptions={attributes.descriptions}
-            descriptionMarkdown={attributes.descriptionMarkdown}
+            descriptionHtml={attributes.descriptionHtml}
           />
         </WrapperInfoProduct>
       </div>

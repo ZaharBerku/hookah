@@ -58,7 +58,7 @@ test("the hero renders three slides and labelled dots without Swiper markup", ()
   assert.doesNotMatch(html, /class="[^"]*\bswiper/);
 });
 
-test("the hero loops and advances every five seconds without stopping on interaction", () => {
+test("the hero carousel is set to loop with a five second autoplay that survives interaction", () => {
   assert.equal(carousels.length, 1);
   assert.deepEqual(carousels[0].options, { loop: true });
   assert.deepEqual(carousels[0].plugins, [

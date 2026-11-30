@@ -9,7 +9,12 @@ export interface LightboxItem {
   element: HTMLElement | null;
 }
 
+let active: PhotoSwipe | null = null;
+
+const closeLightbox = () => active?.close();
+
 export const openLightbox = (items: LightboxItem[], index: number) => {
+  if (active) return closeLightbox;
   const lightbox = new PhotoSwipe({
     dataSource: items.map(({ src, alt, width, height }) => ({
       src,
@@ -28,5 +33,10 @@ export const openLightbox = (items: LightboxItem[], index: number) => {
     "placeholderSrc",
     (placeholderSrc, slide) => items[slide.index]?.src ?? placeholderSrc
   );
+  lightbox.on("destroy", () => {
+    if (active === lightbox) active = null;
+  });
+  active = lightbox;
   lightbox.init();
+  return closeLightbox;
 };

@@ -16,7 +16,7 @@ import { FC, memo, useEffect, useRef, useState, useCallback } from "react";
 import toast from "react-hot-toast";
 
 import { useGetAllSearchParams, useStores } from "@/hooks";
-import { usePathname, useRouter } from "@/utils/navigation";
+import { usePathname } from "@/utils/navigation";
 
 import { FilterSkeleton } from "./FilterSkeleton";
 
@@ -108,8 +108,6 @@ const DropDownFilter = ({ data }: any) => {
 };
 
 const FilterForm = ({ data, isMobile, initialValues }: any) => {
-  const router = useRouter();
-  const pathname = usePathname();
   const t = useTranslations("Filter");
   const isFirstMount = useRef(false);
   const { values, submitForm, isSubmitting, dirty, setValues } =
@@ -117,7 +115,8 @@ const FilterForm = ({ data, isMobile, initialValues }: any) => {
 
   const handleResetForm = () => {
     setValues({});
-    router.push(pathname);
+    window.history.pushState(null, "", window.location.pathname);
+    window.scrollTo(0, 0);
     submitForm();
   };
 

@@ -9,7 +9,17 @@ const { buildListFilters, listKey } = createLoader({})(
 );
 
 const PAGINATION = { page: 1, pageCount: 3, pageSize: 24, total: 60 };
-const PRODUCTS = [{ id: "1" }, { id: "2" }];
+const relation = (attributes) => ({ data: { attributes } });
+const product = (id, overrides = {}) => ({
+  id,
+  attributes: {
+    category: relation({ name: "tobacco" }),
+    brand: relation({ slug: "molfar" }),
+    previewImage: relation({ url: "/image.webp" }),
+    ...overrides
+  }
+});
+const PRODUCTS = [product("1"), product("2")];
 const answer = {
   data: { products: { data: PRODUCTS, meta: { pagination: PAGINATION } } }
 };
@@ -72,10 +82,41 @@ test("repeated search params use the last value and empty ones are skipped", asy
   const { calls, getInitialProductList } = setUp(async () => answer);
   await getInitialProductList({
     locale: "uk",
-    searchParams: { a: ["1", "2"], b: undefined }
+    searchParams: { likes: ["1", "2"], slug: undefined }
   });
-  assert.deepEqual(calls[0].variables.filters.a, [2]);
-  assert.equal("b" in calls[0].variables.filters, false);
+  assert.deepEqual(calls[0].variables.filters.likes, [2]);
+  assert.equal("slug" in calls[0].variables.filters, false);
+});
+
+test("a query that runs out of time is aborted, a fast one is not", async () => {
+  const slow = setUp(
+    () => new Promise((done) => setTimeout(() => done(answer), 200))
+  );
+  await slow.getInitialProductList({ locale: "uk", timeoutMs: 20 });
+  assert.equal(slow.calls[0].context.fetchOptions.signal.aborted, true);
+
+  const fast = setUp(async () => answer);
+  await fast.getInitialProductList({ locale: "uk" });
+  assert.equal(fast.calls[0].context.fetchOptions.signal.aborted, false);
+});
+
+test("products a card cannot render give no initial list", async () => {
+  for (const broken of [
+    product("3", { brand: { data: null } }),
+    product("3", { category: null }),
+    product("3", { previewImage: { data: null } }),
+    { id: "3" }
+  ]) {
+    const { getInitialProductList } = setUp(async () => ({
+      data: {
+        products: {
+          data: [product("1"), broken],
+          meta: { pagination: PAGINATION }
+        }
+      }
+    }));
+    assert.equal(await getInitialProductList({ locale: "uk" }), null);
+  }
 });
 
 test("a failed, slow or malformed answer gives no initial list", async () => {
@@ -96,7 +137,7 @@ test("a failed, slow or malformed answer gives no initial list", async () => {
   assert.equal(await malformed.getInitialProductList({ locale: "uk" }), null);
 });
 
-test("the first four cards of a listing show their images without waiting for hydration", () => {
+test("the first four cards of a listing get eager, initially loaded images", () => {
   const React = appRequire("react");
   const { renderToStaticMarkup } = appRequire("react-dom/server");
   const { ProductList } = createLoader({

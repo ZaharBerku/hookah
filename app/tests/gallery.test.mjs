@@ -63,7 +63,7 @@ test("several images render thumbnails, slides and arrows without Swiper markup"
   assert.doesNotMatch(html, /pswp/);
 });
 
-test("the thumbnail strip turns vertical at the desktop breakpoint", () => {
+test("the thumbnail carousel is set to a vertical axis from 780 px", () => {
   carousels.length = 0;
   render(3);
   const thumbs = carousels.find((options) => options?.breakpoints);

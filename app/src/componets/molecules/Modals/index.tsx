@@ -7,38 +7,26 @@ import { type ComponentType, type FC, useEffect, useState } from "react";
 
 import { useStores } from "@/hooks";
 
-import type { ModalCompletionOrderProps } from "./ModalCompletionOrder";
-import type { ModalCookiesProps } from "./ModalCookies";
-import type { ModalDeleteProductFromCartProps } from "./ModalDeleteProductFromCart";
+import {
+  ModalCompletionOrder,
+  type ModalCompletionOrderProps
+} from "./ModalCompletionOrder";
+import { ModalCookies, type ModalCookiesProps } from "./ModalCookies";
+import {
+  ModalDeleteProductFromCart,
+  type ModalDeleteProductFromCartProps
+} from "./ModalDeleteProductFromCart";
 import type { ModalFilterProps } from "./ModalFilter";
-import type { ModalProductAddToCartProps } from "./ModalProductAddToCart";
+import {
+  ModalProductAddToCart,
+  type ModalProductAddToCartProps
+} from "./ModalProductAddToCart";
 
 const includeModal: Record<string, ComponentType<any>> = {
-  ModalDeleteProductFromCart: dynamic(
-    () =>
-      import("./ModalDeleteProductFromCart").then(
-        (module) => module.ModalDeleteProductFromCart
-      ),
-    { ssr: false }
-  ),
-  ModalCookies: dynamic(
-    () => import("./ModalCookies").then((module) => module.ModalCookies),
-    { ssr: false }
-  ),
-  ModalCompletionOrder: dynamic(
-    () =>
-      import("./ModalCompletionOrder").then(
-        (module) => module.ModalCompletionOrder
-      ),
-    { ssr: false }
-  ),
-  ModalProductAddToCart: dynamic(
-    () =>
-      import("./ModalProductAddToCart").then(
-        (module) => module.ModalProductAddToCart
-      ),
-    { ssr: false }
-  ),
+  ModalDeleteProductFromCart,
+  ModalCookies,
+  ModalCompletionOrder,
+  ModalProductAddToCart,
   ModalFilter: dynamic(
     () => import("./ModalFilter").then((module) => module.ModalFilter),
     { ssr: false }

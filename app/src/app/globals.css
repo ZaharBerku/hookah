@@ -51,6 +51,7 @@ html:not([data-adult]) body[data-age-gate] {
   z-index: 1;
   width: 100%;
   overflow: hidden;
+  touch-action: pan-y pinch-zoom;
 }
 
 .hero-slider__track {

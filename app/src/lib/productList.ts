@@ -24,6 +24,13 @@ interface InitialProductListInput {
   timeoutMs?: number;
 }
 
+const isRenderable = (product: any) =>
+  Boolean(
+    product?.attributes?.category?.data?.attributes &&
+      product.attributes.brand?.data?.attributes &&
+      product.attributes.previewImage?.data?.attributes
+  );
+
 const toEntries = (searchParams: ListSearchParams = {}) =>
   Object.entries(searchParams).flatMap(([key, value]) => {
     const last = Array.isArray(value) ? value.at(-1) : value;
@@ -37,24 +44,31 @@ export const getInitialProductList = async ({
   timeoutMs = 3000,
   ...route
 }: InitialProductListInput): Promise<InitialProductList | null> => {
-  const currentLocale = getLocale({ locale });
-  const filters = buildListFilters({
-    ...route,
-    urlFilters: parseFilterParams(toEntries(searchParams))
-  });
   let timer: ReturnType<typeof setTimeout> | undefined;
   try {
+    const currentLocale = getLocale({ locale });
+    const filters = buildListFilters({
+      ...route,
+      urlFilters: parseFilterParams(toEntries(searchParams))
+    });
+    const controller = new AbortController();
     const result = await Promise.race([
       getClient().query({
         query,
-        variables: { locale: currentLocale, filters }
+        variables: { locale: currentLocale, filters },
+        context: { fetchOptions: { signal: controller.signal } }
       }),
       new Promise<null>((resolve) => {
-        timer = setTimeout(() => resolve(null), timeoutMs);
+        timer = setTimeout(() => {
+          controller.abort();
+          resolve(null);
+        }, timeoutMs);
       })
     ]);
     const products = result?.data?.products;
-    if (!products?.data || !products.meta?.pagination) return null;
+    if (!products?.meta?.pagination || !products.data?.every(isRenderable)) {
+      return null;
+    }
     return {
       key: listKey(currentLocale, filters),
       products: products.data,

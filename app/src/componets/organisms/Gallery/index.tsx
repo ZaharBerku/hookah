@@ -134,6 +134,16 @@ const Gallery: FC<GalleryProps> = ({ images }) => {
     breakpoints: { "(min-width: 780px)": { axis: "y" } }
   });
   const lightboxItems = useRef<LightboxItem[]>([]);
+  const closeLightbox = useRef<(() => void) | null>(null);
+  const isMounted = useRef(false);
+
+  useEffect(() => {
+    isMounted.current = true;
+    return () => {
+      isMounted.current = false;
+      closeLightbox.current?.();
+    };
+  }, []);
 
   useEffect(() => {
     if (!main) return;
@@ -150,8 +160,12 @@ const Gallery: FC<GalleryProps> = ({ images }) => {
 
   const handleOpen = useCallback(
     async (index: number) => {
-      const { openLightbox } = await import("@/lib/lightbox");
-      openLightbox(lightboxItems.current.slice(0, images.length), index);
+      const lightbox = await import("@/lib/lightbox").catch(() => null);
+      if (!lightbox || !isMounted.current) return;
+      closeLightbox.current = lightbox.openLightbox(
+        lightboxItems.current.slice(0, images.length),
+        index
+      );
     },
     [images.length]
   );
@@ -160,7 +174,13 @@ const Gallery: FC<GalleryProps> = ({ images }) => {
     <div className="max-w-xl w-full flex-[30%] md:flex-[40%] h-auto md:h-148 flex gap-5 justify-start items-start flex-col-reverse md:flex-row">
       {images.length > 1 ? (
         <>
-          <div ref={thumbsRef} className={clsx(VIEWPORT, "flex-[30%]")}>
+          <div
+            ref={thumbsRef}
+            className={clsx(
+              VIEWPORT,
+              "flex-[30%] [touch-action:pan-y_pinch-zoom] min-[780px]:[touch-action:pan-x_pinch-zoom]"
+            )}
+          >
             <div className="flex h-full gap-2.5 min-[780px]:flex-col">
               {images.map((image: any, index: number) => (
                 <div
@@ -183,7 +203,13 @@ const Gallery: FC<GalleryProps> = ({ images }) => {
               ))}
             </div>
           </div>
-          <div ref={mainRef} className={clsx(VIEWPORT, "flex-[70%]")}>
+          <div
+            ref={mainRef}
+            className={clsx(
+              VIEWPORT,
+              "flex-[70%] [touch-action:pan-y_pinch-zoom]"
+            )}
+          >
             <div className="flex h-full gap-2.5">
               {images.map((image: any, index: number) => (
                 <div

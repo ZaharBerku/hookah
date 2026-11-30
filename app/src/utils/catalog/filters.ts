@@ -19,6 +19,42 @@ interface ListFiltersInput {
   urlFilters?: ListFilters;
 }
 
+export const FILTER_FIELDS = new Set([
+  "id",
+  "and",
+  "or",
+  "not",
+  "createdAt",
+  "updatedAt",
+  "publishedAt",
+  "likes",
+  "price",
+  "discount",
+  "previewImage",
+  "numberOf",
+  "category",
+  "product",
+  "brand",
+  "name",
+  "descriptions",
+  "details",
+  "gallery",
+  "slug",
+  "compositeId",
+  "odId",
+  "additionalInfo",
+  "productOdId",
+  "currentProduct",
+  "type",
+  "country",
+  "descriptionMarkdown"
+]);
+
+const isOwnObject = (value: unknown): value is Record<string, any> =>
+  Object.prototype.toString.call(value) === "[object Object]";
+const hasOwn = (target: object, key: string) =>
+  Object.prototype.hasOwnProperty.call(target, key);
+
 const parseValue = (raw: string) => {
   const value = raw.trim();
   if (value === "true") return true;
@@ -27,20 +63,29 @@ const parseValue = (raw: string) => {
   return isNaN(number) ? value : number;
 };
 
+// The keys come straight from the URL: anything that is not a product field,
+// or that names a member of Object.prototype, is dropped.
 export const parseFilterParams = (
   entries: Iterable<[string, string]>
 ): ListFilters => {
   const result: Record<string, any> = {};
-  for (const [key, value] of Object.entries(Object.fromEntries(entries))) {
+  for (const [key, value] of Array.from(new Map(entries))) {
     const path = key.split(".");
-    path.reduce((branch, part, index) => {
-      if (index === path.length - 1) {
-        branch[part] = value.split(",").map(parseValue);
-      } else {
-        branch[part] = branch[part] || {};
+    if (
+      !FILTER_FIELDS.has(path[0]) ||
+      path.some((part) => part === "prototype" || part in Object.prototype)
+    ) {
+      continue;
+    }
+    const last = path.pop() as string;
+    let branch = result;
+    for (const part of path) {
+      if (!hasOwn(branch, part) || !isOwnObject(branch[part])) {
+        branch[part] = {};
       }
-      return branch[part];
-    }, result);
+      branch = branch[part];
+    }
+    branch[last] = value.split(",").map(parseValue);
   }
   return result;
 };

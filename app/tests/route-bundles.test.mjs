@@ -15,7 +15,7 @@ const MARKERS = {
 const LAYOUTS = ["/layout", "/[locale]/layout"];
 const ROUTES = {
   "/[locale]/page": {
-    without: ["photoswipe", "markdown", "zod", "rc-slider"]
+    without: ["swiper", "photoswipe", "markdown", "zod", "rc-slider"]
   },
   "/[locale]/tobacco/[brand]/page": {
     without: ["swiper", "photoswipe", "markdown", "zod"],

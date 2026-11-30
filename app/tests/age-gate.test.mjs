@@ -266,6 +266,8 @@ test("the gate markup starts with its script and holds a labelled dialog", async
   assert.match(html, /role="dialog"/);
   assert.match(html, /aria-modal="true"/);
   assert.match(html, /aria-labelledby="age-gate-title"/);
+  assert.match(html, /<p id="age-gate-title"/);
+  assert.doesNotMatch(html, /<h[1-6]\b/);
   assert.equal(html.match(/<button[^>]*data-age-yes/g).length, 1);
   assert.equal(html.match(/<button[^>]*data-age-no/g).length, 1);
   assert.ok(html.includes(messages.AgeGate.title));

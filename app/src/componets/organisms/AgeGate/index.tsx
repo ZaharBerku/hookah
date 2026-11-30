@@ -44,12 +44,12 @@ const AgeGate = async ({ locale }: AgeGateProps) => {
               </div>
             </div>
             <div className="flex flex-col gap-4 items-center justify-center">
-              <h3
+              <p
                 id="age-gate-title"
                 className="text-black text-lg md:text-xl text-center font-bold"
               >
                 {t("title")}
-              </h3>
+              </p>
               <p className="text-center">{t("text")}</p>
             </div>
             <div className="flex gap-2.5 w-full">

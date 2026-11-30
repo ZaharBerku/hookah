@@ -1,4 +1,4 @@
-import { Breadcrumb } from "@/componets/molecules";
+import { Breadcrumb } from "@/componets/molecules/Breadcrumb";
 import { FC, PropsWithChildren } from "react";
 
 interface WrapperWithBreadcrumbProps extends PropsWithChildren {

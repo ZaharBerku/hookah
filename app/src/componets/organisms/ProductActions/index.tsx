@@ -1,4 +1,5 @@
-import { Liker, BuyButton } from "@/componets/molecules";
+import { BuyButton } from "@/componets/molecules/BuyButton";
+import { Liker } from "@/componets/molecules/Liker";
 import clsx from "clsx";
 import { observer } from "mobx-react-lite";
 import { FC } from "react";

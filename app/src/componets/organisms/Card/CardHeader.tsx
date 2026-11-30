@@ -1,5 +1,5 @@
-import { Icon } from "@/componets/atoms";
-import { Image } from "@/componets/atoms";
+import { Icon } from "@/componets/atoms/Icon";
+import { Image } from "@/componets/atoms/Image";
 import { type FC, useState } from "react";
 
 import { MOBILE_SIZES_MEDIA } from "@/utils/breakpoints";

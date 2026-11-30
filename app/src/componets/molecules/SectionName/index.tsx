@@ -1,4 +1,4 @@
-import { Typography } from "@/componets/atoms";
+import { Typography } from "@/componets/atoms/Typography";
 import { FC } from "react";
 
 interface SectionNameProps {

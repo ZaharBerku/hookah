@@ -1,6 +1,11 @@
-import { Icon, Typography, Button } from "@/componets/atoms";
-import { CloseButton } from "@/componets/molecules";
-import { ComponentsFilter, ComponentsFilterKeys } from "@/componets/organisms";
+import { Button } from "@/componets/atoms/Button";
+import { Icon } from "@/componets/atoms/Icon";
+import { Typography } from "@/componets/atoms/Typography";
+import { CloseButton } from "@/componets/molecules/CloseButton";
+import {
+  ComponentsFilter,
+  ComponentsFilterKeys
+} from "@/componets/organisms/ComponentsFilter";
 import { GET_FILTER_QUERY } from "@/query/filter";
 import { useQuery } from "@apollo/client";
 import clsx from "clsx";

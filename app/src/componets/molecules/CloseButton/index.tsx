@@ -1,4 +1,4 @@
-import { Icon } from "@/componets/atoms";
+import { Icon } from "@/componets/atoms/Icon";
 import clsx from "clsx";
 import { FC, MouseEvent, TouchEvent } from "react";
 

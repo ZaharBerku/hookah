@@ -1,4 +1,4 @@
-import { ColorSkeleton } from "@/componets/molecules";
+import { ColorSkeleton } from "@/componets/molecules/Color/ColorSkeleton";
 import { Skeleton } from "@nextui-org/skeleton";
 
 const ColorsSkeleton = () => {

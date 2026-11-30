@@ -1,4 +1,4 @@
-import { ProductsPage } from "@/componets/pages";
+import { ProductsPage } from "@/componets/pages/ProductsPage";
 import { GET_TOP_PRODUCTS_QUERY } from "@/query/schema";
 import { getTranslations } from "next-intl/server";
 

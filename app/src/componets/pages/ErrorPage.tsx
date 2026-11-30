@@ -1,4 +1,4 @@
-import { Typography } from "@/componets/atoms";
+import { Typography } from "@/componets/atoms/Typography";
 import Image from "next/image";
 import Link from "next/link";
 

@@ -1,4 +1,6 @@
-import { Liker, BuyButton, Price } from "@/componets/molecules";
+import { BuyButton } from "@/componets/molecules/BuyButton";
+import { Liker } from "@/componets/molecules/Liker";
+import { Price } from "@/componets/molecules/Price";
 import { FC, useEffect } from "react";
 
 interface ProductActionsStickyBarProps {

@@ -15,6 +15,9 @@ const resolveFile = (base) =>
     existsSync
   );
 
+// A stub for a component layer also answers direct imports of its modules.
+const COMPONENT_LAYER = /^(@\/componets\/[^/]+)\//;
+
 export const createLoader = (stubs) => {
   const modules = new Map();
   const load = (filename) => {
@@ -23,6 +26,8 @@ export const createLoader = (stubs) => {
     modules.set(filename, module);
     const localRequire = (specifier) => {
       if (specifier in stubs) return stubs[specifier];
+      const layer = specifier.match(COMPONENT_LAYER)?.[1];
+      if (layer && layer in stubs) return stubs[layer];
       if (specifier.startsWith("@/")) {
         return load(resolveFile(resolve(src, specifier.slice(2))));
       }

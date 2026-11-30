@@ -1,4 +1,5 @@
-import { Button, Field } from "@/componets/atoms";
+import { Button } from "@/componets/atoms/Button";
+import { Field } from "@/componets/atoms/Field";
 import { CHECK_PROMOCODE } from "@/query/promocode";
 import { useLazyQuery } from "@apollo/client";
 import clsx from "clsx";

@@ -1,4 +1,4 @@
-import { Label } from "@/componets/atoms";
+import { Label } from "@/componets/atoms/Label";
 import cx from "clsx";
 import { FC } from "react";
 

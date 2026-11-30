@@ -1,4 +1,4 @@
-import { CartPage } from "@/componets/pages";
+import { CartPage } from "@/componets/pages/CartPage";
 
 export const dynamic = "force-dynamic";
 

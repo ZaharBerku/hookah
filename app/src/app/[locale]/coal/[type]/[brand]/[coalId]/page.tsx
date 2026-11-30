@@ -1,5 +1,5 @@
-import { Head } from "@/componets/molecules";
-import { TobaccoProductPage } from "@/componets/pages";
+import { Head } from "@/componets/molecules/Head";
+import { TobaccoProductPage } from "@/componets/pages/TobaccoProductPage";
 import { GET_TOBACCO_PRODUCT_BY_COMPOSITE_ID_QUERY } from "@/query/tobacco";
 import { getTranslations } from "next-intl/server";
 import { notFound } from "next/navigation";

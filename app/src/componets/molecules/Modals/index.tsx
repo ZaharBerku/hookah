@@ -2,32 +2,47 @@
 
 import { Icon } from "@/componets/atoms";
 import { observer } from "mobx-react-lite";
-import { useEffect, useState } from "react";
-import { FC } from "react";
+import dynamic from "next/dynamic";
+import { type ComponentType, type FC, useEffect, useState } from "react";
 
 import { useStores } from "@/hooks";
 
-import {
-  ModalCompletionOrder,
-  ModalCompletionOrderProps
-} from "./ModalCompletionOrder";
-import { ModalCookies, ModalCookiesProps } from "./ModalCookies";
-import {
-  ModalDeleteProductFromCart,
-  ModalDeleteProductFromCartProps
-} from "./ModalDeleteProductFromCart";
-import { ModalFilter, ModalFilterProps } from "./ModalFilter";
-import {
-  ModalProductAddToCart,
-  ModalProductAddToCartProps
-} from "./ModalProductAddToCart";
+import type { ModalCompletionOrderProps } from "./ModalCompletionOrder";
+import type { ModalCookiesProps } from "./ModalCookies";
+import type { ModalDeleteProductFromCartProps } from "./ModalDeleteProductFromCart";
+import type { ModalFilterProps } from "./ModalFilter";
+import type { ModalProductAddToCartProps } from "./ModalProductAddToCart";
 
-const includeModal = {
-  ModalDeleteProductFromCart,
-  ModalCookies,
-  ModalCompletionOrder,
-  ModalProductAddToCart,
-  ModalFilter
+const includeModal: Record<string, ComponentType<any>> = {
+  ModalDeleteProductFromCart: dynamic(
+    () =>
+      import("./ModalDeleteProductFromCart").then(
+        (module) => module.ModalDeleteProductFromCart
+      ),
+    { ssr: false }
+  ),
+  ModalCookies: dynamic(
+    () => import("./ModalCookies").then((module) => module.ModalCookies),
+    { ssr: false }
+  ),
+  ModalCompletionOrder: dynamic(
+    () =>
+      import("./ModalCompletionOrder").then(
+        (module) => module.ModalCompletionOrder
+      ),
+    { ssr: false }
+  ),
+  ModalProductAddToCart: dynamic(
+    () =>
+      import("./ModalProductAddToCart").then(
+        (module) => module.ModalProductAddToCart
+      ),
+    { ssr: false }
+  ),
+  ModalFilter: dynamic(
+    () => import("./ModalFilter").then((module) => module.ModalFilter),
+    { ssr: false }
+  )
 };
 
 export type ModalTypes =
@@ -37,7 +52,12 @@ export type ModalTypes =
   | ModalProductAddToCartProps
   | ModalFilterProps;
 
-export type ModalType = keyof typeof includeModal;
+export type ModalType =
+  | "ModalDeleteProductFromCart"
+  | "ModalCookies"
+  | "ModalCompletionOrder"
+  | "ModalProductAddToCart"
+  | "ModalFilter";
 
 type ModalComponentProps = {
   name: ModalType;

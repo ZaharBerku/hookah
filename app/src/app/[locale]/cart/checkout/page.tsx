@@ -1,4 +1,4 @@
-import { CheckoutPage } from "@/componets/pages";
+import { CheckoutPage } from "@/componets/pages/CheckoutPage";
 
 export const dynamic = "force-dynamic";
 

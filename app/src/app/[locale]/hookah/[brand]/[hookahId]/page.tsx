@@ -1,5 +1,5 @@
-import { Head } from "@/componets/molecules";
-import { HookahProductPage } from "@/componets/pages";
+import { Head } from "@/componets/molecules/Head";
+import { HookahProductPage } from "@/componets/pages/HookahProductPage";
 import { GET_HOOKAH_PRODUCT_BY_COMPOSITE_ID_QUERY } from "@/query/hookah";
 import { getTranslations } from "next-intl/server";
 import { notFound } from "next/navigation";

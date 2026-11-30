@@ -1,4 +1,5 @@
-import { Modal, Button } from "@/componets/atoms";
+import { Button } from "@/componets/atoms/Button";
+import { Modal } from "@/componets/atoms/Modal";
 import Image from "next/image";
 import { FC } from "react";
 

@@ -5,6 +5,10 @@ import { GET_BRAND_BY_SLUG_QUERY } from "@/query/brand";
 import { getTranslations } from "next-intl/server";
 import { notFound } from "next/navigation";
 
+import {
+  type ListSearchParams,
+  getInitialProductList
+} from "@/lib/productList";
 import { getClient } from "@/lib/server";
 import { getQuery } from "@/lib/server";
 import { getLocale } from "@/utils/helpers";
@@ -15,9 +19,11 @@ import { Category } from "@/utils/types";
 export const dynamic = "force-dynamic";
 
 export default async function Brand({
-  params
+  params,
+  searchParams
 }: {
   params: { locale: "uk" | "ru"; brand: string };
+  searchParams: ListSearchParams;
 }) {
   const locale = getLocale(params);
   const tFAQ = await getTranslations({
@@ -28,13 +34,21 @@ export default async function Brand({
     locale,
     namespace: "Breadcrumb"
   });
-  const { loading, error, data } = await getQuery({
-    params,
-    query: GET_BRAND_BY_SLUG_QUERY,
-    variables: {
-      slug: params.brand
-    }
-  });
+  const [{ loading, error, data }, initialList] = await Promise.all([
+    getQuery({
+      params,
+      query: GET_BRAND_BY_SLUG_QUERY,
+      variables: {
+        slug: params.brand
+      }
+    }),
+    getInitialProductList({
+      locale: params.locale,
+      searchParams,
+      category: Category.TOBACCO,
+      brandSlug: params.brand
+    })
+  ]);
 
   if (error) notFound();
   const brandName = data.brands.data.at(0).attributes.name;
@@ -84,6 +98,7 @@ export default async function Brand({
     <>
       <Head structuredData={faqSchema} breadcrumbsJsonLd={breadcrumbsJsonLd} />
       <BrandPage
+        initialList={initialList}
         loading={loading}
         label={data.brands.data.at(0).attributes.name}
         slugBrand={params.brand}

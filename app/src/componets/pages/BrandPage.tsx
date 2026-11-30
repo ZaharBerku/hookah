@@ -30,6 +30,11 @@ import {
   useURLParams,
   useProductListCache
 } from "@/hooks";
+import {
+  type InitialProductList,
+  buildListFilters,
+  listKey
+} from "@/utils/catalog/filters";
 import { getLocale } from "@/utils/helpers";
 import { CategoryType } from "@/utils/types";
 
@@ -40,6 +45,7 @@ interface BrandPageProps {
   category: CategoryType;
   defaultPageFilter?: string;
   type?: string;
+  initialList?: InitialProductList | null;
 }
 
 interface BrandProps extends ComponentProps<"button"> {
@@ -166,14 +172,31 @@ const BrandPage: FC<BrandPageProps> = ({
   loading,
   category,
   type,
-  defaultPageFilter
+  defaultPageFilter,
+  initialList
 }) => {
   const initialVariables = useGetAllSearchParams();
-  const [products, setProducts] = useState<any>(null);
-  const [paginationMeta, setPaginationMeta] = useState<any>(null);
+  const locale = useLocale();
+  const [serverList] = useState(() =>
+    initialList?.key ===
+    listKey(
+      getLocale({ locale } as { locale: "uk" | "ru" }),
+      buildListFilters({
+        category,
+        type,
+        brandSlug: slugBrand,
+        urlFilters: initialVariables
+      })
+    )
+      ? initialList
+      : null
+  );
+  const [products, setProducts] = useState<any>(serverList?.products ?? null);
+  const [paginationMeta, setPaginationMeta] = useState<any>(
+    serverList?.pagination ?? null
+  );
   const [isLoadingProducts, setIsLoadingProducts] = useState(false);
   const [fetchProducts] = useLazyQuery(GET_PRODUCTS_QUERY);
-  const locale = useLocale();
   const pendingScrollRef = useRef<number | null>(null);
 
   useLayoutEffect(() => {
@@ -183,7 +206,6 @@ const BrandPage: FC<BrandPageProps> = ({
     }
   }, [products]);
 
-  console.log(paginationMeta, "paginationMeta");
   const fetchPaginationProduct = async () => {
     pendingScrollRef.current = window.scrollY;
     const currentLocale = getLocale({ locale } as { locale: "uk" | "ru" });
@@ -242,7 +264,8 @@ const BrandPage: FC<BrandPageProps> = ({
     setProducts,
     setPaginationMeta,
     fetchFilterProduct,
-    initialVariables
+    initialVariables,
+    hasInitialList: Boolean(serverList)
   });
 
   useEffect(() => {

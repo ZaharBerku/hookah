@@ -12,9 +12,9 @@ export interface InitialProductList {
 }
 
 interface ListFiltersInput {
-  category?: string;
-  type?: string;
-  brandSlug?: string;
+  category?: string | null;
+  type?: string | null;
+  brandSlug?: string | null;
   defaultFilter?: ListFilters;
   urlFilters?: ListFilters;
 }

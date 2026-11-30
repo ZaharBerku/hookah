@@ -6,6 +6,10 @@ import { GET_TYPES_BY_SLUG_QUERY } from "@/query/type";
 import { getTranslations } from "next-intl/server";
 import { notFound } from "next/navigation";
 
+import {
+  type ListSearchParams,
+  getInitialProductList
+} from "@/lib/productList";
 import { getClient, getQuery } from "@/lib/server";
 import { checkImageFormat, getLocale } from "@/utils/helpers";
 import { buildAlternates } from "@/utils/seo/alternates";
@@ -14,9 +18,11 @@ import { Category } from "@/utils/types";
 export const dynamic = "force-dynamic";
 
 export default async function CoalType({
-  params
+  params,
+  searchParams
 }: {
   params: { locale: "uk" | "ru"; type: string };
+  searchParams: ListSearchParams;
 }) {
   const locale = getLocale(params);
   const t = await getTranslations({
@@ -29,14 +35,22 @@ export default async function CoalType({
     namespace: "Breadcrumb"
   });
 
-  const { error, data, loading } = await getQuery({
-    params,
-    query: GET_BRANDS_BY_TYPE_SLUG_QUERY,
-    variables: {
-      slugType: params.type,
-      category: Category.COAL
-    }
-  });
+  const [{ error, data, loading }, initialList] = await Promise.all([
+    getQuery({
+      params,
+      query: GET_BRANDS_BY_TYPE_SLUG_QUERY,
+      variables: {
+        slugType: params.type,
+        category: Category.COAL
+      }
+    }),
+    getInitialProductList({
+      locale: params.locale,
+      searchParams,
+      category: Category.COAL,
+      type: params.type
+    })
+  ]);
   if (error) notFound();
 
   const mainEntity = t
@@ -84,6 +98,7 @@ export default async function CoalType({
     <>
       <Head structuredData={faqSchema} breadcrumbsJsonLd={breadcrumbsJsonLd} />
       <ProductsPage
+        initialList={initialList}
         loading={loading}
         label={t("title")}
         list={data.brands.data}

@@ -87,6 +87,19 @@ test("build prerenders only the two home pages at five minutes", (t) => {
   assert.equal(dynamicRoutes["/[locale]"].fallback, false);
 });
 
+test("every listing route fetches its first product page on the server", () => {
+  const listingPages = localePages.filter((page) =>
+    /<(BrandPage|ProductsPage)\b/.test(readFileSync(join(src, page), "utf8"))
+  );
+  assert.equal(listingPages.length, 13);
+  for (const page of listingPages) {
+    const source = readFileSync(join(src, page), "utf8");
+    assert.match(source, /getInitialProductList\(/, page);
+    assert.match(source, /initialList=\{initialList\}/, page);
+    assert.match(source, /searchParams/, page);
+  }
+});
+
 test("request headers are only read by API helpers", () => {
   const readers = walk(src)
     .filter((path) => /\.(ts|tsx)$/.test(path))

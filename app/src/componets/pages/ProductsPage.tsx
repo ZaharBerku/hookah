@@ -23,6 +23,11 @@ import {
 import toast from "react-hot-toast";
 
 import { useGetAllSearchParams, useProductListCache } from "@/hooks";
+import {
+  type InitialProductList,
+  buildListFilters,
+  listKey
+} from "@/utils/catalog/filters";
 import { getLocale } from "@/utils/helpers";
 import { CategoryType } from "@/utils/types";
 
@@ -35,6 +40,7 @@ interface ProductsPageProps {
   loading?: boolean;
   list?: any;
   type?: string;
+  initialList?: InitialProductList | null;
 }
 
 const ProductsPage: FC<ProductsPageProps> = ({
@@ -45,12 +51,29 @@ const ProductsPage: FC<ProductsPageProps> = ({
   type,
   quary = GET_PRODUCTS_QUERY,
   defaultFilter,
-  defaultPageFilter
+  defaultPageFilter,
+  initialList
 }) => {
   const initialVariables = useGetAllSearchParams();
-  const [products, setProducts] = useState<any>(null);
-  const [paginationMeta, setPaginationMeta] = useState<any>(null);
   const locale = useLocale();
+  const [serverList] = useState(() =>
+    initialList?.key ===
+    listKey(
+      getLocale({ locale } as { locale: "uk" | "ru" }),
+      buildListFilters({
+        category,
+        type,
+        defaultFilter,
+        urlFilters: initialVariables
+      })
+    )
+      ? initialList
+      : null
+  );
+  const [products, setProducts] = useState<any>(serverList?.products ?? null);
+  const [paginationMeta, setPaginationMeta] = useState<any>(
+    serverList?.pagination ?? null
+  );
   const [isLoadingProducts, setIsLoadingProducts] = useState(false);
 
   const [fetchProducts] = useLazyQuery(quary);
@@ -118,7 +141,8 @@ const ProductsPage: FC<ProductsPageProps> = ({
     setProducts,
     setPaginationMeta,
     fetchFilterProduct,
-    initialVariables
+    initialVariables,
+    hasInitialList: Boolean(serverList)
   });
 
   useEffect(() => {

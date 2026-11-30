@@ -11,10 +11,8 @@ export interface LightboxItem {
 
 let active: PhotoSwipe | null = null;
 
-const closeLightbox = () => active?.close();
-
 export const openLightbox = (items: LightboxItem[], index: number) => {
-  if (active) return closeLightbox;
+  if (active) return () => {};
   const lightbox = new PhotoSwipe({
     dataSource: items.map(({ src, alt, width, height }) => ({
       src,
@@ -38,5 +36,8 @@ export const openLightbox = (items: LightboxItem[], index: number) => {
   });
   active = lightbox;
   lightbox.init();
-  return closeLightbox;
+  // close() is ignored while the opening animation runs, so cleanup destroys.
+  return () => {
+    if (active === lightbox) lightbox.destroy();
+  };
 };

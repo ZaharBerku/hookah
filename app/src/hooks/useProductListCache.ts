@@ -34,9 +34,9 @@ export const useProductListCache = ({
   }, [pathname]);
 
   const updateCache = useCallback(
-    (products: any[], pagination: any) => {
+    (products: any[], pagination: any, key = getCacheKey()) => {
       if (products && pagination) {
-        saveProductListCache(getCacheKey(), { products, pagination });
+        saveProductListCache(key, { products, pagination });
       }
     },
     [getCacheKey]
@@ -74,5 +74,5 @@ export const useProductListCache = ({
     }
   }, []);
 
-  return { updateCache, invalidateCache, restoredRef };
+  return { updateCache, invalidateCache, restoredRef, getCacheKey };
 };

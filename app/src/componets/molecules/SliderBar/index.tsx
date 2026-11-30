@@ -40,10 +40,10 @@ const SliderBar: FC<SliderBarProps> = ({
   const { setFieldValue, values }: any = useFormikContext();
   const currentValue = values?.price?.between ? values?.price?.between : value;
   const handleChange = (data: number | number[]) => {
-    if (name) {
-      updateURLParams(name, data);
-      setFieldValue(name, data);
-    }
+    if (name) setFieldValue(name, data);
+  };
+  const handleChangeComplete = (data: number | number[]) => {
+    if (name) updateURLParams(name, data);
   };
 
   return (
@@ -52,6 +52,7 @@ const SliderBar: FC<SliderBarProps> = ({
         range
         tabIndex={tabIndex}
         onChange={handleChange}
+        onChangeComplete={handleChangeComplete}
         value={currentValue}
         disabled={disabled}
         pushable={true}

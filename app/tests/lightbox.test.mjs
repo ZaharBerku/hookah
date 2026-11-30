@@ -10,7 +10,8 @@ class PhotoSwipe {
     this.options = options;
     this.filters = {};
     this.listeners = {};
-    this.initialised = false;
+    this.opening = false;
+    this.destroyed = false;
     instances.push(this);
   }
   addFilter(name, filter) {
@@ -20,9 +21,14 @@ class PhotoSwipe {
     this.listeners[name] = listener;
   }
   init() {
-    this.initialised = true;
+    this.opening = true;
   }
   close() {
+    if (this.opening) return;
+    this.destroy();
+  }
+  destroy() {
+    this.destroyed = true;
     this.listeners.destroy?.();
   }
 }
@@ -39,10 +45,10 @@ const items = [
 ];
 
 test("the lightbox opens at the clicked image with sizes and thumbnail elements", () => {
-  const close = openLightbox(items, 1);
-  assert.equal(instances.length, 1);
+  instances.length = 0;
+  const dispose = openLightbox(items, 1);
   const [lightbox] = instances;
-  assert.equal(lightbox.initialised, true);
+  assert.equal(lightbox.opening, true);
   assert.equal(lightbox.options.index, 1);
   assert.deepEqual(lightbox.options.dataSource, [
     { src: "/a.webp", alt: "a", width: 800, height: 600 },
@@ -50,16 +56,32 @@ test("the lightbox opens at the clicked image with sizes and thumbnail elements"
   ]);
   assert.equal(lightbox.filters.thumbEl(null, {}, 0), element);
   assert.equal(lightbox.filters.placeholderSrc("", { index: 1 }), "/b.webp");
-  close();
+  dispose();
 });
 
-test("a second open is ignored until the first lightbox is closed", () => {
+test("a second open is ignored while a lightbox is open", () => {
   instances.length = 0;
-  const close = openLightbox(items, 0);
+  const dispose = openLightbox(items, 0);
   openLightbox(items, 1);
   assert.equal(instances.length, 1);
-  close();
-  openLightbox(items, 1);
+  dispose();
+  openLightbox(items, 1)();
   assert.equal(instances.length, 2);
-  instances[1].close();
+});
+
+test("disposing removes the lightbox even during its opening animation", () => {
+  instances.length = 0;
+  const dispose = openLightbox(items, 0);
+  dispose();
+  assert.equal(instances[0].destroyed, true);
+});
+
+test("disposing an old lightbox leaves a newer one open", () => {
+  instances.length = 0;
+  const disposeOld = openLightbox(items, 0);
+  disposeOld();
+  const disposeNew = openLightbox(items, 1);
+  disposeOld();
+  assert.equal(instances[1].destroyed, false);
+  disposeNew();
 });

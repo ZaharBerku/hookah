@@ -5,6 +5,7 @@ import { GET_BRANDS_BY_TYPE_SLUG_QUERY } from "@/query/brand";
 import { GET_TYPES_BY_SLUG_QUERY } from "@/query/type";
 import { getTranslations } from "next-intl/server";
 
+import { listPageText } from "@/lib/listPageText";
 import {
   type ListSearchParams,
   canonicalListPage,
@@ -134,17 +135,21 @@ export async function generateMetadata({
   const image =
     data.types?.data?.at(0)?.attributes?.logo?.data?.attributes?.url;
   const typeImage = checkImageFormat(image);
-  return {
+  const { title, description } = await listPageText(locale, searchParams, {
     title: t(`${params.type}.Metadata.title`),
-    description: t(`${params.type}.Metadata.description`),
+    description: t(`${params.type}.Metadata.description`)
+  });
+  return {
+    title,
+    description,
     alternates: buildAlternates(
       locale,
       `coal/${params.type}`,
       canonicalListPage(searchParams)
     ),
     openGraph: {
-      title: t(`${params.type}.Metadata.title`),
-      description: t(`${params.type}.Metadata.description`),
+      title,
+      description,
       siteName: t(`${params.type}.Metadata.title`),
       type: "website",
       images: [

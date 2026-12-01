@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useRef } from "react";
 
+import { parseListPage } from "@/utils/catalog/filters";
 import {
   saveProductListCache,
   getProductListCache,
@@ -13,7 +14,7 @@ import { usePathname } from "@/utils/navigation";
 interface UseProductListCacheOptions {
   setProducts: (products: any[]) => void;
   setPaginationMeta: (pagination: any) => void;
-  fetchFilterProduct: (values?: any) => Promise<void>;
+  fetchFilterProduct: (values?: any, page?: number) => Promise<void>;
   initialVariables: any;
   hasInitialList?: boolean;
 }
@@ -69,7 +70,12 @@ export const useProductListCache = ({
       });
     } else {
       restoredRef.current = false;
-      if (!hasInitialList) fetchFilterProduct(initialVariables);
+      if (!hasInitialList) {
+        const page = parseListPage(
+          new URLSearchParams(window.location.search).getAll("page")
+        );
+        fetchFilterProduct(initialVariables, page);
+      }
       window.scrollTo(0, 0);
     }
   }, []);

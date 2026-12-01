@@ -1,6 +1,6 @@
 "use strict";
 
-const { refreshStorefrontOnce } = require("./refresh");
+const { refreshStorefrontCoalesced } = require("./refresh");
 const { REFRESH_PERMISSION } = require("./admin-route");
 
 const TOOL_NAME = "refresh_storefront";
@@ -23,7 +23,7 @@ const buildRefreshTool = (z) => ({
   },
   resolveOutputSchema: () => buildOutputSchema(z),
   createHandler: (strapi) => async () => {
-    const result = await refreshStorefrontOnce(strapi, { reason: "an MCP request" });
+    const result = await refreshStorefrontCoalesced(strapi, { reason: "an MCP request" });
     return {
       content: [{ type: "text", text: JSON.stringify(result) }],
       structuredContent: result,

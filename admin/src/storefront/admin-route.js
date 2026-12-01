@@ -1,6 +1,6 @@
 "use strict";
 
-const { refreshStorefrontOnce } = require("./refresh");
+const { refreshStorefrontCoalesced } = require("./refresh");
 
 const PRODUCT_UID = "api::product.product";
 const REFRESH_PERMISSION = ["plugin::content-manager.explorer.update", PRODUCT_UID];
@@ -15,7 +15,7 @@ const registerStorefrontRefreshRoute = (strapi) => {
         method: "POST",
         path: "/refresh",
         handler: async (ctx) => {
-          ctx.body = { data: await refreshStorefrontOnce(strapi, { reason: "an admin request" }) };
+          ctx.body = { data: await refreshStorefrontCoalesced(strapi, { reason: "an admin request" }) };
         },
         config: {
           policies: [

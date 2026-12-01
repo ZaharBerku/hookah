@@ -9,8 +9,6 @@ const ERRORS = {
   unreachable: "UNREACHABLE",
 };
 
-const REPEAT_WINDOW = { ms: 3000 };
-
 const readSettings = (strapi) => {
   const url = String(strapi.config.get("storefront.revalidateUrl", "") || "").trim();
   const secret = String(strapi.config.get("storefront.revalidateSecret", "") || "").trim();
@@ -94,27 +92,38 @@ const refreshStorefront = async (strapi, { reason } = {}) => {
   return result;
 };
 
-const repeats = new WeakMap();
+const queues = new WeakMap();
 
-/** Same as refreshStorefront, but a click while a refresh runs or shortly after it reuses that outcome. */
-const refreshStorefrontOnce = (strapi, options) => {
-  const previous = repeats.get(strapi);
-  if (previous && (previous.pending || Date.now() - previous.at < REPEAT_WINDOW.ms)) {
-    return previous.promise;
-  }
-  const entry = { pending: true, at: 0 };
-  entry.promise = refreshStorefront(strapi, options).then((result) => {
-    entry.pending = false;
-    entry.at = Date.now();
-    return result;
+const startRefresh = (state, strapi, options) => {
+  const running = refreshStorefront(strapi, options).finally(() => {
+    if (state.running === running) state.running = null;
   });
-  repeats.set(strapi, entry);
-  return entry.promise;
+  state.running = running;
+  return running;
+};
+
+/**
+ * Like refreshStorefront, but calls made while a refresh runs share one follow-up refresh that
+ * starts after it, so every caller gets a refresh requested no earlier than its own call.
+ */
+const refreshStorefrontCoalesced = (strapi, options) => {
+  let state = queues.get(strapi);
+  if (!state) {
+    state = { running: null, trailing: null };
+    queues.set(strapi, state);
+  }
+  if (!state.running) return startRefresh(state, strapi, options);
+  if (!state.trailing) {
+    state.trailing = state.running.then(() => {
+      state.trailing = null;
+      return startRefresh(state, strapi, options);
+    });
+  }
+  return state.trailing;
 };
 
 module.exports = {
   ERRORS,
-  REPEAT_WINDOW,
   refreshStorefront,
-  refreshStorefrontOnce,
+  refreshStorefrontCoalesced,
 };

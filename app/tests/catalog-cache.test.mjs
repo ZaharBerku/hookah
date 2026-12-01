@@ -170,6 +170,124 @@ test("a stale entry keeps being served while Strapi fails", async () => {
   assert.deepEqual(JSON.parse(entry.value.data.body), GOOD.data);
 });
 
+const PRODUCT_PAGES = {
+  tobacco: "app/[locale]/tobacco/[brand]/[tobaccoId]/page.tsx",
+  hookah: "app/[locale]/hookah/[brand]/[hookahId]/page.tsx",
+  coal: "app/[locale]/coal/[type]/[brand]/[coalId]/page.tsx",
+  accessory: "app/[locale]/accessory/[type]/[brand]/[accessoryId]/page.tsx"
+};
+const relation = (attributes) => ({ data: { attributes } });
+const productAnswer = (category) => ({
+  data: {
+    products: {
+      data: [
+        {
+          id: "1",
+          attributes: {
+            category: relation({ name: category }),
+            type: relation({ slugType: "kokosove" }),
+            brand: relation({ name: "Brand", slug: "brand" }),
+            compositeId: "1-product",
+            name: "Product",
+            previewImage: relation({ url: "https://images.example/p.png" })
+          }
+        }
+      ]
+    }
+  }
+});
+const NO_PRODUCTS = { data: { products: { data: [] } } };
+const isNotFound = (error) => error?.digest === "NEXT_NOT_FOUND";
+
+const setUpProductPage = (category) => {
+  const context = setUp();
+  const page = createLoader({
+    "@/lib/server": context,
+    "@/componets/pages": {
+      HookahProductPage: () => null,
+      AccessoryProductPage: () => null,
+      TobaccoProductPage: () => null
+    },
+    "@/componets/molecules": { Head: () => null },
+    "@/utils/helpers": {
+      getLocale: ({ locale }) => locale,
+      isInStock: () => true
+    },
+    "next-intl/server": { getTranslations: async () => (key) => key }
+  })(join(src, PRODUCT_PAGES[category]));
+  const renders = (locale) => {
+    const args = {
+      params: {
+        locale,
+        type: "kokosove",
+        brand: "brand",
+        [`${category}Id`]: "1-product"
+      }
+    };
+    return [page.generateMetadata, page.default].map(
+      (render) => () => context.render(() => render(args))
+    );
+  };
+  return { ...context, renders };
+};
+
+const later = async (ms, callback) => {
+  const now = Date.now;
+  Date.now = () => now() + ms;
+  try {
+    return await callback();
+  } finally {
+    Date.now = now;
+  }
+};
+
+for (const category of Object.keys(PRODUCT_PAGES)) {
+  test(`${category} page returns 404 once an unpublished product's entry expires`, async () => {
+    const { renders, answerWith, incrementalCache } =
+      setUpProductPage(category);
+    for (const locale of ["uk", "ru"]) {
+      answerWith(() => productAnswer(category));
+      for (const render of renders(locale)) await render();
+      answerWith(() => NO_PRODUCTS);
+      for (const render of renders(locale)) await render();
+
+      incrementalCache.markStale();
+      await later(301_000, async () => {
+        for (const render of renders(locale)) {
+          await assert.rejects(render, isNotFound);
+        }
+      });
+    }
+  });
+}
+
+test("a missing product is cached as not found, never as an error", async () => {
+  const { renders, answerWith, calls } = setUpProductPage("tobacco");
+  answerWith(() => NO_PRODUCTS);
+  for (const render of [...renders("ru"), ...renders("ru")]) {
+    await assert.rejects(render, isNotFound);
+  }
+  assert.equal(calls.length, 1);
+
+  answerWith(() => productAnswer("tobacco"));
+  for (const render of renders("ru")) await assert.rejects(render, isNotFound);
+  await later(301_000, async () => {
+    for (const render of renders("ru")) await render();
+  });
+});
+
+test("an expired product entry is still served while Strapi fails", async () => {
+  console.error = () => {};
+  const { renders, answerWith, incrementalCache } = setUpProductPage("hookah");
+  answerWith(() => productAnswer("hookah"));
+  for (const render of renders("uk")) await render();
+  incrementalCache.markStale();
+  answerWith(() => new TypeError("fetch failed"));
+  await later(301_000, async () => {
+    for (const render of renders("uk")) await render();
+  });
+});
+
 const walk = (dir) =>
   readdirSync(dir).flatMap((name) => {
     const path = join(dir, name);
@@ -194,7 +312,15 @@ test("catalog, brand and product pages read Strapi through the data cache", () =
   for (const page of catalogPages) {
     const source = read(page);
     assert.doesNotMatch(source, /\b(getQuery|getClient)\b/, page);
-    assert.match(source, /\b(getCachedQuery|cachedQuery)\(/, page);
+    assert.match(
+      source,
+      /\b(getCachedQuery|getFreshCachedQuery|cachedQuery)\(/,
+      page
+    );
+  }
+
+  for (const page of Object.values(PRODUCT_PAGES)) {
+    assert.doesNotMatch(read(page), /\bgetCachedQuery\b/, page);
   }
 
   const productList = read("lib/productList.ts");

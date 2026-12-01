@@ -52,7 +52,7 @@ const load = (file, mocks = {}) => {
 };
 
 const requests = (products) => ({
-  getCachedQuery: async ({ variables }) => ({
+  getFreshCachedQuery: async ({ variables }) => ({
     data: {
       products: {
         data: products.filter(

@@ -1,7 +1,8 @@
 import {
   CREATE_ORDER_MUTATION,
   GET_ORDER_BY_KEY_QUERY,
-  GET_ORDER_PRODUCTS_QUERY
+  GET_ORDER_PRODUCTS_QUERY,
+  GET_UNNOTIFIED_ORDERS_QUERY
 } from "@/query/order";
 import type { DocumentNode } from "graphql";
 import { createHash } from "node:crypto";
@@ -13,6 +14,7 @@ import type { NotificationClaim, StrapiGraphqlResponse } from "@/lib/strapi";
 import { getAvailableQuantity, MAX_ITEM_QUANTITY } from "@/utils/helpers/stock";
 
 export const MAX_ORDER_ITEMS = 20;
+const SWEEP_LIMIT = 2;
 const CANCELLED_STATUS = "Скасовано";
 const phoneRegex = /^(\+380)\s\d{2}\s\d{3}\s\d{2}\s\d{2}$/;
 
@@ -58,6 +60,7 @@ export type OrderDeps = {
   claimNotification: (orderId: string) => Promise<NotificationClaim>;
   markNotified: (orderId: string) => Promise<void>;
   rateLimit?: () => RateLimitResult;
+  canSweep?: () => boolean;
   now?: () => Date;
 };
 
@@ -131,7 +134,11 @@ export const placeOrder = async (
     )
     .digest("hex");
 
+  const handledOrders = new Set<string>();
+  let delivered = false;
+
   const notifyOrder = async (stored: any, orderId: unknown) => {
+    handledOrders.add(String(orderId));
     if (stored.notifiedAt) return true;
     let claim: NotificationClaim;
     try {
@@ -165,6 +172,7 @@ export const placeOrder = async (
       );
       return false;
     }
+    delivered = true;
     try {
       await deps.markNotified(String(orderId));
     } catch (error) {
@@ -174,6 +182,29 @@ export const placeOrder = async (
       );
     }
     return true;
+  };
+
+  const sweepUnnotifiedOrders = async () => {
+    if (!delivered || !deps.canSweep?.()) return;
+    let pending: any[];
+    try {
+      const response = await deps.graphql(
+        GET_UNNOTIFIED_ORDERS_QUERY,
+        { limit: SWEEP_LIMIT + handledOrders.size },
+        { recovery: true }
+      );
+      pending = response.data?.orders?.data ?? [];
+    } catch (error) {
+      console.error("Lookup of unnotified orders failed", error);
+      return;
+    }
+    const unhandled = pending.filter(
+      ({ id }) => !handledOrders.has(String(id))
+    );
+    for (const order of unhandled.slice(0, SWEEP_LIMIT)) {
+      if (!deps.canSweep()) return;
+      await notifyOrder(order.attributes, order.id);
+    }
   };
 
   const findExistingOrder = async (options?: GraphqlOptions) => {
@@ -347,6 +378,9 @@ export const placeOrder = async (
     if (result.status !== 200 && result.body.error !== "IDEMPOTENCY_CONFLICT") {
       slot?.release();
     }
+    await sweepUnnotifiedOrders().catch((error) =>
+      console.error("Sweep of unnotified orders failed", error)
+    );
     return result;
   } catch (error) {
     slot?.release();

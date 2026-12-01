@@ -113,6 +113,7 @@ let notifications;
 let marked;
 let claims;
 let claimResponse;
+let unnotifiedResponse;
 let createResponse;
 let catalogue;
 let lookupResponse;
@@ -125,6 +126,11 @@ const deps = (extra = {}) => ({
       return typeof lookupResponse === "function"
         ? lookupResponse()
         : lookupResponse;
+    }
+    if (text.includes("GetUnnotifiedOrders")) {
+      return typeof unnotifiedResponse === "function"
+        ? unnotifiedResponse(variables)
+        : unnotifiedResponse;
     }
     if (text.includes("GetOrderProducts")) {
       const wanted = new Set(variables.compositeIds);
@@ -169,6 +175,7 @@ beforeEach(() => {
   marked = [];
   claims = [];
   claimResponse = { claimed: true, notified: false };
+  unnotifiedResponse = { data: { orders: { data: [] } } };
   createResponse = storedOrder();
   catalogue = {
     uk: [...products, legacyProduct],
@@ -1009,6 +1016,76 @@ test("a notification that cannot be claimed is not sent and is logged", async (t
   assert.match(
     console.error.mock.calls[0].arguments[0],
     /Order 7 not notified: the notification could not be claimed/
+  );
+});
+
+const unnotified = (...ids) => ({
+  data: {
+    orders: {
+      data: ids.map((id) => ({
+        ...existingOrder(),
+        id,
+        attributes: { ...existingOrder().attributes, name: `Client ${id}` }
+      }))
+    }
+  }
+});
+const sweeps = () =>
+  calls.filter(({ text }) => text.includes("GetUnnotifiedOrders"));
+
+test("a delivered order also sends up to two older orders that were never notified", async () => {
+  unnotifiedResponse = unnotified("3", "4", "5");
+  const result = await placeOrder(request(), deps({ canSweep: () => true }));
+  assert.deepEqual(result, { status: 200, body: { ok: true, notified: true } });
+  assert.equal(sweeps().length, 1);
+  assert.deepEqual(claims, ["7", "3", "4"]);
+  assert.deepEqual(marked, ["7", "3", "4"]);
+  assert.equal(notifications.length, 3);
+  assert.match(notifications[1][0], /Client 3/);
+  assert.equal(created().length, 1);
+});
+
+test("the sweep skips the order this request already handled", async () => {
+  unnotifiedResponse = unnotified("7", "3");
+  await placeOrder(request(), deps({ canSweep: () => true }));
+  assert.deepEqual(claims, ["7", "3"]);
+});
+
+test("nothing is swept when this request could not deliver its own message", async (t) => {
+  t.mock.method(console, "error", () => {});
+  unnotifiedResponse = unnotified("3");
+  await placeOrder(
+    request(),
+    deps({
+      canSweep: () => true,
+      notify: async () => {
+        throw new Error("telegram down");
+      }
+    })
+  );
+  assert.equal(sweeps().length, 0);
+  lookupReturns(existingOrder({ notifiedAt: "2026-01-02T03:04:05.000Z" }));
+  await placeOrder(request(), deps({ canSweep: () => true }));
+  assert.equal(sweeps().length, 0);
+});
+
+test("the sweep stops once the time allowance is used up", async () => {
+  unnotifiedResponse = unnotified("3", "4");
+  let checks = 0;
+  await placeOrder(request(), deps({ canSweep: () => (checks += 1) <= 2 }));
+  assert.deepEqual(claims, ["7", "3"]);
+});
+
+test("a failing sweep does not change the answer of the order", async (t) => {
+  t.mock.method(console, "error", () => {});
+  unnotifiedResponse = () => {
+    throw new Error("strapi down");
+  };
+  const result = await placeOrder(request(), deps({ canSweep: () => true }));
+  assert.deepEqual(result, { status: 200, body: { ok: true, notified: true } });
+  assert.match(
+    console.error.mock.calls[0].arguments[0],
+    /unnotified orders failed/
   );
 });
 

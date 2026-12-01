@@ -64,6 +64,10 @@ const strapiResponse = (text, variables) => {
   if (text.includes("GetOrderByKey")) {
     return { data: { orders: { data: lookupOrders } } };
   }
+  if (text.includes("GetUnnotifiedOrders")) {
+    sweepLookups += 1;
+    return { data: { orders: { data: [] } } };
+  }
   if (text.includes("GetOrderProducts")) {
     return {
       data: {
@@ -79,6 +83,7 @@ const strapiResponse = (text, variables) => {
   return orderOutcome();
 };
 let orderOutcome;
+let sweepLookups = 0;
 const validOrder = (index) =>
   JSON.stringify({
     name: "Ivan",
@@ -162,9 +167,11 @@ test("accepted orders are claimed and marked notified with a short Strapi allowa
   lookupOrders = [];
   markCalls.length = 0;
   claimCalls.length = 0;
+  sweepLookups = 0;
   assert.equal((await post(validOrder(400))).status, 200);
   assert.deepEqual(claimCalls, [{ orderId: "7", timeoutMs: 2000 }]);
   assert.deepEqual(markCalls, [{ orderId: "7", timeoutMs: 2000 }]);
+  assert.equal(sweepLookups, 1);
 });
 
 test("replays count towards the limit exactly like new orders", async () => {

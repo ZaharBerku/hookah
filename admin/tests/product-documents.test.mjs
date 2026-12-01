@@ -599,7 +599,7 @@ describe("product documents on Strapi 5", { skip: SKIP_REASON }, () => {
 
     const rest = await likeProductRest(product.odId, { data: { likes: 8 } });
     assert.equal(rest.status, 200, JSON.stringify(rest.body));
-    assert.deepEqual(rest.body, { data: { count: 4 } });
+    assert.deepEqual(rest.body, { data: { ok: true } });
     rows = await snapshotOf(product.documentId);
     assert.deepEqual([...new Set(rows.map((row) => row.likes))], [8]);
     assert.deepEqual(withoutLikes(rows), withoutLikes(product.rows));

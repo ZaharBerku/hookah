@@ -356,8 +356,21 @@ const stockRows = (trx, table, column, value) =>
 const lockStockRows = (trx, table, column, value) =>
   stockRows(trx, table, column, value)
     .orderBy("id")
-    .forUpdate()
+    .forNoKeyUpdate()
     .select("id", table.columns.numberOf);
+
+const lockAllStockRows = async (trx, table, column, value, limitLockWait) => {
+  let rows = await lockStockRows(trx, table, column, value);
+  for (let attempt = 0; attempt < 2 && rows.length > 0; attempt += 1) {
+    const [{ count }] = await stockRows(trx, table, column, value).count({
+      count: "*",
+    });
+    if (Number(count) === rows.length) break;
+    await limitLockWait();
+    rows = await lockStockRows(trx, table, column, value);
+  }
+  return rows;
+};
 
 const addToLockedRows = async (trx, table, column, value, rows, quantity) => {
   const movedStock = trx.raw("?? + ?", [table.columns.numberOf, quantity]);
@@ -425,7 +438,9 @@ const reserveInTransaction = async (trx, table, items, limitLockWait) => {
     let column = table.columns.compositeId;
     let value = item.compositeId;
     let rows =
-      value === undefined ? [] : await lockStockRows(trx, table, column, value);
+      value === undefined
+        ? []
+        : await lockAllStockRows(trx, table, column, value, limitLockWait);
     if (rows.length === 0 && item.odId !== undefined) {
       await limitLockWait();
       const match = await matchProductByOdId(trx, table, item);
@@ -441,7 +456,7 @@ const reserveInTransaction = async (trx, table, items, limitLockWait) => {
       }
       column = table.columns.odId;
       value = item.odId;
-      rows = await lockStockRows(trx, table, column, value);
+      rows = await lockAllStockRows(trx, table, column, value, limitLockWait);
     }
     const available = rows.length
       ? Math.min(...rows.map((row) => Number(row[table.columns.numberOf])))
@@ -462,13 +477,15 @@ const releaseInTransaction = async (trx, table, items, limitLockWait) => {
     let column = table.columns.compositeId;
     let value = item.compositeId;
     let rows =
-      value === undefined ? [] : await lockStockRows(trx, table, column, value);
+      value === undefined
+        ? []
+        : await lockAllStockRows(trx, table, column, value, limitLockWait);
     if (rows.length === 0 && item.odId !== undefined) {
       await limitLockWait();
       if ((await matchProductByOdId(trx, table, item)) === "matched") {
         column = table.columns.odId;
         value = item.odId;
-        rows = await lockStockRows(trx, table, column, value);
+        rows = await lockAllStockRows(trx, table, column, value, limitLockWait);
       }
     }
     if (rows.length === 0) {

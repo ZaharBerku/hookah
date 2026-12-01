@@ -14,6 +14,7 @@ import { SKIP_REASON, adminClient, startStrapi } from "./support/strapi.mjs";
 
 const require = createRequire(import.meta.url);
 const addStockBase = require("../database/migrations/2026.12.01T00.00.00.001.add-product-stock-base.js");
+const checkColumns = require("../database/migrations/9999.12.31T00.00.00.000.check-columns-before-strapi-5.js");
 
 const CONTENT_MANAGER = `/content-manager/collection-types/${PRODUCT_UID}`;
 
@@ -163,6 +164,14 @@ describe("one stock figure per product", { skip: SKIP_REASON }, () => {
 
   const order = (product, quantity = 1) => f.createOrder([{ compositeId: product.compositeId, quantity }]);
 
+  const twoProducts = async () => {
+    const one = await f.catalog.coal();
+    const two = await f.catalog.coal();
+    return [one, two].sort((a, b) => (a.compositeId < b.compositeId ? -1 : 1));
+  };
+
+  const publishUk = (product) => strapi.documents(PRODUCT_UID).publish({ documentId: product.documentId, locale: "uk" });
+
   test("an order, its cancel and its restore move numberOf and stockBase on every row", async () => {
     const coal = await f.catalog.coal();
     assert.deepEqual(await stockOf(coal), [2, 2, 2, 2]);
@@ -236,9 +245,14 @@ describe("one stock figure per product", { skip: SKIP_REASON }, () => {
     const refused = await saveForm(coal, form({ numberOf: 10, descriptions: "lost edit" }));
     assert.equal(refused.status, 400, JSON.stringify(refused.body));
     assert.equal(refused.body.error.details.code, "STOCK_CHANGED");
+    assert.equal(refused.body.error.name, "ValidationError");
+    assert.deepEqual(
+      refused.body.error.details.errors.map(({ path, message }) => [path, message]),
+      [[["numberOf"], refused.body.error.message]]
+    );
     assert.equal(
       refused.body.error.message,
-      "The stock of this product changed while the form was open and is now 1. Nothing was saved: reload the page and set the stock again."
+      "The stock of this product changed while the form was open and is now 1. Nothing was saved. Reload the page and set the stock again: until you reload, the stock field keeps showing the number you typed, not the real stock."
     );
     const publishRefused = await publishForm(coal, form({ numberOf: 10 }));
     assert.equal(publishRefused.status, 400, JSON.stringify(publishRefused.body));
@@ -292,7 +306,7 @@ describe("one stock figure per product", { skip: SKIP_REASON }, () => {
         },
       });
     const graphqlBlind = await graphql(4);
-    assert.match(JSON.stringify(graphqlBlind.body.errors), /STOCK_BASE_REQUIRED|differs from the current stock/);
+    assert.match(JSON.stringify(graphqlBlind.body.errors), /STOCK_BASE_REQUIRED|does not say which stock it started from/);
     const graphqlChanged = await graphql(4, 6);
     assert.equal(graphqlChanged.body.errors, undefined, JSON.stringify(graphqlChanged.body.errors));
     assert.deepEqual(graphqlChanged.body.data.updateProduct.data.attributes, { numberOf: 4, stockBase: 4 });
@@ -333,7 +347,7 @@ describe("one stock figure per product", { skip: SKIP_REASON }, () => {
       data: { ...withoutBase, previewImage: loaded.previewImage?.id ?? loaded.previewImage, product: [{ __component: "products.coal" }] },
     });
     assert.equal(blind.isError, true);
-    assert.match(JSON.stringify(blind), /differs from the current stock \(1\)/);
+    assert.match(JSON.stringify(blind), /The stock of this product is now 1 .*send numberOf 1 or leave it out/);
     assert.deepEqual(await stockOf(coal), [1, 1, 1, 1]);
 
     const changed = await update({ numberOf: 8, stockBase: 1 });
@@ -341,18 +355,30 @@ describe("one stock figure per product", { skip: SKIP_REASON }, () => {
     assert.deepEqual(await stockOf(coal), [8, 8, 8, 8]);
   });
 
-  test("publish holding the rows makes an order busy, never out of stock, and a retry moves every row once", async () => {
+  test("an order waiting on a publish of the same product goes through once the publish commits", async () => {
     const coal = await f.catalog.coal();
     const { holder, waiter } = await holdWhile(
       () => strapi.documents(PRODUCT_UID).publish({ documentId: coal.documentId, locale: "uk" }),
       () => order(coal)
     );
     assert.equal(holder.ok, true, holder.message);
-    assert.equal(waiter.ok, false);
-    assert.equal(waiter.code, "STOCK_BUSY");
-    assert.deepEqual(await stockOf(coal), [2, 2, 2, 2]);
-    await order(coal);
+    assert.equal(waiter.ok, true, waiter.message);
     assert.deepEqual(await stockOf(coal), [1, 1, 1, 1]);
+  });
+
+  test("orders waiting on a bulk publish of their products all go through", async () => {
+    const [first, second] = await twoProducts();
+    const { holder, waiter } = await holdWhile(
+      async () => {
+        await publishUk(first);
+        await publishUk(second);
+      },
+      () => Promise.all([order(first), order(second), order(first)])
+    );
+    assert.equal(holder.ok, true, holder.message);
+    assert.equal(waiter.ok, true, waiter.message);
+    assert.deepEqual(await stockOf(first), [0, 0, 0, 0]);
+    assert.deepEqual(await stockOf(second), [1, 1, 1, 1]);
   });
 
   test("an order holding the rows makes publish and discard wait, and both keep the order's stock", async () => {
@@ -401,12 +427,6 @@ describe("one stock figure per product", { skip: SKIP_REASON }, () => {
     assert.equal(refused.error.details.items[0].available, 0);
   });
 
-  const twoProducts = async () => {
-    const one = await f.catalog.coal();
-    const two = await f.catalog.coal();
-    return [one, two].sort((a, b) => (a.compositeId < b.compositeId ? -1 : 1));
-  };
-
   /** `first` runs and holds its locks; `second` starts and waits; then `first` continues into a deadlock. */
   const deadlock = async (first, then, second) => {
     let ready;
@@ -427,8 +447,6 @@ describe("one stock figure per product", { skip: SKIP_REASON }, () => {
     release();
     return { holder: await holder, waiter: await waiter };
   };
-
-  const publishUk = (product) => strapi.documents(PRODUCT_UID).publish({ documentId: product.documentId, locale: "uk" });
 
   test("a bulk publish and a two-product order locking in opposite order: the order waited first and is busy", async () => {
     const [first, second] = await twoProducts();
@@ -480,6 +498,223 @@ describe("one stock figure per product", { skip: SKIP_REASON }, () => {
       await write(coal);
       assert.deepEqual(await sameStock(coal), [2]);
     }
+  });
+
+  const assertNegativeRefused = (response, label) => {
+    assert.equal(response.status, 400, `${label}: ${JSON.stringify(response.body)}`);
+    assert.equal(response.body.error.name, "ValidationError", label);
+    assert.deepEqual(
+      response.body.error.details.errors.map(({ path, message }) => ({ path, message })),
+      [{ path: ["numberOf"], message: "numberOf must be greater than or equal to 0" }],
+      label
+    );
+  };
+
+  test("a negative stock typed into a draft is refused and reaches no row", async () => {
+    const coal = await f.catalog.coal();
+    assertNegativeRefused(await saveForm(coal, (await openForm(coal))({ numberOf: -5 })), "admin save");
+    assertNegativeRefused(await publishForm(coal, (await openForm(coal))({ numberOf: -5 })), "admin publish");
+    assertNegativeRefused(
+      await api(`/api/products/${coal.documentId}?locale=uk`, { method: "PUT", body: { data: { numberOf: -1, stockBase: 2 } } }),
+      "REST"
+    );
+    await assert.rejects(
+      strapi.documents(PRODUCT_UID).update({ documentId: coal.documentId, locale: "ru", data: { numberOf: -1, stockBase: 2 } }),
+      /greater than or equal to 0/
+    );
+    assert.deepEqual(await stockOf(coal), [2, 2, 2, 2]);
+  });
+
+  test("a new product or a clone cannot start with a negative stock", async () => {
+    await assert.rejects(f.createProduct({ name: "Negative", stock: -1, publish: false }), /greater than or equal to 0/);
+    const coal = await f.catalog.coal();
+    const form = (await openForm(coal))({ name: "Negative copy", slug: `negative-copy-${randomUUID()}`, numberOf: -3 });
+    assertNegativeRefused(await admin("POST", `${CONTENT_MANAGER}/clone/${coal.documentId}?locale=uk`, form), "clone");
+    assert.equal(await f.products().where("name", "Negative copy").first(), undefined);
+  });
+
+  test("a product that already has a negative stock can still be edited, cloned and given a real stock", async () => {
+    const coal = await f.catalog.coal();
+    await f.products().where("document_id", coal.documentId).update({ number_of: -2, stock_base: -2 });
+    const kept = await saveForm(coal, (await openForm(coal))({ descriptions: "legacy" }));
+    assert.equal(kept.status, 200, JSON.stringify(kept.body));
+    assert.deepEqual(await sameStock(coal), [-2]);
+
+    const form = (await openForm(coal))({ name: "Legacy copy", slug: `legacy-copy-${randomUUID()}` });
+    const cloned = await admin("POST", `${CONTENT_MANAGER}/clone/${coal.documentId}?locale=uk`, form);
+    assert.equal(cloned.status, 200, JSON.stringify(cloned.body));
+    assert.deepEqual(await sameStock({ documentId: cloned.body.data.documentId }), [-2]);
+
+    assertNegativeRefused(await saveForm(coal, (await openForm(coal))({ numberOf: -3 })), "another negative");
+    const fixed = await saveForm(coal, (await openForm(coal))({ numberOf: 4 }));
+    assert.equal(fixed.status, 200, JSON.stringify(fixed.body));
+    assert.deepEqual(await stockOf(coal), [4, 4, 4, 4]);
+  });
+
+  test("a new locale saved from the form without the shared fields keeps the stock", async () => {
+    const product = await f.createProduct({ name: "Shared fields", stock: 3 });
+    const sharedFields = Object.entries(strapi.contentType(PRODUCT_UID).attributes)
+      .filter(([, attribute]) => attribute.pluginOptions?.i18n?.localized === false)
+      .map(([name]) => name);
+    assert.ok(sharedFields.includes("numberOf") && sharedFields.includes("stockBase"));
+    const localized = (changes) => {
+      const form = {
+        name: "Shared fields ru",
+        slug: `shared-fields-ru-${randomUUID()}`,
+        product: [{ __component: "products.coal" }],
+        ...changes,
+      };
+      for (const name of sharedFields) if (!(name in changes)) delete form[name];
+      return form;
+    };
+    await order(product);
+
+    const changed = await saveForm(product, localized({ numberOf: 9 }), "ru");
+    assert.equal(changed.status, 400, JSON.stringify(changed.body));
+    assert.equal(changed.body.error.details.code, "STOCK_BASE_REQUIRED");
+    assert.match(changed.body.error.message, /^The stock of this product is now 2 .*Reload the page and set the stock again/);
+    assert.deepEqual(await stockOf(product), [2, 2]);
+
+    const added = await saveForm(product, localized({}), "ru");
+    assert.equal(added.status, 200, JSON.stringify(added.body));
+    assert.equal(added.body.data.numberOf, 2);
+    assert.deepEqual(await stockOf(product), [2, 2, 2]);
+  });
+
+  test("an editor whose role cannot send stockBase keeps other edits but cannot change the stock", async () => {
+    const editorRole = await strapi.db.query("admin::role").findOne({ where: { code: "strapi-editor" } });
+    const permissions = await strapi.db.query("admin::permission").findMany({
+      where: { role: editorRole.id, subject: PRODUCT_UID },
+    });
+    for (const permission of permissions.filter(({ properties }) => properties?.fields?.includes("stockBase"))) {
+      await strapi.db.query("admin::permission").update({
+        where: { id: permission.id },
+        data: { properties: { ...permission.properties, fields: permission.properties.fields.filter((field) => field !== "stockBase") } },
+      });
+    }
+    try {
+      const editor = await adminClient(strapi, app.url, { role: editorRole.id });
+      const coal = await f.catalog.coal();
+      const opened = await editor("GET", `${CONTENT_MANAGER}/${coal.documentId}?locale=uk`);
+      assert.equal(opened.status, 200, JSON.stringify(opened.body));
+      assert.equal(opened.body.data.stockBase, undefined);
+      const form = (changes) => adminForm(strapi, PRODUCT_UID, opened.body.data, changes);
+      const save = (body) => editor("PUT", `${CONTENT_MANAGER}/${coal.documentId}?locale=uk`, body);
+
+      const edited = await save(form({ descriptions: "editor edit" }));
+      assert.equal(edited.status, 200, JSON.stringify(edited.body));
+      const refused = await save(form({ numberOf: 7 }));
+      assert.equal(refused.status, 400, JSON.stringify(refused.body));
+      assert.equal(refused.body.error.details.code, "STOCK_BASE_REQUIRED");
+      assert.match(refused.body.error.message, /Reload the page and set the stock again/);
+      assert.deepEqual(await stockOf(coal), [2, 2, 2, 2]);
+    } finally {
+      for (const permission of permissions) {
+        await strapi.db.query("admin::permission").update({ where: { id: permission.id }, data: { properties: permission.properties } });
+      }
+    }
+  });
+
+  test("bulk unpublish, unpublish with discard, deleting a locale and bulk delete leave one stock on the rows left", async () => {
+    const steps = [
+      ["bulk unpublish", (coal) => admin("POST", `${CONTENT_MANAGER}/actions/bulkUnpublish?locale=uk`, { documentIds: [coal.documentId] })],
+      [
+        "unpublish with discard",
+        (coal) => admin("POST", `${CONTENT_MANAGER}/${coal.documentId}/actions/unpublish?locale=uk`, { discardDraft: true }),
+      ],
+      ["delete one locale", (coal) => admin("DELETE", `${CONTENT_MANAGER}/${coal.documentId}?locale=ru`)],
+      ["bulk delete one locale", (coal) => admin("POST", `${CONTENT_MANAGER}/actions/bulkDelete?locale=ru`, { documentIds: [coal.documentId] })],
+    ];
+    for (const [name, step] of steps) {
+      const coal = await f.catalog.coal();
+      await order(coal);
+      const response = await step(coal);
+      assert.ok(response.status < 300, `${name}: ${JSON.stringify(response.body)}`);
+      const rows = await rowsOf(coal);
+      assert.ok(rows.length > 0 && rows.length < 4, `${name}: ${rows.length} rows left`);
+      assert.deepEqual(await sameStock(coal), [1], name);
+      await order(coal);
+      assert.deepEqual(await sameStock(coal), [0], `${name}, then an order`);
+    }
+  });
+
+  test("an order or a product save holding a product does not block linking that product to a category", async () => {
+    const coal = await f.catalog.coal();
+    const [row] = await rowsOf(coal);
+    const link = strapi.db.metadata.get(PRODUCT_UID).attributes.category.joinTable;
+    const category = await strapi
+      .documents("api::category.category")
+      .create({ data: { name: `linked ${randomUUID()}` }, status: "published" });
+    const [categoryRow] = await f
+      .db(strapi.db.metadata.get("api::category.category").tableName)
+      .where("document_id", category.documentId)
+      .select("id");
+    const rolledBack = new Error("rolled back");
+    const writes = [
+      ["order", () => order(coal)],
+      [
+        "save",
+        () => strapi.documents(PRODUCT_UID).update({ documentId: coal.documentId, locale: "uk", data: { descriptions: "held" } }),
+      ],
+    ];
+    for (const [name, write] of writes) {
+      let ready;
+      const started = new Promise((done) => (ready = done));
+      let release;
+      const gate = new Promise((done) => (release = done));
+      const holder = outcome(
+        strapi.db.transaction(async () => {
+          await write();
+          ready();
+          await gate;
+          throw rolledBack;
+        })
+      ).finally(() => ready());
+      await started;
+      const linked = await outcome(
+        f.db.transaction(async (trx) => {
+          await trx.raw("set local lock_timeout = 1000");
+          await trx(link.name).insert({
+            [link.joinColumn.name]: row.id,
+            [link.inverseJoinColumn.name]: categoryRow.id,
+          });
+          throw rolledBack;
+        })
+      );
+      release();
+      assert.equal((await holder).error, rolledBack, name);
+      assert.equal(linked.error, rolledBack, `${name}: ${linked.message}`);
+    }
+    assert.deepEqual(await stockOf(coal), [2, 2, 2, 2]);
+  });
+
+  test("rows with no stockBase, left by a write outside the Document Service, are filled at startup", async () => {
+    const coal = await f.catalog.coal();
+    await f.products().where("document_id", coal.documentId).update({ stock_base: null });
+    await require("../src/index.js").bootstrap({ strapi });
+    assert.deepEqual(await stockOf(coal), [2, 2, 2, 2]);
+    const changed = await saveForm(coal, (await openForm(coal))({ numberOf: 6 }));
+    assert.equal(changed.status, 200, JSON.stringify(changed.body));
+    assert.deepEqual(await stockOf(coal), [6, 6, 6, 6]);
+  });
+
+  test("the pre-flight check stops a Strapi 4 database that lacks a column the Strapi 5 data migration copies", async () => {
+    const rolledBack = new Error("rolled back");
+    const table = strapi.db.metadata.get(PRODUCT_UID).tableName;
+    const asStrapi4 = (dropStockBase) =>
+      f.db.transaction(async (trx) => {
+        await trx.raw("alter table ?? rename column document_id to v4_document_id", [table]);
+        if (dropStockBase) await trx.raw("alter table ?? drop column stock_base", [table]);
+        await checkColumns.up(trx, strapi.db);
+        throw rolledBack;
+      });
+    await assert.rejects(asStrapi4(true), (error) => {
+      assert.match(error.message, /lacks columns the Strapi 5 data migration copies: products\.stock_base\./);
+      return true;
+    });
+    await assert.rejects(asStrapi4(false), rolledBack);
+    await checkColumns.up(f.db, strapi.db);
+    assert.ok(await f.db.schema.hasColumn(table, "document_id"));
   });
 
   test("the migration fills stockBase from numberOf and lets roles that edit numberOf send it", async () => {

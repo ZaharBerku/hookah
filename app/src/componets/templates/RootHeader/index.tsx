@@ -1,15 +1,14 @@
 "use server";
 
-import { Header, Wrapper } from "@/componets/atoms";
-import {
-  Banner,
-  Logo,
-  Catalog,
-  MainSearch,
-  ShoppingCart,
-  SwitchLanguage,
-  Sidebar
-} from "@/componets/molecules";
+import { Header } from "@/componets/atoms/Header";
+import { Wrapper } from "@/componets/atoms/Wrapper";
+import { Banner } from "@/componets/molecules/Banner";
+import { Catalog } from "@/componets/molecules/Catalog";
+import { Logo } from "@/componets/molecules/Logo";
+import { MainSearch } from "@/componets/molecules/MainSearch";
+import { ShoppingCart } from "@/componets/molecules/ShoppingCart";
+import { Sidebar } from "@/componets/molecules/Sidebar";
+import { SwitchLanguage } from "@/componets/molecules/SwitchLanguage";
 // import { SnowEffect } from "@/componets/organisms/SnowEffect";
 import type { FC } from "react";
 

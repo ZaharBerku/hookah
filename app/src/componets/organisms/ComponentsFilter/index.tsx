@@ -1,5 +1,5 @@
-import { Checkbox } from "@/componets/atoms";
-import { SliderBar } from "@/componets/molecules";
+import { Checkbox } from "@/componets/atoms/Checkbox";
+import { SliderBar } from "@/componets/molecules/SliderBar";
 import { useFormikContext } from "formik";
 import { FC } from "react";
 

@@ -1,11 +1,10 @@
-import { Typography } from "@/componets/atoms";
-import {
-  ProductAvailability,
-  Colors,
-  Price,
-  DeliveryInfo
-} from "@/componets/molecules";
-import { ProductActions, RangesTaste } from "@/componets/organisms";
+import { Typography } from "@/componets/atoms/Typography";
+import { Colors } from "@/componets/molecules/Colors";
+import { DeliveryInfo } from "@/componets/molecules/DeliveryInfo";
+import { Price } from "@/componets/molecules/Price";
+import { ProductAvailability } from "@/componets/molecules/ProductAvailability";
+import { ProductActions } from "@/componets/organisms/ProductActions";
+import { RangesTaste } from "@/componets/organisms/RangesTaste";
 import { DocumentNode } from "@apollo/client";
 import { FC } from "react";
 

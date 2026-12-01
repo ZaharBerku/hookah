@@ -1,4 +1,4 @@
-import { SectionName } from "@/componets/molecules";
+import { SectionName } from "@/componets/molecules/SectionName";
 import { FC, PropsWithChildren } from "react";
 
 interface WrapperInfoProductProps extends PropsWithChildren {

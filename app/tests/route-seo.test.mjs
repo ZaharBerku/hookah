@@ -28,6 +28,8 @@ const load = (file, mocks = {}) => {
   const module = { exports: {} };
   const localRequire = (specifier) => {
     if (Object.hasOwn(mocks, specifier)) return mocks[specifier];
+    const layer = specifier.match(/^(@\/componets\/[^/]+)\//)?.[1];
+    if (layer && Object.hasOwn(mocks, layer)) return mocks[layer];
     if (specifier.startsWith("@/")) {
       return load(`${specifier.slice(2)}.ts`, mocks);
     }

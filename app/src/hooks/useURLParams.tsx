@@ -1,7 +1,6 @@
-import { useRouter, useSearchParams, usePathname } from "next/navigation";
+import { usePathname, useSearchParams } from "next/navigation";
 
 const useURLParams = () => {
-  const router = useRouter();
   const pathname = usePathname();
   const searchParams = useSearchParams();
 
@@ -26,7 +25,12 @@ const useURLParams = () => {
     const search = current.toString();
     const query = search ? `?${search}` : "";
 
-    router.push(decodeURIComponent(`${pathname}${query}`));
+    window.history.pushState(
+      null,
+      "",
+      decodeURIComponent(`${pathname}${query}`)
+    );
+    window.scrollTo(0, 0);
   };
 
   return { updateURLParams, searchParams };

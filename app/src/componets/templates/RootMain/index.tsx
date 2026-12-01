@@ -1,4 +1,5 @@
-import { Main, Wrapper } from "@/componets/atoms";
+import { Main } from "@/componets/atoms/Main";
+import { Wrapper } from "@/componets/atoms/Wrapper";
 import { PropsWithChildren, FC } from "react";
 
 interface RootMainProps extends PropsWithChildren {}

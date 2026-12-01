@@ -1,10 +1,14 @@
 import { SectionFAQ } from "@/componets/organisms/SectionFAQ";
-import { ProductsPage } from "@/componets/pages";
+import { ProductsPage } from "@/componets/pages/ProductsPage";
 import { GET_BRANDS_BY_TYPE_SLUG_QUERY } from "@/query/brand";
 import { GET_TYPES_BY_SLUG_QUERY } from "@/query/type";
 import { getTranslations } from "next-intl/server";
 import { notFound } from "next/navigation";
 
+import {
+  type ListSearchParams,
+  getInitialProductList
+} from "@/lib/productList";
 import { getClient, getQuery } from "@/lib/server";
 import { checkImageFormat, getLocale } from "@/utils/helpers";
 import { buildAlternates } from "@/utils/seo/alternates";
@@ -13,28 +17,39 @@ import { Category } from "@/utils/types";
 export const dynamic = "force-dynamic";
 
 export default async function CoalType({
-  params
+  params,
+  searchParams
 }: {
   params: { locale: "uk" | "ru"; type: string };
+  searchParams: ListSearchParams;
 }) {
   const t = await getTranslations({
     locale: getLocale(params),
     namespace: `Accessory.Types.${params.type}`
   });
 
-  const { error, data, loading } = await getQuery({
-    params,
-    query: GET_BRANDS_BY_TYPE_SLUG_QUERY,
-    variables: {
-      slugType: params.type,
-      category: Category.ACCESSORY
-    }
-  });
+  const [{ error, data, loading }, initialList] = await Promise.all([
+    getQuery({
+      params,
+      query: GET_BRANDS_BY_TYPE_SLUG_QUERY,
+      variables: {
+        slugType: params.type,
+        category: Category.ACCESSORY
+      }
+    }),
+    getInitialProductList({
+      locale: params.locale,
+      searchParams,
+      category: Category.ACCESSORY,
+      type: params.type
+    })
+  ]);
   if (error) notFound();
 
   return (
     <>
       <ProductsPage
+        initialList={initialList}
         loading={loading}
         label={t("title")}
         list={data.brands.data}

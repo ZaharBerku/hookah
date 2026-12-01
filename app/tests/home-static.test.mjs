@@ -87,6 +87,45 @@ test("build prerenders only the two home pages at five minutes", (t) => {
   assert.equal(dynamicRoutes["/[locale]"].fallback, false);
 });
 
+test("every listing route fetches its first product page on the server", () => {
+  const listingPages = localePages.filter((page) =>
+    /<(BrandPage|ProductsPage)\b/.test(readFileSync(join(src, page), "utf8"))
+  );
+  assert.equal(listingPages.length, 13);
+  for (const page of listingPages) {
+    const source = readFileSync(join(src, page), "utf8");
+    assert.match(source, /getInitialProductList\(/, page);
+    assert.match(source, /initialList=\{initialList\}/, page);
+    assert.match(source, /searchParams/, page);
+  }
+});
+
+test("each listing route gives the server query and the component the same filters", () => {
+  const PAIRS = [
+    [/\bcategory: (Category\.\w+)/, /\bcategory=\{(Category\.\w+)\}/],
+    [/\btype: (params\.type)/, /\btype=\{(params\.type)\}/],
+    [/\bbrandSlug: (params\.brand)/, /\bslugBrand=\{(params\.brand)\}/],
+    [/\bquery: (GET_\w+)/, /\bquary=\{(GET_\w+)\}/],
+    [/\n\s+(defaultFilter)\n/, /\bdefaultFilter=\{(defaultFilter)\}/]
+  ];
+  let checked = 0;
+  for (const page of localePages) {
+    const source = readFileSync(join(src, page), "utf8");
+    const call = source.match(/getInitialProductList\(\{[^}]*\}\)/)?.[0];
+    const element = source.match(/<(BrandPage|ProductsPage)\b[\s\S]*?\/>/)?.[0];
+    if (!call && !element) continue;
+    checked += 1;
+    for (const [inCall, inElement] of PAIRS) {
+      assert.equal(
+        call.match(inCall)?.[1],
+        element.match(inElement)?.[1],
+        `${page}: ${inCall}`
+      );
+    }
+  }
+  assert.equal(checked, 13);
+});
+
 test("request headers are only read by API helpers", () => {
   const readers = walk(src)
     .filter((path) => /\.(ts|tsx)$/.test(path))

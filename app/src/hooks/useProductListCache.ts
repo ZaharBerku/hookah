@@ -15,13 +15,15 @@ interface UseProductListCacheOptions {
   setPaginationMeta: (pagination: any) => void;
   fetchFilterProduct: (values?: any) => Promise<void>;
   initialVariables: any;
+  hasInitialList?: boolean;
 }
 
 export const useProductListCache = ({
   setProducts,
   setPaginationMeta,
   fetchFilterProduct,
-  initialVariables
+  initialVariables,
+  hasInitialList = false
 }: UseProductListCacheOptions) => {
   const pathname = usePathname();
   const restoredRef = useRef(false);
@@ -32,9 +34,9 @@ export const useProductListCache = ({
   }, [pathname]);
 
   const updateCache = useCallback(
-    (products: any[], pagination: any) => {
+    (products: any[], pagination: any, key = getCacheKey()) => {
       if (products && pagination) {
-        saveProductListCache(getCacheKey(), { products, pagination });
+        saveProductListCache(key, { products, pagination });
       }
     },
     [getCacheKey]
@@ -67,10 +69,10 @@ export const useProductListCache = ({
       });
     } else {
       restoredRef.current = false;
-      fetchFilterProduct(initialVariables);
+      if (!hasInitialList) fetchFilterProduct(initialVariables);
       window.scrollTo(0, 0);
     }
   }, []);
 
-  return { updateCache, invalidateCache, restoredRef };
+  return { updateCache, invalidateCache, restoredRef, getCacheKey };
 };

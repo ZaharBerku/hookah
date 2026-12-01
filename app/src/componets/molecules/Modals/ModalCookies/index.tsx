@@ -1,4 +1,6 @@
-import { Modal, Button, Icon } from "@/componets/atoms";
+import { Button } from "@/componets/atoms/Button";
+import { Icon } from "@/componets/atoms/Icon";
+import { Modal } from "@/componets/atoms/Modal";
 import { setCookie } from "cookies-next";
 import { FC } from "react";
 

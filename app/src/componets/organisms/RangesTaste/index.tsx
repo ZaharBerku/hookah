@@ -1,4 +1,4 @@
-import { Slider } from "@/componets/molecules";
+import { Slider } from "@/componets/molecules/Slider";
 import { useTranslations } from "next-intl";
 import { FC } from "react";
 

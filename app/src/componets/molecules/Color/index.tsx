@@ -1,4 +1,4 @@
-import { Icon } from "@/componets/atoms";
+import { Icon } from "@/componets/atoms/Icon";
 import clsx from "clsx";
 import Image from "next/image";
 import { FC } from "react";

@@ -38,11 +38,6 @@ html:not([data-adult]) body[data-age-gate] {
   }
 }
 
-.swiper {
-  width: 100%;
-  height: 100%;
-}
-
 .scrollbar-hidden {
   scrollbar-width: none;
 }
@@ -51,45 +46,81 @@ html:not([data-adult]) body[data-age-gate] {
   display: none;
 }
 
-.swiper-slide {
-  text-align: center;
-  font-size: 18px;
-  background: #fff;
+.hero-slider {
+  position: relative;
+  z-index: 1;
+  width: 100%;
+  overflow: hidden;
+  touch-action: pan-y pinch-zoom;
+}
+
+.hero-slider__track {
+  display: flex;
+  margin-left: -20px;
+}
+
+.hero-slider__slide {
+  flex: 0 0 100%;
+  min-width: 0;
+  padding-left: 20px;
+}
+
+.hero-slider__frame {
   display: flex;
   justify-content: center;
   align-items: center;
+  overflow: hidden;
+  background: #fff;
+  font-size: 18px;
+  text-align: center;
 }
 
-.swiper-slide img {
+.hero-slider__frame img {
   display: block;
   width: 100%;
   height: 100%;
   object-fit: cover;
 }
 
-.swiper-pagination-bullet {
-  width: 8px !important;
-  height: 8px !important;
-  background-color: rgba(245, 121, 6, 1) !important;
+.hero-slider__dots {
+  position: absolute;
+  bottom: 8px;
+  left: 0;
+  z-index: 10;
+  width: 100%;
+  text-align: center;
 }
 
-.swiper-pagination-bullet-active {
+.hero-slider__dot {
+  display: inline-block;
+  width: 8px;
+  height: 8px;
+  margin: 0 4px;
+  padding: 0;
+  border: none;
+  border-radius: 50%;
+  background-color: rgba(245, 121, 6, 1);
+  opacity: 0.2;
+  cursor: pointer;
+}
+
+.hero-slider__dot[aria-current="true"] {
+  opacity: 1;
   transform: scale(2);
 }
 
-.mySwiper .swiper-pagination-bullet:focus-visible {
+.hero-slider__dot:focus-visible {
   outline: 2px solid white;
   box-shadow: 0 0 0 4px black;
   opacity: 1;
 }
 
 @media screen and (min-width: 900px) {
-  .swiper-pagination-bullet {
-    width: 10px !important;
-    height: 10px !important;
-    background-color: rgba(245, 121, 6, 1) !important;
+  .hero-slider__dot {
+    width: 10px;
+    height: 10px;
   }
-  .swiper-pagination-bullet-active {
+  .hero-slider__dot[aria-current="true"] {
     transform: scale(1.5);
   }
 }

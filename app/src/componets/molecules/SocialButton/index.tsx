@@ -1,4 +1,4 @@
-import { Button } from "@/componets/atoms";
+import { Button } from "@/componets/atoms/Button";
 import { FC, ReactNode } from "react";
 
 interface SocialButtonProps {

@@ -1,6 +1,6 @@
-import { Head } from "@/componets/molecules";
+import { Head } from "@/componets/molecules/Head";
 import { SectionFAQ } from "@/componets/organisms/SectionFAQ";
-import { HomePage } from "@/componets/pages";
+import { HomePage } from "@/componets/pages/HomePage";
 import { GET_ALL_PRODUCTS_QUERY } from "@/query/schema";
 import { getTranslations, unstable_setRequestLocale } from "next-intl/server";
 import { notFound } from "next/navigation";

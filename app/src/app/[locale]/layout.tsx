@@ -1,7 +1,9 @@
-import { Modals } from "@/componets/molecules";
+import { Modals } from "@/componets/molecules/Modals";
 import { AgeGate } from "@/componets/organisms/AgeGate";
 import { AnalyticSetup } from "@/componets/organisms/AnalyticSetup";
-import { RootFooter, RootMain, RootHeader } from "@/componets/templates";
+import { RootFooter } from "@/componets/templates/RootFooter";
+import { RootHeader } from "@/componets/templates/RootHeader";
+import { RootMain } from "@/componets/templates/RootMain";
 import { NextUIProvider } from "@nextui-org/system";
 import { NextIntlClientProvider } from "next-intl";
 import { getMessages } from "next-intl/server";

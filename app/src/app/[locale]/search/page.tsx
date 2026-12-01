@@ -1,4 +1,4 @@
-import { SearchPage } from "@/componets/pages";
+import { SearchPage } from "@/componets/pages/SearchPage";
 import { getTranslations } from "next-intl/server";
 
 export const dynamic = "force-dynamic";

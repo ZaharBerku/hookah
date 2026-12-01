@@ -1,10 +1,14 @@
-import { Head } from "@/componets/molecules";
+import { Head } from "@/componets/molecules/Head";
 import { SectionFAQ } from "@/componets/organisms/SectionFAQ";
-import { ProductsPage } from "@/componets/pages";
+import { ProductsPage } from "@/componets/pages/ProductsPage";
 import { GET_ALL_BRANDS_QUERY } from "@/query/brand";
 import { getTranslations } from "next-intl/server";
 import { notFound } from "next/navigation";
 
+import {
+  type ListSearchParams,
+  getInitialProductList
+} from "@/lib/productList";
 import { getQuery } from "@/lib/server";
 import { getLocale } from "@/utils/helpers";
 import { buildAlternates } from "@/utils/seo/alternates";
@@ -13,9 +17,11 @@ import { Category } from "@/utils/types";
 export const dynamic = "force-dynamic";
 
 export default async function Hookah({
-  params
+  params,
+  searchParams
 }: {
   params: { locale: "uk" | "ru" };
+  searchParams: ListSearchParams;
 }) {
   const t = await getTranslations({
     locale: getLocale(params),
@@ -28,13 +34,20 @@ export default async function Hookah({
   });
   const tFAQ = await getTranslations({ locale, namespace: "Hookah.Main" });
 
-  const { error, data, loading } = await getQuery({
-    params,
-    query: GET_ALL_BRANDS_QUERY,
-    variables: {
+  const [{ error, data, loading }, initialList] = await Promise.all([
+    getQuery({
+      params,
+      query: GET_ALL_BRANDS_QUERY,
+      variables: {
+        category: Category.HOOKAH
+      }
+    }),
+    getInitialProductList({
+      locale: params.locale,
+      searchParams,
       category: Category.HOOKAH
-    }
-  });
+    })
+  ]);
 
   if (error) notFound();
 
@@ -77,6 +90,7 @@ export default async function Hookah({
     <>
       <Head structuredData={faqSchema} breadcrumbsJsonLd={breadcrumbsJsonLd} />
       <ProductsPage
+        initialList={initialList}
         loading={loading}
         label={t("title")}
         list={data.brands.data}

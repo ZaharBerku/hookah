@@ -1,5 +1,5 @@
-import { Head } from "@/componets/molecules";
-import { HookahProductPage } from "@/componets/pages";
+import { Head } from "@/componets/molecules/Head";
+import { HookahProductPage } from "@/componets/pages/HookahProductPage";
 import { GET_HOOKAH_PRODUCT_BY_COMPOSITE_ID_QUERY } from "@/query/hookah";
 import { getTranslations } from "next-intl/server";
 import { notFound } from "next/navigation";
@@ -7,6 +7,7 @@ import { notFound } from "next/navigation";
 import { getQuery } from "@/lib/server";
 import { getLocale } from "@/utils/helpers";
 import { replaceS3WithCDN } from "@/utils/helpers/replaceS3WithCDN";
+import { withDescriptionHtml } from "@/utils/markdown";
 import { buildAlternates } from "@/utils/seo/alternates";
 import { getProductPath } from "@/utils/seo/productPath";
 
@@ -136,7 +137,10 @@ export default async function HookahProduct({
   return (
     <>
       <Head structuredData={jsonLd} breadcrumbsJsonLd={breadcrumbsJsonLd} />
-      <HookahProductPage data={data.products.data?.at(0)} loading={loading} />
+      <HookahProductPage
+        data={withDescriptionHtml(data.products.data?.at(0))}
+        loading={loading}
+      />
     </>
   );
 }

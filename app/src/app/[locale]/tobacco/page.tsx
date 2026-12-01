@@ -1,10 +1,14 @@
-import { Head } from "@/componets/molecules";
+import { Head } from "@/componets/molecules/Head";
 import { SectionFAQ } from "@/componets/organisms/SectionFAQ";
-import { ProductsPage } from "@/componets/pages";
+import { ProductsPage } from "@/componets/pages/ProductsPage";
 import { GET_ALL_BRANDS_QUERY } from "@/query/brand";
 import { getTranslations } from "next-intl/server";
 import { notFound } from "next/navigation";
 
+import {
+  type ListSearchParams,
+  getInitialProductList
+} from "@/lib/productList";
 import { getQuery } from "@/lib/server";
 import { getLocale } from "@/utils/helpers";
 import { buildAlternates } from "@/utils/seo/alternates";
@@ -59,9 +63,11 @@ export async function generateMetadata({
 }
 
 export default async function TobaccoPage({
-  params
+  params,
+  searchParams
 }: {
   params: { locale: "uk" | "ru" };
+  searchParams: ListSearchParams;
 }) {
   const locale = getLocale(params);
   const tFAQ = await getTranslations({ locale, namespace: "Tobacco.Main" });
@@ -74,13 +80,20 @@ export default async function TobaccoPage({
     namespace: "Breadcrumb"
   });
 
-  const { error, data } = await getQuery({
-    params,
-    query: GET_ALL_BRANDS_QUERY,
-    variables: {
+  const [{ error, data }, initialList] = await Promise.all([
+    getQuery({
+      params,
+      query: GET_ALL_BRANDS_QUERY,
+      variables: {
+        category: Category.TOBACCO
+      }
+    }),
+    getInitialProductList({
+      locale: params.locale,
+      searchParams,
       category: Category.TOBACCO
-    }
-  });
+    })
+  ]);
 
   if (error) notFound();
 
@@ -124,6 +137,7 @@ export default async function TobaccoPage({
     <>
       <Head structuredData={faqSchema} breadcrumbsJsonLd={breadcrumbsJsonLd} />
       <ProductsPage
+        initialList={initialList}
         loading={false}
         label={t("title")}
         list={data.brands.data}

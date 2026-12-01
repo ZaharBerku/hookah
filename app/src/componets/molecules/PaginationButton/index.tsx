@@ -1,4 +1,5 @@
-import { Button, Icon } from "@/componets/atoms";
+import { Button } from "@/componets/atoms/Button";
+import { Icon } from "@/componets/atoms/Icon";
 import clsx from "clsx";
 import { FC } from "react";
 

@@ -1,18 +1,33 @@
 "use client";
 
 import { Menu } from "@/componets/molecules";
+import Autoplay from "embla-carousel-autoplay";
+import useEmblaCarousel from "embla-carousel-react";
 import { useTranslations } from "next-intl";
-import "swiper/css";
-import "swiper/css/pagination";
-import { Pagination, Autoplay } from "swiper/modules";
-import { Swiper, SwiperSlide } from "swiper/react";
+import { useEffect, useState } from "react";
 
 import FirstSlide from "./FirstSlide";
 import SecondSlide from "./SecondSlide";
 import ThirdSlide from "./ThirdSlide";
 
+const SLIDES = [FirstSlide, SecondSlide, ThirdSlide];
+
 const MainSlider = () => {
   const t = useTranslations("Home.Main.Hero");
+  const [viewportRef, carousel] = useEmblaCarousel({ loop: true }, [
+    Autoplay({ delay: 5000, stopOnInteraction: false })
+  ]);
+  const [selected, setSelected] = useState(0);
+
+  useEffect(() => {
+    if (!carousel) return;
+    const handleSelect = () => setSelected(carousel.selectedScrollSnap());
+    carousel.on("select", handleSelect);
+    return () => {
+      carousel.off("select", handleSelect);
+    };
+  }, [carousel]);
+
   return (
     <section className="flex gap-10 w-full relative">
       <div className="relative hidden lg:block max-w-74 w-full">
@@ -21,44 +36,29 @@ const MainSlider = () => {
         />
       </div>
 
-      <Swiper
-        initialSlide={0}
-        autoHeight
-        slidesPerView={1}
-        pagination={{ clickable: true, bulletElement: "button" }}
-        onPaginationUpdate={(swiper) => {
-          swiper.pagination.bullets.forEach((bullet, index) => {
-            bullet.setAttribute("type", "button");
-            bullet.setAttribute(
-              "aria-label",
-              t("goToSlide", { slide: index + 1 })
-            );
-            if (index === swiper.realIndex) {
-              bullet.setAttribute("aria-current", "true");
-            } else {
-              bullet.removeAttribute("aria-current");
-            }
-          });
-        }}
-        loop
-        autoplay={{
-          delay: 5000,
-          disableOnInteraction: false
-        }}
-        spaceBetween={20}
-        modules={[Autoplay, Pagination]}
-        className="mySwiper"
-      >
-        <SwiperSlide className="aspect-[8/3]">
-          <FirstSlide />
-        </SwiperSlide>
-        <SwiperSlide className="aspect-[8/3]">
-          <SecondSlide />
-        </SwiperSlide>
-        <SwiperSlide className="aspect-[8/3]">
-          <ThirdSlide />
-        </SwiperSlide>
-      </Swiper>
+      <div ref={viewportRef} className="hero-slider">
+        <div className="hero-slider__track">
+          {SLIDES.map((Slide, index) => (
+            <div key={index} className="hero-slider__slide">
+              <div className="hero-slider__frame aspect-[8/3]">
+                <Slide />
+              </div>
+            </div>
+          ))}
+        </div>
+        <div className="hero-slider__dots">
+          {SLIDES.map((_, index) => (
+            <button
+              key={index}
+              type="button"
+              className="hero-slider__dot"
+              aria-label={t("goToSlide", { slide: index + 1 })}
+              aria-current={index === selected ? "true" : undefined}
+              onClick={() => carousel?.scrollTo(index)}
+            />
+          ))}
+        </div>
+      </div>
     </section>
   );
 };

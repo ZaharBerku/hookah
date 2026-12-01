@@ -1,5 +1,10 @@
-import { Footer, Wrapper, Button, List, Icon } from "@/componets/atoms";
-import { Logo, SocialButton } from "@/componets/molecules";
+import { Button } from "@/componets/atoms/Button";
+import { Footer } from "@/componets/atoms/Footer";
+import { Icon } from "@/componets/atoms/Icon";
+import { List } from "@/componets/atoms/List";
+import { Wrapper } from "@/componets/atoms/Wrapper";
+import { Logo } from "@/componets/molecules/Logo";
+import { SocialButton } from "@/componets/molecules/SocialButton";
 import { getTranslations } from "next-intl/server";
 import { FC } from "react";
 

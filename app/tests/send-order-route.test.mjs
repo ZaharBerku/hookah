@@ -353,12 +353,21 @@ test("the lookup after a failed create gets its own allowance", async () => {
 
 test("rejected attempts stop reaching Strapi after thirty per window", async () => {
   clientIp = "14.14.14.14";
-  mocks.get("@/lib/strapi").strapiGraphql = async (query, variables) =>
-    strapiResponse(print(query), variables);
+  let strapiCalls = 0;
+  mocks.get("@/lib/strapi").strapiGraphql = async (query, variables) => {
+    strapiCalls += 1;
+    return strapiResponse(print(query), variables);
+  };
   orderOutcome = outOfStock;
+  const outsideCalls = () =>
+    strapiCalls + claimCalls.length + markCalls.length + telegramBatches.length;
   const statuses = [];
+  let callsBeforeLimit;
   for (let index = 500; index < 532; index += 1) {
+    if (index === 530) callsBeforeLimit = outsideCalls();
     statuses.push((await post(validOrder(index))).status);
   }
   assert.deepEqual(statuses, [...Array(30).fill(409), 429, 429]);
+  assert.ok(callsBeforeLimit > 0);
+  assert.equal(outsideCalls(), callsBeforeLimit);
 });

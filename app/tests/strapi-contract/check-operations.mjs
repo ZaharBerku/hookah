@@ -256,7 +256,8 @@ for (const [name, document] of operations) {
         shapes.onlyTarget.length &&
         `${shapes.onlyTarget.length} paths returned by v5 only`
     ].filter(Boolean);
-    console.log(`ok   ${label} (${notes.join(", ")})`);
+    const status = empty.length ? "empty" : "ok   ";
+    console.log(`${status} ${label} (${notes.join(", ")})`);
   }
 
   if (!exercised) {

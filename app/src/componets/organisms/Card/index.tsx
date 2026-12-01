@@ -29,10 +29,17 @@ export interface CardProps {
   showImage?: boolean;
   imageLoading?: "eager" | "lazy";
   initiallyLoaded?: boolean;
+  imageFetchPriority?: "high";
 }
 
 const Card = memo<CardProps>(
-  ({ card, showImage = true, imageLoading, initiallyLoaded }) => {
+  ({
+    card,
+    showImage = true,
+    imageLoading,
+    initiallyLoaded,
+    imageFetchPriority
+  }) => {
     const { id, attributes } = card;
     const {
       name,
@@ -61,6 +68,7 @@ const Card = memo<CardProps>(
           showImage={showImage}
           imageLoading={imageLoading}
           initiallyLoaded={initiallyLoaded}
+          fetchPriority={imageFetchPriority}
         />
         <CardBody
           price={price}

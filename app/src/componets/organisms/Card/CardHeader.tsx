@@ -14,6 +14,7 @@ interface CardHeaderProps
     Pick<CardProps, "imageLoading" | "initiallyLoaded"> {
   formats: TFormatsObject;
   showImage: boolean;
+  fetchPriority?: CardProps["imageFetchPriority"];
 }
 
 const CardHeader: FC<CardHeaderProps> = ({
@@ -21,7 +22,8 @@ const CardHeader: FC<CardHeaderProps> = ({
   formats,
   showImage,
   imageLoading,
-  initiallyLoaded = false
+  initiallyLoaded = false,
+  fetchPriority
 }) => {
   const [isLoaded, setIsLoaded] = useState(initiallyLoaded);
 
@@ -39,6 +41,7 @@ const CardHeader: FC<CardHeaderProps> = ({
           alt={image.alt}
           sizes={CARD_IMAGE_SIZES}
           loading={imageLoading}
+          fetchPriority={fetchPriority}
           setIsLoaded={setIsLoaded}
           isLoaded={isLoaded}
         />

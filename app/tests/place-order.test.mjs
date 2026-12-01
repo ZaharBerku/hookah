@@ -1722,3 +1722,58 @@ test("a scheduled sweep reports a lookup that failed or was refused", async (t) 
   }
   assert.deepEqual(claims, []);
 });
+
+const withCreatedHook = () => {
+  const hook = { calls: 0 };
+  return {
+    hook,
+    deps: deps({
+      onOrderCreated: () => {
+        hook.calls += 1;
+      }
+    })
+  };
+};
+
+test("a newly created order runs the created hook once", async () => {
+  const { hook, deps: orderDeps } = withCreatedHook();
+  const result = await placeOrder(request(), orderDeps);
+  assert.equal(result.status, 200);
+  assert.equal(hook.calls, 1);
+});
+
+test("a replay of an existing order does not run the created hook", async () => {
+  lookupResponse = {
+    data: { orders: { data: [storedOrder().data.createOrder.data] } }
+  };
+  const { hook, deps: orderDeps } = withCreatedHook();
+  const result = await placeOrder(request(), orderDeps);
+  assert.equal(result.status, 200);
+  assert.equal(created().length, 0);
+  assert.equal(hook.calls, 0);
+});
+
+test("rejected orders do not run the created hook", async () => {
+  catalogue = { uk: [], ru: [] };
+  const missing = withCreatedHook();
+  assert.equal((await placeOrder(request(), missing.deps)).status, 409);
+  assert.equal(missing.hook.calls, 0);
+
+  const invalid = withCreatedHook();
+  assert.equal((await placeOrder({}, invalid.deps)).status, 400);
+  assert.equal(invalid.hook.calls, 0);
+});
+
+test("a failing created hook does not change the order result", async (t) => {
+  const logged = t.mock.method(console, "error", () => {});
+  const result = await placeOrder(
+    request(),
+    deps({
+      onOrderCreated: () => {
+        throw new Error("cache unavailable");
+      }
+    })
+  );
+  assert.deepEqual(result, { status: 200, body: { ok: true, notified: true } });
+  assert.equal(logged.mock.callCount(), 1);
+});

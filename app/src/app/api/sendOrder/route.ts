@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 
+import { invalidateCatalogAfterOrder } from "@/lib/catalogCache";
 import { ordersPaused } from "@/lib/ordersPaused";
 import { placeOrder } from "@/lib/placeOrder";
 import { createRateLimiter } from "@/lib/rateLimit";
@@ -92,7 +93,8 @@ export async function POST(request: NextRequest) {
       markOrderNotified(orderId, STRAPI_NOTIFICATION_TIMEOUT_MS),
     rateLimit: () => orderRateLimiter.check(getClientIp()),
     attemptLimit: () => orderAttemptLimiter.check(getClientIp()),
-    canSweep: () => Date.now() - startedAt < SWEEP_START_LIMIT_MS
+    canSweep: () => Date.now() - startedAt < SWEEP_START_LIMIT_MS,
+    onOrderCreated: invalidateCatalogAfterOrder
   });
   return NextResponse.json(result, { status, headers });
 }

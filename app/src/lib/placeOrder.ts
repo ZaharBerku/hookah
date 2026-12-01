@@ -73,6 +73,7 @@ export type OrderDeps = {
   rateLimit?: () => RateLimitResult;
   attemptLimit?: () => RateLimitResult;
   canSweep?: () => boolean;
+  onOrderCreated?: () => void;
   now?: () => Date;
 };
 
@@ -503,6 +504,13 @@ export const placeOrder = async (
         : existing
           ? await replayExistingOrder(existing)
           : await createNewOrder();
+    if (!existing && result.status === 200) {
+      try {
+        deps.onOrderCreated?.();
+      } catch (error) {
+        console.error("Order created hook failed", error);
+      }
+    }
     if (result.status !== 200 && result.body.error !== "IDEMPOTENCY_CONFLICT") {
       slot?.release();
     }

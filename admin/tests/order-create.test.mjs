@@ -10,7 +10,7 @@ import {
   captureErrorLogs,
   createOrderFixtures,
 } from "./order-fixtures.mjs";
-import { startStrapi } from "./support/strapi.mjs";
+import { SKIP_REASON, startStrapi } from "./support/strapi.mjs";
 
 const require = createRequire(import.meta.url);
 const {
@@ -838,4 +838,47 @@ test("reserving stock for a row that cannot be found fails loudly", async () => 
     reserveStockForOrder(strapi, 424242),
     /Order 424242 was not found/
   );
+});
+
+test("published_at of Strapi 4 orders is filled before Strapi deletes unpublished rows and a Strapi 5 database is left alone", { skip: SKIP_REASON }, async () => {
+  const { keepUnpublishedOrders } = require("../src/api/order/utils/unpublished-orders.js");
+  const { hooks } = require("@strapi/utils");
+  const coal = await f.catalog.coal();
+  const { data } = await f.createOrder([{ compositeId: coal.compositeId, quantity: 1 }]);
+  const table = strapi.db.metadata.get(ORDER_UID).tableName;
+  const rolledBack = new Error("rolled back");
+  const row = (db) => db(table).where("id", data.id).first("published_at", "created_at");
+
+  const startOn = async (trx) => {
+    const hook = hooks.createAsyncParallelHook();
+    const seen = [];
+    hook.register(async (context) => seen.push([context.marker, (await row(trx)).published_at]));
+    const fake = { hook: () => hook, db: { connection: trx, getSchemaName: () => "public" }, log: { info() {} } };
+    keepUnpublishedOrders(fake);
+    await hook.call({ marker: "sync" });
+    return seen;
+  };
+
+  await assert.rejects(
+    f.db.transaction(async (trx) => {
+      await trx(table).where("id", data.id).update({ published_at: null });
+      await trx.raw("alter table ?? rename column document_id to v4_document_id", [table]);
+      const [[marker, seenPublishedAt]] = await startOn(trx);
+      assert.equal(marker, "sync");
+      const filled = await row(trx);
+      assert.equal(new Date(seenPublishedAt).getTime(), new Date(filled.created_at).getTime());
+      throw rolledBack;
+    }),
+    rolledBack
+  );
+
+  await assert.rejects(
+    f.db.transaction(async (trx) => {
+      await trx(table).where("id", data.id).update({ published_at: null });
+      assert.deepEqual(await startOn(trx), [["sync", null]]);
+      throw rolledBack;
+    }),
+    rolledBack
+  );
+  assert.notEqual((await row(f.db)).published_at, null);
 });

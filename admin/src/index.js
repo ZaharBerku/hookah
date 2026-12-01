@@ -6,11 +6,13 @@ const {
 const { typeDocumentMiddleware } = require("./api/type/utils/document-middleware");
 const { resolveChangeLikes } = require("./api/product/utils/likes");
 const { fillMissingStockBase } = require("./api/product/utils/stock");
+const { keepUnpublishedOrders } = require("./api/order/utils/unpublished-orders");
 
 const PRODUCT_UPDATE_AUTH = { scope: ["api::product.product.update"] };
 
 module.exports = {
   register({ strapi }) {
+    keepUnpublishedOrders(strapi);
     strapi.documents.use(productDocumentMiddleware(strapi));
     strapi.documents.use(typeDocumentMiddleware(strapi));
 

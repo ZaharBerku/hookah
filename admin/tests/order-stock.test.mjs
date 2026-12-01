@@ -16,6 +16,7 @@ const createOrderController = require("../src/api/order/controllers/order.js");
 const {
   LOCK_WAIT,
   ORDER_UID,
+  RESERVATION_MAX_AGE_MS,
   getStockItems,
   reserveStockForOrder,
 } = require("../src/api/order/utils/order-stock.js");
@@ -259,7 +260,11 @@ for (const dialect of dialects) {
             uid: ORDER_UID,
             modelName: "order",
             collectionName: orderSchema.collectionName,
-            attributes: orderSchema.attributes,
+            attributes: {
+              ...orderSchema.attributes,
+              createdAt: { type: "datetime" },
+              updatedAt: { type: "datetime" },
+            },
             lifecycles,
           },
         ]),
@@ -1465,6 +1470,34 @@ for (const dialect of dialects) {
       });
     });
 
+    test("a reservation that finishes too long after the order was inserted is rolled back", async () => {
+      const old = new Date(Date.now() - RESERVATION_MAX_AGE_MS - 5000);
+      await assertRejected(
+        createOrder([{ compositeId: COAL, quantity: 1 }], { createdAt: old }),
+        "STOCK_BUSY"
+      );
+      assert.equal((await orderRows()).length, 0);
+      assert.deepEqual(await stock(COAL), [2, 2]);
+      const recent = new Date(Date.now() - RESERVATION_MAX_AGE_MS + 30000);
+      const { id } = await createOrder([{ compositeId: COAL, quantity: 1 }], {
+        createdAt: recent,
+      });
+      assert.equal(await isReserved(id), true);
+      assert.deepEqual(await stock(COAL), [1, 1]);
+      assert.equal(RESERVATION_MAX_AGE_MS, 90 * 1000);
+    });
+
+    test("an admin restore of an old order is not limited by its age", async () => {
+      const { id } = await createOrder([{ compositeId: COAL, quantity: 1 }]);
+      await updateOrder(id, { status: CANCELLED });
+      await db("orders")
+        .where({ id })
+        .update({ created_at: new Date(Date.now() - 30 * 24 * 3600 * 1000) });
+      await updateOrder(id, { status: PROCESSING });
+      assert.equal(await isReserved(id), true);
+      assert.deepEqual(await stock(COAL), [1, 1]);
+    });
+
     test("a lock timeout rejects the order as busy and leaves no order or moved stock", async () => {
       const lockTimeout = Object.assign(new Error("lock timeout"), {
         code: "55P03",
@@ -1500,11 +1533,22 @@ for (const dialect of dialects) {
       return holder;
     };
 
+    const holdRows = async (ids) => {
+      const holder = await db.transaction();
+      await holder("products").whereIn("id", ids).forUpdate().select("id");
+      return holder;
+    };
+
+    const releaseAfter = (holder, ms) =>
+      new Promise((done) => setTimeout(done, ms)).then(() => holder.rollback());
+
     test(
       "a create blocked by a held product lock gives up within one budget for all items",
       { skip: dialect.name !== "postgres" },
       async () => {
-        const holder = await holdProductLocks(COAL, BAMBOO);
+        const first = await holdProductLocks(BAMBOO);
+        const second = await holdProductLocks(COAL);
+        const released = releaseAfter(first, 250);
         try {
           const started = Date.now();
           await withLockBudget(400, () =>
@@ -1516,13 +1560,43 @@ for (const dialect of dialects) {
               "STOCK_BUSY"
             )
           );
-          assert.ok(Date.now() - started < 1500);
+          const elapsed = Date.now() - started;
+          assert.ok(elapsed >= 350 && elapsed < 600, `${elapsed} ms`);
         } finally {
-          await holder.rollback();
+          await released;
+          await second.rollback();
         }
         assert.equal((await orderRows()).length, 0);
         assert.deepEqual(await stock(COAL), [2, 2]);
         assert.deepEqual(await stock(BAMBOO), [5, 5]);
+        await createOrder([{ compositeId: COAL, quantity: 1 }]);
+        assert.deepEqual(await stock(COAL), [1, 1]);
+      }
+    );
+
+    test(
+      "waits on several locale rows of one product share the same budget",
+      { skip: dialect.name !== "postgres" },
+      async () => {
+        const first = await holdRows([3]);
+        const second = await holdRows([4]);
+        const released = releaseAfter(first, 250);
+        try {
+          const started = Date.now();
+          await withLockBudget(400, () =>
+            assertRejected(
+              createOrder([{ compositeId: COAL, quantity: 1 }]),
+              "STOCK_BUSY"
+            )
+          );
+          const elapsed = Date.now() - started;
+          assert.ok(elapsed >= 350 && elapsed < 600, `${elapsed} ms`);
+        } finally {
+          await released;
+          await second.rollback();
+        }
+        assert.equal((await orderRows()).length, 0);
+        assert.deepEqual(await stock(COAL), [2, 2]);
         await createOrder([{ compositeId: COAL, quantity: 1 }]);
         assert.deepEqual(await stock(COAL), [1, 1]);
       }
@@ -1552,12 +1626,15 @@ for (const dialect of dialects) {
       { skip: dialect.name !== "postgres" },
       async () => {
         let seen;
+        let statementSeen;
         const connection = {
           ...db,
           transaction: (callback) =>
             db.transaction(async (trx) => {
               const result = await callback(trx);
               seen = (await trx.raw("show lock_timeout")).rows[0].lock_timeout;
+              statementSeen = (await trx.raw("show statement_timeout")).rows[0]
+                .statement_timeout;
               return result;
             }),
         };
@@ -1568,6 +1645,7 @@ for (const dialect of dialects) {
           ? Number.parseInt(seen, 10)
           : Number.parseInt(seen, 10) * 1000;
         assert.ok(seenMs > 19 * 1000 && seenMs <= 20 * 1000, seen);
+        assert.equal(seen, statementSeen);
       }
     );
 

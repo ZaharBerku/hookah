@@ -29,7 +29,8 @@ const ERROR_CODES = {
 };
 
 const LOCK_WAIT = { budgetMs: 20 * 1000 };
-const LOCK_TIMEOUT_CODE = "55P03";
+const BUSY_ERROR_CODES = new Set(["55P03", "57014"]);
+const RESERVATION_MAX_AGE_MS = 90 * 1000;
 
 const isValidQuantity = (value) =>
   Number.isInteger(value) && value > 0 && value <= MAX_ITEM_QUANTITY;
@@ -339,6 +340,7 @@ const createLockWaitLimit = (trx) => {
   return async () => {
     const remainingMs = Math.max(1, Math.floor(deadline - Date.now()));
     await trx.raw(`set local lock_timeout = ${remainingMs}`);
+    await trx.raw(`set local statement_timeout = ${remainingMs}`);
   };
 };
 
@@ -511,7 +513,7 @@ const runLockedOrder = async (strapi, orderId, action, shortageMessage) => {
       return result;
     });
   } catch (error) {
-    if (error?.code === LOCK_TIMEOUT_CODE) {
+    if (BUSY_ERROR_CODES.has(error?.code)) {
       throw new errors.ApplicationError(
         "The order or its products are being changed by another request. Try again in a moment.",
         { code: ERROR_CODES.stockBusy }
@@ -522,7 +524,15 @@ const runLockedOrder = async (strapi, orderId, action, shortageMessage) => {
   }
 };
 
+const isTooOldToReserve = (createdAt) => {
+  if (createdAt === null || createdAt === undefined) return false;
+  const age = Date.now() - new Date(createdAt).getTime();
+  return Number.isFinite(age) && age > RESERVATION_MAX_AGE_MS;
+};
+
 const reserveStockForOrder = async (strapi, orderId) => {
+  const createdAtColumn =
+    strapi.db.metadata.get(ORDER_UID).attributes.createdAt?.columnName;
   const result = await runLockedOrder(
     strapi,
     orderId,
@@ -538,6 +548,17 @@ const reserveStockForOrder = async (strapi, orderId) => {
         limitLockWait
       );
       if (shortages.length === 0) {
+        if (createdAtColumn) {
+          const { [createdAtColumn]: createdAt } = await tableOf(trx, orders)
+            .where("id", orderId)
+            .first(createdAtColumn);
+          if (isTooOldToReserve(createdAt)) {
+            throw new errors.ApplicationError(
+              "Reserving the stock took too long, the order was not created. Try again.",
+              { code: ERROR_CODES.stockBusy }
+            );
+          }
+        }
         await tableOf(trx, orders)
           .where("id", orderId)
           .update({ [orders.columns.stockReserved]: true });
@@ -623,6 +644,7 @@ const syncOrderUpdate = async (strapi, where, data) => {
 module.exports = {
   ORDER_UID,
   LOCK_WAIT,
+  RESERVATION_MAX_AGE_MS,
   CANCELLED_STATUS,
   ERROR_CODES,
   MAX_ORDER_ITEMS,

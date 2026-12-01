@@ -28,7 +28,7 @@ const lockDocumentRows = async (strapi, trx, documentId) => {
     .transacting(trx)
     .where(table.documentId, documentId)
     .orderBy("id")
-    .forUpdate()
+    .forNoKeyUpdate()
     .select("id", table.numberOf, table.stockBase);
   return rows.map((row) => ({
     id: row.id,
@@ -41,15 +41,29 @@ const currentStock = (rows) => Math.min(...rows.map((row) => row.numberOf));
 
 const stockChanged = (stock) =>
   new errors.ApplicationError(
-    `The stock of this product changed while the form was open and is now ${stock}. Nothing was saved: reload the page and set the stock again.`,
+    `The stock of this product changed while the form was open and is now ${stock}. Nothing was saved. Reload the page and set the stock again: until you reload, the stock field keeps showing the number you typed, not the real stock.`,
     { code: "STOCK_CHANGED", stock }
   );
 
 const stockBaseMissing = (stock) =>
   new errors.ApplicationError(
-    `numberOf differs from the current stock (${stock}). To keep the stock, send numberOf ${stock} or leave it out; to change it, also send stockBase ${stock}.`,
+    `The stock of this product is now ${stock} and this save does not say which stock it started from, so nothing was saved. Reload the page and set the stock again. API clients: send numberOf ${stock} or leave it out to keep the stock; to change it, also send stockBase ${stock}.`,
     { code: "STOCK_BASE_REQUIRED", stock }
   );
+
+const NEGATIVE_STOCK_MESSAGE = "numberOf must be greater than or equal to 0";
+
+const negativeStock = (value) =>
+  new errors.ValidationError(NEGATIVE_STOCK_MESSAGE, {
+    errors: [{ path: ["numberOf"], message: NEGATIVE_STOCK_MESSAGE, name: "ValidationError", value }],
+  });
+
+/** A negative stock is refused unless it is the value the product already has. */
+const assertStockAllowed = (requested, current) => {
+  if (requested !== undefined && requested < 0 && requested !== current) {
+    throw negativeStock(requested);
+  }
+};
 
 /**
  * `stockBase` is the stock the client loaded: `numberOf` changes only when the client changed
@@ -60,8 +74,9 @@ const decideStock = (rows, data) => {
   const requested = asInteger(data?.numberOf);
   if (requested === undefined || requested === stock) return stock;
   const base = asInteger(data.stockBase);
-  if (base === undefined) throw stockBaseMissing(stock);
   if (requested === base) return stock;
+  assertStockAllowed(requested, stock);
+  if (base === undefined) throw stockBaseMissing(stock);
   if (rows.some((row) => row.stockBase === base)) return requested;
   throw stockChanged(stock);
 };
@@ -89,6 +104,14 @@ const applyStock = (strapi, trx, documentId, stock) => {
     .update({ [table.numberOf]: stock, [table.stockBase]: stock });
 };
 
+const fillMissingStockBase = (strapi) => {
+  const table = columnsOf(strapi);
+  return strapi.db
+    .connection(table.tableName)
+    .whereNull(table.stockBase)
+    .update({ [table.stockBase]: strapi.db.connection.ref(table.numberOf) });
+};
+
 const patchStock = (entry, stock) => {
   for (const key of ["numberOf", "stockBase"]) {
     if (entry && key in entry) {
@@ -107,6 +130,8 @@ const isBusyError = (error) => BUSY_ERROR_CODES.has(error?.code);
 
 module.exports = {
   asInteger,
+  assertStockAllowed,
+  fillMissingStockBase,
   lockDocumentRows,
   currentStock,
   decideStock,

@@ -2,6 +2,7 @@
 
 const {
   asInteger,
+  assertStockAllowed,
   lockDocumentRows,
   currentStock,
   decideStock,
@@ -183,6 +184,7 @@ const onCreate = (strapi) => async (context, next) =>
     data.odId = odId;
     data.compositeId = compositeIdOf(odId, data.slug);
     const stock = asInteger(data.numberOf);
+    assertStockAllowed(stock);
     if (stock !== undefined) {
       setStockData(data, stock);
     }
@@ -199,8 +201,17 @@ const onCreate = (strapi) => async (context, next) =>
     return result;
   });
 
+const sourceStock = async (strapi, documentId) => {
+  const rows = await strapi.db.query(PRODUCT_UID).findMany({ select: ["numberOf"], where: { documentId } });
+  return rows.length > 0 ? Math.min(...rows.map((row) => Number(row.numberOf) || 0)) : undefined;
+};
+
 const onClone = (strapi) => async (context, next) =>
   strapi.db.transaction(async ({ trx }) => {
+    const requested = asInteger(context.params.data?.numberOf);
+    if (requested !== undefined && requested < 0) {
+      assertStockAllowed(requested, await sourceStock(strapi, context.params.documentId));
+    }
     const result = await next();
     if (!result?.documentId) {
       return result;
@@ -231,13 +242,7 @@ const onClone = (strapi) => async (context, next) =>
         }
       }
     }
-    await keepStockEqual(
-      strapi,
-      trx,
-      result.documentId,
-      asInteger(context.params.data?.numberOf),
-      result.entries ?? []
-    );
+    await keepStockEqual(strapi, trx, result.documentId, requested, result.entries ?? []);
     return result;
   });
 

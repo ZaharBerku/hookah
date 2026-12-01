@@ -172,17 +172,17 @@ export async function startStrapi({ name = "app", listen = false, env = {}, serv
 }
 
 /** Creates a super admin and returns a fetch helper for the admin API. */
-export async function adminClient(strapi, url) {
-  const email = `admin-${Date.now()}@example.com`;
+export async function adminClient(strapi, url, { role } = {}) {
+  const email = `admin-${Date.now()}-${randomBytes(4).toString("hex")}@example.com`;
   const password = "Test-password-1";
-  const superAdminRole = await strapi.service("admin::role").getSuperAdmin();
+  const roleId = role ?? (await strapi.service("admin::role").getSuperAdmin()).id;
   await strapi.service("admin::user").create({
     email,
     firstname: "Test",
     lastname: "Admin",
     password,
     isActive: true,
-    roles: [superAdminRole.id],
+    roles: [roleId],
   });
   const login = await fetch(`${url}/admin/login`, {
     method: "POST",

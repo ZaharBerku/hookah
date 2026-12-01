@@ -4,6 +4,7 @@ export type TypographyProps = HTMLAttributes<
   HTMLParagraphElement | HTMLHeadingElement
 > & {
   tag?: TypographyTag;
+  variant?: TypographyTag;
   text?: string;
 };
 

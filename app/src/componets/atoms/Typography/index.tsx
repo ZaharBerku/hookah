@@ -8,6 +8,7 @@ import type { TypographyProps } from "./index.types";
 
 const Typography: FC<TypographyProps> = ({
   tag = "p",
+  variant,
   text = null,
   className,
   ...props
@@ -17,7 +18,7 @@ const Typography: FC<TypographyProps> = ({
     <Component
       tag={tag}
       insideContent={text}
-      className={clsx(sizes[tag], className)}
+      className={clsx(sizes[variant ?? tag], className)}
       {...props}
     />
   );

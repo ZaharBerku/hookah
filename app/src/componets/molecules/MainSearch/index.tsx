@@ -109,6 +109,7 @@ const MainSearch = () => {
           list: "h-[calc(100dvh-81px)] md:h-auto !max-h-max md:!max-h-60 !fixed md:!absolute !inset-0 md:!inset-auto md:!left-0 !top-[81px] md:!top-full !mt-0 md:!my-1 !border-0 md:!border"
         }}
         placeholder={t("placeholder")}
+        emptyText={t("nothingFound")}
         sideElements={{
           right: (
             <Button

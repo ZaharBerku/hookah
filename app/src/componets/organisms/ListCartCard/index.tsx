@@ -26,6 +26,7 @@ const ListCartCard: FC<ListCartCardProps> = observer(
     const router = useRouter();
     const { cart } = useStores();
     const t = useTranslations("Cart");
+    const tCheckOut = useTranslations("CheckOut");
 
     const handleBack = () => {
       router.push("/");
@@ -86,7 +87,7 @@ const ListCartCard: FC<ListCartCardProps> = observer(
               color="second"
               className="border-black border-opacity-30 px-15 "
             >
-              Повернутись до покупок
+              {tCheckOut("backToShopping")}
             </Button>
           </div>
         )}

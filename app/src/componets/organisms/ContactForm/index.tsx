@@ -146,6 +146,7 @@ const ContactForm: FC<ContactFormProps> = ({ formik }) => {
           isLoading={list.isLoading}
           full
           options={list.data}
+          emptyText={t("nothingFound")}
           isRequred
           onChange={handleChangeCity}
           setOpen={(open) => {
@@ -165,6 +166,7 @@ const ContactForm: FC<ContactFormProps> = ({ formik }) => {
           isLoading={listWarehouses.isLoading}
           full
           options={listWarehouses.data}
+          emptyText={t("nothingFound")}
           isRequred
           setOpen={(open) => {
             if (open) {

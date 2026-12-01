@@ -1,7 +1,7 @@
 "use client";
 
 import debounce from "debounce";
-import { useState, useCallback } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 
 interface AsyncListOptions<T> {
   initialQuery?: any;
@@ -23,27 +23,40 @@ const useAsyncList = <T,>({
   const [isLoading, setIsLoading] = useState(false);
   const [error, setError] = useState<Error | null>(null);
 
-  const debouncedFetch = useCallback(
-    debounce(async (query: any) => {
-      setIsLoading(true);
-      try {
-        const data = await asyncFunction({ ...initialQuery, ...query });
-        setData(data);
-        setError(null);
-      } catch (err) {
-        setError(err as Error);
-      } finally {
-        setIsLoading(false);
-      }
-    }, 700),
+  const debouncedFetch = useMemo(
+    () =>
+      debounce(async (query: any) => {
+        setIsLoading(true);
+        try {
+          const data = await asyncFunction({ ...initialQuery, ...query });
+          setData(data);
+          setError(null);
+        } catch (err) {
+          setError(err as Error);
+        } finally {
+          setIsLoading(false);
+        }
+      }, 700),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
     []
+  );
+
+  useEffect(() => () => debouncedFetch.clear(), [debouncedFetch]);
+
+  // debounce throws when one pending call is reached through different `this` values,
+  // and callers invoke `list.fetch()` on a new object every render.
+  const fetch = useCallback(
+    (query: any) => {
+      debouncedFetch(query);
+    },
+    [debouncedFetch]
   );
 
   return {
     data,
     isLoading,
     error,
-    fetch: debouncedFetch
+    fetch
   };
 };
 export { useAsyncList };

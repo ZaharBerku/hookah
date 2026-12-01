@@ -11,7 +11,7 @@ import { useFormik } from "formik";
 import { observer } from "mobx-react-lite";
 import { useLocale, useTranslations } from "next-intl";
 import dynamic from "next/dynamic";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { toast } from "react-hot-toast";
 import { z } from "zod";
 import { toFormikValidationSchema } from "zod-formik-adapter";
@@ -30,16 +30,17 @@ const ALREADY_ACCEPTED_TOAST_MS = 10_000;
 
 const phoneRegex = /^(\+380)\s\d{2}\s\d{3}\s\d{2}\s\d{2}$/;
 
-const Schema = z.object({
-  name: z.string({ required_error: "Поле є обов'язкове" }).trim(),
-  lastName: z.string({ required_error: "Поле є обов'язкове" }).trim(),
-  city: z.string({ required_error: "Поле є обов'язкове" }),
-  phone: z
-    .string({ required_error: "Поле є обов'язкове" })
-    .min(5, "Поле є обов'язкове")
-    .regex(phoneRegex, "Формат номера не вірний"),
-  warehouses: z.string({ required_error: "Поле є обов'язкове" })
-});
+const createSchema = (messages: { required: string; phoneFormat: string }) =>
+  z.object({
+    name: z.string({ required_error: messages.required }).trim(),
+    lastName: z.string({ required_error: messages.required }).trim(),
+    city: z.string({ required_error: messages.required }),
+    phone: z
+      .string({ required_error: messages.required })
+      .min(5, messages.required)
+      .regex(phoneRegex, messages.phoneFormat),
+    warehouses: z.string({ required_error: messages.required })
+  });
 
 const OrderAmount = dynamic(() => import("../organisms/OrderAmount"), {
   ssr: false,
@@ -197,10 +198,21 @@ const CheckoutPage = observer(({ ordersPaused = false }: CheckoutPageProps) => {
     }
   };
 
+  const validationSchema = useMemo(
+    () =>
+      toFormikValidationSchema(
+        createSchema({
+          required: t("ContactForm.errors.required"),
+          phoneFormat: t("ContactForm.errors.phoneFormat")
+        })
+      ),
+    [t]
+  );
+
   const formik = useFormik({
     initialValues,
     onSubmit: handleSubmit,
-    validationSchema: toFormikValidationSchema(Schema)
+    validationSchema
   });
 
   useEffect(() => {

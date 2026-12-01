@@ -3,7 +3,8 @@
     "Header": {
       "Search": {
         "placeholder": "Я шукаю...",
-        "button": "Пошук"
+        "button": "Пошук",
+        "nothingFound": "Нічого не знайдено"
       }
     },
     "Main": {
@@ -1877,7 +1878,6 @@
                 "link": "/accessory/personalni-mundshtuki/lavart"
               }
             ]
-            
           },
           {
             "name": "Мундштуки",
@@ -1903,7 +1903,13 @@
       "text": "Дивитись всі"
     },
     "Promocode": {
-      "text": "Застосувати"
+      "text": "Застосувати",
+      "activated": "Промокод був активований",
+      "activatedToast": "Промокод був активований! 🔥",
+      "invalid": "Промокод не дійсний",
+      "minAmount": "Мін. сума замовлення для активації промокоду ₴{amount}",
+      "placeholder": "Промокод",
+      "label": "Ваш промокод"
     },
     "Order": {
       "text": "Замовити"
@@ -2028,8 +2034,11 @@
       "lastName": "Вкажіть призвіще",
       "phone": "Вкажіть телефон",
       "city": "Вкажіть населений пункт",
-      "warehouses": "Вкажіть адресу НП"
-    }
+      "warehouses": "Вкажіть адресу НП",
+      "required": "Поле є обов'язкове",
+      "phoneFormat": "Формат номера не вірний"
+    },
+    "nothingFound": "Нічого не знайдено"
   },
   "OrderAmount": {
     "labels": {

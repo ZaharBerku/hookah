@@ -21,6 +21,7 @@ const Autocomplete = forwardRef<HTMLInputElement, AutocompleteProps>(
       isRequred,
       sideElements = {},
       options,
+      emptyText,
       handleOptionClick,
       onChange,
       isLoading,
@@ -212,7 +213,7 @@ const Autocomplete = forwardRef<HTMLInputElement, AutocompleteProps>(
                     })
                   ) : (
                     <li className="px-4 py-2 hover:bg-gray-100 cursor-pointer">
-                      Нічого не знайдено
+                      {emptyText}
                     </li>
                   )}
                 </ul>

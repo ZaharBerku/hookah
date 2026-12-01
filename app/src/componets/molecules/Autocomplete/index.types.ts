@@ -4,6 +4,7 @@ import { Classes, OptionsType } from "@/utils/types";
 
 export type AutocompleteProps = ComponentProps<"input"> & {
   options: OptionsType[];
+  emptyText: string;
   selectOption?: OptionsType;
   handleOptionClick?: (option: OptionsType) => void;
   id?: string;

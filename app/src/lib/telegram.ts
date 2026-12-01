@@ -6,6 +6,9 @@ import { env } from "@/utils/config";
 
 export const NOTIFY_TIMEOUT_MS = 8000;
 
+export const telegramConfigured = () =>
+  Boolean(env.SESSION_TOKEN && env.API_ID && env.API_HASH && env.CHANNEL_ID);
+
 type SharedClient = {
   client: TelegramClient;
   inFlight: number;

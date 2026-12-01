@@ -55,17 +55,17 @@ const PromocodeField: FC<PromocodeFieldProps> = () => {
           setIsPromocodeActive(isPromocodeActive);
         } else {
           setErrorMessage(
-            `Мін. сума замовлення для активації промокоду ₴${promocode.minAmount}`
+            t("minAmount", { amount: String(promocode.minAmount) })
           );
         }
         if (!initValue) {
-          toast.success("Промокод був активований! 🔥");
+          toast.success(t("activatedToast"));
         }
       }
     } else {
       cart.setPromocode(null);
       deleteCookie(cookiesKeys.promocode);
-      setErrorMessage("Промокод не дійсний");
+      setErrorMessage(t("invalid"));
     }
   };
 
@@ -83,13 +83,9 @@ const PromocodeField: FC<PromocodeFieldProps> = () => {
       onChange={handleChange}
       name={"name"}
       helperText={
-        errorMessage
-          ? errorMessage
-          : isPromocodeActive
-            ? "Промокод був активований"
-            : ""
+        errorMessage ? errorMessage : isPromocodeActive ? t("activated") : ""
       }
-      placeholder="Промокод"
+      placeholder={t("placeholder")}
       classes={{
         containerInput: clsx("gap-3 pr-0 !rounded-md", {
           "!border-sour": value && isPromocodeActive
@@ -111,7 +107,7 @@ const PromocodeField: FC<PromocodeFieldProps> = () => {
           </Button>
         )
       }}
-      label={"Ваш промокод"}
+      label={t("label")}
       full
     />
   );

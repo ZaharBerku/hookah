@@ -6,6 +6,7 @@ import { getTranslations } from "next-intl/server";
 
 import {
   type ListSearchParams,
+  canonicalListPage,
   getInitialProductList
 } from "@/lib/productList";
 import { getCachedQuery } from "@/lib/server";
@@ -20,16 +21,22 @@ export async function generateStaticParams() {
 }
 
 export async function generateMetadata({
-  params
+  params,
+  searchParams
 }: {
   params: { locale: "uk" | "ru" };
+  searchParams: ListSearchParams;
 }) {
   const locale = getLocale(params);
   const t = await getTranslations({ locale, namespace: "Tobacco.Metadata" });
   return {
     title: t("title"),
     description: t("description"),
-    alternates: buildAlternates(locale, `tobacco`),
+    alternates: buildAlternates(
+      locale,
+      `tobacco`,
+      canonicalListPage(searchParams)
+    ),
     openGraph: {
       title: t("title"),
       description: t("description"),

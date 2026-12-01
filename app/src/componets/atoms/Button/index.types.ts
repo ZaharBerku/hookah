@@ -24,13 +24,22 @@ type LinkComponentProps = CommonProps &
     disabled?: boolean;
   });
 
+type AnchorComponentProps = CommonProps &
+  (AnchorHTMLAttributes<HTMLAnchorElement> & {
+    as: "a";
+    href: string;
+  });
+
 type ButtonComponentProps = CommonProps &
   (ButtonHTMLAttributes<HTMLButtonElement> & {
     as?: "button";
     href?: never;
   });
 
-export type ButtonProps = ButtonComponentProps | LinkComponentProps;
+export type ButtonProps =
+  | ButtonComponentProps
+  | LinkComponentProps
+  | AnchorComponentProps;
 
 export type Color = "default" | "second" | "accent" | "transparent";
 export type Size = "xs" | "sm" | "md" | "lg" | "xl" | "none";

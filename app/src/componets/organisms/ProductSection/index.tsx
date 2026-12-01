@@ -2,8 +2,9 @@
 
 import { Button, Icon } from "@/componets/atoms";
 import { WrapperActionsProduct } from "@/hoc";
+import clsx from "clsx";
 import { useTranslations } from "next-intl";
-import { FC, useState } from "react";
+import { FC, MouseEvent, useState } from "react";
 
 import { ProductList } from "../ProductList";
 
@@ -11,20 +12,25 @@ interface ProductSectionProps {
   data: any;
   fetchPaginationProduct?: () => Promise<void>;
   paginationData?: any;
+  pageHref?: (page: number) => string;
 }
 
 interface ButtonMoreProps {
   fetchPaginationProduct: () => Promise<void>;
+  href?: string;
 }
 
-const ButtonMore: FC<ButtonMoreProps> = ({ fetchPaginationProduct }) => {
+const ButtonMore: FC<ButtonMoreProps> = ({ fetchPaginationProduct, href }) => {
   const [isLoadingPaginationProducts, setIsLoadingPaginationProducts] =
     useState(false);
   const t = useTranslations();
   const handleClickMore = async () => {
     setIsLoadingPaginationProducts(true);
-    await fetchPaginationProduct();
-    setIsLoadingPaginationProducts(false);
+    try {
+      await fetchPaginationProduct();
+    } finally {
+      setIsLoadingPaginationProducts(false);
+    }
   };
 
   if (isLoadingPaginationProducts) {
@@ -32,6 +38,24 @@ const ButtonMore: FC<ButtonMoreProps> = ({ fetchPaginationProduct }) => {
       <div className="flex justify-center items-center py-4">
         <Icon type="SpinnerIcon" className="w-20 h-20 animate-spin" />
       </div>
+    );
+  }
+
+  if (href) {
+    return (
+      <Button
+        as="a"
+        href={href}
+        onClick={(event: MouseEvent<HTMLAnchorElement>) => {
+          if (event.metaKey || event.ctrlKey || event.shiftKey) return;
+          event.preventDefault();
+          handleClickMore();
+        }}
+        className="md:max-w-49 w-full !h-14"
+        color="second"
+      >
+        {t("Button.More.text")}
+      </Button>
     );
   }
 
@@ -47,10 +71,65 @@ const ButtonMore: FC<ButtonMoreProps> = ({ fetchPaginationProduct }) => {
   );
 };
 
+const PAGE_WINDOW = 2;
+
+const pageNumbers = (current: number, count: number) => {
+  const pages: (number | null)[] = [];
+  for (let page = 1; page <= count; page++) {
+    const nearCurrent = Math.abs(page - current) <= PAGE_WINDOW;
+    if (page === 1 || page === count || nearCurrent) pages.push(page);
+    else if (pages.at(-1) !== null) pages.push(null);
+  }
+  return pages;
+};
+
+interface PaginationLinksProps {
+  current: number;
+  count: number;
+  pageHref: (page: number) => string;
+}
+
+const PaginationLinks: FC<PaginationLinksProps> = ({
+  current,
+  count,
+  pageHref
+}) => {
+  const t = useTranslations();
+  return (
+    <nav aria-label={t("Pagination.label")}>
+      <ul className="flex flex-wrap justify-center items-center gap-2">
+        {pageNumbers(current, count).map((page, index) =>
+          page === null ? (
+            <li key={`gap-${index}`} aria-hidden="true" className="px-1">
+              …
+            </li>
+          ) : (
+            <li key={page}>
+              <a
+                href={pageHref(page)}
+                aria-current={page === current ? "page" : undefined}
+                className={clsx(
+                  "flex items-center justify-center min-w-10 h-10 px-2 rounded-lg border text-sm select-none",
+                  page === current
+                    ? "bg-black border-black text-white"
+                    : "bg-white border-primary-base text-black md:hover:bg-black md:hover:border-black md:hover:text-white"
+                )}
+              >
+                {page}
+              </a>
+            </li>
+          )
+        )}
+      </ul>
+    </nav>
+  );
+};
+
 const ProductSection: FC<ProductSectionProps> = ({
   data,
   fetchPaginationProduct,
-  paginationData
+  paginationData,
+  pageHref
 }) => {
   const t = useTranslations();
   if (!data?.length) {
@@ -69,8 +148,18 @@ const ProductSection: FC<ProductSectionProps> = ({
       )}
       {paginationData?.page !== paginationData?.pageCount &&
         fetchPaginationProduct && (
-          <ButtonMore fetchPaginationProduct={fetchPaginationProduct} />
+          <ButtonMore
+            fetchPaginationProduct={fetchPaginationProduct}
+            href={pageHref?.(paginationData.page + 1)}
+          />
         )}
+      {pageHref && paginationData?.pageCount > 1 && (
+        <PaginationLinks
+          current={paginationData.page}
+          count={paginationData.pageCount}
+          pageHref={pageHref}
+        />
+      )}
     </div>
   );
 };

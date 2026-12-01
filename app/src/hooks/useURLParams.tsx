@@ -9,6 +9,7 @@ const useURLParams = () => {
     paramValue?: any[] | string | boolean | number
   ) => {
     const current = new URLSearchParams(Array.from(searchParams.entries()));
+    current.delete("page");
 
     if (Array.isArray(paramValue)) {
       if (paramValue.length > 0) {

@@ -1,4 +1,5 @@
 import type { DocumentNode } from "graphql";
+import { notFound } from "next/navigation";
 
 import { cachedQuery } from "@/lib/server";
 import {
@@ -6,7 +7,8 @@ import {
   type ListFilters,
   buildListFilters,
   listKey,
-  parseFilterParams
+  parseFilterParams,
+  parseListPage
 } from "@/utils/catalog/filters";
 import { fetchProductPage, listSplit } from "@/utils/catalog/productPage";
 import { getLocale } from "@/utils/helpers";
@@ -37,14 +39,17 @@ const toEntries = (searchParams: ListSearchParams = {}) =>
     return typeof last === "string" ? [[key, last] as [string, string]] : [];
   });
 
-export const getInitialProductList = async ({
+const PAST_LAST_PAGE = Symbol("past last page");
+
+const loadInitialList = async ({
   locale,
   searchParams,
   query,
   timeoutMs = 3000,
   ...route
-}: InitialProductListInput): Promise<InitialProductList | null> => {
+}: InitialProductListInput) => {
   let timer: ReturnType<typeof setTimeout> | undefined;
+  const page = parseListPage(searchParams?.page);
   try {
     const currentLocale = getLocale({ locale });
     const filters = buildListFilters({
@@ -57,6 +62,7 @@ export const getInitialProductList = async ({
           (await cachedQuery({ query, variables })).data,
         locale: currentLocale,
         filters,
+        page,
         query,
         split: listSplit(route.category)
       }),
@@ -64,6 +70,9 @@ export const getInitialProductList = async ({
         timer = setTimeout(() => resolve(null), timeoutMs);
       })
     ]);
+    if (page > 1 && result && page > result.pagination?.pageCount) {
+      return PAST_LAST_PAGE;
+    }
     if (!result?.pagination || !result.products?.every(isRenderable)) {
       return null;
     }
@@ -78,3 +87,18 @@ export const getInitialProductList = async ({
     clearTimeout(timer);
   }
 };
+
+export const getInitialProductList = async (
+  input: InitialProductListInput
+): Promise<InitialProductList | null> => {
+  const list = await loadInitialList(input);
+  if (list === PAST_LAST_PAGE) notFound();
+  return list;
+};
+
+// Only a clean page URL is its own canonical; filtered lists point at the
+// unfiltered first page.
+export const canonicalListPage = (searchParams: ListSearchParams = {}) =>
+  Object.keys(parseFilterParams(toEntries(searchParams))).length
+    ? 1
+    : parseListPage(searchParams.page);

@@ -513,8 +513,8 @@ const syncOrderUpdate = async (strapi, where, data) => {
     "Cannot restore the order, not enough stock"
   );
   if (result === null) return;
-  delete data.order;
-  delete data.status;
+  if (hasItems) delete data.order;
+  if (nextStatus !== undefined) delete data.status;
 };
 
 module.exports = {

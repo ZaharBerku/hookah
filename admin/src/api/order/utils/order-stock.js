@@ -29,7 +29,7 @@ const ERROR_CODES = {
 };
 
 const LOCK_WAIT = { budgetMs: 20 * 1000 };
-const BUSY_ERROR_CODES = new Set(["55P03", "57014"]);
+const BUSY_ERROR_CODES = new Set(["55P03", "57014", "40P01"]);
 const RESERVATION_MAX_AGE_MS = 90 * 1000;
 const RESERVATION_CLOCK = { now: () => Date.now() };
 
@@ -60,6 +60,7 @@ const VARCHAR_FIELDS = [
   "phoneNumber",
   "idempotencyKey",
   "requestHash",
+  "promocode",
 ];
 
 const validateColumnLimits = (data) => {

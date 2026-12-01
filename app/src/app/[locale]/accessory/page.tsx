@@ -3,6 +3,7 @@ import { ProductsPage } from "@/componets/pages/ProductsPage";
 import { GET_TYPES_BY_CATEGORY_QUERY } from "@/query/type";
 import { getTranslations } from "next-intl/server";
 
+import { categoryMetadataText } from "@/lib/categoryPrice";
 import {
   type ListSearchParams,
   canonicalListPage,
@@ -67,17 +68,21 @@ export async function generateMetadata({
 }) {
   const locale = locales.includes(params.locale) ? params.locale : "uk";
   const t = await getTranslations({ locale, namespace: "Accessory.Metadata" });
+  const { title, description } = await categoryMetadataText(
+    Category.ACCESSORY,
+    t
+  );
   return {
-    title: t("title"),
-    description: t("description"),
+    title,
+    description,
     alternates: buildAlternates(
       locale,
       `accessory`,
       canonicalListPage(searchParams)
     ),
     openGraph: {
-      title: t("title"),
-      description: t("description"),
+      title,
+      description,
       siteName: t("title"),
       images: [
         {

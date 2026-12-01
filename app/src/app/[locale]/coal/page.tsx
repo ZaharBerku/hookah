@@ -4,6 +4,7 @@ import { ProductsPage } from "@/componets/pages/ProductsPage";
 import { GET_TYPES_BY_CATEGORY_QUERY } from "@/query/type";
 import { getTranslations } from "next-intl/server";
 
+import { categoryMetadataText } from "@/lib/categoryPrice";
 import {
   type ListSearchParams,
   canonicalListPage,
@@ -109,17 +110,18 @@ export async function generateMetadata({
 }) {
   const locale = getLocale(params);
   const t = await getTranslations({ locale, namespace: "Coal.Metadata" });
+  const { title, description } = await categoryMetadataText(Category.COAL, t);
   return {
-    title: t("title"),
-    description: t("description"),
+    title,
+    description,
     alternates: buildAlternates(
       locale,
       `coal`,
       canonicalListPage(searchParams)
     ),
     openGraph: {
-      title: t("title"),
-      description: t("description"),
+      title,
+      description,
       siteName: t("title"),
       images: [
         {

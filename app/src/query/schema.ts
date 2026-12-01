@@ -340,6 +340,40 @@ export const GET_PRODUCTS_RANGE_QUERY = gql`
   }
 `;
 
+export const GET_CATEGORY_MIN_PRICE_QUERY = gql`
+  query GetCategoryMinPrice(
+    $filters: ProductFiltersInput
+    $discountedFilters: ProductFiltersInput
+  ) {
+    cheapest: products(
+      locale: "uk"
+      filters: $filters
+      sort: "price:asc"
+      pagination: { limit: 1 }
+    ) {
+      data {
+        attributes {
+          price
+          discount
+        }
+      }
+    }
+    discounted: products(
+      locale: "uk"
+      filters: $discountedFilters
+      sort: "price:asc"
+      pagination: { limit: 100 }
+    ) {
+      data {
+        attributes {
+          price
+          discount
+        }
+      }
+    }
+  }
+`;
+
 export const UPDATE_LIKES_MUTATION = gql`
   mutation UpdateProductLikes($odId: Int!, $data: ProductInput!) {
     updateProductByOdId(odId: $odId, data: $data) {

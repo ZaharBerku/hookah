@@ -243,3 +243,30 @@ for (const category of ["hookah", "tobacco"]) {
     }
   });
 }
+
+test("product pages mark stock at or below zero as out of stock", async () => {
+  for (const [category, type] of [
+    ["hookah", null],
+    ["tobacco", null],
+    ["coal", "kokosove"]
+  ]) {
+    for (const [numberOf, availability, quantity] of [
+      [3, "https://schema.org/InStock", 3],
+      [0, "https://schema.org/OutOfStock", 1],
+      [-2, "https://schema.org/OutOfStock", 1]
+    ]) {
+      const product = fixture(category, type);
+      product.attributes.numberOf = numberOf;
+      product.attributes.price = 100;
+      const page = loadProduct(category, [product]);
+      const layout = await page.default(args(category, "uk"));
+      const { offers } = layout.props.children[0].props.structuredData;
+      assert.equal(
+        offers.availability,
+        availability,
+        `${category} ${numberOf}`
+      );
+      assert.equal(offers.eligibleQuantity.value, quantity);
+    }
+  }
+});

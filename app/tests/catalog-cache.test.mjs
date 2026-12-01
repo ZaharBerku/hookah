@@ -44,6 +44,11 @@ const createIncrementalCache = () => {
     },
     markStale: () => {
       for (const entry of entries.values()) entry.isStale = true;
+    },
+    invalidate: (tag) => {
+      for (const [key, entry] of entries) {
+        if (entry.ctx.tags.includes(tag)) entries.delete(key);
+      }
     }
   };
 };
@@ -62,9 +67,6 @@ const setUp = () => {
     });
   };
   const server = createLoader({
-    "@apollo/experimental-nextjs-app-support/rsc": {
-      registerApolloClient: (makeClient) => ({ getClient: makeClient })
-    },
     "@/utils/helpers": { getLocale: ({ locale }) => locale ?? "uk" }
   })(join(src, "lib/server.tsx"));
   const store = {
@@ -100,7 +102,7 @@ test.afterEach(() => {
   console.error = originalConsoleError;
 });
 
-test("catalog data is cached for five minutes per query and variables", async () => {
+test("catalog data is cached without a time limit per query and variables", async () => {
   const { getCachedQuery, calls, incrementalCache, render } = setUp();
   const brands = () =>
     getCachedQuery({
@@ -117,9 +119,10 @@ test("catalog data is cached for five minutes per query and variables", async ()
   assert.deepEqual(calls[0].body.variables, { locale: "uk", slug: "molfar" });
   assert.equal(calls[0].init.cache, "no-store");
 
-  const [{ ctx }] = [...incrementalCache.entries.values()];
-  assert.equal(ctx.revalidate, 300);
+  const [[key, { ctx }]] = [...incrementalCache.entries];
+  assert.equal(ctx.revalidate, false);
   assert.deepEqual(ctx.tags, ["strapi-catalog"]);
+  assert.match(key, /catalog-v\d+/);
 
   await render(() =>
     getCachedQuery({
@@ -231,18 +234,8 @@ const setUpProductPage = (category) => {
   return { ...context, renders };
 };
 
-const later = async (ms, callback) => {
-  const now = Date.now;
-  Date.now = () => now() + ms;
-  try {
-    return await callback();
-  } finally {
-    Date.now = now;
-  }
-};
-
 for (const category of Object.keys(PRODUCT_PAGES)) {
-  test(`${category} page returns 404 once an unpublished product's entry expires`, async () => {
+  test(`${category} page keeps an unpublished product until the catalog is refreshed`, async () => {
     const { renders, answerWith, incrementalCache } =
       setUpProductPage(category);
     for (const locale of ["uk", "ru"]) {
@@ -251,18 +244,17 @@ for (const category of Object.keys(PRODUCT_PAGES)) {
       answerWith(() => NO_PRODUCTS);
       for (const render of renders(locale)) await render();
 
-      incrementalCache.markStale();
-      await later(301_000, async () => {
-        for (const render of renders(locale)) {
-          await assert.rejects(render, isNotFound);
-        }
-      });
+      incrementalCache.invalidate("strapi-catalog");
+      for (const render of renders(locale)) {
+        await assert.rejects(render, isNotFound);
+      }
     }
   });
 }
 
-test("a missing product is cached as not found, never as an error", async () => {
-  const { renders, answerWith, calls } = setUpProductPage("tobacco");
+test("a missing product is cached as not found until the catalog is refreshed", async () => {
+  const { renders, answerWith, calls, incrementalCache } =
+    setUpProductPage("tobacco");
   answerWith(() => NO_PRODUCTS);
   for (const render of [...renders("ru"), ...renders("ru")]) {
     await assert.rejects(render, isNotFound);
@@ -271,21 +263,34 @@ test("a missing product is cached as not found, never as an error", async () => 
 
   answerWith(() => productAnswer("tobacco"));
   for (const render of renders("ru")) await assert.rejects(render, isNotFound);
-  await later(301_000, async () => {
-    for (const render of renders("ru")) await render();
-  });
+  incrementalCache.invalidate("strapi-catalog");
+  for (const render of renders("ru")) await render();
 });
 
-test("an expired product entry is still served while Strapi fails", async () => {
+test("a product page fails without caching anything while Strapi is down", async () => {
+  const { renders, answerWith, incrementalCache } = setUpProductPage("coal");
+  for (const failure of [
+    () => GRAPHQL_ERROR,
+    () => new TypeError("fetch failed")
+  ]) {
+    answerWith(failure);
+    for (const render of renders("uk")) {
+      await assert.rejects(render, (error) => !isNotFound(error));
+    }
+  }
+  assert.equal(incrementalCache.entries.size, 0);
+  answerWith(() => productAnswer("coal"));
+  for (const render of renders("uk")) await render();
+});
+
+test("a stale product entry is still served while Strapi fails", async () => {
   console.error = () => {};
   const { renders, answerWith, incrementalCache } = setUpProductPage("hookah");
   answerWith(() => productAnswer("hookah"));
   for (const render of renders("uk")) await render();
   incrementalCache.markStale();
   answerWith(() => new TypeError("fetch failed"));
-  await later(301_000, async () => {
-    for (const render of renders("uk")) await render();
-  });
+  for (const render of renders("uk")) await render();
 });
 
 const walk = (dir) =>
@@ -304,28 +309,58 @@ const UNCACHED_PAGES = [
   "app/[locale]/search/page.tsx"
 ];
 
-test("catalog, brand and product pages read Strapi through the data cache", () => {
+test("home, catalog, brand and product pages read Strapi through the data cache", () => {
   const catalogPages = localePages.filter((page) =>
     /^app\/\[locale\]\/(tobacco|hookah|coal|accessory)\//.test(page)
   );
   assert.equal(catalogPages.length, 14);
-  for (const page of catalogPages) {
+  for (const page of [...catalogPages, "app/[locale]/page.tsx"]) {
     const source = read(page);
     assert.doesNotMatch(source, /\b(getQuery|getClient)\b/, page);
-    assert.match(
-      source,
-      /\b(getCachedQuery|getFreshCachedQuery|cachedQuery)\(/,
-      page
-    );
-  }
-
-  for (const page of Object.values(PRODUCT_PAGES)) {
-    assert.doesNotMatch(read(page), /\bgetCachedQuery\b/, page);
+    assert.match(source, /\b(getCachedQuery|cachedQuery)\(/, page);
   }
 
   const productList = read("lib/productList.ts");
   assert.doesNotMatch(productList, /\bgetClient\b/);
   assert.match(productList, /\bcachedQuery\(/);
+});
+
+const sourceFiles = walk(src)
+  .filter((path) => /\.(ts|tsx)$/.test(path))
+  .map(rel);
+
+test("no Strapi data is cached with a time limit", () => {
+  const cacheUsers = sourceFiles.filter((file) =>
+    /\bunstable_cache\b/.test(read(file))
+  );
+  assert.deepEqual(cacheUsers, ["lib/server.tsx"]);
+  const server = read("lib/server.tsx");
+  assert.equal(server.match(/\bunstable_cache\(/g).length, 2);
+  assert.equal(server.match(/\bCACHE_OPTIONS\b/g).length, 3);
+  assert.match(
+    server,
+    /const CACHE_OPTIONS = \{ revalidate: false as const, tags: \[CATALOG_CACHE_TAG\] \};/
+  );
+
+  for (const file of sourceFiles) {
+    const source = read(file);
+    assert.doesNotMatch(source, /\brevalidate\s*:\s*\d/, file);
+    assert.doesNotMatch(source, /\bnext\s*:\s*\{[^}]*revalidate/, file);
+    assert.doesNotMatch(source, /cache\s*:\s*["']force-cache["']/, file);
+    for (const [, value] of source.matchAll(
+      /export const revalidate\s*=\s*([^;\n]+)/g
+    )) {
+      assert.equal(value.trim(), "false", file);
+    }
+  }
+  assert.match(
+    read("app/[locale]/page.tsx"),
+    /export const revalidate = false;/
+  );
+  assert.match(
+    read("app/sitemap.ts"),
+    /export const dynamic = "force-dynamic";/
+  );
 });
 
 test("cart, checkout, search and the browser GraphQL proxy stay uncached", () => {
@@ -352,7 +387,9 @@ const BRAND_PAGES = [
 
 test("an unknown brand renders a 404 instead of crashing on empty data", () => {
   for (const page of BRAND_PAGES) {
-    const guards = read(page).match(/if \(!data\.brands\?\.data\?\.length\) notFound\(\);/g);
+    const guards = read(page).match(
+      /if \(!data\.brands\?\.data\?\.length\) notFound\(\);/g
+    );
     assert.equal(guards?.length, 2, page);
   }
 });

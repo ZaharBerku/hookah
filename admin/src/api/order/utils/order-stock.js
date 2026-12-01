@@ -2,6 +2,7 @@
 
 const { isDeepStrictEqual } = require("node:util");
 const { errors } = require("@strapi/utils");
+const { refreshStorefront } = require("../../../storefront/refresh");
 
 const PRODUCT_UID = "api::product.product";
 const ORDER_UID = "api::order.order";
@@ -578,7 +579,8 @@ const moveStock = async (
 // Inside a Document Service write the stock moves in the same transaction as
 // the order row; the savepoint undoes only this work when it fails.
 const withOrderTransaction = (strapi, work) => {
-  const run = () => strapi.db.transaction(({ trx }) => work(trx));
+  const run = () =>
+    strapi.db.transaction(({ trx, onCommit }) => work(trx, onCommit));
   return strapi.db.inTransaction() ? strapi.db.savepoint(run) : run();
 };
 
@@ -587,12 +589,12 @@ const runLockedOrder = async (strapi, orderId, action, shortageMessage) => {
   const products = getProductTable(strapi);
   let shortages = [];
   try {
-    return await withOrderTransaction(strapi, async (trx) => {
+    return await withOrderTransaction(strapi, async (trx, onCommit) => {
       const { limitLockWait, restoreTimeouts } = await createLockWaitLimit(trx);
       await limitLockWait();
       const row = await lockOrder(trx, orders, orderId);
       const result = row
-        ? await action({ trx, row, orders, products, limitLockWait })
+        ? await action({ trx, row, orders, products, limitLockWait, onCommit })
         : null;
       shortages = result?.shortages ?? [];
       if (shortages.length) throw new StockShortage();
@@ -614,14 +616,25 @@ const runLockedOrder = async (strapi, orderId, action, shortageMessage) => {
   }
 };
 
+const refreshStorefrontAfterCommit = (strapi, onCommit, reason) => {
+  try {
+    onCommit(() => refreshStorefront(strapi, { reason }));
+  } catch (error) {
+    strapi.log.warn(
+      `Storefront refresh after ${reason} was not scheduled: ${error?.message ?? error}`
+    );
+  }
+};
+
 const reserveStockForOrder = async (strapi, orderId) => {
   const startedAt = RESERVATION_CLOCK.now();
   const result = await runLockedOrder(
     strapi,
     orderId,
-    async ({ trx, row, orders, products, limitLockWait }) => {
+    async ({ trx, row, orders, products, limitLockWait, onCommit }) => {
       if (row[orders.columns.orderStatus] === CANCELLED_STATUS)
         return { shortages: [] };
+      const movesStock = !isStockReserved(row, orders);
       const { shortages } = await moveStock(
         trx,
         products,
@@ -640,6 +653,7 @@ const reserveStockForOrder = async (strapi, orderId) => {
         await tableOf(trx, orders)
           .where("id", orderId)
           .update({ [orders.columns.stockReserved]: true });
+        if (movesStock) refreshStorefrontAfterCommit(strapi, onCommit, "a new order");
       }
       return { shortages };
     }
@@ -662,7 +676,7 @@ const syncOrderUpdate = async (strapi, where, data) => {
   const result = await runLockedOrder(
     strapi,
     orderId,
-    async ({ trx, row, orders, products, limitLockWait }) => {
+    async ({ trx, row, orders, products, limitLockWait, onCommit }) => {
       const currentStatus = row[orders.columns.orderStatus];
       if (clearsStatus && currentStatus !== null) {
         throw invalidOrder("The order status cannot be empty");
@@ -691,6 +705,7 @@ const syncOrderUpdate = async (strapi, where, data) => {
       }
       if (nextStatus !== undefined) {
         const shouldHold = nextStatus !== CANCELLED_STATUS;
+        const movesStock = isStockReserved(row, orders) !== shouldHold;
         const moved = await moveStock(
           trx,
           products,
@@ -700,6 +715,9 @@ const syncOrderUpdate = async (strapi, where, data) => {
           limitLockWait
         );
         if (moved.shortages.length) return { shortages: moved.shortages };
+        if (movesStock) {
+          refreshStorefrontAfterCommit(strapi, onCommit, "an order status change");
+        }
         unreleased = moved.unreleased;
         changes[orders.columns.orderStatus] = nextStatus;
         changes[orders.columns.stockReserved] = shouldHold;

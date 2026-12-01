@@ -1,0 +1,168 @@
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import { createRequire } from "node:module";
+import { dirname, resolve } from "node:path";
+import { test } from "node:test";
+import { fileURLToPath } from "node:url";
+import { runInThisContext } from "node:vm";
+import ts from "typescript";
+
+const src = fileURLToPath(new URL("../src/", import.meta.url));
+const require = createRequire(import.meta.url);
+
+const messages = Object.fromEntries(
+  ["uk", "ru"].map((locale) => [
+    locale,
+    JSON.parse(
+      readFileSync(
+        new URL(`../messages/${locale}.json`, import.meta.url),
+        "utf8"
+      )
+    )
+  ])
+);
+
+const lookup = (tree, path) =>
+  path
+    .split(".")
+    .reduce(
+      (node, key) =>
+        node !== null && typeof node === "object" ? node[key] : undefined,
+      tree
+    );
+
+const intl = {
+  getMessages: async ({ locale }) => messages[locale],
+  getTranslations: async ({ locale, namespace }) => {
+    const t = (key, values = {}) => {
+      const message = lookup(messages[locale], `${namespace}.${key}`);
+      if (typeof message !== "string") return `${namespace}.${key}`;
+      return message.replace(/\{(\w+)\}/g, (_, name) => values[name] ?? "");
+    };
+    t.raw = (key) => lookup(messages[locale], `${namespace}.${key}`);
+    return t;
+  }
+};
+
+const load = (file, mocks = {}) => {
+  const filename = resolve(src, file);
+  const module = { exports: {} };
+  const localRequire = (specifier) => {
+    if (Object.hasOwn(mocks, specifier)) return mocks[specifier];
+    if (specifier.startsWith("@/")) {
+      return load(`${specifier.slice(2)}.ts`, mocks);
+    }
+    return require(specifier);
+  };
+  const { outputText } = ts.transpileModule(readFileSync(filename, "utf8"), {
+    compilerOptions: {
+      module: ts.ModuleKind.CommonJS,
+      jsx: ts.JsxEmit.ReactJSX,
+      esModuleInterop: true
+    }
+  });
+  runInThisContext(`(function(require,module,exports){${outputText}\n})`, {
+    filename
+  })(localRequire, module, module.exports);
+  return module.exports;
+};
+
+const SectionFAQ = () => null;
+const brandQuery = (name, slug) => async () => ({
+  loading: false,
+  data: { brands: { data: [{ attributes: { name, slug, logo: null } }] } }
+});
+
+const loadHookahBrandPage = (name, slug) =>
+  load("app/[locale]/hookah/[brand]/page.tsx", {
+    "next-intl/server": intl,
+    "@/componets/molecules/Head": { Head: () => null },
+    "@/componets/organisms/SectionFAQ": { SectionFAQ },
+    "@/componets/pages/BrandPage": { BrandPage: () => null },
+    "@/query/brand": { GET_BRAND_BY_SLUG_QUERY: {} },
+    "@/lib/listPageText": { listPageText: async (_l, _s, texts) => texts },
+    "@/lib/productList": {
+      canonicalListPage: () => undefined,
+      getInitialProductList: async () => ({ products: [] })
+    },
+    "@/lib/server": {
+      cachedQuery: brandQuery(name, slug),
+      getCachedQuery: brandQuery(name, slug)
+    },
+    "@/utils/helpers": { getLocale: ({ locale }) => locale },
+    "@/utils/helpers/replaceS3WithCDN": { replaceS3WithCDN: (url) => url },
+    "@/utils/seo/alternates": { buildAlternates: () => ({}) },
+    "@/utils/types": { Category: { HOOKAH: "hookah" } }
+  });
+
+const rendersFaq = (tree) =>
+  JSON.stringify(tree, (key, value) =>
+    value === SectionFAQ ? "SectionFAQ" : value
+  ).includes('"SectionFAQ"');
+
+test("pickBrandTexts reads a brand's title and FAQ and returns null without them", () => {
+  const { pickBrandTexts } = load("lib/brandTexts.ts", {
+    "next-intl/server": intl
+  });
+  const gramm = pickBrandTexts(messages.uk, "Hookah.Brands.gramm");
+  assert.equal(gramm.title, messages.uk.Hookah.Brands.gramm.Metadata.title);
+  assert.ok(gramm.faq.length > 0);
+  assert.equal(
+    pickBrandTexts(messages.uk, "Hookah.Brands.no-such-brand"),
+    null
+  );
+});
+
+test("a hookah brand without written texts renders with a fallback title and no FAQ", async () => {
+  const page = loadHookahBrandPage("New Brand", "new-brand");
+  for (const locale of ["uk", "ru"]) {
+    const params = { locale, brand: "new-brand" };
+    const tree = await page.default({ params, searchParams: {} });
+    assert.equal(rendersFaq(tree), false);
+    const metadata = await page.generateMetadata({ params, searchParams: {} });
+    assert.equal(
+      metadata.title,
+      messages[locale].BrandFallback.title.replace("{name}", "New Brand")
+    );
+    assert.doesNotMatch(metadata.title, /Hookah\.Brands/);
+  }
+});
+
+test("the Aroma brand page uses its own title and FAQ", async () => {
+  const page = loadHookahBrandPage("AROMA", "aroma");
+  for (const locale of ["uk", "ru"]) {
+    const params = { locale, brand: "aroma" };
+    assert.equal(
+      rendersFaq(await page.default({ params, searchParams: {} })),
+      true
+    );
+    const metadata = await page.generateMetadata({ params, searchParams: {} });
+    assert.equal(
+      metadata.title,
+      messages[locale].Hookah.Brands.aroma.Metadata.title
+    );
+  }
+});
+
+test("every brand in the sitemap has a title and FAQ in both languages", () => {
+  const entries = load("app/sitemapBrands.ts", {
+    "@/utils/seo/sitemapLastmod": {
+      listingEntry: (_index, locale, path) => ({ locale, path })
+    }
+  }).default({});
+  assert.ok(entries.some(({ path }) => path === "hookah/aroma"));
+  for (const { locale, path } of entries) {
+    const [category, brand] = path.split("/");
+    const namespace = `${category[0].toUpperCase()}${category.slice(1)}.Brands.${brand}`;
+    const texts = lookup(messages[locale], namespace);
+    assert.equal(
+      typeof texts?.Metadata?.title,
+      "string",
+      `${locale} ${namespace}`
+    );
+    assert.ok(
+      Array.isArray(texts?.faq) && texts.faq.length > 0,
+      `${locale} ${namespace}`
+    );
+  }
+});

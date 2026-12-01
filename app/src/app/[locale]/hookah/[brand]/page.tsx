@@ -5,6 +5,7 @@ import { GET_BRAND_BY_SLUG_QUERY } from "@/query/brand";
 import { getTranslations } from "next-intl/server";
 import { notFound } from "next/navigation";
 
+import { getBrandTexts } from "@/lib/brandTexts";
 import { listPageText } from "@/lib/listPageText";
 import {
   type ListSearchParams,
@@ -28,10 +29,6 @@ export default async function Brand({
 }) {
   const locale = getLocale(params);
   const t = await getTranslations({ locale, namespace: "Breadcrumb" });
-  const tFAQ = await getTranslations({
-    locale,
-    namespace: `Hookah.Brands.${params.brand}`
-  });
   const [{ loading, data }, initialList] = await Promise.all([
     getCachedQuery({
       params,
@@ -52,16 +49,21 @@ export default async function Brand({
   const brandName = data.brands.data.at(0).attributes.name;
   const slugBrand = data.brands.data.at(0).attributes.slug;
 
-  const mainEntity = tFAQ
-    .raw("faq")
-    .map(({ title, subtitle }: { title: string; subtitle: string }) => ({
+  const brandTexts = await getBrandTexts(
+    locale,
+    `Hookah.Brands.${params.brand}`,
+    brandName
+  );
+  const mainEntity = brandTexts.faq.map(
+    ({ title, subtitle }: { title: string; subtitle: string }) => ({
       "@type": "Question",
       name: title,
       acceptedAnswer: {
         "@type": "Answer",
         text: subtitle
       }
-    }));
+    })
+  );
   const faqSchema = {
     "@context": "https://schema.org",
     "@type": "FAQPage",
@@ -95,7 +97,10 @@ export default async function Brand({
 
   return (
     <>
-      <Head structuredData={faqSchema} breadcrumbsJsonLd={breadcrumbsJsonLd} />
+      <Head
+        structuredData={brandTexts.hasFaq ? faqSchema : undefined}
+        breadcrumbsJsonLd={breadcrumbsJsonLd}
+      />
       <BrandPage
         initialList={initialList}
         loading={loading}
@@ -103,10 +108,12 @@ export default async function Brand({
         slugBrand={params.brand}
         category={Category.HOOKAH}
       />
-      <SectionFAQ
-        nameTranslations={`Hookah.Brands.${params.brand}`}
-        params={params}
-      />
+      {brandTexts.hasFaq && (
+        <SectionFAQ
+          nameTranslations={`Hookah.Brands.${params.brand}`}
+          params={params}
+        />
+      )}
     </>
   );
 }
@@ -132,8 +139,13 @@ export async function generateMetadata({
     locale,
     namespace: "Hookah.Brands"
   });
+  const { title: brandTitle } = await getBrandTexts(
+    locale,
+    `Hookah.Brands.${params.brand}`,
+    brand.name
+  );
   const { title, description } = await listPageText(locale, searchParams, {
-    title: t(`${params.brand}.Metadata.title`),
+    title: brandTitle,
     description: t("description", { brand: brand.name })
   });
   return {
@@ -147,7 +159,7 @@ export async function generateMetadata({
     openGraph: {
       title,
       description,
-      siteName: t(`${params.brand}.Metadata.title`),
+      siteName: brandTitle,
       images: [
         {
           url: image,

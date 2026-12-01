@@ -87,7 +87,7 @@ const loadSitemap = (t, { pageSize = 250, fetchData } = {}) => {
         : PRODUCTS.map(({ attributes }) => ({ attributes }));
     return pageOf(rows, variables.page);
   };
-  const { default: sitemap, revalidate } = createLoader({
+  const { default: sitemap, dynamic } = createLoader({
     "@/lib/server": {
       cachedCatalog: async (key, load) => {
         cacheEntries.push(key);
@@ -99,7 +99,7 @@ const loadSitemap = (t, { pageSize = 250, fetchData } = {}) => {
       }
     }
   })(resolve(src, "app/sitemap.ts"));
-  return { sitemap, revalidate, calls, cacheEntries, answer };
+  return { sitemap, dynamic, calls, cacheEntries, answer };
 };
 
 const lastmodOf = (entries, url) => {
@@ -156,12 +156,12 @@ test("URLs without a known date have no lastmod instead of the current time", as
   }
 });
 
-test("the sitemap reads Strapi through one data cache entry and regenerates every five minutes", async (t) => {
-  const { sitemap, revalidate, calls, cacheEntries } = loadSitemap(t);
+test("the sitemap renders per request from one catalog data cache entry", async (t) => {
+  const { sitemap, dynamic, calls, cacheEntries } = loadSitemap(t);
   const entries = await sitemap();
   assert.equal(cacheEntries.length, 1);
   assert.equal(calls.length, 2);
-  assert.equal(revalidate, 300);
+  assert.equal(dynamic, "force-dynamic");
   assert.equal(
     entries.filter(({ url }) => url.includes("/1-yahya-a")).length,
     2
@@ -208,4 +208,69 @@ test("the sitemap stops when Strapi reports an absurd page count", async (t) => 
   });
   await assert.rejects(sitemap(), /100000 sitemap pages/);
   assert.equal(calls.length, 1);
+});
+
+test("an empty Strapi answer fails the sitemap without being cached", async (t) => {
+  const { AsyncLocalStorage } = await import("node:async_hooks");
+  globalThis.AsyncLocalStorage ??= AsyncLocalStorage;
+  const { appRequire } = await import("./support/load-tsx.mjs");
+  const { staticGenerationAsyncStorage } = appRequire(
+    "next/dist/client/components/static-generation-async-storage.external"
+  );
+  const previous = process.env.NEXT_PUBLIC_BASE_URL;
+  process.env.NEXT_PUBLIC_BASE_URL = BASE;
+  const originalFetch = globalThis.fetch;
+  t.after(() => {
+    globalThis.fetch = originalFetch;
+    if (previous === undefined) delete process.env.NEXT_PUBLIC_BASE_URL;
+    else process.env.NEXT_PUBLIC_BASE_URL = previous;
+  });
+
+  let rows = [];
+  const requests = [];
+  globalThis.fetch = async (url, init) => {
+    const { operationName } = JSON.parse(init.body);
+    requests.push(operationName);
+    const data = operationName === "GetSitemapProducts" ? rows : [];
+    return new Response(
+      JSON.stringify({
+        data: {
+          products: { data: data, meta: { pagination: { pageCount: 1 } } }
+        }
+      }),
+      { status: 200, headers: { "content-type": "application/json" } }
+    );
+  };
+  const entries = new Map();
+  const incrementalCache = {
+    isOnDemandRevalidate: false,
+    fetchCacheKey: async (key) => key,
+    get: async (key) => entries.get(key) ?? null,
+    set: async (key, value) => {
+      entries.set(key, { value, isStale: false });
+    }
+  };
+  const { default: sitemap } = createLoader({
+    "@/utils/helpers": { getLocale: ({ locale }) => locale ?? "uk" }
+  })(resolve(src, "app/sitemap.ts"));
+  const render = () =>
+    staticGenerationAsyncStorage.run(
+      { incrementalCache, urlPathname: "/sitemap.xml", nextFetchId: 1 },
+      sitemap
+    );
+
+  for (let attempt = 1; attempt <= 2; attempt += 1) {
+    await assert.rejects(render(), /no products for the sitemap/);
+    assert.equal(entries.size, 0);
+    assert.equal(requests.length, attempt);
+  }
+
+  rows = PRODUCTS.map(({ attributes }) => ({ attributes }));
+  const healthy = await render();
+  assert.ok(healthy.some(({ url }) => url.includes("/1-yahya-a")));
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.equal(entries.size, 1);
+  const requestsAfterHealthy = requests.length;
+  assert.deepEqual(await render(), healthy);
+  assert.equal(requests.length, requestsAfterHealthy);
 });

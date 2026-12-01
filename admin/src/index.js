@@ -7,12 +7,15 @@ const { typeDocumentMiddleware } = require("./api/type/utils/document-middleware
 const { resolveChangeLikes } = require("./api/product/utils/likes");
 const { fillMissingStockBase } = require("./api/product/utils/stock");
 const { keepUnpublishedOrders } = require("./api/order/utils/unpublished-orders");
+const { registerStorefrontRefreshRoute } = require("./storefront/admin-route");
+const { registerStorefrontMcpTool } = require("./storefront/mcp-tool");
 
 const PRODUCT_UPDATE_AUTH = { scope: ["api::product.product.update"] };
 
 module.exports = {
   register({ strapi }) {
     keepUnpublishedOrders(strapi);
+    registerStorefrontMcpTool(strapi);
     strapi.documents.use(productDocumentMiddleware(strapi));
     strapi.documents.use(typeDocumentMiddleware(strapi));
 
@@ -46,6 +49,7 @@ module.exports = {
     }));
   },
   async bootstrap({ strapi }) {
+    registerStorefrontRefreshRoute(strapi);
     await fillMissingStockBase(strapi);
   },
 };

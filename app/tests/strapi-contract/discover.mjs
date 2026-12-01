@@ -10,13 +10,16 @@ const { listSplit, splitFilters, PAGE_SIZE } = load(
 
 const LOCALES = ["uk", "ru"];
 const SITEMAP_PAGE_SIZE = 250;
+// Below the GraphQL page cap of both backends (maxLimit 250 on Strapi 5).
+export const DISCOVERY_PAGE_SIZE = 100;
+const PAGE_META = "meta { pagination { total pageSize } }";
 
 const PRODUCTS = parse(`
-  query DiscoverProducts($locale: I18NLocaleCode!) {
+  query DiscoverProducts($locale: I18NLocaleCode!, $page: Int!, $pageSize: Int!) {
     products: products_connection(
       locale: $locale
       sort: ["createdAt:asc", "compositeId:asc"]
-      pagination: { limit: 10000 }
+      pagination: { page: $page, pageSize: $pageSize }
     ) {
       data {
         attributes {
@@ -39,14 +42,17 @@ const PRODUCTS = parse(`
           }
         }
       }
-      meta { pagination { total } }
+      ${PAGE_META}
     }
   }
 `);
 
 const BRANDS = parse(`
-  query DiscoverBrands {
-    brands: brands_connection(pagination: { limit: 10000 }) {
+  query DiscoverBrands($page: Int!, $pageSize: Int!) {
+    brands: brands_connection(
+      sort: ["createdAt:asc", "slug:asc"]
+      pagination: { page: $page, pageSize: $pageSize }
+    ) {
       data {
         attributes {
           slug
@@ -54,27 +60,37 @@ const BRANDS = parse(`
           types: types_connection { data { attributes { slugType } } }
         }
       }
+      ${PAGE_META}
     }
   }
 `);
 
 const TYPES = parse(`
-  query DiscoverTypes {
-    types: types_connection(pagination: { limit: 10000 }) {
+  query DiscoverTypes($page: Int!, $pageSize: Int!) {
+    types: types_connection(
+      sort: ["createdAt:asc", "slugType:asc"]
+      pagination: { page: $page, pageSize: $pageSize }
+    ) {
       data {
         attributes {
           slugType
           categories: categories_connection { data { attributes { name } } }
         }
       }
+      ${PAGE_META}
     }
   }
 `);
 
 const FILTERS = parse(`
-  query DiscoverFilters($locale: I18NLocaleCode!) {
-    filters: filters_connection(locale: $locale, pagination: { limit: 1000 }) {
+  query DiscoverFilters($locale: I18NLocaleCode!, $page: Int!, $pageSize: Int!) {
+    filters: filters_connection(
+      locale: $locale
+      sort: ["createdAt:asc", "page:asc"]
+      pagination: { page: $page, pageSize: $pageSize }
+    ) {
       data { attributes { page } }
+      ${PAGE_META}
     }
   }
 `);
@@ -103,6 +119,33 @@ const ORDERS = parse(`
 `);
 
 const rows = (connection) => connection?.data ?? [];
+
+export const fetchAllRows = async (run, document, root, variables = {}) => {
+  const all = [];
+  for (let page = 1; ; page += 1) {
+    const connection = (
+      await run(document, { ...variables, page, pageSize: DISCOVERY_PAGE_SIZE })
+    )?.[root];
+    const batch = rows(connection);
+    const { total, pageSize } = connection?.meta?.pagination ?? {};
+    all.push(...batch);
+    const short = batch.length < DISCOVERY_PAGE_SIZE && all.length < total;
+    if (pageSize !== DISCOVERY_PAGE_SIZE || short || !Number.isInteger(total)) {
+      throw new Error(
+        `discovery: ${root} page ${page} returned ${batch.length} rows (pageSize ${pageSize}, total ${total}) for pageSize ${DISCOVERY_PAGE_SIZE}; the server caps pagination below it (GraphQL maxLimit), lower DISCOVERY_PAGE_SIZE`
+      );
+    }
+    if (all.length >= total || !batch.length) {
+      if (all.length !== total) {
+        throw new Error(
+          `discovery: ${root} returned ${all.length} rows of ${total}`
+        );
+      }
+      return { rows: all, total };
+    }
+  }
+};
+
 const names = (connection) =>
   rows(connection).map((row) => row.attributes.name ?? row.attributes.slugType);
 const unique = (items) => [...new Set(items)];
@@ -169,23 +212,23 @@ export const discoverVariables = async (run) => {
   const catalog = {};
   const totals = {};
   for (const locale of LOCALES) {
-    const { products } = await run(PRODUCTS, { locale });
-    catalog[locale] = rows(products).map(toProduct);
-    totals[locale] = products?.meta.pagination.total ?? 0;
+    const products = await fetchAllRows(run, PRODUCTS, "products", { locale });
+    catalog[locale] = products.rows.map(toProduct);
+    totals[locale] = products.total;
   }
-  const brands = rows((await run(BRANDS, {})).brands).map((b) => ({
+  const brands = (await fetchAllRows(run, BRANDS, "brands")).rows.map((b) => ({
     slug: b.attributes.slug,
     categories: names(b.attributes.categories),
     types: names(b.attributes.types)
   }));
-  const types = rows((await run(TYPES, {})).types).map((t) => ({
+  const types = (await fetchAllRows(run, TYPES, "types")).rows.map((t) => ({
     slug: t.attributes.slugType,
     categories: names(t.attributes.categories)
   }));
   const filterPages = {};
   for (const locale of LOCALES) {
     filterPages[locale] = unique(
-      rows((await run(FILTERS, { locale })).filters).map(
+      (await fetchAllRows(run, FILTERS, "filters", { locale })).rows.map(
         (f) => f.attributes.page
       )
     );

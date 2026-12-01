@@ -9,6 +9,10 @@ import {
   emptyRoots,
   toV4
 } from "./strapi-contract/contract.mjs";
+import {
+  DISCOVERY_PAGE_SIZE,
+  fetchAllRows
+} from "./strapi-contract/discover.mjs";
 
 const document = parse(`
   fragment ProductAttributes on Product {
@@ -158,4 +162,60 @@ test("toV4 restores the Strapi 4 spelling", () => {
   );
   assert.match(printed, /attributes \{\s+status\s+\}/);
   assert.doesNotMatch(printed, /_connection|orderStatus/);
+});
+
+const pagedServer = (total, cap = Infinity, reportedCap = cap) => {
+  const calls = [];
+  const run = async (_document, variables) => {
+    calls.push(variables);
+    const size = Math.min(variables.pageSize, cap);
+    const start = (variables.page - 1) * size;
+    const ids = Array.from(
+      { length: Math.max(0, Math.min(size, total - start)) },
+      (_, index) => ({ id: String(start + index + 1) })
+    );
+    return {
+      brands: {
+        data: ids,
+        meta: {
+          pagination: {
+            total,
+            pageSize: Math.min(variables.pageSize, reportedCap)
+          }
+        }
+      }
+    };
+  };
+  return { run, calls };
+};
+
+test("discovery pages through every row within the page size", async () => {
+  const { run, calls } = pagedServer(2 * DISCOVERY_PAGE_SIZE + 3);
+  const { rows, total } = await fetchAllRows(run, null, "brands", {
+    locale: "uk"
+  });
+  assert.equal(total, 2 * DISCOVERY_PAGE_SIZE + 3);
+  assert.equal(new Set(rows.map((row) => row.id)).size, total);
+  assert.deepEqual(
+    calls.map(({ page, pageSize, locale }) => [page, pageSize, locale]),
+    [1, 2, 3].map((page) => [page, DISCOVERY_PAGE_SIZE, "uk"])
+  );
+  assert.ok(DISCOVERY_PAGE_SIZE <= 250);
+});
+
+test("discovery fails when the server caps the page size", async () => {
+  for (const server of [
+    pagedServer(DISCOVERY_PAGE_SIZE + 1, 40),
+    pagedServer(DISCOVERY_PAGE_SIZE + 1, 40, Infinity)
+  ]) {
+    await assert.rejects(
+      fetchAllRows(server.run, null, "brands"),
+      /caps pagination/
+    );
+  }
+  const empty = pagedServer(0);
+  assert.deepEqual(await fetchAllRows(empty.run, null, "brands"), {
+    rows: [],
+    total: 0
+  });
 });

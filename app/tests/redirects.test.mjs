@@ -13,7 +13,7 @@ const {
   prepareDestination
 } = require("next/dist/shared/lib/router/utils/prepare-destination");
 
-const resolveRedirect = (url, cookies = {}) => {
+const resolveRedirect = (url, cookies = {}, headers = {}) => {
   const { pathname, searchParams } = new URL(url, "https://example.test");
   const query = Object.fromEntries(searchParams);
   for (const route of legacyRedirects) {
@@ -22,7 +22,7 @@ const resolveRedirect = (url, cookies = {}) => {
     );
     if (!params) continue;
     const hasParams = matchHas(
-      { headers: {}, cookies },
+      { headers, cookies },
       query,
       route.has,
       route.missing
@@ -87,6 +87,23 @@ test("the root redirects permanently unless the visitor chose Russian", () => {
     permanent: true
   });
   assert.equal(resolveRedirect("/", { NEXT_LOCALE: "ru" }), null);
+});
+
+test("the root leaves Russian-speaking browsers to locale detection", () => {
+  for (const language of ["ru", "ru-RU,ru;q=0.9", "en-US,en;q=0.9,ru;q=0.8"]) {
+    assert.equal(
+      resolveRedirect("/", {}, { "accept-language": language }),
+      null,
+      language
+    );
+  }
+  for (const language of ["uk-UA,uk;q=0.9", "en-US,en;q=0.9", "uk,en;q=0.8"]) {
+    assert.deepEqual(
+      resolveRedirect("/", {}, { "accept-language": language }),
+      { location: "/uk", permanent: true },
+      language
+    );
+  }
 });
 
 test("localized and unknown paths are left to the app", () => {

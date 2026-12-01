@@ -10,13 +10,19 @@ const SECTIONS = [
   "discount-products"
 ].join("|");
 
-// Visitors who chose Russian carry the next-intl cookie and keep the
-// middleware's locale redirect; everyone else, crawlers included, gets a
-// permanent one to the default locale.
+// Only visitors with no Russian preference get the permanent redirect;
+// the rest keep next-intl's locale detection in the middleware.
 export const legacyRedirects = [
   {
     source: "/",
-    missing: [{ type: "cookie", key: "NEXT_LOCALE", value: "ru" }],
+    missing: [
+      { type: "cookie", key: "NEXT_LOCALE", value: "ru" },
+      {
+        type: "header",
+        key: "accept-language",
+        value: "(?:.*[,\\s])?ru(?:[-;,].*)?"
+      }
+    ],
     destination: "/uk",
     permanent: true
   },

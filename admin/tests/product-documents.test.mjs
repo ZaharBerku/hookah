@@ -1,6 +1,8 @@
 import assert from "node:assert/strict";
 import { after, before, describe, test } from "node:test";
 
+import { createOrderFixtures } from "./order-fixtures.mjs";
+import { adminForm } from "./support/admin-form.mjs";
 import { SKIP_REASON, adminClient, startStrapi } from "./support/strapi.mjs";
 
 const PRODUCT = "api::product.product";
@@ -12,12 +14,13 @@ describe("product documents on Strapi 5", { skip: SKIP_REASON }, () => {
   let baseUrl;
   let hookahCategory;
   let accessoryCategory;
+  let orders;
 
   const products = () => strapi.documents(PRODUCT);
 
   const rowsOf = (documentId) =>
     strapi.db.query(PRODUCT).findMany({
-      select: ["id", "locale", "publishedAt", "odId", "compositeId", "productOdId", "numberOf", "slug"],
+      select: ["id", "locale", "publishedAt", "odId", "compositeId", "productOdId", "numberOf", "stockBase", "slug"],
       where: { documentId },
       orderBy: [{ locale: "asc" }, { publishedAt: "asc" }],
     });
@@ -71,6 +74,7 @@ describe("product documents on Strapi 5", { skip: SKIP_REASON }, () => {
   before(async () => {
     ({ strapi, stop, url: baseUrl } = await startStrapi({ name: "product_documents", listen: true }));
     admin = await adminClient(strapi, baseUrl);
+    orders = createOrderFixtures(strapi);
     hookahCategory = await createEntry("api::category.category", "hookah");
     accessoryCategory = await createEntry("api::category.category", "accessory");
   });
@@ -436,17 +440,15 @@ describe("product documents on Strapi 5", { skip: SKIP_REASON }, () => {
     assert.deepEqual(await groupKeys(product.documentId, "uk"), [424242]);
   });
 
-  const writeStockLikeAnOrder = async (compositeId, quantity) => {
-    const table = strapi.db.metadata.get(PRODUCT).tableName;
-    await strapi.db
-      .connection(table)
-      .where("composite_id", compositeId)
-      .update({ number_of: strapi.db.connection.raw("number_of - ?", [quantity]) });
-  };
+  const placeOrder = (compositeId, quantity) => orders.createOrder([{ compositeId, quantity }]);
 
-  const stockOf = async (documentId) => [
-    ...new Set((await rowsOf(documentId)).map((row) => row.numberOf)),
-  ];
+  const stockOf = async (documentId) => {
+    const rows = await rowsOf(documentId);
+    for (const row of rows) {
+      assert.equal(row.stockBase, row.numberOf, `stockBase of row ${row.id}`);
+    }
+    return [...new Set(rows.map((row) => row.numberOf))];
+  };
 
   test("publishing and discarding drafts keep the stock an order wrote to every row", async () => {
     const hookah = await createEntry("api::hookah.hookah", "Stock hookah");
@@ -462,7 +464,7 @@ describe("product documents on Strapi 5", { skip: SKIP_REASON }, () => {
     });
     assert.deepEqual(await stockOf(documentId), [10]);
 
-    await writeStockLikeAnOrder(compositeId, 3);
+    await placeOrder(compositeId, 3);
     assert.deepEqual(await stockOf(documentId), [7]);
 
     await products().publish({ documentId, locale: "*" });
@@ -473,12 +475,12 @@ describe("product documents on Strapi 5", { skip: SKIP_REASON }, () => {
     await products().discardDraft({ documentId, locale: "*" });
     assert.deepEqual(await stockOf(documentId), [7]);
     await products().unpublish({ documentId, locale: "ru" });
-    await writeStockLikeAnOrder(compositeId, 2);
+    await placeOrder(compositeId, 2);
     await products().publish({ documentId, locale: "ru" });
     assert.deepEqual(await stockOf(documentId), [5]);
   });
 
-  test("stock the owner changes in a draft reaches every published row on publish", async () => {
+  test("stock the owner changes in a draft reaches every row at once", async () => {
     const hookah = await createEntry("api::hookah.hookah", "Restock hookah");
     await addLocale("api::hookah.hookah", hookah.documentId, "Restock hookah ru");
     const created = await createHookahProduct("Restock", hookah, "uk", { numberOf: 1 });
@@ -490,14 +492,49 @@ describe("product documents on Strapi 5", { skip: SKIP_REASON }, () => {
       data: { name: "Restock ru", slug: "restock-ru", product: hookahZone(hookah) },
       status: "published",
     });
-    await products().update({ documentId, locale: "uk", data: { numberOf: 12 } });
+    await products().update({ documentId, locale: "uk", data: { numberOf: 12, stockBase: 1 } });
+    assert.deepEqual(await stockOf(documentId), [12]);
+    assert.equal((await rowsOf(documentId)).length, 4);
     await products().publish({ documentId, locale: "uk" });
     assert.deepEqual(await stockOf(documentId), [12]);
   });
 
-  test.todo(
-    "a draft saved from an admin form opened before an order does not overwrite the order's stock"
-  );
+  test("a draft saved from an admin form opened before an order does not overwrite the order's stock", async () => {
+    const hookah = await createEntry("api::hookah.hookah", "Stale form hookah");
+    await addLocale("api::hookah.hookah", hookah.documentId, "Stale form hookah ru");
+    const created = await createHookahProduct("Stale form", hookah, "uk", { numberOf: 3 });
+    const { documentId, compositeId } = created;
+    await products().publish({ documentId, locale: "uk" });
+    await products().update({
+      documentId,
+      locale: "ru",
+      data: { name: "Stale form ru", slug: "stale-form-ru", product: hookahZone(hookah) },
+      status: "published",
+    });
+    const base = `/content-manager/collection-types/${PRODUCT}`;
+    const opened = await admin("GET", `${base}/${documentId}?locale=uk`);
+    assert.equal(opened.status, 200, JSON.stringify(opened.body));
+    const form = adminForm(strapi, PRODUCT, opened.body.data, { descriptions: "Edited in a stale form" });
+    assert.equal(form.numberOf, 3);
+    assert.equal(form.stockBase, 3);
+
+    await placeOrder(compositeId, 1);
+    assert.deepEqual(await stockOf(documentId), [2]);
+
+    const saved = await admin("PUT", `${base}/${documentId}?locale=uk`, form);
+    assert.equal(saved.status, 200, JSON.stringify(saved.body));
+    assert.equal(saved.body.data.numberOf, 2);
+    assert.equal(saved.body.data.descriptions, "Edited in a stale form");
+    assert.deepEqual(await stockOf(documentId), [2]);
+
+    const published = await admin("POST", `${base}/${documentId}/actions/publish?locale=uk`, form);
+    assert.equal(published.status, 200, JSON.stringify(published.body));
+    assert.deepEqual(await stockOf(documentId), [2]);
+    const live = await products().findOne({ documentId, locale: "uk", status: "published" });
+    assert.equal(live.descriptions, "Edited in a stale form");
+    assert.equal(live.numberOf, 2);
+    assert.equal((await rowsOf(documentId)).length, 4);
+  });
 
   const LIKES_MUTATION = `mutation UpdateProductLikes($odId: Int!, $data: ProductInput!) {
     updateProductByOdId(odId: $odId, data: $data) { data { attributes { likes } } }
@@ -525,7 +562,7 @@ describe("product documents on Strapi 5", { skip: SKIP_REASON }, () => {
 
   const snapshotOf = (documentId) =>
     strapi.db.query(PRODUCT).findMany({
-      select: ["id", "locale", "publishedAt", "likes", "price", "numberOf", "odId", "compositeId", "productOdId", "slug", "name"],
+      select: ["id", "locale", "publishedAt", "likes", "price", "numberOf", "stockBase", "odId", "compositeId", "productOdId", "slug", "name"],
       where: { documentId },
       orderBy: { id: "asc" },
     });
@@ -575,6 +612,7 @@ describe("product documents on Strapi 5", { skip: SKIP_REASON }, () => {
       { likes: 9, compositeId: "anon" },
       { likes: 9, odId: 1 },
       { numberOf: 0 },
+      { likes: 9, stockBase: 0 },
       { likes: 9, name: "Renamed" },
     ];
     for (const data of graphqlBodies) {

@@ -15,6 +15,20 @@
       "localized": true
     }
   },
+  "config": {
+    "metadatas": {
+      "stockBase": {
+        "edit": {
+          "visible": false,
+          "editable": false
+        },
+        "list": {
+          "searchable": false,
+          "sortable": false
+        }
+      }
+    }
+  },
   "attributes": {
     "likes": {
       "pluginOptions": {
@@ -73,6 +87,14 @@
       "required": true,
       "min": 0,
       "default": 0
+    },
+    "stockBase": {
+      "pluginOptions": {
+        "i18n": {
+          "localized": false
+        }
+      },
+      "type": "integer"
     },
     "category": {
       "type": "relation",

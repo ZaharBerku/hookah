@@ -5,6 +5,7 @@ const {
 } = require("./api/product/utils/document-middleware");
 const { typeDocumentMiddleware } = require("./api/type/utils/document-middleware");
 const { resolveUpdateLikes } = require("./api/product/utils/likes");
+const { fillStockBase } = require("./api/product/utils/stock");
 
 module.exports = {
   register({ strapi }) {
@@ -45,5 +46,10 @@ module.exports = {
       },
     }));
   },
-  bootstrap(/*{ strapi }*/) {},
+  async bootstrap({ strapi }) {
+    const filled = await fillStockBase(strapi);
+    if (filled > 0) {
+      strapi.log.info(`stockBase set from numberOf on ${filled} product rows`);
+    }
+  },
 };

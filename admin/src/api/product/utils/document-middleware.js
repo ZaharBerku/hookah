@@ -1,5 +1,17 @@
 "use strict";
 
+const {
+  asInteger,
+  lockDocumentRows,
+  currentStock,
+  decideStock,
+  setStockData,
+  applyStock,
+  patchStock,
+  busyError,
+  isBusyError,
+} = require("./stock");
+
 const PRODUCT_UID = "api::product.product";
 const DYNAMIC_ZONE = "product";
 const LOCK_KEY = 815_200_401;
@@ -151,6 +163,18 @@ const patch = (entry, values) => {
 
 const defaultLocale = (strapi) => strapi.plugin("i18n").service("locales").getDefaultLocale();
 
+const keepStockEqual = async (strapi, trx, documentId, requested, entries) => {
+  const rows = await lockDocumentRows(strapi, trx, documentId);
+  if (rows.length === 0) {
+    return;
+  }
+  const stock = requested ?? currentStock(rows);
+  await applyStock(strapi, trx, documentId, stock);
+  for (const entry of entries) {
+    patchStock(entry, stock);
+  }
+};
+
 const onCreate = (strapi) => async (context, next) =>
   strapi.db.transaction(async ({ trx }) => {
     const data = context.params.data ?? (context.params.data = {});
@@ -158,6 +182,10 @@ const onCreate = (strapi) => async (context, next) =>
     const odId = await nextNumber(strapi, "odId");
     data.odId = odId;
     data.compositeId = compositeIdOf(odId, data.slug);
+    const stock = asInteger(data.numberOf);
+    if (stock !== undefined) {
+      setStockData(data, stock);
+    }
     const result = await next();
     if (result?.documentId) {
       const productOdId = await assignGroupKey(strapi, trx, {
@@ -166,6 +194,7 @@ const onCreate = (strapi) => async (context, next) =>
         force: true,
       });
       patch(result, { productOdId });
+      await keepStockEqual(strapi, trx, result.documentId, stock, [result]);
     }
     return result;
   });
@@ -202,19 +231,15 @@ const onClone = (strapi) => async (context, next) =>
         }
       }
     }
+    await keepStockEqual(
+      strapi,
+      trx,
+      result.documentId,
+      asInteger(context.params.data?.numberOf),
+      result.entries ?? []
+    );
     return result;
   });
-
-const lockDocumentRows = async (strapi, trx, documentId) => {
-  const { tableName, attributes } = strapi.db.metadata.get(PRODUCT_UID);
-  await strapi.db
-    .connection(tableName)
-    .transacting(trx)
-    .where(attributes.documentId.columnName, documentId)
-    .orderBy("id")
-    .forUpdate()
-    .select("id");
-};
 
 const onUpdate = (strapi) => async (context, next) =>
   strapi.db.transaction(async ({ trx }) => {
@@ -224,7 +249,11 @@ const onUpdate = (strapi) => async (context, next) =>
     if (isEmpty(documentId)) {
       return next();
     }
-    await lockDocumentRows(strapi, trx, documentId);
+    const locked = await lockDocumentRows(strapi, trx, documentId);
+    const stock = locked.length > 0 ? decideStock(locked, data) : undefined;
+    if (data && stock !== undefined) {
+      setStockData(data, stock);
+    }
     const rows = await strapi.db.query(PRODUCT_UID).findMany({
       select: ["locale", "odId", "compositeId", "productOdId", "publishedAt"],
       where: { documentId },
@@ -257,6 +286,28 @@ const onUpdate = (strapi) => async (context, next) =>
       const productOdId = await assignGroupKey(strapi, trx, { documentId, locale, force: !hadKey });
       patch(result, { productOdId });
     }
+    if (stock !== undefined) {
+      await applyStock(strapi, trx, documentId, stock);
+      patchStock(result, stock);
+    }
+    return result;
+  });
+
+const onRowsChange = (strapi) => async (context, next) =>
+  strapi.db.transaction(async ({ trx }) => {
+    const { documentId } = context.params;
+    if (isEmpty(documentId)) {
+      return next();
+    }
+    const locked = await lockDocumentRows(strapi, trx, documentId);
+    const result = await next();
+    if (locked.length > 0 && context.action !== "delete") {
+      const stock = currentStock(locked);
+      await applyStock(strapi, trx, documentId, stock);
+      for (const entry of result?.entries ?? []) {
+        patchStock(entry, stock);
+      }
+    }
     return result;
   });
 
@@ -265,10 +316,21 @@ const productDocumentMiddleware = (strapi) => {
     create: onCreate(strapi),
     clone: onClone(strapi),
     update: onUpdate(strapi),
+    publish: onRowsChange(strapi),
+    unpublish: onRowsChange(strapi),
+    discardDraft: onRowsChange(strapi),
+    delete: onRowsChange(strapi),
   };
   return async (context, next) => {
     const handler = context.uid === PRODUCT_UID ? handlers[context.action] : undefined;
-    return handler ? handler(context, next) : next();
+    if (!handler) {
+      return next();
+    }
+    try {
+      return await handler(context, next);
+    } catch (error) {
+      throw isBusyError(error) ? busyError() : error;
+    }
   };
 };
 

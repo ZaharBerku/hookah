@@ -115,7 +115,13 @@ const getTable = (strapi, uid, attributes) => {
 };
 
 const getProductTable = (strapi) =>
-  getTable(strapi, PRODUCT_UID, ["compositeId", "odId", "numberOf", "name"]);
+  getTable(strapi, PRODUCT_UID, [
+    "compositeId",
+    "odId",
+    "numberOf",
+    "stockBase",
+    "name",
+  ]);
 
 const getOrderTable = (strapi) =>
   getTable(strapi, ORDER_UID, ["orderStatus", "order", "stockReserved"]);
@@ -354,16 +360,15 @@ const lockStockRows = (trx, table, column, value) =>
     .select("id", table.columns.numberOf);
 
 const addToLockedRows = async (trx, table, column, value, rows, quantity) => {
+  const movedStock = trx.raw("?? + ?", [table.columns.numberOf, quantity]);
   const updated = await stockRows(trx, table, column, value)
     .whereIn(
       "id",
       rows.map((row) => row.id)
     )
     .update({
-      [table.columns.numberOf]: trx.raw("?? + ?", [
-        table.columns.numberOf,
-        quantity,
-      ]),
+      [table.columns.numberOf]: movedStock,
+      [table.columns.stockBase]: movedStock,
     });
   const [{ count }] = await stockRows(trx, table, column, value).count({
     count: "*",

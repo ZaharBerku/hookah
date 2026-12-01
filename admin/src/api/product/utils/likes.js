@@ -3,36 +3,56 @@
 const { errors } = require("@strapi/utils");
 
 const PRODUCT_UID = "api::product.product";
-const MAX_LIKES = 1_000_000;
+const MAX_LIKES = 1000000;
 
-const isPlainObject = (value) =>
+const isObject = (value) =>
   typeof value === "object" && value !== null && !Array.isArray(value);
 
 const parseOdId = (value) => {
-  const odId = typeof value === "string" && /^\d+$/.test(value) ? Number(value) : value;
-  if (!Number.isSafeInteger(odId) || odId < 1) {
-    throw new errors.ValidationError("odId must be a positive integer");
-  }
-  return odId;
+  const odId = typeof value === "string" && value.trim() !== "" ? Number(value) : value;
+  return Number.isSafeInteger(odId) ? odId : null;
 };
 
-const parseLikes = (data) => {
-  if (!isPlainObject(data) || Object.keys(data).some((key) => key !== "likes")) {
-    throw new errors.ValidationError("Only likes can be updated");
-  }
+const parseLikesData = (data) => {
+  if (!isObject(data)) return null;
+  const keys = Object.keys(data);
+  if (keys.length !== 1 || keys[0] !== "likes") return null;
   const { likes } = data;
-  if (!Number.isSafeInteger(likes) || likes < 0 || likes > MAX_LIKES) {
-    throw new errors.ValidationError(`likes must be an integer from 0 to ${MAX_LIKES}`);
+  return Number.isInteger(likes) && likes >= 0 && likes <= MAX_LIKES
+    ? { likes }
+    : null;
+};
+
+const updateLikesByOdId = (strapi, odId, { likes }) =>
+  strapi.db.query(PRODUCT_UID).updateMany({ where: { odId }, data: { likes } });
+
+const resolveUpdateLikes = async (strapi, { odId, data: input, locale }) => {
+  const id = parseOdId(odId);
+  const data = parseLikesData(input);
+  if (id === null || data === null) {
+    throw new errors.ValidationError(
+      `Only a likes integer between 0 and ${MAX_LIKES} can be updated`
+    );
   }
-  return likes;
-};
-
-const setLikes = async (strapi, odId, likes) => {
-  const { count } = await strapi.db.query(PRODUCT_UID).updateMany({
-    where: { odId },
-    data: { likes },
+  const { count } = await updateLikesByOdId(strapi, id, data);
+  if (count === 0) {
+    return { data: null };
+  }
+  const [row] = await strapi.db.query(PRODUCT_UID).findMany({
+    where: {
+      odId: id,
+      locale: locale ?? (await strapi.plugin("i18n").service("locales").getDefaultLocale()),
+    },
+    orderBy: { publishedAt: "asc" },
+    limit: 1,
   });
-  return count;
+  return { data: row ?? null };
 };
 
-module.exports = { MAX_LIKES, isPlainObject, parseLikes, parseOdId, setLikes };
+module.exports = {
+  MAX_LIKES,
+  parseLikesData,
+  parseOdId,
+  resolveUpdateLikes,
+  updateLikesByOdId,
+};

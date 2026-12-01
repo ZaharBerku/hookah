@@ -1,22 +1,34 @@
 // @ts-nocheck
 'use strict';
 
+/**
+ * product controller
+ */
+
 const { createCoreController } = require("@strapi/strapi").factories;
-const { errors } = require("@strapi/utils");
-const { isPlainObject, parseLikes, parseOdId, setLikes } = require("../utils/likes");
+const {
+  MAX_LIKES,
+  parseLikesData,
+  parseOdId,
+  updateLikesByOdId,
+} = require("../utils/likes");
 
 module.exports = createCoreController("api::product.product", ({ strapi }) => ({
   async updateProductByOdId(ctx) {
-    const odId = parseOdId(ctx.params.odId);
+    const odId = parseOdId(ctx.request.params.odId);
     const body = ctx.request.body;
-    if (!isPlainObject(body) || Object.keys(body).some((key) => key !== "data")) {
-      throw new errors.ValidationError("Only data.likes can be updated");
+    const isDataOnly =
+      typeof body === "object" &&
+      body !== null &&
+      Object.keys(body).length === 1 &&
+      "data" in body;
+    const data = isDataOnly ? parseLikesData(body.data) : null;
+    if (odId === null || data === null) {
+      return ctx.badRequest(
+        `Only a likes integer between 0 and ${MAX_LIKES} can be updated`
+      );
     }
-    const likes = parseLikes(body.data);
-    const count = await setLikes(strapi, odId, likes);
-    if (count === 0) {
-      return ctx.notFound();
-    }
-    ctx.body = { data: { odId, likes } };
+    const { count } = await updateLikesByOdId(strapi, odId, data);
+    return { data: { count } };
   },
 }));

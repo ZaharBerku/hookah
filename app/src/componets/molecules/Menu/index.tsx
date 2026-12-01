@@ -10,6 +10,7 @@ import { NavListType } from "@/utils/types";
 
 interface MenuProps {
   menu?: string;
+  closed?: boolean;
   handleClose?: () => void;
   classes?: {
     wrapper?: string;
@@ -115,7 +116,7 @@ const FullList: FC<ItemsProps> = ({
   );
 };
 
-const Menu: FC<MenuProps> = ({ classes, handleClose }) => {
+const Menu: FC<MenuProps> = ({ classes, closed, handleClose }) => {
   const [isReset, setIsReset] = useState(false);
   const t = useTranslations("Nav");
 
@@ -139,7 +140,7 @@ const Menu: FC<MenuProps> = ({ classes, handleClose }) => {
       <FullList
         list={t.raw("menu")}
         className={classes?.list}
-        isReset={isReset}
+        isReset={isReset || Boolean(closed)}
         handleClose={handleClose}
       />
     </nav>

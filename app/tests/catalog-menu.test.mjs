@@ -75,3 +75,30 @@ test("the catalog is rendered on mobile too, hidden by its CSS class", () => {
   assert.equal(hrefs(html).length, 57);
   stubs["@/hooks"].useMediaQuery = () => false;
 });
+
+const loadCatalogWith = ({ open, Menu: MenuStub }) =>
+  createLoader({
+    ...stubs,
+    react: { ...React, useState: () => [open, () => {}] },
+    "@/componets/molecules": { Menu: MenuStub }
+  })(resolve(src, "componets/molecules/Catalog/index.tsx")).Catalog;
+
+test("the backdrop of the open catalog is desktop-only like the catalog", () => {
+  const OpenCatalog = loadCatalogWith({ open: true, Menu: () => null });
+  const html = renderToStaticMarkup(React.createElement(OpenCatalog));
+  assert.match(html, /<div class="fixed inset-0 z-10 hidden md:block">/);
+});
+
+test("the catalog tells its menu when it is closed", () => {
+  for (const open of [false, true]) {
+    const seen = [];
+    const Probe = (props) => {
+      seen.push(props.closed);
+      return null;
+    };
+    renderToStaticMarkup(
+      React.createElement(loadCatalogWith({ open, Menu: Probe }))
+    );
+    assert.deepEqual(seen, [!open]);
+  }
+});

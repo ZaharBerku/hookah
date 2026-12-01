@@ -19,7 +19,10 @@ const Catalog = () => {
   return (
     <>
       {open && (
-        <div className="fixed inset-0 z-10" onClick={handleToggle}></div>
+        <div
+          className="fixed inset-0 z-10 hidden md:block"
+          onClick={handleToggle}
+        ></div>
       )}
       <div className="relative max-w-36 w-full z-20 hidden md:block">
         <Button
@@ -37,6 +40,7 @@ const Catalog = () => {
         </Button>
         <div hidden={!open}>
           <Menu
+            closed={!open}
             handleClose={handleClose}
             classes={{
               wrapper: "absolute top-full mt-2 min-w-74",

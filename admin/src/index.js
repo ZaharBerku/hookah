@@ -1,5 +1,11 @@
 "use strict";
 const { intArg, nonNull } = require("nexus");
+const {
+  resolveChangeLikes,
+  resolveUpdateLikes,
+} = require("./api/product/utils/likes");
+
+const PRODUCT_UPDATE_AUTH = { scope: ["api::product.product.update"] };
 
 module.exports = {
   register({ strapi }) {
@@ -13,6 +19,12 @@ module.exports = {
             t.field("data", { type: "ProductEntity" });
           },
         }),
+        nexus.objectType({
+          name: "ProductLikesPayload",
+          definition(t) {
+            t.nonNull.int("likes");
+          },
+        }),
         nexus.extendType({
           type: "Mutation",
           definition(t) {
@@ -23,31 +35,22 @@ module.exports = {
                 data: nonNull("ProductInput"),
                 locale: "I18NLocaleCode",
               },
-              resolve: async (_, { odId, data, locale }, ctx) => {
-                const updatedProduct = await strapi
-                  .query("api::product.product")
-                  .updateMany({
-                    where: { odId },
-                    data,
-                  });
-                const { toEntityResponse } = strapi
-                  .plugin("graphql")
-                  .service("format").returnTypes;
-                return toEntityResponse(updatedProduct, {
-                  args: { odId, data, locale },
-                  resourceUID: "api::product.product",
-                });
+              resolve: (_, args) => resolveUpdateLikes(strapi, args),
+            });
+            t.field("changeProductLikesByOdId", {
+              type: nonNull("ProductLikesPayload"),
+              args: {
+                odId: nonNull(intArg()),
+                delta: nonNull(intArg()),
               },
+              resolve: (_, args) => resolveChangeLikes(strapi, args),
             });
           },
         }),
       ],
       resolversConfig: {
-        "Mutation.updateProductByOdId": {
-          auth: {
-            scope: ["api::product.product.update"],
-          },
-        },
+        "Mutation.updateProductByOdId": { auth: PRODUCT_UPDATE_AUTH },
+        "Mutation.changeProductLikesByOdId": { auth: PRODUCT_UPDATE_AUTH },
       },
     }));
   },

@@ -340,14 +340,10 @@ export const GET_CATEGORY_MIN_PRICE_QUERY = gql`
   }
 `;
 
-export const UPDATE_LIKES_MUTATION = gql`
-  mutation UpdateProductLikes($odId: Int!, $data: ProductInput!) {
-    updateProductByOdId(odId: $odId, data: $data) {
-      data {
-        attributes {
-          likes
-        }
-      }
+export const CHANGE_LIKES_MUTATION = gql`
+  mutation ChangeProductLikes($odId: Int!, $delta: Int!) {
+    changeProductLikesByOdId(odId: $odId, delta: $delta) {
+      likes
     }
   }
 `;

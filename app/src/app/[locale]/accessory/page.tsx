@@ -4,6 +4,7 @@ import { GET_TYPES_BY_CATEGORY_QUERY } from "@/query/type";
 import { getTranslations } from "next-intl/server";
 
 import { categoryMetadataText } from "@/lib/categoryPrice";
+import { listPageText } from "@/lib/listPageText";
 import {
   type ListSearchParams,
   canonicalListPage,
@@ -68,9 +69,10 @@ export async function generateMetadata({
 }) {
   const locale = locales.includes(params.locale) ? params.locale : "uk";
   const t = await getTranslations({ locale, namespace: "Accessory.Metadata" });
-  const { title, description } = await categoryMetadataText(
-    Category.ACCESSORY,
-    t
+  const { title, description } = await listPageText(
+    locale,
+    searchParams,
+    await categoryMetadataText(Category.ACCESSORY, t)
   );
   return {
     title,

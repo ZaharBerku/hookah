@@ -383,8 +383,11 @@ export const discoverVariables = async (run) => {
     GET_CATEGORY_MIN_PRICE_QUERY: minPriceCases,
     GET_SITEMAP_PRODUCTS_QUERY: sitemapPages(totals.uk),
     GET_SITEMAP_TRANSLATIONS_QUERY: sitemapPages(totals.ru),
-    UPDATE_LIKES_MUTATION: liked
-      ? [{ odId: liked.odId, data: { likes: liked.likes ?? 0 } }]
+    CHANGE_LIKES_MUTATION: liked
+      ? [
+          { odId: liked.odId, delta: 1 },
+          { odId: liked.odId, delta: -1 }
+        ]
       : [],
     CREATE_ORDER_MUTATION: orderable
       ? [

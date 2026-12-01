@@ -11,7 +11,7 @@ import {
   GET_PRODUCTS_RANGE_QUERY,
   GET_TOP_PRODUCTS_QUERY,
   SEARCH_PRODUCTS_QUERY,
-  UPDATE_LIKES_MUTATION
+  CHANGE_LIKES_MUTATION
 } from "@/query/schema";
 import { DocumentNode, parse, print, visit } from "graphql";
 
@@ -23,21 +23,17 @@ const isPlainObject = (value: unknown): value is Variables =>
 const hasOnlyKeys = (value: unknown, keys: string[]) =>
   isPlainObject(value) && Object.keys(value).every((key) => keys.includes(key));
 
-const isIntegerLike = (value: unknown) =>
-  Number.isInteger(typeof value === "string" ? Number(value) : value);
-
-const validateLikes = (variables: Variables) =>
-  hasOnlyKeys(variables, ["odId", "data"]) &&
-  isIntegerLike(variables.odId) &&
-  hasOnlyKeys(variables.data, ["likes"]) &&
-  Number.isInteger((variables.data as Variables).likes);
-
 const MAX_RANGE_LIMIT = 24;
 
 const isIntegerBetween = (value: unknown, min: number, max: number) =>
   Number.isInteger(value) &&
   (value as number) >= min &&
   (value as number) <= max;
+
+const validateLikeDelta = (variables: Variables) =>
+  hasOnlyKeys(variables, ["odId", "delta"]) &&
+  isIntegerBetween(variables.odId, 0, Number.MAX_SAFE_INTEGER) &&
+  (variables.delta === 1 || variables.delta === -1);
 
 const validateRange = (variables: Variables) =>
   hasOnlyKeys(variables, [
@@ -50,10 +46,13 @@ const validateRange = (variables: Variables) =>
   isIntegerBetween(variables.start, 0, Number.MAX_SAFE_INTEGER) &&
   isIntegerBetween(variables.limit, 1, MAX_RANGE_LIMIT);
 
-const ALLOWED_OPERATIONS: {
+type AllowedOperation = {
   document: DocumentNode;
   validate?: (variables: Variables) => boolean;
-}[] = [
+  rateLimited?: boolean;
+};
+
+const ALLOWED_OPERATIONS: AllowedOperation[] = [
   { document: GET_PRODUCTS_QUERY },
   { document: GET_PRODUCTS_RANGE_QUERY, validate: validateRange },
   { document: GET_TOP_PRODUCTS_QUERY },
@@ -66,7 +65,11 @@ const ALLOWED_OPERATIONS: {
   { document: GET_ACCESSORY_BY_PRODUCT_OD_ID_QUERY },
   { document: GET_HOOKAHS_BY_PRODUCT_OD_ID_QUERY },
   { document: CHECK_PROMOCODE },
-  { document: UPDATE_LIKES_MUTATION, validate: validateLikes }
+  {
+    document: CHANGE_LIKES_MUTATION,
+    validate: validateLikeDelta,
+    rateLimited: true
+  }
 ];
 
 const normalize = (document: DocumentNode) =>
@@ -83,22 +86,29 @@ const allowlist = new Map(
   ])
 );
 
-export const isAllowedGraphqlRequest = (
+export const findAllowedGraphqlOperation = (
   query: unknown,
   variables: unknown = {}
-) => {
+): AllowedOperation | null => {
   if (typeof query !== "string" || !isPlainObject(variables ?? {})) {
-    return false;
+    return null;
   }
   let document: DocumentNode;
   try {
     document = parse(query);
   } catch {
-    return false;
+    return null;
   }
   const operation = allowlist.get(normalize(document));
-  if (!operation) return false;
-  return operation.validate
-    ? operation.validate((variables ?? {}) as Variables)
-    : true;
+  if (!operation) return null;
+  if (
+    operation.validate &&
+    !operation.validate((variables ?? {}) as Variables)
+  ) {
+    return null;
+  }
+  return operation;
 };
+
+export const isAllowedGraphqlRequest = (query: unknown, variables?: unknown) =>
+  findAllowedGraphqlOperation(query, variables) !== null;

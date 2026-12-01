@@ -1,8 +1,14 @@
 import { NextRequest, NextResponse } from "next/server";
 
-import { isAllowedGraphqlRequest } from "@/lib/graphqlAllowlist";
+import { findAllowedGraphqlOperation } from "@/lib/graphqlAllowlist";
+import { createRateLimiter } from "@/lib/rateLimit";
+import { getClientIp } from "@/utils/helpers/getClientIp";
 
 const MAX_BODY_BYTES = 100_000;
+const mutationRateLimiter = createRateLimiter({
+  limit: 30,
+  windowMs: 10 * 60 * 1000
+});
 
 export async function POST(request: NextRequest) {
   const rawBody = await request.text();
@@ -17,15 +23,28 @@ export async function POST(request: NextRequest) {
     return NextResponse.json({ error: "Invalid JSON" }, { status: 400 });
   }
 
-  if (
-    typeof body !== "object" ||
-    body === null ||
-    !isAllowedGraphqlRequest(body.query, body.variables)
-  ) {
+  const operation =
+    typeof body === "object" && body !== null
+      ? findAllowedGraphqlOperation(body.query, body.variables)
+      : null;
+  if (!operation) {
     return NextResponse.json(
       { error: "Operation not allowed" },
       { status: 403 }
     );
+  }
+
+  if (operation.rateLimited) {
+    const limit = mutationRateLimiter.check(getClientIp());
+    if (!limit.allowed) {
+      return NextResponse.json(
+        { error: "Too many requests" },
+        {
+          status: 429,
+          headers: { "Retry-After": String(limit.retryAfterSeconds) }
+        }
+      );
+    }
   }
 
   const strapiUrl = process.env.STRAPI_URL || "http://127.0.0.1:1337";

@@ -5,6 +5,7 @@ import { GET_BRAND_BY_SLUG_QUERY } from "@/query/brand";
 import { getTranslations } from "next-intl/server";
 import { notFound } from "next/navigation";
 
+import { listPageText } from "@/lib/listPageText";
 import {
   type ListSearchParams,
   canonicalListPage,
@@ -131,17 +132,21 @@ export async function generateMetadata({
     locale,
     namespace: "Hookah.Brands"
   });
-  return {
+  const { title, description } = await listPageText(locale, searchParams, {
     title: t(`${params.brand}.Metadata.title`),
-    description: t("description", { brand: brand.name }),
+    description: t("description", { brand: brand.name })
+  });
+  return {
+    title,
+    description,
     alternates: buildAlternates(
       locale,
       `hookah/${params.brand}`,
       canonicalListPage(searchParams)
     ),
     openGraph: {
-      title: t(`${params.brand}.Metadata.title`),
-      description: t("description", { brand: brand.name }),
+      title,
+      description,
       siteName: t(`${params.brand}.Metadata.title`),
       images: [
         {

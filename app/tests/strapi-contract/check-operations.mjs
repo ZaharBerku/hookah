@@ -50,7 +50,7 @@ if (flag("--help")) {
   process.exit(0);
 }
 
-const MUTATIONS = new Set(["UPDATE_LIKES_MUTATION", "CREATE_ORDER_MUTATION"]);
+const MUTATIONS = new Set(["CHANGE_LIKES_MUTATION", "CREATE_ORDER_MUTATION"]);
 const PRIVATE = new Set([
   "GET_ORDER_BY_KEY_QUERY",
   "GET_UNNOTIFIED_ORDERS_QUERY",

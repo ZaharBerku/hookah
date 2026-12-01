@@ -34,18 +34,3 @@ test("the proxy rejects the Strapi 4 spelling of an allowed document", () => {
   );
   assert.equal(isAllowedGraphqlRequest(query, { locale: "uk" }), false);
 });
-
-test("the likes mutation keeps its variable check", () => {
-  const query = print(schema.UPDATE_LIKES_MUTATION);
-  assert.equal(
-    isAllowedGraphqlRequest(query, { odId: 7, data: { likes: 3 } }),
-    true
-  );
-  for (const variables of [
-    { odId: 7, data: { likes: 3, price: 1 } },
-    { odId: "x", data: { likes: 3 } },
-    { odId: 7, data: { likes: 1.5 } }
-  ]) {
-    assert.equal(isAllowedGraphqlRequest(query, variables), false);
-  }
-});

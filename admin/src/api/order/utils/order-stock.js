@@ -29,8 +29,9 @@ const ERROR_CODES = {
 };
 
 const LOCK_WAIT = { budgetMs: 20 * 1000 };
-const BUSY_ERROR_CODES = new Set(["55P03", "57014"]);
+const BUSY_ERROR_CODES = new Set(["55P03", "57014", "40P01"]);
 const RESERVATION_MAX_AGE_MS = 90 * 1000;
+const RESERVATION_CLOCK = { now: () => Date.now() };
 
 const isValidQuantity = (value) =>
   Number.isInteger(value) && value > 0 && value <= MAX_ITEM_QUANTITY;
@@ -59,6 +60,7 @@ const VARCHAR_FIELDS = [
   "phoneNumber",
   "idempotencyKey",
   "requestHash",
+  "promocode",
 ];
 
 const validateColumnLimits = (data) => {
@@ -113,7 +115,7 @@ const getTable = (strapi, uid, attributes) => {
 };
 
 const getProductTable = (strapi) =>
-  getTable(strapi, PRODUCT_UID, ["compositeId", "odId", "numberOf"]);
+  getTable(strapi, PRODUCT_UID, ["compositeId", "odId", "numberOf", "name"]);
 
 const getOrderTable = (strapi) =>
   getTable(strapi, ORDER_UID, ["status", "order", "stockReserved"]);
@@ -344,12 +346,21 @@ class StockShortage extends Error {}
 const stockRows = (trx, table, column, value) =>
   tableOf(trx, table).where(column, value);
 
-const countProductsWithOdId = async (trx, table, odId) =>
-  (
-    await stockRows(trx, table, table.columns.odId, odId).distinct(
-      table.columns.compositeId
-    )
-  ).length;
+const matchProductByOdId = async (trx, table, item) => {
+  const rows = await stockRows(
+    trx,
+    table,
+    table.columns.odId,
+    item.odId
+  ).distinct(table.columns.compositeId, table.columns.name);
+  const products = new Set(rows.map((row) => row[table.columns.compositeId]));
+  if (products.size === 0) return "missing";
+  if (products.size > 1) return "ambiguous";
+  const named = typeof item.name === "string" && item.name.length > 0;
+  return named && rows.some((row) => row[table.columns.name] === item.name)
+    ? "matched"
+    : "otherProduct";
+};
 
 const createLockWaitLimit = (trx) => {
   if (trx.client?.dialect !== "postgresql") return async () => {};
@@ -365,6 +376,7 @@ const reserveInTransaction = async (trx, table, items, limitLockWait) => {
   const shortages = [];
   const lockRows = (column, value) =>
     stockRows(trx, table, column, value)
+      .orderBy("id")
       .forUpdate()
       .select(table.columns.numberOf);
   for (const item of items) {
@@ -373,9 +385,16 @@ const reserveInTransaction = async (trx, table, items, limitLockWait) => {
     let value = item.compositeId;
     let rows = value === undefined ? [] : await lockRows(column, value);
     if (rows.length === 0 && item.odId !== undefined) {
-      if ((await countProductsWithOdId(trx, table, item.odId)) > 1) {
+      await limitLockWait();
+      const match = await matchProductByOdId(trx, table, item);
+      if (match === "ambiguous") {
         throw invalidOrder(
           `odId ${item.odId} matches several products. Set the compositeId of that line while the order is cancelled, then restore it.`
+        );
+      }
+      if (match === "otherProduct") {
+        throw invalidOrder(
+          `odId ${item.odId} now belongs to a product not named "${item.name}". Set the compositeId of that line while the order is cancelled, then restore it.`
         );
       }
       column = table.columns.odId;
@@ -418,12 +437,11 @@ const releaseInTransaction = async (trx, table, items, limitLockWait) => {
       item.compositeId === undefined
         ? 0
         : await addStock(table.columns.compositeId, item.compositeId);
-    if (
-      updated === 0 &&
-      item.odId !== undefined &&
-      (await countProductsWithOdId(trx, table, item.odId)) === 1
-    ) {
-      updated = await addStock(table.columns.odId, item.odId);
+    if (updated === 0 && item.odId !== undefined) {
+      await limitLockWait();
+      if ((await matchProductByOdId(trx, table, item)) === "matched") {
+        updated = await addStock(table.columns.odId, item.odId);
+      }
     }
     if (updated === 0) unreleased.push(item);
   }
@@ -541,15 +559,8 @@ const runLockedOrder = async (strapi, orderId, action, shortageMessage) => {
   }
 };
 
-const isTooOldToReserve = (createdAt) => {
-  if (createdAt === null || createdAt === undefined) return false;
-  const age = Date.now() - new Date(createdAt).getTime();
-  return Number.isFinite(age) && age > RESERVATION_MAX_AGE_MS;
-};
-
 const reserveStockForOrder = async (strapi, orderId) => {
-  const createdAtColumn =
-    strapi.db.metadata.get(ORDER_UID).attributes.createdAt?.columnName;
+  const startedAt = RESERVATION_CLOCK.now();
   const result = await runLockedOrder(
     strapi,
     orderId,
@@ -565,16 +576,11 @@ const reserveStockForOrder = async (strapi, orderId) => {
         limitLockWait
       );
       if (shortages.length === 0) {
-        if (createdAtColumn) {
-          const { [createdAtColumn]: createdAt } = await tableOf(trx, orders)
-            .where("id", orderId)
-            .first(createdAtColumn);
-          if (isTooOldToReserve(createdAt)) {
-            throw new errors.ApplicationError(
-              "Reserving the stock took too long, the order was not created. Try again.",
-              { code: ERROR_CODES.stockBusy }
-            );
-          }
+        if (RESERVATION_CLOCK.now() - startedAt > RESERVATION_MAX_AGE_MS) {
+          throw new errors.ApplicationError(
+            "Reserving the stock took too long, the order was not created. Try again.",
+            { code: ERROR_CODES.stockBusy }
+          );
         }
         await tableOf(trx, orders)
           .where("id", orderId)
@@ -663,6 +669,7 @@ module.exports = {
   ORDER_UID,
   LOCK_WAIT,
   RESERVATION_MAX_AGE_MS,
+  RESERVATION_CLOCK,
   CANCELLED_STATUS,
   ERROR_CODES,
   MAX_ORDER_ITEMS,

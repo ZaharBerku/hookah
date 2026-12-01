@@ -2,13 +2,12 @@ import { ProductsPage } from "@/componets/pages/ProductsPage";
 import { GET_NEW_PRODUCTS_QUERY } from "@/query/schema";
 import { getTranslations } from "next-intl/server";
 
+import { plainListMetadata } from "@/lib/listPageText";
 import {
   type ListSearchParams,
-  canonicalListPage,
   getInitialProductList
 } from "@/lib/productList";
 import { getLocale } from "@/utils/helpers";
-import { buildAlternates } from "@/utils/seo/alternates";
 
 export const dynamic = "force-dynamic";
 
@@ -50,11 +49,10 @@ export async function generateMetadata({
   params: { locale: "uk" | "ru" };
   searchParams: ListSearchParams;
 }) {
-  return {
-    alternates: buildAlternates(
-      getLocale(params),
-      "new-products",
-      canonicalListPage(searchParams)
-    )
-  };
+  return plainListMetadata({
+    locale: getLocale(params),
+    searchParams,
+    path: "new-products",
+    namespace: "NewProducts"
+  });
 }

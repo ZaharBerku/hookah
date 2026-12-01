@@ -400,12 +400,11 @@ describe("product documents on Strapi 5", { skip: SKIP_REASON }, () => {
     assert.deepEqual(await groupKeys(variant.documentId, "uk"), [ukKey]);
   });
 
-  test("a draft created without a slug gets odId-slug once the slug is set", async () => {
+  test("a draft created without a name or slug gets odId-slug once the slug is set", async () => {
     const hookah = await createEntry("api::hookah.hookah", "No slug hookah");
     const draft = await products().create({
       locale: "uk",
       data: {
-        name: "No slug",
         price: 1,
         numberOf: 1,
         category: hookahCategory.documentId,
@@ -416,7 +415,7 @@ describe("product documents on Strapi 5", { skip: SKIP_REASON }, () => {
     const named = await products().update({
       documentId: draft.documentId,
       locale: "uk",
-      data: { slug: "late-slug", compositeId: "1-stolen" },
+      data: { name: "No slug", slug: "late-slug", compositeId: "1-stolen" },
     });
     assert.equal(named.compositeId, `${draft.odId}-late-slug`);
     await products().publish({ documentId: draft.documentId, locale: "uk" });

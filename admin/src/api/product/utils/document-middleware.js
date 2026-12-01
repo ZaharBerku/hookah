@@ -12,6 +12,7 @@ const {
   busyError,
   isBusyError,
 } = require("./stock");
+const { fillSlugFromName } = require("./slug");
 
 const PRODUCT_UID = "api::product.product";
 const DYNAMIC_ZONE = "product";
@@ -180,6 +181,7 @@ const onCreate = (strapi) => async (context, next) =>
   strapi.db.transaction(async ({ trx }) => {
     const data = context.params.data ?? (context.params.data = {});
     await takeLock(strapi, trx);
+    await fillSlugFromName(strapi, data, context.params.locale ?? (await defaultLocale(strapi)));
     const odId = await nextNumber(strapi, "odId");
     data.odId = odId;
     data.compositeId = compositeIdOf(odId, data.slug);
@@ -264,6 +266,10 @@ const onUpdate = (strapi) => async (context, next) =>
       where: { documentId },
       orderBy: { id: "asc" },
     });
+    if (rows.length > 0 && !rows.some((row) => row.locale === locale)) {
+      await takeLock(strapi, trx);
+      await fillSlugFromName(strapi, data, locale);
+    }
     const ids = rows.find((row) => !isEmpty(row.odId));
     let compositeId = ids?.compositeId;
     if (

@@ -3,14 +3,12 @@ import { SectionFAQ } from "@/componets/organisms/SectionFAQ";
 import { BrandPage } from "@/componets/pages/BrandPage";
 import { GET_BRAND_BY_SLUG_QUERY } from "@/query/brand";
 import { getTranslations } from "next-intl/server";
-import { notFound } from "next/navigation";
 
 import {
   type ListSearchParams,
   getInitialProductList
 } from "@/lib/productList";
-import { getClient } from "@/lib/server";
-import { getQuery } from "@/lib/server";
+import { cachedQuery, getCachedQuery } from "@/lib/server";
 import { getLocale } from "@/utils/helpers";
 import { replaceS3WithCDN } from "@/utils/helpers/replaceS3WithCDN";
 import { buildAlternates } from "@/utils/seo/alternates";
@@ -31,8 +29,8 @@ export default async function Brand({
     locale,
     namespace: `Hookah.Brands.${params.brand}`
   });
-  const [{ loading, error, data }, initialList] = await Promise.all([
-    getQuery({
+  const [{ loading, data }, initialList] = await Promise.all([
+    getCachedQuery({
       params,
       query: GET_BRAND_BY_SLUG_QUERY,
       variables: {
@@ -46,7 +44,6 @@ export default async function Brand({
       brandSlug: params.brand
     })
   ]);
-  if (error) notFound();
   const brandName = data.brands.data.at(0).attributes.name;
   const slugBrand = data.brands.data.at(0).attributes.slug;
 
@@ -115,7 +112,7 @@ export async function generateMetadata({
   params: { locale: "uk" | "ru"; brand: string };
 }) {
   const locale = getLocale(params);
-  const { data } = await getClient().query({
+  const { data } = await cachedQuery({
     query: GET_BRAND_BY_SLUG_QUERY,
     variables: {
       slug: params.brand

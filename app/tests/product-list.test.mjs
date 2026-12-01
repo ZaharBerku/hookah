@@ -28,12 +28,10 @@ const setUp = (query) => {
   const calls = [];
   const { getInitialProductList } = createLoader({
     "@/lib/server": {
-      getClient: () => ({
-        query: (options) => {
-          calls.push(options);
-          return query(options);
-        }
-      })
+      cachedQuery: (options) => {
+        calls.push(options);
+        return query(options);
+      }
     },
     "@/query/schema": { GET_PRODUCTS_QUERY: "DEFAULT_QUERY" },
     "@/utils/helpers": {
@@ -88,16 +86,15 @@ test("repeated search params use the last value and empty ones are skipped", asy
   assert.equal("slug" in calls[0].variables.filters, false);
 });
 
-test("a query that runs out of time is aborted, a fast one is not", async () => {
+test("a slow query gives no initial list and is not aborted, so it can still fill the cache", async () => {
   const slow = setUp(
-    () => new Promise((done) => setTimeout(() => done(answer), 200))
+    () => new Promise((done) => setTimeout(() => done(answer), 50))
   );
-  await slow.getInitialProductList({ locale: "uk", timeoutMs: 20 });
-  assert.equal(slow.calls[0].context.fetchOptions.signal.aborted, true);
-
-  const fast = setUp(async () => answer);
-  await fast.getInitialProductList({ locale: "uk" });
-  assert.equal(fast.calls[0].context.fetchOptions.signal.aborted, false);
+  assert.equal(
+    await slow.getInitialProductList({ locale: "uk", timeoutMs: 5 }),
+    null
+  );
+  assert.deepEqual(Object.keys(slow.calls[0]).sort(), ["query", "variables"]);
 });
 
 test("products a card cannot render give no initial list", async () => {

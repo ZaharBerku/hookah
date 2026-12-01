@@ -2,13 +2,12 @@ import { SectionFAQ } from "@/componets/organisms/SectionFAQ";
 import { ProductsPage } from "@/componets/pages/ProductsPage";
 import { GET_TYPES_BY_CATEGORY_QUERY } from "@/query/type";
 import { getTranslations } from "next-intl/server";
-import { notFound } from "next/navigation";
 
 import {
   type ListSearchParams,
   getInitialProductList
 } from "@/lib/productList";
-import { getQuery } from "@/lib/server";
+import { getCachedQuery } from "@/lib/server";
 import { getLocale } from "@/utils/helpers";
 import { locales } from "@/utils/navigation";
 import { buildAlternates } from "@/utils/seo/alternates";
@@ -28,8 +27,8 @@ export default async function Accessory({
     namespace: "Accessory"
   });
 
-  const [{ error, data, loading }, initialList] = await Promise.all([
-    getQuery({
+  const [{ data, loading }, initialList] = await Promise.all([
+    getCachedQuery({
       params,
       query: GET_TYPES_BY_CATEGORY_QUERY,
       variables: {
@@ -43,7 +42,6 @@ export default async function Accessory({
       category: Category.ACCESSORY
     })
   ]);
-  if (error) notFound();
 
   return (
     <>

@@ -4,7 +4,7 @@ import { GET_TOBACCO_PRODUCT_BY_COMPOSITE_ID_QUERY } from "@/query/tobacco";
 import { getTranslations } from "next-intl/server";
 import { notFound } from "next/navigation";
 
-import { getQuery } from "@/lib/server";
+import { getCachedQuery } from "@/lib/server";
 import { getLocale } from "@/utils/helpers";
 import { replaceS3WithCDN } from "@/utils/helpers/replaceS3WithCDN";
 import { withDescriptionHtml } from "@/utils/markdown";
@@ -14,7 +14,7 @@ import { getProductPath } from "@/utils/seo/productPath";
 type ProductParams = { locale: "uk" | "ru"; coalId: string };
 
 async function getCoalProduct(params: ProductParams) {
-  const { loading, error, data } = await getQuery({
+  const { loading, data } = await getCachedQuery({
     params,
     query: GET_TOBACCO_PRODUCT_BY_COMPOSITE_ID_QUERY,
     variables: {
@@ -24,7 +24,7 @@ async function getCoalProduct(params: ProductParams) {
 
   const entry = data?.products?.data?.at(0);
   const path = getProductPath(entry?.attributes);
-  if (error || path?.[0] !== "coal") notFound();
+  if (path?.[0] !== "coal") notFound();
 
   return { entry, loading, path };
 }

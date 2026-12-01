@@ -4,7 +4,7 @@ import { GET_TOBACCO_PRODUCT_BY_COMPOSITE_ID_QUERY } from "@/query/tobacco";
 import { getTranslations } from "next-intl/server";
 import { notFound } from "next/navigation";
 
-import { getQuery } from "@/lib/server";
+import { getCachedQuery } from "@/lib/server";
 import { getLocale } from "@/utils/helpers";
 import { replaceS3WithCDN } from "@/utils/helpers/replaceS3WithCDN";
 import { withDescriptionHtml } from "@/utils/markdown";
@@ -25,15 +25,13 @@ export default async function TobaccoProduct({
     namespace: "Tobacco.Product.Metadata"
   });
 
-  const { loading, error, data } = await getQuery({
+  const { loading, data } = await getCachedQuery({
     params,
     query: GET_TOBACCO_PRODUCT_BY_COMPOSITE_ID_QUERY,
     variables: {
       compositeId: params.tobaccoId
     }
   });
-
-  if (error) notFound();
 
   const product = data?.products?.data?.[0]?.attributes;
   const path = getProductPath(product);
@@ -152,7 +150,7 @@ export async function generateMetadata({
   params: { locale: "uk" | "ru"; tobaccoId: string };
 }) {
   const locale = getLocale(params);
-  const { data } = await getQuery({
+  const { data } = await getCachedQuery({
     params,
     query: GET_TOBACCO_PRODUCT_BY_COMPOSITE_ID_QUERY,
     variables: {

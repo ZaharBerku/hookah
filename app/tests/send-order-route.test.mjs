@@ -53,6 +53,51 @@ test("oversized bodies are rejected before parsing", async () => {
   assert.equal(graphqlCalls, 0);
 });
 
+test("an oversized body without a declared length is cut off while streaming", async () => {
+  let pulled = 0;
+  let cancelled = false;
+  const body = new ReadableStream({
+    pull(controller) {
+      pulled += 1;
+      controller.enqueue(new TextEncoder().encode("x".repeat(1000)));
+    },
+    cancel() {
+      cancelled = true;
+    }
+  });
+  const response = await POST(
+    new NextRequest("http://localhost/api/sendOrder", {
+      method: "POST",
+      body,
+      duplex: "half"
+    })
+  );
+  assert.equal(response.status, 413);
+  assert.equal(cancelled, true);
+  assert.ok(pulled <= 25, `read ${pulled} chunks`);
+  assert.equal(graphqlCalls, 0);
+});
+
+test("a body split inside multi-byte characters is decoded intact", async () => {
+  const text = JSON.stringify({ name: "Ї".repeat(60) });
+  const bytes = new TextEncoder().encode(text);
+  const body = new ReadableStream({
+    start(controller) {
+      for (const byte of bytes) controller.enqueue(new Uint8Array([byte]));
+      controller.close();
+    }
+  });
+  const response = await POST(
+    new NextRequest("http://localhost/api/sendOrder", {
+      method: "POST",
+      body,
+      duplex: "half"
+    })
+  );
+  assert.equal(response.status, 400);
+  assert.equal((await response.json()).fields.includes("name"), false);
+});
+
 test("malformed JSON is a validation error", async () => {
   const response = await post("{not json");
   assert.equal(response.status, 400);

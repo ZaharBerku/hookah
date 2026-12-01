@@ -23,15 +23,31 @@ const orderRateLimiter = createRateLimiter({
   windowMs: 10 * 60 * 1000
 });
 
+const readLimitedBody = async (request: NextRequest, maxBytes: number) => {
+  if (!request.body) return "";
+  const reader = request.body.getReader();
+  const decoder = new TextDecoder();
+  let size = 0;
+  let text = "";
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) return text + decoder.decode();
+    size += value.byteLength;
+    if (size > maxBytes) {
+      await reader.cancel().catch(() => {});
+      return null;
+    }
+    text += decoder.decode(value, { stream: true });
+  }
+};
+
 export async function POST(request: NextRequest) {
+  const tooLarge = () =>
+    NextResponse.json({ error: "PAYLOAD_TOO_LARGE" }, { status: 413 });
   const declaredLength = Number(request.headers.get("content-length"));
-  if (declaredLength > MAX_BODY_BYTES) {
-    return NextResponse.json({ error: "PAYLOAD_TOO_LARGE" }, { status: 413 });
-  }
-  const rawBody = await request.text();
-  if (Buffer.byteLength(rawBody) > MAX_BODY_BYTES) {
-    return NextResponse.json({ error: "PAYLOAD_TOO_LARGE" }, { status: 413 });
-  }
+  if (declaredLength > MAX_BODY_BYTES) return tooLarge();
+  const rawBody = await readLimitedBody(request, MAX_BODY_BYTES);
+  if (rawBody === null) return tooLarge();
 
   let body: unknown;
   try {

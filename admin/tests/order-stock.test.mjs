@@ -1148,6 +1148,13 @@ for (const dialect of dialects) {
       assert.match(error.message, /"name" is too long/);
       assert.equal(await statusOf(id), PROCESSING);
       assert.deepEqual(await stock(BAMBOO), [3, 3]);
+      const promocodeError = await assertRejected(
+        updateOrder(id, { status: CANCELLED, promocode: "p".repeat(256) }),
+        "INVALID_ORDER"
+      );
+      assert.match(promocodeError.message, /"promocode" is too long/);
+      assert.equal(await statusOf(id), PROCESSING);
+      assert.deepEqual(await stock(BAMBOO), [3, 3]);
       await updateOrder(id, { status: CANCELLED, name: "😀".repeat(255) });
       assert.equal(await statusOf(id), CANCELLED);
       assert.deepEqual(await stock(BAMBOO), [5, 5]);
@@ -1586,20 +1593,20 @@ for (const dialect of dialects) {
       assert.deepEqual(await stock(COAL), [1, 1]);
     });
 
-    test("a lock timeout rejects the order as busy and leaves no order or moved stock", async () => {
-      const lockTimeout = Object.assign(new Error("lock timeout"), {
-        code: "55P03",
-      });
-      globalThis.strapi = createStrapi({
-        ...db,
-        transaction: () => Promise.reject(lockTimeout),
-      });
-      await assertRejected(
-        createOrder([{ compositeId: COAL, quantity: 1 }]),
-        "STOCK_BUSY"
-      );
-      assert.equal((await orderRows()).length, 0);
-      assert.deepEqual(await stock(COAL), [2, 2]);
+    test("lock timeouts, cancelled statements and deadlocks reject the order as busy", async () => {
+      for (const code of ["55P03", "57014", "40P01"]) {
+        const lockError = Object.assign(new Error("busy"), { code });
+        globalThis.strapi = createStrapi({
+          ...db,
+          transaction: () => Promise.reject(lockError),
+        });
+        await assertRejected(
+          createOrder([{ compositeId: COAL, quantity: 1 }]),
+          "STOCK_BUSY"
+        );
+        assert.equal((await orderRows()).length, 0, code);
+        assert.deepEqual(await stock(COAL), [2, 2]);
+      }
     });
 
     const withLockBudget = async (budgetMs, action) => {

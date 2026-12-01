@@ -43,13 +43,13 @@ const ModalCookies: FC<ModalCookiesProps> = ({
       onClose={handleClose}
     >
       <Modal.Header onClose={handleClose}>
-        <h3
+        <h2
           id={titleId}
           className="text-black text-base font-bold gap-2 text-start flex items-center w-full"
         >
           <Icon type="CookiesIcon" className="fill-black" />
           Наш сайт використовує cookies
-        </h3>
+        </h2>
       </Modal.Header>
       <Modal.Body>
         <p className="text-start text-sm">

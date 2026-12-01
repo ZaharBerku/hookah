@@ -30,9 +30,9 @@ const ModalFilter: FC<ModalFilterProps> = ({ open, onClose, data }) => {
         }}
         onClose={onClose}
       >
-        <h3 id={titleId} className="text-black text-xl text-center font-bold">
+        <h2 id={titleId} className="text-black text-xl text-center font-bold">
           Фільтри
-        </h3>
+        </h2>
       </Modal.Header>
       <Modal.Body>
         <Filter

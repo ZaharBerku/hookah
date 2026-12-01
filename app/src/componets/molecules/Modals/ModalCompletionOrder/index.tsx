@@ -51,9 +51,9 @@ const ModalCompletionOrder: FC<ModalCompletionOrderProps> = ({
         </div>
       </Modal.Header>
       <Modal.Body>
-        <h3 id={titleId} className="text-black text-xl text-center font-bold">
+        <h2 id={titleId} className="text-black text-xl text-center font-bold">
           {t("accepted")} <br /> {t("managerContact")}
-        </h3>
+        </h2>
       </Modal.Body>
       <Modal.Footer className="flex gap-2.5 w-full">
         <Button onClick={handleReturnToShopping} full>

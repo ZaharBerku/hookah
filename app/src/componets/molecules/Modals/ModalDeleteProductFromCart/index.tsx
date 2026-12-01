@@ -41,9 +41,9 @@ const ModalDeleteProductFromCart: FC<ModalDeleteProductFromCartProps> =
         onClose={onClose}
       >
         <Modal.Header onClose={onClose}>
-          <h3 id={titleId} className="text-black text-xl text-center font-bold">
+          <h2 id={titleId} className="text-black text-xl text-center font-bold">
             {title || t("confirmation")}
-          </h3>
+          </h2>
         </Modal.Header>
         <Modal.Body className="flex gap-2.5">
           <Button onClick={onClose} full color="second">

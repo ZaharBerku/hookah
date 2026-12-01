@@ -144,7 +144,7 @@ const Sidebar: FC<SidebarProps> = observer(({ isCloseBanner }) => {
   const [open, setOpen] = useState<boolean>(false);
   const { banner } = useStores();
   const menuId = useId();
-  const dialogRef = useRef<HTMLElement>(null);
+  const dialogRef = useRef<HTMLDivElement>(null);
 
   const handleClose = () => {
     setOpen(false);
@@ -191,7 +191,7 @@ const Sidebar: FC<SidebarProps> = observer(({ isCloseBanner }) => {
         <span className="w-6 h-0.5 rounded-full bg-black" />
       </button>
 
-      <aside
+      <div
         id={menuId}
         ref={dialogRef}
         tabIndex={-1}
@@ -234,7 +234,7 @@ const Sidebar: FC<SidebarProps> = observer(({ isCloseBanner }) => {
             {!selectItem && <SwitchLanguage />}
           </Wrapper>
         )}
-      </aside>
+      </div>
     </>
   );
 });

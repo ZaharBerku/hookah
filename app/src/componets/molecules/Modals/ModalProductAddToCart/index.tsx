@@ -82,9 +82,9 @@ const ModalProductAddToCart: FC<ModalProductAddToCartProps> = observer(
           >
             {t("Button.DeleteAll.text")}
           </Button>
-          <h3 id={titleId} className="text-black text-xl text-center font-bold">
+          <h2 id={titleId} className="text-black text-xl text-center font-bold">
             {t("ModalProductAddToCart.product-add-to-cart")}
-          </h3>
+          </h2>
         </Modal.Header>
         <Modal.Body>
           <span>

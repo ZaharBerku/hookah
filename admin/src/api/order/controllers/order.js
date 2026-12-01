@@ -30,7 +30,9 @@ module.exports = createCoreController('api::order.order', ({ strapi }) => ({
       strapi,
       orderId
     );
-    if (!found) return ctx.notFound('Order not found');
+    if (!found) {
+      return ctx.notFound('Order not found', { code: 'ORDER_NOT_FOUND' });
+    }
     return { data: { id: orderId, claimed, notified } };
   },
 }));

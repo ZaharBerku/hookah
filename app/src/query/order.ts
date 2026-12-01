@@ -79,6 +79,7 @@ export const GET_UNNOTIFIED_ORDERS_QUERY = gql`
       filters: {
         notifiedAt: { null: true }
         stockReserved: { eq: true }
+        idempotencyKey: { notNull: true }
         status: { eq: "В обробці" }
       }
       sort: "createdAt:asc"

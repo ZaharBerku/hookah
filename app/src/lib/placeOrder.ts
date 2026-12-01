@@ -18,6 +18,7 @@ const SWEEP_LIMIT = 2;
 // Strapi GraphQL answers with the transliterated enum name, the database keeps the label.
 const CANCELLED_STATUSES = new Set(["Скасовано", "Skasovano"]);
 const COMPLETED_STATUSES = new Set(["Виконано", "Vikonano"]);
+const CLAIM_UNAVAILABLE_STATUSES = new Set([403, 404, 405]);
 const RESERVATION_WINDOW_MS = 2 * 60 * 1000;
 const phoneRegex = /^(\+380)\s\d{2}\s\d{3}\s\d{2}\s\d{2}$/;
 
@@ -139,20 +140,38 @@ export const placeOrder = async (
 
   const handledOrders = new Set<string>();
   let delivered = false;
+  let markFailed = false;
 
-  const notifyOrder = async (stored: any, orderId: unknown) => {
-    handledOrders.add(String(orderId));
-    if (stored.notifiedAt) return true;
-    let claim: NotificationClaim;
+  const takeNotificationClaim = async (
+    orderId: string
+  ): Promise<NotificationClaim | null> => {
     try {
-      claim = await deps.claimNotification(String(orderId));
+      return await deps.claimNotification(orderId);
     } catch (error) {
+      const status = (error as { status?: unknown } | null)?.status;
+      if (
+        typeof status === "number" &&
+        CLAIM_UNAVAILABLE_STATUSES.has(status)
+      ) {
+        console.error(
+          `Order ${orderId}: claim-notification answered ${status}, so the Strapi API token lacks the Order "claimNotification" permission or the route is not deployed. Sending without a claim, a duplicate message is possible.`,
+          error
+        );
+        return { claimed: true, notified: false };
+      }
       console.error(
         `Order ${orderId} not notified: the notification could not be claimed`,
         error
       );
-      return false;
+      return null;
     }
+  };
+
+  const notifyOrder = async (stored: any, orderId: unknown) => {
+    handledOrders.add(String(orderId));
+    if (stored.notifiedAt) return true;
+    const claim = await takeNotificationClaim(String(orderId));
+    if (!claim) return false;
     if (!claim.claimed) return claim.notified;
     try {
       await deps.notify(
@@ -179,6 +198,7 @@ export const placeOrder = async (
     try {
       await deps.markNotified(String(orderId));
     } catch (error) {
+      markFailed = true;
       console.error(
         `Order ${orderId} was sent to Telegram but notifiedAt was not saved, a replay can send it again`,
         error
@@ -188,7 +208,7 @@ export const placeOrder = async (
   };
 
   const sweepUnnotifiedOrders = async () => {
-    if (!delivered || !deps.canSweep?.()) return;
+    if (!delivered || markFailed || !deps.canSweep?.()) return;
     let pending: any[];
     try {
       const response = await deps.graphql(
@@ -205,7 +225,7 @@ export const placeOrder = async (
       ({ id }) => !handledOrders.has(String(id))
     );
     for (const order of unhandled.slice(0, SWEEP_LIMIT)) {
-      if (!deps.canSweep()) return;
+      if (markFailed || !deps.canSweep()) return;
       await notifyOrder(order.attributes, order.id);
     }
   };

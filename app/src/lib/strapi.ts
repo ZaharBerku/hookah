@@ -58,6 +58,21 @@ export const markOrderNotified = async (orderId: string, timeoutMs = 2000) => {
 
 export type NotificationClaim = { claimed: boolean; notified: boolean };
 
+export class StrapiHttpError extends Error {
+  constructor(
+    readonly status: number,
+    action: string
+  ) {
+    super(`Strapi answered ${status} to ${action}`);
+    this.name = "StrapiHttpError";
+  }
+}
+
+const isMissingOrder = async (response: Response) => {
+  const body = await response.json().catch(() => null);
+  return body?.error?.details?.code === "ORDER_NOT_FOUND";
+};
+
 export const claimOrderNotification = async (
   orderId: string,
   timeoutMs = 2000
@@ -67,8 +82,11 @@ export const claimOrderNotification = async (
     { method: "POST" },
     timeoutMs
   );
+  if (response.status === 404 && (await isMissingOrder(response))) {
+    return { claimed: false, notified: false };
+  }
   if (!response.ok) {
-    throw new Error(`Strapi answered ${response.status} to claim-notification`);
+    throw new StrapiHttpError(response.status, "claim-notification");
   }
   const { data } = await response.json();
   return { claimed: data?.claimed === true, notified: data?.notified === true };

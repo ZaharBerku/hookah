@@ -70,7 +70,67 @@ test("claiming a notification posts to its own action and reads the claim", asyn
   assert.equal(requests[0].init.headers.Authorization, "Bearer test-token");
 });
 
-test("a refused claim is reported as an error", async () => {
-  globalThis.fetch = async () => ({ ok: false, status: 403 });
-  await assert.rejects(claimOrderNotification("7"), /403/);
+test("a refused claim is reported as an error carrying the HTTP status", async () => {
+  for (const status of [403, 500]) {
+    globalThis.fetch = async () => ({
+      ok: false,
+      status,
+      json: async () => ({ error: { status, details: {} } })
+    });
+    await assert.rejects(claimOrderNotification("7"), (error) => {
+      assert.equal(error.status, status);
+      assert.match(error.message, new RegExp(String(status)));
+      return true;
+    });
+  }
+});
+
+test("a claim route that Strapi does not know is reported with its HTTP status", async () => {
+  const unknownRoutes = [
+    {
+      status: 404,
+      json: async () => ({
+        data: null,
+        error: {
+          status: 404,
+          name: "NotFoundError",
+          message: "Not Found",
+          details: {}
+        }
+      })
+    },
+    {
+      status: 405,
+      json: async () => {
+        throw new SyntaxError("Unexpected token M");
+      }
+    }
+  ];
+  for (const answer of unknownRoutes) {
+    globalThis.fetch = async () => ({ ok: false, ...answer });
+    await assert.rejects(claimOrderNotification("7"), (error) => {
+      assert.equal(error.status, answer.status);
+      return true;
+    });
+  }
+});
+
+test("a claim for an order that no longer exists is refused without an error", async () => {
+  globalThis.fetch = async () => ({
+    ok: false,
+    status: 404,
+    json: async () => ({
+      data: null,
+      error: {
+        status: 404,
+        name: "NotFoundError",
+        message: "Order not found",
+        details: { code: "ORDER_NOT_FOUND" }
+      }
+    })
+  });
+  assert.deepEqual(await claimOrderNotification("7"), {
+    claimed: false,
+    notified: false
+  });
 });

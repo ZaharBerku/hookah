@@ -1079,6 +1079,111 @@ test("a notification that cannot be claimed is not sent and is logged", async (t
   );
 });
 
+const httpError = (status) =>
+  Object.assign(new Error(`Strapi answered ${status} to claim-notification`), {
+    status
+  });
+
+test("a claim refused for a missing permission or route still sends and marks the order", async (t) => {
+  for (const status of [403, 404, 405]) {
+    t.mock.method(console, "error", () => {});
+    messages = [];
+    marked = [];
+    const result = await placeOrder(
+      request(),
+      deps({
+        claimNotification: async () => {
+          throw httpError(status);
+        }
+      })
+    );
+    assert.deepEqual(result, {
+      status: 200,
+      body: { ok: true, notified: true }
+    });
+    assert.equal(messages.length, 1);
+    assert.deepEqual(marked, ["7"]);
+    const [logged] = console.error.mock.calls.at(-1).arguments;
+    assert.match(logged, new RegExp(`answered ${status}`));
+    assert.match(logged, /claimNotification/);
+    t.mock.restoreAll();
+  }
+});
+
+test("a claim that times out or fails on the server is not sent", async (t) => {
+  t.mock.method(console, "error", () => {});
+  const timeout = Object.assign(new Error("aborted"), { name: "TimeoutError" });
+  for (const failure of [httpError(500), httpError(503), timeout]) {
+    const result = await placeOrder(
+      request(),
+      deps({
+        canSweep: () => true,
+        claimNotification: async () => {
+          throw failure;
+        }
+      })
+    );
+    assert.deepEqual(result.body, { ok: true, notified: false });
+  }
+  assert.deepEqual(messages, []);
+  assert.deepEqual(marked, []);
+  assert.equal(sweepCalls().length, 0);
+});
+
+test("a claim lost to another sender is not sent even when claims work", async () => {
+  claimResponse = { claimed: false, notified: false };
+  const result = await placeOrder(request(), deps({ canSweep: () => true }));
+  assert.deepEqual(result.body, { ok: true, notified: false });
+  assert.deepEqual(messages, []);
+  assert.deepEqual(marked, []);
+});
+
+test("without a claim permission the sweep still recovers older orders", async (t) => {
+  t.mock.method(console, "error", () => {});
+  unnotifiedResponse = unnotified("3");
+  const result = await placeOrder(
+    request(),
+    deps({
+      canSweep: () => true,
+      claimNotification: async () => {
+        throw httpError(403);
+      }
+    })
+  );
+  assert.deepEqual(result.body, { ok: true, notified: true });
+  assert.deepEqual(marked, ["7", "3"]);
+  assert.equal(notifications.length, 2);
+});
+
+test("the sweep is skipped when this request could not save notifiedAt", async (t) => {
+  t.mock.method(console, "error", () => {});
+  unnotifiedResponse = unnotified("3");
+  const result = await placeOrder(
+    request(),
+    deps({
+      canSweep: () => true,
+      markNotified: async () => {
+        throw httpError(403);
+      }
+    })
+  );
+  assert.deepEqual(result.body, { ok: true, notified: true });
+  assert.equal(sweepCalls().length, 0);
+  assert.equal(notifications.length, 1);
+});
+
+test("the sweep only picks reserved storefront orders still in processing", () => {
+  const { GET_UNNOTIFIED_ORDERS_QUERY } = load(resolve(src, "query/order.ts"));
+  const text = print(GET_UNNOTIFIED_ORDERS_QUERY);
+  assert.match(text, /notifiedAt: \{null: true\}/);
+  assert.match(text, /stockReserved: \{eq: true\}/);
+  assert.match(text, /idempotencyKey: \{notNull: true\}/);
+  assert.match(text, /status: \{eq: "В обробці"\}/);
+});
+
+const sweepCalls = () =>
+  calls.filter(({ text }) => text.includes("GetUnnotifiedOrders"));
+
 const unnotified = (...ids) => ({
   data: {
     orders: {

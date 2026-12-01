@@ -1285,13 +1285,14 @@ for (const dialect of dialects) {
       const ctx = (idParam) => ({
         params: { id: idParam },
         badRequest: (message) => ({ status: 400, message }),
-        notFound: (message) => ({ status: 404, message }),
+        notFound: (message, details) => ({ status: 404, message, details }),
       });
       assert.equal((await controller.claimNotification(ctx("x"))).status, 400);
-      assert.equal(
-        (await controller.claimNotification(ctx("9999"))).status,
-        404
-      );
+      assert.deepEqual(await controller.claimNotification(ctx("9999")), {
+        status: 404,
+        message: "Order not found",
+        details: { code: "ORDER_NOT_FOUND" },
+      });
       assert.deepEqual(await controller.claimNotification(ctx(String(id))), {
         data: { id, claimed: true, notified: false },
       });

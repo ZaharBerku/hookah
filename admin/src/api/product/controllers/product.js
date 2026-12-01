@@ -28,7 +28,7 @@ module.exports = createCoreController("api::product.product", ({ strapi }) => ({
         `Only a likes integer between 0 and ${MAX_LIKES} can be updated`
       );
     }
-    const { count } = await updateLikesByOdId(strapi, odId, data);
-    return { data: { count } };
+    await updateLikesByOdId(strapi, odId, data);
+    return { data: { ok: true } };
   },
 }));

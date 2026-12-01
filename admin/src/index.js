@@ -1,6 +1,11 @@
 "use strict";
 const { intArg, nonNull } = require("nexus");
-const { resolveUpdateLikes } = require("./api/product/utils/likes");
+const {
+  resolveChangeLikes,
+  resolveUpdateLikes,
+} = require("./api/product/utils/likes");
+
+const PRODUCT_UPDATE_AUTH = { scope: ["api::product.product.update"] };
 
 module.exports = {
   register({ strapi }) {
@@ -12,6 +17,12 @@ module.exports = {
           name: "updateProductByOdIdPayload",
           definition(t) {
             t.field("data", { type: "ProductEntity" });
+          },
+        }),
+        nexus.objectType({
+          name: "ProductLikesPayload",
+          definition(t) {
+            t.nonNull.int("likes");
           },
         }),
         nexus.extendType({
@@ -26,15 +37,20 @@ module.exports = {
               },
               resolve: (_, args) => resolveUpdateLikes(strapi, args),
             });
+            t.field("changeProductLikesByOdId", {
+              type: nonNull("ProductLikesPayload"),
+              args: {
+                odId: nonNull(intArg()),
+                delta: nonNull(intArg()),
+              },
+              resolve: (_, args) => resolveChangeLikes(strapi, args),
+            });
           },
         }),
       ],
       resolversConfig: {
-        "Mutation.updateProductByOdId": {
-          auth: {
-            scope: ["api::product.product.update"],
-          },
-        },
+        "Mutation.updateProductByOdId": { auth: PRODUCT_UPDATE_AUTH },
+        "Mutation.changeProductLikesByOdId": { auth: PRODUCT_UPDATE_AUTH },
       },
     }));
   },

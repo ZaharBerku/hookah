@@ -23,8 +23,28 @@ const parseLikesData = (data) => {
     : null;
 };
 
+const parseLikesDelta = (value) => (value === 1 || value === -1 ? value : null);
+
 const updateLikesByOdId = (strapi, odId, data) =>
   strapi.query(PRODUCT_UID).updateMany({ where: { odId }, data });
+
+const changeLikesByOdId = async (strapi, odId, delta) => {
+  const meta = strapi.db.metadata.get(PRODUCT_UID);
+  const likes = meta.attributes.likes.columnName;
+  const odIdColumn = meta.attributes.odId.columnName;
+  const schema = strapi.db.getSchemaName?.();
+  const db = strapi.db.connection;
+  const table = schema ? db(meta.tableName).withSchema(schema) : db(meta.tableName);
+  const next = db.raw(
+    "CASE WHEN COALESCE(??, 0) + ? < 0 THEN 0 WHEN COALESCE(??, 0) + ? > ? THEN ? ELSE COALESCE(??, 0) + ? END",
+    [likes, delta, likes, delta, MAX_LIKES, MAX_LIKES, likes, delta]
+  );
+  const rows = await table
+    .where(odIdColumn, odId)
+    .update({ [likes]: next }, [likes]);
+  if (rows.length === 0) return null;
+  return Math.max(...rows.map((row) => Math.round(Number(row[likes]))));
+};
 
 const resolveUpdateLikes = async (strapi, { odId, data: input, locale }) => {
   const id = parseOdId(odId);
@@ -43,10 +63,24 @@ const resolveUpdateLikes = async (strapi, { odId, data: input, locale }) => {
   });
 };
 
+const resolveChangeLikes = async (strapi, { odId, delta }) => {
+  const id = parseOdId(odId);
+  const change = parseLikesDelta(delta);
+  if (id === null || change === null) {
+    throw new errors.ValidationError("Likes can only change by 1 or -1");
+  }
+  const likes = await changeLikesByOdId(strapi, id, change);
+  if (likes === null) throw new errors.NotFoundError("Product not found");
+  return { likes };
+};
+
 module.exports = {
   MAX_LIKES,
+  changeLikesByOdId,
   parseLikesData,
+  parseLikesDelta,
   parseOdId,
+  resolveChangeLikes,
   resolveUpdateLikes,
   updateLikesByOdId,
 };

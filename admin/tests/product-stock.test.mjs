@@ -14,6 +14,7 @@ import { SKIP_REASON, adminClient, startStrapi } from "./support/strapi.mjs";
 
 const require = createRequire(import.meta.url);
 const addStockBase = require("../database/migrations/2026.12.01T00.00.00.001.add-product-stock-base.js");
+const checkColumns = require("../database/migrations/9999.12.31T00.00.00.000.check-columns-before-strapi-5.js");
 
 const CONTENT_MANAGER = `/content-manager/collection-types/${PRODUCT_UID}`;
 
@@ -690,6 +691,25 @@ describe("one stock figure per product", { skip: SKIP_REASON }, () => {
     const changed = await saveForm(coal, (await openForm(coal))({ numberOf: 6 }));
     assert.equal(changed.status, 200, JSON.stringify(changed.body));
     assert.deepEqual(await stockOf(coal), [6, 6, 6, 6]);
+  });
+
+  test("the pre-flight check stops a Strapi 4 database that lacks a column the Strapi 5 data migration copies", async () => {
+    const rolledBack = new Error("rolled back");
+    const table = strapi.db.metadata.get(PRODUCT_UID).tableName;
+    const asStrapi4 = (dropStockBase) =>
+      f.db.transaction(async (trx) => {
+        await trx.raw("alter table ?? rename column document_id to v4_document_id", [table]);
+        if (dropStockBase) await trx.raw("alter table ?? drop column stock_base", [table]);
+        await checkColumns.up(trx, strapi.db);
+        throw rolledBack;
+      });
+    await assert.rejects(asStrapi4(true), (error) => {
+      assert.match(error.message, /lacks columns the Strapi 5 data migration copies: products\.stock_base\./);
+      return true;
+    });
+    await assert.rejects(asStrapi4(false), rolledBack);
+    await checkColumns.up(f.db, strapi.db);
+    assert.ok(await f.db.schema.hasColumn(table, "document_id"));
   });
 
   test("the migration fills stockBase from numberOf and lets roles that edit numberOf send it", async () => {

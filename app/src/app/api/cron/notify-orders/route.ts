@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
-import { createHash, timingSafeEqual } from "node:crypto";
 
+import { hasBearerToken } from "@/lib/bearerAuth";
 import { ordersPaused } from "@/lib/ordersPaused";
 import { sweepUnnotifiedOrders } from "@/lib/placeOrder";
 import {
@@ -19,14 +19,6 @@ const STRAPI_TIMEOUT_MS = 10_000;
 const STRAPI_NOTIFICATION_TIMEOUT_MS = 5000;
 const SWEEP_START_LIMIT_MS = 35_000;
 
-const digest = (value: string) => createHash("sha256").update(value).digest();
-
-const isAuthorized = (request: NextRequest, secret: string) =>
-  timingSafeEqual(
-    digest(request.headers.get("authorization") ?? ""),
-    digest(`Bearer ${secret}`)
-  );
-
 export async function GET(request: NextRequest) {
   const secret = process.env.CRON_SECRET;
   if (!secret) {
@@ -35,7 +27,7 @@ export async function GET(request: NextRequest) {
     );
     return NextResponse.json({ error: "NOT_CONFIGURED" }, { status: 503 });
   }
-  if (!isAuthorized(request, secret)) {
+  if (!hasBearerToken(request.headers.get("authorization"), secret)) {
     return NextResponse.json({ error: "UNAUTHORIZED" }, { status: 401 });
   }
   if (ordersPaused()) {

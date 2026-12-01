@@ -16,6 +16,7 @@ const createOrderController = require("../src/api/order/controllers/order.js");
 const {
   LOCK_WAIT,
   ORDER_UID,
+  RESERVATION_CLOCK,
   RESERVATION_MAX_AGE_MS,
   getStockItems,
   reserveStockForOrder,
@@ -1484,30 +1485,51 @@ for (const dialect of dialects) {
       });
     });
 
-    test("a reservation that finishes too long after the order was inserted is rolled back", async () => {
-      const old = new Date(Date.now() - RESERVATION_MAX_AGE_MS - 5000);
-      await assertRejected(
-        createOrder([{ compositeId: COAL, quantity: 1 }], { createdAt: old }),
-        "STOCK_BUSY"
+    const withReservationTaking = async (elapsedMs, action) => {
+      const original = RESERVATION_CLOCK.now;
+      const startedAt = Date.now();
+      let calls = 0;
+      RESERVATION_CLOCK.now = () => startedAt + (calls++ === 0 ? 0 : elapsedMs);
+      try {
+        return await action();
+      } finally {
+        RESERVATION_CLOCK.now = original;
+      }
+    };
+
+    test("a reservation that takes too long is rolled back and one in time is kept", async () => {
+      assert.equal(RESERVATION_MAX_AGE_MS, 90 * 1000);
+      await withReservationTaking(RESERVATION_MAX_AGE_MS + 5000, () =>
+        assertRejected(
+          createOrder([{ compositeId: COAL, quantity: 1 }]),
+          "STOCK_BUSY"
+        )
       );
       assert.equal((await orderRows()).length, 0);
       assert.deepEqual(await stock(COAL), [2, 2]);
-      const recent = new Date(Date.now() - RESERVATION_MAX_AGE_MS + 30000);
+      const { id } = await withReservationTaking(
+        RESERVATION_MAX_AGE_MS - 30000,
+        () => createOrder([{ compositeId: COAL, quantity: 1 }])
+      );
+      assert.equal(await isReserved(id), true);
+      assert.deepEqual(await stock(COAL), [1, 1]);
+    });
+
+    test("the reservation time limit does not depend on the stored creation time", async () => {
+      const hourAgo = new Date(Date.now() - 3600 * 1000);
       const { id } = await createOrder([{ compositeId: COAL, quantity: 1 }], {
-        createdAt: recent,
+        createdAt: hourAgo,
       });
       assert.equal(await isReserved(id), true);
       assert.deepEqual(await stock(COAL), [1, 1]);
-      assert.equal(RESERVATION_MAX_AGE_MS, 90 * 1000);
     });
 
-    test("an admin restore of an old order is not limited by its age", async () => {
+    test("an admin restore is not limited by the reservation time", async () => {
       const { id } = await createOrder([{ compositeId: COAL, quantity: 1 }]);
       await updateOrder(id, { status: CANCELLED });
-      await db("orders")
-        .where({ id })
-        .update({ created_at: new Date(Date.now() - 30 * 24 * 3600 * 1000) });
-      await updateOrder(id, { status: PROCESSING });
+      await withReservationTaking(30 * 24 * 3600 * 1000, () =>
+        updateOrder(id, { status: PROCESSING })
+      );
       assert.equal(await isReserved(id), true);
       assert.deepEqual(await stock(COAL), [1, 1]);
     });

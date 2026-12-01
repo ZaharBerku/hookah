@@ -31,6 +31,7 @@ const ERROR_CODES = {
 const LOCK_WAIT = { budgetMs: 20 * 1000 };
 const BUSY_ERROR_CODES = new Set(["55P03", "57014"]);
 const RESERVATION_MAX_AGE_MS = 90 * 1000;
+const RESERVATION_CLOCK = { now: () => Date.now() };
 
 const isValidQuantity = (value) =>
   Number.isInteger(value) && value > 0 && value <= MAX_ITEM_QUANTITY;
@@ -541,15 +542,8 @@ const runLockedOrder = async (strapi, orderId, action, shortageMessage) => {
   }
 };
 
-const isTooOldToReserve = (createdAt) => {
-  if (createdAt === null || createdAt === undefined) return false;
-  const age = Date.now() - new Date(createdAt).getTime();
-  return Number.isFinite(age) && age > RESERVATION_MAX_AGE_MS;
-};
-
 const reserveStockForOrder = async (strapi, orderId) => {
-  const createdAtColumn =
-    strapi.db.metadata.get(ORDER_UID).attributes.createdAt?.columnName;
+  const startedAt = RESERVATION_CLOCK.now();
   const result = await runLockedOrder(
     strapi,
     orderId,
@@ -565,16 +559,11 @@ const reserveStockForOrder = async (strapi, orderId) => {
         limitLockWait
       );
       if (shortages.length === 0) {
-        if (createdAtColumn) {
-          const { [createdAtColumn]: createdAt } = await tableOf(trx, orders)
-            .where("id", orderId)
-            .first(createdAtColumn);
-          if (isTooOldToReserve(createdAt)) {
-            throw new errors.ApplicationError(
-              "Reserving the stock took too long, the order was not created. Try again.",
-              { code: ERROR_CODES.stockBusy }
-            );
-          }
+        if (RESERVATION_CLOCK.now() - startedAt > RESERVATION_MAX_AGE_MS) {
+          throw new errors.ApplicationError(
+            "Reserving the stock took too long, the order was not created. Try again.",
+            { code: ERROR_CODES.stockBusy }
+          );
         }
         await tableOf(trx, orders)
           .where("id", orderId)
@@ -663,6 +652,7 @@ module.exports = {
   ORDER_UID,
   LOCK_WAIT,
   RESERVATION_MAX_AGE_MS,
+  RESERVATION_CLOCK,
   CANCELLED_STATUS,
   ERROR_CODES,
   MAX_ORDER_ITEMS,

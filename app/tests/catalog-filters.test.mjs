@@ -139,7 +139,7 @@ test("every product field of the Strapi schema is an accepted filter", (t) => {
   for (const field of Object.keys(attributes)) {
     assert.ok(FILTER_FIELDS.has(field), field);
   }
-  for (const field of ["id", "and", "or", "not"]) {
+  for (const field of ["documentId", "and", "or", "not"]) {
     assert.ok(FILTER_FIELDS.has(field), field);
   }
 });

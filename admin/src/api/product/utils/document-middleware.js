@@ -1,0 +1,240 @@
+"use strict";
+
+const PRODUCT_UID = "api::product.product";
+const DYNAMIC_ZONE = "product";
+const LOCK_KEY = 815_200_401;
+const COUNTERS = { type: "api", name: "product" };
+
+const isEmpty = (value) => value === undefined || value === null || value === "";
+
+const takeLock = async (strapi, trx) => {
+  if (strapi.db.dialect.client === "postgres") {
+    await strapi.db.connection.raw("select pg_advisory_xact_lock(?)", [LOCK_KEY]).transacting(trx);
+  }
+};
+
+const nextNumber = async (strapi, attribute) => {
+  const [latest] = await strapi.db.query(PRODUCT_UID).findMany({
+    select: [attribute],
+    where: { [attribute]: { $notNull: true } },
+    orderBy: { [attribute]: "desc" },
+    limit: 1,
+  });
+  const key = `last-${attribute}`;
+  const issued = Number(await strapi.store.get({ ...COUNTERS, key })) || 0;
+  const next = Math.max(issued, Number(latest?.[attribute]) || 0) + 1;
+  await strapi.store.set({ ...COUNTERS, key, value: next });
+  return next;
+};
+
+const compositeIdOf = (odId, slug) => (isEmpty(slug) ? String(odId) : `${odId}-${slug}`);
+
+const relationFields = (strapi, componentUid) =>
+  Object.entries(strapi.components[componentUid].attributes)
+    .filter(([, attribute]) => attribute.type === "relation")
+    .map(([name, attribute]) => ({ name, target: attribute.target }));
+
+const dynamicZonePopulate = (strapi) => {
+  const { components } = strapi.contentType(PRODUCT_UID).attributes[DYNAMIC_ZONE];
+  return {
+    on: Object.fromEntries(
+      components.map((uid) => [
+        uid,
+        {
+          populate: Object.fromEntries(
+            relationFields(strapi, uid).map(({ name }) => [name, { select: ["documentId"] }])
+          ),
+        },
+      ])
+    ),
+  };
+};
+
+const findGroupTarget = async (strapi, documentId, locale) => {
+  const rows = await strapi.db.query(PRODUCT_UID).findMany({
+    where: { documentId, locale },
+    orderBy: { publishedAt: "desc" },
+    populate: { category: { select: ["name"] }, [DYNAMIC_ZONE]: dynamicZonePopulate(strapi) },
+  });
+  const row = rows.find((entry) => entry.publishedAt === null) ?? rows[0];
+  const component = row?.[DYNAMIC_ZONE]?.[0];
+  if (!component) {
+    return null;
+  }
+  const fields = relationFields(strapi, component.__component);
+  const byCategory = fields.find(({ name }) => name === row.category?.name && component[name]);
+  const field = byCategory ?? fields.find(({ name }) => component[name]);
+  if (!field) {
+    return null;
+  }
+  return { uid: field.target, documentId: component[field.name].documentId };
+};
+
+const findSiblingKey = async (strapi, trx, { documentId, locale, target }) => {
+  const product = strapi.db.metadata.get(PRODUCT_UID);
+  const column = (name) => `p.${product.attributes[name].columnName}`;
+  const zone = product.attributes[DYNAMIC_ZONE].joinTable;
+  const { components } = strapi.contentType(PRODUCT_UID).attributes[DYNAMIC_ZONE];
+  const targetModel = strapi.db.metadata.get(target.uid);
+  const targetDocumentId = `t.${targetModel.attributes.documentId.columnName}`;
+
+  const counts = new Map();
+  for (const componentUid of components) {
+    for (const { name, target: targetUid } of relationFields(strapi, componentUid)) {
+      if (targetUid !== target.uid) {
+        continue;
+      }
+      const link = strapi.db.metadata.get(componentUid).attributes[name].joinTable;
+      const rows = await strapi.db
+        .connection(`${product.tableName} as p`)
+        .transacting(trx)
+        .join(`${zone.name} as z`, `z.${zone.joinColumn.name}`, "p.id")
+        .join(`${link.name} as l`, `l.${link.joinColumn.name}`, `z.${zone.morphColumn.idColumn.name}`)
+        .join(`${targetModel.tableName} as t`, "t.id", `l.${link.inverseJoinColumn.name}`)
+        .where("z.field", DYNAMIC_ZONE)
+        .where(`z.${zone.morphColumn.typeColumn.name}`, componentUid)
+        .where(column("locale"), locale)
+        .whereNot(column("documentId"), documentId)
+        .whereNotNull(column("productOdId"))
+        .where(targetDocumentId, target.documentId)
+        .distinct({ key: column("productOdId"), doc: column("documentId") });
+      for (const { key } of rows) {
+        counts.set(Number(key), (counts.get(Number(key)) ?? 0) + 1);
+      }
+    }
+  }
+  const [best] = [...counts.entries()].sort(([a, x], [b, y]) => y - x || a - b);
+  return best?.[0] ?? null;
+};
+
+/**
+ * Colour variants of one hookah (or accessory, ...) share `productOdId` per locale.
+ * A row that gets its locale for the first time inherits the key of the other products
+ * pointing at the same entry; otherwise a new key is issued. Existing keys are kept.
+ */
+const assignGroupKey = async (strapi, trx, { documentId, locale, force }) => {
+  const rows = await strapi.db.query(PRODUCT_UID).findMany({
+    select: ["id", "productOdId"],
+    where: { documentId, locale },
+  });
+  if (rows.length === 0 || (!force && rows.every((row) => !isEmpty(row.productOdId)))) {
+    return undefined;
+  }
+  const target = await findGroupTarget(strapi, documentId, locale);
+  if (!target) {
+    return undefined;
+  }
+  await takeLock(strapi, trx);
+  const key =
+    (await findSiblingKey(strapi, trx, { documentId, locale, target })) ??
+    (await nextNumber(strapi, "productOdId"));
+  await strapi.db.query(PRODUCT_UID).updateMany({
+    where: { documentId, locale },
+    data: { productOdId: key },
+  });
+  return key;
+};
+
+const patch = (entry, values) => {
+  for (const [name, value] of Object.entries(values)) {
+    if (entry && value !== undefined) {
+      entry[name] = value;
+    }
+  }
+};
+
+const defaultLocale = (strapi) => strapi.plugin("i18n").service("locales").getDefaultLocale();
+
+const onCreate = (strapi) => async (context, next) =>
+  strapi.db.transaction(async ({ trx }) => {
+    const data = context.params.data ?? (context.params.data = {});
+    await takeLock(strapi, trx);
+    const odId = await nextNumber(strapi, "odId");
+    data.odId = odId;
+    data.compositeId = compositeIdOf(odId, data.slug);
+    const result = await next();
+    if (result?.documentId) {
+      const productOdId = await assignGroupKey(strapi, trx, {
+        documentId: result.documentId,
+        locale: result.locale ?? (await defaultLocale(strapi)),
+        force: true,
+      });
+      patch(result, { productOdId });
+    }
+    return result;
+  });
+
+const onClone = (strapi) => async (context, next) =>
+  strapi.db.transaction(async ({ trx }) => {
+    const result = await next();
+    if (!result?.documentId) {
+      return result;
+    }
+    await takeLock(strapi, trx);
+    const odId = await nextNumber(strapi, "odId");
+    const rows = await strapi.db.query(PRODUCT_UID).findMany({
+      select: ["locale", "slug"],
+      where: { documentId: result.documentId },
+    });
+    const base = rows.find((row) => row.locale === "uk") ?? rows[0];
+    const compositeId = compositeIdOf(odId, base?.slug);
+    await strapi.db.query(PRODUCT_UID).updateMany({
+      where: { documentId: result.documentId },
+      data: { odId, compositeId },
+    });
+    for (const locale of new Set(rows.map((row) => row.locale))) {
+      const productOdId = await assignGroupKey(strapi, trx, {
+        documentId: result.documentId,
+        locale,
+        force: true,
+      });
+      for (const entry of result.entries ?? []) {
+        patch(entry, { odId, compositeId });
+        if (entry.locale === locale) {
+          patch(entry, { productOdId });
+        }
+      }
+    }
+    return result;
+  });
+
+const onUpdate = (strapi) => async (context, next) =>
+  strapi.db.transaction(async ({ trx }) => {
+    const { documentId } = context.params;
+    const locale = context.params.locale ?? (await defaultLocale(strapi));
+    const rows = isEmpty(documentId)
+      ? []
+      : await strapi.db.query(PRODUCT_UID).findMany({
+          select: ["locale", "odId", "compositeId"],
+          where: { documentId },
+        });
+    const ids = rows.find((row) => !isEmpty(row.odId));
+    if (ids && context.params.data) {
+      context.params.data.odId = ids.odId;
+      context.params.data.compositeId = ids.compositeId;
+    }
+    const result = await next();
+    if (result && rows.length > 0) {
+      const productOdId = await assignGroupKey(strapi, trx, {
+        documentId,
+        locale,
+        force: !rows.some((row) => row.locale === locale),
+      });
+      patch(result, { productOdId });
+    }
+    return result;
+  });
+
+const productDocumentMiddleware = (strapi) => {
+  const handlers = {
+    create: onCreate(strapi),
+    clone: onClone(strapi),
+    update: onUpdate(strapi),
+  };
+  return async (context, next) => {
+    const handler = context.uid === PRODUCT_UID ? handlers[context.action] : undefined;
+    return handler ? handler(context, next) : next();
+  };
+};
+
+module.exports = { productDocumentMiddleware };

@@ -1,8 +1,13 @@
 "use strict";
 const { intArg, nonNull } = require("nexus");
+const {
+  productDocumentMiddleware,
+} = require("./api/product/utils/document-middleware");
 
 module.exports = {
   register({ strapi }) {
+    strapi.documents.use(productDocumentMiddleware(strapi));
+
     const extensionService = strapi.plugin("graphql").service("extension");
 
     extensionService.use(({ nexus }) => ({

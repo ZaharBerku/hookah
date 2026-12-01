@@ -44,12 +44,8 @@ const CardHeader: FC<CardHeaderProps> = ({
         />
       ) : (
         <>
-          <span
-            className="sr-only [&:has(+noscript_img)]:hidden"
-            role="img"
-            aria-label={image.alt}
-          />
-          <noscript>
+          <span className="sr-only" role="img" aria-label={image.alt} />
+          <noscript aria-hidden="true">
             <Image
               formats={formats}
               fallbackSrc={image.src}

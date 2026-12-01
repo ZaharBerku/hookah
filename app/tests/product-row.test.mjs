@@ -75,8 +75,8 @@ const renderCards = (props) => {
     .split("<article")
     .slice(1)
     .map((card) => ({
-      visible: card.replace(/<noscript>.*?<\/noscript>/gs, ""),
-      noscript: card.match(/<noscript>(.*?)<\/noscript>/s)?.[1] ?? ""
+      visible: card.replace(/<noscript[^>]*>.*?<\/noscript>/gs, ""),
+      noscript: card.match(/<noscript[^>]*>(.*?)<\/noscript>/s)?.[1] ?? ""
     }));
 };
 

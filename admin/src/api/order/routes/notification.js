@@ -11,5 +11,14 @@ module.exports = {
         middlewares: [],
       },
     },
+    {
+      method: "POST",
+      path: "/orders/:id/claim-notification",
+      handler: "order.claimNotification",
+      config: {
+        policies: [],
+        middlewares: [],
+      },
+    },
   ],
 };

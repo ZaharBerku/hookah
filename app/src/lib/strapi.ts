@@ -55,3 +55,21 @@ export const markOrderNotified = async (orderId: string, timeoutMs = 2000) => {
     throw new Error(`Strapi answered ${response.status} to mark-notified`);
   }
 };
+
+export type NotificationClaim = { claimed: boolean; notified: boolean };
+
+export const claimOrderNotification = async (
+  orderId: string,
+  timeoutMs = 2000
+): Promise<NotificationClaim> => {
+  const response = await strapiFetch(
+    `/api/orders/${encodeURIComponent(orderId)}/claim-notification`,
+    { method: "POST" },
+    timeoutMs
+  );
+  if (!response.ok) {
+    throw new Error(`Strapi answered ${response.status} to claim-notification`);
+  }
+  const { data } = await response.json();
+  return { claimed: data?.claimed === true, notified: data?.notified === true };
+};

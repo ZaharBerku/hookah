@@ -9,7 +9,7 @@ import { z } from "zod";
 
 import { buildOrderMessages, type StoredOrderItem } from "@/lib/orderMessage";
 import type { RateLimitResult } from "@/lib/rateLimit";
-import type { StrapiGraphqlResponse } from "@/lib/strapi";
+import type { NotificationClaim, StrapiGraphqlResponse } from "@/lib/strapi";
 import { getAvailableQuantity, MAX_ITEM_QUANTITY } from "@/utils/helpers/stock";
 
 export const MAX_ORDER_ITEMS = 20;
@@ -55,6 +55,7 @@ export type OrderDeps = {
     options?: GraphqlOptions
   ) => Promise<StrapiGraphqlResponse>;
   notify: (messages: string[]) => Promise<void>;
+  claimNotification: (orderId: string) => Promise<NotificationClaim>;
   markNotified: (orderId: string) => Promise<void>;
   rateLimit?: () => RateLimitResult;
   now?: () => Date;
@@ -132,6 +133,17 @@ export const placeOrder = async (
 
   const notifyOrder = async (stored: any, orderId: unknown) => {
     if (stored.notifiedAt) return true;
+    let claim: NotificationClaim;
+    try {
+      claim = await deps.claimNotification(String(orderId));
+    } catch (error) {
+      console.error(
+        `Order ${orderId} not notified: the notification could not be claimed`,
+        error
+      );
+      return false;
+    }
+    if (!claim.claimed) return claim.notified;
     try {
       await deps.notify(
         buildOrderMessages({

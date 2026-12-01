@@ -111,6 +111,8 @@ let calls;
 let messages;
 let notifications;
 let marked;
+let claims;
+let claimResponse;
 let createResponse;
 let catalogue;
 let lookupResponse;
@@ -144,6 +146,12 @@ const deps = (extra = {}) => ({
     notifications.push(parts);
     messages.push(...parts);
   },
+  claimNotification: async (orderId) => {
+    claims.push(orderId);
+    return typeof claimResponse === "function"
+      ? claimResponse(orderId)
+      : claimResponse;
+  },
   markNotified: async (orderId) => {
     marked.push(orderId);
   },
@@ -159,6 +167,8 @@ beforeEach(() => {
   messages = [];
   notifications = [];
   marked = [];
+  claims = [];
+  claimResponse = { claimed: true, notified: false };
   createResponse = storedOrder();
   catalogue = {
     uk: [...products, legacyProduct],
@@ -942,6 +952,64 @@ test("a failed mark does not fail the order and is logged with the order id", as
   assert.deepEqual(result, { status: 200, body: { ok: true, notified: true } });
   assert.match(console.error.mock.calls[0].arguments[0], /Order 7 /);
   assert.match(console.error.mock.calls[0].arguments[0], /notifiedAt/);
+});
+
+test("a create and a replay racing on one order send it once", async () => {
+  const claimed = new Set();
+  claimResponse = (orderId) => {
+    const first = !claimed.has(orderId);
+    claimed.add(orderId);
+    return { claimed: first, notified: false };
+  };
+  const replayDeps = deps();
+  lookupReturns(existingOrder());
+  const replay = placeOrder(request(), replayDeps);
+  lookupResponse = noOrderFound;
+  const create = placeOrder(request(), deps());
+  const results = await Promise.all([create, replay]);
+  assert.deepEqual(
+    results.map(({ status }) => status),
+    [200, 200]
+  );
+  assert.equal(notifications.length, 1);
+  assert.deepEqual(marked, ["7"]);
+  assert.deepEqual(claims, ["7", "7"]);
+});
+
+test("a notification claimed by another request is not sent again", async () => {
+  claimResponse = { claimed: false, notified: false };
+  const result = await placeOrder(request(), deps());
+  assert.deepEqual(result, {
+    status: 200,
+    body: { ok: true, notified: false }
+  });
+  assert.deepEqual(messages, []);
+  assert.deepEqual(marked, []);
+});
+
+test("a notification that another request already delivered counts as notified", async () => {
+  claimResponse = { claimed: false, notified: true };
+  const result = await placeOrder(request(), deps());
+  assert.deepEqual(result.body, { ok: true, notified: true });
+  assert.deepEqual(messages, []);
+});
+
+test("a notification that cannot be claimed is not sent and is logged", async (t) => {
+  t.mock.method(console, "error", () => {});
+  const result = await placeOrder(
+    request(),
+    deps({
+      claimNotification: async () => {
+        throw new Error("strapi down");
+      }
+    })
+  );
+  assert.deepEqual(result.body, { ok: true, notified: false });
+  assert.deepEqual(messages, []);
+  assert.match(
+    console.error.mock.calls[0].arguments[0],
+    /Order 7 not notified: the notification could not be claimed/
+  );
 });
 
 test("the owner message is built only from the stored order", async () => {

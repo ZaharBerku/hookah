@@ -12,6 +12,7 @@ const { NextRequest } = require("next/server");
 
 let graphqlCalls = 0;
 const markCalls = [];
+const claimCalls = [];
 const telegramBatches = [];
 mocks.set("@/lib/strapi", {
   strapiGraphql: async () => {
@@ -20,6 +21,10 @@ mocks.set("@/lib/strapi", {
   },
   markOrderNotified: async (orderId, timeoutMs) => {
     markCalls.push({ orderId, timeoutMs });
+  },
+  claimOrderNotification: async (orderId, timeoutMs) => {
+    claimCalls.push({ orderId, timeoutMs });
+    return { claimed: true, notified: false };
   }
 });
 mocks.set("@/lib/telegram", {
@@ -149,14 +154,16 @@ test("the route declares an explicit duration limit", () => {
   assert.equal(route.maxDuration, 20);
 });
 
-test("accepted orders are marked notified with a short Strapi allowance", async () => {
+test("accepted orders are claimed and marked notified with a short Strapi allowance", async () => {
   clientIp = "11.11.11.11";
   mocks.get("@/lib/strapi").strapiGraphql = async (query, variables) =>
     strapiResponse(print(query), variables);
   orderOutcome = accepted;
   lookupOrders = [];
   markCalls.length = 0;
+  claimCalls.length = 0;
   assert.equal((await post(validOrder(400))).status, 200);
+  assert.deepEqual(claimCalls, [{ orderId: "7", timeoutMs: 2000 }]);
   assert.deepEqual(markCalls, [{ orderId: "7", timeoutMs: 2000 }]);
 });
 

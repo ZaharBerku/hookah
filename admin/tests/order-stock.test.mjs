@@ -11,7 +11,7 @@ const knex = require("knex");
 const lifecycles = require("../src/api/order/content-types/order/lifecycles.js");
 const orderSchema = require("../src/api/order/content-types/order/schema.json");
 const productSchema = require("../src/api/product/content-types/product/schema.json");
-const markNotifiedRoutes = require("../src/api/order/routes/mark-notified.js");
+const notificationRoutes = require("../src/api/order/routes/notification.js");
 const createOrderController = require("../src/api/order/controllers/order.js");
 const {
   ORDER_UID,
@@ -19,6 +19,8 @@ const {
   reserveStockForOrder,
 } = require("../src/api/order/utils/order-stock.js");
 const {
+  NOTIFY_CLAIM_TTL_MS,
+  claimOrderNotification,
   markOrderNotified,
 } = require("../src/api/order/utils/order-notification.js");
 
@@ -79,18 +81,23 @@ test("the order schema declares a column-level unique index for the idempotency 
   assert.equal(orderSchema.attributes.idempotencyKey.column.unique, true);
 });
 
-test("the order schema stores the last name and a notification timestamp", () => {
+test("the order schema stores the last name and the notification timestamps", () => {
   assert.equal(orderSchema.attributes.lastName.type, "string");
   assert.equal(orderSchema.attributes.notifiedAt.type, "datetime");
+  assert.equal(orderSchema.attributes.notifyClaimedAt.type, "datetime");
+});
+
+test("a notification claim outlives the storefront delivery timeout", () => {
+  assert.ok(NOTIFY_CLAIM_TTL_MS >= 60 * 1000);
 });
 
 test("product stock cannot be saved below zero from the admin", () => {
   assert.equal(productSchema.attributes.numberOf.min, 0);
 });
 
-test("the notification route is a POST on its own action", () => {
+test("the notification routes are POSTs on their own actions", () => {
   assert.deepEqual(
-    markNotifiedRoutes.routes.map(({ method, path, handler }) => ({
+    notificationRoutes.routes.map(({ method, path, handler }) => ({
       method,
       path,
       handler,
@@ -100,6 +107,11 @@ test("the notification route is a POST on its own action", () => {
         method: "POST",
         path: "/orders/:id/mark-notified",
         handler: "order.markNotified",
+      },
+      {
+        method: "POST",
+        path: "/orders/:id/claim-notification",
+        handler: "order.claimNotification",
       },
     ]
   );
@@ -1181,12 +1193,120 @@ for (const dialect of dialects) {
       });
     });
 
+    test("only one sender can claim a notification until the claim expires", async () => {
+      const { id } = await createOrder([{ compositeId: COAL, quantity: 1 }]);
+      const now = new Date("2026-01-02T03:04:05.000Z");
+      assert.deepEqual(await claimOrderNotification(strapi, id, now), {
+        found: true,
+        claimed: true,
+        notified: false,
+      });
+      const later = new Date(now.getTime() + NOTIFY_CLAIM_TTL_MS - 1000);
+      assert.deepEqual(await claimOrderNotification(strapi, id, later), {
+        found: true,
+        claimed: false,
+        notified: false,
+      });
+      const expired = new Date(now.getTime() + NOTIFY_CLAIM_TTL_MS + 1000);
+      assert.equal(
+        (await claimOrderNotification(strapi, id, expired)).claimed,
+        true
+      );
+    });
+
+    test("concurrent claims of one order are granted once", async () => {
+      const { id } = await createOrder([{ compositeId: COAL, quantity: 1 }]);
+      const results = await Promise.all(
+        Array.from({ length: 6 }, () => claimOrderNotification(strapi, id))
+      );
+      assert.equal(results.filter((result) => result.claimed).length, 1);
+    });
+
+    test("a notified, unreserved or unknown order cannot be claimed", async () => {
+      const notified = await createOrder([{ compositeId: COAL, quantity: 1 }]);
+      await markOrderNotified(strapi, notified.id);
+      assert.deepEqual(await claimOrderNotification(strapi, notified.id), {
+        found: true,
+        claimed: false,
+        notified: true,
+      });
+      const cancelled = await createOrder([
+        { compositeId: BAMBOO, quantity: 1 },
+      ]);
+      await updateOrder(cancelled.id, { status: CANCELLED });
+      assert.equal(
+        (await claimOrderNotification(strapi, cancelled.id)).claimed,
+        false
+      );
+      assert.deepEqual(await claimOrderNotification(strapi, 9999), {
+        found: false,
+        claimed: false,
+        notified: false,
+      });
+    });
+
+    test("claiming a notification touches neither stock, status nor update hooks", async () => {
+      const { id } = await createOrder([{ compositeId: BAMBOO, quantity: 2 }]);
+      const before = await orderRow(id);
+      let hooks = 0;
+      const original = lifecycles.beforeUpdate;
+      lifecycles.beforeUpdate = async (event) => {
+        hooks += 1;
+        return original(event);
+      };
+      try {
+        await claimOrderNotification(strapi, id);
+      } finally {
+        lifecycles.beforeUpdate = original;
+      }
+      const after = await orderRow(id);
+      assert.equal(hooks, 0);
+      assert.notEqual(after.notify_claimed_at, null);
+      assert.equal(after.notified_at, null);
+      assert.equal(after.status, before.status);
+      assert.equal(after.order, before.order);
+      assert.deepEqual(await stock(BAMBOO), [3, 3]);
+    });
+
+    test("the claim action validates the id and answers with the claim state", async () => {
+      const { id } = await createOrder([{ compositeId: COAL, quantity: 1 }]);
+      const controller = createOrderController({
+        strapi: {
+          ...strapi,
+          contentType: () => ({
+            uid: ORDER_UID,
+            modelName: "order",
+            kind: "collectionType",
+            info: { singularName: "order" },
+          }),
+          service: () => ({}),
+        },
+      });
+      const ctx = (idParam) => ({
+        params: { id: idParam },
+        badRequest: (message) => ({ status: 400, message }),
+        notFound: (message) => ({ status: 404, message }),
+      });
+      assert.equal((await controller.claimNotification(ctx("x"))).status, 400);
+      assert.equal(
+        (await controller.claimNotification(ctx("9999"))).status,
+        404
+      );
+      assert.deepEqual(await controller.claimNotification(ctx(String(id))), {
+        data: { id, claimed: true, notified: false },
+      });
+      assert.deepEqual(await controller.claimNotification(ctx(String(id))), {
+        data: { id, claimed: false, notified: false },
+      });
+    });
+
     test("new orders start without a notification timestamp and keep the last name", async () => {
       const { id } = await createOrder([{ compositeId: COAL, quantity: 1 }], {
         lastName: "Petrenko",
       });
       const row = await orderRow(id);
       assert.equal(row.notified_at, null);
+      assert.equal(row.notify_claimed_at, null);
       assert.equal(row.last_name, "Petrenko");
     });
 

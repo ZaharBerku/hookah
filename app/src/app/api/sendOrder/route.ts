@@ -2,7 +2,11 @@ import { NextRequest, NextResponse } from "next/server";
 
 import { placeOrder } from "@/lib/placeOrder";
 import { createRateLimiter } from "@/lib/rateLimit";
-import { markOrderNotified, strapiGraphql } from "@/lib/strapi";
+import {
+  claimOrderNotification,
+  markOrderNotified,
+  strapiGraphql
+} from "@/lib/strapi";
 import { sendTelegramMessages } from "@/lib/telegram";
 import { getClientIp } from "@/utils/helpers/getClientIp";
 
@@ -12,7 +16,7 @@ const MAX_BODY_BYTES = 20_000;
 const STRAPI_BUDGET_MS = 5500;
 const STRAPI_CALL_TIMEOUT_MS = 3000;
 const STRAPI_RECOVERY_TIMEOUT_MS = 1500;
-const STRAPI_MARK_TIMEOUT_MS = 2000;
+const STRAPI_NOTIFICATION_TIMEOUT_MS = 2000;
 const orderRateLimiter = createRateLimiter({
   limit: 5,
   windowMs: 10 * 60 * 1000
@@ -56,8 +60,10 @@ export async function POST(request: NextRequest) {
             )
       ),
     notify: sendTelegramMessages,
+    claimNotification: (orderId) =>
+      claimOrderNotification(orderId, STRAPI_NOTIFICATION_TIMEOUT_MS),
     markNotified: (orderId) =>
-      markOrderNotified(orderId, STRAPI_MARK_TIMEOUT_MS),
+      markOrderNotified(orderId, STRAPI_NOTIFICATION_TIMEOUT_MS),
     rateLimit: () => orderRateLimiter.check(getClientIp())
   });
   return NextResponse.json(result, { status, headers });

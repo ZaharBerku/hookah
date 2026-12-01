@@ -9,6 +9,8 @@ import { APP_DIR, SKIP_REASON, TEST_PG_URL } from "./support/strapi.mjs";
 const require = createRequire(import.meta.url);
 const pluginsConfig = require("../config/plugins.js");
 const serverConfig = require("../config/server.js");
+const databaseConfig = require("../config/database.js");
+const middlewaresConfig = require("../config/middlewares.js");
 
 const fakeEnv = (values) => {
   const env = (key, fallback) => values[key] ?? fallback;
@@ -36,9 +38,27 @@ describe("config/plugins.js", () => {
     assert.equal(withoutSecret["users-permissions"].config.jwtSecret, undefined);
   });
 
+  test("accepts only images in the Media Library", () => {
+    const config = pluginsConfig({ env: fakeEnv({ JWT_SECRET: "x" }) });
+    assert.deepEqual(config.upload.config.security, { allowedTypes: ["image/*"] });
+  });
+
   test("caps GraphQL page size at 250", () => {
     const config = pluginsConfig({ env: fakeEnv({ JWT_SECRET: "x" }) });
     assert.equal(config.graphql.config.maxLimit, 250);
+  });
+});
+
+describe("config/database.js and config/middlewares.js", () => {
+  test("keeps no idle Postgres connection unless asked to", () => {
+    const config = databaseConfig({ env: fakeEnv({ DATABASE_CLIENT: "postgres" }) });
+    assert.equal(config.connection.pool.min, 0);
+    const pinned = databaseConfig({ env: fakeEnv({ DATABASE_CLIENT: "postgres", DATABASE_POOL_MIN: "2" }) });
+    assert.equal(pinned.connection.pool.min, 2);
+  });
+
+  test("does not send X-Powered-By", () => {
+    assert.ok(!middlewaresConfig.includes("strapi::poweredBy"));
   });
 });
 

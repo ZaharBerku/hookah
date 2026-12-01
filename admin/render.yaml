@@ -12,7 +12,7 @@ services:
       sizeGB: 1
     envVars:
       - key: NODE_VERSION
-        value: 20.x
+        value: 24.x
       - key: NODE_ENV
         value: production
       - key: DATABASE_URL

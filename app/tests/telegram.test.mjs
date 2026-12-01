@@ -8,6 +8,8 @@ const sent = [];
 const connects = [];
 const clients = [];
 let hangOn = null;
+let slowOn = null;
+let connectGate = null;
 class FakeClient {
   connected = false;
   destroyed = false;
@@ -16,14 +18,20 @@ class FakeClient {
   }
   async connect() {
     connects.push(true);
+    if (connectGate) await connectGate;
     this.connected = true;
   }
   async sendMessage(dialog, options) {
     if (options.message === hangOn) return new Promise(() => {});
+    if (options.message === slowOn) {
+      await new Promise((done) => setTimeout(done, 60));
+    }
+    if (this.destroyed) throw new Error("disconnected");
     sent.push({ dialog, options });
   }
   async destroy() {
     this.destroyed = true;
+    this.connected = false;
   }
 }
 const env = {
@@ -68,7 +76,6 @@ test("a missing channel is a configuration error, not a silent success", async (
 
 test("a delivery that times out sends nothing more and its client is discarded", async () => {
   hangOn = "stuck";
-  const before = clients.length;
   await assert.rejects(
     telegram.sendTelegramMessages(["stuck", "after"], 20),
     /timed out/
@@ -78,8 +85,52 @@ test("a delivery that times out sends nothing more and its client is discarded",
   assert.equal(timedOut.destroyed, true);
   assert.ok(!sent.some(({ options }) => options.message === "after"));
 
+  const before = clients.length;
   await telegram.sendTelegramMessages(["fresh"]);
   assert.equal(clients.length, before + 1);
   assert.notEqual(clients.at(-1), timedOut);
   assert.equal(sent.at(-1).options.message, "fresh");
+});
+
+test("a timeout does not disconnect a delivery still running on the same client", async () => {
+  await telegram.sendTelegramMessages(["warm up"]);
+  const shared = clients.at(-1);
+  hangOn = "stuck";
+  slowOn = "slow";
+  try {
+    const slow = telegram.sendTelegramMessages(["slow"], 1000);
+    await assert.rejects(
+      telegram.sendTelegramMessages(["stuck"], 20),
+      /timed out/
+    );
+    assert.equal(shared.destroyed, false);
+    await slow;
+  } finally {
+    hangOn = null;
+    slowOn = null;
+  }
+  assert.equal(sent.at(-1).options.message, "slow");
+  assert.equal(shared.destroyed, true);
+  await telegram.sendTelegramMessages(["next"]);
+  assert.notEqual(clients.at(-1), shared);
+});
+
+test("a connection that completes after its timeout is closed again", async () => {
+  for (const client of clients) client.connected = false;
+  let openConnection;
+  connectGate = new Promise((done) => (openConnection = done));
+  try {
+    await assert.rejects(
+      telegram.sendTelegramMessages(["late"], 20),
+      /timed out/
+    );
+    const late = clients.at(-1);
+    openConnection();
+    await new Promise((done) => setImmediate(done));
+    assert.equal(late.destroyed, true);
+    assert.equal(late.connected, false);
+  } finally {
+    connectGate = null;
+  }
+  assert.ok(!sent.some(({ options }) => options.message === "late"));
 });

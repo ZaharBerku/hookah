@@ -147,6 +147,13 @@ const CheckoutPage = observer(() => {
         toast.error(
           t("CheckOut.previousCompleted", { orderId: result.orderId })
         );
+      } else if (result.error === "ORDER_ALREADY_ACCEPTED") {
+        toast.error(
+          t("CheckOut.previousAccepted", { orderId: result.orderId }),
+          {
+            duration: ALREADY_ACCEPTED_TOAST_MS
+          }
+        );
       } else if (result.error === "ORDER_FAILED") {
         toast.error(t("CheckOut.previousFailed"));
       } else if (result.error === "IDEMPOTENCY_CONFLICT") {

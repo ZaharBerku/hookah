@@ -804,6 +804,36 @@ test("a replay of a completed order asks for a new order instead of confirming t
   assert.deepEqual(marked, []);
 });
 
+test("a replay of a day-old accepted order asks for a new order instead of confirming it again", async () => {
+  const replayOf = (createdAt) => {
+    calls = [];
+    lookupResponse = {
+      data: {
+        orders: {
+          data: [
+            storedOrder({
+              status: "V_obrobczi",
+              createdAt,
+              notifiedAt: "2026-01-01T00:00:00.000Z"
+            }).data.createOrder.data
+          ]
+        }
+      }
+    };
+    return placeOrder(request(), deps());
+  };
+  assert.deepEqual(await replayOf("2026-01-01T03:04:04.000Z"), {
+    status: 409,
+    body: { error: "ORDER_ALREADY_ACCEPTED", orderId: "7" }
+  });
+  assert.equal(created().length, 0);
+  assert.deepEqual(await replayOf("2026-01-01T03:04:06.000Z"), {
+    status: 200,
+    body: { ok: true, notified: true }
+  });
+  assert.equal(created().length, 0);
+});
+
 test("a replay of a cancelled order is rejected without notifying or creating", async () => {
   for (const status of ["Скасовано", "Skasovano"]) {
     lookupResponse = {

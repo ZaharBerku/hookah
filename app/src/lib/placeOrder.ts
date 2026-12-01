@@ -20,6 +20,7 @@ const CANCELLED_STATUSES = new Set(["Скасовано", "Skasovano"]);
 const COMPLETED_STATUSES = new Set(["Виконано", "Vikonano"]);
 const CLAIM_UNAVAILABLE_STATUSES = new Set([403, 404, 405]);
 const RESERVATION_WINDOW_MS = 2 * 60 * 1000;
+const REPLAY_WINDOW_MS = 24 * 60 * 60 * 1000;
 const phoneRegex = /^(\+380)\s\d{2}\s\d{3}\s\d{2}\s\d{2}$/;
 
 const text = (max: number) =>
@@ -263,9 +264,9 @@ export const placeOrder = async (
     if (COMPLETED_STATUSES.has(status)) {
       return fail(409, "ORDER_COMPLETED", { orderId: String(existing.id) });
     }
+    const age =
+      (deps.now?.() ?? new Date()).getTime() - new Date(createdAt).getTime();
     if (stockReserved !== true) {
-      const age =
-        (deps.now?.() ?? new Date()).getTime() - new Date(createdAt).getTime();
       return fail(
         409,
         age > RESERVATION_WINDOW_MS ? "ORDER_FAILED" : "ORDER_IN_PROGRESS"
@@ -274,6 +275,11 @@ export const placeOrder = async (
     const notified = await notifyOrder(existing.attributes, existing.id);
     if (storedHash && storedHash !== requestHash) {
       return fail(409, "IDEMPOTENCY_CONFLICT", {
+        orderId: String(existing.id)
+      });
+    }
+    if (age > REPLAY_WINDOW_MS) {
+      return fail(409, "ORDER_ALREADY_ACCEPTED", {
         orderId: String(existing.id)
       });
     }

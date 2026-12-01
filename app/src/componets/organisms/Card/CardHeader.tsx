@@ -49,7 +49,7 @@ const CardHeader: FC<CardHeaderProps> = ({
             <Image
               formats={formats}
               fallbackSrc={image.src}
-              alt=""
+              alt={image.alt}
               sizes={CARD_IMAGE_SIZES}
               isLoaded
             />

@@ -4,6 +4,7 @@ import { GET_BRAND_BY_SLUG_QUERY } from "@/query/brand";
 import { getTranslations } from "next-intl/server";
 import { notFound } from "next/navigation";
 
+import { getBrandTexts } from "@/lib/brandTexts";
 import { listPageText } from "@/lib/listPageText";
 import {
   type ListSearchParams,
@@ -44,6 +45,11 @@ export default async function Brand({
   ]);
 
   if (!data.brands?.data?.length) notFound();
+  const brandTexts = await getBrandTexts(
+    getLocale(params),
+    `Accessory.Types.${params.type}.Brands.${params.brand}`,
+    data.brands.data.at(0)?.attributes?.name ?? params.brand
+  );
 
   return (
     <>
@@ -56,10 +62,12 @@ export default async function Brand({
         type={params.type}
         defaultPageFilter={"/accessory/*"}
       />
-      <SectionFAQ
-        nameTranslations={`Accessory.Types.${params.type}.Brands.${params.brand}`}
-        params={params}
-      />
+      {brandTexts.hasFaq && (
+        <SectionFAQ
+          nameTranslations={`Accessory.Types.${params.type}.Brands.${params.brand}`}
+          params={params}
+        />
+      )}
     </>
   );
 }
@@ -85,8 +93,13 @@ export async function generateMetadata({
     locale,
     namespace: `Accessory.Types.${params.type}.Brands`
   });
+  const { title: brandTitle } = await getBrandTexts(
+    locale,
+    `Accessory.Types.${params.type}.Brands.${params.brand}`,
+    brand?.name ?? params.brand
+  );
   const { title, description } = await listPageText(locale, searchParams, {
-    title: t(`${params.brand}.Metadata.title`),
+    title: brandTitle,
     description: t("description", { name: brand?.name })
   });
   return {
@@ -100,7 +113,7 @@ export async function generateMetadata({
     openGraph: {
       title,
       description,
-      siteName: t(`${params.brand}.Metadata.title`),
+      siteName: brandTitle,
       images: [
         {
           url: image,

@@ -5,6 +5,7 @@ import { GET_BRAND_BY_SLUG_QUERY } from "@/query/brand";
 import { getTranslations } from "next-intl/server";
 import { notFound } from "next/navigation";
 
+import { getBrandTexts } from "@/lib/brandTexts";
 import { listPageText } from "@/lib/listPageText";
 import {
   type ListSearchParams,
@@ -31,10 +32,6 @@ export default async function Brand({
     locale,
     namespace: "Breadcrumb"
   });
-  const t = await getTranslations({
-    locale,
-    namespace: `Coal.Brands.${params.brand}`
-  });
 
   const [{ loading, data }, initialList] = await Promise.all([
     getCachedQuery({
@@ -57,16 +54,21 @@ export default async function Brand({
 
   const brandName = data.brands.data?.at(0)?.attributes?.name;
   const slugBrand = data.brands.data.at(0)?.attributes?.slug;
-  const mainEntity = t
-    .raw("faq")
-    .map(({ title, subtitle }: { title: string; subtitle: string }) => ({
+  const brandTexts = await getBrandTexts(
+    locale,
+    `Coal.Brands.${params.brand}`,
+    brandName
+  );
+  const mainEntity = brandTexts.faq.map(
+    ({ title, subtitle }: { title: string; subtitle: string }) => ({
       "@type": "Question",
       name: title,
       acceptedAnswer: {
         "@type": "Answer",
         text: subtitle
       }
-    }));
+    })
+  );
   const faqSchema = {
     "@context": "https://schema.org",
     "@type": "FAQPage",
@@ -106,7 +108,10 @@ export default async function Brand({
 
   return (
     <>
-      <Head structuredData={faqSchema} breadcrumbsJsonLd={breadcrumbsJsonLd} />
+      <Head
+        structuredData={brandTexts.hasFaq ? faqSchema : undefined}
+        breadcrumbsJsonLd={breadcrumbsJsonLd}
+      />
       <BrandPage
         initialList={initialList}
         loading={loading}
@@ -115,10 +120,12 @@ export default async function Brand({
         category={Category.COAL}
         defaultPageFilter={"/coal/*"}
       />
-      <SectionFAQ
-        nameTranslations={`Coal.Brands.${params.brand}`}
-        params={params}
-      />
+      {brandTexts.hasFaq && (
+        <SectionFAQ
+          nameTranslations={`Coal.Brands.${params.brand}`}
+          params={params}
+        />
+      )}
     </>
   );
 }
@@ -145,8 +152,13 @@ export async function generateMetadata({
     locale,
     namespace: "Coal.Brands"
   });
+  const { title: brandTitle } = await getBrandTexts(
+    locale,
+    `Coal.Brands.${params.brand}`,
+    brand.name
+  );
   const { title, description } = await listPageText(locale, searchParams, {
-    title: t(`${params.brand}.Metadata.title`),
+    title: brandTitle,
     description: t("description", { name: brand.name })
   });
   return {
@@ -160,7 +172,7 @@ export async function generateMetadata({
     openGraph: {
       title,
       description,
-      siteName: t(`${params.brand}.Metadata.title`),
+      siteName: brandTitle,
       images: [
         {
           url: image,

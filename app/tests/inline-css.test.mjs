@@ -83,8 +83,13 @@ test("stylesheets are imported only through the inline sheet", () => {
 test("pages carry one inline style in <head> and no stylesheet link", (t) => {
   const buildDir = freshBuildDir(t);
   if (!buildDir) return;
-  for (const page of ["uk.html", "ru.html"]) {
-    const html = readFileSync(join(buildDir, "server/app", page), "utf8");
+  const pages = walk(join(buildDir, "server/app")).filter((file) =>
+    file.endsWith(".html")
+  );
+  assert.ok(pages.length >= 4, `only ${pages.length} prerendered pages`);
+  for (const file of pages) {
+    const page = relative(buildDir, file);
+    const html = readFileSync(file, "utf8");
     const head = html.slice(0, html.indexOf("</head>"));
     assert.equal(head.match(/<style id="global-css">/g)?.length, 1, page);
     assert.equal(html.match(/id="global-css"/g)?.length, 1, page);

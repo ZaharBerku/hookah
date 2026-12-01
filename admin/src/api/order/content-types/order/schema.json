@@ -27,14 +27,15 @@
     "phoneNumber": {
       "type": "string"
     },
-    "status": {
+    "orderStatus": {
       "type": "enumeration",
       "enum": [
         "Виконано",
         "Скасовано",
         "В обробці"
       ],
-      "default": "В обробці"
+      "default": "В обробці",
+      "columnName": "status"
     },
     "order": {
       "type": "json"

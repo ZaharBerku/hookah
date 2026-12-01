@@ -1,8 +1,17 @@
 import assert from "node:assert/strict";
+import { readdirSync } from "node:fs";
 import { createRequire } from "node:module";
+import { dirname, join } from "node:path";
 import { test } from "node:test";
+import { fileURLToPath } from "node:url";
 
 const require = createRequire(import.meta.url);
+const migrationsDir = join(
+  dirname(fileURLToPath(import.meta.url)),
+  "..",
+  "database",
+  "migrations"
+);
 const orderSchema = require("../src/api/order/content-types/order/schema.json");
 const productSchema = require("../src/api/product/content-types/product/schema.json");
 const notificationRoutes = require("../src/api/order/routes/notification.js");
@@ -28,11 +37,38 @@ test("the order schema stores the last name and the notification timestamps", ()
   assert.equal(orderSchema.attributes.lastName.type, "string");
   assert.equal(orderSchema.attributes.notifiedAt.type, "datetime");
   assert.equal(orderSchema.attributes.notifyClaimedAt.type, "datetime");
-  assert.deepEqual(orderSchema.attributes.status.enum, [
+  assert.equal(orderSchema.attributes.status, undefined);
+  assert.deepEqual(orderSchema.attributes.orderStatus.enum, [
     "Виконано",
     "Скасовано",
     "В обробці",
   ]);
+});
+
+test("the order status keeps the status column and moves the admin settings to its new name", () => {
+  assert.equal(orderSchema.attributes.orderStatus.columnName, "status");
+  const migrations = readdirSync(migrationsDir).filter((name) =>
+    name.endsWith(".js")
+  );
+  assert.deepEqual(migrations, [
+    "2026.12.01T00.00.00.000.rename-order-status.js",
+  ]);
+  const calls = [];
+  const db = {
+    schema: {
+      applyAttributeRenames: async (knex, op) => calls.push([knex, op]),
+    },
+  };
+  return require(join(migrationsDir, migrations[0]))
+    .up("knex", db)
+    .then(() => {
+      assert.deepEqual(calls, [
+        [
+          "knex",
+          { renames: { "api::order.order": { status: "orderStatus" } } },
+        ],
+      ]);
+    });
 });
 
 test("the lock budget, reservation limit and claim lifetime keep their values", () => {

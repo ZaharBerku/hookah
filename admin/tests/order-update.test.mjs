@@ -34,9 +34,9 @@ test("cancelling restocks once even if saved again", async () => {
   const bamboo = await f.catalog.bamboo();
   const order = await orderOf(bamboo, 2);
   assert.deepEqual(await f.stock(bamboo), [3, 3, 3, 3]);
-  await f.updateOrder(order, { status: CANCELLED });
+  await f.updateOrder(order, { orderStatus: CANCELLED });
   assert.deepEqual(await f.stock(bamboo), [5, 5, 5, 5]);
-  await f.updateOrder(order, { status: CANCELLED });
+  await f.updateOrder(order, { orderStatus: CANCELLED });
   assert.deepEqual(await f.stock(bamboo), [5, 5, 5, 5]);
   assert.equal(await f.isReserved(order), false);
 });
@@ -44,14 +44,14 @@ test("cancelling restocks once even if saved again", async () => {
 test("cancel, restore and cancel again keeps stock symmetric", async () => {
   const bamboo = await f.catalog.bamboo();
   const order = await orderOf(bamboo, 2);
-  await f.updateOrder(order, { status: CANCELLED });
+  await f.updateOrder(order, { orderStatus: CANCELLED });
   assert.deepEqual(await f.stock(bamboo), [5, 5, 5, 5]);
-  await f.updateOrder(order, { status: PROCESSING });
+  await f.updateOrder(order, { orderStatus: PROCESSING });
   assert.deepEqual(await f.stock(bamboo), [3, 3, 3, 3]);
   assert.equal(await f.isReserved(order), true);
-  await f.updateOrder(order, { status: CANCELLED });
+  await f.updateOrder(order, { orderStatus: CANCELLED });
   assert.deepEqual(await f.stock(bamboo), [5, 5, 5, 5]);
-  await f.updateOrder(order, { status: DONE });
+  await f.updateOrder(order, { orderStatus: DONE });
   assert.deepEqual(await f.stock(bamboo), [3, 3, 3, 3]);
   assert.equal(await f.statusOf(order), DONE);
 });
@@ -59,10 +59,10 @@ test("cancel, restore and cancel again keeps stock symmetric", async () => {
 test("restoring without enough stock is rejected and the order stays cancelled", async () => {
   const coal = await f.catalog.coal();
   const order = await orderOf(coal, 2);
-  await f.updateOrder(order, { status: CANCELLED });
+  await f.updateOrder(order, { orderStatus: CANCELLED });
   await orderOf(coal, 2);
   const error = await assertRejected(
-    f.updateOrder(order, { status: PROCESSING }),
+    f.updateOrder(order, { orderStatus: PROCESSING }),
     "OUT_OF_STOCK"
   );
   assert.match(error.message, /Cannot restore the order/);
@@ -76,9 +76,9 @@ test("concurrent cancel saves restock once", async () => {
   const bamboo = await f.catalog.bamboo();
   const order = await orderOf(bamboo, 2);
   await Promise.all([
-    f.updateOrder(order, { status: CANCELLED }),
-    f.updateOrder(order, { status: CANCELLED }),
-    f.updateOrder(order, { status: CANCELLED }),
+    f.updateOrder(order, { orderStatus: CANCELLED }),
+    f.updateOrder(order, { orderStatus: CANCELLED }),
+    f.updateOrder(order, { orderStatus: CANCELLED }),
   ]);
   assert.deepEqual(await f.stock(bamboo), [5, 5, 5, 5]);
 });
@@ -86,11 +86,11 @@ test("concurrent cancel saves restock once", async () => {
 test("concurrent restore saves reserve once", async () => {
   const bamboo = await f.catalog.bamboo();
   const order = await orderOf(bamboo, 2);
-  await f.updateOrder(order, { status: CANCELLED });
+  await f.updateOrder(order, { orderStatus: CANCELLED });
   await Promise.all([
-    f.updateOrder(order, { status: PROCESSING }),
-    f.updateOrder(order, { status: PROCESSING }),
-    f.updateOrder(order, { status: PROCESSING }),
+    f.updateOrder(order, { orderStatus: PROCESSING }),
+    f.updateOrder(order, { orderStatus: PROCESSING }),
+    f.updateOrder(order, { orderStatus: PROCESSING }),
   ]);
   assert.deepEqual(await f.stock(bamboo), [3, 3, 3, 3]);
 });
@@ -98,9 +98,9 @@ test("concurrent restore saves reserve once", async () => {
 test("other status changes and partial updates do not touch stock", async () => {
   const bamboo = await f.catalog.bamboo();
   const order = await orderOf(bamboo, 2);
-  await f.updateOrder(order, { status: DONE });
+  await f.updateOrder(order, { orderStatus: DONE });
   await f.updateOrder(order, { name: "Renamed" });
-  await f.updateOrder(order, { status: PROCESSING });
+  await f.updateOrder(order, { orderStatus: PROCESSING });
   assert.deepEqual(await f.stock(bamboo), [3, 3, 3, 3]);
   assert.equal((await f.orderRow(order)).name, "Renamed");
 });
@@ -108,7 +108,10 @@ test("other status changes and partial updates do not touch stock", async () => 
 test("a status change and the other edited fields are saved together", async () => {
   const bamboo = await f.catalog.bamboo();
   const order = await orderOf(bamboo, 2);
-  await f.updateOrder(order, { status: CANCELLED, address: "New address" });
+  await f.updateOrder(order, {
+    orderStatus: CANCELLED,
+    address: "New address",
+  });
   const row = await f.orderRow(order);
   assert.equal(row.status, CANCELLED);
   assert.equal(row.address, "New address");
@@ -122,7 +125,7 @@ test("a failed restock aborts the status change", async () => {
   strapi.db.savepoint = () => Promise.reject(new Error("connection lost"));
   try {
     await assert.rejects(
-      f.updateOrder(order, { status: CANCELLED, address: "Lost" }),
+      f.updateOrder(order, { orderStatus: CANCELLED, address: "Lost" }),
       /connection lost/
     );
   } finally {
@@ -143,7 +146,7 @@ test("orders stored before compositeId existed are restocked by odId", async () 
       { id: 6, odId: null, quantity: 1 },
     ],
   });
-  await f.updateOrder(order, { status: CANCELLED });
+  await f.updateOrder(order, { orderStatus: CANCELLED });
   assert.deepEqual(await f.stock(bamboo), [7, 7, 7, 7]);
   assert.deepEqual(await f.stock(legacy), [4, 4]);
   assert.equal(await f.isReserved(order), false);
@@ -152,9 +155,9 @@ test("orders stored before compositeId existed are restocked by odId", async () 
 test("the status is written under the lock and removed from the outgoing data", async () => {
   const bamboo = await f.catalog.bamboo();
   const order = await orderOf(bamboo, 2);
-  const data = { status: CANCELLED, name: "Renamed" };
+  const data = { orderStatus: CANCELLED, name: "Renamed" };
   await lifecycles.beforeUpdate({ params: { where: { id: order.id }, data } });
-  assert.equal("status" in data, false);
+  assert.equal("orderStatus" in data, false);
   assert.equal(data.name, "Renamed");
   assert.equal(await f.statusOf(order), CANCELLED);
   assert.deepEqual(await f.stock(bamboo), [5, 5, 5, 5]);
@@ -165,13 +168,13 @@ test("racing status saves always leave stock matching the final status", async (
   for (let round = 0; round < 8; round += 1) {
     const order = await orderOf(coal, 1);
     await Promise.all([
-      f.updateOrder(order, { status: CANCELLED }),
-      f.updateOrder(order, { status: DONE }),
-      f.updateOrder(order, { status: PROCESSING }),
+      f.updateOrder(order, { orderStatus: CANCELLED }),
+      f.updateOrder(order, { orderStatus: DONE }),
+      f.updateOrder(order, { orderStatus: PROCESSING }),
     ]);
     const cancelled = (await f.statusOf(order)) === CANCELLED;
     assert.equal(await f.isReserved(order), !cancelled);
-    await f.updateOrder(order, { status: CANCELLED });
+    await f.updateOrder(order, { orderStatus: CANCELLED });
     assert.deepEqual(await f.stock(coal), [2, 2, 2, 2]);
   }
 });
@@ -186,7 +189,7 @@ test("editing the items of an order that is not cancelled is rejected", async ()
   );
   assert.match(error.message, /Cancel the order and create a new one/);
   await assertRejected(
-    f.updateOrder(order, { order: edited, status: CANCELLED }),
+    f.updateOrder(order, { order: edited, orderStatus: CANCELLED }),
     "INVALID_ORDER"
   );
   await assertRejected(f.updateOrder(order, { order: [] }), "INVALID_ORDER");
@@ -203,27 +206,27 @@ test("saving an order with unchanged items is accepted whatever the representati
   await f.updateOrder(order, { order: JSON.stringify(items) });
   assert.deepEqual(await f.stock(bamboo), [3, 3, 3, 3]);
   assert.deepEqual(await f.storedItems(order), items);
-  await f.updateOrder(order, { status: CANCELLED });
+  await f.updateOrder(order, { orderStatus: CANCELLED });
   assert.deepEqual(await f.stock(bamboo), [5, 5, 5, 5]);
 });
 
 test("a stringified edit of a cancelled order is stored as a list and restores its stock", async () => {
   const bamboo = await f.catalog.bamboo();
   const order = await orderOf(bamboo, 2);
-  await f.updateOrder(order, { status: CANCELLED });
+  await f.updateOrder(order, { orderStatus: CANCELLED });
   const edited = [{ ...order.data.order[0], quantity: 1 }];
   await f.updateOrder(order, { order: JSON.stringify(edited) });
   assert.deepEqual(await f.storedItems(order), edited);
-  await f.updateOrder(order, { status: PROCESSING });
+  await f.updateOrder(order, { orderStatus: PROCESSING });
   assert.deepEqual(await f.stock(bamboo), [4, 4, 4, 4]);
-  await f.updateOrder(order, { status: CANCELLED });
+  await f.updateOrder(order, { orderStatus: CANCELLED });
   assert.deepEqual(await f.stock(bamboo), [5, 5, 5, 5]);
 });
 
 test("item edits of a cancelled order are written under the lock and removed from the outgoing data", async () => {
   const bamboo = await f.catalog.bamboo();
   const order = await orderOf(bamboo, 2);
-  await f.updateOrder(order, { status: CANCELLED });
+  await f.updateOrder(order, { orderStatus: CANCELLED });
   const edited = [{ ...order.data.order[0], quantity: 1 }];
   const outgoing = { order: edited, name: "Renamed" };
   await lifecycles.beforeUpdate({
@@ -239,12 +242,12 @@ test("an item edit racing a restore never leaves stock out of step with the stor
   for (let round = 0; round < 8; round += 1) {
     await f.setStock(bamboo, 5);
     const order = await orderOf(bamboo, 2);
-    await f.updateOrder(order, { status: CANCELLED });
+    await f.updateOrder(order, { orderStatus: CANCELLED });
     const [edit, restore] = await Promise.allSettled([
       f.updateOrder(order, {
         order: [{ ...order.data.order[0], quantity: 1 }],
       }),
-      f.updateOrder(order, { status: PROCESSING }),
+      f.updateOrder(order, { orderStatus: PROCESSING }),
     ]);
     assert.equal(restore.status, "fulfilled", restore.reason?.message);
     if (edit.status === "rejected") {
@@ -256,7 +259,7 @@ test("an item edit racing a restore never leaves stock out of step with the stor
     assert.equal(await f.isReserved(order), true);
     const left = 5 - quantity;
     assert.deepEqual(await f.stock(bamboo), [left, left, left, left]);
-    await f.updateOrder(order, { status: CANCELLED });
+    await f.updateOrder(order, { orderStatus: CANCELLED });
     assert.deepEqual(await f.stock(bamboo), [5, 5, 5, 5]);
   }
 });
@@ -264,7 +267,7 @@ test("an item edit racing a restore never leaves stock out of step with the stor
 test("a cancelled order with empty or broken items cannot be restored", async () => {
   const bamboo = await f.catalog.bamboo();
   const order = await orderOf(bamboo, 2);
-  await f.updateOrder(order, { status: CANCELLED });
+  await f.updateOrder(order, { orderStatus: CANCELLED });
   const [line] = order.data.order;
   for (const items of [
     [],
@@ -274,7 +277,7 @@ test("a cancelled order with empty or broken items cannot be restored", async ()
   ]) {
     await f.updateOrder(order, { order: items });
     const error = await assertRejected(
-      f.updateOrder(order, { status: PROCESSING }),
+      f.updateOrder(order, { orderStatus: PROCESSING }),
       "INVALID_ORDER"
     );
     assert.match(error.message, /items are empty or invalid/);
@@ -283,14 +286,14 @@ test("a cancelled order with empty or broken items cannot be restored", async ()
     assert.deepEqual(await f.stock(bamboo), [5, 5, 5, 5]);
   }
   await f.updateOrder(order, { order: [line] });
-  await f.updateOrder(order, { status: PROCESSING });
+  await f.updateOrder(order, { orderStatus: PROCESSING });
   assert.deepEqual(await f.stock(bamboo), [3, 3, 3, 3]);
 });
 
 test("an item edit of a cancelled order that is not a list is rejected", async () => {
   const bamboo = await f.catalog.bamboo();
   const order = await orderOf(bamboo, 2);
-  await f.updateOrder(order, { status: CANCELLED });
+  await f.updateOrder(order, { orderStatus: CANCELLED });
   for (const items of ["not json", { compositeId: bamboo.compositeId }, null]) {
     await assertRejected(
       f.updateOrder(order, { order: items }),
@@ -303,15 +306,15 @@ test("an item edit of a cancelled order that is not a list is rejected", async (
 test("the items of a cancelled order can be edited while it stays cancelled", async () => {
   const bamboo = await f.catalog.bamboo();
   const order = await orderOf(bamboo, 2);
-  await f.updateOrder(order, { status: CANCELLED });
+  await f.updateOrder(order, { orderStatus: CANCELLED });
   const edited = [{ ...order.data.order[0], quantity: 1 }];
-  await f.updateOrder(order, { order: edited, status: CANCELLED });
+  await f.updateOrder(order, { order: edited, orderStatus: CANCELLED });
   await f.updateOrder(order, { order: edited });
   assert.deepEqual(await f.stock(bamboo), [5, 5, 5, 5]);
   await assertRejected(
     f.updateOrder(order, {
       order: [{ ...edited[0], quantity: 3 }],
-      status: DONE,
+      orderStatus: DONE,
     }),
     "INVALID_ORDER"
   );
@@ -328,14 +331,14 @@ test("cancelling after a product's compositeId changed returns its stock by odId
     .update({ composite_id: renamed });
   const logs = captureErrorLogs(strapi);
   try {
-    await f.updateOrder(order, { status: CANCELLED });
+    await f.updateOrder(order, { orderStatus: CANCELLED });
   } finally {
     logs.restore();
   }
   assert.deepEqual(await f.stock(renamed), [5, 5, 5, 5]);
   assert.equal(await f.isReserved(order), false);
   assert.deepEqual(logs.logged, []);
-  await f.updateOrder(order, { status: PROCESSING });
+  await f.updateOrder(order, { orderStatus: PROCESSING });
   assert.deepEqual(await f.stock(renamed), [3, 3, 3, 3]);
   assert.equal(await f.isReserved(order), true);
 });
@@ -350,7 +353,7 @@ test("cancelling an order whose product is gone is accepted and logged", async (
   await f.products().where("document_id", coal.documentId).delete();
   const logs = captureErrorLogs(strapi);
   try {
-    await f.updateOrder(order, { status: CANCELLED });
+    await f.updateOrder(order, { orderStatus: CANCELLED });
   } finally {
     logs.restore();
   }
@@ -383,7 +386,7 @@ test("an odId reused by another product moves no stock on cancel or restore", as
     .update({ od_id: coal.odId });
   const logs = captureErrorLogs(strapi);
   try {
-    await f.updateOrder(order, { status: CANCELLED });
+    await f.updateOrder(order, { orderStatus: CANCELLED });
   } finally {
     logs.restore();
   }
@@ -397,7 +400,7 @@ test("an odId reused by another product moves no stock on cancel or restore", as
     new RegExp(`Order ${order.id} was cancelled, but no product matches.*Coal`)
   );
   const error = await assertRejected(
-    f.updateOrder(order, { status: PROCESSING }),
+    f.updateOrder(order, { orderStatus: PROCESSING }),
     "INVALID_ORDER"
   );
   assert.match(
@@ -428,7 +431,7 @@ test("a legacy line whose odId matches several products moves no stock", async (
     order: line,
   });
   const error = await assertRejected(
-    f.updateOrder(cancelled, { status: PROCESSING }),
+    f.updateOrder(cancelled, { orderStatus: PROCESSING }),
     "INVALID_ORDER"
   );
   assert.match(
@@ -439,7 +442,7 @@ test("a legacy line whose odId matches several products moves no stock", async (
   assert.equal(await f.isReserved(cancelled), false);
   const logs = captureErrorLogs(strapi);
   try {
-    await f.updateOrder(active, { status: CANCELLED });
+    await f.updateOrder(active, { orderStatus: CANCELLED });
   } finally {
     logs.restore();
   }
@@ -459,7 +462,7 @@ test("a cancelled legacy order with odId-only items can be restored by its ru na
     stock_reserved: false,
     order: [{ id: 2, odId: bamboo.odId, name: "Бамбук", quantity: 2 }],
   });
-  await f.updateOrder(order, { status: PROCESSING });
+  await f.updateOrder(order, { orderStatus: PROCESSING });
   assert.deepEqual(await f.stock(bamboo), [3, 3, 3, 3]);
   assert.equal(await f.isReserved(order), true);
 });
@@ -468,7 +471,7 @@ test("a status change with a value the order columns cannot hold moves no stock"
   const bamboo = await f.catalog.bamboo();
   const order = await orderOf(bamboo, 2);
   await assert.rejects(
-    f.updateOrder(order, { status: CANCELLED, name: "x".repeat(256) }),
+    f.updateOrder(order, { orderStatus: CANCELLED, name: "x".repeat(256) }),
     { name: "ValidationError" }
   );
   assert.equal(await f.statusOf(order), PROCESSING);
@@ -477,7 +480,7 @@ test("a status change with a value the order columns cannot hold moves no stock"
   const nameError = await assertRejected(
     query.update({
       where: { id: order.id },
-      data: { status: CANCELLED, name: "x".repeat(256) },
+      data: { orderStatus: CANCELLED, name: "x".repeat(256) },
     }),
     "INVALID_ORDER"
   );
@@ -485,7 +488,7 @@ test("a status change with a value the order columns cannot hold moves no stock"
   const promocodeError = await assertRejected(
     query.update({
       where: { id: order.id },
-      data: { status: CANCELLED, promocode: "p".repeat(256) },
+      data: { orderStatus: CANCELLED, promocode: "p".repeat(256) },
     }),
     "INVALID_ORDER"
   );
@@ -494,7 +497,7 @@ test("a status change with a value the order columns cannot hold moves no stock"
   assert.deepEqual(await f.stock(bamboo), [3, 3, 3, 3]);
   await query.update({
     where: { id: order.id },
-    data: { status: CANCELLED, name: "😀".repeat(255) },
+    data: { orderStatus: CANCELLED, name: "😀".repeat(255) },
   });
   assert.equal(await f.statusOf(order), CANCELLED);
   assert.deepEqual(await f.stock(bamboo), [5, 5, 5, 5]);
@@ -504,15 +507,18 @@ test("an explicit empty status is rejected and an omitted one is still accepted"
   const bamboo = await f.catalog.bamboo();
   const coal = await f.catalog.coal();
   const order = await orderOf(bamboo, 2);
-  await assertRejected(f.updateOrder(order, { status: null }), "INVALID_ORDER");
+  await assertRejected(
+    f.updateOrder(order, { orderStatus: null }),
+    "INVALID_ORDER"
+  );
   assert.equal(await f.statusOf(order), PROCESSING);
-  await f.updateOrder(order, { status: CANCELLED });
+  await f.updateOrder(order, { orderStatus: CANCELLED });
   for (const extra of [
     {},
     { order: [{ ...order.data.order[0], quantity: 1 }] },
   ]) {
     await assertRejected(
-      f.updateOrder(order, { status: null, ...extra }),
+      f.updateOrder(order, { orderStatus: null, ...extra }),
       "INVALID_ORDER"
     );
     assert.equal(await f.statusOf(order), CANCELLED);
@@ -524,7 +530,7 @@ test("an explicit empty status is rejected and an omitted one is still accepted"
     status: null,
     order: [{ compositeId: coal.compositeId, quantity: 1 }],
   });
-  await f.updateOrder(legacy, { status: null, name: "Legacy" });
+  await f.updateOrder(legacy, { orderStatus: null, name: "Legacy" });
   assert.equal((await f.orderRow(legacy)).name, "Legacy");
   assert.deepEqual(await f.stock(bamboo), [5, 5, 5, 5]);
   assert.deepEqual(await f.stock(coal), [2, 2, 2, 2]);
@@ -532,9 +538,9 @@ test("an explicit empty status is rejected and an omitted one is still accepted"
 
 test("an order created as cancelled is not reserved and completing it reserves it", async () => {
   const coal = await f.catalog.coal();
-  const order = await orderOf(coal, 1, { status: CANCELLED });
+  const order = await orderOf(coal, 1, { orderStatus: CANCELLED });
   assert.equal(await f.isReserved(order), false);
-  await f.updateOrder(order, { status: DONE });
+  await f.updateOrder(order, { orderStatus: DONE });
   assert.equal(await f.isReserved(order), true);
   assert.deepEqual(await f.stock(coal), [1, 1, 1, 1]);
 });
@@ -544,10 +550,10 @@ test("the reserved flag cannot be written by clients and follows cancel and rest
   const order = await orderOf(coal, 1);
   await f.updateOrder(order, { stockReserved: false });
   assert.equal(await f.isReserved(order), true);
-  await f.updateOrder(order, { status: CANCELLED, stockReserved: true });
+  await f.updateOrder(order, { orderStatus: CANCELLED, stockReserved: true });
   assert.equal(await f.isReserved(order), false);
   assert.deepEqual(await f.stock(coal), [2, 2, 2, 2]);
-  await f.updateOrder(order, { status: PROCESSING, stockReserved: false });
+  await f.updateOrder(order, { orderStatus: PROCESSING, stockReserved: false });
   assert.equal(await f.isReserved(order), true);
   assert.deepEqual(await f.stock(coal), [1, 1, 1, 1]);
 });
@@ -559,7 +565,7 @@ test("cancelling an order that never reserved stock does not restock it", async 
     stock_reserved: false,
     order: [{ compositeId: coal.compositeId, quantity: 1 }],
   });
-  await f.updateOrder(order, { status: CANCELLED });
+  await f.updateOrder(order, { orderStatus: CANCELLED });
   assert.deepEqual(await f.stock(coal), [2, 2, 2, 2]);
   assert.equal(await f.isReserved(order), false);
 });
@@ -569,9 +575,9 @@ test("orders stored before the reserved flag existed follow their status", async
   const items = [{ compositeId: coal.compositeId, quantity: 1 }];
   const active = await f.insertOrder({ status: PROCESSING, order: items });
   const cancelled = await f.insertOrder({ status: CANCELLED, order: items });
-  await f.updateOrder(active, { status: CANCELLED });
+  await f.updateOrder(active, { orderStatus: CANCELLED });
   assert.deepEqual(await f.stock(coal), [3, 3, 3, 3]);
-  await f.updateOrder(cancelled, { status: PROCESSING });
+  await f.updateOrder(cancelled, { orderStatus: PROCESSING });
   assert.deepEqual(await f.stock(coal), [2, 2, 2, 2]);
   assert.equal(await f.isReserved(active), false);
   assert.equal(await f.isReserved(cancelled), true);
@@ -580,14 +586,14 @@ test("orders stored before the reserved flag existed follow their status", async
 test("an admin restore is not limited by the reservation time", async () => {
   const coal = await f.catalog.coal();
   const order = await orderOf(coal, 1);
-  await f.updateOrder(order, { status: CANCELLED });
+  await f.updateOrder(order, { orderStatus: CANCELLED });
   const original = RESERVATION_CLOCK.now;
   let calls = 0;
   const startedAt = Date.now();
   RESERVATION_CLOCK.now = () =>
     startedAt + (calls++ === 0 ? 0 : 30 * 24 * 3600 * 1000);
   try {
-    await f.updateOrder(order, { status: PROCESSING });
+    await f.updateOrder(order, { orderStatus: PROCESSING });
   } finally {
     RESERVATION_CLOCK.now = original;
   }
@@ -600,7 +606,7 @@ test("nothing depends on the order's publishedAt, which Strapi rewrites on every
   const order = await orderOf(coal, 1);
   const created = await f.orderRow(order);
   await f.orders().where("id", order.id).update({ published_at: null });
-  await f.updateOrder(order, { status: CANCELLED });
+  await f.updateOrder(order, { orderStatus: CANCELLED });
   const cancelled = await f.orderRow(order);
   assert.notEqual(cancelled.published_at, null);
   assert.equal(
@@ -608,6 +614,6 @@ test("nothing depends on the order's publishedAt, which Strapi rewrites on every
     new Date(created.created_at).getTime()
   );
   assert.deepEqual(await f.stock(coal), [2, 2, 2, 2]);
-  await f.updateOrder(order, { status: PROCESSING });
+  await f.updateOrder(order, { orderStatus: PROCESSING });
   assert.deepEqual(await f.stock(coal), [1, 1, 1, 1]);
 });

@@ -18,6 +18,9 @@ const {
   RESERVATION_MAX_AGE_MS,
   reserveStockForOrder,
 } = require("../src/api/order/utils/order-stock.js");
+const {
+  assertStatusColumnKept,
+} = require("../src/api/order/utils/status-column.js");
 
 let app;
 let strapi;
@@ -433,7 +436,7 @@ test("products without an odId can be ordered, reserved and restocked by composi
   assert.equal(order.data.order[0].odId, null);
   assert.deepEqual(await f.stock(legacyA), [1, 1, 1, 1]);
   assert.deepEqual(await f.stock(legacyB), [4, 4]);
-  await f.updateOrder(order, { status: CANCELLED });
+  await f.updateOrder(order, { orderStatus: CANCELLED });
   assert.deepEqual(await f.stock(legacyA), [4, 4, 4, 4]);
   assert.deepEqual(await f.stock(legacyB), [4, 4]);
   await assertRejected(
@@ -516,17 +519,36 @@ test("orders without an idempotency key can coexist", async () => {
   assert.deepEqual(await f.stock(coal), [0, 0, 0, 0]);
 });
 
+test("the order status is stored in the status column and a schema that would move it refuses to start", async () => {
+  const { tableName, attributes } = strapi.db.metadata.get(ORDER_UID);
+  assert.equal(attributes.orderStatus.columnName, "status");
+  const hasColumn = (column) =>
+    strapi.db.getSchemaConnection().hasColumn(tableName, column);
+  assert.equal(await hasColumn("status"), true);
+  assert.equal(await hasColumn("order_status"), false);
+  await assertStatusColumnKept(strapi);
+  attributes.orderStatus.columnName = "order_status";
+  try {
+    await assert.rejects(
+      assertStatusColumnKept(strapi),
+      /Refusing to start: .* drop that column/
+    );
+  } finally {
+    attributes.orderStatus.columnName = "status";
+  }
+});
+
 test("an order created as cancelled does not reserve stock until it is restored", async () => {
   const coal = await f.catalog.coal();
   const order = await f.createOrder(
     [{ compositeId: coal.compositeId, quantity: 1 }],
     {
-      status: CANCELLED,
+      orderStatus: CANCELLED,
     }
   );
   assert.deepEqual(await f.stock(coal), [2, 2, 2, 2]);
   assert.equal(await f.isReserved(order), false);
-  await f.updateOrder(order, { status: PROCESSING });
+  await f.updateOrder(order, { orderStatus: PROCESSING });
   assert.equal(await f.isReserved(order), true);
   assert.deepEqual(await f.stock(coal), [1, 1, 1, 1]);
 });
@@ -545,7 +567,7 @@ test("the reserved flag follows the reservation and cannot be written by clients
   assert.equal(await f.isReserved(order), true);
   const cancelled = await f.createOrder(
     [{ compositeId: coal.compositeId, quantity: 1 }],
-    { status: CANCELLED, stockReserved: true }
+    { orderStatus: CANCELLED, stockReserved: true }
   );
   assert.equal(await f.isReserved(cancelled), false);
 });

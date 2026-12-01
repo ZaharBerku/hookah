@@ -4,18 +4,9 @@ const {
   reserveStockForOrder,
   syncOrderUpdate,
 } = require("../../utils/order-stock");
-const {
-  takeContentManagerStatus,
-} = require("../../utils/content-manager-status");
-
-const applyContentManagerStatus = (data) => {
-  const stashed = takeContentManagerStatus(strapi);
-  if (stashed) data.status = stashed.value;
-};
 
 module.exports = {
   async beforeCreate(event) {
-    applyContentManagerStatus(event.params.data);
     await prepareOrderData(strapi, event.params.data);
   },
   async afterCreate(event) {
@@ -38,7 +29,6 @@ module.exports = {
   async beforeUpdate(event) {
     const { where, data } = event.params;
     if (!data) return;
-    applyContentManagerStatus(data);
     delete data.stockReserved;
     delete data.notifyClaimedAt;
     if (data.notifiedAt === null) delete data.notifiedAt;

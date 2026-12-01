@@ -208,22 +208,22 @@ describe("order stock locks on Postgres", { skip }, () => {
       { compositeId: coal.compositeId, quantity: 1 },
     ]);
     const cancel = await duringPublish(coal, () =>
-      f.updateOrder(order, { status: CANCELLED })
+      f.updateOrder(order, { orderStatus: CANCELLED })
     );
     assert.equal(cancel.details?.code, "STOCK_BUSY", cancel.message);
     assert.equal(await f.statusOf(order), PROCESSING);
     assert.equal(await f.isReserved(order), true);
     assert.deepEqual(await f.stock(coal), [1, 1, 1, 1]);
-    await f.updateOrder(order, { status: CANCELLED });
+    await f.updateOrder(order, { orderStatus: CANCELLED });
     assert.deepEqual(await f.stock(coal), [2, 2, 2, 2]);
     const restore = await duringPublish(coal, () =>
-      f.updateOrder(order, { status: PROCESSING })
+      f.updateOrder(order, { orderStatus: PROCESSING })
     );
     assert.equal(restore.details?.code, "STOCK_BUSY", restore.message);
     assert.equal(await f.statusOf(order), CANCELLED);
     assert.equal(await f.isReserved(order), false);
     assert.deepEqual(await f.stock(coal), [2, 2, 2, 2]);
-    await f.updateOrder(order, { status: PROCESSING });
+    await f.updateOrder(order, { orderStatus: PROCESSING });
     assert.deepEqual(await f.stock(coal), [1, 1, 1, 1]);
   });
 
@@ -265,7 +265,10 @@ describe("order stock locks on Postgres", { skip }, () => {
       try {
         const { elapsed } = await timed(() =>
           withLockBudget(400, () =>
-            assertRejected(f.updateOrder(order, { status }), "STOCK_BUSY")
+            assertRejected(
+              f.updateOrder(order, { orderStatus: status }),
+              "STOCK_BUSY"
+            )
           )
         );
         assert.ok(elapsed >= 350 && elapsed < 600, `${elapsed} ms`);
@@ -295,7 +298,7 @@ describe("order stock locks on Postgres", { skip }, () => {
     try {
       await withLockBudget(300, () =>
         assertRejected(
-          f.updateOrder(order, { status: CANCELLED, address: "Changed" }),
+          f.updateOrder(order, { orderStatus: CANCELLED, address: "Changed" }),
           "STOCK_BUSY"
         )
       );
@@ -368,7 +371,10 @@ describe("order stock locks on Postgres", { skip }, () => {
       { compositeId: coal.compositeId, quantity: 1 },
     ]);
     await assert.rejects(
-      f.updateOrder(order, { status: CANCELLED, promocodeDiscount: 2 ** 31 }),
+      f.updateOrder(order, {
+        orderStatus: CANCELLED,
+        promocodeDiscount: 2 ** 31,
+      }),
       /out of range/
     );
     assert.equal(await f.statusOf(order), PROCESSING);

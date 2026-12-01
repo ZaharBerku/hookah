@@ -118,7 +118,7 @@ const getProductTable = (strapi) =>
   getTable(strapi, PRODUCT_UID, ["compositeId", "odId", "numberOf", "name"]);
 
 const getOrderTable = (strapi) =>
-  getTable(strapi, ORDER_UID, ["status", "order", "stockReserved"]);
+  getTable(strapi, ORDER_UID, ["orderStatus", "order", "stockReserved"]);
 
 const tableOf = (db, table) =>
   table.schema ? db(table.name).withSchema(table.schema) : db(table.name);
@@ -507,7 +507,7 @@ const lockOrder = (trx, orders, orderId) =>
     .where("id", orderId)
     .forUpdate()
     .first(
-      orders.columns.status,
+      orders.columns.orderStatus,
       orders.columns.order,
       orders.columns.stockReserved
     );
@@ -515,7 +515,7 @@ const lockOrder = (trx, orders, orderId) =>
 const isStockReserved = (row, orders) => {
   const flag = row[orders.columns.stockReserved];
   return flag === null || flag === undefined
-    ? row[orders.columns.status] !== CANCELLED_STATUS
+    ? row[orders.columns.orderStatus] !== CANCELLED_STATUS
     : Boolean(flag);
 };
 
@@ -598,7 +598,7 @@ const reserveStockForOrder = async (strapi, orderId) => {
     strapi,
     orderId,
     async ({ trx, row, orders, products, limitLockWait }) => {
-      if (row[orders.columns.status] === CANCELLED_STATUS)
+      if (row[orders.columns.orderStatus] === CANCELLED_STATUS)
         return { shortages: [] };
       const { shortages } = await moveStock(
         trx,
@@ -628,8 +628,9 @@ const reserveStockForOrder = async (strapi, orderId) => {
 };
 
 const syncOrderUpdate = async (strapi, where, data) => {
-  const nextStatus = typeof data.status === "string" ? data.status : undefined;
-  const clearsStatus = data.status === null;
+  const nextStatus =
+    typeof data.orderStatus === "string" ? data.orderStatus : undefined;
+  const clearsStatus = data.orderStatus === null;
   const hasItems = data.order !== undefined;
   if (nextStatus === undefined && !clearsStatus && !hasItems) return;
   validateColumnLimits(data);
@@ -640,7 +641,7 @@ const syncOrderUpdate = async (strapi, where, data) => {
     strapi,
     orderId,
     async ({ trx, row, orders, products, limitLockWait }) => {
-      const currentStatus = row[orders.columns.status];
+      const currentStatus = row[orders.columns.orderStatus];
       if (clearsStatus && currentStatus !== null) {
         throw invalidOrder("The order status cannot be empty");
       }
@@ -678,7 +679,7 @@ const syncOrderUpdate = async (strapi, where, data) => {
         );
         if (moved.shortages.length) return { shortages: moved.shortages };
         unreleased = moved.unreleased;
-        changes[orders.columns.status] = nextStatus;
+        changes[orders.columns.orderStatus] = nextStatus;
         changes[orders.columns.stockReserved] = shouldHold;
       }
       if (Object.keys(changes).length) {
@@ -695,7 +696,7 @@ const syncOrderUpdate = async (strapi, where, data) => {
     );
   }
   if (hasItems) delete data.order;
-  if (nextStatus !== undefined) delete data.status;
+  if (nextStatus !== undefined) delete data.orderStatus;
 };
 
 module.exports = {

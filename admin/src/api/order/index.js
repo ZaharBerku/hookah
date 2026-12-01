@@ -1,13 +1,13 @@
 "use strict";
 
-const {
-  keepOrderStatusInContentManager,
-} = require("./utils/content-manager-status");
 const { orderDocumentMiddleware } = require("./utils/document-middleware");
+const { assertStatusColumnKept } = require("./utils/status-column");
 
 module.exports = {
   register({ strapi }) {
-    keepOrderStatusInContentManager(strapi);
     strapi.documents.use(orderDocumentMiddleware(strapi));
+    strapi
+      .hook("strapi::content-types.beforeSync")
+      .register(() => assertStatusColumnKept(strapi));
   },
 };

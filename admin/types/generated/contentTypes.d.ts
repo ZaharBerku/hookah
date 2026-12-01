@@ -1109,12 +1109,7 @@ export interface ApiOrderOrder extends Struct.CollectionTypeSchema {
     notifiedAt: Schema.Attribute.DateTime;
     notifyClaimedAt: Schema.Attribute.DateTime;
     order: Schema.Attribute.JSON;
-    phoneNumber: Schema.Attribute.String;
-    promocode: Schema.Attribute.String;
-    promocodeDiscount: Schema.Attribute.Integer & Schema.Attribute.DefaultTo<0>;
-    publishedAt: Schema.Attribute.DateTime;
-    requestHash: Schema.Attribute.String;
-    status: Schema.Attribute.Enumeration<
+    orderStatus: Schema.Attribute.Enumeration<
       [
         '\u0412\u0438\u043A\u043E\u043D\u0430\u043D\u043E',
         '\u0421\u043A\u0430\u0441\u043E\u0432\u0430\u043D\u043E',
@@ -1122,6 +1117,11 @@ export interface ApiOrderOrder extends Struct.CollectionTypeSchema {
       ]
     > &
       Schema.Attribute.DefaultTo<'\u0412 \u043E\u0431\u0440\u043E\u0431\u0446\u0456'>;
+    phoneNumber: Schema.Attribute.String;
+    promocode: Schema.Attribute.String;
+    promocodeDiscount: Schema.Attribute.Integer & Schema.Attribute.DefaultTo<0>;
+    publishedAt: Schema.Attribute.DateTime;
+    requestHash: Schema.Attribute.String;
     stockReserved: Schema.Attribute.Boolean;
     updatedAt: Schema.Attribute.DateTime;
     updatedBy: Schema.Attribute.Relation<'oneToOne', 'admin::user'> &

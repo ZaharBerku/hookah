@@ -4,6 +4,7 @@ import { createRequire } from "node:module";
 import { after, before, describe, test } from "node:test";
 import {
   CANCELLED,
+  DONE,
   ORDER_UID,
   PROCESSING,
   assertRejected,
@@ -29,7 +30,7 @@ const CREATE_ORDER_MUTATION = `
           lastName
           phoneNumber
           address
-          status
+          status: orderStatus
           order
           department
           promocode
@@ -83,7 +84,7 @@ const GET_ORDER_BY_KEY_QUERY = `
           requestHash
           stockReserved
           notifiedAt
-          status
+          status: orderStatus
           createdAt
         }
       }
@@ -98,7 +99,7 @@ const GET_UNNOTIFIED_ORDERS_QUERY = `
         notifiedAt: { null: true }
         stockReserved: { eq: true }
         idempotencyKey: { notNull: true }
-        status: { eq: "В обробці" }
+        orderStatus: { eq: "В обробці" }
       }
       sort: "createdAt:asc"
       pagination: { limit: $limit }
@@ -318,22 +319,86 @@ describe("storefront GraphQL with the API token", () => {
     assert.equal((await unnotified()).includes(String(order.id)), false);
   });
 
-  test("a cancelled order reads back with its GraphQL enum name", async () => {
+  test("every order status reads back with its GraphQL enum name and filters by its label", async () => {
     const coal = await f.catalog.coal();
-    const data = storefrontOrder([
-      { compositeId: coal.compositeId, quantity: 1 },
-    ]);
-    await graphql(CREATE_ORDER_MUTATION, { data });
-    const [row] = await f
-      .orders()
-      .where("idempotency_key", data.idempotencyKey);
-    await f.updateOrder({ documentId: row.document_id }, { status: CANCELLED });
+    const created = [];
+    for (const label of [PROCESSING, CANCELLED, DONE]) {
+      const data = storefrontOrder([
+        { compositeId: coal.compositeId, quantity: 1 },
+      ]);
+      await graphql(CREATE_ORDER_MUTATION, { data });
+      const [row] = await f
+        .orders()
+        .where("idempotency_key", data.idempotencyKey);
+      if (label !== PROCESSING) {
+        await f.updateOrder(
+          { documentId: row.document_id },
+          { orderStatus: label }
+        );
+      }
+      created.push({ label, key: data.idempotencyKey, id: String(row.id) });
+    }
+    const read = await graphql(
+      `
+        query ($keys: [String]!) {
+          orders: orders_connection(
+            filters: { idempotencyKey: { in: $keys } }
+            sort: "id:asc"
+          ) {
+            data {
+              id
+              attributes {
+                orderStatus
+                stockReserved
+              }
+            }
+          }
+        }
+      `,
+      { keys: created.map(({ key }) => key) }
+    );
+    assert.equal(read.errors, undefined, JSON.stringify(read.errors));
+    assert.deepEqual(
+      read.data.orders.data.map(({ attributes }) => [
+        attributes.orderStatus,
+        attributes.stockReserved,
+      ]),
+      [
+        ["V_obrobczi", true],
+        ["Skasovano", false],
+        ["Vikonano", true],
+      ]
+    );
     const lookup = await graphql(GET_ORDER_BY_KEY_QUERY, {
-      key: data.idempotencyKey,
+      key: created[1].key,
     });
     assert.equal(lookup.data.orders.data[0].attributes.status, "Skasovano");
-    assert.equal(lookup.data.orders.data[0].attributes.stockReserved, false);
-    assert.deepEqual(await f.stock(coal), [2, 2, 2, 2]);
+    for (const { label, key, id } of created) {
+      const filtered = await graphql(
+        `
+          query ($keys: [String]!, $label: String!) {
+            orders: orders_connection(
+              filters: {
+                idempotencyKey: { in: $keys }
+                orderStatus: { eq: $label }
+              }
+            ) {
+              data {
+                id
+              }
+            }
+          }
+        `,
+        { keys: created.map((order) => order.key), label }
+      );
+      assert.equal(filtered.errors, undefined, JSON.stringify(filtered.errors));
+      assert.deepEqual(
+        filtered.data.orders.data.map((order) => String(order.id)),
+        [id],
+        `${label} ${key}`
+      );
+    }
+    assert.deepEqual(await f.stock(coal), [0, 0, 0, 0]);
   });
 
   test("errors keep the codes and details the storefront reads", async () => {
@@ -584,7 +649,7 @@ describe("notification routes by numeric order id", () => {
     const order = await f.createOrder([
       { compositeId: coal.compositeId, quantity: 1 },
     ]);
-    await f.updateOrder(order, { status: CANCELLED });
+    await f.updateOrder(order, { orderStatus: CANCELLED });
     await markOrderNotified(strapi, order.id);
     assert.equal(await f.statusOf(order), CANCELLED);
     assert.equal(await f.isReserved(order), false);
@@ -652,7 +717,7 @@ describe("notification routes by numeric order id", () => {
     const cancelled = await f.createOrder([
       { compositeId: coal.compositeId, quantity: 1 },
     ]);
-    await f.updateOrder(cancelled, { status: CANCELLED });
+    await f.updateOrder(cancelled, { orderStatus: CANCELLED });
     assert.equal(
       (await claimOrderNotification(strapi, cancelled.id)).claimed,
       false
@@ -772,7 +837,7 @@ describe("admin edits through the Content Manager and MCP", () => {
     };
     const cancelled = await contentManager(order, {
       ...form,
-      status: CANCELLED,
+      orderStatus: CANCELLED,
     });
     assert.equal(cancelled.status, 200, cancelled.text);
     assert.equal(await f.statusOf(order), CANCELLED);
@@ -785,7 +850,7 @@ describe("admin edits through the Content Manager and MCP", () => {
 
     const restored = await contentManager(order, {
       ...form,
-      status: PROCESSING,
+      orderStatus: PROCESSING,
     });
     assert.equal(restored.status, 200, restored.text);
     assert.equal(await f.isReserved(order), true);
@@ -793,18 +858,21 @@ describe("admin edits through the Content Manager and MCP", () => {
 
     const edit = await contentManager(order, {
       ...form,
-      status: PROCESSING,
+      orderStatus: PROCESSING,
       order: [{ ...order.data.order[0], quantity: 1 }],
     });
     assert.equal(edit.status, 400, edit.text);
     assert.equal(edit.body.error.details.code, "INVALID_ORDER");
-    const bogus = await contentManager(order, { ...form, status: "published" });
+    const bogus = await contentManager(order, {
+      ...form,
+      orderStatus: "published",
+    });
     assert.equal(bogus.status, 400, bogus.text);
     assert.equal(await f.statusOf(order), PROCESSING);
     assert.deepEqual(await f.stock(bamboo), [3, 3, 3, 3]);
   });
 
-  test("the Content Manager shows the order's own status in the form and in the list", async () => {
+  test("the Content Manager shows, sorts and filters the order status", async () => {
     const coal = await f.catalog.coal();
     const order = await f.createOrder(
       [{ compositeId: coal.compositeId, quantity: 1 }],
@@ -812,13 +880,13 @@ describe("admin edits through the Content Manager and MCP", () => {
         name: `Listed ${randomUUID()}`,
       }
     );
-    await f.updateOrder(order, { status: CANCELLED });
+    await f.updateOrder(order, { orderStatus: CANCELLED });
     const one = await request(
       `/content-manager/collection-types/${ORDER_UID}/${order.documentId}`,
       { token: adminToken, method: "GET" }
     );
     assert.equal(one.status, 200, one.text);
-    assert.equal(one.body.data.status, CANCELLED);
+    assert.equal(one.body.data.orderStatus, CANCELLED);
     const list = await request(
       `/content-manager/collection-types/${ORDER_UID}?page=1&pageSize=100&sort=id:DESC`,
       { token: adminToken, method: "GET" }
@@ -826,27 +894,52 @@ describe("admin edits through the Content Manager and MCP", () => {
     const listed = list.body.results.find(
       (row) => row.documentId === order.documentId
     );
-    assert.equal(listed.status, CANCELLED);
+    assert.equal(listed.orderStatus, CANCELLED);
+    const sorted = async (direction) =>
+      (
+        await request(
+          `/content-manager/collection-types/${ORDER_UID}?page=1&pageSize=100&sort=orderStatus:${direction}`,
+          { token: adminToken, method: "GET" }
+        )
+      ).body.results.map((row) => row.orderStatus);
+    const ascending = await sorted("ASC");
+    assert.ok(new Set(ascending).size > 1, JSON.stringify(ascending));
+    assert.deepEqual(ascending, [...ascending].sort());
+    assert.deepEqual(await sorted("DESC"), [...ascending].reverse());
+    const filtered = await request(
+      `/content-manager/collection-types/${ORDER_UID}?page=1&pageSize=100&filters[$and][0][orderStatus][$eq]=${encodeURIComponent(
+        CANCELLED
+      )}`,
+      { token: adminToken, method: "GET" }
+    );
+    assert.equal(filtered.status, 200, filtered.text);
+    assert.ok(filtered.body.results.length > 0);
+    assert.ok(
+      filtered.body.results.every((row) => row.orderStatus === CANCELLED)
+    );
+    assert.ok(
+      filtered.body.results.some((row) => row.documentId === order.documentId)
+    );
   });
 
   test("an order created in the Content Manager reserves its stock unless created cancelled", async () => {
     const coal = await f.catalog.coal();
-    const create = (status) =>
+    const create = (orderStatus) =>
       request(`/content-manager/collection-types/${ORDER_UID}`, {
         token: adminToken,
         body: {
           name: "Phone order",
-          status,
+          orderStatus,
           order: [{ compositeId: coal.compositeId, quantity: 1 }],
         },
       });
     const active = await create(PROCESSING);
     assert.equal(active.status, 201, active.text);
-    assert.equal(active.body.data.status, PROCESSING);
+    assert.equal(active.body.data.orderStatus, PROCESSING);
     assert.deepEqual(await f.stock(coal), [1, 1, 1, 1]);
     const cancelled = await create(CANCELLED);
     assert.equal(cancelled.status, 201, cancelled.text);
-    assert.equal(cancelled.body.data.status, CANCELLED);
+    assert.equal(cancelled.body.data.orderStatus, CANCELLED);
     assert.deepEqual(await f.stock(coal), [1, 1, 1, 1]);
     const short = await request(
       `/content-manager/collection-types/${ORDER_UID}`,
@@ -889,14 +982,14 @@ describe("admin edits through the Content Manager and MCP", () => {
     ]);
     const cancel = await callTool("update_order", {
       documentId: order.documentId,
-      data: { status: CANCELLED },
+      data: { orderStatus: CANCELLED },
     });
     assert.notEqual(cancel.isError, true, JSON.stringify(cancel));
-    assert.equal(cancel.structuredContent.data.status, CANCELLED);
+    assert.equal(cancel.structuredContent.data.orderStatus, CANCELLED);
     assert.equal(await f.statusOf(order), CANCELLED);
     assert.deepEqual(await f.stock(coal), [2, 2, 2, 2]);
     const read = await callTool("get_order", { documentId: order.documentId });
-    assert.equal(read.structuredContent.data.status, CANCELLED);
+    assert.equal(read.structuredContent.data.orderStatus, CANCELLED);
     const listed = await callTool("list_order", {
       pageSize: 100,
       sort: "id:desc",
@@ -904,13 +997,13 @@ describe("admin edits through the Content Manager and MCP", () => {
     assert.equal(
       listed.structuredContent.results.find(
         (row) => row.documentId === order.documentId
-      ).status,
+      ).orderStatus,
       CANCELLED
     );
 
     const restore = await callTool("update_order", {
       documentId: order.documentId,
-      data: { status: PROCESSING, stockReserved: false },
+      data: { orderStatus: PROCESSING, stockReserved: false },
     });
     assert.notEqual(restore.isError, true, JSON.stringify(restore));
     assert.equal(await f.isReserved(order), true);
@@ -939,6 +1032,106 @@ describe("admin edits through the Content Manager and MCP", () => {
     assert.deepEqual(await f.stock(coal), [0, 0, 0, 0]);
     const [row] = await f.orders().where("name", "MCP");
     assert.equal(Boolean(row.stock_reserved), true);
+  });
+
+  test("field permissions decide who can change the order status in the Content Manager and MCP", async () => {
+    const coal = await f.catalog.coal();
+    const order = await f.createOrder([
+      { compositeId: coal.compositeId, quantity: 1 },
+    ]);
+    const permissions = (updateFields) => [
+      {
+        action: "plugin::content-manager.explorer.read",
+        subject: ORDER_UID,
+        properties: {},
+        conditions: [],
+      },
+      {
+        action: "plugin::content-manager.explorer.update",
+        subject: ORDER_UID,
+        properties: { fields: updateFields },
+        conditions: [],
+      },
+    ];
+    const roleToken = async (updateFields) => {
+      const role = await strapi
+        .service("admin::role")
+        .create({ name: `orders-${randomUUID()}`, description: "" });
+      await strapi
+        .service("admin::role")
+        .assignPermissions(role.id, permissions(updateFields));
+      const email = `clerk-${randomUUID()}@example.com`;
+      const password = "Test-password-123";
+      await strapi.service("admin::user").create({
+        email,
+        firstname: "Order",
+        lastname: "Clerk",
+        password,
+        isActive: true,
+        roles: [role.id],
+      });
+      const login = await request("/admin/login", {
+        body: { email, password },
+      });
+      assert.equal(login.status, 200, login.text);
+      return login.body.data.token ?? login.body.data.accessToken;
+    };
+    const save = (token, body) =>
+      request(
+        `/content-manager/collection-types/${ORDER_UID}/${order.documentId}`,
+        { token, method: "PUT", body }
+      );
+
+    const addressOnly = await roleToken(["address"]);
+    const limited = await save(addressOnly, {
+      address: "Clerk address",
+      name: "Renamed by clerk",
+      orderStatus: CANCELLED,
+    });
+    assert.equal(limited.status, 200, limited.text);
+    const afterLimited = await f.orderRow(order);
+    assert.equal(afterLimited.address, "Clerk address");
+    assert.notEqual(afterLimited.name, "Renamed by clerk");
+    assert.equal(afterLimited.status, PROCESSING);
+    assert.equal(await f.isReserved(order), true);
+    assert.deepEqual(await f.stock(coal), [1, 1, 1, 1]);
+
+    const statusEditor = await roleToken(["orderStatus"]);
+    const allowed = await save(statusEditor, { orderStatus: CANCELLED });
+    assert.equal(allowed.status, 200, allowed.text);
+    assert.equal(await f.statusOf(order), CANCELLED);
+    assert.deepEqual(await f.stock(coal), [2, 2, 2, 2]);
+
+    const limitedMcp = await strapi.service("admin::api-token-admin").create(
+      {
+        name: `mcp-address-${randomUUID()}`,
+        description: "",
+        lifespan: null,
+        adminPermissions: permissions(["address"]),
+      },
+      admin.user
+    );
+    const previousToken = mcpToken;
+    mcpToken = limitedMcp.accessKey;
+    try {
+      const refused = await callTool("update_order", {
+        documentId: order.documentId,
+        data: { address: "Refused address", orderStatus: PROCESSING },
+      });
+      assert.equal(refused.isError, true, JSON.stringify(refused));
+      assert.match(JSON.stringify(refused), /Unrecognized key.*orderStatus/);
+      const address = await callTool("update_order", {
+        documentId: order.documentId,
+        data: { address: "MCP address" },
+      });
+      assert.notEqual(address.isError, true, JSON.stringify(address));
+    } finally {
+      mcpToken = previousToken;
+    }
+    assert.equal((await f.orderRow(order)).address, "MCP address");
+    assert.equal(await f.statusOf(order), CANCELLED);
+    assert.equal(await f.isReserved(order), false);
+    assert.deepEqual(await f.stock(coal), [2, 2, 2, 2]);
   });
 
   test("an MCP edit of a reserved order's items is refused and moves nothing", async () => {

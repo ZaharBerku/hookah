@@ -39,29 +39,32 @@ const lockDocumentRows = async (strapi, trx, documentId) => {
 
 const currentStock = (rows) => Math.min(...rows.map((row) => row.numberOf));
 
+/** Answers like Strapi's own validation, so the Content Manager marks the stock field. */
+const stockFieldError = (message, details) =>
+  new errors.ValidationError(message, {
+    ...details,
+    errors: [{ path: ["numberOf"], message, name: "ValidationError" }],
+  });
+
 const stockChanged = (stock) =>
-  new errors.ApplicationError(
+  stockFieldError(
     `The stock of this product changed while the form was open and is now ${stock}. Nothing was saved. Reload the page and set the stock again: until you reload, the stock field keeps showing the number you typed, not the real stock.`,
     { code: "STOCK_CHANGED", stock }
   );
 
 const stockBaseMissing = (stock) =>
-  new errors.ApplicationError(
+  stockFieldError(
     `The stock of this product is now ${stock} and this save does not say which stock it started from, so nothing was saved. Reload the page and set the stock again. API clients: send numberOf ${stock} or leave it out to keep the stock; to change it, also send stockBase ${stock}.`,
     { code: "STOCK_BASE_REQUIRED", stock }
   );
 
 const NEGATIVE_STOCK_MESSAGE = "numberOf must be greater than or equal to 0";
 
-const negativeStock = (value) =>
-  new errors.ValidationError(NEGATIVE_STOCK_MESSAGE, {
-    errors: [{ path: ["numberOf"], message: NEGATIVE_STOCK_MESSAGE, name: "ValidationError", value }],
-  });
+const negativeStock = () => stockFieldError(NEGATIVE_STOCK_MESSAGE, {});
 
-/** A negative stock is refused unless it is the value the product already has. */
 const assertStockAllowed = (requested, current) => {
   if (requested !== undefined && requested < 0 && requested !== current) {
-    throw negativeStock(requested);
+    throw negativeStock();
   }
 };
 

@@ -245,6 +245,11 @@ describe("one stock figure per product", { skip: SKIP_REASON }, () => {
     const refused = await saveForm(coal, form({ numberOf: 10, descriptions: "lost edit" }));
     assert.equal(refused.status, 400, JSON.stringify(refused.body));
     assert.equal(refused.body.error.details.code, "STOCK_CHANGED");
+    assert.equal(refused.body.error.name, "ValidationError");
+    assert.deepEqual(
+      refused.body.error.details.errors.map(({ path, message }) => [path, message]),
+      [[["numberOf"], refused.body.error.message]]
+    );
     assert.equal(
       refused.body.error.message,
       "The stock of this product changed while the form was open and is now 1. Nothing was saved. Reload the page and set the stock again: until you reload, the stock field keeps showing the number you typed, not the real stock."

@@ -1,0 +1,145 @@
+import assert from "node:assert/strict";
+import { existsSync, readFileSync } from "node:fs";
+import { resolve } from "node:path";
+import { test } from "node:test";
+import { fileURLToPath } from "node:url";
+
+import { createLoader, src } from "./support/load-tsx.mjs";
+
+const { FILTER_FIELDS, buildListFilters, listKey, parseFilterParams } =
+  createLoader({})(resolve(src, "utils/catalog/filters.ts"));
+const productSchema = fileURLToPath(
+  new URL(
+    "../../admin/src/api/product/content-types/product/schema.json",
+    import.meta.url
+  )
+);
+
+test("dotted keys nest and comma separated values become typed lists", () => {
+  assert.deepEqual(
+    parseFilterParams([["currentProduct.tobacco.strength.in", "light,medium"]]),
+    { currentProduct: { tobacco: { strength: { in: ["light", "medium"] } } } }
+  );
+  assert.deepEqual(
+    parseFilterParams([
+      ["price.between", "100,500"],
+      ["numberOf.gt", "true"],
+      ["name", " x "]
+    ]),
+    { price: { between: [100, 500] }, numberOf: { gt: [true] }, name: ["x"] }
+  );
+});
+
+test("the last duplicate key wins and empty input gives no filters", () => {
+  assert.deepEqual(
+    parseFilterParams([
+      ["likes", "1"],
+      ["likes", "2"]
+    ]),
+    { likes: [2] }
+  );
+  assert.deepEqual(parseFilterParams([]), {});
+  assert.deepEqual(parseFilterParams(new URLSearchParams("slug=false")), {
+    slug: [false]
+  });
+});
+
+test("list filters put route filters first and URL filters last", () => {
+  assert.deepEqual(
+    buildListFilters({
+      category: "tobacco",
+      brandSlug: "molfar",
+      urlFilters: { price: { between: [1, 2] } }
+    }),
+    {
+      category: { name: { eq: "tobacco" } },
+      type: { slugType: { eq: undefined } },
+      brand: { slug: { eq: "molfar" } },
+      price: { between: [1, 2] }
+    }
+  );
+  assert.equal("brand" in buildListFilters({ category: "coal" }), false);
+  assert.deepEqual(
+    buildListFilters({
+      defaultFilter: { numberOf: { gt: 0 }, discount: { gt: 0 } },
+      urlFilters: { numberOf: { gt: [5] } }
+    }),
+    {
+      category: { name: { eq: undefined } },
+      type: { slugType: { eq: undefined } },
+      numberOf: { gt: [5] },
+      discount: { gt: 0 }
+    }
+  );
+});
+
+test("the list key ignores undefined leaves and separates locales and filters", () => {
+  const withUndefined = buildListFilters({ category: "tobacco" });
+  const without = {
+    category: { name: { eq: "tobacco" } },
+    type: { slugType: {} }
+  };
+  assert.equal(listKey("uk", withUndefined), listKey("uk", without));
+  assert.notEqual(listKey("uk", withUndefined), listKey("ru", withUndefined));
+  assert.notEqual(
+    listKey("uk", withUndefined),
+    listKey("uk", buildListFilters({ category: "coal" }))
+  );
+});
+
+test("keys that reach into object internals are ignored and pollute nothing", () => {
+  for (const key of [
+    "__proto__.polluted",
+    "__proto__.toString",
+    "constructor.prototype.polluted",
+    "__proto__.__proto__.polluted",
+    "price.__proto__.polluted",
+    "price.constructor.prototype.polluted",
+    "toString.polluted",
+    "__proto__"
+  ]) {
+    assert.deepEqual(parseFilterParams([[key, "1"]]), {}, key);
+  }
+  assert.equal({}.polluted, undefined);
+  assert.equal(typeof {}.toString, "function");
+  assert.equal(
+    Object.getPrototypeOf(parseFilterParams([["__proto__", "1"]])),
+    Object.prototype
+  );
+});
+
+test("params that are not product filters are ignored", () => {
+  assert.deepEqual(
+    parseFilterParams([
+      ["utm_source", "google"],
+      ["gclid", "abc"],
+      ["fbclid", "x.y"],
+      ["price.between", "1,2"]
+    ]),
+    { price: { between: [1, 2] } }
+  );
+});
+
+test("a key nested under an existing value replaces it instead of failing", () => {
+  assert.deepEqual(
+    parseFilterParams([
+      ["price", "1"],
+      ["price.between", "1,2"]
+    ]),
+    { price: { between: [1, 2] } }
+  );
+});
+
+test("every product field of the Strapi schema is an accepted filter", (t) => {
+  if (!existsSync(productSchema)) {
+    t.skip("the admin schema is not part of this checkout");
+    return;
+  }
+  const { attributes } = JSON.parse(readFileSync(productSchema, "utf8"));
+  for (const field of Object.keys(attributes)) {
+    assert.ok(FILTER_FIELDS.has(field), field);
+  }
+  for (const field of ["id", "and", "or", "not"]) {
+    assert.ok(FILTER_FIELDS.has(field), field);
+  }
+});

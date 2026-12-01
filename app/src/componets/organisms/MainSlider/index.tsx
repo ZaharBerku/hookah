@@ -1,88 +1,64 @@
 "use client";
 
 import { Menu } from "@/componets/molecules";
-import { Skeleton } from "@nextui-org/skeleton";
-import dynamic from "next/dynamic";
-import { type FC, useEffect, useState } from "react";
-import "swiper/css";
-import "swiper/css/pagination";
-import { Pagination, Autoplay } from "swiper/modules";
-import { Swiper, SwiperSlide } from "swiper/react";
+import Autoplay from "embla-carousel-autoplay";
+import useEmblaCarousel from "embla-carousel-react";
+import { useTranslations } from "next-intl";
+import { useEffect, useState } from "react";
 
 import FirstSlide from "./FirstSlide";
+import SecondSlide from "./SecondSlide";
+import ThirdSlide from "./ThirdSlide";
 
-const SecondSlide = dynamic(() => import("./SecondSlide"), {
-  ssr: false,
-  loading: () => <Skeleton className="aspect-[8/3] w-full rounded-lg mb-4" />
-});
+const SLIDES = [FirstSlide, SecondSlide, ThirdSlide];
 
-const ThirdSlide = dynamic(() => import("./ThirdSlide"), {
-  ssr: false,
-  loading: () => <Skeleton className="aspect-[8/3] w-full rounded-lg mb-4" />
-});
-
-interface IMainSliderProps {
-  isMobile: boolean;
-}
-
-const MainSlider: FC<IMainSliderProps> = ({ isMobile }) => {
-  const [isPageLoaded, setIsPageLoaded] = useState(false);
+const MainSlider = () => {
+  const t = useTranslations("Home.Main.Hero");
+  const [viewportRef, carousel] = useEmblaCarousel({ loop: true }, [
+    Autoplay({ delay: 5000, stopOnInteraction: false })
+  ]);
+  const [selected, setSelected] = useState(0);
 
   useEffect(() => {
-    const handlePageLoad = () => setIsPageLoaded(true);
-
-    if (document.readyState === "complete") {
-      handlePageLoad();
-    } else {
-      window.addEventListener("load", handlePageLoad);
-    }
-
-    return () => window.removeEventListener("load", handlePageLoad);
-  }, []);
+    if (!carousel) return;
+    const handleSelect = () => setSelected(carousel.selectedScrollSnap());
+    carousel.on("select", handleSelect);
+    return () => {
+      carousel.off("select", handleSelect);
+    };
+  }, [carousel]);
 
   return (
     <section className="flex gap-10 w-full relative">
-      {!isMobile && (
-        <div className="relative hidden lg:block max-w-74 w-full">
-          <Menu
-            classes={{ wrapper: "absolute min-w-74 z-20", list: "min-w-74" }}
-          />
-        </div>
-      )}
+      <div className="relative hidden lg:block max-w-74 w-full">
+        <Menu
+          classes={{ wrapper: "absolute min-w-74 z-20", list: "min-w-74" }}
+        />
+      </div>
 
-      {!isPageLoaded && (
-        <div className="aspect-[8/3] rounded-lg overflow-hidden">
-          <FirstSlide isMobile={isMobile} />
+      <div ref={viewportRef} className="hero-slider">
+        <div className="hero-slider__track">
+          {SLIDES.map((Slide, index) => (
+            <div key={index} className="hero-slider__slide">
+              <div className="hero-slider__frame aspect-[8/3]">
+                <Slide />
+              </div>
+            </div>
+          ))}
         </div>
-      )}
-
-      {isPageLoaded && (
-        <Swiper
-          initialSlide={0}
-          autoHeight
-          slidesPerView={1}
-          pagination={{ clickable: true }}
-          loop
-          autoplay={{
-            delay: 5000,
-            disableOnInteraction: false
-          }}
-          lazyPreloadPrevNext={2}
-          spaceBetween={20}
-          modules={[Autoplay, Pagination]}
-          className="mySwiper"
-        >
-          <SwiperSlide className="aspect-[8/3]">
-            <FirstSlide isMobile={isMobile} />
-          </SwiperSlide>
-          <SwiperSlide className="aspect-[8/3]">
-            <SecondSlide />
-          </SwiperSlide>
-          <SwiperSlide className="aspect-[8/3]">
-            <ThirdSlide />
-          </SwiperSlide>
-        </Swiper>
-      )}
+        <div className="hero-slider__dots">
+          {SLIDES.map((_, index) => (
+            <button
+              key={index}
+              type="button"
+              className="hero-slider__dot"
+              aria-label={t("goToSlide", { slide: index + 1 })}
+              aria-current={index === selected ? "true" : undefined}
+              onClick={() => carousel?.scrollTo(index)}
+            />
+          ))}
+        </div>
+      </div>
     </section>
   );
 };

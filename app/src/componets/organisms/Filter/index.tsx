@@ -1,6 +1,11 @@
-import { Icon, Typography, Button } from "@/componets/atoms";
-import { CloseButton } from "@/componets/molecules";
-import { ComponentsFilter, ComponentsFilterKeys } from "@/componets/organisms";
+import { Button } from "@/componets/atoms/Button";
+import { Icon } from "@/componets/atoms/Icon";
+import { Typography } from "@/componets/atoms/Typography";
+import { CloseButton } from "@/componets/molecules/CloseButton";
+import {
+  ComponentsFilter,
+  ComponentsFilterKeys
+} from "@/componets/organisms/ComponentsFilter";
 import { GET_FILTER_QUERY } from "@/query/filter";
 import { useQuery } from "@apollo/client";
 import clsx from "clsx";
@@ -11,7 +16,7 @@ import { FC, memo, useEffect, useRef, useState, useCallback } from "react";
 import toast from "react-hot-toast";
 
 import { useGetAllSearchParams, useStores } from "@/hooks";
-import { usePathname, useRouter } from "@/utils/navigation";
+import { usePathname } from "@/utils/navigation";
 
 import { FilterSkeleton } from "./FilterSkeleton";
 
@@ -103,8 +108,6 @@ const DropDownFilter = ({ data }: any) => {
 };
 
 const FilterForm = ({ data, isMobile, initialValues }: any) => {
-  const router = useRouter();
-  const pathname = usePathname();
   const t = useTranslations("Filter");
   const isFirstMount = useRef(false);
   const { values, submitForm, isSubmitting, dirty, setValues } =
@@ -112,7 +115,8 @@ const FilterForm = ({ data, isMobile, initialValues }: any) => {
 
   const handleResetForm = () => {
     setValues({});
-    router.push(pathname);
+    window.history.pushState(null, "", window.location.pathname);
+    window.scrollTo(0, 0);
     submitForm();
   };
 

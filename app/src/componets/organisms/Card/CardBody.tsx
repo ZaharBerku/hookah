@@ -1,5 +1,5 @@
-import { Typography } from "@/componets/atoms";
-import { Price } from "@/componets/molecules";
+import { Typography } from "@/componets/atoms/Typography";
+import { Price } from "@/componets/molecules/Price";
 import { FC } from "react";
 
 import { CardType } from "./index";

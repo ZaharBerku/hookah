@@ -1,4 +1,5 @@
-import { Gallery, ProductOverview } from "@/componets/organisms";
+import { Gallery } from "@/componets/organisms/Gallery";
+import { ProductOverview } from "@/componets/organisms/ProductOverview";
 import { DocumentNode } from "@apollo/client";
 import { FC } from "react";
 

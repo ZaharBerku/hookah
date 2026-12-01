@@ -1,18 +1,26 @@
-import { Head } from "@/componets/molecules";
+import { Head } from "@/componets/molecules/Head";
 import { SectionFAQ } from "@/componets/organisms/SectionFAQ";
-import { ProductsPage } from "@/componets/pages";
+import { ProductsPage } from "@/componets/pages/ProductsPage";
 import { GET_TYPES_BY_CATEGORY_QUERY } from "@/query/type";
 import { getTranslations } from "next-intl/server";
-import { notFound } from "next/navigation";
 
-import { getQuery } from "@/lib/server";
+import {
+  type ListSearchParams,
+  getInitialProductList
+} from "@/lib/productList";
+import { getCachedQuery } from "@/lib/server";
 import { getLocale } from "@/utils/helpers";
+import { buildAlternates } from "@/utils/seo/alternates";
 import { Category } from "@/utils/types";
 
+export const dynamic = "force-dynamic";
+
 export default async function Coal({
-  params
+  params,
+  searchParams
 }: {
   params: { locale: "uk" | "ru" };
+  searchParams: ListSearchParams;
 }) {
   const locale = getLocale(params);
   const t = await getTranslations({
@@ -25,15 +33,21 @@ export default async function Coal({
     namespace: "Breadcrumb"
   });
 
-  const { error, data, loading } = await getQuery({
-    params,
-    query: GET_TYPES_BY_CATEGORY_QUERY,
-    variables: {
-      locale,
+  const [{ data, loading }, initialList] = await Promise.all([
+    getCachedQuery({
+      params,
+      query: GET_TYPES_BY_CATEGORY_QUERY,
+      variables: {
+        locale,
+        category: Category.COAL
+      }
+    }),
+    getInitialProductList({
+      locale: params.locale,
+      searchParams,
       category: Category.COAL
-    }
-  });
-  if (error) notFound();
+    })
+  ]);
 
   const mainEntity = tFAQ
     .raw("faq")
@@ -74,6 +88,7 @@ export default async function Coal({
     <>
       <Head structuredData={faqSchema} breadcrumbsJsonLd={breadcrumbsJsonLd} />
       <ProductsPage
+        initialList={initialList}
         loading={loading}
         label={t("title")}
         list={data.types.data}
@@ -94,6 +109,7 @@ export async function generateMetadata({
   return {
     title: t("title"),
     description: t("description"),
+    alternates: buildAlternates(locale, `coal`),
     openGraph: {
       title: t("title"),
       description: t("description"),

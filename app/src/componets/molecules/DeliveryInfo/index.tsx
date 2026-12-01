@@ -1,4 +1,4 @@
-import { Icon } from "@/componets/atoms";
+import { Icon } from "@/componets/atoms/Icon";
 import { useTranslations } from "next-intl";
 
 const DeliveryInfo = () => {

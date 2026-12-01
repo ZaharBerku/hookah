@@ -6,9 +6,10 @@ import cx from "clsx";
 import { useState } from "react";
 
 import { useMediaQuery } from "@/hooks";
+import { MOBILE_MEDIA } from "@/utils/breakpoints";
 
 const Catalog = () => {
-  const isMobile = useMediaQuery("(max-width: 768px)");
+  const isMobile = useMediaQuery(MOBILE_MEDIA);
   const [open, setOpen] = useState(false);
 
   const handleToggle = () => {
@@ -19,14 +20,13 @@ const Catalog = () => {
     setOpen(false);
   };
 
-  if (isMobile) {
-    return null;
-  }
-
   return (
     <>
       {open && (
-        <div className="fixed inset-0 z-10" onClick={handleToggle}></div>
+        <div
+          className="fixed inset-0 z-10 hidden md:block"
+          onClick={handleToggle}
+        ></div>
       )}
       <div className="relative max-w-36 w-full z-20 hidden md:block">
         <Button
@@ -42,15 +42,16 @@ const Catalog = () => {
           />
           Каталог
         </Button>
-        {open && (
+        <div hidden={!open}>
           <Menu
+            closed={!open || isMobile}
             handleClose={handleClose}
             classes={{
               wrapper: "absolute top-full mt-2 min-w-74",
               list: "min-w-74"
             }}
           />
-        )}
+        </div>
       </div>
     </>
   );

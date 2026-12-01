@@ -1,20 +1,28 @@
-import { Head } from "@/componets/molecules";
+import { Head } from "@/componets/molecules/Head";
 import { SectionFAQ } from "@/componets/organisms/SectionFAQ";
-import { BrandPage } from "@/componets/pages";
+import { BrandPage } from "@/componets/pages/BrandPage";
 import { GET_BRAND_BY_SLUG_QUERY } from "@/query/brand";
 import { getTranslations } from "next-intl/server";
 import { notFound } from "next/navigation";
 
-import { getClient } from "@/lib/server";
-import { getQuery } from "@/lib/server";
+import {
+  type ListSearchParams,
+  getInitialProductList
+} from "@/lib/productList";
+import { cachedQuery, getCachedQuery } from "@/lib/server";
 import { getLocale } from "@/utils/helpers";
 import { replaceS3WithCDN } from "@/utils/helpers/replaceS3WithCDN";
+import { buildAlternates } from "@/utils/seo/alternates";
 import { Category } from "@/utils/types";
 
+export const dynamic = "force-dynamic";
+
 export default async function Brand({
-  params
+  params,
+  searchParams
 }: {
   params: { locale: "uk" | "ru"; brand: string };
+  searchParams: ListSearchParams;
 }) {
   const locale = getLocale(params);
   const t = await getTranslations({ locale, namespace: "Breadcrumb" });
@@ -22,14 +30,23 @@ export default async function Brand({
     locale,
     namespace: `Hookah.Brands.${params.brand}`
   });
-  const { loading, error, data } = await getQuery({
-    params,
-    query: GET_BRAND_BY_SLUG_QUERY,
-    variables: {
-      slug: params.brand
-    }
-  });
-  if (error) notFound();
+  const [{ loading, data }, initialList] = await Promise.all([
+    getCachedQuery({
+      params,
+      query: GET_BRAND_BY_SLUG_QUERY,
+      variables: {
+        slug: params.brand
+      }
+    }),
+    getInitialProductList({
+      locale: params.locale,
+      searchParams,
+      category: Category.HOOKAH,
+      brandSlug: params.brand
+    })
+  ]);
+
+  if (!data.brands?.data?.length) notFound();
   const brandName = data.brands.data.at(0).attributes.name;
   const slugBrand = data.brands.data.at(0).attributes.slug;
 
@@ -78,6 +95,7 @@ export default async function Brand({
     <>
       <Head structuredData={faqSchema} breadcrumbsJsonLd={breadcrumbsJsonLd} />
       <BrandPage
+        initialList={initialList}
         loading={loading}
         label={data.brands.data.at(0).attributes.name}
         slugBrand={params.brand}
@@ -97,12 +115,13 @@ export async function generateMetadata({
   params: { locale: "uk" | "ru"; brand: string };
 }) {
   const locale = getLocale(params);
-  const { data } = await getClient().query({
+  const { data } = await cachedQuery({
     query: GET_BRAND_BY_SLUG_QUERY,
     variables: {
       slug: params.brand
     }
   });
+  if (!data.brands?.data?.length) notFound();
   const brand = data.brands.data?.at(0)?.attributes;
   const image = replaceS3WithCDN(brand.logo.data.attributes.url);
   const t = await getTranslations({
@@ -112,6 +131,7 @@ export async function generateMetadata({
   return {
     title: t(`${params.brand}.Metadata.title`),
     description: t("description", { brand: brand.name }),
+    alternates: buildAlternates(locale, `hookah/${params.brand}`),
     openGraph: {
       title: t(`${params.brand}.Metadata.title`),
       description: t("description", { brand: brand.name }),

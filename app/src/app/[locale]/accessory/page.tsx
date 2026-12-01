@@ -1,37 +1,52 @@
 import { SectionFAQ } from "@/componets/organisms/SectionFAQ";
-import { ProductsPage } from "@/componets/pages";
+import { ProductsPage } from "@/componets/pages/ProductsPage";
 import { GET_TYPES_BY_CATEGORY_QUERY } from "@/query/type";
 import { getTranslations } from "next-intl/server";
-import { notFound } from "next/navigation";
 
-import { getQuery } from "@/lib/server";
+import {
+  type ListSearchParams,
+  getInitialProductList
+} from "@/lib/productList";
+import { getCachedQuery } from "@/lib/server";
 import { getLocale } from "@/utils/helpers";
 import { locales } from "@/utils/navigation";
+import { buildAlternates } from "@/utils/seo/alternates";
 import { Category } from "@/utils/types";
 
+export const dynamic = "force-dynamic";
+
 export default async function Accessory({
-  params
+  params,
+  searchParams
 }: {
   params: { locale: "uk" | "ru" };
+  searchParams: ListSearchParams;
 }) {
   const t = await getTranslations({
     locale: getLocale(params),
     namespace: "Accessory"
   });
 
-  const { error, data, loading } = await getQuery({
-    params,
-    query: GET_TYPES_BY_CATEGORY_QUERY,
-    variables: {
-      locale: getLocale(params),
+  const [{ data, loading }, initialList] = await Promise.all([
+    getCachedQuery({
+      params,
+      query: GET_TYPES_BY_CATEGORY_QUERY,
+      variables: {
+        locale: getLocale(params),
+        category: Category.ACCESSORY
+      }
+    }),
+    getInitialProductList({
+      locale: params.locale,
+      searchParams,
       category: Category.ACCESSORY
-    }
-  });
-  if (error) notFound();
+    })
+  ]);
 
   return (
     <>
       <ProductsPage
+        initialList={initialList}
         loading={loading}
         label={t("title")}
         list={data.types.data}
@@ -52,6 +67,7 @@ export async function generateMetadata({
   return {
     title: t("title"),
     description: t("description"),
+    alternates: buildAlternates(locale, `accessory`),
     openGraph: {
       title: t("title"),
       description: t("description"),

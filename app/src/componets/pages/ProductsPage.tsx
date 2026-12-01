@@ -23,6 +23,11 @@ import {
 import toast from "react-hot-toast";
 
 import { useGetAllSearchParams, useProductListCache } from "@/hooks";
+import {
+  type InitialProductList,
+  buildListFilters,
+  listKey
+} from "@/utils/catalog/filters";
 import { getLocale } from "@/utils/helpers";
 import { CategoryType } from "@/utils/types";
 
@@ -35,6 +40,7 @@ interface ProductsPageProps {
   loading?: boolean;
   list?: any;
   type?: string;
+  initialList?: InitialProductList | null;
 }
 
 const ProductsPage: FC<ProductsPageProps> = ({
@@ -45,16 +51,36 @@ const ProductsPage: FC<ProductsPageProps> = ({
   type,
   quary = GET_PRODUCTS_QUERY,
   defaultFilter,
-  defaultPageFilter
+  defaultPageFilter,
+  initialList
 }) => {
   const initialVariables = useGetAllSearchParams();
-  const [products, setProducts] = useState<any>(null);
-  const [paginationMeta, setPaginationMeta] = useState<any>(null);
   const locale = useLocale();
+  const [serverList] = useState(() =>
+    initialList?.key ===
+    listKey(
+      getLocale({ locale } as { locale: "uk" | "ru" }),
+      buildListFilters({
+        category,
+        type,
+        defaultFilter,
+        urlFilters: initialVariables
+      })
+    )
+      ? initialList
+      : null
+  );
+  const [products, setProducts] = useState<any>(serverList?.products ?? null);
+  const [paginationMeta, setPaginationMeta] = useState<any>(
+    serverList?.pagination ?? null
+  );
   const [isLoadingProducts, setIsLoadingProducts] = useState(false);
 
   const [fetchProducts] = useLazyQuery(quary);
   const pendingScrollRef = useRef<number | null>(null);
+  const latestRequest = useRef(0);
+  const listCacheKey = useRef<string | undefined>(undefined);
+  const readCacheKey = useRef<() => string | undefined>(() => undefined);
 
   useLayoutEffect(() => {
     if (pendingScrollRef.current !== null) {
@@ -65,6 +91,8 @@ const ProductsPage: FC<ProductsPageProps> = ({
 
   const fetchPaginationProduct = async () => {
     pendingScrollRef.current = window.scrollY;
+    const request = ++latestRequest.current;
+    const cacheKey = readCacheKey.current();
     const currentLocale = getLocale({ locale } as { locale: "uk" | "ru" });
     const data = await fetchProducts({
       variables: {
@@ -78,6 +106,8 @@ const ProductsPage: FC<ProductsPageProps> = ({
         page: (paginationMeta?.page ?? 0) + 1
       }
     });
+    if (request !== latestRequest.current) return;
+    listCacheKey.current = cacheKey;
     const newPagination = data.data.products.meta.pagination;
     setPaginationMeta(newPagination);
     setProducts((currentProducts: any) => [
@@ -89,6 +119,8 @@ const ProductsPage: FC<ProductsPageProps> = ({
   const fetchFilterProduct = useCallback(
     async (values?: any) => {
       setIsLoadingProducts(true);
+      const request = ++latestRequest.current;
+      const cacheKey = readCacheKey.current();
       const currentLocale = getLocale({ locale } as { locale: "uk" | "ru" });
       try {
         const data = await fetchProducts({
@@ -102,28 +134,35 @@ const ProductsPage: FC<ProductsPageProps> = ({
             }
           }
         });
+        if (request !== latestRequest.current) return;
+        listCacheKey.current = cacheKey;
         const newPagination = data.data.products.meta.pagination;
         setPaginationMeta(newPagination);
         setProducts(data.data.products.data);
       } catch (error) {
-        toast.error("Щось пішло не так! Спробуйте ще раз)");
+        if (request === latestRequest.current) {
+          toast.error("Щось пішло не так! Спробуйте ще раз)");
+        }
       } finally {
-        setIsLoadingProducts(false);
+        if (request === latestRequest.current) setIsLoadingProducts(false);
       }
     },
     [locale, category, type, defaultFilter]
   );
 
-  const { updateCache, invalidateCache } = useProductListCache({
+  const { updateCache, invalidateCache, getCacheKey } = useProductListCache({
     setProducts,
     setPaginationMeta,
     fetchFilterProduct,
-    initialVariables
+    initialVariables,
+    hasInitialList: Boolean(serverList)
   });
+
+  readCacheKey.current = getCacheKey;
 
   useEffect(() => {
     if (products && paginationMeta) {
-      updateCache(products, paginationMeta);
+      updateCache(products, paginationMeta, listCacheKey.current);
     }
   }, [products, paginationMeta]);
 

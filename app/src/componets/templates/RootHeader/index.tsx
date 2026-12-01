@@ -1,26 +1,24 @@
 "use server";
 
-import { Header, Wrapper } from "@/componets/atoms";
-import {
-  Banner,
-  Logo,
-  Catalog,
-  MainSearch,
-  ShoppingCart,
-  SwitchLanguage,
-  Sidebar
-} from "@/componets/molecules";
+import { Header } from "@/componets/atoms/Header";
+import { Wrapper } from "@/componets/atoms/Wrapper";
+import { Banner } from "@/componets/molecules/Banner";
+import { Catalog } from "@/componets/molecules/Catalog";
+import { Logo } from "@/componets/molecules/Logo";
+import { MainSearch } from "@/componets/molecules/MainSearch";
+import { ShoppingCart } from "@/componets/molecules/ShoppingCart";
+import { Sidebar } from "@/componets/molecules/Sidebar";
+import { SwitchLanguage } from "@/componets/molecules/SwitchLanguage";
 // import { SnowEffect } from "@/componets/organisms/SnowEffect";
 import type { FC } from "react";
 
-import { getIsMobile } from "@/utils/helpers";
+import { DESKTOP_MEDIA, MOBILE_MEDIA } from "@/utils/breakpoints";
 
 interface RootHeaderProps {
   isCloseBanner?: boolean;
 }
 
 const RootHeader: FC<RootHeaderProps> = ({ isCloseBanner }) => {
-  const isMobile = getIsMobile();
   return (
     <Header className="w-full bg-white sticky top-0 md:bg-black flex flex-col justify-center items-center z-50">
       {!isCloseBanner && <Banner />}
@@ -34,16 +32,16 @@ const RootHeader: FC<RootHeaderProps> = ({ isCloseBanner }) => {
         /> */}
         <Wrapper className="w-full box-border relative">
           <div className="flex items-center gap-2 md:gap-8 border-b md:border-none justify-between py-4">
-            {!isMobile && (
-              <>
-                <Logo classes={{ link: "hidden md:block" }} />
-                <Catalog />
-              </>
-            )}
+            <Logo media={DESKTOP_MEDIA} classes={{ link: "hidden md:block" }} />
+            <Catalog />
             <Sidebar isCloseBanner={isCloseBanner} />
-            <Logo type="LogoIcon" classes={{ link: "block md:hidden" }} />
+            <Logo
+              type="LogoIcon"
+              media={MOBILE_MEDIA}
+              classes={{ link: "block md:hidden" }}
+            />
             <MainSearch />
-            {!isMobile && <SwitchLanguage className="hidden md:block" />}
+            <SwitchLanguage className="hidden md:block" />
             <ShoppingCart />
           </div>
         </Wrapper>

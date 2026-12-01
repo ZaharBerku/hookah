@@ -1,12 +1,17 @@
-import { Head } from "@/componets/molecules";
-import { TobaccoProductPage } from "@/componets/pages";
+import { Head } from "@/componets/molecules/Head";
+import { TobaccoProductPage } from "@/componets/pages/TobaccoProductPage";
 import { GET_TOBACCO_PRODUCT_BY_COMPOSITE_ID_QUERY } from "@/query/tobacco";
 import { getTranslations } from "next-intl/server";
 import { notFound } from "next/navigation";
 
-import { getQuery } from "@/lib/server";
+import { getCachedQuery } from "@/lib/server";
 import { getLocale, isInStock } from "@/utils/helpers";
 import { replaceS3WithCDN } from "@/utils/helpers/replaceS3WithCDN";
+import { withDescriptionHtml } from "@/utils/markdown";
+import { buildAlternates } from "@/utils/seo/alternates";
+import { getProductPath } from "@/utils/seo/productPath";
+
+export const dynamic = "force-dynamic";
 
 export default async function TobaccoProduct({
   params
@@ -20,7 +25,7 @@ export default async function TobaccoProduct({
     namespace: "Tobacco.Product.Metadata"
   });
 
-  const { loading, error, data } = await getQuery({
+  const { loading, data } = await getCachedQuery({
     params,
     query: GET_TOBACCO_PRODUCT_BY_COMPOSITE_ID_QUERY,
     variables: {
@@ -28,13 +33,13 @@ export default async function TobaccoProduct({
     }
   });
 
-  if (error) notFound();
-
-  const product = data.products.data?.at(0).attributes;
+  const product = data?.products?.data?.[0]?.attributes;
+  const path = getProductPath(product);
+  if (path?.[0] !== "tobacco") notFound();
   const imageUrl = replaceS3WithCDN(product.previewImage.data.attributes.url);
   const brandName = product.brand.data.attributes.name;
-  const slugBrand = product.brand.data.attributes.slug;
-  const productUrl = `${process.env.NEXT_PUBLIC_BASE_URL}/${locale}/tobacco/${slugBrand}/${product.compositeId}`;
+  const [, slugBrand] = path;
+  const productUrl = `${process.env.NEXT_PUBLIC_BASE_URL}/${locale}/${path.join("/")}`;
   const additionalInfo = product?.details?.map(({ key, value }: any) => ({
     "@type": "PropertyValue",
     name: key,
@@ -131,7 +136,10 @@ export default async function TobaccoProduct({
   return (
     <>
       <Head structuredData={jsonLd} breadcrumbsJsonLd={breadcrumbsJsonLd} />
-      <TobaccoProductPage loading={loading} data={data.products.data?.at(0)} />
+      <TobaccoProductPage
+        loading={loading}
+        data={withDescriptionHtml(data.products.data?.at(0))}
+      />
     </>
   );
 }
@@ -142,16 +150,17 @@ export async function generateMetadata({
   params: { locale: "uk" | "ru"; tobaccoId: string };
 }) {
   const locale = getLocale(params);
-  const { data } = await getQuery({
+  const { data } = await getCachedQuery({
     params,
     query: GET_TOBACCO_PRODUCT_BY_COMPOSITE_ID_QUERY,
     variables: {
       compositeId: params.tobaccoId
     }
   });
-  const product = data.products.data?.at(0).attributes;
+  const product = data?.products?.data?.[0]?.attributes;
+  const path = getProductPath(product);
+  if (path?.[0] !== "tobacco") notFound();
   const image = replaceS3WithCDN(product.previewImage.data.attributes.url);
-  const slugBrand = product.brand.data.attributes.slug;
   const t = await getTranslations({
     locale,
     namespace: "Tobacco.Product.Metadata"
@@ -160,6 +169,7 @@ export async function generateMetadata({
   return {
     title: t("title", { name: product.name }),
     description: t("description", { name: product.name }),
+    alternates: buildAlternates(locale, path.join("/")),
     openGraph: {
       title: t("title", { name: product.name }),
       description: t("description", { name: product.name }),
@@ -174,7 +184,7 @@ export async function generateMetadata({
         }
       ],
       type: "website",
-      url: `${process.env.NEXT_PUBLIC_BASE_URL}/${locale}/tobacco/${slugBrand}/${product.compositeId}`,
+      url: `${process.env.NEXT_PUBLIC_BASE_URL}/${locale}/${path.join("/")}`,
       locale: locale === "uk" ? "uk_UA" : "ru_RU"
     }
   };

@@ -1,4 +1,4 @@
-import { Typography } from "@/componets/atoms";
+import { Typography } from "@/componets/atoms/Typography";
 import { getTranslations } from "next-intl/server";
 import { FC } from "react";
 

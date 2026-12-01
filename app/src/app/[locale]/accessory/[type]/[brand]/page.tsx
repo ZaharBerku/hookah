@@ -1,34 +1,52 @@
 import { SectionFAQ } from "@/componets/organisms/SectionFAQ";
-import { BrandPage } from "@/componets/pages";
+import { BrandPage } from "@/componets/pages/BrandPage";
 import { GET_BRAND_BY_SLUG_QUERY } from "@/query/brand";
 import { getTranslations } from "next-intl/server";
 import { notFound } from "next/navigation";
 
-import { getClient } from "@/lib/server";
-import { getQuery } from "@/lib/server";
+import {
+  type ListSearchParams,
+  getInitialProductList
+} from "@/lib/productList";
+import { cachedQuery, getCachedQuery } from "@/lib/server";
 import { getLocale } from "@/utils/helpers";
 import { replaceS3WithCDN } from "@/utils/helpers/replaceS3WithCDN";
+import { buildAlternates } from "@/utils/seo/alternates";
 import { Category } from "@/utils/types";
 
+export const dynamic = "force-dynamic";
+
 export default async function Brand({
-  params
+  params,
+  searchParams
 }: {
   params: { locale: "uk" | "ru"; brand: string; type: string };
+  searchParams: ListSearchParams;
 }) {
-  const { loading, error, data } = await getQuery({
-    params,
-    query: GET_BRAND_BY_SLUG_QUERY,
-    variables: {
-      slug: params.brand,
-      slugType: params.type
-    }
-  });
+  const [{ loading, data }, initialList] = await Promise.all([
+    getCachedQuery({
+      params,
+      query: GET_BRAND_BY_SLUG_QUERY,
+      variables: {
+        slug: params.brand,
+        slugType: params.type
+      }
+    }),
+    getInitialProductList({
+      locale: params.locale,
+      searchParams,
+      category: Category.ACCESSORY,
+      type: params.type,
+      brandSlug: params.brand
+    })
+  ]);
 
-  if (error) notFound();
+  if (!data.brands?.data?.length) notFound();
 
   return (
     <>
       <BrandPage
+        initialList={initialList}
         loading={loading}
         label={data.brands?.data.at(0)?.attributes?.name}
         slugBrand={params.brand}
@@ -50,12 +68,13 @@ export async function generateMetadata({
   params: { locale: "uk" | "ru"; brand: string; type: string };
 }) {
   const locale = getLocale(params);
-  const { data } = await getClient().query({
+  const { data } = await cachedQuery({
     query: GET_BRAND_BY_SLUG_QUERY,
     variables: {
       slug: params.brand
     }
   });
+  if (!data.brands?.data?.length) notFound();
   const brand = data?.brands?.data?.at(0)?.attributes;
   const image = replaceS3WithCDN(brand?.logo?.data.attributes.url);
   const t = await getTranslations({
@@ -65,6 +84,10 @@ export async function generateMetadata({
   return {
     title: t(`${params.brand}.Metadata.title`),
     description: t("description", { name: brand?.name }),
+    alternates: buildAlternates(
+      locale,
+      `accessory/${params.type}/${params.brand}`
+    ),
     openGraph: {
       title: t(`${params.brand}.Metadata.title`),
       description: t("description", { name: brand.name }),

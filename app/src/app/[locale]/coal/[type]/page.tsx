@@ -1,19 +1,27 @@
-import { Head } from "@/componets/molecules";
+import { Head } from "@/componets/molecules/Head";
 import { SectionFAQ } from "@/componets/organisms/SectionFAQ";
-import { ProductsPage } from "@/componets/pages";
+import { ProductsPage } from "@/componets/pages/ProductsPage";
 import { GET_BRANDS_BY_TYPE_SLUG_QUERY } from "@/query/brand";
 import { GET_TYPES_BY_SLUG_QUERY } from "@/query/type";
 import { getTranslations } from "next-intl/server";
-import { notFound } from "next/navigation";
 
-import { getClient, getQuery } from "@/lib/server";
+import {
+  type ListSearchParams,
+  getInitialProductList
+} from "@/lib/productList";
+import { cachedQuery, getCachedQuery } from "@/lib/server";
 import { checkImageFormat, getLocale } from "@/utils/helpers";
+import { buildAlternates } from "@/utils/seo/alternates";
 import { Category } from "@/utils/types";
 
+export const dynamic = "force-dynamic";
+
 export default async function CoalType({
-  params
+  params,
+  searchParams
 }: {
   params: { locale: "uk" | "ru"; type: string };
+  searchParams: ListSearchParams;
 }) {
   const locale = getLocale(params);
   const t = await getTranslations({
@@ -26,15 +34,22 @@ export default async function CoalType({
     namespace: "Breadcrumb"
   });
 
-  const { error, data, loading } = await getQuery({
-    params,
-    query: GET_BRANDS_BY_TYPE_SLUG_QUERY,
-    variables: {
-      slugType: params.type,
-      category: Category.COAL
-    }
-  });
-  if (error) notFound();
+  const [{ data, loading }, initialList] = await Promise.all([
+    getCachedQuery({
+      params,
+      query: GET_BRANDS_BY_TYPE_SLUG_QUERY,
+      variables: {
+        slugType: params.type,
+        category: Category.COAL
+      }
+    }),
+    getInitialProductList({
+      locale: params.locale,
+      searchParams,
+      category: Category.COAL,
+      type: params.type
+    })
+  ]);
 
   const mainEntity = t
     .raw("faq")
@@ -81,6 +96,7 @@ export default async function CoalType({
     <>
       <Head structuredData={faqSchema} breadcrumbsJsonLd={breadcrumbsJsonLd} />
       <ProductsPage
+        initialList={initialList}
         loading={loading}
         label={t("title")}
         list={data.brands.data}
@@ -106,7 +122,7 @@ export async function generateMetadata({
     locale,
     namespace: "Coal.Types"
   });
-  const { data } = await getClient().query({
+  const { data } = await cachedQuery({
     query: GET_TYPES_BY_SLUG_QUERY,
     variables: {
       slug: params.type
@@ -118,6 +134,7 @@ export async function generateMetadata({
   return {
     title: t(`${params.type}.Metadata.title`),
     description: t(`${params.type}.Metadata.description`),
+    alternates: buildAlternates(locale, `coal/${params.type}`),
     openGraph: {
       title: t(`${params.type}.Metadata.title`),
       description: t(`${params.type}.Metadata.description`),

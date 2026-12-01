@@ -368,6 +368,31 @@ test("a product that disappears before Strapi creates the order keeps its missin
   ]);
 });
 
+test("a reservation that gave up on busy stock asks to retry and keeps the key", async () => {
+  const { shouldKeepIdempotencyKey } = load(
+    resolve(src, "utils/helpers/shouldKeepIdempotencyKey.ts")
+  );
+  createResponse = {
+    errors: [
+      {
+        message: "The order or its products are being changed",
+        extensions: { error: { details: { code: "STOCK_BUSY" } } }
+      }
+    ]
+  };
+  const result = await placeOrder(request(), deps());
+  assert.deepEqual(result, { status: 503, body: { error: "STOCK_BUSY" } });
+  assert.equal(
+    calls.filter(({ text }) => text.includes("GetOrderByKey")).length,
+    1
+  );
+  assert.deepEqual(messages, []);
+  assert.equal(
+    shouldKeepIdempotencyKey(result.status, result.body.error),
+    true
+  );
+});
+
 test("a rejected promocode maps to a clear error and sends nothing", async () => {
   createResponse = {
     errors: [
@@ -1095,9 +1120,19 @@ test("a conflict on an order that was already notified sends nothing", async () 
   assert.deepEqual(marked, []);
 });
 
-test("a failed notification stays unmarked and the next replay retries it", async (t) => {
+test("a failed notification stays unmarked and is retried once its claim expires", async (t) => {
   t.mock.method(console, "error", () => {});
   lookupReturns(existingOrder());
+  const claimTtlMs = 2 * 60 * 1000;
+  let clock = Date.parse("2026-01-02T03:04:05.000Z");
+  let claimedAt = null;
+  claimResponse = () => {
+    if (claimedAt !== null && clock - claimedAt < claimTtlMs) {
+      return { claimed: false, notified: false };
+    }
+    claimedAt = clock;
+    return { claimed: true, notified: false };
+  };
   let telegramUp = false;
   const flaky = deps({
     notify: async (parts) => {
@@ -1113,10 +1148,17 @@ test("a failed notification stays unmarked and the next replay retries it", asyn
     /Order 7 not notified/
   );
   telegramUp = true;
-  const second = await placeOrder(request(), flaky);
-  assert.deepEqual(second.body, { ok: true, notified: true });
+  clock += 1000;
+  const immediate = await placeOrder(request(), flaky);
+  assert.deepEqual(immediate.body, { ok: true, notified: false });
+  assert.deepEqual(messages, []);
+  assert.deepEqual(marked, []);
+  clock += claimTtlMs;
+  const later = await placeOrder(request(), flaky);
+  assert.deepEqual(later.body, { ok: true, notified: true });
   assert.equal(messages.length, 1);
   assert.deepEqual(marked, ["7"]);
+  assert.deepEqual(claims, ["7", "7", "7"]);
 });
 
 test("a failed mark does not fail the order and is logged with the order id", async (t) => {
@@ -1321,6 +1363,34 @@ test("a delivered order also sends up to two older orders that were never notifi
   assert.equal(notifications.length, 3);
   assert.match(notifications[1][0], /Client 3/);
   assert.equal(created().length, 1);
+});
+
+test("the sweep tries orders never claimed first, then the least recently claimed", async () => {
+  const response = unnotified("3", "4", "5", "6");
+  const claimedAt = {
+    3: "2026-01-02T03:03:00.000Z",
+    4: "2026-01-02T02:00:00.000Z",
+    6: null
+  };
+  for (const order of response.data.orders.data) {
+    order.attributes.notifyClaimedAt = claimedAt[order.id] ?? null;
+  }
+  unnotifiedResponse = response;
+  await placeOrder(request(), deps({ canSweep: () => true }));
+  assert.deepEqual(claims, ["7", "5", "6"]);
+  assert.equal(sweeps()[0].variables.limit, 11);
+  assert.match(sweeps()[0].text, /notifyClaimedAt/);
+  calls = [];
+  claims = [];
+  for (const order of response.data.orders.data) {
+    order.attributes.notifyClaimedAt = claimedAt[order.id] ?? null;
+  }
+  response.data.orders.data[2].attributes.notifyClaimedAt =
+    "2026-01-02T03:04:05.000Z";
+  response.data.orders.data[3].attributes.notifyClaimedAt =
+    "2026-01-02T03:04:05.000Z";
+  await placeOrder(request(), deps({ canSweep: () => true }));
+  assert.deepEqual(claims, ["7", "4", "3"]);
 });
 
 test("the sweep skips the order this request already handled", async () => {

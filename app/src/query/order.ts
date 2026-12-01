@@ -97,6 +97,7 @@ export const GET_UNNOTIFIED_ORDERS_QUERY = gql`
           promocode
           promocodeDiscount
           notifiedAt
+          notifyClaimedAt
         }
       }
     }

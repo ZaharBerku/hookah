@@ -163,7 +163,10 @@ const CheckoutPage = observer(() => {
             duration: ALREADY_ACCEPTED_TOAST_MS
           }
         );
-      } else if (result.error === "ORDER_IN_PROGRESS") {
+      } else if (
+        result.error === "ORDER_IN_PROGRESS" ||
+        result.error === "STOCK_BUSY"
+      ) {
         toast.error(t("CheckOut.retryShortly"));
       } else {
         toast.error(

@@ -115,6 +115,25 @@ test("a claim route that Strapi does not know is reported with its HTTP status",
   }
 });
 
+test("a 404 whose body cannot be read blocks the claim instead of counting as a missing route", async () => {
+  const timeout = new DOMException(
+    "The operation was aborted due to timeout",
+    "TimeoutError"
+  );
+  globalThis.fetch = async () => ({
+    ok: false,
+    status: 404,
+    json: async () => {
+      throw timeout;
+    }
+  });
+  await assert.rejects(claimOrderNotification("7"), (error) => {
+    assert.equal(error, timeout);
+    assert.equal(error.status, undefined);
+    return true;
+  });
+});
+
 test("a claim for an order that no longer exists is refused without an error", async () => {
   globalThis.fetch = async () => ({
     ok: false,

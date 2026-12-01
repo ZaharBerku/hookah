@@ -19,6 +19,7 @@ import { getAvailableQuantity, MAX_ITEM_QUANTITY } from "@/utils/helpers/stock";
 
 export const MAX_ORDER_ITEMS = 20;
 const SWEEP_LIMIT = 2;
+const SWEEP_CANDIDATES = 10;
 // Strapi GraphQL answers with the transliterated enum name, the database keeps the label.
 const CANCELLED_STATUSES = new Set(["Скасовано", "Skasovano"]);
 const COMPLETED_STATUSES = new Set(["Виконано", "Vikonano"]);
@@ -228,7 +229,7 @@ export const placeOrder = async (
     try {
       const response = await deps.graphql(
         GET_UNNOTIFIED_ORDERS_QUERY,
-        { limit: SWEEP_LIMIT + handledOrders.size },
+        { limit: SWEEP_CANDIDATES + handledOrders.size },
         { recovery: true }
       );
       pending = response.data?.orders?.data ?? [];
@@ -236,9 +237,11 @@ export const placeOrder = async (
       console.error("Lookup of unnotified orders failed", error);
       return;
     }
-    const unhandled = pending.filter(
-      ({ id }) => !handledOrders.has(String(id))
-    );
+    const lastClaimed = (order: any) =>
+      Date.parse(order.attributes?.notifyClaimedAt ?? "") || 0;
+    const unhandled = pending
+      .filter(({ id }) => !handledOrders.has(String(id)))
+      .sort((a, b) => lastClaimed(a) - lastClaimed(b));
     for (const order of unhandled.slice(0, SWEEP_LIMIT)) {
       if (markFailed || !deps.canSweep()) return;
       await notifyOrder(order.attributes, order.id);
@@ -417,6 +420,9 @@ export const placeOrder = async (
       }
       if (details?.code === "INVALID_ORDER") {
         return invalidOrder(["items"]);
+      }
+      if (details?.code === "STOCK_BUSY") {
+        return fail(503, "STOCK_BUSY");
       }
       created = response.data?.createOrder?.data;
       if (response.errors?.length || !created) return replayCreatedOrder();

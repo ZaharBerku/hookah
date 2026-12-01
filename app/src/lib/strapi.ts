@@ -69,7 +69,10 @@ export class StrapiHttpError extends Error {
 }
 
 const isMissingOrder = async (response: Response) => {
-  const body = await response.json().catch(() => null);
+  const body = await response.json().catch((error) => {
+    if (error instanceof SyntaxError) return null;
+    throw error;
+  });
   return body?.error?.details?.code === "ORDER_NOT_FOUND";
 };
 

@@ -1,63 +1,63 @@
 "use client";
 
 import { Icon, Button } from "@/componets/atoms";
-import { UPDATE_LIKES_MUTATION } from "@/query/schema";
+import { CHANGE_LIKES_MUTATION } from "@/query/schema";
 import { useMutation } from "@apollo/client";
 import cx from "clsx";
 import { useTranslations } from "next-intl";
-import { FC, useEffect, useState, MouseEvent } from "react";
+import { FC, useEffect, useRef, useState, MouseEvent } from "react";
 import toast from "react-hot-toast";
 
+import {
+  getLikeStorage,
+  isLiked,
+  LikeState,
+  toggleLike,
+  toLikesCount
+} from "@/lib/likes";
 import { localStorageKeys } from "@/utils/variables";
 
 interface LikerPops {
-  likes: string;
+  likes: string | number;
   id: string;
-  odId: string;
+  odId: string | number;
 }
 
 const Liker: FC<LikerPops> = ({ likes, odId, id }) => {
-  const [like, setLike] = useState(false);
-  const [updateLikes] = useMutation(UPDATE_LIKES_MUTATION);
+  const [state, setState] = useState<LikeState>(() => ({
+    liked: false,
+    count: toLikesCount(likes)
+  }));
+  const pending = useRef(false);
+  const [changeLikes] = useMutation(CHANGE_LIKES_MUTATION);
   const t = useTranslations("Toaster");
-  const handleToggleLike = (event: MouseEvent<HTMLButtonElement>) => {
+
+  const handleToggleLike = async (event: MouseEvent<HTMLButtonElement>) => {
     event.stopPropagation();
-    const arrayIdCardLiked =
-      JSON.parse(localStorage?.getItem(localStorageKeys.likes) || "null") || [];
-    const index = arrayIdCardLiked.indexOf(odId);
-    const newArrayLikes =
-      index === -1
-        ? [...arrayIdCardLiked, odId]
-        : (arrayIdCardLiked.splice(index, 1), arrayIdCardLiked);
-
-    localStorage?.setItem(
-      localStorageKeys.likes,
-      JSON.stringify(newArrayLikes)
-    );
-
-    setLike((currentValue) => !currentValue);
-    toast.success(index === -1 ? t("like") : t("dislike"));
+    if (pending.current) return;
+    pending.current = true;
     try {
-      const newLikes = index === -1 ? +likes + 1 : +likes - 1;
-      updateLikes({
-        variables: {
-          odId,
-          data: {
-            likes: newLikes
-          }
-        }
+      const delta = await toggleLike({
+        odId,
+        count: state.count,
+        storage: getLikeStorage(),
+        key: localStorageKeys.likes,
+        send: (change) =>
+          changeLikes({ variables: { odId: Number(odId), delta: change } }),
+        render: setState
       });
-    } catch (err) {
-      console.error("Error updating likes:", err);
+      if (delta !== null) toast.success(delta === 1 ? t("like") : t("dislike"));
+    } finally {
+      pending.current = false;
     }
   };
 
   useEffect(() => {
-    const arrayIdCardLiked = localStorage?.getItem(localStorageKeys.likes);
-    if (arrayIdCardLiked) {
-      setLike(arrayIdCardLiked.includes(odId));
-    }
-  }, []);
+    setState({
+      liked: isLiked(getLikeStorage(), localStorageKeys.likes, odId),
+      count: toLikesCount(likes)
+    });
+  }, [likes, odId]);
 
   return (
     <Button
@@ -70,12 +70,12 @@ const Liker: FC<LikerPops> = ({ likes, odId, id }) => {
         <Icon
           type="LikeIcon"
           className={cx("w-6 h-6 stroke-black md:group-hover:fill-black", {
-            "fill-black": like
+            "fill-black": state.liked
           })}
         />
       </span>
       <span className="bg-custom-accent-base flex justify-center items-center h-full py-2.5 px-1 w-full flex-[40%] md:flex-[50%] text-xxs leading-5 font-bold text-black">
-        {+likes + +like}
+        {state.count}
       </span>
     </Button>
   );

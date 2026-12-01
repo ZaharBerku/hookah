@@ -1,6 +1,7 @@
 import { visit } from "graphql";
 
 const CONNECTION = "_connection";
+const V5_RENAMES = { orderStatus: "status" };
 
 export const toV4 = (document) =>
   visit(document, {
@@ -18,7 +19,19 @@ export const toV4 = (document) =>
         }
       };
     },
+    ObjectField(node) {
+      const name = V5_RENAMES[node.name.value];
+      return name ? { ...node, name: { ...node.name, value: name } } : undefined;
+    },
     Field(node) {
+      const renamed = V5_RENAMES[node.name.value];
+      if (renamed) {
+        return {
+          ...node,
+          alias: node.alias?.value === renamed ? undefined : node.alias,
+          name: { ...node.name, value: renamed }
+        };
+      }
       if (!node.name.value.endsWith(CONNECTION)) return undefined;
       const name = node.name.value.slice(0, -CONNECTION.length);
       const argumentsV4 =

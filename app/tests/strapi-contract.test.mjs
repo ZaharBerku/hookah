@@ -144,12 +144,18 @@ test("toV4 restores the Strapi 4 spelling", () => {
       parse(`
         fragment P on Product { attributes { name } }
         query { products: products_connection { data { ...P } }
-                orders: orders_connection(filters: {}) { data { id } } }
+                orders: orders_connection(filters: { orderStatus: { eq: "new" } }) {
+                  data { id attributes { status: orderStatus } }
+                } }
       `)
     )
   );
   assert.match(printed, /fragment P on ProductEntity/);
   assert.match(printed, /\bproducts \{/);
-  assert.match(printed, /orders\(publicationState: PREVIEW, filters: \{\}\)/);
-  assert.doesNotMatch(printed, /_connection/);
+  assert.match(
+    printed,
+    /orders\(publicationState: PREVIEW, filters: \{status: \{eq: "new"\}\}\)/
+  );
+  assert.match(printed, /attributes \{\s+status\s+\}/);
+  assert.doesNotMatch(printed, /_connection|orderStatus/);
 });

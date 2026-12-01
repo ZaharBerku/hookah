@@ -44,7 +44,7 @@ const CartPage = observer(() => {
   return (
     <WrapperWithBreadcrumb>
       <section className="relative flex flex-col gap-4 w-full">
-        <Typography tag="h1" text="Корзина" />
+        <Typography tag="h1" text={t("Breadcrumb.cart")} />
         {loading ? (
           <div className="flex justify-center items-center py-36">
             <Icon type="SpinnerIcon" className="w-24 h-24 animate-spin" />

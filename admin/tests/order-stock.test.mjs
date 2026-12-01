@@ -16,6 +16,7 @@ const createOrderController = require("../src/api/order/controllers/order.js");
 const {
   LOCK_WAIT,
   ORDER_UID,
+  RESERVATION_CLOCK,
   RESERVATION_MAX_AGE_MS,
   getStockItems,
   reserveStockForOrder,
@@ -77,6 +78,7 @@ const productColumns = {
   compositeId: "composite_id",
   odId: "od_id",
   numberOf: "number_of",
+  name: "name",
 };
 
 test("the order schema declares a column-level unique index for the idempotency key", () => {
@@ -847,7 +849,7 @@ for (const dialect of dialects) {
         id: 50,
         status: PROCESSING,
         order: JSON.stringify([
-          { id: 1, odId: 10, quantity: 2 },
+          { id: 1, odId: 10, name: "Bamboo", quantity: 2 },
           { id: 6, odId: null, quantity: 1 },
         ]),
       });
@@ -1048,6 +1050,52 @@ for (const dialect of dialects) {
       );
     });
 
+    test("an odId reused by another product moves no stock on cancel or restore", async () => {
+      const { id } = await createOrder([
+        { compositeId: COAL, quantity: 1 },
+        { compositeId: BAMBOO, quantity: 1 },
+      ]);
+      await db("products").where("composite_id", COAL).delete();
+      await db("products").insert(
+        [
+          [21, "Mint", "uk"],
+          [22, "Мята", "ru"],
+        ].map(([productId, name, locale]) => ({
+          id: productId,
+          name,
+          locale,
+          price: 100,
+          discount: 0,
+          number_of: 5,
+          category_id: 2,
+          composite_id: "20-mint",
+          od_id: 20,
+        }))
+      );
+      await updateOrder(id, { status: CANCELLED });
+      assert.equal(await statusOf(id), CANCELLED);
+      assert.equal(await isReserved(id), false);
+      assert.deepEqual(await stock("20-mint"), [5, 5]);
+      assert.deepEqual(await stock(BAMBOO), [5, 5]);
+      assert.equal(logged.length, 1);
+      assert.match(
+        logged[0][0],
+        new RegExp(`Order ${id} was cancelled, but no product matches.*Coal`)
+      );
+      const error = await assertRejected(
+        updateOrder(id, { status: PROCESSING }),
+        "INVALID_ORDER"
+      );
+      assert.match(
+        error.message,
+        /odId 20 now belongs to a product not named "Coal"/
+      );
+      assert.equal(await statusOf(id), CANCELLED);
+      assert.equal(await isReserved(id), false);
+      assert.deepEqual(await stock("20-mint"), [5, 5]);
+      assert.deepEqual(await stock(BAMBOO), [5, 5]);
+    });
+
     test("a legacy line whose odId matches several products moves no stock", async () => {
       await db("products").insert({
         id: 20,
@@ -1095,6 +1143,13 @@ for (const dialect of dialects) {
         "INVALID_ORDER"
       );
       assert.match(error.message, /"name" is too long/);
+      assert.equal(await statusOf(id), PROCESSING);
+      assert.deepEqual(await stock(BAMBOO), [3, 3]);
+      const promocodeError = await assertRejected(
+        updateOrder(id, { status: CANCELLED, promocode: "p".repeat(256) }),
+        "INVALID_ORDER"
+      );
+      assert.match(promocodeError.message, /"promocode" is too long/);
       assert.equal(await statusOf(id), PROCESSING);
       assert.deepEqual(await stock(BAMBOO), [3, 3]);
       await updateOrder(id, { status: CANCELLED, name: "😀".repeat(255) });
@@ -1148,7 +1203,9 @@ for (const dialect of dialects) {
         id: 70,
         status: CANCELLED,
         stock_reserved: false,
-        order: JSON.stringify([{ id: 1, odId: 10, quantity: 2 }]),
+        order: JSON.stringify([
+          { id: 2, odId: 10, name: "Бамбук", quantity: 2 },
+        ]),
       });
       await updateOrder(70, { status: PROCESSING });
       assert.deepEqual(await stock(BAMBOO), [3, 3]);
@@ -1484,48 +1541,69 @@ for (const dialect of dialects) {
       });
     });
 
-    test("a reservation that finishes too long after the order was inserted is rolled back", async () => {
-      const old = new Date(Date.now() - RESERVATION_MAX_AGE_MS - 5000);
-      await assertRejected(
-        createOrder([{ compositeId: COAL, quantity: 1 }], { createdAt: old }),
-        "STOCK_BUSY"
+    const withReservationTaking = async (elapsedMs, action) => {
+      const original = RESERVATION_CLOCK.now;
+      const startedAt = Date.now();
+      let calls = 0;
+      RESERVATION_CLOCK.now = () => startedAt + (calls++ === 0 ? 0 : elapsedMs);
+      try {
+        return await action();
+      } finally {
+        RESERVATION_CLOCK.now = original;
+      }
+    };
+
+    test("a reservation that takes too long is rolled back and one in time is kept", async () => {
+      assert.equal(RESERVATION_MAX_AGE_MS, 90 * 1000);
+      await withReservationTaking(RESERVATION_MAX_AGE_MS + 5000, () =>
+        assertRejected(
+          createOrder([{ compositeId: COAL, quantity: 1 }]),
+          "STOCK_BUSY"
+        )
       );
       assert.equal((await orderRows()).length, 0);
       assert.deepEqual(await stock(COAL), [2, 2]);
-      const recent = new Date(Date.now() - RESERVATION_MAX_AGE_MS + 30000);
+      const { id } = await withReservationTaking(
+        RESERVATION_MAX_AGE_MS - 30000,
+        () => createOrder([{ compositeId: COAL, quantity: 1 }])
+      );
+      assert.equal(await isReserved(id), true);
+      assert.deepEqual(await stock(COAL), [1, 1]);
+    });
+
+    test("the reservation time limit does not depend on the stored creation time", async () => {
+      const hourAgo = new Date(Date.now() - 3600 * 1000);
       const { id } = await createOrder([{ compositeId: COAL, quantity: 1 }], {
-        createdAt: recent,
+        createdAt: hourAgo,
       });
       assert.equal(await isReserved(id), true);
       assert.deepEqual(await stock(COAL), [1, 1]);
-      assert.equal(RESERVATION_MAX_AGE_MS, 90 * 1000);
     });
 
-    test("an admin restore of an old order is not limited by its age", async () => {
+    test("an admin restore is not limited by the reservation time", async () => {
       const { id } = await createOrder([{ compositeId: COAL, quantity: 1 }]);
       await updateOrder(id, { status: CANCELLED });
-      await db("orders")
-        .where({ id })
-        .update({ created_at: new Date(Date.now() - 30 * 24 * 3600 * 1000) });
-      await updateOrder(id, { status: PROCESSING });
+      await withReservationTaking(30 * 24 * 3600 * 1000, () =>
+        updateOrder(id, { status: PROCESSING })
+      );
       assert.equal(await isReserved(id), true);
       assert.deepEqual(await stock(COAL), [1, 1]);
     });
 
-    test("a lock timeout rejects the order as busy and leaves no order or moved stock", async () => {
-      const lockTimeout = Object.assign(new Error("lock timeout"), {
-        code: "55P03",
-      });
-      globalThis.strapi = createStrapi({
-        ...db,
-        transaction: () => Promise.reject(lockTimeout),
-      });
-      await assertRejected(
-        createOrder([{ compositeId: COAL, quantity: 1 }]),
-        "STOCK_BUSY"
-      );
-      assert.equal((await orderRows()).length, 0);
-      assert.deepEqual(await stock(COAL), [2, 2]);
+    test("lock timeouts, cancelled statements and deadlocks reject the order as busy", async () => {
+      for (const code of ["55P03", "57014", "40P01"]) {
+        const lockError = Object.assign(new Error("busy"), { code });
+        globalThis.strapi = createStrapi({
+          ...db,
+          transaction: () => Promise.reject(lockError),
+        });
+        await assertRejected(
+          createOrder([{ compositeId: COAL, quantity: 1 }]),
+          "STOCK_BUSY"
+        );
+        assert.equal((await orderRows()).length, 0, code);
+        assert.deepEqual(await stock(COAL), [2, 2]);
+      }
     });
 
     const withLockBudget = async (budgetMs, action) => {
@@ -1551,6 +1629,21 @@ for (const dialect of dialects) {
       const holder = await db.transaction();
       await holder("products").whereIn("id", ids).forUpdate().select("id");
       return holder;
+    };
+
+    const backendPid = async (trx) =>
+      (await trx.raw("select pg_backend_pid() as pid")).rows[0].pid;
+
+    const firstLockBlockers = async () => {
+      const deadline = Date.now() + 200;
+      while (Date.now() < deadline) {
+        const { rows } = await db.raw(
+          "select pg_blocking_pids(pid) as blockers from pg_stat_activity where wait_event_type = 'Lock'"
+        );
+        if (rows.length) return rows[0].blockers;
+        await new Promise((done) => setTimeout(done, 5));
+      }
+      return [];
     };
 
     const releaseAfter = (holder, ms) =>
@@ -1592,17 +1685,24 @@ for (const dialect of dialects) {
       "waits on several locale rows of one product share the same budget",
       { skip: dialect.name !== "postgres" },
       async () => {
+        // Rewriting row 3 puts it after row 4 in a sequential scan.
+        await db("products").where("id", 3).update({ number_of: 2 });
         const first = await holdRows([3]);
         const second = await holdRows([4]);
+        const firstPid = await backendPid(first);
         const released = releaseAfter(first, 250);
         try {
           const started = Date.now();
-          await withLockBudget(400, () =>
-            assertRejected(
-              createOrder([{ compositeId: COAL, quantity: 1 }]),
-              "STOCK_BUSY"
-            )
+          const [blockers] = await withLockBudget(400, () =>
+            Promise.all([
+              firstLockBlockers(),
+              assertRejected(
+                createOrder([{ compositeId: COAL, quantity: 1 }]),
+                "STOCK_BUSY"
+              ),
+            ])
           );
+          assert.deepEqual(blockers, [firstPid]);
           const elapsed = Date.now() - started;
           assert.ok(elapsed >= 350 && elapsed < 600, `${elapsed} ms`);
         } finally {
@@ -1613,6 +1713,65 @@ for (const dialect of dialects) {
         assert.deepEqual(await stock(COAL), [2, 2]);
         await createOrder([{ compositeId: COAL, quantity: 1 }]);
         assert.deepEqual(await stock(COAL), [1, 1]);
+      }
+    );
+
+    test(
+      "a line found by odId only waits for what is left of the lock budget",
+      { skip: dialect.name !== "postgres" },
+      async () => {
+        const line = {
+          compositeId: BAMBOO,
+          odId: 10,
+          name: "Bamboo",
+          quantity: 1,
+        };
+        await db("orders").insert(
+          [
+            { id: 80, status: PROCESSING, stock_reserved: true },
+            { id: 81, status: CANCELLED, stock_reserved: false },
+          ].map((row) => ({ ...row, order: JSON.stringify([line]) }))
+        );
+        await db("products").insert({
+          id: 23,
+          name: "Bamboo",
+          locale: "uk",
+          price: 300,
+          discount: 0,
+          number_of: 5,
+          category_id: 1,
+          composite_id: "10-bamboo-new",
+          od_id: 10,
+        });
+        for (const [orderId, status] of [
+          [80, CANCELLED],
+          [81, PROCESSING],
+        ]) {
+          const renaming = await db.transaction();
+          await renaming("products")
+            .where("composite_id", BAMBOO)
+            .update({ composite_id: "10-bamboo-old", od_id: 99 });
+          const holder = await holdRows([23]);
+          const renamed = new Promise((done) => setTimeout(done, 250)).then(
+            () => renaming.commit()
+          );
+          try {
+            const started = Date.now();
+            await withLockBudget(400, () =>
+              assertRejected(updateOrder(orderId, { status }), "STOCK_BUSY")
+            );
+            const elapsed = Date.now() - started;
+            assert.ok(elapsed >= 350 && elapsed < 600, `${elapsed} ms`);
+          } finally {
+            await renamed;
+            await holder.rollback();
+          }
+          assert.notEqual(await statusOf(orderId), status);
+          assert.deepEqual(await stock("10-bamboo-new"), [5]);
+          await db("products")
+            .where("composite_id", "10-bamboo-old")
+            .update({ composite_id: BAMBOO, od_id: 10 });
+        }
       }
     );
 

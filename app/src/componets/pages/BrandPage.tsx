@@ -28,6 +28,7 @@ import {
   useURLParams,
   useProductListCache
 } from "@/hooks";
+import { useListPage } from "@/hooks/useListPage";
 import { usePageHref } from "@/hooks/usePageHref";
 import { useRunQuery } from "@/hooks/useRunQuery";
 import {
@@ -199,6 +200,7 @@ const BrandPage: FC<BrandPageProps> = ({
   const [isLoadingProducts, setIsLoadingProducts] = useState(false);
   const runQuery = useRunQuery();
   const pageHref = usePageHref();
+  const listPage = useListPage();
   const pendingScrollRef = useRef<number | null>(null);
   const latestRequest = useRef(0);
   const listCacheKey = useRef<string | undefined>(undefined);
@@ -239,7 +241,7 @@ const BrandPage: FC<BrandPageProps> = ({
   };
 
   const fetchFilterProduct = useCallback(
-    async (values?: any) => {
+    async (values?: any, page = 1) => {
       setIsLoadingProducts(true);
       const request = ++latestRequest.current;
       const cacheKey = readCacheKey.current();
@@ -256,7 +258,8 @@ const BrandPage: FC<BrandPageProps> = ({
               slug: { eq: slugBrand }
             },
             ...values
-          }
+          },
+          page
         });
         if (request !== latestRequest.current) return;
         listCacheKey.current = cacheKey;
@@ -324,6 +327,7 @@ const BrandPage: FC<BrandPageProps> = ({
               fetchPaginationProduct={fetchPaginationProduct}
               paginationData={paginationMeta}
               pageHref={pageHref}
+              currentPage={listPage}
             />
           )}
         </WrapperProductWithFilter>

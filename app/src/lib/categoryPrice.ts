@@ -31,7 +31,7 @@ export const getCategoryMinPrice = async (
       query: GET_CATEGORY_MIN_PRICE_QUERY,
       variables: {
         filters,
-        discountedFilters: { ...filters, discount: { gt: 0 } }
+        discountedFilters: { ...filters, discount: { gte: 1 } }
       }
     });
     const prices = [

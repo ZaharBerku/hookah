@@ -1723,53 +1723,96 @@ test("a scheduled sweep reports a lookup that failed or was refused", async (t) 
   assert.deepEqual(claims, []);
 });
 
-const withCreatedHook = () => {
+const withAcceptedHook = (extra = {}) => {
   const hook = { calls: 0 };
   return {
     hook,
     deps: deps({
-      onOrderCreated: () => {
+      onOrderAccepted: () => {
         hook.calls += 1;
-      }
+      },
+      ...extra
     })
   };
 };
 
-test("a newly created order runs the created hook once", async () => {
-  const { hook, deps: orderDeps } = withCreatedHook();
+test("a newly created order runs the accepted hook once", async () => {
+  const { hook, deps: orderDeps } = withAcceptedHook();
   const result = await placeOrder(request(), orderDeps);
   assert.equal(result.status, 200);
   assert.equal(hook.calls, 1);
 });
 
-test("a replay of an existing order does not run the created hook", async () => {
+test("a replay of an accepted order runs the accepted hook again", async () => {
   lookupResponse = {
     data: { orders: { data: [storedOrder().data.createOrder.data] } }
   };
-  const { hook, deps: orderDeps } = withCreatedHook();
+  const { hook, deps: orderDeps } = withAcceptedHook();
   const result = await placeOrder(request(), orderDeps);
   assert.equal(result.status, 200);
   assert.equal(created().length, 0);
-  assert.equal(hook.calls, 0);
+  assert.equal(hook.calls, 1);
 });
 
-test("rejected orders do not run the created hook", async () => {
+test("an order whose create timed out runs the accepted hook on the retry", async (t) => {
+  t.mock.method(console, "error", () => {});
+  let lookups = 0;
+  lookupResponse = () => {
+    lookups += 1;
+    return lookups < 3
+      ? noOrderFound
+      : { data: { orders: { data: [storedOrder().data.createOrder.data] } } };
+  };
+  createResponse = () => {
+    throw new Error("The operation was aborted due to timeout");
+  };
+  const { hook, deps: orderDeps } = withAcceptedHook();
+
+  const first = await placeOrder(request(), orderDeps);
+  assert.deepEqual(first, { status: 502, body: { error: "UPSTREAM_ERROR" } });
+  assert.equal(created().length, 1);
+  assert.equal(hook.calls, 0);
+
+  const retry = await placeOrder(request(), orderDeps);
+  assert.equal(retry.status, 200);
+  assert.equal(created().length, 1);
+  assert.equal(hook.calls, 1);
+});
+
+test("rejected orders do not run the accepted hook", async () => {
   catalogue = { uk: [], ru: [] };
-  const missing = withCreatedHook();
+  const missing = withAcceptedHook();
   assert.equal((await placeOrder(request(), missing.deps)).status, 409);
   assert.equal(missing.hook.calls, 0);
 
-  const invalid = withCreatedHook();
+  const invalid = withAcceptedHook();
   assert.equal((await placeOrder({}, invalid.deps)).status, 400);
   assert.equal(invalid.hook.calls, 0);
+
+  catalogue = { uk: [...products], ru: [...products] };
+  lookupResponse = {
+    data: {
+      orders: {
+        data: [
+          storedOrder({
+            stockReserved: false,
+            createdAt: "2026-01-02T03:04:00.000Z"
+          }).data.createOrder.data
+        ]
+      }
+    }
+  };
+  const reserving = withAcceptedHook();
+  assert.equal((await placeOrder(request(), reserving.deps)).status, 409);
+  assert.equal(reserving.hook.calls, 0);
 });
 
-test("a failing created hook does not change the order result", async (t) => {
+test("a failing accepted hook does not change the order result", async (t) => {
   const logged = t.mock.method(console, "error", () => {});
   const result = await placeOrder(
     request(),
     deps({
-      onOrderCreated: () => {
+      onOrderAccepted: () => {
         throw new Error("cache unavailable");
       }
     })

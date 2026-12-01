@@ -324,7 +324,7 @@ test("replays count towards the limit exactly like new orders", async () => {
     statuses.push((await post(validOrder(500))).status);
   }
   assert.deepEqual(statuses, [200, 200, 200, 200, 200]);
-  assert.equal(catalogInvalidations, 0);
+  assert.equal(catalogInvalidations, 5);
   const lookupsBefore = requests.length;
   const blocked = await post(validOrder(500));
   assert.equal(blocked.status, 429);

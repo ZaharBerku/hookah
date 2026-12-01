@@ -94,7 +94,7 @@ export async function POST(request: NextRequest) {
     rateLimit: () => orderRateLimiter.check(getClientIp()),
     attemptLimit: () => orderAttemptLimiter.check(getClientIp()),
     canSweep: () => Date.now() - startedAt < SWEEP_START_LIMIT_MS,
-    onOrderCreated: invalidateCatalogAfterOrder
+    onOrderAccepted: invalidateCatalogAfterOrder
   });
   return NextResponse.json(result, { status, headers });
 }

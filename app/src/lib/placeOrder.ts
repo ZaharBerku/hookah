@@ -73,7 +73,7 @@ export type OrderDeps = {
   rateLimit?: () => RateLimitResult;
   attemptLimit?: () => RateLimitResult;
   canSweep?: () => boolean;
-  onOrderCreated?: () => void;
+  onOrderAccepted?: () => void;
   now?: () => Date;
 };
 
@@ -504,11 +504,11 @@ export const placeOrder = async (
         : existing
           ? await replayExistingOrder(existing)
           : await createNewOrder();
-    if (!existing && result.status === 200) {
+    if (result.status === 200) {
       try {
-        deps.onOrderCreated?.();
+        deps.onOrderAccepted?.();
       } catch (error) {
-        console.error("Order created hook failed", error);
+        console.error("Order accepted hook failed", error);
       }
     }
     if (result.status !== 200 && result.body.error !== "IDEMPOTENCY_CONFLICT") {

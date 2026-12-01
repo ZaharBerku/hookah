@@ -362,13 +362,27 @@ const matchProductByOdId = async (trx, table, item) => {
     : "otherProduct";
 };
 
-const createLockWaitLimit = (trx) => {
-  if (trx.client?.dialect !== "postgresql") return async () => {};
+const createLockWaitLimit = async (trx) => {
+  if (trx.client?.dialect !== "postgresql") {
+    return { limitLockWait: async () => {}, restoreTimeouts: async () => {} };
+  }
+  const {
+    rows: [previous],
+  } = await trx.raw(
+    "select current_setting('lock_timeout') as lock, current_setting('statement_timeout') as statement"
+  );
   const deadline = Date.now() + LOCK_WAIT.budgetMs;
-  return async () => {
-    const remainingMs = Math.max(1, Math.floor(deadline - Date.now()));
-    await trx.raw(`set local lock_timeout = ${remainingMs}`);
-    await trx.raw(`set local statement_timeout = ${remainingMs}`);
+  return {
+    limitLockWait: async () => {
+      const remainingMs = Math.max(1, Math.floor(deadline - Date.now()));
+      await trx.raw(`set local lock_timeout = ${remainingMs}`);
+      await trx.raw(`set local statement_timeout = ${remainingMs}`);
+    },
+    restoreTimeouts: () =>
+      trx.raw(
+        "select set_config('lock_timeout', ?, true), set_config('statement_timeout', ?, true)",
+        [previous.lock, previous.statement]
+      ),
   };
 };
 
@@ -526,25 +540,28 @@ const moveStock = async (
   };
 };
 
+// Inside a Document Service write the stock moves in the same transaction as
+// the order row; the savepoint undoes only this work when it fails.
+const withOrderTransaction = (strapi, work) => {
+  const run = () => strapi.db.transaction(({ trx }) => work(trx));
+  return strapi.db.inTransaction() ? strapi.db.savepoint(run) : run();
+};
+
 const runLockedOrder = async (strapi, orderId, action, shortageMessage) => {
   const orders = getOrderTable(strapi);
   const products = getProductTable(strapi);
   let shortages = [];
   try {
-    return await strapi.db.connection.transaction(async (trx) => {
-      const limitLockWait = createLockWaitLimit(trx);
+    return await withOrderTransaction(strapi, async (trx) => {
+      const { limitLockWait, restoreTimeouts } = await createLockWaitLimit(trx);
       await limitLockWait();
       const row = await lockOrder(trx, orders, orderId);
-      if (!row) return null;
-      const result = await action({
-        trx,
-        row,
-        orders,
-        products,
-        limitLockWait,
-      });
-      shortages = result.shortages;
+      const result = row
+        ? await action({ trx, row, orders, products, limitLockWait })
+        : null;
+      shortages = result?.shortages ?? [];
       if (shortages.length) throw new StockShortage();
+      await restoreTimeouts();
       return result;
     });
   } catch (error) {

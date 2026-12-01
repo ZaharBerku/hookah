@@ -1,0 +1,224 @@
+import assert from "node:assert/strict";
+import { randomUUID } from "node:crypto";
+
+export const ORDER_UID = "api::order.order";
+export const PRODUCT_UID = "api::product.product";
+export const CATEGORY_UID = "api::category.category";
+export const PROMOCODE_UID = "api::promocode.promocode";
+
+export const CANCELLED = "Скасовано";
+export const PROCESSING = "В обробці";
+export const DONE = "Виконано";
+
+let sequence = 0;
+const nextSlug = (name) =>
+  `${name.toLowerCase().replace(/[^a-z0-9]+/g, "-")}-${
+    process.pid
+  }-${++sequence}`;
+
+export const createOrderFixtures = (strapi) => {
+  const db = strapi.db.connection;
+  const products = () => db(strapi.db.metadata.get(PRODUCT_UID).tableName);
+  const orders = () => db(strapi.db.metadata.get(ORDER_UID).tableName);
+  let shared;
+
+  const sharedRecords = async () => {
+    if (shared) return shared;
+    const category = async (name) =>
+      strapi
+        .documents(CATEGORY_UID)
+        .create({ data: { name }, status: "published" });
+    const image = await strapi.db.query("plugin::upload.file").create({
+      data: {
+        name: "test.png",
+        hash: `test_${randomUUID()}`,
+        ext: ".png",
+        mime: "image/png",
+        size: 0.1,
+        url: "/uploads/test.png",
+        provider: "local",
+      },
+    });
+    shared = {
+      tobacco: await category("tobacco"),
+      coal: await category("coal"),
+      image,
+    };
+    return shared;
+  };
+
+  const rowsOf = (documentId) =>
+    products()
+      .where("document_id", documentId)
+      .orderBy("id")
+      .select(
+        "id",
+        "locale",
+        "published_at",
+        "name",
+        "price",
+        "number_of",
+        "composite_id",
+        "od_id"
+      );
+
+  const createProduct = async ({
+    name,
+    ruName,
+    price = 100,
+    discount = 0,
+    stock = 2,
+    category = "coal",
+    publish = true,
+  }) => {
+    const { image, ...categories } = await sharedRecords();
+    const data = (localName) => ({
+      name: localName,
+      slug: nextSlug(name),
+      price,
+      discount: String(discount),
+      numberOf: stock,
+      likes: 0,
+      category: categories[category].documentId,
+      previewImage: image.id,
+      product: [{ __component: "products.coal" }],
+    });
+    const status = publish ? "published" : "draft";
+    const created = await strapi
+      .documents(PRODUCT_UID)
+      .create({ locale: "uk", data: data(name), status });
+    if (ruName) {
+      await strapi.documents(PRODUCT_UID).update({
+        documentId: created.documentId,
+        locale: "ru",
+        data: data(ruName),
+        status,
+      });
+    }
+    const [row] = await rowsOf(created.documentId);
+    return {
+      documentId: created.documentId,
+      compositeId: row.composite_id,
+      odId: row.od_id,
+      name,
+    };
+  };
+
+  const catalog = {
+    bamboo: () =>
+      createProduct({
+        name: "Bamboo",
+        ruName: "Бамбук",
+        price: 300,
+        discount: 10,
+        stock: 5,
+        category: "tobacco",
+      }),
+    coal: () => createProduct({ name: "Coal", ruName: "Уголь" }),
+    ukOnly: (stock = 4) => createProduct({ name: "Uk only", stock }),
+  };
+
+  const stock = async (product) =>
+    (typeof product === "string"
+      ? await products().where("composite_id", product).orderBy("id")
+      : await rowsOf(product.documentId)
+    ).map((row) => Number(row.number_of));
+
+  const setStock = (product, value) =>
+    products()
+      .where("document_id", product.documentId)
+      .update({ number_of: value });
+
+  const createOrder = async (items, extra = {}) => {
+    const result = await strapi
+      .documents(ORDER_UID)
+      .create({ data: { name: "Client", order: items, ...extra } });
+    return { id: result.id, documentId: result.documentId, data: result };
+  };
+
+  const updateOrder = (order, data) =>
+    strapi.documents(ORDER_UID).update({ documentId: order.documentId, data });
+
+  const insertOrder = async (row) => {
+    const documentId = randomUUID().replace(/-/g, "").slice(0, 24);
+    const [inserted] = await orders()
+      .insert({
+        document_id: documentId,
+        published_at: new Date(),
+        created_at: new Date(),
+        updated_at: new Date(),
+        ...row,
+        order: row.order === undefined ? undefined : JSON.stringify(row.order),
+      })
+      .returning("id");
+    return { id: inserted.id ?? inserted, documentId };
+  };
+
+  const orderRow = (order) => orders().where("id", order.id).first();
+
+  const storedItems = async (order) => {
+    const { order: items } = await orderRow(order);
+    return typeof items === "string" ? JSON.parse(items) : items;
+  };
+
+  const statusOf = async (order) => (await orderRow(order)).status;
+
+  const isReserved = async (order) =>
+    Boolean((await orderRow(order)).stock_reserved);
+
+  const orderCount = async () =>
+    Number((await orders().count({ count: "*" }))[0].count);
+
+  const createPromocode = (data) =>
+    strapi.documents(PROMOCODE_UID).create({
+      data: {
+        name: `CODE-${randomUUID()}`,
+        discount: 20,
+        dateStart: "2020-01-01T00:00:00.000Z",
+        dateEnd: "2999-01-01T00:00:00.000Z",
+        minAmount: 100,
+        numberOfUses: 5,
+        ...data,
+      },
+      status: "published",
+    });
+
+  return {
+    db,
+    products,
+    orders,
+    sharedRecords,
+    rowsOf,
+    createProduct,
+    catalog,
+    stock,
+    setStock,
+    createOrder,
+    updateOrder,
+    insertOrder,
+    orderRow,
+    storedItems,
+    statusOf,
+    isReserved,
+    orderCount,
+    createPromocode,
+  };
+};
+
+export const assertRejected = async (promise, code) => {
+  const error = await promise.then(
+    () => assert.fail("expected a rejection"),
+    (reason) => reason
+  );
+  assert.equal(error.details?.code, code, error.message);
+  return error;
+};
+
+export const captureErrorLogs = (strapi) => {
+  const logged = [];
+  const original = strapi.log.error;
+  strapi.log.error = (...args) => {
+    logged.push(args);
+  };
+  return { logged, restore: () => (strapi.log.error = original) };
+};

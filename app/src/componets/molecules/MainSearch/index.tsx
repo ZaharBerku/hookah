@@ -100,7 +100,7 @@ const MainSearch = () => {
         setOpen={setOpen}
         autoComplete="off"
         name={"search"}
-        className="text-sm leading-5 w-full rounded-md !outline-none"
+        className="text-base md:text-sm leading-5 w-full rounded-md !outline-none"
         onKeyDown={handleKeyDown}
         classes={{
           containerInput:

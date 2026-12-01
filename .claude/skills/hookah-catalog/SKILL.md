@@ -1,0 +1,146 @@
+---
+name: hookah-catalog
+description: Add products (single items or color variants) and new brands to the hookah store's Strapi catalog — hookahs/shafts, tobacco, coal, accessories. Use whenever the user asks to add, import or prepare products or a brand for Strapi, hands over a supplier table or product links, or asks why a new product/brand page is missing or broken.
+---
+
+# Hookah store catalog: products and brands
+
+Prod Strapi is `https://hookah-v5.onrender.com` (Strapi 5, admin at `/admin`), reached through the
+`hookah-store` MCP server. The storefront is `app/` (Next.js), deployed on Vercel from `main`.
+
+## Data model (read before creating anything)
+
+- Every product row = `product` (localized `uk` + `ru`) + one category entity linked through the
+  `product` dynamic zone **and** `currentProduct`: `hookah`, `tobacco`, `coal` or `accessory`.
+- Category documentIds: hookah `niocdq9rpuru1q0hy8jcokd8`, tobacco `bw8lnloyvmi0uw1azkynxyq1`,
+  coal `sxsjebp46z4ox6swrcycjygl`, accessory `bwhf0cwyummfigyoe25qf6bz`.
+- Coal and accessory products also need `type` (Strapi `type` collection: kalaudi, kolbi, chasha,
+  shhipczi, personalni-mundshtuki, kokosove, gorihove, …).
+- **Color variants** (hookahs/shafts sold in several colors, see Gramm ECO mini): one category entity per
+  model with `color` = one `style.colors` component per color (`color` → Color doc, `gallery` → that
+  color's photo), and **one `product` per color**, each with `additionalInfo` =
+  `[{"__component":"additional.color","colors":[<Color doc>]}]`. The color switcher on the product page
+  groups products by `productOdId`; one product per model shows no switcher.
+- **Single product** (tobacco flavor, coal pack, accessory): one entity + one product, no `additionalInfo`.
+- `admin/src/api/product/content-types/product/lifecycles.js` sets `odId`, `compositeId`
+  (`<odId>-<slug>`) and `productOdId` (row id of the linked entity) on create. Values you send for these are
+  overwritten; do not try to manage them.
+- `numberOf` is stock: 0 disables the Buy button and hides the item from new/top/discount lists. Set
+  `numberOf` and `stockBase` to the same value (supplier in stock → 10 unless the user says otherwise).
+- `previewImage` is required to publish. Product page shows `previewImage` + `gallery`.
+- Product URL: `/<locale>/<category>[/<type>]/<brand slug>/<compositeId>`.
+
+## A. New brand checklist
+
+A brand missing any of these shows a generic title, no FAQ and no sitemap entry.
+
+1. **Strapi** — `create_brand` (`name` as the brand writes it, e.g. `AROMA`; `slug` lowercase latin),
+   connect `categories` (and for coal/accessory the `types` it sells), then `publish_brand`. Logo is
+   optional (`logo` media id).
+2. **Texts** in `app/messages/uk.json` and `ru.json`, same shape as existing brands:
+   - hookah `Hookah.Brands.<slug>`, tobacco `Tobacco.Brands.<slug>`, coal `Coal.Brands.<slug>`,
+     accessory `Accessory.Types.<type>.Brands.<slug>`;
+   - keys: `Metadata.title`, `title`, `faq` (3–4 `{title, subtitle}` items, facts from the supplier only).
+   - Russian text must not contain і/ї/є/ґ (`tests/locale-texts.test.mjs`).
+3. **Sitemap** — hookah/tobacco: `app/src/app/sitemapBrands.ts`; coal/accessory: the type's `brands` list
+   in `app/src/app/sitemapTypes.ts`. `tests/brand-texts.test.mjs` fails if a sitemap brand lacks texts.
+4. Run `cd app && npm test && npx tsc --noEmit -p .`, push a branch, open a PR (owner merges), then check
+   the live brand page answers 200 and shows the FAQ.
+
+Brand pages read texts through `app/src/lib/brandTexts.ts`; without texts they fall back to
+`BrandFallback.title` and skip the FAQ instead of failing.
+
+## B. Adding products
+
+1. **Collect** for every model: name, supplier URL, price (RRP in UAH), specs, kit contents, colors, stock.
+   From supplier pages take the full gallery and the colors actually in stock (on opt.kalyanchik.ua the
+   «Вид» swatches = in stock, the «Колір» attribute = full range). Original photos: drop `/cache/` and the
+   `-<W>x<H>` suffix from the cached URL.
+2. **Photos per color** — suppliers rarely tie photos to colors. Build a contact sheet of each model's photos
+   (PIL in a venv) and assign every photo by looking at it: one main photo per color, the rest are shared
+   detail shots that go to every color's gallery. Compare with supplier swatches; never guess from file order.
+3. **Colors** — map each color to a Color document (`list_color`, 67+ exist: black, white, blue, red,
+   yellow, green, gold, silver, gray, Pink, violet, brown, Original = natural light wood, turquoise, lime,
+   coyote, cranberry, cherry, olive, black red, black blue, white turquoise, …). Create missing ones with
+   `create_color` (`name`, `slug`, hex `color`) + `publish_color`. The site shows only the hex/image, not
+   the name.
+4. **Write the spec** (below), naming images `<product-slug>.jpg` for color photos and
+   `<model-slug>-NN.png` for shared ones; file names must be unique in the Media Library.
+5. **Upload photos** — the MCP cannot upload files and its token is MCP-only (REST answers 401). Either the
+   user drags the folder into Admin → Media Library (a folder named after the brand), or ask for the admin
+   login through a secret card (delivery `file`) and run
+   `python3 -I scripts/upload_media.py <email-file> <password-file> <dir> <Folder>`.
+6. **Check, create, publish**:
+   ```
+   python3 -I .claude/skills/hookah-catalog/scripts/import_products.py spec.json --check
+   python3 -I .claude/skills/hookah-catalog/scripts/import_products.py spec.json
+   python3 -I .claude/skills/hookah-catalog/scripts/import_products.py spec.json --publish
+   ```
+   Publish only after the user agreed and every product has a photo.
+7. **Verify** — count published products per locale, distinct `productOdId` per model, no duplicate `odId`;
+   open two live product pages and the brand page (`curl -sL`, expect 200 and the product name). The
+   storefront caches catalog data for about 5 minutes.
+
+## Naming and fields
+
+- `name` uk: `Шахта кальяну <Brand> <Model> <Колір>`; ru: `Шахта кальяна <Brand> <Model> <Цвет>`.
+  Entity name = the product name without the color. Two-tone colors: `Чорно-червоний` / `Черно-красный`.
+- `slug` (uk, reused for ru): Ukrainian transliteration as in existing products — х→h, и→i, й→j, ц→cz,
+  щ→shh, ж→zh, ч→ch, ш→sh, є→ye, ї→yi, ю→yu, я→ya, ь dropped; e.g. `shahta-kalyanu-gramm-eco-mini-chornij`.
+- `details` = list of `{key, value}` in each locale. Hookah keys: Матеріал, Упаковка, Комплектація, Висота
+  шахти/кальяну, Країна виробник, Тип з'єднання з колбою, Діаметр внутрішньої трубки, Колір (ru: Материал,
+  Упаковка, Комплектация, Высота шахты/кальяна, Страна производитель, Тип соединения с колбой, Диаметр
+  внутренней трубки, Цвет). Tobacco (Swipe): Смак, Кислість, Пряність, Свіжість, Солодкість, Міцність,
+  Димність, Жаростійкість, Країна виробник. Coal: Кількість вугілля в упаковці, Вага, Розмір кубика,
+  Країна виробник.
+- Hookah entity enums: `height` to30 / from30-to55 / from55 (cm of the shaft), `diameterOfInner` m9–m18,
+  `connectionType` click / thread / seal (ущільнювач = seal), `material` subset of stainless-steel,
+  anodized-aluminum, polyacetal, plastic, wood, `diffuser` true if the kit has a diffuser.
+- Tobacco entity: `strength` light/medium/heavy, `tasteChart` `{sour, spicy, freshness, sweetness}`,
+  `tastes` and `weights` relations. Coal entity: `type`, `size`, `weight`, `quantity` enums.
+- `country` enum: Ukraine, China, USA, Germany, Turkey, Indonesia. `likes` 0, `discount` "0".
+
+## Spec file
+
+```json
+{
+  "category": "hookah",
+  "brand": "<brand documentId>",
+  "type": null,
+  "models": [
+    {
+      "entity": {
+        "uk": {"name": "Шахта кальяну Aroma Classic", "diffuser": true, "diameterOfInner": "m16",
+               "height": "from30-to55", "connectionType": "seal", "backlighting": false,
+               "material": ["stainless-steel", "polyacetal"]},
+        "ru": {"name": "Шахта кальяна Aroma Classic", "diffuser": true, "diameterOfInner": "m16",
+               "height": "from30-to55", "connectionType": "seal", "backlighting": false,
+               "material": ["stainless-steel", "polyacetal"]}
+      },
+      "variants": [
+        {
+          "color": "nqgodtl6zxurqzwylu8xk625",
+          "price": 2300, "stock": 10, "country": "Ukraine",
+          "previewImage": "shahta-kalyanu-aroma-classic-chornij.jpg",
+          "gallery": ["shahta-kalyanu-aroma-classic-03.png"],
+          "uk": {"name": "Шахта кальяну Aroma Classic Чорний", "slug": "shahta-kalyanu-aroma-classic-chornij",
+                 "details": [{"key": "Колір", "value": "чорний"}], "descriptions": "…"},
+          "ru": {"name": "Шахта кальяна Aroma Classic Черный",
+                 "details": [{"key": "Цвет", "value": "черный"}], "descriptions": "…"}
+        }
+      ]
+    }
+  ]
+}
+```
+
+A single product is the same with one variant and `"color": null`. For coal/accessory set `"type"`.
+
+## Pitfalls seen before
+
+- MCP create/update replies print relations inside components as `null` even when saved — check with a
+  `get_*` call before "fixing" anything.
+- There is no delete tool in the MCP: test on real data only with entities you will keep, or ask the user
+  to delete leftovers in the admin.
+- A brand published without texts used to return 500 on its page; keep step A complete.
+- Product drafts can be created without photos, but cannot be published until `previewImage` is set.

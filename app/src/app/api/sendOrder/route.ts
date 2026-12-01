@@ -1,96 +1,94 @@
-import { NextResponse, NextRequest } from "next/server";
-import { TelegramClient } from "telegram";
-import { StringSession } from "telegram/sessions";
+import { NextRequest, NextResponse } from "next/server";
 
-import { env } from "@/utils/config";
+import { placeOrder } from "@/lib/placeOrder";
+import { createRateLimiter } from "@/lib/rateLimit";
+import {
+  claimOrderNotification,
+  markOrderNotified,
+  strapiGraphql
+} from "@/lib/strapi";
+import { sendTelegramMessages } from "@/lib/telegram";
+import { getClientIp } from "@/utils/helpers/getClientIp";
 
-const stringSession = new StringSession(env.SESSION_TOKEN);
+export const maxDuration = 20;
 
-const client = new TelegramClient(
-  stringSession,
-  +(env.API_ID as string),
-  env.API_HASH as string,
-  {
-    connectionRetries: 5
+const MAX_BODY_BYTES = 20_000;
+const STRAPI_BUDGET_MS = 5500;
+const STRAPI_CALL_TIMEOUT_MS = 3000;
+const STRAPI_RECOVERY_TIMEOUT_MS = 1500;
+const STRAPI_NOTIFICATION_TIMEOUT_MS = 2000;
+const SWEEP_START_LIMIT_MS = 6000;
+const orderRateLimiter = createRateLimiter({
+  limit: 5,
+  windowMs: 10 * 60 * 1000
+});
+const orderAttemptLimiter = createRateLimiter({
+  limit: 30,
+  windowMs: 10 * 60 * 1000
+});
+
+const readLimitedBody = async (request: NextRequest, maxBytes: number) => {
+  if (!request.body) return "";
+  const reader = request.body.getReader();
+  const decoder = new TextDecoder();
+  let size = 0;
+  let text = "";
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) return text + decoder.decode();
+    size += value.byteLength;
+    if (size > maxBytes) {
+      await reader.cancel().catch(() => {});
+      return null;
+    }
+    text += decoder.decode(value, { stream: true });
   }
-);
-
-const generateNumberEmoji = (number: number) => {
-  const numberMap: any = {
-    0: "\u0030\uFE0F\u20E3",
-    1: "\u0031\uFE0F\u20E3",
-    2: "\u0032\uFE0F\u20E3",
-    3: "\u0033\uFE0F\u20E3",
-    4: "\u0034\uFE0F\u20E3",
-    5: "\u0035\uFE0F\u20E3",
-    6: "\u0036\uFE0F\u20E3",
-    7: "\u0037\uFE0F\u20E3",
-    8: "\u0038\uFE0F\u20E3",
-    9: "\u0039\uFE0F\u20E3"
-  };
-
-  const digits = String(number).split("");
-  return digits.map((digit) => numberMap[digit]).join("");
 };
 
 export async function POST(request: NextRequest) {
+  const tooLarge = () =>
+    NextResponse.json({ error: "PAYLOAD_TOO_LARGE" }, { status: 413 });
+  const declaredLength = Number(request.headers.get("content-length"));
+  if (declaredLength > MAX_BODY_BYTES) return tooLarge();
+  const rawBody = await readLimitedBody(request, MAX_BODY_BYTES);
+  if (rawBody === null) return tooLarge();
+
+  let body: unknown;
   try {
-    const data = await request.json();
-    const order = Object.values(data.products as any)
-      .map((product: any, index: number) => {
-        const nubmerProduct = generateNumberEmoji(index + 1);
-        return `----------------------
-            ${nubmerProduct} *Назва:* ${product.attributes.name}
-                 *Кількість:* ${product.quantity}
-                 *Ціна:*  ${product.attributes.price}грн
-                 *Знижка:* ${product.attributes.discount}%
-                ----------------------`;
-      })
-      .join(" ");
-
-    const message = `
-    🔔 *Нове замовлення*
-
-    👤 *Ім'я:* ${data.lastName} ${data.name}
-    🏙️ *Місто:* ${data.city}
-    📞 *Телефон:* ${data.phone}
-    🏢 *Відділення:* ${data.warehouses}
-    ----------------------
-    🛒 *Замовлення:*
-        ${order}
-      ----------------------
-      *Промокод:* ${data.promocode || "Відсутній"}
-      *Знижка промокода:* ${data.promocodeDiscount || 0}%
-      💵 *Загальна сума:* ${data.amount} грн
-      💵 *Загальна сума зі знижкою:* ${data.amountWithDiscount} грн
-    `;
-    if (env.CHANNEL_ID) {
-      const cleanDialogIdString = env.CHANNEL_ID.replace("n", "");
-      const dialogIdBigInt = BigInt(cleanDialogIdString) as any;
-      if (client.connected) {
-        await client.sendMessage(dialogIdBigInt, {
-          message,
-          parseMode: "md2"
-        });
-      } else {
-        await client.connect();
-        await client.sendMessage(dialogIdBigInt, {
-          message,
-          parseMode: "md2"
-        });
-      }
-    }
-
-    return NextResponse.json(null);
-  } catch (error) {
-    let errorMessage = "An unknown error occurred";
-
-    if (error instanceof Error) {
-      errorMessage = error.message;
-    } else if (typeof error === "string") {
-      errorMessage = error;
-    }
-
-    return NextResponse.json({ error: errorMessage }, { status: 500 });
+    body = JSON.parse(rawBody);
+  } catch {
+    return NextResponse.json(
+      { error: "INVALID_ORDER", fields: [] },
+      { status: 400 }
+    );
   }
+
+  const startedAt = Date.now();
+  const strapiDeadline = startedAt + STRAPI_BUDGET_MS;
+  const {
+    status,
+    body: result,
+    headers
+  } = await placeOrder(body, {
+    graphql: (query, variables, options) =>
+      strapiGraphql(
+        query,
+        variables,
+        options?.recovery
+          ? STRAPI_RECOVERY_TIMEOUT_MS
+          : Math.min(
+              STRAPI_CALL_TIMEOUT_MS,
+              Math.max(strapiDeadline - Date.now(), 1)
+            )
+      ),
+    notify: sendTelegramMessages,
+    claimNotification: (orderId) =>
+      claimOrderNotification(orderId, STRAPI_NOTIFICATION_TIMEOUT_MS),
+    markNotified: (orderId) =>
+      markOrderNotified(orderId, STRAPI_NOTIFICATION_TIMEOUT_MS),
+    rateLimit: () => orderRateLimiter.check(getClientIp()),
+    attemptLimit: () => orderAttemptLimiter.check(getClientIp()),
+    canSweep: () => Date.now() - startedAt < SWEEP_START_LIMIT_MS
+  });
+  return NextResponse.json(result, { status, headers });
 }

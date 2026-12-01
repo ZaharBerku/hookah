@@ -5,7 +5,7 @@ import { getTranslations } from "next-intl/server";
 import { notFound } from "next/navigation";
 
 import { getCachedQuery } from "@/lib/server";
-import { getLocale } from "@/utils/helpers";
+import { getLocale, isInStock } from "@/utils/helpers";
 import { replaceS3WithCDN } from "@/utils/helpers/replaceS3WithCDN";
 import { withDescriptionHtml } from "@/utils/markdown";
 import { buildAlternates } from "@/utils/seo/alternates";
@@ -73,7 +73,7 @@ export default async function CoalProduct({
       "@type": "Offer",
       priceCurrency: "UAH",
       price: product.price,
-      availability: product.numberOf
+      availability: isInStock(product.numberOf)
         ? "https://schema.org/InStock"
         : "https://schema.org/OutOfStock",
       url: productUrl,
@@ -96,7 +96,7 @@ export default async function CoalProduct({
       },
       eligibleQuantity: {
         "@type": "QuantitativeValue",
-        value: product.numberOf || 1
+        value: isInStock(product.numberOf) ? product.numberOf : 1
       },
       deliveryTime: {
         "@type": "ShippingDeliveryTime",

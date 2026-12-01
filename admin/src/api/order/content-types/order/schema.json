@@ -15,6 +15,9 @@
     "name": {
       "type": "string"
     },
+    "lastName": {
+      "type": "string"
+    },
     "address": {
       "type": "text"
     },
@@ -35,6 +38,32 @@
     },
     "order": {
       "type": "json"
+    },
+    "promocode": {
+      "type": "string"
+    },
+    "promocodeDiscount": {
+      "type": "integer",
+      "default": 0
+    },
+    "idempotencyKey": {
+      "type": "string",
+      "unique": true,
+      "column": {
+        "unique": true
+      }
+    },
+    "requestHash": {
+      "type": "string"
+    },
+    "stockReserved": {
+      "type": "boolean"
+    },
+    "notifiedAt": {
+      "type": "datetime"
+    },
+    "notifyClaimedAt": {
+      "type": "datetime"
     }
   }
 }

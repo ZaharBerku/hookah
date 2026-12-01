@@ -11,7 +11,12 @@ const load = createLoader({
   "@/utils/navigation": {
     Link: ({ children, href }) => React.createElement("a", { href }, children)
   },
-  "@/utils/helpers": { saveScrollTarget: () => {} },
+  "@/utils/helpers": {
+    saveScrollTarget: () => {},
+    get isInStock() {
+      return load(resolve(src, "utils/helpers/stock.ts")).isInStock;
+    }
+  },
   "@/componets/atoms": {
     Icon: ({ className }) => React.createElement("svg", { className }),
     Typography: ({ text }) => React.createElement("h5", null, text),

@@ -7,6 +7,7 @@ import { after, afterEach, beforeEach, describe, test } from "node:test";
 
 const require = createRequire(import.meta.url);
 const { Database } = require("@strapi/database");
+const knex = require("knex");
 const lifecycles = require("../src/api/order/content-types/order/lifecycles.js");
 const orderSchema = require("../src/api/order/content-types/order/schema.json");
 const productSchema = require("../src/api/product/content-types/product/schema.json");
@@ -44,12 +45,26 @@ const dialects = [
   },
 ];
 if (process.env.ORDER_STOCK_PG_URL) {
+  const schema = `order_stock_test_${process.pid}_${Date.now()}`;
+  const connection = {
+    client: "postgres",
+    connection: { connectionString: process.env.ORDER_STOCK_PG_URL, schema },
+    searchPath: [schema],
+    pool: { min: 0, max: 10 },
+  };
   dialects.push({
     name: "postgres",
-    connection: {
-      client: "postgres",
-      connection: { connectionString: process.env.ORDER_STOCK_PG_URL },
-      pool: { min: 0, max: 10 },
+    connection,
+    async prepare(db) {
+      await db.raw("create schema if not exists ??", [schema]);
+    },
+    async cleanup() {
+      const db = knex({ ...connection, pool: { min: 0, max: 1 } });
+      try {
+        await db.raw("drop schema if exists ?? cascade", [schema]);
+      } finally {
+        await db.destroy();
+      }
     },
   });
 }
@@ -236,6 +251,7 @@ for (const dialect of dialects) {
         ]),
       });
       db = orders.connection;
+      await dialect.prepare?.(db);
       for (const table of [
         "orders",
         "promocodes",
@@ -331,6 +347,7 @@ for (const dialect of dialects) {
     });
 
     afterEach(() => orders.destroy());
+    if (dialect.cleanup) after(() => dialect.cleanup());
 
     test("sufficient stock decrements every locale row and stores database values", async () => {
       const { data } = await createOrder([
@@ -464,6 +481,11 @@ for (const dialect of dialects) {
         )
       );
       assert.equal(results.filter((r) => r.status === "fulfilled").length, 2);
+      const rejections = results.filter((r) => r.status === "rejected");
+      assert.equal(rejections.length, 8);
+      for (const { reason } of rejections) {
+        assert.equal(reason.details?.code, "OUT_OF_STOCK", reason.message);
+      }
       assert.deepEqual(await stock(COAL), [0, 0]);
       assert.deepEqual(await stock(BAMBOO), [3, 3]);
     });
@@ -523,12 +545,39 @@ for (const dialect of dialects) {
     });
 
     test("twenty lines of twenty units are accepted as the upper bound", async () => {
+      const extra = Array.from(
+        { length: 16 },
+        (_, index) => `bulk-${String(index).padStart(2, "0")}`
+      );
+      await db("products").insert(
+        extra.map((compositeId, index) => ({
+          id: 100 + index,
+          name: compositeId,
+          locale: "uk",
+          price: 100,
+          discount: 0,
+          category_id: 2,
+          composite_id: compositeId,
+          od_id: 100 + index,
+        }))
+      );
       await db("products").update({ number_of: 100 });
-      const ids = [BAMBOO, COAL, LEGACY_A, LEGACY_B];
-      await createOrder(
+      const ids = [BAMBOO, COAL, LEGACY_A, LEGACY_B, ...extra];
+      assert.equal(ids.length, 20);
+      const { data } = await createOrder(
         ids.map((compositeId) => ({ compositeId, quantity: 20 }))
       );
-      assert.deepEqual(await stock(BAMBOO), [80, 80]);
+      assert.equal(data.order.length, 20);
+      assert.ok(data.order.every((item) => item.quantity === 20));
+      for (const compositeId of ids) {
+        const rows = await stock(compositeId);
+        assert.ok(rows.length > 0);
+        assert.deepEqual(
+          rows,
+          rows.map(() => 80),
+          compositeId
+        );
+      }
     });
 
     test("products without an odId can be ordered, reserved and restocked by compositeId", async () => {

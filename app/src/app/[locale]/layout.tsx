@@ -5,6 +5,7 @@ import { RootFooter } from "@/componets/templates/RootFooter";
 import { RootHeader } from "@/componets/templates/RootHeader";
 import { RootMain } from "@/componets/templates/RootMain";
 import { NextUIProvider } from "@nextui-org/system";
+import { SpeedInsights } from "@vercel/speed-insights/next";
 import { NextIntlClientProvider } from "next-intl";
 import { getMessages } from "next-intl/server";
 import { getTranslations, unstable_setRequestLocale } from "next-intl/server";
@@ -76,6 +77,7 @@ export default async function RootLayout({
             </NextUIProvider>
           </ApolloWrapper>
         </NextIntlClientProvider>
+        <SpeedInsights />
       </body>
     </html>
   );

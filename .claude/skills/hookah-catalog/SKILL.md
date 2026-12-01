@@ -61,6 +61,9 @@ Brand pages read texts through `app/src/lib/brandTexts.ts`; without texts they f
 2. **Photos per color** — suppliers rarely tie photos to colors. Build a contact sheet of each model's photos
    (PIL in a venv) and assign every photo by looking at it: one main photo per color, the rest are shared
    detail shots that go to every color's gallery. Compare with supplier swatches; never guess from file order.
+   **Previews must be square**: catalog cards show `previewImage` with `object-cover` in a square box, so a
+   portrait photo (e.g. 1612×2592) loses its top and bottom. Pad every preview to a square on a white
+   background (PIL: paste centered on `Image.new("RGB", (side, side), "white")`, ≤1500 px) before upload.
 3. **Colors** — map each color to a Color document (`list_color`, 67+ exist: black, white, blue, red,
    yellow, green, gold, silver, gray, Pink, violet, brown, Original = natural light wood, turquoise, lime,
    coyote, cranberry, cherry, olive, black red, black blue, white turquoise, …). Create missing ones with
@@ -178,4 +181,6 @@ A single product is the same with one variant and `"color": null`. For coal/acce
 - A brand published without texts used to return 500 on its page; keep step A complete.
 - Product drafts can be created without photos, but cannot be published until `previewImage` is set.
 - `descriptionMarkdown` was forgotten more than once: the import script refuses a spec without it.
+- Portrait previews were cropped in catalog cards (Aroma, 2026-12-02); already uploaded files can be
+  replaced in place with `POST /upload?id=<media id>` (admin token), which keeps every link to them.
 - An update only changes the draft; publish again (`publish_product` for uk and ru) to make it live.

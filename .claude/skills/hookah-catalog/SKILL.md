@@ -28,6 +28,8 @@ Prod Strapi is `https://hookah-v5.onrender.com` (Strapi 5, admin at `/admin`), r
 - `numberOf` is stock: 0 disables the Buy button and hides the item from new/top/discount lists. Set
   `numberOf` and `stockBase` to the same value (supplier in stock → 10 unless the user says otherwise).
 - `previewImage` is required to publish. Product page shows `previewImage` + `gallery`.
+- **Description = `descriptionMarkdown` only** (uk and ru, every product). The page renders it as HTML;
+  leave `descriptions` empty. A product without `descriptionMarkdown` shows no description block.
 - Product URL: `/<locale>/<category>[/<type>]/<brand slug>/<compositeId>`.
 
 ## A. New brand checklist
@@ -64,7 +66,7 @@ Brand pages read texts through `app/src/lib/brandTexts.ts`; without texts they f
    coyote, cranberry, cherry, olive, black red, black blue, white turquoise, …). Create missing ones with
    `create_color` (`name`, `slug`, hex `color`) + `publish_color`. The site shows only the hex/image, not
    the name.
-4. **Write the spec** (below), naming images `<product-slug>.jpg` for color photos and
+4. **Write `descriptionMarkdown`** for every product in uk and ru (format below), then **write the spec**, naming images `<product-slug>.jpg` for color photos and
    `<model-slug>-NN.png` for shared ones; file names must be unique in the Media Library.
 5. **Upload photos** — the MCP cannot upload files and its token is MCP-only (REST answers 401). Either the
    user drags the folder into Admin → Media Library (a folder named after the brand), or ask for the admin
@@ -100,6 +102,37 @@ Brand pages read texts through `app/src/lib/brandTexts.ts`; without texts they f
   `tastes` and `weights` relations. Coal entity: `type`, `size`, `weight`, `quantity` enums.
 - `country` enum: Ukraine, China, USA, Germany, Turkey, Indonesia. `likes` 0, `discount` "0".
 
+## descriptionMarkdown format
+
+Same shape as the existing hookahs (e.g. GRAMM SOLO); facts only from the supplier, nothing invented:
+
+```markdown
+## <Full product name> — <one-line positioning>
+
+**<Full product name>** — <what it is, brand, height, material, tube diameter, connection>.
+
+### Основні характеристики <шахти|кальяну> <Brand Model>:
+
+- **Матеріал:** …
+- **Висота шахти:** … см
+- **Колір:** …
+
+### Комплектація:
+
+- **Тарілка** — …
+
+### Переваги <шахти|кальяну> <Brand Model>:
+
+- **…:** …
+
+### Де купити?
+
+**<Full product name>** можна замовити в інтернет-магазині **Hookah Store** з доставкою по всій Україні.
+```
+
+Russian: Основные характеристики / Комплектация / Преимущества / Где купить?; product name in Russian
+(`Шахта кальяна … Черный`), no і/ї/є/ґ. For tobacco and coal use the same sections with their own facts.
+
 ## Spec file
 
 ```json
@@ -124,9 +157,9 @@ Brand pages read texts through `app/src/lib/brandTexts.ts`; without texts they f
           "previewImage": "shahta-kalyanu-aroma-classic-chornij.jpg",
           "gallery": ["shahta-kalyanu-aroma-classic-03.png"],
           "uk": {"name": "Шахта кальяну Aroma Classic Чорний", "slug": "shahta-kalyanu-aroma-classic-chornij",
-                 "details": [{"key": "Колір", "value": "чорний"}], "descriptions": "…"},
+                 "details": [{"key": "Колір", "value": "чорний"}], "descriptionMarkdown": "## …"},
           "ru": {"name": "Шахта кальяна Aroma Classic Черный",
-                 "details": [{"key": "Цвет", "value": "черный"}], "descriptions": "…"}
+                 "details": [{"key": "Цвет", "value": "черный"}], "descriptionMarkdown": "## …"}
         }
       ]
     }
@@ -144,3 +177,5 @@ A single product is the same with one variant and `"color": null`. For coal/acce
   to delete leftovers in the admin.
 - A brand published without texts used to return 500 on its page; keep step A complete.
 - Product drafts can be created without photos, but cannot be published until `previewImage` is set.
+- `descriptionMarkdown` was forgotten more than once: the import script refuses a spec without it.
+- An update only changes the draft; publish again (`publish_product` for uk and ru) to make it live.

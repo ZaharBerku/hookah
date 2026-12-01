@@ -52,8 +52,11 @@ def validate(spec):
                 if variant.get(key) in (None, ""):
                     fail(f"{where}.{key} is required")
             for loc in REQUIRED_DETAILS_LOCALES:
-                if not variant.get(loc, {}).get("name"):
-                    fail(f"{where}.{loc}.name is required")
+                for key in ("name", "descriptionMarkdown"):
+                    if not variant.get(loc, {}).get(key):
+                        fail(f"{where}.{loc}.{key} is required")
+                if variant[loc].get("descriptions"):
+                    fail(f"{where}.{loc}.descriptions must stay empty; use descriptionMarkdown")
             slug = variant["uk"].get("slug")
             if not slug or slug in slugs:
                 fail(f"{where}.uk.slug missing or duplicated: {slug}")

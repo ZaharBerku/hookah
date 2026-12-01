@@ -59,15 +59,17 @@ export async function generateMetadata({ params }: { params: ProductParams }) {
       title: t("title", { name: product.name }),
       description: t("description", { name: product.name }),
       siteName: t("title", { name: product.name }),
-      images: [
-        {
-          url: image,
-          type: "image/png",
-          width: 200,
-          height: 200,
-          secureUrl: image
-        }
-      ],
+      images: image
+        ? [
+            {
+              url: image,
+              type: "image/png",
+              width: 200,
+              height: 200,
+              secureUrl: image
+            }
+          ]
+        : [],
       type: "website",
       url: alternates.canonical,
       locale: locale === "uk" ? "uk_UA" : "ru_UA"

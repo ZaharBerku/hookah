@@ -3,6 +3,7 @@
 import { memo } from "react";
 
 import { isInStock, saveScrollTarget } from "@/utils/helpers";
+import { PRODUCT_IMAGE_PLACEHOLDER } from "@/utils/helpers/productImage";
 import { Link } from "@/utils/navigation";
 import { getProductHref } from "@/utils/seo/productPath";
 
@@ -61,7 +62,7 @@ const Card = memo<CardProps>(
         {!isInStock(numberOf) && <DisabledCape />}
         <CardHeader
           image={{
-            src: url,
+            src: url || PRODUCT_IMAGE_PLACEHOLDER,
             alt: alternativeText || "product"
           }}
           formats={formats}

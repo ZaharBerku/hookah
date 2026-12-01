@@ -245,6 +245,30 @@ for (const category of ["hookah", "tobacco"]) {
   });
 }
 
+test("product pages render without a preview image or gallery", async () => {
+  for (const [category, type] of [
+    ["hookah", null],
+    ["tobacco", null],
+    ["coal", "kokosove"],
+    ["accessory", "chasha"]
+  ]) {
+    const product = fixture(category, type);
+    product.attributes.previewImage = null;
+    product.attributes.gallery = { data: [] };
+    const page = loadProduct(category, [product]);
+    for (const locale of ["uk", "ru"]) {
+      const metadata = await page.generateMetadata(args(category, locale));
+      assert.deepEqual(metadata.openGraph.images, [], category);
+      const layout = await page.default(args(category, locale));
+      if (category !== "accessory") {
+        const { structuredData } = layout.props.children[0].props;
+        assert.equal(structuredData.image, undefined);
+        assert.doesNotMatch(JSON.stringify(structuredData), /"image"/);
+      }
+    }
+  }
+});
+
 test("product pages mark stock at or below zero as out of stock", async () => {
   for (const [category, type] of [
     ["hookah", null],

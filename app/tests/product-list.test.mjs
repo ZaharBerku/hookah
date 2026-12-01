@@ -101,7 +101,6 @@ test("products a card cannot render give no initial list", async () => {
   for (const broken of [
     product("3", { brand: null }),
     product("3", { category: null }),
-    product("3", { previewImage: null }),
     { id: "3" }
   ]) {
     const { getInitialProductList } = setUp(async () => ({
@@ -114,6 +113,19 @@ test("products a card cannot render give no initial list", async () => {
     }));
     assert.equal(await getInitialProductList({ locale: "uk" }), null);
   }
+});
+
+test("a product without a preview image still gives an initial list", async () => {
+  const { getInitialProductList } = setUp(async () => ({
+    data: {
+      products: {
+        data: [product("1"), product("3", { previewImage: null })],
+        meta: { pagination: PAGINATION }
+      }
+    }
+  }));
+  const list = await getInitialProductList({ locale: "uk" });
+  assert.equal(list.products.length, 2);
 });
 
 test("a failed, slow or malformed answer gives no initial list", async () => {

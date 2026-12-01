@@ -7,6 +7,7 @@ import { FC, ReactNode } from "react";
 
 import { useStores } from "@/hooks";
 import { calculeteAmountWithDiscount } from "@/utils/helpers";
+import { PRODUCT_IMAGE_PLACEHOLDER } from "@/utils/helpers/productImage";
 import { Link } from "@/utils/navigation";
 import { modalNames } from "@/utils/variables";
 
@@ -53,7 +54,7 @@ const CartCard: FC<CartCardProps> = ({
           <Image
             fill
             loading="lazy"
-            src={image?.src || "/images/avatar.webp"}
+            src={image?.src || PRODUCT_IMAGE_PLACEHOLDER}
             alt={image?.alternativeText || "product"}
             unoptimized
             sizes="(max-width: 768px) 100vw, (max-width: 1200px) 50vw, 33vw"

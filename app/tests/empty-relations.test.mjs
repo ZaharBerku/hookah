@@ -47,10 +47,11 @@ test("a card links without a type when Strapi returns the empty relation as null
   );
   assert.equal(links.at(-1), "/tobacco/molfar/7-molfar-pear");
   assert.match(html, /src="\/pear.webp"/);
-  assert.doesNotThrow(() =>
+  assert.match(
     renderToStaticMarkup(
       React.createElement(Card, { card: card({ previewImage: null }) })
-    )
+    ),
+    /src="\/images\/avatar.webp" alt="product"/
   );
 
   const before = links.length;
@@ -97,6 +98,20 @@ test("a cart card without a product page renders without a link", () => {
 
   assert.match(render(undefined), /Molfar Pear/);
   assert.deepEqual(links, []);
+  assert.match(
+    renderToStaticMarkup(
+      React.createElement(CartCard, {
+        compositeId: "7-molfar-pear",
+        image: { src: undefined },
+        name: "Molfar Pear",
+        price: 100,
+        discount: 0,
+        quantity: 1,
+        availabilityQuantity: 3
+      })
+    ),
+    /avatar.webp/
+  );
   render("/tobacco/molfar/7-molfar-pear");
   assert.deepEqual(links, [
     "/tobacco/molfar/7-molfar-pear",
@@ -130,6 +145,12 @@ test("the product gallery skips a preview image that Strapi returns as null", ()
   const photo = { attributes: { url: "/photo.webp" } };
   render({ previewImage: null, gallery: { data: [photo] } });
   assert.deepEqual(galleries.at(-1), [photo]);
+
+  const before = galleries.length;
+  for (const gallery of [{ data: [] }, null]) {
+    assert.doesNotThrow(() => render({ previewImage: null, gallery }));
+  }
+  assert.equal(galleries.length, before);
 
   const preview = { attributes: { url: "/preview.webp" } };
   render({ previewImage: { data: preview }, gallery: { data: [photo] } });

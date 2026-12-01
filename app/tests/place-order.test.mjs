@@ -921,14 +921,97 @@ test("a blocked address gets a retry hint and nothing is looked up or created", 
   );
 });
 
-test("a failing lookup does not block the order", async (t) => {
+test("a lookup that fails or times out answers an upstream error and creates nothing", async (t) => {
   t.mock.method(console, "error", () => {});
-  lookupResponse = () => {
-    throw new Error("forbidden");
+  createResponse = {
+    errors: [
+      {
+        message: "Promocode is not valid",
+        extensions: { error: { details: { code: "PROMOCODE_INVALID" } } }
+      }
+    ]
+  };
+  for (const failure of [
+    () => {
+      throw new Error("The operation was aborted due to timeout");
+    },
+    () => ({
+      data: { orders: null },
+      errors: [
+        {
+          message: "Internal Server Error",
+          extensions: { code: "INTERNAL_SERVER_ERROR" }
+        }
+      ]
+    }),
+    () => ({ data: null, error: { status: 502 } })
+  ]) {
+    lookupResponse = failure;
+    assert.deepEqual(await placeOrder(request(), deps()), {
+      status: 502,
+      body: { error: "UPSTREAM_ERROR" }
+    });
+  }
+  assert.equal(created().length, 0);
+  assert.deepEqual(messages, []);
+});
+
+test("a lookup forbidden for the token is logged and does not block the order", async (t) => {
+  const logged = [];
+  t.mock.method(console, "error", (...args) => logged.push(args));
+  lookupResponse = {
+    data: { orders: null },
+    errors: [
+      {
+        message: "Forbidden access",
+        extensions: {
+          code: "FORBIDDEN",
+          error: { name: "ForbiddenError", details: {} }
+        }
+      }
+    ]
   };
   const result = await placeOrder(request(), deps());
   assert.equal(result.status, 200);
   assert.equal(created().length, 1);
+  assert.ok(
+    logged.some(([text]) => /lacks the Order "find" permission/.test(text))
+  );
+});
+
+test("rejected attempts that reach Strapi use a budget they never get back", async () => {
+  const { createRateLimiter } = load(resolve(src, "lib/rateLimit.ts"));
+  const slots = createRateLimiter({ limit: 5, windowMs: 600_000 });
+  const attempts = createRateLimiter({ limit: 30, windowMs: 600_000 });
+  createResponse = {
+    errors: [
+      {
+        message: "Not enough stock for: Bamboo",
+        extensions: { error: { details: { code: "OUT_OF_STOCK", items: [] } } }
+      }
+    ]
+  };
+  const statuses = [];
+  for (let index = 0; index < 40; index += 1) {
+    const result = await placeOrder(
+      request(),
+      deps({
+        rateLimit: () => slots.check("203.0.113.9"),
+        attemptLimit: () => attempts.check("203.0.113.9")
+      })
+    );
+    statuses.push(result.status);
+  }
+  assert.deepEqual(statuses, [...Array(30).fill(409), ...Array(10).fill(429)]);
+  assert.equal(created().length, 30);
+  const other = await placeOrder(
+    request(),
+    deps({
+      rateLimit: () => slots.check("203.0.113.10"),
+      attemptLimit: () => attempts.check("203.0.113.10")
+    })
+  );
+  assert.equal(other.status, 409);
 });
 
 test("customer text cannot inject links or formatting into the owner message", () => {
@@ -1482,6 +1565,7 @@ test("hostile text survives splitting without breaking the formatting", () => {
   }));
   const parts = buildOrderMessages(orderInput(items));
   assert.ok(parts.length > 1);
+  let occurrences = 0;
   for (const part of parts) {
     const [text, entities] = MarkdownV2Parser.parse(part);
     assert.ok(
@@ -1489,6 +1573,7 @@ test("hostile text survives splitting without breaking the formatting", () => {
         .filter(({ length }) => length > 0)
         .every(({ className }) => className === "MessageEntityBold")
     );
-    if (text.includes("*Назва:*")) assert.ok(text.includes(hostile));
+    occurrences += text.split(hostile).length - 1;
   }
+  assert.equal(occurrences, items.length);
 });

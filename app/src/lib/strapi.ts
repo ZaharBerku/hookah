@@ -3,7 +3,7 @@ import { print } from "graphql";
 
 export type StrapiGraphqlError = {
   message: string;
-  extensions?: { error?: { details?: unknown } };
+  extensions?: { code?: string; error?: { details?: unknown } };
 };
 
 export type StrapiGraphqlResponse<T = any> = {

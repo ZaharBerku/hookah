@@ -10,7 +10,11 @@ import { z } from "zod";
 
 import { buildOrderMessages, type StoredOrderItem } from "@/lib/orderMessage";
 import type { RateLimitResult } from "@/lib/rateLimit";
-import type { NotificationClaim, StrapiGraphqlResponse } from "@/lib/strapi";
+import type {
+  NotificationClaim,
+  StrapiGraphqlError,
+  StrapiGraphqlResponse
+} from "@/lib/strapi";
 import { getAvailableQuantity, MAX_ITEM_QUANTITY } from "@/utils/helpers/stock";
 
 export const MAX_ORDER_ITEMS = 20;
@@ -21,6 +25,7 @@ const COMPLETED_STATUSES = new Set(["Виконано", "Vikonano"]);
 const CLAIM_UNAVAILABLE_STATUSES = new Set([403, 404, 405]);
 const RESERVATION_WINDOW_MS = 2 * 60 * 1000;
 const REPLAY_WINDOW_MS = 24 * 60 * 60 * 1000;
+const LOOKUP_FAILED = Symbol("LOOKUP_FAILED");
 const phoneRegex = /^(\+380)\s\d{2}\s\d{3}\s\d{2}\s\d{2}$/;
 
 const text = (max: number) =>
@@ -65,6 +70,7 @@ export type OrderDeps = {
   claimNotification: (orderId: string) => Promise<NotificationClaim>;
   markNotified: (orderId: string) => Promise<void>;
   rateLimit?: () => RateLimitResult;
+  attemptLimit?: () => RateLimitResult;
   canSweep?: () => boolean;
   now?: () => Date;
 };
@@ -93,6 +99,14 @@ const invalidOrder = (fields: string[] = []) =>
 
 const getErrorDetails = (response: StrapiGraphqlResponse): any =>
   response.errors?.[0]?.extensions?.error?.details;
+
+const isForbidden = (error: StrapiGraphqlError) =>
+  error.extensions?.code === "FORBIDDEN";
+
+const rateLimited = (limit: RateLimitResult): PlaceOrderResult => ({
+  ...fail(429, "RATE_LIMITED"),
+  headers: { "Retry-After": String(limit.retryAfterSeconds) }
+});
 
 const parseStoredItems = (order: unknown): StoredOrderItem[] => {
   const parsed = typeof order === "string" ? JSON.parse(order) : order;
@@ -238,16 +252,25 @@ export const placeOrder = async (
         { key: request.idempotencyKey },
         options
       );
-      if (response.errors?.length) {
+      if (response.errors?.length && response.errors.every(isForbidden)) {
         console.error(
-          "Order lookup by idempotency key failed",
+          'Order lookup by idempotency key is forbidden: the Strapi API token lacks the Order "find" permission, so a retried checkout can create a second order',
           response.errors
         );
+        return null;
       }
-      return response.data?.orders?.data?.[0] ?? null;
+      const found = response.data?.orders?.data;
+      if (response.errors?.length || !Array.isArray(found)) {
+        console.error(
+          "Order lookup by idempotency key failed",
+          response.errors ?? response
+        );
+        return LOOKUP_FAILED;
+      }
+      return found[0] ?? null;
     } catch (error) {
       console.error("Order lookup by idempotency key failed", error);
-      return null;
+      return LOOKUP_FAILED;
     }
   };
 
@@ -288,7 +311,9 @@ export const placeOrder = async (
 
   const replayCreatedOrder = async (): Promise<PlaceOrderResult> => {
     const created = await findExistingOrder({ recovery: true });
-    if (!created) return fail(502, "UPSTREAM_ERROR");
+    if (!created || created === LOOKUP_FAILED) {
+      return fail(502, "UPSTREAM_ERROR");
+    }
     return replayExistingOrder(created);
   };
 
@@ -403,18 +428,18 @@ export const placeOrder = async (
     return { status: 200, body: { ok: true, notified } };
   };
 
+  const attempt = deps.attemptLimit?.();
+  if (attempt && !attempt.allowed) return rateLimited(attempt);
   const slot = deps.rateLimit?.();
-  if (slot && !slot.allowed) {
-    return {
-      ...fail(429, "RATE_LIMITED"),
-      headers: { "Retry-After": String(slot.retryAfterSeconds) }
-    };
-  }
+  if (slot && !slot.allowed) return rateLimited(slot);
   try {
     const existing = await findExistingOrder();
-    const result = existing
-      ? await replayExistingOrder(existing)
-      : await createNewOrder();
+    const result =
+      existing === LOOKUP_FAILED
+        ? fail(502, "UPSTREAM_ERROR")
+        : existing
+          ? await replayExistingOrder(existing)
+          : await createNewOrder();
     if (result.status !== 200 && result.body.error !== "IDEMPOTENCY_CONFLICT") {
       slot?.release();
     }

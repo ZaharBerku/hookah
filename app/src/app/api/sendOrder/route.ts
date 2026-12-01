@@ -22,6 +22,10 @@ const orderRateLimiter = createRateLimiter({
   limit: 5,
   windowMs: 10 * 60 * 1000
 });
+const orderAttemptLimiter = createRateLimiter({
+  limit: 30,
+  windowMs: 10 * 60 * 1000
+});
 
 const readLimitedBody = async (request: NextRequest, maxBytes: number) => {
   if (!request.body) return "";
@@ -83,6 +87,7 @@ export async function POST(request: NextRequest) {
     markNotified: (orderId) =>
       markOrderNotified(orderId, STRAPI_NOTIFICATION_TIMEOUT_MS),
     rateLimit: () => orderRateLimiter.check(getClientIp()),
+    attemptLimit: () => orderAttemptLimiter.check(getClientIp()),
     canSweep: () => Date.now() - startedAt < SWEEP_START_LIMIT_MS
   });
   return NextResponse.json(result, { status, headers });

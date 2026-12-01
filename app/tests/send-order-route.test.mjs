@@ -79,23 +79,79 @@ test("an oversized body without a declared length is cut off while streaming", a
 });
 
 test("a body split inside multi-byte characters is decoded intact", async () => {
-  const text = JSON.stringify({ name: "Ї".repeat(60) });
-  const bytes = new TextEncoder().encode(text);
+  const name = "Ї".repeat(60);
+  const strapi = mocks.get("@/lib/strapi");
+  const original = strapi.strapiGraphql;
+  const created = [];
+  strapi.strapiGraphql = async (query, variables) => {
+    const text = print(query);
+    if (
+      text.includes("GetOrderByKey") ||
+      text.includes("GetUnnotifiedOrders")
+    ) {
+      return { data: { orders: { data: [] } } };
+    }
+    if (text.includes("GetOrderProducts")) {
+      return {
+        data: {
+          products: {
+            data: variables.compositeIds.map((compositeId) => ({
+              id: "1",
+              attributes: { compositeId, odId: 10, name: "Bamboo" }
+            }))
+          }
+        }
+      };
+    }
+    created.push(variables.data);
+    return {
+      data: {
+        createOrder: {
+          data: {
+            id: "8",
+            attributes: {
+              name: variables.data.name,
+              lastName: "Petrenko",
+              order: [{ name: "Bamboo", price: 300, discount: 0, quantity: 1 }]
+            }
+          }
+        }
+      }
+    };
+  };
+  clientIp = "10.0.0.17";
+  const bytes = new TextEncoder().encode(
+    JSON.stringify({
+      name,
+      lastName: "Petrenko",
+      city: "Kyiv",
+      phone: "+380 67 123 45 67",
+      warehouses: "Branch 1",
+      locale: "uk",
+      idempotencyKey: "key-utf8-0000000001",
+      items: [{ compositeId: "10-bamboo", quantity: 1 }]
+    })
+  );
   const body = new ReadableStream({
     start(controller) {
       for (const byte of bytes) controller.enqueue(new Uint8Array([byte]));
       controller.close();
     }
   });
-  const response = await POST(
-    new NextRequest("http://localhost/api/sendOrder", {
-      method: "POST",
-      body,
-      duplex: "half"
-    })
-  );
-  assert.equal(response.status, 400);
-  assert.equal((await response.json()).fields.includes("name"), false);
+  try {
+    const response = await POST(
+      new NextRequest("http://localhost/api/sendOrder", {
+        method: "POST",
+        body,
+        duplex: "half"
+      })
+    );
+    assert.equal(response.status, 200);
+  } finally {
+    strapi.strapiGraphql = original;
+  }
+  assert.equal(created.length, 1);
+  assert.equal(created[0].name, name);
 });
 
 test("malformed JSON is a validation error", async () => {
@@ -293,4 +349,16 @@ test("the lookup after a failed create gets its own allowance", async () => {
   ]);
   assert.ok(timeouts[0].timeout <= 3000);
   assert.equal(timeouts[3].timeout, 1500);
+});
+
+test("rejected attempts stop reaching Strapi after thirty per window", async () => {
+  clientIp = "14.14.14.14";
+  mocks.get("@/lib/strapi").strapiGraphql = async (query, variables) =>
+    strapiResponse(print(query), variables);
+  orderOutcome = outOfStock;
+  const statuses = [];
+  for (let index = 500; index < 532; index += 1) {
+    statuses.push((await post(validOrder(index))).status);
+  }
+  assert.deepEqual(statuses, [...Array(30).fill(409), 429, 429]);
 });

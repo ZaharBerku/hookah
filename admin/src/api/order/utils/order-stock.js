@@ -376,6 +376,7 @@ const reserveInTransaction = async (trx, table, items, limitLockWait) => {
   const shortages = [];
   const lockRows = (column, value) =>
     stockRows(trx, table, column, value)
+      .orderBy("id")
       .forUpdate()
       .select(table.columns.numberOf);
   for (const item of items) {

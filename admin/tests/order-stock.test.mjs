@@ -1634,6 +1634,21 @@ for (const dialect of dialects) {
       return holder;
     };
 
+    const backendPid = async (trx) =>
+      (await trx.raw("select pg_backend_pid() as pid")).rows[0].pid;
+
+    const firstLockBlockers = async () => {
+      const deadline = Date.now() + 200;
+      while (Date.now() < deadline) {
+        const { rows } = await db.raw(
+          "select pg_blocking_pids(pid) as blockers from pg_stat_activity where wait_event_type = 'Lock'"
+        );
+        if (rows.length) return rows[0].blockers;
+        await new Promise((done) => setTimeout(done, 5));
+      }
+      return [];
+    };
+
     const releaseAfter = (holder, ms) =>
       new Promise((done) => setTimeout(done, ms)).then(() => holder.rollback());
 
@@ -1673,17 +1688,24 @@ for (const dialect of dialects) {
       "waits on several locale rows of one product share the same budget",
       { skip: dialect.name !== "postgres" },
       async () => {
+        // Rewriting row 3 puts it after row 4 in a sequential scan.
+        await db("products").where("id", 3).update({ number_of: 2 });
         const first = await holdRows([3]);
         const second = await holdRows([4]);
+        const firstPid = await backendPid(first);
         const released = releaseAfter(first, 250);
         try {
           const started = Date.now();
-          await withLockBudget(400, () =>
-            assertRejected(
-              createOrder([{ compositeId: COAL, quantity: 1 }]),
-              "STOCK_BUSY"
-            )
+          const [blockers] = await withLockBudget(400, () =>
+            Promise.all([
+              firstLockBlockers(),
+              assertRejected(
+                createOrder([{ compositeId: COAL, quantity: 1 }]),
+                "STOCK_BUSY"
+              ),
+            ])
           );
+          assert.deepEqual(blockers, [firstPid]);
           const elapsed = Date.now() - started;
           assert.ok(elapsed >= 350 && elapsed < 600, `${elapsed} ms`);
         } finally {

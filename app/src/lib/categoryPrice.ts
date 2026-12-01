@@ -14,9 +14,10 @@ const effectivePrice = ({ attributes }: PricedProduct) => {
   return calculeteAmountWithDiscount(price, Number(attributes?.discount) || 0);
 };
 
+// Awaited without a deadline: on Vercel a request abandoned by a timeout race
+// may never finish writing the data cache, so the price would never appear.
 export const getCategoryMinPrice = async (
-  category: string,
-  timeoutMs = 2000
+  category: string
 ): Promise<number | null> => {
   const split = listSplit(category);
   const filters = {
@@ -25,20 +26,14 @@ export const getCategoryMinPrice = async (
     price: { gt: 0 },
     ...(split ? { not: split } : {})
   };
-  let timer: ReturnType<typeof setTimeout> | undefined;
   try {
-    const result = await Promise.race([
-      cachedQuery({
-        query: GET_CATEGORY_MIN_PRICE_QUERY,
-        variables: {
-          filters,
-          discountedFilters: { ...filters, discount: { gt: 0 } }
-        }
-      }),
-      new Promise<null>((resolve) => {
-        timer = setTimeout(() => resolve(null), timeoutMs);
-      })
-    ]);
+    const result = await cachedQuery({
+      query: GET_CATEGORY_MIN_PRICE_QUERY,
+      variables: {
+        filters,
+        discountedFilters: { ...filters, discount: { gt: 0 } }
+      }
+    });
     const prices = [
       ...(result?.data?.cheapest?.data ?? []),
       ...(result?.data?.discounted?.data ?? [])
@@ -48,8 +43,6 @@ export const getCategoryMinPrice = async (
     return prices.length ? Math.min(...prices) : null;
   } catch {
     return null;
-  } finally {
-    clearTimeout(timer);
   }
 };
 

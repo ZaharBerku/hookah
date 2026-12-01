@@ -53,7 +53,7 @@ test("the hookah category quotes hookahs, not shafts", async () => {
   });
 });
 
-test("no data, a failure or a slow answer gives no price", async () => {
+test("no data or a failure gives no price", async () => {
   const empty = setUp(async () => ({
     data: { cheapest: { data: [] }, discounted: { data: [priced(0)] } }
   }));
@@ -62,8 +62,25 @@ test("no data, a failure or a slow answer gives no price", async () => {
     throw new Error("strapi down");
   });
   assert.equal(await failing.getCategoryMinPrice("coal"), null);
-  const slow = setUp(() => new Promise(() => {}));
-  assert.equal(await slow.getCategoryMinPrice("coal", 10), null);
+});
+
+test("a slow answer still yields the price instead of being abandoned", async () => {
+  const slow = setUp(
+    () =>
+      new Promise((resolve) =>
+        setTimeout(
+          () =>
+            resolve({
+              data: {
+                cheapest: { data: [priced(300)] },
+                discounted: { data: [] }
+              }
+            }),
+          2500
+        )
+      )
+  );
+  assert.equal(await slow.getCategoryMinPrice("coal"), 300);
 });
 
 for (const [locale, word] of [

@@ -143,6 +143,10 @@ const CheckoutPage = observer(() => {
         toast.error(t("CheckOut.rateLimited"));
       } else if (result.error === "ORDER_CANCELLED") {
         toast.error(t("CheckOut.previousCancelled"));
+      } else if (result.error === "ORDER_COMPLETED") {
+        toast.error(
+          t("CheckOut.previousCompleted", { orderId: result.orderId })
+        );
       } else if (result.error === "ORDER_FAILED") {
         toast.error(t("CheckOut.previousFailed"));
       } else if (result.error === "IDEMPOTENCY_CONFLICT") {

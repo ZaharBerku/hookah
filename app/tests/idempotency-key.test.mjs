@@ -24,4 +24,5 @@ test("the key is kept while the earlier attempt is still being processed", () =>
   assert.equal(shouldKeepIdempotencyKey(409, "ORDER_IN_PROGRESS"), true);
   assert.equal(shouldKeepIdempotencyKey(409, "IDEMPOTENCY_CONFLICT"), false);
   assert.equal(shouldKeepIdempotencyKey(409, "ORDER_FAILED"), false);
+  assert.equal(shouldKeepIdempotencyKey(409, "ORDER_COMPLETED"), false);
 });

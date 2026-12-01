@@ -777,6 +777,33 @@ test("orders that are still reserving give their slot back and conflicts keep it
   assert.deepEqual(state, { acquired: 2, released: 1 });
 });
 
+test("a replay of a completed order asks for a new order instead of confirming the old one", async () => {
+  for (const status of ["Виконано", "Vikonano"]) {
+    calls = [];
+    lookupResponse = {
+      data: {
+        orders: {
+          data: [
+            storedOrder({
+              status,
+              createdAt: "2025-12-21T03:04:05.000Z",
+              notifiedAt: "2025-12-21T03:04:06.000Z"
+            }).data.createOrder.data
+          ]
+        }
+      }
+    };
+    assert.deepEqual(await placeOrder(request(), deps()), {
+      status: 409,
+      body: { error: "ORDER_COMPLETED", orderId: "7" }
+    });
+    assert.equal(created().length, 0);
+  }
+  assert.deepEqual(messages, []);
+  assert.deepEqual(claims, []);
+  assert.deepEqual(marked, []);
+});
+
 test("a replay of a cancelled order is rejected without notifying or creating", async () => {
   for (const status of ["Скасовано", "Skasovano"]) {
     lookupResponse = {

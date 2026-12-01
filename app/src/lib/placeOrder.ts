@@ -17,6 +17,7 @@ export const MAX_ORDER_ITEMS = 20;
 const SWEEP_LIMIT = 2;
 // Strapi GraphQL answers with the transliterated enum name, the database keeps the label.
 const CANCELLED_STATUSES = new Set(["Скасовано", "Skasovano"]);
+const COMPLETED_STATUSES = new Set(["Виконано", "Vikonano"]);
 const RESERVATION_WINDOW_MS = 2 * 60 * 1000;
 const phoneRegex = /^(\+380)\s\d{2}\s\d{3}\s\d{2}\s\d{2}$/;
 
@@ -239,6 +240,9 @@ export const placeOrder = async (
       createdAt
     } = existing.attributes;
     if (CANCELLED_STATUSES.has(status)) return fail(409, "ORDER_CANCELLED");
+    if (COMPLETED_STATUSES.has(status)) {
+      return fail(409, "ORDER_COMPLETED", { orderId: String(existing.id) });
+    }
     if (stockReserved !== true) {
       const age =
         (deps.now?.() ?? new Date()).getTime() - new Date(createdAt).getTime();

@@ -1,5 +1,6 @@
 /** @type {import('next').NextConfig} */
 import createNextIntlPlugin from "next-intl/plugin";
+import { fileURLToPath } from "node:url";
 
 import { legacyRedirects } from "./redirects.mjs";
 
@@ -28,6 +29,15 @@ const nextConfig = {
 
     fileLoaderRule.exclude = /\.svg$/i;
 
+    config.module.rules.push({
+      test: /\.inline-css$/,
+      use: [
+        fileURLToPath(
+          new URL("./scripts/inline-css-loader.cjs", import.meta.url)
+        )
+      ]
+    });
+
     return config;
   },
   images: {
@@ -35,6 +45,16 @@ const nextConfig = {
       "strapi-hookah-images.s3.us-east-1.amazonaws.com",
       "d2l5za98n7intq.cloudfront.net"
     ]
+  },
+  async headers() {
+    return [
+      {
+        source: "/fonts/:file*",
+        headers: [
+          { key: "Cache-Control", value: "public, max-age=31536000, immutable" }
+        ]
+      }
+    ];
   },
   async redirects() {
     return legacyRedirects;

@@ -9,8 +9,6 @@ import { SpeedInsights } from "@vercel/speed-insights/next";
 import { NextIntlClientProvider } from "next-intl";
 import { getMessages } from "next-intl/server";
 import { getTranslations, unstable_setRequestLocale } from "next-intl/server";
-import { Inter } from "next/font/google";
-import localFont from "next/font/local";
 import NextTopLoader from "nextjs-toploader";
 import { ReactNode } from "react";
 import { Toaster } from "react-hot-toast";
@@ -20,19 +18,6 @@ import { pickClientMessages } from "@/lib/clientMessages";
 import { getLocale } from "@/utils/helpers";
 import { locales } from "@/utils/navigation";
 import { JsonLd, siteJsonLd } from "@/utils/seo/jsonLd";
-
-const inter = Inter({
-  subsets: ["cyrillic", "latin"],
-  variable: "--font-inter"
-});
-// Inter's hryvnia sign on its own, so prices do not pull the whole latin-ext subset.
-const hryvnia = localFont({
-  src: "../../assets/fonts/inter-hryvnia.woff2",
-  weight: "100 900",
-  variable: "--font-hryvnia",
-  adjustFontFallback: false,
-  declarations: [{ prop: "unicode-range", value: "U+20B4" }]
-});
 
 export default async function RootLayout({
   children,
@@ -50,10 +35,7 @@ export default async function RootLayout({
   return (
     <html lang={locale} suppressHydrationWarning>
       <AnalyticSetup locale={locale} />
-      <body
-        data-age-gate=""
-        className={`${inter.variable} ${hryvnia.variable}`}
-      >
+      <body data-age-gate="">
         <AgeGate locale={locale} />
         {siteJsonLd({
           locale,

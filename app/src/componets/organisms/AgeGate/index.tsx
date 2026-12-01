@@ -21,7 +21,7 @@ const AgeGate = async ({ locale }: AgeGateProps) => {
         <style dangerouslySetInnerHTML={{ __html: AGE_GATE_NOSCRIPT_STYLE }} />
       </noscript>
       <div id={AGE_GATE_ID}>
-        <div className="fixed inset-0 backdrop-blur-md bg-black bg-opacity-20 z-[1000]"></div>
+        <div className="fixed inset-0 bg-black/60 z-[1000]"></div>
         <div className="fixed left-1/2 top-1/2 w-full flex justify-center items-center px-4 -translate-x-1/2 -translate-y-1/2 z-[1001]">
           <div
             className="w-11/12 md:w-full py-6 px-8 md:px-12 md:py-8 relative rounded-3xl bg-white overflow-auto flex flex-col items-center w-full gap-6 max-w-148"

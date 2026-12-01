@@ -1090,7 +1090,10 @@ for (const dialect of dialects) {
       await assertRejected(updateOrder(id, { status: null }), "INVALID_ORDER");
       assert.equal(await statusOf(id), PROCESSING);
       await updateOrder(id, { status: CANCELLED });
-      for (const extra of [{}, { order: [{ ...data.order[0], quantity: 1 }] }]) {
+      for (const extra of [
+        {},
+        { order: [{ ...data.order[0], quantity: 1 }] },
+      ]) {
         await assertRejected(
           updateOrder(id, { status: null, ...extra }),
           "INVALID_ORDER"

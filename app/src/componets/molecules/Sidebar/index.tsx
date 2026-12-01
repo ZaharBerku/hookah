@@ -12,10 +12,13 @@ import {
   Dispatch,
   SetStateAction,
   useEffect,
+  useId,
+  useRef,
   MouseEvent
 } from "react";
 
 import { useStores } from "@/hooks";
+import { useDialogFocus } from "@/hooks/useDialogFocus";
 import { getSelectObject } from "@/utils/helpers";
 import { useRouter } from "@/utils/navigation";
 import { NavListType } from "@/utils/types";
@@ -40,6 +43,7 @@ const BackItem = ({
 }) => {
   return (
     <button
+      type="button"
       onClick={handleBack}
       className="flex items-center gap-2 text-black text-xl font-bold"
     >
@@ -62,10 +66,12 @@ const NavList: FC<NavListProps> = ({
   handleClose
 }) => {
   const router = useRouter();
+  const t = useTranslations("A11y");
   const handleTouchEnd =
     (item: NavListType) => (event: TouchEvent<HTMLLIElement>) => {
       event.stopPropagation();
       if (item.list) {
+        event.preventDefault();
         setSelectItem(item);
       }
     };
@@ -108,7 +114,11 @@ const NavList: FC<NavListProps> = ({
                   {item.name}
                 </button>
                 {item.list && (
-                  <button>
+                  <button
+                    type="button"
+                    aria-label={t("openSubmenu", { name: item.name })}
+                    onClick={() => setSelectItem(item)}
+                  >
                     <Icon
                       type="ChevronRightIcon"
                       className={
@@ -129,9 +139,12 @@ const NavList: FC<NavListProps> = ({
 const Sidebar: FC<SidebarProps> = observer(({ isCloseBanner }) => {
   const [selectItem, setSelectItem] = useState<NavListType | null>(null);
   const t = useTranslations("Nav");
+  const tA11y = useTranslations("A11y");
   const navList = t.raw("menu");
   const [open, setOpen] = useState<boolean>(false);
   const { banner } = useStores();
+  const menuId = useId();
+  const dialogRef = useRef<HTMLElement>(null);
 
   const handleClose = () => {
     setOpen(false);
@@ -152,6 +165,8 @@ const Sidebar: FC<SidebarProps> = observer(({ isCloseBanner }) => {
     });
   };
 
+  useDialogFocus(dialogRef, open, handleClose);
+
   useEffect(() => {
     if (open) {
       document.body.style.overflow = "hidden";
@@ -166,15 +181,25 @@ const Sidebar: FC<SidebarProps> = observer(({ isCloseBanner }) => {
   return (
     <>
       <button
+        type="button"
         onClick={handleToggle}
+        aria-label={tA11y(open ? "closeMenu" : "openMenu")}
+        aria-expanded={open}
+        aria-controls={menuId}
         className="w-11 h-11 flex flex-col gap-1 justify-center md:hidden after:rounded-full before:rounded-full after:bg-black before:bg-black items-center after:h-0.5 after:w-6 before:w-6 before:h-0.5"
       >
         <span className="w-6 h-0.5 rounded-full bg-black" />
       </button>
 
       <aside
+        id={menuId}
+        ref={dialogRef}
+        tabIndex={-1}
+        role={open ? "dialog" : undefined}
+        aria-modal={open ? true : undefined}
+        aria-label={open ? tA11y("menu") : undefined}
         className={cx(
-          "fixed -translate-x-full block md:hidden transition-all duration-500 inset-0 bg-light-dark z-50",
+          "fixed -translate-x-full block md:hidden transition-all duration-500 inset-0 bg-light-dark z-50 outline-none",
           banner.isCloseBanner || isCloseBanner ? "top-0" : "top-15",
           {
             "translate-x-0": open
@@ -189,12 +214,16 @@ const Sidebar: FC<SidebarProps> = observer(({ isCloseBanner }) => {
               ) : (
                 <Logo type="LogoWithNameBlackIcon" />
               )}
-              <button onClick={handleToggle}>
+              <button
+                type="button"
+                onClick={handleToggle}
+                aria-label={tA11y("closeMenu")}
+              >
                 <Icon type="CloseIcon" className="fill-black w-6 h-6" />
               </button>
             </div>
 
-            <nav>
+            <nav aria-label={tA11y("menu")}>
               <NavList
                 list={navList}
                 selectItem={selectItem}

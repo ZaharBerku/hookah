@@ -3,7 +3,7 @@
 import { Modal, Button } from "@/componets/atoms";
 import { observer } from "mobx-react-lite";
 import { useTranslations } from "next-intl";
-import { FC } from "react";
+import { FC, useId } from "react";
 
 import { useStores } from "@/hooks";
 
@@ -15,6 +15,7 @@ export interface ModalDeleteProductFromCartProps {
 
 const ModalDeleteProductFromCart: FC<ModalDeleteProductFromCartProps> =
   observer(({ open, onClose, data }) => {
+    const titleId = useId();
     const { cart } = useStores();
     const t = useTranslations("ModalDeleteProductFromCart");
     const { title, action } = data;
@@ -30,6 +31,7 @@ const ModalDeleteProductFromCart: FC<ModalDeleteProductFromCartProps> =
 
     return (
       <Modal
+        labelledBy={titleId}
         classes={{
           container: "flex flex-col w-full gap-6 max-w-2xl",
           background: "!z-[1099]",
@@ -39,7 +41,7 @@ const ModalDeleteProductFromCart: FC<ModalDeleteProductFromCartProps> =
         onClose={onClose}
       >
         <Modal.Header onClose={onClose}>
-          <h3 className="text-black text-xl text-center font-bold">
+          <h3 id={titleId} className="text-black text-xl text-center font-bold">
             {title || t("confirmation")}
           </h3>
         </Modal.Header>

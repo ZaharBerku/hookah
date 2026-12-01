@@ -2,7 +2,7 @@
 
 import { Modal } from "@/componets/atoms";
 import { Filter } from "@/componets/organisms";
-import { FC, PropsWithChildren } from "react";
+import { FC, PropsWithChildren, useId } from "react";
 
 export interface ModalFilterProps extends PropsWithChildren {
   onClose: () => void;
@@ -11,8 +11,10 @@ export interface ModalFilterProps extends PropsWithChildren {
 }
 
 const ModalFilter: FC<ModalFilterProps> = ({ open, onClose, data }) => {
+  const titleId = useId();
   return (
     <Modal
+      labelledBy={titleId}
       classes={{
         container:
           "flex flex-col w-full gap-6 max-w-full rounded-none h-[100dvh] max-h-full !px-0 overflow-hidden",
@@ -28,7 +30,9 @@ const ModalFilter: FC<ModalFilterProps> = ({ open, onClose, data }) => {
         }}
         onClose={onClose}
       >
-        <h3 className="text-black text-xl text-center font-bold">Фільтри</h3>
+        <h3 id={titleId} className="text-black text-xl text-center font-bold">
+          Фільтри
+        </h3>
       </Modal.Header>
       <Modal.Body>
         <Filter

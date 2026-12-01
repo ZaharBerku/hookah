@@ -6,7 +6,7 @@ import clsx from "clsx";
 import { observer } from "mobx-react-lite";
 import { useTranslations } from "next-intl";
 import dynamic from "next/dynamic";
-import { FC, useEffect } from "react";
+import { FC, useEffect, useId } from "react";
 
 import { useStores } from "@/hooks";
 import { modalNames } from "@/utils/variables";
@@ -24,6 +24,7 @@ export interface ModalProductAddToCartProps {
 
 const ModalProductAddToCart: FC<ModalProductAddToCartProps> = observer(
   ({ open, onClose, data }) => {
+    const titleId = useId();
     const t = useTranslations();
     const { cart, modal } = useStores();
     const { loading, refetchProductsInTheCart } = cart;
@@ -50,6 +51,7 @@ const ModalProductAddToCart: FC<ModalProductAddToCartProps> = observer(
 
     return (
       <Modal
+        labelledBy={titleId}
         classes={{
           container: "flex flex-col w-full gap-6 max-w-2xl"
         }}
@@ -80,7 +82,7 @@ const ModalProductAddToCart: FC<ModalProductAddToCartProps> = observer(
           >
             {t("Button.DeleteAll.text")}
           </Button>
-          <h3 className="text-black text-xl text-center font-bold">
+          <h3 id={titleId} className="text-black text-xl text-center font-bold">
             {t("ModalProductAddToCart.product-add-to-cart")}
           </h3>
         </Modal.Header>
@@ -108,7 +110,7 @@ const ModalProductAddToCart: FC<ModalProductAddToCartProps> = observer(
             <span className="text-lg font-bold">
               {t("ModalProductAddToCart.common-sum")}:
             </span>{" "}
-            <span className="text-primary font-bold text-base-xl-serif">
+            <span className="text-primary-text font-bold text-base-xl-serif">
               ₴{cart.amountWithDiscount}
             </span>
           </div>

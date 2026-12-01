@@ -9,9 +9,8 @@ import { adminClient, startStrapi } from "./support/strapi.mjs";
 const require = createRequire(import.meta.url);
 const {
   ERRORS,
-  REPEAT_WINDOW,
   refreshStorefront,
-  refreshStorefrontOnce,
+  refreshStorefrontCoalesced,
 } = require("../src/storefront/refresh.js");
 const { TOOL_NAME, registerStorefrontMcpTool } = require("../src/storefront/mcp-tool.js");
 
@@ -192,26 +191,74 @@ describe("refreshStorefront", () => {
     });
   });
 
-  test("repeated clicks share one request", async () => {
+  test("sequential calls each reach the storefront", async () => {
     const strapi = configured();
-    stub.onRequest(() => sleep(50));
-    const [first, second] = await Promise.all([
-      refreshStorefrontOnce(strapi),
-      refreshStorefrontOnce(strapi),
-    ]);
-    const third = await refreshStorefrontOnce(strapi);
-    assert.equal(stub.requests.length, 1);
-    assert.deepEqual(first, second);
-    assert.deepEqual(third, first);
+    await refreshStorefrontCoalesced(strapi);
+    await refreshStorefrontCoalesced(strapi);
+    assert.equal(stub.requests.length, 2);
+  });
 
-    const window = REPEAT_WINDOW.ms;
-    REPEAT_WINDOW.ms = 0;
-    try {
-      await refreshStorefrontOnce(strapi);
-      assert.equal(stub.requests.length, 2);
-    } finally {
-      REPEAT_WINDOW.ms = window;
+  test("a burst runs the current refresh plus one that starts after it", async () => {
+    const strapi = configured();
+    const timeline = [];
+    stub.onRequest(async () => {
+      timeline.push(["start", stub.requests.length]);
+      await sleep(80);
+      timeline.push(["end", stub.requests.length]);
+    });
+    const first = refreshStorefrontCoalesced(strapi);
+    await sleep(10);
+    const burst = Array.from({ length: 5 }, () => refreshStorefrontCoalesced(strapi));
+    const results = await Promise.all([first, ...burst]);
+    assert.equal(stub.requests.length, 2);
+    assert.deepEqual(timeline, [
+      ["start", 1],
+      ["end", 1],
+      ["start", 2],
+      ["end", 2],
+    ]);
+    for (const result of results) {
+      assert.deepEqual(result, { ok: true, status: 200, revalidatedAt: "2026-12-01T10:00:00.000Z" });
     }
+    assert.ok(burst.every((promise) => promise === burst[0]));
+
+    await refreshStorefrontCoalesced(strapi);
+    assert.equal(stub.requests.length, 3);
+  });
+
+  test("a call made during the follow-up refresh gets another one after it", async () => {
+    const strapi = configured();
+    stub.onRequest(() => sleep(60));
+    const first = refreshStorefrontCoalesced(strapi);
+    await sleep(10);
+    const second = refreshStorefrontCoalesced(strapi);
+    await first;
+    await sleep(10);
+    const third = refreshStorefrontCoalesced(strapi);
+    assert.notEqual(third, second);
+    await Promise.all([second, third]);
+    assert.equal(stub.requests.length, 3);
+  });
+
+  test("a failing refresh in flight does not block the follow-up", async () => {
+    const strapi = configured();
+    let calls = 0;
+    stub.onRequest(() => sleep(50));
+    stub.respondWith((_request, response) => {
+      calls += 1;
+      response.writeHead(calls === 1 ? 500 : 200, { "content-type": "application/json" });
+      response.end(JSON.stringify({ revalidatedAt: "2026-12-01T11:00:00.000Z" }));
+    });
+    const first = refreshStorefrontCoalesced(strapi);
+    await sleep(10);
+    const second = refreshStorefrontCoalesced(strapi);
+    assert.deepEqual(await first, { ok: false, status: 500, error: ERRORS.badStatus });
+    assert.deepEqual(await second, {
+      ok: true,
+      status: 200,
+      revalidatedAt: "2026-12-01T11:00:00.000Z",
+    });
+    assert.equal(stub.requests.length, 2);
   });
 });
 
@@ -278,7 +325,6 @@ describe("storefront refresh in a running Strapi", () => {
   let strapi;
   let f;
   let admin;
-  let window;
 
   before(async () => {
     stub = await startStub();
@@ -295,13 +341,10 @@ describe("storefront refresh in a running Strapi", () => {
     strapi = app.strapi;
     f = createOrderFixtures(strapi);
     admin = await adminClient(strapi, app.url);
-    window = REPEAT_WINDOW.ms;
-    REPEAT_WINDOW.ms = 0;
   });
   beforeEach(() => stub.reset());
   afterEach(() => strapi.db.settleTransactionHooks());
   after(async () => {
-    REPEAT_WINDOW.ms = window;
     await app?.stop();
     await stub?.close();
   });
@@ -380,19 +423,132 @@ describe("storefront refresh in a running Strapi", () => {
     });
   });
 
+  const captureWarnings = () => {
+    const warnings = [];
+    const warn = strapi.log.warn;
+    strapi.log.warn = (...args) => warnings.push(args.join(" "));
+    return { warnings, restore: () => (strapi.log.warn = warn) };
+  };
+
+  describe("order creation", () => {
+    test("a committed create refreshes once, after the order and its stock are saved", async () => {
+      const coal = await f.catalog.coal();
+      await settled();
+      stub.reset();
+      const seen = [];
+      stub.onRequest(async () => {
+        const latest = await f.orders().orderBy("id", "desc").first();
+        seen.push({ id: latest.id, reserved: Boolean(latest.stock_reserved), stock: await f.stock(coal) });
+      });
+      const order = await f.createOrder([{ compositeId: coal.compositeId, quantity: 1 }]);
+      await settled();
+      assert.equal(stub.requests.length, 1);
+      assert.deepEqual(seen, [{ id: order.id, reserved: true, stock: [1, 1, 1, 1] }]);
+    });
+
+    test("no refresh when a create fails, reserves nothing or is rolled back", async () => {
+      const coal = await f.catalog.coal();
+      const key = `key-${randomUUID()}`;
+      await f.createOrder([{ compositeId: coal.compositeId, quantity: 1 }], { idempotencyKey: key });
+      await settled();
+      stub.reset();
+      const orders = await f.orderCount();
+
+      await assert.rejects(
+        f.createOrder([{ compositeId: coal.compositeId, quantity: 5 }]),
+        (error) => error.details?.code === "OUT_OF_STOCK"
+      );
+      await assert.rejects(
+        f.createOrder([{ compositeId: coal.compositeId, quantity: 0 }]),
+        (error) => error.details?.code === "INVALID_ORDER"
+      );
+      await assert.rejects(
+        f.createOrder([{ compositeId: coal.compositeId, quantity: 1 }], { idempotencyKey: key })
+      );
+      await assert.rejects(
+        strapi.db.transaction(async () => {
+          await f.createOrder([{ compositeId: coal.compositeId, quantity: 1 }]);
+          throw new Error("roll back the caller");
+        }),
+        /roll back the caller/
+      );
+      assert.equal(await f.orderCount(), orders);
+      assert.deepEqual(await f.stock(coal), [1, 1, 1, 1]);
+
+      const cancelled = await f.createOrder([{ compositeId: coal.compositeId, quantity: 1 }], {
+        orderStatus: CANCELLED,
+      });
+      assert.equal(await f.isReserved(cancelled), false);
+      await noRefreshArrives();
+    });
+
+    test("a failing or hanging refresh neither delays nor changes the create", async () => {
+      const coal = await f.catalog.coal();
+      await settled();
+      stub.reset();
+      const { warnings, restore } = captureWarnings();
+      try {
+        stub.onRequest(() => sleep(2500));
+        const startedAt = Date.now();
+        const order = await f.createOrder([{ compositeId: coal.compositeId, quantity: 1 }]);
+        assert.ok(Date.now() - startedAt < 1000, "the create waited for the storefront");
+        assert.ok(order.id);
+        assert.equal(await f.isReserved(order), true);
+        await settled();
+
+        stub.reset();
+        stub.status(500);
+        const second = await f.createOrder([{ compositeId: coal.compositeId, quantity: 1 }]);
+        assert.equal(await f.isReserved(second), true);
+        await settled();
+      } finally {
+        restore();
+      }
+      assert.deepEqual(await f.stock(coal), [0, 0, 0, 0]);
+      assert.deepEqual(warnings, [
+        "Storefront refresh after a new order failed: TIMEOUT",
+        "Storefront refresh after a new order failed: BAD_STATUS (HTTP 500)",
+      ]);
+    });
+
+    test("orders still save when the transaction offers no commit hook", async () => {
+      const coal = await f.catalog.coal();
+      await settled();
+      stub.reset();
+      const transaction = strapi.db.transaction;
+      strapi.db.transaction = (cb) => {
+        const fromOrderStock = new Error().stack.includes("order-stock.js");
+        return cb && fromOrderStock
+          ? transaction.call(strapi.db, (params) => cb({ ...params, onCommit: undefined }))
+          : transaction.call(strapi.db, cb);
+      };
+      const { warnings, restore } = captureWarnings();
+      try {
+        const order = await f.createOrder([{ compositeId: coal.compositeId, quantity: 1 }]);
+        assert.equal(await f.isReserved(order), true);
+        await f.updateOrder(order, { orderStatus: CANCELLED });
+        assert.equal(await f.statusOf(order), CANCELLED);
+      } finally {
+        strapi.db.transaction = transaction;
+        restore();
+      }
+      assert.deepEqual(await f.stock(coal), [2, 2, 2, 2]);
+      assert.equal(warnings.length, 2);
+      for (const warning of warnings) assert.match(warning, /was not scheduled/);
+      await noRefreshArrives();
+    });
+  });
+
   describe("order status changes", () => {
     const orderOf = async (quantity = 1) => {
       const coal = await f.catalog.coal();
       const order = await f.createOrder([{ compositeId: coal.compositeId, quantity }], {
         phoneNumber: "+380000000000",
       });
+      await settled();
+      stub.reset();
       return { coal, order };
     };
-
-    test("creating an order does not refresh", async () => {
-      await orderOf();
-      await noRefreshArrives();
-    });
 
     test("cancel and restore refresh once each, after the order is saved", async () => {
       const { coal, order } = await orderOf();
@@ -425,6 +581,8 @@ describe("storefront refresh in a running Strapi", () => {
       stub.reset();
 
       const other = await f.createOrder([{ compositeId: coal.compositeId, quantity: 1 }]);
+      await settled();
+      stub.reset();
       await assert.rejects(f.updateOrder(order, { orderStatus: PROCESSING }), /Cannot restore the order/);
       assert.equal(await f.statusOf(order), CANCELLED);
 
@@ -442,10 +600,7 @@ describe("storefront refresh in a running Strapi", () => {
 
     test("a failing refresh is only logged and never holds the order update", async () => {
       const { coal, order } = await orderOf();
-      await settled();
-      const warnings = [];
-      const warn = strapi.log.warn;
-      strapi.log.warn = (...args) => warnings.push(args.join(" "));
+      const { warnings, restore } = captureWarnings();
       try {
         stub.onRequest(() => sleep(2500));
         const startedAt = Date.now();
@@ -461,7 +616,7 @@ describe("storefront refresh in a running Strapi", () => {
         await settled();
         assert.equal(await f.statusOf(order), PROCESSING);
       } finally {
-        strapi.log.warn = warn;
+        restore();
       }
       assert.deepEqual(warnings, [
         "Storefront refresh after an order status change failed: TIMEOUT",

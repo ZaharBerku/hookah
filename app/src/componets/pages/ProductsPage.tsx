@@ -22,6 +22,7 @@ import {
 import toast from "react-hot-toast";
 
 import { useGetAllSearchParams, useProductListCache } from "@/hooks";
+import { useListPage } from "@/hooks/useListPage";
 import { usePageHref } from "@/hooks/usePageHref";
 import { useRunQuery } from "@/hooks/useRunQuery";
 import {
@@ -80,6 +81,7 @@ const ProductsPage: FC<ProductsPageProps> = ({
 
   const runQuery = useRunQuery();
   const pageHref = usePageHref();
+  const listPage = useListPage();
   const pendingScrollRef = useRef<number | null>(null);
   const latestRequest = useRef(0);
   const listCacheKey = useRef<string | undefined>(undefined);
@@ -120,7 +122,7 @@ const ProductsPage: FC<ProductsPageProps> = ({
   };
 
   const fetchFilterProduct = useCallback(
-    async (values?: any) => {
+    async (values?: any, page = 1) => {
       setIsLoadingProducts(true);
       const request = ++latestRequest.current;
       const cacheKey = readCacheKey.current();
@@ -136,7 +138,8 @@ const ProductsPage: FC<ProductsPageProps> = ({
             type: { slugType: { eq: type } },
             ...defaultFilter,
             ...values
-          }
+          },
+          page
         });
         if (request !== latestRequest.current) return;
         listCacheKey.current = cacheKey;
@@ -207,6 +210,7 @@ const ProductsPage: FC<ProductsPageProps> = ({
               fetchPaginationProduct={fetchPaginationProduct}
               paginationData={paginationMeta}
               pageHref={pageHref}
+              currentPage={listPage}
             />
           )}
         </WrapperProductWithFilter>

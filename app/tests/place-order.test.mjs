@@ -203,7 +203,7 @@ test("creates the order from database ids and notifies from the stored order", a
     phoneNumber: "+380 67 123 45 67",
     address: "Kyiv",
     department: "Branch 1",
-    order: [{ id: "1", compositeId: "10-bamboo", odId: 10, quantity: 2 }],
+    order: [{ compositeId: "10-bamboo", odId: 10, quantity: 2 }],
     promocode: null,
     idempotencyKey: "key-1234567890",
     requestHash: bambooHash,
@@ -231,7 +231,7 @@ test("duplicate cart lines are merged before ordering", async () => {
     deps()
   );
   assert.deepEqual(created()[0].variables.data.order, [
-    { id: "1", compositeId: "10-bamboo", odId: 10, quantity: 3 }
+    { compositeId: "10-bamboo", odId: 10, quantity: 3 }
   ]);
 });
 
@@ -532,7 +532,7 @@ test("products without an odId are ordered by compositeId", async () => {
     deps()
   );
   assert.deepEqual(created()[0].variables.data.order, [
-    { id: "3", compositeId: "30-legacy", odId: null, quantity: 1 }
+    { compositeId: "30-legacy", odId: null, quantity: 1 }
   ]);
 });
 
@@ -541,7 +541,7 @@ test("a product that exists only in the other locale can still be ordered", asyn
   const result = await placeOrder(request({ locale: "ru" }), deps());
   assert.equal(result.status, 200);
   assert.deepEqual(created()[0].variables.data.order, [
-    { id: "1", compositeId: "10-bamboo", odId: 10, quantity: 2 }
+    { compositeId: "10-bamboo", odId: 10, quantity: 2 }
   ]);
 });
 

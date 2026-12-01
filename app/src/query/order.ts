@@ -32,7 +32,6 @@ export const GET_ORDER_PRODUCTS_QUERY = gql`
       pagination: { limit: 100 }
     ) {
       data {
-        id
         attributes {
           compositeId
           odId

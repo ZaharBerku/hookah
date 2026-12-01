@@ -659,6 +659,31 @@ test("an order whose stock is not reserved yet is not replayed", async () => {
   assert.equal((await placeOrder(request(), deps())).status, 409);
 });
 
+test("an unreserved order past the reservation window is reported as failed", async () => {
+  const lookupWith = (createdAt) => ({
+    data: {
+      orders: {
+        data: [
+          storedOrder({ stockReserved: false, createdAt }).data.createOrder.data
+        ]
+      }
+    }
+  });
+  lookupResponse = lookupWith("2026-01-02T03:01:04.000Z");
+  assert.deepEqual(await placeOrder(request(), deps()), {
+    status: 409,
+    body: { error: "ORDER_FAILED" }
+  });
+  lookupResponse = lookupWith("2026-01-02T03:03:35.000Z");
+  assert.deepEqual(await placeOrder(request(), deps()), {
+    status: 409,
+    body: { error: "ORDER_IN_PROGRESS" }
+  });
+  assert.equal(created().length, 0);
+  assert.deepEqual(messages, []);
+  assert.deepEqual(claims, []);
+});
+
 test("a duplicate key whose winner is still reserving answers retry-later", async () => {
   let lookups = 0;
   lookupResponse = () => {
@@ -753,16 +778,24 @@ test("orders that are still reserving give their slot back and conflicts keep it
 });
 
 test("a replay of a cancelled order is rejected without notifying or creating", async () => {
-  lookupResponse = {
-    data: {
-      orders: {
-        data: [storedOrder({ status: "Скасовано" }).data.createOrder.data]
+  for (const status of ["Скасовано", "Skasovano"]) {
+    lookupResponse = {
+      data: {
+        orders: {
+          data: [
+            storedOrder({
+              status,
+              stockReserved: false,
+              createdAt: "2025-01-01T00:00:00.000Z"
+            }).data.createOrder.data
+          ]
+        }
       }
-    }
-  };
-  const result = await placeOrder(request(), deps());
-  assert.equal(result.status, 409);
-  assert.equal(result.body.error, "ORDER_CANCELLED");
+    };
+    const result = await placeOrder(request(), deps());
+    assert.equal(result.status, 409);
+    assert.equal(result.body.error, "ORDER_CANCELLED");
+  }
   assert.deepEqual(messages, []);
   assert.ok(!calls.some((call) => call.text.includes("createOrder")));
 });

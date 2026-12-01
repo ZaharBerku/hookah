@@ -15,7 +15,9 @@ import { getAvailableQuantity, MAX_ITEM_QUANTITY } from "@/utils/helpers/stock";
 
 export const MAX_ORDER_ITEMS = 20;
 const SWEEP_LIMIT = 2;
-const CANCELLED_STATUS = "Скасовано";
+// Strapi GraphQL answers with the transliterated enum name, the database keeps the label.
+const CANCELLED_STATUSES = new Set(["Скасовано", "Skasovano"]);
+const RESERVATION_WINDOW_MS = 2 * 60 * 1000;
 const phoneRegex = /^(\+380)\s\d{2}\s\d{3}\s\d{2}\s\d{2}$/;
 
 const text = (max: number) =>
@@ -233,10 +235,18 @@ export const placeOrder = async (
     const {
       requestHash: storedHash,
       stockReserved,
-      status
+      status,
+      createdAt
     } = existing.attributes;
-    if (status === CANCELLED_STATUS) return fail(409, "ORDER_CANCELLED");
-    if (stockReserved !== true) return fail(409, "ORDER_IN_PROGRESS");
+    if (CANCELLED_STATUSES.has(status)) return fail(409, "ORDER_CANCELLED");
+    if (stockReserved !== true) {
+      const age =
+        (deps.now?.() ?? new Date()).getTime() - new Date(createdAt).getTime();
+      return fail(
+        409,
+        age > RESERVATION_WINDOW_MS ? "ORDER_FAILED" : "ORDER_IN_PROGRESS"
+      );
+    }
     const notified = await notifyOrder(existing.attributes, existing.id);
     if (storedHash && storedHash !== requestHash) {
       return fail(409, "IDEMPOTENCY_CONFLICT", {

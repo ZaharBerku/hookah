@@ -53,10 +53,10 @@ const ListCartCard: FC<ListCartCardProps> = observer(
                     compositeId={product.compositeId}
                     image={{
                       src: replaceS3WithCDN(
-                        product.previewImage.data.attributes.url
+                        product.previewImage?.data?.attributes?.url
                       ),
                       alt:
-                        product.previewImage.data?.attributes
+                        product.previewImage?.data?.attributes
                           ?.alternativeText || "product"
                     }}
                     price={product.price}
@@ -64,8 +64,8 @@ const ListCartCard: FC<ListCartCardProps> = observer(
                     name={product.name}
                     href={
                       product?.type?.data?.attributes?.slugType
-                        ? `/${product.category.data.attributes.name}/${product?.type?.data?.attributes?.slugType}/${product.brand.data.attributes.slug}/${product.compositeId}`
-                        : `/${product.category.data.attributes.name}/${product.brand.data.attributes.slug}/${product.compositeId}`
+                        ? `/${product.category?.data?.attributes?.name}/${product?.type?.data?.attributes?.slugType}/${product.brand?.data?.attributes?.slug}/${product.compositeId}`
+                        : `/${product.category?.data?.attributes?.name}/${product.brand?.data?.attributes?.slug}/${product.compositeId}`
                     }
                     availabilityQuantity={available}
                     quantity={quantity}

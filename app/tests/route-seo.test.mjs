@@ -15,7 +15,7 @@ const relation = (attributes) => ({ data: { attributes } });
 const fixture = (category, type) => ({
   attributes: {
     category: relation({ name: category }),
-    type: type ? relation({ slugType: type }) : { data: null },
+    type: type ? relation({ slugType: type }) : null,
     brand: relation({ name: "Test Brand", slug: "test-brand" }),
     compositeId: "123-test-product",
     name: "Test Product",
@@ -192,7 +192,7 @@ for (const [category, type] of [
       [[fixture("tobacco", null)], "123-test-product"],
       [[fixture(category, null)], "123-test-product"],
       [
-        [{ attributes: { ...product.attributes, brand: { data: null } } }],
+        [{ attributes: { ...product.attributes, brand: null } }],
         "123-test-product"
       ]
     ];

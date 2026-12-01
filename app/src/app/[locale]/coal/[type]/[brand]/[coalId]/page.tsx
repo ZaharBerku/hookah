@@ -44,8 +44,10 @@ export default async function CoalProduct({
     namespace: "Coal.Product.Metadata"
   });
   const product = entry.attributes;
-  const imageUrl = replaceS3WithCDN(product.previewImage.data.attributes.url);
-  const brandName = product.brand.data.attributes.name;
+  const imageUrl = replaceS3WithCDN(
+    product.previewImage?.data?.attributes?.url
+  );
+  const brandName = product.brand?.data?.attributes?.name;
   const [category, type, brand, id] = path;
   const homeUrl = buildAlternates(locale, "").canonical;
   const categoryUrl = `${homeUrl}/${category}`;
@@ -164,7 +166,7 @@ export async function generateMetadata({ params }: { params: ProductParams }) {
   const locale = getLocale(params);
   const { entry, path } = await getCoalProduct(params);
   const product = entry.attributes;
-  const image = replaceS3WithCDN(product.previewImage.data.attributes.url);
+  const image = replaceS3WithCDN(product.previewImage?.data?.attributes?.url);
   const alternates = buildAlternates(locale, path.join("/"));
   const t = await getTranslations({
     locale,

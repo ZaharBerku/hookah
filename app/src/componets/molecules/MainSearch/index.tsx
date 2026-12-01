@@ -25,17 +25,17 @@ const MainSearch = () => {
     onCompleted: (result) => {
       const data = result?.products?.data?.map((item: any) => ({
         image: replaceS3WithCDN(
-          item.attributes.previewImage.data.attributes.url
+          item.attributes.previewImage?.data?.attributes?.url
         ),
         alt:
-          item.attributes.previewImage.data.attributes.alternativeText ||
+          item.attributes.previewImage?.data?.attributes?.alternativeText ||
           "product",
         price: item.attributes.price,
         discount: item.attributes.discount,
         label: item.attributes.name,
         value: item.attributes?.type?.data?.attributes?.slugType
-          ? `/${item.attributes.category.data.attributes.name}/${item.attributes?.type?.data?.attributes?.slugType}/${item.attributes.brand.data.attributes.slug}/${item.attributes.compositeId}`
-          : `/${item.attributes.category.data.attributes.name}/${item.attributes.brand.data.attributes.slug}/${item.attributes.compositeId}`
+          ? `/${item.attributes.category?.data?.attributes?.name}/${item.attributes?.type?.data?.attributes?.slugType}/${item.attributes.brand?.data?.attributes?.slug}/${item.attributes.compositeId}`
+          : `/${item.attributes.category?.data?.attributes?.name}/${item.attributes.brand?.data?.attributes?.slug}/${item.attributes.compositeId}`
       }));
 
       setData(data || []);

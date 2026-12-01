@@ -16,8 +16,8 @@ const TobaccoProductPage: FC<TobaccoProductPagePorps> = ({ data, loading }) => {
 
   const defaultText: { [key: string]: string } = {
     [data?.attributes?.compositeId]: data?.attributes?.name,
-    [data?.attributes?.brand?.data.attributes.slug]:
-      data?.attributes?.brand?.data.attributes.name
+    [data?.attributes?.brand?.data?.attributes?.slug]:
+      data?.attributes?.brand?.data?.attributes?.name
   };
   return (
     <WrapperWithBreadcrumb

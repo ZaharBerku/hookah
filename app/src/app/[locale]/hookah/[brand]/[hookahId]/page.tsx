@@ -36,8 +36,10 @@ export default async function HookahProduct({
   const product = data?.products?.data?.[0]?.attributes;
   const path = getProductPath(product);
   if (path?.[0] !== "hookah") notFound();
-  const imageUrl = replaceS3WithCDN(product.previewImage.data.attributes.url);
-  const brandName = product.brand.data.attributes.name;
+  const imageUrl = replaceS3WithCDN(
+    product.previewImage?.data?.attributes?.url
+  );
+  const brandName = product.brand?.data?.attributes?.name;
   const [, slugBrand] = path;
   const productUrl = `${process.env.NEXT_PUBLIC_BASE_URL}/${locale}/${path.join("/")}`;
   const additionalInfo = product?.details?.map(({ key, value }: any) => ({
@@ -160,7 +162,7 @@ export async function generateMetadata({
   const product = data?.products?.data?.[0]?.attributes;
   const path = getProductPath(product);
   if (path?.[0] !== "hookah") notFound();
-  const image = replaceS3WithCDN(product.previewImage.data.attributes.url);
+  const image = replaceS3WithCDN(product.previewImage?.data?.attributes?.url);
   const t = await getTranslations({
     locale,
     namespace: "Hookah.Product.Metadata"

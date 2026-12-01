@@ -145,7 +145,7 @@ export class Cart {
         { attributes }: any
       ) => {
         const { price, discount, compositeId, category } = attributes;
-        const currentCategory = category.data.attributes.name;
+        const currentCategory = category?.data?.attributes?.name;
         const promocodeCategories = this.promocode?.categories?.data?.map(
           (item: any) => item.attributes.name
         );

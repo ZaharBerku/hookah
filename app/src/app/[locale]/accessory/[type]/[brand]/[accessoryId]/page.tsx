@@ -45,7 +45,7 @@ export async function generateMetadata({ params }: { params: ProductParams }) {
   const locale = getLocale(params);
   const { entry, path } = await getAccessoryProduct(params);
   const product = entry.attributes;
-  const image = replaceS3WithCDN(product.previewImage.data.attributes.url);
+  const image = replaceS3WithCDN(product.previewImage?.data?.attributes?.url);
   const alternates = buildAlternates(locale, path.join("/"));
   const t = await getTranslations({
     locale,

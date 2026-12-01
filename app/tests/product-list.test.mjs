@@ -99,9 +99,9 @@ test("a slow query gives no initial list and is not aborted, so it can still fil
 
 test("products a card cannot render give no initial list", async () => {
   for (const broken of [
-    product("3", { brand: { data: null } }),
+    product("3", { brand: null }),
     product("3", { category: null }),
-    product("3", { previewImage: { data: null } }),
+    product("3", { previewImage: null }),
     { id: "3" }
   ]) {
     const { getInitialProductList } = setUp(async () => ({

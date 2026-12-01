@@ -1,0 +1,87 @@
+import assert from "node:assert/strict";
+import { resolve } from "node:path";
+import { test } from "node:test";
+
+import { appRequire, createLoader, src } from "./support/load-tsx.mjs";
+
+const React = appRequire("react");
+const { renderToStaticMarkup } = appRequire("react-dom/server");
+
+const relation = (attributes) => ({ data: { attributes } });
+
+test("a card links without a type when Strapi returns the empty relation as null", () => {
+  const links = [];
+  const Card = createLoader({
+    "@/utils/helpers": { isInStock: () => true, saveScrollTarget: () => {} },
+    "@/utils/navigation": {
+      Link: ({ href, children }) => {
+        links.push(href);
+        return React.createElement("a", { href }, children);
+      }
+    },
+    "./CardBody": { CardBody: () => null },
+    "./CardFooter": { CardFooter: () => null },
+    "./CardHeader": {
+      CardHeader: ({ image }) =>
+        React.createElement("img", { src: image.src, alt: image.alt })
+    },
+    "./DisabledCape": { DisabledCape: () => null }
+  })(resolve(src, "componets/organisms/Card/index.tsx")).default;
+
+  const card = (attributes) => ({
+    id: "1",
+    attributes: {
+      name: "Molfar Pear",
+      compositeId: "7-molfar-pear",
+      numberOf: 3,
+      category: relation({ name: "tobacco" }),
+      brand: relation({ slug: "molfar" }),
+      previewImage: relation({ url: "/pear.webp", alternativeText: "Pear" }),
+      type: null,
+      ...attributes
+    }
+  });
+
+  const html = renderToStaticMarkup(
+    React.createElement(Card, { card: card() })
+  );
+  assert.equal(links.at(-1), "/tobacco/molfar/7-molfar-pear");
+  assert.match(html, /src="\/pear.webp"/);
+  assert.doesNotThrow(() =>
+    renderToStaticMarkup(
+      React.createElement(Card, { card: card({ previewImage: null }) })
+    )
+  );
+});
+
+test("the product gallery skips a preview image that Strapi returns as null", () => {
+  const galleries = [];
+  const { ProductOverviewWithGallerySection } = createLoader({
+    "@/componets/organisms/Gallery": {
+      Gallery: ({ images }) => {
+        galleries.push(images);
+        return null;
+      }
+    },
+    "@/componets/organisms/ProductOverview": { ProductOverview: () => null }
+  })(
+    resolve(
+      src,
+      "componets/organisms/ProductOverviewWithGallerySection/index.tsx"
+    )
+  );
+  const render = (attributes) =>
+    renderToStaticMarkup(
+      React.createElement(ProductOverviewWithGallerySection, {
+        data: { id: "1", attributes }
+      })
+    );
+
+  const photo = { attributes: { url: "/photo.webp" } };
+  render({ previewImage: null, gallery: { data: [photo] } });
+  assert.deepEqual(galleries.at(-1), [photo]);
+
+  const preview = { attributes: { url: "/preview.webp" } };
+  render({ previewImage: { data: preview }, gallery: { data: [photo] } });
+  assert.deepEqual(galleries.at(-1), [preview, photo]);
+});

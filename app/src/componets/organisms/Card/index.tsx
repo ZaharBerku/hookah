@@ -45,21 +45,10 @@ const Card = memo<CardProps>(
       brand,
       type
     } = attributes;
-    const {
-      data: {
-        attributes: { name: categoryName }
-      }
-    } = category;
-    const {
-      data: {
-        attributes: { url, alternativeText, formats }
-      }
-    } = previewImage;
-    const {
-      data: {
-        attributes: { slug }
-      }
-    } = brand;
+    const categoryName = category?.data?.attributes?.name;
+    const { url, alternativeText, formats } =
+      previewImage?.data?.attributes ?? {};
+    const slug = brand?.data?.attributes?.slug;
 
     return (
       <article className="max-w-49 select-none flex-1 md:max-w-74 cursor-pointer flex flex-col justify-center items-center w-full h-full gap-2 md:gap-4 relative">

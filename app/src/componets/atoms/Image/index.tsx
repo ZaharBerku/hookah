@@ -52,6 +52,7 @@ interface IImageProps {
   isLoaded?: boolean;
   isBig?: boolean;
   loading?: ImgHTMLAttributes<HTMLImageElement>["loading"];
+  fetchPriority?: ImgHTMLAttributes<HTMLImageElement>["fetchPriority"];
 }
 
 export const Image: FC<IImageProps> = ({
@@ -63,7 +64,8 @@ export const Image: FC<IImageProps> = ({
   setIsLoaded,
   isLoaded,
   isBig,
-  loading = "lazy"
+  loading = "lazy",
+  fetchPriority
 }) => {
   const func = isBig ? buildSrcSetForBig : buildSrcSetForSmall;
   const avifSrcSet = func(formats, "avif");
@@ -90,6 +92,7 @@ export const Image: FC<IImageProps> = ({
     alt,
     onLoad: handleLoad,
     loading,
+    fetchPriority,
     className: clsx(
       "object-cover w-full h-full transition-opacity duration-500",
       isLoaded ? "opacity-100" : "opacity-0"

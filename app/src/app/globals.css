@@ -21,6 +21,13 @@ html[data-adult] #age-gate {
   display: none;
 }
 
+/* Keeps a gate cut by the first network flight from painting half-arrived. */
+@supports selector(:has(> *)) {
+  #age-gate:not(:has(> [data-age-gate-end])) {
+    visibility: hidden;
+  }
+}
+
 html:not([data-adult]) body[data-age-gate] {
   overflow: hidden !important;
   touch-action: none !important;

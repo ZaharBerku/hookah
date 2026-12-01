@@ -11,7 +11,7 @@ import {
 import clsx from "clsx";
 import { Formik, FormikValues, useFormikContext } from "formik";
 import { useLocale } from "next-intl";
-import Image from "next/image";
+import Image, { type StaticImageData } from "next/image";
 import {
   FC,
   useEffect,
@@ -23,6 +23,9 @@ import {
 } from "react";
 import toast from "react-hot-toast";
 
+import molfarChillLine from "@/assets/brand-lines/molfar-chill-line.webp";
+import molfarSpiritLine from "@/assets/brand-lines/molfar-spirit-line.webp";
+import molfarVirginiaLine from "@/assets/brand-lines/molfar-virginia-line.webp";
 import {
   useGetAllSearchParams,
   useURLParams,
@@ -52,7 +55,7 @@ interface BrandPageProps {
 
 interface BrandProps extends ComponentProps<"button"> {
   label: string;
-  url: string;
+  url: string | StaticImageData;
 }
 
 interface DynamicLinkListListProps {
@@ -141,12 +144,12 @@ const list = [
   {
     label: "420 Light Line",
     value: "light",
-    url: "https://strapi-hookah-images.s3.us-east-1.amazonaws.com/420_240x240_91bf3a05de.webp"
+    url: "https://d2l5za98n7intq.cloudfront.net/420_240x240_91bf3a05de.webp"
   },
   {
     label: "420 Classic Line",
     value: "medium",
-    url: "https://strapi-hookah-images.s3.us-east-1.amazonaws.com/Group_1000006007_07960e19c0.png"
+    url: "https://d2l5za98n7intq.cloudfront.net/Group_1000006007_07960e19c0.png"
   }
 ];
 
@@ -154,17 +157,17 @@ const listMolfar = [
   {
     label: "Virginia Line",
     value: "light",
-    url: "https://strapi-hookah-images.s3.us-east-1.amazonaws.com/light_42e1474f0b.png"
+    url: molfarVirginiaLine
   },
   {
     label: "Chill Line",
     value: "medium",
-    url: "https://strapi-hookah-images.s3.us-east-1.amazonaws.com/medium_7d97513065.png"
+    url: molfarChillLine
   },
   {
     label: "Spirit Line",
     value: "heavy",
-    url: "https://strapi-hookah-images.s3.us-east-1.amazonaws.com/heavy_6a39f9cc9b.png"
+    url: molfarSpiritLine
   }
 ];
 

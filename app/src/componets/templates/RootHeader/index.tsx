@@ -31,7 +31,7 @@ const RootHeader: FC<RootHeaderProps> = ({ isCloseBanner }) => {
           className="absolute z-5 -left-10 xl:left-0 pointer-events-none"
         /> */}
         <Wrapper className="w-full box-border relative">
-          <div className="flex items-center gap-2 md:gap-8 border-b md:border-none justify-between py-4">
+          <div className="flex items-center gap-2 md:gap-8 border-b md:border-none py-4">
             <Logo media={DESKTOP_MEDIA} classes={{ link: "hidden md:block" }} />
             <Catalog />
             <Sidebar isCloseBanner={isCloseBanner} />

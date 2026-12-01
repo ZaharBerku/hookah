@@ -273,6 +273,10 @@ test("the gate markup starts with its script and holds a labelled dialog", async
   assert.ok(html.includes(messages.AgeGate.title));
   assert.ok(html.includes(messages.AgeGate.yes));
   assert.match(html, /<img[^>]*width="160"[^>]*height="160"/);
+  assert.ok(
+    html.endsWith('<span data-age-gate-end="" hidden=""></span></div>'),
+    "the end marker is the gate's last child"
+  );
 });
 
 test("the client init inserts the gate script tag and removes it", () => {
@@ -311,6 +315,10 @@ test("the stylesheet hides the gate for confirmed visitors and locks only gated 
     /html:not\(\[data-adult\]\) body\[data-age-gate\]\s*\{\s*overflow:\s*hidden !important;/
   );
   assert.doesNotMatch(css, /html:not\(\[data-adult\]\) body\s*\{/);
+  assert.match(
+    css,
+    /@supports selector\(:has\(> \*\)\)\s*\{\s*#age-gate:not\(:has\(> \[data-age-gate-end\]\)\)\s*\{\s*visibility:\s*hidden;\s*\}\s*\}/
+  );
   assert.match(
     css,
     /@media \(any-pointer: coarse\)\s*\{\s*#age-gate > div\s*\{\s*cursor:\s*pointer;/

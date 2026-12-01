@@ -342,9 +342,36 @@ const readStockItems = (order) => {
 const getStockItems = (order) => readStockItems(order).items;
 
 class StockShortage extends Error {}
+class StockRowsChanged extends Error {}
 
 const stockRows = (trx, table, column, value) =>
   tableOf(trx, table).where(column, value);
+
+const lockStockRows = (trx, table, column, value) =>
+  stockRows(trx, table, column, value)
+    .orderBy("id")
+    .forUpdate()
+    .select("id", table.columns.numberOf);
+
+const addToLockedRows = async (trx, table, column, value, rows, quantity) => {
+  const updated = await stockRows(trx, table, column, value)
+    .whereIn(
+      "id",
+      rows.map((row) => row.id)
+    )
+    .update({
+      [table.columns.numberOf]: trx.raw("?? + ?", [
+        table.columns.numberOf,
+        quantity,
+      ]),
+    });
+  const [{ count }] = await stockRows(trx, table, column, value).count({
+    count: "*",
+  });
+  if (updated !== rows.length || Number(count) !== rows.length) {
+    throw new StockRowsChanged();
+  }
+};
 
 const matchProductByOdId = async (trx, table, item) => {
   const rows = await stockRows(
@@ -388,16 +415,12 @@ const createLockWaitLimit = async (trx) => {
 
 const reserveInTransaction = async (trx, table, items, limitLockWait) => {
   const shortages = [];
-  const lockRows = (column, value) =>
-    stockRows(trx, table, column, value)
-      .orderBy("id")
-      .forUpdate()
-      .select(table.columns.numberOf);
   for (const item of items) {
     await limitLockWait();
     let column = table.columns.compositeId;
     let value = item.compositeId;
-    let rows = value === undefined ? [] : await lockRows(column, value);
+    let rows =
+      value === undefined ? [] : await lockStockRows(trx, table, column, value);
     if (rows.length === 0 && item.odId !== undefined) {
       await limitLockWait();
       const match = await matchProductByOdId(trx, table, item);
@@ -413,25 +436,16 @@ const reserveInTransaction = async (trx, table, items, limitLockWait) => {
       }
       column = table.columns.odId;
       value = item.odId;
-      rows = await lockRows(column, value);
+      rows = await lockStockRows(trx, table, column, value);
     }
-    const updated = rows.length
-      ? await stockRows(trx, table, column, value)
-          .andWhere(table.columns.numberOf, ">=", item.quantity)
-          .update({
-            [table.columns.numberOf]: trx.raw("?? - ?", [
-              table.columns.numberOf,
-              item.quantity,
-            ]),
-          })
+    const available = rows.length
+      ? Math.min(...rows.map((row) => Number(row[table.columns.numberOf])))
       : 0;
-    if (rows.length === 0 || updated !== rows.length) {
-      const stock = rows.map((row) => Number(row[table.columns.numberOf]));
-      shortages.push({
-        item,
-        available: rows.length ? Math.min(...stock) : 0,
-      });
+    if (rows.length === 0 || available < item.quantity) {
+      shortages.push({ item, available });
+      continue;
     }
+    await addToLockedRows(trx, table, column, value, rows, -item.quantity);
   }
   return shortages;
 };
@@ -440,24 +454,23 @@ const releaseInTransaction = async (trx, table, items, limitLockWait) => {
   const unreleased = [];
   for (const item of items) {
     await limitLockWait();
-    const addStock = (column, value) =>
-      stockRows(trx, table, column, value).update({
-        [table.columns.numberOf]: trx.raw("?? + ?", [
-          table.columns.numberOf,
-          item.quantity,
-        ]),
-      });
-    let updated =
-      item.compositeId === undefined
-        ? 0
-        : await addStock(table.columns.compositeId, item.compositeId);
-    if (updated === 0 && item.odId !== undefined) {
+    let column = table.columns.compositeId;
+    let value = item.compositeId;
+    let rows =
+      value === undefined ? [] : await lockStockRows(trx, table, column, value);
+    if (rows.length === 0 && item.odId !== undefined) {
       await limitLockWait();
       if ((await matchProductByOdId(trx, table, item)) === "matched") {
-        updated = await addStock(table.columns.odId, item.odId);
+        column = table.columns.odId;
+        value = item.odId;
+        rows = await lockStockRows(trx, table, column, value);
       }
     }
-    if (updated === 0) unreleased.push(item);
+    if (rows.length === 0) {
+      unreleased.push(item);
+      continue;
+    }
+    await addToLockedRows(trx, table, column, value, rows, item.quantity);
   }
   return unreleased;
 };
@@ -565,7 +578,10 @@ const runLockedOrder = async (strapi, orderId, action, shortageMessage) => {
       return result;
     });
   } catch (error) {
-    if (BUSY_ERROR_CODES.has(error?.code)) {
+    if (
+      BUSY_ERROR_CODES.has(error?.code) ||
+      error instanceof StockRowsChanged
+    ) {
       throw new errors.ApplicationError(
         "The order or its products are being changed by another request. Try again in a moment.",
         { code: ERROR_CODES.stockBusy }

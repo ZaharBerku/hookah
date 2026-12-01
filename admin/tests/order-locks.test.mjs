@@ -68,6 +68,46 @@ describe("order stock locks on Postgres", { skip }, () => {
     return [];
   };
 
+  const waitForLockWaiter = async () => {
+    const deadline = Date.now() + 5000;
+    while (Date.now() < deadline) {
+      const { rows } = await f.db.raw(
+        "select count(*)::int as waiting from pg_stat_activity where wait_event_type = 'Lock' and datname = current_database()"
+      );
+      if (rows[0].waiting > 0) return;
+      await new Promise((done) => setTimeout(done, 5));
+    }
+    throw new Error("nothing waited for a row lock");
+  };
+
+  const duringPublish = async (product, action) => {
+    let published;
+    const publishedSignal = new Promise((done) => (published = done));
+    let release;
+    const gate = new Promise((done) => (release = done));
+    const publish = strapi.db
+      .transaction(async () => {
+        await strapi
+          .documents("api::product.product")
+          .publish({ documentId: product.documentId, locale: "uk" });
+        published();
+        await gate;
+      })
+      .finally(() => published());
+    await publishedSignal;
+    const outcome = action().then(
+      () => assert.fail("expected the action to be refused"),
+      (error) => error
+    );
+    try {
+      await waitForLockWaiter();
+    } finally {
+      release();
+      await publish;
+    }
+    return outcome;
+  };
+
   const releaseAfter = (holder, ms) =>
     new Promise((done) => setTimeout(done, ms)).then(() => holder.rollback());
 
@@ -146,6 +186,44 @@ describe("order stock locks on Postgres", { skip }, () => {
     assert.equal(await f.orderCount(), orders);
     assert.deepEqual(await f.stock(coal), [2, 2, 2, 2]);
     await f.createOrder([{ compositeId: coal.compositeId, quantity: 1 }]);
+    assert.deepEqual(await f.stock(coal), [1, 1, 1, 1]);
+  });
+
+  test("an order racing a product publish is busy, not out of stock, and a retry moves every row once", async () => {
+    const coal = await f.catalog.coal();
+    const orders = await f.orderCount();
+    const error = await duringPublish(coal, () =>
+      f.createOrder([{ compositeId: coal.compositeId, quantity: 1 }])
+    );
+    assert.equal(error.details?.code, "STOCK_BUSY", error.message);
+    assert.equal(await f.orderCount(), orders);
+    assert.deepEqual(await f.stock(coal), [2, 2, 2, 2]);
+    await f.createOrder([{ compositeId: coal.compositeId, quantity: 1 }]);
+    assert.deepEqual(await f.stock(coal), [1, 1, 1, 1]);
+  });
+
+  test("a cancel or restore racing a product publish is busy and moves no stock", async () => {
+    const coal = await f.catalog.coal();
+    const order = await f.createOrder([
+      { compositeId: coal.compositeId, quantity: 1 },
+    ]);
+    const cancel = await duringPublish(coal, () =>
+      f.updateOrder(order, { status: CANCELLED })
+    );
+    assert.equal(cancel.details?.code, "STOCK_BUSY", cancel.message);
+    assert.equal(await f.statusOf(order), PROCESSING);
+    assert.equal(await f.isReserved(order), true);
+    assert.deepEqual(await f.stock(coal), [1, 1, 1, 1]);
+    await f.updateOrder(order, { status: CANCELLED });
+    assert.deepEqual(await f.stock(coal), [2, 2, 2, 2]);
+    const restore = await duringPublish(coal, () =>
+      f.updateOrder(order, { status: PROCESSING })
+    );
+    assert.equal(restore.details?.code, "STOCK_BUSY", restore.message);
+    assert.equal(await f.statusOf(order), CANCELLED);
+    assert.equal(await f.isReserved(order), false);
+    assert.deepEqual(await f.stock(coal), [2, 2, 2, 2]);
+    await f.updateOrder(order, { status: PROCESSING });
     assert.deepEqual(await f.stock(coal), [1, 1, 1, 1]);
   });
 

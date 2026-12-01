@@ -246,17 +246,24 @@ const parseOrderItems = (order) => {
   }
 };
 
-const getStockItems = (order) => {
+const readStockItems = (order) => {
   const parsed = parseOrderItems(order);
-  if (!Array.isArray(parsed)) return [];
+  if (!Array.isArray(parsed)) return { items: [], complete: false };
+  let complete = parsed.length > 0;
   const merged = new Map();
   for (const item of parsed) {
     const quantity = toInteger(item?.quantity);
-    if (quantity === null || quantity <= 0) continue;
     const odId = toInteger(item?.odId);
     const hasCompositeId =
       typeof item?.compositeId === "string" && item.compositeId.length > 0;
-    if (!hasCompositeId && odId === null) continue;
+    if (
+      quantity === null ||
+      quantity <= 0 ||
+      (!hasCompositeId && odId === null)
+    ) {
+      complete = false;
+      continue;
+    }
     const key = hasCompositeId ? `c:${item.compositeId}` : `o:${odId}`;
     const current = merged.get(key);
     merged.set(key, {
@@ -265,10 +272,13 @@ const getStockItems = (order) => {
       quantity: (current?.quantity || 0) + quantity,
     });
   }
-  return [...merged.entries()]
+  const items = [...merged.entries()]
     .sort(([a], [b]) => (a < b ? -1 : 1))
     .map(([, item]) => item);
+  return { items, complete };
 };
+
+const getStockItems = (order) => readStockItems(order).items;
 
 class StockShortage extends Error {}
 
@@ -362,10 +372,15 @@ const isStockReserved = (row, orders) => {
 
 const moveStock = async (trx, products, row, orders, shouldHold) => {
   if (isStockReserved(row, orders) === shouldHold) return [];
-  const items = getStockItems(row[orders.columns.order]);
+  const { items, complete } = readStockItems(row[orders.columns.order]);
   if (!shouldHold) {
     await releaseInTransaction(trx, products, items);
     return [];
+  }
+  if (!complete) {
+    throw invalidOrder(
+      "The order items are empty or invalid, so its stock cannot be reserved. Fix the items while the order is cancelled, then restore it."
+    );
   }
   return reserveInTransaction(trx, products, items);
 };
@@ -412,45 +427,60 @@ const reserveStockForOrder = async (strapi, orderId) => {
 
 const syncOrderUpdate = async (strapi, where, data) => {
   const nextStatus = typeof data.status === "string" ? data.status : undefined;
-  if (nextStatus === undefined && data.order === undefined) return false;
+  const hasItems = data.order !== undefined;
+  if (nextStatus === undefined && !hasItems) return;
   const orderId = await resolveOrderId(strapi, where);
-  if (orderId === undefined || orderId === null) return false;
+  if (orderId === undefined || orderId === null) return;
+  const nextItems = hasItems ? parseOrderItems(data.order) : undefined;
   const result = await runLockedOrder(
     strapi,
     orderId,
     async ({ trx, row, orders, products }) => {
       const currentStatus = row[orders.columns.status];
-      const staysCancelled =
-        currentStatus === CANCELLED_STATUS &&
-        (nextStatus ?? currentStatus) === CANCELLED_STATUS;
+      const changes = {};
       if (
-        data.order !== undefined &&
-        !staysCancelled &&
+        hasItems &&
         !isDeepStrictEqual(
-          parseOrderItems(data.order),
+          nextItems,
           parseOrderItems(row[orders.columns.order])
         )
       ) {
-        throw invalidOrder(
-          "Items of an order that is not cancelled cannot be edited. Cancel the order and create a new one instead."
+        const staysCancelled =
+          currentStatus === CANCELLED_STATUS &&
+          (nextStatus ?? currentStatus) === CANCELLED_STATUS;
+        if (!staysCancelled) {
+          throw invalidOrder(
+            "Items of an order that is not cancelled cannot be edited. Cancel the order and create a new one instead."
+          );
+        }
+        if (!Array.isArray(nextItems)) {
+          throw invalidOrder("Order items must be a list");
+        }
+        changes[orders.columns.order] = JSON.stringify(nextItems);
+      }
+      if (nextStatus !== undefined) {
+        const shouldHold = nextStatus !== CANCELLED_STATUS;
+        const shortages = await moveStock(
+          trx,
+          products,
+          row,
+          orders,
+          shouldHold
         );
+        if (shortages.length) return { shortages };
+        changes[orders.columns.status] = nextStatus;
+        changes[orders.columns.stockReserved] = shouldHold;
       }
-      if (nextStatus === undefined) return { shortages: [], written: false };
-      const shouldHold = nextStatus !== CANCELLED_STATUS;
-      const shortages = await moveStock(trx, products, row, orders, shouldHold);
-      if (shortages.length === 0) {
-        await tableOf(trx, orders)
-          .where("id", orderId)
-          .update({
-            [orders.columns.status]: nextStatus,
-            [orders.columns.stockReserved]: shouldHold,
-          });
+      if (Object.keys(changes).length) {
+        await tableOf(trx, orders).where("id", orderId).update(changes);
       }
-      return { shortages, written: true };
+      return { shortages: [] };
     },
     "Cannot restore the order, not enough stock"
   );
-  return Boolean(result?.written);
+  if (result === null) return;
+  delete data.order;
+  delete data.status;
 };
 
 module.exports = {

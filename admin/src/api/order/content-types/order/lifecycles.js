@@ -30,6 +30,6 @@ module.exports = {
     const { where, data } = event.params;
     if (!data) return;
     delete data.stockReserved;
-    if (await syncOrderUpdate(strapi, where, data)) delete data.status;
+    await syncOrderUpdate(strapi, where, data);
   },
 };

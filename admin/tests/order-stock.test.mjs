@@ -205,6 +205,8 @@ for (const dialect of dialects) {
 
     const statusOf = async (id) => (await orderRow(id)).status;
 
+    const storedItems = async (id) => JSON.parse((await orderRow(id)).order);
+
     const isReserved = async (id) =>
       Boolean((await orderRow(id)).stock_reserved);
 
@@ -831,6 +833,109 @@ for (const dialect of dialects) {
       await updateOrder(id, { order: JSON.parse(JSON.stringify(data.order)) });
       await updateOrder(id, { order: JSON.stringify(data.order) });
       assert.deepEqual(await stock(BAMBOO), [3, 3]);
+      assert.deepEqual(await storedItems(id), data.order);
+      await updateOrder(id, { status: CANCELLED });
+      assert.deepEqual(await stock(BAMBOO), [5, 5]);
+    });
+
+    test("a stringified edit of a cancelled order is stored as a list and restores its stock", async () => {
+      const { id, data } = await createOrder([
+        { compositeId: BAMBOO, quantity: 2 },
+      ]);
+      await updateOrder(id, { status: CANCELLED });
+      const edited = [{ ...data.order[0], quantity: 1 }];
+      await updateOrder(id, { order: JSON.stringify(edited) });
+      assert.deepEqual(await storedItems(id), edited);
+      await updateOrder(id, { status: PROCESSING });
+      assert.deepEqual(await stock(BAMBOO), [4, 4]);
+      await updateOrder(id, { status: CANCELLED });
+      assert.deepEqual(await stock(BAMBOO), [5, 5]);
+    });
+
+    test("item edits of a cancelled order are written under the lock and removed from the outgoing data", async () => {
+      const { id, data } = await createOrder([
+        { compositeId: BAMBOO, quantity: 2 },
+      ]);
+      await updateOrder(id, { status: CANCELLED });
+      const edited = [{ ...data.order[0], quantity: 1 }];
+      const outgoing = { order: edited, name: "Renamed" };
+      await lifecycles.beforeUpdate({
+        params: { where: { id }, data: outgoing },
+      });
+      assert.equal("order" in outgoing, false);
+      assert.equal(outgoing.name, "Renamed");
+      assert.deepEqual(await storedItems(id), edited);
+    });
+
+    test("an item edit racing a restore never leaves stock out of step with the stored items", async () => {
+      for (let round = 0; round < 8; round += 1) {
+        await db("products").update({ number_of: 5 });
+        const { id, data } = await createOrder([
+          { compositeId: BAMBOO, quantity: 2 },
+        ]);
+        await updateOrder(id, { status: CANCELLED });
+        await Promise.allSettled([
+          updateOrder(id, { order: [{ ...data.order[0], quantity: 1 }] }),
+          updateOrder(id, { status: PROCESSING }),
+        ]);
+        const [{ quantity }] = await storedItems(id);
+        const reserved = await isReserved(id);
+        assert.deepEqual(
+          await stock(BAMBOO),
+          reserved ? [5 - quantity, 5 - quantity] : [5, 5]
+        );
+        await updateOrder(id, { status: CANCELLED });
+        assert.deepEqual(await stock(BAMBOO), [5, 5]);
+      }
+    });
+
+    test("a cancelled order with empty or broken items cannot be restored", async () => {
+      const { id, data } = await createOrder([
+        { compositeId: BAMBOO, quantity: 2 },
+      ]);
+      await updateOrder(id, { status: CANCELLED });
+      for (const order of [
+        [],
+        [{ quantity: 1 }],
+        [{ compositeId: BAMBOO, quantity: 0 }],
+        [data.order[0], { odId: null, quantity: 1 }],
+      ]) {
+        await updateOrder(id, { order });
+        const error = await assertRejected(
+          updateOrder(id, { status: PROCESSING }),
+          "INVALID_ORDER"
+        );
+        assert.match(error.message, /items are empty or invalid/);
+        assert.equal(await statusOf(id), CANCELLED);
+        assert.equal(await isReserved(id), false);
+        assert.deepEqual(await stock(BAMBOO), [5, 5]);
+      }
+      await updateOrder(id, { order: data.order });
+      await updateOrder(id, { status: PROCESSING });
+      assert.deepEqual(await stock(BAMBOO), [3, 3]);
+    });
+
+    test("an item edit of a cancelled order that is not a list is rejected", async () => {
+      const { id, data } = await createOrder([
+        { compositeId: BAMBOO, quantity: 2 },
+      ]);
+      await updateOrder(id, { status: CANCELLED });
+      for (const order of ["not json", { compositeId: BAMBOO }, null]) {
+        await assertRejected(updateOrder(id, { order }), "INVALID_ORDER");
+      }
+      assert.deepEqual(await storedItems(id), data.order);
+    });
+
+    test("a cancelled legacy order with odId-only items can be restored", async () => {
+      await db("orders").insert({
+        id: 70,
+        status: CANCELLED,
+        stock_reserved: false,
+        order: JSON.stringify([{ id: 1, odId: 10, quantity: 2 }]),
+      });
+      await updateOrder(70, { status: PROCESSING });
+      assert.deepEqual(await stock(BAMBOO), [3, 3]);
+      assert.equal(await isReserved(70), true);
     });
 
     test("the items of a cancelled order can be edited while it stays cancelled", async () => {

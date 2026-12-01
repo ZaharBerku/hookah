@@ -14,6 +14,7 @@ const productSchema = require("../src/api/product/content-types/product/schema.j
 const notificationRoutes = require("../src/api/order/routes/notification.js");
 const createOrderController = require("../src/api/order/controllers/order.js");
 const {
+  LOCK_WAIT,
   ORDER_UID,
   getStockItems,
   reserveStockForOrder,
@@ -1359,6 +1360,112 @@ for (const dialect of dialects) {
         notified: true,
       });
     });
+
+    test("a lock timeout rejects the order as busy and leaves no order or moved stock", async () => {
+      const lockTimeout = Object.assign(new Error("lock timeout"), {
+        code: "55P03",
+      });
+      globalThis.strapi = createStrapi({
+        ...db,
+        transaction: () => Promise.reject(lockTimeout),
+      });
+      await assertRejected(
+        createOrder([{ compositeId: COAL, quantity: 1 }]),
+        "STOCK_BUSY"
+      );
+      assert.equal((await orderRows()).length, 0);
+      assert.deepEqual(await stock(COAL), [2, 2]);
+    });
+
+    const withLockBudget = async (budgetMs, action) => {
+      const original = LOCK_WAIT.budgetMs;
+      LOCK_WAIT.budgetMs = budgetMs;
+      try {
+        return await action();
+      } finally {
+        LOCK_WAIT.budgetMs = original;
+      }
+    };
+
+    const holdProductLocks = async (...compositeIds) => {
+      const holder = await db.transaction();
+      await holder("products")
+        .whereIn("composite_id", compositeIds)
+        .forUpdate()
+        .select("id");
+      return holder;
+    };
+
+    test(
+      "a create blocked by a held product lock gives up within one budget for all items",
+      { skip: dialect.name !== "postgres" },
+      async () => {
+        const holder = await holdProductLocks(COAL, BAMBOO);
+        try {
+          const started = Date.now();
+          await withLockBudget(400, () =>
+            assertRejected(
+              createOrder([
+                { compositeId: COAL, quantity: 1 },
+                { compositeId: BAMBOO, quantity: 1 },
+              ]),
+              "STOCK_BUSY"
+            )
+          );
+          assert.ok(Date.now() - started < 1500);
+        } finally {
+          await holder.rollback();
+        }
+        assert.equal((await orderRows()).length, 0);
+        assert.deepEqual(await stock(COAL), [2, 2]);
+        assert.deepEqual(await stock(BAMBOO), [5, 5]);
+        await createOrder([{ compositeId: COAL, quantity: 1 }]);
+        assert.deepEqual(await stock(COAL), [1, 1]);
+      }
+    );
+
+    test(
+      "a cancel blocked by a held product lock is rejected and changes nothing",
+      { skip: dialect.name !== "postgres" },
+      async () => {
+        const { id } = await createOrder([{ compositeId: COAL, quantity: 1 }]);
+        const holder = await holdProductLocks(COAL);
+        try {
+          await withLockBudget(300, () =>
+            assertRejected(updateOrder(id, { status: CANCELLED }), "STOCK_BUSY")
+          );
+        } finally {
+          await holder.rollback();
+        }
+        assert.equal(await statusOf(id), PROCESSING);
+        assert.equal(await isReserved(id), true);
+        assert.deepEqual(await stock(COAL), [1, 1]);
+      }
+    );
+
+    test(
+      "the reservation transaction caps lock waits at twenty seconds",
+      { skip: dialect.name !== "postgres" },
+      async () => {
+        let seen;
+        const connection = {
+          ...db,
+          transaction: (callback) =>
+            db.transaction(async (trx) => {
+              const result = await callback(trx);
+              seen = (await trx.raw("show lock_timeout")).rows[0].lock_timeout;
+              return result;
+            }),
+        };
+        globalThis.strapi = createStrapi(connection);
+        await createOrder([{ compositeId: COAL, quantity: 1 }]);
+        assert.equal(LOCK_WAIT.budgetMs, 20 * 1000);
+        const seenMs = seen.endsWith("ms")
+          ? Number.parseInt(seen, 10)
+          : Number.parseInt(seen, 10) * 1000;
+        assert.ok(seenMs > 19 * 1000 && seenMs <= 20 * 1000, seen);
+      }
+    );
 
     test("reserving stock for a row that cannot be found fails loudly", async () => {
       await assert.rejects(

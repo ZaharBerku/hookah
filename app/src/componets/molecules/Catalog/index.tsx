@@ -5,7 +5,11 @@ import { Menu } from "@/componets/molecules";
 import cx from "clsx";
 import { useState } from "react";
 
+import { useMediaQuery } from "@/hooks";
+import { MOBILE_MEDIA } from "@/utils/breakpoints";
+
 const Catalog = () => {
+  const isMobile = useMediaQuery(MOBILE_MEDIA);
   const [open, setOpen] = useState(false);
 
   const handleToggle = () => {
@@ -40,7 +44,7 @@ const Catalog = () => {
         </Button>
         <div hidden={!open}>
           <Menu
-            closed={!open}
+            closed={!open || isMobile}
             handleClose={handleClose}
             classes={{
               wrapper: "absolute top-full mt-2 min-w-74",

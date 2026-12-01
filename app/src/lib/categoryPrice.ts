@@ -14,8 +14,6 @@ const effectivePrice = ({ attributes }: PricedProduct) => {
   return calculeteAmountWithDiscount(price, Number(attributes?.discount) || 0);
 };
 
-// The lowest price a visitor pays today in a category, discounts included.
-// Hookah shafts are left out so the hookah category quotes a whole hookah.
 export const getCategoryMinPrice = async (
   category: string,
   timeoutMs = 2000
@@ -63,7 +61,7 @@ export const categoryMetadataText = async (
   if (price === null) {
     return { title: t("title"), description: t("description") };
   }
-  const values = { price: String(price) };
+  const values = { price: String(Math.floor(price)) };
   return {
     title: t("titleWithPrice", values),
     description: t("descriptionWithPrice", values)

@@ -15,6 +15,8 @@ const CATEGORIES = ["hookah", "tobacco", "coal", "accessory"];
 export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
   const { data } = await cachedQuery({ query: GET_ALL_PRODUCTS_SITEMAP_QUERY });
   const products = data.products.data;
+  if (!products?.length)
+    throw new Error("Strapi returned no products for the sitemap");
   const index = buildLastmodIndex(products);
 
   return [

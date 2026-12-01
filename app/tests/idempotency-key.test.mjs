@@ -27,3 +27,8 @@ test("the key is kept while the earlier attempt is still being processed", () =>
   assert.equal(shouldKeepIdempotencyKey(409, "ORDER_COMPLETED"), false);
   assert.equal(shouldKeepIdempotencyKey(409, "ORDER_ALREADY_ACCEPTED"), false);
 });
+
+test("the key is kept while order taking is paused", () => {
+  assert.equal(shouldKeepIdempotencyKey(503, "ORDERS_PAUSED"), true);
+  assert.equal(shouldKeepIdempotencyKey(409, "ORDERS_PAUSED"), true);
+});

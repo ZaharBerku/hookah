@@ -371,3 +371,55 @@ test("rejected attempts stop reaching Strapi after thirty per window", async () 
   assert.ok(callsBeforeLimit > 0);
   assert.equal(outsideCalls(), callsBeforeLimit);
 });
+
+test("paused orders get 503 before Strapi, Telegram or the rate limiter run", async (t) => {
+  clientIp = "15.15.15.15";
+  let strapiCalls = 0;
+  let ipLookups = 0;
+  const ipMock = mocks.get("@/utils/helpers/getClientIp");
+  ipMock.getClientIp = () => {
+    ipLookups += 1;
+    return clientIp;
+  };
+  mocks.get("@/lib/strapi").strapiGraphql = async (query, variables) => {
+    strapiCalls += 1;
+    return strapiResponse(print(query), variables);
+  };
+  orderOutcome = accepted;
+  lookupOrders = [];
+  claimCalls.length = 0;
+  markCalls.length = 0;
+  telegramBatches.length = 0;
+  t.after(() => {
+    delete process.env.ORDERS_PAUSED;
+    ipMock.getClientIp = () => clientIp;
+  });
+
+  for (const value of ["1", "true", " TRUE "]) {
+    process.env.ORDERS_PAUSED = value;
+    for (let index = 0; index < 6; index += 1) {
+      const response = await post(validOrder(700));
+      assert.equal(response.status, 503);
+      assert.deepEqual(await response.json(), { error: "ORDERS_PAUSED" });
+    }
+  }
+  assert.equal((await post("{not json")).status, 503);
+  assert.equal(strapiCalls, 0);
+  assert.equal(ipLookups, 0);
+  assert.deepEqual(claimCalls, []);
+  assert.deepEqual(markCalls, []);
+  assert.deepEqual(telegramBatches, []);
+
+  for (const value of ["0", "false", ""]) {
+    process.env.ORDERS_PAUSED = value;
+    assert.equal((await post("{not json")).status, 400);
+  }
+  delete process.env.ORDERS_PAUSED;
+  const statuses = [];
+  for (let index = 700; index < 705; index += 1) {
+    statuses.push((await post(validOrder(index))).status);
+  }
+  assert.deepEqual(statuses, [200, 200, 200, 200, 200]);
+  assert.ok(strapiCalls > 0);
+  assert.ok(ipLookups > 0);
+});

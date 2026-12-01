@@ -500,6 +500,80 @@ describe("storefront GraphQL with the API token", () => {
     }
   );
 
+  test(
+    "a retry with the same key during a slow create waits for it and then finds the first order",
+    {
+      skip:
+        dialect !== "postgres" && "holding a product row lock needs Postgres",
+    },
+    async () => {
+      const coal = await f.catalog.coal();
+      const data = storefrontOrder([
+        { compositeId: coal.compositeId, quantity: 1 },
+      ]);
+      const waiting = async (count) => {
+        const deadline = Date.now() + 5000;
+        while (Date.now() < deadline) {
+          const { rows } = await f.db.raw(
+            "select count(*)::int as n from pg_stat_activity where wait_event_type = 'Lock' and datname = current_database()"
+          );
+          if (rows[0].n >= count) return;
+          await new Promise((done) => setTimeout(done, 5));
+        }
+        throw new Error(`fewer than ${count} requests waited for a lock`);
+      };
+      const holder = await f.db.transaction();
+      await holder(strapi.db.metadata.get("api::product.product").tableName)
+        .where("document_id", coal.documentId)
+        .forUpdate()
+        .select("id");
+      let first;
+      let second;
+      try {
+        first = graphql(CREATE_ORDER_MUTATION, { data });
+        await waiting(1);
+        const during = await graphql(GET_ORDER_BY_KEY_QUERY, {
+          key: data.idempotencyKey,
+        });
+        assert.equal(during.data.orders.data.length, 0);
+        second = graphql(CREATE_ORDER_MUTATION, { data });
+        await waiting(2);
+      } finally {
+        await holder.rollback();
+      }
+      const logs = captureErrorLogs(strapi);
+      let created;
+      let retried;
+      try {
+        [created, retried] = await Promise.all([first, second]);
+      } finally {
+        logs.restore();
+      }
+      assert.equal(created.errors, undefined, JSON.stringify(created.errors));
+      assert.ok(retried.errors?.length, JSON.stringify(retried.data));
+      assert.equal(
+        [
+          "OUT_OF_STOCK",
+          "PROMOCODE_INVALID",
+          "INVALID_ORDER",
+          "STOCK_BUSY",
+        ].includes(errorDetails(retried)?.code),
+        false,
+        JSON.stringify(retried.errors)
+      );
+      const lookup = await graphql(GET_ORDER_BY_KEY_QUERY, {
+        key: data.idempotencyKey,
+      });
+      assert.equal(lookup.data.orders.data.length, 1);
+      assert.equal(
+        String(lookup.data.orders.data[0].id),
+        String(created.data.createOrder.data.id)
+      );
+      assert.equal(lookup.data.orders.data[0].attributes.stockReserved, true);
+      assert.deepEqual(await f.stock(coal), [1, 1, 1, 1]);
+    }
+  );
+
   test("a repeated idempotency key is refused and the lookup finds the first order", async () => {
     const coal = await f.catalog.coal();
     const data = storefrontOrder([
@@ -817,9 +891,9 @@ describe("admin edits through the Content Manager and MCP", () => {
     );
     await claimOrderNotification(strapi, order.id);
     await markOrderNotified(strapi, order.id);
-    const notifiedAt = new Date(
-      (await f.orderRow(order)).notified_at
-    ).getTime();
+    const before = await f.orderRow(order);
+    const notifiedAt = new Date(before.notified_at).getTime();
+    const claimedAt = new Date(before.notify_claimed_at).getTime();
     const form = {
       name: order.data.name,
       lastName: null,
@@ -846,7 +920,7 @@ describe("admin edits through the Content Manager and MCP", () => {
     const row = await f.orderRow(order);
     assert.equal(row.address, "Changed address");
     assert.equal(new Date(row.notified_at).getTime(), notifiedAt);
-    assert.notEqual(row.notify_claimed_at, null);
+    assert.equal(new Date(row.notify_claimed_at).getTime(), claimedAt);
 
     const restored = await contentManager(order, {
       ...form,

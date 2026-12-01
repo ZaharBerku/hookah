@@ -587,19 +587,35 @@ test("a failed compensating delete is logged, keeps the original error and still
     };
   };
   const logs = captureErrorLogs(strapi);
+  let orphan;
   try {
     await assertRejected(
       f.createOrder([{ compositeId: coal.compositeId, quantity: 3 }]),
       "OUT_OF_STOCK"
     );
+    await assertRejected(
+      query(ORDER_UID).create({
+        data: {
+          name: "Orphan",
+          order: [{ compositeId: coal.compositeId, quantity: 3 }],
+        },
+      }),
+      "OUT_OF_STOCK"
+    );
+    orphan = await f.orders().where("name", "Orphan").first();
   } finally {
     strapi.db.query = query;
     logs.restore();
   }
   assert.match(
     logs.logged[0][0],
-    /Order \d+ was created without reserved stock/
+    /Order \d+ could not be removed after its stock reservation failed, so it is gone only if the surrounding transaction rolls back/
   );
+  assert.equal(
+    logs.logged[1][0],
+    `Order ${orphan.id} was created without reserved stock`
+  );
+  await f.orders().where("id", orphan.id).delete();
   assert.equal(await f.orderCount(), orders);
   assert.deepEqual(await f.stock(coal), [2, 2, 2, 2]);
 });

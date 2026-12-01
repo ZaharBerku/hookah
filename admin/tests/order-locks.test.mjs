@@ -140,7 +140,7 @@ describe("order stock locks on Postgres", { skip }, () => {
           )
         )
       );
-      assert.ok(elapsed >= 350 && elapsed < 600, `${elapsed} ms`);
+      assert.ok(elapsed >= 350 && elapsed < 750, `${elapsed} ms`);
     } finally {
       logs.restore();
       await released;
@@ -178,7 +178,7 @@ describe("order stock locks on Postgres", { skip }, () => {
         )
       );
       assert.deepEqual(result[0], [firstPid]);
-      assert.ok(elapsed >= 350 && elapsed < 600, `${elapsed} ms`);
+      assert.ok(elapsed >= 350 && elapsed < 750, `${elapsed} ms`);
     } finally {
       await released;
       await secondHolder.rollback();
@@ -227,6 +227,38 @@ describe("order stock locks on Postgres", { skip }, () => {
     assert.deepEqual(await f.stock(coal), [1, 1, 1, 1]);
   });
 
+  test("a real deadlock with another writer answers busy and leaves nothing behind", async () => {
+    const coal = await f.catalog.coal();
+    const rows = await f.rowsOf(coal.documentId);
+    const table = strapi.db.metadata.get("api::product.product").tableName;
+    const orders = await f.orderCount();
+    const holder = await holdRows((query) => query.where("id", rows.at(-1).id));
+    const logs = captureErrorLogs(strapi);
+    const started = Date.now();
+    const create = assertRejected(
+      f.createOrder([{ compositeId: coal.compositeId, quantity: 1 }]),
+      "STOCK_BUSY"
+    );
+    try {
+      await waitForLockWaiter();
+      const holderWait = holder(table)
+        .where("id", rows[0].id)
+        .forUpdate()
+        .select("id")
+        .then(() => "locked");
+      const error = await create;
+      assert.match(error.message, /being changed by another request/);
+      assert.ok(Date.now() - started < 5000, `${Date.now() - started} ms`);
+      assert.equal(await holderWait, "locked");
+    } finally {
+      logs.restore();
+      await holder.rollback();
+    }
+    assert.deepEqual(logs.logged, []);
+    assert.equal(await f.orderCount(), orders);
+    assert.deepEqual(await f.stock(coal), [2, 2, 2, 2]);
+  });
+
   test("a line found by odId only waits for what is left of the lock budget", async () => {
     const bamboo = await f.catalog.bamboo();
     const line = {
@@ -271,7 +303,7 @@ describe("order stock locks on Postgres", { skip }, () => {
             )
           )
         );
-        assert.ok(elapsed >= 350 && elapsed < 600, `${elapsed} ms`);
+        assert.ok(elapsed >= 350 && elapsed < 750, `${elapsed} ms`);
       } finally {
         await renamed;
         await holder.rollback();

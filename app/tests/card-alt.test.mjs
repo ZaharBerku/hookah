@@ -26,3 +26,17 @@ test("the no-JavaScript card image carries the product name", () => {
   assert.match(html, /<noscript>/);
   assert.match(html, /<img src="\/image\.webp" alt="Тютюн Molfar 100 г"/);
 });
+
+test("the placeholder label gives way to the image when scripts are off", () => {
+  const html = renderToStaticMarkup(
+    React.createElement(CardHeader, {
+      image: { src: "/image.webp", alt: "Тютюн Molfar 100 г" },
+      formats: {},
+      showImage: false
+    })
+  );
+  assert.match(
+    html,
+    /<span class="sr-only \[&amp;:has\(\+noscript_img\)\]:hidden" role="img" aria-label="Тютюн Molfar 100 г"><\/span><noscript>/
+  );
+});

@@ -24,7 +24,7 @@ describe("order stock locks on Postgres", { skip }, () => {
   let f;
 
   before(async () => {
-    app = await startStrapi();
+    app = await startStrapi({ name: "order_locks" });
     strapi = app.strapi;
     f = createOrderFixtures(strapi);
   });

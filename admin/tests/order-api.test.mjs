@@ -214,7 +214,11 @@ const storefrontOrder = (items, extra = {}) => ({
 });
 
 before(async () => {
-  app = await startStrapi({ env: { MCP_ENABLED: "true" } });
+  app = await startStrapi({
+    name: "order_api",
+    listen: true,
+    env: { MCP_ENABLED: "true" },
+  });
   strapi = app.strapi;
   f = createOrderFixtures(strapi);
   storefrontToken = await createContentApiToken(STOREFRONT_PERMISSIONS);

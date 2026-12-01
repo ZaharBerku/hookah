@@ -24,7 +24,7 @@ let strapi;
 let f;
 
 before(async () => {
-  app = await startStrapi();
+  app = await startStrapi({ name: "order_create" });
   strapi = app.strapi;
   f = createOrderFixtures(strapi);
 });

@@ -1,26 +1,21 @@
 import { mkdtempSync, rmSync } from "node:fs";
+import { randomBytes } from "node:crypto";
 import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
-import { dirname, join, relative } from "node:path";
+import { dirname, join, relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
 const require = createRequire(import.meta.url);
-const appDir = join(dirname(fileURLToPath(import.meta.url)), "..", "..");
 
-export const PG_URL = process.env.STRAPI_TEST_PG_URL;
-export const dialect = PG_URL ? "postgres" : "sqlite";
+export const APP_DIR = resolve(dirname(fileURLToPath(import.meta.url)), "../..");
+export const TEST_PG_URL = process.env.STRAPI_TEST_PG_URL;
+export const dialect = TEST_PG_URL ? "postgres" : "sqlite";
+export const SKIP_REASON = TEST_PG_URL
+  ? false
+  : "set STRAPI_TEST_PG_URL (a Postgres server URL) to boot Strapi in tests";
 
-const TEST_SECRETS = {
-  APP_KEYS: "test-app-key-a,test-app-key-b",
-  API_TOKEN_SALT: "test-api-token-salt",
-  ADMIN_JWT_SECRET: "test-admin-jwt-secret",
-  TRANSFER_TOKEN_SALT: "test-transfer-token-salt",
-  JWT_SECRET: "test-jwt-secret",
-  ENCRYPTION_KEY: "test-encryption-key-0123456789abcdef",
-  AWS_REGION: "us-east-1",
-  AWS_BUCKET: "test-bucket",
-};
-
+const LOCALES = ["uk", "ru"];
+const LOCAL_HOSTS = new Set(["localhost", "127.0.0.1", "::1"]);
 const DATABASE_KEYS = [
   "DATABASE_URL",
   "DATABASE_HOST",
@@ -33,88 +28,180 @@ const DATABASE_KEYS = [
   "DATABASE_FILENAME",
 ];
 
-const withAdminClient = async (work) => {
+/** Throws unless the URL points at a Postgres server on this machine (TCP loopback or a unix socket). */
+export function assertLocalPostgres(url, env = process.env) {
+  let parsed;
+  try {
+    parsed = new URL(url);
+  } catch {
+    throw new Error("STRAPI_TEST_PG_URL must be a postgres:// URL of a local server");
+  }
+  if (!["postgres:", "postgresql:"].includes(parsed.protocol)) {
+    throw new Error(`STRAPI_TEST_PG_URL must use postgres://, got ${parsed.protocol}`);
+  }
+  const host =
+    parsed.searchParams.get("host") ||
+    decodeURIComponent(parsed.hostname).replace(/^\[|\]$/g, "") ||
+    env.PGHOST ||
+    "localhost";
+  if (!host.startsWith("/") && !LOCAL_HOSTS.has(host.toLowerCase())) {
+    throw new Error(
+      `Refusing to run tests against Postgres on "${host}": only localhost, 127.0.0.1, ::1 or a unix socket are allowed`
+    );
+  }
+  return host;
+}
+
+const secret = () => randomBytes(16).toString("base64");
+
+const withDatabase = (url, database) => {
+  const parsed = new URL(url);
+  parsed.pathname = `/${database}`;
+  return parsed.toString();
+};
+
+async function adminQuery(serverUrl, sql) {
+  assertLocalPostgres(serverUrl);
   const { Client } = require("pg");
-  const client = new Client({ connectionString: PG_URL });
+  const client = new Client({ connectionString: serverUrl });
   await client.connect();
   try {
-    return await work(client);
+    await client.query(sql);
   } finally {
     await client.end();
   }
-};
+}
 
-const createDatabase = async (name) => {
-  if (dialect === "sqlite") {
-    const directory = mkdtempSync(join(tmpdir(), `${name}-`));
-    return {
-      env: {
-        DATABASE_CLIENT: "sqlite",
-        DATABASE_FILENAME: relative(appDir, join(directory, "data.db")),
-      },
-      drop: async () => rmSync(directory, { recursive: true, force: true }),
-    };
-  }
-  const url = new URL(PG_URL);
-  await withAdminClient((client) => client.query(`create database "${name}"`));
+const createPostgresDatabase = async (serverUrl, database, databaseUrl) => {
+  assertLocalPostgres(databaseUrl);
+  await adminQuery(serverUrl, `create database "${database}"`);
   return {
     env: {
       DATABASE_CLIENT: "postgres",
-      DATABASE_URL: "",
-      DATABASE_HOST: url.hostname,
-      DATABASE_PORT: url.port || "5432",
-      DATABASE_NAME: name,
-      DATABASE_USERNAME: decodeURIComponent(url.username),
-      DATABASE_PASSWORD: decodeURIComponent(url.password),
+      DATABASE_URL: databaseUrl,
       DATABASE_SSL: "false",
       DATABASE_SCHEMA: "public",
     },
-    drop: () =>
-      withAdminClient((client) =>
-        client.query(`drop database if exists "${name}" with (force)`)
-      ),
+    drop: () => adminQuery(serverUrl, `drop database if exists "${database}" with (force)`),
   };
 };
 
-export const startStrapi = async ({ env = {} } = {}) => {
-  const name = `strapi_test_${process.pid}_${Date.now()}`;
-  const database = await createDatabase(name);
+const createSqliteDatabase = (database) => {
+  const directory = mkdtempSync(join(tmpdir(), `${database}-`));
+  return {
+    env: {
+      DATABASE_CLIENT: "sqlite",
+      DATABASE_FILENAME: relative(APP_DIR, join(directory, "data.db")),
+    },
+    drop: async () => rmSync(directory, { recursive: true, force: true }),
+  };
+};
+
+/**
+ * Boots this app's Strapi on a fresh database named after the test file: Postgres when a
+ * server URL is given (local servers only), SQLite otherwise. One boot per test file; call
+ * `stop()` in `after()`. `env` cannot change the database except for a local DATABASE_URL.
+ */
+export async function startStrapi({ name = "app", listen = false, env = {}, serverUrl = TEST_PG_URL } = {}) {
+  const database = `strapi_test_${name}_${process.pid}_${Date.now()}`.toLowerCase().replace(/[^a-z0-9_]/g, "_");
+  const { DATABASE_URL: databaseUrlOverride, ...appEnv } = env;
+  for (const key of DATABASE_KEYS) delete appEnv[key];
+  let created;
+  if (serverUrl) {
+    assertLocalPostgres(serverUrl);
+    const databaseUrl = databaseUrlOverride ?? withDatabase(serverUrl, database);
+    created = await createPostgresDatabase(serverUrl, database, databaseUrl);
+  } else {
+    created = createSqliteDatabase(database);
+  }
+
   for (const key of DATABASE_KEYS) process.env[key] = "";
   Object.assign(process.env, {
     ENV_PATH: "/dev/null",
     NODE_ENV: "test",
     HOST: "127.0.0.1",
     PORT: "0",
+    APP_KEYS: `${secret()},${secret()}`,
+    API_TOKEN_SALT: secret(),
+    ADMIN_JWT_SECRET: secret(),
+    TRANSFER_TOKEN_SALT: secret(),
+    JWT_SECRET: secret(),
+    ENCRYPTION_KEY: secret(),
+    AWS_REGION: "us-east-1",
+    AWS_BUCKET: "test-bucket",
     STRAPI_TELEMETRY_DISABLED: "true",
+    STRAPI_PLUGIN_I18N_INIT_LOCALE_CODE: LOCALES[0],
     MCP_ENABLED: "false",
-    ...TEST_SECRETS,
-    ...database.env,
-    ...env,
+    BROWSER: "false",
+    ...appEnv,
+    ...created.env,
   });
+
   const { createStrapi } = require("@strapi/strapi");
-  const strapi = createStrapi({ appDir, distDir: appDir });
+  const strapi = createStrapi({ appDir: APP_DIR, distDir: APP_DIR });
   strapi.log.level = process.env.STRAPI_TEST_LOG_LEVEL || "error";
+  let url;
   try {
     await strapi.load();
-    await new Promise((resolve) =>
-      strapi.server.listen(0, "127.0.0.1", resolve)
-    );
+    const localeService = strapi.plugin("i18n").service("locales");
+    for (const code of LOCALES) {
+      if (!(await localeService.findByCode(code))) {
+        await localeService.create({ code, name: code });
+      }
+    }
+    if (listen) {
+      strapi.server.mount();
+      await new Promise((done) => strapi.server.httpServer.listen(0, "127.0.0.1", done));
+      url = `http://127.0.0.1:${strapi.server.httpServer.address().port}`;
+    }
   } catch (error) {
     await strapi.destroy().catch(() => {});
-    await database.drop();
+    await created.drop();
     throw error;
   }
-  const { port } = strapi.server.httpServer.address();
-  return {
-    strapi,
-    dialect,
-    url: `http://127.0.0.1:${port}`,
-    stop: async () => {
-      try {
-        await strapi.destroy();
-      } finally {
-        await database.drop();
-      }
-    },
+
+  const stop = async () => {
+    try {
+      await strapi.destroy();
+    } finally {
+      await created.drop();
+    }
   };
-};
+
+  return { strapi, dialect: serverUrl ? "postgres" : "sqlite", url, stop };
+}
+
+/** Creates a super admin and returns a fetch helper for the admin API. */
+export async function adminClient(strapi, url) {
+  const email = `admin-${Date.now()}@example.com`;
+  const password = "Test-password-1";
+  const superAdminRole = await strapi.service("admin::role").getSuperAdmin();
+  await strapi.service("admin::user").create({
+    email,
+    firstname: "Test",
+    lastname: "Admin",
+    password,
+    isActive: true,
+    roles: [superAdminRole.id],
+  });
+  const login = await fetch(`${url}/admin/login`, {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ email, password }),
+  });
+  const { data } = await login.json();
+  const token = data.token;
+
+  return async (method, path, body) => {
+    const response = await fetch(`${url}${path}`, {
+      method,
+      headers: {
+        authorization: `Bearer ${token}`,
+        "content-type": "application/json",
+      },
+      body: body === undefined ? undefined : JSON.stringify(body),
+    });
+    const text = await response.text();
+    return { status: response.status, body: text ? JSON.parse(text) : null };
+  };
+}

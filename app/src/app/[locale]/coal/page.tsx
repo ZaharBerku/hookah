@@ -5,6 +5,7 @@ import { GET_TYPES_BY_CATEGORY_QUERY } from "@/query/type";
 import { getTranslations } from "next-intl/server";
 
 import { categoryMetadataText } from "@/lib/categoryPrice";
+import { listPageText } from "@/lib/listPageText";
 import {
   type ListSearchParams,
   canonicalListPage,
@@ -110,7 +111,11 @@ export async function generateMetadata({
 }) {
   const locale = getLocale(params);
   const t = await getTranslations({ locale, namespace: "Coal.Metadata" });
-  const { title, description } = await categoryMetadataText(Category.COAL, t);
+  const { title, description } = await listPageText(
+    locale,
+    searchParams,
+    await categoryMetadataText(Category.COAL, t)
+  );
   return {
     title,
     description,

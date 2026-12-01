@@ -268,6 +268,44 @@ export const GET_PRODUCTS_QUERY = gql`
   }
 `;
 
+export const GET_PRODUCTS_RANGE_QUERY = gql`
+  ${PRODUCT_ATTRIBUTES_FRAGMENT}
+  query GetProductsRange(
+    $locale: I18NLocaleCode!
+    $filters: ProductFiltersInput
+    $countFilters: ProductFiltersInput
+    $start: Int
+    $limit: Int
+  ) {
+    products(
+      locale: $locale
+      filters: $filters
+      pagination: { start: $start, limit: $limit }
+      sort: ["numberOf:desc", "createdAt:desc"]
+    ) {
+      data {
+        ...ProductAttributes
+      }
+      meta {
+        pagination {
+          total
+        }
+      }
+    }
+    counted: products(
+      locale: $locale
+      filters: $countFilters
+      pagination: { limit: 1 }
+    ) {
+      meta {
+        pagination {
+          total
+        }
+      }
+    }
+  }
+`;
+
 export const UPDATE_LIKES_MUTATION = gql`
   mutation UpdateProductLikes($odId: Int!, $data: ProductInput!) {
     updateProductByOdId(odId: $odId, data: $data) {

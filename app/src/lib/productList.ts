@@ -1,4 +1,3 @@
-import { GET_PRODUCTS_QUERY } from "@/query/schema";
 import type { DocumentNode } from "graphql";
 
 import { cachedQuery } from "@/lib/server";
@@ -9,6 +8,7 @@ import {
   listKey,
   parseFilterParams
 } from "@/utils/catalog/filters";
+import { fetchProductPage, listSplit } from "@/utils/catalog/productPage";
 import { getLocale } from "@/utils/helpers";
 
 export type ListSearchParams = Record<string, string | string[] | undefined>;
@@ -40,7 +40,7 @@ const toEntries = (searchParams: ListSearchParams = {}) =>
 export const getInitialProductList = async ({
   locale,
   searchParams,
-  query = GET_PRODUCTS_QUERY,
+  query,
   timeoutMs = 3000,
   ...route
 }: InitialProductListInput): Promise<InitialProductList | null> => {
@@ -52,19 +52,25 @@ export const getInitialProductList = async ({
       urlFilters: parseFilterParams(toEntries(searchParams))
     });
     const result = await Promise.race([
-      cachedQuery({ query, variables: { locale: currentLocale, filters } }),
+      fetchProductPage({
+        run: async (query, variables) =>
+          (await cachedQuery({ query, variables })).data,
+        locale: currentLocale,
+        filters,
+        query,
+        split: listSplit(route.category)
+      }),
       new Promise<null>((resolve) => {
         timer = setTimeout(() => resolve(null), timeoutMs);
       })
     ]);
-    const products = result?.data?.products;
-    if (!products?.meta?.pagination || !products.data?.every(isRenderable)) {
+    if (!result?.pagination || !result.products?.every(isRenderable)) {
       return null;
     }
     return {
       key: listKey(currentLocale, filters),
-      products: products.data,
-      pagination: products.meta.pagination
+      products: result.products,
+      pagination: result.pagination
     };
   } catch {
     return null;

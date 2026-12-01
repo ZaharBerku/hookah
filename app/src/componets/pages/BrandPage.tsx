@@ -8,8 +8,6 @@ import {
   WrapperProductWithFilter,
   WrapperWithBreadcrumb
 } from "@/componets/organisms";
-import { GET_PRODUCTS_QUERY } from "@/query/schema";
-import { useLazyQuery } from "@apollo/client";
 import clsx from "clsx";
 import { Formik, FormikValues, useFormikContext } from "formik";
 import { useLocale } from "next-intl";
@@ -30,11 +28,13 @@ import {
   useURLParams,
   useProductListCache
 } from "@/hooks";
+import { useRunQuery } from "@/hooks/useRunQuery";
 import {
   type InitialProductList,
   buildListFilters,
   listKey
 } from "@/utils/catalog/filters";
+import { fetchProductPage, listSplit } from "@/utils/catalog/productPage";
 import { getLocale } from "@/utils/helpers";
 import { CategoryType } from "@/utils/types";
 
@@ -196,7 +196,7 @@ const BrandPage: FC<BrandPageProps> = ({
     serverList?.pagination ?? null
   );
   const [isLoadingProducts, setIsLoadingProducts] = useState(false);
-  const [fetchProducts] = useLazyQuery(GET_PRODUCTS_QUERY);
+  const runQuery = useRunQuery();
   const pendingScrollRef = useRef<number | null>(null);
   const latestRequest = useRef(0);
   const listCacheKey = useRef<string | undefined>(undefined);
@@ -214,26 +214,25 @@ const BrandPage: FC<BrandPageProps> = ({
     const request = ++latestRequest.current;
     const cacheKey = readCacheKey.current();
     const currentLocale = getLocale({ locale } as { locale: "uk" | "ru" });
-    const data = await fetchProducts({
-      variables: {
-        locale: currentLocale,
-        filters: {
-          ...initialVariables,
-          brand: {
-            slug: { eq: slugBrand }
-          },
-          category: { name: { eq: category } }
+    const next = await fetchProductPage({
+      run: runQuery,
+      split: listSplit(category),
+      locale: currentLocale,
+      filters: {
+        ...initialVariables,
+        brand: {
+          slug: { eq: slugBrand }
         },
-        page: (paginationMeta?.page ?? 0) + 1
-      }
+        category: { name: { eq: category } }
+      },
+      page: (paginationMeta?.page ?? 0) + 1
     });
     if (request !== latestRequest.current) return;
     listCacheKey.current = cacheKey;
-    const newPagination = data.data.products.meta.pagination;
-    setPaginationMeta(newPagination);
+    setPaginationMeta(next.pagination);
     setProducts((currentProducts: any) => [
       ...(currentProducts || []),
-      ...data.data.products.data
+      ...next.products
     ]);
   };
 
@@ -244,24 +243,23 @@ const BrandPage: FC<BrandPageProps> = ({
       const cacheKey = readCacheKey.current();
       const currentLocale = getLocale({ locale } as { locale: "uk" | "ru" });
       try {
-        const data = await fetchProducts({
-          variables: {
-            locale: currentLocale,
-            filters: {
-              category: { name: { eq: category } },
-              type: { slugType: { eq: type } },
-              brand: {
-                slug: { eq: slugBrand }
-              },
-              ...values
-            }
+        const next = await fetchProductPage({
+          run: runQuery,
+          split: listSplit(category),
+          locale: currentLocale,
+          filters: {
+            category: { name: { eq: category } },
+            type: { slugType: { eq: type } },
+            brand: {
+              slug: { eq: slugBrand }
+            },
+            ...values
           }
         });
         if (request !== latestRequest.current) return;
         listCacheKey.current = cacheKey;
-        const newPagination = data.data.products.meta.pagination;
-        setPaginationMeta(newPagination);
-        setProducts(data.data.products.data);
+        setPaginationMeta(next.pagination);
+        setProducts(next.products);
       } catch (error) {
         if (request === latestRequest.current) {
           toast.error("Щось пішло не так! Спробуйте ще раз)");
@@ -270,7 +268,7 @@ const BrandPage: FC<BrandPageProps> = ({
         if (request === latestRequest.current) setIsLoadingProducts(false);
       }
     },
-    [locale, category, type, slugBrand]
+    [locale, category, type, slugBrand, runQuery]
   );
 
   const { updateCache, invalidateCache, getCacheKey } = useProductListCache({

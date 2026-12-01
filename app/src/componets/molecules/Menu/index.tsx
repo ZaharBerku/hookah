@@ -20,6 +20,7 @@ interface MenuProps {
 interface ItemsProps {
   list: NavListType[];
   isReset?: boolean;
+  hidden?: boolean;
   className?: string;
   handleClose?: () => void;
 }
@@ -28,6 +29,7 @@ const FullList: FC<ItemsProps> = ({
   list,
   className,
   isReset,
+  hidden,
   handleClose
 }) => {
   const [selectItem, setSelectItem] = useState<NavListType | null>(null);
@@ -54,7 +56,12 @@ const FullList: FC<ItemsProps> = ({
     <>
       <List
         onMouseEnter={handleMouseEnterList}
-        className={cx("w-full py-4 px-6 border-r last:border-none", className)}
+        hidden={hidden}
+        className={cx(
+          "w-full py-4 px-6",
+          { "border-r": Boolean(selectItem?.list) },
+          className
+        )}
       >
         {list.map((item: NavListType, index: number) => {
           const isSelect = selectItem?.link === item.link;
@@ -91,9 +98,19 @@ const FullList: FC<ItemsProps> = ({
           );
         })}
       </List>
-      {selectItem?.list && (
-        <FullList list={selectItem.list} handleClose={handleClose} />
-      )}
+      {list.map((item: NavListType) => {
+        if (!item.list) return null;
+        const isOpen = !hidden && selectItem?.link === item.link;
+        return (
+          <FullList
+            key={item.link}
+            list={item.list}
+            hidden={!isOpen}
+            isReset={!isOpen}
+            handleClose={handleClose}
+          />
+        );
+      })}
     </>
   );
 };

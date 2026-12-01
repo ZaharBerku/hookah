@@ -1,0 +1,77 @@
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import { resolve } from "node:path";
+import { test } from "node:test";
+import { fileURLToPath } from "node:url";
+
+import { appRequire, createLoader, src } from "./support/load-tsx.mjs";
+
+const React = appRequire("react");
+const { renderToStaticMarkup } = appRequire("react-dom/server");
+
+const nav = JSON.parse(
+  readFileSync(
+    fileURLToPath(new URL("../messages/uk.json", import.meta.url)),
+    "utf8"
+  )
+).Nav.menu;
+const allLinks = [];
+const walk = (list) =>
+  list.forEach((item) => {
+    allLinks.push(item.link);
+    if (item.list) walk(item.list);
+  });
+walk(nav);
+
+const passThrough =
+  (tag) =>
+  ({ children, ...props }) =>
+    React.createElement(tag, props, children);
+const List = passThrough("ul");
+List.Item = passThrough("li");
+const stubs = {
+  "@/componets/atoms": {
+    List,
+    Icon: () => null,
+    Button: ({ children, onClick, color, ...props }) =>
+      React.createElement("button", props, children)
+  },
+  "next-intl": { useTranslations: () => ({ raw: () => nav }) },
+  "@/utils/navigation": {
+    Link: ({ href, children, className }) =>
+      React.createElement("a", { href, className }, children)
+  },
+  "@/hooks": { useMediaQuery: () => false }
+};
+const load = createLoader(stubs);
+const { Menu } = load(resolve(src, "componets/molecules/Menu/index.tsx"));
+stubs["@/componets/molecules"] = { Menu };
+const { Catalog } = load(resolve(src, "componets/molecules/Catalog/index.tsx"));
+
+const hrefs = (html) =>
+  [...html.matchAll(/<a href="([^"]+)"/g)].map((m) => m[1]);
+
+test("the menu holds every catalog link and shows only the top level", () => {
+  const html = renderToStaticMarkup(React.createElement(Menu, {}));
+  assert.equal(allLinks.length, 57);
+  assert.deepEqual([...hrefs(html)].sort(), [...allLinks].sort());
+  const visibleLists = html.match(/<ul(?![^>]*\bhidden)[^>]*>/g) ?? [];
+  assert.equal(visibleLists.length, 1);
+});
+
+test("the closed catalog keeps its menu in the HTML but hidden", () => {
+  const html = renderToStaticMarkup(React.createElement(Catalog));
+  assert.deepEqual([...hrefs(html)].sort(), [...allLinks].sort());
+  assert.match(html, /<div hidden=""[^>]*><nav/);
+});
+
+test("the catalog is rendered on mobile too, hidden by its CSS class", () => {
+  stubs["@/hooks"].useMediaQuery = () => true;
+  const { Catalog: MobileCatalog } = createLoader(stubs)(
+    resolve(src, "componets/molecules/Catalog/index.tsx")
+  );
+  const html = renderToStaticMarkup(React.createElement(MobileCatalog));
+  assert.match(html, /class="[^"]*\bhidden md:block/);
+  assert.equal(hrefs(html).length, 57);
+  stubs["@/hooks"].useMediaQuery = () => false;
+});

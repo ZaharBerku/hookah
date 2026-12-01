@@ -93,6 +93,17 @@ describe("product slug on create", { skip: SKIP_REASON }, () => {
     assert.deepEqual(made, { slug: "graph-made", compositeId: `${made.odId}-graph-made`, odId: made.odId });
   });
 
+  test("the Content Manager does not ask for compositeId and the server still fills it", async () => {
+    const types = await admin("GET", "/content-manager/content-types");
+    assert.equal(types.status, 200, JSON.stringify(types.body));
+    const product = types.body.data.find((type) => type.uid === PRODUCT);
+    assert.equal(product.attributes.compositeId.required, false);
+    assert.equal(product.attributes.slug.required, true);
+
+    const created = await adminCreate("No Composite Sent", "product");
+    assert.equal(created.compositeId, `${created.odId}-no-composite-sent`);
+  });
+
   test("a slug the client chose is kept", async () => {
     for (const slug of ["own-slug", "product-x", "products", "my-product-1"]) {
       const created = await adminCreate(`Chosen ${slug}`, slug);

@@ -63,7 +63,7 @@ const Card = memo<CardProps>(
         <CardHeader
           image={{
             src: url || PRODUCT_IMAGE_PLACEHOLDER,
-            alt: alternativeText || "product"
+            alt: alternativeText || name
           }}
           formats={formats}
           showImage={showImage}

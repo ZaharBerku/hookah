@@ -9,6 +9,7 @@ interface ColorProps {
   href: string;
   color: string;
   isSelected: boolean;
+  name: string;
   imageData: {
     url: string;
     alternativeText: string;
@@ -16,11 +17,13 @@ interface ColorProps {
 }
 
 const Color: FC<ColorProps> = (props) => {
-  const { href, color, isSelected, imageData } = props;
+  const { href, color, isSelected, name, imageData } = props;
 
   return (
     <Link
       href={href}
+      aria-label={name}
+      aria-current={isSelected ? "page" : undefined}
       style={{
         backgroundColor: color || "transparent"
       }}
@@ -32,13 +35,7 @@ const Color: FC<ColorProps> = (props) => {
       )}
     >
       {imageData && (
-        <Image
-          fill
-          src={imageData.url}
-          unoptimized
-          loading="lazy"
-          alt={imageData.alternativeText || "color"}
-        />
+        <Image fill src={imageData.url} unoptimized loading="lazy" alt="" />
       )}
       {isSelected && (
         <Icon

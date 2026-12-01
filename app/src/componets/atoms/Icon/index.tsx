@@ -11,7 +11,15 @@ const Icon: FC<IconProps> = ({ type, className, onClick, ...props }) => {
     return null;
   }
 
-  return <IconSelected className={className} onClick={onClick} {...props} />;
+  return (
+    <IconSelected
+      aria-hidden="true"
+      focusable="false"
+      className={className}
+      onClick={onClick}
+      {...props}
+    />
+  );
 };
 
 export { Icon };

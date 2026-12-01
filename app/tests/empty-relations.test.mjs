@@ -51,7 +51,7 @@ test("a card links without a type when Strapi returns the empty relation as null
     renderToStaticMarkup(
       React.createElement(Card, { card: card({ previewImage: null }) })
     ),
-    /src="\/images\/avatar.webp" alt="product"/
+    /src="\/images\/avatar.webp" alt="Molfar Pear"/
   );
 
   const before = links.length;
@@ -75,6 +75,7 @@ test("a cart card without a product page renders without a link", () => {
     },
     "@/componets/molecules": { Counter: () => null },
     "@/hooks": { useStores: () => ({ modal: {} }) },
+    "next-intl": { useTranslations: () => (key) => key },
     "@/utils/navigation": {
       Link: ({ href, children }) => {
         links.push(href);

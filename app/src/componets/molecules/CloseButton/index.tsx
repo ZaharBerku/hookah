@@ -1,5 +1,6 @@
 import { Icon } from "@/componets/atoms/Icon";
 import clsx from "clsx";
+import { useTranslations } from "next-intl";
 import { FC, MouseEvent, TouchEvent } from "react";
 
 interface CloseButtonPorps {
@@ -7,6 +8,7 @@ interface CloseButtonPorps {
 }
 
 const CloseButton: FC<CloseButtonPorps> = ({ onClose }) => {
+  const t = useTranslations("A11y");
   if (!onClose) {
     return null;
   }
@@ -24,7 +26,7 @@ const CloseButton: FC<CloseButtonPorps> = ({ onClose }) => {
       className={clsx(
         "absolute top-2 right-2 rounded-full hover:bg-white hover:bg-opacity-10 m-1"
       )}
-      aria-label="Close"
+      aria-label={t("close")}
     >
       <Icon type="CloseIcon" className={"w-6 h-6 fill-black"} />
     </button>

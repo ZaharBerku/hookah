@@ -16,7 +16,9 @@ const ProductOverviewWithGallerySection: FC<
   const images = [previewImage?.data, ...(gallery?.data ?? [])].filter(Boolean);
   return (
     <section className="bg-white flex items-center md:items-start justify-center md:justify-start flex-wrap md:flex-nowrap gap-4">
-      {Boolean(images.length) && <Gallery images={images} />}
+      {Boolean(images.length) && (
+        <Gallery images={images} name={attributes.name} />
+      )}
       <ProductOverview data={attributes} id={id} query={query} />
     </section>
   );

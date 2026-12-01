@@ -18,6 +18,7 @@ const Counter: FC<CounterProps> = observer(
   ({ initialValue = 0, compositeId, availabilityQuantity }) => {
     const [showHelperText, setShowHelperText] = useState(false);
     const t = useTranslations("Button.Buy");
+    const tA11y = useTranslations("A11y");
     const [number, setNumber] = useState<number>(initialValue);
     const { cart } = useStores();
     const isCorrectId = compositeId !== null && compositeId !== undefined;
@@ -75,9 +76,11 @@ const Counter: FC<CounterProps> = observer(
         >
           <Button
             onClick={handleDecrease}
+            type="button"
+            aria-label={tA11y("decrease")}
             color="transparent"
             rounded="none"
-            className="relative before:block before:h-0.5 before:bg-white active:before:bg-black md:hover:before:bg-black before:w-2.5 md:before:w-3 active:!bg-white md:hover:!bg-white before:rounded-full flex-[20%] !h-8 px-2 py-1.5 md:px-3 md:py-2.5 !bg-black"
+            className="relative before:block before:h-0.5 before:bg-white active:before:bg-black md:hover:before:bg-black before:w-2.5 md:before:w-3 active:!bg-white md:hover:!bg-white before:rounded-full flex-[20%] !h-8 px-2 py-1.5 md:px-3 md:py-2.5 !bg-black focus-visible:outline focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-primary-text"
           />
           <Field
             pattern={"[0-9]*"}
@@ -91,16 +94,22 @@ const Counter: FC<CounterProps> = observer(
             }}
             type="number"
             name="quantity"
+            aria-label={tA11y("quantity")}
           />
           <Button
             onClick={handleIncrease}
+            type="button"
+            aria-label={tA11y("increase")}
             color="transparent"
             rounded="none"
-            className="relative before:block after:block before:h-0.5 after:h-0.5 before:bg-white after:bg-white after:w-2.5 before:w-2.5 md:before:w-3 md:after:w-3 after:absolute after:rotate-90 after:rounded-full before:rounded-full active:before:bg-black md:hover:before:bg-black active:after:bg-black md:hover:after:bg-black active:!bg-white md:hover:!bg-white flex-[20%] !h-8 px-2 py-1.5 md:px-3 md:py-2.5 !bg-black"
+            className="relative before:block after:block before:h-0.5 after:h-0.5 before:bg-white after:bg-white after:w-2.5 before:w-2.5 md:before:w-3 md:after:w-3 after:absolute after:rotate-90 after:rounded-full before:rounded-full active:before:bg-black md:hover:before:bg-black active:after:bg-black md:hover:after:bg-black active:!bg-white md:hover:!bg-white flex-[20%] !h-8 px-2 py-1.5 md:px-3 md:py-2.5 !bg-black focus-visible:outline focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-primary-text"
           />
         </div>
         {showHelperText && (
-          <span className="text-2xs mt-1 text-accent-content absolute whitespace-nowrap text-center top-full w-full">
+          <span
+            role="status"
+            className="text-2xs mt-1 text-accent-content absolute whitespace-nowrap text-center top-full w-full"
+          >
             {t("availability")}: {maxQuantity}
           </span>
         )}

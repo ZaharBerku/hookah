@@ -8,7 +8,7 @@ import {
 } from "@/componets/organisms";
 import { GET_ALL_PRODUCTS_BY_NAME_QUERY } from "@/query/schema";
 import { useLazyQuery } from "@apollo/client";
-import { useLocale } from "next-intl";
+import { useLocale, useTranslations } from "next-intl";
 import { FC, useEffect, useState } from "react";
 
 import { getLocale } from "@/utils/helpers";
@@ -21,6 +21,7 @@ interface SearchPageProps {
 const SearchPage: FC<SearchPageProps> = ({ value, label }) => {
   const [products, setProducts] = useState<any>(null);
   const locale = useLocale();
+  const t = useTranslations("A11y");
   const [fetchProducts, { data: currentData, previousData, loading }] =
     useLazyQuery(GET_ALL_PRODUCTS_BY_NAME_QUERY);
 
@@ -56,14 +57,17 @@ const SearchPage: FC<SearchPageProps> = ({ value, label }) => {
           text={label}
         />
         {products?.length ? (
-          <ProductSection
-            data={products}
-            fetchPaginationProduct={fetchPaginationProduct}
-            paginationData={
-              currentData?.products?.meta?.pagination ||
-              previousData?.products?.meta?.pagination
-            }
-          />
+          <>
+            <h2 className="sr-only">{t("searchResults")}</h2>
+            <ProductSection
+              data={products}
+              fetchPaginationProduct={fetchPaginationProduct}
+              paginationData={
+                currentData?.products?.meta?.pagination ||
+                previousData?.products?.meta?.pagination
+              }
+            />
+          </>
         ) : (
           <p>Немає товарів, що відповідали б критеріям пошуку</p>
         )}

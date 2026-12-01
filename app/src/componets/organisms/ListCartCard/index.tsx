@@ -59,7 +59,7 @@ const ListCartCard: FC<ListCartCardProps> = observer(
                       ),
                       alt:
                         product.previewImage?.data?.attributes
-                          ?.alternativeText || "product"
+                          ?.alternativeText || product.name
                     }}
                     price={product.price}
                     discount={product.discount}

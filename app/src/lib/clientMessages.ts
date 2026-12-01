@@ -2,6 +2,7 @@ import type { AbstractIntlMessages } from "next-intl";
 
 // Every namespace a `useTranslations` call reads; tests/client-messages.test.mjs keeps it in sync.
 export const CLIENT_MESSAGE_PATHS = [
+  "A11y",
   "Availability",
   "Breadcrumb",
   "Button",

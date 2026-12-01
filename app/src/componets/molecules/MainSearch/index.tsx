@@ -16,6 +16,7 @@ import { OptionsType } from "@/utils/types";
 
 const MainSearch = () => {
   const t = useTranslations("Home.Header.Search");
+  const tA11y = useTranslations("A11y");
   const router = useRouter();
   const locale = useLocale();
   const formRef = useRef<HTMLFormElement>(null);
@@ -32,7 +33,7 @@ const MainSearch = () => {
           ),
           alt:
             item.attributes.previewImage?.data?.attributes?.alternativeText ||
-            "product",
+            item.attributes.name,
           price: item.attributes.price,
           discount: item.attributes.discount,
           label: item.attributes.name,
@@ -87,6 +88,7 @@ const MainSearch = () => {
   return (
     <form
       ref={formRef}
+      role="search"
       className="w-full relative"
       noValidate={false}
       onSubmit={handleSubmit}
@@ -101,6 +103,7 @@ const MainSearch = () => {
         setOpen={setOpen}
         autoComplete="off"
         name={"search"}
+        aria-label={tA11y("search")}
         className="text-base md:text-sm leading-5 w-full rounded-md !outline-none"
         onKeyDown={handleKeyDown}
         classes={{

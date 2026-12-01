@@ -31,6 +31,7 @@ const Liker: FC<LikerPops> = ({ likes, odId, id }) => {
   const pending = useRef(false);
   const [changeLikes] = useMutation(CHANGE_LIKES_MUTATION);
   const t = useTranslations("Toaster");
+  const tA11y = useTranslations("A11y");
 
   const handleToggleLike = async (event: MouseEvent<HTMLButtonElement>) => {
     event.stopPropagation();
@@ -62,7 +63,10 @@ const Liker: FC<LikerPops> = ({ likes, odId, id }) => {
   return (
     <Button
       data-like={id}
+      type="button"
       onClick={handleToggleLike}
+      aria-label={tA11y("like", { count: state.count })}
+      aria-pressed={state.liked}
       color="second"
       className="flex justify-between overflow-hidden !border-custom-accent-base hover:!border-black md:hover:bg-white group active:bg-white h-10 min-w-16 md:!min-w-23"
     >

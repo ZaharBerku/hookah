@@ -67,6 +67,7 @@ const Colors: FC<ColorsProps> = ({ productOdId, compositeId, query }) => {
                     ? `/${category}/${type}/${brand}/${currentCompositeId}`
                     : `/${category}/${brand}/${currentCompositeId}`
                 }
+                name={color?.attributes?.name || `${t("label")} ${index + 1}`}
                 color={color?.attributes?.color || ""}
                 imageData={color?.attributes?.imageColor?.data?.attributes}
               />

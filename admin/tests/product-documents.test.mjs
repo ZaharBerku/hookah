@@ -9,6 +9,7 @@ describe("product documents on Strapi 5", { skip: SKIP_REASON }, () => {
   let strapi;
   let stop;
   let admin;
+  let baseUrl;
   let hookahCategory;
   let accessoryCategory;
 
@@ -68,9 +69,8 @@ describe("product documents on Strapi 5", { skip: SKIP_REASON }, () => {
     });
 
   before(async () => {
-    let url;
-    ({ strapi, stop, url } = await startStrapi({ name: "product_documents", listen: true }));
-    admin = await adminClient(strapi, url);
+    ({ strapi, stop, url: baseUrl } = await startStrapi({ name: "product_documents", listen: true }));
+    admin = await adminClient(strapi, baseUrl);
     hookahCategory = await createEntry("api::category.category", "hookah");
     accessoryCategory = await createEntry("api::category.category", "accessory");
   });
@@ -425,6 +425,63 @@ describe("product documents on Strapi 5", { skip: SKIP_REASON }, () => {
   test.todo(
     "a draft saved from an admin form opened before an order does not overwrite the order's stock"
   );
+
+  test("REST and GraphQL writes get the same ids", async () => {
+    const hookah = await createEntry("api::hookah.hookah", "Api hookah");
+    const { accessKey } = await strapi.service("admin::api-token").create({
+      name: `full access ${Date.now()}`,
+      type: "full-access",
+      lifespan: null,
+    });
+    const call = async (path, body) => {
+      const response = await fetch(`${baseUrl}${path}`, {
+        method: "POST",
+        headers: { authorization: `Bearer ${accessKey}`, "content-type": "application/json" },
+        body: JSON.stringify(body),
+      });
+      return { status: response.status, body: await response.json() };
+    };
+
+    const rest = await call("/api/products?locale=uk&status=published", {
+      data: {
+        name: "Rest product",
+        slug: "rest-product",
+        price: 1,
+        numberOf: 1,
+        compositeId: "1-rest-product",
+        category: hookahCategory.documentId,
+        product: hookahZone(hookah),
+      },
+    });
+    assert.equal(rest.status, 201, JSON.stringify(rest.body));
+    const restIds = await idsOf(rest.body.data.documentId);
+    assert.equal(restIds.count, 2);
+    assert.deepEqual(restIds.compositeIds, [`${restIds.odIds[0]}-rest-product`]);
+
+    const graphql = await call("/graphql", {
+      query: `mutation Create($data: ProductInput!) {
+        createProduct(data: $data, locale: "uk", status: PUBLISHED) { data { attributes { odId compositeId } } }
+      }`,
+      variables: {
+        data: {
+          name: "Graphql product",
+          slug: "graphql-product",
+          price: 1,
+          numberOf: 1,
+          compositeId: "1-graphql-product",
+          category: hookahCategory.documentId,
+          product: [{ __typename: "ComponentProductsHookah", hookah: hookah.documentId }],
+        },
+      },
+    });
+    assert.equal(graphql.status, 200, JSON.stringify(graphql.body));
+    assert.equal(graphql.body.errors, undefined, JSON.stringify(graphql.body.errors));
+    const created = graphql.body.data.createProduct.data.attributes;
+    assert.equal(created.odId, restIds.odIds[0] + 1);
+    assert.equal(created.compositeId, `${created.odId}-graphql-product`);
+    const [restKey] = await groupKeys(rest.body.data.documentId, "uk");
+    assert.ok(Number.isInteger(restKey));
+  });
 
   test("the admin API creates, edits, publishes and unpublishes a product without loops", async () => {
     const hookah = await createEntry("api::hookah.hookah", "Admin hookah");

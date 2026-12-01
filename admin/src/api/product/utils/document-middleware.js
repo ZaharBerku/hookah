@@ -67,41 +67,38 @@ const findGroupTarget = async (strapi, documentId, locale) => {
   if (!field) {
     return null;
   }
-  return { uid: field.target, documentId: component[field.name].documentId };
+  return {
+    component: component.__component,
+    field: field.name,
+    uid: field.target,
+    documentId: component[field.name].documentId,
+  };
 };
 
 const findSiblingKey = async (strapi, trx, { documentId, locale, target }) => {
   const product = strapi.db.metadata.get(PRODUCT_UID);
   const column = (name) => `p.${product.attributes[name].columnName}`;
   const zone = product.attributes[DYNAMIC_ZONE].joinTable;
-  const { components } = strapi.contentType(PRODUCT_UID).attributes[DYNAMIC_ZONE];
+  const link = strapi.db.metadata.get(target.component).attributes[target.field].joinTable;
   const targetModel = strapi.db.metadata.get(target.uid);
-  const targetDocumentId = `t.${targetModel.attributes.documentId.columnName}`;
+
+  const rows = await strapi.db
+    .connection(`${product.tableName} as p`)
+    .transacting(trx)
+    .join(`${zone.name} as z`, `z.${zone.joinColumn.name}`, "p.id")
+    .join(`${link.name} as l`, `l.${link.joinColumn.name}`, `z.${zone.morphColumn.idColumn.name}`)
+    .join(`${targetModel.tableName} as t`, "t.id", `l.${link.inverseJoinColumn.name}`)
+    .where("z.field", DYNAMIC_ZONE)
+    .where(`z.${zone.morphColumn.typeColumn.name}`, target.component)
+    .where(column("locale"), locale)
+    .whereNot(column("documentId"), documentId)
+    .whereNotNull(column("productOdId"))
+    .where(`t.${targetModel.attributes.documentId.columnName}`, target.documentId)
+    .distinct({ key: column("productOdId"), doc: column("documentId") });
 
   const counts = new Map();
-  for (const componentUid of components) {
-    for (const { name, target: targetUid } of relationFields(strapi, componentUid)) {
-      if (targetUid !== target.uid) {
-        continue;
-      }
-      const link = strapi.db.metadata.get(componentUid).attributes[name].joinTable;
-      const rows = await strapi.db
-        .connection(`${product.tableName} as p`)
-        .transacting(trx)
-        .join(`${zone.name} as z`, `z.${zone.joinColumn.name}`, "p.id")
-        .join(`${link.name} as l`, `l.${link.joinColumn.name}`, `z.${zone.morphColumn.idColumn.name}`)
-        .join(`${targetModel.tableName} as t`, "t.id", `l.${link.inverseJoinColumn.name}`)
-        .where("z.field", DYNAMIC_ZONE)
-        .where(`z.${zone.morphColumn.typeColumn.name}`, componentUid)
-        .where(column("locale"), locale)
-        .whereNot(column("documentId"), documentId)
-        .whereNotNull(column("productOdId"))
-        .where(targetDocumentId, target.documentId)
-        .distinct({ key: column("productOdId"), doc: column("documentId") });
-      for (const { key } of rows) {
-        counts.set(Number(key), (counts.get(Number(key)) ?? 0) + 1);
-      }
-    }
+  for (const { key } of rows) {
+    counts.set(Number(key), (counts.get(Number(key)) ?? 0) + 1);
   }
   const [best] = [...counts.entries()].sort(([a, x], [b, y]) => y - x || a - b);
   return best?.[0] ?? null;

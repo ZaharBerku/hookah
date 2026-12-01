@@ -1,0 +1,105 @@
+import assert from "node:assert/strict";
+import { createRequire } from "node:module";
+import { test } from "node:test";
+
+import { legacyRedirects } from "../redirects.mjs";
+
+const require = createRequire(import.meta.url);
+const {
+  getPathMatch
+} = require("next/dist/shared/lib/router/utils/path-match");
+const {
+  matchHas,
+  prepareDestination
+} = require("next/dist/shared/lib/router/utils/prepare-destination");
+
+const resolveRedirect = (url, cookies = {}) => {
+  const { pathname, searchParams } = new URL(url, "https://example.test");
+  const query = Object.fromEntries(searchParams);
+  for (const route of legacyRedirects) {
+    const params = getPathMatch(route.source, { removeUnnamedParams: true })(
+      pathname
+    );
+    if (!params) continue;
+    const hasParams = matchHas(
+      { headers: {}, cookies },
+      query,
+      route.has,
+      route.missing
+    );
+    if (!hasParams) continue;
+    const { parsedDestination } = prepareDestination({
+      appendParamsToQuery: false,
+      destination: route.destination,
+      params: { ...params, ...hasParams },
+      query
+    });
+    const search = new URLSearchParams(parsedDestination.query).toString();
+    return {
+      location: `${parsedDestination.pathname}${search ? `?${search}` : ""}`,
+      permanent: route.permanent
+    };
+  }
+  return null;
+};
+
+test("locale-less section paths redirect permanently to the uk locale", () => {
+  for (const [from, to] of [
+    ["/tobacco/absolem", "/uk/tobacco/absolem"],
+    ["/accessory/shhipczi/gramm", "/uk/accessory/shhipczi/gramm"],
+    [
+      "/accessory/kalaudi/kaloud/313-regulyator-zharu-kalaud-lotus-sriblyastij",
+      "/uk/accessory/kalaudi/kaloud/313-regulyator-zharu-kalaud-lotus-sriblyastij"
+    ],
+    ["/coal/gorihove", "/uk/coal/gorihove"],
+    ["/hookah", "/uk/hookah"],
+    ["/top-products", "/uk/top-products"],
+    ["/tobacco?utm_source=x", "/uk/tobacco?utm_source=x"]
+  ]) {
+    assert.deepEqual(resolveRedirect(from), { location: to, permanent: true });
+  }
+});
+
+test("the old cola segment becomes coal and keeps the locale", () => {
+  assert.deepEqual(resolveRedirect("/uk/cola/kokosove"), {
+    location: "/uk/coal/kokosove",
+    permanent: true
+  });
+  assert.deepEqual(resolveRedirect("/ru/cola/kokosove/ignis"), {
+    location: "/ru/coal/kokosove/ignis",
+    permanent: true
+  });
+  assert.deepEqual(resolveRedirect("/cola/kokosove"), {
+    location: "/uk/coal/kokosove",
+    permanent: true
+  });
+});
+
+test("old site pages point at their nearest current page", () => {
+  assert.equal(resolveRedirect("/hook2").location, "/uk/hookah");
+  assert.equal(resolveRedirect("/home-v4").location, "/uk");
+});
+
+test("the root redirects permanently unless the visitor chose Russian", () => {
+  assert.deepEqual(resolveRedirect("/"), { location: "/uk", permanent: true });
+  assert.deepEqual(resolveRedirect("/", { NEXT_LOCALE: "uk" }), {
+    location: "/uk",
+    permanent: true
+  });
+  assert.equal(resolveRedirect("/", { NEXT_LOCALE: "ru" }), null);
+});
+
+test("localized and unknown paths are left to the app", () => {
+  for (const path of [
+    "/uk",
+    "/ru/hookah",
+    "/uk/tobacco/absolem",
+    "/sitemap.xml",
+    "/robots.txt",
+    "/api/graphql",
+    "/hookahs",
+    "/coalition"
+  ]) {
+    assert.equal(resolveRedirect(path), null, path);
+  }
+});

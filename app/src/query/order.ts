@@ -25,9 +25,10 @@ export const CREATE_ORDER_MUTATION = gql`
 
 export const GET_ORDER_PRODUCTS_QUERY = gql`
   query GetOrderProducts($locale: I18NLocaleCode!, $compositeIds: [String]!) {
-    products(
+    products: products_connection(
       locale: $locale
       filters: { compositeId: { in: $compositeIds } }
+      sort: "compositeId:asc"
       pagination: { limit: 100 }
     ) {
       data {
@@ -45,8 +46,7 @@ export const GET_ORDER_PRODUCTS_QUERY = gql`
 
 export const GET_ORDER_BY_KEY_QUERY = gql`
   query GetOrderByKey($key: String!) {
-    orders(
-      publicationState: PREVIEW
+    orders: orders_connection(
       filters: { idempotencyKey: { eq: $key } }
       pagination: { limit: 1 }
     ) {
@@ -74,8 +74,7 @@ export const GET_ORDER_BY_KEY_QUERY = gql`
 
 export const GET_UNNOTIFIED_ORDERS_QUERY = gql`
   query GetUnnotifiedOrders($limit: Int!) {
-    orders(
-      publicationState: PREVIEW
+    orders: orders_connection(
       filters: {
         notifiedAt: { null: true }
         stockReserved: { eq: true }

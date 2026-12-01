@@ -21,15 +21,11 @@ const product = ({
   attributes: {
     compositeId: id,
     updatedAt,
-    localizations: {
-      data: ruUpdatedAt
-        ? [{ attributes: { locale: "ru", updatedAt: ruUpdatedAt } }]
-        : []
-    },
     category: dated({ name: category }, "2025-06-01T00:00:00.000Z"),
     type: type ? dated({ slugType: type }, "2025-07-01T00:00:00.000Z") : null,
     brand: dated({ slug: brand }, brandUpdatedAt)
-  }
+  },
+  ruUpdatedAt
 });
 
 const PRODUCTS = [
@@ -63,7 +59,7 @@ const PRODUCTS = [
   product({ id: "5-orphan", category: "coal", brand: "unity", updatedAt: "x" })
 ];
 
-const loadSitemap = (t) => {
+const loadSitemap = (t, pageSize = 250) => {
   const previous = process.env.NEXT_PUBLIC_BASE_URL;
   process.env.NEXT_PUBLIC_BASE_URL = BASE;
   t.after(() => {
@@ -71,11 +67,29 @@ const loadSitemap = (t) => {
     else process.env.NEXT_PUBLIC_BASE_URL = previous;
   });
   const calls = [];
+  const pageOf = (rows, page) => ({
+    data: {
+      products: {
+        data: rows.slice((page - 1) * pageSize, page * pageSize),
+        meta: { pagination: { pageCount: Math.ceil(rows.length / pageSize) } }
+      }
+    }
+  });
   const { default: sitemap, revalidate } = createLoader({
     "@/lib/server": {
       cachedQuery: async (options) => {
         calls.push(options);
-        return { data: { products: { data: PRODUCTS } } };
+        const name = options.query.definitions[0].name.value;
+        const rows =
+          name === "GetSitemapTranslations"
+            ? PRODUCTS.filter((p) => p.ruUpdatedAt).map((p) => ({
+                attributes: {
+                  compositeId: p.attributes.compositeId,
+                  updatedAt: p.ruUpdatedAt
+                }
+              }))
+            : PRODUCTS.map(({ attributes }) => ({ attributes }));
+        return pageOf(rows, options.variables.page);
       }
     }
   })(resolve(src, "app/sitemap.ts"));
@@ -139,10 +153,28 @@ test("URLs without a known date have no lastmod instead of the current time", as
 test("the sitemap reads Strapi through the data cache and regenerates every five minutes", async (t) => {
   const { sitemap, revalidate, calls } = loadSitemap(t);
   const entries = await sitemap();
-  assert.equal(calls.length, 1);
+  assert.equal(calls.length, 2);
   assert.equal(revalidate, 300);
   assert.equal(
     entries.filter(({ url }) => url.includes("/1-yahya-a")).length,
     2
+  );
+});
+
+test("the sitemap pages through products and gives the same entries", async (t) => {
+  const whole = await loadSitemap(t).sitemap();
+  const { sitemap, calls } = loadSitemap(t, 2);
+  assert.deepEqual(await sitemap(), whole);
+  assert.deepEqual(
+    calls.map(({ query, variables }) => [
+      query.definitions[0].name.value,
+      variables.page
+    ]),
+    [
+      ["GetSitemapProducts", 1],
+      ["GetSitemapProducts", 2],
+      ["GetSitemapProducts", 3],
+      ["GetSitemapTranslations", 1]
+    ]
   );
 });

@@ -4,13 +4,12 @@ import { ProductsPage } from "@/componets/pages/ProductsPage";
 import { GET_BRANDS_BY_TYPE_SLUG_QUERY } from "@/query/brand";
 import { GET_TYPES_BY_SLUG_QUERY } from "@/query/type";
 import { getTranslations } from "next-intl/server";
-import { notFound } from "next/navigation";
 
 import {
   type ListSearchParams,
   getInitialProductList
 } from "@/lib/productList";
-import { getClient, getQuery } from "@/lib/server";
+import { cachedQuery, getCachedQuery } from "@/lib/server";
 import { checkImageFormat, getLocale } from "@/utils/helpers";
 import { buildAlternates } from "@/utils/seo/alternates";
 import { Category } from "@/utils/types";
@@ -35,8 +34,8 @@ export default async function CoalType({
     namespace: "Breadcrumb"
   });
 
-  const [{ error, data, loading }, initialList] = await Promise.all([
-    getQuery({
+  const [{ data, loading }, initialList] = await Promise.all([
+    getCachedQuery({
       params,
       query: GET_BRANDS_BY_TYPE_SLUG_QUERY,
       variables: {
@@ -51,7 +50,6 @@ export default async function CoalType({
       type: params.type
     })
   ]);
-  if (error) notFound();
 
   const mainEntity = t
     .raw("faq")
@@ -124,7 +122,7 @@ export async function generateMetadata({
     locale,
     namespace: "Coal.Types"
   });
-  const { data } = await getClient().query({
+  const { data } = await cachedQuery({
     query: GET_TYPES_BY_SLUG_QUERY,
     variables: {
       slug: params.type

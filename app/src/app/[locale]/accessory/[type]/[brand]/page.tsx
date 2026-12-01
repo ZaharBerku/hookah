@@ -8,8 +8,7 @@ import {
   type ListSearchParams,
   getInitialProductList
 } from "@/lib/productList";
-import { getClient } from "@/lib/server";
-import { getQuery } from "@/lib/server";
+import { cachedQuery, getCachedQuery } from "@/lib/server";
 import { getLocale } from "@/utils/helpers";
 import { replaceS3WithCDN } from "@/utils/helpers/replaceS3WithCDN";
 import { buildAlternates } from "@/utils/seo/alternates";
@@ -24,8 +23,8 @@ export default async function Brand({
   params: { locale: "uk" | "ru"; brand: string; type: string };
   searchParams: ListSearchParams;
 }) {
-  const [{ loading, error, data }, initialList] = await Promise.all([
-    getQuery({
+  const [{ loading, data }, initialList] = await Promise.all([
+    getCachedQuery({
       params,
       query: GET_BRAND_BY_SLUG_QUERY,
       variables: {
@@ -42,7 +41,7 @@ export default async function Brand({
     })
   ]);
 
-  if (error) notFound();
+  if (!data.brands?.data?.length) notFound();
 
   return (
     <>
@@ -69,12 +68,13 @@ export async function generateMetadata({
   params: { locale: "uk" | "ru"; brand: string; type: string };
 }) {
   const locale = getLocale(params);
-  const { data } = await getClient().query({
+  const { data } = await cachedQuery({
     query: GET_BRAND_BY_SLUG_QUERY,
     variables: {
       slug: params.brand
     }
   });
+  if (!data.brands?.data?.length) notFound();
   const brand = data?.brands?.data?.at(0)?.attributes;
   const image = replaceS3WithCDN(brand?.logo?.data.attributes.url);
   const t = await getTranslations({

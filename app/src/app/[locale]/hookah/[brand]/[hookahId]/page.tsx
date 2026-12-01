@@ -4,7 +4,7 @@ import { GET_HOOKAH_PRODUCT_BY_COMPOSITE_ID_QUERY } from "@/query/hookah";
 import { getTranslations } from "next-intl/server";
 import { notFound } from "next/navigation";
 
-import { getQuery } from "@/lib/server";
+import { getCachedQuery } from "@/lib/server";
 import { getLocale } from "@/utils/helpers";
 import { replaceS3WithCDN } from "@/utils/helpers/replaceS3WithCDN";
 import { withDescriptionHtml } from "@/utils/markdown";
@@ -25,14 +25,13 @@ export default async function HookahProduct({
     namespace: "Hookah.Product.Metadata"
   });
 
-  const { loading, error, data } = await getQuery({
+  const { loading, data } = await getCachedQuery({
     params,
     query: GET_HOOKAH_PRODUCT_BY_COMPOSITE_ID_QUERY,
     variables: {
       compositeId: params.hookahId
     }
   });
-  if (error) notFound();
 
   const product = data?.products?.data?.[0]?.attributes;
   const path = getProductPath(product);
@@ -151,7 +150,7 @@ export async function generateMetadata({
   params: { locale: "uk" | "ru"; hookahId: string };
 }) {
   const locale = getLocale(params);
-  const { data } = await getQuery({
+  const { data } = await getCachedQuery({
     params,
     query: GET_HOOKAH_PRODUCT_BY_COMPOSITE_ID_QUERY,
     variables: {

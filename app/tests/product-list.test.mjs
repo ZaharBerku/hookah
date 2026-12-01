@@ -28,12 +28,10 @@ const setUp = (query) => {
   const calls = [];
   const { getInitialProductList } = createLoader({
     "@/lib/server": {
-      getClient: () => ({
-        query: (options) => {
-          calls.push(options);
-          return query(options);
-        }
-      })
+      cachedQuery: (options) => {
+        calls.push(options);
+        return query(options);
+      }
     },
     "@/query/schema": { GET_PRODUCTS_QUERY: "DEFAULT_QUERY" },
     "@/utils/helpers": {
@@ -88,16 +86,15 @@ test("repeated search params use the last value and empty ones are skipped", asy
   assert.equal("slug" in calls[0].variables.filters, false);
 });
 
-test("a query that runs out of time is aborted, a fast one is not", async () => {
+test("a slow query gives no initial list and is not aborted, so it can still fill the cache", async () => {
   const slow = setUp(
-    () => new Promise((done) => setTimeout(() => done(answer), 200))
+    () => new Promise((done) => setTimeout(() => done(answer), 50))
   );
-  await slow.getInitialProductList({ locale: "uk", timeoutMs: 20 });
-  assert.equal(slow.calls[0].context.fetchOptions.signal.aborted, true);
-
-  const fast = setUp(async () => answer);
-  await fast.getInitialProductList({ locale: "uk" });
-  assert.equal(fast.calls[0].context.fetchOptions.signal.aborted, false);
+  assert.equal(
+    await slow.getInitialProductList({ locale: "uk", timeoutMs: 5 }),
+    null
+  );
+  assert.deepEqual(Object.keys(slow.calls[0]).sort(), ["query", "variables"]);
 });
 
 test("products a card cannot render give no initial list", async () => {
@@ -137,35 +134,40 @@ test("a failed, slow or malformed answer gives no initial list", async () => {
   assert.equal(await malformed.getInitialProductList({ locale: "uk" }), null);
 });
 
-test("the first four cards of a listing get eager, initially loaded images", () => {
+const renderList = (length) => {
   const React = appRequire("react");
   const { renderToStaticMarkup } = appRequire("react-dom/server");
   const { ProductList } = createLoader({
     "../Card": {
       __esModule: true,
-      default: ({ card, imageLoading, initiallyLoaded }) =>
+      default: ({ card, imageLoading, initiallyLoaded, showImage = true }) =>
         React.createElement("i", {
           "data-id": card.id,
           "data-loading": imageLoading ?? "default",
-          "data-loaded": String(Boolean(initiallyLoaded))
+          "data-loaded": String(Boolean(initiallyLoaded)),
+          "data-image": String(showImage)
         })
     }
   })(resolve(src, "componets/organisms/ProductList/index.tsx"));
-  const data = Array.from({ length: 6 }, (_, index) => ({
+  const data = Array.from({ length }, (_, index) => ({
     id: String(index),
     attributes: { compositeId: `item-${index}` }
   }));
   const html = renderToStaticMarkup(React.createElement(ProductList, { data }));
-  const cards = [...html.matchAll(/data-loading="(\w+)" data-loaded="(\w+)"/g)];
-  assert.deepEqual(
-    cards.map(([, loading, loaded]) => `${loading}:${loaded}`),
-    [
-      "eager:true",
-      "eager:true",
-      "eager:true",
-      "eager:true",
-      "default:false",
-      "default:false"
-    ]
-  );
+  return [
+    ...html.matchAll(
+      /data-loading="(\w+)" data-loaded="(\w+)" data-image="(\w+)"/g
+    )
+  ].map(([, loading, loaded, image]) => `${loading}:${loaded}:${image}`);
+};
+
+test("the server HTML of a listing carries only the first row's card images", () => {
+  assert.deepEqual(renderList(6), [
+    "eager:true:true",
+    "eager:true:true",
+    "default:false:false",
+    "default:false:false",
+    "default:false:false",
+    "default:false:false"
+  ]);
 });

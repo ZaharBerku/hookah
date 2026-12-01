@@ -1,7 +1,7 @@
 import { GET_PRODUCTS_QUERY } from "@/query/schema";
 import type { DocumentNode } from "graphql";
 
-import { getClient } from "@/lib/server";
+import { cachedQuery } from "@/lib/server";
 import {
   type InitialProductList,
   type ListFilters,
@@ -51,18 +51,10 @@ export const getInitialProductList = async ({
       ...route,
       urlFilters: parseFilterParams(toEntries(searchParams))
     });
-    const controller = new AbortController();
     const result = await Promise.race([
-      getClient().query({
-        query,
-        variables: { locale: currentLocale, filters },
-        context: { fetchOptions: { signal: controller.signal } }
-      }),
+      cachedQuery({ query, variables: { locale: currentLocale, filters } }),
       new Promise<null>((resolve) => {
-        timer = setTimeout(() => {
-          controller.abort();
-          resolve(null);
-        }, timeoutMs);
+        timer = setTimeout(() => resolve(null), timeoutMs);
       })
     ]);
     const products = result?.data?.products;

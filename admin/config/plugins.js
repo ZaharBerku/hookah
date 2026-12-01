@@ -30,6 +30,9 @@ module.exports = ({ env }) => {
           uploadStream: {},
           delete: {},
         },
+        security: {
+          allowedTypes: ["image/*"],
+        },
       },
     },
     graphql: {

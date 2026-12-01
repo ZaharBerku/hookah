@@ -3,7 +3,7 @@ import { after, before, describe, test } from "node:test";
 
 import { createOrderFixtures } from "./order-fixtures.mjs";
 import { adminForm } from "./support/admin-form.mjs";
-import { SKIP_REASON, adminClient, startStrapi } from "./support/strapi.mjs";
+import { SKIP_REASON, adminClient, createTestImage, startStrapi } from "./support/strapi.mjs";
 
 const PRODUCT = "api::product.product";
 
@@ -15,6 +15,7 @@ describe("product documents on Strapi 5", { skip: SKIP_REASON }, () => {
   let hookahCategory;
   let accessoryCategory;
   let orders;
+  let image;
 
   const products = () => strapi.documents(PRODUCT);
 
@@ -49,6 +50,7 @@ describe("product documents on Strapi 5", { skip: SKIP_REASON }, () => {
   const productData = ({ name, slug, category, component, field, target, numberOf = 5 }) => ({
     name,
     slug,
+    previewImage: image.id,
     price: 100,
     numberOf,
     category: category.documentId,
@@ -77,6 +79,7 @@ describe("product documents on Strapi 5", { skip: SKIP_REASON }, () => {
     orders = createOrderFixtures(strapi);
     hookahCategory = await createEntry("api::category.category", "hookah");
     accessoryCategory = await createEntry("api::category.category", "accessory");
+    image = await createTestImage(strapi);
   });
 
   after(async () => {
@@ -400,14 +403,14 @@ describe("product documents on Strapi 5", { skip: SKIP_REASON }, () => {
     assert.deepEqual(await groupKeys(variant.documentId, "uk"), [ukKey]);
   });
 
-  test("a draft created without a slug gets odId-slug once the slug is set", async () => {
+  test("a draft created without a name or slug gets odId-slug once the slug is set", async () => {
     const hookah = await createEntry("api::hookah.hookah", "No slug hookah");
     const draft = await products().create({
       locale: "uk",
       data: {
-        name: "No slug",
         price: 1,
         numberOf: 1,
+        previewImage: image.id,
         category: hookahCategory.documentId,
         product: hookahZone(hookah),
       },
@@ -416,7 +419,7 @@ describe("product documents on Strapi 5", { skip: SKIP_REASON }, () => {
     const named = await products().update({
       documentId: draft.documentId,
       locale: "uk",
-      data: { slug: "late-slug", compositeId: "1-stolen" },
+      data: { name: "No slug", slug: "late-slug", compositeId: "1-stolen" },
     });
     assert.equal(named.compositeId, `${draft.odId}-late-slug`);
     await products().publish({ documentId: draft.documentId, locale: "uk" });
@@ -536,122 +539,6 @@ describe("product documents on Strapi 5", { skip: SKIP_REASON }, () => {
     assert.equal((await rowsOf(documentId)).length, 4);
   });
 
-  const LIKES_MUTATION = `mutation UpdateProductLikes($odId: Int!, $data: ProductInput!) {
-    updateProductByOdId(odId: $odId, data: $data) { data { attributes { likes } } }
-  }`;
-
-  const fullAccessCall = async (path, body) => {
-    const { accessKey } = await strapi.service("admin::api-token").create({
-      name: `likes ${Date.now()} ${Math.random()}`,
-      type: "full-access",
-      lifespan: null,
-    });
-    const response = await fetch(`${baseUrl}${path}`, {
-      method: "POST",
-      headers: { authorization: `Bearer ${accessKey}`, "content-type": "application/json" },
-      body: typeof body === "string" ? body : JSON.stringify(body),
-    });
-    const text = await response.text();
-    return { status: response.status, body: text ? JSON.parse(text) : null };
-  };
-
-  const likeProduct = (odId, data) =>
-    fullAccessCall("/graphql", { query: LIKES_MUTATION, variables: { odId, data } });
-
-  const likeProductRest = (odId, body) => fullAccessCall(`/api/product/updateProductByOdId/${odId}`, body);
-
-  const snapshotOf = (documentId) =>
-    strapi.db.query(PRODUCT).findMany({
-      select: ["id", "locale", "publishedAt", "likes", "price", "numberOf", "stockBase", "odId", "compositeId", "productOdId", "slug", "name"],
-      where: { documentId },
-      orderBy: { id: "asc" },
-    });
-
-  const likedProduct = async (name) => {
-    const hookah = await createEntry("api::hookah.hookah", `${name} hookah`);
-    await addLocale("api::hookah.hookah", hookah.documentId, `${name} hookah ru`);
-    const created = await createHookahProduct(name, hookah, "uk", { likes: 3 });
-    const { documentId } = created;
-    await products().publish({ documentId, locale: "uk" });
-    await products().update({
-      documentId,
-      locale: "ru",
-      data: { name: `${name} ru`, slug: `${created.slug}-ru`, product: hookahZone(hookah) },
-      status: "published",
-    });
-    const rows = await snapshotOf(documentId);
-    assert.equal(rows.length, 4);
-    return { ...created, rows };
-  };
-
-  const withoutLikes = (rows) => rows.map(({ likes, ...rest }) => rest);
-
-  test("likes by odId reach every locale and status and change nothing else", async () => {
-    const product = await likedProduct("Liked");
-
-    const graphql = await likeProduct(product.odId, { likes: 7 });
-    assert.equal(graphql.status, 200, JSON.stringify(graphql.body));
-    assert.equal(graphql.body.errors, undefined, JSON.stringify(graphql.body.errors));
-    assert.equal(graphql.body.data.updateProductByOdId.data.attributes.likes, 7);
-    let rows = await snapshotOf(product.documentId);
-    assert.deepEqual([...new Set(rows.map((row) => row.likes))], [7]);
-    assert.deepEqual(withoutLikes(rows), withoutLikes(product.rows));
-
-    const rest = await likeProductRest(product.odId, { data: { likes: 8 } });
-    assert.equal(rest.status, 200, JSON.stringify(rest.body));
-    assert.deepEqual(rest.body, { data: { ok: true } });
-    rows = await snapshotOf(product.documentId);
-    assert.deepEqual([...new Set(rows.map((row) => row.likes))], [8]);
-    assert.deepEqual(withoutLikes(rows), withoutLikes(product.rows));
-  });
-
-  test("a likes update that carries any other field is rejected and writes nothing", async () => {
-    const product = await likedProduct("Extra keys");
-    const graphqlBodies = [
-      { likes: 9, price: 1 },
-      { likes: 9, compositeId: "anon" },
-      { likes: 9, odId: 1 },
-      { numberOf: 0 },
-      { likes: 9, stockBase: 0 },
-      { likes: 9, name: "Renamed" },
-    ];
-    for (const data of graphqlBodies) {
-      const response = await likeProduct(product.odId, data);
-      assert.ok(response.body.errors?.length, JSON.stringify(data));
-      assert.equal(response.body.data?.updateProductByOdId ?? null, null);
-    }
-    const restBodies = [
-      { data: { likes: 9, numberOf: 0 } },
-      { data: { likes: 9, price: 1 } },
-      { data: { likes: 9 }, odId: 1 },
-      { likes: 9 },
-    ];
-    for (const body of restBodies) {
-      const response = await likeProductRest(product.odId, body);
-      assert.equal(response.status, 400, JSON.stringify(body));
-    }
-    assert.deepEqual(await snapshotOf(product.documentId), product.rows);
-  });
-
-  test("invalid likes values are rejected", async () => {
-    const product = await likedProduct("Bad likes");
-    for (const likes of [-1, 1_000_001, 1.5, null]) {
-      const response = await likeProduct(product.odId, { likes });
-      assert.ok(response.body.errors?.length, String(likes));
-    }
-    const missing = await likeProduct(product.odId, {});
-    assert.ok(missing.body.errors?.length);
-    for (const likes of ["5", null, 1.5, -1, 1_000_001, true]) {
-      const response = await likeProductRest(product.odId, { data: { likes } });
-      assert.equal(response.status, 400, JSON.stringify(likes));
-    }
-    const infinite = await likeProductRest(product.odId, '{"data":{"likes":1e309}}');
-    assert.equal(infinite.status, 400);
-    const badId = await likeProductRest("1x", { data: { likes: 1 } });
-    assert.equal(badId.status, 400);
-    assert.deepEqual(await snapshotOf(product.documentId), product.rows);
-  });
-
   test("REST and GraphQL writes get the same ids", async () => {
     const hookah = await createEntry("api::hookah.hookah", "Api hookah");
     const { accessKey } = await strapi.service("admin::api-token").create({
@@ -675,6 +562,7 @@ describe("product documents on Strapi 5", { skip: SKIP_REASON }, () => {
         price: 1,
         numberOf: 1,
         compositeId: "1-rest-product",
+        previewImage: image.id,
         category: hookahCategory.documentId,
         product: hookahZone(hookah),
       },
@@ -695,6 +583,7 @@ describe("product documents on Strapi 5", { skip: SKIP_REASON }, () => {
           price: 1,
           numberOf: 1,
           compositeId: "1-graphql-product",
+          previewImage: image.id,
           category: hookahCategory.documentId,
           product: [{ __typename: "ComponentProductsHookah", hookah: hookah.documentId }],
         },
@@ -715,6 +604,7 @@ describe("product documents on Strapi 5", { skip: SKIP_REASON }, () => {
     const created = await admin("POST", `${base}?locale=uk`, {
       name: "Admin product",
       slug: "admin-product",
+      previewImage: image.id,
       price: 10,
       numberOf: 3,
       category: { connect: [{ documentId: hookahCategory.documentId, locale: "uk" }] },

@@ -67,7 +67,7 @@
     "previewImage": {
       "type": "media",
       "multiple": false,
-      "required": true,
+      "required": false,
       "allowedTypes": [
         "images"
       ],
@@ -178,7 +178,7 @@
         }
       },
       "type": "string",
-      "required": true
+      "required": false
     },
     "odId": {
       "pluginOptions": {

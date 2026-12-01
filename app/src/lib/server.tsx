@@ -87,7 +87,7 @@ export const cachedQuery = async ({
 }) => {
   const data = await unstable_cache(
     () => fetchCatalogData(query, variables),
-    ["strapi", print(query), JSON.stringify(variables)],
+    [STRAPI_URL, print(query), JSON.stringify(variables)],
     { revalidate: CATALOG_REVALIDATE_SECONDS, tags: [CATALOG_CACHE_TAG] }
   )();
   return { data, loading: false };

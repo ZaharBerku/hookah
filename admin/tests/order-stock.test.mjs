@@ -1088,6 +1088,20 @@ for (const dialect of dialects) {
       assert.deepEqual(await stock("10-twin"), [5]);
     });
 
+    test("a status change with a value the order columns cannot hold moves no stock", async () => {
+      const { id } = await createOrder([{ compositeId: BAMBOO, quantity: 2 }]);
+      const error = await assertRejected(
+        updateOrder(id, { status: CANCELLED, name: "x".repeat(256) }),
+        "INVALID_ORDER"
+      );
+      assert.match(error.message, /"name" is too long/);
+      assert.equal(await statusOf(id), PROCESSING);
+      assert.deepEqual(await stock(BAMBOO), [3, 3]);
+      await updateOrder(id, { status: CANCELLED, name: "😀".repeat(255) });
+      assert.equal(await statusOf(id), CANCELLED);
+      assert.deepEqual(await stock(BAMBOO), [5, 5]);
+    });
+
     test("an explicit empty status is rejected and an omitted one is still accepted", async () => {
       const { id, data } = await createOrder([
         { compositeId: BAMBOO, quantity: 2 },

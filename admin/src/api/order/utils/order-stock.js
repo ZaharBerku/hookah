@@ -53,6 +53,23 @@ const validateFields = (data) => {
   }
 };
 
+const VARCHAR_FIELDS = [
+  "name",
+  "lastName",
+  "phoneNumber",
+  "idempotencyKey",
+  "requestHash",
+];
+
+const validateColumnLimits = (data) => {
+  for (const field of VARCHAR_FIELDS) {
+    const value = data[field];
+    if (typeof value === "string" && Array.from(value).length > 255) {
+      throw invalidOrder(`Order field "${field}" is too long`);
+    }
+  }
+};
+
 const normalizeItems = (rawItems) => {
   if (
     !Array.isArray(rawItems) ||
@@ -576,6 +593,7 @@ const syncOrderUpdate = async (strapi, where, data) => {
   const clearsStatus = data.status === null;
   const hasItems = data.order !== undefined;
   if (nextStatus === undefined && !clearsStatus && !hasItems) return;
+  validateColumnLimits(data);
   const orderId = await resolveOrderId(strapi, where);
   if (orderId === undefined || orderId === null) return;
   const nextItems = hasItems ? parseOrderItems(data.order) : undefined;

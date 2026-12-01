@@ -12,7 +12,7 @@ import sitemapBrands from "./sitemapBrands";
 import sitemapProducts from "./sitemapProducts";
 import sitemapTypes from "./sitemapTypes";
 
-export const revalidate = 300;
+export const dynamic = "force-dynamic";
 
 const CATEGORIES = ["hookah", "tobacco", "coal", "accessory"];
 const MAX_PAGES = 100;
@@ -36,16 +36,17 @@ const fetchAllPages = async (query: DocumentNode) => {
 const loadProducts = () =>
   cachedCatalog(
     [print(GET_SITEMAP_PRODUCTS_QUERY), print(GET_SITEMAP_TRANSLATIONS_QUERY)],
-    async () => ({
-      uk: await fetchAllPages(GET_SITEMAP_PRODUCTS_QUERY),
-      ru: await fetchAllPages(GET_SITEMAP_TRANSLATIONS_QUERY)
-    })
+    async () => {
+      const uk = await fetchAllPages(GET_SITEMAP_PRODUCTS_QUERY);
+      if (!uk.length) {
+        throw new Error("Strapi returned no products for the sitemap");
+      }
+      return { uk, ru: await fetchAllPages(GET_SITEMAP_TRANSLATIONS_QUERY) };
+    }
   );
 
 export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
   const { uk, ru } = await loadProducts();
-  if (!uk.length)
-    throw new Error("Strapi returned no products for the sitemap");
   const ruUpdatedAt = new Map(
     ru.map(({ attributes }) => [attributes.compositeId, attributes.updatedAt])
   );

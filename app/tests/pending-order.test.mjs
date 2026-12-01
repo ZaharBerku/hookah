@@ -37,10 +37,19 @@ test("a pending key survives a reload and is cleared on demand", () => {
   assert.equal(readPendingOrderKey(), null);
 });
 
-test("a stale or corrupt entry is ignored", () => {
-  savePendingOrderKey("key-1234567890", 1000);
-  assert.equal(readPendingOrderKey(1000 + 31 * 60 * 1000), null);
-  assert.equal(storage.values.size, 0);
+test("a pending key does not expire before the server gives a final answer", (t) => {
+  t.mock.timers.enable({ apis: ["Date"], now: 1000 });
+  savePendingOrderKey("key-1234567890");
+  t.mock.timers.tick(24 * 60 * 60 * 1000);
+  assert.equal(readPendingOrderKey(), "key-1234567890");
+  storage.setItem(
+    "pendingOrderKey",
+    JSON.stringify({ key: "saved-with-time", savedAt: 1 })
+  );
+  assert.equal(readPendingOrderKey(), "saved-with-time");
+});
+
+test("a corrupt entry is ignored", () => {
   storage.setItem("pendingOrderKey", "{broken");
   assert.equal(readPendingOrderKey(), null);
   storage.setItem("pendingOrderKey", JSON.stringify({ key: 5, savedAt: 1 }));

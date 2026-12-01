@@ -4,11 +4,14 @@ module.exports = ({ env }) => {
     throw new Error("JWT_SECRET is required when NODE_ENV=production");
   }
 
+  const rootPath = (env("AWS_ROOT_PATH") || "").replace(/^\/+|\/+$/g, "");
+
   return {
     upload: {
       config: {
         provider: "aws-s3",
         providerOptions: {
+          ...(rootPath ? { rootPath } : {}),
           s3Options: {
             credentials: {
               accessKeyId: env("AWS_ACCESS_KEY_ID"),

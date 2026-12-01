@@ -36,6 +36,26 @@ describe("config/plugins.js", () => {
     assert.equal(withoutSecret["users-permissions"].config.jwtSecret, undefined);
   });
 
+  test("stores uploads at the bucket root unless AWS_ROOT_PATH is set", () => {
+    const options = pluginsConfig({ env: fakeEnv({ JWT_SECRET: "x" }) }).upload.config
+      .providerOptions;
+    assert.ok(!("rootPath" in options));
+
+    const blank = pluginsConfig({ env: fakeEnv({ JWT_SECRET: "x", AWS_ROOT_PATH: "" }) }).upload
+      .config.providerOptions;
+    assert.ok(!("rootPath" in blank));
+  });
+
+  test("passes AWS_ROOT_PATH to the upload provider without surrounding slashes", () => {
+    for (const value of ["staging", "/staging", "staging/", "/staging//"]) {
+      const options = pluginsConfig({ env: fakeEnv({ JWT_SECRET: "x", AWS_ROOT_PATH: value }) })
+        .upload.config.providerOptions;
+      assert.equal(options.rootPath, "staging", value);
+    }
+    const nested = pluginsConfig({ env: fakeEnv({ JWT_SECRET: "x", AWS_ROOT_PATH: "a/b" }) });
+    assert.equal(nested.upload.config.providerOptions.rootPath, "a/b");
+  });
+
   test("caps GraphQL page size at 250", () => {
     const config = pluginsConfig({ env: fakeEnv({ JWT_SECRET: "x" }) });
     assert.equal(config.graphql.config.maxLimit, 250);

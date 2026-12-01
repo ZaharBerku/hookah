@@ -12,7 +12,6 @@ export type RunQuery = (
   variables: Record<string, unknown>
 ) => Promise<any>;
 
-// Products matching the split filter are listed after all the others.
 export type ListSplit = ListFilters;
 
 // Strapi's `startsWith` is a case-sensitive LIKE on Postgres.

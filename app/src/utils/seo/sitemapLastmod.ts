@@ -43,8 +43,6 @@ export const productDates = (
   return { uk, ru: toDate(ru?.attributes?.updatedAt) ?? uk };
 };
 
-// A listing changes when one of its products or the category, type or
-// brand it is named after changes, so its lastmod is the latest of those.
 export const buildLastmodIndex = (
   products: { attributes: SitemapProductAttributes }[]
 ): LastmodIndex => {

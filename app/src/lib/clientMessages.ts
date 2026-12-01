@@ -1,0 +1,48 @@
+import type { AbstractIntlMessages } from "next-intl";
+
+// Every namespace a `useTranslations` call reads; tests/client-messages.test.mjs keeps it in sync.
+export const CLIENT_MESSAGE_PATHS = [
+  "Availability",
+  "Breadcrumb",
+  "Button",
+  "Cart",
+  "CheckOut",
+  "Color",
+  "ContactForm",
+  "Delivery",
+  "Filter",
+  "Home.Header.Search",
+  "Home.Main.Hero",
+  "Home.Main.ProductRow",
+  "Home.Main.Sections",
+  "ModalDeleteProductFromCart",
+  "ModalProductAddToCart",
+  "Nav",
+  "OrderAmount",
+  "Pagination",
+  "Product",
+  "Taste",
+  "Toaster"
+] as const;
+
+type Messages = AbstractIntlMessages;
+
+export function pickClientMessages(
+  messages: Messages,
+  paths: readonly string[] = CLIENT_MESSAGE_PATHS
+): Messages {
+  const picked: Messages = {};
+  for (const path of paths) {
+    const keys = path.split(".");
+    const value = keys.reduce<Messages | string | undefined>(
+      (node, key) => (typeof node === "object" ? node[key] : undefined),
+      messages
+    );
+    if (value === undefined) continue;
+    const last = keys.pop() as string;
+    let target = picked;
+    for (const key of keys) target = (target[key] ??= {}) as Messages;
+    target[last] = value;
+  }
+  return picked;
+}

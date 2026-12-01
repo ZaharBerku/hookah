@@ -41,7 +41,11 @@ const RootHeader: FC<RootHeaderProps> = ({ isCloseBanner }) => {
               classes={{ link: "block md:hidden" }}
             />
             <MainSearch />
-            <SwitchLanguage className="hidden md:block" />
+            <SwitchLanguage
+              className="hidden md:block"
+              textClassName="text-muted"
+              activeClassName="text-primary"
+            />
             <ShoppingCart />
           </div>
         </Wrapper>

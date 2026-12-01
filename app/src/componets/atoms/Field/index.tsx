@@ -1,6 +1,6 @@
 import { Label } from "@/componets/atoms/Label";
 import cx from "clsx";
-import { FC } from "react";
+import { FC, useId } from "react";
 
 import { FieldProps } from "./index.types";
 
@@ -12,9 +12,13 @@ const Field: FC<FieldProps> = ({
   full,
   isRequred,
   sideElements = {},
+  isError = Boolean(helperText),
   ...props
 }) => {
   const { left, right } = sideElements;
+  const baseId = useId();
+  const inputId = id ?? `${baseId}input`;
+  const helperId = `${baseId}helper`;
   return (
     <div className={cx(classes?.wrapper, full ? "w-full" : "w-fit")}>
       <div
@@ -30,14 +34,14 @@ const Field: FC<FieldProps> = ({
             className={cx(classes?.label, {
               "!text-accent-content": Boolean(helperText)
             })}
-            htmlFor={id}
+            htmlFor={inputId}
           >
             {label}
           </Label>
         )}
         <div
           className={cx(
-            "rounded-md overflow-hidden px-4 bg-white border flex items-center focus:shadow-lg border-secondary h-12",
+            "rounded-md overflow-hidden px-4 bg-white border flex items-center focus:shadow-lg border-secondary h-12 focus-within:ring-2 focus-within:ring-inset focus-within:ring-primary-text",
             classes?.containerInput,
             full ? "w-full" : "w-fit",
             { "border-accent-content": helperText }
@@ -45,7 +49,10 @@ const Field: FC<FieldProps> = ({
         >
           {left}
           <input
-            id={id}
+            id={inputId}
+            aria-required={label && isRequred ? true : undefined}
+            aria-invalid={isError ? true : undefined}
+            aria-describedby={helperText ? helperId : undefined}
             {...props}
             className={cx(
               "text-black outline-none h-full w-full placeholder:text-base placeholder:font-light",
@@ -56,6 +63,7 @@ const Field: FC<FieldProps> = ({
         </div>
         {helperText && (
           <span
+            id={helperId}
             className={cx(
               "text-accent-content text-xs font-light absolute top-full",
               classes?.helperText

@@ -82,6 +82,7 @@ const PromocodeField: FC<PromocodeFieldProps> = () => {
       value={value}
       onChange={handleChange}
       name={"name"}
+      isError={Boolean(errorMessage)}
       helperText={
         errorMessage ? errorMessage : isPromocodeActive ? t("activated") : ""
       }
@@ -90,8 +91,8 @@ const PromocodeField: FC<PromocodeFieldProps> = () => {
         containerInput: clsx("gap-3 pr-0 !rounded-md", {
           "!border-sour": value && isPromocodeActive
         }),
-        label: clsx({ "!text-sour": value && isPromocodeActive }),
-        helperText: clsx({ "!text-sour": value && isPromocodeActive })
+        label: clsx({ "!text-sour-text": value && isPromocodeActive }),
+        helperText: clsx({ "!text-sour-text": value && isPromocodeActive })
       }}
       sideElements={{
         right: (

@@ -2,8 +2,17 @@
 
 import { Label, Icon, Button } from "@/componets/atoms";
 import cx from "clsx";
+import { useTranslations } from "next-intl";
 import Image from "next/image";
-import { ChangeEvent, forwardRef, useEffect, useRef, useState } from "react";
+import {
+  ChangeEvent,
+  KeyboardEvent,
+  forwardRef,
+  useEffect,
+  useId,
+  useRef,
+  useState
+} from "react";
 
 import { OptionsType } from "@/utils/types";
 
@@ -29,10 +38,19 @@ const Autocomplete = forwardRef<HTMLInputElement, AutocompleteProps>(
       setCurrentValue,
       open,
       setOpen,
+      onKeyDown,
       ...props
     },
     ref
   ) => {
+    const t = useTranslations("A11y");
+    const baseId = useId();
+    const inputId = id ?? `${baseId}input`;
+    const labelId = `${baseId}label`;
+    const listId = `${baseId}list`;
+    const helperId = `${baseId}helper`;
+    const optionId = (index: number) => `${baseId}option${index}`;
+    const [activeIndex, setActiveIndex] = useState(-1);
     const wrapperRef = useRef<HTMLDivElement | null>(null);
     const [isRenderTop, setIsRenderTop] = useState(false);
     const [value, setValue] = useState("");
@@ -74,6 +92,40 @@ const Autocomplete = forwardRef<HTMLInputElement, AutocompleteProps>(
       }
     };
 
+    const hasOptions = !isLoading && options?.length > 0;
+
+    const handleKeyDown = (event: KeyboardEvent<HTMLInputElement>) => {
+      if (event.key === "ArrowDown" || event.key === "ArrowUp") {
+        event.preventDefault();
+        if (!isOpen) handleOpenList();
+        if (!hasOptions) return;
+        const count = options.length;
+        const step = event.key === "ArrowDown" ? 1 : -1;
+        setActiveIndex((current) =>
+          current < 0
+            ? step > 0
+              ? 0
+              : count - 1
+            : (current + step + count) % count
+        );
+        return;
+      }
+      if (event.key === "Enter" && isOpen && hasOptions && activeIndex >= 0) {
+        event.preventDefault();
+        handleClick(options[activeIndex]);
+        return;
+      }
+      if (event.key === "Escape" && isOpen) {
+        event.preventDefault();
+        handleCloseList();
+        return;
+      }
+      if (event.key === "Tab" && isOpen) {
+        handleCloseList();
+      }
+      onKeyDown?.(event);
+    };
+
     const handleResetValue = () => {
       setValue("");
       setCurrentValue?.("");
@@ -106,6 +158,17 @@ const Autocomplete = forwardRef<HTMLInputElement, AutocompleteProps>(
       setIsOpen(Boolean(open));
     }, [open]);
 
+    useEffect(() => {
+      setActiveIndex(-1);
+    }, [options, isOpen]);
+
+    useEffect(() => {
+      if (activeIndex < 0) return;
+      document
+        .getElementById(`${baseId}option${activeIndex}`)
+        ?.scrollIntoView({ block: "nearest" });
+    }, [activeIndex, baseId]);
+
     return (
       <>
         {isOpen && (
@@ -133,18 +196,19 @@ const Autocomplete = forwardRef<HTMLInputElement, AutocompleteProps>(
           >
             {label && (
               <Label
+                id={labelId}
                 isRequred={isRequred}
                 className={cx(classes?.label, {
                   "!text-accent-content": Boolean(helperText)
                 })}
-                htmlFor={id}
+                htmlFor={inputId}
               >
                 {label}
               </Label>
             )}
             <div
               className={cx(
-                "rounded-md bg-white border px-4 relative flex items-center focus:shadow-lg border-secondary h-12",
+                "rounded-md bg-white border px-4 relative flex items-center focus:shadow-lg border-secondary h-12 focus-within:ring-2 focus-within:ring-inset focus-within:ring-primary-text",
                 classes?.containerInput,
                 full ? "w-full" : "w-fit",
                 { "!border-accent-content": helperText }
@@ -152,11 +216,24 @@ const Autocomplete = forwardRef<HTMLInputElement, AutocompleteProps>(
             >
               {left}
               <input
-                id={id}
+                id={inputId}
+                role="combobox"
+                aria-autocomplete="list"
+                aria-expanded={isOpen}
+                aria-controls={listId}
+                aria-activedescendant={
+                  isOpen && hasOptions && activeIndex >= 0
+                    ? optionId(activeIndex)
+                    : undefined
+                }
+                aria-required={label && isRequred ? true : undefined}
+                aria-invalid={helperText ? true : undefined}
+                aria-describedby={helperText ? helperId : undefined}
                 {...props}
                 ref={ref}
                 value={value}
                 onChange={handleChange}
+                onKeyDown={handleKeyDown}
                 onFocus={handleOpenList}
                 className={cx(
                   "text-black outline-none h-full w-full placeholder:text-base placeholder:font-light",
@@ -165,6 +242,12 @@ const Autocomplete = forwardRef<HTMLInputElement, AutocompleteProps>(
               />
               {isOpen && (
                 <ul
+                  id={listId}
+                  role="listbox"
+                  aria-labelledby={label ? labelId : undefined}
+                  aria-label={
+                    label ? undefined : props["aria-label"] ?? props.placeholder
+                  }
                   className={cx(
                     "absolute max-h-60 left-0 z-10 w-full bg-white overflow-auto my-1 rounded-md border border-secondary shadow",
                     isRenderTop ? "bottom-full" : "top-full",
@@ -172,19 +255,31 @@ const Autocomplete = forwardRef<HTMLInputElement, AutocompleteProps>(
                   )}
                 >
                   {isLoading ? (
-                    <li className="px-4 py-2 hover:bg-gray-100 cursor-pointer">
+                    <li
+                      role="option"
+                      aria-selected={false}
+                      aria-disabled="true"
+                      aria-label={t("loading")}
+                      className="px-4 py-2 hover:bg-gray-100 cursor-pointer"
+                    >
                       <Icon
                         type="SpinnerIcon"
                         className="w-5 h-5 animate-spin"
                       />
                     </li>
                   ) : options?.length ? (
-                    options?.map((option) => {
+                    options?.map((option, index) => {
                       return (
                         <li
                           key={option.value}
+                          id={optionId(index)}
+                          role="option"
+                          aria-selected={index === activeIndex}
                           onClick={() => handleClick(option)}
-                          className="px-4 py-2 flex gap-1 items-center text-sm md:text-base hover:bg-gray-100 cursor-pointer"
+                          className={cx(
+                            "px-4 py-2 flex gap-1 items-center text-sm md:text-base hover:bg-gray-100 cursor-pointer",
+                            { "bg-gray-100": index === activeIndex }
+                          )}
                         >
                           {option.image && option.alt && (
                             <div className="min-w-12 h-12 relative">
@@ -212,7 +307,12 @@ const Autocomplete = forwardRef<HTMLInputElement, AutocompleteProps>(
                       );
                     })
                   ) : (
-                    <li className="px-4 py-2 hover:bg-gray-100 cursor-pointer">
+                    <li
+                      role="option"
+                      aria-selected={false}
+                      aria-disabled="true"
+                      className="px-4 py-2 hover:bg-gray-100 cursor-pointer"
+                    >
                       {emptyText}
                     </li>
                   )}
@@ -222,6 +322,8 @@ const Autocomplete = forwardRef<HTMLInputElement, AutocompleteProps>(
                 <Button
                   className="!h-5 !w-5"
                   color="transparent"
+                  type="button"
+                  aria-label={t("clear")}
                   onClick={handleResetValue}
                 >
                   <Icon type="CloseIcon" className="fill-black w-5 h-5" />
@@ -238,6 +340,7 @@ const Autocomplete = forwardRef<HTMLInputElement, AutocompleteProps>(
             </div>
             {helperText && (
               <span
+                id={helperId}
                 className={cx(
                   "text-accent-content text-xs font-light absolute top-full",
                   classes?.helperText

@@ -10,6 +10,7 @@ export type FieldProps = ComponentProps<"input"> & {
   };
   label?: string | ReactNode;
   helperText?: string | boolean;
+  isError?: boolean;
   isRequred?: boolean;
   full?: boolean;
   sideElements?: {

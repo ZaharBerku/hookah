@@ -34,17 +34,27 @@ const request = (overrides = {}) => ({
 const products = [
   {
     id: "1",
-    attributes: { compositeId: "10-bamboo", odId: 10, name: "Bamboo" }
+    attributes: {
+      compositeId: "10-bamboo",
+      odId: 10,
+      name: "Bamboo",
+      numberOf: 5
+    }
   },
   {
     id: "2",
-    attributes: { compositeId: "20-coal", odId: 20, name: "Coal" }
+    attributes: { compositeId: "20-coal", odId: 20, name: "Coal", numberOf: 2 }
   }
 ];
 
 const legacyProduct = {
   id: "3",
-  attributes: { compositeId: "30-legacy", odId: null, name: "Legacy" }
+  attributes: {
+    compositeId: "30-legacy",
+    odId: null,
+    name: "Legacy",
+    numberOf: 4
+  }
 };
 
 const hashOf = (entries, overrides = {}) =>
@@ -267,6 +277,78 @@ test("products missing from the catalogue block the order before it is created",
   ]);
   assert.equal(created().length, 0);
   assert.deepEqual(messages, []);
+});
+
+test("missing and short products are reported together before anything is created", async () => {
+  const result = await placeOrder(
+    request({
+      items: [
+        { compositeId: "20-coal", quantity: 3 },
+        { compositeId: "99-gone", quantity: 1 },
+        { compositeId: "10-bamboo", quantity: 1 }
+      ]
+    }),
+    deps()
+  );
+  assert.deepEqual(result, {
+    status: 409,
+    body: {
+      error: "OUT_OF_STOCK",
+      items: [
+        { compositeId: "20-coal", name: "Coal", available: 2 },
+        { compositeId: "99-gone", name: null, available: 0, missing: true }
+      ]
+    }
+  });
+  assert.equal(created().length, 0);
+  assert.deepEqual(messages, []);
+});
+
+test("a product that disappears before Strapi creates the order keeps its missing flag", async () => {
+  createResponse = {
+    errors: [
+      {
+        message: "Not enough stock for: Coal, 10-bamboo",
+        extensions: {
+          error: {
+            details: {
+              code: "OUT_OF_STOCK",
+              items: [
+                {
+                  compositeId: "20-coal",
+                  odId: 20,
+                  name: "Coal",
+                  requested: 3,
+                  available: 2
+                },
+                {
+                  compositeId: "10-bamboo",
+                  odId: null,
+                  name: null,
+                  requested: 1,
+                  available: 0,
+                  missing: true
+                }
+              ]
+            }
+          }
+        }
+      }
+    ]
+  };
+  const result = await placeOrder(
+    request({
+      items: [
+        { compositeId: "20-coal", quantity: 3 },
+        { compositeId: "10-bamboo", quantity: 1 }
+      ]
+    }),
+    deps()
+  );
+  assert.deepEqual(result.body.items, [
+    { compositeId: "20-coal", name: "Coal", available: 2 },
+    { compositeId: "10-bamboo", name: "Bamboo", available: 0, missing: true }
+  ]);
 });
 
 test("a rejected promocode maps to a clear error and sends nothing", async () => {

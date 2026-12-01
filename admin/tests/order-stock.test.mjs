@@ -150,6 +150,7 @@ for (const dialect of dialects) {
           "products.composite_id as compositeId",
           "products.od_id as odId",
           "products.locale",
+          "products.number_of as numberOf",
           "categories.name as categoryName"
         );
         return rows.map(({ categoryName, price, ...row }) => ({
@@ -439,6 +440,37 @@ for (const dialect of dialects) {
         error.details.items.map((item) => item.compositeId),
         [BAMBOO, COAL]
       );
+    });
+
+    test("a missing product and a short product are reported together", async () => {
+      const error = await assertRejected(
+        createOrder([
+          { compositeId: COAL, quantity: 3 },
+          { compositeId: "unknown", quantity: 1 },
+          { compositeId: BAMBOO, quantity: 1 },
+        ]),
+        "OUT_OF_STOCK"
+      );
+      assert.deepEqual(error.details.items, [
+        {
+          compositeId: COAL,
+          odId: 20,
+          name: "Coal",
+          requested: 3,
+          available: 2,
+        },
+        {
+          compositeId: "unknown",
+          odId: null,
+          name: null,
+          requested: 1,
+          available: 0,
+          missing: true,
+        },
+      ]);
+      assert.deepEqual(await stock(COAL), [2, 2]);
+      assert.deepEqual(await stock(BAMBOO), [5, 5]);
+      assert.deepEqual(await orderRows(), []);
     });
 
     test("negative or unknown products cannot be ordered and stay untouched", async () => {

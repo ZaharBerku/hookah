@@ -36,6 +36,7 @@ export const GET_ORDER_PRODUCTS_QUERY = gql`
           compositeId
           odId
           name
+          numberOf
         }
       }
     }

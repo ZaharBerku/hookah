@@ -10,7 +10,7 @@ import { z } from "zod";
 import { buildOrderMessages, type StoredOrderItem } from "@/lib/orderMessage";
 import type { RateLimitResult } from "@/lib/rateLimit";
 import type { StrapiGraphqlResponse } from "@/lib/strapi";
-import { MAX_ITEM_QUANTITY } from "@/utils/helpers/stock";
+import { getAvailableQuantity, MAX_ITEM_QUANTITY } from "@/utils/helpers/stock";
 
 export const MAX_ORDER_ITEMS = 20;
 const CANCELLED_STATUS = "Скасовано";
@@ -247,7 +247,23 @@ export const placeOrder = async (
         missing: true
       }));
     if (missing.length) {
-      return fail(409, "OUT_OF_STOCK", { items: missing });
+      const short: UnavailableItem[] = Array.from(quantities.entries()).flatMap(
+        ([compositeId, quantity]) => {
+          const product = byCompositeId.get(compositeId);
+          if (!product) return [];
+          const available = getAvailableQuantity(product.attributes.numberOf);
+          return quantity > available
+            ? [
+                {
+                  compositeId,
+                  name: product.attributes.name ?? null,
+                  available
+                }
+              ]
+            : [];
+        }
+      );
+      return fail(409, "OUT_OF_STOCK", { items: [...short, ...missing] });
     }
 
     const order = Array.from(quantities.entries()).map(
@@ -282,7 +298,8 @@ export const placeOrder = async (
               byCompositeId.get(item.compositeId)?.attributes.name ??
               item.name ??
               null,
-            available: Number(item.available) || 0
+            available: Number(item.available) || 0,
+            ...(item.missing ? { missing: true } : {})
           })
         );
         return fail(409, "OUT_OF_STOCK", { items });

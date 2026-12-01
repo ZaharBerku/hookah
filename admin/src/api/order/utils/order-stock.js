@@ -164,16 +164,50 @@ const resolveItems = async (strapi, rawItems) => {
       quantity: (current?.quantity || 0) + item.quantity,
     });
   }
-  if (missing.length) {
-    throw outOfStockError(missing.map((item) => unavailableDetails(item)));
-  }
   const items = [...merged.values()].sort((a, b) =>
     a.product.compositeId < b.product.compositeId ? -1 : 1
   );
+  if (missing.length) {
+    throw outOfStockError([
+      ...findShortItems(rows, items),
+      ...missing.map((item) => ({
+        ...unavailableDetails(item),
+        missing: true,
+      })),
+    ]);
+  }
   if (items.some((item) => item.quantity > MAX_ITEM_QUANTITY)) {
     throw invalidOrder("Order items are invalid");
   }
   return items;
+};
+
+const findShortItems = (rows, items) => {
+  const available = new Map();
+  for (const row of rows) {
+    if (!row.compositeId) continue;
+    const stock = Number(row.numberOf) || 0;
+    const current = available.get(row.compositeId);
+    available.set(
+      row.compositeId,
+      current === undefined ? stock : Math.min(current, stock)
+    );
+  }
+  return items.flatMap(({ product, quantity }) => {
+    const stock = available.get(product.compositeId) ?? 0;
+    if (quantity <= stock) return [];
+    return [
+      unavailableDetails(
+        {
+          compositeId: product.compositeId,
+          odId: product.odId ?? null,
+          name: product.name,
+          quantity,
+        },
+        stock
+      ),
+    ];
+  });
 };
 
 const unavailableDetails = (item, available = 0) => ({

@@ -7,6 +7,7 @@ import { getTranslations } from "next-intl/server";
 
 import {
   type ListSearchParams,
+  canonicalListPage,
   getInitialProductList
 } from "@/lib/productList";
 import { cachedQuery, getCachedQuery } from "@/lib/server";
@@ -113,9 +114,11 @@ export default async function CoalType({
 }
 
 export async function generateMetadata({
-  params
+  params,
+  searchParams
 }: {
   params: { locale: "uk" | "ru"; type: string };
+  searchParams: ListSearchParams;
 }) {
   const locale = getLocale(params);
   const t = await getTranslations({
@@ -134,7 +137,11 @@ export async function generateMetadata({
   return {
     title: t(`${params.type}.Metadata.title`),
     description: t(`${params.type}.Metadata.description`),
-    alternates: buildAlternates(locale, `coal/${params.type}`),
+    alternates: buildAlternates(
+      locale,
+      `coal/${params.type}`,
+      canonicalListPage(searchParams)
+    ),
     openGraph: {
       title: t(`${params.type}.Metadata.title`),
       description: t(`${params.type}.Metadata.description`),

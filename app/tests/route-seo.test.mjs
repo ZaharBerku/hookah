@@ -147,9 +147,10 @@ for (const [category, type] of [
       else process.env.NEXT_PUBLIC_BASE_URL = previousBase;
     });
     const products = [fixture(category, type)];
-    const sitemap = await load("app/sitemapProducts.ts", {
-      "@/lib/server": requests([...products, fixture(category, null)])
-    }).default();
+    const sitemap = load("app/sitemapProducts.ts").default([
+      ...products,
+      fixture(category, null)
+    ]);
     assert.equal(sitemap.length, 2);
     const page = loadProduct(category, products);
     const path = `/${category}/${type}/test-brand/123-test-product`;

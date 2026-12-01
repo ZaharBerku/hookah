@@ -13,8 +13,8 @@ export default function robots(): MetadataRoute.Robots {
     rules: [
       {
         userAgent: "*",
-        allow: queryExceptions,
-        disallow: ["/404", "/500", "/*?"]
+        allow: [...queryExceptions, "/*?page="],
+        disallow: ["/404", "/500", "/*?", "/*?page=*&"]
       }
     ],
     sitemap: `${process.env.NEXT_PUBLIC_BASE_URL}/sitemap.xml`

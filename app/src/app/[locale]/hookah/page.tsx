@@ -4,8 +4,10 @@ import { ProductsPage } from "@/componets/pages/ProductsPage";
 import { GET_ALL_BRANDS_QUERY } from "@/query/brand";
 import { getTranslations } from "next-intl/server";
 
+import { categoryMetadataText } from "@/lib/categoryPrice";
 import {
   type ListSearchParams,
+  canonicalListPage,
   getInitialProductList
 } from "@/lib/productList";
 import { getCachedQuery } from "@/lib/server";
@@ -99,19 +101,26 @@ export default async function Hookah({
 }
 
 export async function generateMetadata({
-  params
+  params,
+  searchParams
 }: {
   params: { locale: "uk" | "ru" };
+  searchParams: ListSearchParams;
 }) {
   const locale = getLocale(params);
   const t = await getTranslations({ locale, namespace: "Hookah.Metadata" });
+  const { title, description } = await categoryMetadataText(Category.HOOKAH, t);
   return {
-    title: t("title"),
-    description: t("description"),
-    alternates: buildAlternates(locale, `hookah`),
+    title,
+    description,
+    alternates: buildAlternates(
+      locale,
+      `hookah`,
+      canonicalListPage(searchParams)
+    ),
     openGraph: {
-      title: t("title"),
-      description: t("description"),
+      title,
+      description,
       siteName: t("title"),
       images: [
         {

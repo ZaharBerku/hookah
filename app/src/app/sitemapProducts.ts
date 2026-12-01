@@ -1,28 +1,23 @@
-"use server";
-
-import { GET_ALL_PRODUCTS_SITEMAP_QUERY } from "@/query/schema";
 import { MetadataRoute } from "next";
 
-import { getClient } from "@/lib/server";
 import { buildAlternates } from "@/utils/seo/alternates";
 import { getProductPath } from "@/utils/seo/productPath";
+import { productDates } from "@/utils/seo/sitemapLastmod";
 
-export default async function sitemapProducts(): Promise<MetadataRoute.Sitemap> {
-  const { data } = await getClient().query({
-    query: GET_ALL_PRODUCTS_SITEMAP_QUERY
-  });
-  const { products } = data;
-
-  return products.data.flatMap(({ attributes }: any) => {
+export default function sitemapProducts(
+  products: { attributes: any }[]
+): MetadataRoute.Sitemap {
+  return products.flatMap(({ attributes }) => {
     const path = getProductPath(attributes);
     if (!path) return [];
 
     const { languages } = buildAlternates("uk", path.join("/"));
-    return [languages.uk, languages.ru].map((url) => ({
-      url,
-      lastModified: new Date(),
+    const dates = productDates(attributes);
+    return (["uk", "ru"] as const).map((locale) => ({
+      url: languages[locale],
+      lastModified: dates[locale],
       priority: 0.5,
-      changeFrequency: "monthly"
+      changeFrequency: "monthly" as const
     }));
   });
 }

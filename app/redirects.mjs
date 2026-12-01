@@ -1,0 +1,42 @@
+const SECTIONS = [
+  "tobacco",
+  "hookah",
+  "coal",
+  "accessory",
+  "cart",
+  "search",
+  "new-products",
+  "top-products",
+  "discount-products"
+].join("|");
+
+// Only visitors with no Russian preference get the permanent redirect;
+// the rest keep next-intl's locale detection in the middleware.
+export const legacyRedirects = [
+  {
+    source: "/",
+    missing: [
+      { type: "cookie", key: "NEXT_LOCALE", value: "ru" },
+      {
+        type: "header",
+        key: "accept-language",
+        value: "(?:.*[,\\s])?ru(?:[-;,].*)?"
+      }
+    ],
+    destination: "/uk",
+    permanent: true
+  },
+  {
+    source: "/:locale(uk|ru)/cola/:path*",
+    destination: "/:locale/coal/:path*",
+    permanent: true
+  },
+  { source: "/cola/:path*", destination: "/uk/coal/:path*", permanent: true },
+  {
+    source: `/:section(${SECTIONS})/:path*`,
+    destination: "/uk/:section/:path*",
+    permanent: true
+  },
+  { source: "/hook2", destination: "/uk/hookah", permanent: true },
+  { source: "/home-v4", destination: "/uk", permanent: true }
+];

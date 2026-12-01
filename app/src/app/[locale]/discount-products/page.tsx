@@ -4,6 +4,7 @@ import { getTranslations } from "next-intl/server";
 
 import {
   type ListSearchParams,
+  canonicalListPage,
   getInitialProductList
 } from "@/lib/productList";
 import { getLocale } from "@/utils/helpers";
@@ -43,11 +44,17 @@ export default async function DiscountProducts({
 }
 
 export async function generateMetadata({
-  params
+  params,
+  searchParams
 }: {
   params: { locale: "uk" | "ru" };
+  searchParams: ListSearchParams;
 }) {
   return {
-    alternates: buildAlternates(getLocale(params), "discount-products")
+    alternates: buildAlternates(
+      getLocale(params),
+      "discount-products",
+      canonicalListPage(searchParams)
+    )
   };
 }

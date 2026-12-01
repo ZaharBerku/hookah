@@ -2,13 +2,13 @@ import { createIdempotencyKey } from "./createIdempotencyKey";
 
 const STORAGE_KEY = "pendingOrderKey";
 
-const withStorage = <T>(action: () => T, fallback: T): T => {
+function withStorage<T>(action: () => T, fallback: T): T {
   try {
     return action();
   } catch {
     return fallback;
   }
-};
+}
 
 export const readPendingOrderKey = (): string | null =>
   withStorage<string | null>(() => {

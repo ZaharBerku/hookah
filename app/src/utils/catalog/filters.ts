@@ -106,3 +106,12 @@ export const buildListFilters = ({
 
 export const listKey = (locale: string, filters: ListFilters) =>
   JSON.stringify([locale, filters]);
+
+const MAX_LIST_PAGE = 9999;
+
+export const parseListPage = (value: unknown) => {
+  const last = Array.isArray(value) ? value.at(-1) : value;
+  if (typeof last !== "string" || !/^[1-9]\d*$/.test(last)) return 1;
+  const page = Number(last);
+  return page <= MAX_LIST_PAGE ? page : 1;
+};

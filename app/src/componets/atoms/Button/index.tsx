@@ -52,6 +52,20 @@ const Button = forwardRef<HTMLButtonElement | HTMLAnchorElement, ButtonProps>(
         </Link>
       );
     }
+    if (props.as === "a") {
+      const { as, ...rest } = props;
+      return (
+        <a
+          ref={ref as Ref<HTMLAnchorElement>}
+          className={clsx(commonClassName, "h-11 md:h-12")}
+          {...rest}
+        >
+          {IconLeft && IconLeft}
+          {children}
+          {IconRight && IconRight}
+        </a>
+      );
+    }
     return (
       <button
         suppressHydrationWarning

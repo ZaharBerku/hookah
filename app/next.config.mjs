@@ -1,6 +1,8 @@
 /** @type {import('next').NextConfig} */
 import createNextIntlPlugin from "next-intl/plugin";
 
+import { legacyRedirects } from "./redirects.mjs";
+
 const withNextIntl = createNextIntlPlugin();
 
 const nextConfig = {
@@ -35,27 +37,7 @@ const nextConfig = {
     ]
   },
   async redirects() {
-    return [
-      // Handle duplicate pages with 301 redirects
-      // {
-      //   source: '/:path*',
-      //   has: [{ type: 'host', value: 'www.hookahstore.com.ua' }],
-      //   destination: 'https://hookahstore.com.ua/:path*',
-      //   permanent: true,
-      // },
-      // {
-      //   source: '/:path*',
-      //   has: [{ type: 'host', value: 'hookahstore.com.ua' }],
-      //   destination: 'https://hookahstore.com.ua/:path*',
-      //   permanent: true,
-      // },
-      // {
-      //   source:
-      //     "/:path((?!_next|uk|ru|favicon\\.ico|sitemap\\.xml|.*\\.(?:jpg|jpeg|png|svg|css|js|webp|gif)).*)",
-      //   destination: "/uk",
-      //   permanent: true
-      // }
-    ];
+    return legacyRedirects;
   }
 };
 

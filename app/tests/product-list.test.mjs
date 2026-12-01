@@ -61,7 +61,7 @@ test("the first page is fetched with route and URL filters and keyed by them", a
   });
   assert.equal(calls.length, 1);
   assert.equal(calls[0].query, "DEFAULT_QUERY");
-  assert.deepEqual(calls[0].variables, { locale: "uk", filters });
+  assert.deepEqual(calls[0].variables, { locale: "uk", filters, page: 1 });
 });
 
 test("a custom query and default filter are passed through", async () => {

@@ -4,8 +4,10 @@ import { ProductsPage } from "@/componets/pages/ProductsPage";
 import { GET_TYPES_BY_CATEGORY_QUERY } from "@/query/type";
 import { getTranslations } from "next-intl/server";
 
+import { categoryMetadataText } from "@/lib/categoryPrice";
 import {
   type ListSearchParams,
+  canonicalListPage,
   getInitialProductList
 } from "@/lib/productList";
 import { getCachedQuery } from "@/lib/server";
@@ -100,19 +102,26 @@ export default async function Coal({
 }
 
 export async function generateMetadata({
-  params
+  params,
+  searchParams
 }: {
   params: { locale: "uk" | "ru" };
+  searchParams: ListSearchParams;
 }) {
   const locale = getLocale(params);
   const t = await getTranslations({ locale, namespace: "Coal.Metadata" });
+  const { title, description } = await categoryMetadataText(Category.COAL, t);
   return {
-    title: t("title"),
-    description: t("description"),
-    alternates: buildAlternates(locale, `coal`),
+    title,
+    description,
+    alternates: buildAlternates(
+      locale,
+      `coal`,
+      canonicalListPage(searchParams)
+    ),
     openGraph: {
-      title: t("title"),
-      description: t("description"),
+      title,
+      description,
       siteName: t("title"),
       images: [
         {

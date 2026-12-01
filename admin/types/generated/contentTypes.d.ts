@@ -1306,7 +1306,6 @@ export interface ApiProductProduct extends Struct.CollectionTypeSchema {
         };
       }>;
     previewImage: Schema.Attribute.Media<'images'> &
-      Schema.Attribute.Required &
       Schema.Attribute.SetPluginOptions<{
         i18n: {
           localized: false;

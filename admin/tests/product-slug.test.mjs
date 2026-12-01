@@ -3,7 +3,7 @@ import { randomUUID } from "node:crypto";
 import { after, before, describe, test } from "node:test";
 
 import { adminForm } from "./support/admin-form.mjs";
-import { SKIP_REASON, adminClient, startStrapi } from "./support/strapi.mjs";
+import { SKIP_REASON, adminClient, createTestImage, startStrapi } from "./support/strapi.mjs";
 
 const PRODUCT = "api::product.product";
 const CM = `/content-manager/collection-types/${PRODUCT}`;
@@ -14,6 +14,7 @@ describe("product slug on create", { skip: SKIP_REASON }, () => {
   let baseUrl;
   let admin;
   let token;
+  let image;
 
   const products = () => strapi.documents(PRODUCT);
 
@@ -27,6 +28,7 @@ describe("product slug on create", { skip: SKIP_REASON }, () => {
   const draftFields = (name, slug) => ({
     name,
     slug,
+    previewImage: image.id,
     price: 10,
     numberOf: 1,
     product: [{ __component: "products.hookah" }],
@@ -50,6 +52,7 @@ describe("product slug on create", { skip: SKIP_REASON }, () => {
   before(async () => {
     ({ strapi, stop, url: baseUrl } = await startStrapi({ name: "product_slug", listen: true }));
     admin = await adminClient(strapi, baseUrl);
+    image = await createTestImage(strapi);
     token = (
       await strapi.service("admin::api-token-content-api").create({
         name: `token-${randomUUID()}`,
@@ -86,7 +89,7 @@ describe("product slug on create", { skip: SKIP_REASON }, () => {
     assert.equal(rest.body.data.compositeId, `${rest.body.data.odId}-rest-made`);
 
     const graphql = await contentApi("/graphql", {
-      query: `mutation { createProduct(locale: "uk", status: DRAFT, data: { name: "Graph Made", slug: "product-7", price: 1, numberOf: 1, product: [{ __typename: "ComponentProductsHookah" }] }) { slug compositeId odId } }`,
+      query: `mutation { createProduct(locale: "uk", status: DRAFT, data: { name: "Graph Made", slug: "product-7", price: 1, numberOf: 1, previewImage: ${image.id}, product: [{ __typename: "ComponentProductsHookah" }] }) { slug compositeId odId } }`,
     });
     assert.equal(graphql.status, 200, JSON.stringify(graphql.body));
     const made = graphql.body.data.createProduct;

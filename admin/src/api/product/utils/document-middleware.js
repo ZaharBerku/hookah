@@ -13,6 +13,7 @@ const {
   isBusyError,
 } = require("./stock");
 const { fillSlugFromName } = require("./slug");
+const { assertPublishedPreview } = require("./preview-image");
 
 const PRODUCT_UID = "api::product.product";
 const DYNAMIC_ZONE = "product";
@@ -180,8 +181,9 @@ const keepStockEqual = async (strapi, trx, documentId, requested, entries) => {
 const onCreate = (strapi) => async (context, next) =>
   strapi.db.transaction(async ({ trx }) => {
     const data = context.params.data ?? (context.params.data = {});
+    const locale = context.params.locale ?? (await defaultLocale(strapi));
     await takeLock(strapi, trx);
-    await fillSlugFromName(strapi, data, context.params.locale ?? (await defaultLocale(strapi)));
+    await fillSlugFromName(strapi, data, locale);
     const odId = await nextNumber(strapi, "odId");
     data.odId = odId;
     data.compositeId = compositeIdOf(odId, data.slug);
@@ -192,9 +194,12 @@ const onCreate = (strapi) => async (context, next) =>
     }
     const result = await next();
     if (result?.documentId) {
+      if (context.params.status === "published") {
+        await assertPublishedPreview(strapi, result.documentId, locale);
+      }
       const productOdId = await assignGroupKey(strapi, trx, {
         documentId: result.documentId,
-        locale: result.locale ?? (await defaultLocale(strapi)),
+        locale: result.locale ?? locale,
         force: true,
       });
       patch(result, { productOdId });
@@ -288,6 +293,9 @@ const onUpdate = (strapi) => async (context, next) =>
       delete data.compositeId;
     }
     const result = await next();
+    if (result && context.params.status === "published") {
+      await assertPublishedPreview(strapi, documentId, locale);
+    }
     if (ids && compositeId !== ids.compositeId) {
       await strapi.db.query(PRODUCT_UID).updateMany({ where: { documentId }, data: { compositeId } });
       patch(result, { compositeId });
@@ -312,6 +320,9 @@ const onRowsChange = (strapi) => async (context, next) =>
     }
     const locked = await lockDocumentRows(strapi, trx, documentId);
     const result = await next();
+    if (context.action === "publish") {
+      await assertPublishedPreview(strapi, documentId, context.params.locale ?? (await defaultLocale(strapi)));
+    }
     if (locked.length > 0 && context.action !== "delete") {
       const stock = currentStock(locked);
       await applyStock(strapi, trx, documentId, stock);

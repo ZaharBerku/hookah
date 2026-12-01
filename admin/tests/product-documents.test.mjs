@@ -3,7 +3,7 @@ import { after, before, describe, test } from "node:test";
 
 import { createOrderFixtures } from "./order-fixtures.mjs";
 import { adminForm } from "./support/admin-form.mjs";
-import { SKIP_REASON, adminClient, startStrapi } from "./support/strapi.mjs";
+import { SKIP_REASON, adminClient, createTestImage, startStrapi } from "./support/strapi.mjs";
 
 const PRODUCT = "api::product.product";
 
@@ -15,6 +15,7 @@ describe("product documents on Strapi 5", { skip: SKIP_REASON }, () => {
   let hookahCategory;
   let accessoryCategory;
   let orders;
+  let image;
 
   const products = () => strapi.documents(PRODUCT);
 
@@ -49,6 +50,7 @@ describe("product documents on Strapi 5", { skip: SKIP_REASON }, () => {
   const productData = ({ name, slug, category, component, field, target, numberOf = 5 }) => ({
     name,
     slug,
+    previewImage: image.id,
     price: 100,
     numberOf,
     category: category.documentId,
@@ -77,6 +79,7 @@ describe("product documents on Strapi 5", { skip: SKIP_REASON }, () => {
     orders = createOrderFixtures(strapi);
     hookahCategory = await createEntry("api::category.category", "hookah");
     accessoryCategory = await createEntry("api::category.category", "accessory");
+    image = await createTestImage(strapi);
   });
 
   after(async () => {
@@ -407,6 +410,7 @@ describe("product documents on Strapi 5", { skip: SKIP_REASON }, () => {
       data: {
         price: 1,
         numberOf: 1,
+        previewImage: image.id,
         category: hookahCategory.documentId,
         product: hookahZone(hookah),
       },
@@ -558,6 +562,7 @@ describe("product documents on Strapi 5", { skip: SKIP_REASON }, () => {
         price: 1,
         numberOf: 1,
         compositeId: "1-rest-product",
+        previewImage: image.id,
         category: hookahCategory.documentId,
         product: hookahZone(hookah),
       },
@@ -578,6 +583,7 @@ describe("product documents on Strapi 5", { skip: SKIP_REASON }, () => {
           price: 1,
           numberOf: 1,
           compositeId: "1-graphql-product",
+          previewImage: image.id,
           category: hookahCategory.documentId,
           product: [{ __typename: "ComponentProductsHookah", hookah: hookah.documentId }],
         },
@@ -598,6 +604,7 @@ describe("product documents on Strapi 5", { skip: SKIP_REASON }, () => {
     const created = await admin("POST", `${base}?locale=uk`, {
       name: "Admin product",
       slug: "admin-product",
+      previewImage: image.id,
       price: 10,
       numberOf: 3,
       category: { connect: [{ documentId: hookahCategory.documentId, locale: "uk" }] },

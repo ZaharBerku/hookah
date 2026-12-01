@@ -205,3 +205,17 @@ export async function adminClient(strapi, url, { role } = {}) {
     return { status: response.status, body: text ? JSON.parse(text) : null };
   };
 }
+
+/** An image row with a provider Strapi does not know, so deleting it never reaches a storage provider. */
+export const createTestImage = (strapi, name = "test.png") =>
+  strapi.db.query("plugin::upload.file").create({
+    data: {
+      name,
+      hash: `test_${randomBytes(8).toString("hex")}`,
+      ext: ".png",
+      mime: "image/png",
+      size: 0.1,
+      url: `/uploads/${name}`,
+      provider: "test-none",
+    },
+  });

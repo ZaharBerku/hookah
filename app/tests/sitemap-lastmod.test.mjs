@@ -59,7 +59,7 @@ const PRODUCTS = [
   product({ id: "5-orphan", category: "coal", brand: "unity", updatedAt: "x" })
 ];
 
-const loadSitemap = (t, pageSize = 250) => {
+const loadSitemap = (t, { pageSize = 250, fetchData } = {}) => {
   const previous = process.env.NEXT_PUBLIC_BASE_URL;
   process.env.NEXT_PUBLIC_BASE_URL = BASE;
   t.after(() => {
@@ -67,33 +67,39 @@ const loadSitemap = (t, pageSize = 250) => {
     else process.env.NEXT_PUBLIC_BASE_URL = previous;
   });
   const calls = [];
+  const cacheEntries = [];
   const pageOf = (rows, page) => ({
-    data: {
-      products: {
-        data: rows.slice((page - 1) * pageSize, page * pageSize),
-        meta: { pagination: { pageCount: Math.ceil(rows.length / pageSize) } }
-      }
+    products: {
+      data: rows.slice((page - 1) * pageSize, page * pageSize),
+      meta: { pagination: { pageCount: Math.ceil(rows.length / pageSize) } }
     }
   });
+  const answer = async (query, variables) => {
+    const name = query.definitions[0].name.value;
+    const rows =
+      name === "GetSitemapTranslations"
+        ? PRODUCTS.filter((p) => p.ruUpdatedAt).map((p) => ({
+            attributes: {
+              compositeId: p.attributes.compositeId,
+              updatedAt: p.ruUpdatedAt
+            }
+          }))
+        : PRODUCTS.map(({ attributes }) => ({ attributes }));
+    return pageOf(rows, variables.page);
+  };
   const { default: sitemap, revalidate } = createLoader({
     "@/lib/server": {
-      cachedQuery: async (options) => {
-        calls.push(options);
-        const name = options.query.definitions[0].name.value;
-        const rows =
-          name === "GetSitemapTranslations"
-            ? PRODUCTS.filter((p) => p.ruUpdatedAt).map((p) => ({
-                attributes: {
-                  compositeId: p.attributes.compositeId,
-                  updatedAt: p.ruUpdatedAt
-                }
-              }))
-            : PRODUCTS.map(({ attributes }) => ({ attributes }));
-        return pageOf(rows, options.variables.page);
+      cachedCatalog: async (key, load) => {
+        cacheEntries.push(key);
+        return load();
+      },
+      fetchCatalogData: async (query, variables) => {
+        calls.push({ query, variables });
+        return (fetchData ?? answer)(query, variables);
       }
     }
   })(resolve(src, "app/sitemap.ts"));
-  return { sitemap, revalidate, calls };
+  return { sitemap, revalidate, calls, cacheEntries, answer };
 };
 
 const lastmodOf = (entries, url) => {
@@ -150,9 +156,10 @@ test("URLs without a known date have no lastmod instead of the current time", as
   }
 });
 
-test("the sitemap reads Strapi through the data cache and regenerates every five minutes", async (t) => {
-  const { sitemap, revalidate, calls } = loadSitemap(t);
+test("the sitemap reads Strapi through one data cache entry and regenerates every five minutes", async (t) => {
+  const { sitemap, revalidate, calls, cacheEntries } = loadSitemap(t);
   const entries = await sitemap();
+  assert.equal(cacheEntries.length, 1);
   assert.equal(calls.length, 2);
   assert.equal(revalidate, 300);
   assert.equal(
@@ -163,8 +170,9 @@ test("the sitemap reads Strapi through the data cache and regenerates every five
 
 test("the sitemap pages through products and gives the same entries", async (t) => {
   const whole = await loadSitemap(t).sitemap();
-  const { sitemap, calls } = loadSitemap(t, 2);
+  const { sitemap, calls, cacheEntries } = loadSitemap(t, { pageSize: 2 });
   assert.deepEqual(await sitemap(), whole);
+  assert.equal(cacheEntries.length, 1);
   assert.deepEqual(
     calls.map(({ query, variables }) => [
       query.definitions[0].name.value,
@@ -177,4 +185,27 @@ test("the sitemap pages through products and gives the same entries", async (t) 
       ["GetSitemapTranslations", 1]
     ]
   );
+});
+
+test("a failed page fails the sitemap instead of shortening it", async (t) => {
+  let answer;
+  const loaded = loadSitemap(t, {
+    pageSize: 2,
+    fetchData: async (query, variables) => {
+      if (variables.page === 2) throw new Error("Strapi is down");
+      return answer(query, variables);
+    }
+  });
+  answer = loaded.answer;
+  await assert.rejects(loaded.sitemap(), /Strapi is down/);
+});
+
+test("the sitemap stops when Strapi reports an absurd page count", async (t) => {
+  const { sitemap, calls } = loadSitemap(t, {
+    fetchData: async () => ({
+      products: { data: [], meta: { pagination: { pageCount: 100000 } } }
+    })
+  });
+  await assert.rejects(sitemap(), /100000 sitemap pages/);
+  assert.equal(calls.length, 1);
 });

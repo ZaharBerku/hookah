@@ -65,7 +65,7 @@ const catalogClient = new ApolloClient({
   }
 });
 
-const fetchCatalogData = async (
+export const fetchCatalogData = async (
   query: DocumentNode,
   variables: Record<string, unknown>
 ) => {
@@ -92,6 +92,13 @@ export const cachedQuery = async ({
   )();
   return { data, loading: false };
 };
+
+// One cache entry for a result assembled from several uncached requests.
+export const cachedCatalog = <T,>(key: string[], load: () => Promise<T>) =>
+  unstable_cache(load, [STRAPI_URL, ...key], {
+    revalidate: CATALOG_REVALIDATE_SECONDS,
+    tags: [CATALOG_CACHE_TAG]
+  })();
 
 export const getCachedQuery = ({
   params,

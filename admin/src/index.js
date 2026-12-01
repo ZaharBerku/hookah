@@ -1,5 +1,6 @@
 "use strict";
 const { intArg, nonNull } = require("nexus");
+const { resolveUpdateLikes } = require("./api/product/utils/likes");
 
 module.exports = {
   register({ strapi }) {
@@ -23,21 +24,7 @@ module.exports = {
                 data: nonNull("ProductInput"),
                 locale: "I18NLocaleCode",
               },
-              resolve: async (_, { odId, data, locale }, ctx) => {
-                const updatedProduct = await strapi
-                  .query("api::product.product")
-                  .updateMany({
-                    where: { odId },
-                    data,
-                  });
-                const { toEntityResponse } = strapi
-                  .plugin("graphql")
-                  .service("format").returnTypes;
-                return toEntityResponse(updatedProduct, {
-                  args: { odId, data, locale },
-                  resourceUID: "api::product.product",
-                });
-              },
+              resolve: (_, args) => resolveUpdateLikes(strapi, args),
             });
           },
         }),

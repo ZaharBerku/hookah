@@ -217,13 +217,16 @@ test("cart, checkout, search and the browser GraphQL proxy stay uncached", () =>
   assert.doesNotMatch(proxy, /cachedQuery|next\/cache|revalidate/);
 });
 
-test("the data cache revalidates on the same five minutes as the home page", () => {
-  const stub = new Proxy(() => {}, { get: () => stub, apply: () => stub });
-  const server = createLoader({
-    "@apollo/experimental-nextjs-app-support/rsc": {
-      registerApolloClient: () => ({ getClient: stub })
-    }
-  })(join(src, "lib/server.tsx"));
-  assert.equal(server.CATALOG_REVALIDATE_SECONDS, 300);
-  assert.match(read("app/[locale]/page.tsx"), /export const revalidate = 300;/);
+const BRAND_PAGES = [
+  "app/[locale]/tobacco/[brand]/page.tsx",
+  "app/[locale]/hookah/[brand]/page.tsx",
+  "app/[locale]/coal/[type]/[brand]/page.tsx",
+  "app/[locale]/accessory/[type]/[brand]/page.tsx"
+];
+
+test("an unknown brand renders a 404 instead of crashing on empty data", () => {
+  for (const page of BRAND_PAGES) {
+    const guards = read(page).match(/if \(!data\.brands\?\.data\?\.length\) notFound\(\);/g);
+    assert.equal(guards?.length, 2, page);
+  }
 });

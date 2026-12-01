@@ -2,6 +2,7 @@ import { SectionFAQ } from "@/componets/organisms/SectionFAQ";
 import { BrandPage } from "@/componets/pages/BrandPage";
 import { GET_BRAND_BY_SLUG_QUERY } from "@/query/brand";
 import { getTranslations } from "next-intl/server";
+import { notFound } from "next/navigation";
 
 import {
   type ListSearchParams,
@@ -40,6 +41,8 @@ export default async function Brand({
     })
   ]);
 
+  if (!data.brands?.data?.length) notFound();
+
   return (
     <>
       <BrandPage
@@ -71,6 +74,7 @@ export async function generateMetadata({
       slug: params.brand
     }
   });
+  if (!data.brands?.data?.length) notFound();
   const brand = data?.brands?.data?.at(0)?.attributes;
   const image = replaceS3WithCDN(brand?.logo?.data.attributes.url);
   const t = await getTranslations({

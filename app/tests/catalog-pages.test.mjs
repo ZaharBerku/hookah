@@ -140,7 +140,7 @@ test("a page past the last one is not found", async () => {
   assert.deepEqual(list.products, []);
 });
 
-const renderSection = (paginationData) => {
+const renderSection = (paginationData, props = {}) => {
   const React = appRequire("react");
   const { renderToStaticMarkup } = appRequire("react-dom/server");
   const { Button } = createLoader({
@@ -158,7 +158,8 @@ const renderSection = (paginationData) => {
       paginationData,
       fetchPaginationProduct: async () => {},
       pageHref: (page) =>
-        page > 1 ? `/uk/tobacco?page=${page}` : "/uk/tobacco"
+        page > 1 ? `/uk/tobacco?page=${page}` : "/uk/tobacco",
+      ...props
     })
   );
 };
@@ -193,4 +194,20 @@ test("pages around the current one stay linked and the last page has no more lin
 test("a single page listing has no pagination links", () => {
   const html = renderSection({ page: 1, pageCount: 1, pageSize: 24 });
   assert.doesNotMatch(html, /<nav|href=/);
+});
+
+const currentLinks = (html) =>
+  [...html.matchAll(/<a href="([^"]+)" aria-current="page"/g)].map(
+    ([, href]) => href
+  );
+
+test("the current page mark follows the URL page, not the pages loaded in place", () => {
+  const loadedInPlace = { page: 3, pageCount: 9, pageSize: 24 };
+  assert.deepEqual(
+    currentLinks(renderSection(loadedInPlace, { currentPage: 2 })),
+    ["/uk/tobacco?page=2"]
+  );
+  assert.deepEqual(currentLinks(renderSection(loadedInPlace)), [
+    "/uk/tobacco?page=3"
+  ]);
 });

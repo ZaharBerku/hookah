@@ -1888,7 +1888,8 @@
     ]
   },
   "Pagination": {
-    "label": "Сторінки каталогу"
+    "label": "Сторінки каталогу",
+    "pageSuffix": "— сторінка {page}"
   },
   "Button": {
     "Buy": {

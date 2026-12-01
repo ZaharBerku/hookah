@@ -1321,6 +1321,45 @@ for (const dialect of dialects) {
       assert.deepEqual(await stock(COAL), [2, 2]);
     });
 
+    const timeOf = async (id, column) => {
+      const value = (await orderRow(id))[column];
+      return value === null ? null : new Date(value).getTime();
+    };
+
+    test("an admin save cannot clear the notification timestamps from a stale form", async () => {
+      const { id } = await createOrder([{ compositeId: COAL, quantity: 1 }]);
+      await claimOrderNotification(strapi, id);
+      await markOrderNotified(strapi, id);
+      const notifiedAt = await timeOf(id, "notified_at");
+      const claimedAt = await timeOf(id, "notify_claimed_at");
+      assert.notEqual(notifiedAt, null);
+      await updateOrder(id, {
+        address: "New address",
+        notifiedAt: null,
+        notifyClaimedAt: null,
+      });
+      assert.equal((await orderRow(id)).address, "New address");
+      assert.equal(await timeOf(id, "notified_at"), notifiedAt);
+      assert.equal(await timeOf(id, "notify_claimed_at"), claimedAt);
+      assert.equal((await claimOrderNotification(strapi, id)).notified, true);
+    });
+
+    test("an operator can still silence a stuck order by setting notifiedAt by hand", async () => {
+      const { id } = await createOrder([{ compositeId: COAL, quantity: 1 }]);
+      const handSet = new Date("2026-03-04T05:06:07.000Z");
+      await updateOrder(id, {
+        notifiedAt: handSet,
+        notifyClaimedAt: handSet,
+      });
+      assert.equal(await timeOf(id, "notified_at"), handSet.getTime());
+      assert.equal(await timeOf(id, "notify_claimed_at"), null);
+      assert.deepEqual(await claimOrderNotification(strapi, id), {
+        found: true,
+        claimed: false,
+        notified: true,
+      });
+    });
+
     test("reserving stock for a row that cannot be found fails loudly", async () => {
       await assert.rejects(
         reserveStockForOrder(strapi, 4242),

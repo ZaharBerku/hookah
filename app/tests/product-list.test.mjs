@@ -134,35 +134,40 @@ test("a failed, slow or malformed answer gives no initial list", async () => {
   assert.equal(await malformed.getInitialProductList({ locale: "uk" }), null);
 });
 
-test("the first four cards of a listing get eager, initially loaded images", () => {
+const renderList = (length) => {
   const React = appRequire("react");
   const { renderToStaticMarkup } = appRequire("react-dom/server");
   const { ProductList } = createLoader({
     "../Card": {
       __esModule: true,
-      default: ({ card, imageLoading, initiallyLoaded }) =>
+      default: ({ card, imageLoading, initiallyLoaded, showImage = true }) =>
         React.createElement("i", {
           "data-id": card.id,
           "data-loading": imageLoading ?? "default",
-          "data-loaded": String(Boolean(initiallyLoaded))
+          "data-loaded": String(Boolean(initiallyLoaded)),
+          "data-image": String(showImage)
         })
     }
   })(resolve(src, "componets/organisms/ProductList/index.tsx"));
-  const data = Array.from({ length: 6 }, (_, index) => ({
+  const data = Array.from({ length }, (_, index) => ({
     id: String(index),
     attributes: { compositeId: `item-${index}` }
   }));
   const html = renderToStaticMarkup(React.createElement(ProductList, { data }));
-  const cards = [...html.matchAll(/data-loading="(\w+)" data-loaded="(\w+)"/g)];
-  assert.deepEqual(
-    cards.map(([, loading, loaded]) => `${loading}:${loaded}`),
-    [
-      "eager:true",
-      "eager:true",
-      "eager:true",
-      "eager:true",
-      "default:false",
-      "default:false"
-    ]
-  );
+  return [
+    ...html.matchAll(
+      /data-loading="(\w+)" data-loaded="(\w+)" data-image="(\w+)"/g
+    )
+  ].map(([, loading, loaded, image]) => `${loading}:${loaded}:${image}`);
+};
+
+test("the server HTML of a listing carries only the first row's card images", () => {
+  assert.deepEqual(renderList(6), [
+    "eager:true:true",
+    "eager:true:true",
+    "default:false:false",
+    "default:false:false",
+    "default:false:false",
+    "default:false:false"
+  ]);
 });

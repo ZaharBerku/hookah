@@ -41,10 +41,10 @@ test("every locale page except home renders per request", () => {
   }
 });
 
-test("home page is static with five minute revalidation and only known locales", async () => {
+test("home page is static until an on-demand refresh and serves only known locales", async () => {
   const page = loadPage(join(src, HOME_PAGE));
   assert.equal(page.dynamic, "force-static");
-  assert.equal(page.revalidate, 300);
+  assert.equal(page.revalidate, false);
   assert.equal(page.dynamicParams, false);
   assert.deepEqual(await page.generateStaticParams(), [
     { locale: "uk" },
@@ -52,7 +52,7 @@ test("home page is static with five minute revalidation and only known locales",
   ]);
 });
 
-test("build prerenders only the two home pages at five minutes", (t) => {
+test("build prerenders only the two home pages without a time limit", (t) => {
   const manifestPath = join(appRoot, ".next/prerender-manifest.json");
   if (
     !existsSync(join(appRoot, ".next/BUILD_ID")) ||
@@ -78,7 +78,7 @@ test("build prerenders only the two home pages at five minutes", (t) => {
   );
   assert.deepEqual(localeRoutes.sort(), ["/ru", "/uk"]);
   for (const route of localeRoutes) {
-    assert.equal(routes[route].initialRevalidateSeconds, 300, route);
+    assert.equal(routes[route].initialRevalidateSeconds, false, route);
   }
   assert.deepEqual(
     Object.keys(dynamicRoutes).filter((route) => route.startsWith("/[locale]")),
@@ -134,7 +134,7 @@ test("request headers are only read by API helpers", () => {
   assert.deepEqual(readers, ["utils/helpers/getClientIp.ts"]);
 });
 
-test("server Strapi queries skip the Data Cache", async () => {
+test("the catalog client asks Strapi without the fetch Data Cache", async () => {
   const calls = [];
   const originalFetch = globalThis.fetch;
   globalThis.fetch = async (url, init) => {
@@ -147,26 +147,18 @@ test("server Strapi queries skip the Data Cache", async () => {
   try {
     const { gql } = appRequire("@apollo/client");
     const load = createLoader({
-      "@apollo/experimental-nextjs-app-support/rsc": {
-        registerApolloClient: (makeClient) => ({ getClient: makeClient })
-      },
+      "next/cache": { unstable_cache: () => assert.fail("not cached here") },
       "@/utils/helpers": { getLocale: () => "uk" }
     });
-    const { getQuery, getClient } = load(join(src, "lib/server.tsx"));
+    const { fetchCatalogData } = load(join(src, "lib/server.tsx"));
     const query = gql`
       query Ping($locale: I18NLocaleCode) {
         ping(locale: $locale)
       }
     `;
 
-    await getQuery({ params: {}, query });
-    await getClient().query({
-      query: gql`
-        {
-          ping
-        }
-      `
-    });
+    await fetchCatalogData(query, { locale: "uk" });
+    await fetchCatalogData(query, { locale: "ru" });
 
     assert.equal(calls.length, 2);
     for (const { init } of calls) {

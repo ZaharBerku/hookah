@@ -2,14 +2,13 @@ import { SectionFAQ } from "@/componets/organisms/SectionFAQ";
 import { HomePage } from "@/componets/pages/HomePage";
 import { GET_ALL_PRODUCTS_QUERY } from "@/query/schema";
 import { unstable_setRequestLocale } from "next-intl/server";
-import { notFound } from "next/navigation";
 
-import { getQuery } from "@/lib/server";
+import { getCachedQuery } from "@/lib/server";
 import { getLocale } from "@/utils/helpers";
 import { buildAlternates } from "@/utils/seo/alternates";
 
 export const dynamic = "force-static";
-export const revalidate = 300;
+export const revalidate = false;
 export const dynamicParams = false;
 
 export async function generateStaticParams() {
@@ -32,7 +31,7 @@ export default async function HomePageSSG({
   const locale = getLocale(params);
   unstable_setRequestLocale(locale);
 
-  const { loading, error, data } = await getQuery({
+  const { loading, data } = await getCachedQuery({
     params,
     query: GET_ALL_PRODUCTS_QUERY,
     variables: {
@@ -40,10 +39,6 @@ export default async function HomePageSSG({
       discountLimit: 1
     }
   });
-
-  if (error) {
-    notFound();
-  }
 
   return (
     <>

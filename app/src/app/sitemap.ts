@@ -12,7 +12,7 @@ import sitemapBrands from "./sitemapBrands";
 import sitemapProducts from "./sitemapProducts";
 import sitemapTypes from "./sitemapTypes";
 
-export const revalidate = 300;
+export const dynamic = "force-dynamic";
 
 const CATEGORIES = ["hookah", "tobacco", "coal", "accessory"];
 const MAX_PAGES = 100;

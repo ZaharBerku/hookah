@@ -87,7 +87,7 @@ const loadSitemap = (t, { pageSize = 250, fetchData } = {}) => {
         : PRODUCTS.map(({ attributes }) => ({ attributes }));
     return pageOf(rows, variables.page);
   };
-  const { default: sitemap, revalidate } = createLoader({
+  const { default: sitemap, dynamic } = createLoader({
     "@/lib/server": {
       cachedCatalog: async (key, load) => {
         cacheEntries.push(key);
@@ -99,7 +99,7 @@ const loadSitemap = (t, { pageSize = 250, fetchData } = {}) => {
       }
     }
   })(resolve(src, "app/sitemap.ts"));
-  return { sitemap, revalidate, calls, cacheEntries, answer };
+  return { sitemap, dynamic, calls, cacheEntries, answer };
 };
 
 const lastmodOf = (entries, url) => {
@@ -156,12 +156,12 @@ test("URLs without a known date have no lastmod instead of the current time", as
   }
 });
 
-test("the sitemap reads Strapi through one data cache entry and regenerates every five minutes", async (t) => {
-  const { sitemap, revalidate, calls, cacheEntries } = loadSitemap(t);
+test("the sitemap renders per request from one catalog data cache entry", async (t) => {
+  const { sitemap, dynamic, calls, cacheEntries } = loadSitemap(t);
   const entries = await sitemap();
   assert.equal(cacheEntries.length, 1);
   assert.equal(calls.length, 2);
-  assert.equal(revalidate, 300);
+  assert.equal(dynamic, "force-dynamic");
   assert.equal(
     entries.filter(({ url }) => url.includes("/1-yahya-a")).length,
     2

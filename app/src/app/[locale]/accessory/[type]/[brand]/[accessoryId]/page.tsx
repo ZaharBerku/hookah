@@ -3,7 +3,7 @@ import { GET_ACCESSORY_PRODUCT_BY_COMPOSITE_ID_QUERY } from "@/query/accessory";
 import { getTranslations } from "next-intl/server";
 import { notFound } from "next/navigation";
 
-import { getFreshCachedQuery } from "@/lib/server";
+import { getCachedQuery } from "@/lib/server";
 import { getLocale } from "@/utils/helpers";
 import { replaceS3WithCDN } from "@/utils/helpers/replaceS3WithCDN";
 import { withDescriptionHtml } from "@/utils/markdown";
@@ -13,7 +13,7 @@ import { getProductPath } from "@/utils/seo/productPath";
 type ProductParams = { locale: "uk" | "ru"; accessoryId: string };
 
 async function getAccessoryProduct(params: ProductParams) {
-  const { loading, data } = await getFreshCachedQuery({
+  const { loading, data } = await getCachedQuery({
     params,
     query: GET_ACCESSORY_PRODUCT_BY_COMPOSITE_ID_QUERY,
     variables: {

@@ -52,7 +52,7 @@ const load = (file, mocks = {}) => {
 };
 
 const requests = (products) => ({
-  getFreshCachedQuery: async ({ variables }) => ({
+  getCachedQuery: async ({ variables }) => ({
     data: {
       products: {
         data: products.filter(
@@ -60,9 +60,6 @@ const requests = (products) => ({
         )
       }
     }
-  }),
-  getClient: () => ({
-    query: async () => ({ data: { products: { data: products } } })
   })
 });
 

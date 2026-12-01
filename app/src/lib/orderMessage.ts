@@ -81,7 +81,7 @@ export const buildOrderMessages = (input: OrderMessageInput) => {
   const head = (part: number, total: number) => `
 ${orderNumber(partMark(part, total))}    🔔 *Нове замовлення*
 
-    👤 *Ім'я:* ${escapeMessageText(input.lastName)} ${escapeMessageText(input.firstName)}
+    👤 *Ім'я:* ${escapeMessageText(input.firstName)} ${escapeMessageText(input.lastName)}
     🏙️ *Місто:* ${escapeMessageText(input.city)}
     📞 *Телефон:* ${escapeMessageText(input.phone)}
     🏢 *Відділення:* ${escapeMessageText(input.warehouse)}

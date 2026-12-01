@@ -490,7 +490,7 @@ test("the message keeps the layout the owner receives", () => {
     `
     🔔 *Нове замовлення*
 
-    👤 *Ім'я:* Petrenko Ivan
+    👤 *Ім'я:* Ivan Petrenko
     🏙️ *Місто:* Kyiv
     📞 *Телефон:* +380 67 123 45 67
     🏢 *Відділення:* Branch 1
@@ -1078,7 +1078,7 @@ test("an unremarkable name keeps its entities and text", () => {
       items: [{ name: "Bamboo", price: 300, discount: 10, quantity: 2 }]
     })
   );
-  assert.ok(text.includes("Petrenko Ivan"));
+  assert.ok(text.includes("Ivan Petrenko"));
   assert.ok(
     entities
       .filter(({ length }) => length > 0)
@@ -1361,7 +1361,7 @@ test("a delivered order also sends up to two older orders that were never notifi
   assert.deepEqual(claims, ["7", "3", "4"]);
   assert.deepEqual(marked, ["7", "3", "4"]);
   assert.equal(notifications.length, 3);
-  assert.match(notifications[1][0], /Client 3/);
+  assert.match(notifications[1][0], /\*Ім'я:\* Client 3 Petrenko/);
   assert.equal(created().length, 1);
 });
 
@@ -1448,7 +1448,7 @@ test("the owner message is built only from the stored order", async () => {
     })
   );
   await placeOrder(request(), deps());
-  assert.match(messages[0], /Person Stored/);
+  assert.match(messages[0], /Stored Person/);
   assert.match(messages[0], /\*Місто:\* Odesa/);
   assert.match(messages[0], /\*Відділення:\* Branch 9/);
   assert.doesNotMatch(messages[0], /Petrenko|Ivan|Kyiv/);
@@ -1457,7 +1457,7 @@ test("the owner message is built only from the stored order", async () => {
 test("a new order is announced with its stored name and last name", async () => {
   createResponse = storedOrder({ name: "Stored", lastName: "Person" });
   await placeOrder(request(), deps());
-  assert.match(messages[0], /Person Stored/);
+  assert.match(messages[0], /Stored Person/);
 });
 
 test("changed contact details or promocode make the same key a conflict", async () => {

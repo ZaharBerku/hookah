@@ -40,7 +40,7 @@ test("the price hook is the lowest in-stock price after discounts", async () => 
     numberOf: { gt: 0 },
     price: { gt: 0 }
   });
-  assert.deepEqual(discountedFilters, { ...filters, discount: { gt: 0 } });
+  assert.deepEqual(discountedFilters, { ...filters, discount: { gte: 1 } });
 });
 
 test("the hookah category quotes hookahs, not shafts", async () => {

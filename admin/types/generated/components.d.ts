@@ -1,37 +1,129 @@
-import type { Schema, Attribute } from '@strapi/strapi';
+import type { Schema, Struct } from '@strapi/strapi';
 
-export interface ProductsCoal extends Schema.Component {
+export interface AdditionalColor extends Struct.ComponentSchema {
+  collectionName: 'components_additional_colors';
+  info: {
+    displayName: 'Color';
+  };
+  attributes: {
+    colors: Schema.Attribute.Relation<'oneToMany', 'api::color.color'>;
+  };
+}
+
+export interface FiltersFilter extends Struct.ComponentSchema {
+  collectionName: 'components_filters_filters';
+  info: {
+    displayName: 'filter';
+  };
+  attributes: {
+    filter: Schema.Attribute.JSON;
+    page: Schema.Attribute.String & Schema.Attribute.Required;
+  };
+}
+
+export interface ProductsAccessory extends Struct.ComponentSchema {
+  collectionName: 'components_products_accessories';
+  info: {
+    displayName: 'Accessory';
+  };
+  attributes: {
+    accessory: Schema.Attribute.Relation<
+      'oneToOne',
+      'api::accessory.accessory'
+    >;
+  };
+}
+
+export interface ProductsAccessoryType extends Struct.ComponentSchema {
+  collectionName: 'components_products_accessory_types';
+  info: {
+    description: '';
+    displayName: 'accessoryType';
+  };
+  attributes: {
+    bowl: Schema.Attribute.Relation<'oneToOne', 'api::bowl.bowl'>;
+    calaud: Schema.Attribute.Relation<'oneToOne', 'api::calaud.calaud'>;
+    flask: Schema.Attribute.Relation<'oneToOne', 'api::flask.flask'>;
+    heat_regulator: Schema.Attribute.Relation<
+      'oneToOne',
+      'api::heat-regulator.heat-regulator'
+    >;
+    hose: Schema.Attribute.Relation<'oneToOne', 'api::hose.hose'>;
+    mouthpiece: Schema.Attribute.Relation<
+      'oneToOne',
+      'api::mouthpiece.mouthpiece'
+    >;
+    personal_mouthpiece: Schema.Attribute.Relation<
+      'oneToOne',
+      'api::personal-mouthpiece.personal-mouthpiece'
+    >;
+    saucer: Schema.Attribute.Relation<'oneToOne', 'api::saucer.saucer'>;
+    tong: Schema.Attribute.Relation<'oneToOne', 'api::tong.tong'>;
+  };
+}
+
+export interface ProductsCoal extends Struct.ComponentSchema {
   collectionName: 'components_products_coals';
   info: {
+    description: '';
     displayName: 'coal';
   };
   attributes: {
-    weight: Attribute.BigInteger &
-      Attribute.SetMinMax<
-        {
-          min: '0';
-        },
-        string
-      > &
-      Attribute.DefaultTo<'0'>;
+    coal: Schema.Attribute.Relation<'oneToOne', 'api::coal.coal'>;
   };
 }
 
-export interface ProductsHookah extends Schema.Component {
+export interface ProductsHookah extends Struct.ComponentSchema {
   collectionName: 'components_products_hookahs';
   info: {
+    description: '';
     displayName: 'Hookah';
   };
   attributes: {
-    details: Attribute.JSON;
+    accessory: Schema.Attribute.Relation<
+      'oneToOne',
+      'api::accessory.accessory'
+    >;
+    coal: Schema.Attribute.Relation<'oneToOne', 'api::coal.coal'>;
+    hookah: Schema.Attribute.Relation<'oneToOne', 'api::hookah.hookah'>;
+    tobacco: Schema.Attribute.Relation<'oneToOne', 'api::tobacco.tobacco'>;
   };
 }
 
-declare module '@strapi/types' {
-  export module Shared {
-    export interface Components {
+export interface ProductsTobacco extends Struct.ComponentSchema {
+  collectionName: 'components_products_tobaccos';
+  info: {
+    description: '';
+    displayName: 'tobacco';
+  };
+  attributes: {
+    tobacco: Schema.Attribute.Relation<'oneToOne', 'api::tobacco.tobacco'>;
+  };
+}
+
+export interface StyleColors extends Struct.ComponentSchema {
+  collectionName: 'components_style_colors';
+  info: {
+    description: '';
+    displayName: 'Colors';
+  };
+  attributes: {
+    color: Schema.Attribute.Relation<'oneToOne', 'api::color.color'>;
+    gallery: Schema.Attribute.Media<'images', true>;
+  };
+}
+
+declare module '@strapi/strapi' {
+  export namespace Public {
+    export interface ComponentSchemas {
+      'additional.color': AdditionalColor;
+      'filters.filter': FiltersFilter;
+      'products.accessory': ProductsAccessory;
+      'products.accessory-type': ProductsAccessoryType;
       'products.coal': ProductsCoal;
       'products.hookah': ProductsHookah;
+      'products.tobacco': ProductsTobacco;
+      'style.colors': StyleColors;
     }
   }
 }

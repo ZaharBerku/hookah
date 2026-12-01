@@ -12,6 +12,31 @@ export const SKIP_REASON = TEST_PG_URL
   : "set STRAPI_TEST_PG_URL (a Postgres server URL) to boot Strapi in tests";
 
 const LOCALES = ["uk", "ru"];
+const LOCAL_HOSTS = new Set(["localhost", "127.0.0.1", "::1"]);
+
+/** Throws unless the URL points at a Postgres server on this machine (TCP loopback or a unix socket). */
+export function assertLocalPostgres(url, env = process.env) {
+  let parsed;
+  try {
+    parsed = new URL(url);
+  } catch {
+    throw new Error("STRAPI_TEST_PG_URL must be a postgres:// URL of a local server");
+  }
+  if (!["postgres:", "postgresql:"].includes(parsed.protocol)) {
+    throw new Error(`STRAPI_TEST_PG_URL must use postgres://, got ${parsed.protocol}`);
+  }
+  const host =
+    parsed.searchParams.get("host") ||
+    decodeURIComponent(parsed.hostname).replace(/^\[|\]$/g, "") ||
+    env.PGHOST ||
+    "localhost";
+  if (!host.startsWith("/") && !LOCAL_HOSTS.has(host.toLowerCase())) {
+    throw new Error(
+      `Refusing to run tests against Postgres on "${host}": only localhost, 127.0.0.1, ::1 or a unix socket are allowed`
+    );
+  }
+  return host;
+}
 
 const secret = () => randomBytes(16).toString("base64");
 
@@ -21,9 +46,10 @@ const withDatabase = (url, database) => {
   return parsed.toString();
 };
 
-async function adminQuery(sql) {
+async function adminQuery(serverUrl, sql) {
+  assertLocalPostgres(serverUrl);
   const { Client } = require("pg");
-  const client = new Client({ connectionString: TEST_PG_URL });
+  const client = new Client({ connectionString: serverUrl });
   await client.connect();
   try {
     await client.query(sql);
@@ -36,18 +62,24 @@ async function adminQuery(sql) {
  * Boots this app's Strapi on a fresh Postgres database named after the test file.
  * One boot per test file; call `stop()` in `after()`.
  */
-export async function startStrapi({ name, listen = false, env = {} }) {
+export async function startStrapi({ name, listen = false, env = {}, serverUrl = TEST_PG_URL }) {
+  assertLocalPostgres(serverUrl);
+  const databaseUrlOverride = env.DATABASE_URL;
+  if (databaseUrlOverride !== undefined) {
+    assertLocalPostgres(databaseUrlOverride);
+  }
   const database = `strapi_test_${name}_${process.pid}_${Date.now()}`
     .toLowerCase()
     .replace(/[^a-z0-9_]/g, "_");
-  await adminQuery(`create database "${database}"`);
+  await adminQuery(serverUrl, `create database "${database}"`);
+  const dropDatabase = () => adminQuery(serverUrl, `drop database if exists "${database}" with (force)`);
 
   Object.assign(process.env, {
     NODE_ENV: "test",
     HOST: "127.0.0.1",
     PORT: "0",
     DATABASE_CLIENT: "postgres",
-    DATABASE_URL: withDatabase(TEST_PG_URL, database),
+    DATABASE_URL: withDatabase(serverUrl, database),
     DATABASE_SSL: "false",
     APP_KEYS: `${secret()},${secret()}`,
     API_TOKEN_SALT: secret(),
@@ -66,7 +98,13 @@ export async function startStrapi({ name, listen = false, env = {} }) {
   const { createStrapi } = require("@strapi/strapi");
   const strapi = createStrapi({ appDir: APP_DIR, distDir: APP_DIR });
   strapi.log.level = process.env.STRAPI_TEST_LOG_LEVEL || "error";
-  await strapi.load();
+  try {
+    await strapi.load();
+  } catch (error) {
+    await strapi.destroy().catch(() => {});
+    await dropDatabase();
+    throw error;
+  }
 
   const localeService = strapi.plugin("i18n").service("locales");
   for (const code of LOCALES) {
@@ -84,7 +122,7 @@ export async function startStrapi({ name, listen = false, env = {} }) {
 
   const stop = async () => {
     await strapi.destroy();
-    await adminQuery(`drop database if exists "${database}" with (force)`);
+    await dropDatabase();
   };
 
   return { strapi, url, stop };

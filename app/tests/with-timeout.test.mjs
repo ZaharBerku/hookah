@@ -31,3 +31,17 @@ test("an operation that fails after the timeout does not raise an unhandled reje
   process.off("unhandledRejection", listener);
   assert.deepEqual(unhandled, []);
 });
+
+test("the timeout hook runs only when the operation is too slow", async () => {
+  let fired = 0;
+  await assert.rejects(
+    withTimeout(new Promise(() => {}), 10, "timed out", () => (fired += 1)),
+    /timed out/
+  );
+  assert.equal(
+    await withTimeout(Promise.resolve(1), 50, "x", () => (fired += 1)),
+    1
+  );
+  await new Promise((done) => setTimeout(done, 70));
+  assert.equal(fired, 1);
+});

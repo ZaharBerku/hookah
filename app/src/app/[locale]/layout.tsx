@@ -16,6 +16,7 @@ import { ReactNode } from "react";
 import { Toaster } from "react-hot-toast";
 
 import { ApolloWrapper } from "@/lib/client";
+import { pickClientMessages } from "@/lib/clientMessages";
 import { getLocale } from "@/utils/helpers";
 import { locales } from "@/utils/navigation";
 import { JsonLd, siteJsonLd } from "@/utils/seo/jsonLd";
@@ -66,7 +67,7 @@ export default async function RootLayout({
           height={5}
           color={isCloseBanner ? "#F57906" : "#000"}
         />
-        <NextIntlClientProvider messages={messages}>
+        <NextIntlClientProvider messages={pickClientMessages(messages)}>
           <ApolloWrapper>
             <NextUIProvider className="w-full flex flex-col relative min-h-[100dvh]">
               <RootHeader isCloseBanner={isCloseBanner} />

@@ -7,9 +7,10 @@ import {
   ORDER_UID,
   PROCESSING,
   assertRejected,
+  captureErrorLogs,
   createOrderFixtures,
 } from "./order-fixtures.mjs";
-import { startStrapi } from "./support/strapi.mjs";
+import { dialect, startStrapi } from "./support/strapi.mjs";
 
 const require = createRequire(import.meta.url);
 const {
@@ -387,6 +388,52 @@ describe("storefront GraphQL with the API token", () => {
     assert.equal(await f.orderCount(), orders);
     assert.deepEqual(await f.stock(coal), [2, 2, 2, 2]);
   });
+
+  test(
+    "a create whose commit the database rejects answers busy, not created",
+    {
+      skip:
+        dialect !== "postgres" &&
+        "ending the order's connection needs Postgres",
+    },
+    async () => {
+      const coal = await f.catalog.coal();
+      const data = storefrontOrder([
+        { compositeId: coal.compositeId, quantity: 1 },
+      ]);
+      const orders = await f.orderCount();
+      const unsubscribe = strapi.db.lifecycles.subscribe({
+        models: [ORDER_UID],
+        async afterCreate() {
+          await strapi.db.transaction(async ({ trx }) => {
+            const { rows } = await trx.raw("select pg_backend_pid() as pid");
+            await f.db.raw("select pg_terminate_backend(?)", [rows[0].pid]);
+          });
+        },
+      });
+      const logs = captureErrorLogs(strapi);
+      let created;
+      try {
+        created = await graphql(CREATE_ORDER_MUTATION, { data });
+      } finally {
+        unsubscribe();
+        logs.restore();
+      }
+      assert.equal(created.data?.createOrder ?? null, null);
+      assert.equal(errorDetails(created).code, "STOCK_BUSY");
+      assert.equal(logs.logged.length, 1);
+      assert.match(String(logs.logged[0][0]), /did not commit/);
+      assert.equal(await f.orderCount(), orders);
+      assert.deepEqual(await f.stock(coal), [2, 2, 2, 2]);
+      const lookup = await graphql(GET_ORDER_BY_KEY_QUERY, {
+        key: data.idempotencyKey,
+      });
+      assert.equal(lookup.data.orders.data.length, 0);
+      const retried = await graphql(CREATE_ORDER_MUTATION, { data });
+      assert.equal(retried.errors, undefined, JSON.stringify(retried.errors));
+      assert.deepEqual(await f.stock(coal), [1, 1, 1, 1]);
+    }
+  );
 
   test("a repeated idempotency key is refused and the lookup finds the first order", async () => {
     const coal = await f.catalog.coal();

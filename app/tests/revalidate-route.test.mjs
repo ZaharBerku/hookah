@@ -104,17 +104,17 @@ test("the right token refreshes the catalog and reports when", async () => {
   assert.equal(refreshes, 1);
 });
 
-test("repeated calls within two seconds share one refresh", async () => {
+test("every authorized call refreshes and reports its own time", async () => {
   const first = await at(clock, () => call(`Bearer ${SECRET}`));
-  const repeat = await at(clock + 1999, () => call(`Bearer ${SECRET}`));
-  assert.equal(refreshes, 1);
-  assert.deepEqual(await repeat.json(), await first.json());
-
-  const later = await at(clock + 2000, () => call(`Bearer ${SECRET}`));
-  assert.equal(refreshes, 2);
-  assert.equal(
-    (await later.json()).revalidatedAt,
-    new Date(clock + 2000).toISOString()
+  const second = await at(clock + 1, () => call(`Bearer ${SECRET}`));
+  const third = await at(clock + 2, () => call(`Bearer ${SECRET}`));
+  assert.equal(refreshes, 3);
+  assert.deepEqual(
+    await Promise.all([first, second, third].map((r) => r.json())),
+    [0, 1, 2].map((offset) => ({
+      ok: true,
+      revalidatedAt: new Date(clock + offset).toISOString()
+    }))
   );
 });
 

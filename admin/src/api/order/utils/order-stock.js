@@ -222,15 +222,16 @@ const unavailableDetails = (item, available = 0) => ({
   available: Math.max(0, available),
 });
 
-const outOfStockError = (items, message = "Not enough stock for") => {
-  const names = items
+const describeItems = (items) =>
+  items
     .map((item) => item.name || item.compositeId || `#${item.odId}`)
     .join(", ");
-  return new errors.ApplicationError(`${message}: ${names}`, {
+
+const outOfStockError = (items, message = "Not enough stock for") =>
+  new errors.ApplicationError(`${message}: ${describeItems(items)}`, {
     code: ERROR_CODES.outOfStock,
     items,
   });
-};
 
 const resolvePromocode = async (strapi, name, amount) => {
   if (name === undefined || name === null || name === "") return null;
@@ -304,8 +305,10 @@ const readStockItems = (order) => {
     }
     const key = hasCompositeId ? `c:${item.compositeId}` : `o:${odId}`;
     const current = merged.get(key);
+    const knownOdId = current?.odId ?? odId;
     merged.set(key, {
-      ...(hasCompositeId ? { compositeId: item.compositeId } : { odId }),
+      ...(hasCompositeId && { compositeId: item.compositeId }),
+      ...(knownOdId !== null && { odId: knownOdId }),
       name: current?.name ?? item.name ?? null,
       quantity: (current?.quantity || 0) + quantity,
     });
@@ -320,13 +323,15 @@ const getStockItems = (order) => readStockItems(order).items;
 
 class StockShortage extends Error {}
 
-const stockRows = (trx, table, item) => {
-  const column =
-    item.compositeId !== undefined
-      ? table.columns.compositeId
-      : table.columns.odId;
-  return tableOf(trx, table).where(column, item.compositeId ?? item.odId);
-};
+const stockRows = (trx, table, column, value) =>
+  tableOf(trx, table).where(column, value);
+
+const countProductsWithOdId = async (trx, table, odId) =>
+  (
+    await stockRows(trx, table, table.columns.odId, odId).distinct(
+      table.columns.compositeId
+    )
+  ).length;
 
 const createLockWaitLimit = (trx) => {
   if (trx.client?.dialect !== "postgresql") return async () => {};
@@ -339,19 +344,35 @@ const createLockWaitLimit = (trx) => {
 
 const reserveInTransaction = async (trx, table, items, limitLockWait) => {
   const shortages = [];
-  for (const item of items) {
-    await limitLockWait();
-    const rows = await stockRows(trx, table, item)
+  const lockRows = (column, value) =>
+    stockRows(trx, table, column, value)
       .forUpdate()
       .select(table.columns.numberOf);
-    const updated = await stockRows(trx, table, item)
-      .andWhere(table.columns.numberOf, ">=", item.quantity)
-      .update({
-        [table.columns.numberOf]: trx.raw("?? - ?", [
-          table.columns.numberOf,
-          item.quantity,
-        ]),
-      });
+  for (const item of items) {
+    await limitLockWait();
+    let column = table.columns.compositeId;
+    let value = item.compositeId;
+    let rows = value === undefined ? [] : await lockRows(column, value);
+    if (rows.length === 0 && item.odId !== undefined) {
+      if ((await countProductsWithOdId(trx, table, item.odId)) > 1) {
+        throw invalidOrder(
+          `odId ${item.odId} matches several products. Set the compositeId of that line while the order is cancelled, then restore it.`
+        );
+      }
+      column = table.columns.odId;
+      value = item.odId;
+      rows = await lockRows(column, value);
+    }
+    const updated = rows.length
+      ? await stockRows(trx, table, column, value)
+          .andWhere(table.columns.numberOf, ">=", item.quantity)
+          .update({
+            [table.columns.numberOf]: trx.raw("?? - ?", [
+              table.columns.numberOf,
+              item.quantity,
+            ]),
+          })
+      : 0;
     if (rows.length === 0 || updated !== rows.length) {
       const stock = rows.map((row) => Number(row[table.columns.numberOf]));
       shortages.push({
@@ -364,15 +385,30 @@ const reserveInTransaction = async (trx, table, items, limitLockWait) => {
 };
 
 const releaseInTransaction = async (trx, table, items, limitLockWait) => {
+  const unreleased = [];
   for (const item of items) {
     await limitLockWait();
-    await stockRows(trx, table, item).update({
-      [table.columns.numberOf]: trx.raw("?? + ?", [
-        table.columns.numberOf,
-        item.quantity,
-      ]),
-    });
+    const addStock = (column, value) =>
+      stockRows(trx, table, column, value).update({
+        [table.columns.numberOf]: trx.raw("?? + ?", [
+          table.columns.numberOf,
+          item.quantity,
+        ]),
+      });
+    let updated =
+      item.compositeId === undefined
+        ? 0
+        : await addStock(table.columns.compositeId, item.compositeId);
+    if (
+      updated === 0 &&
+      item.odId !== undefined &&
+      (await countProductsWithOdId(trx, table, item.odId)) === 1
+    ) {
+      updated = await addStock(table.columns.odId, item.odId);
+    }
+    if (updated === 0) unreleased.push(item);
   }
+  return unreleased;
 };
 
 const shortageError = (shortages, message) =>
@@ -427,18 +463,30 @@ const moveStock = async (
   shouldHold,
   limitLockWait
 ) => {
-  if (isStockReserved(row, orders) === shouldHold) return [];
+  if (isStockReserved(row, orders) === shouldHold) {
+    return { shortages: [], unreleased: [] };
+  }
   const { items, complete } = readStockItems(row[orders.columns.order]);
   if (!shouldHold) {
-    await releaseInTransaction(trx, products, items, limitLockWait);
-    return [];
+    return {
+      shortages: [],
+      unreleased: await releaseInTransaction(
+        trx,
+        products,
+        items,
+        limitLockWait
+      ),
+    };
   }
   if (!complete) {
     throw invalidOrder(
       "The order items are empty or invalid, so its stock cannot be reserved. Fix the items while the order is cancelled, then restore it."
     );
   }
-  return reserveInTransaction(trx, products, items, limitLockWait);
+  return {
+    shortages: await reserveInTransaction(trx, products, items, limitLockWait),
+    unreleased: [],
+  };
 };
 
 const runLockedOrder = async (strapi, orderId, action, shortageMessage) => {
@@ -481,7 +529,7 @@ const reserveStockForOrder = async (strapi, orderId) => {
     async ({ trx, row, orders, products, limitLockWait }) => {
       if (row[orders.columns.status] === CANCELLED_STATUS)
         return { shortages: [] };
-      const shortages = await moveStock(
+      const { shortages } = await moveStock(
         trx,
         products,
         row,
@@ -504,8 +552,9 @@ const reserveStockForOrder = async (strapi, orderId) => {
 
 const syncOrderUpdate = async (strapi, where, data) => {
   const nextStatus = typeof data.status === "string" ? data.status : undefined;
+  const clearsStatus = data.status === null;
   const hasItems = data.order !== undefined;
-  if (nextStatus === undefined && !hasItems) return;
+  if (nextStatus === undefined && !clearsStatus && !hasItems) return;
   const orderId = await resolveOrderId(strapi, where);
   if (orderId === undefined || orderId === null) return;
   const nextItems = hasItems ? parseOrderItems(data.order) : undefined;
@@ -514,7 +563,11 @@ const syncOrderUpdate = async (strapi, where, data) => {
     orderId,
     async ({ trx, row, orders, products, limitLockWait }) => {
       const currentStatus = row[orders.columns.status];
+      if (clearsStatus && currentStatus !== null) {
+        throw invalidOrder("The order status cannot be empty");
+      }
       const changes = {};
+      let unreleased = [];
       if (
         hasItems &&
         !isDeepStrictEqual(
@@ -537,7 +590,7 @@ const syncOrderUpdate = async (strapi, where, data) => {
       }
       if (nextStatus !== undefined) {
         const shouldHold = nextStatus !== CANCELLED_STATUS;
-        const shortages = await moveStock(
+        const moved = await moveStock(
           trx,
           products,
           row,
@@ -545,18 +598,24 @@ const syncOrderUpdate = async (strapi, where, data) => {
           shouldHold,
           limitLockWait
         );
-        if (shortages.length) return { shortages };
+        if (moved.shortages.length) return { shortages: moved.shortages };
+        unreleased = moved.unreleased;
         changes[orders.columns.status] = nextStatus;
         changes[orders.columns.stockReserved] = shouldHold;
       }
       if (Object.keys(changes).length) {
         await tableOf(trx, orders).where("id", orderId).update(changes);
       }
-      return { shortages: [] };
+      return { shortages: [], unreleased };
     },
     "Cannot restore the order, not enough stock"
   );
   if (result === null) return;
+  if (result.unreleased.length) {
+    strapi.log.error(
+      `Order ${orderId} was cancelled, but no product matches these lines, so their stock was not returned: ${describeItems(result.unreleased)}`
+    );
+  }
   if (hasItems) delete data.order;
   if (nextStatus !== undefined) delete data.status;
 };

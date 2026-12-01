@@ -414,7 +414,7 @@ for (const dialect of dialects) {
       assert.deepEqual(error.details.items, [
         {
           compositeId: COAL,
-          odId: null,
+          odId: 20,
           name: "Coal",
           requested: 3,
           available: 2,
@@ -968,16 +968,19 @@ for (const dialect of dialects) {
           { compositeId: BAMBOO, quantity: 2 },
         ]);
         await updateOrder(id, { status: CANCELLED });
-        await Promise.allSettled([
+        const [edit, restore] = await Promise.allSettled([
           updateOrder(id, { order: [{ ...data.order[0], quantity: 1 }] }),
           updateOrder(id, { status: PROCESSING }),
         ]);
+        assert.equal(restore.status, "fulfilled", restore.reason?.message);
+        if (edit.status === "rejected") {
+          assert.equal(edit.reason.details?.code, "INVALID_ORDER");
+        }
         const [{ quantity }] = await storedItems(id);
-        const reserved = await isReserved(id);
-        assert.deepEqual(
-          await stock(BAMBOO),
-          reserved ? [5 - quantity, 5 - quantity] : [5, 5]
-        );
+        assert.equal(quantity, edit.status === "fulfilled" ? 1 : 2);
+        assert.equal(await statusOf(id), PROCESSING);
+        assert.equal(await isReserved(id), true);
+        assert.deepEqual(await stock(BAMBOO), [5 - quantity, 5 - quantity]);
         await updateOrder(id, { status: CANCELLED });
         assert.deepEqual(await stock(BAMBOO), [5, 5]);
       }
@@ -1007,6 +1010,104 @@ for (const dialect of dialects) {
       await updateOrder(id, { order: data.order });
       await updateOrder(id, { status: PROCESSING });
       assert.deepEqual(await stock(BAMBOO), [3, 3]);
+    });
+
+    test("cancelling after a product's compositeId changed returns its stock by odId", async () => {
+      const { id } = await createOrder([{ compositeId: BAMBOO, quantity: 2 }]);
+      await db("products")
+        .where("composite_id", BAMBOO)
+        .update({ composite_id: "10-bamboo-renamed" });
+      await updateOrder(id, { status: CANCELLED });
+      assert.deepEqual(await stock("10-bamboo-renamed"), [5, 5]);
+      assert.equal(await isReserved(id), false);
+      assert.deepEqual(logged, []);
+      await updateOrder(id, { status: PROCESSING });
+      assert.deepEqual(await stock("10-bamboo-renamed"), [3, 3]);
+      assert.equal(await isReserved(id), true);
+    });
+
+    test("cancelling an order whose product is gone is accepted and logged", async () => {
+      const { id } = await createOrder([
+        { compositeId: COAL, quantity: 1 },
+        { compositeId: BAMBOO, quantity: 1 },
+      ]);
+      await db("products").where("composite_id", COAL).delete();
+      await updateOrder(id, { status: CANCELLED });
+      assert.equal(await statusOf(id), CANCELLED);
+      assert.equal(await isReserved(id), false);
+      assert.deepEqual(await stock(BAMBOO), [5, 5]);
+      assert.equal(logged.length, 1);
+      assert.match(
+        logged[0][0],
+        new RegExp(`Order ${id} was cancelled, but no product matches.*Coal`)
+      );
+    });
+
+    test("a legacy line whose odId matches several products moves no stock", async () => {
+      await db("products").insert({
+        id: 20,
+        name: "Twin",
+        locale: "uk",
+        price: 100,
+        discount: 0,
+        number_of: 5,
+        category_id: 2,
+        composite_id: "10-twin",
+        od_id: 10,
+      });
+      await db("orders").insert([
+        {
+          id: 71,
+          status: CANCELLED,
+          stock_reserved: false,
+          order: JSON.stringify([{ id: 1, odId: 10, quantity: 1 }]),
+        },
+        {
+          id: 72,
+          status: PROCESSING,
+          stock_reserved: true,
+          order: JSON.stringify([{ id: 1, odId: 10, quantity: 1 }]),
+        },
+      ]);
+      const error = await assertRejected(
+        updateOrder(71, { status: PROCESSING }),
+        "INVALID_ORDER"
+      );
+      assert.match(error.message, /odId 10 matches several products/);
+      assert.equal(await statusOf(71), CANCELLED);
+      assert.equal(await isReserved(71), false);
+      await updateOrder(72, { status: CANCELLED });
+      assert.equal(await isReserved(72), false);
+      assert.match(logged[0][0], /Order 72 was cancelled, but no product/);
+      assert.deepEqual(await stock(BAMBOO), [5, 5]);
+      assert.deepEqual(await stock("10-twin"), [5]);
+    });
+
+    test("an explicit empty status is rejected and an omitted one is still accepted", async () => {
+      const { id, data } = await createOrder([
+        { compositeId: BAMBOO, quantity: 2 },
+      ]);
+      await assertRejected(updateOrder(id, { status: null }), "INVALID_ORDER");
+      assert.equal(await statusOf(id), PROCESSING);
+      await updateOrder(id, { status: CANCELLED });
+      for (const extra of [{}, { order: [{ ...data.order[0], quantity: 1 }] }]) {
+        await assertRejected(
+          updateOrder(id, { status: null, ...extra }),
+          "INVALID_ORDER"
+        );
+        assert.equal(await statusOf(id), CANCELLED);
+        assert.deepEqual(await storedItems(id), data.order);
+      }
+      await updateOrder(id, { name: "Renamed" });
+      assert.equal((await orderRow(id)).name, "Renamed");
+      await db("orders").insert({
+        id: 73,
+        status: null,
+        order: JSON.stringify([{ compositeId: COAL, quantity: 1 }]),
+      });
+      await updateOrder(73, { status: null, name: "Legacy" });
+      assert.equal((await orderRow(73)).name, "Legacy");
+      assert.deepEqual(await stock(BAMBOO), [5, 5]);
     });
 
     test("an item edit of a cancelled order that is not a list is rejected", async () => {
@@ -1485,7 +1586,7 @@ for (const dialect of dialects) {
           null,
         ]),
         [
-          { compositeId: "b", name: "B", quantity: 3 },
+          { compositeId: "b", odId: 2, name: "B", quantity: 3 },
           { odId: 7, name: null, quantity: 1 },
         ]
       );

@@ -154,11 +154,45 @@ export const GET_ALL_PRODUCTS_BY_NAME_QUERY = gql`
 `;
 
 export const GET_ALL_PRODUCTS_SITEMAP_QUERY = gql`
-  ${PRODUCT_ATTRIBUTES_FRAGMENT}
-  {
+  query GetSitemapProducts {
     products(locale: "uk", pagination: { limit: 2500 }) {
       data {
-        ...ProductAttributes
+        attributes {
+          compositeId
+          updatedAt
+          localizations {
+            data {
+              attributes {
+                locale
+                updatedAt
+              }
+            }
+          }
+          category {
+            data {
+              attributes {
+                name
+                updatedAt
+              }
+            }
+          }
+          type {
+            data {
+              attributes {
+                slugType
+                updatedAt
+              }
+            }
+          }
+          brand {
+            data {
+              attributes {
+                slug
+                updatedAt
+              }
+            }
+          }
+        }
       }
     }
   }

@@ -1,79 +1,31 @@
-"use server";
-
+import { GET_ALL_PRODUCTS_SITEMAP_QUERY } from "@/query/schema";
 import { MetadataRoute } from "next";
+
+import { cachedQuery } from "@/lib/server";
+import { buildLastmodIndex, listingEntry } from "@/utils/seo/sitemapLastmod";
 
 import sitemapBrands from "./sitemapBrands";
 import sitemapProducts from "./sitemapProducts";
 import sitemapTypes from "./sitemapTypes";
 
+export const revalidate = 300;
+
+const CATEGORIES = ["hookah", "tobacco", "coal", "accessory"];
+
 export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
-  const products = await sitemapProducts();
-  const brands = await sitemapBrands();
-  const types = await sitemapTypes();
+  const { data } = await cachedQuery({ query: GET_ALL_PRODUCTS_SITEMAP_QUERY });
+  const products = data.products.data;
+  const index = buildLastmodIndex(products);
 
   return [
-    {
-      url: `${process.env.NEXT_PUBLIC_BASE_URL}/uk`,
-      lastModified: new Date(),
-      priority: 1,
-      changeFrequency: "weekly"
-    },
-    {
-      url: `${process.env.NEXT_PUBLIC_BASE_URL}/ru`,
-      lastModified: new Date(),
-      priority: 1,
-      changeFrequency: "weekly"
-    },
-    {
-      url: `${process.env.NEXT_PUBLIC_BASE_URL}/uk/hookah`,
-      lastModified: new Date(),
-      priority: 0.8,
-      changeFrequency: "weekly"
-    },
-    {
-      url: `${process.env.NEXT_PUBLIC_BASE_URL}/ru/hookah`,
-      lastModified: new Date(),
-      priority: 0.8,
-      changeFrequency: "weekly"
-    },
-    {
-      url: `${process.env.NEXT_PUBLIC_BASE_URL}/uk/tobacco`,
-      lastModified: new Date(),
-      priority: 0.8,
-      changeFrequency: "weekly"
-    },
-    {
-      url: `${process.env.NEXT_PUBLIC_BASE_URL}/ru/tobacco`,
-      lastModified: new Date(),
-      priority: 0.8,
-      changeFrequency: "weekly"
-    },
-    {
-      url: `${process.env.NEXT_PUBLIC_BASE_URL}/uk/coal`,
-      lastModified: new Date(),
-      priority: 0.8,
-      changeFrequency: "weekly"
-    },
-    {
-      url: `${process.env.NEXT_PUBLIC_BASE_URL}/ru/coal`,
-      lastModified: new Date(),
-      priority: 0.8,
-      changeFrequency: "weekly"
-    },
-    {
-      url: `${process.env.NEXT_PUBLIC_BASE_URL}/uk/accessory`,
-      lastModified: new Date(),
-      priority: 0.8,
-      changeFrequency: "weekly"
-    },
-    {
-      url: `${process.env.NEXT_PUBLIC_BASE_URL}/ru/accessory`,
-      lastModified: new Date(),
-      priority: 0.8,
-      changeFrequency: "weekly"
-    },
-    ...products,
-    ...brands,
-    ...types
+    listingEntry(index, "uk", "", 1, "weekly"),
+    listingEntry(index, "ru", "", 1, "weekly"),
+    ...CATEGORIES.flatMap((category) => [
+      listingEntry(index, "uk", category, 0.8, "weekly"),
+      listingEntry(index, "ru", category, 0.8, "weekly")
+    ]),
+    ...sitemapProducts(products),
+    ...sitemapBrands(index),
+    ...sitemapTypes(index)
   ];
 }

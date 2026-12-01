@@ -50,16 +50,15 @@ test("the order status keeps the status column and moves the admin settings to i
   const migrations = readdirSync(migrationsDir).filter((name) =>
     name.endsWith(".js")
   );
-  assert.deepEqual(migrations, [
-    "2026.12.01T00.00.00.000.rename-order-status.js",
-  ]);
+  const rename = "2026.12.01T00.00.00.000.rename-order-status.js";
+  assert.equal(migrations.sort()[0], rename);
   const calls = [];
   const db = {
     schema: {
       applyAttributeRenames: async (knex, op) => calls.push([knex, op]),
     },
   };
-  return require(join(migrationsDir, migrations[0]))
+  return require(join(migrationsDir, rename))
     .up("knex", db)
     .then(() => {
       assert.deepEqual(calls, [

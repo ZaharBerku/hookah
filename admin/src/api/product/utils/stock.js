@@ -97,17 +97,6 @@ const patchStock = (entry, stock) => {
   }
 };
 
-const fillStockBase = (strapi) => {
-  const table = columnsOf(strapi);
-  return strapi.db
-    .connection(table.tableName)
-    .whereNotNull(table.numberOf)
-    .where((query) =>
-      query.whereNull(table.stockBase).orWhereRaw("?? <> ??", [table.stockBase, table.numberOf])
-    )
-    .update({ [table.stockBase]: strapi.db.connection.ref(table.numberOf) });
-};
-
 const busyError = () =>
   new errors.ApplicationError(
     "This product is being changed by an order or another save right now. Try again in a moment.",
@@ -124,7 +113,6 @@ module.exports = {
   setStockData,
   applyStock,
   patchStock,
-  fillStockBase,
   busyError,
   isBusyError,
 };

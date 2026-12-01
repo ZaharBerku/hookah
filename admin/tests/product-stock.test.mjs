@@ -13,7 +13,7 @@ import { adminForm } from "./support/admin-form.mjs";
 import { SKIP_REASON, adminClient, startStrapi } from "./support/strapi.mjs";
 
 const require = createRequire(import.meta.url);
-const { fillStockBase } = require("../src/api/product/utils/stock.js");
+const addStockBase = require("../database/migrations/2026.12.01T00.00.00.001.add-product-stock-base.js");
 
 const CONTENT_MANAGER = `/content-manager/collection-types/${PRODUCT_UID}`;
 
@@ -482,14 +482,29 @@ describe("one stock figure per product", { skip: SKIP_REASON }, () => {
     }
   });
 
-  test("stockBase is filled from numberOf on rows that have none or a different one", async () => {
+  test("the migration fills stockBase from numberOf and lets roles that edit numberOf send it", async () => {
     const coal = await f.catalog.coal();
     const table = strapi.db.metadata.get(PRODUCT_UID).tableName;
-    const [firstRow, secondRow] = await rowsOf(coal);
-    await f.db(table).where("id", firstRow.id).update({ stock_base: null });
-    await f.db(table).where("id", secondRow.id).update({ stock_base: 99 });
-    assert.equal(await fillStockBase(strapi), 2);
+    await f.db(table).where("document_id", coal.documentId).update({ stock_base: null });
+    const editor = await strapi.db.query("admin::role").findOne({ where: { code: "strapi-editor" } });
+    const [permission] = await strapi.db.query("admin::permission").findMany({
+      where: { role: editor.id, subject: PRODUCT_UID, action: "plugin::content-manager.explorer.update" },
+    });
+    const withoutBase = permission.properties.fields.filter((field) => field !== "stockBase");
+    assert.ok(withoutBase.includes("numberOf"));
+    await strapi.db.query("admin::permission").update({
+      where: { id: permission.id },
+      data: { properties: { ...permission.properties, fields: withoutBase } },
+    });
+
+    await addStockBase.up(f.db);
+    await addStockBase.up(f.db);
+
     assert.deepEqual(await stockOf(coal), [2, 2, 2, 2]);
-    assert.equal(await fillStockBase(strapi), 0);
+    const migrated = await strapi.db.query("admin::permission").findOne({ where: { id: permission.id } });
+    assert.deepEqual(
+      migrated.properties.fields.filter((field) => field === "stockBase"),
+      ["stockBase"]
+    );
   });
 });

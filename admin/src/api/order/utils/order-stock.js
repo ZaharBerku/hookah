@@ -114,7 +114,7 @@ const getTable = (strapi, uid, attributes) => {
 };
 
 const getProductTable = (strapi) =>
-  getTable(strapi, PRODUCT_UID, ["compositeId", "odId", "numberOf"]);
+  getTable(strapi, PRODUCT_UID, ["compositeId", "odId", "numberOf", "name"]);
 
 const getOrderTable = (strapi) =>
   getTable(strapi, ORDER_UID, ["status", "order", "stockReserved"]);
@@ -345,12 +345,21 @@ class StockShortage extends Error {}
 const stockRows = (trx, table, column, value) =>
   tableOf(trx, table).where(column, value);
 
-const countProductsWithOdId = async (trx, table, odId) =>
-  (
-    await stockRows(trx, table, table.columns.odId, odId).distinct(
-      table.columns.compositeId
-    )
-  ).length;
+const matchProductByOdId = async (trx, table, item) => {
+  const rows = await stockRows(
+    trx,
+    table,
+    table.columns.odId,
+    item.odId
+  ).distinct(table.columns.compositeId, table.columns.name);
+  const products = new Set(rows.map((row) => row[table.columns.compositeId]));
+  if (products.size === 0) return "missing";
+  if (products.size > 1) return "ambiguous";
+  const named = typeof item.name === "string" && item.name.length > 0;
+  return named && rows.some((row) => row[table.columns.name] === item.name)
+    ? "matched"
+    : "otherProduct";
+};
 
 const createLockWaitLimit = (trx) => {
   if (trx.client?.dialect !== "postgresql") return async () => {};
@@ -374,9 +383,16 @@ const reserveInTransaction = async (trx, table, items, limitLockWait) => {
     let value = item.compositeId;
     let rows = value === undefined ? [] : await lockRows(column, value);
     if (rows.length === 0 && item.odId !== undefined) {
-      if ((await countProductsWithOdId(trx, table, item.odId)) > 1) {
+      await limitLockWait();
+      const match = await matchProductByOdId(trx, table, item);
+      if (match === "ambiguous") {
         throw invalidOrder(
           `odId ${item.odId} matches several products. Set the compositeId of that line while the order is cancelled, then restore it.`
+        );
+      }
+      if (match === "otherProduct") {
+        throw invalidOrder(
+          `odId ${item.odId} now belongs to a product not named "${item.name}". Set the compositeId of that line while the order is cancelled, then restore it.`
         );
       }
       column = table.columns.odId;
@@ -419,12 +435,11 @@ const releaseInTransaction = async (trx, table, items, limitLockWait) => {
       item.compositeId === undefined
         ? 0
         : await addStock(table.columns.compositeId, item.compositeId);
-    if (
-      updated === 0 &&
-      item.odId !== undefined &&
-      (await countProductsWithOdId(trx, table, item.odId)) === 1
-    ) {
-      updated = await addStock(table.columns.odId, item.odId);
+    if (updated === 0 && item.odId !== undefined) {
+      await limitLockWait();
+      if ((await matchProductByOdId(trx, table, item)) === "matched") {
+        updated = await addStock(table.columns.odId, item.odId);
+      }
     }
     if (updated === 0) unreleased.push(item);
   }

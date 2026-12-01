@@ -106,8 +106,8 @@ const findSiblingKey = async (strapi, trx, { documentId, locale, target }) => {
 
 /**
  * Colour variants of one hookah (or accessory, ...) share `productOdId` per locale.
- * A row that gets its locale for the first time inherits the key of the other products
- * pointing at the same entry; otherwise a new key is issued. Existing keys are kept.
+ * With `force` the key is derived from the products pointing at the same entry (a new key
+ * when there are none, no key while the entry is not chosen); otherwise only an empty key is filled.
  */
 const assignGroupKey = async (strapi, trx, { documentId, locale, force }) => {
   const rows = await strapi.db.query(PRODUCT_UID).findMany({
@@ -119,7 +119,16 @@ const assignGroupKey = async (strapi, trx, { documentId, locale, force }) => {
   }
   const target = await findGroupTarget(strapi, documentId, locale);
   if (!target) {
-    return undefined;
+    if (!force) {
+      return undefined;
+    }
+    if (rows.some((row) => !isEmpty(row.productOdId))) {
+      await strapi.db.query(PRODUCT_UID).updateMany({
+        where: { documentId, locale },
+        data: { productOdId: null },
+      });
+    }
+    return null;
   }
   await takeLock(strapi, trx);
   const key =
@@ -173,7 +182,8 @@ const onClone = (strapi) => async (context, next) =>
       select: ["locale", "slug"],
       where: { documentId: result.documentId },
     });
-    const base = rows.find((row) => row.locale === "uk") ?? rows[0];
+    const mainLocale = await defaultLocale(strapi);
+    const base = rows.find((row) => row.locale === mainLocale) ?? rows[0];
     const compositeId = compositeIdOf(odId, base?.slug);
     await strapi.db.query(PRODUCT_UID).updateMany({
       where: { documentId: result.documentId },
@@ -195,28 +205,56 @@ const onClone = (strapi) => async (context, next) =>
     return result;
   });
 
+const lockDocumentRows = async (strapi, trx, documentId) => {
+  const { tableName, attributes } = strapi.db.metadata.get(PRODUCT_UID);
+  await strapi.db
+    .connection(tableName)
+    .transacting(trx)
+    .where(attributes.documentId.columnName, documentId)
+    .orderBy("id")
+    .forUpdate()
+    .select("id");
+};
+
 const onUpdate = (strapi) => async (context, next) =>
   strapi.db.transaction(async ({ trx }) => {
     const { documentId } = context.params;
     const locale = context.params.locale ?? (await defaultLocale(strapi));
-    const rows = isEmpty(documentId)
-      ? []
-      : await strapi.db.query(PRODUCT_UID).findMany({
-          select: ["locale", "odId", "compositeId"],
-          where: { documentId },
-        });
+    const data = context.params.data;
+    if (isEmpty(documentId)) {
+      return next();
+    }
+    await lockDocumentRows(strapi, trx, documentId);
+    const rows = await strapi.db.query(PRODUCT_UID).findMany({
+      select: ["locale", "odId", "compositeId", "productOdId", "publishedAt"],
+      where: { documentId },
+      orderBy: { id: "asc" },
+    });
     const ids = rows.find((row) => !isEmpty(row.odId));
-    if (ids && context.params.data) {
-      context.params.data.odId = ids.odId;
-      context.params.data.compositeId = ids.compositeId;
+    let compositeId = ids?.compositeId;
+    if (
+      ids &&
+      compositeId === String(ids.odId) &&
+      !isEmpty(data?.slug) &&
+      rows.every((row) => row.publishedAt === null)
+    ) {
+      compositeId = compositeIdOf(ids.odId, data.slug);
+    }
+    if (data && ids) {
+      data.odId = ids.odId;
+      data.compositeId = compositeId;
+    } else if (data) {
+      delete data.odId;
+      delete data.compositeId;
     }
     const result = await next();
+    if (ids && compositeId !== ids.compositeId) {
+      await strapi.db.query(PRODUCT_UID).updateMany({ where: { documentId }, data: { compositeId } });
+      patch(result, { compositeId });
+    }
     if (result && rows.length > 0) {
-      const productOdId = await assignGroupKey(strapi, trx, {
-        documentId,
-        locale,
-        force: !rows.some((row) => row.locale === locale),
-      });
+      const hadKey = rows.some((row) => row.locale === locale && !isEmpty(row.productOdId));
+      const productOdId = await assignGroupKey(strapi, trx, { documentId, locale, force: !hadKey });
       patch(result, { productOdId });
     }
     return result;

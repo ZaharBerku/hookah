@@ -337,9 +337,11 @@ describe("product documents on Strapi 5", { skip: SKIP_REASON }, () => {
         price: 1,
         numberOf: 1,
         category: hookahCategory.documentId,
+        productOdId: 777777,
         product: [{ __component: "products.hookah" }],
       },
     });
+    assert.equal(draft.productOdId, null);
     assert.deepEqual(await groupKeys(draft.documentId, "uk"), [null]);
     await products().update({
       documentId: draft.documentId,
@@ -349,6 +351,77 @@ describe("product documents on Strapi 5", { skip: SKIP_REASON }, () => {
     const [key] = await groupKeys(sibling.documentId, "uk");
     assert.ok(Number.isInteger(key));
     assert.deepEqual(await groupKeys(draft.documentId, "uk"), [key]);
+  });
+
+  test("a locale saved before its hookah is chosen drops the copied key and joins its locale group later", async () => {
+    const hookah = await createEntry("api::hookah.hookah", "Copied key hookah");
+    await addLocale("api::hookah.hookah", hookah.documentId, "Copied key hookah ru");
+    const ruHookah = { documentId: hookah.documentId, locale: "ru" };
+    const sibling = await createHookahProduct("Copied sibling", hookah);
+    await products().update({
+      documentId: sibling.documentId,
+      locale: "ru",
+      data: {
+        name: "Copied sibling ru",
+        slug: "copied-sibling-ru",
+        product: [{ __component: "products.hookah", hookah: ruHookah }],
+      },
+      status: "published",
+    });
+    const [ukKey] = await groupKeys(sibling.documentId, "uk");
+    const [ruKey] = await groupKeys(sibling.documentId, "ru");
+    assert.ok(Number.isInteger(ukKey) && Number.isInteger(ruKey));
+    assert.notEqual(ukKey, ruKey);
+
+    const variant = await createHookahProduct("Copied variant", hookah);
+    assert.deepEqual(await groupKeys(variant.documentId, "uk"), [ukKey]);
+    const withoutHookah = {
+      name: "Copied variant ru",
+      slug: "copied-variant-ru",
+      productOdId: ukKey,
+      product: [{ __component: "products.hookah" }],
+    };
+    const saved = await products().update({ documentId: variant.documentId, locale: "ru", data: withoutHookah });
+    assert.equal(saved.productOdId, null);
+    assert.deepEqual(await groupKeys(variant.documentId, "ru"), [null]);
+    await products().update({ documentId: variant.documentId, locale: "ru", data: withoutHookah });
+    assert.deepEqual(await groupKeys(variant.documentId, "ru"), [null]);
+
+    await products().update({
+      documentId: variant.documentId,
+      locale: "ru",
+      data: { productOdId: ukKey, product: [{ __component: "products.hookah", hookah: ruHookah }] },
+    });
+    assert.deepEqual(await groupKeys(variant.documentId, "ru"), [ruKey]);
+    assert.deepEqual(await groupKeys(variant.documentId, "uk"), [ukKey]);
+  });
+
+  test("a draft created without a slug gets odId-slug once the slug is set", async () => {
+    const hookah = await createEntry("api::hookah.hookah", "No slug hookah");
+    const draft = await products().create({
+      locale: "uk",
+      data: {
+        name: "No slug",
+        price: 1,
+        numberOf: 1,
+        category: hookahCategory.documentId,
+        product: hookahZone(hookah),
+      },
+    });
+    assert.equal(draft.compositeId, String(draft.odId));
+    const named = await products().update({
+      documentId: draft.documentId,
+      locale: "uk",
+      data: { slug: "late-slug", compositeId: "1-stolen" },
+    });
+    assert.equal(named.compositeId, `${draft.odId}-late-slug`);
+    await products().publish({ documentId: draft.documentId, locale: "uk" });
+    await products().update({ documentId: draft.documentId, locale: "uk", data: { slug: "renamed-slug" } });
+    assert.deepEqual(await idsOf(draft.documentId), {
+      count: 2,
+      odIds: [draft.odId],
+      compositeIds: [`${draft.odId}-late-slug`],
+    });
   });
 
   test("an existing group key is kept when the product is edited", async () => {

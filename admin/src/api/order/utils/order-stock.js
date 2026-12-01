@@ -126,7 +126,7 @@ const tableOf = (db, table) =>
 const pickCanonicalRows = (rows) => {
   const byCompositeId = new Map();
   for (const row of rows) {
-    if (!row.compositeId) continue;
+    if (!row.compositeId || !row.publishedAt) continue;
     const current = byCompositeId.get(row.compositeId);
     const isPreferred =
       !current ||

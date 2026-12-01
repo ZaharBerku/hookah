@@ -616,14 +616,25 @@ const runLockedOrder = async (strapi, orderId, action, shortageMessage) => {
   }
 };
 
+const refreshStorefrontAfterCommit = (strapi, onCommit, reason) => {
+  try {
+    onCommit(() => refreshStorefront(strapi, { reason }));
+  } catch (error) {
+    strapi.log.warn(
+      `Storefront refresh after ${reason} was not scheduled: ${error?.message ?? error}`
+    );
+  }
+};
+
 const reserveStockForOrder = async (strapi, orderId) => {
   const startedAt = RESERVATION_CLOCK.now();
   const result = await runLockedOrder(
     strapi,
     orderId,
-    async ({ trx, row, orders, products, limitLockWait }) => {
+    async ({ trx, row, orders, products, limitLockWait, onCommit }) => {
       if (row[orders.columns.orderStatus] === CANCELLED_STATUS)
         return { shortages: [] };
+      const movesStock = !isStockReserved(row, orders);
       const { shortages } = await moveStock(
         trx,
         products,
@@ -642,6 +653,7 @@ const reserveStockForOrder = async (strapi, orderId) => {
         await tableOf(trx, orders)
           .where("id", orderId)
           .update({ [orders.columns.stockReserved]: true });
+        if (movesStock) refreshStorefrontAfterCommit(strapi, onCommit, "a new order");
       }
       return { shortages };
     }
@@ -650,9 +662,6 @@ const reserveStockForOrder = async (strapi, orderId) => {
     throw new Error(`Order ${orderId} was not found while reserving its stock`);
   }
 };
-
-const refreshStorefrontAfterOrderChange = (strapi) =>
-  refreshStorefront(strapi, { reason: "an order status change" });
 
 const syncOrderUpdate = async (strapi, where, data) => {
   const nextStatus =
@@ -706,7 +715,9 @@ const syncOrderUpdate = async (strapi, where, data) => {
           limitLockWait
         );
         if (moved.shortages.length) return { shortages: moved.shortages };
-        if (movesStock) onCommit(() => refreshStorefrontAfterOrderChange(strapi));
+        if (movesStock) {
+          refreshStorefrontAfterCommit(strapi, onCommit, "an order status change");
+        }
         unreleased = moved.unreleased;
         changes[orders.columns.orderStatus] = nextStatus;
         changes[orders.columns.stockReserved] = shouldHold;

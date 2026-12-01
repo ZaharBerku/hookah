@@ -7,11 +7,7 @@ const withNextIntl = createNextIntlPlugin();
 
 const nextConfig = {
   reactStrictMode: false,
-  webpack(config, { isServer }) {
-    if (isServer) {
-      // GramJS pulls in store2 for StoreSession only; store2 reads localStorage on load.
-      config.resolve.alias = { ...config.resolve.alias, store2: false };
-    }
+  webpack(config) {
     const fileLoaderRule = config.module.rules.find((rule) =>
       rule.test?.test?.(".svg")
     );

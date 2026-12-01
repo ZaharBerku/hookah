@@ -26,3 +26,8 @@ export function getProductPath(
     return [category, brand, id];
   }
 }
+
+export const getProductHref = (product?: ProductPathAttributes | null) => {
+  const path = getProductPath(product);
+  return path && `/${path.join("/")}`;
+};

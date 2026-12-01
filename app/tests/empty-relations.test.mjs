@@ -52,6 +52,56 @@ test("a card links without a type when Strapi returns the empty relation as null
       React.createElement(Card, { card: card({ previewImage: null }) })
     )
   );
+
+  const before = links.length;
+  for (const broken of [{ brand: null }, { category: null }]) {
+    const markup = renderToStaticMarkup(
+      React.createElement(Card, { card: card(broken) })
+    );
+    assert.match(markup, /src="\/pear.webp"/);
+    assert.doesNotMatch(markup, /undefined/);
+  }
+  assert.equal(links.length, before);
+});
+
+test("a cart card without a product page renders without a link", () => {
+  const links = [];
+  const CartCard = createLoader({
+    "@/componets/atoms": {
+      Typography: ({ text }) => React.createElement("span", null, text),
+      Button: ({ children }) => React.createElement("button", null, children),
+      Icon: () => null
+    },
+    "@/componets/molecules": { Counter: () => null },
+    "@/hooks": { useStores: () => ({ modal: {} }) },
+    "@/utils/navigation": {
+      Link: ({ href, children }) => {
+        links.push(href);
+        return React.createElement("a", { href }, children);
+      }
+    }
+  })(resolve(src, "componets/organisms/CartCard/index.tsx")).CartCard;
+  const render = (href) =>
+    renderToStaticMarkup(
+      React.createElement(CartCard, {
+        compositeId: "7-molfar-pear",
+        image: { src: "/pear.webp" },
+        name: "Molfar Pear",
+        price: 100,
+        discount: 0,
+        quantity: 1,
+        availabilityQuantity: 3,
+        href
+      })
+    );
+
+  assert.match(render(undefined), /Molfar Pear/);
+  assert.deepEqual(links, []);
+  render("/tobacco/molfar/7-molfar-pear");
+  assert.deepEqual(links, [
+    "/tobacco/molfar/7-molfar-pear",
+    "/tobacco/molfar/7-molfar-pear"
+  ]);
 });
 
 test("the product gallery skips a preview image that Strapi returns as null", () => {

@@ -11,6 +11,7 @@ import { KeyboardEvent } from "react";
 import { useAsyncList } from "@/hooks";
 import { replaceS3WithCDN } from "@/utils/helpers/replaceS3WithCDN";
 import { locales, useRouter } from "@/utils/navigation";
+import { getProductHref } from "@/utils/seo/productPath";
 import { OptionsType } from "@/utils/types";
 
 const MainSearch = () => {
@@ -23,20 +24,20 @@ const MainSearch = () => {
   const [data, setData] = useState([]);
   const [searchProducts, { loading }] = useLazyQuery(SEARCH_PRODUCTS_QUERY, {
     onCompleted: (result) => {
-      const data = result?.products?.data?.map((item: any) => ({
-        image: replaceS3WithCDN(
-          item.attributes.previewImage?.data?.attributes?.url
-        ),
-        alt:
-          item.attributes.previewImage?.data?.attributes?.alternativeText ||
-          "product",
-        price: item.attributes.price,
-        discount: item.attributes.discount,
-        label: item.attributes.name,
-        value: item.attributes?.type?.data?.attributes?.slugType
-          ? `/${item.attributes.category?.data?.attributes?.name}/${item.attributes?.type?.data?.attributes?.slugType}/${item.attributes.brand?.data?.attributes?.slug}/${item.attributes.compositeId}`
-          : `/${item.attributes.category?.data?.attributes?.name}/${item.attributes.brand?.data?.attributes?.slug}/${item.attributes.compositeId}`
-      }));
+      const data = result?.products?.data
+        ?.filter((item: any) => getProductHref(item.attributes))
+        .map((item: any) => ({
+          image: replaceS3WithCDN(
+            item.attributes.previewImage?.data?.attributes?.url
+          ),
+          alt:
+            item.attributes.previewImage?.data?.attributes?.alternativeText ||
+            "product",
+          price: item.attributes.price,
+          discount: item.attributes.discount,
+          label: item.attributes.name,
+          value: getProductHref(item.attributes)
+        }));
 
       setData(data || []);
     }

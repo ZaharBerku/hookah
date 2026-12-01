@@ -4,8 +4,10 @@ const {
   productDocumentMiddleware,
 } = require("./api/product/utils/document-middleware");
 const { typeDocumentMiddleware } = require("./api/type/utils/document-middleware");
-const { resolveUpdateLikes } = require("./api/product/utils/likes");
+const { resolveChangeLikes, resolveUpdateLikes } = require("./api/product/utils/likes");
 const { fillMissingStockBase } = require("./api/product/utils/stock");
+
+const PRODUCT_UPDATE_AUTH = { scope: ["api::product.product.update"] };
 
 module.exports = {
   register({ strapi }) {
@@ -22,6 +24,12 @@ module.exports = {
             t.field("data", { type: "ProductEntity" });
           },
         }),
+        nexus.objectType({
+          name: "ProductLikesPayload",
+          definition(t) {
+            t.nonNull.int("likes");
+          },
+        }),
         nexus.extendType({
           type: "Mutation",
           definition(t) {
@@ -34,15 +42,20 @@ module.exports = {
               },
               resolve: (_, args) => resolveUpdateLikes(strapi, args),
             });
+            t.field("changeProductLikesByOdId", {
+              type: nonNull("ProductLikesPayload"),
+              args: {
+                odId: nonNull(intArg()),
+                delta: nonNull(intArg()),
+              },
+              resolve: (_, args) => resolveChangeLikes(strapi, args),
+            });
           },
         }),
       ],
       resolversConfig: {
-        "Mutation.updateProductByOdId": {
-          auth: {
-            scope: ["api::product.product.update"],
-          },
-        },
+        "Mutation.updateProductByOdId": { auth: PRODUCT_UPDATE_AUTH },
+        "Mutation.changeProductLikesByOdId": { auth: PRODUCT_UPDATE_AUTH },
       },
     }));
   },

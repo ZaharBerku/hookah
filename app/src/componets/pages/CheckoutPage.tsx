@@ -62,7 +62,11 @@ const initialValues: ContactFormValues = {
   warehouses: ""
 };
 
-const CheckoutPage = observer(() => {
+interface CheckoutPageProps {
+  ordersPaused?: boolean;
+}
+
+const CheckoutPage = observer(({ ordersPaused = false }: CheckoutPageProps) => {
   const t = useTranslations();
   const locale = useLocale();
   const { cart, modal } = useStores();
@@ -75,6 +79,7 @@ const CheckoutPage = observer(() => {
   const idempotencyKey = useRef<string | null>(null);
   const isSubmitting = useRef(false);
   const [hasPendingOrder, setHasPendingOrder] = useState(false);
+  const [paused, setPaused] = useState(ordersPaused);
 
   const handleSubmit = async (values: ContactFormValues) => {
     if (isSubmitting.current) return;
@@ -107,6 +112,7 @@ const CheckoutPage = observer(() => {
         })
       });
       const result = response.ok ? {} : await response.json().catch(() => ({}));
+      setPaused(result.error === "ORDERS_PAUSED");
       if (!shouldKeepIdempotencyKey(response.status, result.error)) {
         idempotencyKey.current = null;
         clearPendingOrderKey();
@@ -117,7 +123,11 @@ const CheckoutPage = observer(() => {
         modal.openModal(modalNames.ModalCompletionOrder);
         return;
       }
-      if (result.error === "OUT_OF_STOCK") {
+      if (result.error === "ORDERS_PAUSED") {
+        toast.error(t("CheckOut.ordersPaused"), {
+          duration: ALREADY_ACCEPTED_TOAST_MS
+        });
+      } else if (result.error === "OUT_OF_STOCK") {
         const names = (result.items || []).map((item: any) => {
           const name =
             item.name ||
@@ -202,6 +212,14 @@ const CheckoutPage = observer(() => {
     <WrapperWithBreadcrumb>
       <section className="flex flex-col gap-6 w-full">
         <Typography tag="h1" text={t("CheckOut.contact")} />
+        {paused && (
+          <p
+            role="status"
+            className="rounded-2xl border border-accent-content px-4 py-3 text-sm text-accent-content"
+          >
+            {t("CheckOut.ordersPaused")}
+          </p>
+        )}
         <form
           onSubmit={formik.handleSubmit}
           className="flex gap-6 items-start flex-col lg:flex-row"

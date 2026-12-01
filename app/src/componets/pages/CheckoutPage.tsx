@@ -11,7 +11,7 @@ import { useFormik } from "formik";
 import { observer } from "mobx-react-lite";
 import { useLocale, useTranslations } from "next-intl";
 import dynamic from "next/dynamic";
-import { useEffect, useRef } from "react";
+import { useEffect, useRef, useState } from "react";
 import { toast } from "react-hot-toast";
 import { z } from "zod";
 import { toFormikValidationSchema } from "zod-formik-adapter";
@@ -21,6 +21,7 @@ import {
   clearPendingOrderKey,
   getLocale,
   prepareOrderAttempt,
+  readPendingOrderKey,
   shouldKeepIdempotencyKey
 } from "@/utils/helpers";
 import { modalNames, cookiesKeys } from "@/utils/variables";
@@ -73,6 +74,7 @@ const CheckoutPage = observer(() => {
 
   const idempotencyKey = useRef<string | null>(null);
   const isSubmitting = useRef(false);
+  const [hasPendingOrder, setHasPendingOrder] = useState(false);
 
   const handleSubmit = async (values: ContactFormValues) => {
     if (isSubmitting.current) return;
@@ -166,6 +168,7 @@ const CheckoutPage = observer(() => {
       );
     } finally {
       isSubmitting.current = false;
+      setHasPendingOrder(idempotencyKey.current !== null);
       modal.hideSpinner();
     }
   };
@@ -177,6 +180,7 @@ const CheckoutPage = observer(() => {
   });
 
   useEffect(() => {
+    setHasPendingOrder(readPendingOrderKey() !== null);
     refetchProductsInTheCart();
   }, []);
 
@@ -194,6 +198,7 @@ const CheckoutPage = observer(() => {
             title={t("CheckOut.your-order")}
             textButton={t("Button.Order.text")}
             isSubmitting={formik.isSubmitting}
+            hasPendingOrder={hasPendingOrder}
           />
         </form>
       </section>

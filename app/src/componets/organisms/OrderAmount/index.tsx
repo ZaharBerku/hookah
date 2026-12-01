@@ -13,11 +13,20 @@ interface OrderAmountProps extends PropsWithChildren {
   handleCheckout: () => void;
   textButton: string;
   isSubmitting?: boolean;
+  hasPendingOrder?: boolean;
 }
 
 const OrderAmount: FC<OrderAmountProps> = observer(
-  ({ children, title, handleCheckout, textButton, isSubmitting }) => {
+  ({
+    children,
+    title,
+    handleCheckout,
+    textButton,
+    isSubmitting,
+    hasPendingOrder
+  }) => {
     const { cart } = useStores();
+    const isBlocked = cart.hasUnavailableItems && !hasPendingOrder;
     const t = useTranslations("OrderAmount");
     const tCart = useTranslations("Cart");
     const { amount, amountWithDiscount } = cart;
@@ -63,7 +72,7 @@ const OrderAmount: FC<OrderAmountProps> = observer(
             ₴{amountWithDiscount}
           </span>
         </div>
-        {cart.hasUnavailableItems && (
+        {isBlocked && (
           <p className="text-sm text-accent-content">
             {tCart("checkoutBlocked")}
           </p>
@@ -72,7 +81,7 @@ const OrderAmount: FC<OrderAmountProps> = observer(
           className={"!min-h-11 md:!min-h-12"}
           type="button"
           onClick={handleCheckout}
-          disabled={cart.hasUnavailableItems || isSubmitting}
+          disabled={isBlocked || isSubmitting}
           full
         >
           {textButton}

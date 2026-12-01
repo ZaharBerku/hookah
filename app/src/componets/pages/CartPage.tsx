@@ -9,9 +9,10 @@ import {
 import { observer } from "mobx-react-lite";
 import { useTranslations } from "next-intl";
 import dynamic from "next/dynamic";
-import { useEffect } from "react";
+import { useEffect, useState } from "react";
 
 import { useStores } from "@/hooks";
+import { readPendingOrderKey } from "@/utils/helpers";
 import { useRouter } from "@/utils/navigation";
 
 const ListCartCard = dynamic(() => import("../organisms/ListCartCard"), {
@@ -30,11 +31,13 @@ const CartPage = observer(() => {
 
   const router = useRouter();
   const t = useTranslations();
+  const [hasPendingOrder, setHasPendingOrder] = useState(false);
   const handleCheckout = () => {
     router.push("/cart/checkout");
   };
 
   useEffect(() => {
+    setHasPendingOrder(readPendingOrderKey() !== null);
     refetchProductsInTheCart();
   }, []);
 
@@ -53,6 +56,7 @@ const CartPage = observer(() => {
               textButton={t("Button.Buy.text")}
               handleCheckout={handleCheckout}
               title={t("Cart.sum")}
+              hasPendingOrder={hasPendingOrder}
             />
           </div>
         )}

@@ -62,6 +62,7 @@ const AgeGate = async ({ locale }: AgeGateProps) => {
             </div>
           </div>
         </div>
+        <span data-age-gate-end="" hidden />
       </div>
       <AgeGateClientInit />
     </>

@@ -7,7 +7,9 @@ import { beforeEach, test } from "node:test";
 
 import { load, src } from "./helpers/load-ts.mjs";
 
-const { placeOrder } = load(resolve(src, "lib/placeOrder.ts"));
+const { placeOrder, sweepUnnotifiedOrders } = load(
+  resolve(src, "lib/placeOrder.ts")
+);
 const { buildOrderMessages } = load(resolve(src, "lib/orderMessage.ts"));
 
 const buildOrderMessage = (input) => {
@@ -1646,4 +1648,77 @@ test("hostile text survives splitting without breaking the formatting", () => {
     occurrences += text.split(hostile).length - 1;
   }
   assert.equal(occurrences, items.length);
+});
+
+test("a scheduled sweep sends unnotified orders without placing one first", async () => {
+  unnotifiedResponse = unnotified("3", "4", "5");
+  const summary = await sweepUnnotifiedOrders(deps({ canSweep: () => true }), {
+    limit: 2,
+    candidates: 20
+  });
+  assert.deepEqual(summary, { found: 3, sent: 2, skipped: 0, failed: 0 });
+  assert.equal(sweeps()[0].variables.limit, 20);
+  assert.deepEqual(claims, ["3", "4"]);
+  assert.deepEqual(marked, ["3", "4"]);
+  assert.equal(created().length, 0);
+});
+
+test("a scheduled sweep counts orders taken by another sender and failed claims", async (t) => {
+  t.mock.method(console, "error", () => {});
+  unnotifiedResponse = unnotified("3", "4", "5");
+  claimResponse = (orderId) => {
+    if (orderId === "3") return { claimed: false, notified: true };
+    if (orderId === "4") throw httpError(500);
+    return { claimed: true, notified: false };
+  };
+  const summary = await sweepUnnotifiedOrders(deps({ canSweep: () => true }), {
+    limit: 10,
+    candidates: 20
+  });
+  assert.deepEqual(summary, { found: 3, sent: 1, skipped: 1, failed: 1 });
+  assert.deepEqual(marked, ["5"]);
+});
+
+test("a scheduled sweep stops when its time allowance or notifiedAt saving fails", async (t) => {
+  t.mock.method(console, "error", () => {});
+  unnotifiedResponse = unnotified("3", "4");
+  let checks = 0;
+  let summary = await sweepUnnotifiedOrders(
+    deps({ canSweep: () => (checks += 1) <= 1 }),
+    { limit: 10, candidates: 20 }
+  );
+  assert.deepEqual(summary, { found: 2, sent: 1, skipped: 0, failed: 0 });
+
+  claims = [];
+  summary = await sweepUnnotifiedOrders(
+    deps({
+      canSweep: () => true,
+      markNotified: async () => {
+        throw httpError(500);
+      }
+    }),
+    { limit: 10, candidates: 20 }
+  );
+  assert.deepEqual(summary, { found: 2, sent: 1, skipped: 0, failed: 0 });
+  assert.deepEqual(claims, ["3"]);
+});
+
+test("a scheduled sweep reports a lookup that failed or was refused", async (t) => {
+  t.mock.method(console, "error", () => {});
+  for (const response of [
+    () => {
+      throw new Error("strapi down");
+    },
+    { errors: [{ message: "Forbidden" }] }
+  ]) {
+    unnotifiedResponse = response;
+    assert.equal(
+      await sweepUnnotifiedOrders(deps({ canSweep: () => true }), {
+        limit: 2,
+        candidates: 10
+      }),
+      null
+    );
+  }
+  assert.deepEqual(claims, []);
 });

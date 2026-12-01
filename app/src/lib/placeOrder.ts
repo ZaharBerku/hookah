@@ -119,6 +119,150 @@ const parseStoredItems = (order: unknown): StoredOrderItem[] => {
   }));
 };
 
+export type NotifierDeps = Pick<
+  OrderDeps,
+  "graphql" | "notify" | "claimNotification" | "markNotified" | "canSweep"
+>;
+
+type NotifyOutcome = "sent" | "notified" | "busy" | "failed";
+
+export type SweepSummary = {
+  found: number;
+  sent: number;
+  skipped: number;
+  failed: number;
+};
+
+const createOrderNotifier = (deps: NotifierDeps) => {
+  const handledOrders = new Set<string>();
+  const state = { delivered: false, markFailed: false };
+
+  const takeNotificationClaim = async (
+    orderId: string
+  ): Promise<NotificationClaim | null> => {
+    try {
+      return await deps.claimNotification(orderId);
+    } catch (error) {
+      const status = (error as { status?: unknown } | null)?.status;
+      if (
+        typeof status === "number" &&
+        CLAIM_UNAVAILABLE_STATUSES.has(status)
+      ) {
+        console.error(
+          `Order ${orderId}: claim-notification answered ${status}, so the Strapi API token lacks the Order "claimNotification" permission or the route is not deployed. Sending without a claim, a duplicate message is possible.`,
+          error
+        );
+        return { claimed: true, notified: false };
+      }
+      console.error(
+        `Order ${orderId} not notified: the notification could not be claimed`,
+        error
+      );
+      return null;
+    }
+  };
+
+  const notify = async (
+    stored: any,
+    orderId: unknown
+  ): Promise<NotifyOutcome> => {
+    handledOrders.add(String(orderId));
+    if (stored.notifiedAt) return "notified";
+    const claim = await takeNotificationClaim(String(orderId));
+    if (!claim) return "failed";
+    if (!claim.claimed) return claim.notified ? "notified" : "busy";
+    try {
+      await deps.notify(
+        buildOrderMessages({
+          orderId: String(orderId),
+          firstName: stored.name,
+          lastName: stored.lastName ?? "",
+          city: stored.address,
+          phone: stored.phoneNumber,
+          warehouse: stored.department,
+          items: parseStoredItems(stored.order),
+          promocode: stored.promocode,
+          promocodeDiscount: stored.promocodeDiscount
+        })
+      );
+    } catch (error) {
+      console.error(
+        `Order ${orderId} not notified: the Telegram message was not delivered`,
+        error
+      );
+      return "failed";
+    }
+    state.delivered = true;
+    try {
+      await deps.markNotified(String(orderId));
+    } catch (error) {
+      state.markFailed = true;
+      console.error(
+        `Order ${orderId} was sent to Telegram but notifiedAt was not saved, a replay can send it again`,
+        error
+      );
+    }
+    return "sent";
+  };
+
+  const notifyOrder = async (stored: any, orderId: unknown) => {
+    const outcome = await notify(stored, orderId);
+    return outcome === "sent" || outcome === "notified";
+  };
+
+  const sweep = async (
+    limit: number,
+    candidates: number
+  ): Promise<SweepSummary | null> => {
+    let pending: any[];
+    try {
+      const response = await deps.graphql(
+        GET_UNNOTIFIED_ORDERS_QUERY,
+        { limit: candidates + handledOrders.size },
+        { recovery: true }
+      );
+      const found = response.data?.orders?.data;
+      if (response.errors?.length || !Array.isArray(found)) {
+        console.error(
+          "Lookup of unnotified orders failed",
+          response.errors ?? response
+        );
+        return null;
+      }
+      pending = found;
+    } catch (error) {
+      console.error("Lookup of unnotified orders failed", error);
+      return null;
+    }
+    const lastClaimed = (order: any) =>
+      Date.parse(order.attributes?.notifyClaimedAt ?? "") || 0;
+    const unhandled = pending
+      .filter(({ id }) => !handledOrders.has(String(id)))
+      .sort((a, b) => lastClaimed(a) - lastClaimed(b));
+    const summary: SweepSummary = {
+      found: unhandled.length,
+      sent: 0,
+      skipped: 0,
+      failed: 0
+    };
+    for (const order of unhandled.slice(0, limit)) {
+      if (state.markFailed || !deps.canSweep?.()) break;
+      const outcome = await notify(order.attributes, order.id);
+      if (outcome === "sent") summary.sent += 1;
+      else if (outcome === "failed") summary.failed += 1;
+      else summary.skipped += 1;
+    }
+    return summary;
+  };
+
+  return { notifyOrder, sweep, state };
+};
+
+export const sweepUnnotifiedOrders = (
+  deps: NotifierDeps & { canSweep: () => boolean },
+  { limit, candidates }: { limit: number; candidates: number }
+) => createOrderNotifier(deps).sweep(limit, candidates);
+
 export const placeOrder = async (
   input: unknown,
   deps: OrderDeps
@@ -154,98 +298,11 @@ export const placeOrder = async (
     )
     .digest("hex");
 
-  const handledOrders = new Set<string>();
-  let delivered = false;
-  let markFailed = false;
+  const { notifyOrder, sweep, state } = createOrderNotifier(deps);
 
-  const takeNotificationClaim = async (
-    orderId: string
-  ): Promise<NotificationClaim | null> => {
-    try {
-      return await deps.claimNotification(orderId);
-    } catch (error) {
-      const status = (error as { status?: unknown } | null)?.status;
-      if (
-        typeof status === "number" &&
-        CLAIM_UNAVAILABLE_STATUSES.has(status)
-      ) {
-        console.error(
-          `Order ${orderId}: claim-notification answered ${status}, so the Strapi API token lacks the Order "claimNotification" permission or the route is not deployed. Sending without a claim, a duplicate message is possible.`,
-          error
-        );
-        return { claimed: true, notified: false };
-      }
-      console.error(
-        `Order ${orderId} not notified: the notification could not be claimed`,
-        error
-      );
-      return null;
-    }
-  };
-
-  const notifyOrder = async (stored: any, orderId: unknown) => {
-    handledOrders.add(String(orderId));
-    if (stored.notifiedAt) return true;
-    const claim = await takeNotificationClaim(String(orderId));
-    if (!claim) return false;
-    if (!claim.claimed) return claim.notified;
-    try {
-      await deps.notify(
-        buildOrderMessages({
-          orderId: String(orderId),
-          firstName: stored.name,
-          lastName: stored.lastName ?? "",
-          city: stored.address,
-          phone: stored.phoneNumber,
-          warehouse: stored.department,
-          items: parseStoredItems(stored.order),
-          promocode: stored.promocode,
-          promocodeDiscount: stored.promocodeDiscount
-        })
-      );
-    } catch (error) {
-      console.error(
-        `Order ${orderId} not notified: the Telegram message was not delivered`,
-        error
-      );
-      return false;
-    }
-    delivered = true;
-    try {
-      await deps.markNotified(String(orderId));
-    } catch (error) {
-      markFailed = true;
-      console.error(
-        `Order ${orderId} was sent to Telegram but notifiedAt was not saved, a replay can send it again`,
-        error
-      );
-    }
-    return true;
-  };
-
-  const sweepUnnotifiedOrders = async () => {
-    if (!delivered || markFailed || !deps.canSweep?.()) return;
-    let pending: any[];
-    try {
-      const response = await deps.graphql(
-        GET_UNNOTIFIED_ORDERS_QUERY,
-        { limit: SWEEP_CANDIDATES + handledOrders.size },
-        { recovery: true }
-      );
-      pending = response.data?.orders?.data ?? [];
-    } catch (error) {
-      console.error("Lookup of unnotified orders failed", error);
-      return;
-    }
-    const lastClaimed = (order: any) =>
-      Date.parse(order.attributes?.notifyClaimedAt ?? "") || 0;
-    const unhandled = pending
-      .filter(({ id }) => !handledOrders.has(String(id)))
-      .sort((a, b) => lastClaimed(a) - lastClaimed(b));
-    for (const order of unhandled.slice(0, SWEEP_LIMIT)) {
-      if (markFailed || !deps.canSweep()) return;
-      await notifyOrder(order.attributes, order.id);
-    }
+  const sweepAfterOrder = async () => {
+    if (!state.delivered || state.markFailed || !deps.canSweep?.()) return;
+    await sweep(SWEEP_LIMIT, SWEEP_CANDIDATES);
   };
 
   const findExistingOrder = async (options?: GraphqlOptions) => {
@@ -449,7 +506,7 @@ export const placeOrder = async (
     if (result.status !== 200 && result.body.error !== "IDEMPOTENCY_CONFLICT") {
       slot?.release();
     }
-    await sweepUnnotifiedOrders().catch((error) =>
+    await sweepAfterOrder().catch((error) =>
       console.error("Sweep of unnotified orders failed", error)
     );
     return result;

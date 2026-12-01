@@ -49,7 +49,10 @@ const loadRoute = (route) =>
     "@/componets/pages/ProductsPage": { ProductsPage: () => null },
     "@/componets/pages/BrandPage": { BrandPage: () => null },
     "@/query/brand": {},
-    "next-intl/server": { getTranslations },
+    "next-intl/server": {
+      getTranslations,
+      getMessages: async ({ locale }) => messages[locale]
+    },
     "@/lib/server": {
       cachedQuery: async () => brandAnswer,
       getCachedQuery: async () => ({ data: {} })

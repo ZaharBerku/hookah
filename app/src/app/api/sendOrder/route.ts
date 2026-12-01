@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 
+import { ordersPaused } from "@/lib/ordersPaused";
 import { placeOrder } from "@/lib/placeOrder";
 import { createRateLimiter } from "@/lib/rateLimit";
 import {
@@ -46,6 +47,9 @@ const readLimitedBody = async (request: NextRequest, maxBytes: number) => {
 };
 
 export async function POST(request: NextRequest) {
+  if (ordersPaused()) {
+    return NextResponse.json({ error: "ORDERS_PAUSED" }, { status: 503 });
+  }
   const tooLarge = () =>
     NextResponse.json({ error: "PAYLOAD_TOO_LARGE" }, { status: 413 });
   const declaredLength = Number(request.headers.get("content-length"));

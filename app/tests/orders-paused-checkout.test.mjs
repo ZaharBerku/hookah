@@ -1,0 +1,168 @@
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import { resolve } from "node:path";
+import { afterEach, beforeEach, test } from "node:test";
+
+import { appRequire, createLoader, src } from "./support/load-tsx.mjs";
+
+const React = appRequire("react");
+const { renderToStaticMarkup } = appRequire("react-dom/server");
+
+const messages = Object.fromEntries(
+  ["uk", "ru"].map((locale) => [
+    locale,
+    JSON.parse(readFileSync(resolve(src, `../messages/${locale}.json`), "utf8"))
+  ])
+);
+
+let formik;
+let toasts;
+let cart;
+let modal;
+const formikStub = {
+  useFormik: (options) => {
+    formik = { ...options, resets: 0, handleSubmit: () => {} };
+    formik.resetForm = () => {
+      formik.resets += 1;
+    };
+    return formik;
+  }
+};
+const helpers = {};
+const load = createLoader({
+  "@/componets/atoms": {
+    Typography: ({ text }) => React.createElement("h1", null, text)
+  },
+  "@/componets/organisms": {
+    ContactForm: () => null,
+    OrderAmountSkeleton: () => null,
+    WrapperWithBreadcrumb: ({ children }) =>
+      React.createElement("main", null, children)
+  },
+  "@/hooks": { useStores: () => ({ cart, modal }) },
+  "@/utils/helpers": helpers,
+  "@/utils/variables": {
+    modalNames: { ModalCompletionOrder: "completed" },
+    cookiesKeys: { promocode: "promocode" }
+  },
+  "cookies-next": { deleteCookie: () => {} },
+  formik: formikStub,
+  "mobx-react-lite": { observer: (component) => component },
+  "next-intl": {
+    useLocale: () => "uk",
+    useTranslations: () => (key) => key
+  },
+  "next/dynamic": () => () => null,
+  "react-hot-toast": {
+    toast: { error: (message, options) => toasts.push({ message, options }) }
+  }
+});
+Object.assign(
+  helpers,
+  load(resolve(src, "utils/helpers/pendingOrder.ts")),
+  load(resolve(src, "utils/helpers/shouldKeepIdempotencyKey.ts")),
+  { getLocale: ({ locale }) => locale }
+);
+const { CheckoutPage } = load(resolve(src, "componets/pages/CheckoutPage.tsx"));
+
+const values = {
+  name: "Ivan",
+  lastName: "Petrenko",
+  city: "Kyiv",
+  phone: "+380 67 123 45 67",
+  warehouses: "Branch 1"
+};
+
+let storage;
+let requests;
+let answers;
+beforeEach(() => {
+  const stored = new Map();
+  storage = {
+    getItem: (key) => (stored.has(key) ? stored.get(key) : null),
+    setItem: (key, value) => stored.set(key, String(value)),
+    removeItem: (key) => stored.delete(key)
+  };
+  globalThis.window = { sessionStorage: storage, crypto: globalThis.crypto };
+  requests = [];
+  answers = [];
+  globalThis.fetch = async (url, init) => {
+    requests.push({ url, body: JSON.parse(init.body) });
+    const { status, body } = answers.shift();
+    return {
+      ok: status >= 200 && status < 300,
+      status,
+      json: async () => body
+    };
+  };
+  toasts = [];
+  cart = {
+    cleared: 0,
+    promocode: null,
+    hasUnavailableItems: false,
+    unavailableItems: [],
+    selectedProducts: {
+      "10-bamboo": { quantity: 2, attributes: { compositeId: "10-bamboo" } }
+    },
+    refetchProductsInTheCart: async () => {},
+    clearCart() {
+      this.cleared += 1;
+      this.selectedProducts = {};
+    }
+  };
+  modal = {
+    opened: [],
+    showSpinner: () => {},
+    hideSpinner: () => {},
+    openModal: (name) => modal.opened.push(name)
+  };
+});
+afterEach(() => {
+  delete globalThis.window;
+  delete globalThis.fetch;
+});
+
+const render = (props) =>
+  renderToStaticMarkup(React.createElement(CheckoutPage, props));
+
+test("the checkout warns up front only while orders are paused", () => {
+  assert.match(
+    render({ ordersPaused: true }),
+    /<p role="status"[^>]*>CheckOut\.ordersPaused<\/p>/
+  );
+  assert.doesNotMatch(render({ ordersPaused: false }), /ordersPaused/);
+  assert.doesNotMatch(render({}), /ordersPaused|role="status"/);
+});
+
+test("a paused answer keeps the key, the cart and the form for a later retry", async () => {
+  render({});
+  answers.push({ status: 503, body: { error: "ORDERS_PAUSED" } });
+  await formik.onSubmit(values);
+
+  assert.deepEqual(
+    toasts.map(({ message }) => message),
+    ["CheckOut.ordersPaused"]
+  );
+  assert.ok(toasts[0].options.duration >= 10_000);
+  assert.equal(cart.cleared, 0);
+  assert.equal(Object.keys(cart.selectedProducts).length, 1);
+  assert.deepEqual(modal.opened, []);
+  assert.equal(formik.resets, 0);
+  const key = requests[0].body.idempotencyKey;
+  assert.equal(helpers.readPendingOrderKey(), key);
+
+  answers.push({ status: 200, body: {} });
+  await formik.onSubmit(values);
+  assert.equal(requests[1].body.idempotencyKey, key);
+  assert.equal(cart.cleared, 1);
+  assert.deepEqual(modal.opened, ["completed"]);
+  assert.equal(helpers.readPendingOrderKey(), null);
+});
+
+test("the paused message exists in every locale", () => {
+  for (const locale of ["uk", "ru"]) {
+    const text = messages[locale].CheckOut.ordersPaused;
+    assert.equal(typeof text, "string", locale);
+    assert.match(text, /15/, locale);
+  }
+});

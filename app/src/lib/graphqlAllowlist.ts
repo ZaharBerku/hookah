@@ -9,6 +9,7 @@ import {
   GET_NEW_PRODUCTS_QUERY,
   GET_PRODUCTS_BY_COMPOSITE_ID_QUERY,
   GET_PRODUCTS_QUERY,
+  GET_PRODUCTS_RANGE_QUERY,
   GET_TOP_PRODUCTS_QUERY,
   SEARCH_PRODUCTS_QUERY,
   UPDATE_LIKES_MUTATION
@@ -31,6 +32,24 @@ const validateLikes = (variables: Variables) =>
   isIntegerLike(variables.odId) &&
   hasOnlyKeys(variables.data, ["likes"]) &&
   Number.isInteger((variables.data as Variables).likes);
+
+const MAX_RANGE_LIMIT = 24;
+
+const isIntegerBetween = (value: unknown, min: number, max: number) =>
+  Number.isInteger(value) &&
+  (value as number) >= min &&
+  (value as number) <= max;
+
+const validateRange = (variables: Variables) =>
+  hasOnlyKeys(variables, [
+    "locale",
+    "filters",
+    "countFilters",
+    "start",
+    "limit"
+  ]) &&
+  isIntegerBetween(variables.start, 0, Number.MAX_SAFE_INTEGER) &&
+  isIntegerBetween(variables.limit, 1, MAX_RANGE_LIMIT);
 
 const MAX_ORDER_ITEMS = 100;
 
@@ -77,6 +96,7 @@ const ALLOWED_OPERATIONS: {
   validate?: (variables: Variables) => boolean;
 }[] = [
   { document: GET_PRODUCTS_QUERY },
+  { document: GET_PRODUCTS_RANGE_QUERY, validate: validateRange },
   { document: GET_TOP_PRODUCTS_QUERY },
   { document: GET_NEW_PRODUCTS_QUERY },
   { document: GET_DISCOUNT_PRODUCTS_QUERY },

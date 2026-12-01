@@ -154,11 +154,45 @@ export const GET_ALL_PRODUCTS_BY_NAME_QUERY = gql`
 `;
 
 export const GET_ALL_PRODUCTS_SITEMAP_QUERY = gql`
-  ${PRODUCT_ATTRIBUTES_FRAGMENT}
-  {
+  query GetSitemapProducts {
     products(locale: "uk", pagination: { limit: 2500 }) {
       data {
-        ...ProductAttributes
+        attributes {
+          compositeId
+          updatedAt
+          localizations {
+            data {
+              attributes {
+                locale
+                updatedAt
+              }
+            }
+          }
+          category {
+            data {
+              attributes {
+                name
+                updatedAt
+              }
+            }
+          }
+          type {
+            data {
+              attributes {
+                slugType
+                updatedAt
+              }
+            }
+          }
+          brand {
+            data {
+              attributes {
+                slug
+                updatedAt
+              }
+            }
+          }
+        }
       }
     }
   }
@@ -262,6 +296,78 @@ export const GET_PRODUCTS_QUERY = gql`
           total
           page
           pageSize
+        }
+      }
+    }
+  }
+`;
+
+export const GET_PRODUCTS_RANGE_QUERY = gql`
+  ${PRODUCT_ATTRIBUTES_FRAGMENT}
+  query GetProductsRange(
+    $locale: I18NLocaleCode!
+    $filters: ProductFiltersInput
+    $countFilters: ProductFiltersInput
+    $start: Int
+    $limit: Int
+  ) {
+    products(
+      locale: $locale
+      filters: $filters
+      pagination: { start: $start, limit: $limit }
+      sort: ["numberOf:desc", "createdAt:desc"]
+    ) {
+      data {
+        ...ProductAttributes
+      }
+      meta {
+        pagination {
+          total
+        }
+      }
+    }
+    counted: products(
+      locale: $locale
+      filters: $countFilters
+      pagination: { limit: 1 }
+    ) {
+      meta {
+        pagination {
+          total
+        }
+      }
+    }
+  }
+`;
+
+export const GET_CATEGORY_MIN_PRICE_QUERY = gql`
+  query GetCategoryMinPrice(
+    $filters: ProductFiltersInput
+    $discountedFilters: ProductFiltersInput
+  ) {
+    cheapest: products(
+      locale: "uk"
+      filters: $filters
+      sort: "price:asc"
+      pagination: { limit: 1 }
+    ) {
+      data {
+        attributes {
+          price
+          discount
+        }
+      }
+    }
+    discounted: products(
+      locale: "uk"
+      filters: $discountedFilters
+      sort: "price:asc"
+      pagination: { limit: 100 }
+    ) {
+      data {
+        attributes {
+          price
+          discount
         }
       }
     }

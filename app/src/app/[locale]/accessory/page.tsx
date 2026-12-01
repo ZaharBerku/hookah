@@ -3,8 +3,10 @@ import { ProductsPage } from "@/componets/pages/ProductsPage";
 import { GET_TYPES_BY_CATEGORY_QUERY } from "@/query/type";
 import { getTranslations } from "next-intl/server";
 
+import { categoryMetadataText } from "@/lib/categoryPrice";
 import {
   type ListSearchParams,
+  canonicalListPage,
   getInitialProductList
 } from "@/lib/productList";
 import { getCachedQuery } from "@/lib/server";
@@ -58,19 +60,29 @@ export default async function Accessory({
 }
 
 export async function generateMetadata({
-  params
+  params,
+  searchParams
 }: {
   params: { locale: "uk" | "ru" };
+  searchParams: ListSearchParams;
 }) {
   const locale = locales.includes(params.locale) ? params.locale : "uk";
   const t = await getTranslations({ locale, namespace: "Accessory.Metadata" });
+  const { title, description } = await categoryMetadataText(
+    Category.ACCESSORY,
+    t
+  );
   return {
-    title: t("title"),
-    description: t("description"),
-    alternates: buildAlternates(locale, `accessory`),
+    title,
+    description,
+    alternates: buildAlternates(
+      locale,
+      `accessory`,
+      canonicalListPage(searchParams)
+    ),
     openGraph: {
-      title: t("title"),
-      description: t("description"),
+      title,
+      description,
       siteName: t("title"),
       images: [
         {

@@ -9,7 +9,6 @@ import {
   Cards
 } from "@/componets/organisms";
 import { GET_PRODUCTS_QUERY } from "@/query/schema";
-import { useLazyQuery } from "@apollo/client";
 import { useLocale } from "next-intl";
 import {
   FC,
@@ -23,11 +22,14 @@ import {
 import toast from "react-hot-toast";
 
 import { useGetAllSearchParams, useProductListCache } from "@/hooks";
+import { usePageHref } from "@/hooks/usePageHref";
+import { useRunQuery } from "@/hooks/useRunQuery";
 import {
   type InitialProductList,
   buildListFilters,
   listKey
 } from "@/utils/catalog/filters";
+import { fetchProductPage, listSplit } from "@/utils/catalog/productPage";
 import { getLocale } from "@/utils/helpers";
 import { CategoryType } from "@/utils/types";
 
@@ -76,7 +78,8 @@ const ProductsPage: FC<ProductsPageProps> = ({
   );
   const [isLoadingProducts, setIsLoadingProducts] = useState(false);
 
-  const [fetchProducts] = useLazyQuery(quary);
+  const runQuery = useRunQuery();
+  const pageHref = usePageHref();
   const pendingScrollRef = useRef<number | null>(null);
   const latestRequest = useRef(0);
   const listCacheKey = useRef<string | undefined>(undefined);
@@ -94,25 +97,25 @@ const ProductsPage: FC<ProductsPageProps> = ({
     const request = ++latestRequest.current;
     const cacheKey = readCacheKey.current();
     const currentLocale = getLocale({ locale } as { locale: "uk" | "ru" });
-    const data = await fetchProducts({
-      variables: {
-        locale: currentLocale,
-        filters: {
-          ...defaultFilter,
-          ...initialVariables,
-          category: { name: { eq: category } },
-          type: { slugType: { eq: type } }
-        },
-        page: (paginationMeta?.page ?? 0) + 1
-      }
+    const next = await fetchProductPage({
+      run: runQuery,
+      query: quary,
+      split: listSplit(category),
+      locale: currentLocale,
+      filters: {
+        ...defaultFilter,
+        ...initialVariables,
+        category: { name: { eq: category } },
+        type: { slugType: { eq: type } }
+      },
+      page: (paginationMeta?.page ?? 0) + 1
     });
     if (request !== latestRequest.current) return;
     listCacheKey.current = cacheKey;
-    const newPagination = data.data.products.meta.pagination;
-    setPaginationMeta(newPagination);
+    setPaginationMeta(next.pagination);
     setProducts((currentProducts: any) => [
       ...(currentProducts || []),
-      ...data.data.products.data
+      ...next.products
     ]);
   };
 
@@ -123,22 +126,22 @@ const ProductsPage: FC<ProductsPageProps> = ({
       const cacheKey = readCacheKey.current();
       const currentLocale = getLocale({ locale } as { locale: "uk" | "ru" });
       try {
-        const data = await fetchProducts({
-          variables: {
-            locale: currentLocale,
-            filters: {
-              category: { name: { eq: category } },
-              type: { slugType: { eq: type } },
-              ...defaultFilter,
-              ...values
-            }
+        const next = await fetchProductPage({
+          run: runQuery,
+          query: quary,
+          split: listSplit(category),
+          locale: currentLocale,
+          filters: {
+            category: { name: { eq: category } },
+            type: { slugType: { eq: type } },
+            ...defaultFilter,
+            ...values
           }
         });
         if (request !== latestRequest.current) return;
         listCacheKey.current = cacheKey;
-        const newPagination = data.data.products.meta.pagination;
-        setPaginationMeta(newPagination);
-        setProducts(data.data.products.data);
+        setPaginationMeta(next.pagination);
+        setProducts(next.products);
       } catch (error) {
         if (request === latestRequest.current) {
           toast.error("Щось пішло не так! Спробуйте ще раз)");
@@ -147,7 +150,7 @@ const ProductsPage: FC<ProductsPageProps> = ({
         if (request === latestRequest.current) setIsLoadingProducts(false);
       }
     },
-    [locale, category, type, defaultFilter]
+    [locale, category, type, defaultFilter, quary, runQuery]
   );
 
   const { updateCache, invalidateCache, getCacheKey } = useProductListCache({
@@ -203,6 +206,7 @@ const ProductsPage: FC<ProductsPageProps> = ({
               data={products}
               fetchPaginationProduct={fetchPaginationProduct}
               paginationData={paginationMeta}
+              pageHref={pageHref}
             />
           )}
         </WrapperProductWithFilter>

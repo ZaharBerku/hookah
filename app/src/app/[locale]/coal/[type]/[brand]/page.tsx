@@ -7,6 +7,7 @@ import { notFound } from "next/navigation";
 
 import {
   type ListSearchParams,
+  canonicalListPage,
   getInitialProductList
 } from "@/lib/productList";
 import { cachedQuery, getCachedQuery } from "@/lib/server";
@@ -122,9 +123,11 @@ export default async function Brand({
 }
 
 export async function generateMetadata({
-  params
+  params,
+  searchParams
 }: {
   params: { locale: "uk" | "ru"; brand: string; type: string };
+  searchParams: ListSearchParams;
 }) {
   const locale = getLocale(params);
   const { data } = await cachedQuery({
@@ -144,7 +147,11 @@ export async function generateMetadata({
   return {
     title: t(`${params.brand}.Metadata.title`),
     description: t("description", { name: brand.name }),
-    alternates: buildAlternates(locale, `coal/${params.type}/${params.brand}`),
+    alternates: buildAlternates(
+      locale,
+      `coal/${params.type}/${params.brand}`,
+      canonicalListPage(searchParams)
+    ),
     openGraph: {
       title: t(`${params.brand}.Metadata.title`),
       description: t("description", { name: brand.name }),

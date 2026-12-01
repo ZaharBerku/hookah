@@ -1,6 +1,6 @@
-"use server";
-
 import { MetadataRoute } from "next";
+
+import { type LastmodIndex, listingEntry } from "@/utils/seo/sitemapLastmod";
 
 const brands = [
   {
@@ -69,23 +69,12 @@ const brands = [
   }
 ];
 
-export default async function sitemapBrands(): Promise<MetadataRoute.Sitemap> {
-  const sitemapBrands = brands
-    .map(({ category, brand }) => [
-      {
-        url: `${process.env.NEXT_PUBLIC_BASE_URL}/uk/${category}/${brand}`,
-        lastModified: new Date(),
-        priority: 0.5,
-        changeFrequency: "monthly"
-      },
-      {
-        url: `${process.env.NEXT_PUBLIC_BASE_URL}/ru/${category}/${brand}`,
-        lastModified: new Date(),
-        priority: 0.5,
-        changeFrequency: "monthly"
-      }
-    ])
-    .flat();
-
-  return sitemapBrands as any;
+export default function sitemapBrands(
+  index: LastmodIndex
+): MetadataRoute.Sitemap {
+  return brands.flatMap(({ category, brand }) =>
+    (["uk", "ru"] as const).map((locale) =>
+      listingEntry(index, locale, `${category}/${brand}`, 0.5, "monthly")
+    )
+  );
 }

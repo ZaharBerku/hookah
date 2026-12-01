@@ -1,0 +1,148 @@
+import assert from "node:assert/strict";
+import { resolve } from "node:path";
+import { test } from "node:test";
+
+import { createLoader, src } from "./support/load-tsx.mjs";
+
+const BASE = "https://hookahstore.com.ua";
+
+const dated = (attributes, updatedAt) => ({
+  data: { attributes: { ...attributes, updatedAt } }
+});
+const product = ({
+  id,
+  category,
+  type,
+  brand,
+  updatedAt,
+  ruUpdatedAt,
+  brandUpdatedAt = "2026-01-01T00:00:00.000Z"
+}) => ({
+  attributes: {
+    compositeId: id,
+    updatedAt,
+    localizations: {
+      data: ruUpdatedAt
+        ? [{ attributes: { locale: "ru", updatedAt: ruUpdatedAt } }]
+        : []
+    },
+    category: dated({ name: category }, "2025-06-01T00:00:00.000Z"),
+    type: type ? dated({ slugType: type }, "2025-07-01T00:00:00.000Z") : null,
+    brand: dated({ slug: brand }, brandUpdatedAt)
+  }
+});
+
+const PRODUCTS = [
+  product({
+    id: "1-yahya-a",
+    category: "hookah",
+    brand: "yahya",
+    updatedAt: "2026-03-01T10:00:00.000Z",
+    ruUpdatedAt: "2026-04-01T10:00:00.000Z"
+  }),
+  product({
+    id: "2-yahya-b",
+    category: "hookah",
+    brand: "yahya",
+    updatedAt: "2026-05-01T10:00:00.000Z"
+  }),
+  product({
+    id: "3-karma-shaft",
+    category: "hookah",
+    brand: "karma",
+    updatedAt: "2026-02-01T10:00:00.000Z",
+    brandUpdatedAt: "2026-02-15T00:00:00.000Z"
+  }),
+  product({
+    id: "4-unity-coal",
+    category: "coal",
+    type: "kokosove",
+    brand: "unity",
+    updatedAt: "2026-06-01T10:00:00.000Z"
+  }),
+  product({ id: "5-orphan", category: "coal", brand: "unity", updatedAt: "x" })
+];
+
+const loadSitemap = (t) => {
+  const previous = process.env.NEXT_PUBLIC_BASE_URL;
+  process.env.NEXT_PUBLIC_BASE_URL = BASE;
+  t.after(() => {
+    if (previous === undefined) delete process.env.NEXT_PUBLIC_BASE_URL;
+    else process.env.NEXT_PUBLIC_BASE_URL = previous;
+  });
+  const calls = [];
+  const { default: sitemap, revalidate } = createLoader({
+    "@/lib/server": {
+      cachedQuery: async (options) => {
+        calls.push(options);
+        return { data: { products: { data: PRODUCTS } } };
+      }
+    }
+  })(resolve(src, "app/sitemap.ts"));
+  return { sitemap, revalidate, calls };
+};
+
+const lastmodOf = (entries, url) => {
+  const entry = entries.find((item) => item.url === `${BASE}${url}`);
+  assert.ok(entry, url);
+  return entry.lastModified?.toISOString();
+};
+
+test("product URLs carry their own Strapi updatedAt per locale", async (t) => {
+  const { sitemap } = loadSitemap(t);
+  const entries = await sitemap();
+  assert.equal(
+    lastmodOf(entries, "/uk/hookah/yahya/1-yahya-a"),
+    "2026-03-01T10:00:00.000Z"
+  );
+  assert.equal(
+    lastmodOf(entries, "/ru/hookah/yahya/1-yahya-a"),
+    "2026-04-01T10:00:00.000Z"
+  );
+  assert.equal(
+    lastmodOf(entries, "/ru/hookah/yahya/2-yahya-b"),
+    "2026-05-01T10:00:00.000Z"
+  );
+});
+
+test("listing URLs take the latest change of their products or owner", async (t) => {
+  const { sitemap } = loadSitemap(t);
+  const entries = await sitemap();
+  assert.equal(lastmodOf(entries, "/uk"), "2026-06-01T10:00:00.000Z");
+  assert.equal(lastmodOf(entries, "/uk/hookah"), "2026-05-01T10:00:00.000Z");
+  assert.equal(
+    lastmodOf(entries, "/ru/hookah/yahya"),
+    "2026-05-01T10:00:00.000Z"
+  );
+  assert.equal(
+    lastmodOf(entries, "/uk/hookah/karma"),
+    "2026-02-15T00:00:00.000Z"
+  );
+  assert.equal(
+    lastmodOf(entries, "/uk/coal/kokosove/unity"),
+    "2026-06-01T10:00:00.000Z"
+  );
+});
+
+test("URLs without a known date have no lastmod instead of the current time", async (t) => {
+  const { sitemap } = loadSitemap(t);
+  const entries = await sitemap();
+  assert.equal(lastmodOf(entries, "/uk/tobacco"), undefined);
+  assert.equal(lastmodOf(entries, "/uk/tobacco/molfar"), undefined);
+  assert.equal(lastmodOf(entries, "/uk/accessory/shlangi"), undefined);
+  const now = Date.now();
+  for (const { lastModified } of entries) {
+    if (lastModified) assert.ok(now - lastModified.getTime() > 60_000);
+  }
+});
+
+test("the sitemap reads Strapi through the data cache and regenerates every five minutes", async (t) => {
+  const { sitemap, revalidate, calls } = loadSitemap(t);
+  const entries = await sitemap();
+  assert.equal(calls.length, 1);
+  assert.equal(revalidate, 300);
+  assert.equal(
+    entries.filter(({ url }) => url.includes("/1-yahya-a")).length,
+    2
+  );
+});

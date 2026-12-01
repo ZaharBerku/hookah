@@ -19,7 +19,9 @@ module.exports = {
         await strapi.db.query(ORDER_UID).delete({ where: { id: result.id } });
       } catch (deleteError) {
         strapi.log.error(
-          `Order ${result.id} was created without reserved stock`,
+          strapi.db.inTransaction()
+            ? `Order ${result.id} could not be removed after its stock reservation failed, so it is gone only if the surrounding transaction rolls back`
+            : `Order ${result.id} was created without reserved stock`,
           deleteError
         );
       }

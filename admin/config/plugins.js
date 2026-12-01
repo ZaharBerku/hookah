@@ -1,44 +1,57 @@
-module.exports = ({ env }) => ({
-  upload: {
-    config: {
-      provider: "aws-s3",
-      providerOptions: {
-        accessKeyId: env("AWS_ACCESS_KEY_ID"),
-        secretAccessKey: env("AWS_ACCESS_SECRET"),
-        region: env("AWS_REGION"),
-        params: {
-          ACL: env("AWS_ACL", "public-read"),
-          signedUrlExpires: env("AWS_SIGNED_URL_EXPIRES", 15 * 60),
-          Bucket: env("AWS_BUCKET"),
+module.exports = ({ env }) => {
+  const jwtSecret = env("JWT_SECRET");
+  if (!jwtSecret && env("NODE_ENV") === "production") {
+    throw new Error("JWT_SECRET is required when NODE_ENV=production");
+  }
+
+  const rootPath = (env("AWS_ROOT_PATH") || "").replace(/^\/+|\/+$/g, "");
+
+  return {
+    upload: {
+      config: {
+        provider: "aws-s3",
+        providerOptions: {
+          ...(rootPath ? { rootPath } : {}),
+          s3Options: {
+            credentials: {
+              accessKeyId: env("AWS_ACCESS_KEY_ID"),
+              secretAccessKey: env("AWS_ACCESS_SECRET"),
+            },
+            region: env("AWS_REGION"),
+            params: {
+              ACL: env("AWS_ACL", "public-read"),
+              signedUrlExpires: env("AWS_SIGNED_URL_EXPIRES", 15 * 60),
+              Bucket: env("AWS_BUCKET"),
+            },
+          },
+        },
+        actionOptions: {
+          upload: {},
+          uploadStream: {},
+          delete: {},
+        },
+        security: {
+          allowedTypes: ["image/*"],
         },
       },
-      actionOptions: {
-        upload: {},
-        uploadStream: {},
-        delete: {},
+    },
+    graphql: {
+      config: {
+        endpoint: "/graphql",
+        shadowCRUD: true,
+        v4CompatibilityMode: true,
+        landingPage: env.bool("GRAPHQL_LANDING_PAGE", false),
+        depthLimit: 15,
+        maxLimit: 250,
+        apolloServer: {
+          introspection: env.bool("GRAPHQL_INTROSPECTION", false),
+        },
       },
     },
-  },
-  graphql: {
-    config: {
-      endpoint: "/graphql",
-      shadowCRUD: true,
-      playgroundAlways: true,
-      depthLimit: 15,
-      amountLimit: 100,
-      apolloServer: {
-        tracing: false,
+    "users-permissions": {
+      config: {
+        jwtSecret,
       },
     },
-  },
-  "users-permissions": {
-    config: {
-      jwtSecret: env("JWT_SECRET", "your-generated-jwt-secret"),
-    },
-  },
-  "strapi-plugin-populate-deep": {
-    config: {
-      defaultDepth: 5, // Максимальна глибина популювання, за замовчуванням 5
-    },
-  },
-});
+  };
+};

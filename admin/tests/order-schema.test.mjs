@@ -1,0 +1,126 @@
+import assert from "node:assert/strict";
+import { readdirSync } from "node:fs";
+import { createRequire } from "node:module";
+import { dirname, join } from "node:path";
+import { test } from "node:test";
+import { fileURLToPath } from "node:url";
+
+const require = createRequire(import.meta.url);
+const migrationsDir = join(
+  dirname(fileURLToPath(import.meta.url)),
+  "..",
+  "database",
+  "migrations"
+);
+const orderSchema = require("../src/api/order/content-types/order/schema.json");
+const productSchema = require("../src/api/product/content-types/product/schema.json");
+const notificationRoutes = require("../src/api/order/routes/notification.js");
+const {
+  LOCK_WAIT,
+  RESERVATION_MAX_AGE_MS,
+  getStockItems,
+} = require("../src/api/order/utils/order-stock.js");
+const {
+  NOTIFY_CLAIM_TTL_MS,
+} = require("../src/api/order/utils/order-notification.js");
+
+test("orders keep one row each, without draft and publish", () => {
+  assert.equal(orderSchema.options.draftAndPublish, false);
+});
+
+test("the order schema declares a column-level unique index for the idempotency key", () => {
+  assert.equal(orderSchema.attributes.idempotencyKey.unique, true);
+  assert.equal(orderSchema.attributes.idempotencyKey.column.unique, true);
+});
+
+test("the order schema stores the last name and the notification timestamps", () => {
+  assert.equal(orderSchema.attributes.lastName.type, "string");
+  assert.equal(orderSchema.attributes.notifiedAt.type, "datetime");
+  assert.equal(orderSchema.attributes.notifyClaimedAt.type, "datetime");
+  assert.equal(orderSchema.attributes.status, undefined);
+  assert.deepEqual(orderSchema.attributes.orderStatus.enum, [
+    "Виконано",
+    "Скасовано",
+    "В обробці",
+  ]);
+});
+
+test("the order status keeps the status column and moves the admin settings to its new name", () => {
+  assert.equal(orderSchema.attributes.orderStatus.columnName, "status");
+  const migrations = readdirSync(migrationsDir).filter((name) =>
+    name.endsWith(".js")
+  );
+  const rename = "2026.12.01T00.00.00.000.rename-order-status.js";
+  assert.equal(migrations.sort()[0], rename);
+  const calls = [];
+  const db = {
+    schema: {
+      applyAttributeRenames: async (knex, op) => calls.push([knex, op]),
+    },
+  };
+  return require(join(migrationsDir, rename))
+    .up("knex", db)
+    .then(() => {
+      assert.deepEqual(calls, [
+        [
+          "knex",
+          { renames: { "api::order.order": { status: "orderStatus" } } },
+        ],
+      ]);
+    });
+});
+
+test("the lock budget, reservation limit and claim lifetime keep their values", () => {
+  assert.equal(LOCK_WAIT.budgetMs, 20 * 1000);
+  assert.equal(RESERVATION_MAX_AGE_MS, 90 * 1000);
+  assert.ok(NOTIFY_CLAIM_TTL_MS >= 60 * 1000);
+});
+
+test("product stock cannot be saved below zero from the admin", () => {
+  assert.equal(productSchema.attributes.numberOf.min, 0);
+});
+
+test("the notification routes are POSTs on their own actions", () => {
+  assert.deepEqual(
+    notificationRoutes.routes.map(({ method, path, handler }) => ({
+      method,
+      path,
+      handler,
+    })),
+    [
+      {
+        method: "POST",
+        path: "/orders/:id/mark-notified",
+        handler: "order.markNotified",
+      },
+      {
+        method: "POST",
+        path: "/orders/:id/claim-notification",
+        handler: "order.claimNotification",
+      },
+    ]
+  );
+});
+
+test("stock items ignore malformed stored lines and merge duplicates", () => {
+  assert.deepEqual(
+    getStockItems([
+      { compositeId: "b", odId: 2, quantity: 1, name: "B" },
+      { compositeId: "b", quantity: 2 },
+      { odId: 7, quantity: 1 },
+      { odId: null, quantity: 1 },
+      { compositeId: "c", quantity: 0 },
+      null,
+    ]),
+    [
+      { compositeId: "b", odId: 2, name: "B", quantity: 3 },
+      { odId: 7, name: null, quantity: 1 },
+    ]
+  );
+  assert.deepEqual(getStockItems(undefined), []);
+  assert.deepEqual(getStockItems("not json"), []);
+  assert.deepEqual(
+    getStockItems(JSON.stringify([{ compositeId: "a", quantity: 2 }])),
+    [{ compositeId: "a", name: null, quantity: 2 }]
+  );
+});

@@ -136,7 +136,12 @@ test("every product field of the Strapi schema is an accepted filter", (t) => {
     return;
   }
   const { attributes } = JSON.parse(readFileSync(productSchema, "utf8"));
+  const adminOnly = new Set(["stockBase"]);
   for (const field of Object.keys(attributes)) {
+    if (adminOnly.has(field)) {
+      assert.ok(!FILTER_FIELDS.has(field), field);
+      continue;
+    }
     assert.ok(FILTER_FIELDS.has(field), field);
   }
   for (const field of ["documentId", "and", "or", "not"]) {

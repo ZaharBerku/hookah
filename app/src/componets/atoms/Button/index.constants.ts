@@ -6,7 +6,7 @@ const colorClasses: Record<Color, string> = {
   second:
     "text-black bg-white border border-primary-base md:hover:bg-black hover:border-black md:hover:text-white active:bg-primary-base active:border-primary-base",
   accent:
-    "text-white bg-primary text-sm md:text-base md:hover:bg-primary-hover",
+    "text-black bg-primary text-sm md:text-base md:hover:bg-primary-hover",
   transparent: "bg-transparent border-none"
 };
 

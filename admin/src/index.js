@@ -3,10 +3,12 @@ const { intArg, nonNull } = require("nexus");
 const {
   productDocumentMiddleware,
 } = require("./api/product/utils/document-middleware");
+const { typeDocumentMiddleware } = require("./api/type/utils/document-middleware");
 
 module.exports = {
   register({ strapi }) {
     strapi.documents.use(productDocumentMiddleware(strapi));
+    strapi.documents.use(typeDocumentMiddleware(strapi));
 
     const extensionService = strapi.plugin("graphql").service("extension");
 

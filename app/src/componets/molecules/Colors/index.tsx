@@ -29,8 +29,8 @@ const Colors: FC<ColorsProps> = ({ productOdId, compositeId, query }) => {
 
   const currentData = data?.products?.data?.map((item: any) => {
     return {
-      category: item.attributes.category.data.attributes.name,
-      brand: item.attributes.brand.data.attributes.slug,
+      category: item.attributes.category?.data?.attributes?.name,
+      brand: item.attributes.brand?.data?.attributes?.slug,
       compositeId: item.attributes.compositeId,
       color: item?.attributes?.additionalInfo?.at(0)?.colors?.data?.at(0) || "",
       type: item?.attributes?.type?.data?.attributes?.slugType

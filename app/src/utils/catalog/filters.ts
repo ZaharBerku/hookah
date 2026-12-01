@@ -20,7 +20,7 @@ interface ListFiltersInput {
 }
 
 export const FILTER_FIELDS = new Set([
-  "id",
+  "documentId",
   "and",
   "or",
   "not",

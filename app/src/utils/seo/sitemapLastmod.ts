@@ -11,9 +11,7 @@ type Dated = { data?: { attributes?: { updatedAt?: string | null } } | null };
 interface SitemapProductAttributes {
   compositeId?: string;
   updatedAt?: string | null;
-  localizations?: {
-    data?: { attributes?: { locale?: string; updatedAt?: string | null } }[];
-  } | null;
+  ruUpdatedAt?: string | null;
   category?: Dated & {
     data?: { attributes?: { name?: string } } | null;
   };
@@ -37,10 +35,7 @@ export const productDates = (
   attributes: SitemapProductAttributes
 ): Record<SitemapLocale, Date | undefined> => {
   const uk = toDate(attributes.updatedAt);
-  const ru = attributes.localizations?.data?.find(
-    (localization) => localization.attributes?.locale === "ru"
-  );
-  return { uk, ru: toDate(ru?.attributes?.updatedAt) ?? uk };
+  return { uk, ru: toDate(attributes.ruUpdatedAt) ?? uk };
 };
 
 export const buildLastmodIndex = (

@@ -11,6 +11,7 @@ import { useStores } from "@/hooks";
 import { getAvailableQuantity } from "@/utils/helpers";
 import { replaceS3WithCDN } from "@/utils/helpers/replaceS3WithCDN";
 import { useRouter } from "@/utils/navigation";
+import { getProductHref } from "@/utils/seo/productPath";
 
 interface ListCartCardProps {
   isHideButtonReturnToShopping?: boolean;
@@ -53,20 +54,16 @@ const ListCartCard: FC<ListCartCardProps> = observer(
                     compositeId={product.compositeId}
                     image={{
                       src: replaceS3WithCDN(
-                        product.previewImage.data.attributes.url
+                        product.previewImage?.data?.attributes?.url
                       ),
                       alt:
-                        product.previewImage.data?.attributes
+                        product.previewImage?.data?.attributes
                           ?.alternativeText || "product"
                     }}
                     price={product.price}
                     discount={product.discount}
                     name={product.name}
-                    href={
-                      product?.type?.data?.attributes?.slugType
-                        ? `/${product.category.data.attributes.name}/${product?.type?.data?.attributes?.slugType}/${product.brand.data.attributes.slug}/${product.compositeId}`
-                        : `/${product.category.data.attributes.name}/${product.brand.data.attributes.slug}/${product.compositeId}`
-                    }
+                    href={getProductHref(product)}
                     availabilityQuantity={available}
                     quantity={quantity}
                   />

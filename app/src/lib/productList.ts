@@ -29,8 +29,7 @@ interface InitialProductListInput {
 const isRenderable = (product: any) =>
   Boolean(
     product?.attributes?.category?.data?.attributes &&
-      product.attributes.brand?.data?.attributes &&
-      product.attributes.previewImage?.data?.attributes
+      product.attributes.brand?.data?.attributes
   );
 
 const toEntries = (searchParams: ListSearchParams = {}) =>

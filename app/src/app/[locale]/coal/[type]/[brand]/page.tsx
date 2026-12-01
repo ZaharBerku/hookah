@@ -139,7 +139,7 @@ export async function generateMetadata({
   });
   if (!data.brands?.data?.length) notFound();
   const brand = data.brands.data?.at(0)?.attributes;
-  const image = replaceS3WithCDN(brand.logo.data.attributes.url);
+  const image = replaceS3WithCDN(brand.logo?.data?.attributes?.url);
   const type = checkImageFormat(image);
   const t = await getTranslations({
     locale,

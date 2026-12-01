@@ -10,6 +10,7 @@ export const CLIENT_MESSAGE_PATHS = [
   "Color",
   "ContactForm",
   "Delivery",
+  "ErrorPage",
   "Filter",
   "Home.Header.Search",
   "Home.Main.Hero",

@@ -1,7 +1,7 @@
 import { gql } from "@apollo/client";
 
 export const PRODUCT_ATTRIBUTES_FRAGMENT = gql`
-  fragment ProductAttributes on ProductEntity {
+  fragment ProductAttributes on Product {
     id
     attributes {
       likes
@@ -51,12 +51,12 @@ export const PRODUCT_ATTRIBUTES_FRAGMENT = gql`
 `;
 
 export const BRAND_ATTRIBUTES_FRAGMENT = gql`
-  fragment BrandAttributes on BrandEntity {
+  fragment BrandAttributes on Brand {
     id
     attributes {
       name
       slug
-      categories {
+      categories: categories_connection {
         data {
           id
           attributes {
@@ -82,14 +82,14 @@ export const TOBACCO_PRODUCT_FRAGMENT = gql`
         id
         attributes {
           tasteChart
-          tastes {
+          tastes: tastes_connection {
             data {
               attributes {
                 name
               }
             }
           }
-          weights {
+          weights: weights_connection {
             data {
               attributes {
                 size
@@ -101,19 +101,6 @@ export const TOBACCO_PRODUCT_FRAGMENT = gql`
     }
   }
 `;
-
-// export const ACCESSORY_PRODUCT_FRAGMENT = gql`
-//   fragment AccessoryProduct on ComponentProductsAccessory {
-//     accessory {
-//       data {
-//         id
-//         attributes {
-//           accessoryType
-//         }
-//       }
-//     }
-//   }
-// `;
 
 export const HOOKAH_PRODUCT_FRAGMENT = gql`
   fragment HookahProduct on ComponentProductsHookah {

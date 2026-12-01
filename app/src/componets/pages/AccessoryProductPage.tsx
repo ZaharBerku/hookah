@@ -19,8 +19,8 @@ const AccessoryProductPage: FC<AccessoryProductPagePorps> = ({
 
   const defaultText: { [key: string]: string } = {
     [data?.attributes?.compositeId]: data?.attributes?.name,
-    [data?.attributes?.brand?.data.attributes.slug]:
-      data?.attributes?.brand?.data.attributes.name
+    [data?.attributes?.brand?.data?.attributes?.slug]:
+      data?.attributes?.brand?.data?.attributes?.name
   };
   return (
     <WrapperWithBreadcrumb

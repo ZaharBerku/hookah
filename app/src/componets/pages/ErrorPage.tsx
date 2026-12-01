@@ -2,7 +2,13 @@ import { Typography } from "@/componets/atoms/Typography";
 import Image from "next/image";
 import Link from "next/link";
 
-const ErrorPage = () => {
+interface ErrorPageProps {
+  title: string;
+  homeLabel: string;
+  homeHref: string;
+}
+
+const ErrorPage = ({ title, homeLabel, homeHref }: ErrorPageProps) => {
   return (
     <div className="text-center flex flex-col justify-center items-center">
       <div className="relative w-64 h-72">
@@ -15,12 +21,12 @@ const ErrorPage = () => {
           alt="error-image"
         />
       </div>
-      <Typography tag={"h1"}>Упппс... Щось пішло не так.</Typography>
+      <Typography tag={"h1"}>{title}</Typography>
       <Link
-        href={"/"}
+        href={homeHref}
         className="text-sm text-primary underline-offset-1 underline"
       >
-        На головну сторінку
+        {homeLabel}
       </Link>
     </div>
   );

@@ -209,3 +209,68 @@ test("the sitemap stops when Strapi reports an absurd page count", async (t) => 
   await assert.rejects(sitemap(), /100000 sitemap pages/);
   assert.equal(calls.length, 1);
 });
+
+test("an empty Strapi answer fails the sitemap without being cached", async (t) => {
+  const { AsyncLocalStorage } = await import("node:async_hooks");
+  globalThis.AsyncLocalStorage ??= AsyncLocalStorage;
+  const { appRequire } = await import("./support/load-tsx.mjs");
+  const { staticGenerationAsyncStorage } = appRequire(
+    "next/dist/client/components/static-generation-async-storage.external"
+  );
+  const previous = process.env.NEXT_PUBLIC_BASE_URL;
+  process.env.NEXT_PUBLIC_BASE_URL = BASE;
+  const originalFetch = globalThis.fetch;
+  t.after(() => {
+    globalThis.fetch = originalFetch;
+    if (previous === undefined) delete process.env.NEXT_PUBLIC_BASE_URL;
+    else process.env.NEXT_PUBLIC_BASE_URL = previous;
+  });
+
+  let rows = [];
+  const requests = [];
+  globalThis.fetch = async (url, init) => {
+    const { operationName } = JSON.parse(init.body);
+    requests.push(operationName);
+    const data = operationName === "GetSitemapProducts" ? rows : [];
+    return new Response(
+      JSON.stringify({
+        data: {
+          products: { data: data, meta: { pagination: { pageCount: 1 } } }
+        }
+      }),
+      { status: 200, headers: { "content-type": "application/json" } }
+    );
+  };
+  const entries = new Map();
+  const incrementalCache = {
+    isOnDemandRevalidate: false,
+    fetchCacheKey: async (key) => key,
+    get: async (key) => entries.get(key) ?? null,
+    set: async (key, value) => {
+      entries.set(key, { value, isStale: false });
+    }
+  };
+  const { default: sitemap } = createLoader({
+    "@/utils/helpers": { getLocale: ({ locale }) => locale ?? "uk" }
+  })(resolve(src, "app/sitemap.ts"));
+  const render = () =>
+    staticGenerationAsyncStorage.run(
+      { incrementalCache, urlPathname: "/sitemap.xml", nextFetchId: 1 },
+      sitemap
+    );
+
+  for (let attempt = 1; attempt <= 2; attempt += 1) {
+    await assert.rejects(render(), /no products for the sitemap/);
+    assert.equal(entries.size, 0);
+    assert.equal(requests.length, attempt);
+  }
+
+  rows = PRODUCTS.map(({ attributes }) => ({ attributes }));
+  const healthy = await render();
+  assert.ok(healthy.some(({ url }) => url.includes("/1-yahya-a")));
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.equal(entries.size, 1);
+  const requestsAfterHealthy = requests.length;
+  assert.deepEqual(await render(), healthy);
+  assert.equal(requests.length, requestsAfterHealthy);
+});

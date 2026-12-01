@@ -1333,7 +1333,7 @@ test("the sweep only picks reserved storefront orders still in processing", () =
   assert.match(text, /notifiedAt: \{null: true\}/);
   assert.match(text, /stockReserved: \{eq: true\}/);
   assert.match(text, /idempotencyKey: \{notNull: true\}/);
-  assert.match(text, /status: \{eq: "В обробці"\}/);
+  assert.match(text, /orderStatus: \{eq: "В обробці"\}/);
 });
 
 const sweepCalls = () =>

@@ -10,7 +10,7 @@ export const CREATE_ORDER_MUTATION = gql`
           lastName
           phoneNumber
           address
-          status
+          status: orderStatus
           order
           department
           promocode
@@ -64,7 +64,7 @@ export const GET_ORDER_BY_KEY_QUERY = gql`
           requestHash
           stockReserved
           notifiedAt
-          status
+          status: orderStatus
           createdAt
         }
       }
@@ -79,7 +79,7 @@ export const GET_UNNOTIFIED_ORDERS_QUERY = gql`
         notifiedAt: { null: true }
         stockReserved: { eq: true }
         idempotencyKey: { notNull: true }
-        status: { eq: "В обробці" }
+        orderStatus: { eq: "В обробці" }
       }
       sort: "createdAt:asc"
       pagination: { limit: $limit }

@@ -102,6 +102,27 @@ describe("likes delta on Strapi 5", { skip: SKIP_REASON }, () => {
     assert.deepEqual(await snapshot(coal), before);
   });
 
+  test("the absolute likes mutation and REST route no longer exist", async () => {
+    const coal = await f.catalog.coal();
+    await setLikes(coal, 5);
+    const before = await snapshot(coal);
+    const call = async (path, body) => {
+      const response = await fetch(`${app.url}${path}`, {
+        method: "POST",
+        headers: { "content-type": "application/json", authorization: `Bearer ${tokens.full}` },
+        body: JSON.stringify(body),
+      });
+      return { status: response.status, body: await response.json().catch(() => null) };
+    };
+    const graphql = await call("/graphql", {
+      query: `mutation { updateProductByOdId(odId: ${coal.odId}, data: { likes: 9 }) { __typename } }`,
+    });
+    assert.match(JSON.stringify(graphql.body.errors), /updateProductByOdId/);
+    const rest = await call(`/api/product/updateProductByOdId/${coal.odId}`, { data: { likes: 9 } });
+    assert.ok([404, 405].includes(rest.status), String(rest.status));
+    assert.deepEqual(await snapshot(coal), before);
+  });
+
   test("concurrent likes and unlikes are not lost", async () => {
     const coal = await f.catalog.coal();
     await setLikes(coal, 0);

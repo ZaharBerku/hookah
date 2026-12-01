@@ -379,8 +379,8 @@ export const placeOrder = async (
 
     const order = Array.from(quantities.entries()).map(
       ([compositeId, quantity]) => {
-        const { id, attributes } = byCompositeId.get(compositeId);
-        return { id, compositeId, odId: attributes.odId ?? null, quantity };
+        const { attributes } = byCompositeId.get(compositeId);
+        return { compositeId, odId: attributes.odId ?? null, quantity };
       }
     );
 

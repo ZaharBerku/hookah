@@ -1,11 +1,16 @@
 import { ReactNode } from "react";
 
-import "./globals.css";
+import { InlineGlobalStyles } from "./InlineGlobalStyles";
 
 export default function RootLayout({
   children
 }: Readonly<{
   children: ReactNode;
 }>) {
-  return children;
+  return (
+    <>
+      <InlineGlobalStyles />
+      {children}
+    </>
+  );
 }

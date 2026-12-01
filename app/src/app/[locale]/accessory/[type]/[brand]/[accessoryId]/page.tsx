@@ -3,7 +3,7 @@ import { GET_ACCESSORY_PRODUCT_BY_COMPOSITE_ID_QUERY } from "@/query/accessory";
 import { getTranslations } from "next-intl/server";
 import { notFound } from "next/navigation";
 
-import { getCachedQuery } from "@/lib/server";
+import { getFreshCachedQuery } from "@/lib/server";
 import { getLocale } from "@/utils/helpers";
 import { replaceS3WithCDN } from "@/utils/helpers/replaceS3WithCDN";
 import { withDescriptionHtml } from "@/utils/markdown";
@@ -13,7 +13,7 @@ import { getProductPath } from "@/utils/seo/productPath";
 type ProductParams = { locale: "uk" | "ru"; accessoryId: string };
 
 async function getAccessoryProduct(params: ProductParams) {
-  const { loading, data } = await getCachedQuery({
+  const { loading, data } = await getFreshCachedQuery({
     params,
     query: GET_ACCESSORY_PRODUCT_BY_COMPOSITE_ID_QUERY,
     variables: {
@@ -45,7 +45,7 @@ export async function generateMetadata({ params }: { params: ProductParams }) {
   const locale = getLocale(params);
   const { entry, path } = await getAccessoryProduct(params);
   const product = entry.attributes;
-  const image = replaceS3WithCDN(product.previewImage.data.attributes.url);
+  const image = replaceS3WithCDN(product.previewImage?.data?.attributes?.url);
   const alternates = buildAlternates(locale, path.join("/"));
   const t = await getTranslations({
     locale,
@@ -59,15 +59,17 @@ export async function generateMetadata({ params }: { params: ProductParams }) {
       title: t("title", { name: product.name }),
       description: t("description", { name: product.name }),
       siteName: t("title", { name: product.name }),
-      images: [
-        {
-          url: image,
-          type: "image/png",
-          width: 200,
-          height: 200,
-          secureUrl: image
-        }
-      ],
+      images: image
+        ? [
+            {
+              url: image,
+              type: "image/png",
+              width: 200,
+              height: 200,
+              secureUrl: image
+            }
+          ]
+        : [],
       type: "website",
       url: alternates.canonical,
       locale: locale === "uk" ? "uk_UA" : "ru_UA"

@@ -3,7 +3,9 @@
 import { memo } from "react";
 
 import { isInStock, saveScrollTarget } from "@/utils/helpers";
+import { PRODUCT_IMAGE_PLACEHOLDER } from "@/utils/helpers/productImage";
 import { Link } from "@/utils/navigation";
+import { getProductHref } from "@/utils/seo/productPath";
 
 import { CardBody } from "./CardBody";
 import { CardFooter } from "./CardFooter";
@@ -28,68 +30,69 @@ export interface CardProps {
   showImage?: boolean;
   imageLoading?: "eager" | "lazy";
   initiallyLoaded?: boolean;
+  imageFetchPriority?: "high";
 }
 
 const Card = memo<CardProps>(
-  ({ card, showImage = true, imageLoading, initiallyLoaded }) => {
+  ({
+    card,
+    showImage = true,
+    imageLoading,
+    initiallyLoaded,
+    imageFetchPriority
+  }) => {
     const { id, attributes } = card;
     const {
       name,
       price,
       discount,
       colors,
-      category,
       previewImage,
       compositeId,
-      numberOf,
-      brand,
-      type
+      numberOf
     } = attributes;
-    const {
-      data: {
-        attributes: { name: categoryName }
-      }
-    } = category;
-    const {
-      data: {
-        attributes: { url, alternativeText, formats }
-      }
-    } = previewImage;
-    const {
-      data: {
-        attributes: { slug }
-      }
-    } = brand;
+    const { url, alternativeText, formats } =
+      previewImage?.data?.attributes ?? {};
+    const href = getProductHref(attributes);
+    const bodyClassName =
+      "max-w-49 flex-1 md:max-w-74 cursor-pointer flex flex-col justify-center items-center w-full h-full gap-2 md:gap-4 relative";
+
+    const body = (
+      <>
+        {!isInStock(numberOf) && <DisabledCape />}
+        <CardHeader
+          image={{
+            src: url || PRODUCT_IMAGE_PLACEHOLDER,
+            alt: alternativeText || "product"
+          }}
+          formats={formats}
+          showImage={showImage}
+          imageLoading={imageLoading}
+          initiallyLoaded={initiallyLoaded}
+          fetchPriority={imageFetchPriority}
+        />
+        <CardBody
+          price={price}
+          name={name}
+          discount={discount}
+          colors={colors}
+        />
+      </>
+    );
 
     return (
       <article className="max-w-49 select-none flex-1 md:max-w-74 cursor-pointer flex flex-col justify-center items-center w-full h-full gap-2 md:gap-4 relative">
-        <Link
-          onClick={() => saveScrollTarget(compositeId)}
-          className="max-w-49 flex-1 md:max-w-74 cursor-pointer flex flex-col justify-center items-center w-full h-full gap-2 md:gap-4 relative"
-          href={
-            type?.data?.attributes?.slugType
-              ? `/${categoryName}/${type?.data?.attributes?.slugType}/${slug}/${compositeId}`
-              : `/${categoryName}/${slug}/${compositeId}`
-          }
-        >
-          {!isInStock(numberOf) && <DisabledCape />}
-          <CardHeader
-            image={{
-              src: url,
-              alt: alternativeText || "product"
-            }}
-            formats={formats}
-            showImage={showImage}
-            imageLoading={imageLoading}
-            initiallyLoaded={initiallyLoaded}
-          />
-          <CardBody
-            price={price}
-            name={name}
-            discount={discount}
-            colors={colors}
-          />
-        </Link>
+        {href ? (
+          <Link
+            onClick={() => saveScrollTarget(compositeId)}
+            className={bodyClassName}
+            href={href}
+          >
+            {body}
+          </Link>
+        ) : (
+          <div className={bodyClassName}>{body}</div>
+        )}
 
         <CardFooter card={attributes} id={id} odId={attributes.odId} />
       </article>

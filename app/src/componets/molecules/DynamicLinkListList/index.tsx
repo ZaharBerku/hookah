@@ -4,6 +4,7 @@ import clsx from "clsx";
 import Image from "next/image";
 import { ComponentProps, FC } from "react";
 
+import { replaceS3WithCDN } from "@/utils/helpers/replaceS3WithCDN";
 import { Link } from "@/utils/navigation";
 import { CategoryType } from "@/utils/types";
 
@@ -38,7 +39,7 @@ const Brand: FC<BrandProps> = ({ label, avatar, slug, category, type }) => {
             unoptimized
             sizes="(max-width: 768px) 100vw, (max-width: 1200px) 50vw, 33vw"
             className="object-contain"
-            src={avatar}
+            src={replaceS3WithCDN(avatar)}
             alt="avatar-branda"
           />
         </span>

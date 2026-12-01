@@ -10,7 +10,7 @@ export const CREATE_ORDER_MUTATION = gql`
           lastName
           phoneNumber
           address
-          status
+          status: orderStatus
           order
           department
           promocode
@@ -25,13 +25,13 @@ export const CREATE_ORDER_MUTATION = gql`
 
 export const GET_ORDER_PRODUCTS_QUERY = gql`
   query GetOrderProducts($locale: I18NLocaleCode!, $compositeIds: [String]!) {
-    products(
+    products: products_connection(
       locale: $locale
       filters: { compositeId: { in: $compositeIds } }
+      sort: "compositeId:asc"
       pagination: { limit: 100 }
     ) {
       data {
-        id
         attributes {
           compositeId
           odId
@@ -45,8 +45,7 @@ export const GET_ORDER_PRODUCTS_QUERY = gql`
 
 export const GET_ORDER_BY_KEY_QUERY = gql`
   query GetOrderByKey($key: String!) {
-    orders(
-      publicationState: PREVIEW
+    orders: orders_connection(
       filters: { idempotencyKey: { eq: $key } }
       pagination: { limit: 1 }
     ) {
@@ -64,7 +63,7 @@ export const GET_ORDER_BY_KEY_QUERY = gql`
           requestHash
           stockReserved
           notifiedAt
-          status
+          status: orderStatus
           createdAt
         }
       }
@@ -74,13 +73,12 @@ export const GET_ORDER_BY_KEY_QUERY = gql`
 
 export const GET_UNNOTIFIED_ORDERS_QUERY = gql`
   query GetUnnotifiedOrders($limit: Int!) {
-    orders(
-      publicationState: PREVIEW
+    orders: orders_connection(
       filters: {
         notifiedAt: { null: true }
         stockReserved: { eq: true }
         idempotencyKey: { notNull: true }
-        status: { eq: "В обробці" }
+        orderStatus: { eq: "В обробці" }
       }
       sort: "createdAt:asc"
       pagination: { limit: $limit }

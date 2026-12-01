@@ -4,7 +4,7 @@ import { GET_TOBACCO_PRODUCT_BY_COMPOSITE_ID_QUERY } from "@/query/tobacco";
 import { getTranslations } from "next-intl/server";
 import { notFound } from "next/navigation";
 
-import { getCachedQuery } from "@/lib/server";
+import { getFreshCachedQuery } from "@/lib/server";
 import { getLocale, isInStock } from "@/utils/helpers";
 import { replaceS3WithCDN } from "@/utils/helpers/replaceS3WithCDN";
 import { withDescriptionHtml } from "@/utils/markdown";
@@ -25,7 +25,7 @@ export default async function TobaccoProduct({
     namespace: "Tobacco.Product.Metadata"
   });
 
-  const { loading, data } = await getCachedQuery({
+  const { loading, data } = await getFreshCachedQuery({
     params,
     query: GET_TOBACCO_PRODUCT_BY_COMPOSITE_ID_QUERY,
     variables: {
@@ -36,8 +36,10 @@ export default async function TobaccoProduct({
   const product = data?.products?.data?.[0]?.attributes;
   const path = getProductPath(product);
   if (path?.[0] !== "tobacco") notFound();
-  const imageUrl = replaceS3WithCDN(product.previewImage.data.attributes.url);
-  const brandName = product.brand.data.attributes.name;
+  const imageUrl = replaceS3WithCDN(
+    product.previewImage?.data?.attributes?.url
+  );
+  const brandName = product.brand?.data?.attributes?.name;
   const [, slugBrand] = path;
   const productUrl = `${process.env.NEXT_PUBLIC_BASE_URL}/${locale}/${path.join("/")}`;
   const additionalInfo = product?.details?.map(({ key, value }: any) => ({
@@ -150,7 +152,7 @@ export async function generateMetadata({
   params: { locale: "uk" | "ru"; tobaccoId: string };
 }) {
   const locale = getLocale(params);
-  const { data } = await getCachedQuery({
+  const { data } = await getFreshCachedQuery({
     params,
     query: GET_TOBACCO_PRODUCT_BY_COMPOSITE_ID_QUERY,
     variables: {
@@ -160,7 +162,7 @@ export async function generateMetadata({
   const product = data?.products?.data?.[0]?.attributes;
   const path = getProductPath(product);
   if (path?.[0] !== "tobacco") notFound();
-  const image = replaceS3WithCDN(product.previewImage.data.attributes.url);
+  const image = replaceS3WithCDN(product.previewImage?.data?.attributes?.url);
   const t = await getTranslations({
     locale,
     namespace: "Tobacco.Product.Metadata"
@@ -174,15 +176,17 @@ export async function generateMetadata({
       title: t("title", { name: product.name }),
       description: t("description", { name: product.name }),
       siteName: t("title", { name: product.name }),
-      images: [
-        {
-          url: image,
-          type: "image/png",
-          width: 200,
-          height: 200,
-          secureUrl: image
-        }
-      ],
+      images: image
+        ? [
+            {
+              url: image,
+              type: "image/png",
+              width: 200,
+              height: 200,
+              secureUrl: image
+            }
+          ]
+        : [],
       type: "website",
       url: `${process.env.NEXT_PUBLIC_BASE_URL}/${locale}/${path.join("/")}`,
       locale: locale === "uk" ? "uk_UA" : "ru_RU"

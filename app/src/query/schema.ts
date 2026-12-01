@@ -1,9 +1,6 @@
 import { gql } from "@apollo/client";
 
-import {
-  PRODUCT_ATTRIBUTES_FRAGMENT,
-  BRAND_ATTRIBUTES_FRAGMENT
-} from "./fragments";
+import { PRODUCT_ATTRIBUTES_FRAGMENT } from "./fragments";
 
 export const GET_TOP_PRODUCTS_QUERY = gql`
   ${PRODUCT_ATTRIBUTES_FRAGMENT}
@@ -12,9 +9,9 @@ export const GET_TOP_PRODUCTS_QUERY = gql`
     $filters: ProductFiltersInput
     $page: Int
   ) {
-    products(
+    products: products_connection(
       locale: $locale
-      sort: "likes:desc"
+      sort: ["likes:desc", "createdAt:desc"]
       pagination: { pageSize: 24, page: $page }
       filters: $filters
     ) {
@@ -40,7 +37,7 @@ export const GET_NEW_PRODUCTS_QUERY = gql`
     $filters: ProductFiltersInput
     $page: Int
   ) {
-    products(
+    products: products_connection(
       locale: $locale
       sort: "createdAt:desc"
       pagination: { pageSize: 24, page: $page }
@@ -68,10 +65,10 @@ export const GET_DISCOUNT_PRODUCTS_QUERY = gql`
     $filters: ProductFiltersInput
     $page: Int
   ) {
-    products(
+    products: products_connection(
       locale: $locale
       filters: $filters
-      sort: "discount:desc"
+      sort: ["discount:desc", "createdAt:desc"]
       pagination: { pageSize: 24, page: $page }
     ) {
       data {
@@ -96,9 +93,9 @@ export const GET_ALL_PRODUCTS_QUERY = gql`
     $limit: Int
     $discountLimit: Long
   ) {
-    topProducts: products(
+    topProducts: products_connection(
       locale: $locale
-      sort: "likes:desc"
+      sort: ["likes:desc", "createdAt:desc"]
       pagination: { limit: $limit }
       filters: { numberOf: { gt: 0 } }
     ) {
@@ -106,7 +103,7 @@ export const GET_ALL_PRODUCTS_QUERY = gql`
         ...ProductAttributes
       }
     }
-    newProducts: products(
+    newProducts: products_connection(
       locale: $locale
       sort: "createdAt:desc"
       pagination: { limit: $limit }
@@ -116,10 +113,10 @@ export const GET_ALL_PRODUCTS_QUERY = gql`
         ...ProductAttributes
       }
     }
-    discountProducts: products(
+    discountProducts: products_connection(
       locale: $locale
       filters: { discount: { gt: $discountLimit }, numberOf: { gt: 0 } }
-      sort: "discount:desc"
+      sort: ["discount:desc", "createdAt:desc"]
       pagination: { limit: $limit }
     ) {
       data {
@@ -132,7 +129,7 @@ export const GET_ALL_PRODUCTS_QUERY = gql`
 export const GET_ALL_PRODUCTS_BY_NAME_QUERY = gql`
   ${PRODUCT_ATTRIBUTES_FRAGMENT}
   query GetAllProducts($locale: I18NLocaleCode!, $name: String!, $page: Int) {
-    products(
+    products: products_connection(
       locale: $locale
       pagination: { pageSize: 24, page: $page }
       filters: { name: { containsi: $name } }
@@ -153,21 +150,19 @@ export const GET_ALL_PRODUCTS_BY_NAME_QUERY = gql`
   }
 `;
 
-export const GET_ALL_PRODUCTS_SITEMAP_QUERY = gql`
-  query GetSitemapProducts {
-    products(locale: "uk", pagination: { limit: 2500 }) {
+const SITEMAP_PAGE_SIZE = 250;
+
+export const GET_SITEMAP_PRODUCTS_QUERY = gql`
+  query GetSitemapProducts($page: Int!) {
+    products: products_connection(
+      locale: "uk"
+      sort: "compositeId:asc"
+      pagination: { page: $page, pageSize: ${SITEMAP_PAGE_SIZE} }
+    ) {
       data {
         attributes {
           compositeId
           updatedAt
-          localizations {
-            data {
-              attributes {
-                locale
-                updatedAt
-              }
-            }
-          }
           category {
             data {
               attributes {
@@ -194,61 +189,32 @@ export const GET_ALL_PRODUCTS_SITEMAP_QUERY = gql`
           }
         }
       }
-    }
-  }
-`;
-
-export const GET_PRODUCTS_BY_NAME_BRAND = gql`
-  ${PRODUCT_ATTRIBUTES_FRAGMENT}
-  ${BRAND_ATTRIBUTES_FRAGMENT}
-  query GetProductByNameBrand(
-    $locale: I18NLocaleCode!
-    $brand: String!
-    $limit: Int
-  ) {
-    products(
-      locale: $locale
-      filters: { brand: { slug: { eq: $brand } } }
-      pagination: { limit: $limit }
-      sort: ["numberOf:desc", "createdAt:desc"]
-    ) {
-      data {
-        ...ProductAttributes
-      }
-    }
-    brands(filters: { slug: { eq: $brand } }) {
-      data {
-        ...BrandAttributes
+      meta {
+        pagination {
+          pageCount
+        }
       }
     }
   }
 `;
 
-export const GET_CATEGORY_PRODUCTS_QUERY = gql`
-  ${PRODUCT_ATTRIBUTES_FRAGMENT}
-  ${BRAND_ATTRIBUTES_FRAGMENT}
-  query GetProductByCategory(
-    $locale: I18NLocaleCode!
-    $category: String!
-    $brands: [ID]
-    $limit: Int
-  ) {
-    products(
-      locale: $locale
-      filters: {
-        category: { name: { eq: $category } }
-        brand: { id: { in: $brands } }
-      }
-      pagination: { limit: $limit }
-      sort: ["numberOf:desc", "createdAt:desc"]
+export const GET_SITEMAP_TRANSLATIONS_QUERY = gql`
+  query GetSitemapTranslations($page: Int!) {
+    products: products_connection(
+      locale: "ru"
+      sort: "compositeId:asc"
+      pagination: { page: $page, pageSize: ${SITEMAP_PAGE_SIZE} }
     ) {
       data {
-        ...ProductAttributes
+        attributes {
+          compositeId
+          updatedAt
+        }
       }
-    }
-    brands(filters: { categories: { name: { eq: $category } } }) {
-      data {
-        ...BrandAttributes
+      meta {
+        pagination {
+          pageCount
+        }
       }
     }
   }
@@ -261,7 +227,7 @@ export const SEARCH_PRODUCTS_QUERY = gql`
     $name: String!
     $limit: Int
   ) {
-    products(
+    products: products_connection(
       locale: $locale
       filters: { name: { containsi: $name } }
       pagination: { limit: $limit }
@@ -281,7 +247,7 @@ export const GET_PRODUCTS_QUERY = gql`
     $filters: ProductFiltersInput
     $page: Int
   ) {
-    products(
+    products: products_connection(
       locale: $locale
       filters: $filters
       pagination: { pageSize: 24, page: $page }
@@ -311,7 +277,7 @@ export const GET_PRODUCTS_RANGE_QUERY = gql`
     $start: Int
     $limit: Int
   ) {
-    products(
+    products: products_connection(
       locale: $locale
       filters: $filters
       pagination: { start: $start, limit: $limit }
@@ -326,7 +292,7 @@ export const GET_PRODUCTS_RANGE_QUERY = gql`
         }
       }
     }
-    counted: products(
+    counted: products_connection(
       locale: $locale
       filters: $countFilters
       pagination: { limit: 1 }
@@ -345,7 +311,7 @@ export const GET_CATEGORY_MIN_PRICE_QUERY = gql`
     $filters: ProductFiltersInput
     $discountedFilters: ProductFiltersInput
   ) {
-    cheapest: products(
+    cheapest: products_connection(
       locale: "uk"
       filters: $filters
       sort: "price:asc"
@@ -358,7 +324,7 @@ export const GET_CATEGORY_MIN_PRICE_QUERY = gql`
         }
       }
     }
-    discounted: products(
+    discounted: products_connection(
       locale: "uk"
       filters: $discountedFilters
       sort: "price:asc"
@@ -374,14 +340,10 @@ export const GET_CATEGORY_MIN_PRICE_QUERY = gql`
   }
 `;
 
-export const UPDATE_LIKES_MUTATION = gql`
-  mutation UpdateProductLikes($odId: Int!, $data: ProductInput!) {
-    updateProductByOdId(odId: $odId, data: $data) {
-      data {
-        attributes {
-          likes
-        }
-      }
+export const CHANGE_LIKES_MUTATION = gql`
+  mutation ChangeProductLikes($odId: Int!, $delta: Int!) {
+    changeProductLikesByOdId(odId: $odId, delta: $delta) {
+      likes
     }
   }
 `;
@@ -392,7 +354,11 @@ export const GET_PRODUCTS_BY_COMPOSITE_ID_QUERY = gql`
     $locale: I18NLocaleCode!
     $compositeIds: [String]!
   ) {
-    products(locale: $locale, filters: { compositeId: { in: $compositeIds } }) {
+    products: products_connection(
+      locale: $locale
+      filters: { compositeId: { in: $compositeIds } }
+      sort: ["createdAt:asc", "compositeId:asc"]
+    ) {
       data {
         ...ProductAttributes
       }

@@ -1,5 +1,6 @@
 import { Button } from "@/componets/atoms/Button";
 import { Modal } from "@/componets/atoms/Modal";
+import { useTranslations } from "next-intl";
 import Image from "next/image";
 import { FC } from "react";
 
@@ -14,6 +15,7 @@ const ModalCompletionOrder: FC<ModalCompletionOrderProps> = ({
   open,
   onClose
 }) => {
+  const t = useTranslations("CheckOut");
   const router = useRouter();
   const handleReturnToShopping = () => {
     router.replace("/");
@@ -48,12 +50,12 @@ const ModalCompletionOrder: FC<ModalCompletionOrderProps> = ({
       </Modal.Header>
       <Modal.Body>
         <h3 className="text-black text-xl text-center font-bold">
-          Ваше замовлення прийняте. <br /> Наш менеджер зв’яжется з Вами.
+          {t("accepted")} <br /> {t("managerContact")}
         </h3>
       </Modal.Body>
       <Modal.Footer className="flex gap-2.5 w-full">
         <Button onClick={handleReturnToShopping} full>
-          Повернутиcь до покупок
+          {t("backToShopping")}
         </Button>
       </Modal.Footer>
     </Modal>

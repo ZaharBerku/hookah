@@ -3,10 +3,11 @@
 import { Typography, Button, Icon } from "@/componets/atoms";
 import { Counter } from "@/componets/molecules";
 import Image from "next/image";
-import { FC } from "react";
+import { FC, ReactNode } from "react";
 
 import { useStores } from "@/hooks";
 import { calculeteAmountWithDiscount } from "@/utils/helpers";
+import { PRODUCT_IMAGE_PLACEHOLDER } from "@/utils/helpers/productImage";
 import { Link } from "@/utils/navigation";
 import { modalNames } from "@/utils/variables";
 
@@ -18,8 +19,13 @@ interface CartCardProps {
   price: number;
   quantity: number;
   availabilityQuantity: number;
-  href: string;
+  href?: string;
 }
+
+const MaybeLink: FC<{ href?: string; children: ReactNode }> = ({
+  href,
+  children
+}) => (href ? <Link href={href}>{children}</Link> : <>{children}</>);
 
 const CartCard: FC<CartCardProps> = ({
   compositeId,
@@ -43,28 +49,28 @@ const CartCard: FC<CartCardProps> = ({
 
   return (
     <article className="w-full py-6 flex gap-4">
-      <Link href={href}>
+      <MaybeLink href={href}>
         <div className="relative rounded-lg min-w-16 h-16 md:min-w-32 md:h-32 shadow-3xl shadow-card-shadow-color">
           <Image
             fill
             loading="lazy"
-            src={image?.src || "/images/avatar.webp"}
+            src={image?.src || PRODUCT_IMAGE_PLACEHOLDER}
             alt={image?.alternativeText || "product"}
             unoptimized
             sizes="(max-width: 768px) 100vw, (max-width: 1200px) 50vw, 33vw"
             className="rounded-lg object-cover"
           />
         </div>
-      </Link>
+      </MaybeLink>
       <div className="flex flex-col w-full justify-between">
         <div className="flex items-center justify-between">
-          <Link href={href}>
+          <MaybeLink href={href}>
             <Typography
               className="overflow-hidden text-ellipsis-1 line-clamp-1 text-start md:text-base"
               tag="h5"
               text={name}
             />
-          </Link>
+          </MaybeLink>
 
           <Button onClick={handleDelete} color="transparent">
             <Icon type="BasketIcon" className="stroke-accent-content w-6 h-6" />

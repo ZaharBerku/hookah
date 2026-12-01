@@ -1,7 +1,7 @@
-const checkImageFormat = (url: string) => {
-  if (url.endsWith(".svg")) {
+const checkImageFormat = (url?: string | null) => {
+  if (url?.endsWith(".svg")) {
     return "svg";
-  } else if (url.endsWith(".png")) {
+  } else if (url?.endsWith(".png")) {
     return "png";
   } else {
     return "unknown";

@@ -92,6 +92,7 @@ const ProductList: FC<ProductListProps> = ({ data }) => {
               showImage={isInitial || isRequested || requestedImages === null}
               initiallyLoaded={isInitial}
               imageLoading={isInitial || isRequested ? "eager" : undefined}
+              imageFetchPriority={isInitial ? "high" : undefined}
             />
           </li>
         );

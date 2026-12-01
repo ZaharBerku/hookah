@@ -5,6 +5,7 @@ import { GET_BRAND_BY_SLUG_QUERY } from "@/query/brand";
 import { getTranslations } from "next-intl/server";
 import { notFound } from "next/navigation";
 
+import { listPageText } from "@/lib/listPageText";
 import {
   type ListSearchParams,
   canonicalListPage,
@@ -130,22 +131,26 @@ export async function generateMetadata({
   });
   if (!data.brands?.data?.length) notFound();
   const brand = data.brands.data?.at(0)?.attributes;
-  const image = replaceS3WithCDN(brand.logo.data.attributes.url);
+  const image = replaceS3WithCDN(brand.logo?.data?.attributes?.url);
   const t = await getTranslations({
     locale,
     namespace: "Tobacco.Brands"
   });
-  return {
+  const { title, description } = await listPageText(locale, searchParams, {
     title: t(`${params.brand}.Metadata.title`),
-    description: t("description", { name: brand.name }),
+    description: t("description", { name: brand.name })
+  });
+  return {
+    title,
+    description,
     alternates: buildAlternates(
       locale,
       `tobacco/${params.brand}`,
       canonicalListPage(searchParams)
     ),
     openGraph: {
-      title: t(`${params.brand}.Metadata.title`),
-      description: t("description", { name: brand.name }),
+      title,
+      description,
       siteName: t(`${params.brand}.Metadata.title`),
       images: [
         {

@@ -99,9 +99,8 @@ test("a slow query gives no initial list and is not aborted, so it can still fil
 
 test("products a card cannot render give no initial list", async () => {
   for (const broken of [
-    product("3", { brand: { data: null } }),
+    product("3", { brand: null }),
     product("3", { category: null }),
-    product("3", { previewImage: { data: null } }),
     { id: "3" }
   ]) {
     const { getInitialProductList } = setUp(async () => ({
@@ -114,6 +113,19 @@ test("products a card cannot render give no initial list", async () => {
     }));
     assert.equal(await getInitialProductList({ locale: "uk" }), null);
   }
+});
+
+test("a product without a preview image still gives an initial list", async () => {
+  const { getInitialProductList } = setUp(async () => ({
+    data: {
+      products: {
+        data: [product("1"), product("3", { previewImage: null })],
+        meta: { pagination: PAGINATION }
+      }
+    }
+  }));
+  const list = await getInitialProductList({ locale: "uk" });
+  assert.equal(list.products.length, 2);
 });
 
 test("a failed, slow or malformed answer gives no initial list", async () => {
@@ -140,12 +152,19 @@ const renderList = (length) => {
   const { ProductList } = createLoader({
     "../Card": {
       __esModule: true,
-      default: ({ card, imageLoading, initiallyLoaded, showImage = true }) =>
+      default: ({
+        card,
+        imageLoading,
+        initiallyLoaded,
+        imageFetchPriority,
+        showImage = true
+      }) =>
         React.createElement("i", {
           "data-id": card.id,
           "data-loading": imageLoading ?? "default",
           "data-loaded": String(Boolean(initiallyLoaded)),
-          "data-image": String(showImage)
+          "data-image": String(showImage),
+          "data-priority": imageFetchPriority ?? "auto"
         })
     }
   })(resolve(src, "componets/organisms/ProductList/index.tsx"));
@@ -156,18 +175,21 @@ const renderList = (length) => {
   const html = renderToStaticMarkup(React.createElement(ProductList, { data }));
   return [
     ...html.matchAll(
-      /data-loading="(\w+)" data-loaded="(\w+)" data-image="(\w+)"/g
+      /data-loading="(\w+)" data-loaded="(\w+)" data-image="(\w+)" data-priority="(\w+)"/g
     )
-  ].map(([, loading, loaded, image]) => `${loading}:${loaded}:${image}`);
+  ].map(
+    ([, loading, loaded, image, priority]) =>
+      `${loading}:${loaded}:${image}:${priority}`
+  );
 };
 
 test("the server HTML of a listing carries only the first row's card images", () => {
   assert.deepEqual(renderList(6), [
-    "eager:true:true",
-    "eager:true:true",
-    "default:false:false",
-    "default:false:false",
-    "default:false:false",
-    "default:false:false"
+    "eager:true:true:high",
+    "eager:true:true:high",
+    "default:false:false:auto",
+    "default:false:false:auto",
+    "default:false:false:auto",
+    "default:false:false:auto"
   ]);
 });

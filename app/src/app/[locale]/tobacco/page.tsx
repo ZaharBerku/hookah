@@ -5,6 +5,7 @@ import { GET_ALL_BRANDS_QUERY } from "@/query/brand";
 import { getTranslations } from "next-intl/server";
 
 import { categoryMetadataText } from "@/lib/categoryPrice";
+import { listPageText } from "@/lib/listPageText";
 import {
   type ListSearchParams,
   canonicalListPage,
@@ -30,9 +31,10 @@ export async function generateMetadata({
 }) {
   const locale = getLocale(params);
   const t = await getTranslations({ locale, namespace: "Tobacco.Metadata" });
-  const { title, description } = await categoryMetadataText(
-    Category.TOBACCO,
-    t
+  const { title, description } = await listPageText(
+    locale,
+    searchParams,
+    await categoryMetadataText(Category.TOBACCO, t)
   );
   return {
     title,

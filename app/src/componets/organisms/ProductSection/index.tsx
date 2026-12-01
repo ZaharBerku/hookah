@@ -13,6 +13,7 @@ interface ProductSectionProps {
   fetchPaginationProduct?: () => Promise<void>;
   paginationData?: any;
   pageHref?: (page: number) => string;
+  currentPage?: number;
 }
 
 interface ButtonMoreProps {
@@ -129,7 +130,8 @@ const ProductSection: FC<ProductSectionProps> = ({
   data,
   fetchPaginationProduct,
   paginationData,
-  pageHref
+  pageHref,
+  currentPage
 }) => {
   const t = useTranslations();
   if (!data?.length) {
@@ -155,7 +157,7 @@ const ProductSection: FC<ProductSectionProps> = ({
         )}
       {pageHref && paginationData?.pageCount > 1 && (
         <PaginationLinks
-          current={paginationData.page}
+          current={currentPage ?? paginationData.page}
           count={paginationData.pageCount}
           pageHref={pageHref}
         />

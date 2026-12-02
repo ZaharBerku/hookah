@@ -84,6 +84,7 @@ const Card = memo<CardProps>(
       <article className="max-w-49 select-none flex-1 md:max-w-74 cursor-pointer flex flex-col justify-center items-center w-full h-full gap-2 md:gap-4 relative">
         {href ? (
           <Link
+            prefetch={false}
             onClick={() => saveScrollTarget(compositeId)}
             className={bodyClassName}
             href={href}

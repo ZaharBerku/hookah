@@ -21,6 +21,7 @@ const Color: FC<ColorProps> = (props) => {
 
   return (
     <Link
+      prefetch={false}
       href={href}
       aria-label={name}
       aria-current={isSelected ? "page" : undefined}

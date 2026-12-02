@@ -10,9 +10,9 @@
     "Main": {
       "Hero": {
         "goToSlide": "Перейти до слайда {slide}",
-        "unityLebiga": "Спробувати два нові смаки Unity та Lebiga",
-        "swipe": "Переглянути тютюн Swipe",
-        "unityNewFlavors": "Переглянути три нові смаки Unity"
+        "hookahs": "Кальяни в Hookah Store — новорічна добірка",
+        "tobacco": "Тютюн для кальяну в Hookah Store — новорічна добірка",
+        "accessories": "Аксесуари для кальяну в Hookah Store — новорічна добірка"
       },
       "ProductRow": {
         "previous": "Попередні товари в розділі «{section}»",

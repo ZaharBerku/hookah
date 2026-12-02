@@ -7,7 +7,7 @@ const MainSliderSkeleton = () => {
         <Skeleton className="h-72 w-full rounded-lg" />
       </div>
       <div className="flex-1">
-        <Skeleton className="aspect-[8/3] w-full rounded-lg mb-4" />
+        <Skeleton className="aspect-[2/1] w-full rounded-lg mb-4" />
       </div>
     </section>
   );

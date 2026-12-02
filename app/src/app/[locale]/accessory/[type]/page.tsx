@@ -11,6 +11,7 @@ import {
   canonicalListPage,
   getInitialProductList
 } from "@/lib/productList";
+import { requireListingType } from "@/lib/requireListingType";
 import { cachedQuery, getCachedQuery } from "@/lib/server";
 import { checkImageFormat, getLocale } from "@/utils/helpers";
 import { buildAlternates } from "@/utils/seo/alternates";
@@ -26,8 +27,10 @@ export default async function CoalType({
   params: { locale: "uk" | "ru"; type: string };
   searchParams: ListSearchParams;
 }) {
+  const locale = getLocale(params);
+  await requireListingType(locale, "Accessory", params.type);
   const t = await getTranslations({
-    locale: getLocale(params),
+    locale,
     namespace: `Accessory.Types.${params.type}`
   });
 
@@ -81,6 +84,7 @@ export async function generateMetadata({
   searchParams: ListSearchParams;
 }) {
   const locale = getLocale(params);
+  await requireListingType(locale, "Accessory", params.type);
   const t = await getTranslations({
     locale,
     namespace: "Accessory.Types"

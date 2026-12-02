@@ -32,7 +32,6 @@ import {
   withBrandOptions
 } from "@/utils/catalog/filterBrands";
 import { withFilterParams } from "@/utils/catalog/filters";
-import { SORT_PARAM } from "@/utils/catalog/sort";
 import { usePathname } from "@/utils/navigation";
 
 import { FilterSkeleton } from "./FilterSkeleton";
@@ -133,36 +132,15 @@ const DropDownFilter = ({ data }: any) => {
   );
 };
 
-const DUPLICATE_WINDOW_MS = 1500;
-let lastFetch = { key: "", at: 0 };
-
-const isDuplicateFetch = () => {
-  const key = `${window.location.pathname}${window.location.search}`;
-  const now = Date.now();
-  const duplicate =
-    key === lastFetch.key && now - lastFetch.at < DUPLICATE_WINDOW_MS;
-  lastFetch = { key, at: now };
-  return duplicate;
-};
-
-const FilterForm = ({ data, isMobile, initialValues, open }: any) => {
+const FilterForm = ({ data, isMobile, initialValues, open, onApply }: any) => {
   const t = useTranslations("Filter");
   const isFirstMount = useRef(false);
-  const { values, submitForm, isSubmitting, dirty, setValues } =
+  const { values, submitForm, isSubmitting, dirty, resetForm } =
     useFormikContext();
 
   const handleResetForm = () => {
-    setValues({});
-    const sort = new URLSearchParams(window.location.search).get(SORT_PARAM);
-    window.history.pushState(
-      null,
-      "",
-      sort
-        ? `${window.location.pathname}?${SORT_PARAM}=${encodeURIComponent(sort)}`
-        : window.location.pathname
-    );
-    window.scrollTo(0, 0);
-    submitForm();
+    resetForm({ values: {} });
+    onApply({});
   };
 
   useEffect(() => {
@@ -174,11 +152,11 @@ const FilterForm = ({ data, isMobile, initialValues, open }: any) => {
   }, [JSON.stringify(values)]);
 
   useEffect(() => {
-    setValues(initialValues);
+    resetForm({ values: initialValues });
   }, [JSON.stringify(initialValues)]);
 
   useEffect(() => {
-    if (isMobile && !open) setValues(initialValues);
+    if (isMobile && !open) resetForm({ values: initialValues });
   }, [open]);
 
   return (
@@ -235,30 +213,24 @@ const Filter: FC<FilterProps> = ({
 
   const debouncedFetch = useCallback(
     debounce(async (values: any) => {
-      if (isDuplicateFetch()) return;
       toast.success(t("alert"));
       await fetchFilterProduct(values);
     }, 700),
     []
   );
 
-  const handleSubmit = async (values: FormikValues) => {
-    if (isMobile) {
-      const search = withFilterParams(
-        window.location.search,
-        values
-      ).toString();
-      window.history.pushState(
-        null,
-        "",
-        decodeURIComponent(
-          `${window.location.pathname}${search ? `?${search}` : ""}`
-        )
-      );
-      window.scrollTo(0, 0);
-    }
+  const applyInUrl = (values: FormikValues) => {
+    const search = withFilterParams(window.location.search, values).toString();
+    const url = `${window.location.pathname}${search ? `?${search}` : ""}`;
     onClose && onClose();
-    await debouncedFetch(values);
+    if (url === `${window.location.pathname}${window.location.search}`) return;
+    window.history.pushState(null, "", url);
+    window.scrollTo(0, 0);
+  };
+
+  const handleSubmit = async (values: FormikValues) => {
+    if (isMobile) applyInUrl(values);
+    else await debouncedFetch(values);
   };
 
   useEffect(() => {
@@ -341,6 +313,7 @@ const Filter: FC<FilterProps> = ({
               isMobile={isMobile}
               initialValues={initialValues}
               open={open}
+              onApply={applyInUrl}
             />
           </Formik>
         </FilterUrlSyncContext.Provider>

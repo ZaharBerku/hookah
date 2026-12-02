@@ -6,6 +6,7 @@ import Slider from "rc-slider";
 import React, { FC } from "react";
 
 import { useURLParams } from "@/hooks";
+import { useFilterUrlSync } from "@/hooks/useFilterUrlSync";
 
 type SliderBarProps = {
   min: number;
@@ -38,13 +39,14 @@ const SliderBar: FC<SliderBarProps> = ({
 }) => {
   const t = useTranslations("A11y");
   const { updateURLParams } = useURLParams();
+  const syncUrl = useFilterUrlSync();
   const { setFieldValue, values }: any = useFormikContext();
   const currentValue = values?.price?.between ? values?.price?.between : value;
   const handleChange = (data: number | number[]) => {
     if (name) setFieldValue(name, data);
   };
   const handleChangeComplete = (data: number | number[]) => {
-    if (name) updateURLParams(name, data);
+    if (name && syncUrl) updateURLParams(name, data);
   };
 
   return (

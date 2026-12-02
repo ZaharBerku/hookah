@@ -26,11 +26,7 @@ const useURLParams = () => {
     const search = current.toString();
     const query = search ? `?${search}` : "";
 
-    window.history.pushState(
-      null,
-      "",
-      decodeURIComponent(`${pathname}${query}`)
-    );
+    window.history.pushState(null, "", `${pathname}${query}`);
     window.scrollTo(0, 0);
   };
 

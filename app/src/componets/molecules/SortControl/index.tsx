@@ -49,9 +49,7 @@ const useListSort = (
     window.history.pushState(
       null,
       "",
-      decodeURIComponent(
-        `${window.location.pathname}${search ? `?${search}` : ""}`
-      )
+      `${window.location.pathname}${search ? `?${search}` : ""}`
     );
     window.scrollTo(0, 0);
     window.dispatchEvent(new Event(SORT_EVENT));

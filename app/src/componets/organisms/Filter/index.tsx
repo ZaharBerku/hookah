@@ -25,12 +25,17 @@ import toast from "react-hot-toast";
 
 import { useGetAllSearchParams, useStores } from "@/hooks";
 import { useDialogFocus } from "@/hooks/useDialogFocus";
+import { FilterUrlSyncContext } from "@/hooks/useFilterUrlSync";
 import { useSheetDrag } from "@/hooks/useSheetDrag";
 import {
   brandFiltersForPage,
   withBrandOptions
 } from "@/utils/catalog/filterBrands";
-import { SORT_PARAM } from "@/utils/catalog/sort";
+import {
+  parseFilterParams,
+  sameFilters,
+  withFilterParams
+} from "@/utils/catalog/filters";
 import { usePathname } from "@/utils/navigation";
 
 import { FilterSkeleton } from "./FilterSkeleton";
@@ -131,36 +136,15 @@ const DropDownFilter = ({ data }: any) => {
   );
 };
 
-const DUPLICATE_WINDOW_MS = 1500;
-let lastFetch = { key: "", at: 0 };
-
-const isDuplicateFetch = () => {
-  const key = `${window.location.pathname}${window.location.search}`;
-  const now = Date.now();
-  const duplicate =
-    key === lastFetch.key && now - lastFetch.at < DUPLICATE_WINDOW_MS;
-  lastFetch = { key, at: now };
-  return duplicate;
-};
-
-const FilterForm = ({ data, isMobile, initialValues }: any) => {
+const FilterForm = ({ data, isMobile, initialValues, open, onApply }: any) => {
   const t = useTranslations("Filter");
   const isFirstMount = useRef(false);
-  const { values, submitForm, isSubmitting, dirty, setValues } =
+  const { values, submitForm, isSubmitting, dirty, resetForm } =
     useFormikContext();
 
   const handleResetForm = () => {
-    setValues({});
-    const sort = new URLSearchParams(window.location.search).get(SORT_PARAM);
-    window.history.pushState(
-      null,
-      "",
-      sort
-        ? `${window.location.pathname}?${SORT_PARAM}=${encodeURIComponent(sort)}`
-        : window.location.pathname
-    );
-    window.scrollTo(0, 0);
-    submitForm();
+    resetForm({ values: {} });
+    onApply({});
   };
 
   useEffect(() => {
@@ -172,8 +156,12 @@ const FilterForm = ({ data, isMobile, initialValues }: any) => {
   }, [JSON.stringify(values)]);
 
   useEffect(() => {
-    setValues(initialValues);
+    resetForm({ values: initialValues });
   }, [JSON.stringify(initialValues)]);
+
+  useEffect(() => {
+    if (isMobile && !open) resetForm({ values: initialValues });
+  }, [open]);
 
   return (
     <Form className="flex flex-col flex-1">
@@ -229,16 +217,28 @@ const Filter: FC<FilterProps> = ({
 
   const debouncedFetch = useCallback(
     debounce(async (values: any) => {
-      if (isDuplicateFetch()) return;
       toast.success(t("alert"));
       await fetchFilterProduct(values);
     }, 700),
     []
   );
 
-  const handleSubmit = async (values: FormikValues) => {
+  const applyInUrl = (values: FormikValues) => {
+    const params = withFilterParams(window.location.search, values);
     onClose && onClose();
-    await debouncedFetch(values);
+    const applied = parseFilterParams(
+      new URLSearchParams(window.location.search)
+    );
+    if (sameFilters(parseFilterParams(params), applied)) return;
+    const search = params.toString();
+    const url = `${window.location.pathname}${search ? `?${search}` : ""}`;
+    window.history.pushState(null, "", url);
+    window.scrollTo(0, 0);
+  };
+
+  const handleSubmit = async (values: FormikValues) => {
+    if (isMobile) applyInUrl(values);
+    else await debouncedFetch(values);
   };
 
   useEffect(() => {
@@ -255,7 +255,7 @@ const Filter: FC<FilterProps> = ({
     };
   }, [open]);
 
-  if (loading && isDesktopFilter) {
+  if (loading && isDesktopFilter && !storedFilter) {
     return <FilterSkeleton />;
   }
 
@@ -314,13 +314,17 @@ const Filter: FC<FilterProps> = ({
             <Icon type="SettingIcon" className="w-4 h-4 md:h-6 md:w-6" />
           )}
         </div>
-        <Formik initialValues={initialValues} onSubmit={handleSubmit}>
-          <FilterForm
-            data={currentFilter}
-            isMobile={isMobile}
-            initialValues={initialValues}
-          />
-        </Formik>
+        <FilterUrlSyncContext.Provider value={!isMobile}>
+          <Formik initialValues={initialValues} onSubmit={handleSubmit}>
+            <FilterForm
+              data={currentFilter}
+              isMobile={isMobile}
+              initialValues={initialValues}
+              open={open}
+              onApply={applyInUrl}
+            />
+          </Formik>
+        </FilterUrlSyncContext.Provider>
       </div>
     </div>
   );

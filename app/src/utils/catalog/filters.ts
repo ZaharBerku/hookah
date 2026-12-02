@@ -55,12 +55,21 @@ const isOwnObject = (value: unknown): value is Record<string, any> =>
 const hasOwn = (target: object, key: string) =>
   Object.prototype.hasOwnProperty.call(target, key);
 
-const parseValue = (raw: string) => {
+const NUMERIC_FIELDS = new Set([
+  "likes",
+  "price",
+  "discount",
+  "numberOf",
+  "odId",
+  "productOdId",
+  "size"
+]);
+
+const parseValue = (raw: string, numeric: boolean) => {
   const value = raw.trim();
   if (value === "true") return true;
   if (value === "false") return false;
-  const number = parseFloat(value);
-  return isNaN(number) ? value : number;
+  return numeric && /^-?\d+(\.\d+)?$/.test(value) ? Number(value) : value;
 };
 
 // The keys come straight from the URL: anything that is not a product field,
@@ -77,6 +86,7 @@ export const parseFilterParams = (
     ) {
       continue;
     }
+    const field = path.length > 1 ? path[path.length - 2] : path[0];
     const last = path.pop() as string;
     let branch = result;
     for (const part of path) {
@@ -85,9 +95,50 @@ export const parseFilterParams = (
       }
       branch = branch[part];
     }
-    branch[last] = value.split(",").map(parseValue);
+    branch[last] = value
+      .split(",")
+      .map((part) => parseValue(part, NUMERIC_FIELDS.has(field)));
   }
   return result;
+};
+
+const flattenFilters = (value: unknown, prefix: string): [string, string][] => {
+  if (Array.isArray(value)) {
+    return value.length ? [[prefix, value.join(",")]] : [];
+  }
+  if (isOwnObject(value)) {
+    return Object.entries(value).flatMap(([key, child]) =>
+      flattenFilters(child, prefix ? `${prefix}.${key}` : key)
+    );
+  }
+  return value === undefined || value === null || value === ""
+    ? []
+    : [[prefix, String(value)]];
+};
+
+const canonical = (value: unknown): unknown =>
+  isOwnObject(value)
+    ? Object.keys(value)
+        .sort()
+        .map((key) => [key, canonical(value[key])])
+    : Array.isArray(value)
+      ? value.map(canonical)
+      : value;
+
+export const sameFilters = (a: ListFilters, b: ListFilters) =>
+  JSON.stringify(canonical(a)) === JSON.stringify(canonical(b));
+
+export const withFilterParams = (search: string, filters: ListFilters) => {
+  const params = new URLSearchParams(search);
+  for (const key of Array.from(params.keys())) {
+    if (key === "page" || FILTER_FIELDS.has(key.split(".")[0])) {
+      params.delete(key);
+    }
+  }
+  for (const [key, value] of flattenFilters(filters, "")) {
+    if (FILTER_FIELDS.has(key.split(".")[0])) params.set(key, value);
+  }
+  return params;
 };
 
 export const buildListFilters = ({

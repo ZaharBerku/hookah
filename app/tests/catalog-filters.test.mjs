@@ -6,8 +6,14 @@ import { fileURLToPath } from "node:url";
 
 import { createLoader, src } from "./support/load-tsx.mjs";
 
-const { FILTER_FIELDS, buildListFilters, listKey, parseFilterParams } =
-  createLoader({})(resolve(src, "utils/catalog/filters.ts"));
+const {
+  FILTER_FIELDS,
+  buildListFilters,
+  listKey,
+  parseFilterParams,
+  sameFilters,
+  withFilterParams
+} = createLoader({})(resolve(src, "utils/catalog/filters.ts"));
 const productSchema = fileURLToPath(
   new URL(
     "../../admin/src/api/product/content-types/product/schema.json",
@@ -147,4 +153,58 @@ test("every product field of the Strapi schema is an accepted filter", (t) => {
   for (const field of ["documentId", "and", "or", "not"]) {
     assert.ok(FILTER_FIELDS.has(field), field);
   }
+});
+
+test("only numeric fields turn URL values into numbers", () => {
+  assert.deepEqual(
+    parseFilterParams([
+      ["brand.slug.in", "gipsy,2x2-hookah,420"],
+      ["currentProduct.tobacco.weights.size.in", "50,100"],
+      ["price.between", "100,1e3"]
+    ]),
+    {
+      brand: { slug: { in: ["gipsy", "2x2-hookah", "420"] } },
+      currentProduct: { tobacco: { weights: { size: { in: [50, 100] } } } },
+      price: { between: [100, "1e3"] }
+    }
+  );
+});
+
+test("applying filters rewrites only the filter params of the URL", () => {
+  const params = withFilterParams(
+    "?sort=cheap&page=3&brand.slug.in=karma&utm_source=x",
+    {
+      brand: { slug: { in: ["gipsy", "2x2-hookah"] } },
+      price: { between: [100, 500] },
+      type: { slugType: { in: [] } }
+    }
+  );
+  assert.deepEqual(Object.fromEntries(params), {
+    sort: "cheap",
+    utm_source: "x",
+    "brand.slug.in": "gipsy,2x2-hookah",
+    "price.between": "100,500"
+  });
+  assert.deepEqual(
+    Object.fromEntries(withFilterParams("?sort=new&price.between=1,2", {})),
+    { sort: "new" }
+  );
+});
+
+test("filters compare equal regardless of key order", () => {
+  assert.equal(
+    sameFilters(
+      { price: { between: [1, 2] }, brand: { slug: { in: ["a"] } } },
+      { brand: { slug: { in: ["a"] } }, price: { between: [1, 2] } }
+    ),
+    true
+  );
+  assert.equal(
+    sameFilters(
+      { brand: { slug: { in: ["a"] } } },
+      { brand: { slug: { in: ["b"] } } }
+    ),
+    false
+  );
+  assert.equal(sameFilters({}, {}), true);
 });

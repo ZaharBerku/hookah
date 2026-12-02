@@ -14,13 +14,18 @@ export type RunQuery = (
 
 export type ListSplit = ListFilters;
 
+// Shafts and sold-out products go to the tail, which keeps the stock order.
 // Strapi's `startsWith` is a case-sensitive LIKE on Postgres.
-const SHAFTS: ListSplit = {
-  or: ["Шахта", "шахта"].map((word) => ({ name: { startsWith: word } }))
+const SHAFTS_OR_SOLD_OUT: ListSplit = {
+  or: [
+    ...["Шахта", "шахта"].map((word) => ({ name: { startsWith: word } })),
+    { numberOf: { lte: 0 } },
+    { numberOf: { null: true } }
+  ]
 };
 
 export const listSplit = (category?: string | null) =>
-  category === Category.HOOKAH ? SHAFTS : undefined;
+  category === Category.HOOKAH ? SHAFTS_OR_SOLD_OUT : undefined;
 
 export const splitFilters = (filters: ListFilters, split: ListSplit) => ({
   head: { and: [filters, { not: split }] },

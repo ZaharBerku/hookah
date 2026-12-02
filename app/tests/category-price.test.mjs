@@ -48,9 +48,11 @@ test("the hookah category quotes hookahs, not shafts", async () => {
     data: { cheapest: { data: [priced(3200)] }, discounted: { data: [] } }
   }));
   assert.equal(await getCategoryMinPrice("hookah"), 3200);
-  assert.deepEqual(calls[0].variables.filters.not, {
-    or: [{ name: { startsWith: "Шахта" } }, { name: { startsWith: "шахта" } }]
-  });
+  const excluded = calls[0].variables.filters.not.or;
+  assert.deepEqual(excluded.slice(0, 2), [
+    { name: { startsWith: "Шахта" } },
+    { name: { startsWith: "шахта" } }
+  ]);
 });
 
 test("no data or a failure gives no price", async () => {

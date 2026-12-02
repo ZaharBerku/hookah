@@ -264,13 +264,16 @@ const setUpLookup = () => {
       loadCatalogProducts: async () => {
         loads.push(version);
         if (version === "down") throw new Error("Strapi is down");
+        await hooks.duringLoad?.();
         return { uk: UK, ru: RU };
       }
     }
   })(join(src, "lib/productRoute.ts"));
+  const hooks = {};
   return {
     loads,
     versionReads,
+    hooks,
     setVersion: (next) => {
       version = next;
     },
@@ -289,12 +292,12 @@ test("the path lookup keeps the index in memory until the catalog tag drops", as
   assert.equal(await findProductPath("ru", "443-cola"), undefined);
   assert.equal(await findProductPath("uk", "999-missing"), undefined);
   assert.deepEqual(loads, ["v1"]);
-  assert.equal(versionReads.length, 4);
+  assert.equal(versionReads.length, 8);
 
   for (const segment of ["abc", "2147483648-x", `1-${"a".repeat(300)}`]) {
     assert.equal(await findProductPath("uk", segment), undefined);
   }
-  assert.equal(versionReads.length, 4);
+  assert.equal(versionReads.length, 8);
 
   setVersion("v2");
   assert.deepEqual(await findProductPath("uk", "443-cola"), TOBACCO);
@@ -310,6 +313,42 @@ test("a failed index build is retried on the next lookup", async () => {
   setVersion("v3");
   assert.deepEqual(await findProductPath("uk", "443-old"), TOBACCO);
   assert.deepEqual(loads, ["down", "down", "v3"]);
+});
+
+test("an index built while the catalog changed is thrown away", async () => {
+  const { loads, hooks, setVersion, findProductPath } = setUpLookup();
+  hooks.duringLoad = () => {
+    hooks.duringLoad = undefined;
+    setVersion("v2");
+  };
+  assert.equal(await findProductPath("uk", "443-old"), undefined);
+  assert.deepEqual(await findProductPath("uk", "443-old"), TOBACCO);
+  assert.deepEqual(loads, ["v1", "v2"]);
+  assert.deepEqual(await findProductPath("uk", "443-old"), TOBACCO);
+  assert.deepEqual(loads, ["v1", "v2"]);
+});
+
+test("a lookup with a newer token never joins a rebuild started under an older one", async () => {
+  const { loads, hooks, setVersion, findProductPath } = setUpLookup();
+  let release;
+  const gate = new Promise((resolve) => {
+    release = resolve;
+  });
+  hooks.duringLoad = () => {
+    hooks.duringLoad = undefined;
+    return gate;
+  };
+  const older = findProductPath("uk", "443-old");
+  await new Promise((resolve) => setImmediate(resolve));
+  setVersion("v2");
+  const newer = findProductPath("uk", "443-old");
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.deepEqual(loads, ["v1", "v2"]);
+  release();
+  assert.equal(await older, undefined);
+  assert.deepEqual(await newer, TOBACCO);
+  assert.deepEqual(await findProductPath("ru", "600-old"), COAL);
+  assert.deepEqual(loads, ["v1", "v2"]);
 });
 
 test("the catalog index shares the sitemap cache entry", () => {

@@ -20,6 +20,7 @@ const readIndexVersion = () =>
 
 let current: { version: string; indexes: Promise<Indexes> } | undefined;
 
+// Returns no index when the catalog changed while it was being built.
 const loadIndexes = async () => {
   const version = await readIndexVersion();
   if (current?.version !== version) {
@@ -27,17 +28,21 @@ const loadIndexes = async () => {
       uk: buildProductIndex(uk, uk),
       ru: buildProductIndex(uk, ru)
     }));
-    const entry = { version, indexes };
-    current = entry;
-    indexes.catch(() => {
-      if (current === entry) current = undefined;
-    });
+    current = { version, indexes };
   }
-  return current.indexes;
+  const entry = current;
+  try {
+    const indexes = await entry.indexes;
+    if ((await readIndexVersion()) === version) return indexes;
+  } catch (error) {
+    if (current === entry) current = undefined;
+    throw error;
+  }
+  if (current === entry) current = undefined;
 };
 
 export const findProductPath = async (locale: Locale, compositeId: string) => {
   if (parseOdId(compositeId) === undefined) return;
   const indexes = await loadIndexes();
-  return lookupProductPath(indexes[locale], compositeId);
+  return indexes && lookupProductPath(indexes[locale], compositeId);
 };

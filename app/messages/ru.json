@@ -1994,6 +1994,11 @@
   "Color": {
     "label": "Цвет"
   },
+  "Weight": {
+    "label": "Вес",
+    "option": "{size} г",
+    "outOfStock": "нет в наличии"
+  },
   "Filter": {
     "title": "Фильтр",
     "alert": "Фильтры были применены! 🔥",

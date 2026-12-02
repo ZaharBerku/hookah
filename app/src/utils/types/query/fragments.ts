@@ -54,7 +54,18 @@ export const BrandAttributesSchema = z.object({
   })
 });
 
+const WeightSchema = z.object({
+  data: z
+    .object({
+      attributes: z.object({
+        size: z.number()
+      })
+    })
+    .nullable()
+});
+
 export const TobaccoProductSchema = z.object({
+  weight: WeightSchema.nullable().optional(),
   tobacco: z.object({
     data: z.object({
       id: z.string(),
@@ -67,13 +78,9 @@ export const TobaccoProductSchema = z.object({
             })
           })
         ),
-        weights: z.array(
-          z.object({
-            attributes: z.object({
-              size: z.string()
-            })
-          })
-        )
+        weights: z.object({
+          data: z.array(WeightSchema.shape.data.unwrap())
+        })
       })
     })
   })

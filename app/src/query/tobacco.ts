@@ -30,11 +30,71 @@ export const GET_TOBACCO_PRODUCT_BY_COMPOSITE_ID_QUERY = gql`
               }
             }
           }
+          productOdId
           product {
             ...TobaccoProduct
           }
         }
         ...ProductAttributes
+      }
+    }
+  }
+`;
+
+export const GET_TOBACCO_WEIGHT_VARIANTS_QUERY = gql`
+  query GetTobaccoWeightVariants($locale: I18NLocaleCode!, $productOdId: Int!) {
+    products: products_connection(
+      locale: $locale
+      filters: {
+        productOdId: { eq: $productOdId }
+        category: { name: { eq: "tobacco" } }
+      }
+      sort: ["createdAt:asc", "compositeId:asc"]
+      pagination: { limit: 50 }
+    ) {
+      data {
+        attributes {
+          compositeId
+          numberOf
+          category {
+            data {
+              attributes {
+                name
+              }
+            }
+          }
+          brand {
+            data {
+              attributes {
+                slug
+              }
+            }
+          }
+          product {
+            ... on ComponentProductsTobacco {
+              weight {
+                data {
+                  attributes {
+                    size
+                  }
+                }
+              }
+              tobacco {
+                data {
+                  attributes {
+                    weights: weights_connection {
+                      data {
+                        attributes {
+                          size
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
       }
     }
   }

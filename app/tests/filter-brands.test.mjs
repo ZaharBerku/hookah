@@ -1,0 +1,64 @@
+import assert from "node:assert/strict";
+import { resolve } from "node:path";
+import { test } from "node:test";
+
+import { createLoader, src } from "./support/load-tsx.mjs";
+
+const { filterPageCategory, brandFiltersForPage, withBrandOptions } =
+  createLoader({})(resolve(src, "utils/catalog/filterBrands.ts"));
+
+const brandGroup = (values) => ({
+  label: "Виробник",
+  generalName: "brand.slug.in",
+  generalTypeFields: "Checkbox",
+  data: values.map(([label, value]) => ({ type: "Checkbox", label, value }))
+});
+const priceGroup = { label: "Ціна", generalName: "price.between", data: [] };
+
+test("the filter page key gives the category of its brands", () => {
+  assert.equal(filterPageCategory("/hookah"), "hookah");
+  assert.equal(filterPageCategory("/hookah/*"), "hookah");
+  assert.equal(filterPageCategory("/accessory/*"), "accessory");
+  assert.equal(filterPageCategory("/category"), null);
+  assert.deepEqual(brandFiltersForPage("/tobacco"), {
+    products: { category: { name: { eq: "tobacco" } } }
+  });
+  assert.deepEqual(brandFiltersForPage("/category"), {
+    products: {
+      category: { name: { in: ["hookah", "tobacco", "coal", "accessory"] } }
+    }
+  });
+});
+
+test("brands with products are added and stored labels and order stay", () => {
+  const groups = [
+    priceGroup,
+    brandGroup([
+      ["Gramm", "gramm"],
+      ["Yahya", "yahya"],
+      ["Old", "gone"]
+    ])
+  ];
+  const result = withBrandOptions(groups, [
+    { name: "AROMA", slug: "aroma" },
+    { name: "GRAMM", slug: "gramm" },
+    { name: "YAHYA", slug: "yahya" }
+  ]);
+  assert.equal(result[0], priceGroup);
+  assert.deepEqual(
+    result[1].data.map(({ label, value }) => [label, value]),
+    [
+      ["Gramm", "gramm"],
+      ["Yahya", "yahya"],
+      ["AROMA", "aroma"]
+    ]
+  );
+  assert.equal(result[1].data[2].type, "Checkbox");
+  assert.equal(result[1].label, "Виробник");
+});
+
+test("without a brand list the stored filter is shown as it is", () => {
+  const groups = [priceGroup, brandGroup([["Gramm", "gramm"]])];
+  assert.equal(withBrandOptions(groups, undefined), groups);
+  assert.equal(withBrandOptions(groups, []), groups);
+});

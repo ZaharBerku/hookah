@@ -1,0 +1,57 @@
+const CATEGORIES = ["hookah", "tobacco", "coal", "accessory"];
+const BRAND_FIELD = "brand.slug.in";
+
+export interface FilterBrand {
+  name: string;
+  slug: string;
+}
+
+interface FilterOption {
+  label: string;
+  value: unknown;
+  [key: string]: unknown;
+}
+
+interface FilterGroup {
+  generalName?: string;
+  data?: FilterOption[];
+  [key: string]: unknown;
+}
+
+export const filterPageCategory = (page: string) => {
+  const segment = page.split("/").filter(Boolean)[0];
+  return segment && CATEGORIES.includes(segment) ? segment : null;
+};
+
+// Brands are taken from the products of the category, because a brand's own
+// categories do not always match where its products are listed.
+export const brandFiltersForPage = (page: string) => {
+  const category = filterPageCategory(page);
+  return {
+    products: {
+      category: { name: category ? { eq: category } : { in: CATEGORIES } }
+    }
+  };
+};
+
+export const withBrandOptions = (
+  groups: FilterGroup[],
+  brands: FilterBrand[] | undefined
+) => {
+  if (!brands?.length) return groups;
+  return groups.map((group) => {
+    if (group.generalName !== BRAND_FIELD) return group;
+    const current = group.data ?? [];
+    const slugs = new Set(brands.map(({ slug }) => slug));
+    const kept = current.filter((option) => slugs.has(String(option.value)));
+    const known = new Set(kept.map((option) => String(option.value)));
+    const added = brands
+      .filter(({ slug }) => !known.has(slug))
+      .map(({ name, slug }) => ({
+        type: "Checkbox",
+        label: name,
+        value: slug
+      }));
+    return { ...group, data: [...kept, ...added] };
+  });
+};

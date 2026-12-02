@@ -107,6 +107,7 @@ export default async function Brand({
         label={data.brands.data.at(0).attributes.name}
         slugBrand={params.brand}
         category={Category.HOOKAH}
+        defaultPageFilter="/hookah/*"
       />
       {brandTexts.hasFaq && (
         <SectionFAQ

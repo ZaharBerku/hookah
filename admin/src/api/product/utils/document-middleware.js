@@ -110,8 +110,11 @@ const findSiblingKey = async (strapi, trx, { documentId, locale, target }) => {
   return mostCommonKey(rows.map(({ key }) => key));
 };
 
+const sameTarget = (a, b) =>
+  (a === null && b === null) ||
+  (a !== null && b !== null && a.component === b.component && a.field === b.field && a.documentId === b.documentId);
+
 /**
- * Colour variants of one hookah (or accessory, ...) share `productOdId` per locale.
  * With `force` the key is derived from the products pointing at the same entry (a new key
  * when there are none, no key while the entry is not chosen); otherwise only an empty key is filled.
  */
@@ -266,6 +269,8 @@ const onUpdate = (strapi) => async (context, next) =>
       await takeLock(strapi, trx);
       await fillSlugFromName(strapi, data, locale);
     }
+    const hadLocale = rows.some((row) => row.locale === locale);
+    const targetBefore = hadLocale ? await findGroupTarget(strapi, documentId, locale) : null;
     const ids = rows.find((row) => !isEmpty(row.odId));
     let compositeId = ids?.compositeId;
     if (
@@ -293,7 +298,8 @@ const onUpdate = (strapi) => async (context, next) =>
     }
     if (result && rows.length > 0) {
       const hadKey = rows.some((row) => row.locale === locale && !isEmpty(row.productOdId));
-      const productOdId = await assignGroupKey(strapi, trx, { documentId, locale, force: !hadKey });
+      const moved = hadLocale && !sameTarget(targetBefore, await findGroupTarget(strapi, documentId, locale));
+      const productOdId = await assignGroupKey(strapi, trx, { documentId, locale, force: !hadKey || moved });
       patch(result, { productOdId });
     }
     if (stock !== undefined) {

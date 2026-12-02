@@ -19,6 +19,15 @@ const localePages = walk(join(src, "app/[locale]"))
   .filter((path) => path.endsWith(`${sep}page.tsx`))
   .map(rel);
 const HOME_PAGE = "app/[locale]/page.tsx";
+const PRODUCT_PAGES = [
+  "app/[locale]/tobacco/[brand]/[tobaccoId]/page.tsx",
+  "app/[locale]/hookah/[brand]/[hookahId]/page.tsx",
+  "app/[locale]/coal/[type]/[brand]/[coalId]/page.tsx",
+  "app/[locale]/accessory/[type]/[brand]/[accessoryId]/page.tsx"
+];
+const PRODUCT_ROUTES = PRODUCT_PAGES.map((page) =>
+  page.replace(/^app/, "").replace(/\/page\.tsx$/, "")
+);
 
 const stubModule = new Proxy(() => {}, {
   get: () => stubModule,
@@ -29,10 +38,13 @@ const loadPage = createLoader(
   new Proxy({}, { has: () => true, get: () => stubModule })
 );
 
-test("every locale page except home renders per request", () => {
+test("every locale page except home and products renders per request", () => {
   assert.ok(localePages.includes(HOME_PAGE));
   assert.ok(localePages.length > 10);
-  for (const page of localePages.filter((file) => file !== HOME_PAGE)) {
+  const perRequest = localePages.filter(
+    (file) => file !== HOME_PAGE && !PRODUCT_PAGES.includes(file)
+  );
+  for (const page of perRequest) {
     assert.equal(
       loadPage(join(src, page)).dynamic,
       "force-dynamic",
@@ -50,6 +62,17 @@ test("home page is static until an on-demand refresh and serves only known local
     { locale: "uk" },
     { locale: "ru" }
   ]);
+});
+
+test("product pages are generated on first request and kept until an on-demand refresh", async () => {
+  for (const file of PRODUCT_PAGES) {
+    assert.ok(localePages.includes(file), file);
+    const page = loadPage(join(src, file));
+    assert.equal(page.dynamic, "force-static", file);
+    assert.equal(page.revalidate, false, file);
+    assert.equal(page.dynamicParams, undefined, file);
+    assert.deepEqual(await page.generateStaticParams(), [], file);
+  }
 });
 
 test("build prerenders only the two home pages without a time limit", (t) => {
@@ -81,10 +104,15 @@ test("build prerenders only the two home pages without a time limit", (t) => {
     assert.equal(routes[route].initialRevalidateSeconds, false, route);
   }
   assert.deepEqual(
-    Object.keys(dynamicRoutes).filter((route) => route.startsWith("/[locale]")),
-    ["/[locale]"]
+    Object.keys(dynamicRoutes)
+      .filter((route) => route.startsWith("/[locale]"))
+      .sort(),
+    ["/[locale]", ...PRODUCT_ROUTES].sort()
   );
   assert.equal(dynamicRoutes["/[locale]"].fallback, false);
+  for (const route of PRODUCT_ROUTES) {
+    assert.equal(dynamicRoutes[route].fallback, null, route);
+  }
 });
 
 test("every listing route fetches its first product page on the server", () => {

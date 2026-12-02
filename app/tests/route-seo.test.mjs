@@ -78,7 +78,10 @@ const loadProduct = (category, products) =>
         getLocale: ({ locale }) => locale,
         isInStock: load("utils/helpers/stock.ts").isInStock
       },
-      "next-intl/server": { getTranslations: async () => (key) => key }
+      "next-intl/server": {
+        getTranslations: async () => (key) => key,
+        unstable_setRequestLocale: () => {}
+      }
     }
   );
 

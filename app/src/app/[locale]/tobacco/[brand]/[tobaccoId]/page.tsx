@@ -1,7 +1,7 @@
 import { Head } from "@/componets/molecules/Head";
 import { TobaccoProductPage } from "@/componets/pages/TobaccoProductPage";
 import { GET_TOBACCO_PRODUCT_BY_COMPOSITE_ID_QUERY } from "@/query/tobacco";
-import { getTranslations } from "next-intl/server";
+import { getTranslations, unstable_setRequestLocale } from "next-intl/server";
 import { notFound } from "next/navigation";
 
 import { getCachedQuery } from "@/lib/server";
@@ -11,7 +11,9 @@ import { withDescriptionHtml } from "@/utils/markdown";
 import { buildAlternates } from "@/utils/seo/alternates";
 import { getProductPath } from "@/utils/seo/productPath";
 
-export const dynamic = "force-dynamic";
+export const dynamic = "force-static";
+export const revalidate = false;
+export const generateStaticParams = () => [];
 
 export default async function TobaccoProduct({
   params
@@ -19,6 +21,7 @@ export default async function TobaccoProduct({
   params: { locale: "uk" | "ru"; tobaccoId: string };
 }) {
   const locale = getLocale(params);
+  unstable_setRequestLocale(locale);
   const t = await getTranslations({ locale, namespace: "Breadcrumb" });
   const tMetadata = await getTranslations({
     locale,

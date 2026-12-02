@@ -216,7 +216,10 @@ const setUpProductPage = (category) => {
       getLocale: ({ locale }) => locale,
       isInStock: () => true
     },
-    "next-intl/server": { getTranslations: async () => (key) => key }
+    "next-intl/server": {
+      getTranslations: async () => (key) => key,
+      unstable_setRequestLocale: () => {}
+    }
   })(join(src, PRODUCT_PAGES[category]));
   const renders = (locale) => {
     const args = {

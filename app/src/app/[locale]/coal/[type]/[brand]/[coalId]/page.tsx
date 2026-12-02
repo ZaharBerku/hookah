@@ -1,7 +1,7 @@
 import { Head } from "@/componets/molecules/Head";
 import { TobaccoProductPage } from "@/componets/pages/TobaccoProductPage";
 import { GET_TOBACCO_PRODUCT_BY_COMPOSITE_ID_QUERY } from "@/query/tobacco";
-import { getTranslations } from "next-intl/server";
+import { getTranslations, unstable_setRequestLocale } from "next-intl/server";
 import { notFound } from "next/navigation";
 
 import { getCachedQuery } from "@/lib/server";
@@ -14,6 +14,7 @@ import { getProductPath } from "@/utils/seo/productPath";
 type ProductParams = { locale: "uk" | "ru"; coalId: string };
 
 async function getCoalProduct(params: ProductParams) {
+  unstable_setRequestLocale(getLocale(params));
   const { loading, data } = await getCachedQuery({
     params,
     query: GET_TOBACCO_PRODUCT_BY_COMPOSITE_ID_QUERY,
@@ -29,7 +30,9 @@ async function getCoalProduct(params: ProductParams) {
   return { entry, loading, path };
 }
 
-export const dynamic = "force-dynamic";
+export const dynamic = "force-static";
+export const revalidate = false;
+export const generateStaticParams = () => [];
 
 export default async function CoalProduct({
   params

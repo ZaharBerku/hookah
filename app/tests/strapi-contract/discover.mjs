@@ -253,6 +253,19 @@ export const discoverVariables = async (run) => {
       )
     );
 
+  const productPathCases = LOCALES.flatMap((locale) =>
+    categories
+      .flatMap((category) =>
+        pickProducts(byCategory(locale, category)).slice(0, 1)
+      )
+      .flatMap((p) => [
+        { locale, filters: { compositeId: { eq: p.compositeId } } },
+        ...(p.odId == null
+          ? []
+          : [{ locale, filters: { odId: { eq: p.odId } } }])
+      ])
+  );
+
   const productOdIdCases = (category) =>
     LOCALES.flatMap((locale) =>
       topProductOdIds(byCategory(locale, category), 2).map((productOdId) => ({
@@ -369,6 +382,7 @@ export const discoverVariables = async (run) => {
     GET_ACCESSORY_PRODUCT_BY_COMPOSITE_ID_QUERY: productCases("accessory"),
     GET_HOOKAH_PRODUCT_BY_COMPOSITE_ID_QUERY: productCases("hookah"),
     GET_TOBACCO_PRODUCT_BY_COMPOSITE_ID_QUERY: productCases("tobacco", "coal"),
+    GET_PRODUCT_PATH_QUERY: productPathCases,
     GET_ACCESSORY_BY_PRODUCT_OD_ID_QUERY: productOdIdCases("accessory"),
     GET_HOOKAHS_BY_PRODUCT_OD_ID_QUERY: productOdIdCases("hookah"),
     GET_BRAND_BY_SLUG_QUERY: [

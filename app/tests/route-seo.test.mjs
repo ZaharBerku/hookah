@@ -207,7 +207,12 @@ for (const [category, type] of [
   });
 }
 
-test("middleware handles locale routing without emitting hreflang Link headers", () => {
+test("middleware handles locale routing without emitting hreflang Link headers", async (t) => {
+  const originalFetch = globalThis.fetch;
+  globalThis.fetch = async () => Response.json({ path: null });
+  t.after(() => {
+    globalThis.fetch = originalFetch;
+  });
   const middleware = load("middleware.ts", {
     "@/utils/navigation": load("utils/navigation/index.ts")
   }).default;
@@ -216,7 +221,7 @@ test("middleware handles locale routing without emitting hreflang Link headers",
     "/uk/coal/wrong-type/wrong-brand/123-test-product"
   ]) {
     const url = `https://store.example${path}`;
-    const response = middleware(new NextRequest(url));
+    const response = await middleware(new NextRequest(url));
     assert.equal(response.headers.get("Link"), null);
     assert.equal(response.headers.get("x-middleware-rewrite"), url);
   }

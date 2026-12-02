@@ -1,5 +1,7 @@
 import createMiddleware from "next-intl/middleware";
+import type { NextRequest } from "next/server";
 
+import { productRedirect } from "@/lib/productRedirect";
 import {
   locales,
   localePrefix,
@@ -7,13 +9,17 @@ import {
   pathnames
 } from "@/utils/navigation";
 
-export default createMiddleware({
+const intlMiddleware = createMiddleware({
   defaultLocale,
   locales,
   localePrefix,
   pathnames,
   alternateLinks: false
 });
+
+export default async function middleware(request: NextRequest) {
+  return (await productRedirect(request)) ?? intlMiddleware(request);
+}
 
 export const config = {
   // Match only internationalized pathnames

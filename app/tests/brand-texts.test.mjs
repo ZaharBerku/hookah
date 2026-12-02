@@ -166,3 +166,73 @@ test("every brand in the sitemap has a title and FAQ in both languages", () => {
     );
   }
 });
+
+test("hose brands have matching menu links, sitemap entries and localized texts", () => {
+  const brands = [
+    ["yahya", "YAHYA"],
+    ["hornet", "Hornet"],
+    ["kaya", "Kaya"],
+    ["amy", "AMY"],
+    ["embery", "Embery"],
+    ["paradise", "Paradise"]
+  ];
+  const path = "accessory/shlangi";
+  const entries = load("app/sitemapTypes.ts", {
+    "@/utils/seo/sitemapLastmod": {
+      listingEntry: (_index, locale, path) => ({ locale, path })
+    }
+  }).default({});
+
+  for (const locale of ["uk", "ru"]) {
+    const catalog = messages[locale];
+    const accessories = catalog.Nav.menu.find(
+      ({ link }) => link === "/accessory"
+    );
+    const tongsIndex = accessories.list.findIndex(
+      ({ link }) => link === "/accessory/shhipczi"
+    );
+    const hoses = accessories.list[tongsIndex + 1];
+    assert.equal(hoses.link, `/${path}`);
+    assert.deepEqual(
+      hoses.list,
+      brands.map(([slug, name]) => ({ name, link: `/${path}/${slug}` }))
+    );
+    assert.deepEqual(
+      entries
+        .filter(
+          (entry) =>
+            entry.locale === locale && entry.path.startsWith(`${path}/`)
+        )
+        .map((entry) => entry.path),
+      brands.map(([slug]) => `${path}/${slug}`)
+    );
+
+    const texts = catalog.Accessory.Types.shlangi.Brands;
+    assert.deepEqual(
+      Object.keys(texts).filter((key) => key !== "description"),
+      brands.map(([slug]) => slug)
+    );
+    assert.match(texts.description, /\{name\}/);
+
+    for (const [slug, name] of brands) {
+      const brand = texts[slug];
+      assert.ok(brand.Metadata.title.includes(name));
+      assert.ok(brand.title.includes(name));
+      assert.ok(brand.faq.length >= 3 && brand.faq.length <= 4);
+      for (const item of brand.faq) {
+        assert.ok(item.title.trim());
+        assert.ok(item.subtitle.trim());
+      }
+    }
+    assert.equal(
+      new Set(brands.map(([slug]) => texts[slug].Metadata.title)).size,
+      brands.length
+    );
+    const faqs = brands.flatMap(([slug]) => texts[slug].faq);
+    assert.equal(new Set(faqs.map(({ title }) => title)).size, faqs.length);
+    assert.equal(
+      new Set(faqs.map(({ subtitle }) => subtitle)).size,
+      faqs.length
+    );
+  }
+});

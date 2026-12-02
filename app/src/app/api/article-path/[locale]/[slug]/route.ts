@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 
 import { findArticleRedirect } from "@/lib/articles";
+import { isArticleSlug } from "@/utils/seo/articleRoute";
 
 export const dynamic = "force-dynamic";
 
@@ -9,7 +10,7 @@ export async function GET(
   { params }: { params: { locale: string; slug: string } }
 ) {
   const { locale, slug } = params;
-  if (locale !== "uk" && locale !== "ru") {
+  if ((locale !== "uk" && locale !== "ru") || !isArticleSlug(slug)) {
     return NextResponse.json({ path: null }, { status: 404 });
   }
   return NextResponse.json({ path: await findArticleRedirect(locale, slug) });

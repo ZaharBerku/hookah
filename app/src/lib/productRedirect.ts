@@ -1,18 +1,11 @@
 import { NextRequest, NextResponse } from "next/server";
 
-import { lookupPath } from "@/lib/pathLookup";
+import { isDocumentRequest, lookupPath } from "@/lib/pathLookup";
 import {
   parseProductUrl,
   productPathApiUrl,
   productRedirectPath
 } from "@/utils/seo/productRoute";
-
-// Next strips the RSC headers before middleware, so client navigations and
-// prefetches are told apart by the browser's fetch destination.
-const isDocumentRequest = (request: NextRequest) => {
-  const destination = request.headers.get("sec-fetch-dest");
-  return !destination || destination === "document";
-};
 
 // Any failure lets the request through to the page, which renders or answers 404 as before.
 export const productRedirect = async (request: NextRequest) => {

@@ -88,12 +88,14 @@ export const listArticlesSafe = (
   options?: ArticleListOptions
 ): Promise<ArticleCard[]> => safeList(() => listArticles(locale, options));
 
-export const listArticleSitemapSafe = (
+export const listArticleSitemap = (
   locale: ArticleLocale
 ): Promise<ArticleSitemapRow[]> =>
-  safeList(() =>
-    list<ArticleSitemapRow>(GET_ARTICLE_SITEMAP_QUERY, { locale })
-  );
+  list<ArticleSitemapRow>(GET_ARTICLE_SITEMAP_QUERY, { locale });
+
+export const listArticleSitemapSafe = (
+  locale: ArticleLocale
+): Promise<ArticleSitemapRow[]> => safeList(() => listArticleSitemap(locale));
 
 export const filterArticleProducts = (
   products: ArticleProduct[]
@@ -110,6 +112,9 @@ export const getArticle = async (
   slug: string
 ): Promise<Article | null> => {
   if (!isArticleSlug(slug)) return null;
+  if (!(await listArticleSitemap(locale)).some((row) => row.slug === slug)) {
+    return null;
+  }
   const { data } = await getCachedQuery({
     params: { locale },
     query: GET_ARTICLE_BY_SLUG_QUERY,
@@ -134,12 +139,15 @@ export const findArticleInOtherLocale = async (
   locale: ArticleLocale,
   slug: string
 ): Promise<OtherLocaleArticle> => {
-  const other = await getArticle(locale === "uk" ? "ru" : "uk", slug);
+  if (!isArticleSlug(slug)) return { kind: "missing" };
+  const other = (await listArticleSitemap(locale === "uk" ? "ru" : "uk")).find(
+    (row) => row.slug === slug
+  );
   if (!other) return { kind: "missing" };
   const sibling = other.localizations.find(
     (localization) => localization.locale === locale
   )?.slug;
-  return sibling && sibling !== slug
+  return sibling && isArticleSlug(sibling) && sibling !== slug
     ? { kind: "translation", slug: sibling }
     : { kind: "untranslated" };
 };
@@ -148,7 +156,10 @@ export const findArticleRedirect = async (
   locale: ArticleLocale,
   slug: string
 ): Promise<string | null> => {
-  if (!isArticleSlug(slug) || (await getArticle(locale, slug))) return null;
+  if (!isArticleSlug(slug)) return null;
+  if ((await listArticleSitemap(locale)).some((row) => row.slug === slug)) {
+    return null;
+  }
   const other = await findArticleInOtherLocale(locale, slug);
   if (other.kind === "translation") return `/${locale}/blog/${other.slug}`;
   if (other.kind === "untranslated") return `/${locale}/blog`;

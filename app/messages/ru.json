@@ -2358,6 +2358,7 @@
     "loading": "Загрузка"
   },
   "Blog": {
+    "updated": "Обновлено {date}",
     "usefulArticles": "Полезные статьи",
     "title": "Статьи",
     "metaTitle": "Статьи о кальянах, угле и аксессуарах | Hookah Store",

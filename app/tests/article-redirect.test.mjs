@@ -63,7 +63,8 @@ test("a redirect goes only to the same locale's blog or one of its articles", ()
     "//evil.example/ru/blog",
     "https://evil.example/ru/blog",
     "/ru/blog/..",
-    "/ru/blog/a\\b"
+    "/ru/blog/a\\b",
+    `/ru/blog/${"a".repeat(201)}`
   ]) {
     assert.equal(
       articleRedirectPath(requested, target),
@@ -94,9 +95,16 @@ test("the article path endpoint answers JSON for known locales only", async () =
   assert.deepEqual(await response.json(), { path: null });
   response = await call("en", "vybir-vuhillya");
   assert.equal(response.status, 404);
+  for (const slug of ["Bad-Slug", "a".repeat(201)]) {
+    response = await call("uk", slug);
+    assert.equal(response.status, 404);
+  }
+  response = await call("uk", "a".repeat(200));
+  assert.equal(response.status, 200);
   assert.deepEqual(asked, [
     ["ru", "vybir-vuhillya"],
-    ["uk", "unknown"]
+    ["uk", "unknown"],
+    ["uk", "a".repeat(200)]
   ]);
 });
 
@@ -121,7 +129,7 @@ const setUpMiddleware = (t, answer) => {
   return { calls, request };
 };
 
-test("a slug from the other locale is redirected temporarily, client navigations included", async (t) => {
+test("a slug from the other locale is redirected temporarily for document requests", async (t) => {
   const { calls, request } = setUpMiddleware(t, (url) =>
     Response.json({
       path: url.endsWith("/only-uk") ? "/ru/blog" : "/ru/blog/vybor-uglya"
@@ -129,11 +137,6 @@ test("a slug from the other locale is redirected temporarily, client navigations
   );
   for (const [path, init, location] of [
     ["/ru/blog/vybir-vuhillya", undefined, "/ru/blog/vybor-uglya"],
-    [
-      "/ru/blog/vybir-vuhillya",
-      { headers: { "sec-fetch-dest": "empty" } },
-      "/ru/blog/vybor-uglya"
-    ],
     [
       "/ru/blog/vybir-vuhillya?utm_source=x",
       { headers: { "sec-fetch-dest": "document" } },
@@ -177,6 +180,15 @@ test("existing and unknown articles and other URLs pass through to the page", as
     await request("/ru/blog/vybir-vuhillya", { method: "POST" }),
     undefined
   );
+  for (const headers of [
+    { "sec-fetch-dest": "empty", RSC: "1" },
+    { "sec-fetch-dest": "empty", "next-router-prefetch": "1" }
+  ]) {
+    assert.equal(
+      await request("/ru/blog/vybir-vuhillya", { headers }),
+      undefined
+    );
+  }
   assert.equal(calls.length, 1);
 });
 

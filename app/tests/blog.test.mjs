@@ -115,15 +115,35 @@ const defaultStrapi = {
 const setup = ({ strapi = defaultStrapi, fail = false, extra = {} } = {}) => {
   const calls = [];
   const keys = [];
+  const cache = new Map();
   const load = createLoader({
     "@/lib/server": {
       cachedCatalog: async (key, fetch) => {
-        keys.push(JSON.stringify(key));
-        return fetch();
+        const id = JSON.stringify(key);
+        keys.push(id);
+        if (cache.has(id)) return cache.get(id);
+        const result = await fetch();
+        cache.set(id, result);
+        return result;
       },
-      fetchCatalogData: async (_, { locale, filters, page, pageSize }) => {
-        calls.push(["list", locale]);
+      fetchCatalogData: async (query, { locale, filters, page, pageSize }) => {
+        const sitemap = query.definitions[0].name.value === "GetArticleSitemap";
+        calls.push([sitemap ? "sitemap" : "list", locale]);
         if (fail) throw new Error("Strapi is down");
+        if (sitemap) {
+          const rows = Object.values({
+            ...Object.fromEntries(strapi[locale].map((row) => [row.slug, row])),
+            ...strapi.details[locale]
+          });
+          return {
+            articles: {
+              data: rows.map(({ slug, localizations, updatedAt }) => ({
+                attributes: { slug, localizations, updatedAt }
+              })),
+              meta: { pagination: { pageCount: 1, total: rows.length } }
+            }
+          };
+        }
         const candidates = filters?.category
           ? strapi[locale]
               .filter(({ category }) => category === filters.category.eq)
@@ -407,7 +427,7 @@ test("article metadata without a Russian sibling has no ru hreflang and falls ba
   );
 });
 
-test("the article page 404s for a slug missing in its locale without reading the list or the other locale", async () => {
+test("the article page 404s for a missing slug without reading details, the card list or the other locale", async () => {
   for (const [locale, slug] of [
     ["ru", "vybir-vuhillya"],
     ["uk", "vybor-uglya"],
@@ -418,14 +438,7 @@ test("the article page 404s for a slug missing in its locale without reading the
     const args = { params: { locale, slug } };
     await assert.rejects(detail.default(args), isNotFound, `${locale}/${slug}`);
     await assert.rejects(detail.generateMetadata(args), isNotFound);
-    assert.deepEqual(
-      calls,
-      [
-        ["detail", locale, slug],
-        ["detail", locale, slug]
-      ],
-      `${locale}/${slug}`
-    );
+    assert.deepEqual(calls, [["sitemap", locale]], `${locale}/${slug}`);
   }
   const { detail, calls } = setup();
   const args = { params: { locale: "uk", slug: "Not-A-Slug" } };
@@ -438,6 +451,7 @@ test("a found article reads the list for related articles only after the article
   const { detail, calls } = setup();
   await detail.default({ params: { locale: "uk", slug: "vybir-vuhillya" } });
   assert.deepEqual(calls, [
+    ["sitemap", "uk"],
     ["detail", "uk", "vybir-vuhillya"],
     ["list", "uk"]
   ]);
@@ -663,14 +677,49 @@ test("the footer links the blog when articles load and hides it without a throw 
   assert.equal(error.mock.callCount(), 1);
 });
 
-test("the footer and the blog index share one cached list per locale", async () => {
+test("the footer reads only the compact sitemap index and shares its cache key", async () => {
   const footer = await renderFooter();
-  const { index, keys } = setup();
-  await render(index.default({ params: { locale: "uk" } }));
-  await index.generateMetadata({ params: { locale: "uk" } });
-  await index.generateMetadata({ params: { locale: "ru" } });
+  const { load, keys } = setup();
+  const { listArticleSitemap, findArticleRedirect } = load(
+    resolve(src, "lib/articles.ts")
+  );
+  await listArticleSitemap("uk");
+  await findArticleRedirect("uk", "unknown");
 
   assert.equal(footer.keys.length, 1);
+  assert.deepEqual(footer.calls, [["sitemap", "uk"]]);
   assert.deepEqual(new Set(keys).size, 2);
   assert.ok(keys.includes(footer.keys[0]));
+});
+
+test("an article displays a localized update date only after the publication day", async () => {
+  for (const locale of locales) {
+    for (const updatedAt of [
+      "2026-11-19T23:59:59.000Z",
+      "2026-11-20T23:59:59.000Z",
+      "2026-11-21T00:00:00.000Z"
+    ]) {
+      const detailArticle = article("date-test", { updatedAt });
+      const { detail } = setup({
+        strapi: {
+          ...defaultStrapi,
+          details: {
+            ...defaultStrapi.details,
+            [locale]: { "date-test": detailArticle }
+          }
+        }
+      });
+      const html = await render(
+        detail.default({ params: { locale, slug: "date-test" } })
+      );
+      assert.match(html, /data-blog-article="true"/);
+      assert.match(html, /dateTime="2026-11-20"/i);
+      const updated = updatedAt.startsWith("2026-11-21");
+      assert.equal(
+        html.includes(messages[locale].Blog.updated.split(" {date}")[0]),
+        updated
+      );
+      assert.equal(html.includes(`dateTime="${updatedAt}"`), updated);
+    }
+  }
 });

@@ -210,6 +210,7 @@ test("only products with an explicitly allowed non-tobacco category reach the ar
     product("unknown", "other")
   ];
   const { filterArticleProducts, getArticle } = setup({
+    answer: () => page([{ slug: "fixture", localizations: [] }]),
     detail: () => article("fixture", { products: { data: products } })
   });
   assert.deepEqual(
@@ -323,29 +324,50 @@ test("safe sitemap list does not cache a partially read list after a later page 
   assert.equal(cache.size, 1);
 });
 
-test("other-locale lookup tells a translation from an untranslated or missing article", async () => {
-  const { findArticleInOtherLocale, details } = setup({
-    detail: (locale, slug) => {
-      if (locale === "uk" && slug === "uk-slug")
-        return article(slug, {
-          localizations: [{ locale: "ru", slug: "ru-slug" }]
-        });
-      if (locale === "ru" && slug === "ru-slug")
-        return article(slug, {
-          localizations: [{ locale: "uk", slug: "uk-slug" }]
-        });
-      if (locale === "uk" && slug === "only-uk") return article(slug);
-      if (locale === "uk" && slug === "same-slug")
-        return article(slug, {
-          localizations: [{ locale: "ru", slug: "same-slug" }]
-        });
-    }
+test("the strict sitemap index resolves translations, untranslated articles and collisions without detail reads", async () => {
+  const {
+    findArticleInOtherLocale,
+    findArticleRedirect,
+    getArticle,
+    details,
+    calls,
+    cache
+  } = setup({
+    answer: (_, { locale }) =>
+      page(
+        locale === "uk"
+          ? [
+              {
+                slug: "uk-slug",
+                localizations: [{ locale: "ru", slug: "ru-slug" }]
+              },
+              { slug: "only-uk", localizations: [] },
+              {
+                slug: "same-slug",
+                localizations: [{ locale: "ru", slug: "same-slug" }]
+              },
+              {
+                slug: "collision",
+                localizations: [{ locale: "ru", slug: "different" }]
+              }
+            ]
+          : [
+              {
+                slug: "ru-slug",
+                localizations: [{ locale: "uk", slug: "uk-slug" }]
+              },
+              { slug: "collision", localizations: [] },
+              {
+                slug: "different",
+                localizations: [{ locale: "uk", slug: "collision" }]
+              }
+            ]
+      )
   });
   assert.deepEqual(await findArticleInOtherLocale("uk", "ru-slug"), {
     kind: "translation",
     slug: "uk-slug"
   });
-  assert.deepEqual(details, [["ru", "ru-slug"]]);
   assert.deepEqual(await findArticleInOtherLocale("ru", "uk-slug"), {
     kind: "translation",
     slug: "ru-slug"
@@ -356,25 +378,43 @@ test("other-locale lookup tells a translation from an untranslated or missing ar
   assert.deepEqual(await findArticleInOtherLocale("ru", "same-slug"), {
     kind: "untranslated"
   });
-  assert.deepEqual(await findArticleInOtherLocale("uk", "unknown"), {
-    kind: "missing"
-  });
+  assert.equal(await findArticleRedirect("ru", "uk-slug"), "/ru/blog/ru-slug");
+  assert.equal(await findArticleRedirect("ru", "only-uk"), "/ru/blog");
+  assert.equal(await findArticleRedirect("ru", "collision"), null);
+  for (let n = 0; n < 20; n++) {
+    const slug = `unknown-${n}`;
+    assert.equal(await findArticleRedirect("uk", slug), null);
+    assert.equal(await getArticle("uk", slug), null);
+  }
+  assert.equal(cache.size, 2);
+  assert.equal(calls.length, 2);
+  assert.ok(calls.every(([name]) => name === "GetArticleSitemap"));
+  assert.deepEqual(details, []);
 });
 
-test("other-locale lookup lets a Strapi error through", async () => {
-  const { findArticleInOtherLocale } = setup({
-    detail: () => {
-      throw new Error("Strapi is down");
-    }
-  });
+test("a failed index read throws and does not cache a missing result", async () => {
+  const { findArticleInOtherLocale, findArticleRedirect, getArticle, cache } =
+    setup({
+      answer: () => {
+        throw new Error("Strapi is down");
+      }
+    });
   await assert.rejects(
     findArticleInOtherLocale("uk", "ru-slug"),
     /Strapi is down/
   );
+  await assert.rejects(findArticleRedirect("uk", "ru-slug"), /Strapi is down/);
+  await assert.rejects(getArticle("uk", "uk-slug"), /Strapi is down/);
+  assert.equal(cache.size, 0);
 });
 
-test("malformed slugs miss without querying Strapi", async () => {
-  const { getArticle, findArticleInOtherLocale, details } = setup({
+test("malformed and overlong slugs miss without querying Strapi", async () => {
+  const { getArticle, findArticleInOtherLocale, details, calls } = setup({
+    answer: () =>
+      page([
+        { slug: "a-1-b", localizations: [] },
+        { slug: "a".repeat(200), localizations: [] }
+      ]),
     detail: (_, slug) => article(slug)
   });
   for (const slug of [
@@ -385,7 +425,8 @@ test("malformed slugs miss without querying Strapi", async () => {
     "a_b",
     "%D0%B0",
     "a/b",
-    ""
+    "",
+    "a".repeat(201)
   ]) {
     assert.equal(await getArticle("uk", slug), null, slug);
     assert.deepEqual(await findArticleInOtherLocale("uk", slug), {
@@ -393,7 +434,9 @@ test("malformed slugs miss without querying Strapi", async () => {
     });
   }
   assert.equal(details.length, 0);
+  assert.equal(calls.length, 0);
   assert.equal((await getArticle("uk", "a-1-b")).slug, "a-1-b");
+  assert.equal((await getArticle("uk", "a".repeat(200))).slug, "a".repeat(200));
 });
 
 test("sitemap emits localized blogs only when nonempty and per-article sibling hreflang", () => {

@@ -137,7 +137,7 @@ for (const locale of LOCALES) {
 
   test(`${locale}: footer links, including Instagram, have names`, async () => {
     const { RootFooter } = loadFor(locale, {
-      "@/lib/articles": { listArticlesSafe: async () => [] }
+      "@/lib/articles": { listArticleSitemapSafe: async () => [] }
     })(resolve(src, "componets/templates/RootFooter/index.tsx"));
     const html = renderToStaticMarkup(await RootFooter({ params: { locale } }));
     const found = assertAllNamed(html);
@@ -153,9 +153,9 @@ for (const locale of LOCALES) {
   });
 
   test(`${locale}: the footer shows the blog link only when the locale has articles`, async () => {
-    const footer = async (listArticlesSafe) => {
+    const footer = async (listArticleSitemapSafe) => {
       const { RootFooter } = loadFor(locale, {
-        "@/lib/articles": { listArticlesSafe }
+        "@/lib/articles": { listArticleSitemapSafe }
       })(resolve(src, "componets/templates/RootFooter/index.tsx"));
       return assertAllNamed(
         renderToStaticMarkup(await RootFooter({ params: { locale } }))

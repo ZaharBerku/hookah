@@ -49,12 +49,22 @@ export async function ArticlePage({
           { name: article.title, path: `/${locale}/blog/${article.slug}` }
         ]}
       />
-      <article className="mx-auto max-w-3xl space-y-6">
+      <article data-blog-article className="mx-auto max-w-3xl space-y-6">
         <header className="space-y-3">
           <h1 className="text-3xl font-bold">{article.title}</h1>
           <time dateTime={article.publishedOn} className="text-sm text-muted">
             {formatArticleDate(locale, article.publishedOn)}
           </time>
+          {article.updatedAt.slice(0, 10) >
+            article.publishedOn.slice(0, 10) && (
+            <p className="text-sm text-muted">
+              <time dateTime={article.updatedAt}>
+                {t("updated", {
+                  date: formatArticleDate(locale, article.updatedAt)
+                })}
+              </time>
+            </p>
+          )}
         </header>
         {cover && (
           <Image

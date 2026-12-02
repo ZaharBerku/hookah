@@ -2358,6 +2358,7 @@
     "loading": "Завантаження"
   },
   "Blog": {
+    "updated": "Оновлено {date}",
     "usefulArticles": "Корисні статті",
     "title": "Статті",
     "metaTitle": "Статті про кальяни, вугілля та аксесуари | Hookah Store",

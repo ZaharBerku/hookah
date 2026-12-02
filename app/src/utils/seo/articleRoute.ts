@@ -4,12 +4,13 @@ const MAX_SLUG_LENGTH = 200;
 
 export const ARTICLE_PATH_API = "/api/article-path";
 
-export const isArticleSlug = (slug: string) => ARTICLE_SLUG.test(slug);
+export const isArticleSlug = (slug: string) =>
+  slug.length <= MAX_SLUG_LENGTH && ARTICLE_SLUG.test(slug);
 
 export const parseArticleUrl = (pathname: string) => {
   const [locale, section, slug, ...rest] = pathname.split("/").slice(1);
   if (!LOCALES.includes(locale) || section !== "blog" || rest.length) return;
-  if (!slug || slug.length > MAX_SLUG_LENGTH || !isArticleSlug(slug)) return;
+  if (!slug || !isArticleSlug(slug)) return;
   return { locale, slug };
 };
 

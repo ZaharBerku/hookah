@@ -8,7 +8,7 @@ import { SocialButton } from "@/componets/molecules/SocialButton";
 import { getTranslations } from "next-intl/server";
 import { FC } from "react";
 
-import { listArticlesSafe } from "@/lib/articles";
+import { listArticleSitemapSafe } from "@/lib/articles";
 import { getLocale } from "@/utils/helpers";
 import { Link } from "@/utils/navigation";
 import { NavListType } from "@/utils/types";
@@ -24,7 +24,7 @@ const RootFooter: FC<RootFooterProps> = async ({ params }) => {
   const [t, tA11y, articles] = await Promise.all([
     getTranslations({ locale, namespace: "Nav" }),
     getTranslations({ locale, namespace: "A11y" }),
-    listArticlesSafe(locale)
+    listArticleSitemapSafe(locale)
   ]);
   const infoLinks: NavListType[] = [
     ...t.raw("footerInfo.links"),

@@ -1,16 +1,16 @@
 import { NextRequest, NextResponse } from "next/server";
 
-import { lookupPath } from "@/lib/pathLookup";
+import { isDocumentRequest, lookupPath } from "@/lib/pathLookup";
 import {
   articlePathApiUrl,
   articleRedirectPath,
   parseArticleUrl
 } from "@/utils/seo/articleRoute";
 
-// Client navigations are redirected too: the language switcher keeps the slug.
 // Any failure lets the request through to the page, which answers 404.
 export const articleRedirect = async (request: NextRequest) => {
   if (!["GET", "HEAD"].includes(request.method)) return;
+  if (!isDocumentRequest(request)) return;
   const requested = parseArticleUrl(request.nextUrl.pathname);
   if (!requested) return;
   try {

@@ -1,6 +1,7 @@
 "use client";
 
 import { Icon, Portal } from "@/componets/atoms";
+import { SortSheetButton } from "@/componets/molecules/SortControl";
 import clsx from "clsx";
 import { useTranslations } from "next-intl";
 import { FC, useState, useEffect, useRef } from "react";
@@ -10,11 +11,13 @@ import { Filter } from "../Filter";
 interface StickyFilterBarProps {
   fetchFilterProduct: any;
   defaultPageFilter?: string;
+  sortable?: boolean;
 }
 
 const StickyFilterBar: FC<StickyFilterBarProps> = ({
   fetchFilterProduct,
-  defaultPageFilter
+  defaultPageFilter,
+  sortable
 }) => {
   const t = useTranslations("Filter");
   const [open, setOpen] = useState(false);
@@ -59,7 +62,7 @@ const StickyFilterBar: FC<StickyFilterBarProps> = ({
       >
         <div
           className={clsx(
-            "w-full p-3 relative after:block after:absolute after:left-full  after:w-4 after:bottom-0 after:top-0 before:block before:absolute before:right-full before:w-4 before:bottom-0 before:top-0",
+            "w-full p-3 relative flex justify-between gap-2 after:block after:absolute after:left-full  after:w-4 after:bottom-0 after:top-0 before:block before:absolute before:right-full before:w-4 before:bottom-0 before:top-0",
             isSticky
               ? "bg-white after:bg-white before:bg-white shadow-lg shadow-card-shadow-colo"
               : "bg-transparent after:bg-transparent before:bg-transparent"
@@ -74,6 +77,9 @@ const StickyFilterBar: FC<StickyFilterBarProps> = ({
           >
             {t("title")} <Icon type="SettingIcon" className="w-4 h-4" />
           </button>
+          {sortable && (
+            <SortSheetButton fetchFilterProduct={fetchFilterProduct} />
+          )}
         </div>
       </div>
       <Portal>

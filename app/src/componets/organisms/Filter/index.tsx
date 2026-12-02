@@ -30,6 +30,7 @@ import {
   brandFiltersForPage,
   withBrandOptions
 } from "@/utils/catalog/filterBrands";
+import { SORT_PARAM } from "@/utils/catalog/sort";
 import { usePathname } from "@/utils/navigation";
 
 import { FilterSkeleton } from "./FilterSkeleton";
@@ -150,7 +151,14 @@ const FilterForm = ({ data, isMobile, initialValues }: any) => {
 
   const handleResetForm = () => {
     setValues({});
-    window.history.pushState(null, "", window.location.pathname);
+    const sort = new URLSearchParams(window.location.search).get(SORT_PARAM);
+    window.history.pushState(
+      null,
+      "",
+      sort
+        ? `${window.location.pathname}?${SORT_PARAM}=${encodeURIComponent(sort)}`
+        : window.location.pathname
+    );
     window.scrollTo(0, 0);
     submitForm();
   };

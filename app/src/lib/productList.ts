@@ -11,6 +11,7 @@ import {
   parseListPage
 } from "@/utils/catalog/filters";
 import { fetchProductPage, listSplit } from "@/utils/catalog/productPage";
+import { DEFAULT_SORT, SORT_PARAM, parseSort } from "@/utils/catalog/sort";
 import { getLocale } from "@/utils/helpers";
 
 export type ListSearchParams = Record<string, string | string[] | undefined>;
@@ -49,6 +50,7 @@ const loadInitialList = async ({
 }: InitialProductListInput) => {
   let timer: ReturnType<typeof setTimeout> | undefined;
   const page = parseListPage(searchParams?.page);
+  const sort = query ? DEFAULT_SORT : parseSort(searchParams?.[SORT_PARAM]);
   try {
     const currentLocale = getLocale({ locale });
     const filters = buildListFilters({
@@ -63,7 +65,8 @@ const loadInitialList = async ({
         filters,
         page,
         query,
-        split: listSplit(route.category)
+        split: listSplit(route.category, sort),
+        sort
       }),
       new Promise<null>((resolve) => {
         timer = setTimeout(() => resolve(null), timeoutMs);
@@ -76,7 +79,7 @@ const loadInitialList = async ({
       return null;
     }
     return {
-      key: listKey(currentLocale, filters),
+      key: listKey(currentLocale, filters, sort),
       products: result.products,
       pagination: result.pagination
     };
@@ -98,6 +101,7 @@ export const getInitialProductList = async (
 // Only a clean page URL is its own canonical; filtered lists point at the
 // unfiltered first page.
 export const canonicalListPage = (searchParams: ListSearchParams = {}) =>
-  Object.keys(parseFilterParams(toEntries(searchParams))).length
+  Object.keys(parseFilterParams(toEntries(searchParams))).length ||
+  parseSort(searchParams[SORT_PARAM]) !== DEFAULT_SORT
     ? 1
     : parseListPage(searchParams.page);

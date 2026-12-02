@@ -12,6 +12,7 @@ import clsx from "clsx";
 import { Formik, FormikValues, useFormikContext } from "formik";
 import { useLocale, useTranslations } from "next-intl";
 import Image, { type StaticImageData } from "next/image";
+import { useSearchParams } from "next/navigation";
 import {
   FC,
   useEffect,
@@ -40,6 +41,7 @@ import {
   listKey
 } from "@/utils/catalog/filters";
 import { fetchProductPage, listSplit } from "@/utils/catalog/productPage";
+import { SORT_PARAM, currentSort, parseSort } from "@/utils/catalog/sort";
 import { getLocale } from "@/utils/helpers";
 import { CategoryType } from "@/utils/types";
 
@@ -208,6 +210,8 @@ const BrandPage: FC<BrandPageProps> = ({
 }) => {
   const initialVariables = useGetAllSearchParams();
   const locale = useLocale();
+  const initialSort = parseSort(useSearchParams().getAll(SORT_PARAM));
+  const listSort = currentSort;
   const [serverList] = useState(() =>
     initialList?.key ===
     listKey(
@@ -217,7 +221,8 @@ const BrandPage: FC<BrandPageProps> = ({
         type,
         brandSlug: slugBrand,
         urlFilters: initialVariables
-      })
+      }),
+      initialSort
     )
       ? initialList
       : null
@@ -249,7 +254,8 @@ const BrandPage: FC<BrandPageProps> = ({
     const currentLocale = getLocale({ locale } as { locale: "uk" | "ru" });
     const next = await fetchProductPage({
       run: runQuery,
-      split: listSplit(category),
+      split: listSplit(category, listSort()),
+      sort: listSort(),
       locale: currentLocale,
       filters: {
         ...initialVariables,
@@ -278,7 +284,8 @@ const BrandPage: FC<BrandPageProps> = ({
       try {
         const next = await fetchProductPage({
           run: runQuery,
-          split: listSplit(category),
+          split: listSplit(category, listSort()),
+          sort: listSort(),
           locale: currentLocale,
           filters: {
             category: { name: { eq: category } },
@@ -347,6 +354,7 @@ const BrandPage: FC<BrandPageProps> = ({
         {slugBrand === "swipe" && <SwipeWeightList />}
         <WrapperProductWithFilter
           fetchFilterProduct={handleFetchFilterProduct}
+          sortable
           defaultPageFilter={defaultPageFilter}
         >
           {isLoadingProducts || !products ? (

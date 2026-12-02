@@ -13,6 +13,7 @@ import LikeIcon from "./like.svg";
 import NovaIcon from "./nova-logo.svg";
 import SearchIcon from "./search.svg";
 import SettingIcon from "./setting.svg";
+import SortIcon from "./sort.svg";
 import SpinnerIcon from "./spinner.svg";
 
 export default {
@@ -31,5 +32,6 @@ export default {
   CheckIcon,
   InstagramIcon,
   SettingIcon,
+  SortIcon,
   NovaIcon
 };

@@ -86,7 +86,6 @@ export default async function CoalProduct({
         ? "https://schema.org/InStock"
         : "https://schema.org/OutOfStock",
       url: productUrl,
-      priceValidUntil: "2025-12-31",
       hasMerchantReturnPolicy: {
         "@type": "MerchantReturnPolicy",
         returnPolicyCategory: "https://schema.org/Refund"

@@ -4,9 +4,8 @@ import { test } from "node:test";
 
 import { createLoader, src } from "./support/load-tsx.mjs";
 
-const { markdownSummary, productMetaDescription } = createLoader({})(
-  resolve(src, "utils/seo/productDescription.ts")
-);
+const { markdownSummary, plainTextSummary, productMetaDescription } =
+  createLoader({})(resolve(src, "utils/seo/productDescription.ts"));
 
 const aroma = [
   "## Шахта кальяну Aroma Mike Журавлинний — висока шахта для м'якого охолодженого диму",
@@ -74,4 +73,39 @@ test("the template is used when a product has no description", () => {
     productMetaDescription({ descriptionMarkdown: aroma }, "template"),
     "template"
   );
+});
+
+test("markdown structure is read by the parser, not by blank lines", () => {
+  assert.equal(markdownSummary("## Title\nHookah text."), "Hookah text.");
+  assert.equal(
+    markdownSummary("Hookah text.\n- Height 57 cm\n- Steel"),
+    "Hookah text."
+  );
+  assert.equal(markdownSummary("Title\n=====\n\nHookah text."), "Hookah text.");
+  assert.equal(
+    markdownSummary("~~~\ncode\n\nmore code\n~~~\n\nHookah text."),
+    "Hookah text."
+  );
+  assert.equal(
+    markdownSummary("> quote\n\n1. one\n\n2. two\n\nHookah text."),
+    "Hookah text."
+  );
+});
+
+test("literal underscores, asterisks and entities survive", () => {
+  assert.equal(markdownSummary("Model X_Pro, 2*2 cm."), "Model X_Pro, 2*2 cm.");
+  assert.equal(
+    markdownSummary("Hookah &amp; bowls, **steel**."),
+    "Hookah & bowls, steel."
+  );
+  assert.equal(
+    plainTextSummary("Hookah<br>set &amp; bowls_x 2*2."),
+    "Hookah set & bowls_x 2*2."
+  );
+});
+
+test("a cut keeps whole words when there is any space", () => {
+  const text = `${"a".repeat(30)} ${"b".repeat(200)}`;
+  assert.equal(markdownSummary(text), `${"a".repeat(30)}…`);
+  assert.equal(markdownSummary("c".repeat(200)).length, 160);
 });

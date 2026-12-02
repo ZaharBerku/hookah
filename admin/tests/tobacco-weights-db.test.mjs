@@ -482,7 +482,7 @@ describe("tobacco weights on Strapi 5", { skip: SKIP_REASON }, () => {
       await db("products").where({ document_id: second.documentId, locale: "uk" }).update({ product_od_id: 990001 });
       const reply = await call({ productDocumentId: second.documentId, tobaccoDocumentId: tobacco.documentId });
       const result = reply.result.structuredContent;
-      assert.equal(result.changed, false, JSON.stringify(result));
+      assert.equal(result.changed, true, "a key repair is a change");
       assert.match(result.message, /group keys were repaired/);
       const uk = result.locales.find((entry) => entry.locale === "uk");
       assert.deepEqual([uk.before.productOdId, uk.after.productOdId], [990001, keys.uk]);
@@ -584,7 +584,7 @@ describe("tobacco weights on Strapi 5", { skip: SKIP_REASON }, () => {
       const handler = buildTool(z).createHandler(strapi, {});
       const result = await handler({ args: { productDocumentId: product.documentId, tobaccoDocumentId: t2.documentId } });
       assert.equal(result.isError, true);
-      assert.match(result.structuredContent.message, /cannot publish/);
+      assert.match(result.structuredContent.message, /needs both the update and the publish permission/);
       assert.deepEqual(await rowsOf(product.documentId), before);
     });
 
@@ -644,6 +644,60 @@ describe("tobacco weights on Strapi 5", { skip: SKIP_REASON }, () => {
       assert.deepEqual([...new Set(rows.map((row) => row.tobacco))], [to.documentId]);
     });
 
+    test("the tool gives up with busy when another transaction holds the product, and that transaction keeps its stock change", async () => {
+      const t1 = await createTobacco("Tool Busy 1", [50]);
+      const t2 = await createTobacco("Tool Busy 2", [50]);
+      const product = await createTobaccoProduct("Tool Busy 50 гр.", t1, 50);
+      const holder = await db.transaction();
+      await holder("products").where("document_id", product.documentId).update({ number_of: 3, stock_base: 3 });
+      const started = Date.now();
+      const reply = await call({ productDocumentId: product.documentId, tobaccoDocumentId: t2.documentId });
+      const waited = Date.now() - started;
+      await holder.commit();
+      assert.equal(reply.result.isError, true, JSON.stringify(reply));
+      assert.match(reply.result.structuredContent.message, /^Busy: .*Nothing was written; try again/);
+      assert.ok(waited >= 2500 && waited < 9000, `${waited} ms`);
+      const rows = await rowsOf(product.documentId);
+      assert.deepEqual([...new Set(rows.map((row) => row.numberOf))], [3]);
+      assert.deepEqual([...new Set(rows.map((row) => row.tobacco))], [t1.documentId]);
+    });
+
+    test("every locale the regroup touches is reported, also one where the product has no row", async () => {
+      const target = await createTobacco("Tool Locale target", [100]);
+      const sibling = await createTobaccoProduct("Tool Locale sibling 100 гр.", target, 100);
+      const stale = await createTobaccoProduct("Tool Locale stale 100 гр.", target, 100);
+      await db("products").where({ document_id: stale.documentId, locale: "ru" }).update({ product_od_id: 990002 });
+      const ukOnly = await products().create({
+        locale: "uk",
+        data: {
+          name: "Tool Locale uk only 50 гр.",
+          slug: slugOf("Tool Locale uk only"),
+          price: 1,
+          numberOf: 2,
+          previewImage: image.id,
+          category: tobaccoCategory.documentId,
+          product: tobaccoZone(await createTobacco("Tool Locale source", [50]), 50),
+        },
+        status: "published",
+      });
+      const siblingKeys = await keyPair(sibling.documentId);
+      const reply = await call({ productDocumentId: ukOnly.documentId, tobaccoDocumentId: target.documentId });
+      assert.notEqual(reply.result?.isError, true, JSON.stringify(reply));
+      const ru = reply.result.structuredContent.locales.find((entry) => entry.locale === "ru");
+      assert.deepEqual(ru, {
+        locale: "ru",
+        published: false,
+        before: null,
+        after: null,
+        groupKey: siblingKeys.ru,
+        otherProductsRekeyed: [stale.documentId],
+      });
+      assert.deepEqual(await keysOf(stale.documentId, "ru"), [siblingKeys.ru]);
+      const uk = reply.result.structuredContent.locales.find((entry) => entry.locale === "uk");
+      assert.equal(uk.after.tobacco, target.documentId);
+      assert.equal(uk.groupKey, Math.min(siblingKeys.uk, uk.before.productOdId));
+    });
+
     test("a token that cannot publish is refused before anything is written", async () => {
       const readOnly = await mcpToken(["read", "update"]);
       const t1 = await createTobacco("Tool Pear 1", [50]);
@@ -652,7 +706,7 @@ describe("tobacco weights on Strapi 5", { skip: SKIP_REASON }, () => {
       const before = await rowsOf(product.documentId);
       const reply = await call({ productDocumentId: product.documentId, tobaccoDocumentId: t2.documentId }, readOnly);
       assert.equal(reply.result.isError, true);
-      assert.match(reply.result.structuredContent.message, /cannot publish/);
+      assert.match(reply.result.structuredContent.message, /needs both the update and the publish permission/);
       assert.deepEqual(await rowsOf(product.documentId), before);
     });
   });

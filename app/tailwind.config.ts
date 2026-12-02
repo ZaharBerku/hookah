@@ -257,6 +257,15 @@ const config: Config = {
       strokeWidth: {
         "3": "3px",
         "4": "4px"
+      },
+      keyframes: {
+        "sheet-up": {
+          from: { transform: "translateY(100%)" },
+          to: { transform: "translateY(0)" }
+        }
+      },
+      animation: {
+        "sheet-up": "sheet-up 0.25s cubic-bezier(0.32, 0.72, 0, 1)"
       }
     }
   },

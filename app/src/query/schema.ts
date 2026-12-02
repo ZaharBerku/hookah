@@ -193,6 +193,7 @@ export const GET_SITEMAP_PRODUCTS_QUERY = gql`
       meta {
         pagination {
           pageCount
+          total
         }
       }
     }
@@ -215,6 +216,7 @@ export const GET_SITEMAP_TRANSLATIONS_QUERY = gql`
       meta {
         pagination {
           pageCount
+          total
         }
       }
     }

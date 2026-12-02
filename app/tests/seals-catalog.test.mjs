@@ -29,7 +29,17 @@ const messages = Object.fromEntries(
 mocks.set("@/utils/seo/sitemapLastmod", {
   listingEntry: (_index, locale, path) => ({ locale, path })
 });
-const entries = load(resolve(src, "app/sitemapTypes.ts")).default({});
+const entries = load(resolve(src, "app/sitemapTypes.ts")).default(
+  {},
+  brands.map(([slug]) => ({
+    attributes: {
+      compositeId: `product-${slug}`,
+      category: { data: { attributes: { name: "accessory" } } },
+      type: { data: { attributes: { slugType: type } } },
+      brand: { data: { attributes: { slug } } }
+    }
+  }))
+);
 
 test("seals have a menu entry with their brands in both languages", () => {
   for (const locale of ["uk", "ru"]) {

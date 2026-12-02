@@ -150,7 +150,7 @@ test("URLs without a known date have no lastmod instead of the current time", as
   const entries = await sitemap();
   assert.equal(lastmodOf(entries, "/uk/tobacco"), undefined);
   assert.equal(lastmodOf(entries, "/uk/tobacco/molfar"), undefined);
-  assert.equal(lastmodOf(entries, "/uk/accessory/shlangi"), undefined);
+  assert.ok(!entries.some(({ url }) => url === `${BASE}/uk/accessory/shlangi`));
   const now = Date.now();
   for (const { lastModified } of entries) {
     if (lastModified) assert.ok(now - lastModified.getTime() > 60_000);
@@ -280,4 +280,70 @@ test("an empty Strapi answer fails the sitemap without being cached", async (t) 
   const requestsAfterHealthy = requests.length;
   assert.deepEqual(await render(), healthy);
   assert.equal(requests.length, requestsAfterHealthy);
+});
+
+test("the sitemap derives populated subtype and brand paths even without dates", async (t) => {
+  const products = [
+    product({
+      id: "1",
+      category: "accessory",
+      type: "kolbi",
+      brand: "2x2-hookah"
+    }),
+    product({
+      id: "2",
+      category: "accessory",
+      type: "chasha",
+      brand: "2x2-hookah"
+    }),
+    product({
+      id: "3",
+      category: "accessory",
+      type: "chasha",
+      brand: "2x2-hookah"
+    }),
+    product({ id: "4", category: "coal", type: "kokosove", brand: "unity" })
+  ];
+  for (const { attributes } of products) {
+    for (const relation of [
+      attributes.category,
+      attributes.type,
+      attributes.brand
+    ]) {
+      delete relation.data.attributes.updatedAt;
+    }
+  }
+  const { sitemap } = loadSitemap(t, {
+    fetchData: async (query) => ({
+      products: {
+        data:
+          query.definitions[0].name.value === "GetSitemapProducts"
+            ? products
+            : [],
+        meta: { pagination: { pageCount: 1 } }
+      }
+    })
+  });
+  const entries = await sitemap();
+  for (const locale of ["uk", "ru"]) {
+    for (const path of [
+      "accessory/kolbi",
+      "accessory/kolbi/2x2-hookah",
+      "accessory/chasha",
+      "accessory/chasha/2x2-hookah",
+      "coal/kokosove",
+      "coal/kokosove/unity"
+    ]) {
+      const matches = entries.filter(
+        ({ url }) => url === `${BASE}/${locale}/${path}`
+      );
+      assert.equal(matches.length, 1, path);
+      assert.equal(matches[0].lastModified, undefined);
+    }
+    assert.ok(
+      !entries.some(
+        ({ url }) => url === `${BASE}/${locale}/accessory/mundshtuki`
+      )
+    );
+  }
 });

@@ -237,59 +237,6 @@ const setUpProductPage = (category) => {
   return { ...context, renders };
 };
 
-const loadProductPage = (category, server) =>
-  createLoader({
-    "@/lib/server": server,
-    "@/componets/pages": {
-      HookahProductPage: () => null,
-      AccessoryProductPage: () => null,
-      TobaccoProductPage: () => null
-    },
-    "@/componets/molecules": { Head: () => null },
-    "@/utils/helpers": {
-      getLocale: ({ locale }) => locale,
-      isInStock: () => true
-    },
-    "next-intl/server": {
-      getTranslations: async () => (key) => key,
-      unstable_setRequestLocale: () => {}
-    }
-  })(join(src, PRODUCT_PAGES[category]));
-
-for (const category of Object.keys(PRODUCT_PAGES)) {
-  test(`${category} page and its metadata ask Strapi once per generation`, async () => {
-    const { calls, render, answerWith } = setUp();
-    const answerStrapi = globalThis.fetch;
-    globalThis.fetch = async (...args) => {
-      await new Promise((resolve) => setTimeout(resolve, 20));
-      return answerStrapi(...args);
-    };
-    answerWith(() => productAnswer(category));
-    // Two copies of lib/server, as the page and its metadata can get in a build.
-    const copy = () =>
-      createLoader({
-        "@/utils/helpers": { getLocale: ({ locale }) => locale ?? "uk" }
-      })(join(src, "lib/server.tsx"));
-    const metadataPage = loadProductPage(category, copy());
-    const contentPage = loadProductPage(category, copy());
-    const args = {
-      params: {
-        locale: "uk",
-        type: "kokosove",
-        brand: "brand",
-        [`${category}Id`]: "1-product"
-      }
-    };
-    await render(() =>
-      Promise.all([
-        metadataPage.generateMetadata(args),
-        contentPage.default(args)
-      ])
-    );
-    assert.equal(calls.length, 1);
-  });
-}
-
 test("a missing product is cached as not found until the catalog is refreshed", async () => {
   const { renders, answerWith, calls, incrementalCache } =
     setUpProductPage("tobacco");
@@ -367,24 +314,36 @@ const sourceFiles = walk(src)
   .filter((path) => /\.(ts|tsx)$/.test(path))
   .map(rel);
 
-test("every route bundle reaches the same cache entry for the same data", async () => {
+test("equal catalog data shares one key in every route and different data never does", async () => {
   setUp();
   const keys = [];
-  const loader = createLoader({
+  const server = createLoader({
     "@/utils/helpers": { getLocale: ({ locale }) => locale ?? "uk" },
     "next/cache": {
       unstable_cache: (cb, keyParts) => {
+        assert.equal(keyParts.length, 1);
         keys.push(`${cb.toString()}-${keyParts.join(",")}`);
         return cb;
       }
     }
-  });
-  const server = loader(join(src, "lib/server.tsx"));
-  await server.cachedQuery({ query: QUERY, variables: { locale: "uk" } });
-  await server.cachedCatalog(["list"], async () => 1);
-  await server.cachedCatalog(["list"], async () => 2);
-  assert.equal(new Set(keys.slice(1)).size, 1);
+  })(join(src, "lib/server.tsx"));
+  const query = (variables) => server.cachedQuery({ query: QUERY, variables });
+  await query({ locale: "uk", slug: "molfar" });
+  await query({ locale: "uk", slug: "molfar" });
+  await query({ locale: "ru", slug: "molfar" });
+  await query({ locale: "uk", slug: "darkside" });
+  await server.cachedQuery({ query: OTHER_QUERY, variables: { locale: "uk" } });
+  await query({ locale: "uk" });
+  await server.cachedCatalog(["a,b"], async () => 1);
+  await server.cachedCatalog(["a", "b"], async () => 2);
+  await server.cachedCatalog(["list"], async () => 3);
+  await server.cachedCatalog(["list"], async () => 4);
+
   assert.ok(keys.every((key) => key.startsWith("strapi-catalog-")));
+  assert.equal(keys[0], keys[1]);
+  assert.equal(keys[8], keys[9]);
+  const distinct = [0, 2, 3, 4, 5, 6, 7, 8].map((i) => keys[i]);
+  assert.equal(new Set(distinct).size, distinct.length);
 });
 
 test("no Strapi data is cached with a time limit", () => {

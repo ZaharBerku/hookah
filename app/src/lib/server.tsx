@@ -51,31 +51,14 @@ const cacheKey = (parts: string[]) => [
   ...parts
 ];
 
-// A page and its metadata miss the cache together, possibly from two copies of
-// this module, so the request in flight is shared through the process global.
-const inFlight: Map<string, Promise<unknown>> = ((
-  global as any
-).__strapiCatalogInFlight ??= new Map());
-
-const sharedLoad = <T,>(id: string, load: () => Promise<T>): Promise<T> => {
-  const pending = inFlight.get(id);
-  if (pending) return pending as Promise<T>;
-  const promise = load().finally(() => inFlight.delete(id));
-  inFlight.set(id, promise);
-  return promise;
-};
-
 // unstable_cache also keys on the callback's source, which minification makes
 // different in every route bundle; a fixed source lets all routes share one entry.
-const catalogCache = <T,>(key: string[], load: () => Promise<T>) => {
-  const parts = cacheKey(key);
-  const cached = () => sharedLoad(JSON.stringify(parts), load);
-  return unstable_cache(
-    Object.assign(cached, { toString: () => "strapi-catalog" }),
-    parts,
+const catalogCache = <T,>(key: string[], load: () => Promise<T>) =>
+  unstable_cache(
+    Object.assign(() => load(), { toString: () => "strapi-catalog" }),
+    [JSON.stringify(cacheKey(key))],
     CACHE_OPTIONS
   )();
-};
 
 // unstable_cache stores only resolved values, so a failed request is never cached.
 export const cachedQuery = async ({

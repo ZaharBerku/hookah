@@ -25,6 +25,10 @@ import toast from "react-hot-toast";
 
 import { useGetAllSearchParams, useStores } from "@/hooks";
 import { useDialogFocus } from "@/hooks/useDialogFocus";
+import {
+  brandFiltersForPage,
+  withBrandOptions
+} from "@/utils/catalog/filterBrands";
 import { usePathname } from "@/utils/navigation";
 
 import { FilterSkeleton } from "./FilterSkeleton";
@@ -189,11 +193,14 @@ const Filter: FC<FilterProps> = ({
   const isDrawer = Boolean(onClose) && open !== undefined;
   useDialogFocus(drawerRef, Boolean(isDrawer && open), onClose);
 
+  const page = defaultPageFilter || pathname;
   const { data, loading } = useQuery(GET_FILTER_QUERY, {
     variables: {
       locale: localization.locale,
-      page: defaultPageFilter || pathname
-    }
+      page,
+      brandFilters: brandFiltersForPage(page)
+    },
+    errorPolicy: "all"
   });
 
   const debouncedFetch = useCallback(
@@ -227,11 +234,16 @@ const Filter: FC<FilterProps> = ({
     return <FilterSkeleton />;
   }
 
-  const currentFilter = data?.filters?.data?.at(0)?.attributes?.filter;
+  const storedFilter = data?.filters?.data?.at(0)?.attributes?.filter;
 
-  if (!currentFilter) {
+  if (!storedFilter) {
     return null;
   }
+
+  const currentFilter = withBrandOptions(
+    storedFilter,
+    data?.brands?.data?.map(({ attributes }: any) => attributes)
+  );
 
   return (
     <div

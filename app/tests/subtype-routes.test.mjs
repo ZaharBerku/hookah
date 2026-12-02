@@ -51,16 +51,17 @@ const loadRoute = (
       return { data: brands(variables), loading: false };
     }
     if (failList) throw new Error("Strapi unavailable");
+    const filteredTotal = variables.filters?.price ? 0 : total;
     return {
       data: {
         products: {
           data: [],
           meta: {
             pagination: {
-              total,
+              total: filteredTotal,
               page: 1,
               pageSize: 24,
-              pageCount: total ? 1 : 0
+              pageCount: filteredTotal ? 1 : 0
             }
           }
         },
@@ -135,6 +136,41 @@ for (const [category, type] of [
           })
         );
       }
+    }
+  });
+}
+
+for (const [category, type, brandPage] of [
+  ["accessory", "mundshtuki", false],
+  ["coal", "kokosove", false],
+  ["accessory", "chasha", true],
+  ["coal", "kokosove", true],
+  ["hookah", undefined, true],
+  ["tobacco", undefined, true]
+]) {
+  test(`${category}/${type ?? ""}${brandPage ? "/[brand]" : ""} only noindexes a genuinely empty listing`, async () => {
+    for (const locale of ["uk", "ru"]) {
+      const params = { locale, type, brand: "yahya" };
+      const empty = loadRoute(category, type, { brandPage, total: 0 });
+      const input = { params, searchParams: {} };
+      assert.deepEqual((await empty.generateMetadata(input)).robots, {
+        index: false,
+        follow: true
+      });
+      assert.ok(await empty.default(input));
+      const nonempty = loadRoute(category, type, { brandPage });
+      assert.equal((await nonempty.generateMetadata(input)).robots, undefined);
+      assert.equal(
+        (
+          await nonempty.generateMetadata({
+            params,
+            searchParams: { "price.gt": "99999" }
+          })
+        ).robots,
+        undefined
+      );
+      const failed = loadRoute(category, type, { brandPage, failList: true });
+      assert.equal((await failed.generateMetadata(input)).robots, undefined);
     }
   });
 }

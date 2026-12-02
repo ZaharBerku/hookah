@@ -6,6 +6,7 @@ import { GET_TYPES_BY_SLUG_QUERY } from "@/query/type";
 import { getTranslations } from "next-intl/server";
 
 import { listPageText } from "@/lib/listPageText";
+import { getListingRobots } from "@/lib/listingRobots";
 import {
   type ListSearchParams,
   canonicalListPage,
@@ -105,6 +106,11 @@ export async function generateMetadata({
   return {
     title,
     description,
+    robots: await getListingRobots({
+      locale,
+      category: Category.ACCESSORY,
+      type: params.type
+    }),
     alternates: buildAlternates(
       locale,
       `accessory/${params.type}`,

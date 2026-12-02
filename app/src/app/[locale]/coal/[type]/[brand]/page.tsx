@@ -8,6 +8,7 @@ import { notFound } from "next/navigation";
 
 import { getBrandTexts } from "@/lib/brandTexts";
 import { listPageText } from "@/lib/listPageText";
+import { getListingRobots } from "@/lib/listingRobots";
 import {
   type ListSearchParams,
   canonicalListPage,
@@ -140,6 +141,12 @@ export async function generateMetadata({
   return {
     title,
     description,
+    robots: await getListingRobots({
+      locale,
+      category: Category.COAL,
+      type: params.type,
+      brandSlug: params.brand
+    }),
     alternates: buildAlternates(
       locale,
       `coal/${params.type}/${params.brand}`,

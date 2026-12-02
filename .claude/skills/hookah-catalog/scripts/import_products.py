@@ -11,6 +11,7 @@ the spec in <spec>.state.json.
 """
 import json
 import os
+import random
 import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
@@ -23,6 +24,13 @@ CATEGORIES = {
     "accessory": "bwhf0cwyummfigyoe25qf6bz",
 }
 REQUIRED_DETAILS_LOCALES = ("uk", "ru")
+MAX_LIKES = 40
+LIKES_MEAN = 8
+
+
+def random_likes():
+    """1..40, mostly single digits; 40 comes up for well under 1% of products."""
+    return min(MAX_LIKES, 1 + int(random.expovariate(1 / LIKES_MEAN)))
 
 
 def fail(message):
@@ -141,7 +149,7 @@ def main():
                 continue
             stock = int(variant.get("stock", 0))
             common = {
-                "likes": 0, "price": variant["price"], "discount": str(variant.get("discount", "0")),
+                "likes": variant.get("likes") or random_likes(), "price": variant["price"], "discount": str(variant.get("discount", "0")),
                 "numberOf": stock, "stockBase": stock, "country": variant.get("country", "Ukraine"),
                 "category": CATEGORIES[category], "brand": spec["brand"],
                 "previewImage": media[variant["previewImage"]],

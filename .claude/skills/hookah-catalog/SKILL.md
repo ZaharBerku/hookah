@@ -111,7 +111,11 @@ Brand pages read texts through `app/src/lib/brandTexts.ts`; without texts they f
   anodized-aluminum, polyacetal, plastic, wood, `diffuser` true if the kit has a diffuser.
 - Tobacco entity: `strength` light/medium/heavy, `tasteChart` `{sour, spicy, freshness, sweetness}`,
   `tastes` and `weights` relations. Coal entity: `type`, `size`, `weight`, `quantity` enums.
-- `country` enum: Ukraine, China, USA, Germany, Turkey, Indonesia. `likes` 0, `discount` "0".
+- `country` enum: Ukraine, China, USA, Germany, Turkey, Indonesia. `discount` "0".
+- `likes`: every new product gets a random 1–40, the same number in uk and ru. Most land in single digits
+  and 40 is very rare (well under 1%). `import_products.py` draws it as `min(40, 1 + int(expovariate(1/8)))`
+  unless the variant sets `likes`. When adding products by hand or with another script, use the same rule,
+  never 0.
 
 ## descriptionMarkdown format
 

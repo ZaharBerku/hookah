@@ -44,5 +44,6 @@ export const pages = [
   "chasha",
   "shlangi",
   "shhipczi",
+  "ushhilnyuvachi",
   "accessory"
 ];

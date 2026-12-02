@@ -1,0 +1,110 @@
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import { resolve } from "node:path";
+import { test } from "node:test";
+
+import { load, mocks, src } from "./helpers/load-ts.mjs";
+
+const type = "ushhilnyuvachi";
+const path = `accessory/${type}`;
+const brands = [
+  ["yahya", "YAHYA"],
+  ["hornet", "Hornet"],
+  ["kaya", "Kaya"]
+];
+
+const messages = Object.fromEntries(
+  ["uk", "ru"].map((locale) => [
+    locale,
+    JSON.parse(
+      readFileSync(
+        new URL(`../messages/${locale}.json`, import.meta.url),
+        "utf8"
+      )
+    )
+  ])
+);
+
+mocks.set("@/utils/seo/sitemapLastmod", {
+  listingEntry: (_index, locale, path) => ({ locale, path })
+});
+const entries = load(resolve(src, "app/sitemapTypes.ts")).default({});
+
+test("seals have a menu entry with their brands in both languages", () => {
+  for (const locale of ["uk", "ru"]) {
+    const accessories = messages[locale].Nav.menu.find(
+      ({ link }) => link === "/accessory"
+    );
+    const seals = accessories.list.find(({ link }) => link === `/${path}`);
+    assert.ok(seals, locale);
+    assert.equal(seals.name, messages[locale].Breadcrumb[type]);
+    assert.deepEqual(
+      seals.list,
+      brands.map(([slug, name]) => ({ name, link: `/${path}/${slug}` }))
+    );
+  }
+});
+
+test("the seals page and its brand pages are in the sitemap", () => {
+  for (const locale of ["uk", "ru"]) {
+    assert.deepEqual(
+      entries
+        .filter(
+          (entry) =>
+            entry.locale === locale &&
+            (entry.path === path || entry.path.startsWith(`${path}/`))
+        )
+        .map((entry) => entry.path)
+        .sort(),
+      [path, ...brands.map(([slug]) => `${path}/${slug}`)].sort()
+    );
+  }
+});
+
+test("the breadcrumb knows the seals type", () => {
+  const { pages } = load(resolve(src, "utils/variables/index.ts"));
+  assert.ok(pages.includes(type));
+});
+
+test("seals and their brands have localized titles and FAQ", () => {
+  for (const locale of ["uk", "ru"]) {
+    const texts = messages[locale].Accessory.Types[type];
+    assert.ok(texts.Metadata.title.trim());
+    assert.ok(texts.Metadata.description.trim());
+    assert.ok(texts.title.trim());
+    assert.ok(texts.faq.length >= 3);
+    assert.match(texts.Brands.description, /\{name\}/);
+    assert.deepEqual(
+      Object.keys(texts.Brands)
+        .filter((key) => key !== "description")
+        .sort(),
+      brands.map(([slug]) => slug).sort()
+    );
+
+    for (const [slug, name] of brands) {
+      const brand = texts.Brands[slug];
+      assert.ok(brand.Metadata.title.includes(name));
+      assert.ok(brand.title.includes(name));
+      assert.ok(brand.faq.length >= 3 && brand.faq.length <= 4);
+    }
+
+    const titles = [
+      texts.Metadata.title,
+      ...brands.map(([slug]) => texts.Brands[slug].Metadata.title)
+    ];
+    assert.equal(new Set(titles).size, titles.length);
+    const faqs = [
+      ...texts.faq,
+      ...brands.flatMap(([slug]) => texts.Brands[slug].faq)
+    ];
+    for (const item of faqs) {
+      assert.ok(item.title.trim());
+      assert.ok(item.subtitle.trim());
+    }
+    assert.equal(new Set(faqs.map(({ title }) => title)).size, faqs.length);
+    assert.equal(
+      new Set(faqs.map(({ subtitle }) => subtitle)).size,
+      faqs.length
+    );
+  }
+});

@@ -116,6 +116,18 @@ const flattenFilters = (value: unknown, prefix: string): [string, string][] => {
     : [[prefix, String(value)]];
 };
 
+const canonical = (value: unknown): unknown =>
+  isOwnObject(value)
+    ? Object.keys(value)
+        .sort()
+        .map((key) => [key, canonical(value[key])])
+    : Array.isArray(value)
+      ? value.map(canonical)
+      : value;
+
+export const sameFilters = (a: ListFilters, b: ListFilters) =>
+  JSON.stringify(canonical(a)) === JSON.stringify(canonical(b));
+
 export const withFilterParams = (search: string, filters: ListFilters) => {
   const params = new URLSearchParams(search);
   for (const key of Array.from(params.keys())) {

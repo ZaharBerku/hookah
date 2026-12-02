@@ -31,7 +31,11 @@ import {
   brandFiltersForPage,
   withBrandOptions
 } from "@/utils/catalog/filterBrands";
-import { withFilterParams } from "@/utils/catalog/filters";
+import {
+  parseFilterParams,
+  sameFilters,
+  withFilterParams
+} from "@/utils/catalog/filters";
 import { usePathname } from "@/utils/navigation";
 
 import { FilterSkeleton } from "./FilterSkeleton";
@@ -220,10 +224,14 @@ const Filter: FC<FilterProps> = ({
   );
 
   const applyInUrl = (values: FormikValues) => {
-    const search = withFilterParams(window.location.search, values).toString();
-    const url = `${window.location.pathname}${search ? `?${search}` : ""}`;
+    const params = withFilterParams(window.location.search, values);
     onClose && onClose();
-    if (url === `${window.location.pathname}${window.location.search}`) return;
+    const applied = parseFilterParams(
+      new URLSearchParams(window.location.search)
+    );
+    if (sameFilters(parseFilterParams(params), applied)) return;
+    const search = params.toString();
+    const url = `${window.location.pathname}${search ? `?${search}` : ""}`;
     window.history.pushState(null, "", url);
     window.scrollTo(0, 0);
   };
@@ -247,7 +255,7 @@ const Filter: FC<FilterProps> = ({
     };
   }, [open]);
 
-  if (loading && isDesktopFilter) {
+  if (loading && isDesktopFilter && !storedFilter) {
     return <FilterSkeleton />;
   }
 

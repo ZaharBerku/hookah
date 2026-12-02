@@ -11,6 +11,7 @@ const {
   buildListFilters,
   listKey,
   parseFilterParams,
+  sameFilters,
   withFilterParams
 } = createLoader({})(resolve(src, "utils/catalog/filters.ts"));
 const productSchema = fileURLToPath(
@@ -188,4 +189,22 @@ test("applying filters rewrites only the filter params of the URL", () => {
     Object.fromEntries(withFilterParams("?sort=new&price.between=1,2", {})),
     { sort: "new" }
   );
+});
+
+test("filters compare equal regardless of key order", () => {
+  assert.equal(
+    sameFilters(
+      { price: { between: [1, 2] }, brand: { slug: { in: ["a"] } } },
+      { brand: { slug: { in: ["a"] } }, price: { between: [1, 2] } }
+    ),
+    true
+  );
+  assert.equal(
+    sameFilters(
+      { brand: { slug: { in: ["a"] } } },
+      { brand: { slug: { in: ["b"] } } }
+    ),
+    false
+  );
+  assert.equal(sameFilters({}, {}), true);
 });

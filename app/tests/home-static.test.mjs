@@ -25,7 +25,14 @@ const PRODUCT_PAGES = [
   "app/[locale]/coal/[type]/[brand]/[coalId]/page.tsx",
   "app/[locale]/accessory/[type]/[brand]/[accessoryId]/page.tsx"
 ];
-const PRODUCT_ROUTES = PRODUCT_PAGES.map((page) =>
+const INFO_PAGES = [
+  "app/[locale]/delivery-payment/page.tsx",
+  "app/[locale]/returns/page.tsx",
+  "app/[locale]/contacts/page.tsx",
+  "app/[locale]/about/page.tsx"
+];
+const ON_DEMAND_PAGES = [...PRODUCT_PAGES, ...INFO_PAGES];
+const ON_DEMAND_ROUTES = ON_DEMAND_PAGES.map((page) =>
   page.replace(/^app/, "").replace(/\/page\.tsx$/, "")
 );
 
@@ -38,11 +45,11 @@ const loadPage = createLoader(
   new Proxy({}, { has: () => true, get: () => stubModule })
 );
 
-test("every locale page except home and products renders per request", () => {
+test("every locale page except home and on-demand static pages renders per request", () => {
   assert.ok(localePages.includes(HOME_PAGE));
   assert.ok(localePages.length > 10);
   const perRequest = localePages.filter(
-    (file) => file !== HOME_PAGE && !PRODUCT_PAGES.includes(file)
+    (file) => file !== HOME_PAGE && !ON_DEMAND_PAGES.includes(file)
   );
   for (const page of perRequest) {
     assert.equal(
@@ -64,8 +71,8 @@ test("home page is static until an on-demand refresh and serves only known local
   ]);
 });
 
-test("product pages are generated on first request and kept until an on-demand refresh", async () => {
-  for (const file of PRODUCT_PAGES) {
+test("product and info pages are generated on first request and kept until an on-demand refresh", async () => {
+  for (const file of ON_DEMAND_PAGES) {
     assert.ok(localePages.includes(file), file);
     const page = loadPage(join(src, file));
     assert.equal(page.dynamic, "force-static", file);
@@ -107,10 +114,10 @@ test("build prerenders only the two home pages without a time limit", (t) => {
     Object.keys(dynamicRoutes)
       .filter((route) => route.startsWith("/[locale]"))
       .sort(),
-    ["/[locale]", ...PRODUCT_ROUTES].sort()
+    ["/[locale]", ...ON_DEMAND_ROUTES].sort()
   );
   assert.equal(dynamicRoutes["/[locale]"].fallback, false);
-  for (const route of PRODUCT_ROUTES) {
+  for (const route of ON_DEMAND_ROUTES) {
     assert.equal(dynamicRoutes[route].fallback, null, route);
   }
 });

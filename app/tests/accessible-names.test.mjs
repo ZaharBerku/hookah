@@ -27,7 +27,11 @@ const translator = (locale) => (namespace) =>
 const Icon = ({ className }) =>
   React.createElement("svg", { "aria-hidden": "true", className });
 const Link = ({ children, scroll, ...props }) =>
-  React.createElement("a", props, children);
+  React.createElement(
+    "a",
+    { ...props, "data-scroll": scroll === false ? "false" : undefined },
+    children
+  );
 const NextImage = ({ fill, unoptimized, priority, ...props }) =>
   React.createElement("img", props);
 
@@ -114,6 +118,7 @@ const controls = (html) =>
     ([, tag, attributes, inner]) => ({
       tag,
       href: attribute(attributes, "href"),
+      scroll: attribute(attributes, "data-scroll"),
       name: accessibleName(attributes, inner)
     })
   );
@@ -138,6 +143,13 @@ for (const locale of LOCALES) {
     const found = assertAllNamed(html);
     const instagram = found.find(({ href }) => href?.includes("instagram"));
     assert.equal(instagram.name, a11y.instagram);
+    for (const { name, link } of messages[locale].Nav.footerInfo.links) {
+      const control = found.find(
+        (control) => control.href === link && control.name === name
+      );
+      assert.ok(control, link);
+      assert.notEqual(control.scroll, "false", link);
+    }
   });
 
   test(`${locale}: the cart link is named with and without items`, () => {

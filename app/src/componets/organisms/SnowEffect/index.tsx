@@ -9,41 +9,49 @@ type Snowflake = {
   speed: number;
 };
 
+const FLAKE_COUNT = 100;
+
 const SnowEffect: FC = () => {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
-  const animationFrameRef = useRef<number | null>(null);
 
   useEffect(() => {
     const canvas = canvasRef.current;
+    const ctx = canvas?.getContext("2d");
 
-    if (!canvas) return;
+    if (!canvas || !ctx) return;
 
-    const ctx = canvas.getContext("2d");
+    if (window.matchMedia("(prefers-reduced-motion: reduce)").matches) return;
 
-    if (!ctx) return;
-
-    canvas.width = window.innerWidth;
-    canvas.height = window.innerHeight;
-
-    const snowflakes: Snowflake[] = Array.from({ length: 100 }).map(() => ({
-      x: Math.random() * canvas.width,
-      y: Math.random() * canvas.height,
-      radius: Math.random() * 4 + 1,
-      speed: Math.random() * 1 + 0.5
-    }));
-
-    const drawSnowflake = ({ x, y, radius }: Snowflake) => {
-      ctx.beginPath();
-      ctx.arc(x, y, radius, 0, Math.PI * 2);
+    const resize = () => {
+      canvas.width = window.innerWidth;
+      canvas.height = window.innerHeight;
       ctx.fillStyle = "white";
-      ctx.fill();
+      ctx.strokeStyle = "rgba(148, 163, 184, 0.5)";
+      ctx.lineWidth = 0.5;
     };
+
+    resize();
+
+    const snowflakes: Snowflake[] = Array.from({ length: FLAKE_COUNT }).map(
+      () => ({
+        x: Math.random() * canvas.width,
+        y: Math.random() * canvas.height,
+        radius: Math.random() * 4 + 1,
+        speed: Math.random() * 1 + 0.5
+      })
+    );
+
+    let frame = 0;
 
     const animate = () => {
       ctx.clearRect(0, 0, canvas.width, canvas.height);
 
       snowflakes.forEach((snowflake) => {
-        drawSnowflake(snowflake);
+        ctx.beginPath();
+        ctx.arc(snowflake.x, snowflake.y, snowflake.radius, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.stroke();
+
         snowflake.y += snowflake.speed;
 
         if (snowflake.y > canvas.height) {
@@ -52,21 +60,22 @@ const SnowEffect: FC = () => {
         }
       });
 
-      animationFrameRef.current = requestAnimationFrame(animate);
+      frame = requestAnimationFrame(animate);
     };
 
+    window.addEventListener("resize", resize);
     animate();
 
     return () => {
-      if (animationFrameRef.current !== null) {
-        cancelAnimationFrame(animationFrameRef.current);
-      }
+      cancelAnimationFrame(frame);
+      window.removeEventListener("resize", resize);
     };
   }, []);
 
   return (
     <canvas
-      className={"pointer-events-none"}
+      aria-hidden="true"
+      className="pointer-events-none"
       ref={canvasRef}
       style={{ position: "fixed", top: 0, left: 0, zIndex: -1 }}
     />

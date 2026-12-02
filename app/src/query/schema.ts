@@ -152,8 +152,8 @@ export const GET_ALL_PRODUCTS_BY_NAME_QUERY = gql`
 
 const SITEMAP_PAGE_SIZE = 250;
 
-export const GET_SITEMAP_PRODUCTS_QUERY = gql`
-  query GetSitemapProducts($page: Int!) {
+const sitemapProductsQuery = (operation: string, brandTypes = "") => gql`
+  query ${operation}($page: Int!) {
     products: products_connection(
       locale: "uk"
       sort: "compositeId:asc"
@@ -185,13 +185,7 @@ export const GET_SITEMAP_PRODUCTS_QUERY = gql`
               attributes {
                 slug
                 updatedAt
-                types: types_connection(pagination: { limit: 250 }) {
-                  data {
-                    attributes {
-                      slugType
-                    }
-                  }
-                }
+                ${brandTypes}
               }
             }
           }
@@ -206,6 +200,23 @@ export const GET_SITEMAP_PRODUCTS_QUERY = gql`
     }
   }
 `;
+
+export const GET_SITEMAP_PRODUCTS_QUERY = sitemapProductsQuery(
+  "GetSitemapProducts",
+  `
+    types: types_connection(pagination: { limit: 250 }) {
+      data {
+        attributes {
+          slugType
+        }
+      }
+    }
+  `
+);
+
+export const GET_SITEMAP_PRODUCTS_FALLBACK_QUERY = sitemapProductsQuery(
+  "GetSitemapProductsFallback"
+);
 
 export const GET_SITEMAP_TRANSLATIONS_QUERY = gql`
   query GetSitemapTranslations($page: Int!) {

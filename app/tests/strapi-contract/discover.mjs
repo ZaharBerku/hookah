@@ -428,6 +428,7 @@ export const discoverVariables = async (run) => {
     GET_PRODUCTS_RANGE_QUERY: rangeCases,
     GET_CATEGORY_MIN_PRICE_QUERY: minPriceCases,
     GET_SITEMAP_PRODUCTS_QUERY: sitemapPages(totals.uk),
+    GET_SITEMAP_PRODUCTS_FALLBACK_QUERY: sitemapPages(totals.uk),
     GET_SITEMAP_TRANSLATIONS_QUERY: sitemapPages(totals.ru),
     CHANGE_LIKES_MUTATION: liked
       ? [

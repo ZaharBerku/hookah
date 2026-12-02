@@ -434,3 +434,28 @@ test("subtype sitemap excludes unknown types and brand pairs with no CMS relatio
   );
   assert.equal(calls.length, 2);
 });
+
+test("sitemap still emits products, types and known brand paths when brand relations fail", async (t) => {
+  let answer;
+  const loaded = loadSitemap(t, {
+    fetchData: async (query, variables) => {
+      if (query.definitions[0].name.value === "GetSitemapProducts") {
+        throw new Error("Brand types selection failed");
+      }
+      return answer(query, variables);
+    }
+  });
+  answer = loaded.answer;
+  const entries = await loaded.sitemap();
+  const paths = entries.map(({ url }) => new URL(url).pathname);
+  for (const locale of ["uk", "ru"]) {
+    for (const path of [
+      "coal/kokosove/unity/4-unity-coal",
+      "coal/kokosove",
+      "coal/kokosove/unity",
+      "hookah/yahya/1-yahya-a"
+    ]) {
+      assert.ok(paths.includes(`/${locale}/${path}`), path);
+    }
+  }
+});

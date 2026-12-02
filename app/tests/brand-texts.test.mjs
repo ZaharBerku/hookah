@@ -166,3 +166,102 @@ test("every brand in the sitemap has a title and FAQ in both languages", () => {
     );
   }
 });
+
+test("every type brand in the sitemap has a title and FAQ in both languages", () => {
+  const entries = load("app/sitemapTypes.ts", {
+    "@/utils/seo/sitemapLastmod": {
+      listingEntry: (_index, locale, path) => ({ locale, path })
+    }
+  }).default({});
+  const brandPaths = entries.filter(({ path }) => path.split("/").length === 3);
+  assert.ok(brandPaths.some(({ path }) => path === "accessory/shlangi/kaya"));
+  for (const { locale, path } of brandPaths) {
+    const [category, type, brand] = path.split("/");
+    const namespace =
+      category === "coal"
+        ? `Coal.Brands.${brand}`
+        : `Accessory.Types.${type}.Brands.${brand}`;
+    const texts = lookup(messages[locale], namespace);
+    assert.ok(
+      typeof texts?.Metadata?.title === "string" && texts.Metadata.title.trim(),
+      `${locale} ${namespace}`
+    );
+    assert.ok(
+      Array.isArray(texts?.faq) && texts.faq.length > 0,
+      `${locale} ${namespace}`
+    );
+  }
+});
+
+test("hose brands have matching menu links, sitemap entries and localized texts", () => {
+  const brands = [
+    ["yahya", "YAHYA"],
+    ["hornet", "Hornet"],
+    ["kaya", "Kaya"],
+    ["amy", "AMY"],
+    ["embery", "Embery"],
+    ["paradise", "Paradise"]
+  ];
+  const path = "accessory/shlangi";
+  const entries = load("app/sitemapTypes.ts", {
+    "@/utils/seo/sitemapLastmod": {
+      listingEntry: (_index, locale, path) => ({ locale, path })
+    }
+  }).default({});
+
+  for (const locale of ["uk", "ru"]) {
+    const catalog = messages[locale];
+    const accessories = catalog.Nav.menu.find(
+      ({ link }) => link === "/accessory"
+    );
+    const tongsIndex = accessories.list.findIndex(
+      ({ link }) => link === "/accessory/shhipczi"
+    );
+    const hoses = accessories.list[tongsIndex + 1];
+    assert.equal(hoses.link, `/${path}`);
+    assert.deepEqual(
+      hoses.list,
+      brands.map(([slug, name]) => ({ name, link: `/${path}/${slug}` }))
+    );
+    assert.deepEqual(
+      entries
+        .filter(
+          (entry) =>
+            entry.locale === locale && entry.path.startsWith(`${path}/`)
+        )
+        .map((entry) => entry.path)
+        .sort(),
+      brands.map(([slug]) => `${path}/${slug}`).sort()
+    );
+
+    const texts = catalog.Accessory.Types.shlangi.Brands;
+    assert.deepEqual(
+      Object.keys(texts)
+        .filter((key) => key !== "description")
+        .sort(),
+      brands.map(([slug]) => slug).sort()
+    );
+    assert.match(texts.description, /\{name\}/);
+
+    for (const [slug, name] of brands) {
+      const brand = texts[slug];
+      assert.ok(brand.Metadata.title.includes(name));
+      assert.ok(brand.title.includes(name));
+      assert.ok(brand.faq.length >= 3 && brand.faq.length <= 4);
+      for (const item of brand.faq) {
+        assert.ok(item.title.trim());
+        assert.ok(item.subtitle.trim());
+      }
+    }
+    assert.equal(
+      new Set(brands.map(([slug]) => texts[slug].Metadata.title)).size,
+      brands.length
+    );
+    const faqs = brands.flatMap(([slug]) => texts[slug].faq);
+    assert.equal(new Set(faqs.map(({ title }) => title)).size, faqs.length);
+    assert.equal(
+      new Set(faqs.map(({ subtitle }) => subtitle)).size,
+      faqs.length
+    );
+  }
+});

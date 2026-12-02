@@ -41,7 +41,7 @@ const types = [
   {
     category: "accessory",
     type: "shlangi",
-    brands: []
+    brands: ["yahya", "hornet", "kaya", "amy", "embery", "paradise"]
   },
   {
     category: "accessory",

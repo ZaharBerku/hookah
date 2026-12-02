@@ -1,0 +1,152 @@
+import {
+  GET_ARTICLES_QUERY,
+  GET_ARTICLE_BY_SLUG_QUERY,
+  GET_ARTICLE_SITEMAP_QUERY
+} from "@/query/article";
+import { type DocumentNode, print } from "graphql";
+
+import { cachedCatalog, fetchCatalogData, getCachedQuery } from "@/lib/server";
+import { withTimeout } from "@/lib/withTimeout";
+import type {
+  Article,
+  ArticleCard,
+  ArticleCategory,
+  ArticleLocale,
+  ArticleProduct,
+  ArticleSitemapRow
+} from "@/utils/types/query/article";
+
+const PAGE_SIZE = 250;
+const PAGE_TIMEOUT_MS = 10_000;
+
+export type ArticleListOptions = { category?: ArticleCategory; limit?: number };
+
+type ArticlePage<T> = {
+  data: { attributes: T }[];
+  meta: { pagination: { pageCount: number; total: number } };
+};
+
+const list = <T>(
+  query: DocumentNode,
+  variables: Record<string, unknown>,
+  limit = Infinity
+) => {
+  if (limit <= 0) return Promise.resolve<T[]>([]);
+  const pageSize = Math.min(PAGE_SIZE, limit);
+  return cachedCatalog(
+    [print(query), JSON.stringify(variables), String(limit)],
+    async () => {
+      const rows: T[] = [];
+      let pagination: ArticlePage<T>["meta"]["pagination"] | undefined;
+
+      for (let page = 1; ; page++) {
+        const { articles } = (await withTimeout(
+          fetchCatalogData(query, { ...variables, page, pageSize }),
+          PAGE_TIMEOUT_MS,
+          `Strapi did not answer article list page ${page}`
+        )) as { articles: ArticlePage<T> };
+        const current = articles.meta.pagination;
+        if (
+          pagination &&
+          (pagination.total !== current.total ||
+            pagination.pageCount !== current.pageCount)
+        ) {
+          throw new Error("The article list changed while it was being read");
+        }
+        pagination = current;
+        rows.push(...articles.data.map(({ attributes }) => attributes));
+        if (rows.length >= limit || page >= current.pageCount) {
+          return rows.slice(0, limit);
+        }
+      }
+    }
+  );
+};
+
+const safeList = async <T>(load: () => Promise<T[]>): Promise<T[]> => {
+  try {
+    return await load();
+  } catch (error) {
+    console.error("Failed to load articles from Strapi", error);
+    return [];
+  }
+};
+
+export const listArticles = (
+  locale: ArticleLocale,
+  { category, limit }: ArticleListOptions = {}
+): Promise<ArticleCard[]> =>
+  list<ArticleCard>(
+    GET_ARTICLES_QUERY,
+    { locale, ...(category && { filters: { category: { eq: category } } }) },
+    limit
+  );
+
+export const listArticlesSafe = (
+  locale: ArticleLocale,
+  options?: ArticleListOptions
+): Promise<ArticleCard[]> => safeList(() => listArticles(locale, options));
+
+export const listArticleSitemapSafe = (
+  locale: ArticleLocale
+): Promise<ArticleSitemapRow[]> =>
+  safeList(() =>
+    list<ArticleSitemapRow>(GET_ARTICLE_SITEMAP_QUERY, { locale })
+  );
+
+export const filterArticleProducts = (
+  products: ArticleProduct[]
+): ArticleProduct[] =>
+  products.filter(({ attributes }) => {
+    const category = attributes.category?.data?.attributes?.name;
+    return (
+      category === "hookah" || category === "coal" || category === "accessory"
+    );
+  });
+
+export const getArticle = async (
+  locale: ArticleLocale,
+  slug: string
+): Promise<Article | null> => {
+  const { data } = await getCachedQuery({
+    params: { locale },
+    query: GET_ARTICLE_BY_SLUG_QUERY,
+    variables: { slug }
+  });
+  const article: Article | undefined = data.articles.data[0]?.attributes;
+  if (!article) return null;
+
+  return {
+    ...article,
+    products: { data: filterArticleProducts(article.products.data) }
+  };
+};
+
+export const findArticleInOtherLocale = async (
+  locale: ArticleLocale,
+  slug: string
+): Promise<string | null> => {
+  if (await getArticle(locale, slug)) return null;
+  const other = await getArticle(locale === "uk" ? "ru" : "uk", slug);
+  return (
+    other?.localizations.find((sibling) => sibling.locale === locale)?.slug ??
+    null
+  );
+};
+
+export const pickRelated = (
+  articles: ArticleCard[],
+  current: Pick<ArticleCard, "slug" | "category">,
+  limit = 3
+): ArticleCard[] =>
+  articles
+    .filter(
+      ({ slug, category }) =>
+        slug !== current.slug && category === current.category
+    )
+    .sort(
+      (a, b) =>
+        b.publishedOn.localeCompare(a.publishedOn) ||
+        a.slug.localeCompare(b.slug)
+    )
+    .slice(0, limit);

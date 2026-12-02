@@ -158,3 +158,21 @@ for (const [route, label] of [
     });
   }
 }
+
+test("only top-products is noindex with follow enabled", async (t) => {
+  withBase(t);
+  for (const locale of ["uk", "ru"]) {
+    for (const searchParams of [{}, { page: "3" }]) {
+      const top = await metadataFor("top-products", locale, searchParams);
+      assert.deepEqual(top.robots, { index: false, follow: true });
+      const newest = await metadataFor("new-products", locale, searchParams);
+      const discounted = await metadataFor(
+        "discount-products",
+        locale,
+        searchParams
+      );
+      assert.equal(newest.robots, undefined);
+      assert.equal(discounted.robots, undefined);
+    }
+  }
+});

@@ -1,7 +1,7 @@
 import { SectionFAQ } from "@/componets/organisms/SectionFAQ";
 import { HomePage } from "@/componets/pages/HomePage";
 import { GET_ALL_PRODUCTS_QUERY } from "@/query/schema";
-import { unstable_setRequestLocale } from "next-intl/server";
+import { getTranslations, unstable_setRequestLocale } from "next-intl/server";
 
 import { getCachedQuery } from "@/lib/server";
 import { getLocale } from "@/utils/helpers";
@@ -30,6 +30,7 @@ export default async function HomePageSSG({
 }) {
   const locale = getLocale(params);
   unstable_setRequestLocale(locale);
+  const t = await getTranslations({ locale, namespace: "Metadata" });
 
   const { loading, data } = await getCachedQuery({
     params,
@@ -42,6 +43,7 @@ export default async function HomePageSSG({
 
   return (
     <>
+      <h1 className="sr-only">{t("title")}</h1>
       <HomePage loading={loading} data={data} />
       <SectionFAQ nameTranslations={"Home.Main"} params={params} />
     </>

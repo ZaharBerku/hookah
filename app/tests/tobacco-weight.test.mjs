@@ -1,0 +1,513 @@
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import { resolve } from "node:path";
+import { test } from "node:test";
+
+import { appRequire, createLoader, src } from "./support/load-tsx.mjs";
+
+const React = appRequire("react");
+const { renderToStaticMarkup } = appRequire("react-dom/server");
+const { createTranslator } = appRequire("next-intl");
+const { print, visit } = appRequire("graphql");
+
+const {
+  resolveTobaccoWeight,
+  resolveTobaccoId,
+  buildWeightOptions,
+  loadTobaccoWeights
+} = createLoader({})(resolve(src, "utils/catalog/tobaccoWeight.ts"));
+
+const weight = (size) => ({ data: { attributes: { size } } });
+const tobacco = (documentId) => ({ data: documentId ? { documentId } : null });
+
+const variant = ({
+  compositeId,
+  size,
+  tobaccoId = "mango",
+  numberOf = 5,
+  brand = "swipe",
+  category = "tobacco"
+}) => ({
+  compositeId,
+  numberOf,
+  category: { data: { attributes: { name: category } } },
+  brand: brand ? { data: { attributes: { slug: brand } } } : { data: null },
+  product: [
+    {
+      weight: size === undefined ? { data: null } : weight(size),
+      tobacco: tobacco(tobaccoId)
+    }
+  ]
+});
+
+const ids = (options) => options.map(({ compositeId }) => compositeId);
+
+test("a product's weight is only its own weight relation", () => {
+  assert.equal(resolveTobaccoWeight([{ weight: weight(50) }]), 50);
+  assert.equal(resolveTobaccoWeight([{ weight: weight("250") }]), 250);
+  for (const component of [
+    { weight: { data: null }, tobacco: tobacco("mango") },
+    { weight: null, tobacco: tobacco("mango") },
+    { tobacco: tobacco("mango") },
+    {
+      weight: null,
+      tobacco: {
+        data: {
+          documentId: "mango",
+          attributes: { weights: { data: [weight(50).data] } }
+        }
+      }
+    }
+  ]) {
+    assert.equal(
+      resolveTobaccoWeight([component]),
+      undefined,
+      JSON.stringify(component)
+    );
+  }
+});
+
+test("missing products, other components and invalid sizes give no weight", () => {
+  for (const product of [null, undefined, [], [{}], [{ hookah: {} }]]) {
+    assert.equal(
+      resolveTobaccoWeight(product),
+      undefined,
+      JSON.stringify(product)
+    );
+  }
+  for (const size of [0, -50, null, "", "abc", NaN]) {
+    assert.equal(
+      resolveTobaccoWeight([{ weight: weight(size) }]),
+      undefined,
+      String(size)
+    );
+  }
+  assert.equal(resolveTobaccoWeight([{}, { weight: weight(100) }]), 100);
+});
+
+test("the tobacco entry is identified by its documentId", () => {
+  assert.equal(resolveTobaccoId([{ tobacco: tobacco("mango") }]), "mango");
+  for (const product of [
+    null,
+    [],
+    [{}],
+    [{ tobacco: null }],
+    [{ tobacco: { data: null } }],
+    [{ tobacco: { data: { documentId: "" } } }],
+    [{ weight: weight(50) }]
+  ]) {
+    assert.equal(resolveTobaccoId(product), undefined, JSON.stringify(product));
+  }
+});
+
+test("options are sorted by weight and link to each product", () => {
+  const options = buildWeightOptions(
+    [
+      variant({ compositeId: "swipe-250", size: 250 }),
+      variant({ compositeId: "swipe-50", size: 50 }),
+      variant({ compositeId: "swipe-100", size: 100 })
+    ],
+    "swipe-100"
+  );
+  assert.deepEqual(options, [
+    {
+      compositeId: "swipe-50",
+      size: 50,
+      href: "/tobacco/swipe/swipe-50",
+      inStock: true,
+      isCurrent: false
+    },
+    {
+      compositeId: "swipe-100",
+      size: 100,
+      href: "/tobacco/swipe/swipe-100",
+      inStock: true,
+      isCurrent: true
+    },
+    {
+      compositeId: "swipe-250",
+      size: 250,
+      href: "/tobacco/swipe/swipe-250",
+      inStock: true,
+      isCurrent: false
+    }
+  ]);
+});
+
+test("a product without stock is marked but kept", () => {
+  for (const numberOf of [0, -3, null, "0", undefined]) {
+    const soldOut = { ...variant({ compositeId: "a", size: 50 }), numberOf };
+    const options = buildWeightOptions(
+      [soldOut, variant({ compositeId: "b", size: 100 })],
+      "b"
+    );
+    assert.equal(options.length, 2, String(numberOf));
+    assert.equal(options[0].inStock, false, String(numberOf));
+    assert.equal(options[1].inStock, true);
+  }
+});
+
+test("products without a weight or a page are left out", () => {
+  const options = buildWeightOptions(
+    [
+      variant({ compositeId: "a", size: 50 }),
+      variant({ compositeId: "b", size: 100 }),
+      variant({ compositeId: "c" }),
+      variant({ compositeId: "d", size: 250, brand: null }),
+      variant({ compositeId: "", size: 200 }),
+      null,
+      undefined
+    ],
+    "a"
+  );
+  assert.deepEqual(ids(options), ["a", "b"]);
+});
+
+test("a product sharing the group key but not the tobacco is left out", () => {
+  const rows = [
+    variant({ compositeId: "mango-50", size: 50 }),
+    variant({ compositeId: "mango-100", size: 100 }),
+    variant({ compositeId: "lime-250", size: 250, tobaccoId: "lime" }),
+    variant({ compositeId: "orphan-200", size: 200, tobaccoId: null })
+  ];
+  assert.deepEqual(ids(buildWeightOptions(rows, "mango-50")), [
+    "mango-50",
+    "mango-100"
+  ]);
+  assert.deepEqual(buildWeightOptions(rows, "lime-250"), []);
+  assert.deepEqual(buildWeightOptions(rows, "orphan-200"), []);
+});
+
+test("another flavour in stock never replaces a sold-out weight of this one", () => {
+  const rows = [
+    variant({ compositeId: "mango-50", size: 50, numberOf: 0 }),
+    variant({ compositeId: "lime-50", size: 50, tobaccoId: "lime" }),
+    variant({ compositeId: "mango-100", size: 100 })
+  ];
+  const options = buildWeightOptions(rows, "mango-100");
+  assert.deepEqual(
+    options.map(({ compositeId, inStock }) => [compositeId, inStock]),
+    [
+      ["mango-50", false],
+      ["mango-100", true]
+    ]
+  );
+});
+
+test("the switcher is hidden for fewer than two weights", () => {
+  assert.deepEqual(
+    buildWeightOptions([variant({ compositeId: "a", size: 50 })], "a"),
+    []
+  );
+  assert.deepEqual(
+    buildWeightOptions(
+      [variant({ compositeId: "a", size: 50 }), variant({ compositeId: "b" })],
+      "a"
+    ),
+    []
+  );
+  assert.deepEqual(buildWeightOptions([], "a"), []);
+  assert.deepEqual(buildWeightOptions(null, "a"), []);
+  assert.deepEqual(
+    buildWeightOptions(
+      [
+        variant({ compositeId: "a", size: 50 }),
+        variant({ compositeId: "b", size: 100 })
+      ],
+      undefined
+    ),
+    []
+  );
+});
+
+test("the switcher is hidden when the current product has no weight", () => {
+  assert.deepEqual(
+    buildWeightOptions(
+      [
+        variant({ compositeId: "a", size: 50 }),
+        variant({ compositeId: "b", size: 100 }),
+        variant({ compositeId: "c" })
+      ],
+      "c"
+    ),
+    []
+  );
+});
+
+test("one option per weight: the current product, then one in stock, wins", () => {
+  const rows = [
+    variant({ compositeId: "old-50", size: 50, numberOf: 0 }),
+    variant({ compositeId: "new-50", size: 50 }),
+    variant({ compositeId: "other-50", size: 50 }),
+    variant({ compositeId: "b-100", size: 100 })
+  ];
+  const picked = (current) => ids(buildWeightOptions(rows, current));
+  assert.deepEqual(picked("b-100"), ["new-50", "b-100"]);
+  assert.deepEqual(picked("old-50"), ["old-50", "b-100"]);
+  assert.deepEqual(picked("other-50"), ["other-50", "b-100"]);
+});
+
+const silenceErrors = () => {
+  const logged = [];
+  const original = console.error;
+  console.error = (...args) => logged.push(args);
+  return { logged, restore: () => (console.error = original) };
+};
+
+const GROUP = {
+  products: {
+    data: [
+      { attributes: variant({ compositeId: "a", size: 100 }) },
+      { attributes: variant({ compositeId: "b", size: 50 }) },
+      { attributes: variant({ compositeId: "x", size: 25, tobaccoId: "lime" }) }
+    ]
+  }
+};
+
+test("variants are fetched only for a product with a group key", async () => {
+  const calls = [];
+  const fetchVariants = async (productOdId) => {
+    calls.push(productOdId);
+    return GROUP;
+  };
+  for (const productOdId of [null, undefined, "7", 1.5]) {
+    assert.deepEqual(
+      await loadTobaccoWeights({
+        productOdId,
+        compositeId: "a",
+        fetchVariants
+      }),
+      { options: [] }
+    );
+  }
+  assert.deepEqual(
+    await loadTobaccoWeights({
+      productOdId: 7,
+      compositeId: undefined,
+      fetchVariants
+    }),
+    { options: [] }
+  );
+  assert.deepEqual(calls, []);
+
+  const { weight, options } = await loadTobaccoWeights({
+    productOdId: 7,
+    compositeId: "a",
+    fetchVariants
+  });
+  assert.deepEqual(calls, [7]);
+  assert.equal(weight, 100);
+  assert.deepEqual(
+    options.map(({ size, isCurrent }) => [size, isCurrent]),
+    [
+      [50, false],
+      [100, true]
+    ]
+  );
+});
+
+test("the current product's weight is only its own, even without a switcher", async () => {
+  const load = (row) =>
+    loadTobaccoWeights({
+      productOdId: 7,
+      compositeId: "a",
+      fetchVariants: async () => ({ products: { data: [{ attributes: row }] } })
+    });
+  assert.deepEqual(await load(variant({ compositeId: "a", size: 250 })), {
+    weight: 250,
+    options: []
+  });
+  assert.deepEqual(await load(variant({ compositeId: "a" })), {
+    weight: undefined,
+    options: []
+  });
+
+  const missing = await loadTobaccoWeights({
+    productOdId: 7,
+    compositeId: "z",
+    fetchVariants: async () => GROUP
+  });
+  assert.deepEqual(missing, { weight: undefined, options: [] });
+});
+
+test("a failed variant request gives no weight and no switcher", async () => {
+  const errors = silenceErrors();
+  try {
+    for (const fetchVariants of [
+      async () => {
+        throw new Error('Cannot query field "weight"');
+      },
+      () => {
+        throw new Error("thrown before a promise exists");
+      }
+    ]) {
+      assert.deepEqual(
+        await loadTobaccoWeights({
+          productOdId: 7,
+          compositeId: "a",
+          fetchVariants
+        }),
+        { options: [] }
+      );
+    }
+    assert.equal(errors.logged.length, 2);
+  } finally {
+    errors.restore();
+  }
+  assert.deepEqual(
+    await loadTobaccoWeights({
+      productOdId: 7,
+      compositeId: "a",
+      fetchVariants: async () => ({ products: { data: null } })
+    }),
+    { weight: undefined, options: [] }
+  );
+});
+
+test("a stalled variant request times out like a failure", async () => {
+  const errors = silenceErrors();
+  try {
+    const started = Date.now();
+    const result = await loadTobaccoWeights({
+      productOdId: 7,
+      compositeId: "a",
+      fetchVariants: () => new Promise(() => {}),
+      timeoutMs: 20
+    });
+    assert.deepEqual(result, { options: [] });
+    assert.ok(Date.now() - started < 1000);
+    assert.match(String(errors.logged[0]?.[1]?.message), /timed out/);
+  } finally {
+    errors.restore();
+  }
+});
+
+test("the variant request waits about four seconds at most by default", () => {
+  const { WEIGHT_VARIANTS_TIMEOUT_MS } = createLoader({})(
+    resolve(src, "utils/catalog/tobaccoWeight.ts")
+  );
+  assert.equal(WEIGHT_VARIANTS_TIMEOUT_MS, 4000);
+});
+
+const messages = Object.fromEntries(
+  ["uk", "ru"].map((locale) => [
+    locale,
+    JSON.parse(
+      readFileSync(
+        new URL(`../messages/${locale}.json`, import.meta.url),
+        "utf8"
+      )
+    )
+  ])
+);
+
+const renderWeights = (locale, options) => {
+  const Link = ({ children, ...props }) =>
+    React.createElement("a", props, children);
+  const { Weights } = createLoader({
+    "@/utils/navigation": { Link },
+    "next-intl": {
+      useTranslations: (namespace) =>
+        createTranslator({ locale, messages: messages[locale], namespace })
+    }
+  })(resolve(src, "componets/molecules/Weights/index.tsx"));
+  return renderToStaticMarkup(React.createElement(Weights, { options }));
+};
+
+const OPTIONS = [
+  {
+    compositeId: "a",
+    size: 50,
+    href: "/tobacco/swipe/a",
+    inStock: false,
+    isCurrent: false
+  },
+  {
+    compositeId: "b",
+    size: 100,
+    href: "/tobacco/swipe/b",
+    inStock: true,
+    isCurrent: true
+  },
+  {
+    compositeId: "c",
+    size: 250,
+    href: "/tobacco/swipe/c",
+    inStock: true,
+    isCurrent: false
+  }
+];
+
+const links = (html) =>
+  [...html.matchAll(/<a\b([^>]*)>([\s\S]*?)<\/a>/g)].map(
+    ([, attributes, inner]) => ({
+      href: attributes.match(/href="([^"]*)"/)?.[1],
+      current: attributes.match(/aria-current="([^"]*)"/)?.[1],
+      text: inner.replace(/<[^>]+>/g, "")
+    })
+  );
+
+for (const [locale, label, outOfStock] of [
+  ["uk", "Вага", "немає в наявності"],
+  ["ru", "Вес", "нет в наличии"]
+]) {
+  test(`${locale}: every weight is a link and the current one is marked`, () => {
+    const html = renderWeights(locale, OPTIONS);
+    assert.match(html, new RegExp(`>${label}</span>`));
+    assert.match(html, /<ul aria-labelledby="[^"]+"/);
+    assert.deepEqual(links(html), [
+      {
+        href: "/tobacco/swipe/a",
+        current: undefined,
+        text: `50 г, ${outOfStock}`
+      },
+      { href: "/tobacco/swipe/b", current: "page", text: "100 г" },
+      { href: "/tobacco/swipe/c", current: undefined, text: "250 г" }
+    ]);
+  });
+}
+
+test("no weight block is rendered for fewer than two options", () => {
+  assert.equal(renderWeights("uk", []), "");
+  assert.equal(renderWeights("uk", OPTIONS.slice(1, 2)), "");
+});
+
+const fieldsUnder = (document, typeCondition) => {
+  const found = [];
+  visit(document, {
+    InlineFragment(node) {
+      if (node.typeCondition?.name.value === typeCondition)
+        found.push(print(node));
+    },
+    FragmentDefinition(node) {
+      if (node.typeCondition.name.value === typeCondition)
+        found.push(print(node));
+    }
+  });
+  return found.join("\n").replace(/\s+/g, " ");
+};
+
+test("only the optional variant query asks for the new weight field", () => {
+  const {
+    GET_TOBACCO_PRODUCT_BY_COMPOSITE_ID_QUERY,
+    GET_TOBACCO_WEIGHT_VARIANTS_QUERY
+  } = createLoader({})(resolve(src, "query/tobacco.ts"));
+  const product = print(GET_TOBACCO_PRODUCT_BY_COMPOSITE_ID_QUERY);
+  assert.doesNotMatch(product, /\bweight\s*\{/);
+  assert.match(product, /\bproductOdId\b/);
+
+  const tobaccoFields = fieldsUnder(
+    GET_TOBACCO_WEIGHT_VARIANTS_QUERY,
+    "ComponentProductsTobacco"
+  );
+  assert.match(tobaccoFields, /weight \{ data \{ attributes \{ size \} \} \}/);
+  assert.match(tobaccoFields, /tobacco \{ data \{ documentId \} \}/);
+  assert.doesNotMatch(tobaccoFields, /weights/);
+  const variants = print(GET_TOBACCO_WEIGHT_VARIANTS_QUERY).replace(
+    /\s+/g,
+    " "
+  );
+  assert.match(variants, /productOdId: \{eq: \$productOdId\}/);
+  assert.match(variants, /category: \{name: \{eq: "tobacco"\}\}/);
+  assert.match(variants, /pagination: \{limit: 50\}/);
+});

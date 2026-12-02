@@ -14,6 +14,7 @@ const {
 } = require("./stock");
 const { fillSlugFromName } = require("./slug");
 const { assertPublishedPreview } = require("./preview-image");
+const { NON_GROUP_TARGETS } = require("./group-key");
 
 const PRODUCT_UID = "api::product.product";
 const DYNAMIC_ZONE = "product";
@@ -46,7 +47,7 @@ const compositeIdOf = (odId, slug) => (isEmpty(slug) ? String(odId) : `${odId}-$
 
 const relationFields = (strapi, componentUid) =>
   Object.entries(strapi.components[componentUid].attributes)
-    .filter(([, attribute]) => attribute.type === "relation")
+    .filter(([, attribute]) => attribute.type === "relation" && !NON_GROUP_TARGETS.has(attribute.target))
     .map(([name, attribute]) => ({ name, target: attribute.target }));
 
 const dynamicZonePopulate = (strapi) => {

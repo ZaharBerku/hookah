@@ -3,14 +3,17 @@ import { ProductOverview } from "@/componets/organisms/ProductOverview";
 import { DocumentNode } from "@apollo/client";
 import { FC } from "react";
 
+import type { WeightOption } from "@/utils/catalog/tobaccoWeight";
+
 interface ProductOverviewWithGallerySectionProps {
   data: any;
   query?: DocumentNode;
+  weightOptions?: WeightOption[];
 }
 
 const ProductOverviewWithGallerySection: FC<
   ProductOverviewWithGallerySectionProps
-> = ({ data, query }) => {
+> = ({ data, query, weightOptions }) => {
   const { attributes, id } = data || {};
   const { previewImage, gallery } = attributes;
   const images = [previewImage?.data, ...(gallery?.data ?? [])].filter(Boolean);
@@ -19,7 +22,12 @@ const ProductOverviewWithGallerySection: FC<
       {Boolean(images.length) && (
         <Gallery images={images} name={attributes.name} />
       )}
-      <ProductOverview data={attributes} id={id} query={query} />
+      <ProductOverview
+        data={attributes}
+        id={id}
+        query={query}
+        weightOptions={weightOptions}
+      />
     </section>
   );
 };

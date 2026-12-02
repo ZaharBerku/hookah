@@ -9,6 +9,7 @@ const { fillMissingStockBase } = require("./api/product/utils/stock");
 const { keepUnpublishedOrders } = require("./api/order/utils/unpublished-orders");
 const { registerStorefrontRefreshRoute } = require("./storefront/admin-route");
 const { registerStorefrontMcpTool } = require("./storefront/mcp-tool");
+const { registerSetProductTobaccoTool } = require("./api/product/mcp/set-product-tobacco");
 
 const PRODUCT_UPDATE_AUTH = { scope: ["api::product.product.update"] };
 
@@ -16,6 +17,7 @@ module.exports = {
   register({ strapi }) {
     keepUnpublishedOrders(strapi);
     registerStorefrontMcpTool(strapi);
+    registerSetProductTobaccoTool(strapi);
     strapi.documents.use(productDocumentMiddleware(strapi));
     strapi.documents.use(typeDocumentMiddleware(strapi));
 

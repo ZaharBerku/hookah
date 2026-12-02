@@ -24,7 +24,8 @@ export const CLIENT_MESSAGE_PATHS = [
   "Pagination",
   "Product",
   "Taste",
-  "Toaster"
+  "Toaster",
+  "Weight"
 ] as const;
 
 type Messages = AbstractIntlMessages;

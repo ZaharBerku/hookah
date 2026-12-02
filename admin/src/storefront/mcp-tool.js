@@ -41,20 +41,23 @@ const loadZod = () => {
   }
 };
 
-/** Registers the tool through Strapi's internal MCP API; boot goes on with a warning when that API changed. */
-const registerStorefrontMcpTool = (strapi, { zod = loadZod() } = {}) => {
+/** Registers a tool through Strapi's internal MCP API; boot goes on with a warning when that API changed. */
+const registerMcpTool = (strapi, name, build, zod = loadZod()) => {
   try {
     const mcp = strapi.ai?.mcp;
     if (typeof mcp?.registerTool !== "function" || !zod) {
-      strapi.log.warn(`MCP tool ${TOOL_NAME} is not registered: this Strapi has no compatible MCP tool API`);
+      strapi.log.warn(`MCP tool ${name} is not registered: this Strapi has no compatible MCP tool API`);
       return false;
     }
-    mcp.registerTool(buildRefreshTool(zod));
+    mcp.registerTool(build(zod));
     return true;
   } catch (error) {
-    strapi.log.warn(`MCP tool ${TOOL_NAME} is not registered: ${error?.message ?? error}`);
+    strapi.log.warn(`MCP tool ${name} is not registered: ${error?.message ?? error}`);
     return false;
   }
 };
 
-module.exports = { TOOL_NAME, buildRefreshTool, registerStorefrontMcpTool };
+const registerStorefrontMcpTool = (strapi, { zod = loadZod() } = {}) =>
+  registerMcpTool(strapi, TOOL_NAME, buildRefreshTool, zod);
+
+module.exports = { TOOL_NAME, buildRefreshTool, registerMcpTool, registerStorefrontMcpTool };

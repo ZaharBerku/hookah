@@ -1,10 +1,14 @@
 import { Head } from "@/componets/molecules/Head";
 import { TobaccoProductPage } from "@/componets/pages/TobaccoProductPage";
-import { GET_TOBACCO_PRODUCT_BY_COMPOSITE_ID_QUERY } from "@/query/tobacco";
+import {
+  GET_TOBACCO_PRODUCT_BY_COMPOSITE_ID_QUERY,
+  GET_TOBACCO_WEIGHT_VARIANTS_QUERY
+} from "@/query/tobacco";
 import { getTranslations, unstable_setRequestLocale } from "next-intl/server";
 import { notFound } from "next/navigation";
 
 import { getCachedQuery } from "@/lib/server";
+import { loadTobaccoWeights } from "@/utils/catalog/tobaccoWeight";
 import { getLocale, isInStock } from "@/utils/helpers";
 import { replaceS3WithCDN } from "@/utils/helpers/replaceS3WithCDN";
 import { withDescriptionHtml } from "@/utils/markdown";
@@ -46,6 +50,18 @@ export default async function TobaccoProduct({
   const brandName = product.brand?.data?.attributes?.name;
   const [, slugBrand] = path;
   const productUrl = `${process.env.NEXT_PUBLIC_BASE_URL}/${locale}/${path.join("/")}`;
+  const { weight, options: weightOptions } = await loadTobaccoWeights({
+    productOdId: product.productOdId,
+    compositeId: product.compositeId,
+    fetchVariants: async (productOdId) =>
+      (
+        await getCachedQuery({
+          params,
+          query: GET_TOBACCO_WEIGHT_VARIANTS_QUERY,
+          variables: { productOdId }
+        })
+      ).data
+  });
   const additionalInfo = product?.details?.map(({ key, value }: any) => ({
     "@type": "PropertyValue",
     name: key,
@@ -65,6 +81,13 @@ export default async function TobaccoProduct({
       "@type": "Brand",
       name: brandName
     },
+    ...(weight && {
+      weight: {
+        "@type": "QuantitativeValue",
+        value: weight,
+        unitCode: "GRM"
+      }
+    }),
     offers: {
       "@type": "Offer",
       priceCurrency: "UAH",
@@ -147,6 +170,7 @@ export default async function TobaccoProduct({
       <TobaccoProductPage
         loading={loading}
         data={withDescriptionHtml(data.products.data?.at(0))}
+        weightOptions={weightOptions}
       />
     </>
   );

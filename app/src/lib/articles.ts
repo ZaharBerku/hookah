@@ -18,6 +18,7 @@ import type {
 
 const PAGE_SIZE = 250;
 const PAGE_TIMEOUT_MS = 10_000;
+const ARTICLE_SLUG = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
 
 export type ArticleListOptions = { category?: ArticleCategory; limit?: number };
 
@@ -108,6 +109,7 @@ export const getArticle = async (
   locale: ArticleLocale,
   slug: string
 ): Promise<Article | null> => {
+  if (!ARTICLE_SLUG.test(slug)) return null;
   const { data } = await getCachedQuery({
     params: { locale },
     query: GET_ARTICLE_BY_SLUG_QUERY,
@@ -122,16 +124,24 @@ export const getArticle = async (
   };
 };
 
+export type OtherLocaleArticle =
+  | { kind: "translation"; slug: string }
+  | { kind: "untranslated" }
+  | { kind: "missing" };
+
+// For a slug already missing in `locale`: it may be the other locale's slug.
 export const findArticleInOtherLocale = async (
   locale: ArticleLocale,
   slug: string
-): Promise<string | null> => {
-  if (await getArticle(locale, slug)) return null;
+): Promise<OtherLocaleArticle> => {
   const other = await getArticle(locale === "uk" ? "ru" : "uk", slug);
-  return (
-    other?.localizations.find((sibling) => sibling.locale === locale)?.slug ??
-    null
-  );
+  if (!other) return { kind: "missing" };
+  const sibling = other.localizations.find(
+    (localization) => localization.locale === locale
+  )?.slug;
+  return sibling && sibling !== slug
+    ? { kind: "translation", slug: sibling }
+    : { kind: "untranslated" };
 };
 
 export const pickRelated = (

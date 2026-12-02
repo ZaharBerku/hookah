@@ -23,7 +23,7 @@ export const articleJsonLd = (locale: ArticleLocale, article: Article) => {
     "@type": "BlogPosting",
     headline: article.title,
     description: article.metaDescription,
-    image: cover ? replaceS3WithCDN(cover) : SITE_OPEN_GRAPH_IMAGES[0].url,
+    image: cover ? replaceS3WithCDN(cover) : SITE_OPEN_GRAPH_IMAGES[1].url,
     datePublished: article.publishedOn,
     dateModified: article.updatedAt,
     inLanguage: locale,

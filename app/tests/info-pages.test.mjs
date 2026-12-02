@@ -146,6 +146,7 @@ for (const locale of locales) {
 
 test("all eight info URLs are present in the generated sitemap", async () => {
   const { default: sitemap } = createLoader({
+    "@/utils/seo/articleSitemap": { loadArticleSitemap: async () => [] },
     "@/lib/catalogProducts": {
       loadCatalogProducts: async () => ({ uk: [], ru: [] })
     }

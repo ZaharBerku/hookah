@@ -8,6 +8,7 @@ import { SocialButton } from "@/componets/molecules/SocialButton";
 import { getTranslations } from "next-intl/server";
 import { FC } from "react";
 
+import { listArticlesSafe } from "@/lib/articles";
 import { getLocale } from "@/utils/helpers";
 import { Link } from "@/utils/navigation";
 import { NavListType } from "@/utils/types";
@@ -19,14 +20,16 @@ interface RootFooterProps {
 }
 
 const RootFooter: FC<RootFooterProps> = async ({ params }) => {
-  const t = await getTranslations({
-    locale: getLocale(params),
-    namespace: "Nav"
-  });
-  const tA11y = await getTranslations({
-    locale: getLocale(params),
-    namespace: "A11y"
-  });
+  const locale = getLocale(params);
+  const [t, tA11y, articles] = await Promise.all([
+    getTranslations({ locale, namespace: "Nav" }),
+    getTranslations({ locale, namespace: "A11y" }),
+    listArticlesSafe(locale, { limit: 1 })
+  ]);
+  const infoLinks: NavListType[] = [
+    ...t.raw("footerInfo.links"),
+    ...(articles.length ? [t.raw("footerInfo.blog")] : [])
+  ];
   return (
     <Footer className="w-full bg-black mt-16">
       <Wrapper className="py-6 md:py-10 grid grid-cols-2 md:grid-cols-[auto_1fr_auto] gap-6 md:gap-10">
@@ -75,7 +78,7 @@ const RootFooter: FC<RootFooterProps> = async ({ params }) => {
             {t("footerInfo.title")}
           </h2>
           <List className="flex flex-col items-start">
-            {t.raw("footerInfo.links").map((item: NavListType) => (
+            {infoLinks.map((item) => (
               <List.Item key={item.link}>
                 <Link
                   className="flex w-fit cursor-pointer items-center justify-start h-11 md:h-12 bg-transparent rounded-lg font-normal md:leading-4.5 text-white text-base text-left hover:text-primary-hover"

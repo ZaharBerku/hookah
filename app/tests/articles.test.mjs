@@ -155,7 +155,7 @@ test("BlogPosting maps publication dates, canonical, cover CDN and shared organi
   });
   for (const missing of [null, { data: null }]) {
     const noCover = articleJsonLd("ru", { ...row, cover: missing });
-    assert.equal(noCover.image, SITE_OPEN_GRAPH_IMAGES[0].url);
+    assert.equal(noCover.image, SITE_OPEN_GRAPH_IMAGES[1].url);
     assert.equal(noCover.inLanguage, "ru");
   }
 });
@@ -323,8 +323,8 @@ test("safe sitemap list does not cache a partially read list after a later page 
   assert.equal(cache.size, 1);
 });
 
-test("other-locale lookup returns only the requested locale's published slug", async () => {
-  const { getArticle, findArticleInOtherLocale, details } = setup({
+test("other-locale lookup tells a translation from an untranslated or missing article", async () => {
+  const { findArticleInOtherLocale, details } = setup({
     detail: (locale, slug) => {
       if (locale === "uk" && slug === "uk-slug")
         return article(slug, {
@@ -335,16 +335,65 @@ test("other-locale lookup returns only the requested locale's published slug", a
           localizations: [{ locale: "uk", slug: "uk-slug" }]
         });
       if (locale === "uk" && slug === "only-uk") return article(slug);
+      if (locale === "uk" && slug === "same-slug")
+        return article(slug, {
+          localizations: [{ locale: "ru", slug: "same-slug" }]
+        });
     }
   });
-  assert.equal(await getArticle("uk", "absent"), null);
-  assert.equal(await findArticleInOtherLocale("uk", "ru-slug"), "uk-slug");
-  assert.equal(await findArticleInOtherLocale("ru", "uk-slug"), "ru-slug");
-  assert.equal(await findArticleInOtherLocale("ru", "only-uk"), null);
-  assert.equal(await findArticleInOtherLocale("uk", "unknown"), null);
-  const count = details.length;
-  assert.equal(await findArticleInOtherLocale("uk", "uk-slug"), null);
-  assert.equal(details.length, count + 1);
+  assert.deepEqual(await findArticleInOtherLocale("uk", "ru-slug"), {
+    kind: "translation",
+    slug: "uk-slug"
+  });
+  assert.deepEqual(details, [["ru", "ru-slug"]]);
+  assert.deepEqual(await findArticleInOtherLocale("ru", "uk-slug"), {
+    kind: "translation",
+    slug: "ru-slug"
+  });
+  assert.deepEqual(await findArticleInOtherLocale("ru", "only-uk"), {
+    kind: "untranslated"
+  });
+  assert.deepEqual(await findArticleInOtherLocale("ru", "same-slug"), {
+    kind: "untranslated"
+  });
+  assert.deepEqual(await findArticleInOtherLocale("uk", "unknown"), {
+    kind: "missing"
+  });
+});
+
+test("other-locale lookup lets a Strapi error through", async () => {
+  const { findArticleInOtherLocale } = setup({
+    detail: () => {
+      throw new Error("Strapi is down");
+    }
+  });
+  await assert.rejects(
+    findArticleInOtherLocale("uk", "ru-slug"),
+    /Strapi is down/
+  );
+});
+
+test("malformed slugs miss without querying Strapi", async () => {
+  const { getArticle, findArticleInOtherLocale, details } = setup({
+    detail: (_, slug) => article(slug)
+  });
+  for (const slug of [
+    "Upper",
+    "a--b",
+    "-a",
+    "a-",
+    "a_b",
+    "%D0%B0",
+    "a/b",
+    ""
+  ]) {
+    assert.equal(await getArticle("uk", slug), null, slug);
+    assert.deepEqual(await findArticleInOtherLocale("uk", slug), {
+      kind: "missing"
+    });
+  }
+  assert.equal(details.length, 0);
+  assert.equal((await getArticle("uk", "a-1-b")).slug, "a-1-b");
 });
 
 test("sitemap emits localized blogs only when nonempty and per-article sibling hreflang", () => {

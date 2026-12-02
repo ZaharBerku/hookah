@@ -1,23 +1,13 @@
+import { PageBreadcrumbs } from "@/componets/molecules/PageBreadcrumbs";
 import { getTranslations } from "next-intl/server";
-import Link from "next/link";
-import { notFound } from "next/navigation";
 import { ReactNode } from "react";
 
-import { locales } from "@/utils/navigation";
+import { type Locale, requireLocale } from "@/utils/helpers/requireLocale";
 import { buildAlternates } from "@/utils/seo/alternates";
 import { INFO_PAGES, InfoPagePath } from "@/utils/seo/infoPages";
-import { JsonLd } from "@/utils/seo/jsonLd";
 import { SITE_OPEN_GRAPH_IMAGES } from "@/utils/seo/openGraph";
 
-type Locale = (typeof locales)[number];
-
-export function requireInfoLocale(rawLocale: string): Locale {
-  const locale = locales.find(
-    (supportedLocale) => supportedLocale === rawLocale
-  );
-  if (!locale) notFound();
-  return locale;
-}
+export const requireInfoLocale = requireLocale;
 
 interface InfoPageProps {
   locale: Locale;
@@ -79,44 +69,16 @@ export async function InfoPage({ locale, path }: InfoPageProps) {
   ]);
   const title = t("title");
   const sections: InfoSection[] = t.raw("sections");
-  const breadcrumbs = {
-    "@context": "https://schema.org",
-    "@type": "BreadcrumbList",
-    itemListElement: [
-      {
-        "@type": "ListItem",
-        position: 1,
-        name: breadcrumb("home"),
-        item: buildAlternates(locale, "").canonical
-      },
-      {
-        "@type": "ListItem",
-        position: 2,
-        name: title,
-        item: buildAlternates(locale, path).canonical
-      }
-    ]
-  };
 
   return (
     <>
-      <JsonLd data={breadcrumbs} />
-      <nav aria-label={a11y("breadcrumb")} className="mb-6 md:mb-10">
-        <ol className="flex flex-wrap items-center gap-2 text-sm text-muted">
-          <li>
-            <Link
-              href={`/${locale}`}
-              className="hover:text-primary-text underline"
-            >
-              {breadcrumb("home")}
-            </Link>
-          </li>
-          <li aria-current="page" className="flex gap-2">
-            <span aria-hidden="true">/</span>
-            {title}
-          </li>
-        </ol>
-      </nav>
+      <PageBreadcrumbs
+        label={a11y("breadcrumb")}
+        items={[
+          { name: breadcrumb("home"), path: `/${locale}` },
+          { name: title, path: `/${locale}/${path}` }
+        ]}
+      />
       <article className="max-w-3xl space-y-8">
         <h1 className="text-3xl font-bold">{title}</h1>
         {sections.map((section, index) => (

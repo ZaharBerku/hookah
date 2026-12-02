@@ -54,6 +54,8 @@ test("locale-less section paths redirect permanently to the uk locale", () => {
     ["/coal/gorihove", "/uk/coal/gorihove"],
     ["/hookah", "/uk/hookah"],
     ["/top-products", "/uk/top-products"],
+    ["/blog", "/uk/blog"],
+    ["/blog/vybir-vuhillya", "/uk/blog/vybir-vuhillya"],
     ["/tobacco?utm_source=x", "/uk/tobacco?utm_source=x"]
   ]) {
     assert.deepEqual(resolveRedirect(from), { location: to, permanent: true });

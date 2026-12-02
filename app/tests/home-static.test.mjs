@@ -31,7 +31,11 @@ const INFO_PAGES = [
   "app/[locale]/contacts/page.tsx",
   "app/[locale]/about/page.tsx"
 ];
-const ON_DEMAND_PAGES = [...PRODUCT_PAGES, ...INFO_PAGES];
+const BLOG_PAGES = [
+  "app/[locale]/blog/page.tsx",
+  "app/[locale]/blog/[slug]/page.tsx"
+];
+const ON_DEMAND_PAGES = [...PRODUCT_PAGES, ...INFO_PAGES, ...BLOG_PAGES];
 const ON_DEMAND_ROUTES = ON_DEMAND_PAGES.map((page) =>
   page.replace(/^app/, "").replace(/\/page\.tsx$/, "")
 );
@@ -71,7 +75,7 @@ test("home page is static until an on-demand refresh and serves only known local
   ]);
 });
 
-test("product and info pages are generated on first request and kept until an on-demand refresh", async () => {
+test("product, info and blog pages are generated on first request and kept until an on-demand refresh", async () => {
   for (const file of ON_DEMAND_PAGES) {
     assert.ok(localePages.includes(file), file);
     const page = loadPage(join(src, file));

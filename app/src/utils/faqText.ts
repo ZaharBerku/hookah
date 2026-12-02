@@ -44,3 +44,12 @@ const parseParagraph = (paragraph: string, locale: "uk" | "ru"): FaqPart[] => {
 
 export const parseFaqText = (text: string, locale: "uk" | "ru"): FaqPart[][] =>
   text.split(/\n{2,}/).map((paragraph) => parseParagraph(paragraph, locale));
+
+export const faqPlainText = (text: string): string =>
+  parseFaqText(text, "uk")
+    .map((parts) =>
+      parts
+        .map((part) => (typeof part === "string" ? part : part.text))
+        .join("")
+    )
+    .join("\n\n");

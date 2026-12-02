@@ -4,7 +4,9 @@ import { test } from "node:test";
 
 import { appRequire, createLoader, src } from "./support/load-tsx.mjs";
 
-const { parseFaqText } = createLoader({})(resolve(src, "utils/faqText.ts"));
+const { parseFaqText, faqPlainText } = createLoader({})(
+  resolve(src, "utils/faqText.ts")
+);
 const parse = (text, locale = "uk") => parseFaqText(text, locale);
 
 test("FAQ links preserve explicit locales and localize unprefixed paths", () => {
@@ -86,4 +88,11 @@ test("FAQ renders semantic headings, paragraphs and only internal links", async 
   assert.match(html, /<a[^>]*href="\/ru\/coal"[^>]*>coal<\/a>/);
   assert.match(html, /<p[^>]*>external<\/p>/);
   assert.doesNotMatch(html, /example\.com/);
+});
+
+test("structured data text keeps anchors and drops link targets", () => {
+  assert.equal(
+    faqPlainText("See [coconut coal](/uk/coal/kokosove).\n\nAsk [us](https://x.y)."),
+    "See coconut coal.\n\nAsk us."
+  );
 });

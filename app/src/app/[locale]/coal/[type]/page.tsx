@@ -12,6 +12,7 @@ import {
   getInitialProductList
 } from "@/lib/productList";
 import { cachedQuery, getCachedQuery } from "@/lib/server";
+import { faqPlainText } from "@/utils/faqText";
 import { checkImageFormat, getLocale } from "@/utils/helpers";
 import { buildAlternates } from "@/utils/seo/alternates";
 import { Category } from "@/utils/types";
@@ -60,7 +61,7 @@ export default async function CoalType({
       name: title,
       acceptedAnswer: {
         "@type": "Answer",
-        text: subtitle
+        text: faqPlainText(subtitle)
       }
     }));
   const faqSchema = {

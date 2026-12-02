@@ -16,6 +16,9 @@ interface ProductJsonLdInput {
   weight?: number;
 }
 
+const returnsUrl = (productUrl: string) =>
+  productUrl.replace(/\/(uk|ru)\/.*$/, "/$1/returns");
+
 export function buildProductJsonLd({
   product,
   name,
@@ -56,23 +59,8 @@ export function buildProductJsonLd({
       hasMerchantReturnPolicy: {
         "@type": "MerchantReturnPolicy",
         returnPolicyCategory: "https://schema.org/MerchantReturnNotPermitted",
-        applicableCountry: "UA"
-      },
-      shippingDetails: {
-        "@type": "OfferShippingDetails",
-        shippingDestination: {
-          "@type": "DefinedRegion",
-          addressCountry: "UA"
-        },
-        deliveryTime: {
-          "@type": "ShippingDeliveryTime",
-          handlingTime: {
-            "@type": "QuantitativeValue",
-            minValue: 1,
-            maxValue: 2,
-            unitCode: "DAY"
-          }
-        }
+        applicableCountry: "UA",
+        merchantReturnLink: returnsUrl(url)
       }
     },
     additionalProperty: product.details?.map(({ key, value }) => ({

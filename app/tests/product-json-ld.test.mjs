@@ -80,24 +80,10 @@ test("the rendered offer describes only known return and shipping terms", () => 
   assert.deepEqual(offers.hasMerchantReturnPolicy, {
     "@type": "MerchantReturnPolicy",
     returnPolicyCategory: "https://schema.org/MerchantReturnNotPermitted",
-    applicableCountry: "UA"
+    applicableCountry: "UA",
+    merchantReturnLink: "https://hookahstore.com.ua/uk/returns"
   });
-  assert.deepEqual(offers.shippingDetails, {
-    "@type": "OfferShippingDetails",
-    shippingDestination: {
-      "@type": "DefinedRegion",
-      addressCountry: "UA"
-    },
-    deliveryTime: {
-      "@type": "ShippingDeliveryTime",
-      handlingTime: {
-        "@type": "QuantitativeValue",
-        minValue: 1,
-        maxValue: 2,
-        unitCode: "DAY"
-      }
-    }
-  });
+  assert.equal("shippingDetails" in offers, false);
   assert.equal("deliveryTime" in offers, false);
   assert.equal("validFrom" in offers, false);
 });

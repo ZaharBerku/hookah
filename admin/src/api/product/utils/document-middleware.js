@@ -14,7 +14,7 @@ const {
 } = require("./stock");
 const { fillSlugFromName } = require("./slug");
 const { assertPublishedPreview } = require("./preview-image");
-const { groupFieldsOf, pickGroupField, mostCommonKey } = require("./group-key");
+const { NON_GROUP_TARGETS } = require("./group-key");
 
 const PRODUCT_UID = "api::product.product";
 const DYNAMIC_ZONE = "product";
@@ -45,7 +45,10 @@ const nextNumber = async (strapi, attribute) => {
 
 const compositeIdOf = (odId, slug) => (isEmpty(slug) ? String(odId) : `${odId}-${slug}`);
 
-const groupFields = (strapi, componentUid) => groupFieldsOf(strapi.components[componentUid]);
+const relationFields = (strapi, componentUid) =>
+  Object.entries(strapi.components[componentUid].attributes)
+    .filter(([, attribute]) => attribute.type === "relation" && !NON_GROUP_TARGETS.has(attribute.target))
+    .map(([name, attribute]) => ({ name, target: attribute.target }));
 
 const dynamicZonePopulate = (strapi) => {
   const { components } = strapi.contentType(PRODUCT_UID).attributes[DYNAMIC_ZONE];
@@ -55,7 +58,7 @@ const dynamicZonePopulate = (strapi) => {
         uid,
         {
           populate: Object.fromEntries(
-            groupFields(strapi, uid).map(({ name }) => [name, { select: ["documentId"] }])
+            relationFields(strapi, uid).map(({ name }) => [name, { select: ["documentId"] }])
           ),
         },
       ])
@@ -63,12 +66,20 @@ const dynamicZonePopulate = (strapi) => {
   };
 };
 
-const targetOf = (strapi, row) => {
+const findGroupTarget = async (strapi, documentId, locale) => {
+  const rows = await strapi.db.query(PRODUCT_UID).findMany({
+    where: { documentId, locale },
+    orderBy: { publishedAt: "desc" },
+    populate: { category: { select: ["name"] }, [DYNAMIC_ZONE]: dynamicZonePopulate(strapi) },
+  });
+  const row = rows.find((entry) => entry.publishedAt === null) ?? rows[0];
   const component = row?.[DYNAMIC_ZONE]?.[0];
   if (!component) {
     return null;
   }
-  const field = pickGroupField(groupFields(strapi, component.__component), component, row.category?.name);
+  const fields = relationFields(strapi, component.__component);
+  const byCategory = fields.find(({ name }) => name === row.category?.name && component[name]);
+  const field = byCategory ?? fields.find(({ name }) => component[name]);
   if (!field) {
     return null;
   }
@@ -80,28 +91,7 @@ const targetOf = (strapi, row) => {
   };
 };
 
-const rowTargets = async (strapi, documentId, locale) => {
-  const rows = await strapi.db.query(PRODUCT_UID).findMany({
-    where: { documentId, locale },
-    orderBy: { id: "asc" },
-    populate: { category: { select: ["name"] }, [DYNAMIC_ZONE]: dynamicZonePopulate(strapi) },
-  });
-  return rows.map((row) => ({
-    id: row.id,
-    published: row.publishedAt !== null,
-    productOdId: row.productOdId,
-    target: targetOf(strapi, row),
-  }));
-};
-
-const draftOf = (rows) => rows.find((row) => !row.published) ?? rows[0];
-
-const sameTarget = (a, b) =>
-  (a === null && b === null) ||
-  (a !== null && b !== null && a.component === b.component && a.field === b.field && a.documentId === b.documentId);
-
-// Rows of the same status are preferred because a pending draft may point elsewhere than its published row.
-const findSiblingKey = async (strapi, trx, { documentId, locale, target, published }) => {
+const findSiblingKey = async (strapi, trx, { documentId, locale, target }) => {
   const product = strapi.db.metadata.get(PRODUCT_UID);
   const column = (name) => `p.${product.attributes[name].columnName}`;
   const zone = product.attributes[DYNAMIC_ZONE].joinTable;
@@ -120,38 +110,50 @@ const findSiblingKey = async (strapi, trx, { documentId, locale, target, publish
     .whereNot(column("documentId"), documentId)
     .whereNotNull(column("productOdId"))
     .where(`t.${targetModel.attributes.documentId.columnName}`, target.documentId)
-    .distinct({
-      key: column("productOdId"),
-      doc: column("documentId"),
-      published: strapi.db.connection.raw(`${column("publishedAt")} is not null`),
-    });
+    .distinct({ key: column("productOdId"), doc: column("documentId") });
 
-  const keyOf = (status) => mostCommonKey(rows.filter((row) => Boolean(row.published) === status).map(({ key }) => key));
-  return keyOf(published) ?? keyOf(!published);
+  const counts = new Map();
+  for (const { key } of rows) {
+    counts.set(Number(key), (counts.get(Number(key)) ?? 0) + 1);
+  }
+  const [best] = [...counts.entries()].sort(([a, x], [b, y]) => y - x || a - b);
+  return best?.[0] ?? null;
 };
 
-// Each row's key belongs to that row's own target: rows sharing the draft's target get its key.
-// `before` is the draft before an update; an unchanged target keeps the key it had.
-const assignGroupKey = async (strapi, trx, { documentId, locale, before }) => {
-  const rows = await rowTargets(strapi, documentId, locale);
-  if (rows.length === 0) {
+/**
+ * Colour variants of one hookah (or accessory, ...) share `productOdId` per locale.
+ * With `force` the key is derived from the products pointing at the same entry (a new key
+ * when there are none, no key while the entry is not chosen); otherwise only an empty key is filled.
+ */
+const assignGroupKey = async (strapi, trx, { documentId, locale, force }) => {
+  const rows = await strapi.db.query(PRODUCT_UID).findMany({
+    select: ["id", "productOdId"],
+    where: { documentId, locale },
+  });
+  if (rows.length === 0 || (!force && rows.every((row) => !isEmpty(row.productOdId)))) {
     return undefined;
   }
-  const draft = draftOf(rows);
-  const kept = before?.target && sameTarget(before.target, draft.target) && !isEmpty(before.productOdId);
-  let key = kept ? Number(before.productOdId) : null;
-  if (!kept && draft.target) {
-    await takeLock(strapi, trx);
-    key =
-      (await findSiblingKey(strapi, trx, { documentId, locale, target: draft.target, published: draft.published })) ??
-      (await nextNumber(strapi, "productOdId"));
+  const target = await findGroupTarget(strapi, documentId, locale);
+  if (!target) {
+    if (!force) {
+      return undefined;
+    }
+    if (rows.some((row) => !isEmpty(row.productOdId))) {
+      await strapi.db.query(PRODUCT_UID).updateMany({
+        where: { documentId, locale },
+        data: { productOdId: null },
+      });
+    }
+    return null;
   }
-  const ids = rows
-    .filter((row) => sameTarget(row.target, draft.target) && (isEmpty(row.productOdId) ? key !== null : Number(row.productOdId) !== key))
-    .map((row) => row.id);
-  if (ids.length > 0) {
-    await strapi.db.query(PRODUCT_UID).updateMany({ where: { id: { $in: ids } }, data: { productOdId: key } });
-  }
+  await takeLock(strapi, trx);
+  const key =
+    (await findSiblingKey(strapi, trx, { documentId, locale, target })) ??
+    (await nextNumber(strapi, "productOdId"));
+  await strapi.db.query(PRODUCT_UID).updateMany({
+    where: { documentId, locale },
+    data: { productOdId: key },
+  });
   return key;
 };
 
@@ -199,6 +201,7 @@ const onCreate = (strapi) => async (context, next) =>
       const productOdId = await assignGroupKey(strapi, trx, {
         documentId: result.documentId,
         locale: result.locale ?? locale,
+        force: true,
       });
       patch(result, { productOdId });
       await keepStockEqual(strapi, trx, result.documentId, stock, [result]);
@@ -238,6 +241,7 @@ const onClone = (strapi) => async (context, next) =>
       const productOdId = await assignGroupKey(strapi, trx, {
         documentId: result.documentId,
         locale,
+        force: true,
       });
       for (const entry of result.entries ?? []) {
         patch(entry, { odId, compositeId });
@@ -272,8 +276,6 @@ const onUpdate = (strapi) => async (context, next) =>
       await takeLock(strapi, trx);
       await fillSlugFromName(strapi, data, locale);
     }
-    const hadLocale = rows.some((row) => row.locale === locale);
-    const before = hadLocale ? draftOf(await rowTargets(strapi, documentId, locale)) : undefined;
     const ids = rows.find((row) => !isEmpty(row.odId));
     let compositeId = ids?.compositeId;
     if (
@@ -300,7 +302,8 @@ const onUpdate = (strapi) => async (context, next) =>
       patch(result, { compositeId });
     }
     if (result && rows.length > 0) {
-      const productOdId = await assignGroupKey(strapi, trx, { documentId, locale, before });
+      const hadKey = rows.some((row) => row.locale === locale && !isEmpty(row.productOdId));
+      const productOdId = await assignGroupKey(strapi, trx, { documentId, locale, force: !hadKey });
       patch(result, { productOdId });
     }
     if (stock !== undefined) {

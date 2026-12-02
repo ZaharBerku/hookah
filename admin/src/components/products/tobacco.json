@@ -10,6 +10,11 @@
       "type": "relation",
       "relation": "oneToOne",
       "target": "api::tobacco.tobacco"
+    },
+    "weight": {
+      "type": "relation",
+      "relation": "oneToOne",
+      "target": "api::weight.weight"
     }
   }
 }

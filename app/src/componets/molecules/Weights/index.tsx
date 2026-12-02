@@ -26,6 +26,7 @@ const Weights: FC<WeightsProps> = ({ options }) => {
         {options.map(({ compositeId, size, href, inStock, isCurrent }) => (
           <li key={compositeId}>
             <Link
+              prefetch={false}
               href={href}
               aria-current={isCurrent ? "page" : undefined}
               className={clsx(

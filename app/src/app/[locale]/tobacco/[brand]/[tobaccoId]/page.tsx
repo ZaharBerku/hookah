@@ -4,7 +4,7 @@ import {
   GET_TOBACCO_PRODUCT_BY_COMPOSITE_ID_QUERY,
   GET_TOBACCO_WEIGHT_VARIANTS_QUERY
 } from "@/query/tobacco";
-import { getTranslations } from "next-intl/server";
+import { getTranslations, unstable_setRequestLocale } from "next-intl/server";
 import { notFound } from "next/navigation";
 
 import { getCachedQuery } from "@/lib/server";
@@ -16,7 +16,9 @@ import { buildAlternates } from "@/utils/seo/alternates";
 import { productMetaDescription } from "@/utils/seo/productDescription";
 import { getProductPath } from "@/utils/seo/productPath";
 
-export const dynamic = "force-dynamic";
+export const dynamic = "force-static";
+export const revalidate = false;
+export const generateStaticParams = () => [];
 
 export default async function TobaccoProduct({
   params
@@ -24,6 +26,7 @@ export default async function TobaccoProduct({
   params: { locale: "uk" | "ru"; tobaccoId: string };
 }) {
   const locale = getLocale(params);
+  unstable_setRequestLocale(locale);
   const t = await getTranslations({ locale, namespace: "Breadcrumb" });
   const tMetadata = await getTranslations({
     locale,
@@ -93,7 +96,6 @@ export default async function TobaccoProduct({
         ? "https://schema.org/InStock"
         : "https://schema.org/OutOfStock",
       url: productUrl,
-      priceValidUntil: "2025-12-31",
       hasMerchantReturnPolicy: {
         "@type": "MerchantReturnPolicy",
         returnPolicyCategory: "https://schema.org/Refund"

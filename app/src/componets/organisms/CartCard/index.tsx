@@ -26,7 +26,14 @@ interface CartCardProps {
 const MaybeLink: FC<{ href?: string; children: ReactNode }> = ({
   href,
   children
-}) => (href ? <Link href={href}>{children}</Link> : <>{children}</>);
+}) =>
+  href ? (
+    <Link prefetch={false} href={href}>
+      {children}
+    </Link>
+  ) : (
+    <>{children}</>
+  );
 
 const CartCard: FC<CartCardProps> = ({
   compositeId,

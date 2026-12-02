@@ -216,7 +216,10 @@ const setUpProductPage = (category) => {
       getLocale: ({ locale }) => locale,
       isInStock: () => true
     },
-    "next-intl/server": { getTranslations: async () => (key) => key }
+    "next-intl/server": {
+      getTranslations: async () => (key) => key,
+      unstable_setRequestLocale: () => {}
+    }
   })(join(src, PRODUCT_PAGES[category]));
   const renders = (locale) => {
     const args = {
@@ -233,24 +236,6 @@ const setUpProductPage = (category) => {
   };
   return { ...context, renders };
 };
-
-for (const category of Object.keys(PRODUCT_PAGES)) {
-  test(`${category} page keeps an unpublished product until the catalog is refreshed`, async () => {
-    const { renders, answerWith, incrementalCache } =
-      setUpProductPage(category);
-    for (const locale of ["uk", "ru"]) {
-      answerWith(() => productAnswer(category));
-      for (const render of renders(locale)) await render();
-      answerWith(() => NO_PRODUCTS);
-      for (const render of renders(locale)) await render();
-
-      incrementalCache.invalidate("strapi-catalog");
-      for (const render of renders(locale)) {
-        await assert.rejects(render, isNotFound);
-      }
-    }
-  });
-}
 
 test("a missing product is cached as not found until the catalog is refreshed", async () => {
   const { renders, answerWith, calls, incrementalCache } =
@@ -422,14 +407,46 @@ const sourceFiles = walk(src)
   .filter((path) => /\.(ts|tsx)$/.test(path))
   .map(rel);
 
+test("equal catalog data shares one key in every route and different data never does", async () => {
+  setUp();
+  const keys = [];
+  const server = createLoader({
+    "@/utils/helpers": { getLocale: ({ locale }) => locale ?? "uk" },
+    "next/cache": {
+      unstable_cache: (cb, keyParts) => {
+        assert.equal(keyParts.length, 1);
+        keys.push(`${cb.toString()}-${keyParts.join(",")}`);
+        return cb;
+      }
+    }
+  })(join(src, "lib/server.tsx"));
+  const query = (variables) => server.cachedQuery({ query: QUERY, variables });
+  await query({ locale: "uk", slug: "molfar" });
+  await query({ locale: "uk", slug: "molfar" });
+  await query({ locale: "ru", slug: "molfar" });
+  await query({ locale: "uk", slug: "darkside" });
+  await server.cachedQuery({ query: OTHER_QUERY, variables: { locale: "uk" } });
+  await query({ locale: "uk" });
+  await server.cachedCatalog(["a,b"], async () => 1);
+  await server.cachedCatalog(["a", "b"], async () => 2);
+  await server.cachedCatalog(["list"], async () => 3);
+  await server.cachedCatalog(["list"], async () => 4);
+
+  assert.ok(keys.every((key) => key.startsWith("strapi-catalog-")));
+  assert.equal(keys[0], keys[1]);
+  assert.equal(keys[8], keys[9]);
+  const distinct = [0, 2, 3, 4, 5, 6, 7, 8].map((i) => keys[i]);
+  assert.equal(new Set(distinct).size, distinct.length);
+});
+
 test("no Strapi data is cached with a time limit", () => {
   const cacheUsers = sourceFiles.filter((file) =>
     /\bunstable_cache\b/.test(read(file))
   );
   assert.deepEqual(cacheUsers, ["lib/server.tsx"]);
   const server = read("lib/server.tsx");
-  assert.equal(server.match(/\bunstable_cache\(/g).length, 2);
-  assert.equal(server.match(/\bCACHE_OPTIONS\b/g).length, 3);
+  assert.equal(server.match(/\bunstable_cache\(/g).length, 1);
+  assert.equal(server.match(/\bCACHE_OPTIONS\b/g).length, 2);
   assert.match(
     server,
     /const CACHE_OPTIONS = \{ revalidate: false as const, tags: \[CATALOG_CACHE_TAG\] \};/

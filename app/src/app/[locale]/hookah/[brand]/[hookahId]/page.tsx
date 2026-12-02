@@ -1,7 +1,7 @@
 import { Head } from "@/componets/molecules/Head";
 import { HookahProductPage } from "@/componets/pages/HookahProductPage";
 import { GET_HOOKAH_PRODUCT_BY_COMPOSITE_ID_QUERY } from "@/query/hookah";
-import { getTranslations } from "next-intl/server";
+import { getTranslations, unstable_setRequestLocale } from "next-intl/server";
 import { notFound } from "next/navigation";
 
 import { getCachedQuery } from "@/lib/server";
@@ -12,7 +12,9 @@ import { buildAlternates } from "@/utils/seo/alternates";
 import { productMetaDescription } from "@/utils/seo/productDescription";
 import { getProductPath } from "@/utils/seo/productPath";
 
-export const dynamic = "force-dynamic";
+export const dynamic = "force-static";
+export const revalidate = false;
+export const generateStaticParams = () => [];
 
 export default async function HookahProduct({
   params
@@ -20,6 +22,7 @@ export default async function HookahProduct({
   params: { locale: "uk" | "ru"; hookahId: string };
 }) {
   const locale = getLocale(params);
+  unstable_setRequestLocale(locale);
   const t = await getTranslations({ locale, namespace: "Breadcrumb" });
   const tMetadata = await getTranslations({
     locale,
@@ -70,7 +73,6 @@ export default async function HookahProduct({
         ? "https://schema.org/InStock"
         : "https://schema.org/OutOfStock",
       url: productUrl,
-      priceValidUntil: "2025-12-31",
       hasMerchantReturnPolicy: {
         "@type": "MerchantReturnPolicy",
         returnPolicyCategory: "https://schema.org/Refund"

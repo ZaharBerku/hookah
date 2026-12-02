@@ -51,6 +51,15 @@ const cacheKey = (parts: string[]) => [
   ...parts
 ];
 
+// unstable_cache also keys on the callback's source, which minification makes
+// different in every route bundle; a fixed source lets all routes share one entry.
+const catalogCache = <T,>(key: string[], load: () => Promise<T>) =>
+  unstable_cache(
+    Object.assign(() => load(), { toString: () => "strapi-catalog" }),
+    [JSON.stringify(cacheKey(key))],
+    CACHE_OPTIONS
+  )();
+
 // unstable_cache stores only resolved values, so a failed request is never cached.
 export const cachedQuery = async ({
   query,
@@ -59,17 +68,16 @@ export const cachedQuery = async ({
   query: DocumentNode;
   variables?: Record<string, unknown>;
 }) => {
-  const data = await unstable_cache(
-    () => fetchCatalogData(query, variables),
-    cacheKey([print(query), JSON.stringify(variables)]),
-    CACHE_OPTIONS
-  )();
+  const data = await catalogCache(
+    [print(query), JSON.stringify(variables)],
+    () => fetchCatalogData(query, variables)
+  );
   return { data, loading: false };
 };
 
 // One cache entry for a result assembled from several uncached requests.
 export const cachedCatalog = <T,>(key: string[], load: () => Promise<T>) =>
-  unstable_cache(load, cacheKey(key), CACHE_OPTIONS)();
+  catalogCache(key, load);
 
 export const getCachedQuery = ({
   params,

@@ -69,6 +69,9 @@ test("the breadcrumb knows the seals type", () => {
 test("seals and their brands have localized titles and FAQ", () => {
   for (const locale of ["uk", "ru"]) {
     const texts = messages[locale].Accessory.Types[type];
+    if (locale === "ru") {
+      assert.doesNotMatch(JSON.stringify(texts), /[іїєґ]/iu);
+    }
     assert.ok(texts.Metadata.title.trim());
     assert.ok(texts.Metadata.description.trim());
     assert.ok(texts.title.trim());

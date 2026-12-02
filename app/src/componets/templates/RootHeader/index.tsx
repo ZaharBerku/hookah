@@ -61,7 +61,7 @@ const RootHeader: FC<RootHeaderProps> = ({ isCloseBanner }) => {
           loading="lazy"
           decoding="async"
           alt=""
-          className="absolute z-5 right-0 md:-right-5 xl:right-0 w-14 md:w-20 pointer-events-none"
+          className="absolute z-5 right-0 w-14 md:w-20 pointer-events-none"
         />
       </div>
     </Header>

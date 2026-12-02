@@ -3,20 +3,28 @@ import { Colors } from "@/componets/molecules/Colors";
 import { DeliveryInfo } from "@/componets/molecules/DeliveryInfo";
 import { Price } from "@/componets/molecules/Price";
 import { ProductAvailability } from "@/componets/molecules/ProductAvailability";
+import { Weights } from "@/componets/molecules/Weights";
 import { ProductActions } from "@/componets/organisms/ProductActions";
 import { RangesTaste } from "@/componets/organisms/RangesTaste";
 import { DocumentNode } from "@apollo/client";
 import { FC } from "react";
 
+import type { WeightOption } from "@/utils/catalog/tobaccoWeight";
 import { isInStock } from "@/utils/helpers";
 
 interface ProductOverviewProps {
   data: any;
   id: string;
   query?: DocumentNode;
+  weightOptions?: WeightOption[];
 }
 
-const ProductOverview: FC<ProductOverviewProps> = ({ data, id, query }) => {
+const ProductOverview: FC<ProductOverviewProps> = ({
+  data,
+  id,
+  query,
+  weightOptions
+}) => {
   const {
     name,
     numberOf,
@@ -47,6 +55,7 @@ const ProductOverview: FC<ProductOverviewProps> = ({ data, id, query }) => {
             query={query}
           />
         )}
+        {weightOptions && <Weights options={weightOptions} />}
         {tastes && <RangesTaste taste={Object.entries(tastes)} />}
       </div>
       <Price price={price} discount={discount} />

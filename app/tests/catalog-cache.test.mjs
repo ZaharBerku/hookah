@@ -293,6 +293,99 @@ test("a stale product entry is still served while Strapi fails", async () => {
   for (const render of renders("uk")) await render();
 });
 
+const WEIGHT_VARIANTS = "GetTobaccoWeightVariants";
+const UNKNOWN_WEIGHT_FIELD = {
+  data: null,
+  errors: [
+    {
+      message: 'Cannot query field "weight" on type "ComponentProductsTobacco".'
+    }
+  ]
+};
+const groupedTobacco = (productOdId) => {
+  const answer = productAnswer("tobacco");
+  answer.data.products.data[0].attributes.productOdId = productOdId;
+  return answer;
+};
+const weightVariant = (compositeId, size) => ({
+  attributes: {
+    compositeId,
+    numberOf: 3,
+    category: relation({ name: "tobacco" }),
+    brand: relation({ slug: "brand" }),
+    product: [
+      { weight: relation({ size }), tobacco: { data: { documentId: "mango" } } }
+    ]
+  }
+});
+const WEIGHT_GROUP = {
+  data: {
+    products: {
+      data: [weightVariant("1-product", 100), weightVariant("2-product", 50)]
+    }
+  }
+};
+const renderTobacco = async (render) => {
+  const [, page] = render;
+  const element = await page();
+  const [head, product] = element.props.children;
+  return { jsonLd: head.props.structuredData, page: product.props };
+};
+
+test("a rejected weight variant query leaves the tobacco page as it was", async () => {
+  console.error = () => {};
+  const { renders, answerWith, calls, incrementalCache } =
+    setUpProductPage("tobacco");
+  answerWith(() => productAnswer("tobacco"));
+  const before = await renderTobacco(renders("uk"));
+  assert.equal(before.page.weightOptions.length, 0);
+  incrementalCache.invalidate("strapi-catalog");
+
+  answerWith(() =>
+    calls.at(-1).body.operationName === WEIGHT_VARIANTS
+      ? UNKNOWN_WEIGHT_FIELD
+      : groupedTobacco(7)
+  );
+  for (const render of renders("uk")) await render();
+  const after = await renderTobacco(renders("uk"));
+  assert.deepEqual(after.jsonLd, before.jsonLd);
+  assert.equal("weight" in after.jsonLd, false);
+  const { productOdId, ...attributes } = after.page.data.attributes;
+  assert.equal(productOdId, 7);
+  assert.deepEqual(
+    { ...after.page, data: { ...after.page.data, attributes } },
+    before.page
+  );
+  assert.equal(incrementalCache.entries.size, 1);
+  assert.ok(
+    calls.some(({ body }) => body.operationName === WEIGHT_VARIANTS),
+    "the variant query was never sent"
+  );
+
+  answerWith(() =>
+    calls.at(-1).body.operationName === WEIGHT_VARIANTS
+      ? WEIGHT_GROUP
+      : groupedTobacco(7)
+  );
+  const recovered = await renderTobacco(renders("uk"));
+  assert.deepEqual(
+    recovered.page.weightOptions.map(({ size, isCurrent }) => [
+      size,
+      isCurrent
+    ]),
+    [
+      [50, false],
+      [100, true]
+    ]
+  );
+  assert.deepEqual(recovered.jsonLd.weight, {
+    "@type": "QuantitativeValue",
+    value: 100,
+    unitCode: "GRM"
+  });
+  assert.equal(incrementalCache.entries.size, 2);
+});
+
 const walk = (dir) =>
   readdirSync(dir).flatMap((name) => {
     const path = join(dir, name);

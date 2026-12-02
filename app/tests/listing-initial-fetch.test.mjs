@@ -4,7 +4,7 @@ import { test } from "node:test";
 
 import { createLoader, src } from "./support/load-tsx.mjs";
 
-const loadCacheHook = () => {
+const loadCacheHook = ({ cached = null } = {}) => {
   const calls = [];
   const listeners = new Map();
   const { useProductListCache } = createLoader({
@@ -15,7 +15,7 @@ const loadCacheHook = () => {
     },
     "@/utils/helpers": {
       saveProductListCache: () => {},
-      getProductListCache: () => null,
+      getProductListCache: () => cached,
       clearProductListCache: () => {},
       consumeScrollTarget: () => null
     },
@@ -84,4 +84,19 @@ test("popstate for another route leaves the list alone", (t) => {
   globalThis.window.location.pathname = "/uk/tobacco";
   listeners.get("popstate")();
   assert.deepEqual(calls, []);
+});
+
+test("back or forward refetches even when the list cache has that URL", (t) => {
+  t.after(() => {
+    delete globalThis.window;
+    delete globalThis.requestAnimationFrame;
+  });
+  globalThis.requestAnimationFrame = () => {};
+  const { calls, listeners, run } = loadCacheHook({
+    cached: { products: ["stale"], pagination: { page: 1 } }
+  });
+  run("", true);
+  globalThis.window.location.search = "?sort=expensive";
+  listeners.get("popstate")();
+  assert.deepEqual(calls, [[{}, 1]]);
 });

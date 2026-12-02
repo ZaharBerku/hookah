@@ -84,12 +84,6 @@ export const useProductListCache = ({
     const listPath = window.location.pathname;
     const handlePopState = () => {
       if (window.location.pathname !== listPath) return;
-      const cached = getProductListCache(getCacheKey());
-      if (cached) {
-        setProducts(cached.products);
-        setPaginationMeta(cached.pagination);
-        return;
-      }
       const params = new URLSearchParams(window.location.search);
       fetchFilterProduct(
         parseFilterParams(params),
@@ -98,7 +92,7 @@ export const useProductListCache = ({
     };
     window.addEventListener("popstate", handlePopState);
     return () => window.removeEventListener("popstate", handlePopState);
-  }, [getCacheKey, fetchFilterProduct, setProducts, setPaginationMeta]);
+  }, [fetchFilterProduct]);
 
   return { updateCache, invalidateCache, restoredRef, getCacheKey };
 };

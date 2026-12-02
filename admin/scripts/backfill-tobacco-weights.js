@@ -109,7 +109,7 @@ const backfillWeights = async ({ db, schema, apply = false, log = console.log })
     }
     log(`written: ${toSet.length} weight link(s)`);
     return { total: rows.length, set: toSet.length, reported: reported.length, written: toSet.length };
-  });
+  }, apply ? undefined : { readOnly: true });
 
 const main = async () => {
   const args = parseArgs(process.argv.slice(2));

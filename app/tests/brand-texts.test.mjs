@@ -77,6 +77,7 @@ const loadHookahBrandPage = (name, slug) =>
   load("app/[locale]/hookah/[brand]/page.tsx", {
     "next-intl/server": intl,
     "@/componets/molecules/Head": { Head: () => null },
+    "@/componets/molecules/Breadcrumb": { Breadcrumb: () => null },
     "@/componets/organisms/SectionFAQ": { SectionFAQ },
     "@/componets/pages/BrandPage": { BrandPage: () => null },
     "@/query/brand": { GET_BRAND_BY_SLUG_QUERY: {} },

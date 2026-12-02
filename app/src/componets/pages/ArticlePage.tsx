@@ -1,5 +1,5 @@
 import { ArticleCard } from "@/componets/molecules/ArticleCard";
-import { PageBreadcrumbs } from "@/componets/molecules/PageBreadcrumbs";
+import { Breadcrumb } from "@/componets/molecules/Breadcrumb";
 import { ProductList } from "@/componets/organisms/ProductList";
 import { getTranslations } from "next-intl/server";
 import Image from "next/image";
@@ -9,6 +9,7 @@ import { formatArticleDate } from "@/utils/helpers/formatArticleDate";
 import { replaceS3WithCDN } from "@/utils/helpers/replaceS3WithCDN";
 import { articleMarkdownToHtml } from "@/utils/markdown";
 import { articleBrandLinks } from "@/utils/seo/articleBrandLinks";
+import { getBreadcrumbProps } from "@/utils/seo/breadcrumbs";
 import type {
   Article,
   ArticleCard as ArticleCardData,
@@ -26,11 +27,7 @@ export async function ArticlePage({
   article,
   related
 }: ArticlePageProps) {
-  const [t, breadcrumb, a11y] = await Promise.all([
-    getTranslations({ locale, namespace: "Blog" }),
-    getTranslations({ locale, namespace: "Breadcrumb" }),
-    getTranslations({ locale, namespace: "A11y" })
-  ]);
+  const t = await getTranslations({ locale, namespace: "Blog" });
   const cover = article.cover?.data?.attributes;
   const brands = articleBrandLinks(
     locale,
@@ -41,13 +38,11 @@ export async function ArticlePage({
 
   return (
     <>
-      <PageBreadcrumbs
-        label={a11y("breadcrumb")}
-        items={[
-          { name: breadcrumb("home"), path: `/${locale}` },
-          { name: t("title"), path: `/${locale}/blog` },
-          { name: article.title, path: `/${locale}/blog/${article.slug}` }
-        ]}
+      <Breadcrumb
+        {...await getBreadcrumbProps(locale, [
+          { slug: "blog", name: t("title") },
+          { slug: article.slug, name: article.title }
+        ])}
       />
       <article data-blog-article className="mx-auto max-w-3xl space-y-6">
         <header className="space-y-3">

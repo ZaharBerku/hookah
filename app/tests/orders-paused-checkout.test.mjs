@@ -35,9 +35,7 @@ const load = createLoader({
   },
   "@/componets/organisms": {
     ContactForm: () => null,
-    OrderAmountSkeleton: () => null,
-    WrapperWithBreadcrumb: ({ children }) =>
-      React.createElement("main", null, children)
+    OrderAmountSkeleton: () => null
   },
   "@/hooks": { useStores: () => ({ cart, modal }) },
   "@/utils/helpers": helpers,

@@ -9,6 +9,7 @@ const BASE = "https://hookahstore.com.ua";
 const loadCategory = (category, { priceFails = false } = {}) =>
   createLoader({
     "@/componets/molecules/Head": { Head: () => null },
+    "@/componets/molecules/Breadcrumb": { Breadcrumb: () => null },
     "@/componets/organisms/SectionFAQ": { SectionFAQ: () => null },
     "@/componets/pages/ProductsPage": { ProductsPage: () => null },
     "@/query/brand": {},

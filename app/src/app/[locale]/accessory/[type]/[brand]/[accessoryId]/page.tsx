@@ -1,3 +1,4 @@
+import { Breadcrumb } from "@/componets/molecules/Breadcrumb";
 import { Head } from "@/componets/molecules/Head";
 import { AccessoryProductPage } from "@/componets/pages/AccessoryProductPage";
 import { GET_ACCESSORY_PRODUCT_BY_COMPOSITE_ID_QUERY } from "@/query/accessory";
@@ -9,6 +10,7 @@ import { getLocale } from "@/utils/helpers";
 import { replaceS3WithCDN } from "@/utils/helpers/replaceS3WithCDN";
 import { withDescriptionHtml } from "@/utils/markdown";
 import { buildAlternates } from "@/utils/seo/alternates";
+import { getBreadcrumbProps } from "@/utils/seo/breadcrumbs";
 import { productMetaDescription } from "@/utils/seo/productDescription";
 import { buildProductJsonLd } from "@/utils/seo/productJsonLd";
 import { getProductPath } from "@/utils/seo/productPath";
@@ -43,7 +45,6 @@ export default async function AccessoryProduct({
 }) {
   const { entry, loading, path } = await getAccessoryProduct(params);
   const locale = getLocale(params);
-  const t = await getTranslations({ locale, namespace: "Breadcrumb" });
   const tMetadata = await getTranslations({
     locale,
     namespace: "Accessory.Product.Metadata"
@@ -72,46 +73,17 @@ export default async function AccessoryProduct({
     url: productUrl
   });
 
-  const breadcrumbsJsonLd = {
-    "@context": "https://schema.org",
-    "@type": "BreadcrumbList",
-    itemListElement: [
-      {
-        "@type": "ListItem",
-        position: 1,
-        name: t("home"),
-        item: homeUrl
-      },
-      {
-        "@type": "ListItem",
-        position: 2,
-        name: t("accessory"),
-        item: categoryUrl
-      },
-      {
-        "@type": "ListItem",
-        position: 3,
-        name: t(type),
-        item: typeUrl
-      },
-      {
-        "@type": "ListItem",
-        position: 4,
-        name: brandName,
-        item: brandUrl
-      },
-      {
-        "@type": "ListItem",
-        position: 5,
-        name: product.name,
-        item: productUrl
-      }
-    ]
-  };
-
   return (
     <>
-      <Head structuredData={jsonLd} breadcrumbsJsonLd={breadcrumbsJsonLd} />
+      <Head structuredData={jsonLd} />
+      <Breadcrumb
+        {...await getBreadcrumbProps(getLocale(params), [
+          { slug: "accessory" },
+          { slug: type },
+          { slug: brand, name: brandName },
+          { slug: id, name: product.name }
+        ])}
+      />
       <AccessoryProductPage
         loading={loading}
         data={withDescriptionHtml(entry)}

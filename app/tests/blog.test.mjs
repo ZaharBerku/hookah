@@ -189,6 +189,7 @@ const setup = ({ strapi = defaultStrapi, fail = false, extra = {} } = {}) => {
       unstable_setRequestLocale: () => {}
     },
     "@/utils/navigation": { locales },
+    "@/componets/atoms/Icon": { Icon: () => null },
     micromark: { micromark },
     "next/image": {
       __esModule: true,

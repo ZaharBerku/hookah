@@ -140,6 +140,14 @@ for (const locale of LOCALES) {
       "@/lib/articles": { listArticleSitemapSafe: async () => [] }
     })(resolve(src, "componets/templates/RootFooter/index.tsx"));
     const html = renderToStaticMarkup(await RootFooter({ params: { locale } }));
+    for (const title of [
+      messages[locale].Nav.footerCatalog.title,
+      messages[locale].Nav.footerInfo.title
+    ]) {
+      assert.ok(
+        html.includes(`<h2 class="font-bold text-lg text-white">${title}</h2>`)
+      );
+    }
     const found = assertAllNamed(html);
     const instagram = found.find(({ href }) => href?.includes("instagram"));
     assert.equal(instagram.name, a11y.instagram);
@@ -207,11 +215,19 @@ for (const locale of LOCALES) {
     assert.match(html, /aria-expanded="false"/);
   });
 
-  test(`${locale}: the breadcrumb home icon link is named`, () => {
-    const { Breadcrumb } = loadFor(locale)(
+  test(`${locale}: the breadcrumb home icon link is named`, async () => {
+    const load = loadFor(locale);
+    const { getBreadcrumbProps } = load(
+      resolve(src, "utils/seo/breadcrumbs.ts")
+    );
+    const { Breadcrumb } = load(
       resolve(src, "componets/molecules/Breadcrumb/index.tsx")
     );
-    const html = renderToStaticMarkup(React.createElement(Breadcrumb, {}));
+    const props = await getBreadcrumbProps(locale, [
+      { slug: "hookah" },
+      { slug: "karma", name: "Karma" }
+    ]);
+    const html = renderToStaticMarkup(React.createElement(Breadcrumb, props));
     const [home] = assertAllNamed(html);
     assert.equal(home.name, messages[locale].Breadcrumb.home);
     assert.match(html, new RegExp(`<nav aria-label="${a11y.breadcrumb}"`));

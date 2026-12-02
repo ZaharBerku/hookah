@@ -76,6 +76,7 @@ for (const locale of locales) {
           }),
         unstable_setRequestLocale: (locale) => localesSet.push(locale)
       },
+      "@/componets/atoms/Icon": { Icon: () => null },
       "@/utils/navigation": { locales }
     });
 
@@ -114,7 +115,8 @@ for (const locale of locales) {
       for (const { title } of copy.sections)
         assert.ok(html.includes(markupText(title)), title);
       assert.equal((html.match(/<h2\b/g) || []).length, copy.sections.length);
-      assert.ok(html.includes(`href="/${locale}"`));
+      const home = `/${locale}`;
+      assert.ok(html.includes(`href="${home}"`));
       assert.match(html, /aria-current="page"/);
 
       const [structured] = [
@@ -128,7 +130,7 @@ for (const locale of locales) {
           "@type": "ListItem",
           position: 1,
           name: messages[locale].Breadcrumb.home,
-          item: `${base}/${locale}`
+          item: `${base}${home}`
         },
         { "@type": "ListItem", position: 2, name: copy.title, item: canonical }
       ]);
@@ -194,6 +196,7 @@ test("unsupported locale URLs, including /en/returns, reject rendering and metad
       getTranslations: async () => () => "",
       unstable_setRequestLocale: () => {}
     },
+    "@/componets/atoms/Icon": { Icon: () => null },
     "@/utils/navigation": { locales }
   });
   for (const path of Object.keys(pages)) {

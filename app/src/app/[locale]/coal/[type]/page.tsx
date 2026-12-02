@@ -1,3 +1,4 @@
+import { Breadcrumb } from "@/componets/molecules/Breadcrumb";
 import { Head } from "@/componets/molecules/Head";
 import { SectionFAQ } from "@/componets/organisms/SectionFAQ";
 import { ProductsPage } from "@/componets/pages/ProductsPage";
@@ -14,6 +15,7 @@ import {
 import { cachedQuery, getCachedQuery } from "@/lib/server";
 import { checkImageFormat, getLocale } from "@/utils/helpers";
 import { buildAlternates } from "@/utils/seo/alternates";
+import { getBreadcrumbProps } from "@/utils/seo/breadcrumbs";
 import { Category } from "@/utils/types";
 
 export const dynamic = "force-dynamic";
@@ -29,11 +31,6 @@ export default async function CoalType({
   const t = await getTranslations({
     locale,
     namespace: `Coal.Types.${params.type}`
-  });
-
-  const tBreadcrumb = await getTranslations({
-    locale,
-    namespace: "Breadcrumb"
   });
 
   const [{ data, loading }, initialList] = await Promise.all([
@@ -69,34 +66,15 @@ export default async function CoalType({
     mainEntity
   };
 
-  const breadcrumbsJsonLd = {
-    "@context": "https://schema.org",
-    "@type": "BreadcrumbList",
-    itemListElement: [
-      {
-        "@type": "ListItem",
-        position: 1,
-        name: "Головна",
-        item: `${process.env.NEXT_PUBLIC_BASE_URL}/${locale}`
-      },
-      {
-        "@type": "ListItem",
-        position: 2,
-        name: tBreadcrumb("coal"),
-        item: `${process.env.NEXT_PUBLIC_BASE_URL}/${locale}/coal`
-      },
-      {
-        "@type": "ListItem",
-        position: 3,
-        name: tBreadcrumb(params.type),
-        item: `${process.env.NEXT_PUBLIC_BASE_URL}/${locale}/coal/${params.type}`
-      }
-    ]
-  };
-
   return (
     <>
-      <Head structuredData={faqSchema} breadcrumbsJsonLd={breadcrumbsJsonLd} />
+      <Head structuredData={faqSchema} />
+      <Breadcrumb
+        {...await getBreadcrumbProps(getLocale(params), [
+          { slug: "coal" },
+          { slug: params.type }
+        ])}
+      />
       <ProductsPage
         initialList={initialList}
         loading={loading}

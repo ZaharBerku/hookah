@@ -211,13 +211,19 @@ const setUpProductPage = (category) => {
       AccessoryProductPage: () => null,
       TobaccoProductPage: () => null
     },
-    "@/componets/molecules": { Head: () => null },
+    "@/componets/molecules": { Head: () => null, Breadcrumb: () => null },
     "@/utils/helpers": {
       getLocale: ({ locale }) => locale,
       isInStock: () => true
     },
     "next-intl/server": {
-      getTranslations: async () => (key) => key,
+      getTranslations: async ({ locale, namespace }) =>
+        Object.assign((key) => key, {
+          raw: (key) =>
+            JSON.parse(
+              readFileSync(join(src, "../messages", `${locale}.json`), "utf8")
+            )[namespace][key]
+        }),
       unstable_setRequestLocale: () => {}
     }
   })(join(src, PRODUCT_PAGES[category]));
@@ -313,7 +319,7 @@ const WEIGHT_GROUP = {
 const renderTobacco = async (render) => {
   const [, page] = render;
   const element = await page();
-  const [head, product] = element.props.children;
+  const [head, , product] = element.props.children;
   return { jsonLd: head.props.structuredData, page: product.props };
 };
 

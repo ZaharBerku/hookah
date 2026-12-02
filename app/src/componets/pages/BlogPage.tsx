@@ -1,10 +1,11 @@
 import { ArticleCard } from "@/componets/molecules/ArticleCard";
-import { PageBreadcrumbs } from "@/componets/molecules/PageBreadcrumbs";
+import { Breadcrumb } from "@/componets/molecules/Breadcrumb";
 import { getTranslations } from "next-intl/server";
 
 import { listArticles } from "@/lib/articles";
 import type { Locale } from "@/utils/helpers/requireLocale";
 import { buildAlternates } from "@/utils/seo/alternates";
+import { getBreadcrumbProps } from "@/utils/seo/breadcrumbs";
 import { SITE_OPEN_GRAPH_IMAGES } from "@/utils/seo/openGraph";
 
 const otherLocale = (locale: Locale): Locale => (locale === "uk" ? "ru" : "uk");
@@ -50,21 +51,17 @@ export async function getBlogPageMetadata(locale: Locale) {
 }
 
 export async function BlogPage({ locale }: { locale: Locale }) {
-  const [t, breadcrumb, a11y, articles] = await Promise.all([
+  const [t, articles] = await Promise.all([
     getTranslations({ locale, namespace: "Blog" }),
-    getTranslations({ locale, namespace: "Breadcrumb" }),
-    getTranslations({ locale, namespace: "A11y" }),
     listArticles(locale)
   ]);
 
   return (
     <>
-      <PageBreadcrumbs
-        label={a11y("breadcrumb")}
-        items={[
-          { name: breadcrumb("home"), path: `/${locale}` },
-          { name: t("title"), path: `/${locale}/blog` }
-        ]}
+      <Breadcrumb
+        {...await getBreadcrumbProps(locale, [
+          { slug: "blog", name: t("title") }
+        ])}
       />
       <div className="space-y-8">
         <div className="max-w-3xl space-y-3">

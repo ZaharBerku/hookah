@@ -18,7 +18,7 @@ const messages = Object.fromEntries(
 const loadRoute = (
   category,
   type,
-  { brandPage = false, total = 1, failList = false } = {}
+  { brandPage = false, total = 1, failList = false, productType } = {}
 ) => {
   const brand = { attributes: { name: "YAHYA", logo: null } };
   const knownTypes = {
@@ -51,7 +51,12 @@ const loadRoute = (
       return { data: brands(variables), loading: false };
     }
     if (failList) throw new Error("Strapi unavailable");
-    const filteredTotal = variables.filters?.price ? 0 : total;
+    const selectedType = variables.filters?.type?.slugType?.eq;
+    const filteredTotal =
+      variables.filters?.price ||
+      (selectedType && productType && selectedType !== productType)
+        ? 0
+        : total;
     return {
       data: {
         products: {
@@ -174,3 +179,25 @@ for (const [category, type, brandPage] of [
     }
   });
 }
+
+test("coal brand indexability and rendered products both respect the route subtype", async () => {
+  const page = loadRoute("coal", "kokosove", {
+    total: 1,
+    brandPage: true,
+    productType: "gorihove"
+  });
+  const input = {
+    params: { locale: "uk", type: "kokosove", brand: "yahya" },
+    searchParams: {}
+  };
+  assert.deepEqual((await page.generateMetadata(input)).robots, {
+    index: false,
+    follow: true
+  });
+  const tree = await page.default(input);
+  const grid = tree.props.children.find(
+    (child) => child?.props?.slugBrand === "yahya"
+  );
+  assert.equal(grid.props.type, "kokosove");
+  assert.equal(grid.props.initialList.pagination.total, 0);
+});

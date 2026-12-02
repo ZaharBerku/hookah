@@ -1,5 +1,4 @@
 import {
-  GET_SITEMAP_PRODUCTS_FALLBACK_QUERY,
   GET_SITEMAP_PRODUCTS_QUERY,
   GET_SITEMAP_TRANSLATIONS_QUERY
 } from "@/query/schema";
@@ -15,13 +14,7 @@ export type CatalogRow = { attributes: any };
 
 type Pagination = { pageCount: number; total?: number };
 
-type CatalogFetch = typeof fetchCatalogData;
-
-const fetchPage = async (
-  query: DocumentNode,
-  page: number,
-  run: CatalogFetch
-) => {
+const fetchPage = async (query: DocumentNode, page: number) => {
   let timer: ReturnType<typeof setTimeout> | undefined;
   const timeout = new Promise<never>((_, reject) => {
     timer = setTimeout(
@@ -30,7 +23,10 @@ const fetchPage = async (
     );
   });
   try {
-    const { products } = await Promise.race([run(query, { page }), timeout]);
+    const { products } = await Promise.race([
+      fetchCatalogData(query, { page }),
+      timeout
+    ]);
     return products as {
       data: CatalogRow[];
       meta: { pagination: Pagination };
@@ -41,11 +37,8 @@ const fetchPage = async (
 };
 
 // Pages that disagree on the size of the list mean it changed while being read.
-const fetchAllPages = async (
-  query: DocumentNode,
-  run: CatalogFetch = fetchCatalogData
-) => {
-  const first = await fetchPage(query, 1, run);
+const fetchAllPages = async (query: DocumentNode) => {
+  const first = await fetchPage(query, 1);
   const { pageCount, total } = first.meta.pagination;
   if (pageCount > MAX_PAGES) {
     throw new Error(`Strapi reported ${pageCount} sitemap pages`);
@@ -54,7 +47,7 @@ const fetchAllPages = async (
   for (let start = 2; start <= pageCount; start += PAGE_CONCURRENCY) {
     const batch = Array.from(
       { length: Math.min(PAGE_CONCURRENCY, pageCount - start + 1) },
-      (_, index) => fetchPage(query, start + index, run)
+      (_, index) => fetchPage(query, start + index)
     );
     pages.push(...(await Promise.all(batch)));
   }
@@ -69,40 +62,18 @@ const fetchAllPages = async (
   return pages.flatMap(({ data }) => data);
 };
 
-const loadProductPages = async (query: DocumentNode, run?: CatalogFetch) => {
-  const [uk, ru] = await Promise.all([
-    fetchAllPages(query, run),
-    fetchAllPages(GET_SITEMAP_TRANSLATIONS_QUERY)
-  ]);
-  if (!uk.length) {
-    throw new Error("Strapi returned no products for the sitemap");
-  }
-  return { uk, ru };
-};
-
 // Both locales come from one cache entry, so every page is from the same moment.
-export const loadCatalogProducts = async () => {
-  let relationRequestFailed = false;
-  const fetchWithRelations: CatalogFetch = async (query, variables) => {
-    try {
-      return await fetchCatalogData(query, variables);
-    } catch (error) {
-      relationRequestFailed = true;
-      throw error;
+export const loadCatalogProducts = () =>
+  cachedCatalog(
+    [print(GET_SITEMAP_PRODUCTS_QUERY), print(GET_SITEMAP_TRANSLATIONS_QUERY)],
+    async () => {
+      const [uk, ru] = await Promise.all([
+        fetchAllPages(GET_SITEMAP_PRODUCTS_QUERY),
+        fetchAllPages(GET_SITEMAP_TRANSLATIONS_QUERY)
+      ]);
+      if (!uk.length) {
+        throw new Error("Strapi returned no products for the sitemap");
+      }
+      return { uk, ru };
     }
-  };
-
-  try {
-    return await cachedCatalog(
-      [
-        print(GET_SITEMAP_PRODUCTS_QUERY),
-        print(GET_SITEMAP_TRANSLATIONS_QUERY)
-      ],
-      () => loadProductPages(GET_SITEMAP_PRODUCTS_QUERY, fetchWithRelations)
-    );
-  } catch (error) {
-    if (!relationRequestFailed) throw error;
-    // Keep degraded data outside the permanent cache so the rich query can recover.
-    return loadProductPages(GET_SITEMAP_PRODUCTS_FALLBACK_QUERY);
-  }
-};
+  );

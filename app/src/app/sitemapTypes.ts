@@ -12,29 +12,16 @@ import ukMessages from "../../messages/uk.json";
 
 const messages = { uk: ukMessages, ru: ruMessages };
 
-type BrandTypes = {
-  types?: { data?: { attributes?: { slugType?: string } }[] | null } | null;
-};
-type ProductAttributes = NonNullable<Parameters<typeof getProductPath>[0]> & {
-  brand?: { data?: { attributes?: BrandTypes } | null };
-};
-
 export default function sitemapTypes(
   index: LastmodIndex,
-  products: { attributes: ProductAttributes }[]
+  products: { attributes: Parameters<typeof getProductPath>[0] }[]
 ): MetadataRoute.Sitemap {
   const paths = new Set<string>();
   for (const { attributes } of products) {
     const path = getProductPath(attributes);
     if (path?.length !== 4) continue;
     paths.add(path.slice(0, 2).join("/"));
-    const types = attributes.brand?.data?.attributes?.types;
-    if (
-      types === undefined ||
-      types?.data?.some(({ attributes }) => attributes?.slugType === path[1])
-    ) {
-      paths.add(path.slice(0, 3).join("/"));
-    }
+    paths.add(path.slice(0, 3).join("/"));
   }
 
   return Array.from(paths).flatMap((path) =>

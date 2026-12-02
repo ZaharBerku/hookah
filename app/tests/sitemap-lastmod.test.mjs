@@ -348,7 +348,7 @@ test("the sitemap derives populated subtype and brand paths even without dates",
   }
 });
 
-test("subtype sitemap excludes unknown types and brand pairs with no CMS relation", async (t) => {
+test("subtype sitemap uses only catalog messages to guard listing paths", async (t) => {
   const products = [
     product({
       id: "1",
@@ -378,15 +378,6 @@ test("subtype sitemap excludes unknown types and brand pairs with no CMS relatio
     }),
     product({ id: "7", category: "coal", type: "gorihove", brand: "gresco" })
   ];
-  for (const { attributes } of products.slice(0, 3)) {
-    attributes.brand.data.attributes.types = {
-      data: [{ attributes: { slugType: "kolbi" } }]
-    };
-  }
-  products[5].attributes.brand.data.attributes.types = {
-    data: [{ attributes: { slugType: "mundshtuki" } }]
-  };
-  products[6].attributes.brand.data.attributes.types = { data: [] };
   const { sitemap, calls } = loadSitemap(t, {
     fetchData: async (query) => ({
       products: {
@@ -403,16 +394,16 @@ test("subtype sitemap excludes unknown types and brand pairs with no CMS relatio
   for (const locale of ["uk", "ru"]) {
     assert.ok(paths.includes(`/${locale}/accessory/kolbi/2x2-hookah`));
     assert.ok(paths.includes(`/${locale}/accessory/chasha`));
+    assert.ok(paths.includes(`/${locale}/accessory/chasha/2x2-hookah`));
     assert.ok(paths.includes(`/${locale}/accessory/mundshtuki`));
     assert.ok(paths.includes(`/${locale}/coal/gorihove`));
+    assert.ok(paths.includes(`/${locale}/coal/gorihove/gresco`));
     for (const path of [
-      "accessory/chasha/2x2-hookah",
       "accessory/does-not-exist",
       "accessory/does-not-exist/2x2-hookah",
       "coal/list",
       "coal/list/unity",
-      "accessory/mundshtuki/yahya",
-      "coal/gorihove/gresco"
+      "accessory/mundshtuki/yahya"
     ]) {
       assert.ok(!paths.includes(`/${locale}/${path}`), path);
     }
@@ -430,32 +421,7 @@ test("subtype sitemap excludes unknown types and brand pairs with no CMS relatio
   ).selectionSet.selections[0].selectionSet.selections[0].selectionSet
     .selections;
   assert.ok(
-    brandSelection.some(({ name }) => name.value === "types_connection")
+    !brandSelection.some(({ name }) => name.value === "types_connection")
   );
   assert.equal(calls.length, 2);
-});
-
-test("sitemap still emits products, types and known brand paths when brand relations fail", async (t) => {
-  let answer;
-  const loaded = loadSitemap(t, {
-    fetchData: async (query, variables) => {
-      if (query.definitions[0].name.value === "GetSitemapProducts") {
-        throw new Error("Brand types selection failed");
-      }
-      return answer(query, variables);
-    }
-  });
-  answer = loaded.answer;
-  const entries = await loaded.sitemap();
-  const paths = entries.map(({ url }) => new URL(url).pathname);
-  for (const locale of ["uk", "ru"]) {
-    for (const path of [
-      "coal/kokosove/unity/4-unity-coal",
-      "coal/kokosove",
-      "coal/kokosove/unity",
-      "hookah/yahya/1-yahya-a"
-    ]) {
-      assert.ok(paths.includes(`/${locale}/${path}`), path);
-    }
-  }
 });

@@ -111,37 +111,3 @@ test("a stalled Strapi request fails the list after ten seconds", async (t) => {
   await failure;
   assert.equal(cached.length, 0);
 });
-
-test("an optional brand relation query failure falls back without caching degraded data", async () => {
-  let unavailable = true;
-  const { calls, cached, loadCatalogProducts } = setUp({
-    total: 1,
-    answer: (name) => {
-      if (unavailable && name === "GetSitemapProducts") {
-        throw new Error("Brand types query failed");
-      }
-      return {
-        products: {
-          data: rowsFor(name, 1),
-          meta: { pagination: { pageCount: 1, total: 1 } }
-        }
-      };
-    }
-  });
-  const degraded = await loadCatalogProducts();
-  assert.equal(
-    degraded.uk[0].attributes.compositeId,
-    "1-GetSitemapProductsFallback"
-  );
-  assert.equal(
-    degraded.ru[0].attributes.compositeId,
-    "1-GetSitemapTranslations"
-  );
-  assert.equal(cached.length, 0);
-  assert.ok(calls.some(([name]) => name === "GetSitemapProductsFallback"));
-
-  unavailable = false;
-  const recovered = await loadCatalogProducts();
-  assert.equal(recovered.uk[0].attributes.compositeId, "1-GetSitemapProducts");
-  assert.equal(cached.length, 1);
-});

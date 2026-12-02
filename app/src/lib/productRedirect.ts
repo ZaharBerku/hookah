@@ -14,16 +14,18 @@ const lookupPath = async (
   compositeId: string
 ) => {
   const cookie = request.headers.get("cookie");
+  // Only protected preview deployments need the visitor's cookie to reach the endpoint.
+  const forwardCookie = cookie && process.env.VERCEL_ENV !== "production";
   const response = await fetch(
     new URL(productPathApiUrl(locale, compositeId), request.nextUrl.origin),
     {
-      headers: cookie ? { cookie } : {},
+      headers: forwardCookie ? { cookie } : {},
+      redirect: "manual",
       signal: AbortSignal.timeout(LOOKUP_TIMEOUT_MS)
     }
   );
-  if (!response.ok) return;
-  const { path } = await response.json();
-  return Array.isArray(path) ? (path as string[]) : undefined;
+  if (response.status !== 200) return;
+  return (await response.json())?.path as unknown;
 };
 
 // Next strips the RSC headers before middleware, so client navigations and
@@ -45,8 +47,15 @@ export const productRedirect = async (request: NextRequest) => {
       requested.locale,
       requested.path[requested.path.length - 1]
     );
-    const target = productRedirectPath(requested, canonical);
-    if (target) return NextResponse.redirect(new URL(target, request.url), 308);
+    const target = productRedirectPath(
+      requested,
+      canonical,
+      request.nextUrl.search
+    );
+    if (!target) return;
+    const url = new URL(target, request.nextUrl.origin);
+    if (url.origin !== request.nextUrl.origin) return;
+    return NextResponse.redirect(url, 308);
   } catch (error) {
     console.error("Product URL lookup failed", error);
   }

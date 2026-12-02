@@ -162,6 +162,7 @@ export const GET_SITEMAP_PRODUCTS_QUERY = gql`
       data {
         attributes {
           compositeId
+          odId
           updatedAt
           category {
             data {

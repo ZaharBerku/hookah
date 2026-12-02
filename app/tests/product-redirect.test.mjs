@@ -8,9 +8,11 @@ const { NextRequest } = appRequire("next/server");
 
 const route = createLoader({})(join(src, "utils/seo/productRoute.ts"));
 const {
+  buildProductIndex,
+  isProductPath,
+  lookupProductPath,
   parseOdId,
   parseProductUrl,
-  pickProductPath,
   productRedirectPath,
   productUrl,
   productPathApiUrl
@@ -20,21 +22,51 @@ const TOBACCO = ["tobacco", "darkside", "443-cola"];
 const COAL = ["coal", "kokosove", "crown", "600-coco"];
 
 const relation = (attributes) => ({ data: { attributes } });
-const row = ({ category, type, brand, compositeId }) => ({
+const row = ({ category, type, brand, compositeId, odId }) => ({
   attributes: {
     compositeId,
+    odId,
     category: relation({ name: category }),
     type: type ? relation({ slugType: type }) : { data: null },
     brand: relation({ slug: brand })
   }
 });
+const UK = [
+  row({
+    category: "tobacco",
+    brand: "darkside",
+    compositeId: "443-cola",
+    odId: 443
+  }),
+  row({
+    category: "coal",
+    type: "kokosove",
+    brand: "crown",
+    compositeId: "600-coco",
+    odId: 600
+  }),
+  row({
+    category: "hookah",
+    brand: "alpha",
+    compositeId: "legacy-zeus",
+    odId: 700
+  }),
+  row({
+    category: "coal",
+    brand: "crown",
+    compositeId: "800-no-type",
+    odId: 800
+  })
+];
+const RU = [{ attributes: { compositeId: "600-coco" } }];
 
-test("the product number is the leading integer of the last URL segment", () => {
+test("the product number is the leading integer of a short last segment", () => {
   for (const [segment, odId] of [
     ["443-product-391", 443],
     ["443", 443],
     ["0443-old-name", 443],
-    ["2147483647-max", 2147483647]
+    ["2147483647-max", 2147483647],
+    [`5-${"a".repeat(198)}`, 5]
   ]) {
     assert.equal(parseOdId(segment), odId, segment);
   }
@@ -47,13 +79,14 @@ test("the product number is the leading integer of the last URL segment", () => 
     "0-zero",
     "2147483648-too-big",
     "99999999999999999999",
+    `5-${"a".repeat(199)}`,
     ""
   ]) {
     assert.equal(parseOdId(segment), undefined, segment);
   }
 });
 
-test("only product-shaped URLs of a known locale are parsed", () => {
+test("only product-shaped URLs of a known locale with a product number are parsed", () => {
   assert.deepEqual(parseProductUrl("/uk/tobacco/darkside/443-cola"), {
     locale: "uk",
     path: TOBACCO
@@ -72,63 +105,117 @@ test("only product-shaped URLs of a known locale are parsed", () => {
     "/uk/tobacco",
     "/uk/tobacco/darkside",
     "/uk/tobacco/darkside/443-cola/extra",
+    "/uk/tobacco/darkside/cola",
+    "/uk/tobacco/darkside/2147483648-x",
+    `/uk/tobacco/darkside/1-${"a".repeat(300)}`,
     "/uk/coal/crown/600-coco",
     "/uk/accessory/chasha/oblako",
     "/uk/cola/kokosove/crown/600-coco",
     "/en/tobacco/darkside/443-cola",
     "/uk/tobacco//443-cola",
-    "/uk/search/x/y",
+    "/uk/search/x/1",
     "/uk/cart/checkout"
   ]) {
     assert.equal(parseProductUrl(pathname), undefined, pathname);
   }
 });
 
-test("the lookup by compositeId wins over the lookup by number", () => {
-  const other = ["hookah", "alpha", "443-other"];
-  assert.deepEqual(
-    pickProductPath({ compositeId: "443-cola", found: TOBACCO, byOdId: other }),
-    TOBACCO
-  );
-  assert.deepEqual(
-    pickProductPath({ compositeId: "443-old", byOdId: TOBACCO }),
-    TOBACCO
-  );
-  assert.equal(pickProductPath({ compositeId: "443-old" }), undefined);
-  // The number lookup pointing at the requested id itself must not become a redirect target.
-  assert.equal(
-    pickProductPath({ compositeId: "443-cola", byOdId: TOBACCO }),
-    undefined
-  );
+test("the index maps published products by compositeId and by number", () => {
+  const uk = buildProductIndex(UK, UK);
+  assert.deepEqual(lookupProductPath(uk, "443-cola"), TOBACCO);
+  assert.deepEqual(lookupProductPath(uk, "443-old-name"), TOBACCO);
+  assert.deepEqual(lookupProductPath(uk, "443"), TOBACCO);
+  assert.deepEqual(lookupProductPath(uk, "0600-x"), COAL);
+  assert.equal(lookupProductPath(uk, "999-missing"), undefined);
+  assert.equal(lookupProductPath(uk, "no-number"), undefined);
+  // A compositeId that does not start with its own number is still matched exactly.
+  assert.deepEqual(lookupProductPath(uk, "legacy-zeus"), [
+    "hookah",
+    "alpha",
+    "legacy-zeus"
+  ]);
+  assert.deepEqual(lookupProductPath(uk, "700-old"), [
+    "hookah",
+    "alpha",
+    "legacy-zeus"
+  ]);
+  assert.equal(lookupProductPath(uk, "800-no-type"), undefined);
+  assert.equal(uk.byCompositeId.size, 3);
+
+  const ru = buildProductIndex(UK, RU);
+  assert.deepEqual(lookupProductPath(ru, "600-old"), COAL);
+  assert.equal(lookupProductPath(ru, "443-cola"), undefined);
+  assert.equal(lookupProductPath(ru, "443-old"), undefined);
 });
 
-test("a redirect is due only when the canonical path differs", () => {
-  const requested = (path) => ({ locale: "uk", path });
+test("only well-formed product paths can become a redirect", () => {
+  assert.equal(isProductPath(TOBACCO), true);
+  assert.equal(isProductPath(COAL), true);
+  assert.equal(isProductPath(["hookah", "альфа", "1-зевс"]), true);
+  for (const path of [
+    null,
+    "tobacco/darkside/443-cola",
+    [],
+    ["tobacco", "darkside"],
+    ["coal", "crown", "600-coco"],
+    ["cola", "kokosove", "crown", "600-coco"],
+    ["tobacco", "", "443-cola"],
+    ["tobacco", "..", "443-cola"],
+    ["tobacco", "a/b", "443-cola"],
+    ["tobacco", "a\\b", "443-cola"],
+    ["tobacco", "a\nb", "443-cola"],
+    ["tobacco", 5, "443-cola"],
+    ["tobacco", "x".repeat(201), "443-cola"]
+  ]) {
+    assert.equal(isProductPath(path), false, JSON.stringify(path));
+  }
+});
+
+test("a redirect is due only when the canonical path differs, and keeps the query", () => {
+  const requested = (path, locale = "uk") => ({ locale, path });
   assert.equal(productRedirectPath(requested(TOBACCO), TOBACCO), undefined);
   assert.equal(productRedirectPath(requested(TOBACCO), null), undefined);
   assert.equal(productRedirectPath(requested(TOBACCO), undefined), undefined);
-  assert.equal(productRedirectPath(requested(TOBACCO), []), undefined);
   assert.equal(
     productRedirectPath(requested(["tobacco", "darkside", "443-old"]), TOBACCO),
     "/uk/tobacco/darkside/443-cola"
+  );
+  assert.equal(
+    productRedirectPath(
+      requested(["tobacco", "darkside", "443-old"]),
+      TOBACCO,
+      "?utm_source=google&gclid=1"
+    ),
+    "/uk/tobacco/darkside/443-cola?utm_source=google&gclid=1"
   );
   assert.equal(
     productRedirectPath(requested(["tobacco", "wrong", "443-cola"]), TOBACCO),
     "/uk/tobacco/darkside/443-cola"
   );
   assert.equal(
-    productRedirectPath(
-      { locale: "ru", path: ["hookah", "alpha", "600-coco"] },
-      COAL
-    ),
+    productRedirectPath(requested(["hookah", "alpha", "600-coco"], "ru"), COAL),
     "/ru/coal/kokosove/crown/600-coco"
   );
+  for (const canonical of [
+    ["tobacco", "//evil.example", "443-cola"],
+    ["tobacco", "https:", "443-cola"],
+    ["tobacco", "darkside", "\\evil"]
+  ]) {
+    const target = productRedirectPath(
+      requested(["tobacco", "darkside", "443-old"]),
+      canonical
+    );
+    assert.ok(
+      target === undefined ||
+        new URL(target, "https://store.example").origin ===
+          "https://store.example",
+      String(target)
+    );
+    assert.doesNotMatch(String(target), /\/\/|\\|:/);
+  }
   assert.equal(
-    productRedirectPath(
-      { locale: "ru", path: ["coal", "x", "crown", "600-coco"] },
-      COAL
-    ),
-    "/ru/coal/kokosove/crown/600-coco"
+    productRedirectPath(requested(["tobacco", "x", "443-old"], "en"), TOBACCO),
+    undefined
   );
 });
 
@@ -145,65 +232,48 @@ test("the canonical URL round-trips through the parser without another redirect"
   );
 });
 
-const setUpLookup = (answer) => {
-  const calls = [];
+const setUpLookup = () => {
+  const loads = [];
   const lookup = createLoader({
-    "@/lib/server": {
-      cachedQuery: async ({ query, variables }) => {
-        calls.push({ query, variables });
-        return { data: { products: { data: answer(variables) } } };
+    "@/lib/catalogProducts": {
+      loadCatalogProducts: async () => {
+        loads.push(1);
+        return { uk: UK, ru: RU };
       }
     }
   })(join(src, "lib/productRoute.ts"));
-  return { calls, findProductPath: lookup.findProductPath };
+  return { loads, findProductPath: lookup.findProductPath };
 };
 
-test("the path lookup asks by compositeId first and by number only when that misses", async () => {
-  const products = [
-    row({ category: "tobacco", brand: "darkside", compositeId: "443-cola" }),
-    row({
-      category: "coal",
-      type: "kokosove",
-      brand: "crown",
-      compositeId: "600-coco"
-    })
-  ];
-  const { calls, findProductPath } = setUpLookup(({ filters }) =>
-    products.filter(
-      ({ attributes }) =>
-        attributes.compositeId === filters.compositeId?.eq ||
-        Number(attributes.compositeId.split("-")[0]) === filters.odId?.eq
-    )
-  );
-
-  assert.deepEqual(await findProductPath("uk", "443-cola"), TOBACCO);
-  assert.equal(calls.length, 1);
-  assert.deepEqual(calls[0].variables, {
-    locale: "uk",
-    filters: { compositeId: { eq: "443-cola" } }
-  });
-
-  calls.length = 0;
-  assert.deepEqual(await findProductPath("ru", "600-old-name"), COAL);
-  assert.deepEqual(
-    calls.map(({ variables }) => variables),
-    [
-      { locale: "ru", filters: { compositeId: { eq: "600-old-name" } } },
-      { locale: "ru", filters: { odId: { eq: 600 } } }
-    ]
-  );
-
-  calls.length = 0;
-  assert.equal(await findProductPath("uk", "no-number"), undefined);
-  assert.equal(calls.length, 1);
+test("the path lookup reads the cached catalog index and nothing per URL", async () => {
+  const { loads, findProductPath } = setUpLookup();
+  assert.deepEqual(await findProductPath("uk", "443-old"), TOBACCO);
+  assert.deepEqual(await findProductPath("ru", "600-old"), COAL);
+  assert.equal(await findProductPath("ru", "443-cola"), undefined);
   assert.equal(await findProductPath("uk", "999-missing"), undefined);
+  assert.equal(loads.length, 4);
+  for (const segment of ["abc", "2147483648-x", `1-${"a".repeat(300)}`]) {
+    assert.equal(await findProductPath("uk", segment), undefined);
+  }
+  assert.equal(loads.length, 4);
 });
 
-test("a product without a complete path has no canonical URL", async () => {
-  const { findProductPath } = setUpLookup(() => [
-    row({ category: "coal", brand: "crown", compositeId: "600-coco" })
+test("the catalog index shares the sitemap cache entry", () => {
+  const keys = [];
+  const { loadCatalogProducts } = createLoader({
+    "@/lib/server": {
+      cachedCatalog: (key) => keys.push(key),
+      fetchCatalogData: () => assert.fail("not loaded here")
+    }
+  })(join(src, "lib/catalogProducts.ts"));
+  loadCatalogProducts();
+  const { GET_SITEMAP_PRODUCTS_QUERY, GET_SITEMAP_TRANSLATIONS_QUERY } =
+    createLoader({})(join(src, "query/schema.ts"));
+  const { print } = appRequire("graphql");
+  assert.deepEqual(keys, [
+    [print(GET_SITEMAP_PRODUCTS_QUERY), print(GET_SITEMAP_TRANSLATIONS_QUERY)]
   ]);
-  assert.equal(await findProductPath("uk", "600-coco"), undefined);
+  assert.match(print(GET_SITEMAP_PRODUCTS_QUERY), /\bodId\b/);
 });
 
 test("the path endpoint answers JSON for known locales only", async () => {
@@ -260,11 +330,14 @@ test("an outdated product URL is redirected permanently to the canonical one", a
   const { calls, request } = setUpMiddleware(t, () =>
     Response.json({ path: TOBACCO })
   );
-  for (const path of [
-    "/uk/tobacco/darkside/443-old-name",
-    "/uk/tobacco/wrong-brand/443-cola",
-    "/uk/hookah/alpha/443-cola",
-    "/uk/tobacco/darkside/443?page=2&sort=price"
+  for (const [path, location] of [
+    ["/uk/tobacco/darkside/443-old-name", "/uk/tobacco/darkside/443-cola"],
+    ["/uk/tobacco/wrong-brand/443-cola", "/uk/tobacco/darkside/443-cola"],
+    ["/uk/hookah/alpha/443-cola", "/uk/tobacco/darkside/443-cola"],
+    [
+      "/uk/tobacco/darkside/443?utm_source=google&utm_campaign=x&page=2",
+      "/uk/tobacco/darkside/443-cola?utm_source=google&utm_campaign=x&page=2"
+    ]
   ]) {
     const response = await request(path, {
       headers: { "sec-fetch-dest": "document" }
@@ -272,7 +345,7 @@ test("an outdated product URL is redirected permanently to the canonical one", a
     assert.equal(response.status, 308, path);
     assert.equal(
       response.headers.get("location"),
-      "https://store.example/uk/tobacco/darkside/443-cola",
+      `https://store.example${location}`,
       path
     );
   }
@@ -285,6 +358,10 @@ test("an outdated product URL is redirected permanently to the canonical one", a
       "https://store.example/api/product-path/uk/443"
     ]
   );
+  for (const { init } of calls) {
+    assert.equal(init.redirect, "manual");
+    assert.ok(init.signal instanceof AbortSignal);
+  }
 });
 
 test("the canonical URL and unknown products pass through to the page", async (t) => {
@@ -292,6 +369,10 @@ test("the canonical URL and unknown products pass through to the page", async (t
     Response.json({ path: url.endsWith("/443-cola") ? TOBACCO : null })
   );
   assert.equal(await request("/uk/tobacco/darkside/443-cola"), undefined);
+  assert.equal(
+    await request("/uk/tobacco/darkside/443-cola?utm_source=x"),
+    undefined
+  );
   assert.equal(await request("/uk/tobacco/darkside/999-missing"), undefined);
 });
 
@@ -299,7 +380,14 @@ test("the lookup runs only for document requests to product URLs", async (t) => 
   const { calls, request } = setUpMiddleware(t, () =>
     Response.json({ path: TOBACCO })
   );
-  for (const path of ["/uk", "/uk/tobacco", "/uk/tobacco/darkside"]) {
+  for (const path of [
+    "/uk",
+    "/uk/tobacco",
+    "/uk/tobacco/darkside",
+    "/uk/tobacco/darkside/no-number",
+    `/uk/tobacco/darkside/1-${"a".repeat(300)}`,
+    "/uk/tobacco/darkside/2147483648-x"
+  ]) {
     assert.equal(await request(path), undefined, path);
   }
   for (const destination of ["empty", "script", "image"]) {
@@ -315,27 +403,56 @@ test("the lookup runs only for document requests to product URLs", async (t) => 
     undefined
   );
   assert.equal(calls.length, 0);
-
-  const response = await request("/uk/tobacco/darkside/443-old", {
-    headers: { cookie: "_vercel_jwt=abc" }
-  });
-  assert.equal(response.status, 308);
-  assert.equal(calls.length, 1);
-  assert.equal(calls[0].init.headers.cookie, "_vercel_jwt=abc");
-  assert.ok(calls[0].init.signal instanceof AbortSignal);
 });
 
-test("a failed lookup lets the request through instead of failing it", async (t) => {
+test("the visitor cookie reaches the lookup only outside production", async (t) => {
+  const previous = process.env.VERCEL_ENV;
+  t.after(() => {
+    if (previous === undefined) delete process.env.VERCEL_ENV;
+    else process.env.VERCEL_ENV = previous;
+  });
+  const { calls, request } = setUpMiddleware(t, () =>
+    Response.json({ path: TOBACCO })
+  );
+  const withCookie = { headers: { cookie: "_vercel_jwt=abc" } };
+  for (const env of ["preview", undefined, "production"]) {
+    if (env === undefined) delete process.env.VERCEL_ENV;
+    else process.env.VERCEL_ENV = env;
+    const response = await request("/uk/tobacco/darkside/443-old", withCookie);
+    assert.equal(response.status, 308, env);
+  }
+  assert.deepEqual(
+    calls.map(({ init }) => init.headers.cookie),
+    ["_vercel_jwt=abc", "_vercel_jwt=abc", undefined]
+  );
+});
+
+test("a failed or malformed lookup lets the request through instead of failing it", async (t) => {
   for (const answer of [
     () => {
       throw new TypeError("fetch failed");
     },
     () => new Response("down", { status: 500 }),
+    () =>
+      new Response(null, {
+        status: 307,
+        headers: { location: "https://evil.example/x" }
+      }),
     () => new Response("not json", { status: 200 }),
-    () => Response.json({ path: "tobacco/darkside/443-cola" })
+    () => Response.json(null),
+    () => Response.json({ path: "tobacco/darkside/443-cola" }),
+    () => Response.json({ path: "https://evil.example/uk/tobacco/a/1" }),
+    () => Response.json({ path: ["tobacco", "//evil.example", "443-cola"] }),
+    () => Response.json({ path: ["tobacco", "darkside"] }),
+    () => Response.json({ path: ["cola", "a", "b", "443-cola"] }),
+    () => Response.json({ path: ["tobacco", "..", "443-cola"] })
   ]) {
     const { request } = setUpMiddleware(t, answer);
-    assert.equal(await request("/uk/tobacco/darkside/443-old"), undefined);
+    assert.equal(
+      await request("/uk/tobacco/darkside/443-old"),
+      undefined,
+      String(answer)
+    );
   }
 });
 

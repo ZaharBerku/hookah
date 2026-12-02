@@ -8,9 +8,10 @@ export async function GET(
   _request: Request,
   { params }: { params: { locale: string; compositeId: string } }
 ) {
-  if (!["uk", "ru"].includes(params.locale)) {
+  const { locale, compositeId } = params;
+  if (locale !== "uk" && locale !== "ru") {
     return NextResponse.json({ path: null }, { status: 404 });
   }
-  const path = await findProductPath(params.locale, params.compositeId);
+  const path = await findProductPath(locale, compositeId);
   return NextResponse.json({ path: path ?? null });
 }

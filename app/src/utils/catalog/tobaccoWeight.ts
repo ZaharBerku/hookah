@@ -1,3 +1,4 @@
+import { withTimeout } from "@/lib/withTimeout";
 import { isInStock } from "@/utils/helpers/stock";
 import { getProductHref } from "@/utils/seo/productPath";
 
@@ -91,28 +92,45 @@ export const buildWeightOptions = (
   return hasCurrent && options.length > 1 ? options : [];
 };
 
-interface LoadWeightOptionsInput {
+export const WEIGHT_VARIANTS_TIMEOUT_MS = 4000;
+
+export interface TobaccoWeights {
+  weight?: number;
+  options: WeightOption[];
+}
+
+interface LoadTobaccoWeightsInput {
   productOdId: unknown;
   compositeId: string | undefined;
   fetchVariants: (productOdId: number) => Promise<any>;
+  timeoutMs?: number;
 }
 
-export const loadWeightOptions = async ({
+export const loadTobaccoWeights = async ({
   productOdId,
   compositeId,
-  fetchVariants
-}: LoadWeightOptionsInput): Promise<WeightOption[]> => {
-  if (!Number.isInteger(productOdId) || !compositeId) return [];
+  fetchVariants,
+  timeoutMs = WEIGHT_VARIANTS_TIMEOUT_MS
+}: LoadTobaccoWeightsInput): Promise<TobaccoWeights> => {
+  if (!Number.isInteger(productOdId) || !compositeId) return { options: [] };
   try {
-    const data = await fetchVariants(productOdId as number);
-    const rows: { attributes?: WeightVariantAttributes }[] =
-      data?.products?.data ?? [];
-    return buildWeightOptions(
-      rows.map((row) => row?.attributes),
-      compositeId
+    const data = await withTimeout(
+      Promise.resolve().then(() => fetchVariants(productOdId as number)),
+      timeoutMs,
+      "Tobacco weight variants timed out"
     );
+    const rows: ({ attributes?: WeightVariantAttributes } | null)[] =
+      data?.products?.data ?? [];
+    const variants = rows.map((row) => row?.attributes);
+    const current = variants.find(
+      (variant) => variant?.compositeId === compositeId
+    );
+    return {
+      weight: resolveTobaccoWeight(current?.product),
+      options: buildWeightOptions(variants, compositeId)
+    };
   } catch (error) {
     console.error("Tobacco weight variants could not be loaded", error);
-    return [];
+    return { options: [] };
   }
 };

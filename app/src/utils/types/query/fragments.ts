@@ -65,7 +65,6 @@ const WeightSchema = z.object({
 });
 
 export const TobaccoProductSchema = z.object({
-  weight: WeightSchema.nullable().optional(),
   tobacco: z.object({
     data: z.object({
       id: z.string(),

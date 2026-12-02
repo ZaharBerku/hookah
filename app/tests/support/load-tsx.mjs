@@ -37,6 +37,7 @@ export const createLoader = (stubs) => {
       return appRequire(specifier);
     };
     const { outputText } = ts.transpileModule(readFileSync(filename, "utf8"), {
+      fileName: filename,
       compilerOptions: {
         module: ts.ModuleKind.CommonJS,
         jsx: ts.JsxEmit.ReactJSX,

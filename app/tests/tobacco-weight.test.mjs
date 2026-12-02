@@ -10,7 +10,7 @@ const { renderToStaticMarkup } = appRequire("react-dom/server");
 const { createTranslator } = appRequire("next-intl");
 const { print, visit } = appRequire("graphql");
 
-const { resolveTobaccoWeight, buildWeightOptions, loadWeightOptions } =
+const { resolveTobaccoWeight, buildWeightOptions, loadTobaccoWeights } =
   createLoader({})(resolve(src, "utils/catalog/tobaccoWeight.ts"));
 
 const weight = (size) => ({ data: { attributes: { size } } });
@@ -212,41 +212,55 @@ test("one option per weight: the current product, then one in stock, wins", () =
   assert.deepEqual(ids("other-50"), ["other-50", "b-100"]);
 });
 
+const silenceErrors = () => {
+  const logged = [];
+  const original = console.error;
+  console.error = (...args) => logged.push(args);
+  return { logged, restore: () => (console.error = original) };
+};
+
+const GROUP = {
+  products: {
+    data: [
+      { attributes: variant({ compositeId: "a", size: 100 }) },
+      { attributes: variant({ compositeId: "b", size: 50 }) }
+    ]
+  }
+};
+
 test("variants are fetched only for a product with a group key", async () => {
   const calls = [];
   const fetchVariants = async (productOdId) => {
     calls.push(productOdId);
-    return {
-      products: {
-        data: [
-          { attributes: variant({ compositeId: "a", size: 100 }) },
-          { attributes: variant({ compositeId: "b", size: 50 }) }
-        ]
-      }
-    };
+    return GROUP;
   };
   for (const productOdId of [null, undefined, "7", 1.5]) {
     assert.deepEqual(
-      await loadWeightOptions({ productOdId, compositeId: "a", fetchVariants }),
-      []
+      await loadTobaccoWeights({
+        productOdId,
+        compositeId: "a",
+        fetchVariants
+      }),
+      { options: [] }
     );
   }
   assert.deepEqual(
-    await loadWeightOptions({
+    await loadTobaccoWeights({
       productOdId: 7,
       compositeId: undefined,
       fetchVariants
     }),
-    []
+    { options: [] }
   );
   assert.deepEqual(calls, []);
 
-  const options = await loadWeightOptions({
+  const { weight, options } = await loadTobaccoWeights({
     productOdId: 7,
     compositeId: "a",
     fetchVariants
   });
   assert.deepEqual(calls, [7]);
+  assert.equal(weight, 100);
   assert.deepEqual(
     options.map(({ size, isCurrent }) => [size, isCurrent]),
     [
@@ -256,31 +270,85 @@ test("variants are fetched only for a product with a group key", async () => {
   );
 });
 
-test("a failed variant request leaves the page without a switcher", async () => {
-  const logged = [];
-  const original = console.error;
-  console.error = (...args) => logged.push(args);
-  try {
-    const options = await loadWeightOptions({
-      productOdId: 7,
-      compositeId: "a",
-      fetchVariants: async () => {
-        throw new Error("Strapi is down");
+test("the current product's weight comes from the group even without a switcher", async () => {
+  const single = await loadTobaccoWeights({
+    productOdId: 7,
+    compositeId: "a",
+    fetchVariants: async () => ({
+      products: {
+        data: [
+          { attributes: variant({ compositeId: "a", tobaccoSizes: [250] }) }
+        ]
       }
-    });
-    assert.deepEqual(options, []);
-    assert.equal(logged.length, 1);
+    })
+  });
+  assert.deepEqual(single, { weight: 250, options: [] });
+
+  const missing = await loadTobaccoWeights({
+    productOdId: 7,
+    compositeId: "z",
+    fetchVariants: async () => GROUP
+  });
+  assert.deepEqual(missing, { weight: undefined, options: [] });
+});
+
+test("a failed variant request gives no weight and no switcher", async () => {
+  const errors = silenceErrors();
+  try {
+    for (const fetchVariants of [
+      async () => {
+        throw new Error('Cannot query field "weight"');
+      },
+      () => {
+        throw new Error("thrown before a promise exists");
+      }
+    ]) {
+      assert.deepEqual(
+        await loadTobaccoWeights({
+          productOdId: 7,
+          compositeId: "a",
+          fetchVariants
+        }),
+        { options: [] }
+      );
+    }
+    assert.equal(errors.logged.length, 2);
   } finally {
-    console.error = original;
+    errors.restore();
   }
   assert.deepEqual(
-    await loadWeightOptions({
+    await loadTobaccoWeights({
       productOdId: 7,
       compositeId: "a",
       fetchVariants: async () => ({ products: { data: null } })
     }),
-    []
+    { weight: undefined, options: [] }
   );
+});
+
+test("a stalled variant request times out like a failure", async () => {
+  const errors = silenceErrors();
+  try {
+    const started = Date.now();
+    const result = await loadTobaccoWeights({
+      productOdId: 7,
+      compositeId: "a",
+      fetchVariants: () => new Promise(() => {}),
+      timeoutMs: 20
+    });
+    assert.deepEqual(result, { options: [] });
+    assert.ok(Date.now() - started < 1000);
+    assert.match(String(errors.logged[0]?.[1]?.message), /timed out/);
+  } finally {
+    errors.restore();
+  }
+});
+
+test("the variant request waits about four seconds at most by default", () => {
+  const { WEIGHT_VARIANTS_TIMEOUT_MS } = createLoader({})(
+    resolve(src, "utils/catalog/tobaccoWeight.ts")
+  );
+  assert.equal(WEIGHT_VARIANTS_TIMEOUT_MS, 4000);
 });
 
 const messages = Object.fromEntries(
@@ -381,28 +449,23 @@ const fieldsUnder = (document, typeCondition) => {
   return found.join("\n").replace(/\s+/g, " ");
 };
 
-test("tobacco queries ask for the product weight and the single-weight fallback", () => {
+test("only the optional variant query asks for the new weight field", () => {
   const {
     GET_TOBACCO_PRODUCT_BY_COMPOSITE_ID_QUERY,
     GET_TOBACCO_WEIGHT_VARIANTS_QUERY
   } = createLoader({})(resolve(src, "query/tobacco.ts"));
-  for (const document of [
-    GET_TOBACCO_PRODUCT_BY_COMPOSITE_ID_QUERY,
-    GET_TOBACCO_WEIGHT_VARIANTS_QUERY
-  ]) {
-    const tobaccoFields = fieldsUnder(document, "ComponentProductsTobacco");
-    assert.match(
-      tobaccoFields,
-      /weight \{ data \{ attributes \{ size \} \} \}/
-    );
-    assert.match(
-      tobaccoFields,
-      /weights: weights_connection \{ data \{ attributes \{ size \} \} \}/
-    );
-  }
+  const product = print(GET_TOBACCO_PRODUCT_BY_COMPOSITE_ID_QUERY);
+  assert.doesNotMatch(product, /\bweight\s*\{/);
+  assert.match(product, /\bproductOdId\b/);
+
+  const tobaccoFields = fieldsUnder(
+    GET_TOBACCO_WEIGHT_VARIANTS_QUERY,
+    "ComponentProductsTobacco"
+  );
+  assert.match(tobaccoFields, /weight \{ data \{ attributes \{ size \} \} \}/);
   assert.match(
-    print(GET_TOBACCO_PRODUCT_BY_COMPOSITE_ID_QUERY),
-    /\bproductOdId\b/
+    tobaccoFields,
+    /weights: weights_connection \{ data \{ attributes \{ size \} \} \}/
   );
   const variants = print(GET_TOBACCO_WEIGHT_VARIANTS_QUERY).replace(
     /\s+/g,

@@ -8,10 +8,7 @@ import { getTranslations } from "next-intl/server";
 import { notFound } from "next/navigation";
 
 import { getCachedQuery } from "@/lib/server";
-import {
-  loadWeightOptions,
-  resolveTobaccoWeight
-} from "@/utils/catalog/tobaccoWeight";
+import { loadTobaccoWeights } from "@/utils/catalog/tobaccoWeight";
 import { getLocale, isInStock } from "@/utils/helpers";
 import { replaceS3WithCDN } from "@/utils/helpers/replaceS3WithCDN";
 import { withDescriptionHtml } from "@/utils/markdown";
@@ -49,8 +46,7 @@ export default async function TobaccoProduct({
   const brandName = product.brand?.data?.attributes?.name;
   const [, slugBrand] = path;
   const productUrl = `${process.env.NEXT_PUBLIC_BASE_URL}/${locale}/${path.join("/")}`;
-  const weight = resolveTobaccoWeight(product.product);
-  const weightOptions = await loadWeightOptions({
+  const { weight, options: weightOptions } = await loadTobaccoWeights({
     productOdId: product.productOdId,
     compositeId: product.compositeId,
     fetchVariants: async (productOdId) =>

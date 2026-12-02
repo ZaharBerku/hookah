@@ -77,13 +77,6 @@ export const BRAND_ATTRIBUTES_FRAGMENT = gql`
 
 export const TOBACCO_PRODUCT_FRAGMENT = gql`
   fragment TobaccoProduct on ComponentProductsTobacco {
-    weight {
-      data {
-        attributes {
-          size
-        }
-      }
-    }
     tobacco {
       data {
         id

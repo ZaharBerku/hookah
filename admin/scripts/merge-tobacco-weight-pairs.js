@@ -1,261 +1,347 @@
 "use strict";
 
-// Moves the products of each reviewed group to one tobacco entry (every locale, drafts
-// and published versions), gives them one productOdId per locale and unpublishes the
-// tobacco entries left without products. Dry run by default; --apply writes, one
-// transaction per group. Usage: node scripts/merge-tobacco-weight-pairs.js <merge.json> [--apply]
+// Moves each confirmed group of a reviewed plan onto one tobacco entry. Dry run unless --apply.
+// Usage: node scripts/merge-tobacco-weight-pairs.js <plan.json> [--apply]
 
 const fs = require("node:fs");
-const { planMerge, validateMergeList, parseArgs } = require("./lib/tobacco-weights");
-const { TOBACCO_COMPONENT, PRODUCT_LOCK_KEY, connect, tablesOf, assertTables } = require("./lib/catalog-db");
+const { TOBACCO_COMPONENT, UsageError, parseArgs, planMerge, tobaccoUsers, validatePlan, versionKey } = require("./lib/tobacco-weights");
+const {
+  connect,
+  tablesOf,
+  assertTables,
+  selectIn,
+  loadProductRows,
+  loadTobaccoLinks,
+  lockProductDocuments,
+  takeProductLock,
+  runCli,
+} = require("./lib/catalog-db");
 
-const UNCHANGED = ["odId", "compositeId", "slug", "numberOf", "likes", "publishedAt"];
+const USAGE = "node scripts/merge-tobacco-weight-pairs.js <plan.json> [--apply]";
+const STORE_KEY = "api_product_last-productOdId";
+const PROTECTED = ["odId", "compositeId", "slug", "numberOf", "stockBase", "likes", "publishedAt", "updatedAt"];
+const KNOWN_LINKS = [
+  { table: "tobaccos_tastes_lnk", column: "tobacco_id" },
+  { table: "tobaccos_weights_lnk", column: "tobacco_id" },
+  { table: "components_products_tobaccos_tobacco_lnk", column: "inv_tobacco_id" },
+  { table: "components_products_hookahs_tobacco_lnk", column: "tobacco_id" },
+];
 
-const tobaccoZone = () =>
-  function joinZone() {
-    this.on("z.entity_id", "p.id").andOnVal("z.field", "product").andOnVal("z.component_type", TOBACCO_COMPONENT);
-  };
-
-const loadProductRows = (trx, t, documentIds) =>
-  trx(`${t.products} as p`)
-    .leftJoin(`${t.products_cmps} as z`, tobaccoZone())
-    .leftJoin(`${t.components_products_tobaccos_tobacco_lnk} as tl`, "tl.tobacco_id", "z.cmp_id")
-    .leftJoin(`${t.tobaccos} as t`, "t.id", "tl.inv_tobacco_id")
-    .leftJoin(`${t.components_products_tobaccos_weight_lnk} as wl`, "wl.tobacco_id", "z.cmp_id")
-    .leftJoin(`${t.weights} as w`, "w.id", "wl.weight_id")
-    .whereIn("p.document_id", documentIds)
-    .select({
-      id: "p.id",
-      documentId: "p.document_id",
-      locale: "p.locale",
-      publishedAt: "p.published_at",
-      name: "p.name",
-      odId: "p.od_id",
-      compositeId: "p.composite_id",
-      slug: "p.slug",
-      numberOf: "p.number_of",
-      likes: "p.likes",
-      productOdId: "p.product_od_id",
-      cmpId: "z.cmp_id",
-      linkId: "tl.id",
-      tobaccoRowId: "t.id",
-      tobaccoDocumentId: "t.document_id",
-      tobaccoLocale: "t.locale",
-      tobaccoPublishedAt: "t.published_at",
-      weightId: "wl.weight_id",
-      weightDocumentId: "w.document_id",
-      weightSize: "w.size",
-    })
-    .orderBy([{ column: "p.od_id" }, { column: "p.locale" }, { column: "p.id" }])
-    .then((rows) =>
-      rows.map((row) => ({
-        ...row,
-        published: Boolean(row.publishedAt),
-        tobaccoPublished: Boolean(row.tobaccoPublishedAt),
-      }))
-    );
-
-const loadTobaccoRows = (trx, t, documentIds) =>
-  documentIds.length === 0
-    ? []
-    : trx(t.tobaccos)
-        .whereIn("document_id", documentIds)
-        .select({ id: "id", documentId: "document_id", locale: "locale", publishedAt: "published_at", name: "name" })
-        .then((rows) => rows.map((row) => ({ ...row, published: Boolean(row.publishedAt) })));
-
-const loadSnapshot = async (trx, schema, group, { lock }) => {
-  const t = tablesOf(schema);
-  if (lock) {
-    await trx.raw("select pg_advisory_xact_lock(?)", [PRODUCT_LOCK_KEY]);
-    await trx(t.products).whereIn("document_id", group.products).forUpdate().select("id");
+class GroupError extends Error {
+  constructor(errors) {
+    super(errors.join("; "));
+    this.errors = errors;
   }
-  const productRows = await loadProductRows(trx, t, group.products);
-  const survivorRows = await loadTobaccoRows(trx, t, [group.survivor]);
+}
+class DryRunDone extends Error {}
 
-  const siblingDocuments = survivorRows.length
-    ? (
-        await trx(`${t.products} as p`)
-          .join(`${t.products_cmps} as z`, tobaccoZone())
-          .join(`${t.components_products_tobaccos_tobacco_lnk} as tl`, "tl.tobacco_id", "z.cmp_id")
-          .whereIn(
-            "tl.inv_tobacco_id",
-            survivorRows.map((row) => row.id)
-          )
-          .distinct({ documentId: "p.document_id" })
-      ).map((row) => row.documentId)
-    : [];
-  const siblingRows = siblingDocuments.length
-    ? await trx(t.products)
-        .whereIn("document_id", siblingDocuments)
-        .select({ documentId: "document_id", locale: "locale", productOdId: "product_od_id" })
-    : [];
+const unique = (values) => [...new Set(values)];
 
-  const oldDocuments = [
-    ...new Set(productRows.map((row) => row.tobaccoDocumentId).filter((id) => id && id !== group.survivor)),
-  ];
-  const oldTobaccoRows = await loadTobaccoRows(trx, t, oldDocuments);
-  const oldRowIds = oldTobaccoRows.map((row) => row.id);
-  const listedComponents = productRows.map((row) => row.cmpId).filter(Boolean);
-  const outsideLinks = new Map();
-  if (oldRowIds.length) {
-    const fromTobaccoComponents = await trx(t.components_products_tobaccos_tobacco_lnk)
-      .whereIn("inv_tobacco_id", oldRowIds)
-      .modify((query) => (listedComponents.length ? query.whereNotIn("tobacco_id", listedComponents) : query))
-      .select({ rowId: "inv_tobacco_id" });
-    const fromHookahComponents = await trx(t.components_products_hookahs_tobacco_lnk)
-      .whereIn("tobacco_id", oldRowIds)
-      .select({ rowId: "tobacco_id" });
-    const documentOf = new Map(oldTobaccoRows.map((row) => [row.id, row.documentId]));
-    for (const { rowId } of [...fromTobaccoComponents, ...fromHookahComponents]) {
-      const documentId = documentOf.get(rowId);
-      outsideLinks.set(documentId, (outsideLinks.get(documentId) ?? 0) + 1);
+const tobaccoLinkTables = async (db, schema, log) => {
+  const { rows } = await db.raw(
+    `select c.conrelid::regclass::text as tbl, a.attname as col
+       from pg_constraint c
+       join pg_attribute a on a.attrelid = c.conrelid and a.attnum = any (c.conkey)
+      where c.contype = 'f' and c.confrelid = ?::regclass`,
+    [`${schema}.tobaccos`]
+  );
+  const found = rows.map(({ tbl, col }) => ({ table: tbl.split(".").pop().replace(/"/g, ""), column: col }));
+  const all = new Map([...KNOWN_LINKS, ...found].map((link) => [`${link.table}.${link.column}`, link]));
+  for (const link of KNOWN_LINKS) {
+    if (!found.some((fk) => fk.table === link.table && fk.column === link.column)) {
+      log(`note: ${link.table}.${link.column} has no foreign key to tobaccos; it is cleaned explicitly`);
     }
   }
-
-  return { group, productRows, survivorRows, siblingRows, oldTobaccoRows, outsideLinks };
+  return [...all.values()].map((link) => ({ ...link, outgoing: link.table.startsWith("tobaccos_") }));
 };
 
-const applyPlan = async (trx, schema, plan) => {
+const allocateKey = async (trx, schema) => {
   const t = tablesOf(schema);
-  for (const relink of plan.relinks) {
-    if (relink.linkId) {
-      await trx(t.components_products_tobaccos_tobacco_lnk)
-        .where("id", relink.linkId)
-        .update({ inv_tobacco_id: relink.to });
-    } else {
-      await trx(t.components_products_tobaccos_tobacco_lnk).insert({ tobacco_id: relink.cmpId, inv_tobacco_id: relink.to });
-    }
+  const stored = await trx(t.strapi_core_store_settings).where("key", STORE_KEY).forUpdate().first("value");
+  let issued = 0;
+  try {
+    issued = Number(JSON.parse(stored?.value ?? "0")) || 0;
+  } catch {
+    issued = Number(stored?.value) || 0;
   }
-  for (const { locale, key, documentIds } of plan.keys) {
-    await trx(t.products).whereIn("document_id", documentIds).where("locale", locale).update({ product_od_id: key });
+  const { max } = await trx(t.products).max({ max: "product_od_id" }).first();
+  const next = Math.max(issued, Number(max) || 0) + 1;
+  if (stored) {
+    await trx(t.strapi_core_store_settings).where("key", STORE_KEY).update({ value: JSON.stringify(next) });
+  } else {
+    await trx(t.strapi_core_store_settings).insert({ key: STORE_KEY, value: JSON.stringify(next), type: "number" });
   }
-  for (const { rowIds } of plan.unpublish) {
-    await trx(t.tobaccos).whereIn("id", rowIds).whereNotNull("published_at").del();
-  }
+  return next;
 };
+
+const describeRow = (row) => `odId ${row.odId} ${row.documentId} ${versionKey(row.locale, row.published)} (row ${row.id})`;
 
 const comparable = (value) => (value instanceof Date ? value.toISOString() : String(value ?? ""));
 
-const verify = (before, after, survivorIds) => {
+const lockGroup = async (trx, schema, group) => {
+  const t = tablesOf(schema);
+  const listed = group.products.map((product) => product.documentId);
+  await lockProductDocuments(trx, schema, listed);
+  const rows = await loadProductRows(trx, schema, { documentIds: listed });
+  const cmpIds = rows.map((row) => row.cmpId).filter(Boolean).sort((a, b) => a - b);
+  await selectIn(cmpIds, (chunk) =>
+    trx(t.components_products_tobaccos).whereIn("id", chunk).orderBy("id").forUpdate().select("id")
+  );
+  const tobaccos = unique([
+    group.survivor,
+    ...group.products.flatMap((product) => Object.values(product.tobacco ?? {})),
+    ...rows.map((row) => row.tobacco?.documentId),
+  ]).filter(Boolean);
+  await trx(t.tobaccos).whereIn("document_id", tobaccos).orderBy("id").forNoKeyUpdate().select("id");
+  await takeProductLock(trx);
+};
+
+const loadGroup = async (trx, schema, group) => {
+  const t = tablesOf(schema);
+  const listed = group.products.map((product) => product.documentId);
+  const productRows = await loadProductRows(trx, schema, { documentIds: listed });
+  const replaced = unique(productRows.map((row) => row.tobacco?.documentId)).filter((id) => id && id !== group.survivor);
+  const tobaccoRows = (
+    await trx(t.tobaccos)
+      .whereIn("document_id", [group.survivor, ...replaced])
+      .select({ id: "id", documentId: "document_id", locale: "locale", publishedAt: "published_at", name: "name" })
+  ).map((row) => ({ ...row, published: Boolean(row.publishedAt) }));
+  const links = await loadTobaccoLinks(trx, schema, { tobaccoDocumentIds: [group.survivor, ...replaced] });
+  const groupComponents = new Set(productRows.map((row) => row.cmpId).filter(Boolean));
+  const outsideLinks = new Map();
+  for (const link of links) {
+    if (link.tobaccoDocumentId !== group.survivor && !(link.kind === TOBACCO_COMPONENT && groupComponents.has(link.cmpId))) {
+      outsideLinks.set(link.tobaccoDocumentId, (outsideLinks.get(link.tobaccoDocumentId) ?? 0) + 1);
+    }
+  }
+  const candidates = unique(productRows.map((row) => row.productOdId).filter((key) => key !== null && key !== undefined));
+  const outsideKeys = new Map();
+  if (candidates.length > 0) {
+    for (const { locale, key } of await trx(t.products)
+      .whereIn("product_od_id", candidates)
+      .whereNotIn("document_id", listed)
+      .distinct({ locale: "locale", key: "product_od_id" })) {
+      if (!outsideKeys.has(locale)) outsideKeys.set(locale, new Set());
+      outsideKeys.get(locale).add(Number(key));
+    }
+  }
+  return {
+    group,
+    productRows,
+    survivorRows: tobaccoRows.filter((row) => row.documentId === group.survivor),
+    oldTobaccoRows: tobaccoRows.filter((row) => row.documentId !== group.survivor),
+    users: tobaccoUsers(links.filter((link) => link.kind === TOBACCO_COMPONENT)),
+    outsideKeys,
+    outsideLinks,
+  };
+};
+
+const referencesTo = async (trx, schema, linkTables, rowIds, { outgoing }) => {
+  let count = 0;
+  for (const link of linkTables.filter((entry) => entry.outgoing === outgoing)) {
+    const [{ total }] = await trx(`${schema}.${link.table}`).whereIn(link.column, rowIds).count({ total: "*" });
+    count += Number(total);
+  }
+  return count;
+};
+
+const unpublishTobacco = async (trx, schema, linkTables, documentId) => {
+  const t = tablesOf(schema);
+  const rows = await trx(t.tobaccos).where("document_id", documentId).orderBy("id").forUpdate().select("id", "locale", "published_at");
+  const published = rows.filter((row) => row.published_at);
+  const incoming = await referencesTo(trx, schema, linkTables, rows.map((row) => row.id), { outgoing: false });
+  if (incoming > 0) {
+    return { kept: `${incoming} link(s) appeared since the plan was made` };
+  }
+  const removed = {};
+  for (const link of linkTables.filter((entry) => entry.outgoing)) {
+    removed[link.table] = await trx(`${schema}.${link.table}`).whereIn(link.column, published.map((row) => row.id)).del();
+  }
+  await trx(t.tobaccos).whereIn("id", published.map((row) => row.id)).del();
+  return { rows: published, removed };
+};
+
+const verify = async (trx, schema, linkTables, { group, productRows, survivorRows }, keys, unpublished) => {
+  const t = tablesOf(schema);
   const problems = [];
-  const afterById = new Map(after.map((row) => [row.id, row]));
-  for (const row of before) {
-    const now = afterById.get(row.id);
+  const listed = group.products.map((product) => product.documentId);
+  const after = new Map(
+    (await loadProductRows(trx, schema, { documentIds: listed })).map((row) => [row.id, row])
+  );
+  const survivor = new Map(survivorRows.map((row) => [versionKey(row.locale, row.published), row.id]));
+  for (const row of productRows) {
+    const now = after.get(row.id);
     if (!now) {
-      problems.push(`product row ${row.id} disappeared`);
+      problems.push(`${describeRow(row)} disappeared`);
       continue;
     }
-    for (const field of UNCHANGED) {
+    for (const field of PROTECTED) {
       if (comparable(row[field]) !== comparable(now[field])) {
-        problems.push(`product row ${row.id}: ${field} changed`);
+        problems.push(`${describeRow(row)}: ${field} changed`);
       }
     }
-    if (!survivorIds.has(now.tobaccoRowId)) {
-      problems.push(`product row ${row.id} does not point at the survivor`);
+    if (now.tobacco?.rowId !== survivor.get(versionKey(row.locale, row.published))) {
+      problems.push(`${describeRow(row)} does not point at the survivor version of its locale and status`);
+    }
+    if (Number(now.productOdId) !== keys.get(row.locale)) {
+      problems.push(`${describeRow(row)} has productOdId ${now.productOdId}, expected ${keys.get(row.locale)}`);
+    }
+  }
+  if (after.size !== productRows.length) {
+    problems.push("the group gained product rows while it was merged");
+  }
+  for (const [locale, key] of keys) {
+    const [{ total }] = await trx(t.products)
+      .where({ locale, product_od_id: key })
+      .whereNotIn("document_id", listed)
+      .count({ total: "*" });
+    if (Number(total) > 0) {
+      problems.push(`${total} product row(s) outside the group hold productOdId ${key} in ${locale}`);
+    }
+  }
+  for (const { documentId, rows } of unpublished) {
+    const left = await trx(t.tobaccos).where("document_id", documentId).select("id", "published_at");
+    if (left.some((row) => row.published_at) || left.length === 0) {
+      problems.push(`tobacco ${documentId} is not left as a draft only`);
+    }
+    const ids = rows.map((row) => row.id);
+    if (
+      (await referencesTo(trx, schema, linkTables, ids, { outgoing: true })) +
+        (await referencesTo(trx, schema, linkTables, ids, { outgoing: false })) >
+      0
+    ) {
+      problems.push(`link rows of unpublished tobacco ${documentId} are left behind`);
     }
   }
   return problems;
 };
 
-const describeGroup = (snapshot, plan, after, log) => {
-  const { group, productRows, survivorRows, oldTobaccoRows } = snapshot;
-  const tobaccoName = (documentId) =>
-    [...survivorRows, ...oldTobaccoRows].find((row) => row.documentId === documentId && row.locale === "uk")?.name ??
-    [...survivorRows, ...oldTobaccoRows].find((row) => row.documentId === documentId)?.name ??
-    "";
-  log(`  survivor tobacco ${group.survivor} "${tobaccoName(group.survivor)}"`);
-  const afterRows = after ?? [];
-  const keyAfter = new Map(plan.keys.map(({ locale, key }) => [locale, key]));
-  for (const documentId of group.products) {
-    const rows = productRows.filter((row) => row.documentId === documentId);
-    if (rows.length === 0) {
+const mergeGroup = async (trx, schema, linkTables, group, log) => {
+  await lockGroup(trx, schema, group);
+  const snapshot = await loadGroup(trx, schema, group);
+  const plan = planMerge(snapshot);
+  if (plan.errors.length > 0) {
+    throw new GroupError(plan.errors);
+  }
+  const t = tablesOf(schema);
+  const lines = [];
+  for (const { row, linkId, from, to } of plan.relinks) {
+    await trx(t.components_products_tobaccos_tobacco_lnk).where("id", linkId).update({ inv_tobacco_id: to.id });
+    lines.push(`${describeRow(row)}: tobacco ${from.documentId} (row ${from.rowId}) -> ${group.survivor} (row ${to.id})`);
+  }
+  const keys = new Map();
+  const listed = group.products.map((product) => product.documentId);
+  for (const { locale, key, rows } of plan.keys) {
+    const final = key ?? (await allocateKey(trx, schema));
+    if (key === null) {
+      lines.push(`new productOdId ${final} for ${locale}`);
+    }
+    keys.set(locale, final);
+    await trx(t.products).whereIn("document_id", listed).where("locale", locale).update({ product_od_id: final });
+    for (const row of rows) {
+      if (Number(row.productOdId) !== final || row.productOdId === null) {
+        lines.push(`${describeRow(row)}: productOdId ${row.productOdId ?? "none"} -> ${final}`);
+      }
+    }
+  }
+  const unpublished = [];
+  for (const { documentId } of plan.unpublish) {
+    const result = await unpublishTobacco(trx, schema, linkTables, documentId);
+    if (result.kept) {
+      lines.push(`keep tobacco ${documentId}: ${result.kept}`);
       continue;
     }
-    const main = rows.find((row) => row.locale === "uk" && row.published) ?? rows[0];
-    const tobaccos = [...new Set(rows.map((row) => row.tobaccoDocumentId ?? "none"))].join(", ");
-    const locales = [...new Set(rows.map((row) => row.locale))].sort();
-    const keys = locales
-      .map((locale) => {
-        const before = [...new Set(rows.filter((row) => row.locale === locale).map((row) => row.productOdId))].join("/");
-        const now = after
-          ? [...new Set(afterRows.filter((row) => row.documentId === documentId && row.locale === locale).map((row) => row.productOdId))].join("/")
-          : keyAfter.get(locale) ?? before;
-        return `${locale} ${before} -> ${now}`;
-      })
-      .join(", ");
-    const weight = [...new Set(rows.map((row) => row.weightSize).filter((size) => size !== null))].join("/") || "none";
-    log(`  odId ${main.odId} ${documentId} "${main.name}" (${weight} g): tobacco ${tobaccos} -> ${group.survivor}; productOdId ${keys}`);
-  }
-  for (const { documentId } of plan.unpublish) {
-    log(`  unpublish tobacco ${documentId} "${tobaccoName(documentId)}"`);
+    unpublished.push({ documentId, rows: result.rows });
+    const removed = Object.entries(result.removed).map(([table, count]) => `${table} ${count}`).join(", ");
+    lines.push(
+      `unpublish tobacco ${documentId}: published rows ${result.rows.map((row) => `${row.locale} ${row.id}`).join(", ")} deleted; links removed: ${removed}`
+    );
   }
   for (const { documentId, reason } of plan.keep) {
-    log(`  keep tobacco ${documentId} "${tobaccoName(documentId)}" as is: ${reason}`);
+    lines.push(`keep tobacco ${documentId}: ${reason}`);
   }
-  for (const warning of plan.warnings) {
-    log(`  warning: ${warning}`);
+  const problems = await verify(trx, schema, linkTables, snapshot, keys, unpublished);
+  if (problems.length > 0) {
+    throw new GroupError(problems.map((problem) => `verification failed: ${problem}`));
+  }
+  if (lines.length === 0) {
+    lines.push("nothing to change");
+  }
+  for (const line of lines) {
+    log(`  ${line}`);
   }
 };
 
-/** Merges every group in its own transaction; without `apply` nothing is written. */
-const mergeGroups = async ({ db, schema, list, apply = false, log = console.log }) => {
-  const listErrors = validateMergeList(list);
-  if (listErrors.length > 0) {
-    for (const error of listErrors) log(`error: ${error}`);
-    return { merged: 0, failed: list?.length ?? 0, errors: listErrors };
-  }
-  const result = { merged: 0, failed: 0, errors: [] };
-  for (const [index, group] of list.entries()) {
-    log(`group ${index + 1}${group.label ? ` "${group.label}"` : ""}:`);
+const runGroups = async ({ db, schema, groups, linkTables, apply, log, result }) => {
+  const runOne = async (trx, group) => {
+    log(`group ${group.position}${group.label ? ` "${group.label}"` : ""}:`);
     try {
-      await db.transaction(
-        async (trx) => {
-          const snapshot = await loadSnapshot(trx, schema, group, { lock: apply });
-          const plan = planMerge(snapshot);
-          if (plan.errors.length > 0) {
-            for (const error of plan.errors) log(`  error: ${error}`);
-            throw Object.assign(new Error("plan has errors"), { planErrors: plan.errors });
-          }
-          if (!apply) {
-            describeGroup(snapshot, plan, null, log);
-            return;
-          }
-          await applyPlan(trx, schema, plan);
-          const after = await loadProductRows(trx, tablesOf(schema), group.products);
-          const problems = verify(snapshot.productRows, after, new Set(snapshot.survivorRows.map((row) => row.id)));
-          if (problems.length > 0) {
-            for (const problem of problems) log(`  error: ${problem}`);
-            throw Object.assign(new Error("verification failed"), { planErrors: problems });
-          }
-          describeGroup(snapshot, plan, after, log);
-        },
-        apply ? undefined : { readOnly: true }
-      );
+      await trx.transaction(async (step) => {
+        await mergeGroup(step, schema, linkTables, group, log);
+      });
       result.merged += 1;
-      log(apply ? "  merged" : "  dry run: nothing written");
+      log(apply ? "  merged" : "  would merge");
     } catch (error) {
       result.failed += 1;
-      result.errors.push(...(error.planErrors ?? [error.message]));
-      if (!error.planErrors) log(`  error: ${error.message}`);
+      const errors = error instanceof GroupError ? error.errors : [error.message];
+      result.errors.push(...errors);
+      for (const message of errors) log(`  error: ${message}`);
       log("  skipped, nothing written for this group");
     }
+  };
+  if (apply) {
+    for (const group of groups) {
+      await db.transaction((trx) => runOne(trx, group));
+    }
+    return;
   }
-  log(`${apply ? "merged" : "ready to merge"}: ${result.merged}, failed: ${result.failed}`);
+  await db
+    .transaction(async (trx) => {
+      await lockProductDocuments(trx, schema, unique(groups.flatMap((group) => group.products.map((product) => product.documentId))));
+      for (const group of groups) {
+        await runOne(trx, group);
+      }
+      throw new DryRunDone();
+    })
+    .catch((error) => {
+      if (!(error instanceof DryRunDone)) throw error;
+    });
+};
+
+const mergePlan = async ({ db, schema, plan, apply = false, log = console.log }) => {
+  const result = { merged: 0, failed: 0, unconfirmed: 0, errors: validatePlan(plan) };
+  if (result.errors.length > 0) {
+    for (const error of result.errors) log(`error: ${error}`);
+    result.failed = Array.isArray(plan?.groups) ? plan.groups.length : 1;
+    return result;
+  }
+  const linkTables = await tobaccoLinkTables(db, schema, log);
+  const groups = [];
+  plan.groups.forEach((group, index) => {
+    if (group.confirmed === true) {
+      groups.push({ ...group, position: index + 1 });
+    } else {
+      result.unconfirmed += 1;
+      log(`group ${index + 1}${group.label ? ` "${group.label}"` : ""}: not confirmed, skipped`);
+    }
+  });
+  await runGroups({ db, schema, groups, linkTables, apply, log, result });
+  log(`${apply ? "merged" : "would merge"}: ${result.merged}, failed: ${result.failed}, not confirmed: ${result.unconfirmed}`);
+  if (!apply) log("dry run: every change above was rolled back");
   return result;
 };
 
 const main = async () => {
-  const args = parseArgs(process.argv.slice(2));
+  const args = parseArgs(process.argv.slice(2), { apply: "boolean" }, { positional: 1 });
   const [file] = args.positional;
   if (!file) {
-    throw new Error("Pass the reviewed merge list: node scripts/merge-tobacco-weight-pairs.js <merge.json> [--apply]");
+    throw new UsageError("the plan file is required");
   }
-  const list = JSON.parse(fs.readFileSync(file, "utf8"));
+  const plan = JSON.parse(fs.readFileSync(file, "utf8"));
   const { db, schema } = connect();
   try {
     await assertTables(db, schema);
-    const result = await mergeGroups({ db, schema, list, apply: args.apply });
-    if (!args.apply) console.log("dry run: run again with --apply to write");
+    const result = await mergePlan({ db, schema, plan, apply: args.apply });
     if (result.failed > 0) process.exitCode = 1;
   } finally {
     await db.destroy();
@@ -263,10 +349,7 @@ const main = async () => {
 };
 
 if (require.main === module) {
-  main().catch((error) => {
-    console.error(error);
-    process.exitCode = 1;
-  });
+  runCli(main, USAGE);
 }
 
-module.exports = { mergeGroups };
+module.exports = { mergePlan };

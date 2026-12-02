@@ -9,6 +9,7 @@ import { getLocale, isInStock } from "@/utils/helpers";
 import { replaceS3WithCDN } from "@/utils/helpers/replaceS3WithCDN";
 import { withDescriptionHtml } from "@/utils/markdown";
 import { buildAlternates } from "@/utils/seo/alternates";
+import { productMetaDescription } from "@/utils/seo/productDescription";
 import { getProductPath } from "@/utils/seo/productPath";
 
 type ProductParams = { locale: "uk" | "ru"; coalId: string };
@@ -67,7 +68,10 @@ export default async function CoalProduct({
     "@context": "https://schema.org",
     "@type": "Product",
     name: tMetadata("title", { name: product.name }),
-    description: tMetadata("description", { name: product.name }),
+    description: productMetaDescription(
+      product,
+      tMetadata("description", { name: product.name })
+    ),
     image: imageUrl,
     sku: id,
     brand: {
@@ -177,11 +181,17 @@ export async function generateMetadata({ params }: { params: ProductParams }) {
   });
   return {
     title: t("title", { name: product.name }),
-    description: t("description", { name: product.name }),
+    description: productMetaDescription(
+      product,
+      t("description", { name: product.name })
+    ),
     alternates,
     openGraph: {
       title: t("title", { name: product.name }),
-      description: t("description", { name: product.name }),
+      description: productMetaDescription(
+        product,
+        t("description", { name: product.name })
+      ),
       siteName: t("title", { name: product.name }),
       images: image
         ? [

@@ -98,6 +98,7 @@ export interface ProductsTobacco extends Struct.ComponentSchema {
   };
   attributes: {
     tobacco: Schema.Attribute.Relation<'oneToOne', 'api::tobacco.tobacco'>;
+    weight: Schema.Attribute.Relation<'oneToOne', 'api::weight.weight'>;
   };
 }
 

@@ -14,6 +14,7 @@ const {
 } = require("./stock");
 const { fillSlugFromName } = require("./slug");
 const { assertPublishedPreview } = require("./preview-image");
+const { groupFieldsOf, pickGroupField, mostCommonKey } = require("./group-key");
 
 const PRODUCT_UID = "api::product.product";
 const DYNAMIC_ZONE = "product";
@@ -44,10 +45,7 @@ const nextNumber = async (strapi, attribute) => {
 
 const compositeIdOf = (odId, slug) => (isEmpty(slug) ? String(odId) : `${odId}-${slug}`);
 
-const relationFields = (strapi, componentUid) =>
-  Object.entries(strapi.components[componentUid].attributes)
-    .filter(([, attribute]) => attribute.type === "relation")
-    .map(([name, attribute]) => ({ name, target: attribute.target }));
+const groupFields = (strapi, componentUid) => groupFieldsOf(strapi.components[componentUid]);
 
 const dynamicZonePopulate = (strapi) => {
   const { components } = strapi.contentType(PRODUCT_UID).attributes[DYNAMIC_ZONE];
@@ -57,7 +55,7 @@ const dynamicZonePopulate = (strapi) => {
         uid,
         {
           populate: Object.fromEntries(
-            relationFields(strapi, uid).map(({ name }) => [name, { select: ["documentId"] }])
+            groupFields(strapi, uid).map(({ name }) => [name, { select: ["documentId"] }])
           ),
         },
       ])
@@ -76,9 +74,7 @@ const findGroupTarget = async (strapi, documentId, locale) => {
   if (!component) {
     return null;
   }
-  const fields = relationFields(strapi, component.__component);
-  const byCategory = fields.find(({ name }) => name === row.category?.name && component[name]);
-  const field = byCategory ?? fields.find(({ name }) => component[name]);
+  const field = pickGroupField(groupFields(strapi, component.__component), component, row.category?.name);
   if (!field) {
     return null;
   }
@@ -111,12 +107,7 @@ const findSiblingKey = async (strapi, trx, { documentId, locale, target }) => {
     .where(`t.${targetModel.attributes.documentId.columnName}`, target.documentId)
     .distinct({ key: column("productOdId"), doc: column("documentId") });
 
-  const counts = new Map();
-  for (const { key } of rows) {
-    counts.set(Number(key), (counts.get(Number(key)) ?? 0) + 1);
-  }
-  const [best] = [...counts.entries()].sort(([a, x], [b, y]) => y - x || a - b);
-  return best?.[0] ?? null;
+  return mostCommonKey(rows.map(({ key }) => key));
 };
 
 /**

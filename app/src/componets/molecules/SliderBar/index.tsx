@@ -1,6 +1,7 @@
 "use client";
 
 import { useFormikContext } from "formik";
+import { useTranslations } from "next-intl";
 import Slider from "rc-slider";
 import React, { FC } from "react";
 
@@ -35,6 +36,7 @@ const SliderBar: FC<SliderBarProps> = ({
   tabIndex,
   name
 }) => {
+  const t = useTranslations("A11y");
   const { updateURLParams } = useURLParams();
   const { setFieldValue, values }: any = useFormikContext();
   const currentValue = values?.price?.between ? values?.price?.between : value;
@@ -49,6 +51,7 @@ const SliderBar: FC<SliderBarProps> = ({
     <div className="flex pt-12 pb-1 px-2 justify-start items-center">
       <Slider
         range
+        ariaLabelForHandle={[t("priceFrom"), t("priceTo")]}
         tabIndex={tabIndex}
         onChange={handleChange}
         onChangeComplete={handleChangeComplete}

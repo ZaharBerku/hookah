@@ -2096,5 +2096,32 @@
   },
   "BrandFallback": {
     "title": "{name} — купити в Hookah Store"
+  },
+  "A11y": {
+    "cart": "Кошик",
+    "cartWithCount": "Кошик, товарів: {count}",
+    "openMenu": "Відкрити меню",
+    "closeMenu": "Закрити меню",
+    "menu": "Меню",
+    "openSubmenu": "Показати розділ {name}",
+    "close": "Закрити",
+    "instagram": "Hookah Store в Instagram",
+    "breadcrumb": "Навігаційний ланцюжок",
+    "language": "Мова сайту",
+    "search": "Пошук товарів",
+    "clear": "Очистити поле",
+    "decrease": "Зменшити кількість",
+    "increase": "Збільшити кількість",
+    "quantity": "Кількість",
+    "like": "Подобається: {count}",
+    "removeFromCart": "Видалити з кошика: {name}",
+    "previousImage": "Попереднє фото",
+    "nextImage": "Наступне фото",
+    "showImage": "Показати фото {index}",
+    "openImage": "Відкрити фото {index} на весь екран",
+    "priceFrom": "Мінімальна ціна",
+    "priceTo": "Максимальна ціна",
+    "searchResults": "Результати пошуку",
+    "loading": "Завантаження"
   }
 }

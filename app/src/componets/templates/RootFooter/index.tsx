@@ -22,6 +22,10 @@ const RootFooter: FC<RootFooterProps> = async ({ params }) => {
     locale: getLocale(params),
     namespace: "Nav"
   });
+  const tA11y = await getTranslations({
+    locale: getLocale(params),
+    namespace: "A11y"
+  });
   return (
     <Footer className="w-full bg-black mt-16">
       <Wrapper className="py-6 md:py-10 flex justify-between gap-2 md:gap-10">
@@ -37,6 +41,7 @@ const RootFooter: FC<RootFooterProps> = async ({ params }) => {
           </Button>
           <div className="flex gap-3 mt-4">
             <SocialButton
+              label={tA11y("instagram")}
               href={
                 "https://www.instagram.com/hookahstore.ua/?igsh=MW5yNTFjM29hang4dw%3D%3D"
               }

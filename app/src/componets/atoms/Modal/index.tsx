@@ -1,7 +1,16 @@
 "use client";
 
 import clsx from "clsx";
-import { FC, ReactNode, useEffect, MouseEvent, TouchEvent } from "react";
+import {
+  FC,
+  ReactNode,
+  useEffect,
+  useRef,
+  MouseEvent,
+  TouchEvent
+} from "react";
+
+import { useDialogFocus } from "@/hooks/useDialogFocus";
 
 import { ModalBody } from "./ModalBody";
 import { ModalFooter } from "./ModalFooter";
@@ -17,6 +26,7 @@ interface ModalComponentProps {
     background?: string;
   };
   isStopScroll?: boolean;
+  labelledBy?: string;
 }
 
 interface ModalComponentType extends ModalComponentProps {
@@ -28,8 +38,12 @@ const ModalComponent: FC<ModalComponentType> = ({
   classes,
   onClose,
   open,
-  isStopScroll
+  isStopScroll,
+  labelledBy
 }) => {
+  const dialogRef = useRef<HTMLDivElement>(null);
+  useDialogFocus(dialogRef, open, onClose);
+
   const handleClick = (
     event: MouseEvent<HTMLDivElement> | TouchEvent<HTMLDivElement>
   ) => {
@@ -71,15 +85,18 @@ const ModalComponent: FC<ModalComponentType> = ({
         )}
       >
         <div
+          ref={dialogRef}
+          tabIndex={-1}
           onClick={handleClick}
           // onTouchEnd={handleClick}
           // onTouchStart={handleClick}
           className={clsx(
-            "w-11/12 md:w-full max-h-11/12 py-6 px-8 md:px-12 md:py-8 relative rounded-3xl bg-white overflow-auto",
+            "w-11/12 md:w-full max-h-11/12 py-6 px-8 md:px-12 md:py-8 relative rounded-3xl bg-white overflow-auto outline-none",
             classes?.container
           )}
           role="dialog"
-          aria-labelledby="modal"
+          aria-modal="true"
+          aria-labelledby={labelledBy}
         >
           {children}
         </div>

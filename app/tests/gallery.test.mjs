@@ -27,6 +27,7 @@ const { Gallery } = createLoader({
       })
   },
   "@/componets/atoms": { Icon: () => null },
+  "next-intl": { useTranslations: () => (key) => key },
   "@/componets/molecules": {
     PaginationButton: ({ type }) =>
       React.createElement("button", { "data-arrow": type })

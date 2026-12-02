@@ -4,6 +4,7 @@ import { Icon } from "@/componets/atoms";
 import { PaginationButton } from "@/componets/molecules";
 import clsx from "clsx";
 import useEmblaCarousel from "embla-carousel-react";
+import { useTranslations } from "next-intl";
 import Image, { type ImageProps } from "next/image";
 import {
   type FC,
@@ -22,25 +23,31 @@ import { replaceS3WithCDN } from "@/utils/helpers/replaceS3WithCDN";
 interface GalleryItemProps extends ImageProps {
   classNameWrapper?: string;
   isMainItem?: boolean;
+  label?: string;
   ref?: any;
 }
 
 interface GalleryProps {
   images: any;
+  name?: string;
 }
 
 const GalleryItem: FC<GalleryItemProps> = forwardRef<
-  HTMLDivElement,
+  HTMLElement,
   GalleryItemProps
 >(({ classNameWrapper, isMainItem, className, onClick, ...props }, ref) => {
+  const { label, ...imageProps } = props;
   const [isLoading, setIsLoading] = useState(!props.priority);
+  const Wrapper = onClick ? "button" : "div";
 
   return (
-    <div
-      ref={ref}
-      onClick={onClick}
+    <Wrapper
+      ref={ref as any}
+      type={onClick ? "button" : undefined}
+      aria-label={onClick ? label : undefined}
+      onClick={onClick as any}
       className={clsx(
-        "relative flex justify-center items-center border border-gray-300 rounded-3xl",
+        "relative flex justify-center items-center border border-gray-300 rounded-3xl focus-visible:outline focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-primary-text",
         classNameWrapper,
         isMainItem ? "aspect-square" : "aspect-[1/1]"
       )}
@@ -64,7 +71,7 @@ const GalleryItem: FC<GalleryItemProps> = forwardRef<
       <Image
         fill
         sizes="(max-width: 768px) 100vw, (max-width: 1200px) 50vw, 33vw"
-        {...props}
+        {...imageProps}
         loading={props.priority ? undefined : "lazy"}
         unoptimized
         className={clsx(className, "transition-all", {
@@ -73,7 +80,7 @@ const GalleryItem: FC<GalleryItemProps> = forwardRef<
         })}
         onLoad={() => setIsLoading(false)}
       />
-    </div>
+    </Wrapper>
   );
 });
 
@@ -95,7 +102,8 @@ const GalleryMainItem: FC<GalleryMainItemProps> = ({
   ...props
 }) => {
   const { width, height } = useImageDimensions({ url: src as string });
-  const element = useRef<HTMLDivElement>(null);
+  const element = useRef<HTMLElement>(null);
+  const t = useTranslations("A11y");
 
   useEffect(() => {
     items.current[index] = {
@@ -111,6 +119,7 @@ const GalleryMainItem: FC<GalleryMainItemProps> = ({
     <GalleryItem
       {...props}
       onClick={() => onOpen(index)}
+      label={t("openImage", { index: index + 1 })}
       ref={element}
       src={src}
       alt={alt || "product"}
@@ -125,7 +134,8 @@ const imageUrl = (image: any) =>
     image.attributes?.formats?.medium?.webp?.url || image.attributes.url
   );
 
-const Gallery: FC<GalleryProps> = ({ images }) => {
+const Gallery: FC<GalleryProps> = ({ images, name }) => {
+  const t = useTranslations("A11y");
   const [selectedIndex, setSelectedIndex] = useState(0);
   const [mainRef, main] = useEmblaCarousel();
   const [thumbsRef, thumbs] = useEmblaCarousel({
@@ -196,8 +206,9 @@ const Gallery: FC<GalleryProps> = ({ images }) => {
                     })}
                     className="rounded-3xl object-cover !static"
                     onClick={() => main?.scrollTo(index)}
+                    label={t("showImage", { index: index + 1 })}
                     src={imageUrl(image)}
-                    alt={image.attributes?.alternativeText || "product"}
+                    alt={image.attributes?.alternativeText || name}
                   />
                 </div>
               ))}
@@ -224,7 +235,7 @@ const Gallery: FC<GalleryProps> = ({ images }) => {
                     className="rounded-3xl !object-contain !static"
                     priority={index === 0}
                     src={imageUrl(image)}
-                    alt={image.attributes?.alternativeText || "product"}
+                    alt={image.attributes?.alternativeText || name}
                   />
                 </div>
               ))}
@@ -233,11 +244,13 @@ const Gallery: FC<GalleryProps> = ({ images }) => {
               className="absolute left-2 z-50 top-1/2 -translate-y-1/2"
               handleClick={() => main?.scrollPrev()}
               type="left"
+              label={t("previousImage")}
             />
             <PaginationButton
               className="absolute right-2 z-50 top-1/2 -translate-y-1/2"
               handleClick={() => main?.scrollNext()}
               type="right"
+              label={t("nextImage")}
             />
           </div>
         </>
@@ -250,7 +263,7 @@ const Gallery: FC<GalleryProps> = ({ images }) => {
           className="object-contain rounded-3xl"
           priority
           src={imageUrl(images[0])}
-          alt={images[0]?.attributes?.alternativeText || "product"}
+          alt={images[0]?.attributes?.alternativeText || name}
         />
       )}
     </div>

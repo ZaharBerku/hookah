@@ -18,13 +18,13 @@ const ErrorPage = ({ title, homeLabel, homeHref }: ErrorPageProps) => {
           unoptimized
           src={"/images/oops-grass-avatar.webp"}
           sizes="(max-width: 768px) 100vw, (max-width: 1200px) 50vw, 33vw"
-          alt="error-image"
+          alt=""
         />
       </div>
       <Typography tag={"h1"}>{title}</Typography>
       <Link
         href={homeHref}
-        className="text-sm text-primary underline-offset-1 underline"
+        className="text-sm text-primary-text underline-offset-1 underline"
       >
         {homeLabel}
       </Link>

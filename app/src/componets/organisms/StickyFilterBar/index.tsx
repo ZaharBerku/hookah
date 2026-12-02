@@ -66,6 +66,9 @@ const StickyFilterBar: FC<StickyFilterBarProps> = ({
           )}
         >
           <button
+            type="button"
+            aria-haspopup="dialog"
+            aria-expanded={open}
             className="px-3 py-1 gap-1 items-center rounded-full flex bg-light"
             onClick={handleOpen}
           >

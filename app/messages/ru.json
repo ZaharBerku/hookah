@@ -2096,5 +2096,32 @@
   },
   "BrandFallback": {
     "title": "{name} — купить в Hookah Store"
+  },
+  "A11y": {
+    "cart": "Корзина",
+    "cartWithCount": "Корзина, товаров: {count}",
+    "openMenu": "Открыть меню",
+    "closeMenu": "Закрыть меню",
+    "menu": "Меню",
+    "openSubmenu": "Показать раздел {name}",
+    "close": "Закрыть",
+    "instagram": "Hookah Store в Instagram",
+    "breadcrumb": "Навигационная цепочка",
+    "language": "Язык сайта",
+    "search": "Поиск товаров",
+    "clear": "Очистить поле",
+    "decrease": "Уменьшить количество",
+    "increase": "Увеличить количество",
+    "quantity": "Количество",
+    "like": "Нравится: {count}",
+    "removeFromCart": "Удалить из корзины: {name}",
+    "previousImage": "Предыдущее фото",
+    "nextImage": "Следующее фото",
+    "showImage": "Показать фото {index}",
+    "openImage": "Открыть фото {index} на весь экран",
+    "priceFrom": "Минимальная цена",
+    "priceTo": "Максимальная цена",
+    "searchResults": "Результаты поиска",
+    "loading": "Загрузка"
   }
 }

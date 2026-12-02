@@ -2,6 +2,7 @@
 
 import { Typography, Button, Icon } from "@/componets/atoms";
 import { Counter } from "@/componets/molecules";
+import { useTranslations } from "next-intl";
 import Image from "next/image";
 import { FC, ReactNode } from "react";
 
@@ -39,6 +40,7 @@ const CartCard: FC<CartCardProps> = ({
 }) => {
   const priceWithDiscount = calculeteAmountWithDiscount(price, discount);
   const { modal } = useStores();
+  const t = useTranslations("A11y");
 
   const handleDelete = () => {
     modal.data = {
@@ -55,7 +57,7 @@ const CartCard: FC<CartCardProps> = ({
             fill
             loading="lazy"
             src={image?.src || PRODUCT_IMAGE_PLACEHOLDER}
-            alt={image?.alternativeText || "product"}
+            alt={image?.alt || name}
             unoptimized
             sizes="(max-width: 768px) 100vw, (max-width: 1200px) 50vw, 33vw"
             className="rounded-lg object-cover"
@@ -67,12 +69,18 @@ const CartCard: FC<CartCardProps> = ({
           <MaybeLink href={href}>
             <Typography
               className="overflow-hidden text-ellipsis-1 line-clamp-1 text-start md:text-base"
-              tag="h5"
+              tag="h2"
+              variant="h5"
               text={name}
             />
           </MaybeLink>
 
-          <Button onClick={handleDelete} color="transparent">
+          <Button
+            onClick={handleDelete}
+            type="button"
+            aria-label={t("removeFromCart", { name })}
+            color="transparent"
+          >
             <Icon type="BasketIcon" className="stroke-accent-content w-6 h-6" />
           </Button>
         </div>
@@ -80,7 +88,7 @@ const CartCard: FC<CartCardProps> = ({
           <div className="flex gap-4">
             <span className="text-xl font-bold">₴{priceWithDiscount}</span>
             {Boolean(discount) && (
-              <span className="text-lg font-bold text-primary-base line-through">
+              <span className="text-lg font-bold text-muted line-through">
                 ₴{price}
               </span>
             )}

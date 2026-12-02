@@ -2,7 +2,7 @@ import { Button } from "@/componets/atoms/Button";
 import { Modal } from "@/componets/atoms/Modal";
 import { useTranslations } from "next-intl";
 import Image from "next/image";
-import { FC } from "react";
+import { FC, useId } from "react";
 
 import { useRouter } from "@/utils/navigation";
 
@@ -15,6 +15,7 @@ const ModalCompletionOrder: FC<ModalCompletionOrderProps> = ({
   open,
   onClose
 }) => {
+  const titleId = useId();
   const t = useTranslations("CheckOut");
   const router = useRouter();
   const handleReturnToShopping = () => {
@@ -24,6 +25,7 @@ const ModalCompletionOrder: FC<ModalCompletionOrderProps> = ({
 
   return (
     <Modal
+      labelledBy={titleId}
       classes={{
         container:
           "flex flex-col items-center justify-center w-full gap-6 max-w-xl"
@@ -44,14 +46,14 @@ const ModalCompletionOrder: FC<ModalCompletionOrderProps> = ({
             className="object-contain"
             unoptimized
             src={"/images/avatar-grass.webp"}
-            alt={"grass"}
+            alt=""
           />
         </div>
       </Modal.Header>
       <Modal.Body>
-        <h3 className="text-black text-xl text-center font-bold">
+        <h2 id={titleId} className="text-black text-xl text-center font-bold">
           {t("accepted")} <br /> {t("managerContact")}
-        </h3>
+        </h2>
       </Modal.Body>
       <Modal.Footer className="flex gap-2.5 w-full">
         <Button onClick={handleReturnToShopping} full>

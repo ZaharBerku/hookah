@@ -87,7 +87,9 @@ const Brand: FC<BrandProps> = ({ label, value, url }) => {
 
   return (
     <button
+      type="button"
       onClick={handleClick}
+      aria-pressed={Boolean(field.value?.includes(value))}
       className={clsx(
         "flex justify-start flex-1 border-r-2 border-r-light-dark-accent w-auto lg:active:bg-gray-200 lg:hover:bg-gray-200 items-center text-sm md:text-base font-normal text-black cursor-pointer gap-2 px-2 md:px-5 py-2 border border-white border-opacity-20",
         {
@@ -103,7 +105,7 @@ const Brand: FC<BrandProps> = ({ label, value, url }) => {
           sizes="(max-width: 768px) 100vw, (max-width: 1200px) 50vw, 33vw"
           className="object-contain rounded-md"
           src={url}
-          alt="avatar-branda"
+          alt=""
         />
       </span>
       {label}

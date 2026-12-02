@@ -12,10 +12,19 @@ import clsx from "clsx";
 import debounce from "debounce";
 import { Form, FormikValues, Formik, useFormikContext } from "formik";
 import { useTranslations } from "next-intl";
-import { FC, memo, useEffect, useRef, useState, useCallback } from "react";
+import {
+  FC,
+  memo,
+  useEffect,
+  useId,
+  useRef,
+  useState,
+  useCallback
+} from "react";
 import toast from "react-hot-toast";
 
 import { useGetAllSearchParams, useStores } from "@/hooks";
+import { useDialogFocus } from "@/hooks/useDialogFocus";
 import { usePathname } from "@/utils/navigation";
 
 import { FilterSkeleton } from "./FilterSkeleton";
@@ -31,6 +40,7 @@ interface FilterProps {
 }
 
 interface FieldsProps {
+  id?: string;
   data: any;
   generalName: string;
   generalTypeFields: ComponentsFilterKeys;
@@ -38,14 +48,15 @@ interface FieldsProps {
 }
 
 const Fields: FC<FieldsProps> = memo(
-  ({ data, generalName, generalTypeFields, open }) => {
+  ({ id, data, generalName, generalTypeFields, open }) => {
     const Component = ComponentsFilter[generalTypeFields];
     return (
       <div
+        id={id}
         className={clsx(
           "flex flex-col gap-2.5 max-h-74 h-full transition-all",
           {
-            "!max-h-0": !open,
+            "!max-h-0 invisible": !open,
             "overflow-y-auto": data.length > 1
           }
         )}
@@ -69,16 +80,20 @@ Fields.displayName = "Fields";
 
 const DropDownFilter = ({ data }: any) => {
   const [open, setOpen] = useState(Boolean(data.defaultValueDropdown));
+  const labelId = useId();
+  const fieldsId = useId();
 
   const handleToggle = () => {
     setOpen((currentValue) => !currentValue);
   };
 
   return (
-    <fieldset role="group" aria-labelledby="checkbox-group">
+    <fieldset aria-labelledby={labelId}>
       <button
         onClick={handleToggle}
         type="button"
+        aria-expanded={open}
+        aria-controls={fieldsId}
         disabled={data.disabled}
         className={clsx(
           "flex justify-between items-center gap-4 w-full transition-all mb-0",
@@ -87,7 +102,9 @@ const DropDownFilter = ({ data }: any) => {
           }
         )}
       >
-        <legend className="text-base font-bold text-start">{data.label}</legend>
+        <span id={labelId} className="text-base font-bold text-start">
+          {data.label}
+        </span>
         {!data.disabled && (
           <Icon
             type="ChevronDownIcon"
@@ -98,6 +115,7 @@ const DropDownFilter = ({ data }: any) => {
         )}
       </button>
       <Fields
+        id={fieldsId}
         data={data.data}
         open={open}
         generalName={data.generalName}
@@ -166,6 +184,10 @@ const Filter: FC<FilterProps> = ({
   const pathname = usePathname();
   const initialValues = useGetAllSearchParams();
   const { localization } = useStores();
+  const titleId = useId();
+  const drawerRef = useRef<HTMLDivElement>(null);
+  const isDrawer = Boolean(onClose) && open !== undefined;
+  useDialogFocus(drawerRef, Boolean(isDrawer && open), onClose);
 
   const { data, loading } = useQuery(GET_FILTER_QUERY, {
     variables: {
@@ -226,13 +248,25 @@ const Filter: FC<FilterProps> = ({
         ></div>
       )}
       <div
+        ref={drawerRef}
+        role={isDrawer ? "dialog" : undefined}
+        aria-modal={isDrawer && open ? true : undefined}
+        aria-labelledby={isDrawer ? titleId : undefined}
+        tabIndex={isDrawer ? -1 : undefined}
         className={clsx(
-          "w-full flex flex-col bg-white md:max-w-74 relative h-[100dvh] md:h-[calc(100dvh-120px)] overflow-hidden md:sticky top-24 md:border md:border-black md:border-opacity-10 rounded-3xl",
+          "w-full flex flex-col bg-white md:max-w-74 relative h-[100dvh] md:h-[calc(100dvh-120px)] overflow-hidden md:sticky top-24 md:border md:border-black md:border-opacity-10 rounded-3xl outline-none",
+          { invisible: isDrawer && !open },
           className
         )}
       >
         <div className="border-b border-black border-opacity-10 flex justify-between items-center bg-white px-6 py-5">
-          <Typography tag="h4" className="!text-base-lg" text={t("title")} />
+          <Typography
+            id={titleId}
+            tag="h3"
+            variant="h4"
+            className="!text-base-lg"
+            text={t("title")}
+          />
           {onClose ? (
             <CloseButton onClose={onClose} />
           ) : (

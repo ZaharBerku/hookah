@@ -23,6 +23,7 @@ const Breadcrumb: FC<BreadCrumbProps> = ({
   getDefaultTextGenerator = (path: string) => path
 }) => {
   const t = useTranslations("Breadcrumb");
+  const tA11y = useTranslations("A11y");
   const pathname = usePathname();
 
   const breadcrumbs = useMemo(() => {
@@ -56,20 +57,21 @@ const Breadcrumb: FC<BreadCrumbProps> = ({
   }
 
   return (
-    <div className="mb-10">
+    <nav aria-label={tA11y("breadcrumb")} className="mb-10">
       <ul className="flex gap-1 items-center mb-2 md:mb-8 overflow-x-auto">
         {breadcrumbs.map((breadcrumb, index) => {
           return (
             <li
               key={index}
               className={clsx(
-                "text-primary-base font-medium group hover:text-primary-hover flex gap-1 items-center"
+                "text-muted font-medium group hover:text-primary-hover flex gap-1 items-center"
                 // { "!text-primary": breadcrumbs.length === index + 1 }
               )}
             >
               <Link
                 className="p-1 text-inherit text-nowrap"
                 href={breadcrumb.href}
+                aria-label={index === 0 ? t("home") : undefined}
               >
                 {typeof breadcrumb.text === "string" &&
                 pages.includes(breadcrumb.text)
@@ -86,7 +88,7 @@ const Breadcrumb: FC<BreadCrumbProps> = ({
           );
         })}
       </ul>
-    </div>
+    </nav>
   );
 };
 

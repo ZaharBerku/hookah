@@ -103,6 +103,7 @@ const ContactForm: FC<ContactFormProps> = ({ formik }) => {
           helperText={formik?.touched?.name && formik?.errors?.name}
           onChange={formik.handleChange}
           name={"name"}
+          autoComplete="given-name"
           placeholder={t("placeholders.name")}
           label={t("labels.name")}
           full
@@ -112,6 +113,7 @@ const ContactForm: FC<ContactFormProps> = ({ formik }) => {
           helperText={formik?.touched?.lastName && formik?.errors?.lastName}
           onChange={formik.handleChange}
           name={"lastName"}
+          autoComplete="family-name"
           placeholder={t("placeholders.lastName")}
           label={t("labels.lastName")}
           full
@@ -123,6 +125,7 @@ const ContactForm: FC<ContactFormProps> = ({ formik }) => {
           onChange={formik.handleChange}
           value={formik.values.phone}
           name={"phone"}
+          type="tel"
           placeholder={t("placeholders.phone")}
           format={"+380 ## ### ## ##"}
           mask={"_"}
@@ -141,6 +144,8 @@ const ContactForm: FC<ContactFormProps> = ({ formik }) => {
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
         <Autocomplete
           helperText={formik?.touched?.city && formik?.errors?.city}
+          name="city"
+          autoComplete="off"
           placeholder={t("placeholders.city")}
           label={t("labels.city")}
           isLoading={list.isLoading}
@@ -161,6 +166,8 @@ const ContactForm: FC<ContactFormProps> = ({ formik }) => {
         />
         <Autocomplete
           helperText={formik?.touched?.warehouses && formik?.errors?.warehouses}
+          name="warehouses"
+          autoComplete="off"
           placeholder={t("placeholders.warehouses")}
           label={t("labels.warehouses")}
           isLoading={listWarehouses.isLoading}

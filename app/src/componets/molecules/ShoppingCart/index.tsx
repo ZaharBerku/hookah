@@ -5,6 +5,7 @@ import { Button, Icon } from "@/componets/atoms";
 import { Skeleton } from "@nextui-org/skeleton";
 import cx from "clsx";
 import { observer } from "mobx-react-lite";
+import { useTranslations } from "next-intl";
 import { useEffect, useState } from "react";
 
 import { useStores } from "@/hooks";
@@ -13,6 +14,7 @@ const ShoppingCart = observer(() => {
   const [isClient, setIsClient] = useState(false);
   const [openCart, setOpenCart] = useState(false);
   const { cart } = useStores();
+  const t = useTranslations("A11y");
   const disabled = !cart.totalProductsQuantity;
 
   const handleMouse = () => {
@@ -42,6 +44,11 @@ const ShoppingCart = observer(() => {
             as={"link"}
             disabled={disabled}
             href={"/cart"}
+            aria-label={
+              disabled
+                ? t("cart")
+                : t("cartWithCount", { count: cart.totalProductsQuantity })
+            }
             color="transparent"
             className="relative z-30 mr-1.5 p-2"
           >
@@ -53,7 +60,10 @@ const ShoppingCart = observer(() => {
               type="CartIcon"
             />
             {!disabled && isClient && (
-              <span className="bg-primary text-black font-semibold text-xs flex justify-center items-center w-4 h-4 rounded-full absolute top-0 right-0">
+              <span
+                aria-hidden="true"
+                className="bg-primary text-black font-semibold text-xs flex justify-center items-center w-4 h-4 rounded-full absolute top-0 right-0"
+              >
                 {cart.totalProductsQuantity}
               </span>
             )}

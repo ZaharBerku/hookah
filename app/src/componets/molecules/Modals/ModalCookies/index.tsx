@@ -2,7 +2,7 @@ import { Button } from "@/componets/atoms/Button";
 import { Icon } from "@/componets/atoms/Icon";
 import { Modal } from "@/componets/atoms/Modal";
 import { setCookie } from "cookies-next";
-import { FC } from "react";
+import { FC, useId } from "react";
 
 import { cookiesKeys } from "@/utils/variables";
 
@@ -17,6 +17,7 @@ const ModalCookies: FC<ModalCookiesProps> = ({
   onClose,
   isStopScroll
 }) => {
+  const titleId = useId();
   const handleClose = () => {
     setCookie(cookiesKeys.isCookies, false);
     onClose();
@@ -29,6 +30,7 @@ const ModalCookies: FC<ModalCookiesProps> = ({
 
   return (
     <Modal
+      labelledBy={titleId}
       isStopScroll={isStopScroll}
       classes={{
         wrapper:
@@ -41,10 +43,13 @@ const ModalCookies: FC<ModalCookiesProps> = ({
       onClose={handleClose}
     >
       <Modal.Header onClose={handleClose}>
-        <h3 className="text-black text-base font-bold gap-2 text-start flex items-center w-full">
+        <h2
+          id={titleId}
+          className="text-black text-base font-bold gap-2 text-start flex items-center w-full"
+        >
           <Icon type="CookiesIcon" className="fill-black" />
           Наш сайт використовує cookies
-        </h3>
+        </h2>
       </Modal.Header>
       <Modal.Body>
         <p className="text-start text-sm">

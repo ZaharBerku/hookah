@@ -138,6 +138,12 @@ for (const locale of LOCALES) {
     const found = assertAllNamed(html);
     const instagram = found.find(({ href }) => href?.includes("instagram"));
     assert.equal(instagram.name, a11y.instagram);
+    for (const { name, link } of messages[locale].Nav.footerInfo.links) {
+      assert.ok(
+        found.some((control) => control.href === link && control.name === name),
+        link
+      );
+    }
   });
 
   test(`${locale}: the cart link is named with and without items`, () => {

@@ -7,7 +7,11 @@ const SECTIONS = [
   "search",
   "new-products",
   "top-products",
-  "discount-products"
+  "discount-products",
+  "delivery-payment",
+  "returns",
+  "contacts",
+  "about"
 ].join("|");
 
 // Only visitors with no Russian preference get the permanent redirect;

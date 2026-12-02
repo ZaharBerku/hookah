@@ -16,11 +16,16 @@ const { fetchProductPage, listSplit, PAGE_SIZE } = createLoader(stubs)(
   resolve(src, "utils/catalog/productPage.ts")
 );
 
+const stockOf = new Map();
 const matches = (name, filter) => {
   if (filter.and) return filter.and.every((part) => matches(name, part));
   if (filter.or) return filter.or.some((part) => matches(name, part));
   if (filter.not) return !matches(name, filter.not);
   if (filter.name?.startsWith) return name.startsWith(filter.name.startsWith);
+  const stock = stockOf.has(name) ? stockOf.get(name) : 10;
+  if (filter.numberOf?.lte !== undefined)
+    return stock !== null && stock <= filter.numberOf.lte;
+  if (filter.numberOf?.null) return stock === null;
   return true;
 };
 
@@ -46,7 +51,10 @@ const fakeStrapi = (names) => {
   const run = async (query, variables) => {
     calls.push({ query, variables });
     assert.equal(query, RANGE);
-    const list = names.filter((name) => matches(name, variables.filters));
+    const stock = (name) => (stockOf.has(name) ? stockOf.get(name) : 10) ?? -1;
+    const list = names
+      .filter((name) => matches(name, variables.filters))
+      .sort((a, b) => stock(b) - stock(a));
     const counted = names.filter((name) =>
       matches(name, variables.countFilters)
     );
@@ -145,6 +153,26 @@ test("Russian and lower-case shaft names count, a hookah naming its shaft does n
     products.map(({ name }) => name),
     [names[2], names[0], names[1]]
   );
+});
+
+test("sold-out hookahs follow the shafts in stock", async () => {
+  const names = [
+    "Кальян Aroma Charlie Чорний",
+    "Кальян Aroma Charlie Білий",
+    "Кальян Yahya",
+    "Шахта кальяну Aroma Zulu"
+  ];
+  stockOf.set(names[0], 0);
+  stockOf.set(names[1], null);
+  try {
+    const { products } = await page(names, 1);
+    assert.deepEqual(
+      products.map(({ name }) => name),
+      [names[2], names[3], names[0], names[1]]
+    );
+  } finally {
+    stockOf.clear();
+  }
 });
 
 test("URL filters apply to both parts", async () => {

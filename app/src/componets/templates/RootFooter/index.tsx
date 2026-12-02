@@ -24,7 +24,7 @@ const RootFooter: FC<RootFooterProps> = async ({ params }) => {
   const [t, tA11y, articles] = await Promise.all([
     getTranslations({ locale, namespace: "Nav" }),
     getTranslations({ locale, namespace: "A11y" }),
-    listArticlesSafe(locale, { limit: 1 })
+    listArticlesSafe(locale)
   ]);
   const infoLinks: NavListType[] = [
     ...t.raw("footerInfo.links"),

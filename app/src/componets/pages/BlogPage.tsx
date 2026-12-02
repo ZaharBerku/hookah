@@ -13,7 +13,7 @@ export async function getBlogPageMetadata(locale: Locale) {
   const [t, articles, otherArticles] = await Promise.all([
     getTranslations({ locale, namespace: "Blog" }),
     listArticles(locale),
-    listArticles(otherLocale(locale), { limit: 1 })
+    listArticles(otherLocale(locale))
   ]);
   const title = t("metaTitle");
   const description = t("metaDescription");

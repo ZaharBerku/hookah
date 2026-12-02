@@ -167,7 +167,7 @@ for (const locale of LOCALES) {
       return [{ slug: "fixture" }];
     });
     assert.equal(link.name, messages[locale].Nav.footerInfo.blog.name);
-    assert.deepEqual(requests, [[locale, { limit: 1 }]]);
+    assert.deepEqual(requests, [[locale]]);
     assert.equal(await footer(async () => []), undefined);
   });
 

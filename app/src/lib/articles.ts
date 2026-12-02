@@ -7,6 +7,7 @@ import { type DocumentNode, print } from "graphql";
 
 import { cachedCatalog, fetchCatalogData, getCachedQuery } from "@/lib/server";
 import { withTimeout } from "@/lib/withTimeout";
+import { isArticleSlug } from "@/utils/seo/articleRoute";
 import type {
   Article,
   ArticleCard,
@@ -18,7 +19,6 @@ import type {
 
 const PAGE_SIZE = 250;
 const PAGE_TIMEOUT_MS = 10_000;
-const ARTICLE_SLUG = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
 
 export type ArticleListOptions = { category?: ArticleCategory; limit?: number };
 
@@ -109,7 +109,7 @@ export const getArticle = async (
   locale: ArticleLocale,
   slug: string
 ): Promise<Article | null> => {
-  if (!ARTICLE_SLUG.test(slug)) return null;
+  if (!isArticleSlug(slug)) return null;
   const { data } = await getCachedQuery({
     params: { locale },
     query: GET_ARTICLE_BY_SLUG_QUERY,
@@ -142,6 +142,17 @@ export const findArticleInOtherLocale = async (
   return sibling && sibling !== slug
     ? { kind: "translation", slug: sibling }
     : { kind: "untranslated" };
+};
+
+export const findArticleRedirect = async (
+  locale: ArticleLocale,
+  slug: string
+): Promise<string | null> => {
+  if (!isArticleSlug(slug) || (await getArticle(locale, slug))) return null;
+  const other = await findArticleInOtherLocale(locale, slug);
+  if (other.kind === "translation") return `/${locale}/blog/${other.slug}`;
+  if (other.kind === "untranslated") return `/${locale}/blog`;
+  return null;
 };
 
 export const pickRelated = (

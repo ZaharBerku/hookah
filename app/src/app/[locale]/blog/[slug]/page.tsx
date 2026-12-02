@@ -1,13 +1,8 @@
 import { ArticlePage } from "@/componets/pages/ArticlePage";
 import { unstable_setRequestLocale } from "next-intl/server";
-import { notFound, permanentRedirect, redirect } from "next/navigation";
+import { notFound } from "next/navigation";
 
-import {
-  findArticleInOtherLocale,
-  getArticle,
-  listArticles,
-  pickRelated
-} from "@/lib/articles";
+import { getArticle, listArticles, pickRelated } from "@/lib/articles";
 import { replaceS3WithCDN } from "@/utils/helpers/replaceS3WithCDN";
 import { type Locale, requireLocale } from "@/utils/helpers/requireLocale";
 import { articleAlternates } from "@/utils/seo/articleAlternates";
@@ -22,23 +17,14 @@ export const generateStaticParams = () => [];
 type PageProps = { params: { locale: string; slug: string } };
 
 async function resolveArticle(locale: Locale, slug: string) {
-  const article = await getArticle(locale, slug);
-  if (article) return article;
-  const other = await findArticleInOtherLocale(locale, slug);
-  if (other.kind === "translation") {
-    permanentRedirect(`/${locale}/blog/${other.slug}`);
-  }
-  if (other.kind === "untranslated") redirect(`/${locale}/blog`);
-  notFound();
+  return (await getArticle(locale, slug)) ?? notFound();
 }
 
 export default async function BlogArticle({ params }: PageProps) {
   const locale = requireLocale(params.locale);
   unstable_setRequestLocale(locale);
-  const [article, articles] = await Promise.all([
-    resolveArticle(locale, params.slug),
-    listArticles(locale)
-  ]);
+  const article = await resolveArticle(locale, params.slug);
+  const articles = await listArticles(locale);
 
   return (
     <>

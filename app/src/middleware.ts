@@ -1,6 +1,7 @@
 import createMiddleware from "next-intl/middleware";
 import type { NextRequest } from "next/server";
 
+import { articleRedirect } from "@/lib/articleRedirect";
 import { productRedirect } from "@/lib/productRedirect";
 import {
   locales,
@@ -18,7 +19,11 @@ const intlMiddleware = createMiddleware({
 });
 
 export default async function middleware(request: NextRequest) {
-  return (await productRedirect(request)) ?? intlMiddleware(request);
+  return (
+    (await productRedirect(request)) ??
+    (await articleRedirect(request)) ??
+    intlMiddleware(request)
+  );
 }
 
 export const config = {

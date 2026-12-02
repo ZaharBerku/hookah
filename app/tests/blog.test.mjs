@@ -114,9 +114,13 @@ const defaultStrapi = {
 
 const setup = ({ strapi = defaultStrapi, fail = false, extra = {} } = {}) => {
   const calls = [];
+  const keys = [];
   const load = createLoader({
     "@/lib/server": {
-      cachedCatalog: async (_, fetch) => fetch(),
+      cachedCatalog: async (key, fetch) => {
+        keys.push(JSON.stringify(key));
+        return fetch();
+      },
       fetchCatalogData: async (_, { locale, filters, page, pageSize }) => {
         calls.push(["list", locale]);
         if (fail) throw new Error("Strapi is down");
@@ -192,6 +196,7 @@ const setup = ({ strapi = defaultStrapi, fail = false, extra = {} } = {}) => {
   });
   return {
     calls,
+    keys,
     index: load(resolve(src, "app/[locale]/blog/page.tsx")),
     detail: load(resolve(src, "app/[locale]/blog/[slug]/page.tsx")),
     load
@@ -223,12 +228,8 @@ const jsonLd = (html) =>
     )
   ].map((match) => JSON.parse(match[1]));
 const isNotFound = (error) => error.digest === "NEXT_NOT_FOUND";
-const isRedirect = (location, status) => (error) =>
-  error.digest?.startsWith("NEXT_REDIRECT;") &&
-  error.digest.split(";")[2] === location &&
-  error.digest.split(";")[3] === String(status);
 
-test("blog routes are static and never call Strapi at build", () => {
+test("blog routes are static and have no params to prerender at build", () => {
   const { index, detail, calls } = setup();
   for (const page of [index, detail]) {
     assert.equal(page.dynamic, "force-static");
@@ -406,30 +407,69 @@ test("article metadata without a Russian sibling has no ru hreflang and falls ba
   );
 });
 
-test("the language switcher fallback redirects to the sibling or the index, or 404s", async () => {
-  const { detail } = setup();
-  const call = (locale, slug) => {
+test("the article page 404s for a slug missing in its locale without reading the list or the other locale", async () => {
+  for (const [locale, slug] of [
+    ["ru", "vybir-vuhillya"],
+    ["uk", "vybor-uglya"],
+    ["ru", "only-uk"],
+    ["uk", "unknown"]
+  ]) {
+    const { detail, calls } = setup();
     const args = { params: { locale, slug } };
-    return [detail.default(args), detail.generateMetadata(args)];
-  };
-  for (const pending of call("ru", "vybir-vuhillya")) {
-    await assert.rejects(pending, isRedirect("/ru/blog/vybor-uglya", 308));
+    await assert.rejects(detail.default(args), isNotFound, `${locale}/${slug}`);
+    await assert.rejects(detail.generateMetadata(args), isNotFound);
+    assert.deepEqual(
+      calls,
+      [
+        ["detail", locale, slug],
+        ["detail", locale, slug]
+      ],
+      `${locale}/${slug}`
+    );
   }
-  for (const pending of call("uk", "vybor-uglya")) {
-    await assert.rejects(pending, isRedirect("/uk/blog/vybir-vuhillya", 308));
-  }
-  for (const pending of call("ru", "only-uk")) {
-    await assert.rejects(pending, isRedirect("/ru/blog", 307));
-  }
-  for (const pending of call("uk", "unknown")) {
-    await assert.rejects(pending, isNotFound);
-  }
-  for (const pending of call("uk", "Not-A-Slug")) {
-    await assert.rejects(pending, isNotFound);
-  }
+  const { detail, calls } = setup();
+  const args = { params: { locale: "uk", slug: "Not-A-Slug" } };
+  await assert.rejects(detail.default(args), isNotFound);
+  await assert.rejects(detail.generateMetadata(args), isNotFound);
+  assert.deepEqual(calls, []);
 });
 
-test("a Strapi error on the article page is not turned into a 404 or a redirect", async () => {
+test("a found article reads the list for related articles only after the article", async () => {
+  const { detail, calls } = setup();
+  await detail.default({ params: { locale: "uk", slug: "vybir-vuhillya" } });
+  assert.deepEqual(calls, [
+    ["detail", "uk", "vybir-vuhillya"],
+    ["list", "uk"]
+  ]);
+});
+
+test("the redirect lookup finds the translation, the blog index or nothing", async () => {
+  const { load } = setup();
+  const { findArticleRedirect } = load(resolve(src, "lib/articles.ts"));
+  assert.equal(
+    await findArticleRedirect("ru", "vybir-vuhillya"),
+    "/ru/blog/vybor-uglya"
+  );
+  assert.equal(
+    await findArticleRedirect("uk", "vybor-uglya"),
+    "/uk/blog/vybir-vuhillya"
+  );
+  assert.equal(await findArticleRedirect("ru", "only-uk"), "/ru/blog");
+  assert.equal(await findArticleRedirect("uk", "vybir-vuhillya"), null);
+  assert.equal(await findArticleRedirect("uk", "unknown"), null);
+  assert.equal(await findArticleRedirect("uk", "Not-A-Slug"), null);
+});
+
+test("a Strapi error in the redirect lookup is not turned into a missing article", async () => {
+  const { load } = setup({ fail: true });
+  const { findArticleRedirect } = load(resolve(src, "lib/articles.ts"));
+  await assert.rejects(
+    findArticleRedirect("ru", "vybir-vuhillya"),
+    /Strapi is down/
+  );
+});
+
+test("a Strapi error on the article page is not turned into a 404", async () => {
   const { detail } = setup({ fail: true });
   const args = { params: { locale: "uk", slug: "vybir-vuhillya" } };
   await assert.rejects(detail.default(args), /Strapi is down/);
@@ -577,4 +617,60 @@ test("the tobacco category does not request or render articles", async () => {
   const html = await renderCategory(state, "tobacco");
   assert.doesNotMatch(html, /href="\/uk\/blog\/|Корисні статті/);
   assert.deepEqual(state.calls, []);
+});
+
+const passThrough = ({ children }) =>
+  React.createElement(React.Fragment, null, children);
+const List = Object.assign(
+  ({ children }) => React.createElement("ul", null, children),
+  { Item: ({ children }) => React.createElement("li", null, children) }
+);
+const footerStubs = {
+  "@/componets/atoms": {
+    Button: ({ children, href }) =>
+      React.createElement("a", { href }, children),
+    Footer: passThrough,
+    Icon: () => null,
+    List,
+    Wrapper: passThrough
+  },
+  "@/componets/molecules": { Logo: () => null, SocialButton: () => null },
+  "@/utils/navigation": {
+    locales,
+    Link: ({ children, href }) => React.createElement("a", { href }, children)
+  },
+  "@/utils/helpers": { getLocale: ({ locale }) => locale }
+};
+const renderFooter = async (options) => {
+  const state = setup({ ...options, extra: footerStubs });
+  const { RootFooter } = state.load(
+    resolve(src, "componets/templates/RootFooter/index.tsx")
+  );
+  const html = await render(RootFooter({ params: { locale: "uk" } }));
+  return { ...state, html };
+};
+
+test("the footer links the blog when articles load and hides it without a throw when they fail", async (t) => {
+  const healthy = await renderFooter();
+  assert.match(healthy.html, /href="\/blog"/);
+  assert.ok(healthy.html.includes(messages.uk.Nav.footerInfo.blog.name));
+
+  const error = t.mock.method(console, "error", () => {});
+  const failing = await renderFooter({ fail: true });
+  assert.doesNotMatch(failing.html, /href="\/blog"/);
+  assert.ok(!failing.html.includes(messages.uk.Nav.footerInfo.blog.name));
+  assert.ok(failing.html.includes(messages.uk.Nav.footerInfo.links[0].name));
+  assert.equal(error.mock.callCount(), 1);
+});
+
+test("the footer and the blog index share one cached list per locale", async () => {
+  const footer = await renderFooter();
+  const { index, keys } = setup();
+  await render(index.default({ params: { locale: "uk" } }));
+  await index.generateMetadata({ params: { locale: "uk" } });
+  await index.generateMetadata({ params: { locale: "ru" } });
+
+  assert.equal(footer.keys.length, 1);
+  assert.deepEqual(new Set(keys).size, 2);
+  assert.ok(keys.includes(footer.keys[0]));
 });

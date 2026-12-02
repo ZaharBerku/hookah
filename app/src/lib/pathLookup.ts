@@ -1,0 +1,16 @@
+import type { NextRequest } from "next/server";
+
+const LOOKUP_TIMEOUT_MS = 1500;
+
+export const lookupPath = async (request: NextRequest, apiPath: string) => {
+  const cookie = request.headers.get("cookie");
+  // Only protected preview deployments need the visitor's cookie to reach the endpoint.
+  const forwardCookie = cookie && process.env.VERCEL_ENV !== "production";
+  const response = await fetch(new URL(apiPath, request.nextUrl.origin), {
+    headers: forwardCookie ? { cookie } : {},
+    redirect: "manual",
+    signal: AbortSignal.timeout(LOOKUP_TIMEOUT_MS)
+  });
+  if (response.status !== 200) return;
+  return (await response.json())?.path as unknown;
+};

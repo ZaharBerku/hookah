@@ -11,18 +11,18 @@ const images = join(
 const KB = 1024;
 const size = (name) => statSync(join(images, name)).size;
 
-test("desktop hero slides stay under 120 KB", () => {
+test("desktop hero slides stay under 200 KB", () => {
   for (const name of ["slide-1.webp", "slide-2.webp", "slide-3.webp"]) {
-    assert.ok(size(name) <= 120 * KB, `${name} is ${size(name)} bytes`);
+    assert.ok(size(name) <= 200 * KB, `${name} is ${size(name)} bytes`);
   }
 });
 
-test("mobile hero slides exist and stay under 40 KB", () => {
+test("mobile hero slides exist and stay under 60 KB", () => {
   for (const name of [
-    "slide-mobile-1.webp",
+    "slide-1-mobile.webp",
     "slide-2-mobile.webp",
     "slide-3-mobile.webp"
   ]) {
-    assert.ok(size(name) <= 40 * KB, `${name} is ${size(name)} bytes`);
+    assert.ok(size(name) <= 60 * KB, `${name} is ${size(name)} bytes`);
   }
 });

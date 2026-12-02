@@ -234,9 +234,9 @@ const HeroSlide = load(
 const { Logo } = load(join(src, "componets/molecules/Logo/index.tsx"));
 
 const heroProps = {
-  href: "/tobacco/unity",
+  href: "/hookah",
   desktopSrc: "/images/slide-1.webp",
-  mobileSrc: "/images/slide-mobile-1.webp",
+  mobileSrc: "/images/slide-1-mobile.webp",
   alt: "Hero"
 };
 

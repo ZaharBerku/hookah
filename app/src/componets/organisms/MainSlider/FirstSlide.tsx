@@ -6,10 +6,10 @@ const FirstSlide = () => {
   const t = useTranslations("Home.Main.Hero");
   return (
     <HeroSlide
-      href="/tobacco/unity"
+      href="/hookah"
       desktopSrc="/images/slide-1.webp"
-      mobileSrc="/images/slide-mobile-1.webp"
-      alt={t("unityLebiga")}
+      mobileSrc="/images/slide-1-mobile.webp"
+      alt={t("hookahs")}
       priority
     />
   );

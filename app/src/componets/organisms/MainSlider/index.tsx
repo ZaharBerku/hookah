@@ -40,7 +40,7 @@ const MainSlider = () => {
         <div className="hero-slider__track">
           {SLIDES.map((Slide, index) => (
             <div key={index} className="hero-slider__slide">
-              <div className="hero-slider__frame aspect-[8/3]">
+              <div className="hero-slider__frame aspect-[2/1]">
                 <Slide />
               </div>
             </div>

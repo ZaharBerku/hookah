@@ -492,7 +492,7 @@ describe("set_product_tobacco registration", () => {
     assert.equal(input.safeParse({ productDocumentId: "p" }).success, false);
     const output = tool.resolveOutputSchema();
     assert.deepEqual(Object.keys(output.shape), ["ok", "changed", "message", "productDocumentId", "locales"]);
-    assert.deepEqual(Object.keys(output.shape.locales.element.shape), ["locale", "published", "before", "after", "otherProductsRekeyed"]);
+    assert.deepEqual(Object.keys(output.shape.locales.element.shape), ["locale", "published", "before", "after", "groupKey", "otherProductsRekeyed"]);
   });
 
   test("warns and goes on when the MCP API is missing", () => {

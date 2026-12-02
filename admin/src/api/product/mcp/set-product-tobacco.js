@@ -1,7 +1,7 @@
 "use strict";
 
 const { errors } = require("@strapi/utils");
-const { lockDocumentRows } = require("../utils/stock");
+const { lockDocumentRows, isBusyError } = require("../utils/stock");
 const { keyCandidates } = require("../utils/group-key");
 const { registerMcpTool } = require("../../../storefront/mcp-tool");
 
@@ -29,6 +29,9 @@ const COMPARED_AWAY = new Set([
   "product",
 ]);
 const PROTECTED = ["odId", "compositeId", "slug", "numberOf", "stockBase", "likes", "price"];
+const LOCK_TIMEOUT = "3s";
+const BUSY_MESSAGE =
+  "Busy: the product or a product of its group is being changed by an order or another save. Nothing was written; try again in a moment.";
 
 class Refusal extends Error {}
 
@@ -74,8 +77,10 @@ const deepPopulate = (strapi, attributes) => {
 
 const normalizeValue = (strapi, attribute, value) => {
   switch (attribute.type) {
-    case "relation":
-      return Array.isArray(value) ? value.map((entry) => entry?.documentId ?? null) : value?.documentId ?? null;
+    case "relation": {
+      const ref = (entry) => (entry?.documentId ? (entry.locale ? `${entry.documentId}@${entry.locale}` : entry.documentId) : null);
+      return Array.isArray(value) ? value.map(ref) : ref(value);
+    }
     case "media":
       return Array.isArray(value) ? value.map((file) => file?.id ?? null) : value?.id ?? null;
     case "component": {
@@ -316,25 +321,40 @@ const verify = async (strapi, trx, args, locales, before, groups) => {
     }
   }
   const now = new Map((await groupRows(strapi, trx, args.tobaccoDocumentId)).map((row) => [row.id, row.key]));
+  const { product, column } = tables(strapi);
   for (const [locale, { key, members }] of groups) {
     for (const member of members) {
       if (now.get(member.id) !== key) {
         problems.push(`row ${member.id} (${locale}) does not have group key ${key}`);
       }
     }
+    const [{ total }] = await strapi.db
+      .connection(product.tableName)
+      .transacting(trx)
+      .where(column("locale"), locale)
+      .where(column("productOdId"), key)
+      .whereNotIn(
+        "id",
+        members.map((member) => member.id)
+      )
+      .count({ total: "*" });
+    if (Number(total) > 0) {
+      problems.push(`${total} product row(s) outside the group hold key ${key} in ${locale}`);
+    }
   }
   return problems;
 };
 
-const setProductTobacco = (strapi, args, { canPublish = false } = {}) =>
-  strapi.db.transaction(async ({ trx }) => {
+const setProductTobacco = async (strapi, args, { canUpdate = false, canPublish = false } = {}) => {
+  if (!canUpdate || !canPublish) {
+    throw new Refusal("This tool needs both the update and the publish permission on products.");
+  }
+  return strapi.db.transaction(async ({ trx }) => {
+    await strapi.db.connection.raw(`set local lock_timeout = '${LOCK_TIMEOUT}'`).transacting(trx);
     const current = await groupRows(strapi, trx, args.tobaccoDocumentId);
     await lockDocuments(strapi, trx, [args.productDocumentId, ...current.map((row) => row.documentId)]);
     const locales = await plan(strapi, args);
     const changes = locales.filter((entry) => !entry.unchanged);
-    if (changes.some((entry) => entry.published) && !canPublish) {
-      throw new Refusal("This token cannot publish products.");
-    }
     const before = await productRows(strapi, args.productDocumentId);
     const products = strapi.documents(PRODUCT_UID);
     for (const { locale, published, weight } of changes) {
@@ -353,41 +373,53 @@ const setProductTobacco = (strapi, args, { canPublish = false } = {}) =>
     if (problems.length > 0) {
       throw new Refusal(`Nothing was changed: the result did not check out (${problems.join("; ")}).`);
     }
+    const byLocale = new Map(locales.map((entry) => [entry.locale, entry]));
     const result = [];
-    for (const entry of locales) {
-      const after = stateOf(await versionOf(strapi, args.productDocumentId, entry.locale, "draft"));
+    for (const locale of [...new Set([...byLocale.keys(), ...groups.keys()])].sort()) {
+      const entry = byLocale.get(locale);
+      const after = entry ? stateOf(await versionOf(strapi, args.productDocumentId, locale, "draft")) : null;
+      const state = (value) => value && { tobacco: value.tobacco, weight: value.weight, productOdId: value.productOdId };
       result.push({
-        locale: entry.locale,
-        published: entry.published,
-        before: { tobacco: entry.before.tobacco, weight: entry.before.weight, productOdId: entry.before.productOdId },
-        after: { tobacco: after.tobacco, weight: after.weight, productOdId: after.productOdId },
-        otherProductsRekeyed: (groups.get(entry.locale)?.changed ?? []).filter((id) => id !== args.productDocumentId),
+        locale,
+        published: entry?.published ?? false,
+        before: state(entry?.before ?? null),
+        after: state(after),
+        groupKey: groups.get(locale)?.key ?? null,
+        otherProductsRekeyed: (groups.get(locale)?.changed ?? []).filter((id) => id !== args.productDocumentId),
       });
     }
-    const regrouped = result.some((entry) => entry.before.productOdId !== entry.after.productOdId || entry.otherProductsRekeyed.length > 0);
+    const relinked = changes.map((entry) => entry.locale);
+    const changed =
+      relinked.length > 0 ||
+      result.some((entry) => entry.before?.productOdId !== entry.after?.productOdId || entry.otherProductsRekeyed.length > 0);
     return {
       ok: true,
-      changed: changes.length > 0,
+      changed,
       message:
-        changes.length > 0
-          ? `Product ${args.productDocumentId} now points at tobacco ${args.tobaccoDocumentId} in ${changes.map((entry) => entry.locale).join(", ")}.`
-          : `Product ${args.productDocumentId} already points at tobacco ${args.tobaccoDocumentId} with that weight${regrouped ? "; its group keys were repaired" : "; nothing changed"}.`,
+        relinked.length > 0
+          ? `Product ${args.productDocumentId} now points at tobacco ${args.tobaccoDocumentId} in ${relinked.join(", ")}.`
+          : changed
+            ? `Product ${args.productDocumentId} already points at tobacco ${args.tobaccoDocumentId}; its group keys were repaired.`
+            : `Product ${args.productDocumentId} already points at tobacco ${args.tobaccoDocumentId} with that weight; nothing changed.`,
       productDocumentId: args.productDocumentId,
       locales: result,
     };
   });
+};
 
 const buildTool = (z) => {
-  const state = z.object({
-    tobacco: z.string().nullable(),
-    weight: z.number().nullable(),
-    productOdId: z.number().nullable(),
-  });
+  const state = z
+    .object({
+      tobacco: z.string().nullable(),
+      weight: z.number().nullable(),
+      productOdId: z.number().nullable(),
+    })
+    .nullable();
   return {
     name: TOOL_NAME,
     title: "Set product tobacco",
     description:
-      "Points a tobacco product at a tobacco entry (one flavour) and optionally a weight, in every locale of the product, publishes the locales that were published, and gives every product on that tobacco one productOdId per locale, so the storefront shows them as weights of one flavour. Refuses products with unpublished changes. Returns, per locale, the tobacco documentId, weight in grams and productOdId before and after, and other products whose key changed.",
+      "Points a tobacco product at a tobacco entry (one flavour) and optionally a weight, in every locale of the product, publishes the locales that were published, and gives every product on that tobacco one productOdId per locale, so the storefront shows them as weights of one flavour. Refuses products with unpublished changes. For operators with full catalog rights: the token needs both the update and the publish permission on products. Returns, per locale, the tobacco documentId, weight in grams and productOdId before and after, and other products whose key changed.",
     auth: { policies: [{ action: UPDATE, subject: PRODUCT_UID }] },
     resolveInputSchema: () =>
       z.object({
@@ -411,19 +443,24 @@ const buildTool = (z) => {
             published: z.boolean(),
             before: state,
             after: state,
+            groupKey: z.number().nullable(),
             otherProductsRekeyed: z.array(z.string()),
           })
         ),
       }),
     createHandler: (strapi, context) => async ({ args }) => {
       try {
-        const result = await setProductTobacco(strapi, args, {
-          canPublish: typeof context?.userAbility?.can === "function" && context.userAbility.can(PUBLISH, PRODUCT_UID),
-        });
+        const can = (action) => typeof context?.userAbility?.can === "function" && context.userAbility.can(action, PRODUCT_UID) === true;
+        const result = await setProductTobacco(strapi, args, { canUpdate: can(UPDATE), canPublish: can(PUBLISH) });
         return { content: [{ type: "text", text: result.message }], structuredContent: result };
       } catch (error) {
+        const busy = isBusyError(error) || error?.details?.code === "STOCK_BUSY";
         const known = error instanceof Refusal || error instanceof errors.ApplicationError;
-        const message = known ? error.message : `Nothing was changed: the update failed (${error?.message ?? error}).`;
+        const message = busy
+          ? BUSY_MESSAGE
+          : known
+            ? error.message
+            : `Nothing was changed: the update failed (${error?.message ?? error}).`;
         return {
           content: [{ type: "text", text: message }],
           structuredContent: { ok: false, changed: false, message, locales: [] },

@@ -189,6 +189,7 @@ const setup = ({ strapi = defaultStrapi, fail = false, extra = {} } = {}) => {
       unstable_setRequestLocale: () => {}
     },
     "@/utils/navigation": { locales },
+    "@/componets/atoms/Icon": { Icon: () => null },
     micromark: { micromark },
     "next/image": {
       __esModule: true,
@@ -278,7 +279,7 @@ test("the blog index lists cards with breadcrumbs and hreflang for filled locale
   assert.equal(breadcrumbs["@type"], "BreadcrumbList");
   assert.deepEqual(
     breadcrumbs.itemListElement.map(({ item }) => item),
-    [`${base}/uk`, `${base}/uk/blog`]
+    [`${base}/`, `${base}/uk/blog`]
   );
 
   const metadata = await index.generateMetadata(args);

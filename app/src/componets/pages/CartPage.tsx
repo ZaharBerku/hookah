@@ -3,8 +3,7 @@
 import { Icon, Typography } from "@/componets/atoms";
 import {
   ListCartCardSkeleton,
-  OrderAmountSkeleton,
-  WrapperWithBreadcrumb
+  OrderAmountSkeleton
 } from "@/componets/organisms";
 import { observer } from "mobx-react-lite";
 import { useTranslations } from "next-intl";
@@ -42,26 +41,24 @@ const CartPage = observer(() => {
   }, []);
 
   return (
-    <WrapperWithBreadcrumb>
-      <section className="relative flex flex-col gap-4 w-full">
-        <Typography tag="h1" text={t("Breadcrumb.cart")} />
-        {loading ? (
-          <div className="flex justify-center items-center py-36">
-            <Icon type="SpinnerIcon" className="w-24 h-24 animate-spin" />
-          </div>
-        ) : (
-          <div className="flex gap-5 flex-col lg:flex-row">
-            <ListCartCard />
-            <OrderAmount
-              textButton={t("Button.Buy.text")}
-              handleCheckout={handleCheckout}
-              title={t("Cart.sum")}
-              hasPendingOrder={hasPendingOrder}
-            />
-          </div>
-        )}
-      </section>
-    </WrapperWithBreadcrumb>
+    <section className="relative flex flex-col gap-4 w-full">
+      <Typography tag="h1" text={t("Breadcrumb.cart")} />
+      {loading ? (
+        <div className="flex justify-center items-center py-36">
+          <Icon type="SpinnerIcon" className="w-24 h-24 animate-spin" />
+        </div>
+      ) : (
+        <div className="flex gap-5 flex-col lg:flex-row">
+          <ListCartCard />
+          <OrderAmount
+            textButton={t("Button.Buy.text")}
+            handleCheckout={handleCheckout}
+            title={t("Cart.sum")}
+            hasPendingOrder={hasPendingOrder}
+          />
+        </div>
+      )}
+    </section>
   );
 });
 

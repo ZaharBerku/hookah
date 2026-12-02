@@ -4,6 +4,7 @@ import { resolve } from "node:path";
 import { test } from "node:test";
 
 import { load, mocks, src } from "./helpers/load-ts.mjs";
+import { appRequire, createLoader } from "./support/load-tsx.mjs";
 
 const type = "ushhilnyuvachi";
 const path = `accessory/${type}`;
@@ -61,9 +62,24 @@ test("the seals page and its brand pages are in the sitemap", () => {
   }
 });
 
-test("the breadcrumb knows the seals type", () => {
-  const { pages } = load(resolve(src, "utils/variables/index.ts"));
-  assert.ok(pages.includes(type));
+test("the breadcrumb uses the localized seals type", async () => {
+  const { createTranslator } = appRequire("next-intl");
+  const { getBreadcrumbProps } = createLoader({
+    "next-intl/server": {
+      getTranslations: async ({ locale, namespace }) =>
+        createTranslator({ locale, namespace, messages: messages[locale] })
+    }
+  })(resolve(src, "utils/seo/breadcrumbs.ts"));
+  for (const locale of ["uk", "ru"]) {
+    const { items } = await getBreadcrumbProps(locale, [
+      { slug: "accessory" },
+      { slug: type }
+    ]);
+    assert.deepEqual(items.at(-1), {
+      name: messages[locale].Breadcrumb[type],
+      path: `/${locale}/${path}`
+    });
+  }
 });
 
 test("seals and their brands have localized titles and FAQ", () => {

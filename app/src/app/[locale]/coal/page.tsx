@@ -1,3 +1,4 @@
+import { Breadcrumb } from "@/componets/molecules/Breadcrumb";
 import { Head } from "@/componets/molecules/Head";
 import { SectionArticles } from "@/componets/organisms/SectionArticles";
 import { SectionFAQ } from "@/componets/organisms/SectionFAQ";
@@ -15,6 +16,7 @@ import {
 import { getCachedQuery } from "@/lib/server";
 import { getLocale } from "@/utils/helpers";
 import { buildAlternates } from "@/utils/seo/alternates";
+import { getBreadcrumbProps } from "@/utils/seo/breadcrumbs";
 import { Category } from "@/utils/types";
 
 export const dynamic = "force-dynamic";
@@ -32,10 +34,6 @@ export default async function Coal({
     namespace: "Coal"
   });
   const tFAQ = await getTranslations({ locale, namespace: "Coal.Main" });
-  const tBreadcrumb = await getTranslations({
-    locale,
-    namespace: "Breadcrumb"
-  });
 
   const [{ data, loading }, initialList] = await Promise.all([
     getCachedQuery({
@@ -69,28 +67,12 @@ export default async function Coal({
     mainEntity
   };
 
-  const breadcrumbsJsonLd = {
-    "@context": "https://schema.org",
-    "@type": "BreadcrumbList",
-    itemListElement: [
-      {
-        "@type": "ListItem",
-        position: 1,
-        name: "Головна",
-        item: `${process.env.NEXT_PUBLIC_BASE_URL}/${locale}`
-      },
-      {
-        "@type": "ListItem",
-        position: 2,
-        name: tBreadcrumb("coal"),
-        item: `${process.env.NEXT_PUBLIC_BASE_URL}/${locale}/coal`
-      }
-    ]
-  };
-
   return (
     <>
-      <Head structuredData={faqSchema} breadcrumbsJsonLd={breadcrumbsJsonLd} />
+      <Head structuredData={faqSchema} />
+      <Breadcrumb
+        {...await getBreadcrumbProps(getLocale(params), [{ slug: "coal" }])}
+      />
       <ProductsPage
         initialList={initialList}
         loading={loading}

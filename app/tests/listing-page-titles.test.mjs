@@ -45,6 +45,7 @@ const brandAnswer = {
 const loadRoute = (route) =>
   createLoader({
     "@/componets/molecules/Head": { Head: () => null },
+    "@/componets/molecules/Breadcrumb": { Breadcrumb: () => null },
     "@/componets/organisms/SectionFAQ": { SectionFAQ: () => null },
     "@/componets/pages/ProductsPage": { ProductsPage: () => null },
     "@/componets/pages/BrandPage": { BrandPage: () => null },

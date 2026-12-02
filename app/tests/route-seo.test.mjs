@@ -7,9 +7,16 @@ import { fileURLToPath } from "node:url";
 import { runInThisContext } from "node:vm";
 import ts from "typescript";
 
+import { createLoader } from "./support/load-tsx.mjs";
+
 const src = fileURLToPath(new URL("../src/", import.meta.url));
 const require = createRequire(import.meta.url);
 const { NextRequest } = require("next/server");
+const { renderToStaticMarkup } = require("react-dom/server");
+const { Breadcrumb } = createLoader({
+  "@/componets/atoms/Icon": { Icon: () => null }
+})(resolve(src, "componets/molecules/Breadcrumb/index.tsx"));
+const { createTranslator } = require("next-intl");
 
 const relation = (attributes) => ({ data: { attributes } });
 const fixture = (category, type) => ({
@@ -75,16 +82,28 @@ const loadProduct = (category, products) =>
         AccessoryProductPage: () => null,
         TobaccoProductPage: () => null
       },
-      "@/componets/molecules": { Head: () => null },
+      "@/componets/molecules": { Head: () => null, Breadcrumb },
       "@/utils/helpers": {
         getLocale: ({ locale }) => locale,
         isInStock: load("utils/helpers/stock.ts").isInStock
       },
       "next-intl/server": {
-        getTranslations: async () => (key, values) =>
-          key === "title" && values?.name
-            ? `${values.name} | Store SEO title`
-            : key,
+        getTranslations: async ({ locale, namespace }) =>
+          ["Nav", "Breadcrumb", "A11y"].includes(namespace)
+            ? createTranslator({
+                locale,
+                namespace,
+                messages: JSON.parse(
+                  readFileSync(
+                    resolve(src, "../messages", `${locale}.json`),
+                    "utf8"
+                  )
+                )
+              })
+            : (key, values) =>
+                key === "title" && values?.name
+                  ? `${values.name} | Store SEO title`
+                  : key,
         unstable_setRequestLocale: () => {}
       }
     }
@@ -131,6 +150,7 @@ test("robots allows noindex routes and their queries while blocking other querie
   for (const route of ["cart", "cart/checkout", "search"]) {
     const page = load(`app/[locale]/${route}/page.tsx`, {
       "@/componets/pages": {},
+      "@/componets/molecules": { Breadcrumb },
       "next-intl/server": {}
     });
     assert.equal(page.metadata.robots.index, false);
@@ -172,8 +192,14 @@ for (const [category, type] of [
       assert.ok(sitemap.some((entry) => entry.url === url));
 
       const layout = await page.default(args(category, locale));
-      const { structuredData, breadcrumbsJsonLd } =
-        layout.props.children[0].props;
+      const { structuredData } = layout.props.children[0].props;
+      assert.equal(layout.props.children[0].props.breadcrumbsJsonLd, undefined);
+      const html = renderToStaticMarkup(layout.props.children[1]);
+      const breadcrumbsJsonLd = JSON.parse(
+        html.match(
+          /<script type="application\/ld\+json">([\s\S]*?)<\/script>/
+        )[1]
+      );
       assert.equal(structuredData["@type"], "Product");
       assert.equal(structuredData.offers.url, url);
       assert.equal(breadcrumbsJsonLd["@type"], "BreadcrumbList");

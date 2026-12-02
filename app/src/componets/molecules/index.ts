@@ -1,4 +1,3 @@
-export { Breadcrumb } from "./Breadcrumb";
 export { Menu } from "./Menu";
 export { Sidebar } from "./Sidebar";
 export { DropdownMenu } from "./DropdownMenu";

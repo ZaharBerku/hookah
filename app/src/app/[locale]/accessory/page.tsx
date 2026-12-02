@@ -1,3 +1,4 @@
+import { Breadcrumb } from "@/componets/molecules/Breadcrumb";
 import { SectionArticles } from "@/componets/organisms/SectionArticles";
 import { SectionFAQ } from "@/componets/organisms/SectionFAQ";
 import { ProductsPage } from "@/componets/pages/ProductsPage";
@@ -15,6 +16,7 @@ import { getCachedQuery } from "@/lib/server";
 import { getLocale } from "@/utils/helpers";
 import { locales } from "@/utils/navigation";
 import { buildAlternates } from "@/utils/seo/alternates";
+import { getBreadcrumbProps } from "@/utils/seo/breadcrumbs";
 import { Category } from "@/utils/types";
 
 export const dynamic = "force-dynamic";
@@ -49,6 +51,11 @@ export default async function Accessory({
 
   return (
     <>
+      <Breadcrumb
+        {...await getBreadcrumbProps(getLocale(params), [
+          { slug: "accessory" }
+        ])}
+      />
       <ProductsPage
         initialList={initialList}
         loading={loading}

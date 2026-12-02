@@ -1,3 +1,4 @@
+import { Breadcrumb } from "@/componets/molecules/Breadcrumb";
 import { ProductsPage } from "@/componets/pages/ProductsPage";
 import { GET_TOP_PRODUCTS_QUERY } from "@/query/schema";
 import { getTranslations } from "next-intl/server";
@@ -8,6 +9,7 @@ import {
   getInitialProductList
 } from "@/lib/productList";
 import { getLocale } from "@/utils/helpers";
+import { getBreadcrumbProps } from "@/utils/seo/breadcrumbs";
 
 export const dynamic = "force-dynamic";
 
@@ -32,13 +34,20 @@ export default async function TopProducts({
   });
 
   return (
-    <ProductsPage
-      label={t("title")}
-      quary={GET_TOP_PRODUCTS_QUERY}
-      defaultFilter={defaultFilter}
-      initialList={initialList}
-      defaultPageFilter="/category"
-    />
+    <>
+      <Breadcrumb
+        {...await getBreadcrumbProps(params.locale, [
+          { slug: "top-products", name: t("title") }
+        ])}
+      />
+      <ProductsPage
+        label={t("title")}
+        quary={GET_TOP_PRODUCTS_QUERY}
+        defaultFilter={defaultFilter}
+        initialList={initialList}
+        defaultPageFilter="/category"
+      />
+    </>
   );
 }
 

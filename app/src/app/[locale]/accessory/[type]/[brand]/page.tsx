@@ -1,3 +1,4 @@
+import { Breadcrumb } from "@/componets/molecules/Breadcrumb";
 import { SectionFAQ } from "@/componets/organisms/SectionFAQ";
 import { BrandPage } from "@/componets/pages/BrandPage";
 import { GET_BRAND_BY_SLUG_QUERY } from "@/query/brand";
@@ -15,6 +16,7 @@ import { cachedQuery, getCachedQuery } from "@/lib/server";
 import { getLocale } from "@/utils/helpers";
 import { replaceS3WithCDN } from "@/utils/helpers/replaceS3WithCDN";
 import { buildAlternates } from "@/utils/seo/alternates";
+import { getBreadcrumbProps } from "@/utils/seo/breadcrumbs";
 import { Category } from "@/utils/types";
 
 export const dynamic = "force-dynamic";
@@ -53,6 +55,13 @@ export default async function Brand({
 
   return (
     <>
+      <Breadcrumb
+        {...await getBreadcrumbProps(getLocale(params), [
+          { slug: "accessory" },
+          { slug: params.type },
+          { slug: params.brand, name: data.brands.data.at(0).attributes.name }
+        ])}
+      />
       <BrandPage
         initialList={initialList}
         loading={loading}

@@ -100,6 +100,10 @@ for (const locale of locales) {
         }
       });
       assert.equal(metadata.openGraph.url, canonical);
+      assert.deepEqual(
+        metadata.openGraph.images.map(({ url }) => url.split("/").at(-1)),
+        ["logo_b8a1bc1da6.png", "logo_with_full_name_f0d133e35b.png"]
+      );
 
       const element = await page.default(args);
       const html = renderToStaticMarkup(await element.type(element.props));
@@ -180,5 +184,24 @@ test("info page copy is not shipped in client messages", () => {
   );
   for (const locale of locales) {
     assert.equal(pickClientMessages(messages[locale]).Pages, undefined);
+  }
+});
+
+test("unsupported locale URLs, including /en/returns, reject rendering and metadata", async () => {
+  const load = createLoader({
+    "next-intl/server": {
+      getTranslations: async () => () => "",
+      unstable_setRequestLocale: () => {}
+    },
+    "@/utils/navigation": { locales }
+  });
+  for (const path of Object.keys(pages)) {
+    const page = load(resolve(src, `app/[locale]/${path}/page.tsx`));
+    for (const locale of ["en", "de"]) {
+      const args = { params: { locale } };
+      const isNotFound = (error) => error.digest === "NEXT_NOT_FOUND";
+      assert.throws(() => page.default(args), isNotFound, `/${locale}/${path}`);
+      await assert.rejects(page.generateMetadata(args), isNotFound);
+    }
   }
 });

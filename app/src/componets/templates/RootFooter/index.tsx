@@ -9,6 +9,7 @@ import { getTranslations } from "next-intl/server";
 import { FC } from "react";
 
 import { getLocale } from "@/utils/helpers";
+import { Link } from "@/utils/navigation";
 import { NavListType } from "@/utils/types";
 
 interface RootFooterProps {
@@ -76,15 +77,12 @@ const RootFooter: FC<RootFooterProps> = async ({ params }) => {
           <List className="flex flex-col items-start">
             {t.raw("footerInfo.links").map((item: NavListType) => (
               <List.Item key={item.link}>
-                <Button
-                  color="transparent"
-                  className="text-white text-base text-left hover:text-primary-hover"
-                  positionText="center-left"
+                <Link
+                  className="flex w-fit cursor-pointer items-center justify-start h-11 md:h-12 bg-transparent rounded-lg font-normal md:leading-4.5 text-white text-base text-left hover:text-primary-hover"
                   href={item.link}
-                  as="link"
                 >
                   {item.name}
-                </Button>
+                </Link>
               </List.Item>
             ))}
           </List>

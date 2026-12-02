@@ -1,12 +1,23 @@
 import { getTranslations } from "next-intl/server";
 import Link from "next/link";
+import { notFound } from "next/navigation";
 import { ReactNode } from "react";
 
+import { locales } from "@/utils/navigation";
 import { buildAlternates } from "@/utils/seo/alternates";
 import { INFO_PAGES, InfoPagePath } from "@/utils/seo/infoPages";
 import { JsonLd } from "@/utils/seo/jsonLd";
+import { SITE_OPEN_GRAPH_IMAGES } from "@/utils/seo/openGraph";
 
-type Locale = "uk" | "ru";
+type Locale = (typeof locales)[number];
+
+export function requireInfoLocale(rawLocale: string): Locale {
+  const locale = locales.find(
+    (supportedLocale) => supportedLocale === rawLocale
+  );
+  if (!locale) notFound();
+  return locale;
+}
 
 interface InfoPageProps {
   locale: Locale;
@@ -36,6 +47,7 @@ export async function getInfoPageMetadata({ locale, path }: InfoPageProps) {
       title,
       description,
       siteName: "Hookah Store",
+      images: SITE_OPEN_GRAPH_IMAGES,
       type: "website" as const,
       url: alternates.canonical,
       locale: locale === "uk" ? "uk_UA" : "ru_UA"

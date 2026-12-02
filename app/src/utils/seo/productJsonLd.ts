@@ -1,3 +1,4 @@
+import { calculeteAmountWithDiscount } from "@/utils/helpers/calculeteAmountWithDiscount";
 import { isInStock } from "@/utils/helpers/stock";
 import { buildAlternates } from "@/utils/seo/alternates";
 import { parseOdId } from "@/utils/seo/productRoute";
@@ -6,6 +7,7 @@ interface ProductJsonLdInput {
   product: {
     compositeId: string;
     price: number | string;
+    discount?: number | string | null;
     numberOf?: number | string | null;
     details?: { key: string; value: unknown }[] | null;
   };
@@ -51,7 +53,10 @@ export function buildProductJsonLd({
     offers: {
       "@type": "Offer",
       priceCurrency: "UAH",
-      price: product.price,
+      price: calculeteAmountWithDiscount(
+        Number(product.price),
+        Number(product.discount) || 0
+      ),
       availability: isInStock(product.numberOf)
         ? "https://schema.org/InStock"
         : "https://schema.org/OutOfStock",

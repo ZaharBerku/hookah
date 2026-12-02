@@ -48,6 +48,18 @@ test("the product and offer preserve product data with a numeric ID as text SKU"
   assert.equal(build({ weight: 50 }).weight.unitCode, "GRM");
 });
 
+test("the offer uses the effective price shown on the product page", () => {
+  for (const [discount, expected] of [
+    ["9", 637],
+    [undefined, 700],
+    [null, 700],
+    ["0", 700]
+  ]) {
+    const { offers } = build({ product: { ...product, price: 700, discount } });
+    assert.equal(offers.price, expected);
+  }
+});
+
 test("an unparseable SKU is omitted instead of publishing a slug or fake ID", () => {
   const jsonLd = build({ product: { ...product, compositeId: "legacy-id" } });
   assert.equal("sku" in JSON.parse(JSON.stringify(jsonLd)), false);
@@ -67,7 +79,13 @@ test("stock status uses positive quantity, without claiming a purchase limit", (
   }
 });
 
-test("the rendered offer describes only known return and shipping terms", () => {
+test("the rendered offer describes only known return and shipping terms", (t) => {
+  const saved = process.env.NEXT_PUBLIC_BASE_URL;
+  process.env.NEXT_PUBLIC_BASE_URL = "https://seo.example";
+  t.after(() => {
+    if (saved === undefined) delete process.env.NEXT_PUBLIC_BASE_URL;
+    else process.env.NEXT_PUBLIC_BASE_URL = saved;
+  });
   const React = appRequire("react");
   const { renderToStaticMarkup } = appRequire("react-dom/server");
   const { Head } = load(resolve(src, "componets/molecules/Head/index.tsx"));
@@ -82,7 +100,7 @@ test("the rendered offer describes only known return and shipping terms", () => 
     "@type": "MerchantReturnPolicy",
     returnPolicyCategory: "https://schema.org/MerchantReturnNotPermitted",
     applicableCountry: "UA",
-    merchantReturnLink: "https://hookahstore.com.ua/uk/returns"
+    merchantReturnLink: "https://seo.example/uk/returns"
   });
   assert.equal("shippingDetails" in offers, false);
   assert.equal("deliveryTime" in offers, false);
@@ -96,7 +114,7 @@ test("the return policy links the returns page of the page locale without a base
     for (const locale of ["uk", "ru"]) {
       const { offers } = build({
         locale,
-        url: `undefined/${locale}/hookah/x/1-x`
+        url: `https://hookahstore.com.ua/${locale}/hookah/x/1-x`
       });
       assert.equal(
         offers.hasMerchantReturnPolicy.merchantReturnLink,

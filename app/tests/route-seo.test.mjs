@@ -19,6 +19,7 @@ const fixture = (category, type) => ({
     brand: relation({ name: "Test Brand", slug: "test-brand" }),
     compositeId: "123-test-product",
     name: "Test Product",
+    price: 700,
     previewImage: relation({ url: "https://images.example/product.png" })
   }
 });
@@ -80,7 +81,10 @@ const loadProduct = (category, products) =>
         isInStock: load("utils/helpers/stock.ts").isInStock
       },
       "next-intl/server": {
-        getTranslations: async () => (key) => key,
+        getTranslations: async () => (key, values) =>
+          key === "title" && values?.name
+            ? `${values.name} | Store SEO title`
+            : key,
         unstable_setRequestLocale: () => {}
       }
     }
@@ -325,3 +329,25 @@ for (const [category, type] of [
     assert.equal(fallback.description, "description");
   });
 }
+
+test("product schema uses the plain product name and effective price on all four routes", async () => {
+  for (const [category, type] of [
+    ["hookah"],
+    ["tobacco"],
+    ["coal", "kokosove"],
+    ["accessory", "chasha"]
+  ]) {
+    const product = fixture(category, type);
+    product.attributes.discount = "9";
+    const page = loadProduct(category, [product]);
+    for (const locale of ["uk", "ru"]) {
+      const input = args(category, locale);
+      const metadata = await page.generateMetadata(input);
+      assert.equal(metadata.title, "Test Product | Store SEO title");
+      const layout = await page.default(input);
+      const { structuredData } = layout.props.children[0].props;
+      assert.equal(structuredData.name, product.attributes.name, category);
+      assert.equal(structuredData.offers.price, 637, category);
+    }
+  }
+});

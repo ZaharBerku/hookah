@@ -11,6 +11,26 @@ export const JsonLd = ({ data }: { data?: object | null }) =>
     />
   ) : null;
 
+export const organizationJsonLd = (
+  name = "Hookah Store",
+  description?: string
+) => ({
+  "@type": "Organization",
+  name,
+  ...(description === undefined ? {} : { description }),
+  url: `${SITE_URL}/uk`,
+  logo: "https://strapi-hookah-images.s3.us-east-1.amazonaws.com/logo_b8a1bc1da6.png",
+  sameAs: [
+    "https://www.instagram.com/hookahstore.ua/?igsh=MW5yNTFjM29hang4dw%3D%3D"
+  ],
+  contactPoint: {
+    "@type": "ContactPoint",
+    telephone: "+38 (063) 616-5809",
+    contactType: "customer service",
+    areaServed: "UA"
+  }
+});
+
 export const siteJsonLd = ({
   locale,
   name,
@@ -22,20 +42,7 @@ export const siteJsonLd = ({
 }) => [
   {
     "@context": "https://schema.org",
-    "@type": "Organization",
-    name,
-    description,
-    url: `${SITE_URL}/uk`,
-    logo: "https://strapi-hookah-images.s3.us-east-1.amazonaws.com/logo_b8a1bc1da6.png",
-    sameAs: [
-      "https://www.instagram.com/hookahstore.ua/?igsh=MW5yNTFjM29hang4dw%3D%3D"
-    ],
-    contactPoint: {
-      "@type": "ContactPoint",
-      telephone: "+38 (063) 616-5809",
-      contactType: "customer service",
-      areaServed: "UA"
-    }
+    ...organizationJsonLd(name, description)
   },
   {
     "@context": "https://schema.org",

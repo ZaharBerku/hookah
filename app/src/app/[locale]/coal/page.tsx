@@ -1,4 +1,5 @@
 import { Head } from "@/componets/molecules/Head";
+import { SectionArticles } from "@/componets/organisms/SectionArticles";
 import { SectionFAQ } from "@/componets/organisms/SectionFAQ";
 import { ProductsPage } from "@/componets/pages/ProductsPage";
 import { GET_TYPES_BY_CATEGORY_QUERY } from "@/query/type";
@@ -97,6 +98,7 @@ export default async function Coal({
         list={data.types.data}
         category={Category.COAL}
       />
+      <SectionArticles locale={locale} category={Category.COAL} />
       <SectionFAQ nameTranslations={"Coal.Main"} params={params} />
     </>
   );

@@ -88,6 +88,7 @@ const loadSitemap = (t, { pageSize = 250, fetchData } = {}) => {
     return pageOf(rows, variables.page);
   };
   const { default: sitemap, dynamic } = createLoader({
+    "@/utils/seo/articleSitemap": { loadArticleSitemap: async () => [] },
     "@/lib/server": {
       cachedCatalog: async (key, load) => {
         cacheEntries.push(key);
@@ -256,6 +257,7 @@ test("an empty Strapi answer fails the sitemap without being cached", async (t) 
     }
   };
   const { default: sitemap } = createLoader({
+    "@/utils/seo/articleSitemap": { loadArticleSitemap: async () => [] },
     "@/utils/helpers": { getLocale: ({ locale }) => locale ?? "uk" }
   })(resolve(src, "app/sitemap.ts"));
   const render = () =>

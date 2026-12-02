@@ -22,6 +22,25 @@ const SwitchLanguage: FC<SwitchLanguageProps> = ({
   const currentLocation = useLocale();
   const t = useTranslations("A11y");
   const handleChangeLanguage = (lang: "uk" | "ru") => {
+    const alternate = document.head.querySelector<HTMLLinkElement>(
+      `link[rel="alternate"][hreflang="${lang}"]`
+    );
+    if (alternate) {
+      const target = new URL(alternate.href).pathname;
+      const prefix = `/${lang}`;
+      if (target === prefix || target.startsWith(prefix + "/")) {
+        const localizedPath = target.slice(prefix.length) || "/";
+        const { search } = window.location;
+        router.replace(localizedPath + (/[[\]]/.test(search) ? "" : search), {
+          locale: lang
+        });
+        return;
+      }
+    }
+    if (document.querySelector("[data-blog-article]")) {
+      router.replace("/blog", { locale: lang });
+      return;
+    }
     router.replace(pathname, { locale: lang });
   };
   return (

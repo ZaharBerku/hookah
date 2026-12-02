@@ -1,0 +1,35 @@
+import { ArticleCard } from "@/componets/molecules/ArticleCard";
+import { getTranslations } from "next-intl/server";
+
+import { listArticlesSafe } from "@/lib/articles";
+import type {
+  ArticleCategory,
+  ArticleLocale
+} from "@/utils/types/query/article";
+
+interface SectionArticlesProps {
+  locale: ArticleLocale;
+  category: Extract<ArticleCategory, "hookah" | "coal" | "accessory">;
+}
+
+export async function SectionArticles({
+  locale,
+  category
+}: SectionArticlesProps) {
+  const articles = await listArticlesSafe(locale, { category, limit: 3 });
+  if (!articles.length) return null;
+
+  const t = await getTranslations({ locale, namespace: "Blog" });
+  return (
+    <section className="mt-16 space-y-6">
+      <h2 className="text-xl font-bold">{t("usefulArticles")}</h2>
+      <ul className="grid gap-8 sm:grid-cols-2 lg:grid-cols-3">
+        {articles.map((article) => (
+          <li key={article.slug}>
+            <ArticleCard locale={locale} article={article} heading="h3" />
+          </li>
+        ))}
+      </ul>
+    </section>
+  );
+}

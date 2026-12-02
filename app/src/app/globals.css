@@ -282,3 +282,99 @@ html:not([data-adult]) body[data-age-gate] {
   position: relative;
   padding-left: 15px;
 }
+
+.markdown.article {
+  max-width: 70ch;
+  font-size: 17px;
+  line-height: 1.7;
+  color: #1c1c21;
+  overflow-wrap: break-word;
+}
+
+.markdown.article p {
+  margin: 0 0 1em;
+}
+
+.markdown.article h2 {
+  font-size: 26px;
+  line-height: 1.3;
+  margin: 1.8em 0 0.6em;
+}
+
+.markdown.article h3 {
+  font-size: 21px;
+  line-height: 1.35;
+  margin: 1.5em 0 0.5em;
+}
+
+.markdown.article a {
+  color: #b25804;
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+
+.markdown.article a:hover {
+  color: #d76903;
+}
+
+.markdown.article ul,
+.markdown.article ol {
+  margin: 0 0 1em;
+}
+
+.markdown.article li {
+  margin-bottom: 0.4em;
+}
+
+.markdown.article li::before {
+  top: 0.65em;
+}
+
+.markdown.article ol {
+  list-style: decimal;
+  padding-left: 1.5em;
+}
+
+.markdown.article ol > li {
+  padding-left: 0.25em;
+}
+
+.markdown.article ol > li::before {
+  content: none;
+}
+
+.markdown.article blockquote {
+  margin: 0 0 1em;
+  padding-left: 1em;
+  border-left: 3px solid #f57906;
+}
+
+.markdown.article img {
+  max-width: 100%;
+  height: auto;
+}
+
+.markdown.article .article-table-scroll {
+  max-width: 100%;
+  overflow-x: auto;
+  margin: 0 0 1em;
+}
+
+.markdown.article table {
+  border-collapse: collapse;
+}
+
+.markdown.article th,
+.markdown.article td {
+  border: 1px solid #f0f0f0;
+  padding: 8px 12px;
+  text-align: left;
+}
+
+.markdown.article [align="center"] {
+  text-align: center;
+}
+
+.markdown.article [align="right"] {
+  text-align: right;
+}

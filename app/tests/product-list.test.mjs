@@ -146,7 +146,7 @@ test("a failed, slow or malformed answer gives no initial list", async () => {
   assert.equal(await malformed.getInitialProductList({ locale: "uk" }), null);
 });
 
-const renderList = (length) => {
+const renderList = (length, props = {}) => {
   const React = appRequire("react");
   const { renderToStaticMarkup } = appRequire("react-dom/server");
   const { ProductList } = createLoader({
@@ -172,7 +172,9 @@ const renderList = (length) => {
     id: String(index),
     attributes: { compositeId: `item-${index}` }
   }));
-  const html = renderToStaticMarkup(React.createElement(ProductList, { data }));
+  const html = renderToStaticMarkup(
+    React.createElement(ProductList, { data, ...props })
+  );
   return [
     ...html.matchAll(
       /data-loading="(\w+)" data-loaded="(\w+)" data-image="(\w+)" data-priority="(\w+)"/g
@@ -189,6 +191,15 @@ test("the server HTML of a listing carries only the first row's card images", ()
     "eager:true:true:high",
     "default:false:false:auto",
     "default:false:false:auto",
+    "default:false:false:auto",
+    "default:false:false:auto"
+  ]);
+});
+
+test("an article product list renders no high-priority or eager initial images", () => {
+  assert.deepEqual(renderList(4, { prioritizeImages: false }), [
+    "lazy:true:true:auto",
+    "lazy:true:true:auto",
     "default:false:false:auto",
     "default:false:false:auto"
   ]);

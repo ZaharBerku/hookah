@@ -7,11 +7,24 @@ import Card from "../Card";
 const INITIAL_IMAGE_COUNT = 2;
 const AFTER_LOAD_MARGIN = "100% 0px";
 
+const imageLoadingMode = (
+  isInitial: boolean,
+  isRequested: boolean,
+  prioritizeImages: boolean
+) => {
+  if (isInitial) return prioritizeImages ? "eager" : "lazy";
+  return isRequested ? "eager" : undefined;
+};
+
 interface ProductListProps {
   data: any;
+  prioritizeImages?: boolean;
 }
 
-const ProductList: FC<ProductListProps> = ({ data }) => {
+const ProductList: FC<ProductListProps> = ({
+  data,
+  prioritizeImages = true
+}) => {
   const listRef = useRef<HTMLUListElement>(null);
   const [requestedImages, setRequestedImages] = useState<Set<string> | null>(
     () => new Set()
@@ -91,8 +104,14 @@ const ProductList: FC<ProductListProps> = ({ data }) => {
               card={card}
               showImage={isInitial || isRequested || requestedImages === null}
               initiallyLoaded={isInitial}
-              imageLoading={isInitial || isRequested ? "eager" : undefined}
-              imageFetchPriority={isInitial ? "high" : undefined}
+              imageLoading={imageLoadingMode(
+                isInitial,
+                isRequested,
+                prioritizeImages
+              )}
+              imageFetchPriority={
+                isInitial && prioritizeImages ? "high" : undefined
+              }
             />
           </li>
         );

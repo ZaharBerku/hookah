@@ -11,7 +11,8 @@ const SECTIONS = [
   "delivery-payment",
   "returns",
   "contacts",
-  "about"
+  "about",
+  "blog"
 ].join("|");
 
 // Only visitors with no Russian preference get the permanent redirect;

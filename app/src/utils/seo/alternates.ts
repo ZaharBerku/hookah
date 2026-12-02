@@ -4,7 +4,7 @@ const DEFAULT_LOCALE = "uk";
 
 type Locale = (typeof LOCALES)[number];
 
-const baseUrl = () =>
+export const baseUrl = () =>
   (process.env.NEXT_PUBLIC_BASE_URL || DEFAULT_BASE_URL).replace(/\/+$/, "");
 
 const localeUrl = (locale: Locale, path: string, page: number) =>

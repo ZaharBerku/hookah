@@ -1,0 +1,529 @@
+import assert from "node:assert/strict";
+import { join } from "node:path";
+import { test } from "node:test";
+
+import { createLoader, src } from "./support/load-tsx.mjs";
+
+const baseUrl = "https://fixture.example";
+const updatedAt = "2026-11-26T12:00:00.000Z";
+const cover = {
+  data: {
+    attributes: {
+      url: "https://strapi-hookah-images.s3.us-east-1.amazonaws.com/cover.png",
+      alternativeText: "Fixture cover"
+    }
+  }
+};
+const card = (slug, extra = {}) => ({
+  slug,
+  title: "Fixture article",
+  excerpt: null,
+  cover,
+  category: "coal",
+  publishedOn: "2026-11-20",
+  updatedAt,
+  ...extra
+});
+const product = (name, category) => ({
+  id: name,
+  attributes: {
+    name,
+    category: category ? { data: { attributes: { name: category } } } : null
+  }
+});
+const article = (slug, extra = {}) => ({
+  ...card(slug),
+  metaDescription: "Fixture description",
+  metaTitle: null,
+  body: "# Fixture",
+  brands: { data: [] },
+  products: { data: [] },
+  faq: [],
+  localizations: [],
+  ...extra
+});
+
+const page = (articles, pageCount = 1, total = articles.length) => ({
+  articles: {
+    data: articles.map((attributes) => ({ attributes })),
+    meta: { pagination: { pageCount, total } }
+  }
+});
+
+const setup = ({ answer, detail } = {}) => {
+  const calls = [];
+  const details = [];
+  const cache = new Map();
+  const load = createLoader({
+    "@/lib/server": {
+      cachedCatalog: async (key, fetch) => {
+        const id = JSON.stringify(key);
+        if (cache.has(id)) return cache.get(id);
+        const value = await fetch();
+        cache.set(id, value);
+        return value;
+      },
+      fetchCatalogData: async (query, variables) => {
+        const name = query.definitions[0].name.value;
+        calls.push([name, variables]);
+        return answer?.(name, variables) ?? page([]);
+      },
+      getCachedQuery: async ({ query, params, variables }) => {
+        details.push([params.locale, variables.slug]);
+        assert.ok(
+          query.definitions.some(
+            ({ name }) => name.value === "GetArticleBySlug"
+          )
+        );
+        const row = detail?.(params.locale, variables.slug);
+        return { data: page(row ? [row] : []) };
+      }
+    }
+  });
+  return {
+    load,
+    ...load(join(src, "lib/articles.ts")),
+    calls,
+    details,
+    cache
+  };
+};
+
+test("article alternates use real sibling slugs and the shared base URL", (t) => {
+  const old = process.env.NEXT_PUBLIC_BASE_URL;
+  process.env.NEXT_PUBLIC_BASE_URL = baseUrl + "/";
+  t.after(() => {
+    if (old === undefined) delete process.env.NEXT_PUBLIC_BASE_URL;
+    else process.env.NEXT_PUBLIC_BASE_URL = old;
+  });
+  const { articleAlternates } = setup().load(
+    join(src, "utils/seo/articleAlternates.ts")
+  );
+  const uk = baseUrl + "/uk/blog/uk-slug";
+  const ru = baseUrl + "/ru/blog/ru-slug";
+  assert.deepEqual(
+    articleAlternates("uk", "uk-slug", [{ locale: "ru", slug: "ru-slug" }]),
+    {
+      canonical: uk,
+      languages: { uk, ru, "x-default": uk }
+    }
+  );
+  assert.deepEqual(
+    articleAlternates("ru", "ru-slug", [{ locale: "uk", slug: "uk-slug" }]),
+    {
+      canonical: ru,
+      languages: { uk, ru, "x-default": uk }
+    }
+  );
+  assert.deepEqual(articleAlternates("uk", "uk-slug", []), {
+    canonical: uk,
+    languages: { uk, "x-default": uk }
+  });
+  assert.deepEqual(articleAlternates("ru", "ru-slug", []), {
+    canonical: ru,
+    languages: { ru, "x-default": ru }
+  });
+  assert.deepEqual(
+    articleAlternates("uk", "uk-slug", [{ locale: "ru", slug: "uk-slug" }])
+      .languages,
+    { uk, ru: baseUrl + "/ru/blog/uk-slug", "x-default": uk }
+  );
+});
+
+test("BlogPosting maps publication dates, canonical, cover CDN and shared organization", () => {
+  const { load } = setup();
+  const { articleJsonLd } = load(join(src, "utils/seo/articleJsonLd.ts"));
+  const { organizationJsonLd } = load(join(src, "utils/seo/jsonLd.tsx"));
+  const { SITE_OPEN_GRAPH_IMAGES } = load(join(src, "utils/seo/openGraph.ts"));
+  const { articleAlternates } = load(
+    join(src, "utils/seo/articleAlternates.ts")
+  );
+  const row = article("fixture");
+  const result = articleJsonLd("uk", row);
+  assert.deepEqual(result, {
+    "@context": "https://schema.org",
+    "@type": "BlogPosting",
+    headline: row.title,
+    description: row.metaDescription,
+    image: "https://d2l5za98n7intq.cloudfront.net/cover.png",
+    datePublished: row.publishedOn,
+    dateModified: row.updatedAt,
+    inLanguage: "uk",
+    mainEntityOfPage: articleAlternates("uk", row.slug, []).canonical,
+    author: organizationJsonLd(),
+    publisher: organizationJsonLd()
+  });
+  for (const missing of [null, { data: null }]) {
+    const noCover = articleJsonLd("ru", { ...row, cover: missing });
+    assert.equal(noCover.image, SITE_OPEN_GRAPH_IMAGES[1].url);
+    assert.equal(noCover.inLanguage, "ru");
+  }
+});
+
+test("FAQPage maps the question-answer pairs and omits an empty FAQ", () => {
+  const { articleFaqJsonLd } = setup().load(
+    join(src, "utils/seo/articleJsonLd.ts")
+  );
+  assert.equal(articleFaqJsonLd([]), null);
+  assert.deepEqual(
+    articleFaqJsonLd([{ question: "Why?", answer: "Because." }]),
+    {
+      "@context": "https://schema.org",
+      "@type": "FAQPage",
+      mainEntity: [
+        {
+          "@type": "Question",
+          name: "Why?",
+          acceptedAnswer: { "@type": "Answer", text: "Because." }
+        }
+      ]
+    }
+  );
+});
+
+test("related articles are in the same category, exclude current, and sort newest first", () => {
+  const { pickRelated } = setup();
+  const current = card("current");
+  const rows = [
+    card("older", { publishedOn: "2026-10-01" }),
+    current,
+    card("z-tie"),
+    card("a-tie"),
+    card("different-category", { category: "hookah" }),
+    card("newer", { publishedOn: "2026-11-24" })
+  ];
+  const original = rows.slice();
+  assert.deepEqual(
+    pickRelated(rows, current, 3).map(({ slug }) => slug),
+    ["newer", "a-tie", "z-tie"]
+  );
+  assert.deepEqual(rows, original);
+});
+
+test("only products with an explicitly allowed non-tobacco category reach the article", async () => {
+  const products = [
+    product("tobacco", "tobacco"),
+    product("coal", "coal"),
+    product("hookah", "hookah"),
+    product("accessory", "accessory"),
+    product("no-category", null),
+    product("unknown", "other")
+  ];
+  const { filterArticleProducts, getArticle } = setup({
+    answer: () => page([{ slug: "fixture", localizations: [] }]),
+    detail: () => article("fixture", { products: { data: products } })
+  });
+  assert.deepEqual(
+    filterArticleProducts(products).map(({ id }) => id),
+    ["coal", "hookah", "accessory"]
+  );
+  const row = await getArticle("uk", "fixture");
+  assert.deepEqual(
+    row.products.data.map(({ id }) => id),
+    ["coal", "hookah", "accessory"]
+  );
+  assert.equal(products.length, 6);
+});
+
+test("strict listing sends category and requested limit and caches successful values", async () => {
+  const fixture = card("fixture");
+  const { listArticles, calls, cache } = setup({
+    answer: () => page([fixture])
+  });
+  assert.deepEqual(await listArticles("uk", { category: "coal", limit: 3 }), [
+    fixture
+  ]);
+  assert.deepEqual(calls, [
+    [
+      "GetArticles",
+      {
+        locale: "uk",
+        filters: { category: { eq: "coal" } },
+        page: 1,
+        pageSize: 3
+      }
+    ]
+  ]);
+  await listArticles("uk", { category: "coal", limit: 3 });
+  assert.equal(calls.length, 1);
+  assert.equal(cache.size, 1);
+});
+
+test("list and sitemap traverse all pages rather than silently truncating at Strapi maxLimit", async () => {
+  const rows = Array.from({ length: 251 }, (_, i) => card(String(i)));
+  const { listArticles, listArticleSitemapSafe, calls } = setup({
+    answer: (_, { page: number, pageSize }) =>
+      page(
+        rows.slice((number - 1) * pageSize, number * pageSize),
+        2,
+        rows.length
+      )
+  });
+  assert.equal((await listArticles("uk")).length, 251);
+  assert.equal((await listArticleSitemapSafe("ru")).length, 251);
+  assert.deepEqual(
+    calls.map(([name, { locale, page, pageSize }]) => [
+      name,
+      locale,
+      page,
+      pageSize
+    ]),
+    [
+      ["GetArticles", "uk", 1, 250],
+      ["GetArticles", "uk", 2, 250],
+      ["GetArticleSitemap", "ru", 1, 250],
+      ["GetArticleSitemap", "ru", 2, 250]
+    ]
+  );
+});
+
+test("strict listing throws; safe list logs once and never caches a failed result", async (t) => {
+  let shouldFail = true;
+  const fixture = card("fixture");
+  const error = new Error("Strapi unavailable");
+  const { listArticles, listArticlesSafe, cache, calls } = setup({
+    answer: () => {
+      if (shouldFail) throw error;
+      return page([fixture]);
+    }
+  });
+  const log = t.mock.method(console, "error", () => {});
+  await assert.rejects(listArticles("uk"), error);
+  assert.equal(log.mock.callCount(), 0);
+  assert.deepEqual(await listArticlesSafe("uk"), []);
+  assert.equal(log.mock.callCount(), 1);
+  assert.equal(cache.size, 0);
+  shouldFail = false;
+  assert.deepEqual(await listArticlesSafe("uk"), [fixture]);
+  assert.equal(calls.length, 3);
+  assert.equal(cache.size, 1);
+  assert.deepEqual(await listArticlesSafe("uk"), [fixture]);
+  assert.equal(calls.length, 3);
+});
+
+test("safe sitemap list does not cache a partially read list after a later page fails", async (t) => {
+  const rows = Array.from({ length: 251 }, (_, i) => card(String(i)));
+  let fail = true;
+  const { listArticleSitemapSafe, calls, cache } = setup({
+    answer: (_, { page: number, pageSize }) => {
+      if (number === 2 && fail) throw new Error("Strapi unavailable");
+      return page(
+        rows.slice((number - 1) * pageSize, number * pageSize),
+        2,
+        rows.length
+      );
+    }
+  });
+  const log = t.mock.method(console, "error", () => {});
+  assert.deepEqual(await listArticleSitemapSafe("uk"), []);
+  assert.equal(log.mock.callCount(), 1);
+  assert.equal(cache.size, 0);
+  fail = false;
+  assert.equal((await listArticleSitemapSafe("uk")).length, 251);
+  assert.equal(calls.length, 4);
+  assert.equal(cache.size, 1);
+});
+
+test("the strict sitemap index resolves translations, untranslated articles and collisions without detail reads", async () => {
+  const {
+    findArticleInOtherLocale,
+    findArticleRedirect,
+    getArticle,
+    details,
+    calls,
+    cache
+  } = setup({
+    answer: (_, { locale }) =>
+      page(
+        locale === "uk"
+          ? [
+              {
+                slug: "uk-slug",
+                localizations: [{ locale: "ru", slug: "ru-slug" }]
+              },
+              { slug: "only-uk", localizations: [] },
+              {
+                slug: "same-slug",
+                localizations: [{ locale: "ru", slug: "same-slug" }]
+              },
+              {
+                slug: "collision",
+                localizations: [{ locale: "ru", slug: "different" }]
+              }
+            ]
+          : [
+              {
+                slug: "ru-slug",
+                localizations: [{ locale: "uk", slug: "uk-slug" }]
+              },
+              { slug: "collision", localizations: [] },
+              {
+                slug: "different",
+                localizations: [{ locale: "uk", slug: "collision" }]
+              }
+            ]
+      )
+  });
+  assert.deepEqual(await findArticleInOtherLocale("uk", "ru-slug"), {
+    kind: "translation",
+    slug: "uk-slug"
+  });
+  assert.deepEqual(await findArticleInOtherLocale("ru", "uk-slug"), {
+    kind: "translation",
+    slug: "ru-slug"
+  });
+  assert.deepEqual(await findArticleInOtherLocale("ru", "only-uk"), {
+    kind: "untranslated"
+  });
+  assert.deepEqual(await findArticleInOtherLocale("ru", "same-slug"), {
+    kind: "untranslated"
+  });
+  assert.equal(await findArticleRedirect("ru", "uk-slug"), "/ru/blog/ru-slug");
+  assert.equal(await findArticleRedirect("ru", "only-uk"), "/ru/blog");
+  assert.equal(await findArticleRedirect("ru", "collision"), null);
+  for (let n = 0; n < 20; n++) {
+    const slug = `unknown-${n}`;
+    assert.equal(await findArticleRedirect("uk", slug), null);
+    assert.equal(await getArticle("uk", slug), null);
+  }
+  assert.equal(cache.size, 2);
+  assert.equal(calls.length, 2);
+  assert.ok(calls.every(([name]) => name === "GetArticleSitemap"));
+  assert.deepEqual(details, []);
+});
+
+test("a failed index read throws and does not cache a missing result", async () => {
+  const { findArticleInOtherLocale, findArticleRedirect, getArticle, cache } =
+    setup({
+      answer: () => {
+        throw new Error("Strapi is down");
+      }
+    });
+  await assert.rejects(
+    findArticleInOtherLocale("uk", "ru-slug"),
+    /Strapi is down/
+  );
+  await assert.rejects(findArticleRedirect("uk", "ru-slug"), /Strapi is down/);
+  await assert.rejects(getArticle("uk", "uk-slug"), /Strapi is down/);
+  assert.equal(cache.size, 0);
+});
+
+test("malformed and overlong slugs miss without querying Strapi", async () => {
+  const { getArticle, findArticleInOtherLocale, details, calls } = setup({
+    answer: () =>
+      page([
+        { slug: "a-1-b", localizations: [] },
+        { slug: "a".repeat(200), localizations: [] }
+      ]),
+    detail: (_, slug) => article(slug)
+  });
+  for (const slug of [
+    "Upper",
+    "a--b",
+    "-a",
+    "a-",
+    "a_b",
+    "%D0%B0",
+    "a/b",
+    "",
+    "a".repeat(201)
+  ]) {
+    assert.equal(await getArticle("uk", slug), null, slug);
+    assert.deepEqual(await findArticleInOtherLocale("uk", slug), {
+      kind: "missing"
+    });
+  }
+  assert.equal(details.length, 0);
+  assert.equal(calls.length, 0);
+  assert.equal((await getArticle("uk", "a-1-b")).slug, "a-1-b");
+  assert.equal((await getArticle("uk", "a".repeat(200))).slug, "a".repeat(200));
+});
+
+test("sitemap emits localized blogs only when nonempty and per-article sibling hreflang", () => {
+  const { load } = setup();
+  const { buildArticleSitemap } = load(
+    join(src, "utils/seo/articleSitemap.ts")
+  );
+  const { baseUrl } = load(join(src, "utils/seo/alternates.ts"));
+  const ukBlog = baseUrl() + "/uk/blog";
+  const ruBlog = baseUrl() + "/ru/blog";
+  const uk = ukBlog + "/uk-slug";
+  const ru = ruBlog + "/ru-slug";
+  const ukOnly = ukBlog + "/only-uk";
+  const ukRows = [
+    {
+      slug: "uk-slug",
+      updatedAt,
+      localizations: [{ locale: "ru", slug: "ru-slug" }]
+    },
+    { slug: "only-uk", updatedAt, localizations: [] }
+  ];
+  const ruRows = [
+    {
+      slug: "ru-slug",
+      updatedAt,
+      localizations: [{ locale: "uk", slug: "uk-slug" }]
+    }
+  ];
+  const entries = buildArticleSitemap({ uk: ukRows, ru: ruRows });
+  assert.deepEqual(entries, [
+    {
+      url: ukBlog,
+      priority: 0.6,
+      changeFrequency: "weekly",
+      alternates: { languages: { uk: ukBlog, ru: ruBlog, "x-default": ukBlog } }
+    },
+    {
+      url: uk,
+      priority: 0.6,
+      lastModified: updatedAt,
+      alternates: { languages: { uk, ru, "x-default": uk } }
+    },
+    {
+      url: ukOnly,
+      priority: 0.6,
+      lastModified: updatedAt,
+      alternates: { languages: { uk: ukOnly, "x-default": ukOnly } }
+    },
+    {
+      url: ruBlog,
+      priority: 0.6,
+      changeFrequency: "weekly",
+      alternates: { languages: { uk: ukBlog, ru: ruBlog, "x-default": ukBlog } }
+    },
+    {
+      url: ru,
+      priority: 0.6,
+      lastModified: updatedAt,
+      alternates: { languages: { uk, ru, "x-default": uk } }
+    }
+  ]);
+  assert.deepEqual(buildArticleSitemap({ uk: [], ru: [] }), []);
+  const ruOnly = buildArticleSitemap({
+    uk: [],
+    ru: [{ slug: "only-ru", updatedAt, localizations: [] }]
+  });
+  assert.deepEqual(
+    ruOnly.map(({ url }) => url),
+    [ruBlog, ruBlog + "/only-ru"]
+  );
+  assert.deepEqual(ruOnly[0].alternates.languages, {
+    ru: ruBlog,
+    "x-default": ruBlog
+  });
+});
+
+test("sitemap loading survives one locale failing without emitting its blog index", async (t) => {
+  const { load } = setup({
+    answer: (_, { locale }) => {
+      if (locale === "ru") throw new Error("Strapi unavailable");
+      return page([{ slug: "only-uk", updatedAt, localizations: [] }]);
+    }
+  });
+  const log = t.mock.method(console, "error", () => {});
+  const { loadArticleSitemap } = load(join(src, "utils/seo/articleSitemap.ts"));
+  const entries = await loadArticleSitemap();
+  assert.equal(entries.length, 2);
+  assert.ok(entries.every(({ url }) => url.includes("/uk/blog")));
+  assert.equal(log.mock.callCount(), 1);
+});

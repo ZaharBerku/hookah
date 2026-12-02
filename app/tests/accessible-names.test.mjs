@@ -136,9 +136,9 @@ for (const locale of LOCALES) {
   const a11y = messages[locale].A11y;
 
   test(`${locale}: footer links, including Instagram, have names`, async () => {
-    const { RootFooter } = loadFor(locale)(
-      resolve(src, "componets/templates/RootFooter/index.tsx")
-    );
+    const { RootFooter } = loadFor(locale, {
+      "@/lib/articles": { listArticleSitemapSafe: async () => [] }
+    })(resolve(src, "componets/templates/RootFooter/index.tsx"));
     const html = renderToStaticMarkup(await RootFooter({ params: { locale } }));
     const found = assertAllNamed(html);
     const instagram = found.find(({ href }) => href?.includes("instagram"));
@@ -150,6 +150,25 @@ for (const locale of LOCALES) {
       assert.ok(control, link);
       assert.notEqual(control.scroll, "false", link);
     }
+  });
+
+  test(`${locale}: the footer shows the blog link only when the locale has articles`, async () => {
+    const footer = async (listArticleSitemapSafe) => {
+      const { RootFooter } = loadFor(locale, {
+        "@/lib/articles": { listArticleSitemapSafe }
+      })(resolve(src, "componets/templates/RootFooter/index.tsx"));
+      return assertAllNamed(
+        renderToStaticMarkup(await RootFooter({ params: { locale } }))
+      ).find(({ href }) => href === "/blog");
+    };
+    const requests = [];
+    const link = await footer(async (...args) => {
+      requests.push(args);
+      return [{ slug: "fixture" }];
+    });
+    assert.equal(link.name, messages[locale].Nav.footerInfo.blog.name);
+    assert.deepEqual(requests, [[locale]]);
+    assert.equal(await footer(async () => []), undefined);
   });
 
   test(`${locale}: the cart link is named with and without items`, () => {

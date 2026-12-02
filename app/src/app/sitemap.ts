@@ -1,6 +1,7 @@
 import { MetadataRoute } from "next";
 
 import { loadCatalogProducts } from "@/lib/catalogProducts";
+import { loadArticleSitemap } from "@/utils/seo/articleSitemap";
 import { INFO_PAGES } from "@/utils/seo/infoPages";
 import { buildLastmodIndex, listingEntry } from "@/utils/seo/sitemapLastmod";
 
@@ -13,7 +14,10 @@ export const dynamic = "force-dynamic";
 const CATEGORIES = ["hookah", "tobacco", "coal", "accessory"];
 
 export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
-  const { uk, ru } = await loadCatalogProducts();
+  const [{ uk, ru }, articles] = await Promise.all([
+    loadCatalogProducts(),
+    loadArticleSitemap()
+  ]);
   const ruUpdatedAt = new Map(
     ru.map(({ attributes }) => [attributes.compositeId, attributes.updatedAt])
   );
@@ -38,6 +42,7 @@ export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
     ]),
     ...sitemapProducts(products),
     ...sitemapBrands(index),
-    ...sitemapTypes(index)
+    ...sitemapTypes(index),
+    ...articles
   ];
 }

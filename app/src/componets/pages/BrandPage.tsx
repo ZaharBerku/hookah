@@ -10,7 +10,7 @@ import {
 } from "@/componets/organisms";
 import clsx from "clsx";
 import { Formik, FormikValues, useFormikContext } from "formik";
-import { useLocale } from "next-intl";
+import { useLocale, useTranslations } from "next-intl";
 import Image, { type StaticImageData } from "next/image";
 import {
   FC,
@@ -53,22 +53,30 @@ interface BrandPageProps {
   initialList?: InitialProductList | null;
 }
 
+const STRENGTH_FILTER = "currentProduct.tobacco.strength.in";
+const WEIGHT_FILTER = "currentProduct.tobacco.weights.size.in";
+
 interface BrandProps extends ComponentProps<"button"> {
   label: string;
   url: string | StaticImageData;
+  name?: string;
 }
 
 interface DynamicLinkListListProps {
   list: any;
 }
 
-const Brand: FC<BrandProps> = ({ label, value, url }) => {
-  const NAME = "currentProduct.tobacco.strength.in";
+const Brand: FC<BrandProps> = ({
+  label,
+  value,
+  url,
+  name = STRENGTH_FILTER
+}) => {
   const { updateURLParams } = useURLParams();
   const initialValues = useGetAllSearchParams();
 
   const { getFieldProps, setFieldValue, setValues } = useFormikContext();
-  const field = getFieldProps(NAME);
+  const field = getFieldProps(name);
   const handleClick = () => {
     const set = new Set(field.value || []);
     if (set.has(value)) {
@@ -77,8 +85,8 @@ const Brand: FC<BrandProps> = ({ label, value, url }) => {
       set.add(value);
     }
     const result = Array.from(set);
-    updateURLParams(NAME, result.length ? result : undefined);
-    setFieldValue(NAME, result.length ? result : undefined);
+    updateURLParams(name, result.length ? result : undefined);
+    setFieldValue(name, result.length ? result : undefined);
   };
 
   useEffect(() => {
@@ -129,6 +137,7 @@ const DynamicLinkListList: FC<DynamicLinkListListProps> = ({ list }) => {
                       label={item.label}
                       key={item.value}
                       url={item.url}
+                      name={item.name}
                     />
                   );
                 })
@@ -172,6 +181,21 @@ const listMolfar = [
     url: molfarSpiritLine
   }
 ];
+
+const SWIPE_LOGO =
+  "https://d2l5za98n7intq.cloudfront.net/swipe_1_240x240_bd659be297.webp";
+const SWIPE_WEIGHTS = [50, 100, 250];
+
+const SwipeWeightList: FC = () => {
+  const t = useTranslations("Weight");
+  const list = SWIPE_WEIGHTS.map((size) => ({
+    label: `Swipe ${t("option", { size })}`,
+    value: size,
+    url: SWIPE_LOGO,
+    name: WEIGHT_FILTER
+  }));
+  return <DynamicLinkListList list={list} />;
+};
 
 const BrandPage: FC<BrandPageProps> = ({
   label,
@@ -320,6 +344,7 @@ const BrandPage: FC<BrandPageProps> = ({
         />
         {slugBrand === "420" && <DynamicLinkListList list={list} />}
         {slugBrand === "molfar" && <DynamicLinkListList list={listMolfar} />}
+        {slugBrand === "swipe" && <SwipeWeightList />}
         <WrapperProductWithFilter
           fetchFilterProduct={handleFetchFilterProduct}
           defaultPageFilter={defaultPageFilter}

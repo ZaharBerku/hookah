@@ -292,3 +292,28 @@ test("product pages mark stock at or below zero as out of stock", async () => {
     }
   }
 });
+
+for (const [category, type] of [
+  ["hookah"],
+  ["tobacco"],
+  ["coal", "kokosove"],
+  ["accessory", "chasha"]
+]) {
+  test(`${category} metadata describes the product with its own text`, async () => {
+    const product = fixture(category, type);
+    product.attributes.descriptionMarkdown =
+      "## Test Product — heading\n\n**Test Product** is a shaft made of steel.\n\n- **Height:** 50 cm";
+    const described = loadProduct(category, [product]);
+    const metadata = await described.generateMetadata(args(category, "uk"));
+    assert.equal(
+      metadata.description,
+      "Test Product is a shaft made of steel."
+    );
+    assert.equal(metadata.openGraph.description, metadata.description);
+
+    delete product.attributes.descriptionMarkdown;
+    const plain = loadProduct(category, [product]);
+    const fallback = await plain.generateMetadata(args(category, "uk"));
+    assert.equal(fallback.description, "description");
+  });
+}

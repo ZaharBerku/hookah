@@ -9,6 +9,7 @@ import { getLocale, isInStock } from "@/utils/helpers";
 import { replaceS3WithCDN } from "@/utils/helpers/replaceS3WithCDN";
 import { withDescriptionHtml } from "@/utils/markdown";
 import { buildAlternates } from "@/utils/seo/alternates";
+import { productMetaDescription } from "@/utils/seo/productDescription";
 import { getProductPath } from "@/utils/seo/productPath";
 
 export const dynamic = "force-dynamic";
@@ -51,7 +52,10 @@ export default async function TobaccoProduct({
     "@context": "https://schema.org",
     "@type": "Product",
     name: tMetadata("title", { name: product.name }),
-    description: tMetadata("description", { name: product.name }),
+    description: productMetaDescription(
+      product,
+      tMetadata("description", { name: product.name })
+    ),
     image: imageUrl,
     sku: params.tobaccoId,
     brand: {
@@ -170,11 +174,17 @@ export async function generateMetadata({
 
   return {
     title: t("title", { name: product.name }),
-    description: t("description", { name: product.name }),
+    description: productMetaDescription(
+      product,
+      t("description", { name: product.name })
+    ),
     alternates: buildAlternates(locale, path.join("/")),
     openGraph: {
       title: t("title", { name: product.name }),
-      description: t("description", { name: product.name }),
+      description: productMetaDescription(
+        product,
+        t("description", { name: product.name })
+      ),
       siteName: t("title", { name: product.name }),
       images: image
         ? [

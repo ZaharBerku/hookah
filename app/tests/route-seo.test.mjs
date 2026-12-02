@@ -167,21 +167,21 @@ for (const [category, type] of [
       assert.equal(metadata.openGraph.url, url);
       assert.ok(sitemap.some((entry) => entry.url === url));
 
-      if (category === "coal") {
-        const layout = await page.default(args(category, locale));
-        const { structuredData, breadcrumbsJsonLd } =
-          layout.props.children[0].props;
-        assert.equal(structuredData.offers.url, url);
-        assert.equal(
-          breadcrumbsJsonLd.itemListElement[2].item,
-          `${base}/${locale}/coal/${type}`
-        );
-        assert.equal(
-          breadcrumbsJsonLd.itemListElement[3].item,
-          `${base}/${locale}/coal/${type}/test-brand`
-        );
-        assert.equal(breadcrumbsJsonLd.itemListElement[4].item, url);
-      }
+      const layout = await page.default(args(category, locale));
+      const { structuredData, breadcrumbsJsonLd } =
+        layout.props.children[0].props;
+      assert.equal(structuredData["@type"], "Product");
+      assert.equal(structuredData.offers.url, url);
+      assert.equal(breadcrumbsJsonLd["@type"], "BreadcrumbList");
+      assert.equal(
+        breadcrumbsJsonLd.itemListElement[2].item,
+        `${base}/${locale}/${category}/${type}`
+      );
+      assert.equal(
+        breadcrumbsJsonLd.itemListElement[3].item,
+        `${base}/${locale}/${category}/${type}/test-brand`
+      );
+      assert.equal(breadcrumbsJsonLd.itemListElement[4].item, url);
     }
   });
 
@@ -266,11 +266,9 @@ test("product pages render without a preview image or gallery", async () => {
       const metadata = await page.generateMetadata(args(category, locale));
       assert.deepEqual(metadata.openGraph.images, [], category);
       const layout = await page.default(args(category, locale));
-      if (category !== "accessory") {
-        const { structuredData } = layout.props.children[0].props;
-        assert.equal(structuredData.image, undefined);
-        assert.doesNotMatch(JSON.stringify(structuredData), /"image"/);
-      }
+      const { structuredData } = layout.props.children[0].props;
+      assert.equal(structuredData.image, undefined);
+      assert.doesNotMatch(JSON.stringify(structuredData), /"image"/);
     }
   }
 });
@@ -279,12 +277,13 @@ test("product pages mark stock at or below zero as out of stock", async () => {
   for (const [category, type] of [
     ["hookah", null],
     ["tobacco", null],
-    ["coal", "kokosove"]
+    ["coal", "kokosove"],
+    ["accessory", "chasha"]
   ]) {
-    for (const [numberOf, availability, quantity] of [
-      [3, "https://schema.org/InStock", 3],
-      [0, "https://schema.org/OutOfStock", 1],
-      [-2, "https://schema.org/OutOfStock", 1]
+    for (const [numberOf, availability] of [
+      [3, "https://schema.org/InStock"],
+      [0, "https://schema.org/OutOfStock"],
+      [-2, "https://schema.org/OutOfStock"]
     ]) {
       const product = fixture(category, type);
       product.attributes.numberOf = numberOf;
@@ -297,7 +296,7 @@ test("product pages mark stock at or below zero as out of stock", async () => {
         availability,
         `${category} ${numberOf}`
       );
-      assert.equal(offers.eligibleQuantity.value, quantity);
+      assert.equal("eligibleQuantity" in offers, false);
     }
   }
 });

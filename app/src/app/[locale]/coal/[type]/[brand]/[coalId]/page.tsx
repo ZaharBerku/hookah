@@ -5,11 +5,12 @@ import { getTranslations, unstable_setRequestLocale } from "next-intl/server";
 import { notFound } from "next/navigation";
 
 import { getCachedQuery } from "@/lib/server";
-import { getLocale, isInStock } from "@/utils/helpers";
+import { getLocale } from "@/utils/helpers";
 import { replaceS3WithCDN } from "@/utils/helpers/replaceS3WithCDN";
 import { withDescriptionHtml } from "@/utils/markdown";
 import { buildAlternates } from "@/utils/seo/alternates";
 import { productMetaDescription } from "@/utils/seo/productDescription";
+import { buildProductJsonLd } from "@/utils/seo/productJsonLd";
 import { getProductPath } from "@/utils/seo/productPath";
 
 type ProductParams = { locale: "uk" | "ru"; coalId: string };
@@ -58,70 +59,17 @@ export default async function CoalProduct({
   const typeUrl = `${categoryUrl}/${type}`;
   const brandUrl = `${typeUrl}/${brand}`;
   const productUrl = `${brandUrl}/${id}`;
-  const additionalInfo = product?.details?.map(({ key, value }: any) => ({
-    "@type": "PropertyValue",
-    name: key,
-    value: value
-  }));
-
-  const jsonLd = {
-    "@context": "https://schema.org",
-    "@type": "Product",
+  const jsonLd = buildProductJsonLd({
+    product,
     name: tMetadata("title", { name: product.name }),
     description: productMetaDescription(
       product,
       tMetadata("description", { name: product.name })
     ),
     image: imageUrl,
-    sku: id,
-    brand: {
-      "@type": "Brand",
-      name: brandName
-    },
-    offers: {
-      "@type": "Offer",
-      priceCurrency: "UAH",
-      price: product.price,
-      availability: isInStock(product.numberOf)
-        ? "https://schema.org/InStock"
-        : "https://schema.org/OutOfStock",
-      url: productUrl,
-      hasMerchantReturnPolicy: {
-        "@type": "MerchantReturnPolicy",
-        returnPolicyCategory: "https://schema.org/Refund"
-      },
-      shippingDetails: {
-        "@type": "OfferShippingDetails",
-        shippingRate: {
-          "@type": "MonetaryAmount",
-          value: product.price || "0.00",
-          currency: "UAH"
-        },
-        shippingDestination: {
-          "@type": "DefinedRegion",
-          addressCountry: "UA"
-        }
-      },
-      eligibleQuantity: {
-        "@type": "QuantitativeValue",
-        value: isInStock(product.numberOf) ? product.numberOf : 1
-      },
-      deliveryTime: {
-        "@type": "ShippingDeliveryTime",
-        handlingTime: {
-          "@type": "QuantitativeValue",
-          value: 1,
-          unitCode: "Day"
-        },
-        transitTime: {
-          "@type": "QuantitativeValue",
-          value: 1,
-          unitCode: "Day"
-        }
-      }
-    },
-    additionalProperty: additionalInfo
-  };
+    brandName,
+    url: productUrl
+  });
 
   const breadcrumbsJsonLd = {
     "@context": "https://schema.org",

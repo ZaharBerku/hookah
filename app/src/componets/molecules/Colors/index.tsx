@@ -2,10 +2,8 @@
 
 import { Color, ColorsSkeleton } from "@/componets/molecules";
 import { DocumentNode, useQuery } from "@apollo/client";
-import { useTranslations } from "next-intl";
+import { useLocale, useTranslations } from "next-intl";
 import { FC } from "react";
-
-import { useStores } from "@/hooks";
 
 interface ColorsProps {
   productOdId: number;
@@ -14,12 +12,12 @@ interface ColorsProps {
 }
 
 const Colors: FC<ColorsProps> = ({ productOdId, compositeId, query }) => {
-  const { localization } = useStores();
+  const locale = useLocale();
   const t = useTranslations("Color");
   const { data, loading } = useQuery(query, {
     variables: {
       productOdId,
-      locale: localization.locale
+      locale
     }
   });
 
@@ -37,7 +35,7 @@ const Colors: FC<ColorsProps> = ({ productOdId, compositeId, query }) => {
     };
   });
 
-  if (!currentData.length || currentData.length === 1) {
+  if (!currentData || currentData.length <= 1) {
     return null;
   }
 

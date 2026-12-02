@@ -1,0 +1,101 @@
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import { resolve } from "node:path";
+import { test } from "node:test";
+
+import { appRequire, createLoader, src } from "./support/load-tsx.mjs";
+
+const { createTranslator } = appRequire("next-intl");
+const messages = Object.fromEntries(
+  ["uk", "ru"].map((locale) => [
+    locale,
+    JSON.parse(
+      readFileSync(new URL(`../messages/${locale}.json`, import.meta.url))
+    )
+  ])
+);
+
+for (const [category, types] of [
+  ["accessory", ["kolbi", "mundshtuki", "chasha"]],
+  ["coal", ["kokosove", "gorihove"]]
+]) {
+  test(`${category} hub only links published types and falls back if filtering fails`, async () => {
+    const rows = types.map((slugType) => ({ attributes: { slugType } }));
+    const populated = rows.filter((_, index) => index !== 1);
+    const calls = [];
+    const ProductsPage = () => null;
+    let unavailable = false;
+    const load = createLoader({
+      "@/componets/molecules": { Breadcrumb: () => null, Head: () => null },
+      "@/componets/organisms": {
+        SectionArticles: () => null,
+        SectionFAQ: () => null
+      },
+      "@/componets/pages": { ProductsPage },
+      "@/lib/productList": { getInitialProductList: async () => null },
+      "@/lib/server": {
+        getCachedQuery: async ({ query, variables }) => {
+          assert.equal(variables.category, category);
+          const operation = query.definitions.find(
+            (node) => node.kind === "OperationDefinition"
+          );
+          const filters = operation.selectionSet.selections[0].arguments.find(
+            ({ name }) => name.value === "filters"
+          ).value;
+          const productFilter = filters.fields.find(
+            ({ name }) => name.value === "products"
+          );
+          calls.push(Boolean(productFilter));
+          if (productFilter) {
+            const productFilters = Object.fromEntries(
+              productFilter.value.fields.map(({ name, value }) => [
+                name.value,
+                value
+              ])
+            );
+            assert.equal(
+              productFilters.publishedAt.fields[0].name.value,
+              "notNull"
+            );
+            assert.equal(
+              productFilters.publishedAt.fields[0].value.value,
+              true
+            );
+            assert.equal(
+              productFilters.category.fields[0].value.fields[0].value.name
+                .value,
+              "category"
+            );
+            if (unavailable) throw new Error("Strapi unavailable");
+          }
+          return {
+            loading: false,
+            data: { types: { data: productFilter ? populated : rows } }
+          };
+        }
+      },
+      "next-intl/server": {
+        getTranslations: async ({ locale, namespace }) =>
+          createTranslator({
+            locale,
+            namespace,
+            messages: messages[locale]
+          })
+      }
+    })(resolve(src, `app/[locale]/${category}/page.tsx`));
+
+    for (const locale of ["uk", "ru"]) {
+      const input = { params: { locale }, searchParams: {} };
+      for (const fail of [false, true]) {
+        unavailable = fail;
+        calls.length = 0;
+        const tree = await load.default(input);
+        const grid = tree.props.children.find(
+          (child) => child.type === ProductsPage
+        );
+        assert.deepEqual(grid.props.list, fail ? rows : populated);
+        assert.deepEqual(calls, fail ? [true, false] : [true]);
+      }
+    }
+  });
+}

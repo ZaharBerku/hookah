@@ -2,17 +2,16 @@ import { Breadcrumb } from "@/componets/molecules/Breadcrumb";
 import { SectionArticles } from "@/componets/organisms/SectionArticles";
 import { SectionFAQ } from "@/componets/organisms/SectionFAQ";
 import { ProductsPage } from "@/componets/pages/ProductsPage";
-import { GET_TYPES_BY_CATEGORY_QUERY } from "@/query/type";
 import { getTranslations } from "next-intl/server";
 
 import { categoryMetadataText } from "@/lib/categoryPrice";
+import { getPopulatedCategoryTypes } from "@/lib/categoryTypes";
 import { listPageText } from "@/lib/listPageText";
 import {
   type ListSearchParams,
   canonicalListPage,
   getInitialProductList
 } from "@/lib/productList";
-import { getCachedQuery } from "@/lib/server";
 import { getLocale } from "@/utils/helpers";
 import { locales } from "@/utils/navigation";
 import { buildAlternates } from "@/utils/seo/alternates";
@@ -34,14 +33,7 @@ export default async function Accessory({
   });
 
   const [{ data, loading }, initialList] = await Promise.all([
-    getCachedQuery({
-      params,
-      query: GET_TYPES_BY_CATEGORY_QUERY,
-      variables: {
-        locale: getLocale(params),
-        category: Category.ACCESSORY
-      }
-    }),
+    getPopulatedCategoryTypes(getLocale(params), Category.ACCESSORY),
     getInitialProductList({
       locale: params.locale,
       searchParams,

@@ -99,3 +99,35 @@ test("cart items do not prefetch the product page", () => {
     });
   }
 });
+
+test("weight switches do not prefetch the other weights", () => {
+  const { links, navigation } = linkRecorder();
+  const { Weights } = createLoader({
+    "next-intl": { useTranslations: () => (key) => key },
+    "@/utils/navigation": navigation
+  })(resolve(src, "componets/molecules/Weights/index.tsx"));
+  renderToStaticMarkup(
+    React.createElement(Weights, {
+      options: [
+        {
+          compositeId: "7-a",
+          size: 40,
+          href: "/tobacco/molfar/7-a",
+          inStock: true,
+          isCurrent: true
+        },
+        {
+          compositeId: "8-a",
+          size: 100,
+          href: "/tobacco/molfar/8-a",
+          inStock: false,
+          isCurrent: false
+        }
+      ]
+    })
+  );
+  assert.deepEqual(links, [
+    { href: "/tobacco/molfar/7-a", prefetch: false },
+    { href: "/tobacco/molfar/8-a", prefetch: false }
+  ]);
+});

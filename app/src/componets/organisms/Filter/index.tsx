@@ -25,6 +25,7 @@ import toast from "react-hot-toast";
 
 import { useGetAllSearchParams, useStores } from "@/hooks";
 import { useDialogFocus } from "@/hooks/useDialogFocus";
+import { useSheetDrag } from "@/hooks/useSheetDrag";
 import {
   brandFiltersForPage,
   withBrandOptions
@@ -169,13 +170,13 @@ const FilterForm = ({ data, isMobile, initialValues }: any) => {
   return (
     <Form className="flex flex-col flex-1">
       <div className="flex-1 relative">
-        <div className="flex flex-col gap-5 px-6 py-5 overflow-auto max-h-full absolute inset-0">
+        <div className="flex flex-col gap-5 px-6 py-5 overflow-auto overscroll-contain max-h-full absolute inset-0">
           {data.map((item: any, index: number) => {
             return <DropDownFilter key={index} data={item} />;
           })}
         </div>
       </div>
-      <div className="flex bg-white md:hidden gap-2 px-5 py-4 border-t border-black border-opacity-10">
+      <div className="flex bg-white md:hidden gap-2 px-5 pt-4 pb-[max(1rem,env(safe-area-inset-bottom))] border-t border-black border-opacity-10">
         <Button onClick={handleResetForm} type={"button"} full color="second">
           {t("actions.reset")}
         </Button>
@@ -203,7 +204,6 @@ const Filter: FC<FilterProps> = ({
   const titleId = useId();
   const drawerRef = useRef<HTMLDivElement>(null);
   const isDrawer = Boolean(onClose) && open !== undefined;
-  useDialogFocus(drawerRef, Boolean(isDrawer && open), onClose);
 
   const page = defaultPageFilter || pathname;
   const { data, loading } = useQuery(GET_FILTER_QUERY, {
@@ -214,6 +214,10 @@ const Filter: FC<FilterProps> = ({
     },
     errorPolicy: "all"
   });
+  const storedFilter = data?.filters?.data?.at(0)?.attributes?.filter;
+  const drawerOpen = Boolean(isDrawer && open && storedFilter);
+  useDialogFocus(drawerRef, drawerOpen, onClose);
+  useSheetDrag(drawerRef, drawerOpen, isDrawer, onClose);
 
   const debouncedFetch = useCallback(
     debounce(async (values: any) => {
@@ -246,8 +250,6 @@ const Filter: FC<FilterProps> = ({
   if (loading && isDesktopFilter) {
     return <FilterSkeleton />;
   }
-
-  const storedFilter = data?.filters?.data?.at(0)?.attributes?.filter;
 
   if (!storedFilter) {
     return null;
@@ -284,6 +286,12 @@ const Filter: FC<FilterProps> = ({
           className
         )}
       >
+        {isDrawer && (
+          <div
+            aria-hidden="true"
+            className="md:hidden absolute top-2.5 left-1/2 -translate-x-1/2 h-1.5 w-10 rounded-full bg-black bg-opacity-20"
+          />
+        )}
         <div className="border-b border-black border-opacity-10 flex justify-between items-center bg-white px-6 py-5">
           <Typography
             id={titleId}

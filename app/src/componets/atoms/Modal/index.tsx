@@ -11,6 +11,7 @@ import {
 } from "react";
 
 import { useDialogFocus } from "@/hooks/useDialogFocus";
+import { useSheetDrag } from "@/hooks/useSheetDrag";
 
 import { ModalBody } from "./ModalBody";
 import { ModalFooter } from "./ModalFooter";
@@ -27,6 +28,7 @@ interface ModalComponentProps {
   };
   isStopScroll?: boolean;
   labelledBy?: string;
+  sheet?: boolean;
 }
 
 interface ModalComponentType extends ModalComponentProps {
@@ -39,10 +41,12 @@ const ModalComponent: FC<ModalComponentType> = ({
   onClose,
   open,
   isStopScroll,
-  labelledBy
+  labelledBy,
+  sheet = true
 }) => {
   const dialogRef = useRef<HTMLDivElement>(null);
   useDialogFocus(dialogRef, open, onClose);
+  useSheetDrag(dialogRef, open, sheet, onClose);
 
   const handleClick = (
     event: MouseEvent<HTMLDivElement> | TouchEvent<HTMLDivElement>
@@ -80,7 +84,9 @@ const ModalComponent: FC<ModalComponentType> = ({
       <div
         onClick={() => onClose && onClose()}
         className={clsx(
-          "fixed left-1/2 top-1/2 w-full flex justify-center items-center px-4 -translate-x-1/2 -translate-y-1/2 z-[1001]",
+          sheet
+            ? "fixed inset-x-0 bottom-0 flex justify-center items-end z-[1001] md:inset-x-auto md:bottom-auto md:left-1/2 md:top-1/2 md:w-full md:items-center md:px-4 md:-translate-x-1/2 md:-translate-y-1/2"
+            : "fixed left-1/2 top-1/2 w-full flex justify-center items-center px-4 -translate-x-1/2 -translate-y-1/2 z-[1001]",
           classes?.wrapper
         )}
       >
@@ -91,13 +97,22 @@ const ModalComponent: FC<ModalComponentType> = ({
           // onTouchEnd={handleClick}
           // onTouchStart={handleClick}
           className={clsx(
-            "w-11/12 md:w-full max-h-11/12 py-6 px-8 md:px-12 md:py-8 relative rounded-3xl bg-white overflow-auto outline-none",
+            sheet
+              ? "w-full max-h-[90dvh] pt-7 px-5 pb-[max(1.5rem,env(safe-area-inset-bottom))] rounded-t-3xl overscroll-contain animate-sheet-up motion-reduce:animate-none md:animate-none md:max-h-11/12 md:px-12 md:py-8 md:rounded-3xl"
+              : "w-11/12 md:w-full max-h-11/12 py-6 px-8 md:px-12 md:py-8 rounded-3xl",
+            "relative bg-white overflow-auto outline-none",
             classes?.container
           )}
           role="dialog"
           aria-modal="true"
           aria-labelledby={labelledBy}
         >
+          {sheet && (
+            <div
+              aria-hidden="true"
+              className="md:hidden absolute top-2.5 left-1/2 -translate-x-1/2 h-1.5 w-10 rounded-full bg-black bg-opacity-20"
+            />
+          )}
           {children}
         </div>
       </div>

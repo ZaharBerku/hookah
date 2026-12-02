@@ -32,6 +32,7 @@ const ModalCookies: FC<ModalCookiesProps> = ({
     <Modal
       labelledBy={titleId}
       isStopScroll={isStopScroll}
+      sheet={false}
       classes={{
         wrapper:
           "!translate-y-0 !top-auto max-w-96 md:!translate-x-0 !bottom-4 md:!left-4 !justify-start",

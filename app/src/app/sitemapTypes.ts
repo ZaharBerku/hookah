@@ -57,6 +57,11 @@ const types = [
     category: "accessory",
     type: "mundshtuki",
     brands: []
+  },
+  {
+    category: "accessory",
+    type: "ushhilnyuvachi",
+    brands: ["yahya", "hornet", "kaya"]
   }
 ];
 

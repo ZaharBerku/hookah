@@ -99,3 +99,28 @@ for (const [category, types] of [
     }
   });
 }
+
+test("a stalled product-filtered type query falls back after five seconds", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const calls = [];
+  const unfiltered = {
+    loading: false,
+    data: { types: { data: [{ attributes: { slugType: "chasha" } }] } }
+  };
+  const { getPopulatedCategoryTypes } = createLoader({
+    "@/lib/server": {
+      getCachedQuery: async ({ query }) => {
+        calls.push(query);
+        return calls.length === 1 ? new Promise(() => {}) : unfiltered;
+      }
+    }
+  })(resolve(src, "lib/categoryTypes.ts"));
+  const result = getPopulatedCategoryTypes("uk", "accessory");
+  t.mock.timers.tick(4999);
+  await Promise.resolve();
+  assert.equal(calls.length, 1);
+  t.mock.timers.tick(1);
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.equal(calls.length, 2);
+  assert.deepEqual(await result, unfiltered);
+});

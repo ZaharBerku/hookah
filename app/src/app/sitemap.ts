@@ -1,6 +1,7 @@
 import { MetadataRoute } from "next";
 
 import { loadCatalogProducts } from "@/lib/catalogProducts";
+import { INFO_PAGES } from "@/utils/seo/infoPages";
 import { buildLastmodIndex, listingEntry } from "@/utils/seo/sitemapLastmod";
 
 import sitemapBrands from "./sitemapBrands";
@@ -30,6 +31,10 @@ export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
     ...CATEGORIES.flatMap((category) => [
       listingEntry(index, "uk", category, 0.8, "weekly"),
       listingEntry(index, "ru", category, 0.8, "weekly")
+    ]),
+    ...Object.keys(INFO_PAGES).flatMap((path) => [
+      listingEntry(index, "uk", path, 0.3, "monthly"),
+      listingEntry(index, "ru", path, 0.3, "monthly")
     ]),
     ...sitemapProducts(products),
     ...sitemapBrands(index),

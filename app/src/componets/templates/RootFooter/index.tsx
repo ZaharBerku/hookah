@@ -9,6 +9,7 @@ import { getTranslations } from "next-intl/server";
 import { FC } from "react";
 
 import { getLocale } from "@/utils/helpers";
+import { Link } from "@/utils/navigation";
 import { NavListType } from "@/utils/types";
 
 interface RootFooterProps {
@@ -28,8 +29,8 @@ const RootFooter: FC<RootFooterProps> = async ({ params }) => {
   });
   return (
     <Footer className="w-full bg-black mt-16">
-      <Wrapper className="py-6 md:py-10 flex justify-between gap-2 md:gap-10">
-        <div className="flex flex-col gap-4">
+      <Wrapper className="py-6 md:py-10 grid grid-cols-2 md:grid-cols-[auto_1fr_auto] gap-6 md:gap-10">
+        <div className="col-span-2 md:col-span-1 flex flex-col gap-4">
           <Logo />
           <Button
             color="transparent"
@@ -54,12 +55,13 @@ const RootFooter: FC<RootFooterProps> = async ({ params }) => {
             />
           </div>
         </div>
-        <List className="flex flex-wrap w-full gap-3 justify-end md:justify-between items-start">
+        <List className="flex flex-col lg:flex-row lg:flex-wrap lg:gap-3 items-start">
           {t.raw("menu").map((item: NavListType, index: number) => (
             <List.Item key={index}>
               <Button
                 color="transparent"
-                className="text-white text-base"
+                className="text-white text-base text-left hover:text-primary-hover"
+                positionText="center-left"
                 href={item.link}
                 as={"link"}
               >
@@ -68,6 +70,23 @@ const RootFooter: FC<RootFooterProps> = async ({ params }) => {
             </List.Item>
           ))}
         </List>
+        <div>
+          <h2 className="font-bold text-lg text-white">
+            {t("footerInfo.title")}
+          </h2>
+          <List className="flex flex-col items-start">
+            {t.raw("footerInfo.links").map((item: NavListType) => (
+              <List.Item key={item.link}>
+                <Link
+                  className="flex w-fit cursor-pointer items-center justify-start h-11 md:h-12 bg-transparent rounded-lg font-normal md:leading-4.5 text-white text-base text-left hover:text-primary-hover"
+                  href={item.link}
+                >
+                  {item.name}
+                </Link>
+              </List.Item>
+            ))}
+          </List>
+        </div>
       </Wrapper>
     </Footer>
   );

@@ -1,0 +1,19 @@
+{
+  "collectionName": "components_article_faqs",
+  "info": {
+    "displayName": "faq",
+    "description": ""
+  },
+  "options": {},
+  "attributes": {
+    "question": {
+      "type": "string",
+      "required": true,
+      "maxLength": 255
+    },
+    "answer": {
+      "type": "text",
+      "required": true
+    }
+  }
+}

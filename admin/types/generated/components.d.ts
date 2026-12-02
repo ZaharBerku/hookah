@@ -10,6 +10,22 @@ export interface AdditionalColor extends Struct.ComponentSchema {
   };
 }
 
+export interface ArticleFaq extends Struct.ComponentSchema {
+  collectionName: 'components_article_faqs';
+  info: {
+    description: '';
+    displayName: 'faq';
+  };
+  attributes: {
+    answer: Schema.Attribute.Text & Schema.Attribute.Required;
+    question: Schema.Attribute.String &
+      Schema.Attribute.Required &
+      Schema.Attribute.SetMinMaxLength<{
+        maxLength: 255;
+      }>;
+  };
+}
+
 export interface FiltersFilter extends Struct.ComponentSchema {
   collectionName: 'components_filters_filters';
   info: {
@@ -118,6 +134,7 @@ declare module '@strapi/strapi' {
   export namespace Public {
     export interface ComponentSchemas {
       'additional.color': AdditionalColor;
+      'article.faq': ArticleFaq;
       'filters.filter': FiltersFilter;
       'products.accessory': ProductsAccessory;
       'products.accessory-type': ProductsAccessoryType;

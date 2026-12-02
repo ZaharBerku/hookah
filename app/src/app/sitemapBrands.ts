@@ -78,6 +78,10 @@ const brands = [
   {
     category: "hookah",
     brand: "totem"
+  },
+  {
+    category: "hookah",
+    brand: "hornet"
   }
 ];
 

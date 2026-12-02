@@ -279,7 +279,7 @@ test("the blog index lists cards with breadcrumbs and hreflang for filled locale
   assert.equal(breadcrumbs["@type"], "BreadcrumbList");
   assert.deepEqual(
     breadcrumbs.itemListElement.map(({ item }) => item),
-    [`${base}/`, `${base}/uk/blog`]
+    [`${base}/uk`, `${base}/uk/blog`]
   );
 
   const metadata = await index.generateMetadata(args);

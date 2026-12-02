@@ -115,7 +115,7 @@ for (const locale of locales) {
       for (const { title } of copy.sections)
         assert.ok(html.includes(markupText(title)), title);
       assert.equal((html.match(/<h2\b/g) || []).length, copy.sections.length);
-      const home = locale === "uk" ? "/" : "/ru";
+      const home = `/${locale}`;
       assert.ok(html.includes(`href="${home}"`));
       assert.match(html, /aria-current="page"/);
 

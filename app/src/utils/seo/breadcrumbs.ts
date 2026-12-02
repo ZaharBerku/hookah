@@ -37,7 +37,7 @@ export async function getBreadcrumbProps(
 
   let path = "";
   const items = [
-    { name: t("home"), path: locale === "uk" ? "/" : "/ru" },
+    { name: t("home"), path: `/${locale}` },
     ...segments.map(({ slug, name }) => {
       path += `/${slug}`;
       const item = menu.find(({ link }) => link === path);

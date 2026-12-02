@@ -36,7 +36,7 @@ for (const locale of ["uk", "ru"]) {
       { slug: "kalaudi" },
       { slug: "kaloud", name: "Kaloud" }
     ]);
-    const home = locale === "uk" ? "/" : "/ru";
+    const home = `/${locale}`;
     const [category, type] =
       locale === "uk" ? ["Аксесуари", "Калауди"] : ["Аксессуары", "Калауды"];
     const expected = [

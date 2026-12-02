@@ -185,6 +185,13 @@ export const GET_SITEMAP_PRODUCTS_QUERY = gql`
               attributes {
                 slug
                 updatedAt
+                types: types_connection(pagination: { limit: 250 }) {
+                  data {
+                    attributes {
+                      slugType
+                    }
+                  }
+                }
               }
             }
           }

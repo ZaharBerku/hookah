@@ -31,6 +31,9 @@ export const createLoader = (stubs) => {
       if (specifier.startsWith("@/")) {
         return load(resolveFile(resolve(src, specifier.slice(2))));
       }
+      if (specifier.startsWith(".") && specifier.endsWith(".json")) {
+        return appRequire(resolve(dirname(filename), specifier));
+      }
       if (specifier.startsWith(".")) {
         return load(resolveFile(resolve(dirname(filename), specifier)));
       }

@@ -3,8 +3,7 @@ import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { test } from "node:test";
 
-import { load, mocks, src } from "./helpers/load-ts.mjs";
-import { appRequire, createLoader } from "./support/load-tsx.mjs";
+import { appRequire, createLoader, src } from "./support/load-tsx.mjs";
 
 const type = "ushhilnyuvachi";
 const path = `accessory/${type}`;
@@ -26,10 +25,11 @@ const messages = Object.fromEntries(
   ])
 );
 
-mocks.set("@/utils/seo/sitemapLastmod", {
-  listingEntry: (_index, locale, path) => ({ locale, path })
-});
-const entries = load(resolve(src, "app/sitemapTypes.ts")).default(
+const entries = createLoader({
+  "@/utils/seo/sitemapLastmod": {
+    listingEntry: (_index, locale, path) => ({ locale, path })
+  }
+})(resolve(src, "app/sitemapTypes.ts")).default(
   {},
   brands.map(([slug]) => ({
     attributes: {

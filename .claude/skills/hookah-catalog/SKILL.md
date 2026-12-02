@@ -53,6 +53,10 @@ A brand missing any of these shows a generic title, no FAQ and no sitemap entry.
 6. Run `cd app && npm test && npx tsc --noEmit -p .`, push a branch, open a PR (owner merges), then check
    the live brand page answers 200 and shows the FAQ.
 
+Listing filters are `filter` records in Strapi keyed by page (`/hookah`, `/hookah/*`, `/tobacco/*`, `/coal/*`,
+`/accessory/*`, `/category`, …). The «Виробник» options fill themselves from brands that have products in the
+category, so a new brand needs no filter edit; a new kind of listing page needs its own `filter` record.
+
 Brand pages read texts through `app/src/lib/brandTexts.ts`; without texts they fall back to
 `BrandFallback.title` and skip the FAQ instead of failing.
 

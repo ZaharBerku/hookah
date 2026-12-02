@@ -1,3 +1,4 @@
+import { SectionArticles } from "@/componets/organisms/SectionArticles";
 import { SectionFAQ } from "@/componets/organisms/SectionFAQ";
 import { ProductsPage } from "@/componets/pages/ProductsPage";
 import { GET_TYPES_BY_CATEGORY_QUERY } from "@/query/type";
@@ -53,6 +54,10 @@ export default async function Accessory({
         loading={loading}
         label={t("title")}
         list={data.types.data}
+        category={Category.ACCESSORY}
+      />
+      <SectionArticles
+        locale={getLocale(params)}
         category={Category.ACCESSORY}
       />
       <SectionFAQ nameTranslations={"Accessory.Main"} params={params} />

@@ -7,7 +7,7 @@ import Link from "next/link";
 
 import { formatArticleDate } from "@/utils/helpers/formatArticleDate";
 import { replaceS3WithCDN } from "@/utils/helpers/replaceS3WithCDN";
-import { markdownToHtml } from "@/utils/markdown";
+import { articleMarkdownToHtml } from "@/utils/markdown";
 import { articleBrandLinks } from "@/utils/seo/articleBrandLinks";
 import type {
   Article,
@@ -69,13 +69,15 @@ export async function ArticlePage({
         )}
         <div
           className="markdown article"
-          dangerouslySetInnerHTML={{ __html: markdownToHtml(article.body) }}
+          dangerouslySetInnerHTML={{
+            __html: articleMarkdownToHtml(article.body)
+          }}
         />
       </article>
       {products.length > 0 && (
         <section className="mt-16 space-y-6">
           <h2 className="text-xl font-bold">{t("products")}</h2>
-          <ProductList data={products} />
+          <ProductList data={products} prioritizeImages={false} />
         </section>
       )}
       {brands.length > 0 && (

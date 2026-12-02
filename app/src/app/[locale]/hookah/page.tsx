@@ -1,4 +1,5 @@
 import { Head } from "@/componets/molecules/Head";
+import { SectionArticles } from "@/componets/organisms/SectionArticles";
 import { SectionFAQ } from "@/componets/organisms/SectionFAQ";
 import { ProductsPage } from "@/componets/pages/ProductsPage";
 import { GET_ALL_BRANDS_QUERY } from "@/query/brand";
@@ -96,6 +97,7 @@ export default async function Hookah({
         list={data.brands.data}
         category={Category.HOOKAH}
       />
+      <SectionArticles locale={locale} category={Category.HOOKAH} />
       <SectionFAQ nameTranslations={"Hookah.Main"} params={params} />
     </>
   );

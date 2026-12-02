@@ -354,12 +354,14 @@ html:not([data-adult]) body[data-age-gate] {
   height: auto;
 }
 
-.markdown.article table {
-  display: block;
+.markdown.article .article-table-scroll {
   max-width: 100%;
   overflow-x: auto;
-  border-collapse: collapse;
   margin: 0 0 1em;
+}
+
+.markdown.article table {
+  border-collapse: collapse;
 }
 
 .markdown.article th,

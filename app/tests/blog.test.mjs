@@ -59,6 +59,7 @@ const article = (slug, extra = {}) => ({
 
 const fullArticle = article("vybir-vuhillya", {
   metaTitle: "Meta title",
+  body: "# Body heading\n\n## Section\n\n| Key | Value |\n| --- | --- |\n| A | B |\n\n<script>alert(1)</script>",
   cover: relation({
     url: "https://strapi-hookah-images.s3.us-east-1.amazonaws.com/cover.png",
     alternativeText: null,
@@ -116,10 +117,19 @@ const setup = ({ strapi = defaultStrapi, fail = false, extra = {} } = {}) => {
   const load = createLoader({
     "@/lib/server": {
       cachedCatalog: async (_, fetch) => fetch(),
-      fetchCatalogData: async (_, { locale, page, pageSize }) => {
+      fetchCatalogData: async (_, { locale, filters, page, pageSize }) => {
         calls.push(["list", locale]);
         if (fail) throw new Error("Strapi is down");
-        const rows = strapi[locale].slice(0, pageSize);
+        const candidates = filters?.category
+          ? strapi[locale]
+              .filter(({ category }) => category === filters.category.eq)
+              .sort(
+                (a, b) =>
+                  b.publishedOn.localeCompare(a.publishedOn) ||
+                  a.slug.localeCompare(b.slug)
+              )
+          : strapi[locale];
+        const rows = candidates.slice(0, pageSize);
         return {
           articles: {
             data: rows.map((attributes) => ({ attributes })),
@@ -128,6 +138,12 @@ const setup = ({ strapi = defaultStrapi, fail = false, extra = {} } = {}) => {
         };
       },
       getCachedQuery: async ({ params, variables }) => {
+        if (!variables.slug) {
+          return {
+            data: { brands: { data: [] }, types: { data: [] } },
+            loading: false
+          };
+        }
         calls.push(["detail", params.locale, variables.slug]);
         if (fail) throw new Error("Strapi is down");
         const row = strapi.details[params.locale]?.[variables.slug];
@@ -160,10 +176,13 @@ const setup = ({ strapi = defaultStrapi, fail = false, extra = {} } = {}) => {
         })
     },
     "@/componets/organisms/ProductList": {
-      ProductList: ({ data }) =>
+      ProductList: ({ data, prioritizeImages }) =>
         React.createElement(
           "ul",
-          { "data-products": "" },
+          {
+            "data-products": "",
+            "data-prioritize": String(prioritizeImages ?? true)
+          },
           data.map(({ id, attributes }) =>
             React.createElement("li", { key: id }, attributes.name)
           )
@@ -297,6 +316,13 @@ test("an article renders title, cover, safe body, products without tobacco, bran
   );
   assert.ok(html.includes('class="markdown article"'));
   assert.ok(html.includes("<h2>Section</h2>"));
+  assert.ok(html.includes("<h2>Body heading</h2>"));
+  assert.match(
+    html,
+    /<div class="article-table-scroll"><table>[\s\S]*?<\/table><\/div>/
+  );
+  assert.ok(html.includes("&lt;script&gt;alert(1)&lt;/script&gt;"));
+  assert.match(html, /data-prioritize="false"/);
   assert.doesNotMatch(html, /<script>alert/);
   assert.ok(html.includes("Coal product"));
   assert.ok(!html.includes("Tobacco product"));
@@ -469,4 +495,86 @@ test("Blog copy is server-only", () => {
     assert.ok(messages[locale].Blog.title);
     assert.equal(pickClientMessages(messages[locale]).Blog, undefined);
   }
+});
+
+const categorySetup = (options = {}) =>
+  setup({
+    ...options,
+    extra: {
+      "@/componets/pages/ProductsPage": {
+        ProductsPage: () => React.createElement("div", { "data-catalog": "" })
+      },
+      "@/componets/organisms/SectionFAQ": {
+        SectionFAQ: () => React.createElement("section", { "data-faq": "" })
+      },
+      "@/lib/productList": {
+        getInitialProductList: async () => ({ products: [] })
+      }
+    }
+  });
+
+const renderCategory = ({ load }, category, locale = "uk") => {
+  const page = load(resolve(src, `app/[locale]/${category}/page.tsx`));
+  assert.equal(page.dynamic, "force-dynamic");
+  return render(page.default({ params: { locale }, searchParams: {} }));
+};
+
+test("category pages show up to three newest articles in the matching locale and category before FAQ", async () => {
+  const categories = ["hookah", "coal", "accessory"];
+  const rows = categories.flatMap((category) =>
+    [1, 4, 2, 3].map((day) =>
+      card(`${category}-${day}`, { category, publishedOn: `2026-11-0${day}` })
+    )
+  );
+  const state = categorySetup({
+    strapi: { ...defaultStrapi, ru: rows, uk: [] }
+  });
+  for (const category of categories) {
+    const html = await renderCategory(state, category, "ru");
+    const links = [...html.matchAll(/href="\/ru\/blog\/([^"]+)"/g)].map(
+      ([, slug]) => slug
+    );
+    assert.deepEqual(links, [
+      `${category}-4`,
+      `${category}-3`,
+      `${category}-2`
+    ]);
+    assert.ok(html.includes("Полезные статьи"));
+    assert.ok(html.indexOf("data-catalog") < html.indexOf("Полезные статьи"));
+    assert.ok(html.indexOf("Полезные статьи") < html.indexOf("data-faq"));
+  }
+});
+
+test("category pages with no matching articles render only their catalog and FAQ", async () => {
+  const state = categorySetup({
+    strapi: { ...defaultStrapi, uk: [card("general", { category: "general" })] }
+  });
+  for (const category of ["hookah", "coal", "accessory"]) {
+    const html = await renderCategory(state, category);
+    assert.match(html, /data-catalog/);
+    assert.match(html, /data-faq/);
+    assert.doesNotMatch(html, /href="\/uk\/blog\/|Корисні статті/);
+  }
+});
+
+test("an article list failure leaves the category pages unchanged from an empty list", async (t) => {
+  const empty = categorySetup({ strapi: { ...defaultStrapi, uk: [] } });
+  const failing = categorySetup({ fail: true });
+  const error = t.mock.method(console, "error", () => {});
+  for (const category of ["hookah", "coal", "accessory"]) {
+    assert.equal(
+      await renderCategory(failing, category),
+      await renderCategory(empty, category)
+    );
+  }
+  assert.equal(error.mock.callCount(), 3);
+});
+
+test("the tobacco category does not request or render articles", async () => {
+  const state = categorySetup({
+    strapi: { ...defaultStrapi, uk: [card("tobacco", { category: "tobacco" })] }
+  });
+  const html = await renderCategory(state, "tobacco");
+  assert.doesNotMatch(html, /href="\/uk\/blog\/|Корисні статті/);
+  assert.deepEqual(state.calls, []);
 });

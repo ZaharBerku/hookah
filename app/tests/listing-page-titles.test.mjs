@@ -69,7 +69,7 @@ const withBase = (t) => {
   });
 };
 
-const SUFFIX = { uk: "— сторінка 3", ru: "— страница 3" };
+const SUFFIX = { uk: "— стор. 3", ru: "— стр. 3" };
 
 const metadataFor = (route, locale, searchParams, params = {}) =>
   loadRoute(route).generateMetadata({
@@ -98,7 +98,16 @@ for (const [route, params] of [
           ` ${SUFFIX[locale]} | Hookah Store`
         )
       );
-      assert.equal(third.description, `${first.description} ${SUFFIX[locale]}`);
+      const fullDescription = `${first.description} ${SUFFIX[locale]}`;
+      if (fullDescription.length <= 160) {
+        assert.equal(third.description, fullDescription);
+      } else {
+        assert.ok(third.description.length <= 160);
+        assert.ok(third.description.endsWith(`… ${SUFFIX[locale]}`));
+        assert.ok(
+          first.description.startsWith(third.description.split("…")[0])
+        );
+      }
       assert.equal(third.openGraph.title, third.title);
       assert.equal(third.openGraph.description, third.description);
       assert.notEqual(third.title, first.title);
@@ -174,6 +183,63 @@ test("only top-products is noindex with follow enabled", async (t) => {
       );
       assert.equal(newest.robots, undefined);
       assert.equal(discounted.robots, undefined);
+    }
+  }
+});
+
+test("all localized category, subtype and brand listing texts fit page 2–99", async (t) => {
+  withBase(t);
+  const routes = new Map();
+  const metadata = (route, locale, params, page) => {
+    if (!routes.has(route)) routes.set(route, loadRoute(route));
+    return routes.get(route).generateMetadata({
+      params: { locale, ...params },
+      searchParams: { page: String(page) }
+    });
+  };
+  for (const locale of ["uk", "ru"]) {
+    for (const category of ["Hookah", "Tobacco", "Coal", "Accessory"]) {
+      const path = category.toLowerCase();
+      const section = messages[locale][category];
+      const cases = [[path, {}]];
+      if (section.Types) {
+        for (const [type, content] of Object.entries(section.Types)) {
+          if (!content.Metadata) continue;
+          cases.push([`${path}/[type]`, { type }]);
+          const brands =
+            content.Brands ?? (category === "Coal" ? section.Brands : {});
+          for (const brand of Object.keys(brands).filter(
+            (name) => name !== "description"
+          )) {
+            cases.push([`${path}/[type]/[brand]`, { type, brand }]);
+          }
+        }
+      } else {
+        for (const brand of Object.keys(section.Brands).filter(
+          (name) => name !== "description"
+        )) {
+          cases.push([`${path}/[brand]`, { brand }]);
+        }
+      }
+      for (const [route, params] of cases) {
+        for (let page = 2; page <= 99; page++) {
+          const result = await metadata(route, locale, params, page);
+          const label = `${locale} ${route} ${JSON.stringify(params)} page ${page}`;
+          assert.ok(result.title.length <= 65, `${label}: ${result.title}`);
+          assert.ok(
+            result.description.length <= 160,
+            `${label}: ${result.description}`
+          );
+          const suffix = messages[locale].Pagination.pageSuffix.replace(
+            "{page}",
+            page
+          );
+          assert.ok(result.title.includes(suffix), label);
+          assert.ok(result.description.endsWith(suffix), label);
+          assert.equal(result.openGraph.title, result.title);
+          assert.equal(result.openGraph.description, result.description);
+        }
+      }
     }
   }
 });

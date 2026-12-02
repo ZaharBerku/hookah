@@ -2280,7 +2280,7 @@
   },
   "Pagination": {
     "label": "Страницы каталога",
-    "pageSuffix": "— страница {page}"
+    "pageSuffix": "— стр. {page}"
   },
   "Button": {
     "Buy": {

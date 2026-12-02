@@ -33,25 +33,17 @@ const TABLES = {
   tobaccos_tastes_lnk: ["id", "tobacco_id", "taste_id"],
   weights: ["id", "document_id", "published_at", "size"],
   tastes: ["id", "document_id", "name"],
-  strapi_core_store_settings: ["key", "value", "type"],
 };
-
-const PRODUCT_LOCK_KEY = 815_200_401;
 
 const connect = () => {
   const { connection } = databaseConfig({ env });
   if (connection.client !== "postgres") {
     throw new Error(`Only Postgres is supported, got ${connection.client}`);
   }
-  const schema = connection.connection?.schema || "public";
-  const url = connection.connection?.connectionString;
-  const database =
-    (url && URL.canParse(url) && decodeURIComponent(new URL(url).pathname.slice(1))) || connection.connection?.database;
-  console.log(`database: ${database} (schema ${schema})`);
   const quiet = (write) => (message) =>
     write(`knex: ${safeErrorMessage({ message: String(message?.message ?? message).split("\n")[0] })}`);
   const log = { warn: quiet(console.warn), error: quiet(console.error), deprecate: () => {}, debug: () => {} };
-  return { db: knex({ ...connection, log }), schema };
+  return { db: knex({ ...connection, log }), schema: connection.connection?.schema || "public" };
 };
 
 const tablesOf = (schema) =>
@@ -255,8 +247,6 @@ const lockProductDocuments = async (trx, schema, documentIds) => {
   }
 };
 
-const takeProductLock = (trx) => trx.raw("select pg_advisory_xact_lock(?)", [PRODUCT_LOCK_KEY]);
-
 const runCli = (main, usage) => {
   main().catch((error) => {
     if (error instanceof UsageError) {
@@ -271,7 +261,6 @@ const runCli = (main, usage) => {
 
 module.exports = {
   TABLES,
-  PRODUCT_LOCK_KEY,
   connect,
   tablesOf,
   assertTables,
@@ -280,6 +269,5 @@ module.exports = {
   loadProductRows,
   loadTobaccoLinks,
   lockProductDocuments,
-  takeProductLock,
   runCli,
 };

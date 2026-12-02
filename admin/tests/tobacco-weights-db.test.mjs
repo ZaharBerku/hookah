@@ -3,13 +3,12 @@ import { randomUUID } from "node:crypto";
 import { createRequire } from "node:module";
 import { after, before, describe, test } from "node:test";
 
+import { createOrderFixtures } from "./order-fixtures.mjs";
 import { SKIP_REASON, adminClient, createTestImage, startStrapi } from "./support/strapi.mjs";
 
 const require = createRequire(import.meta.url);
-const { backfillWeights } = require("../scripts/backfill-tobacco-weights.js");
+const { backfillWeights, BusyError } = require("../scripts/backfill-tobacco-weights.js");
 const { reportPairs } = require("../scripts/report-tobacco-weight-pairs.js");
-const { mergePlan } = require("../scripts/merge-tobacco-weight-pairs.js");
-const { buildPlan } = require("../scripts/lib/tobacco-weights.js");
 
 const PRODUCT = "api::product.product";
 const TOBACCO = "api::tobacco.tobacco";
@@ -122,24 +121,85 @@ describe("tobacco weights on Strapi 5", { skip: SKIP_REASON }, () => {
     ...new Set((await rowsOf(documentId)).filter((row) => row.locale === locale).map((row) => row.productOdId)),
   ];
 
-  const snapshotOf = async (documentId) =>
-    Object.fromEntries(
-      (await rowsOf(documentId)).map((row) => [`${row.locale}/${row.publishedAt ? "published" : "draft"}`, row.tobacco ?? null])
+  const targetsOf = async (documentId) => {
+    const rows = await strapi.db.query(PRODUCT).findMany({
+      where: { documentId },
+      populate: {
+        product: {
+          on: {
+            "products.tobacco": { populate: { tobacco: { select: ["documentId"] } } },
+            "products.hookah": { populate: { hookah: { select: ["documentId"] } } },
+          },
+        },
+      },
+    });
+    return Object.fromEntries(
+      rows
+        .map((row) => {
+          const component = row.product?.[0];
+          return [
+            `${row.locale}/${row.publishedAt ? "published" : "draft"}`,
+            { target: component?.tobacco?.documentId ?? component?.hookah?.documentId ?? null, key: row.productOdId },
+          ];
+        })
+        .sort(([a], [b]) => a.localeCompare(b))
     );
+  };
 
-  const planOf = async (groups) => ({
-    version: 1,
-    groups: await Promise.all(
-      groups.map(async ({ survivor, products: members, confirmed = true }) => ({
-        label: `group ${survivor.documentId}`,
-        confirmed,
-        survivor: survivor.documentId,
-        products: await Promise.all(
-          members.map(async (member) => ({ documentId: member.documentId, tobacco: await snapshotOf(member.documentId) }))
-        ),
-      }))
-    ),
-  });
+  const mcpToken = async (names) => {
+    const owner = await strapi.db.query("admin::user").findOne({ where: { email: { $startsWith: "admin-" } } });
+    const superAdmin = await strapi.service("admin::role").getSuperAdmin();
+    const granted = await strapi.db.query("admin::permission").findMany({ where: { role: superAdmin.id, subject: PRODUCT } });
+    const actions = names.map((name) => `plugin::content-manager.explorer.${name}`);
+    const { accessKey } = await strapi.service("admin::api-token-admin").create(
+      {
+        name: `mcp ${randomUUID()}`,
+        description: "",
+        lifespan: null,
+        adminPermissions: actions.map((action) => ({
+          action,
+          subject: PRODUCT,
+          properties: granted.find((permission) => permission.action === action)?.properties ?? {},
+          conditions: [],
+        })),
+      },
+      owner
+    );
+    return accessKey;
+  };
+
+  const callTool = async (token, name, args) => {
+    const response = await fetch(`${app.url}/mcp`, {
+      method: "POST",
+      headers: {
+        "content-type": "application/json",
+        accept: "application/json, text/event-stream",
+        authorization: `Bearer ${token}`,
+        "mcp-protocol-version": "2025-06-18",
+      },
+      body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/call", params: { name, arguments: args } }),
+    });
+    const text = await response.text();
+    const payload =
+      text
+        .split("\n")
+        .filter((line) => line.startsWith("data:"))
+        .map((line) => line.slice(5))
+        .join("") || text;
+    return JSON.parse(payload);
+  };
+
+  const lockWaiters = async (count) => {
+    const deadline = Date.now() + 10000;
+    while (Date.now() < deadline) {
+      const { rows } = await db.raw(
+        "select count(*)::int as waiting from pg_stat_activity where wait_event_type = 'Lock' and datname = current_database()"
+      );
+      if (rows[0].waiting >= count) return;
+      await new Promise((done) => setTimeout(done, 10));
+    }
+    throw new Error(`fewer than ${count} statements waited for a row lock`);
+  };
 
   const dropWeights = async (documentId) => {
     const cmpIds = await db("products as p")
@@ -147,35 +207,6 @@ describe("tobacco weights on Strapi 5", { skip: SKIP_REASON }, () => {
       .where("p.document_id", documentId)
       .pluck("z.cmp_id");
     await db("components_products_tobaccos_weight_lnk").whereIn("tobacco_id", cmpIds).del();
-  };
-
-  const tobaccoShape = async (documentId) => {
-    const rows = await db("tobaccos").where("document_id", documentId).orderBy(["locale", "id"]).select("id", "locale", "published_at", "updated_at");
-    return Promise.all(
-      rows.map(async (row) => ({
-        version: `${row.locale}/${row.published_at ? "published" : "draft"}`,
-        updatedAt: row.updated_at.toISOString(),
-        weights: Number((await db("tobaccos_weights_lnk").where("tobacco_id", row.id).count({ n: "*" }))[0].n),
-        tastes: Number((await db("tobaccos_tastes_lnk").where("tobacco_id", row.id).count({ n: "*" }))[0].n),
-      }))
-    );
-  };
-
-  const orphanLinks = async () => {
-    const count = async (table, column) =>
-      Number(
-        (
-          await db(`${table} as l`)
-            .leftJoin("tobaccos as t", "t.id", `l.${column}`)
-            .whereNull("t.id")
-            .count({ n: "*" })
-        )[0].n
-      );
-    return (
-      (await count("tobaccos_weights_lnk", "tobacco_id")) +
-      (await count("tobaccos_tastes_lnk", "tobacco_id")) +
-      (await count("components_products_tobaccos_tobacco_lnk", "inv_tobacco_id"))
-    );
   };
 
   before(async () => {
@@ -361,44 +392,8 @@ describe("tobacco weights on Strapi 5", { skip: SKIP_REASON }, () => {
     });
 
     test("MCP create_product and update_product take the weight and regroup a repointed product", async () => {
-      const owner = await strapi.db.query("admin::user").findOne({ where: { email: { $startsWith: "admin-" } } });
-      const superAdmin = await strapi.service("admin::role").getSuperAdmin();
-      const granted = await strapi.db.query("admin::permission").findMany({ where: { role: superAdmin.id, subject: PRODUCT } });
-      const actions = ["create", "read", "update"].map((name) => `plugin::content-manager.explorer.${name}`);
-      const { accessKey } = await strapi.service("admin::api-token-admin").create(
-        {
-          name: `mcp ${randomUUID()}`,
-          description: "",
-          lifespan: null,
-          adminPermissions: actions.map((action) => ({
-            action,
-            subject: PRODUCT,
-            properties: granted.find((permission) => permission.action === action)?.properties ?? {},
-            conditions: [],
-          })),
-        },
-        owner
-      );
-      const call = async (name, args) => {
-        const response = await fetch(`${app.url}/mcp`, {
-          method: "POST",
-          headers: {
-            "content-type": "application/json",
-            accept: "application/json, text/event-stream",
-            authorization: `Bearer ${accessKey}`,
-            "mcp-protocol-version": "2025-06-18",
-          },
-          body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/call", params: { name, arguments: args } }),
-        });
-        const text = await response.text();
-        const payload =
-          text
-            .split("\n")
-            .filter((line) => line.startsWith("data:"))
-            .map((line) => line.slice(5))
-            .join("") || text;
-        return JSON.parse(payload);
-      };
+      const token = await mcpToken(["create", "read", "update"]);
+      const call = (name, args) => callTool(token, name, args);
 
       const flavour = await createTobacco("Mcp flavour", [50]);
       const other = await createTobacco("Mcp other", [100]);
@@ -436,6 +431,232 @@ describe("tobacco weights on Strapi 5", { skip: SKIP_REASON }, () => {
       });
       assert.notEqual(moved.result?.isError, true, JSON.stringify(moved));
       assert.deepEqual(await keysOf(documentId, "uk"), await keysOf(otherProduct.documentId, "uk"));
+    });
+  });
+
+  describe("row keys", () => {
+    const createProductWith = async (name, zone) => {
+      const created = await products().create({
+        locale: "uk",
+        data: { name, slug: slugOf(name), price: 1, numberOf: 3, previewImage: image.id, product: zone("uk") },
+        status: "published",
+      });
+      await products().update({
+        documentId: created.documentId,
+        locale: "ru",
+        data: { name: `${name} ru`, slug: slugOf(`${name} ru`), product: zone("ru") },
+        status: "published",
+      });
+      return created;
+    };
+    const createHookah = async (name) => {
+      const created = await strapi.documents("api::hookah.hookah").create({ locale: "uk", data: { name }, status: "published" });
+      await strapi.documents("api::hookah.hookah").update({ documentId: created.documentId, locale: "ru", data: { name: `${name} ru` }, status: "published" });
+      return created;
+    };
+    const kinds = {
+      tobacco: {
+        entry: (name) => createTobacco(name, [50]),
+        zone: (entry) => (locale) => tobaccoZone(entry, 50, locale),
+      },
+      hookah: {
+        entry: createHookah,
+        zone: (entry) => (locale) => [{ __component: "products.hookah", hookah: { documentId: entry.documentId, locale } }],
+      },
+    };
+
+    for (const [kind, { entry, zone }] of Object.entries(kinds)) {
+      for (const locale of ["uk", "ru"]) {
+        test(`${kind} ${locale}: a draft on another entry, discard, publish and a new product keep every row's key on its own target`, async () => {
+          const other = locale === "uk" ? "ru" : "uk";
+          const a = await entry(`Row ${kind} ${locale} A`);
+          const b = await entry(`Row ${kind} ${locale} B`);
+          const anchor = await createProductWith(`Row ${kind} ${locale} anchor`, zone(b));
+          const moving = await createProductWith(`Row ${kind} ${locale} moving`, zone(a));
+          const keyA = (await targetsOf(moving.documentId))[`${locale}/published`].key;
+          const keyB = (await targetsOf(anchor.documentId))[`${locale}/published`].key;
+          const otherA = (await targetsOf(moving.documentId))[`${other}/published`].key;
+          assert.notEqual(keyA, keyB);
+          const expect = async (draft, published) =>
+            assert.deepEqual(await targetsOf(moving.documentId), {
+              [`${other}/draft`]: { target: a.documentId, key: otherA },
+              [`${other}/published`]: { target: a.documentId, key: otherA },
+              [`${locale}/draft`]: draft,
+              [`${locale}/published`]: published,
+            });
+
+          await products().update({ documentId: moving.documentId, locale, data: { product: zone(b)(locale) } });
+          await expect({ target: b.documentId, key: keyB }, { target: a.documentId, key: keyA });
+
+          const fresh = await createProductWith(`Row ${kind} ${locale} fresh`, zone(a));
+          const freshRows = await targetsOf(fresh.documentId);
+          assert.deepEqual(freshRows[`${locale}/draft`], { target: a.documentId, key: keyA }, "a new product joins the published rows on A");
+          assert.deepEqual(freshRows[`${locale}/published`], { target: a.documentId, key: keyA });
+
+          await products().discardDraft({ documentId: moving.documentId, locale });
+          await expect({ target: a.documentId, key: keyA }, { target: a.documentId, key: keyA });
+
+          await products().update({ documentId: moving.documentId, locale, data: { product: zone(b)(locale) } });
+          await products().publish({ documentId: moving.documentId, locale });
+          await expect({ target: b.documentId, key: keyB }, { target: b.documentId, key: keyB });
+          assert.deepEqual((await targetsOf(anchor.documentId))[`${locale}/draft`], { target: b.documentId, key: keyB });
+        });
+      }
+    }
+
+    test("an unchanged target keeps a hookah colour group, and unpublish leaves the draft on its own key", async () => {
+      const hookah = await createHookah("Row colour hookah");
+      const red = await createProductWith("Row colour red", kinds.hookah.zone(hookah));
+      const blue = await createProductWith("Row colour blue", kinds.hookah.zone(hookah));
+      const before = await targetsOf(blue.documentId);
+      await products().update({ documentId: blue.documentId, locale: "uk", data: { name: "Row colour blue renamed" }, status: "published" });
+      assert.deepEqual(await targetsOf(blue.documentId), before);
+      assert.equal(before["uk/draft"].key, (await targetsOf(red.documentId))["uk/draft"].key);
+      await products().unpublish({ documentId: blue.documentId, locale: "uk" });
+      assert.deepEqual((await targetsOf(blue.documentId))["uk/draft"], before["uk/draft"]);
+    });
+  });
+
+  describe("set_product_tobacco", () => {
+    let token;
+    const call = (args, as = token) => callTool(as, "set_product_tobacco", args);
+    const kept = (rows) =>
+      rows.map(({ locale, odId, compositeId, slug, numberOf, stockBase, likes, publishedAt, weight }) => ({
+        locale, published: Boolean(publishedAt), odId, compositeId, slug, numberOf, stockBase, likes, weight,
+      }));
+
+    before(async () => {
+      token = await mcpToken(["read", "update", "publish"]);
+    });
+
+    test("moves every locale onto the tobacco, joins its group and keeps the protected fields", async () => {
+      const t50 = await createTobacco("Tool Plum 50", [50]);
+      const t100 = await createTobacco("Tool Plum 100", [100]);
+      const small = await createTobaccoProduct("Tool Plum 50 гр.", t50, 50);
+      const big = await createTobaccoProduct("Tool Plum 100 гр.", t100, 100);
+      await db("products").where("document_id", small.documentId).update({ likes: 7 });
+      const before = await rowsOf(small.documentId);
+      const bigKeys = { uk: (await keysOf(big.documentId, "uk"))[0], ru: (await keysOf(big.documentId, "ru"))[0] };
+
+      const reply = await call({ productDocumentId: small.documentId, tobaccoDocumentId: t100.documentId });
+      assert.notEqual(reply.result?.isError, true, JSON.stringify(reply));
+      const result = reply.result.structuredContent;
+      assert.equal(result.ok, true);
+      assert.equal(result.changed, true);
+      assert.deepEqual(
+        result.locales.map(({ locale, published, before: b, after }) => [locale, published, b.tobacco, b.weight, after.tobacco, after.weight, after.productOdId]),
+        [
+          ["ru", true, t50.documentId, 50, t100.documentId, 50, bigKeys.ru],
+          ["uk", true, t50.documentId, 50, t100.documentId, 50, bigKeys.uk],
+        ]
+      );
+
+      const afterRows = await rowsOf(small.documentId);
+      assert.deepEqual(kept(afterRows), kept(before));
+      for (const row of afterRows) {
+        assert.equal(row.tobacco, t100.documentId);
+        assert.equal(row.productOdId, bigKeys[row.locale]);
+        assert.equal(Boolean(row.tobaccoPublished), Boolean(row.publishedAt));
+      }
+
+      const { accessKey } = await strapi.service("admin::api-token").create({ name: `read ${randomUUID()}`, type: "read-only", lifespan: null });
+      const response = await fetch(`${app.url}/graphql`, {
+        method: "POST",
+        headers: { authorization: `Bearer ${accessKey}`, "content-type": "application/json" },
+        body: JSON.stringify({
+          query: `query Group($key: Int) {
+            products: products_connection(locale: "uk", filters: { productOdId: { eq: $key } }, sort: "odId:asc") {
+              data { attributes { odId product { ... on ComponentProductsTobacco { weight { data { attributes { size } } } tobacco { data { attributes { name } } } } } } }
+            }
+          }`,
+          variables: { key: bigKeys.uk },
+        }),
+      });
+      const body = await response.json();
+      assert.equal(body.errors, undefined, JSON.stringify(body.errors));
+      assert.deepEqual(
+        body.data.products.data.map(({ attributes }) => [
+          attributes.odId,
+          attributes.product[0].weight.data.attributes.size,
+          attributes.product[0].tobacco.data.attributes.name,
+        ]),
+        [
+          [small.odId, 50, "Tool Plum 100"],
+          [big.odId, 100, "Tool Plum 100"],
+        ].sort((a, b) => a[0] - b[0])
+      );
+
+      const again = await call({ productDocumentId: small.documentId, tobaccoDocumentId: t100.documentId, weightDocumentId: weights[50].documentId });
+      assert.equal(again.result.structuredContent.changed, false);
+      assert.match(again.result.structuredContent.message, /nothing changed/);
+    });
+
+    test("refuses a product with unpublished changes and writes nothing", async () => {
+      const t1 = await createTobacco("Tool Fig 1", [50]);
+      const t2 = await createTobacco("Tool Fig 2", [50]);
+      const product = await createTobaccoProduct("Tool Fig 50 гр.", t1, 50);
+      await products().update({ documentId: product.documentId, locale: "ru", data: { name: "Tool Fig ru draft edit" } });
+      const before = await rowsOf(product.documentId);
+      const reply = await call({ productDocumentId: product.documentId, tobaccoDocumentId: t2.documentId });
+      assert.equal(reply.result.isError, true);
+      assert.match(reply.result.structuredContent.message, /\(ru\) has unpublished changes/);
+      assert.deepEqual(await rowsOf(product.documentId), before);
+    });
+
+    test("refuses a product that is not a tobacco product, a tobacco without a published locale and a missing weight", async () => {
+      const hookah = await strapi.documents("api::hookah.hookah").create({ locale: "uk", data: { name: "Tool hookah" }, status: "published" });
+      const hookahProduct = await products().create({
+        locale: "uk",
+        data: { name: "Tool hookah product", slug: slugOf("Tool hookah product"), price: 1, numberOf: 1, previewImage: image.id, product: [{ __component: "products.hookah", hookah: hookah.documentId }] },
+        status: "published",
+      });
+      const target = await createTobacco("Tool target", [50]);
+      const refused = await call({ productDocumentId: hookahProduct.documentId, tobaccoDocumentId: target.documentId });
+      assert.equal(refused.result.isError, true);
+      assert.match(refused.result.structuredContent.message, /is not a tobacco product/);
+
+      const ukOnly = await strapi.documents(TOBACCO).create({ locale: "uk", data: { name: "Tool uk only" }, status: "published" });
+      const product = await createTobaccoProduct("Tool Lime 50 гр.", await createTobacco("Tool Lime", [50]), 50);
+      const missing = await call({ productDocumentId: product.documentId, tobaccoDocumentId: ukOnly.documentId });
+      assert.match(missing.result.structuredContent.message, /has no published ru version/);
+
+      const noWeight = await createTobaccoProduct("Tool No weight", await createTobacco("Tool No weight", [50]), null);
+      const weightless = await call({ productDocumentId: noWeight.documentId, tobaccoDocumentId: target.documentId });
+      assert.match(weightless.result.structuredContent.message, /has no weight; pass weightDocumentId/);
+      assert.ok((await rowsOf(noWeight.documentId)).every((row) => row.tobacco !== target.documentId));
+    });
+
+    test("an order reserving stock during the call loses no decrement", async () => {
+      const orders = createOrderFixtures(strapi);
+      const from = await createTobacco("Tool Race from", [50]);
+      const to = await createTobacco("Tool Race to", [50]);
+      const product = await createTobaccoProduct("Tool Race 50 гр.", from, 50);
+      const [{ compositeId }] = await rowsOf(product.documentId);
+      const holder = await db.transaction();
+      await holder("products").where("document_id", product.documentId).forUpdate().select("id");
+      const tool = call({ productDocumentId: product.documentId, tobaccoDocumentId: to.documentId });
+      await lockWaiters(1);
+      const order = orders.createOrder([{ compositeId, quantity: 1 }]);
+      await lockWaiters(2);
+      await holder.rollback();
+      const [reply] = await Promise.all([tool, order]);
+      assert.notEqual(reply.result?.isError, true, JSON.stringify(reply));
+      const rows = await rowsOf(product.documentId);
+      assert.deepEqual([...new Set(rows.map((row) => row.numberOf))], [3]);
+      assert.deepEqual([...new Set(rows.map((row) => row.stockBase))], [3]);
+      assert.deepEqual([...new Set(rows.map((row) => row.tobacco))], [to.documentId]);
+    });
+
+    test("a token that cannot publish is refused before anything is written", async () => {
+      const readOnly = await mcpToken(["read", "update"]);
+      const t1 = await createTobacco("Tool Pear 1", [50]);
+      const t2 = await createTobacco("Tool Pear 2", [50]);
+      const product = await createTobaccoProduct("Tool Pear 50 гр.", t1, 50);
+      const before = await rowsOf(product.documentId);
+      const reply = await call({ productDocumentId: product.documentId, tobaccoDocumentId: t2.documentId }, readOnly);
+      assert.equal(reply.result.isError, true);
+      assert.match(reply.result.structuredContent.message, /cannot publish/);
+      assert.deepEqual(await rowsOf(product.documentId), before);
     });
   });
 
@@ -481,7 +702,7 @@ describe("tobacco weights on Strapi 5", { skip: SKIP_REASON }, () => {
       reported(sharedA, `tobacco ${shared.documentId} is also used by ${sharedB.documentId}`);
       reported(misnamed, "name says 250 g, tobacco says 100 g");
       reported(twoWeights, "tobacco has 2 weights \\(50, 100\\)");
-      reported(splitProduct, "rows would get different weights");
+      reported(splitProduct, "rows would have different weights");
       reported(doubled, "dynamic zone has 2 components");
       assert.deepEqual((await rowsOf(product.documentId)).map((row) => row.weight), [null, null, null, null], "a dry run writes nothing");
 
@@ -507,9 +728,40 @@ describe("tobacco weights on Strapi 5", { skip: SKIP_REASON }, () => {
       const again = await backfillWeights({ db, schema: SCHEMA, apply: true, log });
       assert.equal(again.written, 0, "a second run changes nothing");
     });
+
+    test("reports a weight that contradicts the name and a name with two weights, and fills neither", async () => {
+      const contradicted = await createTobaccoProduct("Backfill contra 100 гр.", await createTobacco("Backfill contra", [100]), null);
+      const [draftUk] = (await rowsOf(contradicted.documentId)).filter((row) => row.locale === "uk" && !row.publishedAt);
+      const cmp = await db("products_cmps").where({ entity_id: draftUk.id, field: "product" }).first("cmp_id");
+      const draftWeight = await db("weights").where("document_id", weights[50].documentId).whereNull("published_at").first("id");
+      await db("components_products_tobaccos_weight_lnk").insert({ tobacco_id: cmp.cmp_id, weight_id: draftWeight.id });
+      const ambiguous = await createTobaccoProduct("Backfill twice 50 g / 100 g", await createTobacco("Backfill twice", [50]), null);
+
+      logs = [];
+      await backfillWeights({ db, schema: SCHEMA, apply: true, log });
+      const output = logs.join("\n");
+      assert.match(output, new RegExp(`${contradicted.documentId} .*uk/draft: name says 100 g, product has 50 g`));
+      assert.match(output, new RegExp(`${ambiguous.documentId} .*name has several weights \\(50/100\\)`));
+      assert.deepEqual((await rowsOf(contradicted.documentId)).map((row) => row.weight), [null, null, 50, null]);
+      assert.ok((await rowsOf(ambiguous.documentId)).every((row) => row.weight === null));
+    });
+
+    test("gives up after the lock timeout without writing anything", async () => {
+      const waiting = await createTobaccoProduct("Backfill waiting", await createTobacco("Backfill waiting", [50]), null);
+      const holder = await db.transaction();
+      try {
+        await holder("products").where("document_id", waiting.documentId).forUpdate().select("id");
+        const started = Date.now();
+        await assert.rejects(backfillWeights({ db, schema: SCHEMA, apply: true, log: () => {} }), BusyError);
+        assert.ok(Date.now() - started < 9000, `${Date.now() - started} ms`);
+      } finally {
+        await holder.rollback();
+      }
+      assert.ok((await rowsOf(waiting.documentId)).every((row) => row.weight === null));
+    });
   });
 
-  describe("report and merge", () => {
+  describe("report", () => {
     let brand;
 
     before(async () => {
@@ -531,7 +783,7 @@ describe("tobacco weights on Strapi 5", { skip: SKIP_REASON }, () => {
       return { tobacco50, tobacco100, small, big };
     };
 
-    test("the report finds the pair, shows the differing values and writes an unconfirmed plan with snapshots", async () => {
+    test("the report finds the pair with the values that differ, the names and unpublished changes", async () => {
       const { tobacco50, tobacco100, small, big } = await pair("Apple Tart");
       const report = await reportPairs({ db, schema: SCHEMA });
       const group = report.groups.find((entry) => entry.brand === "Swipe" && entry.flavourKey === "apple tart");
@@ -548,15 +800,14 @@ describe("tobacco weights on Strapi 5", { skip: SKIP_REASON }, () => {
         { id: tobacco50.documentId, value: "light" },
         { id: tobacco100.documentId, value: "medium" },
       ]);
-      const [planned] = buildPlan([group]).groups;
-      assert.equal(planned.confirmed, false);
-      assert.equal(planned.survivor, tobacco100.documentId);
-      assert.deepEqual(planned.products[0].tobacco, {
-        "ru/draft": tobacco50.documentId,
-        "ru/published": tobacco50.documentId,
-        "uk/draft": tobacco50.documentId,
-        "uk/published": tobacco50.documentId,
-      });
+      assert.equal(group.survivor, tobacco100.documentId);
+      assert.ok(group.warnings.some((warning) => warning.startsWith("names differ: ")), JSON.stringify(group.warnings));
+      assert.deepEqual(group.products.map((product) => product.modified), [[], []]);
+
+      await products().update({ documentId: big.documentId, locale: "ru", data: { name: "Swipe Apple Tart ru edited" } });
+      const edited = (await reportPairs({ db, schema: SCHEMA })).groups.find((entry) => entry.flavourKey === "apple tart");
+      assert.deepEqual(edited.products.map((product) => product.modified), [[], ["ru"]]);
+      assert.ok(edited.warnings.includes(`${big.documentId}: unpublished changes in ru`));
     });
 
     test("the report lists stale group keys", async () => {
@@ -568,200 +819,6 @@ describe("tobacco weights on Strapi 5", { skip: SKIP_REASON }, () => {
         stale.some((entry) => entry.kind === "key spans several tobaccos" && entry.locale === "uk" && Number(entry.key) === key),
         JSON.stringify(stale)
       );
-    });
-
-    test("an unconfirmed group is skipped and a confirmed one is merged with every protected field kept", async () => {
-      const { tobacco50, tobacco100, small, big } = await pair("Merge Plum");
-      const twin = await createTobacco("Swipe Merge Plum twin", [50], { strength: "light" });
-      const plan = await planOf([{ survivor: tobacco100, products: [small, big] }]);
-
-      logs = [];
-      const skipped = await mergePlan({ db, schema: SCHEMA, plan: { ...plan, groups: plan.groups.map((g) => ({ ...g, confirmed: false })) }, apply: true, log });
-      assert.deepEqual([skipped.merged, skipped.unconfirmed], [0, 1]);
-
-      const before = [...(await rowsOf(small.documentId)), ...(await rowsOf(big.documentId))];
-      logs = [];
-      const dry = await mergePlan({ db, schema: SCHEMA, plan, log });
-      assert.equal(dry.merged, 1, logs.join("\n"));
-      assert.match(logs.join("\n"), new RegExp(`uk/published \\(row \\d+\\): tobacco ${tobacco50.documentId} \\(row \\d+\\) -> ${tobacco100.documentId}`));
-      assert.deepEqual([...(await rowsOf(small.documentId)), ...(await rowsOf(big.documentId))], before, "a dry run writes nothing");
-
-      logs = [];
-      const applied = await mergePlan({ db, schema: SCHEMA, plan, apply: true, log });
-      assert.deepEqual(applied.errors, [], logs.join("\n"));
-      assert.equal(applied.merged, 1);
-      const output = logs.join("\n");
-      assert.match(output, /(ru|uk)\/(draft|published) \(row \d+\): productOdId \d+ -> \d+/);
-
-      const afterRows = [...(await rowsOf(small.documentId)), ...(await rowsOf(big.documentId))];
-      const kept = ({ id, odId, compositeId, slug, numberOf, stockBase, likes, publishedAt, updatedAt, weight, locale }) => ({
-        id, odId, compositeId, slug, numberOf, stockBase, likes, publishedAt, updatedAt, weight, locale,
-      });
-      assert.deepEqual(afterRows.map(kept), before.map(kept));
-      for (const row of afterRows) {
-        assert.equal(row.tobacco, tobacco100.documentId);
-        assert.equal(row.tobaccoLocale, row.locale);
-        assert.equal(Boolean(row.tobaccoPublished), Boolean(row.publishedAt));
-      }
-      for (const locale of ["uk", "ru"]) {
-        assert.deepEqual(await keysOf(small.documentId, locale), await keysOf(big.documentId, locale), locale);
-      }
-
-      await strapi.documents(TOBACCO).unpublish({ documentId: twin.documentId, locale: "*" });
-      const strip = (shape) => shape.map(({ version, weights: w, tastes }) => ({ version, weights: w, tastes }));
-      assert.deepEqual(strip(await tobaccoShape(tobacco50.documentId)), strip(await tobaccoShape(twin.documentId)), "the same rows and links as Strapi's own unpublish");
-      assert.deepEqual(await tobaccoShape(tobacco50.documentId).then((shape) => shape.map((entry) => entry.version)), ["ru/draft", "uk/draft"]);
-      assert.equal(await orphanLinks(), 0);
-      assert.equal((await strapi.documents(TOBACCO).findOne({ documentId: tobacco50.documentId, locale: "uk" })).name, "Swipe Merge Plum 50");
-
-      const third = await createTobaccoProduct("Swipe Merge Plum 250 гр.", tobacco100, 250, { brand });
-      assert.deepEqual(await keysOf(third.documentId, "uk"), await keysOf(big.documentId, "uk"));
-    });
-
-    test("an incomplete group is rejected and lists the missing product", async () => {
-      const { tobacco100, small, big } = await pair("Partial Kiwi");
-      const extra = await createTobaccoProduct("Swipe Partial Kiwi 250 гр.", tobacco100, 250, { brand });
-      logs = [];
-      const result = await mergePlan({ db, schema: SCHEMA, plan: await planOf([{ survivor: tobacco100, products: [small, big] }]), apply: true, log });
-      assert.equal(result.failed, 1);
-      assert.match(result.errors.join(), new RegExp(`incomplete.*${extra.documentId}`));
-      assert.equal((await rowsOf(small.documentId))[0].tobacco !== tobacco100.documentId, true);
-    });
-
-    test("a key held by a product outside the group is not reused and a fresh one comes from the counter", async () => {
-      const { tobacco100, small, big } = await pair("Collide Lime");
-      const keys = {};
-      for (const locale of ["uk", "ru"]) {
-        const [smallKey] = await keysOf(small.documentId, locale);
-        const [bigKey] = await keysOf(big.documentId, locale);
-        keys[locale] = [smallKey, bigKey];
-      }
-      const outsider = await createTobaccoProduct("Outsider", await createTobacco("Outsider", [50]), 50);
-      await db("products").where({ document_id: outsider.documentId, locale: "uk" }).update({ product_od_id: keys.uk[0] });
-      const hookahProduct = await products().create({
-        locale: "uk",
-        data: {
-          name: "Collide hookah",
-          slug: slugOf("Collide hookah"),
-          price: 1,
-          numberOf: 1,
-          product: [{ __component: "products.hookah", hookah: (await strapi.documents("api::hookah.hookah").create({ locale: "uk", data: { name: "Collide hookah" }, status: "published" })).documentId }],
-        },
-      });
-      await db("products").where({ document_id: hookahProduct.documentId, locale: "uk" }).update({ product_od_id: keys.uk[1] });
-      const counter = async () => Number(JSON.parse((await db("strapi_core_store_settings").where("key", "api_product_last-productOdId").first("value")).value));
-      const issued = await counter();
-
-      logs = [];
-      const result = await mergePlan({ db, schema: SCHEMA, plan: await planOf([{ survivor: tobacco100, products: [small, big] }]), apply: true, log });
-      assert.deepEqual(result.errors, [], logs.join("\n"));
-      const [fresh] = await keysOf(small.documentId, "uk");
-      assert.ok(!keys.uk.includes(fresh), `${fresh} is a fresh key`);
-      assert.equal(fresh, (await counter()));
-      assert.ok(fresh > issued);
-      assert.deepEqual(await keysOf(big.documentId, "uk"), [fresh]);
-      assert.deepEqual(await keysOf(outsider.documentId, "uk"), [keys.uk[0]]);
-      assert.match(logs.join("\n"), new RegExp(`new productOdId ${fresh} for uk`));
-      assert.ok(keys.ru.includes((await keysOf(small.documentId, "ru"))[0]), "ru reuses a free key of the group");
-    });
-
-    test("draft and published versions pointing at different tobaccos abort the group", async () => {
-      const { tobacco50, tobacco100, small, big } = await pair("Split Pear");
-      const other = await createTobacco("Swipe Split Pear other", [50]);
-      const [draftRow] = (await rowsOf(small.documentId)).filter((row) => row.locale === "uk" && !row.publishedAt);
-      const otherDraft = await db("tobaccos").where({ document_id: other.documentId, locale: "uk" }).whereNull("published_at").first("id");
-      const cmp = await db("products_cmps").where({ entity_id: draftRow.id, field: "product" }).first("cmp_id");
-      await db("components_products_tobaccos_tobacco_lnk").where("tobacco_id", cmp.cmp_id).update({ inv_tobacco_id: otherDraft.id });
-      const result = await mergePlan({ db, schema: SCHEMA, plan: await planOf([{ survivor: tobacco100, products: [small, big] }]), apply: true, log: () => {} });
-      assert.equal(result.failed, 1);
-      assert.match(result.errors.join(), /versions point at different tobaccos/);
-      assert.ok(tobacco50.documentId);
-    });
-
-    test("a change after the plan was made aborts the group", async () => {
-      const { tobacco100, small, big } = await pair("Snapshot Fig");
-      const plan = await planOf([{ survivor: tobacco100, products: [small, big] }]);
-      const moved = await createTobacco("Swipe Snapshot Fig moved", [50]);
-      await repoint(small, moved, 50, "uk");
-      const before = await rowsOf(small.documentId);
-      const result = await mergePlan({ db, schema: SCHEMA, plan, apply: true, log: () => {} });
-      assert.equal(result.failed, 1);
-      assert.match(result.errors.join(), /changed since the plan: uk\/draft points at/);
-      assert.deepEqual(await rowsOf(small.documentId), before);
-    });
-
-    test("a hookah component that uses the old tobacco keeps it published", async () => {
-      const { tobacco50, tobacco100, small, big } = await pair("Hookah Cherry");
-      await products().create({
-        locale: "uk",
-        data: {
-          name: "Hookah bundle",
-          slug: slugOf("Hookah bundle"),
-          price: 1,
-          numberOf: 1,
-          previewImage: image.id,
-          product: [{ __component: "products.hookah", tobacco: tobacco50.documentId }],
-        },
-        status: "published",
-      });
-      logs = [];
-      const result = await mergePlan({ db, schema: SCHEMA, plan: await planOf([{ survivor: tobacco100, products: [small, big] }]), apply: true, log });
-      assert.deepEqual(result.errors, [], logs.join("\n"));
-      assert.match(logs.join("\n"), new RegExp(`keep tobacco ${tobacco50.documentId}: still linked from`));
-      const published = await strapi.documents(TOBACCO).findMany({ locale: "uk", status: "published", filters: { documentId: tobacco50.documentId } });
-      assert.equal(published.length, 1);
-    });
-
-    test("a failure after the first writes rolls the whole group back", async () => {
-      const { tobacco50, tobacco100, small, big } = await pair("Rollback Peach");
-      const before = [...(await rowsOf(small.documentId)), ...(await rowsOf(big.documentId))];
-      const tobaccoBefore = await tobaccoShape(tobacco50.documentId);
-      await db.raw(`create or replace function fail_group_key() returns trigger language plpgsql as $$
-        begin
-          if new.document_id = '${small.documentId}' then
-            raise exception 'forced failure';
-          end if;
-          return new;
-        end $$`);
-      await db.raw("create trigger fail_group_key before update on products for each row execute function fail_group_key()");
-      try {
-        logs = [];
-        const plan = await planOf([{ survivor: tobacco100, products: [small, big] }]);
-        const result = await mergePlan({ db, schema: SCHEMA, plan, apply: true, log });
-        assert.equal(result.failed, 1);
-        assert.match(result.errors.join(), /forced failure/);
-        assert.deepEqual(await rowsOf(small.documentId), before.slice(0, 4));
-        assert.deepEqual(await rowsOf(big.documentId), before.slice(4));
-        assert.deepEqual(await tobaccoShape(tobacco50.documentId), tobaccoBefore);
-      } finally {
-        await db.raw("drop trigger if exists fail_group_key on products");
-        await db.raw("drop function if exists fail_group_key()");
-      }
-    });
-
-    test("a dry run simulates groups in order and reports one that needs a tobacco an earlier group unpublished", async () => {
-      const first = await pair("Chain Melon");
-      const second = await pair("Chain Melon Ice");
-      const plan = await planOf([
-        { survivor: first.tobacco100, products: [first.small, first.big] },
-        { survivor: first.tobacco50, products: [second.small, second.big] },
-      ]);
-      logs = [];
-      const result = await mergePlan({ db, schema: SCHEMA, plan, log });
-      assert.equal(result.merged, 1, logs.join("\n"));
-      assert.equal(result.failed, 1);
-      assert.match(result.errors.join(), new RegExp(`survivor ${first.tobacco50.documentId} has no (uk|ru)/published version`));
-      assert.equal((await rowsOf(first.small.documentId))[0].tobacco, first.tobacco50.documentId, "nothing was written");
-    });
-
-    test("a product whose dynamic zone is not one tobacco component aborts the group", async () => {
-      const { tobacco100, small, big } = await pair("Zone Grape");
-      const [draftRow] = (await rowsOf(small.documentId)).filter((row) => row.locale === "uk" && !row.publishedAt);
-      const extra = await db("components_products_tobaccos").insert({}).returning("id");
-      await db("products_cmps").insert({ entity_id: draftRow.id, cmp_id: extra[0].id ?? extra[0], component_type: "products.tobacco", field: "product", order: 2 });
-      const result = await mergePlan({ db, schema: SCHEMA, plan: await planOf([{ survivor: tobacco100, products: [small, big] }]), apply: true, log: () => {} });
-      assert.equal(result.failed, 1);
-      assert.match(result.errors.join(), /dynamic zone has 2 components/);
     });
   });
 });

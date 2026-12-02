@@ -17,6 +17,9 @@ const {
 } = require("./lib/catalog-db");
 
 const USAGE = "node scripts/backfill-tobacco-weights.js [--apply]";
+const LOCK_TIMEOUT = "5s";
+
+class BusyError extends Error {}
 
 const loadWeights = async (trx, schema, tobaccoRowIds) => {
   const t = tablesOf(schema);
@@ -41,13 +44,25 @@ const loadWeights = async (trx, schema, tobaccoRowIds) => {
   return { tobaccoWeights, weightVersions };
 };
 
+const lockedDocuments = async (trx, schema) => {
+  await trx.raw(`set local lock_timeout = '${LOCK_TIMEOUT}'`);
+  const documents = await tobaccoProductDocuments(trx, schema);
+  try {
+    await lockProductDocuments(trx, schema, documents);
+  } catch (error) {
+    if (error?.code === "55P03") {
+      throw new BusyError(`products stayed locked for more than ${LOCK_TIMEOUT}; nothing was written, run it again`);
+    }
+    throw error;
+  }
+  return documents;
+};
+
 const backfillWeights = async ({ db, schema, apply = false, log = console.log }) =>
   db.transaction(
     async (trx) => {
-      if (apply) {
-        await lockProductDocuments(trx, schema, await tobaccoProductDocuments(trx, schema));
-      }
-      const rows = await loadProductRows(trx, schema);
+      const documentIds = apply ? await lockedDocuments(trx, schema) : undefined;
+      const rows = await loadProductRows(trx, schema, { documentIds });
       const users = tobaccoUsers(await loadTobaccoLinks(trx, schema));
       const { tobaccoWeights, weightVersions } = await loadWeights(
         trx,
@@ -108,4 +123,4 @@ if (require.main === module) {
   runCli(main, USAGE);
 }
 
-module.exports = { backfillWeights };
+module.exports = { backfillWeights, BusyError };

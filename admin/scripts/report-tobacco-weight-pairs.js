@@ -1,14 +1,14 @@
 "use strict";
 
 // Read-only: same-flavour products in different weights, stale group keys and skipped products.
-// Usage: node scripts/report-tobacco-weight-pairs.js --out <file.csv|file.md> [--plan <plan.json>] [--locale uk]
+// Usage: node scripts/report-tobacco-weight-pairs.js --out <file.csv|file.md> [--locale uk]
 
 const fs = require("node:fs");
 const path = require("node:path");
 const {
   findPairGroups,
   formatReport,
-  buildPlan,
+  modifiedLocales,
   parseArgs,
   rowProblems,
   snapshotOf,
@@ -19,7 +19,7 @@ const {
 } = require("./lib/tobacco-weights");
 const { connect, tablesOf, assertTables, selectIn, loadProductRows, loadTobaccoLinks, runCli } = require("./lib/catalog-db");
 
-const USAGE = "node scripts/report-tobacco-weight-pairs.js --out <file.csv|file.md> [--plan <plan.json>] [--locale uk]";
+const USAGE = "node scripts/report-tobacco-weight-pairs.js --out <file.csv|file.md> [--locale uk]";
 
 const groupRows = (rows, key) => {
   const map = new Map();
@@ -92,6 +92,7 @@ const describeProducts = (rows, details, locale) =>
       tobaccoDocumentId: main.tobacco?.documentId ?? null,
       tobacco,
       snapshot: snapshotOf(docRows),
+      modified: modifiedLocales(docRows),
       problems,
     };
   });
@@ -117,7 +118,7 @@ const reportPairs = async ({ db, schema, locale = "uk" }) =>
   );
 
 const main = async () => {
-  const args = parseArgs(process.argv.slice(2), { out: "string", plan: "string", locale: "string" });
+  const args = parseArgs(process.argv.slice(2), { out: "string", locale: "string" });
   if (!args.out) {
     throw new UsageError("--out is required");
   }
@@ -140,11 +141,6 @@ const main = async () => {
     console.log(
       `pair groups: ${report.groups.length}, stale group keys: ${report.stale.length}, skipped products: ${report.skipped.length}`
     );
-    if (args.plan) {
-      const plan = buildPlan(report.groups);
-      fs.writeFileSync(args.plan, `${JSON.stringify(plan, null, 2)}\n`);
-      console.log(`plan with ${plan.groups.length} unconfirmed group(s): ${args.plan}`);
-    }
   } finally {
     await db.destroy();
   }

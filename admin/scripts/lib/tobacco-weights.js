@@ -1,9 +1,6 @@
 "use strict";
 
-const { keyCandidates } = require("../../src/api/product/utils/group-key");
-
 const TOBACCO_COMPONENT = "products.tobacco";
-const PLAN_VERSION = 1;
 
 const WEIGHT_UNIT = "(?:\\u0433\\u0440\\u0430\\u043c\\p{L}*|\\u0433\\u0440|\\u0433|grams?|gr|g)";
 const weightPattern = () =>
@@ -11,12 +8,14 @@ const weightPattern = () =>
 
 const versionKey = (locale, published) => `${locale}/${published ? "published" : "draft"}`;
 const isNil = (value) => value === null || value === undefined;
+const unique = (values) => [...new Set(values)];
 
 const weightsInName = (name) =>
-  [...String(name ?? "").matchAll(weightPattern())].map((match) => Number(match[1].replace(",", ".")));
+  unique([...String(name ?? "").matchAll(weightPattern())].map((match) => Number(match[1].replace(",", "."))));
 
 const latinTokens = (text) => text.toLowerCase().match(/[a-z0-9]+/g) ?? [];
 const anyTokens = (text) => text.toLowerCase().match(/[\p{L}\p{N}]+/gu) ?? [];
+const cyrillicTokens = (text) => text.toLowerCase().match(/[\p{Script=Cyrillic}\p{N}]+/gu) ?? [];
 
 const withoutSequence = (tokens, sequence) => {
   if (sequence.length === 0 || sequence.length >= tokens.length) {
@@ -34,10 +33,11 @@ const plainText = (value) =>
   String(value ?? "")
     .normalize("NFKD")
     .replace(/\p{M}/gu, "")
-    .replace(/['’`]/g, "");
+    .replace(/['’`]/g, "")
+    .replace(weightPattern(), " ");
 
 const flavourKey = (name, brandName = "") => {
-  const text = plainText(name).replace(weightPattern(), " ");
+  const text = plainText(name);
   const brand = plainText(brandName);
   const latin = latinTokens(text);
   if (latin.length > 0) {
@@ -46,14 +46,11 @@ const flavourKey = (name, brandName = "") => {
   return withoutSequence(anyTokens(text), anyTokens(brand)).join(" ");
 };
 
+const cyrillicPart = (name) => cyrillicTokens(plainText(name).replace(/[a-z0-9]+/gi, " ")).join(" ");
+
 const isGenericKey = (key, brandName = "") => {
   const brand = plainText(brandName);
-  return (
-    key === "" ||
-    /^[\d\s]+$/.test(key) ||
-    key === latinTokens(brand).join(" ") ||
-    key === anyTokens(brand).join(" ")
-  );
+  return key === "" || /^[\d\s]+$/.test(key) || key === latinTokens(brand).join(" ") || key === anyTokens(brand).join(" ");
 };
 
 const stableJson = (value) => {
@@ -134,8 +131,16 @@ const tobaccoUsers = (links) => {
 };
 
 const decideRow = (row, tobaccoWeights, weightVersions) => {
-  if ((row.weightLinks ?? []).length === 1) {
-    return { action: "keep", weightDocumentId: row.weightLinks[0].documentId };
+  const named = weightsInName(row.name);
+  if (named.length > 1) {
+    return { action: "report", reason: `name has several weights (${named.join("/")})` };
+  }
+  const [existing] = row.weightLinks ?? [];
+  if (existing) {
+    if (named.length === 1 && named[0] !== existing.size) {
+      return { action: "report", reason: `name says ${named[0]} g, product has ${existing.size} g` };
+    }
+    return { action: "keep", size: existing.size };
   }
   const documents = [...new Map((tobaccoWeights ?? []).map((weight) => [weight.documentId, weight])).values()];
   if (documents.length === 0) {
@@ -150,11 +155,10 @@ const decideRow = (row, tobaccoWeights, weightVersions) => {
   if (!weightId) {
     return { action: "report", reason: `weight ${weight.size} has no ${row.published ? "published" : "draft"} version` };
   }
-  const named = weightsInName(row.name);
-  if (named.length > 0 && !named.includes(weight.size)) {
-    return { action: "report", reason: `name says ${named.join("/")} g, tobacco says ${weight.size} g` };
+  if (named.length === 1 && named[0] !== weight.size) {
+    return { action: "report", reason: `name says ${named[0]} g, tobacco says ${weight.size} g` };
   }
-  return { action: "set", weightId, weightDocumentId: weight.documentId, size: weight.size };
+  return { action: "set", weightId, size: weight.size };
 };
 
 // A document is filled completely with one weight or reported as a whole.
@@ -175,18 +179,19 @@ const decideBackfill = ({ rows, tobaccoWeights, weightVersions, users }) => {
       }
       return { row, decision };
     });
-    const needsWeight = decided.some(({ decision }) => decision.action === "set");
-    for (const tobacco of new Set(docRows.map((row) => row.tobacco?.documentId).filter(Boolean))) {
-      const others = [...(users.get(tobacco) ?? [])].filter((id) => id !== documentId);
-      if (needsWeight && others.length > 0) {
-        reasons.push(`tobacco ${tobacco} is also used by ${others.sort().join(", ")}`);
-      }
-    }
-    const weights = new Set(decided.map(({ decision }) => decision.weightDocumentId).filter(Boolean));
-    if (weights.size > 1) {
-      reasons.push(`rows would get different weights (${[...weights].sort().join(", ")})`);
+    const sizes = unique(decided.map(({ decision }) => decision.size).filter((size) => !isNil(size)));
+    if (sizes.length > 1) {
+      reasons.push(`rows would have different weights (${sizes.sort((a, b) => a - b).join(", ")} g)`);
     }
     const sets = decided.filter(({ decision }) => decision.action === "set");
+    if (sets.length > 0) {
+      for (const tobacco of unique(docRows.map((row) => row.tobacco?.documentId).filter(Boolean))) {
+        const others = [...(users.get(tobacco) ?? [])].filter((id) => id !== documentId);
+        if (others.length > 0) {
+          reasons.push(`tobacco ${tobacco} is also used by ${others.sort().join(", ")}`);
+        }
+      }
+    }
     documents.push({
       documentId,
       odId: docRows[0].odId,
@@ -208,14 +213,18 @@ const TOBACCO_FIELDS = {
 
 const tobaccoDifferences = (tobaccos) =>
   Object.entries(TOBACCO_FIELDS)
-    .map(([field, read]) => ({ field, values: [...tobaccos.entries()].map(([id, tobacco]) => ({ id, value: read(tobacco) })) }))
+    .map(([field, read]) => ({
+      field,
+      values: [...tobaccos.entries()].map(([id, tobacco]) => ({ id, value: read(tobacco) })),
+    }))
     .filter(({ values }) => new Set(values.map(({ value }) => value)).size > 1);
 
 const formatDifferences = (differences) =>
-  differences.map(({ field, values }) => `${field}: ${values.map(({ id, value }) => `${id}=${value}`).join(" | ")}`).join("; ");
+  differences
+    .map(({ field, values }) => `${field}: ${values.map(({ id, value }) => `${id}=${value}`).join(" | ")}`)
+    .join("; ");
 
-const tobaccoScore = (tobacco) =>
-  (isBlank(parseJson(tobacco.tasteChart)) ? 0 : 1) + new Set(tobacco.tastes ?? []).size;
+const tobaccoScore = (tobacco) => (isBlank(parseJson(tobacco.tasteChart)) ? 0 : 1) + new Set(tobacco.tastes ?? []).size;
 
 const suggestSurvivor = (products) => {
   const candidates = new Map();
@@ -246,9 +255,15 @@ const groupWarnings = (group, users) => {
   if (group.differences.length > 0) {
     warnings.push(`taste data differs (${group.differences.map(({ field }) => field).join(", ")})`);
   }
+  if (new Set(products.map((product) => cyrillicPart(product.name))).size > 1) {
+    warnings.push(`names differ: ${products.map((product) => `"${product.name}"`).join(" | ")}`);
+  }
   for (const product of products) {
     if (new Set(Object.values(product.snapshot)).size > 1) {
       warnings.push(`${product.documentId}: versions point at different tobaccos`);
+    }
+    if (product.modified.length > 0) {
+      warnings.push(`${product.documentId}: unpublished changes in ${product.modified.join(", ")}`);
     }
   }
   const members = new Set(products.map((product) => product.documentId));
@@ -299,6 +314,17 @@ const findPairGroups = (products, users = new Map()) => {
     .sort((a, b) => a.brand.localeCompare(b.brand) || a.flavourKey.localeCompare(b.flavourKey));
 };
 
+const describeMembers = (members) =>
+  [...groupBy(members, (row) => row.documentId).entries()]
+    .map(
+      ([documentId, docRows]) =>
+        `${docRows[0].odId} ${documentId} key=${unique(docRows.map((row) => row.productOdId)).join("/")} tobacco=${unique(
+          docRows.map((row) => row.tobacco.documentId)
+        ).join("/")}`
+    )
+    .sort();
+
+// Per locale: one key over several tobacco entries, or one tobacco entry under several keys.
 const staleGroupKeys = (rows) => {
   const stale = [];
   const linked = rows.filter((row) => row.tobacco);
@@ -306,15 +332,13 @@ const staleGroupKeys = (rows) => {
     linked.filter((row) => !isNil(row.productOdId)),
     (row) => `${row.locale}\u0000${row.productOdId}`
   )) {
-    const tobaccos = new Set(members.map((row) => row.tobacco.documentId));
-    if (tobaccos.size > 1) {
+    if (new Set(members.map((row) => row.tobacco.documentId)).size > 1) {
       const [locale, key] = id.split("\u0000");
       stale.push({ kind: "key spans several tobaccos", locale, key, members: describeMembers(members) });
     }
   }
   for (const [id, members] of groupBy(linked, (row) => `${row.locale}\u0000${row.tobacco.documentId}`)) {
-    const keys = new Set(members.map((row) => row.productOdId ?? null));
-    if (keys.size > 1) {
+    if (new Set(members.map((row) => row.productOdId ?? null)).size > 1) {
       const [locale, tobacco] = id.split("\u0000");
       stale.push({ kind: "tobacco under several keys", locale, tobacco, members: describeMembers(members) });
     }
@@ -322,29 +346,37 @@ const staleGroupKeys = (rows) => {
   return stale;
 };
 
-const describeMembers = (members) =>
-  [...groupBy(members, (row) => row.documentId).entries()]
-    .map(
-      ([documentId, docRows]) =>
-        `${docRows[0].odId} ${documentId} key=${[...new Set(docRows.map((row) => row.productOdId))].join("/")} tobacco=${[
-          ...new Set(docRows.map((row) => row.tobacco.documentId)),
-        ].join("/")}`
-    )
+const snapshotOf = (rows) =>
+  Object.fromEntries(
+    [...rows]
+      .sort((a, b) => versionKey(a.locale, a.published).localeCompare(versionKey(b.locale, b.published)))
+      .map((row) => [versionKey(row.locale, row.published), row.tobacco?.documentId ?? null])
+  );
+
+const modifiedLocales = (rows) =>
+  [...groupBy(rows, (row) => row.locale).entries()]
+    .filter(([, versions]) => {
+      const draft = versions.find((row) => !row.published);
+      const published = versions.find((row) => row.published);
+      return draft && published && new Date(draft.updatedAt).getTime() > new Date(published.updatedAt).getTime();
+    })
+    .map(([locale]) => locale)
     .sort();
 
 const PAIR_COLUMNS = [
   ["group", (group, product, index) => index + 1],
   ["brand", (group) => group.brand],
   ["flavour_key", (group) => group.flavourKey],
-  ["od_id", (group, product) => product.odId],
+  ["suggested_survivor", (group) => group.survivor ?? ""],
   ["product_document_id", (group, product) => product.documentId],
+  ["od_id", (group, product) => product.odId],
   ["name", (group, product) => product.name],
   ["status", (group, product) => product.status],
   ["weight", (group, product) => product.weight ?? ""],
   ["weight_source", (group, product) => product.weightSource ?? ""],
   ["tobacco_document_id", (group, product) => product.tobaccoDocumentId ?? ""],
   ["tobacco_name", (group, product) => product.tobacco?.name ?? ""],
-  ["suggested_survivor", (group, product) => (product.tobaccoDocumentId === group.survivor ? "yes" : "")],
+  ["draft_modified", (group, product) => product.modified.join(" ") || "no"],
   ["tobacco_differences", (group) => formatDifferences(group.differences)],
   ["warnings", (group) => group.warnings.join("; ")],
 ];
@@ -391,186 +423,6 @@ const formatReport = ({ groups, stale, skipped }, format) => {
   return { pairs: `${pairs}\n`, stale: `${staleTable}\n`, skipped: `${skippedTable}\n` };
 };
 
-const buildPlan = (groups, generatedAt = new Date().toISOString()) => ({
-  version: PLAN_VERSION,
-  generatedAt,
-  groups: groups
-    .filter((group) => group.survivor && !group.warnings.includes("already one tobacco entry"))
-    .map((group) => ({
-      label: `${group.brand} / ${group.flavourKey}`,
-      confirmed: false,
-      survivor: group.survivor,
-      warnings: group.warnings,
-      products: group.products.map((product) => ({
-        documentId: product.documentId,
-        odId: product.odId,
-        name: product.name,
-        weight: product.weight ?? null,
-        tobacco: product.snapshot,
-      })),
-    })),
-});
-
-const validatePlan = (plan) => {
-  const errors = [];
-  if (!plan || typeof plan !== "object" || plan.version !== PLAN_VERSION || !Array.isArray(plan.groups)) {
-    return [`the plan must be an object with "version": ${PLAN_VERSION} and a "groups" array`];
-  }
-  const seenProducts = new Map();
-  const seenSurvivors = new Map();
-  plan.groups.forEach((group, index) => {
-    const at = `group ${index + 1}${group?.label ? ` (${group.label})` : ""}`;
-    if (typeof group?.confirmed !== "boolean") {
-      errors.push(`${at}: "confirmed" must be true or false`);
-    }
-    if (typeof group?.survivor !== "string" || group.survivor.trim() === "") {
-      errors.push(`${at}: survivor must be a tobacco documentId`);
-    } else if (seenSurvivors.has(group.survivor)) {
-      errors.push(`${at}: survivor ${group.survivor} is also used by group ${seenSurvivors.get(group.survivor)}`);
-    } else {
-      seenSurvivors.set(group.survivor, index + 1);
-    }
-    if (!Array.isArray(group?.products) || group.products.length === 0) {
-      errors.push(`${at}: products must be a non-empty array`);
-      return;
-    }
-    for (const product of group.products) {
-      const id = product?.documentId;
-      if (typeof id !== "string" || id.trim() === "") {
-        errors.push(`${at}: every product needs a documentId`);
-        continue;
-      }
-      const snapshot = product.tobacco;
-      if (
-        !snapshot ||
-        typeof snapshot !== "object" ||
-        Object.keys(snapshot).length === 0 ||
-        Object.entries(snapshot).some(
-          ([version, tobacco]) => !/^[a-z-]+\/(draft|published)$/i.test(version) || !(tobacco === null || typeof tobacco === "string")
-        )
-      ) {
-        errors.push(`${at}: product ${id} needs a "tobacco" snapshot like {"uk/draft": "<tobacco documentId>"}`);
-      }
-      if (seenProducts.has(id)) {
-        errors.push(`${at}: product ${id} is also listed in group ${seenProducts.get(id)}`);
-      } else {
-        seenProducts.set(id, index + 1);
-      }
-    }
-  });
-  return errors;
-};
-
-const snapshotOf = (rows) =>
-  Object.fromEntries(
-    [...rows]
-      .sort((a, b) => versionKey(a.locale, a.published).localeCompare(versionKey(b.locale, b.published)))
-      .map((row) => [versionKey(row.locale, row.published), row.tobacco?.documentId ?? null])
-  );
-
-const snapshotDifferences = (expected, actual) => {
-  const differences = [];
-  for (const version of new Set([...Object.keys(expected), ...Object.keys(actual)])) {
-    if (!(version in actual)) {
-      differences.push(`${version} is gone`);
-    } else if (!(version in expected)) {
-      differences.push(`${version} is new`);
-    } else if (expected[version] !== actual[version]) {
-      differences.push(`${version} points at ${actual[version] ?? "nothing"}, the plan says ${expected[version] ?? "nothing"}`);
-    }
-  }
-  return differences;
-};
-
-// `key: null` in `keys` means no key of the group is free and a new one must be issued.
-const planMerge = ({ group, productRows, survivorRows, users, outsideKeys, oldTobaccoRows, outsideLinks }) => {
-  const errors = [];
-  const listed = new Map(group.products.map((product) => [product.documentId, product]));
-  const byDocument = groupBy(productRows, (row) => row.documentId);
-  for (const documentId of listed.keys()) {
-    if (!byDocument.has(documentId)) {
-      errors.push(`product ${documentId} not found`);
-    }
-  }
-  if (survivorRows.length === 0) {
-    errors.push(`survivor tobacco ${group.survivor} not found`);
-  }
-
-  for (const [documentId, rows] of byDocument) {
-    const differences = snapshotDifferences(listed.get(documentId)?.tobacco ?? {}, snapshotOf(rows));
-    if (differences.length > 0) {
-      errors.push(`product ${documentId} changed since the plan: ${differences.join("; ")}`);
-    }
-    const tobaccos = new Set(rows.map((row) => row.tobacco?.documentId ?? null));
-    if (tobaccos.size > 1) {
-      errors.push(`product ${documentId}: versions point at different tobaccos (${[...tobaccos].join(", ")})`);
-    }
-    for (const row of rows) {
-      const problems = rowProblems(row);
-      if (problems.length > 0) {
-        errors.push(`product ${documentId} ${versionKey(row.locale, row.published)}: ${problems.join(", ")}`);
-      } else if ((row.weightLinks ?? []).length === 0) {
-        errors.push(`product ${documentId} ${versionKey(row.locale, row.published)} has no weight; run the backfill first`);
-      }
-    }
-  }
-
-  const replaced = new Set(productRows.map((row) => row.tobacco?.documentId).filter((id) => id && id !== group.survivor));
-  const missing = new Set();
-  for (const tobacco of [group.survivor, ...replaced]) {
-    for (const documentId of users.get(tobacco) ?? []) {
-      if (!listed.has(documentId)) {
-        missing.add(documentId);
-      }
-    }
-  }
-  if (missing.size > 0) {
-    errors.push(`the group is incomplete; these products also use its tobaccos: ${[...missing].sort().join(", ")}`);
-  }
-
-  const survivorByVersion = new Map(survivorRows.map((row) => [versionKey(row.locale, row.published), row]));
-  const relinks = [];
-  for (const row of productRows) {
-    const target = survivorByVersion.get(versionKey(row.locale, row.published));
-    if (!target) {
-      errors.push(`survivor ${group.survivor} has no ${versionKey(row.locale, row.published)} version for product ${row.documentId}`);
-      continue;
-    }
-    if (row.tobacco && row.tobacco.rowId !== target.id) {
-      relinks.push({ row, linkId: row.tobaccoLinks[0].linkId, from: row.tobacco, to: target });
-    }
-  }
-
-  const keys = [];
-  for (const [locale, rows] of groupBy(productRows, (row) => row.locale)) {
-    const taken = outsideKeys.get(locale) ?? new Set();
-    const free = keyCandidates(rows.map((row) => row.productOdId)).filter((key) => !taken.has(key));
-    keys.push({ locale, key: free[0] ?? null, rows });
-  }
-  keys.sort((a, b) => a.locale.localeCompare(b.locale));
-
-  const unpublish = [];
-  const keep = [];
-  for (const documentId of [...replaced].sort()) {
-    const rows = oldTobaccoRows.filter((row) => row.documentId === documentId);
-    const links = outsideLinks.get(documentId) ?? 0;
-    const published = rows.filter((row) => row.published);
-    const drafts = new Set(rows.filter((row) => !row.published).map((row) => row.locale));
-    const orphans = published.filter((row) => !drafts.has(row.locale)).map((row) => row.locale);
-    if (links > 0) {
-      keep.push({ documentId, reason: `still linked from ${links} other component(s)` });
-    } else if (published.length === 0) {
-      keep.push({ documentId, reason: "not published" });
-    } else if (orphans.length > 0) {
-      keep.push({ documentId, reason: `no draft in ${orphans.join(", ")}; unpublish it in the admin` });
-    } else {
-      unpublish.push({ documentId, rows: published });
-    }
-  }
-
-  return { errors, relinks, keys, unpublish, keep };
-};
-
 class UsageError extends Error {}
 
 const parseArgs = (argv, spec, { positional = 0 } = {}) => {
@@ -588,11 +440,10 @@ const parseArgs = (argv, spec, { positional = 0 } = {}) => {
       continue;
     }
     const [name, inline] = arg.slice(2).split(/=(.*)/s, 2);
-    const type = spec[name];
-    if (!type) {
+    if (!Object.hasOwn(spec, name)) {
       throw new UsageError(`unknown flag: --${name}`);
     }
-    if (type === "boolean") {
+    if (spec[name] === "boolean") {
       if (inline !== undefined) {
         throw new UsageError(`--${name} takes no value`);
       }
@@ -608,19 +459,27 @@ const parseArgs = (argv, spec, { positional = 0 } = {}) => {
   return args;
 };
 
-const SECRET_KEYS = ["DATABASE_URL", "DATABASE_HOST", "DATABASE_USERNAME", "DATABASE_PASSWORD", "PGHOST", "PGUSER", "PGPASSWORD"];
+const SECRET_KEYS = [
+  "DATABASE_URL",
+  "DATABASE_HOST",
+  "DATABASE_NAME",
+  "DATABASE_USERNAME",
+  "DATABASE_PASSWORD",
+  "PGHOST",
+  "PGDATABASE",
+  "PGUSER",
+  "PGPASSWORD",
+];
 
 const safeErrorMessage = (error, env = process.env) => {
   let text = `${error?.code ? `${error.code}: ` : ""}${error?.message ?? String(error)}`;
-  const secrets = new Set();
-  for (const key of SECRET_KEYS) {
-    if (env[key]) {
-      secrets.add(env[key]);
-    }
+  const secrets = new Set(SECRET_KEYS.map((key) => env[key]).filter(Boolean));
+  if (env.DATABASE_SCHEMA && env.DATABASE_SCHEMA !== "public") {
+    secrets.add(env.DATABASE_SCHEMA);
   }
   if (env.DATABASE_URL && URL.canParse(env.DATABASE_URL)) {
     const url = new URL(env.DATABASE_URL);
-    for (const part of [url.hostname, url.username, url.password, url.host]) {
+    for (const part of [url.hostname, url.username, url.password, url.host, url.pathname.slice(1)]) {
       if (part) secrets.add(decodeURIComponent(part));
     }
   }
@@ -634,11 +493,11 @@ const safeErrorMessage = (error, env = process.env) => {
 
 module.exports = {
   TOBACCO_COMPONENT,
-  PLAN_VERSION,
   UsageError,
   versionKey,
   weightsInName,
   flavourKey,
+  cyrillicPart,
   isGenericKey,
   rowProblems,
   tobaccoUsers,
@@ -647,12 +506,9 @@ module.exports = {
   formatDifferences,
   findPairGroups,
   staleGroupKeys,
-  formatReport,
-  buildPlan,
-  validatePlan,
   snapshotOf,
-  snapshotDifferences,
-  planMerge,
+  modifiedLocales,
+  formatReport,
   parseArgs,
   safeErrorMessage,
 };

@@ -18,10 +18,9 @@ const {
   findPairGroups,
   staleGroupKeys,
   formatReport,
-  buildPlan,
-  validatePlan,
+  cyrillicPart,
+  modifiedLocales,
   snapshotOf,
-  planMerge,
   parseArgs,
   safeErrorMessage,
   UsageError,
@@ -92,6 +91,11 @@ describe("names", () => {
     assert.ok(isGenericKey("", "Swipe"));
     assert.ok(isGenericKey("100", "Swipe"));
     assert.ok(!isGenericKey("apple tart", "Swipe"));
+  });
+
+  test("the Cyrillic part of a name is kept apart for comparison", () => {
+    assert.equal(cyrillicPart("Безтютюнова суміш SWIPE APPLE TART (Яблуневий пиріг) 50 гр."), "безтютюнова суміш яблуневии пиріг");
+    assert.equal(cyrillicPart("Swipe Apple Tart 100 g"), "");
   });
 
   test("names without Latin words fall back to all their words", () => {
@@ -170,7 +174,7 @@ describe("backfill decisions", () => {
   });
 
   test("keeps rows that have a weight", () => {
-    const [document] = decide({ rows: [tobaccoRow({ weightLinks: [{ documentId: "w50", published: false }] })] });
+    const [document] = decide({ rows: [tobaccoRow({ weightLinks: [{ documentId: "w50", size: 50, published: false }] })] });
     assert.deepEqual(document.sets, []);
     assert.equal(document.kept, 1);
     assert.deepEqual(document.reasons, []);
@@ -190,7 +194,7 @@ describe("backfill decisions", () => {
     ]);
     const [document] = decide({ rows, tobaccoWeights });
     assert.deepEqual(document.sets, []);
-    assert.match(document.reasons.join(), /different weights \(w100, w50\)/);
+    assert.match(document.reasons.join(), /rows would have different weights \(50, 100 g\)/);
   });
 
   test("reports the whole document when one row cannot be set", () => {
@@ -212,6 +216,32 @@ describe("backfill decisions", () => {
     assert.match(named.reasons.join(), /name says 50 g, tobacco says 100 g/);
     const [unnamed] = decide({ rows: [tobaccoRow({ name: "Swipe Apple Tart" })], tobaccoWeights: weights(11, { documentId: "w100", size: 100 }) });
     assert.equal(unnamed.sets.length, 1);
+  });
+
+  test("compares weight sizes and checks the name against a weight the product already has", () => {
+    const published = { rowId: 12, documentId: "t50", locale: "uk", published: true };
+    const rows = [
+      tobaccoRow({ name: "Swipe Apple Tart", weightLinks: [{ documentId: "w100", size: 100, published: false }] }),
+      tobaccoRow({ id: 2, name: "Swipe Apple Tart", published: true, tobacco: published }),
+    ];
+    const tobaccoWeights = new Map([[12, [{ documentId: "w50", size: 50 }]]]);
+    const [mixed] = decide({ rows, tobaccoWeights });
+    assert.deepEqual(mixed.sets, []);
+    assert.match(mixed.reasons.join(), /rows would have different weights \(50, 100 g\)/);
+
+    const contradicted = [
+      tobaccoRow({ weightLinks: [{ documentId: "w100", size: 100, published: false }] }),
+      tobaccoRow({ id: 2, published: true, tobacco: published }),
+    ];
+    const [named] = decide({ rows: contradicted, tobaccoWeights });
+    assert.deepEqual(named.sets, [], "the other rows are not filled either");
+    assert.match(named.reasons.join(), /uk\/draft: name says 50 g, product has 100 g/);
+  });
+
+  test("reports a name with more than one weight as ambiguous", () => {
+    const [document] = decide({ rows: [tobaccoRow({ name: "Swipe Apple Tart 50 g / 100 g" })] });
+    assert.deepEqual(document.sets, []);
+    assert.match(document.reasons.join(), /name has several weights \(50\/100\)/);
   });
 
   test("reports tobaccos with no or several weights and rows with problems", () => {
@@ -236,6 +266,7 @@ const product = (overrides) => ({
   tobaccoDocumentId: "t",
   tobacco: { name: "t", tasteChart: null, strength: "light", tastes: [] },
   snapshot: { "uk/draft": "t", "uk/published": "t" },
+  modified: [],
   problems: [],
   ...overrides,
 });
@@ -270,7 +301,10 @@ describe("pair matching", () => {
       { field: "tastes", values: [{ id: "t50", value: "Apple" }, { id: "t100", value: "Apple, Pie" }] },
       { field: "strength", values: [{ id: "t50", value: "light" }, { id: "t100", value: "medium" }] },
     ]);
-    assert.deepEqual(group.warnings, ["taste data differs (tastes, strength)"]);
+    assert.deepEqual(group.warnings, [
+      "taste data differs (tastes, strength)",
+      `names differ: "${swipe50.name}" | "${swipe100.name}"`,
+    ]);
     assert.equal(group.survivor, "t100");
   });
 
@@ -283,38 +317,25 @@ describe("pair matching", () => {
 
   test("warns about a repeated weight, split versions and a third product on a group tobacco", () => {
     const [group] = findPairGroups(
-      [swipe50, { ...swipe100, weight: 50, snapshot: { "uk/draft": "t100", "uk/published": "t50" } }],
+      [
+        swipe50,
+        { ...swipe100, name: "Swipe Apple Tart 100 гр.", weight: 50, modified: ["ru"], snapshot: { "uk/draft": "t100", "uk/published": "t50" } },
+      ],
       new Map([["t50", new Set(["p50", "p-third"])]])
     );
     assert.deepEqual(group.warnings, [
       "same weight twice",
       "taste data differs (tastes, strength)",
+      `names differ: "Swipe Apple Tart 100 гр." | "${swipe50.name}"`,
       "p100: versions point at different tobaccos",
+      "p100: unpublished changes in ru",
       "tobacco t50 is also used by p-third, not in this group",
     ]);
-  });
-
-  test("the plan snapshots every version, starts unconfirmed and carries the warnings", () => {
-    const plan = buildPlan(findPairGroups([swipe50, swipe100]), "2026-12-02T00:00:00.000Z");
-    assert.deepEqual(plan, {
-      version: 1,
-      generatedAt: "2026-12-02T00:00:00.000Z",
-      groups: [
-        {
-          label: "Swipe / apple tart",
-          confirmed: false,
-          survivor: "t100",
-          warnings: ["taste data differs (tastes, strength)"],
-          products: [
-            { documentId: "p50", odId: 10, name: swipe50.name, weight: 50, tobacco: { "uk/draft": "t50", "uk/published": "t50" } },
-            { documentId: "p100", odId: 7, name: swipe100.name, weight: 100, tobacco: { "uk/draft": "t100", "uk/published": "t100" } },
-          ],
-        },
-      ],
-    });
-    assert.deepEqual(validatePlan(plan), []);
-    const merged = buildPlan(findPairGroups([swipe50, { ...swipe100, tobaccoDocumentId: "t50", tobacco: swipe50.tobacco, snapshot: swipe50.snapshot }]));
-    assert.deepEqual(merged.groups, []);
+    const [same] = findPairGroups([
+      { ...swipe50, name: "Swipe Apple Tart 50 гр." },
+      { ...swipe100, name: "Swipe Apple Tart 100 гр." },
+    ]);
+    assert.ok(!same.warnings.some((warning) => warning.startsWith("names differ")));
   });
 
   test("the report has the pairs, the stale keys and the skipped products", () => {
@@ -324,7 +345,11 @@ describe("pair matching", () => {
     const csv = formatReport({ groups, stale, skipped }, "csv");
     const lines = csv.pairs.trim().split("\n");
     assert.equal(lines.length, 3);
-    assert.match(lines[0], /^group,brand,flavour_key,od_id,product_document_id,name,status,weight,weight_source/);
+    assert.match(
+      lines[0],
+      /^group,brand,flavour_key,suggested_survivor,product_document_id,od_id,name,status,weight,weight_source,tobacco_document_id,tobacco_name,draft_modified,tobacco_differences,warnings$/
+    );
+    assert.match(lines[1], /^1,Swipe,apple tart,t100,p50,10,/);
     assert.match(lines[1], /"tastes: t50=Apple \| t100=Apple, Pie; strength: t50=light \| t100=medium"/);
     assert.equal(csv.stale.trim().split("\n")[1], "key spans several tobaccos,uk,5,a; b");
     assert.equal(csv.skipped.trim().split("\n")[1], "3,p3,x,uk/draft: 0 tobacco links");
@@ -358,129 +383,6 @@ describe("pair matching", () => {
   });
 });
 
-describe("plan validation", () => {
-  const group = (overrides) => ({
-    confirmed: true,
-    survivor: "t",
-    products: [{ documentId: "a", tobacco: { "uk/draft": "t" } }],
-    ...overrides,
-  });
-
-  test("accepts a reviewed plan and rejects broken ones", () => {
-    assert.deepEqual(validatePlan({ version: 1, groups: [group()] }), []);
-    assert.match(validatePlan([group()])[0], /"version": 1/);
-    assert.match(validatePlan({ version: 1, groups: [group({ confirmed: "yes" })] })[0], /confirmed/);
-    assert.match(validatePlan({ version: 1, groups: [group({ products: [{ documentId: "a" }] })] })[0], /snapshot/);
-    assert.match(
-      validatePlan({ version: 1, groups: [group({ products: [{ documentId: "a", tobacco: { uk: "t" } }] })] })[0],
-      /snapshot/
-    );
-    assert.match(
-      validatePlan({ version: 1, groups: [group(), group({ survivor: "u" })] })[0],
-      /also listed in group 1/
-    );
-    assert.match(validatePlan({ version: 1, groups: [group(), group({ products: [{ documentId: "b", tobacco: { "uk/draft": "t" } }] })] })[0], /also used by group 1/);
-  });
-});
-
-describe("merge plan", () => {
-  const rows = [
-    tobaccoRow({ weightLinks: [{ documentId: "w50", published: false }] }),
-    tobaccoRow({
-      id: 2,
-      published: true,
-      cmpId: 101,
-      tobaccoLinks: [{ linkId: 201, rowId: 12 }],
-      tobacco: { rowId: 12, documentId: "t50", locale: "uk", published: true },
-      weightLinks: [{ documentId: "w50", published: true }],
-    }),
-    tobaccoRow({
-      id: 4,
-      documentId: "p100",
-      odId: 7,
-      productOdId: 8,
-      cmpId: 103,
-      tobaccoLinks: [{ linkId: 203, rowId: 21 }],
-      tobacco: { rowId: 21, documentId: "t100", locale: "uk", published: false },
-      weightLinks: [{ documentId: "w100", published: false }],
-    }),
-  ];
-  const survivorRows = [
-    { id: 21, locale: "uk", published: false },
-    { id: 22, locale: "uk", published: true },
-  ];
-  const oldTobaccoRows = [
-    { id: 11, documentId: "t50", locale: "uk", published: false },
-    { id: 12, documentId: "t50", locale: "uk", published: true },
-  ];
-  const group = {
-    survivor: "t100",
-    products: [
-      { documentId: "p50", tobacco: { "uk/draft": "t50", "uk/published": "t50" } },
-      { documentId: "p100", tobacco: { "uk/draft": "t100" } },
-    ],
-  };
-  const plan = (overrides = {}) =>
-    planMerge({
-      group,
-      productRows: rows,
-      survivorRows,
-      oldTobaccoRows,
-      users: new Map([
-        ["t50", new Set(["p50"])],
-        ["t100", new Set(["p100"])],
-      ]),
-      outsideKeys: new Map(),
-      outsideLinks: new Map(),
-      ...overrides,
-    });
-
-  test("moves every row to the survivor version of its own locale and status", () => {
-    const result = plan();
-    assert.deepEqual(result.errors, []);
-    assert.deepEqual(
-      result.relinks.map(({ row, linkId, to }) => [row.id, linkId, to.id]),
-      [
-        [1, 200, 21],
-        [2, 201, 22],
-      ]
-    );
-    assert.deepEqual(result.unpublish.map(({ documentId, rows }) => [documentId, rows.map((row) => row.id)]), [["t50", [12]]]);
-    assert.deepEqual(result.keys.map(({ locale, key }) => [locale, key]), [["uk", 5]]);
-  });
-
-  test("skips keys held outside the group and asks for a fresh one when none is free", () => {
-    assert.deepEqual(plan({ outsideKeys: new Map([["uk", new Set([5])]]) }).keys.map(({ key }) => key), [8]);
-    assert.deepEqual(plan({ outsideKeys: new Map([["uk", new Set([5, 8])]]) }).keys.map(({ key }) => key), [null]);
-  });
-
-  test("rejects an incomplete group and lists the missing products", () => {
-    const result = plan({ users: new Map([["t50", new Set(["p50", "p-third"])], ["t100", new Set(["p100", "p-fourth"])]]) });
-    assert.match(result.errors.join(), /incomplete; these products also use its tobaccos: p-fourth, p-third/);
-  });
-
-  test("rejects a snapshot mismatch, a split product, a missing weight and a missing survivor version", () => {
-    const changed = { ...group, products: [{ ...group.products[0], tobacco: { "uk/draft": "t-other", "uk/published": "t50" } }, group.products[1]] };
-    assert.match(plan({ group: changed }).errors.join(), /p50 changed since the plan: uk\/draft points at t50, the plan says t-other/);
-    const split = rows.map((row) => (row.id === 2 ? { ...row, tobacco: { ...row.tobacco, published: false } } : row));
-    assert.match(plan({ productRows: split }).errors.join(), /uk\/published: links the uk\/draft tobacco row/);
-    const noWeight = rows.map((row) => (row.id === 1 ? { ...row, weightLinks: [] } : row));
-    assert.match(plan({ productRows: noWeight }).errors.join(), /run the backfill first/);
-    assert.match(plan({ survivorRows: survivorRows.slice(0, 1) }).errors.join(), /no uk\/published version/);
-    assert.match(plan({ productRows: rows.slice(0, 2) }).errors.join(), /product p100 not found/);
-  });
-
-  test("keeps an old tobacco still linked elsewhere, one without a draft and one not published", () => {
-    assert.deepEqual(plan({ outsideLinks: new Map([["t50", 1]]) }).keep, [{ documentId: "t50", reason: "still linked from 1 other component(s)" }]);
-    assert.match(plan({ oldTobaccoRows: oldTobaccoRows.slice(1) }).keep[0].reason, /no draft in uk/);
-    assert.deepEqual(plan({ oldTobaccoRows: oldTobaccoRows.slice(0, 1) }).keep, [{ documentId: "t50", reason: "not published" }]);
-  });
-
-  test("snapshots list every version", () => {
-    assert.deepEqual(snapshotOf(rows.slice(0, 2)), { "uk/draft": "t50", "uk/published": "t50" });
-  });
-});
-
 describe("command line", () => {
   test("only a bare --apply enables writes", () => {
     assert.deepEqual(parseArgs(["--apply"], { apply: "boolean" }), { positional: [], apply: true });
@@ -496,12 +398,13 @@ describe("command line", () => {
       locale: "ru",
     });
     assert.throws(() => parseArgs(["--out"], { out: "string" }), /--out needs a value/);
+    assert.throws(() => parseArgs(["--constructor"], { apply: "boolean" }), /unknown flag: --constructor/);
+    assert.throws(() => parseArgs(["--toString=x"], { apply: "boolean" }), /unknown flag: --toString/);
   });
 
   test("every script refuses --apply=false before it connects", () => {
     for (const [script, extra] of [
       ["backfill-tobacco-weights.js", []],
-      ["merge-tobacco-weight-pairs.js", ["plan.json"]],
       ["report-tobacco-weight-pairs.js", ["--out", "x.csv"]],
     ]) {
       const run = spawnSync(process.execPath, [join("scripts", script), ...extra, "--apply=false"], {
@@ -538,9 +441,39 @@ describe("command line", () => {
     );
     const message = safeErrorMessage(error, env);
     assert.match(message, /^28P01: /);
+    assert.ok(!safeErrorMessage(new Error('database "shop" does not exist'), env).includes('"shop"'));
     for (const secret of ["shop_user", "s3cret-pass", "dpg-abc123", "10.1.2.3", "postgresql://"]) {
       assert.ok(!message.includes(secret), `${secret} in ${message}`);
     }
+  });
+});
+
+describe("set_product_tobacco registration", () => {
+  const { TOOL_NAME, registerSetProductTobaccoTool } = require("../src/api/product/mcp/set-product-tobacco.js");
+  const strapiWith = (ai) => {
+    const warnings = [];
+    return { warnings, ai, log: { warn: (message) => warnings.push(message) } };
+  };
+
+  test("registers the tool with its input and output schema", () => {
+    const registered = [];
+    const strapi = strapiWith({ mcp: { registerTool: (tool) => registered.push(tool) } });
+    assert.equal(registerSetProductTobaccoTool(strapi), true);
+    const [tool] = registered;
+    assert.equal(tool.name, TOOL_NAME);
+    assert.equal(TOOL_NAME, "set_product_tobacco");
+    assert.deepEqual(tool.auth.policies, [{ action: "plugin::content-manager.explorer.update", subject: "api::product.product" }]);
+    const input = tool.resolveInputSchema();
+    assert.deepEqual(Object.keys(input.shape), ["productDocumentId", "tobaccoDocumentId", "weightDocumentId"]);
+    assert.equal(input.safeParse({ productDocumentId: "p", tobaccoDocumentId: "t" }).success, true);
+    assert.equal(input.safeParse({ productDocumentId: "p" }).success, false);
+    assert.deepEqual(Object.keys(tool.resolveOutputSchema().shape), ["ok", "changed", "message", "productDocumentId", "locales"]);
+  });
+
+  test("warns and goes on when the MCP API is missing", () => {
+    const strapi = strapiWith(undefined);
+    assert.equal(registerSetProductTobaccoTool(strapi), false);
+    assert.match(strapi.warnings[0], /MCP tool set_product_tobacco is not registered/);
   });
 });
 
@@ -551,6 +484,8 @@ describe("project rules", () => {
       ...readdirSync(join(ADMIN, "scripts", "lib")).map((name) => join(ADMIN, "scripts", "lib", name)),
       join(ADMIN, "src/api/product/utils/group-key.js"),
       join(ADMIN, "src/api/product/utils/document-middleware.js"),
+      join(ADMIN, "src/api/product/mcp/set-product-tobacco.js"),
+      join(ADMIN, "src/storefront/mcp-tool.js"),
     ];
     for (const file of files) {
       assert.doesNotMatch(readFileSync(file, "utf8"), /\p{Script=Cyrillic}/u, file);

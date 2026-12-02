@@ -70,6 +70,10 @@ const brands = [
   {
     category: "hookah",
     brand: "aroma"
+  },
+  {
+    category: "hookah",
+    brand: "tiaga"
   }
 ];
 

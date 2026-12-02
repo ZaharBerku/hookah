@@ -7,12 +7,14 @@ import { notFound } from "next/navigation";
 
 import { getBrandTexts } from "@/lib/brandTexts";
 import { listPageText } from "@/lib/listPageText";
+import { getListingRobots } from "@/lib/listingRobots";
 import {
   type ListSearchParams,
   canonicalListPage,
   getInitialProductList
 } from "@/lib/productList";
-import { cachedQuery, getCachedQuery } from "@/lib/server";
+import { requireListingType } from "@/lib/requireListingType";
+import { cachedQuery } from "@/lib/server";
 import { getLocale } from "@/utils/helpers";
 import { replaceS3WithCDN } from "@/utils/helpers/replaceS3WithCDN";
 import { buildAlternates } from "@/utils/seo/alternates";
@@ -28,9 +30,10 @@ export default async function Brand({
   params: { locale: "uk" | "ru"; brand: string; type: string };
   searchParams: ListSearchParams;
 }) {
+  const locale = getLocale(params);
+  await requireListingType(locale, "Accessory", params.type);
   const [{ loading, data }, initialList] = await Promise.all([
-    getCachedQuery({
-      params,
+    cachedQuery({
       query: GET_BRAND_BY_SLUG_QUERY,
       variables: {
         slug: params.brand,
@@ -89,10 +92,12 @@ export async function generateMetadata({
   searchParams: ListSearchParams;
 }) {
   const locale = getLocale(params);
+  await requireListingType(locale, "Accessory", params.type);
   const { data } = await cachedQuery({
     query: GET_BRAND_BY_SLUG_QUERY,
     variables: {
-      slug: params.brand
+      slug: params.brand,
+      slugType: params.type
     }
   });
   if (!data.brands?.data?.length) notFound();
@@ -114,6 +119,12 @@ export async function generateMetadata({
   return {
     title,
     description,
+    robots: await getListingRobots({
+      locale,
+      category: Category.ACCESSORY,
+      type: params.type,
+      brandSlug: params.brand
+    }),
     alternates: buildAlternates(
       locale,
       `accessory/${params.type}/${params.brand}`,

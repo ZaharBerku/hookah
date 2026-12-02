@@ -3,17 +3,16 @@ import { Head } from "@/componets/molecules/Head";
 import { SectionArticles } from "@/componets/organisms/SectionArticles";
 import { SectionFAQ } from "@/componets/organisms/SectionFAQ";
 import { ProductsPage } from "@/componets/pages/ProductsPage";
-import { GET_TYPES_BY_CATEGORY_QUERY } from "@/query/type";
 import { getTranslations } from "next-intl/server";
 
 import { categoryMetadataText } from "@/lib/categoryPrice";
+import { getPopulatedCategoryTypes } from "@/lib/categoryTypes";
 import { listPageText } from "@/lib/listPageText";
 import {
   type ListSearchParams,
   canonicalListPage,
   getInitialProductList
 } from "@/lib/productList";
-import { getCachedQuery } from "@/lib/server";
 import { faqPlainText } from "@/utils/faqText";
 import { getLocale } from "@/utils/helpers";
 import { buildAlternates } from "@/utils/seo/alternates";
@@ -37,14 +36,7 @@ export default async function Coal({
   const tFAQ = await getTranslations({ locale, namespace: "Coal.Main" });
 
   const [{ data, loading }, initialList] = await Promise.all([
-    getCachedQuery({
-      params,
-      query: GET_TYPES_BY_CATEGORY_QUERY,
-      variables: {
-        locale,
-        category: Category.COAL
-      }
-    }),
+    getPopulatedCategoryTypes(locale, Category.COAL),
     getInitialProductList({
       locale: params.locale,
       searchParams,

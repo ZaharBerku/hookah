@@ -1,78 +1,44 @@
 import { MetadataRoute } from "next";
 
+import {
+  getListingTypeMessages,
+  hasTypeBrandDescription
+} from "@/utils/catalog/listingType";
+import { getProductPath } from "@/utils/seo/productPath";
 import { type LastmodIndex, listingEntry } from "@/utils/seo/sitemapLastmod";
 
-const types = [
-  {
-    category: "coal",
-    type: "gorihove",
-    brands: ["gresco"]
-  },
-  {
-    category: "coal",
-    type: "kokosove",
-    brands: [
-      "yahya",
-      "gorilla",
-      "escobar",
-      "coaleco",
-      "phoenix",
-      "tom-coco-gold",
-      "unity",
-      "garden",
-      "ignis"
-    ]
-  },
-  {
-    category: "accessory",
-    type: "kalaudi",
-    brands: ["yahya", "ocean-hookah", "kaloud", "mig"]
-  },
-  {
-    category: "accessory",
-    type: "kolbi",
-    brands: ["yahya", "gorilla"]
-  },
-  {
-    category: "accessory",
-    type: "shhipczi",
-    brands: ["yahya", "gramm", "embery", "gorilla"]
-  },
-  {
-    category: "accessory",
-    type: "shlangi",
-    brands: ["yahya", "hornet", "kaya", "amy", "embery", "paradise"]
-  },
-  {
-    category: "accessory",
-    type: "chasha",
-    brands: ["gorilla", "solaris", "lavart", "embery", "karma", "gusto-bowls"]
-  },
-  {
-    category: "accessory",
-    type: "personalni-mundshtuki",
-    brands: ["yahya", "gusto-bowls", "lavart"]
-  },
-  {
-    category: "accessory",
-    type: "mundshtuki",
-    brands: []
-  },
-  {
-    category: "accessory",
-    type: "ushhilnyuvachi",
-    brands: ["yahya", "hornet", "kaya"]
-  }
-];
+import ruMessages from "../../messages/ru.json";
+import ukMessages from "../../messages/uk.json";
+
+const messages = { uk: ukMessages, ru: ruMessages };
 
 export default function sitemapTypes(
-  index: LastmodIndex
+  index: LastmodIndex,
+  products: { attributes: Parameters<typeof getProductPath>[0] }[]
 ): MetadataRoute.Sitemap {
-  return types.flatMap(({ category, type, brands }) =>
-    [type, ...brands.map((brand) => `${type}/${brand}`)].flatMap((path) =>
-      (["ru", "uk"] as const).map((locale) =>
-        listingEntry(index, locale, `${category}/${path}`, 0.5, "monthly")
-      )
-    )
+  const paths = new Set<string>();
+  for (const { attributes } of products) {
+    const path = getProductPath(attributes);
+    if (path?.length !== 4) continue;
+    paths.add(path.slice(0, 2).join("/"));
+    paths.add(path.slice(0, 3).join("/"));
+  }
+
+  return Array.from(paths).flatMap((path) =>
+    (["ru", "uk"] as const).flatMap((locale) => {
+      const [category, type, brand] = path.split("/");
+      const entry = getListingTypeMessages(
+        messages[locale],
+        category === "coal" ? "Coal" : "Accessory",
+        type
+      );
+      if (
+        !entry ||
+        (brand && category === "accessory" && !hasTypeBrandDescription(entry))
+      ) {
+        return [];
+      }
+      return [listingEntry(index, locale, path, 0.5, "monthly")];
+    })
   );
 }

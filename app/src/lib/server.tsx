@@ -45,9 +45,18 @@ export const fetchCatalogData = async (
 
 const CACHE_OPTIONS = { revalidate: false as const, tags: [CATALOG_CACHE_TAG] };
 
+// Production invalidations do not refresh the Preview Data Cache.
+const previewDeployment =
+  process.env.VERCEL_ENV === "preview"
+    ? process.env.VERCEL_DEPLOYMENT_ID ??
+      process.env.VERCEL_URL ??
+      process.env.VERCEL_GIT_COMMIT_SHA
+    : undefined;
+
 const cacheKey = (parts: string[]) => [
   CATALOG_CACHE_VERSION,
   STRAPI_URL,
+  ...(previewDeployment ? ["preview", previewDeployment] : []),
   ...parts
 ];
 

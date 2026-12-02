@@ -168,33 +168,29 @@ test("every brand in the sitemap has a title and FAQ in both languages", () => {
   }
 });
 
-test("every type brand in the sitemap has a title and FAQ in both languages", () => {
-  const entries = load("app/sitemapTypes.ts", {
-    "@/utils/seo/sitemapLastmod": {
-      listingEntry: (_index, locale, path) => ({ locale, path })
+test("every written type brand has a title and FAQ in both languages", () => {
+  for (const locale of ["uk", "ru"]) {
+    const types = [
+      messages[locale].Coal.Brands,
+      ...Object.values(messages[locale].Accessory.Types).map(
+        ({ Brands }) => Brands ?? {}
+      )
+    ];
+    for (const brands of types) {
+      for (const [slug, texts] of Object.entries(brands)) {
+        if (slug === "description") continue;
+        assert.ok(
+          typeof texts.Metadata?.title === "string" &&
+            texts.Metadata.title.trim(),
+          slug
+        );
+        assert.ok(Array.isArray(texts.faq) && texts.faq.length > 0, slug);
+      }
     }
-  }).default({});
-  const brandPaths = entries.filter(({ path }) => path.split("/").length === 3);
-  assert.ok(brandPaths.some(({ path }) => path === "accessory/shlangi/kaya"));
-  for (const { locale, path } of brandPaths) {
-    const [category, type, brand] = path.split("/");
-    const namespace =
-      category === "coal"
-        ? `Coal.Brands.${brand}`
-        : `Accessory.Types.${type}.Brands.${brand}`;
-    const texts = lookup(messages[locale], namespace);
-    assert.ok(
-      typeof texts?.Metadata?.title === "string" && texts.Metadata.title.trim(),
-      `${locale} ${namespace}`
-    );
-    assert.ok(
-      Array.isArray(texts?.faq) && texts.faq.length > 0,
-      `${locale} ${namespace}`
-    );
   }
 });
 
-test("hose brands have matching menu links, sitemap entries and localized texts", () => {
+test("hose brands have matching menu links and localized texts", () => {
   const brands = [
     ["yahya", "YAHYA"],
     ["hornet", "Hornet"],
@@ -204,12 +200,6 @@ test("hose brands have matching menu links, sitemap entries and localized texts"
     ["paradise", "Paradise"]
   ];
   const path = "accessory/shlangi";
-  const entries = load("app/sitemapTypes.ts", {
-    "@/utils/seo/sitemapLastmod": {
-      listingEntry: (_index, locale, path) => ({ locale, path })
-    }
-  }).default({});
-
   for (const locale of ["uk", "ru"]) {
     const catalog = messages[locale];
     const accessories = catalog.Nav.menu.find(
@@ -224,17 +214,6 @@ test("hose brands have matching menu links, sitemap entries and localized texts"
       hoses.list,
       brands.map(([slug, name]) => ({ name, link: `/${path}/${slug}` }))
     );
-    assert.deepEqual(
-      entries
-        .filter(
-          (entry) =>
-            entry.locale === locale && entry.path.startsWith(`${path}/`)
-        )
-        .map((entry) => entry.path)
-        .sort(),
-      brands.map(([slug]) => `${path}/${slug}`).sort()
-    );
-
     const texts = catalog.Accessory.Types.shlangi.Brands;
     assert.deepEqual(
       Object.keys(texts)

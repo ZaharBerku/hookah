@@ -6,11 +6,13 @@ import { GET_TYPES_BY_SLUG_QUERY } from "@/query/type";
 import { getTranslations } from "next-intl/server";
 
 import { listPageText } from "@/lib/listPageText";
+import { getListingRobots } from "@/lib/listingRobots";
 import {
   type ListSearchParams,
   canonicalListPage,
   getInitialProductList
 } from "@/lib/productList";
+import { requireListingType } from "@/lib/requireListingType";
 import { cachedQuery, getCachedQuery } from "@/lib/server";
 import { checkImageFormat, getLocale } from "@/utils/helpers";
 import { buildAlternates } from "@/utils/seo/alternates";
@@ -26,8 +28,10 @@ export default async function CoalType({
   params: { locale: "uk" | "ru"; type: string };
   searchParams: ListSearchParams;
 }) {
+  const locale = getLocale(params);
+  await requireListingType(locale, "Accessory", params.type);
   const t = await getTranslations({
-    locale: getLocale(params),
+    locale,
     namespace: `Accessory.Types.${params.type}`
   });
 
@@ -81,6 +85,7 @@ export async function generateMetadata({
   searchParams: ListSearchParams;
 }) {
   const locale = getLocale(params);
+  await requireListingType(locale, "Accessory", params.type);
   const t = await getTranslations({
     locale,
     namespace: "Accessory.Types"
@@ -101,6 +106,11 @@ export async function generateMetadata({
   return {
     title,
     description,
+    robots: await getListingRobots({
+      locale,
+      category: Category.ACCESSORY,
+      type: params.type
+    }),
     alternates: buildAlternates(
       locale,
       `accessory/${params.type}`,

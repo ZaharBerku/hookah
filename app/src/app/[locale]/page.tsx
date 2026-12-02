@@ -30,7 +30,7 @@ export default async function HomePageSSG({
 }) {
   const locale = getLocale(params);
   unstable_setRequestLocale(locale);
-  const t = await getTranslations({ locale, namespace: "Metadata" });
+  const t = await getTranslations({ locale, namespace: "Home" });
 
   const { loading, data } = await getCachedQuery({
     params,
@@ -43,7 +43,7 @@ export default async function HomePageSSG({
 
   return (
     <>
-      <h1 className="sr-only">{t("title")}</h1>
+      <h1 className="sr-only">{t("heading")}</h1>
       <HomePage loading={loading} data={data} />
       <SectionFAQ nameTranslations={"Home.Main"} params={params} />
     </>

@@ -7,6 +7,19 @@ const BRAND_SUFFIX = " | Hookah Store";
 
 type ListText = { title: string; description: string };
 
+const appendWithinLimit = (text: string, suffix: string, limit: number) => {
+  const available = limit - suffix.length;
+  if (text.length <= available) return `${text}${suffix}`;
+
+  const prefix = text.slice(0, available - 1);
+  const boundary = prefix.lastIndexOf(" ");
+  const trimmed =
+    text[available - 1] === " " || boundary <= 0
+      ? prefix
+      : prefix.slice(0, boundary);
+  return `${trimmed.trimEnd()}…${suffix}`;
+};
+
 // Page 1 and every filtered URL keep the base texts; only a clean page URL
 // that is its own canonical gets the page number.
 export const listPageText = async (
@@ -20,9 +33,13 @@ export const listPageText = async (
   const suffix = t("pageSuffix", { page });
   return {
     title: title.endsWith(BRAND_SUFFIX)
-      ? `${title.slice(0, -BRAND_SUFFIX.length)} ${suffix}${BRAND_SUFFIX}`
-      : `${title} ${suffix}`,
-    description: `${description} ${suffix}`
+      ? appendWithinLimit(
+          title.slice(0, -BRAND_SUFFIX.length),
+          ` ${suffix}${BRAND_SUFFIX}`,
+          65
+        )
+      : appendWithinLimit(title, ` ${suffix}`, 65),
+    description: appendWithinLimit(description, ` ${suffix}`, 160)
   };
 };
 

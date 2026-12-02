@@ -42,7 +42,7 @@ export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
     ]),
     ...sitemapProducts(products),
     ...sitemapBrands(index),
-    ...sitemapTypes(index),
+    ...sitemapTypes(index, products),
     ...articles
   ];
 }

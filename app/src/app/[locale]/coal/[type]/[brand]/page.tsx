@@ -8,12 +8,14 @@ import { notFound } from "next/navigation";
 
 import { getBrandTexts } from "@/lib/brandTexts";
 import { listPageText } from "@/lib/listPageText";
+import { getListingRobots } from "@/lib/listingRobots";
 import {
   type ListSearchParams,
   canonicalListPage,
   getInitialProductList
 } from "@/lib/productList";
-import { cachedQuery, getCachedQuery } from "@/lib/server";
+import { requireListingType } from "@/lib/requireListingType";
+import { cachedQuery } from "@/lib/server";
 import { faqPlainText } from "@/utils/faqText";
 import { checkImageFormat, getLocale } from "@/utils/helpers";
 import { replaceS3WithCDN } from "@/utils/helpers/replaceS3WithCDN";
@@ -31,10 +33,10 @@ export default async function Brand({
   searchParams: ListSearchParams;
 }) {
   const locale = getLocale(params);
+  await requireListingType(locale, "Coal", params.type);
 
   const [{ loading, data }, initialList] = await Promise.all([
-    getCachedQuery({
-      params,
+    cachedQuery({
       query: GET_BRAND_BY_SLUG_QUERY,
       variables: {
         slug: params.brand,
@@ -45,6 +47,7 @@ export default async function Brand({
       locale: params.locale,
       searchParams,
       category: Category.COAL,
+      type: params.type,
       brandSlug: params.brand
     })
   ]);
@@ -89,6 +92,7 @@ export default async function Brand({
         label={data.brands?.data.at(0)?.attributes?.name}
         slugBrand={params.brand}
         category={Category.COAL}
+        type={params.type}
         defaultPageFilter={"/coal/*"}
       />
       {brandTexts.hasFaq && (
@@ -109,10 +113,12 @@ export async function generateMetadata({
   searchParams: ListSearchParams;
 }) {
   const locale = getLocale(params);
+  await requireListingType(locale, "Coal", params.type);
   const { data } = await cachedQuery({
     query: GET_BRAND_BY_SLUG_QUERY,
     variables: {
-      slug: params.brand
+      slug: params.brand,
+      slugType: params.type
     }
   });
   if (!data.brands?.data?.length) notFound();
@@ -135,6 +141,12 @@ export async function generateMetadata({
   return {
     title,
     description,
+    robots: await getListingRobots({
+      locale,
+      category: Category.COAL,
+      type: params.type,
+      brandSlug: params.brand
+    }),
     alternates: buildAlternates(
       locale,
       `coal/${params.type}/${params.brand}`,

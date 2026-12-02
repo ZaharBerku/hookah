@@ -391,6 +391,9 @@ export const discoverVariables = async (run) => {
     GET_TYPES_BY_CATEGORY_QUERY: unique(
       types.flatMap((t) => t.categories)
     ).flatMap((category) => LOCALES.map((locale) => ({ category, locale }))),
+    GET_POPULATED_TYPES_BY_CATEGORY_QUERY: unique(
+      types.flatMap((t) => t.categories)
+    ).flatMap((category) => LOCALES.map((locale) => ({ category, locale }))),
     GET_TYPES_BY_SLUG_QUERY: types.map((t) => ({ slug: t.slug })),
     GET_FILTER_QUERY: LOCALES.flatMap((locale) =>
       filterPages[locale].map((page) => ({ locale, page }))

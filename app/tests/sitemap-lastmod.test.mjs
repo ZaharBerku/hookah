@@ -150,7 +150,7 @@ test("URLs without a known date have no lastmod instead of the current time", as
   const entries = await sitemap();
   assert.equal(lastmodOf(entries, "/uk/tobacco"), undefined);
   assert.equal(lastmodOf(entries, "/uk/tobacco/molfar"), undefined);
-  assert.equal(lastmodOf(entries, "/uk/accessory/shlangi"), undefined);
+  assert.ok(!entries.some(({ url }) => url === `${BASE}/uk/accessory/shlangi`));
   const now = Date.now();
   for (const { lastModified } of entries) {
     if (lastModified) assert.ok(now - lastModified.getTime() > 60_000);
@@ -280,4 +280,223 @@ test("an empty Strapi answer fails the sitemap without being cached", async (t) 
   const requestsAfterHealthy = requests.length;
   assert.deepEqual(await render(), healthy);
   assert.equal(requests.length, requestsAfterHealthy);
+});
+
+test("the sitemap derives populated subtype and brand paths even without dates", async (t) => {
+  const products = [
+    product({
+      id: "1",
+      category: "accessory",
+      type: "kolbi",
+      brand: "2x2-hookah"
+    }),
+    product({
+      id: "2",
+      category: "accessory",
+      type: "chasha",
+      brand: "2x2-hookah"
+    }),
+    product({
+      id: "3",
+      category: "accessory",
+      type: "chasha",
+      brand: "2x2-hookah"
+    }),
+    product({ id: "4", category: "coal", type: "kokosove", brand: "unity" })
+  ];
+  for (const { attributes } of products) {
+    for (const relation of [
+      attributes.category,
+      attributes.type,
+      attributes.brand
+    ]) {
+      delete relation.data.attributes.updatedAt;
+    }
+  }
+  const { sitemap } = loadSitemap(t, {
+    fetchData: async (query) => ({
+      products: {
+        data:
+          query.definitions[0].name.value === "GetSitemapProducts"
+            ? products
+            : [],
+        meta: { pagination: { pageCount: 1 } }
+      }
+    })
+  });
+  const entries = await sitemap();
+  for (const locale of ["uk", "ru"]) {
+    for (const path of [
+      "accessory/kolbi",
+      "accessory/kolbi/2x2-hookah",
+      "accessory/chasha",
+      "accessory/chasha/2x2-hookah",
+      "coal/kokosove",
+      "coal/kokosove/unity"
+    ]) {
+      const matches = entries.filter(
+        ({ url }) => url === `${BASE}/${locale}/${path}`
+      );
+      assert.equal(matches.length, 1, path);
+      assert.equal(matches[0].lastModified, undefined);
+    }
+    assert.ok(
+      !entries.some(
+        ({ url }) => url === `${BASE}/${locale}/accessory/mundshtuki`
+      )
+    );
+  }
+});
+
+test("subtype sitemap uses only catalog messages to guard listing paths", async (t) => {
+  const products = [
+    product({
+      id: "1",
+      category: "accessory",
+      type: "kolbi",
+      brand: "2x2-hookah"
+    }),
+    product({
+      id: "2",
+      category: "accessory",
+      type: "chasha",
+      brand: "2x2-hookah"
+    }),
+    product({
+      id: "3",
+      category: "accessory",
+      type: "does-not-exist",
+      brand: "2x2-hookah"
+    }),
+    product({ id: "4", category: "coal", type: "list", brand: "unity" }),
+    product({ id: "5", category: "coal", type: "kokosove", brand: "unity" }),
+    product({
+      id: "6",
+      category: "accessory",
+      type: "mundshtuki",
+      brand: "yahya"
+    }),
+    product({ id: "7", category: "coal", type: "gorihove", brand: "gresco" })
+  ];
+  const { sitemap, calls } = loadSitemap(t, {
+    fetchData: async (query) => ({
+      products: {
+        data:
+          query.definitions[0].name.value === "GetSitemapProducts"
+            ? products
+            : [],
+        meta: { pagination: { pageCount: 1 } }
+      }
+    })
+  });
+  const entries = await sitemap();
+  const paths = entries.map(({ url }) => new URL(url).pathname);
+  for (const locale of ["uk", "ru"]) {
+    assert.ok(paths.includes(`/${locale}/accessory/kolbi/2x2-hookah`));
+    assert.ok(paths.includes(`/${locale}/accessory/chasha`));
+    assert.ok(paths.includes(`/${locale}/accessory/chasha/2x2-hookah`));
+    assert.ok(paths.includes(`/${locale}/accessory/mundshtuki`));
+    assert.ok(paths.includes(`/${locale}/coal/gorihove`));
+    assert.ok(paths.includes(`/${locale}/coal/gorihove/gresco`));
+    for (const path of [
+      "accessory/does-not-exist",
+      "accessory/does-not-exist/2x2-hookah",
+      "coal/list",
+      "coal/list/unity",
+      "accessory/mundshtuki/yahya"
+    ]) {
+      assert.ok(!paths.includes(`/${locale}/${path}`), path);
+    }
+    assert.ok(paths.includes(`/${locale}/coal/kokosove/unity`));
+  }
+  const productQuery = calls.find(
+    ({ query }) => query.definitions[0].name.value === "GetSitemapProducts"
+  ).query;
+  const productsSelection =
+    productQuery.definitions[0].selectionSet.selections[0].selectionSet.selections.find(
+      ({ name }) => name.value === "data"
+    ).selectionSet.selections[0].selectionSet.selections;
+  const brandSelection = productsSelection.find(
+    ({ name }) => name.value === "brand"
+  ).selectionSet.selections[0].selectionSet.selections[0].selectionSet
+    .selections;
+  assert.ok(
+    !brandSelection.some(({ name }) => name.value === "types_connection")
+  );
+  assert.equal(calls.length, 2);
+});
+
+test("sitemap preserves newer hookah brands and accessory products independently of written brand messages", async (t) => {
+  const rows = [
+    product({ id: "1-totem", category: "hookah", brand: "totem" }),
+    product({ id: "2-hornet", category: "hookah", brand: "hornet" }),
+    product({
+      id: "3-catalog-only",
+      category: "hookah",
+      brand: "catalog-only-brand"
+    }),
+    product({
+      id: "4-hose",
+      category: "accessory",
+      type: "shlangi",
+      brand: "hornet"
+    }),
+    product({
+      id: "5-seal",
+      category: "accessory",
+      type: "ushhilnyuvachi",
+      brand: "yahya"
+    }),
+    product({
+      id: "6-glass",
+      category: "accessory",
+      type: "kolbi",
+      brand: "2x2-hookah"
+    }),
+    product({
+      id: "7-bowl",
+      category: "accessory",
+      type: "chasha",
+      brand: "2x2-hookah"
+    })
+  ];
+  const { sitemap } = loadSitemap(t, {
+    fetchData: async (query) => ({
+      products: {
+        data:
+          query.definitions[0].name.value === "GetSitemapProducts" ? rows : [],
+        meta: {
+          pagination: {
+            pageCount: 1,
+            total:
+              query.definitions[0].name.value === "GetSitemapProducts"
+                ? rows.length
+                : 0
+          }
+        }
+      }
+    })
+  });
+  const paths = new Set(
+    (await sitemap()).map(({ url }) => new URL(url).pathname)
+  );
+  for (const locale of ["uk", "ru"]) {
+    for (const path of [
+      "hookah/totem",
+      "hookah/totem/1-totem",
+      "hookah/hornet",
+      "hookah/hornet/2-hornet",
+      "hookah/catalog-only-brand/3-catalog-only",
+      "accessory/shlangi",
+      "accessory/shlangi/hornet",
+      "accessory/shlangi/hornet/4-hose",
+      "accessory/ushhilnyuvachi",
+      "accessory/ushhilnyuvachi/yahya",
+      "accessory/ushhilnyuvachi/yahya/5-seal",
+      "accessory/kolbi/2x2-hookah",
+      "accessory/chasha/2x2-hookah"
+    ])
+      assert.ok(paths.has(`/${locale}/${path}`), path);
+    assert.ok(!paths.has(`/${locale}/accessory/mundshtuki`));
+  }
 });

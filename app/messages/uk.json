@@ -1,5 +1,6 @@
 {
   "Home": {
+    "heading": "Магазин кальянів Hookah Store",
     "Header": {
       "Search": {
         "placeholder": "Я шукаю...",
@@ -2165,10 +2166,6 @@
             ]
           },
           {
-            "name": "Мундштуки",
-            "link": "/accessory/mundshtuki"
-          },
-          {
             "name": "Ущільнювачі",
             "link": "/accessory/ushhilnyuvachi",
             "list": [
@@ -2192,7 +2189,7 @@
   },
   "Pagination": {
     "label": "Сторінки каталогу",
-    "pageSuffix": "— сторінка {page}"
+    "pageSuffix": "— стор. {page}"
   },
   "Button": {
     "Buy": {

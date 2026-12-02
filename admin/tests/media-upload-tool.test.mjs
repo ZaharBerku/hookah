@@ -22,12 +22,12 @@ const PNG = Buffer.concat([
 ]);
 const CONTEXT = { userAbility: "ability", user: { id: 1 } };
 
-const fakeStrapi = ({ folders = [], allowed = true, decodes = true, failUpload = false } = {}) => {
+const fakeStrapi = ({ folders = [], allowed = true, decodes = true, faulty = false, failUpload = false } = {}) => {
   const uploads = [];
   const services = {
     "image-manipulation": {
       isImage: async ({ filepath }) => decodes && existsSync(filepath),
-      isFaultyImage: async () => false
+      isFaultyImage: async () => faulty
     },
     upload: {
       upload: async (input, opts) => {
@@ -160,6 +160,12 @@ describe("media_upload_image", () => {
 
   test("refuses an image header that does not decode", async () => {
     const { strapi, uploads } = fakeStrapi({ decodes: false });
+    await assert.rejects(uploadImage(strapi, { base64: JPEG.toString("base64") }, CONTEXT), /decoded/);
+    assert.equal(uploads.length, 0);
+  });
+
+  test("refuses an image that decodes as faulty", async () => {
+    const { strapi, uploads } = fakeStrapi({ faulty: true });
     await assert.rejects(uploadImage(strapi, { base64: JPEG.toString("base64") }, CONTEXT), /decoded/);
     assert.equal(uploads.length, 0);
   });

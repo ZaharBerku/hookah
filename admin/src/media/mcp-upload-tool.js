@@ -92,7 +92,7 @@ const tooLarge = (limit) => new Error(`file is larger than ${Math.round(limit / 
 
 const getOnce = (url, signal) =>
   new Promise((resolve, reject) => {
-    const request = https.get(url, { headers: REQUEST_HEADERS, lookup: publicLookup, signal }, (response) => {
+    const request = https.get(url, { agent: false, headers: REQUEST_HEADERS, lookup: publicLookup, signal }, (response) => {
       const { statusCode = 0, headers } = response;
       if (statusCode >= 300 && statusCode < 400 && headers.location) {
         response.resume();

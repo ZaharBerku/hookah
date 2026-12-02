@@ -1,3 +1,4 @@
+import { Breadcrumb } from "@/componets/molecules/Breadcrumb";
 import { Head } from "@/componets/molecules/Head";
 import { HookahProductPage } from "@/componets/pages/HookahProductPage";
 import { GET_HOOKAH_PRODUCT_BY_COMPOSITE_ID_QUERY } from "@/query/hookah";
@@ -9,6 +10,7 @@ import { getLocale } from "@/utils/helpers";
 import { replaceS3WithCDN } from "@/utils/helpers/replaceS3WithCDN";
 import { withDescriptionHtml } from "@/utils/markdown";
 import { buildAlternates } from "@/utils/seo/alternates";
+import { getBreadcrumbProps } from "@/utils/seo/breadcrumbs";
 import { productMetaDescription } from "@/utils/seo/productDescription";
 import { buildProductJsonLd } from "@/utils/seo/productJsonLd";
 import { getProductPath } from "@/utils/seo/productPath";
@@ -24,7 +26,6 @@ export default async function HookahProduct({
 }) {
   const locale = getLocale(params);
   unstable_setRequestLocale(locale);
-  const t = await getTranslations({ locale, namespace: "Breadcrumb" });
   const tMetadata = await getTranslations({
     locale,
     namespace: "Hookah.Product.Metadata"
@@ -45,7 +46,7 @@ export default async function HookahProduct({
     product.previewImage?.data?.attributes?.url
   );
   const brandName = product.brand?.data?.attributes?.name;
-  const [, slugBrand] = path;
+  const [, slugBrand, id] = path;
   const productUrl = `${process.env.NEXT_PUBLIC_BASE_URL}/${locale}/${path.join("/")}`;
   const jsonLd = buildProductJsonLd({
     product,
@@ -60,40 +61,16 @@ export default async function HookahProduct({
     url: productUrl
   });
 
-  const breadcrumbsJsonLd = {
-    "@context": "https://schema.org",
-    "@type": "BreadcrumbList",
-    itemListElement: [
-      {
-        "@type": "ListItem",
-        position: 1,
-        name: "Головна",
-        item: `${process.env.NEXT_PUBLIC_BASE_URL}/${locale}`
-      },
-      {
-        "@type": "ListItem",
-        position: 2,
-        name: t("hookah"),
-        item: `${process.env.NEXT_PUBLIC_BASE_URL}/${locale}/hookah`
-      },
-      {
-        "@type": "ListItem",
-        position: 3,
-        name: brandName,
-        item: `${process.env.NEXT_PUBLIC_BASE_URL}/${locale}/hookah/${slugBrand}`
-      },
-      {
-        "@type": "ListItem",
-        position: 4,
-        name: product.name,
-        item: productUrl
-      }
-    ]
-  };
-
   return (
     <>
-      <Head structuredData={jsonLd} breadcrumbsJsonLd={breadcrumbsJsonLd} />
+      <Head structuredData={jsonLd} />
+      <Breadcrumb
+        {...await getBreadcrumbProps(getLocale(params), [
+          { slug: "hookah" },
+          { slug: slugBrand, name: brandName },
+          { slug: id, name: product.name }
+        ])}
+      />
       <HookahProductPage
         data={withDescriptionHtml(data.products.data?.at(0))}
         loading={loading}

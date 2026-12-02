@@ -1,11 +1,7 @@
 "use client";
 
 import { Typography } from "@/componets/atoms";
-import {
-  ContactForm,
-  OrderAmountSkeleton,
-  WrapperWithBreadcrumb
-} from "@/componets/organisms";
+import { ContactForm, OrderAmountSkeleton } from "@/componets/organisms";
 import { deleteCookie } from "cookies-next";
 import { useFormik } from "formik";
 import { observer } from "mobx-react-lite";
@@ -221,32 +217,30 @@ const CheckoutPage = observer(({ ordersPaused = false }: CheckoutPageProps) => {
   }, []);
 
   return (
-    <WrapperWithBreadcrumb>
-      <section className="flex flex-col gap-6 w-full">
-        <Typography tag="h1" text={t("CheckOut.contact")} />
-        {paused && (
-          <p
-            role="status"
-            className="rounded-2xl border border-accent-content px-4 py-3 text-sm text-accent-content"
-          >
-            {t("CheckOut.ordersPaused")}
-          </p>
-        )}
-        <form
-          onSubmit={formik.handleSubmit}
-          className="flex gap-6 items-start flex-col lg:flex-row"
+    <section className="flex flex-col gap-6 w-full">
+      <Typography tag="h1" text={t("CheckOut.contact")} />
+      {paused && (
+        <p
+          role="status"
+          className="rounded-2xl border border-accent-content px-4 py-3 text-sm text-accent-content"
         >
-          <ContactForm formik={formik} />
-          <OrderAmount
-            handleCheckout={formik.submitForm}
-            title={t("CheckOut.your-order")}
-            textButton={t("Button.Order.text")}
-            isSubmitting={formik.isSubmitting}
-            hasPendingOrder={hasPendingOrder}
-          />
-        </form>
-      </section>
-    </WrapperWithBreadcrumb>
+          {t("CheckOut.ordersPaused")}
+        </p>
+      )}
+      <form
+        onSubmit={formik.handleSubmit}
+        className="flex gap-6 items-start flex-col lg:flex-row"
+      >
+        <ContactForm formik={formik} />
+        <OrderAmount
+          handleCheckout={formik.submitForm}
+          title={t("CheckOut.your-order")}
+          textButton={t("Button.Order.text")}
+          isSubmitting={formik.isSubmitting}
+          hasPendingOrder={hasPendingOrder}
+        />
+      </form>
+    </section>
   );
 });
 

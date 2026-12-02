@@ -4,7 +4,6 @@ import { Typography } from "@/componets/atoms";
 import { DynamicLinkListList } from "@/componets/molecules";
 import {
   ProductSection,
-  WrapperWithBreadcrumb,
   WrapperProductWithFilter,
   Cards
 } from "@/componets/organisms";
@@ -198,42 +197,40 @@ const ProductsPage: FC<ProductsPageProps> = ({
   }
 
   return (
-    <WrapperWithBreadcrumb>
-      <section className="relative flex flex-col gap-4 w-full">
-        <Typography
-          className="text-xl text-black font-bold select-none"
-          tag="h1"
-          variant="h2"
-          text={label}
-        />
+    <section className="relative flex flex-col gap-4 w-full">
+      <Typography
+        className="text-xl text-black font-bold select-none"
+        tag="h1"
+        variant="h2"
+        text={label}
+      />
 
-        {category && (
-          <DynamicLinkListList
-            list={list}
-            type={type}
-            category={category as CategoryType}
+      {category && (
+        <DynamicLinkListList
+          list={list}
+          type={type}
+          category={category as CategoryType}
+        />
+      )}
+
+      <WrapperProductWithFilter
+        fetchFilterProduct={handleFetchFilterProduct}
+        sortable={sortable}
+        defaultPageFilter={defaultPageFilter}
+      >
+        {isLoadingProducts || !products ? (
+          <Cards />
+        ) : (
+          <ProductSection
+            data={products}
+            fetchPaginationProduct={fetchPaginationProduct}
+            paginationData={paginationMeta}
+            pageHref={pageHref}
+            currentPage={listPage}
           />
         )}
-
-        <WrapperProductWithFilter
-          fetchFilterProduct={handleFetchFilterProduct}
-          sortable={sortable}
-          defaultPageFilter={defaultPageFilter}
-        >
-          {isLoadingProducts || !products ? (
-            <Cards />
-          ) : (
-            <ProductSection
-              data={products}
-              fetchPaginationProduct={fetchPaginationProduct}
-              paginationData={paginationMeta}
-              pageHref={pageHref}
-              currentPage={listPage}
-            />
-          )}
-        </WrapperProductWithFilter>
-      </section>
-    </WrapperWithBreadcrumb>
+      </WrapperProductWithFilter>
+    </section>
   );
 };
 

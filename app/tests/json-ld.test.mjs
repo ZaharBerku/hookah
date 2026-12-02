@@ -29,14 +29,12 @@ test("serialised structured data cannot end its script tag", () => {
 
 test("structured data is rendered as server script tags", () => {
   const faq = { "@type": "FAQPage", name: "faq" };
-  const crumbs = { "@type": "BreadcrumbList", name: "crumbs" };
-  const both = renderToStaticMarkup(
+  const markup = renderToStaticMarkup(
     React.createElement(Head, {
-      structuredData: faq,
-      breadcrumbsJsonLd: crumbs
+      structuredData: faq
     })
   );
-  assert.deepEqual(scripts(both), [faq, crumbs]);
+  assert.deepEqual(scripts(markup), [faq]);
   assert.equal(
     renderToStaticMarkup(
       React.createElement(Head, { structuredData: undefined })

@@ -1,9 +1,10 @@
-import { PageBreadcrumbs } from "@/componets/molecules/PageBreadcrumbs";
+import { Breadcrumb } from "@/componets/molecules/Breadcrumb";
 import { getTranslations } from "next-intl/server";
 import { ReactNode } from "react";
 
 import { type Locale, requireLocale } from "@/utils/helpers/requireLocale";
 import { buildAlternates } from "@/utils/seo/alternates";
+import { getBreadcrumbProps } from "@/utils/seo/breadcrumbs";
 import { INFO_PAGES, InfoPagePath } from "@/utils/seo/infoPages";
 import { SITE_OPEN_GRAPH_IMAGES } from "@/utils/seo/openGraph";
 
@@ -62,22 +63,17 @@ const inlineLinks = {
 };
 
 export async function InfoPage({ locale, path }: InfoPageProps) {
-  const [t, breadcrumb, a11y] = await Promise.all([
-    getTranslations({ locale, namespace: `Pages.${INFO_PAGES[path]}` }),
-    getTranslations({ locale, namespace: "Breadcrumb" }),
-    getTranslations({ locale, namespace: "A11y" })
-  ]);
+  const t = await getTranslations({
+    locale,
+    namespace: `Pages.${INFO_PAGES[path]}`
+  });
   const title = t("title");
   const sections: InfoSection[] = t.raw("sections");
 
   return (
     <>
-      <PageBreadcrumbs
-        label={a11y("breadcrumb")}
-        items={[
-          { name: breadcrumb("home"), path: `/${locale}` },
-          { name: title, path: `/${locale}/${path}` }
-        ]}
+      <Breadcrumb
+        {...await getBreadcrumbProps(locale, [{ slug: path, name: title }])}
       />
       <article className="max-w-3xl space-y-8">
         <h1 className="text-3xl font-bold">{title}</h1>

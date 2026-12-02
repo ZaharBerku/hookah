@@ -5,8 +5,7 @@ import { BrandSkeleton } from "@/componets/molecules/DynamicLinkListList/BrandSk
 import {
   Cards,
   ProductSection,
-  WrapperProductWithFilter,
-  WrapperWithBreadcrumb
+  WrapperProductWithFilter
 } from "@/componets/organisms";
 import clsx from "clsx";
 import { Formik, FormikValues, useFormikContext } from "formik";
@@ -338,40 +337,34 @@ const BrandPage: FC<BrandPageProps> = ({
   }
 
   return (
-    <WrapperWithBreadcrumb
-      getDefaultTextGenerator={(subpath) =>
-        subpath === slugBrand ? label : subpath
-      }
-    >
-      <section className="relative flex flex-col gap-4 w-full">
-        <Typography
-          className="text-xl text-black font-bold"
-          tag="h1"
-          variant="h2"
-          text={label}
-        />
-        {slugBrand === "420" && <DynamicLinkListList list={list} />}
-        {slugBrand === "molfar" && <DynamicLinkListList list={listMolfar} />}
-        {slugBrand === "swipe" && <SwipeWeightList />}
-        <WrapperProductWithFilter
-          fetchFilterProduct={handleFetchFilterProduct}
-          sortable
-          defaultPageFilter={defaultPageFilter}
-        >
-          {isLoadingProducts || !products ? (
-            <Cards />
-          ) : (
-            <ProductSection
-              data={products}
-              fetchPaginationProduct={fetchPaginationProduct}
-              paginationData={paginationMeta}
-              pageHref={pageHref}
-              currentPage={listPage}
-            />
-          )}
-        </WrapperProductWithFilter>
-      </section>
-    </WrapperWithBreadcrumb>
+    <section className="relative flex flex-col gap-4 w-full">
+      <Typography
+        className="text-xl text-black font-bold"
+        tag="h1"
+        variant="h2"
+        text={label}
+      />
+      {slugBrand === "420" && <DynamicLinkListList list={list} />}
+      {slugBrand === "molfar" && <DynamicLinkListList list={listMolfar} />}
+      {slugBrand === "swipe" && <SwipeWeightList />}
+      <WrapperProductWithFilter
+        fetchFilterProduct={handleFetchFilterProduct}
+        sortable
+        defaultPageFilter={defaultPageFilter}
+      >
+        {isLoadingProducts || !products ? (
+          <Cards />
+        ) : (
+          <ProductSection
+            data={products}
+            fetchPaginationProduct={fetchPaginationProduct}
+            paginationData={paginationMeta}
+            pageHref={pageHref}
+            currentPage={listPage}
+          />
+        )}
+      </WrapperProductWithFilter>
+    </section>
   );
 };
 

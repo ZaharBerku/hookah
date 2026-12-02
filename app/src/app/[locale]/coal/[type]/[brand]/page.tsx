@@ -1,3 +1,4 @@
+import { Breadcrumb } from "@/componets/molecules/Breadcrumb";
 import { Head } from "@/componets/molecules/Head";
 import { SectionFAQ } from "@/componets/organisms/SectionFAQ";
 import { BrandPage } from "@/componets/pages/BrandPage";
@@ -17,6 +18,7 @@ import { faqPlainText } from "@/utils/faqText";
 import { checkImageFormat, getLocale } from "@/utils/helpers";
 import { replaceS3WithCDN } from "@/utils/helpers/replaceS3WithCDN";
 import { buildAlternates } from "@/utils/seo/alternates";
+import { getBreadcrumbProps } from "@/utils/seo/breadcrumbs";
 import { Category } from "@/utils/types";
 
 export const dynamic = "force-dynamic";
@@ -29,10 +31,6 @@ export default async function Brand({
   searchParams: ListSearchParams;
 }) {
   const locale = getLocale(params);
-  const tBreadcrumb = await getTranslations({
-    locale,
-    namespace: "Breadcrumb"
-  });
 
   const [{ loading, data }, initialList] = await Promise.all([
     getCachedQuery({
@@ -54,7 +52,6 @@ export default async function Brand({
   if (!data.brands?.data?.length) notFound();
 
   const brandName = data.brands.data?.at(0)?.attributes?.name;
-  const slugBrand = data.brands.data.at(0)?.attributes?.slug;
   const brandTexts = await getBrandTexts(
     locale,
     `Coal.Brands.${params.brand}`,
@@ -76,42 +73,15 @@ export default async function Brand({
     mainEntity
   };
 
-  const breadcrumbsJsonLd = {
-    "@context": "https://schema.org",
-    "@type": "BreadcrumbList",
-    itemListElement: [
-      {
-        "@type": "ListItem",
-        position: 1,
-        name: "Головна",
-        item: `${process.env.NEXT_PUBLIC_BASE_URL}/${locale}`
-      },
-      {
-        "@type": "ListItem",
-        position: 2,
-        name: tBreadcrumb("coal"),
-        item: `${process.env.NEXT_PUBLIC_BASE_URL}/${locale}/coal`
-      },
-      {
-        "@type": "ListItem",
-        position: 3,
-        name: tBreadcrumb(params.type),
-        item: `${process.env.NEXT_PUBLIC_BASE_URL}/${locale}/coal/${params.type}`
-      },
-      {
-        "@type": "ListItem",
-        position: 4,
-        name: brandName,
-        item: `${process.env.NEXT_PUBLIC_BASE_URL}/${locale}/coal/${params.type}/${slugBrand}`
-      }
-    ]
-  };
-
   return (
     <>
-      <Head
-        structuredData={brandTexts.hasFaq ? faqSchema : undefined}
-        breadcrumbsJsonLd={breadcrumbsJsonLd}
+      <Head structuredData={brandTexts.hasFaq ? faqSchema : undefined} />
+      <Breadcrumb
+        {...await getBreadcrumbProps(getLocale(params), [
+          { slug: "coal" },
+          { slug: params.type },
+          { slug: params.brand, name: brandName }
+        ])}
       />
       <BrandPage
         initialList={initialList}

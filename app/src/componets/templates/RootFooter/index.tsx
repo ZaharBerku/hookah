@@ -58,21 +58,26 @@ const RootFooter: FC<RootFooterProps> = async ({ params }) => {
             />
           </div>
         </div>
-        <List className="flex flex-col lg:flex-row lg:flex-wrap lg:gap-3 items-start">
-          {t.raw("menu").map((item: NavListType, index: number) => (
-            <List.Item key={index}>
-              <Button
-                color="transparent"
-                className="text-white text-base text-left hover:text-primary-hover"
-                positionText="center-left"
-                href={item.link}
-                as={"link"}
-              >
-                {item.name}
-              </Button>
-            </List.Item>
-          ))}
-        </List>
+        <div>
+          <h2 className="font-bold text-lg text-white">
+            {t("footerCatalog.title")}
+          </h2>
+          <List className="flex flex-col lg:flex-row lg:flex-wrap lg:gap-3 items-start">
+            {t.raw("menu").map((item: NavListType, index: number) => (
+              <List.Item key={index}>
+                <Button
+                  color="transparent"
+                  className="text-white text-base text-left hover:text-primary-hover"
+                  positionText="center-left"
+                  href={item.link}
+                  as={"link"}
+                >
+                  {item.name}
+                </Button>
+              </List.Item>
+            ))}
+          </List>
+        </div>
         <div>
           <h2 className="font-bold text-lg text-white">
             {t("footerInfo.title")}

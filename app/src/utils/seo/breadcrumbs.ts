@@ -1,0 +1,53 @@
+import { getTranslations } from "next-intl/server";
+
+import type { Locale } from "@/utils/helpers/requireLocale";
+
+interface BreadcrumbSegment {
+  slug: string;
+  name?: string;
+}
+
+interface MenuItem {
+  name: string;
+  link: string;
+  list?: MenuItem[];
+}
+
+export interface BreadcrumbProps {
+  label: string;
+  items: { name: string; path: string }[];
+}
+
+const catalogSections = ["hookah", "tobacco", "coal", "accessory"];
+
+export async function getBreadcrumbProps(
+  locale: Locale,
+  segments: BreadcrumbSegment[]
+): Promise<BreadcrumbProps> {
+  const [t, a11y] = await Promise.all([
+    getTranslations({ locale, namespace: "Breadcrumb" }),
+    getTranslations({ locale, namespace: "A11y" })
+  ]);
+
+  let menu: MenuItem[] = [];
+  if (catalogSections.includes(segments[0]?.slug)) {
+    const nav = await getTranslations({ locale, namespace: "Nav" });
+    menu = nav.raw("menu");
+  }
+
+  let path = "";
+  const items = [
+    { name: t("home"), path: `/${locale}` },
+    ...segments.map(({ slug, name }) => {
+      path += `/${slug}`;
+      const item = menu.find(({ link }) => link === path);
+      menu = item?.list ?? [];
+      return {
+        name: name ?? item?.name ?? t(slug),
+        path: `/${locale}${path}`
+      };
+    })
+  ];
+
+  return { label: a11y("breadcrumb"), items };
+}

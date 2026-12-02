@@ -26,24 +26,3 @@ export const modalNames: { [key in ModalType]: ModalType } = {
   ModalProductAddToCart: "ModalProductAddToCart",
   ModalFilter: "ModalFilter"
 };
-
-export const pages = [
-  "tobacco",
-  "search",
-  "hookah",
-  "cart",
-  "checkout",
-  "brand",
-  "coal",
-  "gorihove",
-  "kokosove",
-  "kalaudi",
-  "kolbi",
-  "mundshtuki",
-  "personalni-mundshtuki",
-  "chasha",
-  "shlangi",
-  "shhipczi",
-  "ushhilnyuvachi",
-  "accessory"
-];

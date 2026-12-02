@@ -1,5 +1,8 @@
+import { Breadcrumb } from "@/componets/molecules/Breadcrumb";
 import { SearchPage } from "@/componets/pages/SearchPage";
 import { getTranslations } from "next-intl/server";
+
+import { getBreadcrumbProps } from "@/utils/seo/breadcrumbs";
 
 export const dynamic = "force-dynamic";
 
@@ -17,9 +20,14 @@ export default async function Search({
     namespace: "SearchPage"
   });
   return (
-    <SearchPage
-      value={searchParams.seach}
-      label={`${t("title")} - ${searchParams.seach}`}
-    />
+    <>
+      <Breadcrumb
+        {...await getBreadcrumbProps(params.locale, [{ slug: "search" }])}
+      />
+      <SearchPage
+        value={searchParams.seach}
+        label={`${t("title")} - ${searchParams.seach}`}
+      />
+    </>
   );
 }

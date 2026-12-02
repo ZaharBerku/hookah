@@ -1,3 +1,4 @@
+import { Breadcrumb } from "@/componets/molecules/Breadcrumb";
 import { Head } from "@/componets/molecules/Head";
 import { TobaccoProductPage } from "@/componets/pages/TobaccoProductPage";
 import {
@@ -13,6 +14,7 @@ import { getLocale } from "@/utils/helpers";
 import { replaceS3WithCDN } from "@/utils/helpers/replaceS3WithCDN";
 import { withDescriptionHtml } from "@/utils/markdown";
 import { buildAlternates } from "@/utils/seo/alternates";
+import { getBreadcrumbProps } from "@/utils/seo/breadcrumbs";
 import { productMetaDescription } from "@/utils/seo/productDescription";
 import { buildProductJsonLd } from "@/utils/seo/productJsonLd";
 import { getProductPath } from "@/utils/seo/productPath";
@@ -28,7 +30,6 @@ export default async function TobaccoProduct({
 }) {
   const locale = getLocale(params);
   unstable_setRequestLocale(locale);
-  const t = await getTranslations({ locale, namespace: "Breadcrumb" });
   const tMetadata = await getTranslations({
     locale,
     namespace: "Tobacco.Product.Metadata"
@@ -49,7 +50,7 @@ export default async function TobaccoProduct({
     product.previewImage?.data?.attributes?.url
   );
   const brandName = product.brand?.data?.attributes?.name;
-  const [, slugBrand] = path;
+  const [, slugBrand, id] = path;
   const productUrl = `${process.env.NEXT_PUBLIC_BASE_URL}/${locale}/${path.join("/")}`;
   const { weight, options: weightOptions } = await loadTobaccoWeights({
     productOdId: product.productOdId,
@@ -77,40 +78,16 @@ export default async function TobaccoProduct({
     weight
   });
 
-  const breadcrumbsJsonLd = {
-    "@context": "https://schema.org",
-    "@type": "BreadcrumbList",
-    itemListElement: [
-      {
-        "@type": "ListItem",
-        position: 1,
-        name: "Головна",
-        item: `${process.env.NEXT_PUBLIC_BASE_URL}/${locale}`
-      },
-      {
-        "@type": "ListItem",
-        position: 2,
-        name: t("tobacco"),
-        item: `${process.env.NEXT_PUBLIC_BASE_URL}/${locale}/tobacco`
-      },
-      {
-        "@type": "ListItem",
-        position: 3,
-        name: brandName,
-        item: `${process.env.NEXT_PUBLIC_BASE_URL}/${locale}/tobacco/${slugBrand}`
-      },
-      {
-        "@type": "ListItem",
-        position: 4,
-        name: product.name,
-        item: productUrl
-      }
-    ]
-  };
-
   return (
     <>
-      <Head structuredData={jsonLd} breadcrumbsJsonLd={breadcrumbsJsonLd} />
+      <Head structuredData={jsonLd} />
+      <Breadcrumb
+        {...await getBreadcrumbProps(getLocale(params), [
+          { slug: "tobacco" },
+          { slug: slugBrand, name: brandName },
+          { slug: id, name: product.name }
+        ])}
+      />
       <TobaccoProductPage
         loading={loading}
         data={withDescriptionHtml(data.products.data?.at(0))}

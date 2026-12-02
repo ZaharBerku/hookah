@@ -158,7 +158,7 @@ const FilterForm = ({ data, isMobile, initialValues }: any) => {
   return (
     <Form className="flex flex-col flex-1">
       <div className="flex-1 relative">
-        <div className="flex flex-col gap-5 px-6 py-5 overflow-auto max-h-full absolute inset-0">
+        <div className="flex flex-col gap-5 px-6 py-5 overflow-auto overscroll-contain max-h-full absolute inset-0">
           {data.map((item: any, index: number) => {
             return <DropDownFilter key={index} data={item} />;
           })}
@@ -192,8 +192,6 @@ const Filter: FC<FilterProps> = ({
   const titleId = useId();
   const drawerRef = useRef<HTMLDivElement>(null);
   const isDrawer = Boolean(onClose) && open !== undefined;
-  useDialogFocus(drawerRef, Boolean(isDrawer && open), onClose);
-  useSheetDrag(drawerRef, Boolean(open), isDrawer, onClose);
 
   const page = defaultPageFilter || pathname;
   const { data, loading } = useQuery(GET_FILTER_QUERY, {
@@ -204,6 +202,10 @@ const Filter: FC<FilterProps> = ({
     },
     errorPolicy: "all"
   });
+  const storedFilter = data?.filters?.data?.at(0)?.attributes?.filter;
+  const drawerOpen = Boolean(isDrawer && open && storedFilter);
+  useDialogFocus(drawerRef, drawerOpen, onClose);
+  useSheetDrag(drawerRef, drawerOpen, isDrawer, onClose);
 
   const debouncedFetch = useCallback(
     debounce(async (values: any) => {
@@ -235,8 +237,6 @@ const Filter: FC<FilterProps> = ({
   if (loading && isDesktopFilter) {
     return <FilterSkeleton />;
   }
-
-  const storedFilter = data?.filters?.data?.at(0)?.attributes?.filter;
 
   if (!storedFilter) {
     return null;

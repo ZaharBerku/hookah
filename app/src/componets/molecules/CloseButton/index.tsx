@@ -1,7 +1,7 @@
 import { Icon } from "@/componets/atoms/Icon";
 import clsx from "clsx";
 import { useTranslations } from "next-intl";
-import { FC, MouseEvent, TouchEvent } from "react";
+import { FC, MouseEvent } from "react";
 
 interface CloseButtonPorps {
   onClose?: () => void;
@@ -12,16 +12,13 @@ const CloseButton: FC<CloseButtonPorps> = ({ onClose }) => {
   if (!onClose) {
     return null;
   }
-  const handleClose = (
-    event: MouseEvent<HTMLButtonElement> | TouchEvent<HTMLButtonElement>
-  ) => {
+  const handleClose = (event: MouseEvent<HTMLButtonElement>) => {
     event.stopPropagation();
     onClose();
   };
   return (
     <button
       onClick={handleClose}
-      onTouchEnd={handleClose}
       type="button"
       className={clsx(
         "absolute top-2 right-2 rounded-full hover:bg-white hover:bg-opacity-10 m-1"

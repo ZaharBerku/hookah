@@ -19,7 +19,6 @@ const ModalHeader: FC<ModalFooterProps> = ({ children, classes, onClose }) => {
       {onClose && (
         <button
           onClick={onClose}
-          onTouchEnd={onClose}
           className={clsx(
             "absolute top-2 right-2 rounded-full hover:bg-white hover:bg-opacity-10 m-1",
             classes?.close

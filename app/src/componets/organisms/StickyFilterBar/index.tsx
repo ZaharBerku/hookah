@@ -81,10 +81,8 @@ const StickyFilterBar: FC<StickyFilterBarProps> = ({
           fetchFilterProduct={fetchFilterProduct}
           defaultPageFilter={defaultPageFilter}
           className={clsx(
-            "!fixed !inset-x-0 !bottom-0 !top-auto z-[1000] !h-[90dvh] rounded-b-none translate-y-full transition-transform duration-300 motion-reduce:transition-none",
-            {
-              "!translate-y-0": open
-            }
+            "!fixed !inset-x-0 !bottom-0 !top-auto z-[1000] !h-[90dvh] rounded-b-none transition-transform duration-300 motion-reduce:transition-none",
+            open ? "translate-y-0" : "translate-y-full"
           )}
           onClose={handleClose}
           isMobile={true}

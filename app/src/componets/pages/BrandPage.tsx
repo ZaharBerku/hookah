@@ -251,18 +251,18 @@ const BrandPage: FC<BrandPageProps> = ({
     const request = ++latestRequest.current;
     const cacheKey = readCacheKey.current();
     const currentLocale = getLocale({ locale } as { locale: "uk" | "ru" });
+    const sort = listSort();
     const next = await fetchProductPage({
       run: runQuery,
-      split: listSplit(category, listSort()),
-      sort: listSort(),
+      split: listSplit(category, sort),
+      sort,
       locale: currentLocale,
-      filters: {
-        ...initialVariables,
-        brand: {
-          slug: { eq: slugBrand }
-        },
-        category: { name: { eq: category } }
-      },
+      filters: buildListFilters({
+        category,
+        type,
+        brandSlug: slugBrand,
+        urlFilters: initialVariables
+      }),
       page: (paginationMeta?.page ?? 0) + 1
     });
     if (request !== latestRequest.current) return;
@@ -281,19 +281,18 @@ const BrandPage: FC<BrandPageProps> = ({
       const cacheKey = readCacheKey.current();
       const currentLocale = getLocale({ locale } as { locale: "uk" | "ru" });
       try {
+        const sort = listSort();
         const next = await fetchProductPage({
           run: runQuery,
-          split: listSplit(category, listSort()),
-          sort: listSort(),
+          split: listSplit(category, sort),
+          sort,
           locale: currentLocale,
-          filters: {
-            category: { name: { eq: category } },
-            type: { slugType: { eq: type } },
-            brand: {
-              slug: { eq: slugBrand }
-            },
-            ...values
-          },
+          filters: buildListFilters({
+            category,
+            type,
+            brandSlug: slugBrand,
+            urlFilters: values
+          }),
           page
         });
         if (request !== latestRequest.current) return;

@@ -78,7 +78,7 @@ const SortSelect: FC<SortControlProps> = ({ fetchFilterProduct }) => {
           onChange={(event: ChangeEvent<HTMLSelectElement>) =>
             changeSort(parseSort(event.target.value))
           }
-          className="appearance-none rounded-full border border-black border-opacity-10 bg-white py-2 pl-4 pr-10 text-base text-black outline-none focus-visible:ring-2 focus-visible:ring-primary cursor-pointer"
+          className="h-11 appearance-none rounded-full border border-black border-opacity-20 bg-white pl-5 pr-11 text-base text-black shadow-md shadow-card-shadow-color outline-none cursor-pointer transition-colors hover:border-opacity-40 focus-visible:border-primary"
         >
           {SORT_OPTIONS.map((option) => (
             <option key={option} value={option}>
@@ -88,7 +88,7 @@ const SortSelect: FC<SortControlProps> = ({ fetchFilterProduct }) => {
         </select>
         <Icon
           type="ChevronDownIcon"
-          className="pointer-events-none absolute right-4 top-1/2 h-3 w-3 -translate-y-1/2"
+          className="pointer-events-none absolute right-4 top-1/2 h-4 w-4 -translate-y-1/2 fill-black"
         />
       </div>
     </div>

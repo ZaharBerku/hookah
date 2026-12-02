@@ -516,3 +516,52 @@ test("an unknown brand renders a 404 instead of crashing on empty data", () => {
     assert.equal(guards?.length, 2, page);
   }
 });
+
+test("preview deployments refresh catalog snapshots without changing production cache keys", async (t) => {
+  const previous = Object.fromEntries(
+    ["VERCEL_ENV", "VERCEL_DEPLOYMENT_ID"].map((key) => [key, process.env[key]])
+  );
+  t.after(() => {
+    for (const [key, value] of Object.entries(previous)) {
+      if (value === undefined) delete process.env[key];
+      else process.env[key] = value;
+    }
+  });
+  const entries = new Map();
+  const deployment = (environment, id) => {
+    process.env.VERCEL_ENV = environment;
+    process.env.VERCEL_DEPLOYMENT_ID = id;
+    return createLoader({
+      "next/cache": {
+        unstable_cache: (load, keyParts) => async () => {
+          const key = JSON.stringify(keyParts);
+          if (!entries.has(key)) entries.set(key, await load());
+          return entries.get(key);
+        }
+      },
+      "@/utils/helpers": { getLocale: ({ locale }) => locale ?? "uk" }
+    })(join(src, "lib/server.tsx"));
+  };
+
+  const snapshots = async (server, version) =>
+    Promise.all([
+      server.cachedCatalog(["products", "translations"], async () => version),
+      server.cachedCatalog(["articles", "uk"], async () => version)
+    ]);
+
+  const previousPreview = deployment("preview", "dpl_old");
+  assert.deepEqual(await snapshots(previousPreview, "old"), ["old", "old"]);
+  assert.deepEqual(await snapshots(previousPreview, "changed"), ["old", "old"]);
+
+  const nextPreview = deployment("preview", "dpl_new");
+  assert.deepEqual(await snapshots(nextPreview, "fresh"), ["fresh", "fresh"]);
+  assert.deepEqual(await snapshots(nextPreview, "changed"), ["fresh", "fresh"]);
+
+  const production = deployment("production", "dpl_production_old");
+  assert.deepEqual(await snapshots(production, "live"), ["live", "live"]);
+  const nextProduction = deployment("production", "dpl_production_new");
+  assert.deepEqual(await snapshots(nextProduction, "changed"), [
+    "live",
+    "live"
+  ]);
+});

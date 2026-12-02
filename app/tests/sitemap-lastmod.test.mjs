@@ -425,3 +425,78 @@ test("subtype sitemap uses only catalog messages to guard listing paths", async 
   );
   assert.equal(calls.length, 2);
 });
+
+test("sitemap preserves newer hookah brands and accessory products independently of written brand messages", async (t) => {
+  const rows = [
+    product({ id: "1-totem", category: "hookah", brand: "totem" }),
+    product({ id: "2-hornet", category: "hookah", brand: "hornet" }),
+    product({
+      id: "3-catalog-only",
+      category: "hookah",
+      brand: "catalog-only-brand"
+    }),
+    product({
+      id: "4-hose",
+      category: "accessory",
+      type: "shlangi",
+      brand: "hornet"
+    }),
+    product({
+      id: "5-seal",
+      category: "accessory",
+      type: "ushhilnyuvachi",
+      brand: "yahya"
+    }),
+    product({
+      id: "6-glass",
+      category: "accessory",
+      type: "kolbi",
+      brand: "2x2-hookah"
+    }),
+    product({
+      id: "7-bowl",
+      category: "accessory",
+      type: "chasha",
+      brand: "2x2-hookah"
+    })
+  ];
+  const { sitemap } = loadSitemap(t, {
+    fetchData: async (query) => ({
+      products: {
+        data:
+          query.definitions[0].name.value === "GetSitemapProducts" ? rows : [],
+        meta: {
+          pagination: {
+            pageCount: 1,
+            total:
+              query.definitions[0].name.value === "GetSitemapProducts"
+                ? rows.length
+                : 0
+          }
+        }
+      }
+    })
+  });
+  const paths = new Set(
+    (await sitemap()).map(({ url }) => new URL(url).pathname)
+  );
+  for (const locale of ["uk", "ru"]) {
+    for (const path of [
+      "hookah/totem",
+      "hookah/totem/1-totem",
+      "hookah/hornet",
+      "hookah/hornet/2-hornet",
+      "hookah/catalog-only-brand/3-catalog-only",
+      "accessory/shlangi",
+      "accessory/shlangi/hornet",
+      "accessory/shlangi/hornet/4-hose",
+      "accessory/ushhilnyuvachi",
+      "accessory/ushhilnyuvachi/yahya",
+      "accessory/ushhilnyuvachi/yahya/5-seal",
+      "accessory/kolbi/2x2-hookah",
+      "accessory/chasha/2x2-hookah"
+    ])
+      assert.ok(paths.has(`/${locale}/${path}`), path);
+    assert.ok(!paths.has(`/${locale}/accessory/mundshtuki`));
+  }
+});

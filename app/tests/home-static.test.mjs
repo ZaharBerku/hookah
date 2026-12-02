@@ -375,3 +375,37 @@ test("header passes the shared media strings to its logos", () => {
     LogoIcon: MOBILE_MEDIA
   });
 });
+
+test("home renders one localized H1 without the SEO title suffix", async () => {
+  const { createTranslator } = appRequire("next-intl");
+  const page = createLoader({
+    "@/componets/organisms": { SectionFAQ: () => null },
+    "@/componets/pages": { HomePage: () => null },
+    "@/lib/server": {
+      getCachedQuery: async () => ({ loading: false, data: {} })
+    },
+    "next-intl/server": {
+      unstable_setRequestLocale: () => {},
+      getTranslations: async ({ locale, namespace }) =>
+        createTranslator({
+          locale,
+          namespace,
+          messages: JSON.parse(
+            readFileSync(join(appRoot, "messages", `${locale}.json`))
+          )
+        })
+    }
+  })(join(src, HOME_PAGE));
+  for (const [locale, heading] of [
+    ["uk", "Магазин кальянів Hookah Store"],
+    ["ru", "Магазин кальянов Hookah Store"]
+  ]) {
+    const html = renderToStaticMarkup(
+      await page.default({ params: { locale } })
+    );
+    assert.deepEqual(
+      [...html.matchAll(/<h1[^>]*>(.*?)<\/h1>/g)].map((match) => match[1]),
+      [heading]
+    );
+  }
+});

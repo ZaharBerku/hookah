@@ -167,6 +167,33 @@ test("every brand in the sitemap has a title and FAQ in both languages", () => {
   }
 });
 
+test("every type brand in the sitemap has a title and FAQ in both languages", () => {
+  const entries = load("app/sitemapTypes.ts", {
+    "@/utils/seo/sitemapLastmod": {
+      listingEntry: (_index, locale, path) => ({ locale, path })
+    }
+  }).default({});
+  const brandPaths = entries.filter(({ path }) => path.split("/").length === 3);
+  assert.ok(brandPaths.some(({ path }) => path === "accessory/shlangi/kaya"));
+  for (const { locale, path } of brandPaths) {
+    const [category, type, brand] = path.split("/");
+    const namespace =
+      category === "coal"
+        ? `Coal.Brands.${brand}`
+        : `Accessory.Types.${type}.Brands.${brand}`;
+    const texts = lookup(messages[locale], namespace);
+    assert.equal(
+      typeof texts?.Metadata?.title,
+      "string",
+      `${locale} ${namespace}`
+    );
+    assert.ok(
+      Array.isArray(texts?.faq) && texts.faq.length > 0,
+      `${locale} ${namespace}`
+    );
+  }
+});
+
 test("hose brands have matching menu links, sitemap entries and localized texts", () => {
   const brands = [
     ["yahya", "YAHYA"],
@@ -203,14 +230,17 @@ test("hose brands have matching menu links, sitemap entries and localized texts"
           (entry) =>
             entry.locale === locale && entry.path.startsWith(`${path}/`)
         )
-        .map((entry) => entry.path),
-      brands.map(([slug]) => `${path}/${slug}`)
+        .map((entry) => entry.path)
+        .sort(),
+      brands.map(([slug]) => `${path}/${slug}`).sort()
     );
 
     const texts = catalog.Accessory.Types.shlangi.Brands;
     assert.deepEqual(
-      Object.keys(texts).filter((key) => key !== "description"),
-      brands.map(([slug]) => slug)
+      Object.keys(texts)
+        .filter((key) => key !== "description")
+        .sort(),
+      brands.map(([slug]) => slug).sort()
     );
     assert.match(texts.description, /\{name\}/);
 

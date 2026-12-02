@@ -82,7 +82,10 @@ for (const locale of ["uk", "ru"]) {
     assert.match(items[2][2], /hidden md:block/);
     assert.match(items[3][1], /hidden md:flex min-w-0/);
     assert.match(items[3][2], /class="p-1 truncate"/);
-    assert.match(nav, /overflow-x-auto md:overflow-hidden/);
+    assert.match(items[2][1], /flex min-w-0 md:shrink-0/);
+    assert.match(items[2][2], /class="p-1 text-inherit truncate/);
+    assert.match(nav, /<ol class="[^"]*overflow-hidden"/);
+    assert.doesNotMatch(nav, /overflow-x-auto/);
   });
 
   test(`${locale}: product and checkout trails preserve every ancestor`, async () => {

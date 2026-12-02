@@ -22,7 +22,7 @@ export function Breadcrumb({ label, items }: BreadcrumbProps) {
         }}
       />
       <nav aria-label={label} className="mb-10 min-w-0 max-w-full">
-        <ol className="flex gap-1 items-center mb-2 md:mb-8 overflow-x-auto md:overflow-hidden">
+        <ol className="flex gap-1 items-center mb-2 md:mb-8 overflow-hidden">
           {items.map(({ name, path }, index) => {
             const current = index === items.length - 1;
             return (
@@ -32,9 +32,11 @@ export function Breadcrumb({ label, items }: BreadcrumbProps) {
                   "text-muted font-medium group gap-1 items-center",
                   current
                     ? "hidden md:flex min-w-0"
-                    : index === 0 || index === items.length - 2
+                    : index === 0
                       ? "flex shrink-0"
-                      : "hidden md:flex shrink-0"
+                      : index === items.length - 2
+                        ? "flex min-w-0 md:shrink-0"
+                        : "hidden md:flex shrink-0"
                 )}
               >
                 {current ? (
@@ -44,7 +46,7 @@ export function Breadcrumb({ label, items }: BreadcrumbProps) {
                 ) : (
                   <>
                     <Link
-                      className="p-1 text-inherit text-nowrap hover:text-primary-hover"
+                      className="p-1 text-inherit truncate hover:text-primary-hover"
                       href={path}
                       aria-label={index === 0 ? name : undefined}
                     >

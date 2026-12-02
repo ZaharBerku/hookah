@@ -13,6 +13,7 @@ const product = {
 };
 const input = {
   product,
+  locale: "uk",
   name: "Test Product",
   description: "Steel product.",
   image: "https://images.example/product.png",
@@ -86,4 +87,23 @@ test("the rendered offer describes only known return and shipping terms", () => 
   assert.equal("shippingDetails" in offers, false);
   assert.equal("deliveryTime" in offers, false);
   assert.equal("validFrom" in offers, false);
+});
+
+test("the return policy links the returns page of the page locale without a base URL", () => {
+  const saved = process.env.NEXT_PUBLIC_BASE_URL;
+  delete process.env.NEXT_PUBLIC_BASE_URL;
+  try {
+    for (const locale of ["uk", "ru"]) {
+      const { offers } = build({
+        locale,
+        url: `undefined/${locale}/hookah/x/1-x`
+      });
+      assert.equal(
+        offers.hasMerchantReturnPolicy.merchantReturnLink,
+        `https://hookahstore.com.ua/${locale}/returns`
+      );
+    }
+  } finally {
+    if (saved !== undefined) process.env.NEXT_PUBLIC_BASE_URL = saved;
+  }
 });

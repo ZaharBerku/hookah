@@ -61,6 +61,7 @@ export default async function CoalProduct({
   const productUrl = `${brandUrl}/${id}`;
   const jsonLd = buildProductJsonLd({
     product,
+    locale,
     name: tMetadata("title", { name: product.name }),
     description: productMetaDescription(
       product,

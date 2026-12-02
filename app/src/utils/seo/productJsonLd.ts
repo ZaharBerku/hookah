@@ -1,4 +1,5 @@
 import { isInStock } from "@/utils/helpers/stock";
+import { buildAlternates } from "@/utils/seo/alternates";
 import { parseOdId } from "@/utils/seo/productRoute";
 
 interface ProductJsonLdInput {
@@ -8,6 +9,7 @@ interface ProductJsonLdInput {
     numberOf?: number | string | null;
     details?: { key: string; value: unknown }[] | null;
   };
+  locale: "uk" | "ru";
   name: string;
   description: string;
   image?: string;
@@ -16,11 +18,9 @@ interface ProductJsonLdInput {
   weight?: number;
 }
 
-const returnsUrl = (productUrl: string) =>
-  productUrl.replace(/\/(uk|ru)\/.*$/, "/$1/returns");
-
 export function buildProductJsonLd({
   product,
+  locale,
   name,
   description,
   image,
@@ -60,7 +60,7 @@ export function buildProductJsonLd({
         "@type": "MerchantReturnPolicy",
         returnPolicyCategory: "https://schema.org/MerchantReturnNotPermitted",
         applicableCountry: "UA",
-        merchantReturnLink: returnsUrl(url)
+        merchantReturnLink: buildAlternates(locale, "returns").canonical
       }
     },
     additionalProperty: product.details?.map(({ key, value }) => ({

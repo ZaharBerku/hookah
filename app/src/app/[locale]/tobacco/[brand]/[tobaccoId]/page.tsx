@@ -65,6 +65,7 @@ export default async function TobaccoProduct({
   });
   const jsonLd = buildProductJsonLd({
     product,
+    locale,
     name: tMetadata("title", { name: product.name }),
     description: productMetaDescription(
       product,

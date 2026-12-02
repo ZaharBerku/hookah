@@ -49,6 +49,7 @@ export default async function HookahProduct({
   const productUrl = `${process.env.NEXT_PUBLIC_BASE_URL}/${locale}/${path.join("/")}`;
   const jsonLd = buildProductJsonLd({
     product,
+    locale,
     name: tMetadata("title", { name: product.name }),
     description: productMetaDescription(
       product,

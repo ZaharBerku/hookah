@@ -129,6 +129,18 @@ const DropDownFilter = ({ data }: any) => {
   );
 };
 
+const DUPLICATE_WINDOW_MS = 1500;
+let lastFetch = { key: "", at: 0 };
+
+const isDuplicateFetch = () => {
+  const key = `${window.location.pathname}${window.location.search}`;
+  const now = Date.now();
+  const duplicate =
+    key === lastFetch.key && now - lastFetch.at < DUPLICATE_WINDOW_MS;
+  lastFetch = { key, at: now };
+  return duplicate;
+};
+
 const FilterForm = ({ data, isMobile, initialValues }: any) => {
   const t = useTranslations("Filter");
   const isFirstMount = useRef(false);
@@ -205,6 +217,7 @@ const Filter: FC<FilterProps> = ({
 
   const debouncedFetch = useCallback(
     debounce(async (values: any) => {
+      if (isDuplicateFetch()) return;
       toast.success(t("alert"));
       await fetchFilterProduct(values);
     }, 700),

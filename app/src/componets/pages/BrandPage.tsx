@@ -340,7 +340,8 @@ const BrandPage: FC<BrandPageProps> = ({
     <section className="relative flex flex-col gap-4 w-full">
       <Typography
         className="text-xl text-black font-bold"
-        tag="h2"
+        tag="h1"
+        variant="h2"
         text={label}
       />
       {slugBrand === "420" && <DynamicLinkListList list={list} />}

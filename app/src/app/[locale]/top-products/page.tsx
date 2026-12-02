@@ -58,10 +58,13 @@ export async function generateMetadata({
   params: { locale: "uk" | "ru" };
   searchParams: ListSearchParams;
 }) {
-  return plainListMetadata({
-    locale: getLocale(params),
-    searchParams,
-    path: "top-products",
-    namespace: "TopProducts"
-  });
+  return {
+    ...(await plainListMetadata({
+      locale: getLocale(params),
+      searchParams,
+      path: "top-products",
+      namespace: "TopProducts"
+    })),
+    robots: { index: false, follow: true }
+  };
 }

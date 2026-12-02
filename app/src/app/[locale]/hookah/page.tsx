@@ -14,6 +14,7 @@ import {
   getInitialProductList
 } from "@/lib/productList";
 import { getCachedQuery } from "@/lib/server";
+import { faqPlainText } from "@/utils/faqText";
 import { getLocale } from "@/utils/helpers";
 import { buildAlternates } from "@/utils/seo/alternates";
 import { getBreadcrumbProps } from "@/utils/seo/breadcrumbs";
@@ -57,7 +58,7 @@ export default async function Hookah({
       name: title,
       acceptedAnswer: {
         "@type": "Answer",
-        text: subtitle
+        text: faqPlainText(subtitle)
       }
     }));
   const faqSchema = {

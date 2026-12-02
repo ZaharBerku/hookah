@@ -14,6 +14,7 @@ import {
   getInitialProductList
 } from "@/lib/productList";
 import { cachedQuery, getCachedQuery } from "@/lib/server";
+import { faqPlainText } from "@/utils/faqText";
 import { getLocale } from "@/utils/helpers";
 import { replaceS3WithCDN } from "@/utils/helpers/replaceS3WithCDN";
 import { buildAlternates } from "@/utils/seo/alternates";
@@ -60,7 +61,7 @@ export default async function Brand({
       name: title,
       acceptedAnswer: {
         "@type": "Answer",
-        text: subtitle
+        text: faqPlainText(subtitle)
       }
     })
   );

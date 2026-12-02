@@ -43,7 +43,7 @@ for (const locale of locales) {
     assert.ok(footer.title);
     assert.deepEqual(
       footer.links.map(({ link }) => link),
-      [...Object.keys(pages).map((path) => `/${path}`), "/blog"]
+      Object.keys(pages).map((path) => `/${path}`)
     );
     assert.ok(footer.links.every(({ name }) => name));
     for (const namespace of Object.values(pages)) {

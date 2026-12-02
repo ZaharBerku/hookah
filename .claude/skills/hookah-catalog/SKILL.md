@@ -44,9 +44,13 @@ A brand missing any of these shows a generic title, no FAQ and no sitemap entry.
      accessory `Accessory.Types.<type>.Brands.<slug>`;
    - keys: `Metadata.title`, `title`, `faq` (3–4 `{title, subtitle}` items, facts from the supplier only).
    - Russian text must not contain і/ї/є/ґ (`tests/locale-texts.test.mjs`).
-3. **Sitemap** — hookah/tobacco: `app/src/app/sitemapBrands.ts`; coal/accessory: the type's `brands` list
+3. **Header menu** — the catalog menu is static: add `{name, link}` to `Nav.menu[<category>].list` in both
+   messages files and bump the link count in `tests/catalog-menu.test.mjs`.
+4. **Logo** — ask the user for the brand logo (suppliers rarely have one); attach it as `logo` and publish
+   again. Without it the brand list on the category page shows the name only.
+5. **Sitemap** — hookah/tobacco: `app/src/app/sitemapBrands.ts`; coal/accessory: the type's `brands` list
    in `app/src/app/sitemapTypes.ts`. `tests/brand-texts.test.mjs` fails if a sitemap brand lacks texts.
-4. Run `cd app && npm test && npx tsc --noEmit -p .`, push a branch, open a PR (owner merges), then check
+6. Run `cd app && npm test && npx tsc --noEmit -p .`, push a branch, open a PR (owner merges), then check
    the live brand page answers 200 and shows the FAQ.
 
 Brand pages read texts through `app/src/lib/brandTexts.ts`; without texts they fall back to
@@ -181,6 +185,7 @@ A single product is the same with one variant and `"color": null`. For coal/acce
 - A brand published without texts used to return 500 on its page; keep step A complete.
 - Product drafts can be created without photos, but cannot be published until `previewImage` is set.
 - `descriptionMarkdown` was forgotten more than once: the import script refuses a spec without it.
-- Portrait previews were cropped in catalog cards (Aroma, 2026-12-02); already uploaded files can be
-  replaced in place with `POST /upload?id=<media id>` (admin token), which keeps every link to them.
+- Portrait previews were cropped in catalog cards (Aroma, 2026-12-02). Do not fix an uploaded image with
+  `POST /upload?id=<media id>`: it keeps the same URL, and CloudFront and browsers keep showing the old
+  picture. Upload the fixed file under a new name and relink `previewImage` and the entity's color gallery.
 - An update only changes the draft; publish again (`publish_product` for uk and ru) to make it live.

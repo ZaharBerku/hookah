@@ -4,6 +4,7 @@ import { useFormikContext } from "formik";
 import { FC } from "react";
 
 import { useURLParams } from "@/hooks";
+import { useFilterUrlSync } from "@/hooks/useFilterUrlSync";
 
 interface ComponentsFilterType {
   Slider: FC<any>;
@@ -18,6 +19,7 @@ const ComponentsFilter: ComponentsFilterType = {
   },
   Checkbox: (props) => {
     const { updateURLParams } = useURLParams();
+    const syncUrl = useFilterUrlSync();
     const { getFieldProps, setFieldValue } = useFormikContext();
     const field = getFieldProps(props.name);
 
@@ -29,7 +31,9 @@ const ComponentsFilter: ComponentsFilterType = {
         set.add(props.value);
       }
       const result = Array.from(set);
-      updateURLParams(props.name, result.length ? result : undefined);
+      if (syncUrl) {
+        updateURLParams(props.name, result.length ? result : undefined);
+      }
       setFieldValue(props.name, result.length ? result : undefined);
     };
 

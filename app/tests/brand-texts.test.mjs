@@ -182,9 +182,8 @@ test("every type brand in the sitemap has a title and FAQ in both languages", ()
         ? `Coal.Brands.${brand}`
         : `Accessory.Types.${type}.Brands.${brand}`;
     const texts = lookup(messages[locale], namespace);
-    assert.equal(
-      typeof texts?.Metadata?.title,
-      "string",
+    assert.ok(
+      typeof texts?.Metadata?.title === "string" && texts.Metadata.title.trim(),
       `${locale} ${namespace}`
     );
     assert.ok(

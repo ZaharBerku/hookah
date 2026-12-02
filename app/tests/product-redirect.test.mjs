@@ -148,6 +148,21 @@ test("the index maps published products by compositeId and by number", () => {
   assert.equal(lookupProductPath(ru, "443-old"), undefined);
 });
 
+test("index rows without an integer odId are not reachable by number", () => {
+  const rows = [
+    row({ category: "tobacco", brand: "a", compositeId: "11-x", odId: null }),
+    row({ category: "tobacco", brand: "a", compositeId: "12-x", odId: "12" }),
+    row({ category: "tobacco", brand: "a", compositeId: "13-x", odId: 13.5 }),
+    row({ category: "tobacco", brand: "a", compositeId: "14-x" })
+  ];
+  const index = buildProductIndex(rows, rows);
+  assert.equal(index.byOdId.size, 0);
+  for (const id of ["11-old", "12-old", "13-old", "14-old", "13"]) {
+    assert.equal(lookupProductPath(index, id), undefined, id);
+  }
+  assert.deepEqual(lookupProductPath(index, "12-x"), ["tobacco", "a", "12-x"]);
+});
+
 test("only well-formed product paths can become a redirect", () => {
   assert.equal(isProductPath(TOBACCO), true);
   assert.equal(isProductPath(COAL), true);
@@ -234,28 +249,67 @@ test("the canonical URL round-trips through the parser without another redirect"
 
 const setUpLookup = () => {
   const loads = [];
+  const versionReads = [];
+  let version = "v1";
   const lookup = createLoader({
+    "@/lib/server": {
+      cachedCatalog: async (key, load) => {
+        assert.deepEqual(key, ["product-index-version"]);
+        assert.equal(typeof (await load()), "string");
+        versionReads.push(version);
+        return version;
+      }
+    },
     "@/lib/catalogProducts": {
       loadCatalogProducts: async () => {
-        loads.push(1);
+        loads.push(version);
+        if (version === "down") throw new Error("Strapi is down");
         return { uk: UK, ru: RU };
       }
     }
   })(join(src, "lib/productRoute.ts"));
-  return { loads, findProductPath: lookup.findProductPath };
+  return {
+    loads,
+    versionReads,
+    setVersion: (next) => {
+      version = next;
+    },
+    findProductPath: lookup.findProductPath
+  };
 };
 
-test("the path lookup reads the cached catalog index and nothing per URL", async () => {
-  const { loads, findProductPath } = setUpLookup();
-  assert.deepEqual(await findProductPath("uk", "443-old"), TOBACCO);
-  assert.deepEqual(await findProductPath("ru", "600-old"), COAL);
+test("the path lookup keeps the index in memory until the catalog tag drops", async () => {
+  const { loads, versionReads, setVersion, findProductPath } = setUpLookup();
+  const [first, second] = await Promise.all([
+    findProductPath("uk", "443-old"),
+    findProductPath("ru", "600-old")
+  ]);
+  assert.deepEqual(first, TOBACCO);
+  assert.deepEqual(second, COAL);
   assert.equal(await findProductPath("ru", "443-cola"), undefined);
   assert.equal(await findProductPath("uk", "999-missing"), undefined);
-  assert.equal(loads.length, 4);
+  assert.deepEqual(loads, ["v1"]);
+  assert.equal(versionReads.length, 4);
+
   for (const segment of ["abc", "2147483648-x", `1-${"a".repeat(300)}`]) {
     assert.equal(await findProductPath("uk", segment), undefined);
   }
-  assert.equal(loads.length, 4);
+  assert.equal(versionReads.length, 4);
+
+  setVersion("v2");
+  assert.deepEqual(await findProductPath("uk", "443-cola"), TOBACCO);
+  assert.deepEqual(await findProductPath("uk", "600-coco"), COAL);
+  assert.deepEqual(loads, ["v1", "v2"]);
+});
+
+test("a failed index build is retried on the next lookup", async () => {
+  const { loads, setVersion, findProductPath } = setUpLookup();
+  setVersion("down");
+  await assert.rejects(findProductPath("uk", "443-old"), /Strapi is down/);
+  await assert.rejects(findProductPath("uk", "443-old"), /Strapi is down/);
+  setVersion("v3");
+  assert.deepEqual(await findProductPath("uk", "443-old"), TOBACCO);
+  assert.deepEqual(loads, ["down", "down", "v3"]);
 });
 
 test("the catalog index shares the sitemap cache entry", () => {
@@ -454,6 +508,33 @@ test("a failed or malformed lookup lets the request through instead of failing i
       String(answer)
     );
   }
+});
+
+test("the middleware never runs for the lookup endpoint", () => {
+  const { pathToRegexp } = appRequire("next/dist/compiled/path-to-regexp");
+  const { config } = createLoader({
+    "next-intl/middleware": { __esModule: true, default: () => () => null },
+    "@/utils/navigation": {}
+  })(join(src, "middleware.ts"));
+  for (const path of [
+    "/api/product-path/uk/443-cola",
+    "/api/product-path/ru/1",
+    "/api/product-path"
+  ]) {
+    for (const pattern of config.matcher) {
+      assert.equal(
+        pathToRegexp(pattern).test(path),
+        false,
+        `${pattern} ${path}`
+      );
+    }
+  }
+  assert.ok(
+    config.matcher.some((pattern) =>
+      pathToRegexp(pattern).test("/uk/tobacco/darkside/443-cola")
+    )
+  );
+  assert.ok(productPathApiUrl("uk", "1").startsWith("/api/"));
 });
 
 test("middleware redirects before the locale handling", async (t) => {

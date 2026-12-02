@@ -174,10 +174,12 @@ test("the sitemap pages through products and gives the same entries", async (t) 
   assert.deepEqual(await sitemap(), whole);
   assert.equal(cacheEntries.length, 1);
   assert.deepEqual(
-    calls.map(({ query, variables }) => [
-      query.definitions[0].name.value,
-      variables.page
-    ]),
+    calls
+      .map(({ query, variables }) => [
+        query.definitions[0].name.value,
+        variables.page
+      ])
+      .sort(),
     [
       ["GetSitemapProducts", 1],
       ["GetSitemapProducts", 2],
@@ -185,6 +187,8 @@ test("the sitemap pages through products and gives the same entries", async (t) 
       ["GetSitemapTranslations", 1]
     ]
   );
+  const firstPages = calls.slice(0, 2).map(({ variables }) => variables.page);
+  assert.deepEqual(firstPages, [1, 1]);
 });
 
 test("a failed page fails the sitemap instead of shortening it", async (t) => {
@@ -207,7 +211,8 @@ test("the sitemap stops when Strapi reports an absurd page count", async (t) => 
     })
   });
   await assert.rejects(sitemap(), /100000 sitemap pages/);
-  assert.equal(calls.length, 1);
+  assert.ok(calls.length <= 2);
+  assert.ok(calls.every(({ variables }) => variables.page === 1));
 });
 
 test("an empty Strapi answer fails the sitemap without being cached", async (t) => {
@@ -262,7 +267,7 @@ test("an empty Strapi answer fails the sitemap without being cached", async (t) 
   for (let attempt = 1; attempt <= 2; attempt += 1) {
     await assert.rejects(render(), /no products for the sitemap/);
     assert.equal(entries.size, 0);
-    assert.equal(requests.length, attempt);
+    assert.equal(requests.length, attempt * 2);
   }
 
   rows = PRODUCTS.map(({ attributes }) => ({ attributes }));

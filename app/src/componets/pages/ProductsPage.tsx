@@ -10,6 +10,7 @@ import {
 } from "@/componets/organisms";
 import { GET_PRODUCTS_QUERY } from "@/query/schema";
 import { useLocale } from "next-intl";
+import { useSearchParams } from "next/navigation";
 import {
   FC,
   useState,
@@ -31,6 +32,12 @@ import {
   listKey
 } from "@/utils/catalog/filters";
 import { fetchProductPage, listSplit } from "@/utils/catalog/productPage";
+import {
+  DEFAULT_SORT,
+  SORT_PARAM,
+  currentSort,
+  parseSort
+} from "@/utils/catalog/sort";
 import { getLocale } from "@/utils/helpers";
 import { CategoryType } from "@/utils/types";
 
@@ -59,6 +66,12 @@ const ProductsPage: FC<ProductsPageProps> = ({
 }) => {
   const initialVariables = useGetAllSearchParams();
   const locale = useLocale();
+  const searchParams = useSearchParams();
+  const sortable = quary === GET_PRODUCTS_QUERY;
+  const initialSort = sortable
+    ? parseSort(searchParams.get(SORT_PARAM))
+    : DEFAULT_SORT;
+  const listSort = () => (sortable ? currentSort() : DEFAULT_SORT);
   const [serverList] = useState(() =>
     initialList?.key ===
     listKey(
@@ -68,7 +81,8 @@ const ProductsPage: FC<ProductsPageProps> = ({
         type,
         defaultFilter,
         urlFilters: initialVariables
-      })
+      }),
+      initialSort
     )
       ? initialList
       : null
@@ -102,7 +116,8 @@ const ProductsPage: FC<ProductsPageProps> = ({
     const next = await fetchProductPage({
       run: runQuery,
       query: quary,
-      split: listSplit(category),
+      split: listSplit(category, listSort()),
+      sort: listSort(),
       locale: currentLocale,
       filters: {
         ...defaultFilter,
@@ -131,7 +146,8 @@ const ProductsPage: FC<ProductsPageProps> = ({
         const next = await fetchProductPage({
           run: runQuery,
           query: quary,
-          split: listSplit(category),
+          split: listSplit(category, listSort()),
+          sort: listSort(),
           locale: currentLocale,
           filters: {
             category: { name: { eq: category } },
@@ -200,6 +216,7 @@ const ProductsPage: FC<ProductsPageProps> = ({
 
         <WrapperProductWithFilter
           fetchFilterProduct={handleFetchFilterProduct}
+          sortable={sortable}
           defaultPageFilter={defaultPageFilter}
         >
           {isLoadingProducts || !products ? (

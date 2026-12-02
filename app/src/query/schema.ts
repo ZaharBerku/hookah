@@ -249,12 +249,13 @@ export const GET_PRODUCTS_QUERY = gql`
     $locale: I18NLocaleCode!
     $filters: ProductFiltersInput
     $page: Int
+    $sort: [String] = ["numberOf:desc", "createdAt:desc"]
   ) {
     products: products_connection(
       locale: $locale
       filters: $filters
       pagination: { pageSize: 24, page: $page }
-      sort: ["numberOf:desc", "createdAt:desc"]
+      sort: $sort
     ) {
       data {
         ...ProductAttributes
@@ -279,12 +280,13 @@ export const GET_PRODUCTS_RANGE_QUERY = gql`
     $countFilters: ProductFiltersInput
     $start: Int
     $limit: Int
+    $sort: [String] = ["numberOf:desc", "createdAt:desc"]
   ) {
     products: products_connection(
       locale: $locale
       filters: $filters
       pagination: { start: $start, limit: $limit }
-      sort: ["numberOf:desc", "createdAt:desc"]
+      sort: $sort
     ) {
       data {
         ...ProductAttributes

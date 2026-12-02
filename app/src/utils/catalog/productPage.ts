@@ -4,6 +4,7 @@ import type { DocumentNode } from "graphql";
 import { Category } from "@/utils/types/enum";
 
 import type { InitialProductList, ListFilters } from "./filters";
+import { DEFAULT_SORT, type SortOption, sortOrder } from "./sort";
 
 export const PAGE_SIZE = 24;
 
@@ -24,8 +25,17 @@ const SHAFTS_OR_SOLD_OUT: ListSplit = {
   ]
 };
 
-export const listSplit = (category?: string | null) =>
-  category === Category.HOOKAH ? SHAFTS_OR_SOLD_OUT : undefined;
+const SOLD_OUT: ListSplit = {
+  or: [{ numberOf: { lte: 0 } }, { numberOf: { null: true } }]
+};
+
+export const listSplit = (
+  category?: string | null,
+  sort: SortOption = DEFAULT_SORT
+) => {
+  if (category === Category.HOOKAH) return SHAFTS_OR_SOLD_OUT;
+  return sort === DEFAULT_SORT ? undefined : SOLD_OUT;
+};
 
 export const splitFilters = (filters: ListFilters, split: ListSplit) => ({
   head: { and: [filters, { not: split }] },
@@ -39,6 +49,7 @@ interface ProductPageInput {
   page?: number;
   query?: DocumentNode;
   split?: ListSplit;
+  sort?: SortOption;
 }
 
 export type ProductPage = Omit<InitialProductList, "key">;
@@ -49,10 +60,18 @@ export const fetchProductPage = async ({
   filters,
   page = 1,
   query = GET_PRODUCTS_QUERY,
-  split
+  split,
+  sort = DEFAULT_SORT
 }: ProductPageInput): Promise<ProductPage> => {
+  const order = sortOrder(sort);
+  const sortVariables = order ? { sort: order } : {};
   if (!split) {
-    const { products } = await run(query, { locale, filters, page });
+    const { products } = await run(query, {
+      locale,
+      filters,
+      page,
+      ...sortVariables
+    });
     return { products: products.data, pagination: products.meta.pagination };
   }
 
@@ -63,7 +82,8 @@ export const fetchProductPage = async ({
     filters: head,
     countFilters: tail,
     start,
-    limit: PAGE_SIZE
+    limit: PAGE_SIZE,
+    ...sortVariables
   });
   const headProducts: unknown[] = first.products.data;
   const headTotal: number = first.products.meta.pagination.total;
@@ -76,7 +96,8 @@ export const fetchProductPage = async ({
       filters: tail,
       countFilters: head,
       start: Math.max(0, start - headTotal),
-      limit: PAGE_SIZE - headProducts.length
+      limit: PAGE_SIZE - headProducts.length,
+      ...sortVariables
     });
     tailProducts = second.products.data;
   }

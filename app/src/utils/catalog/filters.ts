@@ -104,8 +104,14 @@ export const buildListFilters = ({
   ...urlFilters
 });
 
-export const listKey = (locale: string, filters: ListFilters) =>
-  JSON.stringify([locale, filters]);
+export const listKey = (
+  locale: string,
+  filters: ListFilters,
+  sort = "recommended"
+) =>
+  JSON.stringify(
+    sort === "recommended" ? [locale, filters] : [locale, filters, sort]
+  );
 
 const MAX_LIST_PAGE = 9999;
 

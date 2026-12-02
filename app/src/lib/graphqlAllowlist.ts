@@ -15,6 +15,8 @@ import {
 } from "@/query/schema";
 import { DocumentNode, parse, print, visit } from "graphql";
 
+import { isAllowedSortOrder } from "@/utils/catalog/sort";
+
 type Variables = Record<string, unknown>;
 
 const isPlainObject = (value: unknown): value is Variables =>
@@ -35,14 +37,21 @@ const validateLikeDelta = (variables: Variables) =>
   isIntegerBetween(variables.odId, 0, Number.MAX_SAFE_INTEGER) &&
   (variables.delta === 1 || variables.delta === -1);
 
+const hasValidSort = (variables: Variables) =>
+  variables.sort === undefined || isAllowedSortOrder(variables.sort);
+
+const validateProducts = (variables: Variables) => hasValidSort(variables);
+
 const validateRange = (variables: Variables) =>
   hasOnlyKeys(variables, [
     "locale",
     "filters",
     "countFilters",
     "start",
-    "limit"
+    "limit",
+    "sort"
   ]) &&
+  hasValidSort(variables) &&
   isIntegerBetween(variables.start, 0, Number.MAX_SAFE_INTEGER) &&
   isIntegerBetween(variables.limit, 1, MAX_RANGE_LIMIT);
 
@@ -53,7 +62,7 @@ type AllowedOperation = {
 };
 
 const ALLOWED_OPERATIONS: AllowedOperation[] = [
-  { document: GET_PRODUCTS_QUERY },
+  { document: GET_PRODUCTS_QUERY, validate: validateProducts },
   { document: GET_PRODUCTS_RANGE_QUERY, validate: validateRange },
   { document: GET_TOP_PRODUCTS_QUERY },
   { document: GET_NEW_PRODUCTS_QUERY },

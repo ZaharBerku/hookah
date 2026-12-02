@@ -23,6 +23,7 @@ export const CLIENT_MESSAGE_PATHS = [
   "OrderAmount",
   "Pagination",
   "Product",
+  "Sort",
   "Taste",
   "Toaster",
   "Weight"

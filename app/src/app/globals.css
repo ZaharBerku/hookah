@@ -370,3 +370,11 @@ html:not([data-adult]) body[data-age-gate] {
   padding: 8px 12px;
   text-align: left;
 }
+
+.markdown.article [align="center"] {
+  text-align: center;
+}
+
+.markdown.article [align="right"] {
+  text-align: right;
+}

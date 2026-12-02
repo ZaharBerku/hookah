@@ -93,11 +93,16 @@ const MainSearch = () => {
       noValidate={false}
       onSubmit={handleSubmit}
     >
-      {/* //TODO new year animation */}
-      {/* <Icon
-        type="LeafIcon"
+      {/* eslint-disable-next-line @next/next/no-img-element */}
+      <img
+        src="/images/winter/holly.webp"
+        width={48}
+        height={48}
+        loading="lazy"
+        decoding="async"
+        alt=""
         className="absolute pointer-events-none z-50 w-12 h-12 hidden md:block -right-5 -top-5"
-      /> */}
+      />
       <Autocomplete
         open={open}
         setOpen={setOpen}

@@ -116,7 +116,7 @@ const SortSheetButton: FC<SortControlProps> = ({ fetchFilterProduct }) => {
         onClick={() => setOpen(true)}
       >
         {t("title")}
-        <Icon type="ChevronDownIcon" className="w-3 h-3" />
+        <Icon type="SortIcon" className="w-4 h-4" />
       </button>
       <Portal>
         <Modal

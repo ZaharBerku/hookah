@@ -81,15 +81,7 @@ export const GET_TOBACCO_WEIGHT_VARIANTS_QUERY = gql`
               }
               tobacco {
                 data {
-                  attributes {
-                    weights: weights_connection {
-                      data {
-                        attributes {
-                          size
-                        }
-                      }
-                    }
-                  }
+                  documentId
                 }
               }
             }

@@ -313,7 +313,9 @@ const weightVariant = (compositeId, size) => ({
     numberOf: 3,
     category: relation({ name: "tobacco" }),
     brand: relation({ slug: "brand" }),
-    product: [{ weight: relation({ size }), tobacco: { data: null } }]
+    product: [
+      { weight: relation({ size }), tobacco: { data: { documentId: "mango" } } }
+    ]
   }
 });
 const WEIGHT_GROUP = {

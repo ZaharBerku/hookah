@@ -10,13 +10,7 @@ interface WeightRelation {
 
 interface TobaccoComponent {
   weight?: WeightRelation | null;
-  tobacco?: {
-    data?: {
-      attributes?: {
-        weights?: { data?: WeightRelation["data"][] | null } | null;
-      } | null;
-    } | null;
-  } | null;
+  tobacco?: { data?: { documentId?: string | null } | null } | null;
 }
 
 export type ProductComponents = TobaccoComponent[] | null | undefined;
@@ -42,25 +36,19 @@ const toGrams = (value: unknown) => {
   return Number.isFinite(size) && size > 0 ? size : undefined;
 };
 
-const isTobaccoComponent = (
-  component: unknown
-): component is TobaccoComponent =>
-  typeof component === "object" &&
-  component !== null &&
-  ("weight" in component || "tobacco" in component);
+const findTobaccoComponent = (product: ProductComponents) =>
+  product?.find(
+    (component): component is TobaccoComponent =>
+      typeof component === "object" &&
+      component !== null &&
+      ("weight" in component || "tobacco" in component)
+  );
 
-// A product's own weight wins; a tobacco entry that lists exactly one weight
-// stands in for products whose weight has not been filled in yet.
-export const resolveTobaccoWeight = (product: ProductComponents) => {
-  const component = product?.find(isTobaccoComponent);
-  if (!component) return undefined;
-  const own = toGrams(component.weight?.data?.attributes?.size);
-  if (own !== undefined) return own;
-  const weights = component.tobacco?.data?.attributes?.weights?.data;
-  return weights?.length === 1
-    ? toGrams(weights[0]?.attributes?.size)
-    : undefined;
-};
+export const resolveTobaccoWeight = (product: ProductComponents) =>
+  toGrams(findTobaccoComponent(product)?.weight?.data?.attributes?.size);
+
+export const resolveTobaccoId = (product: ProductComponents) =>
+  findTobaccoComponent(product)?.tobacco?.data?.documentId || undefined;
 
 const preferred = (a: WeightOption, b: WeightOption) => {
   if (a.isCurrent !== b.isCurrent) return a.isCurrent ? a : b;
@@ -68,12 +56,21 @@ const preferred = (a: WeightOption, b: WeightOption) => {
   return a;
 };
 
+// A stale or copied productOdId can put another flavour in the group, so only
+// products that point at the current product's tobacco entry count.
 export const buildWeightOptions = (
   variants: (WeightVariantAttributes | null | undefined)[] | null | undefined,
   currentCompositeId: string | undefined
 ): WeightOption[] => {
+  const current = variants?.find(
+    (variant) => variant?.compositeId === currentCompositeId
+  );
+  const tobaccoId = resolveTobaccoId(current?.product);
+  if (!currentCompositeId || !tobaccoId) return [];
+
   const bySize = new Map<number, WeightOption>();
   for (const variant of variants ?? []) {
+    if (resolveTobaccoId(variant?.product) !== tobaccoId) continue;
     const size = resolveTobaccoWeight(variant?.product);
     const href = getProductHref(variant);
     if (size === undefined || !href || !variant?.compositeId) continue;

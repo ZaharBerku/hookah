@@ -277,56 +277,22 @@ describe("tobacco weights on Strapi 5", { skip: SKIP_REASON }, () => {
       assert.deepEqual(await keysOf(lone.documentId, "uk"), [null]);
     });
 
-    test("pointing a product at another flavour moves it to that group in that locale only", async () => {
-      const first = await createTobacco("Move from", [50]);
-      const second = await createTobacco("Move to", [100]);
-      const stays = await createTobaccoProduct("Move stays 50", first, 50);
-      const moves = await createTobaccoProduct("Move moves 100", first, 100);
-      const target = await createTobaccoProduct("Move target 100", second, 100);
-      const [fromUk] = await keysOf(stays.documentId, "uk");
-      const [fromRu] = await keysOf(stays.documentId, "ru");
-      const [toUk] = await keysOf(target.documentId, "uk");
-      const [toRu] = await keysOf(target.documentId, "ru");
-      assert.deepEqual(await keysOf(moves.documentId, "uk"), [fromUk]);
-
-      await repoint(moves, second, 100, "uk");
-      assert.deepEqual(await keysOf(moves.documentId, "uk"), [toUk], "draft and published uk rows join the new group");
-      assert.deepEqual(await keysOf(moves.documentId, "ru"), [fromRu], "ru keeps its group until ru is changed");
-      assert.deepEqual(await keysOf(stays.documentId, "uk"), [fromUk]);
-      assert.equal((await rowsOf(moves.documentId)).filter((row) => row.locale === "uk").length, 2);
-
-      await repoint(moves, second, 100, "ru");
-      assert.deepEqual(await keysOf(moves.documentId, "ru"), [toRu]);
-      assert.deepEqual(await keysOf(stays.documentId, "ru"), [fromRu]);
+    test("an ordinary save keeps the key as before, also when the tobacco or the weight changes", async () => {
+      const first = await createTobacco("Save first", [50]);
+      const second = await createTobacco("Save second", [100]);
+      const product = await createTobaccoProduct("Save product", first, 50);
+      const keys = { uk: await keysOf(product.documentId, "uk"), ru: await keysOf(product.documentId, "ru") };
+      await repoint(product, first, 100, "uk");
+      await repoint(product, second, 100, "uk");
+      await repoint(product, null, 100, "ru");
+      assert.deepEqual(await keysOf(product.documentId, "uk"), keys.uk);
+      assert.deepEqual(await keysOf(product.documentId, "ru"), keys.ru);
     });
 
-    test("clearing the tobacco clears the key and an unchanged tobacco keeps it", async () => {
-      const flavour = await createTobacco("Clear flavour", [50]);
-      const kept = await createTobaccoProduct("Clear kept 50", flavour, 50);
-      const cleared = await createTobaccoProduct("Clear cleared 100", flavour, 100);
-      const [key] = await keysOf(kept.documentId, "uk");
-
-      await products().update({ documentId: kept.documentId, locale: "uk", data: { name: "Clear kept renamed" }, status: "published" });
-      await repoint(kept, flavour, 100, "uk");
-      assert.deepEqual(await keysOf(kept.documentId, "uk"), [key], "a new weight is no new group");
-
-      await db("products").where("document_id", kept.documentId).where("locale", "uk").update({ product_od_id: 919191 });
-      await products().update({ documentId: kept.documentId, locale: "uk", data: { name: "Clear kept again" }, status: "published" });
-      assert.deepEqual(await keysOf(kept.documentId, "uk"), [919191], "an unchanged target keeps even an odd key");
-
-      await repoint(cleared, null, 100, "uk");
-      assert.deepEqual(await keysOf(cleared.documentId, "uk"), [null]);
-      assert.equal((await rowsOf(cleared.documentId)).filter((row) => row.locale === "uk").length, 2);
-      assert.ok(Number.isInteger((await keysOf(cleared.documentId, "ru"))[0]));
-    });
-
-    test("an admin duplicate keeps the key of its tobacco and takes the new one when repointed", async () => {
+    test("an admin duplicate gets the key of its tobacco", async () => {
       const flavour = await createTobacco("Duplicate flavour", [50]);
-      const other = await createTobacco("Duplicate other", [100]);
       const source = await createTobaccoProduct("Duplicate source 50", flavour, 50);
-      const otherProduct = await createTobaccoProduct("Duplicate other 100", other, 100);
       const [sourceKey] = await keysOf(source.documentId, "uk");
-      const [otherKey] = await keysOf(otherProduct.documentId, "uk");
       const base = `/content-manager/collection-types/${PRODUCT}`;
 
       const cloned = await admin("POST", `${base}/clone/${source.documentId}?locale=uk`, {
@@ -337,19 +303,6 @@ describe("tobacco weights on Strapi 5", { skip: SKIP_REASON }, () => {
       assert.equal(cloned.status, 200, JSON.stringify(cloned.body));
       const copy = cloned.body.data;
       assert.deepEqual(await keysOf(copy.documentId, "uk"), [sourceKey]);
-
-      const repointed = await admin("PUT", `${base}/${copy.documentId}?locale=uk`, {
-        product: [
-          {
-            __component: "products.tobacco",
-            tobacco: { connect: [{ documentId: other.documentId, locale: "uk" }] },
-            weight: { connect: [{ documentId: weights[100].documentId }] },
-          },
-        ],
-      });
-      assert.equal(repointed.status, 200, JSON.stringify(repointed.body));
-      assert.deepEqual(await keysOf(copy.documentId, "uk"), [otherKey]);
-      assert.deepEqual(await keysOf(source.documentId, "uk"), [sourceKey]);
     });
   });
 
@@ -391,7 +344,7 @@ describe("tobacco weights on Strapi 5", { skip: SKIP_REASON }, () => {
       assert.equal(component.tobacco.data.attributes.name, "Graphql flavour");
     });
 
-    test("MCP create_product and update_product take the weight and regroup a repointed product", async () => {
+    test("MCP create_product and update_product take the weight and update_product never regroups", async () => {
       const token = await mcpToken(["create", "read", "update"]);
       const call = (name, args) => callTool(token, name, args);
 
@@ -430,90 +383,8 @@ describe("tobacco weights on Strapi 5", { skip: SKIP_REASON }, () => {
         data: { ...fields("Mcp moved"), product: component(other, 100) },
       });
       assert.notEqual(moved.result?.isError, true, JSON.stringify(moved));
-      assert.deepEqual(await keysOf(documentId, "uk"), await keysOf(otherProduct.documentId, "uk"));
-    });
-  });
-
-  describe("row keys", () => {
-    const createProductWith = async (name, zone) => {
-      const created = await products().create({
-        locale: "uk",
-        data: { name, slug: slugOf(name), price: 1, numberOf: 3, previewImage: image.id, product: zone("uk") },
-        status: "published",
-      });
-      await products().update({
-        documentId: created.documentId,
-        locale: "ru",
-        data: { name: `${name} ru`, slug: slugOf(`${name} ru`), product: zone("ru") },
-        status: "published",
-      });
-      return created;
-    };
-    const createHookah = async (name) => {
-      const created = await strapi.documents("api::hookah.hookah").create({ locale: "uk", data: { name }, status: "published" });
-      await strapi.documents("api::hookah.hookah").update({ documentId: created.documentId, locale: "ru", data: { name: `${name} ru` }, status: "published" });
-      return created;
-    };
-    const kinds = {
-      tobacco: {
-        entry: (name) => createTobacco(name, [50]),
-        zone: (entry) => (locale) => tobaccoZone(entry, 50, locale),
-      },
-      hookah: {
-        entry: createHookah,
-        zone: (entry) => (locale) => [{ __component: "products.hookah", hookah: { documentId: entry.documentId, locale } }],
-      },
-    };
-
-    for (const [kind, { entry, zone }] of Object.entries(kinds)) {
-      for (const locale of ["uk", "ru"]) {
-        test(`${kind} ${locale}: a draft on another entry, discard, publish and a new product keep every row's key on its own target`, async () => {
-          const other = locale === "uk" ? "ru" : "uk";
-          const a = await entry(`Row ${kind} ${locale} A`);
-          const b = await entry(`Row ${kind} ${locale} B`);
-          const anchor = await createProductWith(`Row ${kind} ${locale} anchor`, zone(b));
-          const moving = await createProductWith(`Row ${kind} ${locale} moving`, zone(a));
-          const keyA = (await targetsOf(moving.documentId))[`${locale}/published`].key;
-          const keyB = (await targetsOf(anchor.documentId))[`${locale}/published`].key;
-          const otherA = (await targetsOf(moving.documentId))[`${other}/published`].key;
-          assert.notEqual(keyA, keyB);
-          const expect = async (draft, published) =>
-            assert.deepEqual(await targetsOf(moving.documentId), {
-              [`${other}/draft`]: { target: a.documentId, key: otherA },
-              [`${other}/published`]: { target: a.documentId, key: otherA },
-              [`${locale}/draft`]: draft,
-              [`${locale}/published`]: published,
-            });
-
-          await products().update({ documentId: moving.documentId, locale, data: { product: zone(b)(locale) } });
-          await expect({ target: b.documentId, key: keyB }, { target: a.documentId, key: keyA });
-
-          const fresh = await createProductWith(`Row ${kind} ${locale} fresh`, zone(a));
-          const freshRows = await targetsOf(fresh.documentId);
-          assert.deepEqual(freshRows[`${locale}/draft`], { target: a.documentId, key: keyA }, "a new product joins the published rows on A");
-          assert.deepEqual(freshRows[`${locale}/published`], { target: a.documentId, key: keyA });
-
-          await products().discardDraft({ documentId: moving.documentId, locale });
-          await expect({ target: a.documentId, key: keyA }, { target: a.documentId, key: keyA });
-
-          await products().update({ documentId: moving.documentId, locale, data: { product: zone(b)(locale) } });
-          await products().publish({ documentId: moving.documentId, locale });
-          await expect({ target: b.documentId, key: keyB }, { target: b.documentId, key: keyB });
-          assert.deepEqual((await targetsOf(anchor.documentId))[`${locale}/draft`], { target: b.documentId, key: keyB });
-        });
-      }
-    }
-
-    test("an unchanged target keeps a hookah colour group, and unpublish leaves the draft on its own key", async () => {
-      const hookah = await createHookah("Row colour hookah");
-      const red = await createProductWith("Row colour red", kinds.hookah.zone(hookah));
-      const blue = await createProductWith("Row colour blue", kinds.hookah.zone(hookah));
-      const before = await targetsOf(blue.documentId);
-      await products().update({ documentId: blue.documentId, locale: "uk", data: { name: "Row colour blue renamed" }, status: "published" });
-      assert.deepEqual(await targetsOf(blue.documentId), before);
-      assert.equal(before["uk/draft"].key, (await targetsOf(red.documentId))["uk/draft"].key);
-      await products().unpublish({ documentId: blue.documentId, locale: "uk" });
-      assert.deepEqual((await targetsOf(blue.documentId))["uk/draft"], before["uk/draft"]);
+      assert.deepEqual(await keysOf(documentId, "uk"), [ownKey], "update_product does not regroup");
+      assert.notDeepEqual(await keysOf(otherProduct.documentId, "uk"), [ownKey]);
     });
   });
 
@@ -529,14 +400,21 @@ describe("tobacco weights on Strapi 5", { skip: SKIP_REASON }, () => {
       token = await mcpToken(["read", "update", "publish"]);
     });
 
-    test("moves every locale onto the tobacco, joins its group and keeps the protected fields", async () => {
+    const keyPair = async (documentId) => ({
+      uk: (await keysOf(documentId, "uk"))[0],
+      ru: (await keysOf(documentId, "ru"))[0],
+    });
+
+    test("moves every locale onto the tobacco, gives the group one key and keeps the protected fields", async () => {
       const t50 = await createTobacco("Tool Plum 50", [50]);
       const t100 = await createTobacco("Tool Plum 100", [100]);
       const small = await createTobaccoProduct("Tool Plum 50 гр.", t50, 50);
       const big = await createTobaccoProduct("Tool Plum 100 гр.", t100, 100);
       await db("products").where("document_id", small.documentId).update({ likes: 7 });
       const before = await rowsOf(small.documentId);
-      const bigKeys = { uk: (await keysOf(big.documentId, "uk"))[0], ru: (await keysOf(big.documentId, "ru"))[0] };
+      const smallKeys = await keyPair(small.documentId);
+      const bigKeys = await keyPair(big.documentId);
+      const chosen = { uk: Math.min(smallKeys.uk, bigKeys.uk), ru: Math.min(smallKeys.ru, bigKeys.ru) };
 
       const reply = await call({ productDocumentId: small.documentId, tobaccoDocumentId: t100.documentId });
       assert.notEqual(reply.result?.isError, true, JSON.stringify(reply));
@@ -544,19 +422,24 @@ describe("tobacco weights on Strapi 5", { skip: SKIP_REASON }, () => {
       assert.equal(result.ok, true);
       assert.equal(result.changed, true);
       assert.deepEqual(
-        result.locales.map(({ locale, published, before: b, after }) => [locale, published, b.tobacco, b.weight, after.tobacco, after.weight, after.productOdId]),
-        [
-          ["ru", true, t50.documentId, 50, t100.documentId, 50, bigKeys.ru],
-          ["uk", true, t50.documentId, 50, t100.documentId, 50, bigKeys.uk],
-        ]
+        result.locales.map(({ locale, published, before: b, after, otherProductsRekeyed }) => [
+          locale, published, b.tobacco, b.weight, b.productOdId, after.tobacco, after.weight, after.productOdId, otherProductsRekeyed,
+        ]),
+        ["ru", "uk"].map((locale) => [
+          locale, true, t50.documentId, 50, smallKeys[locale], t100.documentId, 50, chosen[locale],
+          bigKeys[locale] === chosen[locale] ? [] : [big.documentId],
+        ])
       );
 
       const afterRows = await rowsOf(small.documentId);
       assert.deepEqual(kept(afterRows), kept(before));
       for (const row of afterRows) {
         assert.equal(row.tobacco, t100.documentId);
-        assert.equal(row.productOdId, bigKeys[row.locale]);
+        assert.equal(row.productOdId, chosen[row.locale]);
         assert.equal(Boolean(row.tobaccoPublished), Boolean(row.publishedAt));
+      }
+      for (const row of await rowsOf(big.documentId)) {
+        assert.equal(row.productOdId, chosen[row.locale]);
       }
 
       const { accessKey } = await strapi.service("admin::api-token").create({ name: `read ${randomUUID()}`, type: "read-only", lifespan: null });
@@ -569,7 +452,7 @@ describe("tobacco weights on Strapi 5", { skip: SKIP_REASON }, () => {
               data { attributes { odId product { ... on ComponentProductsTobacco { weight { data { attributes { size } } } tobacco { data { attributes { name } } } } } } }
             }
           }`,
-          variables: { key: bigKeys.uk },
+          variables: { key: chosen.uk },
         }),
       });
       const body = await response.json();
@@ -583,12 +466,126 @@ describe("tobacco weights on Strapi 5", { skip: SKIP_REASON }, () => {
         [
           [small.odId, 50, "Tool Plum 100"],
           [big.odId, 100, "Tool Plum 100"],
-        ].sort((a, b) => a[0] - b[0])
+        ].sort((x, y) => x[0] - y[0])
       );
 
       const again = await call({ productDocumentId: small.documentId, tobaccoDocumentId: t100.documentId, weightDocumentId: weights[50].documentId });
       assert.equal(again.result.structuredContent.changed, false);
       assert.match(again.result.structuredContent.message, /nothing changed/);
+    });
+
+    test("a call on a product that is already linked repairs a stale group key", async () => {
+      const tobacco = await createTobacco("Tool Stale", [50]);
+      const first = await createTobaccoProduct("Tool Stale 50 гр.", tobacco, 50);
+      const second = await createTobaccoProduct("Tool Stale 100 гр.", tobacco, 100);
+      const keys = await keyPair(first.documentId);
+      await db("products").where({ document_id: second.documentId, locale: "uk" }).update({ product_od_id: 990001 });
+      const reply = await call({ productDocumentId: second.documentId, tobaccoDocumentId: tobacco.documentId });
+      const result = reply.result.structuredContent;
+      assert.equal(result.changed, false, JSON.stringify(result));
+      assert.match(result.message, /group keys were repaired/);
+      const uk = result.locales.find((entry) => entry.locale === "uk");
+      assert.deepEqual([uk.before.productOdId, uk.after.productOdId], [990001, keys.uk]);
+      assert.deepEqual(await keyPair(second.documentId), keys);
+      assert.deepEqual(await keyPair(first.documentId), keys);
+    });
+
+    test("a key held by a product on anything else is never taken, and a fresh one comes from the counter", async () => {
+      const from = await createTobacco("Tool Kiwi from", [50]);
+      const to = await createTobacco("Tool Kiwi to", [100]);
+      const moving = await createTobaccoProduct("Tool Kiwi 50 гр.", from, 50);
+      const staying = await createTobaccoProduct("Tool Kiwi 100 гр.", to, 100);
+      const movingKeys = await keyPair(moving.documentId);
+      const stayingKeys = await keyPair(staying.documentId);
+      const hookah = await strapi.documents("api::hookah.hookah").create({ locale: "uk", data: { name: "Tool Kiwi hookah" }, status: "published" });
+      const outsider = await products().create({
+        locale: "uk",
+        data: { name: "Tool Kiwi outsider", slug: slugOf("Tool Kiwi outsider"), price: 1, numberOf: 1, product: [{ __component: "products.hookah", hookah: hookah.documentId }] },
+      });
+      const outsiderKeys = await keysOf(outsider.documentId, "uk");
+      await db("products").where({ document_id: outsider.documentId }).update({ product_od_id: movingKeys.uk });
+      const other = await createTobaccoProduct("Tool Kiwi other", await createTobacco("Tool Kiwi other", [50]), 50);
+      await db("products").where({ document_id: other.documentId, locale: "uk" }).update({ product_od_id: stayingKeys.uk });
+      const issued = Number(await strapi.store.get({ type: "api", name: "product", key: "last-productOdId" }));
+
+      const reply = await call({ productDocumentId: moving.documentId, tobaccoDocumentId: to.documentId });
+      assert.notEqual(reply.result?.isError, true, JSON.stringify(reply));
+      const fresh = (await keysOf(moving.documentId, "uk"))[0];
+      assert.ok(fresh > issued, `${fresh} is a new key after ${issued}`);
+      assert.equal(Number(await strapi.store.get({ type: "api", name: "product", key: "last-productOdId" })), fresh);
+      assert.deepEqual(await keysOf(staying.documentId, "uk"), [fresh]);
+      assert.deepEqual(await keysOf(outsider.documentId, "uk"), [movingKeys.uk]);
+      assert.deepEqual(await keysOf(other.documentId, "uk"), [stayingKeys.uk]);
+      assert.notDeepEqual(outsiderKeys, [fresh]);
+      const ru = Math.min(movingKeys.ru, stayingKeys.ru);
+      assert.deepEqual([await keysOf(moving.documentId, "ru"), await keysOf(staying.documentId, "ru")], [[ru], [ru]]);
+    });
+
+    test("refuses a draft whose content differs from the published version even with equal timestamps", async () => {
+      const t1 = await createTobacco("Tool Price 1", [50]);
+      const t2 = await createTobacco("Tool Price 2", [50]);
+      const product = await createTobaccoProduct("Tool Price 50 гр.", t1, 50);
+      await db("products").where({ document_id: product.documentId, locale: "uk" }).whereNull("published_at").update({ price: 555 });
+      const before = await rowsOf(product.documentId);
+      const reply = await call({ productDocumentId: product.documentId, tobaccoDocumentId: t2.documentId });
+      assert.equal(reply.result.isError, true);
+      assert.match(reply.result.structuredContent.message, /\(uk\) has unpublished changes \(price\)/);
+      assert.deepEqual(await rowsOf(product.documentId), before);
+    });
+
+    const withTrigger = async (name, body, action) => {
+      await db.raw(`create or replace function ${name}() returns trigger language plpgsql as $$ begin ${body} return new; end $$`);
+      await db.raw(`create trigger ${name} before insert or update on products for each row execute function ${name}()`);
+      try {
+        return await action();
+      } finally {
+        await db.raw(`drop trigger if exists ${name} on products`);
+        await db.raw(`drop function if exists ${name}()`);
+      }
+    };
+
+    test("a failed publish of the second locale leaves both locales untouched", async () => {
+      const t1 = await createTobacco("Tool Fail 1", [50]);
+      const t2 = await createTobacco("Tool Fail 2", [50]);
+      const product = await createTobaccoProduct("Tool Fail 50 гр.", t1, 50);
+      const before = await rowsOf(product.documentId);
+      const reply = await withTrigger(
+        "fail_uk_publish",
+        `if new.document_id = '${product.documentId}' and new.locale = 'uk' and new.published_at is not null and tg_op = 'INSERT' then raise exception 'forced publish failure'; end if;`,
+        () => call({ productDocumentId: product.documentId, tobaccoDocumentId: t2.documentId })
+      );
+      assert.equal(reply.result.isError, true);
+      assert.match(reply.result.structuredContent.message, /Nothing was changed: the update failed \(.*forced publish failure/);
+      assert.deepEqual(await rowsOf(product.documentId), before);
+    });
+
+    test("a result that does not check out is rolled back", async () => {
+      const t1 = await createTobacco("Tool Verify 1", [50]);
+      const t2 = await createTobacco("Tool Verify 2", [50]);
+      const product = await createTobaccoProduct("Tool Verify 50 гр.", t1, 50);
+      const before = await rowsOf(product.documentId);
+      const reply = await withTrigger(
+        "bump_price",
+        `if new.document_id = '${product.documentId}' and tg_op = 'UPDATE' and new.locale = 'ru' then new.price := new.price + 1; end if;`,
+        () => call({ productDocumentId: product.documentId, tobaccoDocumentId: t2.documentId })
+      );
+      assert.equal(reply.result.isError, true);
+      assert.match(reply.result.structuredContent.message, /did not check out .*ru\/draft: price changed/);
+      assert.deepEqual(await rowsOf(product.documentId), before);
+    });
+
+    test("without an ability object the tool refuses to publish", async () => {
+      const { z } = require("@strapi/utils");
+      const { buildTool } = require("../src/api/product/mcp/set-product-tobacco.js");
+      const t1 = await createTobacco("Tool Closed 1", [50]);
+      const t2 = await createTobacco("Tool Closed 2", [50]);
+      const product = await createTobaccoProduct("Tool Closed 50 гр.", t1, 50);
+      const before = await rowsOf(product.documentId);
+      const handler = buildTool(z).createHandler(strapi, {});
+      const result = await handler({ args: { productDocumentId: product.documentId, tobaccoDocumentId: t2.documentId } });
+      assert.equal(result.isError, true);
+      assert.match(result.structuredContent.message, /cannot publish/);
+      assert.deepEqual(await rowsOf(product.documentId), before);
     });
 
     test("refuses a product with unpublished changes and writes nothing", async () => {
@@ -808,6 +805,17 @@ describe("tobacco weights on Strapi 5", { skip: SKIP_REASON }, () => {
       const edited = (await reportPairs({ db, schema: SCHEMA })).groups.find((entry) => entry.flavourKey === "apple tart");
       assert.deepEqual(edited.products.map((product) => product.modified), [[], ["ru"]]);
       assert.ok(edited.warnings.includes(`${big.documentId}: unpublished changes in ru`));
+    });
+
+    test("a row without a locale and products without a brand end up in the skipped list", async () => {
+      const lost = await createTobaccoProduct("Report lost 50 гр.", await createTobacco("Report lost", [50]), 50, { brand });
+      const [row] = (await rowsOf(lost.documentId)).filter((entry) => entry.locale === "ru" && !entry.publishedAt);
+      await db("products").where("id", row.id).update({ locale: null });
+      const unbranded = await createTobaccoProduct("Unbranded Mint 50 гр.", await createTobacco("Unbranded Mint", [50]), 50);
+      const { skipped } = await reportPairs({ db, schema: SCHEMA });
+      const reasons = new Map(skipped.map((entry) => [entry.documentId, entry.problems.join("; ")]));
+      assert.match(reasons.get(lost.documentId), /row has no locale/);
+      assert.equal(reasons.get(unbranded.documentId), "no brand, not matched");
     });
 
     test("the report lists stale group keys", async () => {

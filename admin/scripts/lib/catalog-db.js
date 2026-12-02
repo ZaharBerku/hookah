@@ -174,7 +174,7 @@ const loadProductRows = async (trx, schema, { documentIds } = {}) => {
   );
 
   return products
-    .sort((a, b) => Number(a.odId) - Number(b.odId) || a.locale.localeCompare(b.locale) || a.id - b.id)
+    .sort((a, b) => Number(a.odId) - Number(b.odId) || String(a.locale ?? "").localeCompare(String(b.locale ?? "")) || a.id - b.id)
     .map((row) => {
       const components = zone.get(row.id) ?? [];
       const tobaccoCmps = components.filter((cmp) => cmp.type === TOBACCO_COMPONENT).map((cmp) => cmp.cmpId);

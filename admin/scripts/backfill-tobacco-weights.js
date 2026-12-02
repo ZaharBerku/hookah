@@ -36,9 +36,9 @@ const loadWeights = async (trx, schema, tobaccoRowIds) => {
     tobaccoWeights.set(link.tobaccoRowId, list);
   }
   const weightVersions = new Map();
-  for (const weight of await trx(t.weights).select({ id: "id", documentId: "document_id", publishedAt: "published_at" })) {
+  for (const weight of await trx(t.weights).select({ id: "id", documentId: "document_id", publishedAt: "published_at", size: "size" })) {
     const versions = weightVersions.get(weight.documentId) ?? {};
-    versions[weight.publishedAt ? "published" : "draft"] = weight.id;
+    versions[weight.publishedAt ? "published" : "draft"] = { id: weight.id, size: Number(weight.size) };
     weightVersions.set(weight.documentId, versions);
   }
   return { tobaccoWeights, weightVersions };

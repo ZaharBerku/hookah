@@ -85,6 +85,9 @@ const isBlank = (value) =>
 
 const rowProblems = (row) => {
   const problems = [];
+  if (!row.locale) {
+    problems.push("row has no locale");
+  }
   const components = row.components ?? [];
   if (components.length !== 1) {
     problems.push(`dynamic zone has ${components.length} components`);
@@ -151,14 +154,18 @@ const decideRow = (row, tobaccoWeights, weightVersions) => {
     return { action: "report", reason: `tobacco has ${documents.length} weights (${sizes.join(", ")})` };
   }
   const [weight] = documents;
-  const weightId = (weightVersions.get(weight.documentId) ?? {})[row.published ? "published" : "draft"];
-  if (!weightId) {
-    return { action: "report", reason: `weight ${weight.size} has no ${row.published ? "published" : "draft"} version` };
+  const status = row.published ? "published" : "draft";
+  const version = (weightVersions.get(weight.documentId) ?? {})[status];
+  if (!version) {
+    return { action: "report", reason: `weight ${weight.size} has no ${status} version` };
   }
-  if (named.length === 1 && named[0] !== weight.size) {
-    return { action: "report", reason: `name says ${named[0]} g, tobacco says ${weight.size} g` };
+  if (version.size !== weight.size) {
+    return { action: "report", reason: `the ${status} version of weight ${weight.documentId} is ${version.size} g, the tobacco links ${weight.size} g` };
   }
-  return { action: "set", weightId, size: weight.size };
+  if (named.length === 1 && named[0] !== version.size) {
+    return { action: "report", reason: `name says ${named[0]} g, tobacco says ${version.size} g` };
+  }
+  return { action: "set", weightId: version.id, size: version.size };
 };
 
 // A document is filled completely with one weight or reported as a whole.
@@ -282,12 +289,18 @@ const groupWarnings = (group, users) => {
 
 const findPairGroups = (products, users = new Map()) => {
   const groups = new Map();
+  const excluded = [];
   for (const product of products) {
-    if (!product.brandDocumentId || (product.problems ?? []).length > 0) {
+    if ((product.problems ?? []).length > 0) {
+      continue;
+    }
+    if (!product.brandDocumentId) {
+      excluded.push({ ...product, problems: ["no brand, not matched"] });
       continue;
     }
     const key = flavourKey(product.name, product.brandName);
     if (isGenericKey(key, product.brandName)) {
+      excluded.push({ ...product, problems: [`generic name key "${key}", not matched`] });
       continue;
     }
     const id = `${product.brandDocumentId}\u0000${key}`;
@@ -296,7 +309,7 @@ const findPairGroups = (products, users = new Map()) => {
     }
     groups.get(id).products.push(product);
   }
-  return [...groups.values()]
+  const found = [...groups.values()]
     .filter((group) => group.products.length > 1)
     .map((group) => {
       const products = [...group.products].sort(
@@ -312,6 +325,7 @@ const findPairGroups = (products, users = new Map()) => {
       return { ...result, warnings: groupWarnings(result, users) };
     })
     .sort((a, b) => a.brand.localeCompare(b.brand) || a.flavourKey.localeCompare(b.flavourKey));
+  return { groups: found, excluded };
 };
 
 const describeMembers = (members) =>

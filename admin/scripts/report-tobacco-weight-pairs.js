@@ -108,10 +108,11 @@ const reportPairs = async ({ db, schema, locale = "uk" }) =>
       );
       const users = tobaccoUsers(await loadTobaccoLinks(trx, schema));
       const products = describeProducts(rows, details, locale);
+      const { groups, excluded } = findPairGroups(products, users);
       return {
-        groups: findPairGroups(products, users),
+        groups,
         stale: staleGroupKeys(rows),
-        skipped: products.filter((product) => product.problems.length > 0),
+        skipped: [...products.filter((product) => product.problems.length > 0), ...excluded],
       };
     },
     { readOnly: true }

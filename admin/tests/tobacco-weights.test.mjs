@@ -25,37 +25,33 @@ const {
   safeErrorMessage,
   UsageError,
 } = lib;
-const { groupFieldsOf, pickGroupField, mostCommonKey, keyCandidates } = require("../src/api/product/utils/group-key.js");
+const { NON_GROUP_TARGETS, keyCandidates } = require("../src/api/product/utils/group-key.js");
 
 const tobaccoComponent = require("../src/components/products/tobacco.json");
-const hookahComponent = require("../src/components/products/hookah.json");
 
-describe("group key fields", () => {
-  test("the weight of a tobacco product is never a group target", () => {
-    assert.deepEqual(groupFieldsOf(tobaccoComponent), [{ name: "tobacco", target: "api::tobacco.tobacco" }]);
-    assert.ok(tobaccoComponent.attributes.weight, "the tobacco component has a weight relation");
+describe("group key", () => {
+  test("the weight relation of the tobacco component is excluded from group targets", () => {
+    assert.equal(tobaccoComponent.attributes.weight.target, "api::weight.weight");
+    assert.ok(NON_GROUP_TARGETS.has(tobaccoComponent.attributes.weight.target));
+    assert.ok(!NON_GROUP_TARGETS.has(tobaccoComponent.attributes.tobacco.target));
   });
 
-  test("the category picks the field, and the fallback takes the first chosen group field", () => {
-    const fields = groupFieldsOf(hookahComponent);
-    const component = { hookah: { documentId: "h" }, tobacco: { documentId: "t" } };
-    assert.equal(pickGroupField(fields, component, "tobacco").name, "tobacco");
-    assert.equal(pickGroupField(fields, component, "something else").name, "hookah");
-    assert.equal(pickGroupField(fields, { tobacco: { documentId: "t" } }, undefined).name, "tobacco");
+  test("the middleware differs from its main version only by that exclusion", () => {
+    const source = readFileSync(join(ADMIN, "src/api/product/utils/document-middleware.js"), "utf8");
+    assert.match(source, /attribute\.type === "relation" && !NON_GROUP_TARGETS\.has\(attribute\.target\)/);
   });
 
-  test("a tobacco product with a weight but no tobacco has no group target", () => {
-    const fields = groupFieldsOf(tobaccoComponent);
-    assert.equal(pickGroupField(fields, { weight: { documentId: "w" } }, "weight"), null);
-    const both = { tobacco: { documentId: "t" }, weight: { documentId: "w" } };
-    assert.equal(pickGroupField(fields, both, "weight").name, "tobacco");
-  });
-
-  test("the most used key wins and ties go to the lowest key", () => {
-    assert.equal(mostCommonKey([5, 7, 7, null]), 7);
-    assert.equal(mostCommonKey(["9", 3, "3", 9]), 3);
-    assert.equal(mostCommonKey([null, undefined, ""]), null);
+  test("keys in use are ordered by use, ties to the lowest", () => {
     assert.deepEqual(keyCandidates([4, 9, 9, 2, 4, 1]), [4, 9, 1, 2]);
+    assert.deepEqual(keyCandidates(["9", 3, "3", 9, null, ""]), [3, 9]);
+  });
+
+  test("the tool takes the same advisory lock as the middleware", () => {
+    const { LOCK_KEY } = require("../src/api/product/mcp/set-product-tobacco.js");
+    const source = readFileSync(join(ADMIN, "src/api/product/utils/document-middleware.js"), "utf8");
+    assert.equal(Number(source.match(/const LOCK_KEY = ([\d_]+);/)[1].replace(/_/g, "")), LOCK_KEY);
+    assert.match(source, /const COUNTERS = \{ type: "api", name: "product" \};/);
+    assert.match(source, /const key = `last-\$\{attribute\}`;/);
   });
 });
 
@@ -122,6 +118,7 @@ const tobaccoRow = (overrides = {}) => ({
 describe("row eligibility", () => {
   test("accepts one tobacco component with one tobacco link of the same locale and status", () => {
     assert.deepEqual(rowProblems(tobaccoRow()), []);
+    assert.deepEqual(rowProblems(tobaccoRow({ locale: null, tobacco: null, tobaccoLinks: [{ linkId: 1, rowId: 2 }] })), ["row has no locale"]);
   });
 
   test("rejects other dynamic zones, link counts and versions", () => {
@@ -149,8 +146,9 @@ describe("row eligibility", () => {
 
 describe("backfill decisions", () => {
   const versions = new Map([
-    ["w50", { draft: 1, published: 2 }],
-    ["w100", { draft: 3 }],
+    ["w50", { draft: { id: 1, size: 50 }, published: { id: 2, size: 50 } }],
+    ["w100", { draft: { id: 3, size: 100 } }],
+    ["w-odd", { draft: { id: 4, size: 75 } }],
   ]);
   const weights = (rowId, ...list) => new Map([[rowId, list]]);
   const decide = ({ rows = [tobaccoRow()], tobaccoWeights = weights(11, { documentId: "w50", size: 50 }), users = new Map() } = {}) =>
@@ -238,6 +236,18 @@ describe("backfill decisions", () => {
     assert.match(named.reasons.join(), /uk\/draft: name says 50 g, product has 100 g/);
   });
 
+  test("checks the size of the weight version that is written, not the one the tobacco links", () => {
+    const odd = new Map([["w50", { draft: { id: 1, size: 75 }, published: { id: 2, size: 50 } }]]);
+    const [document] = decideBackfill({
+      rows: [tobaccoRow({ name: "Swipe Apple Tart" })],
+      tobaccoWeights: weights(11, { documentId: "w50", size: 50 }),
+      weightVersions: odd,
+      users: new Map(),
+    });
+    assert.deepEqual(document.sets, []);
+    assert.match(document.reasons.join(), /the draft version of weight w50 is 75 g, the tobacco links 50 g/);
+  });
+
   test("reports a name with more than one weight as ambiguous", () => {
     const [document] = decide({ rows: [tobaccoRow({ name: "Swipe Apple Tart 50 g / 100 g" })] });
     assert.deepEqual(document.sets, []);
@@ -293,7 +303,8 @@ describe("pair matching", () => {
 
   test("groups one flavour of one brand and shows the differing values", () => {
     const otherBrand = product({ documentId: "other", brandDocumentId: "brand-flow", brandName: "Flow", name: "Flow Apple Tart 100 g" });
-    const groups = findPairGroups([swipe50, otherBrand, swipe100]);
+    const { groups, excluded } = findPairGroups([swipe50, otherBrand, swipe100]);
+    assert.deepEqual(excluded, []);
     assert.equal(groups.length, 1);
     const [group] = groups;
     assert.deepEqual(group.products.map((p) => p.documentId), ["p50", "p100"]);
@@ -309,14 +320,24 @@ describe("pair matching", () => {
   });
 
   test("never groups products without a brand, with a generic key or with problems", () => {
-    assert.deepEqual(findPairGroups([{ ...swipe50, brandDocumentId: null }, { ...swipe100, brandDocumentId: null }]), []);
-    assert.deepEqual(findPairGroups([{ ...swipe50, name: "Swipe 50 гр." }, { ...swipe100, name: "SWIPE 100 гр." }]), []);
-    assert.deepEqual(findPairGroups([swipe50, { ...swipe100, problems: ["uk/draft: 0 tobacco links"] }]), []);
-    assert.deepEqual(findPairGroups([swipe50, { ...swipe100, name: "Swipe Apple Tart (Ice) 100 гр." }]), []);
+    const noBrand = findPairGroups([{ ...swipe50, brandDocumentId: null }, { ...swipe100, brandDocumentId: null }]);
+    assert.deepEqual(noBrand.groups, []);
+    assert.deepEqual(noBrand.excluded.map((p) => [p.documentId, p.problems]), [
+      ["p50", ["no brand, not matched"]],
+      ["p100", ["no brand, not matched"]],
+    ]);
+    const generic = findPairGroups([{ ...swipe50, name: "Swipe 50 гр." }, { ...swipe100, name: "SWIPE 100 гр." }]);
+    assert.deepEqual(generic.groups, []);
+    assert.deepEqual(generic.excluded[0].problems, ['generic name key "swipe", not matched']);
+    const broken = findPairGroups([swipe50, { ...swipe100, problems: ["uk/draft: 0 tobacco links"] }]);
+    assert.deepEqual([broken.groups, broken.excluded], [[], []]);
+    assert.deepEqual(findPairGroups([swipe50, { ...swipe100, name: "Swipe Apple Tart (Ice) 100 гр." }]).groups, []);
   });
 
   test("warns about a repeated weight, split versions and a third product on a group tobacco", () => {
-    const [group] = findPairGroups(
+    const {
+      groups: [group],
+    } = findPairGroups(
       [
         swipe50,
         { ...swipe100, name: "Swipe Apple Tart 100 гр.", weight: 50, modified: ["ru"], snapshot: { "uk/draft": "t100", "uk/published": "t50" } },
@@ -331,7 +352,9 @@ describe("pair matching", () => {
       "p100: unpublished changes in ru",
       "tobacco t50 is also used by p-third, not in this group",
     ]);
-    const [same] = findPairGroups([
+    const {
+      groups: [same],
+    } = findPairGroups([
       { ...swipe50, name: "Swipe Apple Tart 50 гр." },
       { ...swipe100, name: "Swipe Apple Tart 100 гр." },
     ]);
@@ -339,7 +362,7 @@ describe("pair matching", () => {
   });
 
   test("the report has the pairs, the stale keys and the skipped products", () => {
-    const groups = findPairGroups([swipe50, swipe100]);
+    const { groups } = findPairGroups([swipe50, swipe100]);
     const stale = [{ kind: "key spans several tobaccos", locale: "uk", key: "5", members: ["a", "b"] }];
     const skipped = [{ odId: 3, documentId: "p3", name: "x", problems: ["uk/draft: 0 tobacco links"] }];
     const csv = formatReport({ groups, stale, skipped }, "csv");
@@ -467,7 +490,9 @@ describe("set_product_tobacco registration", () => {
     assert.deepEqual(Object.keys(input.shape), ["productDocumentId", "tobaccoDocumentId", "weightDocumentId"]);
     assert.equal(input.safeParse({ productDocumentId: "p", tobaccoDocumentId: "t" }).success, true);
     assert.equal(input.safeParse({ productDocumentId: "p" }).success, false);
-    assert.deepEqual(Object.keys(tool.resolveOutputSchema().shape), ["ok", "changed", "message", "productDocumentId", "locales"]);
+    const output = tool.resolveOutputSchema();
+    assert.deepEqual(Object.keys(output.shape), ["ok", "changed", "message", "productDocumentId", "locales"]);
+    assert.deepEqual(Object.keys(output.shape.locales.element.shape), ["locale", "published", "before", "after", "otherProductsRekeyed"]);
   });
 
   test("warns and goes on when the MCP API is missing", () => {

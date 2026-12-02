@@ -6,6 +6,7 @@ import { createLoader, src } from "./support/load-tsx.mjs";
 
 const loadCacheHook = () => {
   const calls = [];
+  const listeners = new Map();
   const { useProductListCache } = createLoader({
     react: {
       useCallback: (fn) => fn,
@@ -22,8 +23,14 @@ const loadCacheHook = () => {
   })(resolve(src, "hooks/useProductListCache.ts"));
   return {
     calls,
+    listeners,
     run: (search, hasInitialList = false) => {
-      globalThis.window = { location: { search }, scrollTo: () => {} };
+      globalThis.window = {
+        location: { search, pathname: "/uk/hookah" },
+        scrollTo: () => {},
+        addEventListener: (type, listener) => listeners.set(type, listener),
+        removeEventListener: () => {}
+      };
       useProductListCache({
         setProducts: () => {},
         setPaginationMeta: () => {},
@@ -57,5 +64,24 @@ test("a server list means no client fetch at all", (t) => {
   t.after(() => delete globalThis.window);
   const { calls, run } = loadCacheHook();
   run("?page=3", true);
+  assert.deepEqual(calls, []);
+});
+
+test("going back or forward on the listing refetches the list for that URL", (t) => {
+  t.after(() => delete globalThis.window);
+  const { calls, listeners, run } = loadCacheHook();
+  run("", true);
+  globalThis.window.location.search =
+    "?sort=cheap&price.between=100,500&page=2";
+  listeners.get("popstate")();
+  assert.deepEqual(calls, [[{ price: { between: [100, 500] } }, 2]]);
+});
+
+test("popstate for another route leaves the list alone", (t) => {
+  t.after(() => delete globalThis.window);
+  const { calls, listeners, run } = loadCacheHook();
+  run("", true);
+  globalThis.window.location.pathname = "/uk/tobacco";
+  listeners.get("popstate")();
   assert.deepEqual(calls, []);
 });

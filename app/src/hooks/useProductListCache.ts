@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useRef } from "react";
 
-import { parseListPage } from "@/utils/catalog/filters";
+import { parseFilterParams, parseListPage } from "@/utils/catalog/filters";
 import {
   saveProductListCache,
   getProductListCache,
@@ -79,6 +79,26 @@ export const useProductListCache = ({
       window.scrollTo(0, 0);
     }
   }, []);
+
+  useEffect(() => {
+    const listPath = window.location.pathname;
+    const handlePopState = () => {
+      if (window.location.pathname !== listPath) return;
+      const cached = getProductListCache(getCacheKey());
+      if (cached) {
+        setProducts(cached.products);
+        setPaginationMeta(cached.pagination);
+        return;
+      }
+      const params = new URLSearchParams(window.location.search);
+      fetchFilterProduct(
+        parseFilterParams(params),
+        parseListPage(params.getAll("page"))
+      );
+    };
+    window.addEventListener("popstate", handlePopState);
+    return () => window.removeEventListener("popstate", handlePopState);
+  }, [getCacheKey, fetchFilterProduct, setProducts, setPaginationMeta]);
 
   return { updateCache, invalidateCache, restoredRef, getCacheKey };
 };

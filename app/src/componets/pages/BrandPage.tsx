@@ -186,7 +186,7 @@ const BrandPage: FC<BrandPageProps> = ({
 }) => {
   const initialVariables = useGetAllSearchParams();
   const locale = useLocale();
-  const initialSort = parseSort(useSearchParams().get(SORT_PARAM));
+  const initialSort = parseSort(useSearchParams().getAll(SORT_PARAM));
   const listSort = currentSort;
   const [serverList] = useState(() =>
     initialList?.key ===

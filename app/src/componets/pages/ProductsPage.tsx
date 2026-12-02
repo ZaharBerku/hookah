@@ -69,7 +69,7 @@ const ProductsPage: FC<ProductsPageProps> = ({
   const searchParams = useSearchParams();
   const sortable = quary === GET_PRODUCTS_QUERY;
   const initialSort = sortable
-    ? parseSort(searchParams.get(SORT_PARAM))
+    ? parseSort(searchParams.getAll(SORT_PARAM))
     : DEFAULT_SORT;
   const listSort = () => (sortable ? currentSort() : DEFAULT_SORT);
   const [serverList] = useState(() =>

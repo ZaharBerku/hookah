@@ -41,4 +41,4 @@ export const isAllowedSortOrder = (value: unknown) =>
 export const currentSort = () =>
   typeof window === "undefined"
     ? DEFAULT_SORT
-    : parseSort(new URLSearchParams(window.location.search).get(SORT_PARAM));
+    : parseSort(new URLSearchParams(window.location.search).getAll(SORT_PARAM));

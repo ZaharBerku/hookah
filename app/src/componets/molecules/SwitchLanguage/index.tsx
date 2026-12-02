@@ -30,7 +30,8 @@ const SwitchLanguage: FC<SwitchLanguageProps> = ({
       const prefix = `/${lang}`;
       if (target === prefix || target.startsWith(prefix + "/")) {
         const localizedPath = target.slice(prefix.length) || "/";
-        router.replace(localizedPath + window.location.search, {
+        const { search } = window.location;
+        router.replace(localizedPath + (/[[\]]/.test(search) ? "" : search), {
           locale: lang
         });
         return;

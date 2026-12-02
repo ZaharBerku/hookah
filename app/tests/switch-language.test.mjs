@@ -76,3 +76,14 @@ test("a non-blog page with no alternate uses the existing locale switch behavior
     ["/cart", { locale: "ru" }]
   ]);
 });
+
+test("a search with square brackets is dropped so the pathname compiler cannot fail", (t) => {
+  assert.deepEqual(
+    switchToRu(t, {
+      pathname: "/hookah/brand",
+      alternate: "https://hookahstore.com.ua/ru/hookah/brand",
+      search: "?filter[brand]=x"
+    }),
+    [["/hookah/brand", { locale: "ru" }]]
+  );
+});

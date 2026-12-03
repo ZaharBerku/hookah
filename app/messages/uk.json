@@ -1114,32 +1114,159 @@
       "mundshtuki": {
         "Metadata": {
           "title": "Купити Мундштуки для Кальяну в Україні | Hookah Store",
-          "description": "Купуйте мундштуки для кальяну в Hookah Store – широкий вибір, відмінна якість та вигідні ціни. Замовляйте мундштуки з швидкою доставкою по Україні!"
+          "description": "Мундштуки для кальяну Hornet, Embery, Karma, Yahya, Kaya і Gramm: алюміній, сталь, дерево, з охолодженням і одноразові. Доставка по Україні."
         },
-        "title": "Мундштуки для кальянів",
+        "title": "Мундштуки для кальяну",
         "faq": [
           {
-            "title": "Що таке мундштук для кальяну?",
-            "subtitle": "Мундштук для кальяну – це важлива частина пристрою, через яку ви вдихаєте дим. Він забезпечує гігієнічність процесу куріння, запобігаючи прямому контакту з чашею кальяну, і може бути одноразовим або багаторазовим."
+            "title": "Для чого потрібен мундштук для кальяну?",
+            "subtitle": "Мундштук вставляють у кінець шланга і тримають у руці під час затяжки. Від його довжини, ваги й матеріалу залежить, наскільки зручно тримати шланг і наскільки холодним відчувається дим."
           },
           {
-            "title": "Переваги використання якісного мундштука",
-            "subtitle": "Якісний мундштук покращує курильний досвід завдяки зручності та безпеці. Він запобігає потраплянню мікробів і бруду в кальян, а також додає індивідуальності вашому пристрою завдяки різноманітності форм і матеріалів."
+            "title": "З яких матеріалів бувають мундштуки?",
+            "subtitle": "У каталозі є мундштуки з анодованого алюмінію (Hornet GS-28–GS-32, Yahya YS-11, Boss, Slight), з нержавіючої сталі (Embery Envolve XXL і Slim Pike, Yahya YP17–YP19), дерев'яні (Karma, Embery Wood-Scarpena, Kaya Slim Line) і пластикові, як-от Hornet Bazooka Big."
           },
           {
-            "title": "Як вибрати мундштук для кальяну?",
-            "subtitle": "Обираючи мундштук, зверніть увагу на матеріал, довжину та зручність використання. Популярними варіантами є мундштуки з дерева, скла та пластику. Визначтеся, чи хочете ви одноразовий чи багаторазовий мундштук залежно від особистих вподобань та зручності."
+            "title": "Якої довжини бувають багаторазові мундштуки?",
+            "subtitle": "Багаторазові мундштуки мають від 18 см у Yahya YP20 до 49 см у Yahya Cold Smoke. Більшість металевих моделей — 29–35 см, мундштуки Karma зі шлангом у комплекті — 42–44 см."
           },
           {
-            "title": "Де купити мундштук для кальяну?",
-            "subtitle": "Купити мундштук для кальяну можна в інтернет-магазині Hookah Store. У нас представлений широкий асортимент мундштуків від провідних виробників. Замовляйте зараз з швидкою доставкою по всій Україні та покращуйте свій кальянний досвід!"
+            "title": "Чи є мундштуки з охолодженням диму?",
+            "subtitle": "Так. У Hornet Bazooka Big усередині капсула з гелем, для неї продається змінна капсула Hornet. Hornet Furamber заповнений охолоджувальним наповнювачем, а в Embery Envolve XXL і Yahya YP17 можна вставити три капсули, які заморожують заздалегідь."
+          },
+          {
+            "title": "Які одноразові мундштуки є в каталозі?",
+            "subtitle": "Конусні мундштуки Hornet S (3,5 см), L (5,5 см) і XL (8 см), конусні XXL на 50 і 100 штук, «гільза» 3 см і Kaya по 80 штук в упаковці. Вони надягаються на мундштук шланга, щоб кожен курив через свій."
           }
-        ]
+        ],
+        "Brands": {
+          "description": "Мундштуки {name} для кальяну в Hookah Store: характеристики, фото й ціни моделей. Доставка по Україні.",
+          "hornet": {
+            "Metadata": {
+              "title": "Купити Мундштуки Hornet для Кальяну в Україні | Hookah Store"
+            },
+            "title": "Мундштуки Hornet для кальяну",
+            "faq": [
+              {
+                "title": "Які мундштуки Hornet є в каталозі?",
+                "subtitle": "Алюмінієві GS-28, GS-29, GS-30, GS-31 і GS-32, Bazooka Big з охолоджувальною капсулою, Furamber з наповнювачем усередині, а також одноразові конусні мундштуки S, L і XL."
+              },
+              {
+                "title": "Чим відрізняються моделі серії GS?",
+                "subtitle": "Усі вони з анодованого алюмінію, різниця в довжині та формі: GS-28 — 29 см, GS-29 і GS-30 — по 30 см, GS-32 — 34,5 см, GS-31 — 35 см."
+              },
+              {
+                "title": "Як працює охолодження в Bazooka Big?",
+                "subtitle": "Усередині мундштука капсула з гелем, що тримає низьку температуру; за даними виробника, вона охолоджує дим 30–40 хвилин. Bazooka Big є в червоному, синьому й чорному кольорі, а капсулу можна купити окремо."
+              }
+            ]
+          },
+          "embery": {
+            "Metadata": {
+              "title": "Купити Мундштуки Embery для Кальяну в Україні | Hookah Store"
+            },
+            "title": "Мундштуки Embery для кальяну",
+            "faq": [
+              {
+                "title": "Які мундштуки Embery є в каталозі?",
+                "subtitle": "Envolve XXL, Aspius у звичайному виконанні, Chameleon і Gold, Wood-Scarpena і Wood-Scarpena Gold, Slim Pike і Slim Pike Gold, Scarpena, а також подовжувач для міні-мундштука."
+              },
+              {
+                "title": "З чого зроблені мундштуки Embery?",
+                "subtitle": "Envolve XXL і Slim Pike — з харчової нержавіючої сталі, Aspius поєднує сталь і поліацеталь, Wood-Scarpena — сталь і дерево, Scarpena — сталь і алюміній. Embery — український бренд."
+              },
+              {
+                "title": "Чим особливий Aspius Chameleon?",
+                "subtitle": "Сталева основа складається з двох частин на різьбі, тому мундштук можна розібрати й покласти в сумку. Ребриста накладка з поліацеталю, а кільце з вирізами має титанове покриття з ефектом хамелеона."
+              }
+            ]
+          },
+          "karma": {
+            "Metadata": {
+              "title": "Купити Мундштуки Karma для Кальяну в Україні | Hookah Store"
+            },
+            "title": "Мундштуки Karma для кальяну",
+            "faq": [
+              {
+                "title": "Які мундштуки Karma є в каталозі?",
+                "subtitle": "Металевий мундштук з анодованого алюмінію, дерев'яний, дерев'яний Line і дерев'яний Walnut."
+              },
+              {
+                "title": "Що входить у комплект мундштука Karma?",
+                "subtitle": "Кожен мундштук Karma продається разом зі шлангом Soft Touch і в коробці. До металевого мундштука йде чорний шланг."
+              },
+              {
+                "title": "Яка довжина мундштуків Karma?",
+                "subtitle": "Металевий, Line і Walnut мають довжину 44 см, дерев'яний — 42 см. Усі мундштуки Karma виробляють в Україні."
+              }
+            ]
+          },
+          "yahya": {
+            "Metadata": {
+              "title": "Купити Мундштуки Yahya для Кальяну в Україні | Hookah Store"
+            },
+            "title": "Мундштуки Yahya для кальяну",
+            "faq": [
+              {
+                "title": "Які мундштуки Yahya є в каталозі?",
+                "subtitle": "Алюмінієві YS-08, YS-11, XL, Boss, Coilover і Slight, серія VH, сталеві YP17, YP18, YP19, YH-05 і Pipe Blue, мундштуки з охолоджувачем, скляний Glass Pipe, Skull зі сталі й акрилу та інші моделі."
+              },
+              {
+                "title": "Які мундштуки Yahya мають конектор?",
+                "subtitle": "Конектор є в XL, Boss, Slight, Slim, S1, S2, VH02, Glass Pipe, Cold Smoke і Alugrip. Bazooka Mini з пластику продається без конектора."
+              },
+              {
+                "title": "Яка довжина мундштуків Yahya?",
+                "subtitle": "Найкоротший — YP20 на 18 см, найдовший — Cold Smoke на 49 см. XL має 40 см, Knight і Dots — по 36 см, YS-08 і YS-11 — по 29 см."
+              }
+            ]
+          },
+          "kaya": {
+            "Metadata": {
+              "title": "Купити Мундштуки Kaya для Кальяну в Україні | Hookah Store"
+            },
+            "title": "Мундштуки Kaya для кальяну",
+            "faq": [
+              {
+                "title": "Які мундштуки Kaya є в каталозі?",
+                "subtitle": "Barracuda зі сплавів алюмінію, серія Alu (Aluslim XL, Aluyedi, Alustitch, Aluspike, Alugknight, Aludots, Alumarble Black, Aluflag Pink, Alugrip), сталевий INOX Slim L Steel, дерев'яний Slim Line, Carbon, Ice Bazooka Orient, акриловий Pipe Interlude, а також одноразові мундштуки по 80 штук."
+              },
+              {
+                "title": "Які розміри мундштуків Kaya?",
+                "subtitle": "INOX Slim L Steel має довжину 31,5 см і діаметр 1 см, Aluspike — 29,5 см і 1,8 см з конектором 2,5 см, дерев'яний Slim Line — 23 см і 1,3 см з конектором 2 см, Alu з конектором для шланга — 34 см."
+              },
+              {
+                "title": "Чим особливий Kaya Barracuda?",
+                "subtitle": "Це мундштук зі сплавів алюмінію, пофарбований у чорний колір. Завдяки конектору він підходить і для класичних кальянів, і для кальянів із вбудованим конектором."
+              }
+            ]
+          },
+          "gramm": {
+            "Metadata": {
+              "title": "Купити Мундштуки Gramm для Кальяну в Україні | Hookah Store"
+            },
+            "title": "Мундштуки Gramm для кальяну",
+            "faq": [
+              {
+                "title": "Який мундштук Gramm є в каталозі?",
+                "subtitle": "Gramm Torr — мундштук для кальяну від українського бренду Gramm."
+              },
+              {
+                "title": "З чого зроблений Gramm Torr?",
+                "subtitle": "Мундштук зроблений з алюмінію."
+              },
+              {
+                "title": "Якого кольору мундштук Gramm Torr?",
+                "subtitle": "Gramm Torr чорного кольору."
+              }
+            ]
+          }
+        }
       },
       "personalni-mundshtuki": {
         "Metadata": {
           "title": "Персональний мундштук для кальяну: купити | Hookah Store",
-          "description": "Персональні мундштуки YAHYA, Gusto Bowls та Lavart від 97 грн. Моделі із силікону, акрилу, сталі й глазурованої глини в каталозі Hookah Store."
+          "description": "Персональні мундштуки YAHYA, Gusto, Lavart, Embery, Sunpipe, Kaya, Totem, Cascade і Rigal: силікон, сталь, кераміка, дерево. Каталог Hookah Store."
         },
         "title": "Персональні мундштуки для кальяну",
         "faq": [
@@ -1154,6 +1281,10 @@
           {
             "title": "Які індивідуальні мундштуки Lavart представлені в каталозі?",
             "subtitle": "У [Lavart](/uk/accessory/personalni-mundshtuki/lavart) є серія Minor по 460 грн і Minor V 2.0 по 540 грн. Обидві серії виготовлені з глазурованої глини. Про призначення мундштука й матеріали є стаття [про персональні мундштуки](/uk/blog/personalnyi-mundshtuk)."
+          },
+          {
+            "title": "Які ще бренди персональних мундштуків є в каталозі?",
+            "subtitle": "[Embery](/uk/accessory/personalni-mundshtuki/embery) з моделями Especial, Titanium, Chameleon і 2.0, [Sunpipe](/uk/accessory/personalni-mundshtuki/sunpipe) із силіконовою серією Premium і сталевим Classic, а також [Kaya](/uk/accessory/personalni-mundshtuki/kaya) Resin, [Totem](/uk/accessory/personalni-mundshtuki/totem) Personal Bullet, [Cascade](/uk/accessory/personalni-mundshtuki/cascade) Connect і [Rigal](/uk/accessory/personalni-mundshtuki/rigal)."
           }
         ],
         "Brands": {
@@ -1229,7 +1360,127 @@
               }
             ]
           },
-          "description": "Купуйте персональний мундштук {name} для Кальянів  у Hookah Store. Широкий асортимент та висока якість щипців. Швидка доставка по всій Україні!"
+          "description": "Купуйте персональний мундштук {name} для кальяну в Hookah Store. Характеристики, фото й ціни моделей, доставка по всій Україні.",
+          "sunpipe": {
+            "Metadata": {
+              "title": "Купити Персональний Мундштук Sunpipe для Кальяну в Україні | Hookah Store"
+            },
+            "title": "Персональні мундштуки Sunpipe для кальяну",
+            "faq": [
+              {
+                "title": "Які персональні мундштуки Sunpipe є в каталозі?",
+                "subtitle": "Силіконові Premium Roses, Onix, Gucci, Adios і Premium Mini Black, сталевий Classic на стрічці, а також шкіряний чохол Sunpipe для персонального мундштука."
+              },
+              {
+                "title": "Як носять мундштук Sunpipe?",
+                "subtitle": "Мундштук продається з фірмовою стрічкою на шию. У силіконових моделей стрічка нейлонова, з карабіном, що обертається, тому вона не перекручується."
+              },
+              {
+                "title": "Де виробляють мундштуки Sunpipe?",
+                "subtitle": "Sunpipe — український бренд, країною виробництва всіх моделей вказано Україну."
+              }
+            ]
+          },
+          "kaya": {
+            "Metadata": {
+              "title": "Купити Персональний Мундштук Kaya для Кальяну в Україні | Hookah Store"
+            },
+            "title": "Персональні мундштуки Kaya для кальяну",
+            "faq": [
+              {
+                "title": "Який персональний мундштук Kaya є в каталозі?",
+                "subtitle": "Kaya Resin — силіконовий мундштук для персонального використання замість одноразових."
+              },
+              {
+                "title": "Що входить у комплект Kaya Resin?",
+                "subtitle": "Мундштук і фірмова стрічка на шию з карабіном, що обертається."
+              },
+              {
+                "title": "Де виробляють мундштуки Kaya?",
+                "subtitle": "Kaya — німецький бренд, для Kaya Resin країною виробництва вказано Німеччину."
+              }
+            ]
+          },
+          "cascade": {
+            "Metadata": {
+              "title": "Купити Персональний Мундштук Cascade для Кальяну в Україні | Hookah Store"
+            },
+            "title": "Персональні мундштуки Cascade для кальяну",
+            "faq": [
+              {
+                "title": "Який персональний мундштук Cascade є в каталозі?",
+                "subtitle": "Cascade Connect — персональний мундштук із нержавіючої сталі та силікону Soft Touch."
+              },
+              {
+                "title": "Що входить у комплект Cascade Connect?",
+                "subtitle": "Мундштук і стрічка на шию."
+              },
+              {
+                "title": "Де виробляють мундштуки Cascade?",
+                "subtitle": "Країною виробництва Cascade Connect вказано Україну."
+              }
+            ]
+          },
+          "totem": {
+            "Metadata": {
+              "title": "Купити Персональний Мундштук Totem для Кальяну в Україні | Hookah Store"
+            },
+            "title": "Персональні мундштуки Totem для кальяну",
+            "faq": [
+              {
+                "title": "Який персональний мундштук Totem є в каталозі?",
+                "subtitle": "Totem Personal Bullet — персональний мундштук із силікону та нержавіючої сталі."
+              },
+              {
+                "title": "Що входить у комплект Totem Personal Bullet?",
+                "subtitle": "Мундштук і ремінець. Модель випускається в червоному, чорному й коричневому кольорі."
+              },
+              {
+                "title": "Де виробляють мундштуки Totem?",
+                "subtitle": "Totem — український бренд, Personal Bullet виготовлений в Україні."
+              }
+            ]
+          },
+          "embery": {
+            "Metadata": {
+              "title": "Купити Персональний Мундштук Embery для Кальяну в Україні | Hookah Store"
+            },
+            "title": "Персональні мундштуки Embery для кальяну",
+            "faq": [
+              {
+                "title": "Які персональні мундштуки Embery є в каталозі?",
+                "subtitle": "Especial, Especial Gold/Black і Gold/Brown, Titanium Black/Black, Chameleon/Black і силіконовий Embery 2.0."
+              },
+              {
+                "title": "З чого зроблені персональні мундштуки Embery?",
+                "subtitle": "Especial Gold, Titanium і Chameleon поєднують нержавіючу сталь і медичний силікон. Especial зроблений з медичного силікону, Embery 2.0 — із силікону."
+              },
+              {
+                "title": "Що входить у комплект?",
+                "subtitle": "Embery Especial продається з мотузкою й коробкою, моделі Gold, Titanium і Chameleon — зі стрічкою й коробкою, Embery 2.0 — з фірмовою стрічкою на шию."
+              }
+            ]
+          },
+          "rigal": {
+            "Metadata": {
+              "title": "Купити Персональний Мундштук Rigal для Кальяну в Україні | Hookah Store"
+            },
+            "title": "Персональні мундштуки Rigal для кальяну",
+            "faq": [
+              {
+                "title": "Який персональний мундштук Rigal є в каталозі?",
+                "subtitle": "Rigal — сріблястий персональний мундштук довжиною 7 см із пластику й нержавіючої сталі."
+              },
+              {
+                "title": "Що входить у комплект Rigal?",
+                "subtitle": "Мундштук, ланцюжок і коробка."
+              },
+              {
+                "title": "Де виробляють мундштук Rigal?",
+                "subtitle": "Країною виробництва вказано Україну."
+              }
+            ]
+          }
         }
       },
       "chasha": {
@@ -2280,6 +2531,36 @@
             ]
           },
           {
+            "name": "Мундштуки",
+            "link": "/accessory/mundshtuki",
+            "list": [
+              {
+                "name": "Hornet",
+                "link": "/accessory/mundshtuki/hornet"
+              },
+              {
+                "name": "Embery",
+                "link": "/accessory/mundshtuki/embery"
+              },
+              {
+                "name": "Karma",
+                "link": "/accessory/mundshtuki/karma"
+              },
+              {
+                "name": "Yahya",
+                "link": "/accessory/mundshtuki/yahya"
+              },
+              {
+                "name": "Kaya",
+                "link": "/accessory/mundshtuki/kaya"
+              },
+              {
+                "name": "Gramm",
+                "link": "/accessory/mundshtuki/gramm"
+              }
+            ]
+          },
+          {
             "name": "Персональні мундштуки",
             "link": "/accessory/personalni-mundshtuki",
             "list": [
@@ -2294,6 +2575,30 @@
               {
                 "name": "Lavart",
                 "link": "/accessory/personalni-mundshtuki/lavart"
+              },
+              {
+                "name": "Embery",
+                "link": "/accessory/personalni-mundshtuki/embery"
+              },
+              {
+                "name": "Sunpipe",
+                "link": "/accessory/personalni-mundshtuki/sunpipe"
+              },
+              {
+                "name": "Kaya",
+                "link": "/accessory/personalni-mundshtuki/kaya"
+              },
+              {
+                "name": "Totem",
+                "link": "/accessory/personalni-mundshtuki/totem"
+              },
+              {
+                "name": "Cascade",
+                "link": "/accessory/personalni-mundshtuki/cascade"
+              },
+              {
+                "name": "Rigal",
+                "link": "/accessory/personalni-mundshtuki/rigal"
               }
             ]
           },

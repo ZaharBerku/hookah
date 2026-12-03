@@ -53,7 +53,7 @@ const hrefs = (html) =>
 
 test("the menu holds every catalog link and shows only the top level", () => {
   const html = renderToStaticMarkup(React.createElement(Menu, {}));
-  assert.equal(allLinks.length, 77);
+  assert.equal(allLinks.length, 90);
   assert.deepEqual([...hrefs(html)].sort(), [...allLinks].sort());
   const visibleLists = html.match(/<ul(?![^>]*\bhidden)[^>]*>/g) ?? [];
   assert.equal(visibleLists.length, 1);
@@ -72,7 +72,7 @@ test("the catalog is rendered on mobile too, hidden by its CSS class", () => {
   );
   const html = renderToStaticMarkup(React.createElement(MobileCatalog));
   assert.match(html, /class="[^"]*\bhidden md:block/);
-  assert.equal(hrefs(html).length, 77);
+  assert.equal(hrefs(html).length, 90);
   stubs["@/hooks"].useMediaQuery = () => false;
 });
 
@@ -118,7 +118,7 @@ test("below the desktop breakpoint the menu counts as closed", () => {
   assert.deepEqual(seen, [true]);
 });
 
-test("the static catalog menu hides the empty mouthpiece type in both locales", () => {
+test("the static catalog menu lists both mouthpiece types in both locales", () => {
   for (const locale of ["uk", "ru"]) {
     const catalog = JSON.parse(
       readFileSync(new URL(`../messages/${locale}.json`, import.meta.url))
@@ -126,13 +126,14 @@ test("the static catalog menu hides the empty mouthpiece type in both locales", 
     const accessories = catalog.Nav.menu.find(
       ({ link }) => link === "/accessory"
     );
-    assert.ok(
-      !accessories.list.some(({ link }) => link === "/accessory/mundshtuki")
-    );
-    assert.ok(
-      accessories.list.some(
-        ({ link }) => link === "/accessory/personalni-mundshtuki"
-      )
-    );
+    for (const link of [
+      "/accessory/mundshtuki",
+      "/accessory/personalni-mundshtuki"
+    ]) {
+      assert.ok(
+        accessories.list.some((item) => item.link === link),
+        `${locale} ${link}`
+      );
+    }
   }
 });

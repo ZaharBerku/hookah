@@ -396,14 +396,14 @@ test("subtype sitemap uses only catalog messages to guard listing paths", async 
     assert.ok(paths.includes(`/${locale}/accessory/chasha`));
     assert.ok(paths.includes(`/${locale}/accessory/chasha/2x2-hookah`));
     assert.ok(paths.includes(`/${locale}/accessory/mundshtuki`));
+    assert.ok(paths.includes(`/${locale}/accessory/mundshtuki/yahya`));
     assert.ok(paths.includes(`/${locale}/coal/gorihove`));
     assert.ok(paths.includes(`/${locale}/coal/gorihove/gresco`));
     for (const path of [
       "accessory/does-not-exist",
       "accessory/does-not-exist/2x2-hookah",
       "coal/list",
-      "coal/list/unity",
-      "accessory/mundshtuki/yahya"
+      "coal/list/unity"
     ]) {
       assert.ok(!paths.includes(`/${locale}/${path}`), path);
     }

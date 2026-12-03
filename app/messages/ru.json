@@ -1775,6 +1775,138 @@
           },
           "description": "Покупайте уплотнители {name} для кальяна в Hookah Store. Размеры моделей указаны в названии или карточке товара. Доставка по всей Украине."
         }
+      },
+      "tarilki": {
+        "Metadata": {
+          "title": "Купить Тарелки для Кальяна в Украине | Hookah Store",
+          "description": "Тарелки для кальяна YAHYA, Kaya, Embery, Karma и Gorilla: из стали, алюминия и стекла, от 15 до 25 см. Доставка по Украине."
+        },
+        "title": "Тарелки для кальяна",
+        "faq": [
+          {
+            "title": "Зачем нужна тарелка для кальяна?",
+            "subtitle": "Тарелку, которую еще называют блюдцем или тарелкой для углей, надевают на шахту под чашей. Она собирает пепел и мелкие угольки, которые падают с чаши, и бережет от них стол, колбу и пол."
+          },
+          {
+            "title": "Как подобрать тарелку под шахту?",
+            "subtitle": "Смотрите на внутренний диаметр, то есть отверстие под шахту: шахта должна проходить в него там, где будет стоять тарелка. В каталоге отверстие от 1,6 см у YAHYA PT020 20 см Black до 4,5 см у тарелок Karma."
+          },
+          {
+            "title": "Из каких материалов бывают тарелки?",
+            "subtitle": "Из нержавеющей стали сделаны тарелки Embery и Gorilla, большинство моделей YAHYA и Kaya INOX и Stainless Steel Small. Алюминиевые — YAHYA PT030 и YC20, Kaya Eloxiert, Groove и Coalgrid, а также Karma, покрытые двумя слоями порошковой краски. Стеклянная тарелка для кальяна Kaya Glass with Metal Fringe сделана из стекла с металлическим ободком."
+          },
+          {
+            "title": "Какого размера бывают тарелки?",
+            "subtitle": "Круглые тарелки имеют диаметр от 16 см у YAHYA PT020 16 см до 25 см у Karma и Kaya Glass with Metal Fringe. Embery имеют фигурную форму 15×15 см. Широкая тарелка собирает пепел с большей площади."
+          },
+          {
+            "title": "Есть ли тарелка с решеткой для углей?",
+            "subtitle": "Да, Kaya Aluminium Plate with Coalgrid продается вместе с решеткой для углей, в черном и красном цвете."
+          }
+        ],
+        "Brands": {
+          "yahya": {
+            "Metadata": {
+              "title": "Купить Тарелки YAHYA для Кальяна в Украине | Hookah Store"
+            },
+            "title": "Тарелки YAHYA для кальяна",
+            "faq": [
+              {
+                "title": "Какие тарелки YAHYA есть в каталоге?",
+                "subtitle": "PT020 диаметром 16, 20 и 24,5 см, PT030 диаметром 23,5 см, JM20 и YC20 по 20 см, а также Alpha, PT010 и отдельная модель PT020 из нержавеющей стали. PT020 20 см есть в черном, серебристом цвете и цвете хамелеон, PT020 24,5 см — в черном и серебристом, PT030 — в синем и черном."
+              },
+              {
+                "title": "Из чего сделаны тарелки YAHYA?",
+                "subtitle": "PT020 16 и 24,5 см, PT020 20 см Silver, JM20 и Alpha сделаны из нержавеющей стали, PT020 20 см Black — из металлического сплава. PT030 и YC20 алюминиевые."
+              },
+              {
+                "title": "Какое отверстие под шахту у тарелок YAHYA?",
+                "subtitle": "У PT020 16 и 24,5 см, PT020 20 см Silver и Chameleon и JM20 внутренний диаметр 2 см, у PT030 — 1,8 см, у PT020 20 см Black — 1,6 см."
+              }
+            ]
+          },
+          "kaya": {
+            "Metadata": {
+              "title": "Купить Тарелки Kaya для Кальяна в Украине | Hookah Store"
+            },
+            "title": "Тарелки Kaya для кальяна",
+            "faq": [
+              {
+                "title": "Какие тарелки Kaya есть в каталоге?",
+                "subtitle": "Aluminium Plate with Coalgrid с решеткой для углей (черная и красная), ELOX Ascheteller (черная, синяя и красная), Eloxiert, Groove, Ash Plate INOX 20,5 см, Stainless Steel Small 20 см и стеклянная Glass with Metal Fringe 25 см."
+              },
+              {
+                "title": "Какого размера тарелки Kaya?",
+                "subtitle": "Coalgrid, Eloxiert, Groove и Stainless Steel Small имеют диаметр 20 см, Ash Plate INOX — 20,5 см, Glass with Metal Fringe — 25 см. У Coalgrid, Eloxiert, Groove и Glass with Metal Fringe отверстие под шахту 20 мм."
+              },
+              {
+                "title": "Где производят тарелки Kaya?",
+                "subtitle": "Kaya — немецкая марка. Для моделей Eloxiert, Groove и Glass with Metal Fringe страной производителем указана Германия."
+              }
+            ]
+          },
+          "embery": {
+            "Metadata": {
+              "title": "Купить Тарелки Embery для Кальяна в Украине | Hookah Store"
+            },
+            "title": "Тарелки Embery для кальяна",
+            "faq": [
+              {
+                "title": "Чем особенны тарелки Embery?",
+                "subtitle": "Это фигурные тарелки из нержавеющей стали размером 15×15 см с рисунками King of Clubs, Chornobyl, Cyber Future, Dandelion, Furious Smile, Geometric Skull, Orange Tiger, Orcid, Skull and Roses и Street Art. Есть и тарелка Embery Black."
+              },
+              {
+                "title": "В каких цветах бывают тарелки Embery?",
+                "subtitle": "Furious Smile есть в черном и золотом цвете, Orcid — в черном и серебристом. King of Clubs золотая, Dandelion и Geometric Skull серебристые, остальные модели черные."
+              },
+              {
+                "title": "Какое отверстие под шахту у тарелок Embery?",
+                "subtitle": "Внутренний диаметр у всех тарелок Embery 2 см. Embery — украинский бренд."
+              }
+            ]
+          },
+          "karma": {
+            "Metadata": {
+              "title": "Купить Тарелки Karma для Кальяна в Украине | Hookah Store"
+            },
+            "title": "Тарелки Karma для кальяна",
+            "faq": [
+              {
+                "title": "Какие тарелки Karma есть в каталоге?",
+                "subtitle": "Brazilian, Classic, Feather и Flora — фигурные рельефные тарелки диаметром 25 см."
+              },
+              {
+                "title": "Из чего сделаны тарелки Karma?",
+                "subtitle": "Из алюминия, покрытого двумя слоями порошковой краски. Покрытие выдерживает температуру до 300 °C."
+              },
+              {
+                "title": "Какое отверстие под шахту у тарелок Karma?",
+                "subtitle": "Внутренний диаметр — 4,5 см, то есть отверстие шире, чем у большинства тарелок в каталоге."
+              }
+            ]
+          },
+          "gorilla": {
+            "Metadata": {
+              "title": "Купить Тарелки Gorilla для Кальяна в Украине | Hookah Store"
+            },
+            "title": "Тарелки Gorilla для кальяна",
+            "faq": [
+              {
+                "title": "Какая тарелка Gorilla есть в каталоге?",
+                "subtitle": "Тарелка из нержавеющей стали диаметром 17 см."
+              },
+              {
+                "title": "Где производят тарелку Gorilla?",
+                "subtitle": "Страна производитель тарелки Gorilla — Украина."
+              },
+              {
+                "title": "Как проверить, подойдет ли тарелка Gorilla?",
+                "subtitle": "Сравните диаметр 17 см с диаметром старой тарелки и убедитесь, что шахта проходит в отверстие."
+              }
+            ]
+          },
+          "description": "Покупайте тарелки {name} для кальяна в Hookah Store. Размеры и характеристики каждой модели указаны в карточке товара. Доставка по всей Украине."
+        }
       }
     },
     "Brands": {
@@ -2182,6 +2314,32 @@
                 "link": "/accessory/ushhilnyuvachi/kaya"
               }
             ]
+          },
+          {
+            "name": "Тарелки",
+            "link": "/accessory/tarilki",
+            "list": [
+              {
+                "name": "YAHYA",
+                "link": "/accessory/tarilki/yahya"
+              },
+              {
+                "name": "Kaya",
+                "link": "/accessory/tarilki/kaya"
+              },
+              {
+                "name": "Embery",
+                "link": "/accessory/tarilki/embery"
+              },
+              {
+                "name": "Karma",
+                "link": "/accessory/tarilki/karma"
+              },
+              {
+                "name": "Gorilla",
+                "link": "/accessory/tarilki/gorilla"
+              }
+            ]
           }
         ]
       }
@@ -2376,6 +2534,7 @@
     "shlangi": "Шланги",
     "shhipczi": "Щипцы",
     "ushhilnyuvachi": "Уплотнители",
+    "tarilki": "Тарелки",
     "accessory": "Аксессуары"
   },
   "Availability": {

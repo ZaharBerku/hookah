@@ -487,6 +487,65 @@ const fieldsUnder = (document, typeCondition) => {
   return found.join("\n").replace(/\s+/g, " ");
 };
 
+test("a tobacco card shows the SKU's grams beside its price even with a long name", () => {
+  const load = createLoader({
+    "@/utils/helpers": {
+      isInStock: () => true,
+      calculeteAmountWithDiscount: (price) => price
+    },
+    "@/utils/navigation": {
+      Link: ({ href, children }) => React.createElement("a", { href }, children)
+    },
+    "./CardHeader": { CardHeader: () => null },
+    "./CardFooter": { CardFooter: () => null },
+    "@/componets/atoms/Typography": {
+      Typography: ({ text }) => React.createElement("h3", null, text)
+    },
+    "next-intl": {
+      useTranslations: (namespace) =>
+        createTranslator({ locale: "uk", messages: messages.uk, namespace })
+    }
+  });
+  const Card = load(resolve(src, "componets/organisms/Card/index.tsx")).default;
+  const render = (args) =>
+    renderToStaticMarkup(
+      React.createElement(Card, {
+        card: {
+          id: "1",
+          attributes: {
+            name: "Swipe Pumpkin Pie",
+            price: 190,
+            ...variant({ compositeId: "pie", ...args })
+          }
+        }
+      })
+    );
+  assert.match(render({ size: 100 }), /₴190[\s\S]*>100 г</);
+  assert.doesNotMatch(render({}), /\d+ г</);
+  assert.doesNotMatch(render({ category: "coal", size: 100 }), /\d+ г</);
+});
+
+test("every query that renders product cards includes the pack's own weight", () => {
+  const load = createLoader({});
+  const schema = load(resolve(src, "query/schema.ts"));
+  const article = load(resolve(src, "query/article.ts"));
+  for (const query of [
+    schema.GET_PRODUCTS_QUERY,
+    schema.GET_PRODUCTS_RANGE_QUERY,
+    schema.GET_TOP_PRODUCTS_QUERY,
+    schema.GET_NEW_PRODUCTS_QUERY,
+    schema.GET_DISCOUNT_PRODUCTS_QUERY,
+    schema.GET_ALL_PRODUCTS_QUERY,
+    schema.GET_ALL_PRODUCTS_BY_NAME_QUERY,
+    article.GET_ARTICLE_BY_SLUG_QUERY
+  ]) {
+    assert.match(
+      fieldsUnder(query, "ComponentProductsTobacco"),
+      /weight \{ data \{ attributes \{ size \} \} \}/
+    );
+  }
+});
+
 test("only the optional variant query asks for the new weight field", () => {
   const {
     GET_TOBACCO_PRODUCT_BY_COMPOSITE_ID_QUERY,

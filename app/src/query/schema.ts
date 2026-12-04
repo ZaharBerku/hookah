@@ -1,9 +1,12 @@
 import { gql } from "@apollo/client";
 
-import { PRODUCT_ATTRIBUTES_FRAGMENT } from "./fragments";
+import {
+  PRODUCT_ATTRIBUTES_FRAGMENT,
+  PRODUCT_CARD_FRAGMENT
+} from "./fragments";
 
 export const GET_TOP_PRODUCTS_QUERY = gql`
-  ${PRODUCT_ATTRIBUTES_FRAGMENT}
+  ${PRODUCT_CARD_FRAGMENT}
   query GetTopProducts(
     $locale: I18NLocaleCode!
     $filters: ProductFiltersInput
@@ -16,7 +19,7 @@ export const GET_TOP_PRODUCTS_QUERY = gql`
       filters: $filters
     ) {
       data {
-        ...ProductAttributes
+        ...ProductCard
       }
       meta {
         pagination {
@@ -31,7 +34,7 @@ export const GET_TOP_PRODUCTS_QUERY = gql`
 `;
 
 export const GET_NEW_PRODUCTS_QUERY = gql`
-  ${PRODUCT_ATTRIBUTES_FRAGMENT}
+  ${PRODUCT_CARD_FRAGMENT}
   query GetNewProducts(
     $locale: I18NLocaleCode!
     $filters: ProductFiltersInput
@@ -44,7 +47,7 @@ export const GET_NEW_PRODUCTS_QUERY = gql`
       filters: $filters
     ) {
       data {
-        ...ProductAttributes
+        ...ProductCard
       }
       meta {
         pagination {
@@ -59,7 +62,7 @@ export const GET_NEW_PRODUCTS_QUERY = gql`
 `;
 
 export const GET_DISCOUNT_PRODUCTS_QUERY = gql`
-  ${PRODUCT_ATTRIBUTES_FRAGMENT}
+  ${PRODUCT_CARD_FRAGMENT}
   query GetDiscountProducts(
     $locale: I18NLocaleCode!
     $filters: ProductFiltersInput
@@ -72,7 +75,7 @@ export const GET_DISCOUNT_PRODUCTS_QUERY = gql`
       pagination: { pageSize: 24, page: $page }
     ) {
       data {
-        ...ProductAttributes
+        ...ProductCard
       }
       meta {
         pagination {
@@ -87,7 +90,7 @@ export const GET_DISCOUNT_PRODUCTS_QUERY = gql`
 `;
 
 export const GET_ALL_PRODUCTS_QUERY = gql`
-  ${PRODUCT_ATTRIBUTES_FRAGMENT}
+  ${PRODUCT_CARD_FRAGMENT}
   query GetAllProducts(
     $locale: I18NLocaleCode!
     $limit: Int
@@ -100,7 +103,7 @@ export const GET_ALL_PRODUCTS_QUERY = gql`
       filters: { numberOf: { gt: 0 } }
     ) {
       data {
-        ...ProductAttributes
+        ...ProductCard
       }
     }
     newProducts: products_connection(
@@ -110,7 +113,7 @@ export const GET_ALL_PRODUCTS_QUERY = gql`
       filters: { numberOf: { gt: 0 } }
     ) {
       data {
-        ...ProductAttributes
+        ...ProductCard
       }
     }
     discountProducts: products_connection(
@@ -120,14 +123,14 @@ export const GET_ALL_PRODUCTS_QUERY = gql`
       pagination: { limit: $limit }
     ) {
       data {
-        ...ProductAttributes
+        ...ProductCard
       }
     }
   }
 `;
 
 export const GET_ALL_PRODUCTS_BY_NAME_QUERY = gql`
-  ${PRODUCT_ATTRIBUTES_FRAGMENT}
+  ${PRODUCT_CARD_FRAGMENT}
   query GetAllProducts($locale: I18NLocaleCode!, $name: String!, $page: Int) {
     products: products_connection(
       locale: $locale
@@ -136,7 +139,7 @@ export const GET_ALL_PRODUCTS_BY_NAME_QUERY = gql`
       sort: ["numberOf:desc", "createdAt:desc"]
     ) {
       data {
-        ...ProductAttributes
+        ...ProductCard
       }
       meta {
         pagination {
@@ -244,7 +247,7 @@ export const SEARCH_PRODUCTS_QUERY = gql`
 `;
 
 export const GET_PRODUCTS_QUERY = gql`
-  ${PRODUCT_ATTRIBUTES_FRAGMENT}
+  ${PRODUCT_CARD_FRAGMENT}
   query GetProductsQuery(
     $locale: I18NLocaleCode!
     $filters: ProductFiltersInput
@@ -258,7 +261,7 @@ export const GET_PRODUCTS_QUERY = gql`
       sort: $sort
     ) {
       data {
-        ...ProductAttributes
+        ...ProductCard
       }
       meta {
         pagination {
@@ -273,7 +276,7 @@ export const GET_PRODUCTS_QUERY = gql`
 `;
 
 export const GET_PRODUCTS_RANGE_QUERY = gql`
-  ${PRODUCT_ATTRIBUTES_FRAGMENT}
+  ${PRODUCT_CARD_FRAGMENT}
   query GetProductsRange(
     $locale: I18NLocaleCode!
     $filters: ProductFiltersInput
@@ -289,7 +292,7 @@ export const GET_PRODUCTS_RANGE_QUERY = gql`
       sort: $sort
     ) {
       data {
-        ...ProductAttributes
+        ...ProductCard
       }
       meta {
         pagination {

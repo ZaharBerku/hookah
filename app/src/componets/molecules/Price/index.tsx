@@ -1,5 +1,5 @@
 import clsx from "clsx";
-import { FC } from "react";
+import { FC, type ReactNode } from "react";
 
 import { calculeteAmountWithDiscount } from "@/utils/helpers";
 
@@ -7,15 +7,19 @@ interface PriceProps {
   price: number;
   discount: number;
   className?: string;
+  children?: ReactNode;
 }
 
-const Price: FC<PriceProps> = ({ price, discount, className }) => {
+const Price: FC<PriceProps> = ({ price, discount, className, children }) => {
   const priceWithDiscount = calculeteAmountWithDiscount(price, discount);
 
   return (
-    <div className="flex items-center gap-3 md:gap-4">
-      <span className={clsx("text-base-xl select-none", className)}>
-        ₴{priceWithDiscount}
+    <div className="flex flex-wrap items-center gap-x-3 gap-y-1 md:gap-x-4">
+      <span className="inline-flex items-baseline gap-1.5 whitespace-nowrap">
+        <span className={clsx("text-base-xl select-none", className)}>
+          ₴{priceWithDiscount}
+        </span>
+        {children}
       </span>
       {Boolean(discount) && (
         <>

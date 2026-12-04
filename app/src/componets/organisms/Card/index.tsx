@@ -2,6 +2,7 @@
 
 import { memo } from "react";
 
+import { resolveTobaccoWeight } from "@/utils/catalog/tobaccoWeight";
 import { isInStock, saveScrollTarget } from "@/utils/helpers";
 import { PRODUCT_IMAGE_PLACEHOLDER } from "@/utils/helpers/productImage";
 import { Link } from "@/utils/navigation";
@@ -42,15 +43,8 @@ const Card = memo<CardProps>(
     imageFetchPriority
   }) => {
     const { id, attributes } = card;
-    const {
-      name,
-      price,
-      discount,
-      colors,
-      previewImage,
-      compositeId,
-      numberOf
-    } = attributes;
+    const { name, price, discount, previewImage, compositeId, numberOf } =
+      attributes;
     const { url, alternativeText, formats } =
       previewImage?.data?.attributes ?? {};
     const href = getProductHref(attributes);
@@ -75,7 +69,11 @@ const Card = memo<CardProps>(
           price={price}
           name={name}
           discount={discount}
-          colors={colors}
+          weight={
+            attributes.category?.data?.attributes?.name === "tobacco"
+              ? resolveTobaccoWeight(attributes.product)
+              : undefined
+          }
         />
       </>
     );

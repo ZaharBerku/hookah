@@ -1,6 +1,6 @@
 import { gql } from "@apollo/client";
 
-import { PRODUCT_ATTRIBUTES_FRAGMENT } from "./fragments";
+import { PRODUCT_CARD_FRAGMENT } from "./fragments";
 
 export const GET_ARTICLES_QUERY = gql`
   query GetArticles(
@@ -44,7 +44,7 @@ export const GET_ARTICLES_QUERY = gql`
 `;
 
 export const GET_ARTICLE_BY_SLUG_QUERY = gql`
-  ${PRODUCT_ATTRIBUTES_FRAGMENT}
+  ${PRODUCT_CARD_FRAGMENT}
   query GetArticleBySlug($locale: I18NLocaleCode!, $slug: String!) {
     articles: articles_connection(
       locale: $locale
@@ -105,7 +105,7 @@ export const GET_ARTICLE_BY_SLUG_QUERY = gql`
           }
           products: products_connection(pagination: { limit: 250 }) {
             data {
-              ...ProductAttributes
+              ...ProductCard
             }
           }
           faq {

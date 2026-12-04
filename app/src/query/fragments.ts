@@ -50,6 +50,26 @@ export const PRODUCT_ATTRIBUTES_FRAGMENT = gql`
   }
 `;
 
+export const PRODUCT_CARD_FRAGMENT = gql`
+  ${PRODUCT_ATTRIBUTES_FRAGMENT}
+  fragment ProductCard on Product {
+    ...ProductAttributes
+    attributes {
+      product {
+        ... on ComponentProductsTobacco {
+          weight {
+            data {
+              attributes {
+                size
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+`;
+
 export const BRAND_ATTRIBUTES_FRAGMENT = gql`
   fragment BrandAttributes on Brand {
     id

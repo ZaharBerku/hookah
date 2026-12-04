@@ -2,7 +2,7 @@
 
 import { memo } from "react";
 
-import { resolveTobaccoWeight } from "@/utils/catalog/tobaccoWeight";
+import { getCardPackWeight } from "@/utils/catalog/tobaccoWeight";
 import { isInStock, saveScrollTarget } from "@/utils/helpers";
 import { PRODUCT_IMAGE_PLACEHOLDER } from "@/utils/helpers/productImage";
 import { Link } from "@/utils/navigation";
@@ -69,11 +69,7 @@ const Card = memo<CardProps>(
           price={price}
           name={name}
           discount={discount}
-          weight={
-            attributes.category?.data?.attributes?.name === "tobacco"
-              ? resolveTobaccoWeight(attributes.product)
-              : undefined
-          }
+          weight={getCardPackWeight(attributes)}
         />
       </>
     );

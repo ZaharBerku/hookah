@@ -1,4 +1,4 @@
-const CACHE_PREFIX = "productListCache::";
+const CACHE_PREFIX = "productListCache::v2::";
 const SCROLL_TARGET_KEY = "productListScrollTarget";
 const TTL_MS = 10 * 60 * 1000; // 10 minutes
 

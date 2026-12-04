@@ -55,7 +55,7 @@ const Weights: FC<WeightsProps> = ({ options }) => {
       >
         {options.map(({ size, href, inStock, isCurrent }) => {
           const label = t("option", { size });
-          const current = isCurrent ? "page" : undefined;
+          const current = isCurrent || undefined;
           const tooltipId = `${labelId}-${size}`;
           if (!inStock) {
             return (
@@ -96,7 +96,8 @@ const Weights: FC<WeightsProps> = ({ options }) => {
                   className="absolute left-0 top-full z-20 max-w-full pt-1"
                 >
                   <span className="block rounded-lg bg-black px-3 py-2 text-sm text-white">
-                    {label} — {t("outOfStock")}
+                    {label} —{" "}
+                    {t(inStock === false ? "outOfStock" : "unconfirmed")}
                   </span>
                 </span>
               </li>
@@ -104,7 +105,7 @@ const Weights: FC<WeightsProps> = ({ options }) => {
           }
           return (
             <li key={size}>
-              {options.length > 1 && href ? (
+              {href ? (
                 <Link
                   prefetch={false}
                   href={href}
@@ -119,7 +120,16 @@ const Weights: FC<WeightsProps> = ({ options }) => {
                   {label}
                 </Link>
               ) : (
-                <span>{label}</span>
+                <span
+                  aria-current={current}
+                  className={
+                    options.length > 1
+                      ? clsx(chip, "border-black bg-black font-bold text-white")
+                      : undefined
+                  }
+                >
+                  {label}
+                </span>
               )}
             </li>
           );

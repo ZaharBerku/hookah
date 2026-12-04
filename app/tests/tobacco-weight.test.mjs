@@ -120,7 +120,7 @@ test("options are sorted by weight and link to each product", () => {
     {
       compositeId: "swipe-100",
       size: 100,
-      href: "/tobacco/brand/swipe-100",
+      href: undefined,
       inStock: true,
       isCurrent: true
     },
@@ -147,7 +147,7 @@ test("a product without stock is marked but kept", () => {
   }
 });
 
-test("products without a weight or a page are left out", () => {
+test("a published pack contributes its size even without a destination", () => {
   const options = buildWeightOptions(
     [
       variant({ compositeId: "a", size: 50 }),
@@ -160,7 +160,10 @@ test("products without a weight or a page are left out", () => {
     ],
     "a"
   );
-  assert.deepEqual(ids(options), ["a", "b"]);
+  assert.deepEqual(ids(options), ["a", "b", undefined]);
+  assert.equal(options[2].size, 200);
+  assert.equal(options[2].href, undefined);
+  assert.equal(options[2].inStock, undefined);
 });
 
 test("all flavours share the brand sizes but only stock of the current flavour can be selected", () => {
@@ -193,7 +196,10 @@ test("all flavours share the brand sizes but only stock of the current flavour c
 
 test("Swipe exposes all three pack sizes when a flavour has only one product", () => {
   const options = buildWeightOptions(
-    [variant({ compositeId: "pumpkin", brand: "swipe", size: 100 })],
+    [
+      variant({ compositeId: "pumpkin", brand: "swipe", size: 100 }),
+      variant({ compositeId: "extra", brand: "swipe", size: 40 })
+    ],
     "pumpkin"
   );
   assert.deepEqual(
@@ -255,18 +261,38 @@ test("one known size is preserved and an unknown product has no options", () => 
   );
 });
 
-test("the switcher is hidden when the current product has no weight", () => {
-  assert.deepEqual(
-    buildWeightOptions(
-      [
-        variant({ compositeId: "a", size: 50 }),
-        variant({ compositeId: "b", size: 100 }),
-        variant({ compositeId: "c" })
-      ],
-      "c"
-    ),
-    []
+test("a flavour with an unknown current weight still links to its known pack", () => {
+  const rows = [
+    variant({ compositeId: "a", size: 100 }),
+    variant({ compositeId: "b" })
+  ];
+  const options = buildWeightOptions(rows, "b");
+  assert.deepEqual(ids(options), ["a"]);
+  assert.equal(options[0].isCurrent, false);
+  assert.deepEqual(links(renderWeights("uk", options)), [
+    { href: "/tobacco/brand/a", current: undefined, text: "100 г" }
+  ]);
+});
+
+test("a pack without a flavour identity shows its own size and cannot link to another flavour", () => {
+  const options = buildWeightOptions(
+    [
+      variant({ compositeId: "current", size: 50, tobaccoId: null }),
+      variant({ compositeId: "other", size: 100, tobaccoId: "grape" })
+    ],
+    "current"
   );
+  assert.deepEqual(
+    options.map(({ size, inStock, isCurrent }) => [size, inStock, isCurrent]),
+    [
+      [50, true, true],
+      [100, undefined, false]
+    ]
+  );
+  assert.equal(options[1].href, undefined);
+  const html = renderWeights("uk", options);
+  assert.match(html, /наявність не підтверджено/);
+  assert.doesNotMatch(html, /немає в наявності/);
 });
 
 test("stocked duplicates can be opened from a sold-out pack of the same size", () => {
@@ -279,6 +305,11 @@ test("stocked duplicates can be opened from a sold-out pack of the same size", (
   const picked = (current) => ids(buildWeightOptions(rows, current));
   assert.deepEqual(picked("b-100"), ["new-50", "b-100"]);
   assert.deepEqual(picked("old-50"), ["new-50", "b-100"]);
+  const duplicate = buildWeightOptions(rows.slice(0, 2), "old-50");
+  assert.equal(duplicate[0].isCurrent, true);
+  assert.deepEqual(links(renderWeights("uk", duplicate)), [
+    { href: "/tobacco/brand/new-50", current: "true", text: "50 г" }
+  ]);
   assert.deepEqual(picked("other-50"), ["other-50", "b-100"]);
 });
 
@@ -437,7 +468,6 @@ const OPTIONS = [
   {
     compositeId: "b",
     size: 100,
-    href: "/tobacco/swipe/b",
     inStock: true,
     isCurrent: true
   },
@@ -470,9 +500,9 @@ for (const [locale, label, outOfStock] of [
     assert.match(html, /aria-disabled="true"/);
     assert.ok(html.includes(outOfStock));
     assert.deepEqual(links(html), [
-      { href: "/tobacco/swipe/b", current: "page", text: "100 г" },
       { href: "/tobacco/swipe/c", current: undefined, text: "250 г" }
     ]);
+    assert.match(html, /aria-current="true"[^>]*>100 г</);
   });
 }
 
@@ -539,7 +569,6 @@ test("a tobacco card shows the SKU's grams beside its price even with a long nam
 test("every query that renders product cards includes the pack's own weight", () => {
   const load = createLoader({});
   const schema = load(resolve(src, "query/schema.ts"));
-  const article = load(resolve(src, "query/article.ts"));
   for (const query of [
     schema.GET_PRODUCTS_QUERY,
     schema.GET_PRODUCTS_RANGE_QUERY,
@@ -548,12 +577,48 @@ test("every query that renders product cards includes the pack's own weight", ()
     schema.GET_DISCOUNT_PRODUCTS_QUERY,
     schema.GET_ALL_PRODUCTS_QUERY,
     schema.GET_ALL_PRODUCTS_BY_NAME_QUERY,
-    article.GET_ARTICLE_BY_SLUG_QUERY
+    schema.SEARCH_PRODUCTS_QUERY
   ]) {
     assert.match(
       fieldsUnder(query, "ComponentProductsTobacco"),
       /weight \{ data \{ attributes \{ size \} \} \}/
     );
+  }
+});
+
+test("catalogue cache entries written before cards contained grams are ignored", () => {
+  const { getProductListCache, saveProductListCache } = createLoader({})(
+    resolve(src, "utils/helpers/productListCache.ts")
+  );
+  const store = new Map();
+  const storage = {
+    getItem: (key) => store.get(key),
+    setItem: (key, value) => store.set(key, value)
+  };
+  const key = "uk/tobacco/swipe";
+  const original = Object.getOwnPropertyDescriptor(
+    globalThis,
+    "sessionStorage"
+  );
+  Object.defineProperty(globalThis, "sessionStorage", {
+    configurable: true,
+    value: storage
+  });
+  try {
+    store.set(
+      "productListCache::" + key,
+      JSON.stringify({ timestamp: Date.now(), products: [{}], pagination: {} })
+    );
+    assert.equal(getProductListCache(key), null);
+    const fresh = {
+      products: [variant({ compositeId: "a", size: 50 })],
+      pagination: {}
+    };
+    saveProductListCache(key, fresh);
+    assert.deepEqual(getProductListCache(key), fresh);
+  } finally {
+    if (original) Object.defineProperty(globalThis, "sessionStorage", original);
+    else delete globalThis.sessionStorage;
   }
 });
 

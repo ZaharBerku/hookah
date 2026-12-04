@@ -27,7 +27,7 @@ export interface WeightOption {
   compositeId?: string;
   size: number;
   href?: string;
-  inStock: boolean;
+  inStock: boolean | undefined;
   isCurrent: boolean;
 }
 
@@ -49,34 +49,34 @@ const findTobaccoComponent = (product: ProductComponents) =>
 export const resolveTobaccoWeight = (product: ProductComponents) =>
   toGrams(findTobaccoComponent(product)?.weight?.data?.attributes?.size);
 
+export const getCardPackWeight = (attributes: WeightVariantAttributes) =>
+  attributes.category?.data?.attributes?.name === "tobacco"
+    ? resolveTobaccoWeight(attributes.product)
+    : undefined;
+
 export const resolveTobaccoId = (product: ProductComponents) =>
   findTobaccoComponent(product)?.tobacco?.data?.documentId || undefined;
-
-const preferred = (a: WeightOption, b: WeightOption) => {
-  if (a.inStock !== b.inStock) return a.inStock ? a : b;
-  if (a.isCurrent !== b.isCurrent) return a.isCurrent ? a : b;
-  return a;
-};
 
 export const buildWeightOptions = (
   variants: (WeightVariantAttributes | null | undefined)[] | null | undefined,
   currentCompositeId: string | undefined
 ): WeightOption[] => {
+  if (!currentCompositeId) return [];
   const current = variants?.find(
     (variant) => variant?.compositeId === currentCompositeId
   );
-  const tobaccoId = resolveTobaccoId(current?.product);
   const brand = current?.brand?.data?.attributes?.slug;
-  if (
-    !brand ||
-    !tobaccoId ||
-    !resolveTobaccoWeight(current?.product) ||
-    !getProductHref(current)
-  )
+  if (!brand || current?.category?.data?.attributes?.name !== "tobacco")
     return [];
 
+  const tobaccoId = resolveTobaccoId(current.product);
+  const currentSize = resolveTobaccoWeight(current.product);
   const sizes = new Set<number>(brand === "swipe" ? SWIPE_WEIGHTS : []);
-  const bySize = new Map<number, WeightOption>();
+  const bySize = new Map<
+    number,
+    { compositeId?: string; href?: string; inStock: boolean }
+  >();
+  const unconfirmed = new Set<number | undefined>();
   for (const variant of variants ?? []) {
     if (
       variant?.brand?.data?.attributes?.slug !== brand ||
@@ -84,25 +84,46 @@ export const buildWeightOptions = (
     )
       continue;
     const size = resolveTobaccoWeight(variant.product);
+    if (brand !== "swipe" && size !== undefined) sizes.add(size);
+    const flavour = resolveTobaccoId(variant.product);
+    const isCurrentSku = variant.compositeId === currentCompositeId;
+    if (!isCurrentSku && tobaccoId && flavour && flavour !== tobaccoId)
+      continue;
+    const inStock = isInStock(variant.numberOf);
     const href = getProductHref(variant);
-    if (size === undefined || !href) continue;
-    sizes.add(size);
-    if (resolveTobaccoId(variant.product) !== tobaccoId) continue;
-    const option: WeightOption = {
-      compositeId: variant.compositeId,
-      size,
-      href,
-      inStock: isInStock(variant.numberOf),
-      isCurrent: variant.compositeId === currentCompositeId
-    };
+    if (
+      size === undefined ||
+      !href ||
+      (!isCurrentSku && (!tobaccoId || !flavour))
+    ) {
+      if (inStock) unconfirmed.add(size);
+      continue;
+    }
     const existing = bySize.get(size);
-    bySize.set(size, existing ? preferred(existing, option) : option);
+    if (
+      !existing ||
+      (inStock && !existing.inStock) ||
+      (inStock === existing.inStock && isCurrentSku)
+    ) {
+      bySize.set(size, {
+        compositeId: variant.compositeId,
+        href: inStock && !isCurrentSku ? href : undefined,
+        inStock
+      });
+    }
   }
   return Array.from(sizes)
     .sort((a, b) => a - b)
-    .map(
-      (size) => bySize.get(size) ?? { size, inStock: false, isCurrent: false }
-    );
+    .map((size) => {
+      const pack = bySize.get(size);
+      const unknown = unconfirmed.has(size) || unconfirmed.has(undefined);
+      return {
+        ...pack,
+        size,
+        isCurrent: size === currentSize,
+        inStock: pack?.inStock || (unknown ? undefined : false)
+      };
+    });
 };
 
 export const WEIGHT_VARIANTS_TIMEOUT_MS = 4000;

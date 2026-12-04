@@ -2867,7 +2867,8 @@
   "Weight": {
     "label": "Вес",
     "option": "{size} г",
-    "outOfStock": "нет в наличии"
+    "outOfStock": "нет в наличии",
+    "unconfirmed": "наличие не подтверждено"
   },
   "Filter": {
     "title": "Фильтр",

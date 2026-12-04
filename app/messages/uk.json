@@ -2867,7 +2867,8 @@
   "Weight": {
     "label": "Вага",
     "option": "{size} г",
-    "outOfStock": "немає в наявності"
+    "outOfStock": "немає в наявності",
+    "unconfirmed": "наявність не підтверджено"
   },
   "Filter": {
     "title": "Фільтр",

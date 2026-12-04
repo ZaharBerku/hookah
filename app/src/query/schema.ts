@@ -227,7 +227,7 @@ export const GET_SITEMAP_TRANSLATIONS_QUERY = gql`
 `;
 
 export const SEARCH_PRODUCTS_QUERY = gql`
-  ${PRODUCT_ATTRIBUTES_FRAGMENT}
+  ${PRODUCT_CARD_FRAGMENT}
   query SearchProductsQuery(
     $locale: I18NLocaleCode!
     $name: String!
@@ -240,7 +240,7 @@ export const SEARCH_PRODUCTS_QUERY = gql`
       sort: ["name:asc"]
     ) {
       data {
-        ...ProductAttributes
+        ...ProductCard
       }
     }
   }

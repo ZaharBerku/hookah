@@ -4,10 +4,11 @@ import { FC } from "react";
 
 import { CardType } from "./index";
 
-interface CardPropsBody
-  extends Pick<CardType, "discount" | "price" | "name" | "colors"> {}
+interface CardPropsBody extends Pick<CardType, "discount" | "price" | "name"> {
+  weight?: number;
+}
 
-const CardBody: FC<CardPropsBody> = ({ name, discount, price, colors }) => {
+const CardBody: FC<CardPropsBody> = ({ name, discount, price, weight }) => {
   return (
     <div className="w-full flex flex-col gap-2 md:gap-4 flex-1 justify-between">
       <Typography
@@ -16,7 +17,7 @@ const CardBody: FC<CardPropsBody> = ({ name, discount, price, colors }) => {
         variant="h5"
         text={name}
       />
-      <Price discount={discount} price={price} />
+      <Price discount={discount} price={price} weight={weight} />
     </div>
   );
 };

@@ -13,7 +13,7 @@ const setUp = ({ total = 25, pageSize = 2, answer } = {}) => {
   const calls = [];
   const inFlight = { now: 0, max: 0 };
   const cached = [];
-  const { loadCatalogProducts } = createLoader({
+  const { loadCatalogProducts, loadTobaccoBrandProducts } = createLoader({
     "@/lib/server": {
       cachedCatalog: async (key, load) => {
         const value = await load();
@@ -27,7 +27,7 @@ const setUp = ({ total = 25, pageSize = 2, answer } = {}) => {
         inFlight.max = Math.max(inFlight.max, inFlight.now);
         try {
           await new Promise((resolve) => setTimeout(resolve, 5));
-          if (answer) return await answer(name, variables.page);
+          if (answer) return await answer(name, variables.page, variables);
           const rows = rowsFor(name, total);
           const page = variables.page;
           return {
@@ -44,7 +44,13 @@ const setUp = ({ total = 25, pageSize = 2, answer } = {}) => {
       }
     }
   })(join(src, "lib/catalogProducts.ts"));
-  return { calls, inFlight, cached, loadCatalogProducts };
+  return {
+    calls,
+    inFlight,
+    cached,
+    loadCatalogProducts,
+    loadTobaccoBrandProducts
+  };
 };
 
 test("the product list reads every page with at most four requests per locale at a time", async () => {
@@ -109,5 +115,35 @@ test("a stalled Strapi request fails the list after ten seconds", async (t) => {
   assert.equal(settled, false);
   t.mock.timers.tick(1);
   await failure;
+  assert.equal(cached.length, 0);
+});
+
+test("brand sizes include the second page of published products in the requested locale", async () => {
+  const { loadTobaccoBrandProducts } = setUp({
+    answer: (name, page, variables) => {
+      assert.equal(name, "GetTobaccoBrandVariants");
+      assert.deepEqual(variables, { locale: "ru", brand: "flow", page });
+      return {
+        products: {
+          data: [{ attributes: { compositeId: `flow-${page}` } }],
+          meta: { pagination: { pageCount: 2, total: 2 } }
+        }
+      };
+    }
+  });
+  const rows = await loadTobaccoBrandProducts("ru", "flow");
+  assert.deepEqual(
+    rows.map((row) => row.attributes.compositeId),
+    ["flow-1", "flow-2"]
+  );
+});
+
+test("an incomplete brand response cannot mark a size unavailable", async () => {
+  const { loadTobaccoBrandProducts, cached } = setUp({
+    answer: () => ({
+      products: { data: [], meta: { pagination: { total: 1, pageCount: 1 } } }
+    })
+  });
+  await assert.rejects(loadTobaccoBrandProducts("uk", "flow"), /incomplete/);
   assert.equal(cached.length, 0);
 });

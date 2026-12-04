@@ -211,7 +211,7 @@ test("the sitemap stops when Strapi reports an absurd page count", async (t) => 
       products: { data: [], meta: { pagination: { pageCount: 100000 } } }
     })
   });
-  await assert.rejects(sitemap(), /100000 sitemap pages/);
+  await assert.rejects(sitemap(), /100000 product pages/);
   assert.ok(calls.length <= 2);
   assert.ok(calls.every(({ variables }) => variables.page === 1));
 });

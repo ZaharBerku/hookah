@@ -24,12 +24,14 @@ export interface WeightVariantAttributes {
 }
 
 export interface WeightOption {
-  compositeId: string;
+  compositeId?: string;
   size: number;
-  href: string;
-  inStock: boolean;
+  href?: string;
+  inStock: boolean | undefined;
   isCurrent: boolean;
 }
+
+export const SWIPE_WEIGHTS = [50, 100, 250] as const;
 
 const toGrams = (value: unknown) => {
   const size = Number(value);
@@ -47,46 +49,81 @@ const findTobaccoComponent = (product: ProductComponents) =>
 export const resolveTobaccoWeight = (product: ProductComponents) =>
   toGrams(findTobaccoComponent(product)?.weight?.data?.attributes?.size);
 
+export const getCardPackWeight = (attributes: WeightVariantAttributes) =>
+  attributes.category?.data?.attributes?.name === "tobacco"
+    ? resolveTobaccoWeight(attributes.product)
+    : undefined;
+
 export const resolveTobaccoId = (product: ProductComponents) =>
   findTobaccoComponent(product)?.tobacco?.data?.documentId || undefined;
 
-const preferred = (a: WeightOption, b: WeightOption) => {
-  if (a.isCurrent !== b.isCurrent) return a.isCurrent ? a : b;
-  if (a.inStock !== b.inStock) return a.inStock ? a : b;
-  return a;
-};
-
-// A stale or copied productOdId can put another flavour in the group, so only
-// products that point at the current product's tobacco entry count.
 export const buildWeightOptions = (
   variants: (WeightVariantAttributes | null | undefined)[] | null | undefined,
   currentCompositeId: string | undefined
 ): WeightOption[] => {
+  if (!currentCompositeId) return [];
   const current = variants?.find(
     (variant) => variant?.compositeId === currentCompositeId
   );
-  const tobaccoId = resolveTobaccoId(current?.product);
-  if (!currentCompositeId || !tobaccoId) return [];
+  const brand = current?.brand?.data?.attributes?.slug;
+  if (!brand || current?.category?.data?.attributes?.name !== "tobacco")
+    return [];
 
-  const bySize = new Map<number, WeightOption>();
+  const tobaccoId = resolveTobaccoId(current.product);
+  const currentSize = resolveTobaccoWeight(current.product);
+  const sizes = new Set<number>(brand === "swipe" ? SWIPE_WEIGHTS : []);
+  const bySize = new Map<
+    number,
+    { compositeId?: string; href?: string; inStock: boolean }
+  >();
+  const unconfirmed = new Set<number | undefined>();
   for (const variant of variants ?? []) {
-    if (resolveTobaccoId(variant?.product) !== tobaccoId) continue;
-    const size = resolveTobaccoWeight(variant?.product);
+    if (
+      variant?.brand?.data?.attributes?.slug !== brand ||
+      variant.category?.data?.attributes?.name !== "tobacco"
+    )
+      continue;
+    const size = resolveTobaccoWeight(variant.product);
+    if (brand !== "swipe" && size !== undefined) sizes.add(size);
+    const flavour = resolveTobaccoId(variant.product);
+    const isCurrentSku = variant.compositeId === currentCompositeId;
+    if (!isCurrentSku && tobaccoId && flavour && flavour !== tobaccoId)
+      continue;
+    const inStock = isInStock(variant.numberOf);
     const href = getProductHref(variant);
-    if (size === undefined || !href || !variant?.compositeId) continue;
-    const option: WeightOption = {
-      compositeId: variant.compositeId,
-      size,
-      href,
-      inStock: isInStock(variant.numberOf),
-      isCurrent: variant.compositeId === currentCompositeId
-    };
+    if (
+      size === undefined ||
+      !href ||
+      (!isCurrentSku && (!tobaccoId || !flavour))
+    ) {
+      if (inStock) unconfirmed.add(size);
+      continue;
+    }
     const existing = bySize.get(size);
-    bySize.set(size, existing ? preferred(existing, option) : option);
+    if (
+      !existing ||
+      (inStock && !existing.inStock) ||
+      (inStock === existing.inStock && isCurrentSku)
+    ) {
+      bySize.set(size, {
+        compositeId: variant.compositeId,
+        href: inStock && !isCurrentSku ? href : undefined,
+        inStock
+      });
+    }
   }
-  const options = Array.from(bySize.values()).sort((a, b) => a.size - b.size);
-  const hasCurrent = options.some((option) => option.isCurrent);
-  return hasCurrent && options.length > 1 ? options : [];
+  return Array.from(sizes)
+    .sort((a, b) => a - b)
+    .map((size) => {
+      const pack = bySize.get(size);
+      const unknown = unconfirmed.has(size) || unconfirmed.has(undefined);
+      return {
+        ...pack,
+        size,
+        isCurrent: size === currentSize,
+        inStock: pack?.inStock || (unknown ? undefined : false)
+      };
+    });
 };
 
 export const WEIGHT_VARIANTS_TIMEOUT_MS = 4000;
@@ -97,27 +134,27 @@ export interface TobaccoWeights {
 }
 
 interface LoadTobaccoWeightsInput {
-  productOdId: unknown;
+  brand: string | undefined;
   compositeId: string | undefined;
-  fetchVariants: (productOdId: number) => Promise<any>;
+  fetchVariants: (
+    brand: string
+  ) => Promise<{ attributes?: WeightVariantAttributes }[]>;
   timeoutMs?: number;
 }
 
 export const loadTobaccoWeights = async ({
-  productOdId,
+  brand,
   compositeId,
   fetchVariants,
   timeoutMs = WEIGHT_VARIANTS_TIMEOUT_MS
 }: LoadTobaccoWeightsInput): Promise<TobaccoWeights> => {
-  if (!Number.isInteger(productOdId) || !compositeId) return { options: [] };
+  if (!brand || !compositeId) return { options: [] };
   try {
-    const data = await withTimeout(
-      Promise.resolve().then(() => fetchVariants(productOdId as number)),
+    const rows = await withTimeout(
+      fetchVariants(brand),
       timeoutMs,
       "Tobacco weight variants timed out"
     );
-    const rows: ({ attributes?: WeightVariantAttributes } | null)[] =
-      data?.products?.data ?? [];
     const variants = rows.map((row) => row?.attributes);
     const current = variants.find(
       (variant) => variant?.compositeId === compositeId

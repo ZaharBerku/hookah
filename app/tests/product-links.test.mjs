@@ -100,7 +100,7 @@ test("cart items do not prefetch the product page", () => {
   }
 });
 
-test("weight switches do not prefetch the other weights", () => {
+test("only stocked weights have a link and it does not prefetch", () => {
   const { links, navigation } = linkRecorder();
   const { Weights } = createLoader({
     "next-intl": { useTranslations: () => (key) => key },
@@ -127,7 +127,6 @@ test("weight switches do not prefetch the other weights", () => {
     })
   );
   assert.deepEqual(links, [
-    { href: "/tobacco/molfar/7-a", prefetch: false },
-    { href: "/tobacco/molfar/8-a", prefetch: false }
+    { href: "/tobacco/molfar/7-a", prefetch: false }
   ]);
 });

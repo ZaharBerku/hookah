@@ -252,7 +252,11 @@ test("a missing product is cached as not found until the catalog is refreshed", 
   }
   assert.equal(calls.length, 1);
 
-  answerWith(() => productAnswer("tobacco"));
+  answerWith(() =>
+    calls.at(-1).body.operationName === WEIGHT_VARIANTS
+      ? WEIGHT_GROUP
+      : productAnswer("tobacco")
+  );
   for (const render of renders("ru")) await assert.rejects(render, isNotFound);
   incrementalCache.invalidate("strapi-catalog");
   for (const render of renders("ru")) await render();
@@ -284,7 +288,7 @@ test("a stale product entry is still served while Strapi fails", async () => {
   for (const render of renders("uk")) await render();
 });
 
-const WEIGHT_VARIANTS = "GetTobaccoWeightVariants";
+const WEIGHT_VARIANTS = "GetTobaccoBrandVariants";
 const UNKNOWN_WEIGHT_FIELD = {
   data: null,
   errors: [
@@ -292,11 +296,6 @@ const UNKNOWN_WEIGHT_FIELD = {
       message: 'Cannot query field "weight" on type "ComponentProductsTobacco".'
     }
   ]
-};
-const groupedTobacco = (productOdId) => {
-  const answer = productAnswer("tobacco");
-  answer.data.products.data[0].attributes.productOdId = productOdId;
-  return answer;
 };
 const weightVariant = (compositeId, size) => ({
   attributes: {
@@ -312,7 +311,8 @@ const weightVariant = (compositeId, size) => ({
 const WEIGHT_GROUP = {
   data: {
     products: {
-      data: [weightVariant("1-product", 100), weightVariant("2-product", 50)]
+      data: [weightVariant("1-product", 100), weightVariant("2-product", 50)],
+      meta: { pagination: { pageCount: 1, total: 2 } }
     }
   }
 };
@@ -327,26 +327,15 @@ test("a rejected weight variant query leaves the tobacco page as it was", async 
   console.error = () => {};
   const { renders, answerWith, calls, incrementalCache } =
     setUpProductPage("tobacco");
-  answerWith(() => productAnswer("tobacco"));
-  const before = await renderTobacco(renders("uk"));
-  assert.equal(before.page.weightOptions.length, 0);
-  incrementalCache.invalidate("strapi-catalog");
-
   answerWith(() =>
     calls.at(-1).body.operationName === WEIGHT_VARIANTS
       ? UNKNOWN_WEIGHT_FIELD
-      : groupedTobacco(7)
+      : productAnswer("tobacco")
   );
-  for (const render of renders("uk")) await render();
   const after = await renderTobacco(renders("uk"));
-  assert.deepEqual(after.jsonLd, before.jsonLd);
   assert.equal("weight" in after.jsonLd, false);
-  const { productOdId, ...attributes } = after.page.data.attributes;
-  assert.equal(productOdId, 7);
-  assert.deepEqual(
-    { ...after.page, data: { ...after.page.data, attributes } },
-    before.page
-  );
+  assert.equal(after.page.data.attributes.compositeId, "1-product");
+  assert.deepEqual(after.page.weightOptions, []);
   assert.equal(incrementalCache.entries.size, 1);
   assert.ok(
     calls.some(({ body }) => body.operationName === WEIGHT_VARIANTS),
@@ -356,7 +345,7 @@ test("a rejected weight variant query leaves the tobacco page as it was", async 
   answerWith(() =>
     calls.at(-1).body.operationName === WEIGHT_VARIANTS
       ? WEIGHT_GROUP
-      : groupedTobacco(7)
+      : productAnswer("tobacco")
   );
   const recovered = await renderTobacco(renders("uk"));
   assert.deepEqual(

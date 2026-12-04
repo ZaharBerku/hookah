@@ -9,6 +9,7 @@ import { ChangeEvent, FormEvent, useRef, useState } from "react";
 import { KeyboardEvent } from "react";
 
 import { useAsyncList } from "@/hooks";
+import { getCardPackWeight } from "@/utils/catalog/tobaccoWeight";
 import { replaceS3WithCDN } from "@/utils/helpers/replaceS3WithCDN";
 import { locales, useRouter } from "@/utils/navigation";
 import { getProductHref } from "@/utils/seo/productPath";
@@ -36,6 +37,7 @@ const MainSearch = () => {
             item.attributes.name,
           price: item.attributes.price,
           discount: item.attributes.discount,
+          weight: getCardPackWeight(item.attributes),
           label: item.attributes.name,
           value: getProductHref(item.attributes)
         }));

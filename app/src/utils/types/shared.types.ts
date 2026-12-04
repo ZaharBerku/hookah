@@ -18,6 +18,7 @@ export type OptionsType = {
   alt?: string;
   price?: number;
   discount?: number;
+  weight?: number;
 };
 
 export type DetailType = {

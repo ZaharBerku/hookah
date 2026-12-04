@@ -294,14 +294,14 @@ const Autocomplete = forwardRef<HTMLInputElement, AutocompleteProps>(
                           )}
                           <span className="flex flex-col">
                             {option.label}
-                            {option.price !== undefined &&
-                              option.discount !== undefined && (
-                                <Price
-                                  price={option.price}
-                                  discount={option.discount}
-                                  className="!text-lg"
-                                />
-                              )}
+                            {option.price !== undefined && (
+                              <Price
+                                price={option.price}
+                                discount={option.discount ?? 0}
+                                weight={option.weight}
+                                className="!text-lg"
+                              />
+                            )}
                           </span>
                         </li>
                       );

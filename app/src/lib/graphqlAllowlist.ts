@@ -95,6 +95,22 @@ const allowlist = new Map(
   ])
 );
 
+// An open catalogue tab can paginate with the document from the previous deployment.
+for (const operation of ALLOWED_OPERATIONS) {
+  const previous = visit(operation.document, {
+    FragmentDefinition(node) {
+      if (node.name.value === "ProductCard") return null;
+    },
+    FragmentSpread(node) {
+      if (node.name.value === "ProductCard")
+        return { ...node, name: { ...node.name, value: "ProductAttributes" } };
+    }
+  });
+  if (previous !== operation.document) {
+    allowlist.set(normalize(previous), { ...operation, document: previous });
+  }
+}
+
 export const findAllowedGraphqlOperation = (
   query: unknown,
   variables: unknown = {}

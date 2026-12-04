@@ -5,7 +5,6 @@ const calculeteAmountWithDiscount = (price: number, discount: number) => {
   return priceWithDiscount;
 };
 
-/** A promocode replaces the product discount on the categories it covers. */
 const cartLineDiscount = (attributes: any, promocode: any): number => {
   const category = attributes?.category?.data?.attributes?.name;
   const promocodeCategories = promocode?.categories?.data?.map(

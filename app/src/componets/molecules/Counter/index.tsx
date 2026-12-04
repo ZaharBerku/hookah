@@ -3,10 +3,14 @@
 import { Button, Field } from "@/componets/atoms";
 import { observer } from "mobx-react";
 import { useTranslations } from "next-intl";
-import { ChangeEvent, FC, useState } from "react";
+import { ChangeEvent, FC, useEffect, useRef, useState } from "react";
 
 import { useStores } from "@/hooks";
-import { changeCartQuantity } from "@/lib/cartAnalytics";
+import {
+  cartQuantity,
+  changeCartQuantity,
+  reportQuantitySince
+} from "@/lib/cartAnalytics";
 import type { AddSurface } from "@/lib/storefrontAnalytics";
 import { MAX_ITEM_QUANTITY } from "@/utils/helpers";
 
@@ -27,6 +31,18 @@ const Counter: FC<CounterProps> = observer(
     const isCorrectId = compositeId !== null && compositeId !== undefined;
     const maxQuantity = Math.min(availabilityQuantity, MAX_ITEM_QUANTITY);
     const available = maxQuantity - number;
+    const typedFrom = useRef<number | null>(null);
+    const reportTyped = () => {
+      const before = typedFrom.current;
+      typedFrom.current = null;
+      if (before !== null && isCorrectId) {
+        reportQuantitySince(cart, compositeId, before, addSurface);
+      }
+    };
+    const reportTypedRef = useRef(reportTyped);
+    reportTypedRef.current = reportTyped;
+    useEffect(() => () => reportTypedRef.current(), []);
+
     const handleChange = (event: ChangeEvent<HTMLInputElement>) => {
       const { value } = event.target;
       const newValue = parseInt(value, 10) || 0;
@@ -36,12 +52,8 @@ const Counter: FC<CounterProps> = observer(
         setShowHelperText(false);
         setNumber(number);
         if (isCorrectId) {
-          changeCartQuantity(
-            cart,
-            compositeId,
-            () => cart.setNumberOfProductInCart(compositeId, number),
-            addSurface
-          );
+          typedFrom.current ??= cartQuantity(cart, compositeId);
+          cart.setNumberOfProductInCart(compositeId, number);
         }
       } else if (maxQuantity - number <= 0) {
         setShowHelperText(true);
@@ -49,6 +61,7 @@ const Counter: FC<CounterProps> = observer(
     };
 
     const handleDecrease = () => {
+      reportTyped();
       if (isCorrectId) {
         cart.decrementNumberOfProductInCart(compositeId);
       }
@@ -63,6 +76,7 @@ const Counter: FC<CounterProps> = observer(
     };
 
     const handleIncrease = () => {
+      reportTyped();
       if (available > 0) {
         setShowHelperText(false);
         if (isCorrectId) {
@@ -99,6 +113,7 @@ const Counter: FC<CounterProps> = observer(
             pattern={"[0-9]*"}
             value={number.toString()}
             onChange={handleChange}
+            onBlur={reportTyped}
             className="max-w-10 md:max-w-12 !h-8 w-full text-center font-semibold text-default leading-5 !text-black rounded-none"
             classes={{
               wrapper: "flex-[60%] !h-8",

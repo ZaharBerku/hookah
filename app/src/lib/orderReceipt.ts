@@ -80,7 +80,6 @@ const parseOrder = (order: unknown): unknown => {
   }
 };
 
-/** Builds the public receipt of a recorded order, or null when any line is unusable. */
 export const buildOrderReceipt = (
   orderId: unknown,
   storedOrder: unknown

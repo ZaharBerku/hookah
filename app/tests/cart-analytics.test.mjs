@@ -122,6 +122,7 @@ function openDocument({
       ...React,
       useEffect: (effect) => effects.push(effect),
       useId: () => "id",
+      useRef: (current) => ({ current }),
       useState: (initial) => [
         typeof initial === "function" ? initial() : initial,
         () => {}
@@ -240,7 +241,12 @@ function openDocument({
       return {
         increase: () => control("increase").onClick(),
         decrease: () => control("decrease").onClick(),
-        type: (value) => control("quantity").onChange({ target: { value } })
+        type: (...keystrokes) => {
+          for (const value of keystrokes) {
+            control("quantity").onChange({ target: { value } });
+          }
+          control("quantity").onBlur();
+        }
       };
     },
     miniCart() {
@@ -364,6 +370,22 @@ test("the quantity cap, an unchanged quantity and a decrease to the removal prom
       .slice(20)
       .map(({ items }) => items[0].quantity),
     [1, 2]
+  );
+});
+
+test("a typed quantity reports its net addition once the buyer leaves the field", async () => {
+  const doc = openDocument();
+  for (let i = 0; i < 3; i++) doc.buy(coal.attributes);
+  await doc.cart.refetchProductsInTheCart();
+  doc.counter("202-coco", "cart_page").type("1", "5");
+  doc.counter("202-coco", "cart_page").type("5", "1");
+  assert.equal(doc.cart.selectedProducts["202-coco"].quantity, 1);
+  assert.deepEqual(
+    doc
+      .events("add_to_cart")
+      .slice(3)
+      .map(({ value, items }) => [items[0].quantity, value]),
+    [[2, 200]]
   );
 });
 

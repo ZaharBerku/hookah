@@ -80,23 +80,15 @@ const basketOf = (lines: Line[]) => ({
   items: lines.map(({ item }) => item)
 });
 
-/** Applies a cart change and reports the units it actually added. */
-export function changeCartQuantity(
+function reportAddition(
   cart: CartFacts,
   compositeId: string,
-  change: () => void,
+  added: number,
   surface: AddSurface,
   attributes?: any
 ) {
-  const before = quantityOf(cart, compositeId);
-  change();
   try {
-    const line = lineOf(
-      cart,
-      compositeId,
-      quantityOf(cart, compositeId) - before,
-      attributes
-    );
+    const line = lineOf(cart, compositeId, added, attributes);
     if (line) {
       trackCommerceEvent("add_to_cart", {
         ...basketOf([line]),
@@ -106,6 +98,40 @@ export function changeCartQuantity(
   } catch {
     // Analytics never blocks the cart.
   }
+}
+
+export function changeCartQuantity(
+  cart: CartFacts,
+  compositeId: string,
+  change: () => void,
+  surface: AddSurface,
+  attributes?: any
+) {
+  const before = quantityOf(cart, compositeId);
+  change();
+  reportAddition(
+    cart,
+    compositeId,
+    quantityOf(cart, compositeId) - before,
+    surface,
+    attributes
+  );
+}
+
+export const cartQuantity = quantityOf;
+
+export function reportQuantitySince(
+  cart: CartFacts,
+  compositeId: string,
+  before: number,
+  surface: AddSurface
+) {
+  reportAddition(
+    cart,
+    compositeId,
+    quantityOf(cart, compositeId) - before,
+    surface
+  );
 }
 
 const ENTRY_TTL_MS = 60_000;
@@ -212,9 +238,8 @@ function readReceipt(value: unknown): OrderReceipt | null {
   };
 }
 
-/** Records the transaction and tells whether it was already reported. */
-function alreadySent(transactionId: string) {
-  if (sentPurchases.has(transactionId)) return true;
+function claimPurchase(transactionId: string) {
+  if (sentPurchases.has(transactionId)) return false;
   sentPurchases.add(transactionId);
   try {
     const now = Date.now();
@@ -226,7 +251,7 @@ function alreadySent(transactionId: string) {
     ).filter(
       ([, at]) => typeof at === "number" && now - at < PURCHASE_MEMORY_MS
     ) as [string, number][];
-    if (recent.some(([id]) => id === transactionId)) return true;
+    if (recent.some(([id]) => id === transactionId)) return false;
     recent.push([transactionId, now]);
     window.localStorage.setItem(
       PURCHASES_KEY,
@@ -235,14 +260,14 @@ function alreadySent(transactionId: string) {
   } catch {
     // Without storage this document still remembers the transaction.
   }
-  return false;
+  return true;
 }
 
 /** Reports a server-accepted order once; call before the cart is cleared. */
 export function trackPurchase(serverReceipt: unknown, cart: CartFacts) {
   try {
     const receipt = readReceipt(serverReceipt);
-    if (!receipt || alreadySent(receipt.transaction_id)) return;
+    if (!receipt || !claimPurchase(receipt.transaction_id)) return;
     trackCommerceEvent("purchase", {
       ...receipt,
       items: receipt.items.map((item) => {

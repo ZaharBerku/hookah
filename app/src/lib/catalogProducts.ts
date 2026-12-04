@@ -2,6 +2,7 @@ import {
   GET_SITEMAP_PRODUCTS_QUERY,
   GET_SITEMAP_TRANSLATIONS_QUERY
 } from "@/query/schema";
+import { GET_TOBACCO_BRAND_VARIANTS_QUERY } from "@/query/tobacco";
 import { type DocumentNode, print } from "graphql";
 
 import { cachedCatalog, fetchCatalogData } from "@/lib/server";
@@ -14,7 +15,11 @@ export type CatalogRow = { attributes: any };
 
 type Pagination = { pageCount: number; total?: number };
 
-const fetchPage = async (query: DocumentNode, page: number) => {
+const fetchPage = async (
+  query: DocumentNode,
+  page: number,
+  variables: Record<string, unknown>
+) => {
   let timer: ReturnType<typeof setTimeout> | undefined;
   const timeout = new Promise<never>((_, reject) => {
     timer = setTimeout(
@@ -24,7 +29,7 @@ const fetchPage = async (query: DocumentNode, page: number) => {
   });
   try {
     const { products } = await Promise.race([
-      fetchCatalogData(query, { page }),
+      fetchCatalogData(query, { ...variables, page }),
       timeout
     ]);
     return products as {
@@ -37,17 +42,20 @@ const fetchPage = async (query: DocumentNode, page: number) => {
 };
 
 // Pages that disagree on the size of the list mean it changed while being read.
-const fetchAllPages = async (query: DocumentNode) => {
-  const first = await fetchPage(query, 1);
+const fetchAllPages = async (
+  query: DocumentNode,
+  variables: Record<string, unknown> = {}
+) => {
+  const first = await fetchPage(query, 1, variables);
   const { pageCount, total } = first.meta.pagination;
   if (pageCount > MAX_PAGES) {
-    throw new Error(`Strapi reported ${pageCount} sitemap pages`);
+    throw new Error(`Strapi reported ${pageCount} product pages`);
   }
   const pages = [first];
   for (let start = 2; start <= pageCount; start += PAGE_CONCURRENCY) {
     const batch = Array.from(
       { length: Math.min(PAGE_CONCURRENCY, pageCount - start + 1) },
-      (_, index) => fetchPage(query, start + index)
+      (_, index) => fetchPage(query, start + index, variables)
     );
     pages.push(...(await Promise.all(batch)));
   }
@@ -59,8 +67,17 @@ const fetchAllPages = async (query: DocumentNode) => {
       throw new Error("The product list changed while it was being read");
     }
   }
-  return pages.flatMap(({ data }) => data);
+  const rows = pages.flatMap(({ data }) => data);
+  if (total !== undefined && rows.length !== total) {
+    throw new Error("Strapi returned an incomplete product list");
+  }
+  return rows;
 };
+
+export const loadTobaccoBrandProducts = (locale: "uk" | "ru", brand: string) =>
+  cachedCatalog([print(GET_TOBACCO_BRAND_VARIANTS_QUERY), locale, brand], () =>
+    fetchAllPages(GET_TOBACCO_BRAND_VARIANTS_QUERY, { locale, brand })
+  );
 
 // Both locales come from one cache entry, so every page is from the same moment.
 export const loadCatalogProducts = () =>

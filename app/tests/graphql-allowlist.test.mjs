@@ -34,3 +34,23 @@ test("the proxy rejects the Strapi 4 spelling of an allowed document", () => {
   );
   assert.equal(isAllowedGraphqlRequest(query, { locale: "uk" }), false);
 });
+
+test("catalogue tabs opened before pack weights can still paginate", () => {
+  const { PRODUCT_ATTRIBUTES_FRAGMENT } = load(
+    resolve(src, "query/fragments.ts")
+  );
+  const query =
+    print(PRODUCT_ATTRIBUTES_FRAGMENT) +
+    `
+    query GetProductsQuery($locale: I18NLocaleCode!, $filters: ProductFiltersInput, $page: Int, $sort: [String] = ["numberOf:desc", "createdAt:desc"]) {
+      products: products_connection(locale: $locale, filters: $filters, pagination: {pageSize: 24, page: $page}, sort: $sort) {
+        data { ...ProductAttributes }
+        meta { pagination { pageCount total page pageSize } }
+      }
+    }`;
+  assert.equal(isAllowedGraphqlRequest(query, { locale: "uk", page: 2 }), true);
+  assert.equal(
+    isAllowedGraphqlRequest(query, { sort: ["unknown:asc"] }),
+    false
+  );
+});

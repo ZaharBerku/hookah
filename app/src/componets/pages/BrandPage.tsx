@@ -41,6 +41,7 @@ import {
 } from "@/utils/catalog/filters";
 import { fetchProductPage, listSplit } from "@/utils/catalog/productPage";
 import { SORT_PARAM, currentSort, parseSort } from "@/utils/catalog/sort";
+import { SWIPE_WEIGHTS } from "@/utils/catalog/tobaccoWeight";
 import { getLocale } from "@/utils/helpers";
 import { CategoryType } from "@/utils/types";
 
@@ -185,7 +186,6 @@ const listMolfar = [
 
 const SWIPE_LOGO =
   "https://d2l5za98n7intq.cloudfront.net/swipe_1_240x240_bd659be297.webp";
-const SWIPE_WEIGHTS = [50, 100, 250];
 
 const SwipeWeightList: FC = () => {
   const t = useTranslations("Weight");

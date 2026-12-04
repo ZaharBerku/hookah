@@ -24,12 +24,14 @@ export interface WeightVariantAttributes {
 }
 
 export interface WeightOption {
-  compositeId: string;
+  compositeId?: string;
   size: number;
-  href: string;
+  href?: string;
   inStock: boolean;
   isCurrent: boolean;
 }
+
+export const SWIPE_WEIGHTS = [50, 100, 250] as const;
 
 const toGrams = (value: unknown) => {
   const size = Number(value);
@@ -51,13 +53,11 @@ export const resolveTobaccoId = (product: ProductComponents) =>
   findTobaccoComponent(product)?.tobacco?.data?.documentId || undefined;
 
 const preferred = (a: WeightOption, b: WeightOption) => {
-  if (a.isCurrent !== b.isCurrent) return a.isCurrent ? a : b;
   if (a.inStock !== b.inStock) return a.inStock ? a : b;
+  if (a.isCurrent !== b.isCurrent) return a.isCurrent ? a : b;
   return a;
 };
 
-// A stale or copied productOdId can put another flavour in the group, so only
-// products that point at the current product's tobacco entry count.
 export const buildWeightOptions = (
   variants: (WeightVariantAttributes | null | undefined)[] | null | undefined,
   currentCompositeId: string | undefined
@@ -66,14 +66,28 @@ export const buildWeightOptions = (
     (variant) => variant?.compositeId === currentCompositeId
   );
   const tobaccoId = resolveTobaccoId(current?.product);
-  if (!currentCompositeId || !tobaccoId) return [];
+  const brand = current?.brand?.data?.attributes?.slug;
+  if (
+    !brand ||
+    !tobaccoId ||
+    !resolveTobaccoWeight(current?.product) ||
+    !getProductHref(current)
+  )
+    return [];
 
+  const sizes = new Set<number>(brand === "swipe" ? SWIPE_WEIGHTS : []);
   const bySize = new Map<number, WeightOption>();
   for (const variant of variants ?? []) {
-    if (resolveTobaccoId(variant?.product) !== tobaccoId) continue;
-    const size = resolveTobaccoWeight(variant?.product);
+    if (
+      variant?.brand?.data?.attributes?.slug !== brand ||
+      variant.category?.data?.attributes?.name !== "tobacco"
+    )
+      continue;
+    const size = resolveTobaccoWeight(variant.product);
     const href = getProductHref(variant);
-    if (size === undefined || !href || !variant?.compositeId) continue;
+    if (size === undefined || !href) continue;
+    sizes.add(size);
+    if (resolveTobaccoId(variant.product) !== tobaccoId) continue;
     const option: WeightOption = {
       compositeId: variant.compositeId,
       size,
@@ -84,9 +98,11 @@ export const buildWeightOptions = (
     const existing = bySize.get(size);
     bySize.set(size, existing ? preferred(existing, option) : option);
   }
-  const options = Array.from(bySize.values()).sort((a, b) => a.size - b.size);
-  const hasCurrent = options.some((option) => option.isCurrent);
-  return hasCurrent && options.length > 1 ? options : [];
+  return Array.from(sizes)
+    .sort((a, b) => a - b)
+    .map(
+      (size) => bySize.get(size) ?? { size, inStock: false, isCurrent: false }
+    );
 };
 
 export const WEIGHT_VARIANTS_TIMEOUT_MS = 4000;
@@ -97,27 +113,27 @@ export interface TobaccoWeights {
 }
 
 interface LoadTobaccoWeightsInput {
-  productOdId: unknown;
+  brand: string | undefined;
   compositeId: string | undefined;
-  fetchVariants: (productOdId: number) => Promise<any>;
+  fetchVariants: (
+    brand: string
+  ) => Promise<{ attributes?: WeightVariantAttributes }[]>;
   timeoutMs?: number;
 }
 
 export const loadTobaccoWeights = async ({
-  productOdId,
+  brand,
   compositeId,
   fetchVariants,
   timeoutMs = WEIGHT_VARIANTS_TIMEOUT_MS
 }: LoadTobaccoWeightsInput): Promise<TobaccoWeights> => {
-  if (!Number.isInteger(productOdId) || !compositeId) return { options: [] };
+  if (!brand || !compositeId) return { options: [] };
   try {
-    const data = await withTimeout(
-      Promise.resolve().then(() => fetchVariants(productOdId as number)),
+    const rows = await withTimeout(
+      fetchVariants(brand),
       timeoutMs,
       "Tobacco weight variants timed out"
     );
-    const rows: ({ attributes?: WeightVariantAttributes } | null)[] =
-      data?.products?.data ?? [];
     const variants = rows.map((row) => row?.attributes);
     const current = variants.find(
       (variant) => variant?.compositeId === compositeId

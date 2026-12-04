@@ -1,13 +1,11 @@
 import { Breadcrumb } from "@/componets/molecules/Breadcrumb";
 import { Head } from "@/componets/molecules/Head";
 import { TobaccoProductPage } from "@/componets/pages/TobaccoProductPage";
-import {
-  GET_TOBACCO_PRODUCT_BY_COMPOSITE_ID_QUERY,
-  GET_TOBACCO_WEIGHT_VARIANTS_QUERY
-} from "@/query/tobacco";
+import { GET_TOBACCO_PRODUCT_BY_COMPOSITE_ID_QUERY } from "@/query/tobacco";
 import { getTranslations, unstable_setRequestLocale } from "next-intl/server";
 import { notFound } from "next/navigation";
 
+import { loadTobaccoBrandProducts } from "@/lib/catalogProducts";
 import { getCachedQuery } from "@/lib/server";
 import { loadTobaccoWeights } from "@/utils/catalog/tobaccoWeight";
 import { getLocale } from "@/utils/helpers";
@@ -53,16 +51,9 @@ export default async function TobaccoProduct({
   const [, slugBrand, id] = path;
   const productUrl = `${process.env.NEXT_PUBLIC_BASE_URL}/${locale}/${path.join("/")}`;
   const { weight, options: weightOptions } = await loadTobaccoWeights({
-    productOdId: product.productOdId,
+    brand: slugBrand,
     compositeId: product.compositeId,
-    fetchVariants: async (productOdId) =>
-      (
-        await getCachedQuery({
-          params,
-          query: GET_TOBACCO_WEIGHT_VARIANTS_QUERY,
-          variables: { productOdId }
-        })
-      ).data
+    fetchVariants: (brand) => loadTobaccoBrandProducts(locale, brand)
   });
   const jsonLd = buildProductJsonLd({
     product,

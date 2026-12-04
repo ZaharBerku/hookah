@@ -77,6 +77,7 @@ const loadProduct = (category, products) =>
     `app/[locale]/${category}/${["accessory", "coal"].includes(category) ? "[type]/" : ""}[brand]/[${category}Id]/page.tsx`,
     {
       "@/lib/server": requests(products),
+      "@/lib/catalogProducts": { loadTobaccoBrandProducts: async () => [] },
       "@/componets/pages": {
         HookahProductPage: () => null,
         AccessoryProductPage: () => null,

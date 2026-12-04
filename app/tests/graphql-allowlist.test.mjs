@@ -54,3 +54,23 @@ test("catalogue tabs opened before pack weights can still paginate", () => {
     false
   );
 });
+
+test("a tab opened before pack weights can still search from the header", () => {
+  const { PRODUCT_ATTRIBUTES_FRAGMENT } = load(
+    resolve(src, "query/fragments.ts")
+  );
+  const query =
+    print(PRODUCT_ATTRIBUTES_FRAGMENT) +
+    `
+    query SearchProductsQuery($locale: I18NLocaleCode!, $name: String!, $limit: Int) {
+      products: products_connection(locale: $locale, filters: { name: { containsi: $name } }, pagination: { limit: $limit }, sort: ["name:asc"]) {
+        data { ...ProductAttributes }
+      }
+    }`;
+  const variables = { locale: "uk", name: "Cola", limit: 10 };
+  assert.equal(isAllowedGraphqlRequest(query, variables), true);
+  assert.equal(
+    isAllowedGraphqlRequest(query.replace("name:asc", "price:desc"), variables),
+    false
+  );
+});

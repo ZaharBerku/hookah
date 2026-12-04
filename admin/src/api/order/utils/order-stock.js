@@ -300,6 +300,7 @@ const buildOrderItems = (items, promocode) =>
       price: Number(product.price),
       discount: applyPromocode ? promocode.discount : productDiscount,
       quantity,
+      category: product.category?.name ?? null,
     };
   });
 

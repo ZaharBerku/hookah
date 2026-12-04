@@ -79,7 +79,7 @@ export const createOrderFixtures = (strapi) => {
       discount: String(discount),
       numberOf: stock,
       likes: 0,
-      category: categories[category].documentId,
+      category: category === null ? null : categories[category].documentId,
       previewImage: image.id,
       product: [{ __component: "products.coal" }],
     });

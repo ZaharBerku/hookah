@@ -1984,6 +1984,7 @@ test("the receipt exposes only its public fields", async () => {
 
 test("a created order and its confirmed replay return the same receipt", async () => {
   createResponse = basketRecord();
+  delete createResponse.data.createOrder.data.attributes.requestHash;
   const first = await placeOrder(basketRequest(), deps());
   lookupReturns(basketRecord().data.createOrder.data);
   const replay = await placeOrder(basketRequest(), deps());
@@ -2094,6 +2095,12 @@ test("a malformed recorded order is still accepted, without a receipt", async (t
     ["Bamboo"],
     [{ ...line, compositeId: undefined, odId: null }],
     [{ ...line, odId: 1.5, compositeId: 7 }],
+    [{ ...line, compositeId: null, odId: 0 }],
+    [{ ...line, compositeId: null, odId: 2147483648 }],
+    [{ ...line, compositeId: null, odId: "9007199254740993" }],
+    [{ ...line, compositeId: null, odId: "0x10" }],
+    [{ ...line, compositeId: null, odId: "1e2" }],
+    [{ ...line, compositeId: null, odId: "10-bamboo" }],
     [{ ...line, name: "" }],
     [{ ...line, price: "abc" }],
     [{ ...line, price: -1 }],

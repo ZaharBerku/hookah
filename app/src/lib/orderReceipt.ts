@@ -1,5 +1,6 @@
 import { calculateOrderAmounts } from "@/lib/orderMessage";
 import { calculeteAmountWithDiscount } from "@/utils/helpers/calculeteAmountWithDiscount";
+import { parseOdId } from "@/utils/seo/productRoute";
 
 export type OrderReceiptItem = {
   item_id: string;
@@ -30,8 +31,10 @@ const toNumber = (value: unknown) =>
 
 const itemIdOf = (item: Record<string, unknown>) => {
   if (nonEmptyString(item.compositeId)) return item.compositeId;
-  const odId = toNumber(item.odId);
-  return Number.isInteger(odId) && odId >= 0 ? String(odId) : null;
+  const digits = typeof item.odId === "number" ? String(item.odId) : item.odId;
+  if (typeof digits !== "string" || !/^\d+$/.test(digits)) return null;
+  const odId = parseOdId(digits);
+  return odId === undefined ? null : String(odId);
 };
 
 const readLine = (item: unknown): ReceiptLine | null => {

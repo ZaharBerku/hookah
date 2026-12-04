@@ -6,16 +6,19 @@ import { useTranslations } from "next-intl";
 import { ChangeEvent, FC, useState } from "react";
 
 import { useStores } from "@/hooks";
+import { changeCartQuantity } from "@/lib/cartAnalytics";
+import type { AddSurface } from "@/lib/storefrontAnalytics";
 import { MAX_ITEM_QUANTITY } from "@/utils/helpers";
 
 interface CounterProps {
   initialValue?: number;
   compositeId?: string;
   availabilityQuantity: number;
+  addSurface: AddSurface;
 }
 
 const Counter: FC<CounterProps> = observer(
-  ({ initialValue = 0, compositeId, availabilityQuantity }) => {
+  ({ initialValue = 0, compositeId, availabilityQuantity, addSurface }) => {
     const [showHelperText, setShowHelperText] = useState(false);
     const t = useTranslations("Button.Buy");
     const tA11y = useTranslations("A11y");
@@ -33,7 +36,12 @@ const Counter: FC<CounterProps> = observer(
         setShowHelperText(false);
         setNumber(number);
         if (isCorrectId) {
-          cart.setNumberOfProductInCart(compositeId, number);
+          changeCartQuantity(
+            cart,
+            compositeId,
+            () => cart.setNumberOfProductInCart(compositeId, number),
+            addSurface
+          );
         }
       } else if (maxQuantity - number <= 0) {
         setShowHelperText(true);
@@ -58,7 +66,12 @@ const Counter: FC<CounterProps> = observer(
       if (available > 0) {
         setShowHelperText(false);
         if (isCorrectId) {
-          cart.incrementNumberOfProductInCart(compositeId);
+          changeCartQuantity(
+            cart,
+            compositeId,
+            () => cart.incrementNumberOfProductInCart(compositeId),
+            addSurface
+          );
         }
         setNumber((currentNumber) => {
           return ++currentNumber;

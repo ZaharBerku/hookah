@@ -11,6 +11,7 @@ import dynamic from "next/dynamic";
 import { useEffect, useState } from "react";
 
 import { useStores } from "@/hooks";
+import { markCheckoutEntry } from "@/lib/cartAnalytics";
 import { readPendingOrderKey } from "@/utils/helpers";
 import { useRouter } from "@/utils/navigation";
 
@@ -32,6 +33,7 @@ const CartPage = observer(() => {
   const t = useTranslations();
   const [hasPendingOrder, setHasPendingOrder] = useState(false);
   const handleCheckout = () => {
+    markCheckoutEntry("cart_page");
     router.push("/cart/checkout");
   };
 

@@ -6,6 +6,8 @@ import { FC, MouseEvent } from "react";
 import toast from "react-hot-toast";
 
 import { useStores } from "@/hooks";
+import { changeCartQuantity } from "@/lib/cartAnalytics";
+import type { AddSurface } from "@/lib/storefrontAnalytics";
 import { isInStock } from "@/utils/helpers";
 import { modalNames } from "@/utils/variables";
 
@@ -13,29 +15,44 @@ interface BuyButtonProps {
   data: any;
   id: string;
   full?: boolean;
+  addSurface?: AddSurface;
 }
 
-const BuyButton: FC<BuyButtonProps> = ({ data, id, full = true }) => {
-  const {
-    cart: { addProductToCart },
-    modal
-  } = useStores();
+const listSurface = (): AddSurface =>
+  /\/search\/?$/.test(window.location.pathname)
+    ? "search_results"
+    : "catalog_list";
+
+const BuyButton: FC<BuyButtonProps> = ({
+  data,
+  id,
+  full = true,
+  addSurface
+}) => {
+  const { cart, modal } = useStores();
 
   const t = useTranslations("Button.Buy");
   const handleClickBuy = (event: MouseEvent<HTMLButtonElement>) => {
     event.preventDefault();
     toast.success("Продукт був успішно доданий до корзини");
-    addProductToCart({
-      id,
-      attributes: {
-        compositeId: data.compositeId,
-        discount: data.discount,
-        price: data.price,
-        odId: data.odId,
-        name: data.name,
-        numberOf: data.numberOf
-      }
-    });
+    changeCartQuantity(
+      cart,
+      data.compositeId,
+      () =>
+        cart.addProductToCart({
+          id,
+          attributes: {
+            compositeId: data.compositeId,
+            discount: data.discount,
+            price: data.price,
+            odId: data.odId,
+            name: data.name,
+            numberOf: data.numberOf
+          }
+        }),
+      addSurface ?? listSurface(),
+      data
+    );
     modal.openModal(modalNames.ModalProductAddToCart);
   };
   return (

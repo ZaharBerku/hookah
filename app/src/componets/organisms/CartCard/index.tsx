@@ -7,6 +7,7 @@ import Image from "next/image";
 import { FC, ReactNode } from "react";
 
 import { useStores } from "@/hooks";
+import type { AddSurface } from "@/lib/storefrontAnalytics";
 import { calculeteAmountWithDiscount } from "@/utils/helpers";
 import { PRODUCT_IMAGE_PLACEHOLDER } from "@/utils/helpers/productImage";
 import { Link } from "@/utils/navigation";
@@ -21,6 +22,7 @@ interface CartCardProps {
   quantity: number;
   availabilityQuantity: number;
   href?: string;
+  addSurface: AddSurface;
 }
 
 const MaybeLink: FC<{ href?: string; children: ReactNode }> = ({
@@ -43,7 +45,8 @@ const CartCard: FC<CartCardProps> = ({
   discount,
   quantity,
   availabilityQuantity,
-  href
+  href,
+  addSurface
 }) => {
   const priceWithDiscount = calculeteAmountWithDiscount(price, discount);
   const { modal } = useStores();
@@ -104,6 +107,7 @@ const CartCard: FC<CartCardProps> = ({
             initialValue={quantity}
             compositeId={compositeId}
             availabilityQuantity={availabilityQuantity}
+            addSurface={addSurface}
           />
         </div>
       </div>

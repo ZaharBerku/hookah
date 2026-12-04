@@ -14,6 +14,12 @@ import { toFormikValidationSchema } from "zod-formik-adapter";
 
 import { useStores } from "@/hooks";
 import {
+  takeCheckoutEntry,
+  trackCheckoutEntry,
+  trackPurchase
+} from "@/lib/cartAnalytics";
+import type { CheckoutEntry } from "@/lib/storefrontAnalytics";
+import {
   clearPendingOrderKey,
   getLocale,
   prepareOrderAttempt,
@@ -75,6 +81,7 @@ const CheckoutPage = observer(({ ordersPaused = false }: CheckoutPageProps) => {
 
   const idempotencyKey = useRef<string | null>(null);
   const isSubmitting = useRef(false);
+  const checkoutEntry = useRef<CheckoutEntry | null>(null);
   const [hasPendingOrder, setHasPendingOrder] = useState(false);
   const [paused, setPaused] = useState(ordersPaused);
 
@@ -108,13 +115,14 @@ const CheckoutPage = observer(({ ordersPaused = false }: CheckoutPageProps) => {
           }))
         })
       });
-      const result = response.ok ? {} : await response.json().catch(() => ({}));
+      const result = (await response.json().catch(() => null)) ?? {};
       setPaused(result.error === "ORDERS_PAUSED");
       if (!shouldKeepIdempotencyKey(response.status, result.error)) {
         idempotencyKey.current = null;
         clearPendingOrderKey();
       }
       if (response.ok) {
+        trackPurchase(result.receipt, cart);
         deleteCookie(cookiesKeys.promocode);
         cart.clearCart();
         modal.openModal(modalNames.ModalCompletionOrder);
@@ -213,7 +221,11 @@ const CheckoutPage = observer(({ ordersPaused = false }: CheckoutPageProps) => {
 
   useEffect(() => {
     setHasPendingOrder(readPendingOrderKey() !== null);
-    refetchProductsInTheCart();
+    const entry = checkoutEntry.current === null ? takeCheckoutEntry() : null;
+    if (entry) checkoutEntry.current = entry;
+    refetchProductsInTheCart().then(() => {
+      if (entry) trackCheckoutEntry(cart, entry);
+    });
   }, []);
 
   return (

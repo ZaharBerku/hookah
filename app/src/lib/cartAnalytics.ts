@@ -1,0 +1,257 @@
+import type { OrderReceipt, OrderReceiptItem } from "@/lib/orderReceipt";
+import {
+  trackCommerceEvent,
+  type AddSurface,
+  type CheckoutEntry
+} from "@/lib/storefrontAnalytics";
+import {
+  calculeteAmountWithDiscount,
+  cartLineDiscount
+} from "@/utils/helpers/calculeteAmountWithDiscount";
+
+export type CartFacts = {
+  cart: { attributes?: any }[];
+  selectedProducts: Record<string, { quantity?: unknown; attributes?: any }>;
+  promocode?: unknown;
+};
+
+type Line = { item: OrderReceiptItem; total: number };
+
+const nonEmpty = (value: unknown): value is string =>
+  typeof value === "string" && value.trim().length > 0;
+
+const finite = (value: unknown) =>
+  typeof value === "number" || (nonEmpty(value) && !isNaN(Number(value)))
+    ? Number(value)
+    : NaN;
+
+const categoryOf = (attributes: any) => {
+  const name = attributes?.category?.data?.attributes?.name;
+  return nonEmpty(name) ? name : undefined;
+};
+
+const catalogRow = (cart: CartFacts, compositeId: string) =>
+  cart.cart.find((row) => row?.attributes?.compositeId === compositeId)
+    ?.attributes;
+
+const quantityOf = (cart: CartFacts, compositeId: string) => {
+  const quantity = Number(cart.selectedProducts[compositeId]?.quantity);
+  return Number.isInteger(quantity) && quantity > 0 ? quantity : 0;
+};
+
+function lineOf(
+  cart: CartFacts,
+  compositeId: string,
+  quantity: number,
+  attributes = catalogRow(cart, compositeId) ??
+    cart.selectedProducts[compositeId]?.attributes
+): Line | null {
+  const listPrice = finite(attributes?.price);
+  const discount = finite(cartLineDiscount(attributes, cart.promocode) ?? 0);
+  if (
+    !nonEmpty(compositeId) ||
+    !nonEmpty(attributes?.name) ||
+    !Number.isFinite(listPrice) ||
+    listPrice < 0 ||
+    !(discount >= 0 && discount <= 100) ||
+    !Number.isInteger(quantity) ||
+    quantity <= 0
+  ) {
+    return null;
+  }
+  const price = calculeteAmountWithDiscount(listPrice, discount);
+  const category =
+    categoryOf(attributes) ?? categoryOf(catalogRow(cart, compositeId));
+  return {
+    item: {
+      item_id: compositeId,
+      item_name: attributes.name,
+      ...(category && { item_category: category }),
+      price,
+      quantity
+    },
+    total: Math.floor(price * quantity)
+  };
+}
+
+const basketOf = (lines: Line[]) => ({
+  currency: "UAH" as const,
+  value: lines.reduce((sum, { total }) => sum + total, 0),
+  items: lines.map(({ item }) => item)
+});
+
+/** Applies a cart change and reports the units it actually added. */
+export function changeCartQuantity(
+  cart: CartFacts,
+  compositeId: string,
+  change: () => void,
+  surface: AddSurface,
+  attributes?: any
+) {
+  const before = quantityOf(cart, compositeId);
+  change();
+  try {
+    const line = lineOf(
+      cart,
+      compositeId,
+      quantityOf(cart, compositeId) - before,
+      attributes
+    );
+    if (line) {
+      trackCommerceEvent("add_to_cart", {
+        ...basketOf([line]),
+        add_surface: surface
+      });
+    }
+  } catch {
+    // Analytics never blocks the cart.
+  }
+}
+
+const ENTRY_TTL_MS = 60_000;
+let pendingEntry: { entry: CheckoutEntry; at: number } | undefined;
+
+/** Labels the next checkout mount; a modified click opens another document. */
+export function markCheckoutEntry(
+  entry: Exclude<CheckoutEntry, "direct">,
+  event?: {
+    button?: number;
+    metaKey?: boolean;
+    ctrlKey?: boolean;
+    shiftKey?: boolean;
+    altKey?: boolean;
+  }
+) {
+  if (
+    event &&
+    (event.button !== 0 ||
+      event.metaKey ||
+      event.ctrlKey ||
+      event.shiftKey ||
+      event.altKey)
+  ) {
+    return;
+  }
+  pendingEntry = { entry, at: Date.now() };
+}
+
+export function takeCheckoutEntry(): CheckoutEntry {
+  const pending = pendingEntry;
+  pendingEntry = undefined;
+  return pending && Date.now() - pending.at < ENTRY_TTL_MS
+    ? pending.entry
+    : "direct";
+}
+
+export function trackCheckoutEntry(cart: CartFacts, entry: CheckoutEntry) {
+  try {
+    const lines = Object.keys(cart.selectedProducts)
+      .map((compositeId) =>
+        lineOf(cart, compositeId, quantityOf(cart, compositeId))
+      )
+      .filter((line): line is Line => line !== null);
+    if (lines.length) {
+      trackCommerceEvent("begin_checkout", {
+        ...basketOf(lines),
+        checkout_entry: entry
+      });
+    }
+  } catch {
+    // Analytics never blocks the checkout.
+  }
+}
+
+const PURCHASES_KEY = "hookah.ga4.purchases";
+const PURCHASE_MEMORY_MS = 2 * 24 * 60 * 60 * 1000;
+const PURCHASE_MEMORY_SIZE = 20;
+const sentPurchases = new Set<string>();
+
+function readReceipt(value: unknown): OrderReceipt | null {
+  if (!value || typeof value !== "object") return null;
+  const receipt = value as Record<string, unknown>;
+  if (
+    !nonEmpty(receipt.transaction_id) ||
+    receipt.currency !== "UAH" ||
+    typeof receipt.value !== "number" ||
+    !Number.isFinite(receipt.value) ||
+    receipt.value < 0 ||
+    !Array.isArray(receipt.items) ||
+    !receipt.items.length
+  ) {
+    return null;
+  }
+  const items: OrderReceiptItem[] = [];
+  for (const raw of receipt.items) {
+    const item = (raw ?? {}) as Record<string, unknown>;
+    if (
+      !nonEmpty(item.item_id) ||
+      !nonEmpty(item.item_name) ||
+      typeof item.price !== "number" ||
+      !Number.isFinite(item.price) ||
+      item.price < 0 ||
+      !Number.isInteger(item.quantity) ||
+      (item.quantity as number) <= 0
+    ) {
+      return null;
+    }
+    items.push({
+      item_id: item.item_id,
+      item_name: item.item_name,
+      ...(nonEmpty(item.item_category) && {
+        item_category: item.item_category
+      }),
+      price: item.price,
+      quantity: item.quantity as number
+    });
+  }
+  return {
+    transaction_id: receipt.transaction_id,
+    currency: "UAH",
+    value: receipt.value,
+    items
+  };
+}
+
+/** Records the transaction and tells whether it was already reported. */
+function alreadySent(transactionId: string) {
+  if (sentPurchases.has(transactionId)) return true;
+  sentPurchases.add(transactionId);
+  try {
+    const now = Date.now();
+    const parsed = JSON.parse(
+      window.localStorage.getItem(PURCHASES_KEY) || "{}"
+    );
+    const recent = Object.entries(
+      parsed && typeof parsed === "object" ? parsed : {}
+    ).filter(
+      ([, at]) => typeof at === "number" && now - at < PURCHASE_MEMORY_MS
+    ) as [string, number][];
+    if (recent.some(([id]) => id === transactionId)) return true;
+    recent.push([transactionId, now]);
+    window.localStorage.setItem(
+      PURCHASES_KEY,
+      JSON.stringify(Object.fromEntries(recent.slice(-PURCHASE_MEMORY_SIZE)))
+    );
+  } catch {
+    // Without storage this document still remembers the transaction.
+  }
+  return false;
+}
+
+/** Reports a server-accepted order once; call before the cart is cleared. */
+export function trackPurchase(serverReceipt: unknown, cart: CartFacts) {
+  try {
+    const receipt = readReceipt(serverReceipt);
+    if (!receipt || alreadySent(receipt.transaction_id)) return;
+    trackCommerceEvent("purchase", {
+      ...receipt,
+      items: receipt.items.map((item) => {
+        const category =
+          item.item_category ?? categoryOf(catalogRow(cart, item.item_id));
+        return category ? { ...item, item_category: category } : item;
+      })
+    });
+  } catch {
+    // Analytics never blocks the order confirmation.
+  }
+}

@@ -1,0 +1,828 @@
+import assert from "node:assert/strict";
+import { resolve } from "node:path";
+import { afterEach, test } from "node:test";
+import { setImmediate } from "node:timers/promises";
+import { createContext, runInContext } from "node:vm";
+
+import { appRequire, createLoader, src } from "./support/load-tsx.mjs";
+
+const React = appRequire("react");
+const { renderToStaticMarkup } = appRequire("react-dom/server");
+
+const product = (compositeId, name, category, price, discount, numberOf) => ({
+  id: compositeId.split("-")[0],
+  attributes: {
+    compositeId,
+    odId: Number(compositeId.split("-")[0]),
+    name,
+    price,
+    discount,
+    numberOf,
+    category: { data: { id: "1", attributes: { name: category } } },
+    brand: { data: { attributes: { slug: "fixture-brand" } } }
+  }
+});
+const tobacco = product("101-blend", "Тютюн Blend", "tobacco", 300, 10, 3);
+const coal = product("202-coco", "Вугілля Coco", "coal", 100, 0, 5);
+const catalog = [tobacco, coal];
+
+const memoryStorage = (initial = {}) => {
+  const data = new Map(Object.entries(initial));
+  return {
+    data,
+    getItem: (key) => (data.has(key) ? data.get(key) : null),
+    setItem: (key, value) => data.set(key, String(value)),
+    removeItem: (key) => data.delete(key)
+  };
+};
+
+const walk = (node, found = []) => {
+  if (Array.isArray(node)) node.forEach((child) => walk(child, found));
+  else if (node && typeof node === "object" && node.props) {
+    found.push(node);
+    walk(node.props.children, found);
+  }
+  return found;
+};
+const find = (tree, match) => {
+  const element = walk(tree).find(({ props }) => match(props));
+  assert.ok(element, "element not found");
+  return element.props;
+};
+
+const stubComponent = () => () => null;
+
+const values = {
+  name: "Ivan",
+  lastName: "Petrenko",
+  city: "Kyiv",
+  phone: "+380 67 123 45 67",
+  warehouses: "Branch 1"
+};
+
+afterEach(() => {
+  delete globalThis.window;
+  delete globalThis.localStorage;
+  delete globalThis.fetch;
+});
+
+/** One browser document: the real cart store, real cart components and a recording sender. */
+function openDocument({
+  storage = memoryStorage(),
+  path = "/uk/tobacco",
+  catalogAvailable = true,
+  send
+} = {}) {
+  const sent = [];
+  const effects = [];
+  const toasts = [];
+  const pushes = [];
+  const requests = [];
+  const answers = [];
+  let formik;
+  globalThis.window = {
+    localStorage: storage,
+    sessionStorage: memoryStorage(),
+    location: { pathname: path },
+    crypto: globalThis.crypto
+  };
+  globalThis.localStorage = storage;
+  globalThis.fetch = async (url, init) => {
+    requests.push(JSON.parse(init.body));
+    const answer = answers.shift();
+    if (answer instanceof Error) throw answer;
+    return {
+      ok: answer.status >= 200 && answer.status < 300,
+      status: answer.status,
+      json: async () => {
+        if (answer.body instanceof Error) throw answer.body;
+        return answer.body;
+      }
+    };
+  };
+
+  const helpers = {};
+  const modal = {
+    data: null,
+    opened: [],
+    showSpinner: () => {},
+    hideSpinner: () => {},
+    openModal: (name) => modal.opened.push(name)
+  };
+  let cart;
+  const Button = stubComponent();
+  const Modal = Object.assign(stubComponent(), {
+    Header: stubComponent(),
+    Body: stubComponent(),
+    Footer: stubComponent()
+  });
+  const List = Object.assign(stubComponent(), { Item: stubComponent() });
+  const load = createLoader({
+    react: {
+      ...React,
+      useEffect: (effect) => effects.push(effect),
+      useId: () => "id",
+      useState: (initial) => [
+        typeof initial === "function" ? initial() : initial,
+        () => {}
+      ]
+    },
+    "@/componets/atoms": {
+      Button,
+      Field: stubComponent(),
+      Icon: stubComponent(),
+      List,
+      Modal,
+      Typography: stubComponent()
+    },
+    "@/componets/organisms": {
+      CartCard: stubComponent(),
+      ContactForm: stubComponent(),
+      ListCartCardSkeleton: stubComponent(),
+      OrderAmountSkeleton: stubComponent()
+    },
+    "@/componets/molecules": { Counter: stubComponent() },
+    "@/hooks": { useStores: () => ({ cart, modal }) },
+    "@/lib/publicGraphql": {
+      queryPublicGraphql: async ({ variables }) => {
+        if (!catalogAvailable) throw new Error("Catalog unavailable");
+        return {
+          products: {
+            data: catalog.filter(({ attributes }) =>
+              variables.compositeIds.includes(attributes.compositeId)
+            )
+          }
+        };
+      }
+    },
+    "@/lib/storefrontAnalytics": {
+      trackCommerceEvent: (event, data) => {
+        sent.push([event, structuredClone(data)]);
+        send?.(event, data, cart);
+      }
+    },
+    "@/query/schema": { GET_PRODUCTS_BY_COMPOSITE_ID_QUERY: "query" },
+    "@/utils/helpers": helpers,
+    "@/utils/navigation": {
+      useRouter: () => ({ push: (href) => pushes.push(href) })
+    },
+    "@/utils/seo/productPath": { getProductHref: () => undefined },
+    "@/utils/variables": {
+      cookiesKeys: { promocode: "promocode" },
+      localStorageKeys: { cart: "cart" },
+      modalNames: {
+        ModalCompletionOrder: "completed",
+        ModalDeleteProductFromCart: "delete",
+        ModalProductAddToCart: "added"
+      }
+    },
+    "cookies-next": { deleteCookie: () => {} },
+    formik: {
+      useFormik: (options) => (formik = { ...options, handleSubmit: () => {} })
+    },
+    "mobx-react": { observer: (component) => component },
+    "mobx-react-lite": { observer: (component) => component },
+    "next-intl": {
+      useLocale: () => "uk",
+      useTranslations: () => (key) => key
+    },
+    "next/dynamic": () => stubComponent(),
+    "react-hot-toast": {
+      success: () => {},
+      toast: { error: (message) => toasts.push(message) }
+    }
+  });
+  Object.assign(
+    helpers,
+    load(resolve(src, "utils/helpers/calculeteAmountWithDiscount.ts")),
+    load(resolve(src, "utils/helpers/stock.ts")),
+    load(resolve(src, "utils/helpers/pendingOrder.ts")),
+    load(resolve(src, "utils/helpers/shouldKeepIdempotencyKey.ts")),
+    { getLocale: ({ locale }) => locale }
+  );
+  const { Cart } = load(resolve(src, "stores/cart.ts"));
+  cart = new Cart({ localization: { locale: "uk" }, modal });
+  const component = (file, name) => load(resolve(src, file))[name];
+  const BuyButton = component(
+    "componets/molecules/BuyButton/index.tsx",
+    "BuyButton"
+  );
+  const Counter = component("componets/molecules/Counter/index.tsx", "Counter");
+
+  return {
+    cart,
+    sent,
+    toasts,
+    pushes,
+    requests,
+    answers,
+    modal,
+    events: (name) =>
+      sent.filter(([event]) => event === name).map(([, data]) => data),
+    buy(attributes, addSurface) {
+      const button = BuyButton({ data: attributes, id: "1", addSurface });
+      button.props.onClick({ preventDefault() {} });
+    },
+    counter(compositeId, addSurface) {
+      const quantity = cart.selectedProducts[compositeId].quantity;
+      const available = helpers.getAvailableQuantity(
+        catalog.find(({ attributes }) => attributes.compositeId === compositeId)
+          .attributes.numberOf
+      );
+      const tree = Counter({
+        compositeId,
+        initialValue: quantity,
+        availabilityQuantity: available,
+        addSurface
+      });
+      const control = (label) =>
+        find(tree, (props) => props["aria-label"] === label);
+      return {
+        increase: () => control("increase").onClick(),
+        decrease: () => control("decrease").onClick(),
+        type: (value) => control("quantity").onChange({ target: { value } })
+      };
+    },
+    miniCart() {
+      const { ModalProductAddToCart } = load(
+        resolve(
+          src,
+          "componets/molecules/Modals/ModalProductAddToCart/index.tsx"
+        )
+      );
+      return ModalProductAddToCart({ open: true, onClose: () => {}, data: {} });
+    },
+    cartPage() {
+      const { CartPage } = load(resolve(src, "componets/pages/CartPage.tsx"));
+      return CartPage({});
+    },
+    listCartCard(props) {
+      return component(
+        "componets/organisms/ListCartCard/index.tsx",
+        "default"
+      )(props);
+    },
+    cartCard(props) {
+      return component(
+        "componets/organisms/CartCard/index.tsx",
+        "CartCard"
+      )(props);
+    },
+    async openCheckout({ strictMode = false } = {}) {
+      const { CheckoutPage } = load(
+        resolve(src, "componets/pages/CheckoutPage.tsx")
+      );
+      effects.length = 0;
+      renderToStaticMarkup(React.createElement(CheckoutPage, {}));
+      const mounted = effects.splice(0);
+      for (const effect of mounted) effect();
+      if (strictMode) for (const effect of mounted) effect();
+      await setImmediate();
+    },
+    submit: () => formik.onSubmit(values)
+  };
+}
+
+const plainClick = { button: 0 };
+
+const addMixedBasket = (doc) => {
+  doc.buy(tobacco.attributes);
+  doc.counter("101-blend", "mini_cart").increase();
+  doc.buy(coal.attributes);
+};
+
+test("list, search, product page and both cart counters report only the units actually added", async () => {
+  const doc = openDocument();
+  doc.buy(tobacco.attributes);
+  doc.buy(tobacco.attributes, "product_page");
+  globalThis.window.location.pathname = "/uk/search";
+  doc.buy(coal.attributes);
+  await doc.cart.refetchProductsInTheCart();
+
+  doc.counter("101-blend", "cart_page").increase();
+  doc.counter("101-blend", "cart_page").increase();
+  doc.counter("101-blend", "mini_cart").type("2");
+  doc.counter("101-blend", "mini_cart").decrease();
+  doc.counter("101-blend", "cart_page").type("3");
+  doc.counter("202-coco", "mini_cart").type("4");
+  doc.counter("202-coco", "mini_cart").type("4");
+
+  assert.deepEqual(
+    doc
+      .events("add_to_cart")
+      .map(({ add_surface, value, items }) => [
+        add_surface,
+        items[0].item_id,
+        items[0].quantity,
+        value
+      ]),
+    [
+      ["catalog_list", "101-blend", 1, 270],
+      ["product_page", "101-blend", 1, 270],
+      ["search_results", "202-coco", 1, 100],
+      ["cart_page", "101-blend", 1, 270],
+      ["cart_page", "101-blend", 2, 540],
+      ["mini_cart", "202-coco", 3, 300]
+    ]
+  );
+  assert.deepEqual(doc.events("add_to_cart")[0], {
+    currency: "UAH",
+    value: 270,
+    items: [
+      {
+        item_id: "101-blend",
+        item_name: "Тютюн Blend",
+        item_category: "tobacco",
+        price: 270,
+        quantity: 1
+      }
+    ],
+    add_surface: "catalog_list"
+  });
+  assert.equal(doc.cart.selectedProducts["101-blend"].quantity, 3);
+  assert.equal(doc.cart.selectedProducts["202-coco"].quantity, 4);
+});
+
+test("the quantity cap, an unchanged quantity and a decrease to the removal prompt add nothing", async () => {
+  const doc = openDocument();
+  for (let i = 0; i < 22; i++) doc.buy(coal.attributes);
+  assert.equal(doc.cart.selectedProducts["202-coco"].quantity, 20);
+  assert.equal(doc.events("add_to_cart").length, 20);
+
+  doc.buy(tobacco.attributes);
+  await doc.cart.refetchProductsInTheCart();
+  doc.counter("101-blend", "cart_page").type("3");
+  doc.counter("101-blend", "cart_page").increase();
+  doc.counter("101-blend", "cart_page").type("9");
+  doc.counter("101-blend", "cart_page").type("1");
+  assert.equal(doc.cart.selectedProducts["101-blend"].quantity, 1);
+  doc.counter("101-blend", "cart_page").decrease();
+  assert.deepEqual(doc.modal.opened.at(-1), "delete");
+  assert.deepEqual(
+    doc
+      .events("add_to_cart")
+      .slice(20)
+      .map(({ items }) => items[0].quantity),
+    [1, 2]
+  );
+});
+
+test("cart counters on the cart page and in the mini-cart keep their own surface", () => {
+  const doc = openDocument();
+  doc.buy(tobacco.attributes);
+  doc.cart.setProductsToCart(catalog.slice(0, 1));
+  const card = (tree) =>
+    find(tree, (props) => props.compositeId === "101-blend");
+  assert.equal(card(doc.listCartCard({})).addSurface, "cart_page");
+  assert.equal(
+    card(doc.listCartCard({ addSurface: "mini_cart" })).addSurface,
+    "mini_cart"
+  );
+  const counter = doc.cartCard({
+    ...card(doc.listCartCard({ addSurface: "mini_cart" }))
+  });
+  assert.equal(
+    find(counter, (props) => props.availabilityQuantity === 3).addSurface,
+    "mini_cart"
+  );
+  assert.equal(
+    find(doc.miniCart(), (props) => "isHideButtonReturnToShopping" in props)
+      .addSurface,
+    "mini_cart"
+  );
+});
+
+test("a mixed basket enters checkout once from the mini-cart with current catalog facts", async () => {
+  const doc = openDocument();
+  addMixedBasket(doc);
+  const link = find(doc.miniCart(), (props) => props.href === "/cart/checkout");
+  link.onClick(plainClick);
+  await doc.openCheckout({ strictMode: true });
+
+  assert.deepEqual(doc.events("begin_checkout"), [
+    {
+      currency: "UAH",
+      value: 640,
+      items: [
+        {
+          item_id: "202-coco",
+          item_name: "Вугілля Coco",
+          item_category: "coal",
+          price: 100,
+          quantity: 1
+        },
+        {
+          item_id: "101-blend",
+          item_name: "Тютюн Blend",
+          item_category: "tobacco",
+          price: 270,
+          quantity: 2
+        }
+      ],
+      checkout_entry: "mini_cart"
+    }
+  ]);
+  assert.equal(doc.cart.amountWithDiscount, 640);
+});
+
+test("cart page, direct, reload, new tab and stale markers each label the entry by how checkout was reached", async () => {
+  const storage = memoryStorage();
+  const doc = openDocument({ storage });
+  doc.buy(tobacco.attributes);
+  const page = doc.cartPage();
+  find(page, (props) => "handleCheckout" in props).handleCheckout();
+  assert.deepEqual(doc.pushes, ["/cart/checkout"]);
+  await doc.openCheckout();
+  await doc.openCheckout();
+
+  const link = find(doc.miniCart(), (props) => props.href === "/cart/checkout");
+  link.onClick({ button: 0, ctrlKey: true });
+  await doc.openCheckout();
+
+  const realNow = Date.now;
+  link.onClick(plainClick);
+  Date.now = () => realNow() + 61_000;
+  try {
+    await doc.openCheckout();
+  } finally {
+    Date.now = realNow;
+  }
+
+  const reloaded = openDocument({ storage });
+  await reloaded.openCheckout();
+
+  assert.deepEqual(
+    [...doc.events("begin_checkout"), ...reloaded.events("begin_checkout")].map(
+      ({ checkout_entry, value }) => [checkout_entry, value]
+    ),
+    [
+      ["cart_page", 270],
+      ["direct", 270],
+      ["direct", 270],
+      ["direct", 270],
+      ["direct", 270]
+    ]
+  );
+});
+
+test("an empty checkout sends nothing", async () => {
+  const doc = openDocument();
+  find(doc.miniCart(), (props) => props.href === "/cart/checkout").onClick(
+    plainClick
+  );
+  await doc.openCheckout();
+  assert.deepEqual(doc.sent, []);
+});
+
+test("an older persisted cart still enters checkout, enriched by the catalog or kept as saved", async () => {
+  const saved = JSON.stringify({
+    "101-blend": {
+      id: "1",
+      quantity: 2,
+      attributes: { price: 300, discount: 10, odId: 101, name: "Blend (saved)" }
+    }
+  });
+  const restored = openDocument({ storage: memoryStorage({ cart: saved }) });
+  await restored.openCheckout();
+  const offline = openDocument({
+    storage: memoryStorage({ cart: saved }),
+    catalogAvailable: false
+  });
+  await offline.openCheckout();
+
+  assert.deepEqual(restored.events("begin_checkout")[0].items, [
+    {
+      item_id: "101-blend",
+      item_name: "Тютюн Blend",
+      item_category: "tobacco",
+      price: 270,
+      quantity: 2
+    }
+  ]);
+  assert.deepEqual(offline.events("begin_checkout"), [
+    {
+      currency: "UAH",
+      value: 540,
+      items: [
+        {
+          item_id: "101-blend",
+          item_name: "Blend (saved)",
+          price: 270,
+          quantity: 2
+        }
+      ],
+      checkout_entry: "direct"
+    }
+  ]);
+});
+
+test("a promocode prices checkout like the cart total, including per-line rounding", async () => {
+  const doc = openDocument();
+  doc.buy({ ...tobacco.attributes, price: 333, discount: 7 });
+  doc.buy(coal.attributes);
+  doc.buy(coal.attributes);
+  catalog[0] = product("101-blend", "Тютюн Blend", "tobacco", 333, 7, 3);
+  try {
+    doc.cart.setPromocode({
+      discount: 15,
+      categories: { data: [{ attributes: { name: "coal" } }] }
+    });
+    await doc.openCheckout();
+  } finally {
+    catalog[0] = tobacco;
+  }
+  const [begin] = doc.events("begin_checkout");
+  assert.equal(begin.value, doc.cart.amountWithDiscount);
+  assert.deepEqual(
+    begin.items.map(({ item_id, price, quantity }) => [
+      item_id,
+      price,
+      quantity
+    ]),
+    [
+      ["202-coco", 85, 2],
+      ["101-blend", 309, 1]
+    ]
+  );
+  assert.equal(begin.value, 479);
+});
+
+const receipt = {
+  transaction_id: "74",
+  currency: "UAH",
+  value: 640,
+  items: [
+    {
+      item_id: "101-blend",
+      item_name: "Тютюн Blend",
+      price: 270,
+      quantity: 2
+    },
+    {
+      item_id: "202-coco",
+      item_name: "Вугілля Coco",
+      item_category: "coal",
+      price: 100,
+      quantity: 1
+    }
+  ]
+};
+
+const checkoutWithBasket = async (options) => {
+  const doc = openDocument(options);
+  addMixedBasket(doc);
+  await doc.openCheckout();
+  doc.sent.length = 0;
+  return doc;
+};
+
+test("an accepted order reports its server receipt once, before the cart clears, with a known category filled in", async () => {
+  const linesWhenSent = [];
+  const doc = await checkoutWithBasket({
+    send: (event, data, cart) =>
+      linesWhenSent.push(Object.keys(cart.selectedProducts).length)
+  });
+  linesWhenSent.length = 0;
+  doc.answers.push({
+    status: 200,
+    body: {
+      ok: true,
+      notified: false,
+      receipt: { ...receipt, phone: values.phone, idempotencyKey: "secret" }
+    }
+  });
+  await doc.submit();
+
+  assert.deepEqual(doc.sent, [
+    [
+      "purchase",
+      {
+        ...receipt,
+        items: [
+          { ...receipt.items[0], item_category: "tobacco" },
+          receipt.items[1]
+        ]
+      }
+    ]
+  ]);
+  assert.deepEqual(linesWhenSent, [2]);
+  assert.deepEqual(doc.cart.selectedProducts, {});
+  assert.deepEqual(doc.modal.opened, ["added", "added", "completed"]);
+});
+
+test("a lost response, a UI retry and a reload replay report one purchase", async () => {
+  const storage = memoryStorage();
+  const doc = await checkoutWithBasket({ storage });
+  doc.answers.push(new TypeError("Failed to fetch"));
+  await doc.submit();
+  assert.deepEqual(doc.sent, []);
+  assert.deepEqual(doc.toasts, ["CheckOut.maybeAccepted"]);
+
+  doc.answers.push({
+    status: 200,
+    body: { ok: true, notified: true, receipt }
+  });
+  await doc.submit();
+  assert.equal(doc.requests[0].idempotencyKey, doc.requests[1].idempotencyKey);
+  assert.equal(doc.events("purchase").length, 1);
+
+  const reloaded = await checkoutWithBasket({ storage });
+  reloaded.answers.push({
+    status: 200,
+    body: { ok: true, notified: true, receipt }
+  });
+  await reloaded.submit();
+  assert.deepEqual(reloaded.sent, []);
+  assert.deepEqual(reloaded.modal.opened.at(-1), "completed");
+
+  const next = await checkoutWithBasket({ storage });
+  next.answers.push({
+    status: 200,
+    body: {
+      ok: true,
+      notified: true,
+      receipt: { ...receipt, transaction_id: "75" }
+    }
+  });
+  await next.submit();
+  assert.deepEqual(
+    next.events("purchase").map(({ transaction_id }) => transaction_id),
+    ["75"]
+  );
+});
+
+test("without storage a document still remembers its purchases and completes the order", async () => {
+  const blocked = {
+    getItem() {
+      throw new Error("Storage denied");
+    },
+    setItem() {
+      throw new Error("Storage denied");
+    },
+    removeItem() {}
+  };
+  const doc = await checkoutWithBasket({ storage: memoryStorage() });
+  globalThis.window.localStorage = blocked;
+  for (let i = 0; i < 2; i++) {
+    doc.answers.push({
+      status: 200,
+      body: { ok: true, notified: true, receipt }
+    });
+    await doc.submit();
+  }
+  assert.equal(doc.events("purchase").length, 1);
+  assert.deepEqual(doc.modal.opened.slice(-2), ["completed", "completed"]);
+});
+
+test("missing, legacy, malformed or unreadable receipts keep the success flow without a purchase", async () => {
+  const bodies = [
+    { ok: true, notified: true },
+    { ok: true, notified: false, receipt: null },
+    { ok: true, receipt: { ...receipt, currency: "USD" } },
+    { ok: true, receipt: { ...receipt, transaction_id: "" } },
+    { ok: true, receipt: { ...receipt, items: [] } },
+    { ok: true, receipt: { ...receipt, value: "640" } },
+    {
+      ok: true,
+      receipt: { ...receipt, items: [{ ...receipt.items[0], quantity: 0 }] }
+    },
+    new SyntaxError("Unexpected end of JSON input"),
+    null
+  ];
+  for (const body of bodies) {
+    const doc = await checkoutWithBasket();
+    doc.answers.push({ status: 200, body });
+    await doc.submit();
+    assert.deepEqual(doc.sent, [], JSON.stringify(body));
+    assert.deepEqual(doc.cart.selectedProducts, {});
+    assert.equal(doc.modal.opened.at(-1), "completed");
+    assert.deepEqual(doc.toasts, []);
+  }
+});
+
+test("rejections and a failing sender never report or block an order", async () => {
+  const doc = await checkoutWithBasket();
+  doc.answers.push({
+    status: 409,
+    body: { error: "OUT_OF_STOCK", items: [], receipt }
+  });
+  doc.answers.push({ status: 500, body: { receipt } });
+  await doc.submit();
+  await doc.submit();
+  assert.deepEqual(doc.sent, []);
+  assert.equal(Object.keys(doc.cart.selectedProducts).length, 2);
+
+  const failing = await checkoutWithBasket({
+    send: () => {
+      throw new Error("Tag failed");
+    }
+  });
+  failing.answers.push({
+    status: 200,
+    body: { ok: true, notified: true, receipt }
+  });
+  await failing.submit();
+  assert.deepEqual(failing.cart.selectedProducts, {});
+  assert.equal(failing.modal.opened.at(-1), "completed");
+  assert.deepEqual(failing.toasts, []);
+});
+
+test("through the real sender, a mixed basket after two banners carries the latest banner to the order lines", async () => {
+  const id = "G-LOCALTEST";
+  const shared = new Map();
+  const win = Object.assign(new EventTarget(), {
+    location: new URL("https://example.test/uk"),
+    setTimeout,
+    clearTimeout,
+    localStorage: {
+      getItem: (key) => shared.get(key) ?? null,
+      setItem: (key, value) => shared.set(key, String(value)),
+      removeItem: (key) => shared.delete(key)
+    }
+  });
+  const context = createContext({
+    window: win,
+    Date,
+    setTimeout,
+    clearTimeout,
+    process: { env: { NEXT_PUBLIC_MEASUREMENT_ID: id } }
+  });
+  const load = createLoader({}, (source, options) =>
+    runInContext(source, context, options)
+  );
+  const analytics = load(resolve(src, "lib/storefrontAnalytics.ts"));
+  const cartAnalytics = load(resolve(src, "lib/cartAnalytics.ts"));
+  const calls = () =>
+    Array.from(win.dataLayer ?? [], (args) => Array.from(args));
+  const answerSessions = () => {
+    for (const [command, , , callback] of calls().splice(0))
+      if (command === "get" && !callback.answered) {
+        callback.answered = true;
+        callback("1733390000");
+      }
+  };
+
+  analytics.trackPromotionClick("home_hookah");
+  answerSessions();
+  analytics.trackPromotionClick("home_tobacco");
+  answerSessions();
+  await setImmediate();
+
+  const cart = { cart: catalog, selectedProducts: {}, promocode: null };
+  const add = (row, surface) =>
+    cartAnalytics.changeCartQuantity(
+      cart,
+      row.attributes.compositeId,
+      () => {
+        const line = (cart.selectedProducts[row.attributes.compositeId] ??= {
+          quantity: 0,
+          attributes: row.attributes
+        });
+        line.quantity++;
+      },
+      surface,
+      row.attributes
+    );
+  add(tobacco, "catalog_list");
+  add(tobacco, "mini_cart");
+  add(coal, "catalog_list");
+  cartAnalytics.markCheckoutEntry("mini_cart", plainClick);
+  cartAnalytics.trackCheckoutEntry(cart, cartAnalytics.takeCheckoutEntry());
+  cartAnalytics.trackPurchase(receipt, cart);
+  cartAnalytics.trackPurchase(receipt, cart);
+  answerSessions();
+  await setImmediate();
+
+  const events = calls()
+    .filter(([command]) => command === "event")
+    .map(([, name, data]) => [name, JSON.parse(JSON.stringify(data))]);
+  assert.deepEqual(
+    events.map(([name, data]) => [name, data.banner_id]),
+    [
+      ["select_promotion", "home_hookah"],
+      ["select_promotion", "home_tobacco"],
+      ["add_to_cart", "home_tobacco"],
+      ["add_to_cart", "home_tobacco"],
+      ["add_to_cart", "home_tobacco"],
+      ["begin_checkout", "home_tobacco"],
+      ["purchase", "home_tobacco"]
+    ]
+  );
+  const [, purchase] = events.at(-1);
+  assert.equal(purchase.transaction_id, "74");
+  assert.equal(purchase.value, 640);
+  assert.deepEqual(
+    purchase.items.map(({ item_id, item_category, quantity, promotion_id }) => [
+      item_id,
+      item_category,
+      quantity,
+      promotion_id
+    ]),
+    [
+      ["101-blend", "tobacco", 2, "home_tobacco"],
+      ["202-coco", "coal", 1, "home_tobacco"]
+    ]
+  );
+  assert.equal(events[5][1].checkout_entry, "mini_cart");
+  assert.equal(events[5][1].value, 640);
+});

@@ -6,6 +6,7 @@ const FirstSlide = () => {
   const t = useTranslations("Home.Main.Hero");
   return (
     <HeroSlide
+      bannerId="home_hookah"
       href="/hookah"
       desktopSrc="/images/slide-1.webp"
       mobileSrc="/images/slide-1-mobile.webp"

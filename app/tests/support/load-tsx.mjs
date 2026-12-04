@@ -18,7 +18,7 @@ const resolveFile = (base) =>
 // A stub for a component layer also answers direct imports of its modules.
 const COMPONENT_LAYER = /^(@\/componets\/[^/]+)\//;
 
-export const createLoader = (stubs) => {
+export const createLoader = (stubs, evaluate = runInThisContext) => {
   const modules = new Map();
   const load = (filename) => {
     if (modules.has(filename)) return modules.get(filename).exports;
@@ -47,7 +47,7 @@ export const createLoader = (stubs) => {
         esModuleInterop: true
       }
     });
-    runInThisContext(`(function(require,module,exports){${outputText}\n})`, {
+    evaluate(`(function(require,module,exports){${outputText}\n})`, {
       filename
     })(localRequire, module, module.exports);
     return module.exports;

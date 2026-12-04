@@ -8,6 +8,7 @@ import { useTranslations } from "next-intl";
 import { FC } from "react";
 
 import { useStores } from "@/hooks";
+import type { AddSurface } from "@/lib/storefrontAnalytics";
 import { getAvailableQuantity } from "@/utils/helpers";
 import { replaceS3WithCDN } from "@/utils/helpers/replaceS3WithCDN";
 import { useRouter } from "@/utils/navigation";
@@ -15,6 +16,7 @@ import { getProductHref } from "@/utils/seo/productPath";
 
 interface ListCartCardProps {
   isHideButtonReturnToShopping?: boolean;
+  addSurface?: AddSurface;
   classes?: {
     wrapper?: string;
     list?: string;
@@ -22,7 +24,7 @@ interface ListCartCardProps {
 }
 
 const ListCartCard: FC<ListCartCardProps> = observer(
-  ({ isHideButtonReturnToShopping, classes }) => {
+  ({ isHideButtonReturnToShopping, addSurface = "cart_page", classes }) => {
     const router = useRouter();
     const { cart } = useStores();
     const t = useTranslations("Cart");
@@ -67,6 +69,7 @@ const ListCartCard: FC<ListCartCardProps> = observer(
                     href={getProductHref(product)}
                     availabilityQuantity={available}
                     quantity={quantity}
+                    addSurface={addSurface}
                   />
                   {quantity > available && (
                     <p className="pb-4 text-sm text-accent-content">

@@ -11,6 +11,7 @@ import {
 import { queryPublicGraphql } from "@/lib/publicGraphql";
 import {
   calculeteAmountWithDiscount,
+  cartLineDiscount,
   getAvailableQuantity,
   getLocale,
   MAX_ITEM_QUANTITY
@@ -144,17 +145,11 @@ export class Cart {
         },
         { attributes }: any
       ) => {
-        const { price, discount, compositeId, category } = attributes;
-        const currentCategory = category?.data?.attributes?.name;
-        const promocodeCategories = this.promocode?.categories?.data?.map(
-          (item: any) => item.attributes.name
-        );
+        const { price, compositeId } = attributes;
         item.amountWithDiscount += Math.floor(
           calculeteAmountWithDiscount(
             price,
-            promocodeCategories?.includes(currentCategory)
-              ? this.promocode?.discount || 0
-              : discount
+            cartLineDiscount(attributes, this.promocode)
           ) * (this.selectedProducts[compositeId]?.quantity || 1)
         );
         item.amount += Math.floor(

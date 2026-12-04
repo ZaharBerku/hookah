@@ -75,6 +75,7 @@ test("sufficient stock decrements every row once and stores published values", a
       price: 300,
       discount: 10,
       quantity: 2,
+      category: "tobacco",
     },
     {
       id: (await publishedUkRow(coal)).id,
@@ -84,6 +85,7 @@ test("sufficient stock decrements every row once and stores published values", a
       price: 100,
       discount: 0,
       quantity: 1,
+      category: "coal",
     },
   ].sort((a, b) => (a.compositeId < b.compositeId ? -1 : 1));
   assert.deepEqual(data.order, expected);
@@ -643,6 +645,25 @@ test("a valid promocode discounts only its categories", async () => {
   });
   assert.equal(data.promocode, promocode.name);
   assert.equal(data.promocodeDiscount, 20);
+  assert.deepEqual(
+    Object.fromEntries(
+      (await f.storedItems(data)).map((item) => [
+        item.compositeId,
+        item.category,
+      ])
+    ),
+    { [bamboo.compositeId]: "tobacco", [coal.compositeId]: "coal" }
+  );
+});
+
+test("a product without a category is stored with a null category", async () => {
+  const loose = await f.createProduct({ name: "Loose", category: null });
+  const { data } = await f.createOrder([
+    { compositeId: loose.compositeId, quantity: 1 },
+  ]);
+  assert.equal(data.order[0].category, null);
+  assert.equal(data.order[0].price, 100);
+  assert.equal(await f.isReserved(data), true);
 });
 
 test("invalid promocodes reject the order and leave stock alone", async () => {

@@ -9,6 +9,7 @@ import { createHash } from "node:crypto";
 import { z } from "zod";
 
 import { buildOrderMessages, type StoredOrderItem } from "@/lib/orderMessage";
+import { buildOrderReceipt } from "@/lib/orderReceipt";
 import type { RateLimitResult } from "@/lib/rateLimit";
 import type {
   NotificationClaim,
@@ -104,6 +105,24 @@ const getErrorDetails = (response: StrapiGraphqlResponse): any =>
 
 const isForbidden = (error: StrapiGraphqlError) =>
   error.extensions?.code === "FORBIDDEN";
+
+const accepted = (
+  notified: boolean,
+  order?: { id: unknown; attributes: { order?: unknown } }
+): PlaceOrderResult => {
+  let receipt = null;
+  if (order) {
+    try {
+      receipt = buildOrderReceipt(order.id, order.attributes.order);
+    } catch (error) {
+      console.error(`Order ${order.id}: receipt could not be built`, error);
+    }
+  }
+  return {
+    status: 200,
+    body: { ok: true, notified, ...(receipt && { receipt }) }
+  };
+};
 
 const rateLimited = (limit: RateLimitResult): PlaceOrderResult => ({
   ...fail(429, "RATE_LIMITED"),
@@ -367,7 +386,7 @@ export const placeOrder = async (
         orderId: String(existing.id)
       });
     }
-    return { status: 200, body: { ok: true, notified } };
+    return accepted(notified, storedHash ? existing : undefined);
   };
 
   const replayCreatedOrder = async (): Promise<PlaceOrderResult> => {
@@ -489,7 +508,7 @@ export const placeOrder = async (
     }
 
     const notified = await notifyOrder(created.attributes, created.id);
-    return { status: 200, body: { ok: true, notified } };
+    return accepted(notified, created);
   };
 
   const attempt = deps.attemptLimit?.();

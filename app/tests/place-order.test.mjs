@@ -94,11 +94,14 @@ const storedOrder = (overrides = {}) => ({
           notifiedAt: null,
           order: [
             {
+              id: 41,
+              compositeId: "10-bamboo",
               odId: 10,
               name: "Bamboo",
               price: 300,
               discount: 10,
               quantity: 2,
+              category: "tobacco",
               numberOf: 3
             }
           ],
@@ -107,6 +110,26 @@ const storedOrder = (overrides = {}) => ({
       }
     }
   }
+});
+
+const bambooReceipt = {
+  transaction_id: "7",
+  currency: "UAH",
+  value: 540,
+  items: [
+    {
+      item_id: "10-bamboo",
+      item_name: "Bamboo",
+      item_category: "tobacco",
+      price: 270,
+      quantity: 2
+    }
+  ]
+};
+const accepted = (notified, receipt = bambooReceipt) => ({
+  ok: true,
+  notified,
+  ...(receipt && { receipt })
 });
 
 let calls;
@@ -197,7 +220,7 @@ test("creates the order from database ids and notifies from the stored order", a
     }),
     deps()
   );
-  assert.deepEqual(result, { status: 200, body: { ok: true, notified: true } });
+  assert.deepEqual(result, { status: 200, body: accepted(true) });
   assert.equal(created().length, 1);
   assert.deepEqual(created()[0].variables.data, {
     name: "Ivan",
@@ -469,7 +492,7 @@ test("a Telegram failure does not fail an order that was recorded", async (t) =>
   );
   assert.deepEqual(result, {
     status: 200,
-    body: { ok: true, notified: false }
+    body: accepted(false)
   });
   assert.match(
     console.error.mock.calls[0].arguments[0],
@@ -590,7 +613,7 @@ test("an order with a known idempotency key is returned without reserving again"
     }
   };
   const result = await placeOrder(request(), deps());
-  assert.deepEqual(result, { status: 200, body: { ok: true, notified: true } });
+  assert.deepEqual(result, { status: 200, body: accepted(true) });
   assert.equal(created().length, 0);
   assert.equal(
     calls.some(({ text }) => text.includes("GetOrderProducts")),
@@ -611,7 +634,7 @@ test("a duplicate key rejected by Strapi resolves to the order that won the race
     errors: [{ message: "This attribute must be unique" }]
   };
   const result = await placeOrder(request(), deps());
-  assert.deepEqual(result, { status: 200, body: { ok: true, notified: true } });
+  assert.deepEqual(result, { status: 200, body: accepted(true) });
   assert.equal(created().length, 1);
 });
 
@@ -856,7 +879,7 @@ test("a replay of a day-old accepted order asks for a new order instead of confi
   assert.equal(created().length, 0);
   assert.deepEqual(await replayOf("2026-01-01T03:04:06.000Z"), {
     status: 200,
-    body: { ok: true, notified: true }
+    body: accepted(true)
   });
   assert.equal(created().length, 0);
 });
@@ -1097,7 +1120,7 @@ const lookupReturns = (order) => {
 test("a replay of an order that was never notified sends it once and marks it", async () => {
   lookupReturns(existingOrder());
   const result = await placeOrder(request(), deps());
-  assert.deepEqual(result, { status: 200, body: { ok: true, notified: true } });
+  assert.deepEqual(result, { status: 200, body: accepted(true) });
   assert.equal(messages.length, 1);
   assert.deepEqual(marked, ["7"]);
 });
@@ -1105,7 +1128,7 @@ test("a replay of an order that was never notified sends it once and marks it", 
 test("a replay of an order that was already notified sends nothing", async () => {
   lookupReturns(existingOrder({ notifiedAt: "2026-01-02T03:04:05.000Z" }));
   const result = await placeOrder(request(), deps());
-  assert.deepEqual(result, { status: 200, body: { ok: true, notified: true } });
+  assert.deepEqual(result, { status: 200, body: accepted(true) });
   assert.deepEqual(messages, []);
   assert.deepEqual(marked, []);
 });
@@ -1143,7 +1166,7 @@ test("a failed notification stays unmarked and is retried once its claim expires
     }
   });
   const first = await placeOrder(request(), flaky);
-  assert.deepEqual(first.body, { ok: true, notified: false });
+  assert.deepEqual(first.body, accepted(false));
   assert.deepEqual(marked, []);
   assert.match(
     console.error.mock.calls[0].arguments[0],
@@ -1152,12 +1175,12 @@ test("a failed notification stays unmarked and is retried once its claim expires
   telegramUp = true;
   clock += 1000;
   const immediate = await placeOrder(request(), flaky);
-  assert.deepEqual(immediate.body, { ok: true, notified: false });
+  assert.deepEqual(immediate.body, accepted(false));
   assert.deepEqual(messages, []);
   assert.deepEqual(marked, []);
   clock += claimTtlMs;
   const later = await placeOrder(request(), flaky);
-  assert.deepEqual(later.body, { ok: true, notified: true });
+  assert.deepEqual(later.body, accepted(true));
   assert.equal(messages.length, 1);
   assert.deepEqual(marked, ["7"]);
   assert.deepEqual(claims, ["7", "7", "7"]);
@@ -1173,7 +1196,7 @@ test("a failed mark does not fail the order and is logged with the order id", as
       }
     })
   );
-  assert.deepEqual(result, { status: 200, body: { ok: true, notified: true } });
+  assert.deepEqual(result, { status: 200, body: accepted(true) });
   assert.match(console.error.mock.calls[0].arguments[0], /Order 7 /);
   assert.match(console.error.mock.calls[0].arguments[0], /notifiedAt/);
 });
@@ -1205,7 +1228,7 @@ test("a notification claimed by another request is not sent again", async () => 
   const result = await placeOrder(request(), deps());
   assert.deepEqual(result, {
     status: 200,
-    body: { ok: true, notified: false }
+    body: accepted(false)
   });
   assert.deepEqual(messages, []);
   assert.deepEqual(marked, []);
@@ -1214,7 +1237,7 @@ test("a notification claimed by another request is not sent again", async () => 
 test("a notification that another request already delivered counts as notified", async () => {
   claimResponse = { claimed: false, notified: true };
   const result = await placeOrder(request(), deps());
-  assert.deepEqual(result.body, { ok: true, notified: true });
+  assert.deepEqual(result.body, accepted(true));
   assert.deepEqual(messages, []);
 });
 
@@ -1228,7 +1251,7 @@ test("a notification that cannot be claimed is not sent and is logged", async (t
       }
     })
   );
-  assert.deepEqual(result.body, { ok: true, notified: false });
+  assert.deepEqual(result.body, accepted(false));
   assert.deepEqual(messages, []);
   assert.match(
     console.error.mock.calls[0].arguments[0],
@@ -1256,7 +1279,7 @@ test("a claim refused for a missing permission or route still sends and marks th
     );
     assert.deepEqual(result, {
       status: 200,
-      body: { ok: true, notified: true }
+      body: accepted(true)
     });
     assert.equal(messages.length, 1);
     assert.deepEqual(marked, ["7"]);
@@ -1280,7 +1303,7 @@ test("a claim that times out or fails on the server is not sent", async (t) => {
         }
       })
     );
-    assert.deepEqual(result.body, { ok: true, notified: false });
+    assert.deepEqual(result.body, accepted(false));
   }
   assert.deepEqual(messages, []);
   assert.deepEqual(marked, []);
@@ -1290,7 +1313,7 @@ test("a claim that times out or fails on the server is not sent", async (t) => {
 test("a claim lost to another sender is not sent even when claims work", async () => {
   claimResponse = { claimed: false, notified: false };
   const result = await placeOrder(request(), deps({ canSweep: () => true }));
-  assert.deepEqual(result.body, { ok: true, notified: false });
+  assert.deepEqual(result.body, accepted(false));
   assert.deepEqual(messages, []);
   assert.deepEqual(marked, []);
 });
@@ -1307,7 +1330,7 @@ test("without a claim permission the sweep still recovers older orders", async (
       }
     })
   );
-  assert.deepEqual(result.body, { ok: true, notified: true });
+  assert.deepEqual(result.body, accepted(true));
   assert.deepEqual(marked, ["7", "3"]);
   assert.equal(notifications.length, 2);
 });
@@ -1324,7 +1347,7 @@ test("the sweep is skipped when this request could not save notifiedAt", async (
       }
     })
   );
-  assert.deepEqual(result.body, { ok: true, notified: true });
+  assert.deepEqual(result.body, accepted(true));
   assert.equal(sweepCalls().length, 0);
   assert.equal(notifications.length, 1);
 });
@@ -1358,7 +1381,7 @@ const sweeps = () =>
 test("a delivered order also sends up to two older orders that were never notified", async () => {
   unnotifiedResponse = unnotified("3", "4", "5");
   const result = await placeOrder(request(), deps({ canSweep: () => true }));
-  assert.deepEqual(result, { status: 200, body: { ok: true, notified: true } });
+  assert.deepEqual(result, { status: 200, body: accepted(true) });
   assert.equal(sweeps().length, 1);
   assert.deepEqual(claims, ["7", "3", "4"]);
   assert.deepEqual(marked, ["7", "3", "4"]);
@@ -1432,7 +1455,7 @@ test("a failing sweep does not change the answer of the order", async (t) => {
     throw new Error("strapi down");
   };
   const result = await placeOrder(request(), deps({ canSweep: () => true }));
-  assert.deepEqual(result, { status: 200, body: { ok: true, notified: true } });
+  assert.deepEqual(result, { status: 200, body: accepted(true) });
   assert.match(
     console.error.mock.calls[0].arguments[0],
     /unnotified orders failed/
@@ -1511,7 +1534,7 @@ test("a create that times out is recovered by a short lookup when it committed",
       return base.graphql(query, variables, options);
     }
   });
-  assert.deepEqual(result, { status: 200, body: { ok: true, notified: true } });
+  assert.deepEqual(result, { status: 200, body: accepted(true) });
   assert.deepEqual(lookupOptions, [undefined, { recovery: true }]);
   assert.equal(messages.length, 1);
   assert.deepEqual(marked, ["7"]);
@@ -1817,6 +1840,335 @@ test("a failing accepted hook does not change the order result", async (t) => {
       }
     })
   );
-  assert.deepEqual(result, { status: 200, body: { ok: true, notified: true } });
+  assert.deepEqual(result, { status: 200, body: accepted(true) });
   assert.equal(logged.mock.callCount(), 1);
+});
+
+const basketLines = [
+  {
+    id: 41,
+    compositeId: "10-bamboo",
+    odId: 10,
+    name: "Bamboo",
+    price: 300,
+    discount: 20,
+    quantity: 3,
+    category: "tobacco",
+    numberOf: 2
+  },
+  {
+    id: 52,
+    compositeId: "20-coal",
+    odId: 20,
+    name: "Coal",
+    price: 155,
+    discount: 15,
+    quantity: 2,
+    category: "coal",
+    numberOf: 0
+  }
+];
+const basketRequest = () =>
+  request({
+    promocode: "SALE",
+    items: [
+      { compositeId: "10-bamboo", quantity: 3, price: 1, category: "fake" },
+      { compositeId: "20-coal", quantity: 2, price: 1 }
+    ]
+  });
+const basketRecord = (overrides = {}) =>
+  storedOrder({
+    order: basketLines,
+    promocode: "SALE",
+    promocodeDiscount: 20,
+    requestHash: hashOf(
+      [
+        ["10-bamboo", 3],
+        ["20-coal", 2]
+      ],
+      { promocode: "SALE" }
+    ),
+    ...overrides
+  });
+const basketReceipt = {
+  transaction_id: "7",
+  currency: "UAH",
+  value: 982,
+  items: [
+    {
+      item_id: "10-bamboo",
+      item_name: "Bamboo",
+      item_category: "tobacco",
+      price: 240,
+      quantity: 3
+    },
+    {
+      item_id: "20-coal",
+      item_name: "Coal",
+      item_category: "coal",
+      price: 131,
+      quantity: 2
+    }
+  ]
+};
+
+test("an accepted order returns a receipt of its recorded discounted lines", async () => {
+  createResponse = basketRecord();
+  const result = await placeOrder(basketRequest(), deps());
+  assert.equal(result.status, 200);
+  assert.deepEqual(result.body, accepted(true, basketReceipt));
+  assert.match(messages[0], /Загальна сума зі знижкою:\* 982 грн/);
+});
+
+test("the receipt comes from the recorded order, not the submitted cart", async () => {
+  createResponse = storedOrder({
+    order: [{ ...basketLines[0], quantity: 4, price: 310, discount: 0 }]
+  });
+  const result = await placeOrder(
+    request({
+      items: [{ compositeId: "10-bamboo", quantity: 1, price: 1, discount: 99 }]
+    }),
+    deps()
+  );
+  assert.deepEqual(result.body.receipt, {
+    transaction_id: "7",
+    currency: "UAH",
+    value: 1240,
+    items: [
+      {
+        item_id: "10-bamboo",
+        item_name: "Bamboo",
+        item_category: "tobacco",
+        price: 310,
+        quantity: 4
+      }
+    ]
+  });
+});
+
+test("the receipt exposes only its public fields", async () => {
+  createResponse = basketRecord();
+  const { body } = await placeOrder(basketRequest(), deps());
+  assert.deepEqual(Object.keys(body).sort(), ["notified", "ok", "receipt"]);
+  assert.deepEqual(Object.keys(body.receipt).sort(), [
+    "currency",
+    "items",
+    "transaction_id",
+    "value"
+  ]);
+  for (const item of body.receipt.items) {
+    assert.deepEqual(Object.keys(item).sort(), [
+      "item_category",
+      "item_id",
+      "item_name",
+      "price",
+      "quantity"
+    ]);
+  }
+  const json = JSON.stringify(body);
+  for (const secret of [
+    "Ivan",
+    "Petrenko",
+    "Kyiv",
+    "Branch 1",
+    "+380",
+    "SALE",
+    "key-1234567890",
+    "numberOf",
+    "discount",
+    "odId"
+  ]) {
+    assert.equal(json.includes(secret), false, secret);
+  }
+});
+
+test("a created order and its confirmed replay return the same receipt", async () => {
+  createResponse = basketRecord();
+  delete createResponse.data.createOrder.data.attributes.requestHash;
+  const first = await placeOrder(basketRequest(), deps());
+  lookupReturns(basketRecord().data.createOrder.data);
+  const replay = await placeOrder(basketRequest(), deps());
+  assert.equal(created().length, 1);
+  assert.deepEqual(first.body.receipt, basketReceipt);
+  assert.deepEqual(replay.body.receipt, first.body.receipt);
+});
+
+test("a create whose answer was lost is confirmed with the same receipt", async () => {
+  let lookups = 0;
+  lookupResponse = () => {
+    lookups += 1;
+    return lookups === 1
+      ? noOrderFound
+      : { data: { orders: { data: [basketRecord().data.createOrder.data] } } };
+  };
+  createResponse = () => {
+    throw new Error("socket hang up");
+  };
+  const result = await placeOrder(basketRequest(), deps());
+  assert.deepEqual(result, {
+    status: 200,
+    body: accepted(true, basketReceipt)
+  });
+});
+
+test("an accepted order whose notification failed still returns its receipt", async (t) => {
+  t.mock.method(console, "error", () => {});
+  createResponse = basketRecord();
+  const result = await placeOrder(
+    basketRequest(),
+    deps({
+      notify: async () => {
+        throw new Error("telegram down");
+      }
+    })
+  );
+  assert.deepEqual(result, {
+    status: 200,
+    body: accepted(false, basketReceipt)
+  });
+});
+
+test("an order recorded as a JSON string returns the same receipt", async () => {
+  createResponse = basketRecord({ order: JSON.stringify(basketLines) });
+  const created = await placeOrder(basketRequest(), deps());
+  assert.deepEqual(created.body.receipt, basketReceipt);
+  lookupReturns(
+    basketRecord({ order: JSON.stringify(basketLines) }).data.createOrder.data
+  );
+  const replay = await placeOrder(basketRequest(), deps());
+  assert.deepEqual(replay.body.receipt, basketReceipt);
+});
+
+test("legacy lines fall back to the odId and omit an unknown category", async () => {
+  createResponse = storedOrder({
+    order: [
+      {
+        odId: 10,
+        name: "Bamboo",
+        price: 300,
+        discount: 10,
+        quantity: 2,
+        numberOf: 3
+      },
+      {
+        compositeId: "",
+        odId: "20",
+        name: "Coal",
+        price: "155",
+        discount: "0",
+        quantity: "1",
+        category: null
+      },
+      {
+        compositeId: "30-legacy",
+        odId: null,
+        name: "Legacy",
+        price: 99,
+        quantity: 1,
+        category: ""
+      }
+    ]
+  });
+  const result = await placeOrder(request(), deps());
+  assert.deepEqual(result.body.receipt, {
+    transaction_id: "7",
+    currency: "UAH",
+    value: 794,
+    items: [
+      { item_id: "10", item_name: "Bamboo", price: 270, quantity: 2 },
+      { item_id: "20", item_name: "Coal", price: 155, quantity: 1 },
+      { item_id: "30-legacy", item_name: "Legacy", price: 99, quantity: 1 }
+    ]
+  });
+});
+
+test("a malformed recorded order is still accepted, without a receipt", async (t) => {
+  t.mock.method(console, "error", () => {});
+  const line = basketLines[0];
+  const malformed = [
+    "not json",
+    "{}",
+    null,
+    {},
+    [],
+    [null],
+    ["Bamboo"],
+    [{ ...line, compositeId: undefined, odId: null }],
+    [{ ...line, odId: 1.5, compositeId: 7 }],
+    [{ ...line, compositeId: null, odId: 0 }],
+    [{ ...line, compositeId: null, odId: 2147483648 }],
+    [{ ...line, compositeId: null, odId: "9007199254740993" }],
+    [{ ...line, compositeId: null, odId: "0x10" }],
+    [{ ...line, compositeId: null, odId: "1e2" }],
+    [{ ...line, compositeId: null, odId: "10-bamboo" }],
+    [{ ...line, name: "" }],
+    [{ ...line, price: "abc" }],
+    [{ ...line, price: -1 }],
+    [{ ...line, discount: 150 }],
+    [{ ...line, discount: "half" }],
+    [{ ...line, quantity: 0 }],
+    [{ ...line, quantity: 1.5 }],
+    [line, { ...line, quantity: undefined }]
+  ];
+  for (const order of malformed) {
+    calls = [];
+    messages = [];
+    createResponse = storedOrder({ order });
+    const result = await placeOrder(request(), deps());
+    assert.equal(result.status, 200, JSON.stringify(order));
+    assert.equal(result.body.ok, true);
+    assert.equal(typeof result.body.notified, "boolean");
+    assert.equal("receipt" in result.body, false, JSON.stringify(order));
+  }
+  createResponse = storedOrder();
+  createResponse.data.createOrder.data.id = null;
+  const unnamed = await placeOrder(request(), deps());
+  assert.equal(unnamed.status, 200);
+  assert.equal("receipt" in unnamed.body, false);
+});
+
+test("a numeric order id becomes a string transaction id", async () => {
+  createResponse = storedOrder();
+  createResponse.data.createOrder.data.id = 7;
+  const result = await placeOrder(request(), deps());
+  assert.deepEqual(result.body.receipt, bambooReceipt);
+});
+
+test("a replay of a legacy order without a request hash is accepted without a receipt", async () => {
+  for (const requestHash of [null, undefined, ""]) {
+    lookupReturns(existingOrder({ requestHash }));
+    const result = await placeOrder(request(), deps());
+    assert.deepEqual(result, { status: 200, body: accepted(true, null) });
+  }
+});
+
+test("conflicting, stale and unfinished retries return no receipt", async () => {
+  const outcomes = [
+    [existingOrder({ requestHash: hashOf([["10-bamboo", 3]]) }), 409],
+    [existingOrder({ createdAt: "2025-12-31T00:00:00.000Z" }), 409],
+    [existingOrder({ status: "Vikonano" }), 409],
+    [existingOrder({ status: "Skasovano" }), 409],
+    [existingOrder({ stockReserved: false }), 409]
+  ];
+  for (const [order, status] of outcomes) {
+    lookupReturns(order);
+    const result = await placeOrder(request(), deps());
+    assert.equal(result.status, status);
+    assert.equal("receipt" in result.body, false);
+    assert.equal(JSON.stringify(result.body).includes("Bamboo"), false);
+  }
+  createResponse = {
+    errors: [
+      {
+        message: "Promocode is not valid",
+        extensions: { error: { details: { code: "PROMOCODE_INVALID" } } }
+      }
+    ]
+  };
+  lookupResponse = noOrderFound;
+  const rejected = await placeOrder(request({ promocode: "BAD" }), deps());
+  assert.deepEqual(rejected, {
+    status: 422,
+    body: { error: "PROMOCODE_INVALID" }
+  });
 });

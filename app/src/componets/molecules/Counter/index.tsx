@@ -3,19 +3,26 @@
 import { Button, Field } from "@/componets/atoms";
 import { observer } from "mobx-react";
 import { useTranslations } from "next-intl";
-import { ChangeEvent, FC, useState } from "react";
+import { ChangeEvent, FC, useEffect, useRef, useState } from "react";
 
 import { useStores } from "@/hooks";
+import {
+  cartQuantity,
+  changeCartQuantity,
+  reportQuantitySince
+} from "@/lib/cartAnalytics";
+import type { AddSurface } from "@/lib/storefrontAnalytics";
 import { MAX_ITEM_QUANTITY } from "@/utils/helpers";
 
 interface CounterProps {
   initialValue?: number;
   compositeId?: string;
   availabilityQuantity: number;
+  addSurface: AddSurface;
 }
 
 const Counter: FC<CounterProps> = observer(
-  ({ initialValue = 0, compositeId, availabilityQuantity }) => {
+  ({ initialValue = 0, compositeId, availabilityQuantity, addSurface }) => {
     const [showHelperText, setShowHelperText] = useState(false);
     const t = useTranslations("Button.Buy");
     const tA11y = useTranslations("A11y");
@@ -24,6 +31,18 @@ const Counter: FC<CounterProps> = observer(
     const isCorrectId = compositeId !== null && compositeId !== undefined;
     const maxQuantity = Math.min(availabilityQuantity, MAX_ITEM_QUANTITY);
     const available = maxQuantity - number;
+    const typedFrom = useRef<number | null>(null);
+    const reportTyped = () => {
+      const before = typedFrom.current;
+      typedFrom.current = null;
+      if (before !== null && isCorrectId) {
+        reportQuantitySince(cart, compositeId, before, addSurface);
+      }
+    };
+    const reportTypedRef = useRef(reportTyped);
+    reportTypedRef.current = reportTyped;
+    useEffect(() => () => reportTypedRef.current(), []);
+
     const handleChange = (event: ChangeEvent<HTMLInputElement>) => {
       const { value } = event.target;
       const newValue = parseInt(value, 10) || 0;
@@ -33,6 +52,7 @@ const Counter: FC<CounterProps> = observer(
         setShowHelperText(false);
         setNumber(number);
         if (isCorrectId) {
+          typedFrom.current ??= cartQuantity(cart, compositeId);
           cart.setNumberOfProductInCart(compositeId, number);
         }
       } else if (maxQuantity - number <= 0) {
@@ -41,6 +61,7 @@ const Counter: FC<CounterProps> = observer(
     };
 
     const handleDecrease = () => {
+      reportTyped();
       if (isCorrectId) {
         cart.decrementNumberOfProductInCart(compositeId);
       }
@@ -55,10 +76,16 @@ const Counter: FC<CounterProps> = observer(
     };
 
     const handleIncrease = () => {
+      reportTyped();
       if (available > 0) {
         setShowHelperText(false);
         if (isCorrectId) {
-          cart.incrementNumberOfProductInCart(compositeId);
+          changeCartQuantity(
+            cart,
+            compositeId,
+            () => cart.incrementNumberOfProductInCart(compositeId),
+            addSurface
+          );
         }
         setNumber((currentNumber) => {
           return ++currentNumber;
@@ -86,6 +113,7 @@ const Counter: FC<CounterProps> = observer(
             pattern={"[0-9]*"}
             value={number.toString()}
             onChange={handleChange}
+            onBlur={reportTyped}
             className="max-w-10 md:max-w-12 !h-8 w-full text-center font-semibold text-default leading-5 !text-black rounded-none"
             classes={{
               wrapper: "flex-[60%] !h-8",

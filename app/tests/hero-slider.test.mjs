@@ -3,6 +3,7 @@ import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
+import { createContext, runInContext } from "node:vm";
 
 import { appRequire, createLoader, src } from "./support/load-tsx.mjs";
 
@@ -65,3 +66,80 @@ test("the hero carousel is set to loop with a five second autoplay that survives
     { name: "autoplay", options: { delay: 5000, stopOnInteraction: false } }
   ]);
 });
+
+for (const locale of ["uk", "ru"]) {
+  test(`${locale}: only activating a hero link selects its category promotion`, () => {
+    const context = createContext({
+      process: { env: { NEXT_PUBLIC_MEASUREMENT_ID: "G-LOCALTEST" } }
+    });
+    const { NextIntlClientProvider } = appRequire("next-intl");
+    const { Link } = createLoader({})(
+      resolve(src, "utils/navigation/index.ts")
+    );
+    const links = new Map();
+    const load = createLoader(
+      {
+        "@/utils/navigation": {
+          Link: (props) => {
+            links.set(props.href, props);
+            return React.createElement(Link, props);
+          }
+        },
+        "@/componets/molecules": { Menu: () => null }
+      },
+      (source, options) => runInContext(source, context, options)
+    );
+    const Slider = load(
+      resolve(src, "componets/organisms/MainSlider/index.tsx")
+    ).default;
+    const html = renderToStaticMarkup(
+      React.createElement(
+        NextIntlClientProvider,
+        {
+          locale,
+          timeZone: "Europe/Kyiv",
+          messages: appRequire(`./messages/${locale}.json`)
+        },
+        React.createElement(Slider)
+      )
+    );
+    const categories = ["hookah", "tobacco", "accessory"];
+    assert.deepEqual(
+      [...html.matchAll(/<a\b[^>]*\bhref="([^"]+)"/g)].map((match) => match[1]),
+      categories.map((category) => `/${locale}/${category}`)
+    );
+    context.window = Object.assign(new EventTarget(), {
+      location: new URL(`https://example.test/${locale}`)
+    });
+    const events = () =>
+      Array.from(context.window.dataLayer ?? [], (args) =>
+        Array.from(args)
+      ).filter(([command]) => command === "event");
+    assert.deepEqual(events(), []);
+
+    for (const link of links.values()) {
+      link.onClick?.({ button: 0, defaultPrevented: true });
+      link.onAuxClick?.({ button: 2, defaultPrevented: false });
+    }
+    assert.deepEqual(events(), []);
+    links.get("/hookah").onClick?.({ button: 0, detail: 0 });
+    links.get("/tobacco").onClick?.({ button: 0, metaKey: true });
+    links.get("/accessory").onAuxClick?.({ button: 1 });
+    const expected = [
+      ["home_hookah", "Hookahs", "hero_1"],
+      ["home_tobacco", "Tobacco", "hero_2"],
+      ["home_accessory", "Accessories", "hero_3"]
+    ];
+    const selections = events();
+    assert.equal(selections.length, expected.length);
+    for (const [index, [, name, params]] of selections.entries()) {
+      const [id, title, slot] = expected[index];
+      assert.equal(name, "select_promotion");
+      assert.equal(params.banner_id, id);
+      assert.equal(params.promotion_id, id);
+      assert.equal(params.promotion_name, title);
+      assert.equal(params.creative_slot, slot);
+      assert.equal(params.items, undefined);
+    }
+  });
+}

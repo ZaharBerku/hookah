@@ -6,9 +6,10 @@ import clsx from "clsx";
 import { observer } from "mobx-react-lite";
 import { useTranslations } from "next-intl";
 import dynamic from "next/dynamic";
-import { FC, useEffect, useId } from "react";
+import { FC, MouseEvent, useEffect, useId } from "react";
 
 import { useStores } from "@/hooks";
+import { markCheckoutEntry } from "@/lib/cartAnalytics";
 import { modalNames } from "@/utils/variables";
 
 const ListCartCard = dynamic(() => import("../../../organisms/ListCartCard"), {
@@ -99,6 +100,7 @@ const ModalProductAddToCart: FC<ModalProductAddToCartProps> = observer(
             ) : (
               <ListCartCard
                 isHideButtonReturnToShopping={true}
+                addSurface="mini_cart"
                 classes={{
                   wrapper: "!border-none !p-0 rounded-none",
                   list: "!overflow-auto max-h-96 !px-2"
@@ -126,7 +128,10 @@ const ModalProductAddToCart: FC<ModalProductAddToCartProps> = observer(
             className={clsx({
               "bg-gradient-primary-disabled": !cart.cart.length
             })}
-            onClick={onClose}
+            onClick={(event: MouseEvent<HTMLAnchorElement>) => {
+              markCheckoutEntry("mini_cart", event);
+              onClose();
+            }}
             full
           >
             {t("Button.FinishOrder.text")}

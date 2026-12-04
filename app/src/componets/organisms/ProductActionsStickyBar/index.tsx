@@ -37,7 +37,7 @@ const ProductActionsStickyBar: FC<ProductActionsStickyBarProps> = ({
       </div>
       <div className="flex gap-1 flex-1">
         <Liker id={id} likes={likes} odId={odId} />
-        <BuyButton data={data} id={id} full={true} />
+        <BuyButton data={data} id={id} full={true} addSurface="product_page" />
       </div>
     </div>
   );

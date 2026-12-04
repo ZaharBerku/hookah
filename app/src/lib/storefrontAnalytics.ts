@@ -1,0 +1,163 @@
+import { getGoogleTag, measurementId, type GoogleTag } from "@/lib/googleTag";
+import type { OrderReceipt } from "@/lib/orderReceipt";
+
+const banners = {
+  home_hookah: { promotion_name: "Hookahs", creative_slot: "hero_1" },
+  home_tobacco: { promotion_name: "Tobacco", creative_slot: "hero_2" },
+  home_accessory: { promotion_name: "Accessories", creative_slot: "hero_3" }
+};
+
+export type BannerId = keyof typeof banners;
+export type AddSurface =
+  | "catalog_list"
+  | "search_results"
+  | "product_page"
+  | "cart_page"
+  | "mini_cart";
+export type CheckoutEntry = "mini_cart" | "cart_page" | "direct";
+export type AnalyticsBasket = Omit<OrderReceipt, "transaction_id">;
+type CommerceEvent =
+  | ["add_to_cart", AnalyticsBasket & { add_surface: AddSurface }]
+  | ["begin_checkout", AnalyticsBasket & { checkout_entry: CheckoutEntry }]
+  | ["purchase", OrderReceipt];
+
+const latestKey = `hookah.ga4.${measurementId}.lastClick`;
+const sessionKey = (token: string) => `${latestKey}.${token}`;
+const lookupTimeoutMs = 500;
+let localClick:
+  | { token: string; session: Promise<string | undefined> }
+  | undefined;
+let storageBlocked = false;
+
+function withStorage<T>(operation: (storage: Storage) => T): T | undefined {
+  if (storageBlocked) return;
+  try {
+    return operation(window.localStorage);
+  } catch {
+    storageBlocked = true;
+  }
+}
+
+function getSession(tag: GoogleTag) {
+  return new Promise<string | undefined>((resolve) => {
+    try {
+      tag("get", measurementId, "session_id", (raw) => {
+        const id =
+          typeof raw === "number" || typeof raw === "string"
+            ? String(raw).trim().replace(/^0+/, "")
+            : "";
+        resolve(/^[1-9]\d*$/.test(id) ? id : undefined);
+      });
+    } catch {
+      resolve(undefined);
+    }
+  });
+}
+
+function send(tag: GoogleTag, event: string, params: Record<string, unknown>) {
+  try {
+    tag("event", event, { ...params, send_to: measurementId });
+  } catch {
+    // Tracking can be blocked independently of navigation and checkout.
+  }
+}
+
+export function trackPromotionClick(bannerId: BannerId): void {
+  const tag = getGoogleTag();
+  if (!tag) return;
+  const token = `${bannerId}:${Date.now().toString(36)}:${Math.random().toString(36).slice(2)}`;
+  withStorage((storage) => {
+    const previous = storage.getItem(latestKey);
+    storage.setItem(latestKey, token);
+    if (previous) storage.removeItem(sessionKey(previous));
+  });
+  send(tag, "select_promotion", {
+    banner_id: bannerId,
+    promotion_id: bannerId,
+    ...banners[bannerId]
+  });
+  const session = getSession(tag);
+  localClick = { token, session };
+  // Only a click moves the shared pointer. Late confirmations belong to their original click.
+  session.then((id) =>
+    withStorage((storage) => {
+      storage.setItem(sessionKey(token), id ?? "");
+      if (storage.getItem(latestKey) !== token)
+        storage.removeItem(sessionKey(token));
+    })
+  );
+}
+
+function withPrecedingBanner(tag: GoogleTag, deliver: (id?: BannerId) => void) {
+  const stored = withStorage((storage) => storage.getItem(latestKey));
+  const token = stored === undefined ? localClick?.token : stored;
+  const bannerId = token?.split(":")[0] as BannerId;
+  if (!token || !Object.prototype.hasOwnProperty.call(banners, bannerId)) {
+    deliver();
+    return;
+  }
+
+  let onStorage: Window["onstorage"] = null;
+  let sent = false;
+  const deadline = Date.now() + lookupTimeoutMs;
+  const fallback = () => finish();
+  const timeout = window.setTimeout(fallback, lookupTimeoutMs);
+  function finish(id?: BannerId) {
+    if (sent) return;
+    sent = true;
+    window.clearTimeout(timeout);
+    window.removeEventListener("pagehide", fallback);
+    if (onStorage) window.removeEventListener("storage", onStorage);
+    deliver(Date.now() < deadline ? id : undefined);
+  }
+  window.addEventListener("pagehide", fallback);
+
+  const key = sessionKey(token);
+  const clickSession = () => {
+    if (localClick?.token === token) return localClick.session;
+    const storedSession = withStorage((storage) => storage.getItem(key));
+    if (storedSession != null) return storedSession;
+    return new Promise<string>((resolve) => {
+      onStorage = (event) => {
+        // Replacing this click can remove its confirmation between the two storage reads.
+        if (event.key === key) resolve(event.newValue ?? event.oldValue ?? "");
+      };
+      window.addEventListener("storage", onStorage);
+    });
+  };
+  Promise.all([clickSession(), getSession(tag)]).then(([click, current]) =>
+    finish(click && click === current ? bannerId : undefined)
+  );
+}
+
+export function trackCommerceEvent(...[event, data]: CommerceEvent): void {
+  const tag = getGoogleTag();
+  if (!tag) return;
+  const items = data.items.map(
+    ({ item_id, item_name, item_category, price, quantity }) => ({
+      item_id,
+      item_name,
+      ...(item_category !== undefined && { item_category }),
+      price,
+      quantity
+    })
+  );
+  const params = {
+    currency: data.currency,
+    value: data.value,
+    ...(event === "purchase" && { transaction_id: data.transaction_id }),
+    ...(event === "begin_checkout" && { checkout_entry: data.checkout_entry }),
+    ...(event === "add_to_cart" && { add_surface: data.add_surface })
+  };
+  withPrecedingBanner(tag, (id) => {
+    const promotion = id && { promotion_id: id, ...banners[id] };
+    send(tag, event, {
+      ...params,
+      ...(id && { banner_id: id, ...promotion }),
+      items:
+        promotion && event === "purchase"
+          ? items.map((item) => ({ ...item, ...promotion }))
+          : items
+    });
+  });
+}

@@ -1,9 +1,11 @@
 import type { FC } from "react";
 
+import { trackPromotionClick, type BannerId } from "@/lib/storefrontAnalytics";
 import { DESKTOP_MEDIA, MOBILE_MEDIA } from "@/utils/breakpoints";
 import { Link } from "@/utils/navigation";
 
 interface HeroSlideProps {
+  bannerId: BannerId;
   href: string;
   desktopSrc: string;
   mobileSrc: string;
@@ -12,6 +14,7 @@ interface HeroSlideProps {
 }
 
 const HeroSlide: FC<HeroSlideProps> = ({
+  bannerId,
   href,
   desktopSrc,
   mobileSrc,
@@ -19,7 +22,18 @@ const HeroSlide: FC<HeroSlideProps> = ({
   priority = false
 }) => {
   return (
-    <Link href={href} className="relative rounded-lg">
+    <Link
+      href={href}
+      className="relative rounded-lg"
+      onClick={(event) => {
+        if (!event.defaultPrevented && event.button === 0)
+          trackPromotionClick(bannerId);
+      }}
+      onAuxClick={(event) => {
+        if (!event.defaultPrevented && event.button === 1)
+          trackPromotionClick(bannerId);
+      }}
+    >
       {priority && (
         <>
           <link

@@ -1,0 +1,355 @@
+import assert from "node:assert/strict";
+import { resolve } from "node:path";
+import { test } from "node:test";
+import { setImmediate } from "node:timers/promises";
+import { createContext, runInContext } from "node:vm";
+
+import { appRequire, createLoader, src } from "./support/load-tsx.mjs";
+
+const id = "G-LOCALTEST";
+const basket = {
+  currency: "UAH",
+  value: 640,
+  items: [
+    {
+      item_id: "tb-1",
+      item_name: "Blend",
+      item_category: "tobacco",
+      price: 270,
+      quantity: 2
+    },
+    {
+      item_id: "co-2",
+      item_name: "Coal",
+      item_category: "coal",
+      price: 100,
+      quantity: 1
+    }
+  ]
+};
+const receipt = { transaction_id: "74", ...basket };
+
+const origin = () => ({ data: new Map(), tabs: [] });
+const openTab = ({
+  shared = origin(),
+  env = {},
+  blockedStorage = false,
+  ssr = false
+} = {}) => {
+  const win = Object.assign(new EventTarget(), {
+    location: new URL("https://example.test/uk"),
+    setTimeout,
+    clearTimeout
+  });
+  const change = (key, value) => {
+    const oldValue = shared.data.get(key) ?? null;
+    if (value === null) shared.data.delete(key);
+    else shared.data.set(key, value);
+    for (const tab of shared.tabs) {
+      if (tab !== win && value !== oldValue) {
+        const event = Object.assign(new Event("storage"), {
+          key,
+          oldValue,
+          newValue: value
+        });
+        queueMicrotask(() => tab.dispatchEvent(event));
+      }
+    }
+  };
+  const storage = {
+    getItem: (key) => shared.data.get(key) ?? null,
+    setItem: (key, value) => change(key, String(value)),
+    removeItem: (key) => change(key, null)
+  };
+  Object.defineProperty(win, "localStorage", {
+    get() {
+      if (blockedStorage) throw new Error("Storage denied");
+      return storage;
+    }
+  });
+  shared.tabs.push(win);
+  const context = createContext({
+    ...(ssr ? {} : { window: win }),
+    Date,
+    setTimeout,
+    clearTimeout,
+    process: { env: { NEXT_PUBLIC_MEASUREMENT_ID: id, ...env } }
+  });
+  const effects = [];
+  const scripts = [];
+  const react = appRequire("react");
+  const load = createLoader(
+    {
+      react: { ...react, useEffect: (effect) => effects.push(effect) },
+      "next/script": (props) => {
+        scripts.push(props);
+        return null;
+      }
+    },
+    (source, options) => runInContext(source, context, options)
+  );
+  const api = load(resolve(src, "lib/storefrontAnalytics.ts"));
+  const calls = () =>
+    Array.from(win.dataLayer ?? [], (args) => Array.from(args));
+  return {
+    ...api,
+    win,
+    calls,
+    scripts,
+    session(index, value) {
+      const get = calls().filter(([command]) => command === "get")[index];
+      assert.deepEqual(get?.slice(0, 3), ["get", id, "session_id"]);
+      get[3](value);
+    },
+    events(name) {
+      return calls()
+        .filter(([cmd, event]) => cmd === "event" && event === name)
+        .map(([, , data]) => structuredClone(data));
+    },
+    mountTag() {
+      const { GoogleAnalytics } = load(
+        resolve(src, "componets/molecules/GoogleAnalytics/index.tsx")
+      );
+      appRequire("react-dom/server").renderToStaticMarkup(
+        react.createElement(GoogleAnalytics)
+      );
+      for (const effect of effects.splice(0)) effect();
+    }
+  };
+};
+
+test("a click before lazy initialization queues one configured page view and a real category selection", () => {
+  const tab = openTab();
+  tab.trackPromotionClick("home_tobacco");
+  tab.win.location.pathname = "/uk/tobacco";
+  tab.mountTag();
+  tab.mountTag();
+  assert.deepEqual(
+    tab.calls().map(([cmd]) => cmd),
+    ["js", "config", "event", "get"]
+  );
+  assert.ok(
+    Array.from(tab.win.dataLayer).every(
+      (entry) => Object.prototype.toString.call(entry) === "[object Arguments]"
+    )
+  );
+  assert.equal(tab.calls()[1][1], id);
+  assert.equal(tab.calls()[1][2].page_path, "/uk");
+  assert.equal(tab.events("select_promotion").length, 1);
+  assert.ok(tab.scripts.length > 0);
+  assert.ok(
+    tab.scripts.every(
+      ({ src, strategy }) =>
+        src === `https://www.googletagmanager.com/gtag/js?id=${id}` &&
+        strategy === "lazyOnload"
+    )
+  );
+});
+
+test("a direct purchase goes straight to the tag, even if the SDK never loads", () => {
+  const tab = openTab();
+  tab.mountTag();
+  tab.trackCommerceEvent("purchase", receipt);
+  tab.trackPromotionClick("home_hookah");
+  assert.deepEqual(tab.events("purchase"), [{ ...receipt, send_to: id }]);
+  assert.equal(tab.calls().filter(([cmd]) => cmd === "config").length, 1);
+});
+
+test("a host tag throwing during configuration cannot swallow a direct order or configure twice", () => {
+  const tab = openTab();
+  tab.win.dataLayer = [];
+  tab.win.gtag = function (command) {
+    tab.win.dataLayer.push(arguments);
+    if (command === "config") throw new Error("Configuration interrupted");
+  };
+  tab.trackCommerceEvent("purchase", receipt);
+  tab.mountTag();
+  assert.deepEqual(tab.events("purchase"), [{ ...receipt, send_to: id }]);
+  assert.equal(
+    tab.calls().filter(([command]) => command === "config").length,
+    1
+  );
+});
+
+test("commerce snapshots its payload and preceding click before differently ordered callbacks", async () => {
+  const tab = openTab();
+  const input = structuredClone(basket);
+  tab.trackPromotionClick("home_hookah");
+  tab.trackCommerceEvent("add_to_cart", {
+    ...input,
+    add_surface: "product_page"
+  });
+  input.items[0].quantity++;
+  tab.trackPromotionClick("home_tobacco");
+  tab.trackCommerceEvent("begin_checkout", {
+    ...basket,
+    checkout_entry: "mini_cart"
+  });
+  tab.trackCommerceEvent("purchase", {
+    ...receipt,
+    phone: "private",
+    items: receipt.items.map((item) => ({ ...item, privateField: true }))
+  });
+  for (const index of [4, 2, 1, 3, 0])
+    tab.session(index, index % 2 ? " 105 " : 105);
+  await setImmediate();
+  const [add] = tab.events("add_to_cart");
+  assert.equal(add.banner_id, "home_hookah");
+  assert.equal(add.add_surface, "product_page");
+  assert.deepEqual(add.items, basket.items);
+  const [begin] = tab.events("begin_checkout");
+  assert.equal(begin.banner_id, "home_tobacco");
+  assert.equal(begin.checkout_entry, "mini_cart");
+  const promo = {
+    promotion_id: "home_tobacco",
+    promotion_name: "Tobacco",
+    creative_slot: "hero_2"
+  };
+  assert.deepEqual(tab.events("purchase"), [
+    {
+      ...receipt,
+      send_to: id,
+      banner_id: "home_tobacco",
+      ...promo,
+      items: basket.items.map((item) => ({ ...item, ...promo }))
+    }
+  ]);
+});
+
+test("new pages and existing tabs use the latest origin-wide click only in its GA session", async () => {
+  const shared = origin();
+  const first = openTab({ shared });
+  const second = openTab({ shared });
+  first.trackPromotionClick("home_hookah");
+  second.trackPromotionClick("home_accessory");
+  second.session(0, "400");
+  first.session(0, 400);
+  await setImmediate();
+  const reloaded = openTab({ shared });
+  for (const tab of [first, reloaded])
+    tab.trackCommerceEvent("purchase", receipt);
+  first.session(1, 400);
+  reloaded.session(0, 401);
+  await setImmediate();
+  assert.equal(first.events("purchase")[0].banner_id, "home_accessory");
+  assert.deepEqual(reloaded.events("purchase"), [{ ...receipt, send_to: id }]);
+});
+
+test("a pending click from another tab survives a later click during an earlier checkout", async () => {
+  const shared = origin();
+  const source = openTab({ shared });
+  const checkout = openTab({ shared });
+  source.trackPromotionClick("home_tobacco");
+  checkout.trackCommerceEvent("begin_checkout", {
+    ...basket,
+    checkout_entry: "direct"
+  });
+  checkout.session(0, 44);
+  source.trackPromotionClick("home_accessory");
+  source.session(1, 44);
+  source.session(0, 44);
+  await setImmediate();
+  assert.equal(checkout.events("begin_checkout")[0]?.banner_id, "home_tobacco");
+});
+
+test("replacing a confirmed click in another tab while checkout reads it preserves the preceding promotion", async () => {
+  const shared = origin();
+  const source = openTab({ shared });
+  const checkout = openTab({ shared });
+  source.trackPromotionClick("home_hookah");
+  source.session(0, "000105");
+  await setImmediate();
+  const storage = checkout.win.localStorage;
+  const read = storage.getItem;
+  storage.getItem = (key) => {
+    const value = read(key);
+    storage.getItem = read;
+    source.trackPromotionClick("home_tobacco");
+    return value;
+  };
+  checkout.trackCommerceEvent("purchase", receipt);
+  checkout.session(0, 105);
+  await setImmediate();
+  assert.equal(checkout.events("purchase")[0]?.banner_id, "home_hookah");
+});
+
+test("an unanswered session lookup falls back once, including when leaving the page", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  for (const leaving of [false, true]) {
+    const tab = openTab();
+    tab.trackPromotionClick("home_hookah");
+    tab.trackCommerceEvent("purchase", receipt);
+    if (leaving) tab.win.dispatchEvent(new Event("pagehide"));
+    else t.mock.timers.tick(2000);
+    assert.deepEqual(tab.events("purchase"), [{ ...receipt, send_to: id }]);
+    tab.session(0, 113);
+    tab.session(1, 113);
+    t.mock.timers.tick(2000);
+    await setImmediate();
+    assert.equal(tab.events("purchase").length, 1);
+  }
+});
+
+test("a suspended tab cannot apply session confirmations that arrive after the deadline", async (t) => {
+  t.mock.timers.enable({ apis: ["Date", "setTimeout"], now: 100 });
+  const tab = openTab();
+  tab.trackPromotionClick("home_hookah");
+  tab.trackCommerceEvent("purchase", receipt);
+  t.mock.timers.setTime(2200);
+  tab.session(0, 100);
+  tab.session(1, 100);
+  await setImmediate();
+  assert.deepEqual(tab.events("purchase"), [{ ...receipt, send_to: id }]);
+});
+
+test("missing session IDs cannot match and throwing SDK calls leave commerce usable", async () => {
+  const tab = openTab();
+  tab.trackPromotionClick("home_hookah");
+  tab.trackCommerceEvent("purchase", receipt);
+  tab.session(0, undefined);
+  tab.session(1, " ");
+  await setImmediate();
+  assert.deepEqual(tab.events("purchase"), [{ ...receipt, send_to: id }]);
+  const queue = tab.win.gtag;
+  tab.win.gtag = function (...args) {
+    if (args[0] === "get") throw new Error("SDK unavailable");
+    queue(...args);
+  };
+  tab.trackCommerceEvent("purchase", { ...receipt, transaction_id: "75" });
+  await setImmediate();
+  assert.equal(tab.events("purchase")[1]?.transaction_id, "75");
+  tab.win.gtag = () => {
+    throw new Error("Tag blocked");
+  };
+  assert.doesNotThrow(() => {
+    tab.trackPromotionClick("home_accessory");
+    tab.trackCommerceEvent("purchase", receipt);
+  });
+});
+
+test("blocked storage still permits confirmed attribution in the current document", async () => {
+  const tab = openTab({ blockedStorage: true });
+  tab.trackPromotionClick("home_accessory");
+  tab.trackCommerceEvent("purchase", receipt);
+  tab.session(0, "42");
+  tab.session(1, 42);
+  await setImmediate();
+  assert.equal(tab.events("purchase")[0].banner_id, "home_accessory");
+});
+
+test("SSR, the development gate and a missing measurement ID safely skip tracking", () => {
+  for (const options of [
+    { ssr: true },
+    { env: { NEXT_PUBLIC_NODE_ENV: "dev" } },
+    { env: { NEXT_PUBLIC_MEASUREMENT_ID: "" } }
+  ]) {
+    const tab = openTab(options);
+    tab.trackPromotionClick("home_tobacco");
+    tab.trackCommerceEvent("purchase", receipt);
+    if (!options.ssr) {
+      tab.mountTag();
+      assert.deepEqual(tab.scripts, []);
+    }
+    assert.deepEqual(tab.calls(), []);
+  }
+});

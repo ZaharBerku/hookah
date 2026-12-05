@@ -138,9 +138,9 @@ const NavList: FC<NavListProps> = ({
 
 const Sidebar: FC<SidebarProps> = observer(({ isCloseBanner }) => {
   const [selectItem, setSelectItem] = useState<NavListType | null>(null);
-  const t = useTranslations("Nav");
+  const t = useTranslations();
   const tA11y = useTranslations("A11y");
-  const navList = t.raw("menu");
+  const navList = t.raw("Nav.menu");
   const [open, setOpen] = useState<boolean>(false);
   const { banner } = useStores();
   const menuId = useId();

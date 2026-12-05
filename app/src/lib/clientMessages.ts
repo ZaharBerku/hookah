@@ -19,7 +19,7 @@ export const CLIENT_MESSAGE_PATHS = [
   "Home.Main.Sections",
   "ModalDeleteProductFromCart",
   "ModalProductAddToCart",
-  "Nav",
+  "Nav.menu",
   "OrderAmount",
   "Pagination",
   "Product",

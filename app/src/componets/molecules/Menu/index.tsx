@@ -118,7 +118,7 @@ const FullList: FC<ItemsProps> = ({
 
 const Menu: FC<MenuProps> = ({ classes, closed, handleClose }) => {
   const [isReset, setIsReset] = useState(false);
-  const t = useTranslations("Nav");
+  const t = useTranslations();
 
   const handleMouseLeave = () => {
     setIsReset(true);
@@ -138,7 +138,7 @@ const Menu: FC<MenuProps> = ({ classes, closed, handleClose }) => {
       )}
     >
       <FullList
-        list={t.raw("menu")}
+        list={t.raw("Nav.menu")}
         className={classes?.list}
         isReset={isReset || Boolean(closed)}
         handleClose={handleClose}

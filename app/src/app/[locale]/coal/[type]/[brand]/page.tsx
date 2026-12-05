@@ -124,7 +124,6 @@ export async function generateMetadata({
   if (!data.brands?.data?.length) notFound();
   const brand = data.brands.data?.at(0)?.attributes;
   const image = replaceS3WithCDN(brand.logo?.data?.attributes?.url);
-  const type = checkImageFormat(image);
   const t = await getTranslations({
     locale,
     namespace: "Coal.Brands"
@@ -159,7 +158,7 @@ export async function generateMetadata({
       images: [
         {
           url: image,
-          type: `image/${type}`,
+          type: checkImageFormat(image),
           width: 200,
           height: 200,
           secureUrl: image

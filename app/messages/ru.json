@@ -2554,6 +2554,90 @@
             ]
           }
         }
+      },
+      "vydelky-dlia-tiutiunu": {
+        "Metadata": {
+          "title": "Вилки для табака | Hookah Store",
+          "description": "Вилки для подготовки табака к укладке в чашу. Сравните модели с шилом и лопаткой, длину и доступные цвета."
+        },
+        "title": "Вилки для табака",
+        "faq": [
+          {
+            "title": "У каких вилок есть шило?",
+            "subtitle": "У Hornet Black, AROMA и YAHYA с одного конца расположены зубцы, а другой конец заострён. Шилом можно прокалывать фольгу."
+          },
+          {
+            "title": "Чем отличается Embery Fork?",
+            "subtitle": "На противоположном от зубцов конце расположена тонкая лопатка. Ею можно разровнять табак в чаше."
+          },
+          {
+            "title": "Какой длины вилки в этой категории?",
+            "subtitle": "Самая короткая модель — Embery Fork длиной 14 см. Длина GRAMM Fork — 15 см, YAHYA — 16 см, AROMA — 16,5 см, Hornet Black — 17 см."
+          }
+        ],
+        "Brands": {
+          "description": "{slug, select, aroma {Чёрная вилка-шило AROMA длиной 16,5 см. На фото видны три зубца, заострённый конец и вырезанная в ручке надпись.} embery {Embery Fork длиной 14 см с геометрической гравировкой и лопаткой для табака. В каталоге есть золотой, чёрный и серебристый варианты.} gramm {GRAMM Fork длиной 15 см с тремя зубцами из нержавеющей стали и чёрной ручкой с гравировкой.} hornet {Hornet Black длиной 17 см с чёрной цилиндрической ручкой и тремя металлическими зубцами для подготовки табака.} yahya {Вилки YAHYA длиной 16 см с витой ручкой и шилом. У золотистого, бронзового и серебристого вариантов отдельные фотографии.} other {Вилки для табака {name}.}}",
+          "aroma": {
+            "Metadata": {
+              "title": "Вилка-шило AROMA для кальяна | Hookah Store"
+            },
+            "title": "Вилка-шило AROMA для кальяна",
+            "faq": [
+              {
+                "title": "Как узнать вилку AROMA?",
+                "subtitle": "На плоской чёрной ручке вырезано название бренда."
+              }
+            ]
+          },
+          "embery": {
+            "Metadata": {
+              "title": "Вилки Embery Fork для табака | Hookah Store"
+            },
+            "title": "Вилки Embery Fork для табака",
+            "faq": [
+              {
+                "title": "Из какого материала изготовлена Embery Fork?",
+                "subtitle": "Из нержавеющей стали. На ручке есть геометрический узор."
+              }
+            ]
+          },
+          "gramm": {
+            "Metadata": {
+              "title": "Вилка GRAMM Fork для кальяна | Hookah Store"
+            },
+            "title": "Вилка GRAMM Fork для кальяна",
+            "faq": [
+              {
+                "title": "Какая ручка у модели GRAMM Fork?",
+                "subtitle": "На рельефную чёрную ручку нанесена лазерная гравировка."
+              }
+            ]
+          },
+          "hornet": {
+            "Metadata": {
+              "title": "Вилка Hornet Black для табака | Hookah Store"
+            },
+            "title": "Вилка Hornet Black для табака",
+            "faq": [
+              {
+                "title": "Какой длины Hornet Black?",
+                "subtitle": "Общая длина вилки с ручкой — 17 см."
+              }
+            ]
+          },
+          "yahya": {
+            "Metadata": {
+              "title": "Вилки-шила YAHYA для табака | Hookah Store"
+            },
+            "title": "Вилки-шила YAHYA для табака",
+            "faq": [
+              {
+                "title": "Чем отличаются варианты YAHYA?",
+                "subtitle": "Цветом металлической поверхности. Длина всех трёх вариантов одинакова — 16 см."
+              }
+            ]
+          }
+        }
       }
     },
     "Brands": {
@@ -3147,6 +3231,32 @@
                 "link": "/accessory/pidsvitky-dlia-kalianu/yahya"
               }
             ]
+          },
+          {
+            "name": "Вилки для табака",
+            "link": "/accessory/vydelky-dlia-tiutiunu",
+            "list": [
+              {
+                "name": "AROMA",
+                "link": "/accessory/vydelky-dlia-tiutiunu/aroma"
+              },
+              {
+                "name": "Embery",
+                "link": "/accessory/vydelky-dlia-tiutiunu/embery"
+              },
+              {
+                "name": "GRAMM",
+                "link": "/accessory/vydelky-dlia-tiutiunu/gramm"
+              },
+              {
+                "name": "Hornet",
+                "link": "/accessory/vydelky-dlia-tiutiunu/hornet"
+              },
+              {
+                "name": "YAHYA",
+                "link": "/accessory/vydelky-dlia-tiutiunu/yahya"
+              }
+            ]
           }
         ]
       }
@@ -3347,7 +3457,8 @@
     "rozpaliuvachi-dlia-vuhillia": "Разжигатели для угля",
     "shchitky-ta-ochyshchuvachi": "Щётки и очистители",
     "sumky-dlia-kalianu": "Сумки для кальяна",
-    "pidsvitky-dlia-kalianu": "Подсветки для кальяна"
+    "pidsvitky-dlia-kalianu": "Подсветки для кальяна",
+    "vydelky-dlia-tiutiunu": "Вилки для табака"
   },
   "Availability": {
     "isHave": "В наличии",

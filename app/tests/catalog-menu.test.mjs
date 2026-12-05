@@ -53,7 +53,7 @@ const hrefs = (html) =>
 
 test("the menu holds every catalog link and shows only the top level", () => {
   const html = renderToStaticMarkup(React.createElement(Menu, {}));
-  assert.equal(allLinks.length, 100);
+  assert.equal(allLinks.length, 106);
   assert.deepEqual([...hrefs(html)].sort(), [...allLinks].sort());
   const visibleLists = html.match(/<ul(?![^>]*\bhidden)[^>]*>/g) ?? [];
   assert.equal(visibleLists.length, 1);
@@ -72,7 +72,7 @@ test("the catalog is rendered on mobile too, hidden by its CSS class", () => {
   );
   const html = renderToStaticMarkup(React.createElement(MobileCatalog));
   assert.match(html, /class="[^"]*\bhidden md:block/);
-  assert.equal(hrefs(html).length, 100);
+  assert.equal(hrefs(html).length, 106);
   stubs["@/hooks"].useMediaQuery = () => false;
 });
 
@@ -139,6 +139,13 @@ test("the static catalog menu lists both mouthpiece types in both locales", () =
 });
 
 const accessoryBrandMenus = {
+  "shchitky-ta-ochyshchuvachi": [
+    "aroma",
+    "hornet",
+    "schmand-weg",
+    "unltd",
+    "yahya"
+  ],
   "koshyky-dlia-vuhillia": ["hornet", "yahya"],
   "rozpaliuvachi-dlia-vuhillia": [
     "boko",
@@ -171,3 +178,35 @@ for (const [type, brands] of Object.entries(accessoryBrandMenus)) {
     }
   });
 }
+
+test("cleaning brands have distinct translated descriptions in both locales", () => {
+  const { createTranslator } = appRequire("next-intl");
+  const type = "shchitky-ta-ochyshchuvachi";
+  const examples = {
+    aroma: "50",
+    hornet: "48",
+    "schmand-weg": "89184",
+    unltd: "500",
+    yahya: "47013"
+  };
+  for (const locale of ["uk", "ru"]) {
+    const messages = JSON.parse(
+      readFileSync(new URL(`../messages/${locale}.json`, import.meta.url))
+    );
+    const t = createTranslator({
+      locale,
+      messages,
+      namespace: `Accessory.Types.${type}.Brands`,
+      onError(error) {
+        throw error;
+      }
+    });
+    for (const [slug, detail] of Object.entries(examples)) {
+      const description = t("description", {
+        name: slug,
+        slug: slug.replace(/-/g, "_")
+      });
+      assert.ok(description.includes(detail), `${locale} ${slug}`);
+    }
+  }
+});

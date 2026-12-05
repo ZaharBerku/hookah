@@ -2506,6 +2506,54 @@
             ]
           }
         }
+      },
+      "pidsvitky-dlia-kalianu": {
+        "Metadata": {
+          "title": "Підсвітки для кальяну | Hookah Store",
+          "description": "Порівняйте підставку Hornet 10LED діаметром 25 см і круглий модуль YAHYA з пультом для колб з окремим відсіком."
+        },
+        "title": "Підсвітки для кальяну",
+        "faq": [
+          {
+            "title": "Чим відрізняються підсвітки Hornet і YAHYA?",
+            "subtitle": "Hornet — підставка, на яку ставлять кальян. Модуль YAHYA вставляють у відсік для підсвітки на дні колби."
+          },
+          {
+            "title": "Як визначити, чи підійде підсвітка YAHYA до колби?",
+            "subtitle": "Перевірте, чи передбачено в колбі відсік для модуля. Плоского дна без такого відсіку для встановлення YAHYA недостатньо."
+          },
+          {
+            "title": "Яке місце займає підставка Hornet?",
+            "subtitle": "Діаметр основи — 25 см, висота — 2,5 см."
+          }
+        ],
+        "Brands": {
+          "description": "{slug, select, hornet {Кругла підставка Hornet 10LED діаметром 25 см. Світлові елементи по краю основи спрямовують промені вгору навколо колби.} yahya {Модуль YAHYA на 10 діодів із пультом і 15 режимами для колб із відсіком під підсвітку. Живлення — від трьох батарейок AAA.} other {Підсвітки для кальяну {name}.}}",
+          "hornet": {
+            "Metadata": {
+              "title": "Підставка з підсвіткою Hornet 10LED | Hookah Store"
+            },
+            "title": "Підставка з підсвіткою Hornet 10LED",
+            "faq": [
+              {
+                "title": "Як виглядає світло Hornet 10LED?",
+                "subtitle": "Підставка формує десять окремих променів. На фото увімкненої моделі видно червоне світло."
+              }
+            ]
+          },
+          "yahya": {
+            "Metadata": {
+              "title": "Підсвітка YAHYA LED під колбу | Hookah Store"
+            },
+            "title": "Підсвітка YAHYA LED під колбу",
+            "faq": [
+              {
+                "title": "Які батарейки потрібні для YAHYA LED?",
+                "subtitle": "Для самої підсвітки потрібні три батарейки типу AAA."
+              }
+            ]
+          }
+        }
       }
     },
     "Brands": {
@@ -3085,6 +3133,20 @@
                 "link": "/accessory/sumky-dlia-kalianu/yahya"
               }
             ]
+          },
+          {
+            "name": "Підсвітки для кальяну",
+            "link": "/accessory/pidsvitky-dlia-kalianu",
+            "list": [
+              {
+                "name": "Hornet",
+                "link": "/accessory/pidsvitky-dlia-kalianu/hornet"
+              },
+              {
+                "name": "YAHYA",
+                "link": "/accessory/pidsvitky-dlia-kalianu/yahya"
+              }
+            ]
           }
         ]
       }
@@ -3284,7 +3346,8 @@
     "koshyky-dlia-vuhillia": "Кошики для вугілля",
     "rozpaliuvachi-dlia-vuhillia": "Розпалювачі для вугілля",
     "shchitky-ta-ochyshchuvachi": "Щітки та очищувачі",
-    "sumky-dlia-kalianu": "Сумки для кальяну"
+    "sumky-dlia-kalianu": "Сумки для кальяну",
+    "pidsvitky-dlia-kalianu": "Підсвітки для кальяну"
   },
   "Availability": {
     "isHave": "В наявності",

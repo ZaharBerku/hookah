@@ -53,7 +53,7 @@ const hrefs = (html) =>
 
 test("the menu holds every catalog link and shows only the top level", () => {
   const html = renderToStaticMarkup(React.createElement(Menu, {}));
-  assert.equal(allLinks.length, 106);
+  assert.equal(allLinks.length, 111);
   assert.deepEqual([...hrefs(html)].sort(), [...allLinks].sort());
   const visibleLists = html.match(/<ul(?![^>]*\bhidden)[^>]*>/g) ?? [];
   assert.equal(visibleLists.length, 1);
@@ -72,7 +72,7 @@ test("the catalog is rendered on mobile too, hidden by its CSS class", () => {
   );
   const html = renderToStaticMarkup(React.createElement(MobileCatalog));
   assert.match(html, /class="[^"]*\bhidden md:block/);
-  assert.equal(hrefs(html).length, 106);
+  assert.equal(hrefs(html).length, 111);
   stubs["@/hooks"].useMediaQuery = () => false;
 });
 
@@ -139,6 +139,7 @@ test("the static catalog menu lists both mouthpiece types in both locales", () =
 });
 
 const accessoryBrandMenus = {
+  "sumky-dlia-kalianu": ["embery", "hornet", "karma", "yahya"],
   "shchitky-ta-ochyshchuvachi": [
     "aroma",
     "hornet",

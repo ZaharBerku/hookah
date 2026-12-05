@@ -59,7 +59,7 @@ const FullList: FC<ItemsProps> = ({
         onMouseEnter={handleMouseEnterList}
         hidden={hidden}
         className={cx(
-          "w-full py-4 px-6",
+          "w-full py-4 px-6 overflow-y-auto overscroll-contain",
           { "border-r": Boolean(selectItem?.list) },
           className
         )}
@@ -118,7 +118,7 @@ const FullList: FC<ItemsProps> = ({
 
 const Menu: FC<MenuProps> = ({ classes, closed, handleClose }) => {
   const [isReset, setIsReset] = useState(false);
-  const t = useTranslations("Nav");
+  const t = useTranslations();
 
   const handleMouseLeave = () => {
     setIsReset(true);
@@ -138,7 +138,7 @@ const Menu: FC<MenuProps> = ({ classes, closed, handleClose }) => {
       )}
     >
       <FullList
-        list={t.raw("menu")}
+        list={t.raw("Nav.menu")}
         className={classes?.list}
         isReset={isReset || Boolean(closed)}
         handleClose={handleClose}

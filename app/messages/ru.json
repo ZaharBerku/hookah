@@ -2434,6 +2434,78 @@
             ]
           }
         }
+      },
+      "sumky-dlia-kalianu": {
+        "Metadata": {
+          "title": "Сумки для кальяна | Hookah Store",
+          "description": "Сумки для кальяна Embery, Hornet, Karma и YAHYA. Сравните размеры прямоугольных сумок, высокой сумки Karma и рюкзака Hornet Eco-leather."
+        },
+        "title": "Сумки для кальяна",
+        "faq": [
+          {
+            "title": "Какие размеры у сумок Small?",
+            "subtitle": "У Hornet Small и YAHYA Small одинаковые габариты — 28 см в длину, 17 см в ширину и 18 см в высоту."
+          },
+          {
+            "title": "Какие модели можно носить вертикально?",
+            "subtitle": "Высота рюкзака Hornet Eco-leather — 55 см, диаметр — 22 см. Сумка Karma выше и шире — 72 см в высоту и 28 см в диаметре."
+          },
+          {
+            "title": "Чем MiniMONO Big Bag отличается от другой сумки Embery?",
+            "subtitle": "У MiniMONO Big Bag глубина 30 см и высота 32 см. У другой модели Embery глубина 18 см и высота 25 см."
+          }
+        ],
+        "Brands": {
+          "description": "{slug, select, embery {Две сумки Embery украинского производства: компактная модель высотой 25 см и MiniMONO Big Bag высотой 32 см.} hornet {Сумки Hornet Small и Big с внутренними перегородками и рюкзак Eco-leather с плечевыми лямками. Габариты указаны для каждой модели.} karma {Чёрная сумка Karma украинского производства высотой 72 см и диаметром 28 см. На фото показаны крепления для деталей кальяна.} yahya {Две прямоугольные сумки YAHYA для кальяна: версия Small высотой 18 см и модель высотой 21,5 см со съёмным ремнём.} other {Сумки для кальяна {name}.}}",
+          "embery": {
+            "Metadata": {
+              "title": "Сумки Embery для кальяна | Hookah Store"
+            },
+            "title": "Сумки Embery для кальяна",
+            "faq": [
+              {
+                "title": "Какова ширина сумок Embery?",
+                "subtitle": "Ширина MiniMONO Big Bag — 22 см, а модели высотой 25 см — 23 см."
+              }
+            ]
+          },
+          "hornet": {
+            "Metadata": {
+              "title": "Сумки и рюкзаки Hornet для кальяна | Hookah Store"
+            },
+            "title": "Сумки и рюкзаки Hornet для кальяна",
+            "faq": [
+              {
+                "title": "Насколько Big шире Small?",
+                "subtitle": "Ширина Hornet Big — 21 см, а Small — 17 см. Разница составляет 4 см."
+              }
+            ]
+          },
+          "karma": {
+            "Metadata": {
+              "title": "Сумка Karma для кальяна | Hookah Store"
+            },
+            "title": "Сумка Karma для кальяна",
+            "faq": [
+              {
+                "title": "Как размещаются детали в сумке Karma?",
+                "subtitle": "Сумка разворачивается, открывая отдельные места для шахты и мундштука и крепление для колбы."
+              }
+            ]
+          },
+          "yahya": {
+            "Metadata": {
+              "title": "Сумки YAHYA для кальяна | Hookah Store"
+            },
+            "title": "Сумки YAHYA для кальяна",
+            "faq": [
+              {
+                "title": "Как отличить эти две сумки YAHYA по размерам?",
+                "subtitle": "Ширина Small — 17 см, а более широкой модели — 21 см. Их длина почти одинакова — 28 и 28,5 см соответственно."
+              }
+            ]
+          }
+        }
       }
     },
     "Brands": {
@@ -2991,6 +3063,28 @@
                 "link": "/accessory/shchitky-ta-ochyshchuvachi/unltd"
               }
             ]
+          },
+          {
+            "name": "Сумки для кальяна",
+            "link": "/accessory/sumky-dlia-kalianu",
+            "list": [
+              {
+                "name": "Embery",
+                "link": "/accessory/sumky-dlia-kalianu/embery"
+              },
+              {
+                "name": "Hornet",
+                "link": "/accessory/sumky-dlia-kalianu/hornet"
+              },
+              {
+                "name": "Karma",
+                "link": "/accessory/sumky-dlia-kalianu/karma"
+              },
+              {
+                "name": "YAHYA",
+                "link": "/accessory/sumky-dlia-kalianu/yahya"
+              }
+            ]
           }
         ]
       }
@@ -3189,7 +3283,8 @@
     "accessory": "Аксессуары",
     "koshyky-dlia-vuhillia": "Корзины для угля",
     "rozpaliuvachi-dlia-vuhillia": "Разжигатели для угля",
-    "shchitky-ta-ochyshchuvachi": "Щётки и очистители"
+    "shchitky-ta-ochyshchuvachi": "Щётки и очистители",
+    "sumky-dlia-kalianu": "Сумки для кальяна"
   },
   "Availability": {
     "isHave": "В наличии",

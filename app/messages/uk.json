@@ -2434,6 +2434,78 @@
             ]
           }
         }
+      },
+      "sumky-dlia-kalianu": {
+        "Metadata": {
+          "title": "Сумки для кальяну | Hookah Store",
+          "description": "Сумки для кальяну Embery, Hornet, Karma та YAHYA. Порівняйте розміри прямокутних сумок, високої сумки Karma та рюкзака Hornet Eco-leather."
+        },
+        "title": "Сумки для кальяну",
+        "faq": [
+          {
+            "title": "Які розміри мають сумки Small?",
+            "subtitle": "Моделі Hornet Small і YAHYA Small мають однакові габарити — 28 см завдовжки, 17 см завширшки та 18 см заввишки."
+          },
+          {
+            "title": "Які моделі можна носити вертикально?",
+            "subtitle": "Рюкзак Hornet Eco-leather має висоту 55 см і діаметр 22 см. Сумка Karma вища й ширша — 72 см заввишки та 28 см у діаметрі."
+          },
+          {
+            "title": "Чим MiniMONO Big Bag відрізняється від іншої сумки Embery?",
+            "subtitle": "У MiniMONO Big Bag глибина 30 см і висота 32 см. Інша модель Embery має глибину 18 см і висоту 25 см."
+          }
+        ],
+        "Brands": {
+          "description": "{slug, select, embery {Дві сумки Embery українського виробництва: компактна модель заввишки 25 см і MiniMONO Big Bag заввишки 32 см.} hornet {Сумки Hornet Small і Big із внутрішніми перегородками та рюкзак Eco-leather із плечовими лямками. Габарити вказано для кожної моделі.} karma {Чорна сумка Karma українського виробництва заввишки 72 см і діаметром 28 см. На фото показано кріплення для деталей кальяну.} yahya {Дві прямокутні сумки YAHYA для кальяну: версія Small заввишки 18 см і модель заввишки 21,5 см зі знімним ременем.} other {Сумки для кальяну {name}.}}",
+          "embery": {
+            "Metadata": {
+              "title": "Сумки Embery для кальяну | Hookah Store"
+            },
+            "title": "Сумки Embery для кальяну",
+            "faq": [
+              {
+                "title": "Яка ширина сумок Embery?",
+                "subtitle": "Ширина MiniMONO Big Bag — 22 см, а моделі заввишки 25 см — 23 см."
+              }
+            ]
+          },
+          "hornet": {
+            "Metadata": {
+              "title": "Сумки та рюкзаки Hornet для кальяну | Hookah Store"
+            },
+            "title": "Сумки та рюкзаки Hornet для кальяну",
+            "faq": [
+              {
+                "title": "Наскільки Big ширша за Small?",
+                "subtitle": "Ширина Hornet Big — 21 см, а Small — 17 см. Різниця становить 4 см."
+              }
+            ]
+          },
+          "karma": {
+            "Metadata": {
+              "title": "Сумка Karma для кальяну | Hookah Store"
+            },
+            "title": "Сумка Karma для кальяну",
+            "faq": [
+              {
+                "title": "Як розміщуються деталі в сумці Karma?",
+                "subtitle": "Сумка розгортається, відкриваючи окремі місця для шахти й мундштука та кріплення для колби."
+              }
+            ]
+          },
+          "yahya": {
+            "Metadata": {
+              "title": "Сумки YAHYA для кальяну | Hookah Store"
+            },
+            "title": "Сумки YAHYA для кальяну",
+            "faq": [
+              {
+                "title": "Як відрізнити ці дві сумки YAHYA за розмірами?",
+                "subtitle": "Ширина Small — 17 см, а ширшої моделі — 21 см. Їхня довжина майже однакова — 28 та 28,5 см відповідно."
+              }
+            ]
+          }
+        }
       }
     },
     "Brands": {
@@ -2991,6 +3063,28 @@
                 "link": "/accessory/shchitky-ta-ochyshchuvachi/unltd"
               }
             ]
+          },
+          {
+            "name": "Сумки для кальяну",
+            "link": "/accessory/sumky-dlia-kalianu",
+            "list": [
+              {
+                "name": "Embery",
+                "link": "/accessory/sumky-dlia-kalianu/embery"
+              },
+              {
+                "name": "Hornet",
+                "link": "/accessory/sumky-dlia-kalianu/hornet"
+              },
+              {
+                "name": "Karma",
+                "link": "/accessory/sumky-dlia-kalianu/karma"
+              },
+              {
+                "name": "YAHYA",
+                "link": "/accessory/sumky-dlia-kalianu/yahya"
+              }
+            ]
           }
         ]
       }
@@ -3189,7 +3283,8 @@
     "accessory": "Аксесуари",
     "koshyky-dlia-vuhillia": "Кошики для вугілля",
     "rozpaliuvachi-dlia-vuhillia": "Розпалювачі для вугілля",
-    "shchitky-ta-ochyshchuvachi": "Щітки та очищувачі"
+    "shchitky-ta-ochyshchuvachi": "Щітки та очищувачі",
+    "sumky-dlia-kalianu": "Сумки для кальяну"
   },
   "Availability": {
     "isHave": "В наявності",

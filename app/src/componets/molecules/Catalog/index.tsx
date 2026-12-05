@@ -51,7 +51,7 @@ const Catalog = () => {
             closed={!open || isMobile}
             handleClose={handleClose}
             classes={{
-              wrapper: "absolute top-full mt-2 min-w-74",
+              wrapper: "absolute top-full mt-2 min-w-74 max-h-[calc(100dvh-8rem)]",
               list: "min-w-74"
             }}
           />

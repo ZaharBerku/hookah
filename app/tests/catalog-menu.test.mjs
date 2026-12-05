@@ -53,7 +53,7 @@ const hrefs = (html) =>
 
 test("the menu holds every catalog link and shows only the top level", () => {
   const html = renderToStaticMarkup(React.createElement(Menu, {}));
-  assert.equal(allLinks.length, 93);
+  assert.equal(allLinks.length, 100);
   assert.deepEqual([...hrefs(html)].sort(), [...allLinks].sort());
   const visibleLists = html.match(/<ul(?![^>]*\bhidden)[^>]*>/g) ?? [];
   assert.equal(visibleLists.length, 1);
@@ -72,7 +72,7 @@ test("the catalog is rendered on mobile too, hidden by its CSS class", () => {
   );
   const html = renderToStaticMarkup(React.createElement(MobileCatalog));
   assert.match(html, /class="[^"]*\bhidden md:block/);
-  assert.equal(hrefs(html).length, 93);
+  assert.equal(hrefs(html).length, 100);
   stubs["@/hooks"].useMediaQuery = () => false;
 });
 
@@ -138,23 +138,36 @@ test("the static catalog menu lists both mouthpiece types in both locales", () =
   }
 });
 
-test("coal basket navigation matches the localized catalog", () => {
-  const type = "koshyky-dlia-vuhillia";
-  for (const locale of ["uk", "ru"]) {
-    const messages = JSON.parse(
-      readFileSync(new URL(`../messages/${locale}.json`, import.meta.url))
-    );
-    const accessories = messages.Nav.menu.find(
-      ({ link }) => link === "/accessory"
-    );
-    const baskets = accessories.list.find(
-      ({ link }) => link === `/accessory/${type}`
-    );
-    assert.equal(baskets.name, messages.Breadcrumb[type]);
-    assert.equal(baskets.name, messages.Accessory.Types[type].title);
-    assert.deepEqual(baskets.list.map(({ link }) => link).sort(), [
-      `/accessory/${type}/hornet`,
-      `/accessory/${type}/yahya`
-    ]);
-  }
-});
+const accessoryBrandMenus = {
+  "koshyky-dlia-vuhillia": ["hornet", "yahya"],
+  "rozpaliuvachi-dlia-vuhillia": [
+    "boko",
+    "embery",
+    "hornet",
+    "torch",
+    "vida",
+    "yahya"
+  ]
+};
+
+for (const [type, brands] of Object.entries(accessoryBrandMenus)) {
+  test(`the ${type} menu matches the localized category and brands`, () => {
+    for (const locale of ["uk", "ru"]) {
+      const messages = JSON.parse(
+        readFileSync(new URL(`../messages/${locale}.json`, import.meta.url))
+      );
+      const accessories = messages.Nav.menu.find(
+        ({ link }) => link === "/accessory"
+      );
+      const group = accessories.list.find(
+        ({ link }) => link === `/accessory/${type}`
+      );
+      assert.equal(group.name, messages.Breadcrumb[type]);
+      assert.equal(group.name, messages.Accessory.Types[type].title);
+      assert.deepEqual(
+        group.list.map(({ link }) => link).sort(),
+        brands.map((brand) => `/accessory/${type}/${brand}`)
+      );
+    }
+  });
+}

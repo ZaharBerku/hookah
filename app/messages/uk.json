@@ -2682,6 +2682,62 @@
             ]
           }
         }
+      },
+      "shyla-dlia-kalianu": {
+        "title": "Шила для кальяну",
+        "Metadata": {
+          "title": "Шила для кальяну | Hookah Store",
+          "description": "Шила Hornet, GRAMM та YAHYA довжиною 11 і 17,5 см. У каталозі є моделі з пружинною ручкою та з чохлом."
+        },
+        "faq": [
+          {
+            "title": "Які шила завдовжки 11 см?",
+            "subtitle": "Hornet Spring та GRAMM Awl 2.0 мають довжину 11 см."
+          },
+          {
+            "title": "Яке шило продається з чохлом?",
+            "subtitle": "До золотистого YAHYA Skull завдовжки 17,5 см входить чохол."
+          }
+        ],
+        "Brands": {
+          "description": "{slug, select, hornet {Сріблясте металеве шило Hornet Spring має ручку у формі пружини та довжину 11 см.} gramm {Чорна модель GRAMM Awl 2.0 українського виробництва завдовжки 11 см.} yahya {Золотисте шило YAHYA Skull виготовлено з металевого сплаву. Довжина 17,5 см, у комплекті є чохол.} other {Шила для кальяну {name}.}}",
+          "hornet": {
+            "title": "Шило Hornet Spring",
+            "Metadata": {
+              "title": "Шило Hornet Spring | Hookah Store"
+            },
+            "faq": [
+              {
+                "title": "З чого зроблено Hornet Spring?",
+                "subtitle": "Постачальник зазначає метал."
+              }
+            ]
+          },
+          "gramm": {
+            "title": "Шило GRAMM Awl 2.0",
+            "Metadata": {
+              "title": "Шило GRAMM Awl 2.0 | Hookah Store"
+            },
+            "faq": [
+              {
+                "title": "Якого кольору GRAMM Awl 2.0?",
+                "subtitle": "У каталозі представлено модель із чорною ручкою."
+              }
+            ]
+          },
+          "yahya": {
+            "title": "Шило YAHYA Skull",
+            "Metadata": {
+              "title": "Шило YAHYA Skull | Hookah Store"
+            },
+            "faq": [
+              {
+                "title": "Якої довжини YAHYA Skull?",
+                "subtitle": "Загальна довжина шила становить 17,5 см."
+              }
+            ]
+          }
+        }
       }
     },
     "Brands": {
@@ -3315,6 +3371,24 @@
                 "link": "/accessory/kovpaky-dlia-kalianu/hornet"
               }
             ]
+          },
+          {
+            "name": "Шила для кальяну",
+            "link": "/accessory/shyla-dlia-kalianu",
+            "list": [
+              {
+                "name": "GRAMM",
+                "link": "/accessory/shyla-dlia-kalianu/gramm"
+              },
+              {
+                "name": "Hornet",
+                "link": "/accessory/shyla-dlia-kalianu/hornet"
+              },
+              {
+                "name": "YAHYA",
+                "link": "/accessory/shyla-dlia-kalianu/yahya"
+              }
+            ]
           }
         ]
       }
@@ -3517,7 +3591,8 @@
     "sumky-dlia-kalianu": "Сумки для кальяну",
     "pidsvitky-dlia-kalianu": "Підсвітки для кальяну",
     "vydelky-dlia-tiutiunu": "Виделки для тютюну",
-    "kovpaky-dlia-kalianu": "Ковпаки для кальяну"
+    "kovpaky-dlia-kalianu": "Ковпаки для кальяну",
+    "shyla-dlia-kalianu": "Шила для кальяну"
   },
   "Availability": {
     "isHave": "В наявності",

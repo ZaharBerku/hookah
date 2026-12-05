@@ -114,7 +114,7 @@ export async function generateMetadata({
   );
   const { title, description } = await listPageText(locale, searchParams, {
     title: brandTitle,
-    description: t("description", { name: brand?.name })
+    description: t("description", { name: brand?.name, slug: params.brand })
   });
   return {
     title,

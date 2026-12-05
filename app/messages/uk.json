@@ -2338,6 +2338,102 @@
             ]
           }
         }
+      },
+      "shchitky-ta-ochyshchuvachi": {
+        "Metadata": {
+          "title": "Щітки та очищувачі | Hookah Store",
+          "description": "Щітки для шахти й колби, комплекти на дві щітки, спреї та порошок для чищення кальяну. Порівняйте довжину щіток і об’єм флаконів."
+        },
+        "title": "Щітки та очищувачі",
+        "faq": [
+          {
+            "title": "Якої довжини щітки входять у набори?",
+            "subtitle": "У наборі YAHYA щітки на 60 і 30 см, а в Hornet — на 60 і 48 см."
+          },
+          {
+            "title": "У яких об’ємах є спреї для чищення?",
+            "subtitle": "Aroma Clean Mini має об’єм 50 мл. Засіб UNLTD доступний у флаконах на 250 та 500 мл."
+          }
+        ],
+        "Brands": {
+          "description": "{slug, select, aroma {Український спрей Aroma Clean Mini об’ємом 50 мл у флаконі з розпилювачем і ковпачком.} hornet {Щітки Hornet для шахти та колби, конусна щітка з чорною щетиною й набір із двох щіток завдовжки 60 та 48 см.} yahya {Набір YAHYA на 60 і 30 см та окремі щітки для колби. У моделі 47008 пласка ручка, у моделі 47013 — ручка з кільцем.} unltd {Рідкий засіб UNLTD для догляду за деталями кальяну. Два об’єми на вибір — 250 та 500 мл, обидва флакони з розпилювачем.} schmand-weg {Порошковий очищувач Schmand Weg для скляних виробів. Продається в банці з кришкою, артикул постачальника 89184.} other {Щітки та очищувачі {name}.}}",
+          "aroma": {
+            "Metadata": {
+              "title": "Спрей Aroma Clean Mini | Hookah Store"
+            },
+            "title": "Спрей Aroma Clean Mini",
+            "faq": [
+              {
+                "title": "Який об’єм версії Mini?",
+                "subtitle": "У флаконі Aroma Clean Mini 50 мл засобу."
+              }
+            ]
+          },
+          "hornet": {
+            "Metadata": {
+              "title": "Щітки Hornet для кальяну | Hookah Store"
+            },
+            "title": "Щітки Hornet для кальяну",
+            "faq": [
+              {
+                "title": "Яка щітка Hornet призначена для шахти?",
+                "subtitle": "Модель 47006 має вузьку робочу частину й довжину 60 см."
+              }
+            ]
+          },
+          "yahya": {
+            "Metadata": {
+              "title": "Щітки YAHYA для шахти та колби | Hookah Store"
+            },
+            "title": "Щітки YAHYA для шахти та колби",
+            "faq": [
+              {
+                "title": "Як розрізнити дві окремі щітки YAHYA по 30 см?",
+                "subtitle": "Щітка 47008 має білий ворс і пласку чорну ручку. У 47013 синьо-чорний ворс і кільце на ручці."
+              }
+            ]
+          },
+          "schmand-weg": {
+            "Metadata": {
+              "title": "Порошок Schmand Weg для скла | Hookah Store"
+            },
+            "title": "Порошок Schmand Weg для скла",
+            "faq": [
+              {
+                "title": "У якій формі випускається Schmand Weg?",
+                "subtitle": "Це порошок у банці з кришкою."
+              },
+              {
+                "title": "Для якого матеріалу підходить очищувач?",
+                "subtitle": "Schmand Weg підходить для чищення скла."
+              },
+              {
+                "title": "Як знайти порошок у каталозі постачальника?",
+                "subtitle": "Артикул порошку Schmand Weg — 89184."
+              }
+            ]
+          },
+          "unltd": {
+            "Metadata": {
+              "title": "Засоби UNLTD для чищення кальяну | Hookah Store"
+            },
+            "title": "Засоби UNLTD для чищення кальяну",
+            "faq": [
+              {
+                "title": "Які об’єми випускає UNLTD?",
+                "subtitle": "У каталозі є флакони на 250 і 500 мл."
+              },
+              {
+                "title": "Для яких матеріалів призначений засіб?",
+                "subtitle": "Постачальник вказує скло, метал, акрил і силікон."
+              },
+              {
+                "title": "Як наноситься засіб UNLTD?",
+                "subtitle": "Обидва флакони мають розпилювач."
+              }
+            ]
+          }
+        }
       }
     },
     "Brands": {
@@ -2869,6 +2965,32 @@
                 "link": "/accessory/rozpaliuvachi-dlia-vuhillia/torch"
               }
             ]
+          },
+          {
+            "name": "Щітки та очищувачі",
+            "link": "/accessory/shchitky-ta-ochyshchuvachi",
+            "list": [
+              {
+                "name": "AROMA",
+                "link": "/accessory/shchitky-ta-ochyshchuvachi/aroma"
+              },
+              {
+                "name": "Hornet",
+                "link": "/accessory/shchitky-ta-ochyshchuvachi/hornet"
+              },
+              {
+                "name": "YAHYA",
+                "link": "/accessory/shchitky-ta-ochyshchuvachi/yahya"
+              },
+              {
+                "name": "Schmand Weg",
+                "link": "/accessory/shchitky-ta-ochyshchuvachi/schmand-weg"
+              },
+              {
+                "name": "UNLTD",
+                "link": "/accessory/shchitky-ta-ochyshchuvachi/unltd"
+              }
+            ]
           }
         ]
       }
@@ -3066,7 +3188,8 @@
     "tarilki": "Тарілки",
     "accessory": "Аксесуари",
     "koshyky-dlia-vuhillia": "Кошики для вугілля",
-    "rozpaliuvachi-dlia-vuhillia": "Розпалювачі для вугілля"
+    "rozpaliuvachi-dlia-vuhillia": "Розпалювачі для вугілля",
+    "shchitky-ta-ochyshchuvachi": "Щітки та очищувачі"
   },
   "Availability": {
     "isHave": "В наявності",

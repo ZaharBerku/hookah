@@ -2554,6 +2554,90 @@
             ]
           }
         }
+      },
+      "vydelky-dlia-tiutiunu": {
+        "Metadata": {
+          "title": "Виделки для тютюну | Hookah Store",
+          "description": "Виделки для підготовки тютюну до укладання в чашу. Порівняйте моделі з шилом і лопаткою, довжину та доступні кольори."
+        },
+        "title": "Виделки для тютюну",
+        "faq": [
+          {
+            "title": "Які виделки мають шило?",
+            "subtitle": "У AROMA та YAHYA один кінець має зубці, а інший загострений. Шилом можна проколювати фольгу."
+          },
+          {
+            "title": "Чим відрізняється Embery Fork?",
+            "subtitle": "На протилежному від зубців кінці розташована тонка лопатка. Нею можна розрівняти тютюн у чаші."
+          },
+          {
+            "title": "Яка довжина виделок у цій категорії?",
+            "subtitle": "Найкоротша модель — Embery Fork на 14 см. Довжина GRAMM Fork — 15 см, YAHYA — 16 см, AROMA — 16,5 см, Hornet Black — 17 см."
+          }
+        ],
+        "Brands": {
+          "description": "{slug, select, aroma {Чорна виделка-шило AROMA завдовжки 16,5 см. На фото видно три зубці, загострений кінець та вирізаний у ручці напис.} embery {Embery Fork завдовжки 14 см із геометричним гравіюванням і лопаткою для тютюну. Виберіть золотий, чорний або сріблястий варіант.} gramm {GRAMM Fork завдовжки 15 см із трьома зубцями з нержавіючої сталі та чорною ручкою з гравіюванням.} hornet {Hornet Black завдовжки 17 см із чорною циліндричною ручкою та трьома металевими зубцями для підготовки тютюну.} yahya {Виделки YAHYA завдовжки 16 см із витою ручкою й шилом. Золотистий, бронзовий та сріблястий варіанти мають окремі фото.} other {Виделки для тютюну {name}.}}",
+          "aroma": {
+            "Metadata": {
+              "title": "Виделка-шило AROMA для кальяну | Hookah Store"
+            },
+            "title": "Виделка-шило AROMA для кальяну",
+            "faq": [
+              {
+                "title": "Як упізнати виделку AROMA?",
+                "subtitle": "На пласкій чорній ручці вирізано назву бренду."
+              }
+            ]
+          },
+          "embery": {
+            "Metadata": {
+              "title": "Виделки Embery Fork для тютюну | Hookah Store"
+            },
+            "title": "Виделки Embery Fork для тютюну",
+            "faq": [
+              {
+                "title": "З якого матеріалу виготовлена Embery Fork?",
+                "subtitle": "З нержавіючої сталі. На ручці є геометричний візерунок."
+              }
+            ]
+          },
+          "gramm": {
+            "Metadata": {
+              "title": "Виделка GRAMM Fork для кальяну | Hookah Store"
+            },
+            "title": "Виделка GRAMM Fork для кальяну",
+            "faq": [
+              {
+                "title": "Яка ручка в моделі GRAMM Fork?",
+                "subtitle": "Рельєфна чорна ручка має лазерне гравіювання."
+              }
+            ]
+          },
+          "hornet": {
+            "Metadata": {
+              "title": "Виделка Hornet Black для тютюну | Hookah Store"
+            },
+            "title": "Виделка Hornet Black для тютюну",
+            "faq": [
+              {
+                "title": "Якої довжини Hornet Black?",
+                "subtitle": "Загальна довжина виделки з ручкою — 17 см."
+              }
+            ]
+          },
+          "yahya": {
+            "Metadata": {
+              "title": "Виделки-шила YAHYA для тютюну | Hookah Store"
+            },
+            "title": "Виделки-шила YAHYA для тютюну",
+            "faq": [
+              {
+                "title": "Чим відрізняються варіанти YAHYA?",
+                "subtitle": "Кольором металевої поверхні. Довжина всіх трьох варіантів однакова — 16 см."
+              }
+            ]
+          }
+        }
       }
     },
     "Brands": {
@@ -3147,6 +3231,32 @@
                 "link": "/accessory/pidsvitky-dlia-kalianu/yahya"
               }
             ]
+          },
+          {
+            "name": "Виделки для тютюну",
+            "link": "/accessory/vydelky-dlia-tiutiunu",
+            "list": [
+              {
+                "name": "AROMA",
+                "link": "/accessory/vydelky-dlia-tiutiunu/aroma"
+              },
+              {
+                "name": "Embery",
+                "link": "/accessory/vydelky-dlia-tiutiunu/embery"
+              },
+              {
+                "name": "GRAMM",
+                "link": "/accessory/vydelky-dlia-tiutiunu/gramm"
+              },
+              {
+                "name": "Hornet",
+                "link": "/accessory/vydelky-dlia-tiutiunu/hornet"
+              },
+              {
+                "name": "YAHYA",
+                "link": "/accessory/vydelky-dlia-tiutiunu/yahya"
+              }
+            ]
           }
         ]
       }
@@ -3347,7 +3457,8 @@
     "rozpaliuvachi-dlia-vuhillia": "Розпалювачі для вугілля",
     "shchitky-ta-ochyshchuvachi": "Щітки та очищувачі",
     "sumky-dlia-kalianu": "Сумки для кальяну",
-    "pidsvitky-dlia-kalianu": "Підсвітки для кальяну"
+    "pidsvitky-dlia-kalianu": "Підсвітки для кальяну",
+    "vydelky-dlia-tiutiunu": "Виделки для тютюну"
   },
   "Availability": {
     "isHave": "В наявності",

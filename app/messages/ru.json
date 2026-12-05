@@ -2638,6 +2638,50 @@
             ]
           }
         }
+      },
+      "kovpaky-dlia-kalianu": {
+        "title": "Колпаки для кальяна",
+        "Metadata": {
+          "title": "Колпаки для кальяна | Hookah Store",
+          "description": "Колпаки, защитные сетки и фиксатор для кальяна. Сравните диаметры Hornet и Embery и выберите цвет по фотографии нужной модели."
+        },
+        "faq": [
+          {
+            "title": "Какие диаметры у сеток Hornet?",
+            "subtitle": "Диаметр Diamond составляет 10 см. У Black, Mosaic и Honeycomb он равен 12 см."
+          },
+          {
+            "title": "Для чего нужен Embery Fixer?",
+            "subtitle": "Фиксатор устанавливают над блюдцем и закрепляют наконечником шахты. Он удерживает колпак на месте."
+          }
+        ],
+        "Brands": {
+          "description": "{slug, select, hornet {Чёрный матовый колпак Hornet диаметром 11 см и сетки Black, Mosaic, Honeycomb и Diamond.} embery {Сетки Embery MeshCover и колпаки Windcover и Windcover PRO имеют диаметр 10,5 см. Отдельно доступен фиксатор Fixer.} other {Колпаки для кальяна {name}.}}",
+          "hornet": {
+            "title": "Колпаки и сетки Hornet",
+            "Metadata": {
+              "title": "Колпаки и сетки Hornet | Hookah Store"
+            },
+            "faq": [
+              {
+                "title": "Какой размер у матового колпака Hornet?",
+                "subtitle": "Алюминиевый колпак имеет высоту 21 см и диаметр 11 см."
+              }
+            ]
+          },
+          "embery": {
+            "title": "Колпаки, сетки и фиксатор Embery",
+            "Metadata": {
+              "title": "Колпаки, сетки и фиксатор Embery | Hookah Store"
+            },
+            "faq": [
+              {
+                "title": "Какой высоты Embery MeshCover и Windcover?",
+                "subtitle": "Обе модели имеют высоту 20 см и изготовлены из нержавеющей стали."
+              }
+            ]
+          }
+        }
       }
     },
     "Brands": {
@@ -3257,6 +3301,20 @@
                 "link": "/accessory/vydelky-dlia-tiutiunu/yahya"
               }
             ]
+          },
+          {
+            "name": "Колпаки для кальяна",
+            "link": "/accessory/kovpaky-dlia-kalianu",
+            "list": [
+              {
+                "name": "Embery",
+                "link": "/accessory/kovpaky-dlia-kalianu/embery"
+              },
+              {
+                "name": "Hornet",
+                "link": "/accessory/kovpaky-dlia-kalianu/hornet"
+              }
+            ]
           }
         ]
       }
@@ -3458,7 +3516,8 @@
     "shchitky-ta-ochyshchuvachi": "Щётки и очистители",
     "sumky-dlia-kalianu": "Сумки для кальяна",
     "pidsvitky-dlia-kalianu": "Подсветки для кальяна",
-    "vydelky-dlia-tiutiunu": "Вилки для табака"
+    "vydelky-dlia-tiutiunu": "Вилки для табака",
+    "kovpaky-dlia-kalianu": "Колпаки для кальяна"
   },
   "Availability": {
     "isHave": "В наличии",

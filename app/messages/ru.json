@@ -2738,6 +2738,86 @@
             ]
           }
         }
+      },
+      "inshi-aksesuary-dlia-kalianu": {
+        "title": "Другие аксессуары для кальяна",
+        "Metadata": {
+          "title": "Другие аксессуары для кальяна | Hookah Store",
+          "description": "Принадлежности для подготовки и сушки чаш, кольцо Embery для фруктовой чаши и держатель Hornet для шланга."
+        },
+        "faq": [
+          {
+            "title": "Что входит в набор UNLTD?",
+            "subtitle": "Щипцы, шило, ножницы и вилка хранятся в фетровом чехле."
+          },
+          {
+            "title": "Чем отличаются доска GRAMM и коврик LAVART?",
+            "subtitle": "На деревянной доске GRAMM смешивают табак. Резиновый коврик LAVART предназначен для сушки чаш после мытья."
+          }
+        ],
+        "Brands": {
+          "description": "{slug, select, embery {К кольцу Embery из нержавеющей стали прилагается сетка для дна фруктовой чаши.} gramm {Пробка GRAMM Bowl Bung высотой 4,2 см и деревянная доска Workboard размером 30 × 23 см для смешивания табака.} hornet {Пластиковый держатель Hornet Plastic поддерживает шланг кальяна во время перерыва.} lavart {Резиновый коврик LAVART размером 30 × 20 см и толщиной 1 см для чаш и аксессуаров после мытья.} unltd {В наборе UNLTD есть щипцы, шило, ножницы и вилка. Размер сложенного фетрового чехла 20 × 9,5 см.} other {Другие аксессуары {name}.}}",
+          "embery": {
+            "title": "Кольцо Embery для фруктовой чаши",
+            "Metadata": {
+              "title": "Кольцо Embery для фруктовой чаши | Hookah Store"
+            },
+            "faq": [
+              {
+                "title": "Куда ставится регулятор жара?",
+                "subtitle": "Регулятор ставят на кольцо, ножки которого закрепляют во фрукте."
+              }
+            ]
+          },
+          "gramm": {
+            "title": "Пробка и доска GRAMM для чаши",
+            "Metadata": {
+              "title": "Пробка и доска GRAMM для чаши | Hookah Store"
+            },
+            "faq": [
+              {
+                "title": "Сколько весит GRAMM Workboard?",
+                "subtitle": "Доска весит 1 кг."
+              }
+            ]
+          },
+          "hornet": {
+            "title": "Держатель Hornet для шланга",
+            "Metadata": {
+              "title": "Держатель Hornet для шланга | Hookah Store"
+            },
+            "faq": [
+              {
+                "title": "Из чего сделан Hornet Plastic?",
+                "subtitle": "Держатель сделан из пластика."
+              }
+            ]
+          },
+          "lavart": {
+            "title": "Коврик LAVART для сушки чаш",
+            "Metadata": {
+              "title": "Коврик LAVART для сушки чаш | Hookah Store"
+            },
+            "faq": [
+              {
+                "title": "Какой размер у коврика LAVART?",
+                "subtitle": "Длина 30 см, ширина 20 см, толщина 1 см."
+              }
+            ]
+          },
+          "unltd": {
+            "title": "Набор UNLTD для укладки табака",
+            "Metadata": {
+              "title": "Набор UNLTD для укладки табака | Hookah Store"
+            },
+            "faq": [
+              {
+                "title": "Какой длины инструменты UNLTD?",
+                "subtitle": "Длина щипцов 18 см, шила — 12,5 см, вилки — 11,5 см, ножниц — 10,5 см."
+              }
+            ]
+          }
+        }
       }
     },
     "Brands": {
@@ -3389,6 +3469,32 @@
                 "link": "/accessory/shyla-dlia-kalianu/yahya"
               }
             ]
+          },
+          {
+            "name": "Другие аксессуары для кальяна",
+            "link": "/accessory/inshi-aksesuary-dlia-kalianu",
+            "list": [
+              {
+                "name": "Embery",
+                "link": "/accessory/inshi-aksesuary-dlia-kalianu/embery"
+              },
+              {
+                "name": "GRAMM",
+                "link": "/accessory/inshi-aksesuary-dlia-kalianu/gramm"
+              },
+              {
+                "name": "Hornet",
+                "link": "/accessory/inshi-aksesuary-dlia-kalianu/hornet"
+              },
+              {
+                "name": "Lavart",
+                "link": "/accessory/inshi-aksesuary-dlia-kalianu/lavart"
+              },
+              {
+                "name": "UNLTD",
+                "link": "/accessory/inshi-aksesuary-dlia-kalianu/unltd"
+              }
+            ]
           }
         ]
       }
@@ -3592,7 +3698,8 @@
     "pidsvitky-dlia-kalianu": "Подсветки для кальяна",
     "vydelky-dlia-tiutiunu": "Вилки для табака",
     "kovpaky-dlia-kalianu": "Колпаки для кальяна",
-    "shyla-dlia-kalianu": "Шила для кальяна"
+    "shyla-dlia-kalianu": "Шила для кальяна",
+    "inshi-aksesuary-dlia-kalianu": "Другие аксессуары для кальяна"
   },
   "Availability": {
     "isHave": "В наличии",

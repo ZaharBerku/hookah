@@ -8,7 +8,6 @@ import { useTranslations } from "next-intl";
 import {
   FC,
   useState,
-  TouchEvent,
   Dispatch,
   SetStateAction,
   useEffect,
@@ -67,17 +66,8 @@ const NavList: FC<NavListProps> = ({
 }) => {
   const router = useRouter();
   const t = useTranslations("A11y");
-  const handleTouchEnd =
-    (item: NavListType) => (event: TouchEvent<HTMLLIElement>) => {
-      event.stopPropagation();
-      if (item.list) {
-        event.preventDefault();
-        setSelectItem(item);
-      }
-    };
-
   const handleClickLink = (
-    event: MouseEvent<HTMLButtonElement> | TouchEvent<HTMLButtonElement>,
+    event: MouseEvent<HTMLButtonElement>,
     href: string
   ) => {
     event.stopPropagation();
@@ -91,7 +81,7 @@ const NavList: FC<NavListProps> = ({
         {(selectItem?.list || list).map((item: NavListType, index: number) => {
           return (
             <List.Item
-              onTouchEnd={handleTouchEnd(item)}
+              onClick={item.list ? () => setSelectItem(item) : undefined}
               className={cx(
                 "flex flex-col justify-center items-start w-full",
                 "gap-3 py-4 border-b-2 last:border-none"
@@ -101,9 +91,6 @@ const NavList: FC<NavListProps> = ({
               <div className="flex w-full justify-between items-center gap-2">
                 <button
                   onClick={(event: MouseEvent<HTMLButtonElement>) =>
-                    handleClickLink(event, item.link)
-                  }
-                  onTouchEnd={(event: TouchEvent<HTMLButtonElement>) =>
                     handleClickLink(event, item.link)
                   }
                   type="button"
@@ -170,10 +157,8 @@ const Sidebar: FC<SidebarProps> = observer(({ isCloseBanner }) => {
   useEffect(() => {
     if (open) {
       document.body.style.overflow = "hidden";
-      document.body.style.touchAction = "none";
     } else {
       document.body.style.overflow = "visible";
-      document.body.style.touchAction = "auto";
       setSelectItem(null);
     }
   }, [open]);
@@ -207,8 +192,8 @@ const Sidebar: FC<SidebarProps> = observer(({ isCloseBanner }) => {
         )}
       >
         {open && (
-          <Wrapper className="py-5 relative flex flex-col w-full gap-3">
-            <div className={"flex items-center h-8 justify-between"}>
+          <Wrapper className="py-5 relative flex flex-col w-full max-h-full gap-3">
+            <div className="flex shrink-0 items-center h-8 justify-between">
               {selectItem ? (
                 <BackItem name={selectItem?.name} handleBack={handleBack} />
               ) : (
@@ -223,7 +208,10 @@ const Sidebar: FC<SidebarProps> = observer(({ isCloseBanner }) => {
               </button>
             </div>
 
-            <nav aria-label={tA11y("menu")}>
+            <nav
+              aria-label={tA11y("menu")}
+              className="min-h-0 overflow-y-auto overscroll-contain"
+            >
               <NavList
                 list={navList}
                 selectItem={selectItem}

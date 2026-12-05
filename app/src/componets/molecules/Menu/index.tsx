@@ -59,7 +59,7 @@ const FullList: FC<ItemsProps> = ({
         onMouseEnter={handleMouseEnterList}
         hidden={hidden}
         className={cx(
-          "w-full py-4 px-6",
+          "w-full py-4 px-6 overflow-y-auto overscroll-contain",
           { "border-r": Boolean(selectItem?.list) },
           className
         )}

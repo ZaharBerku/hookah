@@ -117,7 +117,6 @@ export async function generateMetadata({
   });
   const image =
     data.types?.data?.at(0)?.attributes?.logo?.data?.attributes?.url;
-  const typeImage = checkImageFormat(image);
   const { title, description } = await listPageText(locale, searchParams, {
     title: t(`${params.type}.Metadata.title`),
     description: t(`${params.type}.Metadata.description`)
@@ -143,7 +142,7 @@ export async function generateMetadata({
       images: [
         {
           url: image,
-          type: `image/${typeImage}`,
+          type: checkImageFormat(image),
           width: 200,
           height: 200,
           secureUrl: image

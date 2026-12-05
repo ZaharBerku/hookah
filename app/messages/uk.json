@@ -2638,6 +2638,50 @@
             ]
           }
         }
+      },
+      "kovpaky-dlia-kalianu": {
+        "title": "Ковпаки для кальяну",
+        "Metadata": {
+          "title": "Ковпаки для кальяну | Hookah Store",
+          "description": "Ковпаки, захисні сітки та фіксатор для кальяну. Порівняйте діаметри Hornet і Embery та виберіть колір за фото потрібної моделі."
+        },
+        "faq": [
+          {
+            "title": "Які діаметри мають сітки Hornet?",
+            "subtitle": "Діаметр Diamond становить 10 см. У Black, Mosaic і Honeycomb він дорівнює 12 см."
+          },
+          {
+            "title": "Для чого потрібен Embery Fixer?",
+            "subtitle": "Фіксатор встановлюють над тарілкою та закріплюють наконечником шахти. Він утримує ковпак на місці."
+          }
+        ],
+        "Brands": {
+          "description": "{slug, select, hornet {Чорний матовий ковпак Hornet діаметром 11 см і сітки Black, Mosaic, Honeycomb та Diamond.} embery {Сітки Embery MeshCover та ковпаки Windcover і Windcover PRO мають діаметр 10,5 см. Окремо доступний фіксатор Fixer.} other {Ковпаки для кальяну {name}.}}",
+          "hornet": {
+            "title": "Ковпаки та сітки Hornet",
+            "Metadata": {
+              "title": "Ковпаки та сітки Hornet | Hookah Store"
+            },
+            "faq": [
+              {
+                "title": "Який розмір матового ковпака Hornet?",
+                "subtitle": "Алюмінієвий ковпак має висоту 21 см і діаметр 11 см."
+              }
+            ]
+          },
+          "embery": {
+            "title": "Ковпаки, сітки та фіксатор Embery",
+            "Metadata": {
+              "title": "Ковпаки, сітки та фіксатор Embery | Hookah Store"
+            },
+            "faq": [
+              {
+                "title": "Якої висоти Embery MeshCover і Windcover?",
+                "subtitle": "Обидві моделі мають висоту 20 см та виготовлені з нержавіючої сталі."
+              }
+            ]
+          }
+        }
       }
     },
     "Brands": {
@@ -3257,6 +3301,20 @@
                 "link": "/accessory/vydelky-dlia-tiutiunu/yahya"
               }
             ]
+          },
+          {
+            "name": "Ковпаки для кальяну",
+            "link": "/accessory/kovpaky-dlia-kalianu",
+            "list": [
+              {
+                "name": "Embery",
+                "link": "/accessory/kovpaky-dlia-kalianu/embery"
+              },
+              {
+                "name": "Hornet",
+                "link": "/accessory/kovpaky-dlia-kalianu/hornet"
+              }
+            ]
           }
         ]
       }
@@ -3458,7 +3516,8 @@
     "shchitky-ta-ochyshchuvachi": "Щітки та очищувачі",
     "sumky-dlia-kalianu": "Сумки для кальяну",
     "pidsvitky-dlia-kalianu": "Підсвітки для кальяну",
-    "vydelky-dlia-tiutiunu": "Виделки для тютюну"
+    "vydelky-dlia-tiutiunu": "Виделки для тютюну",
+    "kovpaky-dlia-kalianu": "Ковпаки для кальяну"
   },
   "Availability": {
     "isHave": "В наявності",

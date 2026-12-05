@@ -6,7 +6,7 @@ import { getTranslations, unstable_setRequestLocale } from "next-intl/server";
 import { notFound } from "next/navigation";
 
 import { getCachedQuery } from "@/lib/server";
-import { getLocale } from "@/utils/helpers";
+import { checkImageFormat, getLocale } from "@/utils/helpers";
 import { replaceS3WithCDN } from "@/utils/helpers/replaceS3WithCDN";
 import { withDescriptionHtml } from "@/utils/markdown";
 import { buildAlternates } from "@/utils/seo/alternates";
@@ -120,7 +120,7 @@ export async function generateMetadata({ params }: { params: ProductParams }) {
         ? [
             {
               url: image,
-              type: "image/png",
+              type: checkImageFormat(image),
               width: 200,
               height: 200,
               secureUrl: image

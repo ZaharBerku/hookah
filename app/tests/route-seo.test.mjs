@@ -85,6 +85,8 @@ const loadProduct = (category, products) =>
       },
       "@/componets/molecules": { Head: () => null, Breadcrumb },
       "@/utils/helpers": {
+        checkImageFormat: load("utils/helpers/checkImageFormat.ts")
+          .checkImageFormat,
         getLocale: ({ locale }) => locale,
         isInStock: load("utils/helpers/stock.ts").isInStock
       },
@@ -377,4 +379,18 @@ test("product schema uses the plain product name and effective price on all four
       assert.equal(structuredData.offers.price, 637, category);
     }
   }
+});
+
+test("social image MIME types follow the file path", () => {
+  const { checkImageFormat } = load("utils/helpers/checkImageFormat.ts");
+  assert.equal(
+    checkImageFormat("https://cdn.example/cover.JPG?v=1"),
+    "image/jpeg"
+  );
+  assert.equal(checkImageFormat("/fork.jpeg#photo"), "image/jpeg");
+  assert.equal(checkImageFormat("/logo.svg"), "image/svg+xml");
+  assert.equal(checkImageFormat("/photo.png"), "image/png");
+  assert.equal(checkImageFormat("/photo.webp"), "image/webp");
+  assert.equal(checkImageFormat("/cover"), undefined);
+  assert.equal(checkImageFormat(null), undefined);
 });

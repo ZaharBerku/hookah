@@ -15,7 +15,7 @@ import {
 } from "@/lib/productList";
 import { requireListingType } from "@/lib/requireListingType";
 import { cachedQuery } from "@/lib/server";
-import { getLocale } from "@/utils/helpers";
+import { checkImageFormat, getLocale } from "@/utils/helpers";
 import { replaceS3WithCDN } from "@/utils/helpers/replaceS3WithCDN";
 import { buildAlternates } from "@/utils/seo/alternates";
 import { getBreadcrumbProps } from "@/utils/seo/breadcrumbs";
@@ -140,7 +140,7 @@ export async function generateMetadata({
       images: [
         {
           url: image,
-          type: "image/png",
+          type: checkImageFormat(image),
           width: 200,
           height: 200,
           secureUrl: image

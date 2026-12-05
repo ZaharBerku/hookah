@@ -2158,6 +2158,66 @@
           },
           "description": "Покупайте тарелки {name} для кальяна в Hookah Store. Размеры и характеристики каждой модели указаны в карточке товара. Доставка по всей Украине."
         }
+      },
+      "koshyky-dlia-vuhillia": {
+        "Metadata": {
+          "title": "Корзины для угля Hornet и YAHYA | Hookah Store",
+          "description": "Металлические корзины для кальянного угля. Сравните размеры Hornet Small, Classic, Big и Silver и матовой чёрной корзины YAHYA."
+        },
+        "title": "Корзины для угля",
+        "faq": [
+          {
+            "title": "Для чего нужна корзина для угля?",
+            "subtitle": "В ней переносят разожжённый уголь от плитки к кальяну. Для переноски у корзины есть ручка."
+          },
+          {
+            "title": "Какие модели ниже 45 см?",
+            "subtitle": "Высота матовой чёрной корзины YAHYA — 33 см, серебристой Hornet Silver — 40 см."
+          },
+          {
+            "title": "Какой диаметр у корзин Hornet?",
+            "subtitle": "У Silver — 13 см, у Small — 14 см, у Classic — 15,5 см, у Big — 17,5 см."
+          }
+        ],
+        "Brands": {
+          "description": "Корзины {name} для переноски кальянного угля. Размеры, материалы и фотографии моделей в каталоге Hookah Store.",
+          "hornet": {
+            "Metadata": {
+              "title": "Корзины Hornet для угля | Hookah Store"
+            },
+            "title": "Корзины Hornet для угля",
+            "faq": [
+              {
+                "title": "Чем различаются Hornet Small, Classic и Big?",
+                "subtitle": "Диаметр Small — 14 см при высоте 45 см, Classic — 15,5 см при высоте 50 см, Big — 17,5 см при высоте 55 см. Все три модели чёрные."
+              },
+              {
+                "title": "Какая корзина Hornet серебристого цвета?",
+                "subtitle": "Модель Silver. Её диаметр — 13 см, высота — 40 см."
+              },
+              {
+                "title": "Из чего сделана большая матовая корзина Hornet?",
+                "subtitle": "Чёрная корзина с матовой поверхностью изготовлена из нержавеющей стали."
+              }
+            ]
+          },
+          "yahya": {
+            "Metadata": {
+              "title": "Корзины YAHYA для угля | Hookah Store"
+            },
+            "title": "Корзины YAHYA для угля",
+            "faq": [
+              {
+                "title": "Какова высота корзины YAHYA?",
+                "subtitle": "Высота матовой чёрной корзины YAHYA — 33 см."
+              },
+              {
+                "title": "Как выглядит корзина YAHYA для угля?",
+                "subtitle": "Это чёрная металлическая корзина с матовой поверхностью и ручкой для переноски."
+              }
+            ]
+          }
+        }
       }
     },
     "Brands": {
@@ -2645,6 +2705,20 @@
                 "link": "/accessory/tarilki/gorilla"
               }
             ]
+          },
+          {
+            "name": "Корзины для угля",
+            "link": "/accessory/koshyky-dlia-vuhillia",
+            "list": [
+              {
+                "name": "Hornet",
+                "link": "/accessory/koshyky-dlia-vuhillia/hornet"
+              },
+              {
+                "name": "YAHYA",
+                "link": "/accessory/koshyky-dlia-vuhillia/yahya"
+              }
+            ]
           }
         ]
       }
@@ -2840,7 +2914,8 @@
     "shhipczi": "Щипцы",
     "ushhilnyuvachi": "Уплотнители",
     "tarilki": "Тарелки",
-    "accessory": "Аксессуары"
+    "accessory": "Аксессуары",
+    "koshyky-dlia-vuhillia": "Корзины для угля"
   },
   "Availability": {
     "isHave": "В наличии",

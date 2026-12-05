@@ -2158,6 +2158,66 @@
           },
           "description": "Купуйте тарілки {name} для кальяну в Hookah Store. Розміри й характеристики кожної моделі вказані в картці товару. Доставка по всій Україні."
         }
+      },
+      "koshyky-dlia-vuhillia": {
+        "Metadata": {
+          "title": "Кошики для вугілля Hornet та YAHYA | Hookah Store",
+          "description": "Металеві кошики для кальянного вугілля. Порівняйте розміри Hornet Small, Classic, Big і Silver та матового чорного кошика YAHYA."
+        },
+        "title": "Кошики для вугілля",
+        "faq": [
+          {
+            "title": "Для чого потрібен кошик для вугілля?",
+            "subtitle": "У ньому переносять розпалене вугілля від плитки до кальяну. Для перенесення кошик має ручку."
+          },
+          {
+            "title": "Які моделі нижчі за 45 см?",
+            "subtitle": "Матовий чорний кошик YAHYA має висоту 33 см, а сріблястий Hornet Silver — 40 см."
+          },
+          {
+            "title": "Який діаметр кошиків Hornet?",
+            "subtitle": "У Silver — 13 см, у Small — 14 см, у Classic — 15,5 см, у Big — 17,5 см."
+          }
+        ],
+        "Brands": {
+          "description": "Кошики {name} для перенесення кальянного вугілля. Розміри, матеріали та фото моделей у каталозі Hookah Store.",
+          "hornet": {
+            "Metadata": {
+              "title": "Кошики Hornet для вугілля | Hookah Store"
+            },
+            "title": "Кошики Hornet для вугілля",
+            "faq": [
+              {
+                "title": "Як відрізняються Hornet Small, Classic і Big?",
+                "subtitle": "Small має діаметр 14 см і висоту 45 см, Classic — 15,5 і 50 см, Big — 17,5 і 55 см відповідно. Усі три моделі чорні."
+              },
+              {
+                "title": "Який кошик Hornet має сріблястий колір?",
+                "subtitle": "Модель Silver. Її діаметр — 13 см, висота — 40 см."
+              },
+              {
+                "title": "З чого зроблений великий матовий Hornet?",
+                "subtitle": "Чорний кошик з матовою поверхнею виготовлено з нержавіючої сталі."
+              }
+            ]
+          },
+          "yahya": {
+            "Metadata": {
+              "title": "Кошики YAHYA для вугілля | Hookah Store"
+            },
+            "title": "Кошики YAHYA для вугілля",
+            "faq": [
+              {
+                "title": "Яка висота кошика YAHYA?",
+                "subtitle": "Висота матового чорного кошика YAHYA — 33 см."
+              },
+              {
+                "title": "Який вигляд має кошик YAHYA для вугілля?",
+                "subtitle": "Це чорний металевий кошик із матовою поверхнею та ручкою для перенесення."
+              }
+            ]
+          }
+        }
       }
     },
     "Brands": {
@@ -2645,6 +2705,20 @@
                 "link": "/accessory/tarilki/gorilla"
               }
             ]
+          },
+          {
+            "name": "Кошики для вугілля",
+            "link": "/accessory/koshyky-dlia-vuhillia",
+            "list": [
+              {
+                "name": "Hornet",
+                "link": "/accessory/koshyky-dlia-vuhillia/hornet"
+              },
+              {
+                "name": "YAHYA",
+                "link": "/accessory/koshyky-dlia-vuhillia/yahya"
+              }
+            ]
           }
         ]
       }
@@ -2840,7 +2914,8 @@
     "shhipczi": "Щипці",
     "ushhilnyuvachi": "Ущільнювачі",
     "tarilki": "Тарілки",
-    "accessory": "Аксесуари"
+    "accessory": "Аксесуари",
+    "koshyky-dlia-vuhillia": "Кошики для вугілля"
   },
   "Availability": {
     "isHave": "В наявності",

@@ -52,11 +52,14 @@ export async function POST(request: NextRequest) {
   const strapiUrl = process.env.STRAPI_URL || "http://127.0.0.1:1337";
   const token = process.env.API_TOKEN;
   const read = getOperationAST(operation.document)?.operation !== "mutation";
+  const readPath = operation.checkoutRead?.(body.variables)
+    ? "/graphql?storefront=checkout"
+    : CATALOG_GRAPHQL_PATH;
 
   try {
     const upstream = read ? fetchCatalog : fetch;
     const response = await upstream(
-      strapiUrl + (read ? CATALOG_GRAPHQL_PATH : "/graphql"),
+      strapiUrl + (read ? readPath : "/graphql"),
       {
         method: "POST",
         cache: "no-store",

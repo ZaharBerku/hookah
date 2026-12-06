@@ -24,6 +24,7 @@ export class Cart {
   selectedProducts: any = {};
   cart: any = [];
   loading: boolean = false;
+  refreshFailed = false;
   promocode: any = null;
   store: RootStore;
 
@@ -33,6 +34,7 @@ export class Cart {
       selectedProducts: observable,
       cart: observable,
       loading: observable,
+      refreshFailed: observable,
       promocode: observable,
       amount: computed,
       amountWithDiscount: computed,
@@ -89,11 +91,13 @@ export class Cart {
 
       runInAction(() => {
         this.cart = data.products.data;
+        this.refreshFailed = false;
         this.loading = false;
       });
       return true;
     } catch (error) {
       runInAction(() => {
+        this.refreshFailed = true;
         this.loading = false;
       });
       return false;
@@ -103,6 +107,7 @@ export class Cart {
   clearCart = () => {
     this.selectedProducts = {};
     this.cart = [];
+    this.refreshFailed = false;
     this.valuesCalculete();
   };
 

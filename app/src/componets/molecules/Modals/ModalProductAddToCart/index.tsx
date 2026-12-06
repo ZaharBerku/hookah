@@ -1,6 +1,7 @@
 "use client";
 
 import { Modal, Button, Icon } from "@/componets/atoms";
+import { CartRefreshNotice } from "@/componets/molecules/CartRefreshNotice";
 import { ListCartCardSkeleton } from "@/componets/organisms";
 import clsx from "clsx";
 import { observer } from "mobx-react-lite";
@@ -88,6 +89,7 @@ const ModalProductAddToCart: FC<ModalProductAddToCartProps> = observer(
           </h2>
         </Modal.Header>
         <Modal.Body>
+          {cart.refreshFailed && <CartRefreshNotice />}
           <span>
             {t("ModalProductAddToCart.product-in-cart")}:{" "}
             {numberOfProductsInCart}
@@ -108,25 +110,27 @@ const ModalProductAddToCart: FC<ModalProductAddToCartProps> = observer(
               />
             )}
           </div>
-          <div className="flex items-center gap-1 justify-end">
-            <span className="text-lg font-bold">
-              {t("ModalProductAddToCart.common-sum")}:
-            </span>{" "}
-            <span className="text-primary-text font-bold text-base-xl-serif">
-              ₴{cart.amountWithDiscount}
-            </span>
-          </div>
+          {(!cart.refreshFailed || cart.cart.length > 0) && (
+            <div className="flex items-center gap-1 justify-end">
+              <span className="text-lg font-bold">
+                {t("ModalProductAddToCart.common-sum")}:
+              </span>{" "}
+              <span className="text-primary-text font-bold text-base-xl-serif">
+                ₴{cart.amountWithDiscount}
+              </span>
+            </div>
+          )}
         </Modal.Body>
         <Modal.Footer className="flex flex-col md:flex-row gap-2.5">
           <Button onClick={onClose} full color="second">
             {t("Button.ContinueShopping.text")}
           </Button>
           <Button
-            disabled={!cart.cart.length}
+            disabled={!numberOfProductsInCart}
             as="link"
             href="/cart/checkout"
             className={clsx({
-              "bg-gradient-primary-disabled": !cart.cart.length
+              "bg-gradient-primary-disabled": !numberOfProductsInCart
             })}
             onClick={(event: MouseEvent<HTMLAnchorElement>) => {
               markCheckoutEntry("mini_cart", event);

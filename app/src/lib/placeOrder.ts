@@ -16,9 +16,13 @@ import type {
   StrapiGraphqlError,
   StrapiGraphqlResponse
 } from "@/lib/strapi";
-import { getAvailableQuantity, MAX_ITEM_QUANTITY } from "@/utils/helpers/stock";
+import {
+  getAvailableQuantity,
+  MAX_ITEM_QUANTITY,
+  MAX_ORDER_ITEMS
+} from "@/utils/helpers/stock";
 
-export const MAX_ORDER_ITEMS = 20;
+export { MAX_ORDER_ITEMS };
 const SWEEP_LIMIT = 2;
 const SWEEP_CANDIDATES = 10;
 // Strapi GraphQL answers with the transliterated enum name, the database keeps the label.

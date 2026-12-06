@@ -25,8 +25,11 @@ export default async function Search({
         {...await getBreadcrumbProps(params.locale, [{ slug: "search" }])}
       />
       <SearchPage
+        key={searchParams.seach}
         value={searchParams.seach}
         label={`${t("title")} - ${searchParams.seach}`}
+        emptyMessage={t("empty")}
+        errorMessage={t("unavailable")}
       />
     </>
   );

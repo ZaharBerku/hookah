@@ -2,7 +2,7 @@
 
 import { Typography } from "@/componets/atoms";
 import { ContactForm, OrderAmountSkeleton } from "@/componets/organisms";
-import { deleteCookie } from "cookies-next";
+import { deleteCookie, getCookie } from "cookies-next";
 import { useFormik } from "formik";
 import { observer } from "mobx-react-lite";
 import { useLocale, useTranslations } from "next-intl";
@@ -108,7 +108,7 @@ const CheckoutPage = observer(({ ordersPaused = false }: CheckoutPageProps) => {
           ...values,
           idempotencyKey: key,
           locale: getLocale({ locale: locale as "uk" | "ru" }),
-          promocode: promocode?.name,
+          promocode: promocode?.name ?? getCookie(cookiesKeys.promocode),
           items: Object.values(cart.selectedProducts).map((product: any) => ({
             compositeId: product.attributes.compositeId,
             quantity: product.quantity

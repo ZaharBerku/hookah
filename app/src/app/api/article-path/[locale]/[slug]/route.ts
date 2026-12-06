@@ -13,7 +13,15 @@ export async function GET(
   if ((locale !== "uk" && locale !== "ru") || !isArticleSlug(slug)) {
     return NextResponse.json({ path: null }, { status: 404 });
   }
-  return NextResponse.json({
-    path: await findArticleRedirect(locale, slug, request.signal)
-  });
+  try {
+    return NextResponse.json({
+      path: await findArticleRedirect(locale, slug, request.signal)
+    });
+  } catch (error) {
+    if (!request.signal.aborted) throw error;
+    return NextResponse.json(
+      { path: null },
+      { status: 503, headers: { "Cache-Control": "no-store" } }
+    );
+  }
 }

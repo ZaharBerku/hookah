@@ -1,6 +1,8 @@
 "use strict";
 
-const { GraphQLError } = require("graphql");
+const { createRequire } = require("node:module");
+const pluginRequire = createRequire(require.resolve("@strapi/plugin-graphql/package.json"));
+const { GraphQLError } = pluginRequire("graphql");
 
 function trackCatalogFields(response) {
   let active = 0;

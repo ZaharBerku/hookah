@@ -72,6 +72,44 @@ const frontend = () =>
     "next/cache": { unstable_cache: (read) => read }
   });
 
+test("discount and cart reads use reserved capacity for bounded checkout requests", async (t) => {
+  const origin = await fixture(t);
+  const load = frontend();
+  const { CHECK_PROMOCODE } = load(join(src, "query/promocode.ts"));
+  const { GET_PRODUCTS_BY_COMPOSITE_ID_QUERY } = load(
+    join(src, "query/schema.ts")
+  );
+  const { POST } = load(join(src, "app/api/graphql/route.ts"));
+  const cases = [
+    [CHECK_PROMOCODE, { name: "SPRING" }, "checkout"],
+    [
+      GET_PRODUCTS_BY_COMPOSITE_ID_QUERY,
+      { locale: "uk", compositeIds: ["1-cup"] },
+      "checkout"
+    ],
+    [
+      GET_PRODUCTS_BY_COMPOSITE_ID_QUERY,
+      {
+        locale: "uk",
+        compositeIds: Array.from({ length: 21 }, (_, i) => String(i))
+      },
+      "catalog"
+    ]
+  ];
+  for (const [index, [document, variables, lane]] of cases.entries()) {
+    const response = POST(
+      new NextRequest("http://localhost/api/graphql", {
+        method: "POST",
+        body: JSON.stringify({ query: print(document), variables })
+      })
+    );
+    const call = await origin.arrival(index);
+    call.finish();
+    assert.equal((await response).status, 200);
+    assert.equal(call.url, "/graphql?storefront=" + lane);
+  }
+});
+
 test(
   "Apollo shares a read, keeps it for remaining callers and aborts the HTTP body when the last caller leaves",
   { timeout: 5000 },
@@ -161,7 +199,7 @@ test(
     });
     const articleRead = await origin.arrival(2);
     reader.abort();
-    await assert.rejects(redirect, { name: "AbortError" });
+    assert.equal((await redirect).status, 503);
     await articleRead.closed;
   }
 );

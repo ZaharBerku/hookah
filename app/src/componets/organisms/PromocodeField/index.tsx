@@ -4,11 +4,13 @@ import { CHECK_PROMOCODE } from "@/query/promocode";
 import { useLazyQuery } from "@apollo/client";
 import clsx from "clsx";
 import { setCookie, getCookie, deleteCookie } from "cookies-next";
+import { when } from "mobx";
 import { useTranslations } from "next-intl";
-import { ChangeEvent, FC, useEffect, useState } from "react";
+import { ChangeEvent, FC, useEffect, useRef, useState } from "react";
 import toast from "react-hot-toast";
 
 import { useStores } from "@/hooks";
+import { useCheckoutReadMessages } from "@/hooks/useCheckoutReadMessages";
 import { cookiesKeys } from "@/utils/variables";
 
 interface PromocodeFieldProps {}
@@ -17,11 +19,14 @@ const PromocodeField: FC<PromocodeFieldProps> = () => {
   const { cart } = useStores();
   const [checkPromocode, { loading }] = useLazyQuery(CHECK_PROMOCODE);
   const t = useTranslations("Button.Promocode");
+  const messages = useCheckoutReadMessages();
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const [isPromocodeActive, setIsPromocodeActive] = useState(false);
   const [value, setValue] = useState("");
+  const activeCheck = useRef<AbortController | null>(null);
 
   const handleChange = (event: ChangeEvent<HTMLInputElement>) => {
+    activeCheck.current?.abort();
     if (isPromocodeActive) {
       setIsPromocodeActive(false);
     }
@@ -33,48 +38,66 @@ const PromocodeField: FC<PromocodeFieldProps> = () => {
   };
 
   const handleCheckPromocode = async (initValue?: string) => {
-    const result = await checkPromocode({
-      variables: {
-        name: value || initValue
+    const code = initValue ?? value;
+    activeCheck.current?.abort();
+    const check = new AbortController();
+    activeCheck.current = check;
+    const result = await checkPromocode({ variables: { name: code } }).catch(
+      () => null
+    );
+    if (result?.data && cart.loading) {
+      try {
+        await when(() => !cart.loading, { signal: check.signal });
+      } catch {
+        return;
       }
-    });
-    const promocode = result?.data?.promocodes?.data?.at(0)?.attributes;
-    if (promocode && promocode.numberOfUses) {
-      const currentDate = new Date();
-      const dateStart = new Date(promocode?.dateStart);
-      const dateEnd = new Date(promocode?.dateEnd);
-      const isPromocodeActive =
-        currentDate >= dateStart && currentDate <= dateEnd;
-      if (isPromocodeActive) {
-        const ONE_HOURE = 60 * 60;
-        setCookie(cookiesKeys.promocode, value || initValue, {
-          maxAge: ONE_HOURE
-        });
-        if (promocode.minAmount <= cart.amount) {
-          cart.setPromocode(promocode);
-          setIsPromocodeActive(isPromocodeActive);
-        } else {
-          setErrorMessage(
-            t("minAmount", { amount: String(promocode.minAmount) })
-          );
-        }
-        if (!initValue) {
-          toast.success(t("activatedToast"));
-        }
-      }
-    } else {
+    }
+    if (check.signal.aborted) return;
+    const rows = result?.data?.promocodes?.data;
+    if (result?.error || !Array.isArray(rows)) {
+      setErrorMessage(messages.promocode);
+      return;
+    }
+    const promocode = rows.at(0)?.attributes;
+    const now = Date.now();
+    if (
+      !promocode?.numberOfUses ||
+      !(
+        Date.parse(promocode.dateStart) <= now &&
+        now <= Date.parse(promocode.dateEnd)
+      )
+    ) {
       cart.setPromocode(null);
       deleteCookie(cookiesKeys.promocode);
+      setIsPromocodeActive(false);
       setErrorMessage(t("invalid"));
+      return;
     }
+    if (cart.refreshFailed) {
+      setErrorMessage(messages.promocode);
+      return;
+    }
+    if (promocode.minAmount > cart.amount) {
+      cart.setPromocode(null);
+      deleteCookie(cookiesKeys.promocode);
+      setIsPromocodeActive(false);
+      setErrorMessage(t("minAmount", { amount: String(promocode.minAmount) }));
+      return;
+    }
+    setCookie(cookiesKeys.promocode, code, { maxAge: 60 * 60 });
+    cart.setPromocode(promocode);
+    setIsPromocodeActive(true);
+    setErrorMessage(null);
+    if (!initValue) toast.success(t("activatedToast"));
   };
 
   useEffect(() => {
-    const inititlaValue = getCookie(cookiesKeys.promocode);
-    if (inititlaValue) {
-      setValue(inititlaValue);
-      handleCheckPromocode(inititlaValue);
+    const savedCode = getCookie(cookiesKeys.promocode);
+    if (savedCode) {
+      setValue(savedCode);
+      handleCheckPromocode(savedCode);
     }
+    return () => activeCheck.current?.abort();
   }, []);
 
   return (

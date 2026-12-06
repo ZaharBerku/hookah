@@ -85,6 +85,11 @@ export function trackPartList(
   if (tag) send(tag, event, { item_list_id: listName, items });
 }
 
+export function trackSearch(searchTerm: string) {
+  const tag = getGoogleTag();
+  if (tag) send(tag, "search", { search_term: searchTerm });
+}
+
 export function trackPromotionClick(bannerId: BannerId): void {
   const tag = getGoogleTag();
   if (!tag) return;

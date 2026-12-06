@@ -4436,5 +4436,29 @@
     "brands": "Бренды из статьи",
     "faq": "Частые вопросы",
     "related": "Другие статьи"
+  },
+  "BottomNav": {
+    "label": "Быстрая навигация",
+    "home": "Главная",
+    "catalog": "Каталог",
+    "search": "Поиск",
+    "cart": "Корзина",
+    "cartWithCount": "Корзина, товаров: {count}"
+  },
+  "SearchSheet": {
+    "title": "Поиск",
+    "close": "Закрыть поиск",
+    "clear": "Очистить поле",
+    "recent": "Вы искали",
+    "clearRecent": "Очистить",
+    "popular": "Популярные разделы",
+    "allResults": "Все результаты",
+    "sections": {
+      "hookah": "Кальяны",
+      "flasks": "Колбы",
+      "bowls": "Чаши",
+      "coal": "Уголь",
+      "swipe": "Swipe"
+    }
   }
 }

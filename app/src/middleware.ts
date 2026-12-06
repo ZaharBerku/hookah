@@ -3,6 +3,7 @@ import type { NextRequest } from "next/server";
 
 import { articleRedirect } from "@/lib/articleRedirect";
 import { productRedirect } from "@/lib/productRedirect";
+import { removedCatalog } from "@/lib/removedCatalog";
 import {
   locales,
   localePrefix,
@@ -20,6 +21,7 @@ const intlMiddleware = createMiddleware({
 
 export default async function middleware(request: NextRequest) {
   return (
+    removedCatalog(request) ??
     (await productRedirect(request)) ??
     (await articleRedirect(request)) ??
     intlMiddleware(request)

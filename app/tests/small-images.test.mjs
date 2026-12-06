@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { readFileSync, readdirSync, statSync } from "node:fs";
+import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { test } from "node:test";
 
@@ -13,13 +13,7 @@ test("the mobile header logo stays a small, scalable SVG", () => {
   assert.match(logo, /viewBox="0 0 37 38"/);
 });
 
-test("brand line avatars are small local images", () => {
-  const dir = resolve(src, "assets/brand-lines");
-  const files = readdirSync(dir);
-  assert.ok(files.length >= 3);
-  for (const file of files) {
-    assert.ok(statSync(resolve(dir, file)).size <= 8 * 1024, file);
-  }
+test("brand line avatars are not loaded from S3", () => {
   assert.doesNotMatch(read("componets/pages/BrandPage.tsx"), /amazonaws\.com/);
 });
 

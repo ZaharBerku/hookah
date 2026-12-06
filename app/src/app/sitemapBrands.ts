@@ -5,39 +5,7 @@ import { type LastmodIndex, listingEntry } from "@/utils/seo/sitemapLastmod";
 const brands = [
   {
     category: "tobacco",
-    brand: "420"
-  },
-  {
-    category: "tobacco",
-    brand: "molfar"
-  },
-  {
-    category: "tobacco",
-    brand: "absolem"
-  },
-  {
-    category: "tobacco",
-    brand: "flow"
-  },
-  {
-    category: "tobacco",
-    brand: "indigo"
-  },
-  {
-    category: "tobacco",
     brand: "swipe"
-  },
-  {
-    category: "tobacco",
-    brand: "white-smok"
-  },
-  {
-    category: "tobacco",
-    brand: "unity"
-  },
-  {
-    category: "tobacco",
-    brand: "yummy"
   },
   {
     category: "hookah",

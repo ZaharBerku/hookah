@@ -3869,6 +3869,11 @@
   "CompatibleParts": {
     "heading": "Сумісні деталі"
   },
+  "CompanionProducts": {
+    "heading": "Знадобиться разом",
+    "add": "Додати {name} у кошик",
+    "added": "Додано"
+  },
   "Product": {
     "isNotHave": "Продукта ще немає в наявності",
     "details": "Деталі товару",

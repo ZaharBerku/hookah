@@ -78,6 +78,12 @@ const loadProduct = (category, products) =>
     {
       "@/lib/server": requests(products),
       "@/componets/organisms/CompatibleParts": { CompatibleParts: () => null },
+      "@/componets/organisms/CompanionProducts": {
+        CompanionProducts: () => null
+      },
+      "@/lib/compatibleParts": {
+        loadCompatibleParts: async () => [{ compositeId: "9-ring" }]
+      },
       "@/lib/catalogProducts": { loadTobaccoBrandProducts: async () => [] },
       "@/componets/pages": {
         HookahProductPage: () => null,
@@ -324,10 +330,15 @@ test("product pages render without a preview image or gallery", async () => {
       assert.deepEqual(metadata.openGraph.images, [], category);
       const layout = await page.default(args(category, locale));
       const { structuredData } = layout.props.children[0].props;
-      const parts = layout.props.children[2].props.compatibleParts;
-      assert.deepEqual(parts?.props, category === "tobacco" ? undefined : {
-        compositeId: product.attributes.compositeId, locale
-      });
+      const slot = layout.props.children[2].props.compatibleParts;
+      const ids = { compositeId: product.attributes.compositeId, locale };
+      if (category === "tobacco") {
+        assert.deepEqual(slot.props, ids);
+      } else {
+        const [parts, companions] = slot.props.children;
+        assert.deepEqual(parts.props, ids);
+        assert.deepEqual(companions.props, { ...ids, exclude: ["9-ring"] });
+      }
       assert.equal(structuredData.image, undefined);
       assert.doesNotMatch(JSON.stringify(structuredData), /"image"/);
     }

@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import { mock, test } from "node:test";
 
 import { createLoader, src } from "./support/load-tsx.mjs";
@@ -69,4 +70,36 @@ test("returns [] when the query times out", async () => {
   assert.deepEqual(await pending, []);
   mock.timers.reset();
   log.mock.restore();
+});
+
+const { selectCompanions } = createLoader({})(`${src}lib/companionSelection.ts`);
+const companion = (compositeId) => ({ ...row({ compositeId }), href: `/uk/x/${compositeId}` });
+
+test("selectCompanions excludes compatible parts", () => {
+  const items = ["a", "b", "c", "d", "e"].map(companion);
+  assert.deepEqual(
+    selectCompanions(items, ["a"]).map((item) => item.compositeId),
+    ["b", "c", "d", "e"]
+  );
+});
+
+test("selectCompanions caps at 4", () => {
+  const items = ["a", "b", "c", "d", "e", "f"].map(companion);
+  assert.deepEqual(
+    selectCompanions(items, []).map((item) => item.compositeId),
+    ["a", "b", "c", "d"]
+  );
+});
+
+test("messages have both locales", () => {
+  for (const locale of ["uk", "ru"]) {
+    const messages = JSON.parse(
+      readFileSync(new URL(`../messages/${locale}.json`, import.meta.url), "utf8")
+    );
+    for (const key of ["heading", "add", "added"]) {
+      assert.equal(typeof messages.CompanionProducts?.[key], "string", `${locale} ${key}`);
+      assert.ok(messages.CompanionProducts[key].length > 0);
+    }
+    assert.match(messages.CompanionProducts.add, /\{name\}/);
+  }
 });

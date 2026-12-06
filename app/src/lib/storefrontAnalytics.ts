@@ -70,10 +70,11 @@ export interface PartListItem {
 
 export function trackPartList(
   event: "view_item_list" | "select_item",
-  items: PartListItem[]
+  items: PartListItem[],
+  listName = "compatible_parts"
 ) {
   const tag = getGoogleTag();
-  if (tag) send(tag, event, { item_list_id: "compatible_parts", items });
+  if (tag) send(tag, event, { item_list_id: listName, items });
 }
 
 export function trackPromotionClick(bannerId: BannerId): void {

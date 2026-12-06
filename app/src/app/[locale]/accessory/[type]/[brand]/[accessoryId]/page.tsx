@@ -1,11 +1,13 @@
 import { Breadcrumb } from "@/componets/molecules/Breadcrumb";
 import { Head } from "@/componets/molecules/Head";
+import { CompanionProducts } from "@/componets/organisms/CompanionProducts";
 import { CompatibleParts } from "@/componets/organisms/CompatibleParts";
 import { AccessoryProductPage } from "@/componets/pages/AccessoryProductPage";
 import { GET_ACCESSORY_PRODUCT_BY_COMPOSITE_ID_QUERY } from "@/query/accessory";
 import { getTranslations, unstable_setRequestLocale } from "next-intl/server";
 import { notFound } from "next/navigation";
 
+import { loadCompatibleParts } from "@/lib/compatibleParts";
 import { getCachedQuery } from "@/lib/server";
 import { checkImageFormat, getLocale } from "@/utils/helpers";
 import { replaceS3WithCDN } from "@/utils/helpers/replaceS3WithCDN";
@@ -71,6 +73,10 @@ export default async function AccessoryProduct({
     url: productUrl
   });
 
+  const compatibleParts = await loadCompatibleParts(
+    product.compositeId,
+    locale
+  );
   return (
     <>
       <Head structuredData={jsonLd} />
@@ -84,7 +90,17 @@ export default async function AccessoryProduct({
       />
       <AccessoryProductPage
         compatibleParts={
-          <CompatibleParts compositeId={product.compositeId} locale={locale} />
+          <>
+            <CompatibleParts
+              compositeId={product.compositeId}
+              locale={locale}
+            />
+            <CompanionProducts
+              compositeId={product.compositeId}
+              locale={locale}
+              exclude={compatibleParts.map((part) => part.compositeId)}
+            />
+          </>
         }
         loading={loading}
         data={withDescriptionHtml(entry)}

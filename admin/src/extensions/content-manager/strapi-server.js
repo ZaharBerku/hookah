@@ -6,7 +6,7 @@ const { assignmentChecker, ASSIGNMENT_FIELD } = require("../../compatibility/ass
 const { editorReader } = require("../../compatibility/editor-read");
 const { PRODUCT, SET } = require("../../compatibility/rules");
 
-const { productContentVersion } = require("../../compatibility/editor-version");
+const { assignmentVersion, productContentVersion } = require("../../compatibility/editor-version");
 const { installBulkVersionCheck } = require("../../compatibility/bulk-version");
 const { installOwnerReview } = require("../../compatibility/owner-review");
 
@@ -28,7 +28,7 @@ module.exports = (plugin) => {
             default: { missing: true },
             visible: false,
             configurable: false,
-            pluginOptions: { i18n: { localized: true } },
+            pluginOptions: { i18n: { localized: model.uid !== PRODUCT } },
           },
         };
       }
@@ -88,6 +88,18 @@ module.exports = (plugin) => {
         if (draft?.updatedAt && draft.publishedAt === null) {
           draft[DRAFT_VERSION] = { updatedAt: draft.updatedAt };
           if (ctx.params.model === PRODUCT) draft[DRAFT_VERSION].content = await productContentVersion(strapi, draft);
+        } else if (action === "findOne" && ctx.params.model === PRODUCT && draft && !draft.id) {
+          // Strapi inherits initial field values for a new translation from its first available sibling.
+          const sibling = ctx.body.meta?.availableLocales?.[0];
+          if (sibling) {
+            const source = await strapi.db.query(PRODUCT).findOne({
+              where: { documentId: ctx.params.id, publishedAt: null, ...(sibling.locale && { locale: sibling.locale }) },
+              select: [ASSIGNMENT_FIELD],
+            });
+            if (source) sibling[DRAFT_VERSION] = {
+              missing: true, assignmentVersion: assignmentVersion(strapi, ctx.params.id, source[ASSIGNMENT_FIELD]),
+            };
+          }
         }
         return result;
       });

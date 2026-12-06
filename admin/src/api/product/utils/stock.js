@@ -29,7 +29,10 @@ const lockDocumentRows = async (strapi, trx, documentId) => {
     .where(table.documentId, documentId)
     .orderBy("id")
     .forNoKeyUpdate()
-    .select("id", table.numberOf, table.stockBase);
+    .select("id", table.numberOf, table.stockBase)
+    .catch((error) => {
+      throw isBusyError(error) ? busyError() : error;
+    });
   return rows.map((row) => ({
     id: row.id,
     numberOf: Number(row[table.numberOf]) || 0,

@@ -2,7 +2,8 @@ import assert from "node:assert/strict";
 import { after, before, describe, test } from "node:test";
 import { DRAFT_VERSION, BULK_VERSIONS, bulkVersions, discardVersion, getDraftVersionToRestore } from "../src/compatibility/draft-version.mjs";
 import { loadNativeFormTransforms } from "./support/admin-form.mjs";
-import { adminClient, createTestImage, SKIP_REASON, startStrapi } from "./support/strapi.mjs";
+import { adminClient, createTestImage, SKIP_REASON, startStrapi, TEST_PG_URL } from "./support/strapi.mjs";
+import { createOrderFixtures } from "./order-fixtures.mjs";
 
 const PRODUCT = "api::product.product";
 const SET = "api::compatibility-set.compatibility-set";
@@ -21,7 +22,9 @@ describe("Content Manager compatibility form revisions", { skip: SKIP_REASON }, 
   }
 
   before(async () => {
-    const server = await startStrapi({ name: "editor_form", listen: true, seedLocalesBeforeBootstrap: true });
+    const connection = new URL(TEST_PG_URL);
+    connection.searchParams.set("options", "-c lock_timeout=700ms");
+    const server = await startStrapi({ name: "editor_form", listen: true, seedLocalesBeforeBootstrap: true, serverUrl: connection.href });
     ({ strapi, stop } = server);
     admin = await adminClient(strapi, server.url);
     const init = (await admin("GET", "/content-manager/init")).body.data;
@@ -161,6 +164,40 @@ describe("Content Manager compatibility form revisions", { skip: SKIP_REASON }, 
     assert.equal((await products.findOne({ documentId, locale: "ru", status: "published" })).descriptions, "Another translation");
   });
 
+  test("bulk publication reports a busy product held by an order and can be retried", async () => {
+    const fixtures = createOrderFixtures(strapi);
+    const part = await fixtures.createProduct({ name: "Reserved part", stock: 3 });
+    const second = await fixtures.createProduct({ name: "Other part" });
+    const documentIds = [part.documentId, second.documentId];
+    const path = collection + PRODUCT + "/actions/";
+    const selection = { documentIds, locale: "uk" };
+    const preview = await admin("POST", path + "bulkFindForValidation", selection);
+    assert.equal(preview.status, 200);
+    const form = { ...selection, ...bulkVersions({ model: PRODUCT, ...selection }, [], [{ model: PRODUCT, rows: preview.body.results }]) };
+    const locked = Promise.withResolvers();
+    const release = Promise.withResolvers();
+    const order = strapi.db.transaction(async () => {
+      await fixtures.createOrder([{ compositeId: part.compositeId, quantity: 1 }]);
+      locked.resolve();
+      await release.promise;
+    });
+    try {
+      await Promise.race([locked.promise, order]);
+      const result = await admin("POST", path + "bulkPublish", form);
+      assert.equal(result.status, 400);
+      assert.equal(result.body.error.details.code, "STOCK_BUSY");
+    } finally {
+      release.resolve();
+      await order;
+    }
+    const retry = await admin("POST", path + "bulkPublish", form);
+    assert.equal(retry.status, 200);
+    assert.equal(retry.body.count, 2);
+    for (const status of ["draft", "published"]) {
+      assert.equal((await strapi.documents(PRODUCT).findOne({ documentId: part.documentId, locale: "uk", status })).numberOf, 2);
+    }
+  });
+
   test("stock merging preserves a concurrent relation change with the same relation count", async () => {
     const products = strapi.documents(PRODUCT);
     const { documentId } = await products.clone({ documentId: product.documentId, locale: "uk" });
@@ -244,6 +281,55 @@ describe("Content Manager compatibility form revisions", { skip: SKIP_REASON }, 
     assert.equal((await strapi.documents(PRODUCT).findOne({ documentId, locale: "uk" })).name, "First translator");
     assert.equal(await strapi.documents(PRODUCT).findOne({ documentId, locale: "uk", status: "published" }), null);
     assert.equal((await strapi.documents(PRODUCT).findOne({ documentId, locale: "ru" })).name, "Translated part");
+  });
+
+  test("a first translation cannot restore the assignment that changed after opening its form", async () => {
+    const products = strapi.documents(PRODUCT);
+    const other = await strapi.documents(SET).create({ data: { name: "New shared mount" } });
+    const schema = schemas.find(entry => entry.uid === PRODUCT);
+    for (const source of ["ru", "uk"]) {
+      const target = source === "ru" ? "uk" : "ru";
+      const { documentId } = await products.clone({
+        documentId: product.documentId, locale: source, data: { slug: "assignment-source-" + source },
+      });
+      const path = collection + PRODUCT + "/" + documentId;
+      const assign = (ref) => products.update({ documentId, locale: source, status: "published", data: { compatibilitySetRef: ref } });
+      const translatedForm = async () => {
+        const opened = await admin("GET", path + "?locale=" + target);
+        assert.equal(opened.status, 200);
+        assert.equal(opened.body.data.id, undefined);
+        const sibling = opened.body.meta.availableLocales[0];
+        const initialValues = { [DRAFT_VERSION]: schema.attributes[DRAFT_VERSION].default };
+        for (const [name, attr] of Object.entries(schema.attributes)) {
+          if (!attr.pluginOptions?.i18n?.localized && attr.type !== "relation" && name in sibling) initialValues[name] = sibling[name];
+        }
+        const query = new URLSearchParams({ documentId, collectionType: "collection-types", sourceLocale: source, targetLocale: target });
+        const fill = await admin("GET", "/i18n/content-manager/get-fill-from-locale/" + PRODUCT + "?" + query);
+        assert.equal(fill.status, 200);
+        const values = { ...initialValues, ...fill.body.data };
+        return { ...values, name: "First translation", slug: "translated-" + documentId, [DRAFT_VERSION]: getDraftVersionToRestore({ initialValues, values }) ?? values[DRAFT_VERSION] };
+      };
+      await assign(set.documentId);
+      const old = await translatedForm();
+      assert.equal(old.compatibilitySetRef, set.documentId);
+      await assign(other.documentId);
+      const submit = (form) => source === "ru"
+        ? admin("PUT", path + "?locale=" + target, form)
+        : admin("POST", path + "/actions/publish?locale=" + target, form);
+      assert.equal((await submit(old)).status, 409);
+      assert.equal(await products.findOne({ documentId, locale: target }), null);
+      for (const status of ["draft", "published"]) {
+        assert.equal((await products.findOne({ documentId, locale: source, status })).compatibilitySetRef, other.documentId);
+      }
+      const fresh = await translatedForm();
+      assert.equal(fresh.compatibilitySetRef, other.documentId);
+      const choice = source === "ru" ? null : set.documentId;
+      const saved = await submit({ ...fresh, compatibilitySetRef: choice });
+      assert.equal(saved.status, 200, JSON.stringify(saved.body));
+      for (const locale of [source, target]) {
+        assert.equal((await products.findOne({ documentId, locale })).compatibilitySetRef, choice);
+      }
+    }
   });
 
   test("filling from another locale keeps the opened target revision through Publish", async () => {

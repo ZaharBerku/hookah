@@ -5,7 +5,7 @@ export function getDraftVersionToRestore({ initialValues, values }) {
   const opened = initialValues[DRAFT_VERSION];
   const filled = values[DRAFT_VERSION];
   if (opened && (opened.updatedAt !== filled?.updatedAt || opened.missing !== filled?.missing ||
-      opened.content !== filled?.content)) return opened;
+      opened.content !== filled?.content || opened.assignmentVersion !== filled?.assignmentVersion)) return opened;
 }
 
 export function discardVersion({ model, documentId, params }, forms) {

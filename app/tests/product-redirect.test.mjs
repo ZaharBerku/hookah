@@ -348,7 +348,7 @@ test("a failed lookup is reported, never cached, and retried next time", async (
   assert.deepEqual(await findProductPath("uk", "443-cola"), TOBACCO);
   assert.deepEqual(await findProductPath("ru", "600-coco"), COAL);
   assert.equal(calls.length, 4);
-  assert.equal(cache.entries.size, 4);
+  assert.equal(cache.entries.size, 2);
 });
 
 test("a slow Strapi answer fails the lookup instead of holding it", async (t) => {
@@ -438,55 +438,44 @@ test("a visited legacy URL keeps its redirect without Strapi, and arbitrary suff
   world.hooks.answer = () => {
     throw new Error("Strapi is down");
   };
-  const errors = console.error;
-  console.error = () => {};
   const calls = world.calls.length;
-  try {
-    assert.deepEqual(await world.findProductPath("uk", "443-old"), TOBACCO);
-    assert.equal(world.calls.length, calls);
-    for (const id of ["443-another-old-name", "443"]) {
-      assert.deepEqual(await world.findProductPath("uk", id), TOBACCO, id);
-    }
-    await assert.rejects(
-      world.findProductPath("uk", "444-old"),
-      /Strapi is down/
-    );
-  } finally {
-    console.error = errors;
+  assert.deepEqual(await world.findProductPath("uk", "443-old"), TOBACCO);
+  assert.equal(world.calls.length, calls);
+  for (const id of ["443-another-old-name", "443", "444-old"]) {
+    await assert.rejects(world.findProductPath("uk", id), /Strapi is down/);
   }
   world.hooks.answer = undefined;
-  for (let index = 0; index < 20; index++) {
-    assert.deepEqual(
-      await world.findProductPath("uk", `443-probe-${index}`),
-      TOBACCO
-    );
+  assert.deepEqual(await world.findProductPath("uk", "443"), TOBACCO);
+  const aliases = Array.from(
+    { length: 20 },
+    (_, index) => `443-prior-${index}`
+  );
+  for (const path of await Promise.all(
+    aliases.map((id) => world.findProductPath("uk", id))
+  )) {
+    assert.deepEqual(path, TOBACCO);
   }
-  const aliases = world.stored("product-path").map(([, id]) => id);
-  assert.equal(aliases.length, 8);
-  assert.deepEqual(aliases, [
-    "443-old",
-    ...Array.from({ length: 7 }, (_, index) => `443-probe-${index}`)
-  ]);
-  assert.deepEqual(world.stored("product-number"), [["uk", "443", 1, "t1"]]);
+  assert.equal(world.stored("product-alias").length, 8);
+  assert.deepEqual(world.stored("product-path"), []);
+  const before = world.calls.length;
+  assert.deepEqual(await world.findProductPath("uk", "443"), TOBACCO);
+  assert.equal(world.calls.length, before);
 });
 
 test("a visited legacy URL is answered at once while Strapi hangs", async () => {
   const world = setUpRoute();
   assert.deepEqual(await world.findProductPath("uk", "443-old"), TOBACCO);
   world.state.publish({ products: [{ odId: 443 }] });
-  let release;
-  world.hooks.answer = () =>
-    new Promise((resolve) => {
-      release = resolve;
-    });
+  const held = gate();
+  world.hooks.answer = () => held.opened;
   const started = performance.now();
   assert.deepEqual(await world.findProductPath("uk", "443-old"), TOBACCO);
   assert.ok(performance.now() - started < 200);
-  const unseen = performance.now();
-  assert.deepEqual(await world.findProductPath("uk", "443-unseen"), TOBACCO);
-  const waited = performance.now() - unseen;
-  assert.ok(waited >= 750 && waited < 1500, `waited ${waited}`);
-  release();
+  const controller = new AbortController();
+  const unseen = world.findProductPath("uk", "443-unseen", controller.signal);
+  controller.abort();
+  await assert.rejects(unseen, { name: "AbortError" });
+  held.open();
   world.hooks.answer = undefined;
 });
 
@@ -507,10 +496,23 @@ test("an all-digit id that is a product's exact compositeId wins over the number
     "808"
   ]);
   assert.deepEqual(await world.findProductPath("uk", "808-old"), PRESENT.path);
-  assert.deepEqual(world.stored("product-path"), [
-    ["uk", "808", 1, "t1"],
-    ["uk", "808-old", 1, "t1"]
-  ]);
+  assert.deepEqual(world.stored("product-path"), [["uk", "808", 1, "t1"]]);
+  assert.equal(world.stored("product-alias").length, 1);
+});
+
+test("a warmed historical address cannot redirect a different exact product during a source outage", async () => {
+  const world = setUpRoute();
+  assert.deepEqual(await world.findProductPath("uk", "808-old"), PRESENT.path);
+  world.hooks.answer = () => {
+    throw new Error("Source temporarily unavailable");
+  };
+  await assert.rejects(
+    world.findProductPath("uk", "808"),
+    /temporarily unavailable/
+  );
+  assert.deepEqual(await world.findProductPath("uk", "808-old"), PRESENT.path);
+  world.hooks.answer = undefined;
+  assert.deepEqual(await world.findProductPath("uk", "808"), LEGACY);
 });
 
 test("the route lookup reads one segment, not a list or the sitemap", () => {

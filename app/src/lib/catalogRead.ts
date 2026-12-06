@@ -18,19 +18,6 @@ import { parseOdId } from "@/utils/seo/productRoute";
 export type CatalogScope = "lists" | { product: number };
 export type StorePolicy = "store" | "known" | "skip";
 
-type Companion = {
-  key: string[];
-  scopes: CatalogScope[];
-  value: unknown;
-  storeWhen?: StorePolicy;
-};
-
-// Reads another entry at the publication a load started from.
-export type ReadAtLoad = (
-  key: string[],
-  scopes: CatalogScope[]
-) => Promise<unknown>;
-
 export type CatalogReadOptions<T> = {
   key: string[];
   load: (signal: AbortSignal) => Promise<T>;
@@ -38,17 +25,12 @@ export type CatalogReadOptions<T> = {
   pageTags?: string[];
   signal?: AbortSignal;
   // "known" stores a result only where an earlier one exists, so caller-made keys stay bounded.
-  storeWhen?: (
-    value: T,
-    readAtLoad: ReadAtLoad
-  ) => StorePolicy | Promise<StorePolicy>;
-  companions?: (
-    value: T,
-    readAtLoad: ReadAtLoad
-  ) => Companion[] | Promise<Companion[]>;
-  // Answers used when the load fails, or when it is still running after `failoverAfterMs`.
-  failover?: { key: string[]; scopes: CatalogScope[] }[];
-  failoverAfterMs?: number;
+  storeWhen?: (value: T) => StorePolicy;
+  alternate?: {
+    key: string[];
+    matches: (value: T) => boolean;
+    storeWhen: (value: T) => StorePolicy;
+  };
 };
 
 type Entry = {
@@ -327,45 +309,15 @@ const stillCurrent = async (
   }
 };
 
-const storeCompanions = async (
-  cache: CatalogCache,
-  state: CatalogState,
-  companions: Companion[]
-) => {
-  for (const companion of companions) {
-    const points = changePoints(state, companion.scopes);
-    const policy = companion.storeWhen ?? "store";
-    if (policy === "skip") continue;
-    if (
-      policy === "known" &&
-      !(await findFallback(
-        cache,
-        companion.key,
-        companion.scopes,
-        points,
-        state
-      ))
-    ) {
-      continue;
-    }
-    await writeEntry(cache, companion.key, {
-      v: 3,
-      value: companion.value,
-      publication: points[0],
-      loadedAt: new Date().toISOString()
-    });
-  }
-};
-
 const startLoad = <T>(
   hashed: string,
   options: CatalogReadOptions<T>,
   context: {
     cache: CatalogCache;
     store?: RenderStore;
-    state: CatalogState;
     publication: Publication;
     known: boolean;
+    alternateKnown: boolean;
   }
 ) => {
   const running = loads.get(hashed);
@@ -375,7 +327,7 @@ const startLoad = <T>(
     () => controller.abort(new Error("The catalog load timed out")),
     LOAD_TIMEOUT_MS
   );
-  const { cache, store, state, publication, known } = context;
+  const { cache, store, publication, known, alternateKnown } = context;
   const promise = (async (): Promise<Entry> => {
     const value = await inLoadContext(
       store,
@@ -388,21 +340,19 @@ const startLoad = <T>(
       publication,
       loadedAt: new Date().toISOString()
     };
-    const readAtLoad: ReadAtLoad = async (key, scopes) =>
-      (await readEntry(cache, key, changePoints(state, scopes)[0]))?.value;
-    const policy = (await options.storeWhen?.(value, readAtLoad)) ?? "store";
+    const policy = options.storeWhen?.(value) ?? "store";
     const stores = policy === "store" || (policy === "known" && known);
+    const alternatePolicy = options.alternate?.storeWhen(value);
+    const storesAlternate =
+      alternatePolicy === "store" ||
+      (alternatePolicy === "known" && alternateKnown);
     if (
-      (stores || options.companions) &&
+      (stores || storesAlternate) &&
       (await stillCurrent(options.scopes ?? ["lists"], publication))
     ) {
       if (stores) await writeEntry(cache, options.key, entry);
-      if (options.companions) {
-        await storeCompanions(
-          cache,
-          state,
-          await options.companions(value, readAtLoad)
-        );
+      if (storesAlternate && options.alternate) {
+        await writeEntry(cache, options.alternate.key, entry);
       }
     }
     failures.delete(hashed);
@@ -481,20 +431,6 @@ const healAfter = (
   );
 };
 
-const failoverValue = async (
-  cache: CatalogCache,
-  state: CatalogState,
-  failover: CatalogReadOptions<unknown>["failover"] = []
-) => {
-  for (const { key, scopes } of failover) {
-    const points = changePoints(state, scopes);
-    const entry =
-      (await readEntry(cache, key, points[0])) ??
-      (await findFallback(cache, key, scopes, points, state));
-    if (entry) return entry;
-  }
-};
-
 /**
  * Reads catalog data stored per publication. A stored answer for the current publication is
  * returned as is. Otherwise a dynamic request gets the previous publication's answer at once while
@@ -520,53 +456,59 @@ export async function catalogRead<T>(options: CatalogReadOptions<T>) {
     if (!confirmed) degrade(store, DEGRADED_REVALIDATE_S);
     return current.value as T;
   }
-  const fallback = await findFallback(
+  const alternate = options.alternate;
+  const slot =
+    alternate && (await readEntry(cache, alternate.key, publication));
+  if (alternate && slot && alternate.matches(slot.value as T)) {
+    if (!confirmed) degrade(store, DEGRADED_REVALIDATE_S);
+    return slot.value as T;
+  }
+  const previous = await findFallback(
     cache,
     options.key,
     scopes,
     points,
     state
   );
+  const oldSlot =
+    alternate &&
+    !slot &&
+    (await findFallback(cache, alternate.key, scopes, points, state));
+  const alternateFallback =
+    alternate && oldSlot && alternate.matches(oldSlot.value as T)
+      ? oldSlot
+      : undefined;
+  const fallback = previous ?? alternateFallback;
   const hashed = await entryKey(cache, options.key, publication);
-  const context = { cache, store, state, publication, known: !!fallback };
+  const context = {
+    cache,
+    store,
+    publication,
+    known: !!previous,
+    alternateKnown: !!alternateFallback
+  };
   if (fallback && !isr) {
     if (!recentlyFailed(hashed)) detach(startLoad(hashed, options, context));
     return fallback.value as T;
   }
   const load = startLoad(hashed, options, context);
   try {
-    if (!fallback && options.failover && options.failoverAfterMs) {
-      const settled = await settleWithin(
-        load,
-        options.failoverAfterMs,
-        options.signal
-      );
-      if (settled) return settled.value as T;
-      const backup = await failoverValue(cache, state, options.failover);
-      if (backup) {
-        detach(load);
-        degrade(store, DEGRADED_REVALIDATE_S);
-        return backup.value as T;
-      }
-    }
     if (!fallback) return (await join(load, options.signal)).value as T;
     const settled = await settleWithin(load, ISR_WAIT_MS, options.signal);
     if (settled) return settled.value as T;
     detach(load);
   } catch (error) {
     if (options.signal?.aborted) throw error;
-    const backup =
-      fallback ?? (await failoverValue(cache, state, options.failover));
-    if (!backup) throw error;
+    if (!fallback) throw error;
     degrade(store, DEGRADED_REVALIDATE_S);
-    if (fallback && isr) {
+    if (isr) {
       healAfter(
         () => startLoad(hashed, options, context).promise,
         options.pageTags,
         HEAL_RETRY_MS
       );
     }
-    return backup.value as T;
+    return fallback.value as T;
   }
   degrade(store, DEGRADED_REVALIDATE_S);
   healAfter(() => load.promise, options.pageTags);

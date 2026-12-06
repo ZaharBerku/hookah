@@ -53,7 +53,7 @@ describe("compatible parts on PostgreSQL", { skip: SKIP_REASON }, () => {
   };
   const names = async (p, locale) => (await read(p, locale)).map(({ target }) => target.name);
   before(async () => {
-    ({ strapi, stop, url } = await startStrapi({ name: "compatible_parts", listen: true }));
+    ({ strapi, stop, url } = await startStrapi({ name: "compatible_parts", listen: true, env: { MCP_ENABLED: "true" } }));
     admin = await adminClient(strapi, url);
     image = await createTestImage(strapi);
     for (const name of ["accessory", "hookah", "coal", "tobacco"]) {
@@ -236,6 +236,203 @@ describe("compatible parts on PostgreSQL", { skip: SKIP_REASON }, () => {
     assert.equal(outcomes.find((result) => result.status === "rejected").reason.name, "ValidationError");
   });
 
+  test("concurrent first publications serialize before reading the draft", async () => {
+    const part = await createProduct("First publish part");
+    const { documentId } = await sets().create({ data: { name: "First publish", items: [item(part)] } });
+    const db = strapi.db.connection;
+    const ready = Promise.withResolvers();
+    const release = Promise.withResolvers();
+    const publish = () => sets().publish({ documentId });
+    const first = strapi.db.transaction(async ({ trx }) => {
+      const { rows } = await trx.raw("select pg_backend_pid() as pid");
+      await publish();
+      ready.resolve(rows[0].pid);
+      await release.promise;
+    });
+    const pid = await Promise.race([ready.promise, first]);
+    const both = Promise.allSettled([first, strapi.db.transaction(publish)]);
+    let waiting;
+    try {
+      const deadline = Date.now() + 10000;
+      do {
+        const { rows } = await db.raw(
+          "select query, wait_event from pg_stat_activity where ? = any(pg_blocking_pids(pid))",
+          [pid]
+        );
+        [waiting] = rows;
+      } while (!waiting && Date.now() < deadline);
+    } finally {
+      release.resolve();
+    }
+    const outcomes = await both;
+    const count = await sets().count({ status: "published", filters: { documentId } });
+    assert.deepEqual(
+      [waiting?.wait_event, outcomes.map((r) => r.status), count],
+      ["advisory", ["fulfilled", "fulfilled"], 1],
+      JSON.stringify({ waiting, errors: outcomes.map((r) => r.reason?.message), count })
+    );
+  });
+
+  test("combined updates share the draft ref without publishing other locale edits", async () => {
+    const owner = await createProduct("Combined");
+    const { documentId } = owner;
+    const a = await sets().create({ data: { name: "Combined A" } });
+    const b = await sets().create({ data: { name: "Combined B" } });
+    await assign(owner, a);
+    await products().publish({ documentId });
+    await translate(owner, "accessory");
+    await products().update({ documentId, locale: "ru", data: { name: "Pending combined title" } });
+    await products().update({ documentId, status: "published", data: { compatibilitySetRef: b.documentId } });
+    for (const locale of ["uk", "ru"]) {
+      for (const status of ["draft", "published"]) {
+        const row = await products().findOne({ documentId, locale, status });
+        assert.equal(row.compatibilitySetRef, b.documentId);
+        if (locale === "ru")
+          assert.equal(row.name, status === "draft" ? "Pending combined title" : "Combined RU");
+      }
+    }
+    await products().publish({ documentId, locale: "ru" });
+    assert.equal(
+      (await products().findOne({ documentId, status: "published" })).compatibilitySetRef,
+      b.documentId
+    );
+  });
+
+  test("new translations distinguish inherited refs from explicit clears", async () => {
+    const a = await sets().create({ data: { name: "Translation A" } });
+    for (const [index, value] of [undefined, null, ""].entries()) {
+      const owner = await createProduct("Translate " + index);
+      const { documentId } = owner;
+      await assign(owner, a);
+      await products().publish({ documentId });
+      const data = {
+        name: "Translation " + index,
+        category: categories.accessory,
+        product: [{ __component: "products.accessory" }],
+      };
+      if (value !== undefined) data.compatibilitySetRef = value;
+      const saved = await products().update({ documentId, locale: "ru", data });
+      const expected = value === undefined ? a.documentId : null;
+      assert.equal(saved.compatibilitySetRef, expected);
+      for (const locale of ["uk", "ru"]) {
+        assert.equal((await products().findOne({ documentId, locale })).compatibilitySetRef, expected);
+      }
+      assert.equal(
+        (await products().findOne({ documentId, status: "published" })).compatibilitySetRef,
+        a.documentId
+      );
+    }
+  });
+
+  test("a first translation publication keeps the live ref and applies an explicit clear to both drafts", async () => {
+    const owner = await createProduct("First translated publication");
+    const { documentId } = owner;
+    const set = await sets().create({ data: { name: "First translated set" } });
+    await assign(owner, set);
+    await products().publish({ documentId });
+    const published = await products().update({
+      documentId,
+      locale: "ru",
+      status: "published",
+      data: {
+        name: "First translated RU",
+        slug: "first-translated-ru",
+        product: [{ __component: "products.accessory" }],
+        category: categories.accessory,
+        compatibilitySetRef: null,
+      },
+    });
+    assert.equal(published.compatibilitySetRef, set.documentId);
+    for (const locale of ["uk", "ru"]) {
+      const draft = await products().findOne({ documentId, locale });
+      assert.equal(draft.compatibilitySetRef, null);
+      const live = await products().findOne({ documentId, locale, status: "published" });
+      assert.equal(live.compatibilitySetRef, set.documentId);
+    }
+    await products().publish({ documentId, locale: "ru" });
+    assert.equal((await products().findOne({ documentId, status: "published" })).compatibilitySetRef, null);
+  });
+
+  test("copying a product needs an explicit assignment for the new SKU", async () => {
+    const owner = await createProduct("Clone source");
+    const a = await sets().create({ data: { name: "Clone A" } });
+    await assign(owner, a);
+    for (const explicit of [false, true]) {
+      const data = { name: "Clone " + explicit, slug: "clone-" + explicit };
+      if (explicit) data.compatibilitySetRef = a.documentId;
+      const response = await admin("POST", cm + PRODUCT + "/clone/" + owner.documentId + "?locale=uk", data);
+      assert.equal(response.status, 200, JSON.stringify(response.body));
+      const copy = response.body.data;
+      assert.notEqual(copy.odId, owner.odId);
+      assert.equal(copy.compatibilitySetRef, explicit ? a.documentId : null);
+    }
+  });
+
+  test("set clones validate their actual draft and preserve valid items", async () => {
+    const target = await createProduct("Set clone target");
+    const { documentId } = await sets().create({ data: { name: "Clone set", items: [item(target)] } });
+    await assert.rejects(
+      sets().clone({
+        documentId,
+        status: "published",
+        data: { items: [{ ...item(target), targetDocumentId: "missing" }] },
+      }),
+      { name: "ValidationError" }
+    );
+    const copy = await sets().clone({ documentId, status: "published" });
+    const draft = await sets().findOne({ documentId: copy.documentId, populate: ["items"] });
+    assert.deepEqual(
+      draft.items.map((i) => i.targetDocumentId),
+      [target.documentId]
+    );
+    assert.equal(draft.publishedAt, null);
+  });
+
+  test("stale assignments permit unrelated edits but changing a pair requires validation", async () => {
+    for (const deleted of ["set", "target"]) {
+      const owner = await createProduct("Stale owner " + deleted);
+      const target = await createProduct("Stale part " + deleted);
+      const set = await sets().create({ status: "published", data: { name: "Stale", items: [item(target)] } });
+      await assign(owner, set);
+      await products().publish({ documentId: owner.documentId });
+      if (deleted === "set") await sets().delete({ documentId: set.documentId });
+      else await products().delete({ documentId: target.documentId });
+      await products().update({ documentId: owner.documentId, data: { name: "Edited " + deleted } });
+      await products().publish({ documentId: owner.documentId });
+      assert.deepEqual(await names(owner), []);
+      await assert.rejects(
+        products().update({
+          documentId: owner.documentId,
+          data: { category: categories.tobacco },
+        }),
+        { name: "ValidationError" }
+      );
+      await assert.rejects(assign(owner, { documentId: "other-missing" }), { name: "ValidationError" });
+    }
+  });
+
+  test("overlapping historical SKU values and repeated document IDs reject the entire edit", async () => {
+    const first = await createProduct("Historical one");
+    const second = await createProduct("Historical two");
+    await strapi.db.query(PRODUCT).updateMany({
+      where: { documentId: first.documentId, publishedAt: null },
+      data: { odId: null },
+    });
+    await strapi.db.query(PRODUCT).updateMany({
+      where: { documentId: second.documentId },
+      data: { odId: first.odId },
+    });
+    for (const parts of [
+      [first, second],
+      [second, first],
+      [first, first],
+    ]) {
+      await assert.rejects(sets().create({ data: { name: "Overlap", items: parts.map(item) } }), {
+        name: "ValidationError",
+      });
+    }
+  });
+
   test("an importer can recover from invalid rows within its transaction", async () => {
     const target = await createProduct("Nested target");
     const set = await sets().create({ data: { name: "Import", items: [item(target)] } });
@@ -298,6 +495,122 @@ describe("compatible parts on PostgreSQL", { skip: SKIP_REASON }, () => {
     assert.deepEqual(await names(owner), ["Tray", "Mesh", "Shield"]);
   });
 
+  test("catalog MCP writes valid assignments and enforces field permissions and pair rules", async () => {
+    const owner = await strapi.db.query("admin::user").findOne({ where: { email: { $startsWith: "admin-" } } });
+    const role = await strapi.service("admin::role").getSuperAdmin();
+    const grants = await strapi.db
+      .query("admin::permission")
+      .findMany({ where: { role: role.id, subject: PRODUCT } });
+    const token = async (allowRef, locales = ["uk", "ru"]) => {
+      const adminPermissions = grants
+        .filter(({ action }) => /explorer\.(read|create|update)$/.test(action))
+        .map(({ action, subject, properties }) => ({
+          action,
+          subject,
+          conditions: [],
+          properties: {
+            ...properties,
+            locales,
+            fields: properties.fields.filter((f) => allowRef || f !== "compatibilitySetRef"),
+          },
+        }));
+      return (
+        await strapi.service("admin::api-token-admin").create(
+          {
+            name: "Catalog " + allowRef + locales.join("-"),
+            description: "",
+            lifespan: null,
+            adminPermissions,
+          },
+          owner
+        )
+      ).accessKey;
+    };
+    const call = async (key, name, args) => {
+      const response = await fetch(url + "/mcp", {
+        method: "POST",
+        headers: {
+          "content-type": "application/json",
+          accept: "application/json, text/event-stream",
+          authorization: "Bearer " + key,
+          "mcp-protocol-version": "2025-06-18",
+        },
+        body: JSON.stringify({
+          jsonrpc: "2.0",
+          id: 1,
+          method: "tools/call",
+          params: { name, arguments: args },
+        }),
+      });
+      const body = await response.text();
+      const reply = JSON.parse(
+        body
+          .split("\n")
+          .find((s) => s.startsWith("data:"))
+          ?.slice(5) ?? body
+      );
+      return reply.error ?? reply.result;
+    };
+    const allowed = await token(true);
+    const limited = await token(false);
+    const ukOnly = await token(true, ["uk"]);
+    const set = await sets().create({ data: { name: "Catalog set" } });
+    const data = {
+      name: "Catalog source",
+      slug: "catalog-source",
+      likes: 0,
+      price: 10,
+      numberOf: 2,
+      category: categories.hookah,
+      product: [{ __component: "products.hookah" }],
+      compatibilitySetRef: set.documentId,
+    };
+    const create = (key, changes) =>
+      call(key, "create_product", { locale: "uk", data: { ...data, ...changes } });
+    assert.match(JSON.stringify(await create(limited)), /unrecognized_keys|Unrecognized key/i);
+    assert.match(
+      JSON.stringify(await create(allowed, { compatibilitySetRef: "missing" })),
+      /Choose an existing compatibility set/
+    );
+    const created = await create(allowed);
+    const documentId = created.structuredContent?.data?.documentId;
+    assert.ok(documentId, JSON.stringify(created));
+    const nextSet = await sets().create({ data: { name: "Catalog replacement" } });
+    const ref = async () => (await products().findOne({ documentId })).compatibilitySetRef;
+    assert.equal(await ref(), set.documentId);
+    const update = (key, changes) =>
+      call(key, "update_product", { documentId, locale: "uk", data: { ...data, ...changes } });
+    assert.match(
+      JSON.stringify(await update(ukOnly, { compatibilitySetRef: "" })),
+      /unrecognized_keys|Unrecognized key/i
+    );
+    assert.match(
+      JSON.stringify(await update(limited, { compatibilitySetRef: "" })),
+      /unrecognized_keys|Unrecognized key/i
+    );
+    assert.match(
+      JSON.stringify(await update(allowed, { compatibilitySetRef: "missing" })),
+      /Choose an existing compatibility set/
+    );
+    assert.equal(await ref(), set.documentId);
+    const assigned = await update(allowed, { compatibilitySetRef: nextSet.documentId });
+    assert.ok(assigned.structuredContent, JSON.stringify(assigned));
+    assert.equal(await ref(), nextSet.documentId);
+    const translation = await call(allowed, "update_product", {
+      documentId,
+      locale: "ru",
+      data: { ...data, name: "Catalog translation", compatibilitySetRef: set.documentId },
+    });
+    assert.ok(translation.structuredContent, JSON.stringify(translation));
+    const ru = await products().findOne({ documentId, locale: "ru" });
+    assert.equal(ru.compatibilitySetRef, set.documentId);
+    assert.equal(ru.numberOf, 2);
+    assert.equal(await ref(), set.documentId);
+    const cleared = await update(allowed, { compatibilitySetRef: null });
+    assert.ok(cleared.structuredContent, JSON.stringify(cleared));
+    assert.equal(await ref(), null);
+  });
+
   test("owner lookup is indexed and editorial sets have no content API", async () => {
     const indexes = await strapi.db.connection("pg_indexes").where({ tablename: "products" });
     assert.ok(indexes.some(({ indexdef }) => indexdef.includes("(compatibility_set_ref)")));
@@ -309,6 +622,22 @@ describe("compatible parts on PostgreSQL", { skip: SKIP_REASON }, () => {
       (await fetch(url + "/api/compatibility-sets?status=draft&populate=*", { headers })).status,
       404
     );
+    const owner = await createProduct("Private assignment");
+    const target = await createProduct("Private part");
+    const set = await sets().create({ data: { name: "Private set", items: [item(target)] } });
+    await assign(owner, set);
+    for (const status of ["draft", "published"]) {
+      const response = await fetch(url + "/api/products/" + owner.documentId + "?status=" + status, { headers });
+      assert.equal(response.status, 200);
+      const { data } = await response.json();
+      assert.equal(data.documentId, owner.documentId);
+      assert.ok(!Object.hasOwn(data, "compatibilitySetRef"));
+    }
+    const result = await fetch(url + "/graphql", {
+      method: "POST", headers,
+      body: JSON.stringify({ query: "{ products { data { attributes { compatibilitySetRef } } } }" }),
+    });
+    assert.match((await result.json()).errors[0].message, /Cannot query field "compatibilitySetRef"/);
     const gql = await fetch(url + "/graphql", {
       method: "POST",
       headers,

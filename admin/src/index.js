@@ -13,6 +13,7 @@ const { registerSetProductTobaccoTool } = require("./api/product/mcp/set-product
 const { registerMediaUploadMcpTool } = require("./media/mcp-upload-tool");
 
 const { compatibilityMiddleware } = require("./compatibility/document-middleware");
+const { registerCatalogAssignmentInput } = require("./compatibility/catalog-mcp");
 const { SET } = require("./compatibility/rules");
 
 const PRODUCT_UPDATE_AUTH = { scope: ["api::product.product.update"] };
@@ -21,6 +22,7 @@ module.exports = {
   register({ strapi }) {
     strapi.customFields.register({ name: "document-picker", type: "string" });
     strapi.documents.use(compatibilityMiddleware(strapi));
+    registerCatalogAssignmentInput(strapi);
     keepUnpublishedOrders(strapi);
     registerStorefrontMcpTool(strapi);
     registerSetProductTobaccoTool(strapi);

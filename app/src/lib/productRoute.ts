@@ -24,7 +24,11 @@ export const findProductPath = async (
   if (number === undefined) return;
   const answer = await catalogRead<RouteAnswer>({
     key: ["product-path", locale, compositeId],
-    scopes: [{ product: number }],
+    scopes: [{ c: compositeId }, { n: number }],
+    identities: ({ path }) => [
+      `${locale}:${compositeId}`,
+      ...(path ? [`${locale}:${path[path.length - 1]}`] : [])
+    ],
     signal,
     load: async (loadSignal) => {
       const route = await readProductRoute(locale, compositeId, loadSignal);

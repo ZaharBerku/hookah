@@ -582,7 +582,7 @@ describe("storefront refresh in a running Strapi", () => {
         epoch: after.epoch,
         all: true,
       });
-      assert.equal(after.all[0][0], after.revision);
+      assert.deepEqual(after.all, [after.revision, Date.parse(after.publishedAt)]);
     });
 
     test("reports a storefront failure in the body, not as an admin 401", async () => {
@@ -620,8 +620,10 @@ describe("storefront refresh in a running Strapi", () => {
         epoch: state.epoch,
         products: [{ odId: coal.odId, compositeId: coal.compositeId }],
       });
-      assert.equal(state.lists[0][0], state.revision);
-      assert.equal(state.products[coal.odId % state.buckets][0][0], state.revision);
+      const entry = [state.revision, Date.parse(state.publishedAt)];
+      assert.deepEqual(state.lists, entry);
+      assert.deepEqual(state.scopes[`c:${coal.compositeId}`], entry);
+      assert.deepEqual(state.scopes[`n:${coal.odId}`], entry);
     });
 
     test("an order line kept under a historical number refreshes the product that moved", async () => {
@@ -634,8 +636,8 @@ describe("storefront refresh in a running Strapi", () => {
       await settled();
       assert.deepEqual(stub.requests[0].body.products, [{ odId: coal.odId, compositeId: historical }]);
       const state = await readCatalogState(strapi);
-      for (const number of [coal.odId, coal.odId + 7000]) {
-        assert.equal(state.products[number % state.buckets][0][0], state.revision, String(number));
+      for (const key of [`n:${coal.odId}`, `n:${coal.odId + 7000}`, `c:${historical}`]) {
+        assert.equal(state.scopes[key][0], state.revision, key);
       }
     });
 
@@ -950,7 +952,8 @@ describe("storefront refresh in a running Strapi", () => {
         const state = await response.json();
         assert.deepEqual(state, await readCatalogState(strapi));
         assert.equal(typeof state.epoch, "string");
-        assert.equal(state.buckets, 64);
+        assert.equal(typeof state.scopes, "object");
+        assert.equal(typeof state.visibility, "object");
         assert.match(state.publishedAt, /Z$/);
       }
     });
@@ -967,9 +970,11 @@ describe("storefront refresh in a running Strapi", () => {
       assert.deepEqual(scope, { products: [{ odId: 70, compositeId: "135-moved" }] });
       assert.equal(state.revision, before.revision + 1);
       assert.deepEqual(state.all, before.all);
-      assert.equal(state.lists[0][0], state.revision);
-      assert.equal(state.products[70 % 64][0][0], state.revision);
-      assert.equal(state.products[135 % 64][0][0], state.revision);
+      const entry = [state.revision, Date.parse(state.publishedAt)];
+      assert.deepEqual(state.lists, entry);
+      for (const key of ["n:70", "n:135", "c:135-moved"]) {
+        assert.deepEqual(state.scopes[key], entry, key);
+      }
       assert.equal(stub.requests.length, 0);
 
       const many = Array.from({ length: 201 }, (_, index) => ({ odId: index + 1 }));
@@ -977,8 +982,8 @@ describe("storefront refresh in a running Strapi", () => {
       assert.deepEqual(full.scope, { all: true });
       const empty = await (await publish({})).json();
       assert.deepEqual(empty.scope, { all: true });
-      assert.equal(empty.state.all[0][0], empty.state.revision);
-      assert.equal(empty.state.all.length, 3);
+      const emptyMs = Date.parse(empty.state.publishedAt);
+      assert.deepEqual(empty.state.all, [empty.state.revision, emptyMs]);
     });
 
     test("concurrent publications get distinct consecutive revisions", async () => {
@@ -992,14 +997,14 @@ describe("storefront refresh in a running Strapi", () => {
         revisions,
         Array.from({ length: 12 }, (_, index) => before.revision + index + 1)
       );
-      const tokens = new Set(results.map(({ state }) => state.lists[0][1]));
-      assert.equal(tokens.size, 12);
+      const times = results
+        .map(({ state }) => state)
+        .sort((a, b) => a.revision - b.revision)
+        .map(({ publishedAt }) => Date.parse(publishedAt));
+      for (let index = 1; index < times.length; index++) assert.ok(times[index] > times[index - 1]);
       const after = await readCatalogState(strapi);
       assert.equal(after.revision, before.revision + 12);
-      assert.deepEqual(
-        after.lists.map(([revision]) => revision),
-        [after.revision, after.revision - 1, after.revision - 2]
-      );
+      assert.deepEqual(after.lists, [after.revision, Date.parse(after.publishedAt)]);
     });
   });
 });

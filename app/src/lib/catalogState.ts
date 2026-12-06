@@ -1,18 +1,23 @@
 import { waitUntil } from "@vercel/functions";
 
 import { fetchCatalog } from "@/lib/catalogTransport";
+import { waitForRead } from "@/lib/withTimeout";
 
-export type Publication = [revision: number, token: string];
+/** A publication: its revision and the CMS time it was recorded at, strictly increasing per state row. */
+export type Publication = [revision: number, publishedMs: number];
 
 export type CatalogState = {
   epoch: string;
   revision: number;
   publishedAt: string;
-  buckets: number;
   origin: Publication;
-  all: Publication[];
-  lists: Publication[];
-  products: Record<string, Publication[]>;
+  all: Publication;
+  lists: Publication | null;
+  scopes: Record<string, Publication>;
+  floor: Publication | null;
+  // `locale:compositeId` → when the CMS last withdrew (0) or published again (1) that identity.
+  visibility: Record<string, [changedMs: number, visible: number]>;
+  visibilityFloor: number;
 };
 
 export type CatalogCache = {
@@ -22,10 +27,25 @@ export type CatalogCache = {
   resetRequestCache?(): void;
 };
 
+export type CurrentState = { state: CatalogState; confirmed: boolean };
+
+export class CatalogStateError extends Error {
+  code: string;
+  constructor(code: string, message: string) {
+    super(message);
+    this.name = "CatalogStateError";
+    this.code = code;
+  }
+}
+
 const STATE_PATH = "/api/storefront/catalog-state";
 const FRESH_MS = 1000;
-const COLD_FETCH_TIMEOUT_MS = 1500;
-const CONFIRM_TIMEOUT_MS = 2000;
+const REUSE_MS = 100;
+const FETCH_TIMEOUT_MS = 1500;
+const CONFIRM_TIMEOUT_MS = 2500;
+const SHARED_TIMEOUT_MS = 500;
+const SHARED_SLOTS = 4;
+const MAX_BACKOFF_MS = 30_000;
 export const CACHE_ONE_YEAR = 31_536_000;
 
 const STRAPI_URL = process.env.STRAPI_URL || "http://127.0.0.1:1337";
@@ -34,76 +54,60 @@ const isPublication = (value: unknown): value is Publication =>
   Array.isArray(value) &&
   value.length === 2 &&
   Number.isInteger(value[0]) &&
-  typeof value[1] === "string" &&
-  value[1].length > 0;
+  Number.isFinite(value[1]);
 
-const isHistory = (value: unknown): value is Publication[] =>
-  Array.isArray(value) && value.every(isPublication);
+const isRecord = (value: unknown): value is Record<string, unknown> =>
+  typeof value === "object" && value !== null && !Array.isArray(value);
 
 export const isCatalogState = (value: any): value is CatalogState =>
   typeof value?.epoch === "string" &&
   Number.isInteger(value.revision) &&
-  typeof value.publishedAt === "string" &&
-  Number.isInteger(value.buckets) &&
-  value.buckets > 0 &&
+  Number.isFinite(Date.parse(value.publishedAt)) &&
   isPublication(value.origin) &&
-  isHistory(value.all) &&
-  value.all.length > 0 &&
-  isHistory(value.lists) &&
-  typeof value.products === "object" &&
-  value.products !== null &&
-  Object.values(value.products).every(isHistory);
+  isPublication(value.all) &&
+  (value.lists === null || isPublication(value.lists)) &&
+  (value.floor === null || isPublication(value.floor)) &&
+  isRecord(value.scopes) &&
+  Object.values(value.scopes).every(isPublication) &&
+  isRecord(value.visibility) &&
+  Object.values(value.visibility).every(isPublication) &&
+  Number.isFinite(value.visibilityFloor);
+
+export const stateMs = (state: CatalogState) => Date.parse(state.publishedAt);
+
+/** The newest publication a state knows: what a load started after reading it reflects. */
+export const snapshotOf = (state: CatalogState): Publication => [
+  state.revision,
+  stateMs(state)
+];
 
 const isNewer = (candidate: CatalogState, current?: CatalogState) =>
   !current ||
-  candidate.epoch !== current.epoch ||
-  candidate.revision > current.revision;
+  stateMs(candidate) > stateMs(current) ||
+  (stateMs(candidate) === stateMs(current) &&
+    candidate.revision > current.revision);
 
-let memo: { state: CatalogState; at: number } | undefined;
-let shared: CatalogState | undefined;
-let requested = 0;
-let applied = 0;
-let refreshing: Promise<void> | undefined;
-let lastFailureLog = 0;
-let recent: { at: number; state: Promise<CatalogState> } | undefined;
-const REUSE_MS = 100;
+const newest = (...states: (CatalogState | undefined)[]) =>
+  states.reduce<CatalogState | undefined>(
+    (best, state) => (state && isNewer(state, best) ? state : best),
+    undefined
+  );
 
-// A later request wins even with a lower revision, so a restored database is followed.
-// A CMS without publications keeps every stored answer current, as before publications existed.
-const LEGACY_STATE: CatalogState = {
+// A CMS released before publication state: everything stored before publications stays current.
+export const LEGACY_STATE: CatalogState = {
   epoch: "legacy",
   revision: 0,
   publishedAt: new Date(0).toISOString(),
-  buckets: 1,
-  origin: [0, "legacy"],
-  all: [[0, "legacy"]],
-  lists: [],
-  products: {}
+  origin: [0, 0],
+  all: [0, 0],
+  lists: null,
+  scopes: {},
+  floor: null,
+  visibility: {},
+  visibilityFloor: 0
 };
 
-const fetchState = async (timeoutMs: number) => {
-  const ticket = ++requested;
-  const response = await fetchCatalog(`${STRAPI_URL}${STATE_PATH}`, {
-    headers: { authorization: `Bearer ${process.env.API_TOKEN ?? ""}` },
-    cache: "no-store",
-    redirect: "manual",
-    signal: AbortSignal.timeout(timeoutMs)
-  });
-  if (response.status !== 200) {
-    await response.body?.cancel().catch(() => {});
-    if (response.status !== 404) {
-      throw new Error(`The catalog state answered ${response.status}`);
-    }
-    logFailure(new Error("The CMS has no catalog publication state"));
-  }
-  const state = response.status === 404 ? LEGACY_STATE : await response.json();
-  if (!isCatalogState(state)) throw new Error("The catalog state is malformed");
-  if (ticket > applied) {
-    applied = ticket;
-    memo = { state, at: Date.now() };
-  }
-  return memo!.state;
-};
+export const isInitialized = (state: CatalogState) => state.epoch !== "legacy";
 
 export const previewDeployment =
   process.env.VERCEL_ENV === "preview"
@@ -117,33 +121,170 @@ export const catalogKeyPrefix = () => [
   ...(previewDeployment ? ["preview", previewDeployment] : [])
 ];
 
-const sharedKey = (cache: CatalogCache) =>
+let memo: { state: CatalogState; at: number } | undefined;
+let answered: { state: CatalogState; tag: string } | undefined;
+let inflight: { startedAt: number; promise: Promise<CatalogState> } | undefined;
+let refreshing: Promise<void> | undefined;
+let sharedRead: { at: number; promise: Promise<void> } | undefined;
+let written: CatalogState | undefined;
+let failures = 0;
+let failedAt = 0;
+let lastFailureLog = 0;
+let overlay: { ms: number; at: number } | undefined;
+let skew = 0;
+
+// Only this module's own messages are logged; an upstream error is named by its kind.
+const logFailure = (error: unknown) => {
+  if (Date.now() - lastFailureLog < 60_000) return;
+  lastFailureLog = Date.now();
+  console.error(
+    "The storefront could not refresh its catalog publication state",
+    error instanceof CatalogStateError
+      ? error.message
+      : (error as Error)?.name ?? "unknown error"
+  );
+};
+
+// A state older than the one this worker knows is never adopted: a restored row or a late copy
+// cannot take back a newer publication.
+const adopt = (state: CatalogState, confirmedNow = false) => {
+  if (isNewer(state, memo?.state)) memo = { state, at: Date.now() };
+  else if (confirmedNow && memo) memo.at = Date.now();
+};
+
+const inBackoff = () =>
+  failures > 0 &&
+  Date.now() - failedAt < Math.min(MAX_BACKOFF_MS, 1000 * 2 ** (failures - 1));
+
+/** The CMS clock as last seen in its answers, against which publication times are measured. */
+export const catalogNow = () => Date.now() + skew;
+
+const noteClock = (response: Response) => {
+  const date = Date.parse(response.headers.get("date") ?? "");
+  if (Number.isFinite(date)) skew = date - Date.now();
+};
+
+const requestState = (timeoutMs: number, minimum?: number) => {
+  const known = answered;
+  const url = new URL(`${STRAPI_URL}${STATE_PATH}`);
+  if (minimum) url.searchParams.set("revision", String(minimum));
+  return (async () => {
+    const response = await fetchCatalog(url, {
+      headers: {
+        authorization: `Bearer ${process.env.API_TOKEN ?? ""}`,
+        ...(known?.tag && { "if-none-match": known.tag })
+      },
+      cache: "no-store",
+      redirect: "manual",
+      signal: AbortSignal.timeout(timeoutMs)
+    });
+    noteClock(response);
+    if (response.status === 304 && known) return known.state;
+    if (response.status !== 200) {
+      await response.body?.cancel().catch(() => {});
+      if (response.status !== 404) {
+        throw new CatalogStateError(
+          "STATE_UNAVAILABLE",
+          `The catalog state answered ${response.status}`
+        );
+      }
+      return LEGACY_STATE;
+    }
+    const state = await response.json();
+    if (!isCatalogState(state)) {
+      throw new CatalogStateError(
+        "STATE_UNAVAILABLE",
+        "The catalog state is malformed"
+      );
+    }
+    answered = { state, tag: response.headers.get("etag") ?? "" };
+    return state;
+  })();
+};
+
+/**
+ * The CMS's current state. Callers share a request that started no earlier than `notBefore`.
+ * Resolves with the CMS's own answer, which can be older than a state this worker already knows.
+ */
+const fetchState = ({
+  notBefore = 0,
+  timeoutMs = FETCH_TIMEOUT_MS,
+  minimum,
+  signal
+}: {
+  notBefore?: number;
+  timeoutMs?: number;
+  minimum?: number;
+  signal?: AbortSignal;
+} = {}) => {
+  if (!inflight || inflight.startedAt < notBefore || minimum) {
+    const startedAt = Date.now();
+    const promise = requestState(timeoutMs, minimum).then(
+      (state) => {
+        failures = 0;
+        adopt(state, true);
+        return state;
+      },
+      (error) => {
+        failures++;
+        failedAt = Date.now();
+        logFailure(error);
+        throw error;
+      }
+    );
+    promise.catch(() => {});
+    const request = { startedAt, promise };
+    if (!minimum) inflight = request;
+    promise
+      .finally(() => {
+        if (inflight === request) inflight = undefined;
+      })
+      .catch(() => {});
+    return waitForRead(promise, signal);
+  }
+  return waitForRead(inflight.promise, signal);
+};
+
+const sharedKey = (cache: CatalogCache, slot: number) =>
   cache.fetchCacheKey(
-    JSON.stringify(["catalog-state-v1", ...catalogKeyPrefix()])
+    JSON.stringify(["catalog-state-v2", ...catalogKeyPrefix(), slot])
   );
 
-const readShared = async (cache: CatalogCache) => {
+const readSharedSlot = async (cache: CatalogCache, slot: number) => {
   try {
-    const entry = await cache.get(await sharedKey(cache), {
+    const entry = await cache.get(await sharedKey(cache, slot), {
       kindHint: "fetch",
+      revalidate: false,
       tags: [],
       softTags: []
     });
-    const state = entry?.value?.data?.body
-      ? JSON.parse(entry.value.data.body)
-      : undefined;
+    const body = entry?.value?.data?.body;
+    const state = typeof body === "string" ? JSON.parse(body) : undefined;
     return isCatalogState(state) ? state : undefined;
   } catch {
     return undefined;
   }
 };
 
+const readShared = async (cache: CatalogCache) =>
+  newest(
+    ...(await Promise.all(
+      Array.from({ length: SHARED_SLOTS }, (_, slot) =>
+        readSharedSlot(cache, slot)
+      )
+    ))
+  );
+
+// Each revision has its own slot, so a delayed write of an older state leaves the newer one readable.
 export const writeSharedState = async (
   cache: CatalogCache,
   state: CatalogState
 ) => {
+  const slot = state.revision % SHARED_SLOTS;
+  const present = await readSharedSlot(cache, slot);
+  if (present && !isNewer(state, present)) return;
   await cache.set(
-    await sharedKey(cache),
+    await sharedKey(cache, slot),
     {
       kind: "FETCH",
       data: {
@@ -162,114 +303,219 @@ export const writeSharedState = async (
       fetchUrl: "catalog-state"
     }
   );
-  shared = state;
+  if (isNewer(state, written)) written = state;
 };
 
-const logFailure = (error: unknown) => {
-  if (Date.now() - lastFailureLog < 60_000) return;
-  lastFailureLog = Date.now();
-  console.error(
-    "The storefront could not refresh its catalog publication state",
-    error instanceof Error ? error.message : "unknown error"
-  );
+// Bounded, and at most once a second per worker: the copy may know a publication the CMS
+// confirmed to another worker while this one cannot reach it.
+const mergeShared = async (cache: CatalogCache, signal?: AbortSignal) => {
+  if (!sharedRead || Date.now() - sharedRead.at > FRESH_MS) {
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const promise = Promise.race([
+      readShared(cache).then((state) => {
+        if (state) adopt(state);
+      }),
+      new Promise<void>((resolve) => {
+        timer = setTimeout(() => resolve(), SHARED_TIMEOUT_MS);
+      })
+    ]).finally(() => clearTimeout(timer));
+    sharedRead = { at: Date.now(), promise };
+  }
+  await waitForRead(sharedRead.promise, signal);
 };
 
 const refreshInBackground = (cache: CatalogCache) => {
-  if (refreshing) return;
-  refreshing = fetchState(COLD_FETCH_TIMEOUT_MS)
+  if (refreshing || inBackoff()) return;
+  refreshing = fetchState()
     .then(async (state) => {
-      if (isNewer(state, shared)) await writeSharedState(cache, state);
+      if (isInitialized(state) && isNewer(state, written)) {
+        await writeSharedState(cache, state);
+      }
     })
-    .catch(logFailure)
+    .catch(() => undefined)
     .finally(() => {
       refreshing = undefined;
     });
   waitUntil(refreshing);
 };
 
-export type CurrentState = { state: CatalogState; confirmed: boolean };
+const overlayKey = (cache: CatalogCache) =>
+  cache.fetchCacheKey(
+    JSON.stringify(["catalog-preview-overlay-v1", ...catalogKeyPrefix()])
+  );
 
-// Write checks made within a moment of each other share one request to the CMS. A page render
-// always reads the state after it starts, so it never reuses an earlier answer.
-export const recentCatalogState = (timeoutMs = CONFIRM_TIMEOUT_MS) => {
-  if (recent && Date.now() - recent.at < REUSE_MS) return recent.state;
-  const state = fetchState(timeoutMs);
-  recent = { at: Date.now(), state };
-  state.catch(() => {
-    if (recent?.state === state) recent = undefined;
-  });
-  return state;
+const readOverlay = async (cache: CatalogCache) => {
+  if (!previewDeployment) return 0;
+  if (overlay && Date.now() - overlay.at < FRESH_MS) return overlay.ms;
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const entry = await Promise.race([
+    overlayKey(cache)
+      .then((key) =>
+        cache.get(key, {
+          kindHint: "fetch",
+          revalidate: false,
+          tags: [],
+          softTags: []
+        })
+      )
+      .catch(() => undefined),
+    new Promise<undefined>((resolve) => {
+      timer = setTimeout(() => resolve(undefined), SHARED_TIMEOUT_MS);
+    })
+  ]).finally(() => clearTimeout(timer));
+  const stored = Number(entry?.value?.data?.body);
+  const ms = Math.max(overlay?.ms ?? 0, Number.isFinite(stored) ? stored : 0);
+  overlay = { ms, at: Date.now() };
+  return ms;
 };
 
+// A preview's own full publication, visible only to that preview deployment. It stays a full
+// publication after later CMS publications of other scopes.
+const withOverlay = (state: CatalogState, ms: number): CatalogState =>
+  ms > state.all[1]
+    ? {
+        ...state,
+        all: [state.revision, ms],
+        publishedAt: new Date(Math.max(ms, stateMs(state))).toISOString()
+      }
+    : state;
+
+/** Records a preview-only full publication; production and the CMS are not touched. */
+export const publishPreviewOverlay = async (cache: CatalogCache) => {
+  if (!previewDeployment) throw new Error("Not a preview deployment");
+  const ms = Math.max(Date.now(), (await readOverlay(cache)) + 1);
+  await cache.set(
+    await overlayKey(cache),
+    {
+      kind: "FETCH",
+      data: { headers: {}, body: String(ms), status: 200, url: "" },
+      revalidate: CACHE_ONE_YEAR
+    },
+    {
+      revalidate: false,
+      fetchCache: true,
+      tags: [],
+      fetchIdx: 0,
+      fetchUrl: "catalog-preview"
+    }
+  );
+  cache.resetRequestCache?.();
+  overlay = undefined;
+  return (await readOverlay(cache)) >= ms;
+};
+
+const effective = async (
+  cache: CatalogCache,
+  current: CurrentState
+): Promise<CurrentState> =>
+  previewDeployment
+    ? {
+        ...current,
+        state: withOverlay(current.state, await readOverlay(cache))
+      }
+    : current;
+
 /**
- * The publication state a read is checked against. Pages stored for later visitors confirm it with
- * the CMS; other reads use this worker's last confirmed copy, refreshed in the background, and a cold
- * worker starts from the copy last written to the shared data cache.
+ * The publication state a read is checked against: the newest of what the CMS answered, this worker
+ * remembers and the shared copy holds. Pages stored for later visitors ask the CMS; other reads use the
+ * remembered state, refreshed in the background, and read the shared copy while the CMS fails.
  */
 export const currentCatalogState = async (
   cache: CatalogCache,
-  { authoritative }: { authoritative: boolean }
+  {
+    authoritative,
+    notBefore,
+    signal
+  }: { authoritative: boolean; notBefore?: number; signal?: AbortSignal }
 ): Promise<CurrentState> => {
-  if (authoritative) {
-    try {
-      return {
-        state: await fetchState(CONFIRM_TIMEOUT_MS),
-        confirmed: true
-      };
-    } catch (error) {
-      logFailure(error);
-      const fallback = memo?.state ?? (await readShared(cache));
-      if (fallback) return { state: fallback, confirmed: false };
-      throw error;
+  signal?.throwIfAborted();
+  if (!authoritative && memo) {
+    if (failures > 0) await mergeShared(cache, signal);
+    if (Date.now() - memo.at > FRESH_MS) refreshInBackground(cache);
+    return effective(cache, { state: memo.state, confirmed: failures === 0 });
+  }
+  if (!authoritative) {
+    await mergeShared(cache, signal);
+    if (memo) {
+      refreshInBackground(cache);
+      return effective(cache, { state: memo.state, confirmed: false });
     }
   }
-  if (memo) {
-    if (Date.now() - memo.at > FRESH_MS) refreshInBackground(cache);
-    return { state: memo.state, confirmed: true };
+  if (!inBackoff() || !memo) {
+    try {
+      await fetchState({
+        notBefore: notBefore ?? Date.now() - REUSE_MS,
+        signal
+      });
+      return effective(cache, { state: memo!.state, confirmed: true });
+    } catch (error) {
+      if (signal?.aborted) throw error;
+    }
   }
-  const copy = await readShared(cache);
-  if (copy) {
-    shared = copy;
-    if (!memo) memo = { state: copy, at: 0 };
-    refreshInBackground(cache);
-    return { state: copy, confirmed: false };
-  }
-  const state = await fetchState(COLD_FETCH_TIMEOUT_MS);
-  if (isNewer(state, shared)) {
-    waitUntil(writeSharedState(cache, state).catch(logFailure));
-  }
-  return { state, confirmed: true };
+  await mergeShared(cache, signal);
+  if (memo) return effective(cache, { state: memo.state, confirmed: false });
+  throw new CatalogStateError(
+    "STATE_UNAVAILABLE",
+    "The catalog publication state is unavailable"
+  );
 };
 
-/** Reads the CMS state for the refresh route and stores it as the shared copy before pages are purged. */
+/**
+ * Confirms for the refresh route that the CMS's current state covers a publication, then stores it as
+ * the shared copy and reads it back. A revision of 0 asks for the current state of an initialized CMS.
+ */
 export const confirmPublishedState = async (
   cache: CatalogCache,
-  minimum?: { epoch?: string; revision?: number }
+  { epoch, revision }: { epoch?: string; revision: number }
 ) => {
-  const state = await fetchState(CONFIRM_TIMEOUT_MS);
-  if (
-    minimum?.revision !== undefined &&
-    (minimum.epoch === undefined || minimum.epoch === state.epoch) &&
-    state.revision < minimum.revision
-  ) {
-    throw new Error("The catalog state is older than the publication");
+  let state: CatalogState;
+  try {
+    state = await fetchState({
+      notBefore: Date.now(),
+      timeoutMs: CONFIRM_TIMEOUT_MS,
+      minimum: revision || undefined
+    });
+  } catch {
+    throw new CatalogStateError(
+      "STATE_UNAVAILABLE",
+      "The CMS publication state could not be read"
+    );
   }
-  await writeSharedState(cache, state);
-  // The data cache keeps a per-request memory copy; the check must read the shared store.
-  cache.resetRequestCache?.();
-  const stored = await readShared(cache);
-  return {
-    state,
-    stored: stored?.epoch === state.epoch && stored.revision >= state.revision
-  };
+  if (
+    !isInitialized(state) ||
+    (epoch !== undefined && state.epoch !== epoch) ||
+    state.revision < revision
+  ) {
+    throw new CatalogStateError(
+      "STATE_MISMATCH",
+      "The CMS publication state does not cover the publication"
+    );
+  }
+  try {
+    await writeSharedState(cache, state);
+    // The data cache keeps a per-request memory copy; the check must read the shared store.
+    cache.resetRequestCache?.();
+    const stored = await readSharedSlot(cache, state.revision % SHARED_SLOTS);
+    if (!stored || isNewer(state, stored)) throw new Error("not stored");
+  } catch {
+    throw new CatalogStateError(
+      "STATE_UNAVAILABLE",
+      "The publication state could not be stored for other workers"
+    );
+  }
+  return state;
 };
 
 export const resetCatalogStateForTests = () => {
   memo = undefined;
-  shared = undefined;
+  answered = undefined;
+  inflight = undefined;
   refreshing = undefined;
-  recent = undefined;
-  requested = 0;
-  applied = 0;
+  sharedRead = undefined;
+  written = undefined;
+  failures = 0;
+  failedAt = 0;
   lastFailureLog = 0;
+  overlay = undefined;
+  skew = 0;
 };

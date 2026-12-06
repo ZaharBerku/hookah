@@ -3,9 +3,8 @@ import { Head } from "@/componets/molecules/Head";
 import { TobaccoProductPage } from "@/componets/pages/TobaccoProductPage";
 import { GET_TOBACCO_PRODUCT_BY_COMPOSITE_ID_QUERY } from "@/query/tobacco";
 import { getTranslations, unstable_setRequestLocale } from "next-intl/server";
-import { notFound } from "next/navigation";
 
-import { confirmCatalogRender } from "@/lib/catalogRead";
+import { catalogNotFound, confirmCatalogRender } from "@/lib/catalogRead";
 import { getCachedQuery, productReadSettings } from "@/lib/server";
 import { getLocale } from "@/utils/helpers";
 import { replaceS3WithCDN } from "@/utils/helpers/replaceS3WithCDN";
@@ -26,12 +25,14 @@ async function getCoalProduct(params: ProductParams) {
     variables: {
       compositeId: params.coalId
     },
-    ...productReadSettings(params.coalId)
+    ...productReadSettings(getLocale(params), params.coalId)
   });
 
   const entry = data?.products?.data?.at(0);
   const path = getProductPath(entry?.attributes);
-  if (path?.[0] !== "coal") notFound();
+  if (path?.[0] !== "coal") {
+    return catalogNotFound(`${getLocale(params)}:${params.coalId}`);
+  }
 
   return { entry, loading, path };
 }
@@ -102,6 +103,7 @@ export async function generateMetadata({ params }: { params: ProductParams }) {
     locale,
     namespace: "Coal.Product.Metadata"
   });
+  await confirmCatalogRender();
   return {
     title: t("title", { name: product.name }),
     description: productMetaDescription(

@@ -153,6 +153,16 @@ test("a CMS change list is passed on, and an unreadable or oversized body means 
     JSON.stringify({ revision: 8, products, settle: true })
   );
   await call(`Bearer ${SECRET}`, JSON.stringify({ products, all: true }));
+  await call(
+    `Bearer ${SECRET}`,
+    JSON.stringify({
+      revision: 9,
+      epoch: "e",
+      products,
+      groups: ["tobacco:swipe"]
+    })
+  );
+  await call(`Bearer ${SECRET}`, JSON.stringify({ revision: -1, products }));
   for (const body of [
     "",
     "not json",
@@ -166,6 +176,8 @@ test("a CMS change list is passed on, and an unreadable or oversized body means 
     { products, revision: 7, epoch: "e" },
     { products, revision: 8, settle: true },
     { all: true },
+    { products, groups: ["tobacco:swipe"], revision: 9, epoch: "e" },
+    { products },
     { all: true },
     { all: true },
     { all: true },

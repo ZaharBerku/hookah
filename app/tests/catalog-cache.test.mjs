@@ -16,6 +16,7 @@ const { staticGenerationAsyncStorage } = appRequire(
   "next/dist/client/components/static-generation-async-storage.external"
 );
 const { gql } = appRequire("@apollo/client");
+const { print } = appRequire("graphql");
 
 const QUERY = gql`
   query Brands($locale: I18NLocaleCode, $slug: String) {
@@ -44,7 +45,7 @@ const setUp = () => {
   let answer = () => GOOD;
   globalThis.fetch = withCatalogState(catalog, async (url, init) => {
     calls.push({ url, init, body: JSON.parse(init.body) });
-    const next = answer();
+    const next = answer(JSON.parse(init.body));
     if (next instanceof Error) throw next;
     return new Response(JSON.stringify(next), {
       status: 200,
@@ -89,7 +90,10 @@ const setUp = () => {
 const dataKeys = (incrementalCache) =>
   [...incrementalCache.entries.keys()]
     .map((key) => JSON.parse(key))
-    .filter((key) => key[0] === "catalog-v3");
+    .filter((key) => key[0] === "catalog-v4");
+
+// Answers are stored after the caller has its result.
+const settle = () => new Promise((resolve) => setTimeout(resolve, 20));
 
 const originalFetch = globalThis.fetch;
 const originalConsoleError = console.error;
@@ -98,8 +102,8 @@ test.afterEach(() => {
   console.error = originalConsoleError;
 });
 
-test("catalog data is stored per publication, query and variables", async () => {
-  const { getCachedQuery, calls, incrementalCache, render } = setUp();
+test("catalog data is stored once per query and variables, stamped with its publication", async () => {
+  const { getCachedQuery, calls, catalog, incrementalCache, render } = setUp();
   const brands = () =>
     getCachedQuery({
       params: { locale: "uk" },
@@ -108,26 +112,32 @@ test("catalog data is stored per publication, query and variables", async () => 
     });
 
   const first = await render(brands);
+  await settle();
   const second = await render(brands);
   assert.deepEqual(first.data, GOOD.data);
   assert.deepEqual(second.data, GOOD.data);
   assert.equal(calls.length, 1);
   assert.deepEqual(calls[0].body.variables, { locale: "uk", slug: "molfar" });
   assert.equal(calls[0].init.cache, "no-store");
+  const published = Date.parse(catalog.get().publishedAt);
   assert.equal(
     new Headers(calls[0].init.headers).get("x-catalog-revision"),
-    "1:t1"
+    `1:${published}`
   );
 
-  const [[key], [{ ctx }]] = [
+  const [[key], [{ value, ctx }]] = [
     dataKeys(incrementalCache),
     [...incrementalCache.entries.values()].filter(({ value }) =>
-      value.data.body.startsWith('{"v":3')
+      value.data.body.startsWith('{"v":4')
     )
   ];
   assert.equal(ctx.revalidate, false);
   assert.deepEqual(ctx.tags, []);
-  assert.deepEqual(key.slice(-2), [1, "t1"]);
+  assert.deepEqual(key.slice(-2), [
+    print(QUERY),
+    JSON.stringify({ locale: "uk", slug: "molfar" })
+  ]);
+  assert.deepEqual(JSON.parse(value.data.body).publication, [1, published]);
 
   await render(() =>
     getCachedQuery({
@@ -139,11 +149,12 @@ test("catalog data is stored per publication, query and variables", async () => 
   await render(() =>
     getCachedQuery({ params: { locale: "uk" }, query: OTHER_QUERY })
   );
+  await settle();
   assert.equal(calls.length, 3);
   assert.equal(dataKeys(incrementalCache).length, 3);
 });
 
-test("a GraphQL error or a network failure is thrown and never stored", async () => {
+test("a GraphQL error, a missing collection or a network failure is thrown and never stored", async () => {
   const { cachedQuery, calls, incrementalCache, render, answerWith } = setUp();
   const brands = () => render(() => cachedQuery({ query: QUERY }));
 
@@ -151,14 +162,18 @@ test("a GraphQL error or a network failure is thrown and never stored", async ()
   await assert.rejects(brands);
   answerWith(() => ({ data: null }));
   await assert.rejects(brands);
+  answerWith(() => ({ data: { brands: null } }));
+  await assert.rejects(brands);
   answerWith(() => new TypeError("fetch failed"));
   await assert.rejects(brands);
+  await settle();
   assert.equal(dataKeys(incrementalCache).length, 0);
 
   answerWith(() => GOOD);
   assert.deepEqual((await brands()).data, GOOD.data);
+  await settle();
   assert.equal(dataKeys(incrementalCache).length, 1);
-  assert.equal(calls.length, 4);
+  assert.equal(calls.length, 5);
 });
 
 test("the previous publication's answer keeps being served while Strapi fails", async () => {
@@ -167,6 +182,7 @@ test("the previous publication's answer keeps being served while Strapi fails", 
   const brands = () => render(() => cachedQuery({ query: QUERY }));
 
   await brands();
+  await settle();
   publish();
   answerWith(() => GRAPHQL_ERROR);
   assert.deepEqual((await brands()).data, GOOD.data);
@@ -261,6 +277,7 @@ test("a product id that never existed stores nothing, while a removed product is
       : productAnswer("tobacco")
   );
   for (const render of renders("ru")) await render();
+  await settle();
   const stored = dataKeys(incrementalCache).length;
   assert.ok(stored > 0);
 
@@ -269,8 +286,11 @@ test("a product id that never existed stores nothing, while a removed product is
   for (const render of renders("ru", { isr: true })) {
     await assert.rejects(render, isNotFound);
   }
-  assert.equal(dataKeys(incrementalCache).length, stored + 1);
+  await settle();
+  assert.equal(dataKeys(incrementalCache).length, stored);
+  const missing = calls.length;
   for (const render of renders("ru")) await assert.rejects(render, isNotFound);
+  assert.equal(calls.length, missing);
 });
 
 test("a product page fails without caching anything while Strapi is down", async () => {
@@ -294,13 +314,14 @@ test("after a publication the previous product is still served while Strapi fail
   const { renders, answerWith, render, publish } = setUpProductPage("hookah");
   answerWith(() => productAnswer("hookah"));
   for (const page of renders("uk")) await page();
-  publish({ products: [{ odId: 1 }] });
+  await settle();
+  publish({ products: [{ odId: 1, compositeId: "1-product" }] });
   answerWith(() => new TypeError("fetch failed"));
   for (const page of renders("uk")) await page();
   for (const page of renders("uk", { isr: true })) {
     await page();
     assert.equal(render.last.revalidate, 60);
-    assert.ok(render.last.tags.includes("catalog:p:1"));
+    assert.ok(render.last.tags.includes("catalog:c:1-product"));
   }
 });
 
@@ -349,6 +370,7 @@ test("a rejected weight variant query leaves the tobacco page as it was", async 
       : productAnswer("tobacco")
   );
   const after = await renderTobacco(renders("uk"));
+  await settle();
   assert.equal("weight" in after.jsonLd, false);
   assert.equal(after.page.data.attributes.compositeId, "1-product");
   assert.deepEqual(after.page.weightOptions, []);
@@ -379,6 +401,7 @@ test("a rejected weight variant query leaves the tobacco page as it was", async 
     value: 100,
     unitCode: "GRM"
   });
+  await settle();
   assert.equal(dataKeys(incrementalCache).length, 2);
 });
 
@@ -433,6 +456,7 @@ test("equal catalog data shares one key in every route and different data never 
       dataKeys(incrementalCache).map((key) => JSON.stringify(key))
     );
     await render(read);
+    await settle();
     const added = dataKeys(incrementalCache)
       .map((key) => JSON.stringify(key))
       .filter((key) => !before.has(key));
@@ -457,6 +481,38 @@ test("equal catalog data shares one key in every route and different data never 
   const distinct = [0, 2, 3, 4, 5, 6, 7, 8].map((i) => keys[i]);
   assert.equal(new Set(distinct).size, distinct.length);
   assert.equal(await render(() => cachedCatalog(["list"], async () => 5)), 3);
+});
+
+test("lists for filters taken from the URL share a bounded set of slots and never answer for each other", async () => {
+  const { cachedQuery, calls, incrementalCache, render, answerWith } = setUp();
+  answerWith(({ variables }) => ({
+    data: { brands: [{ name: variables.slug }] }
+  }));
+  const filtered = (slug) =>
+    render(() =>
+      cachedQuery({
+        query: QUERY,
+        variables: { locale: "uk", slug },
+        projection: true
+      })
+    );
+  const slugs = Array.from({ length: 1500 }, (_, index) => `filter-${index}`);
+  for (const slug of slugs) await filtered(slug);
+  await settle();
+  const stored = dataKeys(incrementalCache).length;
+  assert.ok(stored <= 1024, `${stored} entries`);
+  const before = calls.length;
+  for (const slug of slugs) {
+    assert.deepEqual((await filtered(slug)).data.brands, [{ name: slug }]);
+  }
+  await settle();
+  assert.ok(calls.length - before >= slugs.length - stored);
+  assert.ok(dataKeys(incrementalCache).length <= 1024);
+  const repeat = calls.length;
+  assert.deepEqual((await filtered("filter-1499")).data.brands, [
+    { name: "filter-1499" }
+  ]);
+  assert.equal(calls.length, repeat);
 });
 
 test("catalog data is stored without a time limit and only by the catalog reader", () => {
@@ -523,11 +579,21 @@ test("every catalog fill names its publication and is never shared by Apollo acr
   }
 });
 
-test("product pages read their product scope and tag the page with the product number", () => {
+test("product pages read their product by locale and composite ID and answer 404 through the reader", () => {
   for (const page of Object.values(PRODUCT_PAGES)) {
     const source = read(page);
-    assert.match(source, /\.\.\.productReadSettings\(params\.\w+Id\)/, page);
+    assert.match(
+      source,
+      /\.\.\.productReadSettings\(getLocale\(params\), params\.\w+Id\)/,
+      page
+    );
     assert.match(source, /await confirmCatalogRender\(\);/, page);
+    assert.match(
+      source,
+      /return catalogNotFound\(`\$\{getLocale\(params\)\}:/,
+      page
+    );
+    assert.doesNotMatch(source, /\bnotFound\(\)/, page);
   }
 });
 
@@ -579,6 +645,7 @@ test("preview deployments keep their own catalog entries and production keys ign
     await render(() =>
       cachedCatalog(["products", "translations"], async () => id)
     );
+    await settle();
     return dataKeys(incrementalCache).map((key) => JSON.stringify(key));
   };
   const [oldPreview] = await keysFor("preview", "dpl_old");

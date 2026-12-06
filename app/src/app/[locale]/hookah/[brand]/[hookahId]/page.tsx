@@ -3,9 +3,8 @@ import { Head } from "@/componets/molecules/Head";
 import { HookahProductPage } from "@/componets/pages/HookahProductPage";
 import { GET_HOOKAH_PRODUCT_BY_COMPOSITE_ID_QUERY } from "@/query/hookah";
 import { getTranslations, unstable_setRequestLocale } from "next-intl/server";
-import { notFound } from "next/navigation";
 
-import { confirmCatalogRender } from "@/lib/catalogRead";
+import { catalogNotFound, confirmCatalogRender } from "@/lib/catalogRead";
 import { getCachedQuery, productReadSettings } from "@/lib/server";
 import { getLocale } from "@/utils/helpers";
 import { replaceS3WithCDN } from "@/utils/helpers/replaceS3WithCDN";
@@ -39,12 +38,14 @@ export default async function HookahProduct({
     variables: {
       compositeId: params.hookahId
     },
-    ...productReadSettings(params.hookahId)
+    ...productReadSettings(getLocale(params), params.hookahId)
   });
 
   const product = data?.products?.data?.[0]?.attributes;
   const path = getProductPath(product);
-  if (path?.[0] !== "hookah") notFound();
+  if (path?.[0] !== "hookah") {
+    return catalogNotFound(`${getLocale(params)}:${params.hookahId}`);
+  }
   const imageUrl = replaceS3WithCDN(
     product.previewImage?.data?.attributes?.url
   );
@@ -95,16 +96,19 @@ export async function generateMetadata({
     variables: {
       compositeId: params.hookahId
     },
-    ...productReadSettings(params.hookahId)
+    ...productReadSettings(getLocale(params), params.hookahId)
   });
   const product = data?.products?.data?.[0]?.attributes;
   const path = getProductPath(product);
-  if (path?.[0] !== "hookah") notFound();
+  if (path?.[0] !== "hookah") {
+    return catalogNotFound(`${getLocale(params)}:${params.hookahId}`);
+  }
   const image = replaceS3WithCDN(product.previewImage?.data?.attributes?.url);
   const t = await getTranslations({
     locale,
     namespace: "Hookah.Product.Metadata"
   });
+  await confirmCatalogRender();
   return {
     title: t("title", { name: product.name }),
     description: productMetaDescription(

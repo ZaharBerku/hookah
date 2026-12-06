@@ -53,14 +53,13 @@ const loadInitialList = async ({
   const sort = query ? DEFAULT_SORT : parseSort(searchParams?.[SORT_PARAM]);
   try {
     const currentLocale = getLocale({ locale });
-    const filters = buildListFilters({
-      ...route,
-      urlFilters: parseFilterParams(toEntries(searchParams))
-    });
+    const urlFilters = parseFilterParams(toEntries(searchParams));
+    const filters = buildListFilters({ ...route, urlFilters });
+    const projection = Object.keys(urlFilters).length > 0;
     const result = await Promise.race([
       fetchProductPage({
         run: async (query, variables) =>
-          (await cachedQuery({ query, variables })).data,
+          (await cachedQuery({ query, variables, projection })).data,
         locale: currentLocale,
         filters,
         page,

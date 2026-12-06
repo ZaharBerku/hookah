@@ -3,7 +3,11 @@ import { AsyncLocalStorage } from "node:async_hooks";
 import { join } from "node:path";
 import { after, afterEach, test } from "node:test";
 
-import { STATE_PATH, createCatalogState } from "./support/catalog-state.mjs";
+import {
+  STATE_PATH,
+  createCatalogState,
+  stateResponse
+} from "./support/catalog-state.mjs";
 import { appRequire, createLoader, src } from "./support/load-tsx.mjs";
 
 globalThis.AsyncLocalStorage ??= AsyncLocalStorage;
@@ -34,27 +38,50 @@ const REQUEST_CONTEXT = Symbol.for("@vercel/request-context");
 const originalFetch = globalThis.fetch;
 const originalError = console.error;
 const originalNow = Date.now;
+const originalEnv = { ...process.env };
 afterEach(() => {
   globalThis.fetch = originalFetch;
   console.error = originalError;
   Date.now = originalNow;
   delete globalThis[REQUEST_CONTEXT];
+  for (const key of ["VERCEL_ENV", "VERCEL_DEPLOYMENT_ID"]) {
+    if (key in originalEnv) process.env[key] = originalEnv[key];
+    else delete process.env[key];
+  }
 });
 after(() => {
   globalThis.fetch = originalFetch;
 });
 
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+const until = async (condition) => {
+  for (let attempt = 0; !condition(); attempt++) {
+    assert.ok(attempt < 200, "the condition did not hold within two seconds");
+    await sleep(10);
+  }
+};
+const MINUTE = 60_000;
+const DAY = 24 * 60 * MINUTE;
+const cola = { odId: 443, compositeId: "443-cola" };
 
 // A shared Vercel data cache behind Next's own FetchCache client, a CMS with a
-// publication state, and storefront workers that each load their own modules.
+// publication state and its own clock, and storefront workers that each load their own modules.
 const createWorld = () => {
   const remote = new Map();
   const catalog = createCatalogState();
-  const strapi = { calls: [], answer: () => ({ name: "v1" }), gate: null };
+  const strapi = {
+    calls: [],
+    answer: () => ({ name: "v1" }),
+    raw: null,
+    gate: null
+  };
   const background = [];
   const purged = [];
+  const stateCalls = [];
   let stateDown = false;
+  let stateGate = null;
+  let hangWrites = false;
+  let hangReads = false;
   globalThis[REQUEST_CONTEXT] = {
     get: () => ({
       waitUntil: (promise) => background.push(promise),
@@ -71,12 +98,17 @@ const createWorld = () => {
     if (url.host === "suspense.test") {
       const key = url.pathname.slice("/v1/suspense-cache/".length);
       if ((init.method ?? "GET") === "GET") {
+        if (hangReads && !key.includes("state")) await new Promise(() => {});
         const entry = remote.get(key);
         return entry
           ? new Response(entry.body, {
               headers: { "x-vercel-cache-state": "fresh", age: "0" }
             })
           : new Response(null, { status: 404 });
+      }
+      if (hangWrites && init.headers["x-vercel-cache-tags"] === "") {
+        const body = JSON.parse(init.body);
+        if (body.data?.body?.startsWith('{"v":4')) await new Promise(() => {});
       }
       remote.set(key, {
         body: init.body,
@@ -85,8 +117,18 @@ const createWorld = () => {
       return new Response(null, { status: 200 });
     }
     if (url.pathname === STATE_PATH) {
-      if (stateDown) throw new TypeError("fetch failed");
-      return Response.json(catalog.get());
+      if (stateDown) {
+        stateCalls.push({ status: "failed" });
+        throw new TypeError("fetch failed");
+      }
+      const response = stateResponse(catalog, init);
+      stateCalls.push({ status: response.status });
+      if (stateGate) {
+        const gate = stateGate;
+        stateGate = null;
+        await gate.promise;
+      }
+      return response;
     }
     const body = JSON.parse(init.body);
     const call = {
@@ -98,6 +140,7 @@ const createWorld = () => {
     strapi.calls.push(call);
     if (strapi.gate) await strapi.gate.promise;
     init.signal?.throwIfAborted();
+    if (strapi.raw) return Response.json(strapi.raw(call));
     const answer = strapi.answer(call);
     if (answer instanceof Error) throw answer;
     return Response.json({
@@ -151,13 +194,30 @@ const createWorld = () => {
       const value = await staticGenerationAsyncStorage.run(store, fn);
       return { value, store };
     };
-    return { server, reader, state, request };
+    // A render that ends in an error still shows what it set on its store.
+    const attempt = async (fn, { isr = true } = {}) => {
+      const store = {
+        incrementalCache: newCache(),
+        urlPathname: "/uk/page",
+        isStaticGeneration: isr,
+        nextFetchId: 1
+      };
+      try {
+        return {
+          value: await staticGenerationAsyncStorage.run(store, fn),
+          store
+        };
+      } catch (error) {
+        return { error, store };
+      }
+    };
+    return { server, reader, state, request, attempt };
   };
 
-  const dataEntries = () =>
-    [...remote.values()].filter(({ body }) => {
-      const parsed = JSON.parse(body);
-      return parsed.data?.body?.startsWith('{"v":3');
+  const entries = () =>
+    [...remote.entries()].flatMap(([key, { body, tags }]) => {
+      const stored = JSON.parse(JSON.parse(body).data?.body ?? "null");
+      return stored?.v === 4 ? [{ key, tags, entry: stored }] : [];
     });
 
   return {
@@ -166,11 +226,30 @@ const createWorld = () => {
     strapi,
     background,
     purged,
+    stateCalls,
     worker,
-    dataEntries,
+    entries,
+    dataEntries: entries,
     newCache,
     setStateDown: (down) => {
       stateDown = down;
+    },
+    holdState() {
+      stateGate = Promise.withResolvers();
+      return stateGate;
+    },
+    hangWrites(hang = true) {
+      hangWrites = hang;
+    },
+    hangReads(hang = true) {
+      hangReads = hang;
+    },
+    // Next keeps one memory copy per process; a cleared copy makes the eviction visible to every worker.
+    evict(predicate) {
+      for (const { key, entry } of entries()) {
+        if (predicate(entry)) remote.delete(key);
+      }
+      newCache();
     },
     hold() {
       strapi.gate = Promise.withResolvers();
@@ -206,33 +285,51 @@ const brands = (worker, options = {}) =>
     options
   );
 
-test("answers are stored per publication and served to every worker from the data cache", async () => {
+const productRead = (worker, compositeId, { isr = false, signal } = {}) =>
+  worker.request(
+    () =>
+      worker.server.getCachedQuery({
+        params: { locale: "uk" },
+        query: PRODUCT,
+        variables: { compositeId },
+        ...worker.server.productReadSettings("uk", compositeId),
+        ...(signal && { signal })
+      }),
+    { isr }
+  );
+
+const productOf = (result) =>
+  result.value.data.products.data[0]?.attributes ?? null;
+
+const msOf = (state) => Date.parse(state.publishedAt);
+
+test("a read is stored once per key and served to every worker from the data cache", async () => {
   const world = createWorld();
   const a = world.worker();
   const b = world.worker();
   assert.deepEqual((await brands(a)).value.data.brands, [{ name: "v1" }]);
+  await world.settled();
   assert.deepEqual((await brands(b)).value.data.brands, [{ name: "v1" }]);
   assert.equal(world.strapi.calls.length, 1);
-  assert.equal(world.strapi.calls[0].revision, "1:t1");
+  const state = world.catalog.get();
+  assert.equal(world.strapi.calls[0].revision, `1:${msOf(state)}`);
   assert.deepEqual(world.strapi.calls[0].variables, {
     locale: "uk",
     slug: "molfar"
   });
-  const [entry] = world.dataEntries();
-  assert.equal(world.dataEntries().length, 1);
-  assert.equal(entry.tags, "");
-  assert.deepEqual(JSON.parse(JSON.parse(entry.body).data.body).publication, [
-    1,
-    "t1"
-  ]);
+  const [stored] = world.entries();
+  assert.equal(world.entries().length, 1);
+  assert.equal(stored.tags, "");
+  assert.deepEqual(stored.entry.publication, [1, msOf(state)]);
 });
 
 test("after a publication a request gets the previous answer at once while one load refreshes it", async () => {
   const world = createWorld();
   const a = world.worker();
   await brands(a);
+  await world.settled();
   world.strapi.answer = () => ({ name: "v2" });
-  await world.publish({ products: [{ odId: 5 }] }, a);
+  const published = await world.publish({ products: [{ odId: 5 }] }, a);
   world.hold();
   const started = performance.now();
   const reads = await Promise.all(Array.from({ length: 20 }, () => brands(a)));
@@ -240,17 +337,19 @@ test("after a publication a request gets the previous answer at once while one l
   for (const { value } of reads)
     assert.deepEqual(value.data.brands, [{ name: "v1" }]);
   assert.equal(world.strapi.calls.length, 2);
-  assert.match(world.strapi.calls[1].revision, /^2:t2/);
+  assert.equal(world.strapi.calls[1].revision, `2:${msOf(published)}`);
   world.release();
   await world.settled();
   assert.deepEqual((await brands(a)).value.data.brands, [{ name: "v2" }]);
   assert.equal(world.strapi.calls.length, 2);
+  assert.equal(world.entries().length, 1);
 });
 
 test("a cached page render waits briefly for the new answer, then keeps the previous one for at most a minute", async () => {
   const world = createWorld();
   const a = world.worker();
   await brands(a);
+  await world.settled();
   world.strapi.answer = () => ({ name: "v2" });
   world.catalog.publish({ all: true });
   world.hold();
@@ -272,34 +371,22 @@ test("a cached page render waits briefly for the new answer, then keeps the prev
 test("a page stored with the previous answer is marked stale again once the new answer is stored", async () => {
   const world = createWorld();
   const a = world.worker();
-  const render = () =>
-    a.request(
-      () =>
-        a.server.getCachedQuery({
-          params: { locale: "uk" },
-          query: PRODUCT,
-          variables: { compositeId: "443-cola" },
-          ...a.server.productReadSettings("443-cola")
-        }),
-      { isr: true }
-    );
   world.strapi.answer = () => ({ name: "Cola" });
-  await render();
-  world.catalog.publish({ products: [{ odId: 443 }] });
+  await productRead(a, "443-cola", { isr: true });
+  await world.settled();
+  world.catalog.publish({ products: [cola] });
   world.strapi.answer = () => ({ name: "Cola, new price" });
   world.hold();
-  const degraded = await render();
+  const degraded = await productRead(a, "443-cola", { isr: true });
   assert.equal(degraded.store.revalidate, 60);
   assert.deepEqual(world.purged, []);
   const released = Date.now();
   world.release();
   await world.settled();
   assert.ok(Date.now() - released >= 1900);
-  assert.deepEqual(world.purged, [["catalog:p:443"]]);
-  const healed = await render();
-  assert.deepEqual(healed.value.data.products.data[0].attributes, {
-    name: "Cola, new price"
-  });
+  assert.deepEqual(world.purged, [["catalog:c:443-cola"]]);
+  const healed = await productRead(a, "443-cola", { isr: true });
+  assert.deepEqual(productOf(healed), { name: "Cola, new price" });
   assert.equal(healed.store.revalidate, undefined);
 });
 
@@ -307,39 +394,26 @@ test("a page stored after a failed load retries it once and is marked stale when
   console.error = () => {};
   const world = createWorld();
   const a = world.worker();
-  const render = () =>
-    a.request(
-      () =>
-        a.server.getCachedQuery({
-          params: { locale: "uk" },
-          query: PRODUCT,
-          variables: { compositeId: "443-cola" },
-          ...a.server.productReadSettings("443-cola")
-        }),
-      { isr: true }
-    );
   world.strapi.answer = () => ({ name: "Cola" });
-  await render();
-  world.catalog.publish({ products: [{ odId: 443 }] });
+  await productRead(a, "443-cola", { isr: true });
+  await world.settled();
+  world.catalog.publish({ products: [cola] });
   world.strapi.answer = () => new TypeError("fetch failed");
-  const degraded = await render();
+  const degraded = await productRead(a, "443-cola", { isr: true });
   assert.equal(degraded.store.revalidate, 60);
-  assert.deepEqual(degraded.value.data.products.data[0].attributes, {
-    name: "Cola"
-  });
+  assert.deepEqual(productOf(degraded), { name: "Cola" });
   world.strapi.answer = () => ({ name: "Cola, new price" });
   await world.settled();
-  assert.deepEqual(world.purged, [["catalog:p:443"]]);
-  const healed = await render();
-  assert.deepEqual(healed.value.data.products.data[0].attributes, {
-    name: "Cola, new price"
-  });
+  assert.deepEqual(world.purged, [["catalog:c:443-cola"]]);
+  const healed = await productRead(a, "443-cola", { isr: true });
+  assert.deepEqual(productOf(healed), { name: "Cola, new price" });
 });
 
 test("a cached page render takes the new answer when the source answers in time", async () => {
   const world = createWorld();
   const a = world.worker();
   await brands(a);
+  await world.settled();
   world.strapi.answer = () => ({ name: "v2" });
   world.catalog.publish({ products: [{ odId: 9 }] });
   const render = await brands(a, { isr: true });
@@ -355,7 +429,7 @@ test("a first read waits for the source, and a failure is thrown, never stored a
   world.strapi.answer = () => new TypeError("fetch failed");
   await assert.rejects(brands(a));
   await assert.rejects(brands(a, { isr: true }));
-  assert.equal(world.dataEntries().length, 0);
+  assert.equal(world.entries().length, 0);
   world.strapi.answer = () => ({ name: "v1" });
   assert.deepEqual((await brands(a)).value.data.brands, [{ name: "v1" }]);
   assert.equal(world.strapi.calls.length, 3);
@@ -366,6 +440,7 @@ test("a failed refresh keeps the previous answer and a worker retries it at most
   const world = createWorld();
   const a = world.worker();
   await brands(a);
+  await world.settled();
   await world.publish({ all: true }, a);
   world.strapi.answer = () => new TypeError("fetch failed");
   for (let read = 0; read < 5; read++) {
@@ -379,6 +454,82 @@ test("a failed refresh keeps the previous answer and a worker retries it at most
   assert.deepEqual((await brands(a)).value.data.brands, [{ name: "v1" }]);
   await world.settled();
   assert.deepEqual((await brands(a)).value.data.brands, [{ name: "v2" }]);
+});
+
+test("the last successful answer outlives several publications without a read in between", async () => {
+  console.error = () => {};
+  const world = createWorld();
+  const a = world.worker();
+  world.strapi.answer = () => ({ name: "Cola 250" });
+  await productRead(a, "443-cola");
+  await brands(a);
+  await world.settled();
+  await world.publish({ products: [cola] }, a);
+  await world.publish({ products: [cola] }, a);
+  await world.publish({ all: true }, a);
+  await world.publish({ products: [{ odId: 65, compositeId: "65-tonic" }] }, a);
+  world.strapi.answer = () => new TypeError("fetch failed");
+  for (const worker of [a, world.worker()]) {
+    assert.deepEqual(productOf(await productRead(worker, "443-cola")), {
+      name: "Cola 250"
+    });
+    assert.deepEqual((await brands(worker)).value.data.brands, [
+      { name: "Cola 250" }
+    ]);
+    const render = await productRead(worker, "443-cola", { isr: true });
+    assert.deepEqual(productOf(render), { name: "Cola 250" });
+    assert.equal(render.store.revalidate, 60);
+    await world.settled();
+  }
+  world.strapi.answer = () => ({ name: "Cola 275" });
+  const healed = await productRead(world.worker(), "443-cola", { isr: true });
+  assert.deepEqual(productOf(healed), { name: "Cola 275" });
+});
+
+test("a positive answer loaded before a withdrawal is never served after it, even when it lands last", async () => {
+  console.error = () => {};
+  const world = createWorld();
+  const a = world.worker();
+  world.strapi.answer = () => ({ name: "Cola" });
+  await productRead(a, "443-cola");
+  await world.settled();
+  const repriced = await world.publish({ products: [cola] }, a);
+  const early = `${repriced.revision}:${msOf(repriced)}`;
+  world.strapi.answer = (call) =>
+    call.revision === early ? { name: "Cola" } : undefined;
+  world.hold();
+  assert.deepEqual(productOf(await productRead(a, "443-cola")), {
+    name: "Cola"
+  });
+  const gate = world.strapi.gate;
+  world.strapi.gate = null;
+
+  const b = world.worker();
+  const withdrawn = await world.publish(
+    { products: [cola], withdraw: ["uk:443-cola"] },
+    b
+  );
+  assert.equal(productOf(await productRead(b, "443-cola")), null);
+  await until(() =>
+    world
+      .entries()
+      .some(({ entry }) => entry.publication[0] === withdrawn.revision)
+  );
+  world.evict(() => true);
+  gate.resolve();
+  await world.settled();
+  assert.deepEqual(
+    world.entries().map(({ entry }) => entry.publication),
+    [[repriced.revision, msOf(repriced)]]
+  );
+
+  world.strapi.answer = () => new TypeError("fetch failed");
+  for (const worker of [a, b, world.worker()]) {
+    await assert.rejects(productRead(worker, "443-cola", { isr: true }));
+    await assert.rejects(productRead(worker, "443-cola"));
+  }
+  world.strapi.answer = () => undefined;
+  assert.equal(productOf(await productRead(world.worker(), "443-cola")), null);
 });
 
 test("a load started before a publication neither joins nor outlives a read of the newer publication", async () => {
@@ -404,10 +555,10 @@ test("a load started before a publication neither joins nor outlives a read of t
   assert.deepEqual((await brands(fresh)).value.data.brands, [
     { name: "withdrawn" }
   ]);
-  assert.equal(world.dataEntries().length, 1);
+  assert.equal(world.entries().length, 1);
 });
 
-test("an answer from before a publication that finishes after it is not kept as a fallback", async () => {
+test("an answer from before a publication that finishes after it does not replace the newer one", async () => {
   const world = createWorld();
   const a = world.worker();
   const b = world.worker();
@@ -426,11 +577,11 @@ test("an answer from before a publication that finishes after it is not kept as 
   await early;
   await world.settled();
   for (let read = 0; read < 3; read++) {
-    assert.deepEqual((await brands(b)).value.data.brands, [
+    assert.deepEqual((await brands(world.worker())).value.data.brands, [
       { name: "withdrawn" }
     ]);
   }
-  assert.equal(world.dataEntries().length, 1);
+  assert.equal(world.entries().length, 1);
 });
 
 test("a lost state copy or an evicted answer is a first read, never an old answer passed as current", async () => {
@@ -438,6 +589,7 @@ test("a lost state copy or an evicted answer is a first read, never an old answe
   const world = createWorld();
   const a = world.worker();
   await brands(a);
+  await world.settled();
   world.remote.clear();
   world.setStateDown(true);
   const cold = world.worker();
@@ -468,25 +620,82 @@ test("a cold worker uses the shared state copy while the CMS is down and keeps s
   assert.equal(render.store.revalidate, 60);
 });
 
-test("a recreated or restored publication state never matches answers stored under earlier tokens", async () => {
+test("a worker whose state requests fail takes a newer state another worker shared", async () => {
+  console.error = () => {};
   const world = createWorld();
   const a = world.worker();
-  await brands(a);
-  const lost = world.catalog.get();
-  world.catalog.set({
-    ...lost,
-    epoch: "recreated",
-    origin: [1, "fresh"],
-    all: [[1, "fresh"]]
-  });
-  a.state.resetCatalogStateForTests();
-  world.strapi.answer = () => ({ name: "after loss" });
-  const render = await brands(a, { isr: true });
-  assert.deepEqual(render.value.data.brands, [{ name: "after loss" }]);
-  assert.equal(world.strapi.calls.length, 2);
+  const b = world.worker();
+  world.strapi.answer = () => ({ name: "Cola" });
+  await productRead(a, "443-cola");
+  await productRead(b, "443-cola");
+  await world.settled();
+  world.strapi.answer = () => new TypeError("fetch failed");
+  await world.publish({ products: [cola], withdraw: ["uk:443-cola"] }, a);
+  world.setStateDown(true);
+  const now = originalNow();
+  Date.now = () => now + 1500;
+  await productRead(b, "443-cola");
+  await world.settled();
+  for (let read = 0; read < 2; read++) {
+    await assert.rejects(productRead(b, "443-cola"));
+    await assert.rejects(productRead(b, "443-cola", { isr: true }));
+  }
+  assert.ok(
+    world.stateCalls.filter(({ status }) => status === "failed").length <= 2
+  );
 });
 
-test("an answer stored before publications existed is a fallback until the first full publication", async () => {
+test("a delayed write of an older state copy never hides a newer one", async () => {
+  console.error = () => {};
+  const world = createWorld();
+  const a = world.worker();
+  world.strapi.answer = () => ({ name: "Cola" });
+  await productRead(a, "443-cola");
+  await world.settled();
+  const older = world.catalog.publish({ all: true });
+  const newer = world.catalog.publish({
+    products: [cola],
+    withdraw: ["uk:443-cola"]
+  });
+  await a.state.writeSharedState(world.newCache(), newer);
+  await a.state.writeSharedState(world.newCache(), older);
+  world.setStateDown(true);
+  world.strapi.answer = () => new TypeError("fetch failed");
+  const cold = world.worker();
+  await assert.rejects(productRead(cold, "443-cola"));
+  await assert.rejects(productRead(world.worker(), "443-cola", { isr: true }));
+});
+
+test("a worker never goes back to a restored older state, and follows the publications after it", async () => {
+  const world = createWorld();
+  const a = world.worker();
+  await brands(a, { isr: true });
+  const saved = world.catalog.get();
+  world.strapi.answer = () => ({ name: "v2" });
+  const lost = world.catalog.publish({ all: true });
+  assert.deepEqual((await brands(a, { isr: true })).value.data.brands, [
+    { name: "v2" }
+  ]);
+  await world.settled();
+  world.catalog.set(saved);
+  world.strapi.answer = () => ({ name: "v1 again" });
+  for (const worker of [a, world.worker()]) {
+    assert.deepEqual((await brands(worker)).value.data.brands, [
+      { name: "v2" }
+    ]);
+  }
+  assert.equal(world.strapi.calls.length, 2);
+  await sleep(5);
+  const after = world.catalog.publish({ all: true });
+  assert.equal(after.revision, lost.revision);
+  assert.ok(msOf(after) > msOf(lost));
+  world.strapi.answer = () => ({ name: "v3" });
+  assert.deepEqual((await brands(a, { isr: true })).value.data.brands, [
+    { name: "v3" }
+  ]);
+});
+
+test("an answer stored before publications existed stays current until a publication touches it", async () => {
   const world = createWorld();
   const { print } = appRequire("graphql");
   const variables = { locale: "uk", slug: "molfar" };
@@ -517,38 +726,37 @@ test("an answer stored before publications existed is a fallback until the first
   };
   const a = world.worker();
   seedLegacy();
-  world.hold();
-  assert.deepEqual((await brands(a)).value.data.brands, [{ name: "legacy" }]);
-  world.release();
+  for (let read = 0; read < 3; read++) {
+    assert.deepEqual((await brands(a)).value.data.brands, [{ name: "legacy" }]);
+  }
   await world.settled();
-  assert.deepEqual((await brands(a)).value.data.brands, [{ name: "v1" }]);
+  assert.equal(world.strapi.calls.length, 0);
 
-  seedLegacy();
   const b = world.worker();
   await world.publish({ products: [{ odId: 1 }] }, b);
   world.hold();
   assert.deepEqual((await brands(b)).value.data.brands, [{ name: "legacy" }]);
   world.release();
   await world.settled();
+  assert.deepEqual((await brands(b)).value.data.brands, [{ name: "v1" }]);
 
   seedLegacy();
   const c = world.worker();
   await world.publish({ all: true }, c);
   world.strapi.answer = () => ({ name: "published" });
-  assert.deepEqual((await brands(c)).value.data.brands, [
-    { name: "published" }
-  ]);
+  const render = await brands(c, { isr: true });
+  assert.deepEqual(render.value.data.brands, [{ name: "published" }]);
 });
 
 test("a CMS without publication state keeps serving the catalog stored before publications", async () => {
   const world = createWorld();
   const a = world.worker();
   await brands(a);
+  await world.settled();
   const calls = world.strapi.calls.length;
-  const { STATE_PATH: path } = await import("./support/catalog-state.mjs");
   const previous = globalThis.fetch;
   globalThis.fetch = async (input, init) =>
-    String(input).endsWith(path)
+    new URL(String(input)).pathname === STATE_PATH
       ? new Response("Not Found", { status: 404 })
       : previous(input, init);
   console.error = () => {};
@@ -561,7 +769,7 @@ test("a CMS without publication state keeps serving the catalog stored before pu
         "catalog-v2",
         "http://127.0.0.1:1337",
         print(QUERY),
-        JSON.stringify({ locale: "uk", slug: "molfar" })
+        JSON.stringify({ locale: "uk", slug: "other" })
       ])}-[]`
     );
   world.remote.set(legacyKey, {
@@ -576,13 +784,12 @@ test("a CMS without publication state keeps serving the catalog stored before pu
       revalidate: 31_536_000
     })
   });
-  world.hold();
-  const render = await brands(b, { isr: true });
+  const render = await brands(b, { isr: true, variables: { slug: "other" } });
   assert.deepEqual(render.value.data.brands, [{ name: "legacy" }]);
-  world.release();
-  await world.settled();
-  assert.equal(world.strapi.calls.length, calls + 1);
-  assert.match(world.strapi.calls.at(-1).revision, /^0:legacy$/);
+  assert.deepEqual((await brands(b, { isr: true })).value.data.brands, [
+    { name: "v1" }
+  ]);
+  assert.equal(world.strapi.calls.length, calls);
 });
 
 test("the last caller to leave a first read stops its request to the source", async () => {
@@ -599,21 +806,62 @@ test("the last caller to leave a first read stops its request to the source", as
   world.release();
 });
 
-test("page renders are tagged by product number and lists; data entries carry no tags", async () => {
+test(
+  "a data cache read that hangs counts as missing, and the reader's cancellation ends it at once",
+  { timeout: 20_000 },
+  async () => {
+    console.error = () => {};
+    const world = createWorld();
+    const a = world.worker();
+    await brands(a);
+    await world.settled();
+    world.hangReads();
+    const controller = new AbortController();
+    const started = performance.now();
+    const reading = brands(world.worker(), { signal: controller.signal });
+    setTimeout(() => controller.abort(new Error("caller left")), 75);
+    await assert.rejects(reading, /caller left/);
+    assert.ok(performance.now() - started < 400);
+    const slow = performance.now();
+    assert.deepEqual((await brands(world.worker())).value.data.brands, [
+      { name: "v1" }
+    ]);
+    assert.ok(
+      performance.now() - slow < 5000,
+      `waited ${performance.now() - slow}`
+    );
+    world.hangReads(false);
+  }
+);
+
+test(
+  "a data cache write that hangs does not hold the reader",
+  { timeout: 20_000 },
+  async () => {
+    console.error = () => {};
+    const world = createWorld();
+    const a = world.worker();
+    world.hangWrites();
+    const started = performance.now();
+    assert.deepEqual((await brands(a, { isr: true })).value.data.brands, [
+      { name: "v1" }
+    ]);
+    assert.ok(
+      performance.now() - started < 4000,
+      `waited ${performance.now() - started}`
+    );
+    world.hangWrites(false);
+  }
+);
+
+test("pages are tagged by their product's composite ID and lists; data entries carry no tags", async () => {
   const world = createWorld();
   const a = world.worker();
-  const render = await a.request(
-    () =>
-      a.server.getCachedQuery({
-        params: { locale: "uk" },
-        query: PRODUCT,
-        variables: { compositeId: "443-cola" },
-        ...a.server.productReadSettings("443-cola")
-      }),
-    { isr: true }
-  );
-  assert.deepEqual(render.store.tags, ["catalog", "catalog:p:443"]);
-  for (const { tags } of world.dataEntries()) assert.equal(tags, "");
+  const render = await productRead(a, "443-cola", { isr: true });
+  await world.settled();
+  assert.equal(world.entries().length, 1);
+  assert.deepEqual(render.store.tags, ["catalog", "catalog:c:443-cola"]);
+  for (const { tags } of world.entries()) assert.equal(tags, "");
   const listing = await brands(a, {
     isr: true,
     pageTags: [a.reader.LISTS_PAGE_TAG]
@@ -621,67 +869,129 @@ test("page renders are tagged by product number and lists; data entries carry no
   assert.deepEqual(listing.store.tags, ["catalog", "catalog:lists"]);
 });
 
-test("a product answer missing for an unknown id is not stored, but a removal of a known product is", async () => {
+test("an empty answer is stored only for a key known before or an identity the CMS withdrew", async () => {
   const world = createWorld();
   const a = world.worker();
-  const product = (id) =>
-    a.request(() =>
-      a.server.getCachedQuery({
-        params: { locale: "uk" },
-        query: PRODUCT,
-        variables: { compositeId: id },
-        ...a.server.productReadSettings(id)
-      })
-    );
   world.strapi.answer = () => undefined;
-  for (let index = 0; index < 5; index++) await product(`443-probe-${index}`);
-  assert.equal(world.dataEntries().length, 0);
-  world.strapi.answer = () => ({ name: "Cola" });
-  await product("443-cola");
-  assert.equal(world.dataEntries().length, 1);
-  await world.publish({ products: [{ odId: 443 }] }, a);
-  world.strapi.answer = () => undefined;
-  await product("443-cola");
+  for (let index = 0; index < 5; index++) {
+    await productRead(a, `443-probe-${index}`);
+  }
   await world.settled();
-  assert.equal(world.dataEntries().length, 2);
-  assert.deepEqual((await product("443-cola")).value.data.products, {
-    data: []
-  });
+  assert.equal(world.entries().length, 0);
+  world.strapi.answer = () => ({ name: "Cola" });
+  await productRead(a, "443-cola");
+  await world.settled();
+  assert.equal(world.entries().length, 1);
+  await world.publish({ products: [cola] }, a);
+  world.strapi.answer = () => undefined;
+  await productRead(a, "443-cola");
+  await world.settled();
+  assert.equal(world.entries().length, 1);
+  assert.equal(productOf(await productRead(a, "443-cola")), null);
+  await world.publish(
+    {
+      products: [{ odId: 444, compositeId: "444-gone" }],
+      withdraw: ["uk:444-gone"]
+    },
+    a
+  );
+  assert.equal(productOf(await productRead(a, "444-gone")), null);
+  await world.settled();
+  assert.equal(world.entries().length, 2);
 });
 
-test("a render that straddles a publication of its data is stored for a second at most", async () => {
+test("a scoped publication refreshes only the products it names, by exact composite ID", async () => {
+  const world = createWorld();
+  const a = world.worker();
+  world.strapi.answer = ({ variables }) => ({ name: variables.compositeId });
+  for (const id of ["1-cola", "65-tonic", "legacy-fixture-plain"]) {
+    await productRead(a, id, { isr: true });
+  }
+  await world.settled();
+  const calls = world.strapi.calls.length;
+  await world.publish({ products: [{ odId: 65, compositeId: "65-tonic" }] }, a);
+  for (const id of ["1-cola", "legacy-fixture-plain"]) {
+    await productRead(a, id, { isr: true });
+  }
+  assert.equal(world.strapi.calls.length, calls);
+  await world.publish(
+    { products: [{ odId: 3, compositeId: "legacy-fixture-plain" }] },
+    a
+  );
+  world.strapi.answer = () => ({ name: "Plain, sold out" });
+  assert.deepEqual(
+    productOf(await productRead(a, "legacy-fixture-plain", { isr: true })),
+    { name: "Plain, sold out" }
+  );
+  assert.equal(world.strapi.calls.length, calls + 1);
+});
+
+test("a render that straddles a publication of its data fails instead of being stored", async () => {
   const world = createWorld();
   const a = world.worker();
   const render = (change) =>
-    a.request(
-      async () => {
-        await a.server.getCachedQuery({
-          params: { locale: "uk" },
-          query: PRODUCT,
-          variables: { compositeId: "443-cola" },
-          ...a.server.productReadSettings("443-cola")
-        });
-        if (change) world.catalog.publish(change);
-        await sleep(150);
-        await a.reader.confirmCatalogRender();
-      },
-      { isr: true }
-    );
-  assert.equal((await render()).store.revalidate, undefined);
-  assert.equal(
-    (await render({ products: [{ odId: 444 }] })).store.revalidate,
-    undefined
+    a.attempt(async () => {
+      await a.server.getCachedQuery({
+        params: { locale: "uk" },
+        query: PRODUCT,
+        variables: { compositeId: "443-cola" },
+        ...a.server.productReadSettings("uk", "443-cola")
+      });
+      if (change) world.catalog.publish(change);
+      await sleep(150);
+      await a.reader.confirmCatalogRender();
+    });
+  assert.equal((await render()).error, undefined);
+  const unrelated = await render({
+    products: [{ odId: 444, compositeId: "444-x" }]
+  });
+  assert.equal(unrelated.error, undefined);
+  assert.equal(unrelated.store.revalidate, undefined);
+  const straddled = await render({ products: [cola] });
+  assert.equal(straddled.error?.name, "CatalogRenderStaleError");
+});
+
+test("a missing product is stored as such for minutes unless the CMS withdrew it, and never across a publication", async () => {
+  const world = createWorld();
+  const a = world.worker();
+  const notFound = (id, during) =>
+    a.attempt(async () => {
+      await a.server.getCachedQuery({
+        params: { locale: "uk" },
+        query: PRODUCT,
+        variables: { compositeId: id },
+        ...a.server.productReadSettings("uk", id)
+      });
+      if (during) world.catalog.publish(during);
+      await a.reader.catalogNotFound(`uk:${id}`);
+    });
+  world.strapi.answer = () => undefined;
+  const unknown = await notFound("443-never");
+  assert.equal(unknown.error?.digest, "NEXT_NOT_FOUND");
+  assert.equal(unknown.store.revalidate, 300);
+
+  await world.publish(
+    {
+      products: [{ odId: 444, compositeId: "444-gone" }],
+      withdraw: ["uk:444-gone"]
+    },
+    a
   );
-  assert.equal(
-    (await render({ products: [{ odId: 443 }] })).store.revalidate,
-    1
-  );
+  const withdrawn = await notFound("444-gone");
+  assert.equal(withdrawn.error?.digest, "NEXT_NOT_FOUND");
+  assert.equal(withdrawn.store.revalidate, undefined);
+
+  const straddled = await notFound("445-new", { all: true });
+  assert.equal(straddled.error?.name, "CatalogRenderStaleError");
 });
 
 test("workers refreshing one answer each send one request per publication with the same identity", async () => {
   const world = createWorld();
   const workers = [world.worker(), world.worker()];
-  for (const worker of workers) await brands(worker);
+  for (const worker of workers) {
+    await brands(worker);
+    await world.settled();
+  }
   await world.publish({ all: true }, ...workers);
   world.hold();
   const reads = workers.flatMap((worker) => [brands(worker), brands(worker)]);
@@ -695,13 +1005,165 @@ test("workers refreshing one answer each send one request per publication with t
   assert.deepEqual(refreshes[0].variables, refreshes[1].variables);
 });
 
-test("an answer too large for the data cache is returned but not stored", async () => {
+test("an answer of three megabytes is stored in parts within the cache item limit and read by another worker", async () => {
+  const world = createWorld();
+  const a = world.worker();
+  const name = 'say "é" twice\\ ✓ '.repeat(200_000);
+  world.strapi.answer = () => ({ name });
+  assert.equal((await brands(a)).value.data.brands[0].name.length, name.length);
+  await world.settled();
+  for (const { body } of world.remote.values()) {
+    assert.ok(body.length <= 2 * 1024 * 1024, `item of ${body.length}`);
+    assert.ok(
+      Buffer.byteLength(body) <= 1_100_000,
+      `item of ${Buffer.byteLength(body)} bytes`
+    );
+  }
+  assert.ok(world.remote.size > 3);
+  assert.equal((await brands(world.worker())).value.data.brands[0].name, name);
+  assert.equal(world.strapi.calls.length, 1);
+});
+
+test("an answer beyond the part limit is returned, not stored, and its reload waits for the retry interval", async () => {
   console.error = () => {};
   const world = createWorld();
   const a = world.worker();
-  const size = Math.floor(2.1 * 1024 * 1024);
-  world.strapi.answer = () => ({ name: "x".repeat(size) });
-  const { value } = await brands(a);
-  assert.equal(value.data.brands[0].name.length, size);
-  assert.equal(world.dataEntries().length, 0);
+  await brands(a);
+  await world.settled();
+  await world.publish({ all: true }, a);
+  const name = "x".repeat(17 * 1024 * 1024);
+  world.strapi.answer = () => ({ name });
+  assert.deepEqual((await brands(a)).value.data.brands, [{ name: "v1" }]);
+  await world.settled();
+  for (let read = 0; read < 3; read++) {
+    assert.deepEqual((await brands(a)).value.data.brands, [{ name: "v1" }]);
+    await world.settled();
+  }
+  assert.equal(world.strapi.calls.length, 2);
+});
+
+test("a partial answer is an error: nothing is stored and the previous answer stays", async () => {
+  console.error = () => {};
+  const world = createWorld();
+  const a = world.worker();
+  world.strapi.answer = () => ({ name: "Cola" });
+  await productRead(a, "443-cola");
+  await world.settled();
+  const published = await world.publish({ products: [cola] }, a);
+  world.strapi.raw = () => ({ data: { products: null } });
+  assert.deepEqual(productOf(await productRead(a, "443-cola")), {
+    name: "Cola"
+  });
+  await world.settled();
+  const render = await productRead(world.worker(), "443-cola", { isr: true });
+  assert.deepEqual(productOf(render), { name: "Cola" });
+  assert.equal(render.store.revalidate, 60);
+  assert.ok(
+    world.entries().every(({ entry }) => entry.publication[1] < msOf(published))
+  );
+  world.strapi.raw = null;
+});
+
+test("after a publication the previous answer is served while the source fails for an hour on the CMS clock", async () => {
+  console.error = () => {};
+  const world = createWorld();
+  const a = world.worker();
+  world.strapi.answer = () => ({ name: "Cola" });
+  await productRead(a, "443-cola");
+  await world.settled();
+  await world.publish({ products: [cola] }, a);
+  world.strapi.answer = () => new TypeError("fetch failed");
+
+  Date.now = () => originalNow() + 14 * DAY;
+  assert.deepEqual(productOf(await productRead(a, "443-cola", { isr: true })), {
+    name: "Cola"
+  });
+  assert.deepEqual(productOf(await productRead(a, "443-cola")), {
+    name: "Cola"
+  });
+  await world.settled();
+  Date.now = originalNow;
+
+  world.catalog.advance(61 * MINUTE);
+  const b = world.worker();
+  await assert.rejects(productRead(b, "443-cola", { isr: true }));
+  await assert.rejects(productRead(b, "443-cola"));
+  world.strapi.answer = () => ({ name: "Cola, recovered" });
+  assert.deepEqual(productOf(await productRead(b, "443-cola")), {
+    name: "Cola, recovered"
+  });
+});
+
+test("state requests back off while the CMS state fails and reuse an unchanged state", async () => {
+  console.error = () => {};
+  const world = createWorld();
+  const a = world.worker();
+  await brands(a, { isr: true });
+  const before = world.stateCalls.length;
+  world.setStateDown(true);
+  for (let read = 0; read < 10; read++) {
+    const render = await brands(a, { isr: true });
+    assert.equal(render.store.revalidate, 60);
+  }
+  assert.ok(
+    world.stateCalls.length - before <= 2,
+    `${world.stateCalls.length - before} requests`
+  );
+  world.setStateDown(false);
+  const now = originalNow();
+  Date.now = () => now + 31_000;
+  const render = await brands(a, { isr: true });
+  assert.equal(render.store.revalidate, undefined);
+  assert.equal(world.stateCalls.at(-1).status, 304);
+});
+
+test("an unchanged state answer is matched to the request that asked for it", async () => {
+  const errors = [];
+  console.error = (...args) => errors.push(args.join(" "));
+  const world = createWorld();
+  const a = world.worker();
+  await productRead(a, "443-cola", { isr: true });
+  await world.settled();
+  const gate = world.holdState();
+  const render = productRead(a, "443-cola", { isr: true });
+  await sleep(20);
+  const published = world.catalog.publish({
+    products: [{ odId: 65, compositeId: "65-tonic" }]
+  });
+  await a.state.confirmPublishedState(world.newCache(), {
+    epoch: published.epoch,
+    revision: published.revision
+  });
+  gate.resolve();
+  const { store } = await render;
+  assert.equal(store.revalidate, undefined);
+  assert.deepEqual(errors, []);
+});
+
+test("a preview's own full refresh outdates what it stored before, also after later CMS publications", async () => {
+  process.env.VERCEL_ENV = "preview";
+  process.env.VERCEL_DEPLOYMENT_ID = "dpl_preview_one";
+  const world = createWorld();
+  const preview = world.worker();
+  world.strapi.answer = () => ({ name: "Cola" });
+  await productRead(preview, "443-cola", { isr: true });
+  await world.settled();
+  await preview.state.publishPreviewOverlay(world.newCache());
+  await sleep(5);
+  await world.publish(
+    { products: [{ odId: 65, compositeId: "65-tonic" }] },
+    preview
+  );
+  world.strapi.answer = () => ({ name: "Cola, edited" });
+  assert.deepEqual(
+    productOf(await productRead(preview, "443-cola", { isr: true })),
+    { name: "Cola, edited" }
+  );
+  delete process.env.VERCEL_ENV;
+  delete process.env.VERCEL_DEPLOYMENT_ID;
+  const production = world.worker();
+  world.strapi.answer = () => ({ name: "Cola, production" });
+  assert.deepEqual(productOf(await productRead(production, "443-cola")), {
+    name: "Cola, production"
+  });
 });

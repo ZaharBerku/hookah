@@ -3,15 +3,14 @@ import { Head } from "@/componets/molecules/Head";
 import { TobaccoProductPage } from "@/componets/pages/TobaccoProductPage";
 import { GET_TOBACCO_PRODUCT_BY_COMPOSITE_ID_QUERY } from "@/query/tobacco";
 import { getTranslations, unstable_setRequestLocale } from "next-intl/server";
-import { notFound } from "next/navigation";
 
 import { loadTobaccoBrandProducts } from "@/lib/catalogProducts";
 import {
   addPageTags,
+  catalogNotFound,
   confirmCatalogRender,
-  markCatalogDegraded,
-  productScope,
-  productPageTag
+  groupPageTag,
+  markCatalogDegraded
 } from "@/lib/catalogRead";
 import { getCachedQuery, productReadSettings } from "@/lib/server";
 import { loadTobaccoWeights } from "@/utils/catalog/tobaccoWeight";
@@ -46,36 +45,29 @@ export default async function TobaccoProduct({
     variables: {
       compositeId: params.tobaccoId
     },
-    ...productReadSettings(params.tobaccoId)
+    ...productReadSettings(getLocale(params), params.tobaccoId)
   });
 
   const product = data?.products?.data?.[0]?.attributes;
   const path = getProductPath(product);
-  if (path?.[0] !== "tobacco") notFound();
+  if (path?.[0] !== "tobacco") {
+    return catalogNotFound(`${getLocale(params)}:${params.tobaccoId}`);
+  }
   const imageUrl = replaceS3WithCDN(
     product.previewImage?.data?.attributes?.url
   );
   const brandName = product.brand?.data?.attributes?.name;
   const [, slugBrand, id] = path;
   const productUrl = `${process.env.NEXT_PUBLIC_BASE_URL}/${locale}/${path.join("/")}`;
-  const {
-    weight,
-    options: weightOptions,
-    siblings
-  } = await loadTobaccoWeights({
+  const { weight, options: weightOptions } = await loadTobaccoWeights({
     brand: slugBrand,
     compositeId: product.compositeId,
     fetchVariants: (brand, signal) =>
       loadTobaccoBrandProducts(locale, brand, signal),
     onUnavailable: markCatalogDegraded
   });
-  // Sibling stock changes the weight options, so their refreshes replace this page too.
-  addPageTags(
-    siblings.flatMap((compositeId) => {
-      const scope = productScope(compositeId);
-      return scope ? [productPageTag(scope.product)] : [];
-    })
-  );
+  // The weight options come from the brand's tobacco products, so their publications replace this page.
+  addPageTags([groupPageTag(`tobacco:${slugBrand}`)]);
   const jsonLd = buildProductJsonLd({
     product,
     locale,
@@ -122,17 +114,20 @@ export async function generateMetadata({
     variables: {
       compositeId: params.tobaccoId
     },
-    ...productReadSettings(params.tobaccoId)
+    ...productReadSettings(getLocale(params), params.tobaccoId)
   });
   const product = data?.products?.data?.[0]?.attributes;
   const path = getProductPath(product);
-  if (path?.[0] !== "tobacco") notFound();
+  if (path?.[0] !== "tobacco") {
+    return catalogNotFound(`${getLocale(params)}:${params.tobaccoId}`);
+  }
   const image = replaceS3WithCDN(product.previewImage?.data?.attributes?.url);
   const t = await getTranslations({
     locale,
     namespace: "Tobacco.Product.Metadata"
   });
 
+  await confirmCatalogRender();
   return {
     title: t("title", { name: product.name }),
     description: productMetaDescription(

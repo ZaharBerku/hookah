@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { once } from "node:events";
+import { EventEmitter, once } from "node:events";
 import { createRequire } from "node:module";
 import { after, before, describe, test } from "node:test";
 import { setTimeout as delay } from "node:timers/promises";
@@ -25,6 +25,57 @@ test("requests other than revisioned storefront catalog reads pass straight thro
   ]) {
     assert.equal(await middleware(ctx, async () => "next"), "next");
   }
+});
+
+test("state reads run two at a time, wait at most a second and are refused when sixteen wait", async () => {
+  const middleware = catalogFlights();
+  let gate = Promise.withResolvers();
+  let running = 0;
+  let peak = 0;
+  const next = async () => {
+    running++;
+    peak = Math.max(peak, running);
+    await gate.promise;
+    running--;
+  };
+  const request = () => {
+    const res = new EventEmitter();
+    res.destroyed = false;
+    const ctx = {
+      path: "/api/storefront/catalog-state",
+      method: "GET",
+      query: {},
+      res,
+      headers: {},
+      set(name, value) {
+        this.headers[name.toLowerCase()] = value;
+      },
+    };
+    return { res, done: middleware(ctx, next).then(() => ctx) };
+  };
+
+  const slow = [request(), request(), request()];
+  const timedOut = await slow[2].done;
+  assert.equal(timedOut.status, 503);
+  assert.deepEqual(timedOut.body, { error: "BUSY" });
+  assert.equal(timedOut.headers["retry-after"], "1");
+  gate.resolve();
+  await Promise.all(slow.map(({ done }) => done));
+
+  gate = Promise.withResolvers();
+  peak = 0;
+  const queued = Array.from({ length: 18 }, request);
+  const refused = await request().done;
+  assert.equal(refused.status, 503);
+  await delay(20);
+  assert.equal(running, 2);
+  queued[5].res.destroyed = true;
+  queued[5].res.emit("close");
+  assert.equal((await queued[5].done).status, 503);
+  gate.resolve();
+  const answers = await Promise.all(queued.map(({ done }) => done));
+  assert.equal(peak, 2);
+  assert.equal(answers.filter(({ status }) => status === 503).length, 1);
 });
 
 const catalogPath = "/graphql?storefront=catalog";

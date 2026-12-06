@@ -3,9 +3,8 @@ import { Head } from "@/componets/molecules/Head";
 import { AccessoryProductPage } from "@/componets/pages/AccessoryProductPage";
 import { GET_ACCESSORY_PRODUCT_BY_COMPOSITE_ID_QUERY } from "@/query/accessory";
 import { getTranslations, unstable_setRequestLocale } from "next-intl/server";
-import { notFound } from "next/navigation";
 
-import { confirmCatalogRender } from "@/lib/catalogRead";
+import { catalogNotFound, confirmCatalogRender } from "@/lib/catalogRead";
 import { getCachedQuery, productReadSettings } from "@/lib/server";
 import { checkImageFormat, getLocale } from "@/utils/helpers";
 import { replaceS3WithCDN } from "@/utils/helpers/replaceS3WithCDN";
@@ -26,12 +25,14 @@ async function getAccessoryProduct(params: ProductParams) {
     variables: {
       compositeId: params.accessoryId
     },
-    ...productReadSettings(params.accessoryId)
+    ...productReadSettings(getLocale(params), params.accessoryId)
   });
 
   const entry = data?.products?.data?.at(0);
   const path = getProductPath(entry?.attributes);
-  if (path?.[0] !== "accessory") notFound();
+  if (path?.[0] !== "accessory") {
+    return catalogNotFound(`${getLocale(params)}:${params.accessoryId}`);
+  }
 
   return { entry, loading, path };
 }
@@ -105,6 +106,7 @@ export async function generateMetadata({ params }: { params: ProductParams }) {
     locale,
     namespace: "Accessory.Product.Metadata"
   });
+  await confirmCatalogRender();
   return {
     title: t("title", { name: product.name }),
     description: productMetaDescription(

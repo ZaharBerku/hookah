@@ -1,10 +1,12 @@
 "use strict";
 
 const { createHash } = require("node:crypto");
+const { createReadQueue } = require("../storefront/read-queue");
 
 const REVISION_HEADER = "x-catalog-revision";
 const SHARED_HEADER = "x-catalog-shared";
 const MAX_REVISION_LENGTH = 200;
+const STATE_PATH = "/api/storefront/catalog-state";
 
 const header = (ctx, name) => ctx.get?.(name) ?? "";
 
@@ -26,12 +28,28 @@ const captureResponse = (ctx) =>
 /**
  * Identical storefront catalog reads for the same publication revision share one execution, so
  * concurrent fills from different storefront workers reach the database once. A read that finds no
- * finished shared answer runs normally, through the catalog admission queue.
+ * finished shared answer runs normally, through the catalog admission queue. Publication state
+ * reads, including their token check, have a small queue of their own.
  */
 module.exports = () => {
   const flights = new Map();
+  const stateReads = createReadQueue({ maxActive: 2, maxWaiting: 16, waitMs: 1000 });
 
   return async (ctx, next) => {
+    if (ctx.path === STATE_PATH && ctx.method === "GET") {
+      if (!(await stateReads.acquire(ctx.res))) {
+        ctx.set("Cache-Control", "no-store");
+        ctx.set("Retry-After", "1");
+        ctx.status = 503;
+        ctx.body = { error: "BUSY" };
+        return;
+      }
+      try {
+        return await next();
+      } finally {
+        stateReads.release();
+      }
+    }
     if (ctx.path !== "/graphql" || ctx.query.storefront !== "catalog" || ctx.method !== "POST") {
       return next();
     }

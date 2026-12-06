@@ -109,19 +109,44 @@ const setUp = ({ purge, strapi } = {}) => {
   };
 };
 
-test("a change scoped to products touches their pages and listing pages only", () => {
+test("a change scoped to products touches their pages, their groups' pages and listing pages only", () => {
   const { pageTagsFor, normalizeChange } = setUp();
   assert.deepEqual(pageTagsFor({ all: true }), ["catalog"]);
   assert.deepEqual(
     pageTagsFor({
-      products: [{ odId: 809, compositeId: "808" }, { compositeId: "12-x" }]
+      products: [
+        { odId: 809, compositeId: "808" },
+        { compositeId: "12-x" },
+        { odId: 3, compositeId: "legacy-fixture-plain" },
+        { odId: 4 }
+      ],
+      groups: ["tobacco:swipe"]
     }),
-    ["catalog:p:809", "catalog:p:808", "catalog:p:12", "catalog:lists"]
+    [
+      "catalog:lists",
+      "catalog:c:808",
+      "catalog:c:12-x",
+      "catalog:c:legacy-fixture-plain",
+      "catalog:g:tobacco%3Aswipe"
+    ]
   );
   assert.deepEqual(normalizeChange({ products: [{ compositeId: "legacy" }] }), {
-    all: true
+    products: [{ compositeId: "legacy" }]
   });
-  assert.deepEqual(normalizeChange({}), { all: true });
+  assert.deepEqual(
+    normalizeChange({
+      products: [{ odId: 1 }],
+      groups: ["tobacco:swipe", "tobacco:swipe", "brand:x", "tobacco:Bad"]
+    }),
+    { products: [{ odId: 1 }], groups: ["tobacco:swipe"] }
+  );
+  for (const change of [
+    {},
+    { products: [{}] },
+    { products: [{ compositeId: "" }] }
+  ]) {
+    assert.deepEqual(normalizeChange(change), { all: true });
+  }
   assert.deepEqual(
     normalizeChange({
       products: Array.from({ length: 201 }, (_, index) => ({ odId: index + 1 }))
@@ -161,7 +186,8 @@ test("a change the CMS already published is not published again, and many tags g
   const world = setUp({ purge: async () => {} });
   world.catalog.publish({ all: true });
   const products = Array.from({ length: 20 }, (_, index) => ({
-    odId: index + 1
+    odId: index + 1,
+    compositeId: `${index + 1}-p`
   }));
   const result = await world.run(() =>
     world.publishCatalogChange({ revision: 2, epoch: "test-epoch", products })
@@ -172,19 +198,51 @@ test("a change the CMS already published is not published again, and many tags g
     world.purged.map((tags) => tags.length),
     [16, 5]
   );
-  assert.equal(world.purged.flat().at(-1), "catalog:lists");
+  assert.equal(world.purged.flat()[0], "catalog:lists");
+  assert.equal(world.purged.flat().at(-1), "catalog:c:20-p");
 });
 
-test("an older CMS state than the publication fails instead of marking pages stale", async () => {
+test("a delivered publication the CMS state does not cover fails instead of marking pages stale", async () => {
+  for (const request of [
+    { revision: 9, epoch: "test-epoch", all: true },
+    { revision: 1, epoch: "another-history", all: true }
+  ]) {
+    const world = setUp({ purge: async () => {} });
+    await assert.rejects(
+      world.run(() => world.publishCatalogChange(request)),
+      (error) => error.code === "STATE_MISMATCH",
+      JSON.stringify(request)
+    );
+    assert.deepEqual(world.purged, []);
+  }
+  const legacy = setUp({
+    purge: async () => {},
+    strapi: async (input, init, wrapped) =>
+      new URL(String(input)).pathname === "/api/storefront/catalog-state"
+        ? new Response("Not Found", { status: 404 })
+        : wrapped(input, init)
+  });
+  console.error = () => {};
+  for (const revision of [3, 0]) {
+    await assert.rejects(
+      legacy.run(() =>
+        legacy.publishCatalogChange({
+          revision,
+          epoch: "test-epoch",
+          all: true
+        })
+      ),
+      (error) => error.code === "STATE_MISMATCH"
+    );
+  }
+  assert.deepEqual(legacy.purged, []);
+});
+
+test("a shared state copy that cannot be read back fails the refresh", async () => {
   const world = setUp({ purge: async () => {} });
+  world.incrementalCache.set = async () => {};
   await assert.rejects(
-    world.run(() =>
-      world.publishCatalogChange({
-        revision: 9,
-        epoch: "test-epoch",
-        all: true
-      })
-    ),
+    world.run(() => world.publishCatalogChange({ all: true })),
     (error) => error.code === "STATE_UNAVAILABLE"
   );
   assert.deepEqual(world.purged, []);
@@ -198,7 +256,7 @@ test("page refreshes match tags from the same preview deployment and stay shared
     const tags = await world.run(async () => {
       await world.catalogRead({
         key: ["product", "12"],
-        pageTags: ["catalog:p:12", "catalog:lists"],
+        pageTags: ["catalog:c:12-x", "catalog:lists"],
         load: async () => "available"
       });
       return staticGenerationAsyncStorage.getStore().tags;
@@ -207,9 +265,12 @@ test("page refreshes match tags from the same preview deployment and stay shared
       world.publishCatalogChange({ revision: 1, all: true })
     );
     await world.run(() =>
-      world.publishCatalogChange({ revision: 1, products: [{ odId: 12 }] })
+      world.publishCatalogChange({
+        revision: 1,
+        products: [{ odId: 12, compositeId: "12-x" }]
+      })
     );
-    assert.deepEqual(world.purged.flat(), tags);
+    assert.deepEqual(world.purged.flat().sort(), [...tags].sort());
     return tags;
   };
   const first = await check("preview", "dpl_first");
@@ -218,18 +279,36 @@ test("page refreshes match tags from the same preview deployment and stay shared
     first.some((tag) => second.includes(tag)),
     false
   );
-  const production = ["catalog", "catalog:p:12", "catalog:lists"];
+  const production = ["catalog", "catalog:c:12-x", "catalog:lists"];
   assert.deepEqual(await check("production", "dpl_first"), production);
   assert.deepEqual(await check("production", "dpl_second"), production);
+});
+
+test("a preview deployment's own refresh never publishes with the shared CMS", async () => {
+  process.env.VERCEL_ENV = "preview";
+  process.env.VERCEL_DEPLOYMENT_ID = "dpl_isolated";
+  const world = setUp({ purge: async () => {} });
+  const before = world.catalog.get();
+  const result = await world.run(() =>
+    world.publishCatalogChange({ products: [{ odId: 4, compositeId: "4-x" }] })
+  );
+  assert.deepEqual(result, {
+    mode: "invalidate",
+    revision: before.revision,
+    scope: { all: true }
+  });
+  assert.deepEqual(world.publications, []);
+  assert.deepEqual(world.catalog.get(), before);
+  assert.deepEqual(world.purged, [["dpl_isolated:catalog"]]);
 });
 
 test("outside Vercel pages are deleted by tag and the result says so", async () => {
   const world = setUp();
   const result = await world.run(() =>
-    world.publishCatalogChange({ products: [{ odId: 4 }] })
+    world.publishCatalogChange({ products: [{ odId: 4, compositeId: "4-x" }] })
   );
   assert.equal(result.mode, "delete");
-  assert.deepEqual(world.revalidatedTags, ["catalog:p:4", "catalog:lists"]);
+  assert.deepEqual(world.revalidatedTags, ["catalog:lists", "catalog:c:4-x"]);
 });
 
 test("on Vercel a missing or failing purge API fails the refresh instead of deleting warm pages", async () => {
@@ -277,10 +356,8 @@ test("an accepted order publishes its products in the background and only logs a
   );
   assert.equal(world.waited.length, 1);
   await work;
-  assert.deepEqual(world.publications, [
-    { products: [{ odId: 443, compositeId: "443-cola" }] }
-  ]);
-  assert.deepEqual(world.purged, [["catalog:p:443", "catalog:lists"]]);
+  assert.deepEqual(world.publications, []);
+  assert.deepEqual(world.purged, [["catalog:lists", "catalog:c:443-cola"]]);
 
   const failing = setUp({
     purge: async () => {},
@@ -291,10 +368,9 @@ test("an accepted order publishes its products in the background and only logs a
   await failing.run(() =>
     failing.publishAfterOrder([{ compositeId: "443-cola" }])
   );
-  assert.deepEqual(JSON.parse(JSON.stringify(logged)), [
-    [
-      "Catalog publication after an order failed",
-      { code: "PUBLICATION_FAILED" }
-    ]
+  assert.deepEqual(JSON.parse(JSON.stringify(logged.at(-1))), [
+    "Catalog publication after an order failed",
+    { code: "STATE_UNAVAILABLE" }
   ]);
+  assert.doesNotMatch(JSON.stringify(logged), /443-cola/);
 });

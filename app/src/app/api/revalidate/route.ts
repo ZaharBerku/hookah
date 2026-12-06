@@ -28,10 +28,16 @@ const readRequest = async (request: NextRequest): Promise<PublishRequest> => {
     return { all: true };
   }
   if (!body || typeof body !== "object") return { all: true };
-  const revision = Number.isInteger(body.revision) ? body.revision : undefined;
+  const revision =
+    Number.isInteger(body.revision) && body.revision >= 0
+      ? body.revision
+      : undefined;
   return {
     ...(Array.isArray(body.products) && body.all !== true
-      ? { products: body.products }
+      ? {
+          products: body.products,
+          ...(Array.isArray(body.groups) && { groups: body.groups })
+        }
       : { all: true }),
     ...(revision !== undefined && { revision }),
     ...(typeof body.epoch === "string" && { epoch: body.epoch }),

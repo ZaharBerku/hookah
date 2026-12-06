@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { AsyncLocalStorage } from "node:async_hooks";
 import { EventEmitter, once } from "node:events";
 import { createServer } from "node:http";
 import { join } from "node:path";
@@ -11,6 +12,7 @@ import {
 } from "./support/catalog-state.mjs";
 import { appRequire, createLoader, src } from "./support/load-tsx.mjs";
 
+globalThis.AsyncLocalStorage ??= AsyncLocalStorage;
 const { gql } = appRequire("@apollo/client");
 const { print } = appRequire("graphql");
 const { NextRequest } = appRequire("next/server");

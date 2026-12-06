@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { AsyncLocalStorage } from "node:async_hooks";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { after, test } from "node:test";
@@ -9,6 +10,7 @@ import {
 } from "./support/catalog-state.mjs";
 import { appRequire, createLoader, src } from "./support/load-tsx.mjs";
 
+globalThis.AsyncLocalStorage ??= AsyncLocalStorage;
 const { NextRequest } = appRequire("next/server");
 const { print } = appRequire("graphql");
 
@@ -184,6 +186,17 @@ after(() => {
   globalThis.__incrementalCache = previousCache;
 });
 
+const gate = () => {
+  let open;
+  const opened = new Promise((resolve) => {
+    open = resolve;
+  });
+  return { opened, open };
+};
+
+// Answers are stored after the caller has its result.
+const settle = () => new Promise((resolve) => setTimeout(resolve, 20));
+
 const setUpRoute = ({ answer } = {}) => {
   const routes = { uk: [COLA, COCO, PRESENT, OLD_808], ru: [COCO] };
   const lookup = (locale, id) => ({
@@ -200,11 +213,15 @@ const setUpRoute = ({ answer } = {}) => {
     "@/lib/catalogState": {
       CACHE_ONE_YEAR: 31_536_000,
       catalogKeyPrefix: () => [],
+      catalogNow: () => Date.now(),
+      snapshotOf: (current) => [
+        current.revision,
+        Date.parse(current.publishedAt)
+      ],
       currentCatalogState: async () => ({
         state: state.get(),
         confirmed: true
-      }),
-      recentCatalogState: async () => state.get()
+      })
     },
     "@/lib/server": {
       fetchCatalogData: async (query, variables, signal) => {
@@ -302,6 +319,7 @@ test("exact and confirmed historical addresses are cached by locale", async () =
   assert.deepEqual(await findProductPath("ru", "600-coco"), COAL);
   assert.deepEqual(await findProductPath("uk", "600-coco"), COAL);
   assert.deepEqual(await findProductPath("uk", "808"), LEGACY);
+  await settle();
   const before = calls.length;
   assert.deepEqual(await findProductPath("ru", "600-coco"), COAL);
   assert.deepEqual(await findProductPath("uk", "600-coco"), COAL);
@@ -311,6 +329,7 @@ test("exact and confirmed historical addresses are cached by locale", async () =
   for (const id of ["123456-x", "123457-x"]) {
     assert.equal(await findProductPath("uk", id), undefined);
   }
+  await settle();
   assert.equal(cache.entries.size, afterHits);
   assert.equal(calls.length, before + 2);
 });
@@ -348,6 +367,7 @@ test("a failed lookup is reported, never cached, and retried next time", async (
   assert.deepEqual(await findProductPath("uk", "443-cola"), TOBACCO);
   assert.deepEqual(await findProductPath("ru", "600-coco"), COAL);
   assert.equal(calls.length, 4);
+  await settle();
   assert.equal(cache.entries.size, 2);
 });
 
@@ -362,16 +382,6 @@ test("a slow Strapi answer fails the lookup instead of holding it", async (t) =>
   assert.equal(cache.entries.size, 0);
 });
 
-const gate = () => {
-  let open;
-  const opened = new Promise((resolve) => {
-    open = resolve;
-  });
-  return { opened, open };
-};
-
-const settle = () => new Promise((resolve) => setTimeout(resolve, 20));
-
 test("a lookup started before a withdrawal cannot bring the withdrawn path back", async () => {
   const world = setUpRoute();
   const held = gate();
@@ -382,7 +392,10 @@ test("a lookup started before a withdrawal cannot bring the withdrawn path back"
   world.routes.uk = world.routes.uk.filter(
     (route) => route.compositeId !== "443-cola"
   );
-  world.state.publish({ products: [{ odId: 443, compositeId: "443-cola" }] });
+  world.state.publish({
+    products: [{ odId: 443, compositeId: "443-cola" }],
+    withdraw: ["uk:443-cola"]
+  });
   assert.equal(await world.findProductPath("uk", "443-cola"), undefined);
   held.open();
   assert.deepEqual(await early, TOBACCO);
@@ -390,13 +403,14 @@ test("a lookup started before a withdrawal cannot bring the withdrawn path back"
   for (let read = 0; read < 3; read++) {
     assert.equal(await world.findProductPath("uk", "443-cola"), undefined);
   }
-  assert.deepEqual(world.stored("product-path"), []);
+  assert.deepEqual(world.stored("product-path"), [["uk", "443-cola"]]);
 });
 
 test("a confirmed removal or rename replaces the stored answer at the next publication", async () => {
   const world = setUpRoute();
   assert.deepEqual(await world.findProductPath("uk", "443-cola"), TOBACCO);
   assert.deepEqual(await world.findProductPath("uk", "600-coco"), COAL);
+  await settle();
   world.routes.uk = [
     routeOf("600-coconut", 600, ["coal", "kokosove", "crown", "600-coconut"])
   ];
@@ -404,13 +418,18 @@ test("a confirmed removal or rename replaces the stored answer at the next publi
     products: [
       { odId: 443, compositeId: "443-cola" },
       { odId: 600, compositeId: "600-coco" }
-    ]
+    ],
+    withdraw: ["uk:443-cola", "uk:600-coco"]
   });
   const before = world.calls.length;
-  assert.deepEqual(await world.findProductPath("uk", "443-cola"), TOBACCO);
-  assert.deepEqual(await world.findProductPath("uk", "600-coco"), COAL);
+  assert.equal(await world.findProductPath("uk", "443-cola"), undefined);
+  assert.deepEqual(await world.findProductPath("uk", "600-coco"), [
+    "coal",
+    "kokosove",
+    "crown",
+    "600-coconut"
+  ]);
   await settle();
-  assert.equal(world.calls.length, before + 2);
   assert.equal(await world.findProductPath("uk", "443-cola"), undefined);
   assert.deepEqual(await world.findProductPath("uk", "600-coco"), [
     "coal",
@@ -419,22 +438,55 @@ test("a confirmed removal or rename replaces the stored answer at the next publi
     "600-coconut"
   ]);
   assert.equal(world.calls.length, before + 2);
-  const revision = world.state.get().revision;
-  assert.deepEqual(
-    world
-      .stored("product-path")
-      .filter(([, , number]) => number === revision)
-      .map(([locale, id]) => [locale, id]),
-    [
-      ["uk", "443-cola"],
-      ["uk", "600-coco"]
-    ]
+  assert.deepEqual(world.stored("product-path"), [
+    ["uk", "443-cola"],
+    ["uk", "600-coco"]
+  ]);
+});
+
+test("a withdrawal outlives eviction of its stored answers: no old path while the source fails", async () => {
+  const world = setUpRoute();
+  assert.deepEqual(await world.findProductPath("uk", "443-cola"), TOBACCO);
+  assert.deepEqual(await world.findProductPath("uk", "443-old"), TOBACCO);
+  await settle();
+  world.routes.uk = world.routes.uk.filter(
+    (route) => route.compositeId !== "443-cola"
   );
+  world.state.publish({
+    products: [{ odId: 443, compositeId: "443-cola" }],
+    withdraw: ["uk:443-cola"]
+  });
+  assert.equal(await world.findProductPath("uk", "443-cola"), undefined);
+  await settle();
+  const segmentOf = (key) => {
+    try {
+      return JSON.parse(world.cache.entries.get(key).value.data.body).value
+        .segment;
+    } catch {
+      return undefined;
+    }
+  };
+  world.cache.evict((key) => segmentOf(key) === "443-cola");
+  assert.deepEqual(world.stored("product-path"), []);
+  world.hooks.answer = () => {
+    throw new Error("Strapi is down");
+  };
+  await assert.rejects(
+    world.findProductPath("uk", "443-cola"),
+    /Strapi is down/
+  );
+  await assert.rejects(
+    world.findProductPath("uk", "443-old"),
+    /Strapi is down/
+  );
+  world.hooks.answer = undefined;
+  assert.equal(await world.findProductPath("uk", "443-old"), undefined);
 });
 
 test("a visited legacy URL keeps its redirect without Strapi, and arbitrary suffixes store at most eight entries", async () => {
   const world = setUpRoute();
   assert.deepEqual(await world.findProductPath("uk", "443-old"), TOBACCO);
+  await settle();
   world.hooks.answer = () => {
     throw new Error("Strapi is down");
   };
@@ -446,6 +498,7 @@ test("a visited legacy URL keeps its redirect without Strapi, and arbitrary suff
   }
   world.hooks.answer = undefined;
   assert.deepEqual(await world.findProductPath("uk", "443"), TOBACCO);
+  await settle();
   const aliases = Array.from(
     { length: 20 },
     (_, index) => `443-prior-${index}`
@@ -455,6 +508,7 @@ test("a visited legacy URL keeps its redirect without Strapi, and arbitrary suff
   )) {
     assert.deepEqual(path, TOBACCO);
   }
+  await settle();
   assert.equal(world.stored("product-alias").length, 8);
   assert.deepEqual(world.stored("product-path"), []);
   const before = world.calls.length;
@@ -465,6 +519,7 @@ test("a visited legacy URL keeps its redirect without Strapi, and arbitrary suff
 test("a visited legacy URL is answered at once while Strapi hangs", async () => {
   const world = setUpRoute();
   assert.deepEqual(await world.findProductPath("uk", "443-old"), TOBACCO);
+  await settle();
   world.state.publish({ products: [{ odId: 443 }] });
   const held = gate();
   world.hooks.answer = () => held.opened;
@@ -487,6 +542,7 @@ test("an all-digit id that is a product's exact compositeId wins over the number
     "808"
   ]);
   assert.deepEqual(await world.findProductPath("uk", "808-old"), PRESENT.path);
+  await settle();
   world.hooks.answer = () => {
     throw new Error("Strapi is down");
   };
@@ -496,13 +552,14 @@ test("an all-digit id that is a product's exact compositeId wins over the number
     "808"
   ]);
   assert.deepEqual(await world.findProductPath("uk", "808-old"), PRESENT.path);
-  assert.deepEqual(world.stored("product-path"), [["uk", "808", 1, "t1"]]);
+  assert.deepEqual(world.stored("product-path"), [["uk", "808"]]);
   assert.equal(world.stored("product-alias").length, 1);
 });
 
 test("a warmed historical address cannot redirect a different exact product during a source outage", async () => {
   const world = setUpRoute();
   assert.deepEqual(await world.findProductPath("uk", "808-old"), PRESENT.path);
+  await settle();
   world.hooks.answer = () => {
     throw new Error("Source temporarily unavailable");
   };

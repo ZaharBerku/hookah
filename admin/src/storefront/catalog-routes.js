@@ -1,7 +1,12 @@
 "use strict";
 
 const { createHash, timingSafeEqual } = require("node:crypto");
-const { publishCatalog, readCatalogState } = require("./catalog-state");
+const {
+  catalogStateTag,
+  publishCatalog,
+  readCatalogState,
+  readCatalogStateVersion,
+} = require("./catalog-state");
 
 const MAX_BODY_PRODUCTS = 200;
 
@@ -14,6 +19,27 @@ const noStore = (ctx) => ctx.set("Cache-Control", "no-store");
 
 const readSecret = (strapi) =>
   String(strapi.config.get("storefront.revalidateSecret", "") || "").trim();
+
+const shared = new WeakMap();
+
+const versionOf = (state) => ({ revision: state.revision, ms: Date.parse(state.publishedAt) });
+
+// Concurrent readers share one database read; a reader whose version check saw a newer publication
+// than the shared read returned reads again.
+const readStateOnce = async (strapi, minimum) => {
+  let running = shared.get(strapi);
+  if (!running) {
+    running = readCatalogState(strapi).finally(() => {
+      if (shared.get(strapi) === running) shared.delete(strapi);
+    });
+    shared.set(strapi, running);
+  }
+  const state = await running;
+  const version = versionOf(state);
+  return version.revision >= minimum.revision && version.ms >= minimum.ms
+    ? state
+    : readCatalogState(strapi);
+};
 
 /**
  * Content API routes for the storefront: the current publication state for catalog readers
@@ -34,7 +60,20 @@ const registerStorefrontCatalogRoutes = (strapi) => {
             ctx.body = { error: "FORBIDDEN" };
             return;
           }
-          ctx.body = await readCatalogState(strapi);
+          const current = await readCatalogStateVersion(strapi);
+          const tag = catalogStateTag(current);
+          if (ctx.get("if-none-match") === tag) {
+            ctx.set("ETag", tag);
+            ctx.status = 304;
+            return;
+          }
+          const requested = Number(ctx.query.revision);
+          const state = await readStateOnce(strapi, {
+            revision: Math.max(current.revision, Number.isInteger(requested) ? requested : 0),
+            ms: current.ms,
+          });
+          ctx.set("ETag", catalogStateTag(versionOf(state)));
+          ctx.body = state;
         },
         config: { auth: { scope: ["api::product.product.find"] } },
       },

@@ -255,7 +255,7 @@ test("an empty Strapi answer fails the sitemap without being cached", async (t) 
   );
   const entries = new Map();
   const stored = () =>
-    [...entries.keys()].filter((key) => JSON.parse(key)[0] === "catalog-v3")
+    [...entries.keys()].filter((key) => JSON.parse(key)[0] === "catalog-v4")
       .length;
   const incrementalCache = {
     isOnDemandRevalidate: false,
@@ -284,7 +284,7 @@ test("an empty Strapi answer fails the sitemap without being cached", async (t) 
   rows = PRODUCTS.map(({ attributes }) => ({ attributes }));
   const healthy = await render();
   assert.ok(healthy.some(({ url }) => url.includes("/1-yahya-a")));
-  await new Promise((resolve) => setImmediate(resolve));
+  await new Promise((resolve) => setTimeout(resolve, 20));
   assert.equal(stored(), 1);
   const requestsAfterHealthy = requests.length;
   assert.deepEqual(await render(), healthy);

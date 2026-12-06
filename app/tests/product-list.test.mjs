@@ -62,6 +62,18 @@ test("the first page is fetched with route and URL filters and keyed by them", a
   assert.equal(calls.length, 1);
   assert.equal(calls[0].query, "DEFAULT_QUERY");
   assert.deepEqual(calls[0].variables, { locale: "uk", filters, page: 1 });
+  assert.equal(calls[0].projection, true);
+});
+
+test("only a list filtered by the URL is a bounded projection", async () => {
+  const { calls, getInitialProductList } = setUp(async () => answer);
+  await getInitialProductList({
+    locale: "uk",
+    category: "tobacco",
+    brandSlug: "molfar",
+    searchParams: { page: "2", sort: "cheap", unknown: "x" }
+  });
+  assert.equal(calls[0].projection, false);
 });
 
 test("a custom query and default filter are passed through", async () => {
@@ -94,7 +106,11 @@ test("a slow query gives no initial list and is not aborted, so it can still fil
     await slow.getInitialProductList({ locale: "uk", timeoutMs: 5 }),
     null
   );
-  assert.deepEqual(Object.keys(slow.calls[0]).sort(), ["query", "variables"]);
+  assert.deepEqual(Object.keys(slow.calls[0]).sort(), [
+    "projection",
+    "query",
+    "variables"
+  ]);
 });
 
 test("products a card cannot render give no initial list", async () => {

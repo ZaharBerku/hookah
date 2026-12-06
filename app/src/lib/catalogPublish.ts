@@ -1,11 +1,17 @@
 import { waitUntil } from "@vercel/functions";
 import { staticGenerationAsyncStorage } from "next/dist/client/components/static-generation-async-storage.external";
 
-import { LISTS_PAGE_TAG, productPageTag } from "@/lib/catalogRead";
+import {
+  LISTS_PAGE_TAG,
+  groupPageTag,
+  productPageTag
+} from "@/lib/catalogRead";
 import {
   type CatalogCache,
   type CatalogState,
-  confirmPublishedState
+  confirmPublishedState,
+  previewDeployment,
+  publishPreviewOverlay
 } from "@/lib/catalogState";
 import { fetchCatalog } from "@/lib/catalogTransport";
 import {
@@ -23,6 +29,7 @@ export type CatalogProduct = { odId?: number; compositeId?: string };
 export type CatalogChange = {
   all?: boolean;
   products?: CatalogProduct[];
+  groups?: string[];
 };
 
 export type PublishRequest = CatalogChange & {
@@ -37,7 +44,12 @@ const STRAPI_URL = process.env.STRAPI_URL || "http://127.0.0.1:1337";
 const PUBLICATION_PATH = "/api/storefront/catalog-publications";
 const PUBLICATION_TIMEOUT_MS = 5000;
 const MAX_PRODUCTS = 200;
+const MAX_GROUPS = 50;
+const GROUP = /^tobacco:[a-z0-9][a-z0-9-]{0,99}$/;
 const ORDER_PUBLISH_TIMEOUT_MS = 8000;
+// Pages whose render was already past its publication check when the first purge arrived are
+// marked stale once more.
+const SECOND_PURGE_MS = 3000;
 
 /** A change the CMS can scope; anything it cannot describe is a full refresh. */
 export const normalizeChange = (change: CatalogChange = {}): CatalogChange => {
@@ -54,13 +66,11 @@ export const normalizeChange = (change: CatalogChange = {}): CatalogChange => {
         : undefined;
     const compositeId =
       typeof product?.compositeId === "string" &&
+      product.compositeId.length > 0 &&
       product.compositeId.length <= 200
         ? product.compositeId
         : undefined;
-    if (
-      knownOdId === undefined &&
-      (compositeId === undefined || parseOdId(compositeId) === undefined)
-    ) {
+    if (knownOdId === undefined && compositeId === undefined) {
       return { all: true };
     }
     const key = `${knownOdId ?? ""}:${compositeId ?? ""}`;
@@ -72,19 +82,29 @@ export const normalizeChange = (change: CatalogChange = {}): CatalogChange => {
     });
   }
   if (!products.length || products.length > MAX_PRODUCTS) return { all: true };
-  return { products };
+  const groups = Array.isArray(change.groups)
+    ? Array.from(
+        new Set(
+          change.groups.filter(
+            (group): group is string =>
+              typeof group === "string" && GROUP.test(group)
+          )
+        )
+      )
+        .sort()
+        .slice(0, MAX_GROUPS)
+    : [];
+  return groups.length ? { products, groups } : { products };
 };
 
-/** Public page tags affected by a change: the products, pages that list them, or every catalog page. */
+/** Public page tags affected by a change: the products, pages that list them or derive from their group, or every catalog page. */
 export const pageTagsFor = (change: CatalogChange) => {
   if (change.all || !change.products) return ["catalog"];
-  const tags = new Set<string>();
-  for (const { odId, compositeId } of change.products) {
-    if (odId !== undefined) tags.add(productPageTag(odId));
-    const number = compositeId ? parseOdId(compositeId) : undefined;
-    if (number !== undefined) tags.add(productPageTag(number));
+  const tags = new Set<string>([LISTS_PAGE_TAG]);
+  for (const { compositeId } of change.products) {
+    if (compositeId) tags.add(productPageTag(compositeId));
   }
-  tags.add(LISTS_PAGE_TAG);
+  for (const group of change.groups ?? []) tags.add(groupPageTag(group));
   return Array.from(tags);
 };
 
@@ -117,6 +137,9 @@ const requestPublication = async (change: CatalogChange) => {
     scope: CatalogChange;
     state: CatalogState;
   };
+  if (!Number.isInteger(state?.revision) || typeof state?.epoch !== "string") {
+    throw new PublishError("PUBLICATION_FAILED", "The CMS answer is malformed");
+  }
   return { scope: normalizeChange(scope), state };
 };
 
@@ -124,53 +147,79 @@ const currentCache = () => {
   const store =
     (fetch as any).__nextGetStaticStore?.()?.getStore() ??
     staticGenerationAsyncStorage.getStore();
-  const cache =
-    store?.incrementalCache ?? (global as any).__incrementalCache;
+  const cache = store?.incrementalCache ?? (global as any).__incrementalCache;
   if (!cache) {
     throw new PublishError("STATE_UNAVAILABLE", "The data cache is missing");
   }
   return cache as CatalogCache;
 };
 
+const confirm = async (
+  cache: CatalogCache,
+  minimum: { epoch?: string; revision: number }
+) => {
+  try {
+    return await confirmPublishedState(cache, minimum);
+  } catch (error) {
+    throw new PublishError(
+      (error as { code?: string })?.code ?? "STATE_UNAVAILABLE",
+      "The publication state could not be confirmed"
+    );
+  }
+};
+
+const purgeAgainLater = (tags: string[]) => {
+  waitUntil(
+    new Promise((resolve) => setTimeout(resolve, SECOND_PURGE_MS))
+      .then(() => purgePageTags(tags))
+      .catch(() => undefined)
+  );
+};
+
 /**
- * Makes a catalog change public: records a publication with the CMS unless the CMS already did,
- * stores the confirmed publication state for every worker, then marks the affected pages stale.
+ * Makes a catalog change public. Without a revision it records a publication: with the CMS in
+ * production, or as a publication of this preview deployment alone. With a revision it confirms that
+ * the CMS state covers it (epoch included); revision 0 confirms the CMS's current state, as after an
+ * order the CMS has already published. The confirmed state is stored for every worker before the
+ * affected pages are marked stale.
  */
 export const publishCatalogChange = async (request: PublishRequest) => {
   const cache = currentCache();
   let scope = normalizeChange(request);
-  let minimum: { epoch?: string; revision?: number } | undefined;
-  if (request.revision === undefined) {
+  let state: CatalogState;
+  if (request.revision !== undefined) {
+    state = await confirm(cache, {
+      epoch: request.epoch,
+      revision: request.revision
+    });
+  } else if (previewDeployment) {
+    scope = { all: true };
+    state = await confirm(cache, { revision: 0 });
+    if (!(await publishPreviewOverlay(cache).catch(() => false))) {
+      throw new PublishError(
+        "STATE_UNAVAILABLE",
+        "The preview publication could not be stored"
+      );
+    }
+  } else {
     const published = await requestPublication(scope);
     scope = published.scope;
-    minimum = {
+    state = await confirm(cache, {
       epoch: published.state.epoch,
       revision: published.state.revision
-    };
-  } else {
-    minimum = { epoch: request.epoch, revision: request.revision };
+    });
   }
-  let confirmed;
-  try {
-    confirmed = await confirmPublishedState(cache, minimum);
-  } catch {
-    throw new PublishError(
-      "STATE_UNAVAILABLE",
-      "The publication state could not be confirmed"
-    );
-  }
-  if (!confirmed.stored) {
-    console.error("The shared catalog publication state was not stored");
-  }
-  const mode = await purgePageTags(pageTagsFor(scope));
-  return { mode, revision: confirmed.state.revision, scope };
+  const tags = pageTagsFor(scope);
+  const mode = await purgePageTags(tags);
+  purgeAgainLater(tags);
+  return { mode, revision: state.revision, scope };
 };
 
-/** The storefront's own record of an accepted order; the response never waits for it. */
+/** The storefront's own refresh after an accepted order the CMS has published; the response never waits for it. */
 export const publishAfterOrder = (products: CatalogProduct[]) => {
   let timer: ReturnType<typeof setTimeout> | undefined;
   const work = Promise.race([
-    publishCatalogChange({ products }),
+    publishCatalogChange({ products, revision: 0 }),
     new Promise((_, reject) => {
       timer = setTimeout(
         () => reject(new PublishError("TIMEOUT", "Publication took too long")),

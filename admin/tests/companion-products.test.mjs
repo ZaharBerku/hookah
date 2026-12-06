@@ -1,0 +1,275 @@
+import { createServer } from "node:http";
+import { createRequire } from "node:module";
+import assert from "node:assert/strict";
+import { after, before, describe, test } from "node:test";
+import { SKIP_REASON, adminClient, createTestImage, startStrapi } from "./support/strapi.mjs";
+
+const require = createRequire(import.meta.url);
+const { productKind } = require("../src/companions/kind.js");
+
+const PRODUCT = "api::product.product";
+const COMPANIONS = "api::companion-products.companion-products";
+
+test("productKind classifies every kind", () => {
+  const hookah = { name: "hookah" };
+  assert.equal(productKind({ category: hookah, name: "Шахта кальяну Aroma" }), "hookah-shaft");
+  assert.equal(productKind({ category: hookah, name: "  шахта Alpha" }), "hookah-shaft");
+  assert.equal(productKind({ category: hookah, name: "КАЛЬЯН Yahya" }), "hookah-full");
+  assert.equal(productKind({ category: { name: "tobacco" }, name: "Swipe" }), "tobacco");
+  assert.equal(productKind({ category: { name: "coal" }, name: "Coco", type: { slugType: "kokos" } }), "coal");
+  assert.equal(
+    productKind({ category: { name: "accessory" }, name: "Flask", type: { slugType: "kolbi" } }),
+    "accessory:kolbi"
+  );
+  assert.equal(productKind({ category: { name: "accessory" }, name: "Flask" }), null);
+  assert.equal(productKind({ category: { name: "accessory" }, name: "Flask", type: null }), null);
+  assert.equal(productKind({ name: "No category" }), null);
+});
+
+describe("companion products on PostgreSQL", { skip: SKIP_REASON }, () => {
+  let strapi, stop, url, admin, image, sink, token, brand;
+  let refreshes = 0;
+  const categories = {};
+  const types = {};
+  const products = () => strapi.documents(PRODUCT);
+  const documents = () => strapi.documents(COMPANIONS);
+  const listId = async () => (await documents().findFirst({ fields: ["documentId"] }))?.documentId;
+  const companions = {
+    update: async (params) => {
+      const documentId = await listId();
+      return documentId ? documents().update({ ...params, documentId }) : documents().create(params);
+    },
+    publish: async () => documents().publish({ documentId: await listId() }),
+    unpublish: async () => documents().unpublish({ documentId: await listId() }),
+  };
+
+  const expectRefresh = async (count, operation) => {
+    await strapi.db.settleTransactionHooks();
+    const previous = refreshes;
+    const result = await operation();
+    await strapi.db.settleTransactionHooks();
+    assert.equal(refreshes - previous, count);
+    return result;
+  };
+
+  const routeData = (category) => ({
+    category: categories[category],
+    brand,
+    ...(types[category] && { type: types[category] }),
+    product: [{ __component: "products." + category }],
+  });
+  const createProduct = (name, category = "accessory", stock = 2, extra = {}) =>
+    products().create({
+      status: "published",
+      locale: "uk",
+      data: { name, numberOf: stock, price: 100, previewImage: image.id, ...routeData(category), ...extra },
+    });
+  const translate = (product, category = "accessory") =>
+    products().update({
+      documentId: product.documentId,
+      locale: "ru",
+      status: "published",
+      data: { name: product.name + " RU", slug: product.slug + "-ru", ...routeData(category) },
+    });
+  const publishRules = (rules) =>
+    companions.update({
+      status: "published",
+      data: {
+        rules: rules.map(([kind, list]) => ({ kind, products: list.map((p) => p.documentId) })),
+      },
+    });
+  const query = async (source, locale, key = token.accessKey, request = null) => {
+    const body = {
+      query: `query($id: String!, $locale: I18NLocaleCode!) {
+        companionProducts(compositeId: $id, locale: $locale) {
+          name inStock imageUrl compositeId category brandSlug typeSlug price discount
+        }
+      }`,
+      variables: { id: source.compositeId, locale },
+    };
+    if (request) return request("POST", "/graphql", body);
+    const response = await fetch(url + "/graphql", {
+      method: "POST",
+      headers: { "content-type": "application/json", ...(key && { authorization: "Bearer " + key }) },
+      body: JSON.stringify(body),
+    });
+    return response.json();
+  };
+  const names = async (source, locale = "uk") => {
+    const result = await query(source, locale);
+    assert.equal(result.errors, undefined);
+    return result.data.companionProducts.map((row) => row.name);
+  };
+
+  before(async () => {
+    sink = createServer((_request, response) => {
+      refreshes++;
+      response.writeHead(200).end("{}");
+    });
+    await new Promise((resolve) => sink.listen(0, "127.0.0.1", resolve));
+    ({ strapi, stop, url } = await startStrapi({
+      name: "companion_products",
+      seedLocalesBeforeBootstrap: true,
+      listen: true,
+      env: {
+        STOREFRONT_REVALIDATE_URL: `http://127.0.0.1:${sink.address().port}`,
+        STOREFRONT_REVALIDATE_SECRET: "fixture",
+      },
+    }));
+    admin = await adminClient(strapi, url);
+    image = await createTestImage(strapi);
+    token = await strapi.service("admin::api-token").create({ name: "Companion reader", type: "read-only", lifespan: null });
+    for (const name of ["accessory", "hookah", "coal", "tobacco"]) {
+      categories[name] = (
+        await strapi.documents("api::category.category").create({ status: "published", data: { name } })
+      ).documentId;
+    }
+    brand = (
+      await strapi.documents("api::brand.brand").create({
+        status: "published",
+        data: { name: "Companion brand", slug: "companion-brand" },
+      })
+    ).documentId;
+    for (const [category, slug] of [["accessory", "kolbi"], ["coal", "kokos"]]) {
+      const documents = strapi.documents("api::type.type");
+      const data = { name: slug, slug, slugType: slug };
+      const { documentId } = await documents.create({ locale: "uk", status: "published", data });
+      await documents.update({ documentId, locale: "ru", status: "published", data });
+      types[category] = documentId;
+    }
+  });
+  after(async () => {
+    await stop?.();
+    await new Promise((resolve) => sink.close(resolve));
+  });
+
+  test("returns the kind list in order with stock and route filters", async () => {
+    const source = await createProduct("Кальян Full", "hookah");
+    const shaft = await createProduct("Шахта Short", "hookah");
+    const a = await createProduct("Tongs A");
+    const b = await createProduct("Coal B", "coal", 0);
+    const c = await createProduct("Swipe C", "tobacco", 3, { price: 250, discount: 10 });
+    const noBrand = await createProduct("No brand D", "accessory", 2, { brand: null });
+    const coal = await createProduct("Coal E", "coal");
+    await publishRules([["hookah-full", [a, b, noBrand, c]], ["hookah-shaft", [coal]]]);
+    assert.deepEqual(await names(source), ["Tongs A", "Swipe C"]);
+    assert.deepEqual(await names(shaft), ["Coal E"]);
+    const [first, second] = (await query(source, "uk")).data.companionProducts;
+    assert.deepEqual(first, {
+      name: "Tongs A", inStock: true, imageUrl: image.url, compositeId: a.compositeId,
+      category: "accessory", brandSlug: "companion-brand", typeSlug: "kolbi", price: 100, discount: 0,
+    });
+    assert.equal(second.category, "tobacco");
+    assert.equal(second.price, 250);
+    assert.equal(second.discount, 10);
+    assert.deepEqual(await names(coal), []);
+
+    await publishRules([["hookah-full", [c, a]]]);
+    assert.deepEqual(await names(source), ["Swipe C", "Tongs A"]);
+    await companions.update({ data: { rules: [{ kind: "hookah-full", products: [b.documentId] }] } });
+    assert.deepEqual(await names(source), ["Swipe C", "Tongs A"], "a draft does not change the storefront");
+    await companions.unpublish({});
+    assert.deepEqual(await names(source), []);
+  });
+
+  test("the same product can be offered for several kinds", async () => {
+    const hookah = await createProduct("Кальян Shared", "hookah");
+    const swipe = await createProduct("Swipe Shared", "tobacco");
+    const tongs = await createProduct("Tongs Shared");
+    await publishRules([["hookah-full", [tongs]], ["tobacco", [tongs]]]);
+    assert.deepEqual(await names(hookah), ["Tongs Shared"]);
+    assert.deepEqual(await names(swipe), ["Tongs Shared"]);
+  });
+
+  test("never returns the source and dedupes", async () => {
+    const source = await createProduct("Кальян Self", "hookah");
+    const a = await createProduct("Bowl A");
+    await publishRules([["hookah-full", [source, a, a]]]);
+    assert.deepEqual(await names(source), ["Bowl A"]);
+  });
+
+  test("skips companions without a published locale and classifies RU sources by the UK name", async () => {
+    const shaft = await createProduct("Шахта Alpha", "hookah");
+    await products().update({
+      documentId: shaft.documentId, locale: "ru", status: "published",
+      data: { name: "Mine Alpha", slug: shaft.slug + "-ru", ...routeData("hookah") },
+    });
+    const a = await createProduct("Flask A");
+    const c = await createProduct("Flask C");
+    await translate(a);
+    await publishRules([["hookah-shaft", [a, c]], ["hookah-full", [c]]]);
+    assert.deepEqual(await names(shaft, "uk"), ["Flask A", "Flask C"]);
+    assert.deepEqual(await names(shaft, "ru"), ["Flask A RU"]);
+    await products().unpublish({ documentId: a.documentId, locale: "uk" });
+    assert.deepEqual(await names(shaft, "ru"), [], "an RU companion without the UK route is skipped");
+  });
+
+  test("returns at most six products", async () => {
+    const source = await createProduct("Кальян Many", "hookah");
+    const list = [];
+    for (let index = 0; index < 6; index++) list.push(await createProduct("Many " + index));
+    await publishRules([["hookah-full", list]]);
+    assert.equal((await names(source)).length, 6);
+  });
+
+  test("rejects tokenless and admin callers", async () => {
+    const source = await createProduct("Кальян Private", "hookah");
+    const a = await createProduct("Private A");
+    await publishRules([["hookah-full", [a]]]);
+    assert.ok((await query(source, "uk", "")).errors);
+    const viaAdmin = await query(source, "uk", null, admin);
+    assert.ok(viaAdmin.status >= 400 || viaAdmin.body.errors, JSON.stringify(viaAdmin.body));
+    assert.deepEqual(await names(source), ["Private A"]);
+    const headers = { authorization: "Bearer " + token.accessKey, "content-type": "application/json" };
+    const generated = await fetch(url + "/graphql", {
+      method: "POST", headers,
+      body: JSON.stringify({ query: '{ companionProducts(compositeId: "x", locale: "uk") { rules { kind } } }' }),
+    });
+    assert.match((await generated.json()).errors[0].message, /Cannot query field "rules"/);
+
+    const authenticated = await strapi.db.query("plugin::users-permissions.role").findOne({ where: { type: "authenticated" } });
+    await strapi.db.query("plugin::users-permissions.permission").create({
+      data: { action: "api::product.product.find", role: authenticated.id },
+    });
+    const user = await strapi.db.query("plugin::users-permissions.user").create({
+      data: { username: "shopper", email: "shopper@example.com", provider: "local", confirmed: true, role: authenticated.id },
+    });
+    const jwt = await strapi.plugin("users-permissions").service("jwt").issue({ id: user.id });
+    assert.match(JSON.stringify(await query(source, "uk", jwt)), /Forbidden/);
+  });
+
+  test("rejects more than 6 products or a repeated kind on save", async () => {
+    const list = [];
+    for (let index = 0; index < 7; index++) list.push(await createProduct("Limit " + index));
+    const ids = (items) => items.map((p) => p.documentId);
+    const save = (rules, status) => companions.update({ ...(status && { status }), data: { rules } });
+    await assert.rejects(save([{ kind: "coal", products: ids(list) }]), /at most 6/);
+    await assert.rejects(
+      save([{ kind: "coal", products: ids(list.slice(0, 1)) }, { kind: "coal", products: [] }]),
+      /each kind only once/
+    );
+    await assert.rejects(save([{ kind: "accessory:missing", products: [] }]), /missing/);
+    await assert.rejects(save([{ kind: "pipes", products: [] }]));
+    await save([{ kind: "accessory:kolbi", products: ids(list.slice(0, 6)) }]);
+    const response = await admin("PUT", "/content-manager/single-types/" + COMPANIONS, {
+      rules: [{ kind: "tobacco" }, { kind: "tobacco" }],
+    });
+    assert.equal(response.status, 400);
+    assert.match(JSON.stringify(response.body), /each kind only once/);
+  });
+
+  test("publishing the list refreshes the storefront once", async () => {
+    const a = await createProduct("Refresh A");
+    const rules = [{ kind: "coal", products: [a.documentId] }];
+    await expectRefresh(0, () => companions.update({ data: { rules } }));
+    await expectRefresh(1, () => companions.publish({}));
+    await expectRefresh(0, () => companions.update({ data: { rules: [] } }));
+    await expectRefresh(0, () => assert.rejects(strapi.db.transaction(async () => {
+      await companions.publish({});
+      throw Error("undo");
+    }), /undo/));
+    await expectRefresh(1, () => companions.update({ status: "published", data: { rules } }));
+    await expectRefresh(1, () => companions.unpublish({}));
+    await expectRefresh(0, () => companions.unpublish({}));
+  });
+});

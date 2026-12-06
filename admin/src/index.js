@@ -18,6 +18,8 @@ const { compatibilityMiddleware } = require("./compatibility/document-middleware
 const { registerCatalogAssignmentInput } = require("./compatibility/catalog-mcp");
 const { registerEditorRoutes } = require("./compatibility/editor-routes");
 const { SET } = require("./compatibility/rules");
+const { companionMiddleware } = require("./companions/document-middleware");
+const { COMPANIONS } = require("./companions/kind");
 
 const PRODUCT_UPDATE_AUTH = { scope: ["api::product.product.update"] };
 
@@ -26,6 +28,7 @@ module.exports = {
     strapi.customFields.register({ name: "document-picker", type: "string" });
     strapi.documents.use(routeRefreshMiddleware(strapi));
     strapi.documents.use(compatibilityMiddleware(strapi));
+    strapi.documents.use(companionMiddleware(strapi));
     registerCatalogAssignmentInput(strapi);
     keepUnpublishedOrders(strapi);
     registerStorefrontMcpTool(strapi);
@@ -37,7 +40,9 @@ module.exports = {
     const extensionService = strapi.plugin("graphql").service("extension");
 
     extensionService.shadowCRUD(SET).disable();
+    extensionService.shadowCRUD(COMPANIONS).disable();
     extensionService.use(require("./compatibility/graphql")(strapi));
+    extensionService.use(require("./companions/graphql")(strapi));
     extensionService.use(({ nexus }) => ({
       types: [
         nexus.objectType({

@@ -3,7 +3,10 @@ import { setContext } from "@apollo/client/link/context";
 import { type DocumentNode, print } from "graphql";
 import { unstable_cache } from "next/cache";
 
-import { CATALOG_CACHE_TAG, CATALOG_CACHE_VERSION } from "@/lib/catalogCache";
+import {
+  CATALOG_CACHE_TAG,
+  CATALOG_CACHE_VERSION
+} from "@/lib/catalogCacheKeys";
 import { getLocale } from "@/utils/helpers";
 
 const STRAPI_URL = process.env.STRAPI_URL || "http://127.0.0.1:1337";
@@ -34,9 +37,16 @@ const catalogClient = new ApolloClient({
 
 export const fetchCatalogData = async (
   query: DocumentNode,
-  variables: Record<string, unknown>
+  variables: Record<string, unknown>,
+  signal?: AbortSignal
 ) => {
-  const { data, errors } = await catalogClient.query({ query, variables });
+  const { data, errors } = await catalogClient.query({
+    query,
+    variables,
+    ...(signal && {
+      context: { fetchOptions: { signal }, queryDeduplication: false }
+    })
+  });
   if (errors?.length || !data) {
     throw new Error("Strapi returned no catalog data");
   }

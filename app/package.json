@@ -30,6 +30,7 @@
     "@nextui-org/skeleton": "^2.0.27",
     "@nextui-org/system": "^2.1.2",
     "@nextui-org/theme": "^2.2.2",
+    "@vercel/functions": "3.11.3",
     "@vercel/speed-insights": "2.1.0",
     "axios": "^1.6.7",
     "clsx": "^2.1.0",

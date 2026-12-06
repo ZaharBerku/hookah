@@ -67,11 +67,15 @@ const loadSitemap = (t, { pageSize = 250, fetchData } = {}) => {
     else process.env.NEXT_PUBLIC_BASE_URL = previous;
   });
   const calls = [];
-  const cacheEntries = [];
   const pageOf = (rows, page) => ({
     products: {
       data: rows.slice((page - 1) * pageSize, page * pageSize),
-      meta: { pagination: { pageCount: Math.ceil(rows.length / pageSize) } }
+      meta: {
+        pagination: {
+          pageCount: Math.ceil(rows.length / pageSize),
+          total: rows.length
+        }
+      }
     }
   });
   const answer = async (query, variables) => {
@@ -88,19 +92,16 @@ const loadSitemap = (t, { pageSize = 250, fetchData } = {}) => {
     return pageOf(rows, variables.page);
   };
   const { default: sitemap, dynamic } = createLoader({
+    "@/lib/sitemapSnapshot": { readSitemap: (load) => load() },
     "@/utils/seo/articleSitemap": { loadArticleSitemap: async () => [] },
     "@/lib/server": {
-      cachedCatalog: async (key, load) => {
-        cacheEntries.push(key);
-        return load();
-      },
       fetchCatalogData: async (query, variables) => {
         calls.push({ query, variables });
         return (fetchData ?? answer)(query, variables);
       }
     }
   })(resolve(src, "app/sitemap.ts"));
-  return { sitemap, dynamic, calls, cacheEntries, answer };
+  return { sitemap, dynamic, calls, answer };
 };
 
 const lastmodOf = (entries, url) => {
@@ -157,10 +158,9 @@ test("URLs without a known date have no lastmod instead of the current time", as
   }
 });
 
-test("the sitemap renders per request from one catalog data cache entry", async (t) => {
-  const { sitemap, dynamic, calls, cacheEntries } = loadSitemap(t);
+test("a sitemap generation reads both product locales", async (t) => {
+  const { sitemap, dynamic, calls } = loadSitemap(t);
   const entries = await sitemap();
-  assert.equal(cacheEntries.length, 1);
   assert.equal(calls.length, 2);
   assert.equal(dynamic, "force-dynamic");
   assert.equal(
@@ -171,9 +171,8 @@ test("the sitemap renders per request from one catalog data cache entry", async 
 
 test("the sitemap pages through products and gives the same entries", async (t) => {
   const whole = await loadSitemap(t).sitemap();
-  const { sitemap, calls, cacheEntries } = loadSitemap(t, { pageSize: 2 });
+  const { sitemap, calls } = loadSitemap(t, { pageSize: 2 });
   assert.deepEqual(await sitemap(), whole);
-  assert.equal(cacheEntries.length, 1);
   assert.deepEqual(
     calls
       .map(({ query, variables }) => [
@@ -216,70 +215,13 @@ test("the sitemap stops when Strapi reports an absurd page count", async (t) => 
   assert.ok(calls.every(({ variables }) => variables.page === 1));
 });
 
-test("an empty Strapi answer fails the sitemap without being cached", async (t) => {
-  const { AsyncLocalStorage } = await import("node:async_hooks");
-  globalThis.AsyncLocalStorage ??= AsyncLocalStorage;
-  const { appRequire } = await import("./support/load-tsx.mjs");
-  const { staticGenerationAsyncStorage } = appRequire(
-    "next/dist/client/components/static-generation-async-storage.external"
-  );
-  const previous = process.env.NEXT_PUBLIC_BASE_URL;
-  process.env.NEXT_PUBLIC_BASE_URL = BASE;
-  const originalFetch = globalThis.fetch;
-  t.after(() => {
-    globalThis.fetch = originalFetch;
-    if (previous === undefined) delete process.env.NEXT_PUBLIC_BASE_URL;
-    else process.env.NEXT_PUBLIC_BASE_URL = previous;
+test("an empty catalog cannot generate a replacement sitemap", async (t) => {
+  const { sitemap } = loadSitemap(t, {
+    fetchData: async () => ({
+      products: { data: [], meta: { pagination: { pageCount: 0, total: 0 } } }
+    })
   });
-
-  let rows = [];
-  const requests = [];
-  globalThis.fetch = async (url, init) => {
-    const { operationName } = JSON.parse(init.body);
-    requests.push(operationName);
-    const data = operationName === "GetSitemapProducts" ? rows : [];
-    return new Response(
-      JSON.stringify({
-        data: {
-          products: { data: data, meta: { pagination: { pageCount: 1 } } }
-        }
-      }),
-      { status: 200, headers: { "content-type": "application/json" } }
-    );
-  };
-  const entries = new Map();
-  const incrementalCache = {
-    isOnDemandRevalidate: false,
-    fetchCacheKey: async (key) => key,
-    get: async (key) => entries.get(key) ?? null,
-    set: async (key, value) => {
-      entries.set(key, { value, isStale: false });
-    }
-  };
-  const { default: sitemap } = createLoader({
-    "@/utils/seo/articleSitemap": { loadArticleSitemap: async () => [] },
-    "@/utils/helpers": { getLocale: ({ locale }) => locale ?? "uk" }
-  })(resolve(src, "app/sitemap.ts"));
-  const render = () =>
-    staticGenerationAsyncStorage.run(
-      { incrementalCache, urlPathname: "/sitemap.xml", nextFetchId: 1 },
-      sitemap
-    );
-
-  for (let attempt = 1; attempt <= 2; attempt += 1) {
-    await assert.rejects(render(), /no products for the sitemap/);
-    assert.equal(entries.size, 0);
-    assert.equal(requests.length, attempt * 2);
-  }
-
-  rows = PRODUCTS.map(({ attributes }) => ({ attributes }));
-  const healthy = await render();
-  assert.ok(healthy.some(({ url }) => url.includes("/1-yahya-a")));
-  await new Promise((resolve) => setImmediate(resolve));
-  assert.equal(entries.size, 1);
-  const requestsAfterHealthy = requests.length;
-  assert.deepEqual(await render(), healthy);
-  assert.equal(requests.length, requestsAfterHealthy);
+  await assert.rejects(sitemap(), /no products for the sitemap/);
 });
 
 test("the sitemap derives populated subtype and brand paths even without dates", async (t) => {
@@ -320,7 +262,15 @@ test("the sitemap derives populated subtype and brand paths even without dates",
           query.definitions[0].name.value === "GetSitemapProducts"
             ? products
             : [],
-        meta: { pagination: { pageCount: 1 } }
+        meta: {
+          pagination: {
+            pageCount: 1,
+            total:
+              query.definitions[0].name.value === "GetSitemapProducts"
+                ? products.length
+                : 0
+          }
+        }
       }
     })
   });
@@ -385,7 +335,15 @@ test("subtype sitemap uses only catalog messages to guard listing paths", async 
           query.definitions[0].name.value === "GetSitemapProducts"
             ? products
             : [],
-        meta: { pagination: { pageCount: 1 } }
+        meta: {
+          pagination: {
+            pageCount: 1,
+            total:
+              query.definitions[0].name.value === "GetSitemapProducts"
+                ? products.length
+                : 0
+          }
+        }
       }
     })
   });

@@ -1,7 +1,10 @@
+import { waitUntil } from "@vercel/functions";
 import { revalidatePath, revalidateTag } from "next/cache";
 
-export const CATALOG_CACHE_TAG = "strapi-catalog";
-export const CATALOG_CACHE_VERSION = "catalog-v2";
+import { CATALOG_CACHE_TAG } from "./catalogCacheKeys";
+import { invalidateSitemap } from "./sitemapSnapshot";
+
+export { CATALOG_CACHE_TAG, CATALOG_CACHE_VERSION } from "./catalogCacheKeys";
 
 const ORDER_INVALIDATION_WAIT_MS = 1000;
 
@@ -13,11 +16,17 @@ const pendingRevalidates = (): PendingRevalidates | undefined =>
 export const refreshCatalog = () => {
   revalidateTag(CATALOG_CACHE_TAG);
   revalidatePath("/", "layout");
+  return invalidateSitemap();
 };
 
 export const invalidateCatalogAfterOrder = () => {
   try {
     revalidateTag(CATALOG_CACHE_TAG);
+    waitUntil(
+      invalidateSitemap().catch((error) =>
+        console.error("Sitemap invalidation failed", error)
+      )
+    );
     const pending = pendingRevalidates();
     const call = pending?.[CATALOG_CACHE_TAG];
     if (!pending || !call) return;

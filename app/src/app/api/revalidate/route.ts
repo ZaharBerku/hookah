@@ -17,6 +17,6 @@ export async function POST(request: NextRequest) {
     return NextResponse.json({ error: "UNAUTHORIZED" }, { status: 401 });
   }
   const revalidatedAt = new Date(Date.now()).toISOString();
-  refreshCatalog();
+  await refreshCatalog();
   return NextResponse.json({ ok: true, revalidatedAt });
 }

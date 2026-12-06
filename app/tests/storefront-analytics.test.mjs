@@ -353,3 +353,18 @@ test("SSR, the development gate and a missing measurement ID safely skip trackin
     assert.deepEqual(tab.calls(), []);
   }
 });
+
+test("part list events share the commerce destination and preserve the SKU and list position", () => {
+  const tab = openTab();
+  const items = [
+    { item_id: "10-small-ring", item_name: "Small ring", index: 0 },
+    { item_id: "12-large-ring", item_name: "Large ring", index: 1 }
+  ];
+  tab.trackPartList("view_item_list", items);
+  tab.trackPartList("select_item", [items[1]]);
+  for (const [event, expected] of [["view_item_list", items], ["select_item", [items[1]]]]) {
+    assert.deepEqual(tab.events(event), [{
+      item_list_id: "compatible_parts", items: expected, send_to: id
+    }]);
+  }
+});

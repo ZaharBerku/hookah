@@ -25,11 +25,19 @@ export async function CompatibleParts({
       >
         {t("CompatibleParts.heading")}
       </h2>
-      <CompatiblePartList>
-        {parts.map((part) => (
+      <CompatiblePartList
+        key={`${locale}/${compositeId}`}
+        items={parts.map((part, index) => ({
+          item_id: part.compositeId,
+          item_name: part.name,
+          index
+        }))}
+      >
+        {parts.map((part, index) => (
           <li key={part.href} className="min-w-0">
             <a
               href={part.href}
+              data-part-index={index}
               className="group flex h-full min-h-[44px] scroll-my-[5.5rem] flex-wrap content-center items-center gap-[12px] rounded-lg border border-secondary px-[12px] py-[8px] leading-[1.3] text-primary-content focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary-text md:py-[12px] md:leading-[1.35]"
             >
               {part.imageUrl && (

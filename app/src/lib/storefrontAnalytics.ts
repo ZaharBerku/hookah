@@ -62,6 +62,20 @@ function send(tag: GoogleTag, event: string, params: Record<string, unknown>) {
   }
 }
 
+export interface PartListItem {
+  item_id: string;
+  item_name: string;
+  index: number;
+}
+
+export function trackPartList(
+  event: "view_item_list" | "select_item",
+  items: PartListItem[]
+) {
+  const tag = getGoogleTag();
+  if (tag) send(tag, event, { item_list_id: "compatible_parts", items });
+}
+
 export function trackPromotionClick(bannerId: BannerId): void {
   const tag = getGoogleTag();
   if (!tag) return;

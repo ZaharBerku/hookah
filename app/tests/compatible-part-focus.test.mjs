@@ -33,15 +33,18 @@ test("keyboard focus reveals the full row or its name between the sticky bars", 
   };
   const scrolls = [];
   let frame;
-  const load = createLoader({}, (code) =>
-    runInNewContext(code, {
-      HTMLAnchorElement: Anchor,
-      document,
-      window: { scrollBy: ({ top }) => scrolls.push(top) },
-      requestAnimationFrame: (callback) => {
-        frame = callback;
-      }
-    })
+  const load = createLoader(
+    { react: { useEffect() {}, useRef: () => ({ current: null }) } },
+    (code) =>
+      runInNewContext(code, {
+        process: { env: {} },
+        HTMLAnchorElement: Anchor,
+        document,
+        window: { scrollBy: ({ top }) => scrolls.push(top) },
+        requestAnimationFrame: (callback) => {
+          frame = callback;
+        }
+      })
   );
   const { CompatiblePartList } = load(
     join(src, "componets/organisms/CompatibleParts/CompatiblePartList.tsx")

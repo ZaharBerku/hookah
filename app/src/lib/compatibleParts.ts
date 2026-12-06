@@ -52,6 +52,7 @@ export async function loadCompatibleParts(
       if (!isProductPath(path) || path[0] === "tobacco") return [];
       return [
         {
+          compositeId: part.compositeId,
           href: productUrl(locale, path),
           name: part.name,
           fit: part.fit,

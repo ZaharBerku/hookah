@@ -56,10 +56,7 @@ const inlineLinks = {
     </a>
   ),
   instagram: (chunks: ReactNode) => (
-    <a
-      href="https://www.instagram.com/hookahstore.ua/"
-      className={LINK_CLASS}
-    >
+    <a href="https://www.instagram.com/hookahstore.ua/" className={LINK_CLASS}>
       {chunks}
     </a>
   )

@@ -268,19 +268,34 @@ test("an unreachable or refusing CMS fails the publication", async () => {
   }
 });
 
-test("an accepted order publishes its products in the background and only logs a failure code", async () => {
+test("an accepted order refreshes its products from the CMS publication in the background, never publishing again", async () => {
   const logged = [];
   console.error = (...args) => logged.push(args);
   const world = setUp({ purge: async () => {} });
+  world.catalog.publish({ products: [{ odId: 443 }] });
   const work = world.run(() =>
     world.publishAfterOrder([{ compositeId: "443-cola", odId: 443 }])
   );
   assert.equal(world.waited.length, 1);
   await work;
-  assert.deepEqual(world.publications, [
-    { products: [{ odId: 443, compositeId: "443-cola" }] }
-  ]);
+  assert.deepEqual(world.publications, []);
   assert.deepEqual(world.purged, [["catalog:p:443", "catalog:lists"]]);
+  const stored = [...world.incrementalCache.entries.values()].map(({ value }) =>
+    JSON.parse(value.data.body)
+  );
+  assert.deepEqual(
+    stored.map(({ revision }) => revision),
+    [2]
+  );
+
+  for (const products of [[], [{ compositeId: "legacy" }]]) {
+    const unscoped = setUp({ purge: async () => {} });
+    await unscoped.run(() => unscoped.publishAfterOrder(products));
+    assert.deepEqual(unscoped.requests, [], JSON.stringify(products));
+    assert.deepEqual(unscoped.purged, []);
+    assert.deepEqual(unscoped.waited, []);
+  }
+  assert.deepEqual(logged, []);
 
   const failing = setUp({
     purge: async () => {},
@@ -291,10 +306,8 @@ test("an accepted order publishes its products in the background and only logs a
   await failing.run(() =>
     failing.publishAfterOrder([{ compositeId: "443-cola" }])
   );
+  assert.deepEqual(failing.purged, []);
   assert.deepEqual(JSON.parse(JSON.stringify(logged)), [
-    [
-      "Catalog publication after an order failed",
-      { code: "PUBLICATION_FAILED" }
-    ]
+    ["Catalog publication after an order failed", { code: "STATE_UNAVAILABLE" }]
   ]);
 });

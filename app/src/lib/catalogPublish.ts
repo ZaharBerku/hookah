@@ -166,11 +166,17 @@ export const publishCatalogChange = async (request: PublishRequest) => {
   return { mode, revision: confirmed.state.revision, scope };
 };
 
-/** The storefront's own record of an accepted order; the response never waits for it. */
+// The CMS publishes an order's stock move in the order's own transaction, so any state read after
+// the order was accepted already includes it.
+const ALREADY_PUBLISHED = 0;
+
+/** Refreshes this deployment's pages of an accepted order's products in the background; never publishes. */
 export const publishAfterOrder = (products: CatalogProduct[]) => {
+  const scope = normalizeChange({ products });
+  if (scope.all) return Promise.resolve();
   let timer: ReturnType<typeof setTimeout> | undefined;
   const work = Promise.race([
-    publishCatalogChange({ products }),
+    publishCatalogChange({ ...scope, revision: ALREADY_PUBLISHED }),
     new Promise((_, reject) => {
       timer = setTimeout(
         () => reject(new PublishError("TIMEOUT", "Publication took too long")),

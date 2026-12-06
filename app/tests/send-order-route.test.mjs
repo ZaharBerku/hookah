@@ -328,7 +328,7 @@ test("replays count towards the limit exactly like new orders", async () => {
     statuses.push((await post(validOrder(500))).status);
   }
   assert.deepEqual(statuses, [200, 200, 200, 200, 200]);
-  assert.equal(catalogPublications.length, 5);
+  assert.deepEqual(catalogPublications, [], "a replay moved no stock");
   const lookupsBefore = requests.length;
   const blocked = await post(validOrder(500));
   assert.equal(blocked.status, 429);
@@ -363,6 +363,44 @@ test("the lookup after a failed create gets its own allowance", async () => {
   ]);
   assert.ok(timeouts[0].timeout <= 3000);
   assert.equal(timeouts[3].timeout, 1500);
+});
+
+test("an order this request created is refreshed even when its create answer was lost", async () => {
+  clientIp = "16.16.16.16";
+  let lookups = 0;
+  const created = {
+    id: "9",
+    attributes: {
+      ...accepted().data.createOrder.data.attributes,
+      order: [
+        {
+          compositeId: "10-bamboo",
+          odId: 10,
+          name: "Bamboo",
+          price: 300,
+          quantity: 1
+        }
+      ],
+      stockReserved: true,
+      notifiedAt: "2026-01-02T03:04:05.000Z",
+      createdAt: new Date().toISOString()
+    }
+  };
+  mocks.get("@/lib/strapi").strapiGraphql = async (query, variables) => {
+    const text = print(query);
+    if (text.includes("CreateOrder")) throw new Error("aborted");
+    if (text.includes("GetOrderByKey")) {
+      lookups += 1;
+      return { data: { orders: { data: lookups === 1 ? [] : [created] } } };
+    }
+    return strapiResponse(text, variables);
+  };
+  catalogPublications.length = 0;
+  assert.equal((await post(validOrder(650))).status, 200);
+  assert.equal(lookups, 2);
+  assert.deepEqual(catalogPublications, [
+    [{ compositeId: "10-bamboo", odId: 10 }]
+  ]);
 });
 
 test("rejected attempts stop reaching Strapi after thirty per window", async () => {

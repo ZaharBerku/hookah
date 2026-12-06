@@ -4,16 +4,21 @@ import { createServer } from "node:http";
 import { createRequire } from "node:module";
 import { after, afterEach, before, beforeEach, describe, test } from "node:test";
 import { CANCELLED, PROCESSING, createOrderFixtures } from "./order-fixtures.mjs";
-import { adminClient, startStrapi } from "./support/strapi.mjs";
+import { adminClient, dialect, startStrapi } from "./support/strapi.mjs";
 
 const require = createRequire(import.meta.url);
+const { LOCK_WAIT } = require("../src/api/order/utils/order-stock.js");
 const {
   ERRORS,
+  RETRYABLE,
   createStorefrontNotifier,
+  deliverStorefront,
   refreshStorefront,
   stopStorefrontNotifier,
+  storefrontNotifierIdle,
 } = require("../src/storefront/refresh.js");
-const { readCatalogState } = require("../src/storefront/catalog-state.js");
+const { mergeChanges, readCatalogState } = require("../src/storefront/catalog-state.js");
+const { TABLE: DELIVERY_TABLE, loadPending } = require("../src/storefront/delivery.js");
 const { TOOL_NAME, registerStorefrontMcpTool } = require("../src/storefront/mcp-tool.js");
 
 const SECRET = "test-revalidate-secret";
@@ -119,10 +124,27 @@ describe("refreshStorefront", () => {
     assert.ok(!strapi.warnings[0].includes(SECRET));
   });
 
-  test("a storefront without its secret answers 503", async () => {
-    stub.status(503);
+  test("only a 503 that names the missing secret is a storefront setting, other 503s are retried", async () => {
+    stub.status(503, { error: "NOT_CONFIGURED" });
     const result = await refreshStorefront(configured());
     assert.deepEqual(result, { ok: false, status: 503, error: ERRORS.storefrontNotConfigured });
+    assert.equal(RETRYABLE.has(result.error), false);
+
+    const answers = [
+      ["text/plain", "temporarily unavailable"],
+      ["application/json", JSON.stringify({ error: { code: "DEPLOYMENT_PAUSED" } })],
+      ["application/json", JSON.stringify({ error: "NOT_CONFIGURED", pad: "x".repeat(70_000) })],
+      ["application/json", ""],
+    ];
+    for (const [type, text] of answers) {
+      stub.respondWith((_request, response) => {
+        response.writeHead(503, { "content-type": type });
+        response.end(text);
+      });
+      const answer = await refreshStorefront(configured());
+      assert.deepEqual(answer, { ok: false, status: 503, error: ERRORS.badStatus }, text.slice(0, 40));
+      assert.equal(RETRYABLE.has(answer.error), true);
+    }
   });
 
   test("other statuses and redirects are not followed", async () => {
@@ -213,22 +235,48 @@ describe("refreshStorefront", () => {
 describe("createStorefrontNotifier", () => {
   const OK = { ok: true, status: 200, revalidatedAt: "2026-12-06T10:00:00.000Z" };
 
-  const harness = ({ deliverWith = () => OK, publishWith } = {}) => {
-    let revision = 0;
+  // Pending publications live in memory here: one row per publication, acknowledged by id.
+  const createStore = () => {
+    const store = { revision: 0, rows: [], nextId: 1 };
+    store.record = (change) => {
+      store.revision += 1;
+      store.rows.push({ id: store.nextId++, revision: store.revision, epoch: "e", scope: change });
+      return { scope: change, state: { revision: store.revision, epoch: "e" } };
+    };
+    store.load = () =>
+      store.rows.length === 0
+        ? null
+        : {
+            ids: store.rows.map(({ id }) => id),
+            revision: store.rows.at(-1).revision,
+            epoch: "e",
+            scope: store.rows.map(({ scope }) => scope).reduce(mergeChanges),
+          };
+    store.acknowledge = ({ ids }) => {
+      store.rows = store.rows.filter(({ id }) => !ids.includes(id));
+    };
+    return store;
+  };
+
+  const harness = ({ deliverWith = () => OK, publishWith, store = createStore() } = {}) => {
     const published = [];
     const delivered = [];
     const timers = [];
     const logs = [];
     let gate = null;
+    let onDeliver = () => {};
     const notifier = createStorefrontNotifier({
       publish: async (change) => {
         if (publishWith) await publishWith(change);
-        revision += 1;
-        published.push({ revision, change });
-        return { scope: change, state: { revision, epoch: "e" } };
+        const result = store.record(change);
+        published.push({ revision: result.state.revision, change });
+        return result;
       },
+      load: async () => store.load(),
+      acknowledge: async (pending) => store.acknowledge(pending),
       deliver: async (body) => {
         delivered.push(body);
+        onDeliver(body);
         if (gate) await gate.promise;
         return deliverWith(body);
       },
@@ -246,10 +294,14 @@ describe("createStorefrontNotifier", () => {
     });
     return {
       notifier,
+      store,
       published,
       delivered,
       logs,
       timers,
+      duringDelivery(callback) {
+        onDeliver = callback;
+      },
       hold() {
         gate = Promise.withResolvers();
       },
@@ -336,8 +388,8 @@ describe("createStorefrontNotifier", () => {
     );
   });
 
-  test("a failed delivery is sent again with the same revision on a bounded backoff", async () => {
-    let failures = 3;
+  test("a failed delivery is sent again with the same revision, backing off to the longest delay", async () => {
+    let failures = 4;
     const h = harness({
       deliverWith: () => (failures-- > 0 ? { ok: false, status: 502, error: ERRORS.badStatus } : OK),
     });
@@ -347,18 +399,35 @@ describe("createStorefrontNotifier", () => {
     await h.fire(10);
     assert.deepEqual(h.pending(), [20]);
     await h.fire(20);
-    assert.deepEqual(h.pending(), []);
-    assert.match(h.logs.at(-1), /retries are exhausted/);
+    assert.deepEqual(h.pending(), [20]);
+    await h.fire(20);
+    assert.deepEqual(h.pending(), [20]);
+    assert.equal(h.store.rows.length, 1, "the refresh stays pending until it is acknowledged");
+    await h.fire(20);
+    assert.deepEqual(h.pending(), [50]);
+    assert.deepEqual(h.store.rows, []);
     assert.deepEqual(
       h.delivered.map(({ revision }) => revision),
-      [1, 1, 1]
+      [1, 1, 1, 1, 1]
     );
     assert.equal(h.published.length, 1);
 
+    failures = 1;
+    await h.notifier.notify({ products: [product(2)] });
+    assert.deepEqual(h.pending(), [50, 10], "a later failure starts the backoff again");
+  });
+
+  test("a pending refresh absorbs the next change and goes out once with the latest revision", async () => {
+    let failing = true;
+    const h = harness({
+      deliverWith: () => (failing ? { ok: false, status: 503, error: ERRORS.badStatus } : OK),
+    });
+    await h.notifier.notify({ products: [product(1)] });
+    failing = false;
     const next = await h.notifier.notify({ products: [product(2)] });
     assert.deepEqual(next, OK);
     assert.deepEqual(h.delivered.at(-1), { revision: 2, epoch: "e", products: [product(1), product(2)] });
-    assert.deepEqual(h.pending(), [50]);
+    assert.deepEqual(h.store.rows, []);
   });
 
   test("a failed publication keeps the change for the next attempt", async () => {
@@ -377,17 +446,137 @@ describe("createStorefrontNotifier", () => {
     assert.deepEqual(h.delivered, [{ revision: 1, epoch: "e", products: [product(1)] }]);
   });
 
-  test("an authorization failure waits for the next change instead of retrying", async () => {
-    let status = 401;
-    const h = harness({
-      deliverWith: () =>
-        status === 401 ? { ok: false, status, error: ERRORS.unauthorized } : OK,
+  test("settings errors on either side wait for the next change instead of retrying", async () => {
+    for (const error of [ERRORS.unauthorized, ERRORS.storefrontNotConfigured, ERRORS.notConfigured]) {
+      let failing = true;
+      const h = harness({
+        deliverWith: () => (failing ? { ok: false, status: null, error } : OK),
+      });
+      await h.notifier.notify({ products: [product(1)] });
+      assert.deepEqual(h.pending(), [], error);
+      assert.equal(h.store.rows.length, 1, error);
+      failing = false;
+      await h.notifier.notify({ products: [product(2)] });
+      assert.deepEqual(h.delivered.at(-1), { revision: 2, epoch: "e", products: [product(1), product(2)] });
+    }
+  });
+
+  test("a new notifier delivers what an earlier one published but could not deliver", async () => {
+    const store = createStore();
+    const before = harness({
+      store,
+      deliverWith: () => ({ ok: false, status: 503, error: ERRORS.badStatus }),
     });
-    await h.notifier.notify({ products: [product(1)] });
-    assert.deepEqual(h.pending(), []);
-    status = 200;
-    await h.notifier.notify({ products: [product(2)] });
-    assert.deepEqual(h.delivered.at(-1), { revision: 2, epoch: "e", products: [product(1), product(2)] });
+    await before.notifier.notify({ products: [product(1)] });
+    await before.notifier.notify({ products: [product(2)] });
+    before.notifier.stop();
+    assert.deepEqual(before.pending(), []);
+
+    const after = harness({ store });
+    assert.deepEqual(await after.notifier.deliverPending("a restart"), OK);
+    assert.deepEqual(after.delivered, [{ revision: 2, epoch: "e", products: [product(1), product(2)] }]);
+    assert.equal(after.published.length, 0);
+    assert.deepEqual(store.rows, []);
+    assert.deepEqual(await after.notifier.deliverPending("a restart"), { ok: true, status: null });
+    assert.equal(after.delivered.length, 1);
+  });
+
+  test("a publication made while a delivery is in flight stays pending after the acknowledgement", async () => {
+    const h = harness();
+    h.duringDelivery((body) => {
+      if (body.revision === 1) h.store.record({ products: [product(2)] });
+    });
+    assert.deepEqual(await h.notifier.notify({ products: [product(1)] }), OK);
+    assert.deepEqual(h.store.rows, [{ id: 2, revision: 2, epoch: "e", scope: { products: [product(2)] } }]);
+    await h.notifier.deliverPending("a new order");
+    assert.deepEqual(h.delivered, [
+      { revision: 1, epoch: "e", products: [product(1)] },
+      { revision: 2, epoch: "e", products: [product(2)] },
+    ]);
+    assert.deepEqual(h.store.rows, []);
+  });
+
+  test("the first delivery, its retries and the settle pass carry the whole published scope", async () => {
+    let failing = true;
+    const h = harness({
+      deliverWith: () => (failing ? { ok: false, status: 502, error: ERRORS.badStatus } : OK),
+    });
+    const scope = { products: [product(1)], groups: ["fixture-group"] };
+    h.store.record(scope);
+    await h.notifier.deliverPending("a new order");
+    failing = false;
+    await h.fire(10);
+    await h.fire(50);
+    assert.deepEqual(h.delivered, [
+      { revision: 1, epoch: "e", ...scope },
+      { revision: 1, epoch: "e", ...scope },
+      { revision: 1, epoch: "e", ...scope, settle: true },
+    ]);
+    assert.deepEqual(h.store.rows, []);
+  });
+
+  test("intents recorded after a commit are published before what is pending is delivered", async () => {
+    const h = harness();
+    const intents = [{ products: [product(5)] }, { products: [product(6)] }];
+    const notifier = createStorefrontNotifier({
+      publish: async (change) => h.store.record(change),
+      publishRecorded: async () => {
+        const count = intents.length;
+        if (count) h.store.record(intents.splice(0).reduce(mergeChanges));
+        return count;
+      },
+      load: async () => h.store.load(),
+      acknowledge: async (pending) => h.store.acknowledge(pending),
+      deliver: async (body) => {
+        h.delivered.push(body);
+        return OK;
+      },
+      settleDelayMs: 0,
+    });
+    assert.deepEqual(await notifier.deliverPending("a restart"), OK);
+    assert.deepEqual(h.delivered, [{ revision: 1, epoch: "e", products: [product(5), product(6)] }]);
+    assert.deepEqual(h.store.rows, []);
+    assert.deepEqual(await notifier.deliverPending("a restart"), { ok: true, status: null });
+    assert.equal(h.store.revision, 1);
+  });
+
+  test("a failure to read or acknowledge the pending refresh is retried, never lost", async () => {
+    const h = harness();
+    let broken = true;
+    const notifier = createStorefrontNotifier({
+      publish: async (change) => h.store.record(change),
+      load: async () => {
+        if (broken) throw new Error("connection lost");
+        return h.store.load();
+      },
+      acknowledge: async () => {
+        throw new Error("connection lost");
+      },
+      deliver: async (body) => {
+        h.delivered.push(body);
+        return OK;
+      },
+      log: (message) => h.logs.push(message),
+      retryDelaysMs: [10],
+      settleDelayMs: 0,
+      setTimer: (callback, delay) => {
+        const timer = { callback, delay, cleared: false };
+        h.timers.push(timer);
+        return timer;
+      },
+      clearTimer: (timer) => {
+        timer.cleared = true;
+      },
+    });
+    const result = await notifier.notify({ products: [product(1)] });
+    assert.deepEqual(result, { ok: false, status: null, error: ERRORS.publishFailed });
+    assert.match(h.logs[0], /could not be published or read: connection lost/);
+    assert.deepEqual(h.pending(), [10]);
+    broken = false;
+    await h.fire(10);
+    assert.deepEqual(h.delivered, [{ revision: 1, epoch: "e", products: [product(1)] }]);
+    assert.match(h.logs.at(-1), /stays pending and is sent again/);
+    assert.equal(h.store.rows.length, 1);
   });
 
   test("one settle pass repeats the delivered scopes once", async () => {
@@ -500,9 +689,13 @@ describe("storefront refresh in a running Strapi", () => {
     f = createOrderFixtures(strapi);
     admin = await adminClient(strapi, app.url);
   });
-  beforeEach(() => stub.reset());
+  beforeEach(async () => {
+    stub.reset();
+    await strapi.db.connection(DELIVERY_TABLE).delete();
+  });
   afterEach(async () => {
     await strapi.db.settleTransactionHooks();
+    await storefrontNotifierIdle(strapi);
     stopStorefrontNotifier(strapi);
   });
   after(async () => {
@@ -510,8 +703,10 @@ describe("storefront refresh in a running Strapi", () => {
     await stub?.close();
   });
 
+  // Commit hooks only start a delivery, so wait for the notifier as well.
   const settled = async () => {
     assert.equal(await strapi.db.settleTransactionHooks(5000), true);
+    await storefrontNotifierIdle(strapi);
   };
   const noRefreshArrives = async () => {
     await settled();
@@ -610,11 +805,16 @@ describe("storefront refresh in a running Strapi", () => {
         const latest = await f.orders().orderBy("id", "desc").first();
         seen.push({ id: latest.id, reserved: Boolean(latest.stock_reserved), stock: await f.stock(coal) });
       });
+      const before = await readCatalogState(strapi);
       const order = await f.createOrder([{ compositeId: coal.compositeId, quantity: 1 }]);
+      const committed = await readCatalogState(strapi);
+      assert.equal(committed.revision, before.revision + 1, "the publication commits with the order");
       await settled();
       assert.equal(stub.requests.length, 1);
       assert.deepEqual(seen, [{ id: order.id, reserved: true, stock: [1, 1, 1, 1] }]);
       const state = await readCatalogState(strapi);
+      assert.equal(state.revision, committed.revision, "the delivery publishes nothing more");
+      assert.equal(await loadPending(strapi), null, "the storefront acknowledged the refresh");
       assert.deepEqual(stub.requests[0].body, {
         revision: state.revision,
         epoch: state.epoch,
@@ -646,6 +846,7 @@ describe("storefront refresh in a running Strapi", () => {
       await settled();
       stub.reset();
       const orders = await f.orderCount();
+      const { revision } = await readCatalogState(strapi);
 
       await assert.rejects(
         f.createOrder([{ compositeId: coal.compositeId, quantity: 5 }]),
@@ -673,6 +874,155 @@ describe("storefront refresh in a running Strapi", () => {
       });
       assert.equal(await f.isReserved(cancelled), false);
       await noRefreshArrives();
+      assert.equal((await readCatalogState(strapi)).revision, revision, "nothing was published");
+      assert.equal(await loadPending(strapi), null);
+    });
+
+    test(
+      "an order does not wait long for a busy catalog state, and its stock move is published after the commit",
+      { skip: dialect !== "postgres" && "row locks need PostgreSQL" },
+      async () => {
+        const { Client } = require("pg");
+        const coal = await f.catalog.coal();
+        await settled();
+        stub.reset();
+        const before = await readCatalogState(strapi);
+        const holder = new Client({ connectionString: process.env.DATABASE_URL });
+        await holder.connect();
+        const { warnings, restore } = captureWarnings();
+        let createMs;
+        try {
+          await holder.query("begin");
+          await holder.query("select * from storefront_catalog_state where id = 1 for update");
+          const startedAt = Date.now();
+          const order = await f.createOrder([{ compositeId: coal.compositeId, quantity: 1 }]);
+          createMs = Date.now() - startedAt;
+          assert.equal(await f.isReserved(order), true);
+          assert.deepEqual(await f.stock(coal), [1, 1, 1, 1]);
+          const [intent, ...others] = await strapi.db.connection(DELIVERY_TABLE).select();
+          assert.deepEqual(others, []);
+          assert.equal(intent.revision, null, "the move is kept as an intent");
+          assert.deepEqual(JSON.parse(intent.scope), { products: [{ odId: coal.odId, compositeId: coal.compositeId }] });
+          await sleep(300);
+          assert.equal(stub.requests.length, 0);
+          await holder.query("commit");
+          await settled();
+        } finally {
+          await holder.end();
+          restore();
+        }
+        assert.ok(createMs < 1500, `the create took ${createMs} ms`);
+        assert.equal(warnings.length, 1);
+        assert.match(warnings[0], /publication after a new order waits for the commit: .*(lock|statement) timeout/);
+        const state = await readCatalogState(strapi);
+        assert.equal(state.revision, before.revision + 1);
+        assert.deepEqual(stub.requests.map(({ body }) => body), [
+          {
+            revision: state.revision,
+            epoch: state.epoch,
+            products: [{ odId: coal.odId, compositeId: coal.compositeId }],
+          },
+        ]);
+        assert.equal(await loadPending(strapi), null);
+        assert.deepEqual(await strapi.db.connection(DELIVERY_TABLE).select(), []);
+      }
+    );
+
+    test(
+      "an order is not held up by a pending publication that another transaction holds",
+      { skip: dialect !== "postgres" && "row locks need PostgreSQL" },
+      async () => {
+        const { Client } = require("pg");
+        const coal = await f.catalog.coal();
+        const bamboo = await f.catalog.bamboo();
+        await settled();
+        stub.status(503, { error: "busy" });
+        await f.createOrder([{ compositeId: bamboo.compositeId, quantity: 1 }]);
+        await settled();
+        stub.reset();
+        const [held] = await strapi.db.connection(DELIVERY_TABLE).select("id");
+        const holder = new Client({ connectionString: process.env.DATABASE_URL });
+        await holder.connect();
+        let createMs;
+        try {
+          await holder.query("begin");
+          await holder.query(`select * from ${DELIVERY_TABLE} where id = $1 for update`, [held.id]);
+          const before = await readCatalogState(strapi);
+          const startedAt = Date.now();
+          await f.createOrder([{ compositeId: coal.compositeId, quantity: 1 }]);
+          createMs = Date.now() - startedAt;
+          assert.equal((await readCatalogState(strapi)).revision, before.revision + 1, "published with the order");
+          await sleep(300);
+          await holder.query("commit");
+          await settled();
+        } finally {
+          await holder.end();
+        }
+        assert.ok(createMs < 1000, `the create took ${createMs} ms`);
+        assert.deepEqual(stub.requests.at(-1).body.products, [
+          { odId: bamboo.odId, compositeId: bamboo.compositeId },
+          { odId: coal.odId, compositeId: coal.compositeId },
+        ]);
+        assert.equal(await loadPending(strapi), null);
+      }
+    );
+
+    test("a pending publication is delivered with the scope it was stored with", async () => {
+      const scope = { products: [{ odId: 4, compositeId: "4-a" }], groups: ["fixture-group"] };
+      await strapi.db.connection(DELIVERY_TABLE).insert({
+        revision: 5,
+        epoch: "fixture",
+        scope: JSON.stringify(scope),
+        created_at: new Date(),
+      });
+      assert.equal((await deliverStorefront(strapi, { reason: "a test" })).ok, true);
+      assert.deepEqual(stub.requests.map(({ body }) => body), [{ revision: 5, epoch: "fixture", ...scope }]);
+      assert.equal(await loadPending(strapi), null);
+    });
+
+    test("stock moves the storefront missed go out together with the latest revision", async () => {
+      const coal = await f.catalog.coal();
+      const bamboo = await f.catalog.bamboo();
+      await settled();
+      stub.reset();
+      stub.respondWith((_request, response) => {
+        response.writeHead(503, { "content-type": "text/plain" });
+        response.end("temporarily unavailable");
+      });
+      const { warnings, restore } = captureWarnings();
+      try {
+        await f.createOrder([{ compositeId: coal.compositeId, quantity: 1 }]);
+        await settled();
+        await f.createOrder([{ compositeId: bamboo.compositeId, quantity: 1 }]);
+        await settled();
+      } finally {
+        restore();
+      }
+      assert.deepEqual(warnings, [
+        "Storefront refresh after a new order failed: BAD_STATUS (HTTP 503)",
+        "Storefront refresh after a new order failed: BAD_STATUS (HTTP 503)",
+      ]);
+      const state = await readCatalogState(strapi);
+      const coalLine = { odId: coal.odId, compositeId: coal.compositeId };
+      const bambooLine = { odId: bamboo.odId, compositeId: bamboo.compositeId };
+      assert.deepEqual(stub.requests.map(({ body }) => body), [
+        { revision: state.revision - 1, epoch: state.epoch, products: [coalLine] },
+        { revision: state.revision, epoch: state.epoch, products: [coalLine, bambooLine] },
+      ]);
+
+      // A new notifier, as after a restart, finds the refresh in the database.
+      stopStorefrontNotifier(strapi);
+      stub.reset();
+      assert.equal((await deliverStorefront(strapi, { reason: "a restart" })).ok, true);
+      assert.deepEqual(stub.requests.map(({ body }) => body), [
+        { revision: state.revision, epoch: state.epoch, products: [coalLine, bambooLine] },
+      ]);
+      assert.equal(await loadPending(strapi), null);
+      assert.equal((await readCatalogState(strapi)).revision, state.revision);
+
+      await f.createOrder([{ compositeId: bamboo.compositeId, quantity: 1 }]);
+      await settled();
+      assert.deepEqual(stub.requests.at(-1).body.products, [bambooLine]);
     });
 
     test("a failing or hanging refresh neither delays nor changes the create", async () => {
@@ -751,6 +1101,8 @@ describe("storefront refresh in a running Strapi", () => {
         seen.push({ status: await f.statusOf(order), stock: await f.stock(coal) });
       });
 
+      const revision = async () => (await readCatalogState(strapi)).revision;
+      const created = await revision();
       await f.updateOrder(order, { orderStatus: CANCELLED });
       await settled();
       assert.equal(stub.requests.length, 1);
@@ -758,16 +1110,22 @@ describe("storefront refresh in a running Strapi", () => {
       assert.deepEqual(stub.requests[0].body.products, [
         { odId: coal.odId, compositeId: coal.compositeId },
       ]);
+      assert.equal(await revision(), created + 1);
+      assert.equal(stub.requests[0].body.revision, created + 1);
 
       await f.updateOrder(order, { orderStatus: CANCELLED });
       await f.updateOrder(order, { address: "New address" });
       await settled();
       assert.equal(stub.requests.length, 1);
+      assert.equal(await revision(), created + 1);
 
       await f.updateOrder(order, { orderStatus: PROCESSING });
       await settled();
       assert.equal(stub.requests.length, 2);
       assert.deepEqual(seen[1], { status: PROCESSING, stock: [1, 1, 1, 1] });
+      assert.equal(await revision(), created + 2);
+      assert.equal(stub.requests[1].body.revision, created + 2);
+      assert.equal(await loadPending(strapi), null);
     });
 
     test("no refresh when the change is rolled back", async () => {
@@ -779,6 +1137,7 @@ describe("storefront refresh in a running Strapi", () => {
       const other = await f.createOrder([{ compositeId: coal.compositeId, quantity: 1 }]);
       await settled();
       stub.reset();
+      const { revision } = await readCatalogState(strapi);
       await assert.rejects(f.updateOrder(order, { orderStatus: PROCESSING }), /Cannot restore the order/);
       assert.equal(await f.statusOf(order), CANCELLED);
 
@@ -792,6 +1151,8 @@ describe("storefront refresh in a running Strapi", () => {
       await noRefreshArrives();
       assert.equal(await f.isReserved(other), true);
       assert.deepEqual(await f.stock(coal), [1, 1, 1, 1]);
+      assert.equal((await readCatalogState(strapi)).revision, revision);
+      assert.equal(await loadPending(strapi), null);
     });
 
     test("a failing refresh is only logged and never holds the order update", async () => {

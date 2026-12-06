@@ -53,6 +53,10 @@ const BuyButton: FC<BuyButtonProps> = ({
       addSurface ?? listSurface(),
       data
     );
+    modal.data = {
+      ...modal.data,
+      [modalNames.ModalProductAddToCart]: { compositeId: data.compositeId }
+    };
     modal.openModal(modalNames.ModalProductAddToCart);
   };
   return (

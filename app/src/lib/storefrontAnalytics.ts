@@ -16,8 +16,16 @@ export type AddSurface =
   | "mini_cart";
 export type CheckoutEntry = "mini_cart" | "cart_page" | "direct";
 export type AnalyticsBasket = Omit<OrderReceipt, "transaction_id">;
+type ListedItem = OrderReceipt["items"][number] & { index?: number };
 type CommerceEvent =
-  | ["add_to_cart", AnalyticsBasket & { add_surface: AddSurface }]
+  | [
+      "add_to_cart",
+      Omit<AnalyticsBasket, "items"> & {
+        add_surface: AddSurface;
+        item_list_id?: string;
+        items: ListedItem[];
+      }
+    ]
   | ["begin_checkout", AnalyticsBasket & { checkout_entry: CheckoutEntry }]
   | ["purchase", OrderReceipt];
 
@@ -148,13 +156,14 @@ function withPrecedingBanner(tag: GoogleTag, deliver: (id?: BannerId) => void) {
 export function trackCommerceEvent(...[event, data]: CommerceEvent): void {
   const tag = getGoogleTag();
   if (!tag) return;
-  const items = data.items.map(
-    ({ item_id, item_name, item_category, price, quantity }) => ({
+  const items = (data.items as ListedItem[]).map(
+    ({ item_id, item_name, item_category, price, quantity, index }) => ({
       item_id,
       item_name,
       ...(item_category !== undefined && { item_category }),
       price,
-      quantity
+      quantity,
+      ...(index !== undefined && { index })
     })
   );
   const params = {
@@ -162,7 +171,10 @@ export function trackCommerceEvent(...[event, data]: CommerceEvent): void {
     value: data.value,
     ...(event === "purchase" && { transaction_id: data.transaction_id }),
     ...(event === "begin_checkout" && { checkout_entry: data.checkout_entry }),
-    ...(event === "add_to_cart" && { add_surface: data.add_surface })
+    ...(event === "add_to_cart" && {
+      add_surface: data.add_surface,
+      ...(data.item_list_id && { item_list_id: data.item_list_id })
+    })
   };
   withPrecedingBanner(tag, (id) => {
     const promotion = id && { promotion_id: id, ...banners[id] };

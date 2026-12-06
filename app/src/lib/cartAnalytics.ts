@@ -1,6 +1,8 @@
+import type { Companion } from "@/lib/companionProducts";
 import type { OrderReceipt, OrderReceiptItem } from "@/lib/orderReceipt";
 import {
   trackCommerceEvent,
+  trackPartList,
   type AddSurface,
   type CheckoutEntry
 } from "@/lib/storefrontAnalytics";
@@ -278,5 +280,63 @@ export function trackPurchase(serverReceipt: unknown, cart: CartFacts) {
     });
   } catch {
     // Analytics never blocks the order confirmation.
+  }
+}
+
+const COMPANIONS_CART = "companions_cart";
+
+type CompanionItem = Pick<Companion, "compositeId" | "name" | "price"> & {
+  discount: number | null;
+};
+
+export function trackCompanionImpression(items: CompanionItem[]) {
+  try {
+    trackPartList(
+      "view_item_list",
+      items.map((item, index) => ({
+        item_id: item.compositeId,
+        item_name: item.name,
+        index
+      })),
+      COMPANIONS_CART
+    );
+  } catch {
+    // Analytics never blocks the cart.
+  }
+}
+
+export function trackCompanionSelect(item: CompanionItem, index: number) {
+  try {
+    trackPartList(
+      "select_item",
+      [{ item_id: item.compositeId, item_name: item.name, index }],
+      COMPANIONS_CART
+    );
+  } catch {
+    // Analytics never blocks navigation.
+  }
+}
+
+export function trackCompanionAdd(item: CompanionItem, index: number) {
+  try {
+    const price = calculeteAmountWithDiscount(item.price, item.discount ?? 0);
+    if (!nonEmpty(item.compositeId) || !Number.isFinite(price)) return;
+    trackCommerceEvent("add_to_cart", {
+      currency: "UAH",
+      value: Math.floor(price),
+      items: [
+        {
+          item_id: item.compositeId,
+          item_name: item.name,
+          price,
+          quantity: 1,
+          index
+        }
+      ],
+      add_surface: "mini_cart",
+      item_list_id: COMPANIONS_CART
+    });
+  } catch {
+    // Analytics never blocks the cart.
   }
 }

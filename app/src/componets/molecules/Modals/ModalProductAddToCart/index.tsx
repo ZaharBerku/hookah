@@ -1,6 +1,7 @@
 "use client";
 
 import { Modal, Button, Icon } from "@/componets/atoms";
+import { CartCompanionStrip } from "@/componets/molecules/CartCompanionStrip";
 import { ListCartCardSkeleton } from "@/componets/organisms";
 import clsx from "clsx";
 import { observer } from "mobx-react-lite";
@@ -42,6 +43,7 @@ const ModalProductAddToCart: FC<ModalProductAddToCartProps> = observer(
 
     const handleOpenModalClearCart = () => {
       modal.data = {
+        ...modal.data,
         [modalNames.ModalDeleteProductFromCart]: {
           action: handleClearCart,
           title: t("ModalProductAddToCart.delete-title")
@@ -108,6 +110,13 @@ const ModalProductAddToCart: FC<ModalProductAddToCartProps> = observer(
               />
             )}
           </div>
+          {data?.compositeId && (
+            <CartCompanionStrip
+              key={data.compositeId}
+              compositeId={data.compositeId}
+              onNavigate={onClose}
+            />
+          )}
           <div className="flex items-center gap-1 justify-end">
             <span className="text-lg font-bold">
               {t("ModalProductAddToCart.common-sum")}:

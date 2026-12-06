@@ -26,6 +26,7 @@ export class Cart {
   loading: boolean = false;
   promocode: any = null;
   store: RootStore;
+  private latestRefetch = 0;
 
   constructor(store: RootStore) {
     this.store = store;
@@ -75,8 +76,9 @@ export class Cart {
     this.setToLocalStorage();
   };
 
-  refetchProductsInTheCart = async () => {
-    this.loading = true;
+  refetchProductsInTheCart = async ({ quiet = false } = {}) => {
+    const request = ++this.latestRefetch;
+    if (!quiet) this.loading = true;
     try {
       const locale = this.store.localization.locale;
       const data = await queryPublicGraphql({
@@ -88,14 +90,16 @@ export class Cart {
       });
 
       runInAction(() => {
-        this.cart = data.products.data;
-        this.loading = false;
+        if (request === this.latestRefetch) this.cart = data.products.data;
+        if (!quiet) this.loading = false;
       });
       return true;
     } catch (error) {
-      runInAction(() => {
-        this.loading = false;
-      });
+      if (!quiet) {
+        runInAction(() => {
+          this.loading = false;
+        });
+      }
       return false;
     }
   };
@@ -202,6 +206,7 @@ export class Cart {
   openRemoveModal = (compositeId: string) => {
     runInAction(() => {
       this.store.modal.data = {
+        ...this.store.modal.data,
         [modalNames.ModalDeleteProductFromCart]: {
           compositeId
         }

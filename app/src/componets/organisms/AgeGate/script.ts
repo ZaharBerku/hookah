@@ -34,7 +34,7 @@ export const AGE_GATE_SCRIPT = compact(`
       mark();
       return;
     }
-    if(t.closest("[data-age-no]")||!t.closest("[role=dialog]"))window.location.href=${quote(LEAVE_URL)};
+    if(t.closest("[data-age-no]"))window.location.href=${quote(LEAVE_URL)};
   },true);
   window.addEventListener("keydown",function(e){
     if(e.key!=="Tab"||root.hasAttribute(attr))return;

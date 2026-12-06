@@ -56,7 +56,8 @@ const ModalProductAddToCart: FC<ModalProductAddToCartProps> = observer(
       <Modal
         labelledBy={titleId}
         classes={{
-          container: "flex flex-col w-full gap-6 max-w-2xl"
+          container:
+            "flex flex-col w-full gap-4 max-w-2xl !max-h-[90dvh] !overflow-hidden md:gap-6 [@media(max-height:500px)]:!overflow-auto"
         }}
         open={open}
         onClose={onClose}
@@ -89,7 +90,7 @@ const ModalProductAddToCart: FC<ModalProductAddToCartProps> = observer(
             {t("ModalProductAddToCart.product-add-to-cart")}
           </h2>
         </Modal.Header>
-        <Modal.Body>
+        <Modal.Body className="-mx-2 min-h-0 flex-1 overflow-y-auto overscroll-contain px-2 [@media(max-height:500px)]:flex-none [@media(max-height:500px)]:overflow-visible">
           <span>
             {t("ModalProductAddToCart.product-in-cart")}:{" "}
             {numberOfProductsInCart}
@@ -105,7 +106,7 @@ const ModalProductAddToCart: FC<ModalProductAddToCartProps> = observer(
                 addSurface="mini_cart"
                 classes={{
                   wrapper: "!border-none !p-0 rounded-none",
-                  list: "!overflow-auto max-h-96 !px-2"
+                  list: "!px-2"
                 }}
               />
             )}
@@ -117,15 +118,15 @@ const ModalProductAddToCart: FC<ModalProductAddToCartProps> = observer(
               onNavigate={onClose}
             />
           )}
-          <div className="flex items-center gap-1 justify-end">
-            <span className="text-lg font-bold">
-              {t("ModalProductAddToCart.common-sum")}:
-            </span>{" "}
-            <span className="text-primary-text font-bold text-base-xl-serif">
-              ₴{cart.amountWithDiscount}
-            </span>
-          </div>
         </Modal.Body>
+        <div className="flex items-center gap-1 justify-end">
+          <span className="text-lg font-bold">
+            {t("ModalProductAddToCart.common-sum")}:
+          </span>{" "}
+          <span className="text-primary-text font-bold text-base-xl-serif">
+            ₴{cart.amountWithDiscount}
+          </span>
+        </div>
         <Modal.Footer className="flex flex-col md:flex-row gap-2.5">
           <Button onClick={onClose} full color="second">
             {t("Button.ContinueShopping.text")}

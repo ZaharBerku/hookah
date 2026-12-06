@@ -1,11 +1,17 @@
 export const DRAFT_VERSION = "compatibilityDraftVersion";
 export const BULK_VERSIONS = "compatibilityDraftVersions";
+export const INHERITED_ASSIGNMENT_VERSION = "compatibilityInheritedAssignmentVersion";
 
 export function getDraftVersionToRestore({ initialValues, values }) {
   const opened = initialValues[DRAFT_VERSION];
   const filled = values[DRAFT_VERSION];
+  const changedAssignment = (initialValues.compatibilitySetRef ?? null) !== (values.compatibilitySetRef ?? null);
+  const assignmentVersion = opened?.assignmentVersion ??
+    (opened?.missing && changedAssignment ? initialValues[INHERITED_ASSIGNMENT_VERSION] : undefined);
   if (opened && (opened.updatedAt !== filled?.updatedAt || opened.missing !== filled?.missing ||
-      opened.content !== filled?.content || opened.assignmentVersion !== filled?.assignmentVersion)) return opened;
+      opened.content !== filled?.content || assignmentVersion !== filled?.assignmentVersion)) {
+    return assignmentVersion ? { ...opened, assignmentVersion } : opened;
+  }
 }
 
 export function discardVersion({ model, documentId, params }, forms) {

@@ -1,7 +1,7 @@
 "use strict";
 
 const { decodeCloneChoice } = require("../../compatibility/clone-choice.mjs");
-const { DRAFT_VERSION, BULK_VERSIONS } = require("../../compatibility/draft-version.mjs");
+const { DRAFT_VERSION, BULK_VERSIONS, INHERITED_ASSIGNMENT_VERSION } = require("../../compatibility/draft-version.mjs");
 const { assignmentChecker, ASSIGNMENT_FIELD } = require("../../compatibility/assignment-permissions");
 const { editorReader } = require("../../compatibility/editor-read");
 const { PRODUCT, SET } = require("../../compatibility/rules");
@@ -28,9 +28,14 @@ module.exports = (plugin) => {
             default: { missing: true },
             visible: false,
             configurable: false,
-            pluginOptions: { i18n: { localized: model.uid !== PRODUCT } },
+            pluginOptions: { i18n: { localized: true } },
           },
         };
+        if (model.uid === PRODUCT) {
+          model.attributes[INHERITED_ASSIGNMENT_VERSION] = {
+            type: "string", visible: false, configurable: false, pluginOptions: { i18n: { localized: false } },
+          };
+        }
       }
     },
   };
@@ -77,6 +82,7 @@ module.exports = (plugin) => {
         }
         if (action === "bulkPublish") ctx.state.compatibilityBulkVersions = body[BULK_VERSIONS] ?? null;
         delete body[DRAFT_VERSION];
+        delete body[INHERITED_ASSIGNMENT_VERSION];
         delete body[BULK_VERSIONS];
       }
       const snapshot = reading && !strapi.db.inTransaction() && strapi.db.dialect.client === "postgres";
@@ -96,9 +102,7 @@ module.exports = (plugin) => {
               where: { documentId: ctx.params.id, publishedAt: null, ...(sibling.locale && { locale: sibling.locale }) },
               select: [ASSIGNMENT_FIELD],
             });
-            if (source) sibling[DRAFT_VERSION] = {
-              missing: true, assignmentVersion: assignmentVersion(strapi, ctx.params.id, source[ASSIGNMENT_FIELD]),
-            };
+            if (source) sibling[INHERITED_ASSIGNMENT_VERSION] = assignmentVersion(strapi, ctx.params.id, source[ASSIGNMENT_FIELD]);
           }
         }
         return result;

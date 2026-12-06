@@ -10,7 +10,7 @@ const routePopulate = {
 
 function validSegment(value) {
   return typeof value === "string" && value.length > 0 && value.length <= 200 &&
-    value !== "." && value !== ".." && !/[/\\\x00-\x1f\x7f]/.test(value);
+    value !== "." && value !== ".." && !/[/\\%?#\x00-\x1f\x7f]/.test(value);
 }
 
 function canonicalRouteProblem(target, uk) {

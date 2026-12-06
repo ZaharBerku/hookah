@@ -259,6 +259,12 @@ describe("reviewing compatible parts before publication", { skip: SKIP_REASON },
     for (const locale of locales) assert.equal((await admin("POST", typePath + locale, { slugType: "tray" })).status, 200);
     assert.deepEqual((await details()).routeIssues, []);
     for (const locale of locales) assert.deepEqual(await onSite(locale), [part.compositeId]);
+    for (const slugType of ["tray#2", "tray?finish=1", "tray-50%"]) {
+      for (const locale of locales) assert.equal((await admin("POST", typePath + locale, { slugType })).status, 200);
+      assert.deepEqual((await details()).routeIssues, issues, slugType);
+      for (const locale of locales) assert.deepEqual(await onSite(locale), [], slugType);
+    }
+    for (const locale of locales) assert.equal((await admin("POST", typePath + locale, { slugType: "tray" })).status, 200);
     await products().unpublish({ documentId: part.documentId, locale: "uk" });
     assert.deepEqual((await details()).routeIssues, [{ locale: "ru", reason: "noUkPublication" }]);
     assert.deepEqual(await onSite("ru"), []);

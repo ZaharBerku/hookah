@@ -19,16 +19,16 @@ export async function CompatibleParts({
     <section aria-labelledby="compatible-parts" className="py-2 md:py-10">
       <h2
         id="compatible-parts"
-        className="flex items-center gap-4 font-bold text-primary-text before:h-8.5 before:w-5 before:shrink-0 before:rounded before:bg-primary"
+        className="flex scroll-mt-[5.5rem] items-center gap-4 font-bold text-primary-text before:h-8.5 before:w-5 before:shrink-0 before:rounded before:bg-primary"
       >
         {t("CompatibleParts.heading")}
       </h2>
-      <ul className="mt-4 grid gap-3 md:grid-cols-2">
+      <ul className="-mx-4 mt-4 grid gap-3 px-[16px] md:mx-0 md:grid-cols-2 md:px-0">
         {parts.map((part) => (
           <li key={part.href} className="min-w-0">
             <a
               href={part.href}
-              className="group flex h-full min-h-[44px] scroll-mb-28 flex-wrap content-center items-center gap-[12px] rounded-lg border border-secondary p-[12px] leading-[1.35] text-primary-content focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary-text"
+              className="group flex h-full min-h-[44px] scroll-my-[5.5rem] flex-wrap content-center items-center gap-[12px] rounded-lg border border-secondary p-[12px] leading-[1.35] text-primary-content focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary-text"
             >
               {part.imageUrl && (
                 <Image

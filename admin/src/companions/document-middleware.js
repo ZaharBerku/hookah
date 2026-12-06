@@ -10,6 +10,14 @@ function invalid(path, message) {
   throw new errors.ValidationError(message, { errors: [{ path, message, name: "ValidationError" }] });
 }
 
+const accessoryType = (strapi, slug) =>
+  strapi.db.query("api::type.type").count({
+    where: {
+      slugType: slug,
+      $or: [{ categories: { name: "accessory" } }, { products: { category: { name: "accessory" } } }],
+    },
+  });
+
 async function validateRules(strapi, rules) {
   const kinds = new Set();
   for (const [index, rule] of rules.entries()) {
@@ -18,9 +26,9 @@ async function validateRules(strapi, rules) {
       invalid(["rules", index, "kind"], "Use hookah-full, hookah-shaft, tobacco, coal or accessory:<type slug>.");
     if (kinds.has(rule.kind)) invalid(["rules", index, "kind"], "Use each kind only once.");
     kinds.add(rule.kind);
-    if (slug && !(await strapi.db.query("api::type.type").count({ where: { slugType: slug } })))
-      invalid(["rules", index, "kind"], `No product type has the slug "${slug}".`);
-    if (new Set((rule.products ?? []).map((product) => product.documentId)).size > MAX_COMPANIONS)
+    if (slug && !(await accessoryType(strapi, slug)))
+      invalid(["rules", index, "kind"], `No accessory type has the slug "${slug}".`);
+    if ((rule.products ?? []).length > MAX_COMPANIONS)
       invalid(["rules", index, "products"], `Choose at most ${MAX_COMPANIONS} products.`);
   }
 }

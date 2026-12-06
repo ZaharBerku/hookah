@@ -249,6 +249,10 @@ describe("companion products on PostgreSQL", { skip: SKIP_REASON }, () => {
       /each kind only once/
     );
     await assert.rejects(save([{ kind: "accessory:missing", products: [] }]), /missing/);
+    await assert.rejects(save([{ kind: "accessory:kokos", products: [] }]), /No accessory type has the slug "kokos"/);
+    await translate(list[0]);
+    const sixWithTranslation = [...ids(list.slice(0, 6)), { documentId: list[0].documentId, locale: "ru" }];
+    await assert.rejects(save([{ kind: "coal", products: sixWithTranslation }]), /at most 6/);
     await assert.rejects(save([{ kind: "pipes", products: [] }]));
     await save([{ kind: "accessory:kolbi", products: ids(list.slice(0, 6)) }]);
     const response = await admin("PUT", "/content-manager/single-types/" + COMPANIONS, {
@@ -256,6 +260,39 @@ describe("companion products on PostgreSQL", { skip: SKIP_REASON }, () => {
     });
     assert.equal(response.status, 400);
     assert.match(JSON.stringify(response.body), /each kind only once/);
+    const opened = await admin("GET", "/content-manager/single-types/" + COMPANIONS);
+    assert.equal(opened.status, 200);
+    assert.deepEqual(opened.body.data.rules.map((rule) => rule.kind), ["accessory:kolbi"]);
+  });
+
+  test("the list has no REST API", async () => {
+    const { accessKey } = await strapi
+      .service("admin::api-token")
+      .create({ name: "Companion full access", type: "full-access", lifespan: null });
+    const headers = { authorization: "Bearer " + accessKey };
+    for (const status of ["draft", "published"]) {
+      const response = await fetch(url + "/api/companion-products?status=" + status + "&populate=*", { headers });
+      assert.equal(response.status, 404);
+    }
+  });
+
+  test("companions survive their own republication", async () => {
+    const source = await createProduct("Кальян Republish", "hookah");
+    const a = await createProduct("Republish A");
+    const b = await createProduct("Republish B");
+    await translate(source, "hookah");
+    await translate(a);
+    await translate(b);
+    await publishRules([["hookah-full", [a, b]]]);
+    assert.deepEqual(await names(source), ["Republish A", "Republish B"]);
+    assert.deepEqual(await names(source, "ru"), ["Republish A RU", "Republish B RU"]);
+    await products().update({ documentId: a.documentId, locale: "uk", data: { numberOf: 5, stockBase: 5 } });
+    await products().publish({ documentId: a.documentId, locale: "uk" });
+    await products().update({ documentId: a.documentId, locale: "ru", data: { name: "Republish A RU" } });
+    await products().publish({ documentId: a.documentId, locale: "ru" });
+    await products().update({ documentId: a.documentId, locale: "uk", status: "published", data: { name: "Republish A" } });
+    assert.deepEqual(await names(source), ["Republish A", "Republish B"]);
+    assert.deepEqual(await names(source, "ru"), ["Republish A RU", "Republish B RU"]);
   });
 
   test("publishing the list refreshes the storefront once", async () => {

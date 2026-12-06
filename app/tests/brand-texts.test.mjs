@@ -145,6 +145,23 @@ test("the Aroma brand page uses its own title and FAQ", async () => {
   }
 });
 
+test("new hookah brands use localized descriptions without requiring a logo", async () => {
+  for (const locale of ["uk", "ru"]) {
+    for (const brand of ["storm", "amotion", "moze", "adalya", "dschinni"]) {
+      const page = loadHookahBrandPage(brand, brand);
+      const metadata = await page.generateMetadata({
+        params: { locale, brand },
+        searchParams: {}
+      });
+      assert.equal(
+        metadata.description,
+        messages[locale].Hookah.Brands[brand].Metadata.description
+      );
+      assert.deepEqual(metadata.openGraph.images, []);
+    }
+  }
+});
+
 test("every brand in the sitemap has a title and FAQ in both languages", () => {
   const entries = load("app/sitemapBrands.ts", {
     "@/utils/seo/sitemapLastmod": {

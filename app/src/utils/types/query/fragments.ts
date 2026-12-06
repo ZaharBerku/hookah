@@ -101,7 +101,7 @@ export const HookahProductSchema = z.object({
       id: z.string(),
       attributes: z.object({
         complete: z.boolean(),
-        diffuser: z.boolean()
+        diffuser: z.boolean().nullable()
       })
     })
   })

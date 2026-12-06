@@ -519,7 +519,112 @@
           }
         ]
       },
-      "description": "Купите Кальяны {brand} в Hookah Store. Широкий ассортимент и высокое качество кальянов. Быстрая доставка по всей Украине!"
+      "description": "Купите Кальяны {brand} в Hookah Store. Широкий ассортимент и высокое качество кальянов. Быстрая доставка по всей Украине!",
+      "storm": {
+        "Metadata": {
+          "title": "Кальяны Storm Hookah | Hookah Store",
+          "description": "Комплекты Storm Mini Crystal Glass, модели Small 2.0 и Rocket. Сравните колбы, расцветки и состав комплектов."
+        },
+        "title": "Кальяны Storm Hookah",
+        "faq": [
+          {
+            "title": "Что означает 92C в названии Storm Mini?",
+            "subtitle": "Это модель колбы Crystal Glass. У 92C есть прозрачное исполнение Clear и затемнённое Light Black."
+          },
+          {
+            "title": "Как крепится колба к Mini DARK 82C?",
+            "subtitle": "Шахту вставляют в горловину колбы через уплотнитель."
+          },
+          {
+            "title": "Из чего сделана шахта Small 2.0?",
+            "subtitle": "Шахта из нержавеющей стали. В системе продувки пять клапанов."
+          }
+        ]
+      },
+      "amotion": {
+        "Metadata": {
+          "title": "Кальяны Amotion | Hookah Store",
+          "description": "Amotion FUTR, Pedal RX и Valve. Сравните расцветки, материалы и комплектацию моделей перед покупкой."
+        },
+        "title": "Кальяны Amotion",
+        "faq": [
+          {
+            "title": "Что входит в комплект FUTR?",
+            "subtitle": "Вместе с шахтой и колбой идут шланг, мундштук и уплотнители."
+          },
+          {
+            "title": "Какая высота у Valve GT12?",
+            "subtitle": "Высота модели составляет 52 см."
+          },
+          {
+            "title": "Чем различаются Pedal RX Azure и Pearl?",
+            "subtitle": "Варианты различаются отделкой. Azure синего цвета, а Pearl — перламутрово-белого."
+          }
+        ]
+      },
+      "moze": {
+        "Metadata": {
+          "title": "Кальяны Moze | Hookah Store",
+          "description": "Кальяны Moze Breeze Two, Sphere и Tradi. Сравните материалы шахты, расцветки и тип тяги."
+        },
+        "title": "Кальяны Moze",
+        "faq": [
+          {
+            "title": "Как соединяются шахта и колба Breeze Two?",
+            "subtitle": "Шахта вставляется в колбу через уплотнитель."
+          },
+          {
+            "title": "Какие материалы сочетаются в Sphere?",
+            "subtitle": "В конструкции используются нержавеющая сталь, дерево, полиацеталь и эпоксидная смола."
+          },
+          {
+            "title": "Какая тяга у Tradi L?",
+            "subtitle": "Классическая. У Tradi L нет диффузора."
+          }
+        ]
+      },
+      "adalya": {
+        "Metadata": {
+          "title": "Кальяны Adalya Hookah | Hookah Store",
+          "description": "Adalya ATH серий L-Steel и T-Brass. Модели с хрустальными колбами Yakut, Safir и Firuze отличаются материалами шахты."
+        },
+        "title": "Кальяны Adalya Hookah",
+        "faq": [
+          {
+            "title": "Из какой стали сделана шахта Safir Rana?",
+            "subtitle": "В модели L-Steel Safir Rana используется нержавеющая сталь AISI 304."
+          },
+          {
+            "title": "Какой высоты Yakut Buhari?",
+            "subtitle": "Без чаши высота составляет 57 см."
+          },
+          {
+            "title": "Чем украшена Firuze Nigari?",
+            "subtitle": "На латунной шахте есть анатолийская гравировка и бирюзовые вставки."
+          }
+        ]
+      },
+      "dschinni": {
+        "Metadata": {
+          "title": "Кальяны Dschinni | Hookah Store",
+          "description": "Dschinni Botan со стальной шахтой и стеклянной колбой. Характеристики, фотографии и цена модели для дома и лаунж-зоны."
+        },
+        "title": "Кальяны Dschinni",
+        "faq": [
+          {
+            "title": "Из чего сделана шахта Dschinni Botan?",
+            "subtitle": "Шахта изготовлена из нержавеющей стали."
+          },
+          {
+            "title": "Какая колба у Botan?",
+            "subtitle": "У этой модели стеклянная колба."
+          },
+          {
+            "title": "Какой тип тяги у Botan?",
+            "subtitle": "У модели классическая тяга."
+          }
+        ]
+      }
     },
     "Main": {
       "title": "Кальяны и шахты в каталоге",
@@ -2965,6 +3070,26 @@
           {
             "name": "Hornet",
             "link": "/hookah/hornet"
+          },
+          {
+            "name": "Storm Hookah",
+            "link": "/hookah/storm"
+          },
+          {
+            "name": "Amotion",
+            "link": "/hookah/amotion"
+          },
+          {
+            "name": "Moze",
+            "link": "/hookah/moze"
+          },
+          {
+            "name": "Adalya Hookah",
+            "link": "/hookah/adalya"
+          },
+          {
+            "name": "Dschinni",
+            "link": "/hookah/dschinni"
           }
         ]
       },

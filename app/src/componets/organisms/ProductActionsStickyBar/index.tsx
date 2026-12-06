@@ -28,6 +28,7 @@ const ProductActionsStickyBar: FC<ProductActionsStickyBarProps> = ({
   }, []);
   return (
     <div
+      data-product-actions
       className={
         "flex justify-between items-center gap-5 z-50 fixed md:hidden w-full bg-white bottom-0 left-0 p-4 shadow-2xl shadow-black"
       }

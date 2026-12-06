@@ -20,7 +20,10 @@ interface RootHeaderProps {
 
 const RootHeader: FC<RootHeaderProps> = ({ isCloseBanner }) => {
   return (
-    <Header className="w-full bg-white sticky top-0 md:bg-black flex flex-col justify-center items-center z-50">
+    <Header
+      data-store-header
+      className="w-full bg-white sticky top-0 md:bg-black flex flex-col justify-center items-center z-50"
+    >
       {!isCloseBanner && <Banner />}
       <SnowEffect />
       <div className="w-full flex justify-center items-center relative">

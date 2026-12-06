@@ -7,14 +7,19 @@ import {
   WrapperInfoProduct
 } from "@/componets/organisms";
 import { useTranslations } from "next-intl";
-import { FC, PropsWithChildren } from "react";
+import { FC, PropsWithChildren, ReactNode } from "react";
 
 interface WrapperProductProps extends PropsWithChildren {
+  compatibleParts?: ReactNode;
   data: any;
   loading?: boolean;
 }
 
-const WrapperProduct: FC<WrapperProductProps> = ({ data, children }) => {
+const WrapperProduct: FC<WrapperProductProps> = ({
+  data,
+  children,
+  compatibleParts
+}) => {
   const { attributes, id } = data || {};
   const t = useTranslations("Product");
   return (
@@ -29,6 +34,7 @@ const WrapperProduct: FC<WrapperProductProps> = ({ data, children }) => {
             />
           </WrapperInfoProduct>
         )}
+        {compatibleParts}
         <WrapperInfoProduct label={t("description")}>
           <DescriptionProduct
             descriptions={attributes.descriptions}

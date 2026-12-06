@@ -11,7 +11,7 @@ export default function sitemapProducts(
     const path = getProductPath(attributes);
     if (!path) return [];
 
-    const { languages } = buildAlternates("uk", path.join("/"));
+    const { languages } = buildAlternates("uk", path);
     const dates = productDates(attributes);
     return (["uk", "ru"] as const).map((locale) => ({
       url: languages[locale],

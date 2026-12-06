@@ -1,5 +1,6 @@
 import { Breadcrumb } from "@/componets/molecules/Breadcrumb";
 import { Head } from "@/componets/molecules/Head";
+import { CompatibleParts } from "@/componets/organisms/CompatibleParts";
 import { AccessoryProductPage } from "@/componets/pages/AccessoryProductPage";
 import { GET_ACCESSORY_PRODUCT_BY_COMPOSITE_ID_QUERY } from "@/query/accessory";
 import { getTranslations, unstable_setRequestLocale } from "next-intl/server";
@@ -55,12 +56,8 @@ export default async function AccessoryProduct({
     product.previewImage?.data?.attributes?.url
   );
   const brandName = product.brand?.data?.attributes?.name;
-  const [category, type, brand, id] = path;
-  const homeUrl = buildAlternates(locale, "").canonical;
-  const categoryUrl = `${homeUrl}/${category}`;
-  const typeUrl = `${categoryUrl}/${type}`;
-  const brandUrl = `${typeUrl}/${brand}`;
-  const productUrl = `${brandUrl}/${id}`;
+  const [, type, brand, id] = path;
+  const productUrl = buildAlternates(locale, path).canonical;
   const jsonLd = buildProductJsonLd({
     product,
     locale,
@@ -86,6 +83,9 @@ export default async function AccessoryProduct({
         ])}
       />
       <AccessoryProductPage
+        compatibleParts={
+          <CompatibleParts compositeId={product.compositeId} locale={locale} />
+        }
         loading={loading}
         data={withDescriptionHtml(entry)}
       />
@@ -98,7 +98,7 @@ export async function generateMetadata({ params }: { params: ProductParams }) {
   const { entry, path } = await getAccessoryProduct(params);
   const product = entry.attributes;
   const image = replaceS3WithCDN(product.previewImage?.data?.attributes?.url);
-  const alternates = buildAlternates(locale, path.join("/"));
+  const alternates = buildAlternates(locale, path);
   const t = await getTranslations({
     locale,
     namespace: "Accessory.Product.Metadata"

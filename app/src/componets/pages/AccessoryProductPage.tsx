@@ -1,14 +1,16 @@
 "use client";
 
 import { Accessory } from "@/componets/templates";
-import { FC } from "react";
+import { FC, ReactNode } from "react";
 
 interface AccessoryProductPagePorps {
+  compatibleParts?: ReactNode;
   data: any;
   loading: boolean;
 }
 
 const AccessoryProductPage: FC<AccessoryProductPagePorps> = ({
+  compatibleParts,
   data,
   loading
 }) => {
@@ -18,7 +20,7 @@ const AccessoryProductPage: FC<AccessoryProductPagePorps> = ({
 
   return (
     <div className="w-full h-full">
-      <Accessory data={data} />
+      <Accessory compatibleParts={compatibleParts} data={data} />
     </div>
   );
 };

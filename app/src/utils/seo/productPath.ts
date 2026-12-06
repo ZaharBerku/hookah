@@ -27,7 +27,10 @@ export function getProductPath(
   }
 }
 
+export const encodePathSegments = (segments: readonly string[]) =>
+  segments.map(encodeURIComponent).join("/");
+
 export const getProductHref = (product?: ProductPathAttributes | null) => {
   const path = getProductPath(product);
-  return path && `/${path.join("/")}`;
+  return path && `/${encodePathSegments(path)}`;
 };

@@ -1,20 +1,25 @@
 "use client";
 
 import { Hookah } from "@/componets/templates";
-import { FC } from "react";
+import { FC, ReactNode } from "react";
 
 interface HookahProductPageProps {
+  compatibleParts?: ReactNode;
   data: any;
   loading: boolean;
 }
 
-const HookahProductPage: FC<HookahProductPageProps> = ({ data, loading }) => {
+const HookahProductPage: FC<HookahProductPageProps> = ({
+  compatibleParts,
+  data,
+  loading
+}) => {
   if (loading) {
     return null;
   }
   return (
     <div className="w-full h-full">
-      <Hookah data={data} />
+      <Hookah compatibleParts={compatibleParts} data={data} />
     </div>
   );
 };

@@ -1,17 +1,19 @@
 "use client";
 
 import { Tobacco } from "@/componets/templates";
-import { FC } from "react";
+import { FC, ReactNode } from "react";
 
 import type { WeightOption } from "@/utils/catalog/tobaccoWeight";
 
 interface TobaccoProductPagePorps {
+  compatibleParts?: ReactNode;
   data: any;
   loading: boolean;
   weightOptions?: WeightOption[];
 }
 
 const TobaccoProductPage: FC<TobaccoProductPagePorps> = ({
+  compatibleParts,
   data,
   loading,
   weightOptions
@@ -22,7 +24,11 @@ const TobaccoProductPage: FC<TobaccoProductPagePorps> = ({
 
   return (
     <div className="w-full h-full">
-      <Tobacco data={data} weightOptions={weightOptions} />
+      <Tobacco
+        compatibleParts={compatibleParts}
+        data={data}
+        weightOptions={weightOptions}
+      />
     </div>
   );
 };

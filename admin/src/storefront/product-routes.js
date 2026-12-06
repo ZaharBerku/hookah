@@ -26,10 +26,12 @@ const PATH_RELATIONS = [
   ["brand", "slug"],
   ["type", "slugType"],
 ];
-// Queue entries: one marker per transaction, then changed composite IDs and taxonomy rows.
+// Queue entries: one marker per transaction, then changed composite IDs, taxonomy rows and
+// relinked product rows.
 const MARKER = 0;
 const COMPOSITE = 1;
 const targetKind = (index) => 2 + index;
+const RELINKED = targetKind(PATH_RELATIONS.length);
 
 const isPostgres = (strapi) => strapi.db.dialect.client === "postgres";
 
@@ -145,8 +147,8 @@ const syncSql = (s, composites) => {
   );`;
 };
 
-const triggerFunction = (s, name, body) => `
-  CREATE OR REPLACE FUNCTION ${s.table(name)}() RETURNS trigger LANGUAGE plpgsql AS $fn$
+const triggerFunction = (s, name, body, settings = "") => `
+  CREATE OR REPLACE FUNCTION ${s.table(name)}() RETURNS trigger LANGUAGE plpgsql ${settings} AS $fn$
   BEGIN
     ${body}
     RETURN NULL;
@@ -192,6 +194,7 @@ const functionsSql = (s) => {
       END IF;
     END IF;`,
   );
+  // The product row is read at commit: in the writer's snapshot it may not be published yet.
   const links = s.relations.map((r) =>
     triggerFunction(
       s,
@@ -203,12 +206,10 @@ const functionsSql = (s) => {
         END IF;
       END IF;
       IF TG_OP <> 'INSERT' THEN
-        PERFORM ${mark}(${COMPOSITE}, p.${s.compositeId}) FROM ${s.table(s.products)} p
-        WHERE p.id = OLD.${r.linkProduct} AND ${ukPublished};
+        PERFORM ${mark}(${RELINKED}, OLD.${r.linkProduct}::text);
       END IF;
       IF TG_OP <> 'DELETE' THEN
-        PERFORM ${mark}(${COMPOSITE}, p.${s.compositeId}) FROM ${s.table(s.products)} p
-        WHERE p.id = NEW.${r.linkProduct} AND ${ukPublished};
+        PERFORM ${mark}(${RELINKED}, NEW.${r.linkProduct}::text);
       END IF;`,
     ),
   );
@@ -227,13 +228,20 @@ const functionsSql = (s) => {
     ),
   );
   // Runs once per writing transaction, at commit. Writers take turns, so each one reads the
-  // links and taxonomy values that the previous ones committed, its own included.
+  // links and taxonomy values that the previous ones committed, its own included. A writer's
+  // lock timeout is for its own locks; a commit waits for its turn without it.
   const flush = triggerFunction(
     s,
     FLUSH,
     `PERFORM pg_advisory_xact_lock(${LOCK_KEY}, 0);
     IF to_regclass(${literal(s.table(ROUTES))}) IS NOT NULL
       AND to_regclass(${literal(s.table(STATE))}) IS NOT NULL THEN
+      INSERT INTO ${queue} (tx, kind, ref)
+      SELECT NEW.tx, ${COMPOSITE}, p.${s.compositeId}
+      FROM ${queue} d JOIN ${s.table(s.products)} p ON p.id = d.ref::integer
+      WHERE d.tx = NEW.tx AND d.kind = ${RELINKED}
+        AND ${ukPublished} AND p.${s.compositeId} IS NOT NULL
+      ON CONFLICT DO NOTHING;
       ${s.relations
         .map(
           (r, index) => `INSERT INTO ${queue} (tx, kind, ref)
@@ -247,10 +255,11 @@ const functionsSql = (s) => {
         )
         .join("\n      ")}
       ${syncSql(s, dirty)}
-      -- A writer under snapshot isolation cannot see later commits; this makes it fail instead.
+      -- A snapshot-isolation writer cannot see later commits; this rejects its COMMIT instead.
       UPDATE ${s.table(STATE)} SET version = version WHERE id = 1;
     END IF;
     DELETE FROM ${queue} WHERE tx = NEW.tx;`,
+    "SET lock_timeout = 0",
   );
   return [markFunction, products, ...links, ...targets, flush].join("\n");
 };
@@ -451,11 +460,37 @@ const installProductRoutes = async (strapi) => {
   }
 };
 
+/**
+ * The routes are written during COMMIT. When that fails, knex still resolves `commit()` and only
+ * rejects the execution promise, so a Strapi transaction rethrows the route update's error.
+ * Other rejected commits pass as before; callers such as orders check those themselves.
+ */
+const rejectFailedRouteCommits = (strapi) => {
+  const { db } = strapi;
+  const start = db.startTransaction;
+  if (typeof start !== "function") {
+    throw new Error("Strapi no longer starts transactions through db.startTransaction");
+  }
+  db.startTransaction = async function startTransaction(...args) {
+    const trx = await start.apply(this, args);
+    const commit = trx.commit;
+    trx.commit = async (...values) => {
+      const result = await commit(...values);
+      await trx.executionPromise.catch((error) => {
+        if (String(error?.where ?? "").includes(`${FLUSH}()`)) throw error;
+      });
+      return result;
+    };
+    return trx;
+  };
+};
+
 const keepers = new WeakMap();
 
 /** Installs at boot and, while that fails (for instance behind a long catalog edit), retries. */
 const startProductRoutes = async (strapi) => {
   if (!isPostgres(strapi)) return;
+  rejectFailedRouteCommits(strapi);
   const keeper = { stopped: false, timer: undefined, failures: 0 };
   keepers.set(strapi, keeper);
   const attempt = async () => {

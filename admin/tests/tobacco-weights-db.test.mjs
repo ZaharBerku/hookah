@@ -9,6 +9,7 @@ import { SKIP_REASON, adminClient, createTestImage, startStrapi } from "./suppor
 const require = createRequire(import.meta.url);
 const { backfillWeights, BusyError } = require("../scripts/backfill-tobacco-weights.js");
 const { reportPairs } = require("../scripts/report-tobacco-weight-pairs.js");
+const routes = require("../src/storefront/product-routes.js");
 
 const PRODUCT = "api::product.product";
 const TOBACCO = "api::tobacco.tobacco";
@@ -660,6 +661,49 @@ describe("tobacco weights on Strapi 5", { skip: SKIP_REASON }, () => {
       const rows = await rowsOf(product.documentId);
       assert.deepEqual([...new Set(rows.map((row) => row.numberOf))], [3]);
       assert.deepEqual([...new Set(rows.map((row) => row.tobacco))], [t1.documentId]);
+    });
+
+    test("waits for the route lock past its own lock timeout and writes the change it reports", async () => {
+      const t1 = await createTobacco("Tool Queue 1", [50]);
+      const t2 = await createTobacco("Tool Queue 2", [50]);
+      const product = await createTobaccoProduct("Tool Queue 50 гр.", t1, 50);
+      const holder = await db.transaction();
+      await holder.raw("select pg_advisory_xact_lock(?, 0)", [routes.LOCK_KEY]);
+      const tool = call({ productDocumentId: product.documentId, tobaccoDocumentId: t2.documentId });
+      const deadline = Date.now() + 10000;
+      for (;;) {
+        const { rows } = await db.raw(
+          "select count(*)::int as waiting from pg_stat_activity where wait_event = 'advisory' and query ilike 'commit%' and datname = current_database()"
+        );
+        if (rows[0].waiting > 0) break;
+        assert.ok(Date.now() < deadline, "the tool's commit waits for the route lock");
+        await new Promise((done) => setTimeout(done, 10));
+      }
+      await new Promise((done) => setTimeout(done, 3500));
+      await holder.commit();
+      const reply = await tool;
+      assert.notEqual(reply.result?.isError, true, JSON.stringify(reply));
+      assert.equal(reply.result.structuredContent.changed, true);
+      assert.deepEqual([...new Set((await rowsOf(product.documentId)).map((row) => row.tobacco))], [t2.documentId]);
+    });
+
+    test("reports a failure and writes nothing when the route update at commit fails", async () => {
+      const t1 = await createTobacco("Tool Flush 1", [50]);
+      const t2 = await createTobacco("Tool Flush 2", [50]);
+      const product = await createTobaccoProduct("Tool Flush 50 гр.", t1, 50);
+      const before = await rowsOf(product.documentId);
+      await db.raw(
+        `create or replace function ${routes.FLUSH}() returns trigger language plpgsql as $$ begin raise exception 'route update failed'; end $$`
+      );
+      let reply;
+      try {
+        reply = await call({ productDocumentId: product.documentId, tobaccoDocumentId: t2.documentId });
+      } finally {
+        assert.equal(await routes.installProductRoutes(strapi), true);
+      }
+      assert.equal(reply.result.isError, true, JSON.stringify(reply));
+      assert.match(reply.result.structuredContent.message, /^Nothing was changed: the update failed \(.*route update failed/);
+      assert.deepEqual(await rowsOf(product.documentId), before);
     });
 
     test("every locale the regroup touches is reported, also one where the product has no row", async () => {

@@ -321,6 +321,24 @@ const waitsOn = async (db, pid, event) =>
   (await db.raw("SELECT wait_event FROM pg_stat_activity WHERE pid = ?", [pid])).rows[0]
     ?.wait_event === event;
 
+const commitWaitsForRouteLock = async (db) =>
+  (
+    await db.raw(
+      `SELECT count(*)::int AS waiting FROM pg_stat_activity
+       WHERE wait_event = 'advisory' AND query ILIKE 'COMMIT%' AND datname = current_database()`,
+    )
+  ).rows[0].waiting > 0;
+
+const publishedRows = async (db, documentId, locale) =>
+  Number(
+    (
+      await db("products")
+        .where({ document_id: documentId, locale })
+        .whereNotNull("published_at")
+        .count({ rows: "*" })
+    )[0].rows,
+  );
+
 // Runs `work` in a transaction that stays open until `release` is called.
 const holdOpen = (strapi, work) => {
   let release;
@@ -685,7 +703,7 @@ describe("product routes on Strapi 5 and PostgreSQL", { skip: SKIP_REASON }, () 
     ]);
   });
 
-  test("a snapshot-isolation writer that missed a later catalog commit fails instead of keeping old routes", async () => {
+  test("a snapshot-isolation session that missed a later catalog commit has its COMMIT rejected instead of keeping old routes", async () => {
     const db = app.strapi.db.connection;
     const [stale, fresh] = await db("products")
       .whereIn("composite_id", ["77-007", "77-008"])
@@ -707,6 +725,126 @@ describe("product routes on Strapi 5 and PostgreSQL", { skip: SKIP_REASON }, () 
       await writer.end();
     }
     await assertRoutesMatchFullIndex(app, token, ["77-007", "77-008", "77-old"]);
+  });
+
+  test("a Strapi commit waits for its turn at the route lock past the caller's lock and statement timeouts", async () => {
+    const strapi = app.strapi;
+    const db = strapi.db.connection;
+    const documentId = await catalog.add("520-patient", 520);
+    const holder = await pgClient();
+    let committed = false;
+    try {
+      await holder.query("BEGIN");
+      await holder.query("SELECT pg_advisory_xact_lock($1, 0)", [routes.LOCK_KEY]);
+      const write = strapi.db.transaction(async ({ trx, onCommit }) => {
+        await trx.raw("SET LOCAL lock_timeout = '500ms'");
+        await trx.raw("SET LOCAL statement_timeout = '500ms'");
+        onCommit(() => {
+          committed = true;
+        });
+        await strapi.documents(PRODUCT_UID).unpublish({ documentId, locale: "uk" });
+      });
+      await waitFor(() => commitWaitsForRouteLock(db), "the commit waits for the route lock");
+      await new Promise((resolve) => setTimeout(resolve, 1_000));
+      await holder.query("COMMIT");
+      await write;
+    } finally {
+      await holder.end();
+    }
+    await strapi.db.settleTransactionHooks();
+    assert.equal(await publishedRows(db, documentId, "uk"), 0, "the withdrawal was committed");
+    assert.equal(committed, true);
+    assert.equal(await resolve(app, token, "uk", "520-patient"), null);
+    await assertRoutesMatchFullIndex(app, token, ["520-patient", "520-old"]);
+  });
+
+  test("a route update that fails at commit rejects the Strapi transaction and skips its commit hooks", async () => {
+    const strapi = app.strapi;
+    const db = strapi.db.connection;
+    const withdraw = async (documentId, prepare = async () => {}) => {
+      let committed = false;
+      const outcome = await strapi.db
+        .transaction(async ({ trx, onCommit }) => {
+          await prepare(trx);
+          onCommit(() => {
+            committed = true;
+          });
+          await strapi.documents(PRODUCT_UID).unpublish({ documentId, locale: "uk" });
+        })
+        .then(
+          () => "committed",
+          (error) => error.code,
+        );
+      await strapi.db.settleTransactionHooks();
+      return { outcome, committed, published: await publishedRows(db, documentId, "uk") };
+    };
+    const kept = { committed: false, published: 1 };
+
+    // A snapshot-isolation writer that missed a later catalog commit.
+    const serial = await catalog.add("521-serial", 521);
+    const other = await catalog.add("522-other", 522);
+    const outsider = await pgClient();
+    try {
+      assert.deepEqual(
+        await withdraw(serial, async (trx) => {
+          await trx.raw("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ");
+          await trx.raw("SELECT 1");
+          await outsider.query(
+            "UPDATE products SET published_at = NULL WHERE document_id = $1 AND locale = 'ru'",
+            [other],
+          );
+        }),
+        { outcome: "40001", ...kept },
+        "serialization failure",
+      );
+    } finally {
+      await outsider.end();
+    }
+
+    // A deadlock between the commit and a session that holds the route lock.
+    const locked = await catalog.add("523-deadlock", 523);
+    const [{ id: draftRow }] = await db("products")
+      .where({ document_id: locked, locale: "uk" })
+      .whereNull("published_at")
+      .select("id");
+    const holder = await pgClient();
+    try {
+      await holder.query("BEGIN");
+      await holder.query("SELECT pg_advisory_xact_lock($1, 0)", [routes.LOCK_KEY]);
+      const write = withdraw(locked);
+      await waitFor(() => commitWaitsForRouteLock(db), "the commit waits for the route lock");
+      const blocked = holder.query("UPDATE products SET number_of = number_of WHERE id = $1", [
+        draftRow,
+      ]);
+      assert.deepEqual(await write, { outcome: "40P01", ...kept }, "deadlock");
+      await blocked;
+      await holder.query("COMMIT");
+    } finally {
+      await holder.end();
+    }
+
+    // Any other error of the route update.
+    const failing = await catalog.add("524-failing", 524);
+    await db.raw(
+      `CREATE OR REPLACE FUNCTION ${routes.FLUSH}() RETURNS trigger LANGUAGE plpgsql AS $$
+       BEGIN RAISE EXCEPTION 'route update failed'; END $$`,
+    );
+    try {
+      assert.deepEqual(await withdraw(failing), { outcome: "P0001", ...kept }, "SQL error");
+    } finally {
+      assert.equal(await routes.installProductRoutes(strapi), true);
+    }
+
+    await assertRoutesMatchFullIndex(app, token, [
+      "521-serial",
+      "522-other",
+      "523-deadlock",
+      "524-failing",
+      "521-old",
+      "522-old",
+      "523-old",
+      "524-old",
+    ]);
   });
 
   test("a product publication and a translation that changes its type slug agree in either commit order", async () => {
@@ -907,6 +1045,100 @@ describe("product routes on Strapi 5 and PostgreSQL", { skip: SKIP_REASON }, () 
       "spruce-d",
       compositeId,
     ]);
+  });
+
+  test("a relink and an in-place publication or rename of the same product agree in either commit order", async () => {
+    const strapi = app.strapi;
+    const db = strapi.db.connection;
+    const docs = (kind) => strapi.documents(`api::${kind}.${kind}`);
+    const { coal, hookah } = catalog.records();
+    const brand = (slug) =>
+      docs("brand").create({ status: "published", data: { name: slug, slug } });
+    const type = (slug) =>
+      docs("type").create({
+        locale: "uk",
+        status: "published",
+        data: { name: slug, slug, slugType: slug },
+      });
+    const [kiln, forge, lump, briquette] = [
+      await brand("kiln"),
+      await brand("forge"),
+      await type("lump"),
+      await type("briquette"),
+    ];
+    const publishedId = async (table, { documentId }) =>
+      (await db(table).where({ document_id: documentId }).whereNotNull("published_at").first("id"))
+        .id;
+    const links = {
+      products_category_lnk: ["category_id", await publishedId("categories", coal)],
+      products_brand_lnk: ["brand_id", await publishedId("brands", kiln)],
+      products_type_lnk: ["type_id", await publishedId("types", lump)],
+    };
+    const relinks = [
+      ["products_category_lnk", await publishedId("categories", hookah), ["hookah", "kiln"]],
+      ["products_brand_lnk", await publishedId("brands", forge), ["coal", "lump", "forge"]],
+      ["products_type_lnk", await publishedId("types", briquette), ["coal", "briquette", "kiln"]],
+    ];
+    let number = 540;
+    for (const change of ["publication", "rename"]) {
+      for (const [link, target, path] of relinks) {
+        for (const order of ["product first", "link first"]) {
+          number++;
+          const documentId = await catalog.add(`${number}-race`, number, {
+            shape: {
+              category: coal.documentId,
+              brand: kiln.documentId,
+              type: lump.documentId,
+              product: [{ __component: "products.coal" }],
+            },
+            ru: false,
+            status: "draft",
+          });
+          const [{ id }] = await db("products").where({ document_id: documentId }).select("id");
+          // A published row links to published taxonomy rows.
+          for (const [table, [column, value]] of Object.entries(links)) {
+            await db(table)
+              .where({ product_id: id })
+              .update({ [column]: value });
+          }
+          if (change === "rename") {
+            await db("products").where({ id }).update({ published_at: new Date() });
+          }
+          const compositeId = change === "rename" ? `${number}-renamed` : `${number}-race`;
+          const changer = await pgClient();
+          const relinker = await pgClient();
+          try {
+            await changer.query("BEGIN");
+            await relinker.query("BEGIN");
+            await changer.query(
+              "UPDATE products SET published_at = now(), composite_id = $2 WHERE id = $1",
+              [id, compositeId],
+            );
+            await relinker.query(
+              `UPDATE ${link} SET ${links[link][0]} = $1 WHERE product_id = $2`,
+              [target, id],
+            );
+            const [first, last] =
+              order === "product first" ? [changer, relinker] : [relinker, changer];
+            await first.query("COMMIT");
+            await last.query("COMMIT");
+          } finally {
+            await changer.end();
+            await relinker.end();
+          }
+          const label = `${change}, ${link}, ${order}`;
+          assert.deepEqual(
+            (await resolve(app, token, "uk", compositeId))?.path,
+            [...path, compositeId],
+            label,
+          );
+          await assert.doesNotReject(
+            assertRoutesMatchFullIndex(app, token, [compositeId, `${number}-old`]),
+            label,
+          );
+        }
+      }
+    }
   });
 
   test("two editors' bulk publications of distinct drafts both commit", async () => {

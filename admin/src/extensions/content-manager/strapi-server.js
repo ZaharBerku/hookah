@@ -1,11 +1,11 @@
 "use strict";
 
 const { decodeCloneChoice } = require("../../compatibility/clone-choice.mjs");
+const { DRAFT_VERSION } = require("../../compatibility/draft-version.mjs");
 const { assignmentChecker, ASSIGNMENT_FIELD } = require("../../compatibility/assignment-permissions");
 const { editorReader } = require("../../compatibility/editor-read");
 const { PRODUCT, SET } = require("../../compatibility/rules");
 
-const DRAFT_VERSION = "compatibilityDraftVersion";
 const hasRevision = (model) => model === PRODUCT || model === SET;
 
 module.exports = (plugin) => {

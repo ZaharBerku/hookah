@@ -9,8 +9,9 @@ const { fillMissingStockBase } = require("./api/product/utils/stock");
 const { keepUnpublishedOrders } = require("./api/order/utils/unpublished-orders");
 const { registerStorefrontRefreshRoute } = require("./storefront/admin-route");
 const {
-  installProductRoutes,
   registerProductRouteQuery,
+  startProductRoutes,
+  stopProductRoutes,
 } = require("./storefront/product-routes");
 const { registerStorefrontMcpTool } = require("./storefront/mcp-tool");
 const { registerSetProductTobaccoTool } = require("./api/product/mcp/set-product-tobacco");
@@ -60,6 +61,9 @@ module.exports = {
   async bootstrap({ strapi }) {
     registerStorefrontRefreshRoute(strapi);
     await fillMissingStockBase(strapi);
-    await installProductRoutes(strapi);
+    await startProductRoutes(strapi);
+  },
+  destroy({ strapi }) {
+    stopProductRoutes(strapi);
   },
 };

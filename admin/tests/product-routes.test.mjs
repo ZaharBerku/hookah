@@ -3,7 +3,7 @@ import { createRequire } from "node:module";
 import { after, before, describe, test } from "node:test";
 
 import { CANCELLED } from "./order-fixtures.mjs";
-import { SKIP_REASON, createTestImage, startStrapi } from "./support/strapi.mjs";
+import { SKIP_REASON, adminClient, createTestImage, startStrapi } from "./support/strapi.mjs";
 
 const require = createRequire(import.meta.url);
 const { Client } = require("pg");
@@ -303,6 +303,96 @@ const SYNCED_TABLES = [
   "types",
 ].map((table) => ({ table, triggers: 1 }));
 
+const pgClient = async () => {
+  const client = new Client({ connectionString: process.env.DATABASE_URL });
+  await client.connect();
+  return client;
+};
+
+const waitFor = async (check, message, tries = 250) => {
+  for (let i = 0; i < tries; i++) {
+    if (await check()) return;
+    await new Promise((resolve) => setTimeout(resolve, 20));
+  }
+  assert.fail(message);
+};
+
+const waitsOn = async (db, pid, event) =>
+  (await db.raw("SELECT wait_event FROM pg_stat_activity WHERE pid = ?", [pid])).rows[0]
+    ?.wait_event === event;
+
+// Runs `work` in a transaction that stays open until `release` is called.
+const holdOpen = (strapi, work) => {
+  let release;
+  let worked;
+  const done = new Promise((resolve) => (worked = resolve));
+  const gate = new Promise((resolve) => (release = resolve));
+  const settled = strapi.db.transaction(async () => {
+    const result = await work();
+    worked(result);
+    await gate;
+    return result;
+  });
+  settled.catch(() => worked());
+  return { done, release, settled };
+};
+
+const routeError = async (app, token, compositeId = "77-000") => {
+  const { body } = await graphql(app, token, CATALOG_PATH, ROUTE_QUERY, {
+    locale: "uk",
+    compositeId,
+  });
+  assert.equal(body.data?.productRoute ?? null, null, JSON.stringify(body));
+  return body.errors?.[0]?.message;
+};
+
+// What a database from the release before the route table looks like.
+const dropRouteObjects = async (db) => {
+  for (const { table } of SYNCED_TABLES) await db.raw(`DROP TRIGGER ${routes.SYNC} ON ${table}`);
+  await db.raw(`DROP TABLE ${routes.QUEUE}, ${routes.ROUTES}, ${routes.STATE}`);
+  await db.raw(
+    `DO $$ DECLARE f regprocedure; BEGIN
+       FOR f IN SELECT p.oid::regprocedure FROM pg_proc p WHERE p.proname LIKE 'storefront_product_route%' LOOP
+         EXECUTE 'DROP FUNCTION ' || f;
+       END LOOP;
+     END $$`,
+  );
+};
+
+const enabledTriggers = async (db) =>
+  (
+    await db.raw(
+      `SELECT c.relname AS table, t.tgenabled AS enabled FROM pg_trigger t
+       JOIN pg_class c ON c.oid = t.tgrelid
+       WHERE t.tgname IN (?, ?) AND NOT t.tgisinternal ORDER BY c.relname`,
+      [routes.SYNC, routes.FLUSH],
+    )
+  ).rows;
+
+const orderToken = async (strapi) =>
+  (
+    await strapi.service("admin::api-token-content-api").create({
+      name: `Order writer ${Date.now()}`,
+      type: "custom",
+      lifespan: null,
+      permissions: ["api::order.order.create"],
+    })
+  ).accessKey;
+
+const placeOrder = async (app, key, compositeId) => {
+  const started = performance.now();
+  const { status, body } = await graphql(
+    app,
+    key,
+    "/graphql",
+    "mutation Order($data: OrderInput!) { createOrder(data: $data) { data { id } } }",
+    { data: { name: "Route client", order: [{ compositeId, quantity: 1 }] } },
+  );
+  assert.equal(status, 200, JSON.stringify(body));
+  assert.equal(body.errors, undefined, JSON.stringify(body.errors));
+  return performance.now() - started;
+};
+
 describe("product routes on Strapi 5 and PostgreSQL", { skip: SKIP_REASON }, () => {
   let app;
   let token;
@@ -545,7 +635,7 @@ describe("product routes on Strapi 5 and PostgreSQL", { skip: SKIP_REASON }, () 
     }
   });
 
-  test("concurrent writes to one composite ID settle on its latest winner", async () => {
+  test("writers of one composite ID wait for each other only at commit and settle on its latest winner", async () => {
     const db = app.strapi.db.connection;
     const rows = await db("products")
       .where({ composite_id: "404-shared", locale: "uk" })
@@ -556,30 +646,30 @@ describe("product routes on Strapi 5 and PostgreSQL", { skip: SKIP_REASON }, () 
       rows.map((row) => row.od_id),
       [404, 405, 406],
     );
-    const first = new Client({ connectionString: process.env.DATABASE_URL });
-    const second = new Client({ connectionString: process.env.DATABASE_URL });
-    await first.connect();
-    await second.connect();
+    const first = await pgClient();
+    const second = await pgClient();
+    const committing = await pgClient();
     try {
+      // Stands for another writer's commit in progress.
+      await committing.query("BEGIN");
+      await committing.query("SELECT pg_advisory_xact_lock($1, 0)", [routes.LOCK_KEY]);
       await first.query("BEGIN");
       await first.query("UPDATE products SET published_at = NULL WHERE id = $1", [rows[1].id]);
       await second.query("BEGIN");
-      const waiting = second.query("UPDATE products SET od_id = 4040 WHERE id = $1", [rows[0].id]);
-      let blocked = false;
-      for (let i = 0; i < 100 && !blocked; i++) {
-        const { rows: sessions } = await db.raw(
-          "SELECT count(*)::int AS n FROM pg_stat_activity WHERE wait_event_type = 'Lock' AND wait_event = 'advisory'",
+      await second.query("UPDATE products SET od_id = 4040 WHERE id = $1", [rows[0].id]);
+      const commits = [first.query("COMMIT"), second.query("COMMIT")];
+      for (const client of [first, second]) {
+        await waitFor(
+          () => waitsOn(db, client.processID, "advisory"),
+          "a commit waits for the commit before it",
         );
-        blocked = sessions[0].n > 0;
-        if (!blocked) await new Promise((resolve) => setTimeout(resolve, 20));
       }
-      assert.equal(blocked, true, "the second writer waits for the first one's composite ID");
-      await first.query("COMMIT");
-      await waiting;
-      await second.query("COMMIT");
+      await committing.query("COMMIT");
+      await Promise.all(commits);
     } finally {
       await first.end();
       await second.end();
+      await committing.end();
     }
     assert.deepEqual(await resolve(app, token, "uk", "4040-previous"), {
       match: "number",
@@ -593,6 +683,347 @@ describe("product routes on Strapi 5 and PostgreSQL", { skip: SKIP_REASON }, () 
       "405-previous",
       "4040-x",
     ]);
+  });
+
+  test("a snapshot-isolation writer that missed a later catalog commit fails instead of keeping old routes", async () => {
+    const db = app.strapi.db.connection;
+    const [stale, fresh] = await db("products")
+      .whereIn("composite_id", ["77-007", "77-008"])
+      .where({ locale: "ru" })
+      .whereNotNull("published_at")
+      .orderBy("composite_id")
+      .select("id");
+    const writer = await pgClient();
+    try {
+      await writer.query("BEGIN ISOLATION LEVEL REPEATABLE READ");
+      await writer.query("SELECT 1");
+      await db("products").where({ id: fresh.id }).update({ published_at: null });
+      await writer.query("UPDATE products SET published_at = NULL WHERE id = $1", [stale.id]);
+      await assert.rejects(writer.query("COMMIT"), /could not serialize access/);
+      await writer.query("BEGIN ISOLATION LEVEL REPEATABLE READ");
+      await writer.query("UPDATE products SET published_at = NULL WHERE id = $1", [stale.id]);
+      await writer.query("COMMIT");
+    } finally {
+      await writer.end();
+    }
+    await assertRoutesMatchFullIndex(app, token, ["77-007", "77-008", "77-old"]);
+  });
+
+  test("a product publication and a translation that changes its type slug agree in either commit order", async () => {
+    const strapi = app.strapi;
+    const db = strapi.db.connection;
+    const docs = (kind) => strapi.documents(`api::${kind}.${kind}`);
+    const { coal, image } = catalog.records();
+    const brand = await docs("brand").create({
+      status: "published",
+      data: { name: "Tinder", slug: "tinder" },
+    });
+    for (const [held, slugs] of [
+      ["product", ["grain", "flakes"]],
+      ["type", ["dust", "powder"]],
+    ]) {
+      const [before, after] = slugs;
+      const type = await docs("type").create({
+        locale: "uk",
+        status: "published",
+        data: { name: before, slug: before, slugType: before },
+      });
+      await docs("type").update({
+        documentId: type.documentId,
+        locale: "ru",
+        status: "published",
+        data: { name: `${before} ru`, slugType: before },
+      });
+      // slugType is shared by both locales: publishing the RU edit rewrites the UK row too.
+      await docs("type").update({
+        documentId: type.documentId,
+        locale: "ru",
+        data: { slugType: after },
+      });
+      const publishProduct = () =>
+        docs("product").create({
+          locale: "uk",
+          status: "published",
+          data: {
+            name: `Coal ${after}`,
+            slug: `coal-${after}`,
+            price: 120,
+            likes: 0,
+            numberOf: 3,
+            previewImage: image.id,
+            category: coal.documentId,
+            brand: brand.documentId,
+            type: type.documentId,
+            product: [{ __component: "products.coal" }],
+          },
+        });
+      const publishType = () => docs("type").publish({ documentId: type.documentId, locale: "ru" });
+      const open = holdOpen(strapi, held === "product" ? publishProduct : publishType);
+      await open.done;
+      await (held === "product" ? publishType() : publishProduct());
+      open.release();
+      await open.settled;
+      const [{ composite_id: compositeId }] = await db("products")
+        .where({ name: `Coal ${after}`, locale: "uk" })
+        .whereNotNull("published_at")
+        .select("composite_id");
+      assert.deepEqual(
+        (await resolve(app, token, "uk", compositeId)).path,
+        ["coal", after, "tinder", compositeId],
+        `${held} committed last`,
+      );
+      await assertRoutesMatchFullIndex(app, token, [compositeId]);
+    }
+  });
+
+  test("relinking a product while its new category, brand or type changes agrees in either commit order", async () => {
+    const strapi = app.strapi;
+    const db = strapi.db.connection;
+    const docs = (kind) => strapi.documents(`api::${kind}.${kind}`);
+    const { coal, image } = catalog.records();
+    const brand = await docs("brand").create({
+      status: "published",
+      data: { name: "Spruce", slug: "spruce" },
+    });
+    const type = await docs("type").create({
+      locale: "uk",
+      status: "published",
+      data: { name: "Grit", slug: "grit", slugType: "grit" },
+    });
+    const product = await docs("product").create({
+      locale: "uk",
+      status: "published",
+      data: {
+        name: "Relinked coal",
+        slug: "relinked-coal",
+        price: 100,
+        likes: 0,
+        numberOf: 2,
+        previewImage: image.id,
+        category: coal.documentId,
+        brand: brand.documentId,
+        type: type.documentId,
+        product: [{ __component: "products.coal" }],
+      },
+    });
+    const [{ id: productId, composite_id: compositeId }] = await db("products")
+      .where({ document_id: product.documentId, locale: "uk" })
+      .whereNotNull("published_at")
+      .select("id", "composite_id");
+    const relations = [
+      {
+        kind: "category",
+        table: "categories",
+        link: "products_category_lnk",
+        column: "category_id",
+        field: "name",
+        values: [
+          ["tobacco", "accessory"],
+          ["hookah", "coal"],
+        ],
+      },
+      {
+        kind: "brand",
+        table: "brands",
+        link: "products_brand_lnk",
+        column: "brand_id",
+        field: "slug",
+        values: [
+          ["spruce-a", "spruce-b"],
+          ["spruce-c", "spruce-d"],
+        ],
+      },
+      {
+        kind: "type",
+        table: "types",
+        link: "products_type_lnk",
+        column: "type_id",
+        field: "slug_type",
+        values: [
+          ["grit-a", "grit-b"],
+          ["grit-c", "grit-d"],
+        ],
+      },
+    ];
+    let serial = 0;
+    for (const relation of relations) {
+      for (const [index, held] of ["relink", "edit"].entries()) {
+        const [initial, edited] = relation.values[index];
+        const name = `Target ${++serial}`;
+        const data = {
+          category: { name },
+          brand: { name, slug: `target-${serial}` },
+          type: { name, slug: `target-${serial}`, slugType: `target-${serial}` },
+        }[relation.kind];
+        const created = await docs(relation.kind).create({
+          status: "published",
+          locale: relation.kind === "type" ? "uk" : undefined,
+          data,
+        });
+        const [{ id: target }] = await db(relation.table)
+          .where({ document_id: created.documentId })
+          .whereNotNull("published_at")
+          .select("id");
+        await db(relation.table)
+          .where({ id: target })
+          .update({ [relation.field]: initial });
+        const relinker = await pgClient();
+        const editor = await pgClient();
+        try {
+          await relinker.query("BEGIN");
+          await editor.query("BEGIN");
+          const relink = () =>
+            relinker.query(
+              `UPDATE ${relation.link} SET ${relation.column} = $1 WHERE product_id = $2`,
+              [target, productId],
+            );
+          const edit = () =>
+            editor.query(`UPDATE ${relation.table} SET ${relation.field} = $1 WHERE id = $2`, [
+              edited,
+              target,
+            ]);
+          const [first, second, last] =
+            held === "relink" ? [relink, edit, relinker] : [edit, relink, editor];
+          await first();
+          await second();
+          await (last === relinker ? editor : relinker).query("COMMIT");
+          await last.query("COMMIT");
+        } finally {
+          await relinker.end();
+          await editor.end();
+        }
+        const label = `${relation.kind}, ${held} committed last`;
+        await assert.doesNotReject(assertRoutesMatchFullIndex(app, token, [compositeId]), label);
+        const answer = await resolve(app, token, "uk", compositeId);
+        assert.ok(
+          answer === null || answer.path.includes(edited),
+          `${label}: ${JSON.stringify(answer)}`,
+        );
+      }
+    }
+    assert.deepEqual((await resolve(app, token, "uk", compositeId)).path, [
+      "coal",
+      "grit-d",
+      "spruce-d",
+      compositeId,
+    ]);
+  });
+
+  test("two editors' bulk publications of distinct drafts both commit", async () => {
+    const strapi = app.strapi;
+    const db = strapi.db.connection;
+    const docs = (kind) => strapi.documents(`api::${kind}.${kind}`);
+    const editor = await adminClient(strapi, app.url);
+    const { hookah, image } = catalog.records();
+    const tobacco = await docs("category").create({
+      status: "published",
+      data: { name: "tobacco" },
+    });
+    const selections = [];
+    for (const [category, slug] of [
+      [hookah, "red"],
+      [tobacco, "blue"],
+    ]) {
+      const brand = await docs("brand").create({ status: "published", data: { name: slug, slug } });
+      const documentIds = [];
+      for (let n = 0; n < 32; n++) {
+        const draft = await docs("product").create({
+          locale: "uk",
+          data: {
+            name: `Batch ${slug} ${n}`,
+            slug: `batch-${slug}-${n}`,
+            price: 100,
+            likes: 0,
+            numberOf: 2,
+            previewImage: image.id,
+            category: category.documentId,
+            brand: brand.documentId,
+            product: [{ __component: `products.${category.name}` }],
+          },
+        });
+        documentIds.push(draft.documentId);
+      }
+      selections.push(documentIds);
+    }
+    const publish = (documentIds) =>
+      editor("POST", "/content-manager/collection-types/api::product.product/actions/bulkPublish", {
+        documentIds,
+        locale: "uk",
+      });
+    for (const wave of ["first publication", "republication"]) {
+      const responses = await Promise.all(selections.map(publish));
+      assert.deepEqual(
+        responses.map(({ status, body }) => [status, body.count]),
+        [
+          [200, 32],
+          [200, 32],
+        ],
+        wave,
+      );
+    }
+    const published = await db("products")
+      .whereIn("document_id", selections.flat())
+      .whereNotNull("published_at")
+      .orderBy("id")
+      .select("composite_id", "od_id");
+    assert.equal(published.length, 64);
+    await assertRoutesMatchFullIndex(
+      app,
+      token,
+      published.flatMap((row) => [row.composite_id, `${row.od_id}-old`]),
+    );
+  });
+
+  test("a catalog commit corrects its routes through the composite ID index", async (t) => {
+    const db = app.strapi.db.connection;
+    await db.raw(
+      `INSERT INTO ${routes.ROUTES} (locale, composite_id, od_id, path)
+       SELECT locale, n || '-filler', n, ARRAY['hookah', 'filler', n || '-filler']
+       FROM generate_series(200000, 219999) n, (VALUES ('uk'), ('ru')) l(locale)`,
+    );
+    await db.raw(`ANALYZE ${routes.ROUTES}`);
+    const writer = await pgClient();
+    try {
+      try {
+        await writer.query("LOAD 'auto_explain'");
+      } catch {
+        t.skip("auto_explain is not available on this server");
+        return;
+      }
+      for (const setting of [
+        "auto_explain.log_min_duration = 0",
+        "auto_explain.log_nested_statements = on",
+        "auto_explain.log_analyze = on",
+        "auto_explain.log_buffers = on",
+        "auto_explain.log_level = notice",
+      ])
+        await writer.query(`SET ${setting}`);
+      const plans = [];
+      writer.on("notice", (notice) => plans.push(notice.message));
+      const [{ id }] = await db("products")
+        .where({ composite_id: "77-003", locale: "ru" })
+        .whereNotNull("published_at")
+        .select("id");
+      await writer.query("BEGIN");
+      await writer.query("UPDATE products SET published_at = NULL WHERE id = $1", [id]);
+      await writer.query("COMMIT");
+      const maintenance = plans.filter((plan) => /storefront_product_routes /.test(plan));
+      assert.ok(maintenance.length >= 2, plans.join("\n\n"));
+      for (const plan of maintenance) {
+        assert.doesNotMatch(plan, /Seq Scan on storefront_product_routes/, plan);
+      }
+      assert.ok(
+        maintenance.some((plan) =>
+          /Index (Only )?Scan using storefront_product_routes_exact/.test(plan),
+        ),
+        maintenance.join("\n\n"),
+      );
+    } finally {
+      await writer.end();
+      await db.raw(`DELETE FROM ${routes.ROUTES} WHERE composite_id LIKE '%-filler'`);
+    }
+    assert.equal((await resolve(app, token, "ru", "77-003"))?.match, "number");
+    await assertRoutesMatchFullIndex(app, token, ["77-003", "77-old"]);
   });
 
   test("exact, crowded and unknown lookups read at most one route from each index", async () => {
@@ -635,7 +1066,12 @@ describe("product routes on Strapi 5 and PostgreSQL", { skip: SKIP_REASON }, () 
         );
         assert.match(numeric, /Index Scan using storefront_product_routes_number/);
         assert.match(numeric, /Limit \(actual rows=[01] loops=1\)/, plan);
-        assert.doesNotMatch(plan, /Seq Scan|Sort|Rows Removed by Filter|InitPlan 4/, plan);
+        // The one-row state table may be read either way.
+        assert.doesNotMatch(
+          plan,
+          /Seq Scan on storefront_product_routes |Sort|Rows Removed by Filter|InitPlan 4/,
+          plan,
+        );
       }
     } finally {
       await explain.end();
@@ -643,30 +1079,53 @@ describe("product routes on Strapi 5 and PostgreSQL", { skip: SKIP_REASON }, () 
     }
   });
 
-  test("the route query needs a product reader", async () => {
-    const anonymous = await graphql(app, null, CATALOG_PATH, ROUTE_QUERY, {
-      locale: "uk",
-      compositeId: "77-000",
-    });
+  test("the route query needs the product, category, brand and type read permissions", async () => {
+    const reader = async (permissions) =>
+      (
+        await app.strapi.service("admin::api-token-content-api").create({
+          name: `Reader ${permissions.join(" ")}`,
+          type: "custom",
+          lifespan: null,
+          permissions,
+        })
+      ).accessKey;
+    const ask = (key) =>
+      graphql(app, key, CATALOG_PATH, ROUTE_QUERY, { locale: "uk", compositeId: "77-000" });
+    const anonymous = await ask(null);
     assert.ok(
       anonymous.status === 401 || anonymous.body.errors?.length,
       JSON.stringify(anonymous.body),
     );
     assert.equal(anonymous.body.data?.productRoute ?? null, null);
-    const brandsOnly = (
-      await app.strapi.service("admin::api-token-content-api").create({
-        name: "Brand reader",
-        type: "custom",
-        lifespan: null,
-        permissions: ["api::brand.brand.find"],
-      })
-    ).accessKey;
-    const denied = await graphql(app, brandsOnly, CATALOG_PATH, ROUTE_QUERY, {
+    const productOnly = await reader(["api::product.product.find"]);
+    for (const key of [
+      await reader(["api::brand.brand.find"]),
+      productOnly,
+      await reader(routes.READ_SCOPES.filter((scope) => scope !== "api::type.type.find")),
+    ]) {
+      const denied = await ask(key);
+      assert.match(
+        denied.body.errors?.[0]?.message ?? "",
+        /Forbidden/i,
+        JSON.stringify(denied.body),
+      );
+      assert.equal(denied.body.data?.productRoute ?? null, null);
+    }
+    // The published list the storefront used before also withheld these fields from that reader.
+    const list = await graphql(app, productOnly, CATALOG_PATH, LIST_QUERY, {
       locale: "uk",
-      compositeId: "77-000",
+      page: 1,
     });
-    assert.match(denied.body.errors?.[0]?.message ?? "", /Forbidden/i, JSON.stringify(denied.body));
-    assert.equal(denied.body.data?.productRoute ?? null, null);
+    assert.match(
+      list.body.errors?.[0]?.message ?? "",
+      /Forbidden/i,
+      JSON.stringify(list.body.errors),
+    );
+    for (const key of [token, await reader(routes.READ_SCOPES)]) {
+      const allowed = await ask(key);
+      assert.equal(allowed.body.errors, undefined, JSON.stringify(allowed.body.errors));
+      assert.equal(allowed.body.data.productRoute.exact.compositeId, "77-000");
+    }
   });
 });
 
@@ -681,7 +1140,7 @@ const dropDatabase = async (url) => {
 };
 
 describe("product route installation", { skip: SKIP_REASON }, () => {
-  test("each boot builds, repairs and keeps one trigger per table; a missing table is an error", async () => {
+  test("boots build, verify and repair the routes without catalog table locks; missing routes are reported", async () => {
     const first = await startStrapi({
       name: "product_route_boot",
       listen: true,
@@ -707,28 +1166,14 @@ describe("product route installation", { skip: SKIP_REASON }, () => {
 
       // A database from the previous release: the catalog changes with no route table or triggers.
       await createCatalog(first.strapi).seed();
-      await db.raw(`DROP TABLE ${routes.ROUTES}, ${routes.STATE}`);
-      for (const { table } of SYNCED_TABLES)
-        await db.raw(`DROP TRIGGER ${routes.SYNC} ON ${table}`);
-      await db.raw(
-        `DO $$ DECLARE f regprocedure; BEGIN
-           FOR f IN SELECT p.oid::regprocedure FROM pg_proc p WHERE p.proname LIKE 'storefront_product_route%' LOOP
-             EXECUTE 'DROP FUNCTION ' || f;
-           END LOOP;
-         END $$`,
-      );
+      await dropRouteObjects(db);
       await db("products")
         .where({ composite_id: "702-oak", locale: "uk" })
         .update({ published_at: null });
       await db("products")
         .where({ composite_id: "808-present" })
         .update({ composite_id: "808-renamed" });
-      const missing = await graphql(first, token, CATALOG_PATH, ROUTE_QUERY, {
-        locale: "uk",
-        compositeId: "77-000",
-      });
-      assert.ok(missing.body.errors?.length, JSON.stringify(missing.body));
-      assert.equal(missing.body.data?.productRoute ?? null, null);
+      assert.equal(await routeError(first, token), "Product routes are not ready");
       firstRunning = false;
       await first.strapi.destroy();
 
@@ -742,42 +1187,63 @@ describe("product route installation", { skip: SKIP_REASON }, () => {
            VALUES ('uk', '990-unknown', 990, ARRAY['hookah', 'ember', '990-unknown'])`,
         );
         await next.db.raw(`DELETE FROM ${routes.ROUTES} WHERE composite_id = '77-005'`);
+        await next.db.raw(`ALTER TABLE types DISABLE TRIGGER ${routes.SYNC}`);
         await next.app.stop();
       }
       const last = await boot("product_route_repaired");
       assert.deepEqual(await syncTriggers(last.db), SYNCED_TABLES);
+      assert.ok((await enabledTriggers(last.db)).every(({ enabled }) => enabled === "O"));
       await assertRoutesMatchFullIndex(last.app, last.token);
 
+      // A routine install takes no lock that catalog writers or their commits hold, and rewrites no
+      // correct route.
+      const before = await routeRows(last.db);
+      const writer = new Client({ connectionString: url });
+      await writer.connect();
+      try {
+        await writer.query("BEGIN");
+        await writer.query(
+          "LOCK TABLE products, products_type_lnk, types IN SHARE ROW EXCLUSIVE MODE",
+        );
+        await writer.query("SELECT pg_advisory_xact_lock($1, 0)", [routes.LOCK_KEY]);
+        assert.equal(await routes.installProductRoutes(last.app.strapi), true);
+        await writer.query("COMMIT");
+      } finally {
+        await writer.end();
+      }
+      assert.deepEqual(await routeRows(last.db), before);
+
       await last.db(routes.STATE).update({ version: routes.VERSION + 1 });
-      const outdated = await graphql(last.app, last.token, CATALOG_PATH, ROUTE_QUERY, {
-        locale: "uk",
-        compositeId: "77-000",
-      });
-      assert.ok(outdated.body.errors?.length, JSON.stringify(outdated.body));
+      assert.equal(await routeError(last.app, last.token), "Product routes are not ready");
       assert.equal(await routes.installProductRoutes(last.app.strapi), true);
       assert.equal((await resolve(last.app, last.token, "uk", "77-000")).compositeId, "77-000");
 
-      // A rebuild that cannot lock the catalog gives up and keeps the routes and triggers.
-      const before = await routeRows(last.db);
+      // A repair that cannot start in time gives up and leaves the current routes in service.
+      await last.db.raw(`ALTER TABLE types DISABLE TRIGGER ${routes.SYNC}`);
+      await last.db.raw(`DELETE FROM ${routes.ROUTES} WHERE composite_id = '77-006'`);
+      const routesBefore = await routeRows(last.db);
       const logged = [];
       const log = last.app.strapi.log.error;
       last.app.strapi.log.error = (message) => logged.push(message);
-      const blocker = new Client({ connectionString: url });
-      await blocker.connect();
+      const committing = new Client({ connectionString: url });
+      await committing.connect();
       try {
-        await blocker.query("BEGIN");
-        await blocker.query("LOCK TABLE products_type_lnk IN SHARE MODE");
+        await committing.query("BEGIN");
+        await committing.query("SELECT pg_advisory_xact_lock($1, 0)", [routes.LOCK_KEY]);
         assert.equal(await routes.installProductRoutes(last.app.strapi), false);
-        await blocker.query("COMMIT");
+        assert.equal((await resolve(last.app, last.token, "uk", "77-000")).compositeId, "77-000");
+        await committing.query("COMMIT");
       } finally {
         last.app.strapi.log.error = log;
-        await blocker.end();
+        await committing.end();
       }
       assert.deepEqual(logged, [
         "Product routes were not rebuilt: canceling statement due to lock timeout",
       ]);
-      assert.deepEqual(await routeRows(last.db), before);
-      assert.deepEqual(await syncTriggers(last.db), SYNCED_TABLES);
+      assert.deepEqual(await routeRows(last.db), routesBefore);
+      assert.ok((await enabledTriggers(last.db)).every(({ enabled }) => enabled === "O"));
+      assert.equal(await routes.installProductRoutes(last.app.strapi), true);
+      await assertRoutesMatchFullIndex(last.app, last.token, ["77-006", "77-old"]);
       await last
         .db("products")
         .where({ composite_id: "501-archive", locale: "ru" })
@@ -790,16 +1256,65 @@ describe("product route installation", { skip: SKIP_REASON }, () => {
         .db("products")
         .where({ composite_id: "501-present", locale: "uk" })
         .update({ od_id: 503 });
-      const dropped = await graphql(last.app, last.token, CATALOG_PATH, ROUTE_QUERY, {
-        locale: "uk",
-        compositeId: "503-x",
-      });
-      assert.ok(dropped.body.errors?.length, JSON.stringify(dropped.body));
+      assert.equal(await routeError(last.app, last.token, "503-x"), "Product routes are not ready");
       assert.equal(await routes.installProductRoutes(last.app.strapi), true);
       await assertRoutesMatchFullIndex(last.app, last.token, ["501-present", "501-old", "503-x"]);
     } finally {
       if (firstRunning) await first.strapi.destroy().catch(() => {});
       for (const app of boots) await app.stop().catch(() => {});
+      await dropDatabase(url);
+    }
+  });
+
+  test("a first boot behind an open catalog edit leaves orders alone and becomes ready by itself", async () => {
+    const previous = await startStrapi({
+      name: "product_route_contended",
+      env: { STOREFRONT_REVALIDATE_URL: "" },
+    });
+    const url = process.env.DATABASE_URL;
+    let previousRunning = true;
+    let app;
+    const editor = new Client({ connectionString: url });
+    await editor.connect();
+    try {
+      const catalog = createCatalog(previous.strapi);
+      await catalog.setUp();
+      await catalog.add("31-first", 31, { shape: catalog.records().typed });
+      await dropRouteObjects(previous.strapi.db.connection);
+      previousRunning = false;
+      await previous.strapi.destroy();
+
+      // An editor's draft save of a type, not yet committed.
+      await editor.query("BEGIN");
+      await editor.query("UPDATE types SET name = name || ' draft' WHERE published_at IS NULL");
+      app = await startStrapi({
+        name: "product_route_contended_boot",
+        listen: true,
+        env: { DATABASE_URL: url, STOREFRONT_REVALIDATE_URL: "" },
+      });
+      const token = await readerToken(app.strapi);
+      assert.equal(await routeError(app, token, "31-first"), "Product routes are not ready");
+      const orderMs = await placeOrder(app, await orderToken(app.strapi), "31-first");
+      assert.ok(orderMs < 1_000, `the order took ${orderMs} ms`);
+      await editor.query("COMMIT");
+      await waitFor(async () => {
+        const { body } = await graphql(app, token, CATALOG_PATH, ROUTE_QUERY, {
+          locale: "uk",
+          compositeId: "31-first",
+        });
+        return !body.errors;
+      }, "the routes became ready without a restart");
+      assert.deepEqual(await resolve(app, token, "uk", "31-old"), {
+        match: "number",
+        compositeId: "31-first",
+        number: 31,
+        path: ["coal", "pieces", "cedar", "31-first"],
+      });
+      assert.deepEqual(await syncTriggers(app.strapi.db.connection), SYNCED_TABLES);
+    } finally {
+      await editor.end();
+      if (previousRunning) await previous.strapi.destroy().catch(() => {});
+      await app?.stop().catch(() => {});
       await dropDatabase(url);
     }
   });
@@ -834,5 +1349,58 @@ describe("product route installation", { skip: SKIP_REASON }, () => {
     } finally {
       await app.stop();
     }
+  });
+});
+
+describe("product routes on SQLite", () => {
+  let app;
+  let token;
+  let ids;
+
+  before(async () => {
+    app = await startStrapi({
+      name: "product_routes_sqlite",
+      listen: true,
+      serverUrl: null,
+      env: { STOREFRONT_REVALIDATE_URL: "" },
+    });
+    token = await readerToken(app.strapi);
+    ids = await createCatalog(app.strapi).seed();
+  });
+
+  after(async () => {
+    await app?.stop();
+  });
+
+  test("lookups read the published catalog and match the former full index", async () => {
+    assert.equal(app.dialect, "sqlite");
+    assert.equal(await routes.installProductRoutes(app.strapi), true);
+    await assertRoutesMatchFullIndex(app, token);
+    assert.deepEqual(await lookup(app, token, "uk", "808"), {
+      exact: { compositeId: "808", number: 809, path: ["hookah", "ember", "808"] },
+      byNumber: {
+        compositeId: "808-present",
+        number: 808,
+        path: ["coal", "pieces", "cedar", "808-present"],
+      },
+    });
+    assert.equal((await resolve(app, token, "ru", "77-old")).compositeId, "77-009");
+    const products = app.strapi.documents(PRODUCT_UID);
+    await products.unpublish({ documentId: ids.amber, locale: "ru" });
+    await app.strapi.db
+      .connection("products")
+      .where({ document_id: ids.legacy })
+      .update({ composite_id: "808-renamed" });
+    await assertRoutesMatchFullIndex(app, token, [
+      "701-amber",
+      "701-old",
+      "808-present",
+      "808-renamed",
+    ]);
+    const denied = await graphql(app, null, CATALOG_PATH, ROUTE_QUERY, {
+      locale: "uk",
+      compositeId: "77-000",
+    });
+    assert.equal(denied.body.data?.productRoute ?? null, null);
   });
 });

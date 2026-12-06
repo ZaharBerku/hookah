@@ -17,6 +17,7 @@ import { getProductPath } from "@/utils/seo/productPath";
 
 export const dynamic = "force-static";
 export const revalidate = false;
+export const maxDuration = 45;
 export const generateStaticParams = () => [];
 
 export default async function HookahProduct({

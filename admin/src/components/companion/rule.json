@@ -6,8 +6,12 @@
   },
   "options": {},
   "attributes": {
+    "title": {
+      "type": "string"
+    },
     "kind": {
-      "type": "string",
+      "type": "customField",
+      "customField": "global::companion-kind",
       "required": true,
       "regex": "^(hookah-full|hookah-shaft|tobacco|coal|accessory:[^\\s/\\\\%?#]+)$"
     },

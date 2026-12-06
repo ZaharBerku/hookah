@@ -2,7 +2,7 @@
 
 const { errors } = require("@strapi/utils");
 const { refreshStorefrontCoalesced } = require("../storefront/refresh");
-const { COMPANIONS, MAX_COMPANIONS, kindTypeSlug } = require("./kind");
+const { COMPANIONS, MAX_COMPANIONS, LIST_TITLE, kindTypeSlug, kindLabel, accessoryTypeNames } = require("./kind");
 
 const writes = new Set(["create", "update", "publish", "unpublish", "delete", "discardDraft"]);
 
@@ -33,6 +33,17 @@ async function validateRules(strapi, rules) {
   }
 }
 
+async function writeTitles(strapi, row) {
+  const typeNames = await accessoryTypeNames(strapi);
+  for (const rule of row.rules ?? []) {
+    const title = kindLabel(rule.kind, typeNames);
+    if (rule.title !== title)
+      await strapi.db.query("companion.rule").update({ where: { id: rule.id }, data: { title } });
+  }
+  if (row.title !== LIST_TITLE)
+    await strapi.db.query(COMPANIONS).update({ where: { id: row.id }, data: { title: LIST_TITLE } });
+}
+
 const companionMiddleware = (strapi) => async (context, next) => {
   const { uid, action } = context;
   if (uid !== COMPANIONS || !writes.has(action)) return next();
@@ -58,6 +69,7 @@ const companionMiddleware = (strapi) => async (context, next) => {
       });
       if (!row) continue;
       await validateRules(strapi, row.rules ?? []);
+      await writeTitles(strapi, row);
       if (row.publishedAt) published = true;
     }
     if (published && action !== "discardDraft") refresh();

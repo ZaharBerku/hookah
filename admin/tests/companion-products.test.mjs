@@ -339,6 +339,41 @@ describe("companion products on PostgreSQL", { skip: SKIP_REASON }, () => {
     assert.match(JSON.stringify(tooMany.body), /at most 6/);
   });
 
+  test("the editor names the list and each rule and offers kinds by name", async () => {
+    const a = await createProduct("Label A");
+    const path = "/content-manager/single-types/" + COMPANIONS;
+    const saved = await admin("PUT", path, {
+      rules: [
+        { kind: "hookah-full", products: picks([a.documentId]) },
+        { kind: "accessory:kolbi", products: picks([a.documentId]) },
+      ],
+    });
+    assert.equal(saved.status, 200, JSON.stringify(saved.body));
+    const opened = (await admin("GET", path)).body.data;
+    assert.equal(opened.title, "Супутні товари");
+    assert.deepEqual(
+      opened.rules.map((rule) => rule.title),
+      ["Кальян (повний комплект)", "Аксесуар: kolbi"]
+    );
+    const kinds = await admin("GET", "/companions/kinds");
+    assert.equal(kinds.status, 200);
+    const values = kinds.body.data.map((option) => option.value);
+    assert.deepEqual(values.slice(0, 4), ["hookah-full", "hookah-shaft", "tobacco", "coal"]);
+    assert.ok(kinds.body.data.some((o) => o.value === "accessory:kolbi" && o.label === "Аксесуар: kolbi"));
+    assert.ok(!values.includes("accessory:kokos"));
+    const anonymous = await fetch(url + "/companions/kinds");
+    assert.equal(anonymous.status, 401);
+    const list = (await admin("GET", "/content-manager/content-types/" + COMPANIONS + "/configuration")).body.data;
+    assert.equal(list.contentType.settings.mainField, "title");
+    assert.equal(list.contentType.metadatas.title.edit.editable, false);
+    const rule = list.components["companion.rule"];
+    assert.equal(rule.settings.mainField, "title");
+    assert.equal(rule.metadatas.kind.edit.label, "Вид товару");
+    const init = (await admin("GET", "/content-manager/init")).body.data;
+    const component = init.components.find((entry) => entry.uid === "companion.rule");
+    assert.equal(component.attributes.kind.customField, "global::companion-kind");
+  });
+
   test("the companion picker finds Swipe mixes and compatibility pickers do not", async () => {
     const swipe = await createProduct("Swipe Picker Mix", "tobacco");
     const tongs = await createProduct("Swipe Picker Tongs");

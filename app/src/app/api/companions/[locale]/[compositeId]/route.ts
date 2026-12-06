@@ -13,7 +13,8 @@ export async function GET(
   { params }: { params: { locale: string; compositeId: string } }
 ) {
   const { locale, compositeId } = params;
-  if (!isSupportedLocale(locale) || parseOdId(compositeId) === undefined) {
+  const sourceOdId = parseOdId(compositeId);
+  if (!isSupportedLocale(locale) || sourceOdId === undefined) {
     return NextResponse.json({ items: [] }, { status: 400 });
   }
   const lang = locale as "uk" | "ru";
@@ -36,13 +37,21 @@ export async function GET(
   ];
   const seen = new Set<string>();
   const items = candidates
-    .filter((item) => !seen.has(item.compositeId) && seen.add(item.compositeId))
+    .filter(
+      (item) =>
+        item.price > 0 &&
+        parseOdId(item.compositeId) !== sourceOdId &&
+        !seen.has(item.compositeId) &&
+        seen.add(item.compositeId)
+    )
     .slice(0, MAX_ITEMS);
   return NextResponse.json(
     { items },
     {
       headers: {
-        "Cache-Control": "public, s-maxage=300, stale-while-revalidate=600"
+        "Cache-Control": items.length
+          ? "public, s-maxage=300, stale-while-revalidate=600"
+          : "no-store"
       }
     }
   );

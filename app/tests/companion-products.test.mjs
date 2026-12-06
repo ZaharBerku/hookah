@@ -72,8 +72,13 @@ test("returns [] when the query times out", async () => {
   log.mock.restore();
 });
 
-const { selectCompanions } = createLoader({})(`${src}lib/companionSelection.ts`);
-const companion = (compositeId) => ({ ...row({ compositeId }), href: `/uk/x/${compositeId}` });
+const { selectCompanions } = createLoader({})(
+  `${src}lib/companionSelection.ts`
+);
+const companion = (compositeId) => ({
+  ...row({ compositeId }),
+  href: `/uk/x/${compositeId}`
+});
 
 test("selectCompanions excludes compatible parts", () => {
   const items = ["a", "b", "c", "d", "e"].map(companion);
@@ -94,10 +99,17 @@ test("selectCompanions caps at 4", () => {
 test("messages have both locales", () => {
   for (const locale of ["uk", "ru"]) {
     const messages = JSON.parse(
-      readFileSync(new URL(`../messages/${locale}.json`, import.meta.url), "utf8")
+      readFileSync(
+        new URL(`../messages/${locale}.json`, import.meta.url),
+        "utf8"
+      )
     );
     for (const key of ["heading", "add", "added"]) {
-      assert.equal(typeof messages.CompanionProducts?.[key], "string", `${locale} ${key}`);
+      assert.equal(
+        typeof messages.CompanionProducts?.[key],
+        "string",
+        `${locale} ${key}`
+      );
       assert.ok(messages.CompanionProducts[key].length > 0);
     }
     assert.match(messages.CompanionProducts.add, /\{name\}/);
@@ -141,7 +153,9 @@ test("route orders compatible parts before companions and dedupes", async () => 
   const { GET } = loadRoute({
     asked,
     parts: [part("1-a"), part("2-b", false), part("3-c")],
-    companions: ["3-c", "4-d", "5-e", "6-f", "7-g", "8-h", "9-i", "10-j"].map(companion)
+    companions: ["3-c", "4-d", "5-e", "6-f", "7-g", "8-h", "9-i", "10-j"].map(
+      companion
+    )
   });
   const response = await callRoute(GET, "uk", "443-cola");
   assert.equal(response.status, 200);
@@ -191,7 +205,11 @@ test("compatible parts carry price and discount", async () => {
         data: {
           compatibleParts: [
             {
-              ...row({ category: "hookah", brandSlug: "x", compositeId: "5-y" }),
+              ...row({
+                category: "hookah",
+                brandSlug: "x",
+                compositeId: "5-y"
+              }),
               fit: "32 mm",
               inStock: false,
               discount: 5
@@ -206,4 +224,40 @@ test("compatible parts carry price and discount", async () => {
   assert.equal(result.price, 250);
   assert.equal(result.discount, 5);
   assert.equal(result.inStock, false);
+});
+
+test("route drops items priced at zero or below", async () => {
+  const { GET } = loadRoute({
+    parts: [{ ...part("1-a"), price: 0 }, part("2-b")],
+    companions: [
+      { ...companion("3-c"), price: 0 },
+      { ...companion("4-d"), price: -5 },
+      companion("5-e")
+    ]
+  });
+  const { items } = await (await callRoute(GET, "uk", "443-cola")).json();
+  assert.deepEqual(
+    items.map((item) => item.compositeId),
+    ["2-b", "5-e"]
+  );
+});
+
+test("route drops the source product", async () => {
+  const { GET } = loadRoute({
+    parts: [part("443-cola"), part("2-b")],
+    companions: [companion("443-old-name"), companion("5-e")]
+  });
+  const { items } = await (await callRoute(GET, "uk", "443-cola")).json();
+  assert.deepEqual(
+    items.map((item) => item.compositeId),
+    ["2-b", "5-e"]
+  );
+});
+
+test("route sends no-store for an empty answer", async () => {
+  const { GET } = loadRoute({ parts: [part("1-a", false)], companions: [] });
+  const response = await callRoute(GET, "uk", "443-cola");
+  assert.equal(response.status, 200);
+  assert.equal(response.headers.get("cache-control"), "no-store");
+  assert.deepEqual(await response.json(), { items: [] });
 });

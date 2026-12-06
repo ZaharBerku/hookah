@@ -17,8 +17,7 @@
   },
   "attributes": {
     "title": {
-      "type": "string",
-      "default": "Супутні товари"
+      "type": "string"
     },
     "rules": {
       "type": "component",

@@ -33,14 +33,22 @@ function kindTypeSlug(kind) {
 async function accessoryTypeNames(strapi) {
   const rows = await strapi.db.query("api::type.type").findMany({
     where: {
-      locale: "uk",
       slugType: { $notNull: true },
       $or: [{ categories: { name: "accessory" } }, { products: { category: { name: "accessory" } } }],
     },
-    select: ["slugType", "name"],
-    orderBy: { name: "asc" },
+    select: ["slugType", "name", "locale", "publishedAt"],
   });
-  return new Map(rows.map((row) => [row.slugType, row.name || row.slugType]));
+  const rank = (row) => (row.locale === "uk" ? 2 : 0) + (row.publishedAt ? 1 : 0);
+  const best = new Map();
+  for (const row of rows) {
+    const current = best.get(row.slugType);
+    if (!current || rank(row) > rank(current)) best.set(row.slugType, row);
+  }
+  return new Map(
+    [...best.values()]
+      .map((row) => [row.slugType, row.name || row.slugType])
+      .sort(([, a], [, b]) => a.localeCompare(b, "uk"))
+  );
 }
 
 function kindLabel(kind, typeNames) {

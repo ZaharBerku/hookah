@@ -966,8 +966,7 @@ export interface ApiCompanionProductsCompanionProducts
       Schema.Attribute.Private;
     publishedAt: Schema.Attribute.DateTime;
     rules: Schema.Attribute.Component<'companion.rule', true>;
-    title: Schema.Attribute.String &
-      Schema.Attribute.DefaultTo<'\u0421\u0443\u043F\u0443\u0442\u043D\u0456 \u0442\u043E\u0432\u0430\u0440\u0438'>;
+    title: Schema.Attribute.String;
     updatedAt: Schema.Attribute.DateTime;
     updatedBy: Schema.Attribute.Relation<'oneToOne', 'admin::user'> &
       Schema.Attribute.Private;

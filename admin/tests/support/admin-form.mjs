@@ -25,6 +25,7 @@ export const adminForm = (strapi, uid, document, changes = {}) => {
     if (document[name] === null || document[name] === undefined) continue;
     form[name] = document[name];
   }
+  if (document.compatibilityDraftVersion) form.compatibilityDraftVersion = document.compatibilityDraftVersion;
   return { ...form, ...changes };
 };
 

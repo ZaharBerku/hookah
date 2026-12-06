@@ -214,6 +214,7 @@ describe("compatible parts on PostgreSQL", { skip: SKIP_REASON }, () => {
     const valid = await sets().create({ data: { name: "Other", items: [item(target)] } });
     const bulk = await admin("POST", cm + SET + "/actions/bulkPublish", {
       documentIds: [valid.documentId, documentId],
+      compatibilityDraftVersions: [valid, create.body.data].map(({ documentId, updatedAt }) => ({ documentId, updatedAt })),
     });
     assert.equal(bulk.status, 400, JSON.stringify(bulk.body));
     assert.equal(await sets().findOne({ documentId: valid.documentId, status: "published" }), null);
@@ -974,6 +975,110 @@ describe("compatible parts on PostgreSQL", { skip: SKIP_REASON }, () => {
     const source = await products().findOne({ documentId, locale: "uk" });
     assert.equal(source.name, "Translation source");
     assert.equal(source.compatibilitySetRef, null);
+  });
+
+  test("a translator saves an incomplete draft with its inherited assignment and publication still requires a category", async () => {
+    const source = await createProduct("Assigned source");
+    const set = await sets().create({ data: { name: "Inherited selection" } });
+    await assign(source, set);
+    const key = await token(false, ["uk", "ru"], (grant) => grant.action.endsWith(".read") ? grant : {
+      ...grant, properties: { locales: ["ru"], fields: ["name", "slug", "product"] },
+    });
+    const saved = await call(key, "update_product", {
+      documentId: source.documentId, locale: "ru", data: {
+        name: "Partial translation", slug: "partial-translation", product: [{ __component: "products.accessory" }],
+      },
+    });
+    assert.ok(saved.structuredContent?.data, JSON.stringify(saved));
+    const ru = { documentId: source.documentId, locale: "ru" };
+    const draft = await products().findOne({ ...ru, populate: ["category"] });
+    assert.equal(draft.compatibilitySetRef, set.documentId);
+    assert.equal(draft.category, null);
+    await products().publish({ documentId: source.documentId, locale: "uk" });
+    const part = await createProduct("Partial translation spare");
+    await sets().update({ documentId: set.documentId, status: "published", data: { items: [item(part)] } });
+    await assert.rejects(products().publish(ru), { name: "ValidationError" });
+    assert.equal(await products().findOne({ ...ru, status: "published" }), null);
+    assert.equal((await products().findOne({ documentId: source.documentId, status: "published" })).name, source.name);
+    await products().update({ ...ru, data: { category: categories.accessory } });
+    await products().publish(ru);
+    assert.equal((await products().findOne({ ...ru, status: "published" })).name, draft.name);
+  });
+
+  test("Content Manager saves a first translation with only its localized field grants", async () => {
+    const source = await createProduct("Native translator source");
+    const set = await sets().create({ data: { name: "Native inherited selection" } });
+    await assign(source, set);
+    const roles = strapi.service("admin::role");
+    const role = await roles.create({ name: "Localized fields only" });
+    const superAdmin = await roles.getSuperAdmin();
+    const grants = await strapi.db.query("admin::permission").findMany({ where: { role: superAdmin.id, subject: PRODUCT } });
+    await roles.assignPermissions(role.id, grants.filter(({ action }) => /explorer\.(read|create|update)$/.test(action))
+      .map(({ action, subject }) => ({
+        action, subject, conditions: [], properties: { locales: ["ru"], fields: ["name", "slug", "product"] },
+      })));
+    const translator = await adminClient(strapi, url, { role: role.id });
+    const path = cm + PRODUCT + "/" + source.documentId + "?locale=ru";
+    const saved = await translator("PUT", path, {
+      compatibilityDraftVersion: { missing: true }, name: "Native RU", slug: "native-ru",
+      product: [{ __component: "products.accessory" }],
+    });
+    assert.equal(saved.status, 200, JSON.stringify(saved.body));
+    assert.equal(saved.body.data.name, "Native RU");
+    assert.equal(saved.body.data.compatibilitySetRef, undefined);
+    assert.equal((await products().findOne({ documentId: source.documentId, locale: "ru" })).compatibilitySetRef, set.documentId);
+    assert.equal((await products().findOne({ documentId: source.documentId, locale: "uk" })).name, source.name);
+  });
+
+  test("catalog and Content Manager respect shared-field grants when publishing or replacing drafts", async () => {
+    const source = await createProduct("Publisher source");
+    await translate(source, "accessory");
+    const set = await sets().create({ data: { name: "Pending publication" } });
+    const { documentId } = source;
+    const roleService = strapi.service("admin::role");
+    const superAdmin = await roleService.getSuperAdmin();
+    const role = await roleService.create({ name: "Single locale publisher" });
+    const grants = await strapi.db.query("admin::permission").findMany({ where: { role: superAdmin.id, subject: PRODUCT } });
+    const permissions = grants.filter(({ action }) => /explorer\.(read|create|update|publish)$/.test(action))
+      .map(({ action, subject, properties }) => ({ action, subject, conditions: [], properties: { ...properties, locales: ["uk"] } }));
+    await roleService.assignPermissions(role.id, permissions);
+    const editor = await adminClient(strapi, url, { role: role.id });
+    const owner = await strapi.db.query("admin::user").findOne({ where: { roles: superAdmin.id }, populate: ["roles"] });
+    const { accessKey } = await strapi.service("admin::api-token-admin").create({
+      name: "Single locale publisher", lifespan: null, adminPermissions: permissions,
+    }, owner);
+    const args = { documentId, locale: "uk" };
+    const tool = (name, extra = {}) => call(accessKey, name, { ...args, ...extra });
+    assert.ok((await tool("publish_product")).structuredContent);
+    const path = cm + PRODUCT + "/" + documentId + "/actions/";
+    await assign(source, set);
+    for (const [action, name, extra] of [
+      ["publish", "publish_product", {}],
+      ["discard", "discard_product_draft", {}],
+      ["unpublish", "unpublish_product", { discardDraft: true }],
+    ]) {
+      assert.equal((await editor("POST", path + action + "?locale=uk", extra)).status, 403, action);
+      assert.match(JSON.stringify(await tool(name, extra)), /Forbidden access/, name);
+    }
+    for (const locale of ["uk", "ru"]) {
+      assert.equal((await products().findOne({ documentId, locale })).compatibilitySetRef, set.documentId);
+      assert.equal((await products().findOne({ documentId, locale, status: "published" })).compatibilitySetRef, null);
+    }
+    const opened = await admin("GET", cm + PRODUCT + "/" + documentId + "?locale=uk");
+    const allowed = await admin("POST", path + "discard?locale=uk", {
+      compatibilityDraftVersion: opened.body.data.compatibilityDraftVersion,
+    });
+    assert.equal(allowed.status, 200);
+    const translated = await products().findOne({ documentId, locale: "ru" });
+    assert.equal(translated.name, source.name + " RU");
+    assert.equal(translated.compatibilitySetRef, null);
+    await products().update({ ...args, data: { descriptions: "Local text only" } });
+    assert.ok((await tool("discard_product_draft")).structuredContent);
+    await assign(source, set);
+    assert.ok((await tool("unpublish_product", { discardDraft: false })).structuredContent);
+    assert.equal(await products().findOne({ ...args, status: "published" }), null);
+    assert.equal((await products().findOne({ documentId, locale: "ru", status: "published" })).compatibilitySetRef, null);
+    assert.equal((await products().findOne({ ...args })).compatibilitySetRef, set.documentId);
   });
 
   test("an importer can add a translation without ref and assign it with Update afterwards", async () => {

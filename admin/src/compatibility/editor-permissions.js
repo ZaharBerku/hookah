@@ -16,9 +16,9 @@ async function checkProductAction(strapi, state, { action, params }, before) {
   const locale = params.locale ?? (await strapi.localization.getDefaultLocale());
   const drafts = before.filter((row) => !row.publishedAt);
   const live = before.filter((row) => row.publishedAt);
-  const pendingPublication = drafts.find(
+  const pendingAssignment = drafts.find(
     (draft) =>
-      (locale === "*" || draft.locale === locale) &&
+      (locale === "*" || [].concat(locale).includes(draft.locale)) &&
       live.some((row) => row.locale === draft.locale && row[field] !== draft[field])
   );
   const creating = action === "create" || action === "clone";
@@ -37,16 +37,18 @@ async function checkProductAction(strapi, state, { action, params }, before) {
         throw new errors.ValidationError("Choose an available compatibility set.");
     }
   }
-  if (action === "publish" && pendingPublication) {
+  if (!pendingAssignment || !["publish", "discardDraft"].includes(action)) return;
+  if (action === "publish") {
     const checker = assignmentChecker(strapi, state.userAbility);
     const subjects = await catalogDrafts(strapi, params.documentId, checker, "publish");
     if (subjects.some((row) => !checker.can.publish(row))) throw new errors.ForbiddenError();
-    await checkCatalogWrite(strapi, state, {
-      documentId: params.documentId,
-      locale: pendingPublication.locale,
-      data: { [field]: pendingPublication[field] },
-    });
   }
+  const restoring = live.find(row => row.locale === pendingAssignment.locale);
+  await checkCatalogWrite(strapi, state, {
+    documentId: params.documentId,
+    locale: pendingAssignment.locale,
+    data: { [field]: action === "discardDraft" ? restoring[field] : pendingAssignment[field] },
+  }, { changesAssignment: true });
 }
 
 async function checkPartAccess(strapi, state, parts) {

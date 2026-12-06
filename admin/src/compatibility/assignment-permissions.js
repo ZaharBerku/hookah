@@ -22,7 +22,7 @@ async function catalogDrafts(strapi, documentId, checker, action) {
     .findLocales(documentId, PRODUCT, { isPublished: false, populate });
 }
 
-async function checkCatalogWrite(strapi, context, { documentId, locale, data }) {
+async function checkCatalogWrite(strapi, context, { documentId, locale, data }, { changesAssignment } = {}) {
   const checker = assignmentChecker(strapi, context.userAbility);
   const drafts = documentId ? await catalogDrafts(strapi, documentId, checker, "update") : [];
   if (documentId && !drafts.length) throw new errors.NotFoundError();
@@ -39,7 +39,10 @@ async function checkCatalogWrite(strapi, context, { documentId, locale, data }) 
   const sanitized = await permissions.sanitizeInput(data, { subject: permissions.toSubject(subject) });
   if (!isEqual(sanitized, data)) throw new errors.ForbiddenError();
 
-  if (Object.hasOwn(data, ASSIGNMENT_FIELD)) {
+  const ref = data[ASSIGNMENT_FIELD] || null;
+  const changesShared = changesAssignment ??
+    (drafts.length ? drafts.some(row => row[ASSIGNMENT_FIELD] !== ref) : Boolean(ref));
+  if (Object.hasOwn(data, ASSIGNMENT_FIELD) && changesShared) {
     const locales = new Set(["uk", "ru", requested, ...drafts.map((draft) => draft.locale)]);
     for (const code of locales) {
       const draft = drafts.find((entry) => entry.locale === code);

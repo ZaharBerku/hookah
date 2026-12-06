@@ -155,7 +155,7 @@ describe("product preview image on Strapi 5", { skip: SKIP_REASON }, () => {
     const refused = await admin(
       "POST",
       `${CM}/${documentId}/actions/publish?locale=uk`,
-      adminForm(strapi, PRODUCT, current, { price: 15 })
+      adminForm(strapi, PRODUCT, saved.body.data)
     );
     assert.equal(refused.status, 400, JSON.stringify(refused.body));
     assert.deepEqual(refused.body.error.details.errors[0].path, ["previewImage"]);
@@ -164,7 +164,7 @@ describe("product preview image on Strapi 5", { skip: SKIP_REASON }, () => {
     const republished = await admin(
       "POST",
       `${CM}/${documentId}/actions/publish?locale=uk`,
-      adminForm(strapi, PRODUCT, current, { price: 15, previewImage: replacement.id })
+      adminForm(strapi, PRODUCT, saved.body.data, { previewImage: replacement.id })
     );
     assert.equal(republished.status, 200, JSON.stringify(republished.body));
     const live = await rowsOf(documentId);

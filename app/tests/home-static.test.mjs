@@ -68,7 +68,7 @@ test("home page is static until an on-demand refresh and serves only known local
   const page = loadPage(join(src, HOME_PAGE));
   assert.equal(page.dynamic, "force-static");
   assert.equal(page.revalidate, false);
-  assert.equal(page.dynamicParams, false);
+  assert.notEqual(page.dynamicParams, false);
   assert.deepEqual(await page.generateStaticParams(), [
     { locale: "uk" },
     { locale: "ru" }
@@ -120,8 +120,7 @@ test("build prerenders only the two home pages without a time limit", (t) => {
       .sort(),
     ["/[locale]", ...ON_DEMAND_ROUTES].sort()
   );
-  assert.equal(dynamicRoutes["/[locale]"].fallback, false);
-  for (const route of ON_DEMAND_ROUTES) {
+  for (const route of ["/[locale]", ...ON_DEMAND_ROUTES]) {
     assert.equal(dynamicRoutes[route].fallback, null, route);
   }
 });
@@ -377,7 +376,7 @@ test("header passes the shared media strings to its logos", () => {
   });
 });
 
-test("home renders one localized H1 without the SEO title suffix", async () => {
+test("home renders each localized heading and returns 404 for other locales", async () => {
   const { createTranslator } = appRequire("next-intl");
   const page = createLoader({
     "@/componets/organisms": { SectionFAQ: () => null },
@@ -409,4 +408,7 @@ test("home renders one localized H1 without the SEO title suffix", async () => {
       [heading]
     );
   }
+  await assert.rejects(page.default({ params: { locale: "zz" } }), {
+    digest: "NEXT_NOT_FOUND"
+  });
 });

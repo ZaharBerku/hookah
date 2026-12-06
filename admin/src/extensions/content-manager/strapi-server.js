@@ -1,10 +1,14 @@
 "use strict";
 
 const { decodeCloneChoice } = require("../../compatibility/clone-choice.mjs");
-const { DRAFT_VERSION } = require("../../compatibility/draft-version.mjs");
+const { DRAFT_VERSION, BULK_VERSIONS } = require("../../compatibility/draft-version.mjs");
 const { assignmentChecker, ASSIGNMENT_FIELD } = require("../../compatibility/assignment-permissions");
 const { editorReader } = require("../../compatibility/editor-read");
 const { PRODUCT, SET } = require("../../compatibility/rules");
+
+const { productContentVersion } = require("../../compatibility/editor-version");
+const { installBulkVersionCheck } = require("../../compatibility/bulk-version");
+const { installOwnerReview } = require("../../compatibility/owner-review");
 
 const hasRevision = (model) => model === PRODUCT || model === SET;
 
@@ -21,6 +25,7 @@ module.exports = (plugin) => {
           ...model.attributes,
           [DRAFT_VERSION]: {
             type: "json",
+            default: { missing: true },
             visible: false,
             configurable: false,
             pluginOptions: { i18n: { localized: true } },
@@ -58,28 +63,37 @@ module.exports = (plugin) => {
     },
   };
   const handlers = plugin.controllers["collection-types"];
-  for (const action of ["findOne", "create", "update", "clone", "autoClone", "publish", "bulkPublish", "discard"]) {
+  for (const action of ["findOne", "bulkFindForValidation", "create", "update", "clone", "autoClone", "publish", "bulkPublish", "discard", "unpublish"]) {
     const handle = handlers[action];
     handlers[action] = async function (ctx) {
       if (!hasRevision(ctx.params.model)) return handle.call(this, ctx);
-      if (action !== "findOne") {
+      const reading = action === "findOne" || action === "bulkFindForValidation";
+      if (!reading) {
         ctx.state.compatibilityEditor = true;
-        const body = ctx.request.body;
-        if (body) {
-          if (action === "update" || action === "publish") {
-            const revision = body[DRAFT_VERSION];
-            ctx.state.compatibilityDraftVersion = revision?.updatedAt ?? revision;
-          }
-          delete body[DRAFT_VERSION];
+        const body = ctx.request.body ?? {};
+        if (action === "update" || action === "publish") ctx.state.compatibilityDraftVersion = body[DRAFT_VERSION];
+        if (action === "discard" || (action === "unpublish" && body.discardDraft)) {
+          ctx.state.compatibilityDraftVersion = body[DRAFT_VERSION] ?? null;
         }
+        if (action === "bulkPublish") ctx.state.compatibilityBulkVersions = body[BULK_VERSIONS] ?? null;
+        delete body[DRAFT_VERSION];
+        delete body[BULK_VERSIONS];
       }
-      const result = await handle.call(this, ctx);
-      const draft = ctx.body?.data;
-      if (draft?.updatedAt && draft.publishedAt === null) {
-        draft[DRAFT_VERSION] = { updatedAt: draft.updatedAt };
-      }
-      return result;
+      const snapshot = reading && !strapi.db.inTransaction() && strapi.db.dialect.client === "postgres";
+      return strapi.db.transaction(async ({ trx }) => {
+        // The form, its component rows and its revision must describe one database snapshot.
+        if (snapshot) await trx.raw("set transaction isolation level repeatable read");
+        const result = await handle.call(this, ctx);
+        const draft = ctx.body?.data;
+        if (draft?.updatedAt && draft.publishedAt === null) {
+          draft[DRAFT_VERSION] = { updatedAt: draft.updatedAt };
+          if (ctx.params.model === PRODUCT) draft[DRAFT_VERSION].content = await productContentVersion(strapi, draft);
+        }
+        return result;
+      });
     };
   }
+  installBulkVersionCheck(plugin);
+  installOwnerReview(handlers);
   return plugin;
 };

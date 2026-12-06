@@ -4,6 +4,8 @@ const { errors } = require("@strapi/utils");
 const { PRODUCT, SET, MAX_ITEMS, eligibleProduct, eligiblePair } = require("./rules");
 const { lockDocumentRows, isBusyError, busyError } = require("../api/product/utils/stock");
 
+const { lockSet, lockPublicationOwnerSets } = require("./set-locks");
+const { checkEditorVersion } = require("./editor-version");
 const { checkProductAction, checkPartAccess } = require("./editor-permissions");
 
 const { refreshStorefrontCoalesced } = require("../storefront/refresh");
@@ -18,6 +20,12 @@ function invalid(path, message) {
   throw new errors.ValidationError(message, { errors: [{ path, message, name: "ValidationError" }] });
 }
 
+function incompleteTranslation(row, versions) {
+  return !row.publishedAt && !row.category && versions.some(sibling =>
+    sibling.documentId === row.documentId && sibling.odId === row.odId && sibling.locale !== row.locale && eligibleProduct(sibling)
+  );
+}
+
 async function validateSet(strapi, set, owners) {
   const items = set.items ?? [];
   if ((set.publishedAt && !items.length) || items.length > MAX_ITEMS) {
@@ -30,6 +38,7 @@ async function validateSet(strapi, set, owners) {
         ...productFields,
       })
     : [];
+  const sources = owners.filter(row => !incompleteTranslation(row, owners));
   const seen = new Set();
   for (const [index, item] of items.entries()) {
     for (const field of ["fitUk", "fitRu", "verificationNote"]) {
@@ -40,22 +49,17 @@ async function validateSet(strapi, set, owners) {
     }
     if (!item.targetDocumentId && !set.publishedAt) continue;
     const path = ["items", index, "targetDocumentId"];
-    const versions = targets.filter((target) => target.documentId === item.targetDocumentId);
+    const versions = targets.filter(target =>
+      target.documentId === item.targetDocumentId && !incompleteTranslation(target, targets)
+    );
     if (!versions.length || !versions.every(eligibleProduct))
       invalid(path, "Choose an existing technical product.");
-    if (owners.some((owner) => versions.some((target) => !eligiblePair(owner, target)))) {
+    if (sources.some((owner) => versions.some((target) => !eligiblePair(owner, target)))) {
       invalid(path, "This part cannot be assigned to one of the source products.");
     }
     const keys = [item.targetDocumentId, ...versions.map((row) => row.odId).filter((id) => id != null)];
     if (keys.some((key) => seen.has(key))) invalid(path, "Choose each SKU only once.");
     for (const key of keys) seen.add(key);
-  }
-}
-
-// A set edit and a simultaneous owner assignment must validate against each other's committed state.
-async function lockSet(strapi, trx, ref) {
-  if (strapi.db.dialect.client === "postgres") {
-    await trx.raw("select pg_advisory_xact_lock(815200402, hashtext(?))", [ref]);
   }
 }
 
@@ -67,11 +71,12 @@ async function validateAssignment(strapi, trx, ref, owners) {
   for (const set of sets) await validateSet(strapi, set, owners);
 }
 
-async function writeSet(strapi, { trx, onCommit }, { action, params }, next) {
+async function writeSet(strapi, { trx, onCommit }, context, next) {
+  const { action, params } = context;
   if (params.documentId) await lockSet(strapi, trx, params.documentId);
   const state = strapi.requestContext.get()?.state;
   const readDraft = state?.compatibilityEditor && params.documentId &&
-    (action === "update" || (action === "publish" && state.compatibilityDraftVersion));
+    (action === "update" || state.compatibilityDraftVersion !== undefined);
   const previous = readDraft
     ? await strapi.documents(SET).findOne({
         documentId: params.documentId,
@@ -79,7 +84,7 @@ async function writeSet(strapi, { trx, onCommit }, { action, params }, next) {
         ...(action === "update" ? { populate: ["items"] } : { fields: ["updatedAt"] }),
       })
     : null;
-  if (readDraft) checkEditorVersion(strapi, SET, params.documentId, previous);
+  if (readDraft) await checkEditorVersion(strapi, context, previous);
   const deleting = action === "delete" || action === "unpublish";
   const live = deleting && await strapi.db.query(SET).findOne({
     where: { documentId: params.documentId, publishedAt: { $notNull: true } },
@@ -138,51 +143,40 @@ async function syncExplicitRef(strapi, params, before, rows, result) {
 async function markPendingAssignments(strapi, before, rows, result) {
   for (const draft of rows.filter((row) => !row.publishedAt)) {
     const live = rows.find((row) => row.locale === draft.locale && row.publishedAt);
-    if (!live) continue;
-    const publishedTime = new Date(live.updatedAt).getTime();
-    if (new Date(draft.updatedAt).getTime() > publishedTime) continue;
-    if (draft.compatibilitySetRef === live.compatibilitySetRef) {
-      // A sibling sync updates the existing live row. Only a real Publish replaces its id.
-      const oldLive = before.find((row) => row.id === live.id);
-      const oldDraft = before.find((row) => row.id === draft.id);
-      if (
-        !oldLive ||
-        !oldDraft ||
-        oldLive.compatibilitySetRef === live.compatibilitySetRef ||
-        new Date(oldDraft.updatedAt) <= new Date(oldLive.updatedAt)
-      )
-        continue;
+    const oldDraft = before.find(row => row.id === draft.id);
+    const oldLive = live && before.find(row => row.id === live.id);
+    const staleStamp = oldDraft && oldDraft.compatibilitySetRef !== draft.compatibilitySetRef &&
+      new Date(draft.updatedAt) <= new Date(oldDraft.updatedAt);
+    const wasModified = oldDraft && oldLive && new Date(oldDraft.updatedAt) > new Date(oldLive.updatedAt);
+    const pending = live && (draft.compatibilitySetRef !== live.compatibilitySetRef ||
+      (wasModified && (staleStamp || oldLive.compatibilitySetRef !== live.compatibilitySetRef)));
+    const publishedTime = live ? new Date(live.updatedAt).getTime() : 0;
+    if (!staleStamp && !(pending && new Date(draft.updatedAt).getTime() <= publishedTime)) continue;
+    const updatedAt = new Date(Math.max(
+      Date.now(), new Date(draft.updatedAt).getTime() + 1, pending ? publishedTime + 1 : 0
+    ));
+    const ids = [draft.id];
+    // Advance both clocks together when a sibling's new assignment is already live.
+    if (live && !pending && updatedAt.getTime() > publishedTime) ids.push(live.id);
+    await strapi.db.query(PRODUCT).updateMany({ where: { id: { $in: ids } }, data: { updatedAt } });
+    for (const entry of result.entries ?? [result]) {
+      if (ids.includes(entry.id) && "updatedAt" in entry) entry.updatedAt = updatedAt;
     }
-    // Content Manager enables Publish only when the draft is newer than its live version.
-    const updatedAt = new Date(Math.max(Date.now(), publishedTime + 1));
-    await strapi.db.query(PRODUCT).updateMany({ where: { id: draft.id }, data: { updatedAt } });
-    if (result.id === draft.id && "updatedAt" in result) result.updatedAt = updatedAt;
   }
 }
 
 function changedPair(row, before) {
   const sameStatus = before.filter((old) => Boolean(old.publishedAt) === Boolean(row.publishedAt));
-  const previous = sameStatus.find((old) => old.locale === row.locale) ?? sameStatus[0];
-  return (
-    !previous ||
-    previous.compatibilitySetRef !== row.compatibilitySetRef ||
-    previous.odId !== row.odId ||
-    previous.category?.name !== row.category?.name
-  );
+  const localized = sameStatus.find((old) => old.locale === row.locale);
+  const previous = localized ?? sameStatus[0];
+  if (!previous || previous.compatibilitySetRef !== row.compatibilitySetRef || previous.odId !== row.odId) return true;
+  // A new draft may inherit its sibling's assignment before the translator supplies a category.
+  if (!localized && !row.publishedAt && !row.category) return false;
+  return previous.category?.name !== row.category?.name;
 }
 
-function checkEditorVersion(strapi, model, documentId, draft) {
-  const ctx = strapi.requestContext.get();
-  const expected = ctx?.state.compatibilityDraftVersion;
-  if (!expected || ctx.params.model !== model || ctx.params.id !== documentId) return;
-  if (!draft || new Date(draft.updatedAt).toISOString() !== expected) {
-    ctx.throw(409, "The draft has changed. Reload the entry and review your changes.");
-  }
-  // Content Manager can save and publish the same locked draft in one transaction.
-  delete ctx.state.compatibilityDraftVersion;
-}
-
-async function writeProduct(strapi, { trx, onCommit }, { action, params }, next) {
+async function writeProduct(strapi, { trx, onCommit }, context, next) {
+  const { action, params } = context;
   if (params.data?.compatibilitySetRef === "") params.data.compatibilitySetRef = null;
   let before = [];
   if (params.documentId) {
@@ -196,12 +190,13 @@ async function writeProduct(strapi, { trx, onCommit }, { action, params }, next)
   const state = strapi.requestContext.get()?.state;
   if (state?.compatibilityEditor) {
     await checkProductAction(strapi, state, { action, params }, before);
-    if (state.compatibilityDraftVersion && (action === "update" || action === "publish")) {
+    if (state.compatibilityDraftVersion !== undefined) {
       const locale = params.locale ?? await strapi.localization.getDefaultLocale();
       const draft = before.find(row => !row.publishedAt && row.locale === locale);
-      checkEditorVersion(strapi, PRODUCT, params.documentId, draft);
+      await checkEditorVersion(strapi, context, draft);
     }
   }
+  await lockPublicationOwnerSets(strapi, trx, action, params, before);
   const result = await next();
   if (!result?.documentId) return result;
   const rows = await productVersions(strapi, result.documentId);
@@ -218,16 +213,12 @@ async function writeProduct(strapi, { trx, onCommit }, { action, params }, next)
   }
   if (action === "delete" || action === "unpublish") return result;
   await markPendingAssignments(strapi, before, rows, result);
-  const refs = rows
-    .filter((row) => row.compatibilitySetRef && changedPair(row, before))
-    .map((row) => row.compatibilitySetRef);
-  for (const ref of [...new Set(refs)].sort()) {
-    await validateAssignment(
-      strapi,
-      trx,
-      ref,
-      rows.filter((row) => row.compatibilitySetRef === ref)
-    );
+  const changed = rows.filter(row => row.compatibilitySetRef && changedPair(row, before));
+  for (const ref of [...new Set(changed.map(row => row.compatibilitySetRef))].sort()) {
+    const owners = rows.filter(row => row.compatibilitySetRef === ref);
+    const assigned = params.data?.compatibilitySetRef === ref && before.some(row => !row.publishedAt && row.compatibilitySetRef !== ref);
+    const required = owners.filter(row => assigned || changed.includes(row) || !incompleteTranslation(row, owners));
+    await validateAssignment(strapi, trx, ref, required);
   }
   return result;
 }

@@ -7,6 +7,8 @@ const {
   checkCatalogWrite,
   catalogDrafts,
 } = require("./assignment-permissions");
+const { checkProductAction } = require("./editor-permissions");
+const { productVersions } = require("./document-middleware");
 const { lockDocumentRows } = require("../api/product/utils/stock");
 
 async function readableResult(instance, documentId, result, { checker, requested }) {
@@ -41,6 +43,26 @@ function registerCatalogAssignmentInput(strapi) {
     .optional()
     .describe("Installed locale code. Defaults to the default locale.");
   mcp.registerTool = (tool) => {
+    if (["publish_product", "unpublish_product", "discard_product_draft"].includes(tool.name)) {
+      return register({
+        ...tool,
+        createHandler(instance, context) {
+          const handle = tool.createHandler(instance, context);
+          return (request) => instance.db.transaction(async ({ trx }) => {
+            const { documentId, locale, discardDraft } = request.args;
+            await lockDocumentRows(instance, trx, documentId);
+            if (tool.name !== "unpublish_product" || discardDraft) {
+              const action = tool.name === "publish_product" ? "publish" : "discardDraft";
+              await checkProductAction(instance, context, { action, params: request.args }, await productVersions(instance, documentId));
+            }
+            return readableResult(instance, documentId, await handle(request), {
+              checker: assignmentChecker(instance, context.userAbility),
+              requested: locale ?? await instance.localization.getDefaultLocale(),
+            });
+          });
+        },
+      });
+    }
     if (tool.name !== "create_product" && tool.name !== "update_product") return register(tool);
     const update = tool.name === "update_product";
     if (!update) createSchema = tool.resolveInputSchema;

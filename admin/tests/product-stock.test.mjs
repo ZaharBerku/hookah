@@ -191,10 +191,16 @@ describe("one stock figure per product", { skip: SKIP_REASON }, () => {
       ["publish", async () => publishForm(coal, (await openForm(coal))({ descriptions: "published" }))],
       ["unpublish ru", () => admin("POST", `${CONTENT_MANAGER}/${coal.documentId}/actions/unpublish?locale=ru`, {})],
       ["publish ru", async () => publishForm(coal, (await openForm(coal, "ru"))(), "ru")],
-      ["discard uk draft", () => admin("POST", `${CONTENT_MANAGER}/${coal.documentId}/actions/discard?locale=uk`, {})],
+      ["discard uk draft", async () => admin("POST", `${CONTENT_MANAGER}/${coal.documentId}/actions/discard?locale=uk`, {
+        compatibilityDraftVersion: (await openForm(coal))().compatibilityDraftVersion,
+      })],
       [
         "bulk publish",
-        () => admin("POST", `${CONTENT_MANAGER}/actions/bulkPublish?locale=uk`, { documentIds: [coal.documentId], locale: "uk" }),
+        async () => admin("POST", `${CONTENT_MANAGER}/actions/bulkPublish?locale=uk`, {
+          documentIds: [coal.documentId], locale: "uk", compatibilityDraftVersions: [{
+            documentId: coal.documentId, locale: "uk", updatedAt: (await openForm(coal))().compatibilityDraftVersion.updatedAt,
+          }],
+        }),
       ],
     ];
     for (const [name, step] of steps) {
@@ -212,7 +218,10 @@ describe("one stock figure per product", { skip: SKIP_REASON }, () => {
 
   test("a new locale takes the current stock even from a form filled before an order", async () => {
     const product = await f.createProduct({ name: "Uk first", stock: 3 });
+    const init = await admin("GET", "/content-manager/init");
+    const schema = init.body.data.contentTypes.find(type => type.uid === PRODUCT_UID);
     const form = (await openForm(product))({
+      compatibilityDraftVersion: schema.attributes.compatibilityDraftVersion.default,
       name: "Ru later",
       slug: `ru-later-${randomUUID()}`,
       product: [{ __component: "products.coal" }],
@@ -221,7 +230,7 @@ describe("one stock figure per product", { skip: SKIP_REASON }, () => {
     const added = await saveForm(product, form, "ru");
     assert.equal(added.status, 200, JSON.stringify(added.body));
     assert.deepEqual(await stockOf(product), [2, 2, 2]);
-    const published = await publishForm(product, form, "ru");
+    const published = await publishForm(product, (await openForm(product, "ru"))({}), "ru");
     assert.equal(published.status, 200, JSON.stringify(published.body));
     assert.deepEqual(await stockOf(product), [2, 2, 2, 2]);
   });
@@ -406,7 +415,7 @@ describe("one stock figure per product", { skip: SKIP_REASON }, () => {
     assert.equal(holder.ok, true, holder.message);
     assert.equal(waiter.value.status, 200, JSON.stringify(waiter.value.body));
     assert.deepEqual(await stockOf(coal), [1, 1, 1, 1]);
-    const published = await publishForm(coal, form({ descriptions: "saved during an order" }));
+    const published = await publishForm(coal, (await openForm(coal))({}));
     assert.equal(published.status, 200, JSON.stringify(published.body));
     assert.deepEqual(await stockOf(coal), [1, 1, 1, 1]);
     assert.deepEqual(
@@ -610,7 +619,7 @@ describe("one stock figure per product", { skip: SKIP_REASON }, () => {
 
       const edited = await save(form({ descriptions: "editor edit" }));
       assert.equal(edited.status, 200, JSON.stringify(edited.body));
-      const refused = await save(form({ numberOf: 7 }));
+      const refused = await save(adminForm(strapi, PRODUCT_UID, edited.body.data, { numberOf: 7 }));
       assert.equal(refused.status, 400, JSON.stringify(refused.body));
       assert.equal(refused.body.error.details.code, "STOCK_BASE_REQUIRED");
       assert.match(refused.body.error.message, /Reload the page and set the stock again/);
@@ -627,7 +636,9 @@ describe("one stock figure per product", { skip: SKIP_REASON }, () => {
       ["bulk unpublish", (coal) => admin("POST", `${CONTENT_MANAGER}/actions/bulkUnpublish?locale=uk`, { documentIds: [coal.documentId] })],
       [
         "unpublish with discard",
-        (coal) => admin("POST", `${CONTENT_MANAGER}/${coal.documentId}/actions/unpublish?locale=uk`, { discardDraft: true }),
+        async (coal) => admin("POST", `${CONTENT_MANAGER}/${coal.documentId}/actions/unpublish?locale=uk`, {
+          discardDraft: true, compatibilityDraftVersion: (await openForm(coal))().compatibilityDraftVersion,
+        }),
       ],
       ["delete one locale", (coal) => admin("DELETE", `${CONTENT_MANAGER}/${coal.documentId}?locale=ru`)],
       ["bulk delete one locale", (coal) => admin("POST", `${CONTENT_MANAGER}/actions/bulkDelete?locale=ru`, { documentIds: [coal.documentId] })],

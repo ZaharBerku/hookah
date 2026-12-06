@@ -183,14 +183,14 @@ describe("product slug on create", { skip: SKIP_REASON }, () => {
       data: { slug: "product-395", compositeId: `${odId}-product-395` },
     });
     const legacy = { slug: "product-395", compositeId: `${odId}-product-395` };
-    const current = { ...created, ...legacy };
+    const current = (await admin("GET", `${CM}/${documentId}?locale=uk`)).body.data;
 
     const saved = await admin("PUT", `${CM}/${documentId}?locale=uk`, adminForm(strapi, PRODUCT, current, { price: 11 }));
     assert.equal(saved.status, 200, JSON.stringify(saved.body));
     const published = await admin(
       "POST",
       `${CM}/${documentId}/actions/publish?locale=uk`,
-      adminForm(strapi, PRODUCT, current, { price: 12 })
+      adminForm(strapi, PRODUCT, saved.body.data, { price: 12 })
     );
     assert.equal(published.status, 200, JSON.stringify(published.body));
     await products().update({ documentId, locale: "uk", data: { name: "Legacy Renamed", slug: "" } });

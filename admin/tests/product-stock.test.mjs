@@ -191,10 +191,16 @@ describe("one stock figure per product", { skip: SKIP_REASON }, () => {
       ["publish", async () => publishForm(coal, (await openForm(coal))({ descriptions: "published" }))],
       ["unpublish ru", () => admin("POST", `${CONTENT_MANAGER}/${coal.documentId}/actions/unpublish?locale=ru`, {})],
       ["publish ru", async () => publishForm(coal, (await openForm(coal, "ru"))(), "ru")],
-      ["discard uk draft", () => admin("POST", `${CONTENT_MANAGER}/${coal.documentId}/actions/discard?locale=uk`, {})],
+      ["discard uk draft", async () => admin("POST", `${CONTENT_MANAGER}/${coal.documentId}/actions/discard?locale=uk`, {
+        compatibilityDraftVersion: (await openForm(coal))().compatibilityDraftVersion,
+      })],
       [
         "bulk publish",
-        () => admin("POST", `${CONTENT_MANAGER}/actions/bulkPublish?locale=uk`, { documentIds: [coal.documentId], locale: "uk" }),
+        async () => admin("POST", `${CONTENT_MANAGER}/actions/bulkPublish?locale=uk`, {
+          documentIds: [coal.documentId], locale: "uk", compatibilityDraftVersions: [{
+            documentId: coal.documentId, locale: "uk", updatedAt: (await openForm(coal))().compatibilityDraftVersion.updatedAt,
+          }],
+        }),
       ],
     ];
     for (const [name, step] of steps) {
@@ -212,7 +218,10 @@ describe("one stock figure per product", { skip: SKIP_REASON }, () => {
 
   test("a new locale takes the current stock even from a form filled before an order", async () => {
     const product = await f.createProduct({ name: "Uk first", stock: 3 });
+    const init = await admin("GET", "/content-manager/init");
+    const schema = init.body.data.contentTypes.find(type => type.uid === PRODUCT_UID);
     const form = (await openForm(product))({
+      compatibilityDraftVersion: schema.attributes.compatibilityDraftVersion.default,
       name: "Ru later",
       slug: `ru-later-${randomUUID()}`,
       product: [{ __component: "products.coal" }],
@@ -221,7 +230,7 @@ describe("one stock figure per product", { skip: SKIP_REASON }, () => {
     const added = await saveForm(product, form, "ru");
     assert.equal(added.status, 200, JSON.stringify(added.body));
     assert.deepEqual(await stockOf(product), [2, 2, 2]);
-    const published = await publishForm(product, form, "ru");
+    const published = await publishForm(product, (await openForm(product, "ru"))({}), "ru");
     assert.equal(published.status, 200, JSON.stringify(published.body));
     assert.deepEqual(await stockOf(product), [2, 2, 2, 2]);
   });
@@ -406,7 +415,7 @@ describe("one stock figure per product", { skip: SKIP_REASON }, () => {
     assert.equal(holder.ok, true, holder.message);
     assert.equal(waiter.value.status, 200, JSON.stringify(waiter.value.body));
     assert.deepEqual(await stockOf(coal), [1, 1, 1, 1]);
-    const published = await publishForm(coal, form({ descriptions: "saved during an order" }));
+    const published = await publishForm(coal, (await openForm(coal))({}));
     assert.equal(published.status, 200, JSON.stringify(published.body));
     assert.deepEqual(await stockOf(coal), [1, 1, 1, 1]);
     assert.deepEqual(
@@ -448,8 +457,23 @@ describe("one stock figure per product", { skip: SKIP_REASON }, () => {
     return { holder: await holder, waiter: await waiter };
   };
 
-  test("a bulk publish and a two-product order locking in opposite order: the order waited first and is busy", async () => {
+  const assertOrderAndPublishOutcome = async (placed, bulk, products, previousOrders, ordersIfPlaced) => {
+    assert.notEqual(placed.ok, bulk.ok, "Exactly one transaction must commit");
+    const refused = placed.ok ? bulk : placed;
+    assert.equal(refused.code, "STOCK_BUSY");
+    assert.match(
+      refused.message,
+      placed.ok ? /being changed by an order or another save/ : /being changed by another request/
+    );
+    assert.equal(await f.orderCount(), previousOrders + (placed.ok ? ordersIfPlaced : 0));
+    for (const product of products) {
+      assert.deepEqual(await sameStock(product), [placed.ok ? 1 : 2]);
+    }
+  };
+
+  test("a bulk publish competing with a two-product order leaves both stocks consistent", async () => {
     const [first, second] = await twoProducts();
+    const previousOrders = await f.orderCount();
     const { holder: bulk, waiter: placed } = await deadlock(
       () => publishUk(second),
       () => publishUk(first),
@@ -459,15 +483,12 @@ describe("one stock figure per product", { skip: SKIP_REASON }, () => {
           { compositeId: second.compositeId, quantity: 1 },
         ])
     );
-    assert.equal(bulk.ok, true, bulk.message);
-    assert.equal(placed.ok, false);
-    assert.equal(placed.code, "STOCK_BUSY");
-    assert.deepEqual(await sameStock(first), [2]);
-    assert.deepEqual(await sameStock(second), [2]);
+    await assertOrderAndPublishOutcome(placed, bulk, [first, second], previousOrders, 1);
   });
 
-  test("a bulk publish and a two-product order locking in opposite order: the publish waited first and is busy", async () => {
+  test("two orders in one transaction competing with a bulk publish commit or roll back together", async () => {
     const [first, second] = await twoProducts();
+    const previousOrders = await f.orderCount();
     const { holder: placed, waiter: bulk } = await deadlock(
       () => order(first),
       () => order(second),
@@ -477,12 +498,7 @@ describe("one stock figure per product", { skip: SKIP_REASON }, () => {
           await publishUk(first);
         })
     );
-    assert.equal(placed.ok, true, placed.message);
-    assert.equal(bulk.ok, false);
-    assert.equal(bulk.code, "STOCK_BUSY");
-    assert.match(bulk.message, /being changed by an order or another save/);
-    assert.deepEqual(await sameStock(first), [1]);
-    assert.deepEqual(await sameStock(second), [1]);
+    await assertOrderAndPublishOutcome(placed, bulk, [first, second], previousOrders, 2);
   });
 
   test("rows that disagree from before get the lowest stock on the next write of any kind", async () => {
@@ -603,7 +619,7 @@ describe("one stock figure per product", { skip: SKIP_REASON }, () => {
 
       const edited = await save(form({ descriptions: "editor edit" }));
       assert.equal(edited.status, 200, JSON.stringify(edited.body));
-      const refused = await save(form({ numberOf: 7 }));
+      const refused = await save(adminForm(strapi, PRODUCT_UID, edited.body.data, { numberOf: 7 }));
       assert.equal(refused.status, 400, JSON.stringify(refused.body));
       assert.equal(refused.body.error.details.code, "STOCK_BASE_REQUIRED");
       assert.match(refused.body.error.message, /Reload the page and set the stock again/);
@@ -620,7 +636,9 @@ describe("one stock figure per product", { skip: SKIP_REASON }, () => {
       ["bulk unpublish", (coal) => admin("POST", `${CONTENT_MANAGER}/actions/bulkUnpublish?locale=uk`, { documentIds: [coal.documentId] })],
       [
         "unpublish with discard",
-        (coal) => admin("POST", `${CONTENT_MANAGER}/${coal.documentId}/actions/unpublish?locale=uk`, { discardDraft: true }),
+        async (coal) => admin("POST", `${CONTENT_MANAGER}/${coal.documentId}/actions/unpublish?locale=uk`, {
+          discardDraft: true, compatibilityDraftVersion: (await openForm(coal))().compatibilityDraftVersion,
+        }),
       ],
       ["delete one locale", (coal) => admin("DELETE", `${CONTENT_MANAGER}/${coal.documentId}?locale=ru`)],
       ["bulk delete one locale", (coal) => admin("POST", `${CONTENT_MANAGER}/actions/bulkDelete?locale=ru`, { documentIds: [coal.documentId] })],

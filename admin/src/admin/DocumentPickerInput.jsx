@@ -1,91 +1,135 @@
-import { forwardRef, useState } from "react";
-import { useParams } from "react-router-dom";
-import { useInfiniteQuery } from "react-query";
-import { Combobox, ComboboxOption, Field, TextInput } from "@strapi/design-system";
-import { useFetchClient } from "@strapi/strapi/admin";
-import { useIntl } from "react-intl";
+import { forwardRef } from "react";
+import { Link as RouterLink, useParams } from "react-router-dom";
+import { Button, Field, Flex, Link, Typography } from "@strapi/design-system";
+import { useForm, useQueryParams } from "@strapi/strapi/admin";
 import { decodeCloneChoice, encodeCloneChoice } from "../compatibility/clone-choice.mjs";
+import { CatalogSearch, CardLabel, useCatalog } from "./compatibility/CatalogSearch";
+import { VariantAssignment } from "./compatibility/VariantAssignment";
+import { useMessage } from "./compatibility/messages";
 
-const CloneSetInput = forwardRef(function CloneSetInput({ target, name, value, onChange, disabled }, ref) {
-  const { get } = useFetchClient();
-  const { formatMessage } = useIntl();
-  const [query, setQuery] = useState("");
-  const [open, setOpen] = useState(false);
-  const { data, isLoading, isError, hasNextPage, fetchNextPage, isFetchingNextPage } = useInfiniteQuery(
-    ["clone-sets", target, query],
-    async ({ pageParam = 1 }) => {
-      const { data } = await get(`/content-manager/collection-types/${target}`, {
-        params: new URLSearchParams({
-          _q: query,
-          page: String(pageParam),
-          pageSize: "25",
-          sort: "name:asc,documentId:asc",
-        }).toString(),
-      });
-      return data;
-    },
-    {
-      enabled: open && !disabled,
-      retry: false,
-      getNextPageParam: ({ pagination: { page, pageCount } }) => (page < pageCount ? page + 1 : undefined),
-    }
-  );
-  return (
-    <Combobox
-      ref={ref}
-      name={name}
-      disabled={disabled}
-      value={decodeCloneChoice(value) ?? ""}
-      onOpenChange={setOpen}
-      onInputChange={(event) => setQuery(event.currentTarget.value)}
-      loading={open && isLoading}
-      hasMoreItems={hasNextPage}
-      onLoadMore={() => {
-        if (hasNextPage && !isFetchingNextPage) fetchNextPage();
-      }}
-      noOptionsMessage={() =>
-        formatMessage(
-          isError
-            ? { id: "app.components.Notifications.LoadingError", defaultMessage: "Could not load entries." }
-            : { id: "app.components.EmptyStateLayout.content-document", defaultMessage: "No entries found." }
-        )
-      }
-      onChange={(id) => onChange(name, encodeCloneChoice(id))}
-      onClear={() => onChange(name, null)}
-    >
-      {data?.pages
-        .flatMap((page) => page.results)
-        .map((set) => (
-          <ComboboxOption key={set.documentId} value={set.documentId} textValue={set.name || set.documentId}>
-            {set.name || set.documentId}
-          </ComboboxOption>
-        ))}
-    </Combobox>
-  );
-});
+const SET = "api::compatibility-set.compatibility-set";
+const collection = "/content-manager/collection-types/";
+const tab = { tag: RouterLink, target: "_blank", rel: "noopener noreferrer" };
 
 export default forwardRef(function DocumentPickerInput(
-  { label, labelAction, hint, error, required, attribute, ...field },
+  { labelAction, hint, error, required, attribute, name, value, onChange, disabled },
   ref
 ) {
-  const { origin, slug } = useParams();
-  const cloneAssignment = origin && slug === "api::product.product" && field.name === "compatibilitySetRef";
+  const { origin, id, slug } = useParams();
+  const [{ query }] = useQueryParams();
+  const locale = query.plugins?.i18n?.locale;
+  const t = useMessage();
+  const assignment = attribute.options.target === SET;
+  const ownerId = useForm("DocumentPicker", (s) => s.initialValues.documentId);
+  const clone = assignment && origin && (!ownerId || origin === ownerId) && slug === "api::product.product" && name === "compatibilitySetRef";
+  const selectedId = clone ? decodeCloneChoice(value) : value;
+  const kind = assignment ? "sets" : "products";
+  const type = useForm("DocumentPicker", (s) => s.values.product?.[0]?.__component);
+  const items = useForm("DocumentPicker", (s) => s.values.items);
+  const moveFieldRow = useForm("DocumentPicker", (s) => s.moveFieldRow);
+  const index = Number(name.match(/^items\.(\d+)\.targetDocumentId$/)?.[1]);
+  const blocked = (items ?? [])
+    .filter((_, i) => name !== `items.${i}.targetDocumentId`)
+    .map((row) => row.targetDocumentId);
+  const show = !assignment || type !== "products.tobacco" || Boolean(selectedId);
+  const selection = useCatalog("selected", { id: selectedId, kind, locale }, show && Boolean(selectedId));
+  const current = selection.data;
+  const clear = () => onChange(name, null);
+  if (!show) return null;
   return (
-    <Field.Root name={field.name} hint={hint} error={error} required={required}>
-      <Field.Label action={labelAction}>{label}</Field.Label>
-      {cloneAssignment ? (
-        <CloneSetInput {...field} target={attribute.options.target} ref={ref} />
-      ) : (
-        <TextInput
+    <Field.Root name={name} hint={hint} error={error} required={required}>
+      <Flex direction="column" alignItems="stretch" gap={2}>
+        <Field.Label action={labelAction}>{t(assignment ? "parts" : "part")}</Field.Label>
+        {selectedId && (
+          <div aria-live="polite">
+            {current ? (
+              <CardLabel card={current} />
+            ) : (
+              <Typography>
+                {t(selection.isLoading ? "loading" : selection.isError ? "error" : "missing")}
+              </Typography>
+            )}
+            {current?.parts?.length > 0 && (
+              <ul>
+                {current.parts.map((p) => (
+                  <li key={p.documentId}>
+                    <Typography>{p.name}</Typography>
+                  </li>
+                ))}
+              </ul>
+            )}
+          </div>
+        )}
+        <CatalogSearch
+          key={selectedId || "empty"}
           ref={ref}
-          name={field.name}
-          value={field.value ?? ""}
-          disabled={field.disabled}
-          onChange={(event) => field.onChange(field.name, event.currentTarget.value)}
+          kind={kind}
+          name={name}
+          locale={locale}
+          disabled={disabled}
+          value={selectedId}
+          selected={current}
+          blocked={blocked}
+          choose={(row) => onChange(name, clone ? encodeCloneChoice(row.documentId) : row.documentId)}
         />
-      )}
-      <Field.Hint />
-      <Field.Error />
+        {selectedId && !disabled && (
+          <Button type="button" variant="tertiary" onClick={clear}>
+            {t("clear")}
+          </Button>
+        )}
+        {assignment && !disabled && (
+          <Flex wrap="wrap" gap={3}>
+            <Link {...tab} to={collection + SET + "/create"}>
+              {t("create")}
+            </Link>
+            {current && (
+              <>
+                <Link {...tab} to={collection + SET + "/" + current.documentId}>
+                  {t("edit")}
+                </Link>
+                <Link {...tab} to={collection + SET + "/clone/" + current.documentId}>
+                  {t("copy")}
+                </Link>
+              </>
+            )}
+          </Flex>
+        )}
+        {assignment &&
+          !disabled &&
+          current &&
+          (ownerId && id === ownerId && !origin ? (
+            <VariantAssignment
+              key={[id, locale, selectedId].join("-")}
+              source={id}
+              set={selectedId}
+              locale={locale}
+            />
+          ) : (
+            <Typography>{t("saveFirst")}</Typography>
+          ))}
+        {!disabled && Number.isInteger(index) && items?.length > 1 && (
+          <Flex gap={2}>
+            <Button
+              type="button"
+              variant="tertiary"
+              disabled={index === 0}
+              onClick={() => moveFieldRow("items", index, index - 1)}
+            >
+              {t("up")}
+            </Button>
+            <Button
+              type="button"
+              variant="tertiary"
+              disabled={index === items.length - 1}
+              onClick={() => moveFieldRow("items", index, index + 1)}
+            >
+              {t("down")}
+            </Button>
+          </Flex>
+        )}
+        <Field.Hint />
+        <Field.Error />
+      </Flex>
     </Field.Root>
   );
 });

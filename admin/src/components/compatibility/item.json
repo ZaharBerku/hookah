@@ -3,6 +3,9 @@
   "info": {
     "displayName": "Compatible part"
   },
+  "config": {
+    "settings": { "mainField": "fitUk", "bulkable": true, "filterable": true, "pageSize": 10, "searchable": true }
+  },
   "attributes": {
     "targetDocumentId": {
       "type": "customField",

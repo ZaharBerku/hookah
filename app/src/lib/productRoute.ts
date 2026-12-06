@@ -1,20 +1,12 @@
-import { GET_PRODUCT_ROUTE_QUERY } from "@/query/productRoute";
-
 import {
   type CatalogScope,
   type ReadAtLoad,
   catalogRead
 } from "@/lib/catalogRead";
-import { fetchCatalogData } from "@/lib/server";
-import { withReadDeadline } from "@/lib/withTimeout";
-import {
-  buildProductIndex,
-  lookupProductPath,
-  parseOdId
-} from "@/utils/seo/productRoute";
+import { readProductRoute, sourcePath } from "@/lib/productRouteSource";
+import { parseOdId } from "@/utils/seo/productRoute";
 
 type Locale = "uk" | "ru";
-type Row = { attributes: any };
 type Path = string[] | null;
 
 // One lookup confirms, at one publication, the answer for the requested id, whether a UK product
@@ -22,61 +14,20 @@ type Path = string[] | null;
 export type RouteAnswer = { path: Path; exact: boolean; numberPath: Path };
 type NumberAnswer = RouteAnswer & { aliases?: string[] };
 
-const LOOKUP_TIMEOUT_MS = 5_000;
 // A few confirmed old ids per number are stored, so visited legacy URLs need no source read.
 const STORED_ALIASES = 8;
 const FAILOVER_AFTER_MS = 800;
 
-const fetchRows = async (
-  locale: Locale,
-  filters: Record<string, unknown>,
-  parent: AbortSignal
-) => {
-  const { products } = await withReadDeadline(
-    (signal) =>
-      fetchCatalogData(GET_PRODUCT_ROUTE_QUERY, { locale, filters }, signal),
-    LOOKUP_TIMEOUT_MS,
-    "Strapi did not answer the product route lookup",
-    parent
-  );
-  const rows: Row[] | undefined = products?.data;
-  const total = products?.meta?.pagination?.total;
-  if (
-    !Array.isArray(rows) ||
-    typeof total !== "number" ||
-    total > rows.length
-  ) {
-    throw new Error("Strapi returned an incomplete product route list");
-  }
-  return rows;
-};
-
-// Equality filters only, so each request reads a few indexed rows.
 const resolveRoute = async (
   locale: Locale,
   compositeId: string,
-  odId: number,
   signal: AbortSignal
 ): Promise<RouteAnswer> => {
-  const uk = await fetchRows(
-    "uk",
-    {
-      or: [{ compositeId: { eq: compositeId } }, { odId: { eq: odId } }]
-    },
-    signal
-  );
-  const ids = Array.from(
-    new Set(uk.map(({ attributes }) => attributes.compositeId))
-  ).filter((id): id is string => typeof id === "string");
-  const published =
-    locale === "uk" || !ids.length
-      ? uk
-      : await fetchRows(locale, { compositeId: { in: ids } }, signal);
-  const index = buildProductIndex(uk, published);
+  const route = await readProductRoute(locale, compositeId, signal);
   return {
-    path: lookupProductPath(index, compositeId) ?? null,
-    exact: ids.includes(compositeId),
-    numberPath: index.byOdId.get(odId) ?? null
+    path: sourcePath(route),
+    exact: route.exact !== null,
+    numberPath: route.byNumber?.path ?? null
   };
 };
 
@@ -112,7 +63,7 @@ export const findProductPath = async (
     key: ["product-path", locale, compositeId],
     scopes,
     signal,
-    load: (loadSignal) => resolveRoute(locale, compositeId, odId, loadSignal),
+    load: (loadSignal) => resolveRoute(locale, compositeId, loadSignal),
     storeWhen: async (answer, readAtLoad) =>
       answer.exact ||
       (answer.path && keepsAlias(await aliasesAtLoad(readAtLoad)))

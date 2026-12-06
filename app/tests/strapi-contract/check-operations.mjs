@@ -51,6 +51,8 @@ if (flag("--help")) {
 }
 
 const MUTATIONS = new Set(["CHANGE_LIKES_MUTATION", "CREATE_ORDER_MUTATION"]);
+// Custom Strapi 5 queries with no Strapi 4 counterpart; their own tests run on Strapi 5.
+const STRAPI_5_ONLY = new Set(["GET_PRODUCT_ROUTE_QUERY"]);
 const PRIVATE = new Set([
   "GET_ORDER_BY_KEY_QUERY",
   "GET_UNNOTIFIED_ORDERS_QUERY",
@@ -169,6 +171,10 @@ const fail = (line, details = []) => {
 };
 
 for (const [name, document] of operations) {
+  if (STRAPI_5_ONLY.has(name)) {
+    console.log(`skip ${name} (Strapi 5 only)`);
+    continue;
+  }
   const isMutation = MUTATIONS.has(name);
   if (isMutation && !flag("--mutations")) {
     console.log(`skip ${name} (mutation; pass --mutations)`);

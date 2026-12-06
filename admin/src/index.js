@@ -11,6 +11,10 @@ const { registerStorefrontRefreshRoute } = require("./storefront/admin-route");
 const { registerStorefrontCatalogRoutes } = require("./storefront/catalog-routes");
 const { ensureCatalogState } = require("./storefront/catalog-state");
 const { stopStorefrontNotifier } = require("./storefront/refresh");
+const {
+  installProductRoutes,
+  registerProductRouteQuery,
+} = require("./storefront/product-routes");
 const { registerStorefrontMcpTool } = require("./storefront/mcp-tool");
 const { registerSetProductTobaccoTool } = require("./api/product/mcp/set-product-tobacco");
 const { registerMediaUploadMcpTool } = require("./media/mcp-upload-tool");
@@ -25,6 +29,7 @@ module.exports = {
     registerMediaUploadMcpTool(strapi);
     strapi.documents.use(productDocumentMiddleware(strapi));
     strapi.documents.use(typeDocumentMiddleware(strapi));
+    registerProductRouteQuery(strapi);
 
     const extensionService = strapi.plugin("graphql").service("extension");
 
@@ -60,6 +65,7 @@ module.exports = {
     registerStorefrontCatalogRoutes(strapi);
     await ensureCatalogState(strapi);
     await fillMissingStockBase(strapi);
+    await installProductRoutes(strapi);
   },
   destroy({ strapi }) {
     stopStorefrontNotifier(strapi);

@@ -54,7 +54,7 @@ const companionMiddleware = (strapi) => async (context, next) => {
     for (const entry of entries) {
       const row = await strapi.db.query(COMPANIONS).findOne({
         where: { id: entry.id },
-        populate: { rules: { populate: { products: { select: ["documentId"] } } } },
+        populate: { rules: { populate: { products: true } } },
       });
       if (!row) continue;
       await validateRules(strapi, row.rules ?? []);

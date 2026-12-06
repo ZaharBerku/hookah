@@ -26,6 +26,22 @@ export interface ArticleFaq extends Struct.ComponentSchema {
   };
 }
 
+export interface CompanionPick extends Struct.ComponentSchema {
+  collectionName: 'components_companion_picks';
+  info: {
+    displayName: 'Companion product';
+  };
+  attributes: {
+    targetDocumentId: Schema.Attribute.String &
+      Schema.Attribute.CustomField<
+        'global::document-picker',
+        {
+          target: 'api::product.product';
+        }
+      >;
+  };
+}
+
 export interface CompanionRule extends Struct.ComponentSchema {
   collectionName: 'components_companion_rules';
   info: {
@@ -34,7 +50,7 @@ export interface CompanionRule extends Struct.ComponentSchema {
   };
   attributes: {
     kind: Schema.Attribute.String & Schema.Attribute.Required;
-    products: Schema.Attribute.Relation<'oneToMany', 'api::product.product'>;
+    products: Schema.Attribute.Component<'companion.pick', true>;
   };
 }
 
@@ -176,6 +192,7 @@ declare module '@strapi/strapi' {
     export interface ComponentSchemas {
       'additional.color': AdditionalColor;
       'article.faq': ArticleFaq;
+      'companion.pick': CompanionPick;
       'companion.rule': CompanionRule;
       'compatibility.item': CompatibilityItem;
       'filters.filter': FiltersFilter;

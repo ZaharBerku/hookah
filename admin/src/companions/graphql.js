@@ -30,10 +30,10 @@ async function sourceKind(strapi, compositeId, locale) {
 async function companionIds(strapi, kind) {
   const list = await strapi.documents(COMPANIONS).findFirst({
     status: "published",
-    populate: { rules: { populate: { products: { fields: ["documentId"] } } } },
+    populate: { rules: { populate: { products: { fields: ["targetDocumentId"] } } } },
   });
   const rule = list?.rules?.find((entry) => entry.kind === kind);
-  return [...new Set((rule?.products ?? []).map((product) => product.documentId))];
+  return [...new Set((rule?.products ?? []).map((pick) => pick.targetDocumentId).filter(Boolean))];
 }
 
 async function companionProducts(strapi, { compositeId, locale }) {

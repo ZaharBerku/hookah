@@ -26,12 +26,11 @@ export default forwardRef(function DocumentPickerInput(
   const selectedId = clone ? decodeCloneChoice(value) : value;
   const kind = assignment ? "sets" : "products";
   const type = useForm("DocumentPicker", (s) => s.values.product?.[0]?.__component);
-  const items = useForm("DocumentPicker", (s) => s.values.items);
+  const [, listPath, row, field] = name.match(/^(.+)\.(\d+)\.([^.]+)$/) ?? [];
+  const index = Number(row);
+  const items = useForm("DocumentPicker", (s) => listPath?.split(".").reduce((value, key) => value?.[key], s.values));
   const moveFieldRow = useForm("DocumentPicker", (s) => s.moveFieldRow);
-  const index = Number(name.match(/^items\.(\d+)\.targetDocumentId$/)?.[1]);
-  const blocked = (items ?? [])
-    .filter((_, i) => name !== `items.${i}.targetDocumentId`)
-    .map((row) => row.targetDocumentId);
+  const blocked = (items ?? []).filter((_, i) => i !== index).map((entry) => entry[field]);
   const show = !assignment || type !== "products.tobacco" || Boolean(selectedId);
   const selection = useCatalog("selected", { id: selectedId, kind, locale }, show && Boolean(selectedId));
   const current = selection.data;
@@ -40,7 +39,7 @@ export default forwardRef(function DocumentPickerInput(
   return (
     <Field.Root name={name} hint={hint} error={error} required={required}>
       <Flex direction="column" alignItems="stretch" gap={2}>
-        <Field.Label action={labelAction}>{t(assignment ? "parts" : "part")}</Field.Label>
+        <Field.Label action={labelAction}>{t(assignment ? "parts" : listPath === "items" ? "part" : "product")}</Field.Label>
         {selectedId && (
           <div aria-live="polite">
             {current ? (
@@ -114,7 +113,7 @@ export default forwardRef(function DocumentPickerInput(
               type="button"
               variant="tertiary"
               disabled={index === 0}
-              onClick={() => moveFieldRow("items", index, index - 1)}
+              onClick={() => moveFieldRow(listPath, index, index - 1)}
             >
               {t("up")}
             </Button>
@@ -122,7 +121,7 @@ export default forwardRef(function DocumentPickerInput(
               type="button"
               variant="tertiary"
               disabled={index === items.length - 1}
-              onClick={() => moveFieldRow("items", index, index + 1)}
+              onClick={() => moveFieldRow(listPath, index, index + 1)}
             >
               {t("down")}
             </Button>

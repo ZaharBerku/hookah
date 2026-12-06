@@ -2,10 +2,12 @@ import { createServer } from "node:http";
 import { createRequire } from "node:module";
 import assert from "node:assert/strict";
 import { after, before, describe, test } from "node:test";
+import { loadNativeFormTransforms } from "./support/admin-form.mjs";
 import { SKIP_REASON, adminClient, createTestImage, startStrapi } from "./support/strapi.mjs";
 
 const require = createRequire(import.meta.url);
 const { productKind } = require("../src/companions/kind.js");
+const { transformDocument, handleInvisibleAttributes } = loadNativeFormTransforms();
 
 const PRODUCT = "api::product.product";
 const COMPANIONS = "api::companion-products.companion-products";
@@ -34,6 +36,7 @@ describe("companion products on PostgreSQL", { skip: SKIP_REASON }, () => {
   const products = () => strapi.documents(PRODUCT);
   const documents = () => strapi.documents(COMPANIONS);
   const listId = async () => (await documents().findFirst({ fields: ["documentId"] }))?.documentId;
+  const picks = (ids) => ids.map((targetDocumentId) => ({ targetDocumentId }));
   const companions = {
     update: async (params) => {
       const documentId = await listId();
@@ -75,7 +78,7 @@ describe("companion products on PostgreSQL", { skip: SKIP_REASON }, () => {
     companions.update({
       status: "published",
       data: {
-        rules: rules.map(([kind, list]) => ({ kind, products: list.map((p) => p.documentId) })),
+        rules: rules.map(([kind, list]) => ({ kind, products: picks(list.map((p) => p.documentId)) })),
       },
     });
   const query = async (source, locale, key = token.accessKey, request = null) => {
@@ -166,7 +169,7 @@ describe("companion products on PostgreSQL", { skip: SKIP_REASON }, () => {
 
     await publishRules([["hookah-full", [c, a]]]);
     assert.deepEqual(await names(source), ["Swipe C", "Tongs A"]);
-    await companions.update({ data: { rules: [{ kind: "hookah-full", products: [b.documentId] }] } });
+    await companions.update({ data: { rules: [{ kind: "hookah-full", products: picks([b.documentId]) }] } });
     assert.deepEqual(await names(source), ["Swipe C", "Tongs A"], "a draft does not change the storefront");
     await companions.unpublish({});
     assert.deepEqual(await names(source), []);
@@ -241,7 +244,7 @@ describe("companion products on PostgreSQL", { skip: SKIP_REASON }, () => {
   test("rejects more than 6 products or a repeated kind on save", async () => {
     const list = [];
     for (let index = 0; index < 7; index++) list.push(await createProduct("Limit " + index));
-    const ids = (items) => items.map((p) => p.documentId);
+    const ids = (items) => picks(items.map((p) => p.documentId));
     const save = (rules, status) => companions.update({ ...(status && { status }), data: { rules } });
     await assert.rejects(save([{ kind: "coal", products: ids(list) }]), /at most 6/);
     await assert.rejects(
@@ -250,9 +253,8 @@ describe("companion products on PostgreSQL", { skip: SKIP_REASON }, () => {
     );
     await assert.rejects(save([{ kind: "accessory:missing", products: [] }]), /missing/);
     await assert.rejects(save([{ kind: "accessory:kokos", products: [] }]), /No accessory type has the slug "kokos"/);
-    await translate(list[0]);
-    const sixWithTranslation = [...ids(list.slice(0, 6)), { documentId: list[0].documentId, locale: "ru" }];
-    await assert.rejects(save([{ kind: "coal", products: sixWithTranslation }]), /at most 6/);
+    const sixWithRepeat = [...ids(list.slice(0, 6)), ...ids(list.slice(0, 1))];
+    await assert.rejects(save([{ kind: "coal", products: sixWithRepeat }]), /at most 6/);
     await assert.rejects(save([{ kind: "pipes", products: [] }]));
     await save([{ kind: "accessory:kolbi", products: ids(list.slice(0, 6)) }]);
     const response = await admin("PUT", "/content-manager/single-types/" + COMPANIONS, {
@@ -295,9 +297,49 @@ describe("companion products on PostgreSQL", { skip: SKIP_REASON }, () => {
     assert.deepEqual(await names(source, "ru"), ["Republish A RU", "Republish B RU"]);
   });
 
+  test("companions survive being unpublished and published again", async () => {
+    const source = await createProduct("Кальян Return", "hookah");
+    const a = await createProduct("Return A");
+    const b = await createProduct("Return B");
+    await publishRules([["hookah-full", [a, b]]]);
+    assert.deepEqual(await names(source), ["Return A", "Return B"]);
+    await products().unpublish({ documentId: a.documentId, locale: "uk" });
+    assert.deepEqual(await names(source), ["Return B"]);
+    await products().publish({ documentId: a.documentId, locale: "uk" });
+    assert.deepEqual(await names(source), ["Return A", "Return B"]);
+  });
+
+  test("the Content Manager saves and publishes picked products in editor order", async () => {
+    const source = await createProduct("Кальян Editor", "hookah");
+    const a = await createProduct("Editor A");
+    const b = await createProduct("Editor B");
+    const path = "/content-manager/single-types/" + COMPANIONS;
+    const saved = await admin("PUT", path, {
+      rules: [{ kind: "hookah-full", products: picks([b.documentId, a.documentId]) }],
+    });
+    assert.equal(saved.status, 200, JSON.stringify(saved.body));
+    const init = (await admin("GET", "/content-manager/init")).body.data;
+    const schema = init.contentTypes.find((model) => model.uid === COMPANIONS);
+    const components = Object.fromEntries(init.components.map((entry) => [entry.uid, entry]));
+    assert.equal(components["companion.pick"].attributes.targetDocumentId.customField, "global::document-picker");
+    const values = transformDocument(schema, components)(saved.body.data);
+    const form = handleInvisibleAttributes(values, { schema, components, initialValues: values }).data;
+    const published = await admin("POST", path + "/actions/publish", form);
+    assert.equal(published.status, 200, JSON.stringify(published.body));
+    assert.deepEqual(await names(source), ["Editor B", "Editor A"]);
+    const opened = await admin("GET", path);
+    const [rule] = opened.body.data.rules;
+    assert.deepEqual(rule.products.map((pick) => pick.targetDocumentId), [b.documentId, a.documentId]);
+    const tooMany = await admin("PUT", path, {
+      rules: [{ kind: "coal", products: picks(Array(7).fill(a.documentId)) }],
+    });
+    assert.equal(tooMany.status, 400);
+    assert.match(JSON.stringify(tooMany.body), /at most 6/);
+  });
+
   test("publishing the list refreshes the storefront once", async () => {
     const a = await createProduct("Refresh A");
-    const rules = [{ kind: "coal", products: [a.documentId] }];
+    const rules = [{ kind: "coal", products: picks([a.documentId]) }];
     await expectRefresh(0, () => companions.update({ data: { rules } }));
     await expectRefresh(1, () => companions.publish({}));
     await expectRefresh(0, () => companions.update({ data: { rules: [] } }));

@@ -12,9 +12,9 @@
       "regex": "^(hookah-full|hookah-shaft|tobacco|coal|accessory:[^\\s/\\\\%?#]+)$"
     },
     "products": {
-      "type": "relation",
-      "relation": "oneToMany",
-      "target": "api::product.product"
+      "type": "component",
+      "component": "companion.pick",
+      "repeatable": true
     }
   }
 }

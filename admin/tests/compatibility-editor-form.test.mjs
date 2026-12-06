@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { after, before, describe, test } from "node:test";
-import { DRAFT_VERSION, BULK_VERSIONS, bulkVersions, discardVersion, getDraftVersionToRestore } from "../src/compatibility/draft-version.mjs";
+import { DRAFT_VERSION, BULK_VERSIONS, INHERITED_ASSIGNMENT_VERSION, bulkVersions, discardVersion, getDraftVersionToRestore } from "../src/compatibility/draft-version.mjs";
 import { loadNativeFormTransforms } from "./support/admin-form.mjs";
 import { adminClient, createTestImage, SKIP_REASON, startStrapi, TEST_PG_URL } from "./support/strapi.mjs";
 import { createOrderFixtures } from "./order-fixtures.mjs";
@@ -283,6 +283,33 @@ describe("Content Manager compatibility form revisions", { skip: SKIP_REASON }, 
     assert.equal((await strapi.documents(PRODUCT).findOne({ documentId, locale: "ru" })).name, "Translated part");
   });
 
+  test("an editor creating the first secondary locale keeps the opened revision with shared fields locked", async () => {
+    const schema = schemas.find(entry => entry.uid === PRODUCT);
+    const products = strapi.documents(PRODUCT);
+    const { documentId } = await products.clone({ documentId: product.documentId, locale: "uk", data: { slug: "shared-field-lock-source" } });
+    const path = collection + PRODUCT + "/" + documentId;
+    const initial = await admin("GET", path + "?locale=ru");
+    assert.equal(initial.body.meta.defaultLocale, "uk");
+    assert.equal(initial.body.data.id, undefined);
+    const initialValues = { [DRAFT_VERSION]: schema.attributes[DRAFT_VERSION].default };
+    const query = new URLSearchParams({ documentId, collectionType: "collection-types", sourceLocale: "uk", targetLocale: "ru" });
+    const fill = await admin("GET", "/i18n/content-manager/get-fill-from-locale/" + PRODUCT + "?" + query);
+    assert.equal(fill.status, 200);
+    const values = { ...fill.body.data, [DRAFT_VERSION]: getDraftVersionToRestore({ initialValues, values: fill.body.data }) };
+    const localized = Object.entries(values).filter(([name]) => {
+      const attr = schema.attributes[name];
+      return attr?.pluginOptions?.i18n?.localized === true || ["uid", "relation"].includes(attr?.type);
+    });
+    const locked = Object.fromEntries(localized);
+    const first = await admin("PUT", path + "?locale=ru", { ...locked, name: "First RU title", slug: "locked-translation" });
+    assert.equal(first.status, 200, JSON.stringify(first.body));
+    const stale = await admin("POST", path + "/actions/publish?locale=ru", { ...locked, name: "Second RU title", slug: "locked-translation" });
+    assert.equal(stale.status, 409);
+    assert.equal((await products.findOne({ documentId, locale: "ru" })).name, "First RU title");
+    assert.equal(await products.findOne({ documentId, locale: "ru", status: "published" }), null);
+    assert.equal(schema.attributes[DRAFT_VERSION].pluginOptions.i18n.localized, true);
+  });
+
   test("a first translation cannot restore the assignment that changed after opening its form", async () => {
     const products = strapi.documents(PRODUCT);
     const other = await strapi.documents(SET).create({ data: { name: "New shared mount" } });
@@ -294,7 +321,7 @@ describe("Content Manager compatibility form revisions", { skip: SKIP_REASON }, 
       });
       const path = collection + PRODUCT + "/" + documentId;
       const assign = (ref) => products.update({ documentId, locale: source, status: "published", data: { compatibilitySetRef: ref } });
-      const translatedForm = async () => {
+      const translatedForm = async (changes = {}) => {
         const opened = await admin("GET", path + "?locale=" + target);
         assert.equal(opened.status, 200);
         assert.equal(opened.body.data.id, undefined);
@@ -306,17 +333,20 @@ describe("Content Manager compatibility form revisions", { skip: SKIP_REASON }, 
         const query = new URLSearchParams({ documentId, collectionType: "collection-types", sourceLocale: source, targetLocale: target });
         const fill = await admin("GET", "/i18n/content-manager/get-fill-from-locale/" + PRODUCT + "?" + query);
         assert.equal(fill.status, 200);
-        const values = { ...initialValues, ...fill.body.data };
+        const values = { ...initialValues, ...fill.body.data, ...changes };
         return { ...values, name: "First translation", slug: "translated-" + documentId, [DRAFT_VERSION]: getDraftVersionToRestore({ initialValues, values }) ?? values[DRAFT_VERSION] };
       };
       await assign(set.documentId);
       const old = await translatedForm();
       assert.equal(old.compatibilitySetRef, set.documentId);
+      const unlocked = await translatedForm({ compatibilitySetRef: null });
+      delete unlocked[INHERITED_ASSIGNMENT_VERSION];
       await assign(other.documentId);
       const submit = (form) => source === "ru"
         ? admin("PUT", path + "?locale=" + target, form)
         : admin("POST", path + "/actions/publish?locale=" + target, form);
       assert.equal((await submit(old)).status, 409);
+      assert.equal((await submit(unlocked)).status, 409);
       assert.equal(await products.findOne({ documentId, locale: target }), null);
       for (const status of ["draft", "published"]) {
         assert.equal((await products.findOne({ documentId, locale: source, status })).compatibilitySetRef, other.documentId);
@@ -324,7 +354,7 @@ describe("Content Manager compatibility form revisions", { skip: SKIP_REASON }, 
       const fresh = await translatedForm();
       assert.equal(fresh.compatibilitySetRef, other.documentId);
       const choice = source === "ru" ? null : set.documentId;
-      const saved = await submit({ ...fresh, compatibilitySetRef: choice });
+      const saved = await submit(await translatedForm({ compatibilitySetRef: choice }));
       assert.equal(saved.status, 200, JSON.stringify(saved.body));
       for (const locale of [source, target]) {
         assert.equal((await products.findOne({ documentId, locale })).compatibilitySetRef, choice);

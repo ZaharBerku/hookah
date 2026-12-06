@@ -24,13 +24,13 @@ test("keyboard focus reveals the full row or its name between the sticky bars", 
   }
   const link = new Anchor();
   let barTop = 473;
-  const document = {
+  const document = Object.assign(new EventTarget(), {
     activeElement: link,
     querySelector: (selector) => ({
       getBoundingClientRect: () =>
         selector === "[data-store-header]" ? rect(0, 161) : rect(barTop, 167)
     })
-  };
+  });
   const scrolls = [];
   let frame;
   const load = createLoader(
@@ -39,6 +39,7 @@ test("keyboard focus reveals the full row or its name between the sticky bars", 
       runInNewContext(code, {
         process: { env: {} },
         HTMLAnchorElement: Anchor,
+        AbortController,
         document,
         window: { scrollBy: ({ top }) => scrolls.push(top) },
         requestAnimationFrame: (callback) => {
@@ -49,8 +50,8 @@ test("keyboard focus reveals the full row or its name between the sticky bars", 
   const { CompatiblePartList } = load(
     join(src, "componets/organisms/CompatibleParts/CompatiblePartList.tsx")
   );
-  const focus = () =>
-    CompatiblePartList({ children: null }).props.onFocus({ target: link });
+  const list = CompatiblePartList({ children: null }).props;
+  const focus = () => list.onFocus({ target: link });
 
   focus();
   frame();
@@ -62,8 +63,22 @@ test("keyboard focus reveals the full row or its name between the sticky bars", 
   frame();
   assert.deepEqual(scrolls, [-131, 13]);
 
+  link.getBoundingClientRect = () => rect(146, 498);
+  document.dispatchEvent(new Event("scroll"));
+  assert.equal(scrolls.at(-1), -19);
+
+  for (const input of ["wheel", "keydown", "pointerdown", "touchstart"]) {
+    focus();
+    frame();
+    const count = scrolls.length;
+    document.dispatchEvent(new Event(input));
+    document.dispatchEvent(new Event("scroll"));
+    assert.equal(scrolls.length, count, input);
+  }
+
+  const count = scrolls.length;
   focus();
   document.activeElement = null;
   frame();
-  assert.deepEqual(scrolls, [-131, 13]);
+  assert.equal(scrolls.length, count);
 });

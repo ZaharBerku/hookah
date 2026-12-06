@@ -11,9 +11,16 @@ function keepPartVisible({ target }: FocusEvent<HTMLUListElement>) {
   )
     return;
 
-  requestAnimationFrame(() => {
+  const controller = new AbortController();
+  const { signal } = controller;
+  const reveal = () => {
     const title = target.querySelector("strong");
-    if (document.activeElement !== target || !title?.parentElement) return;
+    if (
+      signal.aborted ||
+      document.activeElement !== target ||
+      !title?.parentElement
+    )
+      return;
 
     const header = document.querySelector("[data-store-header]");
     const bar = document
@@ -31,8 +38,22 @@ function keepPartVisible({ target }: FocusEvent<HTMLUListElement>) {
       box.top < top || box.height > height
         ? box.top - top
         : Math.max(0, box.bottom - bottom);
-    if (offset) window.scrollBy({ top: offset, behavior: "instant" });
-  });
+    if (Math.abs(offset) > 0.5)
+      window.scrollBy({ top: offset, behavior: "instant" });
+  };
+
+  // The previous arrow key can keep scrolling after Tab moves focus.
+  document.addEventListener("scroll", reveal, { passive: true, signal });
+  const stop = () => controller.abort();
+  for (const input of ["keydown", "wheel", "pointerdown", "touchstart"]) {
+    document.addEventListener(input, stop, {
+      capture: true,
+      passive: true,
+      signal
+    });
+  }
+  requestAnimationFrame(reveal);
+  return controller;
 }
 
 export function CompatiblePartList({
@@ -44,6 +65,9 @@ export function CompatiblePartList({
 }) {
   const list = useRef<HTMLUListElement>(null);
   const seen = useRef(false);
+  const focusScroll = useRef<AbortController>();
+
+  useEffect(() => () => focusScroll.current?.abort(), []);
 
   useEffect(() => {
     if (
@@ -74,7 +98,11 @@ export function CompatiblePartList({
     <ul
       className="-mx-4 mt-4 grid gap-3 px-[16px] md:mx-0 md:grid-cols-2 md:px-0"
       ref={list}
-      onFocus={keepPartVisible}
+      onFocus={(event) => {
+        focusScroll.current?.abort();
+        focusScroll.current = keepPartVisible(event);
+      }}
+      onBlur={() => focusScroll.current?.abort()}
       onClick={(event) => {
         if (
           event.defaultPrevented ||

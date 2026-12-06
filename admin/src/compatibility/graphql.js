@@ -35,13 +35,13 @@ async function compatibleParts(strapi, { compositeId, locale }) {
       !target.compositeId ||
       route.compositeId !== target.compositeId ||
       route.category.name !== target.category?.name ||
-      !target.brand?.slug ||
-      !route.brand?.slug
+      !route.brand?.slug ||
+      route.brand.slug !== target.brand?.slug
     )
       return [];
     const category = route.category.name;
     const typeSlug = route.type?.slugType;
-    if (category !== "hookah" && (!typeSlug || !target.type?.slugType)) return [];
+    if (category !== "hookah" && (!typeSlug || typeSlug !== target.type?.slugType)) return [];
     const image = target.previewImage;
     return [
       {

@@ -4,7 +4,7 @@ import {
 } from "@/query/type";
 
 import { getCachedQuery } from "@/lib/server";
-import { withTimeout } from "@/lib/withTimeout";
+import { withReadDeadline } from "@/lib/withTimeout";
 
 export async function getPopulatedCategoryTypes(
   locale: "uk" | "ru",
@@ -13,12 +13,14 @@ export async function getPopulatedCategoryTypes(
   const params = { locale };
   const variables = { locale, category };
   try {
-    const result = await withTimeout(
-      getCachedQuery({
-        params,
-        query: GET_POPULATED_TYPES_BY_CATEGORY_QUERY,
-        variables
-      }),
+    const result = await withReadDeadline(
+      (signal) =>
+        getCachedQuery({
+          params,
+          query: GET_POPULATED_TYPES_BY_CATEGORY_QUERY,
+          variables,
+          signal
+        }),
       5000,
       "Populated category types timed out"
     );

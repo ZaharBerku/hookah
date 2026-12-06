@@ -6,12 +6,14 @@ import { isArticleSlug } from "@/utils/seo/articleRoute";
 export const dynamic = "force-dynamic";
 
 export async function GET(
-  _request: Request,
+  request: Request,
   { params }: { params: { locale: string; slug: string } }
 ) {
   const { locale, slug } = params;
   if ((locale !== "uk" && locale !== "ru") || !isArticleSlug(slug)) {
     return NextResponse.json({ path: null }, { status: 404 });
   }
-  return NextResponse.json({ path: await findArticleRedirect(locale, slug) });
+  return NextResponse.json({
+    path: await findArticleRedirect(locale, slug, request.signal)
+  });
 }

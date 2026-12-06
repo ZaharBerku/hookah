@@ -1,4 +1,4 @@
-import { withTimeout } from "@/lib/withTimeout";
+import { withReadDeadline } from "@/lib/withTimeout";
 import { isInStock } from "@/utils/helpers/stock";
 import { getProductHref } from "@/utils/seo/productPath";
 
@@ -137,7 +137,8 @@ interface LoadTobaccoWeightsInput {
   brand: string | undefined;
   compositeId: string | undefined;
   fetchVariants: (
-    brand: string
+    brand: string,
+    signal: AbortSignal
   ) => Promise<{ attributes?: WeightVariantAttributes }[]>;
   timeoutMs?: number;
 }
@@ -150,8 +151,8 @@ export const loadTobaccoWeights = async ({
 }: LoadTobaccoWeightsInput): Promise<TobaccoWeights> => {
   if (!brand || !compositeId) return { options: [] };
   try {
-    const rows = await withTimeout(
-      fetchVariants(brand),
+    const rows = await withReadDeadline(
+      (signal) => fetchVariants(brand, signal),
       timeoutMs,
       "Tobacco weight variants timed out"
     );

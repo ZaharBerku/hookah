@@ -53,7 +53,8 @@ export default async function TobaccoProduct({
   const { weight, options: weightOptions } = await loadTobaccoWeights({
     brand: slugBrand,
     compositeId: product.compositeId,
-    fetchVariants: (brand) => loadTobaccoBrandProducts(locale, brand)
+    fetchVariants: (brand, signal) =>
+      loadTobaccoBrandProducts(locale, brand, signal)
   });
   const jsonLd = buildProductJsonLd({
     product,

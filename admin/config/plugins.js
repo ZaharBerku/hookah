@@ -1,3 +1,5 @@
+const { catalogExecution } = require("../src/storefront/catalog-execution");
+
 module.exports = ({ env }) => {
   const jwtSecret = env("JWT_SECRET");
   if (!jwtSecret && env("NODE_ENV") === "production") {
@@ -45,6 +47,7 @@ module.exports = ({ env }) => {
         maxLimit: 250,
         apolloServer: {
           introspection: env.bool("GRAPHQL_INTROSPECTION", false),
+          plugins: [catalogExecution],
         },
       },
     },

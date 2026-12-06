@@ -5,7 +5,7 @@ import { findProductPath } from "@/lib/productRoute";
 export const dynamic = "force-dynamic";
 
 export async function GET(
-  _request: Request,
+  request: Request,
   { params }: { params: { locale: string; compositeId: string } }
 ) {
   const { locale, compositeId } = params;
@@ -13,10 +13,11 @@ export async function GET(
     return NextResponse.json({ path: null }, { status: 404 });
   }
   try {
-    const path = await findProductPath(locale, compositeId);
+    const path = await findProductPath(locale, compositeId, request.signal);
     return NextResponse.json({ path: path ?? null });
   } catch (error) {
-    console.error("Product path lookup failed", error);
+    if (!request.signal.aborted)
+      console.error("Product path lookup failed", error);
     return NextResponse.json({ path: null }, { status: 503 });
   }
 }

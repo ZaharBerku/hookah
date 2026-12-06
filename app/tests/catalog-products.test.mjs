@@ -53,7 +53,7 @@ const setUp = ({ total = 25, pageSize = 2, answer } = {}) => {
   };
 };
 
-test("the product list reads every page with at most four requests per locale at a time", async () => {
+test("the product list reads every page with one active request per locale", async () => {
   const { calls, inFlight, loadCatalogProducts } = setUp();
   const { uk, ru } = await loadCatalogProducts();
   assert.equal(uk.length, 25);
@@ -63,8 +63,7 @@ test("the product list reads every page with at most four requests per locale at
     25
   );
   assert.equal(calls.length, 26);
-  assert.ok(inFlight.max <= 8, `max in flight ${inFlight.max}`);
-  assert.ok(inFlight.max > 2);
+  assert.equal(inFlight.max, 2);
 });
 
 test("pages that disagree on the size of the list fail without caching anything", async () => {

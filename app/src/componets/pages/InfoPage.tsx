@@ -1,6 +1,7 @@
+import { TextLinks } from "@/componets/atoms/TextLinks";
 import { Breadcrumb } from "@/componets/molecules/Breadcrumb";
 import { getTranslations } from "next-intl/server";
-import { ReactNode } from "react";
+import { Fragment, ReactNode } from "react";
 
 import { type Locale, requireLocale } from "@/utils/helpers/requireLocale";
 import { buildAlternates } from "@/utils/seo/alternates";
@@ -46,21 +47,34 @@ export async function getInfoPageMetadata({ locale, path }: InfoPageProps) {
   };
 }
 
+const LINK_CLASS = "text-primary-text underline";
+
 const inlineLinks = {
   phone: (chunks: ReactNode) => (
-    <a href="tel:+380636165809" className="text-primary-text underline">
+    <a href="tel:+380636165809" className={LINK_CLASS}>
       {chunks}
     </a>
   ),
   instagram: (chunks: ReactNode) => (
-    <a
-      href="https://www.instagram.com/hookahstore.ua/"
-      className="text-primary-text underline"
-    >
+    <a href="https://www.instagram.com/hookahstore.ua/" className={LINK_CLASS}>
       {chunks}
     </a>
   )
 };
+
+const linkText = (node: ReactNode, locale: Locale) =>
+  (Array.isArray(node) ? node : [node]).map((part, index) =>
+    typeof part === "string" ? (
+      <TextLinks
+        key={index}
+        text={part}
+        locale={locale}
+        className={LINK_CLASS}
+      />
+    ) : (
+      <Fragment key={index}>{part}</Fragment>
+    )
+  );
 
 export async function InfoPage({ locale, path }: InfoPageProps) {
   const t = await getTranslations({
@@ -82,16 +96,25 @@ export async function InfoPage({ locale, path }: InfoPageProps) {
             <h2 className="text-xl md:text-2xl font-bold">{section.title}</h2>
             {section.paragraphs?.map((_, paragraph) => (
               <p key={paragraph} className="leading-relaxed">
-                {t.rich(
-                  `sections.${index}.paragraphs.${paragraph}`,
-                  inlineLinks
+                {linkText(
+                  t.rich(
+                    `sections.${index}.paragraphs.${paragraph}`,
+                    inlineLinks
+                  ),
+                  locale
                 )}
               </p>
             ))}
             {section.items?.length ? (
               <ul className="list-disc pl-6 space-y-2 leading-relaxed">
                 {section.items.map((item) => (
-                  <li key={item}>{item}</li>
+                  <li key={item}>
+                    <TextLinks
+                      text={item}
+                      locale={locale}
+                      className={LINK_CLASS}
+                    />
+                  </li>
                 ))}
               </ul>
             ) : null}

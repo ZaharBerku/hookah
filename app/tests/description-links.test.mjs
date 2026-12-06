@@ -351,6 +351,47 @@ test("product descriptions get links for the page locale", () => {
   assert.equal(withDescriptionHtml(empty, "uk").attributes.descriptionHtml, "");
 });
 
+test("plain-text descriptions get escaped paragraphs and the same links", () => {
+  const entry = {
+    id: "3",
+    attributes: {
+      ...product({ category: "hookah" }),
+      descriptionMarkdown: null,
+      descriptions:
+        "Кальян KARMA 3.0 <b>Black</b>\r\nДерев'яне & \"щільне\" оздоблення.\r\n\r\n\r\nІнший кальян KARMA.\n"
+    }
+  };
+  const { attributes } = withDescriptionHtml(entry, "uk");
+  assert.equal(
+    attributes.descriptionHtml,
+    '<p><a href="/uk/hookah">Кальян</a> <a href="/uk/hookah/karma">KARMA</a> 3.0 &lt;b&gt;Black&lt;/b&gt;<br />\n' +
+      "Дерев'яне &amp; &quot;щільне&quot; оздоблення.</p>\n<p>Інший кальян KARMA.</p>"
+  );
+  assert.equal(attributes.descriptions, null);
+});
+
+test("markdown descriptions win over the plain-text field", () => {
+  const entry = {
+    id: "4",
+    attributes: {
+      ...product({ category: "hookah" }),
+      descriptionMarkdown: "Опис.",
+      descriptions: "Старий опис."
+    }
+  };
+  const { attributes } = withDescriptionHtml(entry, "uk");
+  assert.equal(attributes.descriptionHtml, "<p>Опис.</p>");
+  assert.equal(attributes.descriptions, "Старий опис.");
+});
+
+test("a blank plain-text description renders nothing", () => {
+  const entry = {
+    id: "5",
+    attributes: { ...product({ category: "hookah" }), descriptions: " \n\n " }
+  };
+  assert.equal(withDescriptionHtml(entry, "uk").attributes.descriptionHtml, "");
+});
+
 test("entity names, hyphenated words and cart phrases are not linked", () => {
   const amp = getDescriptionLinkTargets(
     "uk",

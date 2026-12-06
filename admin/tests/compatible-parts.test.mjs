@@ -53,6 +53,19 @@ describe("compatible parts on PostgreSQL", { skip: SKIP_REASON }, () => {
     return readPublishedParts(strapi, p.documentId, locale);
   };
   const names = async (p, locale) => (await read(p, locale)).map(({ target }) => target.name);
+  const storefrontQuery = async (owner, locale, selection, key) => {
+    const response = await fetch(url + "/graphql", {
+      method: "POST",
+      headers: { "content-type": "application/json", ...(key && { authorization: "Bearer " + key }) },
+      body: JSON.stringify({
+        query: `query($id: String!, $locale: I18NLocaleCode!) {
+          compatibleParts(compositeId: $id, locale: $locale) { ${selection} }
+        }`,
+        variables: { id: owner.compositeId, locale },
+      }),
+    });
+    return response.json();
+  };
   before(async () => {
     ({ strapi, stop, url } = await startStrapi({ name: "compatible_parts", seedLocalesBeforeBootstrap: true, listen: true, env: { MCP_ENABLED: "true" } }));
     admin = await adminClient(strapi, url);
@@ -1178,19 +1191,8 @@ describe("compatible parts on PostgreSQL", { skip: SKIP_REASON }, () => {
     await assign(owner, set);
     await products().publish({ documentId: owner.documentId, locale: "uk" });
     const fields = "name fit inStock imageUrl compositeId category brandSlug typeSlug";
-    const query = async (locale, selection = fields, key = token.accessKey) => {
-      const response = await fetch(url + "/graphql", {
-        method: "POST",
-        headers: { "content-type": "application/json", ...(key && { authorization: "Bearer " + key }) },
-        body: JSON.stringify({
-          query: `query($id: String!, $locale: I18NLocaleCode!) {
-            compatibleParts(compositeId: $id, locale: $locale) { ${selection} }
-          }`,
-          variables: { id: owner.compositeId, locale },
-        }),
-      });
-      return response.json();
-    };
+    const query = (locale, selection = fields, key = token.accessKey) =>
+      storefrontQuery(owner, locale, selection, key);
     for (const locale of ["uk", "ru"]) {
       const result = await query(locale);
       assert.deepEqual(result.errors, undefined);
@@ -1218,6 +1220,45 @@ describe("compatible parts on PostgreSQL", { skip: SKIP_REASON }, () => {
     });
     await products().unpublish({ documentId: part.documentId, locale: "uk" });
     assert.deepEqual((await query("ru")).data.compatibleParts, []);
+  });
+
+  test("a part requires the same published brand and type route segments in both locales", async () => {
+    const owner = await createProduct("Route owner", "hookah");
+    const part = await createProduct("Route accessory");
+    await translate(owner);
+    await translate(part, "accessory");
+    const routes = [];
+    for (const slug of ["original-route", "other-route"]) {
+      const { documentId: brand } = await strapi.documents("api::brand.brand").create({
+        status: "published", data: { name: slug, slug },
+      });
+      const types = strapi.documents("api::type.type");
+      const data = { name: slug, slug, slugType: slug };
+      const { documentId: type } = await types.create({ locale: "uk", status: "published", data });
+      await types.update({ documentId: type, locale: "ru", status: "published", data });
+      routes.push({ brand, type });
+    }
+    const [original, other] = routes;
+    const setRoute = (locale, data) => products().update({ documentId: part.documentId, locale, status: "published", data });
+    await setRoute("uk", original);
+    await setRoute("ru", original);
+    const set = await sets().create({ status: "published", data: { name: "Route set", items: [item(part)] } });
+    await assign(owner, set);
+    await products().publish({ documentId: owner.documentId, locale: "uk" });
+    const token = await strapi.service("admin::api-token").create({ name: "Route reader", type: "read-only", lifespan: null });
+    const check = async (locale, visible) => {
+      const reply = await storefrontQuery(owner, locale, "compositeId", token.accessKey);
+      assert.equal(reply.errors, undefined);
+      assert.deepEqual(reply.data.compatibleParts, visible ? [{ compositeId: part.compositeId }] : []);
+    };
+    await check("ru", true);
+    for (const data of [{ ...original, brand: other.brand }, { ...original, type: other.type }]) {
+      await setRoute("ru", data);
+      await check("ru", false);
+      await check("uk", true);
+    }
+    await setRoute("ru", original);
+    await check("ru", true);
   });
 
   test("owner lookup is indexed and editorial sets have no content API", async () => {

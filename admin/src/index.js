@@ -9,6 +9,7 @@ const { fillMissingStockBase } = require("./api/product/utils/stock");
 const { keepUnpublishedOrders } = require("./api/order/utils/unpublished-orders");
 const { registerStorefrontRefreshRoute } = require("./storefront/admin-route");
 const { registerStorefrontCatalogRoutes } = require("./storefront/catalog-routes");
+const { registerStorefrontOrderRoutes } = require("./storefront/order-routes");
 const { ensureCatalogState } = require("./storefront/catalog-state");
 const { ensureStorefrontDelivery } = require("./storefront/delivery");
 const {
@@ -67,6 +68,7 @@ module.exports = {
   async bootstrap({ strapi }) {
     registerStorefrontRefreshRoute(strapi);
     registerStorefrontCatalogRoutes(strapi);
+    registerStorefrontOrderRoutes(strapi);
     await ensureCatalogState(strapi);
     await ensureStorefrontDelivery(strapi);
     await fillMissingStockBase(strapi);

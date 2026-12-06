@@ -99,8 +99,8 @@ export async function POST(request: NextRequest) {
     rateLimit: () => orderRateLimiter.check(getClientIp()),
     attemptLimit: () => orderAttemptLimiter.check(getClientIp()),
     canSweep: () => Date.now() - startedAt < SWEEP_START_LIMIT_MS,
-    onOrderAccepted: (products) => {
-      if (createAttempted) publishAfterOrder(products);
+    onOrderAccepted: (products, orderId) => {
+      if (createAttempted) publishAfterOrder(products, orderId);
     }
   });
   return NextResponse.json(result, { status, headers });

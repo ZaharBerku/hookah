@@ -35,6 +35,7 @@ export type PublishMode = PurgeMode;
 
 const STRAPI_URL = process.env.STRAPI_URL || "http://127.0.0.1:1337";
 const PUBLICATION_PATH = "/api/storefront/catalog-publications";
+const ORDER_PUBLICATION_PATH = "/api/storefront/order-publications";
 const PUBLICATION_TIMEOUT_MS = 5000;
 const MAX_PRODUCTS = 200;
 const ORDER_PUBLISH_TIMEOUT_MS = 8000;
@@ -166,17 +167,64 @@ export const publishCatalogChange = async (request: PublishRequest) => {
   return { mode, revision: confirmed.state.revision, scope };
 };
 
-// The CMS publishes an order's stock move in the order's own transaction, so any state read after
-// the order was accepted already includes it.
-const ALREADY_PUBLISHED = 0;
+// Without the CMS's revision for the order, its current state is confirmed; that can predate a deferred stock move.
+const CURRENT_STATE = 0;
 
-/** Refreshes this deployment's pages of an accepted order's products in the background; never publishes. */
-export const publishAfterOrder = (products: CatalogProduct[]) => {
+/** The publication the CMS made, or makes now, for an accepted order's stock moves. */
+const orderPublication = async (orderId: number) => {
+  const response = await fetchCatalog(
+    `${STRAPI_URL}${ORDER_PUBLICATION_PATH}`,
+    {
+      method: "POST",
+      headers: {
+        authorization: `Bearer ${process.env.REVALIDATE_SECRET ?? ""}`,
+        "content-type": "application/json"
+      },
+      body: JSON.stringify({ order: orderId }),
+      cache: "no-store",
+      redirect: "manual",
+      signal: AbortSignal.timeout(PUBLICATION_TIMEOUT_MS)
+    }
+  );
+  if (response.status !== 200) {
+    await response.body?.cancel().catch(() => {});
+    return undefined;
+  }
+  const { epoch, revision } = (await response.json()) as {
+    epoch?: unknown;
+    revision?: unknown;
+  };
+  return typeof epoch === "string" &&
+    typeof revision === "number" &&
+    Number.isInteger(revision) &&
+    revision > 0
+    ? { epoch, revision }
+    : undefined;
+};
+
+/**
+ * Refreshes this deployment's pages of an accepted order's products in the background, confirming
+ * the revision that covers the order's stock moves; never publishes.
+ */
+export const publishAfterOrder = (
+  products: CatalogProduct[],
+  orderId?: string
+) => {
   const scope = normalizeChange({ products });
   if (scope.all) return Promise.resolve();
+  const order = Number(orderId);
   let timer: ReturnType<typeof setTimeout> | undefined;
   const work = Promise.race([
-    publishCatalogChange({ ...scope, revision: ALREADY_PUBLISHED }),
+    (async () => {
+      const covering =
+        Number.isInteger(order) && order > 0
+          ? await orderPublication(order).catch(() => undefined)
+          : undefined;
+      return publishCatalogChange({
+        ...scope,
+        ...(covering ?? { revision: CURRENT_STATE })
+      });
+    })(),
     new Promise((_, reject) => {
       timer = setTimeout(
         () => reject(new PublishError("TIMEOUT", "Publication took too long")),

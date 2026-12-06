@@ -3,8 +3,14 @@
 const { mergeChanges, normalizeChange, publishCatalog } = require("./catalog-state");
 
 const TABLE = "storefront_catalog_deliveries";
+const OPEN_INTENTS = `${TABLE}_open`;
+const ORDER_INTENTS = `${TABLE}_order`;
 const MAX_ROWS = 64;
+const INTENTS_PER_PASS = 16;
+const MAX_ORDER_INTENTS = 16;
 const LOCK_TIMEOUT_MS = 5000;
+const ORDER_LOCK_TIMEOUT_MS = 3000;
+const INSTALL_LOCK = 815_200_403;
 
 const isPostgres = (strapi) => strapi.db.dialect.client === "postgres";
 
@@ -16,33 +22,74 @@ const scopeOf = (row) => {
   }
 };
 
-const insertRow = (trx, revision, epoch, scope) =>
+const insertRow = (trx, { revision = null, epoch = null, scope, orderId = null }) =>
   trx(TABLE).insert({
     revision,
     epoch,
     scope: JSON.stringify(scope),
+    order_id: orderId,
     created_at: new Date(),
   });
 
 // A transaction of its own waits a bounded time for row locks; inside a caller's transaction the
 // caller's limits apply.
-const transaction = (strapi, work) => {
+const transaction = (strapi, work, lockTimeoutMs = LOCK_TIMEOUT_MS) => {
   const own = !strapi.db.inTransaction();
   return strapi.db.transaction(async ({ trx }) => {
-    if (own && isPostgres(strapi)) await trx.raw(`set local lock_timeout = ${LOCK_TIMEOUT_MS}`);
+    if (own && isPostgres(strapi)) await trx.raw(`set local lock_timeout = ${lockTimeoutMs}`);
     return work(trx);
   });
 };
 
+const isInstalled = async (strapi, db) => {
+  if (!(await db.schema.hasTable(TABLE)) || !(await db.schema.hasColumn(TABLE, "order_id"))) {
+    return false;
+  }
+  const indexes = isPostgres(strapi)
+    ? (
+        await db.raw(
+          "select indexname as name from pg_indexes where schemaname = current_schema() and tablename = ?",
+          [TABLE]
+        )
+      ).rows
+    : await db.raw("select name from sqlite_master where type = 'index' and tbl_name = ?", [TABLE]);
+  const names = new Set(indexes.map(({ name }) => name));
+  return names.has(OPEN_INTENTS) && names.has(ORDER_INTENTS);
+};
+
+const install = async (db) => {
+  if (!(await db.schema.hasTable(TABLE))) {
+    await db.schema.createTable(TABLE, (table) => {
+      table.increments("id");
+      table.bigInteger("revision").nullable();
+      table.text("epoch").nullable();
+      table.text("scope").notNullable();
+      table.integer("order_id").nullable();
+      table.timestamp("created_at", { useTz: true }).notNullable();
+    });
+  } else if (!(await db.schema.hasColumn(TABLE, "order_id"))) {
+    await db.schema.alterTable(TABLE, (table) => table.integer("order_id").nullable());
+  }
+  await db.raw("create index if not exists ?? on ?? (??) where ?? is null", [OPEN_INTENTS, TABLE, "id", "revision"]);
+  await db.raw("create index if not exists ?? on ?? (??) where ?? is null", [
+    ORDER_INTENTS,
+    TABLE,
+    "order_id",
+    "revision",
+  ]);
+};
+
 const ensureStorefrontDelivery = async (strapi) => {
   const knex = strapi.db.connection;
-  if (await knex.schema.hasTable(TABLE)) return;
-  await knex.schema.createTable(TABLE, (table) => {
-    table.increments("id");
-    table.bigInteger("revision").nullable();
-    table.text("epoch").nullable();
-    table.text("scope").notNullable();
-    table.timestamp("created_at", { useTz: true }).notNullable();
+  if (await isInstalled(strapi, knex)) return;
+  if (!isPostgres(strapi)) {
+    await install(knex);
+    return;
+  }
+  // Processes that start together install the table one after another.
+  await knex.transaction(async (trx) => {
+    await trx.raw("select pg_advisory_xact_lock(?)", [INSTALL_LOCK]);
+    if (!(await isInstalled(strapi, trx))) await install(trx);
   });
 };
 
@@ -53,49 +100,89 @@ const ensureStorefrontDelivery = async (strapi) => {
 const publishForDelivery = (strapi, change) =>
   transaction(strapi, async (trx) => {
     const published = await publishCatalog(strapi, change);
-    await insertRow(trx, published.state.revision, published.state.epoch, published.scope);
+    await insertRow(trx, {
+      revision: published.state.revision,
+      epoch: published.state.epoch,
+      scope: published.scope,
+    });
     return published;
   });
 
-/** Keeps a change that could not be published yet; `publishIntents` publishes it after the commit. */
-const recordIntent = (strapi, change) =>
-  transaction(strapi, (trx) => insertRow(trx, null, null, normalizeChange(change)));
+/** Keeps a stock move that could not be published yet; it is published after the commit. */
+const recordIntent = (strapi, change, { orderId = null } = {}) =>
+  transaction(strapi, (trx) => insertRow(trx, { scope: normalizeChange(change), orderId }));
 
-const publishIntentBatch = (strapi) =>
-  transaction(strapi, async (trx) => {
-    const query = trx(TABLE).whereNull("revision").orderBy("id").limit(MAX_ROWS);
-    const intents = await (isPostgres(strapi) ? query.forUpdate() : query);
-    if (intents.length === 0) return 0;
-    const published = await publishCatalog(strapi, intents.map(scopeOf).reduce(mergeChanges));
-    await trx(TABLE).whereIn("id", intents.map(({ id }) => id)).delete();
-    await insertRow(trx, published.state.revision, published.state.epoch, published.scope);
-    return intents.length;
-  });
-
-/** Publishes recorded intents, up to `MAX_ROWS` per publication. Resolves with how many there were. */
-const publishIntents = async (strapi) => {
-  let total = 0;
-  for (;;) {
-    const count = await publishIntentBatch(strapi);
-    total += count;
-    if (count < MAX_ROWS) return total;
-  }
+// One publication per recorded stock move; its pending row takes the intent's place.
+const publishIntent = async (strapi, trx, intent) => {
+  const { scope, state } = await publishCatalog(strapi, scopeOf(intent));
+  await trx(TABLE).where({ id: intent.id }).delete();
+  await insertRow(trx, { revision: state.revision, epoch: state.epoch, scope });
 };
 
-// More undelivered publications than one request should carry become one row with their union.
+const publishNextIntent = (strapi) =>
+  transaction(strapi, async (trx) => {
+    const query = trx(TABLE).whereNull("revision").orderBy("id").first();
+    const intent = await (isPostgres(strapi) ? query.forUpdate().skipLocked() : query);
+    if (!intent) return false;
+    await publishIntent(strapi, trx, intent);
+    return true;
+  });
+
+/** Publishes up to `INTENTS_PER_PASS` recorded intents and resolves with how many it published. */
+const publishIntents = async (strapi) => {
+  let published = 0;
+  while (published < INTENTS_PER_PASS && (await publishNextIntent(strapi))) published += 1;
+  return published;
+};
+
+/**
+ * Publishes the intents an order's stock moves left, waiting a bounded time for a worker that is
+ * publishing them already. Resolves with how many it published.
+ */
+const publishOrderIntents = (strapi, orderId) =>
+  transaction(
+    strapi,
+    async (trx) => {
+      const query = trx(TABLE)
+        .whereNull("revision")
+        .where({ order_id: orderId })
+        .orderBy("id")
+        .limit(MAX_ORDER_INTENTS);
+      const intents = await (isPostgres(strapi) ? query.forUpdate() : query);
+      for (const intent of intents) await publishIntent(strapi, trx, intent);
+      return intents.length;
+    },
+    ORDER_LOCK_TIMEOUT_MS
+  );
+
+// The latest history among the rows and the highest revision recorded in it.
+const coverage = (rows) => {
+  const { epoch } = rows.at(-1);
+  const revisions = rows.filter((row) => row.epoch === epoch).map((row) => Number(row.revision));
+  return { revision: Math.max(...revisions), epoch };
+};
+
+// Folds the oldest pending publications into the newest of them. Rows another worker holds stay
+// as they are, and only the rows read here are removed.
 const compact = (strapi) =>
   transaction(strapi, async (trx) => {
-    const query = trx(TABLE).whereNotNull("revision").orderBy("id");
-    const rows = await (isPostgres(strapi) ? query.forUpdate() : query);
-    if (rows.length <= MAX_ROWS) return;
-    const latest = rows.at(-1);
-    await trx(TABLE).whereNotNull("revision").where("id", "<=", latest.id).delete();
-    await insertRow(trx, latest.revision, latest.epoch, rows.map(scopeOf).reduce(mergeChanges));
+    const query = trx(TABLE).whereNotNull("revision").orderBy("id").limit(MAX_ROWS);
+    const rows = await (isPostgres(strapi) ? query.forUpdate().skipLocked() : query);
+    if (rows.length < 2) return;
+    await trx(TABLE)
+      .where({ id: rows.at(-1).id })
+      .update({ ...coverage(rows), scope: JSON.stringify(rows.map(scopeOf).reduce(mergeChanges)) });
+    await trx(TABLE)
+      .whereIn(
+        "id",
+        rows.slice(0, -1).map(({ id }) => id)
+      )
+      .delete();
   });
 
 /**
- * Everything published and not yet acknowledged: the union of the scopes, with the revision and epoch
- * of the latest publication.
+ * The oldest publications not yet acknowledged, at most `MAX_ROWS` of them: their union, the latest
+ * history and its highest revision. `more` tells that others wait.
  */
 const loadPending = async (strapi) => {
   const read = () =>
@@ -106,12 +193,12 @@ const loadPending = async (strapi) => {
     rows = await read();
   }
   if (rows.length === 0) return null;
-  const { epoch } = rows.at(-1);
+  const batch = rows.slice(0, MAX_ROWS);
   return {
-    ids: rows.map(({ id }) => id),
-    revision: Math.max(...rows.filter((row) => row.epoch === epoch).map((row) => Number(row.revision))),
-    epoch,
-    scope: rows.map(scopeOf).reduce(mergeChanges),
+    ids: batch.map(({ id }) => id),
+    ...coverage(batch),
+    scope: batch.map(scopeOf).reduce(mergeChanges),
+    more: rows.length > MAX_ROWS,
   };
 };
 
@@ -122,6 +209,7 @@ const acknowledgeDelivery = (strapi, delivered) =>
   transaction(strapi, (trx) => trx(TABLE).whereIn("id", delivered.ids).delete());
 
 module.exports = {
+  INTENTS_PER_PASS,
   MAX_ROWS,
   TABLE,
   acknowledgeDelivery,
@@ -130,5 +218,6 @@ module.exports = {
   loadPending,
   publishForDelivery,
   publishIntents,
+  publishOrderIntents,
   recordIntent,
 };

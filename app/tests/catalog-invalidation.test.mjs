@@ -311,3 +311,80 @@ test("an accepted order refreshes its products from the CMS publication in the b
     ["Catalog publication after an order failed", { code: "STATE_UNAVAILABLE" }]
   ]);
 });
+
+const ORDER_PUBLICATIONS_PATH = "/api/storefront/order-publications";
+
+test("the storefront that took an order confirms the revision the CMS gives for that order, never publishing", async () => {
+  const logged = [];
+  console.error = (...args) => logged.push(args);
+  const asked = [];
+  const world = setUp({
+    purge: async () => {},
+    strapi: async (input, init, wrapped) => {
+      if (!String(input).endsWith(ORDER_PUBLICATIONS_PATH)) {
+        return wrapped(input, init);
+      }
+      asked.push({
+        body: JSON.parse(init.body),
+        authorization: init.headers.authorization
+      });
+      // The CMS publishes the stock move the order left waiting while the storefront asks.
+      const state = world.catalog.publish({ products: [{ odId: 443 }] });
+      return Response.json({ epoch: state.epoch, revision: state.revision });
+    }
+  });
+  await world.run(() =>
+    world.publishAfterOrder([{ compositeId: "443-cola", odId: 443 }], "9")
+  );
+  assert.deepEqual(asked, [
+    { body: { order: 9 }, authorization: `Bearer ${SECRET}` }
+  ]);
+  assert.deepEqual(world.publications, []);
+  assert.deepEqual(world.purged, [["catalog:p:443", "catalog:lists"]]);
+  const stored = [...world.incrementalCache.entries.values()].map(({ value }) =>
+    JSON.parse(value.data.body)
+  );
+  assert.deepEqual(
+    stored.map(({ revision }) => revision),
+    [2]
+  );
+  assert.deepEqual(logged, []);
+});
+
+test("without an answer for the order the storefront confirms the CMS's current state", async () => {
+  const logged = [];
+  console.error = (...args) => logged.push(args);
+  for (const answer of [
+    () => new Response("Not Found", { status: 404 }),
+    () => Response.json({ error: "BUSY" }, { status: 503 }),
+    () => Response.json({ revision: "2" }),
+    () => {
+      throw new TypeError("fetch failed");
+    }
+  ]) {
+    const world = setUp({
+      purge: async () => {},
+      strapi: async (input, init, wrapped) =>
+        String(input).endsWith(ORDER_PUBLICATIONS_PATH)
+          ? answer()
+          : wrapped(input, init)
+    });
+    await world.run(() =>
+      world.publishAfterOrder([{ compositeId: "443-cola", odId: 443 }], "9")
+    );
+    assert.deepEqual(world.publications, []);
+    assert.deepEqual(world.purged, [["catalog:p:443", "catalog:lists"]]);
+  }
+  for (const orderId of [undefined, "", "x9", "0"]) {
+    const world = setUp({ purge: async () => {} });
+    await world.run(() =>
+      world.publishAfterOrder([{ compositeId: "443-cola", odId: 443 }], orderId)
+    );
+    assert.ok(
+      world.requests.every(({ url }) => !url.endsWith(ORDER_PUBLICATIONS_PATH)),
+      String(orderId)
+    );
+    assert.deepEqual(world.purged, [["catalog:p:443", "catalog:lists"]]);
+  }
+  assert.deepEqual(logged, []);
+});

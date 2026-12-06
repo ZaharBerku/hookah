@@ -4,22 +4,26 @@ import { createRequire } from "node:module";
 import { after, before, beforeEach, describe, test } from "node:test";
 
 import { createOrderFixtures } from "./order-fixtures.mjs";
-import { SKIP_REASON, TEST_PG_URL, startStrapi } from "./support/strapi.mjs";
+import { SKIP_REASON, TEST_PG_URL, dialect, startStrapi } from "./support/strapi.mjs";
 
 const require = createRequire(import.meta.url);
 const {
+  INTENTS_PER_PASS,
   MAX_ROWS,
   TABLE,
   acknowledgeDelivery,
   deliveryBody,
+  ensureStorefrontDelivery,
   loadPending,
   publishForDelivery,
   publishIntents,
+  publishOrderIntents,
   recordIntent,
 } = require("../src/storefront/delivery.js");
 const { mergeChanges, readCatalogState } = require("../src/storefront/catalog-state.js");
 
 const product = (odId) => ({ odId, compositeId: `${odId}-item` });
+const sleep = (ms) => new Promise((done) => setTimeout(done, ms));
 
 describe("pending storefront publications", () => {
   let app;
@@ -33,6 +37,40 @@ describe("pending storefront publications", () => {
   });
   beforeEach(() => strapi.db.connection(TABLE).delete());
   after(() => app?.stop());
+
+  const insertRow = (revision, epoch, odId) =>
+    strapi.db.connection(TABLE).insert({
+      revision,
+      epoch,
+      scope: JSON.stringify({ products: [product(odId)] }),
+      created_at: new Date(),
+    });
+
+  // What the storefront receives until nothing is pending: one body per delivery, acknowledged by id.
+  const drain = async (first) => {
+    const bodies = [];
+    for (let pending = first ?? (await loadPending(strapi)); pending; pending = await loadPending(strapi)) {
+      bodies.push(deliveryBody(pending));
+      await acknowledgeDelivery(strapi, pending);
+    }
+    return bodies;
+  };
+
+  const readsOf = async (work) => {
+    const reads = [];
+    const listener = (response, query) => {
+      if (query.sql.includes(TABLE) && /^\s*select/i.test(query.sql)) {
+        reads.push({ sql: query.sql, rows: Array.isArray(response) ? response.length : response?.rows?.length });
+      }
+    };
+    strapi.db.connection.on("query-response", listener);
+    try {
+      await work();
+    } finally {
+      strapi.db.connection.off("query-response", listener);
+    }
+    return reads;
+  };
 
   test("a publication stays pending until a delivery that carried it is acknowledged", async () => {
     const first = await publishForDelivery(strapi, { products: [product(1), product(2)] });
@@ -87,38 +125,223 @@ describe("pending storefront publications", () => {
     assert.equal((await rows()).length, 1);
   });
 
-  test("recorded intents become one publication, once", async () => {
+  test("each recorded intent becomes a publication of its own, once, and one delivery carries both", async () => {
     const before = await readCatalogState(strapi);
-    await recordIntent(strapi, { products: [product(5)] });
-    await recordIntent(strapi, { products: [product(6)] });
+    await recordIntent(strapi, { products: [product(5)] }, { orderId: 41 });
+    await recordIntent(strapi, { products: [product(6)] }, { orderId: 42 });
     assert.equal(await loadPending(strapi), null, "an intent is not delivered before it is published");
     assert.equal(await publishIntents(strapi), 2);
     assert.equal(await publishIntents(strapi), 0);
     const state = await readCatalogState(strapi);
-    assert.equal(state.revision, before.revision + 1);
+    assert.equal(state.revision, before.revision + 2, "one revision per stock move");
+    assert.deepEqual(
+      (await rows()).map((row) => [Number(row.revision), JSON.parse(row.scope)]),
+      [
+        [before.revision + 1, { products: [product(5)] }],
+        [before.revision + 2, { products: [product(6)] }],
+      ]
+    );
     assert.deepEqual(deliveryBody(await loadPending(strapi)), {
       revision: state.revision,
       epoch: state.epoch,
       products: [product(5), product(6)],
     });
-    const [row] = await rows();
-    assert.equal(Number(row.revision), state.revision);
   });
 
-  test("many undelivered publications become one row with their union", async () => {
-    let last;
+  test("one pass publishes a bounded number of intents", async () => {
+    const before = await readCatalogState(strapi);
+    for (let index = 1; index <= INTENTS_PER_PASS + 3; index += 1) {
+      await recordIntent(strapi, { products: [product(index)] });
+    }
+    assert.equal(await publishIntents(strapi), INTENTS_PER_PASS);
+    assert.equal(await publishIntents(strapi), 3);
+    assert.equal(await publishIntents(strapi), 0);
+    assert.equal((await readCatalogState(strapi)).revision, before.revision + INTENTS_PER_PASS + 3);
+  });
+
+  test("many undelivered publications fold into the newest of them, which keeps its revision", async () => {
+    const published = [];
     for (let index = 1; index <= MAX_ROWS + 3; index += 1) {
-      last = await publishForDelivery(strapi, { products: [product(index)] });
+      published.push(await publishForDelivery(strapi, { products: [product(index)] }));
     }
     const pending = await loadPending(strapi);
-    assert.equal(pending.ids.length, 1);
-    assert.equal((await rows()).length, 1);
-    assert.equal(pending.revision, last.state.revision);
-    const expected = Array.from({ length: MAX_ROWS + 3 }, (_, index) => ({ products: [product(index + 1)] })).reduce(
-      mergeChanges
+    const left = await rows();
+    assert.equal(left.length, 4, "the oldest rows fold into one");
+    assert.deepEqual(
+      left.map((row) => Number(row.revision)),
+      published.slice(MAX_ROWS - 1).map(({ state }) => state.revision)
     );
+    assert.deepEqual(pending.ids, left.map(({ id }) => id));
+    assert.equal(pending.revision, published.at(-1).state.revision);
+    const expected = published.map(({ scope }) => scope).reduce(mergeChanges);
     assert.deepEqual(pending.scope, expected);
+    assert.deepEqual(await drain(pending), [deliveryBody(pending)]);
   });
+
+  test("a fold keeps the highest revision of the latest history it covers", async () => {
+    // Rows out of publication order, as an earlier fold could leave them: the newest row has the
+    // oldest revision of its history.
+    await insertRow(900, "earlier", 1);
+    await insertRow(521, "current", 2);
+    for (let index = 0; index < MAX_ROWS - 1; index += 1) await insertRow(400 + index, "current", 3);
+    await insertRow(457, "current", 4);
+    const pending = await loadPending(strapi);
+    assert.equal(pending.epoch, "current");
+    assert.equal(pending.revision, 521);
+    const [folded] = await rows();
+    assert.equal(Number(folded.revision), 521);
+    assert.equal(folded.epoch, "current");
+    assert.deepEqual(
+      deliveryBody(pending).products.map(({ odId }) => odId),
+      [1, 2, 3, 4]
+    );
+  });
+
+  test("loading publications reads a bounded number of rows", async () => {
+    for (let index = 0; index < 4 * MAX_ROWS + 1; index += 1) {
+      await publishForDelivery(strapi, { products: [product((index % 5) + 1)] });
+    }
+    let pending;
+    const reads = await readsOf(async () => {
+      pending = await loadPending(strapi);
+    });
+    assert.ok(reads.length > 0);
+    for (const read of reads) assert.ok(read.rows <= MAX_ROWS + 1, `${read.rows} rows: ${read.sql}`);
+    assert.equal(pending.more, true, "the rest waits for the next pass");
+    const bodies = await drain(pending);
+    assert.ok(bodies.length > 1);
+    assert.equal(bodies.at(-1).revision, (await readCatalogState(strapi)).revision);
+    assert.deepEqual(await rows(), []);
+  });
+
+  test(
+    "a fold never removes a publication it did not read",
+    { skip: dialect !== "postgres" && "row locks need PostgreSQL" },
+    async () => {
+      await publishForDelivery(strapi, { products: [product(1)] });
+      for (let index = 0; index < MAX_ROWS; index += 1) {
+        await publishForDelivery(strapi, { products: [product(2)] });
+      }
+      const folded = Promise.withResolvers();
+      const release = Promise.withResolvers();
+      const first = strapi.db.transaction(async () => {
+        await loadPending(strapi);
+        folded.resolve();
+        await release.promise;
+      });
+      await folded.promise;
+      for (let index = 0; index < MAX_ROWS + 1; index += 1) {
+        await publishForDelivery(strapi, { products: [product(3)] });
+      }
+      const second = loadPending(strapi);
+      // The second pass reaches the rows the first one holds before the first one commits.
+      for (let attempt = 0; attempt < 25; attempt += 1) {
+        const { rows: waiting } = await strapi.db.connection.raw(
+          "select 1 from pg_stat_activity where datname = current_database() and cardinality(pg_blocking_pids(pid)) > 0"
+        );
+        if (waiting.length) break;
+        await sleep(20);
+      }
+      release.resolve();
+      await first;
+      const bodies = await drain(await second);
+      const delivered = bodies.map(({ revision, epoch, ...scope }) => scope).reduce(mergeChanges);
+      assert.ok(
+        delivered.all || delivered.products.some(({ odId }) => odId === 1),
+        "the sale that was folded first reaches the storefront"
+      );
+      assert.equal(bodies.at(-1).revision, (await readCatalogState(strapi)).revision);
+      assert.deepEqual(await rows(), []);
+    }
+  );
+
+  test(
+    "the lookups of open intents read no other rows",
+    { skip: dialect !== "postgres" && "query plans need PostgreSQL" },
+    async () => {
+      for (let index = 0; index < 4 * MAX_ROWS + 1; index += 1) {
+        await insertRow(index + 1, "e", 1);
+      }
+      await strapi.db.connection.raw(`analyze "${TABLE}"`);
+      const plans = [];
+      const listener = (_response, query) => {
+        if (query.sql.includes(TABLE) && /"revision" is null/.test(query.sql)) plans.push(query);
+      };
+      strapi.db.connection.on("query-response", listener);
+      try {
+        await publishIntents(strapi);
+        await publishOrderIntents(strapi, 77);
+      } finally {
+        strapi.db.connection.off("query-response", listener);
+      }
+      assert.ok(plans.length >= 2);
+      const { Client } = require("pg");
+      const client = new Client({ connectionString: process.env.DATABASE_URL });
+      await client.connect();
+      const nodes = (plan) => [plan, ...(plan.Plans ?? []).flatMap(nodes)];
+      try {
+        for (const { sql, bindings } of plans) {
+          await client.query("begin");
+          const { rows: explained } = await client.query(`explain (analyze, format json) ${sql}`, bindings);
+          await client.query("rollback");
+          const scanned = nodes(explained[0]["QUERY PLAN"][0].Plan);
+          assert.ok(
+            scanned.every((node) => node["Node Type"] !== "Seq Scan" && !node["Rows Removed by Filter"]),
+            `${sql}: ${JSON.stringify(scanned.map((node) => [node["Node Type"], node["Index Name"], node["Rows Removed by Filter"]]))}`
+          );
+        }
+      } finally {
+        await client.end();
+      }
+    }
+  );
+
+  test(
+    "first starts at the same time install the table once",
+    { skip: dialect !== "postgres" && "event triggers need PostgreSQL" },
+    async () => {
+      const { Client } = require("pg");
+      await strapi.db.connection.schema.dropTable(TABLE);
+      const gate = new Client({ connectionString: process.env.DATABASE_URL });
+      await gate.connect();
+      try {
+        await gate.query("select pg_advisory_lock(730041)");
+        await gate.query(`create function hold_delivery_install() returns event_trigger language plpgsql as $$
+          begin
+            if lower(current_query()) like '%create table%storefront_catalog_deliveries%' then
+              perform pg_advisory_xact_lock_shared(730041);
+            end if;
+          end $$`);
+        await gate.query(
+          "create event trigger hold_delivery_install on ddl_command_start when tag in ('CREATE TABLE') execute function hold_delivery_install()"
+        );
+        const installs = [ensureStorefrontDelivery(strapi), ensureStorefrontDelivery(strapi)].map((install) =>
+          install.then(
+            () => "installed",
+            (error) => error.message
+          )
+        );
+        const waiting = async () =>
+          Number(
+            (
+              await gate.query(
+                "select count(*) as n from pg_stat_activity where datname = current_database() and wait_event_type = 'Lock' and query ilike '%create table%storefront_catalog_deliveries%'"
+              )
+            ).rows[0].n
+          );
+        for (let attempt = 0; attempt < 50 && (await waiting()) < 1; attempt += 1) await sleep(20);
+        await sleep(300);
+        await gate.query("select pg_advisory_unlock(730041)");
+        assert.deepEqual(await Promise.all(installs), ["installed", "installed"]);
+      } finally {
+        await gate.query("drop event trigger if exists hold_delivery_install");
+        await gate.query("drop function if exists hold_delivery_install()");
+        await gate.end();
+      }
+      await publishForDelivery(strapi, { products: [product(9)] });
+      assert.equal((await rows()).length, 1);
+    }
+  );
 });
 
 const startStorefront = async () => {

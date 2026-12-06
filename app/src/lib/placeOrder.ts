@@ -78,7 +78,7 @@ export type OrderDeps = {
   rateLimit?: () => RateLimitResult;
   attemptLimit?: () => RateLimitResult;
   canSweep?: () => boolean;
-  onOrderAccepted?: (products: AcceptedProduct[]) => void;
+  onOrderAccepted?: (products: AcceptedProduct[], orderId: string) => void;
   now?: () => Date;
 };
 
@@ -344,6 +344,7 @@ export const placeOrder = async (
 
   const { notifyOrder, sweep, state } = createOrderNotifier(deps);
   let acceptedItems: AcceptedProduct[] = [];
+  let acceptedOrderId = "";
 
   const sweepAfterOrder = async () => {
     if (!state.delivered || state.markFailed || !deps.canSweep?.()) return;
@@ -402,6 +403,7 @@ export const placeOrder = async (
     }
     const notified = await notifyOrder(existing.attributes, existing.id);
     acceptedItems = acceptedProducts(existing.attributes.order);
+    acceptedOrderId = String(existing.id);
     if (storedHash && storedHash !== requestHash) {
       return fail(409, "IDEMPOTENCY_CONFLICT", {
         orderId: String(existing.id)
@@ -535,6 +537,7 @@ export const placeOrder = async (
 
     const notified = await notifyOrder(created.attributes, created.id);
     acceptedItems = acceptedProducts(order);
+    acceptedOrderId = String(created.id);
     return accepted(notified, created);
   };
 
@@ -552,7 +555,7 @@ export const placeOrder = async (
           : await createNewOrder();
     if (result.status === 200) {
       try {
-        deps.onOrderAccepted?.(acceptedItems);
+        deps.onOrderAccepted?.(acceptedItems, acceptedOrderId);
       } catch (error) {
         console.error("Order accepted hook failed", error);
       }

@@ -33,9 +33,11 @@ mocks.set("@/lib/telegram", {
   }
 });
 const catalogPublications = [];
+const acceptedOrders = [];
 mocks.set("@/lib/catalogPublish", {
-  publishAfterOrder: (products) => {
+  publishAfterOrder: (products, orderId) => {
     catalogPublications.push(products);
+    acceptedOrders.push(orderId);
   }
 });
 let clientIp = "1.2.3.4";
@@ -276,8 +278,10 @@ test("accepted orders are claimed and marked notified with a short Strapi allowa
   claimCalls.length = 0;
   sweepLookups = 0;
   catalogPublications.length = 0;
+  acceptedOrders.length = 0;
   assert.equal((await post(validOrder(400))).status, 200);
   assert.equal(catalogPublications.length, 1);
+  assert.deepEqual(acceptedOrders, ["7"]);
   assert.ok(catalogPublications[0].length > 0);
   for (const product of catalogPublications[0]) {
     assert.equal(typeof product.compositeId, "string");
@@ -396,11 +400,13 @@ test("an order this request created is refreshed even when its create answer was
     return strapiResponse(text, variables);
   };
   catalogPublications.length = 0;
+  acceptedOrders.length = 0;
   assert.equal((await post(validOrder(650))).status, 200);
   assert.equal(lookups, 2);
   assert.deepEqual(catalogPublications, [
     [{ compositeId: "10-bamboo", odId: 10 }]
   ]);
+  assert.deepEqual(acceptedOrders, ["9"]);
 });
 
 test("rejected attempts stop reaching Strapi after thirty per window", async () => {

@@ -1747,25 +1747,27 @@ test("a scheduled sweep reports a lookup that failed or was refused", async (t) 
 });
 
 const withAcceptedHook = (extra = {}) => {
-  const hook = { calls: 0, products: [] };
+  const hook = { calls: 0, products: [], orders: [] };
   return {
     hook,
     deps: deps({
-      onOrderAccepted: (products) => {
+      onOrderAccepted: (products, orderId) => {
         hook.calls += 1;
         hook.products.push(products);
+        hook.orders.push(orderId);
       },
       ...extra
     })
   };
 };
 
-test("a newly created order runs the accepted hook once with its products", async () => {
+test("a newly created order runs the accepted hook once with its products and id", async () => {
   const { hook, deps: orderDeps } = withAcceptedHook();
   const result = await placeOrder(request(), orderDeps);
   assert.equal(result.status, 200);
   assert.equal(hook.calls, 1);
   assert.deepEqual(hook.products, [[{ compositeId: "10-bamboo", odId: 10 }]]);
+  assert.deepEqual(hook.orders, ["7"]);
 });
 
 test("a replay of an accepted order runs the accepted hook again with the stored products", async () => {
@@ -1778,6 +1780,7 @@ test("a replay of an accepted order runs the accepted hook again with the stored
   assert.equal(created().length, 0);
   assert.equal(hook.calls, 1);
   assert.deepEqual(hook.products, [[{ compositeId: "10-bamboo", odId: 10 }]]);
+  assert.deepEqual(hook.orders, ["7"]);
 });
 
 test("an order whose create timed out runs the accepted hook on the retry", async (t) => {

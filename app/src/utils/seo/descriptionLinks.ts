@@ -144,7 +144,7 @@ const CATEGORY_TERMS: Record<string, Terms> = {
   }
 };
 
-const escapeHtml = (text: string) =>
+export const escapeHtml = (text: string) =>
   text
     .replace(/&/g, "&amp;")
     .replace(/</g, "&lt;")

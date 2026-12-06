@@ -246,3 +246,103 @@ test("FAQ link guard rejects removed and unknown routes", () => {
     assert.equal(isLiveRoute(m, path), true, path);
   }
 });
+
+const INFO_PAGES = {
+  Delivery: "delivery-payment",
+  Returns: "returns",
+  Contacts: "contacts",
+  About: "about"
+};
+
+const textLinks = (text, locale) =>
+  parseFaqText(text, locale)
+    .flat()
+    .filter((part) => typeof part !== "string")
+    .map((part) => part.href);
+
+const infoTexts = (m) => [
+  ...Object.entries(INFO_PAGES).map(([namespace, own]) => ({
+    key: `Pages.${namespace}`,
+    own,
+    texts: m.Pages[namespace].sections.flatMap((section) => {
+      assert.doesNotMatch(section.title, /\]\(/, section.title);
+      return [...(section.paragraphs ?? []), ...(section.items ?? [])];
+    })
+  })),
+  { key: "Blog.intro", own: "blog", texts: [m.Blog.intro] }
+];
+
+const wordCount = (texts) =>
+  texts
+    .join(" ")
+    .replace(/\]\([^)]*\)/g, "")
+    .split(/\s+/)
+    .filter((word) => /\p{L}/u.test(word)).length;
+
+for (const locale of ["uk", "ru"]) {
+  const m = messages[locale];
+
+  test(`${locale} info page and blog intro links are live, local and distinct`, () => {
+    for (const { key, own, texts } of infoTexts(m)) {
+      const hrefs = texts.flatMap((text) => textLinks(text, locale));
+      assert.ok(hrefs.length >= 1, `${key} has no links`);
+      assert.equal(new Set(hrefs).size, hrefs.length, `${key} repeats a link`);
+      assert.ok(
+        hrefs.length <= Math.max(5, Math.ceil(wordCount(texts) / 20)),
+        `${key} has ${hrefs.length} links for ${wordCount(texts)} words`
+      );
+      for (const href of hrefs) {
+        assert.match(href, new RegExp(`^/${locale}/`), `${key}: ${href}`);
+        assert.ok(isLiveRoute(m, href), `${key}: ${href} is not live`);
+        assert.notEqual(href, `/${locale}/${own}`, `${key} links to itself`);
+      }
+      for (const text of texts) {
+        for (const part of parseFaqText(text, locale).flat()) {
+          if (typeof part === "string")
+            assert.doesNotMatch(part, /\]\(/, `${key}: unparsed link`);
+        }
+      }
+    }
+  });
+
+  test(`${locale} delivery and about texts name cities and cross-link`, () => {
+    const pages = Object.fromEntries(
+      infoTexts(m).map(({ key, texts }) => [key, texts])
+    );
+    const cities =
+      locale === "uk"
+        ? ["Києві", "Харкові", "Одесі", "Дніпрі", "Львові"]
+        : ["Киеве", "Харькове", "Одессе", "Днепре", "Львове"];
+    for (const key of ["Pages.Delivery", "Pages.About"]) {
+      const text = pages[key].join(" ");
+      for (const city of cities)
+        assert.ok(text.includes(city), `${key}: ${city}`);
+    }
+    const about = pages["Pages.About"].flatMap((text) =>
+      textLinks(text, locale)
+    );
+    for (const path of [
+      "hookah",
+      "coal",
+      "accessory",
+      "tobacco",
+      "delivery-payment",
+      "returns",
+      "blog"
+    ])
+      assert.ok(about.includes(`/${locale}/${path}`), `About → ${path}`);
+    const delivery = pages["Pages.Delivery"].flatMap((text) =>
+      textLinks(text, locale)
+    );
+    for (const path of ["hookah", "coal", "accessory", "tobacco"])
+      assert.ok(delivery.includes(`/${locale}/${path}`), `Delivery → ${path}`);
+    for (const key of ["Pages.Returns", "Pages.Contacts"]) {
+      const hrefs = pages[key].flatMap((text) => textLinks(text, locale));
+      assert.ok(
+        hrefs.includes(`/${locale}/delivery-payment`) ||
+          hrefs.includes(`/${locale}/contacts`),
+        key
+      );
+    }
+  });
+}

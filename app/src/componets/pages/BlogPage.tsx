@@ -1,3 +1,4 @@
+import { TextLinks } from "@/componets/atoms/TextLinks";
 import { ArticleCard } from "@/componets/molecules/ArticleCard";
 import { Breadcrumb } from "@/componets/molecules/Breadcrumb";
 import { getTranslations } from "next-intl/server";
@@ -66,7 +67,13 @@ export async function BlogPage({ locale }: { locale: Locale }) {
       <div className="space-y-8">
         <div className="max-w-3xl space-y-3">
           <h1 className="text-3xl font-bold">{t("title")}</h1>
-          <p className="text-base leading-relaxed">{t("intro")}</p>
+          <p className="text-base leading-relaxed">
+            <TextLinks
+              text={t("intro")}
+              locale={locale}
+              className="text-primary-text underline"
+            />
+          </p>
         </div>
         {articles.length ? (
           <ul className="grid gap-8 sm:grid-cols-2 lg:grid-cols-3">

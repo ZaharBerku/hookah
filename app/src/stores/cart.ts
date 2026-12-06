@@ -26,7 +26,8 @@ export class Cart {
   loading: boolean = false;
   promocode: any = null;
   store: RootStore;
-  private latestRefetch = 0;
+  private startedRefetch = 0;
+  private appliedRefetch = 0;
 
   constructor(store: RootStore) {
     this.store = store;
@@ -77,7 +78,7 @@ export class Cart {
   };
 
   refetchProductsInTheCart = async ({ quiet = false } = {}) => {
-    const request = ++this.latestRefetch;
+    const request = ++this.startedRefetch;
     if (!quiet) this.loading = true;
     try {
       const locale = this.store.localization.locale;
@@ -89,11 +90,13 @@ export class Cart {
         }
       });
 
-      runInAction(() => {
-        if (request === this.latestRefetch) this.cart = data.products.data;
+      return runInAction(() => {
         if (!quiet) this.loading = false;
+        if (request <= this.appliedRefetch) return false;
+        this.appliedRefetch = request;
+        this.cart = data.products.data;
+        return true;
       });
-      return true;
     } catch (error) {
       if (!quiet) {
         runInAction(() => {
@@ -150,15 +153,15 @@ export class Cart {
         { attributes }: any
       ) => {
         const { price, compositeId } = attributes;
+        const quantity = this.selectedProducts[compositeId]?.quantity;
+        if (!quantity) return item;
         item.amountWithDiscount += Math.floor(
           calculeteAmountWithDiscount(
             price,
             cartLineDiscount(attributes, this.promocode)
-          ) * (this.selectedProducts[compositeId]?.quantity || 1)
+          ) * quantity
         );
-        item.amount += Math.floor(
-          price * this.selectedProducts[compositeId].quantity
-        );
+        item.amount += Math.floor(price * quantity);
         return item;
       },
       {

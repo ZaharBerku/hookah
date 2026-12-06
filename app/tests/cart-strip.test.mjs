@@ -56,7 +56,30 @@ test("pickStripItems returns empty when all are in the cart", () => {
 });
 
 /** Renders the strip with hand-driven hooks, a real cart store and recorded analytics. */
-function mountStrip({ fetchAnswer }) {
+function loadCart(
+  queryPublicGraphql = async () => ({ products: { data: [] } })
+) {
+  const helpers = {
+    ...createLoader({})(
+      resolve(src, "utils/helpers/calculeteAmountWithDiscount.ts")
+    ),
+    ...createLoader({})(resolve(src, "utils/helpers/stock.ts")),
+    getLocale: ({ locale }) => locale
+  };
+  const { Cart } = createLoader({
+    "@/lib/publicGraphql": { queryPublicGraphql },
+    "@/query/schema": { GET_PRODUCTS_BY_COMPOSITE_ID_QUERY: "query" },
+    "@/utils/helpers": helpers,
+    "@/utils/variables": {
+      cookiesKeys: {},
+      localStorageKeys: { cart: "cart" },
+      modalNames: {}
+    }
+  })(resolve(src, "stores/cart.ts"));
+  return new Cart({ localization: { locale: "uk" }, modal: {} });
+}
+
+function mountStrip({ fetchAnswer, narrow = true }) {
   const sent = [];
   const timers = [];
   const slots = [];
@@ -115,7 +138,13 @@ function mountStrip({ fetchAnswer }) {
   let cart;
   const load = createLoader({
     react: hooks,
-    "@/hooks": { useStores: () => ({ cart }) },
+    "@/hooks": {
+      useStores: () => ({ cart }),
+      useMediaQuery: (query) => {
+        assert.equal(query, "(max-width: 767px)");
+        return narrow;
+      }
+    },
     "@/lib/publicGraphql": {
       queryPublicGraphql: async () => ({ products: { data: [] } })
     },
@@ -139,24 +168,7 @@ function mountStrip({ fetchAnswer }) {
     "next/image": () => null,
     "next/link": () => null
   });
-  const helpers = {
-    ...load(resolve(src, "utils/helpers/calculeteAmountWithDiscount.ts")),
-    ...load(resolve(src, "utils/helpers/stock.ts")),
-    getLocale: ({ locale }) => locale
-  };
-  const { Cart } = createLoader({
-    "@/lib/publicGraphql": {
-      queryPublicGraphql: async () => ({ products: { data: [] } })
-    },
-    "@/query/schema": { GET_PRODUCTS_BY_COMPOSITE_ID_QUERY: "query" },
-    "@/utils/helpers": helpers,
-    "@/utils/variables": {
-      cookiesKeys: {},
-      localStorageKeys: { cart: "cart" },
-      modalNames: {}
-    }
-  })(resolve(src, "stores/cart.ts"));
-  cart = new Cart({ localization: { locale: "uk" }, modal: {} });
+  cart = loadCart();
   const { CartCompanionStrip } = load(
     resolve(src, "componets/molecules/CartCompanionStrip/index.tsx")
   );
@@ -250,4 +262,73 @@ test("adding removes the card", async () => {
     strip.sent.filter(([event]) => event === "view_item_list").length,
     1
   );
+});
+
+test("the scroller is a keyboard stop only where it scrolls", async () => {
+  const region = async (narrow) => {
+    const strip = mountStrip({
+      fetchAnswer: { status: 200, body: { items } },
+      narrow
+    });
+    const tree = await strip.settle();
+    return walk(tree).find(({ props }) => props.className?.includes("snap-x"))
+      .props;
+  };
+  const narrow = await region(true);
+  assert.equal(narrow.tabIndex, 0);
+  assert.equal(narrow.role, "region");
+  assert.equal(narrow["aria-labelledby"], "strip");
+  const wide = await region(false);
+  assert.equal(wide.tabIndex, undefined);
+  assert.equal(wide.role, undefined);
+});
+
+const row = (compositeId, price) => ({
+  id: compositeId,
+  attributes: { compositeId, name: compositeId, price, discount: 0 }
+});
+
+test("an older refetch success survives a newer failure", async () => {
+  const answers = [];
+  const cart = loadCart(
+    () => new Promise((resolve, reject) => answers.push({ resolve, reject }))
+  );
+  const older = cart.refetchProductsInTheCart();
+  const newer = cart.refetchProductsInTheCart({ quiet: true });
+  answers[0].resolve({ products: { data: [row("1-a", 100)] } });
+  assert.equal(await older, true);
+  answers[1].reject(new Error("offline"));
+  assert.equal(await newer, false);
+  assert.deepEqual(
+    cart.cart.map(({ attributes }) => attributes.compositeId),
+    ["1-a"]
+  );
+  assert.equal(cart.loading, false);
+});
+
+test("a refetch answered after a newer one is dropped", async () => {
+  const answers = [];
+  const cart = loadCart(
+    () => new Promise((resolve, reject) => answers.push({ resolve, reject }))
+  );
+  const older = cart.refetchProductsInTheCart();
+  const newer = cart.refetchProductsInTheCart({ quiet: true });
+  answers[1].resolve({ products: { data: [row("2-b", 50)] } });
+  assert.equal(await newer, true);
+  answers[0].resolve({ products: { data: [row("1-a", 100)] } });
+  assert.equal(await older, false);
+  assert.deepEqual(
+    cart.cart.map(({ attributes }) => attributes.compositeId),
+    ["2-b"]
+  );
+  assert.equal(cart.loading, false);
+});
+
+test("totals skip catalog rows no longer in the cart", () => {
+  const cart = loadCart();
+  cart.addProductToCart({ attributes: { compositeId: "1-a" } });
+  cart.incrementNumberOfProductInCart("1-a");
+  cart.setProductsToCart([row("1-a", 100), row("2-gone", 70)]);
+  assert.equal(cart.amount, 200);
+  assert.equal(cart.amountWithDiscount, 200);
 });

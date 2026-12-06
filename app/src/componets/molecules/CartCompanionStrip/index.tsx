@@ -7,7 +7,7 @@ import Image from "next/image";
 import Link from "next/link";
 import { MouseEvent, useEffect, useId, useRef, useState } from "react";
 
-import { useStores } from "@/hooks";
+import { useMediaQuery, useStores } from "@/hooks";
 import {
   trackCompanionAdd,
   trackCompanionImpression,
@@ -18,6 +18,7 @@ import type { Companion } from "@/lib/companionProducts";
 import { calculeteAmountWithDiscount } from "@/utils/helpers/calculeteAmountWithDiscount";
 
 const ADDED_MS = 1500;
+const SCROLLS_QUERY = "(max-width: 767px)";
 
 interface CartCompanionStripProps {
   compositeId: string;
@@ -37,6 +38,8 @@ export const CartCompanionStrip = observer(
     const t = useTranslations("CompanionProducts");
     const { cart } = useStores();
     const headingId = useId();
+    const scrolls = useMediaQuery(SCROLLS_QUERY);
+    const heading = useRef<HTMLHeadingElement>(null);
     const scroller = useRef<HTMLDivElement>(null);
     const timers = useRef<number[]>([]);
     const seen = useRef(false);
@@ -88,7 +91,10 @@ export const CartCompanionStrip = observer(
             `[data-companion="${CSS.escape(item.compositeId)}"]`
           );
           if (card?.contains(document.activeElement)) {
-            scroller.current?.focus({ preventScroll: true });
+            const target = scroller.current?.hasAttribute("tabindex")
+              ? scroller.current
+              : heading.current;
+            target?.focus({ preventScroll: true });
           }
           setAdded((ids) => ids.filter((id) => id !== item.compositeId));
         }, ADDED_MS)
@@ -100,14 +106,21 @@ export const CartCompanionStrip = observer(
         aria-labelledby={headingId}
         className="border-b border-black border-opacity-10 pb-4 mb-4 md:pb-6 md:mb-6"
       >
-        <h3 id={headingId} className="mb-3 font-bold text-primary-text">
+        <h3
+          ref={heading}
+          id={headingId}
+          tabIndex={-1}
+          className="mb-3 font-bold text-primary-text focus:outline-none"
+        >
           {t("heading")}
         </h3>
         <div
           ref={scroller}
-          role="region"
-          aria-labelledby={headingId}
-          tabIndex={0}
+          {...(scrolls && {
+            role: "region",
+            "aria-labelledby": headingId,
+            tabIndex: 0
+          })}
           className="-mx-2 overflow-x-auto px-2 pb-1 snap-x snap-mandatory rounded-lg focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary-text md:overflow-visible"
         >
           <ul className="flex gap-3 md:grid md:grid-cols-4">

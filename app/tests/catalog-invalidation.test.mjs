@@ -10,14 +10,22 @@ const { staticGenerationAsyncStorage } = appRequire(
   "next/dist/client/components/static-generation-async-storage.external"
 );
 
+let sitemapInvalidations = 0;
 const { refreshCatalog, invalidateCatalogAfterOrder, CATALOG_CACHE_TAG } =
-  createLoader({})(join(src, "lib/catalogCache.ts"));
+  createLoader({
+    "./sitemapSnapshot": {
+      invalidateSitemap: async () => {
+        sitemapInvalidations++;
+      }
+    }
+  })(join(src, "lib/catalogCache.ts"));
 
 const originalFetch = globalThis.fetch;
 const originalConsoleError = console.error;
 afterEach(() => {
   globalThis.fetch = originalFetch;
   console.error = originalConsoleError;
+  sitemapInvalidations = 0;
 });
 
 const inRouteHandler = async (revalidateTag, callback) => {
@@ -50,6 +58,7 @@ const inRouteHandler = async (revalidateTag, callback) => {
 
 test("the refresh drops the catalog tag and every cached page", async () => {
   const { tags } = await inRouteHandler(async () => {}, refreshCatalog);
+  assert.equal(sitemapInvalidations, 1);
   assert.equal(CATALOG_CACHE_TAG, "strapi-catalog");
   assert.deepEqual(tags, ["strapi-catalog", "_N_T_/layout"]);
 });
@@ -59,6 +68,7 @@ test("an order drops only the catalog tag", async () => {
     async () => {},
     invalidateCatalogAfterOrder
   );
+  assert.equal(sitemapInvalidations, 1);
   assert.deepEqual(tags, ["strapi-catalog"]);
 });
 

@@ -513,17 +513,22 @@ test("sitemap emits localized blogs only when nonempty and per-article sibling h
   });
 });
 
-test("sitemap loading survives one locale failing without emitting its blog index", async (t) => {
+test("a failed locale rejects the whole sitemap replacement", async () => {
   const { load } = setup({
     answer: (_, { locale }) => {
       if (locale === "ru") throw new Error("Strapi unavailable");
       return page([{ slug: "only-uk", updatedAt, localizations: [] }]);
     }
   });
-  const log = t.mock.method(console, "error", () => {});
   const { loadArticleSitemap } = load(join(src, "utils/seo/articleSitemap.ts"));
-  const entries = await loadArticleSitemap();
-  assert.equal(entries.length, 2);
-  assert.ok(entries.every(({ url }) => url.includes("/uk/blog")));
-  assert.equal(log.mock.callCount(), 1);
+  await assert.rejects(loadArticleSitemap(), /Strapi unavailable/);
+});
+
+test("the last article page must account for every reported row", async () => {
+  const { listArticleSitemap, cache } = setup({
+    answer: () =>
+      page([{ slug: "only-row", updatedAt, localizations: [] }], 1, 2)
+  });
+  await assert.rejects(listArticleSitemap("ru"), /incomplete article list/);
+  assert.equal(cache.size, 0);
 });

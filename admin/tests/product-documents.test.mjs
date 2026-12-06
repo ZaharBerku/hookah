@@ -86,6 +86,16 @@ describe("product documents on Strapi 5", { skip: SKIP_REASON }, () => {
     await stop?.();
   });
 
+  test("published product route keys have non-unique lookup indexes", async () => {
+    const indexes = await strapi.db.connection("pg_indexes")
+      .select("indexname", "indexdef")
+      .where({ schemaname: "public", tablename: "products" })
+      .whereIn("indexname", ["products_route_composite_idx", "products_route_number_idx"]);
+    const definitions = Object.fromEntries(indexes.map(({ indexname, indexdef }) => [indexname, indexdef]));
+    assert.match(definitions.products_route_composite_idx ?? "", /^CREATE INDEX .* USING btree \(locale, composite_id, id\)$/);
+    assert.match(definitions.products_route_number_idx ?? "", /^CREATE INDEX .* USING btree \(od_id, locale, composite_id, id\)$/);
+  });
+
   test("missing supplier attributes stay unknown after publication", async () => {
     const hookah = await createEntry("api::hookah.hookah", "Unspecified attributes");
     assert.equal(hookah.diffuser, null);

@@ -27,42 +27,79 @@ type ArticlePage<T> = {
   meta: { pagination: { pageCount: number; total: number } };
 };
 
+const fetchList = async <T>(
+  query: DocumentNode,
+  variables: Record<string, unknown>,
+  limit: number,
+  signal?: AbortSignal
+): Promise<T[]> => {
+  const pageSize = Math.min(PAGE_SIZE, limit);
+  const rows: T[] = [];
+  let pagination: ArticlePage<T>["meta"]["pagination"] | undefined;
+
+  for (let page = 1; ; page++) {
+    const response = fetchCatalogData(
+      query,
+      { ...variables, page, pageSize },
+      signal
+    );
+    const { articles } = (await (signal
+      ? response
+      : withTimeout(
+          response,
+          PAGE_TIMEOUT_MS,
+          `Strapi did not answer article list page ${page}`
+        ))) as { articles: ArticlePage<T> };
+    const current = articles.meta.pagination;
+    if (
+      !Number.isSafeInteger(current.total) ||
+      current.total < 0 ||
+      !Number.isSafeInteger(current.pageCount) ||
+      current.pageCount < 0
+    ) {
+      throw new Error("Invalid article pagination");
+    }
+    if (
+      pagination &&
+      (pagination.total !== current.total ||
+        pagination.pageCount !== current.pageCount)
+    ) {
+      throw new Error("The article list changed while it was being read");
+    }
+    pagination = current;
+    rows.push(...articles.data.map(({ attributes }) => attributes));
+    if (rows.length >= limit || page >= current.pageCount) {
+      const result = rows.slice(0, limit);
+      if (result.length !== Math.min(limit, current.total)) {
+        throw new Error("Strapi returned an incomplete article list");
+      }
+      return result;
+    }
+  }
+};
+
 const list = <T>(
   query: DocumentNode,
   variables: Record<string, unknown>,
   limit = Infinity
-) => {
-  if (limit <= 0) return Promise.resolve<T[]>([]);
-  const pageSize = Math.min(PAGE_SIZE, limit);
-  return cachedCatalog(
-    [print(query), JSON.stringify(variables), String(limit)],
-    async () => {
-      const rows: T[] = [];
-      let pagination: ArticlePage<T>["meta"]["pagination"] | undefined;
+) =>
+  limit <= 0
+    ? Promise.resolve<T[]>([])
+    : cachedCatalog(
+        [print(query), JSON.stringify(variables), String(limit)],
+        () => fetchList<T>(query, variables, limit)
+      );
 
-      for (let page = 1; ; page++) {
-        const { articles } = (await withTimeout(
-          fetchCatalogData(query, { ...variables, page, pageSize }),
-          PAGE_TIMEOUT_MS,
-          `Strapi did not answer article list page ${page}`
-        )) as { articles: ArticlePage<T> };
-        const current = articles.meta.pagination;
-        if (
-          pagination &&
-          (pagination.total !== current.total ||
-            pagination.pageCount !== current.pageCount)
-        ) {
-          throw new Error("The article list changed while it was being read");
-        }
-        pagination = current;
-        rows.push(...articles.data.map(({ attributes }) => attributes));
-        if (rows.length >= limit || page >= current.pageCount) {
-          return rows.slice(0, limit);
-        }
-      }
-    }
+export const fetchArticleSitemap = (
+  locale: ArticleLocale,
+  signal: AbortSignal
+) =>
+  fetchList<ArticleSitemapRow>(
+    GET_ARTICLE_SITEMAP_QUERY,
+    { locale },
+    Infinity,
+    signal
   );
-};
 
 const safeList = async <T>(load: () => Promise<T[]>): Promise<T[]> => {
   try {

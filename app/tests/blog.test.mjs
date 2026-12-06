@@ -506,13 +506,14 @@ test("unknown locales 404 on the index and the article", async () => {
   assert.equal(calls.length, 0);
 });
 
-test("the sitemap lists the blog and its articles and survives a Strapi error", async (t) => {
+test("the sitemap lists the blog and its articles and rejects an incomplete replacement", async () => {
   const sitemap = (fail) =>
     setup({
       fail,
       extra: {
+        "@/lib/sitemapSnapshot": { readSitemap: (load) => load() },
         "@/lib/catalogProducts": {
-          loadCatalogProducts: async () => ({ uk: [], ru: [] })
+          fetchSitemapProducts: async () => ({ uk: [], ru: [] })
         }
       }
     })
@@ -535,11 +536,7 @@ test("the sitemap lists the blog and its articles and survives a Strapi error", 
   }
   assert.ok(urls.includes(`${base}/uk/returns`));
 
-  const error = t.mock.method(console, "error", () => {});
-  const degraded = (await sitemap(true)).map(({ url }) => url);
-  assert.ok(error.mock.callCount() > 0);
-  assert.ok(degraded.includes(`${base}/uk/returns`));
-  assert.ok(!degraded.some((url) => url.includes("/blog")));
+  await assert.rejects(sitemap(true), /Strapi is down/);
 });
 
 test("Blog copy is server-only", () => {

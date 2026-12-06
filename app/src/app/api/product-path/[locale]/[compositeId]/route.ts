@@ -12,6 +12,17 @@ export async function GET(
   if (locale !== "uk" && locale !== "ru") {
     return NextResponse.json({ path: null }, { status: 404 });
   }
-  const path = await findProductPath(locale, compositeId);
-  return NextResponse.json({ path: path ?? null });
+  try {
+    const path = await findProductPath(locale, compositeId);
+    return NextResponse.json({ path: path ?? null });
+  } catch {
+    console.error("Product path lookup unavailable");
+    return NextResponse.json(
+      { path: null },
+      {
+        status: 503,
+        headers: { "Cache-Control": "no-store" }
+      }
+    );
+  }
 }

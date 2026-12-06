@@ -1,4 +1,4 @@
-import { encodePathSegments, getProductPath } from "@/utils/seo/productPath";
+import { encodePathSegments } from "@/utils/seo/productPath";
 
 const MAX_OD_ID = 2 ** 31 - 1;
 const MAX_SEGMENT_LENGTH = 200;
@@ -11,11 +11,6 @@ const DEPTH: Record<string, number> = {
 };
 
 export const PRODUCT_PATH_API = "/api/product-path";
-
-export type ProductIndex = {
-  byCompositeId: Map<string, string[]>;
-  byOdId: Map<number, string[]>;
-};
 
 const decodeSegment = (segment: string) => {
   try {
@@ -61,37 +56,6 @@ export const productUrl = (locale: string, path: string[]) =>
 
 export const productPathApiUrl = (locale: string, compositeId: string) =>
   `${PRODUCT_PATH_API}/${locale}/${encodeURIComponent(compositeId)}`;
-
-export const buildProductIndex = (
-  products: { attributes: any }[],
-  published: { attributes: { compositeId?: string } }[]
-): ProductIndex => {
-  const known = new Map(
-    products.flatMap(({ attributes }) => {
-      const path = getProductPath(attributes);
-      return path
-        ? [[attributes.compositeId, { path, odId: attributes.odId }]]
-        : [];
-    })
-  );
-  const index: ProductIndex = { byCompositeId: new Map(), byOdId: new Map() };
-  for (const { attributes } of published) {
-    const product = known.get(attributes.compositeId);
-    if (!product) continue;
-    index.byCompositeId.set(attributes.compositeId!, product.path);
-    if (Number.isInteger(product.odId)) {
-      index.byOdId.set(product.odId, product.path);
-    }
-  }
-  return index;
-};
-
-export const lookupProductPath = (index: ProductIndex, compositeId: string) => {
-  const exact = index.byCompositeId.get(compositeId);
-  if (exact) return exact;
-  const odId = parseOdId(compositeId);
-  return odId === undefined ? undefined : index.byOdId.get(odId);
-};
 
 const isSafeTarget = (target: string, locale: string) =>
   isSupportedLocale(locale) &&

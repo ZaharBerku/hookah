@@ -2,6 +2,7 @@
 
 const { errors } = require("@strapi/utils");
 const { PRODUCT, eligibleProduct } = require("./rules");
+const { canonicalRouteProblem, readCanonicalRoutes, routePopulate } = require("./canonical-route");
 
 const { colorKeys, packKeys } = require("./translations/variant-labels");
 
@@ -25,13 +26,13 @@ async function editorReader(strapi, state, model) {
     "updatedAt",
     ...(product ? ["odId", "productOdId", "compatibilitySetRef", "details"] : []),
   ];
-  async function rows(filters, { locale, status = "draft", limit, populate } = {}) {
+  async function rows(filters, { locale, status = "draft", limit, populate, projection = fields } = {}) {
     return strapi.documents(model).findMany({
       filters: { $and: [scope.filters ?? {}, filters] },
       ...(product && { locale }),
       status,
       limit,
-      ...(!checker.requiresEntity("plugin::content-manager.explorer.read") && { fields }),
+      ...(!checker.requiresEntity("plugin::content-manager.explorer.read") && { fields: projection }),
       sort: ["documentId:asc"],
       populate: { ...conditions, ...populate },
     });
@@ -54,6 +55,53 @@ async function editorReader(strapi, state, model) {
     const unique = [...new Set(ids.filter(Boolean))];
     const entries = unique.length ? await rows({ documentId: { $in: unique } }) : [];
     return new Map(entries.filter((row) => can(row, "name")).map((row) => [row.documentId, row.name]));
+  }
+  async function withRouteIssues(cards) {
+    if (!cards.length) return cards;
+    const ids = cards.map((card) => card.documentId);
+    const readablePublications = async (locale) => {
+      const published = await rows({ documentId: { $in: ids } }, {
+        locale, status: "published", projection: ["name", "compositeId"], populate: routePopulate,
+      });
+      return new Map(published.filter((row) => can(row, "name")).map((row) => [row.documentId, row]));
+    };
+    const [uk, ru] = await Promise.all([readablePublications("uk"), readablePublications("ru")]);
+    const canonical = new Map(uk);
+    const missing = [...ru.keys()].filter((id) => !uk.has(id));
+    if (missing.length) {
+      // A valid Ukrainian route may be outside this editor's read scope.
+      for (const route of await readCanonicalRoutes(strapi, missing)) canonical.set(route.documentId, route);
+    }
+    const relationReaders = {};
+    for (const field of Object.keys(routePopulate)) {
+      relationReaders[field] = cm.service("permission-checker").create({
+        userAbility: state.userAbility, model: `api::${field}.${field}`,
+      });
+    }
+    function visibleReason({ reason, field }, target, ukRoute) {
+      if (ukRoute && !uk.has(target.documentId)) return "routeUnavailable";
+      if (!can(target, field) || !can(ukRoute ?? { locale: "uk" }, field)) return "routeUnavailable";
+      const related = relationReaders[field];
+      if (related) {
+        const [address] = routePopulate[field].fields;
+        for (const entry of [target, ukRoute].filter(Boolean)) {
+          if (!related.can.read(entry[field], address)) return "routeUnavailable";
+        }
+      }
+      return reason;
+    }
+    return cards.map((card) => {
+      const ukRoute = canonical.get(card.documentId);
+      const routeIssues = [];
+      for (const [locale, targets] of [["uk", uk], ["ru", ru]]) {
+        const target = targets.get(card.documentId);
+        if (!target) continue;
+        const problem = canonicalRouteProblem(target, ukRoute);
+        if (!problem) continue;
+        routeIssues.push({ locale, reason: visibleReason(problem, target, ukRoute) });
+      }
+      return { ...card, routeIssues };
+    });
   }
   async function cards(entries, locale, sets) {
     if (!entries.length) return [];
@@ -131,7 +179,7 @@ async function editorReader(strapi, state, model) {
       next: found.length > PAGE ? found[PAGE - 1].documentId : null,
     };
   }
-  return { rows, can, one, cards, search, readableNames, checker };
+  return { rows, can, one, cards, search, readableNames, withRouteIssues, checker };
 }
 
 const groupPopulate = {

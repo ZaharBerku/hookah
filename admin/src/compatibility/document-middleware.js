@@ -6,9 +6,11 @@ const { lockDocumentRows, isBusyError, busyError } = require("../api/product/uti
 
 const { checkProductAction, checkPartAccess } = require("./editor-permissions");
 
-const writes = new Set(["create", "update", "clone", "publish", "discardDraft"]);
+const { refreshStorefrontCoalesced } = require("../storefront/refresh");
+
+const writes = new Set(["create", "update", "clone", "publish", "discardDraft", "delete", "unpublish"]);
 const productFields = {
-  select: ["documentId", "locale", "odId", "compatibilitySetRef", "publishedAt", "updatedAt"],
+  select: ["documentId", "locale", "odId", "numberOf", "compatibilitySetRef", "publishedAt", "updatedAt"],
   populate: { category: { select: ["name"] } },
 };
 
@@ -65,7 +67,7 @@ async function validateAssignment(strapi, trx, ref, owners) {
   for (const set of sets) await validateSet(strapi, set, owners);
 }
 
-async function writeSet(strapi, trx, { action, params }, next) {
+async function writeSet(strapi, { trx, onCommit }, { action, params }, next) {
   if (params.documentId) await lockSet(strapi, trx, params.documentId);
   const state = strapi.requestContext.get()?.state;
   const readDraft = state?.compatibilityEditor && params.documentId &&
@@ -78,8 +80,18 @@ async function writeSet(strapi, trx, { action, params }, next) {
       })
     : null;
   if (readDraft) checkEditorVersion(strapi, SET, params.documentId, previous);
+  const deleting = action === "delete" || action === "unpublish";
+  const live = deleting && await strapi.db.query(SET).findOne({
+    where: { documentId: params.documentId, publishedAt: { $notNull: true } },
+    select: ["id"],
+  });
   const result = await next();
-  if (action === "delete" || action === "unpublish") return result;
+  if (deleting) {
+    if (live && result.entries.some(row => row.id === live.id)) {
+      onCommit(() => refreshStorefrontCoalesced(strapi, { reason: "a set removal" }));
+    }
+    return result;
+  }
   const entry = result?.entries ? result.entries[0] : result;
   if (!entry) return result;
   const owners = await strapi.db.query(PRODUCT).findMany({
@@ -89,6 +101,7 @@ async function writeSet(strapi, trx, { action, params }, next) {
   const set = await strapi.db.query(SET).findOne({ where: { id: entry.id }, populate: ["items"] });
   if (set) {
     await validateSet(strapi, set, owners);
+    if (set.publishedAt) onCommit(() => refreshStorefrontCoalesced(strapi, { reason: "a set publication" }));
     if (state?.compatibilityEditor && ["update", "clone", "create"].includes(action)) {
       const known = new Set(previous?.items?.map(item => item.targetDocumentId));
       await checkPartAccess(strapi, state, set.items.filter(item => !known.has(item.targetDocumentId)));
@@ -169,7 +182,7 @@ function checkEditorVersion(strapi, model, documentId, draft) {
   delete ctx.state.compatibilityDraftVersion;
 }
 
-async function writeProduct(strapi, trx, { action, params }, next) {
+async function writeProduct(strapi, { trx, onCommit }, { action, params }, next) {
   if (params.data?.compatibilitySetRef === "") params.data.compatibilitySetRef = null;
   let before = [];
   if (params.documentId) {
@@ -195,6 +208,15 @@ async function writeProduct(strapi, trx, { action, params }, next) {
   if (action === "update" && params.data?.compatibilitySetRef !== undefined) {
     await syncExplicitRef(strapi, params, before, rows, result);
   }
+  const oldLive = before.filter(row => row.publishedAt);
+  const live = rows.filter(row => row.publishedAt);
+  if (oldLive.length !== live.length || live.some(row => {
+    const old = oldLive.find(entry => entry.id === row.id);
+    return !old || old.numberOf !== row.numberOf || old.compatibilitySetRef !== row.compatibilitySetRef;
+  })) {
+    onCommit(() => refreshStorefrontCoalesced(strapi, { reason: "a published product change" }));
+  }
+  if (action === "delete" || action === "unpublish") return result;
   await markPendingAssignments(strapi, before, rows, result);
   const refs = rows
     .filter((row) => row.compatibilitySetRef && changedPair(row, before))
@@ -212,10 +234,9 @@ async function writeProduct(strapi, trx, { action, params }, next) {
 
 const compatibilityMiddleware = (strapi) => async (context, next) => {
   const { uid, action } = context;
-  const setWrite = uid === SET && (writes.has(action) || action === "delete" || action === "unpublish");
-  if (!setWrite && !(uid === PRODUCT && writes.has(action))) return next();
-  const write = setWrite ? writeSet : writeProduct;
-  const run = () => strapi.db.transaction(({ trx }) => write(strapi, trx, context, next));
+  if (!writes.has(action) || (uid !== SET && uid !== PRODUCT)) return next();
+  const write = uid === SET ? writeSet : writeProduct;
+  const run = () => strapi.db.transaction((transaction) => write(strapi, transaction, context, next));
   try {
     return await (strapi.db.inTransaction() ? strapi.db.savepoint(run) : run());
   } catch (error) {

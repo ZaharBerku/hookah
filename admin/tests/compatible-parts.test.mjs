@@ -1,3 +1,4 @@
+import { createServer } from "node:http";
 import assert from "node:assert/strict";
 import { after, before, describe, test } from "node:test";
 import { loadNativeFormTransforms } from "./support/admin-form.mjs";
@@ -14,7 +15,8 @@ const item = (product) => ({
 });
 
 describe("compatible parts on PostgreSQL", { skip: SKIP_REASON }, () => {
-  let strapi, stop, admin, url, image;
+  let strapi, stop, admin, url, image, sink;
+  let refreshes = 0;
   const categories = {};
   const products = () => strapi.documents(PRODUCT);
   const sets = () => strapi.documents(SET);
@@ -67,7 +69,12 @@ describe("compatible parts on PostgreSQL", { skip: SKIP_REASON }, () => {
     return response.json();
   };
   before(async () => {
-    ({ strapi, stop, url } = await startStrapi({ name: "compatible_parts", seedLocalesBeforeBootstrap: true, listen: true, env: { MCP_ENABLED: "true" } }));
+    sink = createServer((_request, response) => {
+      refreshes++;
+      response.writeHead(200).end("{}");
+    });
+    await new Promise(resolve => sink.listen(0, "127.0.0.1", resolve));
+    ({ strapi, stop, url } = await startStrapi({ name: "compatible_parts", seedLocalesBeforeBootstrap: true, listen: true, env: { MCP_ENABLED: "true", STOREFRONT_REVALIDATE_URL: `http://127.0.0.1:${sink.address().port}`, STOREFRONT_REVALIDATE_SECRET: "fixture" } }));
     admin = await adminClient(strapi, url);
     image = await createTestImage(strapi);
     for (const name of ["accessory", "hookah", "coal", "tobacco"]) {
@@ -76,7 +83,45 @@ describe("compatible parts on PostgreSQL", { skip: SKIP_REASON }, () => {
       ).documentId;
     }
   });
-  after(async () => stop?.());
+  after(async () => {
+    await stop?.();
+    await new Promise(resolve => sink.close(resolve));
+  });
+
+  test("refreshes committed live changes and skips drafts and rolled back transactions", async () => {
+    const expectRefresh = async (count, operation) => {
+      await strapi.db.settleTransactionHooks();
+      const previous = refreshes;
+      await operation();
+      await strapi.db.settleTransactionHooks();
+      assert.equal(refreshes - previous, count);
+    };
+    const owner = await createProduct("Refresh owner", "hookah");
+    const target = await createProduct("Refresh target");
+    const set = await sets().create({ data: { name: "Refresh set", items: [item(target)] } });
+    const ref = { documentId: set.documentId };
+    await expectRefresh(0, () => assign(owner, set));
+    await expectRefresh(0, () => sets().update({ ...ref, data: { name: "Draft" } }));
+    await expectRefresh(1, () => sets().publish(ref));
+    await expectRefresh(1, () => products().publish({ documentId: owner.documentId }));
+    const update = data => products().update({ documentId: target.documentId, locale: "uk", data });
+    await expectRefresh(0, () => update({ name: "Draft target" }));
+    await expectRefresh(0, () => assert.rejects(strapi.db.transaction(async () => {
+      await update({ numberOf: 0, stockBase: 2 });
+      await sets().unpublish(ref);
+      throw Error("undo");
+    }), /undo/));
+    await expectRefresh(1, () => update({ numberOf: 0, stockBase: 2 }));
+    await expectRefresh(1, () => update({ numberOf: 2, stockBase: 0 }));
+    const photo = await createTestImage(strapi, "refresh.png");
+    await update({ previewImage: photo.id });
+    await expectRefresh(1, () => products().publish({ documentId: target.documentId }));
+    await expectRefresh(1, async () => assert.equal((await admin("DELETE", "/upload/files/" + photo.id)).status, 200));
+    await expectRefresh(1, () => products().unpublish({ documentId: target.documentId }));
+    await expectRefresh(0, () => products().delete({ documentId: target.documentId }));
+    await expectRefresh(1, () => sets().unpublish(ref));
+    await expectRefresh(0, () => sets().delete(ref));
+  });
 
   test("shared publication, locale-specific targets, exceptions and independent drafts", async () => {
     const first = await createProduct("Silver", "hookah");

@@ -26,6 +26,34 @@ export interface ArticleFaq extends Struct.ComponentSchema {
   };
 }
 
+export interface CompanionPick extends Struct.ComponentSchema {
+  collectionName: 'components_companion_picks';
+  info: {
+    displayName: 'Companion product';
+  };
+  attributes: {
+    targetDocumentId: Schema.Attribute.String &
+      Schema.Attribute.CustomField<
+        'global::document-picker',
+        {
+          target: 'api::product.product';
+        }
+      >;
+  };
+}
+
+export interface CompanionRule extends Struct.ComponentSchema {
+  collectionName: 'components_companion_rules';
+  info: {
+    description: 'Kind: hookah-full, hookah-shaft, tobacco, coal or accessory:<type slug>. Up to 6 products.';
+    displayName: 'Companion rule';
+  };
+  attributes: {
+    kind: Schema.Attribute.String & Schema.Attribute.Required;
+    products: Schema.Attribute.Component<'companion.pick', true>;
+  };
+}
+
 export interface CompatibilityItem extends Struct.ComponentSchema {
   collectionName: 'components_compatibility_items';
   info: {
@@ -164,6 +192,8 @@ declare module '@strapi/strapi' {
     export interface ComponentSchemas {
       'additional.color': AdditionalColor;
       'article.faq': ArticleFaq;
+      'companion.pick': CompanionPick;
+      'companion.rule': CompanionRule;
       'compatibility.item': CompatibilityItem;
       'filters.filter': FiltersFilter;
       'products.accessory': ProductsAccessory;

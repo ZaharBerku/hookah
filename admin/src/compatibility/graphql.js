@@ -30,6 +30,8 @@ async function compatibleParts(strapi, { compositeId, locale }) {
         category,
         brandSlug: route.brand.slug,
         typeSlug,
+        price: Number(target.price ?? 0),
+        discount: target.discount == null ? null : Number(target.discount),
       },
     ];
   });
@@ -46,6 +48,8 @@ module.exports = (strapi) => ({
       category: String!
       brandSlug: String!
       typeSlug: String
+      price: Float!
+      discount: Float
     }
     extend type Query {
       compatibleParts(compositeId: String!, locale: I18NLocaleCode!): [CompatiblePart!]!

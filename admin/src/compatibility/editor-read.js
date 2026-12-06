@@ -1,12 +1,13 @@
 "use strict";
 
 const { errors } = require("@strapi/utils");
-const { PRODUCT, eligibleProduct } = require("./rules");
+const { PRODUCT } = require("./rules");
 const { canonicalRouteProblem, readCanonicalRoutes, routePopulate } = require("./canonical-route");
 
 const { colorKeys, packKeys } = require("./translations/variant-labels");
 
 const GROUP_TYPES = ["hookah", "accessory", "coal"];
+const COMPANION_TYPES = [...GROUP_TYPES, "tobacco"];
 const PAGE = 25;
 const validId = (id) => typeof id === "string" && /^[a-z0-9]{24}$/.test(id);
 function requireId(id) {
@@ -14,7 +15,7 @@ function requireId(id) {
   return id;
 }
 
-async function editorReader(strapi, state, model) {
+async function editorReader(strapi, state, model, { companion = false } = {}) {
   const cm = strapi.plugin("content-manager");
   const checker = cm.service("permission-checker").create({ userAbility: state.userAbility, model });
   const scope = await checker.sanitizedQuery.read({});
@@ -38,7 +39,9 @@ async function editorReader(strapi, state, model) {
     });
   }
   const can = (row, field) => checker.can.read(row, field);
-  const visible = (row) => row && can(row, "name") && (!product || eligibleProduct(row));
+  const categories = companion ? COMPANION_TYPES : GROUP_TYPES;
+  const eligible = (row) => categories.includes(row?.category?.name);
+  const visible = (row) => row && can(row, "name") && (!product || eligible(row));
   const base = product ? {
     category: { fields: ["name"] },
     previewImage: { fields: ["url"] },
@@ -96,7 +99,7 @@ async function editorReader(strapi, state, model) {
       for (const [locale, targets] of [["uk", uk], ["ru", ru]]) {
         const target = targets.get(card.documentId);
         if (!target) continue;
-        const problem = canonicalRouteProblem(target, ukRoute);
+        const problem = canonicalRouteProblem(target, ukRoute, eligible);
         if (!problem) continue;
         routeIssues.push({ locale, reason: visibleReason(problem, target, ukRoute) });
       }
@@ -151,7 +154,7 @@ async function editorReader(strapi, state, model) {
     if (sku && Number(term) > 2147483647) return { results: [], next: null };
     const filter = {
       ...(sku ? { odId: Number(term) } : { name: { $containsi: term } }),
-      ...(product && { category: { name: { $in: GROUP_TYPES } } }),
+      ...(product && { category: { name: { $in: categories } } }),
       ...(group && { productOdId: group.productOdId }),
     };
     const found = [];

@@ -8,6 +8,7 @@ export const CLIENT_MESSAGE_PATHS = [
   "Button",
   "Cart",
   "CheckOut",
+  "CompanionProducts",
   "Color",
   "ContactForm",
   "Delivery",

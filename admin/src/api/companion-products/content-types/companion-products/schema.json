@@ -1,0 +1,25 @@
+{
+  "kind": "singleType",
+  "collectionName": "companion_products",
+  "info": {
+    "singularName": "companion-products",
+    "pluralName": "companion-products-lists",
+    "displayName": "Companion products",
+    "description": "Products offered next to each product kind on product pages and in the cart"
+  },
+  "options": {
+    "draftAndPublish": true
+  },
+  "pluginOptions": {
+    "i18n": {
+      "localized": false
+    }
+  },
+  "attributes": {
+    "rules": {
+      "type": "component",
+      "component": "companion.rule",
+      "repeatable": true
+    }
+  }
+}

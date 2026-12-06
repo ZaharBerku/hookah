@@ -26,6 +26,8 @@ export class Cart {
   loading: boolean = false;
   promocode: any = null;
   store: RootStore;
+  private startedRefetch = 0;
+  private appliedRefetch = 0;
 
   constructor(store: RootStore) {
     this.store = store;
@@ -75,8 +77,9 @@ export class Cart {
     this.setToLocalStorage();
   };
 
-  refetchProductsInTheCart = async () => {
-    this.loading = true;
+  refetchProductsInTheCart = async ({ quiet = false } = {}) => {
+    const request = ++this.startedRefetch;
+    if (!quiet) this.loading = true;
     try {
       const locale = this.store.localization.locale;
       const data = await queryPublicGraphql({
@@ -87,15 +90,19 @@ export class Cart {
         }
       });
 
-      runInAction(() => {
+      return runInAction(() => {
+        if (!quiet) this.loading = false;
+        if (request <= this.appliedRefetch) return false;
+        this.appliedRefetch = request;
         this.cart = data.products.data;
-        this.loading = false;
+        return true;
       });
-      return true;
     } catch (error) {
-      runInAction(() => {
-        this.loading = false;
-      });
+      if (!quiet) {
+        runInAction(() => {
+          this.loading = false;
+        });
+      }
       return false;
     }
   };
@@ -146,15 +153,15 @@ export class Cart {
         { attributes }: any
       ) => {
         const { price, compositeId } = attributes;
+        const quantity = this.selectedProducts[compositeId]?.quantity;
+        if (!quantity) return item;
         item.amountWithDiscount += Math.floor(
           calculeteAmountWithDiscount(
             price,
             cartLineDiscount(attributes, this.promocode)
-          ) * (this.selectedProducts[compositeId]?.quantity || 1)
+          ) * quantity
         );
-        item.amount += Math.floor(
-          price * this.selectedProducts[compositeId].quantity
-        );
+        item.amount += Math.floor(price * quantity);
         return item;
       },
       {
@@ -202,6 +209,7 @@ export class Cart {
   openRemoveModal = (compositeId: string) => {
     runInAction(() => {
       this.store.modal.data = {
+        ...this.store.modal.data,
         [modalNames.ModalDeleteProductFromCart]: {
           compositeId
         }

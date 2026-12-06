@@ -54,6 +54,7 @@ const CartCard: FC<CartCardProps> = ({
 
   const handleDelete = () => {
     modal.data = {
+      ...modal.data,
       [modalNames.ModalDeleteProductFromCart]: { compositeId }
     };
     modal.openModal(modalNames.ModalDeleteProductFromCart);

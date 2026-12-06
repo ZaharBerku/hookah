@@ -60,10 +60,12 @@ function keepPartVisible({ target }: FocusEvent<HTMLUListElement>) {
 
 export function CompatiblePartList({
   children,
-  items
+  items,
+  listName = "compatible_parts"
 }: {
   children: ReactNode;
   items: PartListItem[];
+  listName?: string;
 }) {
   const list = useRef<HTMLUListElement>(null);
   const seen = useRef(false);
@@ -80,9 +82,9 @@ export function CompatiblePartList({
       return;
     return observePartRows(list.current, () => {
       seen.current = true;
-      trackPartList("view_item_list", items);
+      trackPartList("view_item_list", items, listName);
     });
-  }, [items]);
+  }, [items, listName]);
   return (
     <ul
       className="-mx-4 mt-4 grid gap-3 px-[16px] md:mx-0 md:grid-cols-2 md:px-0"
@@ -102,7 +104,7 @@ export function CompatiblePartList({
         const link =
           event.target.closest<HTMLAnchorElement>("a[data-part-index]");
         const item = link && items[Number(link.dataset.partIndex)];
-        if (item) trackPartList("select_item", [item]);
+        if (item) trackPartList("select_item", [item], listName);
       }}
     >
       {children}

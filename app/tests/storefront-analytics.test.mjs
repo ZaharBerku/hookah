@@ -369,6 +369,15 @@ test("part list events share the commerce destination and preserve the SKU and l
   }
 });
 
+test("part list events carry a custom list name when one is given", () => {
+  const tab = openTab();
+  const items = [{ item_id: "706-swipe", item_name: "Swipe", index: 0 }];
+  tab.trackPartList("view_item_list", items, "companions_pdp");
+  assert.deepEqual(tab.events("view_item_list"), [{
+    item_list_id: "companions_pdp", items, send_to: id
+  }]);
+});
+
 test("part impressions use the visible space between the product bars", () => {
   let barHeight = 76;
   let rowTop = 820;

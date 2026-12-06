@@ -27,7 +27,7 @@ async function readPublishedParts(strapi, sourceFilter, locale) {
     status: "published",
     filters: { documentId: { $in: ids } },
     limit: MAX_ITEMS,
-    fields: ["name", "odId", "compositeId", "numberOf"],
+    fields: ["name", "odId", "compositeId", "numberOf", "price", "discount"],
     populate: {
       ...routePopulate,
       previewImage: { fields: ["url", "alternativeText", "formats"] },

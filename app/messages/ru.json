@@ -4249,6 +4249,11 @@
   "CompatibleParts": {
     "heading": "Совместимые детали"
   },
+  "CompanionProducts": {
+    "heading": "Понадобится вместе",
+    "add": "Добавить {name} в корзину",
+    "added": "Добавлено"
+  },
   "Product": {
     "isNotHave": "Продукта еще нет в наличии",
     "details": "Детали товара",

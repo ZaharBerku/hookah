@@ -6,7 +6,7 @@ const { lockDocumentRows, isBusyError, busyError } = require("../api/product/uti
 
 const writes = new Set(["create", "update", "clone", "publish", "discardDraft"]);
 const productFields = {
-  select: ["documentId", "locale", "odId", "compatibilitySetRef", "publishedAt"],
+  select: ["documentId", "locale", "odId", "compatibilitySetRef", "publishedAt", "updatedAt"],
   populate: { category: { select: ["name"] } },
 };
 
@@ -103,10 +103,34 @@ async function syncExplicitRef(strapi, params, before, rows, result) {
   }
 }
 
+async function markPendingAssignments(strapi, before, rows, result) {
+  for (const draft of rows.filter((row) => !row.publishedAt)) {
+    const live = rows.find((row) => row.locale === draft.locale && row.publishedAt);
+    if (!live) continue;
+    const publishedTime = new Date(live.updatedAt).getTime();
+    if (new Date(draft.updatedAt).getTime() > publishedTime) continue;
+    if (draft.compatibilitySetRef === live.compatibilitySetRef) {
+      // A sibling sync updates the existing live row. Only a real Publish replaces its id.
+      const oldLive = before.find((row) => row.id === live.id);
+      const oldDraft = before.find((row) => row.id === draft.id);
+      if (
+        !oldLive ||
+        !oldDraft ||
+        oldLive.compatibilitySetRef === live.compatibilitySetRef ||
+        new Date(oldDraft.updatedAt) <= new Date(oldLive.updatedAt)
+      )
+        continue;
+    }
+    // Content Manager enables Publish only when the draft is newer than its live version.
+    const updatedAt = new Date(Math.max(Date.now(), publishedTime + 1));
+    await strapi.db.query(PRODUCT).updateMany({ where: { id: draft.id }, data: { updatedAt } });
+    if (result.id === draft.id && "updatedAt" in result) result.updatedAt = updatedAt;
+  }
+}
+
 function changedPair(row, before) {
-  const previous = before.find(
-    (old) => old.locale === row.locale && Boolean(old.publishedAt) === Boolean(row.publishedAt)
-  );
+  const sameStatus = before.filter((old) => Boolean(old.publishedAt) === Boolean(row.publishedAt));
+  const previous = sameStatus.find((old) => old.locale === row.locale) ?? sameStatus[0];
   return (
     !previous ||
     previous.compatibilitySetRef !== row.compatibilitySetRef ||
@@ -116,16 +140,19 @@ function changedPair(row, before) {
 }
 
 async function writeProduct(strapi, trx, { action, params }, next) {
-  if (action === "clone") {
-    params.data ??= {};
-    params.data.compatibilitySetRef ??= null;
-  }
   if (params.data?.compatibilitySetRef === "") params.data.compatibilitySetRef = null;
   let before = [];
-  if (params.documentId && action !== "clone") {
-    // Compare pair inputs under the same row locks and lock order used by ordinary product saves.
+  if (params.documentId) {
     await lockDocumentRows(strapi, trx, params.documentId);
     before = await productVersions(strapi, params.documentId);
+  }
+  if (action === "clone") {
+    params.data ??= {};
+    const ref = params.data.compatibilitySetRef;
+    if (!ref || before.some((row) => !row.publishedAt && row.compatibilitySetRef === ref)) {
+      params.data.compatibilitySetRef = null;
+    }
+    before = [];
   }
   const result = await next();
   if (!result?.documentId) return result;
@@ -133,6 +160,7 @@ async function writeProduct(strapi, trx, { action, params }, next) {
   if (action === "update" && params.data?.compatibilitySetRef !== undefined) {
     await syncExplicitRef(strapi, params, before, rows, result);
   }
+  await markPendingAssignments(strapi, before, rows, result);
   const refs = rows
     .filter((row) => row.compatibilitySetRef && changedPair(row, before))
     .map((row) => row.compatibilitySetRef);

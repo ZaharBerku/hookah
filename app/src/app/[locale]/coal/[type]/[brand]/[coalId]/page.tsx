@@ -1,5 +1,6 @@
 import { Breadcrumb } from "@/componets/molecules/Breadcrumb";
 import { Head } from "@/componets/molecules/Head";
+import { CompatibleParts } from "@/componets/organisms/CompatibleParts";
 import { TobaccoProductPage } from "@/componets/pages/TobaccoProductPage";
 import { GET_TOBACCO_PRODUCT_BY_COMPOSITE_ID_QUERY } from "@/query/tobacco";
 import { getTranslations, unstable_setRequestLocale } from "next-intl/server";
@@ -84,7 +85,13 @@ export default async function CoalProduct({
           { slug: id, name: product.name }
         ])}
       />
-      <TobaccoProductPage loading={loading} data={withDescriptionHtml(entry)} />
+      <TobaccoProductPage
+        compatibleParts={
+          <CompatibleParts compositeId={product.compositeId} locale={locale} />
+        }
+        loading={loading}
+        data={withDescriptionHtml(entry)}
+      />
     </>
   );
 }

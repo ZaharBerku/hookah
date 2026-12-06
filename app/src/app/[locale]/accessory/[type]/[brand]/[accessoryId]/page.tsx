@@ -1,5 +1,6 @@
 import { Breadcrumb } from "@/componets/molecules/Breadcrumb";
 import { Head } from "@/componets/molecules/Head";
+import { CompatibleParts } from "@/componets/organisms/CompatibleParts";
 import { AccessoryProductPage } from "@/componets/pages/AccessoryProductPage";
 import { GET_ACCESSORY_PRODUCT_BY_COMPOSITE_ID_QUERY } from "@/query/accessory";
 import { getTranslations, unstable_setRequestLocale } from "next-intl/server";
@@ -85,6 +86,9 @@ export default async function AccessoryProduct({
         ])}
       />
       <AccessoryProductPage
+        compatibleParts={
+          <CompatibleParts compositeId={product.compositeId} locale={locale} />
+        }
         loading={loading}
         data={withDescriptionHtml(entry)}
       />

@@ -77,6 +77,7 @@ const loadProduct = (category, products) =>
     `app/[locale]/${category}/${["accessory", "coal"].includes(category) ? "[type]/" : ""}[brand]/[${category}Id]/page.tsx`,
     {
       "@/lib/server": requests(products),
+      "@/componets/organisms/CompatibleParts": { CompatibleParts: () => null },
       "@/lib/catalogProducts": { loadTobaccoBrandProducts: async () => [] },
       "@/componets/pages": {
         HookahProductPage: () => null,
@@ -300,6 +301,10 @@ test("product pages render without a preview image or gallery", async () => {
       assert.deepEqual(metadata.openGraph.images, [], category);
       const layout = await page.default(args(category, locale));
       const { structuredData } = layout.props.children[0].props;
+      const parts = layout.props.children[2].props.compatibleParts;
+      assert.deepEqual(parts?.props, category === "tobacco" ? undefined : {
+        compositeId: product.attributes.compositeId, locale
+      });
       assert.equal(structuredData.image, undefined);
       assert.doesNotMatch(JSON.stringify(structuredData), /"image"/);
     }

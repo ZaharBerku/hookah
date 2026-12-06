@@ -1,5 +1,6 @@
 import { Breadcrumb } from "@/componets/molecules/Breadcrumb";
 import { Head } from "@/componets/molecules/Head";
+import { CompatibleParts } from "@/componets/organisms/CompatibleParts";
 import { HookahProductPage } from "@/componets/pages/HookahProductPage";
 import { GET_HOOKAH_PRODUCT_BY_COMPOSITE_ID_QUERY } from "@/query/hookah";
 import { getTranslations, unstable_setRequestLocale } from "next-intl/server";
@@ -73,6 +74,9 @@ export default async function HookahProduct({
         ])}
       />
       <HookahProductPage
+        compatibleParts={
+          <CompatibleParts compositeId={product.compositeId} locale={locale} />
+        }
         data={withDescriptionHtml(data.products.data?.at(0))}
         loading={loading}
       />

@@ -4025,6 +4025,9 @@
     "isHave": "В наличии",
     "isNotHave": "Нет в наличии"
   },
+  "CompatibleParts": {
+    "heading": "Совместимые детали"
+  },
   "Product": {
     "isNotHave": "Продукта еще нет в наличии",
     "details": "Детали товара",

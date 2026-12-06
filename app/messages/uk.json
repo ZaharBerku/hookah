@@ -4025,6 +4025,9 @@
     "isHave": "В наявності",
     "isNotHave": "Немає в наявності"
   },
+  "CompatibleParts": {
+    "heading": "Сумісні деталі"
+  },
   "Product": {
     "isNotHave": "Продукта ще немає в наявності",
     "details": "Деталі товару",

@@ -2,14 +2,15 @@ import { SectionFAQ } from "@/componets/organisms/SectionFAQ";
 import { HomePage } from "@/componets/pages/HomePage";
 import { GET_ALL_PRODUCTS_QUERY } from "@/query/schema";
 import { getTranslations, unstable_setRequestLocale } from "next-intl/server";
+import { notFound } from "next/navigation";
 
 import { getCachedQuery } from "@/lib/server";
 import { getLocale } from "@/utils/helpers";
+import { locales } from "@/utils/navigation";
 import { buildAlternates } from "@/utils/seo/alternates";
 
 export const dynamic = "force-static";
 export const revalidate = false;
-export const dynamicParams = false;
 
 export async function generateStaticParams() {
   return [{ locale: "uk" }, { locale: "ru" }];
@@ -28,7 +29,8 @@ export default async function HomePageSSG({
 }: {
   params: { locale: "uk" | "ru" };
 }) {
-  const locale = getLocale(params);
+  const { locale } = params;
+  if (!locales.includes(locale)) notFound();
   unstable_setRequestLocale(locale);
   const t = await getTranslations({ locale, namespace: "Home" });
 

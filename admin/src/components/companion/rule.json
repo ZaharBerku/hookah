@@ -1,0 +1,20 @@
+{
+  "collectionName": "components_companion_rules",
+  "info": {
+    "displayName": "Companion rule",
+    "description": "Kind: hookah-full, hookah-shaft, tobacco, coal or accessory:<type slug>. Up to 6 products."
+  },
+  "options": {},
+  "attributes": {
+    "kind": {
+      "type": "string",
+      "required": true,
+      "regex": "^(hookah-full|hookah-shaft|tobacco|coal|accessory:[^\\s/\\\\%?#]+)$"
+    },
+    "products": {
+      "type": "component",
+      "component": "companion.pick",
+      "repeatable": true
+    }
+  }
+}

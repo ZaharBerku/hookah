@@ -63,7 +63,7 @@ export class Modal {
     if (this.props) {
       const copyProps = { ...this.props };
       delete copyProps[name];
-      this.data = `${copyProps}` === "{}" ? null : copyProps;
+      this.props = `${copyProps}` === "{}" ? null : copyProps;
     }
   };
 

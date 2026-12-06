@@ -937,6 +937,41 @@ export interface ApiColorColor extends Struct.CollectionTypeSchema {
   };
 }
 
+export interface ApiCompanionProductsCompanionProducts
+  extends Struct.SingleTypeSchema {
+  collectionName: 'companion_products';
+  info: {
+    description: 'Products offered next to each product kind on product pages and in the cart';
+    displayName: 'Companion products';
+    pluralName: 'companion-products-lists';
+    singularName: 'companion-products';
+  };
+  options: {
+    draftAndPublish: true;
+  };
+  pluginOptions: {
+    i18n: {
+      localized: false;
+    };
+  };
+  attributes: {
+    createdAt: Schema.Attribute.DateTime;
+    createdBy: Schema.Attribute.Relation<'oneToOne', 'admin::user'> &
+      Schema.Attribute.Private;
+    locale: Schema.Attribute.String & Schema.Attribute.Private;
+    localizations: Schema.Attribute.Relation<
+      'oneToMany',
+      'api::companion-products.companion-products'
+    > &
+      Schema.Attribute.Private;
+    publishedAt: Schema.Attribute.DateTime;
+    rules: Schema.Attribute.Component<'companion.rule', true>;
+    updatedAt: Schema.Attribute.DateTime;
+    updatedBy: Schema.Attribute.Relation<'oneToOne', 'admin::user'> &
+      Schema.Attribute.Private;
+  };
+}
+
 export interface ApiCompatibilitySetCompatibilitySet
   extends Struct.CollectionTypeSchema {
   collectionName: 'compatibility_sets';
@@ -2378,6 +2413,7 @@ declare module '@strapi/strapi' {
       'api::category.category': ApiCategoryCategory;
       'api::coal.coal': ApiCoalCoal;
       'api::color.color': ApiColorColor;
+      'api::companion-products.companion-products': ApiCompanionProductsCompanionProducts;
       'api::compatibility-set.compatibility-set': ApiCompatibilitySetCompatibilitySet;
       'api::filter.filter': ApiFilterFilter;
       'api::flask.flask': ApiFlaskFlask;

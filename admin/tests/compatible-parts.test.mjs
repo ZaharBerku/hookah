@@ -1349,7 +1349,8 @@ describe("compatible parts on PostgreSQL", { skip: SKIP_REASON }, () => {
       status: "published", data: { name: "Fixture brand", slug: "fixture-brand" },
     });
     await products().update({
-      documentId: part.documentId, status: "published", data: { brand: brand.documentId },
+      documentId: part.documentId, status: "published",
+      data: { brand: brand.documentId, price: 199.5, discount: 10 },
     });
     await translate(part);
     await products().update({
@@ -1361,7 +1362,7 @@ describe("compatible parts on PostgreSQL", { skip: SKIP_REASON }, () => {
     });
     await assign(owner, set);
     await products().publish({ documentId: owner.documentId, locale: "uk" });
-    const fields = "name fit inStock imageUrl compositeId category brandSlug typeSlug";
+    const fields = "name fit inStock imageUrl compositeId category brandSlug typeSlug price discount";
     const query = (locale, selection = fields, key = token.accessKey) =>
       storefrontQuery(owner, locale, selection, key);
     for (const locale of ["uk", "ru"]) {
@@ -1370,7 +1371,7 @@ describe("compatible parts on PostgreSQL", { skip: SKIP_REASON }, () => {
       assert.deepEqual(result.data.compatibleParts, [{
         name: locale === "uk" ? part.name : part.name + " RU",
         fit: "32 mm", inStock: false, imageUrl: image.url, compositeId: part.compositeId,
-        category: "hookah", brandSlug: brand.slug, typeSlug: null,
+        category: "hookah", brandSlug: brand.slug, typeSlug: null, price: 199.5, discount: 10,
       }]);
     }
     assert.ok((await query("uk", fields, "")).errors);

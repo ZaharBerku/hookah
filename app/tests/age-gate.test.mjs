@@ -181,8 +181,8 @@ test("with cookies blocked the confirmation is restored from memory", () => {
   assert.deepEqual(attributes, ADULT);
 });
 
-test("no and a click outside the dialog leave the site", () => {
-  for (const matching of [[GATE, "[data-age-no]", "[role=dialog]"], [GATE]]) {
+test("no leaves the site", () => {
+  for (const matching of [[GATE, "[data-age-no]", "[role=dialog]"]]) {
     const { attributes, click, state, window } = setUp();
     click(...matching);
     assert.equal(window.location.href, LEAVE_URL);
@@ -191,8 +191,8 @@ test("no and a click outside the dialog leave the site", () => {
   }
 });
 
-test("clicks on the dialog body or outside the gate do nothing", () => {
-  for (const matching of [[GATE, "[role=dialog]"], []]) {
+test("clicks on the dialog body, the backdrop or outside the gate do nothing", () => {
+  for (const matching of [[GATE, "[role=dialog]"], [GATE], []]) {
     const { attributes, click, state, window } = setUp();
     click(...matching);
     assert.equal(window.location.href, "about:blank");

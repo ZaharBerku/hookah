@@ -1,0 +1,79 @@
+import { gql } from "@apollo/client";
+
+import { cachedQuery } from "@/lib/server";
+import { withTimeout } from "@/lib/withTimeout";
+import { replaceS3WithCDN } from "@/utils/helpers/replaceS3WithCDN";
+import { getProductPath } from "@/utils/seo/productPath";
+import { isProductPath, productUrl } from "@/utils/seo/productRoute";
+
+const query = gql`
+  query GetCompanionProducts($compositeId: String!, $locale: I18NLocaleCode!) {
+    companionProducts(compositeId: $compositeId, locale: $locale) {
+      name
+      inStock
+      imageUrl
+      compositeId
+      category
+      brandSlug
+      typeSlug
+      price
+      discount
+    }
+  }
+`;
+
+interface Row {
+  name: string;
+  inStock: boolean;
+  imageUrl: string | null;
+  compositeId: string;
+  category: string;
+  brandSlug: string;
+  typeSlug?: string;
+  price: number;
+  discount?: number | null;
+}
+
+export interface Companion {
+  compositeId: string;
+  href: string;
+  name: string;
+  imageUrl: string | null;
+  price: number;
+  discount: number | null;
+}
+
+export async function loadCompanionProducts(
+  compositeId: string,
+  locale: "uk" | "ru"
+): Promise<Companion[]> {
+  try {
+    const { data } = await withTimeout(
+      cachedQuery({ query, variables: { compositeId, locale } }),
+      4000,
+      "Companion products timed out"
+    );
+    return (data.companionProducts as Row[]).flatMap((row) => {
+      const path = getProductPath({
+        category: { data: { attributes: { name: row.category } } },
+        brand: { data: { attributes: { slug: row.brandSlug } } },
+        type: { data: { attributes: { slugType: row.typeSlug } } },
+        compositeId: row.compositeId
+      });
+      if (!isProductPath(path)) return [];
+      return [
+        {
+          compositeId: row.compositeId,
+          href: productUrl(locale, path),
+          name: row.name,
+          imageUrl: row.imageUrl && replaceS3WithCDN(row.imageUrl),
+          price: row.price,
+          discount: row.discount ?? null
+        }
+      ];
+    });
+  } catch (error) {
+    console.error("Companion products could not be loaded", error);
+    return [];
+  }
+}

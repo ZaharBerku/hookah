@@ -3,6 +3,7 @@ import { useIntl } from "react-intl";
 const messages = {
   parts: ["Compatible parts", "Сумісні деталі"],
   part: ["Part", "Деталь"],
+  product: ["Product", "Товар"],
   sets: ["Search sets by name", "Пошук добірок за назвою"],
   products: ["Search by name or exact SKU", "Пошук за назвою або точним артикулом"],
   variant: ["Search variants by name or exact SKU", "Пошук варіантів за назвою або точним артикулом"],

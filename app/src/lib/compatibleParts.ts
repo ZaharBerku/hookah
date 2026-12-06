@@ -17,6 +17,8 @@ const query = gql`
       category
       brandSlug
       typeSlug
+      price
+      discount
     }
   }
 `;
@@ -30,6 +32,8 @@ interface Part {
   category: string;
   brandSlug: string;
   typeSlug?: string;
+  price: number;
+  discount?: number | null;
 }
 
 export async function loadCompatibleParts(
@@ -57,7 +61,9 @@ export async function loadCompatibleParts(
           name: part.name,
           fit: part.fit,
           inStock: part.inStock,
-          imageUrl: part.imageUrl && replaceS3WithCDN(part.imageUrl)
+          imageUrl: part.imageUrl && replaceS3WithCDN(part.imageUrl),
+          price: part.price,
+          discount: part.discount ?? null
         }
       ];
     });

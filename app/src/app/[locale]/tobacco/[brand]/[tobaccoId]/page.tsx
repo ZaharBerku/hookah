@@ -1,5 +1,6 @@
 import { Breadcrumb } from "@/componets/molecules/Breadcrumb";
 import { Head } from "@/componets/molecules/Head";
+import { CompanionProducts } from "@/componets/organisms/CompanionProducts";
 import { TobaccoProductPage } from "@/componets/pages/TobaccoProductPage";
 import { GET_TOBACCO_PRODUCT_BY_COMPOSITE_ID_QUERY } from "@/query/tobacco";
 import { getTranslations, unstable_setRequestLocale } from "next-intl/server";
@@ -81,6 +82,12 @@ export default async function TobaccoProduct({
         ])}
       />
       <TobaccoProductPage
+        compatibleParts={
+          <CompanionProducts
+            compositeId={product.compositeId}
+            locale={locale}
+          />
+        }
         loading={loading}
         data={withDescriptionHtml(data.products.data?.at(0), locale)}
         weightOptions={weightOptions}

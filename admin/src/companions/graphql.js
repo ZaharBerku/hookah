@@ -1,0 +1,120 @@
+"use strict";
+
+const { errors } = require("@strapi/utils");
+const { PRODUCT } = require("../compatibility/rules");
+const { canonicalRouteProblem, readCanonicalRoutes, routePopulate } = require("../compatibility/canonical-route");
+const { COMPANIONS, MAX_COMPANIONS, productKind } = require("./kind");
+
+const routeCategories = new Set(["accessory", "hookah", "coal", "tobacco"]);
+const routable = (product) => routeCategories.has(product?.category?.name);
+
+async function sourceKind(strapi, compositeId, locale) {
+  const source = await strapi.documents(PRODUCT).findFirst({
+    filters: { compositeId },
+    locale,
+    status: "published",
+    fields: ["name", "odId"],
+    populate: { category: { fields: ["name"] }, type: { fields: ["slugType"] } },
+  });
+  if (!source) return null;
+  if (locale === "uk") return { source, kind: productKind(source) };
+  const uk = await strapi.documents(PRODUCT).findOne({
+    documentId: source.documentId,
+    locale: "uk",
+    status: "published",
+    fields: ["name"],
+  });
+  return uk ? { source, kind: productKind({ ...source, name: uk.name }) } : null;
+}
+
+async function companionIds(strapi, kind) {
+  const list = await strapi.documents(COMPANIONS).findFirst({
+    status: "published",
+    populate: { rules: { populate: { products: { fields: ["targetDocumentId"] } } } },
+  });
+  const rule = list?.rules?.find((entry) => entry.kind === kind);
+  return [...new Set((rule?.products ?? []).map((pick) => pick.targetDocumentId).filter(Boolean))];
+}
+
+async function companionProducts(strapi, { compositeId, locale }) {
+  if (!compositeId || !["uk", "ru"].includes(locale)) return [];
+  const found = await sourceKind(strapi, compositeId, locale);
+  if (!found?.kind) return [];
+  const { source, kind } = found;
+  const ids = (await companionIds(strapi, kind)).filter((id) => id !== source.documentId);
+  if (!ids.length) return [];
+
+  const targets = await strapi.documents(PRODUCT).findMany({
+    locale,
+    status: "published",
+    filters: { documentId: { $in: ids } },
+    limit: ids.length,
+    fields: ["name", "odId", "compositeId", "numberOf", "price", "discount"],
+    populate: {
+      ...routePopulate,
+      previewImage: { fields: ["url", "alternativeText", "formats"] },
+    },
+  });
+  const canonical = locale === "uk" ? targets : await readCanonicalRoutes(strapi, ids);
+
+  const seen = new Set(source.odId == null ? [] : [source.odId]);
+  const result = [];
+  for (const id of ids) {
+    if (result.length === MAX_COMPANIONS) break;
+    const target = targets.find((product) => product.documentId === id);
+    const route = canonical.find((row) => row.documentId === id);
+    if (!target || !(target.numberOf > 0) || target.price == null) continue;
+    if (canonicalRouteProblem(target, route, routable)) continue;
+    const sku = target.odId ?? target.documentId;
+    if (seen.has(sku)) continue;
+    seen.add(sku);
+    const image = target.previewImage;
+    result.push({
+      name: target.name,
+      inStock: true,
+      imageUrl: image?.formats?.thumbnail?.webp?.url || image?.formats?.thumbnail?.url || image?.url,
+      compositeId: route.compositeId,
+      category: route.category.name,
+      brandSlug: route.brand.slug,
+      typeSlug: route.type?.slugType,
+      price: Number(target.price),
+      discount: target.discount == null ? null : Number(target.discount),
+    });
+  }
+  return result;
+}
+
+module.exports = (strapi) => ({
+  typeDefs: `
+    type CompanionProduct {
+      name: String!
+      inStock: Boolean!
+      imageUrl: String
+      compositeId: String!
+      category: String!
+      brandSlug: String!
+      typeSlug: String
+      price: Float!
+      discount: Float
+    }
+    extend type Query {
+      companionProducts(compositeId: String!, locale: I18NLocaleCode!): [CompanionProduct!]!
+    }
+  `,
+  resolvers: {
+    Query: {
+      companionProducts(_, args, { state }) {
+        if (state.auth?.strategy?.name !== "content-api-token")
+          throw new errors.ForbiddenError();
+        return companionProducts(strapi, args);
+      },
+    },
+  },
+  resolversConfig: {
+    "Query.companionProducts": {
+      auth: { scope: ["api::product.product.find"] },
+    },
+  },
+});
+
+module.exports.companionProducts = companionProducts;

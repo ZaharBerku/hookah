@@ -1,0 +1,17 @@
+{
+  "collectionName": "components_companion_picks",
+  "info": {
+    "displayName": "Companion product"
+  },
+  "options": {},
+  "attributes": {
+    "targetDocumentId": {
+      "type": "customField",
+      "customField": "global::document-picker",
+      "options": {
+        "target": "api::product.product",
+        "context": "companion"
+      }
+    }
+  }
+}

@@ -1,11 +1,13 @@
 import { Breadcrumb } from "@/componets/molecules/Breadcrumb";
 import { Head } from "@/componets/molecules/Head";
+import { CompanionProducts } from "@/componets/organisms/CompanionProducts";
 import { CompatibleParts } from "@/componets/organisms/CompatibleParts";
 import { HookahProductPage } from "@/componets/pages/HookahProductPage";
 import { GET_HOOKAH_PRODUCT_BY_COMPOSITE_ID_QUERY } from "@/query/hookah";
 import { getTranslations, unstable_setRequestLocale } from "next-intl/server";
 import { notFound } from "next/navigation";
 
+import { loadCompatibleParts } from "@/lib/compatibleParts";
 import { getCachedQuery } from "@/lib/server";
 import { getLocale } from "@/utils/helpers";
 import { replaceS3WithCDN } from "@/utils/helpers/replaceS3WithCDN";
@@ -63,6 +65,9 @@ export default async function HookahProduct({
     url: productUrl
   });
 
+  const compatibleIds = loadCompatibleParts(product.compositeId, locale).then(
+    (parts) => parts.map((part) => part.compositeId)
+  );
   return (
     <>
       <Head structuredData={jsonLd} />
@@ -75,7 +80,17 @@ export default async function HookahProduct({
       />
       <HookahProductPage
         compatibleParts={
-          <CompatibleParts compositeId={product.compositeId} locale={locale} />
+          <>
+            <CompatibleParts
+              compositeId={product.compositeId}
+              locale={locale}
+            />
+            <CompanionProducts
+              compositeId={product.compositeId}
+              locale={locale}
+              exclude={compatibleIds}
+            />
+          </>
         }
         data={withDescriptionHtml(data.products.data?.at(0), locale)}
         loading={loading}

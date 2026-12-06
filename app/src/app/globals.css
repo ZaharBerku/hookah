@@ -283,6 +283,11 @@ html:not([data-adult]) body[data-age-gate] {
   padding-left: 15px;
 }
 
+.markdown a {
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+
 .markdown.article {
   max-width: 70ch;
   font-size: 17px;

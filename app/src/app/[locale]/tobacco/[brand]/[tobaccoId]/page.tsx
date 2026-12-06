@@ -82,7 +82,7 @@ export default async function TobaccoProduct({
       />
       <TobaccoProductPage
         loading={loading}
-        data={withDescriptionHtml(data.products.data?.at(0))}
+        data={withDescriptionHtml(data.products.data?.at(0), locale)}
         weightOptions={weightOptions}
       />
     </>

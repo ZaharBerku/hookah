@@ -17,6 +17,14 @@ const item = (product) => ({
 describe("compatible parts on PostgreSQL", { skip: SKIP_REASON }, () => {
   let strapi, stop, admin, url, image, sink;
   let refreshes = 0;
+  const expectRefresh = async (count, operation) => {
+    await strapi.db.settleTransactionHooks();
+    const previous = refreshes;
+    const result = await operation();
+    await strapi.db.settleTransactionHooks();
+    assert.equal(refreshes - previous, count);
+    return result;
+  };
   const categories = {};
   const products = () => strapi.documents(PRODUCT);
   const sets = () => strapi.documents(SET);
@@ -89,13 +97,6 @@ describe("compatible parts on PostgreSQL", { skip: SKIP_REASON }, () => {
   });
 
   test("refreshes committed live changes and skips drafts and rolled back transactions", async () => {
-    const expectRefresh = async (count, operation) => {
-      await strapi.db.settleTransactionHooks();
-      const previous = refreshes;
-      await operation();
-      await strapi.db.settleTransactionHooks();
-      assert.equal(refreshes - previous, count);
-    };
     const owner = await createProduct("Refresh owner", "hookah");
     const target = await createProduct("Refresh target");
     const set = await sets().create({ data: { name: "Refresh set", items: [item(target)] } });
@@ -121,6 +122,26 @@ describe("compatible parts on PostgreSQL", { skip: SKIP_REASON }, () => {
     await expectRefresh(0, () => products().delete({ documentId: target.documentId }));
     await expectRefresh(1, () => sets().unpublish(ref));
     await expectRefresh(0, () => sets().delete(ref));
+  });
+
+  test("publishing a catalog route refreshes cached links and draft edits leave them alone", async () => {
+    for (const [model, field] of [["brand", "slug"], ["category", "name"], ["type", "slugType"]]) {
+      const documents = strapi.documents(`api::${model}.${model}`);
+      const initial = { name: "Route fixture " + model, [field]: "route-before" };
+      const draft = await expectRefresh(0, () => documents.create({ data: initial }));
+      const ref = { documentId: draft.documentId };
+      await expectRefresh(1, () => documents.publish(ref));
+      await expectRefresh(0, () => documents.update({ ...ref, data: { [field]: "route-after" } }));
+      await expectRefresh(0, () => assert.rejects(strapi.db.transaction(async () => {
+        await documents.publish(ref);
+        throw Error("undo route publication");
+      }), /undo route publication/));
+      await expectRefresh(1, () => documents.update({ ...ref, status: "published", data: { [field]: "route-after" } }));
+      await expectRefresh(1, () => documents.unpublish(ref));
+      await expectRefresh(0, () => documents.delete(ref));
+      const live = await expectRefresh(1, () => documents.create({ status: "published", data: initial }));
+      await expectRefresh(1, () => documents.delete({ documentId: live.documentId, fields: [field] }));
+    }
   });
 
   test("shared publication, locale-specific targets, exceptions and independent drafts", async () => {

@@ -26,6 +26,35 @@ export interface ArticleFaq extends Struct.ComponentSchema {
   };
 }
 
+export interface CompatibilityItem extends Struct.ComponentSchema {
+  collectionName: 'components_compatibility_items';
+  info: {
+    displayName: 'Compatible part';
+  };
+  attributes: {
+    fitRu: Schema.Attribute.String &
+      Schema.Attribute.Required &
+      Schema.Attribute.SetMinMaxLength<{
+        maxLength: 100;
+      }>;
+    fitUk: Schema.Attribute.String &
+      Schema.Attribute.Required &
+      Schema.Attribute.SetMinMaxLength<{
+        maxLength: 100;
+      }>;
+    targetDocumentId: Schema.Attribute.String &
+      Schema.Attribute.CustomField<
+        'global::document-picker',
+        {
+          target: 'api::product.product';
+        }
+      >;
+    verificationNote: Schema.Attribute.Text &
+      Schema.Attribute.Required &
+      Schema.Attribute.Private;
+  };
+}
+
 export interface FiltersFilter extends Struct.ComponentSchema {
   collectionName: 'components_filters_filters';
   info: {
@@ -135,6 +164,7 @@ declare module '@strapi/strapi' {
     export interface ComponentSchemas {
       'additional.color': AdditionalColor;
       'article.faq': ArticleFaq;
+      'compatibility.item': CompatibilityItem;
       'filters.filter': FiltersFilter;
       'products.accessory': ProductsAccessory;
       'products.accessory-type': ProductsAccessoryType;

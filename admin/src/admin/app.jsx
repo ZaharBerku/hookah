@@ -1,3 +1,5 @@
+import { installVersionedActions } from "./compatibility/VersionedActions";
+import { UsagePanel, installOwnerReview } from "./compatibility/UsagePanel";
 import { ArrowClockwise } from "@strapi/icons";
 import { StorefrontPanel } from "./storefront/StorefrontPanel";
 import { message, translations } from "./storefront/translations";
@@ -8,6 +10,13 @@ export default {
     translations,
   },
   register(app) {
+    app.customFields.register({
+      name: "document-picker",
+      type: "string",
+      intlLabel: { id: "document-picker.label", defaultMessage: "Document" },
+      intlDescription: { id: "document-picker.description", defaultMessage: "Choose a catalog document." },
+      components: { Input: () => import("./DocumentPickerInput") },
+    });
     app.widgets.register({
       id: "storefront-refresh",
       icon: ArrowClockwise,
@@ -16,6 +25,8 @@ export default {
     });
   },
   bootstrap(app) {
-    app.getPlugin("content-manager").apis.addEditViewSidePanel([StorefrontPanel]);
+    installVersionedActions(app);
+    installOwnerReview(app);
+    app.getPlugin("content-manager").apis.addEditViewSidePanel([StorefrontPanel, UsagePanel]);
   },
 };

@@ -258,6 +258,27 @@
         }
       },
       "type": "richtext"
+    },
+    "compatibilitySetRef": {
+      "type": "customField",
+      "customField": "global::document-picker",
+      "options": {
+        "target": "api::compatibility-set.compatibility-set"
+      },
+      "private": true,
+      "pluginOptions": {
+        "i18n": {
+          "localized": false
+        }
+      }
     }
-  }
+  },
+  "indexes": [
+    {
+      "name": "products_compatibility_set_ref_idx",
+      "columns": [
+        "compatibility_set_ref"
+      ]
+    }
+  ]
 }

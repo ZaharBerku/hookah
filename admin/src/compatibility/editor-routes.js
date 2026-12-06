@@ -7,6 +7,7 @@ const { lockDocumentRows } = require("../api/product/utils/stock");
 const { lockSet, validateAssignment, productVersions } = require("./document-middleware");
 const { PRODUCT, SET } = require("./rules");
 const { PAGE, editorReader, requireId, groupPopulate, groupIdentity } = require("./editor-read");
+const { ownerSnapshots } = require("./owner-review");
 
 function requireRecord(row) {
   if (!row) throw new errors.NotFoundError();
@@ -46,7 +47,7 @@ async function search(context) {
   }
   const ids = [...unique.keys()].sort();
   return {
-    results: ids.slice(0, PAGE).map((id) => unique.get(id)),
+    results: await products.withRouteIssues(ids.slice(0, PAGE).map((id) => unique.get(id))),
     next: ids.length > PAGE || pages.some((page) => page.next) ? ids[PAGE - 1] : null,
   };
 }
@@ -60,7 +61,10 @@ async function details(context) {
     }
     return null;
   }
-  if (args.kind !== "sets") return part(args.id);
+  if (args.kind !== "sets") {
+    const card = await part(args.id);
+    return card ? (await products.withRouteIssues([card]))[0] : null;
+  }
   const row = await sets.one(args.id, undefined, { items: { fields: ["targetDocumentId"] } });
   if (!row) return null;
   const [card] = await sets.cards([row]);
@@ -73,16 +77,13 @@ async function details(context) {
 
 async function usage({ args, products, sets }) {
   const set = requireRecord(await sets.one(args.id));
-  const owners = new Map();
-  for (const locale of ["uk", "ru"]) {
-    const rows = await products.rows({ compatibilitySetRef: set.documentId }, { locale, status: "published" });
-    for (const row of rows) {
-      if (products.can(row, ASSIGNMENT_FIELD) && products.can(row, "name") && !owners.has(row.documentId)) {
-        owners.set(row.documentId, { documentId: row.documentId, name: row.name, locale });
-      }
-    }
-  }
-  return [...owners.values()];
+  const [snapshot] = await ownerSnapshots(products, new Map([[set.documentId, set.name]]));
+  return snapshot.owners;
+}
+
+async function reviewUsage({ args, products, sets }) {
+  if (!Array.isArray(args.documentIds)) throw new errors.ValidationError("Select the sets to review.");
+  return ownerSnapshots(products, await sets.readableNames(args.documentIds.map(requireId)));
 }
 
 async function candidates({ args, locale, products, sets }) {
@@ -163,6 +164,7 @@ function registerEditorRoutes(strapi) {
     ["GET", "/search", read(search)],
     ["GET", "/selected", read(details)],
     ["GET", "/usage", read(usage)],
+    ["POST", "/usage", read(reviewUsage)],
     ["GET", "/variants", read(candidates)],
     ...["preview", "apply"].map((action) => [
       "POST",

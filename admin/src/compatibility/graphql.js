@@ -2,7 +2,7 @@
 
 const { errors } = require("@strapi/utils");
 const { readPublishedParts } = require("./read");
-const { PRODUCT, eligibleProduct } = require("./rules");
+const { canonicalRouteProblem, readCanonicalRoutes } = require("./canonical-route");
 
 async function compatibleParts(strapi, { compositeId, locale }) {
   if (!compositeId) return [];
@@ -12,36 +12,13 @@ async function compatibleParts(strapi, { compositeId, locale }) {
   const canonical =
     locale === "uk"
       ? parts.map(({ target }) => target)
-      : await strapi.documents(PRODUCT).findMany({
-          locale: "uk",
-          status: "published",
-          filters: {
-            documentId: { $in: parts.map(({ target }) => target.documentId) },
-          },
-          limit: parts.length,
-          fields: ["compositeId"],
-          populate: {
-            category: { fields: ["name"] },
-            brand: { fields: ["slug"] },
-            type: { fields: ["slugType"] },
-          },
-        });
+      : await readCanonicalRoutes(strapi, parts.map(({ target }) => target.documentId));
 
   return parts.flatMap(({ target, fit }) => {
     const route = canonical.find((row) => row.documentId === target.documentId);
-    if (
-      !eligibleProduct(route) ||
-      !target.name ||
-      !target.compositeId ||
-      route.compositeId !== target.compositeId ||
-      route.category.name !== target.category?.name ||
-      !route.brand?.slug ||
-      route.brand.slug !== target.brand?.slug
-    )
-      return [];
+    if (canonicalRouteProblem(target, route)) return [];
     const category = route.category.name;
     const typeSlug = route.type?.slugType;
-    if (category !== "hookah" && (!typeSlug || typeSlug !== target.type?.slugType)) return [];
     const image = target.previewImage;
     return [
       {

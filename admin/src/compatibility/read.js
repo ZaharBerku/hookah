@@ -1,6 +1,7 @@
 "use strict";
 
 const { PRODUCT, SET, MAX_ITEMS, eligibleProduct, eligiblePair } = require("./rules");
+const { routePopulate } = require("./canonical-route");
 
 async function readPublishedParts(strapi, sourceFilter, locale) {
   if (!sourceFilter || !["uk", "ru"].includes(locale)) return [];
@@ -28,9 +29,7 @@ async function readPublishedParts(strapi, sourceFilter, locale) {
     limit: MAX_ITEMS,
     fields: ["name", "odId", "compositeId", "numberOf"],
     populate: {
-      category: { fields: ["name"] },
-      brand: { fields: ["slug"] },
-      type: { fields: ["slugType"] },
+      ...routePopulate,
       previewImage: { fields: ["url", "alternativeText", "formats"] },
     },
   });

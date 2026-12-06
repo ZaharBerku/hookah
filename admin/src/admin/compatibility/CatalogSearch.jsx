@@ -33,7 +33,14 @@ export function CardLabel({ card }) {
   return (
     <Flex gap={2}>
       {card.image && <img alt="" src={card.image} width="36" height="36" style={{ objectFit: "contain" }} />}
-      <Typography>{fields.filter(Boolean).join(" · ")}</Typography>
+      <Flex direction="column" alignItems="start" gap={1}>
+        <Typography>{fields.filter(Boolean).join(" · ")}</Typography>
+        {card.routeIssues?.map(({ locale, reason }) => (
+          <Typography key={locale} textColor="warning700" variant="pi">
+            {locale.toUpperCase()} · {t(reason)}
+          </Typography>
+        ))}
+      </Flex>
     </Flex>
   );
 }

@@ -23,6 +23,7 @@ import { getBreadcrumbProps } from "@/utils/seo/breadcrumbs";
 import { Category } from "@/utils/types";
 
 export const dynamic = "force-dynamic";
+export const maxDuration = 45;
 
 export default async function Brand({
   params,
@@ -131,6 +132,7 @@ export async function generateMetadata({
     description,
     robots: await getListingRobots({
       locale,
+      searchParams,
       category: Category.HOOKAH,
       brandSlug: params.brand
     }),

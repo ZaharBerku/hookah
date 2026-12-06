@@ -12,6 +12,7 @@ import { SITE_OPEN_GRAPH_IMAGES } from "@/utils/seo/openGraph";
 
 export const dynamic = "force-static";
 export const revalidate = false;
+export const maxDuration = 45;
 export const generateStaticParams = () => [];
 
 type PageProps = { params: { locale: string; slug: string } };

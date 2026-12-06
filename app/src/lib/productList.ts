@@ -2,6 +2,7 @@ import type { DocumentNode } from "graphql";
 import { notFound } from "next/navigation";
 
 import { cachedQuery } from "@/lib/server";
+import { withTimeout } from "@/lib/withTimeout";
 import {
   type InitialProductList,
   type ListFilters,
@@ -10,7 +11,11 @@ import {
   parseFilterParams,
   parseListPage
 } from "@/utils/catalog/filters";
-import { fetchProductPage, listSplit } from "@/utils/catalog/productPage";
+import {
+  type ProductPage,
+  fetchProductPage,
+  listSplit
+} from "@/utils/catalog/productPage";
 import { DEFAULT_SORT, SORT_PARAM, parseSort } from "@/utils/catalog/sort";
 import { getLocale } from "@/utils/helpers";
 
@@ -39,25 +44,41 @@ const toEntries = (searchParams: ListSearchParams = {}) =>
     return typeof last === "string" ? [[key, last] as [string, string]] : [];
   });
 
-const PAST_LAST_PAGE = Symbol("past last page");
+export const CLIENT_LIST_TIMEOUT_MS = 3000;
 
-const loadInitialList = async ({
+// Next passes the same searchParams object when it renders metadata again for an error.
+const requestDeadlines = new WeakMap<ListSearchParams, number>();
+
+export const listingReadBudget = (searchParams: ListSearchParams = {}) => {
+  const clientFallback = Object.keys(searchParams).some(
+    (key) => key !== "page"
+  );
+  const now = Date.now();
+  const deadline =
+    requestDeadlines.get(searchParams) ??
+    now + (clientFallback ? CLIENT_LIST_TIMEOUT_MS : 40_000);
+  requestDeadlines.set(searchParams, deadline);
+  return { clientFallback, timeoutMs: Math.max(0, deadline - now) };
+};
+
+export const getInitialProductList = async ({
   locale,
   searchParams,
   query,
-  timeoutMs = 3000,
+  timeoutMs,
   ...route
-}: InitialProductListInput) => {
-  let timer: ReturnType<typeof setTimeout> | undefined;
+}: InitialProductListInput): Promise<InitialProductList | null> => {
+  const budget = listingReadBudget(searchParams);
   const page = parseListPage(searchParams?.page);
   const sort = query ? DEFAULT_SORT : parseSort(searchParams?.[SORT_PARAM]);
+  const currentLocale = getLocale({ locale });
+  const filters = buildListFilters({
+    ...route,
+    urlFilters: parseFilterParams(toEntries(searchParams))
+  });
+  let result: ProductPage;
   try {
-    const currentLocale = getLocale({ locale });
-    const filters = buildListFilters({
-      ...route,
-      urlFilters: parseFilterParams(toEntries(searchParams))
-    });
-    const result = await Promise.race([
+    result = await withTimeout(
       fetchProductPage({
         run: async (query, variables) =>
           (await cachedQuery({ query, variables })).data,
@@ -68,34 +89,23 @@ const loadInitialList = async ({
         split: listSplit(route.category, sort),
         sort
       }),
-      new Promise<null>((resolve) => {
-        timer = setTimeout(() => resolve(null), timeoutMs);
-      })
-    ]);
-    if (page > 1 && result && page > result.pagination?.pageCount) {
-      return PAST_LAST_PAGE;
+      timeoutMs ?? budget.timeoutMs,
+      "Strapi product listing timed out"
+    );
+    if (!result.pagination || !Array.isArray(result.products)) {
+      throw new Error("Strapi returned an incomplete product listing");
     }
-    if (!result?.pagination || !result.products?.every(isRenderable)) {
-      return null;
-    }
-    return {
-      key: listKey(currentLocale, filters, sort),
-      products: result.products,
-      pagination: result.pagination
-    };
-  } catch {
-    return null;
-  } finally {
-    clearTimeout(timer);
+  } catch (error) {
+    if (timeoutMs !== undefined || budget.clientFallback) return null;
+    throw error;
   }
-};
-
-export const getInitialProductList = async (
-  input: InitialProductListInput
-): Promise<InitialProductList | null> => {
-  const list = await loadInitialList(input);
-  if (list === PAST_LAST_PAGE) notFound();
-  return list;
+  if (page > 1 && page > result.pagination.pageCount) notFound();
+  if (!result.products.every(isRenderable)) return null;
+  return {
+    key: listKey(currentLocale, filters, sort),
+    products: result.products,
+    pagination: result.pagination
+  };
 };
 
 // Only a clean page URL is its own canonical; filtered lists point at the

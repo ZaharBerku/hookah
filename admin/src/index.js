@@ -7,6 +7,7 @@ const { typeDocumentMiddleware } = require("./api/type/utils/document-middleware
 const { resolveChangeLikes } = require("./api/product/utils/likes");
 const { fillMissingStockBase } = require("./api/product/utils/stock");
 const { keepUnpublishedOrders } = require("./api/order/utils/unpublished-orders");
+const { registerMediaRefresh } = require("./storefront/media-refresh");
 const { registerStorefrontRefreshRoute } = require("./storefront/admin-route");
 const { registerStorefrontMcpTool } = require("./storefront/mcp-tool");
 const { registerSetProductTobaccoTool } = require("./api/product/mcp/set-product-tobacco");
@@ -64,6 +65,7 @@ module.exports = {
   },
   async bootstrap({ strapi }) {
     registerStorefrontRefreshRoute(strapi);
+    registerMediaRefresh(strapi);
     registerEditorRoutes(strapi);
     await fillMissingStockBase(strapi);
   },

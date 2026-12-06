@@ -13,7 +13,8 @@ const brands = [
   ["karma", "Karma"],
   ["yahya", "Yahya"],
   ["kaya", "Kaya"],
-  ["gramm", "Gramm"]
+  ["gramm", "Gramm"],
+  ["storm", "Storm"]
 ];
 const personalPath = "accessory/personalni-mundshtuki";
 const personalBrands = [
@@ -25,7 +26,9 @@ const personalBrands = [
   ["kaya", "Kaya"],
   ["totem", "Totem"],
   ["cascade", "Cascade"],
-  ["rigal", "Rigal"]
+  ["rigal", "Rigal"],
+  ["storm", "Storm"],
+  ["vantablack", "Vantablack"]
 ];
 
 const messages = Object.fromEntries(

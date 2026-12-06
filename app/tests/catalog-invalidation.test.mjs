@@ -21,7 +21,9 @@ const SECRET = "test-refresh-secret";
 const originalFetch = globalThis.fetch;
 const originalError = console.error;
 const saved = Object.fromEntries(
-  ["VERCEL", "REVALIDATE_SECRET"].map((key) => [key, process.env[key]])
+  ["VERCEL", "VERCEL_ENV", "VERCEL_DEPLOYMENT_ID", "REVALIDATE_SECRET"].map(
+    (key) => [key, process.env[key]]
+  )
 );
 afterEach(() => {
   globalThis.fetch = originalFetch;
@@ -81,7 +83,9 @@ const setUp = ({ purge, strapi } = {}) => {
   incrementalCache.revalidateTag = async (tag) => {
     revalidatedTags.push(tag);
   };
-  const publish = createLoader({})(join(src, "lib/catalogPublish.ts"));
+  const load = createLoader({});
+  const publish = load(join(src, "lib/catalogPublish.ts"));
+  const { catalogRead } = load(join(src, "lib/catalogRead.ts"));
   const run = (callback) =>
     staticGenerationAsyncStorage.run(
       {
@@ -93,6 +97,7 @@ const setUp = ({ purge, strapi } = {}) => {
     );
   return {
     ...publish,
+    catalogRead,
     catalog,
     publications,
     requests,
@@ -183,6 +188,39 @@ test("an older CMS state than the publication fails instead of marking pages sta
     (error) => error.code === "STATE_UNAVAILABLE"
   );
   assert.deepEqual(world.purged, []);
+});
+
+test("page refreshes match tags from the same preview deployment and stay shared in production", async () => {
+  const check = async (environment, deployment) => {
+    process.env.VERCEL_ENV = environment;
+    process.env.VERCEL_DEPLOYMENT_ID = deployment;
+    const world = setUp({ purge: async () => {} });
+    const tags = await world.run(async () => {
+      await world.catalogRead({
+        key: ["product", "12"],
+        pageTags: ["catalog:p:12", "catalog:lists"],
+        load: async () => "available"
+      });
+      return staticGenerationAsyncStorage.getStore().tags;
+    });
+    await world.run(() =>
+      world.publishCatalogChange({ revision: 1, all: true })
+    );
+    await world.run(() =>
+      world.publishCatalogChange({ revision: 1, products: [{ odId: 12 }] })
+    );
+    assert.deepEqual(world.purged.flat(), tags);
+    return tags;
+  };
+  const first = await check("preview", "dpl_first");
+  const second = await check("preview", "dpl_second");
+  assert.equal(
+    first.some((tag) => second.includes(tag)),
+    false
+  );
+  const production = ["catalog", "catalog:p:12", "catalog:lists"];
+  assert.deepEqual(await check("production", "dpl_first"), production);
+  assert.deepEqual(await check("production", "dpl_second"), production);
 });
 
 test("outside Vercel pages are deleted by tag and the result says so", async () => {

@@ -105,7 +105,7 @@ const fetchState = async (timeoutMs: number) => {
   return memo!.state;
 };
 
-const previewDeployment =
+export const previewDeployment =
   process.env.VERCEL_ENV === "preview"
     ? process.env.VERCEL_DEPLOYMENT_ID ??
       process.env.VERCEL_URL ??

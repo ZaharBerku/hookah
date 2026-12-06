@@ -11,7 +11,7 @@ import {
   currentCatalogState,
   recentCatalogState
 } from "@/lib/catalogState";
-import { purgePageTags } from "@/lib/pagePurge";
+import { deploymentPageTag, purgePageTags } from "@/lib/pagePurge";
 import { waitForRead } from "@/lib/withTimeout";
 import { parseOdId } from "@/utils/seo/productRoute";
 
@@ -223,7 +223,8 @@ export const addPageTags = (tags: string[]) => {
   const store = renderStore();
   if (!store) return;
   store.tags ??= [];
-  for (const tag of tags) {
+  for (const pageTag of tags) {
+    const tag = deploymentPageTag(pageTag);
     if (tag.length > MAX_TAG_LENGTH || tag.includes(",")) continue;
     if (!store.tags.includes(tag)) store.tags.push(tag);
   }

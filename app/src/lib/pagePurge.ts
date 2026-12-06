@@ -2,7 +2,12 @@ import { invalidateByTag } from "@vercel/functions";
 import { revalidateTag } from "next/cache";
 import { staticGenerationAsyncStorage } from "next/dist/client/components/static-generation-async-storage.external";
 
+import { previewDeployment } from "@/lib/catalogState";
+
 export type PurgeMode = "invalidate" | "delete";
+
+export const deploymentPageTag = (tag: string) =>
+  previewDeployment ? `${previewDeployment}:${tag}` : tag;
 
 export class PublishError extends Error {
   code: string;
@@ -22,8 +27,8 @@ const PURGE_CHUNK = 16;
 const REQUEST_CONTEXT = Symbol.for("@vercel/request-context");
 
 const hostedPurge = () =>
-  typeof (global as any)[REQUEST_CONTEXT]?.get?.()?.purge
-    ?.invalidateByTag === "function";
+  typeof (global as any)[REQUEST_CONTEXT]?.get?.()?.purge?.invalidateByTag ===
+  "function";
 
 const storage = () =>
   ((fetch as any).__nextGetStaticStore?.() ??
@@ -52,7 +57,8 @@ const deleteTags = async (tags: string[]) => {
  * rebuilt; without the platform API a Vercel deployment fails instead of deleting warm pages, and a
  * self-hosted server deletes them through Next.
  */
-export const purgePageTags = async (tags: string[]): Promise<PurgeMode> => {
+export const purgePageTags = async (pageTags: string[]): Promise<PurgeMode> => {
+  const tags = pageTags.map(deploymentPageTag);
   if (hostedPurge()) {
     try {
       for (let index = 0; index < tags.length; index += PURGE_CHUNK) {

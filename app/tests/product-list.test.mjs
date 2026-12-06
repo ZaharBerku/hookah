@@ -106,11 +106,7 @@ test("a slow query gives no initial list and is not aborted, so it can still fil
     await slow.getInitialProductList({ locale: "uk", timeoutMs: 5 }),
     null
   );
-  assert.deepEqual(Object.keys(slow.calls[0]).sort(), [
-    "projection",
-    "query",
-    "variables"
-  ]);
+  assert.equal("signal" in slow.calls[0], false);
 });
 
 test("products a card cannot render give no initial list", async () => {

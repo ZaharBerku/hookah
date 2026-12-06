@@ -1,6 +1,6 @@
 import { NextResponse } from "next/server";
 
-import { findProductPath } from "@/lib/productRoute";
+import { findProductRoute } from "@/lib/productRoute";
 
 export const dynamic = "force-dynamic";
 export const maxDuration = 30;
@@ -14,8 +14,12 @@ export async function GET(
     return NextResponse.json({ path: null }, { status: 404 });
   }
   try {
-    const path = await findProductPath(locale, compositeId, request.signal);
-    return NextResponse.json({ path: path ?? null });
+    const { path, confirmed } = await findProductRoute(
+      locale,
+      compositeId,
+      request.signal
+    );
+    return NextResponse.json({ path: path ?? null, confirmed });
   } catch {
     if (!request.signal.aborted) console.error("Product path lookup failed");
     return NextResponse.json({ path: null }, { status: 503 });

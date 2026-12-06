@@ -589,9 +589,11 @@ test("the path endpoint answers JSON for known locales only", async () => {
   const asked = [];
   const handler = createLoader({
     "@/lib/productRoute": {
-      findProductPath: async (locale, compositeId) => {
+      findProductRoute: async (locale, compositeId) => {
         asked.push([locale, compositeId]);
-        return compositeId === "443-old" ? TOBACCO : undefined;
+        return compositeId === "443-old"
+          ? { path: TOBACCO, confirmed: true }
+          : { path: undefined, confirmed: compositeId !== "2-unconfirmed" };
       }
     }
   })(join(src, "app/api/product-path/[locale]/[compositeId]/route.ts"));
@@ -603,14 +605,17 @@ test("the path endpoint answers JSON for known locales only", async () => {
     });
   let response = await call("uk", "443-old");
   assert.equal(response.status, 200);
-  assert.deepEqual(await response.json(), { path: TOBACCO });
+  assert.deepEqual(await response.json(), { path: TOBACCO, confirmed: true });
   response = await call("ru", "1-none");
-  assert.deepEqual(await response.json(), { path: null });
+  assert.deepEqual(await response.json(), { path: null, confirmed: true });
+  response = await call("ru", "2-unconfirmed");
+  assert.deepEqual(await response.json(), { path: null, confirmed: false });
   response = await call("en", "443-old");
   assert.equal(response.status, 404);
   assert.deepEqual(asked, [
     ["uk", "443-old"],
-    ["ru", "1-none"]
+    ["ru", "1-none"],
+    ["ru", "2-unconfirmed"]
   ]);
 });
 
@@ -623,7 +628,7 @@ test("a failed path lookup answers 503 without logging the requested URL", async
   });
   const handler = createLoader({
     "@/lib/productRoute": {
-      findProductPath: async (_locale, compositeId) => {
+      findProductRoute: async (_locale, compositeId) => {
         throw new Error("Upstream lookup failed for " + compositeId);
       }
     }
@@ -659,7 +664,7 @@ const setUpMiddleware = (t, answer) => {
 
 test("an outdated product URL is redirected permanently to the canonical one", async (t) => {
   const { calls, request } = setUpMiddleware(t, () =>
-    Response.json({ path: TOBACCO })
+    Response.json({ path: TOBACCO, confirmed: true })
   );
   for (const [path, location] of [
     ["/uk/tobacco/darkside/443-old-name", "/uk/tobacco/darkside/443-cola"],
@@ -695,6 +700,20 @@ test("an outdated product URL is redirected permanently to the canonical one", a
   }
 });
 
+test("a path the storefront could not confirm redirects only temporarily", async (t) => {
+  for (const answer of [{ path: TOBACCO, confirmed: false }, { path: TOBACCO }]) {
+    const { request } = setUpMiddleware(t, () => Response.json(answer));
+    const response = await request("/uk/hookah/other/443-cola?x=1", {
+      headers: { "sec-fetch-dest": "document" }
+    });
+    assert.equal(response.status, 307, JSON.stringify(answer));
+    assert.equal(
+      response.headers.get("location"),
+      "https://store.example/uk/tobacco/darkside/443-cola?x=1"
+    );
+  }
+});
+
 test("the canonical URL and unknown products pass through to the page", async (t) => {
   const { request } = setUpMiddleware(t, (url) =>
     Response.json({ path: url.endsWith("/443-cola") ? TOBACCO : null })
@@ -709,7 +728,7 @@ test("the canonical URL and unknown products pass through to the page", async (t
 
 test("the lookup runs only for document requests to product URLs", async (t) => {
   const { calls, request } = setUpMiddleware(t, () =>
-    Response.json({ path: TOBACCO })
+    Response.json({ path: TOBACCO, confirmed: true })
   );
   for (const path of [
     "/uk",
@@ -743,7 +762,7 @@ test("the visitor cookie reaches the lookup only outside production", async (t) 
     else process.env.VERCEL_ENV = previous;
   });
   const { calls, request } = setUpMiddleware(t, () =>
-    Response.json({ path: TOBACCO })
+    Response.json({ path: TOBACCO, confirmed: true })
   );
   const withCookie = { headers: { cookie: "_vercel_jwt=abc" } };
   for (const env of ["preview", undefined, "production"]) {
@@ -816,7 +835,7 @@ test("the middleware never runs for the lookup endpoint", () => {
 
 test("middleware redirects before the locale handling", async (t) => {
   const originalFetch = globalThis.fetch;
-  globalThis.fetch = async () => Response.json({ path: COAL });
+  globalThis.fetch = async () => Response.json({ path: COAL, confirmed: true });
   t.after(() => {
     globalThis.fetch = originalFetch;
   });

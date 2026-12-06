@@ -1,7 +1,7 @@
 import { waitUntil } from "@vercel/functions";
 
 import { fetchCatalog } from "@/lib/catalogTransport";
-import { waitForRead } from "@/lib/withTimeout";
+import { waitForRead, withTimeout } from "@/lib/withTimeout";
 
 /** A publication: its revision and the CMS time it was recorded at, strictly increasing per state row. */
 export type Publication = [revision: number, publishedMs: number];
@@ -40,6 +40,9 @@ export class CatalogStateError extends Error {
 
 const STATE_PATH = "/api/storefront/catalog-state";
 const FRESH_MS = 1000;
+// A state confirmed longer ago than this is checked with the CMS before a request is answered.
+const TRUST_MS = 3000;
+const TRUST_WAIT_MS = 500;
 const REUSE_MS = 100;
 const FETCH_TIMEOUT_MS = 1500;
 const CONFIRM_TIMEOUT_MS = 2500;
@@ -282,7 +285,10 @@ export const writeSharedState = async (
 ) => {
   const slot = state.revision % SHARED_SLOTS;
   const present = await readSharedSlot(cache, slot);
-  if (present && !isNewer(state, present)) return;
+  if (present && !isNewer(state, present)) {
+    if (isNewer(present, written)) written = present;
+    return;
+  }
   await cache.set(
     await sharedKey(cache, slot),
     {
@@ -429,6 +435,20 @@ export const currentCatalogState = async (
   }: { authoritative: boolean; notBefore?: number; signal?: AbortSignal }
 ): Promise<CurrentState> => {
   signal?.throwIfAborted();
+  if (!authoritative && memo && Date.now() - memo.at > TRUST_MS && !inBackoff()) {
+    try {
+      await withTimeout(
+        fetchState({ notBefore: Date.now() - TRUST_MS, signal }),
+        TRUST_WAIT_MS,
+        "The catalog state did not answer in time"
+      );
+      return effective(cache, { state: memo.state, confirmed: true });
+    } catch (error) {
+      if (signal?.aborted) throw error;
+      await mergeShared(cache, signal);
+      return effective(cache, { state: memo.state, confirmed: false });
+    }
+  }
   if (!authoritative && memo) {
     if (failures > 0) await mergeShared(cache, signal);
     if (Date.now() - memo.at > FRESH_MS) refreshInBackground(cache);

@@ -43,7 +43,8 @@ type Entry = {
   v: 4;
   id?: string;
   value?: unknown;
-  parts?: { id: string; count: number; length: number };
+  // Parts take turns between two generations; each part starts with its write's token.
+  parts?: { gen: 0 | 1; token: string; count: number; length: number };
   publication: Publication;
   loadedAt: string;
 };
@@ -161,7 +162,7 @@ const entryKey = (cache: CatalogCache, key: string[]) =>
 const partKey = (
   cache: CatalogCache,
   key: string[],
-  id: string,
+  gen: number,
   index: number
 ) =>
   cache.fetchCacheKey(
@@ -169,9 +170,14 @@ const partKey = (
       `${KEY_VERSION}-part`,
       ...catalogKeyPrefix(),
       ...key,
-      id,
+      gen,
       index
     ])
+  );
+
+const outdatedKey = (cache: CatalogCache, key: string[]) =>
+  cache.fetchCacheKey(
+    JSON.stringify([`${KEY_VERSION}-outdated`, ...catalogKeyPrefix(), ...key])
   );
 
 // The key unstable_cache gave the same read before revisions existed.
@@ -232,7 +238,10 @@ const isEntry = (stored: any): stored is Entry =>
   stored?.v === 4 &&
   Array.isArray(stored.publication) &&
   Number.isFinite(stored.publication[1]) &&
-  ("value" in stored || Number.isInteger(stored.parts?.count));
+  ("value" in stored ||
+    (Number.isInteger(stored.parts?.count) &&
+      typeof stored.parts.token === "string" &&
+      (stored.parts.gen === 0 || stored.parts.gen === 1)));
 
 const readEntry = async (
   cache: CatalogCache,
@@ -244,14 +253,14 @@ const readEntry = async (
   );
   if (!isEntry(stored)) return undefined;
   if (!stored.parts) return stored;
-  const { id, count, length } = stored.parts;
+  const { gen, token, count, length } = stored.parts;
   const parts = await Promise.all(
     Array.from({ length: count }, async (_, index) =>
-      readBody(cache, await partKey(cache, key, id, index), signal)
+      readBody(cache, await partKey(cache, key, gen, index), signal)
     )
   );
-  if (parts.some((part) => part === undefined)) return undefined;
-  const body = parts.join("");
+  if (parts.some((part) => !part?.startsWith(token))) return undefined;
+  const body = parts.map((part) => part!.slice(token.length)).join("");
   const value = body.length === length ? parse(body) : undefined;
   return value === undefined ? undefined : { ...stored, value };
 };
@@ -338,10 +347,11 @@ const writeEntry = async (
     });
     return false;
   }
-  const partsId = randomUUID();
+  const gen = isEntry(present) && present.parts?.gen === 0 ? 1 : 0;
+  const token = `${randomUUID()}:`;
   await Promise.all(
     parts.map(async (part, index) =>
-      setBody(cache, await partKey(cache, key, partsId, index), part)
+      setBody(cache, await partKey(cache, key, gen, index), token + part)
     )
   );
   await setBody(
@@ -350,7 +360,7 @@ const writeEntry = async (
     JSON.stringify({
       v: 4,
       id,
-      parts: { id: partsId, count: parts.length, length: body.length },
+      parts: { gen, token, count: parts.length, length: body.length },
       publication,
       loadedAt
     })
@@ -622,18 +632,49 @@ const healAfter = (
   );
 };
 
+// The CMS time a reader first found the answer outdated, so later publications do not extend the
+// time it may still be served.
+const outdatedSince = async (
+  cache: CatalogCache,
+  { key, id }: { key: string[]; id?: string },
+  { publication }: Entry,
+  latest: Publication,
+  signal?: AbortSignal
+) => {
+  const hashed = await outdatedKey(cache, key);
+  const mark = parse(await readBody(cache, hashed, signal));
+  if (
+    mark?.id === id &&
+    mark?.publication?.[0] === publication[0] &&
+    mark?.publication?.[1] === publication[1] &&
+    Number.isFinite(mark?.since)
+  ) {
+    return Math.min(mark.since, latest[1]);
+  }
+  waitUntil(
+    setBody(
+      cache,
+      hashed,
+      JSON.stringify({ id, publication, since: latest[1] })
+    ).catch(() => undefined)
+  );
+  return latest[1];
+};
+
 const newer = (a?: Entry, b?: Entry) =>
   !a ? b : !b ? a : b.publication[1] > a.publication[1] ? b : a;
 
+/** An answer and whether it reflects the latest publication of a state the CMS confirmed. */
+export type CatalogReadResult<T> = { value: T; confirmed: boolean };
+
 /**
- * Reads catalog data kept in one slot per key, stamped with the publication it was loaded at. An
- * answer no publication has touched since is returned as is. After a publication, a dynamic request
- * gets the last answer at once while the new one loads in the background, a page render waits
- * briefly for the new answer before using the last one, and a first-ever read waits for the source.
- * The last answer is not served once the CMS withdrew or published again one of its identities, nor
- * for longer than STALE_LIMIT_MS after the publication on the CMS clock. Failures are never stored.
+ * Reads catalog data kept in one slot per key, stamped with the publication it was loaded at. After
+ * a publication a dynamic request gets the last answer while the new one loads in the background, a
+ * page render waits briefly for the new one, and a first-ever read waits for the source.
  */
-export async function catalogRead<T>(options: CatalogReadOptions<T>) {
+export async function catalogReadResult<T>(
+  options: CatalogReadOptions<T>
+): Promise<CatalogReadResult<T>> {
   const { signal } = options;
   signal?.throwIfAborted();
   const store = renderStore();
@@ -673,15 +714,17 @@ export async function catalogRead<T>(options: CatalogReadOptions<T>) {
       : undefined;
   if (usable && usable.publication[1] >= latest[1]) {
     if (!confirmed) degrade(store, DEGRADED_REVALIDATE_S);
-    return usable.value as T;
+    return { value: usable.value as T, confirmed };
   }
   const identities = usable
     ? options.identities?.(usable.value as T) ?? []
     : [];
   const fallback =
     usable &&
-    catalogNow() - latest[1] < STALE_LIMIT_MS &&
-    !(identities.length && usable.publication[1] < state.visibilityFloor)
+    !(identities.length && usable.publication[1] < state.visibilityFloor) &&
+    catalogNow() -
+      (await outdatedSince(cache, options, usable, latest, signal)) <
+      STALE_LIMIT_MS
       ? usable
       : undefined;
   const publication = snapshotOf(state);
@@ -695,15 +738,21 @@ export async function catalogRead<T>(options: CatalogReadOptions<T>) {
     known: Boolean(previous),
     alternateKnown: Boolean(matching)
   };
+  const previousAnswer = () => ({
+    value: fallback!.value as T,
+    confirmed: false
+  });
   if (fallback && !isr) {
     if (!recentlyFailed(hashed)) detach(startLoad(hashed, options, context));
-    return fallback.value as T;
+    return previousAnswer();
   }
   const load = startLoad(hashed, options, context);
   try {
-    if (!fallback) return (await join(load, signal)).value as T;
+    if (!fallback) {
+      return { value: (await join(load, signal)).value as T, confirmed };
+    }
     const settled = await settleWithin(load, ISR_WAIT_MS, signal);
-    if (settled) return settled.value as T;
+    if (settled) return { value: settled.value as T, confirmed };
     detach(load);
   } catch (error) {
     if (signal?.aborted) throw error;
@@ -716,12 +765,15 @@ export async function catalogRead<T>(options: CatalogReadOptions<T>) {
         HEAL_RETRY_MS
       );
     }
-    return fallback.value as T;
+    return previousAnswer();
   }
   degrade(store, DEGRADED_REVALIDATE_S);
   healAfter(() => load.stored, options.pageTags);
-  return fallback!.value as T;
+  return previousAnswer();
 }
+
+export const catalogRead = async <T>(options: CatalogReadOptions<T>) =>
+  (await catalogReadResult(options)).value;
 
 /**
  * Called by a cached page after its reads and before it is stored, including before answering 404:

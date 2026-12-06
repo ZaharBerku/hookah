@@ -1,6 +1,7 @@
 import type { DocumentNode } from "graphql";
 import { notFound } from "next/navigation";
 
+import type { StorePolicy } from "@/lib/catalogRead";
 import { cachedQuery } from "@/lib/server";
 import {
   type InitialProductList,
@@ -41,6 +42,22 @@ const toEntries = (searchParams: ListSearchParams = {}) =>
 
 const PAST_LAST_PAGE = Symbol("past last page");
 
+// A part of a split list can be empty while its list is not; only an empty list or a range past
+// its end is stored solely for a key known before.
+const listStorePolicy =
+  (variables: Record<string, unknown>) =>
+  (data: any): StorePolicy => {
+    if (data?.products?.data?.length) return "store";
+    const total = data?.products?.meta?.pagination?.total;
+    const counted = data?.counted?.meta?.pagination?.total;
+    return Number.isInteger(total) &&
+      Number.isInteger(counted) &&
+      typeof variables.start === "number" &&
+      variables.start < total + counted
+      ? "store"
+      : "known";
+  };
+
 const loadInitialList = async ({
   locale,
   searchParams,
@@ -59,7 +76,14 @@ const loadInitialList = async ({
     const result = await Promise.race([
       fetchProductPage({
         run: async (query, variables) =>
-          (await cachedQuery({ query, variables, projection })).data,
+          (
+            await cachedQuery({
+              query,
+              variables,
+              projection,
+              storeWhen: listStorePolicy(variables)
+            })
+          ).data,
         locale: currentLocale,
         filters,
         page,

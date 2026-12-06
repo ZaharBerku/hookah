@@ -1,4 +1,4 @@
-import { catalogRead } from "@/lib/catalogRead";
+import { catalogReadResult } from "@/lib/catalogRead";
 import { readProductRoute, sourcePath } from "@/lib/productRouteSource";
 import { parseOdId } from "@/utils/seo/productRoute";
 
@@ -14,15 +14,16 @@ const aliasSlot = (segment: string, number: number) => {
   return String(hash % 7);
 };
 
-export const findProductPath = async (
+/** The canonical path of a URL segment and whether it is confirmed for the latest publication. */
+export const findProductRoute = async (
   locale: "uk" | "ru",
   compositeId: string,
   signal?: AbortSignal
-) => {
+): Promise<{ path?: string[]; confirmed: boolean }> => {
   signal?.throwIfAborted();
   const number = parseOdId(compositeId);
-  if (number === undefined) return;
-  const answer = await catalogRead<RouteAnswer>({
+  if (number === undefined) return { confirmed: true };
+  const { value, confirmed } = await catalogReadResult<RouteAnswer>({
     key: ["product-path", locale, compositeId],
     scopes: [{ c: compositeId }, { n: number }],
     identities: ({ path }) => [
@@ -50,5 +51,11 @@ export const findProductPath = async (
       storeWhen: (value) => (!value.exact && value.path ? "store" : "known")
     }
   });
-  return answer.path ?? undefined;
+  return { path: value.path ?? undefined, confirmed };
 };
+
+export const findProductPath = async (
+  locale: "uk" | "ru",
+  compositeId: string,
+  signal?: AbortSignal
+) => (await findProductRoute(locale, compositeId, signal)).path;

@@ -3,7 +3,7 @@
 const { errors } = require("@strapi/utils");
 const { PRODUCT, eligibleProduct } = require("./rules");
 
-const { variantKeys } = require("./translations/variant-labels");
+const { colorKeys, packKeys } = require("./translations/variant-labels");
 
 const GROUP_TYPES = ["hookah", "accessory", "coal"];
 const PAGE = 25;
@@ -38,7 +38,11 @@ async function editorReader(strapi, state, model) {
   }
   const can = (row, field) => checker.can.read(row, field);
   const visible = (row) => row && can(row, "name") && (!product || eligibleProduct(row));
-  const base = product ? { category: { fields: ["name"] }, previewImage: { fields: ["url"] } } : {};
+  const base = product ? {
+    category: { fields: ["name"] },
+    previewImage: { fields: ["url"] },
+    additionalInfo: { on: { "additional.color": { populate: { colors: { fields: ["documentId"] } } } } },
+  } : {};
   async function one(id, locale, extra) {
     const [row] = await rows(
       { documentId: requireId(id) },
@@ -46,37 +50,53 @@ async function editorReader(strapi, state, model) {
     );
     return visible(row) ? row : null;
   }
-  async function cards(entries, locale) {
+  async function readableNames(ids) {
+    const unique = [...new Set(ids.filter(Boolean))];
+    const entries = unique.length ? await rows({ documentId: { $in: unique } }) : [];
+    return new Map(entries.filter((row) => can(row, "name")).map((row) => [row.documentId, row.name]));
+  }
+  async function cards(entries, locale, sets) {
     if (!entries.length) return [];
     const live = await rows(
       { documentId: { $in: entries.map((x) => x.documentId) } },
       { locale, status: "published" }
     );
     const versions = new Map(live.filter((x) => can(x, "name")).map((x) => [x.documentId, x]));
-    return Promise.all(
-      entries.map(async (row) => {
-        const published = versions.get(row.documentId);
-        const safe = await checker.sanitizeOutput(row);
-        return {
-          documentId: row.documentId,
-          name: row.name,
-          status: !published
-            ? "draft"
-            : new Date(row.updatedAt) > new Date(published.updatedAt)
-              ? "modified"
-              : "published",
-          ...(product && {
-            sku: safe.odId ?? null,
-            image: safe.previewImage?.url ?? null,
-            variant: Array.isArray(safe.details)
-              ? safe.details.find((d) => variantKeys.has(d?.key))?.value
-              : null,
-          }),
-        };
-      })
-    );
+    const safeRows = await Promise.all(entries.map((row) => checker.sanitizeOutput(row)));
+    const colorIds = safeRows.map((row) => row.additionalInfo?.[0]?.colors?.[0]?.documentId);
+    let colors = new Map();
+    if (colorIds.some(Boolean)) {
+      const reader = await editorReader(strapi, state, "api::color.color");
+      colors = await reader.readableNames(colorIds);
+    }
+    const setNames = sets && await sets.readableNames(safeRows.map((row) => row.compatibilitySetRef));
+    return entries.map((row, index) => {
+      const published = versions.get(row.documentId);
+      const safe = safeRows[index];
+      const details = Array.isArray(safe.details) ? safe.details : [];
+      const color = details.find((d) => colorKeys.has(d?.key))?.value || colors.get(colorIds[index]);
+      const pack = details.find((d) => packKeys.has(d?.key))?.value;
+      return {
+        documentId: row.documentId,
+        name: row.name,
+        status: !published
+          ? "draft"
+          : new Date(row.updatedAt) > new Date(published.updatedAt)
+            ? "modified"
+            : "published",
+        ...(product && {
+          sku: safe.odId ?? null,
+          image: safe.previewImage?.url ?? null,
+          variant: [color, pack].filter(Boolean).join(" · ") || null,
+        }),
+        ...(sets && can(row, "compatibilitySetRef") && {
+          assigned: Boolean(safe.compatibilitySetRef),
+          current: setNames.get(safe.compatibilitySetRef) ?? null,
+        }),
+      };
+    });
   }
-  async function search({ q = "", locale, after, group, exclude }) {
+  async function search({ q = "", locale, after, group, exclude, sets }) {
     if (typeof q !== "string" || q.length > 120) throw new errors.ValidationError("Invalid search.");
     const term = q.trim();
     const sku = product && /^\d+$/.test(term);
@@ -107,11 +127,11 @@ async function editorReader(strapi, state, model) {
       if (batch.length <= PAGE || found.length > PAGE) break;
     } while (cursor);
     return {
-      results: await cards(found.slice(0, PAGE), locale),
+      results: await cards(found.slice(0, PAGE), locale, sets),
       next: found.length > PAGE ? found[PAGE - 1].documentId : null,
     };
   }
-  return { rows, can, one, cards, search, checker };
+  return { rows, can, one, cards, search, readableNames, checker };
 }
 
 const groupPopulate = {
@@ -126,4 +146,4 @@ function groupIdentity(row) {
   return row.product?.length === 1 && row.product[0][kind]?.documentId;
 }
 
-module.exports = { editorReader, requireId, groupPopulate, groupIdentity };
+module.exports = { PAGE, editorReader, requireId, groupPopulate, groupIdentity };

@@ -956,6 +956,10 @@ describe("compatible parts on PostgreSQL", { skip: SKIP_REASON }, () => {
     const set = await sets().create({ data: { name: "Editor set", items: [item(source)] } });
     const previous = await sets().create({ data: { name: "Previous" } });
     await assign(two, previous);
+    const blue = await strapi.documents("api::color.color").create({ status: "published", data: { name: "Cobalt" } });
+    await products().update({ documentId: two.documentId, locale: "uk", data: {
+      additionalInfo: [{ __component: "additional.color", colors: [blue.documentId] }],
+    } });
     const read = async path => {
       const result = await admin("GET", "/compatibility/" + path);
       assert.equal(result.status, 200, JSON.stringify(result));
@@ -974,7 +978,14 @@ describe("compatible parts on PostgreSQL", { skip: SKIP_REASON }, () => {
       assert.equal(reply.status, 200, JSON.stringify(reply));
       return reply.body.data;
     };
+    const candidate = (await read("variants?source=" + source.documentId + "&q=" + two.odId)).results[0];
     let rows = await preview();
+    for (const card of [candidate, rows[1]]) {
+      assert.equal(card.sku, two.odId);
+      assert.equal(card.variant, "Cobalt");
+      assert.equal(card.current, previous.name);
+      assert.equal(card.assigned, true);
+    }
     assert.equal(rows[1].overwrite, true);
     assert.equal((await post("apply", rows.map(row => ({ ...row, overwrite: false })))).status, 409);
     assert.equal((await products().findOne({ documentId: one.documentId })).compatibilitySetRef, null);
@@ -990,6 +1001,30 @@ describe("compatible parts on PostgreSQL", { skip: SKIP_REASON }, () => {
     assert.deepEqual(await read("usage?id=" + set.documentId), []);
     await products().publish({ documentId: two.documentId, locale: "uk" });
     assert.deepEqual((await read("usage?id=" + set.documentId)).map(r => r.documentId), [two.documentId]);
+  });
+
+  test("part search pages across matching translations once per document", async () => {
+    const expected = [];
+    for (let index = 0; index < 28; index++) {
+      const product = await createProduct((index % 3 === 0 ? "Other name " : "Paged part ") + index);
+      if (index % 3 !== 1) {
+        await products().update({
+          documentId: product.documentId,
+          locale: "ru",
+          data: { name: "Paged part RU " + index, category: categories.accessory,
+            product: [{ __component: "products.accessory" }] },
+        });
+      }
+      expected.push(product.documentId);
+    }
+    const url = "/compatibility/search?kind=products&q=Paged%20part";
+    const first = await admin("GET", url);
+    assert.equal(first.status, 200);
+    assert.equal(first.body.data.results.length, 25);
+    const second = await admin("GET", url + "&after=" + first.body.data.next);
+    assert.equal(second.status, 200);
+    assert.equal(second.body.data.next, null);
+    assert.deepEqual([...first.body.data.results, ...second.body.data.results].map((row) => row.documentId), expected.sort());
   });
 
   test("variant suggestions require an unambiguous model and group in the current locale", async () => {
@@ -1054,6 +1089,22 @@ describe("compatible parts on PostgreSQL", { skip: SKIP_REASON }, () => {
         { locale: "uk", name: "Blocked", compatibilitySetRef: set.documentId });
       assert.equal(single.status, 403, JSON.stringify(single));
       assert.equal((await products().findOne({ documentId: one.documentId })).name, one.name);
+      for (const grant of grants.filter((p) => p.action.endsWith(".read"))) {
+        await manager.update({ where: { id: grant.id }, data: {
+          properties: { ...grant.properties, fields: ["name", "odId"], locales: ["ru"] },
+        } });
+      }
+      const ruEditor = await adminClient(strapi, url, { role: role.id });
+      for (const query of [String(one.odId), "Restricted%20picker"]) {
+        const search = await ruEditor("GET", "/compatibility/search?kind=products&q=" + query);
+        assert.equal(search.status, 200);
+        assert.deepEqual(search.body.data.results.map((row) => row.name), [one.name + " RU"]);
+      }
+      const selected = await ruEditor("GET", "/compatibility/selected?id=" + one.documentId);
+      assert.equal(selected.body.data.name, one.name + " RU");
+      assert.equal(selected.body.data.sku, one.odId);
+      const bilingual = await admin("GET", "/compatibility/search?q=" + one.odId);
+      assert.deepEqual(bilingual.body.data.results.map((row) => row.name), [one.name]);
     } finally {
       for (const grant of grants.filter(p => p.properties?.fields))
         await manager.update({ where: { id: grant.id }, data: { properties: grant.properties } });

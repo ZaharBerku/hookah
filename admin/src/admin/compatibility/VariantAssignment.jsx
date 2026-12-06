@@ -91,9 +91,7 @@ export function VariantAssignment({ source, locale, set }) {
       )}
       {review?.map((row) => (
         <Flex key={row.documentId} direction="column" alignItems="start" gap={1}>
-          <Typography>
-            {row.name} · {row.sku} · {row.current || t(row.assigned ? "missing" : "none")}
-          </Typography>
+          {!row.overwrite && <CardLabel card={row} />}
           {row.overwrite && (
             <Checkbox
               checked={!!row.confirmed}
@@ -102,7 +100,7 @@ export function VariantAssignment({ source, locale, set }) {
                 setReview(review.map((r) => (r === row ? { ...r, confirmed } : r)))
               }
             >
-              {t("replace")} · {row.name}
+              {t("replace")} · <CardLabel card={row} />
             </Checkbox>
           )}
         </Flex>

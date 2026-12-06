@@ -15,12 +15,13 @@ export default forwardRef(function DocumentPickerInput(
   { labelAction, hint, error, required, attribute, name, value, onChange, disabled },
   ref
 ) {
-  const { origin, id, slug } = useParams();
+  const { origin, slug } = useParams();
   const [{ query }] = useQueryParams();
-  const locale = query.plugins?.i18n?.locale;
   const t = useMessage();
   const assignment = attribute.options.target === SET;
   const ownerId = useForm("DocumentPicker", (s) => s.initialValues.documentId);
+  const formLocale = useForm("DocumentPicker", (s) => s.initialValues.locale);
+  const locale = assignment ? formLocale ?? query.plugins?.i18n?.locale : undefined;
   const clone = assignment && origin && (!ownerId || origin === ownerId) && slug === "api::product.product" && name === "compatibilitySetRef";
   const selectedId = clone ? decodeCloneChoice(value) : value;
   const kind = assignment ? "sets" : "products";
@@ -97,10 +98,10 @@ export default forwardRef(function DocumentPickerInput(
         {assignment &&
           !disabled &&
           current &&
-          (ownerId && id === ownerId && !origin ? (
+          (ownerId && !clone ? (
             <VariantAssignment
-              key={[id, locale, selectedId].join("-")}
-              source={id}
+              key={[ownerId, locale, selectedId].join("-")}
+              source={ownerId}
               set={selectedId}
               locale={locale}
             />

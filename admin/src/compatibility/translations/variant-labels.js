@@ -1,4 +1,5 @@
 "use strict";
 
-const variantKeys = new Set(["Color", "Colour", "Колір", "Цвет", "Фасування", "Фасовка"]);
-module.exports = { variantKeys };
+const colorKeys = new Set(["Color", "Colour", "Колір", "Цвет"]);
+const packKeys = new Set(["Фасування", "Фасовка"]);
+module.exports = { colorKeys, packKeys };

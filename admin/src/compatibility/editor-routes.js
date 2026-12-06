@@ -6,7 +6,7 @@ const { checkCatalogWrite, ASSIGNMENT_FIELD } = require("./assignment-permission
 const { lockDocumentRows } = require("../api/product/utils/stock");
 const { lockSet, validateAssignment, productVersions } = require("./document-middleware");
 const { PRODUCT, SET } = require("./rules");
-const { editorReader, requireId, groupPopulate, groupIdentity } = require("./editor-read");
+const { PAGE, editorReader, requireId, groupPopulate, groupIdentity } = require("./editor-read");
 
 function requireRecord(row) {
   if (!row) throw new errors.NotFoundError();
@@ -31,17 +31,42 @@ async function editorContext(strapi, ctx) {
   return { args, locale, products, sets };
 }
 
-async function details({ args, locale, products, sets }) {
-  const isSet = args.kind === "sets";
-  const reader = isSet ? sets : products;
-  const row = await reader.one(args.id, locale, isSet ? { items: { fields: ["targetDocumentId"] } } : {});
+function lookupLocales({ args, locale }) {
+  return args.locale ? [locale] : [locale, locale === "uk" ? "ru" : "uk"];
+}
+
+async function search(context) {
+  const { args, products, sets } = context;
+  const query = { q: args.q, after: args.after };
+  if (args.kind === "sets") return sets.search(query);
+  const pages = await Promise.all(lookupLocales(context).map((locale) => products.search({ ...query, locale })));
+  const unique = new Map();
+  for (const { results } of pages) {
+    for (const row of results) if (!unique.has(row.documentId)) unique.set(row.documentId, row);
+  }
+  const ids = [...unique.keys()].sort();
+  return {
+    results: ids.slice(0, PAGE).map((id) => unique.get(id)),
+    next: ids.length > PAGE || pages.some((page) => page.next) ? ids[PAGE - 1] : null,
+  };
+}
+
+async function details(context) {
+  const { args, products, sets } = context;
+  async function part(id) {
+    for (const locale of lookupLocales(context)) {
+      const row = await products.one(id, locale);
+      if (row) return (await products.cards([row], locale))[0];
+    }
+    return null;
+  }
+  if (args.kind !== "sets") return part(args.id);
+  const row = await sets.one(args.id, undefined, { items: { fields: ["targetDocumentId"] } });
   if (!row) return null;
-  const [card] = await reader.cards([row], locale);
-  if (isSet && sets.can(row, "items.targetDocumentId")) {
-    const parts = await Promise.all(
-      row.items.map((i) => i.targetDocumentId && products.one(i.targetDocumentId, locale))
-    );
-    card.parts = await products.cards(parts.filter(Boolean), locale);
+  const [card] = await sets.cards([row]);
+  if (sets.can(row, "items.targetDocumentId")) {
+    const parts = await Promise.all(row.items.map((i) => i.targetDocumentId && part(i.targetDocumentId)));
+    card.parts = parts.filter(Boolean);
   }
   return card;
 }
@@ -60,7 +85,7 @@ async function usage({ args, products, sets }) {
   return [...owners.values()];
 }
 
-async function candidates({ args, locale, products }) {
+async function candidates({ args, locale, products, sets }) {
   const source = requireRecord(await products.one(args.source, locale, groupPopulate));
   const group =
     !args.q && source.productOdId && groupIdentity(source) && products.can(source, "productOdId") && source;
@@ -78,7 +103,7 @@ async function candidates({ args, locale, products }) {
     );
     if (ambiguous) return { results: [], next: null };
   }
-  return products.search({ q: args.q, locale, after: args.after, group, exclude: source.documentId });
+  return products.search({ q: args.q, locale, after: args.after, group, sets, exclude: source.documentId });
 }
 
 async function assignment(strapi, ctx, apply) {
@@ -98,7 +123,8 @@ async function assignment(strapi, ctx, apply) {
     const setVersions = await strapi.db
       .query(SET)
       .findMany({ where: { documentId: ref }, select: ["id", "updatedAt"] });
-    const result = [];
+    const entries = [];
+    const changes = [];
     for (const [id, request] of selected) {
       const row = requireRecord(await products.one(id, locale));
       if (!products.can(row, ASSIGNMENT_FIELD)) throw new errors.ForbiddenError();
@@ -121,19 +147,11 @@ async function assignment(strapi, ctx, apply) {
           .documents(PRODUCT)
           .update({ documentId: id, locale, data: { ...data, updatedBy: ctx.state.user.id } });
       }
-      const current = row.compatibilitySetRef && (await sets.one(row.compatibilitySetRef));
-      result.push({
-        documentId: id,
-        name: row.name,
-        sku: products.can(row, "odId") ? row.odId : null,
-        current: current?.name,
-        assigned: Boolean(row.compatibilitySetRef),
-        overwrite,
-        same,
-        version: token,
-      });
+      entries.push(row);
+      changes.push({ overwrite, same, version: token });
     }
-    return result;
+    const cards = await products.cards(entries, locale, sets);
+    return cards.map((card, index) => ({ ...card, ...changes[index] }));
   });
 }
 
@@ -142,13 +160,7 @@ function registerEditorRoutes(strapi) {
     ctx.body = { data: await fn(await editorContext(strapi, ctx)) };
   };
   const routes = [
-    [
-      "GET",
-      "/search",
-      read(({ args, locale, products, sets }) =>
-        (args.kind === "sets" ? sets : products).search({ q: args.q, after: args.after, locale })
-      ),
-    ],
+    ["GET", "/search", read(search)],
     ["GET", "/selected", read(details)],
     ["GET", "/usage", read(usage)],
     ["GET", "/variants", read(candidates)],

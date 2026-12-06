@@ -1,29 +1,39 @@
 import { forwardRef, useState } from "react";
-import { useInfiniteQuery, useQuery } from "react-query";
+import { useInfiniteQuery, useQueries, useQuery } from "react-query";
 import { useAuth, useFetchClient } from "@strapi/strapi/admin";
 import { Combobox, ComboboxOption, Flex, Typography } from "@strapi/design-system";
 import { useMessage } from "./messages";
 
-export function useCatalog(path, args, enabled = true) {
+function useCatalogQuery() {
   const { get } = useFetchClient();
   const user = useAuth("Catalog", (state) => state.user?.id);
-  return useQuery(
-    ["compatibility", user, path, args],
-    async () => (await get("/compatibility/" + path, { params: args })).data.data,
-    { enabled, retry: false }
-  );
+  return (path, args, enabled = true) => ({
+    queryKey: ["compatibility", user, path, args],
+    queryFn: async () => (await get("/compatibility/" + path, { params: args })).data.data,
+    enabled,
+    retry: false,
+    refetchOnWindowFocus: true,
+  });
+}
+
+export function useCatalog(path, args, enabled) {
+  const query = useCatalogQuery();
+  return useQuery(query(path, args, enabled));
 }
 
 export function CardLabel({ card }) {
   const t = useMessage();
+  const fields = [
+    card.name,
+    card.variant,
+    card.sku != null && t("sku") + " " + card.sku,
+    card.status && t(card.status),
+    card.assigned !== undefined && (card.current || t(card.assigned ? "missing" : "none")),
+  ];
   return (
     <Flex gap={2}>
       {card.image && <img alt="" src={card.image} width="36" height="36" style={{ objectFit: "contain" }} />}
-      <Typography>
-        {[card.name, card.variant, card.sku != null && t("sku") + " " + card.sku, t(card.status)]
-          .filter(Boolean)
-          .join(" · ")}
-      </Typography>
+      <Typography>{fields.filter(Boolean).join(" · ")}</Typography>
     </Flex>
   );
 }
@@ -35,8 +45,18 @@ export const CatalogSearch = forwardRef(function CatalogSearch(
   const t = useMessage();
   const { get } = useFetchClient();
   const user = useAuth("CatalogSearch", (state) => state.user?.id);
-  const [q, setQ] = useState("");
   const [open, setOpen] = useState(false);
+  const catalogQuery = useCatalogQuery();
+  const siblings = useQueries(
+    kind === "products" && path === "search"
+      ? [...new Set(blocked.filter(Boolean))].map((id) =>
+          catalogQuery("selected", { id, kind, locale }, open && !disabled)
+        )
+      : []
+  );
+  const blockedSkus = new Set(siblings.map((entry) => entry.data?.sku).filter((sku) => sku != null));
+  const isBlocked = (row) => blocked.includes(row.documentId) || blockedSkus.has(row.sku);
+  const [q, setQ] = useState("");
   const result = useInfiniteQuery(
     ["compatibility-search", user, path, kind, locale, source, q],
     async ({ pageParam }) =>
@@ -66,7 +86,7 @@ export const CatalogSearch = forwardRef(function CatalogSearch(
       noOptionsMessage={() => t(result.isError ? "error" : "empty")}
       onChange={(id) => {
         const row = options.find((r) => r.documentId === id);
-        if (row) choose(row);
+        if (row && !isBlocked(row)) choose(row);
       }}
     >
       {selected && !options.some((x) => x.documentId === selected.documentId) && (
@@ -79,10 +99,10 @@ export const CatalogSearch = forwardRef(function CatalogSearch(
           value={row.documentId}
           key={row.documentId}
           textValue={row.name}
-          disabled={blocked.includes(row.documentId)}
+          disabled={isBlocked(row)}
         >
           <CardLabel card={row} />
-          {blocked.includes(row.documentId) && t("selected")}
+          {isBlocked(row) && t("selected")}
         </ComboboxOption>
       ))}
     </Combobox>

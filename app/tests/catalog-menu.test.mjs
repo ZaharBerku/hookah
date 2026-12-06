@@ -53,7 +53,10 @@ const hrefs = (html) =>
 
 test("the menu holds every catalog link and shows only the top level", () => {
   const html = renderToStaticMarkup(React.createElement(Menu, {}));
-  assert.equal(allLinks.length, 139);
+  assert.equal(allLinks.length, 146);
+  for (const brand of ["storm", "hookah", "replica"]) {
+    assert.ok(allLinks.includes(`/hookah/${brand}`));
+  }
   assert.deepEqual([...hrefs(html)].sort(), [...allLinks].sort());
   const visibleLists = html.match(/<ul(?![^>]*\bhidden)[^>]*>/g) ?? [];
   assert.equal(visibleLists.length, 1);
@@ -72,7 +75,7 @@ test("the catalog is rendered on mobile too, hidden by its CSS class", () => {
   );
   const html = renderToStaticMarkup(React.createElement(MobileCatalog));
   assert.match(html, /class="[^"]*\bhidden md:block/);
-  assert.equal(hrefs(html).length, 139);
+  assert.equal(hrefs(html).length, 146);
   stubs["@/hooks"].useMediaQuery = () => false;
 });
 
@@ -149,6 +152,7 @@ const accessoryBrandMenus = {
     "aroma",
     "hornet",
     "schmand-weg",
+    "storm",
     "unltd",
     "yahya"
   ],
@@ -192,6 +196,7 @@ test("cleaning brands have distinct translated descriptions in both locales", ()
     aroma: "50",
     hornet: "48",
     "schmand-weg": "89184",
+    storm: "100",
     unltd: "500",
     yahya: "47013"
   };

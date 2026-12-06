@@ -106,6 +106,14 @@ const brands = [
   {
     category: "hookah",
     brand: "sunpipe"
+  },
+  {
+    category: "hookah",
+    brand: "hookah"
+  },
+  {
+    category: "hookah",
+    brand: "replica"
   }
 ];
 

@@ -177,7 +177,7 @@ function openDocument({
         ModalProductAddToCart: "added"
       }
     },
-    "cookies-next": { deleteCookie: () => {} },
+    "cookies-next": { deleteCookie: () => {}, getCookie: () => undefined },
     formik: {
       useFormik: (options) => (formik = { ...options, handleSubmit: () => {} })
     },

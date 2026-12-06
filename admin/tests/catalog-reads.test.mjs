@@ -112,6 +112,7 @@ describe("catalog reads at the shared Strapi source", { skip: SKIP_REASON }, () 
     });
     fixtures = createOrderFixtures(app.strapi);
     product = await fixtures.createProduct({ name: "Fixture coal", price: 237, stock: 3 });
+    await fixtures.createPromocode({ name: "SPRING" });
     await app.strapi.documents("api::brand.brand").create({
       data: { name: "Available brand", slug: "available" },
       status: "published",
@@ -123,6 +124,7 @@ describe("catalog reads at the shared Strapi source", { skip: SKIP_REASON }, () 
         lifespan: null,
         permissions: [
           "api::brand.brand.find",
+          "api::promocode.promocode.find",
           "api::order.order.create",
           "api::product.product.find",
         ],
@@ -137,6 +139,18 @@ describe("catalog reads at the shared Strapi source", { skip: SKIP_REASON }, () 
     await app?.stop();
   });
 
+  test("a read renews an API token before the read-only authentication pass reaches its hourly write", async () => {
+    const tokens = app.strapi.db.query("admin::api-token");
+    const where = { name: "Fixture shop" };
+    const lastUsedAt = new Date(Date.now() - 59 * 60_000);
+    await tokens.update({ where, data: { lastUsedAt } });
+    const response = await catalogRead("available");
+    assert.equal(response.status, 200);
+    assert.equal(response.body.errors, undefined);
+    const token = await tokens.findOne({ where });
+    assert.ok(Date.now() - Date.parse(token.lastUsedAt) < 60_000);
+  });
+
   test("the catalog resolver uses a read-only PostgreSQL transaction with a statement deadline", async () => {
     const settings = [];
     const unsubscribe = app.strapi.db.lifecycles.subscribe({
@@ -145,7 +159,7 @@ describe("catalog reads at the shared Strapi source", { skip: SKIP_REASON }, () 
         assert.equal(app.strapi.db.inTransaction(), true);
         await app.strapi.db.transaction(async ({ trx }) => {
           const { rows } = await trx.raw(
-            "select current_setting('transaction_read_only') as mode, current_setting('statement_timeout') as timeout"
+            "select current_setting('transaction_read_only') as mode, current_setting('transaction_isolation') as isolation, current_setting('statement_timeout') as timeout"
           );
           settings.push(rows[0]);
         });
@@ -155,7 +169,7 @@ describe("catalog reads at the shared Strapi source", { skip: SKIP_REASON }, () 
       const result = await catalogRead("available");
       assert.equal(result.body.errors, undefined, JSON.stringify(result.body.errors));
       assert.ok(settings.length > 0);
-      for (const row of settings) assert.deepEqual(row, { mode: "on", timeout: "15s" });
+      for (const row of settings) assert.deepEqual(row, { mode: "on", isolation: "repeatable read", timeout: "15s" });
     } finally {
       unsubscribe();
     }
@@ -165,7 +179,7 @@ describe("catalog reads at the shared Strapi source", { skip: SKIP_REASON }, () 
     const sql = new Map();
     const record = (query) => {
       const ctx = app.strapi.requestContext.get();
-      if (!ctx?.state.catalogFields) return;
+      if (!ctx?.state.catalogFields || ctx.query.storefront !== "catalog") return;
       const slug = ctx.request.body.variables.slug;
       if (!sql.has(slug)) sql.set(slug, new Set());
       sql.get(slug).add(query.__knexUid);
@@ -188,6 +202,13 @@ describe("catalog reads at the shared Strapi source", { skip: SKIP_REASON }, () 
       const deadline = Date.now() + 4000;
       while ((await blockers()) !== 3 && Date.now() < deadline) await delay(10);
       assert.equal(await blockers(), 3);
+      const promo = await request("/graphql?storefront=checkout", `query Discount {
+        promocodes: promocodes_connection(filters: { name: { eq: "SPRING" } }) {
+          data { attributes { name } }
+        }
+      }`, {});
+      assert.equal(promo.status, 200);
+      assert.deepEqual(promo.body.data?.promocodes.data.map(row => row.attributes.name), ["SPRING"]);
       const failed = assert.rejects(active, { name: "AbortError" });
       controller.abort();
       await failed;
@@ -259,5 +280,8 @@ describe("catalog reads at the shared Strapi source", { skip: SKIP_REASON }, () 
     });
     assert.equal(mutation.status, 400, JSON.stringify(mutation.body));
     assert.match(mutation.body.errors[0].message, /Only queries/);
+    const checkoutMutation = await request("/graphql?storefront=checkout", createOrder, { data: {} });
+    assert.equal(checkoutMutation.status, 400, JSON.stringify(checkoutMutation.body));
+    assert.match(checkoutMutation.body.errors[0].message, /Only queries/);
   });
 });

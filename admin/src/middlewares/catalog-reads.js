@@ -3,27 +3,44 @@
 const { createReadQueue } = require("../storefront/read-queue");
 const { trackCatalogFields } = require("../storefront/catalog-execution");
 
+async function renewTokenForRead(strapi, { strategy, credentials }) {
+  const cutoff = new Date(Date.now() - 50 * 60_000);
+  // GraphQL authenticates again inside the read-only transaction.
+  if (strategy.name === "content-api-token" && Date.parse(credentials.lastUsedAt) <= cutoff.getTime()) {
+    await strapi.db.query("admin::api-token").updateMany({
+      where: { id: credentials.id, lastUsedAt: { $lte: cutoff } },
+      data: { lastUsedAt: new Date() },
+    });
+  }
+  return true;
+}
+
 module.exports = (_config, { strapi }) => {
   const poolMax = strapi.config.get("database.connection.pool.max", 10);
   const reserved = poolMax > 2 ? 2 : 1;
-  const queue = createReadQueue({
+  const catalogQueue = createReadQueue({
     maxActive: Math.max(0, Math.min(3, poolMax - reserved)),
     maxWaiting: 12,
     waitMs: 1000,
   });
+  const checkoutQueue = poolMax > 2
+    ? createReadQueue({ maxActive: 1, maxWaiting: 4, waitMs: 1000 })
+    : catalogQueue;
 
   const transaction = (readOnly, run) =>
     strapi.db.transaction(async ({ trx }) => {
       if (strapi.db.dialect.client === "postgres") {
-        if (readOnly) await trx.raw("SET TRANSACTION READ ONLY");
+        if (readOnly) await trx.raw("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY");
         await trx.raw("SET LOCAL statement_timeout = '15s'");
       }
       return run();
     });
 
   return async (ctx, next) => {
-    if (ctx.path !== "/graphql" || ctx.query.storefront !== "catalog") return next();
+    const lane = ctx.query.storefront;
+    if (ctx.path !== "/graphql" || (lane !== "catalog" && lane !== "checkout")) return next();
     if (ctx.method !== "POST") return ctx.throw(405);
+    const queue = lane === "checkout" ? checkoutQueue : catalogQueue;
     if (!(await queue.acquire(ctx.res))) {
       ctx.set("Cache-Control", "no-store");
       ctx.set("Retry-After", "1");
@@ -37,7 +54,7 @@ module.exports = (_config, { strapi }) => {
       // Token authentication can write lastUsedAt. Finish it before holding a read transaction.
       ctx.state.route = { info: { type: "content-api" } };
       const authenticated = await transaction(false, () =>
-        strapi.auth.authenticate(ctx, () => true)
+        strapi.auth.authenticate(ctx, () => renewTokenForRead(strapi, ctx.state.auth))
       );
       if (authenticated !== true || ctx.res.destroyed) return;
       await transaction(true, async () => {

@@ -150,7 +150,7 @@ test("URLs without a known date have no lastmod instead of the current time", as
   const { sitemap } = loadSitemap(t);
   const entries = await sitemap();
   assert.equal(lastmodOf(entries, "/uk/tobacco"), undefined);
-  assert.equal(lastmodOf(entries, "/uk/tobacco/molfar"), undefined);
+  assert.equal(lastmodOf(entries, "/uk/tobacco/swipe"), undefined);
   assert.ok(!entries.some(({ url }) => url === `${BASE}/uk/accessory/shlangi`));
   const now = Date.now();
   for (const { lastModified } of entries) {

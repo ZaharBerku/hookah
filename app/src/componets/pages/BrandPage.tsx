@@ -23,9 +23,6 @@ import {
 } from "react";
 import toast from "react-hot-toast";
 
-import molfarChillLine from "@/assets/brand-lines/molfar-chill-line.webp";
-import molfarSpiritLine from "@/assets/brand-lines/molfar-spirit-line.webp";
-import molfarVirginiaLine from "@/assets/brand-lines/molfar-virginia-line.webp";
 import {
   useGetAllSearchParams,
   useURLParams,
@@ -152,37 +149,6 @@ const DynamicLinkListList: FC<DynamicLinkListListProps> = ({ list }) => {
     </Formik>
   );
 };
-
-const list = [
-  {
-    label: "420 Light Line",
-    value: "light",
-    url: "https://d2l5za98n7intq.cloudfront.net/420_240x240_91bf3a05de.webp"
-  },
-  {
-    label: "420 Classic Line",
-    value: "medium",
-    url: "https://d2l5za98n7intq.cloudfront.net/Group_1000006007_07960e19c0.png"
-  }
-];
-
-const listMolfar = [
-  {
-    label: "Virginia Line",
-    value: "light",
-    url: molfarVirginiaLine
-  },
-  {
-    label: "Chill Line",
-    value: "medium",
-    url: molfarChillLine
-  },
-  {
-    label: "Spirit Line",
-    value: "heavy",
-    url: molfarSpiritLine
-  }
-];
 
 const SWIPE_LOGO =
   "https://d2l5za98n7intq.cloudfront.net/swipe_1_240x240_bd659be297.webp";
@@ -343,8 +309,6 @@ const BrandPage: FC<BrandPageProps> = ({
         variant="h2"
         text={label}
       />
-      {slugBrand === "420" && <DynamicLinkListList list={list} />}
-      {slugBrand === "molfar" && <DynamicLinkListList list={listMolfar} />}
       {slugBrand === "swipe" && <SwipeWeightList />}
       <WrapperProductWithFilter
         fetchFilterProduct={handleFetchFilterProduct}

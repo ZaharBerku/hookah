@@ -32,9 +32,6 @@ for (const sort of ["recommended", "cheap"]) {
         ProductSection,
         WrapperProductWithFilter
       },
-      "@/assets/brand-lines/molfar-chill-line.webp": {},
-      "@/assets/brand-lines/molfar-spirit-line.webp": {},
-      "@/assets/brand-lines/molfar-virginia-line.webp": {},
       "react-hot-toast": { error: () => {} },
       "next-intl": { useLocale: () => "uk" },
       "next/navigation": { useSearchParams: () => search },

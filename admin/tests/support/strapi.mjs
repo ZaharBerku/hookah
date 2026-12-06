@@ -102,7 +102,7 @@ const createSqliteDatabase = (database) => {
  * server URL is given (local servers only), SQLite otherwise. One boot per test file; call
  * `stop()` in `after()`. `env` cannot change the database except for a local DATABASE_URL.
  */
-export async function startStrapi({ name = "app", listen = false, env = {}, serverUrl = TEST_PG_URL } = {}) {
+export async function startStrapi({ name = "app", listen = false, seedLocalesBeforeBootstrap = false, env = {}, serverUrl = TEST_PG_URL } = {}) {
   const database = `strapi_test_${name}_${process.pid}_${Date.now()}`.toLowerCase().replace(/[^a-z0-9_]/g, "_");
   const { DATABASE_URL: databaseUrlOverride, ...appEnv } = env;
   for (const key of DATABASE_KEYS) delete appEnv[key];
@@ -142,12 +142,21 @@ export async function startStrapi({ name = "app", listen = false, env = {}, serv
   strapi.log.level = process.env.STRAPI_TEST_LOG_LEVEL || "error";
   let url;
   try {
-    await strapi.load();
-    const localeService = strapi.plugin("i18n").service("locales");
-    for (const code of LOCALES) {
-      if (!(await localeService.findByCode(code))) {
-        await localeService.create({ code, name: code });
+    const seedLocales = async () => {
+      const locales = strapi.plugin("i18n").service("locales");
+      await locales.initDefaultLocale();
+      for (const code of LOCALES) {
+        if (!(await locales.findByCode(code))) await locales.create({ code, name: code });
       }
+    };
+    if (seedLocalesBeforeBootstrap) {
+      await strapi.register();
+      strapi.hook("strapi::content-types.afterSync").register(seedLocales);
+      await strapi.bootstrap();
+      strapi.isLoaded = true;
+    } else {
+      await strapi.load();
+      await seedLocales();
     }
     if (listen) {
       strapi.server.mount();

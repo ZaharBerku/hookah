@@ -144,15 +144,11 @@ async function writeProduct(strapi, trx, { action, params }, next) {
   let before = [];
   if (params.documentId) {
     await lockDocumentRows(strapi, trx, params.documentId);
-    before = await productVersions(strapi, params.documentId);
+    if (action !== "clone") before = await productVersions(strapi, params.documentId);
   }
   if (action === "clone") {
     params.data ??= {};
-    const ref = params.data.compatibilitySetRef;
-    if (!ref || before.some((row) => !row.publishedAt && row.compatibilitySetRef === ref)) {
-      params.data.compatibilitySetRef = null;
-    }
-    before = [];
+    params.data.compatibilitySetRef ??= null;
   }
   const result = await next();
   if (!result?.documentId) return result;

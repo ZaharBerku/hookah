@@ -54,7 +54,7 @@ describe("compatible parts on PostgreSQL", { skip: SKIP_REASON }, () => {
   };
   const names = async (p, locale) => (await read(p, locale)).map(({ target }) => target.name);
   before(async () => {
-    ({ strapi, stop, url } = await startStrapi({ name: "compatible_parts", listen: true, env: { MCP_ENABLED: "true" } }));
+    ({ strapi, stop, url } = await startStrapi({ name: "compatible_parts", seedLocalesBeforeBootstrap: true, listen: true, env: { MCP_ENABLED: "true" } }));
     admin = await adminClient(strapi, url);
     image = await createTestImage(strapi);
     for (const name of ["accessory", "hookah", "coal", "tobacco"]) {
@@ -415,7 +415,8 @@ describe("compatible parts on PostgreSQL", { skip: SKIP_REASON }, () => {
     const owner = await createProduct("Clone source");
     const part = await createProduct("Clone source part");
     const a = await sets().create({ status: "published", data: { name: "Clone A", items: [item(part)] } });
-    const b = await sets().create({ data: { name: "Clone B" } });
+    const otherPart = await createProduct("Other clone part");
+    const b = await sets().create({ status: "published", data: { name: "Clone B", items: [item(otherPart)] } });
     await assign(owner, a);
     await products().publish({ documentId: owner.documentId });
     assert.deepEqual(await names(owner), ["Clone source part"]);
@@ -456,6 +457,7 @@ describe("compatible parts on PostgreSQL", { skip: SKIP_REASON }, () => {
         slug: "native-copy",
         ...changes,
       });
+    await assign(owner, b);
     const response = await clone({});
     assert.equal(response.status, 200, JSON.stringify(response.body));
     const copy = response.body.data;
@@ -469,10 +471,36 @@ describe("compatible parts on PostgreSQL", { skip: SKIP_REASON }, () => {
     const saved = await admin("PUT", path + "/" + copy.documentId, { compatibilitySetRef: a.documentId });
     assert.equal(saved.status, 200);
     assert.equal(saved.body.data.compatibilitySetRef, a.documentId);
-    const picked = await clone({ slug: "native-picked", compatibilitySetRef: b.documentId });
+    const { encodeCloneChoice, decodeCloneChoice } = await import("../src/compatibility/clone-choice.mjs");
+    assert.equal(decodeCloneChoice(form.compatibilitySetRef), null);
+    const currentForm = { ...form, compatibilitySetRef: b.documentId };
+    const echoed = await clone({ ...currentForm, name: "Echoed current", slug: "echoed-current" });
+    assert.equal(echoed.body.data.compatibilitySetRef, null);
+    const picked = await clone({ slug: "native-picked", compatibilitySetRef: encodeCloneChoice(b.documentId) });
     assert.equal(picked.status, 200, JSON.stringify(picked.body));
     assert.equal(picked.body.data.compatibilitySetRef, b.documentId);
-    assert.equal((await clone({ slug: "native-invalid", compatibilitySetRef: "missing" })).status, 400);
+    const reselected = await clone({ slug: "native-reselected", compatibilitySetRef: encodeCloneChoice(a.documentId) });
+    assert.equal(reselected.body.data.compatibilitySetRef, a.documentId);
+    assert.equal((await clone({ slug: "native-invalid", compatibilitySetRef: encodeCloneChoice("missing") })).status, 400);
+    const invalidTarget = await clone({
+      slug: "clone-invalid-category", category: categories.tobacco, compatibilitySetRef: encodeCloneChoice(b.documentId),
+    });
+    assert.equal(invalidTarget.status, 400);
+    assert.match(JSON.stringify(invalidTarget.body), /technical source product/);
+    const duplicate = await sets().create({ data: { name: "Previously distinct", items: [item(part), item(otherPart)] } });
+    await strapi.db.query(PRODUCT).updateMany({ where: { documentId: otherPart.documentId }, data: { odId: part.odId } });
+    const invalidSet = await clone({ slug: "clone-invalid-set", compatibilitySetRef: encodeCloneChoice(duplicate.documentId) });
+    assert.equal(invalidSet.status, 400);
+    assert.match(JSON.stringify(invalidSet.body), /each SKU only once/);
+  });
+
+  test("Document Service clones preserve an explicit assignment and clear an omitted one", async () => {
+    const source = await createProduct("Service clone");
+    const set = await sets().create({ data: { name: "Service clone set" } });
+    await assign(source, set);
+    const clone = (slug, data) => products().clone({ documentId: source.documentId, data: { slug, ...data } });
+    assert.equal((await clone("service-omitted", {})).entries[0].compatibilitySetRef, null);
+    assert.equal((await clone("service-explicit", { compatibilitySetRef: set.documentId })).entries[0].compatibilitySetRef, set.documentId);
   });
 
   test("set clones validate their actual draft and preserve valid items", async () => {
@@ -493,6 +521,9 @@ describe("compatible parts on PostgreSQL", { skip: SKIP_REASON }, () => {
       [target.documentId]
     );
     assert.equal(draft.publishedAt, null);
+    const fromManager = await admin("POST", cm + SET + "/clone/" + documentId, { name: "Editorial set copy" });
+    assert.equal(fromManager.status, 200, JSON.stringify(fromManager.body));
+    assert.deepEqual(fromManager.body.data.items.map((entry) => entry.targetDocumentId), [target.documentId]);
   });
 
   test("stale assignments permit unrelated edits but changing a pair requires validation", async () => {
@@ -761,6 +792,13 @@ describe("compatible parts on PostgreSQL", { skip: SKIP_REASON }, () => {
     const update = (key, locale, data) => call(key, "update_product", { documentId, locale, data });
     const translated = await update(full, "ru", data);
     assert.ok(translated.structuredContent, JSON.stringify(translated));
+    const creatorOnly = await token(true, ["uk", "ru"], (grant) =>
+      grant.action.endsWith(".update") ? { ...grant, conditions: ["admin::is-creator"] } : grant
+    );
+    const ownSlug = await update(creatorOnly, "ru", { ...data, slug: "owned-new-slug" });
+    assert.equal(ownSlug.structuredContent?.data.slug, "owned-new-slug", JSON.stringify(ownSlug));
+    const ownRef = await update(creatorOnly, "ru", { compatibilitySetRef: set.documentId });
+    assert.ok(ownRef.structuredContent, JSON.stringify(ownRef));
     const assigned = await update(own, "uk", { name: "My record", compatibilitySetRef: set.documentId });
     assert.ok(assigned.structuredContent, JSON.stringify(assigned));
     for (const locale of ["uk", "ru"]) {
@@ -774,6 +812,11 @@ describe("compatible parts on PostgreSQL", { skip: SKIP_REASON }, () => {
     const otherEditor = await adminClient(strapi, url);
     const otherLocale = await otherEditor("PUT", cm + PRODUCT + "/" + otherId + "?locale=ru", data);
     assert.equal(otherLocale.status, 200, JSON.stringify(otherLocale.body));
+    const foreignSlug = await call(creatorOnly, "update_product", {
+      documentId: otherId, locale: "ru", data: { slug: "refused-foreign" },
+    });
+    assert.match(JSON.stringify(foreignSlug), /Forbidden access/);
+    assert.equal((await products().findOne({ documentId: otherId, locale: "ru" })).slug, data.slug);
     const rename = await call(own, "update_product", {
       documentId: otherId,
       locale: "uk",
@@ -798,17 +841,15 @@ describe("compatible parts on PostgreSQL", { skip: SKIP_REASON }, () => {
   });
 
   test("catalog MCP requires Create field rights for a missing translation", async () => {
-    const limited = await token(true, ["uk", "ru"], (grant) =>
-      grant.action.endsWith(".create")
-        ? {
-            ...grant,
-            properties: {
-              ...grant.properties,
-              fields: grant.properties.fields.filter((field) => field !== "compatibilitySetRef"),
-            },
-          }
-        : grant
-    );
+    const splitToken = (allowCreateRef) => token(true, ["uk", "ru"], (grant) => {
+      if (grant.action.endsWith(".read")) return grant;
+      const create = grant.action.endsWith(".create");
+      const fields = grant.properties.fields.filter((field) =>
+        create ? allowCreateRef || field !== "compatibilitySetRef" : ["slug", "name", "compatibilitySetRef"].includes(field)
+      );
+      return { ...grant, properties: { ...grant.properties, fields, locales: [create ? "ru" : "uk"] } };
+    });
+    const limited = await splitToken(false);
     const owner = await createProduct("Split permissions");
     const set = await sets().create({ data: { name: "Split assignment" } });
     const update = (key, locale, data) =>
@@ -822,19 +863,61 @@ describe("compatible parts on PostgreSQL", { skip: SKIP_REASON }, () => {
       category: categories.accessory,
       product: [{ __component: "products.accessory" }],
     };
-    const original = await update(limited, "uk", { ...data, compatibilitySetRef: null });
+    const original = await update(limited, undefined, { name: "Original default" });
     assert.ok(original.structuredContent, JSON.stringify(original));
+    const ordinaryDenied = await update(limited, undefined, { name: "Partial edit", price: 999 });
+    assert.match(JSON.stringify(ordinaryDenied), /Forbidden access/);
+    assert.equal((await products().findOne({ documentId: owner.documentId })).name, "Original default");
     const denied = await update(limited, "ru", { ...data, compatibilitySetRef: set.documentId });
     assert.match(JSON.stringify(denied), /Forbidden access/);
     assert.equal(await products().findOne({ documentId: owner.documentId, locale: "ru" }), null);
-    const translated = await update(limited, "ru", data);
+    const split = await splitToken(true);
+    assert.equal((await products().findOne({ documentId: owner.documentId })).compatibilitySetRef, null);
+    const translated = await update(split, "ru", { ...data, compatibilitySetRef: set.documentId });
     assert.ok(translated.structuredContent, JSON.stringify(translated));
-    const saved = await update(limited, "ru", { ...data, compatibilitySetRef: set.documentId });
-    assert.ok(saved.structuredContent, JSON.stringify(saved));
+    assert.equal((await products().findOne({ documentId: owner.documentId, locale: "uk" })).compatibilitySetRef, set.documentId);
+    const deniedSlug = await update(split, "ru", { slug: "blocked-on-existing" });
+    assert.match(JSON.stringify(deniedSlug), /Forbidden access/);
+    assert.equal((await products().findOne({ documentId: owner.documentId, locale: "ru" })).slug, data.slug);
+    const otherLocale = await update(split, "fr", { slug: "uninstalled" });
+    assert.match(JSON.stringify(otherLocale), /Choose an installed locale/);
     assert.equal(
       (await products().findOne({ documentId: owner.documentId, locale: "ru" })).compatibilitySetRef,
       set.documentId
     );
+  });
+
+  test("an importer can add a translation without ref and assign it with Update afterwards", async () => {
+    const owner = await createProduct("Older importer");
+    const set = await sets().create({ data: { name: "Assigned later" } });
+    const key = await token(true, ["uk", "ru"], (grant) => grant.action.endsWith(".create")
+      ? { ...grant, properties: { ...grant.properties, fields: grant.properties.fields.filter((f) => f !== "compatibilitySetRef") } } : grant);
+    const update = (data) => call(key, "update_product", { documentId: owner.documentId, locale: "ru", data });
+    const translation = await update({
+      name: "Translation", slug: "older-importer-ru", category: categories.accessory, product: [{ __component: "products.accessory" }],
+    });
+    assert.ok(translation.structuredContent, JSON.stringify(translation));
+    const assigned = await update({ compatibilitySetRef: set.documentId });
+    assert.ok(assigned.structuredContent, JSON.stringify(assigned));
+    assert.equal((await products().findOne({ documentId: owner.documentId, locale: "ru" })).compatibilitySetRef, set.documentId);
+  });
+
+  test("catalog updates only return locales readable by the importer", async () => {
+    const owner = await createProduct("Read-scoped owner");
+    await translate(owner);
+    const key = await token(false, ["uk", "ru"], (grant) => grant.action.endsWith(".read")
+      ? { ...grant, properties: { ...grant.properties, locales: ["uk"] } } : grant);
+    const update = (locale) => call(key, "update_product", {
+      documentId: owner.documentId, locale, data: { slug: "read-scope-" + locale },
+    });
+    const ru = await update("ru");
+    assert.deepEqual(ru.structuredContent, { data: null });
+    assert.deepEqual(JSON.parse(ru.content[0].text), { data: null });
+    assert.equal((await products().findOne({ documentId: owner.documentId, locale: "ru" })).slug, "read-scope-ru");
+    const uk = await update("uk");
+    assert.equal(uk.structuredContent?.data.slug, "read-scope-uk");
+    assert.deepEqual(uk.structuredContent.meta.availableLocales, []);
+    assert.doesNotMatch(JSON.stringify(uk), /"locale":"ru"/);
   });
 
   test("owner lookup is indexed and editorial sets have no content API", async () => {

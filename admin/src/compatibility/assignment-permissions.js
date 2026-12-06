@@ -1,5 +1,6 @@
 "use strict";
 
+const { isEqual } = require("lodash");
 const { errors } = require("@strapi/utils");
 const { PRODUCT } = require("./rules");
 
@@ -12,33 +13,49 @@ function assignmentChecker(strapi, userAbility) {
     .create({ userAbility, model: PRODUCT });
 }
 
-async function checkAssignmentPermissions(strapi, context, { documentId, locale, data }) {
-  const ref = data[ASSIGNMENT_FIELD];
-  const checker = assignmentChecker(strapi, context.userAbility);
+async function catalogDrafts(strapi, documentId, checker, action) {
   const manager = strapi.plugin("content-manager");
-  let drafts = [];
-  if (documentId) {
-    const query = await checker.sanitizedQuery.update({});
-    const populate = await manager.service("populate-builder")(PRODUCT).populateFromQuery(query).build();
-    drafts = await manager
-      .service("document-manager")
-      .findLocales(documentId, PRODUCT, { isPublished: false, populate });
-  }
-  const requested = locale ?? (await strapi.localization.getDefaultLocale());
-  const target = drafts.find((draft) => draft.locale === requested);
-  const locales = new Set(["uk", "ru", requested, ...drafts.map((draft) => draft.locale)]);
-  for (const code of locales) {
-    const draft = drafts.find((entry) => entry.locale === code);
-    // An absent sibling is not created by an edit to the requested, existing locale.
-    const subject = draft ?? (target && { ...target, locale: code });
-    const allowed = subject
-      ? checker.can.update(subject, ASSIGNMENT_FIELD)
-      : checker.can.create({ locale: code, createdBy: context.user }, ASSIGNMENT_FIELD);
-    if (!allowed) throw new errors.ForbiddenError();
-    const sanitize = subject ? checker.sanitizeUpdateInput(subject) : checker.sanitizeCreateInput;
-    const sanitized = await sanitize({ [ASSIGNMENT_FIELD]: ref });
-    if (sanitized[ASSIGNMENT_FIELD] !== ref) throw new errors.ForbiddenError();
-  }
+  const query = await checker.sanitizedQuery[action]({});
+  const populate = await manager.service("populate-builder")(PRODUCT).populateFromQuery(query).build();
+  return manager
+    .service("document-manager")
+    .findLocales(documentId, PRODUCT, { isPublished: false, populate });
 }
 
-module.exports = { ASSIGNMENT_FIELD, assignmentChecker, checkAssignmentPermissions };
+async function checkCatalogWrite(strapi, context, { documentId, locale, data }) {
+  const checker = assignmentChecker(strapi, context.userAbility);
+  const drafts = documentId ? await catalogDrafts(strapi, documentId, checker, "update") : [];
+  if (documentId && !drafts.length) throw new errors.NotFoundError();
+  const requested = locale ?? (await strapi.localization.getDefaultLocale());
+  const target = drafts.find((draft) => draft.locale === requested);
+  const action = target ? "update" : "create";
+  const subject = target ?? { locale: requested, createdBy: context.user };
+  if (
+    !checker.can[action](subject) ||
+    (documentId && !target && !drafts.some((d) => checker.can.update(d)))
+  ) {
+    throw new errors.ForbiddenError();
+  }
+  const permissions = strapi.service("admin::permission").createPermissionsManager({
+    ability: context.userAbility,
+    model: PRODUCT,
+    action: "plugin::content-manager.explorer." + action,
+  });
+  const sanitized = await permissions.sanitizeInput(data, { subject: permissions.toSubject(subject) });
+  if (!isEqual(sanitized, data)) throw new errors.ForbiddenError();
+
+  if (Object.hasOwn(data, ASSIGNMENT_FIELD)) {
+    const locales = new Set(["uk", "ru", requested, ...drafts.map((draft) => draft.locale)]);
+    for (const code of locales) {
+      const draft = drafts.find((entry) => entry.locale === code);
+      const existing = draft ?? (target && { ...target, locale: code });
+      const allowed = existing
+        ? checker.can.update(existing, ASSIGNMENT_FIELD)
+        : checker.can.create({ locale: code, createdBy: context.user }, ASSIGNMENT_FIELD);
+      if (!allowed) throw new errors.ForbiddenError();
+    }
+  }
+  return { checker, requested };
+}
+
+module.exports = { ASSIGNMENT_FIELD, assignmentChecker, checkCatalogWrite, catalogDrafts };

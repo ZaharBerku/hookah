@@ -8,6 +8,13 @@ export default {
     translations,
   },
   register(app) {
+    app.customFields.register({
+      name: "document-picker",
+      type: "string",
+      intlLabel: { id: "document-picker.label", defaultMessage: "Document" },
+      intlDescription: { id: "document-picker.description", defaultMessage: "Choose a catalog document." },
+      components: { Input: () => import("./DocumentPickerInput") },
+    });
     app.widgets.register({
       id: "storefront-refresh",
       icon: ArrowClockwise,

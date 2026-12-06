@@ -267,7 +267,14 @@ test("the blog index lists cards with breadcrumbs and hreflang for filled locale
   const copy = messages.uk.Blog;
 
   assert.equal((html.match(/<h1\b/g) || []).length, 1);
-  assert.ok(html.includes(copy.title) && html.includes(copy.intro));
+  assert.ok(html.includes(copy.title));
+  assert.equal(
+    html.match(/<p class="text-base leading-relaxed">([\s\S]*?)<\/p>/)[1],
+    copy.intro.replace(
+      /\[([^\]]+)\]\(([^)]+)\)/g,
+      '<a class="text-primary-text underline" href="$2">$1</a>'
+    )
+  );
   for (const slug of ["vybir-vuhillya", "rozpal-vuhillya"]) {
     assert.ok(html.includes(`href="/uk/blog/${slug}"`), slug);
     assert.ok(html.includes(`Excerpt ${slug}`));

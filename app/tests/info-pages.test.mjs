@@ -135,6 +135,19 @@ for (const locale of locales) {
         { "@type": "ListItem", position: 2, name: copy.title, item: canonical }
       ]);
       assert.equal(localesSet.at(-1), locale);
+      const internalLinks = copy.sections
+        .flatMap(({ paragraphs = [], items = [] }) => [...paragraphs, ...items])
+        .flatMap((text) => [...text.matchAll(/\[([^\]]+)\]\(([^)]+)\)/g)]);
+      assert.ok(internalLinks.length > 0, path);
+      for (const [, text, href] of internalLinks) {
+        assert.ok(
+          html.includes(
+            `<a class="text-primary-text underline" href="${href}">${markupText(text)}</a>`
+          ),
+          `${path}: ${href}`
+        );
+      }
+      assert.doesNotMatch(html, /\]\(/);
       if (path === "contacts") {
         assert.match(html, /href="tel:\+380636165809"/);
         assert.match(

@@ -426,6 +426,34 @@ export const discoverVariables = async (run) => {
     })),
     GET_PRODUCTS_QUERY: categoryListCases,
     GET_PRODUCTS_RANGE_QUERY: rangeCases,
+    GET_PRODUCT_ROUTE_CANDIDATES_QUERY: liked
+      ? [{ number: liked.odId, limit: 250, bounds: true }]
+      : [],
+    GET_PUBLISHED_PRODUCT_ROUTE_KEYS_QUERY: catalog.ru
+      .slice(0, 2)
+      .map(({ compositeId }) => ({
+        first: compositeId,
+        last: compositeId
+      })),
+    GET_PRODUCT_ROUTE_QUERY: catalog.uk
+      .filter(
+        (product) =>
+          product.brand &&
+          product.compositeId &&
+          (["hookah", "tobacco"].includes(product.category) ||
+            (["coal", "accessory"].includes(product.category) &&
+              product.type)) &&
+          catalog.ru.some(
+            (translation) => translation.compositeId === product.compositeId
+          )
+      )
+      .slice(0, 2)
+      .map(({ compositeId }) => ({
+        ids: [compositeId],
+        limit: 1,
+        translated: true,
+        withPath: true
+      })),
     GET_CATEGORY_MIN_PRICE_QUERY: minPriceCases,
     GET_SITEMAP_PRODUCTS_QUERY: sitemapPages(totals.uk),
     GET_SITEMAP_TRANSLATIONS_QUERY: sitemapPages(totals.ru),

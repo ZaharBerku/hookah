@@ -34,9 +34,16 @@ const catalogClient = new ApolloClient({
 
 export const fetchCatalogData = async (
   query: DocumentNode,
-  variables: Record<string, unknown>
+  variables: Record<string, unknown>,
+  signal?: AbortSignal
 ) => {
-  const { data, errors } = await catalogClient.query({ query, variables });
+  const { data, errors } = await catalogClient.query({
+    query,
+    variables,
+    ...(signal && {
+      context: { fetchOptions: { signal }, queryDeduplication: false }
+    })
+  });
   if (errors?.length || !data) {
     throw new Error("Strapi returned no catalog data");
   }

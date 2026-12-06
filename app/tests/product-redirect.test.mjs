@@ -8,9 +8,7 @@ const { NextRequest } = appRequire("next/server");
 
 const route = createLoader({})(join(src, "utils/seo/productRoute.ts"));
 const {
-  buildProductIndex,
   isProductPath,
-  lookupProductPath,
   parseOdId,
   parseProductUrl,
   productRedirectPath,
@@ -31,34 +29,12 @@ const row = ({ category, type, brand, compositeId, odId }) => ({
     brand: relation({ slug: brand })
   }
 });
-const UK = [
-  row({
-    category: "tobacco",
-    brand: "darkside",
-    compositeId: "443-cola",
-    odId: 443
-  }),
-  row({
-    category: "coal",
-    type: "kokosove",
-    brand: "crown",
-    compositeId: "600-coco",
-    odId: 600
-  }),
-  row({
-    category: "hookah",
-    brand: "alpha",
-    compositeId: "legacy-zeus",
-    odId: 700
-  }),
-  row({
-    category: "coal",
-    brand: "crown",
-    compositeId: "800-no-type",
-    odId: 800
-  })
-];
-const RU = [{ attributes: { compositeId: "600-coco" } }];
+const TOBACCO_ROW = row({
+  category: "tobacco",
+  brand: "darkside",
+  compositeId: "443-cola",
+  odId: 443
+});
 
 test("the product number is the leading integer of a short last segment", () => {
   for (const [segment, odId] of [
@@ -118,49 +94,6 @@ test("only product-shaped URLs of a known locale with a product number are parse
   ]) {
     assert.equal(parseProductUrl(pathname), undefined, pathname);
   }
-});
-
-test("the index maps published products by compositeId and by number", () => {
-  const uk = buildProductIndex(UK, UK);
-  assert.deepEqual(lookupProductPath(uk, "443-cola"), TOBACCO);
-  assert.deepEqual(lookupProductPath(uk, "443-old-name"), TOBACCO);
-  assert.deepEqual(lookupProductPath(uk, "443"), TOBACCO);
-  assert.deepEqual(lookupProductPath(uk, "0600-x"), COAL);
-  assert.equal(lookupProductPath(uk, "999-missing"), undefined);
-  assert.equal(lookupProductPath(uk, "no-number"), undefined);
-  // A compositeId that does not start with its own number is still matched exactly.
-  assert.deepEqual(lookupProductPath(uk, "legacy-zeus"), [
-    "hookah",
-    "alpha",
-    "legacy-zeus"
-  ]);
-  assert.deepEqual(lookupProductPath(uk, "700-old"), [
-    "hookah",
-    "alpha",
-    "legacy-zeus"
-  ]);
-  assert.equal(lookupProductPath(uk, "800-no-type"), undefined);
-  assert.equal(uk.byCompositeId.size, 3);
-
-  const ru = buildProductIndex(UK, RU);
-  assert.deepEqual(lookupProductPath(ru, "600-old"), COAL);
-  assert.equal(lookupProductPath(ru, "443-cola"), undefined);
-  assert.equal(lookupProductPath(ru, "443-old"), undefined);
-});
-
-test("index rows without an integer odId are not reachable by number", () => {
-  const rows = [
-    row({ category: "tobacco", brand: "a", compositeId: "11-x", odId: null }),
-    row({ category: "tobacco", brand: "a", compositeId: "12-x", odId: "12" }),
-    row({ category: "tobacco", brand: "a", compositeId: "13-x", odId: 13.5 }),
-    row({ category: "tobacco", brand: "a", compositeId: "14-x" })
-  ];
-  const index = buildProductIndex(rows, rows);
-  assert.equal(index.byOdId.size, 0);
-  for (const id of ["11-old", "12-old", "13-old", "14-old", "13"]) {
-    assert.equal(lookupProductPath(index, id), undefined, id);
-  }
-  assert.deepEqual(lookupProductPath(index, "12-x"), ["tobacco", "a", "12-x"]);
 });
 
 test("only well-formed product paths can become a redirect", () => {
@@ -247,108 +180,257 @@ test("the canonical URL round-trips through the parser without another redirect"
   );
 });
 
-const setUpLookup = () => {
-  const loads = [];
-  const versionReads = [];
-  let version = "v1";
+const setUpLookup = (answer) => {
+  const calls = [];
+  const entries = new Map();
   const lookup = createLoader({
+    "@/lib/catalogProducts": {
+      loadCatalogProducts: () =>
+        assert.fail("A product request read the entire catalog")
+    },
     "@/lib/server": {
       cachedCatalog: async (key, load) => {
-        assert.deepEqual(key, ["product-index-version"]);
-        assert.equal(typeof (await load()), "string");
-        versionReads.push(version);
-        return version;
-      }
-    },
-    "@/lib/catalogProducts": {
-      loadCatalogProducts: async () => {
-        loads.push(version);
-        if (version === "down") throw new Error("Strapi is down");
-        await hooks.duringLoad?.();
-        return { uk: UK, ru: RU };
+        const cacheKey = JSON.stringify(key);
+        if (!entries.has(cacheKey)) entries.set(cacheKey, await load());
+        return entries.get(cacheKey);
+      },
+      fetchCatalogData: async (query, variables, signal) => {
+        const name = query.definitions.find(
+          (d) => d.kind === "OperationDefinition"
+        ).name.value;
+        calls.push({ name, variables });
+        return answer(name, variables, signal);
       }
     }
   })(join(src, "lib/productRoute.ts"));
-  const hooks = {};
-  return {
-    loads,
-    versionReads,
-    hooks,
-    setVersion: (next) => {
-      version = next;
-    },
-    findProductPath: lookup.findProductPath
-  };
+  return { find: lookup.findProductPath, entries, calls };
 };
 
-test("the path lookup keeps the index in memory until the catalog tag drops", async () => {
-  const { loads, versionReads, setVersion, findProductPath } = setUpLookup();
-  const [first, second] = await Promise.all([
-    findProductPath("uk", "443-old"),
-    findProductPath("ru", "600-old")
-  ]);
-  assert.deepEqual(first, TOBACCO);
-  assert.deepEqual(second, COAL);
-  assert.equal(await findProductPath("ru", "443-cola"), undefined);
-  assert.equal(await findProductPath("uk", "999-missing"), undefined);
-  assert.deepEqual(loads, ["v1"]);
-  assert.equal(versionReads.length, 8);
-
-  for (const segment of ["abc", "2147483648-x", `1-${"a".repeat(300)}`]) {
-    assert.equal(await findProductPath("uk", segment), undefined);
-  }
-  assert.equal(versionReads.length, 8);
-
-  setVersion("v2");
-  assert.deepEqual(await findProductPath("uk", "443-cola"), TOBACCO);
-  assert.deepEqual(await findProductPath("uk", "600-coco"), COAL);
-  assert.deepEqual(loads, ["v1", "v2"]);
+const connection = (data) => ({ data });
+const productKey = (compositeId, odId) => ({
+  attributes: { compositeId, odId }
+});
+const pathRows = (rows, published = []) => ({
+  paths: connection(rows),
+  published: connection(published.map((id) => productKey(id)))
 });
 
-test("a failed index build is retried on the next lookup", async () => {
-  const { loads, setVersion, findProductPath } = setUpLookup();
-  setVersion("down");
-  await assert.rejects(findProductPath("uk", "443-old"), /Strapi is down/);
-  await assert.rejects(findProductPath("uk", "443-old"), /Strapi is down/);
-  setVersion("v3");
-  assert.deepEqual(await findProductPath("uk", "443-old"), TOBACCO);
-  assert.deepEqual(loads, ["down", "down", "v3"]);
-});
-
-test("an index built while the catalog changed is thrown away", async () => {
-  const { loads, hooks, setVersion, findProductPath } = setUpLookup();
-  hooks.duringLoad = () => {
-    hooks.duringLoad = undefined;
-    setVersion("v2");
-  };
-  assert.equal(await findProductPath("uk", "443-old"), undefined);
-  assert.deepEqual(await findProductPath("uk", "443-old"), TOBACCO);
-  assert.deepEqual(loads, ["v1", "v2"]);
-  assert.deepEqual(await findProductPath("uk", "443-old"), TOBACCO);
-  assert.deepEqual(loads, ["v1", "v2"]);
-});
-
-test("a lookup with a newer token never joins a rebuild started under an older one", async () => {
-  const { loads, hooks, setVersion, findProductPath } = setUpLookup();
-  let release;
-  const gate = new Promise((resolve) => {
-    release = resolve;
+test("a cold exact route does one filtered lookup and a cached exact route does none", async () => {
+  const { find, calls } = setUpLookup((_name, { ids, limit, translated }) => {
+    assert.deepEqual(ids, ["443-cola"]);
+    assert.equal(limit, 1);
+    assert.equal(translated, false);
+    return pathRows([TOBACCO_ROW]);
   });
-  hooks.duringLoad = () => {
-    hooks.duringLoad = undefined;
-    return gate;
-  };
-  const older = findProductPath("uk", "443-old");
-  await new Promise((resolve) => setImmediate(resolve));
-  setVersion("v2");
-  const newer = findProductPath("uk", "443-old");
-  await new Promise((resolve) => setImmediate(resolve));
-  assert.deepEqual(loads, ["v1", "v2"]);
+  assert.deepEqual(await find("uk", "443-cola"), TOBACCO);
+  assert.deepEqual(await find("uk", "443-cola"), TOBACCO);
+  assert.equal(calls.length, 1);
+});
+
+test("a numeric alias resolves through the effective UK number and a published RU key", async () => {
+  const newOwner = row({
+    category: "coal",
+    type: "kokosove",
+    brand: "crown",
+    compositeId: "443-cola",
+    odId: 600
+  });
+  const { find } = setUpLookup((name, { number, ids, translated }) => {
+    if (name === "GetProductRouteCandidates") {
+      return {
+        candidates: connection(
+          number === 600
+            ? [productKey("600-untranslated"), productKey("443-cola")]
+            : [productKey("443-cola")]
+        )
+      };
+    }
+    assert.equal(translated, true);
+    if (!ids.includes("443-cola")) return pathRows([]);
+    return pathRows(
+      [
+        ...(ids.includes("600-untranslated")
+          ? [productKey("600-untranslated", 600)]
+          : []),
+        newOwner,
+        TOBACCO_ROW
+      ].slice(0, ids.length === 1 ? 1 : undefined),
+      ["443-cola"]
+    );
+  });
+  const path = ["coal", "kokosove", "crown", "443-cola"];
+  assert.deepEqual(await find("ru", "600-old"), path);
+  assert.equal(await find("ru", "443-old"), undefined);
+  assert.deepEqual(await find("ru", "443-cola"), path);
+});
+
+test("only a previously confirmed alias can redirect while the origin is down", async () => {
+  let available = true;
+  const { find } = setUpLookup((name, { ids }) => {
+    if (!available) throw new Error("origin unavailable");
+    if (name === "GetProductRouteCandidates") {
+      return { candidates: connection([productKey("443-cola")]) };
+    }
+    return pathRows(ids.includes("443-cola") ? [TOBACCO_ROW] : []);
+  });
+  assert.deepEqual(await find("uk", "443-yesterday"), TOBACCO);
+  available = false;
+  assert.deepEqual(await find("uk", "443-yesterday"), TOBACCO);
+  assert.deepEqual(await find("uk", "443-cola"), TOBACCO);
+  await assert.rejects(find("uk", "443-unconfirmed"), /origin unavailable/);
+});
+
+test("concurrent cold requests for one URL share the origin request", async () => {
+  const { find, calls } = setUpLookup(async () => {
+    await new Promise((done) => setImmediate(done));
+    return pathRows([TOBACCO_ROW]);
+  });
+  const results = await Promise.all(
+    Array.from({ length: 8 }, () => find("uk", "443-cola"))
+  );
+  assert.deepEqual(results, Array(8).fill(TOBACCO));
+  assert.equal(calls.length, 1);
+});
+
+test("warm numeric redirects still yield to a differently numbered exact product", async () => {
+  const legacy = row({
+    category: "hookah",
+    brand: "alpha",
+    compositeId: "443",
+    odId: 900
+  });
+  const { find, entries } = setUpLookup((name, { ids }) => {
+    if (name === "GetProductRouteCandidates") {
+      return { candidates: connection([productKey("443-cola")]) };
+    }
+    if (ids.includes("443")) return pathRows([legacy]);
+    return pathRows(ids.includes("443-cola") ? [TOBACCO_ROW] : []);
+  });
+  for (let i = 0; i < 50; i++) {
+    assert.deepEqual(await find("uk", `443-old-${i}`), TOBACCO);
+  }
+  assert.deepEqual(await find("uk", "443"), ["hookah", "alpha", "443"]);
+  assert.ok(
+    entries.size < 25,
+    "arbitrary suffixes must not allocate permanent cache keys"
+  );
+});
+
+test("a catalog refresh during a lookup cannot publish the old result to new requests", async () => {
+  const { promise: started, resolve: start } = Promise.withResolvers();
+  const { promise: gate, resolve: release } = Promise.withResolvers();
+  let wait = true;
+  const updated = row({
+    category: "hookah",
+    brand: "ember",
+    compositeId: "443-cola",
+    odId: 443
+  });
+  const { find, entries } = setUpLookup(async () => {
+    if (wait) {
+      start();
+      await gate;
+      return pathRows([TOBACCO_ROW]);
+    }
+    return pathRows([updated]);
+  });
+  const old = find("uk", "443-cola");
+  await started;
+  entries.clear();
+  wait = false;
+  const expected = ["hookah", "ember", "443-cola"];
+  assert.deepEqual(await find("uk", "443-cola"), expected);
   release();
-  assert.equal(await older, undefined);
-  assert.deepEqual(await newer, TOBACCO);
-  assert.deepEqual(await findProductPath("ru", "600-old"), COAL);
-  assert.deepEqual(loads, ["v1", "v2"]);
+  assert.deepEqual(await old, expected);
+  assert.deepEqual(await find("uk", "443-cola"), expected);
+});
+
+test("duplicates filling the candidate page can still yield a definitive absence", async () => {
+  const { find } = setUpLookup((name, { before, withPath }) => {
+    if (name === "GetProductRouteCandidates") {
+      return {
+        candidates: connection(
+          before ? [] : Array(250).fill(productKey("443-cola"))
+        )
+      };
+    }
+    return pathRows(withPath ? [] : [productKey("443-cola", 444)]);
+  });
+  assert.equal(await find("ru", "443-old"), undefined);
+});
+
+test("a RU translation below the first UK candidate page still owns its numeric redirect", async () => {
+  const top = Array.from({ length: 250 }, (_, i) =>
+    productKey(`443-${999 - i}`)
+  );
+  const { find } = setUpLookup((name, { before, ids, withPath }) => {
+    if (name === "GetProductRouteCandidates")
+      return {
+        candidates: connection(before ? [productKey("443-700")] : top),
+        lowest: connection([productKey("443-001")])
+      };
+    if (name === "GetPublishedProductRouteKeys")
+      return { published: connection([productKey("443-002")]) };
+    if (ids.includes("443-002"))
+      return pathRows(
+        [
+          row({
+            category: "tobacco",
+            brand: "darkside",
+            compositeId: "443-002",
+            odId: 443
+          })
+        ],
+        ["443-002"]
+      );
+    return pathRows(
+      withPath
+        ? []
+        : top.map(({ attributes }) => productKey(attributes.compositeId, 443))
+    );
+  });
+  assert.deepEqual(await find("ru", "443-old"), [
+    "tobacco",
+    "darkside",
+    "443-002"
+  ]);
+});
+
+test("two inconclusive windows cannot create a false miss or permanent redirect", async () => {
+  const top = Array.from({ length: 250 }, (_, i) =>
+    productKey(`443-${999 - i}`)
+  );
+  const unrelated = Array.from({ length: 250 }, (_, i) =>
+    productKey(`443-${699 - i}`, 444)
+  );
+  const { find } = setUpLookup((name, { before, withPath }) => {
+    if (name === "GetProductRouteCandidates")
+      return {
+        candidates: connection(before ? [productKey("443-700")] : top),
+        lowest: connection([productKey("443-001")])
+      };
+    if (name === "GetPublishedProductRouteKeys")
+      return { published: connection(unrelated) };
+    return pathRows(withPath ? [] : unrelated);
+  });
+  await assert.rejects(find("ru", "443-old"), /lookup limit/);
+});
+
+test("an origin failure or miss cannot poison the next route lookup", async () => {
+  let recovering = true;
+  const { find, calls } = setUpLookup((name) => {
+    if (recovering) throw new Error("origin unavailable");
+    return name === "GetProductRouteCandidates"
+      ? { candidates: connection([]) }
+      : pathRows([]);
+  });
+  await assert.rejects(find("uk", "443-old"), /origin unavailable/);
+  recovering = false;
+  assert.equal(await find("uk", "443-old"), undefined);
+  const count = calls.length;
+  assert.equal(await find("uk", "443-old"), undefined);
+  assert.ok(calls.length > count);
+  assert.equal(await find("uk", "not-a-number"), undefined);
 });
 
 test("the catalog index shares the sitemap cache entry", () => {
@@ -396,6 +478,23 @@ test("the path endpoint answers JSON for known locales only", async () => {
     ["uk", "443-old"],
     ["ru", "1-none"]
   ]);
+});
+
+test("an unavailable source returns a retryable uncached error", async (t) => {
+  t.mock.method(console, "error", () => {});
+  const { GET } = createLoader({
+    "@/lib/productRoute": {
+      findProductPath: async () => {
+        throw new Error("unavailable");
+      }
+    }
+  })(join(src, "app/api/product-path/[locale]/[compositeId]/route.ts"));
+  const response = await GET(new Request("https://x.example"), {
+    params: { locale: "uk", compositeId: "443-old" }
+  });
+  assert.equal(response.status, 503);
+  assert.match(response.headers.get("cache-control"), /no-store/);
+  assert.deepEqual(await response.json(), { path: null });
 });
 
 const setUpMiddleware = (t, answer) => {

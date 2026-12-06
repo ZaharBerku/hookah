@@ -204,6 +204,15 @@ for (const locale of ["uk", "ru"]) {
     }
     assert.ok(hrefs.includes(`/${locale}/delivery-payment`));
   });
+
+  test(`${locale} main category FAQs link the delivery page`, () => {
+    for (const ns of ["Hookah", "Coal", "Accessory"]) {
+      const hrefs = faqLinks(messages[locale][ns].Main, locale)
+        .filter((part) => typeof part !== "string")
+        .map((part) => part.href);
+      assert.ok(hrefs.includes(`/${locale}/delivery-payment`), ns);
+    }
+  });
 }
 
 test("every coal brand with texts has a known type", () => {

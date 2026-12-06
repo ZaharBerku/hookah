@@ -193,7 +193,7 @@ async function writeProduct(strapi, { trx, onCommit }, context, next) {
     if (state.compatibilityDraftVersion !== undefined) {
       const locale = params.locale ?? await strapi.localization.getDefaultLocale();
       const draft = before.find(row => !row.publishedAt && row.locale === locale);
-      await checkEditorVersion(strapi, context, draft);
+      await checkEditorVersion(strapi, context, draft, before);
     }
   }
   await lockPublicationOwnerSets(strapi, trx, action, params, before);

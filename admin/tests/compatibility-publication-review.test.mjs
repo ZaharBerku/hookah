@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { after, before, describe, test } from "node:test";
 import { loadNativeFormTransforms } from "./support/admin-form.mjs";
 import { SKIP_REASON, adminClient, createTestImage, startStrapi } from "./support/strapi.mjs";
+import routes from "../src/compatibility/canonical-route.js";
 
 const PRODUCT = "api::product.product";
 const SET = "api::compatibility-set.compatibility-set";
@@ -9,6 +10,20 @@ const collection = "/content-manager/collection-types/";
 const setPath = collection + SET + "/";
 const { transformDocument, handleInvisibleAttributes } = loadNativeFormTransforms();
 const versions = (snapshots) => Object.fromEntries(snapshots.map((row) => [row.documentId, row.version]));
+
+test("route diagnostics reject unusable address segments and accept the 200-character limit", () => {
+  const valid = { name: "Plate", compositeId: "104-plate", category: { name: "accessory" }, brand: { slug: "maker" }, type: { slugType: "tray" } };
+  for (const value of ["tray/holder", "tray\\holder", ".", "..", "tray\u001f", "tray\u007f", "a".repeat(201)]) {
+    for (const [field, update] of [["compositeId", value], ["brand", { slug: value }], ["type", { slugType: value }]]) {
+      const row = { ...valid, [field]: update };
+      assert.equal(routes.canonicalRouteProblem(row, row)?.field, field);
+    }
+  }
+  const atLimit = { ...valid, type: { slugType: "a".repeat(200) } };
+  assert.equal(routes.canonicalRouteProblem(atLimit, atLimit), null);
+  const hookah = { ...valid, category: { name: "hookah" }, type: { slugType: "unused/type" } };
+  assert.equal(routes.canonicalRouteProblem(hookah, hookah), null);
+});
 
 describe("reviewing compatible parts before publication", { skip: SKIP_REASON }, () => {
   let strapi, stop, admin, url, restricted, category, brand, image, part, schema, components, token;
@@ -222,6 +237,28 @@ describe("reviewing compatible parts before publication", { skip: SKIP_REASON },
     await products().update({ documentId: part.documentId, locale: "ru", status: "published", data: { brand } });
     assert.deepEqual((await details()).routeIssues, []);
     assert.deepEqual(await onSite("ru"), [part.compositeId]);
+    const accessory = await strapi.documents("api::category.category").create({ status: "published", data: { name: "accessory" } });
+    const types = strapi.documents("api::type.type");
+    const type = await types.create({ status: "published", locale: "uk", data: { name: "Tray", slugType: "tray" } });
+    await types.update({ documentId: type.documentId, status: "published", locale: "ru", data: { name: "Tray RU", slugType: "tray" } });
+    const locales = ["uk", "ru"];
+    const typePath = collection + "api::type.type/" + type.documentId + "/actions/publish?locale=";
+    for (const locale of locales) {
+      await products().update({ documentId: part.documentId, locale, status: "published", data: { category: accessory.documentId, type: type.documentId } });
+    }
+    assert.deepEqual((await details()).routeIssues, []);
+    for (const locale of locales) {
+      const saved = await admin("POST", typePath + locale, { slugType: "tray/holder" });
+      assert.equal(saved.status, 200, JSON.stringify(saved.body));
+    }
+    const issues = locales.map(locale => ({ locale, reason: "invalidRouteType" }));
+    assert.deepEqual((await details()).routeIssues, issues);
+    assert.deepEqual((await details(restricted)).routeIssues, [{ locale: "ru", reason: "routeUnavailable" }]);
+    assert.deepEqual((await admin("GET", "/compatibility/search?kind=products&q=" + part.odId)).body.data.results[0].routeIssues, issues);
+    for (const locale of locales) assert.deepEqual(await onSite(locale), []);
+    for (const locale of locales) assert.equal((await admin("POST", typePath + locale, { slugType: "tray" })).status, 200);
+    assert.deepEqual((await details()).routeIssues, []);
+    for (const locale of locales) assert.deepEqual(await onSite(locale), [part.compositeId]);
     await products().unpublish({ documentId: part.documentId, locale: "uk" });
     assert.deepEqual((await details()).routeIssues, [{ locale: "ru", reason: "noUkPublication" }]);
     assert.deepEqual(await onSite("ru"), []);

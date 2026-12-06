@@ -29,6 +29,16 @@
       }
     }
   },
+  "indexes": [
+    {
+      "name": "products_route_composite_idx",
+      "columns": ["locale", "composite_id", "id"]
+    },
+    {
+      "name": "products_route_number_idx",
+      "columns": ["od_id", "locale", "composite_id", "id"]
+    }
+  ],
   "attributes": {
     "likes": {
       "pluginOptions": {

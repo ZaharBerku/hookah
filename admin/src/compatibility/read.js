@@ -2,10 +2,10 @@
 
 const { PRODUCT, SET, MAX_ITEMS, eligibleProduct, eligiblePair } = require("./rules");
 
-async function readPublishedParts(strapi, documentId, locale) {
-  if (!documentId || !["uk", "ru"].includes(locale)) return [];
-  const source = await strapi.documents(PRODUCT).findOne({
-    documentId,
+async function readPublishedParts(strapi, sourceFilter, locale) {
+  if (!sourceFilter || !["uk", "ru"].includes(locale)) return [];
+  const source = await strapi.documents(PRODUCT).findFirst({
+    filters: typeof sourceFilter === "string" ? { documentId: sourceFilter } : sourceFilter,
     locale,
     status: "published",
     fields: ["compatibilitySetRef", "odId"],

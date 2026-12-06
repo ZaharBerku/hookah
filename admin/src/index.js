@@ -34,6 +34,7 @@ module.exports = {
     const extensionService = strapi.plugin("graphql").service("extension");
 
     extensionService.shadowCRUD(SET).disable();
+    extensionService.use(require("./compatibility/graphql")(strapi));
     extensionService.use(({ nexus }) => ({
       types: [
         nexus.objectType({

@@ -1155,6 +1155,71 @@ describe("compatible parts on PostgreSQL", { skip: SKIP_REASON }, () => {
     assert.equal((await sets().findOne({ documentId: set.documentId, status: "published" })).name, latest.name);
   });
 
+  test("the storefront query returns published route fields and fit through a read token", async () => {
+    const token = await strapi.service("admin::api-token").create({
+      name: "Parts reader", type: "read-only", lifespan: null,
+    });
+    const owner = await createProduct("Fixture owner");
+    const part = await createProduct("Fixture mount", "hookah", 0);
+    const brand = await strapi.documents("api::brand.brand").create({
+      status: "published", data: { name: "Fixture brand", slug: "fixture-brand" },
+    });
+    await products().update({
+      documentId: part.documentId, status: "published", data: { brand: brand.documentId },
+    });
+    await translate(part);
+    await products().update({
+      documentId: part.documentId, locale: "ru", status: "published", data: { brand: brand.documentId },
+    });
+    await translate(owner, "accessory");
+    const set = await sets().create({
+      status: "published", data: { name: "Private evidence", items: [item(part)] },
+    });
+    await assign(owner, set);
+    await products().publish({ documentId: owner.documentId, locale: "uk" });
+    const fields = "name fit inStock imageUrl compositeId category brandSlug typeSlug";
+    const query = async (locale, selection = fields, key = token.accessKey) => {
+      const response = await fetch(url + "/graphql", {
+        method: "POST",
+        headers: { "content-type": "application/json", ...(key && { authorization: "Bearer " + key }) },
+        body: JSON.stringify({
+          query: `query($id: String!, $locale: I18NLocaleCode!) {
+            compatibleParts(compositeId: $id, locale: $locale) { ${selection} }
+          }`,
+          variables: { id: owner.compositeId, locale },
+        }),
+      });
+      return response.json();
+    };
+    for (const locale of ["uk", "ru"]) {
+      const result = await query(locale);
+      assert.deepEqual(result.errors, undefined);
+      assert.deepEqual(result.data.compatibleParts, [{
+        name: locale === "uk" ? part.name : part.name + " RU",
+        fit: "32 mm", inStock: false, imageUrl: image.url, compositeId: part.compositeId,
+        category: "hookah", brandSlug: brand.slug, typeSlug: null,
+      }]);
+    }
+    assert.ok((await query("uk", fields, "")).errors);
+    const privateFields = ["verificationNote", "targetDocumentId", "compatibilitySetRef", "items"];
+    const invalid = await query("uk", privateFields.join(" "));
+    for (const field of privateFields) {
+      assert.ok(invalid.errors.some(({ message }) => message.includes('Cannot query field "' + field + '"')));
+    }
+    const translatedPart = await products().findOne({
+      documentId: part.documentId, status: "published", locale: "ru",
+    });
+    await strapi.db.query(PRODUCT).update({
+      where: { id: translatedPart.id }, data: { compositeId: part.compositeId + "-legacy" },
+    });
+    assert.deepEqual((await query("ru")).data.compatibleParts, []);
+    await strapi.db.query(PRODUCT).update({
+      where: { id: translatedPart.id }, data: { compositeId: part.compositeId },
+    });
+    await products().unpublish({ documentId: part.documentId, locale: "uk" });
+    assert.deepEqual((await query("ru")).data.compatibleParts, []);
+  });
+
   test("owner lookup is indexed and editorial sets have no content API", async () => {
     const indexes = await strapi.db.connection("pg_indexes").where({ tablename: "products" });
     assert.ok(indexes.some(({ indexdef }) => indexdef.includes("(compatibility_set_ref)")));

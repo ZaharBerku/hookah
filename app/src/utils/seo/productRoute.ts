@@ -1,4 +1,4 @@
-import { getProductPath } from "@/utils/seo/productPath";
+import { encodePathSegments, getProductPath } from "@/utils/seo/productPath";
 
 const MAX_OD_ID = 2 ** 31 - 1;
 const MAX_SEGMENT_LENGTH = 200;
@@ -57,7 +57,7 @@ export const isProductPath = (path: unknown): path is string[] =>
   path.every(isSafeSegment);
 
 export const productUrl = (locale: string, path: string[]) =>
-  `/${[locale, ...path].map(encodeURIComponent).join("/")}`;
+  `/${encodePathSegments([locale, ...path])}`;
 
 export const productPathApiUrl = (locale: string, compositeId: string) =>
   `${PRODUCT_PATH_API}/${locale}/${encodeURIComponent(compositeId)}`;

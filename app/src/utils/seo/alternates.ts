@@ -1,3 +1,5 @@
+import { encodePathSegments } from "./productPath";
+
 const DEFAULT_BASE_URL = "https://hookahstore.com.ua";
 const LOCALES = ["uk", "ru"] as const;
 const DEFAULT_LOCALE = "uk";
@@ -12,11 +14,18 @@ const localeUrl = (locale: Locale, path: string, page: number) =>
     page > 1 ? `?page=${page}` : ""
   }`;
 
-export const buildAlternates = (locale: string, path: string, page = 1) => {
+export const buildAlternates = (
+  locale: string,
+  path: string | readonly string[],
+  page = 1
+) => {
   const current = LOCALES.includes(locale as Locale)
     ? (locale as Locale)
     : DEFAULT_LOCALE;
-  const cleanPath = path.replace(/^\/+|\/+$/g, "");
+  const cleanPath =
+    typeof path === "string"
+      ? path.replace(/^\/+|\/+$/g, "")
+      : encodePathSegments(path);
   return {
     canonical: localeUrl(current, cleanPath, page),
     languages: {

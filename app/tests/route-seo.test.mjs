@@ -163,6 +163,29 @@ test("robots allows noindex routes and their queries while blocking other querie
   assert.equal(canCrawl("/500"), false);
 });
 
+test("a part with a reserved character in its type has the same canonical URL as its storefront link", async () => {
+  const products = [fixture("accessory", "tray-series#2?finish=50%")];
+  const page = loadProduct("accessory", products);
+  const sitemap = load("app/sitemapProducts.ts").default(products);
+  const { getProductPath, getProductHref } = load("utils/seo/productPath.ts");
+  const { productUrl } = load("utils/seo/productRoute.ts");
+  const path = getProductPath(products[0].attributes);
+  const { baseUrl } = load("utils/seo/alternates.ts");
+  for (const locale of ["uk", "ru"]) {
+    const expected = productUrl(locale, path);
+    const absolute = baseUrl() + expected;
+    const metadata = await page.generateMetadata(args("accessory", locale));
+    assert.equal(metadata.alternates.canonical, absolute);
+    assert.equal(metadata.alternates.languages[locale], absolute);
+    assert.equal(metadata.openGraph.url, absolute);
+    assert.ok(sitemap.some(entry => entry.url === absolute));
+    assert.equal("/" + locale + getProductHref(products[0].attributes), expected);
+    const layout = await page.default(args("accessory", locale));
+    assert.equal(layout.props.children[0].props.structuredData.offers.url, absolute);
+    assert.equal(layout.props.children[1].props.items.at(-1).path, expected);
+  }
+});
+
 for (const [category, type] of [
   ["accessory", "chasha"],
   ["coal", "kokosove"]

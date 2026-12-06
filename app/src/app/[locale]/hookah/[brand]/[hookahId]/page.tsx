@@ -49,7 +49,7 @@ export default async function HookahProduct({
   );
   const brandName = product.brand?.data?.attributes?.name;
   const [, slugBrand, id] = path;
-  const productUrl = `${process.env.NEXT_PUBLIC_BASE_URL}/${locale}/${path.join("/")}`;
+  const productUrl = buildAlternates(locale, path).canonical;
   const jsonLd = buildProductJsonLd({
     product,
     locale,
@@ -101,6 +101,7 @@ export async function generateMetadata({
   const path = getProductPath(product);
   if (path?.[0] !== "hookah") notFound();
   const image = replaceS3WithCDN(product.previewImage?.data?.attributes?.url);
+  const alternates = buildAlternates(locale, path);
   const t = await getTranslations({
     locale,
     namespace: "Hookah.Product.Metadata"
@@ -111,7 +112,7 @@ export async function generateMetadata({
       product,
       t("description", { name: product.name })
     ),
-    alternates: buildAlternates(locale, path.join("/")),
+    alternates,
     openGraph: {
       title: t("title", { name: product.name }),
       description: productMetaDescription(
@@ -131,7 +132,7 @@ export async function generateMetadata({
           ]
         : [],
       type: "website",
-      url: `${process.env.NEXT_PUBLIC_BASE_URL}/${locale}/${path.join("/")}`,
+      url: alternates.canonical,
       locale: locale === "uk" ? "uk_UA" : "ru_UA"
     }
   };

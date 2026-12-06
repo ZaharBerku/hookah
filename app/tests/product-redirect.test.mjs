@@ -621,8 +621,8 @@ test("a failed path lookup answers 503 without logging the requested URL", async
   });
   const handler = createLoader({
     "@/lib/productRoute": {
-      findProductPath: async () => {
-        throw new Error("Strapi is down");
+      findProductPath: async (_locale, compositeId) => {
+        throw new Error("Upstream lookup failed for " + compositeId);
       }
     }
   })(join(src, "app/api/product-path/[locale]/[compositeId]/route.ts"));
@@ -631,12 +631,7 @@ test("a failed path lookup answers 503 without logging the requested URL", async
   });
   assert.equal(response.status, 503);
   assert.deepEqual(await response.json(), { path: null });
-  assert.equal(logged.length, 1);
-  assert.doesNotMatch(
-    JSON.stringify(logged.map(([message]) => message)),
-    /secret-probe/
-  );
-  assert.doesNotMatch(String(logged[0][1]?.message), /secret-probe/);
+  assert.deepEqual(logged, [["Product path lookup failed"]]);
 });
 
 const setUpMiddleware = (t, answer) => {

@@ -15,9 +15,8 @@ export async function GET(
   try {
     const path = await findProductPath(locale, compositeId, request.signal);
     return NextResponse.json({ path: path ?? null });
-  } catch (error) {
-    if (!request.signal.aborted)
-      console.error("Product path lookup failed", error);
+  } catch {
+    if (!request.signal.aborted) console.error("Product path lookup failed");
     return NextResponse.json({ path: null }, { status: 503 });
   }
 }

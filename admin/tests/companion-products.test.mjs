@@ -342,18 +342,23 @@ describe("companion products on PostgreSQL", { skip: SKIP_REASON }, () => {
   test("the companion picker finds Swipe mixes and compatibility pickers do not", async () => {
     const swipe = await createProduct("Swipe Picker Mix", "tobacco");
     const tongs = await createProduct("Swipe Picker Tongs");
-    const found = async (params) => {
+    const search = async (params) => {
       const response = await admin("GET", "/compatibility/search?kind=products&locale=uk&q=Swipe%20Picker" + params);
       assert.equal(response.status, 200, JSON.stringify(response.body));
-      return response.body.data.results.map((row) => row.documentId).sort();
+      return response.body.data.results;
     };
-    assert.deepEqual(await found("&context=companion"), [swipe.documentId, tongs.documentId].sort());
-    assert.deepEqual(await found(""), [tongs.documentId]);
+    const companionRows = await search("&context=companion");
+    assert.deepEqual(companionRows.map((row) => row.documentId).sort(), [swipe.documentId, tongs.documentId].sort());
+    for (const row of companionRows) assert.deepEqual(row.routeIssues, [], row.name);
+    const compatibilityRows = await search("");
+    assert.deepEqual(compatibilityRows.map((row) => row.documentId), [tongs.documentId]);
+    assert.deepEqual(compatibilityRows[0].routeIssues, []);
     const selected = (params) =>
       admin("GET", "/compatibility/selected?kind=products&locale=uk&id=" + swipe.documentId + params);
     const card = (await selected("&context=companion")).body.data;
     assert.equal(card?.documentId, swipe.documentId);
     assert.equal(card.name, "Swipe Picker Mix");
+    assert.deepEqual(card.routeIssues, []);
     assert.equal((await selected("")).body.data, null);
   });
 

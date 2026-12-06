@@ -40,7 +40,8 @@ async function editorReader(strapi, state, model, { companion = false } = {}) {
   }
   const can = (row, field) => checker.can.read(row, field);
   const categories = companion ? COMPANION_TYPES : GROUP_TYPES;
-  const visible = (row) => row && can(row, "name") && (!product || categories.includes(row.category?.name));
+  const eligible = (row) => categories.includes(row?.category?.name);
+  const visible = (row) => row && can(row, "name") && (!product || eligible(row));
   const base = product ? {
     category: { fields: ["name"] },
     previewImage: { fields: ["url"] },
@@ -98,7 +99,7 @@ async function editorReader(strapi, state, model, { companion = false } = {}) {
       for (const [locale, targets] of [["uk", uk], ["ru", ru]]) {
         const target = targets.get(card.documentId);
         if (!target) continue;
-        const problem = canonicalRouteProblem(target, ukRoute);
+        const problem = canonicalRouteProblem(target, ukRoute, eligible);
         if (!problem) continue;
         routeIssues.push({ locale, reason: visibleReason(problem, target, ukRoute) });
       }

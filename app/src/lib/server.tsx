@@ -3,7 +3,10 @@ import { setContext } from "@apollo/client/link/context";
 import { type DocumentNode, print } from "graphql";
 import { unstable_cache } from "next/cache";
 
-import { CATALOG_CACHE_TAG, CATALOG_CACHE_VERSION } from "@/lib/catalogCache";
+import {
+  CATALOG_CACHE_TAG,
+  CATALOG_CACHE_VERSION
+} from "@/lib/catalogCacheKeys";
 import { getLocale } from "@/utils/helpers";
 
 const STRAPI_URL = process.env.STRAPI_URL || "http://127.0.0.1:1337";

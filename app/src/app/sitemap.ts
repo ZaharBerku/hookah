@@ -1,6 +1,7 @@
 import { MetadataRoute } from "next";
 
-import { loadCatalogProducts } from "@/lib/catalogProducts";
+import { fetchSitemapProducts } from "@/lib/catalogProducts";
+import { readSitemap } from "@/lib/sitemapSnapshot";
 import { loadArticleSitemap } from "@/utils/seo/articleSitemap";
 import { INFO_PAGES } from "@/utils/seo/infoPages";
 import { buildLastmodIndex, listingEntry } from "@/utils/seo/sitemapLastmod";
@@ -10,14 +11,26 @@ import sitemapProducts from "./sitemapProducts";
 import sitemapTypes from "./sitemapTypes";
 
 export const dynamic = "force-dynamic";
+export const maxDuration = 60;
 
 const CATEGORIES = ["hookah", "tobacco", "coal", "accessory"];
 
-export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
-  const [{ uk, ru }, articles] = await Promise.all([
-    loadCatalogProducts(),
-    loadArticleSitemap()
-  ]);
+const fetchSitemapSources = async () => {
+  const controller = new AbortController();
+  const timeout = setTimeout(() => controller.abort(), 50_000);
+  try {
+    return await Promise.all([
+      fetchSitemapProducts(controller.signal),
+      loadArticleSitemap(controller.signal)
+    ]);
+  } finally {
+    clearTimeout(timeout);
+    controller.abort();
+  }
+};
+
+const generateSitemap = async (): Promise<MetadataRoute.Sitemap> => {
+  const [{ uk, ru }, articles] = await fetchSitemapSources();
   const ruUpdatedAt = new Map(
     ru.map(({ attributes }) => [attributes.compositeId, attributes.updatedAt])
   );
@@ -45,4 +58,8 @@ export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
     ...sitemapTypes(index, products),
     ...articles
   ];
+};
+
+export default function sitemap() {
+  return readSitemap(generateSitemap);
 }

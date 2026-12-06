@@ -1,6 +1,6 @@
 import type { MetadataRoute } from "next";
 
-import { listArticleSitemapSafe } from "@/lib/articles";
+import { fetchArticleSitemap } from "@/lib/articles";
 import type {
   ArticleLocale,
   ArticleSitemapRow
@@ -59,7 +59,11 @@ export const buildArticleSitemap = (
   });
 };
 
-export const loadArticleSitemap = async (): Promise<ArticleSitemapEntry[]> => {
-  const [uk, ru] = await Promise.all(LOCALES.map(listArticleSitemapSafe));
+export const loadArticleSitemap = async (
+  signal: AbortSignal
+): Promise<ArticleSitemapEntry[]> => {
+  const [uk, ru] = await Promise.all(
+    LOCALES.map((locale) => fetchArticleSitemap(locale, signal))
+  );
   return buildArticleSitemap({ uk, ru });
 };

@@ -68,9 +68,16 @@ async function validateAssignment(strapi, trx, ref, owners) {
 async function writeSet(strapi, trx, { action, params }, next) {
   if (params.documentId) await lockSet(strapi, trx, params.documentId);
   const state = strapi.requestContext.get()?.state;
-  const previous = state?.compatibilityEditor && params.documentId && action === "update"
-    ? await strapi.documents(SET).findOne({ documentId: params.documentId, populate: ["items"] }) : null;
-  if (previous) checkEditorVersion(strapi, previous);
+  const readDraft = state?.compatibilityEditor && params.documentId &&
+    (action === "update" || (action === "publish" && state.compatibilityDraftVersion));
+  const previous = readDraft
+    ? await strapi.documents(SET).findOne({
+        documentId: params.documentId,
+        status: "draft",
+        ...(action === "update" ? { populate: ["items"] } : { fields: ["updatedAt"] }),
+      })
+    : null;
+  if (readDraft) checkEditorVersion(strapi, SET, params.documentId, previous);
   const result = await next();
   if (action === "delete" || action === "unpublish") return result;
   const entry = result?.entries ? result.entries[0] : result;
@@ -151,12 +158,15 @@ function changedPair(row, before) {
   );
 }
 
-function checkEditorVersion(strapi, draft) {
+function checkEditorVersion(strapi, model, documentId, draft) {
   const ctx = strapi.requestContext.get();
   const expected = ctx?.state.compatibilityDraftVersion;
-  if (expected && new Date(draft.updatedAt).toISOString() !== expected) {
+  if (!expected || ctx.params.model !== model || ctx.params.id !== documentId) return;
+  if (!draft || new Date(draft.updatedAt).toISOString() !== expected) {
     ctx.throw(409, "The draft has changed. Reload the entry and review your changes.");
   }
+  // Content Manager can save and publish the same locked draft in one transaction.
+  delete ctx.state.compatibilityDraftVersion;
 }
 
 async function writeProduct(strapi, trx, { action, params }, next) {
@@ -173,10 +183,10 @@ async function writeProduct(strapi, trx, { action, params }, next) {
   const state = strapi.requestContext.get()?.state;
   if (state?.compatibilityEditor) {
     await checkProductAction(strapi, state, { action, params }, before);
-    if (action === "update" && state.compatibilityDraftVersion && params.data?.compatibilitySetRef !== undefined) {
+    if (state.compatibilityDraftVersion && (action === "update" || action === "publish")) {
       const locale = params.locale ?? await strapi.localization.getDefaultLocale();
       const draft = before.find(row => !row.publishedAt && row.locale === locale);
-      if (draft && draft.compatibilitySetRef !== params.data.compatibilitySetRef) checkEditorVersion(strapi, draft);
+      checkEditorVersion(strapi, PRODUCT, params.documentId, draft);
     }
   }
   const result = await next();

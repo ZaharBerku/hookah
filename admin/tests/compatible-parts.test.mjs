@@ -1075,6 +1075,54 @@ describe("compatible parts on PostgreSQL", { skip: SKIP_REASON }, () => {
     assert.equal((await sets().findOne({ documentId: set.documentId })).name, "Current");
   });
 
+  test("saving the same set from an older product form preserves the newer product title", async () => {
+    const target = await createProduct("Mount");
+    const set = await sets().create({ data: { name: "Mounts", items: [item(target)] } });
+    const owner = await createProduct("Original product title");
+    const path = cm + PRODUCT + "/" + owner.documentId;
+    const opened = (await admin("GET", path + "?locale=uk")).body.data;
+    const choice = { locale: "uk", compatibilitySetRef: set.documentId, compatibilityDraftVersion: opened.updatedAt };
+    assert.equal((await admin("PUT", path, { ...choice, name: "Current product title" })).status, 200);
+    const stale = await admin("PUT", path, { ...choice, name: opened.name });
+    assert.equal(stale.status, 409);
+    const current = (await admin("GET", path + "?locale=uk")).body.data;
+    assert.equal(current.name, "Current product title");
+    const published = await admin("POST", path + "/actions/publish", {
+      ...choice, compatibilityDraftVersion: current.updatedAt,
+    });
+    assert.equal(published.status, 200, JSON.stringify(published.body));
+    assert.equal(published.body.data.name, current.name);
+    assert.equal(published.body.data.compatibilitySetRef, set.documentId);
+  });
+
+  test("a publisher publishes only the set revision they have read", async () => {
+    const roles = strapi.service("admin::role");
+    const full = await roles.getSuperAdmin();
+    const role = await roles.create({ name: "Compatibility publisher" });
+    const grants = await strapi.db.query("admin::permission").findMany({
+      where: { role: full.id, subject: SET, action: { $in: [
+        "plugin::content-manager.explorer.read", "plugin::content-manager.explorer.publish",
+      ] } },
+    });
+    await roles.assignPermissions(role.id, grants.map(({ action, subject, properties, conditions }) => ({
+      action, subject, properties, conditions,
+    })));
+    const publisher = await adminClient(strapi, url, { role: role.id });
+    const target = await createProduct("Replacement mount");
+    const set = await sets().create({ data: { name: "First reviewed edition", items: [item(target)] } });
+    const path = cm + SET + "/" + set.documentId;
+    const opened = (await publisher("GET", path)).body.data;
+    const revised = await admin("PUT", path, { name: "Revised edition" });
+    assert.equal(revised.status, 200);
+    const publish = (stamp) => publisher("POST", path + "/actions/publish", { compatibilityDraftVersion: stamp });
+    assert.equal((await publish(opened.updatedAt)).status, 409);
+    assert.equal(await sets().findOne({ documentId: set.documentId, status: "published" }), null);
+    const latest = (await publisher("GET", path)).body.data;
+    assert.equal(latest.name, "Revised edition");
+    assert.equal((await publish(latest.updatedAt)).status, 200);
+    assert.equal((await sets().findOne({ documentId: set.documentId, status: "published" })).name, latest.name);
+  });
+
   test("owner lookup is indexed and editorial sets have no content API", async () => {
     const indexes = await strapi.db.connection("pg_indexes").where({ tablename: "products" });
     assert.ok(indexes.some(({ indexdef }) => indexdef.includes("(compatibility_set_ref)")));

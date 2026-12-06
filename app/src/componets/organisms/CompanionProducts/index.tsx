@@ -9,7 +9,7 @@ import { calculeteAmountWithDiscount } from "@/utils/helpers/calculeteAmountWith
 interface CompanionProductsProps {
   compositeId: string;
   locale: "uk" | "ru";
-  exclude?: string[];
+  exclude?: string[] | Promise<string[]>;
 }
 
 export async function CompanionProducts({
@@ -17,10 +17,11 @@ export async function CompanionProducts({
   locale,
   exclude = []
 }: CompanionProductsProps) {
-  const companions = selectCompanions(
-    await loadCompanionProducts(compositeId, locale),
+  const [loaded, excluded] = await Promise.all([
+    loadCompanionProducts(compositeId, locale),
     exclude
-  );
+  ]);
+  const companions = selectCompanions(loaded, excluded);
   if (!companions.length) return null;
   const t = await getTranslations({ locale });
   return (

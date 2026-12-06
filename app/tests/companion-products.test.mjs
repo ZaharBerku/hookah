@@ -118,8 +118,14 @@ test("messages have both locales", () => {
 
 const ROUTE = `${src}app/api/companions/[locale]/[compositeId]/route.ts`;
 
-const loadRoute = ({ parts = [], companions = [], asked = [] } = {}) =>
+const loadRoute = ({
+  parts = [],
+  companions = [],
+  asked = [],
+  clientIp = () => "203.0.113.1"
+} = {}) =>
   createLoader({
+    "@/utils/helpers/getClientIp": { getClientIp: () => clientIp() },
     "@/lib/compatibleParts": {
       loadCompatibleParts: async (...args) => {
         asked.push(["parts", ...args]);
@@ -260,4 +266,20 @@ test("route sends no-store for an empty answer", async () => {
   assert.equal(response.status, 200);
   assert.equal(response.headers.get("cache-control"), "no-store");
   assert.deepEqual(await response.json(), { items: [] });
+});
+
+test("route rate limits each client before asking the CMS", async () => {
+  const asked = [];
+  let ip = "203.0.113.7";
+  const { GET } = loadRoute({ asked, clientIp: () => ip });
+  for (let index = 0; index < 60; index++) {
+    assert.equal((await callRoute(GET, "uk", `${index + 1}-x`)).status, 200);
+  }
+  const callsBefore = asked.length;
+  const limited = await callRoute(GET, "uk", "999-x");
+  assert.equal(limited.status, 429);
+  assert.ok(Number(limited.headers.get("retry-after")) > 0);
+  assert.equal(asked.length, callsBefore);
+  ip = "203.0.113.8";
+  assert.equal((await callRoute(GET, "uk", "999-x")).status, 200);
 });

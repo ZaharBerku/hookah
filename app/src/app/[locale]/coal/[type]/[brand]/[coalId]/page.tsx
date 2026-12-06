@@ -73,9 +73,8 @@ export default async function CoalProduct({
     url: productUrl
   });
 
-  const compatibleParts = await loadCompatibleParts(
-    product.compositeId,
-    locale
+  const compatibleIds = loadCompatibleParts(product.compositeId, locale).then(
+    (parts) => parts.map((part) => part.compositeId)
   );
   return (
     <>
@@ -98,7 +97,7 @@ export default async function CoalProduct({
             <CompanionProducts
               compositeId={product.compositeId}
               locale={locale}
-              exclude={compatibleParts.map((part) => part.compositeId)}
+              exclude={compatibleIds}
             />
           </>
         }

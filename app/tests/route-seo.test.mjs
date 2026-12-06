@@ -337,7 +337,9 @@ test("product pages render without a preview image or gallery", async () => {
       } else {
         const [parts, companions] = slot.props.children;
         assert.deepEqual(parts.props, ids);
-        assert.deepEqual(companions.props, { ...ids, exclude: ["9-ring"] });
+        const { exclude, ...rest } = companions.props;
+        assert.deepEqual(rest, ids);
+        assert.deepEqual(await exclude, ["9-ring"]);
       }
       assert.equal(structuredData.image, undefined);
       assert.doesNotMatch(JSON.stringify(structuredData), /"image"/);

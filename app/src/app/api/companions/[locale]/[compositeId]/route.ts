@@ -2,11 +2,14 @@ import { NextResponse } from "next/server";
 
 import { type Companion, loadCompanionProducts } from "@/lib/companionProducts";
 import { loadCompatibleParts } from "@/lib/compatibleParts";
+import { createRateLimiter } from "@/lib/rateLimit";
+import { getClientIp } from "@/utils/helpers/getClientIp";
 import { isSupportedLocale, parseOdId } from "@/utils/seo/productRoute";
 
 export const dynamic = "force-dynamic";
 
 const MAX_ITEMS = 8;
+const rateLimiter = createRateLimiter({ limit: 60, windowMs: 10 * 60 * 1000 });
 
 export async function GET(
   _request: Request,
@@ -16,6 +19,16 @@ export async function GET(
   const sourceOdId = parseOdId(compositeId);
   if (!isSupportedLocale(locale) || sourceOdId === undefined) {
     return NextResponse.json({ items: [] }, { status: 400 });
+  }
+  const limit = rateLimiter.check(getClientIp());
+  if (!limit.allowed) {
+    return NextResponse.json(
+      { error: "Too many requests" },
+      {
+        status: 429,
+        headers: { "Retry-After": String(limit.retryAfterSeconds) }
+      }
+    );
   }
   const lang = locale as "uk" | "ru";
   const [parts, companions] = await Promise.all([

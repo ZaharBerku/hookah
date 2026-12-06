@@ -949,6 +949,132 @@ describe("compatible parts on PostgreSQL", { skip: SKIP_REASON }, () => {
     assert.doesNotMatch(JSON.stringify(uk), /"locale":"ru"/);
   });
 
+  test("editor searches and atomic draft assignments preserve live rows and reject stale previews", async () => {
+    const source = await createProduct("Editor source");
+    const one = await createProduct("Editor blue"), two = await createProduct("Editor green");
+    await translate(two, "accessory");
+    const set = await sets().create({ data: { name: "Editor set", items: [item(source)] } });
+    const previous = await sets().create({ data: { name: "Previous" } });
+    await assign(two, previous);
+    const read = async path => {
+      const result = await admin("GET", "/compatibility/" + path);
+      assert.equal(result.status, 200, JSON.stringify(result));
+      return result.body.data;
+    };
+    const search = await read("search?kind=products&locale=uk&q=" + one.odId);
+    assert.deepEqual(search.results.map(r => r.documentId), [one.documentId]);
+    assert.equal(search.results[0].sku, one.odId);
+    assert.ok(search.results[0].image);
+    assert.equal((await read("selected?kind=sets&id=" + set.documentId)).parts[0].documentId, source.documentId);
+    const body = { set: set.documentId, locale: "uk", source: source.documentId,
+      rows: [one, two].map(({ documentId }) => ({ documentId })) };
+    const post = (path, rows) => admin("POST", "/compatibility/" + path, { ...body, rows });
+    const preview = async () => {
+      const reply = await post("preview", body.rows);
+      assert.equal(reply.status, 200, JSON.stringify(reply));
+      return reply.body.data;
+    };
+    let rows = await preview();
+    assert.equal(rows[1].overwrite, true);
+    assert.equal((await post("apply", rows.map(row => ({ ...row, overwrite: false })))).status, 409);
+    assert.equal((await products().findOne({ documentId: one.documentId })).compatibilitySetRef, null);
+    await products().update({ documentId: two.documentId, locale: "ru", data: { descriptions: "Pending text" } });
+    assert.equal((await post("apply", rows)).status, 409);
+    rows = await preview();
+    for (let n = 0; n < 2; n++) assert.equal((await post("apply", rows)).status, 200);
+    const draft = await products().findOne({ documentId: two.documentId, locale: "ru" });
+    assert.equal(draft.descriptions, "Pending text");
+    assert.equal(draft.compatibilitySetRef, set.documentId);
+    assert.equal(draft.numberOf, two.numberOf);
+    assert.equal((await products().findOne({ documentId: two.documentId, status: "published" })).compatibilitySetRef, null);
+    assert.deepEqual(await read("usage?id=" + set.documentId), []);
+    await products().publish({ documentId: two.documentId, locale: "uk" });
+    assert.deepEqual((await read("usage?id=" + set.documentId)).map(r => r.documentId), [two.documentId]);
+  });
+
+  test("variant suggestions require an unambiguous model and group in the current locale", async () => {
+    const model = await strapi.documents("api::accessory.accessory").create({ data: { name: "Model" } });
+    await strapi.documents("api::accessory.accessory").update({ documentId: model.documentId, locale: "ru", data: { name: "Model RU" } });
+    const other = await strapi.documents("api::accessory.accessory").create({ data: { name: "Other model" } });
+    const attach = (product, target, locale = "uk") => products().update({
+      documentId: product.documentId, locale,
+      data: { product: [{ __component: "products.accessory", accessory: target.documentId }] },
+    });
+    const source = await attach(await createProduct("Group base"), model);
+    const variant = await attach(await createProduct("Group variant"), model);
+    await translate(source, "accessory");
+    await translate(variant, "accessory");
+    await attach(source, model, "ru");
+    await attach(variant, model, "ru");
+    const ids = async (locale, q = "") => {
+      const reply = await admin("GET", "/compatibility/variants?source=" + source.documentId + "&locale=" + locale + "&q=" + q);
+      assert.equal(reply.status, 200, JSON.stringify(reply));
+      return reply.body.data.results.map(row => row.documentId);
+    };
+    assert.deepEqual(await ids("uk"), [variant.documentId]);
+    assert.deepEqual(await ids("ru"), [variant.documentId]);
+    const collision = await attach(await createProduct("Separate model"), other);
+    await strapi.db.query(PRODUCT).updateMany({
+      where: { documentId: collision.documentId, locale: "uk", publishedAt: null },
+      data: { productOdId: source.productOdId },
+    });
+    assert.deepEqual(await ids("uk"), []);
+    assert.deepEqual(await ids("ru"), [variant.documentId]);
+    assert.deepEqual(await ids("uk", String(variant.odId)), [variant.documentId]);
+  });
+
+  test("editor lookups and native and bulk writes respect field and translation grants", async () => {
+    const role = await strapi.db.query("admin::role").findOne({ where: { code: "strapi-editor" } });
+    const manager = strapi.db.query("admin::permission");
+    const grants = await manager.findMany({ where: { role: role.id, subject: PRODUCT } });
+    const one = await createProduct("Restricted picker");
+    await translate(one, "accessory");
+    const source = await createProduct("Restricted source");
+    const set = await sets().create({ data: { name: "Restricted set" } });
+    const data = { source: source.documentId, locale: "uk", set: set.documentId, rows: [{ documentId: one.documentId }] };
+    try {
+      for (const grant of grants.filter(p => p.properties?.fields)) {
+        const fields = grant.action.endsWith(".read") ? ["name", "compatibilitySetRef"] : grant.properties.fields;
+        await manager.update({ where: { id: grant.id }, data: { properties: { ...grant.properties, locales: ["uk"], fields } } });
+      }
+      const limited = await adminClient(strapi, url, { role: role.id });
+      const search = await limited("GET", "/compatibility/search?kind=products&locale=uk&q=Restricted%20picker");
+      assert.equal(search.status, 200, JSON.stringify(search));
+      assert.equal(search.body.data.results[0].sku, null);
+      assert.equal(search.body.data.results[0].image, null);
+      const bySku = await limited("GET", "/compatibility/search?q=" + one.odId);
+      assert.deepEqual(bySku.body.data.results, []);
+      const invisible = await limited("GET", "/compatibility/selected?locale=ru&id=" + one.documentId);
+      assert.equal(invisible.body.data, null);
+      const preview = await admin("POST", "/compatibility/preview", data);
+      assert.equal(preview.status, 200);
+      const apply = await limited("POST", "/compatibility/apply", { ...data, rows: preview.body.data });
+      assert.equal(apply.status, 403, JSON.stringify(apply));
+      const single = await limited("PUT", cm + PRODUCT + "/" + one.documentId,
+        { locale: "uk", name: "Blocked", compatibilitySetRef: set.documentId });
+      assert.equal(single.status, 403, JSON.stringify(single));
+      assert.equal((await products().findOne({ documentId: one.documentId })).name, one.name);
+    } finally {
+      for (const grant of grants.filter(p => p.properties?.fields))
+        await manager.update({ where: { id: grant.id }, data: { properties: grant.properties } });
+    }
+  });
+
+  test("native editor rejects an obsolete set revision and an obsolete owner assignment", async () => {
+    const set = await sets().create({ data: { name: "First edition" } });
+    const owner = await createProduct("Versioned owner");
+    const revision = new Date(owner.updatedAt).toISOString();
+    await products().update({ documentId: owner.documentId, data: { descriptions: "Concurrent edit" } });
+    const result = await admin("PUT", cm + PRODUCT + "/" + owner.documentId,
+      { locale: "uk", compatibilitySetRef: set.documentId, compatibilityDraftVersion: revision });
+    assert.equal(result.status, 409, JSON.stringify(result));
+    await sets().update({ documentId: set.documentId, data: { name: "Current" } });
+    const stale = await admin("PUT", cm + SET + "/" + set.documentId,
+      { name: "Stale", compatibilityDraftVersion: new Date(set.updatedAt).toISOString() });
+    assert.equal(stale.status, 409, JSON.stringify(stale));
+    assert.equal((await sets().findOne({ documentId: set.documentId })).name, "Current");
+  });
+
   test("owner lookup is indexed and editorial sets have no content API", async () => {
     const indexes = await strapi.db.connection("pg_indexes").where({ tablename: "products" });
     assert.ok(indexes.some(({ indexdef }) => indexdef.includes("(compatibility_set_ref)")));

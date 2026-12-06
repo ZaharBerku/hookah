@@ -4,6 +4,8 @@ const { errors } = require("@strapi/utils");
 const { PRODUCT, SET, MAX_ITEMS, eligibleProduct, eligiblePair } = require("./rules");
 const { lockDocumentRows, isBusyError, busyError } = require("../api/product/utils/stock");
 
+const { checkProductAction, checkPartAccess } = require("./editor-permissions");
+
 const writes = new Set(["create", "update", "clone", "publish", "discardDraft"]);
 const productFields = {
   select: ["documentId", "locale", "odId", "compatibilitySetRef", "publishedAt", "updatedAt"],
@@ -65,6 +67,10 @@ async function validateAssignment(strapi, trx, ref, owners) {
 
 async function writeSet(strapi, trx, { action, params }, next) {
   if (params.documentId) await lockSet(strapi, trx, params.documentId);
+  const state = strapi.requestContext.get()?.state;
+  const previous = state?.compatibilityEditor && params.documentId && action === "update"
+    ? await strapi.documents(SET).findOne({ documentId: params.documentId, populate: ["items"] }) : null;
+  if (previous) checkEditorVersion(strapi, previous);
   const result = await next();
   if (action === "delete" || action === "unpublish") return result;
   const entry = result?.entries ? result.entries[0] : result;
@@ -74,7 +80,13 @@ async function writeSet(strapi, trx, { action, params }, next) {
     ...productFields,
   });
   const set = await strapi.db.query(SET).findOne({ where: { id: entry.id }, populate: ["items"] });
-  if (set) await validateSet(strapi, set, owners);
+  if (set) {
+    await validateSet(strapi, set, owners);
+    if (state?.compatibilityEditor && ["update", "clone", "create"].includes(action)) {
+      const known = new Set(previous?.items?.map(item => item.targetDocumentId));
+      await checkPartAccess(strapi, state, set.items.filter(item => !known.has(item.targetDocumentId)));
+    }
+  }
   return result;
 }
 
@@ -139,6 +151,14 @@ function changedPair(row, before) {
   );
 }
 
+function checkEditorVersion(strapi, draft) {
+  const ctx = strapi.requestContext.get();
+  const expected = ctx?.state.compatibilityDraftVersion;
+  if (expected && new Date(draft.updatedAt).toISOString() !== expected) {
+    ctx.throw(409, "The draft has changed. Reload the entry and review your changes.");
+  }
+}
+
 async function writeProduct(strapi, trx, { action, params }, next) {
   if (params.data?.compatibilitySetRef === "") params.data.compatibilitySetRef = null;
   let before = [];
@@ -149,6 +169,15 @@ async function writeProduct(strapi, trx, { action, params }, next) {
   if (action === "clone") {
     params.data ??= {};
     params.data.compatibilitySetRef ??= null;
+  }
+  const state = strapi.requestContext.get()?.state;
+  if (state?.compatibilityEditor) {
+    await checkProductAction(strapi, state, { action, params }, before);
+    if (action === "update" && state.compatibilityDraftVersion && params.data?.compatibilitySetRef !== undefined) {
+      const locale = params.locale ?? await strapi.localization.getDefaultLocale();
+      const draft = before.find(row => !row.publishedAt && row.locale === locale);
+      if (draft && draft.compatibilitySetRef !== params.data.compatibilitySetRef) checkEditorVersion(strapi, draft);
+    }
   }
   const result = await next();
   if (!result?.documentId) return result;
@@ -184,4 +213,4 @@ const compatibilityMiddleware = (strapi) => async (context, next) => {
   }
 };
 
-module.exports = { compatibilityMiddleware };
+module.exports = { compatibilityMiddleware, lockSet, validateAssignment, productVersions };

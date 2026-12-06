@@ -14,6 +14,7 @@ const { registerMediaUploadMcpTool } = require("./media/mcp-upload-tool");
 
 const { compatibilityMiddleware } = require("./compatibility/document-middleware");
 const { registerCatalogAssignmentInput } = require("./compatibility/catalog-mcp");
+const { registerEditorRoutes } = require("./compatibility/editor-routes");
 const { SET } = require("./compatibility/rules");
 
 const PRODUCT_UPDATE_AUTH = { scope: ["api::product.product.update"] };
@@ -62,6 +63,7 @@ module.exports = {
   },
   async bootstrap({ strapi }) {
     registerStorefrontRefreshRoute(strapi);
+    registerEditorRoutes(strapi);
     await fillMissingStockBase(strapi);
   },
 };

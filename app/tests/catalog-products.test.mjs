@@ -16,7 +16,7 @@ const setUp = ({ total = 25, pageSize = 2, answer } = {}) => {
   const { loadCatalogProducts, loadTobaccoBrandProducts } = createLoader({
     "@/lib/server": {
       cachedCatalog: async (key, load) => {
-        const value = await load();
+        const value = await load(new AbortController().signal);
         cached.push(value);
         return value;
       },

@@ -6,9 +6,14 @@ import {
 } from "@apollo/client";
 import { setContext } from "@apollo/client/link/context";
 import { type DocumentNode, print } from "graphql";
-import { unstable_cache } from "next/cache";
 
-import { CATALOG_CACHE_TAG, CATALOG_CACHE_VERSION } from "@/lib/catalogCache";
+import {
+  type CatalogReadOptions,
+  catalogRead,
+  currentFillRevision,
+  productPageTag,
+  productScope
+} from "@/lib/catalogRead";
 import { CATALOG_GRAPHQL_PATH, fetchCatalog } from "@/lib/catalogTransport";
 import { waitForRead } from "@/lib/withTimeout";
 import { getLocale } from "@/utils/helpers";
@@ -40,19 +45,32 @@ const catalogClient = new ApolloClient({
   }
 });
 
+// Apollo shares identical in-flight queries regardless of headers, so a fill for one publication
+// must not join a fill for another; the reader already shares fills per publication.
+const fillContext = () => {
+  const revision = currentFillRevision();
+  return revision
+    ? {
+        queryDeduplication: false,
+        headers: { "x-catalog-revision": revision }
+      }
+    : undefined;
+};
+
 const queryCatalog = async (
   query: DocumentNode,
   variables: Record<string, unknown>,
   signal?: AbortSignal
 ) => {
-  if (!signal) return catalogClient.query({ query, variables });
+  const context = fillContext();
+  if (!signal) return catalogClient.query({ query, variables, context });
   signal.throwIfAborted();
   let subscription: { unsubscribe(): void } | undefined;
   try {
     // Unsubscribing the last observer cancels Apollo's shared HTTP request.
     const read = new Promise<ApolloQueryResult<any>>((resolve, reject) => {
       subscription = catalogClient
-        .watchQuery({ query, variables, fetchPolicy: "no-cache" })
+        .watchQuery({ query, variables, fetchPolicy: "no-cache", context })
         .subscribe({ next: resolve, error: reject });
     });
     return await waitForRead(read, signal);
@@ -73,66 +91,55 @@ export const fetchCatalogData = async (
   return data;
 };
 
-const CACHE_OPTIONS = { revalidate: false as const, tags: [CATALOG_CACHE_TAG] };
+type ReadSettings = Pick<
+  CatalogReadOptions<any>,
+  "scopes" | "pageTags" | "signal" | "storeWhen"
+>;
 
-// Production invalidations do not refresh the Preview Data Cache.
-const previewDeployment =
-  process.env.VERCEL_ENV === "preview"
-    ? process.env.VERCEL_DEPLOYMENT_ID ??
-      process.env.VERCEL_URL ??
-      process.env.VERCEL_GIT_COMMIT_SHA
-    : undefined;
-
-const cacheKey = (parts: string[]) => [
-  CATALOG_CACHE_VERSION,
-  STRAPI_URL,
-  ...(previewDeployment ? ["preview", previewDeployment] : []),
-  ...parts
-];
-
-// unstable_cache also keys on the callback's source, which minification makes
-// different in every route bundle; a fixed source lets all routes share one entry.
-const catalogCache = <T,>(key: string[], load: () => Promise<T>) =>
-  unstable_cache(
-    Object.assign(() => load(), { toString: () => "strapi-catalog" }),
-    [JSON.stringify(cacheKey(key))],
-    CACHE_OPTIONS
-  )();
-
-// unstable_cache stores only resolved values, so a failed request is never cached.
+// The reader stores only resolved values, so a failed request is never cached.
 export const cachedQuery = async ({
   query,
   variables = {},
-  signal
+  ...settings
 }: {
   query: DocumentNode;
   variables?: Record<string, unknown>;
-  signal?: AbortSignal;
-}) => {
-  const data = await catalogCache(
-    [print(query), JSON.stringify(variables)],
-    () => fetchCatalogData(query, variables, signal)
-  );
+} & ReadSettings) => {
+  const data = await catalogRead({
+    ...settings,
+    key: [print(query), JSON.stringify(variables)],
+    load: (signal) => fetchCatalogData(query, variables, signal)
+  });
   return { data, loading: false };
 };
 
-// One cache entry for a result assembled from several uncached requests.
-export const cachedCatalog = <T,>(key: string[], load: () => Promise<T>) =>
-  catalogCache(key, load);
+// A product read by its URL id: refreshed with that product, stored as missing only once it existed.
+export const productReadSettings = (compositeId: string): ReadSettings => {
+  const scope = productScope(compositeId);
+  return {
+    scopes: scope ? [scope] : [],
+    pageTags: scope ? [productPageTag(scope.product)] : [],
+    storeWhen: (data) => (data?.products?.data?.length ? "store" : "known")
+  };
+};
+
+// One cache entry for a result assembled from several requests.
+export const cachedCatalog = <T,>(
+  key: string[],
+  load: (signal: AbortSignal) => Promise<T>,
+  settings: ReadSettings = {}
+) => catalogRead<T>({ ...settings, key, load });
 
 export const getCachedQuery = ({
   params,
-  query,
   variables,
-  signal
+  ...rest
 }: {
   params: { locale: "uk" | "ru" };
   query: DocumentNode;
   variables?: Record<string, unknown>;
-  signal?: AbortSignal;
-}) =>
+} & ReadSettings) =>
   cachedQuery({
-    query,
-    signal,
+    ...rest,
     variables: { locale: getLocale(params), ...variables }
   });

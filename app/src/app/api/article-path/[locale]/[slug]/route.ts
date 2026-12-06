@@ -4,6 +4,7 @@ import { findArticleRedirect } from "@/lib/articles";
 import { isArticleSlug } from "@/utils/seo/articleRoute";
 
 export const dynamic = "force-dynamic";
+export const maxDuration = 30;
 
 export async function GET(
   request: Request,

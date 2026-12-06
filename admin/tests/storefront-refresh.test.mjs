@@ -9,9 +9,11 @@ import { adminClient, startStrapi } from "./support/strapi.mjs";
 const require = createRequire(import.meta.url);
 const {
   ERRORS,
+  createStorefrontNotifier,
   refreshStorefront,
-  refreshStorefrontCoalesced,
+  stopStorefrontNotifier,
 } = require("../src/storefront/refresh.js");
+const { readCatalogState } = require("../src/storefront/catalog-state.js");
 const { TOOL_NAME, registerStorefrontMcpTool } = require("../src/storefront/mcp-tool.js");
 
 const SECRET = "test-revalidate-secret";
@@ -28,11 +30,14 @@ const startStub = async () => {
   };
   let onRequest = () => {};
   const server = createServer(async (request, response) => {
+    let text = "";
+    for await (const chunk of request) text += chunk;
     const entry = {
       method: request.method,
       path: request.url,
       authorization: request.headers.authorization,
     };
+    Object.defineProperty(entry, "body", { value: text ? JSON.parse(text) : undefined });
     requests.push(entry);
     try {
       await onRequest(entry);
@@ -191,74 +196,227 @@ describe("refreshStorefront", () => {
     });
   });
 
-  test("sequential calls each reach the storefront", async () => {
-    const strapi = configured();
-    await refreshStorefrontCoalesced(strapi);
-    await refreshStorefrontCoalesced(strapi);
-    assert.equal(stub.requests.length, 2);
-  });
-
-  test("a burst runs the current refresh plus one that starts after it", async () => {
-    const strapi = configured();
-    const timeline = [];
-    stub.onRequest(async () => {
-      timeline.push(["start", stub.requests.length]);
-      await sleep(80);
-      timeline.push(["end", stub.requests.length]);
+  test("a change list travels as a JSON body", async () => {
+    const result = await refreshStorefront(configured(), {
+      body: { revision: 7, products: [{ odId: 12, compositeId: "12-coal" }] },
     });
-    const first = refreshStorefrontCoalesced(strapi);
-    await sleep(10);
-    const burst = Array.from({ length: 5 }, () => refreshStorefrontCoalesced(strapi));
-    const results = await Promise.all([first, ...burst]);
-    assert.equal(stub.requests.length, 2);
-    assert.deepEqual(timeline, [
-      ["start", 1],
-      ["end", 1],
-      ["start", 2],
-      ["end", 2],
+    assert.equal(result.ok, true);
+    assert.deepEqual(stub.requests[0].body, {
+      revision: 7,
+      products: [{ odId: 12, compositeId: "12-coal" }],
+    });
+    await refreshStorefront(configured());
+    assert.equal(stub.requests[1].body, undefined);
+  });
+});
+
+describe("createStorefrontNotifier", () => {
+  const OK = { ok: true, status: 200, revalidatedAt: "2026-12-06T10:00:00.000Z" };
+
+  const harness = ({ deliverWith = () => OK, publishWith } = {}) => {
+    let revision = 0;
+    const published = [];
+    const delivered = [];
+    const timers = [];
+    const logs = [];
+    let gate = null;
+    const notifier = createStorefrontNotifier({
+      publish: async (change) => {
+        if (publishWith) await publishWith(change);
+        revision += 1;
+        published.push({ revision, change });
+        return { scope: change, state: { revision, epoch: "e" } };
+      },
+      deliver: async (body) => {
+        delivered.push(body);
+        if (gate) await gate.promise;
+        return deliverWith(body);
+      },
+      log: (message) => logs.push(message),
+      retryDelaysMs: [10, 20],
+      settleDelayMs: 50,
+      setTimer: (callback, delay) => {
+        const timer = { callback, delay, cleared: false };
+        timers.push(timer);
+        return timer;
+      },
+      clearTimer: (timer) => {
+        timer.cleared = true;
+      },
+    });
+    return {
+      notifier,
+      published,
+      delivered,
+      logs,
+      timers,
+      hold() {
+        gate = Promise.withResolvers();
+      },
+      release() {
+        gate?.resolve();
+        gate = null;
+      },
+      async fire(delay) {
+        const timer = timers.find((item) => item.delay === delay && !item.cleared && !item.fired);
+        assert.ok(timer, `no pending ${delay} ms timer`);
+        timer.fired = true;
+        timer.callback();
+        await sleep(5);
+      },
+      pending: () => timers.filter((item) => !item.cleared && !item.fired).map((item) => item.delay),
+    };
+  };
+
+  const product = (odId) => ({ odId, compositeId: `${odId}-item` });
+
+  test("sequential changes each publish and reach the storefront", async () => {
+    const h = harness();
+    assert.deepEqual(await h.notifier.notify({ products: [product(1)] }), OK);
+    assert.deepEqual(await h.notifier.notify({ all: true }), OK);
+    assert.deepEqual(h.delivered, [
+      { revision: 1, epoch: "e", products: [product(1)] },
+      { revision: 2, epoch: "e", all: true },
     ]);
-    for (const result of results) {
-      assert.deepEqual(result, { ok: true, status: 200, revalidatedAt: "2026-12-01T10:00:00.000Z" });
-    }
-    assert.ok(burst.every((promise) => promise === burst[0]));
-
-    await refreshStorefrontCoalesced(strapi);
-    assert.equal(stub.requests.length, 3);
   });
 
-  test("a call made during the follow-up refresh gets another one after it", async () => {
-    const strapi = configured();
-    stub.onRequest(() => sleep(60));
-    const first = refreshStorefrontCoalesced(strapi);
-    await sleep(10);
-    const second = refreshStorefrontCoalesced(strapi);
+  test("changes during a delivery merge into one follow-up that covers every caller", async () => {
+    const h = harness();
+    h.hold();
+    const first = h.notifier.notify({ products: [product(1)] });
+    await sleep(5);
+    const burst = [
+      h.notifier.notify({ products: [product(2), product(3)] }),
+      h.notifier.notify({ products: [product(3), product(4)] }),
+      h.notifier.notify({ products: [product(2)] }),
+    ];
+    assert.equal(h.delivered.length, 1);
+    h.release();
+    const results = await Promise.all([first, ...burst]);
+    assert.ok(results.every((result) => result.ok));
+    assert.deepEqual(h.delivered, [
+      { revision: 1, epoch: "e", products: [product(1)] },
+      { revision: 2, epoch: "e", products: [product(2), product(3), product(4)] },
+    ]);
+    assert.equal(h.published.length, 2);
+  });
+
+  test("a full refresh absorbs targeted changes and a later targeted change stays targeted", async () => {
+    const h = harness();
+    h.hold();
+    const first = h.notifier.notify({ products: [product(1)] });
+    await sleep(5);
+    const merged = [h.notifier.notify({ products: [product(2)] }), h.notifier.notify({ all: true })];
+    h.release();
+    await Promise.all([first, ...merged]);
+    await h.notifier.notify({ products: [product(5)] });
+    assert.deepEqual(h.delivered, [
+      { revision: 1, epoch: "e", products: [product(1)] },
+      { revision: 2, epoch: "e", all: true },
+      { revision: 3, epoch: "e", products: [product(5)] },
+    ]);
+  });
+
+  test("a change made during the follow-up gets another delivery after it", async () => {
+    const h = harness();
+    h.hold();
+    const first = h.notifier.notify({ products: [product(1)] });
+    await sleep(5);
+    const second = h.notifier.notify({ products: [product(2)] });
+    h.release();
     await first;
-    await sleep(10);
-    const third = refreshStorefrontCoalesced(strapi);
-    assert.notEqual(third, second);
+    h.hold();
+    await sleep(5);
+    const third = h.notifier.notify({ products: [product(3)] });
+    h.release();
     await Promise.all([second, third]);
-    assert.equal(stub.requests.length, 3);
+    assert.deepEqual(
+      h.delivered.map(({ revision }) => revision),
+      [1, 2, 3]
+    );
   });
 
-  test("a failing refresh in flight does not block the follow-up", async () => {
-    const strapi = configured();
-    let calls = 0;
-    stub.onRequest(() => sleep(50));
-    stub.respondWith((_request, response) => {
-      calls += 1;
-      response.writeHead(calls === 1 ? 500 : 200, { "content-type": "application/json" });
-      response.end(JSON.stringify({ revalidatedAt: "2026-12-01T11:00:00.000Z" }));
+  test("a failed delivery is sent again with the same revision on a bounded backoff", async () => {
+    let failures = 3;
+    const h = harness({
+      deliverWith: () => (failures-- > 0 ? { ok: false, status: 502, error: ERRORS.badStatus } : OK),
     });
-    const first = refreshStorefrontCoalesced(strapi);
-    await sleep(10);
-    const second = refreshStorefrontCoalesced(strapi);
-    assert.deepEqual(await first, { ok: false, status: 500, error: ERRORS.badStatus });
-    assert.deepEqual(await second, {
-      ok: true,
-      status: 200,
-      revalidatedAt: "2026-12-01T11:00:00.000Z",
+    const result = await h.notifier.notify({ products: [product(1)] });
+    assert.deepEqual(result, { ok: false, status: 502, error: ERRORS.badStatus });
+    assert.deepEqual(h.pending(), [10]);
+    await h.fire(10);
+    assert.deepEqual(h.pending(), [20]);
+    await h.fire(20);
+    assert.deepEqual(h.pending(), []);
+    assert.match(h.logs.at(-1), /retries are exhausted/);
+    assert.deepEqual(
+      h.delivered.map(({ revision }) => revision),
+      [1, 1, 1]
+    );
+    assert.equal(h.published.length, 1);
+
+    const next = await h.notifier.notify({ products: [product(2)] });
+    assert.deepEqual(next, OK);
+    assert.deepEqual(h.delivered.at(-1), { revision: 2, epoch: "e", products: [product(1), product(2)] });
+    assert.deepEqual(h.pending(), [50]);
+  });
+
+  test("a failed publication keeps the change for the next attempt", async () => {
+    let fail = true;
+    const h = harness({
+      publishWith: async () => {
+        if (fail) throw new Error("database is down");
+      },
     });
-    assert.equal(stub.requests.length, 2);
+    const result = await h.notifier.notify({ products: [product(1)] });
+    assert.deepEqual(result, { ok: false, status: null, error: ERRORS.publishFailed });
+    assert.match(h.logs[0], /publication failed: database is down/);
+    assert.equal(h.delivered.length, 0);
+    fail = false;
+    await h.fire(10);
+    assert.deepEqual(h.delivered, [{ revision: 1, epoch: "e", products: [product(1)] }]);
+  });
+
+  test("an authorization failure waits for the next change instead of retrying", async () => {
+    let status = 401;
+    const h = harness({
+      deliverWith: () =>
+        status === 401 ? { ok: false, status, error: ERRORS.unauthorized } : OK,
+    });
+    await h.notifier.notify({ products: [product(1)] });
+    assert.deepEqual(h.pending(), []);
+    status = 200;
+    await h.notifier.notify({ products: [product(2)] });
+    assert.deepEqual(h.delivered.at(-1), { revision: 2, epoch: "e", products: [product(1), product(2)] });
+  });
+
+  test("one settle pass repeats the delivered scopes once", async () => {
+    const h = harness();
+    await h.notifier.notify({ products: [product(1)] });
+    await h.notifier.notify({ products: [product(2)] });
+    assert.deepEqual(h.pending(), [50]);
+    await h.fire(50);
+    assert.deepEqual(h.delivered.at(-1), {
+      revision: 2,
+      epoch: "e",
+      products: [product(1), product(2)],
+      settle: true,
+    });
+    assert.deepEqual(h.pending(), []);
+    assert.equal(h.published.length, 2);
+  });
+
+  test("stopping clears timers and answers waiting callers", async () => {
+    const h = harness({ deliverWith: () => ({ ok: false, status: null, error: ERRORS.timeout }) });
+    await h.notifier.notify({ all: true });
+    assert.deepEqual(h.pending(), [10]);
+    h.notifier.stop();
+    assert.deepEqual(h.pending(), []);
+    assert.deepEqual(await h.notifier.notify({ all: true }), {
+      ok: false,
+      status: null,
+      error: ERRORS.notConfigured,
+    });
   });
 });
 
@@ -343,7 +501,10 @@ describe("storefront refresh in a running Strapi", () => {
     admin = await adminClient(strapi, app.url);
   });
   beforeEach(() => stub.reset());
-  afterEach(() => strapi.db.settleTransactionHooks());
+  afterEach(async () => {
+    await strapi.db.settleTransactionHooks();
+    stopStorefrontNotifier(strapi);
+  });
   after(async () => {
     await app?.stop();
     await stub?.close();
@@ -404,7 +565,8 @@ describe("storefront refresh in a running Strapi", () => {
       assert.equal(stub.requests.length, 0);
     });
 
-    test("refreshes the storefront for a super admin", async () => {
+    test("refreshes the whole storefront for a super admin", async () => {
+      const before = await readCatalogState(strapi);
       const { status, body } = await admin("POST", "/storefront/refresh");
       assert.equal(status, 200);
       assert.deepEqual(body, {
@@ -413,6 +575,14 @@ describe("storefront refresh in a running Strapi", () => {
       assert.deepEqual(stub.requests, [
         { method: "POST", path: "/api/revalidate", authorization: `Bearer ${SECRET}` },
       ]);
+      const after = await readCatalogState(strapi);
+      assert.equal(after.revision, before.revision + 1);
+      assert.deepEqual(stub.requests[0].body, {
+        revision: after.revision,
+        epoch: after.epoch,
+        all: true,
+      });
+      assert.equal(after.all[0][0], after.revision);
     });
 
     test("reports a storefront failure in the body, not as an admin 401", async () => {
@@ -444,6 +614,29 @@ describe("storefront refresh in a running Strapi", () => {
       await settled();
       assert.equal(stub.requests.length, 1);
       assert.deepEqual(seen, [{ id: order.id, reserved: true, stock: [1, 1, 1, 1] }]);
+      const state = await readCatalogState(strapi);
+      assert.deepEqual(stub.requests[0].body, {
+        revision: state.revision,
+        epoch: state.epoch,
+        products: [{ odId: coal.odId, compositeId: coal.compositeId }],
+      });
+      assert.equal(state.lists[0][0], state.revision);
+      assert.equal(state.products[coal.odId % state.buckets][0][0], state.revision);
+    });
+
+    test("an order line kept under a historical number refreshes the product that moved", async () => {
+      const coal = await f.catalog.coal();
+      await settled();
+      stub.reset();
+      const historical = `${coal.odId + 7000}-renamed`;
+      await f.products().where("document_id", coal.documentId).update({ composite_id: historical });
+      await f.createOrder([{ compositeId: historical, quantity: 1 }]);
+      await settled();
+      assert.deepEqual(stub.requests[0].body.products, [{ odId: coal.odId, compositeId: historical }]);
+      const state = await readCatalogState(strapi);
+      for (const number of [coal.odId, coal.odId + 7000]) {
+        assert.equal(state.products[number % state.buckets][0][0], state.revision, String(number));
+      }
     });
 
     test("no refresh when a create fails, reserves nothing or is rolled back", async () => {
@@ -562,6 +755,9 @@ describe("storefront refresh in a running Strapi", () => {
       await settled();
       assert.equal(stub.requests.length, 1);
       assert.deepEqual(seen, [{ status: CANCELLED, stock: [2, 2, 2, 2] }]);
+      assert.deepEqual(stub.requests[0].body.products, [
+        { odId: coal.odId, compositeId: coal.compositeId },
+      ]);
 
       await f.updateOrder(order, { orderStatus: CANCELLED });
       await f.updateOrder(order, { address: "New address" });
@@ -707,6 +903,103 @@ describe("storefront refresh in a running Strapi", () => {
         assert.ok(reply.error || reply.result?.isError, JSON.stringify(reply));
       }
       assert.equal(stub.requests.length, 0);
+    });
+  });
+
+  describe("catalog publication state", () => {
+    const tokenOfType = async (type, permissions) =>
+      (
+        await strapi.service("admin::api-token-content-api").create({
+          name: `state ${randomUUID()}`,
+          description: "",
+          type,
+          lifespan: null,
+          ...(permissions && { permissions }),
+        })
+      ).accessKey;
+
+    const getState = (authorization) =>
+      fetch(`${app.url}/api/storefront/catalog-state`, {
+        headers: authorization ? { authorization } : {},
+      });
+
+    const publish = (body, authorization = `Bearer ${SECRET}`) =>
+      fetch(`${app.url}/api/storefront/catalog-publications`, {
+        method: "POST",
+        headers: { "content-type": "application/json", ...(authorization && { authorization }) },
+        body: JSON.stringify(body),
+      });
+
+    test("only API tokens that can read products see the state", async () => {
+      assert.ok([401, 403].includes((await getState()).status));
+      const user = await strapi.db.query("plugin::users-permissions.user").create({
+        data: { username: `u-${randomUUID()}`, email: `${randomUUID()}@example.com`, confirmed: true },
+      });
+      const jwt = strapi.plugin("users-permissions").service("jwt").issue({ id: user.id });
+      assert.ok([401, 403].includes((await getState(`Bearer ${jwt}`)).status));
+      const unrelated = await tokenOfType("custom", ["api::brand.brand.find"]);
+      assert.equal((await getState(`Bearer ${unrelated}`)).status, 403);
+
+      for (const token of [
+        await tokenOfType("read-only"),
+        await tokenOfType("custom", ["api::product.product.find"]),
+      ]) {
+        const response = await getState(`Bearer ${token}`);
+        assert.equal(response.status, 200);
+        assert.equal(response.headers.get("cache-control"), "no-store");
+        const state = await response.json();
+        assert.deepEqual(state, await readCatalogState(strapi));
+        assert.equal(typeof state.epoch, "string");
+        assert.equal(state.buckets, 64);
+        assert.match(state.publishedAt, /Z$/);
+      }
+    });
+
+    test("the storefront publishes with the shared refresh secret only", async () => {
+      for (const authorization of [null, "Bearer wrong", SECRET, `Basic ${SECRET}`]) {
+        const response = await publish({ all: true }, authorization);
+        assert.equal(response.status, 401, String(authorization));
+      }
+      const before = await readCatalogState(strapi);
+      const response = await publish({ products: [{ odId: 70, compositeId: "135-moved" }] });
+      assert.equal(response.status, 200);
+      const { scope, state } = await response.json();
+      assert.deepEqual(scope, { products: [{ odId: 70, compositeId: "135-moved" }] });
+      assert.equal(state.revision, before.revision + 1);
+      assert.deepEqual(state.all, before.all);
+      assert.equal(state.lists[0][0], state.revision);
+      assert.equal(state.products[70 % 64][0][0], state.revision);
+      assert.equal(state.products[135 % 64][0][0], state.revision);
+      assert.equal(stub.requests.length, 0);
+
+      const many = Array.from({ length: 201 }, (_, index) => ({ odId: index + 1 }));
+      const full = await (await publish({ products: many })).json();
+      assert.deepEqual(full.scope, { all: true });
+      const empty = await (await publish({})).json();
+      assert.deepEqual(empty.scope, { all: true });
+      assert.equal(empty.state.all[0][0], empty.state.revision);
+      assert.equal(empty.state.all.length, 3);
+    });
+
+    test("concurrent publications get distinct consecutive revisions", async () => {
+      const { publishCatalog } = require("../src/storefront/catalog-state.js");
+      const before = await readCatalogState(strapi);
+      const results = await Promise.all(
+        Array.from({ length: 12 }, (_, index) => publishCatalog(strapi, { products: [{ odId: index + 1 }] }))
+      );
+      const revisions = results.map(({ state }) => state.revision).sort((a, b) => a - b);
+      assert.deepEqual(
+        revisions,
+        Array.from({ length: 12 }, (_, index) => before.revision + index + 1)
+      );
+      const tokens = new Set(results.map(({ state }) => state.lists[0][1]));
+      assert.equal(tokens.size, 12);
+      const after = await readCatalogState(strapi);
+      assert.equal(after.revision, before.revision + 12);
+      assert.deepEqual(
+        after.lists.map(([revision]) => revision),
+        [after.revision, after.revision - 1, after.revision - 2]
+      );
     });
   });
 });

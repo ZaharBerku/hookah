@@ -68,16 +68,25 @@ export const loadTobaccoBrandProducts = (
   brand: string,
   signal?: AbortSignal
 ) =>
-  cachedCatalog([print(GET_TOBACCO_BRAND_VARIANTS_QUERY), locale, brand], () =>
-    fetchAllPages(GET_TOBACCO_BRAND_VARIANTS_QUERY, { locale, brand }, signal)
+  cachedCatalog(
+    [print(GET_TOBACCO_BRAND_VARIANTS_QUERY), locale, brand],
+    (loadSignal) =>
+      fetchAllPages(
+        GET_TOBACCO_BRAND_VARIANTS_QUERY,
+        { locale, brand },
+        loadSignal
+      ),
+    { signal, storeWhen: (rows) => (rows.length ? "store" : "known") }
   );
 
 // Both locales come from one cache entry, so every page is from the same moment.
 export const loadCatalogProducts = () =>
   cachedCatalog(
     [print(GET_SITEMAP_PRODUCTS_QUERY), print(GET_SITEMAP_TRANSLATIONS_QUERY)],
-    async () => {
+    async (signal) => {
       const controller = new AbortController();
+      const stop = () => controller.abort(signal.reason);
+      signal.addEventListener("abort", stop, { once: true });
       try {
         const [uk, ru] = await Promise.all([
           fetchAllPages(GET_SITEMAP_PRODUCTS_QUERY, {}, controller.signal),
@@ -88,6 +97,7 @@ export const loadCatalogProducts = () =>
         }
         return { uk, ru };
       } finally {
+        signal.removeEventListener("abort", stop);
         controller.abort();
       }
     }

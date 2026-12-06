@@ -1,8 +1,12 @@
 import { GET_PRODUCT_ROUTE_QUERY } from "@/query/productRoute";
-import { print } from "graphql";
 
-import { cachedCatalog, fetchCatalogData } from "@/lib/server";
-import { waitForRead, withReadDeadline } from "@/lib/withTimeout";
+import {
+  type CatalogScope,
+  type ReadAtLoad,
+  catalogRead
+} from "@/lib/catalogRead";
+import { fetchCatalogData } from "@/lib/server";
+import { withReadDeadline } from "@/lib/withTimeout";
 import {
   buildProductIndex,
   lookupProductPath,
@@ -13,16 +17,15 @@ type Locale = "uk" | "ru";
 type Row = { attributes: any };
 type Path = string[] | null;
 
-const LOOKUP_TIMEOUT_MS = 5_000;
-const QUERY_KEY = print(GET_PRODUCT_ROUTE_QUERY);
+// One lookup confirms, at one publication, the answer for the requested id, whether a UK product
+// has exactly that compositeId, and where the id's number leads when no exact product wins.
+export type RouteAnswer = { path: Path; exact: boolean; numberPath: Path };
+type NumberAnswer = RouteAnswer & { aliases?: string[] };
 
-// Rejecting keeps the answer out of the data cache.
-class NotStored {
-  path: Path;
-  constructor(path: Path) {
-    this.path = path;
-  }
-}
+const LOOKUP_TIMEOUT_MS = 5_000;
+// A few confirmed old ids per number are stored, so visited legacy URLs need no source read.
+const STORED_ALIASES = 8;
+const FAILOVER_AFTER_MS = 800;
 
 const fetchRows = async (
   locale: Locale,
@@ -49,12 +52,12 @@ const fetchRows = async (
 };
 
 // Equality filters only, so each request reads a few indexed rows.
-const resolvePath = async (
+const resolveRoute = async (
   locale: Locale,
   compositeId: string,
   odId: number,
   signal: AbortSignal
-) => {
+): Promise<RouteAnswer> => {
   const uk = await fetchRows(
     "uk",
     {
@@ -69,19 +72,27 @@ const resolvePath = async (
     locale === "uk" || !ids.length
       ? uk
       : await fetchRows(locale, { compositeId: { in: ids } }, signal);
-  const path = lookupProductPath(buildProductIndex(uk, published), compositeId);
-  // Only existing compositeIds are stored, so arbitrary URLs add no entries.
-  if (!ids.includes(compositeId)) throw new NotStored(path ?? null);
-  return path ?? null;
+  const index = buildProductIndex(uk, published);
+  return {
+    path: lookupProductPath(index, compositeId) ?? null,
+    exact: ids.includes(compositeId),
+    numberPath: index.byOdId.get(odId) ?? null
+  };
 };
 
-type Lookup = {
-  result: Promise<Path>;
-  controller: AbortController;
-  readers: number;
-};
-const inFlight = new Map<string, Lookup>();
+const numberKey = (locale: Locale, odId: number) => [
+  "product-number",
+  locale,
+  String(odId)
+];
 
+/**
+ * The canonical path for a product URL id. Answers are stored per publication: under the exact id
+ * when a product has it, under the first few old ids that reached a product through their number,
+ * and under the number itself. Other ids are not stored, so arbitrary suffixes add a bounded number
+ * of entries; while the source fails or is slow, an id without a stored answer uses the last answer
+ * for its number.
+ */
 export const findProductPath = async (
   locale: Locale,
   compositeId: string,
@@ -90,26 +101,46 @@ export const findProductPath = async (
   signal?.throwIfAborted();
   const odId = parseOdId(compositeId);
   if (odId === undefined) return;
-  const key = JSON.stringify([locale, compositeId]);
-  let pending = inFlight.get(key);
-  if (!pending) {
-    const controller = new AbortController();
-    const result = cachedCatalog([QUERY_KEY, locale, compositeId], () =>
-      resolvePath(locale, compositeId, odId, controller.signal)
-    ).catch((error) => {
-      if (error instanceof NotStored) return error.path;
-      throw error;
-    });
-    pending = { result, controller, readers: 0 };
-    inFlight.set(key, pending);
-  }
-  pending.readers++;
-  try {
-    return (await waitForRead(pending.result, signal)) ?? undefined;
-  } finally {
-    if (--pending.readers === 0) {
-      inFlight.delete(key);
-      pending.controller.abort();
-    }
-  }
+  const scopes: CatalogScope[] = [{ product: odId }];
+  const numbered = numberKey(locale, odId);
+  const aliasesAtLoad = async (readAtLoad: ReadAtLoad) =>
+    ((await readAtLoad(numbered, scopes)) as NumberAnswer | undefined)
+      ?.aliases ?? [];
+  const keepsAlias = (aliases: string[]) =>
+    aliases.includes(compositeId) || aliases.length < STORED_ALIASES;
+  const answer = await catalogRead<RouteAnswer>({
+    key: ["product-path", locale, compositeId],
+    scopes,
+    signal,
+    load: (loadSignal) => resolveRoute(locale, compositeId, odId, loadSignal),
+    storeWhen: async (answer, readAtLoad) =>
+      answer.exact ||
+      (answer.path && keepsAlias(await aliasesAtLoad(readAtLoad)))
+        ? "store"
+        : "known",
+    companions: async (answer, readAtLoad) => {
+      const aliases = await aliasesAtLoad(readAtLoad);
+      const alias =
+        !answer.exact &&
+        answer.path &&
+        !aliases.includes(compositeId) &&
+        aliases.length < STORED_ALIASES;
+      return [
+        {
+          key: numbered,
+          scopes,
+          value: {
+            path: answer.numberPath,
+            exact: false,
+            numberPath: answer.numberPath,
+            aliases: alias ? [...aliases, compositeId] : aliases
+          },
+          storeWhen: answer.numberPath ? "store" : "known"
+        }
+      ];
+    },
+    failover: [{ key: numbered, scopes }],
+    failoverAfterMs: FAILOVER_AFTER_MS
+  });
+  return answer.path ?? undefined;
 };

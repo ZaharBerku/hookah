@@ -11,10 +11,26 @@ const { NextRequest } = require("next/server");
 const SECRET = "test-revalidate-secret-0123456789";
 let refreshes;
 let refreshFailure;
-mocks.set("@/lib/catalogCache", {
-  refreshCatalog: () => {
+let requests;
+class PublishError extends Error {
+  constructor(code) {
+    super(code);
+    this.name = "PublishError";
+    this.code = code;
+  }
+}
+mocks.set("@/lib/catalogPublish", {
+  publishErrorCode: (error) =>
+    error?.name === "PublishError" ? error.code : undefined,
+  publishCatalogChange: async (request) => {
+    requests.push(request);
     if (refreshFailure) throw refreshFailure;
     refreshes += 1;
+    return {
+      mode: "invalidate",
+      revision: 41 + refreshes,
+      scope: request.products ? { products: request.products } : { all: true }
+    };
   }
 });
 
@@ -24,11 +40,12 @@ mocks.set("@/utils/navigation", {});
 const route = load(resolve(src, "app/api/revalidate/route.ts"));
 const { matcher } = load(resolve(src, "middleware.ts")).config;
 
-const call = (authorization) =>
+const call = (authorization, body) =>
   route.POST(
     new NextRequest("http://localhost/api/revalidate", {
       method: "POST",
-      headers: authorization === undefined ? {} : { authorization }
+      headers: authorization === undefined ? {} : { authorization },
+      ...(body !== undefined && { body })
     })
   );
 
@@ -48,6 +65,7 @@ const originalConsoleError = console.error;
 beforeEach(() => {
   refreshes = 0;
   refreshFailure = null;
+  requests = [];
   clock += 60_000;
   process.env.REVALIDATE_SECRET = SECRET;
 });
@@ -59,6 +77,7 @@ afterEach(() => {
 
 test("the route renders per request and only answers POST", () => {
   assert.equal(route.dynamic, "force-dynamic");
+  assert.equal(route.maxDuration, 30);
   assert.equal(typeof route.POST, "function");
   assert.equal(route.GET, undefined);
 });
@@ -94,14 +113,17 @@ test("a missing or wrong token is rejected without refreshing", async () => {
   assert.equal(refreshes, 0);
 });
 
-test("the right token refreshes the catalog and reports when", async () => {
+test("the right token with no body refreshes the whole catalog and reports when in UTC", async () => {
   const response = await at(clock, () => call(`Bearer ${SECRET}`));
   assert.equal(response.status, 200);
   assert.deepEqual(await response.json(), {
     ok: true,
-    revalidatedAt: new Date(clock).toISOString()
+    revalidatedAt: new Date(clock).toISOString(),
+    mode: "invalidate",
+    revision: 42,
+    scope: { all: true }
   });
-  assert.equal(refreshes, 1);
+  assert.deepEqual(requests, [{ all: true }]);
 });
 
 test("every authorized call refreshes and reports its own time", async () => {
@@ -110,7 +132,9 @@ test("every authorized call refreshes and reports its own time", async () => {
   const third = await at(clock + 2, () => call(`Bearer ${SECRET}`));
   assert.equal(refreshes, 3);
   assert.deepEqual(
-    await Promise.all([first, second, third].map((r) => r.json())),
+    (await Promise.all([first, second, third].map((r) => r.json()))).map(
+      ({ ok, revalidatedAt }) => ({ ok, revalidatedAt })
+    ),
     [0, 1, 2].map((offset) => ({
       ok: true,
       revalidatedAt: new Date(clock + offset).toISOString()
@@ -118,11 +142,54 @@ test("every authorized call refreshes and reports its own time", async () => {
   );
 });
 
-test("a failed refresh fails the call and the next call tries again", async () => {
-  refreshFailure = new Error("static generation store missing");
-  await assert.rejects(
-    at(clock, () => call(`Bearer ${SECRET}`)),
-    /store missing/
+test("a CMS change list is passed on, and an unreadable or oversized body means a full refresh", async () => {
+  const products = [{ odId: 443, compositeId: "443-cola" }];
+  await call(
+    `Bearer ${SECRET}`,
+    JSON.stringify({ revision: 7, epoch: "e", products })
+  );
+  await call(
+    `Bearer ${SECRET}`,
+    JSON.stringify({ revision: 8, products, settle: true })
+  );
+  await call(`Bearer ${SECRET}`, JSON.stringify({ products, all: true }));
+  for (const body of [
+    "",
+    "not json",
+    "[]",
+    "null",
+    JSON.stringify({ products, pad: "x".repeat(70_000) })
+  ]) {
+    await call(`Bearer ${SECRET}`, body);
+  }
+  assert.deepEqual(requests, [
+    { products, revision: 7, epoch: "e" },
+    { products, revision: 8, settle: true },
+    { all: true },
+    { all: true },
+    { all: true },
+    { all: true },
+    { all: true },
+    { all: true }
+  ]);
+});
+
+test("a failed refresh answers 502 with its code so the CMS retries, and the next call tries again", async () => {
+  const logged = [];
+  console.error = (...args) => logged.push(args);
+  for (const [failure, code] of [
+    [new PublishError("PURGE_UNAVAILABLE"), "PURGE_UNAVAILABLE"],
+    [new PublishError("STATE_UNAVAILABLE"), "STATE_UNAVAILABLE"],
+    [new Error("unexpected"), "REFRESH_FAILED"]
+  ]) {
+    refreshFailure = failure;
+    const response = await call(`Bearer ${SECRET}`);
+    assert.equal(response.status, 502);
+    assert.deepEqual(await response.json(), { error: code });
+  }
+  assert.deepEqual(
+    logged.map(([, detail]) => detail.code),
+    ["PURGE_UNAVAILABLE", "STATE_UNAVAILABLE", "REFRESH_FAILED"]
   );
   refreshFailure = null;
   const response = await at(clock + 1, () => call(`Bearer ${SECRET}`));

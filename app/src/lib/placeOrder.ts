@@ -74,9 +74,11 @@ export type OrderDeps = {
   rateLimit?: () => RateLimitResult;
   attemptLimit?: () => RateLimitResult;
   canSweep?: () => boolean;
-  onOrderAccepted?: () => void;
+  onOrderAccepted?: (products: AcceptedProduct[]) => void;
   now?: () => Date;
 };
+
+export type AcceptedProduct = { compositeId: string; odId?: number };
 
 export type PlaceOrderResult = {
   status: number;
@@ -128,6 +130,24 @@ const rateLimited = (limit: RateLimitResult): PlaceOrderResult => ({
   ...fail(429, "RATE_LIMITED"),
   headers: { "Retry-After": String(limit.retryAfterSeconds) }
 });
+
+const acceptedProducts = (order: unknown): AcceptedProduct[] => {
+  try {
+    const parsed = typeof order === "string" ? JSON.parse(order) : order;
+    return (Array.isArray(parsed) ? parsed : []).flatMap((item: any) =>
+      typeof item?.compositeId === "string"
+        ? [
+            {
+              compositeId: item.compositeId,
+              ...(Number.isInteger(item.odId) && { odId: item.odId })
+            }
+          ]
+        : []
+    );
+  } catch {
+    return [];
+  }
+};
 
 const parseStoredItems = (order: unknown): StoredOrderItem[] => {
   const parsed = typeof order === "string" ? JSON.parse(order) : order;
@@ -319,6 +339,7 @@ export const placeOrder = async (
     .digest("hex");
 
   const { notifyOrder, sweep, state } = createOrderNotifier(deps);
+  let acceptedItems: AcceptedProduct[] = [];
 
   const sweepAfterOrder = async () => {
     if (!state.delivered || state.markFailed || !deps.canSweep?.()) return;
@@ -376,6 +397,7 @@ export const placeOrder = async (
       );
     }
     const notified = await notifyOrder(existing.attributes, existing.id);
+    acceptedItems = acceptedProducts(existing.attributes.order);
     if (storedHash && storedHash !== requestHash) {
       return fail(409, "IDEMPOTENCY_CONFLICT", {
         orderId: String(existing.id)
@@ -508,6 +530,7 @@ export const placeOrder = async (
     }
 
     const notified = await notifyOrder(created.attributes, created.id);
+    acceptedItems = acceptedProducts(order);
     return accepted(notified, created);
   };
 
@@ -525,7 +548,7 @@ export const placeOrder = async (
           : await createNewOrder();
     if (result.status === 200) {
       try {
-        deps.onOrderAccepted?.();
+        deps.onOrderAccepted?.(acceptedItems);
       } catch (error) {
         console.error("Order accepted hook failed", error);
       }

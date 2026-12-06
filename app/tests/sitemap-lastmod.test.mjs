@@ -92,7 +92,7 @@ const loadSitemap = (t, { pageSize = 250, fetchData } = {}) => {
     "@/lib/server": {
       cachedCatalog: async (key, load) => {
         cacheEntries.push(key);
-        return load();
+        return load(new AbortController().signal);
       },
       fetchCatalogData: async (query, variables) => {
         calls.push({ query, variables });
@@ -234,20 +234,29 @@ test("an empty Strapi answer fails the sitemap without being cached", async (t) 
 
   let rows = [];
   const requests = [];
-  globalThis.fetch = async (url, init) => {
-    const { operationName } = JSON.parse(init.body);
-    requests.push(operationName);
-    const data = operationName === "GetSitemapProducts" ? rows : [];
-    return new Response(
-      JSON.stringify({
-        data: {
-          products: { data: data, meta: { pagination: { pageCount: 1 } } }
-        }
-      }),
-      { status: 200, headers: { "content-type": "application/json" } }
-    );
-  };
+  const { createCatalogState, withCatalogState } = await import(
+    "./support/catalog-state.mjs"
+  );
+  globalThis.fetch = withCatalogState(
+    createCatalogState(),
+    async (url, init) => {
+      const { operationName } = JSON.parse(init.body);
+      requests.push(operationName);
+      const data = operationName === "GetSitemapProducts" ? rows : [];
+      return new Response(
+        JSON.stringify({
+          data: {
+            products: { data: data, meta: { pagination: { pageCount: 1 } } }
+          }
+        }),
+        { status: 200, headers: { "content-type": "application/json" } }
+      );
+    }
+  );
   const entries = new Map();
+  const stored = () =>
+    [...entries.keys()].filter((key) => JSON.parse(key)[0] === "catalog-v3")
+      .length;
   const incrementalCache = {
     isOnDemandRevalidate: false,
     fetchCacheKey: async (key) => key,
@@ -268,7 +277,7 @@ test("an empty Strapi answer fails the sitemap without being cached", async (t) 
 
   for (let attempt = 1; attempt <= 2; attempt += 1) {
     await assert.rejects(render(), /no products for the sitemap/);
-    assert.equal(entries.size, 0);
+    assert.equal(stored(), 0);
     assert.equal(requests.length, attempt * 2);
   }
 
@@ -276,7 +285,7 @@ test("an empty Strapi answer fails the sitemap without being cached", async (t) 
   const healthy = await render();
   assert.ok(healthy.some(({ url }) => url.includes("/1-yahya-a")));
   await new Promise((resolve) => setImmediate(resolve));
-  assert.equal(entries.size, 1);
+  assert.equal(stored(), 1);
   const requestsAfterHealthy = requests.length;
   assert.deepEqual(await render(), healthy);
   assert.equal(requests.length, requestsAfterHealthy);

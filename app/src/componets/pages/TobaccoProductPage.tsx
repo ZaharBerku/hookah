@@ -1,6 +1,6 @@
 "use client";
 
-import { Tobacco } from "@/componets/templates";
+import { Tobacco } from "@/componets/templates/Tobacco";
 import { FC } from "react";
 
 import type { WeightOption } from "@/utils/catalog/tobaccoWeight";

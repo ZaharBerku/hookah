@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 
-import { invalidateCatalogAfterOrder } from "@/lib/catalogCache";
+import { publishAfterOrder } from "@/lib/catalogPublish";
 import { ordersPaused } from "@/lib/ordersPaused";
 import { placeOrder } from "@/lib/placeOrder";
 import { createRateLimiter } from "@/lib/rateLimit";
@@ -94,7 +94,9 @@ export async function POST(request: NextRequest) {
     rateLimit: () => orderRateLimiter.check(getClientIp()),
     attemptLimit: () => orderAttemptLimiter.check(getClientIp()),
     canSweep: () => Date.now() - startedAt < SWEEP_START_LIMIT_MS,
-    onOrderAccepted: invalidateCatalogAfterOrder
+    onOrderAccepted: (products) => {
+      publishAfterOrder(products);
+    }
   });
   return NextResponse.json(result, { status, headers });
 }

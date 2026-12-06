@@ -5,7 +5,8 @@ import { GET_ACCESSORY_PRODUCT_BY_COMPOSITE_ID_QUERY } from "@/query/accessory";
 import { getTranslations, unstable_setRequestLocale } from "next-intl/server";
 import { notFound } from "next/navigation";
 
-import { getCachedQuery } from "@/lib/server";
+import { confirmCatalogRender } from "@/lib/catalogRead";
+import { getCachedQuery, productReadSettings } from "@/lib/server";
 import { checkImageFormat, getLocale } from "@/utils/helpers";
 import { replaceS3WithCDN } from "@/utils/helpers/replaceS3WithCDN";
 import { withDescriptionHtml } from "@/utils/markdown";
@@ -24,7 +25,8 @@ async function getAccessoryProduct(params: ProductParams) {
     query: GET_ACCESSORY_PRODUCT_BY_COMPOSITE_ID_QUERY,
     variables: {
       compositeId: params.accessoryId
-    }
+    },
+    ...productReadSettings(params.accessoryId)
   });
 
   const entry = data?.products?.data?.at(0);
@@ -73,6 +75,7 @@ export default async function AccessoryProduct({
     url: productUrl
   });
 
+  await confirmCatalogRender();
   return (
     <>
       <Head structuredData={jsonLd} />

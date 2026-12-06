@@ -57,6 +57,31 @@ export const getCardPackWeight = (attributes: WeightVariantAttributes) =>
 export const resolveTobaccoId = (product: ProductComponents) =>
   findTobaccoComponent(product)?.tobacco?.data?.documentId || undefined;
 
+/** Products whose stock can change the weight options shown for the current one. */
+export const weightSiblings = (
+  variants: (WeightVariantAttributes | null | undefined)[] | null | undefined,
+  currentCompositeId: string | undefined
+) => {
+  const current = variants?.find(
+    (variant) => variant?.compositeId === currentCompositeId
+  );
+  const brand = current?.brand?.data?.attributes?.slug;
+  if (!current || !brand) return [];
+  const tobaccoId = resolveTobaccoId(current.product);
+  return (variants ?? []).flatMap((variant) => {
+    if (
+      !variant?.compositeId ||
+      variant.brand?.data?.attributes?.slug !== brand ||
+      variant.category?.data?.attributes?.name !== "tobacco"
+    )
+      return [];
+    const flavour = resolveTobaccoId(variant.product);
+    return tobaccoId && flavour && flavour !== tobaccoId
+      ? []
+      : [variant.compositeId];
+  });
+};
+
 export const buildWeightOptions = (
   variants: (WeightVariantAttributes | null | undefined)[] | null | undefined,
   currentCompositeId: string | undefined
@@ -131,6 +156,7 @@ export const WEIGHT_VARIANTS_TIMEOUT_MS = 4000;
 export interface TobaccoWeights {
   weight?: number;
   options: WeightOption[];
+  siblings: string[];
 }
 
 interface LoadTobaccoWeightsInput {
@@ -141,15 +167,17 @@ interface LoadTobaccoWeightsInput {
     signal: AbortSignal
   ) => Promise<{ attributes?: WeightVariantAttributes }[]>;
   timeoutMs?: number;
+  onUnavailable?: () => void;
 }
 
 export const loadTobaccoWeights = async ({
   brand,
   compositeId,
   fetchVariants,
-  timeoutMs = WEIGHT_VARIANTS_TIMEOUT_MS
+  timeoutMs = WEIGHT_VARIANTS_TIMEOUT_MS,
+  onUnavailable
 }: LoadTobaccoWeightsInput): Promise<TobaccoWeights> => {
-  if (!brand || !compositeId) return { options: [] };
+  if (!brand || !compositeId) return { options: [], siblings: [] };
   try {
     const rows = await withReadDeadline(
       (signal) => fetchVariants(brand, signal),
@@ -162,10 +190,12 @@ export const loadTobaccoWeights = async ({
     );
     return {
       weight: resolveTobaccoWeight(current?.product),
-      options: buildWeightOptions(variants, compositeId)
+      options: buildWeightOptions(variants, compositeId),
+      siblings: weightSiblings(variants, compositeId)
     };
   } catch (error) {
     console.error("Tobacco weight variants could not be loaded", error);
-    return { options: [] };
+    onUnavailable?.();
+    return { options: [], siblings: [] };
   }
 };

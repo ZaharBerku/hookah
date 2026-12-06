@@ -5,6 +5,7 @@ import {
 } from "@/query/article";
 import { type DocumentNode, print } from "graphql";
 
+import { LISTS_PAGE_TAG, markCatalogDegraded } from "@/lib/catalogRead";
 import { cachedCatalog, fetchCatalogData, getCachedQuery } from "@/lib/server";
 import { withReadDeadline } from "@/lib/withTimeout";
 import { isArticleSlug } from "@/utils/seo/articleRoute";
@@ -37,7 +38,7 @@ const list = <T>(
   const pageSize = Math.min(PAGE_SIZE, limit);
   return cachedCatalog(
     [print(query), JSON.stringify(variables), String(limit)],
-    async () => {
+    async (signal) => {
       const rows: T[] = [];
       let pagination: ArticlePage<T>["meta"]["pagination"] | undefined;
 
@@ -47,7 +48,7 @@ const list = <T>(
             fetchCatalogData(query, { ...variables, page, pageSize }, signal),
           PAGE_TIMEOUT_MS,
           `Strapi did not answer article list page ${page}`,
-          parent
+          signal
         )) as { articles: ArticlePage<T> };
         const current = articles.meta.pagination;
         if (
@@ -63,7 +64,8 @@ const list = <T>(
           return rows.slice(0, limit);
         }
       }
-    }
+    },
+    { scopes: [], signal: parent }
   );
 };
 
@@ -72,6 +74,7 @@ const safeList = async <T>(load: () => Promise<T[]>): Promise<T[]> => {
     return await load();
   } catch (error) {
     console.error("Failed to load articles from Strapi", error);
+    markCatalogDegraded();
     return [];
   }
 };
@@ -127,7 +130,8 @@ export const getArticle = async (
   const { data } = await getCachedQuery({
     params: { locale },
     query: GET_ARTICLE_BY_SLUG_QUERY,
-    variables: { slug }
+    variables: { slug },
+    pageTags: [LISTS_PAGE_TAG]
   });
   const article: Article | undefined = data.articles.data[0]?.attributes;
   if (!article) return null;

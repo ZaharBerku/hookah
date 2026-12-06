@@ -3,6 +3,7 @@ import { HomePage } from "@/componets/pages/HomePage";
 import { GET_ALL_PRODUCTS_QUERY } from "@/query/schema";
 import { getTranslations, unstable_setRequestLocale } from "next-intl/server";
 
+import { LISTS_PAGE_TAG, confirmCatalogRender } from "@/lib/catalogRead";
 import { getCachedQuery } from "@/lib/server";
 import { getLocale } from "@/utils/helpers";
 import { buildAlternates } from "@/utils/seo/alternates";
@@ -38,8 +39,10 @@ export default async function HomePageSSG({
     variables: {
       limit: 15,
       discountLimit: 1
-    }
+    },
+    pageTags: [LISTS_PAGE_TAG]
   });
+  await confirmCatalogRender();
 
   return (
     <>

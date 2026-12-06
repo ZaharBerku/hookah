@@ -10,6 +10,7 @@ import sitemapProducts from "./sitemapProducts";
 import sitemapTypes from "./sitemapTypes";
 
 export const dynamic = "force-dynamic";
+export const maxDuration = 30;
 
 const CATEGORIES = ["hookah", "tobacco", "coal", "accessory"];
 

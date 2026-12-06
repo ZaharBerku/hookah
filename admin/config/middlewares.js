@@ -30,6 +30,7 @@ module.exports = [
   "strapi::cors",
   "strapi::query",
   "strapi::body",
+  "global::catalog-flights",
   "global::catalog-reads",
   "strapi::session",
   "strapi::favicon",

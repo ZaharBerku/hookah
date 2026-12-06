@@ -5,7 +5,8 @@ import { GET_TOBACCO_PRODUCT_BY_COMPOSITE_ID_QUERY } from "@/query/tobacco";
 import { getTranslations, unstable_setRequestLocale } from "next-intl/server";
 import { notFound } from "next/navigation";
 
-import { getCachedQuery } from "@/lib/server";
+import { confirmCatalogRender } from "@/lib/catalogRead";
+import { getCachedQuery, productReadSettings } from "@/lib/server";
 import { getLocale } from "@/utils/helpers";
 import { replaceS3WithCDN } from "@/utils/helpers/replaceS3WithCDN";
 import { withDescriptionHtml } from "@/utils/markdown";
@@ -24,7 +25,8 @@ async function getCoalProduct(params: ProductParams) {
     query: GET_TOBACCO_PRODUCT_BY_COMPOSITE_ID_QUERY,
     variables: {
       compositeId: params.coalId
-    }
+    },
+    ...productReadSettings(params.coalId)
   });
 
   const entry = data?.products?.data?.at(0);
@@ -73,6 +75,7 @@ export default async function CoalProduct({
     url: productUrl
   });
 
+  await confirmCatalogRender();
   return (
     <>
       <Head structuredData={jsonLd} />

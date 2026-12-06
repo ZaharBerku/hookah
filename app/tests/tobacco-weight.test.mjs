@@ -338,16 +338,23 @@ test("a product can use brand sizes without a legacy group key", async () => {
   ]) {
     assert.deepEqual(
       await loadTobaccoWeights({ brand, compositeId, fetchVariants }),
-      { options: [] }
+      { options: [], siblings: [] }
     );
   }
-  const { weight, options } = await loadTobaccoWeights({
+  const { weight, options, siblings } = await loadTobaccoWeights({
     brand: "brand",
     compositeId: "a",
     fetchVariants
   });
   assert.deepEqual(calls, ["brand"]);
   assert.equal(weight, 100);
+  assert.ok(siblings.includes("a"));
+  for (const id of siblings) {
+    const row = BRAND_ROWS.find(
+      ({ attributes }) => attributes.compositeId === id
+    );
+    assert.ok(row, id);
+  }
   assert.deepEqual(
     options.map(({ size, inStock, isCurrent }) => [size, inStock, isCurrent]),
     [
@@ -375,6 +382,22 @@ test("an unknown product or SKU weight never borrows another flavour's weight", 
 
 test("a failed variant request gives no weight and no switcher", async () => {
   const errors = silenceErrors();
+  let unavailable = 0;
+  assert.deepEqual(
+    await loadTobaccoWeights({
+      brand: "brand",
+      compositeId: "a",
+      fetchVariants: async () => {
+        throw new Error("offline");
+      },
+      onUnavailable: () => {
+        unavailable += 1;
+      }
+    }),
+    { options: [], siblings: [] }
+  );
+  assert.equal(unavailable, 1);
+  errors.logged.length = 0;
   try {
     for (const fetchVariants of [
       async () => {
@@ -390,7 +413,7 @@ test("a failed variant request gives no weight and no switcher", async () => {
           compositeId: "a",
           fetchVariants
         }),
-        { options: [] }
+        { options: [], siblings: [] }
       );
     }
     assert.equal(errors.logged.length, 2);
@@ -403,7 +426,7 @@ test("a failed variant request gives no weight and no switcher", async () => {
       compositeId: "a",
       fetchVariants: async () => []
     }),
-    { weight: undefined, options: [] }
+    { weight: undefined, options: [], siblings: [] }
   );
 });
 
@@ -417,7 +440,7 @@ test("a stalled variant request times out like a failure", async () => {
       fetchVariants: () => new Promise(() => {}),
       timeoutMs: 20
     });
-    assert.deepEqual(result, { options: [] });
+    assert.deepEqual(result, { options: [], siblings: [] });
     assert.ok(Date.now() - started < 1000);
     assert.match(String(errors.logged[0]?.[1]?.message), /timed out/);
   } finally {

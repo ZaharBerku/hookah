@@ -8,6 +8,9 @@ const { resolveChangeLikes } = require("./api/product/utils/likes");
 const { fillMissingStockBase } = require("./api/product/utils/stock");
 const { keepUnpublishedOrders } = require("./api/order/utils/unpublished-orders");
 const { registerStorefrontRefreshRoute } = require("./storefront/admin-route");
+const { registerStorefrontCatalogRoutes } = require("./storefront/catalog-routes");
+const { ensureCatalogState } = require("./storefront/catalog-state");
+const { stopStorefrontNotifier } = require("./storefront/refresh");
 const { registerStorefrontMcpTool } = require("./storefront/mcp-tool");
 const { registerSetProductTobaccoTool } = require("./api/product/mcp/set-product-tobacco");
 const { registerMediaUploadMcpTool } = require("./media/mcp-upload-tool");
@@ -54,6 +57,11 @@ module.exports = {
   },
   async bootstrap({ strapi }) {
     registerStorefrontRefreshRoute(strapi);
+    registerStorefrontCatalogRoutes(strapi);
+    await ensureCatalogState(strapi);
     await fillMissingStockBase(strapi);
+  },
+  destroy({ strapi }) {
+    stopStorefrontNotifier(strapi);
   },
 };

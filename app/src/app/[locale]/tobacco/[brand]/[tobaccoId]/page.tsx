@@ -6,7 +6,14 @@ import { getTranslations, unstable_setRequestLocale } from "next-intl/server";
 import { notFound } from "next/navigation";
 
 import { loadTobaccoBrandProducts } from "@/lib/catalogProducts";
-import { getCachedQuery } from "@/lib/server";
+import {
+  addPageTags,
+  confirmCatalogRender,
+  markCatalogDegraded,
+  productScope,
+  productPageTag
+} from "@/lib/catalogRead";
+import { getCachedQuery, productReadSettings } from "@/lib/server";
 import { loadTobaccoWeights } from "@/utils/catalog/tobaccoWeight";
 import { getLocale } from "@/utils/helpers";
 import { replaceS3WithCDN } from "@/utils/helpers/replaceS3WithCDN";
@@ -38,7 +45,8 @@ export default async function TobaccoProduct({
     query: GET_TOBACCO_PRODUCT_BY_COMPOSITE_ID_QUERY,
     variables: {
       compositeId: params.tobaccoId
-    }
+    },
+    ...productReadSettings(params.tobaccoId)
   });
 
   const product = data?.products?.data?.[0]?.attributes;
@@ -50,12 +58,24 @@ export default async function TobaccoProduct({
   const brandName = product.brand?.data?.attributes?.name;
   const [, slugBrand, id] = path;
   const productUrl = `${process.env.NEXT_PUBLIC_BASE_URL}/${locale}/${path.join("/")}`;
-  const { weight, options: weightOptions } = await loadTobaccoWeights({
+  const {
+    weight,
+    options: weightOptions,
+    siblings
+  } = await loadTobaccoWeights({
     brand: slugBrand,
     compositeId: product.compositeId,
     fetchVariants: (brand, signal) =>
-      loadTobaccoBrandProducts(locale, brand, signal)
+      loadTobaccoBrandProducts(locale, brand, signal),
+    onUnavailable: markCatalogDegraded
   });
+  // Sibling stock changes the weight options, so their refreshes replace this page too.
+  addPageTags(
+    siblings.flatMap((compositeId) => {
+      const scope = productScope(compositeId);
+      return scope ? [productPageTag(scope.product)] : [];
+    })
+  );
   const jsonLd = buildProductJsonLd({
     product,
     locale,
@@ -70,6 +90,7 @@ export default async function TobaccoProduct({
     weight
   });
 
+  await confirmCatalogRender();
   return (
     <>
       <Head structuredData={jsonLd} />
@@ -100,7 +121,8 @@ export async function generateMetadata({
     query: GET_TOBACCO_PRODUCT_BY_COMPOSITE_ID_QUERY,
     variables: {
       compositeId: params.tobaccoId
-    }
+    },
+    ...productReadSettings(params.tobaccoId)
   });
   const product = data?.products?.data?.[0]?.attributes;
   const path = getProductPath(product);

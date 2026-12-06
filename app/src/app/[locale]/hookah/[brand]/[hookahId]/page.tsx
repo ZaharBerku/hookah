@@ -5,7 +5,8 @@ import { GET_HOOKAH_PRODUCT_BY_COMPOSITE_ID_QUERY } from "@/query/hookah";
 import { getTranslations, unstable_setRequestLocale } from "next-intl/server";
 import { notFound } from "next/navigation";
 
-import { getCachedQuery } from "@/lib/server";
+import { confirmCatalogRender } from "@/lib/catalogRead";
+import { getCachedQuery, productReadSettings } from "@/lib/server";
 import { getLocale } from "@/utils/helpers";
 import { replaceS3WithCDN } from "@/utils/helpers/replaceS3WithCDN";
 import { withDescriptionHtml } from "@/utils/markdown";
@@ -37,7 +38,8 @@ export default async function HookahProduct({
     query: GET_HOOKAH_PRODUCT_BY_COMPOSITE_ID_QUERY,
     variables: {
       compositeId: params.hookahId
-    }
+    },
+    ...productReadSettings(params.hookahId)
   });
 
   const product = data?.products?.data?.[0]?.attributes;
@@ -62,6 +64,7 @@ export default async function HookahProduct({
     url: productUrl
   });
 
+  await confirmCatalogRender();
   return (
     <>
       <Head structuredData={jsonLd} />
@@ -91,7 +94,8 @@ export async function generateMetadata({
     query: GET_HOOKAH_PRODUCT_BY_COMPOSITE_ID_QUERY,
     variables: {
       compositeId: params.hookahId
-    }
+    },
+    ...productReadSettings(params.hookahId)
   });
   const product = data?.products?.data?.[0]?.attributes;
   const path = getProductPath(product);

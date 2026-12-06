@@ -4,6 +4,11 @@ import { createServer } from "node:http";
 import { join } from "node:path";
 import { test } from "node:test";
 
+import {
+  STATE_PATH,
+  createCatalogState,
+  createIncrementalCache
+} from "./support/catalog-state.mjs";
 import { appRequire, createLoader, src } from "./support/load-tsx.mjs";
 
 const { gql } = appRequire("@apollo/client");
@@ -22,9 +27,15 @@ const data = { brand: { name: "Fixture" } };
 async function fixture(t) {
   const calls = [];
   const events = new EventEmitter();
+  const catalog = createCatalogState();
   const server = createServer(async (req, res) => {
     let raw = "";
     for await (const chunk of req) raw += chunk;
+    if (req.url === STATE_PATH) {
+      res.setHeader("content-type", "application/json");
+      res.end(JSON.stringify(catalog.get()));
+      return;
+    }
     const closed = once(res, "close");
     res.setHeader("content-type", "application/json");
     res.write("{");
@@ -46,7 +57,10 @@ async function fixture(t) {
   };
   process.env.STRAPI_URL = `http://127.0.0.1:${server.address().port}`;
   process.env.API_TOKEN = "local-catalog-token";
+  const previousCache = globalThis.__incrementalCache;
+  globalThis.__incrementalCache = createIncrementalCache();
   t.after(async () => {
+    globalThis.__incrementalCache = previousCache;
     for (const [key, value] of Object.entries(previous)) {
       if (value === undefined) delete process.env[key];
       else process.env[key] = value;

@@ -2,7 +2,7 @@
 
 const { isDeepStrictEqual } = require("node:util");
 const { errors } = require("@strapi/utils");
-const { refreshStorefront } = require("../../../storefront/refresh");
+const { notifyStorefront } = require("../../../storefront/refresh");
 
 const PRODUCT_UID = "api::product.product";
 const ORDER_UID = "api::order.order";
@@ -359,7 +359,18 @@ const lockStockRows = (trx, table, column, value) =>
   stockRows(trx, table, column, value)
     .orderBy("id")
     .forNoKeyUpdate()
-    .select("id", table.columns.numberOf);
+    .select(
+      "id",
+      table.columns.numberOf,
+      table.columns.compositeId,
+      table.columns.odId
+    );
+
+const movedProducts = (table, rows) =>
+  rows.map((row) => ({
+    compositeId: row[table.columns.compositeId] ?? undefined,
+    odId: row[table.columns.odId] ?? undefined,
+  }));
 
 const lockAllStockRows = async (trx, table, column, value, limitLockWait) => {
   let rows = await lockStockRows(trx, table, column, value);
@@ -435,6 +446,7 @@ const createLockWaitLimit = async (trx) => {
 
 const reserveInTransaction = async (trx, table, items, limitLockWait) => {
   const shortages = [];
+  const moved = [];
   for (const item of items) {
     await limitLockWait();
     let column = table.columns.compositeId;
@@ -468,12 +480,14 @@ const reserveInTransaction = async (trx, table, items, limitLockWait) => {
       continue;
     }
     await addToLockedRows(trx, table, column, value, rows, -item.quantity);
+    moved.push(...movedProducts(table, rows));
   }
-  return shortages;
+  return { shortages, moved };
 };
 
 const releaseInTransaction = async (trx, table, items, limitLockWait) => {
   const unreleased = [];
+  const moved = [];
   for (const item of items) {
     await limitLockWait();
     let column = table.columns.compositeId;
@@ -495,8 +509,9 @@ const releaseInTransaction = async (trx, table, items, limitLockWait) => {
       continue;
     }
     await addToLockedRows(trx, table, column, value, rows, item.quantity);
+    moved.push(...movedProducts(table, rows));
   }
-  return unreleased;
+  return { unreleased, moved };
 };
 
 const shortageError = (shortages, message) =>
@@ -552,29 +567,30 @@ const moveStock = async (
   limitLockWait
 ) => {
   if (isStockReserved(row, orders) === shouldHold) {
-    return { shortages: [], unreleased: [] };
+    return { shortages: [], unreleased: [], moved: [] };
   }
   const { items, complete } = readStockItems(row[orders.columns.order]);
   if (!shouldHold) {
-    return {
-      shortages: [],
-      unreleased: await releaseInTransaction(
-        trx,
-        products,
-        items,
-        limitLockWait
-      ),
-    };
+    const { unreleased, moved } = await releaseInTransaction(
+      trx,
+      products,
+      items,
+      limitLockWait
+    );
+    return { shortages: [], unreleased, moved };
   }
   if (!complete) {
     throw invalidOrder(
       "The order items are empty or invalid, so its stock cannot be reserved. Fix the items while the order is cancelled, then restore it."
     );
   }
-  return {
-    shortages: await reserveInTransaction(trx, products, items, limitLockWait),
-    unreleased: [],
-  };
+  const { shortages, moved } = await reserveInTransaction(
+    trx,
+    products,
+    items,
+    limitLockWait
+  );
+  return { shortages, unreleased: [], moved };
 };
 
 // Inside a Document Service write the stock moves in the same transaction as
@@ -617,9 +633,11 @@ const runLockedOrder = async (strapi, orderId, action, shortageMessage) => {
   }
 };
 
-const refreshStorefrontAfterCommit = (strapi, onCommit, reason) => {
+// The storefront refreshes the products whose stock rows moved; an empty list refreshes everything.
+const refreshStorefrontAfterCommit = (strapi, onCommit, reason, products) => {
+  const change = products.length ? { products } : { all: true };
   try {
-    onCommit(() => refreshStorefront(strapi, { reason }));
+    onCommit(() => notifyStorefront(strapi, { ...change, reason }));
   } catch (error) {
     strapi.log.warn(
       `Storefront refresh after ${reason} was not scheduled: ${error?.message ?? error}`
@@ -636,7 +654,7 @@ const reserveStockForOrder = async (strapi, orderId) => {
       if (row[orders.columns.orderStatus] === CANCELLED_STATUS)
         return { shortages: [] };
       const movesStock = !isStockReserved(row, orders);
-      const { shortages } = await moveStock(
+      const { shortages, moved } = await moveStock(
         trx,
         products,
         row,
@@ -654,7 +672,9 @@ const reserveStockForOrder = async (strapi, orderId) => {
         await tableOf(trx, orders)
           .where("id", orderId)
           .update({ [orders.columns.stockReserved]: true });
-        if (movesStock) refreshStorefrontAfterCommit(strapi, onCommit, "a new order");
+        if (movesStock) {
+          refreshStorefrontAfterCommit(strapi, onCommit, "a new order", moved);
+        }
       }
       return { shortages };
     }
@@ -717,7 +737,12 @@ const syncOrderUpdate = async (strapi, where, data) => {
         );
         if (moved.shortages.length) return { shortages: moved.shortages };
         if (movesStock) {
-          refreshStorefrontAfterCommit(strapi, onCommit, "an order status change");
+          refreshStorefrontAfterCommit(
+            strapi,
+            onCommit,
+            "an order status change",
+            moved.moved
+          );
         }
         unreleased = moved.unreleased;
         changes[orders.columns.orderStatus] = nextStatus;

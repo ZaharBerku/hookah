@@ -1,6 +1,6 @@
 "use client";
 
-import { Accessory } from "@/componets/templates";
+import { Accessory } from "@/componets/templates/Accessory";
 import { FC } from "react";
 
 interface AccessoryProductPagePorps {

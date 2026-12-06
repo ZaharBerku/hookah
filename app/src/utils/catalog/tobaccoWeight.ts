@@ -1,3 +1,4 @@
+import { markDegradedRender } from "@/lib/degradedRender";
 import { withTimeout } from "@/lib/withTimeout";
 import { isInStock } from "@/utils/helpers/stock";
 import { getProductHref } from "@/utils/seo/productPath";
@@ -165,6 +166,7 @@ export const loadTobaccoWeights = async ({
     };
   } catch (error) {
     console.error("Tobacco weight variants could not be loaded", error);
+    markDegradedRender();
     return { options: [] };
   }
 };

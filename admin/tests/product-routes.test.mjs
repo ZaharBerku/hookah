@@ -1127,6 +1127,33 @@ describe("product routes on Strapi 5 and PostgreSQL", { skip: SKIP_REASON }, () 
       assert.equal(allowed.body.data.productRoute.exact.compositeId, "77-000");
     }
   });
+
+  test("repairing a disabled trigger neither waits for open catalog reads nor holds up new ones", async () => {
+    const db = app.strapi.db.connection;
+    await db.raw(`ALTER TABLE products DISABLE TRIGGER ${routes.SYNC}`);
+    const reader = await pgClient();
+    const checkout = await pgClient();
+    let repair;
+    try {
+      await reader.query("BEGIN");
+      await reader.query("SELECT count(*) FROM products");
+      repair = routes.installProductRoutes(app.strapi);
+      const outcome = await Promise.race([
+        repair,
+        new Promise((resolve) => setTimeout(() => resolve("still waiting"), 2_000)),
+      ]);
+      await checkout.query("SET statement_timeout = '1s'");
+      await checkout.query("SELECT number_of FROM products WHERE composite_id = '77-000'");
+      assert.equal(outcome, true);
+    } finally {
+      await reader.query("COMMIT");
+      await repair;
+      await reader.end();
+      await checkout.end();
+    }
+    assert.deepEqual(await syncTriggers(db), SYNCED_TABLES);
+    assert.ok((await enabledTriggers(db)).every(({ enabled }) => enabled === "O"));
+  });
 });
 
 const dropDatabase = async (url) => {

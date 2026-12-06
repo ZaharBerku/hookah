@@ -360,9 +360,9 @@ const installTriggers = async (db, s) => {
   for (const [table, events] of await staleTriggers(db, s, wanted)) {
     await db.transaction(async (trx) => {
       await trx.raw(`LOCK TABLE ${s.table(table)} IN SHARE ROW EXCLUSIVE MODE NOWAIT`);
-      await trx.raw(`DROP TRIGGER IF EXISTS ${q(SYNC)} ON ${s.table(table)}`);
+      // Unlike DROP TRIGGER, replacing needs no lock that readers wait behind.
       await trx.raw(
-        `CREATE TRIGGER ${q(SYNC)} AFTER ${events} ON ${s.table(table)}
+        `CREATE OR REPLACE TRIGGER ${q(SYNC)} AFTER ${events} ON ${s.table(table)}
          FOR EACH ROW EXECUTE PROCEDURE ${s.table(`${SYNC}_${table}`)}()`,
       );
     });

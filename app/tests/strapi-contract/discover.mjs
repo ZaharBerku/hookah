@@ -261,6 +261,26 @@ export const discoverVariables = async (run) => {
       }))
     );
 
+  const productRouteCases = LOCALES.flatMap((locale) =>
+    categories
+      .flatMap((category) =>
+        pickProducts(byCategory(locale, category)).slice(0, 1)
+      )
+      .filter((p) => p.compositeId && Number.isInteger(p.odId))
+      .flatMap((p) => [
+        {
+          locale,
+          filters: {
+            or: [
+              { compositeId: { eq: p.compositeId } },
+              { odId: { eq: p.odId } }
+            ]
+          }
+        },
+        { locale, filters: { compositeId: { in: [p.compositeId] } } }
+      ])
+  );
+
   const compositeIdSets = (size) =>
     LOCALES.map((locale) => ({
       locale,
@@ -427,6 +447,7 @@ export const discoverVariables = async (run) => {
     GET_PRODUCTS_QUERY: categoryListCases,
     GET_PRODUCTS_RANGE_QUERY: rangeCases,
     GET_CATEGORY_MIN_PRICE_QUERY: minPriceCases,
+    GET_PRODUCT_ROUTE_QUERY: productRouteCases,
     GET_SITEMAP_PRODUCTS_QUERY: sitemapPages(totals.uk),
     GET_SITEMAP_TRANSLATIONS_QUERY: sitemapPages(totals.ru),
     CHANGE_LIKES_MUTATION: liked

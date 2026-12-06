@@ -46,7 +46,7 @@ export function CardLabel({ card }) {
 }
 
 export const CatalogSearch = forwardRef(function CatalogSearch(
-  { path = "search", kind, source, locale, name, disabled, value, choose, blocked = [], selected },
+  { path = "search", kind, context, source, locale, name, disabled, value, choose, blocked = [], selected },
   ref
 ) {
   const t = useMessage();
@@ -57,7 +57,7 @@ export const CatalogSearch = forwardRef(function CatalogSearch(
   const siblings = useQueries(
     kind === "products" && path === "search"
       ? [...new Set(blocked.filter(Boolean))].map((id) =>
-          catalogQuery("selected", { id, kind, locale }, open && !disabled)
+          catalogQuery("selected", { id, kind, context, locale }, open && !disabled)
         )
       : []
   );
@@ -65,9 +65,9 @@ export const CatalogSearch = forwardRef(function CatalogSearch(
   const isBlocked = (row) => blocked.includes(row.documentId) || blockedSkus.has(row.sku);
   const [q, setQ] = useState("");
   const result = useInfiniteQuery(
-    ["compatibility-search", user, path, kind, locale, source, q],
+    ["compatibility-search", user, path, kind, context, locale, source, q],
     async ({ pageParam }) =>
-      (await get("/compatibility/" + path, { params: { kind, locale, source, q, after: pageParam } })).data
+      (await get("/compatibility/" + path, { params: { kind, context, locale, source, q, after: pageParam } })).data
         .data,
     { enabled: open && !disabled, retry: false, getNextPageParam: (page) => page.next ?? undefined }
   );

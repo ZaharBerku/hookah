@@ -321,7 +321,9 @@ describe("companion products on PostgreSQL", { skip: SKIP_REASON }, () => {
     const init = (await admin("GET", "/content-manager/init")).body.data;
     const schema = init.contentTypes.find((model) => model.uid === COMPANIONS);
     const components = Object.fromEntries(init.components.map((entry) => [entry.uid, entry]));
-    assert.equal(components["companion.pick"].attributes.targetDocumentId.customField, "global::document-picker");
+    const pick = components["companion.pick"].attributes.targetDocumentId;
+    assert.equal(pick.customField, "global::document-picker");
+    assert.equal(pick.options.context, "companion");
     const values = transformDocument(schema, components)(saved.body.data);
     const form = handleInvisibleAttributes(values, { schema, components, initialValues: values }).data;
     const published = await admin("POST", path + "/actions/publish", form);
@@ -335,6 +337,24 @@ describe("companion products on PostgreSQL", { skip: SKIP_REASON }, () => {
     });
     assert.equal(tooMany.status, 400);
     assert.match(JSON.stringify(tooMany.body), /at most 6/);
+  });
+
+  test("the companion picker finds Swipe mixes and compatibility pickers do not", async () => {
+    const swipe = await createProduct("Swipe Picker Mix", "tobacco");
+    const tongs = await createProduct("Swipe Picker Tongs");
+    const found = async (params) => {
+      const response = await admin("GET", "/compatibility/search?kind=products&locale=uk&q=Swipe%20Picker" + params);
+      assert.equal(response.status, 200, JSON.stringify(response.body));
+      return response.body.data.results.map((row) => row.documentId).sort();
+    };
+    assert.deepEqual(await found("&context=companion"), [swipe.documentId, tongs.documentId].sort());
+    assert.deepEqual(await found(""), [tongs.documentId]);
+    const selected = (params) =>
+      admin("GET", "/compatibility/selected?kind=products&locale=uk&id=" + swipe.documentId + params);
+    const card = (await selected("&context=companion")).body.data;
+    assert.equal(card?.documentId, swipe.documentId);
+    assert.equal(card.name, "Swipe Picker Mix");
+    assert.equal((await selected("")).body.data, null);
   });
 
   test("publishing the list refreshes the storefront once", async () => {

@@ -9,7 +9,8 @@
       "type": "customField",
       "customField": "global::document-picker",
       "options": {
-        "target": "api::product.product"
+        "target": "api::product.product",
+        "context": "companion"
       }
     }
   }

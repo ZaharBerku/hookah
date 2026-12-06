@@ -25,6 +25,7 @@ export default forwardRef(function DocumentPickerInput(
   const clone = assignment && origin && (!ownerId || origin === ownerId) && slug === "api::product.product" && name === "compatibilitySetRef";
   const selectedId = clone ? decodeCloneChoice(value) : value;
   const kind = assignment ? "sets" : "products";
+  const context = attribute.options.context;
   const type = useForm("DocumentPicker", (s) => s.values.product?.[0]?.__component);
   const [, listPath, row, field] = name.match(/^(.+)\.(\d+)\.([^.]+)$/) ?? [];
   const index = Number(row);
@@ -32,7 +33,7 @@ export default forwardRef(function DocumentPickerInput(
   const moveFieldRow = useForm("DocumentPicker", (s) => s.moveFieldRow);
   const blocked = (items ?? []).filter((_, i) => i !== index).map((entry) => entry[field]);
   const show = !assignment || type !== "products.tobacco" || Boolean(selectedId);
-  const selection = useCatalog("selected", { id: selectedId, kind, locale }, show && Boolean(selectedId));
+  const selection = useCatalog("selected", { id: selectedId, kind, context, locale }, show && Boolean(selectedId));
   const current = selection.data;
   const clear = () => onChange(name, null);
   if (!show) return null;
@@ -64,6 +65,7 @@ export default forwardRef(function DocumentPickerInput(
           key={selectedId || "empty"}
           ref={ref}
           kind={kind}
+          context={context}
           name={name}
           locale={locale}
           disabled={disabled}

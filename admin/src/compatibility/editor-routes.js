@@ -23,11 +23,12 @@ const version = (rows) =>
     )
     .digest("hex");
 
-async function editorContext(strapi, ctx) {
+async function editorContext(strapi, ctx, { allowCompanion = false } = {}) {
   const args = (ctx.method === "GET" ? ctx.query : ctx.request.body) ?? {};
+  const companion = allowCompanion && args.context === "companion";
   const locale = args.locale ?? (await strapi.localization.getDefaultLocale());
   if (!["uk", "ru"].includes(locale)) throw new errors.ValidationError("Choose a catalog locale.");
-  const products = await editorReader(strapi, ctx.state, PRODUCT);
+  const products = await editorReader(strapi, ctx.state, PRODUCT, { companion });
   const sets = await editorReader(strapi, ctx.state, SET);
   return { args, locale, products, sets };
 }
@@ -157,12 +158,12 @@ async function assignment(strapi, ctx, apply) {
 }
 
 function registerEditorRoutes(strapi) {
-  const read = (fn) => async (ctx) => {
-    ctx.body = { data: await fn(await editorContext(strapi, ctx)) };
+  const read = (fn, options) => async (ctx) => {
+    ctx.body = { data: await fn(await editorContext(strapi, ctx, options)) };
   };
   const routes = [
-    ["GET", "/search", read(search)],
-    ["GET", "/selected", read(details)],
+    ["GET", "/search", read(search, { allowCompanion: true })],
+    ["GET", "/selected", read(details, { allowCompanion: true })],
     ["GET", "/usage", read(usage)],
     ["POST", "/usage", read(reviewUsage)],
     ["GET", "/variants", read(candidates)],

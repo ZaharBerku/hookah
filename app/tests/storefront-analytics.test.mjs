@@ -368,3 +368,58 @@ test("part list events share the commerce destination and preserve the SKU and l
     }]);
   }
 });
+
+test("part impressions use the visible space between the product bars", () => {
+  let barHeight = 76;
+  let rowTop = 820;
+  const row = {};
+  const bars = {
+    "[data-store-header]": { getBoundingClientRect: () => ({ height: 81 }) },
+    "[data-product-actions]": { getBoundingClientRect: () => ({ height: barHeight }) }
+  };
+  const document = Object.assign(new EventTarget(), {
+    querySelector: selector => bars[selector] ?? null
+  });
+  let observer;
+  class IntersectionObserver {
+    constructor(callback, { rootMargin }) {
+      const [top, , bottom] = rootMargin.split(" ").map(parseFloat);
+      this.sample = () => {
+        const height = Math.min(844 + bottom, rowTop + 60) - Math.max(-top, rowTop);
+        callback([{ intersectionRatio: Math.max(0, height) / 60 }], this);
+      };
+      observer = this;
+    }
+    observe(target) { assert.equal(target, row); }
+    disconnect() {}
+  }
+  let reflow;
+  class ResizeObserver {
+    constructor(callback) { reflow = callback; }
+    observe() {}
+    disconnect() {}
+  }
+  const context = createContext({ document, window: new EventTarget(), IntersectionObserver, ResizeObserver, AbortController });
+  const load = createLoader({}, (code, options) => runInContext(code, context, options));
+  const { observePartRows } = load(resolve(src, "componets/organisms/CompatibleParts/observePartRows.ts"));
+  let impressions = 0;
+  const stop = observePartRows({ children: [row] }, () => impressions++);
+  observer.sample();
+  assert.equal(impressions, 0, "covered by the purchase bar");
+  rowTop = 15;
+  observer.sample();
+  assert.equal(impressions, 0, "covered by the header");
+
+  const previous = observer;
+  barHeight = 166;
+  rowTop = 678;
+  reflow();
+  previous.sample();
+  observer.sample();
+  assert.equal(impressions, 0, "touching the enlarged purchase bar");
+  rowTop--;
+  observer.sample();
+  observer.sample();
+  assert.equal(impressions, 1, "one pixel of the first row is exposed");
+  stop();
+});

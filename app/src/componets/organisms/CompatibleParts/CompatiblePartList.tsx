@@ -4,6 +4,8 @@ import { useEffect, useRef, type FocusEvent, type ReactNode } from "react";
 
 import { trackPartList, type PartListItem } from "@/lib/storefrontAnalytics";
 
+import { observePartRows } from "./observePartRows";
+
 function keepPartVisible({ target }: FocusEvent<HTMLUListElement>) {
   if (
     !(target instanceof HTMLAnchorElement) ||
@@ -76,23 +78,10 @@ export function CompatiblePartList({
       typeof IntersectionObserver === "undefined"
     )
       return;
-    const observer = new IntersectionObserver(
-      (entries) => {
-        if (
-          seen.current ||
-          !entries.some(
-            (entry) => entry.isIntersecting && entry.intersectionRatio > 0
-          )
-        )
-          return;
-        seen.current = true;
-        observer.disconnect();
-        trackPartList("view_item_list", items);
-      },
-      { threshold: [0, 0.01] }
-    );
-    observer.observe(list.current);
-    return () => observer.disconnect();
+    return observePartRows(list.current, () => {
+      seen.current = true;
+      trackPartList("view_item_list", items);
+    });
   }, [items]);
   return (
     <ul

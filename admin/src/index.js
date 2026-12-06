@@ -20,12 +20,14 @@ const { registerEditorRoutes } = require("./compatibility/editor-routes");
 const { SET } = require("./compatibility/rules");
 const { companionMiddleware } = require("./companions/document-middleware");
 const { COMPANIONS } = require("./companions/kind");
+const { configureCompanionEditor, registerCompanionRoutes } = require("./companions/editor");
 
 const PRODUCT_UPDATE_AUTH = { scope: ["api::product.product.update"] };
 
 module.exports = {
   register({ strapi }) {
     strapi.customFields.register({ name: "document-picker", type: "string" });
+    strapi.customFields.register({ name: "companion-kind", type: "string" });
     strapi.documents.use(routeRefreshMiddleware(strapi));
     strapi.documents.use(compatibilityMiddleware(strapi));
     strapi.documents.use(companionMiddleware(strapi));
@@ -74,6 +76,8 @@ module.exports = {
     registerStorefrontRefreshRoute(strapi);
     registerMediaRefresh(strapi);
     registerEditorRoutes(strapi);
+    registerCompanionRoutes(strapi);
+    await configureCompanionEditor(strapi);
     await fillMissingStockBase(strapi);
   },
 };

@@ -16,6 +16,9 @@
     }
   },
   "attributes": {
+    "title": {
+      "type": "string"
+    },
     "rules": {
       "type": "component",
       "component": "companion.rule",

@@ -17,6 +17,13 @@ export default {
       intlDescription: { id: "document-picker.description", defaultMessage: "Choose a catalog document." },
       components: { Input: () => import("./DocumentPickerInput") },
     });
+    app.customFields.register({
+      name: "companion-kind",
+      type: "string",
+      intlLabel: { id: "companion-kind.label", defaultMessage: "Product kind" },
+      intlDescription: { id: "companion-kind.description", defaultMessage: "Choose the product kind for this list." },
+      components: { Input: () => import("./CompanionKindInput") },
+    });
     app.widgets.register({
       id: "storefront-refresh",
       icon: ArrowClockwise,

@@ -49,8 +49,11 @@ export interface CompanionRule extends Struct.ComponentSchema {
     displayName: 'Companion rule';
   };
   attributes: {
-    kind: Schema.Attribute.String & Schema.Attribute.Required;
+    kind: Schema.Attribute.String &
+      Schema.Attribute.Required &
+      Schema.Attribute.CustomField<'global::companion-kind'>;
     products: Schema.Attribute.Component<'companion.pick', true>;
+    title: Schema.Attribute.String;
   };
 }
 

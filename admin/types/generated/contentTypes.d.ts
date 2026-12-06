@@ -966,6 +966,7 @@ export interface ApiCompanionProductsCompanionProducts
       Schema.Attribute.Private;
     publishedAt: Schema.Attribute.DateTime;
     rules: Schema.Attribute.Component<'companion.rule', true>;
+    title: Schema.Attribute.String;
     updatedAt: Schema.Attribute.DateTime;
     updatedBy: Schema.Attribute.Relation<'oneToOne', 'admin::user'> &
       Schema.Attribute.Private;

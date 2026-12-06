@@ -24,7 +24,7 @@ export const withDescriptionHtml = <
   Product extends { attributes?: Record<string, any> } | undefined
 >(
   product: Product,
-  locale?: "uk" | "ru"
+  locale: "uk" | "ru"
 ): Product => {
   if (!product?.attributes) return product;
   const html = markdownToHtml(product.attributes.descriptionMarkdown);
@@ -33,13 +33,12 @@ export const withDescriptionHtml = <
     attributes: {
       ...product.attributes,
       descriptionMarkdown: null,
-      descriptionHtml:
-        html && locale
-          ? linkDescriptionHtml(
-              html,
-              getDescriptionLinkTargets(locale, product.attributes)
-            )
-          : html
+      descriptionHtml: html
+        ? linkDescriptionHtml(
+            html,
+            getDescriptionLinkTargets(locale, product.attributes)
+          )
+        : html
     }
   };
 };

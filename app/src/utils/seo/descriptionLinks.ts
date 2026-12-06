@@ -99,8 +99,8 @@ export const DESCRIPTION_LINK_TYPES: Record<
     },
     tarilki: { uk: ukFemK("таріл"), ru: ruFemK("тарел") },
     "koshyky-dlia-vuhillia": {
-      uk: [noun("кошик", UK_MASC)],
-      ru: [noun("корзин", RU_FEM)]
+      uk: [`(?<!(?:в|у|до)\\s)${noun("кошик", UK_MASC)}`],
+      ru: [`(?<!(?:в|из)\\s)${noun("корзин", RU_FEM)}`]
     },
     "rozpaliuvachi-dlia-vuhillia": {
       uk: [noun("розпалювач", UK_MASC)],
@@ -172,8 +172,18 @@ export function getDescriptionLinkTargets(
   if (!path) return [];
   const [category] = path;
   const brandName = product?.brand?.data?.attributes?.name?.trim();
+  const shortBrandName = brandName?.replace(/\s+hookah$/i, "") ?? "";
   const brand = brandName
-    ? [escapeRegExp(escapeHtml(brandName)).replace(/\s+/g, "\\s+")]
+    ? Array.from(
+        new Set(
+          [
+            brandName,
+            ...(shortBrandName.length >= 3 ? [shortBrandName] : [])
+          ].map((name) =>
+            escapeRegExp(escapeHtml(name)).replace(/\s+/g, "\\s+")
+          )
+        )
+      )
     : [];
   const categoryLink = target(
     [category],
@@ -217,7 +227,7 @@ const TAG = /^<(\/?)([a-z][a-z0-9]*)\b[^>]*?(\/?)>$/i;
 
 const linkFirst = (html: string, { href, pattern }: DescriptionLinkTarget) => {
   const matcher = new RegExp(
-    `(?<![\\p{L}\\p{N}\\p{M}'’ʼ])(?:${pattern})(?![\\p{L}\\p{N}\\p{M}'’ʼ])`,
+    `(?<![\\p{L}\\p{N}\\p{M}'’ʼ&#\\-‑])(?:${pattern})(?![\\p{L}\\p{N}\\p{M}'’ʼ;\\-‑])`,
     "iu"
   );
   const parts = html.split(/(<[^>]*>)/);
@@ -243,6 +253,22 @@ const linkFirst = (html: string, { href, pattern }: DescriptionLinkTarget) => {
   return { html, linked: false };
 };
 
+const normalizeHref = (href: string, locale: string) => {
+  const path = href
+    .replace(/&amp;/g, "&")
+    .replace(/^https?:\/\/[^/]+/i, "")
+    .replace(/[?#].*$/, "")
+    .replace(/\/+$/, "");
+  return /^\/(uk|ru)(\/|$)/.test(path) ? path : `/${locale}${path}`;
+};
+
+const linkedHrefs = (html: string, locale: string) =>
+  new Set(
+    Array.from(html.matchAll(/<a\b[^>]*\bhref="([^"]*)"/gi), ([, href]) =>
+      normalizeHref(href, locale)
+    )
+  );
+
 export function linkDescriptionHtml(
   html: string,
   targets: DescriptionLinkTarget[]
@@ -251,7 +277,9 @@ export function linkDescriptionHtml(
   let links = 0;
   for (const linkTarget of targets) {
     if (links >= MAX_LINKS) break;
-    if (result.includes(`href="${escapeHtml(linkTarget.href)}"`)) continue;
+    const locale = linkTarget.href.split("/")[1];
+    if (linkedHrefs(result, locale).has(normalizeHref(linkTarget.href, locale)))
+      continue;
     const next = linkFirst(result, linkTarget);
     result = next.html;
     if (next.linked) links++;

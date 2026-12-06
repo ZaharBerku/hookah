@@ -332,7 +332,7 @@ test("type nouns match the listing titles in both locales", () => {
   }
 });
 
-test("product descriptions get links when the locale is passed", () => {
+test("product descriptions get links for the page locale", () => {
   const entry = {
     id: "1",
     attributes: {
@@ -344,13 +344,76 @@ test("product descriptions get links when the locale is passed", () => {
     withDescriptionHtml(entry, "ru").attributes.descriptionHtml,
     '<p><a href="/ru/hookah">Кальян</a> <a href="/ru/hookah/karma">KARMA</a>.</p>'
   );
-  assert.equal(
-    withDescriptionHtml(entry).attributes.descriptionHtml,
-    "<p>Кальян KARMA.</p>"
-  );
   const empty = {
     id: "2",
     attributes: { ...entry.attributes, descriptionMarkdown: null }
   };
   assert.equal(withDescriptionHtml(empty, "uk").attributes.descriptionHtml, "");
+});
+
+test("entity names, hyphenated words and cart phrases are not linked", () => {
+  const amp = getDescriptionLinkTargets(
+    "uk",
+    product({ category: "hookah", brand: "amp", brandName: "Amp" })
+  );
+  const entity = linkDescriptionHtml(
+    "<p>Fish &amp; chips, Amp inside.</p>",
+    amp
+  );
+  assert.match(entity, /Fish &amp; chips/);
+  assert.deepEqual(anchors(entity), [["/uk/hookah/amp", "Amp"]]);
+
+  const hookah = getDescriptionLinkTargets(
+    "uk",
+    product({ category: "hookah" })
+  );
+  const hyphen = linkDescriptionHtml(
+    "<p>Міні-кальян для дому. Такий кальян легкий.</p>",
+    hookah
+  );
+  assert.match(hyphen, /Міні-кальян для/);
+  assert.deepEqual(anchors(hyphen), [["/uk/hookah", "кальян"]]);
+
+  const basket = getDescriptionLinkTargets(
+    "uk",
+    product({
+      category: "accessory",
+      type: "koshyky-dlia-vuhillia",
+      brand: "hornet",
+      brandName: "Hornet"
+    })
+  );
+  const cart = linkDescriptionHtml(
+    "<p>Додайте в кошик. Кошик тримає вугілля.</p>",
+    basket
+  );
+  assert.ok(hrefs(cart).includes("/uk/accessory/koshyky-dlia-vuhillia"));
+  assert.match(cart, /Додайте в кошик\./);
+});
+
+test("brands named with a trailing Hookah also match the short name", () => {
+  const targets = getDescriptionLinkTargets(
+    "uk",
+    product({ category: "hookah", brand: "storm", brandName: "Storm Hookah" })
+  );
+  const html = linkDescriptionHtml("<p>Комплект Storm Mini DARK.</p>", targets);
+  assert.deepEqual(anchors(html), [["/uk/hookah/storm", "Storm"]]);
+});
+
+test("existing links in other href forms prevent a duplicate", () => {
+  const targets = getDescriptionLinkTargets(
+    "uk",
+    product({ category: "hookah" })
+  );
+  for (const href of [
+    "/hookah",
+    "/uk/hookah/",
+    "https://hookahstore.com.ua/uk/hookah"
+  ]) {
+    const html = linkDescriptionHtml(
+      `<p>Дивіться <a href="${href}">каталог</a>. Цей кальян KARMA.</p>`,
+      targets
+    );
+    assert.deepEqual(hrefs(html), [href, "/uk/hookah/karma"], href);
+  }
 });

@@ -7,15 +7,26 @@ const { typeDocumentMiddleware } = require("./api/type/utils/document-middleware
 const { resolveChangeLikes } = require("./api/product/utils/likes");
 const { fillMissingStockBase } = require("./api/product/utils/stock");
 const { keepUnpublishedOrders } = require("./api/order/utils/unpublished-orders");
+const { registerMediaRefresh } = require("./storefront/media-refresh");
+const { routeRefreshMiddleware } = require("./storefront/route-refresh");
 const { registerStorefrontRefreshRoute } = require("./storefront/admin-route");
 const { registerStorefrontMcpTool } = require("./storefront/mcp-tool");
 const { registerSetProductTobaccoTool } = require("./api/product/mcp/set-product-tobacco");
 const { registerMediaUploadMcpTool } = require("./media/mcp-upload-tool");
 
+const { compatibilityMiddleware } = require("./compatibility/document-middleware");
+const { registerCatalogAssignmentInput } = require("./compatibility/catalog-mcp");
+const { registerEditorRoutes } = require("./compatibility/editor-routes");
+const { SET } = require("./compatibility/rules");
+
 const PRODUCT_UPDATE_AUTH = { scope: ["api::product.product.update"] };
 
 module.exports = {
   register({ strapi }) {
+    strapi.customFields.register({ name: "document-picker", type: "string" });
+    strapi.documents.use(routeRefreshMiddleware(strapi));
+    strapi.documents.use(compatibilityMiddleware(strapi));
+    registerCatalogAssignmentInput(strapi);
     keepUnpublishedOrders(strapi);
     registerStorefrontMcpTool(strapi);
     registerSetProductTobaccoTool(strapi);
@@ -25,6 +36,8 @@ module.exports = {
 
     const extensionService = strapi.plugin("graphql").service("extension");
 
+    extensionService.shadowCRUD(SET).disable();
+    extensionService.use(require("./compatibility/graphql")(strapi));
     extensionService.use(({ nexus }) => ({
       types: [
         nexus.objectType({
@@ -54,6 +67,8 @@ module.exports = {
   },
   async bootstrap({ strapi }) {
     registerStorefrontRefreshRoute(strapi);
+    registerMediaRefresh(strapi);
+    registerEditorRoutes(strapi);
     await fillMissingStockBase(strapi);
   },
 };

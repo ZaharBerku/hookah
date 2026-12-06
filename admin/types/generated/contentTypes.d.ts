@@ -937,6 +937,42 @@ export interface ApiColorColor extends Struct.CollectionTypeSchema {
   };
 }
 
+export interface ApiCompatibilitySetCompatibilitySet
+  extends Struct.CollectionTypeSchema {
+  collectionName: 'compatibility_sets';
+  info: {
+    displayName: 'Compatible parts sets';
+    pluralName: 'compatibility-sets';
+    singularName: 'compatibility-set';
+  };
+  options: {
+    draftAndPublish: true;
+  };
+  attributes: {
+    createdAt: Schema.Attribute.DateTime;
+    createdBy: Schema.Attribute.Relation<'oneToOne', 'admin::user'> &
+      Schema.Attribute.Private;
+    items: Schema.Attribute.Component<'compatibility.item', true> &
+      Schema.Attribute.SetMinMax<
+        {
+          max: 4;
+        },
+        number
+      >;
+    locale: Schema.Attribute.String & Schema.Attribute.Private;
+    localizations: Schema.Attribute.Relation<
+      'oneToMany',
+      'api::compatibility-set.compatibility-set'
+    > &
+      Schema.Attribute.Private;
+    name: Schema.Attribute.String & Schema.Attribute.Required;
+    publishedAt: Schema.Attribute.DateTime;
+    updatedAt: Schema.Attribute.DateTime;
+    updatedBy: Schema.Attribute.Relation<'oneToOne', 'admin::user'> &
+      Schema.Attribute.Private;
+  };
+}
+
 export interface ApiFilterFilter extends Struct.CollectionTypeSchema {
   collectionName: 'filters';
   info: {
@@ -1323,6 +1359,19 @@ export interface ApiProductProduct extends Struct.CollectionTypeSchema {
       }>;
     brand: Schema.Attribute.Relation<'manyToOne', 'api::brand.brand'>;
     category: Schema.Attribute.Relation<'manyToOne', 'api::category.category'>;
+    compatibilitySetRef: Schema.Attribute.String &
+      Schema.Attribute.Private &
+      Schema.Attribute.CustomField<
+        'global::document-picker',
+        {
+          target: 'api::compatibility-set.compatibility-set';
+        }
+      > &
+      Schema.Attribute.SetPluginOptions<{
+        i18n: {
+          localized: false;
+        };
+      }>;
     compositeId: Schema.Attribute.String &
       Schema.Attribute.SetPluginOptions<{
         i18n: {
@@ -2329,6 +2378,7 @@ declare module '@strapi/strapi' {
       'api::category.category': ApiCategoryCategory;
       'api::coal.coal': ApiCoalCoal;
       'api::color.color': ApiColorColor;
+      'api::compatibility-set.compatibility-set': ApiCompatibilitySetCompatibilitySet;
       'api::filter.filter': ApiFilterFilter;
       'api::flask.flask': ApiFlaskFlask;
       'api::heat-regulator.heat-regulator': ApiHeatRegulatorHeatRegulator;

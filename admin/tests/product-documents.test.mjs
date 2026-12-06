@@ -539,7 +539,7 @@ describe("product documents on Strapi 5", { skip: SKIP_REASON }, () => {
     assert.equal(saved.body.data.descriptions, "Edited in a stale form");
     assert.deepEqual(await stockOf(documentId), [2]);
 
-    const published = await admin("POST", `${base}/${documentId}/actions/publish?locale=uk`, form);
+    const published = await admin("POST", `${base}/${documentId}/actions/publish?locale=uk`, adminForm(strapi, PRODUCT, saved.body.data));
     assert.equal(published.status, 200, JSON.stringify(published.body));
     assert.deepEqual(await stockOf(documentId), [2]);
     const live = await products().findOne({ documentId, locale: "uk", status: "published" });

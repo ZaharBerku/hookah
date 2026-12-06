@@ -136,19 +136,18 @@ test("a key nested under an existing value replaces it instead of failing", () =
   );
 });
 
-test("every product field of the Strapi schema is an accepted filter", (t) => {
+test("catalog filters accept public product fields and exclude editorial fields", (t) => {
   if (!existsSync(productSchema)) {
     t.skip("the admin schema is not part of this checkout");
     return;
   }
   const { attributes } = JSON.parse(readFileSync(productSchema, "utf8"));
-  const adminOnly = new Set(["stockBase"]);
-  for (const field of Object.keys(attributes)) {
-    if (adminOnly.has(field)) {
-      assert.ok(!FILTER_FIELDS.has(field), field);
-      continue;
+  for (const [field, attribute] of Object.entries(attributes)) {
+    const isPublicFilter = !attribute.private && field !== "stockBase";
+    assert.equal(FILTER_FIELDS.has(field), isPublicFilter, field);
+    if (!isPublicFilter) {
+      assert.deepEqual(parseFilterParams([[field, "1"]]), {}, field);
     }
-    assert.ok(FILTER_FIELDS.has(field), field);
   }
   for (const field of ["documentId", "and", "or", "not"]) {
     assert.ok(FILTER_FIELDS.has(field), field);

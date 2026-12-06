@@ -5,6 +5,7 @@ import {
 } from "@/query/article";
 import { type DocumentNode, print } from "graphql";
 
+import { markDegradedRender } from "@/lib/degradedRender";
 import { cachedCatalog, fetchCatalogData, getCachedQuery } from "@/lib/server";
 import { withTimeout } from "@/lib/withTimeout";
 import { isArticleSlug } from "@/utils/seo/articleRoute";
@@ -106,6 +107,7 @@ const safeList = async <T>(load: () => Promise<T[]>): Promise<T[]> => {
     return await load();
   } catch (error) {
     console.error("Failed to load articles from Strapi", error);
+    markDegradedRender();
     return [];
   }
 };

@@ -67,3 +67,24 @@ for (const [file, exported] of [
     assert.equal(marks.length, 1);
   });
 }
+
+test("loadTobaccoWeights marks the render degraded when variants fail", async () => {
+  const marks = [];
+  const { loadTobaccoWeights } = createLoader({
+    "@/lib/degradedRender": { markDegradedRender: () => marks.push(1) }
+  })(`${src}utils/catalog/tobaccoWeight.ts`);
+  const log = mock.method(console, "error", () => {});
+  try {
+    const result = await loadTobaccoWeights({
+      brand: "swipe",
+      compositeId: "706-x",
+      fetchVariants: async () => {
+        throw new Error("CMS unavailable");
+      }
+    });
+    assert.deepEqual(result, { options: [] });
+  } finally {
+    log.mock.restore();
+  }
+  assert.equal(marks.length, 1);
+});

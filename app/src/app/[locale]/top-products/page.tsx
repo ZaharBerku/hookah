@@ -5,6 +5,7 @@ import { getTranslations } from "next-intl/server";
 
 import { plainListMetadata } from "@/lib/listPageText";
 import {
+  CLIENT_LIST_TIMEOUT_MS,
   type ListSearchParams,
   getInitialProductList
 } from "@/lib/productList";
@@ -30,6 +31,7 @@ export default async function TopProducts({
     locale: params.locale,
     searchParams,
     query: GET_TOP_PRODUCTS_QUERY,
+    timeoutMs: CLIENT_LIST_TIMEOUT_MS,
     defaultFilter
   });
 

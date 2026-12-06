@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { existsSync, readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { test } from "node:test";
 
@@ -26,7 +27,7 @@ const answer = {
 
 const setUp = (query) => {
   const calls = [];
-  const { getInitialProductList } = createLoader({
+  const load = createLoader({
     "@/lib/server": {
       cachedQuery: (options) => {
         calls.push(options);
@@ -37,8 +38,10 @@ const setUp = (query) => {
     "@/utils/helpers": {
       getLocale: ({ locale }) => (["uk", "ru"].includes(locale) ? locale : "uk")
     }
-  })(resolve(src, "lib/productList.ts"));
-  return { calls, getInitialProductList };
+  });
+  const { getInitialProductList } = load(resolve(src, "lib/productList.ts"));
+  const { getListingRobots } = load(resolve(src, "lib/listingRobots.ts"));
+  return { calls, getInitialProductList, getListingRobots };
 };
 
 test("the first page is fetched with route and URL filters and keyed by them", async () => {
@@ -86,7 +89,124 @@ test("repeated search params use the last value and empty ones are skipped", asy
   assert.equal("slug" in calls[0].variables.filters, false);
 });
 
-test("a slow query gives no initial list and is not aborted, so it can still fill the cache", async () => {
+const functionManifest = new URL(
+  "../.next/server/functions-config-manifest.json",
+  import.meta.url
+);
+
+test(
+  "built catalog and article pages have time for cold reads",
+  {
+    skip: !existsSync(functionManifest) && "no production build output"
+  },
+  () => {
+    const { functions } = JSON.parse(readFileSync(functionManifest, "utf8"));
+    for (const path of [
+      "accessory",
+      "accessory/[type]",
+      "accessory/[type]/[brand]",
+      "accessory/[type]/[brand]/[accessoryId]",
+      "coal",
+      "coal/[type]",
+      "coal/[type]/[brand]",
+      "coal/[type]/[brand]/[coalId]",
+      "hookah",
+      "hookah/[brand]",
+      "hookah/[brand]/[hookahId]",
+      "tobacco",
+      "tobacco/[brand]",
+      "tobacco/[brand]/[tobaccoId]",
+      "new-products",
+      "discount-products",
+      "blog/[slug]"
+    ]) {
+      assert.ok(functions[`/[locale]/${path}`]?.maxDuration >= 45, path);
+    }
+  }
+);
+
+test("clean catalog pages render their products after a slow first read", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const { getInitialProductList } = setUp(async ({ variables: { page } }) => {
+    await new Promise((resolve) => setTimeout(resolve, 17_800));
+    return {
+      data: {
+        products: {
+          data: PRODUCTS,
+          meta: { pagination: { ...PAGINATION, page } }
+        }
+      }
+    };
+  });
+  for (const page of [1, 2]) {
+    const pending = getInitialProductList({
+      locale: "uk",
+      category: "tobacco",
+      brandSlug: "white-smok",
+      searchParams: page === 1 ? {} : { page: String(page) }
+    });
+    t.mock.timers.tick(17_800);
+    const list = await pending;
+    assert.deepEqual(list?.products, PRODUCTS);
+    assert.equal(list.pagination.page, page);
+  }
+});
+
+test("a stalled canonical read fails before the storefront function expires", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const { getInitialProductList } = setUp(() => new Promise(() => {}));
+  const rejection = assert.rejects(
+    getInitialProductList({ locale: "uk", category: "tobacco" }),
+    /timed out/i
+  );
+  t.mock.timers.tick(44_999);
+  await rejection;
+});
+
+test("error-page metadata shares the stalled page's deadline", async (t) => {
+  t.mock.timers.enable({ apis: ["Date", "setTimeout"] });
+  const { getInitialProductList, getListingRobots } = setUp(
+    () => new Promise(() => {})
+  );
+  const input = {
+    locale: "uk",
+    category: "tobacco",
+    brandSlug: "white-smok",
+    searchParams: {}
+  };
+  const page = assert.rejects(getInitialProductList(input), /timed out/i);
+  t.mock.timers.tick(17_800);
+  const metadata = getListingRobots(input);
+  t.mock.timers.tick(22_200);
+  await page;
+  const replay = getListingRobots(input);
+  const pending = Symbol("still waiting");
+  t.mock.timers.tick(4999);
+  const result = await Promise.race([
+    Promise.all([metadata, replay]),
+    new Promise((resolve) => setImmediate(() => resolve(pending)))
+  ]);
+  assert.deepEqual(result, [undefined, undefined]);
+});
+
+test("a slow filtered or sorted listing can still load in the browser", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  for (const searchParams of [
+    { "price.between": "100,500" },
+    { sort: "cheap" }
+  ]) {
+    const { getInitialProductList } = setUp(() => new Promise(() => {}));
+    const list = getInitialProductList({
+      locale: "uk",
+      category: "tobacco",
+      searchParams
+    });
+    t.mock.timers.tick(3000);
+    assert.equal(await list, null);
+  }
+});
+
+test("an explicit short timeout allows client fallback while the query fills the cache", async () => {
   const slow = setUp(
     () => new Promise((done) => setTimeout(() => done(answer), 50))
   );
@@ -128,22 +248,28 @@ test("a product without a preview image still gives an initial list", async () =
   assert.equal(list.products.length, 2);
 });
 
-test("a failed, slow or malformed answer gives no initial list", async () => {
+test("a canonical list propagates an unavailable or malformed response", async () => {
   const failing = setUp(async () => {
     throw new Error("strapi down");
   });
-  assert.equal(await failing.getInitialProductList({ locale: "uk" }), null);
-
-  const slow = setUp(
-    () => new Promise((done) => setTimeout(() => done(answer), 200))
+  await assert.rejects(
+    failing.getInitialProductList({ locale: "uk" }),
+    /strapi down/
   );
   assert.equal(
-    await slow.getInitialProductList({ locale: "uk", timeoutMs: 20 }),
+    await failing.getInitialProductList({ locale: "uk", timeoutMs: 20 }),
     null
   );
 
   const malformed = setUp(async () => ({ data: {} }));
-  assert.equal(await malformed.getInitialProductList({ locale: "uk" }), null);
+  await assert.rejects(malformed.getInitialProductList({ locale: "uk" }));
+  const missingPagination = setUp(async () => ({
+    data: { products: { data: [], meta: {} } }
+  }));
+  await assert.rejects(
+    missingPagination.getInitialProductList({ locale: "uk" }),
+    /incomplete product listing/
+  );
 });
 
 const renderList = (length, props = {}) => {

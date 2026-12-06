@@ -36,6 +36,7 @@ async function getAccessoryProduct(params: ProductParams) {
 
 export const dynamic = "force-static";
 export const revalidate = false;
+export const maxDuration = 45;
 export const generateStaticParams = () => [];
 
 export default async function AccessoryProduct({

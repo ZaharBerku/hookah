@@ -82,6 +82,7 @@ const loadHookahBrandPage = (name, slug) =>
     "@/componets/pages/BrandPage": { BrandPage: () => null },
     "@/query/brand": { GET_BRAND_BY_SLUG_QUERY: {} },
     "@/lib/listPageText": { listPageText: async (_l, _s, texts) => texts },
+    "@/lib/listingRobots": { getListingRobots: async () => undefined },
     "@/lib/productList": {
       canonicalListPage: () => undefined,
       getInitialProductList: async () => ({ products: [] })

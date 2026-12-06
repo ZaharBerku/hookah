@@ -190,6 +190,22 @@ for (const locale of ["uk", "ru"]) {
   });
 }
 
+for (const locale of ["uk", "ru"]) {
+  test(`${locale} home FAQ links the catalog sections and delivery`, () => {
+    const m = messages[locale];
+    const hrefs = faqLinks(m.Home.Main, locale)
+      .filter((part) => typeof part !== "string")
+      .map((part) => part.href);
+    assert.ok(hrefs.length >= 5 && hrefs.length <= 10, `${hrefs.length} links`);
+    assert.equal(new Set(hrefs).size, hrefs.length);
+    for (const href of hrefs) {
+      assert.match(href, new RegExp(`^/${locale}/`));
+      assert.ok(isLiveRoute(m, href), `${href} is not live`);
+    }
+    assert.ok(hrefs.includes(`/${locale}/delivery-payment`));
+  });
+}
+
 test("every coal brand with texts has a known type", () => {
   for (const [brand, node] of Object.entries(messages.uk.Coal.Brands)) {
     if (hasFaq(node)) assert.ok(COAL_BRAND_TYPES[brand], brand);

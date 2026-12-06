@@ -1,6 +1,6 @@
-import { createRequire, registerHooks } from "node:module";
 import assert from "node:assert/strict";
 import { after, before, describe, test } from "node:test";
+import { loadNativeFormTransforms } from "./support/admin-form.mjs";
 import { SKIP_REASON, adminClient, createTestImage, startStrapi } from "./support/strapi.mjs";
 
 const PRODUCT = "api::product.product";
@@ -422,33 +422,14 @@ describe("compatible parts on PostgreSQL", { skip: SKIP_REASON }, () => {
     assert.deepEqual(await names(owner), ["Clone source part"]);
     const path = cm + PRODUCT;
     const document = await admin("GET", path + "/" + owner.documentId + "?locale=uk");
-    const types = await admin("GET", "/content-manager/content-types");
-    const components = await admin("GET", "/content-manager/components");
-    const schema = types.body.data.find((ct) => ct.uid === PRODUCT);
-    const require = createRequire(import.meta.url);
-    // Resolve the transform's browser barrel import to the same pure rules engine in Node.
-    const hooks = registerHooks({
-      resolve(specifier, context, next) {
-        return next(
-          specifier === "@strapi/admin/strapi-admin"
-            ? require.resolve("../node_modules/@strapi/admin/dist/admin/admin/src/utils/rulesEngine.js")
-            : specifier,
-          context
-        );
-      },
-    });
-    let transformDocument;
-    try {
-      ({
-        transformDocument,
-      } = require("../node_modules/@strapi/content-manager/dist/admin/pages/EditView/utils/data.js"));
-    } finally {
-      hooks.deregister();
-    }
+    const { contentTypes, components } = (await admin("GET", "/content-manager/init")).body.data;
+    const schema = contentTypes.find((ct) => ct.uid === PRODUCT);
+    const { transformDocument } = loadNativeFormTransforms();
     const form = transformDocument(
       schema,
-      Object.fromEntries(components.body.data.map((c) => [c.uid, c]))
+      Object.fromEntries(components.map((c) => [c.uid, c]))
     )(document.body.data);
+    assert.equal(form.compatibilityDraftVersion.updatedAt, document.body.data.updatedAt);
     assert.equal(form.compatibilitySetRef, a.documentId);
     const clone = (changes) =>
       admin("POST", path + "/clone/" + owner.documentId + "?locale=uk", {

@@ -1,4 +1,6 @@
+import { BottomNav } from "@/componets/molecules/BottomNav";
 import { Modals } from "@/componets/molecules/Modals";
+import { SearchSheet } from "@/componets/molecules/SearchSheet";
 import { AgeGate } from "@/componets/organisms/AgeGate";
 import { AnalyticSetup } from "@/componets/organisms/AnalyticSetup";
 import { RootFooter } from "@/componets/templates/RootFooter";
@@ -56,6 +58,8 @@ export default async function RootLayout({
               <RootHeader isCloseBanner={isCloseBanner} />
               <RootMain>{children}</RootMain>
               <RootFooter params={params} />
+              <BottomNav />
+              <SearchSheet />
               <Modals />
               <Toaster />
             </NextUIProvider>

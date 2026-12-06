@@ -4,6 +4,7 @@ import type { AbstractIntlMessages } from "next-intl";
 export const CLIENT_MESSAGE_PATHS = [
   "A11y",
   "Availability",
+  "BottomNav",
   "Breadcrumb.cart",
   "Button",
   "Cart",
@@ -24,6 +25,7 @@ export const CLIENT_MESSAGE_PATHS = [
   "OrderAmount",
   "Pagination",
   "Product",
+  "SearchSheet",
   "Sort",
   "Taste",
   "Toaster",

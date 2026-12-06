@@ -4434,5 +4434,29 @@
     "brands": "Бренди зі статті",
     "faq": "Часті запитання",
     "related": "Інші статті"
+  },
+  "BottomNav": {
+    "label": "Швидка навігація",
+    "home": "Головна",
+    "catalog": "Каталог",
+    "search": "Пошук",
+    "cart": "Кошик",
+    "cartWithCount": "Кошик, товарів: {count}"
+  },
+  "SearchSheet": {
+    "title": "Пошук",
+    "close": "Закрити пошук",
+    "clear": "Очистити поле",
+    "recent": "Ви шукали",
+    "clearRecent": "Очистити",
+    "popular": "Популярні розділи",
+    "allResults": "Усі результати",
+    "sections": {
+      "hookah": "Кальяни",
+      "flasks": "Колби",
+      "bowls": "Чаші",
+      "coal": "Вугілля",
+      "swipe": "Swipe"
+    }
   }
 }

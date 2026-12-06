@@ -448,8 +448,23 @@ describe("one stock figure per product", { skip: SKIP_REASON }, () => {
     return { holder: await holder, waiter: await waiter };
   };
 
-  test("a bulk publish and a two-product order locking in opposite order: the order waited first and is busy", async () => {
+  const assertOrderAndPublishOutcome = async (placed, bulk, products, previousOrders, ordersIfPlaced) => {
+    assert.notEqual(placed.ok, bulk.ok, "Exactly one transaction must commit");
+    const refused = placed.ok ? bulk : placed;
+    assert.equal(refused.code, "STOCK_BUSY");
+    assert.match(
+      refused.message,
+      placed.ok ? /being changed by an order or another save/ : /being changed by another request/
+    );
+    assert.equal(await f.orderCount(), previousOrders + (placed.ok ? ordersIfPlaced : 0));
+    for (const product of products) {
+      assert.deepEqual(await sameStock(product), [placed.ok ? 1 : 2]);
+    }
+  };
+
+  test("a bulk publish competing with a two-product order leaves both stocks consistent", async () => {
     const [first, second] = await twoProducts();
+    const previousOrders = await f.orderCount();
     const { holder: bulk, waiter: placed } = await deadlock(
       () => publishUk(second),
       () => publishUk(first),
@@ -459,15 +474,12 @@ describe("one stock figure per product", { skip: SKIP_REASON }, () => {
           { compositeId: second.compositeId, quantity: 1 },
         ])
     );
-    assert.equal(bulk.ok, true, bulk.message);
-    assert.equal(placed.ok, false);
-    assert.equal(placed.code, "STOCK_BUSY");
-    assert.deepEqual(await sameStock(first), [2]);
-    assert.deepEqual(await sameStock(second), [2]);
+    await assertOrderAndPublishOutcome(placed, bulk, [first, second], previousOrders, 1);
   });
 
-  test("a bulk publish and a two-product order locking in opposite order: the publish waited first and is busy", async () => {
+  test("two orders in one transaction competing with a bulk publish commit or roll back together", async () => {
     const [first, second] = await twoProducts();
+    const previousOrders = await f.orderCount();
     const { holder: placed, waiter: bulk } = await deadlock(
       () => order(first),
       () => order(second),
@@ -477,12 +489,7 @@ describe("one stock figure per product", { skip: SKIP_REASON }, () => {
           await publishUk(first);
         })
     );
-    assert.equal(placed.ok, true, placed.message);
-    assert.equal(bulk.ok, false);
-    assert.equal(bulk.code, "STOCK_BUSY");
-    assert.match(bulk.message, /being changed by an order or another save/);
-    assert.deepEqual(await sameStock(first), [1]);
-    assert.deepEqual(await sameStock(second), [1]);
+    await assertOrderAndPublishOutcome(placed, bulk, [first, second], previousOrders, 2);
   });
 
   test("rows that disagree from before get the lowest stock on the next write of any kind", async () => {

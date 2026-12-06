@@ -57,7 +57,7 @@ const ModalProductAddToCart: FC<ModalProductAddToCartProps> = observer(
         labelledBy={titleId}
         classes={{
           container:
-            "flex flex-col w-full gap-4 max-w-2xl !max-h-[90dvh] !overflow-hidden md:gap-6"
+            "flex flex-col w-full gap-4 max-w-2xl !max-h-[90dvh] !overflow-hidden md:gap-6 [@media(max-height:500px)]:!overflow-auto"
         }}
         open={open}
         onClose={onClose}
@@ -90,7 +90,7 @@ const ModalProductAddToCart: FC<ModalProductAddToCartProps> = observer(
             {t("ModalProductAddToCart.product-add-to-cart")}
           </h2>
         </Modal.Header>
-        <Modal.Body className="-mx-2 min-h-0 flex-1 overflow-y-auto overscroll-contain px-2">
+        <Modal.Body className="-mx-2 min-h-0 flex-1 overflow-y-auto overscroll-contain px-2 [@media(max-height:500px)]:flex-none [@media(max-height:500px)]:overflow-visible">
           <span>
             {t("ModalProductAddToCart.product-in-cart")}:{" "}
             {numberOfProductsInCart}

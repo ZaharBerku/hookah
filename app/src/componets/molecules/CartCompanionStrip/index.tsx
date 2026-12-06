@@ -121,7 +121,7 @@ export const CartCompanionStrip = observer(
             "aria-labelledby": headingId,
             tabIndex: 0
           })}
-          className="-mx-2 overflow-x-auto px-2 pb-1 snap-x snap-mandatory rounded-lg focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary-text md:overflow-visible"
+          className="-mx-2 overflow-x-auto px-2 pb-1 snap-x snap-mandatory rounded-lg focus-visible:outline focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-primary-text md:overflow-visible"
         >
           <ul className="flex gap-3 md:grid md:grid-cols-2">
             {visible.map((item, index) => {

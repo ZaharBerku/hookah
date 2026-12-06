@@ -1,7 +1,9 @@
-import Image from "next/image";
 import { getTranslations } from "next-intl/server";
+import Image from "next/image";
 
 import { loadCompatibleParts } from "@/lib/compatibleParts";
+
+import { CompatiblePartList } from "./CompatiblePartList";
 
 interface CompatiblePartsProps {
   compositeId: string;
@@ -23,12 +25,12 @@ export async function CompatibleParts({
       >
         {t("CompatibleParts.heading")}
       </h2>
-      <ul className="-mx-4 mt-4 grid gap-3 px-[16px] md:mx-0 md:grid-cols-2 md:px-0">
+      <CompatiblePartList>
         {parts.map((part) => (
           <li key={part.href} className="min-w-0">
             <a
               href={part.href}
-              className="group flex h-full min-h-[44px] scroll-my-[5.5rem] flex-wrap content-center items-center gap-[12px] rounded-lg border border-secondary p-[12px] leading-[1.35] text-primary-content focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary-text"
+              className="group flex h-full min-h-[44px] scroll-my-[5.5rem] flex-wrap content-center items-center gap-[12px] rounded-lg border border-secondary px-[12px] py-[8px] leading-[1.3] text-primary-content focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary-text md:py-[12px] md:leading-[1.35]"
             >
               {part.imageUrl && (
                 <Image
@@ -42,9 +44,9 @@ export async function CompatibleParts({
                 />
               )}
               <span className="flex min-w-0 flex-[1_1_12rem] flex-col gap-[4px] break-words">
-                <span className="font-bold underline decoration-secondary underline-offset-2 group-hover:decoration-primary-text">
+                <strong className="font-bold underline decoration-secondary underline-offset-2 group-hover:decoration-primary-text">
                   {part.name}
-                </span>
+                </strong>
                 <span className="text-[0.875rem]">{part.fit}</span>
                 <span className="text-[0.8125rem] text-secondary-base">
                   {t(
@@ -57,7 +59,7 @@ export async function CompatibleParts({
             </a>
           </li>
         ))}
-      </ul>
+      </CompatiblePartList>
     </section>
   );
 }

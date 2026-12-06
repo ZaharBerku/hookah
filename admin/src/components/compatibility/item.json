@@ -1,0 +1,30 @@
+{
+  "collectionName": "components_compatibility_items",
+  "info": {
+    "displayName": "Compatible part"
+  },
+  "attributes": {
+    "targetDocumentId": {
+      "type": "customField",
+      "customField": "global::document-picker",
+      "options": {
+        "target": "api::product.product"
+      }
+    },
+    "fitUk": {
+      "type": "string",
+      "required": true,
+      "maxLength": 100
+    },
+    "fitRu": {
+      "type": "string",
+      "required": true,
+      "maxLength": 100
+    },
+    "verificationNote": {
+      "type": "text",
+      "required": true,
+      "private": true
+    }
+  }
+}

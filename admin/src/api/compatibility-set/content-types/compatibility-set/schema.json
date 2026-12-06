@@ -1,0 +1,24 @@
+{
+  "kind": "collectionType",
+  "collectionName": "compatibility_sets",
+  "info": {
+    "singularName": "compatibility-set",
+    "pluralName": "compatibility-sets",
+    "displayName": "Compatible parts sets"
+  },
+  "options": {
+    "draftAndPublish": true
+  },
+  "attributes": {
+    "name": {
+      "type": "string",
+      "required": true
+    },
+    "items": {
+      "type": "component",
+      "component": "compatibility.item",
+      "repeatable": true,
+      "max": 4
+    }
+  }
+}

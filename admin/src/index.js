@@ -12,10 +12,15 @@ const { registerStorefrontMcpTool } = require("./storefront/mcp-tool");
 const { registerSetProductTobaccoTool } = require("./api/product/mcp/set-product-tobacco");
 const { registerMediaUploadMcpTool } = require("./media/mcp-upload-tool");
 
+const { compatibilityMiddleware } = require("./compatibility/document-middleware");
+const { SET } = require("./compatibility/rules");
+
 const PRODUCT_UPDATE_AUTH = { scope: ["api::product.product.update"] };
 
 module.exports = {
   register({ strapi }) {
+    strapi.customFields.register({ name: "document-picker", type: "string" });
+    strapi.documents.use(compatibilityMiddleware(strapi));
     keepUnpublishedOrders(strapi);
     registerStorefrontMcpTool(strapi);
     registerSetProductTobaccoTool(strapi);
@@ -25,6 +30,7 @@ module.exports = {
 
     const extensionService = strapi.plugin("graphql").service("extension");
 
+    extensionService.shadowCRUD(SET).disable();
     extensionService.use(({ nexus }) => ({
       types: [
         nexus.objectType({

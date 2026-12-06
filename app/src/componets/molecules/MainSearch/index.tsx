@@ -58,7 +58,8 @@ const MainSearch = () => {
       <button
         type="button"
         onClick={openSearchSheet}
-        className="flex h-12 w-full items-center gap-3 rounded-md border border-light-dark-secondary px-3 text-left text-base text-secondary-base md:hidden"
+        aria-haspopup="dialog"
+        className="flex h-12 w-full items-center gap-3 rounded-md border border-light-dark-secondary px-3 text-left text-base text-secondary-base focus-visible:outline focus-visible:outline-2 focus-visible:outline-primary-text md:hidden"
       >
         <Icon type="SearchIcon" className="h-5 w-5 shrink-0 fill-current" />
         <span className="truncate">{t("placeholder")}</span>

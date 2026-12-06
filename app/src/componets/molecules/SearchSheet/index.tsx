@@ -34,7 +34,7 @@ const SearchSheet = () => {
   const [open, setOpen] = useState(false);
   const [value, setValue] = useState("");
   const [recent, setRecent] = useState<string[]>([]);
-  const { data, setData, loading, search } = useProductSearch();
+  const { data, loading, search, cancel } = useProductSearch();
 
   useEffect(() => {
     const show = () => {
@@ -48,7 +48,7 @@ const SearchSheet = () => {
   const close = () => {
     setOpen(false);
     setValue("");
-    setData([]);
+    cancel();
   };
 
   const remember = (term: string) => {
@@ -59,8 +59,7 @@ const SearchSheet = () => {
 
   const change = (next: string) => {
     setValue(next);
-    if (next.trim()) search(next);
-    else setData([]);
+    search(next);
   };
 
   const submit = (term: string) => {
@@ -138,7 +137,7 @@ const SearchSheet = () => {
       <div className="-mx-2 min-h-0 flex-1 overflow-y-auto overscroll-contain px-2">
         {typed ? (
           <>
-            {loading && !data.length ? (
+            {loading ? (
               <div className="flex justify-center py-10">
                 <Icon type="SpinnerIcon" className="h-10 w-10 animate-spin" />
               </div>
@@ -148,10 +147,7 @@ const SearchSheet = () => {
                   <li key={option.value}>
                     <Link
                       href={option.value}
-                      onClick={() => {
-                        remember(value);
-                        close();
-                      }}
+                      onClick={close}
                       className="flex min-h-[64px] items-center gap-3 border-b border-black border-opacity-10 py-2 focus-visible:outline focus-visible:outline-2 focus-visible:outline-primary-text"
                     >
                       {option.image && (
@@ -165,7 +161,7 @@ const SearchSheet = () => {
                           className="h-12 w-12 shrink-0 object-contain"
                         />
                       )}
-                      <span className="flex min-w-0 flex-col">
+                      <div className="flex min-w-0 flex-col">
                         <span className="line-clamp-2 text-sm font-bold">
                           {option.label}
                         </span>
@@ -177,7 +173,7 @@ const SearchSheet = () => {
                             className="!text-base"
                           />
                         )}
-                      </span>
+                      </div>
                     </Link>
                   </li>
                 ))}

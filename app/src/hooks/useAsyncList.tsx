@@ -13,6 +13,7 @@ interface AsyncListReturn<T> {
   isLoading: boolean;
   error: Error | null;
   fetch: (query: any) => void;
+  cancel: () => void;
 }
 
 const useAsyncList = <T,>({
@@ -52,11 +53,14 @@ const useAsyncList = <T,>({
     [debouncedFetch]
   );
 
+  const cancel = useCallback(() => debouncedFetch.clear(), [debouncedFetch]);
+
   return {
     data,
     isLoading,
     error,
-    fetch
+    fetch,
+    cancel
   };
 };
 export { useAsyncList };

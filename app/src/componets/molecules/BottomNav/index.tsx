@@ -40,13 +40,16 @@ const BottomNav = observer(() => {
   const section = pathname.split("/")[2] ?? "";
   const home = !section;
   const inCart = section === "cart";
+  const inCatalog = ["hookah", "tobacco", "coal", "accessory"].includes(
+    section
+  );
   const count = mounted ? cart.totalProductsQuantity : 0;
 
   return (
     <>
       <div
         aria-hidden="true"
-        className="h-[calc(56px+env(safe-area-inset-bottom))] md:hidden"
+        className="h-[calc(57px+env(safe-area-inset-bottom))] md:hidden"
       />
       <nav
         aria-label={t("label")}
@@ -62,7 +65,12 @@ const BottomNav = observer(() => {
             label={t("home")}
           />
         </Link>
-        <button type="button" onClick={openCatalogMenu} className={itemClass()}>
+        <button
+          type="button"
+          onClick={openCatalogMenu}
+          aria-haspopup="dialog"
+          className={itemClass(inCatalog)}
+        >
           <Item
             icon={
               <Icon
@@ -73,7 +81,12 @@ const BottomNav = observer(() => {
             label={t("catalog")}
           />
         </button>
-        <button type="button" onClick={openSearchSheet} className={itemClass()}>
+        <button
+          type="button"
+          onClick={openSearchSheet}
+          aria-haspopup="dialog"
+          className={itemClass()}
+        >
           <Item
             icon={<Icon type="SearchIcon" className="h-6 w-6 fill-current" />}
             label={t("search")}

@@ -10,9 +10,7 @@ const { print } = appRequire("graphql");
 
 const route = createLoader({})(join(src, "utils/seo/productRoute.ts"));
 const {
-  buildProductIndex,
   isProductPath,
-  lookupProductPath,
   parseOdId,
   parseProductUrl,
   productRedirectPath,
@@ -22,45 +20,6 @@ const {
 
 const TOBACCO = ["tobacco", "darkside", "443-cola"];
 const COAL = ["coal", "kokosove", "crown", "600-coco"];
-
-const relation = (attributes) => ({ data: { attributes } });
-const row = ({ category, type, brand, compositeId, odId }) => ({
-  attributes: {
-    compositeId,
-    odId,
-    category: relation({ name: category }),
-    type: type ? relation({ slugType: type }) : { data: null },
-    brand: relation({ slug: brand })
-  }
-});
-const UK = [
-  row({
-    category: "tobacco",
-    brand: "darkside",
-    compositeId: "443-cola",
-    odId: 443
-  }),
-  row({
-    category: "coal",
-    type: "kokosove",
-    brand: "crown",
-    compositeId: "600-coco",
-    odId: 600
-  }),
-  row({
-    category: "hookah",
-    brand: "alpha",
-    compositeId: "legacy-zeus",
-    odId: 700
-  }),
-  row({
-    category: "coal",
-    brand: "crown",
-    compositeId: "800-no-type",
-    odId: 800
-  })
-];
-const RU = [{ attributes: { compositeId: "600-coco" } }];
 
 test("the product number is the leading integer of a short last segment", () => {
   for (const [segment, odId] of [
@@ -120,49 +79,6 @@ test("only product-shaped URLs of a known locale with a product number are parse
   ]) {
     assert.equal(parseProductUrl(pathname), undefined, pathname);
   }
-});
-
-test("the index maps published products by compositeId and by number", () => {
-  const uk = buildProductIndex(UK, UK);
-  assert.deepEqual(lookupProductPath(uk, "443-cola"), TOBACCO);
-  assert.deepEqual(lookupProductPath(uk, "443-old-name"), TOBACCO);
-  assert.deepEqual(lookupProductPath(uk, "443"), TOBACCO);
-  assert.deepEqual(lookupProductPath(uk, "0600-x"), COAL);
-  assert.equal(lookupProductPath(uk, "999-missing"), undefined);
-  assert.equal(lookupProductPath(uk, "no-number"), undefined);
-  // A compositeId that does not start with its own number is still matched exactly.
-  assert.deepEqual(lookupProductPath(uk, "legacy-zeus"), [
-    "hookah",
-    "alpha",
-    "legacy-zeus"
-  ]);
-  assert.deepEqual(lookupProductPath(uk, "700-old"), [
-    "hookah",
-    "alpha",
-    "legacy-zeus"
-  ]);
-  assert.equal(lookupProductPath(uk, "800-no-type"), undefined);
-  assert.equal(uk.byCompositeId.size, 3);
-
-  const ru = buildProductIndex(UK, RU);
-  assert.deepEqual(lookupProductPath(ru, "600-old"), COAL);
-  assert.equal(lookupProductPath(ru, "443-cola"), undefined);
-  assert.equal(lookupProductPath(ru, "443-old"), undefined);
-});
-
-test("index rows without an integer odId are not reachable by number", () => {
-  const rows = [
-    row({ category: "tobacco", brand: "a", compositeId: "11-x", odId: null }),
-    row({ category: "tobacco", brand: "a", compositeId: "12-x", odId: "12" }),
-    row({ category: "tobacco", brand: "a", compositeId: "13-x", odId: 13.5 }),
-    row({ category: "tobacco", brand: "a", compositeId: "14-x" })
-  ];
-  const index = buildProductIndex(rows, rows);
-  assert.equal(index.byOdId.size, 0);
-  for (const id of ["11-old", "12-old", "13-old", "14-old", "13"]) {
-    assert.equal(lookupProductPath(index, id), undefined, id);
-  }
-  assert.deepEqual(lookupProductPath(index, "12-x"), ["tobacco", "a", "12-x"]);
 });
 
 test("only well-formed product paths can become a redirect", () => {
@@ -249,43 +165,37 @@ test("the canonical URL round-trips through the parser without another redirect"
   );
 });
 
-const CATALOG = [
-  ...UK,
-  row({
-    category: "tobacco",
-    brand: "a",
-    compositeId: "901-renamed",
-    odId: 905
-  }),
-  row({ category: "tobacco", brand: "c", compositeId: "901", odId: 901 }),
-  row({ category: "tobacco", brand: "d", compositeId: "950-b", odId: 950 }),
-  row({ category: "tobacco", brand: "d", compositeId: "950-a", odId: 950 }),
-  row({ category: "hookah", brand: "e", compositeId: "0960-zero", odId: 5000 }),
-  row({ category: "hookah", brand: "e", compositeId: "4430-big", odId: 4430 })
-];
-const RU_PUBLISHED = new Set(["600-coco", "901", "950-a", "0960-zero"]);
-const byCompositeId = (a, b) =>
-  a.attributes.compositeId < b.attributes.compositeId ? -1 : 1;
-const matchesFilters = (attributes, filters) =>
-  filters.or
-    ? filters.or.some((filter) => matchesFilters(attributes, filter))
-    : Object.entries(filters).every(([field, condition]) =>
-        "in" in condition
-          ? condition.in.includes(attributes[field])
-          : attributes[field] === condition.eq
-      );
-
-const { GET_PRODUCT_ROUTE_QUERY, PRODUCT_ROUTE_LIMIT } = createLoader({})(
+const { GET_PRODUCT_ROUTE_QUERY } = createLoader({})(
   join(src, "query/productRoute.ts")
 );
 
-// A Strapi stand-in that applies the route filters, sort and page size to a
-// fixed catalog and records every request with the rows it returned.
-const setUpRoute = ({ catalog = CATALOG, ru = RU_PUBLISHED } = {}) => {
-  const rows = {
-    uk: catalog,
-    ru: catalog.filter(({ attributes }) => ru.has(attributes.compositeId))
-  };
+const LEGACY = ["hookah", "ember", "808"];
+const routeOf = (compositeId, number, path) => ({ compositeId, number, path });
+const COLA = routeOf("443-cola", 443, TOBACCO);
+const COCO = routeOf("600-coco", 600, COAL);
+const PRESENT = routeOf("808-present", 808, ["coal", "x", "y", "808-present"]);
+const OLD_808 = routeOf("808", 809, LEGACY);
+// Strapi's answers for a few requested segments: the exact product and the owner of the number.
+const SOURCE = {
+  uk: {
+    "443-cola": { exact: COLA, byNumber: COLA },
+    "443-old": { exact: null, byNumber: COLA },
+    808: { exact: OLD_808, byNumber: PRESENT },
+    "808-old": { exact: null, byNumber: PRESENT },
+    "809-old": { exact: null, byNumber: OLD_808 },
+    "600-coco": { exact: COCO, byNumber: COCO }
+  },
+  ru: {
+    "600-coco": { exact: COCO, byNumber: COCO },
+    "600-old": { exact: null, byNumber: COCO }
+  }
+};
+const ABSENT = { exact: null, byNumber: null };
+
+// A Strapi stand-in for the route query that records every request.
+const setUpRoute = ({
+  answer = (locale, id) => SOURCE[locale][id] ?? ABSENT
+} = {}) => {
   const calls = [];
   const cache = new Map();
   const hooks = {};
@@ -302,201 +212,97 @@ const setUpRoute = ({ catalog = CATALOG, ru = RU_PUBLISHED } = {}) => {
         cache.set(id, structuredClone(value));
         return value;
       },
-      fetchCatalogData: async (query, variables) => {
+      fetchCatalogData: async (query, variables, signal) => {
         assert.equal(query, GET_PRODUCT_ROUTE_QUERY);
-        const { locale, filters } = variables;
-        const matches = rows[locale]
-          .filter(({ attributes }) => matchesFilters(attributes, filters))
-          .sort(byCompositeId);
-        const data = matches.slice(0, PRODUCT_ROUTE_LIMIT);
-        calls.push({ locale, filters, returned: data.length });
+        assert.ok(signal instanceof AbortSignal);
+        calls.push(variables);
         await hooks.answer?.(variables);
-        return {
-          products: {
-            data: structuredClone(data),
-            meta: { pagination: { total: matches.length } }
-          }
-        };
+        const { locale, compositeId } = variables;
+        return { productRoute: structuredClone(answer(locale, compositeId)) };
       }
     }
   })(join(src, "lib/productRoute.ts"));
   return { calls, cache, hooks, findProductPath: route.findProductPath };
 };
 
-const REQUESTS = [
-  "443-cola",
-  "443-old",
-  "443",
-  "0443-x",
-  "600-coco",
-  "600-old",
-  "700-old",
-  "legacy-zeus",
-  "800-no-type",
-  "800-old",
-  "901-renamed",
-  "901",
-  "901-other",
-  "905-x",
-  "950-z",
-  "950-a",
-  "0960-zero",
-  "960-zero",
-  "5000-x",
-  "4430-big",
-  "4430",
-  "999-missing",
-  "2147483648-x",
-  `1-${"a".repeat(300)}`
-];
-
-test("the per-product lookup answers exactly as the full catalog index did", async () => {
-  // The sitemap lists were sorted by compositeId, so the last one won a number.
-  const sorted = [...CATALOG].sort(byCompositeId);
-  const oracle = {
-    uk: buildProductIndex(sorted, sorted),
-    ru: buildProductIndex(
-      sorted,
-      sorted.filter(({ attributes }) =>
-        RU_PUBLISHED.has(attributes.compositeId)
-      )
-    )
-  };
-  const { findProductPath } = setUpRoute();
-  for (const locale of ["uk", "ru"]) {
-    for (const id of REQUESTS) {
-      const expected =
-        parseOdId(id) === undefined
-          ? undefined
-          : lookupProductPath(oracle[locale], id);
-      assert.deepEqual(
-        await findProductPath(locale, id),
-        expected,
-        `${locale} ${id}`
-      );
-    }
-  }
-  assert.deepEqual(await findProductPath("uk", "901-renamed"), [
-    "tobacco",
-    "a",
-    "901-renamed"
-  ]);
-  assert.deepEqual(await findProductPath("uk", "905-old"), [
-    "tobacco",
-    "a",
-    "901-renamed"
-  ]);
-  assert.deepEqual(await findProductPath("ru", "901-renamed"), [
-    "tobacco",
-    "c",
-    "901"
-  ]);
-  assert.deepEqual(await findProductPath("uk", "950-z"), [
-    "tobacco",
-    "d",
-    "950-b"
-  ]);
-  assert.deepEqual(await findProductPath("ru", "950-z"), [
-    "tobacco",
-    "d",
-    "950-a"
-  ]);
+test("the lookup asks Strapi for one segment and returns its path", async () => {
+  const { calls, findProductPath } = setUpRoute();
+  assert.deepEqual(await findProductPath("uk", "443-old"), TOBACCO);
+  // An exact product wins over the owner of its number, even for an all-digit composite ID.
+  assert.deepEqual(await findProductPath("uk", "808"), LEGACY);
+  assert.deepEqual(await findProductPath("uk", "808-old"), PRESENT.path);
+  assert.deepEqual(await findProductPath("uk", "809-old"), LEGACY);
+  assert.deepEqual(await findProductPath("ru", "600-old"), COAL);
   assert.equal(await findProductPath("ru", "443-cola"), undefined);
-  assert.equal(await findProductPath("uk", "800-no-type"), undefined);
-  assert.deepEqual(await findProductPath("uk", "0960-zero"), [
-    "hookah",
-    "e",
-    "0960-zero"
+  assert.equal(await findProductPath("uk", "999-missing"), undefined);
+  assert.deepEqual(calls, [
+    { locale: "uk", compositeId: "443-old" },
+    { locale: "uk", compositeId: "808" },
+    { locale: "uk", compositeId: "808-old" },
+    { locale: "uk", compositeId: "809-old" },
+    { locale: "ru", compositeId: "600-old" },
+    { locale: "ru", compositeId: "443-cola" },
+    { locale: "uk", compositeId: "999-missing" }
   ]);
 });
 
-test("a lookup reads only rows matching its compositeId or number, whatever the catalog size", async () => {
-  const filler = Array.from({ length: 5000 }, (_, index) =>
-    row({
-      category: "tobacco",
-      brand: "bulk",
-      compositeId: `${10000 + index}-bulk`,
-      odId: 10000 + index
-    })
-  );
-  const measure = async (catalog) => {
-    const { calls, findProductPath } = setUpRoute({ catalog });
-    const results = [];
-    for (const [locale, id] of [
-      ["uk", "443-old"],
-      ["ru", "600-old"],
-      ["uk", "999-missing"],
-      ["ru", "999-missing"]
-    ]) {
-      results.push(await findProductPath(locale, id));
-    }
-    return { results, calls };
-  };
-  const small = await measure(CATALOG);
-  const large = await measure([...CATALOG, ...filler]);
-  assert.deepEqual(large, small);
-  assert.deepEqual(small.results, [TOBACCO, COAL, undefined, undefined]);
-  assert.deepEqual(small.calls, [
-    {
-      locale: "uk",
-      filters: {
-        or: [{ compositeId: { eq: "443-old" } }, { odId: { eq: 443 } }]
-      },
-      returned: 1
-    },
-    {
-      locale: "uk",
-      filters: {
-        or: [{ compositeId: { eq: "600-old" } }, { odId: { eq: 600 } }]
-      },
-      returned: 1
-    },
-    {
-      locale: "ru",
-      filters: { compositeId: { in: ["600-coco"] } },
-      returned: 1
-    },
-    {
-      locale: "uk",
-      filters: {
-        or: [{ compositeId: { eq: "999-missing" } }, { odId: { eq: 999 } }]
-      },
-      returned: 0
-    },
-    {
-      locale: "uk",
-      filters: {
-        or: [{ compositeId: { eq: "999-missing" } }, { odId: { eq: 999 } }]
-      },
-      returned: 0
-    }
-  ]);
+test("segments without a product number never reach Strapi", async () => {
+  const { calls, findProductPath } = setUpRoute();
+  for (const id of [
+    "catalog-heritage",
+    "0-amber",
+    "2147483648-amber",
+    `77-${"a".repeat(198)}`
+  ]) {
+    assert.equal(await findProductPath("uk", id), undefined, id);
+  }
+  assert.deepEqual(calls, []);
 });
 
-test("only answers for existing compositeIds are cached", async () => {
+test("an answer that does not fit the requested segment fails the lookup", async () => {
+  const wrong = [
+    { exact: routeOf("443-other", 443, TOBACCO), byNumber: null },
+    { exact: null, byNumber: routeOf("443-cola", 444, TOBACCO) },
+    {
+      exact: routeOf("443-old", "443", ["tobacco", "a", "443-old"]),
+      byNumber: null
+    },
+    { exact: null, byNumber: routeOf("443-cola", 443, "x/443-cola") },
+    { exact: null, byNumber: routeOf("443-cola", 443, ["tobacco", 1]) },
+    {
+      exact: null,
+      byNumber: routeOf("443-cola", 443, ["tobacco", "a", "443-x"])
+    },
+    { exact: null },
+    null
+  ];
+  for (const answer of wrong) {
+    const { cache, findProductPath } = setUpRoute({ answer: () => answer });
+    await assert.rejects(
+      findProductPath("uk", "443-old"),
+      /invalid product route/,
+      JSON.stringify(answer)
+    );
+    assert.equal(cache.size, 0);
+  }
+});
+
+test("only exact answers are cached", async () => {
   const { calls, cache, findProductPath } = setUpRoute();
   assert.deepEqual(await findProductPath("ru", "600-coco"), COAL);
   assert.deepEqual(await findProductPath("uk", "600-coco"), COAL);
-  assert.deepEqual(await findProductPath("ru", "901-renamed"), [
-    "tobacco",
-    "c",
-    "901"
-  ]);
+  assert.deepEqual(await findProductPath("uk", "808"), LEGACY);
   const before = calls.length;
   assert.deepEqual(await findProductPath("ru", "600-coco"), COAL);
   assert.deepEqual(await findProductPath("uk", "600-coco"), COAL);
-  assert.deepEqual(await findProductPath("ru", "901-renamed"), [
-    "tobacco",
-    "c",
-    "901"
-  ]);
+  assert.deepEqual(await findProductPath("uk", "808"), LEGACY);
   assert.equal(calls.length, before);
   assert.deepEqual(
     [...cache.keys()].map((key) => JSON.parse(key)),
     [
       [print(GET_PRODUCT_ROUTE_QUERY), "ru", "600-coco"],
       [print(GET_PRODUCT_ROUTE_QUERY), "uk", "600-coco"],
-      [print(GET_PRODUCT_ROUTE_QUERY), "ru", "901-renamed"]
+      [print(GET_PRODUCT_ROUTE_QUERY), "uk", "808"]
     ]
   );
 
@@ -535,15 +341,11 @@ test("a failed lookup is reported, never cached, and retried next time", async (
   };
   await assert.rejects(findProductPath("uk", "443-cola"), /Strapi is down/);
   await assert.rejects(findProductPath("ru", "600-coco"), /Strapi is down/);
-  hooks.answer = ({ locale }) => {
-    if (locale === "ru") throw new Error("Strapi is down");
-  };
-  await assert.rejects(findProductPath("ru", "600-coco"), /Strapi is down/);
   assert.equal(cache.size, 0);
   hooks.answer = undefined;
   assert.deepEqual(await findProductPath("uk", "443-cola"), TOBACCO);
   assert.deepEqual(await findProductPath("ru", "600-coco"), COAL);
-  assert.equal(calls.length, 7);
+  assert.equal(calls.length, 4);
   assert.equal(cache.size, 2);
 });
 
@@ -558,29 +360,17 @@ test("a slow Strapi answer fails the lookup instead of holding it", async (t) =>
   assert.equal(cache.size, 0);
 });
 
-test("a number shared by more products than one page holds is not guessed", async () => {
-  const crowded = Array.from({ length: PRODUCT_ROUTE_LIMIT + 1 }, (_, index) =>
-    row({
-      category: "tobacco",
-      brand: "crowd",
-      compositeId: `77-${String(index).padStart(3, "0")}`,
-      odId: 77
-    })
-  );
-  const { cache, findProductPath } = setUpRoute({ catalog: crowded });
-  await assert.rejects(
-    findProductPath("uk", "77-050"),
-    /incomplete product route list/
-  );
-  assert.equal(cache.size, 0);
-});
-
-test("the route lookup does not depend on the sitemap product list", () => {
-  const source = readFileSync(join(src, "lib/productRoute.ts"), "utf8");
-  assert.doesNotMatch(source, /catalogProducts|SITEMAP|loadCatalog/);
+test("the route lookup reads one segment, not a list or the sitemap", () => {
+  for (const file of ["lib/productRoute.ts", "lib/productRouteSource.ts"]) {
+    const source = readFileSync(join(src, file), "utf8");
+    assert.doesNotMatch(source, /catalogProducts|SITEMAP|loadCatalog/, file);
+  }
   const query = print(GET_PRODUCT_ROUTE_QUERY);
-  assert.match(query, /filters: \$filters/);
-  assert.doesNotMatch(query, /startsWith|contains|\$page\b/);
+  assert.match(
+    query,
+    /productRoute\(locale: \$locale, compositeId: \$compositeId\)/
+  );
+  assert.doesNotMatch(query, /products|filters|pagination|\$page\b/);
 });
 
 test("the path endpoint answers JSON for known locales only", async () => {

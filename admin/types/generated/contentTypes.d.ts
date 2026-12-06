@@ -1094,20 +1094,17 @@ export interface ApiHookahHookah extends Struct.CollectionTypeSchema {
         };
       }>;
     diffuser: Schema.Attribute.Boolean &
-      Schema.Attribute.Required &
       Schema.Attribute.SetPluginOptions<{
         i18n: {
           localized: false;
         };
-      }> &
-      Schema.Attribute.DefaultTo<true>;
+      }>;
     height: Schema.Attribute.Enumeration<['to30', 'from30-to55', 'from55']> &
       Schema.Attribute.SetPluginOptions<{
         i18n: {
           localized: false;
         };
-      }> &
-      Schema.Attribute.DefaultTo<'from55'>;
+      }>;
     locale: Schema.Attribute.String;
     localizations: Schema.Attribute.Relation<'oneToMany', 'api::hookah.hookah'>;
     material: Schema.Attribute.JSON &
@@ -1339,8 +1336,7 @@ export interface ApiProductProduct extends Struct.CollectionTypeSchema {
         i18n: {
           localized: false;
         };
-      }> &
-      Schema.Attribute.DefaultTo<'Ukraine'>;
+      }>;
     createdAt: Schema.Attribute.DateTime;
     createdBy: Schema.Attribute.Relation<'oneToOne', 'admin::user'> &
       Schema.Attribute.Private;

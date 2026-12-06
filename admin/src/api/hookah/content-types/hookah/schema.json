@@ -22,9 +22,7 @@
           "localized": false
         }
       },
-      "type": "boolean",
-      "default": true,
-      "required": true
+      "type": "boolean"
     },
     "name": {
       "pluginOptions": {
@@ -86,8 +84,7 @@
         "to30",
         "from30-to55",
         "from55"
-      ],
-      "default": "from55"
+      ]
     },
     "connectionType": {
       "pluginOptions": {

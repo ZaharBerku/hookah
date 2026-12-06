@@ -86,6 +86,15 @@ describe("product documents on Strapi 5", { skip: SKIP_REASON }, () => {
     await stop?.();
   });
 
+  test("missing supplier attributes stay unknown after publication", async () => {
+    const hookah = await createEntry("api::hookah.hookah", "Unspecified attributes");
+    assert.equal(hookah.diffuser, null);
+    assert.equal(hookah.height, null);
+    const draft = await createHookahProduct("Unspecified country", hookah);
+    const { entries } = await products().publish({ documentId: draft.documentId, locale: "uk" });
+    assert.equal(entries[0].country, null);
+  });
+
   test("a new product gets the next odId and odId-slug as compositeId", async () => {
     const hookah = await createEntry("api::hookah.hookah", "Plain hookah");
     const first = await createHookahProduct("First one", hookah);

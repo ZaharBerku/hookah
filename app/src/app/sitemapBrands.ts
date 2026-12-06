@@ -82,6 +82,26 @@ const brands = [
   {
     category: "hookah",
     brand: "hornet"
+  },
+  {
+    category: "hookah",
+    brand: "storm"
+  },
+  {
+    category: "hookah",
+    brand: "amotion"
+  },
+  {
+    category: "hookah",
+    brand: "moze"
+  },
+  {
+    category: "hookah",
+    brand: "adalya"
+  },
+  {
+    category: "hookah",
+    brand: "dschinni"
   }
 ];
 

@@ -887,6 +887,35 @@ describe("compatible parts on PostgreSQL", { skip: SKIP_REASON }, () => {
     );
   });
 
+  test("a translator can add their first locale without changing the source or its shared assignment", async () => {
+    const { documentId } = await createProduct("Translation source");
+    const key = await token(true, ["uk", "ru"], (grant) => {
+      if (grant.action.endsWith(".read")) return grant;
+      return {
+        ...grant,
+        properties: { locales: ["ru"], fields: ["name", "slug", "product", "compatibilitySetRef"] },
+      };
+    });
+    const translation = {
+      name: "First translation",
+      slug: "first-ru-translation",
+      product: [{ __component: "products.accessory" }],
+    };
+    const update = (locale, data) => call(key, "update_product", { documentId, locale, data });
+    const set = await sets().create({ data: { name: "Shared selection" } });
+    const denied = await update("ru", { ...translation, compatibilitySetRef: set.documentId });
+    assert.match(JSON.stringify(denied), /Forbidden access/);
+    assert.equal(await products().findOne({ documentId, locale: "ru" }), null);
+
+    const created = await update("ru", translation);
+    assert.equal(created.structuredContent?.data?.slug, translation.slug, JSON.stringify(created));
+    assert.equal((await products().findOne({ documentId, locale: "ru" })).name, translation.name);
+    assert.match(JSON.stringify(await update("uk", { name: "Changed source" })), /Forbidden access/);
+    const source = await products().findOne({ documentId, locale: "uk" });
+    assert.equal(source.name, "Translation source");
+    assert.equal(source.compatibilitySetRef, null);
+  });
+
   test("an importer can add a translation without ref and assign it with Update afterwards", async () => {
     const owner = await createProduct("Older importer");
     const set = await sets().create({ data: { name: "Assigned later" } });

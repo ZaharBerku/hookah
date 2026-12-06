@@ -30,12 +30,7 @@ async function checkCatalogWrite(strapi, context, { documentId, locale, data }) 
   const target = drafts.find((draft) => draft.locale === requested);
   const action = target ? "update" : "create";
   const subject = target ?? { locale: requested, createdBy: context.user };
-  if (
-    !checker.can[action](subject) ||
-    (documentId && !target && !drafts.some((d) => checker.can.update(d)))
-  ) {
-    throw new errors.ForbiddenError();
-  }
+  if (!checker.can[action](subject)) throw new errors.ForbiddenError();
   const permissions = strapi.service("admin::permission").createPermissionsManager({
     ability: context.userAbility,
     model: PRODUCT,

@@ -87,7 +87,7 @@ export default async function CoalProduct({
           <CompatibleParts compositeId={product.compositeId} locale={locale} />
         }
         loading={loading}
-        data={withDescriptionHtml(entry)}
+        data={withDescriptionHtml(entry, locale)}
       />
     </>
   );

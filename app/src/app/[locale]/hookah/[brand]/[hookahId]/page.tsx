@@ -77,7 +77,7 @@ export default async function HookahProduct({
         compatibleParts={
           <CompatibleParts compositeId={product.compositeId} locale={locale} />
         }
-        data={withDescriptionHtml(data.products.data?.at(0))}
+        data={withDescriptionHtml(data.products.data?.at(0), locale)}
         loading={loading}
       />
     </>

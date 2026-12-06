@@ -5,7 +5,30 @@ const { assignmentChecker, ASSIGNMENT_FIELD } = require("../../compatibility/ass
 const { editorReader } = require("../../compatibility/editor-read");
 const { PRODUCT, SET } = require("../../compatibility/rules");
 
+const DRAFT_VERSION = "compatibilityDraftVersion";
+const hasRevision = (model) => model === PRODUCT || model === SET;
+
 module.exports = (plugin) => {
+  const init = plugin.controllers.init;
+  plugin.controllers.init = {
+    ...init,
+    async getInitData(ctx) {
+      await init.getInitData.call(this, ctx);
+      for (const model of ctx.body.data.contentTypes) {
+        if (!hasRevision(model.uid)) continue;
+        // Content Manager keeps only declared attributes when it builds an edit form.
+        model.attributes = {
+          ...model.attributes,
+          [DRAFT_VERSION]: {
+            type: "json",
+            visible: false,
+            configurable: false,
+            pluginOptions: { i18n: { localized: true } },
+          },
+        };
+      }
+    },
+  };
   const controller = plugin.controllers["collection-types"];
   plugin.controllers["collection-types"] = {
     ...controller,
@@ -34,20 +57,28 @@ module.exports = (plugin) => {
       return controller.clone.call(this, ctx);
     },
   };
-  for (const action of ["create", "update", "clone", "autoClone", "publish", "bulkPublish", "discard"]) {
-    const handlers = plugin.controllers["collection-types"];
+  const handlers = plugin.controllers["collection-types"];
+  for (const action of ["findOne", "create", "update", "clone", "autoClone", "publish", "bulkPublish", "discard"]) {
     const handle = handlers[action];
-    handlers[action] = function (ctx) {
-      const { model } = ctx.params;
-      if (model === PRODUCT || model === SET) {
+    handlers[action] = async function (ctx) {
+      if (!hasRevision(ctx.params.model)) return handle.call(this, ctx);
+      if (action !== "findOne") {
         ctx.state.compatibilityEditor = true;
         const body = ctx.request.body;
-        if (body && ["update", "publish"].includes(action)) {
-          ctx.state.compatibilityDraftVersion = body.compatibilityDraftVersion;
-          delete body.compatibilityDraftVersion;
+        if (body) {
+          if (action === "update" || action === "publish") {
+            const revision = body[DRAFT_VERSION];
+            ctx.state.compatibilityDraftVersion = revision?.updatedAt ?? revision;
+          }
+          delete body[DRAFT_VERSION];
         }
       }
-      return handle.call(this, ctx);
+      const result = await handle.call(this, ctx);
+      const draft = ctx.body?.data;
+      if (draft?.updatedAt && draft.publishedAt === null) {
+        draft[DRAFT_VERSION] = { updatedAt: draft.updatedAt };
+      }
+      return result;
     };
   }
   return plugin;

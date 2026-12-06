@@ -1,4 +1,3 @@
-import { DraftVersion, guardPublish } from "./compatibility/DraftVersion";
 import { UsagePanel } from "./compatibility/UsagePanel";
 import { ArrowClockwise } from "@strapi/icons";
 import { StorefrontPanel } from "./storefront/StorefrontPanel";
@@ -25,8 +24,6 @@ export default {
     });
   },
   bootstrap(app) {
-    app.getPlugin("content-manager").apis.addDocumentAction([DraftVersion]);
-    app.getPlugin("content-manager").apis.addDocumentAction(guardPublish);
     app.getPlugin("content-manager").apis.addEditViewSidePanel([StorefrontPanel, UsagePanel]);
   },
 };

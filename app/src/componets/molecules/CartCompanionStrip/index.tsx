@@ -123,7 +123,7 @@ export const CartCompanionStrip = observer(
           })}
           className="-mx-2 overflow-x-auto px-2 pb-1 snap-x snap-mandatory rounded-lg focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary-text md:overflow-visible"
         >
-          <ul className="flex gap-3 md:grid md:grid-cols-4">
+          <ul className="flex gap-3 md:grid md:grid-cols-2">
             {visible.map((item, index) => {
               const discount = item.discount ?? 0;
               const isAdded = added.includes(item.compositeId);
@@ -131,30 +131,30 @@ export const CartCompanionStrip = observer(
                 <li
                   key={item.compositeId}
                   data-companion={item.compositeId}
-                  className="flex w-[9.5rem] shrink-0 snap-start flex-col gap-2 rounded-lg border border-secondary p-2 text-primary-content md:w-auto"
+                  className="flex w-[16rem] shrink-0 snap-start items-center gap-3 rounded-lg border border-secondary p-2 text-primary-content md:w-auto"
                 >
                   {item.imageUrl && (
                     <Image
                       unoptimized
                       src={item.imageUrl}
                       alt=""
-                      width={72}
-                      height={72}
+                      width={56}
+                      height={56}
                       loading="lazy"
-                      className="mx-auto h-[72px] w-[72px] object-contain"
+                      className="h-[56px] w-[56px] shrink-0 object-contain"
                     />
                   )}
-                  <Link
-                    href={item.href}
-                    onClick={(event) => {
-                      trackCompanionSelect(item, index);
-                      if (isPlainClick(event)) onNavigate?.();
-                    }}
-                    className="line-clamp-2 break-words text-sm font-bold underline decoration-secondary underline-offset-2 hover:decoration-primary-text focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary-text"
-                  >
-                    {item.name}
-                  </Link>
-                  <span className="mt-auto flex items-center justify-between gap-2">
+                  <span className="flex min-w-0 flex-1 flex-col gap-1">
+                    <Link
+                      href={item.href}
+                      onClick={(event) => {
+                        trackCompanionSelect(item, index);
+                        if (isPlainClick(event)) onNavigate?.();
+                      }}
+                      className="line-clamp-2 break-words text-sm font-bold leading-snug underline decoration-secondary underline-offset-2 hover:decoration-primary-text focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary-text"
+                    >
+                      {item.name}
+                    </Link>
                     <span className="flex flex-col text-sm leading-tight">
                       <span className="font-bold">
                         ₴{calculeteAmountWithDiscount(item.price, discount)}
@@ -165,23 +165,23 @@ export const CartCompanionStrip = observer(
                         </del>
                       )}
                     </span>
-                    <button
-                      type="button"
-                      aria-label={
-                        isAdded ? undefined : t("add", { name: item.name })
-                      }
-                      aria-disabled={isAdded || undefined}
-                      onClick={() => handleAdd(item, index)}
-                      className={clsx(
-                        "flex min-h-[44px] min-w-[44px] items-center justify-center rounded-full px-3 font-bold focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary-text",
-                        isAdded
-                          ? "cursor-default bg-secondary text-sm text-primary-content"
-                          : "bg-primary text-lg text-black md:hover:bg-primary-hover"
-                      )}
-                    >
-                      {isAdded ? t("added") : <span aria-hidden="true">+</span>}
-                    </button>
                   </span>
+                  <button
+                    type="button"
+                    aria-label={
+                      isAdded ? undefined : t("add", { name: item.name })
+                    }
+                    aria-disabled={isAdded || undefined}
+                    onClick={() => handleAdd(item, index)}
+                    className={clsx(
+                      "flex min-h-[44px] min-w-[44px] items-center justify-center rounded-full px-3 font-bold focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary-text",
+                      isAdded
+                        ? "cursor-default bg-secondary text-sm text-primary-content"
+                        : "bg-primary text-lg text-black md:hover:bg-primary-hover"
+                    )}
+                  >
+                    {isAdded ? t("added") : <span aria-hidden="true">+</span>}
+                  </button>
                 </li>
               );
             })}

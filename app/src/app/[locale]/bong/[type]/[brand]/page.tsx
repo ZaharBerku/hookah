@@ -6,7 +6,7 @@ import { getTranslations } from "next-intl/server";
 import { notFound } from "next/navigation";
 
 import { getBrandTexts } from "@/lib/brandTexts";
-import { listPageText } from "@/lib/listPageText";
+import { listPageHeading, listPageText } from "@/lib/listPageText";
 import { listingFilterMissing } from "@/lib/listingFilter";
 import { getListingRobots } from "@/lib/listingRobots";
 import {
@@ -24,6 +24,24 @@ import { Category } from "@/utils/types";
 
 export const dynamic = "force-dynamic";
 export const maxDuration = 45;
+
+const bongBrandTexts = async (
+  locale: "uk" | "ru",
+  type: string,
+  brand: string,
+  name: string
+) => {
+  const [texts, t] = await Promise.all([
+    getBrandTexts(locale, `Bong.Types.${type}.Brands.${brand}`, name),
+    getTranslations({ locale, namespace: `Bong.Types.${type}.Brands` })
+  ]);
+  if (texts.hasFaq) return { ...texts, heading: name };
+  return {
+    ...texts,
+    title: t("Metadata.title", { name }),
+    heading: t("title", { name })
+  };
+};
 
 export default async function Brand({
   params,
@@ -54,9 +72,10 @@ export default async function Brand({
   ]);
 
   if (!data.brands?.data?.length) notFound();
-  const brandTexts = await getBrandTexts(
+  const brandTexts = await bongBrandTexts(
     locale,
-    `Bong.Types.${params.type}.Brands.${params.brand}`,
+    params.type,
+    params.brand,
     data.brands.data.at(0)?.attributes?.name ?? params.brand
   );
 
@@ -72,7 +91,7 @@ export default async function Brand({
       <BrandPage
         initialList={initialList}
         loading={loading}
-        label={data.brands?.data.at(0)?.attributes?.name}
+        label={await listPageHeading(locale, searchParams, brandTexts.heading)}
         slugBrand={params.brand}
         category={Category.BONG}
         type={params.type}
@@ -112,9 +131,10 @@ export async function generateMetadata({
     locale,
     namespace: `Bong.Types.${params.type}.Brands`
   });
-  const { title: brandTitle } = await getBrandTexts(
+  const { title: brandTitle } = await bongBrandTexts(
     locale,
-    `Bong.Types.${params.type}.Brands.${params.brand}`,
+    params.type,
+    params.brand,
     brand?.name ?? params.brand
   );
   const { title, description } = await listPageText(locale, searchParams, {

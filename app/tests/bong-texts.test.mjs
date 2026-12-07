@@ -52,6 +52,7 @@ const BREADCRUMB_KEYS = ["bong", ...BONG_TYPES];
 const CATEGORY_PAGES = ["hookah", "tobacco", "coal", "accessory", "bong"];
 const TYPE_PAGE_CATEGORIES = ["coal", "accessory", "bong"];
 const LONG_NAME = "A Forty Character Product Name For Tests";
+const BRAND_NAME = "Brand Name Twenty Ch";
 const LANDING_SLUGS = LANDINGS.map(({ slug }) => slug);
 
 const get = (node, path) =>
@@ -164,6 +165,8 @@ for (const locale of LOCALES) {
     }
     for (const type of BONG_TYPES) {
       assert.match(bong.Types[type].Brands.description, /\{name\}/, type);
+      assert.match(bong.Types[type].Brands.title, /\{name\}/, type);
+      assert.match(bong.Types[type].Brands.Metadata.title, /\{name\}/, type);
       assert.ok(m.Breadcrumb[type]?.trim(), `Breadcrumb.${type}`);
     }
     assert.ok(m.Breadcrumb.bong?.trim());
@@ -201,11 +204,12 @@ for (const locale of LOCALES) {
     for (const key of ["title", "description"])
       assert.match(bong.Product.Metadata[key], /\{name\}/, key);
     for (const type of BONG_TYPES) {
-      const description = bong.Types[type].Brands.description.replace(
-        "{name}",
-        "Brand Name Twenty Ch"
-      );
+      const { Brands } = bong.Types[type];
+      const description = Brands.description.replace("{name}", BRAND_NAME);
       assert.ok(description.length <= 160, `${type} brand description`);
+      const title = Brands.Metadata.title.replace("{name}", BRAND_NAME);
+      assert.ok(title.length <= 65, `${type} brand title: ${title.length}`);
+      assert.notEqual(title, Brands.title.replace("{name}", BRAND_NAME), type);
     }
   });
 
@@ -336,8 +340,11 @@ test("uk and ru bong texts are written separately", () => {
     /(\.Metadata\.\w+|\.title|\.subtitle)$/.test(path)
   );
   assert.ok(compared.length > 150);
+  // «Бонги {name}» is spelled the same in both languages.
+  const sameInBoth = new Set(["Bong.Types.bonhy.Brands.title"]);
   for (const [path, uk] of compared) {
     assert.equal(typeof ru.get(path), "string", path);
-    assert.notEqual(ru.get(path), uk, path);
+    if (sameInBoth.has(path)) assert.equal(ru.get(path), uk, path);
+    else assert.notEqual(ru.get(path), uk, path);
   }
 });

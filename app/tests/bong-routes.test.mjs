@@ -135,6 +135,29 @@ const loadRoute = (route, answer = strapi(), calls = []) => {
   return { ...page, molecule };
 };
 
+const BRAND_HEADINGS = {
+  uk: {
+    bonhy: "Бонги",
+    hryndery: "Гриндери",
+    trubky: "Трубки для куріння",
+    shlify: "Шліфи та чаші",
+    sitky: "Сітки",
+    "papir-ta-konusy": "Папір і конуси"
+  },
+  ru: {
+    bonhy: "Бонги",
+    hryndery: "Гриндеры",
+    trubky: "Трубки для курения",
+    shlify: "Шлифы и чаши",
+    sitky: "Сеточки",
+    "papir-ta-konusy": "Бумага и конусы"
+  }
+};
+const BRAND_TITLE_END = {
+  uk: " — купити | Hookah Store",
+  ru: " — купить | Hookah Store"
+};
+
 const HUB = "bong";
 const TYPE = "bong/[type]";
 const BRAND = "bong/[type]/[brand]";
@@ -375,7 +398,7 @@ for (const locale of LOCALES) {
     const metadata = await route.generateMetadata(request(locale, params));
     assert.equal(
       metadata.title,
-      messages[locale].BrandFallback.title.replace("{name}", "Storm")
+      `${BRAND_HEADINGS[locale].bonhy} Storm${BRAND_TITLE_END[locale]}`
     );
     assert.equal(
       metadata.description,
@@ -389,7 +412,7 @@ for (const locale of LOCALES) {
 
     const tree = await route.default(request(locale, params));
     const { props } = find(tree, BrandPage);
-    assert.equal(props.label, "Storm");
+    assert.equal(props.label, `${BRAND_HEADINGS[locale].bonhy} Storm`);
     assert.equal(props.slugBrand, "storm-hookah");
     assert.equal(props.category, "bong");
     assert.equal(props.type, "bonhy");
@@ -405,6 +428,44 @@ for (const locale of LOCALES) {
     );
     assert.equal(find(tree, Head), undefined);
     assert.equal(find(tree, SectionFAQ), undefined);
+  });
+
+  test(`bong brand pages of different types get their own title and heading in ${locale}`, async (t) => {
+    withBase(t);
+    const seen = { titles: new Set(), headings: new Set() };
+    for (const type of Object.keys(BRAND_HEADINGS[locale])) {
+      const params = { type, brand: "storm-hookah" };
+      const route = loadRoute(BRAND, strapi({ brands: [STORM] }));
+      const heading = `${BRAND_HEADINGS[locale][type]} Storm`;
+      const { title, openGraph } = await route.generateMetadata(
+        request(locale, params)
+      );
+      assert.equal(title, `${heading}${BRAND_TITLE_END[locale]}`, type);
+      assert.equal(openGraph.title, title, type);
+      const tree = await route.default(request(locale, params));
+      assert.equal(find(tree, BrandPage).props.label, heading, type);
+      assert.notEqual(title, heading, type);
+      seen.titles.add(title);
+      seen.headings.add(heading);
+    }
+    assert.equal(seen.titles.size, 6);
+    assert.equal(seen.headings.size, 6);
+  });
+
+  test(`a later bong brand page numbers its title and heading in ${locale}`, async (t) => {
+    withBase(t);
+    const params = { type: "hryndery", brand: "storm-hookah" };
+    const route = loadRoute(BRAND, strapi({ brands: [STORM], total: 30 }));
+    const suffix = messages[locale].Pagination.pageSuffix.replace("{page}", 2);
+    const heading = `${BRAND_HEADINGS[locale].hryndery} Storm`;
+    const second = request(locale, params, { page: "2" });
+    const tree = await route.default(second);
+    assert.equal(find(tree, BrandPage).props.label, `${heading} ${suffix}`);
+    const { title } = await route.generateMetadata(second);
+    assert.equal(
+      title,
+      `${heading}${BRAND_TITLE_END[locale].replace(" | Hookah Store", "")} ${suffix} | Hookah Store`
+    );
   });
 
   test(`bong listings know on the server whether they have a filter in ${locale}`, async (t) => {

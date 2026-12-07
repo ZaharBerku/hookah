@@ -200,7 +200,7 @@ const wrapperScope = (page, WrapperProductWithFilter) =>
   childrenOf(page).find((child) => child?.type === WrapperProductWithFilter)
     .props.scope;
 
-test("the bowl type page has no tabs but hands sub-categories to the filter", (t) => {
+test("the bowl type page has no tabs and no material scope for the filter", (t) => {
   withWindow(t);
   const { ProductsPage, WrapperProductWithFilter } = loadListing();
   const props = {
@@ -216,12 +216,12 @@ test("the bowl type page has no tabs but hands sub-categories to the filter", (t
   assert.deepEqual(hrefs(typePage), ["/accessory/chasha/yahya"]);
   assert.deepEqual(tabs(typePage), []);
   assert.equal(typePage.match(/<menu/g).length, 1);
-  assert.deepEqual(
+  assert.equal(
     wrapperScope(
       renderProductsPage(ProductsPage, props),
       WrapperProductWithFilter
     ).subtypes,
-    subtypes
+    undefined
   );
 
   const subtypePage = renderToStaticMarkup(
@@ -235,31 +235,11 @@ test("the bowl type page has no tabs but hands sub-categories to the filter", (t
   assert.deepEqual(hrefs(subtypePage), ["/accessory/chasha/hlyniani/yahya"]);
 });
 
-test("the tab of the sub-category in the URL is pressed", (t) => {
+test("bowl brand pages have no material tabs", (t) => {
   withWindow(t);
   const { BrandPage } = loadListing({
     urlFilters: { subtype: { slug: { in: ["sylikonovi"] } } }
   });
-  const expected = [
-    ["Глиняні", false],
-    ["Силіконові", true]
-  ];
-  const brandPage = renderToStaticMarkup(
-    BrandPage({
-      label: "YAHYA",
-      slugBrand: "yahya",
-      category: "accessory",
-      type: "chasha",
-      loading: false,
-      subtypes
-    })
-  );
-  assert.deepEqual(tabs(brandPage), expected);
-});
-
-test("bowl brand pages show the tabs, sub-category brand pages do not", (t) => {
-  withWindow(t);
-  const { BrandPage, WrapperProductWithFilter } = loadListing();
   const props = {
     label: "YAHYA",
     slugBrand: "yahya",
@@ -267,27 +247,11 @@ test("bowl brand pages show the tabs, sub-category brand pages do not", (t) => {
     type: "chasha",
     loading: false
   };
-  assert.deepEqual(
-    wrapperScope(BrandPage({ ...props, subtypes }), WrapperProductWithFilter)
-      .subtypes,
-    subtypes
-  );
-  assert.deepEqual(
-    tabs(renderToStaticMarkup(BrandPage({ ...props, subtypes }))),
-    [
-      ["Глиняні", false],
-      ["Силіконові", false]
-    ]
-  );
-  assert.deepEqual(tabs(renderToStaticMarkup(BrandPage(props))), []);
-  assert.deepEqual(
-    tabs(
-      renderToStaticMarkup(
-        BrandPage({ ...props, subtype: "hlyniani", subtypes })
-      )
-    ),
-    []
-  );
+  for (const extra of [{}, { subtype: "hlyniani" }]) {
+    const html = renderToStaticMarkup(BrandPage({ ...props, ...extra }));
+    assert.deepEqual(tabs(html), []);
+    assert.doesNotMatch(html, /<menu/);
+  }
 });
 
 test("a URL sub-category filter narrows every list request on the bowl page", async (t) => {
@@ -449,7 +413,16 @@ test("the bowl type page links the three materials instead of brands", async () 
     const grid = [tree.props.children]
       .flat()
       .find((child) => child?.type === ProductsPage);
-    assert.deepEqual(grid.props.subtypes, expected, type);
+    assert.equal(grid.props.subtypes, undefined, type);
+    if (type === "chasha") {
+      assert.deepEqual(
+        grid.props.list.map(({ id, attributes }) => ({
+          slug: id,
+          name: attributes.name
+        })),
+        expected
+      );
+    }
     assert.equal(
       operations.includes("GetBrandsBySlugType"),
       type !== "chasha",
@@ -501,18 +474,8 @@ const loadBrandRoute = () => {
   return { requests, BrandPage, route };
 };
 
-test("a bowl brand page passes every bowl material", async () => {
-  for (const [type, expected] of [
-    [
-      "chasha",
-      [
-        { slug: "hlyniani", name: "Глиняні" },
-        { slug: "elektronni", name: "Електронні" },
-        { slug: "sylikonovi", name: "Силіконові" }
-      ]
-    ],
-    ["kolbi", []]
-  ]) {
+test("a bowl brand page loads no materials", async () => {
+  for (const type of ["chasha", "kolbi"]) {
     const { requests, BrandPage, route } = loadBrandRoute();
     const tree = await route.default({
       params: { locale: "uk", type, brand: "yahya" },
@@ -521,10 +484,11 @@ test("a bowl brand page passes every bowl material", async () => {
     const page = [tree.props.children]
       .flat()
       .find((child) => child?.type === BrandPage);
-    assert.deepEqual(page.props.subtypes, expected, type);
-    const subtypeRequests = requests.filter(({ name }) =>
-      name.includes("Subtypes")
+    assert.equal(page.props.subtypes, undefined, type);
+    assert.deepEqual(
+      requests.filter(({ name }) => name.includes("Subtypes")),
+      [],
+      type
     );
-    assert.deepEqual(subtypeRequests, [], type);
   }
 });

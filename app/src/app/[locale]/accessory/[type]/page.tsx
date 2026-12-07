@@ -76,7 +76,6 @@ export default async function CoalType({
         loading={brands?.loading ?? false}
         label={t("title")}
         list={list}
-        subtypes={subtypes}
         category={Category.ACCESSORY}
         type={params.type}
         defaultPageFilter={"/accessory/*"}

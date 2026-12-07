@@ -21,11 +21,18 @@ const messages = {
   ru: appRequire("./messages/ru.json")
 };
 
-const product = ({ category, type, brand = "karma", brandName = "KARMA" }) => ({
+const product = ({
+  category,
+  type,
+  brand = "karma",
+  brandName = "KARMA",
+  subtype
+}) => ({
   compositeId: "623-kalyan-karma",
   category: { data: { attributes: { name: category } } },
   type: type ? { data: { attributes: { slugType: type } } } : { data: null },
-  brand: { data: { attributes: { slug: brand, name: brandName } } }
+  brand: { data: { attributes: { slug: brand, name: brandName } } },
+  ...(subtype ? { subtype: { data: { attributes: { slug: subtype } } } } : {})
 });
 
 const hrefs = (html) =>
@@ -121,6 +128,32 @@ test("accessory pages link brand, type and category, at most three links", () =>
     ["/uk/accessory/chasha/gusto-bowls", "Gusto Bowls"],
     ["/uk/accessory", "аксесуари"]
   ]);
+});
+
+test("bowls with a material link the brand on its material page", () => {
+  const html = micromark("Глиняна чаша від Gusto Bowls.");
+  const linksFor = (fields) =>
+    anchors(
+      linkDescriptionHtml(
+        html,
+        getDescriptionLinkTargets(
+          "uk",
+          product({ brand: "gusto-bowls", brandName: "Gusto Bowls", ...fields })
+        )
+      )
+    ).find(([, text]) => text === "Gusto Bowls")?.[0];
+  assert.equal(
+    linksFor({ category: "accessory", type: "chasha", subtype: "hlyniani" }),
+    "/uk/accessory/chasha/hlyniani/gusto-bowls"
+  );
+  assert.equal(
+    linksFor({ category: "accessory", type: "chasha", subtype: "nope" }),
+    "/uk/accessory/chasha/gusto-bowls"
+  );
+  assert.equal(
+    linksFor({ category: "accessory", type: "kolbi", subtype: "hlyniani" }),
+    "/uk/accessory/kolbi/gusto-bowls"
+  );
 });
 
 test("coal pages prefer the type phrase and link the category separately", () => {

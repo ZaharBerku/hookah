@@ -25,7 +25,6 @@ import { useGetAllSearchParams, useProductListCache } from "@/hooks";
 import { useListPage } from "@/hooks/useListPage";
 import { usePageHref } from "@/hooks/usePageHref";
 import { useRunQuery } from "@/hooks/useRunQuery";
-import type { Subtype } from "@/lib/subtypes";
 import {
   type InitialProductList,
   buildListFilters,
@@ -51,7 +50,6 @@ interface ProductsPageProps {
   list?: any;
   type?: string;
   subtype?: string;
-  subtypes?: Subtype[];
   initialList?: InitialProductList | null;
 }
 
@@ -62,7 +60,6 @@ const ProductsPage: FC<ProductsPageProps> = ({
   category,
   type,
   subtype,
-  subtypes,
   quary = GET_PRODUCTS_QUERY,
   defaultFilter,
   defaultPageFilter,
@@ -70,7 +67,7 @@ const ProductsPage: FC<ProductsPageProps> = ({
 }) => {
   const initialVariables = useGetAllSearchParams();
   const locale = useLocale();
-  const filterScope = { category, type, subtype, defaultFilter, subtypes };
+  const filterScope = { category, type, subtype, defaultFilter };
   const searchParams = useSearchParams();
   const sortable = quary === GET_PRODUCTS_QUERY;
   const initialSort = sortable

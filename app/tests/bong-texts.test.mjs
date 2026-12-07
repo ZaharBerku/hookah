@@ -3,6 +3,7 @@ import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { test } from "node:test";
 
+import { isLiveRoute } from "./support/live-routes.mjs";
 import { createLoader, src } from "./support/load-tsx.mjs";
 
 const { BONG_TYPES, LANDINGS, LANDING_GROUPS } = createLoader({})(
@@ -48,16 +49,19 @@ const CITIES = {
   ]
 };
 const BREADCRUMB_KEYS = ["bong", ...BONG_TYPES];
+const CATEGORY_PAGES = ["hookah", "tobacco", "coal", "accessory", "bong"];
+const TYPE_PAGE_CATEGORIES = ["coal", "accessory", "bong"];
+const LONG_NAME = "A Forty Character Product Name For Tests";
 const LANDING_SLUGS = LANDINGS.map(({ slug }) => slug);
 
 const get = (node, path) =>
   path.split(".").reduce((value, key) => value?.[key], node);
 
-// Every page under Bong with its key path, FAQ and the minimum FAQ size.
 const pages = (bong) => [
-  { key: "Bong", node: bong, faq: bong.Main.faq, min: 4, max: 6 },
+  { key: "Bong", own: "/bong", node: bong, faq: bong.Main.faq, min: 4, max: 6 },
   ...BONG_TYPES.map((type) => ({
     key: `Bong.Types.${type}`,
+    own: `/bong/${type}`,
     node: bong.Types[type],
     faq: bong.Types[type].faq,
     min: 3,
@@ -65,6 +69,7 @@ const pages = (bong) => [
   })),
   ...LANDING_SLUGS.map((slug) => ({
     key: `Bong.Types.bonhy.Landings.${slug}`,
+    own: `/bong/bonhy/${slug}`,
     node: bong.Types.bonhy.Landings[slug],
     faq: bong.Types.bonhy.Landings[slug].faq,
     min: 3,
@@ -84,6 +89,26 @@ const metadataEntries = (bong) =>
 
 const links = (text) =>
   [...text.matchAll(/\]\(([^)]+)\)/g)].map(([, href]) => href);
+
+const isAllowedFaqLink = (m, locale, href, own) => {
+  if (!href.startsWith(`/${locale}/`) || href === `/${locale}${own}`)
+    return false;
+  if (!isLiveRoute(m, href)) return false;
+  const segments = href.split("/").slice(2);
+  if (segments.length === 1)
+    return ["delivery-payment", ...CATEGORY_PAGES].includes(segments[0]);
+  return segments.length === 2 && TYPE_PAGE_CATEGORIES.includes(segments[0]);
+};
+
+const withoutCities = (text, locale) =>
+  CITIES[locale].reduce(
+    (result, city) =>
+      result.replace(
+        new RegExp(`[\\p{L}'-]*(?:${city.source})[\\p{L}'-]*`, "gu"),
+        ""
+      ),
+    text
+  );
 
 const bongTexts = (locale) => {
   const m = messages[locale];
@@ -156,10 +181,25 @@ for (const locale of LOCALES) {
 
   test(`${locale} bong metadata fits search result limits`, () => {
     for (const [path, raw] of metadataEntries(bong)) {
-      const value = raw.replace("{price}", "99999");
-      const limit = /\.title\w*$/.test(path) ? 65 : 160;
-      assert.ok(value.length <= limit, `${path}: ${value.length}`);
+      const isTitle = /\.title\w*$/.test(path);
+      const value = raw
+        .replace("{price}", "99999")
+        .replace("{name}", isTitle ? "" : LONG_NAME);
+      assert.ok(
+        value.length <= (isTitle ? 65 : 160),
+        `${path}: ${value.length}`
+      );
     }
+    const nameRoom = (title) => 65 - title.replace("{name}", "").length;
+    assert.ok(
+      nameRoom(bong.Product.Metadata.title) >=
+        nameRoom(m.Accessory.Product.Metadata.title),
+      "Product.Metadata.title leaves less room for the name than Accessory"
+    );
+    for (const key of ["titleWithPrice", "descriptionWithPrice"])
+      assert.match(bong.Metadata[key], /\{price\}/, key);
+    for (const key of ["title", "description"])
+      assert.match(bong.Product.Metadata[key], /\{name\}/, key);
     for (const type of BONG_TYPES) {
       const description = bong.Types[type].Brands.description.replace(
         "{name}",
@@ -177,6 +217,14 @@ for (const locale of LOCALES) {
       .filter(([path]) => path.endsWith(".Metadata.title"))
       .map(([, value]) => value);
     assert.equal(new Set(titles).size, titles.length, "Metadata.title");
+    const descriptions = metadataEntries(bong)
+      .filter(([path]) => path.endsWith(".Metadata.description"))
+      .map(([, value]) => value);
+    assert.equal(
+      new Set(descriptions).size,
+      descriptions.length,
+      "Metadata.description"
+    );
     const headings = all.map(({ node }) => node.title);
     assert.equal(new Set(headings).size, headings.length, "H1");
     const questions = all.flatMap(({ faq }) => faq.map(({ title }) => title));
@@ -190,27 +238,21 @@ for (const locale of LOCALES) {
   test(`${locale} bong texts follow the wording rules`, () => {
     for (const [path, value] of bongTexts(locale)) {
       if (locale === "ru") assert.doesNotMatch(value, /[іїєґІЇЄҐ]/, path);
-      if (locale === "uk") assert.doesNotMatch(value, /табак/i, path);
+      if (locale === "uk") {
+        assert.doesNotMatch(value, /табак/i, path);
+        assert.doesNotMatch(value, /[ыэъёЫЭЪЁ]/, path);
+      }
       assert.doesNotMatch(value, /storm/i, path);
       assert.doesNotMatch(value, /\d+\s*(грн|₴)/, path);
       assert.doesNotMatch(value, /в наявності|в наличии/i, path);
     }
   });
 
-  test(`${locale} bong FAQs link only hub, type and info pages`, () => {
-    for (const { key, faq } of pages(bong)) {
-      for (const { subtitle } of faq) {
-        for (const href of links(subtitle)) {
-          assert.match(
-            href,
-            new RegExp(`^/${locale}/(bong(/[^/]+)?|delivery-payment)$`),
-            `${key}: ${href}`
-          );
-          const type = href.split("/")[3];
-          if (type) assert.ok(BONG_TYPES.includes(type), `${key}: ${href}`);
-        }
-      }
-    }
+  test(`${locale} bong FAQs link only category, type and delivery pages`, () => {
+    for (const { key, own, faq } of pages(bong))
+      for (const { subtitle } of faq)
+        for (const href of links(subtitle))
+          assert.ok(isAllowedFaqLink(m, locale, href, own), `${key}: ${href}`);
   });
 
   test(`${locale} hub and type FAQs name cities in their own delivery answer`, () => {
@@ -227,7 +269,8 @@ for (const locale of LOCALES) {
         return answer;
       });
     assert.equal(answers.length, 1 + BONG_TYPES.length);
-    assert.equal(new Set(answers).size, answers.length);
+    const wordings = answers.map((answer) => withoutCities(answer, locale));
+    assert.equal(new Set(wordings).size, wordings.length);
   });
 
   test(`${locale} hub, bong type and landing FAQs state the age limit and purpose`, () => {
@@ -235,7 +278,7 @@ for (const locale of LOCALES) {
       ({ key }) => key === "Bong" || key.startsWith("Bong.Types.bonhy")
     )) {
       const text = faq.map(({ subtitle }) => subtitle).join(" ");
-      assert.match(text, /\b18\b/, key);
+      assert.match(text, /18 (років|лет)/, key);
       assert.ok(text.includes(PURPOSE[locale]), `${key} purpose`);
     }
   });
@@ -261,6 +304,31 @@ for (const locale of LOCALES) {
     );
   });
 }
+
+test("bong FAQ link guard rejects landings, brands, other locales and self links", () => {
+  const m = messages.uk;
+  for (const [href, own] of [
+    ["/uk/bong/bonhy/sklyani", "/bong"],
+    ["/uk/hookah/gramm", "/bong"],
+    ["/uk/accessory/chasha/lavart", "/bong"],
+    ["/uk/coal/kokosove/ignis", "/bong"],
+    ["/ru/bong/bonhy", "/bong"],
+    ["/uk/bong/bonhy", "/bong/bonhy"],
+    ["/uk/bong/unknown-type", "/bong"],
+    ["/uk/blog/shcho-take-kalaud", "/bong"],
+    ["/uk", "/bong"]
+  ])
+    assert.equal(isAllowedFaqLink(m, "uk", href, own), false, href);
+  for (const href of [
+    "/uk/bong",
+    "/uk/bong/sitky",
+    "/uk/accessory/chasha",
+    "/uk/coal/kokosove",
+    "/uk/accessory",
+    "/uk/delivery-payment"
+  ])
+    assert.equal(isAllowedFaqLink(m, "uk", href, "/bong/bonhy"), true, href);
+});
 
 test("uk and ru bong texts are written separately", () => {
   const ru = new Map(strings(messages.ru.Bong, "Bong"));

@@ -1,0 +1,128 @@
+import { resolve } from "node:path";
+
+import { createLoader, src } from "./load-tsx.mjs";
+
+const load = createLoader({
+  "@/utils/seo/sitemapLastmod": {
+    listingEntry: (_index, _locale, path) => path
+  }
+});
+const { isRemovedCatalogPath } = load(resolve(src, "lib/removedCatalog.ts"));
+const { isSubtypeOf } = load(resolve(src, "utils/catalog/subtypes.ts"));
+const sitemapBrands = new Set(
+  load(resolve(src, "app/sitemapBrands.ts")).default(new Map())
+);
+
+const BLOG_SLUGS = new Set([
+  "budova-kalianu",
+  "personalnyi-mundshtuk",
+  "shcho-take-kalaud",
+  "yak-pochystyty-kalian",
+  "yak-rozpalyty-vuhillia",
+  "yak-vybraty-kalian",
+  "yak-zibraty-kalian",
+  "yake-vuhillia-vybraty",
+  "yaku-chashu-vybraty"
+]);
+const STATIC_PAGES = new Set([
+  "",
+  "about",
+  "blog",
+  "contacts",
+  "delivery-payment",
+  "returns",
+  "hookah",
+  "tobacco",
+  "coal",
+  "accessory",
+  "bong"
+]);
+
+// Live brand pages whose listing has no FAQ texts of its own.
+const TEXTLESS_TYPE_BRANDS = new Set([
+  "accessory/kolbi/2x2-hookah",
+  "accessory/chasha/hlyniani/2x2-hookah"
+]);
+export const COAL_BRAND_TYPES = {
+  avalon: "kokosove",
+  coaleco: "kokosove",
+  cocobration: "kokosove",
+  cocotime: "kokosove",
+  escobar: "kokosove",
+  garden: "kokosove",
+  gorilla: "kokosove",
+  gresco: "gorihove",
+  ignis: "kokosove",
+  mind: "gorihove",
+  panda: "kokosove",
+  phoenix: "kokosove",
+  "tom-coco-gold": "kokosove",
+  unity: "kokosove",
+  yahya: "kokosove"
+};
+
+export const hasFaq = (node) => Array.isArray(node?.faq) && node.faq.length > 0;
+
+const isLiveSubtypeListing = (m, [, type, subtype, brand, ...rest]) => {
+  if (rest.length) return false;
+  const entry = m.Accessory.Types?.[type]?.Subtypes?.[subtype];
+  if (typeof entry?.title !== "string") return false;
+  return (
+    brand === undefined ||
+    hasFaq(entry.Brands?.[brand]) ||
+    TEXTLESS_TYPE_BRANDS.has(["accessory", type, subtype, brand].join("/"))
+  );
+};
+
+const isLiveListing = (m, segments) => {
+  const [category, type, brand, ...rest] = segments;
+  if (category === "accessory" && brand && isSubtypeOf(type, brand))
+    return isLiveSubtypeListing(m, segments);
+  if (rest.length) return false;
+  if (
+    segments.length === 2 &&
+    (category === "hookah" || category === "tobacco")
+  )
+    return (
+      sitemapBrands.has(`${category}/${type}`) &&
+      hasFaq(m[category === "hookah" ? "Hookah" : "Tobacco"].Brands?.[type])
+    );
+  if (category === "coal") {
+    const typeEntry = m.Coal.Types?.[type];
+    if (typeof typeEntry?.title !== "string") return false;
+    return (
+      brand === undefined ||
+      (hasFaq(m.Coal.Brands?.[brand]) && COAL_BRAND_TYPES[brand] === type)
+    );
+  }
+  if (category === "bong") {
+    const typeEntry = Object.hasOwn(m.Bong.Types, type)
+      ? m.Bong.Types[type]
+      : undefined;
+    if (typeof typeEntry?.title !== "string") return false;
+    return (
+      brand === undefined ||
+      (Object.hasOwn(typeEntry.Landings ?? {}, brand) &&
+        typeof typeEntry.Landings[brand]?.title === "string")
+    );
+  }
+  if (category === "accessory") {
+    const typeEntry = m.Accessory.Types?.[type];
+    if (typeof typeEntry?.title !== "string") return false;
+    return (
+      brand === undefined ||
+      hasFaq(typeEntry.Brands?.[brand]) ||
+      TEXTLESS_TYPE_BRANDS.has(segments.join("/"))
+    );
+  }
+  return false;
+};
+
+export const isLiveRoute = (m, path) => {
+  if (isRemovedCatalogPath(path)) return false;
+  const [, , ...segments] = path.split("/");
+  if (segments.length <= 1) return STATIC_PAGES.has(segments[0] ?? "");
+  if (segments[0] === "blog")
+    return segments.length === 2 && BLOG_SLUGS.has(segments[1]);
+  return isLiveListing(m, segments);
+};

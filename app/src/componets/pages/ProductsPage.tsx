@@ -2,6 +2,7 @@
 
 import { Typography } from "@/componets/atoms";
 import { DynamicLinkListList } from "@/componets/molecules";
+import { SubtypeTabs } from "@/componets/molecules/FilterTabs";
 import {
   ProductSection,
   WrapperProductWithFilter,
@@ -156,13 +157,13 @@ const ProductsPage: FC<ProductsPageProps> = ({
           split: listSplit(category, listSort()),
           sort: listSort(),
           locale: currentLocale,
-          filters: {
-            category: { name: { eq: category } },
-            type: { slugType: { eq: type } },
-            ...(subtype ? { subtype: { slug: { eq: subtype } } } : {}),
-            ...defaultFilter,
-            ...values
-          },
+          filters: buildListFilters({
+            category,
+            type,
+            subtype,
+            defaultFilter,
+            urlFilters: values
+          }),
           page
         });
         if (request !== latestRequest.current) return;
@@ -214,15 +215,8 @@ const ProductsPage: FC<ProductsPageProps> = ({
         text={label}
       />
 
-      {category && subtypes?.length ? (
-        <DynamicLinkListList
-          list={subtypes.map(({ slug, name }) => ({
-            id: slug,
-            attributes: { name, slug }
-          }))}
-          type={type}
-          category={category as CategoryType}
-        />
+      {!subtype && subtypes?.length ? (
+        <SubtypeTabs subtypes={subtypes} />
       ) : null}
 
       {category && (

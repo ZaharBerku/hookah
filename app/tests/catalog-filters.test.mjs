@@ -384,3 +384,36 @@ test("the page sub-category wins over a URL sub-category", () => {
     { slug: { eq: "elektronni" } }
   );
 });
+
+test("the sub-category tabs parse as a multi-select string filter", () => {
+  const { SUBTYPE_FILTER } = createLoader({})(
+    resolve(src, "utils/catalog/subtypes.ts")
+  );
+  assert.equal(SUBTYPE_FILTER, "subtype.slug.in");
+  assert.equal(isListField(SUBTYPE_FILTER), true);
+  const filters = parseFilterParams([[SUBTYPE_FILTER, "hlyniani,sylikonovi"]]);
+  assert.deepEqual(filters, {
+    subtype: { slug: { in: ["hlyniani", "sylikonovi"] } }
+  });
+  assert.deepEqual(Object.fromEntries(withFilterParams("", filters)), {
+    [SUBTYPE_FILTER]: "hlyniani,sylikonovi"
+  });
+  assert.deepEqual(
+    buildListFilters({
+      category: "accessory",
+      type: "chasha",
+      brandSlug: "gorilla",
+      urlFilters: filters
+    }).subtype,
+    { slug: { in: ["hlyniani", "sylikonovi"] } }
+  );
+  assert.deepEqual(
+    buildListFilters({
+      category: "accessory",
+      type: "chasha",
+      subtype: "elektronni",
+      urlFilters: filters
+    }).subtype,
+    { slug: { eq: "elektronni" } }
+  );
+});

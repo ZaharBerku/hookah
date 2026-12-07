@@ -1,4 +1,5 @@
 import {
+  GET_POPULATED_BRAND_SUBTYPES_QUERY,
   GET_POPULATED_SUBTYPES_QUERY,
   GET_SUBTYPE_BRANDS_QUERY
 } from "@/query/subtype";
@@ -20,14 +21,19 @@ interface SubtypeRow {
 
 export async function loadSubtypes(
   locale: "uk" | "ru",
-  type: string
+  type: string,
+  brand?: string
 ): Promise<Subtype[]> {
   const registry = subtypeSlugs(type);
   if (registry.length === 0) return [];
-  const { data } = await cachedQuery({
-    query: GET_POPULATED_SUBTYPES_QUERY,
-    variables: { type, locale }
-  });
+  const { data } = await cachedQuery(
+    brand
+      ? {
+          query: GET_POPULATED_BRAND_SUBTYPES_QUERY,
+          variables: { type, brand, locale }
+        }
+      : { query: GET_POPULATED_SUBTYPES_QUERY, variables: { type, locale } }
+  );
   const rows: unknown = data?.subtypes?.data;
   if (!Array.isArray(rows)) {
     throw new Error("Strapi returned no sub-categories");
@@ -45,11 +51,12 @@ export async function loadSubtypes(
 
 export async function subtypeChips(
   locale: "uk" | "ru",
-  type: string
+  type: string,
+  brand?: string
 ): Promise<Subtype[]> {
   try {
     return await withTimeout(
-      loadSubtypes(locale, type),
+      loadSubtypes(locale, type, brand),
       5000,
       "Sub-categories timed out"
     );

@@ -11,6 +11,13 @@ export interface InitialProductList {
   };
 }
 
+export type LandingField = "material" | "height" | "percolator";
+
+export interface LandingFilter {
+  field: LandingField;
+  value: string | boolean;
+}
+
 interface ListFiltersInput {
   category?: string | null;
   type?: string | null;
@@ -18,6 +25,7 @@ interface ListFiltersInput {
   brandSlug?: string | null;
   defaultFilter?: ListFilters;
   urlFilters?: ListFilters;
+  landing?: LandingFilter | null;
 }
 
 export const FILTER_FIELDS = new Set([
@@ -185,13 +193,32 @@ export const withFilterParams = (search: string, filters: ListFilters) => {
   return params;
 };
 
+export const applyLandingFilter = (
+  filters: ListFilters,
+  landing?: LandingFilter | null
+): ListFilters => {
+  if (!landing) return filters;
+  const currentProduct = isOwnObject(filters.currentProduct)
+    ? filters.currentProduct
+    : {};
+  const bong = isOwnObject(currentProduct.bong) ? currentProduct.bong : {};
+  return {
+    ...filters,
+    currentProduct: {
+      ...currentProduct,
+      bong: { ...bong, [landing.field]: { eq: landing.value } }
+    }
+  };
+};
+
 export const buildListFilters = ({
   category,
   type,
   subtype,
   brandSlug,
   defaultFilter,
-  urlFilters
+  urlFilters,
+  landing
 }: ListFiltersInput): ListFilters => {
   const filters: ListFilters = {
     category: { name: { eq: category } },
@@ -202,7 +229,7 @@ export const buildListFilters = ({
     ...urlFilters
   };
   if (subtype) filters.subtype = { slug: { eq: subtype } };
-  return filters;
+  return applyLandingFilter(filters, landing);
 };
 
 export const listKey = (

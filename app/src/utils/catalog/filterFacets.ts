@@ -5,7 +5,7 @@ import {
   FilterOption,
   withBrandOptions
 } from "./filterBrands";
-import { ListFilters, buildListFilters } from "./filters";
+import { LandingFilter, ListFilters, buildListFilters } from "./filters";
 
 export const TOGGLES = [
   { key: "inStock", field: "numberOf.gt" },
@@ -25,6 +25,7 @@ export interface FilterScope {
   subtype?: string | null;
   brandSlug?: string | null;
   defaultFilter?: ListFilters;
+  landing?: LandingFilter | null;
 }
 
 export interface FacetGroupInput {
@@ -62,12 +63,22 @@ export const filterToggles = ({ defaultFilter }: FilterScope) =>
 const isCheckboxGroup = (group: FilterGroup) =>
   group.generalTypeFields === "Checkbox" && Boolean(group.generalName);
 
+const withoutLandingGroup = (
+  groups: FilterGroup[],
+  landing?: LandingFilter | null
+) => {
+  if (!landing) return groups;
+  const fixed = `currentProduct.bong.${landing.field}.`;
+  return groups.filter(({ generalName }) => !generalName?.startsWith(fixed));
+};
+
 export const pageFilterGroups = (
-  stored: FilterGroup[],
+  allStored: FilterGroup[],
   brands: FilterBrand[] | undefined,
   scope: FilterScope,
   brandLabel: string
 ): FilterGroup[] => {
+  const stored = withoutLandingGroup(allStored, scope.landing);
   if (scope.brandSlug) {
     return stored.filter(({ generalName }) => generalName !== BRAND_FIELD);
   }

@@ -27,6 +27,8 @@ import { usePageHref } from "@/hooks/usePageHref";
 import { useRunQuery } from "@/hooks/useRunQuery";
 import {
   type InitialProductList,
+  type LandingFilter,
+  applyLandingFilter,
   buildListFilters,
   listKey
 } from "@/utils/catalog/filters";
@@ -50,6 +52,7 @@ interface ProductsPageProps {
   list?: any;
   type?: string;
   subtype?: string;
+  landing?: LandingFilter;
   initialList?: InitialProductList | null;
 }
 
@@ -60,6 +63,7 @@ const ProductsPage: FC<ProductsPageProps> = ({
   category,
   type,
   subtype,
+  landing,
   quary = GET_PRODUCTS_QUERY,
   defaultFilter,
   defaultPageFilter,
@@ -67,7 +71,7 @@ const ProductsPage: FC<ProductsPageProps> = ({
 }) => {
   const initialVariables = useGetAllSearchParams();
   const locale = useLocale();
-  const filterScope = { category, type, subtype, defaultFilter };
+  const filterScope = { category, type, subtype, defaultFilter, landing };
   const searchParams = useSearchParams();
   const sortable = quary === GET_PRODUCTS_QUERY;
   const initialSort = sortable
@@ -83,6 +87,7 @@ const ProductsPage: FC<ProductsPageProps> = ({
         type,
         subtype,
         defaultFilter,
+        landing,
         urlFilters: initialVariables
       }),
       initialSort
@@ -122,13 +127,16 @@ const ProductsPage: FC<ProductsPageProps> = ({
       split: listSplit(category, listSort()),
       sort: listSort(),
       locale: currentLocale,
-      filters: {
-        ...defaultFilter,
-        ...initialVariables,
-        category: { name: { eq: category } },
-        type: { slugType: { eq: type } },
-        ...(subtype ? { subtype: { slug: { eq: subtype } } } : {})
-      },
+      filters: applyLandingFilter(
+        {
+          ...defaultFilter,
+          ...initialVariables,
+          category: { name: { eq: category } },
+          type: { slugType: { eq: type } },
+          ...(subtype ? { subtype: { slug: { eq: subtype } } } : {})
+        },
+        landing
+      ),
       page: (paginationMeta?.page ?? 0) + 1
     });
     if (request !== latestRequest.current) return;
@@ -158,6 +166,7 @@ const ProductsPage: FC<ProductsPageProps> = ({
             type,
             subtype,
             defaultFilter,
+            landing,
             urlFilters: values
           }),
           page
@@ -174,7 +183,7 @@ const ProductsPage: FC<ProductsPageProps> = ({
         if (request === latestRequest.current) setIsLoadingProducts(false);
       }
     },
-    [locale, category, type, subtype, defaultFilter, quary, runQuery]
+    [locale, category, type, subtype, landing, defaultFilter, quary, runQuery]
   );
 
   const { updateCache, invalidateCache, getCacheKey } = useProductListCache({

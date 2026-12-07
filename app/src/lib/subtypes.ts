@@ -1,13 +1,47 @@
-import { GET_SUBTYPE_BRANDS_QUERY } from "@/query/subtype";
+import {
+  GET_SUBTYPE_BRANDS_QUERY,
+  GET_SUBTYPE_LOGOS_QUERY
+} from "@/query/subtype";
 import { getMessages } from "next-intl/server";
 
 import { cachedQuery } from "@/lib/server";
+import { withTimeout } from "@/lib/withTimeout";
 import { getListingSubtypeMessages } from "@/utils/catalog/listingType";
 import { subtypeSlugs } from "@/utils/catalog/subtypes";
 
 export interface Subtype {
   slug: string;
   name: string;
+  logo?: string;
+}
+
+const LOGO_TIMEOUT_MS = 3000;
+
+async function subtypeLogos(type: string): Promise<Map<string, string>> {
+  const logos = new Map<string, string>();
+  const controller = new AbortController();
+  try {
+    const { data } = await withTimeout(
+      cachedQuery({
+        query: GET_SUBTYPE_LOGOS_QUERY,
+        variables: { type },
+        signal: controller.signal
+      }),
+      LOGO_TIMEOUT_MS,
+      "Subtype logos timed out",
+      () => controller.abort()
+    );
+    for (const row of data?.subtypes?.data ?? []) {
+      const slug = row?.attributes?.slug;
+      const url = row?.attributes?.logo?.data?.attributes?.url;
+      if (typeof slug === "string" && typeof url === "string" && url) {
+        logos.set(slug, url);
+      }
+    }
+  } catch {
+    return logos;
+  }
+  return logos;
 }
 
 export async function subtypeChips(
@@ -16,7 +50,10 @@ export async function subtypeChips(
 ): Promise<Subtype[]> {
   const registry = subtypeSlugs(type);
   if (registry.length === 0) return [];
-  const messages = await getMessages({ locale });
+  const [messages, logos] = await Promise.all([
+    getMessages({ locale }),
+    subtypeLogos(type)
+  ]);
   return registry.flatMap((slug) => {
     const name = getListingSubtypeMessages(
       messages,
@@ -24,7 +61,9 @@ export async function subtypeChips(
       type,
       slug
     )?.name;
-    return typeof name === "string" && name ? [{ slug, name }] : [];
+    if (typeof name !== "string" || !name) return [];
+    const logo = logos.get(slug);
+    return [logo ? { slug, name, logo } : { slug, name }];
   });
 }
 

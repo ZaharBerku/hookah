@@ -24,3 +24,25 @@ export const GET_SUBTYPE_BRANDS_QUERY = gql`
     }
   }
 `;
+
+export const GET_SUBTYPE_LOGOS_QUERY = gql`
+  query GetSubtypeLogos($type: String!) {
+    subtypes: subtypes_connection(
+      filters: { type: { slugType: { eq: $type } } }
+      pagination: { limit: 50 }
+    ) {
+      data {
+        attributes {
+          slug
+          logo {
+            data {
+              attributes {
+                url
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+`;

@@ -251,7 +251,7 @@ export function getDescriptionLinkTargets(
   product?: ProductLinkAttributes | null
 ): DescriptionLinkTarget[] {
   const own = ownLinkTargets(locale, product);
-  if (!own.length) return own;
+  if (!own.length || getProductPath(product)?.[0] === "bong") return own;
   return [...own, ...uniquePatterns(relatedTypeTargets(locale, own))];
 }
 

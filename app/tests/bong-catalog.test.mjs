@@ -140,6 +140,54 @@ test("bong descriptions link the brand and type but not the hub", () => {
   }
 });
 
+test("bong descriptions link only the bong's own pages", () => {
+  const { getDescriptionLinkTargets, linkDescriptionHtml } = lib(
+    "utils/seo/descriptionLinks.ts"
+  );
+  for (const [locale, text] of [
+    ["uk", "Бонг Storm Hookah із колбою та мундштуком, вугілля не потрібне."],
+    ["ru", "Бонг Storm Hookah с колбой и мундштуком, уголь не нужен."]
+  ]) {
+    const targets = getDescriptionLinkTargets(locale, product());
+    assert.deepEqual(
+      targets.map(({ href }) => href),
+      [`/${locale}/bong/bonhy/storm-hookah`, `/${locale}/bong/bonhy`],
+      locale
+    );
+    const html = linkDescriptionHtml(`<p>${text}</p>`, targets);
+    assert.doesNotMatch(html, /\/(accessory|coal)\//, locale);
+    assert.match(
+      html,
+      new RegExp(
+        `<a href="/${locale}/bong/bonhy/storm-hookah">Storm Hookah</a>`
+      ),
+      locale
+    );
+  }
+});
+
+test("hookah accessory descriptions still link related accessories", () => {
+  const { getDescriptionLinkTargets, linkDescriptionHtml } = lib(
+    "utils/seo/descriptionLinks.ts"
+  );
+  for (const [locale, category, type, text] of [
+    ["uk", "accessory", "chasha", "Чаша з колбою та мундштуком."],
+    ["ru", "accessory", "chasha", "Чаша с колбой и мундштуком."],
+    ["uk", "hookah", null, "Кальян із колбою та мундштуком."]
+  ]) {
+    const html = linkDescriptionHtml(
+      `<p>${text}</p>`,
+      getDescriptionLinkTargets(locale, product({ category, type }))
+    );
+    assert.match(html, new RegExp(`href="/${locale}/accessory/kolbi"`), text);
+    assert.match(
+      html,
+      new RegExp(`href="/${locale}/accessory/mundshtuki"`),
+      text
+    );
+  }
+});
+
 test("other products get no bong links", () => {
   const { getDescriptionLinkTargets } = lib("utils/seo/descriptionLinks.ts");
   const targets = getDescriptionLinkTargets(

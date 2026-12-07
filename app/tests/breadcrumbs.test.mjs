@@ -155,7 +155,10 @@ const renderProductTrail = async (locale, subtype) => {
       AccessoryProductPage: () => null
     },
     "@/lib/compatibleParts": { loadCompatibleParts: async () => [] },
-    "@/lib/server": { getCachedQuery: async () => bowl(subtype) }
+    "@/lib/server": {
+      getCachedQuery: async () => bowl(subtype),
+      productReadSettings: () => ({})
+    }
   };
   const load = createLoader(stubs);
   const { Breadcrumb } = load(

@@ -305,3 +305,115 @@ test("a checkbox on a list operator stays multi-select", () => {
     { "brand.slug.in": "a,b" }
   );
 });
+
+test("buildListFilters adds the subtype after the type", () => {
+  const filters = buildListFilters({
+    category: "accessory",
+    type: "chasha",
+    subtype: "hlyniani",
+    brandSlug: "gorilla"
+  });
+  assert.deepEqual(Object.keys(filters), [
+    "category",
+    "type",
+    "subtype",
+    "brand"
+  ]);
+  assert.deepEqual(filters.subtype, { slug: { eq: "hlyniani" } });
+  const input = {
+    category: "accessory",
+    type: "chasha",
+    brandSlug: "gorilla",
+    urlFilters: { price: { between: [1, 2] } }
+  };
+  assert.deepEqual(buildListFilters({ ...input, subtype: null }), {
+    category: { name: { eq: "accessory" } },
+    type: { slugType: { eq: "chasha" } },
+    brand: { slug: { eq: "gorilla" } },
+    price: { between: [1, 2] }
+  });
+  assert.equal("subtype" in buildListFilters(input), false);
+  assert.deepEqual(parseFilterParams([["subtype.slug.eq", "hlyniani"]]), {
+    subtype: { slug: { eq: "hlyniani" } }
+  });
+});
+
+test("the page sub-category wins over a URL sub-category", () => {
+  const route = {
+    category: "accessory",
+    type: "chasha",
+    subtype: "hlyniani",
+    brandSlug: "gorilla"
+  };
+  const filters = buildListFilters({
+    ...route,
+    defaultFilter: { subtype: { slug: { eq: "sylikonovi" } } },
+    urlFilters: {
+      subtype: { slug: { eq: "elektronni" } },
+      price: { between: [1, 2] }
+    }
+  });
+  assert.deepEqual(filters.subtype, { slug: { eq: "hlyniani" } });
+  assert.deepEqual(Object.keys(filters), [
+    "category",
+    "type",
+    "subtype",
+    "brand",
+    "price"
+  ]);
+  const plain = buildListFilters({
+    ...route,
+    urlFilters: { price: { between: [1, 2] } }
+  });
+  assert.equal(
+    JSON.stringify(plain),
+    JSON.stringify({
+      category: { name: { eq: "accessory" } },
+      type: { slugType: { eq: "chasha" } },
+      subtype: { slug: { eq: "hlyniani" } },
+      brand: { slug: { eq: "gorilla" } },
+      price: { between: [1, 2] }
+    })
+  );
+  assert.deepEqual(
+    buildListFilters({
+      category: "accessory",
+      type: "chasha",
+      urlFilters: { subtype: { slug: { eq: "elektronni" } } }
+    }).subtype,
+    { slug: { eq: "elektronni" } }
+  );
+});
+
+test("the sub-category tabs parse as a multi-select string filter", () => {
+  const { SUBTYPE_FILTER } = createLoader({})(
+    resolve(src, "utils/catalog/subtypes.ts")
+  );
+  assert.equal(SUBTYPE_FILTER, "subtype.slug.in");
+  assert.equal(isListField(SUBTYPE_FILTER), true);
+  const filters = parseFilterParams([[SUBTYPE_FILTER, "hlyniani,sylikonovi"]]);
+  assert.deepEqual(filters, {
+    subtype: { slug: { in: ["hlyniani", "sylikonovi"] } }
+  });
+  assert.deepEqual(Object.fromEntries(withFilterParams("", filters)), {
+    [SUBTYPE_FILTER]: "hlyniani,sylikonovi"
+  });
+  assert.deepEqual(
+    buildListFilters({
+      category: "accessory",
+      type: "chasha",
+      brandSlug: "gorilla",
+      urlFilters: filters
+    }).subtype,
+    { slug: { in: ["hlyniani", "sylikonovi"] } }
+  );
+  assert.deepEqual(
+    buildListFilters({
+      category: "accessory",
+      type: "chasha",
+      subtype: "elektronni",
+      urlFilters: filters
+    }).subtype,
+    { slug: { eq: "elektronni" } }
+  );
+});

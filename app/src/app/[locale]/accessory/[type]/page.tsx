@@ -14,6 +14,7 @@ import {
 } from "@/lib/productList";
 import { requireListingType } from "@/lib/requireListingType";
 import { cachedQuery, getCachedQuery } from "@/lib/server";
+import { subtypeChips } from "@/lib/subtypes";
 import { checkImageFormat, getLocale } from "@/utils/helpers";
 import { buildAlternates } from "@/utils/seo/alternates";
 import { getBreadcrumbProps } from "@/utils/seo/breadcrumbs";
@@ -36,7 +37,7 @@ export default async function CoalType({
     namespace: `Accessory.Types.${params.type}`
   });
 
-  const [{ data, loading }, initialList] = await Promise.all([
+  const [{ data, loading }, initialList, subtypes] = await Promise.all([
     getCachedQuery({
       params,
       query: GET_BRANDS_BY_TYPE_SLUG_QUERY,
@@ -50,7 +51,8 @@ export default async function CoalType({
       searchParams,
       category: Category.ACCESSORY,
       type: params.type
-    })
+    }),
+    subtypeChips(locale, params.type)
   ]);
 
   return (
@@ -66,6 +68,7 @@ export default async function CoalType({
         loading={loading}
         label={t("title")}
         list={data.brands.data}
+        subtypes={subtypes}
         category={Category.ACCESSORY}
         type={params.type}
         defaultPageFilter={"/accessory/*"}

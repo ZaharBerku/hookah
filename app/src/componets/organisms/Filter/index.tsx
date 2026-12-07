@@ -276,7 +276,7 @@ const Filter: FC<FilterProps> = ({
     variables: {
       locale: localization.locale,
       page,
-      brandFilters: brandFiltersForPage(page, scope.type)
+      brandFilters: brandFiltersForPage(page, scope.type, scope.subtype)
     },
     errorPolicy: "all"
   });

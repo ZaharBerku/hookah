@@ -84,6 +84,10 @@ test("only an unfiltered page number becomes the canonical page", () => {
   assert.equal(canonicalListPage({ page: ["5", "3"] }), 3);
   assert.equal(canonicalListPage({ page: "2", utm_source: "x" }), 2);
   assert.equal(canonicalListPage({ page: "2", "brand.slug.in": "karma" }), 1);
+  assert.equal(
+    canonicalListPage({ page: "2", "subtype.slug.in": "hlyniani" }),
+    1
+  );
   for (const page of ["0", "-1", "1.5", "abc", "02", "", "100000"]) {
     assert.equal(canonicalListPage({ page }), 1, page);
   }

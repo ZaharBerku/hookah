@@ -1,9 +1,11 @@
 import { MetadataRoute } from "next";
 
 import {
+  getListingSubtypeMessages,
   getListingTypeMessages,
   hasTypeBrandDescription
 } from "@/utils/catalog/listingType";
+import { isSubtypeOf } from "@/utils/catalog/subtypes";
 import { getProductPath } from "@/utils/seo/productPath";
 import { type LastmodIndex, listingEntry } from "@/utils/seo/sitemapLastmod";
 
@@ -11,21 +13,32 @@ import ruMessages from "../../messages/ru.json";
 import ukMessages from "../../messages/uk.json";
 
 const messages = { uk: ukMessages, ru: ruMessages };
+const locales = ["ru", "uk"] as const;
+
+type SitemapTypeProduct = Parameters<typeof getProductPath>[0] & {
+  subtype?: { data?: { attributes?: { slug?: string } } | null } | null;
+};
 
 export default function sitemapTypes(
   index: LastmodIndex,
-  products: { attributes: Parameters<typeof getProductPath>[0] }[]
+  products: { attributes: SitemapTypeProduct }[]
 ): MetadataRoute.Sitemap {
   const paths = new Set<string>();
+  const subtypePaths = new Set<string>();
   for (const { attributes } of products) {
     const path = getProductPath(attributes);
     if (path?.length !== 4) continue;
     paths.add(path.slice(0, 2).join("/"));
     paths.add(path.slice(0, 3).join("/"));
+    const subtype = attributes.subtype?.data?.attributes?.slug;
+    if (path[0] === "accessory" && subtype && isSubtypeOf(path[1], subtype)) {
+      subtypePaths.add(`${path[0]}/${path[1]}/${subtype}`);
+      subtypePaths.add(`${path[0]}/${path[1]}/${subtype}/${path[2]}`);
+    }
   }
 
-  return Array.from(paths).flatMap((path) =>
-    (["ru", "uk"] as const).flatMap((locale) => {
+  const typeEntries = Array.from(paths).flatMap((path) =>
+    locales.flatMap((locale) => {
       const [category, type, brand] = path.split("/");
       const entry = getListingTypeMessages(
         messages[locale],
@@ -41,4 +54,20 @@ export default function sitemapTypes(
       return [listingEntry(index, locale, path, 0.5, "monthly")];
     })
   );
+
+  const subtypeEntries = Array.from(subtypePaths).flatMap((path) =>
+    locales.flatMap((locale) => {
+      const [, type, subtype, brand] = path.split("/");
+      const entry = getListingSubtypeMessages(
+        messages[locale],
+        "Accessory",
+        type,
+        subtype
+      );
+      if (!entry || (brand && !hasTypeBrandDescription(entry))) return [];
+      return [listingEntry(index, locale, path, 0.5, "monthly")];
+    })
+  );
+
+  return [...typeEntries, ...subtypeEntries];
 }

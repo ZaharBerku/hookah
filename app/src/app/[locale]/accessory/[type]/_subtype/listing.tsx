@@ -1,0 +1,152 @@
+import { Breadcrumb } from "@/componets/molecules/Breadcrumb";
+import { SectionFAQ } from "@/componets/organisms/SectionFAQ";
+import { ProductsPage } from "@/componets/pages/ProductsPage";
+import { GET_TYPES_BY_SLUG_QUERY } from "@/query/type";
+import { getMessages, getTranslations } from "next-intl/server";
+import { notFound } from "next/navigation";
+
+import { listPageText } from "@/lib/listPageText";
+import { getListingRobots } from "@/lib/listingRobots";
+import {
+  type ListSearchParams,
+  canonicalListPage,
+  getInitialProductList
+} from "@/lib/productList";
+import { requireListingType } from "@/lib/requireListingType";
+import { cachedQuery } from "@/lib/server";
+import { loadSubtypeBrands, loadSubtypes } from "@/lib/subtypes";
+import { getListingSubtypeMessages } from "@/utils/catalog/listingType";
+import { isSubtypeOf } from "@/utils/catalog/subtypes";
+import { checkImageFormat, getLocale } from "@/utils/helpers";
+import { buildAlternates } from "@/utils/seo/alternates";
+import { getBreadcrumbProps } from "@/utils/seo/breadcrumbs";
+import { Category } from "@/utils/types";
+
+export type SubtypePageProps = {
+  params: { locale: "uk" | "ru"; type: string; brand?: string };
+  searchParams: ListSearchParams;
+};
+
+export async function requireSubtype(
+  locale: "uk" | "ru",
+  type: string,
+  subtype: string
+) {
+  await requireListingType(locale, "Accessory", type);
+  if (!isSubtypeOf(type, subtype)) notFound();
+  const entry = getListingSubtypeMessages(
+    await getMessages({ locale }),
+    "Accessory",
+    type,
+    subtype
+  );
+  if (!entry) notFound();
+  const current = (await loadSubtypes(locale, type)).find(
+    ({ slug }) => slug === subtype
+  );
+  if (!current) notFound();
+  return { entry, current };
+}
+
+export async function subtypeListingPage(
+  subtype: string,
+  { params, searchParams }: SubtypePageProps
+) {
+  const locale = getLocale(params);
+  const { type } = params;
+  const { entry, current } = await requireSubtype(locale, type, subtype);
+  const [brands, initialList] = await Promise.all([
+    loadSubtypeBrands(locale, type, subtype),
+    getInitialProductList({
+      locale,
+      searchParams,
+      category: Category.ACCESSORY,
+      type,
+      subtype
+    })
+  ]);
+
+  return (
+    <>
+      <Breadcrumb
+        {...await getBreadcrumbProps(locale, [
+          { slug: "accessory" },
+          { slug: type },
+          { slug: subtype, name: current.name }
+        ])}
+      />
+      <ProductsPage
+        initialList={initialList}
+        loading={false}
+        label={entry.title as string}
+        list={brands}
+        category={Category.ACCESSORY}
+        type={type}
+        subtype={subtype}
+        defaultPageFilter={"/accessory/*"}
+      />
+      {Array.isArray(entry.faq) && entry.faq.length > 0 && (
+        <SectionFAQ
+          nameTranslations={`Accessory.Types.${type}.Subtypes.${subtype}`}
+          params={params}
+        />
+      )}
+    </>
+  );
+}
+
+export async function subtypeListingMetadata(
+  subtype: string,
+  { params, searchParams }: SubtypePageProps
+) {
+  const locale = getLocale(params);
+  const { type } = params;
+  await requireSubtype(locale, type, subtype);
+  const t = await getTranslations({
+    locale,
+    namespace: `Accessory.Types.${type}.Subtypes.${subtype}`
+  });
+  const { data } = await cachedQuery({
+    query: GET_TYPES_BY_SLUG_QUERY,
+    variables: { slug: type }
+  });
+  const image =
+    data.types?.data?.at(0)?.attributes?.logo?.data?.attributes?.url;
+  const { title, description } = await listPageText(locale, searchParams, {
+    title: t("Metadata.title"),
+    description: t("Metadata.description")
+  });
+  return {
+    title,
+    description,
+    robots: await getListingRobots({
+      locale,
+      searchParams,
+      category: Category.ACCESSORY,
+      type,
+      subtype
+    }),
+    alternates: buildAlternates(
+      locale,
+      `accessory/${type}/${subtype}`,
+      canonicalListPage(searchParams)
+    ),
+    openGraph: {
+      title,
+      description,
+      siteName: t("Metadata.title"),
+      type: "website",
+      images: [
+        {
+          url: image,
+          type: checkImageFormat(image),
+          width: 200,
+          height: 200,
+          secureUrl: image
+        }
+      ],
+      url: `${process.env.NEXT_PUBLIC_BASE_URL}/${locale}/accessory/${type}/${subtype}`,
+      locale: locale === "uk" ? "uk_UA" : "ru_UA"
+    }
+  };
+}

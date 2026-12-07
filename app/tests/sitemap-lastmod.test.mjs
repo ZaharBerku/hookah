@@ -458,3 +458,46 @@ test("sitemap preserves newer hookah brands and accessory products independently
     assert.ok(!paths.has(`/${locale}/accessory/mundshtuki`));
   }
 });
+
+test("sub-category listings take product, sub-category and brand dates on accessory paths only", () => {
+  const { buildLastmodIndex } = createLoader({})(
+    resolve(src, "utils/seo/sitemapLastmod.ts")
+  );
+  const withSubtype = (attributes) => ({
+    attributes: {
+      ...attributes.attributes,
+      subtype: dated({ slug: "hlyniani" }, "2026-03-01T00:00:00.000Z")
+    }
+  });
+  const index = buildLastmodIndex([
+    withSubtype(
+      product({
+        id: "1",
+        category: "accessory",
+        type: "chasha",
+        brand: "gorilla",
+        updatedAt: "2026-02-01T00:00:00.000Z",
+        brandUpdatedAt: "2026-04-01T00:00:00.000Z"
+      })
+    ),
+    withSubtype(
+      product({
+        id: "2",
+        category: "coal",
+        type: "chasha",
+        brand: "unity",
+        updatedAt: "2026-05-01T00:00:00.000Z"
+      })
+    )
+  ]);
+  assert.equal(
+    index.uk.get("accessory/chasha/hlyniani/gorilla")?.toISOString(),
+    "2026-04-01T00:00:00.000Z"
+  );
+  assert.equal(
+    index.uk.get("accessory/chasha/hlyniani")?.toISOString(),
+    "2026-03-01T00:00:00.000Z"
+  );
+  assert.equal(index.uk.get("coal/chasha/hlyniani"), undefined);
+  assert.equal(index.uk.get("coal/chasha/hlyniani/unity"), undefined);
+});

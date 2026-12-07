@@ -84,7 +84,7 @@
         },
         {
           "title": "Що потрібно, крім суміші?",
-          "subtitle": "Суміш забивають у [глиняну чашу](/uk/accessory/chasha), а прогрівають вугіллям — у каталозі є [кокосове](/uk/coal/kokosove) та горіхове. Шахти й набори для дому зібрано в розділі [кальянів](/uk/hookah)."
+          "subtitle": "Суміш забивають у [глиняну чашу](/uk/accessory/chasha/hlyniani), а прогрівають вугіллям — у каталозі є [кокосове](/uk/coal/kokosove) та горіхове. Шахти й набори для дому зібрано в розділі [кальянів](/uk/hookah)."
         }
       ]
     },
@@ -114,7 +114,7 @@
           },
           {
             "title": "Яку чашу взяти під Swipe?",
-            "subtitle": "Чаші в наявності глиняні, їх зібрано в розділі [чаш для кальяну](/uk/accessory/chasha), а відмінності форм пояснює стаття [яку чашу вибрати](/uk/blog/yaku-chashu-vybraty). Жар зручно регулювати [калаудом](/uk/accessory/kalaudi) замість фольги."
+            "subtitle": "Чашу під Swipe можна підібрати в розділі [глиняних чаш](/uk/accessory/chasha/hlyniani), а відмінності форм пояснює стаття [яку чашу вибрати](/uk/blog/yaku-chashu-vybraty). Жар зручно регулювати [калаудом](/uk/accessory/kalaudi) замість фольги."
           }
         ]
       },
@@ -228,7 +228,7 @@
           },
           {
             "title": "Що докупити до T-Hookah?",
-            "subtitle": "Окремо продаються глиняні [чаші](/uk/accessory/chasha) українського виробництва та [калауди](/uk/accessory/kalaudi), якими регулюють жар замість фольги. Перед першим сеансом стане в пригоді інструкція [як зібрати кальян](/uk/blog/yak-zibraty-kalian)."
+            "subtitle": "Окремо продаються глиняні [чаші](/uk/accessory/chasha/hlyniani) українського виробництва та [калауди](/uk/accessory/kalaudi), якими регулюють жар замість фольги. Перед першим сеансом стане в пригоді інструкція [як зібрати кальян](/uk/blog/yak-zibraty-kalian)."
           }
         ]
       },
@@ -384,7 +384,7 @@
           },
           {
             "title": "Чи є в Totem персональний мундштук?",
-            "subtitle": "Так, [Totem Personal Bullet](/uk/accessory/personalni-mundshtuki/totem) із силікону та сталі продається окремо в червоному, чорному й коричневому кольорах. Для шахт без колби в комплекті скляну колбу можна вибрати серед [колб](/uk/accessory/kolbi), а глиняну [чашу](/uk/accessory/chasha) — у сусідньому розділі."
+            "subtitle": "Так, [Totem Personal Bullet](/uk/accessory/personalni-mundshtuki/totem) із силікону та сталі продається окремо в червоному, чорному й коричневому кольорах. Для шахт без колби в комплекті скляну колбу можна вибрати серед [колб](/uk/accessory/kolbi), а глиняну [чашу](/uk/accessory/chasha/hlyniani) — у сусідньому розділі."
           }
         ]
       },
@@ -463,7 +463,7 @@
           },
           {
             "title": "Що підібрати до FUTR окремо?",
-            "subtitle": "Шланг і мундштук уже є в комплекті FUTR, а чашу та регулятор жару можна вибрати в розділах [глиняних чаш](/uk/accessory/chasha) і [калаудів](/uk/accessory/kalaudi). Інші сучасні моделі зібрано в каталозі [кальянів](/uk/hookah)."
+            "subtitle": "Шланг і мундштук уже є в комплекті FUTR, а чашу та регулятор жару можна вибрати в розділах [глиняних чаш](/uk/accessory/chasha/hlyniani) і [калаудів](/uk/accessory/kalaudi). Інші сучасні моделі зібрано в каталозі [кальянів](/uk/hookah)."
           }
         ]
       },
@@ -970,9 +970,9 @@
   "Accessory": {
     "Metadata": {
       "title": "Аксесуари для кальяну: купити запчастини | Hookah Store",
-      "description": "Аксесуари й комплектуючі до кальяну: чаші з глини, скляні колби, калауди, ущільнювачі, щипці та персональні мундштуки. Відправлення Новою поштою.",
+      "description": "Аксесуари й комплектуючі до кальяну: чаші, скляні колби, калауди, ущільнювачі, щипці та персональні мундштуки. Відправлення Новою поштою.",
       "titleWithPrice": "Аксесуари для кальяну від {price} грн - купити | Hookah Store",
-      "descriptionWithPrice": "Запчастини та аксесуари до кальяну від {price} грн. Глиняні чаші, скляні колби, калауди, ущільнювачі, щипці, шланги й персональні мундштуки. Hookah Store."
+      "descriptionWithPrice": "Запчастини та аксесуари до кальяну від {price} грн. Чаші, скляні колби, калауди, ущільнювачі, щипці, шланги й персональні мундштуки. Hookah Store."
     },
     "Product": {
       "Metadata": {
@@ -985,11 +985,11 @@
       "faq": [
         {
           "title": "Які комплектуючі до кальяну є в каталозі?",
-          "subtitle": "В наявності є [чаші](/uk/accessory/chasha) Gusto Bowls, Lavart і 2x2 Hookah, а також колби Gorilla, YAHYA та 2x2 Hookah. У каталозі колби мають висоту від 17 до 30 см, чаші в наявності виготовлені з глини."
+          "subtitle": "В наявності є [чаші](/uk/accessory/chasha) Gusto Bowls, Lavart, Embery, Gorilla і Karma, а також колби Gorilla та YAHYA. У каталозі колби мають висоту від 17 до 30 см."
         },
         {
           "title": "Скільки коштують аксесуари для кальяну?",
-          "subtitle": "Ущільнювачі коштують від 32 грн, щипці YAHYA — від 81 грн. Ціна глиняних чаш починається від 240 грн, а скляних колб — від 383 грн."
+          "subtitle": "Ущільнювачі коштують від 32 грн, щипці YAHYA — від 81 грн. Ціна глиняних чаш починається від 125 грн, а скляних колб — від 383 грн."
         },
         {
           "title": "Які аксесуари є для заміни деталей?",
@@ -1705,22 +1705,22 @@
       },
       "chasha": {
         "Metadata": {
-          "title": "Чаша для кальяну: купити глиняну чашу | Hookah Store",
-          "description": "Глиняні чаші для кальяну Gusto Bowls, Lavart та 2x2 Hookah від 240 грн. Фанел, класичні чаші й турки діаметром 7,2 см у каталозі магазину Hookah Store."
+          "title": "Чаші для кальяну: купити чашу з доставкою | Hookah Store",
+          "description": "Чаші для кальяну Gusto Bowls, Lavart, Embery, Gorilla і Karma від 125 грн: фанели, класичні чаші й турки. Відправлення Новою поштою по Україні."
         },
         "title": "Чаші для кальяну",
         "faq": [
           {
-            "title": "Які глиняні чаші є в наявності?",
-            "subtitle": "Усі чаші в наявності виготовлено з глини в Україні, їхній діаметр 7,2 см. У каталозі є фанели, класичні чаші та турка Gusto Bowls Turkish."
+            "title": "Де знайти глиняні чаші?",
+            "subtitle": "Фанели, класичні чаші й турки з глини діаметром від 7 до 7,7 см від українських виробників зібрано в окремому [розділі глиняних чаш](/uk/accessory/chasha/hlyniani)."
           },
           {
             "title": "Які чаші фанел можна купити?",
-            "subtitle": "У [Gusto Bowls](/uk/accessory/chasha/gusto-bowls) представлені Classic Phunnel за 260 грн і Harmony Black Glaze за 330 грн. [Lavart](/uk/accessory/chasha/lavart) має моделі Aurora та Caldera заввишки 9,5 см, кожна за 480 грн."
+            "subtitle": "У [Gusto Bowls](/uk/accessory/chasha/gusto-bowls) представлені Classic Phunnel за 260 грн і Harmony Black Glaze за 330 грн. Lavart має моделі Aurora та Caldera заввишки 9,5 см, кожна за 480 грн."
           },
           {
             "title": "Яка висота чаш у каталозі?",
-            "subtitle": "Gusto Bowls Turkish має висоту 6 см, а 2x2 Medium — 11,5 см. Про відмінності форм чаш є стаття [яку чашу вибрати для кальяну](/uk/blog/yaku-chashu-vybraty)."
+            "subtitle": "Gusto Bowls Turkish має висоту 6 см, а Classic Phunnel — 11 см. Про відмінності форм чаш є стаття [яку чашу вибрати для кальяну](/uk/blog/yaku-chashu-vybraty)."
           },
           {
             "title": "Що встановлюють на чашу?",
@@ -1824,7 +1824,7 @@
               },
               {
                 "title": "Які інструменти Embery знадобляться для чаші?",
-                "subtitle": "Суміш у JS-Funnel можна розрівняти [виделкою Embery Fork](/uk/accessory/vydelky-dlia-tiutiunu/embery), у якої на кінці лопатка. Вугілля на чаші розкладають [щипцями Embery](/uk/accessory/shhipczi/embery) завдовжки 205 мм, а чаші інших марок є в розділі [глиняних чаш](/uk/accessory/chasha)."
+                "subtitle": "Суміш у JS-Funnel можна розрівняти [виделкою Embery Fork](/uk/accessory/vydelky-dlia-tiutiunu/embery), у якої на кінці лопатка. Вугілля на чаші розкладають [щипцями Embery](/uk/accessory/shhipczi/embery) завдовжки 205 мм, а чаші інших марок є в розділі [глиняних чаш](/uk/accessory/chasha/hlyniani)."
               }
             ]
           },
@@ -1877,6 +1877,186 @@
             ]
           },
           "description": "Купуйте чаші {name} для Кальянів  у Hookah Store. Широкий асортимент та висока якість чаш. Швидка доставка по всій Україні!"
+        },
+        "Subtypes": {
+          "hlyniani": {
+            "title": "Глиняні чаші для кальяну",
+            "Metadata": {
+              "title": "Глиняні чаші для кальяну: фанели, турки, класика | Hookah Store",
+              "description": "Глиняні чаші Lavart, Gusto Bowls, Embery, Gorilla і Karma українського виробництва від 125 до 480 грн. Відправляємо Новою поштою."
+            },
+            "Brands": {
+              "description": "Глиняні чаші {name} для кальяну: моделі, форми, розміри й ціни. Відправляємо Новою поштою по всій Україні. Hookah Store.",
+              "gorilla": {
+                "Metadata": {
+                  "title": "Глиняні чаші Gorilla: турки ERA і Turka | Hookah Store"
+                },
+                "title": "Глиняні чаші Gorilla",
+                "faq": [
+                  {
+                    "title": "Які глиняні чаші Gorilla є в наявності?",
+                    "subtitle": "Зараз у наявності дві турки українського виробництва: ERA у кольорі Teraccot і Turka. ERA Black, ERA Baller, Turka Black і фанел Phunell представлені в каталозі, але зараз їх немає в наявності."
+                  },
+                  {
+                    "title": "Скільки коштує чаша Gorilla?",
+                    "subtitle": "ERA Teraccot коштує 125 грн, Turka — 148 грн."
+                  },
+                  {
+                    "title": "Чим моделі відрізняються за розміром?",
+                    "subtitle": "ERA має діаметр 7 см і висоту 7,5 см, Turka — 7,2 см і 8 см. Найвищий — Phunell: 9 см при діаметрі 7,2 см. Чим фанел відрізняється від турки, розповідає стаття [як вибрати чашу](/uk/blog/yaku-chashu-vybraty)."
+                  },
+                  {
+                    "title": "Що ще є від Gorilla?",
+                    "subtitle": "Бренд випускає [кокосове вугілля](/uk/coal/kokosove/gorilla) кубиками 2,5 × 2,5 см у пачці на 1 кг. Для порівняння є [глиняні чаші інших виробників](/uk/accessory/chasha/hlyniani)."
+                  }
+                ]
+              },
+              "lavart": {
+                "Metadata": {
+                  "title": "Глиняні чаші Lavart: Aurora, Caldera, Spectra | Hookah Store"
+                },
+                "title": "Глиняні чаші Lavart",
+                "faq": [
+                  {
+                    "title": "Які серії глиняних чаш Lavart є в каталозі?",
+                    "subtitle": "Чотири серії: фанели Aurora і Caldera заввишки 9,5 см, класичні Spectra такої самої висоти та нижча класична Nedra — 6,8 см. Діаметр у всіх 7,2 см, виробник — Україна."
+                  },
+                  {
+                    "title": "Скільки коштують чаші Lavart?",
+                    "subtitle": "Кожна чаша Lavart коштує 480 грн, незалежно від серії та кольору. Ціни інших брендів можна порівняти в [розділі чаш із глини](/uk/accessory/chasha/hlyniani)."
+                  },
+                  {
+                    "title": "Які кольори Lavart є в наявності?",
+                    "subtitle": "Caldera є в кольорах Bright, Dark Lagoon, Fire Azure, Inferno, Oranight і Sunset, Spectra — Alcedo, Bright, Bryce, Fire Azure, Inferno, Oranight і Sunset. Aurora в наявності в кольорах Amber і Niagara, Nedra — у кольорі Bright."
+                  },
+                  {
+                    "title": "Що Lavart робить, крім чаш?",
+                    "subtitle": "Lavart робить [персональні мундштуки](/uk/accessory/personalni-mundshtuki/lavart), зокрема серії Minor і Minor V 2.0, а також [килимок для сушіння чаш](/uk/accessory/inshi-aksesuary-dlia-kalianu/lavart)."
+                  }
+                ]
+              },
+              "solaris": {
+                "Metadata": {
+                  "title": "Глиняні чаші Solaris Eva і Phobos | Hookah Store"
+                },
+                "title": "Глиняні чаші Solaris",
+                "faq": [
+                  {
+                    "title": "Які чаші Solaris представлені в каталозі?",
+                    "subtitle": "Дві глиняні турки українського виробництва: Eva у червоно-чорному кольорі та Phobos. Зараз їх немає в наявності."
+                  },
+                  {
+                    "title": "Чим Eva відрізняється від Phobos?",
+                    "subtitle": "Eva має діаметр 6,6 см і висоту 7,2 см, Phobos — 6,5 см і 8 см."
+                  },
+                  {
+                    "title": "Які турки є в наявності замість Solaris?",
+                    "subtitle": "У наявності турки [Gorilla](/uk/accessory/chasha/gorilla) і [Karma](/uk/accessory/chasha/karma) діаметром від 7 до 7,7 см. Фанели й класичні чаші можна знайти серед [інших глиняних чаш](/uk/accessory/chasha/hlyniani)."
+                  }
+                ]
+              },
+              "embery": {
+                "Metadata": {
+                  "title": "Глиняні чаші Embery JS-Funnel | Hookah Store"
+                },
+                "title": "Глиняні чаші Embery",
+                "faq": [
+                  {
+                    "title": "Які версії JS-Funnel є в наявності?",
+                    "subtitle": "JS-Funnel — фанел українського виробництва діаметром 7,7 см і висотою 9 см. У наявності чорна JS-Funnel 23 і глазурована з білої глини в кольорі purple-black. Глазурованої white-magic і неглазурованої із сірої глини зараз немає. Вугілля на чаші зручно розкладати [щипцями Embery](/uk/accessory/shhipczi/embery)."
+                  },
+                  {
+                    "title": "Скільки коштує JS-Funnel?",
+                    "subtitle": "Чорна та глазурована purple-black JS-Funnel коштують по 424 грн."
+                  },
+                  {
+                    "title": "Який калауд підійде до JS-Funnel?",
+                    "subtitle": "Діаметр JS-Funnel — 7,7 см, більший, ніж 7,2 см у фанелів Gusto Bowls і Lavart, тому розмір [регулятора жару](/uk/accessory/kalaudi) звіряйте саме з ним. Для порівняння є [фанели з глини від інших брендів](/uk/accessory/chasha/hlyniani)."
+                  }
+                ]
+              },
+              "karma": {
+                "Metadata": {
+                  "title": "Глиняні чаші Karma і Karma CIPA | Hookah Store"
+                },
+                "title": "Глиняні чаші Karma",
+                "faq": [
+                  {
+                    "title": "Які чаші Karma є в наявності?",
+                    "subtitle": "У наявності турка Karma з червоної глини українського виробництва: діаметр 7,7 см, висота 10 см, ціна 279 грн. Karma CIPA тих самих розмірів зараз немає в наявності."
+                  },
+                  {
+                    "title": "Чим Karma відрізняється від інших турок?",
+                    "subtitle": "Karma заввишки 10 см, а турки Gorilla і Gusto Bowls Turkish у наявності — від 6 до 8 см. Усі моделі зібрано в [каталозі глиняних чаш](/uk/accessory/chasha/hlyniani)."
+                  },
+                  {
+                    "title": "Що взяти до чаші Karma?",
+                    "subtitle": "Шахти бренду представлено в розділі [кальянів Karma](/uk/hookah/karma). Розмір калауда звіряйте з діаметром чаші 7,7 см, вибір є в розділі [калаудів](/uk/accessory/kalaudi)."
+                  }
+                ]
+              },
+              "gusto-bowls": {
+                "Metadata": {
+                  "title": "Глиняні чаші Gusto Bowls: Alien, Harmony, Turkish | Hookah Store"
+                },
+                "title": "Глиняні чаші Gusto Bowls",
+                "faq": [
+                  {
+                    "title": "Які форми чаш Gusto Bowls є в наявності?",
+                    "subtitle": "Фанели Alien, Harmony і Classic Phunnel, класична Turkish v2.0 Black і турка Turkish. Діаметр у всіх моделей 7,2 см, висота — від 6 см у Turkish до 11 см у Classic Phunnel. Класичних Rook зараз немає в наявності."
+                  },
+                  {
+                    "title": "Скільки коштують чаші Gusto Bowls?",
+                    "subtitle": "Classic Phunnel, Harmony, Alien Milk і Turkish коштують по 260 грн, Turkish v2.0 Black — 310 грн, а глазуровані GLAZE Alien, Harmony Black Glaze і Classic Phunnel BLACK Glaze — по 330 грн. Alien Black, Rook і Turkish v2.0 у звичайному кольорі зараз відсутні."
+                  },
+                  {
+                    "title": "У яких кольорах глазуровані чаші?",
+                    "subtitle": "У наявності GLAZE Alien у синьому, зеленому, помаранчевому, червоному, жовтому, білому та червоно-чорному кольорах, Classic Phunnel BLACK Glaze — у синьому, зеленому, червоному, білому й червоно-чорному, Harmony Black Glaze — у синьому, зеленому, червоному та червоно-чорному. Gusto Bowls також робить [персональні мундштуки](/uk/accessory/personalni-mundshtuki/gusto-bowls)."
+                  },
+                  {
+                    "title": "Де порівняти Gusto Bowls з іншими чашами?",
+                    "subtitle": "Серед [глиняних чаш інших марок](/uk/accessory/chasha/hlyniani) є фанели Lavart і Embery та турки Gorilla і Karma. Різницю між формами пояснює [стаття про вибір чаші](/uk/blog/yaku-chashu-vybraty)."
+                  }
+                ]
+              }
+            },
+            "faq": [
+              {
+                "title": "Які форми глиняних чаш є в наявності?",
+                "subtitle": "Серед фанелів у наявності — Lavart Aurora і Caldera, Gusto Bowls Alien, Harmony і Classic Phunnel та Embery JS-Funnel. Класичну форму мають Lavart Spectra і Nedra та Gusto Bowls Turkish v2.0 Black, а турки — це Gorilla ERA і Turka, Karma та Gusto Bowls Turkish. Чим фанел відрізняється від прямоточної турки, пояснює стаття [про вибір чаші для кальяну](/uk/blog/yaku-chashu-vybraty)."
+              },
+              {
+                "title": "Скільки коштує глиняна чаша?",
+                "subtitle": "Gorilla ERA Teraccot коштує 125 грн, Gorilla Turka — 148 грн, Karma — 279 грн. Чаші Gusto Bowls у наявності коштують від 260 до 330 грн, Embery JS-Funnel — 424 грн, а кожна модель Lavart — 480 грн."
+              },
+              {
+                "title": "Якого діаметра бувають глиняні чаші?",
+                "subtitle": "У Gusto Bowls, Lavart і Gorilla Turka діаметр 7,2 см, у Embery JS-Funnel і Karma — 7,7 см, у Gorilla ERA — 7 см. Перед покупкою [калауда](/uk/accessory/kalaudi) звірте його розмір із верхом чаші."
+              },
+              {
+                "title": "Чи є глазуровані чаші?",
+                "subtitle": "Так, у наявності Gusto Bowls GLAZE Alien, Harmony Black Glaze і Classic Phunnel BLACK Glaze, а також глазурована Embery JS-Funnel з білої глини в кольорі purple-black. Усі чаші магазину, незалежно від матеріалу, зібрано в розділі [чаш для кальяну](/uk/accessory/chasha)."
+              },
+              {
+                "title": "Як отримати глиняну чашу в іншому місті?",
+                "subtitle": "Чашу відправляємо Новою поштою протягом 1–2 днів після того, як менеджер підтвердить замовлення. Посилку забирають у відділенні чи поштоматі або отримують кур'єром — у Харкові, Вінниці, Запоріжжі, Полтаві, Києві, Одесі та інших містах. Доставку за тарифами Нової пошти оплачує отримувач, а замовлення можна оплатити при отриманні або карткою після дзвінка менеджера. Інші умови описано на сторінці [доставки й оплати](/uk/delivery-payment)."
+              }
+            ]
+          },
+          "elektronni": {
+            "title": "Електронні чаші для кальяну",
+            "Metadata": {
+              "title": "Електронні чаші для кальяну | Hookah Store",
+              "description": "Електронні чаші для кальяну в каталозі Hookah Store."
+            }
+          },
+          "sylikonovi": {
+            "title": "Силіконові чаші для кальяну",
+            "Metadata": {
+              "title": "Силіконові чаші для кальяну | Hookah Store",
+              "description": "Силіконові чаші для кальяну в каталозі Hookah Store."
+            }
+          }
         }
       },
       "shlangi": {
@@ -3639,6 +3819,36 @@
             "link": "/accessory/chasha",
             "list": [
               {
+                "name": "Глиняні",
+                "link": "/accessory/chasha/hlyniani",
+                "list": [
+                  {
+                    "name": "Gorilla",
+                    "link": "/accessory/chasha/hlyniani/gorilla"
+                  },
+                  {
+                    "name": "Lavart",
+                    "link": "/accessory/chasha/hlyniani/lavart"
+                  },
+                  {
+                    "name": "Solaris",
+                    "link": "/accessory/chasha/hlyniani/solaris"
+                  },
+                  {
+                    "name": "Embery",
+                    "link": "/accessory/chasha/hlyniani/embery"
+                  },
+                  {
+                    "name": "Karma",
+                    "link": "/accessory/chasha/hlyniani/karma"
+                  },
+                  {
+                    "name": "Gusto Bowls",
+                    "link": "/accessory/chasha/hlyniani/gusto-bowls"
+                  }
+                ]
+              },
+              {
                 "name": "Gorilla",
                 "link": "/accessory/chasha/gorilla"
               },
@@ -4128,7 +4338,7 @@
         {
           "title": "Товари в наявності",
           "paragraphs": [
-            "У каталозі є кальяни та окремі шахти, горіхове й [кокосове вугілля](/uk/coal/kokosove), глиняні [чаші](/uk/accessory/chasha), скляні колби та інші комплектуючі. У розділі сумішей представлено безнікотинові суміші Swipe."
+            "У каталозі є кальяни та окремі шахти, горіхове й [кокосове вугілля](/uk/coal/kokosove), глиняні [чаші](/uk/accessory/chasha/hlyniani), скляні колби та інші комплектуючі. У розділі сумішей представлено безнікотинові суміші Swipe."
           ]
         },
         {

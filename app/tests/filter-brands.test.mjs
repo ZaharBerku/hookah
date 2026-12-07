@@ -74,3 +74,19 @@ test("brand options narrow to the page type", () => {
     products: { category: { name: { eq: "accessory" } } }
   });
 });
+
+test("brand options narrow to the sub-category", () => {
+  assert.deepEqual(brandFiltersForPage("/accessory/*", "chasha", "hlyniani"), {
+    products: {
+      category: { name: { eq: "accessory" } },
+      type: { slugType: { eq: "chasha" } },
+      subtype: { slug: { eq: "hlyniani" } }
+    }
+  });
+  assert.deepEqual(brandFiltersForPage("/accessory/*", "chasha", null), {
+    products: {
+      category: { name: { eq: "accessory" } },
+      type: { slugType: { eq: "chasha" } }
+    }
+  });
+});

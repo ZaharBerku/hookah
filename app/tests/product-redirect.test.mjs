@@ -87,6 +87,25 @@ test("only product-shaped URLs of a known locale with a product number are parse
   }
 });
 
+test("parseProductUrl ignores sub-category paths", () => {
+  assert.equal(
+    parseProductUrl("/uk/accessory/chasha/hlyniani/123-gorilla"),
+    undefined
+  );
+  assert.equal(
+    parseProductUrl("/ru/accessory/chasha/elektronni/5-x"),
+    undefined
+  );
+  assert.deepEqual(parseProductUrl("/uk/accessory/chasha/gorilla/123-x"), {
+    locale: "uk",
+    path: ["accessory", "chasha", "gorilla", "123-x"]
+  });
+  assert.deepEqual(parseProductUrl("/uk/accessory/kolbi/hlyniani/123-x"), {
+    locale: "uk",
+    path: ["accessory", "kolbi", "hlyniani", "123-x"]
+  });
+});
+
 test("only well-formed product paths can become a redirect", () => {
   assert.equal(isProductPath(TOBACCO), true);
   assert.equal(isProductPath(COAL), true);

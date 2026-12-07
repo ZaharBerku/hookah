@@ -2,6 +2,7 @@
 
 import { Typography } from "@/componets/atoms";
 import { DynamicLinkListList } from "@/componets/molecules";
+import { SubtypeTabs } from "@/componets/molecules/FilterTabs";
 import {
   ProductSection,
   WrapperProductWithFilter,
@@ -25,6 +26,7 @@ import { useGetAllSearchParams, useProductListCache } from "@/hooks";
 import { useListPage } from "@/hooks/useListPage";
 import { usePageHref } from "@/hooks/usePageHref";
 import { useRunQuery } from "@/hooks/useRunQuery";
+import type { Subtype } from "@/lib/subtypes";
 import {
   type InitialProductList,
   buildListFilters,
@@ -49,6 +51,8 @@ interface ProductsPageProps {
   loading?: boolean;
   list?: any;
   type?: string;
+  subtype?: string;
+  subtypes?: Subtype[];
   initialList?: InitialProductList | null;
 }
 
@@ -58,6 +62,8 @@ const ProductsPage: FC<ProductsPageProps> = ({
   list,
   category,
   type,
+  subtype,
+  subtypes,
   quary = GET_PRODUCTS_QUERY,
   defaultFilter,
   defaultPageFilter,
@@ -65,7 +71,7 @@ const ProductsPage: FC<ProductsPageProps> = ({
 }) => {
   const initialVariables = useGetAllSearchParams();
   const locale = useLocale();
-  const filterScope = { category, type, defaultFilter };
+  const filterScope = { category, type, subtype, defaultFilter };
   const searchParams = useSearchParams();
   const sortable = quary === GET_PRODUCTS_QUERY;
   const initialSort = sortable
@@ -79,6 +85,7 @@ const ProductsPage: FC<ProductsPageProps> = ({
       buildListFilters({
         category,
         type,
+        subtype,
         defaultFilter,
         urlFilters: initialVariables
       }),
@@ -123,7 +130,8 @@ const ProductsPage: FC<ProductsPageProps> = ({
         ...defaultFilter,
         ...initialVariables,
         category: { name: { eq: category } },
-        type: { slugType: { eq: type } }
+        type: { slugType: { eq: type } },
+        ...(subtype ? { subtype: { slug: { eq: subtype } } } : {})
       },
       page: (paginationMeta?.page ?? 0) + 1
     });
@@ -149,12 +157,13 @@ const ProductsPage: FC<ProductsPageProps> = ({
           split: listSplit(category, listSort()),
           sort: listSort(),
           locale: currentLocale,
-          filters: {
-            category: { name: { eq: category } },
-            type: { slugType: { eq: type } },
-            ...defaultFilter,
-            ...values
-          },
+          filters: buildListFilters({
+            category,
+            type,
+            subtype,
+            defaultFilter,
+            urlFilters: values
+          }),
           page
         });
         if (request !== latestRequest.current) return;
@@ -169,7 +178,7 @@ const ProductsPage: FC<ProductsPageProps> = ({
         if (request === latestRequest.current) setIsLoadingProducts(false);
       }
     },
-    [locale, category, type, defaultFilter, quary, runQuery]
+    [locale, category, type, subtype, defaultFilter, quary, runQuery]
   );
 
   const { updateCache, invalidateCache, getCacheKey } = useProductListCache({
@@ -206,10 +215,14 @@ const ProductsPage: FC<ProductsPageProps> = ({
         text={label}
       />
 
+      {!subtype && subtypes?.length ? (
+        <SubtypeTabs subtypes={subtypes} />
+      ) : null}
+
       {category && (
         <DynamicLinkListList
           list={list}
-          type={type}
+          type={subtype ? `${type}/${subtype}` : type}
           category={category as CategoryType}
         />
       )}

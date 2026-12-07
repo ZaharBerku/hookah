@@ -234,6 +234,7 @@ const isNotFound = (error) => error === NOT_FOUND;
 const Head = () => null;
 const Breadcrumb = () => null;
 const SectionFAQ = () => null;
+const SectionText = () => null;
 const SectionArticles = () => null;
 const ProductsPage = () => null;
 const LandingChips = () => null;
@@ -283,6 +284,7 @@ const loadRoute = (slug, answer = strapi(), calls = []) =>
     "@/componets/molecules/Head": { Head },
     "@/componets/molecules/Breadcrumb": { Breadcrumb },
     "@/componets/organisms/SectionFAQ": { SectionFAQ },
+    "@/componets/organisms/SectionText": { SectionText },
     "@/componets/pages/ProductsPage": { ProductsPage },
     "next-intl/server": translations,
     "next/navigation": {
@@ -395,6 +397,14 @@ for (const locale of LOCALES) {
         find(tree, SectionFAQ).props.nameTranslations,
         `Hookah.Landings.${slug}`
       );
+      assert.deepEqual(find(tree, SectionText).props, {
+        sections: texts.sections,
+        locale
+      });
+      const order = [tree.props.children]
+        .flat(Infinity)
+        .map(({ type }) => type);
+      assert.ok(order.indexOf(SectionText) < order.indexOf(SectionFAQ), slug);
 
       const { structuredData } = find(tree, Head).props;
       assert.equal(structuredData["@type"], "FAQPage");
@@ -500,6 +510,7 @@ for (const locale of LOCALES) {
       "@/componets/molecules/Breadcrumb": { Breadcrumb },
       "@/componets/molecules/LandingChips": { LandingChips },
       "@/componets/organisms/SectionFAQ": { SectionFAQ },
+      "@/componets/organisms/SectionText": { SectionText },
       "@/componets/organisms/SectionArticles": { SectionArticles },
       "@/componets/pages/ProductsPage": { ProductsPage },
       "next-intl/server": translations,
@@ -512,6 +523,10 @@ for (const locale of LOCALES) {
       }
     })(resolve(HOOKAH_DIR, "page.tsx"));
     const tree = await page.default(request(locale));
+    assert.deepEqual(find(tree, SectionText).props, {
+      sections: Hookah.Main.sections,
+      locale
+    });
     const { beforeList } = find(tree, ProductsPage).props;
     assert.equal(beforeList.type, LandingChips);
     assert.equal(beforeList.props.label, Hookah.landingsLabel);

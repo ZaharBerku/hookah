@@ -1,6 +1,10 @@
 import { Breadcrumb } from "@/componets/molecules/Breadcrumb";
 import { Head } from "@/componets/molecules/Head";
 import { SectionFAQ } from "@/componets/organisms/SectionFAQ";
+import {
+  SectionText,
+  type TextSection
+} from "@/componets/organisms/SectionText";
 import { ProductsPage } from "@/componets/pages/ProductsPage";
 import { getMessages } from "next-intl/server";
 import { notFound } from "next/navigation";
@@ -31,6 +35,7 @@ type LandingTexts = {
   name: string;
   title: string;
   Metadata: { title: string; description: string };
+  sections?: TextSection[];
   faq: unknown;
 };
 
@@ -81,6 +86,7 @@ export async function hookahLandingPage(
         defaultPageFilter={FILTER_PAGE}
         filterMissing={filterMissing}
       />
+      <SectionText sections={entry.sections} locale={locale} />
       <SectionFAQ
         nameTranslations={`Hookah.Landings.${slug}`}
         params={params}

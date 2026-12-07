@@ -3,6 +3,10 @@ import { Head } from "@/componets/molecules/Head";
 import { LandingChips } from "@/componets/molecules/LandingChips";
 import { SectionArticles } from "@/componets/organisms/SectionArticles";
 import { SectionFAQ } from "@/componets/organisms/SectionFAQ";
+import {
+  SectionText,
+  type TextSection
+} from "@/componets/organisms/SectionText";
 import { ProductsPage } from "@/componets/pages/ProductsPage";
 import { GET_ALL_BRANDS_QUERY } from "@/query/brand";
 import { getTranslations } from "next-intl/server";
@@ -114,6 +118,10 @@ export default async function Hookah({
         }
       />
       <SectionArticles locale={locale} category={Category.HOOKAH} />
+      <SectionText
+        sections={tFAQ.raw("sections") as TextSection[]}
+        locale={locale}
+      />
       <SectionFAQ nameTranslations={"Hookah.Main"} params={params} />
     </>
   );

@@ -47,7 +47,6 @@ const productNumbers = (products) => {
   return [...numbers].sort((a, b) => a - b);
 };
 
-/** The exact storefront scopes of a change: each composite ID and each product number. */
 const scopeKeys = (products) => {
   const keys = new Set(productNumbers(products).map((number) => `n:${number}`));
   for (const product of products ?? []) {
@@ -383,7 +382,6 @@ const toState = (revision, stored, ms, recorded) => ({
 /** The validator for conditional reads: it changes with every publication. */
 const catalogStateTag = ({ revision, ms }) => `"${revision}-${ms}"`;
 
-/** The current revision and publication time, without the rest of the state. */
 const readCatalogStateVersion = async (strapi) => {
   const row = await readRow(
     strapi.db.connection(TABLE).select("revision", "published_at").where({ id: ROW_ID })

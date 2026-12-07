@@ -303,7 +303,6 @@ const createStorefrontNotifier = ({
     deliverPending(why) {
       return request(why);
     },
-    /** Resolves once no publication or delivery runs or waits to run. */
     idle,
     stop() {
       stopped = true;
@@ -342,10 +341,8 @@ const notifyStorefront = (strapi, { reason, ...change } = {}) =>
 /** Delivers what is recorded already, such as a stock move and its publication. Never rejects. */
 const deliverStorefront = (strapi, { reason } = {}) => notifierFor(strapi).deliverPending(reason);
 
-/** Resolves once this Strapi's notifier has nothing running or queued. */
 const storefrontNotifierIdle = (strapi) => notifiers.get(strapi)?.idle() ?? Promise.resolve();
 
-/** A full refresh for the admin button and the MCP tool, coalesced with concurrent changes. */
 const refreshStorefrontCoalesced = (strapi, { reason } = {}) =>
   notifyStorefront(strapi, { all: true, reason });
 

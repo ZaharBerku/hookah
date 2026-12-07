@@ -148,7 +148,6 @@ const publishOrderIntents = (strapi, orderId) =>
     ORDER_LOCK_TIMEOUT_MS
   );
 
-// The latest history among the rows and the highest revision recorded in it.
 const coverage = (rows) => {
   const { epoch } = rows.at(-1);
   const revisions = rows.filter((row) => row.epoch === epoch).map((row) => Number(row.revision));

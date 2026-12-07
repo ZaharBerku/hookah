@@ -10,7 +10,8 @@ const path = `accessory/${type}`;
 const brands = [
   ["yahya", "YAHYA"],
   ["hornet", "Hornet"],
-  ["kaya", "Kaya"]
+  ["kaya", "Kaya"],
+  ["storm", "Storm"]
 ];
 
 const messages = Object.fromEntries(

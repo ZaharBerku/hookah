@@ -36,7 +36,7 @@ async function companionIds(strapi, kind) {
   return [...new Set((rule?.products ?? []).map((pick) => pick.targetDocumentId).filter(Boolean))];
 }
 
-async function companionProducts(strapi, { compositeId, locale }) {
+async function companionProducts(strapi, { compositeId, locale, includeSoldOut = false }) {
   if (!compositeId || !["uk", "ru"].includes(locale)) return [];
   const found = await sourceKind(strapi, compositeId, locale);
   if (!found?.kind) return [];
@@ -59,19 +59,25 @@ async function companionProducts(strapi, { compositeId, locale }) {
 
   const seen = new Set(source.odId == null ? [] : [source.odId]);
   const result = [];
+  let shown = 0;
   for (const id of ids) {
-    if (result.length === MAX_COMPANIONS) break;
+    if (shown === MAX_COMPANIONS) break;
     const target = targets.find((product) => product.documentId === id);
     const route = canonical.find((row) => row.documentId === id);
-    if (!target || !(target.numberOf > 0) || target.price == null) continue;
+    const inStock = target?.numberOf > 0;
+    if (!target || (!inStock && !includeSoldOut) || target.price == null) continue;
     if (canonicalRouteProblem(target, route, routable)) continue;
-    const sku = target.odId ?? target.documentId;
-    if (seen.has(sku)) continue;
-    seen.add(sku);
+    // A sold-out companion takes no place among the ones shown.
+    if (inStock) {
+      const sku = target.odId ?? target.documentId;
+      if (seen.has(sku)) continue;
+      seen.add(sku);
+      shown++;
+    }
     const image = target.previewImage;
     result.push({
       name: target.name,
-      inStock: true,
+      inStock,
       imageUrl: image?.formats?.thumbnail?.webp?.url || image?.formats?.thumbnail?.url || image?.url,
       compositeId: route.compositeId,
       category: route.category.name,
@@ -98,7 +104,7 @@ module.exports = (strapi) => ({
       discount: Float
     }
     extend type Query {
-      companionProducts(compositeId: String!, locale: I18NLocaleCode!): [CompanionProduct!]!
+      companionProducts(compositeId: String!, locale: I18NLocaleCode!, includeSoldOut: Boolean = false): [CompanionProduct!]!
     }
   `,
   resolvers: {

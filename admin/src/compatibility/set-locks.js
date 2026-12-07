@@ -1,8 +1,10 @@
 "use strict";
 
+const SET_LOCK_KEY = 815_200_402;
+
 async function lockSet(strapi, trx, ref) {
   if (strapi.db.dialect.client === "postgres") {
-    await trx.raw("select pg_advisory_xact_lock(815200402, hashtext(?))", [ref]);
+    await trx.raw("select pg_advisory_xact_lock(?, hashtext(?))", [SET_LOCK_KEY, ref]);
   }
 }
 
@@ -13,4 +15,4 @@ async function lockPublicationOwnerSets(strapi, trx, action, params, before) {
   for (const ref of [...new Set(refs.filter(Boolean))].sort()) await lockSet(strapi, trx, ref);
 }
 
-module.exports = { lockSet, lockPublicationOwnerSets };
+module.exports = { SET_LOCK_KEY, lockSet, lockPublicationOwnerSets };

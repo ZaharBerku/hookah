@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { createRequire } from "node:module";
 import { after, before, describe, test } from "node:test";
 
+import { bulkVersions } from "../src/compatibility/draft-version.mjs";
 import { CANCELLED } from "./order-fixtures.mjs";
 import { SKIP_REASON, adminClient, createTestImage, startStrapi } from "./support/strapi.mjs";
 
@@ -1461,11 +1462,18 @@ describe("product routes on Strapi 5 and PostgreSQL", { skip: SKIP_REASON }, () 
       }
       selections.push(documentIds);
     }
-    const publish = (documentIds) =>
-      editor("POST", "/content-manager/collection-types/api::product.product/actions/bulkPublish", {
-        documentIds,
-        locale: "uk",
+    const actions = `/content-manager/collection-types/${PRODUCT_UID}/actions/`;
+    // As the admin panel does: publish the draft versions the editor has just reviewed.
+    const publish = async (documentIds) => {
+      const selection = { documentIds, locale: "uk" };
+      const preview = await editor("POST", actions + "bulkFindForValidation", selection);
+      assert.equal(preview.status, 200, JSON.stringify(preview.body));
+      const reviewed = [{ model: PRODUCT_UID, rows: preview.body.results }];
+      return editor("POST", actions + "bulkPublish", {
+        ...selection,
+        ...bulkVersions({ model: PRODUCT_UID, ...selection }, [], reviewed),
       });
+    };
     for (const wave of ["first publication", "republication"]) {
       const responses = await Promise.all(selections.map(publish));
       assert.deepEqual(

@@ -1682,6 +1682,12 @@ export interface ApiSubtypeSubtype extends Struct.CollectionTypeSchema {
       'oneToMany',
       'api::subtype.subtype'
     >;
+    logo: Schema.Attribute.Media<'images'> &
+      Schema.Attribute.SetPluginOptions<{
+        i18n: {
+          localized: false;
+        };
+      }>;
     name: Schema.Attribute.String &
       Schema.Attribute.Required &
       Schema.Attribute.SetPluginOptions<{

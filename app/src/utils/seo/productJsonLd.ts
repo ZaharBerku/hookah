@@ -1,7 +1,10 @@
 import { calculeteAmountWithDiscount } from "@/utils/helpers/calculeteAmountWithDiscount";
 import { isInStock } from "@/utils/helpers/stock";
-import { buildAlternates } from "@/utils/seo/alternates";
 import { parseOdId } from "@/utils/seo/productRoute";
+import {
+  merchantReturnPolicyJsonLd,
+  offerShippingDetailsJsonLd
+} from "@/utils/seo/storePolicies";
 
 interface ProductJsonLdInput {
   product: {
@@ -61,12 +64,8 @@ export function buildProductJsonLd({
         ? "https://schema.org/InStock"
         : "https://schema.org/OutOfStock",
       url,
-      hasMerchantReturnPolicy: {
-        "@type": "MerchantReturnPolicy",
-        returnPolicyCategory: "https://schema.org/MerchantReturnNotPermitted",
-        applicableCountry: "UA",
-        merchantReturnLink: buildAlternates(locale, "returns").canonical
-      }
+      hasMerchantReturnPolicy: merchantReturnPolicyJsonLd(locale),
+      shippingDetails: offerShippingDetailsJsonLd()
     },
     additionalProperty: product.details?.map(({ key, value }) => ({
       "@type": "PropertyValue",

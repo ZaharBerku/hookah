@@ -190,8 +190,11 @@ test("every written type brand has a title and FAQ in both languages", () => {
   for (const locale of ["uk", "ru"]) {
     const types = [
       messages[locale].Coal.Brands,
-      ...Object.values(messages[locale].Accessory.Types).map(
-        ({ Brands }) => Brands ?? {}
+      ...Object.values(messages[locale].Accessory.Types).flatMap(
+        ({ Brands, Subtypes }) => [
+          Brands ?? {},
+          ...Object.values(Subtypes ?? {}).map(({ Brands }) => Brands ?? {})
+        ]
       )
     ];
     for (const brands of types) {

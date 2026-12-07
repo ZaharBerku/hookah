@@ -1,16 +1,13 @@
 "use client";
 
 import { Typography } from "@/componets/atoms";
-import { BrandSkeleton } from "@/componets/molecules/DynamicLinkListList/BrandSkeleton";
+import { FilterTabs, SubtypeTabs } from "@/componets/molecules/FilterTabs";
 import {
   Cards,
   ProductSection,
   WrapperProductWithFilter
 } from "@/componets/organisms";
-import clsx from "clsx";
-import { Formik, FormikValues, useFormikContext } from "formik";
 import { useLocale, useTranslations } from "next-intl";
-import Image, { type StaticImageData } from "next/image";
 import { useSearchParams } from "next/navigation";
 import {
   FC,
@@ -18,19 +15,15 @@ import {
   useLayoutEffect,
   useRef,
   useState,
-  useCallback,
-  ComponentProps
+  useCallback
 } from "react";
 import toast from "react-hot-toast";
 
-import {
-  useGetAllSearchParams,
-  useURLParams,
-  useProductListCache
-} from "@/hooks";
+import { useGetAllSearchParams, useProductListCache } from "@/hooks";
 import { useListPage } from "@/hooks/useListPage";
 import { usePageHref } from "@/hooks/usePageHref";
 import { useRunQuery } from "@/hooks/useRunQuery";
+import type { Subtype } from "@/lib/subtypes";
 import {
   type InitialProductList,
   buildListFilters,
@@ -49,106 +42,12 @@ interface BrandPageProps {
   category: CategoryType;
   defaultPageFilter?: string;
   type?: string;
+  subtype?: string;
+  subtypes?: Subtype[];
   initialList?: InitialProductList | null;
 }
 
-const STRENGTH_FILTER = "currentProduct.tobacco.strength.in";
 const WEIGHT_FILTER = "currentProduct.tobacco.weights.size.in";
-
-interface BrandProps extends ComponentProps<"button"> {
-  label: string;
-  url: string | StaticImageData;
-  name?: string;
-}
-
-interface DynamicLinkListListProps {
-  list: any;
-}
-
-const Brand: FC<BrandProps> = ({
-  label,
-  value,
-  url,
-  name = STRENGTH_FILTER
-}) => {
-  const { updateURLParams } = useURLParams();
-  const initialValues = useGetAllSearchParams();
-
-  const { getFieldProps, setFieldValue, setValues } = useFormikContext();
-  const field = getFieldProps(name);
-  const handleClick = () => {
-    const set = new Set(field.value || []);
-    if (set.has(value)) {
-      set.delete(value);
-    } else {
-      set.add(value);
-    }
-    const result = Array.from(set);
-    updateURLParams(name, result.length ? result : undefined);
-    setFieldValue(name, result.length ? result : undefined);
-  };
-
-  useEffect(() => {
-    setValues(initialValues);
-  }, [JSON.stringify(initialValues)]);
-
-  return (
-    <button
-      type="button"
-      onClick={handleClick}
-      aria-pressed={Boolean(field.value?.includes(value))}
-      className={clsx(
-        "flex justify-start flex-1 border-r-2 border-r-light-dark-accent w-auto lg:active:bg-gray-200 lg:hover:bg-gray-200 items-center text-sm md:text-base font-normal text-black cursor-pointer gap-2 px-2 md:px-5 py-2 border border-white border-opacity-20",
-        {
-          ["bg-gray-200"]: field.value?.includes(value)
-        }
-      )}
-    >
-      <span className={"h-8 min-w-8 md:h-15 md:min-w-15 relative rounded-md"}>
-        <Image
-          fill
-          loading="lazy"
-          unoptimized
-          sizes="(max-width: 768px) 100vw, (max-width: 1200px) 50vw, 33vw"
-          className="object-contain rounded-md"
-          src={url}
-          alt=""
-        />
-      </span>
-      {label}
-    </button>
-  );
-};
-
-const DynamicLinkListList: FC<DynamicLinkListListProps> = ({ list }) => {
-  const initialValues = useGetAllSearchParams();
-  const handleSubmit = async (values: FormikValues) => {};
-  return (
-    <Formik initialValues={initialValues} onSubmit={handleSubmit}>
-      <div className="p-2">
-        <div className="bg-white shadow-3xl shadow-card-shadow-color rounded-3xl overflow-hidden -mr-1">
-          <menu className="flex">
-            {list
-              ? list.map((item: any) => {
-                  return (
-                    <Brand
-                      value={item.value}
-                      label={item.label}
-                      key={item.value}
-                      url={item.url}
-                      name={item.name}
-                    />
-                  );
-                })
-              : Array.from({ length: 5 }).map((_, index) => (
-                  <BrandSkeleton key={index} />
-                ))}
-          </menu>
-        </div>
-      </div>
-    </Formik>
-  );
-};
 
 const SWIPE_LOGO =
   "https://d2l5za98n7intq.cloudfront.net/swipe_1_240x240_bd659be297.webp";
@@ -161,7 +60,7 @@ const SwipeWeightList: FC = () => {
     url: SWIPE_LOGO,
     name: WEIGHT_FILTER
   }));
-  return <DynamicLinkListList list={list} />;
+  return <FilterTabs list={list} />;
 };
 
 const BrandPage: FC<BrandPageProps> = ({
@@ -170,12 +69,14 @@ const BrandPage: FC<BrandPageProps> = ({
   loading,
   category,
   type,
+  subtype,
+  subtypes,
   defaultPageFilter,
   initialList
 }) => {
   const initialVariables = useGetAllSearchParams();
   const locale = useLocale();
-  const filterScope = { category, type, brandSlug: slugBrand };
+  const filterScope = { category, type, subtype, brandSlug: slugBrand };
   const initialSort = parseSort(useSearchParams().getAll(SORT_PARAM));
   const listSort = currentSort;
   const [serverList] = useState(() =>
@@ -185,6 +86,7 @@ const BrandPage: FC<BrandPageProps> = ({
       buildListFilters({
         category,
         type,
+        subtype,
         brandSlug: slugBrand,
         urlFilters: initialVariables
       }),
@@ -227,6 +129,7 @@ const BrandPage: FC<BrandPageProps> = ({
       filters: buildListFilters({
         category,
         type,
+        subtype,
         brandSlug: slugBrand,
         urlFilters: initialVariables
       }),
@@ -257,6 +160,7 @@ const BrandPage: FC<BrandPageProps> = ({
           filters: buildListFilters({
             category,
             type,
+            subtype,
             brandSlug: slugBrand,
             urlFilters: values
           }),
@@ -274,7 +178,7 @@ const BrandPage: FC<BrandPageProps> = ({
         if (request === latestRequest.current) setIsLoadingProducts(false);
       }
     },
-    [locale, category, type, slugBrand, runQuery]
+    [locale, category, type, subtype, slugBrand, runQuery]
   );
 
   const { updateCache, invalidateCache, getCacheKey } = useProductListCache({
@@ -311,6 +215,9 @@ const BrandPage: FC<BrandPageProps> = ({
         text={label}
       />
       {slugBrand === "swipe" && <SwipeWeightList />}
+      {!subtype && subtypes?.length ? (
+        <SubtypeTabs subtypes={subtypes} />
+      ) : null}
       <WrapperProductWithFilter
         fetchFilterProduct={handleFetchFilterProduct}
         sortable

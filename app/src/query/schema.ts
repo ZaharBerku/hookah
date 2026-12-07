@@ -191,6 +191,14 @@ export const GET_SITEMAP_PRODUCTS_QUERY = gql`
               }
             }
           }
+          subtype {
+            data {
+              attributes {
+                slug
+                updatedAt
+              }
+            }
+          }
         }
       }
       meta {

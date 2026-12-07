@@ -1,3 +1,4 @@
+import { isSubtypeOf } from "@/utils/catalog/subtypes";
 import { encodePathSegments } from "@/utils/seo/productPath";
 
 const MAX_OD_ID = 2 ** 31 - 1;
@@ -33,6 +34,7 @@ export const parseProductUrl = (pathname: string) => {
   const [locale, ...path] = pathname.split("/").slice(1).map(decodeSegment);
   if (!isSupportedLocale(locale) || DEPTH[path[0]] !== path.length) return;
   if (path.some((segment) => !segment)) return;
+  if (path[0] === "accessory" && isSubtypeOf(path[1], path[2])) return;
   if (parseOdId(path[path.length - 1]) === undefined) return;
   return { locale, path };
 };

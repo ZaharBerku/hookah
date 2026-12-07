@@ -1,5 +1,7 @@
 import type { MetadataRoute } from "next";
 
+import { isSubtypeOf } from "@/utils/catalog/subtypes";
+
 import { buildAlternates } from "./alternates";
 import { getProductPath } from "./productPath";
 
@@ -17,6 +19,7 @@ interface SitemapProductAttributes {
   };
   type?: Dated & { data?: { attributes?: { slugType?: string } } | null };
   brand?: Dated & { data?: { attributes?: { slug?: string } } | null };
+  subtype?: Dated & { data?: { attributes?: { slug?: string } } | null };
 }
 
 const toDate = (value?: string | null) => {
@@ -51,6 +54,19 @@ export const buildLastmodIndex = (
         ? [attributes.category, attributes.type, attributes.brand]
         : [attributes.category, attributes.brand];
     const dates = productDates(attributes);
+    const subtype = attributes.subtype?.data?.attributes?.slug;
+    const subtypeListings =
+      listings.length === 3 &&
+      listings[0] === "accessory" &&
+      subtype &&
+      isSubtypeOf(listings[1], subtype)
+        ? [
+            `${listings[0]}/${listings[1]}/${subtype}`,
+            `${listings[0]}/${listings[1]}/${subtype}/${listings[2]}`
+          ]
+        : [];
+    const subtypeDate = toDate(attributes.subtype?.data?.attributes?.updatedAt);
+    const brandDate = toDate(attributes.brand?.data?.attributes?.updatedAt);
     for (const locale of ["uk", "ru"] as const) {
       const map = index[locale];
       bump(map, "", dates[locale]);
@@ -58,6 +74,11 @@ export const buildLastmodIndex = (
         const key = listings.slice(0, level + 1).join("/");
         bump(map, key, dates[locale]);
         bump(map, key, toDate(owners[level]?.data?.attributes?.updatedAt));
+      });
+      subtypeListings.forEach((key, level) => {
+        bump(map, key, dates[locale]);
+        bump(map, key, subtypeDate);
+        if (level === 1) bump(map, key, brandDate);
       });
     }
   }

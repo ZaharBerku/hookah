@@ -15,6 +15,7 @@ import {
 } from "@/lib/productList";
 import { requireListingType } from "@/lib/requireListingType";
 import { cachedQuery } from "@/lib/server";
+import { subtypeChips } from "@/lib/subtypes";
 import { checkImageFormat, getLocale } from "@/utils/helpers";
 import { replaceS3WithCDN } from "@/utils/helpers/replaceS3WithCDN";
 import { buildAlternates } from "@/utils/seo/alternates";
@@ -33,7 +34,7 @@ export default async function Brand({
 }) {
   const locale = getLocale(params);
   await requireListingType(locale, "Accessory", params.type);
-  const [{ loading, data }, initialList] = await Promise.all([
+  const [{ loading, data }, initialList, subtypes] = await Promise.all([
     cachedQuery({
       query: GET_BRAND_BY_SLUG_QUERY,
       variables: {
@@ -47,7 +48,8 @@ export default async function Brand({
       category: Category.ACCESSORY,
       type: params.type,
       brandSlug: params.brand
-    })
+    }),
+    subtypeChips(locale, params.type, params.brand)
   ]);
 
   if (!data.brands?.data?.length) notFound();
@@ -71,6 +73,7 @@ export default async function Brand({
         loading={loading}
         label={data.brands?.data.at(0)?.attributes?.name}
         slugBrand={params.brand}
+        subtypes={subtypes}
         category={Category.ACCESSORY}
         type={params.type}
         defaultPageFilter={"/accessory/*"}

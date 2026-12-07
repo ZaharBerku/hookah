@@ -112,3 +112,116 @@ for (const locale of ["uk", "ru"]) {
     ]);
   });
 }
+
+const relation = (attributes) => ({ data: { attributes } });
+const bowl = (subtype) => ({
+  data: {
+    products: {
+      data: [
+        {
+          id: "1",
+          attributes: {
+            name: "Gusto Bowl",
+            compositeId: "7-gusto-bowl",
+            category: relation({ name: "accessory" }),
+            type: relation({ slugType: "chasha" }),
+            brand: relation({ name: "Gusto Bowls", slug: "gusto-bowls" }),
+            ...(subtype ? { subtype: relation({ slug: subtype }) } : {})
+          }
+        }
+      ]
+    }
+  }
+});
+
+const renderProductTrail = async (locale, subtype) => {
+  const messages = JSON.parse(
+    readFileSync(resolve(src, "../messages", `${locale}.json`), "utf8")
+  );
+  const stubs = {
+    "next-intl/server": {
+      getMessages: async () => messages,
+      getTranslations: async ({ namespace }) =>
+        createTranslator({ locale, messages, namespace }),
+      unstable_setRequestLocale: () => {}
+    },
+    "@/componets/atoms/Icon": { Icon: () => null },
+    "@/componets/molecules/Head": { Head: () => null },
+    "@/componets/organisms/CompanionProducts": {
+      CompanionProducts: () => null
+    },
+    "@/componets/organisms/CompatibleParts": { CompatibleParts: () => null },
+    "@/componets/pages/AccessoryProductPage": {
+      AccessoryProductPage: () => null
+    },
+    "@/lib/compatibleParts": { loadCompatibleParts: async () => [] },
+    "@/lib/server": { getCachedQuery: async () => bowl(subtype) }
+  };
+  const load = createLoader(stubs);
+  const { Breadcrumb } = load(
+    resolve(src, "componets/molecules/Breadcrumb/index.tsx")
+  );
+  stubs["@/componets/molecules/Breadcrumb"] = { Breadcrumb };
+  const page = createLoader(stubs)(
+    resolve(src, "app/[locale]/accessory/[type]/[brand]/[accessoryId]/page.tsx")
+  );
+  const tree = await page.default({
+    params: {
+      locale,
+      type: "chasha",
+      brand: "gusto-bowls",
+      accessoryId: "7-gusto-bowl"
+    }
+  });
+  const crumb = [tree.props.children]
+    .flat()
+    .find((child) => child?.props?.items);
+  const html = renderToStaticMarkup(
+    React.createElement(Breadcrumb, crumb.props)
+  );
+  const schema = JSON.parse(
+    html.match(/<script type="application\/ld\+json">([\s\S]*?)<\/script>/)[1]
+  );
+  return { messages, items: crumb.props.items, schema };
+};
+
+for (const locale of ["uk", "ru"]) {
+  test(`${locale}: bowl product trails show the material before the brand`, async () => {
+    const { messages, items, schema } = await renderProductTrail(
+      locale,
+      "hlyniani"
+    );
+    const chasha = messages.Accessory.Types.chasha;
+    assert.deepEqual(
+      items.slice(1).map(({ name, path }) => [name, path]),
+      [
+        [messages.Breadcrumb.accessory, `/${locale}/accessory`],
+        [messages.Breadcrumb.chasha, `/${locale}/accessory/chasha`],
+        [chasha.Subtypes.hlyniani.name, `/${locale}/accessory/chasha/hlyniani`],
+        ["Gusto Bowls", `/${locale}/accessory/chasha/hlyniani/gusto-bowls`],
+        ["Gusto Bowl", `/${locale}/accessory/chasha/gusto-bowls/7-gusto-bowl`]
+      ]
+    );
+    assert.deepEqual(
+      schema.itemListElement.map(({ name, item }) => [
+        name,
+        new URL(item).pathname
+      ]),
+      items.map(({ name, path }) => [name, path])
+    );
+  });
+
+  test(`${locale}: bowl products without a material keep the brand trail`, async () => {
+    const { messages, items, schema } = await renderProductTrail(locale);
+    assert.deepEqual(
+      items.slice(1).map(({ name, path }) => [name, path]),
+      [
+        [messages.Breadcrumb.accessory, `/${locale}/accessory`],
+        [messages.Breadcrumb.chasha, `/${locale}/accessory/chasha`],
+        ["Gusto Bowls", `/${locale}/accessory/chasha/gusto-bowls`],
+        ["Gusto Bowl", `/${locale}/accessory/chasha/gusto-bowls/7-gusto-bowl`]
+      ]
+    );
+    assert.equal(schema.itemListElement.length, 5);
+  });
+}

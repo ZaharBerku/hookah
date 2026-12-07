@@ -8,4 +8,3 @@ export const subtypeSlugs = (type: string): readonly string[] =>
 export const isSubtypeOf = (type: string, slug: string) =>
   subtypeSlugs(type).includes(slug);
 
-export const SUBTYPE_FILTER = "subtype.slug.in";

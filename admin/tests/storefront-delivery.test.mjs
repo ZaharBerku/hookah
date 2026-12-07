@@ -110,6 +110,35 @@ describe("pending storefront publications", () => {
     assert.deepEqual(deliveryBody(await loadPending(strapi)), { revision: 40, epoch: "e", ...scope });
   });
 
+  test("a union of several pending publications keeps the variant groups of each", async () => {
+    const pendingRow = (revision, odId, groups) => ({
+      revision,
+      epoch: "e",
+      scope: JSON.stringify({ products: [product(odId)], ...(groups && { groups }) }),
+      created_at: new Date(),
+    });
+    await strapi.db.connection(TABLE).insert([
+      pendingRow(50, 8, ["tobacco:swipe"]),
+      pendingRow(51, 9),
+      pendingRow(52, 10, ["tobacco:darkside"]),
+    ]);
+    assert.deepEqual(deliveryBody(await loadPending(strapi)), {
+      revision: 52,
+      epoch: "e",
+      products: [product(8), product(9), product(10)],
+      groups: ["tobacco:darkside", "tobacco:swipe"],
+    });
+
+    await strapi.db.connection(TABLE).delete();
+    const many = [pendingRow(100, 1, ["tobacco:swipe"])];
+    for (let index = 1; index <= MAX_ROWS; index += 1) many.push(pendingRow(100 + index, index + 1));
+    await strapi.db.connection(TABLE).insert(many);
+    const folded = await loadPending(strapi);
+    assert.equal((await rows()).length, 2, "the oldest rows fold into one");
+    assert.deepEqual(folded.scope.groups, ["tobacco:swipe"]);
+    assert.deepEqual(JSON.parse((await rows())[0].scope).groups, ["tobacco:swipe"]);
+  });
+
   test("a publication inside a transaction commits or rolls back with it", async () => {
     const before = await readCatalogState(strapi);
     await assert.rejects(

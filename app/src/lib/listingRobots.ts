@@ -6,7 +6,7 @@ import {
 
 type Listing = Pick<
   Parameters<typeof getInitialProductList>[0],
-  "locale" | "category" | "type" | "brandSlug" | "searchParams"
+  "locale" | "category" | "type" | "subtype" | "brandSlug" | "searchParams"
 >;
 
 export async function getListingRobots({ searchParams, ...listing }: Listing) {

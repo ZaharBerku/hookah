@@ -49,6 +49,7 @@ interface BrandPageProps {
   category: CategoryType;
   defaultPageFilter?: string;
   type?: string;
+  subtype?: string;
   initialList?: InitialProductList | null;
 }
 
@@ -170,12 +171,13 @@ const BrandPage: FC<BrandPageProps> = ({
   loading,
   category,
   type,
+  subtype,
   defaultPageFilter,
   initialList
 }) => {
   const initialVariables = useGetAllSearchParams();
   const locale = useLocale();
-  const filterScope = { category, type, brandSlug: slugBrand };
+  const filterScope = { category, type, subtype, brandSlug: slugBrand };
   const initialSort = parseSort(useSearchParams().getAll(SORT_PARAM));
   const listSort = currentSort;
   const [serverList] = useState(() =>
@@ -185,6 +187,7 @@ const BrandPage: FC<BrandPageProps> = ({
       buildListFilters({
         category,
         type,
+        subtype,
         brandSlug: slugBrand,
         urlFilters: initialVariables
       }),
@@ -227,6 +230,7 @@ const BrandPage: FC<BrandPageProps> = ({
       filters: buildListFilters({
         category,
         type,
+        subtype,
         brandSlug: slugBrand,
         urlFilters: initialVariables
       }),
@@ -257,6 +261,7 @@ const BrandPage: FC<BrandPageProps> = ({
           filters: buildListFilters({
             category,
             type,
+            subtype,
             brandSlug: slugBrand,
             urlFilters: values
           }),
@@ -274,7 +279,7 @@ const BrandPage: FC<BrandPageProps> = ({
         if (request === latestRequest.current) setIsLoadingProducts(false);
       }
     },
-    [locale, category, type, slugBrand, runQuery]
+    [locale, category, type, subtype, slugBrand, runQuery]
   );
 
   const { updateCache, invalidateCache, getCacheKey } = useProductListCache({

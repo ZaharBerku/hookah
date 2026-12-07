@@ -32,6 +32,7 @@ export const findProductRoute = async (
     ],
     signal,
     fresh,
+    idleCheck: false,
     load: async (loadSignal) => {
       const route = await readProductRoute(locale, compositeId, loadSignal);
       return {

@@ -126,7 +126,16 @@ const createWorld = () => {
       if (stateGate) {
         const gate = stateGate;
         stateGate = null;
-        await gate.promise;
+        await new Promise((resolve, reject) => {
+          gate.promise.then(resolve);
+          init.signal?.addEventListener(
+            "abort",
+            () => reject(init.signal.reason),
+            {
+              once: true
+            }
+          );
+        });
       }
       return response;
     }
@@ -762,6 +771,70 @@ test("a fresh lookup while the CMS state is unreachable answers from the state t
   const now = originalNow();
   Date.now = () => now + 5000;
   assert.deepEqual(await lookup(), { path, current: true });
+});
+
+const movedRoute = (path) => () => {
+  const route = { compositeId: "1-moved", number: 1, path };
+  return { data: { productRoute: { exact: null, byNumber: route } } };
+};
+
+test("a redirect's first lookup on a worker idle for a few seconds answers at once from the state it has", async () => {
+  const world = createWorld();
+  const path = ["hookah", "karma", "1-moved"];
+  world.strapi.raw = movedRoute(path);
+  const a = world.worker();
+  const lookup = async () =>
+    (await a.request(() => a.route.findProductRoute("uk", "1-previous"))).value;
+  assert.deepEqual(await lookup(), { path, current: true });
+  await world.settled();
+  const gate = world.holdState();
+  const now = originalNow();
+  Date.now = () => now + 5000;
+  const started = performance.now();
+  assert.deepEqual(await lookup(), { path, current: true });
+  const elapsed = performance.now() - started;
+  assert.ok(elapsed < 250, `${elapsed} ms`);
+  gate.resolve();
+  await world.settled();
+});
+
+test("on an idle worker the fresh check of a withdrawn product's old address finds no path", async () => {
+  const world = createWorld();
+  let route = ["hookah", "karma", "1-moved"];
+  world.strapi.raw = () => movedRoute(route)();
+  const a = world.worker();
+  const b = world.worker();
+  const lookup = async (worker, options) =>
+    (
+      await worker.request(() =>
+        worker.route.findProductRoute("uk", "1-previous", options)
+      )
+    ).value;
+  await lookup(a);
+  await lookup(b);
+  await world.settled();
+  route = null;
+  world.strapi.raw = () => ({
+    data: { productRoute: { exact: null, byNumber: null } }
+  });
+  await world.publish(
+    {
+      products: [{ odId: 1, compositeId: "1-moved" }],
+      withdraw: ["uk:1-moved"]
+    },
+    a
+  );
+  assert.deepEqual(await lookup(a, { fresh: true }), {
+    path: undefined,
+    current: true
+  });
+  await world.settled();
+  const now = originalNow();
+  Date.now = () => now + 5000;
+  assert.deepEqual(await lookup(b, { fresh: true }), {
+    path: undefined,
+    current: true
+  });
 });
 
 const hookahCard = (index) => ({

@@ -431,12 +431,20 @@ export const currentCatalogState = async (
   {
     authoritative,
     notBefore,
-    signal
-  }: { authoritative: boolean; notBefore?: number; signal?: AbortSignal }
+    signal,
+    idleCheck = true
+  }: {
+    authoritative: boolean;
+    notBefore?: number;
+    signal?: AbortSignal;
+    // Off: an old remembered state answers at once and is refreshed in the background.
+    idleCheck?: boolean;
+  }
 ): Promise<CurrentState> => {
   signal?.throwIfAborted();
   if (
     !authoritative &&
+    idleCheck &&
     memo &&
     Date.now() - memo.at > TRUST_MS &&
     !inBackoff()

@@ -28,6 +28,8 @@ export type CatalogReadOptions<T> = {
   slots?: string[][];
   // Checks the publication state with the CMS first, as a page render does.
   fresh?: boolean;
+  // Off: a dynamic read answers from an old remembered state without waiting for the CMS.
+  idleCheck?: boolean;
   load: (signal: AbortSignal) => Promise<T>;
   scopes?: CatalogScope[];
   // Identities (`locale:compositeId`) whose withdrawal or new publication by the CMS outdates the answer.
@@ -429,11 +431,11 @@ export const markCatalogDegraded = () =>
 const stateFor = (
   store: RenderStore | undefined,
   cache: CatalogCache,
-  authoritative: boolean,
+  { authoritative, idleCheck }: { authoritative: boolean; idleCheck?: boolean },
   signal?: AbortSignal
 ) => {
   if (!store || !authoritative) {
-    return currentCatalogState(cache, { authoritative, signal });
+    return currentCatalogState(cache, { authoritative, idleCheck, signal });
   }
   let pending = renderStates.get(store);
   if (!pending) {
@@ -784,7 +786,10 @@ async function readCatalog<T>(options: CatalogReadOptions<T>) {
   const { state, confirmed } = await stateFor(
     store,
     cache,
-    isr || Boolean(options.fresh),
+    {
+      authoritative: isr || Boolean(options.fresh),
+      idleCheck: options.idleCheck
+    },
     signal
   );
   const scopes = options.scopes ?? ["lists"];

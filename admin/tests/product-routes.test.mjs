@@ -2051,6 +2051,65 @@ describe("product route installation", { skip: SKIP_REASON }, () => {
     }
   });
 
+  test("a boot analyses the tables the routes are built from when they were never analysed", async () => {
+    const first = await startStrapi({
+      name: "product_route_analyze",
+      env: { STOREFRONT_REVALIDATE_URL: "" },
+    });
+    const url = process.env.DATABASE_URL;
+    const tables = [
+      "brands",
+      "categories",
+      "products",
+      "products_brand_lnk",
+      "products_category_lnk",
+      "products_type_lnk",
+      routes.ROUTES,
+      "types",
+    ];
+    const analyses = async (db) =>
+      Object.fromEntries(
+        (
+          await db.query(
+            `SELECT relname AS table, analyze_count + autoanalyze_count AS count
+             FROM pg_stat_user_tables WHERE relname = ANY($1) ORDER BY relname`,
+            [tables],
+          )
+        ).rows.map(({ table, count }) => [table, Number(count)]),
+      );
+    let firstRunning = true;
+    let app;
+    const server = new Client({ connectionString: url });
+    await server.connect();
+    try {
+      await createCatalog(first.strapi).seed();
+      firstRunning = false;
+      await first.strapi.destroy();
+      // As after a logical restore, except for one table analysed since.
+      for (const table of tables) {
+        await server.query("SELECT pg_stat_reset_single_table_counters($1::regclass)", [table]);
+      }
+      await server.query("ANALYZE brands");
+      assert.deepEqual(
+        await analyses(server),
+        Object.fromEntries(tables.map((table) => [table, table === "brands" ? 1 : 0])),
+      );
+      app = await startStrapi({
+        name: "product_route_analyze_boot",
+        env: { DATABASE_URL: url, STOREFRONT_REVALIDATE_URL: "" },
+      });
+      assert.deepEqual(
+        await analyses(server),
+        Object.fromEntries(tables.map((table) => [table, 1])),
+      );
+    } finally {
+      await server.end();
+      if (firstRunning) await first.strapi.destroy().catch(() => {});
+      await app?.stop().catch(() => {});
+      await dropDatabase(url);
+    }
+  });
+
   test("a boot stops with a clear error when failed route updates could be reported as saved", async () => {
     const { Database } = require("@strapi/database");
     const Transaction = require("knex/lib/execution/transaction");

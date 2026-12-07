@@ -543,12 +543,35 @@ const rejectFailedRouteCommits = async (strapi) => {
   }
 };
 
+const analyzeTablesWithoutStatistics = async (strapi) => {
+  const s = sourceOf(strapi);
+  const tables = [s.products, ...s.relations.flatMap((r) => [r.link, r.target]), ROUTES];
+  const db = strapi.db.connection;
+  try {
+    const { rows } = await db.raw(
+      `SELECT relname AS name FROM pg_stat_user_tables
+       WHERE schemaname = ? AND relname = ANY(?)
+         AND last_analyze IS NULL AND last_autoanalyze IS NULL
+       ORDER BY relname`,
+      [s.schema, tables],
+    );
+    if (!rows.length) return;
+    await db.transaction(async (trx) => {
+      await trx.raw("SET LOCAL lock_timeout = '2s'");
+      await trx.raw(`ANALYZE ${rows.map(({ name }) => s.table(name)).join(", ")}`);
+    });
+  } catch (error) {
+    strapi.log.warn(`Product route tables were not analysed: ${reason(error)}`);
+  }
+};
+
 const keepers = new WeakMap();
 
 /** Installs at boot and, while that fails (for instance behind a long catalog edit), retries. */
 const startProductRoutes = async (strapi) => {
   if (!isPostgres(strapi)) return;
   await rejectFailedRouteCommits(strapi);
+  await analyzeTablesWithoutStatistics(strapi);
   const keeper = { stopped: false, timer: undefined, failures: 0 };
   keepers.set(strapi, keeper);
   const attempt = async () => {

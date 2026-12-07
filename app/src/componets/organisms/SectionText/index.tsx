@@ -15,7 +15,7 @@ interface SectionTextProps {
 const SectionText: FC<SectionTextProps> = ({ sections, locale }) => {
   if (!sections?.length) return null;
   return (
-    <section className="flex flex-col w-full max-w-4xl gap-10 mt-24 self-center">
+    <section className="flex flex-col w-full max-w-4xl gap-10 mt-24 mx-auto">
       {sections.map(({ title, paragraphs }) => (
         <div className="flex flex-col gap-4" key={title}>
           <Typography

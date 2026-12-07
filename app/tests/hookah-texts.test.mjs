@@ -132,7 +132,7 @@ for (const locale of LOCALES) {
       const words = wordCount(texts);
       assert.equal(new Set(links).size, links.length, `${key} repeats a link`);
       assert.ok(
-        links.length >= Math.floor(words / 50) &&
+        links.length >= Math.floor(words / 34) &&
           links.length <= Math.ceil(words / 20),
         `${key} has ${links.length} links for ${words} words`
       );

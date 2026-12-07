@@ -55,8 +55,12 @@ export async function loadCompanionProducts(
       cachedQuery({
         query,
         variables: { compositeId, locale },
-        // A product page shows a product that exists, so even its empty answer is kept for outages.
-        ...(onPage && { storeWhen: () => "store" as const })
+        // A product page shows a product that exists: even an empty answer is kept for outages,
+        // and a page that kept an older answer is replaced once the new one is stored.
+        ...(onPage && {
+          storeWhen: () => "store" as const,
+          pageTags: [productPageTag(compositeId)]
+        })
       }),
       4000,
       "Companion products timed out"

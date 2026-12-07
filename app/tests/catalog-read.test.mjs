@@ -966,6 +966,96 @@ test("a product page keeps its last compatible parts and companions, even empty 
   assert.ok(elapsed < 2500, `${elapsed} ms`);
 });
 
+const productPageWorld = () => {
+  const world = createWorld();
+  world.strapi.raw = ({ operation }) =>
+    operation === "GetCompatibleParts"
+      ? { data: { compatibleParts: [] } }
+      : operation === "GetCompanionProducts"
+        ? { data: { companionProducts: [] } }
+        : { data: { products: { data: [{ attributes: { name: "Cola" } }] } } };
+  // The product, then its sections, as the product page reads them.
+  const render = (worker) =>
+    worker.request(
+      async () => {
+        const product = await worker.server.getCachedQuery({
+          params: { locale: "uk" },
+          query: PRODUCT,
+          variables: { compositeId: "443-cola" },
+          ...worker.server.productReadSettings("uk", "443-cola")
+        });
+        const sections = await Promise.all([
+          worker.compatible.loadCompatibleParts("443-cola", "uk", {
+            onPage: true
+          }),
+          worker.companions.loadCompanionProducts("443-cola", "uk", {
+            onPage: true
+          })
+        ]);
+        return { product: product.data.products.data[0].attributes, sections };
+      },
+      { isr: true }
+    );
+  return { world, render };
+};
+
+test("a product page render waits once for its new answers, then keeps the previous ones of later reads", async () => {
+  console.error = () => {};
+  const { world, render } = productPageWorld();
+  const a = world.worker();
+  await render(a);
+  await world.settled();
+  await world.publish({ all: true }, a);
+  world.hold();
+  const started = performance.now();
+  const { value, store } = await render(a);
+  const elapsed = performance.now() - started;
+  world.release();
+  await world.settled();
+  assert.ok(elapsed >= 1100 && elapsed < 1800, `${elapsed} ms`);
+  assert.deepEqual(value, { product: { name: "Cola" }, sections: [[], []] });
+  assert.equal(store.revalidate, 60);
+});
+
+test("a product page whose sections kept their previous answers is marked stale again once they are stored", async () => {
+  console.error = () => {};
+  const { world, render } = productPageWorld();
+  const a = world.worker();
+  await render(a);
+  await world.settled();
+  await world.publish(
+    { products: [{ odId: 600, compositeId: "600-coco" }] },
+    a
+  );
+  world.hold();
+  const { store } = await render(a);
+  assert.equal(store.revalidate, 60);
+  assert.deepEqual(world.purged, []);
+  world.release();
+  await world.settled();
+  assert.deepEqual(world.purged, [["catalog:c:443-cola"]]);
+});
+
+test("an answer stored after a page was marked stale marks it stale again", async () => {
+  const world = createWorld();
+  const a = world.worker();
+  world.strapi.answer = () => ({ name: "Cola" });
+  await productRead(a, "443-cola", { isr: true });
+  await world.settled();
+  for (const price of ["new price", "newer price"]) {
+    world.catalog.publish({ products: [cola] });
+    world.strapi.answer = () => ({ name: `Cola, ${price}` });
+    world.hold();
+    await productRead(a, "443-cola", { isr: true });
+    world.release();
+    await world.settled();
+  }
+  assert.deepEqual(world.purged, [
+    ["catalog:c:443-cola"],
+    ["catalog:c:443-cola"]
+  ]);
+});
+
 const hookahCard = (index) => ({
   attributes: {
     name: `Hookah ${index}`,

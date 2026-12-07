@@ -107,6 +107,8 @@ const failures = new Map<string, number>();
 const unstored = new Map<string, { entry: Entry; until: number }>();
 const renderStates = new WeakMap<object, Promise<CurrentState>>();
 const renderReads = new WeakMap<object, RenderRead[]>();
+const renderWaits = new WeakMap<object, number>();
+const healed = new Map<string, number>();
 
 export class CatalogRenderStaleError extends Error {
   constructor() {
@@ -675,7 +677,25 @@ const settleWithin = async (load: Load, ms: number, signal?: AbortSignal) => {
   }
 };
 
+// A render waits for new answers once: later reads share the first one's deadline.
+const renderWait = (store: RenderStore) => {
+  const deadline = renderWaits.get(store) ?? performance.now() + ISR_WAIT_MS;
+  renderWaits.set(store, deadline);
+  return Math.max(0, deadline - performance.now());
+};
+
 const pause = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
+
+const markHealed = (tags: string[]) => {
+  const now = performance.now();
+  if (healed.size >= MAX_TRACKED_FAILURES) {
+    healed.forEach((at, tag) => {
+      if (now - at > HEAL_RETRY_MS) healed.delete(tag);
+    });
+    if (healed.size >= MAX_TRACKED_FAILURES) healed.clear();
+  }
+  for (const tag of tags) healed.set(tag, now);
+};
 
 // A page stored with the previous answer is marked stale again once the new answer is in the data
 // cache, so the next visit rebuilds it without waiting for the degraded page to expire. A failed
@@ -691,8 +711,13 @@ const healAfter = (
       .then(stored)
       .then(async (ok) => {
         if (!ok) return;
+        const storedAt = performance.now();
         await pause(HEAL_DELAY_MS);
-        await purgePageTags(tags);
+        // A page marked stale after the answer was stored is rebuilt with it anyway.
+        const due = tags.filter((tag) => (healed.get(tag) ?? -1) < storedAt);
+        if (!due.length) return;
+        markHealed(due);
+        await purgePageTags(due);
       })
       .catch(() => undefined)
   );
@@ -774,7 +799,7 @@ export async function catalogReadResult<T>(
       latest,
       at,
       unchanged: async () => {
-        const again = await readCatalog(options);
+        const again = await readCatalog(options, true);
         return (
           again.current && JSON.stringify(again.value) === JSON.stringify(value)
         );
@@ -790,7 +815,7 @@ export const catalogRead = async <T>(options: CatalogReadOptions<T>) =>
 
 // After a publication a dynamic request gets the last answer while the new one loads in the
 // background, a page render waits briefly for the new one, and a first-ever read waits for the source.
-async function readCatalog<T>(options: CatalogReadOptions<T>) {
+async function readCatalog<T>(options: CatalogReadOptions<T>, recheck = false) {
   const { signal } = options;
   signal?.throwIfAborted();
   const store = renderStore();
@@ -890,7 +915,11 @@ async function readCatalog<T>(options: CatalogReadOptions<T>) {
   const load = startLoad(hashed, options, context);
   try {
     if (!fallback) return answer((await join(load, signal)).value as T, true);
-    const settled = await settleWithin(load, ISR_WAIT_MS, signal);
+    const settled = await settleWithin(
+      load,
+      recheck || !store ? ISR_WAIT_MS : renderWait(store),
+      signal
+    );
     if (settled) return answer(settled.value as T, true);
     detach(load);
   } catch (error) {

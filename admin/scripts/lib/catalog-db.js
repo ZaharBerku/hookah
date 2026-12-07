@@ -33,6 +33,11 @@ const TABLES = {
   tobaccos_tastes_lnk: ["id", "tobacco_id", "taste_id"],
   weights: ["id", "document_id", "published_at", "size"],
   tastes: ["id", "document_id", "name"],
+  types: ["id", "document_id", "locale", "published_at", "slug_type"],
+  products_type_lnk: ["id", "product_id", "type_id", "product_ord"],
+  subtypes: ["id", "document_id", "locale", "published_at", "slug"],
+  subtypes_type_lnk: ["id", "subtype_id", "type_id"],
+  products_subtype_lnk: ["id", "product_id", "subtype_id", "product_ord"],
 };
 
 const connect = () => {
@@ -49,9 +54,10 @@ const connect = () => {
 const tablesOf = (schema) =>
   Object.fromEntries(Object.keys(TABLES).map((name) => [name, schema ? `${schema}.${name}` : name]));
 
-const assertTables = async (db, schema) => {
+const assertTables = async (db, schema, tables = Object.keys(TABLES)) => {
   const missing = [];
-  for (const [table, columns] of Object.entries(TABLES)) {
+  for (const table of tables) {
+    const columns = TABLES[table];
     for (const column of columns) {
       const builder = schema ? db.schema.withSchema(schema) : db.schema;
       if (!(await builder.hasColumn(table, column))) {

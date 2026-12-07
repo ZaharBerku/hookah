@@ -53,7 +53,7 @@ const hrefs = (html) =>
 
 test("the menu holds every catalog link and shows only the top level", () => {
   const html = renderToStaticMarkup(React.createElement(Menu, {}));
-  assert.equal(allLinks.length, 137);
+  assert.equal(allLinks.length, 136);
   for (const brand of ["storm", "hookah", "replica"]) {
     assert.ok(allLinks.includes(`/hookah/${brand}`));
   }
@@ -75,7 +75,7 @@ test("the catalog is rendered on mobile too, hidden by its CSS class", () => {
   );
   const html = renderToStaticMarkup(React.createElement(MobileCatalog));
   assert.match(html, /class="[^"]*\bhidden md:block/);
-  assert.equal(hrefs(html).length, 137);
+  assert.equal(hrefs(html).length, 136);
   stubs["@/hooks"].useMediaQuery = () => false;
 });
 

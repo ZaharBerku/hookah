@@ -56,13 +56,17 @@ export const buildLastmodIndex = (
     const dates = productDates(attributes);
     const subtype = attributes.subtype?.data?.attributes?.slug;
     const subtypeListings =
-      listings.length === 3 && subtype && isSubtypeOf(listings[1], subtype)
+      listings.length === 3 &&
+      listings[0] === "accessory" &&
+      subtype &&
+      isSubtypeOf(listings[1], subtype)
         ? [
             `${listings[0]}/${listings[1]}/${subtype}`,
             `${listings[0]}/${listings[1]}/${subtype}/${listings[2]}`
           ]
         : [];
     const subtypeDate = toDate(attributes.subtype?.data?.attributes?.updatedAt);
+    const brandDate = toDate(attributes.brand?.data?.attributes?.updatedAt);
     for (const locale of ["uk", "ru"] as const) {
       const map = index[locale];
       bump(map, "", dates[locale]);
@@ -71,10 +75,11 @@ export const buildLastmodIndex = (
         bump(map, key, dates[locale]);
         bump(map, key, toDate(owners[level]?.data?.attributes?.updatedAt));
       });
-      for (const key of subtypeListings) {
+      subtypeListings.forEach((key, level) => {
         bump(map, key, dates[locale]);
         bump(map, key, subtypeDate);
-      }
+        if (level === 1) bump(map, key, brandDate);
+      });
     }
   }
   return index;

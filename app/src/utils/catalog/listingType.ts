@@ -1,3 +1,5 @@
+import { isSubtypeOf } from "./subtypes";
+
 type MessageObject = Record<string, unknown>;
 
 const messageObject = (value: unknown): MessageObject | undefined =>
@@ -14,6 +16,22 @@ export function getListingTypeMessages(
   const types = messageObject(section?.Types);
   if (!types || !Object.prototype.hasOwnProperty.call(types, type)) return;
   const entry = messageObject(types[type]);
+  if (typeof entry?.title === "string") return entry;
+}
+
+export function getListingSubtypeMessages(
+  messages: unknown,
+  category: "Accessory",
+  type: string,
+  subtype: string
+) {
+  if (!isSubtypeOf(type, subtype)) return;
+  const typeEntry = getListingTypeMessages(messages, category, type);
+  const subtypes = messageObject(typeEntry?.Subtypes);
+  if (!subtypes || !Object.prototype.hasOwnProperty.call(subtypes, subtype)) {
+    return;
+  }
+  const entry = messageObject(subtypes[subtype]);
   if (typeof entry?.title === "string") return entry;
 }
 

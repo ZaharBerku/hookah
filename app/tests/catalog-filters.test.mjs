@@ -305,3 +305,35 @@ test("a checkbox on a list operator stays multi-select", () => {
     { "brand.slug.in": "a,b" }
   );
 });
+
+test("buildListFilters adds the subtype after the type", () => {
+  const filters = buildListFilters({
+    category: "accessory",
+    type: "chasha",
+    subtype: "hlyniani",
+    brandSlug: "gorilla"
+  });
+  assert.deepEqual(Object.keys(filters), [
+    "category",
+    "type",
+    "subtype",
+    "brand"
+  ]);
+  assert.deepEqual(filters.subtype, { slug: { eq: "hlyniani" } });
+  const input = {
+    category: "accessory",
+    type: "chasha",
+    brandSlug: "gorilla",
+    urlFilters: { price: { between: [1, 2] } }
+  };
+  assert.deepEqual(buildListFilters({ ...input, subtype: null }), {
+    category: { name: { eq: "accessory" } },
+    type: { slugType: { eq: "chasha" } },
+    brand: { slug: { eq: "gorilla" } },
+    price: { between: [1, 2] }
+  });
+  assert.equal("subtype" in buildListFilters(input), false);
+  assert.deepEqual(parseFilterParams([["subtype.slug.eq", "hlyniani"]]), {
+    subtype: { slug: { eq: "hlyniani" } }
+  });
+});

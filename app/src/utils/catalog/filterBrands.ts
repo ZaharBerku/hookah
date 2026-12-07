@@ -25,12 +25,17 @@ export const filterPageCategory = (page: string) => {
 
 // Brands are taken from the products of the category, because a brand's own
 // categories do not always match where its products are listed.
-export const brandFiltersForPage = (page: string, type?: string | null) => {
+export const brandFiltersForPage = (
+  page: string,
+  type?: string | null,
+  subtype?: string | null
+) => {
   const category = filterPageCategory(page);
   return {
     products: {
       category: { name: category ? { eq: category } : { in: CATEGORIES } },
-      ...(type ? { type: { slugType: { eq: type } } } : {})
+      ...(type ? { type: { slugType: { eq: type } } } : {}),
+      ...(subtype ? { subtype: { slug: { eq: subtype } } } : {})
     }
   };
 };

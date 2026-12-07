@@ -14,6 +14,7 @@ export interface InitialProductList {
 interface ListFiltersInput {
   category?: string | null;
   type?: string | null;
+  subtype?: string | null;
   brandSlug?: string | null;
   defaultFilter?: ListFilters;
   urlFilters?: ListFilters;
@@ -46,6 +47,7 @@ export const FILTER_FIELDS = new Set([
   "productOdId",
   "currentProduct",
   "type",
+  "subtype",
   "country",
   "descriptionMarkdown"
 ]);
@@ -186,12 +188,14 @@ export const withFilterParams = (search: string, filters: ListFilters) => {
 export const buildListFilters = ({
   category,
   type,
+  subtype,
   brandSlug,
   defaultFilter,
   urlFilters
 }: ListFiltersInput): ListFilters => ({
   category: { name: { eq: category } },
   type: { slugType: { eq: type } },
+  ...(subtype ? { subtype: { slug: { eq: subtype } } } : {}),
   ...(brandSlug ? { brand: { slug: { eq: brandSlug } } } : {}),
   ...defaultFilter,
   ...urlFilters

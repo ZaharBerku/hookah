@@ -22,6 +22,7 @@ export type FilterToggle = (typeof TOGGLES)[number];
 export interface FilterScope {
   category?: string | null;
   type?: string | null;
+  subtype?: string | null;
   brandSlug?: string | null;
   defaultFilter?: ListFilters;
 }

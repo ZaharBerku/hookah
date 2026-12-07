@@ -479,3 +479,13 @@ test("route rate limits each client", async () => {
   assert.ok(Number(limited.headers.get("retry-after")) > 0);
   assert.equal(asked.length, 300);
 });
+
+test("facetFilters keeps the sub-category scope", () => {
+  assert.deepEqual(
+    facetFilters(
+      { category: "accessory", type: "chasha", subtype: "hlyniani" },
+      { numberOf: { gt: 0 } }
+    ).subtype,
+    { slug: { eq: "hlyniani" } }
+  );
+});

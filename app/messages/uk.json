@@ -1902,6 +1902,32 @@
             ]
           },
           "description": "Купуйте чаші {name} для Кальянів  у Hookah Store. Широкий асортимент та висока якість чаш. Швидка доставка по всій Україні!"
+        },
+        "Subtypes": {
+          "hlyniani": {
+            "title": "Глиняні чаші для кальяну",
+            "Metadata": {
+              "title": "Глиняні чаші для кальяну | Hookah Store",
+              "description": "Глиняні чаші для кальяну в каталозі Hookah Store."
+            },
+            "Brands": {
+              "description": "Глиняні чаші {name} для кальяну в каталозі Hookah Store."
+            }
+          },
+          "elektronni": {
+            "title": "Електронні чаші для кальяну",
+            "Metadata": {
+              "title": "Електронні чаші для кальяну | Hookah Store",
+              "description": "Електронні чаші для кальяну в каталозі Hookah Store."
+            }
+          },
+          "sylikonovi": {
+            "title": "Силіконові чаші для кальяну",
+            "Metadata": {
+              "title": "Силіконові чаші для кальяну | Hookah Store",
+              "description": "Силіконові чаші для кальяну в каталозі Hookah Store."
+            }
+          }
         }
       },
       "shlangi": {

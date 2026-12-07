@@ -1,5 +1,6 @@
 import { gql } from "@apollo/client";
 
+import { markDegradedRender } from "@/lib/degradedRender";
 import { cachedQuery } from "@/lib/server";
 import { withTimeout } from "@/lib/withTimeout";
 import { replaceS3WithCDN } from "@/utils/helpers/replaceS3WithCDN";
@@ -69,6 +70,7 @@ export async function loadCompatibleParts(
     });
   } catch (error) {
     console.error("Compatible parts could not be loaded", error);
+    markDegradedRender();
     return [];
   }
 }

@@ -1,6 +1,7 @@
 "use client";
 
 import { Icon, Portal } from "@/componets/atoms";
+import { ListViewButton } from "@/componets/molecules/ListViewSheet";
 import { SortSheetButton } from "@/componets/molecules/SortControl";
 import clsx from "clsx";
 import { useTranslations } from "next-intl";
@@ -81,9 +82,12 @@ const StickyFilterBar: FC<StickyFilterBarProps> = ({
           >
             {t("title")} <Icon type="SettingIcon" className="w-4 h-4" />
           </button>
-          {sortable && (
-            <SortSheetButton fetchFilterProduct={fetchFilterProduct} />
-          )}
+          <div className="flex gap-2">
+            {sortable && (
+              <SortSheetButton fetchFilterProduct={fetchFilterProduct} />
+            )}
+            <ListViewButton />
+          </div>
         </div>
       </div>
       <Portal>

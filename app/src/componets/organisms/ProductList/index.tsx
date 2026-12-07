@@ -19,11 +19,13 @@ const imageLoadingMode = (
 interface ProductListProps {
   data: any;
   prioritizeImages?: boolean;
+  followListView?: boolean;
 }
 
 const ProductList: FC<ProductListProps> = ({
   data,
-  prioritizeImages = true
+  prioritizeImages = true,
+  followListView = true
 }) => {
   const listRef = useRef<HTMLUListElement>(null);
   const [requestedImages, setRequestedImages] = useState<Set<string> | null>(
@@ -89,7 +91,8 @@ const ProductList: FC<ProductListProps> = ({
   return (
     <ul
       ref={listRef}
-      className="grid grid-cols-auto-fill-card-mobile md:grid-cols-auto-fill-card relative before:block before:h-0.5 before:w-full before:absolute before:bottom-0 before:right-0 before:shadow-card-shadow-color before:bg-white before:shadow-4xl after:block after:w-0.5 after:shadow-card-shadow-color after:bg-white after:shadow-4xl after:top-0 after:bottom-0 after:absolute after:right-0"
+      data-product-list={followListView ? "" : undefined}
+      className="grid grid-cols-auto-fill-card-mobile max-md:[[data-list-view=large]_&]:grid-cols-1 max-md:[[data-list-view=list]_&]:grid-cols-1 md:grid-cols-auto-fill-card relative before:block before:h-0.5 before:w-full before:absolute before:bottom-0 before:right-0 before:shadow-card-shadow-color before:bg-white before:shadow-4xl after:block after:w-0.5 after:shadow-card-shadow-color after:bg-white after:shadow-4xl after:top-0 after:bottom-0 after:absolute after:right-0"
     >
       {data.map((card: any, index: number) => {
         const isInitial = index < INITIAL_IMAGE_COUNT;
@@ -98,9 +101,10 @@ const ProductList: FC<ProductListProps> = ({
           <li
             key={card.id}
             data-composite-id={card.attributes?.compositeId}
-            className="flex items-center justify-center border-r-2 border-light border-b-2 p-2 md:p-4"
+            className="flex items-center justify-center border-r-2 border-light border-b-2 p-2 view-large:p-4 md:p-4"
           >
             <Card
+              inProductList={followListView}
               card={card}
               showImage={isInitial || isRequested || requestedImages === null}
               initiallyLoaded={isInitial}

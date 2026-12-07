@@ -32,6 +32,7 @@ export interface CardProps {
   imageLoading?: "eager" | "lazy";
   initiallyLoaded?: boolean;
   imageFetchPriority?: "high";
+  inProductList?: boolean;
 }
 
 const Card = memo<CardProps>(
@@ -40,7 +41,8 @@ const Card = memo<CardProps>(
     showImage = true,
     imageLoading,
     initiallyLoaded,
-    imageFetchPriority
+    imageFetchPriority,
+    inProductList
   }) => {
     const { id, attributes } = card;
     const { name, price, discount, previewImage, compositeId, numberOf } =
@@ -49,7 +51,7 @@ const Card = memo<CardProps>(
       previewImage?.data?.attributes ?? {};
     const href = getProductHref(attributes);
     const bodyClassName =
-      "max-w-49 flex-1 md:max-w-74 cursor-pointer flex flex-col justify-center items-center w-full h-full gap-2 md:gap-4 relative";
+      "max-w-49 flex-1 md:max-w-74 cursor-pointer flex flex-col justify-center items-center w-full h-full gap-2 md:gap-4 relative view-large:max-w-none view-list:max-w-none view-list:col-start-1 view-list:row-start-1 view-list:col-span-2 view-list:row-span-2 view-list:grid view-list:grid-cols-subgrid view-list:grid-rows-subgrid view-list:gap-x-3 view-list:gap-y-2";
 
     const body = (
       <>
@@ -64,6 +66,7 @@ const Card = memo<CardProps>(
           imageLoading={imageLoading}
           initiallyLoaded={initiallyLoaded}
           fetchPriority={imageFetchPriority}
+          followListView={inProductList}
         />
         <CardBody
           price={price}
@@ -75,7 +78,7 @@ const Card = memo<CardProps>(
     );
 
     return (
-      <article className="max-w-49 select-none flex-1 md:max-w-74 cursor-pointer flex flex-col justify-center items-center w-full h-full gap-2 md:gap-4 relative">
+      <article className="max-w-49 select-none flex-1 md:max-w-74 cursor-pointer flex flex-col justify-center items-center w-full h-full gap-2 md:gap-4 relative view-large:max-w-none view-list:max-w-none view-list:grid view-list:grid-cols-[6rem_1fr] view-list:items-center view-list:gap-x-3 view-list:gap-y-2">
         {href ? (
           <Link
             prefetch={false}

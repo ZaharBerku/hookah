@@ -11,7 +11,16 @@ interface Answer {
   result: FacetResult | null;
 }
 
-export const useFilterFacets = (request: FacetRequest | null) => {
+export interface FilterFacetsState {
+  facets: FacetResult | null;
+  stale: boolean;
+}
+
+const NONE: FilterFacetsState = { facets: null, stale: false };
+
+export const useFilterFacets = (
+  request: FacetRequest | null
+): FilterFacetsState => {
   const [answer, setAnswer] = useState<Answer | null>(null);
   const key = request ? JSON.stringify(request) : null;
 
@@ -32,5 +41,6 @@ export const useFilterFacets = (request: FacetRequest | null) => {
     };
   }, [key]);
 
-  return answer && answer.key === key ? answer.result : null;
+  if (!key || !answer?.result) return NONE;
+  return { facets: answer.result, stale: answer.key !== key };
 };

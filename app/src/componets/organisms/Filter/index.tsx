@@ -179,7 +179,7 @@ const FilterForm = ({
   const { values, submitForm, isSubmitting, dirty, resetForm } =
     useFormikContext<FormikValues>();
   const applied = appliedValues(values);
-  const facets = useFilterFacets(
+  const { facets, stale } = useFilterFacets(
     countsActive
       ? {
           locale,
@@ -189,7 +189,15 @@ const FilterForm = ({
       : null
   );
   const counts = facets?.counts ?? null;
-  const data = applyFacetCounts(groups, counts, applied);
+  const counted = applyFacetCounts(groups, counts, applied);
+  const data = stale
+    ? counted.map((group) => ({
+        ...group,
+        data: group.data?.map((option) =>
+          option.count === undefined ? option : { ...option, countStale: true }
+        )
+      }))
+    : counted;
 
   const handleResetForm = () => {
     resetForm({ values: {} });
@@ -224,6 +232,7 @@ const FilterForm = ({
                   name={field}
                   label={t(`toggles.${key}`)}
                   count={counts?.[field]?.[String(TOGGLE_VALUE)]}
+                  countStale={stale}
                 />
               ))}
             </div>

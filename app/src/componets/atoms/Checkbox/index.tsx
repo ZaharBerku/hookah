@@ -4,9 +4,16 @@ import { ComponentProps, FC } from "react";
 interface CheckboxProps extends ComponentProps<"input"> {
   label?: string;
   count?: number;
+  countStale?: boolean;
 }
 
-const Checkbox: FC<CheckboxProps> = ({ label, count, className, ...props }) => {
+const Checkbox: FC<CheckboxProps> = ({
+  label,
+  count,
+  countStale,
+  className,
+  ...props
+}) => {
   return (
     <div className="flex gap-2 items-center">
       <label className="cursor-pointer flex gap-2 items-center text-base text-black text-opacity-60">
@@ -27,7 +34,12 @@ const Checkbox: FC<CheckboxProps> = ({ label, count, className, ...props }) => {
         ></span>
         {label}
         {count !== undefined && (
-          <span className="text-sm text-black text-opacity-40 tabular-nums animate-fade-in motion-reduce:animate-none">
+          <span
+            className={clsx(
+              "text-sm text-black text-opacity-40 tabular-nums transition-opacity animate-fade-in motion-reduce:animate-none",
+              { "opacity-50": countStale }
+            )}
+          >
             {count}
           </span>
         )}

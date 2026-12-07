@@ -15,6 +15,7 @@ interface ToggleProps {
   name: string;
   label: string;
   count?: number;
+  countStale?: boolean;
 }
 
 interface ComponentsFilterType {
@@ -60,7 +61,7 @@ const ComponentsFilter: ComponentsFilterType = {
       />
     );
   },
-  Toggle: ({ name, label, count }) => {
+  Toggle: ({ name, label, count, countStale }) => {
     const { updateURLParams } = useURLParams();
     const syncUrl = useFilterUrlSync();
     const { getFieldProps, setFieldValue } = useFormikContext();
@@ -87,7 +88,12 @@ const ComponentsFilter: ComponentsFilterType = {
         <span className="flex items-center gap-2">
           {label}
           {count !== undefined && (
-            <span className="text-sm text-black text-opacity-40 tabular-nums animate-fade-in motion-reduce:animate-none">
+            <span
+              className={clsx(
+                "text-sm text-black text-opacity-40 tabular-nums transition-opacity animate-fade-in motion-reduce:animate-none",
+                { "opacity-50": countStale }
+              )}
+            >
               {count}
             </span>
           )}

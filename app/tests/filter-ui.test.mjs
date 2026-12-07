@@ -146,38 +146,53 @@ test("facet answers wait for the debounce and stale answers are ignored", async 
 
   resolvers[0]({ total: 9, counts: {} });
   await settle();
-  assert.equal(useFilterFacets(second), null);
+  assert.deepEqual(useFilterFacets(second), { facets: null, stale: false });
   resolvers[1]({ total: 1, counts: {} });
   await settle();
-  assert.deepEqual(useFilterFacets(second), { total: 1, counts: {} });
+  assert.deepEqual(useFilterFacets(second), {
+    facets: { total: 1, counts: {} },
+    stale: false
+  });
 });
 
-test("counts belong only to the request they answer", async (t) => {
+test("previous counts stay stale while loading and clear when inactive", async (t) => {
   t.mock.timers.enable({ apis: ["setTimeout"] });
-  const fetchFilterFacets = mock.fn(async ({ filters }) => ({
-    total: filters.price?.gt ?? 0,
-    counts: {}
-  }));
+  let fail = false;
+  const fetchFilterFacets = mock.fn(async ({ filters }) =>
+    fail ? null : { total: filters.price?.gt ?? 0, counts: {} }
+  );
   const useFilterFacets = loadHook(fetchFilterFacets);
   const first = request();
   const second = request({ filters: { price: { gt: 1 } } });
+  const third = request({ filters: { price: { gt: 2 } } });
+  const fresh = (total) => ({ facets: { total, counts: {} }, stale: false });
+  const none = { facets: null, stale: false };
 
-  useFilterFacets(first);
+  assert.deepEqual(useFilterFacets(first), none);
   t.mock.timers.tick(250);
   await settle();
-  assert.deepEqual(useFilterFacets(first), { total: 0, counts: {} });
+  assert.deepEqual(useFilterFacets(first), fresh(0));
 
-  assert.equal(useFilterFacets(second), null);
+  assert.deepEqual(useFilterFacets(second), {
+    facets: { total: 0, counts: {} },
+    stale: true
+  });
   t.mock.timers.tick(250);
   await settle();
-  assert.deepEqual(useFilterFacets(second), { total: 1, counts: {} });
+  assert.deepEqual(useFilterFacets(second), fresh(1));
 
-  assert.equal(useFilterFacets(null), null);
-  assert.equal(useFilterFacets(second), null);
+  assert.deepEqual(useFilterFacets(null), none);
+  assert.deepEqual(useFilterFacets(second), none);
   t.mock.timers.tick(250);
   await settle();
-  assert.deepEqual(useFilterFacets(second), { total: 1, counts: {} });
-  assert.equal(fetchFilterFacets.mock.callCount(), 3);
+  assert.deepEqual(useFilterFacets(second), fresh(1));
+
+  fail = true;
+  assert.equal(useFilterFacets(third).stale, true);
+  t.mock.timers.tick(250);
+  await settle();
+  assert.deepEqual(useFilterFacets(third), none);
+  assert.equal(fetchFilterFacets.mock.callCount(), 4);
 });
 
 test("cached facet answers expire after five minutes", async (t) => {
@@ -226,7 +241,8 @@ const renderFilter = ({
   props = {},
   values = {},
   facets = null,
-  isDesktop = true
+  isDesktop = true,
+  stale = false
 } = {}) => {
   const facetRequests = [];
   const element = (type) => (props) =>
@@ -257,7 +273,7 @@ const renderFilter = ({
     "@/hooks/useFilterFacets": {
       useFilterFacets: (facetRequest) => {
         facetRequests.push(facetRequest);
-        return facets;
+        return { facets, stale };
       }
     },
     "@/utils/navigation": { usePathname: () => "/accessory/*" },
@@ -321,6 +337,34 @@ test("zero options hide unless selected", () => {
   assert.equal(switches.length, 2);
   assert.doesNotMatch(switches[0], / disabled=""/);
   assert.match(switches[1], / disabled=""/);
+});
+
+test("previous counts render dimmed while new ones load", () => {
+  const facets = {
+    total: 3,
+    counts: {
+      "numberOf.gt": { 0: 2 },
+      "type.slugType.in": { alpha: 3, beta: 0, gamma: 1 }
+    }
+  };
+  const countClasses = (html) =>
+    Array.from(
+      html.matchAll(/<span class="([^"]*tabular-nums[^"]*)">\d+</g),
+      (m) => m[1]
+    );
+
+  const fresh = renderFilter({ props: { isDesktopFilter: true }, facets });
+  assert.equal(countClasses(fresh.html).length, 3);
+  assert.ok(countClasses(fresh.html).every((c) => !c.includes("opacity-50")));
+
+  const stale = renderFilter({
+    props: { isDesktopFilter: true },
+    facets,
+    stale: true
+  });
+  assert.doesNotMatch(stale.html, />Beta</);
+  assert.equal(countClasses(stale.html).length, 3);
+  assert.ok(countClasses(stale.html).every((c) => c.includes("opacity-50")));
 });
 
 test("the closed mobile sheet does not fetch counts", () => {

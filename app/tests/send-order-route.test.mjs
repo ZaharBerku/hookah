@@ -32,10 +32,10 @@ mocks.set("@/lib/telegram", {
     telegramBatches.push(messages);
   }
 });
-let catalogInvalidations = 0;
-mocks.set("@/lib/catalogCache", {
-  invalidateCatalogAfterOrder: () => {
-    catalogInvalidations += 1;
+const catalogPublications = [];
+mocks.set("@/lib/catalogPublish", {
+  publishAfterOrder: (products) => {
+    catalogPublications.push(products);
   }
 });
 let clientIp = "1.2.3.4";
@@ -275,9 +275,13 @@ test("accepted orders are claimed and marked notified with a short Strapi allowa
   markCalls.length = 0;
   claimCalls.length = 0;
   sweepLookups = 0;
-  catalogInvalidations = 0;
+  catalogPublications.length = 0;
   assert.equal((await post(validOrder(400))).status, 200);
-  assert.equal(catalogInvalidations, 1);
+  assert.equal(catalogPublications.length, 1);
+  assert.ok(catalogPublications[0].length > 0);
+  for (const product of catalogPublications[0]) {
+    assert.equal(typeof product.compositeId, "string");
+  }
   assert.deepEqual(claimCalls, [{ orderId: "7", timeoutMs: 2000 }]);
   assert.deepEqual(markCalls, [{ orderId: "7", timeoutMs: 2000 }]);
   assert.equal(sweepLookups, 1);
@@ -318,13 +322,13 @@ test("replays count towards the limit exactly like new orders", async () => {
     }
   ];
   telegramBatches.length = 0;
-  catalogInvalidations = 0;
+  catalogPublications.length = 0;
   const statuses = [];
   for (let index = 0; index < 5; index += 1) {
     statuses.push((await post(validOrder(500))).status);
   }
   assert.deepEqual(statuses, [200, 200, 200, 200, 200]);
-  assert.equal(catalogInvalidations, 5);
+  assert.equal(catalogPublications.length, 5);
   const lookupsBefore = requests.length;
   const blocked = await post(validOrder(500));
   assert.equal(blocked.status, 429);

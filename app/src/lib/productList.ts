@@ -1,6 +1,7 @@
 import type { DocumentNode } from "graphql";
 import { notFound } from "next/navigation";
 
+import type { StorePolicy } from "@/lib/catalogRead";
 import { cachedQuery } from "@/lib/server";
 import { withTimeout } from "@/lib/withTimeout";
 import {
@@ -61,6 +62,22 @@ export const listingReadBudget = (searchParams: ListSearchParams = {}) => {
   return { clientFallback, timeoutMs: Math.max(0, deadline - now) };
 };
 
+// The in-stock part of a split list is empty on pages past it; only an empty list or a page past the
+// end of the list is stored solely for a key known before.
+const listStorePolicy =
+  (variables: Record<string, unknown>) =>
+  (data: any): StorePolicy => {
+    if (data?.products?.data?.length) return "store";
+    const total = data?.products?.meta?.pagination?.total;
+    const counted = data?.counted?.meta?.pagination?.total;
+    return Number.isInteger(total) &&
+      Number.isInteger(counted) &&
+      typeof variables.start === "number" &&
+      variables.start < total + counted
+      ? "store"
+      : "known";
+  };
+
 export const getInitialProductList = async ({
   locale,
   searchParams,
@@ -72,16 +89,22 @@ export const getInitialProductList = async ({
   const page = parseListPage(searchParams?.page);
   const sort = query ? DEFAULT_SORT : parseSort(searchParams?.[SORT_PARAM]);
   const currentLocale = getLocale({ locale });
-  const filters = buildListFilters({
-    ...route,
-    urlFilters: parseFilterParams(toEntries(searchParams))
-  });
+  const urlFilters = parseFilterParams(toEntries(searchParams));
+  const filters = buildListFilters({ ...route, urlFilters });
+  const projection = Object.keys(urlFilters).length > 0;
   let result: ProductPage;
   try {
     result = await withTimeout(
       fetchProductPage({
         run: async (query, variables) =>
-          (await cachedQuery({ query, variables })).data,
+          (
+            await cachedQuery({
+              query,
+              variables,
+              projection,
+              storeWhen: listStorePolicy(variables)
+            })
+          ).data,
         locale: currentLocale,
         filters,
         page,

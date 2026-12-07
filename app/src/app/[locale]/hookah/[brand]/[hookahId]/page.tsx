@@ -5,10 +5,10 @@ import { CompatibleParts } from "@/componets/organisms/CompatibleParts";
 import { HookahProductPage } from "@/componets/pages/HookahProductPage";
 import { GET_HOOKAH_PRODUCT_BY_COMPOSITE_ID_QUERY } from "@/query/hookah";
 import { getTranslations, unstable_setRequestLocale } from "next-intl/server";
-import { notFound } from "next/navigation";
 
+import { catalogNotFound, confirmCatalogRender } from "@/lib/catalogRead";
 import { loadCompatibleParts } from "@/lib/compatibleParts";
-import { getCachedQuery } from "@/lib/server";
+import { getCachedQuery, productReadSettings } from "@/lib/server";
 import { getLocale } from "@/utils/helpers";
 import { replaceS3WithCDN } from "@/utils/helpers/replaceS3WithCDN";
 import { withDescriptionHtml } from "@/utils/markdown";
@@ -40,12 +40,15 @@ export default async function HookahProduct({
     query: GET_HOOKAH_PRODUCT_BY_COMPOSITE_ID_QUERY,
     variables: {
       compositeId: params.hookahId
-    }
+    },
+    ...productReadSettings(getLocale(params), params.hookahId)
   });
 
   const product = data?.products?.data?.[0]?.attributes;
   const path = getProductPath(product);
-  if (path?.[0] !== "hookah") notFound();
+  if (path?.[0] !== "hookah") {
+    return catalogNotFound(`${getLocale(params)}:${params.hookahId}`);
+  }
   const imageUrl = replaceS3WithCDN(
     product.previewImage?.data?.attributes?.url
   );
@@ -68,6 +71,7 @@ export default async function HookahProduct({
   const compatibleIds = loadCompatibleParts(product.compositeId, locale).then(
     (parts) => parts.map((part) => part.compositeId)
   );
+  await confirmCatalogRender();
   return (
     <>
       <Head structuredData={jsonLd} />
@@ -110,17 +114,21 @@ export async function generateMetadata({
     query: GET_HOOKAH_PRODUCT_BY_COMPOSITE_ID_QUERY,
     variables: {
       compositeId: params.hookahId
-    }
+    },
+    ...productReadSettings(getLocale(params), params.hookahId)
   });
   const product = data?.products?.data?.[0]?.attributes;
   const path = getProductPath(product);
-  if (path?.[0] !== "hookah") notFound();
+  if (path?.[0] !== "hookah") {
+    return catalogNotFound(`${getLocale(params)}:${params.hookahId}`);
+  }
   const image = replaceS3WithCDN(product.previewImage?.data?.attributes?.url);
   const alternates = buildAlternates(locale, path);
   const t = await getTranslations({
     locale,
     namespace: "Hookah.Product.Metadata"
   });
+  await confirmCatalogRender();
   return {
     title: t("title", { name: product.name }),
     description: productMetaDescription(

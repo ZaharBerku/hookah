@@ -1,5 +1,6 @@
 import { gql } from "@apollo/client";
 
+import { addPageTags, productPageTag } from "@/lib/catalogRead";
 import { markDegradedRender } from "@/lib/degradedRender";
 import { cachedQuery } from "@/lib/server";
 import { withTimeout } from "@/lib/withTimeout";
@@ -47,7 +48,10 @@ export async function loadCompatibleParts(
       4000,
       "Compatible parts timed out"
     );
-    return (data.compatibleParts as Part[]).flatMap((part) => {
+    const rows = data.compatibleParts as Part[];
+    // A publication of a listed product replaces the pages that show it.
+    addPageTags(rows.map(({ compositeId }) => productPageTag(compositeId)));
+    return rows.flatMap((part) => {
       const path = getProductPath({
         category: { data: { attributes: { name: part.category } } },
         brand: { data: { attributes: { slug: part.brandSlug } } },

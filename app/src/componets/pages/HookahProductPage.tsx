@@ -1,6 +1,6 @@
 "use client";
 
-import { Hookah } from "@/componets/templates";
+import { Hookah } from "@/componets/templates/Hookah";
 import { FC, ReactNode } from "react";
 
 interface HookahProductPageProps {

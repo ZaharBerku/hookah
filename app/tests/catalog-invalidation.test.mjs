@@ -3,6 +3,12 @@ import { AsyncLocalStorage } from "node:async_hooks";
 import { join } from "node:path";
 import { afterEach, test } from "node:test";
 
+import {
+  PUBLICATIONS_PATH,
+  createCatalogState,
+  createIncrementalCache,
+  withCatalogState
+} from "./support/catalog-state.mjs";
 import { appRequire, createLoader, src } from "./support/load-tsx.mjs";
 
 globalThis.AsyncLocalStorage ??= AsyncLocalStorage;
@@ -10,80 +16,396 @@ const { staticGenerationAsyncStorage } = appRequire(
   "next/dist/client/components/static-generation-async-storage.external"
 );
 
-let sitemapInvalidations = 0;
-const { refreshCatalog, invalidateCatalogAfterOrder, CATALOG_CACHE_TAG } =
-  createLoader({
-    "./sitemapSnapshot": {
-      invalidateSitemap: async () => {
-        sitemapInvalidations++;
-      }
-    }
-  })(join(src, "lib/catalogCache.ts"));
-
+const REQUEST_CONTEXT = Symbol.for("@vercel/request-context");
+const SECRET = "test-refresh-secret";
 const originalFetch = globalThis.fetch;
-const originalConsoleError = console.error;
+const originalError = console.error;
+const saved = Object.fromEntries(
+  ["VERCEL", "VERCEL_ENV", "VERCEL_DEPLOYMENT_ID", "REVALIDATE_SECRET"].map(
+    (key) => [key, process.env[key]]
+  )
+);
 afterEach(() => {
   globalThis.fetch = originalFetch;
-  console.error = originalConsoleError;
-  sitemapInvalidations = 0;
+  console.error = originalError;
+  delete globalThis[REQUEST_CONTEXT];
+  for (const [key, value] of Object.entries(saved)) {
+    if (value === undefined) delete process.env[key];
+    else process.env[key] = value;
+  }
 });
 
-const inRouteHandler = async (revalidateTag, callback) => {
-  const fetch = async () => new Response("{}");
-  fetch.__nextGetStaticStore = () => staticGenerationAsyncStorage;
-  globalThis.fetch = fetch;
-  const tags = [];
-  const store = {
-    urlPathname: "/api/test",
-    isStaticGeneration: false,
-    incrementalCache: {
-      revalidateTag: (tag) => {
-        tags.push(tag);
-        return revalidateTag(tag);
+const setUp = ({ purge, strapi, sitemapFails = false } = {}) => {
+  process.env.REVALIDATE_SECRET = SECRET;
+  const sitemap = { invalidations: 0 };
+  const catalog = createCatalogState();
+  const publications = [];
+  const requests = [];
+  globalThis.fetch = withCatalogState(
+    catalog,
+    async (input) => {
+      throw new Error(`unexpected request ${input}`);
+    },
+    { publications }
+  );
+  if (strapi) {
+    const wrapped = globalThis.fetch;
+    globalThis.fetch = async (input, init) => {
+      requests.push({ url: String(input), init });
+      return strapi(input, init, wrapped);
+    };
+  } else {
+    const wrapped = globalThis.fetch;
+    globalThis.fetch = async (input, init) => {
+      requests.push({ url: String(input), init });
+      return wrapped(input, init);
+    };
+  }
+  globalThis.fetch.__nextGetStaticStore = () => staticGenerationAsyncStorage;
+  const purged = [];
+  const waited = [];
+  if (purge !== undefined) {
+    globalThis[REQUEST_CONTEXT] = {
+      get: () => ({
+        waitUntil: (promise) => waited.push(promise),
+        ...(purge && {
+          purge: {
+            invalidateByTag: async (tags) => {
+              await purge(tags);
+              purged.push(tags);
+            }
+          }
+        })
+      })
+    };
+  }
+  const incrementalCache = createIncrementalCache();
+  const revalidatedTags = [];
+  incrementalCache.revalidateTag = async (tag) => {
+    revalidatedTags.push(tag);
+  };
+  const load = createLoader({
+    "@/lib/sitemapSnapshot": {
+      invalidateSitemap: async () => {
+        if (sitemapFails) throw new Error("runtime cache unavailable");
+        sitemap.invalidations++;
       }
     }
+  });
+  const publish = load(join(src, "lib/catalogPublish.ts"));
+  const { catalogRead } = load(join(src, "lib/catalogRead.ts"));
+  const run = (callback) =>
+    staticGenerationAsyncStorage.run(
+      {
+        incrementalCache,
+        urlPathname: "/api/revalidate",
+        isStaticGeneration: false
+      },
+      callback
+    );
+  return {
+    ...publish,
+    catalogRead,
+    catalog,
+    publications,
+    requests,
+    purged,
+    waited,
+    incrementalCache,
+    revalidatedTags,
+    sitemap,
+    run
   };
-  await staticGenerationAsyncStorage.run(store, async () => callback());
-  const startedAt = Date.now();
-  let timer;
-  await Promise.race([
-    Promise.all(Object.values(store.pendingRevalidates ?? {})),
-    new Promise((resolve) => {
-      timer = setTimeout(resolve, 3000);
-    })
-  ]);
-  clearTimeout(timer);
-  return { tags, waitedMs: Date.now() - startedAt };
 };
 
-test("the refresh drops the catalog tag and every cached page", async () => {
-  const { tags } = await inRouteHandler(async () => {}, refreshCatalog);
-  assert.equal(sitemapInvalidations, 1);
-  assert.equal(CATALOG_CACHE_TAG, "strapi-catalog");
-  assert.deepEqual(tags, ["strapi-catalog", "_N_T_/layout"]);
-});
-
-test("an order drops only the catalog tag", async () => {
-  const { tags } = await inRouteHandler(
-    async () => {},
-    invalidateCatalogAfterOrder
+test("a change scoped to products touches their pages, their groups' pages and listing pages only", () => {
+  const { pageTagsFor, normalizeChange } = setUp();
+  assert.deepEqual(pageTagsFor({ all: true }), ["catalog"]);
+  assert.deepEqual(
+    pageTagsFor({
+      products: [
+        { odId: 809, compositeId: "808" },
+        { compositeId: "12-x" },
+        { odId: 3, compositeId: "legacy-fixture-plain" },
+        { odId: 4 }
+      ],
+      groups: ["tobacco:swipe"]
+    }),
+    [
+      "catalog:lists",
+      "catalog:c:808",
+      "catalog:c:12-x",
+      "catalog:c:legacy-fixture-plain",
+      "catalog:g:tobacco%3Aswipe"
+    ]
   );
-  assert.equal(sitemapInvalidations, 1);
-  assert.deepEqual(tags, ["strapi-catalog"]);
-});
-
-test("an order response waits at most a second for a hanging cache", async () => {
-  const { tags, waitedMs } = await inRouteHandler(
-    () => new Promise(() => {}),
-    invalidateCatalogAfterOrder
+  assert.deepEqual(normalizeChange({ products: [{ compositeId: "legacy" }] }), {
+    products: [{ compositeId: "legacy" }]
+  });
+  assert.deepEqual(
+    normalizeChange({
+      products: [{ odId: 1 }],
+      groups: ["tobacco:swipe", "tobacco:swipe", "brand:x", "tobacco:Bad"]
+    }),
+    { products: [{ odId: 1 }], groups: ["tobacco:swipe"] }
   );
-  assert.deepEqual(tags, ["strapi-catalog"]);
-  assert.ok(waitedMs >= 900 && waitedMs < 2000, `waited ${waitedMs}ms`);
+  for (const change of [
+    {},
+    { products: [{}] },
+    { products: [{ compositeId: "" }] }
+  ]) {
+    assert.deepEqual(normalizeChange(change), { all: true });
+  }
+  assert.deepEqual(
+    normalizeChange({
+      products: Array.from({ length: 201 }, (_, index) => ({ odId: index + 1 }))
+    }),
+    { all: true }
+  );
 });
 
-test("an order outside a Next request logs instead of throwing", () => {
+test("a full refresh records a publication with the CMS, stores the confirmed state, then marks pages stale", async () => {
+  const world = setUp({ purge: async () => {} });
+  const result = await world.run(() =>
+    world.publishCatalogChange({ all: true })
+  );
+  assert.deepEqual(result, {
+    mode: "invalidate",
+    revision: 2,
+    scope: { all: true }
+  });
+  assert.deepEqual(world.publications, [{ all: true }]);
+  const publication = world.requests.find(({ url }) =>
+    url.endsWith(PUBLICATIONS_PATH)
+  );
+  assert.equal(
+    new Headers(publication.init.headers).get("authorization"),
+    `Bearer ${SECRET}`
+  );
+  assert.deepEqual(world.purged, [["catalog"]]);
+  assert.equal(world.sitemap.invalidations, 1);
+  const stored = [...world.incrementalCache.entries.values()].map(({ value }) =>
+    JSON.parse(value.data.body)
+  );
+  assert.equal(stored.length, 1);
+  assert.equal(stored[0].revision, 2);
+  assert.ok(world.incrementalCache.resets >= 1);
+});
+
+test("a change the CMS already published is not published again, and many tags go in chunks of sixteen", async () => {
+  const world = setUp({ purge: async () => {} });
+  world.catalog.publish({ all: true });
+  const products = Array.from({ length: 20 }, (_, index) => ({
+    odId: index + 1,
+    compositeId: `${index + 1}-p`
+  }));
+  const result = await world.run(() =>
+    world.publishCatalogChange({ revision: 2, epoch: "test-epoch", products })
+  );
+  assert.equal(result.revision, 2);
+  assert.deepEqual(world.publications, []);
+  assert.deepEqual(
+    world.purged.map((tags) => tags.length),
+    [16, 5]
+  );
+  assert.equal(world.purged.flat()[0], "catalog:lists");
+  assert.equal(world.purged.flat().at(-1), "catalog:c:20-p");
+  assert.equal(world.sitemap.invalidations, 1);
+});
+
+test("a settle pass marks pages stale again but leaves the sitemap", async () => {
+  const world = setUp({ purge: async () => {} });
+  world.catalog.publish({ all: true });
+  await world.run(() =>
+    world.publishCatalogChange({
+      revision: 2,
+      epoch: "test-epoch",
+      all: true,
+      settle: true
+    })
+  );
+  assert.deepEqual(world.purged, [["catalog"]]);
+  assert.equal(world.sitemap.invalidations, 0);
+});
+
+test("a sitemap that cannot be marked stale fails the refresh so the CMS delivers it again", async () => {
+  const world = setUp({ purge: async () => {}, sitemapFails: true });
+  await assert.rejects(
+    world.run(() => world.publishCatalogChange({ all: true })),
+    (error) => error.code === "SITEMAP_FAILED"
+  );
+});
+
+test("a delivered publication the CMS state does not cover fails instead of marking pages stale", async () => {
+  for (const request of [
+    { revision: 9, epoch: "test-epoch", all: true },
+    { revision: 1, epoch: "another-history", all: true }
+  ]) {
+    const world = setUp({ purge: async () => {} });
+    await assert.rejects(
+      world.run(() => world.publishCatalogChange(request)),
+      (error) => error.code === "STATE_MISMATCH",
+      JSON.stringify(request)
+    );
+    assert.deepEqual(world.purged, []);
+  }
+  const legacy = setUp({
+    purge: async () => {},
+    strapi: async (input, init, wrapped) =>
+      new URL(String(input)).pathname === "/api/storefront/catalog-state"
+        ? new Response("Not Found", { status: 404 })
+        : wrapped(input, init)
+  });
+  console.error = () => {};
+  for (const revision of [3, 0]) {
+    await assert.rejects(
+      legacy.run(() =>
+        legacy.publishCatalogChange({
+          revision,
+          epoch: "test-epoch",
+          all: true
+        })
+      ),
+      (error) => error.code === "STATE_MISMATCH"
+    );
+  }
+  assert.deepEqual(legacy.purged, []);
+});
+
+test("a shared state copy that cannot be read back fails the refresh", async () => {
+  const world = setUp({ purge: async () => {} });
+  world.incrementalCache.set = async () => {};
+  await assert.rejects(
+    world.run(() => world.publishCatalogChange({ all: true })),
+    (error) => error.code === "STATE_UNAVAILABLE"
+  );
+  assert.deepEqual(world.purged, []);
+});
+
+test("page refreshes match tags from the same preview deployment and stay shared in production", async () => {
+  const check = async (environment, deployment) => {
+    process.env.VERCEL_ENV = environment;
+    process.env.VERCEL_DEPLOYMENT_ID = deployment;
+    const world = setUp({ purge: async () => {} });
+    const tags = await world.run(async () => {
+      await world.catalogRead({
+        key: ["product", "12"],
+        pageTags: ["catalog:c:12-x", "catalog:lists"],
+        load: async () => "available"
+      });
+      return staticGenerationAsyncStorage.getStore().tags;
+    });
+    await world.run(() =>
+      world.publishCatalogChange({ revision: 1, all: true })
+    );
+    await world.run(() =>
+      world.publishCatalogChange({
+        revision: 1,
+        products: [{ odId: 12, compositeId: "12-x" }]
+      })
+    );
+    assert.deepEqual(world.purged.flat().sort(), [...tags].sort());
+    return tags;
+  };
+  const first = await check("preview", "dpl_first");
+  const second = await check("preview", "dpl_second");
+  assert.equal(
+    first.some((tag) => second.includes(tag)),
+    false
+  );
+  const production = ["catalog", "catalog:c:12-x", "catalog:lists"];
+  assert.deepEqual(await check("production", "dpl_first"), production);
+  assert.deepEqual(await check("production", "dpl_second"), production);
+});
+
+test("a preview deployment's own refresh never publishes with the shared CMS", async () => {
+  process.env.VERCEL_ENV = "preview";
+  process.env.VERCEL_DEPLOYMENT_ID = "dpl_isolated";
+  const world = setUp({ purge: async () => {} });
+  const before = world.catalog.get();
+  const result = await world.run(() =>
+    world.publishCatalogChange({ products: [{ odId: 4, compositeId: "4-x" }] })
+  );
+  assert.deepEqual(result, {
+    mode: "invalidate",
+    revision: before.revision,
+    scope: { all: true }
+  });
+  assert.deepEqual(world.publications, []);
+  assert.deepEqual(world.catalog.get(), before);
+  assert.deepEqual(world.purged, [["dpl_isolated:catalog"]]);
+});
+
+test("outside Vercel pages are deleted by tag and the result says so", async () => {
+  const world = setUp();
+  const result = await world.run(() =>
+    world.publishCatalogChange({ products: [{ odId: 4, compositeId: "4-x" }] })
+  );
+  assert.equal(result.mode, "delete");
+  assert.deepEqual(world.revalidatedTags, ["catalog:lists", "catalog:c:4-x"]);
+});
+
+test("on Vercel a missing or failing purge API fails the refresh instead of deleting warm pages", async () => {
+  process.env.VERCEL = "1";
+  const missing = setUp({ purge: null });
+  await assert.rejects(
+    missing.run(() => missing.publishCatalogChange({ all: true })),
+    (error) => error.code === "PURGE_UNAVAILABLE"
+  );
+  assert.deepEqual(missing.revalidatedTags, []);
+
+  const failing = setUp({
+    purge: async () => {
+      throw new Error("429 Too Many Requests");
+    }
+  });
+  await assert.rejects(
+    failing.run(() => failing.publishCatalogChange({ all: true })),
+    (error) => error.code === "PURGE_FAILED"
+  );
+});
+
+test("an unreachable or refusing CMS fails the publication", async () => {
+  for (const strapi of [
+    async () => {
+      throw new TypeError("fetch failed");
+    },
+    async () => new Response("{}", { status: 401 })
+  ]) {
+    const world = setUp({ purge: async () => {}, strapi });
+    await assert.rejects(
+      world.run(() => world.publishCatalogChange({ all: true })),
+      (error) => error.code === "PUBLICATION_FAILED"
+    );
+    assert.deepEqual(world.purged, []);
+  }
+});
+
+test("an accepted order publishes its products in the background and only logs a failure code", async () => {
   const logged = [];
   console.error = (...args) => logged.push(args);
-  assert.doesNotThrow(invalidateCatalogAfterOrder);
-  assert.equal(logged.length, 1);
+  const world = setUp({ purge: async () => {} });
+  const work = world.run(() =>
+    world.publishAfterOrder([{ compositeId: "443-cola", odId: 443 }])
+  );
+  assert.equal(world.waited.length, 1);
+  await work;
+  assert.deepEqual(world.publications, []);
+  assert.deepEqual(world.purged, [["catalog:lists", "catalog:c:443-cola"]]);
+  assert.equal(world.sitemap.invalidations, 1);
+
+  const failing = setUp({
+    purge: async () => {},
+    strapi: async () => {
+      throw new Error("secret 443-cola");
+    }
+  });
+  await failing.run(() =>
+    failing.publishAfterOrder([{ compositeId: "443-cola" }])
+  );
+  assert.deepEqual(JSON.parse(JSON.stringify(logged.at(-1))), [
+    "Catalog publication after an order failed",
+    { code: "STATE_UNAVAILABLE" }
+  ]);
+  assert.doesNotMatch(JSON.stringify(logged), /443-cola/);
 });

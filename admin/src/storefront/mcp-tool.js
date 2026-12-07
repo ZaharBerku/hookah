@@ -17,7 +17,7 @@ const buildRefreshTool = (z) => ({
   name: TOOL_NAME,
   title: "Refresh storefront",
   description:
-    "Clears the storefront cache so the public site shows the current catalog from Strapi (prices, stock, published products). Takes no arguments. Use it after editing products when the site must update now.",
+    "Publishes the current catalog from Strapi to the storefront (prices, stock, published products). Pages keep showing their previous version until the new one is ready. Takes no arguments. Use it after editing products when the site must update now.",
   auth: {
     policies: [{ action: REFRESH_PERMISSION[0], subject: REFRESH_PERMISSION[1] }],
   },

@@ -30,6 +30,7 @@ test("private token is read only in server-side modules", () => {
     .sort();
   assert.deepEqual(readers, [
     "app/api/graphql/route.ts",
+    "lib/catalogState.ts",
     "lib/client.tsx",
     "lib/server.tsx",
     "lib/strapi.ts"

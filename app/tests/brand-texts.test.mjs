@@ -148,7 +148,7 @@ test("the Aroma brand page uses its own title and FAQ", async () => {
 
 test("new hookah brands use localized descriptions without requiring a logo", async () => {
   for (const locale of ["uk", "ru"]) {
-    for (const brand of ["storm", "amotion", "moze", "adalya", "dschinni"]) {
+    for (const brand of ["storm", "amotion", "moze", "adalya"]) {
       const page = loadHookahBrandPage(brand, brand);
       const metadata = await page.generateMetadata({
         params: { locale, brand },

@@ -517,31 +517,6 @@
           }
         ]
       },
-      "dschinni": {
-        "Metadata": {
-          "title": "Кальяны Dschinni | Hookah Store",
-          "description": "Dschinni Botan со стальной шахтой и стеклянной колбой. Характеристики, фотографии и цена модели для дома и лаунж-зоны."
-        },
-        "title": "Кальяны Dschinni",
-        "faq": [
-          {
-            "title": "Из чего сделана шахта Dschinni Botan?",
-            "subtitle": "Шахта изготовлена из нержавеющей стали."
-          },
-          {
-            "title": "Какая колба у Botan?",
-            "subtitle": "У этой модели стеклянная колба."
-          },
-          {
-            "title": "Какой тип тяги у Botan?",
-            "subtitle": "У модели классическая тяга."
-          },
-          {
-            "title": "Где узнать названия деталей Botan?",
-            "subtitle": "Названия деталей классического кальяна, от шахты до колбы, собраны в статье [из чего состоит кальян](/ru/blog/budova-kalianu). Запасные [шланги](/ru/accessory/shlangi) и [мундштуки](/ru/accessory/mundshtuki) продаются отдельно."
-          }
-        ]
-      },
       "sunpipe": {
         "Metadata": {
           "title": "Шахты для кальяна Sunpipe Odin | Hookah Store",
@@ -3662,10 +3637,6 @@
           {
             "name": "Adalya Hookah",
             "link": "/hookah/adalya"
-          },
-          {
-            "name": "Dschinni",
-            "link": "/hookah/dschinni"
           },
           {
             "name": "Sunpipe",

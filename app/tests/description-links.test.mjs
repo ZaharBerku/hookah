@@ -4,6 +4,9 @@ import { test } from "node:test";
 
 import { appRequire, createLoader, src } from "./support/load-tsx.mjs";
 
+const isRelatedType = (href) =>
+  /^\/(uk|ru)\/(accessory|coal)\/[^/]+$/.test(href);
+
 const { micromark } = await import("micromark");
 const load = createLoader({ micromark: { micromark } });
 const {
@@ -232,14 +235,18 @@ test("no links without targets, text, or for removed and unknown listings", () =
     getDescriptionLinkTargets(
       "uk",
       product({ category: "tobacco", brand: "molfar", brandName: "Molfar" })
-    ).map(({ href }) => href),
+    )
+      .map(({ href }) => href)
+      .filter((href) => !isRelatedType(href)),
     ["/uk/tobacco"]
   );
   assert.deepEqual(
     getDescriptionLinkTargets(
       "uk",
       product({ category: "accessory", type: "unknown-type", brandName: "X" })
-    ).map(({ href }) => href),
+    )
+      .map(({ href }) => href)
+      .filter((href) => !isRelatedType(href)),
     ["/uk/accessory"]
   );
   const other = getDescriptionLinkTargets(
@@ -252,7 +259,7 @@ test("no links without targets, text, or for removed and unknown listings", () =
     })
   );
   assert.deepEqual(
-    other.map(({ href }) => href),
+    other.map(({ href }) => href).filter((href) => !isRelatedType(href)),
     ["/uk/accessory/inshi-aksesuary-dlia-kalianu/x", "/uk/accessory"]
   );
 });
@@ -358,7 +365,7 @@ test("plain-text descriptions get escaped paragraphs and the same links", () => 
       ...product({ category: "hookah" }),
       descriptionMarkdown: null,
       descriptions:
-        "Кальян KARMA 3.0 <b>Black</b>\r\nДерев'яне & \"щільне\" оздоблення.\r\n\r\n\r\nІнший кальян KARMA.\n"
+        'Кальян KARMA 3.0 <b>Black</b>\r\nДерев\'яне & "щільне" оздоблення.\r\n\r\n\r\nІнший кальян KARMA.\n'
     }
   };
   const { attributes } = withDescriptionHtml(entry, "uk");
@@ -457,4 +464,76 @@ test("existing links in other href forms prevent a duplicate", () => {
     );
     assert.deepEqual(hrefs(html), [href, "/uk/hookah/karma"], href);
   }
+});
+
+test("other product types mentioned in a description link to their listings, up to four links", () => {
+  const html = micromark(
+    [
+      "**Шланг Hornet Soft Touch** — силіконовий шланг Hornet.",
+      "### Комплектація",
+      "- Шланг",
+      "- Мундштук",
+      "Підійде до будь-якої колби та чаші. Інші аксесуари в каталозі."
+    ].join("\n\n")
+  );
+  const linked = linkDescriptionHtml(
+    html,
+    getDescriptionLinkTargets(
+      "uk",
+      product({
+        category: "accessory",
+        type: "shlangi",
+        brand: "hornet",
+        brandName: "Hornet"
+      })
+    )
+  );
+  assert.deepEqual(anchors(linked), [
+    ["/uk/accessory/shlangi", "шланг"],
+    ["/uk/accessory/shlangi/hornet", "Hornet"],
+    ["/uk/accessory/kolbi", "колби"],
+    ["/uk/accessory", "аксесуари"]
+  ]);
+  const kit = linkDescriptionHtml(
+    micromark("**Шланг set-classic**\n\n- Шланг\n- Мундштук"),
+    getDescriptionLinkTargets(
+      "uk",
+      product({
+        category: "accessory",
+        type: "shlangi",
+        brand: "set",
+        brandName: "Set"
+      })
+    )
+  );
+  assert.deepEqual(anchors(kit), [
+    ["/uk/accessory/shlangi", "Шланг"],
+    ["/uk/accessory/mundshtuki", "Мундштук"]
+  ]);
+});
+
+test("a personal mouthpiece page does not send its own word to the hose mouthpiece listing", () => {
+  const targets = getDescriptionLinkTargets(
+    "uk",
+    product({
+      category: "accessory",
+      type: "personalni-mundshtuki",
+      brand: "yahya",
+      brandName: "Yahya"
+    })
+  );
+  assert.ok(!targets.some(({ href }) => href === "/uk/accessory/mundshtuki"));
+  const hose = getDescriptionLinkTargets(
+    "uk",
+    product({
+      category: "accessory",
+      type: "shlangi",
+      brand: "hornet",
+      brandName: "Hornet"
+    })
+  );
+  assert.equal(
+    hose.filter(({ pattern }) => pattern.includes("мундштук")).length,
+    1
+  );
 });

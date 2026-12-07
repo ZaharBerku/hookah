@@ -4,7 +4,7 @@ import { Icon, Modal } from "@/componets/atoms";
 import { Price } from "@/componets/molecules/Price";
 import { useTranslations } from "next-intl";
 import Image from "next/image";
-import { FormEvent, useEffect, useId, useState } from "react";
+import { FormEvent, useEffect, useId, useRef, useState } from "react";
 
 import {
   OPEN_SEARCH_EVENT,
@@ -30,6 +30,7 @@ const SearchSheet = () => {
   const tSearch = useTranslations("Home.Header.Search");
   const titleId = useId();
   const inputId = useId();
+  const inputRef = useRef<HTMLInputElement>(null);
   const router = useRouter();
   const [open, setOpen] = useState(false);
   const [value, setValue] = useState("");
@@ -73,7 +74,7 @@ const SearchSheet = () => {
 
   const handleSubmit = (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
-    submit(value);
+    inputRef.current?.blur();
   };
 
   const clearRecent = () => {
@@ -113,6 +114,7 @@ const SearchSheet = () => {
         <div className="relative flex-1">
           <input
             id={inputId}
+            ref={inputRef}
             type="search"
             enterKeyHint="search"
             autoComplete="off"

@@ -18,6 +18,7 @@ import {
 
 import { useStores } from "@/hooks";
 import { useDialogFocus } from "@/hooks/useDialogFocus";
+import { useSwipeMenu } from "@/hooks/useSwipeMenu";
 import { OPEN_MENU_EVENT } from "@/lib/mobileUi";
 import { getSelectObject } from "@/utils/helpers";
 import { useRouter } from "@/utils/navigation";
@@ -154,6 +155,7 @@ const Sidebar: FC<SidebarProps> = observer(({ isCloseBanner }) => {
   };
 
   useDialogFocus(dialogRef, open, handleClose);
+  useSwipeMenu(dialogRef, open, setOpen);
 
   useEffect(() => {
     const show = () => setOpen(true);

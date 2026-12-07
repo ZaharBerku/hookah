@@ -565,3 +565,176 @@ test("messages have both locales", () => {
     );
   }
 });
+
+const createHooks = () => {
+  const slots = [];
+  let cursor = 0;
+  const pending = [];
+  const useSlot = (create) => {
+    const index = cursor++;
+    if (!(index in slots)) slots[index] = create();
+    return [slots[index], index];
+  };
+  return {
+    react: {
+      useState: (initial) => {
+        const [value, index] = useSlot(() => initial);
+        return [value, (next) => (slots[index] = next)];
+      },
+      useEffect: (effect, deps) => {
+        const [previous, index] = useSlot(() => null);
+        if (previous && deps.every((dep, i) => dep === previous.deps[i]))
+          return;
+        pending.push(() => {
+          previous?.cleanup?.();
+          slots[index] = { deps, cleanup: effect() };
+        });
+      },
+      useRef: (initial) => useSlot(() => ({ current: initial }))[0],
+      useCallback: (callback) => callback,
+      useId: () => "id",
+      memo: (component) => component,
+      createContext: () => ({ Provider: () => null })
+    },
+    render: (component, props) => {
+      cursor = 0;
+      const tree = component(props);
+      for (const run of pending.splice(0)) run();
+      return tree;
+    }
+  };
+};
+
+const findElement = (node, matches) => {
+  if (Array.isArray(node)) {
+    for (const child of node) {
+      const found = findElement(child, matches);
+      if (found) return found;
+    }
+    return null;
+  }
+  if (!node?.props) return null;
+  return matches(node) ? node : findElement(node.props.children, matches);
+};
+
+const mountMobileFilter = (t) => {
+  const previousDocument = globalThis.document;
+  const previousObserver = globalThis.IntersectionObserver;
+  const style = {};
+  globalThis.document = { body: { style } };
+  globalThis.IntersectionObserver = class {
+    observe() {}
+    unobserve() {}
+  };
+  t.after(() => {
+    globalThis.document = previousDocument;
+    globalThis.IntersectionObserver = previousObserver;
+  });
+
+  const query = { loading: true, data: undefined };
+  const SheetSlot = () => null;
+  const SortSlot = () => null;
+  const barHooks = createHooks();
+  const { StickyFilterBar } = createLoader({
+    react: barHooks.react,
+    "next-intl": { useTranslations: translator },
+    "@/componets/atoms": { Icon: () => null, Portal: () => null },
+    "@/componets/molecules/ListViewSheet": { ListViewButton: () => null },
+    "@/componets/molecules/SortControl": { SortSheetButton: SortSlot },
+    "../Filter": { Filter: SheetSlot }
+  })(resolve(src, "componets/organisms/StickyFilterBar/index.tsx"));
+  const filterHooks = createHooks();
+  const { Filter } = createLoader({
+    react: filterHooks.react,
+    "@apollo/client": { useQuery: () => query },
+    "@/query/filter": { GET_FILTER_QUERY: {} },
+    "next-intl": { useTranslations: translator },
+    "react-hot-toast": { success() {}, error() {} },
+    "@/componets/atoms/Button": { Button: () => null },
+    "@/componets/atoms/Icon": { Icon: () => null },
+    "@/componets/atoms/Typography": { Typography: () => null },
+    "@/componets/molecules/CloseButton": { CloseButton: () => null },
+    "@/componets/organisms/ComponentsFilter": { ComponentsFilter: {} },
+    "@/hooks": {
+      useGetAllSearchParams: () => ({}),
+      useStores: () => ({ localization: { locale: "uk" } })
+    },
+    "@/hooks/useDialogFocus": { useDialogFocus() {} },
+    "@/hooks/useSheetDrag": { useSheetDrag() {} },
+    "@/hooks/useMediaQuery": { useMediaQuery: () => false },
+    "@/hooks/useFilterFacets": {
+      useFilterFacets: () => ({ facets: null, stale: false })
+    },
+    "@/hooks/useFilterUrlSync": {
+      FilterUrlSyncContext: { Provider: () => null }
+    },
+    "@/utils/navigation": { usePathname: () => "/bong/bonhy" },
+    "./FilterSkeleton": { FilterSkeleton: () => null }
+  })(resolve(src, "componets/organisms/Filter/index.tsx"));
+
+  const render = () => {
+    let tree;
+    // The second pass shows what the sheet's effects changed in the bar.
+    for (let pass = 0; pass < 2; pass += 1) {
+      tree = barHooks.render(StickyFilterBar, {
+        fetchFilterProduct() {},
+        sortable: true
+      });
+      const sheet = findElement(tree, ({ type }) => type === SheetSlot);
+      filterHooks.render(Filter, sheet.props);
+    }
+    return {
+      button: findElement(
+        tree,
+        ({ type, props }) =>
+          type === "button" && props["aria-haspopup"] === "dialog"
+      ),
+      sort: findElement(tree, ({ type }) => type === SortSlot),
+      open: findElement(tree, ({ type }) => type === SheetSlot).props.open
+    };
+  };
+  return { query, style, render };
+};
+
+const answer = (filters) => ({ filters: { data: filters } });
+
+test("a listing without a filter record has no mobile filter button", (t) => {
+  for (const data of [answer([]), undefined]) {
+    const { query, style, render } = mountMobileFilter(t);
+    assert.ok(render().button);
+    Object.assign(query, { loading: false, data });
+    const { button, sort } = render();
+    assert.equal(button, null);
+    assert.ok(sort);
+    assert.equal(style.overflow, "visible");
+  }
+});
+
+test("a tap before a missing record arrives never locks the page", (t) => {
+  const { query, style, render } = mountMobileFilter(t);
+  render().button.props.onClick();
+  assert.equal(render().open, true);
+  assert.equal(style.overflow, "visible");
+  assert.equal(style.touchAction, "auto");
+
+  Object.assign(query, { loading: false, data: answer([]) });
+  const { button, open } = render();
+  assert.equal(button, null);
+  assert.equal(open, false);
+  assert.equal(style.overflow, "visible");
+  assert.equal(style.touchAction, "auto");
+});
+
+test("a listing with a filter record keeps the button and locks while open", (t) => {
+  const { query, style, render } = mountMobileFilter(t);
+  assert.ok(render().button);
+  Object.assign(query, {
+    loading: false,
+    data: answer([{ attributes: { filter: storedFilter } }])
+  });
+  render().button.props.onClick();
+  assert.equal(render().open, true);
+  assert.equal(style.overflow, "hidden");
+  assert.equal(style.touchAction, "none");
+  assert.ok(render().button);
+});

@@ -27,6 +27,7 @@ const StickyFilterBar: FC<StickyFilterBarProps> = ({
   const t = useTranslations("Filter");
   const [open, setOpen] = useState(false);
   const [isSticky, setIsSticky] = useState(false);
+  const [filterMissing, setFilterMissing] = useState(false);
   const sentinelRef = useRef<HTMLDivElement>(null);
 
   const handleOpen = () => {
@@ -35,6 +36,11 @@ const StickyFilterBar: FC<StickyFilterBarProps> = ({
 
   const handleClose = () => {
     setOpen(false);
+  };
+
+  const handleMissingChange = (missing: boolean) => {
+    setFilterMissing(missing);
+    if (missing) setOpen(false);
   };
 
   useEffect(() => {
@@ -73,15 +79,19 @@ const StickyFilterBar: FC<StickyFilterBarProps> = ({
               : "bg-transparent after:bg-transparent before:bg-transparent"
           )}
         >
-          <button
-            type="button"
-            aria-haspopup="dialog"
-            aria-expanded={open}
-            className="px-3 py-1 gap-1 items-center rounded-full flex bg-light"
-            onClick={handleOpen}
-          >
-            {t("title")} <Icon type="SettingIcon" className="w-4 h-4" />
-          </button>
+          {filterMissing ? (
+            <span />
+          ) : (
+            <button
+              type="button"
+              aria-haspopup="dialog"
+              aria-expanded={open}
+              className="px-3 py-1 gap-1 items-center rounded-full flex bg-light"
+              onClick={handleOpen}
+            >
+              {t("title")} <Icon type="SettingIcon" className="w-4 h-4" />
+            </button>
+          )}
           <div className="flex gap-2">
             {sortable && (
               <SortSheetButton fetchFilterProduct={fetchFilterProduct} />
@@ -100,6 +110,7 @@ const StickyFilterBar: FC<StickyFilterBarProps> = ({
             open ? "translate-y-0" : "translate-y-full"
           )}
           onClose={handleClose}
+          onMissingChange={handleMissingChange}
           isMobile={true}
           open={open}
         />

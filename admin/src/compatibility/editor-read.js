@@ -6,7 +6,7 @@ const { canonicalRouteProblem, readCanonicalRoutes, routePopulate } = require(".
 
 const { colorKeys, packKeys } = require("./translations/variant-labels");
 
-const GROUP_TYPES = ["hookah", "accessory", "coal"];
+const GROUP_TYPES = ["hookah", "accessory", "coal", "bong"];
 const COMPANION_TYPES = [...GROUP_TYPES, "tobacco"];
 const PAGE = 25;
 const validId = (id) => typeof id === "string" && /^[a-z0-9]{24}$/.test(id);

@@ -504,11 +504,11 @@ const rememberUnstored = (memoryKey: string, entry: Entry) => {
   unstored.set(memoryKey, { entry, until: Date.now() + UNSTORED_MS });
 };
 
-const recallUnstored = (
+const recallUnstored = <T>(
+  options: CatalogReadOptions<T>,
   memoryKey: string,
   state: CatalogState,
-  latest: Publication,
-  identitiesOf: (entry: Entry) => string[]
+  latest: Publication
 ) => {
   const kept = unstored.get(memoryKey);
   if (!kept) return;
@@ -516,7 +516,11 @@ const recallUnstored = (
   if (
     until > Date.now() &&
     entry.publication[1] >= latest[1] &&
-    !outdatedBy(state, entry.publication, identitiesOf(entry))
+    !outdatedBy(
+      state,
+      entry.publication,
+      options.identities?.(entry.value as T) ?? []
+    )
   ) {
     return entry;
   }
@@ -814,7 +818,7 @@ async function readCatalog<T>(options: CatalogReadOptions<T>) {
   const stored = newer(previous, matching);
   const remembered = stored
     ? undefined
-    : recallUnstored(memoryKey, state, latest, identitiesOf);
+    : recallUnstored(options, memoryKey, state, latest);
   if (remembered) {
     if (!confirmed) degrade(store, DEGRADED_REVALIDATE_S);
     return answer(remembered.value as T, true);

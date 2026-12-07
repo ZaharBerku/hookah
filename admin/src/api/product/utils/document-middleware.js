@@ -14,6 +14,7 @@ const {
 } = require("./stock");
 const { fillSlugFromName } = require("./slug");
 const { assertPublishedPreview } = require("./preview-image");
+const { assertBongFields } = require("./bong-fields");
 const { NON_GROUP_TARGETS } = require("./group-key");
 
 const PRODUCT_UID = "api::product.product";
@@ -197,6 +198,7 @@ const onCreate = (strapi) => async (context, next) =>
     if (result?.documentId) {
       if (context.params.status === "published") {
         await assertPublishedPreview(strapi, result.documentId, locale);
+        await assertBongFields(strapi, result.documentId, locale);
       }
       const productOdId = await assignGroupKey(strapi, trx, {
         documentId: result.documentId,
@@ -296,6 +298,7 @@ const onUpdate = (strapi) => async (context, next) =>
     const result = await next();
     if (result && context.params.status === "published") {
       await assertPublishedPreview(strapi, documentId, locale);
+      await assertBongFields(strapi, documentId, locale);
     }
     if (ids && compositeId !== ids.compositeId) {
       await strapi.db.query(PRODUCT_UID).updateMany({ where: { documentId }, data: { compositeId } });
@@ -322,7 +325,9 @@ const onRowsChange = (strapi) => async (context, next) =>
     const locked = await lockDocumentRows(strapi, trx, documentId);
     const result = await next();
     if (context.action === "publish") {
-      await assertPublishedPreview(strapi, documentId, context.params.locale ?? (await defaultLocale(strapi)));
+      const locale = context.params.locale ?? (await defaultLocale(strapi));
+      await assertPublishedPreview(strapi, documentId, locale);
+      await assertBongFields(strapi, documentId, locale);
     }
     if (locked.length > 0 && context.action !== "delete") {
       const stock = currentStock(locked);

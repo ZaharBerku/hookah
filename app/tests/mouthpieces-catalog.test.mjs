@@ -14,7 +14,8 @@ const brands = [
   ["yahya", "Yahya"],
   ["kaya", "Kaya"],
   ["gramm", "Gramm"],
-  ["storm", "Storm"]
+  ["storm", "Storm"],
+  ["amotion", "Amotion"]
 ];
 const personalPath = "accessory/personalni-mundshtuki";
 const personalBrands = [

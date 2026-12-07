@@ -1,9 +1,9 @@
 import { MetadataRoute } from "next";
 
-import { loadBongTotals } from "@/lib/bongTotals";
+import { fetchBongTotals } from "@/lib/bongTotals";
 import { fetchSitemapProducts } from "@/lib/catalogProducts";
 import { readSitemap } from "@/lib/sitemapSnapshot";
-import { withTimeout } from "@/lib/withTimeout";
+import { withReadDeadline } from "@/lib/withTimeout";
 import { loadArticleSitemap } from "@/utils/seo/articleSitemap";
 import { INFO_PAGES } from "@/utils/seo/infoPages";
 import { getProductPath } from "@/utils/seo/productPath";
@@ -51,8 +51,12 @@ const generateSitemap = async (): Promise<MetadataRoute.Sitemap> => {
   );
   const categories = hasBongs ? [...CATEGORIES, "bong"] : CATEGORIES;
   const bongTotals = hasBongs
-    ? await withTimeout(
-        Promise.all([loadBongTotals("uk"), loadBongTotals("ru")]),
+    ? await withReadDeadline(
+        (signal) =>
+          Promise.all([
+            fetchBongTotals("uk", signal),
+            fetchBongTotals("ru", signal)
+          ]),
         BONG_TOTALS_TIMEOUT_MS,
         "Strapi bong totals timed out"
       )

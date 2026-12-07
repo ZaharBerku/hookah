@@ -2,7 +2,7 @@ import { BONG_TOTALS_QUERY, bongTotalsVariables } from "@/query/bong";
 
 import { type ListSearchParams, listingReadBudget } from "@/lib/productList";
 import { describeRejection, isRejectedQuery } from "@/lib/rejectedQuery";
-import { cachedQuery } from "@/lib/server";
+import { cachedQuery, fetchCatalogData } from "@/lib/server";
 import { withTimeout } from "@/lib/withTimeout";
 import { BONG_TYPES, LANDINGS } from "@/utils/catalog/bong";
 import { getLocale } from "@/utils/helpers";
@@ -39,18 +39,13 @@ const freeze = ({ types, landings }: BongTotals): BongTotals =>
 
 export const EMPTY_BONG_TOTALS = freeze(toTotals());
 
-export const loadBongTotals = async (
-  locale: "uk" | "ru"
+const readTotals = async (
+  locale: "uk" | "ru",
+  read: (variables: Record<string, unknown>) => Promise<Record<string, any>>
 ): Promise<BongTotals> => {
   const currentLocale = getLocale({ locale });
   try {
-    const { data } = await cachedQuery({
-      query: BONG_TOTALS_QUERY,
-      variables: bongTotalsVariables(currentLocale),
-      // Counts have no rows, and one fixed key per locale may keep zeros too.
-      storeWhen: () => "store"
-    });
-    return toTotals(data ?? {});
+    return toTotals((await read(bongTotalsVariables(currentLocale))) ?? {});
   } catch (error) {
     // A Strapi without the bong fields rejects the query: nothing matches.
     if (!isRejectedQuery(error)) throw error;
@@ -60,6 +55,26 @@ export const loadBongTotals = async (
     return EMPTY_BONG_TOTALS;
   }
 };
+
+export const loadBongTotals = (locale: "uk" | "ru") =>
+  readTotals(
+    locale,
+    async (variables) =>
+      (
+        await cachedQuery({
+          query: BONG_TOTALS_QUERY,
+          variables,
+          // Counts have no rows, and one fixed key per locale may keep zeros too.
+          storeWhen: () => "store"
+        })
+      ).data
+  );
+
+// For the sitemap, which reads every source from Strapi, never an answer from before a publication.
+export const fetchBongTotals = (locale: "uk" | "ru", signal: AbortSignal) =>
+  readTotals(locale, (variables) =>
+    fetchCatalogData(BONG_TOTALS_QUERY, variables, signal)
+  );
 
 export const bongTotalsOrEmpty = (
   locale: "uk" | "ru",

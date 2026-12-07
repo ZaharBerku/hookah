@@ -109,7 +109,8 @@ const withTotals = (t, products, load) => {
     stubs: {
       "@/lib/bongTotals": {
         EMPTY_BONG_TOTALS: EMPTY_TOTALS,
-        loadBongTotals: (locale) => {
+        fetchBongTotals: (locale, signal) => {
+          assert.ok(signal instanceof AbortSignal);
           calls.push(locale);
           return load(locale);
         }
@@ -300,11 +301,43 @@ test("a landing date follows a later change of its type", async (t) => {
   );
 });
 
-const withStrapiTotals = (t, cachedQuery) =>
+const totalsData = (landings) =>
+  Object.fromEntries(
+    [
+      ...Array.from({ length: 6 }, (_, index) => `t${index}`),
+      ...Array.from({ length: 8 }, (_, index) => `l${index}`)
+    ].map((alias, index) => [
+      alias,
+      { meta: { pagination: { total: landings[index - 6] ?? 0 } } }
+    ])
+  );
+
+// `read` answers the request Strapi gets; the data cache holds an answer from before.
+const withStrapiTotals = (t, read, cached = async () => totalsData([])) =>
   loadSitemap(t, {
     products: [bong()],
-    stubs: { "@/lib/server": { cachedQuery } }
+    stubs: {
+      "@/lib/server": {
+        fetchCatalogData: (query, variables, signal) => {
+          assert.ok(signal instanceof AbortSignal);
+          return read({ query, variables });
+        },
+        cachedQuery: async (request) => ({ data: await cached(request) })
+      }
+    }
   });
+
+test("the sitemap counts bong landings straight from Strapi, as it reads its products", async (t) => {
+  const sitemap = withStrapiTotals(
+    t,
+    async () => totalsData([1]),
+    async () => totalsData([])
+  );
+  assert.deepEqual(landingPaths(await sitemap()), [
+    "/ru/bong/bonhy/sklyani",
+    "/uk/bong/bonhy/sklyani"
+  ]);
+});
 
 test("a Strapi that rejects the totals query yields no landing pages", async (t) => {
   const warn = t.mock.method(console, "warn", () => {});

@@ -109,6 +109,7 @@ export const withSubtypeGroup = (
     generalName: SUBTYPE_FILTER,
     generalTypeFields: "Checkbox",
     defaultValueDropdown: true,
+    keepEmpty: true,
     data: options.map(({ slug, name }) => ({
       type: "Checkbox",
       label: name,
@@ -192,7 +193,13 @@ export const applyFacetCounts = (
       const count = counts[field]?.[String(option.value)];
       if (count === undefined) return [option];
       if (stale) return [{ ...option, count, countStale: true }];
-      if (count === 0 && !isSelected(values, field, option.value)) return [];
+      if (
+        count === 0 &&
+        !group.keepEmpty &&
+        !isSelected(values, field, option.value)
+      ) {
+        return [];
+      }
       return [{ ...option, count }];
     });
     return data.length ? [{ ...group, data }] : [];

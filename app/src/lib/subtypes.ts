@@ -1,12 +1,10 @@
 import {
-  GET_POPULATED_BRAND_SUBTYPES_QUERY,
   GET_POPULATED_SUBTYPES_QUERY,
   GET_SUBTYPE_BRANDS_QUERY
 } from "@/query/subtype";
 import { getMessages } from "next-intl/server";
 
 import { cachedQuery } from "@/lib/server";
-import { withTimeout } from "@/lib/withTimeout";
 import { getListingSubtypeMessages } from "@/utils/catalog/listingType";
 import { subtypeSlugs } from "@/utils/catalog/subtypes";
 
@@ -21,19 +19,14 @@ interface SubtypeRow {
 
 export async function loadSubtypes(
   locale: "uk" | "ru",
-  type: string,
-  brand?: string
+  type: string
 ): Promise<Subtype[]> {
   const registry = subtypeSlugs(type);
   if (registry.length === 0) return [];
-  const { data } = await cachedQuery(
-    brand
-      ? {
-          query: GET_POPULATED_BRAND_SUBTYPES_QUERY,
-          variables: { type, brand, locale }
-        }
-      : { query: GET_POPULATED_SUBTYPES_QUERY, variables: { type, locale } }
-  );
+  const { data } = await cachedQuery({
+    query: GET_POPULATED_SUBTYPES_QUERY,
+    variables: { type, locale }
+  });
   const rows: unknown = data?.subtypes?.data;
   if (!Array.isArray(rows)) {
     throw new Error("Strapi returned no sub-categories");
@@ -51,19 +44,20 @@ export async function loadSubtypes(
 
 export async function subtypeChips(
   locale: "uk" | "ru",
-  type: string,
-  brand?: string
+  type: string
 ): Promise<Subtype[]> {
-  try {
-    return await withTimeout(
-      loadSubtypes(locale, type, brand),
-      5000,
-      "Sub-categories timed out"
-    );
-  } catch (error) {
-    console.error("Sub-categories could not be loaded", error);
-    return [];
-  }
+  const registry = subtypeSlugs(type);
+  if (registry.length === 0) return [];
+  const messages = await getMessages({ locale });
+  return registry.flatMap((slug) => {
+    const name = getListingSubtypeMessages(
+      messages,
+      "Accessory",
+      type,
+      slug
+    )?.name;
+    return typeof name === "string" && name ? [{ slug, name }] : [];
+  });
 }
 
 export async function loadSubtypeBrands(

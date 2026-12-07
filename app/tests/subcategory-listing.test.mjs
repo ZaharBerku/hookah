@@ -440,12 +440,13 @@ const loadTypeRoute = () => {
   return { operations, ProductsPage, route };
 };
 
-test("the type page passes populated sub-categories only where they exist", async () => {
+test("the type page passes every bowl material from the messages", async () => {
   for (const [type, expected] of [
     [
       "chasha",
       [
         { slug: "hlyniani", name: "Глиняні" },
+        { slug: "elektronni", name: "Електронні" },
         { slug: "sylikonovi", name: "Силіконові" }
       ]
     ],
@@ -460,11 +461,7 @@ test("the type page passes populated sub-categories only where they exist", asyn
       .flat()
       .find((child) => child?.type === ProductsPage);
     assert.deepEqual(grid.props.subtypes, expected, type);
-    assert.equal(
-      operations.includes("GetPopulatedSubtypes"),
-      type === "chasha",
-      type
-    );
+    assert.equal(operations.includes("GetPopulatedSubtypes"), false, type);
   }
 });
 
@@ -503,9 +500,16 @@ const loadBrandRoute = () => {
   return { requests, BrandPage, route };
 };
 
-test("a bowl brand page passes the sub-categories that brand has", async () => {
+test("a bowl brand page passes every bowl material", async () => {
   for (const [type, expected] of [
-    ["chasha", [{ slug: "hlyniani", name: "Глиняні" }]],
+    [
+      "chasha",
+      [
+        { slug: "hlyniani", name: "Глиняні" },
+        { slug: "elektronni", name: "Електронні" },
+        { slug: "sylikonovi", name: "Силіконові" }
+      ]
+    ],
     ["kolbi", []]
   ]) {
     const { requests, BrandPage, route } = loadBrandRoute();
@@ -520,17 +524,6 @@ test("a bowl brand page passes the sub-categories that brand has", async () => {
     const subtypeRequests = requests.filter(({ name }) =>
       name.includes("Subtypes")
     );
-    assert.deepEqual(
-      subtypeRequests,
-      type === "chasha"
-        ? [
-            {
-              name: "GetPopulatedBrandSubtypes",
-              variables: { type, brand: "yahya", locale: "uk" }
-            }
-          ]
-        : [],
-      type
-    );
+    assert.deepEqual(subtypeRequests, [], type);
   }
 });

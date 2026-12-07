@@ -525,7 +525,7 @@ const groupLabels = (html) =>
     (m) => m[1]
   );
 
-test("bowl listings get a material group with counts, other types do not", () => {
+test("bowl listings list every material with counts, other types do not", () => {
   const { html, facetRequests } = renderFilter({
     props: {
       isDesktopFilter: true,
@@ -541,7 +541,11 @@ test("bowl listings get a material group with counts, other types do not", () =>
   });
   assert.deepEqual(groupLabels(html), ["Ціна", "Матеріал", "Тип"]);
   assert.match(html, countSpan(3, "Глиняні"));
-  assert.doesNotMatch(html, />Електронні</);
+  assert.match(html, countSpan(0, "Електронні"));
+  assert.doesNotMatch(
+    html.match(/<input[^>]*value="elektronni"[^>]*>/)[0],
+    /disabled/
+  );
   assert.match(html, countSpan(0, "Силіконові"));
   assert.match(
     html,

@@ -204,7 +204,7 @@ test("loadSubtypes reads the requested locale", async () => {
   assert.deepEqual(variables, { type: "chasha", locale: "ru" });
 });
 
-test("loadSubtypes throws on CMS failure and subtypeChips returns []", async () => {
+test("loadSubtypes throws on CMS failure", async () => {
   const failing = loadSubtypeLib(async () => {
     throw new Error("boom");
   });
@@ -215,21 +215,18 @@ test("loadSubtypes throws on CMS failure and subtypeChips returns []", async () 
       "chasha"
     )
   );
-  const log = mock.method(console, "error", () => {});
-  assert.deepEqual(await failing.subtypeChips("uk", "chasha"), []);
+});
 
-  mock.timers.enable({ apis: ["setTimeout"] });
-  try {
-    const { subtypeChips } = loadSubtypeLib(() => new Promise(() => {}));
-    const pending = subtypeChips("uk", "chasha");
-    await new Promise((done) => setImmediate(done));
-    mock.timers.tick(5000);
-    assert.deepEqual(await pending, []);
-    assert.equal(log.mock.callCount(), 2);
-  } finally {
-    mock.timers.reset();
-    log.mock.restore();
-  }
+test("subtypeChips lists every registered material without asking the CMS", async () => {
+  const { subtypeChips } = loadSubtypeLib(async () => {
+    throw new Error("no CMS call expected");
+  });
+  assert.deepEqual(await subtypeChips("ru", "chasha"), [
+    { slug: "hlyniani", name: "Глиняные" },
+    { slug: "elektronni", name: "Электронные" },
+    { slug: "sylikonovi", name: "Силиконовые" }
+  ]);
+  assert.deepEqual(await subtypeChips("uk", "kolbi"), []);
 });
 
 test("loadSubtypeBrands passes locale, type and subtype", async () => {

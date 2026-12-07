@@ -278,7 +278,7 @@ for (const locale of LOCALES) {
         assert.deepEqual(filters.category, { name: { eq: "bong" } });
         assert.deepEqual(filters.type, { slugType: { eq: "bonhy" } });
         assert.deepEqual(filters.currentProduct.bong, {
-          [filter.field]: { eq: filter.value }
+          [filter.field.split(".").at(-1)]: { [filter.operator]: filter.value }
         });
       }
     }
@@ -406,7 +406,8 @@ for (const locale of LOCALES) {
     );
     assert.equal(list.at(-1).item, `${BASE}/${locale}/bong/bonhy/sklyani`);
     assert.deepEqual(find(tree, ProductsPage).props.landing, {
-      field: "material",
+      field: "currentProduct.bong.material",
+      operator: "eq",
       value: "glass"
     });
   });
@@ -434,7 +435,7 @@ for (const locale of LOCALES) {
     for (const { arguments: args } of warn.mock.calls) {
       assert.match(
         args.join(" "),
-        /rejected the bong landing filter material=glass .*code BAD_USER_INPUT/
+        /rejected the landing filter currentProduct\.bong\.material=glass .*code BAD_USER_INPUT/
       );
     }
     assert.equal(error.mock.callCount(), 0);

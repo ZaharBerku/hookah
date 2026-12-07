@@ -68,7 +68,7 @@ const withoutLandingGroup = (
   landing?: LandingFilter | null
 ) => {
   if (!landing) return groups;
-  const fixed = `currentProduct.bong.${landing.field}.`;
+  const fixed = `${landing.field}.`;
   return groups.filter(({ generalName }) => !generalName?.startsWith(fixed));
 };
 

@@ -15,7 +15,11 @@ const { staticGenerationAsyncStorage } = appRequire(
   "next/dist/client/components/static-generation-async-storage.external"
 );
 
-const GLASS = { field: "material", value: "glass" };
+const GLASS = {
+  field: "currentProduct.bong.material",
+  operator: "eq",
+  value: "glass"
+};
 const LANDING = { category: "bong", type: "bonhy", landing: GLASS };
 
 const totalsAnswer = (counts = {}) =>

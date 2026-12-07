@@ -10,7 +10,11 @@ const { ApolloError } = appRequire("@apollo/client/errors");
 const loadSource = (path, stubs = {}) =>
   createLoader(stubs)(resolve(src, path));
 
-const GLASS = { field: "material", value: "glass" };
+const GLASS = {
+  field: "currentProduct.bong.material",
+  operator: "eq",
+  value: "glass"
+};
 const ACRYLIC_URL = {
   currentProduct: { bong: { material: { in: ["acrylic"] } } }
 };
@@ -44,17 +48,36 @@ test("the landing registry lists eight bong landings in group order", () => {
       slug,
       group,
       filter.field,
+      filter.operator,
       filter.value
     ]),
     [
-      ["sklyani", "material", "material", "glass"],
-      ["akrylovi", "material", "material", "acrylic"],
-      ["sylikonovi", "material", "material", "silicone"],
-      ["keramichni", "material", "material", "ceramics"],
-      ["do-20-sm", "height", "height", "to20"],
-      ["21-35-sm", "height", "height", "from21to35"],
-      ["vid-36-sm", "height", "height", "from36"],
-      ["z-perkolyatorom", "percolator", "percolator", true]
+      ["sklyani", "material", "currentProduct.bong.material", "eq", "glass"],
+      ["akrylovi", "material", "currentProduct.bong.material", "eq", "acrylic"],
+      [
+        "sylikonovi",
+        "material",
+        "currentProduct.bong.material",
+        "eq",
+        "silicone"
+      ],
+      [
+        "keramichni",
+        "material",
+        "currentProduct.bong.material",
+        "eq",
+        "ceramics"
+      ],
+      ["do-20-sm", "height", "currentProduct.bong.height", "eq", "to20"],
+      ["21-35-sm", "height", "currentProduct.bong.height", "eq", "from21to35"],
+      ["vid-36-sm", "height", "currentProduct.bong.height", "eq", "from36"],
+      [
+        "z-perkolyatorom",
+        "percolator",
+        "currentProduct.bong.percolator",
+        "eq",
+        true
+      ]
     ]
   );
   assert.equal(new Set(LANDINGS.map(({ slug }) => slug)).size, 8);
@@ -122,7 +145,8 @@ test("a preset filter object is not mutated by the landing", () => {
   const filters = { currentProduct: { bong: { height: { eq: "to20" } } } };
   const before = structuredClone(filters);
   const scoped = applyLandingFilter(filters, {
-    field: "percolator",
+    field: "currentProduct.bong.percolator",
+    operator: "eq",
     value: true
   });
   assert.notEqual(scoped, filters);

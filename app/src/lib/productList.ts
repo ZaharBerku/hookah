@@ -124,14 +124,14 @@ export const getInitialProductList = async ({
       throw new Error("Strapi returned an incomplete product listing");
     }
   } catch (error) {
-    // A Strapi without the bong fields rejects the landing filter: nothing matches.
+    // A Strapi without the landing's field rejects its filter: nothing matches.
     if (!route.landing || !isRejectedQuery(error)) {
       if (timeoutMs !== undefined || budget.clientFallback) return null;
       throw error;
     }
     const { field, value } = route.landing;
     console.warn(
-      `Strapi rejected the bong landing filter ${field}=${value} (${describeRejection(error)}); listing it as empty`
+      `Strapi rejected the landing filter ${field}=${value} (${describeRejection(error)}); listing it as empty`
     );
     result = {
       products: [],

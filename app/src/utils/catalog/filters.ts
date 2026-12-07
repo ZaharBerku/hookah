@@ -11,11 +11,11 @@ export interface InitialProductList {
   };
 }
 
-export type LandingField = "material" | "height" | "percolator";
-
+// `field` is the dotted product path the landing fixes; its condition replaces any URL one.
 export interface LandingFilter {
-  field: LandingField;
-  value: string | boolean;
+  field: string;
+  operator: "eq" | "containsi" | "lte";
+  value: string | number | boolean;
 }
 
 interface ListFiltersInput {
@@ -193,23 +193,30 @@ export const withFilterParams = (search: string, filters: ListFilters) => {
   return params;
 };
 
+const withCondition = (
+  target: Record<string, any>,
+  [key, ...rest]: string[],
+  condition: Record<string, unknown>
+): Record<string, any> => ({
+  ...target,
+  [key]: rest.length
+    ? withCondition(
+        isOwnObject(target[key]) ? target[key] : {},
+        rest,
+        condition
+      )
+    : condition
+});
+
 export const applyLandingFilter = (
   filters: ListFilters,
   landing?: LandingFilter | null
-): ListFilters => {
-  if (!landing) return filters;
-  const currentProduct = isOwnObject(filters.currentProduct)
-    ? filters.currentProduct
-    : {};
-  const bong = isOwnObject(currentProduct.bong) ? currentProduct.bong : {};
-  return {
-    ...filters,
-    currentProduct: {
-      ...currentProduct,
-      bong: { ...bong, [landing.field]: { eq: landing.value } }
-    }
-  };
-};
+): ListFilters =>
+  landing
+    ? withCondition(filters, landing.field.split("."), {
+        [landing.operator]: landing.value
+      })
+    : filters;
 
 export const buildListFilters = ({
   category,

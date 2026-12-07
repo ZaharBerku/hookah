@@ -63,8 +63,9 @@ const subtypeSlugMiddleware = (strapi) => async (context, next) => {
   if (!other || !ACTIONS.has(context.action)) return next();
   const slug = context.params.data?.slug;
   if (typeof slug === "string" && slug !== "") {
-    if (context.uid === BRAND_UID && RESERVED_BRAND_SLUGS.includes(slug.toLowerCase()))
+    if (context.uid === BRAND_UID && RESERVED_BRAND_SLUGS.includes(slug.toLowerCase())) {
       reject(`The slug "${slug}" is reserved for a catalog page`);
+    }
     const clash = await strapi.db.query(other).findOne({ select: ["id"], where: { slug: { $eqi: slug } } });
     if (clash) reject(`The slug "${slug}" is already used by a ${LABEL[other]}`);
   }

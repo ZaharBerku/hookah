@@ -48,12 +48,26 @@ describe("bong height middleware", () => {
     assert.deepEqual(await run("create", { heightCm: 25 }), { heightCm: 25, height: "from21to35" });
   });
 
+  test("a string of digits is stored as a number with its range", async () => {
+    assert.deepEqual(await run("create", { heightCm: "25" }), { heightCm: 25, height: "from21to35" });
+  });
+
+  for (const heightCm of ["25.5", "abc"]) {
+    test(`${JSON.stringify(heightCm)} is left as sent and gets no range`, async () => {
+      assert.deepEqual(await run("create", { heightCm }), { heightCm, height: null });
+    });
+  }
+
   test("clearing the centimetres clears the range", async () => {
     assert.deepEqual(await run("update", { heightCm: null }), { heightCm: null, height: null });
   });
 
   test("a range sent without centimetres is dropped", async () => {
     assert.deepEqual(await run("update", { height: "from36" }), {});
+  });
+
+  test("undefined centimetres count as absent", async () => {
+    assert.deepEqual(await run("update", { heightCm: undefined, height: "from36" }), { heightCm: undefined });
   });
 
   test("a range sent with centimetres is overwritten", async () => {
@@ -79,14 +93,18 @@ describe("bong height middleware", () => {
 });
 
 describe("bong publish check", () => {
-  const check = (bong) => {
-    const row = { type: { slugType: "bonhy" }, currentProduct: { bong } };
+  const check = (bong, slugType = "bonhy") => {
+    const row = { type: { slugType }, currentProduct: { bong } };
     const strapi = { db: { query: () => ({ findMany: async () => [row] }) } };
     return assertBongFields(strapi, "document", "uk");
   };
 
   test("a material, centimetres and a range pass", async () => {
     await check({ material: "glass", heightCm: 25, height: "from21to35" });
+  });
+
+  test("other types pass without a bong", async () => {
+    await check(undefined, "hryndery");
   });
 
   test("centimetres without a range are refused", async () => {

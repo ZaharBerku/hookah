@@ -179,14 +179,28 @@ describe("bong products on PostgreSQL", { skip: SKIP_REASON }, () => {
     );
   });
 
-  test("centimetres stored without a derived range do not pass the publish check", async () => {
+  test("centimetres written as a string of digits get their range", async () => {
     const { documentId } = await createBong({ name: "Text height bong", material: "wood", heightCm: "25" });
     assert.deepEqual(await heightsOf(documentId), [
-      ["uk", 25, null],
-      ["uk", 25, null],
+      ["uk", 25, "from21to35"],
+      ["uk", 25, "from21to35"],
     ]);
 
-    const draft = await createProduct("Text height product", { bong: documentId });
+    await updateBong(documentId, { heightCm: "40" });
+    assert.deepEqual(await heightsOf(documentId), [
+      ["uk", 40, "from36"],
+      ["uk", 40, "from36"],
+    ]);
+  });
+
+  test("a bong without a height range does not pass the publish check", async () => {
+    const { documentId } = await createBong({ name: "Rangeless bong", material: "wood" });
+    assert.deepEqual(await heightsOf(documentId), [
+      ["uk", null, null],
+      ["uk", null, null],
+    ]);
+
+    const draft = await createProduct("Rangeless product", { bong: documentId });
     await assert.rejects(products().publish({ documentId: draft.documentId, locale: "uk" }), refused);
     assert.deepEqual(await publishedRows(draft.documentId), []);
   });

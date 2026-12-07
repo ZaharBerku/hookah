@@ -20,8 +20,7 @@ const ERRORS = {
   publishFailed: "PUBLISH_FAILED",
 };
 
-// Settings on either side (missing URL or secret, a storefront without its secret, a wrong secret)
-// wait for the next change or restart; anything else is retried.
+// Settings errors on either side wait for the next change or the longest delay.
 const RETRYABLE = new Set([ERRORS.badStatus, ERRORS.timeout, ERRORS.unreachable, ERRORS.publishFailed]);
 const RETRY_DELAYS_MS = [5_000, 15_000, 45_000, 120_000, 300_000];
 const SETTLE_DELAY_MS = 90_000;
@@ -133,12 +132,8 @@ const refreshStorefront = async (strapi, { reason, body } = {}) => {
 };
 
 /**
- * Publishes catalog changes and delivers what is pending to the storefront. A publication and its
- * pending scope commit together, so neither a failed delivery nor a restart loses it: the pending
- * refresh is delivered again on a bounded backoff, with the next change, or by the next look at the
- * table, which every running notifier takes on its own, until the storefront acknowledges it. One
- * pass at a time, each with bounded work; changes that arrive meanwhile merge into one follow-up,
- * so every caller is covered by a delivery requested after its own call.
+ * Publishes catalog changes and redelivers pending publications until the storefront acknowledges
+ * them. Changes that arrive during a pass merge into one follow-up that covers every caller.
  */
 const createStorefrontNotifier = ({
   publish,
@@ -243,8 +238,6 @@ const createStorefrontNotifier = ({
     return { result, more: more || Boolean(pending.more) };
   };
 
-  // Failures back off, settings errors wait the longest delay, leftover work goes next, and an
-  // idle notifier looks again for work another process left.
   const scheduleNext = ({ result, retry, more }) => {
     if (retry || (!result.ok && RETRYABLE.has(result.error))) schedule(backoff(), { retry: true });
     else if (!result.ok) schedule(retryDelaysMs.at(-1));
@@ -344,12 +337,7 @@ const notifierFor = (strapi) => {
   return notifier;
 };
 
-/**
- * Publishes a catalog change and asks the storefront to refresh the affected pages. `products`
- * scopes the change to those products, their listings and their sibling variants; a change the
- * catalog state cannot scope is a full refresh. Resolves with the delivery outcome that covers this
- * call and never rejects.
- */
+/** Publishes a catalog change and resolves, never rejecting, with the delivery that covers it. */
 const notifyStorefront = (strapi, { reason, ...change } = {}) =>
   notifierFor(strapi).notify(change.all ? { all: true } : change, reason);
 

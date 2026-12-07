@@ -127,17 +127,13 @@ const publishNextIntent = (strapi) =>
     return true;
   });
 
-/** Publishes up to `INTENTS_PER_PASS` recorded intents and resolves with how many it published. */
 const publishIntents = async (strapi) => {
   let published = 0;
   while (published < INTENTS_PER_PASS && (await publishNextIntent(strapi))) published += 1;
   return published;
 };
 
-/**
- * Publishes the intents an order's stock moves left, waiting a bounded time for a worker that is
- * publishing them already. Resolves with how many it published.
- */
+// Waits a bounded time for a worker that is publishing the same intents already.
 const publishOrderIntents = (strapi, orderId) =>
   transaction(
     strapi,
@@ -179,10 +175,6 @@ const compact = (strapi) =>
       .delete();
   });
 
-/**
- * The oldest publications not yet acknowledged, at most `MAX_ROWS` of them: their union, the latest
- * history and its highest revision. `more` tells that others wait.
- */
 const loadPending = async (strapi) => {
   const read = () =>
     strapi.db.connection(TABLE).whereNotNull("revision").orderBy("id").limit(MAX_ROWS + 1);

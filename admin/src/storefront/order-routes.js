@@ -11,11 +11,7 @@ const BUSY_ERROR_CODES = new Set(["55P03", "57014", "40P01"]);
 const readSecret = (strapi) =>
   String(strapi.config.get("storefront.revalidateSecret", "") || "").trim();
 
-/**
- * Content API route for the storefront that accepted an order, authenticated with the shared refresh
- * secret: it publishes the stock moves the order left waiting and answers with the publication state
- * that covers them, without a publication of its own.
- */
+// Publishes the stock moves an order left waiting and answers with the state that covers them.
 const registerStorefrontOrderRoutes = (strapi) => {
   strapi.server.routes({
     type: "content-api",

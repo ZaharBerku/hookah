@@ -732,7 +732,10 @@ test("a fresh product path lookup checks the publication state a worker has not 
   world.hold();
   await world.publish({ all: true });
   assert.deepEqual(await lookup(), { path: old, current: true });
-  assert.deepEqual(await lookup({ fresh: true }), { path: old, current: false });
+  assert.deepEqual(await lookup({ fresh: true }), {
+    path: old,
+    current: false
+  });
   world.release();
   await world.settled();
 });
@@ -779,7 +782,10 @@ const splitListWorld = ({ headTotal, tailTotal }) => {
     }
     const head = JSON.stringify(variables.filters).includes('"not"');
     const total = head ? headTotal : tailTotal;
-    const count = Math.max(0, Math.min(variables.limit, total - variables.start));
+    const count = Math.max(
+      0,
+      Math.min(variables.limit, total - variables.start)
+    );
     return {
       data: {
         products: {
@@ -788,7 +794,9 @@ const splitListWorld = ({ headTotal, tailTotal }) => {
           ),
           meta: { pagination: { total } }
         },
-        counted: { meta: { pagination: { total: head ? tailTotal : headTotal } } }
+        counted: {
+          meta: { pagination: { total: head ? tailTotal : headTotal } }
+        }
       }
     };
   };
@@ -810,7 +818,11 @@ const visitList = async (world, worker, input) => {
 test("a split list page past its in-stock part is stored and served while the source fails", async () => {
   console.error = () => {};
   const world = splitListWorld({ headTotal: 24, tailTotal: 48 });
-  const third = { locale: "uk", category: "hookah", searchParams: { page: "3" } };
+  const third = {
+    locale: "uk",
+    category: "hookah",
+    searchParams: { page: "3" }
+  };
   assert.deepEqual(await visitList(world, world.worker(), third), {
     products: 24,
     sourceReads: 2
@@ -822,13 +834,21 @@ test("a split list page past its in-stock part is stored and served while the so
   world.strapi.raw = null;
   world.strapi.answer = () => new TypeError("fetch failed");
   await world.publish({ products: [cola] });
-  assert.deepEqual((await visitList(world, world.worker(), third)).products, 24);
+  assert.deepEqual(
+    (await visitList(world, world.worker(), third)).products,
+    24
+  );
 });
 
 test("a brand with only shafts or sold-out products is stored; an empty list or a page past the end is not", async () => {
   console.error = () => {};
   const soldOut = splitListWorld({ headTotal: 0, tailTotal: 5 });
-  const brand = { locale: "uk", category: "hookah", brandSlug: "karma", searchParams: {} };
+  const brand = {
+    locale: "uk",
+    category: "hookah",
+    brandSlug: "karma",
+    searchParams: {}
+  };
   await visitList(soldOut, soldOut.worker(), brand);
   assert.deepEqual(await visitList(soldOut, soldOut.worker(), brand), {
     products: 5,
@@ -840,7 +860,10 @@ test("a brand with only shafts or sold-out products is stored; an empty list or 
   assert.equal((await visitList(soldOut, soldOut.worker(), brand)).products, 5);
 
   const empty = splitListWorld({ headTotal: 0, tailTotal: 0 });
-  await visitList(empty, empty.worker(), { ...brand, brandSlug: "no-such-brand" });
+  await visitList(empty, empty.worker(), {
+    ...brand,
+    brandSlug: "no-such-brand"
+  });
   assert.equal(empty.entries().length, 0);
 
   for (const [totals, page] of [
@@ -915,7 +938,13 @@ test("lists filtered from the URL rarely displace each other in their bounded sl
   const filters = [];
   for (const locale of ["uk", "ru"]) {
     for (let brand = 0; brand < 30; brand++) {
-      for (const range of ["0,200", "200,400", "400,700", "700,1200", "1200,5000"]) {
+      for (const range of [
+        "0,200",
+        "200,400",
+        "400,700",
+        "700,1200",
+        "1200,5000"
+      ]) {
         filters.push({ locale, brand: `brand-${brand}`, range });
       }
     }
@@ -1270,7 +1299,9 @@ test("a page that also reads a list is stored when a publication during its rend
       await sleep(120);
       await a.reader.confirmCatalogRender();
     });
-  const order = await render({ products: [{ odId: 444, compositeId: "444-x" }] });
+  const order = await render({
+    products: [{ odId: 444, compositeId: "444-x" }]
+  });
   assert.equal(order.error, undefined);
   assert.equal(order.store.revalidate, undefined);
   const full = await render({ all: true });
@@ -1340,7 +1371,9 @@ test("a missing product is stored as such for minutes unless the CMS withdrew it
       variables: { compositeId: "446-new" },
       ...a.server.productReadSettings("uk", "446-new")
     });
-    world.catalog.publish({ products: [{ odId: 446, compositeId: "446-new" }] });
+    world.catalog.publish({
+      products: [{ odId: 446, compositeId: "446-new" }]
+    });
     world.strapi.answer = () => ({ name: "New" });
     await a.reader.catalogNotFound("uk:446-new");
   });
@@ -1401,7 +1434,9 @@ test("reloads of a large answer take turns between two sets of parts instead of 
   const first = held();
   for (version = 1; version <= 4; version++) {
     await world.publish(
-      { products: [{ odId: 900 + version, compositeId: `${900 + version}-x` }] },
+      {
+        products: [{ odId: 900 + version, compositeId: `${900 + version}-x` }]
+      },
       a
     );
     await brands(a);

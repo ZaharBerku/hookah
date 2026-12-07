@@ -733,7 +733,10 @@ test("a redirect is permanent only when a lookup against the CMS state confirms 
       307,
       TOBACCO
     ],
-    [() => Response.json({ path: ["hookah", "karma", "443-cola"], current: true })]
+    [
+      () =>
+        Response.json({ path: ["hookah", "karma", "443-cola"], current: true })
+    ]
   ];
   for (const [fresh, status, location] of cases) {
     const { request } = setUpMiddleware(t, (url) =>

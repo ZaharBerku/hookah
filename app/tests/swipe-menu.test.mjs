@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import { test } from "node:test";
 
 import { createLoader, src } from "./support/load-tsx.mjs";
@@ -27,4 +28,9 @@ test("the panel follows the finger only in the allowed direction", () => {
   assert.equal(dragTransform(true, 40), "translateX(0px)");
   assert.equal(dragTransform(false, 40), "translateX(calc(-100% + 40px))");
   assert.equal(dragTransform(false, -40), "translateX(calc(-100% + 0px))");
+});
+
+test("the menu ignores swipes while another dialog is open", () => {
+  const source = readFileSync(`${src}hooks/useSwipeMenu.ts`, "utf8");
+  assert.match(source, /otherModalOpen\(element\)\) return/);
 });

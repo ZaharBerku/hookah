@@ -22,6 +22,11 @@ export const dragTransform = (open: boolean, dx: number) =>
     ? `translateX(${Math.min(0, dx)}px)`
     : `translateX(calc(-100% + ${Math.max(0, dx)}px))`;
 
+const otherModalOpen = (panel: HTMLElement) =>
+  Array.from(document.querySelectorAll('[aria-modal="true"]')).some(
+    (modal) => modal !== panel && modal.getClientRects().length > 0
+  );
+
 export const useSwipeMenu = (
   panel: RefObject<HTMLElement>,
   open: boolean,
@@ -47,6 +52,7 @@ export const useSwipeMenu = (
 
     const onStart = (event: TouchEvent) => {
       if (event.touches.length !== 1 || window.innerWidth >= 768) return;
+      if (otherModalOpen(element)) return;
       const touch = event.touches[0];
       const fromEdge = !openRef.current && touch.clientX <= EDGE_ZONE;
       const onPanel = openRef.current && element.contains(event.target as Node);

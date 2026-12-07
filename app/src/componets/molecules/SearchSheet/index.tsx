@@ -74,7 +74,11 @@ const SearchSheet = () => {
 
   const handleSubmit = (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
-    inputRef.current?.blur();
+    const input = inputRef.current;
+    input?.blur();
+    input
+      ?.closest<HTMLElement>('[role="dialog"]')
+      ?.focus({ preventScroll: true });
   };
 
   const clearRecent = () => {

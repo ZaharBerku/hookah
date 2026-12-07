@@ -56,12 +56,17 @@ const TEXTLESS_TYPE_BRANDS = new Set([
   "accessory/chasha/hlyniani/2x2-hookah"
 ]);
 const COAL_BRAND_TYPES = {
+  avalon: "kokosove",
   coaleco: "kokosove",
+  cocobration: "kokosove",
+  cocotime: "kokosove",
   escobar: "kokosove",
   garden: "kokosove",
   gorilla: "kokosove",
   gresco: "gorihove",
   ignis: "kokosove",
+  mind: "gorihove",
+  panda: "kokosove",
   phoenix: "kokosove",
   "tom-coco-gold": "kokosove",
   unity: "kokosove",

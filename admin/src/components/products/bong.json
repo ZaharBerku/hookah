@@ -1,0 +1,15 @@
+{
+  "collectionName": "components_products_bongs",
+  "info": {
+    "displayName": "bong",
+    "description": ""
+  },
+  "options": {},
+  "attributes": {
+    "bong": {
+      "type": "relation",
+      "relation": "oneToOne",
+      "target": "api::bong.bong"
+    }
+  }
+}

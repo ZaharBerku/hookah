@@ -676,28 +676,68 @@ export interface ApiBongBong extends Struct.CollectionTypeSchema {
     createdAt: Schema.Attribute.DateTime;
     createdBy: Schema.Attribute.Relation<'oneToOne', 'admin::user'> &
       Schema.Attribute.Private;
+    diameterMm: Schema.Attribute.Integer &
+      Schema.Attribute.SetPluginOptions<{
+        i18n: {
+          localized: false;
+        };
+      }> &
+      Schema.Attribute.SetMinMax<
+        {
+          min: 1;
+        },
+        number
+      >;
     height: Schema.Attribute.Enumeration<['from36', 'to20', 'from21to35']> &
       Schema.Attribute.SetPluginOptions<{
         i18n: {
           localized: false;
         };
-      }> &
-      Schema.Attribute.DefaultTo<'from36'>;
-    locale: Schema.Attribute.String;
-    localizations: Schema.Attribute.Relation<'oneToMany', 'api::bong.bong'>;
-    material: Schema.Attribute.Enumeration<
-      ['acrylic', 'glass', 'silicone', 'ceramics']
-    > &
+      }>;
+    heightCm: Schema.Attribute.Integer &
       Schema.Attribute.SetPluginOptions<{
         i18n: {
           localized: false;
         };
       }> &
-      Schema.Attribute.DefaultTo<'acrylic'>;
+      Schema.Attribute.SetMinMax<
+        {
+          min: 1;
+        },
+        number
+      >;
+    iceNotches: Schema.Attribute.Boolean &
+      Schema.Attribute.SetPluginOptions<{
+        i18n: {
+          localized: false;
+        };
+      }>;
+    jointSize: Schema.Attribute.Enumeration<['j14', 'j18', 'j29', 'other']> &
+      Schema.Attribute.SetPluginOptions<{
+        i18n: {
+          localized: false;
+        };
+      }>;
+    locale: Schema.Attribute.String;
+    localizations: Schema.Attribute.Relation<'oneToMany', 'api::bong.bong'>;
+    material: Schema.Attribute.Enumeration<
+      ['acrylic', 'glass', 'silicone', 'ceramics', 'metal', 'wood', 'plastic']
+    > &
+      Schema.Attribute.SetPluginOptions<{
+        i18n: {
+          localized: false;
+        };
+      }>;
     name: Schema.Attribute.String &
       Schema.Attribute.SetPluginOptions<{
         i18n: {
           localized: true;
+        };
+      }>;
+    parts: Schema.Attribute.Enumeration<['p2', 'p3', 'p4']> &
+      Schema.Attribute.SetPluginOptions<{
+        i18n: {
+          localized: false;
         };
       }>;
     percolator: Schema.Attribute.Boolean &
@@ -1541,6 +1581,7 @@ export interface ApiProductProduct extends Struct.CollectionTypeSchema {
         'products.tobacco',
         'products.coal',
         'products.accessory',
+        'products.bong',
       ]
     > &
       Schema.Attribute.Required &

@@ -25,6 +25,11 @@
       "type": "relation",
       "relation": "oneToOne",
       "target": "api::accessory.accessory"
+    },
+    "bong": {
+      "type": "relation",
+      "relation": "oneToOne",
+      "target": "api::bong.bong"
     }
   }
 }

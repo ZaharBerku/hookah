@@ -36,6 +36,7 @@ export interface CompanionPick extends Struct.ComponentSchema {
       Schema.Attribute.CustomField<
         'global::document-picker',
         {
+          context: 'companion';
           target: 'api::product.product';
         }
       >;
@@ -138,6 +139,17 @@ export interface ProductsAccessoryType extends Struct.ComponentSchema {
   };
 }
 
+export interface ProductsBong extends Struct.ComponentSchema {
+  collectionName: 'components_products_bongs';
+  info: {
+    description: '';
+    displayName: 'bong';
+  };
+  attributes: {
+    bong: Schema.Attribute.Relation<'oneToOne', 'api::bong.bong'>;
+  };
+}
+
 export interface ProductsCoal extends Struct.ComponentSchema {
   collectionName: 'components_products_coals';
   info: {
@@ -160,6 +172,7 @@ export interface ProductsHookah extends Struct.ComponentSchema {
       'oneToOne',
       'api::accessory.accessory'
     >;
+    bong: Schema.Attribute.Relation<'oneToOne', 'api::bong.bong'>;
     coal: Schema.Attribute.Relation<'oneToOne', 'api::coal.coal'>;
     hookah: Schema.Attribute.Relation<'oneToOne', 'api::hookah.hookah'>;
     tobacco: Schema.Attribute.Relation<'oneToOne', 'api::tobacco.tobacco'>;
@@ -201,6 +214,7 @@ declare module '@strapi/strapi' {
       'filters.filter': FiltersFilter;
       'products.accessory': ProductsAccessory;
       'products.accessory-type': ProductsAccessoryType;
+      'products.bong': ProductsBong;
       'products.coal': ProductsCoal;
       'products.hookah': ProductsHookah;
       'products.tobacco': ProductsTobacco;

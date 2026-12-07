@@ -192,14 +192,18 @@ export const buildListFilters = ({
   brandSlug,
   defaultFilter,
   urlFilters
-}: ListFiltersInput): ListFilters => ({
-  category: { name: { eq: category } },
-  type: { slugType: { eq: type } },
-  ...(subtype ? { subtype: { slug: { eq: subtype } } } : {}),
-  ...(brandSlug ? { brand: { slug: { eq: brandSlug } } } : {}),
-  ...defaultFilter,
-  ...urlFilters
-});
+}: ListFiltersInput): ListFilters => {
+  const filters: ListFilters = {
+    category: { name: { eq: category } },
+    type: { slugType: { eq: type } },
+    ...(subtype ? { subtype: { slug: { eq: subtype } } } : {}),
+    ...(brandSlug ? { brand: { slug: { eq: brandSlug } } } : {}),
+    ...defaultFilter,
+    ...urlFilters
+  };
+  if (subtype) filters.subtype = { slug: { eq: subtype } };
+  return filters;
+};
 
 export const listKey = (
   locale: string,

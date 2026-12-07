@@ -225,6 +225,12 @@
       "target": "api::type.type",
       "inversedBy": "products"
     },
+    "subtype": {
+      "type": "relation",
+      "relation": "manyToOne",
+      "target": "api::subtype.subtype",
+      "inversedBy": "products"
+    },
     "country": {
       "pluginOptions": {
         "i18n": {

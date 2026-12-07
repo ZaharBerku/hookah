@@ -1569,6 +1569,7 @@ export interface ApiProductProduct extends Struct.CollectionTypeSchema {
           localized: false;
         };
       }>;
+    subtype: Schema.Attribute.Relation<'manyToOne', 'api::subtype.subtype'>;
     type: Schema.Attribute.Relation<'manyToOne', 'api::type.type'>;
     updatedAt: Schema.Attribute.DateTime;
     updatedBy: Schema.Attribute.Relation<'oneToOne', 'admin::user'> &
@@ -1650,6 +1651,54 @@ export interface ApiSaucerSaucer extends Struct.CollectionTypeSchema {
       Schema.Attribute.DefaultTo<'stainless_steel'>;
     name: Schema.Attribute.String;
     publishedAt: Schema.Attribute.DateTime;
+    updatedAt: Schema.Attribute.DateTime;
+    updatedBy: Schema.Attribute.Relation<'oneToOne', 'admin::user'> &
+      Schema.Attribute.Private;
+  };
+}
+
+export interface ApiSubtypeSubtype extends Struct.CollectionTypeSchema {
+  collectionName: 'subtypes';
+  info: {
+    description: '';
+    displayName: 'subtype';
+    pluralName: 'subtypes';
+    singularName: 'subtype';
+  };
+  options: {
+    draftAndPublish: true;
+  };
+  pluginOptions: {
+    i18n: {
+      localized: true;
+    };
+  };
+  attributes: {
+    createdAt: Schema.Attribute.DateTime;
+    createdBy: Schema.Attribute.Relation<'oneToOne', 'admin::user'> &
+      Schema.Attribute.Private;
+    locale: Schema.Attribute.String;
+    localizations: Schema.Attribute.Relation<
+      'oneToMany',
+      'api::subtype.subtype'
+    >;
+    name: Schema.Attribute.String &
+      Schema.Attribute.Required &
+      Schema.Attribute.SetPluginOptions<{
+        i18n: {
+          localized: true;
+        };
+      }>;
+    products: Schema.Attribute.Relation<'oneToMany', 'api::product.product'>;
+    publishedAt: Schema.Attribute.DateTime;
+    slug: Schema.Attribute.String &
+      Schema.Attribute.Required &
+      Schema.Attribute.SetPluginOptions<{
+        i18n: {
+          localized: false;
+        };
+      }>;
+    type: Schema.Attribute.Relation<'manyToOne', 'api::type.type'>;
     updatedAt: Schema.Attribute.DateTime;
     updatedBy: Schema.Attribute.Relation<'oneToOne', 'admin::user'> &
       Schema.Attribute.Private;
@@ -2427,6 +2476,7 @@ declare module '@strapi/strapi' {
       'api::product.product': ApiProductProduct;
       'api::promocode.promocode': ApiPromocodePromocode;
       'api::saucer.saucer': ApiSaucerSaucer;
+      'api::subtype.subtype': ApiSubtypeSubtype;
       'api::taste.taste': ApiTasteTaste;
       'api::tobacco.tobacco': ApiTobaccoTobacco;
       'api::tong.tong': ApiTongTong;

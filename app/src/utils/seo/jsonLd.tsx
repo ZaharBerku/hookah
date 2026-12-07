@@ -3,7 +3,7 @@ import {
   shippingServiceJsonLd
 } from "./storePolicies";
 
-const SITE_URL = "https://hookahstore.com.ua";
+export const SITE_URL = "https://hookahstore.com.ua";
 
 export const serializeJsonLd = (data: unknown) =>
   JSON.stringify(data).replace(/</g, "\\u003c");

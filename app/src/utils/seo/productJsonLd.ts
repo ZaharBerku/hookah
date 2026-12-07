@@ -1,7 +1,10 @@
 import { calculeteAmountWithDiscount } from "@/utils/helpers/calculeteAmountWithDiscount";
 import { isInStock } from "@/utils/helpers/stock";
 import { parseOdId } from "@/utils/seo/productRoute";
-import { offerReturnPolicyJsonLd } from "@/utils/seo/storePolicies";
+import {
+  nonReturnablePolicyJsonLd,
+  offerReturnPolicyJsonLd
+} from "@/utils/seo/storePolicies";
 
 interface ProductJsonLdInput {
   product: {
@@ -18,6 +21,7 @@ interface ProductJsonLdInput {
   brandName?: string;
   url: string;
   weight?: number;
+  returnable?: boolean;
 }
 
 export function buildProductJsonLd({
@@ -28,7 +32,8 @@ export function buildProductJsonLd({
   image,
   brandName,
   url,
-  weight
+  weight,
+  returnable = true
 }: ProductJsonLdInput) {
   const odId = parseOdId(product.compositeId);
 
@@ -61,7 +66,9 @@ export function buildProductJsonLd({
         ? "https://schema.org/InStock"
         : "https://schema.org/OutOfStock",
       url,
-      hasMerchantReturnPolicy: offerReturnPolicyJsonLd(locale)
+      hasMerchantReturnPolicy: returnable
+        ? offerReturnPolicyJsonLd(locale)
+        : nonReturnablePolicyJsonLd()
     },
     additionalProperty: product.details?.map(({ key, value }) => ({
       "@type": "PropertyValue",

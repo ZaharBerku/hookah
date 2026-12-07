@@ -11,6 +11,16 @@ const days = (minValue: number, maxValue: number) => ({
   unitCode: "DAY"
 });
 
+export const NON_RETURNABLE_ACCESSORY_TYPES = new Set([
+  "personalni-mundshtuki"
+]);
+
+export const nonReturnablePolicyJsonLd = () => ({
+  "@type": "MerchantReturnPolicy",
+  applicableCountry: COUNTRY,
+  returnPolicyCategory: `${SCHEMA}/MerchantReturnNotPermitted`
+});
+
 export const offerReturnPolicyJsonLd = (locale: string) => ({
   "@type": "MerchantReturnPolicy",
   applicableCountry: COUNTRY,

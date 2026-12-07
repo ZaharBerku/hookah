@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { test } from "node:test";
 
@@ -127,4 +128,31 @@ test("the return policy links the returns page of the page locale without a base
   } finally {
     if (saved !== undefined) process.env.NEXT_PUBLIC_BASE_URL = saved;
   }
+});
+
+test("non-returnable products publish a no-returns policy without a window", () => {
+  const { offers } = build({ returnable: false });
+  assert.deepEqual(offers.hasMerchantReturnPolicy, {
+    "@type": "MerchantReturnPolicy",
+    applicableCountry: "UA",
+    returnPolicyCategory: "https://schema.org/MerchantReturnNotPermitted"
+  });
+});
+
+test("personal mouthpiece pages mark their products as non-returnable", () => {
+  const page = readFileSync(
+    resolve(
+      src,
+      "app/[locale]/accessory/[type]/[brand]/[accessoryId]/page.tsx"
+    ),
+    "utf8"
+  );
+  assert.match(
+    page,
+    /returnable: !NON_RETURNABLE_ACCESSORY_TYPES\.has\(path\[1\]\)/
+  );
+  const { NON_RETURNABLE_ACCESSORY_TYPES } = load(
+    resolve(src, "utils/seo/storePolicies.ts")
+  );
+  assert.ok(NON_RETURNABLE_ACCESSORY_TYPES.has("personalni-mundshtuki"));
 });

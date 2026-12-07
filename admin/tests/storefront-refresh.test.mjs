@@ -1376,6 +1376,74 @@ describe("storefront refresh in a running Strapi", () => {
     });
   });
 
+  describe("bong entries and filter records", () => {
+    const ENTRIES = [
+      ["api::bong.bong", { name: "Refresh bong", material: "glass", heightCm: 25 }, { material: "metal" }],
+      ["api::filter.filter", { page: "bong", filter: { brand: true } }, { filter: { brand: false } }],
+    ];
+
+    // The storefront is told about a full publication, and nothing stays pending once it answers.
+    const delivers = async (count, operation) => {
+      await settled();
+      stub.reset();
+      const before = await readCatalogState(strapi);
+      const result = await operation();
+      await settled();
+      const after = await readCatalogState(strapi);
+      assert.equal(after.revision - before.revision, count);
+      assert.deepEqual(
+        stub.requests.map(({ body }) => body),
+        count ? [{ revision: after.revision, epoch: after.epoch, all: true }] : []
+      );
+      assert.equal(await loadPending(strapi), null);
+      return result;
+    };
+
+    for (const [uid, data, edit] of ENTRIES) {
+      test(`${uid}: publications, withdrawals and deletions of live entries refresh, drafts do not`, async () => {
+        const documents = strapi.documents(uid);
+        const { documentId } = await delivers(0, () => documents.create({ locale: "uk", data }));
+        const ref = { documentId, locale: "uk" };
+        await delivers(1, () => documents.publish(ref));
+        await delivers(0, () => documents.update({ ...ref, data: edit }));
+        await delivers(0, () =>
+          assert.rejects(
+            strapi.db.transaction(async () => {
+              await documents.publish(ref);
+              throw new Error("undo the publication");
+            }),
+            /undo the publication/
+          )
+        );
+        await delivers(1, () => documents.update({ ...ref, status: "published", data: edit }));
+        await delivers(1, () => documents.unpublish(ref));
+        await delivers(0, () => documents.delete(ref));
+        const live = await delivers(1, () => documents.create({ locale: "uk", status: "published", data }));
+        await delivers(1, () => documents.delete({ documentId: live.documentId, locale: "uk" }));
+      });
+
+      test(`${uid}: a publication the storefront missed stays pending until it is delivered`, async () => {
+        await settled();
+        stub.status(502);
+        const created = await strapi.documents(uid).create({ locale: "uk", status: "published", data });
+        await settled();
+        const pending = await loadPending(strapi);
+        const state = await readCatalogState(strapi);
+        assert.deepEqual(
+          { revision: pending?.revision, scope: pending?.scope },
+          { revision: state.revision, scope: { all: true } }
+        );
+        stub.reset();
+        assert.equal((await deliverStorefront(strapi, { reason: "a retry" })).ok, true);
+        assert.deepEqual(stub.requests.map(({ body }) => body), [
+          { revision: state.revision, epoch: state.epoch, all: true },
+        ]);
+        assert.equal(await loadPending(strapi), null);
+        await strapi.documents(uid).delete({ documentId: created.documentId, locale: "uk" });
+      });
+    }
+  });
+
   describe("order status changes", () => {
     const orderOf = async (quantity = 1) => {
       const coal = await f.catalog.coal();

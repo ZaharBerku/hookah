@@ -87,7 +87,7 @@ const pathOf = ({ compositeId, category, type, brand }) => {
   const name = category?.data?.attributes?.name;
   const slug = brand?.data?.attributes?.slug;
   if (!slug || !compositeId) return;
-  if (name === "accessory" || name === "coal") {
+  if (name === "accessory" || name === "coal" || name === "bong") {
     const slugType = type?.data?.attributes?.slugType;
     if (slugType) return [name, slugType, slug, compositeId];
   }
@@ -275,6 +275,81 @@ const createCatalog = (strapi) => {
   };
 
   return { add, seed, setUp, records: () => records };
+};
+
+// A bong of type bonhy routes like accessories and coal; a category the storefront does not know
+// gets no route even with a type and a brand.
+const BONG_ROUTE = ["bong", "bonhy", "storm-hookah", "930-glass"];
+const BONG_SEGMENTS = ["930-glass", "930-old", "931-pipe"];
+
+const addBongCatalog = async (strapi) => {
+  const documents = (kind) => strapi.documents(`api::${kind}.${kind}`);
+  const published = async (kind, data) =>
+    (await documents(kind).create({ status: "published", data })).documentId;
+  const translated = async (kind, data) => {
+    const documentId = (await documents(kind).create({ locale: "uk", status: "published", data }))
+      .documentId;
+    await documents(kind).update({ documentId, locale: "ru", status: "published", data });
+    return documentId;
+  };
+  const image = await createTestImage(strapi);
+  const bong = await published("category", { name: "bong" });
+  const pipe = await published("category", { name: "pipe" });
+  const brand = await published("brand", { name: "Storm Hookah", slug: "storm-hookah" });
+  const bonhy = await translated("type", { name: "Bongs", slug: "bonhy", categories: [bong] });
+  const pipes = await translated("type", { name: "Pipes", slug: "pipes", categories: [pipe] });
+  const entry = await translated("bong", { name: "Glass bong", material: "glass", heightCm: 25 });
+  const add = async (compositeId, odId, shape) => {
+    const data = (name) => ({
+      name,
+      slug: `${compositeId}-${name.length}`,
+      price: 120,
+      numberOf: 2,
+      likes: 0,
+      previewImage: image.id,
+      brand,
+      ...shape,
+    });
+    const { documentId } = await documents("product").create({
+      locale: "uk",
+      status: "published",
+      data: data(`Bong route ${compositeId}`),
+    });
+    await documents("product").update({
+      documentId,
+      locale: "ru",
+      status: "published",
+      data: data(`Bong route translation ${compositeId}`),
+    });
+    await strapi.db
+      .connection("products")
+      .where({ document_id: documentId })
+      .update({ composite_id: compositeId, od_id: odId });
+    return documentId;
+  };
+  return {
+    bong: await add("930-glass", 930, {
+      category: bong,
+      type: bonhy,
+      product: [{ __component: "products.bong", bong: entry }],
+      currentProduct: { bong: entry },
+    }),
+    pipe: await add("931-pipe", 931, {
+      category: pipe,
+      type: pipes,
+      product: [{ __component: "products.accessory" }],
+    }),
+  };
+};
+
+const assertBongRoutes = async (app, token) => {
+  const route = { compositeId: "930-glass", number: 930, path: BONG_ROUTE };
+  for (const locale of ["uk", "ru"]) {
+    assert.deepEqual(await lookup(app, token, locale, "930-glass"), { exact: route, byNumber: route });
+    assert.deepEqual(await resolve(app, token, locale, "930-old"), { match: "number", ...route });
+    assert.deepEqual(await lookup(app, token, locale, "931-pipe"), { exact: null, byNumber: null });
+  }
+  await assertRoutesMatchFullIndex(app, token, BONG_SEGMENTS);
 };
 
 const routeRows = async (db) =>
@@ -1827,6 +1902,28 @@ describe("product routes on Strapi 5 and PostgreSQL", { skip: SKIP_REASON }, () 
     assert.deepEqual(await syncTriggers(db), SYNCED_TABLES);
     assert.ok((await enabledTriggers(db)).every(({ enabled }) => enabled === "O"));
   });
+
+  test("a published bong gets the four-segment route in both locales and keeps it through a rebuild", async () => {
+    const strapi = app.strapi;
+    const { bong } = await addBongCatalog(strapi);
+    await assertBongRoutes(app, token);
+    const stored = (await routeRows(strapi.db.connection))
+      .filter((row) => row.composite_id.startsWith("93"))
+      .map(({ locale, composite_id, od_id, path }) => ({ locale, composite_id, od_id, path }));
+    assert.deepEqual(stored, [
+      { locale: "ru", composite_id: "930-glass", od_id: 930, path: BONG_ROUTE },
+      { locale: "uk", composite_id: "930-glass", od_id: 930, path: BONG_ROUTE },
+    ]);
+
+    await strapi.db.connection(routes.ROUTES).where({ composite_id: "930-glass" }).delete();
+    assert.equal(await routes.installProductRoutes(strapi), true);
+    await assertBongRoutes(app, token);
+
+    await strapi.documents(PRODUCT_UID).unpublish({ documentId: bong, locale: "uk" });
+    for (const locale of ["uk", "ru"]) {
+      assert.deepEqual(await lookup(app, token, locale, "930-glass"), { exact: null, byNumber: null });
+    }
+  });
 });
 
 const dropDatabase = async (url) => {
@@ -2213,5 +2310,10 @@ describe("product routes on SQLite", () => {
       compositeId: "77-000",
     });
     assert.equal(denied.body.data?.productRoute ?? null, null);
+  });
+
+  test("a published bong gets the four-segment route in both locales", async () => {
+    await addBongCatalog(app.strapi);
+    await assertBongRoutes(app, token);
   });
 });

@@ -5,7 +5,7 @@ const { PRODUCT } = require("../compatibility/rules");
 const { canonicalRouteProblem, readCanonicalRoutes, routePopulate } = require("../compatibility/canonical-route");
 const { COMPANIONS, MAX_COMPANIONS, productKind } = require("./kind");
 
-const routeCategories = new Set(["accessory", "hookah", "coal", "tobacco"]);
+const routeCategories = new Set(["accessory", "hookah", "coal", "tobacco", "bong"]);
 const routable = (product) => routeCategories.has(product?.category?.name);
 
 async function sourceKind(strapi, compositeId, locale) {
@@ -124,3 +124,4 @@ module.exports = (strapi) => ({
 });
 
 module.exports.companionProducts = companionProducts;
+module.exports.routable = routable;

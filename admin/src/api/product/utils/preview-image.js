@@ -27,4 +27,4 @@ const assertPublishedPreview = async (strapi, documentId, locale) => {
   }
 };
 
-module.exports = { assertPublishedPreview };
+module.exports = { assertPublishedPreview, localeWhere };

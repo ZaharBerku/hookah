@@ -113,7 +113,8 @@
         "products.hookah",
         "products.tobacco",
         "products.coal",
-        "products.accessory"
+        "products.accessory",
+        "products.bong"
       ],
       "required": true
     },

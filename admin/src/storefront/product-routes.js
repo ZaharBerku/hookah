@@ -27,6 +27,8 @@ const READ_SCOPES = [
   "api::brand.brand.find",
   "api::type.type.find",
 ];
+const TYPED_CATEGORIES = ["accessory", "coal", "bong"];
+const BRAND_CATEGORIES = ["hookah", "tobacco"];
 const PATH_RELATIONS = [
   ["category", "name"],
   ["brand", "slug"],
@@ -103,9 +105,10 @@ const candidates = (s, where) => `
   SELECT p.id, p.${s.compositeId} AS composite_id, p.${s.odId} AS od_id,
     CASE
       WHEN nullif(p.${s.compositeId}, '') IS NULL OR nullif(brand.value, '') IS NULL THEN NULL
-      WHEN category.value IN ('accessory', 'coal') AND nullif(type.value, '') IS NOT NULL
+      WHEN category.value IN (${TYPED_CATEGORIES.map(literal).join(", ")})
+        AND nullif(type.value, '') IS NOT NULL
         THEN ARRAY[category.value, type.value, brand.value, p.${s.compositeId}]::text[]
-      WHEN category.value IN ('hookah', 'tobacco')
+      WHEN category.value IN (${BRAND_CATEGORIES.map(literal).join(", ")})
         THEN ARRAY[category.value, brand.value, p.${s.compositeId}]::text[]
     END AS path
   FROM ${s.table(s.products)} p
@@ -627,8 +630,8 @@ const routeTable = async (strapi, locale, compositeId, number) => {
 
 const pathOf = ({ compositeId, category, brand, type }) => {
   if (!compositeId || !brand) return null;
-  if (["accessory", "coal"].includes(category) && type) return [category, type, brand, compositeId];
-  if (["hookah", "tobacco"].includes(category)) return [category, brand, compositeId];
+  if (TYPED_CATEGORIES.includes(category) && type) return [category, type, brand, compositeId];
+  if (BRAND_CATEGORIES.includes(category)) return [category, brand, compositeId];
   return null;
 };
 

@@ -5,6 +5,7 @@ const {
 } = require("./api/product/utils/document-middleware");
 const { typeDocumentMiddleware } = require("./api/type/utils/document-middleware");
 const { subtypeSlugMiddleware } = require("./api/subtype/utils/document-middleware");
+const { bongHeightMiddleware } = require("./api/bong/utils/document-middleware");
 const { resolveChangeLikes } = require("./api/product/utils/likes");
 const { fillMissingStockBase } = require("./api/product/utils/stock");
 const { keepUnpublishedOrders } = require("./api/order/utils/unpublished-orders");
@@ -53,6 +54,7 @@ module.exports = {
     strapi.documents.use(productDocumentMiddleware(strapi));
     strapi.documents.use(typeDocumentMiddleware(strapi));
     strapi.documents.use(subtypeSlugMiddleware(strapi));
+    strapi.documents.use(bongHeightMiddleware(strapi));
     registerProductRouteQuery(strapi);
 
     const extensionService = strapi.plugin("graphql").service("extension");

@@ -7,6 +7,17 @@ const BRAND_UID = "api::brand.brand";
 const OTHER = { [SUBTYPE_UID]: BRAND_UID, [BRAND_UID]: SUBTYPE_UID };
 const LABEL = { [SUBTYPE_UID]: "subtype", [BRAND_UID]: "brand" };
 const ACTIONS = new Set(["create", "update", "clone"]);
+// Storefront landing pages live in the same URL segment as brand pages.
+const RESERVED_BRAND_SLUGS = [
+  "sklyani",
+  "akrylovi",
+  "sylikonovi",
+  "keramichni",
+  "do-20-sm",
+  "21-35-sm",
+  "vid-36-sm",
+  "z-perkolyatorom",
+];
 
 const reject = (message) => {
   throw new errors.ValidationError(message, { errors: [{ path: ["slug"], message, name: "ValidationError" }] });
@@ -52,6 +63,9 @@ const subtypeSlugMiddleware = (strapi) => async (context, next) => {
   if (!other || !ACTIONS.has(context.action)) return next();
   const slug = context.params.data?.slug;
   if (typeof slug === "string" && slug !== "") {
+    if (context.uid === BRAND_UID && RESERVED_BRAND_SLUGS.includes(slug.toLowerCase())) {
+      reject(`The slug "${slug}" is reserved for a catalog page`);
+    }
     const clash = await strapi.db.query(other).findOne({ select: ["id"], where: { slug: { $eqi: slug } } });
     if (clash) reject(`The slug "${slug}" is already used by a ${LABEL[other]}`);
   }
@@ -59,4 +73,4 @@ const subtypeSlugMiddleware = (strapi) => async (context, next) => {
   return next();
 };
 
-module.exports = { subtypeSlugMiddleware };
+module.exports = { RESERVED_BRAND_SLUGS, subtypeSlugMiddleware };

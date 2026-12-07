@@ -35,8 +35,7 @@
         "from36",
         "to20",
         "from21to35"
-      ],
-      "default": "from36"
+      ]
     },
     "material": {
       "pluginOptions": {
@@ -49,9 +48,11 @@
         "acrylic",
         "glass",
         "silicone",
-        "ceramics"
-      ],
-      "default": "acrylic"
+        "ceramics",
+        "metal",
+        "wood",
+        "plastic"
+      ]
     },
     "percolator": {
       "pluginOptions": {
@@ -61,6 +62,59 @@
       },
       "type": "boolean",
       "default": false
+    },
+    "heightCm": {
+      "pluginOptions": {
+        "i18n": {
+          "localized": false
+        }
+      },
+      "type": "integer",
+      "min": 1
+    },
+    "jointSize": {
+      "pluginOptions": {
+        "i18n": {
+          "localized": false
+        }
+      },
+      "type": "enumeration",
+      "enum": [
+        "j14",
+        "j18",
+        "j29",
+        "other"
+      ]
+    },
+    "iceNotches": {
+      "pluginOptions": {
+        "i18n": {
+          "localized": false
+        }
+      },
+      "type": "boolean"
+    },
+    "parts": {
+      "pluginOptions": {
+        "i18n": {
+          "localized": false
+        }
+      },
+      "type": "enumeration",
+      "enum": [
+        "p2",
+        "p3",
+        "p4"
+      ]
+    },
+    "diameterMm": {
+      "pluginOptions": {
+        "i18n": {
+          "localized": false
+        }
+      },
+      "type": "integer",
+      "min": 1
     }
   }
 }

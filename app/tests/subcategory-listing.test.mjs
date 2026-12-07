@@ -89,6 +89,7 @@ const loadListing = ({ urlFilters = {} } = {}) => {
     urlChanges,
     ProductSection,
     WrapperProductWithFilter,
+    ...stubs["@/componets/molecules"],
     ...load(resolve(src, "componets/pages/ProductsPage.tsx")),
     ...load(resolve(src, "componets/pages/BrandPage.tsx")),
     ...load(resolve(src, "lib/productList.ts"))
@@ -195,34 +196,39 @@ const subtypes = [
   { slug: "sylikonovi", name: "Силіконові" }
 ];
 
-test("bowls show sub-category tabs that filter in place above the brand links", (t) => {
+const wrapperScope = (page, WrapperProductWithFilter) =>
+  childrenOf(page).find((child) => child?.type === WrapperProductWithFilter)
+    .props.scope;
+
+test("the bowl type page has no tabs but hands sub-categories to the filter", (t) => {
   withWindow(t);
-  const { ProductsPage } = loadListing();
+  const { ProductsPage, WrapperProductWithFilter } = loadListing();
+  const props = {
+    label: "Bowls",
+    category: "accessory",
+    type: "chasha",
+    list: [brand],
+    subtypes
+  };
   const typePage = renderToStaticMarkup(
-    renderProductsPage(ProductsPage, {
-      label: "Bowls",
-      category: "accessory",
-      type: "chasha",
-      list: [brand],
-      subtypes
-    })
+    renderProductsPage(ProductsPage, props)
   );
   assert.deepEqual(hrefs(typePage), ["/accessory/chasha/yahya"]);
-  assert.deepEqual(tabs(typePage), [
-    ["Глиняні", false],
-    ["Силіконові", false]
-  ]);
-  assert.ok(typePage.indexOf("Глиняні") < typePage.indexOf("YAHYA"));
-  assert.doesNotMatch(typePage, /<img/);
+  assert.deepEqual(tabs(typePage), []);
+  assert.equal(typePage.match(/<menu/g).length, 1);
+  assert.deepEqual(
+    wrapperScope(
+      renderProductsPage(ProductsPage, props),
+      WrapperProductWithFilter
+    ).subtypes,
+    subtypes
+  );
 
   const subtypePage = renderToStaticMarkup(
     renderProductsPage(ProductsPage, {
+      ...props,
       label: "Clay bowls",
-      category: "accessory",
-      type: "chasha",
-      subtype: "hlyniani",
-      list: [brand],
-      subtypes
+      subtype: "hlyniani"
     })
   );
   assert.deepEqual(tabs(subtypePage), []);
@@ -231,23 +237,13 @@ test("bowls show sub-category tabs that filter in place above the brand links", 
 
 test("the tab of the sub-category in the URL is pressed", (t) => {
   withWindow(t);
-  const { ProductsPage, BrandPage } = loadListing({
+  const { BrandPage } = loadListing({
     urlFilters: { subtype: { slug: { in: ["sylikonovi"] } } }
   });
   const expected = [
     ["Глиняні", false],
     ["Силіконові", true]
   ];
-  const typePage = renderToStaticMarkup(
-    renderProductsPage(ProductsPage, {
-      label: "Bowls",
-      category: "accessory",
-      type: "chasha",
-      list: [brand],
-      subtypes
-    })
-  );
-  assert.deepEqual(tabs(typePage), expected);
   const brandPage = renderToStaticMarkup(
     BrandPage({
       label: "YAHYA",
@@ -263,7 +259,7 @@ test("the tab of the sub-category in the URL is pressed", (t) => {
 
 test("bowl brand pages show the tabs, sub-category brand pages do not", (t) => {
   withWindow(t);
-  const { BrandPage } = loadListing();
+  const { BrandPage, WrapperProductWithFilter } = loadListing();
   const props = {
     label: "YAHYA",
     slugBrand: "yahya",
@@ -271,6 +267,11 @@ test("bowl brand pages show the tabs, sub-category brand pages do not", (t) => {
     type: "chasha",
     loading: false
   };
+  assert.deepEqual(
+    wrapperScope(BrandPage({ ...props, subtypes }), WrapperProductWithFilter)
+      .subtypes,
+    subtypes
+  );
   assert.deepEqual(
     tabs(renderToStaticMarkup(BrandPage({ ...props, subtypes }))),
     [
@@ -408,18 +409,6 @@ const loadTypeRoute = () => {
     if (name === "GetTypes") {
       return { data: { types: { data: [{ attributes: { logo: null } }] } } };
     }
-    if (name === "GetPopulatedSubtypes") {
-      return {
-        data: {
-          subtypes: {
-            data: [
-              { attributes: { name: "Силіконові", slug: "sylikonovi" } },
-              { attributes: { name: "Глиняні", slug: "hlyniani" } }
-            ]
-          }
-        }
-      };
-    }
     if (name === "GetBrandsBySlugType") {
       return { data: { brands: { data: [brand] } }, loading: false };
     }
@@ -440,12 +429,13 @@ const loadTypeRoute = () => {
   return { operations, ProductsPage, route };
 };
 
-test("the type page passes populated sub-categories only where they exist", async () => {
+test("the bowl type page links the three materials instead of brands", async () => {
   for (const [type, expected] of [
     [
       "chasha",
       [
         { slug: "hlyniani", name: "Глиняні" },
+        { slug: "elektronni", name: "Електронні" },
         { slug: "sylikonovi", name: "Силіконові" }
       ]
     ],
@@ -461,10 +451,27 @@ test("the type page passes populated sub-categories only where they exist", asyn
       .find((child) => child?.type === ProductsPage);
     assert.deepEqual(grid.props.subtypes, expected, type);
     assert.equal(
-      operations.includes("GetPopulatedSubtypes"),
-      type === "chasha",
+      operations.includes("GetBrandsBySlugType"),
+      type !== "chasha",
       type
     );
+    if (type === "chasha") {
+      const html = renderToStaticMarkup(
+        React.createElement(loadListing().DynamicLinkListList, {
+          list: grid.props.list,
+          type: grid.props.type,
+          category: grid.props.category
+        })
+      );
+      assert.deepEqual(hrefs(html), [
+        "/accessory/chasha/hlyniani",
+        "/accessory/chasha/elektronni",
+        "/accessory/chasha/sylikonovi"
+      ]);
+      assert.doesNotMatch(html, /yahya|YAHYA/);
+    } else {
+      assert.deepEqual(grid.props.list, [brand], type);
+    }
   }
 });
 
@@ -474,15 +481,6 @@ const loadBrandRoute = () => {
     const name = query.definitions.find((d) => d.kind === "OperationDefinition")
       .name.value;
     requests.push({ name, variables });
-    if (name === "GetPopulatedBrandSubtypes") {
-      return {
-        data: {
-          subtypes: {
-            data: [{ attributes: { name: "Глиняні", slug: "hlyniani" } }]
-          }
-        }
-      };
-    }
     if (name === "GetBrandBySlug") {
       return { data: { brands: { data: [brand] } }, loading: false };
     }
@@ -503,9 +501,16 @@ const loadBrandRoute = () => {
   return { requests, BrandPage, route };
 };
 
-test("a bowl brand page passes the sub-categories that brand has", async () => {
+test("a bowl brand page passes every bowl material", async () => {
   for (const [type, expected] of [
-    ["chasha", [{ slug: "hlyniani", name: "Глиняні" }]],
+    [
+      "chasha",
+      [
+        { slug: "hlyniani", name: "Глиняні" },
+        { slug: "elektronni", name: "Електронні" },
+        { slug: "sylikonovi", name: "Силіконові" }
+      ]
+    ],
     ["kolbi", []]
   ]) {
     const { requests, BrandPage, route } = loadBrandRoute();
@@ -520,17 +525,6 @@ test("a bowl brand page passes the sub-categories that brand has", async () => {
     const subtypeRequests = requests.filter(({ name }) =>
       name.includes("Subtypes")
     );
-    assert.deepEqual(
-      subtypeRequests,
-      type === "chasha"
-        ? [
-            {
-              name: "GetPopulatedBrandSubtypes",
-              variables: { type, brand: "yahya", locale: "uk" }
-            }
-          ]
-        : [],
-      type
-    );
+    assert.deepEqual(subtypeRequests, [], type);
   }
 });

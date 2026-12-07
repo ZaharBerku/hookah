@@ -2,7 +2,6 @@
 
 import { Typography } from "@/componets/atoms";
 import { DynamicLinkListList } from "@/componets/molecules";
-import { SubtypeTabs } from "@/componets/molecules/FilterTabs";
 import {
   ProductSection,
   WrapperProductWithFilter,
@@ -71,7 +70,7 @@ const ProductsPage: FC<ProductsPageProps> = ({
 }) => {
   const initialVariables = useGetAllSearchParams();
   const locale = useLocale();
-  const filterScope = { category, type, subtype, defaultFilter };
+  const filterScope = { category, type, subtype, defaultFilter, subtypes };
   const searchParams = useSearchParams();
   const sortable = quary === GET_PRODUCTS_QUERY;
   const initialSort = sortable
@@ -214,10 +213,6 @@ const ProductsPage: FC<ProductsPageProps> = ({
         variant="h2"
         text={label}
       />
-
-      {!subtype && subtypes?.length ? (
-        <SubtypeTabs subtypes={subtypes} />
-      ) : null}
 
       {category && (
         <DynamicLinkListList

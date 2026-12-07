@@ -37,23 +37,31 @@ export default async function CoalType({
     namespace: `Accessory.Types.${params.type}`
   });
 
-  const [{ data, loading }, initialList, subtypes] = await Promise.all([
-    getCachedQuery({
-      params,
-      query: GET_BRANDS_BY_TYPE_SLUG_QUERY,
-      variables: {
-        slugType: params.type,
-        category: Category.ACCESSORY
-      }
-    }),
+  const subtypes = await subtypeChips(locale, params.type);
+  const [brands, initialList] = await Promise.all([
+    subtypes.length
+      ? null
+      : getCachedQuery({
+          params,
+          query: GET_BRANDS_BY_TYPE_SLUG_QUERY,
+          variables: {
+            slugType: params.type,
+            category: Category.ACCESSORY
+          }
+        }),
     getInitialProductList({
       locale: params.locale,
       searchParams,
       category: Category.ACCESSORY,
       type: params.type
-    }),
-    subtypeChips(locale, params.type)
+    })
   ]);
+  const list = brands
+    ? brands.data.brands.data
+    : subtypes.map(({ slug, name }) => ({
+        id: slug,
+        attributes: { name, slug }
+      }));
 
   return (
     <>
@@ -65,9 +73,9 @@ export default async function CoalType({
       />
       <ProductsPage
         initialList={initialList}
-        loading={loading}
+        loading={brands?.loading ?? false}
         label={t("title")}
-        list={data.brands.data}
+        list={list}
         subtypes={subtypes}
         category={Category.ACCESSORY}
         type={params.type}

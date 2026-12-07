@@ -20,11 +20,12 @@ const routeDir = (subtype) =>
 
 const loadRoute = (
   subtype,
-  { brandPage = false, subtypes = ["hlyniani"], failSubtypes = false } = {}
+  { brandPage = false, total = 1, failCms = false } = {}
 ) => {
   const answer = async ({ query, variables }) => {
     const name = query.definitions.find((d) => d.kind === "OperationDefinition")
       .name.value;
+    if (failCms) throw new Error("Strapi unavailable");
     if (name === "GetTypes")
       return {
         data: {
@@ -36,34 +37,18 @@ const loadRoute = (
           }
         }
       };
-    if (name === "GetPopulatedSubtypes") {
-      if (failSubtypes) throw new Error("Strapi unavailable");
-      return {
-        data: {
-          subtypes: {
-            data:
-              variables.type === "chasha"
-                ? subtypes.map((slug) => ({
-                    attributes: {
-                      slug,
-                      name: slug === "hlyniani" ? "Глиняні" : slug
-                    }
-                  }))
-                : []
-          }
-        }
-      };
-    }
     if (name === "GetSubtypeBrands") {
       return {
         data: {
           brands: {
-            data: [
-              {
-                id: "1",
-                attributes: { name: "Gorilla", slug: "gorilla", logo: null }
-              }
-            ]
+            data: total
+              ? [
+                  {
+                    id: "1",
+                    attributes: { name: "Gorilla", slug: "gorilla", logo: null }
+                  }
+                ]
+              : []
           }
         },
         loading: false
@@ -74,7 +59,7 @@ const loadRoute = (
         products: {
           data: [],
           meta: {
-            pagination: { total: 1, page: 1, pageSize: 24, pageCount: 1 }
+            pagination: { total, page: 1, pageSize: 24, pageCount: 1 }
           }
         },
         counted: { meta: { pagination: { total: 0 } } }
@@ -139,15 +124,58 @@ test("sub-category routes 404 outside their type and for unknown brands", async 
   }
 });
 
-test("an empty sub-category answers 404", async () => {
-  for (const brandPage of [false, true]) {
-    const route = loadRoute("elektronni", { brandPage });
-    for (const fn of both(route)) {
+test("an empty material page renders unindexed, its brand pages 404", async () => {
+  for (const locale of ["uk", "ru"]) {
+    const listing = loadRoute("elektronni", { total: 0 });
+    const params = { locale, type: "chasha" };
+    const tree = await listing.default({ params, searchParams: {} });
+    assert.ok(tree);
+    const meta = await listing.generateMetadata({ params, searchParams: {} });
+    assert.deepEqual(meta.robots, { index: false, follow: true });
+    assert.equal(
+      breadcrumbOf(tree).at(-1).name,
+      messages[locale].Accessory.Types.chasha.Subtypes.elektronni.name
+    );
+    const filled = loadRoute("elektronni");
+    const filledMeta = await filled.generateMetadata({
+      params,
+      searchParams: {}
+    });
+    assert.equal(filledMeta.robots, undefined);
+
+    const brand = loadRoute("elektronni", { brandPage: true, total: 0 });
+    for (const fn of both(brand)) {
       await assert.rejects(
-        fn({
-          params: { locale: "uk", type: "chasha", brand: "gorilla" },
-          searchParams: {}
-        }),
+        fn({ params: { ...params, brand: "gorilla" }, searchParams: {} }),
+        notFound
+      );
+    }
+  }
+});
+
+test("an unknown material slug answers 404", async () => {
+  const { subtypeListingPage, subtypeListingMetadata } = createLoader({
+    "@/componets/molecules": { Breadcrumb: () => null },
+    "@/componets/pages": { ProductsPage: () => null },
+    "@/componets/organisms": { SectionFAQ: () => null },
+    "next-intl/server": {
+      getMessages: async ({ locale }) => messages[locale],
+      getTranslations: async () => () => ""
+    },
+    "@/lib/server": {
+      cachedQuery: async () => {
+        throw new Error("no CMS call expected");
+      }
+    }
+  })(resolve(src, "app/[locale]/accessory/[type]/_subtype/listing.tsx"));
+  for (const [subtype, type] of [
+    ["nope", "chasha"],
+    ["constructor", "chasha"],
+    ["hlyniani", "kolbi"]
+  ]) {
+    for (const fn of [subtypeListingPage, subtypeListingMetadata]) {
+      await assert.rejects(
+        fn(subtype, { params: { locale: "uk", type }, searchParams: {} }),
         notFound
       );
     }
@@ -156,7 +184,7 @@ test("an empty sub-category answers 404", async () => {
 
 test("a CMS failure is an error, not a 404", async () => {
   for (const brandPage of [false, true]) {
-    const route = loadRoute("hlyniani", { brandPage, failSubtypes: true });
+    const route = loadRoute("hlyniani", { brandPage, failCms: true });
     for (const fn of both(route)) {
       await assert.rejects(
         fn({

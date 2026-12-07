@@ -170,66 +170,16 @@ const loadSubtypeLib = (cachedQuery) =>
     }
   })(resolve(src, "lib/subtypes.ts"));
 
-test("loadSubtypes keeps only populated registry slugs", async () => {
-  const calls = [];
-  const { loadSubtypes } = loadSubtypeLib(async (request) => {
-    calls.push(request);
-    return {
-      data: {
-        subtypes: {
-          data: ["sylikonovi", "hlyniani", "unknown-x", "hlyniani"].map(
-            subtypeRow
-          )
-        }
-      }
-    };
+test("subtypeChips lists every registered material without asking the CMS", async () => {
+  const { subtypeChips } = loadSubtypeLib(async () => {
+    throw new Error("no CMS call expected");
   });
-  const result = await loadSubtypes("uk", "chasha");
-  assert.deepEqual(
-    result.map(({ slug }) => slug),
-    ["hlyniani", "sylikonovi"]
-  );
-  assert.equal(calls.length, 1);
-  assert.deepEqual(await loadSubtypes("uk", "kolbi"), []);
-  assert.equal(calls.length, 1);
-});
-
-test("loadSubtypes reads the requested locale", async () => {
-  let variables;
-  const { loadSubtypes } = loadSubtypeLib(async (request) => {
-    variables = request.variables;
-    return { data: { subtypes: { data: [] } } };
-  });
-  await loadSubtypes("ru", "chasha");
-  assert.deepEqual(variables, { type: "chasha", locale: "ru" });
-});
-
-test("loadSubtypes throws on CMS failure and subtypeChips returns []", async () => {
-  const failing = loadSubtypeLib(async () => {
-    throw new Error("boom");
-  });
-  await assert.rejects(failing.loadSubtypes("uk", "chasha"), /boom/);
-  await assert.rejects(
-    loadSubtypeLib(async () => ({ data: { subtypes: null } })).loadSubtypes(
-      "uk",
-      "chasha"
-    )
-  );
-  const log = mock.method(console, "error", () => {});
-  assert.deepEqual(await failing.subtypeChips("uk", "chasha"), []);
-
-  mock.timers.enable({ apis: ["setTimeout"] });
-  try {
-    const { subtypeChips } = loadSubtypeLib(() => new Promise(() => {}));
-    const pending = subtypeChips("uk", "chasha");
-    await new Promise((done) => setImmediate(done));
-    mock.timers.tick(5000);
-    assert.deepEqual(await pending, []);
-    assert.equal(log.mock.callCount(), 2);
-  } finally {
-    mock.timers.reset();
-    log.mock.restore();
-  }
+  assert.deepEqual(await subtypeChips("ru", "chasha"), [
+    { slug: "hlyniani", name: "Глиняные" },
+    { slug: "elektronni", name: "Электронные" },
+    { slug: "sylikonovi", name: "Силиконовые" }
+  ]);
+  assert.deepEqual(await subtypeChips("uk", "kolbi"), []);
 });
 
 test("loadSubtypeBrands passes locale, type and subtype", async () => {
@@ -318,7 +268,7 @@ test("the mobile menu goes back from a sub-category to chasha", () => {
   }
 });
 
-test("the chasha menu lists clay bowls first with the chasha brands", () => {
+test("the chasha menu nests brands under sub-categories like coal", () => {
   for (const catalog of Object.values(messages)) {
     const accessories = catalog.Nav.menu.find(
       ({ link }) => link === "/accessory"
@@ -326,14 +276,21 @@ test("the chasha menu lists clay bowls first with the chasha brands", () => {
     const chasha = accessories.list.find(
       ({ link }) => link === "/accessory/chasha"
     );
-    const [clay, ...brands] = chasha.list;
-    assert.equal(clay.link, "/accessory/chasha/hlyniani");
-    assert.deepEqual(
-      clay.list.map(({ name, link }) => [name, link]),
-      brands.map(({ name, link }) => [
-        name,
-        link.replace("/accessory/chasha/", "/accessory/chasha/hlyniani/")
-      ])
-    );
+    const subtypeLinks = chasha.list.map(({ link }) => link);
+    assert.equal(subtypeLinks[0], "/accessory/chasha/hlyniani");
+    for (const item of chasha.list) {
+      const [, , , subtype, extra] = item.link.split("/");
+      assert.equal(extra, undefined, item.link);
+      assert.ok(isSubtypeOf("chasha", subtype), item.link);
+      assert.ok(item.list?.length, item.link);
+      for (const brand of item.list) {
+        assert.match(
+          brand.link,
+          new RegExp(`^${item.link}/[a-z0-9-]+$`),
+          brand.link
+        );
+        assert.equal(brand.list, undefined, brand.link);
+      }
+    }
   }
 });

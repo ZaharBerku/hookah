@@ -49,7 +49,7 @@ export default async function Brand({
       type: params.type,
       brandSlug: params.brand
     }),
-    subtypeChips(locale, params.type, params.brand)
+    subtypeChips(locale, params.type)
   ]);
 
   if (!data.brands?.data?.length) notFound();

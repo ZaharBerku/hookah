@@ -1,6 +1,7 @@
 "use strict";
 
 const { ApplicationError } = require("@strapi/utils").errors;
+const { busyError } = require("../api/product/utils/stock");
 
 const PRODUCT_UID = "api::product.product";
 const ROUTES = "storefront_product_routes";
@@ -12,6 +13,8 @@ const MARK = "storefront_product_route_mark";
 const VERSION = 2;
 const LOCK_KEY = 815_200_404;
 const ROUTE_LOCK_TIMEOUT = "2s";
+// lock_not_available, serialization_failure, deadlock_detected
+const RETRYABLE_CODES = new Set(["55P03", "40001", "40P01"]);
 const ROUTE_LOCK_SLOTS = 5;
 const SLOT_TRIES = 20;
 const PATH_LOCALE = "uk";
@@ -521,7 +524,10 @@ const rejectFailedRouteCommits = async (strapi) => {
     trx.commit = async (...values) => {
       const result = await commit(...values);
       await trx.executionPromise.catch((error) => {
-        if (String(error?.where ?? "").includes(`${FLUSH}()`)) throw error;
+        if (!String(error?.where ?? "").includes(`${FLUSH}()`)) return;
+        throw RETRYABLE_CODES.has(error.code)
+          ? Object.assign(busyError(), { cause: error })
+          : error;
       });
       return result;
     };

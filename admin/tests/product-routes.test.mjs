@@ -358,6 +358,10 @@ const publishedRows = async (db, documentId, locale) =>
     )[0].rows,
   );
 
+// A retryable failure is the busy error, with the database error as its cause.
+const failureCode = (error) =>
+  [error?.details?.code, error?.cause?.code ?? error?.code].filter(Boolean).join(" ");
+
 // Runs `work` in a transaction that stays open until `release` is called.
 const holdOpen = (strapi, work) => {
   let release;
@@ -430,6 +434,55 @@ const placeOrder = async (app, key, compositeId) => {
   return performance.now() - started;
 };
 
+const mcpToken = async (strapi, actions) => {
+  const owner = await strapi.db.query("admin::user").findOne({ where: { isActive: true } });
+  const superAdmin = await strapi.service("admin::role").getSuperAdmin();
+  const granted = await strapi.db
+    .query("admin::permission")
+    .findMany({ where: { role: superAdmin.id, subject: PRODUCT_UID } });
+  const permissions = actions.map((name) => `plugin::content-manager.explorer.${name}`);
+  const { accessKey } = await strapi.service("admin::api-token-admin").create(
+    {
+      name: `Route MCP ${Date.now()}`,
+      description: "",
+      lifespan: null,
+      adminPermissions: permissions.map((action) => ({
+        action,
+        subject: PRODUCT_UID,
+        properties: granted.find((permission) => permission.action === action)?.properties ?? {},
+        conditions: [],
+      })),
+    },
+    owner,
+  );
+  return accessKey;
+};
+
+const callTool = async (app, key, name, args) => {
+  const response = await fetch(`${app.url}/mcp`, {
+    method: "POST",
+    headers: {
+      "content-type": "application/json",
+      accept: "application/json, text/event-stream",
+      authorization: `Bearer ${key}`,
+      "mcp-protocol-version": "2025-06-18",
+    },
+    body: JSON.stringify({
+      jsonrpc: "2.0",
+      id: 1,
+      method: "tools/call",
+      params: { name, arguments: args },
+    }),
+  });
+  const text = await response.text();
+  const payload = text
+    .split("\n")
+    .filter((line) => line.startsWith("data:"))
+    .map((line) => line.slice(5))
+    .join("");
+  return JSON.parse(payload || text).result;
+};
+
 describe("product routes on Strapi 5 and PostgreSQL", { skip: SKIP_REASON }, () => {
   let app;
   let token;
@@ -440,7 +493,7 @@ describe("product routes on Strapi 5 and PostgreSQL", { skip: SKIP_REASON }, () 
     app = await startStrapi({
       name: "product_routes",
       listen: true,
-      env: { STOREFRONT_REVALIDATE_URL: "" },
+      env: { STOREFRONT_REVALIDATE_URL: "", MCP_ENABLED: "true" },
     });
     token = await readerToken(app.strapi);
     catalog = createCatalog(app.strapi);
@@ -790,10 +843,7 @@ describe("product routes on Strapi 5 and PostgreSQL", { skip: SKIP_REASON }, () 
           });
           await strapi.documents(PRODUCT_UID).unpublish({ documentId, locale: "uk" });
         })
-        .then(
-          () => "committed",
-          (error) => error.code,
-        );
+        .then(() => "committed", failureCode);
       await strapi.db.settleTransactionHooks();
       return { outcome, committed, published: await publishedRows(db, documentId, "uk") };
     };
@@ -813,7 +863,7 @@ describe("product routes on Strapi 5 and PostgreSQL", { skip: SKIP_REASON }, () 
             [other],
           );
         }),
-        { outcome: "40001", ...kept },
+        { outcome: "STOCK_BUSY 40001", ...kept },
         "serialization failure",
       );
     } finally {
@@ -835,7 +885,7 @@ describe("product routes on Strapi 5 and PostgreSQL", { skip: SKIP_REASON }, () 
       const blocked = holder.query("UPDATE products SET number_of = number_of WHERE id = $1", [
         draftRow,
       ]);
-      assert.deepEqual(await write, { outcome: "40P01", ...kept }, "deadlock");
+      assert.deepEqual(await write, { outcome: "STOCK_BUSY 40P01", ...kept }, "deadlock");
       await blocked;
       await holder.query("COMMIT");
     } finally {
@@ -892,10 +942,7 @@ describe("product routes on Strapi 5 and PostgreSQL", { skip: SKIP_REASON }, () 
             });
             await strapi.documents(PRODUCT_UID).unpublish({ documentId, locale: "uk" });
           })
-          .then(
-            () => "committed",
-            (error) => error.code,
-          )
+          .then(() => "committed", failureCode)
           .then((outcome) => {
             const result = { outcome, ms: performance.now() - started };
             settled.set(index, result);
@@ -908,7 +955,11 @@ describe("product routes on Strapi 5 and PostgreSQL", { skip: SKIP_REASON }, () 
       );
       assert.equal(await commitsWaitingOn(monitor, "advisory"), routes.ROUTE_LOCK_SLOTS);
       for (const { outcome, ms } of settled.values()) {
-        assert.deepEqual([outcome, ms < 1_000], ["55P03", true], `failed after ${ms} ms`);
+        assert.deepEqual(
+          [outcome, ms < 1_000],
+          ["STOCK_BUSY 55P03", true],
+          `failed after ${ms} ms`,
+        );
       }
       const unrelatedMs = await within(placeOrder(app, orders, "570-free"), 5_000, "the order");
       assert.ok(unrelatedMs < 1_000, `an order for another product took ${unrelatedMs} ms`);
@@ -917,7 +968,7 @@ describe("product routes on Strapi 5 and PostgreSQL", { skip: SKIP_REASON }, () 
       const outcomes = await within(Promise.all(writes), 8_000, "the waiting catalog commits");
       assert.deepEqual(
         outcomes.map(({ outcome }) => outcome),
-        edited.map(() => "55P03"),
+        edited.map(() => "STOCK_BUSY 55P03"),
       );
       for (const { ms } of outcomes) {
         assert.ok(ms < 3_000, `a catalog commit failed after ${ms} ms`);
@@ -934,6 +985,79 @@ describe("product routes on Strapi 5 and PostgreSQL", { skip: SKIP_REASON }, () 
     assert.equal(committed, 0);
     for (const documentId of edited) assert.equal(await publishedRows(db, documentId, "uk"), 1);
     await assertRoutesMatchFullIndex(app, token, ["560-stuck", "569-stuck", "570-free", "560-old"]);
+  });
+
+  test("editors, MCP callers and API writers are told to retry when a catalog commit gives up at the route lock", async () => {
+    const strapi = app.strapi;
+    const db = strapi.db.connection;
+    const editor = await adminClient(strapi, app.url);
+    const mcp = await mcpToken(strapi, ["read", "publish"]);
+    const cm = `/content-manager/collection-types/${PRODUCT_UID}/`;
+    const live = [];
+    for (let n = 580; n < 586; n++) live.push(await catalog.add(`${n}-retry`, n));
+    const draft = await catalog.add("586-retry", 586, { status: "draft" });
+    let committed = 0;
+    const apiWrite = (documentId) =>
+      strapi.db
+        .transaction(async ({ onCommit }) => {
+          onCommit(() => {
+            committed++;
+          });
+          await strapi.documents(PRODUCT_UID).unpublish({ documentId, locale: "uk" });
+        })
+        .then(
+          () => null,
+          (error) => error,
+        );
+    const holder = await pgClient();
+    const monitor = await pgClient();
+    let outcomes;
+    try {
+      await holder.query("BEGIN");
+      await holder.query("SELECT pg_advisory_xact_lock($1, 0)", [routes.LOCK_KEY]);
+      const timedOut = [
+        editor("POST", `${cm}${live[0]}/actions/unpublish?locale=uk`, {}),
+        callTool(app, mcp, "unpublish_product", { documentId: live[1], locale: "uk" }),
+        ...live.slice(2, 5).map(apiWrite),
+      ];
+      await waitFor(
+        async () => (await commitsWaitingOn(monitor, "advisory")) === routes.ROUTE_LOCK_SLOTS,
+        "every route lock slot is taken",
+      );
+      const slotless = [
+        editor("POST", `${cm}${draft}/actions/publish?locale=uk`, {}),
+        apiWrite(live[5]),
+      ];
+      outcomes = await within(
+        Promise.all([...timedOut, ...slotless]),
+        8_000,
+        "the catalog commits",
+      );
+    } finally {
+      await holder.query("COMMIT");
+      await holder.end();
+      await monitor.end();
+    }
+    const [cmUnpublish, mcpUnpublish, ...writes] = outcomes;
+    const cmPublish = writes.splice(3, 1)[0];
+    for (const { status, body } of [cmUnpublish, cmPublish]) {
+      assert.equal(status, 400, JSON.stringify(body));
+      assert.equal(body.error.details.code, "STOCK_BUSY");
+      assert.match(body.error.message, /Try again in a moment/);
+    }
+    assert.equal(mcpUnpublish.isError, true, JSON.stringify(mcpUnpublish));
+    assert.match(mcpUnpublish.content[0].text, /Try again in a moment/);
+    for (const error of writes) assert.equal(failureCode(error), "STOCK_BUSY 55P03");
+    await strapi.db.settleTransactionHooks();
+    assert.equal(committed, 0);
+    for (const documentId of live) assert.equal(await publishedRows(db, documentId, "uk"), 1);
+    assert.equal(await publishedRows(db, draft, "uk"), 0);
+    await assertRoutesMatchFullIndex(app, token, [
+      "580-retry",
+      "585-retry",
+      "586-retry",
+      "586-old",
+    ]);
   });
 
   test("compatibility set locks never hold up the route lock or its slots", async () => {

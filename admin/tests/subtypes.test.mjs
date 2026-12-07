@@ -164,9 +164,41 @@ describe("subtypes on PostgreSQL", { skip: SKIP_REASON }, () => {
       strapi.documents(BRAND).create({ data: { name: "Hlyniani", slug: "hlyniani" } }),
       (error) => error.name === "ValidationError" && /hlyniani/.test(error.message)
     );
+    await assert.rejects(
+      strapi.documents(BRAND).create({ data: { name: "Hlyniani", slug: "Hlyniani" } }),
+      (error) => error.name === "ValidationError" && /Hlyniani/.test(error.message)
+    );
     const updated = await strapi.documents(BRAND).update({ documentId: brand, data: { name: "Gorilla Bowls" } });
     assert.equal(updated.name, "Gorilla Bowls");
     assert.equal(updated.slug, "gorilla");
+  });
+
+  test("cloning a subtype cannot take a brand slug", async () => {
+    await assert.rejects(
+      strapi.documents(SUBTYPE).clone({ documentId: subtypes.sylikonovi, locale: "uk", data: { slug: "gorilla" } }),
+      (error) => error.name === "ValidationError" && /gorilla/.test(error.message)
+    );
+  });
+
+  test("two subtypes of one type cannot share a slug", async () => {
+    const documents = strapi.documents(SUBTYPE);
+    const sameType = /another subtype of this type/;
+    await assert.rejects(
+      documents.create({ locale: "uk", data: { name: "Глиняні 2", slug: "hlyniani", type } }),
+      (error) => error.name === "ValidationError" && sameType.test(error.message)
+    );
+    await assert.rejects(
+      documents.update({ documentId: subtypes.sylikonovi, locale: "uk", data: { slug: "hlyniani" } }),
+      (error) => error.name === "ValidationError" && sameType.test(error.message)
+    );
+    await assert.rejects(
+      documents.clone({ documentId: subtypes.hlyniani, locale: "uk", data: { name: "Копія" } }),
+      (error) => error.name === "ValidationError" && sameType.test(error.message)
+    );
+    const renamed = await documents.update({ documentId: subtypes.hlyniani, locale: "uk", data: { name: "Глиняні" } });
+    assert.equal(renamed.slug, "hlyniani");
+    const cloned = await documents.clone({ documentId: subtypes.hlyniani, locale: "uk", data: { slug: "hlyniani-2" } });
+    assert.equal(cloned.entries[0].slug, "hlyniani-2");
   });
 
   test("the subtype slug is lowercase latin with hyphens", async () => {

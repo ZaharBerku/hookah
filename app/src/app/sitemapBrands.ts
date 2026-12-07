@@ -69,10 +69,6 @@ const brands = [
   },
   {
     category: "hookah",
-    brand: "dschinni"
-  },
-  {
-    category: "hookah",
     brand: "sunpipe"
   },
   {

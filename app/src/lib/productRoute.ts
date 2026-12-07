@@ -14,7 +14,7 @@ const aliasSlot = (segment: string, number: number) => {
   return String(hash % 7);
 };
 
-/** The canonical path of a URL segment and whether it reflects the latest known publication. */
+/** The canonical path of a URL segment and whether a permanent redirect may rely on it. */
 export const findProductRoute = async (
   locale: "uk" | "ru",
   compositeId: string,
@@ -23,7 +23,7 @@ export const findProductRoute = async (
   signal?.throwIfAborted();
   const number = parseOdId(compositeId);
   if (number === undefined) return { current: true };
-  const { value, current } = await catalogReadResult<RouteAnswer>({
+  const { value, current, confirmed } = await catalogReadResult<RouteAnswer>({
     key: ["product-path", locale, compositeId],
     scopes: [{ c: compositeId }, { n: number }],
     identities: ({ path }) => [
@@ -53,7 +53,12 @@ export const findProductRoute = async (
       storeWhen: (value) => (!value.exact && value.path ? "store" : "known")
     }
   });
-  return { path: value.path ?? undefined, current };
+  const path = value.path ?? undefined;
+  // Without the CMS, a path ending in the requested segment may be the one the product just left.
+  return {
+    path,
+    current: current && (confirmed || path?.at(-1) !== compositeId)
+  };
 };
 
 export const findProductPath = async (

@@ -753,14 +753,19 @@ const slotFor = (found: (Entry | undefined)[], id?: string) => {
   return { index: oldest, own: undefined };
 };
 
-/** An answer and whether it reflects the latest publication the reader knows of. */
-export type CatalogReadResult<T> = { value: T; current: boolean };
+/** An answer, whether it reflects the latest publication the reader knows of, and whether the CMS confirmed that state. */
+export type CatalogReadResult<T> = {
+  value: T;
+  current: boolean;
+  confirmed: boolean;
+};
 
 /** Reads catalog data kept in one slot per key, stamped with the publication it was loaded at. */
 export async function catalogReadResult<T>(
   options: CatalogReadOptions<T>
 ): Promise<CatalogReadResult<T>> {
-  const { value, current, scopes, latest, at } = await readCatalog(options);
+  const { value, current, confirmed, scopes, latest, at } =
+    await readCatalog(options);
   const store = renderStore();
   if (store?.isStaticGeneration) {
     const reads = renderReads.get(store) ?? [];
@@ -777,7 +782,7 @@ export async function catalogReadResult<T>(
     });
     renderReads.set(store, reads);
   }
-  return { value, current };
+  return { value, current, confirmed };
 }
 
 export const catalogRead = async <T>(options: CatalogReadOptions<T>) =>
@@ -808,6 +813,7 @@ async function readCatalog<T>(options: CatalogReadOptions<T>) {
   const answer = (value: T, current: boolean) => ({
     value,
     current,
+    confirmed,
     scopes,
     latest,
     at

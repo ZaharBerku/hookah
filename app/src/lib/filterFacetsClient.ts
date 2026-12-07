@@ -2,7 +2,14 @@ import type { FacetRequest } from "@/lib/filterFacets";
 import type { FacetResult } from "@/utils/catalog/filterFacets";
 
 const MAX_ENTRIES = 50;
-const requests = new Map<string, Promise<FacetResult | null>>();
+export const FACETS_TTL_MS = 5 * 60 * 1000;
+
+interface Entry {
+  promise: Promise<FacetResult | null>;
+  expiresAt: number;
+}
+
+const requests = new Map<string, Entry>();
 
 const isFacetResult = (value: unknown): value is FacetResult =>
   typeof value === "object" &&
@@ -30,19 +37,20 @@ export const fetchFilterFacets = (
   request: FacetRequest
 ): Promise<FacetResult | null> => {
   const body = JSON.stringify(request);
-  const pending = requests.get(body);
-  if (pending) {
-    requests.delete(body);
-    requests.set(body, pending);
-    return pending;
+  const now = Date.now();
+  const cached = requests.get(body);
+  requests.delete(body);
+  if (cached && cached.expiresAt > now) {
+    requests.set(body, cached);
+    return cached.promise;
   }
-  const promise = load(body).then((result) => {
-    if (!result && requests.get(body) === promise) requests.delete(body);
-    return result;
+  const entry: Entry = { promise: load(body), expiresAt: now + FACETS_TTL_MS };
+  entry.promise.then((result) => {
+    if (!result && requests.get(body) === entry) requests.delete(body);
   });
-  requests.set(body, promise);
+  requests.set(body, entry);
   if (requests.size > MAX_ENTRIES) {
     requests.delete(requests.keys().next().value as string);
   }
-  return promise;
+  return entry.promise;
 };

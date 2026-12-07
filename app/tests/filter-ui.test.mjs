@@ -96,16 +96,14 @@ test("fetchFilterFacets returns null on failure", async (t) => {
   assert.equal(fetch.mock.callCount(), 1);
 });
 
-test("facet answers wait for the debounce and stale answers are ignored", async (t) => {
-  t.mock.timers.enable({ apis: ["setTimeout"] });
-  const resolvers = [];
-  const fetchFilterFacets = mock.fn(
-    () => new Promise((resolveAnswer) => resolvers.push(resolveAnswer))
-  );
-  const state = { value: undefined, effects: [], cleanups: [] };
+const loadHook = (fetchFilterFacets) => {
+  const state = { initialized: false, value: undefined };
   const fakeReact = {
     useState: (initial) => {
-      if (state.value === undefined) state.value = initial;
+      if (!state.initialized) {
+        state.initialized = true;
+        state.value = initial;
+      }
       return [state.value, (next) => (state.value = next)];
     },
     useEffect: (effect, deps) => {
@@ -119,27 +117,86 @@ test("facet answers wait for the debounce and stale answers are ignored", async 
     react: fakeReact,
     "@/lib/filterFacetsClient": { fetchFilterFacets }
   })(resolve(src, "hooks/useFilterFacets.ts"));
+  return useFilterFacets;
+};
 
-  useFilterFacets(request());
+const settle = async () => {
+  for (let index = 0; index < 3; index += 1) await Promise.resolve();
+};
+
+test("facet answers wait for the debounce and stale answers are ignored", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const resolvers = [];
+  const fetchFilterFacets = mock.fn(
+    () => new Promise((resolveAnswer) => resolvers.push(resolveAnswer))
+  );
+  const useFilterFacets = loadHook(fetchFilterFacets);
+  const first = request();
+  const second = request({ filters: { price: { gt: 1 } } });
+
+  useFilterFacets(first);
   t.mock.timers.tick(249);
   assert.equal(fetchFilterFacets.mock.callCount(), 0);
   t.mock.timers.tick(1);
   assert.equal(fetchFilterFacets.mock.callCount(), 1);
 
-  useFilterFacets(request({ filters: { price: { gt: 1 } } }));
+  useFilterFacets(second);
   t.mock.timers.tick(250);
   assert.equal(fetchFilterFacets.mock.callCount(), 2);
 
   resolvers[0]({ total: 9, counts: {} });
+  await settle();
+  assert.equal(useFilterFacets(second), null);
   resolvers[1]({ total: 1, counts: {} });
-  await Promise.resolve();
-  await Promise.resolve();
-  assert.deepEqual(state.value, { total: 1, counts: {} });
+  await settle();
+  assert.deepEqual(useFilterFacets(second), { total: 1, counts: {} });
+});
 
-  useFilterFacets(null);
-  t.mock.timers.tick(1000);
-  assert.equal(fetchFilterFacets.mock.callCount(), 2);
-  assert.deepEqual(useFilterFacets(null), { total: 1, counts: {} });
+test("counts belong only to the request they answer", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const fetchFilterFacets = mock.fn(async ({ filters }) => ({
+    total: filters.price?.gt ?? 0,
+    counts: {}
+  }));
+  const useFilterFacets = loadHook(fetchFilterFacets);
+  const first = request();
+  const second = request({ filters: { price: { gt: 1 } } });
+
+  useFilterFacets(first);
+  t.mock.timers.tick(250);
+  await settle();
+  assert.deepEqual(useFilterFacets(first), { total: 0, counts: {} });
+
+  assert.equal(useFilterFacets(second), null);
+  t.mock.timers.tick(250);
+  await settle();
+  assert.deepEqual(useFilterFacets(second), { total: 1, counts: {} });
+
+  assert.equal(useFilterFacets(null), null);
+  assert.equal(useFilterFacets(second), null);
+  t.mock.timers.tick(250);
+  await settle();
+  assert.deepEqual(useFilterFacets(second), { total: 1, counts: {} });
+  assert.equal(fetchFilterFacets.mock.callCount(), 3);
+});
+
+test("cached facet answers expire after five minutes", async (t) => {
+  t.mock.timers.enable({ apis: ["Date"], now: 1_000_000 });
+  const fetch = t.mock.method(globalThis, "fetch", async () =>
+    jsonResponse(200, { facets: { total: 1, counts: {} } })
+  );
+  const { fetchFilterFacets, FACETS_TTL_MS } = loadClient();
+  assert.equal(FACETS_TTL_MS, 5 * 60 * 1000);
+
+  await fetchFilterFacets(request());
+  t.mock.timers.tick(FACETS_TTL_MS - 1);
+  await fetchFilterFacets(request());
+  assert.equal(fetch.mock.callCount(), 1);
+  t.mock.timers.tick(1);
+  await fetchFilterFacets(request());
+  assert.equal(fetch.mock.callCount(), 2);
+  await fetchFilterFacets(request());
+  assert.equal(fetch.mock.callCount(), 2);
 });
 
 const translator = (namespace) =>

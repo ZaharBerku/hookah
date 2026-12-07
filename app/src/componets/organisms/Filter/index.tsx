@@ -34,6 +34,7 @@ import { brandFiltersForPage } from "@/utils/catalog/filterBrands";
 import {
   FilterScope,
   FilterToggle,
+  TOGGLE_VALUE,
   applyFacetCounts,
   facetFilters,
   facetRequestGroups,
@@ -222,7 +223,7 @@ const FilterForm = ({
                   key={key}
                   name={field}
                   label={t(`toggles.${key}`)}
-                  count={counts?.[field]?.["0"]}
+                  count={counts?.[field]?.[String(TOGGLE_VALUE)]}
                 />
               ))}
             </div>

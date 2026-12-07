@@ -6,11 +6,10 @@ import { FC } from "react";
 
 import { useURLParams } from "@/hooks";
 import { useFilterUrlSync } from "@/hooks/useFilterUrlSync";
+import { TOGGLE_VALUE } from "@/utils/catalog/filterFacets";
 import { isOptionChecked, toggleOption } from "@/utils/catalog/filters";
 
 const asUrlValue = (value: unknown) => (Array.isArray(value) ? value : [value]);
-
-export const TOGGLE_VALUE = 0;
 
 interface ToggleProps {
   name: string;

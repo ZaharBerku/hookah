@@ -447,11 +447,11 @@ test("route rejects an invalid body with 400", async () => {
 test("route rate limits each client", async () => {
   const asked = [];
   const { POST } = loadFacetsRoute({ asked });
-  for (let index = 0; index < 120; index++) {
+  for (let index = 0; index < 300; index++) {
     assert.equal((await postFacets(POST, facetRequest)).status, 200);
   }
   const limited = await postFacets(POST, facetRequest);
   assert.equal(limited.status, 429);
   assert.ok(Number(limited.headers.get("retry-after")) > 0);
-  assert.equal(asked.length, 120);
+  assert.equal(asked.length, 300);
 });

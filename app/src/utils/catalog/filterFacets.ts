@@ -12,6 +12,8 @@ export const TOGGLES = [
   { key: "onSale", field: "discount.gt" }
 ] as const;
 
+export const TOGGLE_VALUE = 0;
+
 export const MAX_FACET_GROUPS = 12;
 export const MAX_FACET_VALUES = 200;
 
@@ -114,7 +116,10 @@ export const facetRequestGroups = (
   const requested: FacetGroupInput[] = [];
   let valueCount = 0;
   for (const group of [
-    ...toggles.map(({ field }) => ({ field, values: [0] as unknown[] })),
+    ...toggles.map(({ field }) => ({
+      field,
+      values: [TOGGLE_VALUE] as unknown[]
+    })),
     ...Array.from(byField, ([field, values]) => ({ field, values }))
   ]) {
     const room = MAX_FACET_VALUES - valueCount;

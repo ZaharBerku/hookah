@@ -8,7 +8,7 @@ export const dynamic = "force-dynamic";
 
 const MAX_BODY_BYTES = 8000;
 const NO_STORE = { "Cache-Control": "no-store" };
-const rateLimiter = createRateLimiter({ limit: 120, windowMs: 10 * 60 * 1000 });
+const rateLimiter = createRateLimiter({ limit: 300, windowMs: 10 * 60 * 1000 });
 
 const parseBody = (raw: string) => {
   if (new TextEncoder().encode(raw).length > MAX_BODY_BYTES) return null;

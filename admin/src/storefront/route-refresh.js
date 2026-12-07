@@ -2,7 +2,12 @@
 
 const { refreshStorefrontCoalesced } = require("./refresh");
 
-const routeModels = new Set(["api::brand.brand", "api::category.category", "api::type.type"]);
+const routeModels = new Set([
+  "api::brand.brand",
+  "api::category.category",
+  "api::type.type",
+  "api::subtype.subtype",
+]);
 const publications = new Set(["publish", "unpublish", "delete"]);
 
 const routeRefreshMiddleware = (strapi) => async ({ uid, action, params }, next) => {

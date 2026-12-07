@@ -39,7 +39,7 @@ async function subtypeLogos(type: string): Promise<Map<string, string>> {
       }
     }
   } catch {
-    // Chips stay name-only when the logos cannot be loaded.
+    return logos;
   }
   return logos;
 }

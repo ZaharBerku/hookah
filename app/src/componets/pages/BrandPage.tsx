@@ -1,7 +1,7 @@
 "use client";
 
 import { Typography } from "@/componets/atoms";
-import { FilterTabs, SubtypeTabs } from "@/componets/molecules/FilterTabs";
+import { FilterTabs } from "@/componets/molecules/FilterTabs";
 import {
   Cards,
   ProductSection,
@@ -23,7 +23,6 @@ import { useGetAllSearchParams, useProductListCache } from "@/hooks";
 import { useListPage } from "@/hooks/useListPage";
 import { usePageHref } from "@/hooks/usePageHref";
 import { useRunQuery } from "@/hooks/useRunQuery";
-import type { Subtype } from "@/lib/subtypes";
 import {
   type InitialProductList,
   buildListFilters,
@@ -43,7 +42,6 @@ interface BrandPageProps {
   defaultPageFilter?: string;
   type?: string;
   subtype?: string;
-  subtypes?: Subtype[];
   initialList?: InitialProductList | null;
 }
 
@@ -70,7 +68,6 @@ const BrandPage: FC<BrandPageProps> = ({
   category,
   type,
   subtype,
-  subtypes,
   defaultPageFilter,
   initialList
 }) => {
@@ -215,9 +212,6 @@ const BrandPage: FC<BrandPageProps> = ({
         text={label}
       />
       {slugBrand === "swipe" && <SwipeWeightList />}
-      {!subtype && subtypes?.length ? (
-        <SubtypeTabs subtypes={subtypes} />
-      ) : null}
       <WrapperProductWithFilter
         fetchFilterProduct={handleFetchFilterProduct}
         sortable

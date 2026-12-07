@@ -7,8 +7,6 @@ import Image, { type StaticImageData } from "next/image";
 import { FC, useEffect } from "react";
 
 import { useGetAllSearchParams, useURLParams } from "@/hooks";
-import type { Subtype } from "@/lib/subtypes";
-import { SUBTYPE_FILTER } from "@/utils/catalog/subtypes";
 
 export interface FilterTabItem {
   label: string;
@@ -89,14 +87,4 @@ const FilterTabs: FC<{ list?: FilterTabItem[] }> = ({ list }) => {
   );
 };
 
-const SubtypeTabs: FC<{ subtypes: Subtype[] }> = ({ subtypes }) => (
-  <FilterTabs
-    list={subtypes.map(({ slug, name }) => ({
-      label: name,
-      value: slug,
-      name: SUBTYPE_FILTER
-    }))}
-  />
-);
-
-export { FilterTabs, SubtypeTabs };
+export { FilterTabs };

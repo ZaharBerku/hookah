@@ -53,7 +53,7 @@ const STATIC_PAGES = new Set([
 // Live brand pages whose listing has no FAQ texts of its own.
 const TEXTLESS_TYPE_BRANDS = new Set([
   "accessory/kolbi/2x2-hookah",
-  "accessory/chasha/2x2-hookah"
+  "accessory/chasha/hlyniani/2x2-hookah"
 ]);
 const COAL_BRAND_TYPES = {
   coaleco: "kokosove",
@@ -74,7 +74,11 @@ const isLiveSubtypeListing = (m, [, type, subtype, brand, ...rest]) => {
   if (rest.length) return false;
   const entry = m.Accessory.Types?.[type]?.Subtypes?.[subtype];
   if (typeof entry?.title !== "string") return false;
-  return brand === undefined || hasFaq(entry.Brands?.[brand]);
+  return (
+    brand === undefined ||
+    hasFaq(entry.Brands?.[brand]) ||
+    TEXTLESS_TYPE_BRANDS.has(["accessory", type, subtype, brand].join("/"))
+  );
 };
 
 const isLiveListing = (m, segments) => {

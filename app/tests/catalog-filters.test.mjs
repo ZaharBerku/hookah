@@ -32,7 +32,7 @@ test("dotted keys nest and comma separated values become typed lists", () => {
       ["numberOf.gt", "true"],
       ["name", " x "]
     ]),
-    { price: { between: [100, 500] }, numberOf: { gt: [true] }, name: ["x"] }
+    { price: { between: [100, 500] }, numberOf: { gt: true }, name: "x" }
   );
 });
 
@@ -42,11 +42,11 @@ test("the last duplicate key wins and empty input gives no filters", () => {
       ["likes", "1"],
       ["likes", "2"]
     ]),
-    { likes: [2] }
+    { likes: 2 }
   );
   assert.deepEqual(parseFilterParams([]), {});
   assert.deepEqual(parseFilterParams(new URLSearchParams("slug=false")), {
-    slug: [false]
+    slug: false
   });
 });
 
@@ -206,4 +206,45 @@ test("filters compare equal regardless of key order", () => {
     false
   );
   assert.equal(sameFilters({}, {}), true);
+});
+
+test("comparison operators take one value and list operators keep lists", () => {
+  assert.deepEqual(
+    parseFilterParams([
+      ["numberOf.gt", "0"],
+      ["discount.gt", "0"],
+      ["brand.slug.in", "a"],
+      ["price.between", "1,2"]
+    ]),
+    {
+      numberOf: { gt: 0 },
+      discount: { gt: 0 },
+      brand: { slug: { in: ["a"] } },
+      price: { between: [1, 2] }
+    }
+  );
+  assert.deepEqual(
+    parseFilterParams([
+      ["brand.slug.notIn", "a"],
+      ["numberOf.gte", "1,5"]
+    ]),
+    { brand: { slug: { notIn: ["a"] } }, numberOf: { gte: 5 } }
+  );
+});
+
+test("toggles round-trip through the URL", () => {
+  const toggles = { numberOf: { gt: 0 }, discount: { gt: 0 } };
+  const params = withFilterParams("?page=2", toggles);
+  assert.deepEqual(Object.fromEntries(params), {
+    "numberOf.gt": "0",
+    "discount.gt": "0"
+  });
+  assert.deepEqual(parseFilterParams(params), toggles);
+  const { canonicalListPage } = createLoader({
+    "@/lib/server": { cachedQuery: async () => ({ data: {} }) }
+  })(resolve(src, "lib/productList.ts"));
+  assert.equal(
+    canonicalListPage({ page: "2", "numberOf.gt": "0", "discount.gt": "0" }),
+    1
+  );
 });

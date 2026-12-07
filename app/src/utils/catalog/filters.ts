@@ -65,6 +65,8 @@ const NUMERIC_FIELDS = new Set([
   "size"
 ]);
 
+const LIST_OPERATORS = new Set(["in", "notIn", "between"]);
+
 const parseValue = (raw: string, numeric: boolean) => {
   const value = raw.trim();
   if (value === "true") return true;
@@ -95,9 +97,12 @@ export const parseFilterParams = (
       }
       branch = branch[part];
     }
-    branch[last] = value
+    const values = value
       .split(",")
       .map((part) => parseValue(part, NUMERIC_FIELDS.has(field)));
+    branch[last] = LIST_OPERATORS.has(last)
+      ? values
+      : values[values.length - 1];
   }
   return result;
 };

@@ -62,3 +62,15 @@ test("without a brand list the stored filter is shown as it is", () => {
   assert.equal(withBrandOptions(groups, undefined), groups);
   assert.equal(withBrandOptions(groups, []), groups);
 });
+
+test("brand options narrow to the page type", () => {
+  assert.deepEqual(brandFiltersForPage("/accessory/*", "kolbi"), {
+    products: {
+      category: { name: { eq: "accessory" } },
+      type: { slugType: { eq: "kolbi" } }
+    }
+  });
+  assert.deepEqual(brandFiltersForPage("/accessory/*", null), {
+    products: { category: { name: { eq: "accessory" } } }
+  });
+});

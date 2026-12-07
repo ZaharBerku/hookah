@@ -5,10 +5,10 @@ import { CompatibleParts } from "@/componets/organisms/CompatibleParts";
 import { AccessoryProductPage } from "@/componets/pages/AccessoryProductPage";
 import { GET_ACCESSORY_PRODUCT_BY_COMPOSITE_ID_QUERY } from "@/query/accessory";
 import { getTranslations, unstable_setRequestLocale } from "next-intl/server";
-import { notFound } from "next/navigation";
 
+import { catalogNotFound, confirmCatalogRender } from "@/lib/catalogRead";
 import { loadCompatibleParts } from "@/lib/compatibleParts";
-import { getCachedQuery } from "@/lib/server";
+import { getCachedQuery, productReadSettings } from "@/lib/server";
 import { checkImageFormat, getLocale } from "@/utils/helpers";
 import { replaceS3WithCDN } from "@/utils/helpers/replaceS3WithCDN";
 import { withDescriptionHtml } from "@/utils/markdown";
@@ -27,12 +27,15 @@ async function getBongProduct(params: ProductParams) {
     query: GET_ACCESSORY_PRODUCT_BY_COMPOSITE_ID_QUERY,
     variables: {
       compositeId: params.bongId
-    }
+    },
+    ...productReadSettings(getLocale(params), params.bongId)
   });
 
   const entry = data?.products?.data?.at(0);
   const path = getProductPath(entry?.attributes);
-  if (path?.[0] !== "bong") notFound();
+  if (path?.[0] !== "bong") {
+    return catalogNotFound(`${getLocale(params)}:${params.bongId}`);
+  }
 
   return { entry, loading, path };
 }
@@ -73,9 +76,10 @@ export default async function BongProduct({
     url: productUrl
   });
 
-  const compatibleIds = loadCompatibleParts(product.compositeId, locale).then(
-    (parts) => parts.map((part) => part.compositeId)
-  );
+  const compatibleIds = loadCompatibleParts(product.compositeId, locale, {
+    onPage: true
+  }).then((parts) => parts.map((part) => part.compositeId));
+  await confirmCatalogRender();
   return (
     <>
       <Head structuredData={jsonLd} />
@@ -119,6 +123,7 @@ export async function generateMetadata({ params }: { params: ProductParams }) {
     locale,
     namespace: "Bong.Product.Metadata"
   });
+  await confirmCatalogRender();
   return {
     title: t("title", { name: product.name }),
     description: productMetaDescription(

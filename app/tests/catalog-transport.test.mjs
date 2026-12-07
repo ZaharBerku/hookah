@@ -1,0 +1,275 @@
+import assert from "node:assert/strict";
+import { AsyncLocalStorage } from "node:async_hooks";
+import { EventEmitter, once } from "node:events";
+import { createServer } from "node:http";
+import { join } from "node:path";
+import { test } from "node:test";
+
+import {
+  STATE_PATH,
+  createCatalogState,
+  createIncrementalCache
+} from "./support/catalog-state.mjs";
+import { appRequire, createLoader, src } from "./support/load-tsx.mjs";
+
+globalThis.AsyncLocalStorage ??= AsyncLocalStorage;
+const { gql } = appRequire("@apollo/client");
+const { print } = appRequire("graphql");
+const { NextRequest } = appRequire("next/server");
+const QUERY = gql`
+  query Brand($slug: String!) {
+    brand(slug: $slug) {
+      name
+    }
+  }
+`;
+const variables = { slug: "fixture" };
+const data = { brand: { name: "Fixture" } };
+
+async function fixture(t) {
+  const calls = [];
+  const events = new EventEmitter();
+  const catalog = createCatalogState();
+  const server = createServer(async (req, res) => {
+    let raw = "";
+    for await (const chunk of req) raw += chunk;
+    if (req.url === STATE_PATH) {
+      res.setHeader("content-type", "application/json");
+      res.end(JSON.stringify(catalog.get()));
+      return;
+    }
+    const closed = once(res, "close");
+    res.setHeader("content-type", "application/json");
+    res.write("{");
+    calls.push({
+      url: req.url,
+      body: JSON.parse(raw),
+      headers: req.headers,
+      closed,
+      finish: (result = data) =>
+        res.end(JSON.stringify({ data: result }).slice(1))
+    });
+    events.emit("arrival");
+  });
+  server.listen(0, "127.0.0.1");
+  await once(server, "listening");
+  const previous = {
+    STRAPI_URL: process.env.STRAPI_URL,
+    API_TOKEN: process.env.API_TOKEN
+  };
+  process.env.STRAPI_URL = `http://127.0.0.1:${server.address().port}`;
+  process.env.API_TOKEN = "local-catalog-token";
+  const previousCache = globalThis.__incrementalCache;
+  globalThis.__incrementalCache = createIncrementalCache();
+  t.after(async () => {
+    globalThis.__incrementalCache = previousCache;
+    for (const [key, value] of Object.entries(previous)) {
+      if (value === undefined) delete process.env[key];
+      else process.env[key] = value;
+    }
+    const closed = once(server, "close");
+    server.close();
+    server.closeAllConnections();
+    await closed;
+  });
+  return {
+    calls,
+    async arrival(index) {
+      while (!calls[index]) await once(events, "arrival");
+      return calls[index];
+    }
+  };
+}
+
+const frontend = () =>
+  createLoader({
+    "@/utils/helpers": { getLocale: ({ locale }) => locale },
+    "@/utils/helpers/getClientIp": { getClientIp: () => "127.0.0.1" },
+    "next/cache": { unstable_cache: (read) => read }
+  });
+
+test("discount and cart reads use reserved capacity for bounded checkout requests", async (t) => {
+  const origin = await fixture(t);
+  const load = frontend();
+  const { CHECK_PROMOCODE } = load(join(src, "query/promocode.ts"));
+  const { GET_PRODUCTS_BY_COMPOSITE_ID_QUERY } = load(
+    join(src, "query/schema.ts")
+  );
+  const { POST } = load(join(src, "app/api/graphql/route.ts"));
+  const cases = [
+    [CHECK_PROMOCODE, { name: "SPRING" }, "checkout"],
+    [
+      GET_PRODUCTS_BY_COMPOSITE_ID_QUERY,
+      { locale: "uk", compositeIds: ["1-cup"] },
+      "checkout"
+    ],
+    [
+      GET_PRODUCTS_BY_COMPOSITE_ID_QUERY,
+      {
+        locale: "uk",
+        compositeIds: Array.from({ length: 21 }, (_, i) => String(i))
+      },
+      "catalog"
+    ]
+  ];
+  for (const [index, [document, variables, lane]] of cases.entries()) {
+    const response = POST(
+      new NextRequest("http://localhost/api/graphql", {
+        method: "POST",
+        body: JSON.stringify({ query: print(document), variables })
+      })
+    );
+    const call = await origin.arrival(index);
+    call.finish();
+    assert.equal((await response).status, 200);
+    assert.equal(call.url, "/graphql?storefront=" + lane);
+  }
+});
+
+test(
+  "Apollo shares a read, keeps it for remaining callers and aborts the HTTP body when the last caller leaves",
+  { timeout: 5000 },
+  async (t) => {
+    const origin = await fixture(t);
+    const { fetchCatalogData } = frontend()(join(src, "lib/server.tsx"));
+    const first = new AbortController();
+    const second = new AbortController();
+    const abandoned = fetchCatalogData(QUERY, variables, first.signal);
+    const remaining = fetchCatalogData(QUERY, variables, second.signal);
+    const shared = fetchCatalogData(QUERY, variables);
+    const call = await origin.arrival(0);
+    assert.equal(call.url, "/graphql?storefront=catalog");
+    first.abort();
+    await assert.rejects(abandoned, { name: "AbortError" });
+    call.finish();
+    assert.deepEqual(await Promise.all([shared, remaining]), [data, data]);
+    assert.equal(origin.calls.length, 1);
+
+    const last = new AbortController();
+    const only = fetchCatalogData(QUERY, variables, last.signal);
+    const active = await origin.arrival(1);
+    last.abort();
+    await assert.rejects(only, { name: "AbortError" });
+    await active.closed;
+    const retry = fetchCatalogData(QUERY, variables);
+    (await origin.arrival(2)).finish();
+    assert.deepEqual(await retry, data);
+  }
+);
+
+test(
+  "the product path deadline closes a partly delivered Strapi body",
+  { timeout: 9000 },
+  async (t) => {
+    const origin = await fixture(t);
+    const { findProductPath } = frontend()(join(src, "lib/productRoute.ts"));
+    const path = findProductPath("uk", "1-fixture");
+    const active = await origin.arrival(0);
+    assert.equal(active.body.operationName, "GetProductRoute");
+    await assert.rejects(path, /did not answer the product route lookup/);
+    await active.closed;
+  }
+);
+
+test(
+  "internal path requests cancel only the reads that lose their last caller",
+  { timeout: 5000 },
+  async (t) => {
+    const origin = await fixture(t);
+    const load = frontend();
+    const product = load(
+      join(src, "app/api/product-path/[locale]/[compositeId]/route.ts")
+    );
+    const article = load(
+      join(src, "app/api/article-path/[locale]/[slug]/route.ts")
+    );
+    const request = (signal) =>
+      new Request("http://localhost/fixture", { signal });
+    const lookup = (signal) =>
+      product.GET(request(signal), {
+        params: { locale: "uk", compositeId: "1-fixture" }
+      });
+
+    const first = new AbortController();
+    const shared = lookup(first.signal);
+    const remaining = lookup();
+    const started = await origin.arrival(0);
+    first.abort();
+    assert.equal((await shared).status, 503);
+    started.finish({
+      products: { data: [], meta: { pagination: { total: 0 } } }
+    });
+    assert.deepEqual(await (await remaining).json(), { path: null });
+    assert.equal(origin.calls.length, 1);
+
+    const last = new AbortController();
+    const pending = lookup(last.signal);
+    const only = await origin.arrival(1);
+    last.abort();
+    assert.equal((await pending).status, 503);
+    await only.closed;
+
+    const reader = new AbortController();
+    const redirect = article.GET(request(reader.signal), {
+      params: { locale: "uk", slug: "fixture" }
+    });
+    const articleRead = await origin.arrival(2);
+    reader.abort();
+    assert.equal((await redirect).status, 503);
+    await articleRead.closed;
+  }
+);
+
+test(
+  "independent proxy and SSR clients bound real reads through their response bodies",
+  { timeout: 5000 },
+  async (t) => {
+    const origin = await fixture(t);
+    const first = frontend();
+    const second = frontend();
+    const { GET_TOP_PRODUCTS_QUERY } = first(join(src, "query/schema.ts"));
+    const { POST } = first(join(src, "app/api/graphql/route.ts"));
+    const { ApolloWrapper } = second(join(src, "lib/client.tsx"));
+    const deadlines = [];
+    t.mock.method(AbortSignal, "timeout", (ms) => {
+      assert.equal(ms, 20_000);
+      const controller = new AbortController();
+      deadlines.push(controller);
+      return controller.signal;
+    });
+
+    const downstream = new AbortController();
+    const proxy = POST(
+      new NextRequest("http://localhost/api/graphql", {
+        method: "POST",
+        headers: {
+          authorization: "Bearer unrelated",
+          "x-priority": "checkout"
+        },
+        body: JSON.stringify({
+          query: print(GET_TOP_PRODUCTS_QUERY),
+          variables: { locale: "uk" },
+          operationName: "GetOrderProducts"
+        }),
+        signal: downstream.signal
+      })
+    );
+    const fromProxy = await origin.arrival(0);
+    downstream.abort();
+    assert.equal((await proxy).status, 502);
+    await fromProxy.closed;
+
+    const ssr = ApolloWrapper({ children: null }).props.makeClient();
+    const render = ssr.query({ query: QUERY, variables });
+    const fromSsr = await origin.arrival(1);
+    deadlines.at(-1).abort(new Error("Catalog deadline"));
+    await assert.rejects(render);
+    await fromSsr.closed;
+    assert.equal(deadlines.length, 2);
+    for (const call of origin.calls) {
+      assert.equal(call.url, "/graphql?storefront=catalog");
+      assert.equal(call.headers.authorization, "Bearer local-catalog-token");
+      assert.equal(call.headers["x-priority"], undefined);
+    }
+  }
+);

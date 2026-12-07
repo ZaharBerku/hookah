@@ -82,7 +82,7 @@ test("loadTobaccoWeights marks the render degraded when variants fail", async ()
         throw new Error("CMS unavailable");
       }
     });
-    assert.deepEqual(result, { options: [] });
+    assert.deepEqual(result, { options: [], siblings: [] });
   } finally {
     log.mock.restore();
   }

@@ -19,6 +19,7 @@ let formik;
 let toasts;
 let cart;
 let modal;
+let savedCode;
 const formikStub = {
   useFormik: (options) => {
     formik = { ...options, resets: 0, handleSubmit: () => {} };
@@ -43,7 +44,7 @@ const load = createLoader({
     modalNames: { ModalCompletionOrder: "completed" },
     cookiesKeys: { promocode: "promocode" }
   },
-  "cookies-next": { deleteCookie: () => {} },
+  "cookies-next": { deleteCookie: () => {}, getCookie: () => savedCode },
   formik: formikStub,
   "mobx-react-lite": { observer: (component) => component },
   "next-intl": {
@@ -84,6 +85,7 @@ beforeEach(() => {
   globalThis.window = { sessionStorage: storage, crypto: globalThis.crypto };
   requests = [];
   answers = [];
+  savedCode = undefined;
   globalThis.fetch = async (url, init) => {
     requests.push({ url, body: JSON.parse(init.body) });
     const { status, body } = answers.shift();
@@ -122,6 +124,14 @@ afterEach(() => {
 
 const render = (props) =>
   renderToStaticMarkup(React.createElement(CheckoutPage, props));
+
+test("checkout sends the remembered discount for authoritative validation before a browser read succeeds", async () => {
+  savedCode = "SPRING";
+  render({});
+  answers.push({ status: 200, body: {} });
+  await formik.onSubmit(values);
+  assert.equal(requests[0].body.promocode, "SPRING");
+});
 
 test("the checkout warns up front only while orders are paused", () => {
   assert.match(

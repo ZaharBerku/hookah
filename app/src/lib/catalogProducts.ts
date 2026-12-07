@@ -6,10 +6,9 @@ import { GET_TOBACCO_BRAND_VARIANTS_QUERY } from "@/query/tobacco";
 import { type DocumentNode, print } from "graphql";
 
 import { cachedCatalog, fetchCatalogData } from "@/lib/server";
-import { withTimeout } from "@/lib/withTimeout";
+import { withReadDeadline } from "@/lib/withTimeout";
 
 const MAX_PAGES = 100;
-const PAGE_CONCURRENCY = 4;
 const PAGE_TIMEOUT_MS = 10_000;
 
 export type CatalogRow = { attributes: any };
@@ -20,15 +19,18 @@ const fetchPage = async (
   query: DocumentNode,
   page: number,
   variables: Record<string, unknown>,
-  signal?: AbortSignal
+  signal?: AbortSignal,
+  pageTimeoutMs?: number
 ) => {
-  const response = fetchCatalogData(query, { ...variables, page }, signal);
-  const { products } = await (signal
-    ? response
-    : withTimeout(
-        response,
-        PAGE_TIMEOUT_MS,
-        `Strapi did not answer list page ${page}`
+  const read = (pageSignal?: AbortSignal) =>
+    fetchCatalogData(query, { ...variables, page }, pageSignal);
+  const { products } = await (pageTimeoutMs === undefined
+    ? read(signal)
+    : withReadDeadline(
+        read,
+        pageTimeoutMs,
+        `Strapi did not answer list page ${page}`,
+        signal
       ));
   return products as {
     data: CatalogRow[];
@@ -40,9 +42,10 @@ const fetchPage = async (
 const fetchAllPages = async (
   query: DocumentNode,
   variables: Record<string, unknown> = {},
-  signal?: AbortSignal
+  signal?: AbortSignal,
+  pageTimeoutMs?: number
 ) => {
-  const first = await fetchPage(query, 1, variables, signal);
+  const first = await fetchPage(query, 1, variables, signal, pageTimeoutMs);
   const { pageCount, total } = first.meta.pagination;
   if (pageCount > MAX_PAGES) {
     throw new Error(`Strapi reported ${pageCount} product pages`);
@@ -56,12 +59,8 @@ const fetchAllPages = async (
     throw new Error("Invalid product pagination");
   }
   const pages = [first];
-  for (let start = 2; start <= pageCount; start += PAGE_CONCURRENCY) {
-    const batch = Array.from(
-      { length: Math.min(PAGE_CONCURRENCY, pageCount - start + 1) },
-      (_, index) => fetchPage(query, start + index, variables, signal)
-    );
-    pages.push(...(await Promise.all(batch)));
+  for (let page = 2; page <= pageCount; page++) {
+    pages.push(await fetchPage(query, page, variables, signal, pageTimeoutMs));
   }
   for (const { meta } of pages) {
     if (
@@ -78,23 +77,62 @@ const fetchAllPages = async (
   return rows;
 };
 
-export const loadTobaccoBrandProducts = (locale: "uk" | "ru", brand: string) =>
-  cachedCatalog([print(GET_TOBACCO_BRAND_VARIANTS_QUERY), locale, brand], () =>
-    fetchAllPages(GET_TOBACCO_BRAND_VARIANTS_QUERY, { locale, brand })
+export const loadTobaccoBrandProducts = (
+  locale: "uk" | "ru",
+  brand: string,
+  signal?: AbortSignal
+) =>
+  cachedCatalog(
+    [print(GET_TOBACCO_BRAND_VARIANTS_QUERY), locale, brand],
+    (loadSignal) =>
+      fetchAllPages(
+        GET_TOBACCO_BRAND_VARIANTS_QUERY,
+        { locale, brand },
+        loadSignal,
+        PAGE_TIMEOUT_MS
+      ),
+    { signal, storeWhen: (rows) => (rows.length ? "store" : "known") }
   );
 
-export const fetchSitemapProducts = async (signal?: AbortSignal) => {
-  const [uk, ru] = await Promise.all([
-    fetchAllPages(GET_SITEMAP_PRODUCTS_QUERY, {}, signal),
-    fetchAllPages(GET_SITEMAP_TRANSLATIONS_QUERY, {}, signal)
-  ]);
-  if (!uk.length)
-    throw new Error("Strapi returned no products for the sitemap");
-  return { uk, ru };
+const readSitemapProducts = async (
+  signal: AbortSignal | undefined,
+  pageTimeoutMs?: number
+) => {
+  const controller = new AbortController();
+  const stop = () => controller.abort(signal?.reason);
+  signal?.addEventListener("abort", stop, { once: true });
+  try {
+    const [uk, ru] = await Promise.all([
+      fetchAllPages(
+        GET_SITEMAP_PRODUCTS_QUERY,
+        {},
+        controller.signal,
+        pageTimeoutMs
+      ),
+      fetchAllPages(
+        GET_SITEMAP_TRANSLATIONS_QUERY,
+        {},
+        controller.signal,
+        pageTimeoutMs
+      )
+    ]);
+    if (!uk.length) {
+      throw new Error("Strapi returned no products for the sitemap");
+    }
+    return { uk, ru };
+  } finally {
+    signal?.removeEventListener("abort", stop);
+    controller.abort();
+  }
 };
 
+// A caller's own signal bounds the whole read; without one every page has a deadline.
+export const fetchSitemapProducts = (signal?: AbortSignal) =>
+  readSitemapProducts(signal, signal ? undefined : PAGE_TIMEOUT_MS);
+
+// Both locales come from one cache entry, so every page is from the same moment.
 export const loadCatalogProducts = () =>
   cachedCatalog(
     [print(GET_SITEMAP_PRODUCTS_QUERY), print(GET_SITEMAP_TRANSLATIONS_QUERY)],
-    fetchSitemapProducts
+    (signal) => readSitemapProducts(signal, PAGE_TIMEOUT_MS)
   );

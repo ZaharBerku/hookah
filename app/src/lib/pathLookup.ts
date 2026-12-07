@@ -1,5 +1,7 @@
 import type { NextRequest } from "next/server";
 
+import { withReadDeadline } from "@/lib/withTimeout";
+
 const LOOKUP_TIMEOUT_MS = 1500;
 
 // Next strips the RSC headers before middleware, so client navigations and
@@ -9,15 +11,36 @@ export const isDocumentRequest = (request: NextRequest) => {
   return !destination || destination === "document";
 };
 
-export const lookupPath = async (request: NextRequest, apiPath: string) => {
+const readLookup = async (request: NextRequest, apiPath: string) => {
   const cookie = request.headers.get("cookie");
   // Only protected preview deployments need the visitor's cookie to reach the endpoint.
   const forwardCookie = cookie && process.env.VERCEL_ENV !== "production";
-  const response = await fetch(new URL(apiPath, request.nextUrl.origin), {
-    headers: forwardCookie ? { cookie } : {},
-    redirect: "manual",
-    signal: AbortSignal.timeout(LOOKUP_TIMEOUT_MS)
-  });
-  if (response.status !== 200) return;
-  return (await response.json())?.path as unknown;
+  return withReadDeadline(
+    async (signal) => {
+      const response = await fetch(new URL(apiPath, request.nextUrl.origin), {
+        headers: forwardCookie ? { cookie } : {},
+        redirect: "manual",
+        signal
+      });
+      if (response.status !== 200) return;
+      return (await response.json()) as {
+        path?: unknown;
+        current?: unknown;
+      } | null;
+    },
+    LOOKUP_TIMEOUT_MS,
+    "Internal path lookup timed out",
+    request.signal
+  );
+};
+
+export const lookupPath = async (request: NextRequest, apiPath: string) =>
+  (await readLookup(request, apiPath))?.path;
+
+/** The looked-up path and whether it is current; undefined when the lookup failed. */
+export const lookupRoute = async (request: NextRequest, apiPath: string) => {
+  const answer = await readLookup(request, apiPath);
+  return answer
+    ? { path: answer.path, current: answer.current === true }
+    : undefined;
 };

@@ -1,5 +1,6 @@
 import { gql } from "@apollo/client";
 
+import { addPageTags, productPageTag } from "@/lib/catalogRead";
 import { markDegradedRender } from "@/lib/degradedRender";
 import { cachedQuery } from "@/lib/server";
 import { withTimeout } from "@/lib/withTimeout";
@@ -39,15 +40,28 @@ interface Part {
 
 export async function loadCompatibleParts(
   compositeId: string,
-  locale: "uk" | "ru"
+  locale: "uk" | "ru",
+  { onPage = false }: { onPage?: boolean } = {}
 ) {
   try {
     const { data } = await withTimeout(
-      cachedQuery({ query, variables: { compositeId, locale } }),
+      cachedQuery({
+        query,
+        variables: { compositeId, locale },
+        // A product page shows a product that exists: even an empty answer is kept for outages,
+        // and a page that kept an older answer is replaced once the new one is stored.
+        ...(onPage && {
+          storeWhen: () => "store" as const,
+          pageTags: [productPageTag(compositeId)]
+        })
+      }),
       4000,
       "Compatible parts timed out"
     );
-    return (data.compatibleParts as Part[]).flatMap((part) => {
+    const rows = data.compatibleParts as Part[];
+    // A publication of a listed product replaces the pages that show it.
+    addPageTags(rows.map(({ compositeId }) => productPageTag(compositeId)));
+    return rows.flatMap((part) => {
       const path = getProductPath({
         category: { data: { attributes: { name: part.category } } },
         brand: { data: { attributes: { slug: part.brandSlug } } },

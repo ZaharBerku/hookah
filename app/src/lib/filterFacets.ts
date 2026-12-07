@@ -77,7 +77,9 @@ export async function loadFilterFacets(
       cachedQuery({
         query: PRODUCT_FACETS_QUERY,
         variables: { ...request },
-        signal: controller.signal
+        signal: controller.signal,
+        projection: true,
+        storeWhen: () => "store"
       }),
       3000,
       "Filter facets timed out",

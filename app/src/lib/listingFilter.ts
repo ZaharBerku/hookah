@@ -27,7 +27,9 @@ export const listingFilterMissing = async ({
           locale: getLocale({ locale }),
           page,
           brandFilters: brandFiltersForPage(page, type, undefined)
-        }
+        },
+        // Callers pass only known pages, so an answer without a record is kept too.
+        storeWhen: () => "store"
       }),
       listingReadBudget(searchParams).timeoutMs,
       "Strapi filter record timed out"

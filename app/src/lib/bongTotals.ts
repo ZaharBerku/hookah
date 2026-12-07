@@ -46,7 +46,9 @@ export const loadBongTotals = async (
   try {
     const { data } = await cachedQuery({
       query: BONG_TOTALS_QUERY,
-      variables: bongTotalsVariables(currentLocale)
+      variables: bongTotalsVariables(currentLocale),
+      // Counts have no rows, and one fixed key per locale may keep zeros too.
+      storeWhen: () => "store"
     });
     return toTotals(data ?? {});
   } catch (error) {

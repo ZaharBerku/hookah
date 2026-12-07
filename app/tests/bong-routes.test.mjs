@@ -398,13 +398,16 @@ for (const locale of LOCALES) {
         [TYPE, { type }],
         [BRAND, { type, brand: "storm-hookah" }]
       ]) {
-        const route = loadRoute(path, strapi({ brands: [STORM] }));
+        const calls = [];
+        const route = loadRoute(path, strapi({ brands: [STORM] }), calls);
         const notFound = (error) => error === NOT_FOUND;
         await assert.rejects(route.default(request(locale, params)), notFound);
         await assert.rejects(
           route.generateMetadata(request(locale, params)),
           notFound
         );
+        // Filter record answers are kept even without a record, so only known pages may ask.
+        assert.deepEqual(calls, [], `${path} ${type}`);
       }
     }
   });

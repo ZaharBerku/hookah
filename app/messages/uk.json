@@ -1010,7 +1010,7 @@
       "faq": [
         {
           "title": "Які комплектуючі до кальяну є в каталозі?",
-          "subtitle": "В наявності є [чаші](/uk/accessory/chasha) Gusto Bowls, Lavart і 2x2 Hookah, а також колби Gorilla, YAHYA та 2x2 Hookah. У каталозі колби мають висоту від 17 до 30 см."
+          "subtitle": "В наявності є [чаші](/uk/accessory/chasha) Gusto Bowls, Lavart, Embery, Gorilla і Karma, а також колби Gorilla та YAHYA. У каталозі колби мають висоту від 17 до 30 см."
         },
         {
           "title": "Скільки коштують аксесуари для кальяну?",
@@ -1731,13 +1731,13 @@
       "chasha": {
         "Metadata": {
           "title": "Чаші для кальяну: купити чашу з доставкою | Hookah Store",
-          "description": "Чаші для кальяну Gusto Bowls, Lavart, Embery, Gorilla, Karma і Solaris від 125 грн: фанели, класичні чаші й турки. Відправлення Новою поштою по Україні."
+          "description": "Чаші для кальяну Gusto Bowls, Lavart, Embery, Gorilla і Karma від 125 грн: фанели, класичні чаші й турки. Відправлення Новою поштою по Україні."
         },
         "title": "Чаші для кальяну",
         "faq": [
           {
             "title": "Де знайти глиняні чаші?",
-            "subtitle": "Фанели, класичні чаші й турки з глини діаметром від 6,5 до 7,7 см від українських виробників зібрано в окремому [розділі глиняних чаш](/uk/accessory/chasha/hlyniani)."
+            "subtitle": "Фанели, класичні чаші й турки з глини діаметром від 7 до 7,7 см від українських виробників зібрано в окремому [розділі глиняних чаш](/uk/accessory/chasha/hlyniani)."
           },
           {
             "title": "Які чаші фанел можна купити?",
@@ -1745,7 +1745,7 @@
           },
           {
             "title": "Яка висота чаш у каталозі?",
-            "subtitle": "Gusto Bowls Turkish має висоту 6 см, а 2x2 Medium — 11,5 см. Про відмінності форм чаш є стаття [яку чашу вибрати для кальяну](/uk/blog/yaku-chashu-vybraty)."
+            "subtitle": "Gusto Bowls Turkish має висоту 6 см, а Classic Phunnel — 11 см. Про відмінності форм чаш є стаття [яку чашу вибрати для кальяну](/uk/blog/yaku-chashu-vybraty)."
           },
           {
             "title": "Що встановлюють на чашу?",
@@ -1908,31 +1908,31 @@
             "title": "Глиняні чаші для кальяну",
             "Metadata": {
               "title": "Глиняні чаші для кальяну: фанели, турки, класика | Hookah Store",
-              "description": "Глиняні чаші Lavart, Gusto Bowls, Embery, Gorilla, Karma і Solaris українського виробництва від 125 до 480 грн. Відправляємо Новою поштою."
+              "description": "Глиняні чаші Lavart, Gusto Bowls, Embery, Gorilla і Karma українського виробництва від 125 до 480 грн. Відправляємо Новою поштою."
             },
             "Brands": {
               "description": "Глиняні чаші {name} для кальяну: моделі, форми, розміри й ціни. Відправляємо Новою поштою по всій Україні. Hookah Store.",
               "gorilla": {
                 "Metadata": {
-                  "title": "Глиняні чаші Gorilla: ERA, Phunell і Turka | Hookah Store"
+                  "title": "Глиняні чаші Gorilla: турки ERA і Turka | Hookah Store"
                 },
                 "title": "Глиняні чаші Gorilla",
                 "faq": [
                   {
-                    "title": "Які глиняні чаші Gorilla є в каталозі?",
-                    "subtitle": "Турка ERA у кольорах Baller, Black і Teraccot, турка Turka у звичайному та чорному виконанні і фанел Phunell. Усі вони зроблені з глини в Україні."
+                    "title": "Які глиняні чаші Gorilla є в наявності?",
+                    "subtitle": "Зараз у наявності дві турки українського виробництва: ERA у кольорі Teraccot і Turka. ERA Black, ERA Baller, Turka Black і фанел Phunell представлені в каталозі, але зараз їх немає в наявності."
                   },
                   {
                     "title": "Скільки коштує чаша Gorilla?",
-                    "subtitle": "ERA коштує 125 грн, а Phunell і Turka — по 148 грн."
+                    "subtitle": "ERA Teraccot коштує 125 грн, Turka — 148 грн."
                   },
                   {
                     "title": "Чим моделі відрізняються за розміром?",
-                    "subtitle": "ERA має діаметр 7 см і висоту 7,5 см, Turka — 7,2 см і 8 см. Phunell з діаметром 7,2 см найвищий, 9 см. Чим фанел відрізняється від турки, розповідає стаття [як вибрати чашу](/uk/blog/yaku-chashu-vybraty)."
+                    "subtitle": "ERA має діаметр 7 см і висоту 7,5 см, Turka — 7,2 см і 8 см. Найвищий — Phunell: 9 см при діаметрі 7,2 см. Чим фанел відрізняється від турки, розповідає стаття [як вибрати чашу](/uk/blog/yaku-chashu-vybraty)."
                   },
                   {
                     "title": "Що ще є від Gorilla?",
-                    "subtitle": "Бренд випускає [кокосове вугілля](/uk/coal/kokosove/gorilla) кубиками 2,5 × 2,5 см у пачці на 1 кг. Чаші інших виробників зібрано в розділі [глиняних чаш](/uk/accessory/chasha/hlyniani)."
+                    "subtitle": "Бренд випускає [кокосове вугілля](/uk/coal/kokosove/gorilla) кубиками 2,5 × 2,5 см у пачці на 1 кг. Для порівняння є [глиняні чаші інших виробників](/uk/accessory/chasha/hlyniani)."
                   }
                 ]
               },
@@ -1948,11 +1948,11 @@
                   },
                   {
                     "title": "Скільки коштують чаші Lavart?",
-                    "subtitle": "Кожна чаша Lavart коштує 480 грн, незалежно від серії та кольору. Ціни інших брендів можна порівняти в розділі [глиняних чаш](/uk/accessory/chasha/hlyniani)."
+                    "subtitle": "Кожна чаша Lavart коштує 480 грн, незалежно від серії та кольору. Ціни інших брендів можна порівняти в [розділі чаш із глини](/uk/accessory/chasha/hlyniani)."
                   },
                   {
-                    "title": "Які кольори є в серіях Lavart?",
-                    "subtitle": "Caldera і Spectra випускаються в кольорах Bright, Dark Lagoon, Fire Azure, Inferno, Oranight і Sunset, у Spectra є ще Alcedo і Bryce. Aurora — це Amber, Aqua, Crema, Niagara і Sapphire, а Nedra — Aqua, Bright, Flame і Mica."
+                    "title": "Які кольори Lavart є в наявності?",
+                    "subtitle": "Caldera є в кольорах Bright, Dark Lagoon, Fire Azure, Inferno, Oranight і Sunset, Spectra — Alcedo, Bright, Bryce, Fire Azure, Inferno, Oranight і Sunset. Aurora в наявності в кольорах Amber і Niagara, Nedra — у кольорі Bright."
                   },
                   {
                     "title": "Що Lavart робить, крім чаш?",
@@ -1967,16 +1967,16 @@
                 "title": "Глиняні чаші Solaris",
                 "faq": [
                   {
-                    "title": "Які чаші Solaris є в каталозі?",
-                    "subtitle": "Дві глиняні турки українського виробництва: Eva у червоно-чорному кольорі та Phobos."
+                    "title": "Які чаші Solaris представлені в каталозі?",
+                    "subtitle": "Дві глиняні турки українського виробництва: Eva у червоно-чорному кольорі та Phobos. Зараз їх немає в наявності."
                   },
                   {
                     "title": "Чим Eva відрізняється від Phobos?",
-                    "subtitle": "Eva має діаметр 6,6 см, висоту 7,2 см і коштує 265 грн. Phobos трохи вужчий і вищий — 6,5 см на 8 см — і коштує 215 грн."
+                    "subtitle": "Eva має діаметр 6,6 см і висоту 7,2 см, Phobos — 6,5 см і 8 см."
                   },
                   {
-                    "title": "З якими турками порівняти Solaris?",
-                    "subtitle": "Турки є також у [Gorilla](/uk/accessory/chasha/gorilla) і [Karma](/uk/accessory/chasha/karma), їхній діаметр — від 7 до 7,7 см. Фанели й класичні чаші інших брендів зібрано в розділі [глиняних чаш](/uk/accessory/chasha/hlyniani)."
+                    "title": "Які турки є в наявності замість Solaris?",
+                    "subtitle": "У наявності турки [Gorilla](/uk/accessory/chasha/gorilla) і [Karma](/uk/accessory/chasha/karma) діаметром від 7 до 7,7 см. Фанели й класичні чаші можна знайти серед [інших глиняних чаш](/uk/accessory/chasha/hlyniani)."
                   }
                 ]
               },
@@ -1987,16 +1987,16 @@
                 "title": "Глиняні чаші Embery",
                 "faq": [
                   {
-                    "title": "Які версії JS-Funnel є в каталозі?",
-                    "subtitle": "JS-Funnel — фанел діаметром 7,7 см і висотою 9 см українського виробництва. Є чорна JS-Funnel 23, неглазурована із сірої глини та глазуровані з білої глини в кольорах purple-black і white-magic. Вугілля на чаші зручно розкладати [щипцями Embery](/uk/accessory/shhipczi/embery)."
+                    "title": "Які версії JS-Funnel є в наявності?",
+                    "subtitle": "JS-Funnel — фанел українського виробництва діаметром 7,7 см і висотою 9 см. У наявності чорна JS-Funnel 23 і глазурована з білої глини в кольорі purple-black. Глазурованої white-magic і неглазурованої із сірої глини зараз немає. Вугілля на чаші зручно розкладати [щипцями Embery](/uk/accessory/shhipczi/embery)."
                   },
                   {
                     "title": "Скільки коштує JS-Funnel?",
-                    "subtitle": "Неглазурована JS-Funnel із сірої глини коштує 359 грн, чорна та глазуровані — по 424 грн."
+                    "subtitle": "Чорна та глазурована purple-black JS-Funnel коштують по 424 грн."
                   },
                   {
                     "title": "Який калауд підійде до JS-Funnel?",
-                    "subtitle": "Діаметр JS-Funnel — 7,7 см, більший, ніж 7,2 см у фанелів Gusto Bowls і Lavart, тому розмір [калауда](/uk/accessory/kalaudi) звіряйте саме з ним. Інші фанели можна порівняти в розділі [глиняних чаш](/uk/accessory/chasha/hlyniani)."
+                    "subtitle": "Діаметр JS-Funnel — 7,7 см, більший, ніж 7,2 см у фанелів Gusto Bowls і Lavart, тому розмір [регулятора жару](/uk/accessory/kalaudi) звіряйте саме з ним. Для порівняння є [фанели з глини від інших брендів](/uk/accessory/chasha/hlyniani)."
                   }
                 ]
               },
@@ -2007,60 +2007,60 @@
                 "title": "Глиняні чаші Karma",
                 "faq": [
                   {
-                    "title": "Які чаші Karma є в каталозі?",
-                    "subtitle": "Дві турки українського виробництва: Karma з червоної глини та Karma CIPA. Обидві мають діаметр 7,7 см, висоту 10 см і коштують по 279 грн."
+                    "title": "Які чаші Karma є в наявності?",
+                    "subtitle": "У наявності турка Karma з червоної глини українського виробництва: діаметр 7,7 см, висота 10 см, ціна 279 грн. Karma CIPA тих самих розмірів зараз немає в наявності."
                   },
                   {
                     "title": "Чим Karma відрізняється від інших турок?",
-                    "subtitle": "Karma і Karma CIPA заввишки 10 см, а турки Gorilla, Solaris і Gusto Bowls Turkish — від 6 до 8 см. Усі моделі можна порівняти в розділі [глиняних чаш](/uk/accessory/chasha/hlyniani)."
+                    "subtitle": "Karma заввишки 10 см, а турки Gorilla і Gusto Bowls Turkish у наявності — від 6 до 8 см. Усі моделі зібрано в [каталозі глиняних чаш](/uk/accessory/chasha/hlyniani)."
                   },
                   {
                     "title": "Що взяти до чаші Karma?",
-                    "subtitle": "Шахти бренду представлено в розділі [кальянів Karma](/uk/hookah/karma). Розмір [калауда](/uk/accessory/kalaudi) звіряйте з діаметром чаші 7,7 см."
+                    "subtitle": "Шахти бренду представлено в розділі [кальянів Karma](/uk/hookah/karma). Розмір калауда звіряйте з діаметром чаші 7,7 см, вибір є в розділі [калаудів](/uk/accessory/kalaudi)."
                   }
                 ]
               },
               "gusto-bowls": {
                 "Metadata": {
-                  "title": "Глиняні чаші Gusto Bowls: Alien, Harmony, Rook | Hookah Store"
+                  "title": "Глиняні чаші Gusto Bowls: Alien, Harmony, Turkish | Hookah Store"
                 },
                 "title": "Глиняні чаші Gusto Bowls",
                 "faq": [
                   {
-                    "title": "Які форми чаш є у Gusto Bowls?",
-                    "subtitle": "Фанели Alien, Harmony і Classic Phunnel, класичні Rook і Turkish v2.0 та турка Turkish. Діаметр у всіх моделей 7,2 см, висота — від 6 см у Turkish до 11 см у Classic Phunnel."
+                    "title": "Які форми чаш Gusto Bowls є в наявності?",
+                    "subtitle": "Фанели Alien, Harmony і Classic Phunnel, класична Turkish v2.0 Black і турка Turkish. Діаметр у всіх моделей 7,2 см, висота — від 6 см у Turkish до 11 см у Classic Phunnel. Класичних Rook зараз немає в наявності."
                   },
                   {
                     "title": "Скільки коштують чаші Gusto Bowls?",
-                    "subtitle": "Alien Black коштує 230 грн, Turkish v2.0 — 240 грн, Classic Phunnel, Harmony, Alien Milk і Turkish — по 260 грн. Rook коштує 320 грн, а глазуровані GLAZE Alien, Harmony Black Glaze і Classic Phunnel BLACK Glaze — по 330 грн."
+                    "subtitle": "Classic Phunnel, Harmony, Alien Milk і Turkish коштують по 260 грн, Turkish v2.0 Black — 310 грн, а глазуровані GLAZE Alien, Harmony Black Glaze і Classic Phunnel BLACK Glaze — по 330 грн. Alien Black, Rook і Turkish v2.0 у звичайному кольорі зараз відсутні."
                   },
                   {
                     "title": "У яких кольорах глазуровані чаші?",
-                    "subtitle": "GLAZE Alien буває синя, зелена, помаранчева, червона, жовта, біла та червоно-чорна. Harmony Black Glaze і Classic Phunnel BLACK Glaze — сині, зелені, червоні, білі й червоно-чорні. Gusto Bowls також робить [персональні мундштуки](/uk/accessory/personalni-mundshtuki/gusto-bowls)."
+                    "subtitle": "У наявності GLAZE Alien у синьому, зеленому, помаранчевому, червоному, жовтому, білому та червоно-чорному кольорах, Classic Phunnel BLACK Glaze — у синьому, зеленому, червоному, білому й червоно-чорному, Harmony Black Glaze — у синьому, зеленому, червоному та червоно-чорному. Gusto Bowls також робить [персональні мундштуки](/uk/accessory/personalni-mundshtuki/gusto-bowls)."
                   },
                   {
                     "title": "Де порівняти Gusto Bowls з іншими чашами?",
-                    "subtitle": "У розділі [глиняних чаш](/uk/accessory/chasha/hlyniani) є фанели Lavart і Embery та турки Gorilla, Karma і Solaris. Різницю між формами пояснює [стаття про вибір чаші](/uk/blog/yaku-chashu-vybraty)."
+                    "subtitle": "Серед [глиняних чаш інших марок](/uk/accessory/chasha/hlyniani) є фанели Lavart і Embery та турки Gorilla і Karma. Різницю між формами пояснює [стаття про вибір чаші](/uk/blog/yaku-chashu-vybraty)."
                   }
                 ]
               }
             },
             "faq": [
               {
-                "title": "Які форми глиняних чаш є в каталозі?",
-                "subtitle": "Серед фанелів — Lavart Aurora і Caldera, Gusto Bowls Alien, Harmony і Classic Phunnel, Embery JS-Funnel та Gorilla Phunell. Класичну форму мають Lavart Spectra і Nedra, Gusto Bowls Rook і Turkish v2.0. Турки — це Gorilla ERA і Turka, Karma, Solaris Eva і Phobos, а також Gusto Bowls Turkish. Чим фанел відрізняється від прямоточної турки, пояснює стаття [про вибір чаші для кальяну](/uk/blog/yaku-chashu-vybraty)."
+                "title": "Які форми глиняних чаш є в наявності?",
+                "subtitle": "Серед фанелів у наявності — Lavart Aurora і Caldera, Gusto Bowls Alien, Harmony і Classic Phunnel та Embery JS-Funnel. Класичну форму мають Lavart Spectra і Nedra та Gusto Bowls Turkish v2.0 Black, а турки — це Gorilla ERA і Turka, Karma та Gusto Bowls Turkish. Чим фанел відрізняється від прямоточної турки, пояснює стаття [про вибір чаші для кальяну](/uk/blog/yaku-chashu-vybraty)."
               },
               {
                 "title": "Скільки коштує глиняна чаша?",
-                "subtitle": "Gorilla ERA коштує 125 грн, Phunell і Turka від Gorilla — по 148 грн. Чаші Gusto Bowls коштують від 230 до 330 грн, Embery JS-Funnel — від 359 до 424 грн, а кожна модель Lavart — 480 грн."
+                "subtitle": "Gorilla ERA Teraccot коштує 125 грн, Gorilla Turka — 148 грн, Karma — 279 грн. Чаші Gusto Bowls у наявності коштують від 260 до 330 грн, Embery JS-Funnel — 424 грн, а кожна модель Lavart — 480 грн."
               },
               {
                 "title": "Якого діаметра бувають глиняні чаші?",
-                "subtitle": "У чаш Gusto Bowls і Lavart, а також у Gorilla Phunell і Turka діаметр 7,2 см. Ширші Embery JS-Funnel і Karma — 7,7 см, у Gorilla ERA 7 см, а найвужчі Solaris Phobos і Eva — 6,5 і 6,6 см. Перед покупкою [калауда](/uk/accessory/kalaudi) звірте його розмір із верхом чаші."
+                "subtitle": "У Gusto Bowls, Lavart і Gorilla Turka діаметр 7,2 см, у Embery JS-Funnel і Karma — 7,7 см, у Gorilla ERA — 7 см. Перед покупкою [калауда](/uk/accessory/kalaudi) звірте його розмір із верхом чаші."
               },
               {
                 "title": "Чи є глазуровані чаші?",
-                "subtitle": "Так: глазур'ю вкриті Gusto Bowls GLAZE Alien, Harmony Black Glaze і Classic Phunnel BLACK Glaze. Embery JS-Funnel є в глазурованому варіанті з білої глини та в неглазурованому із сірої. Усі чаші магазину, незалежно від матеріалу, зібрано в розділі [чаш для кальяну](/uk/accessory/chasha)."
+                "subtitle": "Так: у наявності Gusto Bowls GLAZE Alien, Harmony Black Glaze і Classic Phunnel BLACK Glaze, а також глазурована Embery JS-Funnel з білої глини в кольорі purple-black. Усі чаші магазину, незалежно від матеріалу, зібрано в розділі [чаш для кальяну](/uk/accessory/chasha)."
               },
               {
                 "title": "Як отримати глиняну чашу в іншому місті?",

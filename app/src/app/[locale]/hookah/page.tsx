@@ -1,11 +1,13 @@
 import { Breadcrumb } from "@/componets/molecules/Breadcrumb";
 import { Head } from "@/componets/molecules/Head";
+import { LandingChips } from "@/componets/molecules/LandingChips";
 import { SectionArticles } from "@/componets/organisms/SectionArticles";
 import { SectionFAQ } from "@/componets/organisms/SectionFAQ";
 import { ProductsPage } from "@/componets/pages/ProductsPage";
 import { GET_ALL_BRANDS_QUERY } from "@/query/brand";
 import { getTranslations } from "next-intl/server";
 
+import type { ChipGroup } from "@/lib/bongNav";
 import { categoryMetadataText } from "@/lib/categoryPrice";
 import { listPageText } from "@/lib/listPageText";
 import {
@@ -14,6 +16,10 @@ import {
   getInitialProductList
 } from "@/lib/productList";
 import { getCachedQuery } from "@/lib/server";
+import {
+  HOOKAH_LANDINGS,
+  HOOKAH_LANDING_GROUPS
+} from "@/utils/catalog/hookahLandings";
 import { faqPlainText } from "@/utils/faqText";
 import { getLocale } from "@/utils/helpers";
 import { buildAlternates } from "@/utils/seo/alternates";
@@ -22,6 +28,26 @@ import { Category } from "@/utils/types";
 
 export const dynamic = "force-dynamic";
 export const maxDuration = 45;
+
+type HookahTranslator = Awaited<ReturnType<typeof getTranslations<"Hookah">>>;
+
+const landingChipGroups = (
+  locale: "uk" | "ru",
+  t: HookahTranslator
+): ChipGroup[] => {
+  const names = t.raw("Landings") as Record<string, { name?: string }>;
+  return HOOKAH_LANDING_GROUPS.flatMap((group) => {
+    const items = HOOKAH_LANDINGS.flatMap(({ slug, group: own }) => {
+      const name = names?.[slug]?.name;
+      return own === group && name
+        ? [{ slug, name, href: `/${locale}/hookah/${slug}` }]
+        : [];
+    });
+    return items.length
+      ? [{ group, label: t(`LandingGroups.${group}`), items }]
+      : [];
+  });
+};
 
 export default async function Hookah({
   params,
@@ -80,6 +106,12 @@ export default async function Hookah({
         label={t("title")}
         list={data.brands.data}
         category={Category.HOOKAH}
+        beforeList={
+          <LandingChips
+            label={t("landingsLabel")}
+            groups={landingChipGroups(locale, t)}
+          />
+        }
       />
       <SectionArticles locale={locale} category={Category.HOOKAH} />
       <SectionFAQ nameTranslations={"Hookah.Main"} params={params} />

@@ -85,6 +85,7 @@ const loadSitemap = (t, { products, stubs }) => {
   return createLoader({
     "@/lib/sitemapSnapshot": { readSitemap: (generate) => generate() },
     "@/utils/seo/articleSitemap": { loadArticleSitemap: async () => [] },
+    "@/lib/hookahTotals": { fetchHookahLandingTotals: async () => ({}) },
     "@/lib/catalogProducts": {
       fetchSitemapProducts: async () => ({
         uk: products.map(({ attributes }) => ({ attributes })),

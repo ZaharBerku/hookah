@@ -9,7 +9,7 @@ import {
 } from "@/utils/catalog/bong";
 
 export type ChipGroup = {
-  group: LandingGroup;
+  group: string;
   label: string;
   items: { slug: string; name: string; href: string }[];
 };

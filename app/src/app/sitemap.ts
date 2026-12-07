@@ -2,6 +2,7 @@ import { MetadataRoute } from "next";
 
 import { fetchBongTotals } from "@/lib/bongTotals";
 import { fetchSitemapProducts } from "@/lib/catalogProducts";
+import { fetchHookahLandingTotals } from "@/lib/hookahTotals";
 import { readSitemap } from "@/lib/sitemapSnapshot";
 import { withReadDeadline } from "@/lib/withTimeout";
 import { loadArticleSitemap } from "@/utils/seo/articleSitemap";
@@ -10,6 +11,7 @@ import { getProductPath } from "@/utils/seo/productPath";
 import { buildLastmodIndex, listingEntry } from "@/utils/seo/sitemapLastmod";
 
 import sitemapBrands from "./sitemapBrands";
+import sitemapHookahLandings from "./sitemapHookahLandings";
 import sitemapLandings from "./sitemapLandings";
 import sitemapProducts from "./sitemapProducts";
 import sitemapTypes from "./sitemapTypes";
@@ -19,6 +21,7 @@ export const maxDuration = 60;
 
 const CATEGORIES = ["hookah", "tobacco", "coal", "accessory"];
 const BONG_TOTALS_TIMEOUT_MS = 8_000;
+const HOOKAH_TOTALS_TIMEOUT_MS = 8_000;
 
 const fetchSitemapSources = async () => {
   const controller = new AbortController();
@@ -61,6 +64,20 @@ const generateSitemap = async (): Promise<MetadataRoute.Sitemap> => {
         "Strapi bong totals timed out"
       )
     : undefined;
+  const hasHookahs = products.some(
+    ({ attributes }) => getProductPath(attributes)?.[0] === "hookah"
+  );
+  const hookahTotals = hasHookahs
+    ? await withReadDeadline(
+        (signal) =>
+          Promise.all([
+            fetchHookahLandingTotals("uk", signal),
+            fetchHookahLandingTotals("ru", signal)
+          ]),
+        HOOKAH_TOTALS_TIMEOUT_MS,
+        "Strapi hookah landing totals timed out"
+      )
+    : undefined;
 
   return [
     listingEntry(index, "uk", "", 1, "weekly"),
@@ -78,6 +95,12 @@ const generateSitemap = async (): Promise<MetadataRoute.Sitemap> => {
     ...sitemapTypes(index, products),
     ...(bongTotals
       ? sitemapLandings(index, { uk: bongTotals[0], ru: bongTotals[1] })
+      : []),
+    ...(hookahTotals
+      ? sitemapHookahLandings(index, {
+          uk: hookahTotals[0],
+          ru: hookahTotals[1]
+        })
       : []),
     ...articles
   ];

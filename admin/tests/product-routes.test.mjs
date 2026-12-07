@@ -9,6 +9,7 @@ import { SKIP_REASON, adminClient, createTestImage, startStrapi } from "./suppor
 const require = createRequire(import.meta.url);
 const { Client } = require("pg");
 const routes = require("../src/storefront/product-routes");
+const { SET_LOCK_KEY } = require("../src/compatibility/set-locks");
 
 const PRODUCT_UID = "api::product.product";
 const CATALOG_PATH = "/graphql?storefront=catalog";
@@ -933,6 +934,30 @@ describe("product routes on Strapi 5 and PostgreSQL", { skip: SKIP_REASON }, () 
     assert.equal(committed, 0);
     for (const documentId of edited) assert.equal(await publishedRows(db, documentId, "uk"), 1);
     await assertRoutesMatchFullIndex(app, token, ["560-stuck", "569-stuck", "570-free", "560-old"]);
+  });
+
+  test("compatibility set locks never hold up the route lock or its slots", async () => {
+    const documentId = await catalog.add("587-sets", 587);
+    const sets = await pgClient();
+    try {
+      await sets.query("BEGIN");
+      // The locks of compatibility sets whose references hash to the route lock's own keys.
+      for (let key = 0; key <= routes.ROUTE_LOCK_SLOTS; key++) {
+        await sets.query("SELECT pg_advisory_xact_lock($1, $2)", [SET_LOCK_KEY, key]);
+      }
+      const started = performance.now();
+      await within(
+        app.strapi.documents(PRODUCT_UID).unpublish({ documentId, locale: "uk" }),
+        5_000,
+        "the catalog commit",
+      );
+      const ms = performance.now() - started;
+      assert.ok(ms < 1_000, `the catalog commit took ${ms} ms`);
+    } finally {
+      await sets.query("ROLLBACK");
+      await sets.end();
+    }
+    assert.equal(await publishedRows(app.strapi.db.connection, documentId, "uk"), 0);
   });
 
   test("a burst of more catalog commits than route lock slots all commit while the lock is free", async () => {

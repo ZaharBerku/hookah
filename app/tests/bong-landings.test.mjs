@@ -229,8 +229,10 @@ const LANDING_ROUTE = {
   landing: GLASS
 };
 
-test("a landing the old schema cannot filter renders an empty list", async () => {
+test("a landing the old schema cannot filter renders an empty list", async (t) => {
+  const warn = t.mock.method(console, "warn", () => {});
   for (const error of [graphqlRejection(), networkRejection(400)]) {
+    warn.mock.resetCalls();
     const { getInitialProductList, buildListFilters, listKey } =
       loadRejectingList(error);
     const list = await getInitialProductList({
@@ -242,18 +244,44 @@ test("a landing the old schema cannot filter renders an empty list", async () =>
       products: [],
       pagination: { page: 1, pageSize: 24, pageCount: 0, total: 0 }
     });
+    assert.equal(warn.mock.callCount(), 1);
   }
 });
 
-test("a later page of a rejected landing is not found", async () => {
+test("a rejected landing is logged with its filter and the refusal", async (t) => {
+  const warn = t.mock.method(console, "warn", () => {});
+  for (const [error, refusal] of [
+    [graphqlRejection(), "status n/a, code BAD_USER_INPUT"],
+    [networkRejection(400), "status 400, code n/a"],
+    [
+      networkRejection(400, "GRAPHQL_VALIDATION_FAILED"),
+      "status 400, code GRAPHQL_VALIDATION_FAILED"
+    ]
+  ]) {
+    warn.mock.resetCalls();
+    await loadRejectingList(error).getInitialProductList({
+      ...LANDING_ROUTE,
+      searchParams: {}
+    });
+    assert.equal(warn.mock.callCount(), 1);
+    const line = warn.mock.calls[0].arguments.join(" ");
+    assert.ok(line.includes("material=glass"), line);
+    assert.ok(line.includes(refusal), line);
+  }
+});
+
+test("a later page of a rejected landing is not found", async (t) => {
+  const warn = t.mock.method(console, "warn", () => {});
   const { getInitialProductList } = loadRejectingList(graphqlRejection());
   await assert.rejects(
     getInitialProductList({ ...LANDING_ROUTE, searchParams: { page: "2" } }),
     /^Error: not found$/
   );
+  assert.equal(warn.mock.callCount(), 1);
 });
 
-test("other listing failures are still thrown", async () => {
+test("other listing failures are still thrown", async (t) => {
+  const warn = t.mock.method(console, "warn", () => {});
   const rejected = graphqlRejection();
   await assert.rejects(
     loadRejectingList(rejected).getInitialProductList({
@@ -272,14 +300,17 @@ test("other listing failures are still thrown", async () => {
     }),
     (error) => error === broken
   );
+  assert.equal(warn.mock.callCount(), 0);
 });
 
-test("a rejected landing is not indexed", async () => {
+test("a rejected landing is not indexed", async (t) => {
+  const warn = t.mock.method(console, "warn", () => {});
   const { getListingRobots } = loadRejectingList(graphqlRejection());
   assert.deepEqual(
     await getListingRobots({ ...LANDING_ROUTE, searchParams: {} }),
     { index: false, follow: true }
   );
+  assert.equal(warn.mock.callCount(), 1);
 });
 
 const option = (value) => ({ type: "Checkbox", label: value, value });

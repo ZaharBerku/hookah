@@ -1,7 +1,7 @@
 import type { DocumentNode } from "graphql";
 import { notFound } from "next/navigation";
 
-import { isRejectedQuery } from "@/lib/rejectedQuery";
+import { describeRejection, isRejectedQuery } from "@/lib/rejectedQuery";
 import { cachedQuery } from "@/lib/server";
 import { withTimeout } from "@/lib/withTimeout";
 import {
@@ -106,6 +106,10 @@ export const getInitialProductList = async ({
       if (timeoutMs !== undefined || budget.clientFallback) return null;
       throw error;
     }
+    const { field, value } = route.landing;
+    console.warn(
+      `Strapi rejected the bong landing filter ${field}=${value} (${describeRejection(error)}); listing it as empty`
+    );
     result = {
       products: [],
       pagination: { page, pageSize: PAGE_SIZE, pageCount: 0, total: 0 }

@@ -68,6 +68,5 @@ export const readProductRoute = async (
   };
 };
 
-// The storefront route of a segment: its own product first, else the owner of its number.
 export const sourcePath = ({ exact, byNumber }: ProductRouteSource) =>
   (exact ?? byNumber)?.path ?? null;

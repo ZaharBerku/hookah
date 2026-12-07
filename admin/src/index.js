@@ -20,8 +20,9 @@ const {
   stopStorefrontNotifier,
 } = require("./storefront/refresh");
 const {
-  installProductRoutes,
   registerProductRouteQuery,
+  startProductRoutes,
+  stopProductRoutes,
 } = require("./storefront/product-routes");
 const { registerStorefrontMcpTool } = require("./storefront/mcp-tool");
 const { registerSetProductTobaccoTool } = require("./api/product/mcp/set-product-tobacco");
@@ -99,10 +100,11 @@ module.exports = {
     await ensureCatalogState(strapi);
     await ensureStorefrontDelivery(strapi);
     await fillMissingStockBase(strapi);
-    await installProductRoutes(strapi);
+    await startProductRoutes(strapi);
     resumeStorefrontDelivery(strapi);
   },
   destroy({ strapi }) {
     stopStorefrontNotifier(strapi);
+    stopProductRoutes(strapi);
   },
 };

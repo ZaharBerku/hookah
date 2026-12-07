@@ -11,6 +11,7 @@ import {
 } from "./strapi-contract/contract.mjs";
 import {
   DISCOVERY_PAGE_SIZE,
+  discoverVariables,
   fetchAllRows
 } from "./strapi-contract/discover.mjs";
 
@@ -218,4 +219,46 @@ test("discovery fails when the server caps the page size", async () => {
     rows: [],
     total: 0
   });
+});
+
+const catalogServer = (products) => async (document) => {
+  const connection = (data) => ({
+    data,
+    meta: {
+      pagination: { total: data.length, pageSize: DISCOVERY_PAGE_SIZE }
+    }
+  });
+  const name = document.definitions[0].name.value;
+  return {
+    products: connection(name === "DiscoverProducts" ? products : []),
+    brands: connection([]),
+    types: connection([]),
+    filters: connection([]),
+    promocodes: connection([]),
+    orders: connection([])
+  };
+};
+
+const catalogProduct = (category, compositeId, typed = true) => ({
+  attributes: {
+    compositeId,
+    odId: 1,
+    name: compositeId,
+    category: { data: { attributes: { name: category } } },
+    type: { data: typed ? { attributes: { slugType: "kind" } } : null },
+    brand: { data: { attributes: { slug: "brand" } } }
+  }
+});
+
+test("discovery asks for the route of every category with a typed path", async () => {
+  for (const category of ["accessory", "coal", "bong"]) {
+    const routeIds = async (typed) => {
+      const cases = await discoverVariables(
+        catalogServer([catalogProduct(category, "1-product", typed)])
+      );
+      return cases.GET_PRODUCT_ROUTE_QUERY.map(({ ids }) => ids[0]);
+    };
+    assert.deepEqual(await routeIds(true), ["1-product"], category);
+    assert.deepEqual(await routeIds(false), [], category);
+  }
 });

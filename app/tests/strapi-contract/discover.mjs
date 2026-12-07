@@ -441,7 +441,7 @@ export const discoverVariables = async (run) => {
           product.brand &&
           product.compositeId &&
           (["hookah", "tobacco"].includes(product.category) ||
-            (["coal", "accessory"].includes(product.category) &&
+            (["accessory", "coal", "bong"].includes(product.category) &&
               product.type)) &&
           catalog.ru.some(
             (translation) => translation.compositeId === product.compositeId

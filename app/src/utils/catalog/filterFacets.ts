@@ -12,6 +12,9 @@ export const TOGGLES = [
   { key: "onSale", field: "discount.gt" }
 ] as const;
 
+export const MAX_FACET_GROUPS = 12;
+export const MAX_FACET_VALUES = 200;
+
 export type FilterToggle = (typeof TOGGLES)[number];
 
 export interface FilterScope {
@@ -108,10 +111,19 @@ export const facetRequestGroups = (
       byField.set(field, values);
     }
   }
-  return [
-    ...toggles.map(({ field }) => ({ field, values: [0] })),
+  const requested: FacetGroupInput[] = [];
+  let valueCount = 0;
+  for (const group of [
+    ...toggles.map(({ field }) => ({ field, values: [0] as unknown[] })),
     ...Array.from(byField, ([field, values]) => ({ field, values }))
-  ];
+  ]) {
+    const room = MAX_FACET_VALUES - valueCount;
+    if (requested.length >= MAX_FACET_GROUPS || room <= 0) break;
+    const values = group.values.slice(0, room);
+    requested.push({ field: group.field, values });
+    valueCount += values.length;
+  }
+  return requested;
 };
 
 const isSelected = (values: ListFilters, field: string, value: unknown) => {

@@ -5,6 +5,8 @@ import { test } from "node:test";
 import { createLoader, src } from "./support/load-tsx.mjs";
 
 const {
+  MAX_FACET_GROUPS,
+  MAX_FACET_VALUES,
   TOGGLES,
   applyFacetCounts,
   facetFilters,
@@ -195,4 +197,41 @@ test("applyFacetCounts hides zero options unless selected", () => {
       }
     ]
   );
+});
+
+test("facetRequestGroups stays within the CMS limits", () => {
+  assert.equal(MAX_FACET_GROUPS, 12);
+  assert.equal(MAX_FACET_VALUES, 200);
+  const checkbox = (index, size) => ({
+    generalName: `type.slugType${index}.in`,
+    generalTypeFields: "Checkbox",
+    data: Array.from({ length: size }, (_, value) =>
+      option(`${index}-${value}`)
+    )
+  });
+  const many = facetRequestGroups(
+    Array.from({ length: 20 }, (_, index) => checkbox(index, 1)),
+    filterToggles({})
+  );
+  assert.equal(many.length, 12);
+  assert.deepEqual(
+    many.slice(0, 3).map(({ field }) => field),
+    ["numberOf.gt", "discount.gt", "type.slugType0.in"]
+  );
+  assert.equal(many[11].field, "type.slugType9.in");
+
+  const wide = facetRequestGroups(
+    [checkbox(0, 150), checkbox(1, 100), checkbox(2, 5)],
+    filterToggles({})
+  );
+  assert.deepEqual(
+    wide.map(({ field, values }) => [field, values.length]),
+    [
+      ["numberOf.gt", 1],
+      ["discount.gt", 1],
+      ["type.slugType0.in", 150],
+      ["type.slugType1.in", 48]
+    ]
+  );
+  assert.deepEqual(wide[3].values.slice(0, 2), ["1-0", "1-1"]);
 });

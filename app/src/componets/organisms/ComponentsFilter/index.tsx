@@ -5,6 +5,9 @@ import { FC } from "react";
 
 import { useURLParams } from "@/hooks";
 import { useFilterUrlSync } from "@/hooks/useFilterUrlSync";
+import { isOptionChecked, toggleOption } from "@/utils/catalog/filters";
+
+const asUrlValue = (value: unknown) => (Array.isArray(value) ? value : [value]);
 
 interface ComponentsFilterType {
   Slider: FC<any>;
@@ -24,24 +27,21 @@ const ComponentsFilter: ComponentsFilterType = {
     const field = getFieldProps(props.name);
 
     const handleChange = () => {
-      const set = new Set(field.value || []);
-      if (set.has(props.value)) {
-        set.delete(props.value);
-      } else {
-        set.add(props.value);
-      }
-      const result = Array.from(set);
+      const next = toggleOption(props.name, field.value, props.value);
       if (syncUrl) {
-        updateURLParams(props.name, result.length ? result : undefined);
+        updateURLParams(
+          props.name,
+          next === undefined ? undefined : asUrlValue(next)
+        );
       }
-      setFieldValue(props.name, result.length ? result : undefined);
+      setFieldValue(props.name, next);
     };
 
     return (
       <Checkbox
         {...props}
         onChange={handleChange}
-        checked={field.value?.includes(props.value)}
+        checked={isOptionChecked(props.name, field.value, props.value)}
       />
     );
   }

@@ -67,6 +67,37 @@ const NUMERIC_FIELDS = new Set([
 
 const LIST_OPERATORS = new Set(["in", "notIn", "between"]);
 
+export const isListField = (name: string) =>
+  LIST_OPERATORS.has(name.slice(name.lastIndexOf(".") + 1));
+
+const sameOption = (a: unknown, b: unknown) =>
+  a !== undefined && a !== null && String(a) === String(b);
+
+const asList = (current: unknown) =>
+  Array.isArray(current) ? current : current == null ? [] : [current];
+
+export const isOptionChecked = (
+  name: string,
+  current: unknown,
+  value: unknown
+) =>
+  isListField(name)
+    ? asList(current).some((item) => sameOption(item, value))
+    : sameOption(Array.isArray(current) ? current.at(-1) : current, value);
+
+export const toggleOption = (
+  name: string,
+  current: unknown,
+  value: unknown
+) => {
+  const checked = isOptionChecked(name, current, value);
+  if (!isListField(name)) return checked ? undefined : value;
+  const next = checked
+    ? asList(current).filter((item) => !sameOption(item, value))
+    : [...asList(current), value];
+  return next.length ? next : undefined;
+};
+
 const parseValue = (raw: string, numeric: boolean) => {
   const value = raw.trim();
   if (value === "true") return true;

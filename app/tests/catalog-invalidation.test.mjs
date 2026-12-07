@@ -381,10 +381,11 @@ test("an unreachable or refusing CMS fails the publication", async () => {
   }
 });
 
-test("an accepted order publishes its products in the background and only logs a failure code", async () => {
+test("an accepted order refreshes its products from the CMS publication in the background, never publishing again", async () => {
   const logged = [];
   console.error = (...args) => logged.push(args);
   const world = setUp({ purge: async () => {} });
+  world.catalog.publish({ products: [{ odId: 443 }] });
   const work = world.run(() =>
     world.publishAfterOrder([{ compositeId: "443-cola", odId: 443 }])
   );
@@ -393,6 +394,25 @@ test("an accepted order publishes its products in the background and only logs a
   assert.deepEqual(world.publications, []);
   assert.deepEqual(world.purged, [["catalog:lists", "catalog:c:443-cola"]]);
   assert.equal(world.sitemap.invalidations, 1);
+  const stored = [...world.incrementalCache.entries.values()].map(({ value }) =>
+    JSON.parse(value.data.body)
+  );
+  assert.deepEqual(
+    stored.map(({ revision }) => revision),
+    [2]
+  );
+
+  const unscoped = setUp({ purge: async () => {} });
+  await unscoped.run(() => unscoped.publishAfterOrder([]));
+  assert.deepEqual(unscoped.requests, []);
+  assert.deepEqual(unscoped.purged, []);
+  assert.deepEqual(unscoped.waited, []);
+
+  const legacy = setUp({ purge: async () => {} });
+  await legacy.run(() => legacy.publishAfterOrder([{ compositeId: "legacy" }]));
+  assert.deepEqual(legacy.publications, []);
+  assert.deepEqual(legacy.purged, [["catalog:lists", "catalog:c:legacy"]]);
+  assert.deepEqual(logged, []);
 
   const failing = setUp({
     purge: async () => {},
@@ -403,9 +423,87 @@ test("an accepted order publishes its products in the background and only logs a
   await failing.run(() =>
     failing.publishAfterOrder([{ compositeId: "443-cola" }])
   );
+  assert.deepEqual(failing.purged, []);
   assert.deepEqual(JSON.parse(JSON.stringify(logged.at(-1))), [
     "Catalog publication after an order failed",
     { code: "STATE_UNAVAILABLE" }
   ]);
   assert.doesNotMatch(JSON.stringify(logged), /443-cola/);
+});
+
+const ORDER_PUBLICATIONS_PATH = "/api/storefront/order-publications";
+
+test("the storefront that took an order confirms the revision the CMS gives for that order, never publishing", async () => {
+  const logged = [];
+  console.error = (...args) => logged.push(args);
+  const asked = [];
+  const world = setUp({
+    purge: async () => {},
+    strapi: async (input, init, wrapped) => {
+      if (!String(input).endsWith(ORDER_PUBLICATIONS_PATH)) {
+        return wrapped(input, init);
+      }
+      asked.push({
+        body: JSON.parse(init.body),
+        authorization: init.headers.authorization
+      });
+      // The CMS publishes the stock move the order left waiting while the storefront asks.
+      const state = world.catalog.publish({ products: [{ odId: 443 }] });
+      return Response.json({ epoch: state.epoch, revision: state.revision });
+    }
+  });
+  await world.run(() =>
+    world.publishAfterOrder([{ compositeId: "443-cola", odId: 443 }], "9")
+  );
+  assert.deepEqual(asked, [
+    { body: { order: 9 }, authorization: `Bearer ${SECRET}` }
+  ]);
+  assert.deepEqual(world.publications, []);
+  assert.deepEqual(world.purged, [["catalog:lists", "catalog:c:443-cola"]]);
+  const stored = [...world.incrementalCache.entries.values()].map(({ value }) =>
+    JSON.parse(value.data.body)
+  );
+  assert.deepEqual(
+    stored.map(({ revision }) => revision),
+    [2]
+  );
+  assert.deepEqual(logged, []);
+});
+
+test("without an answer for the order the storefront confirms the CMS's current state", async () => {
+  const logged = [];
+  console.error = (...args) => logged.push(args);
+  for (const answer of [
+    () => new Response("Not Found", { status: 404 }),
+    () => Response.json({ error: "BUSY" }, { status: 503 }),
+    () => Response.json({ revision: "2" }),
+    () => {
+      throw new TypeError("fetch failed");
+    }
+  ]) {
+    const world = setUp({
+      purge: async () => {},
+      strapi: async (input, init, wrapped) =>
+        String(input).endsWith(ORDER_PUBLICATIONS_PATH)
+          ? answer()
+          : wrapped(input, init)
+    });
+    await world.run(() =>
+      world.publishAfterOrder([{ compositeId: "443-cola", odId: 443 }], "9")
+    );
+    assert.deepEqual(world.publications, []);
+    assert.deepEqual(world.purged, [["catalog:lists", "catalog:c:443-cola"]]);
+  }
+  for (const orderId of [undefined, "", "x9", "0"]) {
+    const world = setUp({ purge: async () => {} });
+    await world.run(() =>
+      world.publishAfterOrder([{ compositeId: "443-cola", odId: 443 }], orderId)
+    );
+    assert.ok(
+      world.requests.every(({ url }) => !url.endsWith(ORDER_PUBLICATIONS_PATH)),
+      String(orderId)
+    );
+    assert.deepEqual(world.purged, [["catalog:lists", "catalog:c:443-cola"]]);
+  }
+  assert.deepEqual(logged, []);
 });

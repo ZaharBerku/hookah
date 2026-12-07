@@ -1,6 +1,14 @@
 "use strict";
 
-const { mergeChanges, normalizeChange, publishCatalog } = require("./catalog-state");
+const { mergeChanges, normalizeChange } = require("./catalog-state");
+const {
+  INTENTS_PER_PASS,
+  acknowledgeDelivery,
+  deliveryBody,
+  loadPending,
+  publishForDelivery,
+  publishIntents,
+} = require("./delivery");
 
 const ERRORS = {
   notConfigured: "NOT_CONFIGURED",
@@ -12,9 +20,13 @@ const ERRORS = {
   publishFailed: "PUBLISH_FAILED",
 };
 
+// Settings on either side (missing URL or secret, a storefront without its secret, a wrong secret)
+// wait for the next change or restart; anything else is retried.
 const RETRYABLE = new Set([ERRORS.badStatus, ERRORS.timeout, ERRORS.unreachable, ERRORS.publishFailed]);
 const RETRY_DELAYS_MS = [5_000, 15_000, 45_000, 120_000, 300_000];
 const SETTLE_DELAY_MS = 90_000;
+const POLL_MS = 10_000;
+const MAX_ANSWER_BYTES = 64 * 1024;
 
 const readSettings = (strapi) => {
   const url = String(strapi.config.get("storefront.revalidateUrl", "") || "").trim();
@@ -32,10 +44,23 @@ const readSettings = (strapi) => {
   return { configured, url, secret, timeoutMs };
 };
 
-const readRevalidatedAt = async (response) => {
+const readAnswer = async (response) => {
+  const reader = response.body?.getReader();
+  if (!reader) return null;
+  const chunks = [];
+  let size = 0;
   try {
-    const body = await response.json();
-    return typeof body?.revalidatedAt === "string" ? body.revalidatedAt : null;
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      size += value.byteLength;
+      if (size > MAX_ANSWER_BYTES) {
+        await reader.cancel().catch(() => {});
+        return null;
+      }
+      chunks.push(value);
+    }
+    return JSON.parse(Buffer.concat(chunks).toString("utf8"));
   } catch {
     return null;
   }
@@ -68,17 +93,19 @@ const requestRefresh = async ({ url, secret, timeoutMs }, body) => {
     return failure(ERRORS.unauthorized, response.status);
   }
   if (!response.ok) {
-    await response.body?.cancel().catch(() => {});
+    const answer = response.status === 503 ? await readAnswer(response) : null;
+    if (response.status !== 503) await response.body?.cancel().catch(() => {});
     return failure(
-      response.status === 503 ? ERRORS.storefrontNotConfigured : ERRORS.badStatus,
+      answer?.error === "NOT_CONFIGURED" ? ERRORS.storefrontNotConfigured : ERRORS.badStatus,
       response.status
     );
   }
-  const revalidatedAt = await readRevalidatedAt(response);
+  const answer = await readAnswer(response);
   return {
     ok: true,
     status: response.status,
-    revalidatedAt: revalidatedAt ?? new Date().toISOString(),
+    revalidatedAt:
+      typeof answer?.revalidatedAt === "string" ? answer.revalidatedAt : new Date().toISOString(),
   };
 };
 
@@ -106,26 +133,31 @@ const refreshStorefront = async (strapi, { reason, body } = {}) => {
 };
 
 /**
- * Merges catalog changes into storefront publications. One publication and delivery runs at a
- * time; changes that arrive meanwhile are merged into a single follow-up, so every caller is
- * covered by a delivery requested after its own call. A published change whose delivery fails
- * is delivered again on a bounded backoff or with the next change, without another publication.
+ * Publishes catalog changes and delivers what is pending to the storefront. A publication and its
+ * pending scope commit together, so neither a failed delivery nor a restart loses it: the pending
+ * refresh is delivered again on a bounded backoff, with the next change, or by the next look at the
+ * table, which every running notifier takes on its own, until the storefront acknowledges it. One
+ * pass at a time, each with bounded work; changes that arrive meanwhile merge into one follow-up,
+ * so every caller is covered by a delivery requested after its own call.
  */
 const createStorefrontNotifier = ({
   publish,
+  publishRecorded = async () => false,
+  load,
+  acknowledge,
   deliver,
   log = () => {},
   retryDelaysMs = RETRY_DELAYS_MS,
   settleDelayMs = SETTLE_DELAY_MS,
+  pollMs = POLL_MS,
   setTimer = setTimeout,
   clearTimer = clearTimeout,
 }) => {
   let changes = null;
   let waiters = [];
   let reason;
-  let undelivered = null;
   let running = null;
-  let retryTimer = null;
+  let next = null;
   let attempts = 0;
   let settle = null;
   let stopped = false;
@@ -137,38 +169,87 @@ const createStorefrontNotifier = ({
     return handle;
   };
 
-  const clearRetry = () => {
-    if (retryTimer) clearTimer(retryTimer);
-    retryTimer = null;
+  const clearNext = () => {
+    if (next) clearTimer(next);
+    next = null;
   };
 
-  const scheduleRetry = () => {
-    if (stopped || retryTimer) return;
-    if (attempts >= retryDelaysMs.length) {
-      log("Storefront refresh retries are exhausted, the change is sent again with the next one");
+  const schedule = (delay, { retry = false } = {}) => {
+    if (stopped) return;
+    clearNext();
+    next = timer(() => {
+      next = null;
+      if (retry) attempts += 1;
+      start();
+    }, delay);
+  };
+
+  const backoff = () => retryDelaysMs[Math.min(attempts, retryDelaysMs.length - 1)];
+
+  const sendSettle = async () => {
+    const passed = settle;
+    settle = null;
+    if (stopped || !passed) return;
+    const { revision, epoch, scope } = passed;
+    const result = await deliver({ revision, epoch, ...scope, settle: true }, "a settle pass");
+    if (result.ok || stopped || !RETRYABLE.has(result.error)) return;
+    if (settle) {
+      settle.scope = mergeChanges(scope, settle.scope);
       return;
     }
-    retryTimer = timer(() => {
-      retryTimer = null;
-      attempts += 1;
-      start();
-    }, retryDelaysMs[attempts]);
+    if (passed.attempts >= retryDelaysMs.length) {
+      log(`A settle pass up to revision ${revision} was dropped after ${passed.attempts + 1} attempts`);
+      return;
+    }
+    settle = { ...passed, attempts: passed.attempts + 1 };
+    settle.handle = timer(sendSettle, retryDelaysMs[passed.attempts]);
   };
 
-  const scheduleSettle = (delivered) => {
+  // A delivery's settle pass waits the full delay, also when an earlier one is being retried.
+  const scheduleSettle = ({ revision, epoch, scope }) => {
     if (stopped || !settleDelayMs) return;
+    const retrying = settle?.attempts > 0;
+    if (retrying) clearTimer(settle.handle);
     settle = {
-      revision: delivered.revision,
-      epoch: delivered.epoch,
-      scope: mergeChanges(settle?.scope, delivered.scope),
-      handle: settle?.handle,
+      revision,
+      epoch,
+      scope: mergeChanges(settle?.scope, scope),
+      attempts: 0,
+      handle: retrying ? null : settle?.handle,
     };
-    if (settle.handle) return;
-    settle.handle = timer(() => {
-      const { revision, epoch, scope } = settle;
-      settle = null;
-      if (!stopped) deliver({ revision, epoch, ...scope, settle: true }, "a settle pass");
-    }, settleDelayMs);
+    settle.handle ??= timer(sendSettle, settleDelayMs);
+  };
+
+  const deliverPending = async (why) => {
+    let pending;
+    let more;
+    try {
+      more = Boolean(await publishRecorded());
+      pending = await load();
+    } catch (error) {
+      log(`Pending storefront refreshes could not be published or read: ${error?.message ?? error}`);
+      return { result: failure(ERRORS.publishFailed) };
+    }
+    if (!pending) return { result: { ok: true, status: null }, more };
+    const result = await deliver(deliveryBody(pending), why);
+    if (!result.ok) return { result };
+    attempts = 0;
+    scheduleSettle(pending);
+    try {
+      await acknowledge(pending);
+    } catch (error) {
+      log(`A delivered storefront refresh stays pending and is sent again: ${error?.message ?? error}`);
+      return { result, retry: true };
+    }
+    return { result, more: more || Boolean(pending.more) };
+  };
+
+  // Failures back off, settings errors wait the longest delay, leftover work goes next, and an
+  // idle notifier looks again for work another process left.
+  const scheduleNext = ({ result, retry, more }) => {
+    if (retry || (!result.ok && RETRYABLE.has(result.error))) schedule(backoff(), { retry: true });
+    else if (!result.ok) schedule(retryDelaysMs.at(-1));
+    else schedule(more ? 0 : pollMs);
   };
 
   const run = async () => {
@@ -178,38 +259,20 @@ const createStorefrontNotifier = ({
     changes = null;
     waiters = [];
     reason = undefined;
-    let result;
+    let outcome;
     if (taken) {
       try {
-        const published = await publish(taken);
-        undelivered = {
-          revision: published.state.revision,
-          epoch: published.state.epoch,
-          scope: mergeChanges(undelivered?.scope, published.scope),
-          reason: takenReason,
-        };
+        await publish(taken);
       } catch (error) {
         changes = mergeChanges(taken, changes);
         reason ??= takenReason;
         log(`Storefront publication${takenReason ? ` after ${takenReason}` : ""} failed: ${error?.message ?? error}`);
-        result = failure(ERRORS.publishFailed);
+        outcome = { result: failure(ERRORS.publishFailed) };
       }
     }
-    if (!result && undelivered) {
-      const sending = undelivered;
-      result = await deliver(
-        { revision: sending.revision, epoch: sending.epoch, ...sending.scope },
-        takenReason ?? sending.reason
-      );
-      if (result.ok) {
-        if (undelivered === sending) undelivered = null;
-        attempts = 0;
-        scheduleSettle(sending);
-      }
-    }
-    result ??= failure(ERRORS.unreachable);
-    if (!result.ok && RETRYABLE.has(result.error)) scheduleRetry();
-    for (const resolve of covered) resolve(result);
+    outcome ??= await deliverPending(takenReason ?? "earlier catalog changes");
+    scheduleNext(outcome);
+    for (const resolve of covered) resolve(outcome.result);
   };
 
   const start = () => {
@@ -218,6 +281,7 @@ const createStorefrontNotifier = ({
       rerun = true;
       return;
     }
+    clearNext();
     running = run().finally(() => {
       running = null;
       if (rerun) {
@@ -227,26 +291,34 @@ const createStorefrontNotifier = ({
     });
   };
 
+  const request = (why) => {
+    if (stopped) return Promise.resolve(failure(ERRORS.notConfigured));
+    reason = why ?? reason;
+    const covered = new Promise((resolve) => waiters.push(resolve));
+    start();
+    return covered;
+  };
+
+  const idle = () => (running ? running.then(idle, idle) : Promise.resolve());
+
   return {
     notify(change, why) {
-      if (stopped) return Promise.resolve(failure(ERRORS.notConfigured));
-      changes = mergeChanges(changes, normalizeChange(change));
-      reason = why ?? reason;
-      const covered = new Promise((resolve) => waiters.push(resolve));
-      clearRetry();
-      start();
-      return covered;
+      if (!stopped) changes = mergeChanges(changes, normalizeChange(change));
+      return request(why);
     },
+    /** Publishes recorded intents and delivers what is pending, without a change of its own. */
+    deliverPending(why) {
+      return request(why);
+    },
+    /** Resolves once no publication or delivery runs or waits to run. */
+    idle,
     stop() {
       stopped = true;
-      clearRetry();
+      clearNext();
       if (settle?.handle) clearTimer(settle.handle);
       settle = null;
       for (const resolve of waiters) resolve(failure(ERRORS.notConfigured));
       waiters = [];
-    },
-    get idle() {
-      return !running && !changes && !undelivered && !retryTimer;
     },
   };
 };
@@ -257,9 +329,13 @@ const notifierFor = (strapi) => {
   let notifier = notifiers.get(strapi);
   if (!notifier) {
     notifier = createStorefrontNotifier({
-      publish: (change) => publishCatalog(strapi, change),
+      publish: (change) => publishForDelivery(strapi, change),
+      publishRecorded: async () => (await publishIntents(strapi)) >= INTENTS_PER_PASS,
+      load: () => loadPending(strapi),
+      acknowledge: (delivered) => acknowledgeDelivery(strapi, delivered),
       deliver: (body, reason) => refreshStorefront(strapi, { reason, body }),
       log: (message) => warn(strapi, message),
+      pollMs: Number(strapi.config.get("storefront.deliveryPollMs", POLL_MS)) || POLL_MS,
     });
     notifiers.set(strapi, notifier);
   }
@@ -268,15 +344,32 @@ const notifierFor = (strapi) => {
 
 /**
  * Publishes a catalog change and asks the storefront to refresh the affected pages. `products`
- * scopes the change to those products, their listings and their sibling variants; anything else is
- * a full refresh. Resolves with the delivery outcome that covers this call and never rejects.
+ * scopes the change to those products, their listings and their sibling variants; a change the
+ * catalog state cannot scope is a full refresh. Resolves with the delivery outcome that covers this
+ * call and never rejects.
  */
-const notifyStorefront = (strapi, { products, all, reason } = {}) =>
-  notifierFor(strapi).notify(all ? { all: true } : { products }, reason);
+const notifyStorefront = (strapi, { reason, ...change } = {}) =>
+  notifierFor(strapi).notify(change.all ? { all: true } : change, reason);
+
+/** Delivers what is recorded already, such as a stock move and its publication. Never rejects. */
+const deliverStorefront = (strapi, { reason } = {}) => notifierFor(strapi).deliverPending(reason);
+
+/** Resolves once this Strapi's notifier has nothing running or queued. */
+const storefrontNotifierIdle = (strapi) => notifiers.get(strapi)?.idle() ?? Promise.resolve();
 
 /** A full refresh for the admin button and the MCP tool, coalesced with concurrent changes. */
 const refreshStorefrontCoalesced = (strapi, { reason } = {}) =>
   notifyStorefront(strapi, { all: true, reason });
+
+/** Delivers what an earlier run left pending, once this server accepts the storefront's state reads. */
+const resumeStorefrontDelivery = (strapi) => {
+  const resume = () => {
+    deliverStorefront(strapi, { reason: "a restart" });
+  };
+  const server = strapi.server?.httpServer;
+  if (server && !server.listening) server.once("listening", resume);
+  else resume();
+};
 
 const stopStorefrontNotifier = (strapi) => {
   notifiers.get(strapi)?.stop();
@@ -285,11 +378,16 @@ const stopStorefrontNotifier = (strapi) => {
 
 module.exports = {
   ERRORS,
+  POLL_MS,
+  RETRYABLE,
   RETRY_DELAYS_MS,
   SETTLE_DELAY_MS,
   createStorefrontNotifier,
+  deliverStorefront,
   notifyStorefront,
   refreshStorefront,
   refreshStorefrontCoalesced,
+  resumeStorefrontDelivery,
   stopStorefrontNotifier,
+  storefrontNotifierIdle,
 };

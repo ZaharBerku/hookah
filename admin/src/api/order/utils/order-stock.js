@@ -2,7 +2,11 @@
 
 const { isDeepStrictEqual } = require("node:util");
 const { errors } = require("@strapi/utils");
-const { notifyStorefront } = require("../../../storefront/refresh");
+const {
+  publishForDelivery,
+  recordIntent,
+} = require("../../../storefront/delivery");
+const { deliverStorefront } = require("../../../storefront/refresh");
 
 const PRODUCT_UID = "api::product.product";
 const ORDER_UID = "api::order.order";
@@ -29,7 +33,7 @@ const ERROR_CODES = {
   stockBusy: "STOCK_BUSY",
 };
 
-const LOCK_WAIT = { budgetMs: 20 * 1000 };
+const LOCK_WAIT = { budgetMs: 20 * 1000, publicationMs: 300, intentMs: 1000 };
 const BUSY_ERROR_CODES = new Set(["55P03", "57014", "40P01"]);
 const RESERVATION_MAX_AGE_MS = 90 * 1000;
 const RESERVATION_CLOCK = { now: () => Date.now() };
@@ -431,8 +435,11 @@ const createLockWaitLimit = async (trx) => {
   );
   const deadline = Date.now() + LOCK_WAIT.budgetMs;
   return {
-    limitLockWait: async () => {
-      const remainingMs = Math.max(1, Math.floor(deadline - Date.now()));
+    limitLockWait: async (capMs = Infinity) => {
+      const remainingMs = Math.max(
+        1,
+        Math.floor(Math.min(deadline - Date.now(), capMs))
+      );
       await trx.raw(`set local lock_timeout = ${remainingMs}`);
       await trx.raw(`set local statement_timeout = ${remainingMs}`);
     },
@@ -633,11 +640,27 @@ const runLockedOrder = async (strapi, orderId, action, shortageMessage) => {
   }
 };
 
-// The storefront refreshes the products whose stock rows moved; an empty list refreshes everything.
-const refreshStorefrontAfterCommit = (strapi, onCommit, reason, products) => {
-  const change = products.length ? { products } : { all: true };
+// A stock move commits only with a durable record of its publication: the publication itself or,
+// while the catalog state is busy, an intent published after the commit. Without either it fails.
+const publishStockMove = async (
+  strapi,
+  { onCommit, reason, products, limitLockWait, orderId }
+) => {
+  if (products.length === 0) return;
   try {
-    onCommit(() => notifyStorefront(strapi, { ...change, reason }));
+    await limitLockWait(LOCK_WAIT.publicationMs);
+    await strapi.db.savepoint(() => publishForDelivery(strapi, { products }));
+  } catch (error) {
+    strapi.log.warn(
+      `Storefront publication after ${reason} waits for the commit: ${error?.message ?? error}`
+    );
+    await limitLockWait(LOCK_WAIT.intentMs);
+    await strapi.db.savepoint(() =>
+      recordIntent(strapi, { products }, { orderId })
+    );
+  }
+  try {
+    onCommit(() => deliverStorefront(strapi, { reason }));
   } catch (error) {
     strapi.log.warn(
       `Storefront refresh after ${reason} was not scheduled: ${error?.message ?? error}`
@@ -673,7 +696,13 @@ const reserveStockForOrder = async (strapi, orderId) => {
           .where("id", orderId)
           .update({ [orders.columns.stockReserved]: true });
         if (movesStock) {
-          refreshStorefrontAfterCommit(strapi, onCommit, "a new order", moved);
+          await publishStockMove(strapi, {
+            onCommit,
+            reason: "a new order",
+            products: moved,
+            limitLockWait,
+            orderId,
+          });
         }
       }
       return { shortages };
@@ -704,6 +733,7 @@ const syncOrderUpdate = async (strapi, where, data) => {
       }
       const changes = {};
       let unreleased = [];
+      let stockMoved = [];
       if (
         hasItems &&
         !isDeepStrictEqual(
@@ -736,14 +766,7 @@ const syncOrderUpdate = async (strapi, where, data) => {
           limitLockWait
         );
         if (moved.shortages.length) return { shortages: moved.shortages };
-        if (movesStock) {
-          refreshStorefrontAfterCommit(
-            strapi,
-            onCommit,
-            "an order status change",
-            moved.moved
-          );
-        }
+        if (movesStock) stockMoved = moved.moved;
         unreleased = moved.unreleased;
         changes[orders.columns.orderStatus] = nextStatus;
         changes[orders.columns.stockReserved] = shouldHold;
@@ -751,6 +774,13 @@ const syncOrderUpdate = async (strapi, where, data) => {
       if (Object.keys(changes).length) {
         await tableOf(trx, orders).where("id", orderId).update(changes);
       }
+      await publishStockMove(strapi, {
+        onCommit,
+        reason: "an order status change",
+        products: stockMoved,
+        limitLockWait,
+        orderId,
+      });
       return { shortages: [], unreleased };
     },
     "Cannot restore the order, not enough stock"

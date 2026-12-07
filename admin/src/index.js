@@ -11,8 +11,13 @@ const { registerMediaRefresh } = require("./storefront/media-refresh");
 const { routeRefreshMiddleware } = require("./storefront/route-refresh");
 const { registerStorefrontRefreshRoute } = require("./storefront/admin-route");
 const { registerStorefrontCatalogRoutes } = require("./storefront/catalog-routes");
+const { registerStorefrontOrderRoutes } = require("./storefront/order-routes");
 const { ensureCatalogState } = require("./storefront/catalog-state");
-const { stopStorefrontNotifier } = require("./storefront/refresh");
+const { ensureStorefrontDelivery } = require("./storefront/delivery");
+const {
+  resumeStorefrontDelivery,
+  stopStorefrontNotifier,
+} = require("./storefront/refresh");
 const {
   installProductRoutes,
   registerProductRouteQuery,
@@ -88,9 +93,12 @@ module.exports = {
     registerCompanionRoutes(strapi);
     await configureCompanionEditor(strapi);
     registerStorefrontCatalogRoutes(strapi);
+    registerStorefrontOrderRoutes(strapi);
     await ensureCatalogState(strapi);
+    await ensureStorefrontDelivery(strapi);
     await fillMissingStockBase(strapi);
     await installProductRoutes(strapi);
+    resumeStorefrontDelivery(strapi);
   },
   destroy({ strapi }) {
     stopStorefrontNotifier(strapi);

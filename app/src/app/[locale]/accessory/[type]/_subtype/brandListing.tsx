@@ -1,0 +1,153 @@
+import { Breadcrumb } from "@/componets/molecules/Breadcrumb";
+import { SectionFAQ } from "@/componets/organisms/SectionFAQ";
+import { BrandPage } from "@/componets/pages/BrandPage";
+import { getTranslations } from "next-intl/server";
+import { notFound } from "next/navigation";
+
+import { getBrandTexts } from "@/lib/brandTexts";
+import { listPageText } from "@/lib/listPageText";
+import { getListingRobots } from "@/lib/listingRobots";
+import { canonicalListPage, getInitialProductList } from "@/lib/productList";
+import { loadSubtypeBrands } from "@/lib/subtypes";
+import { hasTypeBrandDescription } from "@/utils/catalog/listingType";
+import { checkImageFormat, getLocale } from "@/utils/helpers";
+import { replaceS3WithCDN } from "@/utils/helpers/replaceS3WithCDN";
+import { buildAlternates } from "@/utils/seo/alternates";
+import { getBreadcrumbProps } from "@/utils/seo/breadcrumbs";
+import { Category } from "@/utils/types";
+
+import { type SubtypePageProps, requireSubtype } from "./listing";
+
+async function requireSubtypeBrand(
+  locale: "uk" | "ru",
+  type: string,
+  subtype: string,
+  brand: string | undefined
+) {
+  const gate = await requireSubtype(locale, type, subtype);
+  const brandRow = (await loadSubtypeBrands(locale, type, subtype)).find(
+    (row) => row?.attributes?.slug === brand
+  );
+  if (!brand || !brandRow) notFound();
+  return { ...gate, brand, brandRow };
+}
+
+export async function subtypeBrandPage(
+  subtype: string,
+  { params, searchParams }: SubtypePageProps
+) {
+  const locale = getLocale(params);
+  const { type } = params;
+  const { current, brand, brandRow } = await requireSubtypeBrand(
+    locale,
+    type,
+    subtype,
+    params.brand
+  );
+  const name: string = brandRow.attributes.name ?? brand;
+  const namespace = `Accessory.Types.${type}.Subtypes.${subtype}.Brands.${brand}`;
+  const [initialList, brandTexts] = await Promise.all([
+    getInitialProductList({
+      locale,
+      searchParams,
+      category: Category.ACCESSORY,
+      type,
+      subtype,
+      brandSlug: brand
+    }),
+    getBrandTexts(locale, namespace, name)
+  ]);
+
+  return (
+    <>
+      <Breadcrumb
+        {...await getBreadcrumbProps(locale, [
+          { slug: "accessory" },
+          { slug: type },
+          { slug: subtype, name: current.name },
+          { slug: brand, name }
+        ])}
+      />
+      <BrandPage
+        initialList={initialList}
+        loading={false}
+        label={name}
+        slugBrand={brand}
+        category={Category.ACCESSORY}
+        type={type}
+        subtype={subtype}
+        defaultPageFilter={"/accessory/*"}
+      />
+      {brandTexts.hasFaq && (
+        <SectionFAQ nameTranslations={namespace} params={params} />
+      )}
+    </>
+  );
+}
+
+export async function subtypeBrandMetadata(
+  subtype: string,
+  { params, searchParams }: SubtypePageProps
+) {
+  const locale = getLocale(params);
+  const { type } = params;
+  const { entry, brand, brandRow } = await requireSubtypeBrand(
+    locale,
+    type,
+    subtype,
+    params.brand
+  );
+  const name: string = brandRow.attributes.name ?? brand;
+  const image = replaceS3WithCDN(
+    brandRow.attributes.logo?.data?.attributes?.url
+  );
+  const t = await getTranslations({
+    locale,
+    namespace: hasTypeBrandDescription(entry)
+      ? `Accessory.Types.${type}.Subtypes.${subtype}.Brands`
+      : `Accessory.Types.${type}.Brands`
+  });
+  const { title: brandTitle } = await getBrandTexts(
+    locale,
+    `Accessory.Types.${type}.Subtypes.${subtype}.Brands.${brand}`,
+    name
+  );
+  const { title, description } = await listPageText(locale, searchParams, {
+    title: brandTitle,
+    description: t("description", { name, slug: brand.replace(/-/g, "_") })
+  });
+  return {
+    title,
+    description,
+    robots: await getListingRobots({
+      locale,
+      searchParams,
+      category: Category.ACCESSORY,
+      type,
+      subtype,
+      brandSlug: brand
+    }),
+    alternates: buildAlternates(
+      locale,
+      `accessory/${type}/${subtype}/${brand}`,
+      canonicalListPage(searchParams)
+    ),
+    openGraph: {
+      title,
+      description,
+      siteName: brandTitle,
+      images: [
+        {
+          url: image,
+          type: checkImageFormat(image),
+          width: 200,
+          height: 200,
+          secureUrl: image
+        }
+      ],
+      type: "website",
+      url: `${process.env.NEXT_PUBLIC_BASE_URL}/${locale}/accessory/${type}/${subtype}/${brand}`,
+      locale: locale === "uk" ? "uk_UA" : "ru_UA"
+    }
+  };
+}

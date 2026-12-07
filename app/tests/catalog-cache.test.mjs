@@ -403,9 +403,19 @@ test("home, catalog, brand and product pages read Strapi through the data cache"
   const catalogPages = localePages.filter((page) =>
     /^app\/\[locale\]\/(tobacco|hookah|coal|accessory)\//.test(page)
   );
-  assert.equal(catalogPages.length, 14);
+  assert.equal(catalogPages.length, 20);
+  const subtypeModules = [
+    "app/[locale]/accessory/[type]/_subtype/listing.tsx",
+    "app/[locale]/accessory/[type]/_subtype/brandListing.tsx",
+    "lib/subtypes.ts"
+  ];
   for (const page of [...catalogPages, "app/[locale]/page.tsx"]) {
-    const source = read(page);
+    const source = [
+      page,
+      ...(read(page).includes("/_subtype/") ? subtypeModules : [])
+    ]
+      .map(read)
+      .join("\n");
     assert.doesNotMatch(source, /\b(getQuery|getClient)\b/, page);
     if (/^app\/\[locale\]\/(coal|accessory)\/page\.tsx$/.test(page)) {
       assert.match(source, /\bgetPopulatedCategoryTypes\(/, page);

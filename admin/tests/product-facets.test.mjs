@@ -5,7 +5,7 @@ import { SKIP_REASON, adminClient, createTestImage, startStrapi } from "./suppor
 
 const require = createRequire(import.meta.url);
 const { facetFilter, withoutPath } = require("../src/facets/paths.js");
-const { mapLimit } = require("../src/facets/graphql.js");
+const { mapLimit, createCountLimiter, countLimiter, productFacets } = require("../src/facets/graphql.js");
 
 const PRODUCT = "api::product.product";
 
@@ -29,6 +29,48 @@ test("mapLimit takes no new jobs after a failure", async () => {
   await new Promise((resolve) => setTimeout(resolve, 30));
   assert.deepEqual(started, [0, 1]);
   assert.deepEqual(await mapLimit([1, 2, 3], 2, async (item) => item * 2), [2, 4, 6]);
+});
+
+const delay = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+
+test("the count limiter caps running tasks and serves waiters in order", async () => {
+  const limiter = createCountLimiter(2, 1000);
+  let running = 0;
+  let peak = 0;
+  const order = [];
+  const task = (id) => async () => {
+    running++;
+    peak = Math.max(peak, running);
+    order.push(id);
+    await delay(5);
+    running--;
+    return id;
+  };
+  const results = await Promise.all([1, 2, 3, 4, 5, 6].map((id) => limiter.run(task(id))));
+  assert.deepEqual(results, [1, 2, 3, 4, 5, 6]);
+  assert.deepEqual(order, [1, 2, 3, 4, 5, 6]);
+  assert.equal(peak, 2);
+  assert.equal(limiter.active, 0);
+});
+
+test("the count limiter rejects a waiter past its deadline and drops aborted waiters", async () => {
+  const limiter = createCountLimiter(1, 20);
+  let unblock;
+  const blocker = limiter.run(() => new Promise((resolve) => (unblock = resolve)));
+  await assert.rejects(limiter.run(async () => "late"), { name: "RateLimitError", message: /busy/ });
+  assert.equal(limiter.waiting, 0);
+
+  const cancel = new AbortController();
+  const aborted = limiter.run(async () => "never", { signal: cancel.signal });
+  assert.equal(limiter.waiting, 1);
+  cancel.abort();
+  await assert.rejects(aborted);
+  assert.equal(limiter.waiting, 0);
+
+  unblock();
+  await blocker;
+  assert.equal(await limiter.run(async () => "free"), "free");
+  assert.equal(limiter.active, 0);
 });
 
 describe("product facets on PostgreSQL", { skip: SKIP_REASON }, () => {
@@ -269,6 +311,49 @@ describe("product facets on PostgreSQL", { skip: SKIP_REASON }, () => {
     });
     const jwt = await strapi.plugin("users-permissions").service("jwt").issue({ id: user.id });
     assert.match(JSON.stringify(await graphql(FACETS, variables, jwt)), /Forbidden/);
+  });
+
+  test("concurrent requests share one cap on running counts", async () => {
+    let running = 0;
+    let peak = 0;
+    let calls = 0;
+    const count = async (params) => {
+      running++;
+      calls++;
+      peak = Math.max(peak, running);
+      try {
+        await delay(10);
+        return await strapi.documents(PRODUCT).count(params);
+      } finally {
+        running--;
+      }
+    };
+    const args = { locale: "uk", filters: accessoryA, groups };
+    const answers = await Promise.all(
+      Array.from({ length: 6 }, () => productFacets(strapi, args, undefined, { count }))
+    );
+    assert.equal(calls, 6 * 7);
+    assert.equal(peak, 8);
+    for (const answer of answers) assert.equal(answer.total, 2);
+    assert.equal(countLimiter.active, 0);
+    assert.equal(countLimiter.waiting, 0);
+  });
+
+  test("a request that waits too long for capacity fails cleanly", async () => {
+    let unblock;
+    const gate = new Promise((resolve) => (unblock = resolve));
+    const blockers = Array.from({ length: 8 }, () => countLimiter.run(() => gate));
+    const started = Date.now();
+    const result = await graphql(FACETS, { locale: "uk", filters: accessoryA, groups });
+    const waited = Date.now() - started;
+    assert.equal(result.data?.productFacets ?? null, null);
+    assert.match(result.errors?.[0]?.message ?? "", /busy/, JSON.stringify(result.errors));
+    assert.ok(waited >= countLimiter.waitMs - 50 && waited < countLimiter.waitMs + 3000, String(waited));
+    assert.equal(countLimiter.waiting, 0);
+    unblock();
+    await Promise.all(blockers);
+    assert.equal(countLimiter.active, 0);
+    assert.equal((await facets({ locale: "uk", filters: accessoryA, groups })).total, 2);
   });
 
   test("facetFilter builds GraphQL filters", () => {

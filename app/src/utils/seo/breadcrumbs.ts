@@ -5,6 +5,7 @@ import type { Locale } from "@/utils/helpers/requireLocale";
 interface BreadcrumbSegment {
   slug: string;
   name?: string;
+  path?: string;
 }
 
 interface MenuItem {
@@ -38,8 +39,8 @@ export async function getBreadcrumbProps(
   let path = "";
   const items = [
     { name: t("home"), path: `/${locale}` },
-    ...segments.map(({ slug, name }) => {
-      path += `/${encodeURIComponent(slug)}`;
+    ...segments.map(({ slug, name, path: fixed }) => {
+      path = fixed ?? `${path}/${encodeURIComponent(slug)}`;
       const item = menu.find(({ link }) => link === path);
       menu = item?.list ?? [];
       return {

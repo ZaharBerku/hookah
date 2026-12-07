@@ -17,6 +17,13 @@ export const GET_ACCESSORY_PRODUCT_BY_COMPOSITE_ID_QUERY = gql`
           descriptions
           details
           productOdId
+          subtype {
+            data {
+              attributes {
+                slug
+              }
+            }
+          }
           gallery: gallery_connection {
             data {
               attributes {

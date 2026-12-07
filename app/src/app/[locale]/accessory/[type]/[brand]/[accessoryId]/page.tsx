@@ -4,11 +4,16 @@ import { CompanionProducts } from "@/componets/organisms/CompanionProducts";
 import { CompatibleParts } from "@/componets/organisms/CompatibleParts";
 import { AccessoryProductPage } from "@/componets/pages/AccessoryProductPage";
 import { GET_ACCESSORY_PRODUCT_BY_COMPOSITE_ID_QUERY } from "@/query/accessory";
-import { getTranslations, unstable_setRequestLocale } from "next-intl/server";
+import {
+  getMessages,
+  getTranslations,
+  unstable_setRequestLocale
+} from "next-intl/server";
 import { notFound } from "next/navigation";
 
 import { loadCompatibleParts } from "@/lib/compatibleParts";
 import { getCachedQuery } from "@/lib/server";
+import { getListingSubtypeMessages } from "@/utils/catalog/listingType";
 import { checkImageFormat, getLocale } from "@/utils/helpers";
 import { replaceS3WithCDN } from "@/utils/helpers/replaceS3WithCDN";
 import { withDescriptionHtml } from "@/utils/markdown";
@@ -16,7 +21,7 @@ import { buildAlternates } from "@/utils/seo/alternates";
 import { getBreadcrumbProps } from "@/utils/seo/breadcrumbs";
 import { productMetaDescription } from "@/utils/seo/productDescription";
 import { buildProductJsonLd } from "@/utils/seo/productJsonLd";
-import { getProductPath } from "@/utils/seo/productPath";
+import { encodePathSegments, getProductPath } from "@/utils/seo/productPath";
 
 type ProductParams = { locale: "uk" | "ru"; accessoryId: string };
 
@@ -35,6 +40,44 @@ async function getAccessoryProduct(params: ProductParams) {
   if (path?.[0] !== "accessory") notFound();
 
   return { entry, loading, path };
+}
+
+async function productBreadcrumbs(
+  locale: "uk" | "ru",
+  path: string[],
+  product: any
+) {
+  const [, type, brand, id] = path;
+  const brandName = product.brand?.data?.attributes?.name;
+  const subtype = product.subtype?.data?.attributes?.slug;
+  const entry =
+    typeof subtype === "string"
+      ? getListingSubtypeMessages(
+          await getMessages({ locale }),
+          "Accessory",
+          type,
+          subtype
+        )
+      : undefined;
+  const productCrumb = { slug: id, name: product.name };
+  if (!entry || typeof entry.name !== "string") {
+    return getBreadcrumbProps(locale, [
+      { slug: "accessory" },
+      { slug: type },
+      { slug: brand, name: brandName },
+      productCrumb
+    ]);
+  }
+  return getBreadcrumbProps(locale, [
+    { slug: "accessory" },
+    { slug: type },
+    { slug: subtype as string, name: entry.name },
+    { slug: brand, name: brandName },
+    {
+      ...productCrumb,
+      path: `/${encodePathSegments(path)}`
+    }
+  ]);
 }
 
 export const dynamic = "force-static";
@@ -58,7 +101,6 @@ export default async function AccessoryProduct({
     product.previewImage?.data?.attributes?.url
   );
   const brandName = product.brand?.data?.attributes?.name;
-  const [, type, brand, id] = path;
   const productUrl = buildAlternates(locale, path).canonical;
   const jsonLd = buildProductJsonLd({
     product,
@@ -79,14 +121,7 @@ export default async function AccessoryProduct({
   return (
     <>
       <Head structuredData={jsonLd} />
-      <Breadcrumb
-        {...await getBreadcrumbProps(getLocale(params), [
-          { slug: "accessory" },
-          { slug: type },
-          { slug: brand, name: brandName },
-          { slug: id, name: product.name }
-        ])}
-      />
+      <Breadcrumb {...await productBreadcrumbs(locale, path, product)} />
       <AccessoryProductPage
         compatibleParts={
           <>

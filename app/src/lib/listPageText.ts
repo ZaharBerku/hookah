@@ -43,6 +43,17 @@ export const listPageText = async (
   };
 };
 
+export const listPageHeading = async (
+  locale: "uk" | "ru",
+  searchParams: ListSearchParams | undefined,
+  heading: string
+): Promise<string> => {
+  const page = canonicalListPage(searchParams);
+  if (page <= 1) return heading;
+  const t = await getTranslations({ locale, namespace: "Pagination" });
+  return `${heading} ${t("pageSuffix", { page })}`;
+};
+
 interface PlainListInput {
   locale: "uk" | "ru";
   searchParams: ListSearchParams;

@@ -239,7 +239,8 @@ const PRODUCT_PAGES = {
   tobacco: "app/[locale]/tobacco/[brand]/[tobaccoId]/page.tsx",
   hookah: "app/[locale]/hookah/[brand]/[hookahId]/page.tsx",
   coal: "app/[locale]/coal/[type]/[brand]/[coalId]/page.tsx",
-  accessory: "app/[locale]/accessory/[type]/[brand]/[accessoryId]/page.tsx"
+  accessory: "app/[locale]/accessory/[type]/[brand]/[accessoryId]/page.tsx",
+  bong: "app/[locale]/bong/[type]/[brand]/[bongId]/page.tsx"
 };
 const relation = (attributes) => ({ data: { attributes } });
 const productAnswer = (category) => ({
@@ -276,7 +277,8 @@ const setUpProductPage = (category) => {
     "@/componets/molecules": { Head: () => null, Breadcrumb: () => null },
     "@/utils/helpers": {
       getLocale: ({ locale }) => locale,
-      isInStock: () => true
+      isInStock: () => true,
+      checkImageFormat: () => "image/png"
     },
     "next-intl/server": {
       getTranslations: async ({ locale, namespace }) =>
@@ -339,19 +341,22 @@ test("a product id that never existed stores nothing, while a removed product is
 });
 
 test("a product page fails without caching anything while Strapi is down", async () => {
-  const { renders, answerWith, incrementalCache } = setUpProductPage("coal");
-  for (const failure of [
-    () => GRAPHQL_ERROR,
-    () => new TypeError("fetch failed")
-  ]) {
-    answerWith(failure);
-    for (const render of renders("uk")) {
-      await assert.rejects(render, (error) => !isNotFound(error));
+  for (const category of ["coal", "bong"]) {
+    const { renders, answerWith, incrementalCache } =
+      setUpProductPage(category);
+    for (const failure of [
+      () => GRAPHQL_ERROR,
+      () => new TypeError("fetch failed")
+    ]) {
+      answerWith(failure);
+      for (const render of renders("uk")) {
+        await assert.rejects(render, (error) => !isNotFound(error));
+      }
     }
+    assert.equal(dataKeys(incrementalCache).length, 0, category);
+    answerWith(() => productAnswer(category));
+    for (const render of renders("uk")) await render();
   }
-  assert.equal(dataKeys(incrementalCache).length, 0);
-  answerWith(() => productAnswer("coal"));
-  for (const render of renders("uk")) await render();
 });
 
 test("after a publication the previous product is still served while Strapi fails, for a minute in a cached page", async () => {
@@ -468,18 +473,20 @@ const UNCACHED_PAGES = [
 
 test("home, catalog, brand and product pages read Strapi through the data cache", () => {
   const catalogPages = localePages.filter((page) =>
-    /^app\/\[locale\]\/(tobacco|hookah|coal|accessory)\//.test(page)
+    /^app\/\[locale\]\/(tobacco|hookah|coal|accessory|bong)\//.test(page)
   );
-  assert.equal(catalogPages.length, 20);
+  assert.equal(catalogPages.length, 32);
   const subtypeModules = [
     "app/[locale]/accessory/[type]/_subtype/listing.tsx",
     "app/[locale]/accessory/[type]/_subtype/brandListing.tsx",
     "lib/subtypes.ts"
   ];
+  const landingModules = ["app/[locale]/bong/[type]/_landing/listing.tsx"];
   for (const page of [...catalogPages, "app/[locale]/page.tsx"]) {
     const source = [
       page,
-      ...(read(page).includes("/_subtype/") ? subtypeModules : [])
+      ...(read(page).includes("/_subtype/") ? subtypeModules : []),
+      ...(read(page).includes("/_landing/") ? landingModules : [])
     ]
       .map(read)
       .join("\n");
@@ -489,6 +496,19 @@ test("home, catalog, brand and product pages read Strapi through the data cache"
       const types = read("lib/categoryTypes.ts");
       assert.doesNotMatch(types, /\b(getQuery|getClient|fetchCatalogData)\b/);
       assert.match(types, /\bgetCachedQuery\(/);
+    } else if (page === "app/[locale]/bong/page.tsx") {
+      assert.match(source, /\bbongTotalsOrEmpty\(/, page);
+      const totals = read("lib/bongTotals.ts");
+      const sitemapRead = totals.slice(
+        totals.indexOf("export const fetchBongTotals"),
+        totals.indexOf("export const bongTotalsOrEmpty")
+      );
+      assert.match(sitemapRead, /\bfetchCatalogData\(/);
+      assert.doesNotMatch(
+        totals.replace(sitemapRead, ""),
+        /\b(getQuery|getClient|fetchCatalogData\()/
+      );
+      assert.match(totals, /\bcachedQuery\(/);
     } else {
       assert.match(source, /\b(getCachedQuery|cachedQuery)\(/, page);
     }
@@ -763,7 +783,8 @@ const BRAND_PAGES = [
   "app/[locale]/tobacco/[brand]/page.tsx",
   "app/[locale]/hookah/[brand]/page.tsx",
   "app/[locale]/coal/[type]/[brand]/page.tsx",
-  "app/[locale]/accessory/[type]/[brand]/page.tsx"
+  "app/[locale]/accessory/[type]/[brand]/page.tsx",
+  "app/[locale]/bong/[type]/[brand]/page.tsx"
 ];
 
 test("an unknown brand renders a 404 instead of crashing on empty data", () => {

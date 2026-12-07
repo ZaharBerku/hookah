@@ -1,4 +1,6 @@
-const CATEGORIES = ["hookah", "tobacco", "coal", "accessory"];
+import { CATALOG_CATEGORIES } from "./categories";
+
+const CATEGORIES: readonly string[] = CATALOG_CATEGORIES;
 export const BRAND_FIELD = "brand.slug.in";
 
 export interface FilterBrand {

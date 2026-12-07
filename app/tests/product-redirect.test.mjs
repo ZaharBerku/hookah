@@ -178,7 +178,12 @@ test("a redirect is due only when the canonical path differs, and keeps the quer
 });
 
 test("the canonical URL round-trips through the parser without another redirect", () => {
-  for (const path of [TOBACCO, COAL, ["hookah", "alpha x", "500-zeusé"]]) {
+  for (const path of [
+    TOBACCO,
+    COAL,
+    ["hookah", "alpha x", "500-zeusé"],
+    ["bong", "bonhy", "storm-hookah", "12-ufo"]
+  ]) {
     const url = productUrl("ru", path);
     const parsed = parseProductUrl(new URL(url, "https://x.example").pathname);
     assert.deepEqual(parsed, { locale: "ru", path });

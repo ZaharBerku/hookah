@@ -52,6 +52,7 @@ test("locale-less section paths redirect permanently to the uk locale", () => {
       "/uk/accessory/kalaudi/kaloud/313-regulyator-zharu-kalaud-lotus-sriblyastij"
     ],
     ["/coal/gorihove", "/uk/coal/gorihove"],
+    ["/bong/bonhy", "/uk/bong/bonhy"],
     ["/hookah", "/uk/hookah"],
     ["/top-products", "/uk/top-products"],
     ["/blog", "/uk/blog"],

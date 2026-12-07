@@ -1,5 +1,6 @@
 import { MetadataRoute } from "next";
 
+import { listingNamespace } from "@/utils/catalog/categories";
 import {
   getListingSubtypeMessages,
   getListingTypeMessages,
@@ -41,14 +42,13 @@ export default function sitemapTypes(
   const typeEntries = Array.from(paths).flatMap((path) =>
     locales.flatMap((locale) => {
       const [category, type, brand] = path.split("/");
-      const entry = getListingTypeMessages(
-        messages[locale],
-        category === "coal" ? "Coal" : "Accessory",
-        type
-      );
+      const namespace = listingNamespace(category);
+      if (!namespace) return [];
+      const entry = getListingTypeMessages(messages[locale], namespace, type);
+      const needsBrandText = category === "accessory" || category === "bong";
       if (
         !entry ||
-        (brand && category === "accessory" && !hasTypeBrandDescription(entry))
+        (brand && needsBrandText && !hasTypeBrandDescription(entry))
       ) {
         return [];
       }

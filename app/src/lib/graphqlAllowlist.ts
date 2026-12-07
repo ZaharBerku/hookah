@@ -1,4 +1,5 @@
 import { GET_ACCESSORY_BY_PRODUCT_OD_ID_QUERY } from "@/query/accessory";
+import { GET_BONG_BY_PRODUCT_OD_ID_QUERY } from "@/query/bongProduct";
 import { GET_FILTER_QUERY } from "@/query/filter";
 import { GET_HOOKAHS_BY_PRODUCT_OD_ID_QUERY } from "@/query/hookah";
 import { CHECK_PROMOCODE } from "@/query/promocode";
@@ -84,6 +85,7 @@ const ALLOWED_OPERATIONS: AllowedOperation[] = [
       )
   },
   { document: GET_ACCESSORY_BY_PRODUCT_OD_ID_QUERY },
+  { document: GET_BONG_BY_PRODUCT_OD_ID_QUERY },
   { document: GET_HOOKAHS_BY_PRODUCT_OD_ID_QUERY },
   {
     document: CHECK_PROMOCODE,

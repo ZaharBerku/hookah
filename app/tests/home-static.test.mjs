@@ -23,7 +23,8 @@ const PRODUCT_PAGES = [
   "app/[locale]/tobacco/[brand]/[tobaccoId]/page.tsx",
   "app/[locale]/hookah/[brand]/[hookahId]/page.tsx",
   "app/[locale]/coal/[type]/[brand]/[coalId]/page.tsx",
-  "app/[locale]/accessory/[type]/[brand]/[accessoryId]/page.tsx"
+  "app/[locale]/accessory/[type]/[brand]/[accessoryId]/page.tsx",
+  "app/[locale]/bong/[type]/[brand]/[bongId]/page.tsx"
 ];
 const INFO_PAGES = [
   "app/[locale]/delivery-payment/page.tsx",
@@ -129,7 +130,7 @@ test("every listing route fetches its first product page on the server", () => {
   const listingPages = localePages.filter((page) =>
     /<(BrandPage|ProductsPage)\b/.test(readFileSync(join(src, page), "utf8"))
   );
-  assert.equal(listingPages.length, 13);
+  assert.equal(listingPages.length, 16);
   for (const page of listingPages) {
     const source = readFileSync(join(src, page), "utf8");
     assert.match(source, /getInitialProductList\(/, page);
@@ -161,7 +162,7 @@ test("each listing route gives the server query and the component the same filte
       );
     }
   }
-  assert.equal(checked, 13);
+  assert.equal(checked, 16);
 });
 
 test("request headers are only read by API helpers", () => {

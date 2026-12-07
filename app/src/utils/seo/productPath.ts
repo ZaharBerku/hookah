@@ -6,7 +6,12 @@ interface ProductPathAttributes {
 }
 
 type ProductPath =
-  | [category: "accessory" | "coal", type: string, brand: string, id: string]
+  | [
+      category: "accessory" | "coal" | "bong",
+      type: string,
+      brand: string,
+      id: string
+    ]
   | [category: "hookah" | "tobacco", brand: string, id: string];
 
 export function getProductPath(
@@ -17,7 +22,7 @@ export function getProductPath(
   const id = product?.compositeId;
   if (!brand || !id) return;
 
-  if (category === "accessory" || category === "coal") {
+  if (category === "accessory" || category === "coal" || category === "bong") {
     const type = product?.type?.data?.attributes?.slugType;
     if (type) return [category, type, brand, id];
   }

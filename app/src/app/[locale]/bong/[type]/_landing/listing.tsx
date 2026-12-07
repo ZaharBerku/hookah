@@ -1,0 +1,157 @@
+import { Breadcrumb } from "@/componets/molecules/Breadcrumb";
+import { Head } from "@/componets/molecules/Head";
+import { SectionFAQ } from "@/componets/organisms/SectionFAQ";
+import { ProductsPage } from "@/componets/pages/ProductsPage";
+import { GET_TYPES_BY_SLUG_QUERY } from "@/query/type";
+import { getMessages } from "next-intl/server";
+import { notFound } from "next/navigation";
+
+import { listPageHeading, listPageText } from "@/lib/listPageText";
+import { listingFilterMissing } from "@/lib/listingFilter";
+import { getListingRobots } from "@/lib/listingRobots";
+import {
+  type ListSearchParams,
+  canonicalListPage,
+  getInitialProductList
+} from "@/lib/productList";
+import { requireListingType } from "@/lib/requireListingType";
+import { cachedQuery } from "@/lib/server";
+import { landingOf } from "@/utils/catalog/bong";
+import { getLandingMessages } from "@/utils/catalog/listingType";
+import { checkImageFormat, getLocale } from "@/utils/helpers";
+import { buildAlternates } from "@/utils/seo/alternates";
+import { getBreadcrumbProps } from "@/utils/seo/breadcrumbs";
+import { faqPageJsonLd } from "@/utils/seo/faqJsonLd";
+import { SITE_OPEN_GRAPH_IMAGES } from "@/utils/seo/openGraph";
+import { Category } from "@/utils/types";
+
+export type LandingPageProps = {
+  params: { locale: "uk" | "ru"; type: string };
+  searchParams: ListSearchParams;
+};
+
+type LandingTexts = {
+  name: string;
+  title: string;
+  Metadata: { title: string; description: string };
+  faq: unknown;
+};
+
+export async function requireLanding(
+  locale: "uk" | "ru",
+  type: string,
+  slug: string
+) {
+  await requireListingType(locale, "Bong", type);
+  const landing = landingOf(type, slug);
+  const entry = getLandingMessages(
+    await getMessages({ locale }),
+    type,
+    slug
+  ) as LandingTexts | undefined;
+  if (!landing || !entry) notFound();
+  return { landing, entry };
+}
+
+export async function landingListingPage(
+  slug: string,
+  { params, searchParams }: LandingPageProps
+) {
+  const locale = getLocale(params);
+  const { type } = params;
+  const { landing, entry } = await requireLanding(locale, type, slug);
+  const page = `/bong/${type}`;
+  const [initialList, filterMissing] = await Promise.all([
+    getInitialProductList({
+      locale,
+      searchParams,
+      category: Category.BONG,
+      type,
+      landing: landing.filter
+    }),
+    listingFilterMissing({ locale, page, type, searchParams })
+  ]);
+
+  return (
+    <>
+      <Head structuredData={faqPageJsonLd(entry.faq) ?? undefined} />
+      <Breadcrumb
+        {...await getBreadcrumbProps(locale, [
+          { slug: "bong" },
+          { slug: type },
+          { slug, name: entry.name }
+        ])}
+      />
+      <ProductsPage
+        initialList={initialList}
+        loading={false}
+        label={await listPageHeading(locale, searchParams, entry.title)}
+        list={null}
+        category={Category.BONG}
+        type={type}
+        landing={landing.filter}
+        defaultPageFilter={page}
+        filterMissing={filterMissing}
+      />
+      <SectionFAQ
+        nameTranslations={`Bong.Types.${type}.Landings.${slug}`}
+        params={params}
+      />
+    </>
+  );
+}
+
+export async function landingListingMetadata(
+  slug: string,
+  { params, searchParams }: LandingPageProps
+) {
+  const locale = getLocale(params);
+  const { type } = params;
+  const { landing, entry } = await requireLanding(locale, type, slug);
+  const { data } = await cachedQuery({
+    query: GET_TYPES_BY_SLUG_QUERY,
+    variables: { slug: type }
+  });
+  const image =
+    data.types?.data?.at(0)?.attributes?.logo?.data?.attributes?.url;
+  const { title, description } = await listPageText(
+    locale,
+    searchParams,
+    entry.Metadata
+  );
+  return {
+    title,
+    description,
+    robots: await getListingRobots({
+      locale,
+      searchParams,
+      category: Category.BONG,
+      type,
+      landing: landing.filter
+    }),
+    alternates: buildAlternates(
+      locale,
+      `bong/${type}/${slug}`,
+      canonicalListPage(searchParams)
+    ),
+    openGraph: {
+      title,
+      description,
+      siteName: entry.Metadata.title,
+      type: "website",
+      images: image
+        ? [
+            {
+              url: image,
+              type: checkImageFormat(image),
+              width: 200,
+              height: 200,
+              secureUrl: image
+            }
+          ]
+        : SITE_OPEN_GRAPH_IMAGES,
+      url: `${process.env.NEXT_PUBLIC_BASE_URL}/${locale}/bong/${type}/${slug}`,
+      locale: locale === "uk" ? "uk_UA" : "ru_UA"
+    }
+  };
+}

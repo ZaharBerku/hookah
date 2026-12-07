@@ -74,3 +74,29 @@ test("a tab opened before pack weights can still search from the header", () => 
     false
   );
 });
+
+test("the proxy accepts the bong variants document and no edited copy of it", () => {
+  const { GET_BONG_BY_PRODUCT_OD_ID_QUERY } = load(
+    resolve(src, "query/bongProduct.ts")
+  );
+  const { GET_ACCESSORY_BY_PRODUCT_OD_ID_QUERY } = load(
+    resolve(src, "query/accessory.ts")
+  );
+  const variables = { locale: "uk", productOdId: 1 };
+  const query = print(GET_BONG_BY_PRODUCT_OD_ID_QUERY);
+  assert.equal(
+    query,
+    print(GET_ACCESSORY_BY_PRODUCT_OD_ID_QUERY)
+      .replace("GetAccessoryByProductOdId", "GetBongByProductOdId")
+      .replace('eq: "accessory"', 'eq: "bong"')
+  );
+  assert.equal(isAllowedGraphqlRequest(query, variables), true);
+  for (const [from, to] of [
+    ['eq: "bong"', 'eq: "tobacco"'],
+    ["compositeId\n", "compositeId\n price\n"]
+  ]) {
+    const edited = query.replace(from, to);
+    assert.notEqual(edited, query);
+    assert.equal(isAllowedGraphqlRequest(edited, variables), false, to);
+  }
+});

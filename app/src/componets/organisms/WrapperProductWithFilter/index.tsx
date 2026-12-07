@@ -11,6 +11,7 @@ interface WrapperProductWithFilterProps extends PropsWithChildren {
   fetchFilterProduct: any;
   sortable?: boolean;
   scope?: FilterScope;
+  filterMissing?: boolean;
 }
 
 const WrapperProductWithFilter: FC<WrapperProductWithFilterProps> = ({
@@ -18,21 +19,25 @@ const WrapperProductWithFilter: FC<WrapperProductWithFilterProps> = ({
   defaultPageFilter,
   fetchFilterProduct,
   sortable,
-  scope
+  scope,
+  filterMissing
 }) => {
   return (
     <div className="flex flex-col md:flex-row relative">
-      <Filter
-        fetchFilterProduct={fetchFilterProduct}
-        defaultPageFilter={defaultPageFilter}
-        scope={scope}
-        isDesktopFilter
-      />
+      {!filterMissing && (
+        <Filter
+          fetchFilterProduct={fetchFilterProduct}
+          defaultPageFilter={defaultPageFilter}
+          scope={scope}
+          isDesktopFilter
+        />
+      )}
       <StickyFilterBar
         fetchFilterProduct={fetchFilterProduct}
         defaultPageFilter={defaultPageFilter}
         scope={scope}
         sortable={sortable}
+        filterMissing={filterMissing}
       />
       <div className="block md:hidden w-full max-w-74"></div>
       {sortable ? (

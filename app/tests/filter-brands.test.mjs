@@ -19,13 +19,16 @@ test("the filter page key gives the category of its brands", () => {
   assert.equal(filterPageCategory("/hookah"), "hookah");
   assert.equal(filterPageCategory("/hookah/*"), "hookah");
   assert.equal(filterPageCategory("/accessory/*"), "accessory");
+  assert.equal(filterPageCategory("/bong/*"), "bong");
   assert.equal(filterPageCategory("/category"), null);
   assert.deepEqual(brandFiltersForPage("/tobacco"), {
     products: { category: { name: { eq: "tobacco" } } }
   });
   assert.deepEqual(brandFiltersForPage("/category"), {
     products: {
-      category: { name: { in: ["hookah", "tobacco", "coal", "accessory"] } }
+      category: {
+        name: { in: ["hookah", "tobacco", "coal", "accessory", "bong"] }
+      }
     }
   });
 });

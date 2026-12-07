@@ -16,17 +16,20 @@ interface StickyFilterBarProps {
   defaultPageFilter?: string;
   sortable?: boolean;
   scope?: FilterScope;
+  filterMissing?: boolean;
 }
 
 const StickyFilterBar: FC<StickyFilterBarProps> = ({
   fetchFilterProduct,
   defaultPageFilter,
   sortable,
-  scope
+  scope,
+  filterMissing: knownMissing
 }) => {
   const t = useTranslations("Filter");
   const [open, setOpen] = useState(false);
   const [isSticky, setIsSticky] = useState(false);
+  const [filterMissing, setFilterMissing] = useState(Boolean(knownMissing));
   const sentinelRef = useRef<HTMLDivElement>(null);
 
   const handleOpen = () => {
@@ -35,6 +38,11 @@ const StickyFilterBar: FC<StickyFilterBarProps> = ({
 
   const handleClose = () => {
     setOpen(false);
+  };
+
+  const handleMissingChange = (missing: boolean) => {
+    setFilterMissing(missing);
+    if (missing) setOpen(false);
   };
 
   useEffect(() => {
@@ -73,15 +81,19 @@ const StickyFilterBar: FC<StickyFilterBarProps> = ({
               : "bg-transparent after:bg-transparent before:bg-transparent"
           )}
         >
-          <button
-            type="button"
-            aria-haspopup="dialog"
-            aria-expanded={open}
-            className="px-3 py-1 gap-1 items-center rounded-full flex bg-light"
-            onClick={handleOpen}
-          >
-            {t("title")} <Icon type="SettingIcon" className="w-4 h-4" />
-          </button>
+          {filterMissing ? (
+            <span />
+          ) : (
+            <button
+              type="button"
+              aria-haspopup="dialog"
+              aria-expanded={open}
+              className="px-3 py-1 gap-1 items-center rounded-full flex bg-light"
+              onClick={handleOpen}
+            >
+              {t("title")} <Icon type="SettingIcon" className="w-4 h-4" />
+            </button>
+          )}
           <div className="flex gap-2">
             {sortable && (
               <SortSheetButton fetchFilterProduct={fetchFilterProduct} />
@@ -90,20 +102,23 @@ const StickyFilterBar: FC<StickyFilterBarProps> = ({
           </div>
         </div>
       </div>
-      <Portal>
-        <Filter
-          fetchFilterProduct={fetchFilterProduct}
-          defaultPageFilter={defaultPageFilter}
-          scope={scope}
-          className={clsx(
-            "!fixed !inset-x-0 !bottom-0 !top-auto z-[1000] !h-[90dvh] rounded-b-none transition-transform duration-300 motion-reduce:transition-none",
-            open ? "translate-y-0" : "translate-y-full"
-          )}
-          onClose={handleClose}
-          isMobile={true}
-          open={open}
-        />
-      </Portal>
+      {!knownMissing && (
+        <Portal>
+          <Filter
+            fetchFilterProduct={fetchFilterProduct}
+            defaultPageFilter={defaultPageFilter}
+            scope={scope}
+            className={clsx(
+              "!fixed !inset-x-0 !bottom-0 !top-auto z-[1000] !h-[90dvh] rounded-b-none transition-transform duration-300 motion-reduce:transition-none",
+              open ? "translate-y-0" : "translate-y-full"
+            )}
+            onClose={handleClose}
+            onMissingChange={handleMissingChange}
+            isMobile={true}
+            open={open}
+          />
+        </Portal>
+      )}
     </>
   );
 };

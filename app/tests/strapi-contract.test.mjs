@@ -11,6 +11,7 @@ import {
 } from "./strapi-contract/contract.mjs";
 import {
   DISCOVERY_PAGE_SIZE,
+  discoverVariables,
   fetchAllRows
 } from "./strapi-contract/discover.mjs";
 
@@ -218,4 +219,56 @@ test("discovery fails when the server caps the page size", async () => {
     rows: [],
     total: 0
   });
+});
+
+const catalogServer = (products) => async (document) => {
+  const connection = (data) => ({
+    data,
+    meta: {
+      pagination: { total: data.length, pageSize: DISCOVERY_PAGE_SIZE }
+    }
+  });
+  const name = document.definitions[0].name.value;
+  return {
+    products: connection(name === "DiscoverProducts" ? products : []),
+    brands: connection([]),
+    types: connection([]),
+    filters: connection([]),
+    promocodes: connection([]),
+    orders: connection([])
+  };
+};
+
+const catalogProduct = (category, compositeId) => ({
+  attributes: {
+    compositeId,
+    odId: 1,
+    name: compositeId,
+    category: { data: { attributes: { name: category } } },
+    type: { data: { attributes: { slugType: "kind" } } },
+    brand: { data: { attributes: { slug: "brand" } } }
+  }
+});
+
+test("discovery exercises the bong variants and totals operations", async () => {
+  const cases = await discoverVariables(
+    catalogServer([
+      {
+        attributes: {
+          ...catalogProduct("bong", "1-product").attributes,
+          productOdId: 7
+        }
+      }
+    ])
+  );
+  assert.deepEqual(cases.GET_BONG_BY_PRODUCT_OD_ID_QUERY, [
+    { locale: "uk", productOdId: 7 },
+    { locale: "ru", productOdId: 7 }
+  ]);
+  assert.deepEqual(
+    cases.BONG_TOTALS_QUERY.map(({ locale }) => locale),
+    ["uk", "ru"]
+  );
+  const [first] = cases.BONG_TOTALS_QUERY;
+  assert.deepEqual(first.t0.category, { name: { eq: "bong" } });
 });

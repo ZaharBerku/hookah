@@ -77,7 +77,7 @@ const mouthpiece: Terms = {
 };
 
 export const DESCRIPTION_LINK_TYPES: Record<
-  "coal" | "accessory",
+  "coal" | "accessory" | "bong",
   Record<string, Terms>
 > = {
   coal: {
@@ -124,6 +124,10 @@ export const DESCRIPTION_LINK_TYPES: Record<
       ru: [noun("шил", RU_NEUT)]
     },
     "inshi-aksesuary-dlia-kalianu": { uk: [], ru: [] }
+  },
+  bong: {
+    bonhy: { uk: [noun("бонг", UK_MASC)], ru: [noun("бонг", RU_MASC)] },
+    hryndery: { uk: [noun("гриндер", UK_MASC)], ru: [noun("гриндер", RU_MASC)] }
   }
 };
 
@@ -143,7 +147,8 @@ const CATEGORY_TERMS: Record<string, Terms> = {
   accessory: {
     uk: [noun("аксесуар", UK_MASC)],
     ru: [noun("аксессуар", RU_MASC)]
-  }
+  },
+  bong: { uk: [], ru: [] }
 };
 
 export const escapeHtml = (text: string) =>
@@ -246,7 +251,7 @@ export function getDescriptionLinkTargets(
   product?: ProductLinkAttributes | null
 ): DescriptionLinkTarget[] {
   const own = ownLinkTargets(locale, product);
-  if (!own.length) return own;
+  if (!own.length || getProductPath(product)?.[0] === "bong") return own;
   return [...own, ...uniquePatterns(relatedTypeTargets(locale, own))];
 }
 

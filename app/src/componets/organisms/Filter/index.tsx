@@ -56,6 +56,7 @@ interface FilterProps {
   scope?: FilterScope;
   defaultPageFilter?: string;
   onClose?: () => void;
+  onMissingChange?: (missing: boolean) => void;
   className?: string;
   isMobile?: boolean;
   open?: boolean;
@@ -259,6 +260,7 @@ const Filter: FC<FilterProps> = ({
   defaultPageFilter,
   className,
   onClose,
+  onMissingChange,
   isMobile,
   open,
   isDesktopFilter
@@ -317,8 +319,14 @@ const Filter: FC<FilterProps> = ({
     else await debouncedFetch(values);
   };
 
+  const missing = !loading && !storedFilter;
   useEffect(() => {
-    if (open) {
+    onMissingChange?.(missing);
+  }, [missing]);
+
+  const scrollLocked = Boolean(open && storedFilter);
+  useEffect(() => {
+    if (scrollLocked) {
       document.body.style.overflow = "hidden";
       document.body.style.touchAction = "none";
     } else {
@@ -329,7 +337,7 @@ const Filter: FC<FilterProps> = ({
       document.body.style.overflow = "visible";
       document.body.style.touchAction = "auto";
     };
-  }, [open]);
+  }, [scrollLocked]);
 
   if (loading && isDesktopFilter && !storedFilter) {
     return <FilterSkeleton />;

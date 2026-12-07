@@ -4,12 +4,14 @@ import { Accessory } from "@/componets/templates/Accessory";
 import { FC, ReactNode } from "react";
 
 interface AccessoryProductPagePorps {
+  category?: "accessory" | "bong";
   compatibleParts?: ReactNode;
   data: any;
   loading: boolean;
 }
 
 const AccessoryProductPage: FC<AccessoryProductPagePorps> = ({
+  category,
   compatibleParts,
   data,
   loading
@@ -20,7 +22,11 @@ const AccessoryProductPage: FC<AccessoryProductPagePorps> = ({
 
   return (
     <div className="w-full h-full">
-      <Accessory compatibleParts={compatibleParts} data={data} />
+      <Accessory
+        category={category}
+        compatibleParts={compatibleParts}
+        data={data}
+      />
     </div>
   );
 };

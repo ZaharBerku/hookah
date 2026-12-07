@@ -43,6 +43,7 @@ interface BrandPageProps {
   type?: string;
   subtype?: string;
   initialList?: InitialProductList | null;
+  filterMissing?: boolean;
 }
 
 const WEIGHT_FILTER = "currentProduct.tobacco.weights.size.in";
@@ -69,7 +70,8 @@ const BrandPage: FC<BrandPageProps> = ({
   type,
   subtype,
   defaultPageFilter,
-  initialList
+  initialList,
+  filterMissing
 }) => {
   const initialVariables = useGetAllSearchParams();
   const locale = useLocale();
@@ -217,6 +219,7 @@ const BrandPage: FC<BrandPageProps> = ({
         sortable
         defaultPageFilter={defaultPageFilter}
         scope={filterScope}
+        filterMissing={filterMissing}
       >
         {isLoadingProducts || !products ? (
           <Cards />

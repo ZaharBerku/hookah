@@ -2,10 +2,12 @@ import type { DocumentNode } from "graphql";
 import { notFound } from "next/navigation";
 
 import type { StorePolicy } from "@/lib/catalogRead";
+import { describeRejection, isRejectedQuery } from "@/lib/rejectedQuery";
 import { cachedQuery } from "@/lib/server";
 import { withTimeout } from "@/lib/withTimeout";
 import {
   type InitialProductList,
+  type LandingFilter,
   type ListFilters,
   buildListFilters,
   listKey,
@@ -13,6 +15,7 @@ import {
   parseListPage
 } from "@/utils/catalog/filters";
 import {
+  PAGE_SIZE,
   type ProductPage,
   fetchProductPage,
   listSplit
@@ -31,6 +34,7 @@ interface InitialProductListInput {
   subtype?: string | null;
   brandSlug?: string | null;
   defaultFilter?: ListFilters;
+  landing?: LandingFilter | null;
   timeoutMs?: number;
 }
 
@@ -120,8 +124,19 @@ export const getInitialProductList = async ({
       throw new Error("Strapi returned an incomplete product listing");
     }
   } catch (error) {
-    if (timeoutMs !== undefined || budget.clientFallback) return null;
-    throw error;
+    // A Strapi without the bong fields rejects the landing filter: nothing matches.
+    if (!route.landing || !isRejectedQuery(error)) {
+      if (timeoutMs !== undefined || budget.clientFallback) return null;
+      throw error;
+    }
+    const { field, value } = route.landing;
+    console.warn(
+      `Strapi rejected the bong landing filter ${field}=${value} (${describeRejection(error)}); listing it as empty`
+    );
+    result = {
+      products: [],
+      pagination: { page, pageSize: PAGE_SIZE, pageCount: 0, total: 0 }
+    };
   }
   if (page > 1 && page > result.pagination.pageCount) notFound();
   if (!result.products.every(isRenderable)) return null;

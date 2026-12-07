@@ -76,7 +76,7 @@ for (const sort of ["recommended", "cheap"]) {
       brandSlug: "yahya",
       urlFilters
     });
-    const tree = BrandPage({
+    const props = {
       label: "YAHYA",
       slugBrand: "yahya",
       category: "coal",
@@ -87,10 +87,17 @@ for (const sort of ["recommended", "cheap"]) {
         products: [],
         pagination: { page: 1, pageSize: 24, pageCount: 2, total: 48 }
       }
-    });
+    };
+    const tree = BrandPage(props);
     const wrapper = tree.props.children.find(
       (child) => child?.type === WrapperProductWithFilter
     );
+    assert.equal(wrapper.props.filterMissing, undefined);
+    const flagged = BrandPage({
+      ...props,
+      filterMissing: true
+    }).props.children.find((child) => child?.type === WrapperProductWithFilter);
+    assert.equal(flagged.props.filterMissing, true);
     await wrapper.props.children.props.fetchPaginationProduct();
     await wrapper.props.fetchFilterProduct(urlFilters);
     const [pagination, reload] = calls;

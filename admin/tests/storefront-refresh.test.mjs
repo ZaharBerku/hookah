@@ -616,6 +616,84 @@ describe("createStorefrontNotifier", () => {
     assert.deepEqual(h.pending(), [50, POLL]);
   });
 
+  const scripted = ({ load, acknowledge, deliver }) => {
+    const timers = [];
+    const notifier = createStorefrontNotifier({
+      publish: async () => {},
+      load,
+      acknowledge,
+      deliver,
+      log: () => {},
+      retryDelaysMs: [10, 20, 40, 80],
+      settleDelayMs: 0,
+      pollMs: POLL,
+      setTimer: (callback, delay) => {
+        const timer = { callback, delay, cleared: false };
+        timers.push(timer);
+        return timer;
+      },
+      clearTimer: (timer) => {
+        timer.cleared = true;
+      },
+    });
+    const pending = () => timers.filter((item) => !item.cleared && !item.fired).map((item) => item.delay);
+    const fire = async () => {
+      const [timer] = timers.filter((item) => !item.cleared && !item.fired);
+      timer.fired = true;
+      timer.callback();
+      await notifier.idle();
+    };
+    return { notifier, pending, fire };
+  };
+
+  test("a pass with nothing to deliver ends a backoff, so the next failure is retried after the first delay", async () => {
+    const world = { readFails: true, pending: null };
+    const h = scripted({
+      load: async () => {
+        if (world.readFails) throw new Error("the database is unavailable");
+        return world.pending;
+      },
+      acknowledge: async () => {},
+      deliver: async () => ({ ok: false, status: 503, error: ERRORS.badStatus }),
+    });
+    await h.notifier.deliverPending("a restart");
+    assert.deepEqual(h.pending(), [10]);
+    await h.fire();
+    assert.deepEqual(h.pending(), [20]);
+    await h.fire();
+    assert.deepEqual(h.pending(), [40]);
+    world.readFails = false;
+    await h.fire();
+    assert.deepEqual(h.pending(), [POLL]);
+    world.pending = { ids: [1], revision: 5, epoch: "e", scope: { all: true } };
+    await h.fire();
+    assert.deepEqual(h.pending(), [10]);
+    h.notifier.stop();
+  });
+
+  test("an acknowledgement that keeps failing is retried on the growing backoff", async () => {
+    const delivered = [];
+    const h = scripted({
+      load: async () => ({ ids: [1], revision: 5, epoch: "e", scope: { all: true } }),
+      acknowledge: async () => {
+        throw new Error("canceling statement due to lock timeout");
+      },
+      deliver: async (body) => {
+        delivered.push(body.revision);
+        return OK;
+      },
+    });
+    await h.notifier.deliverPending("a stock move");
+    const delays = [h.pending()];
+    for (let step = 0; step < 4; step++) {
+      await h.fire();
+      delays.push(h.pending());
+    }
+    assert.deepEqual(delays, [[10], [20], [40], [80], [80]]);
+    assert.deepEqual(delivered, [5, 5, 5, 5, 5]);
+    h.notifier.stop();
+  });
+
   test("a running notifier delivers, on a bounded interval, what another process left pending", async () => {
     const h = harness();
     assert.deepEqual(await h.notifier.deliverPending("a restart"), { ok: true, status: null });

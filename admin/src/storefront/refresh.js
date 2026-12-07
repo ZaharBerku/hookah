@@ -233,7 +233,6 @@ const createStorefrontNotifier = ({
     if (!pending) return { result: { ok: true, status: null }, more };
     const result = await deliver(deliveryBody(pending), why);
     if (!result.ok) return { result };
-    attempts = 0;
     scheduleSettle(pending);
     try {
       await acknowledge(pending);
@@ -249,7 +248,10 @@ const createStorefrontNotifier = ({
   const scheduleNext = ({ result, retry, more }) => {
     if (retry || (!result.ok && RETRYABLE.has(result.error))) schedule(backoff(), { retry: true });
     else if (!result.ok) schedule(retryDelaysMs.at(-1));
-    else schedule(more ? 0 : pollMs);
+    else {
+      attempts = 0;
+      schedule(more ? 0 : pollMs);
+    }
   };
 
   const run = async () => {

@@ -56,6 +56,7 @@ interface ProductsPageProps {
   subtype?: string;
   landing?: LandingFilter;
   initialList?: InitialProductList | null;
+  filterMissing?: boolean;
 }
 
 const ProductsPage: FC<ProductsPageProps> = ({
@@ -70,7 +71,8 @@ const ProductsPage: FC<ProductsPageProps> = ({
   quary = GET_PRODUCTS_QUERY,
   defaultFilter,
   defaultPageFilter,
-  initialList
+  initialList,
+  filterMissing
 }) => {
   const initialVariables = useGetAllSearchParams();
   const locale = useLocale();
@@ -238,6 +240,7 @@ const ProductsPage: FC<ProductsPageProps> = ({
         sortable={sortable}
         defaultPageFilter={defaultPageFilter}
         scope={filterScope}
+        filterMissing={filterMissing}
       >
         {isLoadingProducts || !products ? (
           <Cards />

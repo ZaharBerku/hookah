@@ -46,14 +46,18 @@ const connection = (total) => ({
 });
 
 const strapi =
-  ({ total = 0 } = {}) =>
+  ({ total = 0, filter = null } = {}) =>
   ({ query }) => {
     const operation = query.definitions.find(
       ({ kind }) => kind === "OperationDefinition"
     ).name.value;
     const answers = {
       GetProductsQuery: () => ({ products: connection(total) }),
-      GetTypes: () => ({ types: { data: [] } })
+      GetTypes: () => ({ types: { data: [] } }),
+      GetFilterQuery: () => ({
+        filters: { data: filter ? [{ attributes: { filter } }] : [] },
+        brands: { data: [] }
+      })
     };
     assert.ok(answers[operation], `unexpected query ${operation}`);
     return { data: answers[operation]() };
@@ -277,6 +281,28 @@ for (const locale of LOCALES) {
       strapi({ total: 5 })
     ).generateMetadata(request(locale));
     assert.equal(metadata.robots, undefined);
+  });
+
+  test(`a landing reads its type's filter record on the server in ${locale}`, async () => {
+    for (const [options, missing] of [
+      [{}, true],
+      [{ filter: [{ generalName: "price.between" }] }, false]
+    ]) {
+      const calls = [];
+      const tree = await loadRoute("sklyani", strapi(options), calls).default(
+        request(locale)
+      );
+      assert.equal(find(tree, ProductsPage).props.filterMissing, missing);
+      const reads = calls.filter(
+        ({ query }) =>
+          query.definitions.find(({ kind }) => kind === "OperationDefinition")
+            .name.value === "GetFilterQuery"
+      );
+      assert.deepEqual(
+        reads.map(({ variables }) => [variables.locale, variables.page]),
+        [[locale, "/bong/bonhy"]]
+      );
+    }
   });
 
   test(`a later landing page numbers its title and heading in ${locale}`, async (t) => {

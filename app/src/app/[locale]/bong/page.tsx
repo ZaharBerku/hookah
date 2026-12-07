@@ -9,6 +9,7 @@ import { bongTypeTiles } from "@/lib/bongNav";
 import { bongTotalsOrEmpty } from "@/lib/bongTotals";
 import { categoryMetadataText } from "@/lib/categoryPrice";
 import { listPageHeading, listPageText } from "@/lib/listPageText";
+import { listingFilterMissing } from "@/lib/listingFilter";
 import { getListingRobots } from "@/lib/listingRobots";
 import {
   type ListSearchParams,
@@ -34,13 +35,14 @@ export default async function Bong({
   const locale = getLocale(params);
   const t = await getTranslations({ locale, namespace: "Bong" });
 
-  const [totals, initialList] = await Promise.all([
+  const [totals, initialList, filterMissing] = await Promise.all([
     bongTotalsOrEmpty(locale, searchParams),
     getInitialProductList({
       locale: params.locale,
       searchParams,
       category: Category.BONG
-    })
+    }),
+    listingFilterMissing({ locale, page: "/bong", searchParams })
   ]);
 
   return (
@@ -52,6 +54,7 @@ export default async function Bong({
         label={await listPageHeading(locale, searchParams, t("title"))}
         list={null}
         category={Category.BONG}
+        filterMissing={filterMissing}
         beforeList={
           <BongTypeTiles
             label={t("typesLabel")}

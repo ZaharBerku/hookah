@@ -7,6 +7,7 @@ import { notFound } from "next/navigation";
 
 import { getBrandTexts } from "@/lib/brandTexts";
 import { listPageText } from "@/lib/listPageText";
+import { listingFilterMissing } from "@/lib/listingFilter";
 import { getListingRobots } from "@/lib/listingRobots";
 import {
   type ListSearchParams,
@@ -33,7 +34,8 @@ export default async function Brand({
 }) {
   const locale = getLocale(params);
   await requireListingType(locale, "Bong", params.type);
-  const [{ loading, data }, initialList] = await Promise.all([
+  const page = `/bong/${params.type}`;
+  const [{ loading, data }, initialList, filterMissing] = await Promise.all([
     cachedQuery({
       query: GET_BRAND_BY_SLUG_QUERY,
       variables: {
@@ -47,7 +49,8 @@ export default async function Brand({
       category: Category.BONG,
       type: params.type,
       brandSlug: params.brand
-    })
+    }),
+    listingFilterMissing({ locale, page, type: params.type, searchParams })
   ]);
 
   if (!data.brands?.data?.length) notFound();
@@ -73,7 +76,8 @@ export default async function Brand({
         slugBrand={params.brand}
         category={Category.BONG}
         type={params.type}
-        defaultPageFilter={`/bong/${params.type}`}
+        defaultPageFilter={page}
+        filterMissing={filterMissing}
       />
       {brandTexts.hasFaq && (
         <SectionFAQ

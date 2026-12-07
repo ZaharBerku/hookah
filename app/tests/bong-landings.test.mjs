@@ -451,3 +451,22 @@ test("every list request of a landing page keeps the landing filter", async (t) 
     in: ["acrylic"]
   });
 });
+
+test("the products page hands the server filter flag to the wrapper", (t) => {
+  globalThis.window = { location: { search: "" }, scrollY: 0 };
+  t.after(() => delete globalThis.window);
+  const page = loadProductsPage({});
+  for (const filterMissing of [true, false, undefined]) {
+    const props = {
+      label: "Bongs",
+      category: "bong",
+      type: "bonhy",
+      ...(filterMissing !== undefined && { filterMissing })
+    };
+    const tree = page.ProductsPage(props).props.children.type(props);
+    const wrapper = [tree.props.children]
+      .flat(Infinity)
+      .find((child) => child?.type === page.WrapperProductWithFilter);
+    assert.equal(wrapper.props.filterMissing, filterMissing);
+  }
+});

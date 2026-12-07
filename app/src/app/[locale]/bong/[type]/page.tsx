@@ -10,6 +10,7 @@ import { getTranslations } from "next-intl/server";
 import { landingChipGroups } from "@/lib/bongNav";
 import { bongTotalsOrEmpty } from "@/lib/bongTotals";
 import { listPageHeading, listPageText } from "@/lib/listPageText";
+import { listingFilterMissing } from "@/lib/listingFilter";
 import { getListingRobots } from "@/lib/listingRobots";
 import {
   type ListSearchParams,
@@ -42,25 +43,28 @@ export default async function BongType({
     getTranslations({ locale, namespace: "Bong" })
   ]);
 
-  const [{ data, loading }, initialList, totals] = await Promise.all([
-    getCachedQuery({
-      params,
-      query: GET_BRANDS_BY_TYPE_SLUG_QUERY,
-      variables: {
-        slugType: params.type,
-        category: Category.BONG
-      }
-    }),
-    getInitialProductList({
-      locale: params.locale,
-      searchParams,
-      category: Category.BONG,
-      type: params.type
-    }),
-    landingsOf(params.type).length
-      ? bongTotalsOrEmpty(locale, searchParams)
-      : null
-  ]);
+  const page = `/bong/${params.type}`;
+  const [{ data, loading }, initialList, totals, filterMissing] =
+    await Promise.all([
+      getCachedQuery({
+        params,
+        query: GET_BRANDS_BY_TYPE_SLUG_QUERY,
+        variables: {
+          slugType: params.type,
+          category: Category.BONG
+        }
+      }),
+      getInitialProductList({
+        locale: params.locale,
+        searchParams,
+        category: Category.BONG,
+        type: params.type
+      }),
+      landingsOf(params.type).length
+        ? bongTotalsOrEmpty(locale, searchParams)
+        : null,
+      listingFilterMissing({ locale, page, type: params.type, searchParams })
+    ]);
   const brands = data.brands.data;
 
   return (
@@ -79,7 +83,8 @@ export default async function BongType({
         list={brands.length ? brands : null}
         category={Category.BONG}
         type={params.type}
-        defaultPageFilter={`/bong/${params.type}`}
+        defaultPageFilter={page}
+        filterMissing={filterMissing}
         beforeList={
           totals ? (
             <LandingChips

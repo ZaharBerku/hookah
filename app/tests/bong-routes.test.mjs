@@ -56,7 +56,7 @@ const connection = (total) => ({
 });
 
 const strapi =
-  ({ total = 0, brands = [], totals = {} } = {}) =>
+  ({ total = 0, brands = [], totals = {}, filter = null } = {}) =>
   ({ query, variables }) => {
     const operation = query.definitions.find(
       ({ kind }) => kind === "OperationDefinition"
@@ -76,6 +76,10 @@ const strapi =
         }
       }),
       GetTypes: () => ({ types: { data: [] } }),
+      GetFilterQuery: () => ({
+        filters: { data: filter ? [{ attributes: { filter } }] : [] },
+        brands: { data: [] }
+      }),
       BongTotals: () =>
         Object.fromEntries(
           Object.keys(variables)
@@ -401,6 +405,66 @@ for (const locale of LOCALES) {
     );
     assert.equal(find(tree, Head), undefined);
     assert.equal(find(tree, SectionFAQ), undefined);
+  });
+
+  test(`bong listings know on the server whether they have a filter in ${locale}`, async (t) => {
+    const error = t.mock.method(console, "error", () => {});
+    const { brandFiltersForPage } = createLoader({})(
+      resolve(src, "utils/catalog/filterBrands.ts")
+    );
+    const cases = [
+      [HUB, {}, ProductsPage, "/bong", undefined],
+      [TYPE, { type: "bonhy" }, ProductsPage, "/bong/bonhy", "bonhy"],
+      [TYPE, { type: "hryndery" }, ProductsPage, "/bong/hryndery", "hryndery"],
+      [
+        BRAND,
+        { type: "bonhy", brand: "storm-hookah" },
+        BrandPage,
+        "/bong/bonhy",
+        "bonhy"
+      ]
+    ];
+    for (const [path, params, Page, page, type] of cases) {
+      for (const [options, missing] of [
+        [{}, true],
+        [{ filter: [{ generalName: "price.between" }] }, false]
+      ]) {
+        const calls = [];
+        const route = loadRoute(
+          path,
+          strapi({ brands: [STORM], ...options }),
+          calls
+        );
+        const tree = await route.default(request(locale, params));
+        assert.equal(find(tree, Page).props.filterMissing, missing, path);
+        const reads = calls.filter(
+          ({ query }) =>
+            query.definitions.find(({ kind }) => kind === "OperationDefinition")
+              .name.value === "GetFilterQuery"
+        );
+        assert.equal(reads.length, 1, path);
+        assert.equal(
+          JSON.stringify(reads[0].variables),
+          JSON.stringify({
+            locale,
+            page,
+            brandFilters: brandFiltersForPage(page, type, undefined)
+          }),
+          path
+        );
+      }
+      const failing = (request) => {
+        if ("brandFilters" in request.variables) {
+          throw new Error("fetch failed");
+        }
+        return strapi({ brands: [STORM] })(request);
+      };
+      const tree = await loadRoute(path, failing).default(
+        request(locale, params)
+      );
+      assert.equal(find(tree, Page).props.filterMissing, false, path);
+    }
+    assert.equal(error.mock.callCount(), cases.length);
   });
 
   test(`pages work against a Strapi without the bong fields in ${locale}`, async (t) => {

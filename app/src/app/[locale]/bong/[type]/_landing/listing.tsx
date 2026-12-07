@@ -7,6 +7,7 @@ import { getMessages } from "next-intl/server";
 import { notFound } from "next/navigation";
 
 import { listPageHeading, listPageText } from "@/lib/listPageText";
+import { listingFilterMissing } from "@/lib/listingFilter";
 import { getListingRobots } from "@/lib/listingRobots";
 import {
   type ListSearchParams,
@@ -58,13 +59,17 @@ export async function landingListingPage(
   const locale = getLocale(params);
   const { type } = params;
   const { landing, entry } = await requireLanding(locale, type, slug);
-  const initialList = await getInitialProductList({
-    locale,
-    searchParams,
-    category: Category.BONG,
-    type,
-    landing: landing.filter
-  });
+  const page = `/bong/${type}`;
+  const [initialList, filterMissing] = await Promise.all([
+    getInitialProductList({
+      locale,
+      searchParams,
+      category: Category.BONG,
+      type,
+      landing: landing.filter
+    }),
+    listingFilterMissing({ locale, page, type, searchParams })
+  ]);
 
   return (
     <>
@@ -84,7 +89,8 @@ export async function landingListingPage(
         category={Category.BONG}
         type={type}
         landing={landing.filter}
-        defaultPageFilter={`/bong/${type}`}
+        defaultPageFilter={page}
+        filterMissing={filterMissing}
       />
       <SectionFAQ
         nameTranslations={`Bong.Types.${type}.Landings.${slug}`}

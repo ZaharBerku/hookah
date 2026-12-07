@@ -617,7 +617,7 @@ const findElement = (node, matches) => {
   return matches(node) ? node : findElement(node.props.children, matches);
 };
 
-const mountMobileFilter = (t) => {
+const mountMobileFilter = (t, barProps = {}) => {
   const previousDocument = globalThis.document;
   const previousObserver = globalThis.IntersectionObserver;
   const style = {};
@@ -634,11 +634,12 @@ const mountMobileFilter = (t) => {
   const query = { loading: true, data: undefined };
   const SheetSlot = () => null;
   const SortSlot = () => null;
+  const PortalSlot = () => null;
   const barHooks = createHooks();
   const { StickyFilterBar } = createLoader({
     react: barHooks.react,
     "next-intl": { useTranslations: translator },
-    "@/componets/atoms": { Icon: () => null, Portal: () => null },
+    "@/componets/atoms": { Icon: () => null, Portal: PortalSlot },
     "@/componets/molecules/ListViewSheet": { ListViewButton: () => null },
     "@/componets/molecules/SortControl": { SortSheetButton: SortSlot },
     "../Filter": { Filter: SheetSlot }
@@ -678,19 +679,22 @@ const mountMobileFilter = (t) => {
     for (let pass = 0; pass < 2; pass += 1) {
       tree = barHooks.render(StickyFilterBar, {
         fetchFilterProduct() {},
-        sortable: true
+        sortable: true,
+        ...barProps
       });
       const sheet = findElement(tree, ({ type }) => type === SheetSlot);
-      filterHooks.render(Filter, sheet.props);
+      if (sheet) filterHooks.render(Filter, sheet.props);
     }
     return {
+      tree,
+      portal: findElement(tree, ({ type }) => type === PortalSlot),
       button: findElement(
         tree,
         ({ type, props }) =>
           type === "button" && props["aria-haspopup"] === "dialog"
       ),
       sort: findElement(tree, ({ type }) => type === SortSlot),
-      open: findElement(tree, ({ type }) => type === SheetSlot).props.open
+      open: findElement(tree, ({ type }) => type === SheetSlot)?.props.open
     };
   };
   return { query, style, render };
@@ -737,4 +741,25 @@ test("a listing with a filter record keeps the button and locks while open", (t)
   assert.equal(style.overflow, "hidden");
   assert.equal(style.touchAction, "none");
   assert.ok(render().button);
+});
+
+test("a listing the server knows has no filter record never shows the button", (t) => {
+  const { style, render } = mountMobileFilter(t, { filterMissing: true });
+  const first = render();
+  assert.equal(first.button, null);
+  assert.equal(first.portal, null);
+  assert.equal(first.open, undefined);
+  assert.ok(first.sort);
+  assert.ok(findElement(first.tree, ({ type }) => type === "span"));
+  assert.notEqual(style.overflow, "hidden");
+});
+
+test("without the server flag the bar starts with the button and the sheet", (t) => {
+  for (const barProps of [{}, { filterMissing: false }]) {
+    const { render } = mountMobileFilter(t, barProps);
+    const { button, portal, open } = render();
+    assert.ok(button);
+    assert.ok(portal);
+    assert.equal(open, false);
+  }
 });

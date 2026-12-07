@@ -16,18 +16,20 @@ interface StickyFilterBarProps {
   defaultPageFilter?: string;
   sortable?: boolean;
   scope?: FilterScope;
+  filterMissing?: boolean;
 }
 
 const StickyFilterBar: FC<StickyFilterBarProps> = ({
   fetchFilterProduct,
   defaultPageFilter,
   sortable,
-  scope
+  scope,
+  filterMissing: knownMissing
 }) => {
   const t = useTranslations("Filter");
   const [open, setOpen] = useState(false);
   const [isSticky, setIsSticky] = useState(false);
-  const [filterMissing, setFilterMissing] = useState(false);
+  const [filterMissing, setFilterMissing] = useState(Boolean(knownMissing));
   const sentinelRef = useRef<HTMLDivElement>(null);
 
   const handleOpen = () => {
@@ -100,21 +102,23 @@ const StickyFilterBar: FC<StickyFilterBarProps> = ({
           </div>
         </div>
       </div>
-      <Portal>
-        <Filter
-          fetchFilterProduct={fetchFilterProduct}
-          defaultPageFilter={defaultPageFilter}
-          scope={scope}
-          className={clsx(
-            "!fixed !inset-x-0 !bottom-0 !top-auto z-[1000] !h-[90dvh] rounded-b-none transition-transform duration-300 motion-reduce:transition-none",
-            open ? "translate-y-0" : "translate-y-full"
-          )}
-          onClose={handleClose}
-          onMissingChange={handleMissingChange}
-          isMobile={true}
-          open={open}
-        />
-      </Portal>
+      {!knownMissing && (
+        <Portal>
+          <Filter
+            fetchFilterProduct={fetchFilterProduct}
+            defaultPageFilter={defaultPageFilter}
+            scope={scope}
+            className={clsx(
+              "!fixed !inset-x-0 !bottom-0 !top-auto z-[1000] !h-[90dvh] rounded-b-none transition-transform duration-300 motion-reduce:transition-none",
+              open ? "translate-y-0" : "translate-y-full"
+            )}
+            onClose={handleClose}
+            onMissingChange={handleMissingChange}
+            isMobile={true}
+            open={open}
+          />
+        </Portal>
+      )}
     </>
   );
 };

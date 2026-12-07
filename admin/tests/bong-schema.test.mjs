@@ -14,6 +14,11 @@ const assertEnum = (attribute, values) => {
   assert.deepEqual([...attribute.enum].sort(), [...values].sort());
 };
 
+const assertOrderedEnum = (attribute, values) => {
+  assert.equal(attribute?.type, "enumeration");
+  assert.deepEqual(attribute.enum, values);
+};
+
 test("material lists every bong material without a default", () => {
   const { material } = bong();
   assertEnum(material, ["glass", "acrylic", "silicone", "ceramics", "metal", "wood", "plastic"]);
@@ -33,10 +38,11 @@ test("bong carries typed size and feature fields", () => {
     assert.equal(attributes[name].min, 1, name);
   }
   assert.equal(attributes.percolator.type, "boolean");
+  assert.equal(attributes.percolator.default, false);
   assert.equal(attributes.iceNotches?.type, "boolean");
   assert.equal(attributes.iceNotches.default, undefined);
-  assertEnum(attributes.jointSize, ["j14", "j18", "j29", "other"]);
-  assertEnum(attributes.parts, ["p2", "p3", "p4"]);
+  assertOrderedEnum(attributes.jointSize, ["j14", "j18", "j29", "other"]);
+  assertOrderedEnum(attributes.parts, ["p2", "p3", "p4"]);
 });
 
 test("only the bong name is localized", () => {

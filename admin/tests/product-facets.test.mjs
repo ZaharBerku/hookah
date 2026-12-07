@@ -5,6 +5,7 @@ import { SKIP_REASON, adminClient, createTestImage, startStrapi } from "./suppor
 
 const require = createRequire(import.meta.url);
 const { facetFilter, withoutPath } = require("../src/facets/paths.js");
+const { mapLimit } = require("../src/facets/graphql.js");
 
 const PRODUCT = "api::product.product";
 
@@ -14,6 +15,20 @@ test("withoutPath drops one leaf and prunes emptied objects", () => {
   assert.deepEqual(filters.brand.slug.in, ["a"], "the input is not changed");
   assert.deepEqual(withoutPath({ brand: { slug: { in: ["a"] } } }, "brand.slug.in"), {});
   assert.deepEqual(withoutPath({ numberOf: { gt: 0 } }, "brand.slug.in"), { numberOf: { gt: 0 } });
+});
+
+test("mapLimit takes no new jobs after a failure", async () => {
+  const started = [];
+  const run = async (item) => {
+    started.push(item);
+    if (item === 0) throw new Error("count failed");
+    await new Promise((resolve) => setTimeout(resolve, 5));
+    return item;
+  };
+  await assert.rejects(mapLimit([0, 1, 2, 3, 4, 5, 6, 7], 2, run), /count failed/);
+  await new Promise((resolve) => setTimeout(resolve, 30));
+  assert.deepEqual(started, [0, 1]);
+  assert.deepEqual(await mapLimit([1, 2, 3], 2, async (item) => item * 2), [2, 4, 6]);
 });
 
 describe("product facets on PostgreSQL", { skip: SKIP_REASON }, () => {
@@ -151,6 +166,58 @@ describe("product facets on PostgreSQL", { skip: SKIP_REASON }, () => {
     assert.equal(await listTotal("uk", accessoryA), 2);
   });
 
+  test("repeated values and empty groups are answered", async () => {
+    const result = await graphql(FACETS, {
+      locale: "uk",
+      filters: accessoryA,
+      groups: [
+        { field: "brand.slug.in", values: ["a", "b", "a"] },
+        { field: "brand.slug.in", values: ["b"] },
+        { field: "type.slugType.containsi", values: ["KOL"] },
+        { field: "numberOf.gte", values: ["2"] },
+        { field: "discount.gt", values: [] },
+      ],
+    });
+    assert.equal(result.errors, undefined, JSON.stringify(result.errors));
+    const { total, groups: answered } = result.data.productFacets;
+    assert.equal(total, 2);
+    assert.deepEqual(
+      answered.map(({ field, counts }) => [field, counts.map(({ value, count }) => [value, count])]),
+      [
+        ["brand.slug.in", [["a", 2], ["b", 1], ["a", 2]]],
+        ["brand.slug.in", [["b", 1]]],
+        ["type.slugType.containsi", [["KOL", 1]]],
+        ["numberOf.gte", [["2", 2]]],
+        ["discount.gt", []],
+      ]
+    );
+  });
+
+  test("facet paths follow the token's permissions like the product list", async () => {
+    const { accessKey } = await strapi.service("admin::api-token").create({
+      name: "Facet products only",
+      type: "custom",
+      lifespan: null,
+      permissions: ["api::product.product.find", "api::category.category.find"],
+    });
+    const filters = { category: { name: { eq: "accessory" } } };
+    const allowed = await facets({ locale: "uk", filters, groups: [{ field: "numberOf.gt", values: [0] }] }, accessKey);
+    assert.equal(allowed.total, 3);
+    const viaList = await graphql(
+      `query($filters: ProductFiltersInput) { products_connection(locale: "uk", filters: $filters) { meta { pagination { total } } } }`,
+      { filters: { brand: { slug: { in: ["a"] } } } },
+      accessKey
+    );
+    assert.ok(viaList.errors, JSON.stringify(viaList));
+    const viaFacets = await graphql(
+      FACETS,
+      { locale: "uk", filters, groups: [{ field: "brand.slug.in", values: [] }] },
+      accessKey
+    );
+    assert.ok(viaFacets.errors, JSON.stringify(viaFacets));
+    assert.equal(viaFacets.data?.productFacets ?? null, null);
+  });
+
   test("type page scope counts brands of that type", async () => {
     const filters = { category: { name: { eq: "accessory" } }, type: { slugType: { eq: "chasha" } } };
     const result = await facets({ locale: "uk", filters, groups: [{ field: "brand.slug.in", values: ["a", "b"] }] });
@@ -164,9 +231,20 @@ describe("product facets on PostgreSQL", { skip: SKIP_REASON }, () => {
       assert.equal(result.data?.productFacets ?? null, null);
       return result.errors[0];
     };
-    for (const field of ["brand.secret.in", "product.x.in", "price.between", "brand.in", "compatibilitySetRef.eq"]) {
+    const badFields = [
+      "brand.secret.in", "product.x.in", "price.between", "brand.in", "compatibilitySetRef.eq",
+      "numberOf.contains", "price.containsi",
+    ];
+    for (const field of badFields) {
       const error = await rejected([{ field, values: ["a"] }]);
       assert.match(error.message, /Invalid facet field/, field);
+      assert.equal(error.extensions?.error?.name, "ValidationError", field);
+    }
+    const empty = await rejected([{ field: "brand.slug.in", values: ["a"] }, { field: "brand.secret.in", values: [] }]);
+    assert.match(empty.message, /Invalid facet field/);
+    for (const [field, value] of [["numberOf.gt", "abc"], ["discount.gt", true], ["price.lt", "1e3"]]) {
+      const error = await rejected([{ field, values: [value] }]);
+      assert.match(error.message, /Invalid facet value/, field);
       assert.equal(error.extensions?.error?.name, "ValidationError", field);
     }
     const many = Array.from({ length: 201 }, (_, index) => "v" + index);
@@ -180,7 +258,8 @@ describe("product facets on PostgreSQL", { skip: SKIP_REASON }, () => {
     const variables = { locale: "uk", filters: accessoryA, groups };
     assert.ok((await graphql(FACETS, variables, "")).errors);
     const viaAdmin = await admin("POST", "/graphql", { query: FACETS, variables });
-    assert.ok(viaAdmin.status >= 400 || viaAdmin.body.errors, JSON.stringify(viaAdmin.body));
+    assert.equal(viaAdmin.status, 401, JSON.stringify(viaAdmin.body));
+    assert.equal(viaAdmin.body.error?.name, "UnauthorizedError");
     const authenticated = await strapi.db.query("plugin::users-permissions.role").findOne({ where: { type: "authenticated" } });
     await strapi.db.query("plugin::users-permissions.permission").create({
       data: { action: "api::product.product.find", role: authenticated.id },
@@ -198,7 +277,10 @@ describe("product facets on PostgreSQL", { skip: SKIP_REASON }, () => {
     assert.deepEqual(facetFilter(strapi, "currentProduct.coal.size.in", "25"), {
       currentProduct: { coal: { size: { in: ["25"] } } },
     });
-    for (const field of ["brand.secret.in", "product.x.in", "price.between", "brand.in", "price", ""]) {
+    assert.deepEqual(facetFilter(strapi, "type.slugType.containsi", "kol"), { type: { slugType: { containsi: "kol" } } });
+    assert.deepEqual(facetFilter(strapi, "discount.gt", "5"), { discount: { gt: "5" } });
+    assert.throws(() => facetFilter(strapi, "numberOf.gt", "x"), { name: "ValidationError" });
+    for (const field of ["brand.secret.in", "product.x.in", "price.between", "brand.in", "price", "", "numberOf.contains"]) {
       assert.throws(() => facetFilter(strapi, field, "a"), { name: "ValidationError" }, field);
     }
   });

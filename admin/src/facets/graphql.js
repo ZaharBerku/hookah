@@ -1,22 +1,25 @@
 "use strict";
 
 const { errors } = require("@strapi/utils");
-const { PRODUCT, facetFilter, withoutPath } = require("./paths");
+const { PRODUCT, facetFilter, sampleFacetFilter, withoutPath } = require("./paths");
 
 const MAX_GROUPS = 12;
 const MAX_VALUES = 200;
-const CONCURRENCY = 6;
-
-const isScalar = (value) =>
-  typeof value === "string" || typeof value === "boolean" || (typeof value === "number" && Number.isFinite(value));
+const CONCURRENCY = 4;
 
 async function mapLimit(items, limit, run) {
   const results = new Array(items.length);
   let next = 0;
+  let failed = false;
   const worker = async () => {
-    while (next < items.length) {
+    while (!failed && next < items.length) {
       const index = next++;
-      results[index] = await run(items[index]);
+      try {
+        results[index] = await run(items[index]);
+      } catch (error) {
+        failed = true;
+        throw error;
+      }
     }
   };
   await Promise.all(Array.from({ length: Math.min(limit, items.length) }, worker));
@@ -33,28 +36,33 @@ async function productFacets(strapi, { locale, filters, groups }, auth) {
   const model = strapi.getModel(PRODUCT);
   const { mappers } = strapi.plugin("graphql").service("utils");
   const toQuery = (graphqlFilters) => mappers.graphQLFiltersToStrapiQuery(graphqlFilters, model);
+  const validate = (graphqlFilters) =>
+    strapi.contentAPI.validate.query({ filters: toQuery(graphqlFilters) }, model, { auth });
   const base = filters ?? {};
-  await strapi.contentAPI.validate.query({ filters: toQuery(base) }, model, { auth });
+  await validate(base);
+  for (const field of new Set(groups.map((group) => group.field))) await validate(sampleFacetFilter(strapi, field));
 
-  const jobs = [{ filters: base }];
-  for (const { field, values } of groups) {
+  const jobs = new Map([["", base]]);
+  const keys = groups.map(({ field, values }) => {
     const rest = withoutPath(base, field);
-    for (const value of values) {
-      if (!isScalar(value)) throw new errors.ValidationError(`Invalid facet value for "${field}"`);
-      jobs.push({ filters: { and: [rest, facetFilter(strapi, field, value)] } });
-    }
-  }
+    return values.map((value) => {
+      const key = JSON.stringify([field, value]);
+      if (!jobs.has(key)) jobs.set(key, { and: [rest, facetFilter(strapi, field, value)] });
+      return key;
+    });
+  });
 
-  const counts = await mapLimit(jobs, CONCURRENCY, (job) =>
-    strapi.documents(PRODUCT).count({ locale, status: "published", filters: toQuery(job.filters) })
+  const entries = [...jobs];
+  const results = await mapLimit(entries, CONCURRENCY, ([, jobFilters]) =>
+    strapi.documents(PRODUCT).count({ locale, status: "published", filters: toQuery(jobFilters) })
   );
+  const counts = new Map(entries.map(([key], index) => [key, results[index]]));
 
-  let index = 1;
   return {
-    total: counts[0],
-    groups: groups.map(({ field, values }) => ({
+    total: counts.get(""),
+    groups: groups.map(({ field, values }, groupIndex) => ({
       field,
-      counts: values.map((value) => ({ value, count: counts[index++] })),
+      counts: values.map((value, index) => ({ value, count: counts.get(keys[groupIndex][index]) })),
     })),
   };
 }
@@ -102,3 +110,4 @@ module.exports = (strapi) => ({
 });
 
 module.exports.productFacets = productFacets;
+module.exports.mapLimit = mapLimit;

@@ -340,7 +340,7 @@ test("uk and ru bong texts are written separately", () => {
     /(\.Metadata\.\w+|\.title|\.subtitle)$/.test(path)
   );
   assert.ok(compared.length > 150);
-  // «Бонги {name}» is spelled the same in both languages.
+  // The bongs brand heading is spelled the same in both languages.
   const sameInBoth = new Set(["Bong.Types.bonhy.Brands.title"]);
   for (const [path, uk] of compared) {
     assert.equal(typeof ru.get(path), "string", path);

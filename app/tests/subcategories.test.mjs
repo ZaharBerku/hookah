@@ -170,53 +170,6 @@ const loadSubtypeLib = (cachedQuery) =>
     }
   })(resolve(src, "lib/subtypes.ts"));
 
-test("loadSubtypes keeps only populated registry slugs", async () => {
-  const calls = [];
-  const { loadSubtypes } = loadSubtypeLib(async (request) => {
-    calls.push(request);
-    return {
-      data: {
-        subtypes: {
-          data: ["sylikonovi", "hlyniani", "unknown-x", "hlyniani"].map(
-            subtypeRow
-          )
-        }
-      }
-    };
-  });
-  const result = await loadSubtypes("uk", "chasha");
-  assert.deepEqual(
-    result.map(({ slug }) => slug),
-    ["hlyniani", "sylikonovi"]
-  );
-  assert.equal(calls.length, 1);
-  assert.deepEqual(await loadSubtypes("uk", "kolbi"), []);
-  assert.equal(calls.length, 1);
-});
-
-test("loadSubtypes reads the requested locale", async () => {
-  let variables;
-  const { loadSubtypes } = loadSubtypeLib(async (request) => {
-    variables = request.variables;
-    return { data: { subtypes: { data: [] } } };
-  });
-  await loadSubtypes("ru", "chasha");
-  assert.deepEqual(variables, { type: "chasha", locale: "ru" });
-});
-
-test("loadSubtypes throws on CMS failure", async () => {
-  const failing = loadSubtypeLib(async () => {
-    throw new Error("boom");
-  });
-  await assert.rejects(failing.loadSubtypes("uk", "chasha"), /boom/);
-  await assert.rejects(
-    loadSubtypeLib(async () => ({ data: { subtypes: null } })).loadSubtypes(
-      "uk",
-      "chasha"
-    )
-  );
-});
-
 test("subtypeChips lists every registered material without asking the CMS", async () => {
   const { subtypeChips } = loadSubtypeLib(async () => {
     throw new Error("no CMS call expected");

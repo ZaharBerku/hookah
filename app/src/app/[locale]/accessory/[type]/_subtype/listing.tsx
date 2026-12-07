@@ -14,7 +14,7 @@ import {
 } from "@/lib/productList";
 import { requireListingType } from "@/lib/requireListingType";
 import { cachedQuery } from "@/lib/server";
-import { loadSubtypeBrands, loadSubtypes } from "@/lib/subtypes";
+import { loadSubtypeBrands } from "@/lib/subtypes";
 import { getListingSubtypeMessages } from "@/utils/catalog/listingType";
 import { isSubtypeOf } from "@/utils/catalog/subtypes";
 import { checkImageFormat, getLocale } from "@/utils/helpers";
@@ -41,11 +41,8 @@ export async function requireSubtype(
     subtype
   );
   if (!entry) notFound();
-  const current = (await loadSubtypes(locale, type)).find(
-    ({ slug }) => slug === subtype
-  );
-  if (!current) notFound();
-  return { entry, current };
+  const name = typeof entry.name === "string" ? entry.name : entry.title;
+  return { entry, current: { slug: subtype, name: name as string } };
 }
 
 export async function subtypeListingPage(

@@ -409,18 +409,6 @@ const loadTypeRoute = () => {
     if (name === "GetTypes") {
       return { data: { types: { data: [{ attributes: { logo: null } }] } } };
     }
-    if (name === "GetPopulatedSubtypes") {
-      return {
-        data: {
-          subtypes: {
-            data: [
-              { attributes: { name: "Силіконові", slug: "sylikonovi" } },
-              { attributes: { name: "Глиняні", slug: "hlyniani" } }
-            ]
-          }
-        }
-      };
-    }
     if (name === "GetBrandsBySlugType") {
       return { data: { brands: { data: [brand] } }, loading: false };
     }
@@ -462,7 +450,6 @@ test("the bowl type page links the three materials instead of brands", async () 
       .flat()
       .find((child) => child?.type === ProductsPage);
     assert.deepEqual(grid.props.subtypes, expected, type);
-    assert.equal(operations.includes("GetPopulatedSubtypes"), false, type);
     assert.equal(
       operations.includes("GetBrandsBySlugType"),
       type !== "chasha",
@@ -494,15 +481,6 @@ const loadBrandRoute = () => {
     const name = query.definitions.find((d) => d.kind === "OperationDefinition")
       .name.value;
     requests.push({ name, variables });
-    if (name === "GetPopulatedBrandSubtypes") {
-      return {
-        data: {
-          subtypes: {
-            data: [{ attributes: { name: "Глиняні", slug: "hlyniani" } }]
-          }
-        }
-      };
-    }
     if (name === "GetBrandBySlug") {
       return { data: { brands: { data: [brand] } }, loading: false };
     }

@@ -239,6 +239,8 @@ test("sitemap lists only populated sub-categories", () => {
     assert.ok(!paths.includes(`/${locale}/accessory/chasha/hlyniani/lavart`));
     assert.ok(!paths.includes(`/${locale}/accessory/kolbi/hlyniani`));
     assert.ok(!paths.some((path) => path.includes("elektronni")));
+    assert.ok(!paths.includes(`/${locale}/accessory/chasha/gorilla`));
+    assert.ok(paths.includes(`/${locale}/accessory/chasha/lavart`));
   }
   assert.equal(
     index.uk.get("accessory/chasha/hlyniani")?.toISOString(),

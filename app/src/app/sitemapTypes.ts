@@ -29,11 +29,12 @@ export default function sitemapTypes(
     const path = getProductPath(attributes);
     if (path?.length !== 4) continue;
     paths.add(path.slice(0, 2).join("/"));
-    paths.add(path.slice(0, 3).join("/"));
     const subtype = attributes.subtype?.data?.attributes?.slug;
     if (path[0] === "accessory" && subtype && isSubtypeOf(path[1], subtype)) {
       subtypePaths.add(`${path[0]}/${path[1]}/${subtype}`);
       subtypePaths.add(`${path[0]}/${path[1]}/${subtype}/${path[2]}`);
+    } else {
+      paths.add(path.slice(0, 3).join("/"));
     }
   }
 

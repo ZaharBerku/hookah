@@ -1,4 +1,5 @@
 import { isRemovedCatalogPath } from "@/lib/removedCatalog";
+import { isSubtypeOf } from "@/utils/catalog/subtypes";
 
 import { encodePathSegments, getProductPath } from "./productPath";
 
@@ -14,6 +15,7 @@ interface ProductLinkAttributes {
   category?: { data?: { attributes?: { name?: string } } | null };
   type?: { data?: { attributes?: { slugType?: string } } | null };
   brand?: { data?: { attributes?: { slug?: string; name?: string } } | null };
+  subtype?: { data?: { attributes?: { slug?: string } } | null } | null;
   compositeId?: string;
 }
 
@@ -203,8 +205,13 @@ function ownLinkTargets(
     ? DESCRIPTION_LINK_TYPES[category][type]
     : undefined;
   if (!typeTerms) return categoryLink;
+  const subtype = product?.subtype?.data?.attributes?.slug;
+  const brandPath =
+    category === "accessory" && subtype && isSubtypeOf(type, subtype)
+      ? [category, type, subtype, brandSlug]
+      : [category, type, brandSlug];
   return [
-    ...target([category, type, brandSlug], locale, brand),
+    ...target(brandPath, locale, brand),
     ...target([category, type], locale, typeTerms[locale]),
     ...categoryLink
   ];

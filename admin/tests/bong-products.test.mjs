@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { createServer } from "node:http";
 import { after, before, describe, test } from "node:test";
 import { SKIP_REASON, createTestImage, startStrapi } from "./support/strapi.mjs";
 
@@ -14,8 +15,18 @@ const refused = (error) => {
 };
 
 describe("bong products on PostgreSQL", { skip: SKIP_REASON }, () => {
-  let strapi, stop, url, image, token, category, brand, glassBong, glassProduct;
+  let strapi, stop, url, image, token, category, brand, glassBong, glassProduct, sink;
+  let refreshes = 0;
   const types = {};
+
+  const expectRefresh = async (count, operation) => {
+    await strapi.db.settleTransactionHooks();
+    const previous = refreshes;
+    const result = await operation();
+    await strapi.db.settleTransactionHooks();
+    assert.equal(refreshes - previous, count);
+    return result;
+  };
 
   const products = () => strapi.documents(PRODUCT);
 
@@ -72,7 +83,20 @@ describe("bong products on PostgreSQL", { skip: SKIP_REASON }, () => {
   };
 
   before(async () => {
-    ({ strapi, stop, url } = await startStrapi({ name: "bong_products", seedLocalesBeforeBootstrap: true, listen: true }));
+    sink = createServer((_request, response) => {
+      refreshes++;
+      response.writeHead(200).end("{}");
+    });
+    await new Promise((resolve) => sink.listen(0, "127.0.0.1", resolve));
+    ({ strapi, stop, url } = await startStrapi({
+      name: "bong_products",
+      seedLocalesBeforeBootstrap: true,
+      listen: true,
+      env: {
+        STOREFRONT_REVALIDATE_URL: `http://127.0.0.1:${sink.address().port}`,
+        STOREFRONT_REVALIDATE_SECRET: "fixture",
+      },
+    }));
     image = await createTestImage(strapi);
     token = await strapi.service("admin::api-token").create({ name: "Bong reader", type: "read-only", lifespan: null });
     category = (
@@ -98,6 +122,7 @@ describe("bong products on PostgreSQL", { skip: SKIP_REASON }, () => {
 
   after(async () => {
     await stop?.();
+    await new Promise((resolve) => sink.close(resolve));
   });
 
   test("the height range follows the centimetres and cannot be set by hand", async () => {
@@ -259,5 +284,37 @@ describe("bong products on PostgreSQL", { skip: SKIP_REASON }, () => {
     assert.ok(translations[0].productOdId);
     assert.equal(translations[1].productOdId, translations[0].productOdId);
     assert.notEqual(translations[0].productOdId, first.productOdId);
+  });
+
+  test("publishing a bong refreshes the storefront and draft edits leave it alone", async () => {
+    const documents = strapi.documents(BONG);
+    const data = { name: "Refresh bong", material: "ceramics", heightCm: 25 };
+    const { documentId } = await expectRefresh(0, () => documents.create({ locale: "uk", data }));
+    const ref = { documentId, locale: "uk" };
+    await expectRefresh(1, () => documents.publish(ref));
+    const product = await createProduct("Refresh product", { bong: documentId }, "published");
+
+    await expectRefresh(0, () => documents.update({ ...ref, data: { material: "silicone" } }));
+    await expectRefresh(0, () =>
+      assert.rejects(
+        strapi.db.transaction(async () => {
+          await documents.publish(ref);
+          throw Error("undo bong publication");
+        }),
+        /undo bong publication/
+      )
+    );
+    assert.deepEqual(await listed({ material: { eq: "ceramics" } }), [product.documentId]);
+    await expectRefresh(1, () => documents.publish(ref));
+    assert.deepEqual(await listed({ material: { eq: "silicone" } }), [product.documentId]);
+
+    await expectRefresh(1, () => updateBong(documentId, { percolator: true }));
+    assert.deepEqual(await listed({ percolator: { eq: true } }), [product.documentId]);
+
+    await expectRefresh(1, () => documents.unpublish(ref));
+    await expectRefresh(0, () => documents.delete(ref));
+
+    const live = await expectRefresh(1, () => createBong(data));
+    await expectRefresh(1, () => documents.delete({ documentId: live.documentId, locale: "uk" }));
   });
 });

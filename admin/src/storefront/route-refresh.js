@@ -7,6 +7,7 @@ const routeModels = new Set([
   "api::category.category",
   "api::type.type",
   "api::subtype.subtype",
+  "api::bong.bong",
 ]);
 const publications = new Set(["publish", "unpublish", "delete"]);
 

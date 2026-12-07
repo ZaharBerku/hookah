@@ -1,7 +1,6 @@
 import { gql } from "@apollo/client";
 import type { DocumentNode } from "graphql";
 
-// One products_connection count per alias, each filtered by its own variable.
 export const totalsQuery = (
   name: string,
   aliases: string[]

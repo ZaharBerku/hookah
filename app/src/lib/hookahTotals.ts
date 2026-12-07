@@ -3,6 +3,7 @@ import {
   hookahLandingTotalsVariables
 } from "@/query/hookah";
 
+import { describeRejection, isRejectedQuery } from "@/lib/rejectedQuery";
 import { fetchCatalogData } from "@/lib/server";
 import { HOOKAH_LANDINGS } from "@/utils/catalog/hookahLandings";
 import { getLocale } from "@/utils/helpers";
@@ -15,11 +16,20 @@ export const fetchHookahLandingTotals = async (
   signal: AbortSignal
 ): Promise<HookahLandingTotals> => {
   const currentLocale = getLocale({ locale });
-  const data = await fetchCatalogData(
-    HOOKAH_LANDING_TOTALS_QUERY,
-    hookahLandingTotalsVariables(currentLocale),
-    signal
-  );
+  let data: Awaited<ReturnType<typeof fetchCatalogData>>;
+  try {
+    data = await fetchCatalogData(
+      HOOKAH_LANDING_TOTALS_QUERY,
+      hookahLandingTotalsVariables(currentLocale),
+      signal
+    );
+  } catch (error) {
+    if (!isRejectedQuery(error)) throw error;
+    console.warn(
+      `Strapi rejected the hookah landing totals query for ${currentLocale} (${describeRejection(error)}); counting nothing`
+    );
+    return Object.fromEntries(HOOKAH_LANDINGS.map(({ slug }) => [slug, 0]));
+  }
   return Object.fromEntries(
     HOOKAH_LANDINGS.map(({ slug }, index) => {
       const total = data?.[`h${index}`]?.meta?.pagination?.total;

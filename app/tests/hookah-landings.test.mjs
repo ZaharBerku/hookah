@@ -592,6 +592,31 @@ test("hookah landing totals come straight from Strapi and must be complete", asy
   );
 });
 
+test("a rejected hookah totals query counts nothing instead of failing the sitemap", async (t) => {
+  t.mock.method(console, "warn", () => {});
+  let failure;
+  const { fetchHookahLandingTotals } = loadSource("lib/hookahTotals.ts", {
+    "@/lib/server": {
+      fetchCatalogData: async () => {
+        throw failure;
+      }
+    }
+  });
+  const signal = new AbortController().signal;
+  failure = {
+    graphQLErrors: [{ extensions: { code: "GRAPHQL_VALIDATION_FAILED" } }]
+  };
+  assert.deepEqual(
+    await fetchHookahLandingTotals("uk", signal),
+    Object.fromEntries(SLUGS.map((slug) => [slug, 0]))
+  );
+  failure = new Error("socket hang up");
+  await assert.rejects(
+    fetchHookahLandingTotals("uk", signal),
+    /socket hang up/
+  );
+});
+
 const product = (id, category, brand) => ({
   attributes: {
     compositeId: id,

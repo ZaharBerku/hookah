@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
-import { test } from "node:test";
+import { mock, test } from "node:test";
 
 import { createLoader, src } from "./support/load-tsx.mjs";
 
@@ -151,4 +151,87 @@ test("getListingSubtypeMessages reads only registered subtypes", () => {
     "hlyniani"
   );
   assert.equal(typeof real?.title, "string");
+});
+
+const subtypeRow = (slug) => ({ id: slug, attributes: { name: slug, slug } });
+
+const loadSubtypeLib = (cachedQuery) =>
+  createLoader({
+    "@/lib/server": { cachedQuery },
+    "next-intl/server": {
+      getMessages: async ({ locale }) => messages[locale]
+    }
+  })(resolve(src, "lib/subtypes.ts"));
+
+test("loadSubtypes keeps only populated registry slugs", async () => {
+  const calls = [];
+  const { loadSubtypes } = loadSubtypeLib(async (request) => {
+    calls.push(request);
+    return {
+      data: {
+        subtypes: {
+          data: ["sylikonovi", "hlyniani", "unknown-x", "hlyniani"].map(
+            subtypeRow
+          )
+        }
+      }
+    };
+  });
+  const result = await loadSubtypes("uk", "chasha");
+  assert.deepEqual(
+    result.map(({ slug }) => slug),
+    ["hlyniani", "sylikonovi"]
+  );
+  assert.equal(calls.length, 1);
+  assert.deepEqual(await loadSubtypes("uk", "kolbi"), []);
+  assert.equal(calls.length, 1);
+});
+
+test("loadSubtypes reads the requested locale", async () => {
+  let variables;
+  const { loadSubtypes } = loadSubtypeLib(async (request) => {
+    variables = request.variables;
+    return { data: { subtypes: { data: [] } } };
+  });
+  await loadSubtypes("ru", "chasha");
+  assert.deepEqual(variables, { type: "chasha", locale: "ru" });
+});
+
+test("loadSubtypes throws on CMS failure and subtypeChips returns []", async () => {
+  const failing = loadSubtypeLib(async () => {
+    throw new Error("boom");
+  });
+  await assert.rejects(failing.loadSubtypes("uk", "chasha"), /boom/);
+  await assert.rejects(
+    loadSubtypeLib(async () => ({ data: { subtypes: null } })).loadSubtypes(
+      "uk",
+      "chasha"
+    )
+  );
+  const log = mock.method(console, "error", () => {});
+  assert.deepEqual(await failing.subtypeChips("uk", "chasha"), []);
+
+  mock.timers.enable({ apis: ["setTimeout"] });
+  try {
+    const { subtypeChips } = loadSubtypeLib(() => new Promise(() => {}));
+    const pending = subtypeChips("uk", "chasha");
+    await new Promise((done) => setImmediate(done));
+    mock.timers.tick(5000);
+    assert.deepEqual(await pending, []);
+    assert.equal(log.mock.callCount(), 2);
+  } finally {
+    mock.timers.reset();
+    log.mock.restore();
+  }
+});
+
+test("loadSubtypeBrands passes type and subtype", async () => {
+  let variables;
+  const brands = [{ id: "1" }];
+  const { loadSubtypeBrands } = loadSubtypeLib(async (request) => {
+    variables = request.variables;
+    return { data: { brands: { data: brands } } };
+  });
+  assert.equal(await loadSubtypeBrands("chasha", "hlyniani"), brands);
+  assert.deepEqual(variables, { type: "chasha", subtype: "hlyniani" });
 });

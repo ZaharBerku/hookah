@@ -432,13 +432,16 @@ export const currentCatalogState = async (
     authoritative,
     notBefore,
     signal,
-    idleCheck = true
+    idleCheck = true,
+    brief = false
   }: {
     authoritative: boolean;
     notBefore?: number;
     signal?: AbortSignal;
     // Off: an old remembered state answers at once and is refreshed in the background.
     idleCheck?: boolean;
+    // A worker that remembers a state waits for the CMS only as long as an idle check does.
+    brief?: boolean;
   }
 ): Promise<CurrentState> => {
   signal?.throwIfAborted();
@@ -476,10 +479,17 @@ export const currentCatalogState = async (
   }
   if (!inBackoff() || !memo) {
     try {
-      await fetchState({
+      const confirming = fetchState({
         notBefore: notBefore ?? Date.now() - REUSE_MS,
         signal
       });
+      await (brief && memo
+        ? withTimeout(
+            confirming,
+            TRUST_WAIT_MS,
+            "The catalog state did not answer in time"
+          )
+        : confirming);
       return effective(cache, { state: memo!.state, confirmed: true });
     } catch (error) {
       if (signal?.aborted) throw error;

@@ -837,6 +837,29 @@ test("on an idle worker the fresh check of a withdrawn product's old address fin
   });
 });
 
+test("a fresh lookup waits at most half a second for a CMS state that hangs, then answers from the state it has", async () => {
+  console.error = () => {};
+  const world = createWorld();
+  const path = ["hookah", "karma", "1-moved"];
+  world.strapi.raw = movedRoute(path);
+  const a = world.worker();
+  const lookup = async (options) =>
+    (
+      await a.request(() =>
+        a.route.findProductRoute("uk", "1-previous", options)
+      )
+    ).value;
+  assert.deepEqual(await lookup(), { path, current: true });
+  await world.settled();
+  const gate = world.holdState();
+  const started = performance.now();
+  assert.deepEqual(await lookup({ fresh: true }), { path, current: true });
+  const elapsed = performance.now() - started;
+  assert.ok(elapsed >= 450 && elapsed < 1000, `${elapsed} ms`);
+  gate.resolve();
+  await world.settled();
+});
+
 const hookahCard = (index) => ({
   attributes: {
     name: `Hookah ${index}`,

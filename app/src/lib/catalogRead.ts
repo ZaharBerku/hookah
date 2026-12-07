@@ -431,15 +431,24 @@ export const markCatalogDegraded = () =>
 const stateFor = (
   store: RenderStore | undefined,
   cache: CatalogCache,
-  { authoritative, idleCheck }: { authoritative: boolean; idleCheck?: boolean },
+  {
+    authoritative,
+    brief = false,
+    idleCheck
+  }: { authoritative: boolean; brief?: boolean; idleCheck?: boolean },
   signal?: AbortSignal
 ) => {
   if (!store || !authoritative) {
-    return currentCatalogState(cache, { authoritative, idleCheck, signal });
+    return currentCatalogState(cache, {
+      authoritative,
+      brief,
+      idleCheck,
+      signal
+    });
   }
   let pending = renderStates.get(store);
   if (!pending) {
-    pending = currentCatalogState(cache, { authoritative });
+    pending = currentCatalogState(cache, { authoritative, brief });
     renderStates.set(store, pending);
     pending.catch(() => renderStates.delete(store));
   }
@@ -788,6 +797,7 @@ async function readCatalog<T>(options: CatalogReadOptions<T>) {
     cache,
     {
       authoritative: isr || Boolean(options.fresh),
+      brief: !isr,
       idleCheck: options.idleCheck
     },
     signal

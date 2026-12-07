@@ -76,13 +76,7 @@ const BrandPage: FC<BrandPageProps> = ({
 }) => {
   const initialVariables = useGetAllSearchParams();
   const locale = useLocale();
-  const filterScope = {
-    category,
-    type,
-    subtype,
-    brandSlug: slugBrand,
-    subtypes
-  };
+  const filterScope = { category, type, subtype, brandSlug: slugBrand };
   const initialSort = parseSort(useSearchParams().getAll(SORT_PARAM));
   const listSort = currentSort;
   const [serverList] = useState(() =>

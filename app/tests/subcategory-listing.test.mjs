@@ -200,7 +200,7 @@ const wrapperScope = (page, WrapperProductWithFilter) =>
   childrenOf(page).find((child) => child?.type === WrapperProductWithFilter)
     .props.scope;
 
-test("the bowl type page has no tabs but hands sub-categories to the filter", (t) => {
+test("the bowl type page has no tabs and no material scope for the filter", (t) => {
   withWindow(t);
   const { ProductsPage, WrapperProductWithFilter } = loadListing();
   const props = {
@@ -216,12 +216,12 @@ test("the bowl type page has no tabs but hands sub-categories to the filter", (t
   assert.deepEqual(hrefs(typePage), ["/accessory/chasha/yahya"]);
   assert.deepEqual(tabs(typePage), []);
   assert.equal(typePage.match(/<menu/g).length, 1);
-  assert.deepEqual(
+  assert.equal(
     wrapperScope(
       renderProductsPage(ProductsPage, props),
       WrapperProductWithFilter
     ).subtypes,
-    subtypes
+    undefined
   );
 
   const subtypePage = renderToStaticMarkup(
@@ -267,10 +267,10 @@ test("bowl brand pages show the tabs, sub-category brand pages do not", (t) => {
     type: "chasha",
     loading: false
   };
-  assert.deepEqual(
+  assert.equal(
     wrapperScope(BrandPage({ ...props, subtypes }), WrapperProductWithFilter)
       .subtypes,
-    subtypes
+    undefined
   );
   assert.deepEqual(
     tabs(renderToStaticMarkup(BrandPage({ ...props, subtypes }))),
@@ -449,7 +449,16 @@ test("the bowl type page links the three materials instead of brands", async () 
     const grid = [tree.props.children]
       .flat()
       .find((child) => child?.type === ProductsPage);
-    assert.deepEqual(grid.props.subtypes, expected, type);
+    assert.equal(grid.props.subtypes, undefined, type);
+    if (type === "chasha") {
+      assert.deepEqual(
+        grid.props.list.map(({ id, attributes }) => ({
+          slug: id,
+          name: attributes.name
+        })),
+        expected
+      );
+    }
     assert.equal(
       operations.includes("GetBrandsBySlugType"),
       type !== "chasha",

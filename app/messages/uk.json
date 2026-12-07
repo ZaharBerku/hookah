@@ -4538,7 +4538,6 @@
       "submit": "Застосувати"
     },
     "brand": "Виробник",
-    "material": "Матеріал",
     "count": "{count, plural, one {# товар} few {# товари} many {# товарів} other {# товару}}",
     "toggles": {
       "inStock": "В наявності",

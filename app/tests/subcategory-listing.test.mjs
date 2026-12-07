@@ -49,7 +49,7 @@ const loadListing = ({ urlFilters = {} } = {}) => {
         throw new Error("not found");
       }
     },
-    "next/image": () => null,
+    "next/image": ({ src }) => React.createElement("img", { src, alt: "" }),
     "@/utils/navigation": {
       Link: ({ href, children }) => React.createElement("a", { href }, children)
     },
@@ -364,12 +364,13 @@ const messages = JSON.parse(
   readFileSync(new URL("../messages/uk.json", import.meta.url), "utf8")
 );
 
-const loadTypeRoute = () => {
+const loadTypeRoute = (subtypeLogos) => {
   const operations = [];
   const answer = async ({ query }) => {
     const name = query.definitions.find((d) => d.kind === "OperationDefinition")
       .name.value;
     operations.push(name);
+    if (name === "GetSubtypeLogos" && subtypeLogos) return subtypeLogos();
     if (name === "GetTypes") {
       return { data: { types: { data: [{ attributes: { logo: null } }] } } };
     }
@@ -445,6 +446,69 @@ test("the bowl type page links the three materials instead of brands", async () 
     } else {
       assert.deepEqual(grid.props.list, [brand], type);
     }
+  }
+});
+
+const renderBowlChips = async (subtypeLogos) => {
+  const { ProductsPage, route } = loadTypeRoute(subtypeLogos);
+  const tree = await route.default({
+    params: { locale: "uk", type: "chasha" },
+    searchParams: {}
+  });
+  const grid = [tree.props.children]
+    .flat()
+    .find((child) => child?.type === ProductsPage);
+  return renderToStaticMarkup(
+    React.createElement(loadListing().DynamicLinkListList, {
+      list: grid.props.list,
+      type: grid.props.type,
+      category: grid.props.category
+    })
+  );
+};
+
+const chipImages = (html) =>
+  [...html.matchAll(/<img[^>]*src="([^"]+)"/g)].map((m) => m[1]);
+
+test("the bowl material chips show their logos like the coal type chips", async () => {
+  const logo = (slug, url) => ({
+    attributes: { slug, logo: { data: url && { attributes: { url } } } }
+  });
+  const html = await renderBowlChips(async () => ({
+    data: {
+      subtypes: {
+        data: [
+          logo("hlyniani", "https://cdn.example/bowl-clay.svg"),
+          logo("elektronni", "https://cdn.example/bowl-electronic.svg"),
+          logo("sylikonovi", null)
+        ]
+      }
+    }
+  }));
+  assert.deepEqual(chipImages(html), [
+    "https://cdn.example/bowl-clay.svg",
+    "https://cdn.example/bowl-electronic.svg"
+  ]);
+  assert.deepEqual(hrefs(html), [
+    "/accessory/chasha/hlyniani",
+    "/accessory/chasha/elektronni",
+    "/accessory/chasha/sylikonovi"
+  ]);
+  assert.match(html, /Силіконові/);
+});
+
+test("the bowl material chips stay name-only when the logo query fails", async () => {
+  const html = await renderBowlChips(async () => {
+    throw new Error('Cannot query field "logo" on type "Subtype"');
+  });
+  assert.deepEqual(chipImages(html), []);
+  assert.deepEqual(hrefs(html), [
+    "/accessory/chasha/hlyniani",
+    "/accessory/chasha/elektronni",
+    "/accessory/chasha/sylikonovi"
+  ]);
+  for (const name of ["Глиняні", "Електронні", "Силіконові"]) {
+    assert.match(html, new RegExp(name));
   }
 });
 

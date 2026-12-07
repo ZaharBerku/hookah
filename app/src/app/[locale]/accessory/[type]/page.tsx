@@ -58,9 +58,13 @@ export default async function CoalType({
   ]);
   const list = brands
     ? brands.data.brands.data
-    : subtypes.map(({ slug, name }) => ({
+    : subtypes.map(({ slug, name, logo }) => ({
         id: slug,
-        attributes: { name, slug }
+        attributes: {
+          name,
+          slug,
+          ...(logo && { logo: { data: { attributes: { url: logo } } } })
+        }
       }));
 
   return (

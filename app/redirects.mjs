@@ -3,6 +3,7 @@ const SECTIONS = [
   "hookah",
   "coal",
   "accessory",
+  "bong",
   "cart",
   "search",
   "new-products",

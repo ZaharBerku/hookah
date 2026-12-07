@@ -1,5 +1,6 @@
 import { getTranslations } from "next-intl/server";
 
+import { CATALOG_CATEGORIES } from "@/utils/catalog/categories";
 import type { Locale } from "@/utils/helpers/requireLocale";
 
 interface BreadcrumbSegment {
@@ -19,7 +20,7 @@ export interface BreadcrumbProps {
   items: { name: string; path: string }[];
 }
 
-const catalogSections = ["hookah", "tobacco", "coal", "accessory"];
+const catalogSections: readonly string[] = CATALOG_CATEGORIES;
 
 export async function getBreadcrumbProps(
   locale: Locale,

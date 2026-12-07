@@ -8,7 +8,8 @@ const DEPTH: Record<string, number> = {
   tobacco: 3,
   hookah: 3,
   coal: 4,
-  accessory: 4
+  accessory: 4,
+  bong: 4
 };
 
 export const PRODUCT_PATH_API = "/api/product-path";

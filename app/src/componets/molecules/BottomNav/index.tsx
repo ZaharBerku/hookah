@@ -13,6 +13,7 @@ import {
   openSearchSheet,
   showsBottomNav
 } from "@/lib/mobileUi";
+import { CATALOG_CATEGORIES } from "@/utils/catalog/categories";
 import { Link } from "@/utils/navigation";
 
 const itemClass = (active = false) =>
@@ -40,9 +41,7 @@ const BottomNav = observer(() => {
   const section = pathname.split("/")[2] ?? "";
   const home = !section;
   const inCart = section === "cart";
-  const inCatalog = ["hookah", "tobacco", "coal", "accessory"].includes(
-    section
-  );
+  const inCatalog = (CATALOG_CATEGORIES as readonly string[]).includes(section);
   const count = mounted ? cart.totalProductsQuantity : 0;
 
   return (

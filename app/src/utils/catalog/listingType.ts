@@ -1,3 +1,4 @@
+import type { ListingNamespace } from "./categories";
 import { isSubtypeOf } from "./subtypes";
 
 type MessageObject = Record<string, unknown>;
@@ -9,7 +10,7 @@ const messageObject = (value: unknown): MessageObject | undefined =>
 
 export function getListingTypeMessages(
   messages: unknown,
-  category: "Coal" | "Accessory",
+  category: ListingNamespace,
   type: string
 ) {
   const section = messageObject(messageObject(messages)?.[category]);

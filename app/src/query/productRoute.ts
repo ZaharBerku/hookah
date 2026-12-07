@@ -79,7 +79,7 @@ export const GET_PRODUCT_ROUTE_QUERY = gql`
           }
           {
             category: {
-              name: { in: ["accessory", "coal"] }
+              name: { in: ["accessory", "coal", "bong"] }
               publishedAt: { notNull: true }
             }
             type: {

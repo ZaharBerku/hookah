@@ -24,6 +24,29 @@ const ROUTES = {
   "/[locale]/tobacco/[brand]/[tobaccoId]/page": {
     without: ["swiper", "photoswipe", "markdown", "zod", "rc-slider"]
   },
+  ...Object.fromEntries(
+    [
+      "/[locale]/bong/page",
+      "/[locale]/bong/[type]/page",
+      "/[locale]/bong/[type]/sklyani/page",
+      "/[locale]/bong/[type]/[brand]/page"
+    ].map((route) => [
+      route,
+      {
+        without: ["swiper", "photoswipe", "markdown", "zod"],
+        with: ["rc-slider"]
+      }
+    ])
+  ),
+  ...Object.fromEntries(
+    [
+      "/[locale]/accessory/[type]/[brand]/[accessoryId]/page",
+      "/[locale]/bong/[type]/[brand]/[bongId]/page"
+    ].map((route) => [
+      route,
+      { without: ["swiper", "photoswipe", "markdown", "zod", "rc-slider"] }
+    ])
+  ),
   "/[locale]/cart/checkout/page": {
     without: ["swiper", "photoswipe", "markdown"],
     with: ["zod"]

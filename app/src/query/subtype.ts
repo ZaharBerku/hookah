@@ -29,10 +29,11 @@ export const GET_POPULATED_SUBTYPES_QUERY = gql`
 
 export const GET_SUBTYPE_BRANDS_QUERY = gql`
   ${BRAND_ATTRIBUTES_FRAGMENT}
-  query GetSubtypeBrands($type: String!, $subtype: String!) {
+  query GetSubtypeBrands($locale: String!, $type: String!, $subtype: String!) {
     brands: brands_connection(
       filters: {
         products: {
+          locale: { eq: $locale }
           publishedAt: { notNull: true }
           category: { name: { eq: "accessory" } }
           type: { slugType: { eq: $type } }

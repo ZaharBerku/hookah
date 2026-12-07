@@ -225,13 +225,17 @@ test("loadSubtypes throws on CMS failure and subtypeChips returns []", async () 
   }
 });
 
-test("loadSubtypeBrands passes type and subtype", async () => {
+test("loadSubtypeBrands passes locale, type and subtype", async () => {
   let variables;
   const brands = [{ id: "1" }];
   const { loadSubtypeBrands } = loadSubtypeLib(async (request) => {
     variables = request.variables;
     return { data: { brands: { data: brands } } };
   });
-  assert.equal(await loadSubtypeBrands("chasha", "hlyniani"), brands);
-  assert.deepEqual(variables, { type: "chasha", subtype: "hlyniani" });
+  assert.equal(await loadSubtypeBrands("ru", "chasha", "hlyniani"), brands);
+  assert.deepEqual(variables, {
+    locale: "ru",
+    type: "chasha",
+    subtype: "hlyniani"
+  });
 });

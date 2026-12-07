@@ -205,10 +205,8 @@ const requestState = (timeoutMs: number, minimum?: number) => {
   })();
 };
 
-/**
- * The CMS's current state. Callers share a request that started no earlier than `notBefore`.
- * Resolves with the CMS's own answer, which can be older than a state this worker already knows.
- */
+// Callers share a request that started no earlier than `notBefore`. Resolves with the CMS's own
+// answer, which can be older than a state this worker already knows.
 const fetchState = ({
   notBefore = 0,
   timeoutMs = FETCH_TIMEOUT_MS,
@@ -421,11 +419,8 @@ const effective = async (
       }
     : current;
 
-/**
- * The publication state a read is checked against: the newest of what the CMS answered, this worker
- * remembers and the shared copy holds. Pages stored for later visitors ask the CMS; other reads use the
- * remembered state, refreshed in the background, and read the shared copy while the CMS fails.
- */
+// The newest of what the CMS answered, this worker remembers and the shared copy holds. Stored pages
+// ask the CMS; other reads use the remembered state and read the shared copy while the CMS fails.
 export const currentCatalogState = async (
   cache: CatalogCache,
   {
@@ -503,10 +498,8 @@ export const currentCatalogState = async (
   );
 };
 
-/**
- * Confirms for the refresh route that the CMS's current state covers a publication, then stores it as
- * the shared copy and reads it back. A revision of 0 asks for the current state of an initialized CMS.
- */
+// Confirms that the CMS's state covers a publication, then stores it as the shared copy and reads it
+// back. A revision of 0 asks for the current state of an initialized CMS.
 export const confirmPublishedState = async (
   cache: CatalogCache,
   { epoch, revision }: { epoch?: string; revision: number }

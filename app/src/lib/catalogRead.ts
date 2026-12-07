@@ -200,7 +200,7 @@ const outdatedKey = (cache: CatalogCache, key: string[]) =>
     JSON.stringify([`${KEY_VERSION}-outdated`, ...catalogKeyPrefix(), ...key])
   );
 
-// The key unstable_cache gave the same read before revisions existed.
+// The key unstable_cache gives the same read.
 const legacyKey = (cache: CatalogCache, key: string[]) =>
   cache.fetchCacheKey(
     `strapi-catalog-${JSON.stringify([
@@ -388,8 +388,8 @@ const writeEntry = async (
   return true;
 };
 
-// Answers stored by unstable_cache before revisions existed count as loaded at the state's origin, so
-// they stay current until the first publication that touches them.
+// An answer stored under the unstable_cache key counts as loaded at the state's origin, so it stays
+// current until a publication touches it.
 const readLegacy = async (
   cache: CatalogCache,
   key: string[],
@@ -697,9 +697,8 @@ const markHealed = (tags: string[]) => {
   for (const tag of tags) healed.set(tag, now);
 };
 
-// A page stored with the previous answer is marked stale again once the new answer is in the data
-// cache, so the next visit rebuilds it without waiting for the degraded page to expire. A failed
-// load is retried once for this.
+// A page stored with a previous answer is marked stale again once the new one is in the data cache;
+// a failed load is retried once for this.
 const healAfter = (
   stored: () => Promise<boolean>,
   tags: string[] = [],
@@ -940,10 +939,8 @@ async function readCatalog<T>(options: CatalogReadOptions<T>, recheck = false) {
   return previousAnswer();
 }
 
-/**
- * Called by a cached page before it is stored, including before 404. Reads a publication touched during
- * the render are read again; a changed answer fails the render, or in a build keeps the page a minute.
- */
+// Called before a cached page or its 404 is stored: reads a publication touched during the render are
+// read again, and a changed answer fails the render, or in a build keeps the page a minute.
 export const confirmCatalogRender = async () => {
   const store = renderStore();
   if (!store?.isStaticGeneration) return;
@@ -983,10 +980,8 @@ export const confirmCatalogRender = async () => {
   throw new CatalogRenderStaleError();
 };
 
-/**
- * Answers 404 from a cached page. Only an identity the CMS withdrew keeps its 404 until a publication;
- * any other missing product is stored for a few minutes.
- */
+// Only an identity the CMS withdrew keeps its 404 until a publication; any other missing product is
+// stored for a few minutes.
 export const catalogNotFound = async (identity?: string): Promise<never> => {
   await confirmCatalogRender();
   const store = renderStore();

@@ -189,10 +189,8 @@ const purgeAgainLater = (tags: string[]) => {
   );
 };
 
-/**
- * Makes a catalog change public: records a publication, or confirms that the CMS state covers a given
- * revision (0 means its current state). Workers get the confirmed state before pages are marked stale.
- */
+// Records a publication, or confirms that the CMS state covers `revision` (0: its current state);
+// workers get the confirmed state before pages are marked stale.
 export const publishCatalogChange = async (request: PublishRequest) => {
   const cache = currentCache();
   let scope = normalizeChange(request);
@@ -261,10 +259,8 @@ const orderPublication = async (orderId: number) => {
     : undefined;
 };
 
-/**
- * Refreshes this deployment's pages of an accepted order's products in the background, confirming
- * the revision that covers the order's stock moves; never publishes.
- */
+// Refreshes this deployment's pages of an order's products in the background, against the revision
+// that covers its stock moves; never publishes.
 export const publishAfterOrder = (
   products: CatalogProduct[],
   orderId?: string

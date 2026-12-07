@@ -132,9 +132,8 @@ const slotsOf = (text: string) => {
   ]);
 };
 
-// The reader stores only resolved values, so a failed request is never cached. An empty answer is
-// stored only for a key that had one before, so arbitrary slugs and filters add no entries. Lists for
-// filters taken from the URL (`projection`) share a fixed number of entries.
+// An empty answer is stored only for a key that had one before, so arbitrary slugs add no entries;
+// lists filtered from the URL (`projection`) share a fixed number of entries.
 export const cachedQuery = async ({
   query,
   variables = {},

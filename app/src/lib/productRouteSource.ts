@@ -13,10 +13,8 @@ export type ProductRoute = {
   path: string[];
 };
 
-/**
- * The two identities of one URL segment, read by Strapi from one snapshot: the product with that
- * exact composite ID and the product that owns the segment's number. `null` is a verified absence.
- */
+// The product with a segment's exact composite ID and the one that owns its number, read by Strapi
+// from one snapshot. `null` is a verified absence.
 export type ProductRouteSource = {
   exact: ProductRoute | null;
   byNumber: ProductRoute | null;

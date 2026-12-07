@@ -52,11 +52,8 @@ const deleteTags = async (tags: string[]) => {
   await Promise.all(Object.values(scope.pendingRevalidates ?? {}));
 };
 
-/**
- * Marks pages with these tags stale. On Vercel the platform keeps serving each page while it is
- * rebuilt; without the platform API a Vercel deployment fails instead of deleting warm pages, and a
- * self-hosted server deletes them through Next.
- */
+// On Vercel pages are served while they are rebuilt; without the platform API a Vercel deployment
+// fails instead of deleting warm pages, and a self-hosted server deletes them through Next.
 export const purgePageTags = async (pageTags: string[]): Promise<PurgeMode> => {
   const tags = pageTags.map(deploymentPageTag);
   if (hostedPurge()) {

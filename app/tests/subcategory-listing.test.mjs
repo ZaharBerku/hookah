@@ -89,6 +89,7 @@ const loadListing = ({ urlFilters = {} } = {}) => {
     urlChanges,
     ProductSection,
     WrapperProductWithFilter,
+    ...stubs["@/componets/molecules"],
     ...load(resolve(src, "componets/pages/ProductsPage.tsx")),
     ...load(resolve(src, "componets/pages/BrandPage.tsx")),
     ...load(resolve(src, "lib/productList.ts"))
@@ -440,7 +441,7 @@ const loadTypeRoute = () => {
   return { operations, ProductsPage, route };
 };
 
-test("the type page passes every bowl material from the messages", async () => {
+test("the bowl type page links the three materials instead of brands", async () => {
   for (const [type, expected] of [
     [
       "chasha",
@@ -462,6 +463,28 @@ test("the type page passes every bowl material from the messages", async () => {
       .find((child) => child?.type === ProductsPage);
     assert.deepEqual(grid.props.subtypes, expected, type);
     assert.equal(operations.includes("GetPopulatedSubtypes"), false, type);
+    assert.equal(
+      operations.includes("GetBrandsBySlugType"),
+      type !== "chasha",
+      type
+    );
+    if (type === "chasha") {
+      const html = renderToStaticMarkup(
+        React.createElement(loadListing().DynamicLinkListList, {
+          list: grid.props.list,
+          type: grid.props.type,
+          category: grid.props.category
+        })
+      );
+      assert.deepEqual(hrefs(html), [
+        "/accessory/chasha/hlyniani",
+        "/accessory/chasha/elektronni",
+        "/accessory/chasha/sylikonovi"
+      ]);
+      assert.doesNotMatch(html, /yahya|YAHYA/);
+    } else {
+      assert.deepEqual(grid.props.list, [brand], type);
+    }
   }
 });
 

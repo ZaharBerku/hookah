@@ -17,6 +17,7 @@ import { Toaster } from "react-hot-toast";
 
 import { ApolloWrapper } from "@/lib/client";
 import { pickClientMessages } from "@/lib/clientMessages";
+import { LIST_VIEW_SCRIPT } from "@/lib/listView";
 import { getLocale } from "@/utils/helpers";
 import { locales } from "@/utils/navigation";
 import { JsonLd, siteJsonLd } from "@/utils/seo/jsonLd";
@@ -40,6 +41,7 @@ export default async function RootLayout({
       <AnalyticSetup locale={locale} />
       <body data-age-gate="">
         <AgeGate locale={locale} />
+        <script dangerouslySetInnerHTML={{ __html: LIST_VIEW_SCRIPT }} />
         {siteJsonLd({
           locale,
           name: t("title"),

@@ -10,9 +10,9 @@ interface CardPropsBody extends Pick<CardType, "discount" | "price" | "name"> {
 
 const CardBody: FC<CardPropsBody> = ({ name, discount, price, weight }) => {
   return (
-    <div className="w-full flex flex-col gap-2 md:gap-4 flex-1 justify-between">
+    <div className="w-full flex flex-col gap-2 md:gap-4 flex-1 justify-between view-list:gap-1 view-list:self-end">
       <Typography
-        className="line-clamp-1 max-w-60 w-full text-start"
+        className="line-clamp-1 max-w-60 w-full text-start view-list:line-clamp-2 view-list:max-w-none"
         tag="h3"
         variant="h5"
         text={name}

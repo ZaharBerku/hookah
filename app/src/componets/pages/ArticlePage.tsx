@@ -82,7 +82,11 @@ export async function ArticlePage({
       {products.length > 0 && (
         <section className="mt-16 space-y-6">
           <h2 className="text-xl font-bold">{t("products")}</h2>
-          <ProductList data={products} prioritizeImages={false} />
+          <ProductList
+            data={products}
+            prioritizeImages={false}
+            followListView={false}
+          />
         </section>
       )}
       {brands.length > 0 && (

@@ -275,6 +275,16 @@ const config: Config = {
     }
   },
   plugins: [
+    plugin(({ addVariant }) => {
+      addVariant(
+        "view-large",
+        '@media (max-width: 767px) { [data-list-view="large"] [data-product-list] & }'
+      );
+      addVariant(
+        "view-list",
+        '@media (max-width: 767px) { [data-list-view="list"] [data-product-list] & }'
+      );
+    }),
     responsiveTextPlugin({
       extraFonts: [{ name: "serif", multiplicator: 1.08 }]
     }),

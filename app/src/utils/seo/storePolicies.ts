@@ -2,6 +2,7 @@ import { buildAlternates } from "@/utils/seo/alternates";
 
 const SCHEMA = "https://schema.org";
 const COUNTRY = "UA";
+const WEEKDAYS = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday"];
 
 const days = (minValue: number, maxValue: number) => ({
   "@type": "QuantitativeValue",
@@ -10,30 +11,40 @@ const days = (minValue: number, maxValue: number) => ({
   unitCode: "DAY"
 });
 
-export const merchantReturnPolicyJsonLd = (locale: string) => ({
+export const offerReturnPolicyJsonLd = (locale: string) => ({
   "@type": "MerchantReturnPolicy",
   applicableCountry: COUNTRY,
-  returnPolicyCountry: COUNTRY,
   returnPolicyCategory: `${SCHEMA}/MerchantReturnFiniteReturnWindow`,
   merchantReturnDays: 14,
   returnMethod: `${SCHEMA}/ReturnByMail`,
   returnFees: `${SCHEMA}/ReturnFeesCustomerResponsibility`,
-  customerRemorseReturnFees: `${SCHEMA}/ReturnFeesCustomerResponsibility`,
-  itemDefectReturnFees: `${SCHEMA}/FreeReturn`,
-  itemCondition: `${SCHEMA}/NewCondition`,
   merchantReturnLink: buildAlternates(locale, "returns").canonical
 });
 
-// The recipient pays Nova Poshta's own tariff, so there is no fixed shippingRate to publish.
-export const offerShippingDetailsJsonLd = () => ({
-  "@type": "OfferShippingDetails",
-  shippingDestination: {
-    "@type": "DefinedRegion",
-    addressCountry: COUNTRY
+export const merchantReturnPolicyJsonLd = (locale: string) => ({
+  ...offerReturnPolicyJsonLd(locale),
+  returnPolicyCountry: COUNTRY,
+  customerRemorseReturnFees: `${SCHEMA}/ReturnFeesCustomerResponsibility`,
+  itemDefectReturnFees: `${SCHEMA}/FreeReturn`,
+  itemCondition: `${SCHEMA}/NewCondition`
+});
+
+export const shippingServiceJsonLd = () => ({
+  "@type": "ShippingService",
+  handlingTime: {
+    "@type": "ServicePeriod",
+    businessDays: WEEKDAYS.map((day) => `${SCHEMA}/${day}`),
+    duration: days(1, 2)
   },
-  deliveryTime: {
-    "@type": "ShippingDeliveryTime",
-    handlingTime: days(1, 2),
-    transitTime: days(1, 3)
+  shippingConditions: {
+    "@type": "ShippingConditions",
+    shippingDestination: {
+      "@type": "DefinedRegion",
+      addressCountry: COUNTRY
+    },
+    transitTime: {
+      "@type": "ServicePeriod",
+      duration: days(1, 3)
+    }
   }
 });

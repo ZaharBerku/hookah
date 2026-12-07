@@ -79,7 +79,7 @@ test("stock status uses positive quantity, without claiming a purchase limit", (
   }
 });
 
-test("the rendered offer publishes the 14-day return policy and delivery time without a shipping rate", (t) => {
+test("the rendered offer publishes the 14-day return policy and leaves shipping to the store", (t) => {
   const saved = process.env.NEXT_PUBLIC_BASE_URL;
   process.env.NEXT_PUBLIC_BASE_URL = "https://seo.example";
   t.after(() => {
@@ -99,41 +99,13 @@ test("the rendered offer publishes the 14-day return policy and delivery time wi
   assert.deepEqual(offers.hasMerchantReturnPolicy, {
     "@type": "MerchantReturnPolicy",
     applicableCountry: "UA",
-    returnPolicyCountry: "UA",
     returnPolicyCategory: "https://schema.org/MerchantReturnFiniteReturnWindow",
     merchantReturnDays: 14,
     returnMethod: "https://schema.org/ReturnByMail",
     returnFees: "https://schema.org/ReturnFeesCustomerResponsibility",
-    customerRemorseReturnFees:
-      "https://schema.org/ReturnFeesCustomerResponsibility",
-    itemDefectReturnFees: "https://schema.org/FreeReturn",
-    itemCondition: "https://schema.org/NewCondition",
     merchantReturnLink: "https://seo.example/uk/returns"
   });
-  assert.equal(
-    "returnShippingFeesAmount" in offers.hasMerchantReturnPolicy,
-    false
-  );
-  assert.deepEqual(offers.shippingDetails, {
-    "@type": "OfferShippingDetails",
-    shippingDestination: { "@type": "DefinedRegion", addressCountry: "UA" },
-    deliveryTime: {
-      "@type": "ShippingDeliveryTime",
-      handlingTime: {
-        "@type": "QuantitativeValue",
-        minValue: 1,
-        maxValue: 2,
-        unitCode: "DAY"
-      },
-      transitTime: {
-        "@type": "QuantitativeValue",
-        minValue: 1,
-        maxValue: 3,
-        unitCode: "DAY"
-      }
-    }
-  });
-  assert.equal("shippingRate" in offers.shippingDetails, false);
+  assert.equal("shippingDetails" in offers, false);
   assert.equal("deliveryTime" in offers, false);
   assert.equal("validFrom" in offers, false);
 });

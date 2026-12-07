@@ -6,7 +6,7 @@ import type {
 } from "@/utils/types/query/article";
 
 import { articleAlternates } from "./articleAlternates";
-import { organizationJsonLd } from "./jsonLd";
+import { STORE_ID } from "./jsonLd";
 import { SITE_OPEN_GRAPH_IMAGES } from "./openGraph";
 
 export const articleJsonLd = (locale: ArticleLocale, article: Article) => {
@@ -15,7 +15,6 @@ export const articleJsonLd = (locale: ArticleLocale, article: Article) => {
     article.slug,
     article.localizations
   );
-  const organization = organizationJsonLd(undefined, undefined, locale);
   const cover = article.cover?.data?.attributes.url;
 
   return {
@@ -28,8 +27,8 @@ export const articleJsonLd = (locale: ArticleLocale, article: Article) => {
     dateModified: article.updatedAt,
     inLanguage: locale,
     mainEntityOfPage: canonical,
-    author: organization,
-    publisher: organization
+    author: { "@id": STORE_ID },
+    publisher: { "@id": STORE_ID }
   };
 };
 

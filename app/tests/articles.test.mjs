@@ -133,7 +133,7 @@ test("article alternates use real sibling slugs and the shared base URL", (t) =>
 test("BlogPosting maps publication dates, canonical, cover CDN and shared organization", () => {
   const { load } = setup();
   const { articleJsonLd } = load(join(src, "utils/seo/articleJsonLd.ts"));
-  const { organizationJsonLd } = load(join(src, "utils/seo/jsonLd.tsx"));
+  const { STORE_ID, siteJsonLd } = load(join(src, "utils/seo/jsonLd.tsx"));
   const { SITE_OPEN_GRAPH_IMAGES } = load(join(src, "utils/seo/openGraph.ts"));
   const { articleAlternates } = load(
     join(src, "utils/seo/articleAlternates.ts")
@@ -150,18 +150,16 @@ test("BlogPosting maps publication dates, canonical, cover CDN and shared organi
     dateModified: row.updatedAt,
     inLanguage: "uk",
     mainEntityOfPage: articleAlternates("uk", row.slug, []).canonical,
-    author: organizationJsonLd(),
-    publisher: organizationJsonLd()
+    author: { "@id": STORE_ID },
+    publisher: { "@id": STORE_ID }
   });
+  const [store] = siteJsonLd({ locale: "uk", name: "n", description: "d" });
+  assert.equal(store["@id"], STORE_ID);
   for (const missing of [null, { data: null }]) {
     const noCover = articleJsonLd("ru", { ...row, cover: missing });
     assert.equal(noCover.image, SITE_OPEN_GRAPH_IMAGES[1].url);
     assert.equal(noCover.inLanguage, "ru");
-    assert.equal(noCover.publisher["@type"], "OnlineStore");
-    assert.match(
-      noCover.publisher.hasMerchantReturnPolicy.merchantReturnLink,
-      /\/ru\/returns$/
-    );
+    assert.deepEqual(noCover.publisher, { "@id": STORE_ID });
   }
 });
 

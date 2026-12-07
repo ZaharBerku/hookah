@@ -1,4 +1,7 @@
-import { merchantReturnPolicyJsonLd } from "./storePolicies";
+import {
+  merchantReturnPolicyJsonLd,
+  shippingServiceJsonLd
+} from "./storePolicies";
 
 const SITE_URL = "https://hookahstore.com.ua";
 
@@ -14,16 +17,18 @@ export const JsonLd = ({ data }: { data?: object | null }) =>
   ) : null;
 
 const PHONE = "+380636165809";
-const WEEKDAYS = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday"];
 
-export const organizationJsonLd = (
-  name = "Hookah Store",
-  description?: string,
-  locale = "uk"
+export const STORE_ID = `${SITE_URL}/#store`;
+
+const organizationJsonLd = (
+  name: string,
+  description: string,
+  locale: string
 ) => ({
   "@type": "OnlineStore",
+  "@id": STORE_ID,
   name,
-  ...(description === undefined ? {} : { description }),
+  description,
   url: `${SITE_URL}/uk`,
   logo: "https://strapi-hookah-images.s3.us-east-1.amazonaws.com/logo_b8a1bc1da6.png",
   telephone: PHONE,
@@ -33,13 +38,10 @@ export const organizationJsonLd = (
     "@type": "ContactPoint",
     telephone: PHONE,
     contactType: "customer service",
-    areaServed: "UA",
-    hoursAvailable: {
-      "@type": "OpeningHoursSpecification",
-      dayOfWeek: WEEKDAYS.map((day) => `https://schema.org/${day}`)
-    }
+    areaServed: "UA"
   },
-  hasMerchantReturnPolicy: merchantReturnPolicyJsonLd(locale)
+  hasMerchantReturnPolicy: merchantReturnPolicyJsonLd(locale),
+  hasShippingService: shippingServiceJsonLd()
 });
 
 export const siteJsonLd = ({

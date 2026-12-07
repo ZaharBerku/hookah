@@ -11,6 +11,19 @@ const { keepUnpublishedOrders } = require("./api/order/utils/unpublished-orders"
 const { registerMediaRefresh } = require("./storefront/media-refresh");
 const { routeRefreshMiddleware } = require("./storefront/route-refresh");
 const { registerStorefrontRefreshRoute } = require("./storefront/admin-route");
+const { registerStorefrontCatalogRoutes } = require("./storefront/catalog-routes");
+const { registerStorefrontOrderRoutes } = require("./storefront/order-routes");
+const { ensureCatalogState } = require("./storefront/catalog-state");
+const { ensureStorefrontDelivery } = require("./storefront/delivery");
+const {
+  resumeStorefrontDelivery,
+  stopStorefrontNotifier,
+} = require("./storefront/refresh");
+const {
+  registerProductRouteQuery,
+  startProductRoutes,
+  stopProductRoutes,
+} = require("./storefront/product-routes");
 const { registerStorefrontMcpTool } = require("./storefront/mcp-tool");
 const { registerSetProductTobaccoTool } = require("./api/product/mcp/set-product-tobacco");
 const { registerMediaUploadMcpTool } = require("./media/mcp-upload-tool");
@@ -40,6 +53,7 @@ module.exports = {
     strapi.documents.use(productDocumentMiddleware(strapi));
     strapi.documents.use(typeDocumentMiddleware(strapi));
     strapi.documents.use(subtypeSlugMiddleware(strapi));
+    registerProductRouteQuery(strapi);
 
     const extensionService = strapi.plugin("graphql").service("extension");
 
@@ -81,6 +95,16 @@ module.exports = {
     registerEditorRoutes(strapi);
     registerCompanionRoutes(strapi);
     await configureCompanionEditor(strapi);
+    registerStorefrontCatalogRoutes(strapi);
+    registerStorefrontOrderRoutes(strapi);
+    await ensureCatalogState(strapi);
+    await ensureStorefrontDelivery(strapi);
     await fillMissingStockBase(strapi);
+    await startProductRoutes(strapi);
+    resumeStorefrontDelivery(strapi);
+  },
+  destroy({ strapi }) {
+    stopStorefrontNotifier(strapi);
+    stopProductRoutes(strapi);
   },
 };

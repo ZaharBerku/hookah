@@ -175,6 +175,30 @@ describe("companion products on PostgreSQL", { skip: SKIP_REASON }, () => {
     assert.deepEqual(await names(source), []);
   });
 
+  test("offers sold-out companions, marked out of stock, only to a caller that asks for them", async () => {
+    const source = await createProduct("Кальян Sold", "hookah");
+    const coal = await createProduct("Coal Sold", "coal", 0);
+    const tongs = await createProduct("Tongs Sold");
+    await publishRules([["hookah-full", [coal, tongs]]]);
+    assert.deepEqual(await names(source), ["Tongs Sold"]);
+    const response = await fetch(url + "/graphql", {
+      method: "POST",
+      headers: { "content-type": "application/json", authorization: "Bearer " + token.accessKey },
+      body: JSON.stringify({
+        query: `query($id: String!) {
+          companionProducts(compositeId: $id, locale: "uk", includeSoldOut: true) { name inStock compositeId }
+        }`,
+        variables: { id: source.compositeId },
+      }),
+    });
+    const result = await response.json();
+    assert.equal(result.errors, undefined, JSON.stringify(result.errors));
+    assert.deepEqual(result.data.companionProducts, [
+      { name: "Coal Sold", inStock: false, compositeId: coal.compositeId },
+      { name: "Tongs Sold", inStock: true, compositeId: tongs.compositeId },
+    ]);
+  });
+
   test("the same product can be offered for several kinds", async () => {
     const hookah = await createProduct("Кальян Shared", "hookah");
     const swipe = await createProduct("Swipe Shared", "tobacco");

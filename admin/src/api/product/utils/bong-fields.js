@@ -1,17 +1,13 @@
 "use strict";
 
 const { errors } = require("@strapi/utils");
+const { localeWhere } = require("./preview-image");
 
 const PRODUCT_UID = "api::product.product";
 const BONG_TYPE = "bonhy";
-const MESSAGE = "Bongs need a material and a height in cm before publishing.";
+const MESSAGE = "Bongs need a published bong entry with a material and a height in cm before publishing.";
 
-const localeWhere = (locale) => {
-  if (locale === "*") return {};
-  return Array.isArray(locale) ? { locale: { $in: locale } } : { locale };
-};
-
-const isDescribed = (bong) => bong?.material != null && bong?.heightCm != null;
+const isDescribed = (bong) => bong?.material != null && bong?.heightCm != null && bong?.height != null;
 
 /** Runs after the publish inside its transaction, so throwing rolls the publish back. */
 const assertBongFields = async (strapi, documentId, locale) => {
@@ -20,7 +16,7 @@ const assertBongFields = async (strapi, documentId, locale) => {
     where: { documentId, publishedAt: { $notNull: true }, ...localeWhere(locale) },
     populate: {
       type: { select: ["slugType"] },
-      currentProduct: { populate: { bong: { select: ["material", "heightCm"] } } },
+      currentProduct: { populate: { bong: { select: ["material", "heightCm", "height"] } } },
     },
   });
   if (rows.some((row) => row.type?.slugType === BONG_TYPE && !isDescribed(row.currentProduct?.bong))) {

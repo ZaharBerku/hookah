@@ -5,6 +5,7 @@ import { describe, test } from "node:test";
 const require = createRequire(import.meta.url);
 const { heightBucket } = require("../src/api/bong/utils/height.js");
 const { bongHeightMiddleware } = require("../src/api/bong/utils/document-middleware.js");
+const { assertBongFields } = require("../src/api/product/utils/bong-fields.js");
 
 const BONG = "api::bong.bong";
 
@@ -74,5 +75,24 @@ describe("bong height middleware", () => {
 
   test("publish is not touched", async () => {
     assert.deepEqual(await run("publish", { height: "from36" }), { height: "from36" });
+  });
+});
+
+describe("bong publish check", () => {
+  const check = (bong) => {
+    const row = { type: { slugType: "bonhy" }, currentProduct: { bong } };
+    const strapi = { db: { query: () => ({ findMany: async () => [row] }) } };
+    return assertBongFields(strapi, "document", "uk");
+  };
+
+  test("a material, centimetres and a range pass", async () => {
+    await check({ material: "glass", heightCm: 25, height: "from21to35" });
+  });
+
+  test("centimetres without a range are refused", async () => {
+    await assert.rejects(check({ material: "glass", heightCm: 25, height: null }), {
+      name: "ValidationError",
+      message: "Bongs need a published bong entry with a material and a height in cm before publishing.",
+    });
   });
 });

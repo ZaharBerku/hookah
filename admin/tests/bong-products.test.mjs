@@ -4,7 +4,7 @@ import { SKIP_REASON, createTestImage, startStrapi } from "./support/strapi.mjs"
 
 const PRODUCT = "api::product.product";
 const BONG = "api::bong.bong";
-const MESSAGE = "Bongs need a material and a height in cm before publishing.";
+const MESSAGE = "Bongs need a published bong entry with a material and a height in cm before publishing.";
 
 const refused = (error) => {
   assert.equal(error.name, "ValidationError", error.stack);
@@ -177,6 +177,28 @@ describe("bong products on PostgreSQL", { skip: SKIP_REASON }, () => {
       (await rowsOf(PRODUCT, draft.documentId)).map((row) => [Number(row.price), row.publishedAt]),
       [[100, null]]
     );
+  });
+
+  test("centimetres stored without a derived range do not pass the publish check", async () => {
+    const { documentId } = await createBong({ name: "Text height bong", material: "wood", heightCm: "25" });
+    assert.deepEqual(await heightsOf(documentId), [
+      ["uk", 25, null],
+      ["uk", 25, null],
+    ]);
+
+    const draft = await createProduct("Text height product", { bong: documentId });
+    await assert.rejects(products().publish({ documentId: draft.documentId, locale: "uk" }), refused);
+    assert.deepEqual(await publishedRows(draft.documentId), []);
+  });
+
+  test("a bong that exists only as a draft does not pass the publish check", async () => {
+    const { documentId } = await strapi
+      .documents(BONG)
+      .create({ locale: "uk", data: { name: "Draft only bong", material: "glass", heightCm: 25 } });
+
+    const draft = await createProduct("Draft bong product", { bong: documentId });
+    await assert.rejects(products().publish({ documentId: draft.documentId, locale: "uk" }), refused);
+    assert.deepEqual(await publishedRows(draft.documentId), []);
   });
 
   test("products filter by the bong fields", async () => {

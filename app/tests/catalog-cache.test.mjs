@@ -401,9 +401,9 @@ const UNCACHED_PAGES = [
 
 test("home, catalog, brand and product pages read Strapi through the data cache", () => {
   const catalogPages = localePages.filter((page) =>
-    /^app\/\[locale\]\/(tobacco|hookah|coal|accessory)\//.test(page)
+    /^app\/\[locale\]\/(tobacco|hookah|coal|accessory|bong)\//.test(page)
   );
-  assert.equal(catalogPages.length, 20);
+  assert.equal(catalogPages.length, 23);
   const subtypeModules = [
     "app/[locale]/accessory/[type]/_subtype/listing.tsx",
     "app/[locale]/accessory/[type]/_subtype/brandListing.tsx",
@@ -422,6 +422,11 @@ test("home, catalog, brand and product pages read Strapi through the data cache"
       const types = read("lib/categoryTypes.ts");
       assert.doesNotMatch(types, /\b(getQuery|getClient|fetchCatalogData)\b/);
       assert.match(types, /\bgetCachedQuery\(/);
+    } else if (page === "app/[locale]/bong/page.tsx") {
+      assert.match(source, /\bbongTotalsOrEmpty\(/, page);
+      const totals = read("lib/bongTotals.ts");
+      assert.doesNotMatch(totals, /\b(getQuery|getClient|fetchCatalogData)\b/);
+      assert.match(totals, /\bcachedQuery\(/);
     } else {
       assert.match(source, /\b(getCachedQuery|cachedQuery)\(/, page);
     }

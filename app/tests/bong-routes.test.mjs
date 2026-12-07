@@ -1,0 +1,464 @@
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import { resolve } from "node:path";
+import { test } from "node:test";
+
+import { appRequire, createLoader, src } from "./support/load-tsx.mjs";
+
+const { createTranslator } = appRequire("next-intl");
+const { ApolloError } = appRequire("@apollo/client/errors");
+
+const BASE = "https://hookahstore.com.ua";
+const LOCALES = ["uk", "ru"];
+const messages = Object.fromEntries(
+  LOCALES.map((locale) => [
+    locale,
+    JSON.parse(
+      readFileSync(new URL(`../messages/${locale}.json`, import.meta.url))
+    )
+  ])
+);
+
+const NOT_FOUND = new Error("NEXT_NOT_FOUND");
+
+const Head = () => null;
+const Breadcrumb = () => null;
+const SectionFAQ = () => null;
+const SectionArticles = () => null;
+const ProductsPage = () => null;
+const BrandPage = () => null;
+
+const rejection = () =>
+  new ApolloError({
+    graphQLErrors: [
+      {
+        message: 'Field "bong" is not defined',
+        extensions: { code: "BAD_USER_INPUT" }
+      }
+    ]
+  });
+
+const STORM = {
+  id: "1",
+  attributes: { name: "Storm", slug: "storm-hookah", logo: { data: null } }
+};
+
+const connection = (total) => ({
+  data: [],
+  meta: {
+    pagination: {
+      page: 1,
+      pageSize: 24,
+      pageCount: Math.ceil(total / 24),
+      total
+    }
+  }
+});
+
+const strapi =
+  ({ total = 0, brands = [], totals = {} } = {}) =>
+  ({ query, variables }) => {
+    const operation = query.definitions.find(
+      ({ kind }) => kind === "OperationDefinition"
+    ).name.value;
+    const answers = {
+      GetProductsQuery: () => ({ products: connection(total) }),
+      GetCategoryMinPrice: () => ({
+        cheapest: { data: [] },
+        discounted: { data: [] }
+      }),
+      GetBrandsBySlugType: () => ({ brands: { data: brands } }),
+      GetBrandBySlug: () => ({
+        brands: {
+          data: brands.filter(
+            ({ attributes }) => attributes.slug === variables.slug
+          )
+        }
+      }),
+      GetTypes: () => ({ types: { data: [] } }),
+      BongTotals: () =>
+        Object.fromEntries(
+          Object.keys(variables)
+            .filter((key) => key !== "locale")
+            .map((key) => [key, connection(totals[key] ?? 0)])
+        )
+    };
+    assert.ok(answers[operation], `unexpected query ${operation}`);
+    return { data: answers[operation]() };
+  };
+
+const oldSchema = (options) => (request) => {
+  if (JSON.stringify(request.variables).includes("currentProduct")) {
+    throw rejection();
+  }
+  return strapi(options)(request);
+};
+
+const loadRoute = (route, answer = strapi(), calls = []) => {
+  const cachedQuery = async (request) => {
+    calls.push(request);
+    return answer(request);
+  };
+  const load = createLoader({
+    "@/componets/molecules/Head": { Head },
+    "@/componets/molecules/Breadcrumb": { Breadcrumb },
+    "@/componets/organisms/SectionFAQ": { SectionFAQ },
+    "@/componets/organisms/SectionArticles": { SectionArticles },
+    "@/componets/pages/ProductsPage": { ProductsPage },
+    "@/componets/pages/BrandPage": { BrandPage },
+    "next-intl/server": {
+      getMessages: async ({ locale }) => messages[locale],
+      getTranslations: async ({ locale, namespace }) =>
+        createTranslator({ locale, namespace, messages: messages[locale] })
+    },
+    "next/navigation": {
+      notFound: () => {
+        throw NOT_FOUND;
+      }
+    },
+    "@/lib/server": {
+      cachedQuery,
+      getCachedQuery: ({ params, query, variables }) =>
+        cachedQuery({
+          query,
+          variables: { locale: params.locale, ...variables }
+        })
+    }
+  });
+  const page = load(resolve(src, `app/[locale]/${route}/page.tsx`));
+  const molecule = (name) =>
+    load(resolve(src, `componets/molecules/${name}/index.tsx`))[name];
+  return { ...page, molecule };
+};
+
+const HUB = "bong";
+const TYPE = "bong/[type]";
+const BRAND = "bong/[type]/[brand]";
+
+const withBase = (t) => {
+  const previous = process.env.NEXT_PUBLIC_BASE_URL;
+  process.env.NEXT_PUBLIC_BASE_URL = BASE;
+  t.after(() => {
+    if (previous === undefined) delete process.env.NEXT_PUBLIC_BASE_URL;
+    else process.env.NEXT_PUBLIC_BASE_URL = previous;
+  });
+};
+
+const request = (locale, params = {}, searchParams = {}) => ({
+  params: { locale, ...params },
+  searchParams
+});
+
+const elements = (tree) => [tree.props.children].flat(Infinity).filter(Boolean);
+
+const find = (tree, type) =>
+  elements(tree).find((element) => element.type === type);
+
+const NOINDEX = { index: false, follow: true };
+
+const alternates = (locale, path, suffix = "") => ({
+  canonical: `${BASE}/${locale}/${path}${suffix}`,
+  languages: {
+    uk: `${BASE}/uk/${path}${suffix}`,
+    ru: `${BASE}/ru/${path}${suffix}`,
+    "x-default": `${BASE}/uk/${path}${suffix}`
+  }
+});
+
+for (const locale of LOCALES) {
+  const { Bong } = messages[locale];
+
+  test(`hub metadata is its own canonical and noindex only when empty in ${locale}`, async (t) => {
+    withBase(t);
+    const empty = await loadRoute(HUB).generateMetadata(request(locale));
+    assert.equal(empty.title, Bong.Metadata.title);
+    assert.equal(empty.description, Bong.Metadata.description);
+    assert.deepEqual(empty.alternates, alternates(locale, "bong"));
+    assert.deepEqual(empty.robots, NOINDEX);
+    assert.equal(empty.openGraph.url, `${BASE}/${locale}/bong`);
+    assert.equal(empty.openGraph.title, empty.title);
+
+    const filled = await loadRoute(HUB, strapi({ total: 3 })).generateMetadata(
+      request(locale)
+    );
+    assert.equal(filled.robots, undefined);
+  });
+
+  test(`hub later and filtered pages get the right canonical in ${locale}`, async (t) => {
+    withBase(t);
+    const route = loadRoute(HUB, strapi({ total: 30 }));
+    const second = await route.generateMetadata(
+      request(locale, {}, { page: "2" })
+    );
+    assert.deepEqual(second.alternates, alternates(locale, "bong", "?page=2"));
+    const suffix = messages[locale].Pagination.pageSuffix.replace("{page}", 2);
+    assert.ok(second.title.endsWith(` ${suffix} | Hookah Store`), second.title);
+
+    const filtered = await route.generateMetadata(
+      request(locale, {}, { "currentProduct.bong.material.in": "glass" })
+    );
+    assert.deepEqual(filtered.alternates, alternates(locale, "bong"));
+    assert.equal(filtered.title, Bong.Metadata.title);
+  });
+
+  test(`hub renders its FAQ data and type tiles, without brands or articles, in ${locale}`, async () => {
+    const route = loadRoute(HUB, strapi({ totals: { t0: 2 } }));
+    const tree = await route.default(request(locale));
+
+    const { structuredData } = find(tree, Head).props;
+    assert.equal(structuredData["@type"], "FAQPage");
+    assert.equal(structuredData.mainEntity.length, Bong.Main.faq.length);
+    assert.deepEqual(
+      find(tree, Breadcrumb).props.items.map(({ path }) => path),
+      [`/${locale}`, `/${locale}/bong`]
+    );
+
+    const { props } = find(tree, ProductsPage);
+    assert.equal(props.label, Bong.title);
+    assert.equal(props.list, null);
+    assert.equal(props.category, "bong");
+    assert.equal(props.initialList.pagination.total, 0);
+    assert.equal(props.beforeList.type, route.molecule("BongTypeTiles"));
+    assert.equal(props.beforeList.props.label, Bong.typesLabel);
+    assert.deepEqual(
+      props.beforeList.props.tiles.map(({ href }) => href),
+      [`/${locale}/bong/bonhy`]
+    );
+
+    assert.equal(find(tree, SectionFAQ).props.nameTranslations, "Bong.Main");
+    assert.equal(find(tree, SectionArticles), undefined);
+  });
+
+  test(`a later hub page numbers its heading in ${locale}`, async () => {
+    const tree = await loadRoute(HUB, strapi({ total: 30 })).default(
+      request(locale, {}, { page: "2" })
+    );
+    const suffix = messages[locale].Pagination.pageSuffix.replace("{page}", 2);
+    assert.equal(
+      find(tree, ProductsPage).props.label,
+      `${Bong.title} ${suffix}`
+    );
+  });
+
+  test(`type metadata uses the type texts and is noindex when empty in ${locale}`, async (t) => {
+    withBase(t);
+    const params = { type: "bonhy" };
+    const calls = [];
+    const empty = await loadRoute(TYPE, strapi(), calls).generateMetadata(
+      request(locale, params)
+    );
+    assert.equal(empty.title, Bong.Types.bonhy.Metadata.title);
+    assert.equal(empty.description, Bong.Types.bonhy.Metadata.description);
+    assert.deepEqual(empty.alternates, alternates(locale, "bong/bonhy"));
+    assert.deepEqual(empty.robots, NOINDEX);
+    assert.equal(empty.openGraph.url, `${BASE}/${locale}/bong/bonhy`);
+    const listing = calls.find(({ variables }) => variables.filters?.type);
+    assert.deepEqual(listing.variables.filters.type, {
+      slugType: { eq: "bonhy" }
+    });
+
+    const filled = await loadRoute(
+      TYPE,
+      strapi({ total: 30 })
+    ).generateMetadata(request(locale, params, { page: "2" }));
+    assert.equal(filled.robots, undefined);
+    assert.deepEqual(
+      filled.alternates,
+      alternates(locale, "bong/bonhy", "?page=2")
+    );
+  });
+
+  test(`the bongs type page links brands and landings in ${locale}`, async () => {
+    const calls = [];
+    const route = loadRoute(
+      TYPE,
+      strapi({ brands: [STORM], totals: { l0: 1 } }),
+      calls
+    );
+    const tree = await route.default(request(locale, { type: "bonhy" }));
+
+    const { structuredData } = find(tree, Head).props;
+    assert.equal(structuredData["@type"], "FAQPage");
+    assert.equal(structuredData.mainEntity.length, Bong.Types.bonhy.faq.length);
+    assert.deepEqual(
+      find(tree, Breadcrumb).props.items.map(({ path }) => path),
+      [`/${locale}`, `/${locale}/bong`, `/${locale}/bong/bonhy`]
+    );
+
+    const { props } = find(tree, ProductsPage);
+    assert.equal(props.label, Bong.Types.bonhy.title);
+    assert.equal(props.category, "bong");
+    assert.equal(props.type, "bonhy");
+    assert.deepEqual(props.list, [STORM]);
+    assert.equal(props.defaultPageFilter, "/bong/bonhy");
+    assert.equal(props.beforeList.type, route.molecule("LandingChips"));
+    assert.equal(props.beforeList.props.label, Bong.landingsLabel);
+    assert.deepEqual(
+      props.beforeList.props.groups.flatMap(({ items }) =>
+        items.map(({ href }) => href)
+      ),
+      [`/${locale}/bong/bonhy/sklyani`]
+    );
+    assert.equal(
+      find(tree, SectionFAQ).props.nameTranslations,
+      "Bong.Types.bonhy"
+    );
+
+    const brands = calls.find(({ variables }) => variables.slugType);
+    assert.deepEqual(brands.variables, {
+      locale,
+      slugType: "bonhy",
+      category: "bong"
+    });
+  });
+
+  test(`an empty bongs type page shows neither brands nor chips in ${locale}`, async () => {
+    const route = loadRoute(TYPE);
+    const tree = await route.default(request(locale, { type: "bonhy" }));
+    const { props } = find(tree, ProductsPage);
+    assert.equal(props.list, null);
+    assert.equal(props.beforeList.type, route.molecule("LandingChips"));
+    assert.equal(props.beforeList.type(props.beforeList.props), null);
+  });
+
+  test(`a type without landings has no chips and reads no totals in ${locale}`, async () => {
+    const calls = [];
+    const tree = await loadRoute(TYPE, strapi(), calls).default(
+      request(locale, { type: "hryndery" })
+    );
+    const { props } = find(tree, ProductsPage);
+    assert.equal(props.beforeList, undefined);
+    assert.equal(props.defaultPageFilter, "/bong/hryndery");
+    assert.equal(
+      calls.some(({ variables }) => "t0" in variables),
+      false
+    );
+  });
+
+  test(`unknown types are not found in ${locale}`, async () => {
+    for (const type of ["foo", "toString"]) {
+      for (const [path, params] of [
+        [TYPE, { type }],
+        [BRAND, { type, brand: "storm-hookah" }]
+      ]) {
+        const route = loadRoute(path, strapi({ brands: [STORM] }));
+        const notFound = (error) => error === NOT_FOUND;
+        await assert.rejects(route.default(request(locale, params)), notFound);
+        await assert.rejects(
+          route.generateMetadata(request(locale, params)),
+          notFound
+        );
+      }
+    }
+  });
+
+  test(`an unknown brand is not found in ${locale}`, async () => {
+    const route = loadRoute(BRAND, strapi({ brands: [STORM] }));
+    const params = { type: "bonhy", brand: "nobody" };
+    const notFound = (error) => error === NOT_FOUND;
+    await assert.rejects(route.default(request(locale, params)), notFound);
+    await assert.rejects(
+      route.generateMetadata(request(locale, params)),
+      notFound
+    );
+  });
+
+  test(`a bong brand page gets fallback texts in ${locale}`, async (t) => {
+    withBase(t);
+    const params = { type: "bonhy", brand: "storm-hookah" };
+    const route = loadRoute(BRAND, strapi({ brands: [STORM] }));
+
+    const metadata = await route.generateMetadata(request(locale, params));
+    assert.equal(
+      metadata.title,
+      messages[locale].BrandFallback.title.replace("{name}", "Storm")
+    );
+    assert.equal(
+      metadata.description,
+      Bong.Types.bonhy.Brands.description.replace("{name}", "Storm")
+    );
+    assert.deepEqual(
+      metadata.alternates,
+      alternates(locale, "bong/bonhy/storm-hookah")
+    );
+    assert.deepEqual(metadata.robots, NOINDEX);
+
+    const tree = await route.default(request(locale, params));
+    const { props } = find(tree, BrandPage);
+    assert.equal(props.label, "Storm");
+    assert.equal(props.slugBrand, "storm-hookah");
+    assert.equal(props.category, "bong");
+    assert.equal(props.type, "bonhy");
+    assert.equal(props.defaultPageFilter, "/bong/bonhy");
+    assert.deepEqual(
+      find(tree, Breadcrumb).props.items.map(({ path }) => path),
+      [
+        `/${locale}`,
+        `/${locale}/bong`,
+        `/${locale}/bong/bonhy`,
+        `/${locale}/bong/bonhy/storm-hookah`
+      ]
+    );
+    assert.equal(find(tree, Head), undefined);
+    assert.equal(find(tree, SectionFAQ), undefined);
+  });
+
+  test(`pages work against a Strapi without the bong fields in ${locale}`, async (t) => {
+    withBase(t);
+    const warn = t.mock.method(console, "warn", () => {});
+    const error = t.mock.method(console, "error", () => {});
+    const filter = { "currentProduct.bong.material.in": "glass" };
+    for (const [path, params, searchParams] of [
+      [HUB, {}, {}],
+      [HUB, {}, filter],
+      [TYPE, { type: "bonhy" }, {}],
+      [TYPE, { type: "bonhy" }, filter],
+      [TYPE, { type: "hryndery" }, {}],
+      [BRAND, { type: "bonhy", brand: "storm-hookah" }, {}]
+    ]) {
+      const brands = path === BRAND ? [STORM] : [];
+      const route = loadRoute(path, oldSchema({ brands }));
+      await route.default(request(locale, params, { ...searchParams }));
+      const metadata = await route.generateMetadata(
+        request(locale, params, { ...searchParams })
+      );
+      assert.deepEqual(metadata.robots, NOINDEX, path);
+    }
+    await assert.rejects(
+      loadRoute(BRAND, oldSchema()).default(
+        request(locale, { type: "bonhy", brand: "storm-hookah" })
+      ),
+      (thrown) => thrown === NOT_FOUND
+    );
+
+    assert.equal(warn.mock.callCount(), 4);
+    for (const { arguments: args } of warn.mock.calls) {
+      assert.match(
+        args.join(" "),
+        /rejected the bong totals query .*code BAD_USER_INPUT/
+      );
+    }
+    assert.equal(error.mock.callCount(), 0);
+  });
+
+  test(`a failed totals read does not break the pages in ${locale}`, async (t) => {
+    const error = t.mock.method(console, "error", () => {});
+    const answer = (query) => {
+      if ("t0" in query.variables) throw new Error("fetch failed");
+      return strapi({ total: 3 })(query);
+    };
+    for (const [path, params] of [
+      [HUB, {}],
+      [TYPE, { type: "bonhy" }]
+    ]) {
+      const tree = await loadRoute(path, answer).default(
+        request(locale, params)
+      );
+      assert.equal(
+        find(tree, ProductsPage).props.initialList.pagination.total,
+        3
+      );
+    }
+    assert.equal(error.mock.callCount(), 2);
+  });
+}

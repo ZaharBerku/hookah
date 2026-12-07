@@ -14,6 +14,8 @@ const loadCategory = (category, { priceFails = false } = {}) =>
     "@/componets/pages/ProductsPage": { ProductsPage: () => null },
     "@/query/brand": {},
     "@/query/type": {},
+    "@/lib/listingRobots": { getListingRobots: async () => undefined },
+    "@/lib/bongTotals": { bongTotalsOrEmpty: async () => ({}) },
     "next-intl/server": {
       getTranslations: async () => (key, values) =>
         values ? `${key}:${values.price}` : key
@@ -32,7 +34,7 @@ const loadCategory = (category, { priceFails = false } = {}) =>
     }
   })(resolve(src, `app/[locale]/${category}/page.tsx`));
 
-for (const category of ["hookah", "tobacco", "coal", "accessory"]) {
+for (const category of ["hookah", "tobacco", "coal", "accessory", "bong"]) {
   test(`${category} pages are their own canonical in both locales, never the site root`, async (t) => {
     const previous = process.env.NEXT_PUBLIC_BASE_URL;
     process.env.NEXT_PUBLIC_BASE_URL = BASE;

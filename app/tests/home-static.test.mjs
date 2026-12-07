@@ -129,7 +129,7 @@ test("every listing route fetches its first product page on the server", () => {
   const listingPages = localePages.filter((page) =>
     /<(BrandPage|ProductsPage)\b/.test(readFileSync(join(src, page), "utf8"))
   );
-  assert.equal(listingPages.length, 13);
+  assert.equal(listingPages.length, 16);
   for (const page of listingPages) {
     const source = readFileSync(join(src, page), "utf8");
     assert.match(source, /getInitialProductList\(/, page);
@@ -161,7 +161,7 @@ test("each listing route gives the server query and the component the same filte
       );
     }
   }
-  assert.equal(checked, 13);
+  assert.equal(checked, 16);
 });
 
 test("request headers are only read by API helpers", () => {

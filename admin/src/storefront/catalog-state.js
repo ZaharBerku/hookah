@@ -146,10 +146,7 @@ const setVisibility = async (trx, rows, visible, ms) => {
   }
 };
 
-/**
- * Records when a publication withdraws an identity or publishes it again. An identity seen for the
- * first time starts as visible without a change time.
- */
+// An identity seen for the first time starts as visible without a change time.
 const updateVisibility = async (strapi, trx, scope, ms) => {
   const columns = productColumns(strapi);
   let current;
@@ -418,11 +415,8 @@ const compact = (stored) => {
   if (!stored.floor || newest[1] > stored.floor[1]) stored.floor = newest;
 };
 
-/**
- * Records one storefront publication and returns its scope and the resulting state. It joins the
- * caller's transaction when there is one; publications are serialized by the state row's lock, and
- * product rows are only read.
- */
+// Joins the caller's transaction when there is one; publications are serialized by the state row's
+// lock, and product rows are only read.
 const publishCatalog = async (strapi, change) => {
   return strapi.db.transaction(async ({ trx }) => {
     let scope = normalizeChange(change);

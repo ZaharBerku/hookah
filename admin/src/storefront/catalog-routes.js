@@ -41,11 +41,8 @@ const readStateOnce = async (strapi, minimum) => {
     : readCatalogState(strapi);
 };
 
-/**
- * Content API routes for the storefront: the current publication state for catalog readers
- * (API tokens that can read products) and a publication entry point for the storefront's own
- * refresh route, authenticated with the shared refresh secret.
- */
+// The publication state for API tokens that can read products, and a publication entry point for
+// the storefront's refresh route, authenticated with the shared refresh secret.
 const registerStorefrontCatalogRoutes = (strapi) => {
   strapi.server.routes({
     type: "content-api",

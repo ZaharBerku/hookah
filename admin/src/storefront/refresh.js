@@ -131,10 +131,8 @@ const refreshStorefront = async (strapi, { reason, body } = {}) => {
   return result;
 };
 
-/**
- * Publishes catalog changes and redelivers pending publications until the storefront acknowledges
- * them. Changes that arrive during a pass merge into one follow-up that covers every caller.
- */
+// Redelivers pending publications until the storefront acknowledges them; changes that arrive
+// during a pass merge into one follow-up that covers every caller.
 const createStorefrontNotifier = ({
   publish,
   publishRecorded = async () => false,

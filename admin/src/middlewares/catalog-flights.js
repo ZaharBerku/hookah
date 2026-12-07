@@ -25,12 +25,8 @@ const captureResponse = (ctx) =>
     ? { body: ctx.body, type: ctx.response.get("content-type") }
     : null;
 
-/**
- * Identical storefront catalog reads for the same publication revision share one execution, so
- * concurrent fills from different storefront workers reach the database once. A read that finds no
- * finished shared answer runs normally, through the catalog admission queue. Publication state
- * reads, including their token check, have a small queue of their own.
- */
+// Identical catalog reads for one publication revision share one execution, so concurrent fills
+// reach the database once. Publication state reads have a small queue of their own.
 module.exports = () => {
   const flights = new Map();
   const stateReads = createReadQueue({ maxActive: 2, maxWaiting: 16, waitMs: 1000 });

@@ -488,10 +488,8 @@ const reason = (error) =>
     .split(" - ")
     .at(-1);
 
-/**
- * One attempt to create or repair the route table and the triggers that keep it current, then to
- * correct any route that differs from the catalog. A failure keeps the previous routes.
- */
+// One attempt to create or repair the route table and its triggers, then to correct routes that
+// differ from the catalog. A failure keeps the previous routes.
 const installProductRoutes = async (strapi) => {
   if (!isPostgres(strapi)) return true;
   try {
@@ -685,11 +683,8 @@ const catalogRoute = async (strapi, locale, compositeId, number) => {
   });
 };
 
-/**
- * Both identities of a URL segment in one locale, read from one snapshot: the product with exactly
- * that composite ID, and the last composite ID in column order whose UK number is the segment's.
- * `null` is a verified absence; a missing or outdated route table throws.
- */
+// Both identities of a segment from one snapshot: its exact composite ID and the last composite ID in
+// column order with its UK number. `null` is a verified absence; a missing or outdated table throws.
 const findProductRoute = async (strapi, { locale, compositeId }) => {
   const number = productNumber(compositeId);
   if (number === undefined || typeof locale !== "string") return { exact: null, byNumber: null };

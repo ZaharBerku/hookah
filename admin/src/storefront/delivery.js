@@ -92,10 +92,8 @@ const ensureStorefrontDelivery = async (strapi) => {
   });
 };
 
-/**
- * Records a storefront publication and keeps its scope until the storefront acknowledges it. Inside
- * an open transaction both join it, so they commit or roll back with the caller's writes.
- */
+// Keeps the publication's scope until the storefront acknowledges it; inside an open transaction
+// both commit or roll back with the caller's writes.
 const publishForDelivery = (strapi, change) =>
   transaction(strapi, async (trx) => {
     const published = await publishCatalog(strapi, change);

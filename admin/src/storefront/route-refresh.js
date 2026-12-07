@@ -8,6 +8,7 @@ const routeModels = new Set([
   "api::type.type",
   "api::subtype.subtype",
   "api::bong.bong",
+  "api::filter.filter",
 ]);
 const publications = new Set(["publish", "unpublish", "delete"]);
 

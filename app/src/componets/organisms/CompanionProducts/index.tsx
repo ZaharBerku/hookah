@@ -18,7 +18,7 @@ export async function CompanionProducts({
   exclude = []
 }: CompanionProductsProps) {
   const [loaded, excluded] = await Promise.all([
-    loadCompanionProducts(compositeId, locale),
+    loadCompanionProducts(compositeId, locale, { onPage: true }),
     exclude
   ]);
   const companions = selectCompanions(loaded, excluded);

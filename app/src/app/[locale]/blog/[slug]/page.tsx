@@ -3,6 +3,7 @@ import { unstable_setRequestLocale } from "next-intl/server";
 import { notFound } from "next/navigation";
 
 import { getArticle, listArticles, pickRelated } from "@/lib/articles";
+import { confirmCatalogRender } from "@/lib/catalogRead";
 import { replaceS3WithCDN } from "@/utils/helpers/replaceS3WithCDN";
 import { type Locale, requireLocale } from "@/utils/helpers/requireLocale";
 import { articleAlternates } from "@/utils/seo/articleAlternates";
@@ -26,6 +27,7 @@ export default async function BlogArticle({ params }: PageProps) {
   unstable_setRequestLocale(locale);
   const article = await resolveArticle(locale, params.slug);
   const articles = await listArticles(locale);
+  await confirmCatalogRender();
 
   return (
     <>

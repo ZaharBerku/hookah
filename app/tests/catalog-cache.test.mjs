@@ -4,6 +4,11 @@ import { readFileSync, readdirSync, statSync } from "node:fs";
 import { join, relative, sep } from "node:path";
 import { test } from "node:test";
 
+import {
+  createCatalogState,
+  createIncrementalCache,
+  withCatalogState
+} from "./support/catalog-state.mjs";
 import { appRequire, createLoader, src } from "./support/load-tsx.mjs";
 
 globalThis.AsyncLocalStorage ??= AsyncLocalStorage;
@@ -11,6 +16,7 @@ const { staticGenerationAsyncStorage } = appRequire(
   "next/dist/client/components/static-generation-async-storage.external"
 );
 const { gql } = appRequire("@apollo/client");
+const { print } = appRequire("graphql");
 
 const QUERY = gql`
   query Brands($locale: I18NLocaleCode, $slug: String) {
@@ -32,68 +38,63 @@ const GRAPHQL_ERROR = {
   errors: [{ message: "Internal server error" }]
 };
 
-const createIncrementalCache = () => {
-  const entries = new Map();
-  return {
-    entries,
-    isOnDemandRevalidate: false,
-    fetchCacheKey: async (key) => key,
-    get: async (key) => entries.get(key) ?? null,
-    set: async (key, value, ctx) => {
-      entries.set(key, { value, ctx, isStale: false });
-    },
-    markStale: () => {
-      for (const entry of entries.values()) entry.isStale = true;
-    },
-    invalidate: (tag) => {
-      for (const [key, entry] of entries) {
-        if (entry.ctx.tags.includes(tag)) entries.delete(key);
-      }
-    }
-  };
-};
-
 const setUp = () => {
   const incrementalCache = createIncrementalCache();
+  const catalog = createCatalogState();
   const calls = [];
   let answer = () => GOOD;
-  globalThis.fetch = async (url, init) => {
+  globalThis.fetch = withCatalogState(catalog, async (url, init) => {
     calls.push({ url, init, body: JSON.parse(init.body) });
-    const next = answer();
+    const next = answer(JSON.parse(init.body));
     if (next instanceof Error) throw next;
     return new Response(JSON.stringify(next), {
       status: 200,
       headers: { "content-type": "application/json" }
     });
-  };
-  const server = createLoader({
+  });
+  const load = createLoader({
     "@/utils/helpers": { getLocale: ({ locale }) => locale ?? "uk" }
-  })(join(src, "lib/server.tsx"));
-  const store = {
-    incrementalCache,
-    urlPathname: "/uk/tobacco",
-    isStaticGeneration: false,
-    nextFetchId: 1
-  };
-  const render = (callback) =>
-    staticGenerationAsyncStorage.run({ ...store }, async () => {
-      const renderStore = staticGenerationAsyncStorage.getStore();
+  });
+  const server = load(join(src, "lib/server.tsx"));
+  const state = load(join(src, "lib/catalogState.ts"));
+  const render = (callback, { isr = false } = {}) => {
+    const store = {
+      incrementalCache,
+      urlPathname: "/uk/tobacco",
+      isStaticGeneration: isr,
+      nextFetchId: 1
+    };
+    return staticGenerationAsyncStorage.run(store, async () => {
       const result = await callback();
-      await Promise.allSettled(
-        Object.values(renderStore.pendingRevalidates ?? {})
-      );
+      render.last = store;
       return result;
     });
+  };
   return {
     ...server,
+    load,
     calls,
+    catalog,
     incrementalCache,
     render,
+    // A refresh: the CMS records a publication and this worker learns of it.
+    publish: (change = { all: true }) => {
+      catalog.publish(change);
+      state.resetCatalogStateForTests();
+    },
     answerWith: (next) => {
       answer = next;
     }
   };
 };
+
+const dataKeys = (incrementalCache) =>
+  [...incrementalCache.entries.keys()]
+    .map((key) => JSON.parse(key))
+    .filter((key) => key[0] === "catalog-v4");
+
+// Answers are stored after the caller has its result.
+const settle = () => new Promise((resolve) => setTimeout(resolve, 20));
 
 const originalFetch = globalThis.fetch;
 const originalConsoleError = console.error;
@@ -102,25 +103,51 @@ test.afterEach(() => {
   console.error = originalConsoleError;
 });
 
-test("cachedQuery passes its abort signal to the catalog fetch", async () => {
-  const { cachedQuery, calls, render } = setUp();
-  const controller = new AbortController();
-  await render(() =>
-    cachedQuery({
-      query: QUERY,
-      variables: { slug: "signal" },
-      signal: controller.signal
-    })
-  );
-  assert.equal(calls.length, 1);
-  assert.ok(calls[0].init.signal);
-  assert.equal(calls[0].init.signal.aborted, false);
-  controller.abort();
-  assert.equal(calls[0].init.signal.aborted, true);
-});
+test(
+  "cachedQuery passes its abort signal to the catalog fetch",
+  { timeout: 5000 },
+  async () => {
+    const { cachedQuery, render } = setUp();
+    const answer = globalThis.fetch;
+    let started;
+    const fetched = new Promise((resolve) => {
+      started = resolve;
+    });
+    globalThis.fetch = (url, init) => {
+      if (!init?.body) return answer(url, init);
+      started(init.signal);
+      return new Promise((_, reject) =>
+        init.signal.addEventListener(
+          "abort",
+          () => reject(init.signal.reason),
+          {
+            once: true
+          }
+        )
+      );
+    };
+    const controller = new AbortController();
+    const read = render(() =>
+      cachedQuery({
+        query: QUERY,
+        variables: { slug: "signal" },
+        signal: controller.signal
+      })
+    );
+    const signal = await fetched;
+    assert.equal(signal.aborted, false);
+    controller.abort();
+    await assert.rejects(read);
+    await new Promise((resolve) => {
+      if (signal.aborted) resolve();
+      else signal.addEventListener("abort", resolve, { once: true });
+    });
+    assert.equal(signal.aborted, true);
+  }
+);
 
-test("catalog data is cached without a time limit per query and variables", async () => {
-  const { getCachedQuery, calls, incrementalCache, render } = setUp();
+test("catalog data is stored once per query and variables, stamped with its publication", async () => {
+  const { getCachedQuery, calls, catalog, incrementalCache, render } = setUp();
   const brands = () =>
     getCachedQuery({
       params: { locale: "uk" },
@@ -129,17 +156,32 @@ test("catalog data is cached without a time limit per query and variables", asyn
     });
 
   const first = await render(brands);
+  await settle();
   const second = await render(brands);
   assert.deepEqual(first.data, GOOD.data);
   assert.deepEqual(second.data, GOOD.data);
   assert.equal(calls.length, 1);
   assert.deepEqual(calls[0].body.variables, { locale: "uk", slug: "molfar" });
   assert.equal(calls[0].init.cache, "no-store");
+  const published = Date.parse(catalog.get().publishedAt);
+  assert.equal(
+    new Headers(calls[0].init.headers).get("x-catalog-revision"),
+    `1:${published}`
+  );
 
-  const [[key, { ctx }]] = [...incrementalCache.entries];
+  const [[key], [{ value, ctx }]] = [
+    dataKeys(incrementalCache),
+    [...incrementalCache.entries.values()].filter(({ value }) =>
+      value.data.body.startsWith('{"v":4')
+    )
+  ];
   assert.equal(ctx.revalidate, false);
-  assert.deepEqual(ctx.tags, ["strapi-catalog"]);
-  assert.match(key, /catalog-v\d+/);
+  assert.deepEqual(ctx.tags, []);
+  assert.deepEqual(key.slice(-2), [
+    print(QUERY),
+    JSON.stringify({ locale: "uk", slug: "molfar" })
+  ]);
+  assert.deepEqual(JSON.parse(value.data.body).publication, [1, published]);
 
   await render(() =>
     getCachedQuery({
@@ -151,11 +193,12 @@ test("catalog data is cached without a time limit per query and variables", asyn
   await render(() =>
     getCachedQuery({ params: { locale: "uk" }, query: OTHER_QUERY })
   );
+  await settle();
   assert.equal(calls.length, 3);
-  assert.equal(incrementalCache.entries.size, 3);
+  assert.equal(dataKeys(incrementalCache).length, 3);
 });
 
-test("a GraphQL error or a network failure is thrown and never cached", async () => {
+test("a GraphQL error, a missing collection or a network failure is thrown and never stored", async () => {
   const { cachedQuery, calls, incrementalCache, render, answerWith } = setUp();
   const brands = () => render(() => cachedQuery({ query: QUERY }));
 
@@ -163,31 +206,33 @@ test("a GraphQL error or a network failure is thrown and never cached", async ()
   await assert.rejects(brands);
   answerWith(() => ({ data: null }));
   await assert.rejects(brands);
+  answerWith(() => ({ data: { brands: null } }));
+  await assert.rejects(brands);
   answerWith(() => new TypeError("fetch failed"));
   await assert.rejects(brands);
-  assert.equal(incrementalCache.entries.size, 0);
+  await settle();
+  assert.equal(dataKeys(incrementalCache).length, 0);
 
   answerWith(() => GOOD);
   assert.deepEqual((await brands()).data, GOOD.data);
-  assert.equal(incrementalCache.entries.size, 1);
-  assert.equal(calls.length, 4);
+  await settle();
+  assert.equal(dataKeys(incrementalCache).length, 1);
+  assert.equal(calls.length, 5);
 });
 
-test("a stale entry keeps being served while Strapi fails", async () => {
+test("the previous publication's answer keeps being served while Strapi fails", async () => {
   console.error = () => {};
-  const { cachedQuery, calls, incrementalCache, render, answerWith } = setUp();
+  const { cachedQuery, calls, render, answerWith, publish } = setUp();
   const brands = () => render(() => cachedQuery({ query: QUERY }));
 
   await brands();
-  incrementalCache.markStale();
+  await settle();
+  publish();
   answerWith(() => GRAPHQL_ERROR);
   assert.deepEqual((await brands()).data, GOOD.data);
   answerWith(() => new TypeError("fetch failed"));
   assert.deepEqual((await brands()).data, GOOD.data);
-  assert.equal(calls.length, 3);
-
-  const [entry] = incrementalCache.entries.values();
-  assert.deepEqual(JSON.parse(entry.value.data.body), GOOD.data);
+  assert.equal(calls.length, 2);
 });
 
 const PRODUCT_PAGES = {
@@ -246,7 +291,7 @@ const setUpProductPage = (category) => {
       unstable_setRequestLocale: () => {}
     }
   })(join(src, PRODUCT_PAGES[category]));
-  const renders = (locale) => {
+  const renders = (locale, options) => {
     const args = {
       params: {
         locale,
@@ -256,29 +301,43 @@ const setUpProductPage = (category) => {
       }
     };
     return [page.generateMetadata, page.default].map(
-      (render) => () => context.render(() => render(args))
+      (render) => () => context.render(() => render(args), options)
     );
   };
   return { ...context, renders };
 };
 
-test("a missing product is cached as not found until the catalog is refreshed", async () => {
-  const { renders, answerWith, calls, incrementalCache } =
+test("a product id that never existed stores nothing, while a removed product is stored as missing", async () => {
+  const { renders, answerWith, calls, incrementalCache, publish } =
     setUpProductPage("tobacco");
   answerWith(() => NO_PRODUCTS);
   for (const render of [...renders("ru"), ...renders("ru")]) {
     await assert.rejects(render, isNotFound);
   }
   assert.equal(calls.length, 1);
+  assert.equal(dataKeys(incrementalCache).length, 0);
 
   answerWith(() =>
     calls.at(-1).body.operationName === WEIGHT_VARIANTS
       ? WEIGHT_GROUP
       : productAnswer("tobacco")
   );
-  for (const render of renders("ru")) await assert.rejects(render, isNotFound);
-  incrementalCache.invalidate("strapi-catalog");
+  publish({ products: [{ odId: 1, compositeId: "1-product" }] });
   for (const render of renders("ru")) await render();
+  await settle();
+  const stored = dataKeys(incrementalCache).length;
+  assert.ok(stored > 0);
+
+  publish({ products: [{ odId: 1, compositeId: "1-product" }] });
+  answerWith(() => NO_PRODUCTS);
+  for (const render of renders("ru", { isr: true })) {
+    await assert.rejects(render, isNotFound);
+  }
+  await settle();
+  assert.equal(dataKeys(incrementalCache).length, stored);
+  const missing = calls.length;
+  for (const render of renders("ru")) await assert.rejects(render, isNotFound);
+  assert.equal(calls.length, missing);
 });
 
 test("a product page fails without caching anything while Strapi is down", async () => {
@@ -294,20 +353,26 @@ test("a product page fails without caching anything while Strapi is down", async
         await assert.rejects(render, (error) => !isNotFound(error));
       }
     }
-    assert.equal(incrementalCache.entries.size, 0, category);
+    assert.equal(dataKeys(incrementalCache).length, 0, category);
     answerWith(() => productAnswer(category));
     for (const render of renders("uk")) await render();
   }
 });
 
-test("a stale product entry is still served while Strapi fails", async () => {
+test("after a publication the previous product is still served while Strapi fails, for a minute in a cached page", async () => {
   console.error = () => {};
-  const { renders, answerWith, incrementalCache } = setUpProductPage("hookah");
+  const { renders, answerWith, render, publish } = setUpProductPage("hookah");
   answerWith(() => productAnswer("hookah"));
-  for (const render of renders("uk")) await render();
-  incrementalCache.markStale();
+  for (const page of renders("uk")) await page();
+  await settle();
+  publish({ products: [{ odId: 1, compositeId: "1-product" }] });
   answerWith(() => new TypeError("fetch failed"));
-  for (const render of renders("uk")) await render();
+  for (const page of renders("uk")) await page();
+  for (const page of renders("uk", { isr: true })) {
+    await page();
+    assert.equal(render.last.revalidate, 60);
+    assert.ok(render.last.tags.includes("catalog:c:1-product"));
+  }
 });
 
 const WEIGHT_VARIANTS = "GetTobaccoBrandVariants";
@@ -355,10 +420,11 @@ test("a rejected weight variant query leaves the tobacco page as it was", async 
       : productAnswer("tobacco")
   );
   const after = await renderTobacco(renders("uk"));
+  await settle();
   assert.equal("weight" in after.jsonLd, false);
   assert.equal(after.page.data.attributes.compositeId, "1-product");
   assert.deepEqual(after.page.weightOptions, []);
-  assert.equal(incrementalCache.entries.size, 1);
+  assert.equal(dataKeys(incrementalCache).length, 1);
   assert.ok(
     calls.some(({ body }) => body.operationName === WEIGHT_VARIANTS),
     "the variant query was never sent"
@@ -385,7 +451,8 @@ test("a rejected weight variant query leaves the tobacco page as it was", async 
     value: 100,
     unitCode: "GRM"
   });
-  assert.equal(incrementalCache.entries.size, 2);
+  await settle();
+  assert.equal(dataKeys(incrementalCache).length, 2);
 });
 
 const walk = (dir) =>
@@ -449,48 +516,189 @@ const sourceFiles = walk(src)
   .map(rel);
 
 test("equal catalog data shares one key in every route and different data never does", async () => {
-  setUp();
+  const { cachedQuery, cachedCatalog, incrementalCache, render } = setUp();
   const keys = [];
-  const server = createLoader({
-    "@/utils/helpers": { getLocale: ({ locale }) => locale ?? "uk" },
-    "next/cache": {
-      unstable_cache: (cb, keyParts) => {
-        assert.equal(keyParts.length, 1);
-        keys.push(`${cb.toString()}-${keyParts.join(",")}`);
-        return cb;
-      }
-    }
-  })(join(src, "lib/server.tsx"));
-  const query = (variables) => server.cachedQuery({ query: QUERY, variables });
-  await query({ locale: "uk", slug: "molfar" });
-  await query({ locale: "uk", slug: "molfar" });
-  await query({ locale: "ru", slug: "molfar" });
-  await query({ locale: "uk", slug: "darkside" });
-  await server.cachedQuery({ query: OTHER_QUERY, variables: { locale: "uk" } });
-  await query({ locale: "uk" });
-  await server.cachedCatalog(["a,b"], async () => 1);
-  await server.cachedCatalog(["a", "b"], async () => 2);
-  await server.cachedCatalog(["list"], async () => 3);
-  await server.cachedCatalog(["list"], async () => 4);
+  const record = async (read) => {
+    const before = new Set(
+      dataKeys(incrementalCache).map((key) => JSON.stringify(key))
+    );
+    await render(read);
+    await settle();
+    const added = dataKeys(incrementalCache)
+      .map((key) => JSON.stringify(key))
+      .filter((key) => !before.has(key));
+    keys.push(added[0] ?? keys.at(-1));
+  };
+  const query = (variables) => () => cachedQuery({ query: QUERY, variables });
+  await record(query({ locale: "uk", slug: "molfar" }));
+  await record(query({ locale: "uk", slug: "molfar" }));
+  await record(query({ locale: "ru", slug: "molfar" }));
+  await record(query({ locale: "uk", slug: "darkside" }));
+  await record(() =>
+    cachedQuery({ query: OTHER_QUERY, variables: { locale: "uk" } })
+  );
+  await record(query({ locale: "uk" }));
+  await record(() => cachedCatalog(["a,b"], async () => 1));
+  await record(() => cachedCatalog(["a", "b"], async () => 2));
+  await record(() => cachedCatalog(["list"], async () => 3));
+  await record(() => cachedCatalog(["list"], async () => 4));
 
-  assert.ok(keys.every((key) => key.startsWith("strapi-catalog-")));
   assert.equal(keys[0], keys[1]);
   assert.equal(keys[8], keys[9]);
   const distinct = [0, 2, 3, 4, 5, 6, 7, 8].map((i) => keys[i]);
   assert.equal(new Set(distinct).size, distinct.length);
+  assert.equal(await render(() => cachedCatalog(["list"], async () => 5)), 3);
 });
 
-test("no Strapi data is cached with a time limit", () => {
-  const cacheUsers = sourceFiles.filter((file) =>
-    /\bunstable_cache\b/.test(read(file))
+test("lists for filters taken from the URL share a bounded set of slots and never answer for each other", async () => {
+  const { cachedQuery, calls, incrementalCache, render, answerWith } = setUp();
+  answerWith(({ variables }) => ({
+    data: { brands: [{ name: variables.slug }] }
+  }));
+  const filtered = (slug) =>
+    render(() =>
+      cachedQuery({
+        query: QUERY,
+        variables: { locale: "uk", slug },
+        projection: true
+      })
+    );
+  const slugs = Array.from({ length: 1500 }, (_, index) => `filter-${index}`);
+  for (const slug of slugs) await filtered(slug);
+  await settle();
+  const stored = dataKeys(incrementalCache).length;
+  assert.ok(stored <= 1024, `${stored} entries`);
+  const before = calls.length;
+  for (const slug of slugs) {
+    assert.deepEqual((await filtered(slug)).data.brands, [{ name: slug }]);
+  }
+  await settle();
+  assert.ok(calls.length - before >= slugs.length - stored);
+  assert.ok(dataKeys(incrementalCache).length <= 1024);
+  const repeat = calls.length;
+  assert.deepEqual((await filtered("filter-1499")).data.brands, [
+    { name: "filter-1499" }
+  ]);
+  assert.equal(calls.length, repeat);
+});
+
+test("facet counts are stored in the bounded list slots, not only in worker memory", async () => {
+  const { load, calls, incrementalCache, render, answerWith } = setUp();
+  answerWith(() => ({
+    data: {
+      productFacets: {
+        total: 3,
+        groups: [{ field: "numberOf.gt", counts: [{ value: 0, count: 3 }] }]
+      }
+    }
+  }));
+  const { loadFilterFacets } = load(join(src, "lib/filterFacets.ts"));
+  const request = {
+    locale: "uk",
+    filters: { category: { name: { eq: "hookah" } } },
+    groups: [{ field: "numberOf.gt", values: [0] }]
+  };
+  const facets = await render(() => loadFilterFacets(request));
+  assert.deepEqual(facets, { total: 3, counts: { "numberOf.gt": { 0: 3 } } });
+  await settle();
+  const stored = dataKeys(incrementalCache);
+  assert.equal(stored.length, 1);
+  assert.equal(stored[0].at(-2), "catalog-projection");
+  assert.equal(calls.length, 1);
+});
+
+test("a product page is tagged with every product its compatible parts and companions list", async () => {
+  const { load, render, answerWith } = setUp();
+  const row = (compositeId) => ({
+    name: compositeId,
+    fit: "fits",
+    inStock: true,
+    imageUrl: null,
+    compositeId,
+    category: "accessory",
+    brandSlug: "kaloud",
+    typeSlug: "bowls",
+    price: 100,
+    discount: null
+  });
+  answerWith(({ operationName }) =>
+    operationName === "GetCompatibleParts"
+      ? { data: { compatibleParts: [row("10-bowl"), row("11-hose")] } }
+      : { data: { companionProducts: [row("12-coal")] } }
   );
-  assert.deepEqual(cacheUsers, ["lib/server.tsx"]);
-  const server = read("lib/server.tsx");
-  assert.equal(server.match(/\bunstable_cache\(/g).length, 1);
-  assert.equal(server.match(/\bCACHE_OPTIONS\b/g).length, 2);
-  assert.match(
-    server,
-    /const CACHE_OPTIONS = \{ revalidate: false as const, tags: \[CATALOG_CACHE_TAG\] \};/
+  const { loadCompatibleParts } = load(join(src, "lib/compatibleParts.ts"));
+  const { loadCompanionProducts } = load(join(src, "lib/companionProducts.ts"));
+  await render(
+    () =>
+      Promise.all([
+        loadCompatibleParts("1-hookah", "uk"),
+        loadCompanionProducts("1-hookah", "uk")
+      ]),
+    { isr: true }
+  );
+  for (const id of ["10-bowl", "11-hose", "12-coal"]) {
+    assert.ok(render.last.tags.includes(`catalog:c:${id}`), id);
+  }
+});
+
+test("a product page is tagged with its sold-out companions, so their return to stock replaces it", async () => {
+  const { load, render, answerWith, calls } = setUp();
+  const row = (compositeId, inStock) => ({
+    name: compositeId,
+    inStock,
+    imageUrl: null,
+    compositeId,
+    category: "accessory",
+    brandSlug: "kaloud",
+    typeSlug: "bowls",
+    price: 100,
+    discount: null
+  });
+  answerWith(() => ({
+    data: {
+      companionProducts: [row("12-coal", false), row("13-tongs", true)]
+    }
+  }));
+  const { loadCompanionProducts } = load(join(src, "lib/companionProducts.ts"));
+  const shown = await render(
+    () => loadCompanionProducts("1-hookah", "uk", { onPage: true }),
+    { isr: true }
+  );
+  assert.match(calls.at(-1).body.query, /includeSoldOut: true/);
+  assert.deepEqual(
+    shown.map(({ compositeId }) => compositeId),
+    ["13-tongs"]
+  );
+  for (const id of ["12-coal", "13-tongs"]) {
+    assert.ok(render.last.tags.includes(`catalog:c:${id}`), id);
+  }
+});
+
+test("catalog data is stored without a time limit and only by the catalog reader", () => {
+  assert.deepEqual(
+    sourceFiles.filter((file) =>
+      /\bunstable_cache\s*\(|import\s*\{[^}]*\bunstable_cache\b/.test(
+        read(file)
+      )
+    ),
+    []
+  );
+  assert.deepEqual(
+    sourceFiles.filter((file) =>
+      /\b(revalidateTag|revalidatePath)\b/.test(read(file))
+    ),
+    ["lib/pagePurge.ts"]
+  );
+  assert.deepEqual(
+    sourceFiles
+      .filter((file) => /incrementalCache|CatalogCache\b/.test(read(file)))
+      .sort(),
+    [
+      "lib/catalogPublish.ts",
+      "lib/catalogRead.ts",
+      "lib/catalogState.ts",
+      "lib/pagePurge.ts"
+    ]
   );
 
   for (const file of sourceFiles) {
@@ -512,6 +720,40 @@ test("no Strapi data is cached with a time limit", () => {
     read("app/sitemap.ts"),
     /export const dynamic = "force-dynamic";/
   );
+});
+
+test("every catalog fill names its publication and is never shared by Apollo across publications", () => {
+  const server = read("lib/server.tsx");
+  assert.match(server, /queryDeduplication: false/);
+  assert.match(server, /"x-catalog-revision": revision/);
+  assert.match(server, /uri: `\$\{STRAPI_URL\}\$\{CATALOG_GRAPHQL_PATH\}`/);
+  assert.equal(
+    server.match(/\bcatalogClient\s*\.(query|watchQuery)\(/g).length,
+    2
+  );
+  for (const call of server.match(
+    /catalogClient\s*\.(?:query|watchQuery)\(\{[^}]*\}/g
+  )) {
+    assert.match(call, /context/);
+  }
+});
+
+test("product pages read their product by locale and composite ID and answer 404 through the reader", () => {
+  for (const page of Object.values(PRODUCT_PAGES)) {
+    const source = read(page);
+    assert.match(
+      source,
+      /\.\.\.productReadSettings\(getLocale\(params\), params\.\w+Id\)/,
+      page
+    );
+    assert.match(source, /await confirmCatalogRender\(\);/, page);
+    assert.match(
+      source,
+      /return catalogNotFound\(`\$\{getLocale\(params\)\}:/,
+      page
+    );
+    assert.doesNotMatch(source, /\bnotFound\(\)/, page);
+  }
 });
 
 test("cart, checkout, search and the browser GraphQL proxy stay uncached", () => {
@@ -545,7 +787,7 @@ test("an unknown brand renders a 404 instead of crashing on empty data", () => {
   }
 });
 
-test("preview deployments refresh catalog snapshots without changing production cache keys", async (t) => {
+test("preview deployments keep their own catalog entries and production keys ignore the deployment", async (t) => {
   const previous = Object.fromEntries(
     ["VERCEL_ENV", "VERCEL_DEPLOYMENT_ID"].map((key) => [key, process.env[key]])
   );
@@ -555,41 +797,22 @@ test("preview deployments refresh catalog snapshots without changing production 
       else process.env[key] = value;
     }
   });
-  const entries = new Map();
-  const deployment = (environment, id) => {
+  const keysFor = async (environment, id) => {
     process.env.VERCEL_ENV = environment;
     process.env.VERCEL_DEPLOYMENT_ID = id;
-    return createLoader({
-      "next/cache": {
-        unstable_cache: (load, keyParts) => async () => {
-          const key = JSON.stringify(keyParts);
-          if (!entries.has(key)) entries.set(key, await load());
-          return entries.get(key);
-        }
-      },
-      "@/utils/helpers": { getLocale: ({ locale }) => locale ?? "uk" }
-    })(join(src, "lib/server.tsx"));
+    const { cachedCatalog, incrementalCache, render } = setUp();
+    await render(() =>
+      cachedCatalog(["products", "translations"], async () => id)
+    );
+    await settle();
+    return dataKeys(incrementalCache).map((key) => JSON.stringify(key));
   };
-
-  const snapshots = async (server, version) =>
-    Promise.all([
-      server.cachedCatalog(["products", "translations"], async () => version),
-      server.cachedCatalog(["articles", "uk"], async () => version)
-    ]);
-
-  const previousPreview = deployment("preview", "dpl_old");
-  assert.deepEqual(await snapshots(previousPreview, "old"), ["old", "old"]);
-  assert.deepEqual(await snapshots(previousPreview, "changed"), ["old", "old"]);
-
-  const nextPreview = deployment("preview", "dpl_new");
-  assert.deepEqual(await snapshots(nextPreview, "fresh"), ["fresh", "fresh"]);
-  assert.deepEqual(await snapshots(nextPreview, "changed"), ["fresh", "fresh"]);
-
-  const production = deployment("production", "dpl_production_old");
-  assert.deepEqual(await snapshots(production, "live"), ["live", "live"]);
-  const nextProduction = deployment("production", "dpl_production_new");
-  assert.deepEqual(await snapshots(nextProduction, "changed"), [
-    "live",
-    "live"
-  ]);
+  const [oldPreview] = await keysFor("preview", "dpl_old");
+  const [newPreview] = await keysFor("preview", "dpl_new");
+  const [oldProduction] = await keysFor("production", "dpl_production_old");
+  const [newProduction] = await keysFor("production", "dpl_production_new");
+  assert.notEqual(oldPreview, newPreview);
+  assert.match(oldPreview, /"preview","dpl_old"/);
+  assert.equal(oldProduction, newProduction);
+  assert.doesNotMatch(oldProduction, /dpl_/);
 });

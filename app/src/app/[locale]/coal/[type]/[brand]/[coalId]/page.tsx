@@ -5,10 +5,10 @@ import { CompatibleParts } from "@/componets/organisms/CompatibleParts";
 import { TobaccoProductPage } from "@/componets/pages/TobaccoProductPage";
 import { GET_TOBACCO_PRODUCT_BY_COMPOSITE_ID_QUERY } from "@/query/tobacco";
 import { getTranslations, unstable_setRequestLocale } from "next-intl/server";
-import { notFound } from "next/navigation";
 
+import { catalogNotFound, confirmCatalogRender } from "@/lib/catalogRead";
 import { loadCompatibleParts } from "@/lib/compatibleParts";
-import { getCachedQuery } from "@/lib/server";
+import { getCachedQuery, productReadSettings } from "@/lib/server";
 import { getLocale } from "@/utils/helpers";
 import { replaceS3WithCDN } from "@/utils/helpers/replaceS3WithCDN";
 import { withDescriptionHtml } from "@/utils/markdown";
@@ -27,12 +27,15 @@ async function getCoalProduct(params: ProductParams) {
     query: GET_TOBACCO_PRODUCT_BY_COMPOSITE_ID_QUERY,
     variables: {
       compositeId: params.coalId
-    }
+    },
+    ...productReadSettings(getLocale(params), params.coalId)
   });
 
   const entry = data?.products?.data?.at(0);
   const path = getProductPath(entry?.attributes);
-  if (path?.[0] !== "coal") notFound();
+  if (path?.[0] !== "coal") {
+    return catalogNotFound(`${getLocale(params)}:${params.coalId}`);
+  }
 
   return { entry, loading, path };
 }
@@ -73,9 +76,10 @@ export default async function CoalProduct({
     url: productUrl
   });
 
-  const compatibleIds = loadCompatibleParts(product.compositeId, locale).then(
-    (parts) => parts.map((part) => part.compositeId)
-  );
+  const compatibleIds = loadCompatibleParts(product.compositeId, locale, {
+    onPage: true
+  }).then((parts) => parts.map((part) => part.compositeId));
+  await confirmCatalogRender();
   return (
     <>
       <Head structuredData={jsonLd} />
@@ -118,6 +122,7 @@ export async function generateMetadata({ params }: { params: ProductParams }) {
     locale,
     namespace: "Coal.Product.Metadata"
   });
+  await confirmCatalogRender();
   return {
     title: t("title", { name: product.name }),
     description: productMetaDescription(

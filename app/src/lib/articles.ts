@@ -5,9 +5,9 @@ import {
 } from "@/query/article";
 import { type DocumentNode, print } from "graphql";
 
-import { markDegradedRender } from "@/lib/degradedRender";
+import { LISTS_PAGE_TAG, markCatalogDegraded } from "@/lib/catalogRead";
 import { cachedCatalog, fetchCatalogData, getCachedQuery } from "@/lib/server";
-import { withTimeout } from "@/lib/withTimeout";
+import { withReadDeadline } from "@/lib/withTimeout";
 import { isArticleSlug } from "@/utils/seo/articleRoute";
 import type {
   Article,
@@ -32,24 +32,23 @@ const fetchList = async <T>(
   query: DocumentNode,
   variables: Record<string, unknown>,
   limit: number,
-  signal?: AbortSignal
+  signal?: AbortSignal,
+  pageTimeoutMs?: number
 ): Promise<T[]> => {
   const pageSize = Math.min(PAGE_SIZE, limit);
   const rows: T[] = [];
   let pagination: ArticlePage<T>["meta"]["pagination"] | undefined;
 
   for (let page = 1; ; page++) {
-    const response = fetchCatalogData(
-      query,
-      { ...variables, page, pageSize },
-      signal
-    );
-    const { articles } = (await (signal
-      ? response
-      : withTimeout(
-          response,
-          PAGE_TIMEOUT_MS,
-          `Strapi did not answer article list page ${page}`
+    const read = (pageSignal?: AbortSignal) =>
+      fetchCatalogData(query, { ...variables, page, pageSize }, pageSignal);
+    const { articles } = (await (pageTimeoutMs === undefined
+      ? read(signal)
+      : withReadDeadline(
+          read,
+          pageTimeoutMs,
+          `Strapi did not answer article list page ${page}`,
+          signal
         ))) as { articles: ArticlePage<T> };
     const current = articles.meta.pagination;
     if (
@@ -82,13 +81,16 @@ const fetchList = async <T>(
 const list = <T>(
   query: DocumentNode,
   variables: Record<string, unknown>,
-  limit = Infinity
+  limit = Infinity,
+  parent?: AbortSignal
 ) =>
   limit <= 0
     ? Promise.resolve<T[]>([])
     : cachedCatalog(
         [print(query), JSON.stringify(variables), String(limit)],
-        () => fetchList<T>(query, variables, limit)
+        (signal) =>
+          fetchList<T>(query, variables, limit, signal, PAGE_TIMEOUT_MS),
+        { scopes: [], signal: parent }
       );
 
 export const fetchArticleSitemap = (
@@ -107,7 +109,7 @@ const safeList = async <T>(load: () => Promise<T[]>): Promise<T[]> => {
     return await load();
   } catch (error) {
     console.error("Failed to load articles from Strapi", error);
-    markDegradedRender();
+    markCatalogDegraded();
     return [];
   }
 };
@@ -128,9 +130,15 @@ export const listArticlesSafe = (
 ): Promise<ArticleCard[]> => safeList(() => listArticles(locale, options));
 
 export const listArticleSitemap = (
-  locale: ArticleLocale
+  locale: ArticleLocale,
+  signal?: AbortSignal
 ): Promise<ArticleSitemapRow[]> =>
-  list<ArticleSitemapRow>(GET_ARTICLE_SITEMAP_QUERY, { locale });
+  list<ArticleSitemapRow>(
+    GET_ARTICLE_SITEMAP_QUERY,
+    { locale },
+    Infinity,
+    signal
+  );
 
 export const listArticleSitemapSafe = (
   locale: ArticleLocale
@@ -157,7 +165,8 @@ export const getArticle = async (
   const { data } = await getCachedQuery({
     params: { locale },
     query: GET_ARTICLE_BY_SLUG_QUERY,
-    variables: { slug }
+    variables: { slug },
+    pageTags: [LISTS_PAGE_TAG]
   });
   const article: Article | undefined = data.articles.data[0]?.attributes;
   if (!article) return null;
@@ -176,12 +185,13 @@ export type OtherLocaleArticle =
 // For a slug already missing in `locale`: it may be the other locale's slug.
 export const findArticleInOtherLocale = async (
   locale: ArticleLocale,
-  slug: string
+  slug: string,
+  signal?: AbortSignal
 ): Promise<OtherLocaleArticle> => {
   if (!isArticleSlug(slug)) return { kind: "missing" };
-  const other = (await listArticleSitemap(locale === "uk" ? "ru" : "uk")).find(
-    (row) => row.slug === slug
-  );
+  const other = (
+    await listArticleSitemap(locale === "uk" ? "ru" : "uk", signal)
+  ).find((row) => row.slug === slug);
   if (!other) return { kind: "missing" };
   const sibling = other.localizations.find(
     (localization) => localization.locale === locale
@@ -193,13 +203,16 @@ export const findArticleInOtherLocale = async (
 
 export const findArticleRedirect = async (
   locale: ArticleLocale,
-  slug: string
+  slug: string,
+  signal?: AbortSignal
 ): Promise<string | null> => {
   if (!isArticleSlug(slug)) return null;
-  if ((await listArticleSitemap(locale)).some((row) => row.slug === slug)) {
+  if (
+    (await listArticleSitemap(locale, signal)).some((row) => row.slug === slug)
+  ) {
     return null;
   }
-  const other = await findArticleInOtherLocale(locale, slug);
+  const other = await findArticleInOtherLocale(locale, slug, signal);
   if (other.kind === "translation") return `/${locale}/blog/${other.slug}`;
   if (other.kind === "untranslated") return `/${locale}/blog`;
   return null;

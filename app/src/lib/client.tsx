@@ -8,15 +8,22 @@ import {
   NextSSRInMemoryCache,
   SSRMultipartLink
 } from "@apollo/experimental-nextjs-app-support/ssr";
+import { getOperationAST } from "graphql";
 import { PropsWithChildren } from "react";
 
+import { CATALOG_GRAPHQL_PATH, fetchCatalog } from "@/lib/catalogTransport";
 import { PUBLIC_GRAPHQL_PATH } from "@/lib/publicGraphql";
 
 function makeServerLink() {
   const STRAPI_URL = process.env.STRAPI_URL || "http://127.0.0.1:1337";
-  const httpLink = new HttpLink({
-    uri: `${STRAPI_URL}/graphql`
-  });
+  const httpLink = ApolloLink.split(
+    ({ query }) => getOperationAST(query)?.operation !== "mutation",
+    new HttpLink({
+      uri: `${STRAPI_URL}${CATALOG_GRAPHQL_PATH}`,
+      fetch: fetchCatalog
+    }),
+    new HttpLink({ uri: `${STRAPI_URL}/graphql` })
+  );
   const authLink = setContext((_, { headers }) => {
     const token = process.env.API_TOKEN;
     return {

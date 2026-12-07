@@ -4,10 +4,16 @@ import { CompanionProducts } from "@/componets/organisms/CompanionProducts";
 import { TobaccoProductPage } from "@/componets/pages/TobaccoProductPage";
 import { GET_TOBACCO_PRODUCT_BY_COMPOSITE_ID_QUERY } from "@/query/tobacco";
 import { getTranslations, unstable_setRequestLocale } from "next-intl/server";
-import { notFound } from "next/navigation";
 
 import { loadTobaccoBrandProducts } from "@/lib/catalogProducts";
-import { getCachedQuery } from "@/lib/server";
+import {
+  addPageTags,
+  catalogNotFound,
+  confirmCatalogRender,
+  groupPageTag,
+  markCatalogDegraded
+} from "@/lib/catalogRead";
+import { getCachedQuery, productReadSettings } from "@/lib/server";
 import { loadTobaccoWeights } from "@/utils/catalog/tobaccoWeight";
 import { getLocale } from "@/utils/helpers";
 import { replaceS3WithCDN } from "@/utils/helpers/replaceS3WithCDN";
@@ -40,12 +46,15 @@ export default async function TobaccoProduct({
     query: GET_TOBACCO_PRODUCT_BY_COMPOSITE_ID_QUERY,
     variables: {
       compositeId: params.tobaccoId
-    }
+    },
+    ...productReadSettings(getLocale(params), params.tobaccoId)
   });
 
   const product = data?.products?.data?.[0]?.attributes;
   const path = getProductPath(product);
-  if (path?.[0] !== "tobacco") notFound();
+  if (path?.[0] !== "tobacco") {
+    return catalogNotFound(`${getLocale(params)}:${params.tobaccoId}`);
+  }
   const imageUrl = replaceS3WithCDN(
     product.previewImage?.data?.attributes?.url
   );
@@ -55,8 +64,12 @@ export default async function TobaccoProduct({
   const { weight, options: weightOptions } = await loadTobaccoWeights({
     brand: slugBrand,
     compositeId: product.compositeId,
-    fetchVariants: (brand) => loadTobaccoBrandProducts(locale, brand)
+    fetchVariants: (brand, signal) =>
+      loadTobaccoBrandProducts(locale, brand, signal),
+    onUnavailable: markCatalogDegraded
   });
+  // The weight options come from the brand's tobacco products, so their publications replace this page.
+  addPageTags([groupPageTag(`tobacco:${slugBrand}`)]);
   const jsonLd = buildProductJsonLd({
     product,
     locale,
@@ -71,6 +84,7 @@ export default async function TobaccoProduct({
     weight
   });
 
+  await confirmCatalogRender();
   return (
     <>
       <Head structuredData={jsonLd} />
@@ -107,11 +121,14 @@ export async function generateMetadata({
     query: GET_TOBACCO_PRODUCT_BY_COMPOSITE_ID_QUERY,
     variables: {
       compositeId: params.tobaccoId
-    }
+    },
+    ...productReadSettings(getLocale(params), params.tobaccoId)
   });
   const product = data?.products?.data?.[0]?.attributes;
   const path = getProductPath(product);
-  if (path?.[0] !== "tobacco") notFound();
+  if (path?.[0] !== "tobacco") {
+    return catalogNotFound(`${getLocale(params)}:${params.tobaccoId}`);
+  }
   const image = replaceS3WithCDN(product.previewImage?.data?.attributes?.url);
   const alternates = buildAlternates(locale, path);
   const t = await getTranslations({
@@ -119,6 +136,7 @@ export async function generateMetadata({
     namespace: "Tobacco.Product.Metadata"
   });
 
+  await confirmCatalogRender();
   return {
     title: t("title", { name: product.name }),
     description: productMetaDescription(

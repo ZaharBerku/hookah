@@ -17,6 +17,7 @@ import {
 import { DocumentNode, parse, print, visit } from "graphql";
 
 import { isAllowedSortOrder } from "@/utils/catalog/sort";
+import { MAX_ORDER_ITEMS } from "@/utils/helpers/stock";
 
 type Variables = Record<string, unknown>;
 
@@ -59,6 +60,7 @@ const validateRange = (variables: Variables) =>
 type AllowedOperation = {
   document: DocumentNode;
   validate?: (variables: Variables) => boolean;
+  checkoutRead?: (variables: unknown) => boolean;
   rateLimited?: boolean;
 };
 
@@ -71,11 +73,28 @@ const ALLOWED_OPERATIONS: AllowedOperation[] = [
   { document: GET_FILTER_QUERY },
   { document: SEARCH_PRODUCTS_QUERY },
   { document: GET_ALL_PRODUCTS_BY_NAME_QUERY },
-  { document: GET_PRODUCTS_BY_COMPOSITE_ID_QUERY },
+  {
+    document: GET_PRODUCTS_BY_COMPOSITE_ID_QUERY,
+    checkoutRead: (variables) =>
+      isPlainObject(variables) &&
+      (variables.locale === "uk" || variables.locale === "ru") &&
+      Array.isArray(variables.compositeIds) &&
+      variables.compositeIds.length <= MAX_ORDER_ITEMS &&
+      variables.compositeIds.every(
+        (id) => typeof id === "string" && id.length > 0 && id.length <= 200
+      )
+  },
   { document: GET_ACCESSORY_BY_PRODUCT_OD_ID_QUERY },
   { document: GET_BONG_BY_PRODUCT_OD_ID_QUERY },
   { document: GET_HOOKAHS_BY_PRODUCT_OD_ID_QUERY },
-  { document: CHECK_PROMOCODE },
+  {
+    document: CHECK_PROMOCODE,
+    checkoutRead: (variables) =>
+      isPlainObject(variables) &&
+      typeof variables.name === "string" &&
+      variables.name.length > 0 &&
+      variables.name.length <= 100
+  },
   {
     document: CHANGE_LIKES_MUTATION,
     validate: validateLikeDelta,

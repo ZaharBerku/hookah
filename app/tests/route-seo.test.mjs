@@ -61,6 +61,7 @@ const load = (file, mocks = {}) => {
 };
 
 const requests = (products) => ({
+  productReadSettings: () => ({}),
   getCachedQuery: async ({ variables }) => ({
     data: {
       products: {

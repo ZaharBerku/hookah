@@ -1,18 +1,18 @@
 const CATEGORIES = ["hookah", "tobacco", "coal", "accessory"];
-const BRAND_FIELD = "brand.slug.in";
+export const BRAND_FIELD = "brand.slug.in";
 
 export interface FilterBrand {
   name: string;
   slug: string;
 }
 
-interface FilterOption {
+export interface FilterOption {
   label: string;
   value: unknown;
   [key: string]: unknown;
 }
 
-interface FilterGroup {
+export interface FilterGroup {
   generalName?: string;
   data?: FilterOption[];
   [key: string]: unknown;
@@ -25,11 +25,12 @@ export const filterPageCategory = (page: string) => {
 
 // Brands are taken from the products of the category, because a brand's own
 // categories do not always match where its products are listed.
-export const brandFiltersForPage = (page: string) => {
+export const brandFiltersForPage = (page: string, type?: string | null) => {
   const category = filterPageCategory(page);
   return {
     products: {
-      category: { name: category ? { eq: category } : { in: CATEGORIES } }
+      category: { name: category ? { eq: category } : { in: CATEGORIES } },
+      ...(type ? { type: { slugType: { eq: type } } } : {})
     }
   };
 };

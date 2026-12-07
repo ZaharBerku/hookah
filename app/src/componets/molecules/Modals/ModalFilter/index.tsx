@@ -38,6 +38,7 @@ const ModalFilter: FC<ModalFilterProps> = ({ open, onClose, data }) => {
       <Modal.Body>
         <Filter
           fetchFilterProduct={data.fetchFilterProduct}
+          scope={data.scope}
           className="!h-[calc(100dvh-70px)]"
         />
       </Modal.Body>

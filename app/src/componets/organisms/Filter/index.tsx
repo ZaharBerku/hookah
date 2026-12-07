@@ -25,13 +25,24 @@ import toast from "react-hot-toast";
 
 import { useGetAllSearchParams, useStores } from "@/hooks";
 import { useDialogFocus } from "@/hooks/useDialogFocus";
+import { useFilterFacets } from "@/hooks/useFilterFacets";
 import { FilterUrlSyncContext } from "@/hooks/useFilterUrlSync";
+import { useMediaQuery } from "@/hooks/useMediaQuery";
 import { useSheetDrag } from "@/hooks/useSheetDrag";
+import type { FacetRequest } from "@/lib/filterFacets";
+import { brandFiltersForPage } from "@/utils/catalog/filterBrands";
 import {
-  brandFiltersForPage,
-  withBrandOptions
-} from "@/utils/catalog/filterBrands";
+  FilterScope,
+  FilterToggle,
+  TOGGLE_VALUE,
+  applyFacetCounts,
+  facetFilters,
+  facetRequestGroups,
+  filterToggles,
+  pageFilterGroups
+} from "@/utils/catalog/filterFacets";
 import {
+  ListFilters,
   parseFilterParams,
   sameFilters,
   withFilterParams
@@ -42,6 +53,7 @@ import { FilterSkeleton } from "./FilterSkeleton";
 
 interface FilterProps {
   fetchFilterProduct: any;
+  scope?: FilterScope;
   defaultPageFilter?: string;
   onClose?: () => void;
   className?: string;
@@ -136,11 +148,48 @@ const DropDownFilter = ({ data }: any) => {
   );
 };
 
-const FilterForm = ({ data, isMobile, initialValues, open, onApply }: any) => {
+interface FilterFormProps {
+  groups: any[];
+  toggles: readonly FilterToggle[];
+  scope: FilterScope;
+  locale: FacetRequest["locale"];
+  countsActive: boolean;
+  isMobile?: boolean;
+  initialValues: ListFilters;
+  open?: boolean;
+  onApply: (values: FormikValues) => void;
+}
+
+const appliedValues = (values: FormikValues): ListFilters =>
+  parseFilterParams(withFilterParams("", values));
+
+const FilterForm = ({
+  groups,
+  toggles,
+  scope,
+  locale,
+  countsActive,
+  isMobile,
+  initialValues,
+  open,
+  onApply
+}: FilterFormProps) => {
   const t = useTranslations("Filter");
   const isFirstMount = useRef(false);
   const { values, submitForm, isSubmitting, dirty, resetForm } =
-    useFormikContext();
+    useFormikContext<FormikValues>();
+  const applied = appliedValues(values);
+  const { facets, stale } = useFilterFacets(
+    countsActive
+      ? {
+          locale,
+          filters: facetFilters(scope, applied),
+          groups: facetRequestGroups(groups, toggles)
+        }
+      : null
+  );
+  const counts = facets?.counts ?? null;
+  const data = applyFacetCounts(groups, counts, applied, stale);
 
   const handleResetForm = () => {
     resetForm({ values: {} });
@@ -167,8 +216,26 @@ const FilterForm = ({ data, isMobile, initialValues, open, onApply }: any) => {
     <Form className="flex flex-col flex-1">
       <div className="flex-1 relative">
         <div className="flex flex-col gap-5 px-6 py-5 overflow-auto overscroll-contain max-h-full absolute inset-0">
-          {data.map((item: any, index: number) => {
-            return <DropDownFilter key={index} data={item} />;
+          {toggles.length > 0 && (
+            <div className="flex flex-col gap-1">
+              {toggles.map(({ key, field }) => (
+                <ComponentsFilter.Toggle
+                  key={key}
+                  name={field}
+                  label={t(`toggles.${key}`)}
+                  count={counts?.[field]?.[String(TOGGLE_VALUE)]}
+                  countStale={stale}
+                />
+              ))}
+            </div>
+          )}
+          {data.map((item: any) => {
+            return (
+              <DropDownFilter
+                key={`${item.generalName}-${item.label}`}
+                data={item}
+              />
+            );
           })}
         </div>
       </div>
@@ -184,8 +251,11 @@ const FilterForm = ({ data, isMobile, initialValues, open, onApply }: any) => {
   );
 };
 
+const NO_SCOPE: FilterScope = {};
+
 const Filter: FC<FilterProps> = ({
   fetchFilterProduct,
+  scope = NO_SCOPE,
   defaultPageFilter,
   className,
   onClose,
@@ -206,12 +276,18 @@ const Filter: FC<FilterProps> = ({
     variables: {
       locale: localization.locale,
       page,
-      brandFilters: brandFiltersForPage(page)
+      brandFilters: brandFiltersForPage(page, scope.type)
     },
     errorPolicy: "all"
   });
   const storedFilter = data?.filters?.data?.at(0)?.attributes?.filter;
   const drawerOpen = Boolean(isDrawer && open && storedFilter);
+  const isDesktop = useMediaQuery("(min-width: 768px)");
+  const countsActive = isDesktopFilter
+    ? isDesktop
+    : isMobile
+      ? Boolean(open)
+      : true;
   useDialogFocus(drawerRef, drawerOpen, onClose);
   useSheetDrag(drawerRef, drawerOpen, isDrawer, onClose);
 
@@ -263,9 +339,11 @@ const Filter: FC<FilterProps> = ({
     return null;
   }
 
-  const currentFilter = withBrandOptions(
+  const groups = pageFilterGroups(
     storedFilter,
-    data?.brands?.data?.map(({ attributes }: any) => attributes)
+    data?.brands?.data?.map(({ attributes }: any) => attributes),
+    scope,
+    t("brand")
   );
 
   return (
@@ -317,7 +395,11 @@ const Filter: FC<FilterProps> = ({
         <FilterUrlSyncContext.Provider value={!isMobile}>
           <Formik initialValues={initialValues} onSubmit={handleSubmit}>
             <FilterForm
-              data={currentFilter}
+              groups={groups}
+              toggles={filterToggles(scope)}
+              scope={scope}
+              locale={localization.locale as FacetRequest["locale"]}
+              countsActive={countsActive}
               isMobile={isMobile}
               initialValues={initialValues}
               open={open}

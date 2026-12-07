@@ -85,7 +85,7 @@ test("repeated search params use the last value and empty ones are skipped", asy
     locale: "uk",
     searchParams: { likes: ["1", "2"], slug: undefined }
   });
-  assert.deepEqual(calls[0].variables.filters.likes, [2]);
+  assert.deepEqual(calls[0].variables.filters.likes, 2);
   assert.equal("slug" in calls[0].variables.filters, false);
 });
 

@@ -6,18 +6,22 @@ import clsx from "clsx";
 import { useTranslations } from "next-intl";
 import { FC, useState, useEffect, useRef } from "react";
 
+import type { FilterScope } from "@/utils/catalog/filterFacets";
+
 import { Filter } from "../Filter";
 
 interface StickyFilterBarProps {
   fetchFilterProduct: any;
   defaultPageFilter?: string;
   sortable?: boolean;
+  scope?: FilterScope;
 }
 
 const StickyFilterBar: FC<StickyFilterBarProps> = ({
   fetchFilterProduct,
   defaultPageFilter,
-  sortable
+  sortable,
+  scope
 }) => {
   const t = useTranslations("Filter");
   const [open, setOpen] = useState(false);
@@ -86,6 +90,7 @@ const StickyFilterBar: FC<StickyFilterBarProps> = ({
         <Filter
           fetchFilterProduct={fetchFilterProduct}
           defaultPageFilter={defaultPageFilter}
+          scope={scope}
           className={clsx(
             "!fixed !inset-x-0 !bottom-0 !top-auto z-[1000] !h-[90dvh] rounded-b-none transition-transform duration-300 motion-reduce:transition-none",
             open ? "translate-y-0" : "translate-y-full"

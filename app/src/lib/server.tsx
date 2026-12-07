@@ -82,14 +82,16 @@ const catalogCache = <T,>(key: string[], load: () => Promise<T>) =>
 // unstable_cache stores only resolved values, so a failed request is never cached.
 export const cachedQuery = async ({
   query,
-  variables = {}
+  variables = {},
+  signal
 }: {
   query: DocumentNode;
   variables?: Record<string, unknown>;
+  signal?: AbortSignal;
 }) => {
   const data = await catalogCache(
     [print(query), JSON.stringify(variables)],
-    () => fetchCatalogData(query, variables)
+    () => fetchCatalogData(query, variables, signal)
   );
   return { data, loading: false };
 };

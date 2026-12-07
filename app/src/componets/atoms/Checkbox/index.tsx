@@ -1,11 +1,22 @@
+import { FacetCount } from "@/componets/atoms/FacetCount";
 import clsx from "clsx";
 import { ComponentProps, FC } from "react";
 
 interface CheckboxProps extends ComponentProps<"input"> {
   label?: string;
+  count?: number;
+  countLabel?: string;
+  countStale?: boolean;
 }
 
-const Checkbox: FC<CheckboxProps> = ({ label, className, ...props }) => {
+const Checkbox: FC<CheckboxProps> = ({
+  label,
+  count,
+  countLabel,
+  countStale,
+  className,
+  ...props
+}) => {
   return (
     <div className="flex gap-2 items-center">
       <label className="cursor-pointer flex gap-2 items-center text-base text-black text-opacity-60">
@@ -25,6 +36,9 @@ const Checkbox: FC<CheckboxProps> = ({ label, className, ...props }) => {
           )}
         ></span>
         {label}
+        {count !== undefined && (
+          <FacetCount count={count} label={countLabel} stale={countStale} />
+        )}
       </label>
     </div>
   );

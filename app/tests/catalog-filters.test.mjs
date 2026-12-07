@@ -9,6 +9,9 @@ import { createLoader, src } from "./support/load-tsx.mjs";
 const {
   FILTER_FIELDS,
   buildListFilters,
+  isListField,
+  isOptionChecked,
+  toggleOption,
   listKey,
   parseFilterParams,
   sameFilters,
@@ -32,7 +35,7 @@ test("dotted keys nest and comma separated values become typed lists", () => {
       ["numberOf.gt", "true"],
       ["name", " x "]
     ]),
-    { price: { between: [100, 500] }, numberOf: { gt: [true] }, name: ["x"] }
+    { price: { between: [100, 500] }, numberOf: { gt: true }, name: "x" }
   );
 });
 
@@ -42,11 +45,11 @@ test("the last duplicate key wins and empty input gives no filters", () => {
       ["likes", "1"],
       ["likes", "2"]
     ]),
-    { likes: [2] }
+    { likes: 2 }
   );
   assert.deepEqual(parseFilterParams([]), {});
   assert.deepEqual(parseFilterParams(new URLSearchParams("slug=false")), {
-    slug: [false]
+    slug: false
   });
 });
 
@@ -206,4 +209,99 @@ test("filters compare equal regardless of key order", () => {
     false
   );
   assert.equal(sameFilters({}, {}), true);
+});
+
+test("comparison operators take one value and list operators keep lists", () => {
+  assert.deepEqual(
+    parseFilterParams([
+      ["numberOf.gt", "0"],
+      ["discount.gt", "0"],
+      ["brand.slug.in", "a"],
+      ["price.between", "1,2"]
+    ]),
+    {
+      numberOf: { gt: 0 },
+      discount: { gt: 0 },
+      brand: { slug: { in: ["a"] } },
+      price: { between: [1, 2] }
+    }
+  );
+  assert.deepEqual(
+    parseFilterParams([
+      ["brand.slug.notIn", "a"],
+      ["numberOf.gte", "1,5"]
+    ]),
+    { brand: { slug: { notIn: ["a"] } }, numberOf: { gte: 5 } }
+  );
+});
+
+test("toggles round-trip through the URL", () => {
+  const toggles = { numberOf: { gt: 0 }, discount: { gt: 0 } };
+  const params = withFilterParams("?page=2", toggles);
+  assert.deepEqual(Object.fromEntries(params), {
+    "numberOf.gt": "0",
+    "discount.gt": "0"
+  });
+  assert.deepEqual(parseFilterParams(params), toggles);
+  const { canonicalListPage } = createLoader({
+    "@/lib/server": { cachedQuery: async () => ({ data: {} }) }
+  })(resolve(src, "lib/productList.ts"));
+  assert.equal(
+    canonicalListPage({ page: "2", "numberOf.gt": "0", "discount.gt": "0" }),
+    1
+  );
+});
+
+test("a checkbox on a non-list operator keeps one choice", () => {
+  const name = "currentProduct.hookah.material.containsi";
+  assert.equal(isListField(name), false);
+  let value = toggleOption(name, undefined, "steel");
+  assert.equal(value, "steel");
+  value = toggleOption(name, value, "wood");
+  assert.equal(value, "wood");
+  assert.equal(isOptionChecked(name, value, "wood"), true);
+  assert.equal(isOptionChecked(name, value, "steel"), false);
+  assert.equal(isOptionChecked(name, "wood", "w"), false);
+  assert.equal(toggleOption(name, value, "wood"), undefined);
+
+  const params = withFilterParams("", {
+    currentProduct: { hookah: { material: { containsi: value } } }
+  });
+  assert.deepEqual(Object.fromEntries(params), { [name]: "wood" });
+  const parsed = parseFilterParams(params);
+  assert.equal(parsed.currentProduct.hookah.material.containsi, "wood");
+  assert.equal(
+    isOptionChecked(
+      name,
+      parsed.currentProduct.hookah.material.containsi,
+      "wood"
+    ),
+    true
+  );
+  assert.equal(toggleOption(name, ["steel", "wood"], "steel"), "steel");
+  assert.equal(isOptionChecked(name, ["steel", "wood"], "wood"), true);
+});
+
+test("a checkbox on a list operator stays multi-select", () => {
+  const name = "brand.slug.in";
+  assert.equal(isListField(name), true);
+  let value = toggleOption(name, undefined, "a");
+  assert.deepEqual(value, ["a"]);
+  value = toggleOption(name, value, "b");
+  assert.deepEqual(value, ["a", "b"]);
+  assert.equal(isOptionChecked(name, value, "a"), true);
+  assert.deepEqual(toggleOption(name, value, "a"), ["b"]);
+  assert.equal(toggleOption(name, ["b"], "b"), undefined);
+  assert.deepEqual(toggleOption(name, "a", "b"), ["a", "b"]);
+  assert.equal(isOptionChecked(name, "ab", "a"), false);
+  assert.deepEqual(
+    toggleOption("currentProduct.coal.size.in", [25], "25"),
+    undefined
+  );
+  assert.deepEqual(
+    Object.fromEntries(
+      withFilterParams("", { brand: { slug: { in: value } } })
+    ),
+    { "brand.slug.in": "a,b" }
+  );
 });

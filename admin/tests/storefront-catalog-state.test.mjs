@@ -291,9 +291,13 @@ describe("storefront publication state in PostgreSQL", { skip: SKIP_REASON }, ()
   test("a product published and withdrawn between publications is still recorded as withdrawn", async () => {
     const product = await f.createProduct({ name: "Brief", ruName: "Краткий" });
     await strapi.db.settleTransactionHooks();
+    const before = await readCatalogState(strapi);
     await strapi.documents(PRODUCT_UID).unpublish({ documentId: product.documentId, locale: "uk" });
     const { state } = await publishCatalog(strapi, { all: true });
-    assert.deepEqual(state.visibility[`uk:${product.compositeId}`], [msOf(state), 0]);
+    // The withdrawal also publishes on its own, so that publication may record it first.
+    const [changedMs, visible] = state.visibility[`uk:${product.compositeId}`];
+    assert.equal(visible, 0);
+    assert.ok(changedMs > msOf(before) && changedMs <= msOf(state), `${changedMs}`);
     assert.equal(state.visibility[`ru:${product.compositeId}`], undefined);
   });
 

@@ -140,6 +140,28 @@ describe("subtypes on PostgreSQL", { skip: SKIP_REASON }, () => {
     assert.deepEqual(data.subtypes_connection.nodes.map((node) => node.name), ["Глиняные"]);
   });
 
+  test("a subtype logo is exposed in every locale", async () => {
+    const logo = await createTestImage(strapi, "bowl-clay.svg");
+    await strapi.documents(SUBTYPE).update({
+      documentId: subtypes.hlyniani,
+      locale: "uk",
+      status: "published",
+      data: { logo: logo.id },
+    });
+    for (const locale of ["uk", "ru"]) {
+      const data = await graphql(
+        `query($locale: I18NLocaleCode!, $filters: SubtypeFiltersInput) {
+          subtypes_connection(locale: $locale, filters: $filters) { nodes { slug logo { data { attributes { url } } } } }
+        }`,
+        { locale, filters: { slug: { eq: "hlyniani" } } }
+      );
+      assert.deepEqual(
+        data.subtypes_connection.nodes.map((node) => node.logo?.data?.attributes?.url),
+        ["/uploads/bowl-clay.svg"]
+      );
+    }
+  });
+
   test("publishing a subtype refreshes the storefront once", async () => {
     const documents = strapi.documents(SUBTYPE);
     const { documentId } = await expectRefresh(0, () =>

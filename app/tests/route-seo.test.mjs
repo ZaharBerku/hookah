@@ -17,6 +17,7 @@ const { Breadcrumb } = createLoader({
   "@/componets/atoms/Icon": { Icon: () => null }
 })(resolve(src, "componets/molecules/Breadcrumb/index.tsx"));
 const { createTranslator } = require("next-intl");
+const { print } = require("graphql");
 
 const relation = (attributes) => ({ data: { attributes } });
 const fixture = (category, type) => ({
@@ -72,9 +73,9 @@ const requests = (products) => ({
   })
 });
 
-const loadProduct = (category, products) =>
+const loadProduct = (category, products, realNamespaces = []) =>
   load(
-    `app/[locale]/${category}/${["accessory", "coal"].includes(category) ? "[type]/" : ""}[brand]/[${category}Id]/page.tsx`,
+    `app/[locale]/${category}/${["accessory", "coal", "bong"].includes(category) ? "[type]/" : ""}[brand]/[${category}Id]/page.tsx`,
     {
       "@/lib/server": requests(products),
       "@/componets/organisms/CompatibleParts": { CompatibleParts: () => null },
@@ -99,7 +100,7 @@ const loadProduct = (category, products) =>
       },
       "next-intl/server": {
         getTranslations: async ({ locale, namespace }) =>
-          ["Nav", "Breadcrumb", "A11y"].includes(namespace)
+          ["Nav", "Breadcrumb", "A11y", ...realNamespaces].includes(namespace)
             ? createTranslator({
                 locale,
                 namespace,
@@ -184,17 +185,24 @@ test("a part with a reserved character in its type has the same canonical URL as
     assert.equal(metadata.alternates.canonical, absolute);
     assert.equal(metadata.alternates.languages[locale], absolute);
     assert.equal(metadata.openGraph.url, absolute);
-    assert.ok(sitemap.some(entry => entry.url === absolute));
-    assert.equal("/" + locale + getProductHref(products[0].attributes), expected);
+    assert.ok(sitemap.some((entry) => entry.url === absolute));
+    assert.equal(
+      "/" + locale + getProductHref(products[0].attributes),
+      expected
+    );
     const layout = await page.default(args("accessory", locale));
-    assert.equal(layout.props.children[0].props.structuredData.offers.url, absolute);
+    assert.equal(
+      layout.props.children[0].props.structuredData.offers.url,
+      absolute
+    );
     assert.equal(layout.props.children[1].props.items.at(-1).path, expected);
   }
 });
 
 for (const [category, type] of [
   ["accessory", "chasha"],
-  ["coal", "kokosove"]
+  ["coal", "kokosove"],
+  ["bong", "bonhy"]
 ]) {
   test(`${category} metadata uses the product path emitted by the sitemap`, async (t) => {
     const base = "https://seo.example";
@@ -254,6 +262,10 @@ for (const [category, type] of [
     const cases = [
       [[product], "unknown"],
       [[fixture("tobacco", null)], "123-test-product"],
+      [
+        [fixture(category === "accessory" ? "coal" : "accessory", type)],
+        "123-test-product"
+      ],
       [[fixture(category, null)], "123-test-product"],
       [
         [{ attributes: { ...product.attributes, brand: null } }],
@@ -319,7 +331,8 @@ test("product pages render without a preview image or gallery", async () => {
     ["hookah", null],
     ["tobacco", null],
     ["coal", "kokosove"],
-    ["accessory", "chasha"]
+    ["accessory", "chasha"],
+    ["bong", "bonhy"]
   ]) {
     const product = fixture(category, type);
     product.attributes.previewImage = null;
@@ -352,7 +365,8 @@ test("product pages mark stock at or below zero as out of stock", async () => {
     ["hookah", null],
     ["tobacco", null],
     ["coal", "kokosove"],
-    ["accessory", "chasha"]
+    ["accessory", "chasha"],
+    ["bong", "bonhy"]
   ]) {
     for (const [numberOf, availability] of [
       [3, "https://schema.org/InStock"],
@@ -379,7 +393,8 @@ for (const [category, type] of [
   ["hookah"],
   ["tobacco"],
   ["coal", "kokosove"],
-  ["accessory", "chasha"]
+  ["accessory", "chasha"],
+  ["bong", "bonhy"]
 ]) {
   test(`${category} metadata describes the product with its own text`, async () => {
     const product = fixture(category, type);
@@ -400,12 +415,13 @@ for (const [category, type] of [
   });
 }
 
-test("product schema uses the plain product name and effective price on all four routes", async () => {
+test("product schema uses the plain product name and effective price on every route", async () => {
   for (const [category, type] of [
     ["hookah"],
     ["tobacco"],
     ["coal", "kokosove"],
-    ["accessory", "chasha"]
+    ["accessory", "chasha"],
+    ["bong", "bonhy"]
   ]) {
     const product = fixture(category, type);
     product.attributes.discount = "9";
@@ -420,6 +436,52 @@ test("product schema uses the plain product name and effective price on all four
       assert.equal(structuredData.offers.price, 637, category);
     }
   }
+});
+
+test("bong products use their own copy, variants query and four-step trail", async () => {
+  const { GET_BONG_BY_PRODUCT_OD_ID_QUERY } = load("query/bong.ts");
+  const product = fixture("bong", "bonhy");
+  product.attributes.subtype = relation({ slug: "hlyniani" });
+  const page = loadProduct("bong", [product], ["Bong.Product.Metadata"]);
+  for (const locale of ["uk", "ru"]) {
+    const { Bong, Breadcrumb: names } = JSON.parse(
+      readFileSync(resolve(src, "../messages", `${locale}.json`), "utf8")
+    );
+    const fill = (text) => text.replace("{name}", "Test Product");
+    const metadata = await page.generateMetadata(args("bong", locale));
+    assert.equal(metadata.title, fill(Bong.Product.Metadata.title));
+    assert.equal(metadata.description, fill(Bong.Product.Metadata.description));
+
+    const layout = await page.default(args("bong", locale));
+    const [head, breadcrumb, body] = layout.props.children;
+    assert.equal(head.props.structuredData.description, metadata.description);
+    assert.deepEqual(
+      breadcrumb.props.items.slice(1).map(({ name }) => name),
+      [names.bong, names.bonhy, "Test Brand", "Test Product"]
+    );
+    assert.equal(
+      print(body.props.variantsQuery),
+      print(GET_BONG_BY_PRODUCT_OD_ID_QUERY)
+    );
+  }
+
+  const accessory = loadProduct("accessory", [fixture("accessory", "chasha")]);
+  const layout = await accessory.default(args("accessory", "uk"));
+  assert.equal(layout.props.children[2].props.variantsQuery, undefined);
+});
+
+test("the bong variants query can cross from a server page to a client component", () => {
+  const { GET_BONG_BY_PRODUCT_OD_ID_QUERY } = load("query/bong.ts");
+  const visit = (value, path) => {
+    if (typeof value !== "object" || value === null) return;
+    if (!Array.isArray(value)) {
+      assert.equal(Object.getPrototypeOf(value), Object.prototype, path);
+    }
+    for (const [key, child] of Object.entries(value)) {
+      visit(child, `${path}.${key}`);
+    }
+  };
+  visit(GET_BONG_BY_PRODUCT_OD_ID_QUERY, "document");
 });
 
 test("social image MIME types follow the file path", () => {

@@ -194,7 +194,8 @@ const PRODUCT_PAGES = {
   tobacco: "app/[locale]/tobacco/[brand]/[tobaccoId]/page.tsx",
   hookah: "app/[locale]/hookah/[brand]/[hookahId]/page.tsx",
   coal: "app/[locale]/coal/[type]/[brand]/[coalId]/page.tsx",
-  accessory: "app/[locale]/accessory/[type]/[brand]/[accessoryId]/page.tsx"
+  accessory: "app/[locale]/accessory/[type]/[brand]/[accessoryId]/page.tsx",
+  bong: "app/[locale]/bong/[type]/[brand]/[bongId]/page.tsx"
 };
 const relation = (attributes) => ({ data: { attributes } });
 const productAnswer = (category) => ({
@@ -231,7 +232,8 @@ const setUpProductPage = (category) => {
     "@/componets/molecules": { Head: () => null, Breadcrumb: () => null },
     "@/utils/helpers": {
       getLocale: ({ locale }) => locale,
-      isInStock: () => true
+      isInStock: () => true,
+      checkImageFormat: () => "image/png"
     },
     "next-intl/server": {
       getTranslations: async ({ locale, namespace }) =>
@@ -280,19 +282,22 @@ test("a missing product is cached as not found until the catalog is refreshed", 
 });
 
 test("a product page fails without caching anything while Strapi is down", async () => {
-  const { renders, answerWith, incrementalCache } = setUpProductPage("coal");
-  for (const failure of [
-    () => GRAPHQL_ERROR,
-    () => new TypeError("fetch failed")
-  ]) {
-    answerWith(failure);
-    for (const render of renders("uk")) {
-      await assert.rejects(render, (error) => !isNotFound(error));
+  for (const category of ["coal", "bong"]) {
+    const { renders, answerWith, incrementalCache } =
+      setUpProductPage(category);
+    for (const failure of [
+      () => GRAPHQL_ERROR,
+      () => new TypeError("fetch failed")
+    ]) {
+      answerWith(failure);
+      for (const render of renders("uk")) {
+        await assert.rejects(render, (error) => !isNotFound(error));
+      }
     }
+    assert.equal(incrementalCache.entries.size, 0, category);
+    answerWith(() => productAnswer(category));
+    for (const render of renders("uk")) await render();
   }
-  assert.equal(incrementalCache.entries.size, 0);
-  answerWith(() => productAnswer("coal"));
-  for (const render of renders("uk")) await render();
 });
 
 test("a stale product entry is still served while Strapi fails", async () => {
@@ -403,7 +408,7 @@ test("home, catalog, brand and product pages read Strapi through the data cache"
   const catalogPages = localePages.filter((page) =>
     /^app\/\[locale\]\/(tobacco|hookah|coal|accessory|bong)\//.test(page)
   );
-  assert.equal(catalogPages.length, 31);
+  assert.equal(catalogPages.length, 32);
   const subtypeModules = [
     "app/[locale]/accessory/[type]/_subtype/listing.tsx",
     "app/[locale]/accessory/[type]/_subtype/brandListing.tsx",

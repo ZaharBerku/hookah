@@ -512,6 +512,77 @@ test("toggles sit above the groups and switch the filter", (t) => {
   ]);
 });
 
+const bowlSubtypes = [
+  { slug: "hlyniani", name: "Глиняні" },
+  { slug: "elektronni", name: "Електронні" },
+  { slug: "sylikonovi", name: "Силіконові" }
+];
+const groupLabels = (html) =>
+  Array.from(
+    html.matchAll(
+      /<span id="[^"]+" class="text-base font-bold[^"]*">([^<]+)</g
+    ),
+    (m) => m[1]
+  );
+
+test("bowl listings list every material with counts, other types do not", () => {
+  const { html, facetRequests } = renderFilter({
+    props: {
+      isDesktopFilter: true,
+      scope: { category: "accessory", type: "chasha", subtypes: bowlSubtypes }
+    },
+    values: { subtype: { slug: { in: ["sylikonovi"] } } },
+    facets: {
+      total: 4,
+      counts: {
+        "subtype.slug.in": { hlyniani: 3, elektronni: 0, sylikonovi: 0 }
+      }
+    }
+  });
+  assert.deepEqual(groupLabels(html), ["Ціна", "Матеріал", "Тип"]);
+  assert.match(html, countSpan(3, "Глиняні"));
+  assert.match(html, countSpan(0, "Електронні"));
+  assert.doesNotMatch(
+    html.match(/<input[^>]*value="elektronni"[^>]*>/)[0],
+    /disabled/
+  );
+  assert.match(html, countSpan(0, "Силіконові"));
+  assert.match(
+    html,
+    /name="subtype.slug.in"[^>]*value="sylikonovi"|value="sylikonovi"[^>]*name="subtype.slug.in"/
+  );
+  assert.deepEqual(
+    facetRequests[0].groups.find(({ field }) => field === "subtype.slug.in"),
+    {
+      field: "subtype.slug.in",
+      values: ["hlyniani", "elektronni", "sylikonovi"]
+    }
+  );
+  assert.deepEqual(facetRequests[0].filters.subtype, {
+    slug: { in: ["sylikonovi"] }
+  });
+  assert.equal(facetRequests[0].filters.subtypes, undefined);
+
+  for (const scope of [
+    { category: "accessory", type: "kolbi", subtypes: bowlSubtypes },
+    {
+      category: "accessory",
+      type: "chasha",
+      subtype: "hlyniani",
+      subtypes: bowlSubtypes
+    },
+    { category: "accessory", type: "chasha", subtypes: [] }
+  ]) {
+    const other = renderFilter({ props: { isDesktopFilter: true, scope } });
+    assert.deepEqual(groupLabels(other.html), ["Ціна", "Тип"]);
+    assert.ok(
+      other.facetRequests[0].groups.every(
+        ({ field }) => field !== "subtype.slug.in"
+      )
+    );
+  }
+});
+
 test("messages have both locales", () => {
   const { pickClientMessages } = createLoader({})(
     resolve(src, "lib/clientMessages.ts")
@@ -519,12 +590,14 @@ test("messages have both locales", () => {
   const expected = {
     uk: {
       brand: "Виробник",
+      material: "Матеріал",
       inStock: "В наявності",
       onSale: "Зі знижкою",
       counts: ["1 товар", "3 товари", "5 товарів"]
     },
     ru: {
       brand: "Производитель",
+      material: "Материал",
       inStock: "В наличии",
       onSale: "Со скидкой",
       counts: ["1 товар", "3 товара", "5 товаров"]
@@ -533,6 +606,7 @@ test("messages have both locales", () => {
   for (const [locale, copy] of Object.entries(expected)) {
     const { Filter } = pickClientMessages(messages[locale]);
     assert.equal(Filter.brand, copy.brand);
+    assert.equal(Filter.material, copy.material);
     assert.equal(Filter.toggles.inStock, copy.inStock);
     assert.equal(Filter.toggles.onSale, copy.onSale);
     const t = createTranslator({ locale, messages: { Filter } });

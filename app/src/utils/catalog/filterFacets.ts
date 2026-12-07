@@ -6,6 +6,7 @@ import {
   withBrandOptions
 } from "./filterBrands";
 import { ListFilters, buildListFilters } from "./filters";
+import { SUBTYPE_FILTER, subtypeSlugs } from "./subtypes";
 
 export const TOGGLES = [
   { key: "inStock", field: "numberOf.gt" },
@@ -25,6 +26,7 @@ export interface FilterScope {
   subtype?: string | null;
   brandSlug?: string | null;
   defaultFilter?: ListFilters;
+  subtypes?: { slug: string; name: string }[];
 }
 
 export interface FacetGroupInput {
@@ -92,6 +94,42 @@ export const pageFilterGroups = (
   return withBrandOptions(groups, brands);
 };
 
+export const withSubtypeGroup = (
+  groups: FilterGroup[],
+  scope: FilterScope,
+  label: string
+): FilterGroup[] => {
+  const registry = scope.type ? subtypeSlugs(scope.type) : [];
+  const options = (scope.subtypes ?? []).filter(({ slug }) =>
+    registry.includes(slug)
+  );
+  if (scope.subtype || !options.length) return groups;
+  const subtypeGroup: FilterGroup = {
+    label,
+    generalName: SUBTYPE_FILTER,
+    generalTypeFields: "Checkbox",
+    defaultValueDropdown: true,
+    keepEmpty: true,
+    data: options.map(({ slug, name }) => ({
+      type: "Checkbox",
+      label: name,
+      value: slug
+    }))
+  };
+  const brand = groups.findIndex(
+    ({ generalName }) => generalName === BRAND_FIELD
+  );
+  const anchor =
+    brand >= 0
+      ? brand
+      : groups.findIndex(
+          ({ generalTypeFields }) => generalTypeFields === "Slider"
+        );
+  const result = [...groups];
+  result.splice(anchor + 1, 0, subtypeGroup);
+  return result;
+};
+
 export const facetFilters = (scope: FilterScope, values: ListFilters) =>
   buildListFilters({ ...scope, urlFilters: values });
 
@@ -155,7 +193,13 @@ export const applyFacetCounts = (
       const count = counts[field]?.[String(option.value)];
       if (count === undefined) return [option];
       if (stale) return [{ ...option, count, countStale: true }];
-      if (count === 0 && !isSelected(values, field, option.value)) return [];
+      if (
+        count === 0 &&
+        !group.keepEmpty &&
+        !isSelected(values, field, option.value)
+      ) {
+        return [];
+      }
       return [{ ...option, count }];
     });
     return data.length ? [{ ...group, data }] : [];

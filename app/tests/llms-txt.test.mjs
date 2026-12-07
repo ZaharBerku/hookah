@@ -53,8 +53,14 @@ test("llms.txt follows the llmstxt.org layout with live Ukrainian links", (t) =>
   assert.match(lines[2], /^> \S/);
   assert.deepEqual(
     lines.filter((line) => line.startsWith("## ")),
-    ["## Каталог", "## Покупцям", "## Основні факти", "## Optional"]
+    ["## Каталог", "## Покупцям", "## Optional"]
   );
+  const firstSection = lines.findIndex((line) => line.startsWith("## "));
+  for (const line of lines.slice(firstSection))
+    assert.ok(
+      line === "" || line.startsWith("## ") || /^- \[[^\]]+\]\(/.test(line),
+      `not a link list item: ${line}`
+    );
 
   const links = [...text.matchAll(/\[([^\]]+)\]\(([^)]+)\)/g)].map(
     ([, , href]) => href
@@ -81,9 +87,10 @@ test("llms.txt follows the llmstxt.org layout with live Ukrainian links", (t) =>
   assert.ok(links.includes(`${BASE}/sitemap.xml`));
 });
 
-test("llms.txt states the store facts without an address", () => {
+test("llms.txt states the store facts before the link sections without an address", () => {
   const { llmsText } = createLoader({})(join(src, "utils/seo/llmsText.ts"));
-  const text = llmsText(BASE);
+  const full = llmsText(BASE);
+  const text = full.slice(0, full.indexOf("\n## "));
   for (const fact of [
     "лише онлайн",
     "фізичної адреси магазину немає",
@@ -93,6 +100,8 @@ test("llms.txt states the store facts without an address", () => {
     "накладений платіж",
     "передплата на картку",
     "14 днів",
+    "персональні мундштуки",
+    "не пізніше ніж через 30 днів",
     "+38 (063) 616-5809",
     "з понеділка по п'ятницю",
     "https://www.instagram.com/hookahstore.ua/"

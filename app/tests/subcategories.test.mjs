@@ -170,9 +170,9 @@ const loadSubtypeLib = (cachedQuery) =>
     }
   })(resolve(src, "lib/subtypes.ts"));
 
-test("subtypeChips lists every registered material without asking the CMS", async () => {
+test("subtypeChips lists every registered material when the logo query fails", async () => {
   const { subtypeChips } = loadSubtypeLib(async () => {
-    throw new Error("no CMS call expected");
+    throw new Error('Cannot query field "logo" on type "Subtype"');
   });
   assert.deepEqual(await subtypeChips("ru", "chasha"), [
     { slug: "hlyniani", name: "Глиняные" },
@@ -180,6 +180,75 @@ test("subtypeChips lists every registered material without asking the CMS", asyn
     { slug: "sylikonovi", name: "Силиконовые" }
   ]);
   assert.deepEqual(await subtypeChips("uk", "kolbi"), []);
+});
+
+const logoRow = (slug, url) => ({
+  attributes: { slug, logo: { data: url ? { attributes: { url } } : null } }
+});
+
+test("subtypeChips adds the material logos from one locale-free query", async () => {
+  const requests = [];
+  const { subtypeChips } = loadSubtypeLib(async (request) => {
+    requests.push(request);
+    return {
+      data: {
+        subtypes: {
+          data: [
+            logoRow("sylikonovi", "https://cdn.example/bowl-silicone.svg"),
+            logoRow("hlyniani", "https://cdn.example/bowl-clay.svg"),
+            logoRow("elektronni", null),
+            logoRow("metalevi", "https://cdn.example/metal.svg")
+          ]
+        }
+      }
+    };
+  });
+  assert.deepEqual(await subtypeChips("uk", "chasha"), [
+    {
+      slug: "hlyniani",
+      name: "Глиняні",
+      logo: "https://cdn.example/bowl-clay.svg"
+    },
+    { slug: "elektronni", name: "Електронні" },
+    {
+      slug: "sylikonovi",
+      name: "Силіконові",
+      logo: "https://cdn.example/bowl-silicone.svg"
+    }
+  ]);
+  await subtypeChips("ru", "chasha");
+  assert.equal(requests.length, 2);
+  for (const { variables, signal } of requests) {
+    assert.deepEqual(variables, { type: "chasha" });
+    assert.ok(signal instanceof AbortSignal);
+  }
+});
+
+test("subtypeChips falls back to names when the logo query hangs", async () => {
+  mock.timers.enable({ apis: ["setTimeout"] });
+  try {
+    let aborted = false;
+    const { subtypeChips } = loadSubtypeLib(
+      ({ signal }) =>
+        new Promise(() => {
+          signal.addEventListener("abort", () => (aborted = true));
+        })
+    );
+    const chips = subtypeChips("uk", "chasha");
+    await new Promise((resolve) => setImmediate(resolve));
+    mock.timers.tick(3000);
+    assert.deepEqual(
+      (await chips).map((chip) => Object.keys(chip)),
+      [
+        ["slug", "name"],
+        ["slug", "name"],
+        ["slug", "name"]
+      ]
+    );
+    assert.equal(aborted, true);
+  } finally {
+    mock.timers.reset();
+  }
 });
 
 test("loadSubtypeBrands passes locale, type and subtype", async () => {

@@ -10,7 +10,11 @@ import { isProductPath, productUrl } from "@/utils/seo/productRoute";
 
 const query = gql`
   query GetCompanionProducts($compositeId: String!, $locale: I18NLocaleCode!) {
-    companionProducts(compositeId: $compositeId, locale: $locale) {
+    companionProducts(
+      compositeId: $compositeId
+      locale: $locale
+      includeSoldOut: true
+    ) {
       name
       inStock
       imageUrl
@@ -66,9 +70,10 @@ export async function loadCompanionProducts(
       "Companion products timed out"
     );
     const rows = data.companionProducts as Row[];
-    // A publication of a listed product replaces the pages that show it.
+    // A publication of a listed product replaces the pages that show it, or would once it is back in stock.
     addPageTags(rows.map(({ compositeId }) => productPageTag(compositeId)));
     return rows.flatMap((row) => {
+      if (!row.inStock) return [];
       const path = getProductPath({
         category: { data: { attributes: { name: row.category } } },
         brand: { data: { attributes: { slug: row.brandSlug } } },

@@ -629,6 +629,39 @@ test("a product page is tagged with every product its compatible parts and compa
   }
 });
 
+test("a product page is tagged with its sold-out companions, so their return to stock replaces it", async () => {
+  const { load, render, answerWith, calls } = setUp();
+  const row = (compositeId, inStock) => ({
+    name: compositeId,
+    inStock,
+    imageUrl: null,
+    compositeId,
+    category: "accessory",
+    brandSlug: "kaloud",
+    typeSlug: "bowls",
+    price: 100,
+    discount: null
+  });
+  answerWith(() => ({
+    data: {
+      companionProducts: [row("12-coal", false), row("13-tongs", true)]
+    }
+  }));
+  const { loadCompanionProducts } = load(join(src, "lib/companionProducts.ts"));
+  const shown = await render(
+    () => loadCompanionProducts("1-hookah", "uk", { onPage: true }),
+    { isr: true }
+  );
+  assert.match(calls.at(-1).body.query, /includeSoldOut: true/);
+  assert.deepEqual(
+    shown.map(({ compositeId }) => compositeId),
+    ["13-tongs"]
+  );
+  for (const id of ["12-coal", "13-tongs"]) {
+    assert.ok(render.last.tags.includes(`catalog:c:${id}`), id);
+  }
+});
+
 test("catalog data is stored without a time limit and only by the catalog reader", () => {
   assert.deepEqual(
     sourceFiles.filter((file) =>

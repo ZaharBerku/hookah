@@ -269,17 +269,22 @@ describe("storefront publication state in PostgreSQL", { skip: SKIP_REASON }, ()
     const listed = await publishCatalog(strapi, { products: [{ odId: product.odId }] });
     assert.equal(listed.state.visibility[uk], undefined);
 
+    // A live product change also publishes on its own, so a change may be recorded by that publication.
+    const recordedBetween = ([changedMs, visible], expected, after, state) => {
+      assert.equal(visible, expected);
+      assert.ok(changedMs > msOf(after) && changedMs <= msOf(state), `${changedMs}`);
+    };
     await strapi.documents(PRODUCT_UID).unpublish({ documentId: product.documentId, locale: "uk" });
     const withdrawn = await publishCatalog(strapi, { products: [{ odId: product.odId }] });
-    assert.deepEqual(withdrawn.state.visibility[uk], [msOf(withdrawn.state), 0]);
+    recordedBetween(withdrawn.state.visibility[uk], 0, listed.state, withdrawn.state);
     assert.equal(withdrawn.state.visibility[ru], undefined);
 
     await strapi.documents(PRODUCT_UID).publish({ documentId: product.documentId, locale: "uk" });
     await strapi.documents(PRODUCT_UID).unpublish({ documentId: product.documentId, locale: "ru" });
     const full = await publishCatalog(strapi, { all: true });
-    assert.deepEqual(full.state.visibility[uk], [msOf(full.state), 1]);
-    assert.deepEqual(full.state.visibility[ru], [msOf(full.state), 0]);
-    assert.deepEqual((await readCatalogState(strapi)).visibility[ru], [msOf(full.state), 0]);
+    recordedBetween(full.state.visibility[uk], 1, withdrawn.state, full.state);
+    recordedBetween(full.state.visibility[ru], 0, withdrawn.state, full.state);
+    assert.deepEqual((await readCatalogState(strapi)).visibility[ru], full.state.visibility[ru]);
   });
 
   test("a product published and withdrawn between publications is still recorded as withdrawn", async () => {

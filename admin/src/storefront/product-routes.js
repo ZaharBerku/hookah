@@ -11,6 +11,7 @@ const FLUSH = "storefront_product_route_flush";
 const MARK = "storefront_product_route_mark";
 const VERSION = 2;
 const LOCK_KEY = 815_200_402;
+const ROUTE_LOCK_TIMEOUT = "2s";
 const PATH_LOCALE = "uk";
 const MAX_NUMBER = 2 ** 31 - 1;
 const MAX_SEGMENT_LENGTH = 200;
@@ -158,8 +159,13 @@ const triggerFunction = (s, name, body, settings = "") => `
 const functionsSql = (s) => {
   const queue = s.table(QUEUE);
   const mark = s.table(MARK);
+  const productTable = s.table(s.products);
   const ukPublished = `p.${s.locale} = '${PATH_LOCALE}' AND p.${s.publishedAt} IS NOT NULL`;
   const dirty = `SELECT d.ref ${s.collation} FROM ${queue} d WHERE d.tx = NEW.tx AND d.kind = ${COMPOSITE}`;
+  const relinked = `SELECT d.ref::integer FROM ${queue} d WHERE d.tx = NEW.tx AND d.kind = ${RELINKED}`;
+  const catalogTables = [s.products, ...s.relations.flatMap((r) => [r.link, r.target])]
+    .map((name) => s.table(name))
+    .join(", ");
   // Writers only record what they changed; the routes are recomputed at commit (see flush).
   const markFunction = `
   CREATE OR REPLACE FUNCTION ${mark}(kind integer, ref text) RETURNS void LANGUAGE plpgsql AS $fn$
@@ -227,18 +233,38 @@ const functionsSql = (s) => {
       END IF;`,
     ),
   );
-  // Runs once per writing transaction, at commit. Writers take turns, so each one reads the
-  // links and taxonomy values that the previous ones committed, its own included. A writer's
-  // lock timeout is for its own locks; a commit waits for its turn without it.
+  // Runs once per writing transaction, at commit. Writers take turns at the route lock, so each one
+  // reads what the previous ones committed, its own changes included.
   const flush = triggerFunction(
     s,
     FLUSH,
-    `PERFORM pg_advisory_xact_lock(${LOCK_KEY}, 0);
+    `IF NOT EXISTS (
+      SELECT 1 FROM ${queue} d WHERE d.tx = NEW.tx AND d.kind NOT IN (${MARKER}, ${RELINKED})
+    ) AND NOT EXISTS (
+      SELECT 1 FROM ${productTable} p WHERE p.id IN (${relinked}) AND ${ukPublished}
+    ) THEN
+      -- Rows locked here stay unpublished until this commit is visible, so relinking them changes
+      -- no route.
+      IF (
+        SELECT count(*) FROM (
+          SELECT 1 FROM ${productTable} p
+          WHERE p.id IN (${relinked})
+            AND (p.${s.locale} IS DISTINCT FROM '${PATH_LOCALE}' OR p.${s.publishedAt} IS NULL)
+          FOR SHARE SKIP LOCKED
+        ) locked
+      ) = (SELECT count(*) FROM ${productTable} p WHERE p.id IN (${relinked})) THEN
+        DELETE FROM ${queue} WHERE tx = NEW.tx;
+        RETURN NULL;
+      END IF;
+    END IF;
+    -- No table lock is awaited while the route lock is held.
+    LOCK TABLE ${catalogTables} IN ACCESS SHARE MODE;
+    PERFORM pg_advisory_xact_lock(${LOCK_KEY}, 0);
     IF to_regclass(${literal(s.table(ROUTES))}) IS NOT NULL
       AND to_regclass(${literal(s.table(STATE))}) IS NOT NULL THEN
       INSERT INTO ${queue} (tx, kind, ref)
       SELECT NEW.tx, ${COMPOSITE}, p.${s.compositeId}
-      FROM ${queue} d JOIN ${s.table(s.products)} p ON p.id = d.ref::integer
+      FROM ${queue} d JOIN ${productTable} p ON p.id = d.ref::integer
       WHERE d.tx = NEW.tx AND d.kind = ${RELINKED}
         AND ${ukPublished} AND p.${s.compositeId} IS NOT NULL
       ON CONFLICT DO NOTHING;
@@ -248,7 +274,7 @@ const functionsSql = (s) => {
       SELECT NEW.tx, ${COMPOSITE}, p.${s.compositeId}
       FROM ${queue} d
       JOIN ${s.table(r.link)} l ON l.${r.linkTarget} = d.ref::integer
-      JOIN ${s.table(s.products)} p ON p.id = l.${r.linkProduct}
+      JOIN ${productTable} p ON p.id = l.${r.linkProduct}
       WHERE d.tx = NEW.tx AND d.kind = ${targetKind(index)}
         AND ${ukPublished} AND p.${s.compositeId} IS NOT NULL
       ON CONFLICT DO NOTHING;`,
@@ -259,7 +285,7 @@ const functionsSql = (s) => {
       UPDATE ${s.table(STATE)} SET version = version WHERE id = 1;
     END IF;
     DELETE FROM ${queue} WHERE tx = NEW.tx;`,
-    "SET lock_timeout = 0",
+    `SET lock_timeout = '${ROUTE_LOCK_TIMEOUT}'`,
   );
   return [markFunction, products, ...links, ...targets, flush].join("\n");
 };
@@ -460,19 +486,23 @@ const installProductRoutes = async (strapi) => {
   }
 };
 
-/**
- * The routes are written during COMMIT. When that fails, knex still resolves `commit()` and only
- * rejects the execution promise, so a Strapi transaction rethrows the route update's error.
- * Other rejected commits pass as before; callers such as orders check those themselves.
- */
-const rejectFailedRouteCommits = (strapi) => {
+const uncheckedCommits = (reason) =>
+  new Error(`Failed route updates could be reported as saved: ${reason}`);
+
+// knex resolves commit() when the database rejects COMMIT; rethrow the route update's error.
+const rejectFailedRouteCommits = async (strapi) => {
   const { db } = strapi;
   const start = db.startTransaction;
   if (typeof start !== "function") {
-    throw new Error("Strapi no longer starts transactions through db.startTransaction");
+    throw uncheckedCommits("Strapi has no db.startTransaction");
   }
+  const checked = new WeakSet();
   db.startTransaction = async function startTransaction(...args) {
     const trx = await start.apply(this, args);
+    if (typeof trx.executionPromise?.then !== "function") {
+      await trx.rollback();
+      throw uncheckedCommits("knex transactions have no executionPromise");
+    }
     const commit = trx.commit;
     trx.commit = async (...values) => {
       const result = await commit(...values);
@@ -481,8 +511,16 @@ const rejectFailedRouteCommits = (strapi) => {
       });
       return result;
     };
+    checked.add(trx);
     return trx;
   };
+  let started;
+  await db.transaction(({ trx }) => {
+    started = trx;
+  });
+  if (!checked.has(started)) {
+    throw uncheckedCommits("Strapi transactions do not start through db.startTransaction");
+  }
 };
 
 const keepers = new WeakMap();
@@ -490,7 +528,7 @@ const keepers = new WeakMap();
 /** Installs at boot and, while that fails (for instance behind a long catalog edit), retries. */
 const startProductRoutes = async (strapi) => {
   if (!isPostgres(strapi)) return;
-  rejectFailedRouteCommits(strapi);
+  await rejectFailedRouteCommits(strapi);
   const keeper = { stopped: false, timer: undefined, failures: 0 };
   keepers.set(strapi, keeper);
   const attempt = async () => {

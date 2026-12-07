@@ -663,28 +663,56 @@ describe("tobacco weights on Strapi 5", { skip: SKIP_REASON }, () => {
       assert.deepEqual([...new Set(rows.map((row) => row.tobacco))], [t1.documentId]);
     });
 
-    test("waits for the route lock past its own lock timeout and writes the change it reports", async () => {
+    const commitWaitsForRouteLock = async () => {
+      const deadline = Date.now() + 10000;
+      for (;;) {
+        const { rows } = await db.raw(
+          "select count(*)::int as waiting from pg_stat_activity where wait_event = 'advisory' and query ilike 'commit%' and datname = current_database()"
+        );
+        if (rows[0].waiting > 0) return;
+        assert.ok(Date.now() < deadline, "the tool's commit waits for the route lock");
+        await new Promise((done) => setTimeout(done, 10));
+      }
+    };
+
+    test("waits for its turn at the route lock and writes the change it reports", async () => {
       const t1 = await createTobacco("Tool Queue 1", [50]);
       const t2 = await createTobacco("Tool Queue 2", [50]);
       const product = await createTobaccoProduct("Tool Queue 50 гр.", t1, 50);
       const holder = await db.transaction();
       await holder.raw("select pg_advisory_xact_lock(?, 0)", [routes.LOCK_KEY]);
       const tool = call({ productDocumentId: product.documentId, tobaccoDocumentId: t2.documentId });
-      const deadline = Date.now() + 10000;
-      for (;;) {
-        const { rows } = await db.raw(
-          "select count(*)::int as waiting from pg_stat_activity where wait_event = 'advisory' and query ilike 'commit%' and datname = current_database()"
-        );
-        if (rows[0].waiting > 0) break;
-        assert.ok(Date.now() < deadline, "the tool's commit waits for the route lock");
-        await new Promise((done) => setTimeout(done, 10));
-      }
-      await new Promise((done) => setTimeout(done, 3500));
+      await commitWaitsForRouteLock();
+      await new Promise((done) => setTimeout(done, 1000));
       await holder.commit();
       const reply = await tool;
       assert.notEqual(reply.result?.isError, true, JSON.stringify(reply));
       assert.equal(reply.result.structuredContent.changed, true);
       assert.deepEqual([...new Set((await rowsOf(product.documentId)).map((row) => row.tobacco))], [t2.documentId]);
+    });
+
+    test("gives up with busy and writes nothing when the route lock is not released", async () => {
+      const t1 = await createTobacco("Tool Stuck 1", [50]);
+      const t2 = await createTobacco("Tool Stuck 2", [50]);
+      const product = await createTobaccoProduct("Tool Stuck 50 гр.", t1, 50);
+      const before = await rowsOf(product.documentId);
+      const holder = await db.transaction();
+      await holder.raw("select pg_advisory_xact_lock(?, 0)", [routes.LOCK_KEY]);
+      const started = Date.now();
+      const tool = call({ productDocumentId: product.documentId, tobaccoDocumentId: t2.documentId });
+      let reply;
+      let waited;
+      try {
+        reply = await Promise.race([tool, new Promise((done) => setTimeout(() => done("still waiting"), 8000))]);
+        waited = Date.now() - started;
+      } finally {
+        await holder.commit();
+        await tool;
+      }
+      assert.equal(reply.result?.isError, true, JSON.stringify(reply));
+      assert.match(reply.result.structuredContent.message, /^Busy: .*Nothing was written; try again/);
+      assert.ok(waited < 3000, `${waited} ms`);
+      assert.deepEqual(await rowsOf(product.documentId), before);
     });
 
     test("reports a failure and writes nothing when the route update at commit fails", async () => {

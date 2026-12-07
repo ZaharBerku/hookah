@@ -329,6 +329,23 @@ const commitWaitsForRouteLock = async (db) =>
     )
   ).rows[0].waiting > 0;
 
+const commitsWaitingOn = async (client, event) =>
+  (
+    await client.query(
+      `SELECT count(*)::int AS waiting FROM pg_stat_activity
+       WHERE wait_event = $1 AND query ILIKE 'COMMIT%' AND datname = current_database()`,
+      [event],
+    )
+  ).rows[0].waiting;
+
+const within = (promise, ms, what) => {
+  let timer;
+  const late = new Promise((_, reject) => {
+    timer = setTimeout(() => reject(new Error(`${what} took longer than ${ms} ms`)), ms);
+  });
+  return Promise.race([promise, late]).finally(() => clearTimeout(timer));
+};
+
 const publishedRows = async (db, documentId, locale) =>
   Number(
     (
@@ -845,6 +862,224 @@ describe("product routes on Strapi 5 and PostgreSQL", { skip: SKIP_REASON }, () 
       "523-old",
       "524-old",
     ]);
+  });
+
+  test("catalog commits that cannot get the route lock in time fail and give back their rows and connections", async () => {
+    const strapi = app.strapi;
+    const db = strapi.db.connection;
+    const orders = await orderToken(strapi);
+    const poolSize = strapi.config.get("database.connection.pool.max");
+    const edited = [];
+    for (let n = 560; n < 560 + poolSize; n++) edited.push(await catalog.add(`${n}-stuck`, n));
+    await catalog.add("570-free", 570);
+    const holder = await pgClient();
+    const monitor = await pgClient();
+    let committed = 0;
+    let writes = [];
+    let placed = [];
+    try {
+      await holder.query("BEGIN");
+      await holder.query("SELECT pg_advisory_xact_lock($1, 0)", [routes.LOCK_KEY]);
+      const started = performance.now();
+      writes = edited.map((documentId) =>
+        strapi.db
+          .transaction(async ({ onCommit }) => {
+            onCommit(() => {
+              committed++;
+            });
+            await strapi.documents(PRODUCT_UID).unpublish({ documentId, locale: "uk" });
+          })
+          .then(
+            () => "committed",
+            (error) => error.code,
+          )
+          .then((outcome) => ({ outcome, ms: performance.now() - started })),
+      );
+      await waitFor(
+        async () => (await commitsWaitingOn(monitor, "advisory")) === poolSize,
+        "every pool connection waits for the route lock at commit",
+      );
+      placed = ["560-stuck", "570-free"].map((compositeId) => placeOrder(app, orders, compositeId));
+      const outcomes = await within(Promise.all(writes), 8_000, "the waiting catalog commits");
+      assert.deepEqual(
+        outcomes.map(({ outcome }) => outcome),
+        edited.map(() => "55P03"),
+      );
+      for (const { ms } of outcomes) {
+        assert.ok(ms < 3_000, `a catalog commit failed after ${ms} ms`);
+      }
+      for (const ms of await within(Promise.all(placed), 8_000, "the orders")) {
+        assert.ok(ms < 3_000, `an order took ${ms} ms`);
+      }
+    } finally {
+      await holder.query("COMMIT");
+      await Promise.allSettled([...writes, ...placed]);
+      await holder.end();
+      await monitor.end();
+    }
+    await strapi.db.settleTransactionHooks();
+    assert.equal(committed, 0);
+    for (const documentId of edited) assert.equal(await publishedRows(db, documentId, "uk"), 1);
+    await assertRoutesMatchFullIndex(app, token, ["560-stuck", "569-stuck", "570-free", "560-old"]);
+  });
+
+  test("a draft save that relinks only unpublished rows commits without the route lock", async () => {
+    const strapi = app.strapi;
+    const birch = await strapi
+      .documents("api::brand.brand")
+      .create({ status: "published", data: { name: "Birch", slug: "birch" } });
+    const documentId = await catalog.add("571-draft-save", 571);
+    const orders = await orderToken(strapi);
+    const holder = await pgClient();
+    try {
+      await holder.query("BEGIN");
+      await holder.query("SELECT pg_advisory_xact_lock($1, 0)", [routes.LOCK_KEY]);
+      const started = performance.now();
+      const save = strapi
+        .documents(PRODUCT_UID)
+        .update({ documentId, locale: "uk", data: { brand: birch.documentId } });
+      await within(save, 5_000, "the draft save");
+      const saveMs = performance.now() - started;
+      const orderMs = await within(placeOrder(app, orders, "571-draft-save"), 5_000, "the order");
+      assert.ok(saveMs < 1_000, `the draft save took ${saveMs} ms`);
+      assert.ok(orderMs < 1_000, `the order took ${orderMs} ms`);
+    } finally {
+      await holder.query("COMMIT");
+      await holder.end();
+    }
+    assert.deepEqual((await resolve(app, token, "uk", "571-draft-save")).path, [
+      "hookah",
+      "ember",
+      "571-draft-save",
+    ]);
+    await strapi.documents(PRODUCT_UID).publish({ documentId, locale: "uk" });
+    assert.deepEqual((await resolve(app, token, "uk", "571-draft-save")).path, [
+      "hookah",
+      "birch",
+      "571-draft-save",
+    ]);
+    await assertRoutesMatchFullIndex(app, token, ["571-draft-save", "571-old"]);
+  });
+
+  test("a relink of a row whose in-place publication is still committing keeps the new link", async () => {
+    const db = app.strapi.db.connection;
+    const docs = (kind) => app.strapi.documents(`api::${kind}.${kind}`);
+    const { hookah, ember } = catalog.records();
+    const flint = await docs("brand").create({
+      status: "published",
+      data: { name: "Flint", slug: "flint" },
+    });
+    const documentId = await catalog.add("574-finishing", 574, { ru: false, status: "draft" });
+    const [{ id }] = await db("products").where({ document_id: documentId }).select("id");
+    const publishedId = async (table, { documentId: target }) =>
+      (await db(table).where({ document_id: target }).whereNotNull("published_at").first("id")).id;
+    await db("products_category_lnk")
+      .where({ product_id: id })
+      .update({ category_id: await publishedId("categories", hookah) });
+    await db("products_brand_lnk")
+      .where({ product_id: id })
+      .update({ brand_id: await publishedId("brands", ember) });
+    // Holds a commit after its route update has run but before it becomes visible.
+    await db.raw(`CREATE TABLE route_commit_pause (id integer)`);
+    await db.raw(
+      `CREATE FUNCTION route_commit_pause() RETURNS trigger LANGUAGE plpgsql AS $$
+       BEGIN PERFORM pg_advisory_xact_lock(424242); RETURN NULL; END $$`,
+    );
+    await db.raw(
+      `CREATE CONSTRAINT TRIGGER route_commit_pause AFTER INSERT ON route_commit_pause
+       DEFERRABLE INITIALLY DEFERRED FOR EACH ROW EXECUTE PROCEDURE route_commit_pause()`,
+    );
+    const pause = await pgClient();
+    const publisher = await pgClient();
+    const relinker = await pgClient();
+    const commits = [];
+    try {
+      await pause.query("BEGIN");
+      await pause.query("SELECT pg_advisory_xact_lock(424242)");
+      await publisher.query("BEGIN");
+      await publisher.query("UPDATE products SET published_at = now() WHERE id = $1", [id]);
+      await publisher.query("INSERT INTO route_commit_pause VALUES (1)");
+      commits.push(publisher.query("COMMIT"));
+      await waitFor(
+        () => waitsOn(db, publisher.processID, "advisory"),
+        "the publication waits after its route update",
+      );
+      await relinker.query("BEGIN");
+      await relinker.query("UPDATE products_brand_lnk SET brand_id = $1 WHERE product_id = $2", [
+        await publishedId("brands", flint),
+        id,
+      ]);
+      commits.push(relinker.query("COMMIT"));
+      await new Promise((resolve) => setTimeout(resolve, 300));
+      await pause.query("COMMIT");
+      await within(Promise.all(commits), 5_000, "the commits");
+    } finally {
+      await pause.query("ROLLBACK").catch(() => {});
+      await Promise.allSettled(commits);
+      for (const client of [pause, publisher, relinker]) await client.end();
+      await db.raw("DROP TABLE route_commit_pause");
+      await db.raw("DROP FUNCTION route_commit_pause()");
+    }
+    assert.deepEqual((await resolve(app, token, "uk", "574-finishing"))?.path, [
+      "hookah",
+      "flint",
+      "574-finishing",
+    ]);
+    await assertRoutesMatchFullIndex(app, token, ["574-finishing", "574-old"]);
+  });
+
+  test("a catalog commit that waits behind a schema change does not hold up the next one", async () => {
+    const db = app.strapi.db.connection;
+    const rowOf = async (compositeId) => {
+      await catalog.add(compositeId, Number.parseInt(compositeId, 10));
+      return (
+        await db("products")
+          .where({ composite_id: compositeId, locale: "uk" })
+          .whereNotNull("published_at")
+          .first("id")
+      ).id;
+    };
+    const rows = [await rowOf("572-ddl"), await rowOf("573-ddl")];
+    const schemaChange = await pgClient();
+    const monitor = await pgClient();
+    const writers = [await pgClient(), await pgClient()];
+    const withdraw = async (client, id) => {
+      await client.query("BEGIN");
+      await client.query("UPDATE products SET published_at = NULL WHERE id = $1", [id]);
+      const started = performance.now();
+      const code = await client.query("COMMIT").then(
+        () => "committed",
+        (error) => error.code,
+      );
+      return { code, ms: performance.now() - started };
+    };
+    const commits = [];
+    try {
+      await schemaChange.query("BEGIN");
+      await schemaChange.query("LOCK TABLE brands IN ACCESS EXCLUSIVE MODE");
+      commits.push(withdraw(writers[0], rows[0]));
+      await waitFor(
+        async () => (await commitsWaitingOn(monitor, "relation")) === 1,
+        "the first commit waits behind the schema change",
+      );
+      commits.push(withdraw(writers[1], rows[1]));
+      const outcomes = await within(Promise.all(commits), 8_000, "the commits");
+      assert.deepEqual(
+        outcomes.map(({ code }) => code),
+        ["55P03", "55P03"],
+      );
+      for (const { ms } of outcomes) assert.ok(ms < 3_000, `a commit failed after ${ms} ms`);
+    } finally {
+      await schemaChange.query("ROLLBACK");
+      await Promise.allSettled(commits);
+      for (const client of [schemaChange, monitor, ...writers]) await client.end();
+    }
+    const [{ published }] = await db("products")
+      .whereIn("id", rows)
+      .whereNotNull("published_at")
+      .count({ published: "*" });
+    assert.equal(Number(published), 2);
+    await assertRoutesMatchFullIndex(app, token, ["572-ddl", "573-ddl"]);
   });
 
   test("a product publication and a translation that changes its type slug agree in either commit order", async () => {
@@ -1607,6 +1842,58 @@ describe("product route installation", { skip: SKIP_REASON }, () => {
       assert.equal((await resolve(app, token, "uk", "88-old")).compositeId, "88-B");
     } finally {
       await app.stop();
+    }
+  });
+
+  test("a boot stops with a clear error when failed route updates could be reported as saved", async () => {
+    const { Database } = require("@strapi/database");
+    const Transaction = require("knex/lib/execution/transaction");
+    const bootError = async (name) => {
+      let app;
+      const error = await startStrapi({ name, env: { STOREFRONT_REVALIDATE_URL: "" } }).then(
+        (started) => {
+          app = started;
+        },
+        (failure) => failure,
+      );
+      await app?.stop();
+      return error?.message;
+    };
+
+    const onAcquire = Transaction.prototype._onAcquire;
+    Transaction.prototype._onAcquire = function (container, connection) {
+      const renamed = (transactor) => {
+        delete transactor.executionPromise;
+        return container(transactor);
+      };
+      return onAcquire.call(this, renamed, connection);
+    };
+    try {
+      assert.equal(
+        await bootError("product_route_no_execution_promise"),
+        "Failed route updates could be reported as saved: knex transactions have no executionPromise",
+      );
+    } finally {
+      Transaction.prototype._onAcquire = onAcquire;
+    }
+
+    const transaction = Database.prototype.transaction;
+    Database.prototype.transaction = function (...args) {
+      const wrapped = Object.getOwnPropertyDescriptor(this, "startTransaction");
+      delete this.startTransaction;
+      try {
+        return transaction.apply(this, args);
+      } finally {
+        if (wrapped) Object.defineProperty(this, "startTransaction", wrapped);
+      }
+    };
+    try {
+      assert.equal(
+        await bootError("product_route_bypassed_start"),
+        "Failed route updates could be reported as saved: Strapi transactions do not start through db.startTransaction",
+      );
+    } finally {
+      Database.prototype.transaction = transaction;
     }
   });
 });

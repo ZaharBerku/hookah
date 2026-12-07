@@ -195,34 +195,39 @@ const subtypes = [
   { slug: "sylikonovi", name: "Силіконові" }
 ];
 
-test("bowls show sub-category tabs that filter in place above the brand links", (t) => {
+const wrapperScope = (page, WrapperProductWithFilter) =>
+  childrenOf(page).find((child) => child?.type === WrapperProductWithFilter)
+    .props.scope;
+
+test("the bowl type page has no tabs but hands sub-categories to the filter", (t) => {
   withWindow(t);
-  const { ProductsPage } = loadListing();
+  const { ProductsPage, WrapperProductWithFilter } = loadListing();
+  const props = {
+    label: "Bowls",
+    category: "accessory",
+    type: "chasha",
+    list: [brand],
+    subtypes
+  };
   const typePage = renderToStaticMarkup(
-    renderProductsPage(ProductsPage, {
-      label: "Bowls",
-      category: "accessory",
-      type: "chasha",
-      list: [brand],
-      subtypes
-    })
+    renderProductsPage(ProductsPage, props)
   );
   assert.deepEqual(hrefs(typePage), ["/accessory/chasha/yahya"]);
-  assert.deepEqual(tabs(typePage), [
-    ["Глиняні", false],
-    ["Силіконові", false]
-  ]);
-  assert.ok(typePage.indexOf("Глиняні") < typePage.indexOf("YAHYA"));
-  assert.doesNotMatch(typePage, /<img/);
+  assert.deepEqual(tabs(typePage), []);
+  assert.equal(typePage.match(/<menu/g).length, 1);
+  assert.deepEqual(
+    wrapperScope(
+      renderProductsPage(ProductsPage, props),
+      WrapperProductWithFilter
+    ).subtypes,
+    subtypes
+  );
 
   const subtypePage = renderToStaticMarkup(
     renderProductsPage(ProductsPage, {
+      ...props,
       label: "Clay bowls",
-      category: "accessory",
-      type: "chasha",
-      subtype: "hlyniani",
-      list: [brand],
-      subtypes
+      subtype: "hlyniani"
     })
   );
   assert.deepEqual(tabs(subtypePage), []);
@@ -231,23 +236,13 @@ test("bowls show sub-category tabs that filter in place above the brand links", 
 
 test("the tab of the sub-category in the URL is pressed", (t) => {
   withWindow(t);
-  const { ProductsPage, BrandPage } = loadListing({
+  const { BrandPage } = loadListing({
     urlFilters: { subtype: { slug: { in: ["sylikonovi"] } } }
   });
   const expected = [
     ["Глиняні", false],
     ["Силіконові", true]
   ];
-  const typePage = renderToStaticMarkup(
-    renderProductsPage(ProductsPage, {
-      label: "Bowls",
-      category: "accessory",
-      type: "chasha",
-      list: [brand],
-      subtypes
-    })
-  );
-  assert.deepEqual(tabs(typePage), expected);
   const brandPage = renderToStaticMarkup(
     BrandPage({
       label: "YAHYA",
@@ -263,7 +258,7 @@ test("the tab of the sub-category in the URL is pressed", (t) => {
 
 test("bowl brand pages show the tabs, sub-category brand pages do not", (t) => {
   withWindow(t);
-  const { BrandPage } = loadListing();
+  const { BrandPage, WrapperProductWithFilter } = loadListing();
   const props = {
     label: "YAHYA",
     slugBrand: "yahya",
@@ -271,6 +266,11 @@ test("bowl brand pages show the tabs, sub-category brand pages do not", (t) => {
     type: "chasha",
     loading: false
   };
+  assert.deepEqual(
+    wrapperScope(BrandPage({ ...props, subtypes }), WrapperProductWithFilter)
+      .subtypes,
+    subtypes
+  );
   assert.deepEqual(
     tabs(renderToStaticMarkup(BrandPage({ ...props, subtypes }))),
     [

@@ -39,7 +39,8 @@ import {
   facetFilters,
   facetRequestGroups,
   filterToggles,
-  pageFilterGroups
+  pageFilterGroups,
+  withSubtypeGroup
 } from "@/utils/catalog/filterFacets";
 import {
   ListFilters,
@@ -339,11 +340,15 @@ const Filter: FC<FilterProps> = ({
     return null;
   }
 
-  const groups = pageFilterGroups(
-    storedFilter,
-    data?.brands?.data?.map(({ attributes }: any) => attributes),
+  const groups = withSubtypeGroup(
+    pageFilterGroups(
+      storedFilter,
+      data?.brands?.data?.map(({ attributes }: any) => attributes),
+      scope,
+      t("brand")
+    ),
     scope,
-    t("brand")
+    t("material")
   );
 
   return (

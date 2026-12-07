@@ -4441,6 +4441,7 @@
       "submit": "Применить"
     },
     "brand": "Производитель",
+    "material": "Материал",
     "count": "{count, plural, one {# товар} few {# товара} many {# товаров} other {# товара}}",
     "toggles": {
       "inStock": "В наличии",

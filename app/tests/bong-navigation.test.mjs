@@ -52,6 +52,12 @@ const rejection = () =>
 const loadTotals = (cachedQuery) =>
   loadSource("lib/bongTotals.ts", { "@/lib/server": { cachedQuery } });
 
+const settled = (promise) => {
+  const state = {};
+  promise.then((value) => (state.value = value));
+  return state;
+};
+
 test("one query counts every type and every landing", () => {
   const { BONG_TOTALS_QUERY } = loadSource("query/bong.ts");
   const query = print(BONG_TOTALS_QUERY);
@@ -132,15 +138,61 @@ test("a rejected totals query counts nothing and says so once", async (t) => {
 
 test("other totals failures are thrown unless the caller opts out", async (t) => {
   const warn = t.mock.method(console, "warn", () => {});
+  const error = t.mock.method(console, "error", () => {});
   const broken = new Error("fetch failed");
   const { loadBongTotals, bongTotalsOrEmpty, EMPTY_BONG_TOTALS } = loadTotals(
     async () => {
       throw broken;
     }
   );
-  await assert.rejects(loadBongTotals("uk"), (error) => error === broken);
-  assert.equal(await bongTotalsOrEmpty("uk"), EMPTY_BONG_TOTALS);
+  await assert.rejects(loadBongTotals("uk"), (thrown) => thrown === broken);
+  assert.equal(error.mock.callCount(), 0);
+  assert.equal(await bongTotalsOrEmpty("ru"), EMPTY_BONG_TOTALS);
+  assert.equal(error.mock.callCount(), 1);
+  const [message, logged] = error.mock.calls[0].arguments;
+  assert.match(message, /bong totals .*ru/);
+  assert.equal(logged, broken);
   assert.equal(warn.mock.callCount(), 0);
+});
+
+test("a stalled totals read is given up on within the listing budget", async (t) => {
+  const error = t.mock.method(console, "error", () => {});
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const { bongTotalsOrEmpty, EMPTY_BONG_TOTALS } = loadTotals(
+    () => new Promise(() => {})
+  );
+  const read = settled(bongTotalsOrEmpty("uk"));
+  t.mock.timers.tick(39_999);
+  await new Promise(setImmediate);
+  assert.equal(read.value, undefined);
+  t.mock.timers.tick(1);
+  await new Promise(setImmediate);
+  assert.equal(read.value, EMPTY_BONG_TOTALS);
+  assert.equal(error.mock.callCount(), 1);
+  assert.match(error.mock.calls[0].arguments.join(" "), /uk.*timed out/);
+});
+
+test("a filtered URL gives the totals read the short listing budget", async (t) => {
+  t.mock.method(console, "error", () => {});
+  t.mock.timers.enable({ apis: ["setTimeout", "Date"] });
+  const { bongTotalsOrEmpty, EMPTY_BONG_TOTALS } = loadTotals(
+    () => new Promise(() => {})
+  );
+  const read = settled(bongTotalsOrEmpty("uk", { sort: "price-asc" }));
+  t.mock.timers.tick(3000);
+  await new Promise(setImmediate);
+  assert.equal(read.value, EMPTY_BONG_TOTALS);
+});
+
+test("the shared empty totals cannot be changed", () => {
+  const { EMPTY_BONG_TOTALS } = loadTotals(async () => ({}));
+  for (const object of [
+    EMPTY_BONG_TOTALS,
+    EMPTY_BONG_TOTALS.types,
+    EMPTY_BONG_TOTALS.landings
+  ]) {
+    assert.ok(Object.isFrozen(object));
+  }
 });
 
 test("an incomplete totals answer is not read as zero", async () => {
@@ -341,6 +393,30 @@ test("FAQ structured data carries the answers as plain text", () => {
   assert.equal(faqPageJsonLd([]), null);
   assert.equal(faqPageJsonLd(undefined), null);
   assert.equal(faqPageJsonLd("Bong.faq"), null);
+});
+
+test("FAQ structured data skips entries without a question and an answer", () => {
+  const { faqPageJsonLd } = loadSource("utils/seo/faqJsonLd.ts");
+  const broken = [
+    null,
+    "Q",
+    {},
+    { title: "Q" },
+    { subtitle: "A" },
+    { title: 1, subtitle: "A" },
+    { title: "Q", subtitle: ["A"] }
+  ];
+  assert.deepEqual(
+    faqPageJsonLd([...broken, { title: "Q", subtitle: "A" }]).mainEntity,
+    [
+      {
+        "@type": "Question",
+        name: "Q",
+        acceptedAnswer: { "@type": "Answer", text: "A" }
+      }
+    ]
+  );
+  assert.equal(faqPageJsonLd(broken), null);
 });
 
 test("only a clean later page gets a numbered heading", async () => {

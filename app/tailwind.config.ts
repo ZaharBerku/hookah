@@ -11,14 +11,14 @@ const config: Config = {
   ],
   theme: {
     screens: {
-      'bp320': '320px',
+      bp320: "320px",
       xxs: "375px",
       xs: "475px",
-      'bp480': '480px',
+      bp480: "480px",
       sm: "640px",
       md: "768px",
-      'bp840': '840px',
-      'bp980': '980px',
+      bp840: "840px",
+      bp980: "980px",
       lg: "1024px",
       xl: "1240px"
     },
@@ -262,10 +262,15 @@ const config: Config = {
         "sheet-up": {
           from: { transform: "translateY(100%)" },
           to: { transform: "translateY(0)" }
+        },
+        "fade-in": {
+          from: { opacity: "0" },
+          to: { opacity: "1" }
         }
       },
       animation: {
-        "sheet-up": "sheet-up 0.25s cubic-bezier(0.32, 0.72, 0, 1)"
+        "sheet-up": "sheet-up 0.25s cubic-bezier(0.32, 0.72, 0, 1)",
+        "fade-in": "fade-in 0.2s ease-out"
       }
     }
   },

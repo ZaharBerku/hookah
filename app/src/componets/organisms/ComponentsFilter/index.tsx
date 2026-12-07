@@ -1,5 +1,6 @@
 import { Checkbox } from "@/componets/atoms/Checkbox";
 import { SliderBar } from "@/componets/molecules/SliderBar";
+import clsx from "clsx";
 import { useFormikContext } from "formik";
 import { FC } from "react";
 
@@ -9,12 +10,27 @@ import { isOptionChecked, toggleOption } from "@/utils/catalog/filters";
 
 const asUrlValue = (value: unknown) => (Array.isArray(value) ? value : [value]);
 
+export const TOGGLE_VALUE = 0;
+
+interface ToggleProps {
+  name: string;
+  label: string;
+  count?: number;
+}
+
 interface ComponentsFilterType {
   Slider: FC<any>;
   Checkbox: FC<any>;
+  Toggle: FC<ToggleProps>;
 }
 
-export type ComponentsFilterKeys = keyof ComponentsFilterType;
+export type ComponentsFilterKeys = Exclude<
+  keyof ComponentsFilterType,
+  "Toggle"
+>;
+
+const isSet = (value: unknown) =>
+  value !== undefined && value !== null && value !== "";
 
 const ComponentsFilter: ComponentsFilterType = {
   Slider: (props) => {
@@ -43,6 +59,56 @@ const ComponentsFilter: ComponentsFilterType = {
         onChange={handleChange}
         checked={isOptionChecked(props.name, field.value, props.value)}
       />
+    );
+  },
+  Toggle: ({ name, label, count }) => {
+    const { updateURLParams } = useURLParams();
+    const syncUrl = useFilterUrlSync();
+    const { getFieldProps, setFieldValue } = useFormikContext();
+    const checked = isSet(getFieldProps(name).value);
+    const disabled = !checked && count === 0;
+
+    const handleClick = () => {
+      const next = checked ? undefined : TOGGLE_VALUE;
+      if (syncUrl) {
+        updateURLParams(name, next === undefined ? undefined : [next]);
+      }
+      setFieldValue(name, next);
+    };
+
+    return (
+      <button
+        type="button"
+        role="switch"
+        aria-checked={checked}
+        disabled={disabled}
+        onClick={handleClick}
+        className="flex items-center justify-between gap-3 w-full min-h-11 text-start text-base text-black rounded-lg outline-none focus-visible:ring-2 focus-visible:ring-primary-text focus-visible:ring-offset-2 disabled:cursor-not-allowed disabled:text-opacity-40"
+      >
+        <span className="flex items-center gap-2">
+          {label}
+          {count !== undefined && (
+            <span className="text-sm text-black text-opacity-40 tabular-nums animate-fade-in motion-reduce:animate-none">
+              {count}
+            </span>
+          )}
+        </span>
+        <span
+          aria-hidden="true"
+          className={clsx(
+            "relative shrink-0 w-11 h-6 rounded-full transition-colors motion-reduce:transition-none",
+            checked ? "bg-black" : "bg-primary-base",
+            { "opacity-40": disabled }
+          )}
+        >
+          <span
+            className={clsx(
+              "absolute top-0.5 left-0.5 h-5 w-5 rounded-full bg-white shadow transition-transform motion-reduce:transition-none",
+              { "translate-x-5": checked }
+            )}
+          />
+        </span>
+      </button>
     );
   }
 };

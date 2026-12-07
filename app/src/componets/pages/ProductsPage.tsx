@@ -65,6 +65,7 @@ const ProductsPage: FC<ProductsPageProps> = ({
 }) => {
   const initialVariables = useGetAllSearchParams();
   const locale = useLocale();
+  const filterScope = { category, type, defaultFilter };
   const searchParams = useSearchParams();
   const sortable = quary === GET_PRODUCTS_QUERY;
   const initialSort = sortable
@@ -217,6 +218,7 @@ const ProductsPage: FC<ProductsPageProps> = ({
         fetchFilterProduct={handleFetchFilterProduct}
         sortable={sortable}
         defaultPageFilter={defaultPageFilter}
+        scope={filterScope}
       >
         {isLoadingProducts || !products ? (
           <Cards />

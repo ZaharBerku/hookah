@@ -54,13 +54,20 @@ test("registry slugs match the messages in both locales", () => {
   }
 });
 
+const isSubtypeLink = (segments) =>
+  segments.length === 3 &&
+  segments[0] === "accessory" &&
+  isSubtypeOf(segments[1], segments[2]);
+
 const linkSegments = (items) =>
-  (items ?? []).flatMap((item) => [
-    ...(typeof item.link === "string"
-      ? [item.link.split("/").filter(Boolean).at(-1)]
-      : []),
-    ...linkSegments(item.list)
-  ]);
+  (items ?? []).flatMap((item) => {
+    const segments =
+      typeof item.link === "string" ? item.link.split("/").filter(Boolean) : [];
+    return [
+      ...(segments.length && !isSubtypeLink(segments) ? [segments.at(-1)] : []),
+      ...linkSegments(item.list)
+    ];
+  });
 
 test("subtype slugs never collide with brand or type slugs", () => {
   const subtypeSet = new Set(registered.map(([, slug]) => slug));
@@ -238,4 +245,95 @@ test("loadSubtypeBrands passes locale, type and subtype", async () => {
     type: "chasha",
     subtype: "hlyniani"
   });
+});
+
+const sitemapProduct = (id, type, brand, subtype, updatedAt) => ({
+  attributes: {
+    compositeId: id,
+    updatedAt,
+    category: { data: { attributes: { name: "accessory" } } },
+    type: { data: { attributes: { slugType: type } } },
+    brand: { data: { attributes: { slug: brand } } },
+    subtype: subtype
+      ? {
+          data: {
+            attributes: { slug: subtype, updatedAt: "2026-03-01T00:00:00.000Z" }
+          }
+        }
+      : null
+  }
+});
+
+test("sitemap lists only populated sub-categories", () => {
+  const products = [
+    sitemapProduct(
+      "1",
+      "chasha",
+      "gorilla",
+      "hlyniani",
+      "2026-02-01T00:00:00.000Z"
+    ),
+    sitemapProduct("2", "chasha", "lavart", null, "2026-05-01T00:00:00.000Z"),
+    sitemapProduct("3", "kolbi", "x", "hlyniani", "2026-06-01T00:00:00.000Z")
+  ];
+  const { buildLastmodIndex } = load(
+    resolve(src, "utils/seo/sitemapLastmod.ts")
+  );
+  const { default: sitemapTypes } = load(resolve(src, "app/sitemapTypes.ts"));
+  const index = buildLastmodIndex(products);
+  const entries = sitemapTypes(index, products);
+  const paths = entries.map(({ url }) => new URL(url).pathname);
+  for (const locale of ["uk", "ru"]) {
+    assert.ok(paths.includes(`/${locale}/accessory/chasha/hlyniani`));
+    assert.ok(paths.includes(`/${locale}/accessory/chasha/hlyniani/gorilla`));
+    assert.ok(!paths.includes(`/${locale}/accessory/chasha/hlyniani/lavart`));
+    assert.ok(!paths.includes(`/${locale}/accessory/kolbi/hlyniani`));
+    assert.ok(!paths.some((path) => path.includes("elektronni")));
+  }
+  assert.equal(
+    index.uk.get("accessory/chasha/hlyniani")?.toISOString(),
+    "2026-03-01T00:00:00.000Z"
+  );
+  assert.equal(
+    index.uk.get("accessory/chasha/hlyniani/gorilla")?.toISOString(),
+    "2026-03-01T00:00:00.000Z"
+  );
+  assert.equal(index.uk.get("accessory/kolbi/hlyniani"), undefined);
+  assert.equal(
+    index.uk.get("accessory/chasha")?.toISOString(),
+    "2026-05-01T00:00:00.000Z"
+  );
+});
+
+test("the mobile menu goes back from a sub-category to chasha", () => {
+  const { getSelectObject } = load(
+    resolve(src, "utils/helpers/getSelectObject.ts")
+  );
+  for (const catalog of Object.values(messages)) {
+    const item = getSelectObject(
+      catalog.Nav.menu,
+      "/accessory/chasha/hlyniani"
+    );
+    assert.equal(item?.link, "/accessory/chasha");
+  }
+});
+
+test("the chasha menu lists clay bowls first with the chasha brands", () => {
+  for (const catalog of Object.values(messages)) {
+    const accessories = catalog.Nav.menu.find(
+      ({ link }) => link === "/accessory"
+    );
+    const chasha = accessories.list.find(
+      ({ link }) => link === "/accessory/chasha"
+    );
+    const [clay, ...brands] = chasha.list;
+    assert.equal(clay.link, "/accessory/chasha/hlyniani");
+    assert.deepEqual(
+      clay.list.map(({ name, link }) => [name, link]),
+      brands.map(({ name, link }) => [
+        name,
+        link.replace("/accessory/chasha/", "/accessory/chasha/hlyniani/")
+      ])
+    );
+  }
 });

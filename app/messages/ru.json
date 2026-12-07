@@ -3692,6 +3692,36 @@
             "link": "/accessory/chasha",
             "list": [
               {
+                "name": "Глиняные",
+                "link": "/accessory/chasha/hlyniani",
+                "list": [
+                  {
+                    "name": "Gorilla",
+                    "link": "/accessory/chasha/hlyniani/gorilla"
+                  },
+                  {
+                    "name": "Lavart",
+                    "link": "/accessory/chasha/hlyniani/lavart"
+                  },
+                  {
+                    "name": "Solaris",
+                    "link": "/accessory/chasha/hlyniani/solaris"
+                  },
+                  {
+                    "name": "Embery",
+                    "link": "/accessory/chasha/hlyniani/embery"
+                  },
+                  {
+                    "name": "Karma",
+                    "link": "/accessory/chasha/hlyniani/karma"
+                  },
+                  {
+                    "name": "Gusto Bowls",
+                    "link": "/accessory/chasha/hlyniani/gusto-bowls"
+                  }
+                ]
+              },
+              {
                 "name": "Gorilla",
                 "link": "/accessory/chasha/gorilla"
               },

@@ -12,6 +12,7 @@ const load = createLoader({
 });
 const { parseFaqText } = load(resolve(src, "utils/faqText.ts"));
 const { isRemovedCatalogPath } = load(resolve(src, "lib/removedCatalog.ts"));
+const { isSubtypeOf } = load(resolve(src, "utils/catalog/subtypes.ts"));
 const sitemapBrands = new Set(
   load(resolve(src, "app/sitemapBrands.ts")).default(new Map())
 );
@@ -69,8 +70,17 @@ const COAL_BRAND_TYPES = {
 
 const hasFaq = (node) => Array.isArray(node?.faq) && node.faq.length > 0;
 
+const isLiveSubtypeListing = (m, [, type, subtype, brand, ...rest]) => {
+  if (rest.length) return false;
+  const entry = m.Accessory.Types?.[type]?.Subtypes?.[subtype];
+  if (typeof entry?.title !== "string") return false;
+  return brand === undefined || hasFaq(entry.Brands?.[brand]);
+};
+
 const isLiveListing = (m, segments) => {
   const [category, type, brand, ...rest] = segments;
+  if (category === "accessory" && brand && isSubtypeOf(type, brand))
+    return isLiveSubtypeListing(m, segments);
   if (rest.length) return false;
   if (
     segments.length === 2 &&
@@ -131,6 +141,15 @@ const listingPages = (m) => {
   for (const [type, node] of Object.entries(m.Accessory.Types)) {
     add(`Accessory.Types.${type}`, node, `/accessory/${type}`);
     brands(`Accessory.Types.${type}.Brands`, node.Brands, `/accessory/${type}`);
+    for (const [subtype, subnode] of Object.entries(node.Subtypes ?? {})) {
+      const base = `/accessory/${type}/${subtype}`;
+      add(`Accessory.Types.${type}.Subtypes.${subtype}`, subnode, base);
+      brands(
+        `Accessory.Types.${type}.Subtypes.${subtype}.Brands`,
+        subnode.Brands,
+        base
+      );
+    }
   }
   return pages;
 };

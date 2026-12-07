@@ -5,6 +5,11 @@ import { setImmediate } from "node:timers/promises";
 
 import { createLoader, src } from "./support/load-tsx.mjs";
 
+const LANDING_SLUGS = new Set(
+  createLoader({})(resolve(src, "utils/catalog/bong.ts")).LANDINGS.map(
+    ({ slug }) => slug
+  )
+);
 const BASE = "https://hookahstore.com.ua";
 const EMPTY_TOTALS = { types: {}, landings: {} };
 
@@ -121,6 +126,11 @@ const bongPaths = (entries) =>
     .filter((path) => path.includes("/bong"))
     .sort();
 
+const landingPaths = (entries) =>
+  bongPaths(entries).filter((path) =>
+    LANDING_SLUGS.has(path.split("/").at(-1))
+  );
+
 const entryOf = (entries, path) => {
   const matches = entries.filter(({ url }) => url === `${BASE}${path}`);
   assert.equal(matches.length, 1, path);
@@ -228,15 +238,19 @@ test("a landing is listed only in locales where it has products", async (t) => {
     landings:
       locale === "uk" ? { sklyani: 1, "do-20-sm": 2 } : { "do-20-sm": 1 }
   }));
-  const landings = bongPaths(await sitemap()).filter(
-    (path) => path.split("/").length === 5 && !path.endsWith("storm-hookah")
-  );
-
-  assert.deepEqual(landings, [
+  assert.deepEqual(landingPaths(await sitemap()), [
     "/ru/bong/bonhy/do-20-sm",
     "/uk/bong/bonhy/do-20-sm",
     "/uk/bong/bonhy/sklyani"
   ]);
+});
+
+test("a landing with products only in ru is listed only in ru", async (t) => {
+  const { sitemap } = withTotals(t, [bong()], async (locale) => ({
+    types: {},
+    landings: locale === "ru" ? { sklyani: 1 } : {}
+  }));
+  assert.deepEqual(landingPaths(await sitemap()), ["/ru/bong/bonhy/sklyani"]);
 });
 
 test("a later bong change moves the hub, type, brand and landing dates", async (t) => {

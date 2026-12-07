@@ -318,7 +318,7 @@ test("the mobile menu goes back from a sub-category to chasha", () => {
   }
 });
 
-test("the chasha menu lists clay bowls first with the chasha brands", () => {
+test("the chasha menu nests brands under sub-categories like coal", () => {
   for (const catalog of Object.values(messages)) {
     const accessories = catalog.Nav.menu.find(
       ({ link }) => link === "/accessory"
@@ -326,14 +326,21 @@ test("the chasha menu lists clay bowls first with the chasha brands", () => {
     const chasha = accessories.list.find(
       ({ link }) => link === "/accessory/chasha"
     );
-    const [clay, ...brands] = chasha.list;
-    assert.equal(clay.link, "/accessory/chasha/hlyniani");
-    assert.deepEqual(
-      clay.list.map(({ name, link }) => [name, link]),
-      brands.map(({ name, link }) => [
-        name,
-        link.replace("/accessory/chasha/", "/accessory/chasha/hlyniani/")
-      ])
-    );
+    const subtypeLinks = chasha.list.map(({ link }) => link);
+    assert.equal(subtypeLinks[0], "/accessory/chasha/hlyniani");
+    for (const item of chasha.list) {
+      const [, , , subtype, extra] = item.link.split("/");
+      assert.equal(extra, undefined, item.link);
+      assert.ok(isSubtypeOf("chasha", subtype), item.link);
+      assert.ok(item.list?.length, item.link);
+      for (const brand of item.list) {
+        assert.match(
+          brand.link,
+          new RegExp(`^${item.link}/[a-z0-9-]+$`),
+          brand.link
+        );
+        assert.equal(brand.list, undefined, brand.link);
+      }
+    }
   }
 });

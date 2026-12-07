@@ -3845,6 +3845,26 @@
                     "link": "/accessory/chasha/hlyniani/gusto-bowls"
                   }
                 ]
+              },
+              {
+                "name": "Электронные",
+                "link": "/accessory/chasha/elektronni",
+                "list": [
+                  {
+                    "name": "XKAH",
+                    "link": "/accessory/chasha/elektronni/xkah"
+                  }
+                ]
+              },
+              {
+                "name": "Силиконовые",
+                "link": "/accessory/chasha/sylikonovi",
+                "list": [
+                  {
+                    "name": "Storm Hookah",
+                    "link": "/accessory/chasha/sylikonovi/storm"
+                  }
+                ]
               }
             ]
           },

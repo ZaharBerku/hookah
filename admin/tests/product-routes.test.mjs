@@ -864,7 +864,7 @@ describe("product routes on Strapi 5 and PostgreSQL", { skip: SKIP_REASON }, () 
     ]);
   });
 
-  test("catalog commits that cannot get the route lock in time fail and give back their rows and connections", async () => {
+  test("catalog commits that cannot get the route lock in time fail and leave rows and connections to orders", async () => {
     const strapi = app.strapi;
     const db = strapi.db.connection;
     const orders = await orderToken(strapi);
@@ -881,7 +881,8 @@ describe("product routes on Strapi 5 and PostgreSQL", { skip: SKIP_REASON }, () 
       await holder.query("BEGIN");
       await holder.query("SELECT pg_advisory_xact_lock($1, 0)", [routes.LOCK_KEY]);
       const started = performance.now();
-      writes = edited.map((documentId) =>
+      const settled = new Map();
+      writes = edited.map((documentId, index) =>
         strapi.db
           .transaction(async ({ onCommit }) => {
             onCommit(() => {
@@ -893,13 +894,24 @@ describe("product routes on Strapi 5 and PostgreSQL", { skip: SKIP_REASON }, () 
             () => "committed",
             (error) => error.code,
           )
-          .then((outcome) => ({ outcome, ms: performance.now() - started })),
+          .then((outcome) => {
+            const result = { outcome, ms: performance.now() - started };
+            settled.set(index, result);
+            return result;
+          }),
       );
       await waitFor(
-        async () => (await commitsWaitingOn(monitor, "advisory")) === poolSize,
-        "every pool connection waits for the route lock at commit",
+        async () => settled.size + (await commitsWaitingOn(monitor, "advisory")) === poolSize,
+        "every catalog commit waits for the route lock or has failed",
       );
-      placed = ["560-stuck", "570-free"].map((compositeId) => placeOrder(app, orders, compositeId));
+      assert.equal(await commitsWaitingOn(monitor, "advisory"), routes.ROUTE_LOCK_SLOTS);
+      for (const { outcome, ms } of settled.values()) {
+        assert.deepEqual([outcome, ms < 1_000], ["55P03", true], `failed after ${ms} ms`);
+      }
+      const unrelatedMs = await within(placeOrder(app, orders, "570-free"), 5_000, "the order");
+      assert.ok(unrelatedMs < 1_000, `an order for another product took ${unrelatedMs} ms`);
+      const waiting = edited.findIndex((_, index) => !settled.has(index));
+      placed = [placeOrder(app, orders, `${560 + waiting}-stuck`)];
       const outcomes = await within(Promise.all(writes), 8_000, "the waiting catalog commits");
       assert.deepEqual(
         outcomes.map(({ outcome }) => outcome),
@@ -908,9 +920,8 @@ describe("product routes on Strapi 5 and PostgreSQL", { skip: SKIP_REASON }, () 
       for (const { ms } of outcomes) {
         assert.ok(ms < 3_000, `a catalog commit failed after ${ms} ms`);
       }
-      for (const ms of await within(Promise.all(placed), 8_000, "the orders")) {
-        assert.ok(ms < 3_000, `an order took ${ms} ms`);
-      }
+      const [editedMs] = await within(Promise.all(placed), 8_000, "the order");
+      assert.ok(editedMs < 3_000, `an order for an edited product took ${editedMs} ms`);
     } finally {
       await holder.query("COMMIT");
       await Promise.allSettled([...writes, ...placed]);
@@ -921,6 +932,44 @@ describe("product routes on Strapi 5 and PostgreSQL", { skip: SKIP_REASON }, () 
     assert.equal(committed, 0);
     for (const documentId of edited) assert.equal(await publishedRows(db, documentId, "uk"), 1);
     await assertRoutesMatchFullIndex(app, token, ["560-stuck", "569-stuck", "570-free", "560-old"]);
+  });
+
+  test("a burst of more catalog commits than route lock slots all commit while the lock is free", async () => {
+    const db = app.strapi.db.connection;
+    const burst = 2 * routes.ROUTE_LOCK_SLOTS;
+    const ids = [];
+    for (let n = 580; n < 580 + burst; n++) {
+      await catalog.add(`${n}-burst`, n);
+      const row = await db("products")
+        .where({ composite_id: `${n}-burst`, locale: "uk" })
+        .whereNotNull("published_at")
+        .first("id");
+      ids.push(row.id);
+    }
+    const writers = [];
+    try {
+      for (const id of ids) {
+        const writer = await pgClient();
+        writers.push(writer);
+        await writer.query("BEGIN");
+        await writer.query("UPDATE products SET published_at = NULL WHERE id = $1", [id]);
+      }
+      const outcomes = await Promise.all(
+        writers.map((writer) =>
+          writer.query("COMMIT").then(
+            () => "committed",
+            (error) => error.message,
+          ),
+        ),
+      );
+      assert.deepEqual(
+        outcomes,
+        ids.map(() => "committed"),
+      );
+    } finally {
+      for (const writer of writers) await writer.end();
+    }
+    await assertRoutesMatchFullIndex(app, token, ["580-burst", "589-burst", "580-old"]);
   });
 
   test("a draft save that relinks only unpublished rows commits without the route lock", async () => {

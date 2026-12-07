@@ -12,6 +12,8 @@ const MARK = "storefront_product_route_mark";
 const VERSION = 2;
 const LOCK_KEY = 815_200_402;
 const ROUTE_LOCK_TIMEOUT = "2s";
+const ROUTE_LOCK_SLOTS = 5;
+const SLOT_TRIES = 20;
 const PATH_LOCALE = "uk";
 const MAX_NUMBER = 2 ** 31 - 1;
 const MAX_SEGMENT_LENGTH = 200;
@@ -257,6 +259,18 @@ const functionsSql = (s) => {
         RETURN NULL;
       END IF;
     END IF;
+    -- At most ${ROUTE_LOCK_SLOTS} commits wait for or hold the route lock.
+    FOR attempt IN 1..${SLOT_TRIES} LOOP
+      EXIT WHEN EXISTS (
+        SELECT 1 FROM generate_series(1, ${ROUTE_LOCK_SLOTS}) slot
+        WHERE pg_try_advisory_xact_lock(${LOCK_KEY}, slot)
+      );
+      IF attempt = ${SLOT_TRIES} THEN
+        RAISE EXCEPTION 'Too many catalog commits are waiting to update product routes'
+          USING ERRCODE = 'lock_not_available';
+      END IF;
+      PERFORM pg_sleep(0.01);
+    END LOOP;
     -- No table lock is awaited while the route lock is held.
     LOCK TABLE ${catalogTables} IN ACCESS SHARE MODE;
     PERFORM pg_advisory_xact_lock(${LOCK_KEY}, 0);
@@ -702,6 +716,7 @@ module.exports = {
   LOCK_KEY,
   QUEUE,
   READ_SCOPES,
+  ROUTE_LOCK_SLOTS,
   ROUTES,
   STATE,
   SYNC,

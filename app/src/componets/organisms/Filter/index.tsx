@@ -189,15 +189,7 @@ const FilterForm = ({
       : null
   );
   const counts = facets?.counts ?? null;
-  const counted = applyFacetCounts(groups, counts, applied);
-  const data = stale
-    ? counted.map((group) => ({
-        ...group,
-        data: group.data?.map((option) =>
-          option.count === undefined ? option : { ...option, countStale: true }
-        )
-      }))
-    : counted;
+  const data = applyFacetCounts(groups, counts, applied, stale);
 
   const handleResetForm = () => {
     resetForm({ values: {} });

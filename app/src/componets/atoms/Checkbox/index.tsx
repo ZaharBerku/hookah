@@ -1,15 +1,18 @@
+import { FacetCount } from "@/componets/atoms/FacetCount";
 import clsx from "clsx";
 import { ComponentProps, FC } from "react";
 
 interface CheckboxProps extends ComponentProps<"input"> {
   label?: string;
   count?: number;
+  countLabel?: string;
   countStale?: boolean;
 }
 
 const Checkbox: FC<CheckboxProps> = ({
   label,
   count,
+  countLabel,
   countStale,
   className,
   ...props
@@ -34,14 +37,7 @@ const Checkbox: FC<CheckboxProps> = ({
         ></span>
         {label}
         {count !== undefined && (
-          <span
-            className={clsx(
-              "text-sm text-black text-opacity-40 tabular-nums transition-opacity animate-fade-in motion-reduce:animate-none",
-              { "opacity-50": countStale }
-            )}
-          >
-            {count}
-          </span>
+          <FacetCount count={count} label={countLabel} stale={countStale} />
         )}
       </label>
     </div>

@@ -4288,6 +4288,7 @@
       "submit": "Застосувати"
     },
     "brand": "Виробник",
+    "count": "{count, plural, one {# товар} few {# товари} many {# товарів} other {# товару}}",
     "toggles": {
       "inStock": "В наявності",
       "onSale": "Зі знижкою"

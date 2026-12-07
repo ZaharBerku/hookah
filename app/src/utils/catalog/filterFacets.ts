@@ -139,10 +139,12 @@ const isSelected = (values: ListFilters, field: string, value: unknown) => {
   );
 };
 
+// Stale counts belong to the previous selection, so they never hide an option.
 export const applyFacetCounts = (
   groups: FilterGroup[],
   counts: FacetCounts | null,
-  values: ListFilters
+  values: ListFilters,
+  stale = false
 ): FilterGroup[] => {
   if (!counts) return groups;
   return groups.flatMap((group) => {
@@ -151,6 +153,7 @@ export const applyFacetCounts = (
       const field = optionField(group, option);
       const count = counts[field]?.[String(option.value)];
       if (count === undefined) return [option];
+      if (stale) return [{ ...option, count, countStale: true }];
       if (count === 0 && !isSelected(values, field, option.value)) return [];
       return [{ ...option, count }];
     });

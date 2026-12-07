@@ -4288,6 +4288,7 @@
       "submit": "Применить"
     },
     "brand": "Производитель",
+    "count": "{count, plural, one {# товар} few {# товара} many {# товаров} other {# товара}}",
     "toggles": {
       "inStock": "В наличии",
       "onSale": "Со скидкой"

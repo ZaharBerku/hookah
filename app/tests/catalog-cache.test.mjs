@@ -102,6 +102,23 @@ test.afterEach(() => {
   console.error = originalConsoleError;
 });
 
+test("cachedQuery passes its abort signal to the catalog fetch", async () => {
+  const { cachedQuery, calls, render } = setUp();
+  const controller = new AbortController();
+  await render(() =>
+    cachedQuery({
+      query: QUERY,
+      variables: { slug: "signal" },
+      signal: controller.signal
+    })
+  );
+  assert.equal(calls.length, 1);
+  assert.ok(calls[0].init.signal);
+  assert.equal(calls[0].init.signal.aborted, false);
+  controller.abort();
+  assert.equal(calls[0].init.signal.aborted, true);
+});
+
 test("catalog data is cached without a time limit per query and variables", async () => {
   const { getCachedQuery, calls, incrementalCache, render } = setUp();
   const brands = () =>

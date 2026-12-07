@@ -1,7 +1,9 @@
 import { Checkbox } from "@/componets/atoms/Checkbox";
+import { FacetCount } from "@/componets/atoms/FacetCount";
 import { SliderBar } from "@/componets/molecules/SliderBar";
 import clsx from "clsx";
 import { useFormikContext } from "formik";
+import { useTranslations } from "next-intl";
 import { FC } from "react";
 
 import { useURLParams } from "@/hooks";
@@ -37,6 +39,7 @@ const ComponentsFilter: ComponentsFilterType = {
     return <SliderBar {...props} />;
   },
   Checkbox: (props) => {
+    const t = useTranslations("Filter");
     const { updateURLParams } = useURLParams();
     const syncUrl = useFilterUrlSync();
     const { getFieldProps, setFieldValue } = useFormikContext();
@@ -56,17 +59,23 @@ const ComponentsFilter: ComponentsFilterType = {
     return (
       <Checkbox
         {...props}
+        countLabel={
+          props.count === undefined
+            ? undefined
+            : t("count", { count: props.count })
+        }
         onChange={handleChange}
         checked={isOptionChecked(props.name, field.value, props.value)}
       />
     );
   },
   Toggle: ({ name, label, count, countStale }) => {
+    const t = useTranslations("Filter");
     const { updateURLParams } = useURLParams();
     const syncUrl = useFilterUrlSync();
     const { getFieldProps, setFieldValue } = useFormikContext();
     const checked = isSet(getFieldProps(name).value);
-    const disabled = !checked && count === 0;
+    const disabled = !checked && !countStale && count === 0;
 
     const handleClick = () => {
       const next = checked ? undefined : TOGGLE_VALUE;
@@ -88,14 +97,11 @@ const ComponentsFilter: ComponentsFilterType = {
         <span className="flex items-center gap-2">
           {label}
           {count !== undefined && (
-            <span
-              className={clsx(
-                "text-sm text-black text-opacity-40 tabular-nums transition-opacity animate-fade-in motion-reduce:animate-none",
-                { "opacity-50": countStale }
-              )}
-            >
-              {count}
-            </span>
+            <FacetCount
+              count={count}
+              label={t("count", { count })}
+              stale={countStale}
+            />
           )}
         </span>
         <span

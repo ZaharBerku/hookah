@@ -289,7 +289,16 @@ const renderFilter = ({
   return { html, facetRequests };
 };
 
-const COUNT = /<span class="[^"]*tabular-nums[^"]*">(\d+)<\/span>/g;
+const COUNT =
+  /<span aria-hidden="true" class="[^"]*tabular-nums[^"]*">(\d+)<\/span>/g;
+const countSpan = (count, label) =>
+  new RegExp(
+    `>${label}<span aria-hidden="true" class="[^"]*tabular-nums[^"]*">${count}</span><span class="sr-only">, [^<]+</span>`
+  );
+const textOf = (html) =>
+  html
+    .replace(/<span aria-hidden="true"[^>]*>[^<]*<\/span>/g, "")
+    .replace(/<[^>]+>/g, "");
 
 test("options render without counts when facets are null", () => {
   const { html, facetRequests } = renderFilter({
@@ -327,9 +336,9 @@ test("zero options hide unless selected", () => {
       }
     }
   });
-  assert.match(html, />Alpha<span class="[^"]*tabular-nums[^"]*">3<\/span>/);
+  assert.match(html, countSpan(3, "Alpha"));
   assert.doesNotMatch(html, />Beta</);
-  assert.match(html, />Gamma<span class="[^"]*tabular-nums[^"]*">0<\/span>/);
+  assert.match(html, countSpan(0, "Gamma"));
   assert.deepEqual(facetRequests[0].filters.type, {
     slugType: { in: ["gamma"] }
   });
@@ -339,7 +348,7 @@ test("zero options hide unless selected", () => {
   assert.match(switches[1], / disabled=""/);
 });
 
-test("previous counts render dimmed while new ones load", () => {
+test("previous counts render muted while new ones load", () => {
   const facets = {
     total: 3,
     counts: {
@@ -349,22 +358,87 @@ test("previous counts render dimmed while new ones load", () => {
   };
   const countClasses = (html) =>
     Array.from(
-      html.matchAll(/<span class="([^"]*tabular-nums[^"]*)">\d+</g),
-      (m) => m[1]
+      html.matchAll(
+        /<span aria-hidden="true" class="([^"]*tabular-nums[^"]*)">\d+</g
+      ),
+      (m) => m[1].split(" ")
     );
 
   const fresh = renderFilter({ props: { isDesktopFilter: true }, facets });
+  assert.doesNotMatch(fresh.html, />Beta</);
   assert.equal(countClasses(fresh.html).length, 3);
-  assert.ok(countClasses(fresh.html).every((c) => !c.includes("opacity-50")));
+  for (const classes of countClasses(fresh.html)) {
+    assert.ok(classes.includes("text-opacity-40"));
+    assert.ok(!classes.some((c) => /^opacity-/.test(c)));
+  }
 
   const stale = renderFilter({
     props: { isDesktopFilter: true },
     facets,
     stale: true
   });
-  assert.doesNotMatch(stale.html, />Beta</);
-  assert.equal(countClasses(stale.html).length, 3);
-  assert.ok(countClasses(stale.html).every((c) => c.includes("opacity-50")));
+  assert.equal(countClasses(stale.html).length, 4);
+  for (const classes of countClasses(stale.html)) {
+    assert.ok(classes.includes("text-opacity-25"));
+    assert.ok(!classes.includes("text-opacity-40"));
+    assert.ok(!classes.some((c) => /^opacity-/.test(c)));
+  }
+});
+
+test("stale zero counts neither hide options nor disable switches", () => {
+  const facets = {
+    total: 0,
+    counts: {
+      "numberOf.gt": { 0: 0 },
+      "discount.gt": { 0: 0 },
+      "type.slugType.in": { alpha: 0, beta: 0, gamma: 0 }
+    }
+  };
+  const switches = (html) => html.match(/<button[^>]*role="switch"[^>]*>/g);
+
+  const fresh = renderFilter({ props: { isDesktopFilter: true }, facets });
+  assert.doesNotMatch(fresh.html, />Alpha</);
+  assert.ok(switches(fresh.html).every((tag) => / disabled=""/.test(tag)));
+
+  const stale = renderFilter({
+    props: { isDesktopFilter: true },
+    facets,
+    stale: true
+  });
+  for (const label of ["Alpha", "Beta", "Gamma"]) {
+    assert.match(stale.html, countSpan(0, label));
+  }
+  assert.equal(switches(stale.html).length, 2);
+  assert.ok(switches(stale.html).every((tag) => !/ disabled=""/.test(tag)));
+});
+
+test("counts are announced as a separate phrase after the label", () => {
+  const { html } = renderFilter({
+    props: { isDesktopFilter: true },
+    facets: {
+      total: 5,
+      counts: {
+        "numberOf.gt": { 0: 5 },
+        "discount.gt": { 0: 1 },
+        "type.slugType.in": { alpha: 2, beta: 21, gamma: 11 }
+      }
+    }
+  });
+  const labels = Array.from(
+    html.matchAll(/<label[^>]*>([\s\S]*?)<\/label>/g),
+    (m) => textOf(m[1])
+  );
+  assert.deepEqual(labels, [
+    "Alpha, 2 товари",
+    "Beta, 21 товар",
+    "Gamma, 11 товарів"
+  ]);
+  const toggles = Array.from(
+    html.matchAll(/<button[^>]*role="switch"[^>]*>([\s\S]*?)<\/button>/g),
+    (m) => textOf(m[1])
+  );
+  assert.deepEqual(toggles, ["В наявності, 5 товарів", "Зі знижкою, 1 товар"]);
+  assert.equal(html.match(COUNT).length, 5);
 });
 
 test("the closed mobile sheet does not fetch counts", () => {
@@ -408,7 +482,8 @@ test("toggles sit above the groups and switch the filter", (t) => {
     },
     "@/hooks": { useURLParams: () => ({ updateURLParams }) },
     "@/hooks/useFilterUrlSync": { useFilterUrlSync: () => true },
-    "@/componets/molecules/SliderBar": { SliderBar: () => null }
+    "@/componets/molecules/SliderBar": { SliderBar: () => null },
+    "next-intl": { useTranslations: translator }
   })(resolve(src, "componets/organisms/ComponentsFilter/index.tsx"));
   const toggle = () =>
     ComponentsFilter.Toggle({ name: "numberOf.gt", label: "x", count: 4 });
@@ -442,13 +517,28 @@ test("messages have both locales", () => {
     resolve(src, "lib/clientMessages.ts")
   );
   const expected = {
-    uk: { brand: "Виробник", inStock: "В наявності", onSale: "Зі знижкою" },
-    ru: { brand: "Производитель", inStock: "В наличии", onSale: "Со скидкой" }
+    uk: {
+      brand: "Виробник",
+      inStock: "В наявності",
+      onSale: "Зі знижкою",
+      counts: ["1 товар", "3 товари", "5 товарів"]
+    },
+    ru: {
+      brand: "Производитель",
+      inStock: "В наличии",
+      onSale: "Со скидкой",
+      counts: ["1 товар", "3 товара", "5 товаров"]
+    }
   };
   for (const [locale, copy] of Object.entries(expected)) {
     const { Filter } = pickClientMessages(messages[locale]);
     assert.equal(Filter.brand, copy.brand);
     assert.equal(Filter.toggles.inStock, copy.inStock);
     assert.equal(Filter.toggles.onSale, copy.onSale);
+    const t = createTranslator({ locale, messages: { Filter } });
+    assert.deepEqual(
+      [1, 3, 5].map((count) => t("Filter.count", { count })),
+      copy.counts
+    );
   }
 });

@@ -71,11 +71,17 @@ export const parseFacetRequest = (body: unknown): FacetRequest | null => {
 export async function loadFilterFacets(
   request: FacetRequest
 ): Promise<FacetResult | null> {
+  const controller = new AbortController();
   try {
     const { data } = await withTimeout(
-      cachedQuery({ query: PRODUCT_FACETS_QUERY, variables: { ...request } }),
+      cachedQuery({
+        query: PRODUCT_FACETS_QUERY,
+        variables: { ...request },
+        signal: controller.signal
+      }),
       3000,
-      "Filter facets timed out"
+      "Filter facets timed out",
+      () => controller.abort()
     );
     const { total, groups } = data.productFacets as FacetResponse;
     if (!isCount(total) || !Array.isArray(groups)) {

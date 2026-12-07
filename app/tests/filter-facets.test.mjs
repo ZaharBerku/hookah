@@ -199,6 +199,22 @@ test("applyFacetCounts hides zero options unless selected", () => {
   );
 });
 
+test("applyFacetCounts keeps zero options while counts are stale", () => {
+  const counts = { "type.slugType.in": { kolbi: 0, chasha: 2 } };
+  assert.deepEqual(applyFacetCounts([typeGroup], counts, {}, true), [
+    {
+      ...typeGroup,
+      data: [
+        { ...option("kolbi"), count: 0, countStale: true },
+        { ...option("chasha"), count: 2, countStale: true }
+      ]
+    }
+  ]);
+  assert.deepEqual(applyFacetCounts([typeGroup], counts, {}), [
+    { ...typeGroup, data: [{ ...option("chasha"), count: 2 }] }
+  ]);
+});
+
 test("facetRequestGroups stays within the CMS limits", () => {
   assert.equal(MAX_FACET_GROUPS, 12);
   assert.equal(MAX_FACET_VALUES, 200);
@@ -290,9 +306,17 @@ test("loadFilterFacets returns null on error or timeout", async () => {
   assert.equal(await failing.loadFilterFacets(facetRequest), null);
 
   mock.timers.enable({ apis: ["setTimeout"] });
-  const hanging = loadFacets(() => new Promise(() => {}));
+  let signal;
+  const hanging = loadFacets((options) => {
+    signal = options.signal;
+    return new Promise(() => {});
+  });
   const pending = hanging.loadFilterFacets(facetRequest);
-  mock.timers.tick(3000);
+  assert.ok(signal instanceof AbortSignal);
+  mock.timers.tick(2999);
+  assert.equal(signal.aborted, false);
+  mock.timers.tick(1);
+  assert.equal(signal.aborted, true);
   assert.equal(await pending, null);
   mock.timers.reset();
   assert.equal(log.mock.callCount(), 2);

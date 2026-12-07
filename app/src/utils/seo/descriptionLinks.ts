@@ -17,7 +17,7 @@ interface ProductLinkAttributes {
   compositeId?: string;
 }
 
-const MAX_LINKS = 3;
+const MAX_LINKS = 4;
 
 const noun = (stem: string, endings: string[]) =>
   `${stem}(?:${endings.join("|")})`;
@@ -164,7 +164,7 @@ const target = (
   return [{ href, pattern: patterns.join("|") }];
 };
 
-export function getDescriptionLinkTargets(
+function ownLinkTargets(
   locale: Locale,
   product?: ProductLinkAttributes | null
 ): DescriptionLinkTarget[] {
@@ -208,6 +208,39 @@ export function getDescriptionLinkTargets(
     ...target([category, type], locale, typeTerms[locale]),
     ...categoryLink
   ];
+}
+
+const relatedTypeTargets = (
+  locale: Locale,
+  own: DescriptionLinkTarget[]
+): DescriptionLinkTarget[] => {
+  const taken = new Set(own.map(({ pattern }) => pattern));
+  const ownHrefs = new Set(own.map(({ href }) => href));
+  return (["accessory", "coal"] as const).flatMap((category) =>
+    Object.entries(DESCRIPTION_LINK_TYPES[category]).flatMap(([type, terms]) =>
+      target([category, type], locale, terms[locale]).filter(
+        ({ href, pattern }) => !ownHrefs.has(href) && !taken.has(pattern)
+      )
+    )
+  );
+};
+
+const uniquePatterns = (targets: DescriptionLinkTarget[]) => {
+  const seen = new Set<string>();
+  return targets.filter(({ pattern }) => {
+    if (seen.has(pattern)) return false;
+    seen.add(pattern);
+    return true;
+  });
+};
+
+export function getDescriptionLinkTargets(
+  locale: Locale,
+  product?: ProductLinkAttributes | null
+): DescriptionLinkTarget[] {
+  const own = ownLinkTargets(locale, product);
+  if (!own.length) return own;
+  return [...own, ...uniquePatterns(relatedTypeTargets(locale, own))];
 }
 
 const SKIP_TAGS = new Set([

@@ -6,7 +6,6 @@ import { test } from "node:test";
 import { legacyRedirects } from "../redirects.mjs";
 import { appRequire, createLoader, src } from "./support/load-tsx.mjs";
 
-const { print } = appRequire("graphql");
 const { getPathMatch } = appRequire(
   "next/dist/shared/lib/router/utils/path-match"
 );
@@ -86,11 +85,112 @@ test("wrong bong and accessory URLs redirect to the bong path", () => {
   );
 });
 
-test("the product route lookup requires a type for bongs", () => {
-  const { GET_PRODUCT_ROUTE_QUERY } = lib("query/productRoute.ts");
-  assert.ok(
-    print(GET_PRODUCT_ROUTE_QUERY).includes('["accessory", "coal", "bong"]')
+test("a bong route read from the CMS keeps its four segments", async () => {
+  const route = { compositeId: "12-ufo", number: 12, path: PATH };
+  const requests = [];
+  const { readProductRoute, sourcePath } = createLoader({
+    "@/lib/server": {
+      fetchCatalogData: async (query, variables) => {
+        requests.push({
+          operation: query.definitions[0].name.value,
+          variables
+        });
+        return { productRoute: { exact: route, byNumber: route } };
+      }
+    }
+  })(resolve(src, "lib/productRouteSource.ts"));
+  assert.deepEqual(sourcePath(await readProductRoute("uk", "12-ufo")), PATH);
+  assert.deepEqual(requests, [
+    {
+      operation: "GetProductRoute",
+      variables: { locale: "uk", compositeId: "12-ufo" }
+    }
+  ]);
+});
+
+test("a wrong bong type or brand segment redirects permanently to the CMS path", async (t) => {
+  const { NextRequest } = appRequire("next/server");
+  const originalFetch = globalThis.fetch;
+  t.after(() => {
+    globalThis.fetch = originalFetch;
+  });
+  const lookups = [];
+  let answer = { path: PATH, current: true };
+  globalThis.fetch = async (url) => {
+    lookups.push(new URL(String(url)).pathname);
+    return Response.json(answer);
+  };
+  const { productRedirect } = createLoader({})(
+    resolve(src, "lib/productRedirect.ts")
   );
+  const request = (path) =>
+    productRedirect(
+      new NextRequest(`https://store.example${path}`, {
+        headers: { "sec-fetch-dest": "document" }
+      })
+    );
+  for (const path of [
+    "/uk/bong/hryndery/storm-hookah/12-ufo",
+    "/uk/bong/bonhy/other-brand/12-ufo",
+    "/uk/accessory/chasha/storm-hookah/12-ufo"
+  ]) {
+    const response = await request(`${path}?utm_source=x`);
+    assert.equal(response?.status, 308, path);
+    assert.equal(
+      response.headers.get("location"),
+      "https://store.example/uk/bong/bonhy/storm-hookah/12-ufo?utm_source=x",
+      path
+    );
+  }
+  assert.equal(await request("/uk/bong/bonhy/storm-hookah/12-ufo"), undefined);
+  assert.ok(lookups.every((path) => path === "/api/product-path/uk/12-ufo"));
+
+  answer = { path: ["bong", "storm-hookah", "12-ufo"], current: true };
+  assert.equal(
+    await request("/uk/bong/hryndery/storm-hookah/12-ufo"),
+    undefined
+  );
+});
+
+test("companion and compatible part rows link bong products by their four-segment URL", async () => {
+  const row = {
+    name: "Storm Glass",
+    inStock: true,
+    imageUrl: null,
+    compositeId: "12-ufo",
+    category: "bong",
+    brandSlug: "storm-hookah",
+    typeSlug: "bonhy",
+    fit: "exact",
+    price: 1200,
+    discount: null
+  };
+  const loader = createLoader({
+    "@/lib/server": {
+      cachedQuery: async ({ query }) => ({
+        data: {
+          [query.definitions[0].selectionSet.selections[0].name.value]: [row]
+        }
+      })
+    }
+  });
+  const { loadCompanionProducts } = loader(
+    resolve(src, "lib/companionProducts.ts")
+  );
+  const { loadCompatibleParts } = loader(
+    resolve(src, "lib/compatibleParts.ts")
+  );
+  for (const locale of ["uk", "ru"]) {
+    const href = `/${locale}/bong/bonhy/storm-hookah/12-ufo`;
+    assert.deepEqual(
+      (await loadCompanionProducts("1-x", locale)).map((item) => item.href),
+      [href]
+    );
+    assert.deepEqual(
+      (await loadCompatibleParts("1-x", locale)).map((item) => item.href),
+      [href]
+    );
+  }
 });
 
 test("bong pages filter brands by the bong category", () => {

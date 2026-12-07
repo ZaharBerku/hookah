@@ -56,7 +56,7 @@ const connection = (total) => ({
 });
 
 const strapi =
-  ({ total = 0, brands = [], totals = {}, filter = null } = {}) =>
+  ({ total = 0, brands = [], totals = {}, filter = null, logo = null } = {}) =>
   ({ query, variables }) => {
     const operation = query.definitions.find(
       ({ kind }) => kind === "OperationDefinition"
@@ -75,7 +75,17 @@ const strapi =
           )
         }
       }),
-      GetTypes: () => ({ types: { data: [] } }),
+      GetTypes: () => ({
+        types: {
+          data: logo
+            ? [
+                {
+                  attributes: { logo: { data: { attributes: { url: logo } } } }
+                }
+              ]
+            : []
+        }
+      }),
       GetFilterQuery: () => ({
         filters: { data: filter ? [{ attributes: { filter } }] : [] },
         brands: { data: [] }
@@ -293,6 +303,26 @@ for (const locale of LOCALES) {
       filled.alternates,
       alternates(locale, "bong/bonhy", "?page=2")
     );
+  });
+
+  test(`type metadata always has an image in ${locale}`, async (t) => {
+    withBase(t);
+    const params = { type: "hryndery" };
+    const { SITE_OPEN_GRAPH_IMAGES } = createLoader({})(
+      resolve(src, "utils/seo/openGraph.ts")
+    );
+    const plain = await loadRoute(TYPE).generateMetadata(
+      request(locale, params)
+    );
+    assert.deepEqual(plain.openGraph.images, SITE_OPEN_GRAPH_IMAGES);
+    for (const image of plain.openGraph.images) assert.ok(image.url);
+
+    const logo = "https://cdn.example/grinder.webp";
+    const own = await loadRoute(TYPE, strapi({ logo })).generateMetadata(
+      request(locale, params)
+    );
+    assert.equal(own.openGraph.images.length, 1);
+    assert.equal(own.openGraph.images[0].url, logo);
   });
 
   test(`the bongs type page links brands and landings in ${locale}`, async () => {

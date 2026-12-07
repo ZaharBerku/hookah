@@ -24,6 +24,7 @@ import { checkImageFormat, getLocale } from "@/utils/helpers";
 import { buildAlternates } from "@/utils/seo/alternates";
 import { getBreadcrumbProps } from "@/utils/seo/breadcrumbs";
 import { faqPageJsonLd } from "@/utils/seo/faqJsonLd";
+import { SITE_OPEN_GRAPH_IMAGES } from "@/utils/seo/openGraph";
 import { Category } from "@/utils/types";
 
 export const dynamic = "force-dynamic";
@@ -146,15 +147,17 @@ export async function generateMetadata({
       description,
       siteName: t("title"),
       type: "website",
-      images: [
-        {
-          url: image,
-          type: checkImageFormat(image),
-          width: 200,
-          height: 200,
-          secureUrl: image
-        }
-      ],
+      images: image
+        ? [
+            {
+              url: image,
+              type: checkImageFormat(image),
+              width: 200,
+              height: 200,
+              secureUrl: image
+            }
+          ]
+        : SITE_OPEN_GRAPH_IMAGES,
       url: `${process.env.NEXT_PUBLIC_BASE_URL}/${locale}/bong/${params.type}`,
       locale: locale === "uk" ? "uk_UA" : "ru_UA"
     }

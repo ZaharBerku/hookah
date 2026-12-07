@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { resolve } from "node:path";
-import { test } from "node:test";
+import { mock, test } from "node:test";
 
 import { createLoader, src } from "./support/load-tsx.mjs";
 
@@ -234,4 +234,176 @@ test("facetRequestGroups stays within the CMS limits", () => {
     ]
   );
   assert.deepEqual(wide[3].values.slice(0, 2), ["1-0", "1-1"]);
+});
+
+const loadFacets = (cachedQuery) =>
+  createLoader({ "@/lib/server": { cachedQuery } })(
+    resolve(src, "lib/filterFacets.ts")
+  );
+
+const facetRequest = {
+  locale: "uk",
+  filters: { category: { name: { eq: "hookah" } } },
+  groups: [
+    { field: "numberOf.gt", values: [0] },
+    { field: "brand.slug.in", values: ["alpha", "бета"] }
+  ]
+};
+
+test("loadFilterFacets maps counts by field and value", async () => {
+  const asked = [];
+  const { loadFilterFacets } = loadFacets(async (options) => {
+    asked.push(options.variables);
+    return {
+      data: {
+        productFacets: {
+          total: 7,
+          groups: [
+            { field: "numberOf.gt", counts: [{ value: 0, count: 5 }] },
+            {
+              field: "brand.slug.in",
+              counts: [
+                { value: "alpha", count: 3 },
+                { value: "бета", count: 0 }
+              ]
+            }
+          ]
+        }
+      }
+    };
+  });
+  assert.deepEqual(await loadFilterFacets(facetRequest), {
+    total: 7,
+    counts: {
+      "numberOf.gt": { 0: 5 },
+      "brand.slug.in": { alpha: 3, бета: 0 }
+    }
+  });
+  assert.deepEqual(asked, [facetRequest]);
+});
+
+test("loadFilterFacets returns null on error or timeout", async () => {
+  const log = mock.method(console, "error", () => {});
+  const failing = loadFacets(async () => {
+    throw new Error("boom");
+  });
+  assert.equal(await failing.loadFilterFacets(facetRequest), null);
+
+  mock.timers.enable({ apis: ["setTimeout"] });
+  const hanging = loadFacets(() => new Promise(() => {}));
+  const pending = hanging.loadFilterFacets(facetRequest);
+  mock.timers.tick(3000);
+  assert.equal(await pending, null);
+  mock.timers.reset();
+  assert.equal(log.mock.callCount(), 2);
+  log.mock.restore();
+});
+
+test("parseFacetRequest rejects bad input", () => {
+  const { parseFacetRequest } = loadFacets(async () => ({}));
+  assert.deepEqual(parseFacetRequest(facetRequest), facetRequest);
+  const bad = [
+    null,
+    [],
+    "x",
+    { ...facetRequest, locale: "en" },
+    { ...facetRequest, filters: [] },
+    { ...facetRequest, filters: null },
+    { ...facetRequest, filters: { secret: { eq: 1 } } },
+    { ...facetRequest, groups: {} },
+    { ...facetRequest, groups: [{ field: "secret.in", values: [] }] },
+    { ...facetRequest, groups: [{ field: 3, values: [] }] },
+    { ...facetRequest, groups: [{ field: "brand.slug.in", values: "a" }] },
+    {
+      ...facetRequest,
+      groups: [{ field: "brand.slug.in", values: [{ eq: "a" }] }]
+    },
+    { ...facetRequest, groups: [{ field: "brand.slug.in", values: [null] }] },
+    {
+      ...facetRequest,
+      groups: Array.from({ length: 13 }, () => ({
+        field: "brand.slug.in",
+        values: ["a"]
+      }))
+    },
+    {
+      ...facetRequest,
+      groups: [
+        { field: "brand.slug.in", values: Array(150).fill("a") },
+        { field: "type.slugType.in", values: Array(51).fill("b") }
+      ]
+    }
+  ];
+  for (const body of bad) {
+    assert.equal(parseFacetRequest(body), null, JSON.stringify(body));
+  }
+  assert.ok(
+    parseFacetRequest({
+      ...facetRequest,
+      groups: [{ field: "brand.slug.in", values: Array(200).fill("a") }]
+    })
+  );
+});
+
+const loadFacetsRoute = ({ facets = null, asked = [] } = {}) =>
+  createLoader({
+    "@/utils/helpers/getClientIp": { getClientIp: () => "203.0.113.1" },
+    "@/lib/filterFacets": {
+      parseFacetRequest: loadFacets(async () => ({})).parseFacetRequest,
+      loadFilterFacets: async (request) => {
+        asked.push(request);
+        return facets;
+      }
+    }
+  })(resolve(src, "app/api/filter-facets/route.ts"));
+
+const postFacets = (POST, body) =>
+  POST(
+    new Request("https://x.example/api/filter-facets", {
+      method: "POST",
+      body: typeof body === "string" ? body : JSON.stringify(body)
+    })
+  );
+
+test("route answers facets null when the loader fails", async () => {
+  const asked = [];
+  const { POST, dynamic } = loadFacetsRoute({ asked });
+  assert.equal(dynamic, "force-dynamic");
+  const response = await postFacets(POST, facetRequest);
+  assert.equal(response.status, 200);
+  assert.equal(response.headers.get("cache-control"), "no-store");
+  assert.deepEqual(await response.json(), { facets: null });
+  assert.deepEqual(asked, [facetRequest]);
+
+  const facets = { total: 2, counts: { "numberOf.gt": { 0: 2 } } };
+  const ok = await postFacets(loadFacetsRoute({ facets }).POST, facetRequest);
+  assert.deepEqual(await ok.json(), { facets });
+});
+
+test("route rejects an invalid body with 400", async () => {
+  const asked = [];
+  const { POST } = loadFacetsRoute({ asked });
+  const oversized = {
+    ...facetRequest,
+    filters: { name: { eq: "я".repeat(4000) } }
+  };
+  for (const body of ["{", { ...facetRequest, locale: "en" }, oversized]) {
+    const response = await postFacets(POST, body);
+    assert.equal(response.status, 400);
+    assert.equal(response.headers.get("cache-control"), "no-store");
+    assert.deepEqual(await response.json(), { facets: null });
+  }
+  assert.deepEqual(asked, []);
+});
+
+test("route rate limits each client", async () => {
+  const asked = [];
+  const { POST } = loadFacetsRoute({ asked });
+  for (let index = 0; index < 120; index++) {
+    assert.equal((await postFacets(POST, facetRequest)).status, 200);
+  }
+  const limited = await postFacets(POST, facetRequest);
+  assert.equal(limited.status, 429);
+  assert.ok(Number(limited.headers.get("retry-after")) > 0);
+  assert.equal(asked.length, 120);
 });

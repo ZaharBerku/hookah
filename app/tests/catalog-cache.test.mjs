@@ -499,7 +499,15 @@ test("home, catalog, brand and product pages read Strapi through the data cache"
     } else if (page === "app/[locale]/bong/page.tsx") {
       assert.match(source, /\bbongTotalsOrEmpty\(/, page);
       const totals = read("lib/bongTotals.ts");
-      assert.doesNotMatch(totals, /\b(getQuery|getClient|fetchCatalogData)\b/);
+      const sitemapRead = totals.slice(
+        totals.indexOf("export const fetchBongTotals"),
+        totals.indexOf("export const bongTotalsOrEmpty")
+      );
+      assert.match(sitemapRead, /\bfetchCatalogData\(/);
+      assert.doesNotMatch(
+        totals.replace(sitemapRead, ""),
+        /\b(getQuery|getClient|fetchCatalogData\()/
+      );
       assert.match(totals, /\bcachedQuery\(/);
     } else {
       assert.match(source, /\b(getCachedQuery|cachedQuery)\(/, page);

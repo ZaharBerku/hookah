@@ -1,6 +1,7 @@
+import { CREATE_ORDER_MUTATION } from "@/query/order";
 import { NextRequest, NextResponse } from "next/server";
 
-import { invalidateCatalogAfterOrder } from "@/lib/catalogCache";
+import { publishAfterOrder } from "@/lib/catalogPublish";
 import { ordersPaused } from "@/lib/ordersPaused";
 import { placeOrder } from "@/lib/placeOrder";
 import { createRateLimiter } from "@/lib/rateLimit";
@@ -70,13 +71,16 @@ export async function POST(request: NextRequest) {
 
   const startedAt = Date.now();
   const strapiDeadline = startedAt + STRAPI_BUDGET_MS;
+  // A replay of an order accepted by an earlier request moved no stock, so it refreshes nothing.
+  let createAttempted = false;
   const {
     status,
     body: result,
     headers
   } = await placeOrder(body, {
-    graphql: (query, variables, options) =>
-      strapiGraphql(
+    graphql: (query, variables, options) => {
+      if (query === CREATE_ORDER_MUTATION) createAttempted = true;
+      return strapiGraphql(
         query,
         variables,
         options?.recovery
@@ -85,7 +89,8 @@ export async function POST(request: NextRequest) {
               STRAPI_CALL_TIMEOUT_MS,
               Math.max(strapiDeadline - Date.now(), 1)
             )
-      ),
+      );
+    },
     notify: sendTelegramMessages,
     claimNotification: (orderId) =>
       claimOrderNotification(orderId, STRAPI_NOTIFICATION_TIMEOUT_MS),
@@ -94,7 +99,9 @@ export async function POST(request: NextRequest) {
     rateLimit: () => orderRateLimiter.check(getClientIp()),
     attemptLimit: () => orderAttemptLimiter.check(getClientIp()),
     canSweep: () => Date.now() - startedAt < SWEEP_START_LIMIT_MS,
-    onOrderAccepted: invalidateCatalogAfterOrder
+    onOrderAccepted: (products, orderId) => {
+      if (createAttempted) publishAfterOrder(products, orderId);
+    }
   });
   return NextResponse.json(result, { status, headers });
 }

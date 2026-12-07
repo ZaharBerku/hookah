@@ -1,5 +1,7 @@
+import { getOperationAST } from "graphql";
 import { NextRequest, NextResponse } from "next/server";
 
+import { CATALOG_GRAPHQL_PATH, fetchCatalog } from "@/lib/catalogTransport";
 import { findAllowedGraphqlOperation } from "@/lib/graphqlAllowlist";
 import { createRateLimiter } from "@/lib/rateLimit";
 import { getClientIp } from "@/utils/helpers/getClientIp";
@@ -49,25 +51,40 @@ export async function POST(request: NextRequest) {
 
   const strapiUrl = process.env.STRAPI_URL || "http://127.0.0.1:1337";
   const token = process.env.API_TOKEN;
+  const read = getOperationAST(operation.document)?.operation !== "mutation";
+  const readPath = operation.checkoutRead?.(body.variables)
+    ? "/graphql?storefront=checkout"
+    : CATALOG_GRAPHQL_PATH;
 
   try {
-    const response = await fetch(`${strapiUrl}/graphql`, {
-      method: "POST",
-      cache: "no-store",
-      headers: {
-        "Content-Type": "application/json",
-        ...(token ? { Authorization: `Bearer ${token}` } : {})
-      },
-      body: JSON.stringify({
-        query: body.query,
-        variables: body.variables,
-        operationName: body.operationName
-      })
-    });
+    const upstream = read ? fetchCatalog : fetch;
+    const response = await upstream(
+      strapiUrl + (read ? readPath : "/graphql"),
+      {
+        method: "POST",
+        cache: "no-store",
+        ...(read && { signal: request.signal }),
+        headers: {
+          "Content-Type": "application/json",
+          ...(token ? { Authorization: `Bearer ${token}` } : {})
+        },
+        body: JSON.stringify({
+          query: body.query,
+          variables: body.variables,
+          operationName: body.operationName
+        })
+      }
+    );
 
     return new NextResponse(await response.text(), {
       status: response.status,
-      headers: { "Content-Type": "application/json" }
+      headers: {
+        "Content-Type": "application/json",
+        ...(response.status === 503 && {
+          "Cache-Control": "no-store",
+          "Retry-After": "1"
+        })
+      }
     });
   } catch {
     return NextResponse.json(

@@ -90,7 +90,11 @@ export const fetchProductPage = async ({
   const tailTotal: number = first.counted.meta.pagination.total;
 
   let tailProducts: unknown[] = [];
-  if (headProducts.length < PAGE_SIZE && tailTotal > 0) {
+  if (
+    headProducts.length < PAGE_SIZE &&
+    tailTotal > 0 &&
+    start < headTotal + tailTotal
+  ) {
     const second = await run(GET_PRODUCTS_RANGE_QUERY, {
       locale,
       filters: tail,

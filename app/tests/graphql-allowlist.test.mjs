@@ -77,7 +77,7 @@ test("a tab opened before pack weights can still search from the header", () => 
 
 test("the proxy accepts the bong variants document and no edited copy of it", () => {
   const { GET_BONG_BY_PRODUCT_OD_ID_QUERY } = load(
-    resolve(src, "query/bong.ts")
+    resolve(src, "query/bongProduct.ts")
   );
   const { GET_ACCESSORY_BY_PRODUCT_OD_ID_QUERY } = load(
     resolve(src, "query/accessory.ts")

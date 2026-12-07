@@ -1,21 +1,20 @@
 "use client";
 
 import { Accessory } from "@/componets/templates";
-import type { DocumentNode } from "graphql";
 import { FC, ReactNode } from "react";
 
 interface AccessoryProductPagePorps {
+  category?: "accessory" | "bong";
   compatibleParts?: ReactNode;
   data: any;
   loading: boolean;
-  variantsQuery?: DocumentNode;
 }
 
 const AccessoryProductPage: FC<AccessoryProductPagePorps> = ({
+  category,
   compatibleParts,
   data,
-  loading,
-  variantsQuery
+  loading
 }) => {
   if (loading) {
     return null;
@@ -24,9 +23,9 @@ const AccessoryProductPage: FC<AccessoryProductPagePorps> = ({
   return (
     <div className="w-full h-full">
       <Accessory
+        category={category}
         compatibleParts={compatibleParts}
         data={data}
-        variantsQuery={variantsQuery}
       />
     </div>
   );

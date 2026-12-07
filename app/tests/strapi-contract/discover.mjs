@@ -4,6 +4,7 @@ import { resolve } from "node:path";
 import { load, src } from "../helpers/load-ts.mjs";
 
 const { buildListFilters } = load(resolve(src, "utils/catalog/filters.ts"));
+const { bongTotalsVariables } = load(resolve(src, "query/bong.ts"));
 const { listSplit, splitFilters, PAGE_SIZE } = load(
   resolve(src, "utils/catalog/productPage.ts")
 );
@@ -371,6 +372,10 @@ export const discoverVariables = async (run) => {
     GET_TOBACCO_PRODUCT_BY_COMPOSITE_ID_QUERY: productCases("tobacco", "coal"),
     GET_ACCESSORY_BY_PRODUCT_OD_ID_QUERY: productOdIdCases("accessory"),
     GET_HOOKAHS_BY_PRODUCT_OD_ID_QUERY: productOdIdCases("hookah"),
+    GET_BONG_BY_PRODUCT_OD_ID_QUERY: productOdIdCases("bong"),
+    BONG_TOTALS_QUERY: LOCALES.map((locale) =>
+      json(bongTotalsVariables(locale))
+    ),
     GET_BRAND_BY_SLUG_QUERY: [
       ...categories.flatMap((category) => {
         const brand = brands.find((b) => b.categories.includes(category));

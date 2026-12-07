@@ -4,7 +4,6 @@ import { CompanionProducts } from "@/componets/organisms/CompanionProducts";
 import { CompatibleParts } from "@/componets/organisms/CompatibleParts";
 import { AccessoryProductPage } from "@/componets/pages/AccessoryProductPage";
 import { GET_ACCESSORY_PRODUCT_BY_COMPOSITE_ID_QUERY } from "@/query/accessory";
-import { GET_BONG_BY_PRODUCT_OD_ID_QUERY } from "@/query/bong";
 import { getTranslations, unstable_setRequestLocale } from "next-intl/server";
 import { notFound } from "next/navigation";
 
@@ -104,7 +103,7 @@ export default async function BongProduct({
         }
         loading={loading}
         data={withDescriptionHtml(entry, locale)}
-        variantsQuery={GET_BONG_BY_PRODUCT_OD_ID_QUERY}
+        category="bong"
       />
     </>
   );

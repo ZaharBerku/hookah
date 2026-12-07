@@ -262,3 +262,26 @@ test("discovery asks for the route of every category with a typed path", async (
     assert.deepEqual(await routeIds(false), [], category);
   }
 });
+
+test("discovery exercises the bong variants and totals operations", async () => {
+  const cases = await discoverVariables(
+    catalogServer([
+      {
+        attributes: {
+          ...catalogProduct("bong", "1-product").attributes,
+          productOdId: 7
+        }
+      }
+    ])
+  );
+  assert.deepEqual(cases.GET_BONG_BY_PRODUCT_OD_ID_QUERY, [
+    { locale: "uk", productOdId: 7 },
+    { locale: "ru", productOdId: 7 }
+  ]);
+  assert.deepEqual(
+    cases.BONG_TOTALS_QUERY.map(({ locale }) => locale),
+    ["uk", "ru"]
+  );
+  const [first] = cases.BONG_TOTALS_QUERY;
+  assert.deepEqual(first.t0.category, { name: { eq: "bong" } });
+});

@@ -1,5 +1,5 @@
 import { GET_ACCESSORY_BY_PRODUCT_OD_ID_QUERY } from "@/query/accessory";
-import { GET_BONG_BY_PRODUCT_OD_ID_QUERY } from "@/query/bong";
+import { GET_BONG_BY_PRODUCT_OD_ID_QUERY } from "@/query/bongProduct";
 import { GET_FILTER_QUERY } from "@/query/filter";
 import { GET_HOOKAHS_BY_PRODUCT_OD_ID_QUERY } from "@/query/hookah";
 import { CHECK_PROMOCODE } from "@/query/promocode";

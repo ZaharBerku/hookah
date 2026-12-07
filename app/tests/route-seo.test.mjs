@@ -17,7 +17,6 @@ const { Breadcrumb } = createLoader({
   "@/componets/atoms/Icon": { Icon: () => null }
 })(resolve(src, "componets/molecules/Breadcrumb/index.tsx"));
 const { createTranslator } = require("next-intl");
-const { print } = require("graphql");
 
 const relation = (attributes) => ({ data: { attributes } });
 const fixture = (category, type) => ({
@@ -438,8 +437,7 @@ test("product schema uses the plain product name and effective price on every ro
   }
 });
 
-test("bong products use their own copy, variants query and four-step trail", async () => {
-  const { GET_BONG_BY_PRODUCT_OD_ID_QUERY } = load("query/bong.ts");
+test("bong products use their own copy, category and four-step trail", async () => {
   const product = fixture("bong", "bonhy");
   product.attributes.subtype = relation({ slug: "hlyniani" });
   const page = loadProduct("bong", [product], ["Bong.Product.Metadata"]);
@@ -459,29 +457,52 @@ test("bong products use their own copy, variants query and four-step trail", asy
       breadcrumb.props.items.slice(1).map(({ name }) => name),
       [names.bong, names.bonhy, "Test Brand", "Test Product"]
     );
-    assert.equal(
-      print(body.props.variantsQuery),
-      print(GET_BONG_BY_PRODUCT_OD_ID_QUERY)
-    );
+    assert.equal(body.props.category, "bong");
   }
 
   const accessory = loadProduct("accessory", [fixture("accessory", "chasha")]);
   const layout = await accessory.default(args("accessory", "uk"));
-  assert.equal(layout.props.children[2].props.variantsQuery, undefined);
+  assert.equal(layout.props.children[2].props.category, undefined);
 });
 
-test("the bong variants query can cross from a server page to a client component", () => {
-  const { GET_BONG_BY_PRODUCT_OD_ID_QUERY } = load("query/bong.ts");
-  const visit = (value, path) => {
-    if (typeof value !== "object" || value === null) return;
-    if (!Array.isArray(value)) {
-      assert.equal(Object.getPrototypeOf(value), Object.prototype, path);
+test("the product template picks the variants query of its category", () => {
+  const section = () => null;
+  const loadTsx = createLoader({
+    "@/componets/organisms": {
+      ProductOverviewWithGallerySection: section,
+      WrapperProduct: () => null
     }
-    for (const [key, child] of Object.entries(value)) {
-      visit(child, `${path}.${key}`);
-    }
-  };
-  visit(GET_BONG_BY_PRODUCT_OD_ID_QUERY, "document");
+  });
+  const { Accessory } = loadTsx(
+    resolve(src, "componets/templates/Accessory/index.tsx")
+  );
+  const { GET_ACCESSORY_BY_PRODUCT_OD_ID_QUERY } = loadTsx(
+    resolve(src, "query/accessory.ts")
+  );
+  const { GET_BONG_BY_PRODUCT_OD_ID_QUERY } = loadTsx(
+    resolve(src, "query/bongProduct.ts")
+  );
+  const queryFor = (category) =>
+    Accessory({ data: {}, category }).props.children.props.query;
+
+  assert.equal(queryFor(undefined), GET_ACCESSORY_BY_PRODUCT_OD_ID_QUERY);
+  assert.equal(queryFor("accessory"), GET_ACCESSORY_BY_PRODUCT_OD_ID_QUERY);
+  assert.equal(queryFor("bong"), GET_BONG_BY_PRODUCT_OD_ID_QUERY);
+
+  const { AccessoryProductPage } = createLoader({
+    "@/componets/templates": { Accessory }
+  })(resolve(src, "componets/pages/AccessoryProductPage.tsx"));
+  const page = AccessoryProductPage({ data: {}, category: "bong" });
+  assert.equal(page.props.children.props.category, "bong");
+});
+
+test("the bong variants query module pulls only gql into the client bundle", () => {
+  const source = readFileSync(resolve(src, "query/bongProduct.ts"), "utf8");
+  assert.deepEqual(
+    ts.preProcessFile(source, true, true).importedFiles.map((f) => f.fileName),
+    ["@apollo/client"]
+  );
+  assert.match(source, /^import \{ gql \} from "@apollo\/client";$/m);
 });
 
 test("social image MIME types follow the file path", () => {

@@ -157,6 +157,11 @@ test("BlogPosting maps publication dates, canonical, cover CDN and shared organi
     const noCover = articleJsonLd("ru", { ...row, cover: missing });
     assert.equal(noCover.image, SITE_OPEN_GRAPH_IMAGES[1].url);
     assert.equal(noCover.inLanguage, "ru");
+    assert.equal(noCover.publisher["@type"], "OnlineStore");
+    assert.match(
+      noCover.publisher.hasMerchantReturnPolicy.merchantReturnLink,
+      /\/ru\/returns$/
+    );
   }
 });
 

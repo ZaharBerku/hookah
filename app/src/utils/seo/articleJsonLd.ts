@@ -15,7 +15,7 @@ export const articleJsonLd = (locale: ArticleLocale, article: Article) => {
     article.slug,
     article.localizations
   );
-  const organization = organizationJsonLd();
+  const organization = organizationJsonLd(undefined, undefined, locale);
   const cover = article.cover?.data?.attributes.url;
 
   return {

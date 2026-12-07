@@ -13,6 +13,9 @@ const { JsonLd, serializeJsonLd, siteJsonLd } = load(
   resolve(src, "utils/seo/jsonLd.tsx")
 );
 const { Head } = load(resolve(src, "componets/molecules/Head/index.tsx"));
+const { merchantReturnPolicyJsonLd } = load(
+  resolve(src, "utils/seo/storePolicies.ts")
+);
 
 const scripts = (html) =>
   [
@@ -53,7 +56,7 @@ const layoutSource = readFileSync(
   "utf8"
 );
 
-test("every page carries the organisation and the website", () => {
+test("every page carries the online store and the website", () => {
   const [organization, website] = siteJsonLd({
     locale: "uk",
     name: "Магазин Кальянів",
@@ -61,21 +64,43 @@ test("every page carries the organisation and the website", () => {
   });
   assert.deepEqual(organization, {
     "@context": "https://schema.org",
-    "@type": "Organization",
+    "@type": "OnlineStore",
     name: "Магазин Кальянів",
     description: "Опис",
     url: "https://hookahstore.com.ua/uk",
     logo: "https://strapi-hookah-images.s3.us-east-1.amazonaws.com/logo_b8a1bc1da6.png",
-    sameAs: [
-      "https://www.instagram.com/hookahstore.ua/?igsh=MW5yNTFjM29hang4dw%3D%3D"
-    ],
+    telephone: "+380636165809",
+    areaServed: "UA",
+    sameAs: ["https://www.instagram.com/hookahstore.ua/"],
     contactPoint: {
       "@type": "ContactPoint",
-      telephone: "+38 (063) 616-5809",
+      telephone: "+380636165809",
       contactType: "customer service",
-      areaServed: "UA"
-    }
+      areaServed: "UA",
+      hoursAvailable: {
+        "@type": "OpeningHoursSpecification",
+        dayOfWeek: [
+          "https://schema.org/Monday",
+          "https://schema.org/Tuesday",
+          "https://schema.org/Wednesday",
+          "https://schema.org/Thursday",
+          "https://schema.org/Friday"
+        ]
+      }
+    },
+    hasMerchantReturnPolicy: merchantReturnPolicyJsonLd("uk")
   });
+  assert.equal(organization.hasMerchantReturnPolicy.merchantReturnDays, 14);
+  assert.match(
+    organization.hasMerchantReturnPolicy.merchantReturnLink,
+    /\/uk\/returns$/
+  );
+  assert.equal("address" in organization, false);
+  assert.match(
+    siteJsonLd({ locale: "ru", name: "n", description: "d" })[0]
+      .hasMerchantReturnPolicy.merchantReturnLink,
+    /\/ru\/returns$/
+  );
   assert.deepEqual(website, {
     "@context": "https://schema.org",
     "@type": "WebSite",
@@ -88,5 +113,5 @@ test("every page carries the organisation and the website", () => {
     "https://hookahstore.com.ua/ru"
   );
   assert.match(layoutSource, /siteJsonLd\(/);
-  assert.doesNotMatch(homeSource, /"@type": "Organization"/);
+  assert.doesNotMatch(homeSource, /"@type": "(Organization|OnlineStore)"/);
 });

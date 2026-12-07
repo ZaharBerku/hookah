@@ -15,7 +15,7 @@ import {
   snapshotOf
 } from "@/lib/catalogState";
 import { deploymentPageTag, purgePageTags } from "@/lib/pagePurge";
-import { waitForRead } from "@/lib/withTimeout";
+import { waitForRead, withTimeout } from "@/lib/withTimeout";
 
 export type CatalogScope = "lists" | { c: string } | { n: number };
 export type StorePolicy = "store" | "known" | "skip";
@@ -24,6 +24,10 @@ export type CatalogReadOptions<T> = {
   key: string[];
   // Reads that share one key: an entry answers only the read stored with the same id.
   id?: string;
+  // Keys any of which may hold the answer, as for lists filtered from the URL.
+  slots?: string[][];
+  // Checks the publication state with the CMS first, as a page render does.
+  fresh?: boolean;
   load: (signal: AbortSignal) => Promise<T>;
   scopes?: CatalogScope[];
   // Identities (`locale:compositeId`) whose withdrawal or new publication by the CMS outdates the answer.
@@ -61,15 +65,23 @@ type Load = {
 type RenderStore = {
   incrementalCache?: CatalogCache;
   isStaticGeneration?: boolean;
+  isPrerendering?: boolean;
   revalidate?: number | false;
   tags?: string[];
 };
 
-type RenderRead = { scopes: CatalogScope[]; latest: Publication; at: number };
+type RenderRead = {
+  scopes: CatalogScope[];
+  latest: Publication;
+  at: number;
+  // Reads again for the latest publication: true when the answer is the one the page got.
+  unchanged: () => Promise<boolean>;
+};
 
 const KEY_VERSION = "catalog-v4";
 const LEGACY_VERSION = "catalog-v2";
 const ISR_WAIT_MS = 1200;
+const RECHECK_MS = 2000;
 const DEGRADED_REVALIDATE_S = 60;
 const UNCONFIRMED_MISSING_REVALIDATE_S = 300;
 const RETRY_AFTER_FAILURE_MS = 30_000;
@@ -79,6 +91,9 @@ const STORE_TIMEOUT_MS = 5000;
 const PART_BYTES = 1_000_000;
 const MAX_PARTS = 16;
 const MAX_TRACKED_FAILURES = 1000;
+// Answers the data cache does not keep, such as a product URL that never existed, stay in memory.
+const UNSTORED_MS = 60_000;
+const MAX_UNSTORED = 1000;
 const MAX_TAG_LENGTH = 256;
 const HEAL_DELAY_MS = 2000;
 const HEAL_RETRY_MS = 5000;
@@ -87,6 +102,7 @@ export const STALE_LIMIT_MS = 60 * 60 * 1000;
 
 const loads = new Map<string, Load>();
 const failures = new Map<string, number>();
+const unstored = new Map<string, { entry: Entry; until: number }>();
 const renderStates = new WeakMap<object, Promise<CurrentState>>();
 const renderReads = new WeakMap<object, RenderRead[]>();
 
@@ -468,14 +484,49 @@ type LoadContext = {
   cache: CatalogCache;
   store?: RenderStore;
   state: CatalogState;
+  target: string[];
   known: boolean;
   alternateKnown: boolean;
+  memoryKey: string;
+};
+
+const rememberUnstored = (memoryKey: string, entry: Entry) => {
+  unstored.delete(memoryKey);
+  if (unstored.size >= MAX_UNSTORED) {
+    unstored.forEach(({ until }, key) => {
+      if (until <= Date.now()) unstored.delete(key);
+    });
+    const oldest = unstored.keys().next();
+    if (!oldest.done && unstored.size >= MAX_UNSTORED) {
+      unstored.delete(oldest.value);
+    }
+  }
+  unstored.set(memoryKey, { entry, until: Date.now() + UNSTORED_MS });
+};
+
+const recallUnstored = (
+  memoryKey: string,
+  state: CatalogState,
+  latest: Publication,
+  identitiesOf: (entry: Entry) => string[]
+) => {
+  const kept = unstored.get(memoryKey);
+  if (!kept) return;
+  const { entry, until } = kept;
+  if (
+    until > Date.now() &&
+    entry.publication[1] >= latest[1] &&
+    !outdatedBy(state, entry.publication, identitiesOf(entry))
+  ) {
+    return entry;
+  }
+  unstored.delete(memoryKey);
 };
 
 const storeLoaded = async <T>(
   options: CatalogReadOptions<T>,
   entry: Entry,
-  { cache, state, known, alternateKnown }: LoadContext
+  { cache, state, target, known, alternateKnown, memoryKey }: LoadContext
 ) => {
   const value = entry.value as T;
   const withdrawn = (options.identities?.(value) ?? []).some(
@@ -483,10 +534,10 @@ const storeLoaded = async <T>(
   );
   const admit = (policy: StorePolicy | undefined, seen: boolean) =>
     policy === "store" || (policy === "known" && (seen || withdrawn));
+  const own = admit(options.storeWhen?.(value) ?? "store", known);
+  if (!own) rememberUnstored(memoryKey, entry);
   const keys = [
-    ...(admit(options.storeWhen?.(value) ?? "store", known)
-      ? [options.key]
-      : []),
+    ...(own ? [target] : []),
     ...(options.alternate &&
     admit(options.alternate.storeWhen(value), alternateKnown)
       ? [options.alternate.key]
@@ -632,12 +683,12 @@ const healAfter = (
   );
 };
 
-// The CMS time a reader first found the answer outdated, so later publications do not extend the
-// time it may still be served.
+// The CMS time a reader first found the answer at `key` outdated: later publications do not extend
+// how long it may be served.
 const outdatedSince = async (
   cache: CatalogCache,
-  { key, id }: { key: string[]; id?: string },
-  { publication }: Entry,
+  key: string[],
+  { id, publication }: Entry,
   latest: Publication,
   signal?: AbortSignal
 ) => {
@@ -664,95 +715,158 @@ const outdatedSince = async (
 const newer = (a?: Entry, b?: Entry) =>
   !a ? b : !b ? a : b.publication[1] > a.publication[1] ? b : a;
 
-/** An answer and whether it reflects the latest publication of a state the CMS confirmed. */
-export type CatalogReadResult<T> = { value: T; confirmed: boolean };
+// The slot holding the read's own answer, else an empty one, else the one loaded longest ago.
+const slotFor = (found: (Entry | undefined)[], id?: string) => {
+  let own: number | undefined;
+  found.forEach((entry, index) => {
+    if (
+      entry &&
+      entry.id === id &&
+      (own === undefined || entry.publication[1] > found[own]!.publication[1])
+    ) {
+      own = index;
+    }
+  });
+  if (own !== undefined) return { index: own, own: found[own] };
+  const empty = found.findIndex((entry) => !entry);
+  if (empty >= 0) return { index: empty, own: undefined };
+  const oldest = found.reduce<number>(
+    (best, entry, index) =>
+      entry!.loadedAt < found[best]!.loadedAt ? index : best,
+    0
+  );
+  return { index: oldest, own: undefined };
+};
 
-/**
- * Reads catalog data kept in one slot per key, stamped with the publication it was loaded at. After
- * a publication a dynamic request gets the last answer while the new one loads in the background, a
- * page render waits briefly for the new one, and a first-ever read waits for the source.
- */
+/** An answer and whether it reflects the latest publication the reader knows of. */
+export type CatalogReadResult<T> = { value: T; current: boolean };
+
+/** Reads catalog data kept in one slot per key, stamped with the publication it was loaded at. */
 export async function catalogReadResult<T>(
   options: CatalogReadOptions<T>
 ): Promise<CatalogReadResult<T>> {
+  const { value, current, scopes, latest, at } = await readCatalog(options);
+  const store = renderStore();
+  if (store?.isStaticGeneration) {
+    const reads = renderReads.get(store) ?? [];
+    reads.push({
+      scopes,
+      latest,
+      at,
+      unchanged: async () => {
+        const again = await readCatalog(options);
+        return (
+          again.current && JSON.stringify(again.value) === JSON.stringify(value)
+        );
+      }
+    });
+    renderReads.set(store, reads);
+  }
+  return { value, current };
+}
+
+export const catalogRead = async <T>(options: CatalogReadOptions<T>) =>
+  (await catalogReadResult(options)).value;
+
+// After a publication a dynamic request gets the last answer while the new one loads in the
+// background, a page render waits briefly for the new one, and a first-ever read waits for the source.
+async function readCatalog<T>(options: CatalogReadOptions<T>) {
   const { signal } = options;
   signal?.throwIfAborted();
   const store = renderStore();
   const cache = cacheOf(store);
   const isr = Boolean(store?.isStaticGeneration);
   addPageTags(["catalog", ...(options.pageTags ?? [])]);
-  const { state, confirmed } = await stateFor(store, cache, isr, signal);
+  const { state, confirmed } = await stateFor(
+    store,
+    cache,
+    isr || Boolean(options.fresh),
+    signal
+  );
   const scopes = options.scopes ?? ["lists"];
   const latest = latestFor(state, scopes);
-  if (store && isr) {
-    const reads = renderReads.get(store) ?? [];
-    reads.push({ scopes, latest, at: Date.now() });
-    renderReads.set(store, reads);
-  }
+  const at = Date.now();
+  const answer = (value: T, current: boolean) => ({
+    value,
+    current,
+    scopes,
+    latest,
+    at
+  });
   const alternate = options.alternate;
-  const [own, slot] = await Promise.all([
-    readEntry(cache, options.key, signal),
+  const keys = options.slots ?? [options.key];
+  const [found, slot] = await Promise.all([
+    Promise.all(keys.map((key) => readEntry(cache, key, signal))),
     alternate ? readEntry(cache, alternate.key, signal) : undefined
   ]);
-  const mine = own?.id === options.id ? own : undefined;
+  const { index, own } = slotFor(found, options.id);
   const previous =
-    mine ??
+    own ??
     (options.id === undefined
       ? await readLegacy(cache, options.key, state, signal)
       : undefined);
   const matching =
     alternate && slot && alternate.matches(slot.value as T) ? slot : undefined;
+  const ownKey = await entryKey(cache, options.key);
+  const memoryKey = `${ownKey}#${options.id ?? ""}`;
+  const identitiesOf = (entry: Entry) =>
+    options.identities?.(entry.value as T) ?? [];
   const stored = newer(previous, matching);
+  const remembered = stored
+    ? undefined
+    : recallUnstored(memoryKey, state, latest, identitiesOf);
+  if (remembered) {
+    if (!confirmed) degrade(store, DEGRADED_REVALIDATE_S);
+    return answer(remembered.value as T, true);
+  }
   const usable =
-    stored &&
-    !outdatedBy(
-      state,
-      stored.publication,
-      options.identities?.(stored.value as T) ?? []
-    )
+    stored && !outdatedBy(state, stored.publication, identitiesOf(stored))
       ? stored
       : undefined;
   if (usable && usable.publication[1] >= latest[1]) {
     if (!confirmed) degrade(store, DEGRADED_REVALIDATE_S);
-    return { value: usable.value as T, confirmed };
+    return answer(usable.value as T, true);
   }
-  const identities = usable
-    ? options.identities?.(usable.value as T) ?? []
-    : [];
   const fallback =
     usable &&
-    !(identities.length && usable.publication[1] < state.visibilityFloor) &&
+    !(
+      identitiesOf(usable).length &&
+      usable.publication[1] < state.visibilityFloor
+    ) &&
     catalogNow() -
-      (await outdatedSince(cache, options, usable, latest, signal)) <
+      (await outdatedSince(
+        cache,
+        usable === matching ? alternate!.key : keys[index],
+        usable,
+        latest,
+        signal
+      )) <
       STALE_LIMIT_MS
       ? usable
       : undefined;
   const publication = snapshotOf(state);
-  const hashed = `${await entryKey(cache, options.key)}${
+  const hashed = `${ownKey}${
     options.id === undefined ? "" : `#${options.id}`
   }@${publication[1]}`;
   const context = {
     cache,
     store,
     state,
+    target: keys[index],
     known: Boolean(previous),
-    alternateKnown: Boolean(matching)
+    alternateKnown: Boolean(matching),
+    memoryKey
   };
-  const previousAnswer = () => ({
-    value: fallback!.value as T,
-    confirmed: false
-  });
+  const previousAnswer = () => answer(fallback!.value as T, false);
   if (fallback && !isr) {
     if (!recentlyFailed(hashed)) detach(startLoad(hashed, options, context));
     return previousAnswer();
   }
   const load = startLoad(hashed, options, context);
   try {
-    if (!fallback) {
-      return { value: (await join(load, signal)).value as T, confirmed };
-    }
+    if (!fallback) return answer((await join(load, signal)).value as T, true);
     const settled = await settleWithin(load, ISR_WAIT_MS, signal);
-    if (settled) return { value: settled.value as T, confirmed };
+    if (settled) return answer(settled.value as T, true);
     detach(load);
   } catch (error) {
     if (signal?.aborted) throw error;
@@ -772,13 +886,9 @@ export async function catalogReadResult<T>(
   return previousAnswer();
 }
 
-export const catalogRead = async <T>(options: CatalogReadOptions<T>) =>
-  (await catalogReadResult(options)).value;
-
 /**
- * Called by a cached page after its reads and before it is stored, including before answering 404:
- * if a publication touching those reads arrived during the render, the render fails instead of being
- * stored. A visitor sees an error once, or the platform keeps the previous page.
+ * Called by a cached page before it is stored, including before 404. Reads a publication touched during
+ * the render are read again; a changed answer fails the render, or in a build keeps the page a minute.
  */
 export const confirmCatalogRender = async () => {
   const store = renderStore();
@@ -795,10 +905,28 @@ export const confirmCatalogRender = async () => {
     return degrade(store, DEGRADED_REVALIDATE_S);
   }
   if (!current.confirmed) return degrade(store, DEGRADED_REVALIDATE_S);
-  const changed = reads.some(
+  const touched = reads.filter(
     ({ scopes, latest }) => latestFor(current.state, scopes)[1] > latest[1]
   );
-  if (changed) throw new CatalogRenderStaleError();
+  if (!touched.length) return;
+  renderStates.set(store, Promise.resolve(current));
+  const unchanged = await Promise.all(
+    touched.map((read) =>
+      withTimeout(
+        read.unchanged(),
+        RECHECK_MS,
+        "The catalog read was not checked in time"
+      ).catch(() => false)
+    )
+  );
+  if (unchanged.every(Boolean)) {
+    for (const read of touched) {
+      read.latest = latestFor(current.state, read.scopes);
+    }
+    return;
+  }
+  if (store.isPrerendering) return degrade(store, DEGRADED_REVALIDATE_S);
+  throw new CatalogRenderStaleError();
 };
 
 /**

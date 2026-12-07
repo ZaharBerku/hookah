@@ -23,9 +23,10 @@ const readLookup = async (request: NextRequest, apiPath: string) => {
         signal
       });
       if (response.status !== 200) return;
-      return (await response.json()) as
-        | { path?: unknown; confirmed?: unknown }
-        | null;
+      return (await response.json()) as {
+        path?: unknown;
+        current?: unknown;
+      } | null;
     },
     LOOKUP_TIMEOUT_MS,
     "Internal path lookup timed out",
@@ -36,8 +37,10 @@ const readLookup = async (request: NextRequest, apiPath: string) => {
 export const lookupPath = async (request: NextRequest, apiPath: string) =>
   (await readLookup(request, apiPath))?.path;
 
-/** The looked-up path and whether the endpoint confirmed it for the latest publication. */
+/** The looked-up path and whether it is current; undefined when the lookup failed. */
 export const lookupRoute = async (request: NextRequest, apiPath: string) => {
   const answer = await readLookup(request, apiPath);
-  return { path: answer?.path, confirmed: answer?.confirmed === true };
+  return answer
+    ? { path: answer.path, current: answer.current === true }
+    : undefined;
 };

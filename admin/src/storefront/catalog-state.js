@@ -12,7 +12,7 @@ const FORMAT = 2;
 const MAX_PRODUCTS = 200;
 const MAX_GROUPS = 50;
 const MAX_OD_ID = 2 ** 31 - 1;
-// Generous for the 1,512-product catalog: two keys per product, both locales of every identity.
+// Room for two scope keys per product and both locales of every identity.
 const MAX_SCOPES = 8000;
 const MAX_VISIBILITY = 8000;
 const BATCH = 500;
@@ -225,8 +225,7 @@ const brandSlugsOfTobacco = (strapi, db, products) => {
 };
 
 // Pages of a tobacco brand show weights derived from all its products. On PostgreSQL the brands are
-// read in a savepoint that does not wait for a lock, as during a schema change, and the caller's
-// lock timeout is restored afterwards.
+// read in a savepoint that does not wait for locks; the caller's lock timeout is restored after it.
 const variantGroups = async (strapi, trx, products) => {
   const rows = isPostgres(strapi)
     ? await trx.transaction(async (savepoint) => {
@@ -239,9 +238,10 @@ const variantGroups = async (strapi, trx, products) => {
         return slugs;
       })
     : await brandSlugsOfTobacco(strapi, trx, products);
-  return normalizeGroups(
-    rows.filter(({ slug }) => SLUG.test(slug ?? "")).map(({ slug }) => `tobacco:${slug}`)
-  );
+  if (rows.some(({ slug }) => !SLUG.test(slug ?? ""))) {
+    throw new Error("A tobacco brand slug cannot name a storefront group");
+  }
+  return normalizeGroups(rows.map(({ slug }) => `tobacco:${slug}`));
 };
 
 const initialStored = (entry) => ({

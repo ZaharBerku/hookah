@@ -435,7 +435,12 @@ export const currentCatalogState = async (
   }: { authoritative: boolean; notBefore?: number; signal?: AbortSignal }
 ): Promise<CurrentState> => {
   signal?.throwIfAborted();
-  if (!authoritative && memo && Date.now() - memo.at > TRUST_MS && !inBackoff()) {
+  if (
+    !authoritative &&
+    memo &&
+    Date.now() - memo.at > TRUST_MS &&
+    !inBackoff()
+  ) {
     try {
       await withTimeout(
         fetchState({ notBefore: Date.now() - TRUST_MS, signal }),

@@ -14,16 +14,16 @@ const aliasSlot = (segment: string, number: number) => {
   return String(hash % 7);
 };
 
-/** The canonical path of a URL segment and whether it is confirmed for the latest publication. */
+/** The canonical path of a URL segment and whether it reflects the latest known publication. */
 export const findProductRoute = async (
   locale: "uk" | "ru",
   compositeId: string,
-  signal?: AbortSignal
-): Promise<{ path?: string[]; confirmed: boolean }> => {
+  { signal, fresh = false }: { signal?: AbortSignal; fresh?: boolean } = {}
+): Promise<{ path?: string[]; current: boolean }> => {
   signal?.throwIfAborted();
   const number = parseOdId(compositeId);
-  if (number === undefined) return { confirmed: true };
-  const { value, confirmed } = await catalogReadResult<RouteAnswer>({
+  if (number === undefined) return { current: true };
+  const { value, current } = await catalogReadResult<RouteAnswer>({
     key: ["product-path", locale, compositeId],
     scopes: [{ c: compositeId }, { n: number }],
     identities: ({ path }) => [
@@ -31,6 +31,7 @@ export const findProductRoute = async (
       ...(path ? [`${locale}:${path[path.length - 1]}`] : [])
     ],
     signal,
+    fresh,
     load: async (loadSignal) => {
       const route = await readProductRoute(locale, compositeId, loadSignal);
       return {
@@ -51,11 +52,11 @@ export const findProductRoute = async (
       storeWhen: (value) => (!value.exact && value.path ? "store" : "known")
     }
   });
-  return { path: value.path ?? undefined, confirmed };
+  return { path: value.path ?? undefined, current };
 };
 
 export const findProductPath = async (
   locale: "uk" | "ru",
   compositeId: string,
   signal?: AbortSignal
-) => (await findProductRoute(locale, compositeId, signal)).path;
+) => (await findProductRoute(locale, compositeId, { signal })).path;

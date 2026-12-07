@@ -192,6 +192,39 @@ describe("storefront publication state in PostgreSQL", { skip: SKIP_REASON }, ()
     }
   });
 
+  test("tobacco of a brand whose slug cannot name a group refreshes everything", async () => {
+    const { tobacco, image } = await f.sharedRecords();
+    const brand = await strapi.documents("api::brand.brand").create({
+      data: {
+        name: "Dark Side",
+        slug: `Dark_Side.${randomUUID().slice(0, 6)}`,
+        categories: [tobacco.documentId],
+      },
+      status: "published",
+    });
+    const pack = await strapi.documents(PRODUCT_UID).create({
+      locale: "uk",
+      status: "published",
+      data: {
+        name: "Orchard 100",
+        slug: `orchard-${randomUUID().slice(0, 8)}`,
+        price: 250,
+        numberOf: 3,
+        likes: 0,
+        category: tobacco.documentId,
+        brand: brand.documentId,
+        previewImage: image.id,
+        product: [{ __component: "products.coal" }],
+      },
+    });
+    const [row] = await f.rowsOf(pack.documentId);
+    const { scope, state } = await publishCatalog(strapi, {
+      products: [{ odId: Number(row.od_id), compositeId: row.composite_id }],
+    });
+    assert.deepEqual(scope, { all: true });
+    assert.deepEqual(state.all, [state.revision, msOf(state)]);
+  });
+
   test("a lock held on brands never holds a publication: it refreshes everything instead", async () => {
     const coal = await f.catalog.coal();
     const knex = strapi.db.connection;

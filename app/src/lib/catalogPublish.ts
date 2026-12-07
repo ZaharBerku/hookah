@@ -177,11 +177,8 @@ const purgeAgainLater = (tags: string[]) => {
 };
 
 /**
- * Makes a catalog change public. Without a revision it records a publication: with the CMS in
- * production, or as a publication of this preview deployment alone. With a revision it confirms that
- * the CMS state covers it (epoch included); revision 0 confirms the CMS's current state, as after an
- * order the CMS has already published. The confirmed state is stored for every worker before the
- * affected pages are marked stale.
+ * Makes a catalog change public: records a publication, or confirms that the CMS state covers a given
+ * revision (0 means its current state). Workers get the confirmed state before pages are marked stale.
  */
 export const publishCatalogChange = async (request: PublishRequest) => {
   const cache = currentCache();

@@ -197,11 +197,12 @@ const createWorld = () => {
       return { value, store };
     };
     // A render that ends in an error still shows what it set on its store.
-    const attempt = async (fn, { isr = true } = {}) => {
+    const attempt = async (fn, { isr = true, prerender = false } = {}) => {
       const store = {
         incrementalCache: newCache(),
         urlPathname: "/uk/page",
         isStaticGeneration: isr,
+        isPrerendering: prerender,
         nextFetchId: 1
       };
       try {
@@ -686,11 +687,11 @@ test("an idle worker whose state request hangs answers within a bound from the s
     })
   );
   assert.ok(performance.now() - started < 1000);
-  assert.deepEqual(value, { value: "loaded", confirmed: false });
+  assert.deepEqual(value, { value: "loaded", current: true });
   gate.resolve();
 });
 
-test("a product path answered from before a publication is reported as unconfirmed", async () => {
+test("a product path answered from before a publication is reported as not current", async () => {
   const world = createWorld();
   const old = ["hookah", "karma", "1-moved"];
   const moved = ["hookah", "other", "1-moved"];
@@ -702,15 +703,62 @@ test("a product path answered from before a publication is reported as unconfirm
   const a = world.worker();
   const lookup = async () =>
     (await a.request(() => a.route.findProductRoute("uk", "1-moved"))).value;
-  assert.deepEqual(await lookup(), { path: old, confirmed: true });
+  assert.deepEqual(await lookup(), { path: old, current: true });
   await world.settled();
   path = moved;
   world.hold();
   await world.publish({ all: true }, a);
-  assert.deepEqual(await lookup(), { path: old, confirmed: false });
+  assert.deepEqual(await lookup(), { path: old, current: false });
   world.release();
   await world.settled();
-  assert.deepEqual(await lookup(), { path: moved, confirmed: true });
+  assert.deepEqual(await lookup(), { path: moved, current: true });
+});
+
+test("a fresh product path lookup checks the publication state a worker has not seen yet", async () => {
+  const world = createWorld();
+  const old = ["hookah", "karma", "1-moved"];
+  let path = old;
+  world.strapi.raw = () => {
+    const route = { compositeId: "1-moved", number: 1, path };
+    return { data: { productRoute: { exact: route, byNumber: route } } };
+  };
+  const a = world.worker();
+  const lookup = async (options) =>
+    (await a.request(() => a.route.findProductRoute("uk", "1-moved", options)))
+      .value;
+  assert.deepEqual(await lookup(), { path: old, current: true });
+  await world.settled();
+  path = ["hookah", "other", "1-moved"];
+  world.hold();
+  await world.publish({ all: true });
+  assert.deepEqual(await lookup(), { path: old, current: true });
+  assert.deepEqual(await lookup({ fresh: true }), { path: old, current: false });
+  world.release();
+  await world.settled();
+});
+
+test("a fresh lookup while the CMS state is unreachable answers from the state the worker has", async () => {
+  console.error = () => {};
+  const world = createWorld();
+  const path = ["hookah", "karma", "1-moved"];
+  world.strapi.raw = () => {
+    const route = { compositeId: "1-moved", number: 1, path };
+    return { data: { productRoute: { exact: null, byNumber: route } } };
+  };
+  const a = world.worker();
+  const lookup = async () =>
+    (
+      await a.request(() =>
+        a.route.findProductRoute("uk", "1-previous", { fresh: true })
+      )
+    ).value;
+  assert.deepEqual(await lookup(), { path, current: true });
+  await world.settled();
+  world.setStateDown(true);
+  world.strapi.raw = () => ({ errors: [{ message: "down" }] });
+  const now = originalNow();
+  Date.now = () => now + 5000;
+  assert.deepEqual(await lookup(), { path, current: true });
 });
 
 const hookahCard = (index) => ({
@@ -778,6 +826,7 @@ test("a split list page past its in-stock part is stored and served while the so
 });
 
 test("a brand with only shafts or sold-out products is stored; an empty list or a page past the end is not", async () => {
+  console.error = () => {};
   const soldOut = splitListWorld({ headTotal: 0, tailTotal: 5 });
   const brand = { locale: "uk", category: "hookah", brandSlug: "karma", searchParams: {} };
   await visitList(soldOut, soldOut.worker(), brand);
@@ -785,20 +834,109 @@ test("a brand with only shafts or sold-out products is stored; an empty list or 
     products: 5,
     sourceReads: 0
   });
+  soldOut.strapi.raw = null;
+  soldOut.strapi.answer = () => new TypeError("fetch failed");
+  await soldOut.publish({ products: [cola] });
+  assert.equal((await visitList(soldOut, soldOut.worker(), brand)).products, 5);
 
   const empty = splitListWorld({ headTotal: 0, tailTotal: 0 });
   await visitList(empty, empty.worker(), { ...brand, brandSlug: "no-such-brand" });
   assert.equal(empty.entries().length, 0);
 
-  const short = splitListWorld({ headTotal: 2, tailTotal: 2 });
-  const a = short.worker();
-  const past = await a.attempt(
-    () => a.list.getInitialProductList({ ...brand, searchParams: { page: "9" } }),
-    { isr: false }
-  );
-  await short.settled();
-  assert.match(String(past.error?.digest ?? past.error), /NEXT_NOT_FOUND/);
-  assert.equal(short.entries().length, 0);
+  for (const [totals, page] of [
+    [{ headTotal: 2, tailTotal: 2 }, "9"],
+    [{ headTotal: 48, tailTotal: 2 }, "4"]
+  ]) {
+    const short = splitListWorld(totals);
+    const a = short.worker();
+    const past = await a.attempt(
+      () => a.list.getInitialProductList({ ...brand, searchParams: { page } }),
+      { isr: false }
+    );
+    await short.settled();
+    assert.match(String(past.error?.digest ?? past.error), /NEXT_NOT_FOUND/);
+    assert.equal(short.entries().length, 0, page);
+    assert.equal(short.strapi.calls.length, 1, page);
+  }
+});
+
+test("a product URL that never existed reads the source at most once a minute per worker", async () => {
+  const world = createWorld();
+  world.strapi.raw = () => ({
+    data: { productRoute: { exact: null, byNumber: null } }
+  });
+  const a = world.worker();
+  const lookup = async () => {
+    const before = world.strapi.calls.length;
+    const { value } = await a.request(() =>
+      a.route.findProductRoute("uk", "900000-never")
+    );
+    await world.settled();
+    return [
+      value.path ?? null,
+      value.current,
+      world.strapi.calls.length - before
+    ];
+  };
+  assert.deepEqual(await lookup(), [null, true, 1]);
+  assert.deepEqual(await lookup(), [null, true, 0]);
+  assert.deepEqual(await lookup(), [null, true, 0]);
+  assert.equal(world.entries().length, 0);
+
+  await world.publish({ products: [{ odId: 900000 }] }, a);
+  assert.equal((await lookup())[2], 1);
+  assert.equal((await lookup())[2], 0);
+
+  const now = originalNow();
+  Date.now = () => now + 61_000;
+  assert.equal((await lookup())[2], 1);
+});
+
+test("lists filtered from the URL rarely displace each other in their bounded slots", async () => {
+  const world = createWorld();
+  world.strapi.raw = () => ({
+    data: {
+      products: {
+        data: [
+          {
+            attributes: {
+              name: "Tobacco",
+              compositeId: "1-tobacco",
+              category: { data: { attributes: { name: "tobacco" } } },
+              brand: { data: { attributes: { name: "Swipe", slug: "swipe" } } }
+            }
+          }
+        ],
+        meta: { pagination: { page: 1, pageSize: 24, pageCount: 1, total: 1 } }
+      }
+    }
+  });
+  const a = world.worker();
+  const filters = [];
+  for (const locale of ["uk", "ru"]) {
+    for (let brand = 0; brand < 30; brand++) {
+      for (const range of ["0,200", "200,400", "400,700", "700,1200", "1200,5000"]) {
+        filters.push({ locale, brand: `brand-${brand}`, range });
+      }
+    }
+  }
+  const visit = async () => {
+    for (const { locale, brand, range } of filters) {
+      await a.request(() =>
+        a.list.getInitialProductList({
+          locale,
+          category: "tobacco",
+          searchParams: { "brand.slug.in": brand, "price.between": range }
+        })
+      );
+    }
+    await world.settled();
+  };
+  await visit();
+  const before = world.strapi.calls.length;
+  await visit();
+  const reloads = world.strapi.calls.length - before;
+  assert.ok(reloads <= 15, `${reloads} of ${filters.length} lists read again`);
 });
 
 test("a delayed write of an older state copy never hides a newer one", async () => {
@@ -1103,8 +1241,63 @@ test("a render that straddles a publication of its data fails instead of being s
   });
   assert.equal(unrelated.error, undefined);
   assert.equal(unrelated.store.revalidate, undefined);
+  const unchanged = await render({ products: [cola] });
+  assert.equal(unchanged.error, undefined);
+  assert.equal(unchanged.store.revalidate, undefined);
+  world.strapi.answer = () => ({ name: "Cola, new price" });
   const straddled = await render({ products: [cola] });
   assert.equal(straddled.error?.name, "CatalogRenderStaleError");
+});
+
+test("a page that also reads a list is stored when a publication during its render leaves its data as it was", async () => {
+  const world = createWorld();
+  const a = world.worker();
+  const render = (change, answer) =>
+    a.attempt(async () => {
+      await a.server.getCachedQuery({
+        params: { locale: "uk" },
+        query: PRODUCT,
+        variables: { compositeId: "443-cola" },
+        ...a.server.productReadSettings("uk", "443-cola")
+      });
+      await a.server.getCachedQuery({
+        params: { locale: "uk" },
+        query: QUERY,
+        variables: { slug: "molfar" }
+      });
+      world.catalog.publish(change);
+      if (answer) world.strapi.answer = answer;
+      await sleep(120);
+      await a.reader.confirmCatalogRender();
+    });
+  const order = await render({ products: [{ odId: 444, compositeId: "444-x" }] });
+  assert.equal(order.error, undefined);
+  assert.equal(order.store.revalidate, undefined);
+  const full = await render({ all: true });
+  assert.equal(full.error, undefined);
+  const changed = await render({ all: true }, () => ({ name: "v2" }));
+  assert.equal(changed.error?.name, "CatalogRenderStaleError");
+});
+
+test("a build never fails on a publication during a prerender; the page is replaced within a minute", async () => {
+  const world = createWorld();
+  const a = world.worker();
+  const build = await a.attempt(
+    async () => {
+      await a.server.getCachedQuery({
+        params: { locale: "uk" },
+        query: QUERY,
+        variables: { slug: "molfar" }
+      });
+      world.catalog.publish({ all: true });
+      world.strapi.answer = () => ({ name: "v2" });
+      await sleep(120);
+      await a.reader.confirmCatalogRender();
+    },
+    { prerender: true }
+  );
+  assert.equal(build.error, undefined);
+  assert.equal(build.store.revalidate, 60);
 });
 
 test("a missing product is stored as such for minutes unless the CMS withdrew it, and never across a publication", async () => {
@@ -1137,8 +1330,21 @@ test("a missing product is stored as such for minutes unless the CMS withdrew it
   assert.equal(withdrawn.error?.digest, "NEXT_NOT_FOUND");
   assert.equal(withdrawn.store.revalidate, undefined);
 
-  const straddled = await notFound("445-new", { all: true });
-  assert.equal(straddled.error?.name, "CatalogRenderStaleError");
+  const stillMissing = await notFound("445-new", { all: true });
+  assert.equal(stillMissing.error?.digest, "NEXT_NOT_FOUND");
+  assert.equal(stillMissing.store.revalidate, 300);
+  const appeared = await a.attempt(async () => {
+    await a.server.getCachedQuery({
+      params: { locale: "uk" },
+      query: PRODUCT,
+      variables: { compositeId: "446-new" },
+      ...a.server.productReadSettings("uk", "446-new")
+    });
+    world.catalog.publish({ products: [{ odId: 446, compositeId: "446-new" }] });
+    world.strapi.answer = () => ({ name: "New" });
+    await a.reader.catalogNotFound("uk:446-new");
+  });
+  assert.equal(appeared.error?.name, "CatalogRenderStaleError");
 });
 
 test("workers refreshing one answer each send one request per publication with the same identity", async () => {

@@ -14,12 +14,11 @@ export async function GET(
     return NextResponse.json({ path: null }, { status: 404 });
   }
   try {
-    const { path, confirmed } = await findProductRoute(
-      locale,
-      compositeId,
-      request.signal
-    );
-    return NextResponse.json({ path: path ?? null, confirmed });
+    const { path, current } = await findProductRoute(locale, compositeId, {
+      signal: request.signal,
+      fresh: new URL(request.url).searchParams.has("fresh")
+    });
+    return NextResponse.json({ path: path ?? null, current });
   } catch {
     if (!request.signal.aborted) console.error("Product path lookup failed");
     return NextResponse.json({ path: null }, { status: 503 });

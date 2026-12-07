@@ -268,7 +268,7 @@ test("a product id that never existed stores nothing, while a removed product is
   for (const render of [...renders("ru"), ...renders("ru")]) {
     await assert.rejects(render, isNotFound);
   }
-  assert.equal(calls.length, 4);
+  assert.equal(calls.length, 1);
   assert.equal(dataKeys(incrementalCache).length, 0);
 
   answerWith(() =>
@@ -276,6 +276,7 @@ test("a product id that never existed stores nothing, while a removed product is
       ? WEIGHT_GROUP
       : productAnswer("tobacco")
   );
+  publish({ products: [{ odId: 1, compositeId: "1-product" }] });
   for (const render of renders("ru")) await render();
   await settle();
   const stored = dataKeys(incrementalCache).length;

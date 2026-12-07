@@ -42,8 +42,8 @@ const toEntries = (searchParams: ListSearchParams = {}) =>
 
 const PAST_LAST_PAGE = Symbol("past last page");
 
-// A part of a split list can be empty while its list is not; only an empty list or a range past
-// its end is stored solely for a key known before.
+// The in-stock part of a split list is empty on pages past it; only an empty list or a page past the
+// end of the list is stored solely for a key known before.
 const listStorePolicy =
   (variables: Record<string, unknown>) =>
   (data: any): StorePolicy => {

@@ -9,6 +9,9 @@ const load = createLoader({
 });
 const { isRemovedCatalogPath } = load(resolve(src, "lib/removedCatalog.ts"));
 const { isSubtypeOf } = load(resolve(src, "utils/catalog/subtypes.ts"));
+const { hookahLandingOf } = load(
+  resolve(src, "utils/catalog/hookahLandings.ts")
+);
 const sitemapBrands = new Set(
   load(resolve(src, "app/sitemapBrands.ts")).default(new Map())
 );
@@ -79,6 +82,8 @@ const isLiveListing = (m, segments) => {
   if (category === "accessory" && brand && isSubtypeOf(type, brand))
     return isLiveSubtypeListing(m, segments);
   if (rest.length) return false;
+  if (segments.length === 2 && category === "hookah" && hookahLandingOf(type))
+    return typeof m.Hookah.Landings?.[type]?.title === "string";
   if (
     segments.length === 2 &&
     (category === "hookah" || category === "tobacco")

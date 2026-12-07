@@ -106,7 +106,7 @@ const withTotals = (t, products, load) => {
         EMPTY_BONG_TOTALS: EMPTY_TOTALS,
         loadBongTotals: (locale) => {
           calls.push(locale);
-          return load();
+          return load(locale);
         }
       }
     }
@@ -207,7 +207,7 @@ test("bong pages enter the sitemap with their first product", async (t) => {
   );
   const entries = await sitemap();
 
-  assert.deepEqual(calls, ["uk"]);
+  assert.deepEqual(calls.sort(), ["ru", "uk"]);
   assert.deepEqual(
     bongPaths(entries),
     both([...WITHOUT_LANDINGS, "bong/bonhy/sklyani"]).sort()
@@ -220,6 +220,23 @@ test("bong pages enter the sitemap with their first product", async (t) => {
     assert.equal(landing.priority, 0.5);
     assert.equal(landing.changeFrequency, "monthly");
   }
+});
+
+test("a landing is listed only in locales where it has products", async (t) => {
+  const { sitemap } = withTotals(t, [bong()], async (locale) => ({
+    types: {},
+    landings:
+      locale === "uk" ? { sklyani: 1, "do-20-sm": 2 } : { "do-20-sm": 1 }
+  }));
+  const landings = bongPaths(await sitemap()).filter(
+    (path) => path.split("/").length === 5 && !path.endsWith("storm-hookah")
+  );
+
+  assert.deepEqual(landings, [
+    "/ru/bong/bonhy/do-20-sm",
+    "/uk/bong/bonhy/do-20-sm",
+    "/uk/bong/bonhy/sklyani"
+  ]);
 });
 
 test("a later bong change moves the hub, type, brand and landing dates", async (t) => {
@@ -284,7 +301,7 @@ test("a Strapi that rejects the totals query yields no landing pages", async (t)
   });
 
   assert.deepEqual(bongPaths(await sitemap()), both(WITHOUT_LANDINGS).sort());
-  assert.equal(warn.mock.callCount(), 1);
+  assert.equal(warn.mock.callCount(), 2);
 });
 
 test("a failing totals read fails the sitemap", async (t) => {
@@ -309,8 +326,9 @@ test("a totals read that never answers fails the sitemap", async (t) => {
     () => new Promise(() => {})
   );
   const rejected = assert.rejects(sitemap(), /bong totals timed out/);
-  for (let turn = 0; turn < 100 && !calls.length; turn++) await setImmediate();
-  assert.deepEqual(calls, ["uk"]);
+  for (let turn = 0; turn < 100 && calls.length < 2; turn++)
+    await setImmediate();
+  assert.deepEqual(calls.sort(), ["ru", "uk"]);
   t.mock.timers.tick(8_000);
   await rejected;
 });

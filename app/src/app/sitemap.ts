@@ -18,7 +18,6 @@ export const dynamic = "force-dynamic";
 export const maxDuration = 60;
 
 const CATEGORIES = ["hookah", "tobacco", "coal", "accessory"];
-// With the 50 s source deadline this stays inside maxDuration.
 const BONG_TOTALS_TIMEOUT_MS = 8_000;
 
 const fetchSitemapSources = async () => {
@@ -53,7 +52,7 @@ const generateSitemap = async (): Promise<MetadataRoute.Sitemap> => {
   const categories = hasBongs ? [...CATEGORIES, "bong"] : CATEGORIES;
   const bongTotals = hasBongs
     ? await withTimeout(
-        loadBongTotals("uk"),
+        Promise.all([loadBongTotals("uk"), loadBongTotals("ru")]),
         BONG_TOTALS_TIMEOUT_MS,
         "Strapi bong totals timed out"
       )
@@ -73,7 +72,9 @@ const generateSitemap = async (): Promise<MetadataRoute.Sitemap> => {
     ...sitemapProducts(products),
     ...sitemapBrands(index),
     ...sitemapTypes(index, products),
-    ...(bongTotals ? sitemapLandings(index, bongTotals) : []),
+    ...(bongTotals
+      ? sitemapLandings(index, { uk: bongTotals[0], ru: bongTotals[1] })
+      : []),
     ...articles
   ];
 };

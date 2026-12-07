@@ -2,17 +2,21 @@ import { MetadataRoute } from "next";
 
 import type { BongTotals } from "@/lib/bongTotals";
 import { LANDINGS } from "@/utils/catalog/bong";
-import { type LastmodIndex, listingEntry } from "@/utils/seo/sitemapLastmod";
+import { buildAlternates } from "@/utils/seo/alternates";
+import type { LastmodIndex, SitemapLocale } from "@/utils/seo/sitemapLastmod";
 
 export default function sitemapLandings(
   index: LastmodIndex,
-  totals: BongTotals
+  totals: Record<SitemapLocale, BongTotals>
 ): MetadataRoute.Sitemap {
-  return LANDINGS.filter(({ slug }) => totals.landings[slug] > 0).flatMap(
-    ({ type, slug }) =>
-      (["uk", "ru"] as const).map((locale) => ({
-        ...listingEntry(index, locale, `bong/${type}/${slug}`, 0.5, "monthly"),
-        lastModified: index[locale].get(`bong/${type}`)
+  return LANDINGS.flatMap(({ type, slug }) =>
+    (["uk", "ru"] as const)
+      .filter((locale) => totals[locale].landings[slug] > 0)
+      .map((locale) => ({
+        url: buildAlternates(locale, `bong/${type}/${slug}`).canonical,
+        lastModified: index[locale].get(`bong/${type}`),
+        priority: 0.5,
+        changeFrequency: "monthly" as const
       }))
   );
 }

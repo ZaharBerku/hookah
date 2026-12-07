@@ -342,10 +342,35 @@ test("every listing type has link terms and exists in both locales", () => {
   }
 });
 
+const BONG_TYPES_WITHOUT_NOUN = new Set([
+  "trubky",
+  "shlify",
+  "sitky",
+  "papir-ta-konusy"
+]);
+
+test("every bong type with a title has link terms unless it is an exception", () => {
+  for (const locale of ["uk", "ru"]) {
+    const types = Object.entries(messages[locale].Bong.Types)
+      .filter(([, value]) => typeof value?.title === "string")
+      .map(([key]) => key);
+    assert.deepEqual(
+      types.filter((type) => !BONG_TYPES_WITHOUT_NOUN.has(type)).sort(),
+      Object.keys(DESCRIPTION_LINK_TYPES.bong).sort(),
+      locale
+    );
+    for (const type of BONG_TYPES_WITHOUT_NOUN)
+      assert.ok(types.includes(type), `${type} ${locale}`);
+    for (const [type, terms] of Object.entries(DESCRIPTION_LINK_TYPES.bong))
+      assert.ok(terms[locale].length > 0, `${type} ${locale}`);
+  }
+});
+
 test("type nouns match the listing titles in both locales", () => {
   for (const [category, section] of [
     ["coal", "Coal"],
-    ["accessory", "Accessory"]
+    ["accessory", "Accessory"],
+    ["bong", "Bong"]
   ]) {
     for (const locale of ["uk", "ru"]) {
       for (const [type, value] of Object.entries(
@@ -353,7 +378,8 @@ test("type nouns match the listing titles in both locales", () => {
       )) {
         if (
           typeof value?.title !== "string" ||
-          type === "inshi-aksesuary-dlia-kalianu"
+          type === "inshi-aksesuary-dlia-kalianu" ||
+          (category === "bong" && BONG_TYPES_WITHOUT_NOUN.has(type))
         )
           continue;
         const linked = linkDescriptionHtml(

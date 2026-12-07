@@ -243,3 +243,51 @@ test("all localized category, subtype and brand listing texts fit page 2–99", 
     }
   }
 });
+
+test("bong hub, type and landing texts fit page 2–99", async () => {
+  const { listPageText } = createLoader({
+    "next-intl/server": { getTranslations }
+  })(resolve(src, "lib/listPageText.ts"));
+  for (const locale of ["uk", "ru"]) {
+    const { Bong } = messages[locale];
+    const texts = [
+      ["Bong", Bong.Metadata.title, Bong.Metadata.description],
+      [
+        "Bong with price",
+        Bong.Metadata.titleWithPrice.replace("{price}", "99999"),
+        Bong.Metadata.descriptionWithPrice.replace("{price}", "99999")
+      ]
+    ];
+    for (const [type, entry] of Object.entries(Bong.Types)) {
+      texts.push([type, entry.Metadata.title, entry.Metadata.description]);
+      for (const [landing, node] of Object.entries(entry.Landings ?? {}))
+        texts.push([
+          `${type}/${landing}`,
+          node.Metadata.title,
+          node.Metadata.description
+        ]);
+    }
+    assert.equal(texts.length, 2 + 6 + 8);
+    for (const [key, title, description] of texts) {
+      for (let page = 2; page <= 99; page++) {
+        const result = await listPageText(
+          locale,
+          { page: String(page) },
+          { title, description }
+        );
+        const label = `${locale} ${key} page ${page}`;
+        const suffix = messages[locale].Pagination.pageSuffix.replace(
+          "{page}",
+          page
+        );
+        assert.ok(result.title.length <= 65, `${label}: ${result.title}`);
+        assert.ok(
+          result.description.length <= 160,
+          `${label}: ${result.description}`
+        );
+        assert.ok(result.title.includes(suffix), label);
+        assert.ok(result.description.endsWith(suffix), label);
+      }
+    }
+  }
+});

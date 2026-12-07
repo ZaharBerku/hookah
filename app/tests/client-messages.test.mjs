@@ -372,6 +372,7 @@ test("client messages leave the server-only texts out", () => {
       "Hookah",
       "Coal",
       "Accessory",
+      "Bong",
       "Metadata",
       "AgeGate"
     ]) {

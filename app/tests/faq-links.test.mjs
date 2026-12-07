@@ -47,7 +47,8 @@ const STATIC_PAGES = new Set([
   "hookah",
   "tobacco",
   "coal",
-  "accessory"
+  "accessory",
+  "bong"
 ]);
 
 // Live brand pages whose listing has no FAQ texts of its own.
@@ -102,6 +103,17 @@ const isLiveListing = (m, segments) => {
       (hasFaq(m.Coal.Brands?.[brand]) && COAL_BRAND_TYPES[brand] === type)
     );
   }
+  if (category === "bong") {
+    const typeEntry = Object.hasOwn(m.Bong.Types, type)
+      ? m.Bong.Types[type]
+      : undefined;
+    if (typeof typeEntry?.title !== "string") return false;
+    return (
+      brand === undefined ||
+      (Object.hasOwn(typeEntry.Landings ?? {}, brand) &&
+        typeof typeEntry.Landings[brand]?.title === "string")
+    );
+  }
   if (category === "accessory") {
     const typeEntry = m.Accessory.Types?.[type];
     if (typeof typeEntry?.title !== "string") return false;
@@ -154,6 +166,16 @@ const listingPages = (m) => {
         base
       );
     }
+  }
+  add("Bong.Main", m.Bong.Main, "/bong");
+  for (const [type, node] of Object.entries(m.Bong.Types)) {
+    add(`Bong.Types.${type}`, node, `/bong/${type}`);
+    for (const [landing, subnode] of Object.entries(node.Landings ?? {}))
+      add(
+        `Bong.Types.${type}.Landings.${landing}`,
+        subnode,
+        `/bong/${type}/${landing}`
+      );
   }
   return pages;
 };
@@ -229,7 +251,7 @@ for (const locale of ["uk", "ru"]) {
   });
 
   test(`${locale} main category FAQs link the delivery page`, () => {
-    for (const ns of ["Hookah", "Coal", "Accessory"]) {
+    for (const ns of ["Hookah", "Coal", "Accessory", "Bong"]) {
       const hrefs = faqLinks(messages[locale][ns].Main, locale)
         .filter((part) => typeof part !== "string")
         .map((part) => part.href);
@@ -252,6 +274,11 @@ test("FAQ link guard rejects removed and unknown routes", () => {
     "/uk/accessory/kolbi/unknown-brand",
     "/uk/coal/unknown-type",
     "/uk/coal/gorihove/yahya",
+    "/uk/bong/unknown-type",
+    "/uk/bong/hryndery/sklyani",
+    "/uk/bong/bonhy/unknown-landing",
+    "/uk/bong/bonhy/toString",
+    "/uk/bong/bonhy/sklyani/extra",
     "/uk/blog/unknown-article",
     "/uk/hookah/yahya/extra"
   ]) {
@@ -264,6 +291,9 @@ test("FAQ link guard rejects removed and unknown routes", () => {
     "/uk/tobacco/swipe",
     "/uk/coal/kokosove/ignis",
     "/uk/accessory/chasha/lavart",
+    "/uk/bong",
+    "/uk/bong/papir-ta-konusy",
+    "/uk/bong/bonhy/z-perkolyatorom",
     "/uk/blog/shcho-take-kalaud"
   ]) {
     assert.equal(isLiveRoute(m, path), true, path);

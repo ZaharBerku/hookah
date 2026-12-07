@@ -1,6 +1,6 @@
 "use strict";
 
-const { mergeChanges, normalizeChange, publishCatalog } = require("./catalog-state");
+const { INSTALL_LOCK, mergeChanges, normalizeChange, publishCatalog } = require("./catalog-state");
 
 const TABLE = "storefront_catalog_deliveries";
 const OPEN_INTENTS = `${TABLE}_open`;
@@ -10,7 +10,6 @@ const INTENTS_PER_PASS = 16;
 const MAX_ORDER_INTENTS = 16;
 const LOCK_TIMEOUT_MS = 5000;
 const ORDER_LOCK_TIMEOUT_MS = 3000;
-const INSTALL_LOCK = 815_200_403;
 
 const isPostgres = (strapi) => strapi.db.dialect.client === "postgres";
 

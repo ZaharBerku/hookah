@@ -9,6 +9,7 @@ import { SKIP_REASON, TEST_PG_URL, startStrapi } from "./support/strapi.mjs";
 
 const require = createRequire(import.meta.url);
 const {
+  INSTALL_LOCK,
   MAX_SCOPES,
   TABLE,
   VISIBILITY_TABLE,
@@ -385,6 +386,31 @@ describe("storefront publication state in PostgreSQL", { skip: SKIP_REASON }, ()
     assert.equal(state.epoch, lost.state.epoch);
     assert.ok(msOf(state) > msOf(lost.state));
     assert.deepEqual(state.scopes["n:4"], [state.revision, msOf(state)]);
+  });
+
+  test("a start installs the publication state only after another process releases the install lock", async () => {
+    const knex = strapi.db.connection;
+    await knex.schema.dropTable(VISIBILITY_TABLE);
+    await knex.schema.dropTable(TABLE);
+    const { Client } = require("pg");
+    const other = new Client({ connectionString: process.env.DATABASE_URL });
+    await other.connect();
+    try {
+      await other.query("begin");
+      await other.query("select pg_advisory_xact_lock($1)", [INSTALL_LOCK]);
+      let installed = false;
+      const install = ensureCatalogState(strapi).then(() => {
+        installed = true;
+      });
+      await delay(300);
+      assert.equal(installed, false);
+      assert.equal(await knex.schema.hasTable(TABLE), false);
+      await other.query("commit");
+      await install;
+    } finally {
+      await other.end();
+    }
+    assert.equal((await readCatalogState(strapi)).revision, 1);
   });
 
   test("simultaneous installs on a fresh database both succeed and keep the published identities", async () => {

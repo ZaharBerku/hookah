@@ -16,6 +16,7 @@ const MAX_OD_ID = 2 ** 31 - 1;
 const MAX_SCOPES = 8000;
 const MAX_VISIBILITY = 8000;
 const BATCH = 500;
+const INSTALL_LOCK = 815_200_403;
 const GROUP = /^tobacco:[a-z0-9][a-z0-9-]{0,99}$/;
 const SLUG = /^[a-z0-9][a-z0-9-]{0,99}$/;
 
@@ -272,14 +273,8 @@ const storedOf = (row) =>
     epoch: "unversioned",
   };
 
-// Another instance starting at the same moment may create the table first.
-const createTableOnce = async (knex, name, build) => {
-  if (await knex.schema.hasTable(name)) return;
-  try {
-    await knex.schema.createTable(name, build);
-  } catch (error) {
-    if (!(await knex.schema.hasTable(name))) throw error;
-  }
+const createTableOnce = async (db, name, build) => {
+  if (!(await db.schema.hasTable(name))) await db.schema.createTable(name, build);
 };
 
 // Every identity a storefront can have read needs a row, so that its later withdrawal is recorded.
@@ -309,15 +304,14 @@ const rememberPublished = (strapi, row) => {
 
 const subscribed = new WeakSet();
 
-const ensureCatalogState = async (strapi) => {
-  const knex = strapi.db.connection;
-  await createTableOnce(knex, TABLE, (table) => {
+const installState = async (strapi, db) => {
+  await createTableOnce(db, TABLE, (table) => {
     table.integer("id").primary();
     table.bigInteger("revision").notNullable();
     table.text("state").notNullable();
     table.timestamp("published_at", { useTz: true }).notNullable();
   });
-  await createTableOnce(knex, VISIBILITY_TABLE, (table) => {
+  await createTableOnce(db, VISIBILITY_TABLE, (table) => {
     table.string("locale", 32).notNullable();
     table.string("composite_id", 255).notNullable();
     table.integer("od_id");
@@ -327,21 +321,9 @@ const ensureCatalogState = async (strapi) => {
     table.index(["changed_ms"]);
     table.index(["od_id"]);
   });
-  if (!subscribed.has(strapi)) {
-    subscribed.add(strapi);
-    strapi.db.lifecycles.subscribe({
-      models: [PRODUCT_UID],
-      afterCreate: ({ result }) => rememberPublished(strapi, result),
-    });
-  }
-  await strapi.db.transaction(async ({ trx }) => {
-    await insertBatches(
-      trx,
-      (await publishedIdentities(trx, productColumns(strapi))).map(visibleRow)
-    );
-  });
+  await insertBatches(db, (await publishedIdentities(db, productColumns(strapi))).map(visibleRow));
   const ms = Date.now();
-  await knex(TABLE)
+  await db(TABLE)
     .insert({
       id: ROW_ID,
       revision: 1,
@@ -350,6 +332,21 @@ const ensureCatalogState = async (strapi) => {
     })
     .onConflict("id")
     .ignore();
+};
+
+const ensureCatalogState = async (strapi) => {
+  if (!subscribed.has(strapi)) {
+    subscribed.add(strapi);
+    strapi.db.lifecycles.subscribe({
+      models: [PRODUCT_UID],
+      afterCreate: ({ result }) => rememberPublished(strapi, result),
+    });
+  }
+  // Processes that start together install one after another.
+  await strapi.db.connection.transaction(async (trx) => {
+    if (isPostgres(strapi)) await trx.raw("select pg_advisory_xact_lock(?)", [INSTALL_LOCK]);
+    await installState(strapi, trx);
+  });
 };
 
 const readRow = async (query) => {
@@ -467,6 +464,7 @@ const publishCatalog = async (strapi, change) => {
 };
 
 module.exports = {
+  INSTALL_LOCK,
   TABLE,
   VISIBILITY_TABLE,
   MAX_PRODUCTS,

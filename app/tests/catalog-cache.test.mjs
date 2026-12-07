@@ -775,7 +775,8 @@ const BRAND_PAGES = [
   "app/[locale]/tobacco/[brand]/page.tsx",
   "app/[locale]/hookah/[brand]/page.tsx",
   "app/[locale]/coal/[type]/[brand]/page.tsx",
-  "app/[locale]/accessory/[type]/[brand]/page.tsx"
+  "app/[locale]/accessory/[type]/[brand]/page.tsx",
+  "app/[locale]/bong/[type]/[brand]/page.tsx"
 ];
 
 test("an unknown brand renders a 404 instead of crashing on empty data", () => {

@@ -128,6 +128,20 @@ test(
       "tobacco",
       "tobacco/[brand]",
       "tobacco/[brand]/[tobaccoId]",
+      "bong",
+      "bong/[type]",
+      "bong/[type]/[brand]",
+      "bong/[type]/[brand]/[bongId]",
+      ...[
+        "sklyani",
+        "akrylovi",
+        "sylikonovi",
+        "keramichni",
+        "z-perkolyatorom",
+        "do-20-sm",
+        "21-35-sm",
+        "vid-36-sm"
+      ].map((landing) => `bong/[type]/${landing}`),
       "new-products",
       "discount-products",
       "blog/[slug]"

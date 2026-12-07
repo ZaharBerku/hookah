@@ -195,6 +195,8 @@ const createWorld = () => {
     const state = load(join(src, "lib/catalogState.ts"));
     const list = load(join(src, "lib/productList.ts"));
     const route = load(join(src, "lib/productRoute.ts"));
+    const compatible = load(join(src, "lib/compatibleParts.ts"));
+    const companions = load(join(src, "lib/companionProducts.ts"));
     const request = async (fn, { isr = false } = {}) => {
       const store = {
         incrementalCache: newCache(),
@@ -223,7 +225,17 @@ const createWorld = () => {
         return { error, store };
       }
     };
-    return { server, reader, state, list, route, request, attempt };
+    return {
+      server,
+      reader,
+      state,
+      list,
+      route,
+      compatible,
+      companions,
+      request,
+      attempt
+    };
   };
 
   // Parts of a large answer are not JSON on their own.
@@ -858,6 +870,38 @@ test("a fresh lookup waits at most half a second for a CMS state that hangs, the
   assert.ok(elapsed >= 450 && elapsed < 1000, `${elapsed} ms`);
   gate.resolve();
   await world.settled();
+});
+
+test("a product page keeps its last compatible parts and companions, even empty ones, while the source hangs after a publication", async () => {
+  console.error = () => {};
+  const world = createWorld();
+  world.strapi.raw = ({ operation }) =>
+    operation === "GetCompatibleParts"
+      ? { data: { compatibleParts: [] } }
+      : { data: { companionProducts: [] } };
+  const a = world.worker();
+  const sections = () =>
+    a.request(
+      () =>
+        Promise.all([
+          a.compatible.loadCompatibleParts("1-hookah", "uk", { onPage: true }),
+          a.companions.loadCompanionProducts("1-hookah", "uk", {
+            onPage: true
+          })
+        ]),
+      { isr: true }
+    );
+  assert.deepEqual((await sections()).value, [[], []]);
+  await world.settled();
+  await world.publish({ all: true }, a);
+  world.hold();
+  const started = performance.now();
+  const { value } = await sections();
+  const elapsed = performance.now() - started;
+  world.release();
+  await world.settled();
+  assert.deepEqual(value, [[], []]);
+  assert.ok(elapsed < 2500, `${elapsed} ms`);
 });
 
 const hookahCard = (index) => ({

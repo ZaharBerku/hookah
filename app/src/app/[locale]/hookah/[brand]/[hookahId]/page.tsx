@@ -68,9 +68,9 @@ export default async function HookahProduct({
     url: productUrl
   });
 
-  const compatibleIds = loadCompatibleParts(product.compositeId, locale).then(
-    (parts) => parts.map((part) => part.compositeId)
-  );
+  const compatibleIds = loadCompatibleParts(product.compositeId, locale, {
+    onPage: true
+  }).then((parts) => parts.map((part) => part.compositeId));
   await confirmCatalogRender();
   return (
     <>

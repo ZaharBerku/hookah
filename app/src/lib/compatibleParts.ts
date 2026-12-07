@@ -40,11 +40,17 @@ interface Part {
 
 export async function loadCompatibleParts(
   compositeId: string,
-  locale: "uk" | "ru"
+  locale: "uk" | "ru",
+  { onPage = false }: { onPage?: boolean } = {}
 ) {
   try {
     const { data } = await withTimeout(
-      cachedQuery({ query, variables: { compositeId, locale } }),
+      cachedQuery({
+        query,
+        variables: { compositeId, locale },
+        // A product page shows a product that exists, so even its empty answer is kept for outages.
+        ...(onPage && { storeWhen: () => "store" as const })
+      }),
       4000,
       "Compatible parts timed out"
     );

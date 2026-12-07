@@ -14,7 +14,9 @@ export async function CompatibleParts({
   compositeId,
   locale
 }: CompatiblePartsProps) {
-  const parts = await loadCompatibleParts(compositeId, locale);
+  const parts = await loadCompatibleParts(compositeId, locale, {
+    onPage: true
+  });
   if (!parts.length) return null;
   const t = await getTranslations({ locale });
   return (

@@ -345,6 +345,54 @@ test("parseFacetRequest rejects bad input", () => {
   );
 });
 
+test("parseFacetRequest coerces numeric strings on numeric fields", () => {
+  const { parseFacetRequest } = loadFacets(async () => ({}));
+  const parsed = parseFacetRequest({
+    ...facetRequest,
+    groups: [
+      { field: "price.in", values: ["40", " 12.5 ", "abc", 7, true] },
+      { field: "numberOf.gt", values: ["0"] },
+      { field: "brand.slug.in", values: ["40"] },
+      { field: "details.size.in", values: ["25"] }
+    ]
+  });
+  assert.deepEqual(parsed.groups, [
+    { field: "price.in", values: [40, 12.5, "abc", 7, true] },
+    { field: "numberOf.gt", values: [0] },
+    { field: "brand.slug.in", values: ["40"] },
+    { field: "details.size.in", values: [25] }
+  ]);
+});
+
+test("loadFilterFacets treats malformed counts as a failure", async () => {
+  const log = mock.method(console, "error", () => {});
+  const answers = [
+    { total: "7", groups: [] },
+    { total: 7, groups: null },
+    { total: 7, groups: [{ field: "price.in", counts: null }] },
+    {
+      total: 7,
+      groups: [{ field: "price.in", counts: [{ value: 40, count: "3" }] }]
+    },
+    {
+      total: 7,
+      groups: [{ field: "price.in", counts: [{ value: 40 }] }]
+    }
+  ];
+  for (const productFacets of answers) {
+    const { loadFilterFacets } = loadFacets(async () => ({
+      data: { productFacets }
+    }));
+    assert.equal(
+      await loadFilterFacets(facetRequest),
+      null,
+      JSON.stringify(productFacets)
+    );
+  }
+  assert.equal(log.mock.callCount(), answers.length);
+  log.mock.restore();
+});
+
 const loadFacetsRoute = ({ facets = null, asked = [] } = {}) =>
   createLoader({
     "@/utils/helpers/getClientIp": { getClientIp: () => "203.0.113.1" },

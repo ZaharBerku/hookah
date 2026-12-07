@@ -98,11 +98,19 @@ export const toggleOption = (
   return next.length ? next : undefined;
 };
 
+export const isNumericFilterPath = (key: string) => {
+  const path = key.split(".");
+  return NUMERIC_FIELDS.has(path.length > 1 ? path[path.length - 2] : path[0]);
+};
+
+export const asNumericValue = (raw: string) =>
+  /^-?\d+(\.\d+)?$/.test(raw.trim()) ? Number(raw.trim()) : raw;
+
 const parseValue = (raw: string, numeric: boolean) => {
   const value = raw.trim();
   if (value === "true") return true;
   if (value === "false") return false;
-  return numeric && /^-?\d+(\.\d+)?$/.test(value) ? Number(value) : value;
+  return numeric ? asNumericValue(value) : value;
 };
 
 // The keys come straight from the URL: anything that is not a product field,
@@ -119,7 +127,7 @@ export const parseFilterParams = (
     ) {
       continue;
     }
-    const field = path.length > 1 ? path[path.length - 2] : path[0];
+    const numeric = isNumericFilterPath(key);
     const last = path.pop() as string;
     let branch = result;
     for (const part of path) {
@@ -128,9 +136,7 @@ export const parseFilterParams = (
       }
       branch = branch[part];
     }
-    const values = value
-      .split(",")
-      .map((part) => parseValue(part, NUMERIC_FIELDS.has(field)));
+    const values = value.split(",").map((part) => parseValue(part, numeric));
     branch[last] = LIST_OPERATORS.has(last)
       ? values
       : values[values.length - 1];

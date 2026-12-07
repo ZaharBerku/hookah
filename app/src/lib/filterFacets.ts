@@ -9,7 +9,12 @@ import {
   MAX_FACET_GROUPS,
   MAX_FACET_VALUES
 } from "@/utils/catalog/filterFacets";
-import { FILTER_FIELDS, ListFilters } from "@/utils/catalog/filters";
+import {
+  FILTER_FIELDS,
+  ListFilters,
+  asNumericValue,
+  isNumericFilterPath
+} from "@/utils/catalog/filters";
 
 export interface FacetRequest {
   locale: "uk" | "ru";
@@ -30,6 +35,9 @@ const isScalar = (value: unknown) =>
   typeof value === "boolean" ||
   (typeof value === "number" && Number.isFinite(value));
 
+const isCount = (value: unknown): value is number =>
+  typeof value === "number" && Number.isFinite(value);
+
 const isFilterPath = (path: unknown): path is string =>
   typeof path === "string" && FILTER_FIELDS.has(path.split(".")[0]);
 
@@ -49,7 +57,13 @@ export const parseFacetRequest = (body: unknown): FacetRequest | null => {
     if (!Array.isArray(values) || !values.every(isScalar)) return null;
     valueCount += values.length;
     if (valueCount > MAX_FACET_VALUES) return null;
-    parsed.push({ field: group.field, values });
+    const numeric = isNumericFilterPath(group.field);
+    parsed.push({
+      field: group.field,
+      values: values.map((value) =>
+        numeric && typeof value === "string" ? asNumericValue(value) : value
+      )
+    });
   }
   return { locale, filters, groups: parsed };
 };
@@ -64,8 +78,17 @@ export async function loadFilterFacets(
       "Filter facets timed out"
     );
     const { total, groups } = data.productFacets as FacetResponse;
+    if (!isCount(total) || !Array.isArray(groups)) {
+      throw new Error("Filter facets returned malformed totals");
+    }
     const counts: FacetCounts = {};
     for (const { field, counts: values } of groups) {
+      if (
+        !Array.isArray(values) ||
+        !values.every(({ count }) => isCount(count))
+      ) {
+        throw new Error("Filter facets returned malformed counts");
+      }
       const byValue = (counts[field] ??= {});
       for (const { value, count } of values) byValue[String(value)] = count;
     }

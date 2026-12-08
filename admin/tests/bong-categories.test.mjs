@@ -23,6 +23,7 @@ const LANDING_SLUGS = [
   "21-35-sm",
   "vid-36-sm",
   "z-perkolyatorom",
+  "derevyani",
 ];
 
 describe("bong category lists", () => {

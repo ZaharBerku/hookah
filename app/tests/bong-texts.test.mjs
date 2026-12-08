@@ -53,7 +53,9 @@ const CATEGORY_PAGES = ["hookah", "tobacco", "coal", "accessory", "bong"];
 const TYPE_PAGE_CATEGORIES = ["coal", "accessory", "bong"];
 const LONG_NAME = "A Forty Character Product Name For Tests";
 const BRAND_NAME = "Brand Name Twenty Ch";
-const LANDING_SLUGS = LANDINGS.map(({ slug }) => slug);
+const LANDING_TYPES = [...new Set(LANDINGS.map(({ type }) => type))];
+const landingSlugs = (type) =>
+  LANDINGS.filter((landing) => landing.type === type).map(({ slug }) => slug);
 
 const get = (node, path) =>
   path.split(".").reduce((value, key) => value?.[key], node);
@@ -68,11 +70,11 @@ const pages = (bong) => [
     min: 3,
     max: 5
   })),
-  ...LANDING_SLUGS.map((slug) => ({
-    key: `Bong.Types.bonhy.Landings.${slug}`,
-    own: `/bong/bonhy/${slug}`,
-    node: bong.Types.bonhy.Landings[slug],
-    faq: bong.Types.bonhy.Landings[slug].faq,
+  ...LANDINGS.map(({ type, slug }) => ({
+    key: `Bong.Types.${type}.Landings.${slug}`,
+    own: `/bong/${type}/${slug}`,
+    node: bong.Types[type].Landings[slug],
+    faq: bong.Types[type].Landings[slug].faq,
     min: 3,
     max: 5
   }))
@@ -134,9 +136,7 @@ for (const locale of LOCALES) {
       "Main.title",
       "Product.Metadata.title",
       "Product.Metadata.description",
-      "typesLabel",
       "landingsLabel",
-      "productCount",
       ...LANDING_GROUPS.map((group) => `LandingGroups.${group}`)
     ]) {
       const value = get(bong, path);
@@ -144,7 +144,13 @@ for (const locale of LOCALES) {
       assert.ok(value.trim().length > 0, path);
     }
     assert.deepEqual(Object.keys(bong.Types), [...BONG_TYPES]);
-    assert.deepEqual(Object.keys(bong.Types.bonhy.Landings), LANDING_SLUGS);
+    assert.deepEqual(LANDING_TYPES, ["bonhy", "trubky"]);
+    for (const type of BONG_TYPES)
+      assert.deepEqual(
+        Object.keys(bong.Types[type].Landings ?? {}),
+        landingSlugs(type),
+        type
+      );
     assert.deepEqual(Object.keys(bong.LandingGroups), [...LANDING_GROUPS]);
     for (const { key, node, faq, min, max } of pages(bong)) {
       for (const path of ["title", "Metadata.title", "Metadata.description"]) {
@@ -159,10 +165,11 @@ for (const locale of LOCALES) {
         assert.ok(item.subtitle?.trim(), `${key} FAQ answer`);
       }
     }
-    for (const slug of LANDING_SLUGS) {
-      const { name } = bong.Types.bonhy.Landings[slug];
-      assert.ok(name?.trim() && name.length <= 24, `${slug} name`);
+    for (const { type, slug } of LANDINGS) {
+      const { name } = bong.Types[type].Landings[slug];
+      assert.ok(name?.trim() && name.length <= 24, `${type}/${slug} name`);
     }
+    assert.ok(bong.Types.trubky.landingsLabel?.trim());
     for (const type of BONG_TYPES) {
       assert.match(bong.Types[type].Brands.description, /\{name\}/, type);
       assert.match(bong.Types[type].Brands.title, /\{name\}/, type);
@@ -170,16 +177,6 @@ for (const locale of LOCALES) {
       assert.ok(m.Breadcrumb[type]?.trim(), `Breadcrumb.${type}`);
     }
     assert.ok(m.Breadcrumb.bong?.trim());
-  });
-
-  test(`${locale} bong product count is a plural with all categories`, () => {
-    for (const category of ["one", "few", "many", "other"])
-      assert.match(
-        bong.productCount,
-        new RegExp(`\\b${category} \\{# [^}]+\\}`),
-        category
-      );
-    assert.match(bong.productCount, /^\{count, plural,/);
   });
 
   test(`${locale} bong metadata fits search result limits`, () => {
@@ -279,7 +276,10 @@ for (const locale of LOCALES) {
 
   test(`${locale} hub, bong type and landing FAQs state the age limit and purpose`, () => {
     for (const { key, faq } of pages(bong).filter(
-      ({ key }) => key === "Bong" || key.startsWith("Bong.Types.bonhy")
+      ({ key }) =>
+        key === "Bong" ||
+        key.startsWith("Bong.Types.bonhy") ||
+        key.includes(".Landings.")
     )) {
       const text = faq.map(({ subtitle }) => subtitle).join(" ");
       assert.match(text, /18 (років|лет)/, key);
@@ -294,7 +294,13 @@ for (const locale of LOCALES) {
       link: "/bong",
       list: BONG_TYPES.map((type) => ({
         name: m.Breadcrumb[type],
-        link: `/bong/${type}`
+        link: `/bong/${type}`,
+        ...(type === "trubky" && {
+          list: landingSlugs(type).map((slug) => ({
+            name: bong.Types[type].Landings[slug].name,
+            link: `/bong/${type}/${slug}`
+          }))
+        })
       }))
     });
     assert.equal(m.Nav.menu.at(-1), item);

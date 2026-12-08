@@ -351,6 +351,7 @@ export const LANDING_SELECTIONS: Record<
     },
     cherkasy: {
       products: [
+        product(942, "Hornet Wing"),
         product(636, "Karma 0.0 Black"),
         product(619, "KARMA 3.0 Black"),
         product(208, "YAHYA SPRAY (Чорний)"),
@@ -359,7 +360,6 @@ export const LANDING_SELECTIONS: Record<
         product(655, "Karma 3.1 Brown"),
         product(900, "Totem Monolit Ultra Premium Set"),
         product(649, "Karma 3.0 Brown"),
-        product(942, "Hornet Wing"),
         product(933, "Hornet SS01"),
         product(597, "Yahya Elegance SS 01 Black"),
         product(738, "Aroma Zulu 2.0 Чорний"),

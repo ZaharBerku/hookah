@@ -5,6 +5,7 @@ import {
   buildListFilters
 } from "./filters";
 import {
+  HOOKAH_CITY_SELECTION,
   LANDING_SELECTIONS,
   type LandingSelection,
   selectionCountFilters,
@@ -29,7 +30,7 @@ export const CITY_SLUGS = [
 export type CitySlug = (typeof CITY_SLUGS)[number];
 
 // Bump with every edit of city texts or selections: no city sitemap entry is older.
-export const CITY_PAGES_EDITED_AT = new Date("2026-12-08T17:15:00.000Z");
+export const CITY_PAGES_EDITED_AT = new Date("2026-12-08T19:15:00.000Z");
 
 export interface LandingSection {
   path: string;
@@ -47,6 +48,11 @@ export interface LandingSection {
   // Cities left out render noindex and drop out of the sitemap and city links; omitted means all.
   indexable?: readonly CitySlug[];
   extra?: readonly { slug: string; filter: LandingFilter }[];
+  // One text template for every city page; the city entry then holds only the city's name forms.
+  cityTemplate?: string;
+  courierCities?: readonly CitySlug[];
+  // A city page links this section's page of the same city while that page is indexable.
+  sisterSection?: string;
 }
 
 const priceFilter = (max: number): LandingFilter => ({
@@ -87,9 +93,24 @@ export const LANDING_SECTIONS = {
     category: Category.HOOKAH,
     namespace: "Hookah.Landings",
     allProducts: "CityLandings.hookah.all",
-    selections: LANDING_SELECTIONS.hookah,
+    selections: Object.fromEntries(
+      CITY_SLUGS.map((slug) => [slug, HOOKAH_CITY_SELECTION])
+    ),
     excludedBrands: EXCLUDED_HOOKAH_BRANDS,
     cities: CITY_SLUGS,
+    indexable: CITY_SLUGS,
+    cityTemplate: "Hookah.CityPage",
+    courierCities: [
+      "kyiv",
+      "lviv",
+      "kharkiv",
+      "odesa",
+      "dnipro",
+      "zaporizhzhia",
+      "vinnytsia",
+      "poltava"
+    ],
+    sisterSection: "swipe",
     extra: [
       { slug: "kalyany-do-1500-hrn", filter: priceFilter(1500) },
       { slug: "kalyany-do-3000-hrn", filter: priceFilter(3000) },
@@ -137,7 +158,9 @@ export interface CatalogLanding {
 }
 
 const hasProducts = (selection?: LandingSelection) =>
-  Boolean(selection?.products.length || selection?.fill?.length);
+  Boolean(
+    selection?.products.length || selection?.fill?.length || selection?.rule
+  );
 
 const sectionLandings = (section: LandingSectionKey): CatalogLanding[] => {
   const { cities, indexable, extra, selections }: LandingSection =
@@ -230,13 +253,17 @@ export const landingListFilters = (
   });
 };
 
-export const landingSelectionFilters = (landing: CatalogLanding) => {
+export const landingSelectionFilters = (
+  landing: CatalogLanding,
+  ruleIds?: readonly number[]
+) => {
   if (!landing.selection) return null;
   const { excludedBrands }: LandingSection = LANDING_SECTIONS[landing.section];
   return selectionFilters(
     landing.selection,
     landingListFilters(landing),
-    excludedBrands
+    excludedBrands,
+    ruleIds
   );
 };
 
@@ -246,6 +273,8 @@ export const landingCountFilters = (
 ): ListFilters => {
   const selection = landingSelectionFilters(landing);
   if (!selection) return landingListFilters(landing);
+  // Without a rule's own conditions, its city counts every in-stock product of the section.
+  if (picksOnly && selection.candidates) return selection.inStock;
   return selectionCountFilters(
     picksOnly && selection.picked ? { ...selection, fill: null } : selection
   );
@@ -270,6 +299,93 @@ const messageAt = (messages: unknown, path: string): unknown =>
 export const landingNamespace = ({ section, slug }: CatalogLanding) =>
   `${LANDING_SECTIONS[section].namespace}.${slug}`;
 
+const isMessageObject = (node: unknown): node is MessageObject =>
+  node !== null && typeof node === "object" && !Array.isArray(node);
+
+const fillForms = (node: unknown, forms: Record<string, string>): unknown => {
+  if (typeof node === "string")
+    return node.replace(/\{(\w+)\}/g, (match, key: string) =>
+      Object.hasOwn(forms, key) ? forms[key] : match
+    );
+  if (Array.isArray(node)) return node.map((item) => fillForms(item, forms));
+  if (isMessageObject(node))
+    return Object.fromEntries(
+      Object.entries(node).map(([key, value]) => [key, fillForms(value, forms)])
+    );
+  return node;
+};
+
+interface CityTemplate {
+  title: string;
+  Metadata: { title: string; description: string };
+  delivery: {
+    title: string;
+    paragraphs: string[];
+    items: string[];
+    courier: string;
+  };
+  prices: Record<string, string>;
+  shafts: { title: string; note: string };
+  faqTitle: string;
+  faq: unknown[];
+  courierFaq: unknown;
+}
+
+const cityTemplateEntry = (
+  messages: unknown,
+  landing: CatalogLanding,
+  templatePath: string
+) => {
+  const section: LandingSection = LANDING_SECTIONS[landing.section];
+  const city = messageAt(messages, landingNamespace(landing));
+  const template = messageAt(messages, templatePath);
+  if (
+    !isMessageObject(city) ||
+    typeof city.name !== "string" ||
+    !isMessageObject(template) ||
+    !isMessageObject(template.delivery) ||
+    !Array.isArray(template.delivery.items) ||
+    !isMessageObject(template.prices) ||
+    !Array.isArray(template.faq)
+  )
+    return;
+  const cityForms = Object.fromEntries(
+    Object.entries(city).filter(
+      (pair): pair is [string, string] => typeof pair[1] === "string"
+    )
+  );
+  const forms = { ...cityForms, slug: landing.slug };
+  const { delivery, prices, courierFaq, faq, ...texts } = fillForms(
+    template,
+    forms
+  ) as CityTemplate;
+  const courier = Boolean(
+    section.courierCities?.includes(landing.slug as CitySlug)
+  );
+  const sister = section.sisterSection
+    ? catalogLandingOf(section.sisterSection as LandingSectionKey, landing.slug)
+        ?.indexable
+    : false;
+  const { sister: sisterText, ...ownPrices } = prices;
+  const [firstItem, ...items] = delivery.items;
+  return {
+    ...cityForms,
+    ...texts,
+    delivery: [
+      {
+        title: delivery.title,
+        paragraphs: delivery.paragraphs,
+        items: courier
+          ? [firstItem, delivery.courier, ...items]
+          : delivery.items
+      }
+    ],
+    sections: [],
+    prices: sister ? { ...ownPrices, sister: sisterText } : ownPrices,
+    faq: courier ? [...faq.slice(0, 2), courierFaq, ...faq.slice(2)] : faq
+  } as MessageObject;
+};
+
 export function getCatalogLandingMessages(
   messages: unknown,
   section: LandingSectionKey,
@@ -277,7 +393,11 @@ export function getCatalogLandingMessages(
 ) {
   const landing = catalogLandingOf(section, slug);
   if (!landing) return;
-  const entry = messageAt(messages, landingNamespace(landing));
+  const { cityTemplate }: LandingSection = LANDING_SECTIONS[section];
+  const entry =
+    cityTemplate && landing.city
+      ? cityTemplateEntry(messages, landing, cityTemplate)
+      : messageAt(messages, landingNamespace(landing));
   if (
     entry !== null &&
     typeof entry === "object" &&

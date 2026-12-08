@@ -198,7 +198,9 @@ test("landing messages exist only for a registered hookah landing", () => {
   for (const locale of LOCALES) {
     for (const slug of SLUGS) {
       const entry = getHookahLandingMessages(messages[locale], slug);
-      assert.equal(entry, messages[locale].Hookah.Landings[slug], slug);
+      const own = messages[locale].Hookah.Landings[slug];
+      if (CITY_SLUGS.includes(slug)) assert.equal(entry.name, own.name, slug);
+      else assert.equal(entry, own, slug);
       assert.equal(typeof entry.name, "string");
       assert.equal(typeof entry.Metadata.title, "string");
       assert.equal(typeof entry.Metadata.description, "string");
@@ -216,11 +218,25 @@ test("landing messages exist only for a registered hookah landing", () => {
     undefined
   );
   assert.equal(getHookahLandingMessages({}, "kyiv"), undefined);
+  const { CityPage, ...withoutTemplate } = messages.uk.Hookah;
+  assert.equal(typeof CityPage.title, "string");
+  const { delivery, ...withoutDelivery } = CityPage;
+  for (const Hookah of [
+    withoutTemplate,
+    { ...withoutTemplate, CityPage: withoutDelivery }
+  ])
+    assert.equal(
+      getHookahLandingMessages({ ...messages.uk, Hookah }, "kyiv"),
+      undefined
+    );
+  assert.ok(delivery.items.length);
 });
 
 test("landing titles and descriptions are unique across pages", () => {
   for (const locale of LOCALES) {
-    const entries = Object.values(messages[locale].Hookah.Landings);
+    const entries = SLUGS.map((slug) =>
+      getHookahLandingMessages(messages[locale], slug)
+    );
     for (const key of ["title", "description"]) {
       const values = [
         messages[locale].Hookah.Metadata[key],
@@ -289,11 +305,27 @@ const selectionAnswer = (total, variables) => ({
     : {})
 });
 
+const candidateRows = (total) =>
+  total
+    ? [901, 902].map((odId) => ({
+        attributes: {
+          odId,
+          productOdId: odId,
+          name: `Hookah ${odId}`,
+          price: 999
+        }
+      }))
+    : [];
+
 const strapi =
   ({ total = 0 } = {}) =>
   (request) => {
     const selection = () => selectionAnswer(total, request.variables);
     const answers = {
+      GetLandingCandidates: () => ({
+        primary: { data: candidateRows(total) },
+        secondary: { data: candidateRows(total) }
+      }),
       GetLandingPicks: selection,
       GetLandingFill: selection,
       GetLandingSelection: selection,
@@ -626,8 +658,8 @@ test("the totals query counts every hookah landing with its list filters or sele
       );
       return;
     }
-    const { picked, fill } = landingSelectionFilters(landing);
-    const parts = [picked, fill].filter(Boolean);
+    const { picked, fill, candidates } = landingSelectionFilters(landing);
+    const parts = [picked, fill, candidates].filter(Boolean);
     assert.deepEqual(
       variables[`l${index}`],
       parts.length === 1 ? parts[0] : { or: parts },

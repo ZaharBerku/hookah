@@ -44,16 +44,20 @@ const withBongCities = (code, options) =>
     options
   );
 
-const withSwipeIndexable = (cities) => (code, options) =>
+const withIndexable = (path, cities) => (code, options) =>
   runInThisContext(
     options.filename.endsWith(`${sep}catalogLandings.ts`)
       ? code.replace(
-          /indexable: (exports\.)?CITY_SLUGS\b/,
-          `indexable: ${JSON.stringify(cities)}`
+          new RegExp(
+            `(path: "${path}",[\\s\\S]*?indexable: )(exports\\.)?CITY_SLUGS\\b`
+          ),
+          `$1${JSON.stringify(cities)}`
         )
       : code,
     options
   );
+const withSwipeIndexable = (cities) => withIndexable("tobacco/swipe", cities);
+const withHookahIndexable = (cities) => withIndexable("hookah", cities);
 
 const cityTexts = (city, prefix) => ({
   name: `${prefix} ${city}`,
@@ -170,6 +174,30 @@ test("the registry keeps every section's landings on unique, product-free slugs"
     parseProductUrl("/uk/tobacco/swipe/126-beztyutyunova-sumish-swipe")?.path,
     ["tobacco", "swipe", "126-beztyutyunova-sumish-swipe"]
   );
+});
+
+test("a hookah city page links its Swipe city page only while that page is indexable", () => {
+  const sisterOf = (loaded, locale, slug) =>
+    loaded.getCatalogLandingMessages(realMessages[locale], "hookah", slug)
+      .prices.sister;
+  for (const locale of LOCALES) {
+    for (const slug of CITY_SLUGS) {
+      const sister = sisterOf(registry, locale, slug);
+      assert.match(
+        sister,
+        new RegExp(`\\]\\(/${locale}/tobacco/swipe/${slug}\\)`)
+      );
+    }
+  }
+  const closed = createLoader(
+    {},
+    withSwipeIndexable(["kyiv"])
+  )(resolve(src, LANDINGS_MODULE));
+  for (const locale of LOCALES) {
+    assert.match(sisterOf(closed, locale, "kyiv"), /\/tobacco\/swipe\/kyiv\)/);
+    for (const slug of CITY_SLUGS.filter((city) => city !== "kyiv"))
+      assert.equal(sisterOf(closed, locale, slug), undefined, slug);
+  }
 });
 
 test("a city URL reaches its landing route and a product URL beside it still reaches the product", () => {
@@ -289,7 +317,19 @@ const strapi =
         : {}),
       ...(request.variables.fill ? { fill: { data: [] } } : {})
     });
+    const candidates = [901, 902, 903].map((odId) => ({
+      attributes: {
+        odId,
+        productOdId: odId,
+        name: `Hookah ${odId}`,
+        price: 1000
+      }
+    }));
     const answers = {
+      GetLandingCandidates: () => ({
+        primary: { data: total ? candidates : [] },
+        secondary: { data: total ? candidates : [] }
+      }),
       GetLandingPicks: selection,
       GetLandingFill: selection,
       GetLandingSelection: selection,
@@ -542,6 +582,51 @@ for (const locale of LOCALES) {
       .catalogLandingRoute("hookah", "lviv")
       .generateMetadata(request(locale));
     assert.equal(hookah.robots, undefined);
+  });
+
+  test(`a hookah city left out of its indexable list renders noindex, follow and leaves the others open in ${locale}`, async (t) => {
+    withBase(t);
+    const open = [
+      "kyiv",
+      "kharkiv",
+      "lviv",
+      "odesa",
+      "dnipro",
+      "zaporizhzhia",
+      "vinnytsia",
+      "poltava"
+    ];
+    const closed = loadLanding({
+      answer: strapi({ total: 60 }),
+      transform: withHookahIndexable(open)
+    });
+    const closedRegistry = createLoader(
+      {},
+      withHookahIndexable(open)
+    )(resolve(src, LANDINGS_MODULE));
+    assert.deepEqual(
+      [...closedRegistry.indexableLandingCities("hookah")],
+      open
+    );
+    assert.deepEqual(
+      [...closedRegistry.indexableLandingCities("swipe")],
+      [...CITY_SLUGS]
+    );
+    for (const slug of CITY_SLUGS) {
+      const metadata = await closed
+        .catalogLandingRoute("hookah", slug)
+        .generateMetadata(request(locale));
+      assert.deepEqual(
+        metadata.robots,
+        open.includes(slug) ? undefined : { index: false, follow: true },
+        slug
+      );
+      assert.deepEqual(
+        metadata.alternates,
+        alternates(locale, `hookah/${slug}`),
+        slug
+      );
+    }
   });
 
   test(`a section without city texts or config has no city landing in ${locale}`, async () => {

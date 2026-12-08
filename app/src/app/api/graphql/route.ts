@@ -1,5 +1,6 @@
 import { getOperationAST } from "graphql";
 import { NextRequest, NextResponse } from "next/server";
+import { timingSafeEqual } from "node:crypto";
 
 import { CATALOG_GRAPHQL_PATH, fetchCatalog } from "@/lib/catalogTransport";
 import { findAllowedGraphqlOperation } from "@/lib/graphqlAllowlist";
@@ -11,6 +12,15 @@ const mutationRateLimiter = createRateLimiter({
   limit: 30,
   windowMs: 10 * 60 * 1000
 });
+
+// Vercel sets the secret on deployments that have Protection Bypass for Automation.
+const isAutomation = (request: NextRequest) => {
+  const secret = process.env.VERCEL_AUTOMATION_BYPASS_SECRET;
+  const sent = request.headers.get("x-vercel-protection-bypass");
+  if (!secret || !sent) return false;
+  const [expected, actual] = [Buffer.from(secret), Buffer.from(sent)];
+  return expected.length === actual.length && timingSafeEqual(expected, actual);
+};
 
 export async function POST(request: NextRequest) {
   const rawBody = await request.text();
@@ -30,6 +40,13 @@ export async function POST(request: NextRequest) {
       ? findAllowedGraphqlOperation(body.query, body.variables)
       : null;
   if (!operation) {
+    return NextResponse.json(
+      { error: "Operation not allowed" },
+      { status: 403 }
+    );
+  }
+
+  if (operation.automationOnly && !isAutomation(request)) {
     return NextResponse.json(
       { error: "Operation not allowed" },
       { status: 403 }

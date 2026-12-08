@@ -101,7 +101,7 @@ const isLiveListing = (m, segments) => {
     category === "hookah" &&
     catalogLandingOf("hookah", type)
   )
-    return typeof m.Hookah.Landings?.[type]?.title === "string";
+    return getCatalogLandingMessages(m, "hookah", type) !== undefined;
   if (
     segments.length === 2 &&
     (category === "hookah" || category === "tobacco")

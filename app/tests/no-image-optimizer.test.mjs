@@ -129,12 +129,12 @@ test("product cards, gallery and thumbnails render no image optimizer URL", () =
   assert.match(rendered[3], new RegExp(`src="${CDN}/logo.png\\"`));
 });
 
-test("no source file asks Next.js to optimize an image", () => {
+test("no source file asks Next.js to optimize an image or imports next/image", () => {
   const files = readdirSync(src, { recursive: true }).filter((file) =>
-    /\.(ts|tsx)$/.test(file)
+    /\.(ts|tsx|js|jsx|mjs)$/.test(file)
   );
   const offenders = files.filter((file) =>
-    /getImageProps|_next\/image|unoptimized=\{false\}/.test(
+    /getImageProps|_next\/image|unoptimized=\{false\}|["']next\/(legacy\/)?image["']/.test(
       readFileSync(join(src, file), "utf8")
     )
   );

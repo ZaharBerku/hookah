@@ -289,7 +289,12 @@ for (const locale of LOCALES) {
     assert.ok(names.includes("Red"));
     assert.match(html, new RegExp(`aria-label="${a11y.quantity}"`));
     assert.match(html, /aria-pressed="false"/);
-    assert.match(html, /alt="Hookah"/);
+    assert.match(
+      html,
+      new RegExp(
+        `alt="${a11y.productImage.replace("{name}", "Hookah").replace("{index}", "1")}"`
+      )
+    );
   });
 }
 

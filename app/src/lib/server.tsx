@@ -16,6 +16,7 @@ import {
 import { CATALOG_GRAPHQL_PATH, fetchCatalog } from "@/lib/catalogTransport";
 import { waitForRead } from "@/lib/withTimeout";
 import { getLocale } from "@/utils/helpers";
+import { compactImages } from "@/utils/helpers/cmsImage";
 
 const STRAPI_URL = process.env.STRAPI_URL || "http://127.0.0.1:1337";
 
@@ -98,7 +99,7 @@ export const fetchCatalogData = async (
   if (errors?.length || !data || !isComplete(data)) {
     throw new Error("Strapi returned no catalog data");
   }
-  return data;
+  return compactImages(data);
 };
 
 type ReadSettings = Pick<

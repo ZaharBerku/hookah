@@ -6,6 +6,8 @@ import Link from "next/link";
 
 import { cmsImageSources } from "@/utils/helpers/cmsImage";
 import { formatArticleDate } from "@/utils/helpers/formatArticleDate";
+import { preloadCmsImage } from "@/utils/helpers/preloadCmsImage";
+import { IMAGE_SIZES } from "@/utils/imageSizes";
 import { articleMarkdownToHtml } from "@/utils/markdown";
 import { articleBrandLinks } from "@/utils/seo/articleBrandLinks";
 import { getBreadcrumbProps } from "@/utils/seo/breadcrumbs";
@@ -21,7 +23,7 @@ interface ArticlePageProps {
   related: ArticleCardData[];
 }
 
-const COVER_SIZES = "(min-width: 768px) 768px, 100vw";
+const COVER_SIZES = IMAGE_SIZES.articleCover;
 
 export async function ArticlePage({
   locale,
@@ -31,6 +33,7 @@ export async function ArticlePage({
   const t = await getTranslations({ locale, namespace: "Blog" });
   const cover = article.cover?.data?.attributes;
   const coverSources = cover ? cmsImageSources(cover) : null;
+  if (coverSources) preloadCmsImage(coverSources, COVER_SIZES);
   const brands = articleBrandLinks(
     locale,
     article.category,
@@ -73,7 +76,6 @@ export async function ArticlePage({
                 sizes={COVER_SIZES}
               />
             ))}
-            {/* eslint-disable-next-line @next/next/no-img-element */}
             <img
               src={coverSources.src}
               srcSet={coverSources.srcSet}

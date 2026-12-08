@@ -4,6 +4,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { CATALOG_GRAPHQL_PATH, fetchCatalog } from "@/lib/catalogTransport";
 import { findAllowedGraphqlOperation } from "@/lib/graphqlAllowlist";
 import { createRateLimiter } from "@/lib/rateLimit";
+import { compactImages } from "@/utils/helpers/cmsImage";
 import { getClientIp } from "@/utils/helpers/getClientIp";
 
 const MAX_BODY_BYTES = 100_000;
@@ -11,6 +12,14 @@ const mutationRateLimiter = createRateLimiter({
   limit: 30,
   windowMs: 10 * 60 * 1000
 });
+
+const compactBody = (text: string) => {
+  try {
+    return JSON.stringify(compactImages(JSON.parse(text)));
+  } catch {
+    return text;
+  }
+};
 
 export async function POST(request: NextRequest) {
   const rawBody = await request.text();
@@ -76,7 +85,7 @@ export async function POST(request: NextRequest) {
       }
     );
 
-    return new NextResponse(await response.text(), {
+    return new NextResponse(compactBody(await response.text()), {
       status: response.status,
       headers: {
         "Content-Type": "application/json",

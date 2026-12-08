@@ -16,14 +16,13 @@ import {
   useRef,
   useState
 } from "react";
-import ReactDOM from "react-dom";
 
 import { useImageDimensions } from "@/hooks";
 import type { LightboxItem } from "@/lib/lightbox";
 import { type CmsImage, cmsImageSources } from "@/utils/helpers/cmsImage";
-
-const MAIN_SIZES = "(max-width: 767px) 100vw, 28rem";
-const THUMB_SIZES = "(max-width: 779px) 33vw, 11rem";
+import { imageAlt } from "@/utils/helpers/imageAlt";
+import { preloadCmsImage } from "@/utils/helpers/preloadCmsImage";
+import { IMAGE_SIZES } from "@/utils/imageSizes";
 
 const FILL: CSSProperties = {
   position: "absolute",
@@ -70,16 +69,7 @@ const GalleryItem = forwardRef<HTMLElement, GalleryItemProps>(
     const Wrapper = onClick ? "button" : "div";
     const sources = cmsImageSources(image);
 
-    if (priority && sources) {
-      const first = sources.sources[0];
-      (ReactDOM as any).preload?.(sources.src, {
-        as: "image",
-        imageSrcSet: first?.srcSet ?? sources.srcSet,
-        imageSizes: sizes,
-        fetchPriority: "high",
-        ...(first && { type: first.type })
-      });
-    }
+    if (priority && sources) preloadCmsImage(sources, sizes);
 
     useEffect(() => {
       if (imgRef.current?.complete && imgRef.current.naturalWidth > 0) {
@@ -119,7 +109,6 @@ const GalleryItem = forwardRef<HTMLElement, GalleryItemProps>(
           {sources?.sources.map(({ type, srcSet }) => (
             <source key={type} type={type} srcSet={srcSet} sizes={sizes} />
           ))}
-          {/* eslint-disable-next-line @next/next/no-img-element */}
           <img
             ref={imgRef}
             alt={alt}
@@ -144,8 +133,7 @@ const GalleryItem = forwardRef<HTMLElement, GalleryItemProps>(
 
 GalleryItem.displayName = "GalleryItem";
 
-interface GalleryMainItemProps
-  extends Omit<GalleryItemProps, "onClick" | "sizes"> {
+interface GalleryMainItemProps extends Omit<GalleryItemProps, "onClick"> {
   index: number;
   items: MutableRefObject<LightboxItem[]>;
   onOpen: (index: number) => void;
@@ -184,7 +172,6 @@ const GalleryMainItem: FC<GalleryMainItemProps> = ({
     <GalleryItem
       {...props}
       image={image}
-      sizes={MAIN_SIZES}
       onClick={() => onOpen(index)}
       label={t("openImage", { index: index + 1 })}
       ref={element}
@@ -197,8 +184,14 @@ const VIEWPORT = "relative z-[1] mx-auto w-full h-full overflow-hidden";
 const SLIDE = "min-w-0 flex justify-center items-center bg-white";
 const cmsImageOf = (image: any): CmsImage => image?.attributes ?? {};
 
-const Gallery: FC<GalleryProps> = ({ images, name }) => {
+const Gallery: FC<GalleryProps> = ({ images, name = "" }) => {
   const t = useTranslations("A11y");
+  const altOf = (image: any, index: number) =>
+    imageAlt(
+      image?.attributes?.alternativeText,
+      images.length > 1 ? t("productImage", { name, index: index + 1 }) : name,
+      image?.attributes?.name
+    );
   const [selectedIndex, setSelectedIndex] = useState(0);
   const [mainRef, main] = useEmblaCarousel();
   const [thumbsRef, thumbs] = useEmblaCarousel({
@@ -271,8 +264,8 @@ const Gallery: FC<GalleryProps> = ({ images, name }) => {
                     onClick={() => main?.scrollTo(index)}
                     label={t("showImage", { index: index + 1 })}
                     image={cmsImageOf(image)}
-                    sizes={THUMB_SIZES}
-                    alt={image.attributes?.alternativeText || name || ""}
+                    sizes={IMAGE_SIZES.galleryThumb}
+                    alt={altOf(image, index)}
                   />
                 </div>
               ))}
@@ -298,8 +291,9 @@ const Gallery: FC<GalleryProps> = ({ images, name }) => {
                     classNameWrapper="w-full h-full"
                     className="rounded-3xl !object-contain !static"
                     priority={index === 0}
+                    sizes={IMAGE_SIZES.galleryMain}
                     image={cmsImageOf(image)}
-                    alt={image.attributes?.alternativeText || name || "product"}
+                    alt={altOf(image, index)}
                   />
                 </div>
               ))}
@@ -326,8 +320,9 @@ const Gallery: FC<GalleryProps> = ({ images, name }) => {
           classNameWrapper="w-full md:max-w-[450px] aspect-square flex-1 h-auto rounded-3xl"
           className="object-contain rounded-3xl"
           priority
+          sizes={IMAGE_SIZES.gallerySingle}
           image={cmsImageOf(images[0])}
-          alt={images[0]?.attributes?.alternativeText || name || "product"}
+          alt={altOf(images[0], 0)}
         />
       )}
     </div>

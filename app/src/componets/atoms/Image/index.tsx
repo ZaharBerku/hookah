@@ -4,6 +4,7 @@ import clsx from "clsx";
 import { type FC, type ImgHTMLAttributes, useEffect, useRef } from "react";
 
 import { type CmsImage, cmsImageSources } from "@/utils/helpers/cmsImage";
+import { preloadCmsImage } from "@/utils/helpers/preloadCmsImage";
 
 interface IImageProps {
   image: CmsImage;
@@ -27,6 +28,7 @@ export const Image: FC<IImageProps> = ({
   fetchPriority
 }) => {
   const resolved = cmsImageSources(image);
+  if (resolved && fetchPriority === "high") preloadCmsImage(resolved, sizes);
 
   const imgRef = useRef<HTMLImageElement>(null);
 
@@ -55,7 +57,6 @@ export const Image: FC<IImageProps> = ({
   };
 
   if (!resolved?.sources.length && !resolved?.srcSet) {
-    // eslint-disable-next-line @next/next/no-img-element
     return <img ref={imgRef} {...imgProps} alt={imgProps.alt} />;
   }
 
@@ -64,7 +65,6 @@ export const Image: FC<IImageProps> = ({
       {resolved.sources.map(({ type, srcSet }) => (
         <source key={type} srcSet={srcSet} sizes={sizes} type={type} />
       ))}
-      {/* eslint-disable-next-line @next/next/no-img-element */}
       <img ref={imgRef} {...imgProps} alt={imgProps.alt} />
     </picture>
   );

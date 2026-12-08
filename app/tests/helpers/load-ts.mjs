@@ -16,6 +16,12 @@ export const load = (filename) => {
   const require = createRequire(filename);
   const localRequire = (specifier) => {
     if (mocks.has(specifier)) return mocks.get(specifier);
+    if (specifier.startsWith("@/") && specifier.endsWith(".json")) {
+      return {
+        __esModule: true,
+        default: require(resolve(src, specifier.slice(2)))
+      };
+    }
     if (specifier.startsWith("@/")) {
       return load(resolve(src, `${specifier.slice(2)}.ts`));
     }

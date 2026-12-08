@@ -6051,6 +6051,7 @@
     "nextImage": "Следующее фото",
     "showImage": "Показать фото {index}",
     "openImage": "Открыть фото {index} на весь экран",
+    "productImage": "{name}, фото {index}",
     "priceFrom": "Минимальная цена",
     "priceTo": "Максимальная цена",
     "searchResults": "Результаты поиска",

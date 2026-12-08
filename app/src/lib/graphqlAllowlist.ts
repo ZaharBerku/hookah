@@ -14,8 +14,9 @@ import {
   SEARCH_PRODUCTS_QUERY,
   CHANGE_LIKES_MUTATION
 } from "@/query/schema";
-import { DocumentNode, parse, print, visit } from "graphql";
+import { DocumentNode, getOperationAST, parse, print, visit } from "graphql";
 
+import previousDocuments from "@/lib/previousGraphqlDocuments.json";
 import { isAllowedSortOrder } from "@/utils/catalog/sort";
 import { MAX_ORDER_ITEMS } from "@/utils/helpers/stock";
 
@@ -116,9 +117,14 @@ const allowlist = new Map(
   ])
 );
 
-// An open catalogue tab can paginate with the document from the previous deployment.
-for (const operation of ALLOWED_OPERATIONS) {
-  const previous = visit(operation.document, {
+const allow = (document: DocumentNode, operation: AllowedOperation) => {
+  const key = normalize(document);
+  if (!allowlist.has(key)) allowlist.set(key, { ...operation, document });
+};
+
+// Documents from before the `ProductCard` fragment spread `ProductAttributes` directly.
+const withoutProductCard = (document: DocumentNode) =>
+  visit(document, {
     FragmentDefinition(node) {
       if (node.name.value === "ProductCard") return null;
     },
@@ -127,9 +133,29 @@ for (const operation of ALLOWED_OPERATIONS) {
         return { ...node, name: { ...node.name, value: "ProductAttributes" } };
     }
   });
-  if (previous !== operation.document) {
-    allowlist.set(normalize(previous), { ...operation, document: previous });
-  }
+
+// An open tab keeps sending an earlier deployment's documents until it reloads.
+const byName = new Map(
+  ALLOWED_OPERATIONS.map((operation) => [
+    getOperationAST(operation.document)?.name?.value,
+    operation
+  ])
+);
+const earlier = Object.entries(
+  previousDocuments as Record<string, string>
+).flatMap(([name, text]) => {
+  const operation = byName.get(name);
+  return operation ? [{ operation, document: parse(text) }] : [];
+});
+for (const { operation, document } of [
+  ...ALLOWED_OPERATIONS.map((operation) => ({
+    operation,
+    document: operation.document
+  })),
+  ...earlier
+]) {
+  allow(document, operation);
+  allow(withoutProductCard(document), operation);
 }
 
 export const findAllowedGraphqlOperation = (

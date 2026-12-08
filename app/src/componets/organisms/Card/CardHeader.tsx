@@ -3,15 +3,15 @@ import { Image } from "@/componets/atoms/Image";
 import { type FC, useState } from "react";
 
 import { useListView } from "@/hooks/useListView";
-import { MOBILE_SIZES_MEDIA } from "@/utils/breakpoints";
 import type { CmsImage } from "@/utils/helpers/cmsImage";
+import { IMAGE_SIZES } from "@/utils/imageSizes";
 
 import type { CardProps, CardType } from "./index";
 
 const CARD_IMAGE_SIZES = {
-  grid: `${MOBILE_SIZES_MEDIA} 12.375rem, 18.4375rem`,
-  large: `${MOBILE_SIZES_MEDIA} 100vw, 18.4375rem`,
-  list: `${MOBILE_SIZES_MEDIA} 6rem, 18.4375rem`
+  grid: IMAGE_SIZES.catalogGrid,
+  large: IMAGE_SIZES.catalogLarge,
+  list: IMAGE_SIZES.catalogList
 };
 
 interface CardHeaderProps
@@ -21,6 +21,7 @@ interface CardHeaderProps
   showImage: boolean;
   fetchPriority?: CardProps["imageFetchPriority"];
   followListView?: boolean;
+  sizes?: string;
 }
 
 const CardHeader: FC<CardHeaderProps> = ({
@@ -30,11 +31,12 @@ const CardHeader: FC<CardHeaderProps> = ({
   imageLoading,
   initiallyLoaded = false,
   fetchPriority,
-  followListView = false
+  followListView = false,
+  sizes: fixedSizes
 }) => {
   const [isLoaded, setIsLoaded] = useState(initiallyLoaded);
   const view = useListView();
-  const sizes = CARD_IMAGE_SIZES[followListView ? view : "grid"];
+  const sizes = fixedSizes ?? CARD_IMAGE_SIZES[followListView ? view : "grid"];
 
   return (
     <div className="overflow-hidden bg-white relative h-auto aspect-square w-full shadow-4xl rounded-2xl shadow-card-shadow-color view-list:row-span-2 view-list:rounded-xl">

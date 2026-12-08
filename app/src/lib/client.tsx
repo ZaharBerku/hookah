@@ -13,6 +13,7 @@ import { PropsWithChildren } from "react";
 
 import { CATALOG_GRAPHQL_PATH, fetchCatalog } from "@/lib/catalogTransport";
 import { PUBLIC_GRAPHQL_PATH } from "@/lib/publicGraphql";
+import { compactImages } from "@/utils/helpers/cmsImage";
 
 function makeServerLink() {
   const STRAPI_URL = process.env.STRAPI_URL || "http://127.0.0.1:1337";
@@ -33,10 +34,16 @@ function makeServerLink() {
       }
     };
   });
+  const compactLink = new ApolloLink((operation, forward) =>
+    forward(operation).map((result) =>
+      result.data ? { ...result, data: compactImages(result.data) } : result
+    )
+  );
   return ApolloLink.from([
     new SSRMultipartLink({
       stripDefer: true
     }),
+    compactLink,
     authLink.concat(httpLink)
   ]);
 }

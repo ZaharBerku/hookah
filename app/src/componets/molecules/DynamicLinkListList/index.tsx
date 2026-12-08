@@ -1,7 +1,6 @@
 "use client";
 
 import clsx from "clsx";
-import Image from "next/image";
 import { ComponentProps, FC } from "react";
 
 import { cmsImageUrl } from "@/utils/helpers/cmsImage";
@@ -33,12 +32,10 @@ const Brand: FC<BrandProps> = ({ label, avatar, slug, category, type }) => {
     >
       {avatar && (
         <span className="h-8 min-w-8 md:h-15 md:min-w-15 relative">
-          <Image
-            fill
+          <img
             loading="lazy"
-            unoptimized
-            sizes="(max-width: 768px) 100vw, (max-width: 1200px) 50vw, 33vw"
-            className="object-contain"
+            decoding="async"
+            className="absolute inset-0 h-full w-full object-contain"
             src={avatar}
             alt=""
           />

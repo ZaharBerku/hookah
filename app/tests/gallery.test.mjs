@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { test } from "node:test";
 
@@ -8,6 +9,7 @@ const React = appRequire("react");
 const { renderToStaticMarkup } = appRequire("react-dom/server");
 
 const carousels = [];
+const measured = [];
 const { Gallery } = createLoader({
   "embla-carousel-react": {
     __esModule: true,
@@ -17,13 +19,23 @@ const { Gallery } = createLoader({
     }
   },
   "@/componets/atoms": { Icon: () => null },
-  "next-intl": { useTranslations: () => (key) => key },
+  "next-intl": {
+    useTranslations: () => (key, values) =>
+      values ? `${key}(${Object.values(values).join("|")})` : key
+  },
   "@/componets/molecules": {
     PaginationButton: ({ type }) =>
       React.createElement("button", { "data-arrow": type })
   },
-  "@/hooks": { useImageDimensions: () => ({ width: 0, height: 0 }) }
+  "@/hooks": {
+    useImageDimensions: ({ url }) => {
+      measured.push(url);
+      return { width: 0, height: 0 };
+    }
+  }
 })(resolve(src, "componets/organisms/Gallery/index.tsx"));
+
+const { IMAGE_SIZES } = createLoader({})(resolve(src, "utils/imageSizes.ts"));
 
 const S3 = "https://strapi-hookah-images.s3.us-east-1.amazonaws.com";
 const CDN = "https://d2l5za98n7intq.cloudfront.net";
@@ -112,7 +124,7 @@ test("a JPEG or WebP product image offers Strapi's sizes and the original from t
         `${CDN}/kaloud_abc${ext} 1600w`
       ].join(", ")
     );
-    assert.equal(attr(main, "sizes"), "(max-width: 767px) 100vw, 28rem");
+    assert.equal(attr(main, "sizes"), IMAGE_SIZES.gallerySingle);
     assert.equal(attr(main, "src"), `${CDN}/kaloud_abc${ext}`);
     assert.notEqual(attr(main, "loading"), "lazy");
   }
@@ -151,7 +163,7 @@ test("gallery images keep the fill layout so the slides do not shift", () => {
   }
   const thumbs = imgTags(html).slice(0, 2);
   for (const tag of thumbs) {
-    assert.equal(attr(tag, "sizes"), "(max-width: 779px) 33vw, 11rem");
+    assert.equal(attr(tag, "sizes"), IMAGE_SIZES.galleryThumb);
   }
 });
 
@@ -170,4 +182,57 @@ test("the gallery lists AVIF before WebP and never uses the image optimizer", ()
   assert.ok(avifAt < html.indexOf("<img "));
   assert.match(html, new RegExp(`${CDN}/avif_medium_kaloud_abc.avif\\ 750w`));
   assert.doesNotMatch(html, /_next\/image/);
+});
+
+test("the gallery takes image dimensions from Strapi and measures only images without them", () => {
+  measured.length = 0;
+  render(1, [product("kaloud_abc.jpg")]);
+  assert.deepEqual(measured, [""]);
+  measured.length = 0;
+  render(1, [product("kaloud_abc.jpg", { width: null, height: null })]);
+  assert.deepEqual(measured, [`${CDN}/kaloud_abc.jpg`]);
+});
+
+const withAlt = (alternativeText, name = "kaloud.jpg") => ({
+  attributes: {
+    url: `${S3}/kaloud_abc.jpg`,
+    width: 1600,
+    height: 1600,
+    alternativeText,
+    name
+  }
+});
+const altsOf = (html) => imgTags(html).map((tag) => attr(tag, "alt"));
+const renderNamed = (list) =>
+  renderToStaticMarkup(
+    React.createElement(Gallery, { images: list, name: "Kaloud Lotus I+" })
+  );
+
+test("a file-name or slug alt falls back to the product name with the photo number", () => {
+  const html = renderNamed([
+    withAlt("shlang-dlya-kalyanu-yahya-set-02"),
+    withAlt("IMG_2041.JPG"),
+    withAlt("lotus-front", "lotus-front.png"),
+    withAlt("Kaloud Lotus I+ on a black bowl")
+  ]);
+  const main = altsOf(html).slice(4);
+  assert.deepEqual(main, [
+    "productImage(Kaloud Lotus I+|1)",
+    "productImage(Kaloud Lotus I+|2)",
+    "productImage(Kaloud Lotus I+|3)",
+    "Kaloud Lotus I+ on a black bowl"
+  ]);
+});
+
+test("the gallery's product-name alt numbers the photos in both locales", () => {
+  const messages = (locale) =>
+    JSON.parse(readFileSync(resolve(src, `../messages/${locale}.json`), "utf8"))
+      .A11y.productImage;
+  for (const locale of ["uk", "ru"]) {
+    assert.match(messages(locale), /\{name\}/);
+    assert.match(messages(locale), /\{index\}/);
+  }
+  assert.deepEqual(altsOf(renderNamed([withAlt("kaloud-lotus")])), [
+    "Kaloud Lotus I+"
+  ]);
 });

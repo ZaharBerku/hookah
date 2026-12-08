@@ -3,7 +3,6 @@
 import { BrandSkeleton } from "@/componets/molecules/DynamicLinkListList/BrandSkeleton";
 import clsx from "clsx";
 import { Formik, useFormikContext } from "formik";
-import Image, { type StaticImageData } from "next/image";
 import { FC, useEffect } from "react";
 
 import { useGetAllSearchParams, useURLParams } from "@/hooks";
@@ -12,7 +11,7 @@ export interface FilterTabItem {
   label: string;
   value: string | number;
   name: string;
-  url?: string | StaticImageData;
+  url?: string;
 }
 
 const FilterTab: FC<FilterTabItem> = ({ label, value, url, name }) => {
@@ -52,12 +51,10 @@ const FilterTab: FC<FilterTabItem> = ({ label, value, url, name }) => {
     >
       {url && (
         <span className={"h-8 min-w-8 md:h-15 md:min-w-15 relative rounded-md"}>
-          <Image
-            fill
+          <img
             loading="lazy"
-            unoptimized
-            sizes="(max-width: 768px) 100vw, (max-width: 1200px) 50vw, 33vw"
-            className="object-contain rounded-md"
+            decoding="async"
+            className="absolute inset-0 h-full w-full object-contain rounded-md"
             src={url}
             alt=""
           />

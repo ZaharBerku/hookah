@@ -31,6 +31,7 @@ export const PRODUCT_ATTRIBUTES_FRAGMENT = gql`
             width
             height
             size
+            mime
           }
         }
       }

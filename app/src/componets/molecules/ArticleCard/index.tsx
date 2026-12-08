@@ -2,6 +2,8 @@ import Link from "next/link";
 
 import { cmsImageSources } from "@/utils/helpers/cmsImage";
 import { formatArticleDate } from "@/utils/helpers/formatArticleDate";
+import { preloadCmsImage } from "@/utils/helpers/preloadCmsImage";
+import { IMAGE_SIZES } from "@/utils/imageSizes";
 import type {
   ArticleCard as ArticleCardData,
   ArticleLocale
@@ -11,17 +13,29 @@ interface ArticleCardProps {
   locale: ArticleLocale;
   article: ArticleCardData;
   heading?: "h2" | "h3";
+  priority?: ArticleCardPriority;
 }
 
-const CARD_SIZES = "(min-width: 1024px) 33vw, (min-width: 640px) 50vw, 100vw";
+type ArticleCardPriority = "high" | "eager";
+
+const CARD_SIZES = IMAGE_SIZES.articleCard;
+
+/** The first row (up to three cards) loads eagerly; the first card, the likely LCP, also first in line. */
+export const articleCardPriority = (
+  index: number
+): ArticleCardPriority | undefined =>
+  index === 0 ? "high" : index < 3 ? "eager" : undefined;
 
 export function ArticleCard({
   locale,
   article,
-  heading: Heading = "h2"
+  heading: Heading = "h2",
+  priority
 }: ArticleCardProps) {
   const coverImage = article.cover?.data?.attributes;
   const cover = coverImage ? cmsImageSources(coverImage) : null;
+  const high = priority === "high";
+  if (cover && high) preloadCmsImage(cover, CARD_SIZES);
 
   return (
     <article className="flex flex-col gap-3">
@@ -40,12 +54,12 @@ export function ArticleCard({
                   sizes={CARD_SIZES}
                 />
               ))}
-              {/* eslint-disable-next-line @next/next/no-img-element */}
               <img
                 src={cover.src}
                 srcSet={cover.srcSet}
                 alt=""
-                loading="lazy"
+                loading={priority ? undefined : "lazy"}
+                fetchPriority={high ? "high" : undefined}
                 decoding="async"
                 sizes={CARD_SIZES}
                 className="absolute inset-0 h-full w-full object-cover"

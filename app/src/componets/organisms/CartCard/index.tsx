@@ -3,7 +3,6 @@
 import { Typography, Button, Icon } from "@/componets/atoms";
 import { Counter } from "@/componets/molecules";
 import { useTranslations } from "next-intl";
-import Image from "next/image";
 import { FC, ReactNode } from "react";
 
 import { useStores } from "@/hooks";
@@ -64,14 +63,12 @@ const CartCard: FC<CartCardProps> = ({
     <article className="w-full py-6 flex gap-4">
       <MaybeLink href={href}>
         <div className="relative rounded-lg min-w-16 h-16 md:min-w-32 md:h-32 shadow-3xl shadow-card-shadow-color">
-          <Image
-            fill
+          <img
             loading="lazy"
+            decoding="async"
             src={image?.src || PRODUCT_IMAGE_PLACEHOLDER}
             alt={image?.alt || name}
-            unoptimized
-            sizes="(max-width: 768px) 100vw, (max-width: 1200px) 50vw, 33vw"
-            className="rounded-lg object-cover"
+            className="absolute inset-0 h-full w-full rounded-lg object-cover"
           />
         </div>
       </MaybeLink>

@@ -139,9 +139,12 @@ const phrasesOf = (texts, size = 6) =>
         .map((_, index) => words.slice(index, index + size).join(" "));
     })
   );
+const withoutSiteName = (title) => title.replace(/ \| Hookah Store$/, "");
 const pageTexts = (entry) => [
   entry.title ?? "",
-  ...(entry.Metadata ? [entry.Metadata.title, entry.Metadata.description] : []),
+  ...(entry.Metadata
+    ? [withoutSiteName(entry.Metadata.title), entry.Metadata.description]
+    : []),
   ...(entry.delivery ?? []).flatMap(({ title, paragraphs }) => [
     title,
     ...paragraphs

@@ -159,7 +159,8 @@ test("BlogPosting maps publication dates, canonical, cover CDN and shared organi
     author: storeRef,
     publisher: storeRef
   });
-  const [store] = siteJsonLd({ locale: "uk", name: "n", description: "d" });
+  const [store] = siteJsonLd({ locale: "uk", description: "d" });
+  assert.equal(store.name, storeRef.name);
   assert.equal(store["@id"], STORE_ID);
   for (const missing of [null, { data: null }]) {
     const noCover = articleJsonLd("ru", { ...row, cover: missing });

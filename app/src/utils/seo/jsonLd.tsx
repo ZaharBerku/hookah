@@ -19,15 +19,12 @@ export const JsonLd = ({ data }: { data?: object | null }) =>
 const PHONE = "+380636165809";
 
 export const STORE_ID = `${SITE_URL}/#store`;
+export const STORE_NAME = "Hookah Store";
 
-const organizationJsonLd = (
-  name: string,
-  description: string,
-  locale: string
-) => ({
+const organizationJsonLd = (description: string, locale: string) => ({
   "@type": "OnlineStore",
   "@id": STORE_ID,
-  name,
+  name: STORE_NAME,
   description,
   url: `${SITE_URL}/uk`,
   logo: "https://strapi-hookah-images.s3.us-east-1.amazonaws.com/logo_b8a1bc1da6.png",
@@ -46,21 +43,19 @@ const organizationJsonLd = (
 
 export const siteJsonLd = ({
   locale,
-  name,
   description
 }: {
   locale: "uk" | "ru";
-  name: string;
   description: string;
 }) => [
   {
     "@context": "https://schema.org",
-    ...organizationJsonLd(name, description, locale)
+    ...organizationJsonLd(description, locale)
   },
   {
     "@context": "https://schema.org",
     "@type": "WebSite",
-    name: "Hookah Store",
+    name: STORE_NAME,
     url: `${SITE_URL}/${locale}`,
     inLanguage: locale
   }

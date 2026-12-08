@@ -59,14 +59,13 @@ const layoutSource = readFileSync(
 test("every page carries the online store and the website", () => {
   const [organization, website] = siteJsonLd({
     locale: "uk",
-    name: "Магазин Кальянів",
     description: "Опис"
   });
   assert.deepEqual(organization, {
     "@context": "https://schema.org",
     "@type": "OnlineStore",
     "@id": "https://hookahstore.com.ua/#store",
-    name: "Магазин Кальянів",
+    name: "Hookah Store",
     description: "Опис",
     url: "https://hookahstore.com.ua/uk",
     logo: "https://strapi-hookah-images.s3.us-east-1.amazonaws.com/logo_b8a1bc1da6.png",
@@ -139,8 +138,8 @@ test("every page carries the online store and the website", () => {
     false
   );
   assert.match(
-    siteJsonLd({ locale: "ru", name: "n", description: "d" })[0]
-      .hasMerchantReturnPolicy.merchantReturnLink,
+    siteJsonLd({ locale: "ru", description: "d" })[0].hasMerchantReturnPolicy
+      .merchantReturnLink,
     /\/ru\/returns$/
   );
   assert.deepEqual(website, {
@@ -151,7 +150,7 @@ test("every page carries the online store and the website", () => {
     inLanguage: "uk"
   });
   assert.equal(
-    siteJsonLd({ locale: "ru", name: "n", description: "d" })[1].url,
+    siteJsonLd({ locale: "ru", description: "d" })[1].url,
     "https://hookahstore.com.ua/ru"
   );
   assert.match(layoutSource, /siteJsonLd\(/);

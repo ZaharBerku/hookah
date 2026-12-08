@@ -6,13 +6,13 @@ import type {
 } from "@/utils/types/query/article";
 
 import { articleAlternates } from "./articleAlternates";
-import { SITE_URL, STORE_ID } from "./jsonLd";
+import { SITE_URL, STORE_ID, STORE_NAME } from "./jsonLd";
 import { SITE_OPEN_GRAPH_IMAGES } from "./openGraph";
 
 const STORE = {
   "@type": "OnlineStore",
   "@id": STORE_ID,
-  name: "Hookah Store",
+  name: STORE_NAME,
   url: `${SITE_URL}/uk`
 };
 

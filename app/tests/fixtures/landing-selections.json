@@ -1,0 +1,8156 @@
+{
+  "origin": "https://hookahstore.com.ua",
+  "catalog": {
+    "hookah": {
+      "172": {
+        "name": "КАЛЬЯН YAHYA CAPSULE (Червоний)",
+        "brand": "yahya",
+        "units": {
+          "uk": 10,
+          "ru": 10
+        }
+      },
+      "177": {
+        "name": "КАЛЬЯН YAHYA CAPSULE (Білий)",
+        "brand": "yahya",
+        "units": {
+          "uk": 10,
+          "ru": 10
+        }
+      },
+      "178": {
+        "name": "КАЛЬЯН YAHYA CAPSULE (Фіолетовий)",
+        "brand": "yahya",
+        "units": {
+          "uk": 9,
+          "ru": 9
+        }
+      },
+      "179": {
+        "name": "КАЛЬЯН YAHYA CAPSULE (Блакитний)",
+        "brand": "yahya",
+        "units": {
+          "uk": 10,
+          "ru": 10
+        }
+      },
+      "180": {
+        "name": "КАЛЬЯН YAHYA CAPSULE (Чорний)",
+        "brand": "yahya",
+        "units": {
+          "uk": 4,
+          "ru": 4
+        }
+      },
+      "181": {
+        "name": "КАЛЬЯН YAHYA L-1 (Чорний)",
+        "brand": "yahya",
+        "units": {
+          "uk": 0,
+          "ru": 0
+        }
+      },
+      "182": {
+        "name": "КАЛЬЯН YAHYA L-1 (Червоний)",
+        "brand": "yahya",
+        "units": {
+          "uk": 0,
+          "ru": 0
+        }
+      },
+      "183": {
+        "name": "КАЛЬЯН YAHYA OCTOPUS (Чорний)",
+        "brand": "yahya",
+        "units": {
+          "uk": 0,
+          "ru": 0
+        }
+      },
+      "184": {
+        "name": "КАЛЬЯН YAHYA OCTOPUS (Синій)",
+        "brand": "yahya",
+        "units": {
+          "uk": 0,
+          "ru": 0
+        }
+      },
+      "185": {
+        "name": "КАЛЬЯН YAHYA OCTOPUS (Червоний)",
+        "brand": "yahya",
+        "units": {
+          "uk": 0,
+          "ru": 0
+        }
+      },
+      "186": {
+        "name": "КАЛЬЯН YAHYA RUDDLE (Синій)",
+        "brand": "yahya",
+        "units": {
+          "uk": 0,
+          "ru": 0
+        }
+      },
+      "187": {
+        "name": "КАЛЬЯН YAHYA SKY (Сріблястий)",
+        "brand": "yahya",
+        "units": {
+          "uk": 4,
+          "ru": 4
+        }
+      },
+      "188": {
+        "name": "КАЛЬЯН YAHYA ZL 118 (Синій)",
+        "brand": "yahya",
+        "units": {
+          "uk": 0,
+          "ru": 0
+        }
+      },
+      "189": {
+        "name": "КАЛЬЯН YAHYA ZL 118 (Червоний)",
+        "brand": "yahya",
+        "units": {
+          "uk": 0,
+          "ru": 0
+        }
+      },
+      "190": {
+        "name": "КАЛЬЯН GRAMM SOLO (Сріблястий)",
+        "brand": "gramm",
+        "units": {
+          "uk": 6,
+          "ru": 6
+        }
+      },
+      "191": {
+        "name": "КАЛЬЯН GRAMM SOLO (Чорний)",
+        "brand": "gramm",
+        "units": {
+          "uk": 5,
+          "ru": 5
+        }
+      },
+      "194": {
+        "name": "КАЛЬЯН GRAMM SOLO Purple (Сріблястий)",
+        "brand": "gramm",
+        "units": {
+          "uk": 10,
+          "ru": 10
+        }
+      },
+      "195": {
+        "name": "КАЛЬЯН GRAMM SOLO Purple (Чорний)",
+        "brand": "gramm",
+        "units": {
+          "uk": 9,
+          "ru": 9
+        }
+      },
+      "196": {
+        "name": "КАЛЬЯН YAHYA ZL 119 (Чорний)",
+        "brand": "yahya",
+        "units": {
+          "uk": 0,
+          "ru": 0
+        }
+      },
+      "197": {
+        "name": "КАЛЬЯН YAHYA ZL 119 (Синій)",
+        "brand": "yahya",
+        "units": {
+          "uk": 0,
+          "ru": 0
+        }
+      },
+      "198": {
+        "name": "КАЛЬЯН YAHYA ZL 119 (Червоний)",
+        "brand": "yahya",
+        "units": {
+          "uk": 0,
+          "ru": 0
+        }
+      },
+      "199": {
+        "name": "КАЛЬЯН YAHYA ZL 120 (Чорний)",
+        "brand": "yahya",
+        "units": {
+          "uk": 0,
+          "ru": 0
+        }
+      },
+      "200": {
+        "name": "КАЛЬЯН YAHYA ZL 121 (Чорний)",
+        "brand": "yahya",
+        "units": {
+          "uk": 0,
+          "ru": 0
+        }
+      },
+      "201": {
+        "name": "КАЛЬЯН YAHYA SPRAY MINI (Чорний)",
+        "brand": "yahya",
+        "units": {
+          "uk": 0,
+          "ru": 0
+        }
+      },
+      "202": {
+        "name": "КАЛЬЯН YAHYA SPRAY MINI (Синій)",
+        "brand": "yahya",
+        "units": {
+          "uk": 0,
+          "ru": 0
+        }
+      },
+      "203": {
+        "name": "КАЛЬЯН YAHYA SPRAY MINI (Червоний)",
+        "brand": "yahya",
+        "units": {
+          "uk": 0,
+          "ru": 0
+        }
+      },
+      "204": {
+        "name": "КАЛЬЯН YAHYA KERNEL MINI (Чорний)",
+        "brand": "yahya",
+        "units": {
+          "uk": 5,
+          "ru": 5
+        }
+      },
+      "205": {
+        "name": "КАЛЬЯН YAHYA KERNEL MINI (Синій)",
+        "brand": "yahya",
+        "units": {
+          "uk": 0,
+          "ru": 0
+        }
+      },
+      "206": {
+        "name": "КАЛЬЯН YAHYA KERNEL MINI (Червоний)",
+        "brand": "yahya",
+        "units": {
+          "uk": 0,
+          "ru": 0
+        }
+      },
+      "207": {
+        "name": "КАЛЬЯН YAHYA KERNEL MINI (Сріблястий)",
+        "brand": "yahya",
+        "units": {
+          "uk": 0,
+          "ru": 0
+        }
+      },
+      "208": {
+        "name": "КАЛЬЯН YAHYA SPRAY (Чорний)",
+        "brand": "yahya",
+        "units": {
+          "uk": 7,
+          "ru": 7
+        }
+      },
+      "209": {
+        "name": "КАЛЬЯН YAHYA SPRAY (Синій)",
+        "brand": "yahya",
+        "units": {
+          "uk": 0,
+          "ru": 0
+        }
+      },
+      "210": {
+        "name": "КАЛЬЯН YAHYA SPRAY (Червоний)",
+        "brand": "yahya",
+        "units": {
+          "uk": 0,
+          "ru": 0
+        }
+      },
+      "211": {
+        "name": "КАЛЬЯН YAHYA SPRAY (Сірий)",
+        "brand": "yahya",
+        "units": {
+          "uk": 0,
+          "ru": 0
+        }
+      },
+      "212": {
+        "name": "Кальян Yahya ECO 157 (Чорний)",
+        "brand": "yahya",
+        "units": {
+          "uk": 0,
+          "ru": 0
+        }
+      },
+      "213": {
+        "name": "Кальян Yahya Nozzle (Чорний)",
+        "brand": "yahya",
+        "units": {
+          "uk": 6,
+          "ru": 6
+        }
+      },
+      "214": {
+        "name": "Кальян Yahya Nozzle (Червоний)",
+        "brand": "yahya",
+        "units": {
+          "uk": 0,
+          "ru": 0
+        }
+      },
+      "215": {
+        "name": "Кальян Yahya Nozzle (Синій)",
+        "brand": "yahya",
+        "units": {
+          "uk": 0,
+          "ru": 0
+        }
+      },
+      "216": {
+        "name": "Кальян Yahya Smoke",
+        "brand": "yahya",
+        "units": {
+          "uk": 10,
+          "ru": 10
+        }
+      },
+      "217": {
+        "name": "Кальян Yahya Racer (Білий)",
+        "brand": "yahya",
+        "units": {
+          "uk": 0,
+          "ru": 0
+        }
+      },
+      "218": {
+        "name": "Кальян Yahya Racer (Синій)",
+        "brand": "yahya",
+        "units": {
+          "uk": 0,
+          "ru": 0
+        }
+      },
+      "219": {
+        "name": "Кальян Yahya Racer (Оранжевий)",
+        "brand": "yahya",
+        "units": {
+          "uk": 0,
+          "ru": 0
+        }
+      },
+      "220": {
+        "name": "Кальян Yahya S200 (Чорний)",
+        "brand": "yahya",
+        "units": {
+          "uk": 4,
+          "ru": 4
+        }
+      },
+      "221": {
+        "name": "Кальян YAHYA Spiral (Синій)",
+        "brand": "yahya",
+        "units": {
+          "uk": 0,
+          "ru": 0
+        }
+      },
+      "222": {
+        "name": "Кальян Yahya Skull (Синій)",
+        "brand": "yahya",
+        "units": {
+          "uk": 6,
+          "ru": 6
+        }
+      },
+      "223": {
+        "name": "Кальян Yahya Skull (Сірий)",
+        "brand": "yahya",
+        "units": {
+          "uk": 0,
+          "ru": 0
+        }
+      },
+      "224": {
+        "name": "Кальян Yahya Skull (Коричневий)",
+        "brand": "yahya",
+        "units": {
+          "uk": 0,
+          "ru": 0
+        }
+      },
+      "225": {
+        "name": "Кальян Yahya Skull (Червоний)",
+        "brand": "yahya",
+        "units": {
+          "uk": 6,
+          "ru": 6
+        }
+      },
+      "226": {
+        "name": "Кальян Yahya Skull (Чорний)",
+        "brand": "yahya",
+        "units": {
+          "uk": 0,
+          "ru": 0
+        }
+      },
+      "227": {
+        "name": "Кальян Yahya Snake",
+        "brand": "yahya",
+        "units": {
+          "uk": 6,
+          "ru": 6
+        }
+      },
+      "229": {
+        "name": "Кальян Yahya Union Captain America",
+        "brand": "yahya",
+        "units": {
+          "uk": 0,
+          "ru": 0
+        }
+      },
+      "230": {
+        "name": "Кальян Yahya Union Looney Tunes",
+        "brand": "yahya",
+        "units": {
+          "uk": 0,
+          "ru": 0
+        }
+      },
+      "231": {
+        "name": "Кальян Yahya Union WALL-E",
+        "brand": "yahya",
+        "units": {
+          "uk": 0,
+          "ru": 0
+        }
+      },
+      "232": {
+        "name": "Кальян Yahya Elegance 560 (Синій)",
+        "brand": "yahya",
+        "units": {
+          "uk": 0,
+          "ru": 0
+        }
+      },
+      "233": {
+        "name": "Кальян Yahya Elegance 560 (Червоний)",
+        "brand": "yahya",
+        "units": {
+          "uk": 0,
+          "ru": 0
+        }
+      },
+      "234": {
+        "name": "Кальян Yahya Stick",
+        "brand": "yahya",
+        "units": {
+          "uk": 7,
+          "ru": 7
+        }
+      },
+      "235": {
+        "name": "Кальян YAHYA L-29 (Червоний)",
+        "brand": "yahya",
+        "units": {
+          "uk": 0,
+          "ru": 0
+        }
+      },
+      "236": {
+        "name": "Кальян YAHYA L-29 (Синій)",
+        "brand": "yahya",
+        "units": {
+          "uk": 0,
+          "ru": 0
+        }
+      },
+      "237": {
+        "name": "Кальян YAHYA L-29 (Коричневий)",
+        "brand": "yahya",
+        "units": {
+          "uk": 0,
+          "ru": 0
+        }
+      },
+      "238": {
+        "name": "Кальян YAHYA L-29 (Чорний)",
+        "brand": "yahya",
+        "units": {
+          "uk": 0,
+          "ru": 0
+        }
+      },
+      "239": {
+        "name": "Кальян Yahya EVO (Чорний)",
+        "brand": "yahya",
+        "units": {
+          "uk": 0,
+          "ru": 0
+        }
+      },
+      "240": {
+        "name": "Кальян Yahya EVO (Коричневий)",
+        "brand": "yahya",
+        "units": {
+          "uk": 0,
+          "ru": 0
+        }
+      },
+      "241": {
+        "name": "Кальян YAHYA L-69 (Рожевий)",
+        "brand": "yahya",
+        "units": {
+          "uk": 0,
+          "ru": 0
+        }
+      },
+      "242": {
+        "name": "Кальян YAHYA L-69 (Сріблястий)",
+        "brand": "yahya",
+        "units": {
+          "uk": 0,
+          "ru": 0
+        }
+      },
+      "243": {
+        "name": "Кальян Yahya Lotus Click Mini (Чорний)",
+        "brand": "yahya",
+        "units": {
+          "uk": 0,
+          "ru": 0
+        }
+      },
+      "244": {
+        "name": "Кальян Yahya Lotus Click Mini (Синій)",
+        "brand": "yahya",
+        "units": {
+          "uk": 5,
+          "ru": 5
+        }
+      },
+      "245": {
+        "name": "Кальян Yahya Lotus Click Mini (Червоний)",
+        "brand": "yahya",
+        "units": {
+          "uk": 8,
+          "ru": 8
+        }
+      },
+      "246": {
+        "name": "Кальян YAHYA Minimal (Червоний)",
+        "brand": "yahya",
+        "units": {
+          "uk": 0,
+          "ru": 0
+        }
+      },
+      "247": {
+        "name": "Кальян YAHYA Minimal (Рожевий)",
+        "brand": "yahya",
+        "units": {
+          "uk": 0,
+          "ru": 0
+        }
+      },
+      "248": {
+        "name": "Кальян YAHYA Minimal (Синій)",
+        "brand": "yahya",
+        "units": {
+          "uk": 3,
+          "ru": 3
+        }
+      },
+      "249": {
+        "name": "Кальян YAHYA Minimal (Сріблястий)",
+        "brand": "yahya",
+        "units": {
+          "uk": 0,
+          "ru": 0
+        }
+      },
+      "250": {
+        "name": "Кальян YAHYA Minimal (Золотистий)",
+        "brand": "yahya",
+        "units": {
+          "uk": 0,
+          "ru": 0
+        }
+      },
+      "251": {
+        "name": "Кальян Yahya Monk Mini (Золотистий)",
+        "brand": "yahya",
+        "units": {
+          "uk": 0,
+          "ru": 0
+        }
+      },
+      "252": {
+        "name": "Кальян Yahya Monk Mini (Червоний)",
+        "brand": "yahya",
+        "units": {
+          "uk": 0,
+          "ru": 0
+        }
+      },
+      "253": {
+        "name": "Кальян Yahya Monk Mini (Коричневий)",
+        "brand": "yahya",
+        "units": {
+          "uk": 0,
+          "ru": 0
+        }
+      },
+      "279": {
+        "name": "Шахта кальяну Gramm ECO mini Чорний",
+        "brand": "gramm",
+        "units": {
+          "uk": 4,
+          "ru": 4
+        }
+      },
+      "280": {
+        "name": "Шахта кальяну Gramm ECO mini Чорно-Золотий",
+        "brand": "gramm",
+        "units": {
+          "uk": 8,
+          "ru": 8
+        }
+      },
+      "281": {
+        "name": "Шахта кальяну Gramm ECO mini Чорно-Червоний",
+        "brand": "gramm",
+        "units": {
+          "uk": 6,
+          "ru": 6
+        }
+      },
+      "282": {
+        "name": "Шахта кальяну Gramm ECO mini Чорно-Сріблястий",
+        "brand": "gramm",
+        "units": {
+          "uk": 3,
+          "ru": 3
+        }
+      },
+      "283": {
+        "name": "Шахта кальяну Gramm ECO mini Світле дерево",
+        "brand": "gramm",
+        "units": {
+          "uk": 7,
+          "ru": 7
+        }
+      },
+      "284": {
+        "name": "Шахта кальяну Gramm ECO mini Чорно-Фіолетовий",
+        "brand": "gramm",
+        "units": {
+          "uk": 4,
+          "ru": 4
+        }
+      },
+      "285": {
+        "name": "Шахта кальяну Gramm ECO mini Фіолетовий",
+        "brand": "gramm",
+        "units": {
+          "uk": 0,
+          "ru": 0
+        }
+      },
+      "286": {
+        "name": "Шахта кальяну Gramm ECO mini Коричневий",
+        "brand": "gramm",
+        "units": {
+          "uk": 0,
+          "ru": 0
+        }
+      },
+      "287": {
+        "name": "Шахта кальяну Gramm ERA Milky Way",
+        "brand": "gramm",
+        "units": {
+          "uk": 4,
+          "ru": 4
+        }
+      },
+      "288": {
+        "name": "Шахта кальяну Gramm ERA Alien",
+        "brand": "gramm",
+        "units": {
+          "uk": 8,
+          "ru": 8
+        }
+      },
+      "289": {
+        "name": "Шахта кальяну Gramm ERA Andromeda",
+        "brand": "gramm",
+        "units": {
+          "uk": 6,
+          "ru": 6
+        }
+      },
+      "290": {
+        "name": "Шахта кальяну Gramm ERA Dead Space",
+        "brand": "gramm",
+        "units": {
+          "uk": 8,
+          "ru": 8
+        }
+      },
+      "291": {
+        "name": "Шахта кальяну Gramm ERA Voyager",
+        "brand": "gramm",
+        "units": {
+          "uk": 6,
+          "ru": 6
+        }
+      },
+      "292": {
+        "name": "Шахта кальяну Gramm ERA Stellar Wind",
+        "brand": "gramm",
+        "units": {
+          "uk": 5,
+          "ru": 5
+        }
+      },
+      "293": {
+        "name": "Шахта кальяну Gramm ERA Big Bang",
+        "brand": "gramm",
+        "units": {
+          "uk": 7,
+          "ru": 7
+        }
+      },
+      "294": {
+        "name": "Шахта кальяну Gramm ERA Proxima Centauri",
+        "brand": "gramm",
+        "units": {
+          "uk": 5,
+          "ru": 5
+        }
+      },
+      "295": {
+        "name": "Шахта кальяну Gramm ERA Tau Ceti",
+        "brand": "gramm",
+        "units": {
+          "uk": 7,
+          "ru": 7
+        }
+      },
+      "296": {
+        "name": "Шахта кальяну Gipsy Червоний",
+        "brand": "gipsy",
+        "units": {
+          "uk": 0,
+          "ru": 0
+        }
+      },
+      "297": {
+        "name": "Шахта кальяну Gipsy Зелений",
+        "brand": "gipsy",
+        "units": {
+          "uk": 0,
+          "ru": 0
+        }
+      },
+      "298": {
+        "name": "Шахта кальяну Gipsy Жовтий",
+        "brand": "gipsy",
+        "units": {
+          "uk": 0,
+          "ru": 0
+        }
+      },
+      "299": {
+        "name": "Шахта кальяну Gipsy Фіолетовий",
+        "brand": "gipsy",
+        "units": {
+          "uk": 3,
+          "ru": 3
+        }
+      },
+      "300": {
+        "name": "Шахта кальяну Gipsy Рожевий",
+        "brand": "gipsy",
+        "units": {
+          "uk": 0,
+          "ru": 0
+        }
+      },
+      "301": {
+        "name": "Шахта кальяну T-HOOKAH Transformer",
+        "brand": "t-hookah",
+        "units": {
+          "uk": 0,
+          "ru": 0
+        }
+      },
+      "302": {
+        "name": "Кальян T-HOOKAH Transformer Прозорий",
+        "brand": "t-hookah",
+        "units": {
+          "uk": 0,
+          "ru": 0
+        }
+      },
+      "303": {
+        "name": "Кальян T-HOOKAH Transformer Чорний",
+        "brand": "t-hookah",
+        "units": {
+          "uk": 0,
+          "ru": 0
+        }
+      },
+      "586": {
+        "name": "Шахта кальяну GRAMM Solo Silver",
+        "brand": "gramm",
+        "units": {
+          "uk": 4,
+          "ru": 4
+        }
+      },
+      "587": {
+        "name": "Шахта кальяну GRAMM Solo Black",
+        "brand": "gramm",
+        "units": {
+          "uk": 8,
+          "ru": 8
+        }
+      },
+      "588": {
+        "name": "Шахта кальяну GRAMM Solo Red",
+        "brand": "gramm",
+        "units": {
+          "uk": 4,
+          "ru": 4
+        }
+      },
+      "589": {
+        "name": "Шахта кальяну GRAMM Solo Blue",
+        "brand": "gramm",
+        "units": {
+          "uk": 5,
+          "ru": 5
+        }
+      },
+      "590": {
+        "name": "Шахта кальяну GRAMM Solo Green",
+        "brand": "gramm",
+        "units": {
+          "uk": 8,
+          "ru": 8
+        }
+      },
+      "591": {
+        "name": "Кальян YAHYA Net Black",
+        "brand": "yahya",
+        "units": {
+          "uk": 0,
+          "ru": 0
+        }
+      },
+      "592": {
+        "name": "Кальян YAHYA Net Red",
+        "brand": "yahya",
+        "units": {
+          "uk": 0,
+          "ru": 0
+        }
+      },
+      "593": {
+        "name": "Кальян YAHYA Net Blue",
+        "brand": "yahya",
+        "units": {
+          "uk": 0,
+          "ru": 0
+        }
+      },
+      "594": {
+        "name": "Кальян YAHYA Net Gold",
+        "brand": "yahya",
+        "units": {
+          "uk": 0,
+          "ru": 0
+        }
+      },
+      "595": {
+        "name": "Кальян Yahya X225",
+        "brand": "yahya",
+        "units": {
+          "uk": 0,
+          "ru": 0
+        }
+      },
+      "596": {
+        "name": "Кальян Yahya Elegance 600 Black",
+        "brand": "yahya",
+        "units": {
+          "uk": 0,
+          "ru": 0
+        }
+      },
+      "597": {
+        "name": "Кальян Yahya Elegance SS 01 Black",
+        "brand": "yahya",
+        "units": {
+          "uk": 3,
+          "ru": 3
+        }
+      },
+      "598": {
+        "name": "Кальян 2x2hookah Pixel Black",
+        "brand": "2x2-hookah",
+        "units": {
+          "uk": 10,
+          "ru": 10
+        }
+      },
+      "599": {
+        "name": "Кальян 2x2hookah Pixel Red",
+        "brand": "2x2-hookah",
+        "units": {
+          "uk": 10,
+          "ru": 10
+        }
+      },
+      "600": {
+        "name": "Кальян 2x2hookah Pixel Pink",
+        "brand": "2x2-hookah",
+        "units": {
+          "uk": 10,
+          "ru": 10
+        }
+      },
+      "601": {
+        "name": "Кальян 2x2hookah Pixel Green",
+        "brand": "2x2-hookah",
+        "units": {
+          "uk": 10,
+          "ru": 10
+        }
+      },
+      "602": {
+        "name": "Кальян 2x2hookah Pixel Blue",
+        "brand": "2x2-hookah",
+        "units": {
+          "uk": 10,
+          "ru": 10
+        }
+      },
+      "603": {
+        "name": "Кальян 2x2hookah Pixel Original",
+        "brand": "2x2-hookah",
+        "units": {
+          "uk": 10,
+          "ru": 10
+        }
+      },
+      "604": {
+        "name": "Шахта кальяну 2x2 hookah V.1.1 Black",
+        "brand": "2x2-hookah",
+        "units": {
+          "uk": 10,
+          "ru": 10
+        }
+      },
+      "605": {
+        "name": "Шахта кальяну 2x2 hookah V.1.1 Cream",
+        "brand": "2x2-hookah",
+        "units": {
+          "uk": 10,
+          "ru": 10
+        }
+      },
+      "606": {
+        "name": "Шахта кальяну 2x2 hookah V.1.1 Gold",
+        "brand": "2x2-hookah",
+        "units": {
+          "uk": 10,
+          "ru": 10
+        }
+      },
+      "607": {
+        "name": "Шахта кальяну 2x2 hookah V.1.1 Brown",
+        "brand": "2x2-hookah",
+        "units": {
+          "uk": 10,
+          "ru": 10
+        }
+      },
+      "608": {
+        "name": "Шахта кальяну 2x2 hookah V.1.1 Graphite",
+        "brand": "2x2-hookah",
+        "units": {
+          "uk": 10,
+          "ru": 10
+        }
+      },
+      "609": {
+        "name": "Шахта кальяну 2x2 hookah V.1.1 Green",
+        "brand": "2x2-hookah",
+        "units": {
+          "uk": 10,
+          "ru": 10
+        }
+      },
+      "610": {
+        "name": "Шахта кальяну Sunrise Classic Wood Black",
+        "brand": "sunrise",
+        "units": {
+          "uk": 10,
+          "ru": 10
+        }
+      },
+      "611": {
+        "name": "Шахта кальяну Sunrise Classic Wood Brown",
+        "brand": "sunrise",
+        "units": {
+          "uk": 10,
+          "ru": 10
+        }
+      },
+      "612": {
+        "name": "Шахта кальяну Sunrise Classic Wood Tesla",
+        "brand": "sunrise",
+        "units": {
+          "uk": 10,
+          "ru": 10
+        }
+      },
+      "613": {
+        "name": "Шахта кальяну Sunrise Classic Wood White",
+        "brand": "sunrise",
+        "units": {
+          "uk": 10,
+          "ru": 10
+        }
+      },
+      "614": {
+        "name": "Шахта кальяну Sunrise Windskull new Rock",
+        "brand": "sunrise",
+        "units": {
+          "uk": 10,
+          "ru": 10
+        }
+      },
+      "615": {
+        "name": "Шахта кальяну Sunrise Windskull new Blue Wave",
+        "brand": "sunrise",
+        "units": {
+          "uk": 10
+        }
+      },
+      "616": {
+        "name": "Шахта кальяну Sunrise Windskull new Green Rock",
+        "brand": "sunrise",
+        "units": {
+          "uk": 10,
+          "ru": 10
+        }
+      },
+      "617": {
+        "name": "Шахта кальяну Sunrise Windskull Lite Black",
+        "brand": "sunrise",
+        "units": {
+          "uk": 10,
+          "ru": 10
+        }
+      },
+      "618": {
+        "name": "Шахта кальяну Sunrise Windskull Lite White",
+        "brand": "sunrise",
+        "units": {
+          "uk": 0,
+          "ru": 0
+        }
+      },
+      "619": {
+        "name": "Кальян KARMA 3.0 Black",
+        "brand": "karma",
+        "units": {
+          "uk": 6,
+          "ru": 6
+        }
+      },
+      "620": {
+        "name": "Кальян KARMA 3.0 Brown",
+        "brand": "karma",
+        "units": {
+          "uk": 4,
+          "ru": 4
+        }
+      },
+      "621": {
+        "name": "Кальян KARMA 3.0 Clear Walnut",
+        "brand": "karma",
+        "units": {
+          "uk": 5,
+          "ru": 5
+        }
+      },
+      "622": {
+        "name": "Кальян KARMA 3.0 Clear Brown",
+        "brand": "karma",
+        "units": {
+          "uk": 5,
+          "ru": 5
+        }
+      },
+      "623": {
+        "name": "Кальян KARMA 3.0 Clear Black",
+        "brand": "karma",
+        "units": {
+          "uk": 3
+        }
+      },
+      "624": {
+        "name": "Шахта кальяну KARMA 3.0 Mini Line Red",
+        "brand": "karma",
+        "units": {
+          "uk": 6,
+          "ru": 6
+        }
+      },
+      "625": {
+        "name": "Кальян KARMA 3.0 Walnut",
+        "brand": "karma",
+        "units": {
+          "uk": 5,
+          "ru": 5
+        }
+      },
+      "626": {
+        "name": "Шахта кальяну KARMA 3.1 Line Black",
+        "brand": "karma",
+        "units": {
+          "uk": 0,
+          "ru": 0
+        }
+      },
+      "627": {
+        "name": "Шахта кальяну KARMA 3.1 Line Blue",
+        "brand": "karma",
+        "units": {
+          "uk": 0
+        }
+      },
+      "628": {
+        "name": "Шахта кальяну Karma 0.1 Epoxy White",
+        "brand": "karma",
+        "units": {
+          "uk": 8,
+          "ru": 8
+        }
+      },
+      "629": {
+        "name": "Шахта кальяну Karma 0.1 Epoxy Walnut",
+        "brand": "karma",
+        "units": {
+          "uk": 0,
+          "ru": 0
+        }
+      },
+      "631": {
+        "name": "Шахта кальяну Karma 0.0 Yellow",
+        "brand": "karma",
+        "units": {
+          "uk": 8,
+          "ru": 8
+        }
+      },
+      "632": {
+        "name": "Шахта кальяну Karma 0.0 Red",
+        "brand": "karma",
+        "units": {
+          "uk": 3,
+          "ru": 3
+        }
+      },
+      "633": {
+        "name": "Шахта кальяну Karma 0.0 Green",
+        "brand": "karma",
+        "units": {
+          "uk": 5,
+          "ru": 5
+        }
+      },
+      "634": {
+        "name": "Шахта кальяну Karma 0.0 Brown",
+        "brand": "karma",
+        "units": {
+          "uk": 3,
+          "ru": 3
+        }
+      },
+      "635": {
+        "name": "Шахта кальяну Karma 0.0 Blue",
+        "brand": "karma",
+        "units": {
+          "uk": 4,
+          "ru": 4
+        }
+      },
+      "636": {
+        "name": "Шахта кальяну Karma 0.0 Black",
+        "brand": "karma",
+        "units": {
+          "uk": 7,
+          "ru": 7
+        }
+      },
+      "637": {
+        "name": "Шахта кальяну Karma 0.1 Yellow",
+        "brand": "karma",
+        "units": {
+          "uk": 3,
+          "ru": 3
+        }
+      },
+      "638": {
+        "name": "Шахта кальяну Karma 0.1 Green",
+        "brand": "karma",
+        "units": {
+          "uk": 7,
+          "ru": 7
+        }
+      },
+      "639": {
+        "name": "Шахта кальяну Karma 0.1 Red",
+        "brand": "karma",
+        "units": {
+          "uk": 4,
+          "ru": 4
+        }
+      },
+      "640": {
+        "name": "Шахта кальяну Karma 0.1 Brown",
+        "brand": "karma",
+        "units": {
+          "uk": 6,
+          "ru": 6
+        }
+      },
+      "641": {
+        "name": "Шахта кальяну Karma 0.1 Black",
+        "brand": "karma",
+        "units": {
+          "uk": 6,
+          "ru": 6
+        }
+      },
+      "642": {
+        "name": "Шахта кальяну Karma 1.1 White",
+        "brand": "karma",
+        "units": {
+          "uk": 5,
+          "ru": 5
+        }
+      },
+      "643": {
+        "name": "Шахта кальяну Karma 1.1 Brown",
+        "brand": "karma",
+        "units": {
+          "uk": 5,
+          "ru": 5
+        }
+      },
+      "644": {
+        "name": "Шахта кальяну Karma 1.1 Black",
+        "brand": "karma",
+        "units": {
+          "uk": 4,
+          "ru": 4
+        }
+      },
+      "645": {
+        "name": "Шахта кальяну Karma 1.2 White",
+        "brand": "karma",
+        "units": {
+          "uk": 6,
+          "ru": 6
+        }
+      },
+      "646": {
+        "name": "Шахта кальяну Karma 1.2 Brown",
+        "brand": "karma",
+        "units": {
+          "uk": 7,
+          "ru": 7
+        }
+      },
+      "647": {
+        "name": "Шахта кальяну Karma 1.2 Black",
+        "brand": "karma",
+        "units": {
+          "uk": 5,
+          "ru": 5
+        }
+      },
+      "648": {
+        "name": "Шахта кальяну Karma 3.0 Black",
+        "brand": "karma",
+        "units": {
+          "uk": 3,
+          "ru": 3
+        }
+      },
+      "649": {
+        "name": "Шахта кальяну Karma 3.0 Brown",
+        "brand": "karma",
+        "units": {
+          "uk": 8,
+          "ru": 8
+        }
+      },
+      "650": {
+        "name": "Шахта кальяну Karma 3.0 Walnut",
+        "brand": "karma",
+        "units": {
+          "uk": 3,
+          "ru": 3
+        }
+      },
+      "651": {
+        "name": "Шахта кальяну Karma 3.0 Mini Walnut",
+        "brand": "karma",
+        "units": {
+          "uk": 8,
+          "ru": 8
+        }
+      },
+      "652": {
+        "name": "Шахта кальяну Karma 3.0 Mini Black",
+        "brand": "karma",
+        "units": {
+          "uk": 8,
+          "ru": 8
+        }
+      },
+      "653": {
+        "name": "Шахта кальяну Karma 3.0 Mini Brown",
+        "brand": "karma",
+        "units": {
+          "uk": 0,
+          "ru": 0
+        }
+      },
+      "654": {
+        "name": "Шахта кальяну Karma 3.1 Green",
+        "brand": "karma",
+        "units": {
+          "uk": 7,
+          "ru": 7
+        }
+      },
+      "655": {
+        "name": "Шахта кальяну Karma 3.1 Brown",
+        "brand": "karma",
+        "units": {
+          "uk": 8,
+          "ru": 8
+        }
+      },
+      "656": {
+        "name": "Шахта кальяну Karma 3.1 Black",
+        "brand": "karma",
+        "units": {
+          "uk": 8,
+          "ru": 8
+        }
+      },
+      "657": {
+        "name": "Шахта кальяну Karma 3.1 Yellow",
+        "brand": "karma",
+        "units": {
+          "uk": 6,
+          "ru": 6
+        }
+      },
+      "658": {
+        "name": "Шахта кальяну Karma 3.1 Red",
+        "brand": "karma",
+        "units": {
+          "uk": 4,
+          "ru": 4
+        }
+      },
+      "659": {
+        "name": "Шахта кальяну Karma 3.2 Brown",
+        "brand": "karma",
+        "units": {
+          "uk": 0,
+          "ru": 0
+        }
+      },
+      "660": {
+        "name": "Шахта кальяну Karma 3.2 Black",
+        "brand": "karma",
+        "units": {
+          "uk": 4,
+          "ru": 4
+        }
+      },
+      "661": {
+        "name": "Шахта кальяну Karma 3.2 Green",
+        "brand": "karma",
+        "units": {
+          "uk": 0,
+          "ru": 0
+        }
+      },
+      "662": {
+        "name": "Шахта кальяну Karma 3.2 Yellow",
+        "brand": "karma",
+        "units": {
+          "uk": 8,
+          "ru": 8
+        }
+      },
+      "663": {
+        "name": "Шахта кальяну Karma 3.3 Black",
+        "brand": "karma",
+        "units": {
+          "uk": 4,
+          "ru": 4
+        }
+      },
+      "664": {
+        "name": "Шахта кальяну Karma 3.3 Yellow",
+        "brand": "karma",
+        "units": {
+          "uk": 8,
+          "ru": 8
+        }
+      },
+      "665": {
+        "name": "Шахта кальяну Karma 3.3 Red",
+        "brand": "karma",
+        "units": {
+          "uk": 5,
+          "ru": 5
+        }
+      },
+      "666": {
+        "name": "Шахта кальяну Karma 3.3 Green",
+        "brand": "karma",
+        "units": {
+          "uk": 3,
+          "ru": 3
+        }
+      },
+      "667": {
+        "name": "Шахта кальяну Karma 3.3 Brown",
+        "brand": "karma",
+        "units": {
+          "uk": 6,
+          "ru": 6
+        }
+      },
+      "723": {
+        "name": "Шахта кальяну Aroma Classic Чорний",
+        "brand": "aroma",
+        "units": {
+          "uk": 10,
+          "ru": 10
+        }
+      },
+      "724": {
+        "name": "Шахта кальяну Aroma Classic Білий",
+        "brand": "aroma",
+        "units": {
+          "uk": 10,
+          "ru": 10
+        }
+      },
+      "725": {
+        "name": "Шахта кальяну Aroma Mike Сірий",
+        "brand": "aroma",
+        "units": {
+          "uk": 10,
+          "ru": 10
+        }
+      },
+      "726": {
+        "name": "Шахта кальяну Aroma Mike Золотий",
+        "brand": "aroma",
+        "units": {
+          "uk": 10,
+          "ru": 10
+        }
+      },
+      "727": {
+        "name": "Шахта кальяну Aroma Mike Бірюзовий",
+        "brand": "aroma",
+        "units": {
+          "uk": 10,
+          "ru": 10
+        }
+      },
+      "728": {
+        "name": "Шахта кальяну Aroma Mike Фіолетовий",
+        "brand": "aroma",
+        "units": {
+          "uk": 10,
+          "ru": 10
+        }
+      },
+      "729": {
+        "name": "Шахта кальяну Aroma Mike Салатовий",
+        "brand": "aroma",
+        "units": {
+          "uk": 10,
+          "ru": 10
+        }
+      },
+      "730": {
+        "name": "Шахта кальяну Aroma Mike Койот",
+        "brand": "aroma",
+        "units": {
+          "uk": 10,
+          "ru": 10
+        }
+      },
+      "731": {
+        "name": "Шахта кальяну Aroma Mike Журавлинний",
+        "brand": "aroma",
+        "units": {
+          "uk": 0,
+          "ru": 0
+        }
+      },
+      "732": {
+        "name": "Шахта кальяну Aroma Mike Синій",
+        "brand": "aroma",
+        "units": {
+          "uk": 0,
+          "ru": 0
+        }
+      },
+      "733": {
+        "name": "Шахта кальяну Aroma Mike Зелений",
+        "brand": "aroma",
+        "units": {
+          "uk": 0,
+          "ru": 0
+        }
+      },
+      "734": {
+        "name": "Шахта кальяну Aroma Mike Вишневий",
+        "brand": "aroma",
+        "units": {
+          "uk": 0,
+          "ru": 0
+        }
+      },
+      "735": {
+        "name": "Шахта кальяну Aroma Mike Рожевий",
+        "brand": "aroma",
+        "units": {
+          "uk": 0,
+          "ru": 0
+        }
+      },
+      "736": {
+        "name": "Шахта кальяну Aroma Mike Сріблястий",
+        "brand": "aroma",
+        "units": {
+          "uk": 0,
+          "ru": 0
+        }
+      },
+      "737": {
+        "name": "Шахта кальяну Aroma Mike Жовтий",
+        "brand": "aroma",
+        "units": {
+          "uk": 0,
+          "ru": 0
+        }
+      },
+      "738": {
+        "name": "Шахта кальяну Aroma Zulu 2.0 Чорний",
+        "brand": "aroma",
+        "units": {
+          "uk": 10,
+          "ru": 10
+        }
+      },
+      "739": {
+        "name": "Шахта кальяну Aroma Mini Чорний",
+        "brand": "aroma",
+        "units": {
+          "uk": 10,
+          "ru": 10
+        }
+      },
+      "740": {
+        "name": "Шахта кальяну Aroma Mini Білий",
+        "brand": "aroma",
+        "units": {
+          "uk": 10,
+          "ru": 10
+        }
+      },
+      "741": {
+        "name": "Шахта кальяну Aroma X-Ray Mini Чорний",
+        "brand": "aroma",
+        "units": {
+          "uk": 10,
+          "ru": 10
+        }
+      },
+      "742": {
+        "name": "Шахта кальяну Aroma X-Ray Mini Білий",
+        "brand": "aroma",
+        "units": {
+          "uk": 10,
+          "ru": 10
+        }
+      },
+      "743": {
+        "name": "Шахта кальяну Aroma Bravo Білий",
+        "brand": "aroma",
+        "units": {
+          "uk": 0,
+          "ru": 0
+        }
+      },
+      "744": {
+        "name": "Шахта кальяну Aroma Bravo Чорний",
+        "brand": "aroma",
+        "units": {
+          "uk": 0,
+          "ru": 0
+        }
+      },
+      "745": {
+        "name": "Шахта кальяну Aroma Bravo Червоний",
+        "brand": "aroma",
+        "units": {
+          "uk": 10,
+          "ru": 10
+        }
+      },
+      "746": {
+        "name": "Шахта кальяну Aroma Bravo Синій",
+        "brand": "aroma",
+        "units": {
+          "uk": 10,
+          "ru": 10
+        }
+      },
+      "747": {
+        "name": "Шахта кальяну Aroma Bravo Темно-коричневий",
+        "brand": "aroma",
+        "units": {
+          "uk": 10,
+          "ru": 10
+        }
+      },
+      "748": {
+        "name": "Шахта кальяну Aroma Bravo Світло-коричневий",
+        "brand": "aroma",
+        "units": {
+          "uk": 0,
+          "ru": 0
+        }
+      },
+      "749": {
+        "name": "Шахта кальяну Aroma Charlie Білий",
+        "brand": "aroma",
+        "units": {
+          "uk": 0,
+          "ru": 0
+        }
+      },
+      "750": {
+        "name": "Шахта кальяну Aroma Charlie Чорний",
+        "brand": "aroma",
+        "units": {
+          "uk": 10,
+          "ru": 10
+        }
+      },
+      "751": {
+        "name": "Шахта кальяну Aroma Charlie Mini Білий",
+        "brand": "aroma",
+        "units": {
+          "uk": 10,
+          "ru": 10
+        }
+      },
+      "752": {
+        "name": "Шахта кальяну Aroma Charlie Mini Чорний",
+        "brand": "aroma",
+        "units": {
+          "uk": 10,
+          "ru": 10
+        }
+      },
+      "753": {
+        "name": "Шахта кальяну Aroma Delta Чорний",
+        "brand": "aroma",
+        "units": {
+          "uk": 10,
+          "ru": 10
+        }
+      },
+      "754": {
+        "name": "Шахта кальяну Aroma Delta Білий",
+        "brand": "aroma",
+        "units": {
+          "uk": 10,
+          "ru": 10
+        }
+      },
+      "755": {
+        "name": "Шахта кальяну Aroma Golf Білий",
+        "brand": "aroma",
+        "units": {
+          "uk": 10,
+          "ru": 10
+        }
+      },
+      "756": {
+        "name": "Шахта кальяну Aroma Golf Чорний",
+        "brand": "aroma",
+        "units": {
+          "uk": 10,
+          "ru": 10
+        }
+      },
+      "757": {
+        "name": "Шахта кальяну Aroma Kilo Чорний",
+        "brand": "aroma",
+        "units": {
+          "uk": 10,
+          "ru": 10
+        }
+      },
+      "758": {
+        "name": "Шахта кальяну Aroma Kilo Синій",
+        "brand": "aroma",
+        "units": {
+          "uk": 0,
+          "ru": 0
+        }
+      },
+      "759": {
+        "name": "Шахта кальяну Aroma Kilo Червоний",
+        "brand": "aroma",
+        "units": {
+          "uk": 10,
+          "ru": 10
+        }
+      },
+      "760": {
+        "name": "Шахта кальяну Aroma Kilo Білий",
+        "brand": "aroma",
+        "units": {
+          "uk": 10,
+          "ru": 10
+        }
+      },
+      "761": {
+        "name": "Шахта кальяну Aroma Kilo Жовтий",
+        "brand": "aroma",
+        "units": {
+          "uk": 10,
+          "ru": 10
+        }
+      },
+      "762": {
+        "name": "Шахта кальяну Aroma Lima Темно-коричневий",
+        "brand": "aroma",
+        "units": {
+          "uk": 10,
+          "ru": 10
+        }
+      },
+      "763": {
+        "name": "Шахта кальяну Aroma Lima Чорний",
+        "brand": "aroma",
+        "units": {
+          "uk": 10,
+          "ru": 10
+        }
+      },
+      "764": {
+        "name": "Шахта кальяну Aroma Lima Білий",
+        "brand": "aroma",
+        "units": {
+          "uk": 0,
+          "ru": 0
+        }
+      },
+      "765": {
+        "name": "Шахта кальяну Aroma Lima Синій",
+        "brand": "aroma",
+        "units": {
+          "uk": 0,
+          "ru": 0
+        }
+      },
+      "766": {
+        "name": "Шахта кальяну Aroma Lima Світло-коричневий",
+        "brand": "aroma",
+        "units": {
+          "uk": 10,
+          "ru": 10
+        }
+      },
+      "767": {
+        "name": "Шахта кальяну Aroma Lima Червоний",
+        "brand": "aroma",
+        "units": {
+          "uk": 10,
+          "ru": 10
+        }
+      },
+      "768": {
+        "name": "Шахта кальяну Aroma Oscar Білий",
+        "brand": "aroma",
+        "units": {
+          "uk": 10,
+          "ru": 10
+        }
+      },
+      "769": {
+        "name": "Шахта кальяну Aroma Oscar Чорний",
+        "brand": "aroma",
+        "units": {
+          "uk": 10,
+          "ru": 10
+        }
+      },
+      "770": {
+        "name": "Шахта кальяну Aroma Oscar Синій",
+        "brand": "aroma",
+        "units": {
+          "uk": 10,
+          "ru": 10
+        }
+      },
+      "771": {
+        "name": "Шахта кальяну Aroma Oscar Темно-коричневий",
+        "brand": "aroma",
+        "units": {
+          "uk": 0,
+          "ru": 0
+        }
+      },
+      "772": {
+        "name": "Шахта кальяну Aroma Oscar Світло-коричневий",
+        "brand": "aroma",
+        "units": {
+          "uk": 10,
+          "ru": 10
+        }
+      },
+      "773": {
+        "name": "Шахта кальяну Aroma Oscar Червоний",
+        "brand": "aroma",
+        "units": {
+          "uk": 0,
+          "ru": 0
+        }
+      },
+      "774": {
+        "name": "Шахта кальяну Aroma Tango Темно-коричневий",
+        "brand": "aroma",
+        "units": {
+          "uk": 10,
+          "ru": 10
+        }
+      },
+      "775": {
+        "name": "Шахта кальяну Aroma Tango Червоний",
+        "brand": "aroma",
+        "units": {
+          "uk": 0,
+          "ru": 0
+        }
+      },
+      "776": {
+        "name": "Шахта кальяну Aroma Tango Чорний",
+        "brand": "aroma",
+        "units": {
+          "uk": 0,
+          "ru": 0
+        }
+      },
+      "777": {
+        "name": "Шахта кальяну Aroma Tango Синій",
+        "brand": "aroma",
+        "units": {
+          "uk": 10,
+          "ru": 10
+        }
+      },
+      "778": {
+        "name": "Шахта кальяну Aroma Tango Світло-коричневий",
+        "brand": "aroma",
+        "units": {
+          "uk": 10,
+          "ru": 10
+        }
+      },
+      "779": {
+        "name": "Шахта кальяну Aroma Tango Білий",
+        "brand": "aroma",
+        "units": {
+          "uk": 10,
+          "ru": 10
+        }
+      },
+      "780": {
+        "name": "Шахта кальяну Aroma X-Ray Білий",
+        "brand": "aroma",
+        "units": {
+          "uk": 10,
+          "ru": 10
+        }
+      },
+      "781": {
+        "name": "Шахта кальяну Aroma X-Ray Чорний",
+        "brand": "aroma",
+        "units": {
+          "uk": 10,
+          "ru": 10
+        }
+      },
+      "782": {
+        "name": "Шахта кальяну Aroma Yankee Чорний",
+        "brand": "aroma",
+        "units": {
+          "uk": 10,
+          "ru": 10
+        }
+      },
+      "783": {
+        "name": "Шахта кальяну Aroma Yankee Білий",
+        "brand": "aroma",
+        "units": {
+          "uk": 10,
+          "ru": 10
+        }
+      },
+      "784": {
+        "name": "Шахта кальяну Aroma Yankee Mini Чорний",
+        "brand": "aroma",
+        "units": {
+          "uk": 10,
+          "ru": 10
+        }
+      },
+      "785": {
+        "name": "Шахта кальяну Aroma Yankee Mini Білий",
+        "brand": "aroma",
+        "units": {
+          "uk": 10,
+          "ru": 10
+        }
+      },
+      "786": {
+        "name": "Шахта кальяну Aroma Zulu Біло-бірюзовий",
+        "brand": "aroma",
+        "units": {
+          "uk": 0,
+          "ru": 0
+        }
+      },
+      "787": {
+        "name": "Шахта кальяну Aroma Zulu Коричневий",
+        "brand": "aroma",
+        "units": {
+          "uk": 10,
+          "ru": 10
+        }
+      },
+      "788": {
+        "name": "Шахта кальяну Aroma Zulu Чорний",
+        "brand": "aroma",
+        "units": {
+          "uk": 10,
+          "ru": 10
+        }
+      },
+      "789": {
+        "name": "Шахта кальяну Aroma Zulu Чорно-синій",
+        "brand": "aroma",
+        "units": {
+          "uk": 0,
+          "ru": 0
+        }
+      },
+      "790": {
+        "name": "Шахта кальяну Aroma Zulu Чорно-червоний",
+        "brand": "aroma",
+        "units": {
+          "uk": 10,
+          "ru": 10
+        }
+      },
+      "791": {
+        "name": "Шахта кальяну Aroma Zulu Чорно-жовтий",
+        "brand": "aroma",
+        "units": {
+          "uk": 10,
+          "ru": 10
+        }
+      },
+      "792": {
+        "name": "Кальян Aroma Charlie Чорний",
+        "brand": "aroma",
+        "units": {
+          "uk": 0,
+          "ru": 0
+        }
+      },
+      "793": {
+        "name": "Кальян Aroma Charlie Білий",
+        "brand": "aroma",
+        "units": {
+          "uk": 0,
+          "ru": 0
+        }
+      },
+      "794": {
+        "name": "Шахта кальяну Aroma Uniform Чорний",
+        "brand": "aroma",
+        "units": {
+          "uk": 0,
+          "ru": 0
+        }
+      },
+      "795": {
+        "name": "Шахта кальяну Aroma Uniform Синій",
+        "brand": "aroma",
+        "units": {
+          "uk": 0,
+          "ru": 0
+        }
+      },
+      "796": {
+        "name": "Шахта кальяну Aroma Uniform Темно-коричневий",
+        "brand": "aroma",
+        "units": {
+          "uk": 0,
+          "ru": 0
+        }
+      },
+      "797": {
+        "name": "Шахта кальяну Aroma Uniform Світло-коричневий",
+        "brand": "aroma",
+        "units": {
+          "uk": 0,
+          "ru": 0
+        }
+      },
+      "798": {
+        "name": "Шахта кальяну Aroma Uniform Червоний",
+        "brand": "aroma",
+        "units": {
+          "uk": 0,
+          "ru": 0
+        }
+      },
+      "799": {
+        "name": "Шахта кальяну Aroma Uniform Білий",
+        "brand": "aroma",
+        "units": {
+          "uk": 0,
+          "ru": 0
+        }
+      },
+      "800": {
+        "name": "Шахта кальяну Aroma X-Ray Wood Світло-коричневий",
+        "brand": "aroma",
+        "units": {
+          "uk": 0,
+          "ru": 0
+        }
+      },
+      "801": {
+        "name": "Шахта кальяну Aroma X-Ray Wood Чорний",
+        "brand": "aroma",
+        "units": {
+          "uk": 0,
+          "ru": 0
+        }
+      },
+      "802": {
+        "name": "Шахта кальяну Aroma X-Ray Wood Синій",
+        "brand": "aroma",
+        "units": {
+          "uk": 0,
+          "ru": 0
+        }
+      },
+      "803": {
+        "name": "Шахта кальяну Aroma X-Ray Wood Темно-коричневий",
+        "brand": "aroma",
+        "units": {
+          "uk": 0,
+          "ru": 0
+        }
+      },
+      "804": {
+        "name": "Шахта кальяну Aroma X-Ray Wood Червоний",
+        "brand": "aroma",
+        "units": {
+          "uk": 0,
+          "ru": 0
+        }
+      },
+      "805": {
+        "name": "Шахта кальяну Tiaga Бита Чорний",
+        "brand": "tiaga",
+        "units": {
+          "uk": 10,
+          "ru": 10
+        }
+      },
+      "806": {
+        "name": "Шахта кальяну Tiaga Бита Рожевий",
+        "brand": "tiaga",
+        "units": {
+          "uk": 10,
+          "ru": 10
+        }
+      },
+      "807": {
+        "name": "Шахта кальяну Tiaga Бита Червоний",
+        "brand": "tiaga",
+        "units": {
+          "uk": 10,
+          "ru": 10
+        }
+      },
+      "808": {
+        "name": "Шахта кальяну Tiaga Iris Чорний",
+        "brand": "tiaga",
+        "units": {
+          "uk": 10,
+          "ru": 10
+        }
+      },
+      "809": {
+        "name": "Шахта кальяну Tiaga Iris Бордовий",
+        "brand": "tiaga",
+        "units": {
+          "uk": 10,
+          "ru": 10
+        }
+      },
+      "810": {
+        "name": "Шахта кальяну Tiaga Iris Сірий",
+        "brand": "tiaga",
+        "units": {
+          "uk": 10,
+          "ru": 10
+        }
+      },
+      "811": {
+        "name": "Шахта кальяну Tiaga Iris Синій",
+        "brand": "tiaga",
+        "units": {
+          "uk": 10,
+          "ru": 10
+        }
+      },
+      "812": {
+        "name": "Шахта кальяну Tiaga Iris Рожевий",
+        "brand": "tiaga",
+        "units": {
+          "uk": 10,
+          "ru": 10
+        }
+      },
+      "813": {
+        "name": "Шахта кальяну Tiaga Iris Бузковий",
+        "brand": "tiaga",
+        "units": {
+          "uk": 10,
+          "ru": 10
+        }
+      },
+      "814": {
+        "name": "Шахта кальяну Tiaga Iris Зелений",
+        "brand": "tiaga",
+        "units": {
+          "uk": 10,
+          "ru": 10
+        }
+      },
+      "815": {
+        "name": "Шахта кальяну Tiaga Astra Смарагдовий",
+        "brand": "tiaga",
+        "units": {
+          "uk": 10,
+          "ru": 10
+        }
+      },
+      "816": {
+        "name": "Шахта кальяну Tiaga Astra Аметист",
+        "brand": "tiaga",
+        "units": {
+          "uk": 10,
+          "ru": 10
+        }
+      },
+      "817": {
+        "name": "Шахта кальяну Tiaga Astra Срібний",
+        "brand": "tiaga",
+        "units": {
+          "uk": 10,
+          "ru": 10
+        }
+      },
+      "818": {
+        "name": "Шахта кальяну Tiaga Astra Золотий",
+        "brand": "tiaga",
+        "units": {
+          "uk": 10,
+          "ru": 10
+        }
+      },
+      "819": {
+        "name": "Шахта кальяну Tiaga Astra Crystal Синій",
+        "brand": "tiaga",
+        "units": {
+          "uk": 10,
+          "ru": 10
+        }
+      },
+      "820": {
+        "name": "Шахта кальяну Tiaga Astra Crystal Фіолетовий",
+        "brand": "tiaga",
+        "units": {
+          "uk": 10,
+          "ru": 10
+        }
+      },
+      "821": {
+        "name": "Шахта кальяну Tiaga Astra Crystal Золотий",
+        "brand": "tiaga",
+        "units": {
+          "uk": 10,
+          "ru": 10
+        }
+      },
+      "822": {
+        "name": "Шахта кальяну Tiaga Astra Crystal Срібний",
+        "brand": "tiaga",
+        "units": {
+          "uk": 10,
+          "ru": 10
+        }
+      },
+      "823": {
+        "name": "Шахта кальяну Tiaga Orbita",
+        "brand": "tiaga",
+        "units": {
+          "uk": 0,
+          "ru": 0
+        }
+      },
+      "824": {
+        "name": "Шахта кальяну Tiaga Classic",
+        "brand": "tiaga",
+        "units": {
+          "uk": 0,
+          "ru": 0
+        }
+      },
+      "825": {
+        "name": "Шахта кальяну Totem Idol Burned Cherry",
+        "brand": "totem",
+        "units": {
+          "uk": 10,
+          "ru": 10
+        }
+      },
+      "826": {
+        "name": "Шахта кальяну Totem Idol Full Black",
+        "brand": "totem",
+        "units": {
+          "uk": 10,
+          "ru": 10
+        }
+      },
+      "827": {
+        "name": "Шахта кальяну Totem Idol Irish Green",
+        "brand": "totem",
+        "units": {
+          "uk": 0,
+          "ru": 0
+        }
+      },
+      "828": {
+        "name": "Шахта кальяну Totem Idol Old Wood",
+        "brand": "totem",
+        "units": {
+          "uk": 0,
+          "ru": 0
+        }
+      },
+      "829": {
+        "name": "Шахта кальяну Totem Idol Purple Noir",
+        "brand": "totem",
+        "units": {
+          "uk": 0,
+          "ru": 0
+        }
+      },
+      "830": {
+        "name": "Шахта кальяну Totem Idol Aquamarine",
+        "brand": "totem",
+        "units": {
+          "uk": 0,
+          "ru": 0
+        }
+      },
+      "831": {
+        "name": "Шахта кальяну Totem Idol Blue Burn",
+        "brand": "totem",
+        "units": {
+          "uk": 0,
+          "ru": 0
+        }
+      },
+      "832": {
+        "name": "Шахта кальяну Totem Idol Blue Spark",
+        "brand": "totem",
+        "units": {
+          "uk": 0,
+          "ru": 0
+        }
+      },
+      "833": {
+        "name": "Шахта кальяну Totem Idol Brushed Provence",
+        "brand": "totem",
+        "units": {
+          "uk": 0,
+          "ru": 0
+        }
+      },
+      "834": {
+        "name": "Шахта кальяну Totem Idol Brushed Traditional",
+        "brand": "totem",
+        "units": {
+          "uk": 0,
+          "ru": 0
+        }
+      },
+      "835": {
+        "name": "Шахта кальяну Totem Idol Cherry",
+        "brand": "totem",
+        "units": {
+          "uk": 0,
+          "ru": 0
+        }
+      },
+      "836": {
+        "name": "Шахта кальяну Totem Idol Choc",
+        "brand": "totem",
+        "units": {
+          "uk": 0,
+          "ru": 0
+        }
+      },
+      "837": {
+        "name": "Шахта кальяну Totem Idol Electric Purple",
+        "brand": "totem",
+        "units": {
+          "uk": 0,
+          "ru": 0
+        }
+      },
+      "838": {
+        "name": "Шахта кальяну Totem Idol Golden Black",
+        "brand": "totem",
+        "units": {
+          "uk": 0,
+          "ru": 0
+        }
+      },
+      "839": {
+        "name": "Шахта кальяну Totem Idol Green Burn",
+        "brand": "totem",
+        "units": {
+          "uk": 0,
+          "ru": 0
+        }
+      },
+      "840": {
+        "name": "Шахта кальяну Totem Idol Green Spark",
+        "brand": "totem",
+        "units": {
+          "uk": 0,
+          "ru": 0
+        }
+      },
+      "841": {
+        "name": "Шахта кальяну Totem Idol Ice Black",
+        "brand": "totem",
+        "units": {
+          "uk": 0,
+          "ru": 0
+        }
+      },
+      "842": {
+        "name": "Шахта кальяну Totem Idol Orange",
+        "brand": "totem",
+        "units": {
+          "uk": 0,
+          "ru": 0
+        }
+      },
+      "843": {
+        "name": "Шахта кальяну Totem Idol Red Fox",
+        "brand": "totem",
+        "units": {
+          "uk": 0,
+          "ru": 0
+        }
+      },
+      "844": {
+        "name": "Шахта кальяну Totem Idol Red Spark",
+        "brand": "totem",
+        "units": {
+          "uk": 0,
+          "ru": 0
+        }
+      },
+      "845": {
+        "name": "Шахта кальяну Totem Idol Violet Spark",
+        "brand": "totem",
+        "units": {
+          "uk": 0,
+          "ru": 0
+        }
+      },
+      "846": {
+        "name": "Кальян Totem Idol Brushed Provence Комплект",
+        "brand": "totem",
+        "units": {
+          "uk": 0,
+          "ru": 0
+        }
+      },
+      "847": {
+        "name": "Кальян Totem Idol Full Black Комплект",
+        "brand": "totem",
+        "units": {
+          "uk": 0,
+          "ru": 0
+        }
+      },
+      "848": {
+        "name": "Кальян Totem Idol Ice Black Комплект",
+        "brand": "totem",
+        "units": {
+          "uk": 0,
+          "ru": 0
+        }
+      },
+      "849": {
+        "name": "Шахта кальяну Totem Elixir",
+        "brand": "totem",
+        "units": {
+          "uk": 0,
+          "ru": 0
+        }
+      },
+      "850": {
+        "name": "Шахта кальяну Totem Elixir Aquamarine",
+        "brand": "totem",
+        "units": {
+          "uk": 0,
+          "ru": 0
+        }
+      },
+      "851": {
+        "name": "Шахта кальяну Totem Elixir Black",
+        "brand": "totem",
+        "units": {
+          "uk": 0,
+          "ru": 0
+        }
+      },
+      "852": {
+        "name": "Шахта кальяну Totem Elixir Black Brushed",
+        "brand": "totem",
+        "units": {
+          "uk": 0,
+          "ru": 0
+        }
+      },
+      "853": {
+        "name": "Шахта кальяну Totem Elixir Blue Spark",
+        "brand": "totem",
+        "units": {
+          "uk": 0,
+          "ru": 0
+        }
+      },
+      "854": {
+        "name": "Шахта кальяну Totem Elixir Burned",
+        "brand": "totem",
+        "units": {
+          "uk": 0,
+          "ru": 0
+        }
+      },
+      "855": {
+        "name": "Шахта кальяну Totem Elixir Cherry",
+        "brand": "totem",
+        "units": {
+          "uk": 0,
+          "ru": 0
+        }
+      },
+      "856": {
+        "name": "Шахта кальяну Totem Elixir Ice Blue",
+        "brand": "totem",
+        "units": {
+          "uk": 0,
+          "ru": 0
+        }
+      },
+      "857": {
+        "name": "Шахта кальяну Totem Elixir Red Spark",
+        "brand": "totem",
+        "units": {
+          "uk": 0,
+          "ru": 0
+        }
+      },
+      "858": {
+        "name": "Шахта кальяну Totem Elixir White Brushed",
+        "brand": "totem",
+        "units": {
+          "uk": 0,
+          "ru": 0
+        }
+      },
+      "859": {
+        "name": "Шахта кальяну Totem Elixir Zebra",
+        "brand": "totem",
+        "units": {
+          "uk": 0,
+          "ru": 0
+        }
+      },
+      "860": {
+        "name": "Шахта кальяну Totem Evo Black",
+        "brand": "totem",
+        "units": {
+          "uk": 0,
+          "ru": 0
+        }
+      },
+      "861": {
+        "name": "Шахта кальяну Totem Evo Blue",
+        "brand": "totem",
+        "units": {
+          "uk": 0,
+          "ru": 0
+        }
+      },
+      "862": {
+        "name": "Шахта кальяну Totem Evo Brown",
+        "brand": "totem",
+        "units": {
+          "uk": 0,
+          "ru": 0
+        }
+      },
+      "863": {
+        "name": "Шахта кальяну Totem Evo Green",
+        "brand": "totem",
+        "units": {
+          "uk": 0,
+          "ru": 0
+        }
+      },
+      "864": {
+        "name": "Шахта кальяну Totem Evo Wood Burned",
+        "brand": "totem",
+        "units": {
+          "uk": 0,
+          "ru": 0
+        }
+      },
+      "865": {
+        "name": "Шахта кальяну Totem Wood Black",
+        "brand": "totem",
+        "units": {
+          "uk": 0,
+          "ru": 0
+        }
+      },
+      "866": {
+        "name": "Шахта кальяну Totem Wood Cherry",
+        "brand": "totem",
+        "units": {
+          "uk": 0,
+          "ru": 0
+        }
+      },
+      "867": {
+        "name": "Шахта кальяну Totem Wood Old",
+        "brand": "totem",
+        "units": {
+          "uk": 0,
+          "ru": 0
+        }
+      },
+      "868": {
+        "name": "Шахта кальяну Totem Wood Pure",
+        "brand": "totem",
+        "units": {
+          "uk": 0,
+          "ru": 0
+        }
+      },
+      "869": {
+        "name": "Шахта кальяну Totem Deep Blue",
+        "brand": "totem",
+        "units": {
+          "uk": 0,
+          "ru": 0
+        }
+      },
+      "870": {
+        "name": "Шахта кальяну Totem Double Brown",
+        "brand": "totem",
+        "units": {
+          "uk": 0,
+          "ru": 0
+        }
+      },
+      "871": {
+        "name": "Шахта кальяну Totem Fuchsia",
+        "brand": "totem",
+        "units": {
+          "uk": 0,
+          "ru": 0
+        }
+      },
+      "872": {
+        "name": "Шахта кальяну Totem Pur Pur",
+        "brand": "totem",
+        "units": {
+          "uk": 0,
+          "ru": 0
+        }
+      },
+      "873": {
+        "name": "Шахта кальяну Totem Yellow Black",
+        "brand": "totem",
+        "units": {
+          "uk": 0,
+          "ru": 0
+        }
+      },
+      "874": {
+        "name": "Кальян Totem Monolit Micra Black Fire",
+        "brand": "totem",
+        "units": {
+          "uk": 0,
+          "ru": 0
+        }
+      },
+      "875": {
+        "name": "Кальян Totem Monolit Micra Blue Mist",
+        "brand": "totem",
+        "units": {
+          "uk": 0,
+          "ru": 0
+        }
+      },
+      "876": {
+        "name": "Кальян Totem Monolit Micra Blue Night",
+        "brand": "totem",
+        "units": {
+          "uk": 0,
+          "ru": 0
+        }
+      },
+      "877": {
+        "name": "Кальян Totem Monolit Micra Blue Sky",
+        "brand": "totem",
+        "units": {
+          "uk": 0,
+          "ru": 0
+        }
+      },
+      "878": {
+        "name": "Кальян Totem Monolit Micra Chocolate",
+        "brand": "totem",
+        "units": {
+          "uk": 0,
+          "ru": 0
+        }
+      },
+      "879": {
+        "name": "Кальян Totem Monolit Micra Cooper",
+        "brand": "totem",
+        "units": {
+          "uk": 0,
+          "ru": 0
+        }
+      },
+      "880": {
+        "name": "Кальян Totem Monolit Micra Crema",
+        "brand": "totem",
+        "units": {
+          "uk": 0,
+          "ru": 0
+        }
+      },
+      "881": {
+        "name": "Кальян Totem Monolit Micra Emerald Green",
+        "brand": "totem",
+        "units": {
+          "uk": 0,
+          "ru": 0
+        }
+      },
+      "882": {
+        "name": "Кальян Totem Monolit Micra Green Acid",
+        "brand": "totem",
+        "units": {
+          "uk": 0,
+          "ru": 0
+        }
+      },
+      "883": {
+        "name": "Кальян Totem Monolit Micra Grey Mountain",
+        "brand": "totem",
+        "units": {
+          "uk": 0,
+          "ru": 0
+        }
+      },
+      "884": {
+        "name": "Кальян Totem Monolit Micra Marble",
+        "brand": "totem",
+        "units": {
+          "uk": 0,
+          "ru": 0
+        }
+      },
+      "885": {
+        "name": "Кальян Totem Monolit Micra Nero",
+        "brand": "totem",
+        "units": {
+          "uk": 0,
+          "ru": 0
+        }
+      },
+      "886": {
+        "name": "Кальян Totem Monolit Micra Ocean Blue",
+        "brand": "totem",
+        "units": {
+          "uk": 0,
+          "ru": 0
+        }
+      },
+      "887": {
+        "name": "Кальян Totem Monolit Micra Orange Acid",
+        "brand": "totem",
+        "units": {
+          "uk": 0,
+          "ru": 0
+        }
+      },
+      "888": {
+        "name": "Кальян Totem Monolit Micra Pantone",
+        "brand": "totem",
+        "units": {
+          "uk": 0,
+          "ru": 0
+        }
+      },
+      "889": {
+        "name": "Кальян Totem Monolit Micra Pink Acid",
+        "brand": "totem",
+        "units": {
+          "uk": 0,
+          "ru": 0
+        }
+      },
+      "890": {
+        "name": "Кальян Totem Monolit Micra Sangria Red",
+        "brand": "totem",
+        "units": {
+          "uk": 0,
+          "ru": 0
+        }
+      },
+      "891": {
+        "name": "Кальян Totem Monolit Micra Silver Shine",
+        "brand": "totem",
+        "units": {
+          "uk": 0,
+          "ru": 0
+        }
+      },
+      "892": {
+        "name": "Кальян Totem Monolit Micra Space Black",
+        "brand": "totem",
+        "units": {
+          "uk": 0,
+          "ru": 0
+        }
+      },
+      "893": {
+        "name": "Кальян Totem Monolit Micra Violet Space",
+        "brand": "totem",
+        "units": {
+          "uk": 0,
+          "ru": 0
+        }
+      },
+      "894": {
+        "name": "Шахта кальяну Totem Monolit Ultra",
+        "brand": "totem",
+        "units": {
+          "uk": 10,
+          "ru": 10
+        }
+      },
+      "895": {
+        "name": "Шахта кальяну Totem Monolit Ultra Wood Black",
+        "brand": "totem",
+        "units": {
+          "uk": 10,
+          "ru": 10
+        }
+      },
+      "896": {
+        "name": "Шахта кальяну Totem Monolit Ultra Wood Cherry",
+        "brand": "totem",
+        "units": {
+          "uk": 10,
+          "ru": 10
+        }
+      },
+      "897": {
+        "name": "Шахта кальяну Totem Monolit Ultra Wood Pure",
+        "brand": "totem",
+        "units": {
+          "uk": 10,
+          "ru": 10
+        }
+      },
+      "898": {
+        "name": "Кальян Totem Monolit Ultra",
+        "brand": "totem",
+        "units": {
+          "uk": 0,
+          "ru": 0
+        }
+      },
+      "899": {
+        "name": "Кальян Totem Monolit Ultra Комплект",
+        "brand": "totem",
+        "units": {
+          "uk": 0,
+          "ru": 0
+        }
+      },
+      "900": {
+        "name": "Кальян Totem Monolit Ultra Premium Set",
+        "brand": "totem",
+        "units": {
+          "uk": 10,
+          "ru": 10
+        }
+      },
+      "901": {
+        "name": "Шахта кальяну Hornet A Білий",
+        "brand": "hornet",
+        "units": {
+          "uk": 10,
+          "ru": 10
+        }
+      },
+      "902": {
+        "name": "Шахта кальяну Hornet A Червоний",
+        "brand": "hornet",
+        "units": {
+          "uk": 10,
+          "ru": 10
+        }
+      },
+      "903": {
+        "name": "Шахта кальяну Hornet A Синій",
+        "brand": "hornet",
+        "units": {
+          "uk": 10,
+          "ru": 10
+        }
+      },
+      "904": {
+        "name": "Шахта кальяну Hornet A Жовтий",
+        "brand": "hornet",
+        "units": {
+          "uk": 10,
+          "ru": 10
+        }
+      },
+      "905": {
+        "name": "Шахта кальяну Hornet B Білий",
+        "brand": "hornet",
+        "units": {
+          "uk": 10,
+          "ru": 10
+        }
+      },
+      "906": {
+        "name": "Шахта кальяну Hornet B Червоний",
+        "brand": "hornet",
+        "units": {
+          "uk": 10,
+          "ru": 10
+        }
+      },
+      "907": {
+        "name": "Шахта кальяну Hornet B Синій",
+        "brand": "hornet",
+        "units": {
+          "uk": 10,
+          "ru": 10
+        }
+      },
+      "908": {
+        "name": "Шахта кальяну Hornet B Жовтий",
+        "brand": "hornet",
+        "units": {
+          "uk": 10,
+          "ru": 10
+        }
+      },
+      "909": {
+        "name": "Шахта кальяну Hornet C Білий",
+        "brand": "hornet",
+        "units": {
+          "uk": 10,
+          "ru": 10
+        }
+      },
+      "910": {
+        "name": "Шахта кальяну Hornet C Червоний",
+        "brand": "hornet",
+        "units": {
+          "uk": 10,
+          "ru": 10
+        }
+      },
+      "911": {
+        "name": "Шахта кальяну Hornet C Синій",
+        "brand": "hornet",
+        "units": {
+          "uk": 10,
+          "ru": 10
+        }
+      },
+      "912": {
+        "name": "Шахта кальяну Hornet C Жовтий",
+        "brand": "hornet",
+        "units": {
+          "uk": 10,
+          "ru": 10
+        }
+      },
+      "913": {
+        "name": "Кальян Hornet Capsule Білий",
+        "brand": "hornet",
+        "units": {
+          "uk": 10,
+          "ru": 10
+        }
+      },
+      "914": {
+        "name": "Кальян Hornet Capsule Червоний",
+        "brand": "hornet",
+        "units": {
+          "uk": 10,
+          "ru": 10
+        }
+      },
+      "915": {
+        "name": "Кальян Hornet Capsule Чорний",
+        "brand": "hornet",
+        "units": {
+          "uk": 10,
+          "ru": 10
+        }
+      },
+      "916": {
+        "name": "Кальян Hornet Capsule Фіолетовий",
+        "brand": "hornet",
+        "units": {
+          "uk": 10,
+          "ru": 10
+        }
+      },
+      "917": {
+        "name": "Кальян Hornet Capsule Синій",
+        "brand": "hornet",
+        "units": {
+          "uk": 10,
+          "ru": 10
+        }
+      },
+      "918": {
+        "name": "Кальян Hornet ECO 01",
+        "brand": "hornet",
+        "units": {
+          "uk": 10,
+          "ru": 10
+        }
+      },
+      "919": {
+        "name": "Кальян Hornet ECO 02",
+        "brand": "hornet",
+        "units": {
+          "uk": 10,
+          "ru": 10
+        }
+      },
+      "920": {
+        "name": "Кальян Hornet ECO 03",
+        "brand": "hornet",
+        "units": {
+          "uk": 10,
+          "ru": 10
+        }
+      },
+      "921": {
+        "name": "Кальян Hornet Ember",
+        "brand": "hornet",
+        "units": {
+          "uk": 10,
+          "ru": 10
+        }
+      },
+      "922": {
+        "name": "Кальян Hornet Flash Фіолетовий",
+        "brand": "hornet",
+        "units": {
+          "uk": 10,
+          "ru": 10
+        }
+      },
+      "923": {
+        "name": "Кальян Hornet Flash Синій",
+        "brand": "hornet",
+        "units": {
+          "uk": 10,
+          "ru": 10
+        }
+      },
+      "924": {
+        "name": "Кальян Hornet Flash Жовтий",
+        "brand": "hornet",
+        "units": {
+          "uk": 10,
+          "ru": 10
+        }
+      },
+      "925": {
+        "name": "Кальян Hornet Futr",
+        "brand": "hornet",
+        "units": {
+          "uk": 10,
+          "ru": 10
+        }
+      },
+      "926": {
+        "name": "Кальян Hornet M490 Білий",
+        "brand": "hornet",
+        "units": {
+          "uk": 10,
+          "ru": 10
+        }
+      },
+      "927": {
+        "name": "Кальян Hornet M490 Чорний",
+        "brand": "hornet",
+        "units": {
+          "uk": 10,
+          "ru": 10
+        }
+      },
+      "928": {
+        "name": "Кальян Hornet MAX Червоний",
+        "brand": "hornet",
+        "units": {
+          "uk": 10,
+          "ru": 10
+        }
+      },
+      "929": {
+        "name": "Кальян Hornet MAX Чорний",
+        "brand": "hornet",
+        "units": {
+          "uk": 10,
+          "ru": 10
+        }
+      },
+      "930": {
+        "name": "Кальян Hornet MAX Фіолетовий",
+        "brand": "hornet",
+        "units": {
+          "uk": 10,
+          "ru": 10
+        }
+      },
+      "931": {
+        "name": "Кальян Hornet MAX Зелений",
+        "brand": "hornet",
+        "units": {
+          "uk": 10,
+          "ru": 10
+        }
+      },
+      "932": {
+        "name": "Кальян Hornet Nozzle Black",
+        "brand": "hornet",
+        "units": {
+          "uk": 10,
+          "ru": 10
+        }
+      },
+      "933": {
+        "name": "Кальян Hornet SS01",
+        "brand": "hornet",
+        "units": {
+          "uk": 10,
+          "ru": 10
+        }
+      },
+      "934": {
+        "name": "Кальян Hornet Tower mini",
+        "brand": "hornet",
+        "units": {
+          "uk": 10,
+          "ru": 10
+        }
+      },
+      "935": {
+        "name": "Кальян Hornet Trophy Чорний",
+        "brand": "hornet",
+        "units": {
+          "uk": 10,
+          "ru": 10
+        }
+      },
+      "936": {
+        "name": "Кальян Hornet Trophy Срібний",
+        "brand": "hornet",
+        "units": {
+          "uk": 10,
+          "ru": 10
+        }
+      },
+      "937": {
+        "name": "Кальян Hornet Trophy Золотий",
+        "brand": "hornet",
+        "units": {
+          "uk": 10,
+          "ru": 10
+        }
+      },
+      "938": {
+        "name": "Кальян Hornet Tube Білий",
+        "brand": "hornet",
+        "units": {
+          "uk": 10,
+          "ru": 10
+        }
+      },
+      "939": {
+        "name": "Кальян Hornet Tube Червоний",
+        "brand": "hornet",
+        "units": {
+          "uk": 10,
+          "ru": 10
+        }
+      },
+      "940": {
+        "name": "Кальян Hornet Tube Чорний",
+        "brand": "hornet",
+        "units": {
+          "uk": 10,
+          "ru": 10
+        }
+      },
+      "941": {
+        "name": "Кальян Hornet Tube Синій",
+        "brand": "hornet",
+        "units": {
+          "uk": 10,
+          "ru": 10
+        }
+      },
+      "942": {
+        "name": "Кальян Hornet Wing",
+        "brand": "hornet",
+        "units": {
+          "uk": 10,
+          "ru": 10
+        }
+      },
+      "1291": {
+        "name": "Кальян Amotion FUTR Cobalt",
+        "brand": "amotion",
+        "units": {
+          "uk": 1,
+          "ru": 1
+        }
+      },
+      "1292": {
+        "name": "Кальян Amotion FUTR Mauve",
+        "brand": "amotion",
+        "units": {
+          "uk": 1,
+          "ru": 1
+        }
+      },
+      "1293": {
+        "name": "Кальян Amotion FUTR Sky",
+        "brand": "amotion",
+        "units": {
+          "uk": 1,
+          "ru": 1
+        }
+      },
+      "1294": {
+        "name": "Кальян Amotion FUTR Lime",
+        "brand": "amotion",
+        "units": {
+          "uk": 1,
+          "ru": 1
+        }
+      },
+      "1295": {
+        "name": "Кальян Amotion FUTR Rouge",
+        "brand": "amotion",
+        "units": {
+          "uk": 1,
+          "ru": 1
+        }
+      },
+      "1296": {
+        "name": "Кальян Amotion Pedal RX Azure",
+        "brand": "amotion",
+        "units": {
+          "uk": 1,
+          "ru": 1
+        }
+      },
+      "1297": {
+        "name": "Кальян Amotion Pedal RX Pearl",
+        "brand": "amotion",
+        "units": {
+          "uk": 1,
+          "ru": 1
+        }
+      },
+      "1298": {
+        "name": "Кальян Amotion Pedal RX Purple",
+        "brand": "amotion",
+        "units": {
+          "uk": 1,
+          "ru": 1
+        }
+      },
+      "1299": {
+        "name": "Кальян Amotion Pedal RX Slate",
+        "brand": "amotion",
+        "units": {
+          "uk": 1,
+          "ru": 1
+        }
+      },
+      "1300": {
+        "name": "Кальян Amotion Pedal RX Venom",
+        "brand": "amotion",
+        "units": {
+          "uk": 1,
+          "ru": 1
+        }
+      },
+      "1301": {
+        "name": "Шахта кальяну Aroma X-Ray Wood White",
+        "brand": "aroma",
+        "units": {
+          "uk": 1,
+          "ru": 1
+        }
+      },
+      "1303": {
+        "name": "Шахта кальяну Gramm Era Nebula (White / Green / Black)",
+        "brand": "gramm",
+        "units": {
+          "uk": 1,
+          "ru": 1
+        }
+      },
+      "1304": {
+        "name": "Шахта кальяну Gramm Era Orbis Fatum (Violet / Black / White)",
+        "brand": "gramm",
+        "units": {
+          "uk": 1,
+          "ru": 1
+        }
+      },
+      "1305": {
+        "name": "Кальян Moze Breeze Two Wavy Pink",
+        "brand": "moze",
+        "units": {
+          "uk": 1,
+          "ru": 1
+        }
+      },
+      "1306": {
+        "name": "Кальян Moze Breeze Two Wavy Purple",
+        "brand": "moze",
+        "units": {
+          "uk": 1,
+          "ru": 1
+        }
+      },
+      "1307": {
+        "name": "Кальян Moze Tradi L Gold",
+        "brand": "moze",
+        "units": {
+          "uk": 1,
+          "ru": 1
+        }
+      },
+      "1308": {
+        "name": "Кальян Moze Tradi L Silver",
+        "brand": "moze",
+        "units": {
+          "uk": 1,
+          "ru": 1
+        }
+      },
+      "1309": {
+        "name": "Кальян Moze Tradi M Gold",
+        "brand": "moze",
+        "units": {
+          "uk": 1,
+          "ru": 1
+        }
+      },
+      "1310": {
+        "name": "Кальян Storm Mini DARK, Crystal Glass 72A",
+        "brand": "storm",
+        "units": {
+          "uk": 1,
+          "ru": 1
+        }
+      },
+      "1311": {
+        "name": "Кальян Storm Mini DARK, Crystal Glass 82A",
+        "brand": "storm",
+        "units": {
+          "uk": 1,
+          "ru": 1
+        }
+      },
+      "1312": {
+        "name": "Кальян Storm Mini DARK, Crystal Glass 82C",
+        "brand": "storm",
+        "units": {
+          "uk": 1,
+          "ru": 1
+        }
+      },
+      "1313": {
+        "name": "Кальян Storm Mini DARK, Crystal Glass 82D",
+        "brand": "storm",
+        "units": {
+          "uk": 1,
+          "ru": 1
+        }
+      },
+      "1314": {
+        "name": "Кальян Storm Mini DARK, Crystal Glass 92C Clear",
+        "brand": "storm",
+        "units": {
+          "uk": 1,
+          "ru": 1
+        }
+      },
+      "1315": {
+        "name": "Кальян Storm Mini DARK, Crystal Glass 92C Light Black",
+        "brand": "storm",
+        "units": {
+          "uk": 1,
+          "ru": 1
+        }
+      },
+      "1316": {
+        "name": "Кальян Storm Mini, Crystal Glass 82D",
+        "brand": "storm",
+        "units": {
+          "uk": 1,
+          "ru": 1
+        }
+      },
+      "1317": {
+        "name": "Кальян Storm Mini, Crystal Glass 92C Clear",
+        "brand": "storm",
+        "units": {
+          "uk": 1,
+          "ru": 1
+        }
+      },
+      "1318": {
+        "name": "Кальян Storm Mini, Crystal Glass 92C Light Black",
+        "brand": "storm",
+        "units": {
+          "uk": 1,
+          "ru": 1
+        }
+      },
+      "1319": {
+        "name": "Кальян Storm Mini DARK, Crystal Glass 92A Clear",
+        "brand": "storm",
+        "units": {
+          "uk": 1,
+          "ru": 1
+        }
+      },
+      "1320": {
+        "name": "Кальян Storm Mini DARK, Crystal Glass 92A Light Black",
+        "brand": "storm",
+        "units": {
+          "uk": 1,
+          "ru": 1
+        }
+      },
+      "1321": {
+        "name": "Кальян Storm Mini DARK, Crystal Glass 92B Clear",
+        "brand": "storm",
+        "units": {
+          "uk": 1,
+          "ru": 1
+        }
+      },
+      "1322": {
+        "name": "Кальян Storm Mini DARK, Crystal Glass 92B Light Black",
+        "brand": "storm",
+        "units": {
+          "uk": 1,
+          "ru": 1
+        }
+      },
+      "1323": {
+        "name": "Кальян Storm Mini, Crystal Glass 72A",
+        "brand": "storm",
+        "units": {
+          "uk": 1,
+          "ru": 1
+        }
+      },
+      "1324": {
+        "name": "Кальян Storm Mini, Crystal Glass 82A",
+        "brand": "storm",
+        "units": {
+          "uk": 1,
+          "ru": 1
+        }
+      },
+      "1325": {
+        "name": "Кальян Storm Mini, Crystal Glass 82C",
+        "brand": "storm",
+        "units": {
+          "uk": 1,
+          "ru": 1
+        }
+      },
+      "1326": {
+        "name": "Кальян Storm Mini, Crystal Glass 92A Clear",
+        "brand": "storm",
+        "units": {
+          "uk": 1,
+          "ru": 1
+        }
+      },
+      "1327": {
+        "name": "Кальян Storm Mini, Crystal Glass 92A Light Black",
+        "brand": "storm",
+        "units": {
+          "uk": 1,
+          "ru": 1
+        }
+      },
+      "1328": {
+        "name": "Кальян Storm Mini, Crystal Glass 92B Clear",
+        "brand": "storm",
+        "units": {
+          "uk": 1,
+          "ru": 1
+        }
+      },
+      "1329": {
+        "name": "Кальян Storm Mini, Crystal Glass 92B Light Black",
+        "brand": "storm",
+        "units": {
+          "uk": 1,
+          "ru": 1
+        }
+      },
+      "1330": {
+        "name": "Шахта кальяну Totem Monolit Optima Chocolate",
+        "brand": "totem",
+        "units": {
+          "uk": 1,
+          "ru": 1
+        }
+      },
+      "1331": {
+        "name": "Шахта кальяну Totem Monolit Optima Cooper",
+        "brand": "totem",
+        "units": {
+          "uk": 1,
+          "ru": 1
+        }
+      },
+      "1332": {
+        "name": "Шахта кальяну Totem Monolit Optima Emerald green",
+        "brand": "totem",
+        "units": {
+          "uk": 1,
+          "ru": 1
+        }
+      },
+      "1333": {
+        "name": "Шахта кальяну Totem Monolit Optima Ocean blue",
+        "brand": "totem",
+        "units": {
+          "uk": 1,
+          "ru": 1
+        }
+      },
+      "1334": {
+        "name": "Шахта кальяну Totem Monolit Optima Silver shine",
+        "brand": "totem",
+        "units": {
+          "uk": 1,
+          "ru": 1
+        }
+      },
+      "1335": {
+        "name": "Шахта кальяну Totem Monolit Optima Space Black",
+        "brand": "totem",
+        "units": {
+          "uk": 1,
+          "ru": 1
+        }
+      },
+      "1336": {
+        "name": "Шахта кальяну Totem Monolit Optima Violet space",
+        "brand": "totem",
+        "units": {
+          "uk": 1,
+          "ru": 1
+        }
+      },
+      "1337": {
+        "name": "Кальян Adalya L-Steel Safir Rana",
+        "brand": "adalya",
+        "units": {
+          "uk": 1,
+          "ru": 1
+        }
+      },
+      "1338": {
+        "name": "Кальян Adalya L-Steel Yakut Dora",
+        "brand": "adalya",
+        "units": {
+          "uk": 1,
+          "ru": 1
+        }
+      },
+      "1339": {
+        "name": "Кальян Amotion Valve AM23",
+        "brand": "amotion",
+        "units": {
+          "uk": 1,
+          "ru": 1
+        }
+      },
+      "1340": {
+        "name": "Кальян Amotion Valve GT12",
+        "brand": "amotion",
+        "units": {
+          "uk": 1,
+          "ru": 1
+        }
+      },
+      "1341": {
+        "name": "Кальян Amotion Valve MZ54",
+        "brand": "amotion",
+        "units": {
+          "uk": 1,
+          "ru": 1
+        }
+      },
+      "1342": {
+        "name": "Кальян Storm Small 2.0 Синій",
+        "brand": "storm",
+        "units": {
+          "uk": 1,
+          "ru": 1
+        }
+      },
+      "1343": {
+        "name": "Кальян Storm Small 2.0 Фіолетовий",
+        "brand": "storm",
+        "units": {
+          "uk": 1,
+          "ru": 1
+        }
+      },
+      "1344": {
+        "name": "Кальян Storm Small 2.0 Червоний",
+        "brand": "storm",
+        "units": {
+          "uk": 1,
+          "ru": 1
+        }
+      },
+      "1345": {
+        "name": "Кальян Adalya ATH L-Steel With Yakut Base & Zarife Stem",
+        "brand": "adalya",
+        "units": {
+          "uk": 1,
+          "ru": 1
+        }
+      },
+      "1346": {
+        "name": "Кальян Adalya ATH T-Brass BA Collection With Oniks Base & Hurrem Stem",
+        "brand": "adalya",
+        "units": {
+          "uk": 1,
+          "ru": 1
+        }
+      },
+      "1347": {
+        "name": "Кальян Adalya ATH T-Brass BA Collection With Pak Base & Hurrem Stem",
+        "brand": "adalya",
+        "units": {
+          "uk": 1,
+          "ru": 1
+        }
+      },
+      "1348": {
+        "name": "Шахта кальяну Moze Sphere Blurry Neptune",
+        "brand": "moze",
+        "units": {
+          "uk": 1,
+          "ru": 1
+        }
+      },
+      "1349": {
+        "name": "Шахта кальяну Moze Sphere Frosted Earth",
+        "brand": "moze",
+        "units": {
+          "uk": 1,
+          "ru": 1
+        }
+      },
+      "1350": {
+        "name": "Шахта кальяну Moze Sphere Lucent Mars",
+        "brand": "moze",
+        "units": {
+          "uk": 1,
+          "ru": 1
+        }
+      },
+      "1351": {
+        "name": "Шахта кальяну Moze Sphere Shiny Calisto",
+        "brand": "moze",
+        "units": {
+          "uk": 1,
+          "ru": 1
+        }
+      },
+      "1352": {
+        "name": "Кальян Adalya T-Brass Firuze Nigari",
+        "brand": "adalya",
+        "units": {
+          "uk": 1,
+          "ru": 1
+        }
+      },
+      "1353": {
+        "name": "Кальян Adalya T-Brass Yakut Buhari",
+        "brand": "adalya",
+        "units": {
+          "uk": 1,
+          "ru": 1
+        }
+      },
+      "1354": {
+        "name": "Кальян Storm Hookah Rocket Clear",
+        "brand": "storm",
+        "units": {
+          "uk": 1,
+          "ru": 1
+        }
+      },
+      "1388": {
+        "name": "Шахта кальяну Sunpipe Odin Classic Black",
+        "brand": "sunpipe",
+        "units": {
+          "uk": 1,
+          "ru": 1
+        }
+      },
+      "1391": {
+        "name": "Шахта кальяну Sunpipe Odin Classic Royal Dark Cherry",
+        "brand": "sunpipe",
+        "units": {
+          "uk": 1,
+          "ru": 1
+        }
+      },
+      "1396": {
+        "name": "Шахта кальяну Sunpipe Odin Epoxy Loki",
+        "brand": "sunpipe",
+        "units": {
+          "uk": 1,
+          "ru": 1
+        }
+      },
+      "1400": {
+        "name": "Шахта кальяну Sunpipe Odin Epoxy Mini Purpur",
+        "brand": "sunpipe",
+        "units": {
+          "uk": 1,
+          "ru": 1
+        }
+      },
+      "1403": {
+        "name": "Шахта кальяну Sunpipe Odin Epoxy Mini Quartz",
+        "brand": "sunpipe",
+        "units": {
+          "uk": 1,
+          "ru": 1
+        }
+      },
+      "1407": {
+        "name": "Шахта кальяну Sunpipe Odin Epoxy Royal Cappuccina",
+        "brand": "sunpipe",
+        "units": {
+          "uk": 1,
+          "ru": 1
+        }
+      },
+      "1408": {
+        "name": "Шахта кальяну Sunpipe Odin Epoxy Royal Grey",
+        "brand": "sunpipe",
+        "units": {
+          "uk": 1,
+          "ru": 1
+        }
+      },
+      "1412": {
+        "name": "Шахта кальяну Sunpipe Odin Epoxy Royal Milkyway",
+        "brand": "sunpipe",
+        "units": {
+          "uk": 1,
+          "ru": 1
+        }
+      },
+      "1413": {
+        "name": "Шахта кальяну Sunpipe Odin Epoxy Royal Peach",
+        "brand": "sunpipe",
+        "units": {
+          "uk": 1,
+          "ru": 1
+        }
+      },
+      "1417": {
+        "name": "Шахта кальяну Aroma Zulu Poly Black",
+        "brand": "aroma",
+        "units": {
+          "uk": 1,
+          "ru": 1
+        }
+      },
+      "1418": {
+        "name": "Кальян HOOKAH Aurora Blue",
+        "brand": "hookah",
+        "units": {
+          "uk": 1,
+          "ru": 1
+        }
+      },
+      "1419": {
+        "name": "Кальян HOOKAH Aurora Green",
+        "brand": "hookah",
+        "units": {
+          "uk": 1,
+          "ru": 1
+        }
+      },
+      "1420": {
+        "name": "Кальян HOOKAH Aurora Red",
+        "brand": "hookah",
+        "units": {
+          "uk": 1,
+          "ru": 1
+        }
+      },
+      "1421": {
+        "name": "Кальян HOOKAH Aurora Silver",
+        "brand": "hookah",
+        "units": {
+          "uk": 1,
+          "ru": 1
+        }
+      },
+      "1422": {
+        "name": "Кальян HOOKAH BLACK Flash Bang Blue",
+        "brand": "hookah",
+        "units": {
+          "uk": 1,
+          "ru": 1
+        }
+      },
+      "1423": {
+        "name": "Кальян HOOKAH BLACK Flash Bang Purple",
+        "brand": "hookah",
+        "units": {
+          "uk": 1,
+          "ru": 1
+        }
+      },
+      "1424": {
+        "name": "Кальян HOOKAH BLACK Flash Bang Yellow",
+        "brand": "hookah",
+        "units": {
+          "uk": 1,
+          "ru": 1
+        }
+      },
+      "1425": {
+        "name": "Кальян HOOKAH BMW X5 Black",
+        "brand": "hookah",
+        "units": {
+          "uk": 1,
+          "ru": 1
+        }
+      },
+      "1426": {
+        "name": "Кальян HOOKAH BMW X5 Blue",
+        "brand": "hookah",
+        "units": {
+          "uk": 1,
+          "ru": 1
+        }
+      },
+      "1427": {
+        "name": "Кальян HOOKAH BMW X5 Red",
+        "brand": "hookah",
+        "units": {
+          "uk": 1,
+          "ru": 1
+        }
+      },
+      "1428": {
+        "name": "Кальян HOOKAH BMW X5 Yellow",
+        "brand": "hookah",
+        "units": {
+          "uk": 1,
+          "ru": 1
+        }
+      },
+      "1429": {
+        "name": "Кальян HOOKAH D-DAO Blue",
+        "brand": "hookah",
+        "units": {
+          "uk": 1,
+          "ru": 1
+        }
+      },
+      "1430": {
+        "name": "Кальян HOOKAH D-DAO Purple",
+        "brand": "hookah",
+        "units": {
+          "uk": 1,
+          "ru": 1
+        }
+      },
+      "1431": {
+        "name": "Кальян HOOKAH D-DAO Red",
+        "brand": "hookah",
+        "units": {
+          "uk": 1,
+          "ru": 1
+        }
+      },
+      "1432": {
+        "name": "Кальян HOOKAH D-DAO Yellow",
+        "brand": "hookah",
+        "units": {
+          "uk": 1,
+          "ru": 1
+        }
+      },
+      "1433": {
+        "name": "Кальян HOOKAH FUTR Black",
+        "brand": "hookah",
+        "units": {
+          "uk": 1,
+          "ru": 1
+        }
+      },
+      "1434": {
+        "name": "Кальян HOOKAH FUTR Blue",
+        "brand": "hookah",
+        "units": {
+          "uk": 1,
+          "ru": 1
+        }
+      },
+      "1435": {
+        "name": "Кальян HOOKAH FUTR Green",
+        "brand": "hookah",
+        "units": {
+          "uk": 1,
+          "ru": 1
+        }
+      },
+      "1436": {
+        "name": "Кальян HOOKAH FUTR Purple",
+        "brand": "hookah",
+        "units": {
+          "uk": 1,
+          "ru": 1
+        }
+      },
+      "1437": {
+        "name": "Кальян HOOKAH Honeycomb Blue",
+        "brand": "hookah",
+        "units": {
+          "uk": 1,
+          "ru": 1
+        }
+      },
+      "1438": {
+        "name": "Кальян HOOKAH Honeycomb Brown",
+        "brand": "hookah",
+        "units": {
+          "uk": 1,
+          "ru": 1
+        }
+      },
+      "1439": {
+        "name": "Кальян HOOKAH Honeycomb Purple",
+        "brand": "hookah",
+        "units": {
+          "uk": 1,
+          "ru": 1
+        }
+      },
+      "1440": {
+        "name": "Кальян HOOKAH Honeycomb Red",
+        "brand": "hookah",
+        "units": {
+          "uk": 1,
+          "ru": 1
+        }
+      },
+      "1441": {
+        "name": "Кальян HOOKAH Honeycomb Yellow",
+        "brand": "hookah",
+        "units": {
+          "uk": 1,
+          "ru": 1
+        }
+      },
+      "1442": {
+        "name": "Кальян HOOKAH Magnum Black",
+        "brand": "hookah",
+        "units": {
+          "uk": 1,
+          "ru": 1
+        }
+      },
+      "1443": {
+        "name": "Кальян HOOKAH Magnum Blue",
+        "brand": "hookah",
+        "units": {
+          "uk": 1,
+          "ru": 1
+        }
+      },
+      "1444": {
+        "name": "Кальян HOOKAH Magnum Green",
+        "brand": "hookah",
+        "units": {
+          "uk": 1,
+          "ru": 1
+        }
+      },
+      "1445": {
+        "name": "Кальян HOOKAH Magnum Red",
+        "brand": "hookah",
+        "units": {
+          "uk": 1,
+          "ru": 1
+        }
+      },
+      "1446": {
+        "name": "Кальян HOOKAH Orbit",
+        "brand": "hookah",
+        "units": {
+          "uk": 1,
+          "ru": 1
+        }
+      },
+      "1447": {
+        "name": "Кальян HOOKAH Revolt Flame Blue",
+        "brand": "hookah",
+        "units": {
+          "uk": 1,
+          "ru": 1
+        }
+      },
+      "1448": {
+        "name": "Кальян HOOKAH Revolt Flame Red",
+        "brand": "hookah",
+        "units": {
+          "uk": 1,
+          "ru": 1
+        }
+      },
+      "1449": {
+        "name": "Кальян HOOKAH Sleek Black",
+        "brand": "hookah",
+        "units": {
+          "uk": 1,
+          "ru": 1
+        }
+      },
+      "1450": {
+        "name": "Кальян HOOKAH Sleek Brown",
+        "brand": "hookah",
+        "units": {
+          "uk": 1,
+          "ru": 1
+        }
+      },
+      "1451": {
+        "name": "Кальян HOOKAH Sleek Silver (білий)",
+        "brand": "hookah",
+        "units": {
+          "uk": 1,
+          "ru": 1
+        }
+      },
+      "1452": {
+        "name": "Кальян HOOKAH Sleek Yellow (горіх)",
+        "brand": "hookah",
+        "units": {
+          "uk": 1,
+          "ru": 1
+        }
+      },
+      "1453": {
+        "name": "Кальян HOOKAH Sphere Black-Blue",
+        "brand": "hookah",
+        "units": {
+          "uk": 1,
+          "ru": 1
+        }
+      },
+      "1454": {
+        "name": "Кальян HOOKAH Sphere Black-Red",
+        "brand": "hookah",
+        "units": {
+          "uk": 1,
+          "ru": 1
+        }
+      },
+      "1455": {
+        "name": "Кальян HOOKAH Sphere Black-Silver",
+        "brand": "hookah",
+        "units": {
+          "uk": 1,
+          "ru": 1
+        }
+      },
+      "1456": {
+        "name": "Кальян HOOKAH Sphere Blue-Silver",
+        "brand": "hookah",
+        "units": {
+          "uk": 1,
+          "ru": 1
+        }
+      },
+      "1457": {
+        "name": "Кальян HOOKAH WHITE Flash Bang Blue",
+        "brand": "hookah",
+        "units": {
+          "uk": 1,
+          "ru": 1
+        }
+      },
+      "1458": {
+        "name": "Кальян HOOKAH WHITE Flash Bang Green",
+        "brand": "hookah",
+        "units": {
+          "uk": 1,
+          "ru": 1
+        }
+      },
+      "1459": {
+        "name": "Кальян HOOKAH WHITE Flash Bang Purple",
+        "brand": "hookah",
+        "units": {
+          "uk": 1,
+          "ru": 1
+        }
+      },
+      "1460": {
+        "name": "Кальян HOOKAH WHITE Flash Bang Yellow",
+        "brand": "hookah",
+        "units": {
+          "uk": 1,
+          "ru": 1
+        }
+      },
+      "1461": {
+        "name": "Кальян HOOKAH X Reverse Black",
+        "brand": "hookah",
+        "units": {
+          "uk": 1,
+          "ru": 1
+        }
+      },
+      "1462": {
+        "name": "Кальян HOOKAH X Reverse Red",
+        "brand": "hookah",
+        "units": {
+          "uk": 1,
+          "ru": 1
+        }
+      },
+      "1463": {
+        "name": "Кальян HOOKAH-BOX Meduza",
+        "brand": "hookah",
+        "units": {
+          "uk": 1,
+          "ru": 1
+        }
+      },
+      "1464": {
+        "name": "Кальян HOOKAH-BOX Vice City",
+        "brand": "hookah",
+        "units": {
+          "uk": 1,
+          "ru": 1
+        }
+      },
+      "1465": {
+        "name": "Шахта кальяну Replica AMG Y37-S Black",
+        "brand": "replica",
+        "units": {
+          "uk": 1,
+          "ru": 1
+        }
+      },
+      "1466": {
+        "name": "Шахта кальяну Replica AMG Y37-S Blue",
+        "brand": "replica",
+        "units": {
+          "uk": 1,
+          "ru": 1
+        }
+      },
+      "1467": {
+        "name": "Шахта кальяну Replica AMG Y37-S Red",
+        "brand": "replica",
+        "units": {
+          "uk": 1,
+          "ru": 1
+        }
+      },
+      "1468": {
+        "name": "Шахта кальяну Replica AMG Y37-S Yellow",
+        "brand": "replica",
+        "units": {
+          "uk": 1,
+          "ru": 1
+        }
+      },
+      "1469": {
+        "name": "Кальян Replica BLACK Flash Bang Black",
+        "brand": "replica",
+        "units": {
+          "uk": 1,
+          "ru": 1
+        }
+      },
+      "1470": {
+        "name": "Кальян Replica BLACK Flash Bang Blue",
+        "brand": "replica",
+        "units": {
+          "uk": 1,
+          "ru": 1
+        }
+      },
+      "1471": {
+        "name": "Кальян Replica BLACK Flash Bang Purple",
+        "brand": "replica",
+        "units": {
+          "uk": 1,
+          "ru": 1
+        }
+      },
+      "1472": {
+        "name": "Кальян Replica BLACK Flash Bang Yellow",
+        "brand": "replica",
+        "units": {
+          "uk": 1,
+          "ru": 1
+        }
+      },
+      "1473": {
+        "name": "Кальян Replica Dark Side Y29",
+        "brand": "replica",
+        "units": {
+          "uk": 1,
+          "ru": 1
+        }
+      },
+      "1474": {
+        "name": "Шахта кальяну Replica MattPear Y23",
+        "brand": "replica",
+        "units": {
+          "uk": 1,
+          "ru": 1
+        }
+      },
+      "1475": {
+        "name": "Шахта кальяну Replica MattPear Y24",
+        "brand": "replica",
+        "units": {
+          "uk": 1,
+          "ru": 1
+        }
+      },
+      "1476": {
+        "name": "Шахта кальяну Replica Misha Small Black",
+        "brand": "replica",
+        "units": {
+          "uk": 1,
+          "ru": 1
+        }
+      },
+      "1477": {
+        "name": "Шахта кальяну Replica Misha Small Blue",
+        "brand": "replica",
+        "units": {
+          "uk": 1,
+          "ru": 1
+        }
+      },
+      "1478": {
+        "name": "Шахта кальяну Replica Misha Small Red",
+        "brand": "replica",
+        "units": {
+          "uk": 1,
+          "ru": 1
+        }
+      },
+      "1479": {
+        "name": "Шахта кальяну Replica Misha Small Yellow",
+        "brand": "replica",
+        "units": {
+          "uk": 1,
+          "ru": 1
+        }
+      },
+      "1480": {
+        "name": "Кальян Replica Roam Black",
+        "brand": "replica",
+        "units": {
+          "uk": 1,
+          "ru": 1
+        }
+      },
+      "1481": {
+        "name": "Кальян Replica Roam Blue",
+        "brand": "replica",
+        "units": {
+          "uk": 1,
+          "ru": 1
+        }
+      },
+      "1482": {
+        "name": "Кальян Replica Roam Green",
+        "brand": "replica",
+        "units": {
+          "uk": 1,
+          "ru": 1
+        }
+      },
+      "1483": {
+        "name": "Кальян Replica Roam Purple",
+        "brand": "replica",
+        "units": {
+          "uk": 1,
+          "ru": 1
+        }
+      },
+      "1484": {
+        "name": "Кальян Replica Roam White",
+        "brand": "replica",
+        "units": {
+          "uk": 1,
+          "ru": 1
+        }
+      },
+      "1485": {
+        "name": "Кальян Replica WHITE Flash Bang Blue",
+        "brand": "replica",
+        "units": {
+          "uk": 1,
+          "ru": 1
+        }
+      },
+      "1486": {
+        "name": "Кальян Replica WHITE Flash Bang Green",
+        "brand": "replica",
+        "units": {
+          "uk": 1,
+          "ru": 1
+        }
+      },
+      "1487": {
+        "name": "Кальян Replica WHITE Flash Bang Purple",
+        "brand": "replica",
+        "units": {
+          "uk": 1,
+          "ru": 1
+        }
+      },
+      "1488": {
+        "name": "Кальян Replica WHITE Flash Bang Yellow",
+        "brand": "replica",
+        "units": {
+          "uk": 1,
+          "ru": 1
+        }
+      },
+      "1489": {
+        "name": "Кальян Replica Wookah Green Y50-S",
+        "brand": "replica",
+        "units": {
+          "uk": 1,
+          "ru": 1
+        }
+      },
+      "1490": {
+        "name": "Кальян Storm Hookah Rocket Graphite",
+        "brand": "storm",
+        "units": {
+          "uk": 1,
+          "ru": 1
+        }
+      },
+      "1491": {
+        "name": "Шахта кальяну Replica Sphere 2 Blurry Neptune",
+        "brand": "replica",
+        "units": {
+          "uk": 1,
+          "ru": 1
+        }
+      },
+      "1492": {
+        "name": "Шахта кальяну Replica Sphere 2 Frosted Earth",
+        "brand": "replica",
+        "units": {
+          "uk": 1,
+          "ru": 1
+        }
+      },
+      "1493": {
+        "name": "Шахта кальяну Replica Sphere 2 Lucent Mars",
+        "brand": "replica",
+        "units": {
+          "uk": 1,
+          "ru": 1
+        }
+      },
+      "1494": {
+        "name": "Шахта кальяну Replica Sphere 2 Shiny Callisto",
+        "brand": "replica",
+        "units": {
+          "uk": 1,
+          "ru": 1
+        }
+      },
+      "1495": {
+        "name": "Шахта кальяну Sunpipe Odin Potal Green",
+        "brand": "sunpipe",
+        "units": {
+          "uk": 1,
+          "ru": 1
+        }
+      },
+      "1496": {
+        "name": "Шахта кальяну Sunpipe Odin Potal Pink",
+        "brand": "sunpipe",
+        "units": {
+          "uk": 1,
+          "ru": 1
+        }
+      },
+      "1497": {
+        "name": "Кальян HOOKAH Flash Bang Blue",
+        "brand": "hookah",
+        "units": {
+          "uk": 1,
+          "ru": 1
+        }
+      },
+      "1498": {
+        "name": "Кальян HOOKAH Flash Bang Green",
+        "brand": "hookah",
+        "units": {
+          "uk": 1,
+          "ru": 1
+        }
+      },
+      "1499": {
+        "name": "Кальян HOOKAH Flash Bang Red",
+        "brand": "hookah",
+        "units": {
+          "uk": 1,
+          "ru": 1
+        }
+      },
+      "1500": {
+        "name": "Кальян HOOKAH Flash Bang Yellow",
+        "brand": "hookah",
+        "units": {
+          "uk": 1,
+          "ru": 1
+        }
+      }
+    },
+    "swipe": {
+      "126": {
+        "name": "Безтютюнова суміш SWIPE APPLE TART (Яблуневий пиріг) 50 гр.",
+        "brand": "swipe",
+        "units": {
+          "uk": 10,
+          "ru": 10
+        }
+      },
+      "127": {
+        "name": "Безтютюнова суміш SWIPE BANANA JELLY (Бананове желе) 50 гр.",
+        "brand": "swipe",
+        "units": {
+          "uk": 10,
+          "ru": 10
+        }
+      },
+      "128": {
+        "name": "Безтютюнова суміш SWIPE CHERRY SPLASH (Вишня) 50 гр.",
+        "brand": "swipe",
+        "units": {
+          "uk": 10,
+          "ru": 10
+        }
+      },
+      "129": {
+        "name": "Безтютюнова суміш SWIPE EASY NEEDLES (Хвоя) 50 гр.",
+        "brand": "swipe",
+        "units": {
+          "uk": 10,
+          "ru": 10
+        }
+      },
+      "130": {
+        "name": "Безтютюнова суміш SWIPE GRAPE LIMONADE (Виноградний лимонад) 50 гр.",
+        "brand": "swipe",
+        "units": {
+          "uk": 10,
+          "ru": 10
+        }
+      },
+      "131": {
+        "name": "Безтютюнова суміш SWIPE GRENADE CRUSH (Гранат) 50 гр.",
+        "brand": "swipe",
+        "units": {
+          "uk": 10,
+          "ru": 10
+        }
+      },
+      "132": {
+        "name": "Безтютюнова суміш SWIPE KIWI BLOOM (Ківі) 50 гр.",
+        "brand": "swipe",
+        "units": {
+          "uk": 10,
+          "ru": 10
+        }
+      },
+      "133": {
+        "name": "Безтютюнова суміш SWIPE MORNING FLAKES (Пластівці) 50 гр.",
+        "brand": "swipe",
+        "units": {
+          "uk": 10,
+          "ru": 10
+        }
+      },
+      "134": {
+        "name": "Безтютюнова суміш SWIPE MORS (Морс) 50 гр.",
+        "brand": "swipe",
+        "units": {
+          "uk": 10,
+          "ru": 10
+        }
+      },
+      "135": {
+        "name": "Безтютюнова суміш SWIPE ORANGECELLO (Оранжчелло) 50 гр.",
+        "brand": "swipe",
+        "units": {
+          "uk": 10,
+          "ru": 10
+        }
+      },
+      "136": {
+        "name": "Безтютюнова суміш SWIPE Pinky Twist (Грейпфрут, малина, полуниця) 50 гр.",
+        "brand": "swipe",
+        "units": {
+          "uk": 10,
+          "ru": 10
+        }
+      },
+      "137": {
+        "name": "Безтютюнова суміш SWIPE Raspberry (Малина) 50 гр.",
+        "brand": "swipe",
+        "units": {
+          "uk": 10,
+          "ru": 10
+        }
+      },
+      "138": {
+        "name": "Безтютюнова суміш SWIPE Strawberry (Полуниця) 50 гр.",
+        "brand": "swipe",
+        "units": {
+          "uk": 10,
+          "ru": 10
+        }
+      },
+      "139": {
+        "name": "Безтютюнова суміш SWIPE BERRY SPLASH (Ягоди) 50 гр.",
+        "brand": "swipe",
+        "units": {
+          "uk": 10,
+          "ru": 10
+        }
+      },
+      "140": {
+        "name": "Безтютюнова суміш SWIPE BLUEBERRY (Чорниця) 50 гр.",
+        "brand": "swipe",
+        "units": {
+          "uk": 10,
+          "ru": 10
+        }
+      },
+      "141": {
+        "name": "Безтютюнова суміш SWIPE CURRANT (Смородина) 50 гр.",
+        "brand": "swipe",
+        "units": {
+          "uk": 10,
+          "ru": 10
+        }
+      },
+      "142": {
+        "name": "Безтютюнова суміш SWIPE LEMON (Лимон) 50 гр.",
+        "brand": "swipe",
+        "units": {
+          "uk": 10,
+          "ru": 10
+        }
+      },
+      "143": {
+        "name": "Безтютюнова суміш SWIPE LEMONGRASS (Лемонграс) 50 гр.",
+        "brand": "swipe",
+        "units": {
+          "uk": 10,
+          "ru": 10
+        }
+      },
+      "144": {
+        "name": "Безтютюнова суміш SWIPE MANGO (Манго) 50 гр.",
+        "brand": "swipe",
+        "units": {
+          "uk": 10,
+          "ru": 10
+        }
+      },
+      "145": {
+        "name": "Безтютюнова суміш SWIPE MARGARITA (Маргарита) 50 гр.",
+        "brand": "swipe",
+        "units": {
+          "uk": 10,
+          "ru": 10
+        }
+      },
+      "146": {
+        "name": "Безтютюнова суміш SWIPE MELON (Диня) 50 гр.",
+        "brand": "swipe",
+        "units": {
+          "uk": 10,
+          "ru": 10
+        }
+      },
+      "147": {
+        "name": "Безтютюнова суміш SWIPE MELON BLUEBERRY (Диня чорниця) 50 гр.",
+        "brand": "swipe",
+        "units": {
+          "uk": 10,
+          "ru": 10
+        }
+      },
+      "148": {
+        "name": "Безтютюнова суміш SWIPE MELON WATERMELON (Диня кавун) 50 гр.",
+        "brand": "swipe",
+        "units": {
+          "uk": 10,
+          "ru": 10
+        }
+      },
+      "149": {
+        "name": "Безтютюнова суміш SWIPE PASSION ORANGE (Апельсин маракуйя) 50 гр.",
+        "brand": "swipe",
+        "units": {
+          "uk": 10,
+          "ru": 10
+        }
+      },
+      "150": {
+        "name": "Безтютюнова суміш SWIPE PEACH (Персик) 50 гр.",
+        "brand": "swipe",
+        "units": {
+          "uk": 10,
+          "ru": 10
+        }
+      },
+      "151": {
+        "name": "Безтютюнова суміш SWIPE PEACH TEA (Персиковий чай) 50 гр.",
+        "brand": "swipe",
+        "units": {
+          "uk": 10,
+          "ru": 10
+        }
+      },
+      "152": {
+        "name": "Безтютюнова суміш SWIPE PINEAPPLE (Ананас) 50 гр.",
+        "brand": "swipe",
+        "units": {
+          "uk": 10,
+          "ru": 10
+        }
+      },
+      "153": {
+        "name": "Безтютюнова суміш SWIPE PINEAPPLE MANGO (Ананас манго) 50 гр.",
+        "brand": "swipe",
+        "units": {
+          "uk": 10,
+          "ru": 10
+        }
+      },
+      "154": {
+        "name": "Безтютюнова суміш SWIPE WATERMELON CURRANT (Кавун смородина) 50 гр.",
+        "brand": "swipe",
+        "units": {
+          "uk": 10,
+          "ru": 10
+        }
+      },
+      "155": {
+        "name": "Безтютюнова суміш SWIPE COLA (Кола) 50 гр.",
+        "brand": "swipe",
+        "units": {
+          "uk": 10,
+          "ru": 10
+        }
+      },
+      "156": {
+        "name": "Безтютюнова суміш SWIPE Bubble gum (Жуйка) 50 гр.",
+        "brand": "swipe",
+        "units": {
+          "uk": 10,
+          "ru": 10
+        }
+      },
+      "157": {
+        "name": "Безтютюнова суміш SWIPE LIME CRUSH (Лайм) 50 гр.",
+        "brand": "swipe",
+        "units": {
+          "uk": 10,
+          "ru": 10
+        }
+      },
+      "158": {
+        "name": "Безтютюнова суміш SWIPE Lollipops (Освіжаючий льодяник) 50 гр.",
+        "brand": "swipe",
+        "units": {
+          "uk": 10,
+          "ru": 10
+        }
+      },
+      "159": {
+        "name": "Безтютюнова суміш SWIPE TIRA MI SU (Тірамісу) 50 гр.",
+        "brand": "swipe",
+        "units": {
+          "uk": 10,
+          "ru": 10
+        }
+      },
+      "160": {
+        "name": "Безтютюнова суміш SWIPE Triple berry fizz (Ягідна шипучка) 50 гр.",
+        "brand": "swipe",
+        "units": {
+          "uk": 10,
+          "ru": 10
+        }
+      },
+      "161": {
+        "name": "Безтютюнова суміш SWIPE MANGO ORANGE MINT (Манго апельсин м'ята) 50 гр.",
+        "brand": "swipe",
+        "units": {
+          "uk": 10,
+          "ru": 10
+        }
+      },
+      "162": {
+        "name": "Безтютюнова суміш SWIPE MINT (М'ята) 50 гр.",
+        "brand": "swipe",
+        "units": {
+          "uk": 10,
+          "ru": 10
+        }
+      },
+      "163": {
+        "name": "Безтютюнова суміш SWIPE PINK LEMONADE (Рожевий лимонад) 50 гр.",
+        "brand": "swipe",
+        "units": {
+          "uk": 10,
+          "ru": 10
+        }
+      },
+      "164": {
+        "name": "Безтютюнова суміш SWIPE GRAPE JUICE (Виноградний сік) 50 гр.",
+        "brand": "swipe",
+        "units": {
+          "uk": 10,
+          "ru": 10
+        }
+      },
+      "335": {
+        "name": "Безтютюнова суміш SWIPE PINA COLADA (Піна Колада) 50 гр.",
+        "brand": "swipe",
+        "units": {
+          "uk": 10,
+          "ru": 10
+        }
+      },
+      "668": {
+        "name": "Безнікотинова суміш SWIPE BLUEBERRY (Чорниця) 100 гр.",
+        "brand": "swipe",
+        "units": {
+          "uk": 10,
+          "ru": 10
+        }
+      },
+      "669": {
+        "name": "Безнікотинова суміш SWIPE Cola (Кола) 100 гр.",
+        "brand": "swipe",
+        "units": {
+          "uk": 10,
+          "ru": 10
+        }
+      },
+      "670": {
+        "name": "Безнікотинова суміш Swipe Cherry Splash (Черрі Сплеш) 100 гр.",
+        "brand": "swipe",
+        "units": {
+          "uk": 10,
+          "ru": 10
+        }
+      },
+      "671": {
+        "name": "Безнікотинова суміш Swipe Apple Punch (Епл Панч) 100 гр.",
+        "brand": "swipe",
+        "units": {
+          "uk": 10,
+          "ru": 10
+        }
+      },
+      "674": {
+        "name": "Безнікотинова суміш Swipe Apple Tart (Яблуко Тарт) 100 гр.",
+        "brand": "swipe",
+        "units": {
+          "uk": 10,
+          "ru": 10
+        }
+      },
+      "675": {
+        "name": "Безнікотинова суміш Swipe Banana Cherry (Банан Вишня) 100 гр.",
+        "brand": "swipe",
+        "units": {
+          "uk": 10,
+          "ru": 10
+        }
+      },
+      "676": {
+        "name": "Безнікотинова суміш Swipe Banana Jelly (Банана Джеллі) 100 гр.",
+        "brand": "swipe",
+        "units": {
+          "uk": 10,
+          "ru": 10
+        }
+      },
+      "677": {
+        "name": "Безнікотинова суміш Swipe Berry Splash (Беррі Сплеш) 100 гр.",
+        "brand": "swipe",
+        "units": {
+          "uk": 10,
+          "ru": 10
+        }
+      },
+      "678": {
+        "name": "Безнікотинова суміш Swipe Berry Sorbet (Ягода Сорбет) 100 гр.",
+        "brand": "swipe",
+        "units": {
+          "uk": 10,
+          "ru": 10
+        }
+      },
+      "679": {
+        "name": "Безнікотинова суміш Swipe Bubble Gum (Бабл Гам) 100 гр.",
+        "brand": "swipe",
+        "units": {
+          "uk": 10,
+          "ru": 10
+        }
+      },
+      "680": {
+        "name": "Безнікотинова суміш Swipe Coconut Shake (Кокос Шейк) 100 гр.",
+        "brand": "swipe",
+        "units": {
+          "uk": 10,
+          "ru": 10
+        }
+      },
+      "681": {
+        "name": "Безнікотинова суміш Swipe Cinnamon (Кориця) 100 гр.",
+        "brand": "swipe",
+        "units": {
+          "uk": 10,
+          "ru": 10
+        }
+      },
+      "682": {
+        "name": "Безнікотинова суміш Swipe Currant (Смородина) 100 гр.",
+        "brand": "swipe",
+        "units": {
+          "uk": 10,
+          "ru": 10
+        }
+      },
+      "683": {
+        "name": "Безнікотинова суміш Swipe Easy Needles (Ізі Нідлс) 100 гр.",
+        "brand": "swipe",
+        "units": {
+          "uk": 10,
+          "ru": 10
+        }
+      },
+      "684": {
+        "name": "Безнікотинова суміш Swipe Frost Boost (Фрост Буст) 100 гр.",
+        "brand": "swipe",
+        "units": {
+          "uk": 10,
+          "ru": 10
+        }
+      },
+      "685": {
+        "name": "Безнікотинова суміш Swipe Grenade Crush (Гренейд Краш) 100 гр.",
+        "brand": "swipe",
+        "units": {
+          "uk": 10,
+          "ru": 10
+        }
+      },
+      "686": {
+        "name": "Безнікотинова суміш Swipe Grape Limeade (Грейп Лаймейд) 100 гр.",
+        "brand": "swipe",
+        "units": {
+          "uk": 10,
+          "ru": 10
+        }
+      },
+      "687": {
+        "name": "Безнікотинова суміш Swipe Green Apple (Зелене Яблуко) 100 гр.",
+        "brand": "swipe",
+        "units": {
+          "uk": 10,
+          "ru": 10
+        }
+      },
+      "688": {
+        "name": "Безнікотинова суміш Swipe Lemon (Лимон) 100 гр.",
+        "brand": "swipe",
+        "units": {
+          "uk": 10,
+          "ru": 10
+        }
+      },
+      "689": {
+        "name": "Безнікотинова суміш Swipe Kiwi Bloom (Ківі Блум) 100 гр.",
+        "brand": "swipe",
+        "units": {
+          "uk": 10,
+          "ru": 10
+        }
+      },
+      "690": {
+        "name": "Безнікотинова суміш Swipe Lemongrass (Лемонграс) 100 гр.",
+        "brand": "swipe",
+        "units": {
+          "uk": 10,
+          "ru": 10
+        }
+      },
+      "691": {
+        "name": "Безнікотинова суміш Swipe Lime Crush (Лайм Краш) 100 гр.",
+        "brand": "swipe",
+        "units": {
+          "uk": 10,
+          "ru": 10
+        }
+      },
+      "692": {
+        "name": "Безнікотинова суміш Swipe Lollipops (Лолліпопс) 100 гр.",
+        "brand": "swipe",
+        "units": {
+          "uk": 10,
+          "ru": 10
+        }
+      },
+      "693": {
+        "name": "Безнікотинова суміш Swipe Mango Orange Mint (Манго Апельсин М'ята) 100 гр.",
+        "brand": "swipe",
+        "units": {
+          "uk": 10,
+          "ru": 10
+        }
+      },
+      "694": {
+        "name": "Безнікотинова суміш Swipe Mango (Манго) 100 гр.",
+        "brand": "swipe",
+        "units": {
+          "uk": 10,
+          "ru": 10
+        }
+      },
+      "695": {
+        "name": "Безнікотинова суміш Swipe Margarita (Маргарита) 100 гр.",
+        "brand": "swipe",
+        "units": {
+          "uk": 10,
+          "ru": 10
+        }
+      },
+      "696": {
+        "name": "Безнікотинова суміш Swipe Melon Blueberry (Диня Чорниця) 100 гр.",
+        "brand": "swipe",
+        "units": {
+          "uk": 10,
+          "ru": 10
+        }
+      },
+      "697": {
+        "name": "Безнікотинова суміш Swipe Melon (Диня) 100 гр.",
+        "brand": "swipe",
+        "units": {
+          "uk": 10,
+          "ru": 10
+        }
+      },
+      "698": {
+        "name": "Безнікотинова суміш Swipe Morning Flakes (Морнінг Флейкс) 100 гр.",
+        "brand": "swipe",
+        "units": {
+          "uk": 10,
+          "ru": 10
+        }
+      },
+      "699": {
+        "name": "Безнікотинова суміш Swipe Melon Watermelon (Диня Кавун) 100 гр.",
+        "brand": "swipe",
+        "units": {
+          "uk": 10,
+          "ru": 10
+        }
+      },
+      "700": {
+        "name": "Безнікотинова суміш Swipe Mors (Морс) 100 гр.",
+        "brand": "swipe",
+        "units": {
+          "uk": 10,
+          "ru": 10
+        }
+      },
+      "701": {
+        "name": "Безнікотинова суміш Swipe Orangecello (Оранжчелло) 100 гр.",
+        "brand": "swipe",
+        "units": {
+          "uk": 10,
+          "ru": 10
+        }
+      },
+      "702": {
+        "name": "Безнікотинова суміш Swipe Passion Fruit (Маракуя) 100 гр.",
+        "brand": "swipe",
+        "units": {
+          "uk": 10,
+          "ru": 10
+        }
+      },
+      "703": {
+        "name": "Безнікотинова суміш Swipe Peach Tea (Персик Чай) 100 гр.",
+        "brand": "swipe",
+        "units": {
+          "uk": 10,
+          "ru": 10
+        }
+      },
+      "704": {
+        "name": "Безнікотинова суміш Swipe Passion Orange (Маракуя Апельсин) 100 гр.",
+        "brand": "swipe",
+        "units": {
+          "uk": 10,
+          "ru": 10
+        }
+      },
+      "705": {
+        "name": "Безнікотинова суміш Swipe Peach (Персик) 100 гр.",
+        "brand": "swipe",
+        "units": {
+          "uk": 10,
+          "ru": 10
+        }
+      },
+      "706": {
+        "name": "Безнікотинова суміш Swipe Pink Lemonade (Пінк Лемонейд) 100 гр.",
+        "brand": "swipe",
+        "units": {
+          "uk": 10,
+          "ru": 10
+        }
+      },
+      "707": {
+        "name": "Безнікотинова суміш Swipe Pina Colada (Піна Колада) 100 гр.",
+        "brand": "swipe",
+        "units": {
+          "uk": 10,
+          "ru": 10
+        }
+      },
+      "708": {
+        "name": "Безнікотинова суміш Swipe Pineapple (Ананас) 100 гр.",
+        "brand": "swipe",
+        "units": {
+          "uk": 10,
+          "ru": 10
+        }
+      },
+      "709": {
+        "name": "Безнікотинова суміш Swipe Pinky Twist (Пінкі Твіст) 100 гр.",
+        "brand": "swipe",
+        "units": {
+          "uk": 10,
+          "ru": 10
+        }
+      },
+      "710": {
+        "name": "Безнікотинова суміш Swipe Swipe Energy (Свайп Енерджі) 100 гр.",
+        "brand": "swipe",
+        "units": {
+          "uk": 10,
+          "ru": 10
+        }
+      },
+      "711": {
+        "name": "Безнікотинова суміш Swipe Strawberry (Полуниця) 100 гр.",
+        "brand": "swipe",
+        "units": {
+          "uk": 10,
+          "ru": 10
+        }
+      },
+      "712": {
+        "name": "Безнікотинова суміш Swipe Triple Berry Fizz (Тріпл Беррі Фізз) 100 гр.",
+        "brand": "swipe",
+        "units": {
+          "uk": 10,
+          "ru": 10
+        }
+      },
+      "713": {
+        "name": "Безнікотинова суміш Swipe Watermelon Currant (Кавун Смородина) 100 гр.",
+        "brand": "swipe",
+        "units": {
+          "uk": 10,
+          "ru": 10
+        }
+      },
+      "714": {
+        "name": "Безнікотинова суміш Swipe Tiramisu (Тірамісу) 100 гр.",
+        "brand": "swipe",
+        "units": {
+          "uk": 10,
+          "ru": 10
+        }
+      },
+      "715": {
+        "name": "Безнікотинова суміш Swipe Strawberry Milkshake (Полуниця Мілкшейк) 100 гр.",
+        "brand": "swipe",
+        "units": {
+          "uk": 10,
+          "ru": 10
+        }
+      },
+      "716": {
+        "name": "Безнікотинова суміш Swipe Zhushenka (Згущене Молоко) 100 гр.",
+        "brand": "swipe",
+        "units": {
+          "uk": 10,
+          "ru": 10
+        }
+      },
+      "717": {
+        "name": "Безнікотинова суміш Swipe Mint (М'ята) 100 гр.",
+        "brand": "swipe",
+        "units": {
+          "uk": 10,
+          "ru": 10
+        }
+      },
+      "718": {
+        "name": "Безнікотинова суміш Swipe Pineapple Mango (Ананас Манго) 100 гр.",
+        "brand": "swipe",
+        "units": {
+          "uk": 10,
+          "ru": 10
+        }
+      },
+      "719": {
+        "name": "Безнікотинова суміш Swipe Grape Juice (Виноград Сік) 100 гр.",
+        "brand": "swipe",
+        "units": {
+          "uk": 10,
+          "ru": 10
+        }
+      },
+      "720": {
+        "name": "Безнікотинова суміш Swipe Raspberry (Малина) 100 гр.",
+        "brand": "swipe",
+        "units": {
+          "uk": 10,
+          "ru": 10
+        }
+      },
+      "721": {
+        "name": "Безнікотинова суміш Swipe Pear (Груша) 100 гр.",
+        "brand": "swipe",
+        "units": {
+          "uk": 10,
+          "ru": 10
+        }
+      },
+      "722": {
+        "name": "Безнікотинова суміш Swipe Pumpkin Pie (Гарбуз Пиріг) 100 гр.",
+        "brand": "swipe",
+        "units": {
+          "uk": 10,
+          "ru": 10
+        }
+      },
+      "1355": {
+        "name": "Безтютюнова суміш SWIPE Pineapple (Ананас) 250 г",
+        "brand": "swipe",
+        "units": {
+          "uk": 1,
+          "ru": 1
+        }
+      },
+      "1356": {
+        "name": "Безтютюнова суміш SWIPE Banana Jelly (Бананове желе) 250 г",
+        "brand": "swipe",
+        "units": {
+          "uk": 1,
+          "ru": 1
+        }
+      },
+      "1357": {
+        "name": "Безтютюнова суміш SWIPE Banana Cherry (Банан, вишня) 250 г",
+        "brand": "swipe",
+        "units": {
+          "uk": 1,
+          "ru": 1
+        }
+      },
+      "1358": {
+        "name": "Безтютюнова суміш SWIPE Pineapple Mango (Ананас, манго) 250 г",
+        "brand": "swipe",
+        "units": {
+          "uk": 1,
+          "ru": 1
+        }
+      },
+      "1359": {
+        "name": "Безтютюнова суміш SWIPE Cherry Splash (Вишня) 250 г",
+        "brand": "swipe",
+        "units": {
+          "uk": 1,
+          "ru": 1
+        }
+      },
+      "1360": {
+        "name": "Безтютюнова суміш SWIPE Grape Juice (Виноградний сік) 250 г",
+        "brand": "swipe",
+        "units": {
+          "uk": 1,
+          "ru": 1
+        }
+      },
+      "1361": {
+        "name": "Безтютюнова суміш SWIPE Grape Limeade (Виноград, лайм) 250 г",
+        "brand": "swipe",
+        "units": {
+          "uk": 1,
+          "ru": 1
+        }
+      },
+      "1362": {
+        "name": "Безтютюнова суміш SWIPE Grenade Crush (Гранат) 250 г",
+        "brand": "swipe",
+        "units": {
+          "uk": 1,
+          "ru": 1
+        }
+      },
+      "1363": {
+        "name": "Безтютюнова суміш SWIPE Pear (Груша) 250 г",
+        "brand": "swipe",
+        "units": {
+          "uk": 1,
+          "ru": 1
+        }
+      },
+      "1364": {
+        "name": "Безтютюнова суміш SWIPE Pumpkin Pie (Гарбузовий пиріг) 250 г",
+        "brand": "swipe",
+        "units": {
+          "uk": 1,
+          "ru": 1
+        }
+      },
+      "1365": {
+        "name": "Безтютюнова суміш SWIPE Energy (Енергетик) 250 г",
+        "brand": "swipe",
+        "units": {
+          "uk": 1,
+          "ru": 1
+        }
+      },
+      "1366": {
+        "name": "Безтютюнова суміш SWIPE Melon (Диня) 250 г",
+        "brand": "swipe",
+        "units": {
+          "uk": 1,
+          "ru": 1
+        }
+      },
+      "1367": {
+        "name": "Безтютюнова суміш SWIPE Bubble Gum (Жуйка) 250 г",
+        "brand": "swipe",
+        "units": {
+          "uk": 1,
+          "ru": 1
+        }
+      },
+      "1368": {
+        "name": "Безтютюнова суміш SWIPE Green Apple (Зелене яблуко) 250 г",
+        "brand": "swipe",
+        "units": {
+          "uk": 1,
+          "ru": 1
+        }
+      },
+      "1369": {
+        "name": "Безтютюнова суміш SWIPE Zhushenka (Варене згущене молоко) 250 г",
+        "brand": "swipe",
+        "units": {
+          "uk": 1,
+          "ru": 1
+        }
+      },
+      "1370": {
+        "name": "Безтютюнова суміш SWIPE Kiwi Bloom (Ківі) 250 г",
+        "brand": "swipe",
+        "units": {
+          "uk": 1,
+          "ru": 1
+        }
+      },
+      "1371": {
+        "name": "Безтютюнова суміш SWIPE Melon Watermelon (Диня, кавун) 250 г",
+        "brand": "swipe",
+        "units": {
+          "uk": 1,
+          "ru": 1
+        }
+      },
+      "1372": {
+        "name": "Безтютюнова суміш SWIPE Watermelon Currant (Кавун, смородина) 250 г",
+        "brand": "swipe",
+        "units": {
+          "uk": 1,
+          "ru": 1
+        }
+      },
+      "1373": {
+        "name": "Безтютюнова суміш SWIPE Pina Colada (Піна колада) 250 г",
+        "brand": "swipe",
+        "units": {
+          "uk": 1,
+          "ru": 1
+        }
+      },
+      "1374": {
+        "name": "Безтютюнова суміш SWIPE Coconut Shake (Кокосовий шейк) 250 г",
+        "brand": "swipe",
+        "units": {
+          "uk": 1,
+          "ru": 1
+        }
+      },
+      "1375": {
+        "name": "Безтютюнова суміш SWIPE Cinnamon (Кориця) 250 г",
+        "brand": "swipe",
+        "units": {
+          "uk": 1,
+          "ru": 1
+        }
+      },
+      "1376": {
+        "name": "Безтютюнова суміш SWIPE Cola (Кола) 250 г",
+        "brand": "swipe",
+        "units": {
+          "uk": 1,
+          "ru": 1
+        }
+      },
+      "1377": {
+        "name": "Безтютюнова суміш SWIPE Lime Crush (Лайм) 250 г",
+        "brand": "swipe",
+        "units": {
+          "uk": 1,
+          "ru": 1
+        }
+      },
+      "1378": {
+        "name": "Безтютюнова суміш SWIPE Lemongrass (Лемонграс) 250 г",
+        "brand": "swipe",
+        "units": {
+          "uk": 1,
+          "ru": 1
+        }
+      },
+      "1379": {
+        "name": "Безтютюнова суміш SWIPE Lemon (Лимон) 250 г",
+        "brand": "swipe",
+        "units": {
+          "uk": 1,
+          "ru": 1
+        }
+      },
+      "1380": {
+        "name": "Безтютюнова суміш SWIPE Mint (М'ята) 250 г",
+        "brand": "swipe",
+        "units": {
+          "uk": 1,
+          "ru": 1
+        }
+      },
+      "1381": {
+        "name": "Безтютюнова суміш SWIPE Raspberry (Малина) 250 г",
+        "brand": "swipe",
+        "units": {
+          "uk": 1,
+          "ru": 1
+        }
+      },
+      "1382": {
+        "name": "Безтютюнова суміш SWIPE Mango Orange Mint (Манго, апельсин, м'ята) 250 г",
+        "brand": "swipe",
+        "units": {
+          "uk": 1,
+          "ru": 1
+        }
+      },
+      "1383": {
+        "name": "Безтютюнова суміш SWIPE Passion Fruit (Маракуя) 250 г",
+        "brand": "swipe",
+        "units": {
+          "uk": 1,
+          "ru": 1
+        }
+      },
+      "1384": {
+        "name": "Безтютюнова суміш SWIPE Mango (Манго) 250 г",
+        "brand": "swipe",
+        "units": {
+          "uk": 1,
+          "ru": 1
+        }
+      },
+      "1385": {
+        "name": "Безтютюнова суміш SWIPE Passion Orange (Маракуя, апельсин) 250 г",
+        "brand": "swipe",
+        "units": {
+          "uk": 1,
+          "ru": 1
+        }
+      },
+      "1386": {
+        "name": "Безтютюнова суміш SWIPE Margarita (Коктейль Маргарита) 250 г",
+        "brand": "swipe",
+        "units": {
+          "uk": 1,
+          "ru": 1
+        }
+      },
+      "1387": {
+        "name": "Безтютюнова суміш SWIPE Mors (Ягідний морс) 250 г",
+        "brand": "swipe",
+        "units": {
+          "uk": 1,
+          "ru": 1
+        }
+      },
+      "1389": {
+        "name": "Безтютюнова суміш SWIPE Orangecello (Апельсиновий лікер) 250 г",
+        "brand": "swipe",
+        "units": {
+          "uk": 1,
+          "ru": 1
+        }
+      },
+      "1390": {
+        "name": "Безтютюнова суміш SWIPE Peach (Персик) 250 г",
+        "brand": "swipe",
+        "units": {
+          "uk": 1,
+          "ru": 1
+        }
+      },
+      "1392": {
+        "name": "Безтютюнова суміш SWIPE Peach Tea (Персиковий чай) 250 г",
+        "brand": "swipe",
+        "units": {
+          "uk": 1,
+          "ru": 1
+        }
+      },
+      "1393": {
+        "name": "Безтютюнова суміш SWIPE Strawberry (Полуниця) 250 г",
+        "brand": "swipe",
+        "units": {
+          "uk": 1,
+          "ru": 1
+        }
+      },
+      "1394": {
+        "name": "Безтютюнова суміш SWIPE Strawberry Milkshake (Полуничний мілкшейк) 250 г",
+        "brand": "swipe",
+        "units": {
+          "uk": 1,
+          "ru": 1
+        }
+      },
+      "1395": {
+        "name": "Безтютюнова суміш SWIPE Morning Flakes (Пластівці з молоком) 250 г",
+        "brand": "swipe",
+        "units": {
+          "uk": 1,
+          "ru": 1
+        }
+      },
+      "1397": {
+        "name": "Безтютюнова суміш SWIPE Pink Lemonade (Рожевий лимонад) 250 г",
+        "brand": "swipe",
+        "units": {
+          "uk": 1,
+          "ru": 1
+        }
+      },
+      "1398": {
+        "name": "Безтютюнова суміш SWIPE Currant (Чорна смородина) 250 г",
+        "brand": "swipe",
+        "units": {
+          "uk": 1,
+          "ru": 1
+        }
+      },
+      "1399": {
+        "name": "Безтютюнова суміш SWIPE Tiramisu (Тірамісу) 250 г",
+        "brand": "swipe",
+        "units": {
+          "uk": 1,
+          "ru": 1
+        }
+      },
+      "1401": {
+        "name": "Безтютюнова суміш SWIPE Lollipops (Льодяник) 250 г",
+        "brand": "swipe",
+        "units": {
+          "uk": 1,
+          "ru": 1
+        }
+      },
+      "1402": {
+        "name": "Безтютюнова суміш SWIPE Pinky Twist (Грейпфрут, малина, полуниця) 250 г",
+        "brand": "swipe",
+        "units": {
+          "uk": 1,
+          "ru": 1
+        }
+      },
+      "1404": {
+        "name": "Безтютюнова суміш SWIPE Easy Needles (Хвоя) 250 г",
+        "brand": "swipe",
+        "units": {
+          "uk": 1,
+          "ru": 1
+        }
+      },
+      "1405": {
+        "name": "Безтютюнова суміш SWIPE Frost Boost (Холодок) 250 г",
+        "brand": "swipe",
+        "units": {
+          "uk": 1,
+          "ru": 1
+        }
+      },
+      "1406": {
+        "name": "Безтютюнова суміш SWIPE Blueberry (Чорниця) 250 г",
+        "brand": "swipe",
+        "units": {
+          "uk": 1,
+          "ru": 1
+        }
+      },
+      "1409": {
+        "name": "Безтютюнова суміш SWIPE Melon Blueberry (Диня, чорниця) 250 г",
+        "brand": "swipe",
+        "units": {
+          "uk": 1,
+          "ru": 1
+        }
+      },
+      "1410": {
+        "name": "Безтютюнова суміш SWIPE Apple Punch (Яблучний пунш) 250 г",
+        "brand": "swipe",
+        "units": {
+          "uk": 1,
+          "ru": 1
+        }
+      },
+      "1411": {
+        "name": "Безтютюнова суміш SWIPE Apple Tart (Яблучний пиріг) 250 г",
+        "brand": "swipe",
+        "units": {
+          "uk": 1,
+          "ru": 1
+        }
+      },
+      "1414": {
+        "name": "Безтютюнова суміш SWIPE Berry Splash (Лісові ягоди) 250 г",
+        "brand": "swipe",
+        "units": {
+          "uk": 1,
+          "ru": 1
+        }
+      },
+      "1415": {
+        "name": "Безтютюнова суміш SWIPE Triple Berry Fizz (Ягідна шипучка) 250 г",
+        "brand": "swipe",
+        "units": {
+          "uk": 1,
+          "ru": 1
+        }
+      },
+      "1416": {
+        "name": "Безтютюнова суміш SWIPE Berry Sorbet (Ягідний сорбет) 250 г",
+        "brand": "swipe",
+        "units": {
+          "uk": 1,
+          "ru": 1
+        }
+      }
+    }
+  },
+  "parentFirstPage": {
+    "hookah": {
+      "uk": [
+        942, 941, 940, 939, 938, 937, 936, 935, 934, 933, 932, 931, 930, 929,
+        928, 927, 926, 925, 924, 923, 922, 921, 920, 919
+      ],
+      "ru": [
+        942, 941, 940, 939, 938, 937, 936, 935, 934, 933, 932, 931, 930, 929,
+        928, 927, 926, 925, 924, 923, 922, 921, 920, 919
+      ]
+    },
+    "swipe": {
+      "uk": [
+        722, 721, 720, 719, 718, 717, 716, 715, 714, 713, 712, 711, 710, 709,
+        708, 707, 706, 705, 704, 703, 702, 701, 700, 699
+      ],
+      "ru": [
+        722, 721, 720, 719, 718, 717, 716, 715, 714, 713, 712, 711, 710, 709,
+        708, 707, 706, 705, 704, 703, 702, 701, 700, 699
+      ]
+    }
+  },
+  "selections": {
+    "hookah": {
+      "kyiv": {
+        "definition": {
+          "products": [
+            {
+              "id": 619,
+              "name": "KARMA 3.0 Black"
+            },
+            {
+              "id": 900,
+              "name": "Totem Monolit Ultra Premium Set"
+            },
+            {
+              "id": 894,
+              "name": "Totem Monolit Ultra"
+            },
+            {
+              "id": 628,
+              "name": "Karma 0.1 Epoxy White"
+            },
+            {
+              "id": 826,
+              "name": "Totem Idol Full Black"
+            },
+            {
+              "id": 625,
+              "name": "KARMA 3.0 Walnut"
+            },
+            {
+              "id": 896,
+              "name": "Totem Monolit Ultra Wood Cherry"
+            },
+            {
+              "id": 821,
+              "name": "Tiaga Astra Crystal Золотий"
+            },
+            {
+              "id": 649,
+              "name": "Karma 3.0 Brown"
+            },
+            {
+              "id": 652,
+              "name": "Karma 3.0 Mini Black"
+            },
+            {
+              "id": 621,
+              "name": "KARMA 3.0 Clear Walnut"
+            },
+            {
+              "id": 624,
+              "name": "KARMA 3.0 Mini Line Red"
+            },
+            {
+              "id": 636,
+              "name": "Karma 0.0 Black"
+            },
+            {
+              "id": 656,
+              "name": "Karma 3.1 Black"
+            },
+            {
+              "id": 646,
+              "name": "Karma 1.2 Brown"
+            },
+            {
+              "id": 641,
+              "name": "Karma 0.1 Black"
+            },
+            {
+              "id": 664,
+              "name": "Karma 3.3 Yellow"
+            },
+            {
+              "id": 643,
+              "name": "Karma 1.1 Brown"
+            },
+            {
+              "id": 587,
+              "name": "GRAMM Solo Black"
+            },
+            {
+              "id": 929,
+              "name": "Hornet MAX Чорний"
+            },
+            {
+              "id": 940,
+              "name": "Hornet Tube Чорний"
+            }
+          ],
+          "fill": [
+            {
+              "field": "price",
+              "operator": "gte",
+              "value": 5000
+            }
+          ],
+          "fillSort": "expensive"
+        },
+        "listFilters": {
+          "category": {
+            "name": {
+              "eq": "hookah"
+            }
+          },
+          "type": {
+            "slugType": {}
+          }
+        },
+        "resolved": {
+          "uk": [
+            619, 900, 894, 628, 826, 625, 896, 821, 649, 652, 621, 624, 636,
+            656, 646, 641, 664, 643, 587, 929, 940
+          ],
+          "ru": [
+            619, 900, 894, 628, 826, 625, 896, 821, 649, 652, 621, 624, 636,
+            656, 646, 641, 664, 643, 587, 929, 940
+          ]
+        }
+      },
+      "kharkiv": {
+        "definition": {
+          "products": [
+            {
+              "id": 826,
+              "name": "Totem Idol Full Black"
+            },
+            {
+              "id": 597,
+              "name": "Yahya Elegance SS 01 Black"
+            },
+            {
+              "id": 816,
+              "name": "Tiaga Astra Аметист"
+            },
+            {
+              "id": 808,
+              "name": "Tiaga Iris Чорний"
+            },
+            {
+              "id": 194,
+              "name": "GRAMM SOLO Purple (Сріблястий)"
+            },
+            {
+              "id": 788,
+              "name": "Aroma Zulu Чорний"
+            },
+            {
+              "id": 780,
+              "name": "Aroma X-Ray Білий"
+            },
+            {
+              "id": 913,
+              "name": "Hornet Capsule Білий"
+            },
+            {
+              "id": 932,
+              "name": "Hornet Nozzle Black"
+            },
+            {
+              "id": 926,
+              "name": "Hornet M490 Білий"
+            },
+            {
+              "id": 894,
+              "name": "Totem Monolit Ultra"
+            },
+            {
+              "id": 897,
+              "name": "Totem Monolit Ultra Wood Pure"
+            },
+            {
+              "id": 822,
+              "name": "Tiaga Astra Crystal Срібний"
+            },
+            {
+              "id": 220,
+              "name": "Yahya S200 (Чорний)"
+            },
+            {
+              "id": 918,
+              "name": "Hornet ECO 01"
+            },
+            {
+              "id": 610,
+              "name": "Sunrise Classic Wood Black"
+            },
+            {
+              "id": 723,
+              "name": "Aroma Classic Чорний"
+            },
+            {
+              "id": 805,
+              "name": "Tiaga Бита Чорний"
+            },
+            {
+              "id": 208,
+              "name": "YAHYA SPRAY (Чорний)"
+            },
+            {
+              "id": 654,
+              "name": "Karma 3.1 Green"
+            },
+            {
+              "id": 901,
+              "name": "Hornet A Білий"
+            },
+            {
+              "id": 938,
+              "name": "Hornet Tube Білий"
+            }
+          ],
+          "fill": [
+            {
+              "field": "brand.slug",
+              "operator": "in",
+              "value": ["tiaga", "totem", "yahya", "aroma", "gramm"]
+            }
+          ],
+          "fillSort": "popular"
+        },
+        "listFilters": {
+          "category": {
+            "name": {
+              "eq": "hookah"
+            }
+          },
+          "type": {
+            "slugType": {}
+          }
+        },
+        "resolved": {
+          "uk": [
+            826, 597, 816, 808, 194, 788, 780, 913, 932, 926, 894, 897, 822,
+            220, 918, 610, 723, 805, 208, 654, 901, 938
+          ],
+          "ru": [
+            826, 597, 816, 808, 194, 788, 780, 913, 932, 926, 894, 897, 822,
+            220, 918, 610, 723, 805, 208, 654, 901, 938
+          ]
+        }
+      },
+      "lviv": {
+        "definition": {
+          "products": [
+            {
+              "id": 739,
+              "name": "Aroma Mini Чорний"
+            },
+            {
+              "id": 291,
+              "name": "Gramm ERA Voyager"
+            },
+            {
+              "id": 813,
+              "name": "Tiaga Iris Бузковий"
+            },
+            {
+              "id": 617,
+              "name": "Sunrise Windskull Lite Black"
+            },
+            {
+              "id": 195,
+              "name": "GRAMM SOLO Purple (Чорний)"
+            },
+            {
+              "id": 622,
+              "name": "KARMA 3.0 Clear Brown"
+            },
+            {
+              "id": 299,
+              "name": "Gipsy Фіолетовий"
+            },
+            {
+              "id": 725,
+              "name": "Aroma Mike Сірий"
+            },
+            {
+              "id": 280,
+              "name": "Gramm ECO mini Чорно-Золотий"
+            },
+            {
+              "id": 589,
+              "name": "GRAMM Solo Blue"
+            },
+            {
+              "id": 820,
+              "name": "Tiaga Astra Crystal Фіолетовий"
+            },
+            {
+              "id": 818,
+              "name": "Tiaga Astra Золотий"
+            },
+            {
+              "id": 612,
+              "name": "Sunrise Classic Wood Tesla"
+            },
+            {
+              "id": 900,
+              "name": "Totem Monolit Ultra Premium Set"
+            },
+            {
+              "id": 826,
+              "name": "Totem Idol Full Black"
+            },
+            {
+              "id": 655,
+              "name": "Karma 3.1 Brown"
+            },
+            {
+              "id": 645,
+              "name": "Karma 1.2 White"
+            },
+            {
+              "id": 631,
+              "name": "Karma 0.0 Yellow"
+            },
+            {
+              "id": 781,
+              "name": "Aroma X-Ray Чорний"
+            },
+            {
+              "id": 766,
+              "name": "Aroma Lima Світло-коричневий"
+            },
+            {
+              "id": 770,
+              "name": "Aroma Oscar Синій"
+            },
+            {
+              "id": 807,
+              "name": "Tiaga Бита Червоний"
+            }
+          ],
+          "fill": [
+            {
+              "field": "country",
+              "operator": "eq",
+              "value": "Ukraine"
+            }
+          ],
+          "fillSort": "popular"
+        },
+        "listFilters": {
+          "category": {
+            "name": {
+              "eq": "hookah"
+            }
+          },
+          "type": {
+            "slugType": {}
+          }
+        },
+        "resolved": {
+          "uk": [
+            739, 291, 813, 617, 195, 622, 299, 725, 280, 589, 820, 818, 612,
+            900, 826, 655, 645, 631, 781, 766, 770, 807
+          ],
+          "ru": [
+            739, 291, 813, 617, 195, 622, 299, 725, 280, 589, 820, 818, 612,
+            900, 826, 655, 645, 631, 781, 766, 770, 807
+          ]
+        }
+      },
+      "odesa": {
+        "definition": {
+          "products": [
+            {
+              "id": 216,
+              "name": "Yahya Smoke"
+            },
+            {
+              "id": 190,
+              "name": "GRAMM SOLO (Сріблястий)"
+            },
+            {
+              "id": 225,
+              "name": "Yahya Skull (Червоний)"
+            },
+            {
+              "id": 918,
+              "name": "Hornet ECO 01"
+            },
+            {
+              "id": 619,
+              "name": "KARMA 3.0 Black"
+            },
+            {
+              "id": 900,
+              "name": "Totem Monolit Ultra Premium Set"
+            },
+            {
+              "id": 179,
+              "name": "YAHYA CAPSULE (Блакитний)"
+            },
+            {
+              "id": 213,
+              "name": "Yahya Nozzle (Чорний)"
+            },
+            {
+              "id": 208,
+              "name": "YAHYA SPRAY (Чорний)"
+            },
+            {
+              "id": 204,
+              "name": "YAHYA KERNEL MINI (Чорний)"
+            },
+            {
+              "id": 245,
+              "name": "Yahya Lotus Click Mini (Червоний)"
+            },
+            {
+              "id": 234,
+              "name": "Yahya Stick"
+            },
+            {
+              "id": 187,
+              "name": "YAHYA SKY (Сріблястий)"
+            },
+            {
+              "id": 597,
+              "name": "Yahya Elegance SS 01 Black"
+            },
+            {
+              "id": 914,
+              "name": "Hornet Capsule Червоний"
+            },
+            {
+              "id": 935,
+              "name": "Hornet Trophy Чорний"
+            },
+            {
+              "id": 933,
+              "name": "Hornet SS01"
+            },
+            {
+              "id": 939,
+              "name": "Hornet Tube Червоний"
+            },
+            {
+              "id": 928,
+              "name": "Hornet MAX Червоний"
+            }
+          ],
+          "fill": [
+            {
+              "field": "name",
+              "operator": "notContainsi",
+              "value": "шахта"
+            },
+            {
+              "field": "brand.slug",
+              "operator": "in",
+              "value": ["yahya", "gramm", "karma", "totem"]
+            }
+          ],
+          "fillSort": "popular"
+        },
+        "listFilters": {
+          "category": {
+            "name": {
+              "eq": "hookah"
+            }
+          },
+          "type": {
+            "slugType": {}
+          }
+        },
+        "resolved": {
+          "uk": [
+            216, 190, 225, 918, 619, 900, 179, 213, 208, 204, 245, 234, 187,
+            597, 914, 935, 933, 939, 928
+          ],
+          "ru": [
+            216, 190, 225, 918, 619, 900, 179, 213, 208, 204, 245, 234, 187,
+            597, 914, 935, 933, 939, 928
+          ]
+        }
+      },
+      "dnipro": {
+        "definition": {
+          "products": [
+            {
+              "id": 724,
+              "name": "Aroma Classic Білий"
+            },
+            {
+              "id": 590,
+              "name": "GRAMM Solo Green"
+            },
+            {
+              "id": 809,
+              "name": "Tiaga Iris Бордовий"
+            },
+            {
+              "id": 903,
+              "name": "Hornet A Синій"
+            },
+            {
+              "id": 825,
+              "name": "Totem Idol Burned Cherry"
+            },
+            {
+              "id": 611,
+              "name": "Sunrise Classic Wood Brown"
+            },
+            {
+              "id": 742,
+              "name": "Aroma X-Ray Mini Білий"
+            },
+            {
+              "id": 638,
+              "name": "Karma 0.1 Green"
+            },
+            {
+              "id": 907,
+              "name": "Hornet B Синій"
+            },
+            {
+              "id": 911,
+              "name": "Hornet C Синій"
+            },
+            {
+              "id": 616,
+              "name": "Sunrise Windskull new Green Rock"
+            },
+            {
+              "id": 895,
+              "name": "Totem Monolit Ultra Wood Black"
+            },
+            {
+              "id": 894,
+              "name": "Totem Monolit Ultra"
+            },
+            {
+              "id": 628,
+              "name": "Karma 0.1 Epoxy White"
+            },
+            {
+              "id": 624,
+              "name": "KARMA 3.0 Mini Line Red"
+            },
+            {
+              "id": 755,
+              "name": "Aroma Golf Білий"
+            },
+            {
+              "id": 753,
+              "name": "Aroma Delta Чорний"
+            },
+            {
+              "id": 806,
+              "name": "Tiaga Бита Рожевий"
+            },
+            {
+              "id": 817,
+              "name": "Tiaga Astra Срібний"
+            },
+            {
+              "id": 727,
+              "name": "Aroma Mike Бірюзовий"
+            },
+            {
+              "id": 283,
+              "name": "Gramm ECO mini Світле дерево"
+            },
+            {
+              "id": 787,
+              "name": "Aroma Zulu Коричневий"
+            }
+          ],
+          "fill": [
+            {
+              "field": "name",
+              "operator": "startsWith",
+              "value": "Шахта"
+            }
+          ],
+          "fillSort": "popular"
+        },
+        "listFilters": {
+          "category": {
+            "name": {
+              "eq": "hookah"
+            }
+          },
+          "type": {
+            "slugType": {}
+          }
+        },
+        "resolved": {
+          "uk": [
+            724, 590, 809, 903, 825, 611, 742, 638, 907, 911, 616, 895, 894,
+            628, 624, 755, 753, 806, 817, 727, 283, 787
+          ],
+          "ru": [
+            724, 590, 809, 903, 825, 611, 742, 638, 907, 911, 616, 895, 894,
+            628, 624, 755, 753, 806, 817, 727, 283, 787
+          ]
+        }
+      },
+      "zaporizhzhia": {
+        "definition": {
+          "products": [
+            {
+              "id": 904,
+              "name": "Hornet A Жовтий"
+            },
+            {
+              "id": 614,
+              "name": "Sunrise Windskull new Rock"
+            },
+            {
+              "id": 915,
+              "name": "Hornet Capsule Чорний"
+            },
+            {
+              "id": 216,
+              "name": "Yahya Smoke"
+            },
+            {
+              "id": 819,
+              "name": "Tiaga Astra Crystal Синій"
+            },
+            {
+              "id": 754,
+              "name": "Aroma Delta Білий"
+            },
+            {
+              "id": 191,
+              "name": "GRAMM SOLO (Чорний)"
+            },
+            {
+              "id": 908,
+              "name": "Hornet B Жовтий"
+            },
+            {
+              "id": 912,
+              "name": "Hornet C Жовтий"
+            },
+            {
+              "id": 936,
+              "name": "Hornet Trophy Срібний"
+            },
+            {
+              "id": 930,
+              "name": "Hornet MAX Фіолетовий"
+            },
+            {
+              "id": 667,
+              "name": "Karma 3.3 Brown"
+            },
+            {
+              "id": 178,
+              "name": "YAHYA CAPSULE (Фіолетовий)"
+            },
+            {
+              "id": 900,
+              "name": "Totem Monolit Ultra Premium Set"
+            },
+            {
+              "id": 617,
+              "name": "Sunrise Windskull Lite Black"
+            },
+            {
+              "id": 783,
+              "name": "Aroma Yankee Білий"
+            },
+            {
+              "id": 281,
+              "name": "Gramm ECO mini Чорно-Червоний"
+            },
+            {
+              "id": 810,
+              "name": "Tiaga Iris Сірий"
+            },
+            {
+              "id": 613,
+              "name": "Sunrise Classic Wood White"
+            },
+            {
+              "id": 222,
+              "name": "Yahya Skull (Синій)"
+            }
+          ],
+          "fill": [
+            {
+              "field": "brand.slug",
+              "operator": "in",
+              "value": ["sunrise", "tiaga", "yahya", "gramm", "totem"]
+            }
+          ],
+          "fillSort": "popular"
+        },
+        "listFilters": {
+          "category": {
+            "name": {
+              "eq": "hookah"
+            }
+          },
+          "type": {
+            "slugType": {}
+          }
+        },
+        "resolved": {
+          "uk": [
+            904, 614, 915, 216, 819, 754, 191, 908, 912, 936, 930, 667, 178,
+            900, 617, 783, 281, 810, 613, 222
+          ],
+          "ru": [
+            904, 614, 915, 216, 819, 754, 191, 908, 912, 936, 930, 667, 178,
+            900, 617, 783, 281, 810, 613, 222
+          ]
+        }
+      },
+      "vinnytsia": {
+        "definition": {
+          "products": [
+            {
+              "id": 915,
+              "name": "Hornet Capsule Чорний"
+            },
+            {
+              "id": 222,
+              "name": "Yahya Skull (Синій)"
+            },
+            {
+              "id": 739,
+              "name": "Aroma Mini Чорний"
+            },
+            {
+              "id": 245,
+              "name": "Yahya Lotus Click Mini (Червоний)"
+            },
+            {
+              "id": 172,
+              "name": "YAHYA CAPSULE (Червоний)"
+            },
+            {
+              "id": 751,
+              "name": "Aroma Charlie Mini Білий"
+            },
+            {
+              "id": 918,
+              "name": "Hornet ECO 01"
+            },
+            {
+              "id": 288,
+              "name": "Gramm ERA Alien"
+            },
+            {
+              "id": 784,
+              "name": "Aroma Yankee Mini Чорний"
+            },
+            {
+              "id": 741,
+              "name": "Aroma X-Ray Mini Чорний"
+            },
+            {
+              "id": 917,
+              "name": "Hornet Capsule Синій"
+            },
+            {
+              "id": 225,
+              "name": "Yahya Skull (Червоний)"
+            },
+            {
+              "id": 740,
+              "name": "Aroma Mini Білий"
+            },
+            {
+              "id": 244,
+              "name": "Yahya Lotus Click Mini (Синій)"
+            },
+            {
+              "id": 179,
+              "name": "YAHYA CAPSULE (Блакитний)"
+            },
+            {
+              "id": 752,
+              "name": "Aroma Charlie Mini Чорний"
+            },
+            {
+              "id": 785,
+              "name": "Aroma Yankee Mini Білий"
+            },
+            {
+              "id": 742,
+              "name": "Aroma X-Ray Mini Білий"
+            },
+            {
+              "id": 290,
+              "name": "Gramm ERA Dead Space"
+            },
+            {
+              "id": 938,
+              "name": "Hornet Tube Білий"
+            },
+            {
+              "id": 934,
+              "name": "Hornet Tower mini"
+            }
+          ],
+          "fill": [
+            {
+              "field": "currentProduct.hookah.height",
+              "operator": "eq",
+              "value": "to30"
+            }
+          ],
+          "fillSort": "popular"
+        },
+        "listFilters": {
+          "category": {
+            "name": {
+              "eq": "hookah"
+            }
+          },
+          "type": {
+            "slugType": {}
+          }
+        },
+        "resolved": {
+          "uk": [
+            915, 222, 739, 245, 172, 751, 918, 288, 784, 741, 917, 225, 740,
+            244, 179, 752, 785, 742, 290, 938, 934
+          ],
+          "ru": [
+            915, 222, 739, 245, 172, 751, 918, 288, 784, 741, 917, 225, 740,
+            244, 179, 752, 785, 742, 290, 938, 934
+          ]
+        }
+      },
+      "zhytomyr": {
+        "definition": {
+          "products": [
+            {
+              "id": 904,
+              "name": "Hornet A Жовтий"
+            },
+            {
+              "id": 820,
+              "name": "Tiaga Astra Crystal Фіолетовий"
+            },
+            {
+              "id": 906,
+              "name": "Hornet B Червоний"
+            },
+            {
+              "id": 616,
+              "name": "Sunrise Windskull new Green Rock"
+            },
+            {
+              "id": 813,
+              "name": "Tiaga Iris Бузковий"
+            },
+            {
+              "id": 911,
+              "name": "Hornet C Синій"
+            },
+            {
+              "id": 289,
+              "name": "Gramm ERA Andromeda"
+            },
+            {
+              "id": 631,
+              "name": "Karma 0.0 Yellow"
+            },
+            {
+              "id": 809,
+              "name": "Tiaga Iris Бордовий"
+            },
+            {
+              "id": 821,
+              "name": "Tiaga Astra Crystal Золотий"
+            },
+            {
+              "id": 903,
+              "name": "Hornet A Синій"
+            },
+            {
+              "id": 617,
+              "name": "Sunrise Windskull Lite Black"
+            },
+            {
+              "id": 590,
+              "name": "GRAMM Solo Green"
+            },
+            {
+              "id": 633,
+              "name": "Karma 0.0 Green"
+            },
+            {
+              "id": 905,
+              "name": "Hornet B Білий"
+            },
+            {
+              "id": 814,
+              "name": "Tiaga Iris Зелений"
+            },
+            {
+              "id": 291,
+              "name": "Gramm ERA Voyager"
+            },
+            {
+              "id": 912,
+              "name": "Hornet C Жовтий"
+            },
+            {
+              "id": 916,
+              "name": "Hornet Capsule Фіолетовий"
+            },
+            {
+              "id": 819,
+              "name": "Tiaga Astra Crystal Синій"
+            },
+            {
+              "id": 589,
+              "name": "GRAMM Solo Blue"
+            },
+            {
+              "id": 812,
+              "name": "Tiaga Iris Рожевий"
+            },
+            {
+              "id": 914,
+              "name": "Hornet Capsule Червоний"
+            },
+            {
+              "id": 924,
+              "name": "Hornet Flash Жовтий"
+            }
+          ],
+          "fill": [
+            {
+              "field": "name",
+              "operator": "startsWith",
+              "value": "Шахта"
+            },
+            {
+              "field": "brand.slug",
+              "operator": "in",
+              "value": ["tiaga", "sunrise", "gramm", "karma"]
+            }
+          ],
+          "fillSort": "new"
+        },
+        "listFilters": {
+          "category": {
+            "name": {
+              "eq": "hookah"
+            }
+          },
+          "type": {
+            "slugType": {}
+          }
+        },
+        "resolved": {
+          "uk": [
+            904, 820, 906, 616, 813, 911, 289, 631, 809, 821, 903, 617, 590,
+            633, 905, 814, 291, 912, 916, 819, 589, 812, 914, 924
+          ],
+          "ru": [
+            904, 820, 906, 616, 813, 911, 289, 631, 809, 821, 903, 617, 590,
+            633, 905, 814, 291, 912, 916, 819, 589, 812, 914, 924
+          ]
+        }
+      },
+      "khmelnytskyi": {
+        "definition": {
+          "products": [
+            {
+              "id": 900,
+              "name": "Totem Monolit Ultra Premium Set"
+            },
+            {
+              "id": 625,
+              "name": "KARMA 3.0 Walnut"
+            },
+            {
+              "id": 225,
+              "name": "Yahya Skull (Червоний)"
+            },
+            {
+              "id": 726,
+              "name": "Aroma Mike Золотий"
+            },
+            {
+              "id": 816,
+              "name": "Tiaga Astra Аметист"
+            },
+            {
+              "id": 646,
+              "name": "Karma 1.2 Brown"
+            },
+            {
+              "id": 651,
+              "name": "Karma 3.0 Mini Walnut"
+            },
+            {
+              "id": 724,
+              "name": "Aroma Classic Білий"
+            },
+            {
+              "id": 293,
+              "name": "Gramm ERA Big Bang"
+            },
+            {
+              "id": 894,
+              "name": "Totem Monolit Ultra"
+            },
+            {
+              "id": 808,
+              "name": "Tiaga Iris Чорний"
+            },
+            {
+              "id": 220,
+              "name": "Yahya S200 (Чорний)"
+            },
+            {
+              "id": 822,
+              "name": "Tiaga Astra Crystal Срібний"
+            },
+            {
+              "id": 645,
+              "name": "Karma 1.2 White"
+            },
+            {
+              "id": 177,
+              "name": "YAHYA CAPSULE (Білий)"
+            },
+            {
+              "id": 727,
+              "name": "Aroma Mike Бірюзовий"
+            },
+            {
+              "id": 818,
+              "name": "Tiaga Astra Золотий"
+            },
+            {
+              "id": 191,
+              "name": "GRAMM SOLO (Чорний)"
+            },
+            {
+              "id": 754,
+              "name": "Aroma Delta Білий"
+            },
+            {
+              "id": 756,
+              "name": "Aroma Golf Чорний"
+            },
+            {
+              "id": 937,
+              "name": "Hornet Trophy Золотий"
+            }
+          ],
+          "fill": [
+            {
+              "field": "price",
+              "operator": "gte",
+              "value": 2300
+            },
+            {
+              "field": "brand.slug",
+              "operator": "in",
+              "value": ["aroma", "karma", "tiaga", "totem", "gramm"]
+            }
+          ],
+          "fillSort": "popular"
+        },
+        "listFilters": {
+          "category": {
+            "name": {
+              "eq": "hookah"
+            }
+          },
+          "type": {
+            "slugType": {}
+          }
+        },
+        "resolved": {
+          "uk": [
+            900, 625, 225, 726, 816, 646, 651, 724, 293, 894, 808, 220, 822,
+            645, 177, 727, 818, 191, 754, 756, 937
+          ],
+          "ru": [
+            900, 625, 225, 726, 816, 646, 651, 724, 293, 894, 808, 220, 822,
+            645, 177, 727, 818, 191, 754, 756, 937
+          ]
+        }
+      },
+      "poltava": {
+        "definition": {
+          "products": [
+            {
+              "id": 204,
+              "name": "YAHYA KERNEL MINI (Чорний)"
+            },
+            {
+              "id": 187,
+              "name": "YAHYA SKY (Сріблястий)"
+            },
+            {
+              "id": 918,
+              "name": "Hornet ECO 01"
+            },
+            {
+              "id": 234,
+              "name": "Yahya Stick"
+            },
+            {
+              "id": 194,
+              "name": "GRAMM SOLO Purple (Сріблястий)"
+            },
+            {
+              "id": 216,
+              "name": "Yahya Smoke"
+            },
+            {
+              "id": 220,
+              "name": "Yahya S200 (Чорний)"
+            },
+            {
+              "id": 227,
+              "name": "Yahya Snake"
+            },
+            {
+              "id": 925,
+              "name": "Hornet Futr"
+            },
+            {
+              "id": 931,
+              "name": "Hornet MAX Зелений"
+            },
+            {
+              "id": 936,
+              "name": "Hornet Trophy Срібний"
+            },
+            {
+              "id": 195,
+              "name": "GRAMM SOLO Purple (Чорний)"
+            },
+            {
+              "id": 248,
+              "name": "YAHYA Minimal (Синій)"
+            },
+            {
+              "id": 900,
+              "name": "Totem Monolit Ultra Premium Set"
+            },
+            {
+              "id": 222,
+              "name": "Yahya Skull (Синій)"
+            },
+            {
+              "id": 244,
+              "name": "Yahya Lotus Click Mini (Синій)"
+            }
+          ],
+          "fill": [
+            {
+              "field": "name",
+              "operator": "notContainsi",
+              "value": "шахта"
+            },
+            {
+              "field": "price",
+              "operator": "lte",
+              "value": 3000
+            },
+            {
+              "field": "brand.slug",
+              "operator": "in",
+              "value": ["yahya", "gramm"]
+            }
+          ],
+          "fillSort": "popular"
+        },
+        "listFilters": {
+          "category": {
+            "name": {
+              "eq": "hookah"
+            }
+          },
+          "type": {
+            "slugType": {}
+          }
+        },
+        "resolved": {
+          "uk": [
+            204, 187, 918, 234, 194, 216, 220, 227, 925, 931, 936, 195, 248,
+            900, 222, 244
+          ],
+          "ru": [
+            204, 187, 918, 234, 194, 216, 220, 227, 925, 931, 936, 195, 248,
+            900, 222, 244
+          ]
+        }
+      },
+      "cherkasy": {
+        "definition": {
+          "products": [
+            {
+              "id": 636,
+              "name": "Karma 0.0 Black"
+            },
+            {
+              "id": 619,
+              "name": "KARMA 3.0 Black"
+            },
+            {
+              "id": 208,
+              "name": "YAHYA SPRAY (Чорний)"
+            },
+            {
+              "id": 643,
+              "name": "Karma 1.1 Brown"
+            },
+            {
+              "id": 787,
+              "name": "Aroma Zulu Коричневий"
+            },
+            {
+              "id": 655,
+              "name": "Karma 3.1 Brown"
+            },
+            {
+              "id": 900,
+              "name": "Totem Monolit Ultra Premium Set"
+            },
+            {
+              "id": 649,
+              "name": "Karma 3.0 Brown"
+            },
+            {
+              "id": 942,
+              "name": "Hornet Wing"
+            },
+            {
+              "id": 933,
+              "name": "Hornet SS01"
+            },
+            {
+              "id": 597,
+              "name": "Yahya Elegance SS 01 Black"
+            },
+            {
+              "id": 738,
+              "name": "Aroma Zulu 2.0 Чорний"
+            },
+            {
+              "id": 642,
+              "name": "Karma 1.1 White"
+            },
+            {
+              "id": 662,
+              "name": "Karma 3.2 Yellow"
+            },
+            {
+              "id": 667,
+              "name": "Karma 3.3 Brown"
+            },
+            {
+              "id": 621,
+              "name": "KARMA 3.0 Clear Walnut"
+            },
+            {
+              "id": 647,
+              "name": "Karma 1.2 Black"
+            },
+            {
+              "id": 790,
+              "name": "Aroma Zulu Чорно-червоний"
+            },
+            {
+              "id": 657,
+              "name": "Karma 3.1 Yellow"
+            },
+            {
+              "id": 665,
+              "name": "Karma 3.3 Red"
+            }
+          ],
+          "fill": [
+            {
+              "field": "currentProduct.hookah.height",
+              "operator": "eq",
+              "value": "from55"
+            },
+            {
+              "field": "brand.slug",
+              "operator": "in",
+              "value": ["karma", "aroma", "yahya", "totem"]
+            }
+          ],
+          "fillSort": "popular"
+        },
+        "listFilters": {
+          "category": {
+            "name": {
+              "eq": "hookah"
+            }
+          },
+          "type": {
+            "slugType": {}
+          }
+        },
+        "resolved": {
+          "uk": [
+            636, 619, 208, 643, 787, 655, 900, 649, 942, 933, 597, 738, 642,
+            662, 667, 621, 647, 790, 657, 665
+          ],
+          "ru": [
+            636, 619, 208, 643, 787, 655, 900, 649, 942, 933, 597, 738, 642,
+            662, 667, 621, 647, 790, 657, 665
+          ]
+        }
+      },
+      "rivne": {
+        "definition": {
+          "products": [
+            {
+              "id": 778,
+              "name": "Aroma Tango Світло-коричневий"
+            },
+            {
+              "id": 805,
+              "name": "Tiaga Бита Чорний"
+            },
+            {
+              "id": 611,
+              "name": "Sunrise Classic Wood Brown"
+            },
+            {
+              "id": 897,
+              "name": "Totem Monolit Ultra Wood Pure"
+            },
+            {
+              "id": 640,
+              "name": "Karma 0.1 Brown"
+            },
+            {
+              "id": 283,
+              "name": "Gramm ECO mini Світле дерево"
+            },
+            {
+              "id": 762,
+              "name": "Aroma Lima Темно-коричневий"
+            },
+            {
+              "id": 825,
+              "name": "Totem Idol Burned Cherry"
+            },
+            {
+              "id": 746,
+              "name": "Aroma Bravo Синій"
+            },
+            {
+              "id": 772,
+              "name": "Aroma Oscar Світло-коричневий"
+            },
+            {
+              "id": 791,
+              "name": "Aroma Zulu Чорно-жовтий"
+            },
+            {
+              "id": 635,
+              "name": "Karma 0.0 Blue"
+            },
+            {
+              "id": 613,
+              "name": "Sunrise Classic Wood White"
+            },
+            {
+              "id": 806,
+              "name": "Tiaga Бита Рожевий"
+            },
+            {
+              "id": 896,
+              "name": "Totem Monolit Ultra Wood Cherry"
+            },
+            {
+              "id": 622,
+              "name": "KARMA 3.0 Clear Brown"
+            },
+            {
+              "id": 779,
+              "name": "Aroma Tango Білий"
+            },
+            {
+              "id": 826,
+              "name": "Totem Idol Full Black"
+            },
+            {
+              "id": 654,
+              "name": "Karma 3.1 Green"
+            },
+            {
+              "id": 767,
+              "name": "Aroma Lima Червоний"
+            },
+            {
+              "id": 280,
+              "name": "Gramm ECO mini Чорно-Золотий"
+            },
+            {
+              "id": 747,
+              "name": "Aroma Bravo Темно-коричневий"
+            },
+            {
+              "id": 770,
+              "name": "Aroma Oscar Синій"
+            },
+            {
+              "id": 628,
+              "name": "Karma 0.1 Epoxy White"
+            }
+          ],
+          "fill": [
+            {
+              "field": "currentProduct.hookah.material",
+              "operator": "containsi",
+              "value": "wood"
+            }
+          ],
+          "fillSort": "popular"
+        },
+        "listFilters": {
+          "category": {
+            "name": {
+              "eq": "hookah"
+            }
+          },
+          "type": {
+            "slugType": {}
+          }
+        },
+        "resolved": {
+          "uk": [
+            778, 805, 611, 897, 640, 283, 762, 825, 746, 772, 791, 635, 613,
+            806, 896, 622, 779, 826, 654, 767, 280, 747, 770, 628
+          ],
+          "ru": [
+            778, 805, 611, 897, 640, 283, 762, 825, 746, 772, 791, 635, 613,
+            806, 896, 622, 779, 826, 654, 767, 280, 747, 770, 628
+          ]
+        }
+      }
+    },
+    "swipe": {
+      "kyiv": {
+        "definition": {
+          "products": [
+            {
+              "id": 1367,
+              "name": "Bubble Gum 250 g"
+            },
+            {
+              "id": 1401,
+              "name": "Lollipops 250 g"
+            },
+            {
+              "id": 1356,
+              "name": "Banana Jelly 250 g"
+            },
+            {
+              "id": 1395,
+              "name": "Morning Flakes 250 g"
+            },
+            {
+              "id": 156,
+              "name": "Bubble Gum 50 g"
+            },
+            {
+              "id": 158,
+              "name": "Lollipops 50 g"
+            },
+            {
+              "id": 127,
+              "name": "Banana Jelly 50 g"
+            },
+            {
+              "id": 133,
+              "name": "Morning Flakes 50 g"
+            },
+            {
+              "id": 679,
+              "name": "Bubble Gum 100 g"
+            },
+            {
+              "id": 692,
+              "name": "Lollipops 100 g"
+            },
+            {
+              "id": 676,
+              "name": "Banana Jelly 100 g"
+            },
+            {
+              "id": 698,
+              "name": "Morning Flakes 100 g"
+            }
+          ]
+        },
+        "listFilters": {
+          "category": {
+            "name": {
+              "eq": "tobacco"
+            }
+          },
+          "type": {
+            "slugType": {}
+          },
+          "brand": {
+            "slug": {
+              "eq": "swipe"
+            }
+          }
+        },
+        "resolved": {
+          "uk": [
+            1367, 1401, 1356, 1395, 156, 158, 127, 133, 679, 692, 676, 698
+          ],
+          "ru": [1367, 1401, 1356, 1395, 156, 158, 127, 133, 679, 692, 676, 698]
+        }
+      },
+      "kharkiv": {
+        "definition": {
+          "products": [
+            {
+              "id": 138,
+              "name": "Strawberry 50 g"
+            },
+            {
+              "id": 711,
+              "name": "Strawberry 100 g"
+            },
+            {
+              "id": 1393,
+              "name": "Strawberry 250 g"
+            },
+            {
+              "id": 163,
+              "name": "Pink Lemonade 50 g"
+            },
+            {
+              "id": 706,
+              "name": "Pink Lemonade 100 g"
+            },
+            {
+              "id": 1397,
+              "name": "Pink Lemonade 250 g"
+            },
+            {
+              "id": 128,
+              "name": "Cherry Splash 50 g"
+            },
+            {
+              "id": 670,
+              "name": "Cherry Splash 100 g"
+            },
+            {
+              "id": 1359,
+              "name": "Cherry Splash 250 g"
+            },
+            {
+              "id": 131,
+              "name": "Grenade Crush 50 g"
+            },
+            {
+              "id": 685,
+              "name": "Grenade Crush 100 g"
+            },
+            {
+              "id": 1362,
+              "name": "Grenade Crush 250 g"
+            }
+          ]
+        },
+        "listFilters": {
+          "category": {
+            "name": {
+              "eq": "tobacco"
+            }
+          },
+          "type": {
+            "slugType": {}
+          },
+          "brand": {
+            "slug": {
+              "eq": "swipe"
+            }
+          }
+        },
+        "resolved": {
+          "uk": [
+            138, 711, 1393, 163, 706, 1397, 128, 670, 1359, 131, 685, 1362
+          ],
+          "ru": [138, 711, 1393, 163, 706, 1397, 128, 670, 1359, 131, 685, 1362]
+        }
+      },
+      "lviv": {
+        "definition": {
+          "products": [
+            {
+              "id": 1399,
+              "name": "Tiramisu 250 g"
+            },
+            {
+              "id": 1369,
+              "name": "Zhushenka 250 g"
+            },
+            {
+              "id": 1374,
+              "name": "Coconut Shake 250 g"
+            },
+            {
+              "id": 1394,
+              "name": "Strawberry Milkshake 250 g"
+            },
+            {
+              "id": 1411,
+              "name": "Apple Tart 250 g"
+            },
+            {
+              "id": 159,
+              "name": "Tiramisu 50 g"
+            },
+            {
+              "id": 126,
+              "name": "Apple Tart 50 g"
+            },
+            {
+              "id": 716,
+              "name": "Zhushenka 100 g"
+            },
+            {
+              "id": 680,
+              "name": "Coconut Shake 100 g"
+            },
+            {
+              "id": 715,
+              "name": "Strawberry Milkshake 100 g"
+            },
+            {
+              "id": 714,
+              "name": "Tiramisu 100 g"
+            },
+            {
+              "id": 674,
+              "name": "Apple Tart 100 g"
+            }
+          ]
+        },
+        "listFilters": {
+          "category": {
+            "name": {
+              "eq": "tobacco"
+            }
+          },
+          "type": {
+            "slugType": {}
+          },
+          "brand": {
+            "slug": {
+              "eq": "swipe"
+            }
+          }
+        },
+        "resolved": {
+          "uk": [
+            1399, 1369, 1374, 1394, 1411, 159, 126, 716, 680, 715, 714, 674
+          ],
+          "ru": [
+            1399, 1369, 1374, 1394, 1411, 159, 126, 716, 680, 715, 714, 674
+          ]
+        }
+      },
+      "odesa": {
+        "definition": {
+          "products": [
+            {
+              "id": 1373,
+              "name": "Pina Colada 250 g"
+            },
+            {
+              "id": 1386,
+              "name": "Margarita 250 g"
+            },
+            {
+              "id": 1389,
+              "name": "Orangecello 250 g"
+            },
+            {
+              "id": 1392,
+              "name": "Peach Tea 250 g"
+            },
+            {
+              "id": 1376,
+              "name": "Cola 250 g"
+            },
+            {
+              "id": 1397,
+              "name": "Pink Lemonade 250 g"
+            },
+            {
+              "id": 1410,
+              "name": "Apple Punch 250 g"
+            },
+            {
+              "id": 671,
+              "name": "Apple Punch 100 g"
+            },
+            {
+              "id": 335,
+              "name": "Pina Colada 50 g"
+            },
+            {
+              "id": 145,
+              "name": "Margarita 50 g"
+            },
+            {
+              "id": 135,
+              "name": "Orangecello 50 g"
+            },
+            {
+              "id": 151,
+              "name": "Peach Tea 50 g"
+            },
+            {
+              "id": 155,
+              "name": "Cola 50 g"
+            },
+            {
+              "id": 163,
+              "name": "Pink Lemonade 50 g"
+            },
+            {
+              "id": 1387,
+              "name": "Mors 250 g"
+            },
+            {
+              "id": 134,
+              "name": "Mors 50 g"
+            },
+            {
+              "id": 1360,
+              "name": "Grape Juice 250 g"
+            },
+            {
+              "id": 164,
+              "name": "Grape Juice 50 g"
+            }
+          ]
+        },
+        "listFilters": {
+          "category": {
+            "name": {
+              "eq": "tobacco"
+            }
+          },
+          "type": {
+            "slugType": {}
+          },
+          "brand": {
+            "slug": {
+              "eq": "swipe"
+            }
+          }
+        },
+        "resolved": {
+          "uk": [
+            1373, 1386, 1389, 1392, 1376, 1397, 1410, 671, 335, 145, 135, 151,
+            155, 163, 1387, 134, 1360, 164
+          ],
+          "ru": [
+            1373, 1386, 1389, 1392, 1376, 1397, 1410, 671, 335, 145, 135, 151,
+            155, 163, 1387, 134, 1360, 164
+          ]
+        }
+      },
+      "dnipro": {
+        "definition": {
+          "products": [
+            {
+              "id": 1375,
+              "name": "Cinnamon 250 g"
+            },
+            {
+              "id": 1364,
+              "name": "Pumpkin Pie 250 g"
+            },
+            {
+              "id": 1404,
+              "name": "Easy Needles 250 g"
+            },
+            {
+              "id": 1378,
+              "name": "Lemongrass 250 g"
+            },
+            {
+              "id": 1365,
+              "name": "Energy 250 g"
+            },
+            {
+              "id": 681,
+              "name": "Cinnamon 100 g"
+            },
+            {
+              "id": 722,
+              "name": "Pumpkin Pie 100 g"
+            },
+            {
+              "id": 710,
+              "name": "Energy 100 g"
+            },
+            {
+              "id": 129,
+              "name": "Easy Needles 50 g"
+            },
+            {
+              "id": 143,
+              "name": "Lemongrass 50 g"
+            },
+            {
+              "id": 683,
+              "name": "Easy Needles 100 g"
+            },
+            {
+              "id": 690,
+              "name": "Lemongrass 100 g"
+            },
+            {
+              "id": 669,
+              "name": "Cola 100 g"
+            }
+          ]
+        },
+        "listFilters": {
+          "category": {
+            "name": {
+              "eq": "tobacco"
+            }
+          },
+          "type": {
+            "slugType": {}
+          },
+          "brand": {
+            "slug": {
+              "eq": "swipe"
+            }
+          }
+        },
+        "resolved": {
+          "uk": [
+            1375, 1364, 1404, 1378, 1365, 681, 722, 710, 129, 143, 683, 690, 669
+          ],
+          "ru": [
+            1375, 1364, 1404, 1378, 1365, 681, 722, 710, 129, 143, 683, 690, 669
+          ]
+        }
+      },
+      "zaporizhzhia": {
+        "definition": {
+          "products": [
+            {
+              "id": 1405,
+              "name": "Frost Boost 250 g"
+            },
+            {
+              "id": 1380,
+              "name": "Mint 250 g"
+            },
+            {
+              "id": 1382,
+              "name": "Mango Orange Mint 250 g"
+            },
+            {
+              "id": 1414,
+              "name": "Berry Splash 250 g"
+            },
+            {
+              "id": 1404,
+              "name": "Easy Needles 250 g"
+            },
+            {
+              "id": 684,
+              "name": "Frost Boost 100 g"
+            },
+            {
+              "id": 162,
+              "name": "Mint 50 g"
+            },
+            {
+              "id": 139,
+              "name": "Berry Splash 50 g"
+            },
+            {
+              "id": 717,
+              "name": "Mint 100 g"
+            },
+            {
+              "id": 161,
+              "name": "Mango Orange Mint 50 g"
+            },
+            {
+              "id": 693,
+              "name": "Mango Orange Mint 100 g"
+            },
+            {
+              "id": 1416,
+              "name": "Berry Sorbet 250 g"
+            }
+          ]
+        },
+        "listFilters": {
+          "category": {
+            "name": {
+              "eq": "tobacco"
+            }
+          },
+          "type": {
+            "slugType": {}
+          },
+          "brand": {
+            "slug": {
+              "eq": "swipe"
+            }
+          }
+        },
+        "resolved": {
+          "uk": [
+            1405, 1380, 1382, 1414, 1404, 684, 162, 139, 717, 161, 693, 1416
+          ],
+          "ru": [
+            1405, 1380, 1382, 1414, 1404, 684, 162, 139, 717, 161, 693, 1416
+          ]
+        }
+      },
+      "vinnytsia": {
+        "definition": {
+          "products": [
+            {
+              "id": 1379,
+              "name": "Lemon 250 g"
+            },
+            {
+              "id": 1377,
+              "name": "Lime Crush 250 g"
+            },
+            {
+              "id": 1362,
+              "name": "Grenade Crush 250 g"
+            },
+            {
+              "id": 1361,
+              "name": "Grape Limeade 250 g"
+            },
+            {
+              "id": 157,
+              "name": "Lime Crush 50 g"
+            },
+            {
+              "id": 131,
+              "name": "Grenade Crush 50 g"
+            },
+            {
+              "id": 142,
+              "name": "Lemon 50 g"
+            },
+            {
+              "id": 130,
+              "name": "Grape Limeade 50 g"
+            },
+            {
+              "id": 688,
+              "name": "Lemon 100 g"
+            },
+            {
+              "id": 691,
+              "name": "Lime Crush 100 g"
+            },
+            {
+              "id": 685,
+              "name": "Grenade Crush 100 g"
+            },
+            {
+              "id": 686,
+              "name": "Grape Limeade 100 g"
+            }
+          ]
+        },
+        "listFilters": {
+          "category": {
+            "name": {
+              "eq": "tobacco"
+            }
+          },
+          "type": {
+            "slugType": {}
+          },
+          "brand": {
+            "slug": {
+              "eq": "swipe"
+            }
+          }
+        },
+        "resolved": {
+          "uk": [
+            1379, 1377, 1362, 1361, 157, 131, 142, 130, 688, 691, 685, 686
+          ],
+          "ru": [1379, 1377, 1362, 1361, 157, 131, 142, 130, 688, 691, 685, 686]
+        }
+      },
+      "zhytomyr": {
+        "definition": {
+          "products": [
+            {
+              "id": 1406,
+              "name": "Blueberry 250 g"
+            },
+            {
+              "id": 1381,
+              "name": "Raspberry 250 g"
+            },
+            {
+              "id": 1398,
+              "name": "Currant 250 g"
+            },
+            {
+              "id": 1393,
+              "name": "Strawberry 250 g"
+            },
+            {
+              "id": 1402,
+              "name": "Pinky Twist 250 g"
+            },
+            {
+              "id": 1415,
+              "name": "Triple Berry Fizz 250 g"
+            },
+            {
+              "id": 141,
+              "name": "Currant 50 g"
+            },
+            {
+              "id": 709,
+              "name": "Pinky Twist 100 g"
+            },
+            {
+              "id": 140,
+              "name": "Blueberry 50 g"
+            },
+            {
+              "id": 137,
+              "name": "Raspberry 50 g"
+            },
+            {
+              "id": 138,
+              "name": "Strawberry 50 g"
+            },
+            {
+              "id": 136,
+              "name": "Pinky Twist 50 g"
+            },
+            {
+              "id": 160,
+              "name": "Triple Berry Fizz 50 g"
+            },
+            {
+              "id": 668,
+              "name": "Blueberry 100 g"
+            },
+            {
+              "id": 720,
+              "name": "Raspberry 100 g"
+            },
+            {
+              "id": 682,
+              "name": "Currant 100 g"
+            },
+            {
+              "id": 711,
+              "name": "Strawberry 100 g"
+            },
+            {
+              "id": 712,
+              "name": "Triple Berry Fizz 100 g"
+            },
+            {
+              "id": 677,
+              "name": "Berry Splash 100 g"
+            }
+          ]
+        },
+        "listFilters": {
+          "category": {
+            "name": {
+              "eq": "tobacco"
+            }
+          },
+          "type": {
+            "slugType": {}
+          },
+          "brand": {
+            "slug": {
+              "eq": "swipe"
+            }
+          }
+        },
+        "resolved": {
+          "uk": [
+            1406, 1381, 1398, 1393, 1402, 1415, 141, 709, 140, 137, 138, 136,
+            160, 668, 720, 682, 711, 712, 677
+          ],
+          "ru": [
+            1406, 1381, 1398, 1393, 1402, 1415, 141, 709, 140, 137, 138, 136,
+            160, 668, 720, 682, 711, 712, 677
+          ]
+        }
+      },
+      "khmelnytskyi": {
+        "definition": {
+          "products": [
+            {
+              "id": 162,
+              "name": "Mint 50 g"
+            },
+            {
+              "id": 156,
+              "name": "Bubble Gum 50 g"
+            },
+            {
+              "id": 153,
+              "name": "Pineapple Mango 50 g"
+            },
+            {
+              "id": 142,
+              "name": "Lemon 50 g"
+            },
+            {
+              "id": 140,
+              "name": "Blueberry 50 g"
+            },
+            {
+              "id": 150,
+              "name": "Peach 50 g"
+            },
+            {
+              "id": 335,
+              "name": "Pina Colada 50 g"
+            },
+            {
+              "id": 159,
+              "name": "Tiramisu 50 g"
+            },
+            {
+              "id": 143,
+              "name": "Lemongrass 50 g"
+            },
+            {
+              "id": 146,
+              "name": "Melon 50 g"
+            },
+            {
+              "id": 160,
+              "name": "Triple Berry Fizz 50 g"
+            },
+            {
+              "id": 148,
+              "name": "Melon Watermelon 50 g"
+            }
+          ]
+        },
+        "listFilters": {
+          "category": {
+            "name": {
+              "eq": "tobacco"
+            }
+          },
+          "type": {
+            "slugType": {}
+          },
+          "brand": {
+            "slug": {
+              "eq": "swipe"
+            }
+          }
+        },
+        "resolved": {
+          "uk": [162, 156, 153, 142, 140, 150, 335, 159, 143, 146, 160, 148],
+          "ru": [162, 156, 153, 142, 140, 150, 335, 159, 143, 146, 160, 148]
+        }
+      },
+      "poltava": {
+        "definition": {
+          "products": [
+            {
+              "id": 721,
+              "name": "Pear 100 g"
+            },
+            {
+              "id": 1363,
+              "name": "Pear 250 g"
+            },
+            {
+              "id": 687,
+              "name": "Green Apple 100 g"
+            },
+            {
+              "id": 1368,
+              "name": "Green Apple 250 g"
+            },
+            {
+              "id": 702,
+              "name": "Passion Fruit 100 g"
+            },
+            {
+              "id": 1383,
+              "name": "Passion Fruit 250 g"
+            },
+            {
+              "id": 675,
+              "name": "Banana Cherry 100 g"
+            },
+            {
+              "id": 1357,
+              "name": "Banana Cherry 250 g"
+            },
+            {
+              "id": 678,
+              "name": "Berry Sorbet 100 g"
+            },
+            {
+              "id": 1416,
+              "name": "Berry Sorbet 250 g"
+            },
+            {
+              "id": 1410,
+              "name": "Apple Punch 250 g"
+            },
+            {
+              "id": 1375,
+              "name": "Cinnamon 250 g"
+            },
+            {
+              "id": 1374,
+              "name": "Coconut Shake 250 g"
+            },
+            {
+              "id": 1365,
+              "name": "Energy 250 g"
+            },
+            {
+              "id": 1405,
+              "name": "Frost Boost 250 g"
+            },
+            {
+              "id": 1364,
+              "name": "Pumpkin Pie 250 g"
+            },
+            {
+              "id": 1394,
+              "name": "Strawberry Milkshake 250 g"
+            },
+            {
+              "id": 1369,
+              "name": "Zhushenka 250 g"
+            }
+          ]
+        },
+        "listFilters": {
+          "category": {
+            "name": {
+              "eq": "tobacco"
+            }
+          },
+          "type": {
+            "slugType": {}
+          },
+          "brand": {
+            "slug": {
+              "eq": "swipe"
+            }
+          }
+        },
+        "resolved": {
+          "uk": [
+            721, 1363, 687, 1368, 702, 1383, 675, 1357, 678, 1416, 1410, 1375,
+            1374, 1365, 1405, 1364, 1394, 1369
+          ],
+          "ru": [
+            721, 1363, 687, 1368, 702, 1383, 675, 1357, 678, 1416, 1410, 1375,
+            1374, 1365, 1405, 1364, 1394, 1369
+          ]
+        }
+      },
+      "cherkasy": {
+        "definition": {
+          "products": [
+            {
+              "id": 1409,
+              "name": "Melon Blueberry 250 g"
+            },
+            {
+              "id": 1371,
+              "name": "Melon Watermelon 250 g"
+            },
+            {
+              "id": 1358,
+              "name": "Pineapple Mango 250 g"
+            },
+            {
+              "id": 1385,
+              "name": "Passion Orange 250 g"
+            },
+            {
+              "id": 1372,
+              "name": "Watermelon Currant 250 g"
+            },
+            {
+              "id": 154,
+              "name": "Watermelon Currant 50 g"
+            },
+            {
+              "id": 1357,
+              "name": "Banana Cherry 250 g"
+            },
+            {
+              "id": 675,
+              "name": "Banana Cherry 100 g"
+            },
+            {
+              "id": 147,
+              "name": "Melon Blueberry 50 g"
+            },
+            {
+              "id": 148,
+              "name": "Melon Watermelon 50 g"
+            },
+            {
+              "id": 153,
+              "name": "Pineapple Mango 50 g"
+            },
+            {
+              "id": 149,
+              "name": "Passion Orange 50 g"
+            },
+            {
+              "id": 696,
+              "name": "Melon Blueberry 100 g"
+            },
+            {
+              "id": 699,
+              "name": "Melon Watermelon 100 g"
+            },
+            {
+              "id": 718,
+              "name": "Pineapple Mango 100 g"
+            },
+            {
+              "id": 704,
+              "name": "Passion Orange 100 g"
+            },
+            {
+              "id": 713,
+              "name": "Watermelon Currant 100 g"
+            },
+            {
+              "id": 1384,
+              "name": "Mango 250 g"
+            }
+          ]
+        },
+        "listFilters": {
+          "category": {
+            "name": {
+              "eq": "tobacco"
+            }
+          },
+          "type": {
+            "slugType": {}
+          },
+          "brand": {
+            "slug": {
+              "eq": "swipe"
+            }
+          }
+        },
+        "resolved": {
+          "uk": [
+            1409, 1371, 1358, 1385, 1372, 154, 1357, 675, 147, 148, 153, 149,
+            696, 699, 718, 704, 713, 1384
+          ],
+          "ru": [
+            1409, 1371, 1358, 1385, 1372, 154, 1357, 675, 147, 148, 153, 149,
+            696, 699, 718, 704, 713, 1384
+          ]
+        }
+      },
+      "rivne": {
+        "definition": {
+          "products": [
+            {
+              "id": 1384,
+              "name": "Mango 250 g"
+            },
+            {
+              "id": 1390,
+              "name": "Peach 250 g"
+            },
+            {
+              "id": 1366,
+              "name": "Melon 250 g"
+            },
+            {
+              "id": 1355,
+              "name": "Pineapple 250 g"
+            },
+            {
+              "id": 1370,
+              "name": "Kiwi Bloom 250 g"
+            },
+            {
+              "id": 1359,
+              "name": "Cherry Splash 250 g"
+            },
+            {
+              "id": 150,
+              "name": "Peach 50 g"
+            },
+            {
+              "id": 144,
+              "name": "Mango 50 g"
+            },
+            {
+              "id": 146,
+              "name": "Melon 50 g"
+            },
+            {
+              "id": 152,
+              "name": "Pineapple 50 g"
+            },
+            {
+              "id": 132,
+              "name": "Kiwi Bloom 50 g"
+            },
+            {
+              "id": 128,
+              "name": "Cherry Splash 50 g"
+            },
+            {
+              "id": 694,
+              "name": "Mango 100 g"
+            },
+            {
+              "id": 705,
+              "name": "Peach 100 g"
+            },
+            {
+              "id": 697,
+              "name": "Melon 100 g"
+            },
+            {
+              "id": 708,
+              "name": "Pineapple 100 g"
+            },
+            {
+              "id": 689,
+              "name": "Kiwi Bloom 100 g"
+            },
+            {
+              "id": 670,
+              "name": "Cherry Splash 100 g"
+            }
+          ]
+        },
+        "listFilters": {
+          "category": {
+            "name": {
+              "eq": "tobacco"
+            }
+          },
+          "type": {
+            "slugType": {}
+          },
+          "brand": {
+            "slug": {
+              "eq": "swipe"
+            }
+          }
+        },
+        "resolved": {
+          "uk": [
+            1384, 1390, 1366, 1355, 1370, 1359, 150, 144, 146, 152, 132, 128,
+            694, 705, 697, 708, 689, 670
+          ],
+          "ru": [
+            1384, 1390, 1366, 1355, 1370, 1359, 150, 144, 146, 152, 132, 128,
+            694, 705, 697, 708, 689, 670
+          ]
+        }
+      }
+    }
+  }
+}

@@ -1,6 +1,7 @@
 import { getTranslations } from "next-intl/server";
 
 import { CATALOG_CATEGORIES } from "@/utils/catalog/categories";
+import { isUnbranded } from "@/utils/catalog/unbranded";
 import type { Locale } from "@/utils/helpers/requireLocale";
 
 interface BreadcrumbSegment {
@@ -26,9 +27,10 @@ export async function getBreadcrumbProps(
   locale: Locale,
   segments: BreadcrumbSegment[]
 ): Promise<BreadcrumbProps> {
-  const [t, a11y] = await Promise.all([
+  const [t, a11y, unbranded] = await Promise.all([
     getTranslations({ locale, namespace: "Breadcrumb" }),
-    getTranslations({ locale, namespace: "A11y" })
+    getTranslations({ locale, namespace: "A11y" }),
+    getTranslations({ locale, namespace: "Unbranded" })
   ]);
 
   let menu: MenuItem[] = [];
@@ -45,7 +47,9 @@ export async function getBreadcrumbProps(
       const item = menu.find(({ link }) => link === path);
       menu = item?.list ?? [];
       return {
-        name: name ?? item?.name ?? t(slug),
+        name: isUnbranded(slug)
+          ? unbranded("name")
+          : name ?? item?.name ?? t(slug),
         path: `/${locale}${path}`
       };
     })

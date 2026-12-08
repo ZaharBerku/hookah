@@ -5,9 +5,9 @@ import { setImmediate } from "node:timers/promises";
 
 import { createLoader, src } from "./support/load-tsx.mjs";
 
-const LANDING_SLUGS = new Set(
+const LANDING_PATHS = new Set(
   createLoader({})(resolve(src, "utils/catalog/bong.ts")).LANDINGS.map(
-    ({ slug }) => slug
+    ({ type, slug }) => `${type}/${slug}`
   )
 );
 const BASE = "https://hookahstore.com.ua";
@@ -130,7 +130,7 @@ const bongPaths = (entries) =>
 
 const landingPaths = (entries) =>
   bongPaths(entries).filter((path) =>
-    LANDING_SLUGS.has(path.split("/").at(-1))
+    LANDING_PATHS.has(path.split("/").slice(-2).join("/"))
   );
 
 const entryOf = (entries, path) => {
@@ -215,7 +215,7 @@ test("bong pages enter the sitemap with their first product", async (t) => {
   const { sitemap, calls } = withTotals(
     t,
     [...OTHER_PRODUCTS, bong()],
-    async () => ({ types: { bonhy: 1 }, landings: { sklyani: 1 } })
+    async () => ({ types: { bonhy: 1 }, landings: { "bonhy/sklyani": 1 } })
   );
   const entries = await sitemap();
 
@@ -238,7 +238,9 @@ test("a landing is listed only in locales where it has products", async (t) => {
   const { sitemap } = withTotals(t, [bong()], async (locale) => ({
     types: {},
     landings:
-      locale === "uk" ? { sklyani: 1, "do-20-sm": 2 } : { "do-20-sm": 1 }
+      locale === "uk"
+        ? { "bonhy/sklyani": 1, "bonhy/do-20-sm": 2 }
+        : { "bonhy/do-20-sm": 1 }
   }));
   assert.deepEqual(landingPaths(await sitemap()), [
     "/ru/bong/bonhy/do-20-sm",
@@ -250,7 +252,7 @@ test("a landing is listed only in locales where it has products", async (t) => {
 test("a landing with products only in ru is listed only in ru", async (t) => {
   const { sitemap } = withTotals(t, [bong()], async (locale) => ({
     types: {},
-    landings: locale === "ru" ? { sklyani: 1 } : {}
+    landings: locale === "ru" ? { "bonhy/sklyani": 1 } : {}
   }));
   assert.deepEqual(landingPaths(await sitemap()), ["/ru/bong/bonhy/sklyani"]);
 });
@@ -274,7 +276,10 @@ test("a later bong change moves the hub, type, brand and landing dates", async (
         updatedAt: "2026-07-01T10:00:00.000Z"
       })
     ],
-    async () => ({ types: {}, landings: { sklyani: 2, "do-20-sm": 1 } })
+    async () => ({
+      types: {},
+      landings: { "bonhy/sklyani": 2, "bonhy/do-20-sm": 1 }
+    })
   );
   const entries = await sitemap();
   const dateOf = (path) => entryOf(entries, path).lastModified?.toISOString();
@@ -287,11 +292,29 @@ test("a later bong change moves the hub, type, brand and landing dates", async (
   assert.equal(dateOf("/uk/bong"), "2026-07-01T10:00:00.000Z");
 });
 
+test("pipe landings are counted apart from the bong landings of the same slug", async (t) => {
+  const pipe = product({
+    id: "20-pipe",
+    category: "bong",
+    type: "trubky",
+    brand: "storm-hookah",
+    updatedAt: "2026-04-01T10:00:00.000Z"
+  });
+  const { sitemap } = withTotals(t, [bong(), pipe], async () => ({
+    types: {},
+    landings: { "trubky/sklyani": 1, "trubky/derevyani": 0 }
+  }));
+  assert.deepEqual(landingPaths(await sitemap()), [
+    "/ru/bong/trubky/sklyani",
+    "/uk/bong/trubky/sklyani"
+  ]);
+});
+
 test("a landing date follows a later change of its type", async (t) => {
   const { sitemap } = withTotals(
     t,
     [bong({ typeUpdatedAt: "2026-08-01T10:00:00.000Z" })],
-    async () => ({ types: {}, landings: { sklyani: 1 } })
+    async () => ({ types: {}, landings: { "bonhy/sklyani": 1 } })
   );
   assert.equal(
     entryOf(
@@ -305,11 +328,11 @@ test("a landing date follows a later change of its type", async (t) => {
 const totalsData = (landings) =>
   Object.fromEntries(
     [
-      ...Array.from({ length: 6 }, (_, index) => `t${index}`),
-      ...Array.from({ length: 8 }, (_, index) => `l${index}`)
+      ...Array.from({ length: 7 }, (_, index) => `t${index}`),
+      ...Array.from({ length: 10 }, (_, index) => `l${index}`)
     ].map((alias, index) => [
       alias,
-      { meta: { pagination: { total: landings[index - 6] ?? 0 } } }
+      { meta: { pagination: { total: landings[index - 7] ?? 0 } } }
     ])
   );
 

@@ -34,54 +34,100 @@ const networkRejection = (statusCode, code) =>
     })
   });
 
-test("the landing registry lists eight bong landings in group order", () => {
+test("the landing registry lists the bong and pipe landings in group order", () => {
   const { BONG_TYPES, LANDING_GROUPS, LANDINGS } = loadSource(
     "utils/catalog/bong.ts"
   );
   assert.deepEqual(
     [...BONG_TYPES],
-    ["bonhy", "hryndery", "trubky", "shlify", "sitky", "papir-ta-konusy"]
+    [
+      "bonhy",
+      "hryndery",
+      "trubky",
+      "shlify",
+      "sitky",
+      "papir-ta-konusy",
+      "vaporaizery"
+    ]
   );
   assert.deepEqual([...LANDING_GROUPS], ["material", "height", "percolator"]);
   assert.deepEqual(
-    LANDINGS.map(({ slug, group, filter }) => [
-      slug,
+    LANDINGS.map(({ type, slug, group, filter }) => [
+      `${type}/${slug}`,
       group,
       filter.field,
       filter.operator,
       filter.value
     ]),
     [
-      ["sklyani", "material", "currentProduct.bong.material", "eq", "glass"],
-      ["akrylovi", "material", "currentProduct.bong.material", "eq", "acrylic"],
       [
-        "sylikonovi",
+        "bonhy/sklyani",
+        "material",
+        "currentProduct.bong.material",
+        "eq",
+        "glass"
+      ],
+      [
+        "bonhy/akrylovi",
+        "material",
+        "currentProduct.bong.material",
+        "eq",
+        "acrylic"
+      ],
+      [
+        "bonhy/sylikonovi",
         "material",
         "currentProduct.bong.material",
         "eq",
         "silicone"
       ],
       [
-        "keramichni",
+        "bonhy/keramichni",
         "material",
         "currentProduct.bong.material",
         "eq",
         "ceramics"
       ],
-      ["do-20-sm", "height", "currentProduct.bong.height", "eq", "to20"],
-      ["21-35-sm", "height", "currentProduct.bong.height", "eq", "from21to35"],
-      ["vid-36-sm", "height", "currentProduct.bong.height", "eq", "from36"],
+      ["bonhy/do-20-sm", "height", "currentProduct.bong.height", "eq", "to20"],
       [
-        "z-perkolyatorom",
+        "bonhy/21-35-sm",
+        "height",
+        "currentProduct.bong.height",
+        "eq",
+        "from21to35"
+      ],
+      [
+        "bonhy/vid-36-sm",
+        "height",
+        "currentProduct.bong.height",
+        "eq",
+        "from36"
+      ],
+      [
+        "bonhy/z-perkolyatorom",
         "percolator",
         "currentProduct.bong.percolator",
         "eq",
         true
+      ],
+      [
+        "trubky/sklyani",
+        "material",
+        "currentProduct.bong.material",
+        "eq",
+        "glass"
+      ],
+      [
+        "trubky/derevyani",
+        "material",
+        "currentProduct.bong.material",
+        "eq",
+        "wood"
       ]
     ]
   );
-  assert.equal(new Set(LANDINGS.map(({ slug }) => slug)).size, 8);
-  assert.ok(LANDINGS.every(({ type }) => type === "bonhy"));
+  const { landingKey } = loadSource("utils/catalog/bong.ts");
+  assert.equal(new Set(LANDINGS.map(landingKey)).size, 10);
 });
 
 test("landings are found only under their own type", () => {
@@ -90,10 +136,20 @@ test("landings are found only under their own type", () => {
   );
   assert.deepEqual(landingOf("bonhy", "sklyani").filter, GLASS);
   assert.equal(landingOf("hryndery", "sklyani"), undefined);
+  assert.deepEqual(landingOf("trubky", "sklyani").filter, GLASS);
+  assert.equal(landingOf("trubky", "derevyani").filter.value, "wood");
+  assert.equal(landingOf("bonhy", "derevyani"), undefined);
   assert.equal(landingOf("bonhy", "toString"), undefined);
   assert.equal(landingOf("bonhy", "unknown"), undefined);
-  assert.deepEqual(landingsOf("bonhy"), LANDINGS);
-  assert.deepEqual(landingsOf("trubky"), []);
+  assert.deepEqual(
+    landingsOf("bonhy"),
+    LANDINGS.filter(({ type }) => type === "bonhy")
+  );
+  assert.deepEqual(
+    landingsOf("trubky").map(({ slug }) => slug),
+    ["sklyani", "derevyani"]
+  );
+  assert.deepEqual(landingsOf("hryndery"), []);
 });
 
 test("URL filters cannot override the landing filter", () => {

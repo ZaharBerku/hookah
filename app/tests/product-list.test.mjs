@@ -143,7 +143,8 @@ test(
         "z-perkolyatorom",
         "do-20-sm",
         "21-35-sm",
-        "vid-36-sm"
+        "vid-36-sm",
+        "derevyani"
       ].map((landing) => `bong/[type]/${landing}`),
       "new-products",
       "discount-products",

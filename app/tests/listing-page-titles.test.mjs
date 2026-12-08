@@ -267,7 +267,7 @@ test("bong hub, type and landing texts fit page 2–99", async () => {
           node.Metadata.description
         ]);
     }
-    assert.equal(texts.length, 2 + 6 + 8);
+    assert.equal(texts.length, 2 + 7 + 10);
     for (const [key, title, description] of texts) {
       for (let page = 2; page <= 99; page++) {
         const result = await listPageText(

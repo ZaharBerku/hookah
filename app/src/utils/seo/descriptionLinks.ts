@@ -127,7 +127,14 @@ export const DESCRIPTION_LINK_TYPES: Record<
   },
   bong: {
     bonhy: { uk: [noun("бонг", UK_MASC)], ru: [noun("бонг", RU_MASC)] },
-    hryndery: { uk: [noun("гриндер", UK_MASC)], ru: [noun("гриндер", RU_MASC)] }
+    hryndery: {
+      uk: [noun("гриндер", UK_MASC)],
+      ru: [noun("гриндер", RU_MASC)]
+    },
+    vaporaizery: {
+      uk: [noun("вапорайзер", UK_MASC)],
+      ru: [noun("вапорайзер", RU_MASC)]
+    }
   }
 };
 

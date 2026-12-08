@@ -781,3 +781,27 @@ test("city landings enter the sitemap only with products and texts in that local
     }
   }
 });
+
+test("the sitemap skips landing totals when no product sits under a landing section", async (t) => {
+  withBase(t);
+  let totalsRequested = false;
+  const sitemap = createLoader({
+    "@/lib/sitemapSnapshot": { readSitemap: (generate) => generate() },
+    "@/utils/seo/articleSitemap": { loadArticleSitemap: async () => [] },
+    "@/lib/catalogProducts": {
+      fetchSitemapProducts: async () => ({
+        uk: [product("3-darkside-mint", "tobacco", "darkside")],
+        ru: []
+      })
+    },
+    "@/lib/landingTotals": {
+      fetchLandingTotals: async () => {
+        totalsRequested = true;
+        return {};
+      }
+    }
+  })(resolve(src, "app/sitemap.ts")).default;
+  const urls = (await sitemap()).map(({ url }) => url);
+  assert.equal(totalsRequested, false);
+  assert.ok(urls.includes(`${BASE}/uk/tobacco/darkside/3-darkside-mint`));
+});

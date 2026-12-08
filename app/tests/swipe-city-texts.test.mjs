@@ -398,6 +398,18 @@ for (const locale of LOCALES) {
         );
   });
 
+  test(`city landings head their FAQ with a heading of their own in ${locale}`, () => {
+    const headings = CITY_SLUGS.map((slug) => {
+      const { title, faqTitle } = cityEntry(locale, slug);
+      assert.equal(typeof faqTitle, "string", slug);
+      assert.ok(faqTitle.length > 0, slug);
+      assert.notEqual(faqTitle, title, slug);
+      assert.doesNotMatch(faqTitle, /купити|купить/i, slug);
+      return faqTitle;
+    });
+    assert.equal(new Set(headings).size, headings.length);
+  });
+
   test(`the Swipe brand page city text links the delivery page in ${locale}`, () => {
     assert.equal(typeof swipe.crumb, "string");
     assert.equal(typeof swipe.Links.label, "string");

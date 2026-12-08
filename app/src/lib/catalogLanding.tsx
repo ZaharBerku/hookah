@@ -49,6 +49,7 @@ type LandingTexts = {
   sections?: TextSection[];
   delivery?: TextSection[];
   faq: unknown;
+  faqTitle?: string;
 };
 
 const filterPageOf = ({ path, brandSlug }: LandingSection) =>
@@ -167,6 +168,7 @@ export async function catalogLandingPage(
       />
       <SectionFAQ
         nameTranslations={landingNamespace(landing)}
+        title={entry.faqTitle}
         params={params}
       />
     </>

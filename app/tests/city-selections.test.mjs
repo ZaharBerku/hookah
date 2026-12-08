@@ -509,6 +509,7 @@ for (const locale of LOCALES) {
           find(tree, SectionFAQ).props.nameTranslations,
           `${LANDING_SECTIONS[section].namespace}.${slug}`
         );
+        assert.equal(find(tree, SectionFAQ).props.title, texts.faqTitle, path);
         assert.equal(find(tree, Head).props.structuredData["@type"], "FAQPage");
       }
     }

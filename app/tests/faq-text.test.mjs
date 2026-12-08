@@ -88,11 +88,21 @@ test("FAQ renders semantic headings, paragraphs and only internal links", async 
   assert.match(html, /<a[^>]*href="\/ru\/coal"[^>]*>coal<\/a>/);
   assert.match(html, /<p[^>]*>external<\/p>/);
   assert.doesNotMatch(html, /example\.com/);
+  const titled = renderToStaticMarkup(
+    await SectionFAQ({
+      nameTranslations: "FAQ",
+      title: "Own heading",
+      params: { locale: "ru" }
+    })
+  );
+  assert.match(titled, /<h2[^>]*>Own heading<\/h2>/);
 });
 
 test("structured data text keeps anchors and drops link targets", () => {
   assert.equal(
-    faqPlainText("See [coconut coal](/uk/coal/kokosove).\n\nAsk [us](https://x.y)."),
+    faqPlainText(
+      "See [coconut coal](/uk/coal/kokosove).\n\nAsk [us](https://x.y)."
+    ),
     "See coconut coal.\n\nAsk us."
   );
 });

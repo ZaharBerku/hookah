@@ -616,6 +616,18 @@ for (const locale of LOCALES) {
     }
   });
 
+  test(`city landings head their FAQ with a heading of their own in ${locale}`, () => {
+    const headings = CITY_SLUGS.map((slug) => {
+      const { title, faqTitle } = m.Hookah.Landings[slug];
+      assert.equal(typeof faqTitle, "string", slug);
+      assert.ok(faqTitle.length > 0, slug);
+      assert.notEqual(faqTitle, title, slug);
+      assert.doesNotMatch(faqTitle, /купити|купить/i, slug);
+      return faqTitle;
+    });
+    assert.equal(new Set(headings).size, headings.length);
+  });
+
   test(`hookah landing metadata fits search snippets in ${locale}`, () => {
     for (const slug of SLUGS) {
       const { title, description } = m.Hookah.Landings[slug].Metadata;

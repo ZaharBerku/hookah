@@ -22,7 +22,6 @@ type ArticleImage = {
   height?: number | null;
   size?: number | null;
   formats?: TFormatsObject | null;
-  updatedAt?: string | null;
 };
 
 type Category = { name: string };

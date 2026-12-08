@@ -15,7 +15,6 @@ export interface CmsImage {
   height?: number | null;
   size?: number | null;
   formats?: TFormatsObject | null;
-  updatedAt?: string | null;
 }
 
 export interface CmsImageSources {
@@ -24,14 +23,6 @@ export interface CmsImageSources {
   sources: { type: string; srcSet: string }[];
   largest: string;
 }
-
-/** Replace keeps a file's URL, so the URL carries the file's updatedAt to bypass cached copies. */
-export const versionImageUrl = (url: string, updatedAt?: string | null) => {
-  if (!url || !updatedAt) return url;
-  const time = Date.parse(updatedAt);
-  if (!Number.isFinite(time)) return url;
-  return `${url}${url.includes("?") ? "&" : "?"}v=${time.toString(36)}`;
-};
 
 const isAvif = (variant: Variant) =>
   variant.mime === "image/avif" || /\.avif(\?|$)/i.test(variant.url ?? "");
@@ -101,8 +92,7 @@ const candidatesOf = (image: CmsImage, type: "avif" | "webp" | "flat") => {
 /** The files Strapi stored for an image, served from the CDN; no image optimizer is involved. */
 export const cmsImageSources = (image: CmsImage): CmsImageSources | null => {
   if (!image.url) return null;
-  const version = (url: string) =>
-    versionImageUrl(replaceS3WithCDN(url), image.updatedAt);
+  const version = replaceS3WithCDN;
   const srcSetOf = (type: "avif" | "webp" | "flat") => {
     const candidates = candidatesOf(image, type);
     if (!candidates.length) return undefined;
@@ -137,8 +127,5 @@ export const cmsImageUrl = (
   const chosen =
     candidates.find(({ width }) => (width ?? 0) >= minWidth) ??
     candidates[candidates.length - 1];
-  return versionImageUrl(
-    replaceS3WithCDN(chosen?.url ?? image.url),
-    image.updatedAt
-  );
+  return replaceS3WithCDN(chosen?.url ?? image.url);
 };

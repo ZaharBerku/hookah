@@ -31,7 +31,6 @@ export const GET_HOOKAH_PRODUCT_BY_COMPOSITE_ID_QUERY = gql`
                 width
                 height
                 size
-                updatedAt
               }
             }
           }

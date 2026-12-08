@@ -35,7 +35,6 @@ export type GetHookahProductResponse = {
               width?: number | null;
               height?: number | null;
               size?: number | null;
-              updatedAt?: string | null;
             };
           };
         };

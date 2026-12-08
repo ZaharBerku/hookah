@@ -38,7 +38,6 @@ export const GET_SUBTYPE_LOGOS_QUERY = gql`
             data {
               attributes {
                 url
-                updatedAt
               }
             }
           }

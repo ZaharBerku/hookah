@@ -24,15 +24,12 @@ const NextImage = (props) =>
 
 const S3 = "https://strapi-hookah-images.s3.us-east-1.amazonaws.com";
 const CDN = "https://d2l5za98n7intq.cloudfront.net";
-const UPDATED_AT = "2026-12-08T10:00:00.000Z";
-const V = Date.parse(UPDATED_AT).toString(36);
 
 const png = {
   url: `${S3}/hookah_abc.png`,
   width: 1200,
   height: 1200,
   size: 500,
-  updatedAt: UPDATED_AT,
   formats: {
     thumbnail: { url: `${S3}/thumbnail_hookah_abc.png`, width: 156, size: 30 },
     small: { url: `${S3}/small_hookah_abc.png`, width: 500, size: 150 }
@@ -98,7 +95,7 @@ test("product cards, gallery and thumbnails render no image optimizer URL", () =
               slug: "kaloud",
               logo: {
                 data: {
-                  attributes: { url: `${S3}/logo.png`, updatedAt: UPDATED_AT }
+                  attributes: { url: `${S3}/logo.png` }
                 }
               }
             }
@@ -127,9 +124,9 @@ test("product cards, gallery and thumbnails render no image optimizer URL", () =
   }
   assert.match(
     rendered[2],
-    new RegExp(`src="${CDN}/thumbnail_hookah_abc.png\\?v=${V}"`)
+    new RegExp(`src="${CDN}/thumbnail_hookah_abc.png\\"`)
   );
-  assert.match(rendered[3], new RegExp(`src="${CDN}/logo.png\\?v=${V}"`));
+  assert.match(rendered[3], new RegExp(`src="${CDN}/logo.png\\"`));
 });
 
 test("no source file asks Next.js to optimize an image", () => {

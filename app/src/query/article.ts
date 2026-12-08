@@ -29,7 +29,6 @@ export const GET_ARTICLES_QUERY = gql`
                 height
                 size
                 formats
-                updatedAt
               }
             }
           }
@@ -73,7 +72,6 @@ export const GET_ARTICLE_BY_SLUG_QUERY = gql`
                 height
                 size
                 formats
-                updatedAt
               }
             }
           }

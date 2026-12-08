@@ -35,7 +35,6 @@ export type GetProductByCompositeIdResponse = {
               width?: number | null;
               height?: number | null;
               size?: number | null;
-              updatedAt?: string | null;
             };
           };
         };
@@ -61,7 +60,6 @@ export type GetProductByIdResponse = {
               width?: number | null;
               height?: number | null;
               size?: number | null;
-              updatedAt?: string | null;
             };
           };
         };

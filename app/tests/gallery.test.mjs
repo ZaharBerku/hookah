@@ -27,8 +27,6 @@ const { Gallery } = createLoader({
 
 const S3 = "https://strapi-hookah-images.s3.us-east-1.amazonaws.com";
 const CDN = "https://d2l5za98n7intq.cloudfront.net";
-const UPDATED_AT = "2026-12-08T10:00:00.000Z";
-const V = Date.parse(UPDATED_AT).toString(36);
 
 const images = (count) =>
   Array.from({ length: count }, (_, index) => ({
@@ -81,7 +79,6 @@ const product = (url, extra = {}) => ({
     url: `${S3}/${url}`,
     width: 1600,
     height: 1200,
-    updatedAt: UPDATED_AT,
     alternativeText: "Kaloud",
     ...extra
   }
@@ -108,15 +105,15 @@ test("a JPEG or WebP product image offers Strapi's sizes and the original from t
     assert.equal(
       attr(main, "srcSet"),
       [
-        `${CDN}/thumbnail_kaloud_abc${ext}?v=${V} 156w`,
-        `${CDN}/small_kaloud_abc${ext}?v=${V} 500w`,
-        `${CDN}/medium_kaloud_abc${ext}?v=${V} 750w`,
-        `${CDN}/large_kaloud_abc${ext}?v=${V} 1000w`,
-        `${CDN}/kaloud_abc${ext}?v=${V} 1600w`
+        `${CDN}/thumbnail_kaloud_abc${ext} 156w`,
+        `${CDN}/small_kaloud_abc${ext} 500w`,
+        `${CDN}/medium_kaloud_abc${ext} 750w`,
+        `${CDN}/large_kaloud_abc${ext} 1000w`,
+        `${CDN}/kaloud_abc${ext} 1600w`
       ].join(", ")
     );
     assert.equal(attr(main, "sizes"), "(max-width: 767px) 100vw, 28rem");
-    assert.equal(attr(main, "src"), `${CDN}/kaloud_abc${ext}?v=${V}`);
+    assert.equal(attr(main, "src"), `${CDN}/kaloud_abc${ext}`);
     assert.notEqual(attr(main, "loading"), "lazy");
   }
 });
@@ -131,10 +128,10 @@ test("a PNG product image uses Strapi's lighter resized files, not the optimizer
   assert.equal(
     attr(main, "srcSet"),
     [
-      `${CDN}/thumbnail_kaloud_abc.png?v=${V} 156w`,
-      `${CDN}/medium_kaloud_abc.png?v=${V} 750w`,
-      `${CDN}/large_kaloud_abc.png?v=${V} 1000w`,
-      `${CDN}/kaloud_abc.png?v=${V} 1600w`
+      `${CDN}/thumbnail_kaloud_abc.png 156w`,
+      `${CDN}/medium_kaloud_abc.png 750w`,
+      `${CDN}/large_kaloud_abc.png 1000w`,
+      `${CDN}/kaloud_abc.png 1600w`
     ].join(", ")
   );
   assert.doesNotMatch(html, /_next\/image|amazonaws/);
@@ -171,9 +168,6 @@ test("the gallery lists AVIF before WebP and never uses the image optimizer", ()
   const avifAt = html.indexOf('type="image/avif"');
   assert.ok(avifAt > 0);
   assert.ok(avifAt < html.indexOf("<img "));
-  assert.match(
-    html,
-    new RegExp(`${CDN}/avif_medium_kaloud_abc.avif\\?v=${V} 750w`)
-  );
+  assert.match(html, new RegExp(`${CDN}/avif_medium_kaloud_abc.avif\\ 750w`));
   assert.doesNotMatch(html, /_next\/image/);
 });

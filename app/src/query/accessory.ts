@@ -34,7 +34,6 @@ export const GET_ACCESSORY_PRODUCT_BY_COMPOSITE_ID_QUERY = gql`
                 width
                 height
                 size
-                updatedAt
               }
             }
           }

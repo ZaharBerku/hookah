@@ -15,8 +15,6 @@ const { Image } = createLoader({})(
 const S3 = "https://strapi-hookah-images.s3.us-east-1.amazonaws.com";
 const CDN = "https://d2l5za98n7intq.cloudfront.net";
 const SIZES = "(max-width: 767px) 12.375rem, 18.4375rem";
-const UPDATED_AT = "2026-12-08T10:00:00.000Z";
-const V = Date.parse(UPDATED_AT).toString(36);
 
 const flat = (hash, ext, widths, sizes = {}) =>
   Object.fromEntries(
@@ -45,12 +43,11 @@ const render = (image) =>
 
 const srcSetOf = (html) => html.match(/<img [^>]*srcSet="([^"]+)"/)?.[1];
 
-test("a JPEG card offers every Strapi size and the original, versioned, from the CDN", () => {
+test("a JPEG card offers every Strapi size and the original from the CDN", () => {
   const html = render({
     url: `${S3}/wing_abc.jpg`,
     width: 1600,
     height: 1600,
-    updatedAt: UPDATED_AT,
     formats: flat("wing_abc", ".jpg", {
       thumbnail: 156,
       small: 500,
@@ -62,15 +59,15 @@ test("a JPEG card offers every Strapi size and the original, versioned, from the
   assert.equal(
     srcSetOf(html),
     [
-      `${CDN}/thumbnail_wing_abc.jpg?v=${V} 156w`,
-      `${CDN}/small_wing_abc.jpg?v=${V} 500w`,
-      `${CDN}/medium_wing_abc.jpg?v=${V} 750w`,
-      `${CDN}/large_wing_abc.jpg?v=${V} 1000w`,
-      `${CDN}/wing_abc.jpg?v=${V} 1600w`
+      `${CDN}/thumbnail_wing_abc.jpg 156w`,
+      `${CDN}/small_wing_abc.jpg 500w`,
+      `${CDN}/medium_wing_abc.jpg 750w`,
+      `${CDN}/large_wing_abc.jpg 1000w`,
+      `${CDN}/wing_abc.jpg 1600w`
     ].join(", ")
   );
   assert.doesNotMatch(html, /amazonaws/);
-  assert.match(html, new RegExp(`<img src="${CDN}/wing_abc.jpg\\?v=${V}"`));
+  assert.match(html, new RegExp(`<img src="${CDN}/wing_abc.jpg\\"`));
   assert.match(html, /alt="Кальян Hornet Wing"/);
 });
 
@@ -147,7 +144,6 @@ test("a PNG card uses Strapi's resized files and drops those heavier than a wide
     url: `${S3}/catalog_abc.png`,
     width: 1200,
     size: 300,
-    updatedAt: UPDATED_AT,
     formats: flat(
       "catalog_abc",
       ".png",
@@ -159,9 +155,9 @@ test("a PNG card uses Strapi's resized files and drops those heavier than a wide
   assert.equal(
     srcSetOf(html),
     [
-      `${CDN}/thumbnail_catalog_abc.png?v=${V} 156w`,
-      `${CDN}/medium_catalog_abc.png?v=${V} 750w`,
-      `${CDN}/catalog_abc.png?v=${V} 1200w`
+      `${CDN}/thumbnail_catalog_abc.png 156w`,
+      `${CDN}/medium_catalog_abc.png 750w`,
+      `${CDN}/catalog_abc.png 1200w`
     ].join(", ")
   );
   assert.doesNotMatch(html, /_next\/image/);
@@ -198,26 +194,6 @@ test("the storefront never sends images through the Next.js image optimizer", ()
   assert.equal(nextConfig.images.minimumCacheTTL, undefined);
 });
 
-test("versionImageUrl appends the file's updatedAt and leaves unknown dates alone", () => {
-  const { versionImageUrl } = createLoader({})(
-    resolve(src, "utils/helpers/cmsImage.ts")
-  );
-  assert.equal(
-    versionImageUrl(`${CDN}/a.jpg`, UPDATED_AT),
-    `${CDN}/a.jpg?v=${V}`
-  );
-  assert.equal(
-    versionImageUrl(`${CDN}/a.jpg?x=1`, UPDATED_AT),
-    `${CDN}/a.jpg?x=1&v=${V}`
-  );
-  assert.equal(versionImageUrl(`${CDN}/a.jpg`, null), `${CDN}/a.jpg`);
-  assert.equal(versionImageUrl(`${CDN}/a.jpg`, "not a date"), `${CDN}/a.jpg`);
-  assert.notEqual(
-    versionImageUrl(`${CDN}/a.jpg`, "2026-12-08T10:00:01.000Z"),
-    versionImageUrl(`${CDN}/a.jpg`, UPDATED_AT)
-  );
-});
-
 test("AVIF twins come first, and a width without one keeps its WebP file", () => {
   const webp = (key, width, size) => ({
     url: `${S3}/${key}_glass_abc.webp`,
@@ -235,7 +211,6 @@ test("AVIF twins come first, and a width without one keeps its WebP file", () =>
     url: `${S3}/glass_abc.webp`,
     width: 2000,
     size: 400,
-    updatedAt: UPDATED_AT,
     formats: {
       thumbnail: webp("thumbnail", 156, 6),
       w200: webp("w200", 200, 9),
@@ -254,21 +229,21 @@ test("AVIF twins come first, and a width without one keeps its WebP file", () =>
   assert.equal(
     avifSource[1],
     [
-      `${CDN}/thumbnail_glass_abc.webp?v=${V} 156w`,
-      `${CDN}/w200_glass_abc.webp?v=${V} 200w`,
-      `${CDN}/avif_w600_glass_abc.avif?v=${V} 600w`,
-      `${CDN}/avif_w1600_glass_abc.avif?v=${V} 1600w`,
-      `${CDN}/glass_abc.webp?v=${V} 2000w`
+      `${CDN}/thumbnail_glass_abc.webp 156w`,
+      `${CDN}/w200_glass_abc.webp 200w`,
+      `${CDN}/avif_w600_glass_abc.avif 600w`,
+      `${CDN}/avif_w1600_glass_abc.avif 1600w`,
+      `${CDN}/glass_abc.webp 2000w`
     ].join(", ")
   );
   assert.equal(
     srcSetOf(html),
     [
-      `${CDN}/thumbnail_glass_abc.webp?v=${V} 156w`,
-      `${CDN}/w200_glass_abc.webp?v=${V} 200w`,
-      `${CDN}/w600_glass_abc.webp?v=${V} 600w`,
-      `${CDN}/w1600_glass_abc.webp?v=${V} 1600w`,
-      `${CDN}/glass_abc.webp?v=${V} 2000w`
+      `${CDN}/thumbnail_glass_abc.webp 156w`,
+      `${CDN}/w200_glass_abc.webp 200w`,
+      `${CDN}/w600_glass_abc.webp 600w`,
+      `${CDN}/w1600_glass_abc.webp 1600w`,
+      `${CDN}/glass_abc.webp 2000w`
     ].join(", ")
   );
   assert.doesNotMatch(html, /_next\/image/);

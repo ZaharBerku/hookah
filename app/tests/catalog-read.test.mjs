@@ -1257,7 +1257,8 @@ test("lists filtered from the URL rarely displace each other in their bounded sl
   const before = world.strapi.calls.length;
   await visit();
   const reloads = world.strapi.calls.length - before;
-  assert.ok(reloads <= 15, `${reloads} of ${filters.length} lists read again`);
+  // A uniform hash re-reads about 10 of these 300 lists; more than 22 happens for ~0.1% of query texts.
+  assert.ok(reloads <= 22, `${reloads} of ${filters.length} lists read again`);
 });
 
 test("a delayed write of an older state copy never hides a newer one", async () => {

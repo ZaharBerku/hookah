@@ -94,10 +94,11 @@ const generateSitemap = async (): Promise<MetadataRoute.Sitemap> => {
       ? sitemapLandings(index, { uk: bongTotals[0], ru: bongTotals[1] })
       : []),
     ...(landingTotals
-      ? sitemapCatalogLandings(index, {
-          uk: landingTotals[0],
-          ru: landingTotals[1]
-        })
+      ? sitemapCatalogLandings(
+          index,
+          { uk: landingTotals[0], ru: landingTotals[1] },
+          products
+        )
       : []),
     ...articles
   ];

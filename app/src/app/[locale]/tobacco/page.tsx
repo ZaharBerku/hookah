@@ -1,4 +1,5 @@
 import { Breadcrumb } from "@/componets/molecules/Breadcrumb";
+import { CityLinksBlock } from "@/componets/molecules/CityLinksBlock";
 import { Head } from "@/componets/molecules/Head";
 import { SectionFAQ } from "@/componets/organisms/SectionFAQ";
 import { ProductsPage } from "@/componets/pages/ProductsPage";
@@ -6,6 +7,7 @@ import { GET_ALL_BRANDS_QUERY } from "@/query/brand";
 import { getTranslations } from "next-intl/server";
 
 import { categoryMetadataText } from "@/lib/categoryPrice";
+import { landingCityBlock } from "@/lib/landingCityLinks";
 import { listPageText } from "@/lib/listPageText";
 import {
   type ListSearchParams,
@@ -138,6 +140,7 @@ export default async function TobaccoPage({
         list={data.brands.data}
         category={Category.TOBACCO}
       />
+      <CityLinksBlock blocks={[await landingCityBlock(locale, "swipe")]} />
       <SectionFAQ nameTranslations="Tobacco.Main" params={params} />
     </>
   );

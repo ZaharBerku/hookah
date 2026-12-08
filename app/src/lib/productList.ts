@@ -42,7 +42,7 @@ interface InitialProductListInput {
   timeoutMs?: number;
 }
 
-const isRenderable = (product: any) =>
+export const isRenderable = (product: any) =>
   Boolean(
     product?.attributes?.category?.data?.attributes &&
       product.attributes.brand?.data?.attributes

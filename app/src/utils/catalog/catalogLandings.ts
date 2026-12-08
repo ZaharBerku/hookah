@@ -4,6 +4,12 @@ import {
   type ListFilters,
   buildListFilters
 } from "./filters";
+import {
+  LANDING_SELECTIONS,
+  type LandingSelection,
+  selectionCountFilters,
+  selectionFilters
+} from "./landingSelections";
 
 export const CITY_SLUGS = [
   "kyiv",
@@ -22,6 +28,9 @@ export const CITY_SLUGS = [
 
 export type CitySlug = (typeof CITY_SLUGS)[number];
 
+// Bump with every edit of city texts or selections: no city sitemap entry is older.
+export const CITY_PAGES_EDITED_AT = new Date("2026-12-08T17:15:00.000Z");
+
 export interface LandingSection {
   path: string;
   category: Category.HOOKAH | Category.TOBACCO | Category.BONG;
@@ -30,7 +39,10 @@ export interface LandingSection {
   namespace: string;
   crumbName?: string;
   cityLinks?: string;
-  deliveryFirst?: boolean;
+  allProducts?: string;
+  cityLinksHeading?: string;
+  selections?: Partial<Record<CitySlug, LandingSelection>>;
+  excludedBrands?: readonly string[];
   // Add a city only together with its texts in both locales.
   cities: readonly CitySlug[];
   // Cities left out render noindex and drop out of the sitemap and city links; omitted means all.
@@ -44,11 +56,41 @@ const priceFilter = (max: number): LandingFilter => ({
   value: max
 });
 
+// The owner's list of brands the store does not sell; brands missing from the CMS carry the slug they would get.
+const EXCLUDED_HOOKAH_BRANDS = [
+  "hi-tech",
+  "t-hookah",
+  "oduman",
+  "2x2-hookah",
+  "koress",
+  "mamay-custom",
+  "hoob",
+  "khalil-mamoon",
+  "maklaud",
+  "khmara",
+  "alpha-hookah",
+  "sky-hookah",
+  "amy",
+  "cascade",
+  "kaya",
+  "dud",
+  "nube",
+  "easy-blow",
+  "soft-smoke",
+  "snake",
+  "paradise",
+  "sunpipe"
+];
+
 export const LANDING_SECTIONS = {
   hookah: {
     path: "hookah",
     category: Category.HOOKAH,
     namespace: "Hookah.Landings",
+    allProducts: "CityLandings.hookah.all",
+    cityLinksHeading: "CityLandings.hookah.heading",
+    selections: LANDING_SELECTIONS.hookah,
+    excludedBrands: EXCLUDED_HOOKAH_BRANDS,
     cities: CITY_SLUGS,
     extra: [
       { slug: "kalyany-do-1500-hrn", filter: priceFilter(1500) },
@@ -69,8 +111,10 @@ export const LANDING_SECTIONS = {
     brandSlug: "swipe",
     namespace: "CityLandings.swipe.Cities",
     crumbName: "CityLandings.swipe.crumb",
-    deliveryFirst: true,
     cityLinks: "CityLandings.swipe.Links",
+    allProducts: "CityLandings.swipe.all",
+    cityLinksHeading: "CityLandings.swipe.heading",
+    selections: LANDING_SELECTIONS.swipe,
     cities: CITY_SLUGS,
     indexable: CITY_SLUGS
   },
@@ -79,7 +123,6 @@ export const LANDING_SECTIONS = {
     category: Category.BONG,
     type: "bonhy",
     namespace: "CityLandings.bong.Cities",
-    deliveryFirst: true,
     cityLinks: "CityLandings.bong.Links",
     cities: []
   }
@@ -92,11 +135,15 @@ export interface CatalogLanding {
   slug: string;
   city: boolean;
   filter: LandingFilter | null;
+  selection: LandingSelection | null;
   indexable: boolean;
 }
 
+const hasProducts = (selection?: LandingSelection) =>
+  Boolean(selection?.products.length || selection?.fill?.length);
+
 const sectionLandings = (section: LandingSectionKey): CatalogLanding[] => {
-  const { cities, indexable, extra }: LandingSection =
+  const { cities, indexable, extra, selections }: LandingSection =
     LANDING_SECTIONS[section];
   return [
     ...(extra ?? []).map(({ slug, filter }) => ({
@@ -104,6 +151,7 @@ const sectionLandings = (section: LandingSectionKey): CatalogLanding[] => {
       slug,
       city: false,
       filter,
+      selection: null,
       indexable: true
     })),
     ...cities.map((slug) => ({
@@ -111,6 +159,7 @@ const sectionLandings = (section: LandingSectionKey): CatalogLanding[] => {
       slug,
       city: true,
       filter: null,
+      selection: hasProducts(selections?.[slug]) ? selections![slug]! : null,
       indexable: indexable?.includes(slug) ?? true
     }))
   ];
@@ -184,6 +233,27 @@ export const landingListFilters = (
   });
 };
 
+export const landingSelectionFilters = (landing: CatalogLanding) => {
+  if (!landing.selection) return null;
+  const { excludedBrands }: LandingSection = LANDING_SECTIONS[landing.section];
+  return selectionFilters(
+    landing.selection,
+    landingListFilters(landing),
+    excludedBrands
+  );
+};
+
+export const landingCountFilters = (
+  landing: CatalogLanding,
+  { picksOnly = false } = {}
+): ListFilters => {
+  const selection = landingSelectionFilters(landing);
+  if (!selection) return landingListFilters(landing);
+  return selectionCountFilters(
+    picksOnly && selection.picked ? { ...selection, fill: null } : selection
+  );
+};
+
 type MessageObject = Record<string, unknown>;
 
 const messageAt = (messages: unknown, path: string): unknown =>
@@ -227,6 +297,16 @@ export const landingCrumbName = (
   const { crumbName }: LandingSection = LANDING_SECTIONS[section];
   const name = crumbName ? messageAt(messages, crumbName) : undefined;
   return typeof name === "string" ? name : undefined;
+};
+
+export const landingSectionText = (
+  messages: unknown,
+  section: LandingSectionKey,
+  key: "allProducts" | "cityLinksHeading"
+) => {
+  const path = (LANDING_SECTIONS[section] as LandingSection)[key];
+  const text = path ? messageAt(messages, path) : undefined;
+  return typeof text === "string" ? text : undefined;
 };
 
 export const landingCityLinksTexts = (

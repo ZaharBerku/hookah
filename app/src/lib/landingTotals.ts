@@ -16,21 +16,31 @@ export const fetchLandingTotals = async (
   signal: AbortSignal
 ): Promise<LandingTotals> => {
   const currentLocale = getLocale({ locale });
-  let data: Awaited<ReturnType<typeof fetchCatalogData>>;
-  try {
-    data = await fetchCatalogData(
+  const read = (picksOnly: boolean) =>
+    fetchCatalogData(
       LANDING_TOTALS_QUERY,
-      landingTotalsVariables(currentLocale),
+      landingTotalsVariables(currentLocale, { picksOnly }),
       signal
     );
+  let data: Awaited<ReturnType<typeof fetchCatalogData>>;
+  try {
+    data = await read(false);
   } catch (error) {
     if (!isRejectedQuery(error)) throw error;
     console.warn(
-      `Strapi rejected the landing totals query for ${currentLocale} (${describeRejection(error)}); counting nothing`
+      `Strapi rejected the landing totals query for ${currentLocale} (${describeRejection(error)}); counting city selections by their listed products`
     );
-    return Object.fromEntries(
-      CATALOG_LANDINGS.map((landing) => [landingPath(landing), 0])
-    );
+    try {
+      data = await read(true);
+    } catch (retryError) {
+      if (!isRejectedQuery(retryError)) throw retryError;
+      console.warn(
+        `Strapi rejected the landing totals query for ${currentLocale} again (${describeRejection(retryError)}); counting nothing`
+      );
+      return Object.fromEntries(
+        CATALOG_LANDINGS.map((landing) => [landingPath(landing), 0])
+      );
+    }
   }
   return Object.fromEntries(
     CATALOG_LANDINGS.map((landing, index) => {

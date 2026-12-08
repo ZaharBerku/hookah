@@ -8,6 +8,7 @@ import Link from "@/utils/navigation/link";
 
 interface SectionFAQProps {
   nameTranslations: string;
+  title?: string;
   params: {
     locale: "uk" | "ru";
   };
@@ -15,6 +16,7 @@ interface SectionFAQProps {
 
 const SectionFAQ: FC<SectionFAQProps> = async ({
   nameTranslations,
+  title,
   params
 }) => {
   const locale = getLocale(params);
@@ -28,7 +30,7 @@ const SectionFAQ: FC<SectionFAQProps> = async ({
         tag="h2"
         variant="h1"
         className="!text-base-xl"
-        text={t("title")}
+        text={title ?? t("title")}
       />
       <div className="grid gap-4 grid-cols-1 md:grid-cols-2">
         {t

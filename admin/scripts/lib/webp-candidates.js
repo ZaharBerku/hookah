@@ -37,9 +37,16 @@ const parseFormats = (formats) => {
 
 const kb = (value) => Math.round(Number(value ?? 0) * 100) / 100;
 
+// Older uploads nest one variant per file type under each breakpoint.
+const formatSize = (format) => {
+  if (!format || typeof format !== "object") return 0;
+  if (format.size != null) return Number(format.size) || 0;
+  return Object.values(format).reduce((sum, nested) => sum + (Number(nested?.size) || 0), 0);
+};
+
 const toCandidate = (row) => {
   const formats = parseFormats(row.formats);
-  const formatsKB = kb(Object.values(formats).reduce((sum, format) => sum + Number(format?.size ?? 0), 0));
+  const formatsKB = kb(Object.values(formats).reduce((sum, format) => sum + formatSize(format), 0));
   const originalKB = kb(row.size);
   return {
     id: row.id,
@@ -102,7 +109,8 @@ const formatReport = (candidates, summary, estimate, format) => {
   if (estimate) {
     lines.push(
       "",
-      `Sample of ${estimate.files} largest originals: ${estimate.beforeKB} KB as stored, ${estimate.afterKB} KB as WebP (${estimate.ratio}).`
+      `Sample of ${estimate.files} largest originals: ${estimate.beforeKB} KB as stored, ${estimate.afterKB} KB as WebP (${estimate.ratio}).`,
+      ...(estimate.failed?.length ? [`Not read: ${estimate.failed.map((f) => `${f.id} (${f.error})`).join(", ")}.`] : [])
     );
   }
   lines.push(
@@ -117,4 +125,4 @@ const formatReport = (candidates, summary, estimate, format) => {
   return `${lines.join("\n")}\n`;
 };
 
-module.exports = { CONVERTIBLE_MIMES, UsageError, candidatesOf, formatReport, parseArgs, parseFormats, summarize };
+module.exports = { CONVERTIBLE_MIMES, UsageError, candidatesOf, formatReport, formatSize, parseArgs, parseFormats, summarize };

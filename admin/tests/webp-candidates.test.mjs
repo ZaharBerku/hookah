@@ -24,6 +24,17 @@ describe("webp candidates report", () => {
     assert.equal(candidates[2].formatsKB, 0);
   });
 
+  test("counts the sizes of older uploads that nest variants by file type", () => {
+    const [candidate] = candidatesOf([
+      {
+        ...rows[0],
+        formats: { small: { webp: { size: 12 }, origin: { size: 30 } }, thumbnail: { size: 4 } },
+      },
+    ]);
+
+    assert.equal(candidate.formatsKB, 46);
+  });
+
   test("summarizes totals by MIME and counts oversized originals", () => {
     const summary = summarize(candidatesOf(rows), rows.length);
 

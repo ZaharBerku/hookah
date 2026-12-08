@@ -78,14 +78,34 @@ const sharpOptionsFrom = (strapi) => {
  * Wraps the upload plugin's image-manipulation service so the stored original is WebP;
  * thumbnails and breakpoints are generated from it afterwards and inherit its format.
  */
+// The media library's "Size optimization" setting switches the conversion off too.
+const conversionEnabled = async (strapi) => {
+  const settings = await strapi?.plugin?.("upload")?.service?.("upload")?.getSettings?.();
+  return settings?.sizeOptimization !== false;
+};
+
+const warn = (strapi, message) => {
+  try {
+    strapi?.log?.warn?.(message);
+  } catch {}
+};
+
 const withWebpConversion = (service, getStrapi = () => global.strapi) => ({
   ...service,
   async isOptimizableImage(file) {
     if (await service.isOptimizableImage(file)) return true;
+    if (!(await conversionEnabled(getStrapi()))) return false;
     return isConvertible(await readMetadata(file, sharpOptionsFrom(getStrapi())));
   },
   async optimize(file) {
-    const converted = await convertToWebp(file, { sharpOptions: sharpOptionsFrom(getStrapi()) });
+    const strapi = getStrapi();
+    if (!(await conversionEnabled(strapi))) return service.optimize(file);
+    let converted = null;
+    try {
+      converted = await convertToWebp(file, { sharpOptions: sharpOptionsFrom(strapi) });
+    } catch (error) {
+      warn(strapi, `WebP conversion of ${file?.name ?? "an upload"} failed, kept the original: ${error?.message ?? error}`);
+    }
     return converted ?? service.optimize(file);
   },
 });

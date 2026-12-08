@@ -20,29 +20,34 @@ const estimateSample = async (candidates, count) => {
   let beforeBytes = 0;
   let afterBytes = 0;
   let files = 0;
+  const failed = [];
   try {
     for (const candidate of candidates.slice(0, count)) {
-      const response = await fetch(candidate.url, { signal: AbortSignal.timeout(20_000) });
-      if (!response.ok) continue;
-      const buffer = Buffer.from(await response.arrayBuffer());
-      const filepath = path.join(directory, `sample-${candidate.id}`);
-      fs.writeFileSync(filepath, buffer);
-      const converted = await convertToWebp({
-        filepath,
-        hash: `sample-${candidate.id}`,
-        tmpWorkingDirectory: directory,
-        sizeInBytes: buffer.length,
-      });
-      beforeBytes += buffer.length;
-      afterBytes += converted?.sizeInBytes ?? buffer.length;
-      files += 1;
+      try {
+        const response = await fetch(candidate.url, { signal: AbortSignal.timeout(20_000) });
+        if (!response.ok) throw new Error(`HTTP ${response.status}`);
+        const buffer = Buffer.from(await response.arrayBuffer());
+        const filepath = path.join(directory, `sample-${candidate.id}`);
+        fs.writeFileSync(filepath, buffer);
+        const converted = await convertToWebp({
+          filepath,
+          hash: `sample-${candidate.id}`,
+          tmpWorkingDirectory: directory,
+          sizeInBytes: buffer.length,
+        });
+        beforeBytes += buffer.length;
+        afterBytes += converted?.sizeInBytes ?? buffer.length;
+        files += 1;
+      } catch (error) {
+        failed.push({ id: candidate.id, url: candidate.url, error: error?.message ?? String(error) });
+      }
     }
   } finally {
     fs.rmSync(directory, { recursive: true, force: true });
   }
   const toKB = (bytes) => Math.round(bytes / 10) / 100;
   const ratio = beforeBytes ? `${Math.round((1 - afterBytes / beforeBytes) * 100)}% smaller` : "n/a";
-  return { files, beforeKB: toKB(beforeBytes), afterKB: toKB(afterBytes), ratio };
+  return { files, failed, beforeKB: toKB(beforeBytes), afterKB: toKB(afterBytes), ratio };
 };
 
 const main = async () => {

@@ -186,6 +186,51 @@ describe("withWebpConversion", () => {
     assert.equal(await wrapped.generateThumbnail(), "thumbnail");
   });
 
+  const strapiWith = (settings, warnings = []) => ({
+    config: { get: () => ({}) },
+    log: { warn: (message) => warnings.push(message) },
+    plugin: (name) => (name === "upload" ? { service: () => ({ getSettings: async () => settings }) } : undefined),
+  });
+
+  test("keeps the upload working with Strapi's optimize when the conversion throws", async () => {
+    const { service, calls } = baseService();
+    const warnings = [];
+    const wrapped = withWebpConversion(service, () => strapiWith({ sizeOptimization: true }, warnings));
+    const file = await fileFrom("broken", await artwork(200, 200, 3).png().toBuffer(), ".png");
+    file.tmpWorkingDirectory = join(directory, "missing", "directory");
+
+    const result = await wrapped.optimize(file);
+
+    assert.equal(result.optimizedBy, "strapi");
+    assert.equal(result.ext, ".png");
+    assert.deepEqual(calls, ["broken.png"]);
+    assert.equal(warnings.length, 1);
+    assert.match(warnings[0], /WebP conversion of broken\.png failed/);
+  });
+
+  test("turning size optimization off in the media library also turns the conversion off", async () => {
+    const { service, calls } = baseService();
+    const wrapped = withWebpConversion(service, () => strapiWith({ sizeOptimization: false }));
+    const png = await fileFrom("plain", await artwork(200, 200, 3).png().toBuffer(), ".png");
+    const gif = await fileFrom("still-off", await artwork(80, 80, 3).gif().toBuffer(), ".gif");
+
+    const result = await wrapped.optimize(png);
+
+    assert.equal(result.optimizedBy, "strapi");
+    assert.equal(result.ext, ".png");
+    assert.deepEqual(calls, ["plain.png"]);
+    assert.equal(await wrapped.isOptimizableImage(gif), false);
+  });
+
+  test("converts when size optimization is on", async () => {
+    const { service, calls } = baseService();
+    const wrapped = withWebpConversion(service, () => strapiWith({ sizeOptimization: true }));
+    const file = await fileFrom("on", await artwork(200, 200, 3).jpeg({ quality: 95 }).toBuffer(), ".jpg");
+
+    assert.equal((await wrapped.optimize(file)).ext, ".webp");
+    assert.deepEqual(calls, []);
+  });
+
   test("respects the upload plugin's limitInputPixels", async () => {
     const { service } = baseService();
     const limited = { config: { get: () => ({ limitInputPixels: 100 }) } };

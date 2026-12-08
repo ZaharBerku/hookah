@@ -1,5 +1,5 @@
 import { getGoogleTag, measurementId, type GoogleTag } from "@/lib/googleTag";
-import type { OrderReceipt } from "@/lib/orderReceipt";
+import type { OrderReceipt, OrderReceiptItem } from "@/lib/orderReceipt";
 
 const banners = {
   home_hookah: { promotion_name: "Hookahs", creative_slot: "hero_1" },
@@ -15,8 +15,14 @@ export type AddSurface =
   | "cart_page"
   | "mini_cart";
 export type CheckoutEntry = "mini_cart" | "cart_page" | "direct";
-export type AnalyticsBasket = Omit<OrderReceipt, "transaction_id">;
-type ListedItem = OrderReceipt["items"][number] & { index?: number };
+export type AnalyticsItem = OrderReceiptItem & {
+  item_brand?: string;
+  item_variant?: string;
+};
+export type AnalyticsBasket = Omit<OrderReceipt, "transaction_id" | "items"> & {
+  items: AnalyticsItem[];
+};
+type ListedItem = AnalyticsItem & { index?: number };
 type CommerceEvent =
   | [
       "add_to_cart",
@@ -26,8 +32,9 @@ type CommerceEvent =
         items: ListedItem[];
       }
     ]
+  | ["view_item", AnalyticsBasket]
   | ["begin_checkout", AnalyticsBasket & { checkout_entry: CheckoutEntry }]
-  | ["purchase", OrderReceipt];
+  | ["purchase", AnalyticsBasket & Pick<OrderReceipt, "transaction_id">];
 
 const latestKey = `hookah.ga4.${measurementId}.lastClick`;
 const sessionKey = (token: string) => `${latestKey}.${token}`;
@@ -162,10 +169,21 @@ export function trackCommerceEvent(...[event, data]: CommerceEvent): void {
   const tag = getGoogleTag();
   if (!tag) return;
   const items = (data.items as ListedItem[]).map(
-    ({ item_id, item_name, item_category, price, quantity, index }) => ({
+    ({
       item_id,
       item_name,
+      item_brand,
+      item_category,
+      item_variant,
+      price,
+      quantity,
+      index
+    }) => ({
+      item_id,
+      item_name,
+      ...(item_brand !== undefined && { item_brand }),
       ...(item_category !== undefined && { item_category }),
+      ...(item_variant !== undefined && { item_variant }),
       price,
       quantity,
       ...(index !== undefined && { index })

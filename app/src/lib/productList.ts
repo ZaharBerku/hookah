@@ -148,6 +148,7 @@ export const getInitialProductList = async ({
     };
   }
   if (page > 1 && page > result.pagination.pageCount) notFound();
+  if (!result.products.length) markCatalogDegraded();
   if (!result.products.every(isRenderable)) {
     markCatalogDegraded();
     return null;

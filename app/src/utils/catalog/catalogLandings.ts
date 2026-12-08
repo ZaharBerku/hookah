@@ -23,22 +23,16 @@ export const CITY_SLUGS = [
 export type CitySlug = (typeof CITY_SLUGS)[number];
 
 export interface LandingSection {
-  /** The listing the landings narrow down, relative to the locale. */
   path: string;
   category: Category.HOOKAH | Category.TOBACCO | Category.BONG;
   type?: string;
   brandSlug?: string;
-  /** Message namespace holding one entry per landing slug. */
   namespace: string;
-  /** Message key of the name of the last listing crumb when the navigation menu does not name it. */
   crumbName?: string;
-  /** Message key of the text section with city links that the section listing shows below its grid. */
   cityLinks?: string;
-  /** Whether the city delivery block opens the text below the grid, ahead of the topic sections. */
   deliveryFirst?: boolean;
-  /** Cities with a live landing; a city is listed only once its texts exist in both locales. */
+  // Add a city only together with its texts in both locales.
   cities: readonly CitySlug[];
-  /** Landings other than cities, each with the filter it fixes over the section listing. */
   extra?: readonly { slug: string; filter: LandingFilter }[];
 }
 
@@ -125,7 +119,6 @@ export const catalogLandingOf = (
     (landing) => landing.section === section && landing.slug === slug
   );
 
-/** Whether a product path lies in a section that has landings. */
 export const hasLandingSection = (productPath?: readonly string[] | null) =>
   Boolean(productPath) &&
   LANDING_SECTION_KEYS.some(
@@ -136,7 +129,6 @@ export const hasLandingSection = (productPath?: readonly string[] | null) =>
         .every((part, index) => productPath![index] === part)
   );
 
-/** The landing section whose listing is the given category, brand or type page. */
 export const landingSectionOf = (listing: {
   category: string;
   type?: string;
@@ -159,7 +151,6 @@ export const landingCities = (section: LandingSectionKey) =>
 export const landingPath = ({ section, slug }: CatalogLanding) =>
   `${LANDING_SECTIONS[section].path}/${slug}`;
 
-/** The section listing's filters narrowed by the landing, as the grid and the totals read them. */
 export const landingListFilters = (
   { section, filter }: CatalogLanding,
   urlFilters?: ListFilters

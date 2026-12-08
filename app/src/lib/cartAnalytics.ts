@@ -1,11 +1,13 @@
 import type { Companion } from "@/lib/companionProducts";
 import type { OrderReceipt, OrderReceiptItem } from "@/lib/orderReceipt";
 import {
+  type AnalyticsItem,
   trackCommerceEvent,
   trackPartList,
   type AddSurface,
   type CheckoutEntry
 } from "@/lib/storefrontAnalytics";
+import { packWeightVariant } from "@/utils/catalog/packWeightVariant";
 import {
   calculeteAmountWithDiscount,
   cartLineDiscount
@@ -17,7 +19,7 @@ export type CartFacts = {
   promocode?: unknown;
 };
 
-type Line = { item: OrderReceiptItem; total: number };
+type Line = { item: AnalyticsItem; total: number };
 
 const nonEmpty = (value: unknown): value is string =>
   typeof value === "string" && value.trim().length > 0;
@@ -30,6 +32,42 @@ const finite = (value: unknown) =>
 const categoryOf = (attributes: any) => {
   const name = attributes?.category?.data?.attributes?.name;
   return nonEmpty(name) ? name : undefined;
+};
+
+const brandOf = (attributes: any) => {
+  const name = attributes?.brand?.data?.attributes?.name;
+  return nonEmpty(name) ? name.trim() : undefined;
+};
+
+type FieldReader = typeof brandOf;
+
+/** Colour for hookahs and accessories, pack weight for tobacco. */
+export const itemVariantOf = (attributes: any): string | undefined => {
+  if (nonEmpty(attributes?.itemVariant)) return attributes.itemVariant;
+  const infos = Array.isArray(attributes?.additionalInfo)
+    ? attributes.additionalInfo
+    : [];
+  const color = infos.find((info: any) => info?.colors)?.colors?.data?.[0]
+    ?.attributes?.name;
+  if (nonEmpty(color)) return color.trim();
+  const parts = Array.isArray(attributes?.product) ? attributes.product : [];
+  return packWeightVariant(
+    parts.find((part: any) => part?.weight)?.weight?.data?.attributes?.size
+  );
+};
+
+const firstOf = (sources: unknown[], read: FieldReader) =>
+  sources.map(read).find((value) => value !== undefined);
+
+const productFields = (sources: unknown[]) => {
+  const item_brand = firstOf(sources, brandOf);
+  const item_category = firstOf(sources, categoryOf);
+  const item_variant = firstOf(sources, itemVariantOf);
+  return {
+    ...(item_brand && { item_brand }),
+    ...(item_category && { item_category }),
+    ...(item_variant && { item_variant })
+  };
 };
 
 const catalogRow = (cart: CartFacts, compositeId: string) =>
@@ -62,13 +100,15 @@ function lineOf(
     return null;
   }
   const price = calculeteAmountWithDiscount(listPrice, discount);
-  const category =
-    categoryOf(attributes) ?? categoryOf(catalogRow(cart, compositeId));
   return {
     item: {
       item_id: compositeId,
       item_name: attributes.name,
-      ...(category && { item_category: category }),
+      ...productFields([
+        attributes,
+        catalogRow(cart, compositeId),
+        cart.selectedProducts[compositeId]?.attributes
+      ]),
       price,
       quantity
     },
@@ -272,20 +312,38 @@ export function trackPurchase(serverReceipt: unknown, cart: CartFacts) {
     if (!receipt || !claimPurchase(receipt.transaction_id)) return;
     trackCommerceEvent("purchase", {
       ...receipt,
-      items: receipt.items.map((item) => {
-        const category =
-          item.item_category ?? categoryOf(catalogRow(cart, item.item_id));
-        return category ? { ...item, item_category: category } : item;
-      })
+      items: receipt.items.map((item) => ({
+        ...productFields([
+          catalogRow(cart, item.item_id),
+          cart.selectedProducts[item.item_id]?.attributes
+        ]),
+        ...item
+      }))
     });
   } catch {
     // Analytics never blocks the order confirmation.
   }
 }
 
+/** Product page view at the shelf price, without a cart promocode. */
+export function trackProductView(attributes: any) {
+  try {
+    const line = lineOf(
+      { cart: [], selectedProducts: {} },
+      attributes?.compositeId,
+      1,
+      attributes
+    );
+    if (line) trackCommerceEvent("view_item", basketOf([line]));
+  } catch {
+    // Analytics never blocks the product page.
+  }
+}
+
 const COMPANIONS_CART = "companions_cart";
 
 type CompanionItem = Pick<Companion, "compositeId" | "name" | "price"> & {
+  category?: string;
   discount: number | null;
 };
 
@@ -328,6 +386,7 @@ export function trackCompanionAdd(item: CompanionItem, index: number) {
         {
           item_id: item.compositeId,
           item_name: item.name,
+          ...(nonEmpty(item.category) && { item_category: item.category }),
           price,
           quantity: 1,
           index

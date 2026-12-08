@@ -74,7 +74,7 @@ export default async function HookahProduct({
   await confirmCatalogRender();
   return (
     <>
-      <Head structuredData={jsonLd} />
+      <Head structuredData={jsonLd} productOffer={jsonLd.offers} />
       <Breadcrumb
         {...await getBreadcrumbProps(getLocale(params), [
           { slug: "hookah" },
@@ -154,7 +154,6 @@ export async function generateMetadata({
             }
           ]
         : [],
-      type: "website",
       url: alternates.canonical,
       locale: locale === "uk" ? "uk_UA" : "ru_UA"
     }

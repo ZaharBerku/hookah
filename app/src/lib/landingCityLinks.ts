@@ -9,7 +9,6 @@ import {
   landingSectionOf
 } from "@/utils/catalog/catalogLandings";
 
-/** Links to every city landing of a section, named by the landing texts. */
 export async function landingCityLinks(
   locale: "uk" | "ru",
   sectionKey: LandingSectionKey
@@ -28,7 +27,6 @@ export async function landingCityLinks(
   });
 }
 
-/** The text and city links a section listing shows below its grid, when it has city landings. */
 export async function listingCityLinks(
   locale: "uk" | "ru",
   listing: Parameters<typeof landingSectionOf>[0]

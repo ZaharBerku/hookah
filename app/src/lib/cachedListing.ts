@@ -2,10 +2,8 @@ import type { NextRequest } from "next/server";
 
 import { CATALOG_LANDINGS, landingPath } from "@/utils/catalog/catalogLandings";
 
-/** The segment under which listing routes have a cached copy for their clean URL. */
 export const CACHED_LISTING_SEGMENT = "cached-listing";
 
-/** Listing routes, relative to the locale, that have a cached copy; `[name]` is a dynamic segment. */
 export const CACHED_LISTING_ROUTES: readonly string[] = [
   "hookah",
   "hookah/[brand]",
@@ -55,32 +53,26 @@ const isListing = (segments: string[]) =>
       )
   );
 
-/** The cached copy of a listing pathname such as `/uk/hookah`, or undefined when it has none. */
 export const cachedListingPathname = (pathname: string) => {
   const [, locale, ...segments] = pathname.split("/");
   if (!LOCALES.includes(locale) || !isListing(segments)) return undefined;
   return `/${locale}/${CACHED_LISTING_SEGMENT}/${segments.join("/")}`;
 };
 
-/**
- * Links to a cached listing do not prefetch it: Next prefetches a cached route in full, so every
- * visible link would download the page and, after a catalog publication, render it again.
- */
+// Next prefetches a static route in full, so a listing link would download the whole page.
 export const listingPrefetch = (href: unknown): false | undefined => {
-  if (typeof href !== "string" || !href.startsWith("/") || /[?#]/.test(href)) {
-    return undefined;
-  }
-  const localized = new RegExp(`^/(?:${LOCALES.join("|")})(?:/|$)`).test(href)
-    ? href
-    : `/${LOCALES[0]}${href}`;
+  if (typeof href !== "string") return undefined;
+  const path = href.split("#")[0];
+  if (!path.startsWith("/") || path.includes("?")) return undefined;
+  const localized = new RegExp(`^/(?:${LOCALES.join("|")})(?:/|$)`).test(path)
+    ? path
+    : `/${LOCALES[0]}${path}`;
   return cachedListingPathname(localized) ? false : undefined;
 };
 
-/** The address a visitor sees for a pathname a cached copy rendered, with or without the locale. */
 export const publicPathname = (pathname: string) =>
   pathname.replace(INTERNAL_PREFIX, "$1") || "/";
 
-/** Whether a requested pathname addresses a cached copy directly, under any first segment. */
 export const isCachedListingPath = (pathname: string) => {
   if (DIRECT_PATH.test(pathname)) return true;
   // Next routes the decoded pathname, so `cached%2Dlisting` reaches the copy too.
@@ -91,10 +83,6 @@ export const isCachedListingPath = (pathname: string) => {
   }
 };
 
-/**
- * Points the locale rewrite of a clean listing URL at its cached copy. Any query string, including
- * tracking parameters, keeps the per-request route, which reads filters, sort and page from it.
- */
 export const serveCachedListing = <R extends Response>(
   request: NextRequest,
   response: R

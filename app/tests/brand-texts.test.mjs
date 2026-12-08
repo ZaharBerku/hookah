@@ -97,6 +97,36 @@ const loadHookahBrandPage = (name, slug) =>
     "@/utils/types": { Category: { HOOKAH: "hookah" } }
   });
 
+const loadAccessoryBrandPage = (name, slug) =>
+  load("app/[locale]/accessory/[type]/[brand]/page.tsx", {
+    "next-intl/server": intl,
+    "next/navigation": {
+      notFound: () => {
+        throw new Error("notFound");
+      }
+    },
+    "@/componets/molecules/Breadcrumb": { Breadcrumb: () => null },
+    "@/componets/organisms/SectionFAQ": { SectionFAQ },
+    "@/componets/pages/BrandPage": { BrandPage: () => null },
+    "@/query/brand": { GET_BRAND_BY_SLUG_QUERY: {} },
+    "@/lib/listPageText": { listPageText: async (_l, _s, texts) => texts },
+    "@/lib/listingRobots": { getListingRobots: async () => undefined },
+    "@/lib/productList": {
+      canonicalListPage: () => undefined,
+      getInitialProductList: async () => ({ products: [] })
+    },
+    "@/lib/requireListingType": { requireListingType: async () => {} },
+    "@/lib/server": { cachedQuery: brandQuery(name, slug) },
+    "@/utils/helpers": {
+      getLocale: ({ locale }) => locale,
+      checkImageFormat: () => undefined
+    },
+    "@/utils/helpers/replaceS3WithCDN": { replaceS3WithCDN: (url) => url },
+    "@/utils/seo/alternates": { buildAlternates: () => ({}) },
+    "@/utils/seo/breadcrumbs": { getBreadcrumbProps: async () => ({}) },
+    "@/utils/types": { Category: { ACCESSORY: "accessory" } }
+  });
+
 const rendersFaq = (tree) =>
   JSON.stringify(tree, (key, value) =>
     value === SectionFAQ ? "SectionFAQ" : value
@@ -264,5 +294,48 @@ test("hose brands have matching menu links and localized texts", () => {
       new Set(faqs.map(({ subtitle }) => subtitle)).size,
       faqs.length
     );
+  }
+});
+
+test("an accessory brand page prefers its own description over the shared template", async () => {
+  for (const locale of ["uk", "ru"]) {
+    const kalaudi = messages[locale].Accessory.Types.kalaudi.Brands;
+    const kaloud = await loadAccessoryBrandPage(
+      "Kaloud",
+      "kaloud"
+    ).generateMetadata({
+      params: { locale, type: "kalaudi", brand: "kaloud" },
+      searchParams: {}
+    });
+    assert.equal(kaloud.title, kalaudi.kaloud.Metadata.title);
+    assert.equal(kaloud.description, kalaudi.kaloud.Metadata.description);
+    assert.equal(kaloud.openGraph.description, kaloud.description);
+
+    const yahya = await loadAccessoryBrandPage(
+      "Yahya",
+      "yahya"
+    ).generateMetadata({
+      params: { locale, type: "kalaudi", brand: "yahya" },
+      searchParams: {}
+    });
+    assert.equal(yahya.title, kalaudi.yahya.Metadata.title);
+    assert.equal(
+      yahya.description,
+      kalaudi.description.replace("{name}", "Yahya")
+    );
+  }
+});
+
+test("the Kaloud brand page targets the калуд and калауд queries", () => {
+  for (const locale of ["uk", "ru"]) {
+    const { title, description } =
+      messages[locale].Accessory.Types.kalaudi.Brands.kaloud.Metadata;
+    assert.ok(title.endsWith(" | Hookah Store"));
+    assert.ok(title.length <= 60, title);
+    assert.ok(description.length >= 140 && description.length <= 160);
+    const text = `${title} ${description}`.toLowerCase();
+    assert.equal(text.match(/калуд/g)?.length, 1);
+    assert.match(text, /калауд/);
+    assert.match(text, /kaloud lotus/);
   }
 });

@@ -3,7 +3,8 @@ import { isInStock } from "@/utils/helpers/stock";
 import { parseOdId } from "@/utils/seo/productRoute";
 import {
   nonReturnablePolicyJsonLd,
-  offerReturnPolicyJsonLd
+  offerReturnPolicyJsonLd,
+  offerShippingDetailsJsonLd
 } from "@/utils/seo/storePolicies";
 
 interface ProductJsonLdInput {
@@ -68,7 +69,8 @@ export function buildProductJsonLd({
       url,
       hasMerchantReturnPolicy: returnable
         ? offerReturnPolicyJsonLd(locale)
-        : nonReturnablePolicyJsonLd()
+        : nonReturnablePolicyJsonLd(),
+      shippingDetails: offerShippingDetailsJsonLd()
     },
     additionalProperty: product.details?.map(({ key, value }) => ({
       "@type": "PropertyValue",

@@ -71,6 +71,7 @@ function openDocument({
   storage = memoryStorage(),
   path = "/uk/tobacco",
   catalogAvailable = true,
+  products = catalog,
   send
 } = {}) {
   const sent = [];
@@ -80,6 +81,8 @@ function openDocument({
   const requests = [];
   const answers = [];
   let formik;
+  // Set while a mounted component re-renders, so its refs survive between renders.
+  let refSlots;
   globalThis.window = {
     localStorage: storage,
     sessionStorage: memoryStorage(),
@@ -122,7 +125,11 @@ function openDocument({
       ...React,
       useEffect: (effect) => effects.push(effect),
       useId: () => "id",
-      useRef: (current) => ({ current }),
+      useRef: (current) => {
+        if (!refSlots) return { current };
+        const slot = refSlots.next++;
+        return (refSlots.list[slot] ??= { current });
+      },
       useState: (initial) => [
         typeof initial === "function" ? initial() : initial,
         () => {}
@@ -149,7 +156,7 @@ function openDocument({
         if (!catalogAvailable) throw new Error("Catalog unavailable");
         return {
           products: {
-            data: catalog.filter(({ attributes }) =>
+            data: products.filter(({ attributes }) =>
               variables.compositeIds.includes(attributes.compositeId)
             )
           }
@@ -285,7 +292,31 @@ function openDocument({
       if (strictMode) for (const effect of mounted) effect();
       await setImmediate();
     },
-    submit: () => formik.onSubmit(values)
+    submit: () => formik.onSubmit(values),
+    /** One mounted product page; each render runs its effects like React does on changed deps. */
+    productPage() {
+      const { WrapperProduct } = load(
+        resolve(src, "componets/organisms/WrapperProduct/index.tsx")
+      );
+      const slots = { list: [] };
+      return {
+        render(attributes, { strictMode = false } = {}) {
+          effects.length = 0;
+          refSlots = Object.assign(slots, { next: 0 });
+          try {
+            WrapperProduct({ data: { id: "1", attributes } });
+          } finally {
+            refSlots = undefined;
+          }
+          const mounted = effects.splice(0);
+          for (const effect of mounted) effect();
+          if (strictMode) for (const effect of mounted) effect();
+        }
+      };
+    },
+    viewProduct(attributes) {
+      this.productPage().render(attributes);
+    }
   };
 }
 
@@ -753,7 +784,7 @@ test("through the real sender, a mixed basket after two banners carries the late
   const id = "G-LOCALTEST";
   const shared = new Map();
   const win = Object.assign(new EventTarget(), {
-    location: new URL("https://example.test/uk"),
+    location: new URL("https://hookahstore.com.ua/uk"),
     setTimeout,
     clearTimeout,
     localStorage: {
@@ -847,4 +878,177 @@ test("through the real sender, a mixed basket after two banners carries the late
   );
   assert.equal(events[5][1].checkout_entry, "mini_cart");
   assert.equal(events[5][1].value, 640);
+});
+
+const branded = (row, brand, extra = {}) => ({
+  ...row,
+  attributes: {
+    ...row.attributes,
+    brand: { data: { attributes: { name: brand, slug: "fixture-brand" } } },
+    ...extra
+  }
+});
+const blackHookah = branded(
+  product("303-alpha-black", "Кальян Alpha X", "hookah", 9000, 5, 2),
+  "Alpha Hookah",
+  {
+    additionalInfo: [
+      { colors: { data: [{ attributes: { name: "Black", color: "#000" } }] } }
+    ]
+  }
+);
+const { withPackWeightVariant } = createLoader({})(
+  resolve(src, "utils/catalog/packWeightVariant.ts")
+);
+const sizes = (...grams) => ({
+  data: grams.map((size) => ({ attributes: { size } }))
+});
+// The product page query lists the brand line's weights; the page resolves this pack's own.
+const brandedTobacco = withPackWeightVariant(
+  branded(tobacco, "Darkside", {
+    product: [
+      {
+        tobacco: { data: { id: "7", attributes: { weights: sizes(50, 100) } } }
+      }
+    ]
+  }),
+  100
+);
+
+test("a product page reports one view_item with brand, category, variant and shelf price", () => {
+  const doc = openDocument({ path: "/uk/hookah/alpha/303-alpha-black" });
+  doc.cart.setPromocode({
+    discount: 50,
+    categories: { data: [{ attributes: { name: "hookah" } }] }
+  });
+  doc.viewProduct(blackHookah.attributes);
+  doc.viewProduct(brandedTobacco.attributes);
+  doc.viewProduct({ ...coal.attributes, name: "" });
+  assert.deepEqual(doc.events("view_item"), [
+    {
+      currency: "UAH",
+      value: 8550,
+      items: [
+        {
+          item_id: "303-alpha-black",
+          item_name: "Кальян Alpha X",
+          item_brand: "Alpha Hookah",
+          item_category: "hookah",
+          item_variant: "Black",
+          price: 8550,
+          quantity: 1
+        }
+      ]
+    },
+    {
+      currency: "UAH",
+      value: 270,
+      items: [
+        {
+          item_id: "101-blend",
+          item_name: "Тютюн Blend",
+          item_brand: "Darkside",
+          item_category: "tobacco",
+          item_variant: "100g",
+          price: 270,
+          quantity: 1
+        }
+      ]
+    }
+  ]);
+});
+
+test("a mounted product page sends view_item once per product across re-renders", () => {
+  const doc = openDocument({ path: "/uk/hookah/alpha/303-alpha-black" });
+  const page = doc.productPage();
+  page.render(blackHookah.attributes, { strictMode: true });
+  page.render({ ...blackHookah.attributes });
+  page.render({ ...blackHookah.attributes, numberOf: 1 });
+  assert.deepEqual(
+    doc.events("view_item").map(({ items }) => items[0].item_id),
+    ["303-alpha-black"]
+  );
+
+  page.render(brandedTobacco.attributes);
+  page.render({ ...brandedTobacco.attributes });
+  assert.deepEqual(
+    doc.events("view_item").map(({ items }) => items[0].item_id),
+    ["303-alpha-black", "101-blend"]
+  );
+});
+
+test("brand and variant follow a product from add_to_cart through begin_checkout to purchase", async () => {
+  const cartRow = ({ attributes: { additionalInfo, product, ...rest } }) => ({
+    attributes: rest
+  });
+  const doc = openDocument({
+    products: [blackHookah, brandedTobacco].map(cartRow)
+  });
+  doc.buy(blackHookah.attributes, "product_page");
+  doc.buy(brandedTobacco.attributes, "product_page");
+  const expected = {
+    "303-alpha-black": {
+      item_brand: "Alpha Hookah",
+      item_category: "hookah",
+      item_variant: "Black"
+    },
+    "101-blend": {
+      item_brand: "Darkside",
+      item_category: "tobacco",
+      item_variant: "100g"
+    }
+  };
+  const fields = (items) =>
+    Object.fromEntries(
+      items.map(({ item_id, item_brand, item_category, item_variant }) => [
+        item_id,
+        { item_brand, item_category, item_variant }
+      ])
+    );
+  assert.deepEqual(
+    fields(doc.events("add_to_cart").flatMap(({ items }) => items)),
+    expected
+  );
+  assert.equal(
+    doc.cart.selectedProducts["303-alpha-black"].attributes.itemVariant,
+    "Black"
+  );
+
+  await doc.openCheckout();
+  const [begin] = doc.events("begin_checkout");
+  assert.deepEqual(fields(begin.items), expected);
+
+  doc.answers.push({
+    status: 200,
+    body: {
+      ok: true,
+      notified: true,
+      receipt: {
+        transaction_id: "91",
+        currency: "UAH",
+        value: 8820,
+        items: [
+          {
+            item_id: "303-alpha-black",
+            item_name: "Кальян Alpha X",
+            item_category: "hookah",
+            price: 8550,
+            quantity: 1
+          },
+          {
+            item_id: "101-blend",
+            item_name: "Тютюн Blend",
+            item_category: "tobacco",
+            price: 270,
+            quantity: 1
+          }
+        ]
+      }
+    }
+  });
+  await doc.submit();
+  const [purchase] = doc.events("purchase");
+  assert.equal(purchase.transaction_id, "91");
+  assert.equal(purchase.value, 8820);
+  assert.deepEqual(fields(purchase.items), expected);
 });

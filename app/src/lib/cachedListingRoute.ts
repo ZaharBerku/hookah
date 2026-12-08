@@ -45,7 +45,6 @@ const cleanUrl = <P extends ListingProps>(props: P) => {
   return { ...props, searchParams } as P;
 };
 
-/** A listing page rendered for its clean URL and stored until a catalog publication. */
 export const cachedListingPage =
   <P extends ListingProps, R>(page: ListingRender<P, R>) =>
   (props: P) =>

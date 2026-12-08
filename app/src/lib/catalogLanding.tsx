@@ -187,7 +187,6 @@ export async function catalogLandingMetadata(
   };
 }
 
-/** The page and metadata exports of one landing's route folder. */
 export const catalogLandingRoute = (
   sectionKey: LandingSectionKey,
   slug: string

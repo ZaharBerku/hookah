@@ -8,7 +8,6 @@ import { fetchCatalogData } from "@/lib/server";
 import { CATALOG_LANDINGS, landingPath } from "@/utils/catalog/catalogLandings";
 import { getLocale } from "@/utils/helpers";
 
-/** Product totals keyed by landing path, such as `hookah/kyiv`. */
 export type LandingTotals = Readonly<Record<string, number>>;
 
 // For the sitemap, which reads every source from Strapi, never an answer from before a publication.

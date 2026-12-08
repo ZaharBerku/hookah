@@ -44,6 +44,7 @@ export interface Companion {
   compositeId: string;
   href: string;
   name: string;
+  category: string;
   imageUrl: string | null;
   price: number;
   discount: number | null;
@@ -86,6 +87,7 @@ export async function loadCompanionProducts(
           compositeId: row.compositeId,
           href: productUrl(locale, path),
           name: row.name,
+          category: row.category,
           imageUrl: row.imageUrl && replaceS3WithCDN(row.imageUrl),
           price: row.price,
           discount: row.discount ?? null

@@ -125,11 +125,19 @@ for (const locale of ["uk", "ru"]) {
 for (const locale of ["uk", "ru"]) {
   test(`${locale} home FAQ links the catalog sections and delivery`, () => {
     const m = messages[locale];
-    const hrefs = faqLinks(m.Home.Main, locale)
-      .filter((part) => typeof part !== "string")
-      .map((part) => part.href);
+    const links = faqLinks(m.Home.Main, locale).filter(
+      (part) => typeof part !== "string"
+    );
+    const hrefs = links.map((part) => part.href);
     assert.ok(hrefs.length >= 5 && hrefs.length <= 22, `${hrefs.length} links`);
-    assert.equal(new Set(hrefs).size, hrefs.length);
+    const delivery = `/${locale}/delivery-payment`;
+    const others = hrefs.filter((href) => href !== delivery);
+    assert.equal(new Set(others).size, others.length);
+    const deliveryAnchors = links
+      .filter((part) => part.href === delivery)
+      .map((part) => part.text);
+    assert.ok(deliveryAnchors.length <= 2);
+    assert.equal(new Set(deliveryAnchors).size, deliveryAnchors.length);
     for (const href of hrefs) {
       assert.match(href, new RegExp(`^/${locale}/`));
       assert.ok(isLiveRoute(m, href), `${href} is not live`);

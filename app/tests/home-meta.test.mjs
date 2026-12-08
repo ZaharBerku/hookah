@@ -101,19 +101,50 @@ test("Russian home copy has no Ukrainian letters", () => {
   assert.doesNotMatch(text, /[іїєґІЇЄҐ]/);
 });
 
+const sourceFiles = (dir) =>
+  readdirSync(dir).flatMap((name) => {
+    const path = join(dir, name);
+    if (statSync(path).isDirectory()) return sourceFiles(path);
+    return /\.tsx?$/.test(name) ? [path] : [];
+  });
+
+const openGraphBlocks = (text) => {
+  const blocks = [];
+  for (const match of text.matchAll(/openGraph:\s*\{/g)) {
+    let depth = 0;
+    for (let i = match.index + match[0].length - 1; i < text.length; i++) {
+      if (text[i] === "{") depth++;
+      else if (text[i] === "}" && --depth === 0) {
+        blocks.push(text.slice(match.index, i + 1));
+        break;
+      }
+    }
+  }
+  return blocks;
+};
+
 test("every page names the site, not the page, in og:site_name", () => {
-  const walk = (dir) =>
-    readdirSync(dir).flatMap((name) => {
-      const path = join(dir, name);
-      return statSync(path).isDirectory() ? walk(path) : [path];
-    });
-  for (const file of walk(src).filter((f) => /\.tsx?$/.test(f))) {
-    for (const [, value] of readFileSync(file, "utf8").matchAll(
-      /siteName:\s*([^,\n]+)/g
-    )) {
-      assert.ok(
-        value === "SITE_NAME" || value === '"Hookah Store"',
-        `${file}: siteName ${value}`
+  let count = 0;
+  for (const file of sourceFiles(src)) {
+    for (const block of openGraphBlocks(readFileSync(file, "utf8"))) {
+      const values = [...block.matchAll(/\bsiteName\b\s*(:\s*([^,\n}]+))?/g)];
+      assert.ok(values.length > 0, `${file}: openGraph without siteName`);
+      for (const [, , value] of values) {
+        assert.equal(value?.trim(), "SITE_NAME", `${file}: siteName ${value}`);
+        count++;
+      }
+    }
+  }
+  assert.ok(count > 20, `${count} openGraph blocks`);
+});
+
+test("no openGraph block points at the old logo files or uses media queries", () => {
+  for (const file of sourceFiles(src)) {
+    for (const block of openGraphBlocks(readFileSync(file, "utf8"))) {
+      assert.doesNotMatch(
+        block,
+        /logo_b8a1bc1da6|logo_with_full_name|\bmedia\s*:/,
+        file
       );
     }
   }

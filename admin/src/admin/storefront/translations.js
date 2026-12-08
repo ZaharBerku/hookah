@@ -1,5 +1,7 @@
 const en = {
   "storefront.refresh.button": "Refresh site",
+  "storefront.refresh.button.product": "Refresh this product on the site",
+  "storefront.refresh.success.product": "Product refreshed on the site",
   "storefront.refresh.widget.title": "Site",
   "storefront.refresh.widget.description":
     "The site keeps the catalog in its cache. Press the button after editing products to show the changes now.",
@@ -16,10 +18,14 @@ const en = {
   "storefront.refresh.error.BAD_STATUS":
     "The site answered with an error (HTTP {status}). Try again later.",
   "storefront.refresh.error.REQUEST_FAILED": "Could not send the refresh request to Strapi.",
+  "storefront.refresh.error.NOT_PUBLISHED":
+    "This product is not published, so the site does not show it. Publish it, and the site updates on its own.",
 };
 
 const uk = {
   "storefront.refresh.button": "Оновити сайт",
+  "storefront.refresh.button.product": "Оновити цей товар на сайті",
+  "storefront.refresh.success.product": "Товар на сайті оновлено",
   "storefront.refresh.widget.title": "Сайт",
   "storefront.refresh.widget.description":
     "Сайт тримає каталог у кеші. Після змін у товарах натисніть кнопку, щоб сайт показав їх одразу.",
@@ -36,6 +42,8 @@ const uk = {
   "storefront.refresh.error.BAD_STATUS":
     "Сайт відповів помилкою (HTTP {status}). Спробуйте пізніше.",
   "storefront.refresh.error.REQUEST_FAILED": "Не вдалося надіслати запит на оновлення до Strapi.",
+  "storefront.refresh.error.NOT_PUBLISHED":
+    "Цей товар не опубліковано, тому сайт його не показує. Опублікуйте його, і сайт оновиться сам.",
 };
 
 export const translations = { en, uk };

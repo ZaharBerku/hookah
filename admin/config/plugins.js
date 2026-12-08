@@ -1,4 +1,6 @@
 const { catalogExecution } = require("../src/storefront/catalog-execution");
+const { BREAKPOINTS } = require("../src/media/image-sizes");
+const { MAX_INPUT_PIXELS } = require("../src/media/image-limits");
 
 module.exports = ({ env }) => {
   const jwtSecret = env("JWT_SECRET");
@@ -35,6 +37,9 @@ module.exports = ({ env }) => {
         security: {
           allowedTypes: ["image/*"],
         },
+        breakpoints: BREAKPOINTS,
+        // One libvips thread and no cache: image work shares 1 vCPU and 2 GB with the CMS.
+        sharp: { concurrency: 1, cache: false, limitInputPixels: MAX_INPUT_PIXELS },
       },
     },
     graphql: {

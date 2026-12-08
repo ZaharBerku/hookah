@@ -14,6 +14,7 @@ import {
   markCatalogDegraded
 } from "@/lib/catalogRead";
 import { getCachedQuery, productReadSettings } from "@/lib/server";
+import { withPackWeightVariant } from "@/utils/catalog/packWeightVariant";
 import { loadTobaccoWeights } from "@/utils/catalog/tobaccoWeight";
 import { getLocale } from "@/utils/helpers";
 import { replaceS3WithCDN } from "@/utils/helpers/replaceS3WithCDN";
@@ -103,7 +104,10 @@ export default async function TobaccoProduct({
           />
         }
         loading={loading}
-        data={withDescriptionHtml(data.products.data?.at(0), locale)}
+        data={withPackWeightVariant(
+          withDescriptionHtml(data.products.data?.at(0), locale),
+          weight
+        )}
         weightOptions={weightOptions}
       />
     </>

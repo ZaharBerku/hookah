@@ -74,6 +74,7 @@ export async function loadCompatibleParts(
           compositeId: part.compositeId,
           href: productUrl(locale, path),
           name: part.name,
+          category: part.category,
           fit: part.fit,
           inStock: part.inStock,
           imageUrl: part.imageUrl && replaceS3WithCDN(part.imageUrl),

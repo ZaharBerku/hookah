@@ -1,12 +1,16 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { createServer } from "node:http";
+import { mkdtempSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { after, afterEach, before, beforeEach, describe, test } from "node:test";
 import { CANCELLED, PROCESSING, createOrderFixtures } from "./order-fixtures.mjs";
-import { adminClient, dialect, startStrapi } from "./support/strapi.mjs";
+import { adminClient, createTestImage, dialect, startStrapi } from "./support/strapi.mjs";
 
 const require = createRequire(import.meta.url);
+const sharp = require("sharp");
 const { LOCK_WAIT } = require("../src/api/order/utils/order-stock.js");
 const {
   ERRORS,
@@ -982,6 +986,145 @@ describe("storefront refresh in a running Strapi", () => {
       const { status, body } = await admin("POST", "/storefront/refresh");
       assert.equal(status, 200);
       assert.deepEqual(body, { data: { ok: false, status: 401, error: ERRORS.unauthorized } });
+    });
+  });
+
+  describe("product media changes", () => {
+    const identity = ({ odId, compositeId }) => ({ odId: Number(odId), compositeId });
+    const scopedBodies = () =>
+      stub.requests.map(({ body }) => body).filter((body) => body && !body.settle);
+    const updateFile = (id, data) => strapi.plugin("upload").service("upload").updateFileInfo(id, data);
+    const stored = new Map();
+    let provider;
+    before(async () => {
+      const plugin = strapi.plugin("upload");
+      provider = plugin.provider;
+      plugin.provider = {
+        ...provider,
+        checkFileSize: async () => {},
+        async uploadStream(file) {
+          const chunks = [];
+          for await (const chunk of file.stream) chunks.push(chunk);
+          file.url = `/test/${file.hash}${file.ext}`;
+          stored.set(file.url, Buffer.concat(chunks));
+        },
+        async delete() {},
+      };
+      plugin.provider.upload = undefined;
+    });
+    after(() => {
+      strapi.plugin("upload").provider = provider;
+    });
+    const replaceFile = async (id) => {
+      const directory = mkdtempSync(join(tmpdir(), "media-replace-"));
+      const filepath = join(directory, "new.png");
+      writeFileSync(
+        filepath,
+        await sharp({ create: { width: 40, height: 40, channels: 3, background: "#3366cc" } }).png().toBuffer()
+      );
+      try {
+        return await strapi.plugin("upload").service("upload").replace(id, {
+          data: { fileInfo: {} },
+          file: { filepath, originalFilename: "new.png", mimetype: "image/png", size: statSync(filepath).size },
+        });
+      } finally {
+        rmSync(directory, { recursive: true, force: true });
+      }
+    };
+
+    const productShowing = async (field) => {
+      const product = await f.catalog.coal();
+      const image = await createTestImage(strapi, `${field}-${randomUUID()}.png`);
+      await strapi.documents(PRODUCT_UID).update({
+        documentId: product.documentId,
+        locale: "uk",
+        data: { [field]: field === "gallery" ? [image.id] : image.id },
+        status: "published",
+      });
+      await settled();
+      stub.reset();
+      return { product, image };
+    };
+
+    for (const field of ["previewImage", "gallery"]) {
+      test(`a replaced ${field} image refreshes the pages of the products that show it`, async () => {
+        const { product, image } = await productShowing(field);
+        const other = await f.catalog.coal();
+        if (field === "gallery") {
+          await strapi.documents(PRODUCT_UID).update({
+            documentId: other.documentId,
+            locale: "uk",
+            data: { gallery: [image.id] },
+            status: "published",
+          });
+        }
+        await settled();
+        stub.reset();
+
+        const updated = await replaceFile(image.id);
+        await settled();
+
+        assert.equal(updated.id, image.id);
+        assert.ok(Date.parse(updated.updatedAt) > Date.parse(image.updatedAt));
+        const expected = [product, ...(field === "gallery" ? [other] : [])].map(identity);
+        const [body, ...rest] = scopedBodies();
+        assert.deepEqual(rest, []);
+        assert.deepEqual(
+          body.products.map(identity).sort((a, b) => a.compositeId.localeCompare(b.compositeId)),
+          expected.sort((a, b) => a.compositeId.localeCompare(b.compositeId))
+        );
+        assert.equal(body.all, undefined);
+        assert.equal(await loadPending(strapi), null);
+      });
+    }
+
+    test("an image no published product shows does not refresh the site", async () => {
+      const image = await createTestImage(strapi, `unused-${randomUUID()}.png`);
+      await settled();
+      stub.reset();
+
+      await updateFile(image.id, { alternativeText: "unused" });
+
+      await noRefreshArrives();
+    });
+
+    test("a failed lookup or delivery never fails the media update", async () => {
+      const { image } = await productShowing("previewImage");
+      stub.status(502);
+      const updated = await updateFile(image.id, { alternativeText: "storefront down" });
+      assert.equal(updated.alternativeText, "storefront down");
+      await settled();
+      stub.reset();
+
+      const warnings = captureWarnings();
+      const query = strapi.db.query.bind(strapi.db);
+      strapi.db.query = (uid) => {
+        if (uid === PRODUCT_UID) throw new Error("lookup failed");
+        return query(uid);
+      };
+      try {
+        const again = await updateFile(image.id, { alternativeText: "lookup down" });
+        assert.equal(again.alternativeText, "lookup down");
+      } finally {
+        strapi.db.query = query;
+        warnings.restore();
+      }
+      assert.ok(warnings.warnings.some((line) => /media change was not scheduled: lookup failed/.test(line)));
+    });
+
+    test("the admin refresh for one product refreshes only that product", async () => {
+      const product = await f.catalog.coal();
+      await settled();
+      stub.reset();
+
+      const { status, body } = await admin("POST", "/storefront/refresh", { documentId: product.documentId });
+      await settled();
+
+      assert.equal(status, 200);
+      assert.equal(body.data.ok, true);
+      const [first] = scopedBodies();
+      assert.deepEqual(first.products.map(identity), [identity(product)]);
+      assert.equal(first.all, undefined);
     });
   });
 

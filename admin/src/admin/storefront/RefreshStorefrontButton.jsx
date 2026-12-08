@@ -14,7 +14,7 @@ const KNOWN_ERRORS = new Set([
   "BAD_STATUS",
 ]);
 
-export const RefreshStorefrontButton = ({ fullWidth = false }) => {
+export const RefreshStorefrontButton = ({ fullWidth = false, documentId }) => {
   const { post } = useFetchClient();
   const { toggleNotification } = useNotification();
   const { formatMessage } = useIntl();
@@ -23,7 +23,7 @@ export const RefreshStorefrontButton = ({ fullWidth = false }) => {
   const refresh = async () => {
     setBusy(true);
     try {
-      const { data } = await post("/storefront/refresh");
+      const { data } = await post("/storefront/refresh", documentId ? { documentId } : {});
       const result = data?.data;
       if (result?.ok) {
         toggleNotification({ type: "success", message: formatMessage(message("success")) });

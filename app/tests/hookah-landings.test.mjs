@@ -24,10 +24,24 @@ const messages = Object.fromEntries(
 const loadSource = (path, stubs = {}) =>
   createLoader(stubs)(resolve(src, path));
 
-const { HOOKAH_LANDINGS, hookahLandingOf } = loadSource(
+const { HOOKAH_LANDINGS, HOOKAH_CITY_SLUGS, hookahLandingOf } = loadSource(
   "utils/catalog/hookahLandings.ts"
 );
 const SLUGS = HOOKAH_LANDINGS.map(({ slug }) => slug);
+const CITY_SLUGS = [
+  "kyiv",
+  "kharkiv",
+  "lviv",
+  "odesa",
+  "dnipro",
+  "zaporizhzhia",
+  "vinnytsia",
+  "zhytomyr",
+  "khmelnytskyi",
+  "poltava",
+  "cherkasy",
+  "rivne"
+];
 const HOOKAH_DIR = resolve(src, "app/[locale]/hookah");
 
 const UP_TO_1500 = { field: "price", operator: "lte", value: 1500 };
@@ -37,17 +51,17 @@ const STAINLESS = {
   value: "stainless-steel"
 };
 
-test("the registry lists five hookah landings", () => {
+test("the registry lists the price, material and city hookah landings", () => {
   assert.deepEqual(
     HOOKAH_LANDINGS.map(({ slug, filter }) => [slug, filter]),
     [
       ["kalyany-do-1500-hrn", UP_TO_1500],
       ["kalyany-do-3000-hrn", { field: "price", operator: "lte", value: 3000 }],
       ["nerzhaviyucha-stal", STAINLESS],
-      ["kyiv", null],
-      ["kharkiv", null]
+      ...CITY_SLUGS.map((slug) => [slug, null])
     ]
   );
+  assert.deepEqual([...HOOKAH_CITY_SLUGS], CITY_SLUGS);
   assert.equal(new Set(SLUGS).size, SLUGS.length);
   assert.deepEqual(hookahLandingOf("kyiv").filter, null);
   for (const slug of ["unknown", "toString", "__proto__", "sklyani"]) {
@@ -386,9 +400,10 @@ for (const locale of LOCALES) {
         `Hookah.Landings.${slug}`
       );
       assert.deepEqual(find(tree, SectionText).props, {
-        sections: texts.sections,
+        sections: [...(texts.delivery ?? []), ...texts.sections],
         locale
       });
+      assert.equal(Boolean(texts.delivery), CITY_SLUGS.includes(slug), slug);
       const order = [tree.props.children]
         .flat(Infinity)
         .map(({ type }) => type);
@@ -492,8 +507,11 @@ for (const locale of LOCALES) {
     }
   });
 
-  test(`/hookah links every landing from its text in ${locale}`, async () => {
+  test(`/hookah links every landing from its text or city list in ${locale}`, async () => {
+    const link = ({ href, className, children }) =>
+      createElement("a", { href, className }, children);
     const page = createLoader({
+      "next/link": link,
       "@/componets/molecules/Head": { Head },
       "@/componets/molecules/Breadcrumb": { Breadcrumb },
       "@/componets/organisms/SectionFAQ": { SectionFAQ },
@@ -510,18 +528,30 @@ for (const locale of LOCALES) {
       }
     })(resolve(HOOKAH_DIR, "page.tsx"));
     const tree = await page.default(request(locale));
-    assert.deepEqual(find(tree, SectionText).props, {
-      sections: Hookah.Main.sections,
-      locale
-    });
+    const { children: cityList, ...textProps } = find(tree, SectionText).props;
+    assert.deepEqual(textProps, { sections: Hookah.Main.sections, locale });
     assert.equal(find(tree, ProductsPage).props.beforeList, undefined);
     const text = [
       ...Hookah.Main.sections.flatMap(({ paragraphs }) => paragraphs),
       ...Hookah.Main.faq.map(({ subtitle }) => subtitle)
     ].join(" ");
-    for (const slug of SLUGS) {
+    for (const slug of SLUGS.filter((slug) => !CITY_SLUGS.includes(slug))) {
       assert.ok(text.includes(`](/${locale}/hookah/${slug})`), slug);
     }
+    const markup = renderToStaticMarkup(cityList);
+    assert.match(
+      markup,
+      new RegExp(`^<nav aria-label="${Hookah.Main.cityLinks}"`)
+    );
+    assert.deepEqual(
+      [...markup.matchAll(/<a href="([^"]+)"[^>]*>([^<]+)<\/a>/g)].map(
+        ([, href, name]) => [href, name]
+      ),
+      CITY_SLUGS.map((slug) => [
+        `/${locale}/hookah/${slug}`,
+        Hookah.Landings[slug].name
+      ])
+    );
   });
 }
 
@@ -654,15 +684,21 @@ test("hookah landings are listed only in locales where they have products", asyn
     [product("1-yahya", "hookah", "yahya")],
     async (locale) =>
       locale === "uk"
-        ? { kyiv: 3, "kalyany-do-1500-hrn": 2, "nerzhaviyucha-stal": 0 }
-        : { kyiv: 3 }
+        ? {
+            kyiv: 3,
+            "kalyany-do-1500-hrn": 2,
+            "nerzhaviyucha-stal": 0,
+            rivne: 3
+          }
+        : { kyiv: 3, lviv: 0 }
   );
   const entries = await sitemap();
   assert.deepEqual(calls.sort(), ["ru", "uk"]);
   assert.deepEqual(landingPaths(entries), [
     "/ru/hookah/kyiv",
     "/uk/hookah/kalyany-do-1500-hrn",
-    "/uk/hookah/kyiv"
+    "/uk/hookah/kyiv",
+    "/uk/hookah/rivne"
   ]);
   const kyiv = entries.find(({ url }) => url === `${BASE}/uk/hookah/kyiv`);
   assert.equal(kyiv.priority, 0.5);

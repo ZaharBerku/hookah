@@ -18,11 +18,14 @@ import {
   getInitialProductList
 } from "@/lib/productList";
 import { getCachedQuery } from "@/lib/server";
+import { HOOKAH_CITY_SLUGS } from "@/utils/catalog/hookahLandings";
 import { faqPlainText } from "@/utils/faqText";
 import { getLocale } from "@/utils/helpers";
 import { buildAlternates } from "@/utils/seo/alternates";
 import { getBreadcrumbProps } from "@/utils/seo/breadcrumbs";
 import { Category } from "@/utils/types";
+
+import { HookahCityLinks } from "./_landing/cityLinks";
 
 export const dynamic = "force-dynamic";
 export const maxDuration = 45;
@@ -40,6 +43,10 @@ export default async function Hookah({
   });
   const locale = getLocale(params);
   const tFAQ = await getTranslations({ locale, namespace: "Hookah.Main" });
+  const tLandings = await getTranslations({
+    locale,
+    namespace: "Hookah.Landings"
+  });
 
   const [{ data, loading }, initialList] = await Promise.all([
     getCachedQuery({
@@ -89,7 +96,16 @@ export default async function Hookah({
       <SectionText
         sections={tFAQ.raw("sections") as TextSection[]}
         locale={locale}
-      />
+      >
+        <HookahCityLinks
+          locale={locale}
+          label={tFAQ("cityLinks")}
+          cities={HOOKAH_CITY_SLUGS.map((slug) => ({
+            slug,
+            name: tLandings(`${slug}.name`)
+          }))}
+        />
+      </SectionText>
       <SectionFAQ nameTranslations={"Hookah.Main"} params={params} />
     </>
   );

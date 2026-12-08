@@ -36,6 +36,7 @@ type LandingTexts = {
   title: string;
   Metadata: { title: string; description: string };
   sections?: TextSection[];
+  delivery?: TextSection[];
   faq: unknown;
 };
 
@@ -86,7 +87,10 @@ export async function hookahLandingPage(
         defaultPageFilter={FILTER_PAGE}
         filterMissing={filterMissing}
       />
-      <SectionText sections={entry.sections} locale={locale} />
+      <SectionText
+        sections={[...(entry.delivery ?? []), ...(entry.sections ?? [])]}
+        locale={locale}
+      />
       <SectionFAQ
         nameTranslations={`Hookah.Landings.${slug}`}
         params={params}

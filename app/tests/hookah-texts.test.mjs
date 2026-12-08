@@ -25,9 +25,20 @@ const { HOOKAH_LANDINGS } = load(
 );
 const { parseFaqText } = load(resolve(src, "utils/faqText.ts"));
 const SLUGS = HOOKAH_LANDINGS.map(({ slug }) => slug);
-const CITY_SLUGS = HOOKAH_LANDINGS.filter(({ filter }) => filter === null).map(
-  ({ slug }) => slug
-);
+const CITY_SLUGS = [
+  "kyiv",
+  "kharkiv",
+  "lviv",
+  "odesa",
+  "dnipro",
+  "zaporizhzhia",
+  "vinnytsia",
+  "zhytomyr",
+  "khmelnytskyi",
+  "poltava",
+  "cherkasy",
+  "rivne"
+];
 
 const CITIES = {
   uk: [
@@ -52,8 +63,39 @@ const CITIES = {
   ]
 };
 const CITY_NAMES = {
-  uk: { kyiv: /Київ|Києв/, kharkiv: /Харків|Харков/ },
-  ru: { kyiv: /Киев/, kharkiv: /Харьков/ }
+  uk: {
+    kyiv: /Київ|Києв/,
+    kharkiv: /Харків|Харков/,
+    lviv: /Львів|Львов/,
+    odesa: /Одес/,
+    dnipro: /Дніпр/,
+    zaporizhzhia: /Запоріж/,
+    vinnytsia: /Вінниц/,
+    zhytomyr: /Житомир/,
+    khmelnytskyi: /Хмельниц/,
+    poltava: /Полтав/,
+    cherkasy: /Черкас/,
+    rivne: /Рівн/
+  },
+  ru: {
+    kyiv: /Киев/,
+    kharkiv: /Харьков/,
+    lviv: /Львов/,
+    odesa: /Одесс/,
+    dnipro: /Днепр/,
+    zaporizhzhia: /Запорож/,
+    vinnytsia: /Винниц/,
+    zhytomyr: /Житомир/,
+    khmelnytskyi: /Хмельниц/,
+    poltava: /Полтав/,
+    cherkasy: /Черкасс/,
+    rivne: /Ровн|Ривн/
+  }
+};
+// Delivery terms are quoted in digits only, so a spelled-out count is a made-up figure.
+const NUMBER_WORDS = {
+  uk: /(?<![\p{L}'’])(один|одна|одне|одного|одну|два|дві|двох|двома|три|трьох|трьома|чотири|чотирьох|п'ять|п'яти|п'ятьох|шість|шести|сім|семи|вісім|восьми|дев'ять|десять|десяти|чотирнадцять|обидва|обидві|обох)(?![\p{L}'’])/iu,
+  ru: /(?<!\p{L})(один|одна|одно|одного|одну|два|две|двух|двумя|три|трех|трёх|тремя|четыре|четырех|пять|пяти|шесть|семь|восемь|девять|десять|десяти|четырнадцать|оба|обе|обоих)(?!\p{L})/iu
 };
 const BANNED = {
   uk: [
@@ -71,6 +113,20 @@ const BANNED = {
     /самовывоз/i,
     /в день заказа/i,
     /наш магазин в/i
+  ]
+};
+// A warehouse hints at a pickup point, a damage act is carrier procedure, and a
+// summed day range ignores weekends; none of them is on the store's own pages.
+const CITY_BANNED = {
+  uk: [
+    /(?<!\p{L})склад(у|і|ом|ах)?(?!\p{L})/iu,
+    /(?<!\p{L})акт(і|у|ом|а)?(?!\p{L})/iu,
+    /від [^.]{0,15} до [^.]{0,15} дн/
+  ],
+  ru: [
+    /(?<!\p{L})склад(а|е|ом)?(?!\p{L})/iu,
+    /(?<!\p{L})акт(е|у|ом|а)?(?!\p{L})/iu,
+    /от [^.]{0,15} до [^.]{0,15} дн/
   ]
 };
 
@@ -99,9 +155,41 @@ const wordCount = (texts) =>
     .join(" ")
     .split(/\s+/)
     .filter((word) => /\p{L}/u.test(word)).length;
+const allSections = (entry) => [...(entry.delivery ?? []), ...entry.sections];
 const sectionTexts = (entry) =>
-  entry.sections.flatMap(({ paragraphs }) => paragraphs);
+  allSections(entry).flatMap(({ paragraphs }) => paragraphs);
+const sentencesOf = (texts) =>
+  texts.flatMap((text) => plain(text).split(/(?<=[.:;?])\s+/));
 const faqTexts = (entry) => entry.faq.map(({ subtitle }) => subtitle);
+const pairs = (items) =>
+  items.flatMap((first, index) =>
+    items.slice(index + 1).map((second) => [first, second])
+  );
+const sharedWith = (first, second) =>
+  first.filter((item) => second.includes(item));
+const wordsOf = (text) =>
+  plain(text)
+    .toLowerCase()
+    .replace(/[’ʼ`]/g, "'")
+    .match(/[\p{L}\p{N}']+/gu) ?? [];
+const phrasesOf = (texts, size) =>
+  new Set(
+    texts.flatMap((text) => {
+      const words = wordsOf(text);
+      return words
+        .slice(0, Math.max(words.length - size + 1, 0))
+        .map((_, index) => words.slice(index, index + size).join(" "));
+    })
+  );
+const pageTexts = (entry) => [
+  entry.title ?? "",
+  ...(entry.Metadata ? [entry.Metadata.title, entry.Metadata.description] : []),
+  ...allSections(entry).flatMap(({ title, paragraphs }) => [
+    title,
+    ...paragraphs
+  ]),
+  ...entry.faq.flatMap(({ title, subtitle }) => [title, subtitle])
+];
 
 for (const locale of LOCALES) {
   const m = messages[locale];
@@ -168,29 +256,125 @@ for (const locale of LOCALES) {
     assert.equal(new Set(sentences).size, sentences.length);
   });
 
-  test(`city landings speak about their own city and differ in ${locale}`, () => {
-    const [first, second] = CITY_SLUGS.map((slug) => m.Hookah.Landings[slug]);
+  test(`the city landings are the registry landings without a filter in ${locale}`, () => {
+    assert.deepEqual(
+      HOOKAH_LANDINGS.filter(({ filter }) => filter === null).map(
+        ({ slug }) => slug
+      ),
+      CITY_SLUGS
+    );
+    assert.deepEqual(Object.keys(CITY_NAMES[locale]), CITY_SLUGS);
+  });
+
+  test(`city landings speak only about their own city in ${locale}`, () => {
     for (const slug of CITY_SLUGS) {
       const entry = m.Hookah.Landings[slug];
-      const other = CITY_SLUGS.find((city) => city !== slug);
-      const text = [
+      const own = [
         entry.title,
         entry.Metadata.title,
         entry.Metadata.description,
         ...sectionTexts(entry)
       ].join(" ");
-      assert.match(text, CITY_NAMES[locale][slug], slug);
-      assert.doesNotMatch(text, CITY_NAMES[locale][other], slug);
+      assert.match(own, CITY_NAMES[locale][slug], slug);
+      const all = plain(
+        [
+          entry.name,
+          own,
+          ...allSections(entry).map(({ title }) => title),
+          ...entry.faq.flatMap(({ title, subtitle }) => [title, subtitle])
+        ].join(" ")
+      );
+      for (const pattern of CITY_BANNED[locale])
+        assert.doesNotMatch(all, pattern, slug);
+      for (const other of CITY_SLUGS.filter((city) => city !== slug))
+        assert.doesNotMatch(
+          all,
+          CITY_NAMES[locale][other],
+          `${slug}: ${other}`
+        );
     }
-    const titles = (entry) => entry.faq.map(({ title }) => title);
-    const shared = titles(first).filter((title) =>
-      titles(second).includes(title)
-    );
-    assert.deepEqual(shared, []);
-    assert.notDeepEqual(
-      first.sections.map(({ title }) => title),
-      second.sections.map(({ title }) => title)
-    );
+  });
+
+  test(`no two city landings share a heading, question or sentence in ${locale}`, () => {
+    const pages = CITY_SLUGS.map((slug) => {
+      const entry = m.Hookah.Landings[slug];
+      return {
+        slug,
+        headings: allSections(entry).map(({ title }) => title),
+        questions: entry.faq.map(({ title }) => title),
+        sentences: sentencesOf([...sectionTexts(entry), ...faqTexts(entry)])
+      };
+    });
+    for (const [first, second] of pairs(pages)) {
+      const pair = `${first.slug}/${second.slug}`;
+      for (const key of ["headings", "questions", "sentences"])
+        assert.deepEqual(
+          sharedWith(first[key], second[key]),
+          [],
+          `${pair} ${key}`
+        );
+    }
+  });
+
+  test(`city landings share no 6-word phrase with each other or another hookah page in ${locale}`, () => {
+    const pages = pagesOf(locale).map(({ key, entry }) => ({
+      key,
+      phrases: phrasesOf(pageTexts(entry), 6)
+    }));
+    for (const [first, second] of pairs(pages)) {
+      if (!CITY_SLUGS.includes(first.key) && !CITY_SLUGS.includes(second.key))
+        continue;
+      assert.deepEqual(
+        [...first.phrases].filter((phrase) => second.phrases.has(phrase)),
+        [],
+        `${first.key}/${second.key}`
+      );
+    }
+  });
+
+  test(`a city landing FAQ does not repeat its own page text in ${locale}`, () => {
+    for (const slug of CITY_SLUGS) {
+      const entry = m.Hookah.Landings[slug];
+      assert.deepEqual(
+        sharedWith(
+          sentencesOf(faqTexts(entry)),
+          sentencesOf(sectionTexts(entry))
+        ),
+        [],
+        slug
+      );
+    }
+  });
+
+  test(`each city landing has its own delivery block in ${locale}`, () => {
+    for (const { key, entry } of pagesOf(locale)) {
+      if (!CITY_SLUGS.includes(key))
+        assert.equal(entry.delivery, undefined, `${key} has a city block`);
+    }
+    for (const slug of CITY_SLUGS) {
+      const { delivery } = m.Hookah.Landings[slug];
+      assert.ok(delivery?.length >= 3, `${slug} delivery sections`);
+      const texts = delivery.flatMap(({ paragraphs }) => paragraphs);
+      const text = plain(
+        [...delivery.map(({ title }) => title), ...texts].join(" ")
+      );
+      assert.ok(wordCount(texts) >= 250, `${slug}: ${wordCount(texts)} words`);
+      assert.match(text, CITY_NAMES[locale][slug], slug);
+      assert.match(
+        text,
+        locale === "uk" ? /Нов(а|ої|у) пошт/ : /Нов(ая|ой|ую) почт/
+      );
+      assert.match(text, /14 дн/, `${slug} names the return window`);
+      assert.deepEqual(
+        [...new Set(text.match(/\d+/g))].sort(),
+        ["1", "14", "2", "3"],
+        `${slug} quotes a number the delivery terms do not have`
+      );
+      assert.doesNotMatch(text, NUMBER_WORDS[locale], slug);
+      const links = texts.flatMap((part) => hrefs(part, locale));
+      for (const page of ["delivery-payment", "returns", "contacts"])
+        assert.ok(links.includes(`/${locale}/${page}`), `${slug}: ${page}`);
+    }
   });
 
   test(`hookah texts avoid filler and invented local claims in ${locale}`, () => {
@@ -200,7 +384,7 @@ for (const locale of LOCALES) {
         ...(entry.Metadata
           ? [entry.Metadata.title, entry.Metadata.description]
           : []),
-        ...entry.sections.flatMap(({ title, paragraphs }) => [
+        ...allSections(entry).flatMap(({ title, paragraphs }) => [
           title,
           ...paragraphs
         ]),
@@ -226,6 +410,7 @@ test("uk and ru hookah texts share one structure", () => {
     pagesOf(locale).map(({ key, entry }) => [
       key,
       entry.sections.map(({ paragraphs }) => paragraphs.length),
+      (entry.delivery ?? []).map(({ paragraphs }) => paragraphs.length),
       entry.faq.length
     ]);
   assert.deepEqual(shape("ru"), shape("uk"));

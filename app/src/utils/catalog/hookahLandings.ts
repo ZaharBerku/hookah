@@ -10,10 +10,20 @@ const priceLanding = (slug: string, max: number): HookahLanding => ({
   filter: { field: "price", operator: "lte", value: max }
 });
 
-const cityLanding = (slug: string): HookahLanding => ({
-  slug,
-  filter: null
-});
+export const HOOKAH_CITY_SLUGS = [
+  "kyiv",
+  "kharkiv",
+  "lviv",
+  "odesa",
+  "dnipro",
+  "zaporizhzhia",
+  "vinnytsia",
+  "zhytomyr",
+  "khmelnytskyi",
+  "poltava",
+  "cherkasy",
+  "rivne"
+] as const;
 
 export const HOOKAH_LANDINGS: readonly HookahLanding[] = [
   priceLanding("kalyany-do-1500-hrn", 1500),
@@ -26,8 +36,7 @@ export const HOOKAH_LANDINGS: readonly HookahLanding[] = [
       value: "stainless-steel"
     }
   },
-  cityLanding("kyiv"),
-  cityLanding("kharkiv")
+  ...HOOKAH_CITY_SLUGS.map((slug) => ({ slug, filter: null }))
 ];
 
 export const hookahLandingOf = (slug: string): HookahLanding | undefined =>

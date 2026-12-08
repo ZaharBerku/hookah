@@ -187,7 +187,10 @@ test("links to a cached listing do not prefetch it; other links keep the default
     "/ru/tobacco/darkside",
     "/coal/kokosove/crown",
     "/uk/hookah/kalyany-do-1500-hrn",
-    "/accessory/chasha/hlyniani/oblako"
+    "/accessory/chasha/hlyniani/oblako",
+    "/uk/hookah#faq",
+    "/hookah#faq",
+    "/ru/tobacco/darkside#"
   ]) {
     assert.equal(listingPrefetch(href), false, href);
   }
@@ -199,8 +202,11 @@ test("links to a cached listing do not prefetch it; other links keep the default
     "/blog/yak-vybraty",
     "/uk/hookah/amy/123-amy-deluxe",
     "/uk/hookah?page=2",
-    "/hookah#faq",
+    "/uk/hookah?page=2#faq",
+    "/uk#faq",
+    "/uk/delivery-payment#faq",
     "#",
+    "#faq",
     "https://example.com/uk/hookah",
     { pathname: "/hookah" },
     undefined
@@ -523,6 +529,51 @@ test("listing fallbacks are stored for a minute instead of until the next public
     const { value, store } = await inStaticRender(render);
     assert.equal(value, expected);
     assert.equal(store.revalidate, 60);
+  }
+
+  const answering = (products) =>
+    createLoader({
+      "@/lib/server": {
+        cachedQuery: async () => ({
+          data: {
+            products: {
+              data: products,
+              meta: {
+                pagination: {
+                  page: 1,
+                  pageSize: 24,
+                  pageCount: products.length ? 1 : 0,
+                  total: products.length
+                }
+              }
+            },
+            counted: { meta: { pagination: { total: 0 } } }
+          }
+        })
+      }
+    })(join(src, "lib/productList.ts")).getInitialProductList;
+  const product = {
+    attributes: {
+      category: { data: { attributes: { name: "hookah" } } },
+      brand: { data: { attributes: { name: "Amy" } } }
+    }
+  };
+  for (const [category, products, revalidate] of [
+    ["hookah", [], 60],
+    ["bong", [], 60],
+    ["hookah", [product], false],
+    ["bong", [product], false]
+  ]) {
+    const { value, store } = await inStaticRender(() =>
+      answering(products)({ locale: "uk", category })
+    );
+    assert.equal(value.products.length, products.length, category);
+    assert.equal(value.pagination.total, products.length, category);
+    assert.equal(
+      store.revalidate,
+      revalidate,
+      `${category} ${products.length}`
+    );
   }
 });
 

@@ -545,7 +545,7 @@ for (const locale of LOCALES) {
     }
   });
 
-  test(`/hookah links every landing from its text or city list in ${locale}`, async () => {
+  test(`/hookah links every landing from its text, cities inside its delivery sentence, in ${locale}`, async () => {
     const link = ({ href, className, children }) =>
       createElement("a", { href, className }, children);
     const page = createLoader({
@@ -566,30 +566,32 @@ for (const locale of LOCALES) {
       }
     })(resolve(HOOKAH_DIR, "page.tsx"));
     const tree = await page.default(request(locale));
-    const { children: cityList, ...textProps } = find(tree, SectionText).props;
-    assert.deepEqual(textProps, { sections: Hookah.Main.sections, locale });
+    const { sections, ...textProps } = find(tree, SectionText).props;
+    assert.deepEqual(textProps, { locale });
     assert.equal(find(tree, ProductsPage).props.beforeList, undefined);
-    const text = [
-      ...Hookah.Main.sections.flatMap(({ paragraphs }) => paragraphs),
-      ...Hookah.Main.faq.map(({ subtitle }) => subtitle)
-    ].join(" ");
-    for (const slug of SLUGS.filter((slug) => !CITY_SLUGS.includes(slug))) {
-      assert.ok(text.includes(`](/${locale}/hookah/${slug})`), slug);
-    }
-    const markup = renderToStaticMarkup(cityList);
-    assert.match(
-      markup,
-      new RegExp(`^<nav aria-label="${Hookah.Main.cityLinks}"`)
-    );
+    assert.deepEqual(sections.slice(0, -1), Hookah.Main.sections.slice(0, -1));
+    const delivery = sections.at(-1);
+    assert.equal(delivery.title, Hookah.Main.sections.at(-1).title);
+    const [paragraph] = delivery.paragraphs;
+    assert.equal(delivery.paragraphs.length, 1);
+    assert.ok(!paragraph.includes("{"), paragraph);
+    const cityLinks = [...paragraph.matchAll(/\[([^\]]+)\]\(([^)]+)\)/g)]
+      .map(([, name, href]) => [href, name])
+      .filter(([href]) => !href.endsWith("/delivery-payment"));
     assert.deepEqual(
-      [...markup.matchAll(/<a href="([^"]+)"[^>]*>([^<]+)<\/a>/g)].map(
-        ([, href, name]) => [href, name]
-      ),
+      cityLinks,
       CITY_SLUGS.map((slug) => [
         `/${locale}/hookah/${slug}`,
-        Hookah.Landings[slug].name
+        Hookah.Landings[slug].of
       ])
     );
+    const text = [
+      ...sections.flatMap(({ paragraphs }) => paragraphs),
+      ...Hookah.Main.faq.map(({ subtitle }) => subtitle)
+    ].join(" ");
+    for (const slug of SLUGS) {
+      assert.ok(text.includes(`](/${locale}/hookah/${slug})`), slug);
+    }
   });
 }
 

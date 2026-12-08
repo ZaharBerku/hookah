@@ -37,6 +37,8 @@ module.exports = ({ env }) => {
           allowedTypes: ["image/*"],
         },
         breakpoints: BREAKPOINTS,
+        // One libvips thread and no cache: image work shares 1 vCPU and 2 GB with the CMS.
+        sharp: { concurrency: 1, cache: false },
       },
     },
     graphql: {

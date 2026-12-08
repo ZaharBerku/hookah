@@ -28,6 +28,11 @@ describe("config/plugins.js", () => {
     );
   });
 
+  test("image work runs on one libvips thread without a cache", () => {
+    const upload = pluginsConfig({ env: fakeEnv({ NODE_ENV: "development" }) }).upload.config;
+    assert.deepEqual(upload.sharp, { concurrency: 1, cache: false });
+  });
+
   test("passes JWT_SECRET through and has no fallback secret", () => {
     const withSecret = pluginsConfig({
       env: fakeEnv({ NODE_ENV: "production", JWT_SECRET: "from-env" }),

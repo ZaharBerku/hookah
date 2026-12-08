@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { existsSync, mkdtempSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, readdirSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -16,6 +16,7 @@ const {
   extendUploadPlugin,
   inAvifSlot,
   inBackground,
+  withDeferredCleanup,
   withWebpConversion,
 } = require("../src/media/webp-conversion.js");
 const { BREAKPOINTS, WIDTHS } = require("../src/media/image-sizes.js");
@@ -385,20 +386,19 @@ describe("AVIF twins of the WebP breakpoints", () => {
 
   test("a file Strapi stored as is still gets AVIF after its filepath was dropped", async () => {
     const webp = await fileFrom("stored-as-is", await photo(900, 900).webp({ quality: 95 }).toBuffer(), ".webp");
+    let stored;
     const wrapped = withWebpConversion(
       {
         isOptimizableImage: async () => true,
         optimize: async (file) => file,
-        generateResponsiveFormats: async (file) => {
-          const formats = await webpBreakpoints({ ...file });
-          delete file.filepath;
-          return formats;
-        },
+        generateResponsiveFormats: (file) => webpBreakpoints({ ...file, filepath: stored }),
       },
       () => strapiWith()
     );
 
     const optimized = await wrapped.optimize(webp);
+    stored = optimized.filepath;
+    delete optimized.filepath;
     const formats = await wrapped.generateResponsiveFormats(optimized);
 
     assert.ok(formats.some(({ key }) => key.endsWith("_avif")));
@@ -526,36 +526,45 @@ describe("AVIF twins of the WebP breakpoints", () => {
   });
 
   test("deferred AVIF for a file replaced in the meantime uploads nothing and changes nothing", async () => {
-    const { deferred, stored } = await uploadTogether("replaced", MAX_AVIF_WAITING + 2);
+    const { deferred, stored } = await uploadTogether("replaced", MAX_AVIF_WAITING + 3);
     const files = await strapiWithFiles();
-    const [{ upload, index }, other] = deferred;
-    const id = await files.insert("a_new_hash", stored(index));
+    const [before, during, late] = deferred;
 
-    assert.equal(await completeDeferredAvif(files.strapi, { id, hash: upload.hash }), true);
+    const replacedBefore = await files.insert("replaced_before", stored(before.index));
+    assert.equal(await completeDeferredAvif(files.strapi, { id: replacedBefore, hash: before.upload.hash }), true);
     assert.deepEqual(files.uploaded, []);
-    assert.deepEqual(await files.formatsOf(id), stored(index));
+    assert.deepEqual(await files.formatsOf(replacedBefore), stored(before.index));
 
-    const otherId = await files.insert(other.upload.hash, stored(other.index));
+    const replacedDuring = await files.insert(during.upload.hash, stored(during.index));
     const query = files.strapi.db.query;
-    files.strapi.db.query = () => ({
-      ...query(),
+    let lookups = 0;
+    files.strapi.db.query = (uid) => ({
+      ...query(uid),
       findOne: async (args) => {
-        const row = await query().findOne(args);
-        if (files.uploaded.length) await files.db("files").where({ id: otherId }).update({ hash: "replaced_meanwhile" });
+        const row = await query(uid).findOne(args);
+        if ((lookups += 1) === 1) await files.db("files").where({ id: replacedDuring }).update({ hash: "replaced_while_encoding" });
         return row;
       },
     });
+    assert.equal(await completeDeferredAvif(files.strapi, { id: replacedDuring, hash: during.upload.hash }), true);
+    files.strapi.db.query = query;
+    assert.deepEqual(files.uploaded, [], "nothing is uploaded for a file replaced while its AVIF was encoded");
+    assert.deepEqual(await files.formatsOf(replacedDuring), stored(during.index));
+
+    const replacedLate = await files.insert(late.upload.hash, stored(late.index));
+    const upload = files.strapi.plugin;
     files.strapi.plugin = () => ({
       service: () => ({
         upload: async (file) => {
           files.uploaded.push(file.hash);
-          await files.db("files").where({ id: otherId }).update({ hash: "replaced_meanwhile" });
+          await files.db("files").where({ id: replacedLate }).update({ hash: "replaced_while_uploading" });
         },
       }),
     });
-    assert.equal(await completeDeferredAvif(files.strapi, { id: otherId, hash: other.upload.hash }), true);
+    assert.equal(await completeDeferredAvif(files.strapi, { id: replacedLate, hash: late.upload.hash }), true);
+    files.strapi.plugin = upload;
     assert.ok(files.uploaded.length > 0);
-    assert.deepEqual(await files.formatsOf(otherId), stored(other.index), "the formats of the new file are left alone");
+    assert.deepEqual(await files.formatsOf(replacedLate), stored(late.index), "the formats of the new file are left alone");
   });
 
   test("an encode for an upload in progress runs before deferred work that was queued first", async () => {
@@ -593,6 +602,39 @@ describe("AVIF twins of the WebP breakpoints", () => {
 
     assert.deepEqual(order, ["request", "deferred"]);
     assert.ok(Object.keys(await files.formatsOf(id)).some((key) => key.endsWith("_avif")));
+  });
+
+  test("a failed upload or replace drops the AVIF work it deferred, with its temporary copies", async () => {
+    const deferredDirectories = () => readdirSync(tmpdir()).filter((name) => name.startsWith("avif-deferred-")).sort();
+    const before = deferredDirectories();
+    const source = await fileFrom("doomed", await photo(900, 900).toBuffer(), ".jpg");
+    const images = wrap();
+    let release;
+    const gate = new Promise((resolve) => (release = resolve));
+    const blockers = Array.from({ length: MAX_AVIF_WAITING }, () => inAvifSlot(() => gate));
+    const uploads = withDeferredCleanup({
+      upload: async (hash) => {
+        await images.generateResponsiveFormats({ ...source, hash });
+        if (hash.startsWith("doomed")) throw new Error("storage is down");
+        return [{ hash }];
+      },
+      replace: async (hash) => {
+        await images.generateResponsiveFormats({ ...source, hash });
+        throw new Error("replace failed");
+      },
+    });
+
+    await assert.rejects(uploads.upload("doomed_upload"), /storage is down/);
+    await assert.rejects(uploads.replace("doomed_replace"), /replace failed/);
+    await uploads.upload("kept_upload");
+    release();
+    await Promise.all(blockers);
+
+    const files = await strapiWithFiles();
+    assert.equal(await completeDeferredAvif(files.strapi, { id: 1, hash: "doomed_upload" }), false);
+    assert.equal(await completeDeferredAvif(files.strapi, { id: 1, hash: "doomed_replace" }), false);
+    assert.equal(await completeDeferredAvif(files.strapi, { id: 1, hash: "kept_upload" }), true, "a successful upload keeps its deferred work");
+    assert.deepEqual(deferredDirectories(), before);
   });
 
   test("deferred work is bounded: past the limit an upload keeps WebP only and says so", async () => {

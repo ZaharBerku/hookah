@@ -2,6 +2,7 @@
 
 const fs = require("node:fs");
 const os = require("node:os");
+const { AsyncLocalStorage } = require("node:async_hooks");
 const path = require("node:path");
 const sharp = require("sharp");
 const { file: fileUtils } = require("@strapi/utils");
@@ -32,17 +33,12 @@ const webpName = (name, ext) => {
   return `${name.slice(0, -ext.length)}.webp`;
 };
 
-/** Width and height as shown: after EXIF orientation, and one frame of an animation. */
 const orientedSize = (metadata) => {
   if ((metadata.pages ?? 1) > 1) return { width: metadata.width, height: metadata.pageHeight ?? metadata.height };
   return { width: metadata.autoOrient?.width ?? metadata.width, height: metadata.autoOrient?.height ?? metadata.height };
 };
 
-/**
- * Re-encodes a JPEG/PNG/GIF/TIFF upload as WebP with animation and alpha kept, EXIF orientation
- * applied and the longest side capped. Returns null for any other file, and when the WebP is not
- * smaller unless orientation had to be applied. Throws an ImageLimitError for an oversized image.
- */
+// Null for other formats, and when the WebP is not smaller and no EXIF orientation had to be applied.
 const convertToWebp = async (file, { sharpOptions = {}, maxDimension = MAX_DIMENSION, quality = WEBP_QUALITY } = {}) => {
   if (!file?.filepath) return null;
   const metadata = await readMetadata(file.filepath, sharpOptions);
@@ -93,7 +89,6 @@ const sameShape = (source, webp) =>
   Math.abs((source.height * webp.width) / source.width - webp.height) <= 1.5 ||
   Math.abs((source.width * webp.height) / source.height - webp.width) <= 1.5;
 
-/** An AVIF of the oriented source at exactly the WebP's size; null when it would not be smaller. */
 const encodeAvifTwin = async ({ source, sourceSize, webp, filepath, sharpOptions = {} }) => {
   if (!webp.width || !webp.height || !sameShape(sourceSize, webp)) return null;
   const info = await sharp(source, { ...sharpOptions, limitInputPixels: pixelLimit(false, sharpOptions.limitInputPixels) })
@@ -135,7 +130,6 @@ const avifVariant = async ({ key, file: variant }, { source, sourceSize, directo
   };
 };
 
-/** The source's shape, or why no AVIF is made from it: animations keep WebP only. */
 const avifSource = async (source, sharpOptions) => {
   const metadata = await sharp(source, { ...sharpOptions, animated: true, limitInputPixels: false }).metadata();
   if ((metadata.pages ?? 1) > 1) return null;
@@ -190,6 +184,8 @@ const inBackground = (task) => enqueue(encoder.background, task);
 
 // Uploads that found the encoder busy, by file hash: a copy of their source and their WebP sizes.
 const deferredAvif = new Map();
+// The hashes deferred by the upload or replace call in progress, dropped if that call fails.
+const deferredInCall = new AsyncLocalStorage();
 
 const discardDeferred = (hash) => {
   const job = deferredAvif.get(hash);
@@ -227,6 +223,7 @@ const deferAvif = (file, source, formats) => {
         },
       })),
     });
+    deferredInCall.getStore()?.add(file.hash);
     return true;
   } catch (error) {
     fs.rmSync(directory, { recursive: true, force: true });
@@ -258,7 +255,6 @@ const saveTwins = (strapi, row, twins) =>
     return true;
   });
 
-/** Encodes the AVIF twins of a deferred upload once its row exists, and adds them to that row. */
 const completeDeferredAvif = async (strapi, row) => {
   const job = row?.hash ? deferredAvif.get(row.hash) : null;
   if (!job) return false;
@@ -322,10 +318,7 @@ const warn = (strapi, message) => {
 
 const nameOf = (file) => file?.name ?? "an upload";
 
-/**
- * Wraps the upload plugin's image-manipulation service so the stored original is WebP;
- * thumbnails and breakpoints are generated from it afterwards and inherit its format.
- */
+// The stored original becomes WebP, so the thumbnail and widths Strapi makes from it are WebP too.
 const withWebpConversion = (service, getStrapi = () => global.strapi) => ({
   ...service,
   async isOptimizableImage(file) {
@@ -371,6 +364,23 @@ const withWebpConversion = (service, getStrapi = () => global.strapi) => ({
   },
 });
 
+const withDeferredCleanup = (service) => {
+  const guarded = (method) => async (...args) => {
+    const hashes = new Set();
+    try {
+      return await deferredInCall.run(hashes, () => service[method](...args));
+    } catch (error) {
+      for (const hash of hashes) discardDeferred(hash);
+      throw error;
+    }
+  };
+  return {
+    ...service,
+    ...(typeof service.upload === "function" && { upload: guarded("upload") }),
+    ...(typeof service.replace === "function" && { replace: guarded("replace") }),
+  };
+};
+
 const wrapService = (plugin, name, wrap) => {
   const original = plugin.services[name];
   if (!original) return;
@@ -380,7 +390,7 @@ const wrapService = (plugin, name, wrap) => {
 
 const extendUploadPlugin = (plugin) => {
   wrapService(plugin, "image-manipulation", withWebpConversion);
-  wrapService(plugin, "upload", withNewKeyOnReplace);
+  wrapService(plugin, "upload", (service, getStrapi) => withDeferredCleanup(withNewKeyOnReplace(service, getStrapi)));
   wrapService(plugin, "provider", withMimeExtensionOnReplace);
   return plugin;
 };
@@ -400,5 +410,6 @@ module.exports = {
   inBackground,
   orientedSize,
   registerDeferredAvif,
+  withDeferredCleanup,
   withWebpConversion,
 };

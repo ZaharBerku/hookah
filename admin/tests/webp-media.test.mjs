@@ -13,7 +13,9 @@ const {
   parseArgs,
   providerKey,
   restoreMedia,
+  stopOnSignals,
 } = require("../scripts/lib/webp-media.js");
+const { EventEmitter } = require("node:events");
 const { MAX_FRAMES, MAX_INPUT_PIXELS, limitReason } = require("../src/media/image-limits.js");
 
 const BUCKET = "bucket";
@@ -756,6 +758,21 @@ test("a still image over the pixel limit is refused before decoding", () => {
   assert.match(limitReason({ width: side, height: side, pages: 1 }), /MP limit/);
   assert.equal(limitReason({ width: 4000, height: 3000, pages: 1 }), null);
   assert.match(limitReason({ width: 800, height: 800, pageHeight: 800, pages: 60 }), /limit for animations/);
+});
+
+test("the first signal asks the run to stop after the current file, a second one exits", () => {
+  const processRef = new EventEmitter();
+  const exits = [];
+  const signals = stopOnSignals({ processRef, exit: (code) => exits.push(code), log: () => {} });
+
+  assert.equal(signals.shouldStop(), false);
+  processRef.emit("SIGTERM", "SIGTERM");
+  assert.equal(signals.shouldStop(), true);
+  assert.deepEqual(exits, []);
+  processRef.emit("SIGINT", "SIGINT");
+  assert.deepEqual(exits, [130]);
+  signals.dispose();
+  assert.equal(processRef.listenerCount("SIGTERM") + processRef.listenerCount("SIGINT"), 0);
 });
 
 test("the conversion only writes when asked to", () => {

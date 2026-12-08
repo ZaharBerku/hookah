@@ -6,7 +6,7 @@
 
 const { env } = require("@strapi/utils");
 const { connect, runCli } = require("./lib/catalog-db");
-const { configureSharp, convertMedia, parseArgs, publicStorage, restoreMedia, s3ClientConfig, s3Storage } = require("./lib/webp-media");
+const { configureSharp, convertMedia, parseArgs, publicStorage, restoreMedia, s3ClientConfig, s3Storage, stopOnSignals } = require("./lib/webp-media");
 const { refreshStorefront } = require("../src/storefront/refresh");
 const storefrontConfig = require("../config/storefront");
 
@@ -35,26 +35,6 @@ const refresh = async () => {
     log: { warn: (message) => console.warn(message) },
   };
   return refreshStorefront(strapi, { reason: "a media conversion" });
-};
-
-// The first signal stops after the current file; a second one exits at once, and the database
-// releases the run lock with the session.
-const stopOnSignals = () => {
-  let requested = false;
-  const onSignal = (signal) => {
-    if (requested) process.exit(signal === "SIGINT" ? 130 : 143);
-    requested = true;
-    console.error(`${signal}: finishing the current file, then stopping`);
-  };
-  process.on("SIGINT", onSignal);
-  process.on("SIGTERM", onSignal);
-  return {
-    shouldStop: () => requested,
-    dispose: () => {
-      process.off("SIGINT", onSignal);
-      process.off("SIGTERM", onSignal);
-    },
-  };
 };
 
 const printSummary = (report) => {

@@ -85,7 +85,6 @@ const providerKey = ({ hash, ext, path: folder }, rootPath) => {
 
 const isVirtualHosted = (parsed, bucket) => parsed.hostname.toLowerCase().startsWith(`${bucket.toLowerCase()}.`);
 
-/** The object key of a URL in the bucket, virtual-hosted or path-style; null for any other URL. */
 const bucketKeyOf = (url, bucket) => {
   let parsed;
   let key;
@@ -130,10 +129,6 @@ const formatEntry = ({ rowUrl, bucket, root, hash, name, mime, ext, info, folder
   };
 };
 
-/**
- * The thumbnail and storefront widths as WebP, each with a smaller AVIF twin made from the source,
- * like an upload gets. Sizes listed in `keep` are left out; none is wider than the base.
- */
 const buildVariants = async ({ base, source, sourceSize, animated, hash, name, rowUrl, bucket, root, directory, keep = new Set() }) => {
   const sizes = [];
   if (!keep.has("thumbnail") && (base.width > THUMBNAIL.width || base.height > THUMBNAIL.height)) sizes.push(["thumbnail", THUMBNAIL]);
@@ -166,7 +161,6 @@ const objectBytes = (objects) => objects.reduce((sum, object) => sum + fs.statSy
 const formatsBytes = (formats) =>
   Object.values(parseFormats(formats)).reduce((sum, format) => sum + (Number(format?.size) || 0) * 1000, 0);
 
-/** Plans one row in `directory`: the objects to create and the fields the row gets, or why it is skipped. */
 const planRow = async ({ row, source, directory, backfill, bucket, root, newHash }) => {
   const original = path.join(directory, "source");
   fs.writeFileSync(original, source);
@@ -402,12 +396,8 @@ const summarize = (report) => {
   };
 };
 
-/**
- * Converts PNG, GIF and TIFF media to WebP, or with `backfill` adds the storefront widths and AVIF to
- * JPEG and WebP media. A dry run only reads. An applied run holds a lock, backs up the old objects,
- * records the planned row before it writes, creates only new objects and changes a row only if it
- * is still as it was read. It never deletes an object.
- */
+// An applied run records the planned row before writing, only creates objects (never overwrites or
+// deletes one) and changes a row only while it is still as it was read.
 const convertMedia = async ({
   db,
   table = "files",
@@ -593,10 +583,7 @@ const restoreEntry = async ({ db, table, storage, layout, entry, apply, now, run
   return { restored: true };
 };
 
-/**
- * Points converted rows back at their original files, copying back any original that is missing.
- * A row an editor changed since is left alone; a name an editor gave it is kept. Dry run unless `apply`.
- */
+// A row an editor replaced since is left alone, and a name an editor gave it is kept.
 const restoreMedia = async ({ db, table = "files", storage, bucket = storage.bucket, rootPath = "", apply = false, ids = [], limit = null, now = () => new Date(), log = () => {}, shouldStop = () => false }) => {
   const { layout, release } = await prepare({ db, storage, bucket, rootPath, apply });
   const run = randomBytes(4).toString("hex");
@@ -634,7 +621,6 @@ const streamToBuffer = async (body) => {
   return Buffer.concat(chunks);
 };
 
-/** Request timeouts and bounded retries for the script's S3 client. */
 const s3ClientConfig = ({ region, credentials, endpoint, forcePathStyle, timeouts = {} }) => ({
   region,
   credentials,
@@ -648,10 +634,7 @@ const s3ClientConfig = ({ region, credentials, endpoint, forcePathStyle, timeout
   },
 });
 
-/**
- * The bucket the upload provider writes to. Public objects get the provider's ACL and the year-long
- * cache header; backups and the manifest stay private and uncached.
- */
+// Public objects get the provider's ACL and the year-long cache header; backups and entries stay private.
 const s3Storage = ({ client, bucket, acl, commands, pageSize }) => {
   const { GetObjectCommand, PutObjectCommand, CopyObjectCommand, HeadObjectCommand, ListObjectsV2Command } = commands;
   const missing = (error) => error?.name === "NoSuchKey" || error?.name === "NotFound" || error?.$metadata?.httpStatusCode === 404;
@@ -715,7 +698,26 @@ const publicStorage = (fetchImpl = fetch) => ({
   },
 });
 
-/** One libvips thread and no operation cache, unless VIPS_CONCURRENCY asks for more threads. */
+// The first signal stops after the current file; a second one exits at once, and the database
+// releases the run lock with the session.
+const stopOnSignals = ({ processRef = process, exit = (code) => process.exit(code), log = (line) => console.error(line) } = {}) => {
+  let requested = false;
+  const onSignal = (signal) => {
+    if (requested) return exit(signal === "SIGINT" ? 130 : 143);
+    requested = true;
+    log(`${signal}: finishing the current file, then stopping`);
+  };
+  processRef.on("SIGINT", onSignal);
+  processRef.on("SIGTERM", onSignal);
+  return {
+    shouldStop: () => requested,
+    dispose: () => {
+      processRef.off("SIGINT", onSignal);
+      processRef.off("SIGTERM", onSignal);
+    },
+  };
+};
+
 const configureSharp = (env = process.env) => {
   sharp.cache(false);
   sharp.concurrency(Number.parseInt(env.VIPS_CONCURRENCY, 10) || 1);
@@ -735,4 +737,5 @@ module.exports = {
   restoreMedia,
   s3ClientConfig,
   s3Storage,
+  stopOnSignals,
 };

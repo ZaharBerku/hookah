@@ -42,8 +42,12 @@ export const readSitemapValue = async (key: string): Promise<string | null> => {
   }
 };
 
-export const writeSitemapValue = async (key: string, value: string) => {
-  if (remote) return remote.set(key, value);
+export const writeSitemapValue = async (
+  key: string,
+  value: string,
+  ttl?: number
+) => {
+  if (remote) return remote.set(key, value, ttl ? { ttl } : undefined);
   await mkdir(directory, { recursive: true });
   const temporary = join(directory, randomUUID() + ".tmp");
   try {

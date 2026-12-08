@@ -21,11 +21,12 @@ export const dynamic = "force-dynamic";
 export const maxDuration = 60;
 
 const CATEGORIES = ["hookah", "tobacco", "coal", "accessory"];
+const SOURCES_TIMEOUT_MS = 45_000;
 const LANDING_TOTALS_TIMEOUT_MS = 8_000;
 
 const fetchSitemapSources = async () => {
   const controller = new AbortController();
-  const timeout = setTimeout(() => controller.abort(), 50_000);
+  const timeout = setTimeout(() => controller.abort(), SOURCES_TIMEOUT_MS);
   try {
     return await Promise.all([
       fetchSitemapProducts(controller.signal),

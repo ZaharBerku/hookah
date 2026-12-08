@@ -1,7 +1,5 @@
 "use strict";
 
-// Sized for one encode at a time next to the live CMS in 2 GB: a 50 MP still decodes to about
-// 200 MB, and an animation is decoded with every frame at once.
 const MAX_INPUT_PIXELS = 50_000_000;
 const MAX_ANIMATED_PIXELS = 25_000_000;
 const MAX_FRAMES = 100;
@@ -34,4 +32,4 @@ const pixelLimit = (animated, configured) => {
   return Number.isInteger(configured) && configured > 0 ? Math.min(own, configured) : own;
 };
 
-module.exports = { ImageLimitError, MAX_ANIMATED_PIXELS, MAX_FRAMES, MAX_INPUT_PIXELS, limitReason, pixelLimit };
+module.exports = { ImageLimitError, MAX_ANIMATED_PIXELS, MAX_FRAMES, MAX_INPUT_PIXELS, limitReason, megapixels, pixelLimit };

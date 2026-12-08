@@ -816,9 +816,11 @@ test("the product panel button is labelled as refreshing that product, in both a
     const product = translations[locale]["storefront.refresh.button.product"];
     assert.ok(product && product !== translations[locale]["storefront.refresh.button"], locale);
     assert.ok(translations[locale]["storefront.refresh.success.product"], locale);
+    assert.ok(translations[locale]["storefront.refresh.error.NOT_PUBLISHED"], locale);
   }
   const button = readFileSync(new URL("../src/admin/storefront/RefreshStorefrontButton.jsx", import.meta.url), "utf8");
   assert.match(button, /message\(documentId \? "button\.product" : "button"\)/);
+  assert.match(button, /"NOT_PUBLISHED"/);
   const panel = readFileSync(new URL("../src/admin/storefront/StorefrontPanel.jsx", import.meta.url), "utf8");
   assert.match(panel, /<RefreshStorefrontButton fullWidth documentId=\{documentId\} \/>/);
 });
@@ -1169,12 +1171,45 @@ describe("storefront refresh in a running Strapi", () => {
       try {
         const updated = await updateFile(image.id, { alternativeText: "still saved" });
         assert.equal(updated.alternativeText, "still saved");
+        await settled();
       } finally {
         strapi.db.query = query;
         warnings.restore();
       }
       assert.ok(warnings.warnings.some((line) => /media change was not scheduled: brand lookup failed/.test(line)));
     });
+
+    test(
+      "a lookup that fails in SQL leaves the replace committed",
+      { skip: dialect !== "postgres" && "a failed statement aborts the transaction on PostgreSQL only" },
+      async () => {
+        const image = await createTestImage(strapi, `sql-lookup-${randomUUID()}.png`);
+        const before = await strapi.db.connection("files").where({ id: image.id }).first();
+        await settled();
+        stub.reset();
+        const warnings = captureWarnings();
+        const query = strapi.db.query.bind(strapi.db);
+        strapi.db.query = (uid) =>
+          uid === "api::brand.brand"
+            ? { findOne: () => strapi.db.transaction(({ trx }) => trx.raw("select 1 / 0")) }
+            : query(uid);
+        let replaced;
+        try {
+          replaced = await replaceFile(image.id);
+          await settled();
+        } finally {
+          strapi.db.query = query;
+          warnings.restore();
+        }
+
+        const row = await strapi.db.connection("files").where({ id: image.id }).first();
+        assert.notEqual(row.hash, before.hash);
+        assert.equal(row.hash, replaced.hash);
+        assert.equal(row.url, replaced.url);
+        assert.ok(stored.has(row.url));
+        assert.ok(warnings.warnings.some((line) => /media change was not scheduled: .*division by zero/.test(line)));
+      }
+    );
 
     test("an image no published product shows does not refresh the site", async () => {
       const image = await createTestImage(strapi, `unused-${randomUUID()}.png`);
@@ -1203,11 +1238,24 @@ describe("storefront refresh in a running Strapi", () => {
       try {
         const again = await updateFile(image.id, { alternativeText: "lookup down" });
         assert.equal(again.alternativeText, "lookup down");
+        await settled();
       } finally {
         strapi.db.query = query;
         warnings.restore();
       }
       assert.ok(warnings.warnings.some((line) => /media change was not scheduled: lookup failed/.test(line)));
+    });
+
+    test("the admin refresh for a product that is not published says so and refreshes nothing", async () => {
+      const draft = await f.createProduct({ name: "Draft coal", publish: false });
+      await settled();
+      stub.reset();
+
+      const { status, body } = await admin("POST", "/storefront/refresh", { documentId: draft.documentId });
+      await noRefreshArrives();
+
+      assert.equal(status, 200);
+      assert.deepEqual(body, { data: { ok: false, error: "NOT_PUBLISHED" } });
     });
 
     test("the admin refresh for one product refreshes only that product", async () => {

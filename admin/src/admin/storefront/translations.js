@@ -18,6 +18,8 @@ const en = {
   "storefront.refresh.error.BAD_STATUS":
     "The site answered with an error (HTTP {status}). Try again later.",
   "storefront.refresh.error.REQUEST_FAILED": "Could not send the refresh request to Strapi.",
+  "storefront.refresh.error.NOT_PUBLISHED":
+    "This product is not published, so the site does not show it. Publish it, and the site updates on its own.",
 };
 
 const uk = {
@@ -40,6 +42,8 @@ const uk = {
   "storefront.refresh.error.BAD_STATUS":
     "Сайт відповів помилкою (HTTP {status}). Спробуйте пізніше.",
   "storefront.refresh.error.REQUEST_FAILED": "Не вдалося надіслати запит на оновлення до Strapi.",
+  "storefront.refresh.error.NOT_PUBLISHED":
+    "Цей товар не опубліковано, тому сайт його не показує. Опублікуйте його, і сайт оновиться сам.",
 };
 
 export const translations = { en, uk };

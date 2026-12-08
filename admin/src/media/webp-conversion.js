@@ -5,9 +5,9 @@ const os = require("node:os");
 const { AsyncLocalStorage } = require("node:async_hooks");
 const path = require("node:path");
 const sharp = require("sharp");
-const { file: fileUtils } = require("@strapi/utils");
+const { errors, file: fileUtils } = require("@strapi/utils");
 const { AVIF_OPTIONS, WEBP_QUALITY, avifKey } = require("./image-sizes");
-const { ImageLimitError, limitReason, pixelLimit } = require("./image-limits");
+const { ImageLimitError, limitReason, megapixels, pixelLimit } = require("./image-limits");
 const { isPostgres, tableOf, withMimeExtensionOnReplace, withNewKeyOnReplace } = require("./replace-key");
 
 const FILE = "plugin::upload.file";
@@ -183,49 +183,49 @@ const inAvifSlot = (task) => {
 const inBackground = (task) => enqueue(encoder.background, task);
 
 // Uploads that found the encoder busy, by file hash: a copy of their source and their WebP sizes.
+// A job stays here, and counts against MAX_DEFERRED, until its encodes have finished.
 const deferredAvif = new Map();
 // The hashes deferred by the upload or replace call in progress, dropped if that call fails.
 const deferredInCall = new AsyncLocalStorage();
 
+const expired = (job, now = Date.now()) => now - job.createdAt > DEFERRED_TTL_MS;
+
 const discardDeferred = (hash) => {
   const job = deferredAvif.get(hash);
-  if (!job) return;
+  if (!job || job.started) return;
   deferredAvif.delete(hash);
   fs.rmSync(job.directory, { recursive: true, force: true });
 };
 
-const sweepDeferred = (now = Date.now()) => {
+const sweepDeferred = () => {
   for (const [hash, job] of deferredAvif) {
-    if (now - job.createdAt > DEFERRED_TTL_MS) discardDeferred(hash);
+    if (expired(job)) discardDeferred(hash);
   }
 };
 
-const deferAvif = (file, source, formats) => {
+const deferAvif = async (file, source, formats) => {
   sweepDeferred();
-  if (!file?.hash || deferredAvif.size >= MAX_DEFERRED) return false;
+  if (!file?.hash || deferredAvif.has(file.hash) || deferredAvif.size >= MAX_DEFERRED) return false;
   const directory = fs.mkdtempSync(path.join(os.tmpdir(), "avif-deferred-"));
+  const job = { directory, source: path.join(directory, "source"), createdAt: Date.now(), started: false, formats: [] };
+  deferredAvif.set(file.hash, job);
   try {
-    const copy = path.join(directory, "source");
-    fs.copyFileSync(source, copy);
-    deferredAvif.set(file.hash, {
-      directory,
-      source: copy,
-      createdAt: Date.now(),
-      formats: formats.map(({ key, file: variant }) => ({
-        key,
-        file: {
-          name: variant.name,
-          hash: variant.hash,
-          path: variant.path ?? null,
-          width: variant.width,
-          height: variant.height,
-          sizeInBytes: variant.sizeInBytes ?? fs.statSync(variant.filepath).size,
-        },
-      })),
-    });
+    job.formats = formats.map(({ key, file: variant }) => ({
+      key,
+      file: {
+        name: variant.name,
+        hash: variant.hash,
+        path: variant.path ?? null,
+        width: variant.width,
+        height: variant.height,
+        sizeInBytes: variant.sizeInBytes ?? fs.statSync(variant.filepath).size,
+      },
+    }));
+    await fs.promises.copyFile(source, job.source);
     deferredInCall.getStore()?.add(file.hash);
     return true;
   } catch (error) {
+    deferredAvif.delete(file.hash);
     fs.rmSync(directory, { recursive: true, force: true });
     throw error;
   }
@@ -257,17 +257,20 @@ const saveTwins = (strapi, row, twins) =>
 
 const completeDeferredAvif = async (strapi, row) => {
   const job = row?.hash ? deferredAvif.get(row.hash) : null;
-  if (!job) return false;
-  deferredAvif.delete(row.hash);
+  if (!job || job.started) return false;
+  job.started = true;
   const label = row.name ?? row.hash;
   try {
-    if (!(await isCurrent(strapi, row))) return true;
+    if (expired(job) || !(await isCurrent(strapi, row))) return true;
     const sharpOptions = sharpOptionsFrom(strapi);
     const sourceSize = await avifSource(job.source, sharpOptions);
     if (!sourceSize) return true;
-    const settled = await Promise.allSettled(
-      job.formats.map((format) => inBackground(() => avifVariant(format, { source: job.source, sourceSize, directory: job.directory, sharpOptions })))
-    );
+    const encode = (format) => (expired(job) ? null : avifVariant(format, { source: job.source, sourceSize, directory: job.directory, sharpOptions }));
+    const settled = await Promise.allSettled(job.formats.map((format) => inBackground(() => encode(format))));
+    if (expired(job)) {
+      warn(strapi, `Deferred AVIF for ${label} was dropped after waiting too long, kept WebP only`);
+      return true;
+    }
     const failure = settled.find(({ status }) => status === "rejected");
     if (failure) warn(strapi, `Deferred AVIF for ${label} failed for some sizes: ${failure.reason?.message ?? failure.reason}`);
     const twins = settled.filter(({ status, value }) => status === "fulfilled" && value).map(({ value }) => value);
@@ -280,6 +283,7 @@ const completeDeferredAvif = async (strapi, row) => {
     warn(strapi, `Deferred AVIF for ${label} failed, kept WebP only: ${error?.message ?? error}`);
     return true;
   } finally {
+    if (deferredAvif.get(row.hash) === job) deferredAvif.delete(row.hash);
     fs.rmSync(job.directory, { recursive: true, force: true });
   }
 };
@@ -318,9 +322,24 @@ const warn = (strapi, message) => {
 
 const nameOf = (file) => file?.name ?? "an upload";
 
+// Over sharp's pixel limit Strapi cannot read the image's metadata, takes it for a plain file and
+// stores it unprocessed.
+const overPixelLimit = async (file, strapi) => {
+  const { limitInputPixels: limit } = sharpOptionsFrom(strapi);
+  if (!Number.isInteger(limit) || limit <= 0) return null;
+  const metadata = await readMetadata(file?.filepath, { animated: true, limitInputPixels: false });
+  const pixels = (metadata?.width ?? 0) * (metadata?.height ?? 0);
+  return pixels > limit ? `${megapixels(pixels)} MP, over the ${megapixels(limit)} MP limit` : null;
+};
+
 // The stored original becomes WebP, so the thumbnail and widths Strapi makes from it are WebP too.
 const withWebpConversion = (service, getStrapi = () => global.strapi) => ({
   ...service,
+  async isImage(file) {
+    const tooLarge = await overPixelLimit(file, getStrapi());
+    if (tooLarge) throw new errors.ApplicationError(`The image is too large to process (${tooLarge}); upload a smaller copy`);
+    return service.isImage(file);
+  },
   async isOptimizableImage(file) {
     if (await service.isOptimizableImage(file)) return true;
     if (!(await conversionEnabled(getStrapi()))) return false;
@@ -352,7 +371,7 @@ const withWebpConversion = (service, getStrapi = () => global.strapi) => ({
     }
     try {
       const avif = await inAvifSlot(() => avifVariants(source, formats, sharpOptionsFrom(strapi)));
-      if (avif === null && !deferAvif(file, source, formats)) {
+      if (avif === null && !(await deferAvif(file, source, formats))) {
         warn(strapi, `AVIF for ${nameOf(file)} was skipped while other uploads were encoding`);
       }
       return [...formats, ...(avif ?? [])];
@@ -397,6 +416,7 @@ const extendUploadPlugin = (plugin) => {
 
 module.exports = {
   CONVERTIBLE_FORMATS,
+  DEFERRED_TTL_MS,
   MAX_AVIF_WAITING,
   MAX_DEFERRED,
   MAX_DIMENSION,

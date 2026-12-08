@@ -87,6 +87,28 @@ describe("the bucket adapter on a local S3-compatible server", { skip: SKIP_REAS
     assert.deepEqual(await storage.read("uploads/taken.webp"), Buffer.from("first"));
   });
 
+  test("a copy-back is sent as a conditional write and lands public with the cache header", async () => {
+    const headers = [];
+    const watched = new s3.S3Client(s3ClientConfig({ region: REGION, credentials: CREDENTIALS, endpoint: ENDPOINT, forcePathStyle: true }));
+    watched.middlewareStack.add(
+      (next) => async (args) => {
+        if (args.request.headers["x-amz-copy-source"]) headers.push(args.request.headers);
+        return next(args);
+      },
+      { step: "finalizeRequest" }
+    );
+    const conditional = s3Storage({ client: watched, bucket, acl: "public-read", commands: COMMANDS });
+    await storage.put("backup/kept.png", Buffer.from("backup"), { contentType: "image/png", visibility: "private" });
+
+    await conditional.copy("backup/kept.png", "uploads/free.png", { contentType: "image/png", visibility: "public", ifAbsent: true });
+
+    assert.equal(headers.length, 1);
+    assert.equal(headers[0]["if-none-match"], "*");
+    assert.deepEqual(await storage.read("uploads/free.png"), Buffer.from("backup"));
+    assert.equal((await head("uploads/free.png")).CacheControl, CACHE_CONTROL);
+    assert.equal(await isPublic("uploads/free.png"), true);
+  });
+
   test("lists every key under a prefix across pages", async () => {
     const keys = ["list/1.json", "list/2.json", "list/3.json", "list/4.json", "list/5.json"];
     for (const key of keys) await storage.put(key, Buffer.from("{}"), { contentType: "application/json" });
@@ -162,6 +184,17 @@ describe("the bucket adapter on a local S3-compatible server", { skip: SKIP_REAS
 });
 
 describe("the script's S3 client", () => {
+  test("a copy onto an object that exists is reported as such, not as a failure to retry", async () => {
+    const preconditionFailed = Object.assign(new Error("At least one of the pre-conditions you specified did not hold"), { name: "PreconditionFailed", $metadata: { httpStatusCode: 412 } });
+    const sent = [];
+    const client = { send: async (command) => (sent.push(command.input), Promise.reject(preconditionFailed)) };
+    const storage = s3Storage({ client, bucket: "bucket", acl: "public-read", commands: COMMANDS });
+
+    await assert.rejects(storage.copy("backup/a.png", "a.png", { visibility: "public", ifAbsent: true }), ObjectExistsError);
+    await assert.rejects(storage.copy("backup/a.png", "a.png", { visibility: "public" }), /pre-conditions/);
+    assert.deepEqual(sent.map(({ IfNoneMatch }) => IfNoneMatch), ["*", undefined]);
+  });
+
   test("gives up on a server that never answers after a bounded number of attempts", async () => {
     let connections = 0;
     const sockets = new Set();

@@ -12,6 +12,7 @@
   },
   "devDependencies": {},
   "dependencies": {
+    "@aws-sdk/client-s3": "3.1023.0",
     "@strapi/plugin-color-picker": "5.63.0",
     "@strapi/plugin-graphql": "5.63.0",
     "@strapi/plugin-users-permissions": "5.63.0",

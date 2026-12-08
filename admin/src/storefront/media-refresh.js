@@ -26,21 +26,24 @@ function registerMediaRefresh(strapi) {
         onCommit(() => refreshStorefrontCoalesced(strapi, { reason: "a product preview removal" }));
       });
     },
-    // A replaced image has new URLs, so the pages that show it are rebuilt; one refresh per update.
+    // Looked up after the commit: a statement failing inside the update's transaction would make
+    // PostgreSQL roll the whole update back at COMMIT, without an error.
     async afterUpdate({ result, params }) {
       const id = result?.id ?? params?.where?.id;
       if (id == null) return;
-      try {
-        const change = (await siteUsesFile(strapi, id))
-          ? { all: true, reason: "a site image change" }
-          : { products: await productsUsingFile(strapi, id), reason: "a product image change" };
-        if (!change.all && !change.products.length) return;
-        await strapi.db.transaction(({ onCommit }) => {
-          onCommit(() => notifyStorefront(strapi, change));
+      await strapi.db.transaction(({ onCommit }) => {
+        onCommit(async () => {
+          try {
+            const change = (await siteUsesFile(strapi, id))
+              ? { all: true, reason: "a site image change" }
+              : { products: await productsUsingFile(strapi, id), reason: "a product image change" };
+            if (!change.all && !change.products.length) return;
+            await notifyStorefront(strapi, change);
+          } catch (error) {
+            warn(strapi, `Storefront refresh after a media change was not scheduled: ${error?.message ?? error}`);
+          }
         });
-      } catch (error) {
-        warn(strapi, `Storefront refresh after a media change was not scheduled: ${error?.message ?? error}`);
-      }
+      });
     },
   });
 }

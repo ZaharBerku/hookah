@@ -12,6 +12,7 @@ const KNOWN_ERRORS = new Set([
   "TIMEOUT",
   "UNREACHABLE",
   "BAD_STATUS",
+  "NOT_PUBLISHED",
 ]);
 
 export const RefreshStorefrontButton = ({ fullWidth = false, documentId }) => {
@@ -31,7 +32,7 @@ export const RefreshStorefrontButton = ({ fullWidth = false, documentId }) => {
       }
       const code = KNOWN_ERRORS.has(result?.error) ? result.error : "BAD_STATUS";
       toggleNotification({
-        type: "danger",
+        type: code === "NOT_PUBLISHED" ? "warning" : "danger",
         message: formatMessage(message(`error.${code}`), { status: result?.status ?? "?" }),
       });
     } catch {

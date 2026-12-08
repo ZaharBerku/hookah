@@ -9,6 +9,7 @@ const require = createRequire(import.meta.url);
 const sharp = require("sharp");
 const knex = require("knex");
 const {
+  DEFERRED_TTL_MS,
   MAX_AVIF_WAITING,
   MAX_DEFERRED,
   completeDeferredAvif,
@@ -660,6 +661,119 @@ describe("AVIF twins of the WebP breakpoints", () => {
     assert.equal(warnings.filter((line) => /was skipped while other uploads were encoding/.test(line)).length, 2);
     const files = await strapiWithFiles();
     for (const upload of deferred) await completeDeferredAvif(files.strapi, { id: 0, hash: upload.hash });
+  });
+
+  const deferredDirectories = () => readdirSync(tmpdir()).filter((name) => name.startsWith("avif-deferred-")).sort();
+  const skippedWhileBusy = (warnings) => warnings.filter((line) => /was skipped while other uploads were encoding/.test(line)).length;
+
+  // Holds every AVIF slot, so each upload defers its AVIF and the encoder runs nothing until released.
+  const busyEncoder = () => {
+    let release;
+    const gate = new Promise((resolve) => (release = resolve));
+    const blockers = Array.from({ length: MAX_AVIF_WAITING }, () => inAvifSlot(() => gate));
+    return { release: async () => (release(), Promise.all(blockers)) };
+  };
+
+  const uploadWhileBusy = async (name, count, warnings) => {
+    const source = await fileFrom(name, await photo(900, 900).toBuffer(), ".jpg");
+    const images = wrap(webpBreakpoints, warnings);
+    const uploads = Array.from({ length: count }, (_, index) => ({ ...source, hash: `${name}_${index}` }));
+    for (const upload of uploads) upload.formats = await images.generateResponsiveFormats(upload);
+    return uploads;
+  };
+
+  const storedFormats = (upload) =>
+    Object.fromEntries(upload.formats.map(({ key, file }) => [key, { url: `/u/${file.hash}.webp`, hash: file.hash, width: file.width }]));
+
+  test("deferred work stays counted until its encodes finish, so a backlog cannot pass the limit", async () => {
+    const before = deferredDirectories();
+    const warnings = [];
+    const files = await strapiWithFiles();
+    const encoder = busyEncoder();
+
+    const jobs = [];
+    try {
+      const first = await uploadWhileBusy("wave", MAX_DEFERRED, warnings);
+      assert.equal(skippedWhileBusy(warnings), 0);
+      for (const upload of first) {
+        const id = await files.insert(upload.hash, storedFormats(upload));
+        jobs.push(completeDeferredAvif(files.strapi, { id, hash: upload.hash }));
+      }
+      await new Promise((resolve) => setTimeout(resolve, 300));
+
+      await uploadWhileBusy("overflow", 3, warnings);
+      assert.equal(skippedWhileBusy(warnings), 3, "committed jobs still waiting for the encoder count against the limit");
+      assert.equal(deferredDirectories().length - before.length, MAX_DEFERRED);
+    } finally {
+      await encoder.release();
+    }
+    assert.ok((await Promise.all(jobs)).every(Boolean));
+    assert.deepEqual(deferredDirectories(), before, "every source copy is deleted once its encodes finish");
+    assert.ok(Object.keys(await files.formatsOf(1)).some((key) => key.endsWith("_avif")));
+
+    const again = busyEncoder();
+    const [later] = await uploadWhileBusy("after", 1, warnings);
+    assert.equal(skippedWhileBusy(warnings), 3, "the limit frees up once the backlog is done");
+    await again.release();
+    assert.equal(await completeDeferredAvif(files.strapi, { id: 0, hash: later.hash }), true);
+    assert.deepEqual(deferredDirectories(), before);
+  });
+
+  test("deferred encodes that start after the time limit are skipped, and their copies deleted", async (t) => {
+    const before = deferredDirectories();
+    const warnings = [];
+    const files = await strapiWithFiles();
+    const encoder = busyEncoder();
+    const [upload] = await uploadWhileBusy("stale", 1, warnings);
+    const [jobDirectory] = deferredDirectories().filter((name) => !before.includes(name));
+    const id = await files.insert(upload.hash, storedFormats(upload));
+    let done = false;
+    const job = completeDeferredAvif(files.strapi, { id, hash: upload.hash }).finally(() => (done = true));
+    await new Promise((resolve) => setTimeout(resolve, 300));
+
+    t.mock.timers.enable({ apis: ["Date"], now: Date.now() });
+    try {
+      t.mock.timers.tick(DEFERRED_TTL_MS + 1);
+    } finally {
+      await encoder.release();
+    }
+    const encoded = new Set();
+    while (!done) {
+      try {
+        for (const name of readdirSync(join(tmpdir(), jobDirectory))) if (name.startsWith("avif_")) encoded.add(name);
+      } catch {}
+      await new Promise((resolve) => setImmediate(resolve));
+    }
+    await job;
+    t.mock.timers.reset();
+
+    assert.deepEqual([...encoded], [], "no size is encoded once the job is too old");
+    assert.deepEqual(files.uploaded, []);
+    assert.ok(!Object.keys(await files.formatsOf(id)).some((key) => key.endsWith("_avif")));
+    assert.deepEqual(deferredDirectories(), before);
+  });
+
+  test("a deferred job whose row never committed is dropped with its copy after the time limit", async (t) => {
+    const before = deferredDirectories();
+    const warnings = [];
+    const encoder = busyEncoder();
+    const [abandoned] = await uploadWhileBusy("abandoned", 1, warnings);
+    assert.equal(deferredDirectories().length, before.length + 1);
+
+    let next;
+    try {
+      t.mock.timers.enable({ apis: ["Date"], now: Date.now() });
+      t.mock.timers.tick(DEFERRED_TTL_MS + 1);
+      [next] = await uploadWhileBusy("next", 1, warnings);
+    } finally {
+      t.mock.timers.reset();
+      await encoder.release();
+    }
+
+    const files = await strapiWithFiles();
+    assert.equal(await completeDeferredAvif(files.strapi, { id: 0, hash: abandoned.hash }), false);
+    assert.equal(await completeDeferredAvif(files.strapi, { id: 0, hash: next.hash }), true);
+    assert.deepEqual(deferredDirectories(), before);
   });
 });
 

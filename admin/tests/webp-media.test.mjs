@@ -8,6 +8,7 @@ const sharp = require("sharp");
 const knex = require("knex");
 const {
   ObjectExistsError,
+  RUN_LOCK,
   convertMedia,
   layoutOf,
   parseArgs,
@@ -52,6 +53,7 @@ const memoryStorage = () => {
       await hooks.copy?.(from, to);
       operations.push(["copy", from, to, options.visibility]);
       if (!objects.has(from)) throw Object.assign(new Error(`no object ${from}`), { name: "NoSuchKey" });
+      if (options.ifAbsent && objects.has(to)) throw new ObjectExistsError(to);
       objects.set(to, { body: objects.get(from).body, contentType: options.contentType, visibility: options.visibility });
     },
   };
@@ -284,8 +286,32 @@ for (const harness of harnesses) {
 
         assert.equal(report.converted.length, 0);
         assert.deepEqual(report.skipped.map(({ id: skipped, reason }) => [skipped, reason]), [[id, "WebP is not smaller than the source"]]);
-        assert.deepEqual(storage.operations, []);
+        assert.deepEqual(publicWrites(), []);
         assert.equal((await rowOf(id)).url, `${S3}/dot_abc.png`);
+        assert.equal(storage.objects.get(layout.entry(id)).visibility, "private");
+        assert.deepEqual(entryOf(id).steps, []);
+        assert.deepEqual((await restore()).skipped, [{ id, reason: "the file was never changed" }]);
+      });
+
+      test("a file skipped after encoding is not encoded again in later batches, unless --id names it", async () => {
+        const id = await addFile("dot_abc.png", await binaryNoise());
+        await run();
+        const reads = [];
+        storage.hooks.read = async (key) => reads.push(key);
+
+        const later = await run();
+
+        assert.deepEqual(later.skipped.map(({ id: skipped, reason }) => [skipped, reason]), [[id, "skipped in an earlier run: WebP is not smaller than the source"]]);
+        assert.ok(!reads.includes("dot_abc.png"), "the source is not read again");
+        const named = await run({ ids: [id] });
+        assert.deepEqual(named.skipped.map(({ reason }) => reason), ["WebP is not smaller than the source"]);
+        assert.ok(reads.includes("dot_abc.png"));
+
+        await db()("files").where({ id }).update({ hash: "dot_new", url: `${S3}/dot_new.png` });
+        storage.objects.set("dot_new.png", { body: await photo(900, 700).png().toBuffer(), visibility: "public" });
+        assert.deepEqual((await run()).converted.map(({ id: converted }) => converted), [id], "a replaced file is looked at again");
+        assert.deepEqual((await restore()).restored, [id]);
+        assert.equal((await rowOf(id)).url, `${S3}/dot_new.png`, "restore goes back to the file as it was converted, not as it was skipped");
       });
 
       test("keeps an animated GIF animated", async () => {
@@ -329,7 +355,8 @@ for (const harness of harnesses) {
 
         assert.equal(report.skipped[0].id, id);
         assert.match(report.skipped[0].reason, /frame limit/);
-        assert.deepEqual(storage.operations, []);
+        assert.deepEqual(publicWrites(), []);
+        assert.match(entryOf(id).skipped.convert.reason, /frame limit/);
       });
 
       test("a missing original is reported and the rest of the run goes on", async () => {
@@ -483,6 +510,30 @@ for (const harness of harnesses) {
         for (const id of ids) assert.equal((await rowOf(id)).mime, "image/png");
         assert.equal((await run()).converted.length, 4, "the lock is released after each run");
       });
+
+      test(
+        "another session can take the run lock once a run or restore has ended",
+        { skip: !harness.name.includes("Postgres") && "advisory locks are PostgreSQL's" },
+        async () => {
+          await addFile("hookah_abc.png", await photo(800, 600).png().toBuffer());
+          const other = knex({ client: "pg", connection: db().client.connectionSettings, pool: { min: 0, max: 1 } });
+          const tryLock = async () => {
+            const { rows } = await other.raw("select pg_try_advisory_lock(?, ?) as locked", RUN_LOCK);
+            if (rows[0].locked) await other.raw("select pg_advisory_unlock(?, ?)", RUN_LOCK);
+            return rows[0].locked;
+          };
+          try {
+            assert.equal((await run()).converted.length, 1);
+            assert.equal(await tryLock(), true, "after a run");
+            await assert.rejects(run({ db: db(), storage: { ...storage, list: async () => { throw new Error("listing failed"); } } }), /listing failed/);
+            assert.equal(await tryLock(), true, "after a run that failed");
+            assert.equal((await restore()).restored.length, 1);
+            assert.equal(await tryLock(), true, "after a restore");
+          } finally {
+            await other.destroy();
+          }
+        }
+      );
 
       test("a stop request ends the run after the current file and frees the lock", async () => {
         const first = await addFile("a_abc.png", await photo(700, 500).png().toBuffer());
@@ -639,6 +690,12 @@ for (const harness of harnesses) {
           assert.deepEqual([formats[key].width, formats[key].height], [twin.width, twin.height], key);
         }
         assert.ok(formats.thumbnail.height <= 156 && formats.thumbnail.width <= 245);
+        const row = await rowOf(id);
+        assert.deepEqual([row.width, row.height], [700, 1300], "the row carries the upright size the storefront lays out");
+
+        assert.deepEqual((await restore()).restored, [id]);
+        const restored = await rowOf(id);
+        assert.deepEqual([restored.width, restored.height], [1300, 700]);
       });
 
       test("never resets the conversion it follows, so the file can still be restored", async () => {
@@ -716,6 +773,53 @@ for (const harness of harnesses) {
         assert.equal(row.name, "Kaloud bowl");
       });
 
+      test("a restore stopped before its entry was saved is recognised as done", async () => {
+        const id = await addFile("hookah_abc.png", await photo(1200, 900).png().toBuffer());
+        await run();
+        storage.hooks.put = async (key) => {
+          if (key === layout.entry(id)) throw new Error("S3 503 SlowDown");
+        };
+
+        const first = await restore();
+        storage.hooks.put = null;
+
+        assert.deepEqual(first.failed.map(({ id: failed }) => failed), [id]);
+        assert.equal((await rowOf(id)).url, `${S3}/hookah_abc.png`);
+        assert.deepEqual((await restore()).skipped, [{ id, reason: "already restored" }]);
+      });
+
+      test("a file an editor replaces while it is being restored keeps the editor's file", async () => {
+        const id = await addFile("hookah_abc.png", await photo(1200, 900).png().toBuffer());
+        await run();
+        storage.objects.delete("hookah_abc.png");
+        storage.hooks.copy = async (from, to) => {
+          if (to === "hookah_abc.png") await db()("files").where({ id }).update({ url: `${S3}/editor_abc.webp`, hash: "editor_abc" });
+        };
+
+        const report = await restore();
+        storage.hooks.copy = null;
+
+        assert.deepEqual(report.restored, []);
+        assert.deepEqual(report.skipped, [{ id, reason: "changed during the run" }]);
+        const row = await rowOf(id);
+        assert.deepEqual([row.url, row.hash], [`${S3}/editor_abc.webp`, "editor_abc"]);
+      });
+
+      test("a copy-back never overwrites an object that appeared in the meantime", async () => {
+        const id = await addFile("hookah_abc.png", await photo(1200, 900).png().toBuffer());
+        await run();
+        storage.objects.delete("hookah_abc.png");
+        storage.hooks.copy = async (from, to) => {
+          if (to === "hookah_abc.png") storage.objects.set(to, { body: Buffer.from("written meanwhile"), visibility: "public" });
+        };
+
+        const report = await restore();
+        storage.hooks.copy = null;
+
+        assert.deepEqual(report.restored, [id]);
+        assert.deepEqual(storage.objects.get("hookah_abc.png").body, Buffer.from("written meanwhile"));
+      });
+
       test("goes on after an entry fails and records each restored entry as it goes", async () => {
         const first = await addFile("a_abc.png", await photo(800, 600).png().toBuffer());
         const second = await addFile("b_abc.png", await photo(800, 600).png().toBuffer());
@@ -772,7 +876,25 @@ test("the first signal asks the run to stop after the current file, a second one
   processRef.emit("SIGINT", "SIGINT");
   assert.deepEqual(exits, [130]);
   signals.dispose();
-  assert.equal(processRef.listenerCount("SIGTERM") + processRef.listenerCount("SIGINT"), 0);
+  assert.equal(processRef.listenerCount("SIGTERM") + processRef.listenerCount("SIGINT") + processRef.listenerCount("SIGHUP"), 0);
+});
+
+test("a closed terminal stops the run like SIGTERM, and later writes to it cannot crash the run", () => {
+  const processRef = new EventEmitter();
+  processRef.stdout = new EventEmitter();
+  processRef.stderr = new EventEmitter();
+  const exits = [];
+  const signals = stopOnSignals({ processRef, exit: (code) => exits.push(code), log: () => {} });
+
+  processRef.emit("SIGHUP", "SIGHUP");
+
+  assert.equal(signals.shouldStop(), true);
+  assert.deepEqual(exits, []);
+  assert.doesNotThrow(() => processRef.stdout.emit("error", Object.assign(new Error("write EIO"), { code: "EIO" })));
+  assert.doesNotThrow(() => processRef.stderr.emit("error", Object.assign(new Error("write EPIPE"), { code: "EPIPE" })));
+  processRef.emit("SIGHUP", "SIGHUP");
+  assert.deepEqual(exits, [129]);
+  signals.dispose();
 });
 
 test("the conversion only writes when asked to", () => {
@@ -789,4 +911,6 @@ test("the conversion only writes when asked to", () => {
   assert.deepEqual(parseArgs(["--restore", "--apply"]).apply, true);
   assert.throws(() => parseArgs(["--restore", "--backfill"]), /exclude/);
   assert.throws(() => parseArgs(["--limit", "x"]), /incomplete/);
+  assert.throws(() => parseArgs(["--limit", "0"]), /from 1 up/);
+  assert.throws(() => parseArgs(["--limit", "00"]), /from 1 up/);
 });

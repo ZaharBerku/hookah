@@ -43,6 +43,7 @@ const parseArgs = (argv) => {
     else if (flag === "--refresh") args.refresh = true;
     else if (flag === "--backfill") args.backfill = true;
     else if (flag === "--limit" && /^\d+$/.test(value ?? "")) {
+      if (Number(value) < 1) throw new UsageError("--limit takes a number of files from 1 up");
       args.limit = Number(value);
       i += 1;
     } else if (flag === "--id" && /^\d+(,\d+)*$/.test(value ?? "")) {
@@ -169,6 +170,7 @@ const planRow = async ({ row, source, directory, backfill, bucket, root, newHash
   if (tooLarge) return { skipped: tooLarge };
   const animated = (metadata.pages ?? 1) > 1;
   const sourceSize = orientedSize(metadata);
+  const turned = !animated && (metadata.orientation ?? 1) > 1;
   const hash = newHash(row.hash);
 
   if (backfill) {
@@ -199,7 +201,8 @@ const planRow = async ({ row, source, directory, backfill, bucket, root, newHash
     }
     if (objects.length === 0) return { skipped: "nothing to add" };
     const addedBytes = objectBytes(objects);
-    return { animated, objects, beforeBytes: 0, afterBytes: addedBytes, addedBytes, fields: { formats: { ...existing, ...formats } } };
+    const fields = { formats: { ...existing, ...formats }, ...(turned && { width: sourceSize.width, height: sourceSize.height }) };
+    return { animated, objects, beforeBytes: 0, afterBytes: addedBytes, addedBytes, fields };
   }
 
   const converted = await convertToWebp({ filepath: original, hash, tmpWorkingDirectory: directory, sizeInBytes: source.length, name: row.name, ext: row.ext });
@@ -423,6 +426,7 @@ const convertMedia = async ({
     if (ids.length) query = query.whereIn("id", ids);
     const candidates = (await query).filter((row) => !backfill || needsBackfill(row));
     report.scanned = candidates.length;
+    const entryIds = !ids.length && storage.list ? new Set(await listEntryIds(storage, layout)) : new Set();
 
     for (const candidate of candidates) {
       if (limit && report.converted.length >= limit) break;
@@ -439,11 +443,23 @@ const convertMedia = async ({
           report.skipped.push({ id: row.id, name: row.name, mime: row.mime, reason });
           continue;
         }
+        const earlier = entryIds.has(row.id) ? (await readJson(storage, layout.entry(row.id)))?.skipped?.[mode] : null;
+        if (earlier?.hash === row.hash) {
+          report.skipped.push({ id: row.id, name: row.name, mime: row.mime, reason: `skipped in an earlier run: ${earlier.reason}` });
+          continue;
+        }
         const source = await storage.read(bucketKeyOf(row.url, bucket), row.url);
         if (!source) throw new Error("the original object is missing");
         const plan = await planRow({ row, source, directory, backfill, bucket, root: layout.root, newHash });
         if (plan.skipped) {
-          report.skipped.push({ id: row.id, name: row.name, mime: row.mime, reason: plan.skipped });
+          const line = { id: row.id, name: row.name, mime: row.mime, reason: plan.skipped };
+          if (apply) {
+            await ensureManifest();
+            await recordSkip({ storage, layout, row, mode, reason: plan.skipped, now }).catch((error) => {
+              line.warning = `the skip was not recorded, so a later run looks at this file again (${message(error)})`;
+            });
+          }
+          report.skipped.push(line);
           continue;
         }
         const line = {
@@ -486,8 +502,17 @@ const convertMedia = async ({
   return report;
 };
 
+// Skips that encoding decided are kept per row and mode, so later batches pass over the same file
+// without encoding it again; --id looks at it anew.
+const recordSkip = async ({ storage, layout, row, mode, reason, now }) => {
+  const entry = (await readJson(storage, layout.entry(row.id))) ?? { id: row.id, backup: [], steps: [] };
+  entry.skipped = { ...entry.skipped, [mode]: { hash: row.hash, reason, at: now().toISOString() } };
+  await putJson(storage, layout.entry(row.id), entry);
+};
+
 const applyPlan = async ({ db, table, storage, layout, bucket, row, plan, mode, run, now }) => {
-  const entry = (await readJson(storage, layout.entry(row.id))) ?? { id: row.id, original: pickRow(row), backup: [], steps: [] };
+  const entry = (await readJson(storage, layout.entry(row.id))) ?? { id: row.id, backup: [], steps: [] };
+  entry.original ??= pickRow(row);
   if (mode === "convert") {
     const saved = new Set(entry.backup.map(({ key }) => key));
     for (const { key, mime } of oldObjectsOf(row, bucket)) {
@@ -566,14 +591,21 @@ const expectedStates = (entry) => {
 const restoreEntry = async ({ db, table, storage, layout, entry, apply, now, run }) => {
   const row = await readRow(db, table, entry.id);
   if (!row) return { skipped: "the file was deleted" };
-  const expected = expectedStates(entry).find((state) => sameFile(row, state));
-  if (!expected) return { skipped: entry.steps.some((step) => step.after) ? "the file was changed after the conversion" : "the file was never changed" };
+  const changed = entry.original && entry.steps.some((step) => step.after);
+  if (!changed) return { skipped: "the file was never changed" };
+  // Checked first: a restore that stopped between the row update and the entry save left the row as the original.
   if (sameFile(row, entry.original)) return { skipped: "already restored" };
+  const expected = expectedStates(entry).find((state) => sameFile(row, state));
+  if (!expected) return { skipped: "the file was changed after the conversion" };
   if (!apply) return { restored: true };
 
   for (const { key, backup, missing, mime } of entry.backup) {
     if (missing || (await storage.exists(key))) continue;
-    await storage.copy(backup, key, { contentType: mime ?? undefined, visibility: "public" });
+    try {
+      await storage.copy(backup, key, { contentType: mime ?? undefined, visibility: "public", ifAbsent: true });
+    } catch (error) {
+      if (!(error instanceof ObjectExistsError)) throw error;
+    }
   }
   const target = { ...entry.original, name: row.name === expected.name ? entry.original.name : row.name };
   const count = await unchanged(db(table), row).update(rowValues(target, now));
@@ -638,6 +670,7 @@ const s3ClientConfig = ({ region, credentials, endpoint, forcePathStyle, timeout
 const s3Storage = ({ client, bucket, acl, commands, pageSize }) => {
   const { GetObjectCommand, PutObjectCommand, CopyObjectCommand, HeadObjectCommand, ListObjectsV2Command } = commands;
   const missing = (error) => error?.name === "NoSuchKey" || error?.name === "NotFound" || error?.$metadata?.httpStatusCode === 404;
+  const preconditionFailed = (error) => error?.name === "PreconditionFailed" || error?.$metadata?.httpStatusCode === 412;
   const access = (visibility) =>
     visibility === "public" ? { ...(acl && { ACL: acl }), CacheControl: CACHE_CONTROL } : { ...(acl && { ACL: "private" }) };
   return {
@@ -675,15 +708,28 @@ const s3Storage = ({ client, bucket, acl, commands, pageSize }) => {
           new PutObjectCommand({ Bucket: bucket, Key: key, Body: body, ContentType: contentType, ...access(visibility), ...(ifAbsent && { IfNoneMatch: "*" }) })
         );
       } catch (error) {
-        if (ifAbsent && (error?.name === "PreconditionFailed" || error?.$metadata?.httpStatusCode === 412)) throw new ObjectExistsError(key);
+        if (ifAbsent && preconditionFailed(error)) throw new ObjectExistsError(key);
         throw error;
       }
     },
-    async copy(from, to, { contentType, visibility = "private" } = {}) {
+    async copy(from, to, { contentType, visibility = "private", ifAbsent = false } = {}) {
       const source = `${bucket}/${from.split("/").map(encodeURIComponent).join("/")}`;
-      await client.send(
-        new CopyObjectCommand({ Bucket: bucket, Key: to, CopySource: source, MetadataDirective: "REPLACE", ...(contentType && { ContentType: contentType }), ...access(visibility) })
-      );
+      try {
+        await client.send(
+          new CopyObjectCommand({
+            Bucket: bucket,
+            Key: to,
+            CopySource: source,
+            MetadataDirective: "REPLACE",
+            ...(contentType && { ContentType: contentType }),
+            ...access(visibility),
+            ...(ifAbsent && { IfNoneMatch: "*" }),
+          })
+        );
+      } catch (error) {
+        if (ifAbsent && preconditionFailed(error)) throw new ObjectExistsError(to);
+        throw error;
+      }
     },
   };
 };
@@ -698,22 +744,24 @@ const publicStorage = (fetchImpl = fetch) => ({
   },
 });
 
+const SIGNAL_EXIT_CODES = { SIGHUP: 129, SIGINT: 130, SIGTERM: 143 };
+
 // The first signal stops after the current file; a second one exits at once, and the database
-// releases the run lock with the session.
+// releases the run lock with the session. A closed terminal (SIGHUP) must not crash later writes.
 const stopOnSignals = ({ processRef = process, exit = (code) => process.exit(code), log = (line) => console.error(line) } = {}) => {
   let requested = false;
+  const ignore = () => {};
   const onSignal = (signal) => {
-    if (requested) return exit(signal === "SIGINT" ? 130 : 143);
+    if (signal === "SIGHUP") for (const stream of [processRef.stdout, processRef.stderr]) stream?.on?.("error", ignore);
+    if (requested) return exit(SIGNAL_EXIT_CODES[signal]);
     requested = true;
     log(`${signal}: finishing the current file, then stopping`);
   };
-  processRef.on("SIGINT", onSignal);
-  processRef.on("SIGTERM", onSignal);
+  for (const signal of Object.keys(SIGNAL_EXIT_CODES)) processRef.on(signal, onSignal);
   return {
     shouldStop: () => requested,
     dispose: () => {
-      processRef.off("SIGINT", onSignal);
-      processRef.off("SIGTERM", onSignal);
+      for (const signal of Object.keys(SIGNAL_EXIT_CODES)) processRef.off(signal, onSignal);
     },
   };
 };
@@ -725,6 +773,7 @@ const configureSharp = (env = process.env) => {
 
 module.exports = {
   ObjectExistsError,
+  RUN_LOCK,
   RunLockedError,
   acquireRunLock,
   bucketKeyOf,

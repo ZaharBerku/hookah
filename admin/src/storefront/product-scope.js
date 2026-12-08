@@ -16,7 +16,6 @@ const identities = (rows) =>
     ...(compositeId && { compositeId }),
   }));
 
-/** Published product rows, in every locale, that show the file as their preview or in their gallery. */
 const productsUsingFile = async (strapi, fileId) =>
   identities(
     await strapi.db.query(PRODUCT).findMany({
@@ -28,7 +27,6 @@ const productsUsingFile = async (strapi, fileId) =>
     })
   );
 
-/** Whether a published brand, type, subtype, colour or article shows the file. */
 const siteUsesFile = async (strapi, fileId) => {
   for (const [uid, field] of SITE_MEDIA) {
     const entry = await strapi.db.query(uid).findOne({
@@ -40,7 +38,6 @@ const siteUsesFile = async (strapi, fileId) => {
   return false;
 };
 
-/** Published rows of one product document, in every locale. */
 const productsOfDocument = async (strapi, documentId) =>
   identities(
     await strapi.db.query(PRODUCT).findMany({

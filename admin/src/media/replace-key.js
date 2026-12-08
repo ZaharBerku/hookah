@@ -35,7 +35,7 @@ const withNewKeyOnReplace = (service, getStrapi = () => global.strapi) => ({
     const formats = meta.attributes.formats.columnName;
     return strapi.db.transaction(async ({ trx }) => {
       const query = tableOf(strapi, trx, meta.tableName).where({ id }).first(hash);
-      const before = await (isPostgres(strapi) ? query.forUpdate() : query);
+      const before = await (isPostgres(strapi) ? query.forNoKeyUpdate() : query);
       if (before) {
         await tableOf(strapi, trx, meta.tableName).where({ id }).update({ [hash]: freshHash(before[hash]), [formats]: null });
       }
@@ -44,32 +44,23 @@ const withNewKeyOnReplace = (service, getStrapi = () => global.strapi) => ({
   },
 });
 
-// Strapi keeps the old extension on replace; the key and the row take the new file's, under a new key.
+// Every replace gets a fresh key, so it is stored as an upload: Strapi's provider wrapper drops the
+// third argument of replace, and with it the cache header.
 const withMimeExtensionOnReplace = (service) => ({
   ...service,
-  async replace(newFile, oldFile) {
+  async replace(newFile) {
     const extensions = EXTENSIONS[newFile?.mime];
-    if (extensions && !extensions.includes(String(newFile.ext).toLowerCase())) {
-      newFile.ext = extensions[0];
-      return service.upload(newFile);
-    }
-    return service.replace(newFile, oldFile);
+    if (extensions && !extensions.includes(String(newFile.ext).toLowerCase())) newFile.ext = extensions[0];
+    return service.upload(newFile);
   },
 });
 
-/** Every object the provider writes is named by a hash that changes with its content, so it is cached for a year. */
 const useLongCacheControl = (provider) => {
   if (!provider || provider.longCacheControl) return provider;
   const withHeader = (params = {}) => ({ CacheControl: CACHE_CONTROL, ...params });
   for (const method of ["upload", "uploadStream"]) {
     const original = provider[method];
     if (typeof original === "function") provider[method] = (file, params) => original.call(provider, file, withHeader(params));
-  }
-  for (const method of ["replace", "replaceStream"]) {
-    const original = provider[method];
-    if (typeof original === "function") {
-      provider[method] = (file, oldFile, params) => original.call(provider, file, oldFile, withHeader(params));
-    }
   }
   provider.longCacheControl = true;
   return provider;

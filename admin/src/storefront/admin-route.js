@@ -17,12 +17,15 @@ const registerStorefrontRefreshRoute = (strapi) => {
         path: "/refresh",
         handler: async (ctx) => {
           const documentId = ctx.request.body?.documentId;
-          const products =
-            typeof documentId === "string" && documentId ? await productsOfDocument(strapi, documentId) : [];
+          if (typeof documentId !== "string" || !documentId) {
+            ctx.body = { data: await refreshStorefrontCoalesced(strapi, { reason: "an admin request" }) };
+            return;
+          }
+          const products = await productsOfDocument(strapi, documentId);
           ctx.body = {
             data: products.length
               ? await notifyStorefront(strapi, { products, reason: "an admin request for one product" })
-              : await refreshStorefrontCoalesced(strapi, { reason: "an admin request" }),
+              : { ok: false, error: "NOT_PUBLISHED" },
           };
         },
         config: {

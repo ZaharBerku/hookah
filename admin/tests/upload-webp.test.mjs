@@ -9,6 +9,7 @@ import { SKIP_REASON, startStrapi } from "./support/strapi.mjs";
 
 const require = createRequire(import.meta.url);
 const sharp = require("sharp");
+const knex = require("knex");
 const { CACHE_CONTROL, useLongCacheControl } = require("../src/media/replace-key.js");
 const { MAX_AVIF_WAITING, inAvifSlot } = require("../src/media/webp-conversion.js");
 
@@ -59,19 +60,11 @@ describe("upload stores images as WebP on Strapi 5", { skip: SKIP_REASON }, () =
       ...plugin.provider,
       longCacheControl: false,
       checkFileSize: async () => {},
-      async uploadStream(file, params) {
-        await onUpload?.(file);
-        if (failUploads) throw new Error("storage is down");
-        const chunks = [];
-        for await (const chunk of file.stream) chunks.push(chunk);
-        const buffer = Buffer.concat(chunks);
-        file.url = `/test/${file.hash}${file.ext}`;
-        stored.set(file.url, { buffer, mime: file.mime });
-        headers.push(params?.CacheControl);
-      },
-      async replaceStream(file, oldFile, params) {
+      uploadStream: (file, params) => store(file, params),
+      // Strapi's provider wrapper passes two arguments on, so a replace never carries upload params.
+      async replaceStream(file, oldFile) {
         if (`${file.hash}${file.ext}` !== `${oldFile.hash}${oldFile.ext}`) deleted.push(`/test/${oldFile.hash}${oldFile.ext}`);
-        return this.uploadStream(file, params);
+        return store(file, undefined);
       },
       async delete(file) {
         deleted.push(file.url);
@@ -86,6 +79,17 @@ describe("upload stores images as WebP on Strapi 5", { skip: SKIP_REASON }, () =
     await app?.stop();
     if (directory) rmSync(directory, { recursive: true, force: true });
   });
+
+  async function store(file, params) {
+    await onUpload?.(file);
+    if (failUploads) throw new Error("storage is down");
+    const chunks = [];
+    for await (const chunk of file.stream) chunks.push(chunk);
+    const buffer = Buffer.concat(chunks);
+    file.url = `/test/${file.hash}${file.ext}`;
+    stored.set(file.url, { buffer, mime: file.mime });
+    headers.push(params?.CacheControl);
+  }
 
   const upload = async (name, buffer, mimetype) => {
     const filepath = join(directory, name);
@@ -315,6 +319,45 @@ describe("upload stores images as WebP on Strapi 5", { skip: SKIP_REASON }, () =
       assert.equal(formats[key].width, formats[key.replace("_avif", "")].width);
     }
     assert.ok(Object.keys(file.formats).every((key) => formats[key]?.url === file.formats[key].url), "the WebP sizes are kept");
+  });
+
+  test("an image over the pixel limit is refused with a clear message and Strapi keeps serving", async () => {
+    const huge = await sharp({ create: { width: 8000, height: 7000, channels: 3, background: "#808080" } }).png().toBuffer();
+    const before = await strapi.db.connection("files").count({ count: "*" }).first();
+
+    await assert.rejects(upload("huge.png", huge, "image/png"), (error) => {
+      assert.equal(error.name, "ApplicationError");
+      assert.match(error.message, /too large to process \(56 MP, over the 50 MP limit\)/);
+      return true;
+    });
+
+    assert.deepEqual(await strapi.db.connection("files").count({ count: "*" }).first(), before);
+    const next = await upload("after-huge.png", await artwork(400, 300).png().toBuffer(), "image/png");
+    assert.equal(next.ext, ".webp");
+  });
+
+  test("a replace in progress does not hold up a save that attaches the same file", async () => {
+    const file = await upload("shared.jpg", await sharp(await artwork(600, 600).png().toBuffer()).jpeg().toBuffer(), "image/jpeg");
+    const other = knex({ client: "pg", connection: strapi.db.connection.client.connectionSettings, pool: { min: 0, max: 1 } });
+    let attached = null;
+    onUpload = async () => {
+      if (attached) return;
+      attached = other
+        .transaction(async (trx) => {
+          await trx.raw("set local lock_timeout = '2s'");
+          await trx("files_related_mph").insert({ file_id: file.id, related_id: 999999, related_type: "api::product.product", field: "gallery", order: 1 });
+        })
+        .then(() => "attached", (error) => error.message);
+      assert.equal(await attached, "attached");
+    };
+    try {
+      await replaceWith(file.id, "shared-new.jpg", await sharp(await artwork(500, 500).png().toBuffer()).jpeg().toBuffer(), "image/jpeg");
+    } finally {
+      onUpload = null;
+      await other("files_related_mph").where({ file_id: file.id, related_id: 999999 }).delete();
+      await other.destroy();
+    }
+    assert.equal(await attached, "attached");
   });
 
   test("every stored object is cached for a year", () => {

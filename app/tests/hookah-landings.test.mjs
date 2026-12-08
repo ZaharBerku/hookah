@@ -581,6 +581,11 @@ test("the product queries the hookah page ships to the browser leave the totals 
     "GET_HOOKAHS_BY_PRODUCT_OD_ID_QUERY",
     "GET_HOOKAH_PRODUCT_BY_COMPOSITE_ID_QUERY"
   ]);
+  const source = readFileSync(resolve(src, "query/hookah.ts"), "utf8");
+  assert.doesNotMatch(
+    source,
+    /hookahLandings|catalog\/filters|hookahLandingTotals/
+  );
 });
 
 test("hookah landing totals come straight from Strapi and must be complete", async () => {

@@ -1,7 +1,11 @@
 import type { DocumentNode } from "graphql";
 import { notFound } from "next/navigation";
 
-import type { StorePolicy } from "@/lib/catalogRead";
+import {
+  LISTS_PAGE_TAG,
+  type StorePolicy,
+  markCatalogDegraded
+} from "@/lib/catalogRead";
 import { describeRejection, isRejectedQuery } from "@/lib/rejectedQuery";
 import { cachedQuery } from "@/lib/server";
 import { withTimeout } from "@/lib/withTimeout";
@@ -107,6 +111,7 @@ export const getInitialProductList = async ({
               query,
               variables,
               projection,
+              pageTags: [LISTS_PAGE_TAG],
               storeWhen: listStorePolicy(variables)
             })
           ).data,
@@ -126,20 +131,27 @@ export const getInitialProductList = async ({
   } catch (error) {
     // A Strapi without the landing's field rejects its filter: nothing matches.
     if (!route.landing || !isRejectedQuery(error)) {
-      if (timeoutMs !== undefined || budget.clientFallback) return null;
+      if (timeoutMs !== undefined || budget.clientFallback) {
+        markCatalogDegraded();
+        return null;
+      }
       throw error;
     }
     const { field, value } = route.landing;
     console.warn(
       `Strapi rejected the landing filter ${field}=${value} (${describeRejection(error)}); listing it as empty`
     );
+    markCatalogDegraded();
     result = {
       products: [],
       pagination: { page, pageSize: PAGE_SIZE, pageCount: 0, total: 0 }
     };
   }
   if (page > 1 && page > result.pagination.pageCount) notFound();
-  if (!result.products.every(isRenderable)) return null;
+  if (!result.products.every(isRenderable)) {
+    markCatalogDegraded();
+    return null;
+  }
   return {
     key: listKey(currentLocale, filters, sort),
     products: result.products,

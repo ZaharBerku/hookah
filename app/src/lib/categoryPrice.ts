@@ -1,5 +1,6 @@
 import { GET_CATEGORY_MIN_PRICE_QUERY } from "@/query/schema";
 
+import { LISTS_PAGE_TAG, markCatalogDegraded } from "@/lib/catalogRead";
 import { cachedQuery } from "@/lib/server";
 import { listSplit } from "@/utils/catalog/productPage";
 import { calculeteAmountWithDiscount } from "@/utils/helpers/calculeteAmountWithDiscount";
@@ -32,7 +33,8 @@ export const getCategoryMinPrice = async (
       variables: {
         filters,
         discountedFilters: { ...filters, discount: { gte: 1 } }
-      }
+      },
+      pageTags: [LISTS_PAGE_TAG]
     });
     const prices = [
       ...(result?.data?.cheapest?.data ?? []),
@@ -42,6 +44,7 @@ export const getCategoryMinPrice = async (
       .filter((price): price is number => price !== undefined);
     return prices.length ? Math.min(...prices) : null;
   } catch {
+    markCatalogDegraded();
     return null;
   }
 };

@@ -1,5 +1,6 @@
 import { BONG_TOTALS_QUERY, bongTotalsVariables } from "@/query/bong";
 
+import { markCatalogDegraded } from "@/lib/catalogRead";
 import { type ListSearchParams, listingReadBudget } from "@/lib/productList";
 import { describeRejection, isRejectedQuery } from "@/lib/rejectedQuery";
 import { cachedQuery, fetchCatalogData } from "@/lib/server";
@@ -54,6 +55,7 @@ const readTotals = async (
     console.warn(
       `Strapi rejected the bong totals query for ${currentLocale} (${describeRejection(error)}); counting nothing`
     );
+    markCatalogDegraded();
     return EMPTY_BONG_TOTALS;
   }
 };
@@ -91,5 +93,6 @@ export const bongTotalsOrEmpty = (
       `Failed to load bong totals for ${getLocale({ locale })}`,
       error
     );
+    markCatalogDegraded();
     return EMPTY_BONG_TOTALS;
   });

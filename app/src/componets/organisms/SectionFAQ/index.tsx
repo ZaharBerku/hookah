@@ -1,10 +1,10 @@
 import { Typography } from "@/componets/atoms/Typography";
 import { getTranslations } from "next-intl/server";
-import Link from "next/link";
 import { FC } from "react";
 
 import { parseFaqText } from "@/utils/faqText";
 import { getLocale } from "@/utils/helpers";
+import Link from "@/utils/navigation/link";
 
 interface SectionFAQProps {
   nameTranslations: string;

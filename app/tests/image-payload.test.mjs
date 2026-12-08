@@ -4,9 +4,11 @@ import { test } from "node:test";
 
 import { createLoader, src } from "./support/load-tsx.mjs";
 
-const { cmsImageSources, cmsImageUrl, compactImages } = createLoader({})(
+const load = createLoader({});
+const { cmsImageSources, cmsImageUrl, compactImages } = load(
   resolve(src, "utils/helpers/cmsImage.ts")
 );
+const { MAX_PARTS, splitStored } = load(resolve(src, "lib/catalogRead.ts"));
 
 const S3 = "https://strapi-hookah-images.s3.us-east-1.amazonaws.com";
 const HASH = "kalyan_hornet_wing_9ab740201f";
@@ -144,9 +146,8 @@ test("a fully converted image costs the browser under half of Strapi's record", 
 
 // The largest production product (2026-12-08) is 3,805 bytes of JSON without its image files.
 const LARGEST_PRODUCT_TEXT = 3805;
-const DATA_CACHE_ITEM_LIMIT = 2 * 1024 * 1024;
 
-test("an article with the most products it can list fits one Data Cache item", () => {
+test("an article with the most products it can list is split into no more parts than the data cache stores", () => {
   const product = (index) => {
     const attributes = {
       name: `Product ${index}`,
@@ -174,6 +175,7 @@ test("an article with the most products it can list fits one Data Cache item", (
       ]
     }
   };
-  const size = JSON.stringify(compactImages(article)).length;
-  assert.ok(size < DATA_CACHE_ITEM_LIMIT, `${size} bytes`);
+  const parts = splitStored(JSON.stringify(compactImages(article)));
+  assert.ok(parts.length > 1, "the read is stored in parts");
+  assert.ok(parts.length <= MAX_PARTS, `${parts.length} parts`);
 });

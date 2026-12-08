@@ -21,6 +21,8 @@ interface ArticlePageProps {
   related: ArticleCardData[];
 }
 
+const COVER_SIZES = "(min-width: 768px) 768px, 100vw";
+
 export async function ArticlePage({
   locale,
   article,
@@ -62,18 +64,28 @@ export async function ArticlePage({
           )}
         </header>
         {coverSources && (
-          // eslint-disable-next-line @next/next/no-img-element
-          <img
-            src={coverSources.src}
-            srcSet={coverSources.srcSet}
-            sizes="(min-width: 768px) 768px, 100vw"
-            alt={article.title}
-            width={cover?.width || 1200}
-            height={cover?.height || 675}
-            fetchPriority="high"
-            decoding="async"
-            className="h-auto w-full rounded-lg"
-          />
+          <picture>
+            {coverSources.sources.map(({ type, srcSet }) => (
+              <source
+                key={type}
+                type={type}
+                srcSet={srcSet}
+                sizes={COVER_SIZES}
+              />
+            ))}
+            {/* eslint-disable-next-line @next/next/no-img-element */}
+            <img
+              src={coverSources.src}
+              srcSet={coverSources.srcSet}
+              sizes={COVER_SIZES}
+              alt={article.title}
+              width={cover?.width || 1200}
+              height={cover?.height || 675}
+              fetchPriority="high"
+              decoding="async"
+              className="h-auto w-full rounded-lg"
+            />
+          </picture>
         )}
         <div
           className="markdown article"

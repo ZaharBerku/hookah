@@ -217,3 +217,59 @@ test("versionImageUrl appends the file's updatedAt and leaves unknown dates alon
     versionImageUrl(`${CDN}/a.jpg`, UPDATED_AT)
   );
 });
+
+test("AVIF twins come first, and a width without one keeps its WebP file", () => {
+  const webp = (key, width, size) => ({
+    url: `${S3}/${key}_glass_abc.webp`,
+    width,
+    size,
+    mime: "image/webp"
+  });
+  const avif = (key, width, size) => ({
+    url: `${S3}/avif_${key}_glass_abc.avif`,
+    width,
+    size,
+    mime: "image/avif"
+  });
+  const html = render({
+    url: `${S3}/glass_abc.webp`,
+    width: 2000,
+    size: 400,
+    updatedAt: UPDATED_AT,
+    formats: {
+      thumbnail: webp("thumbnail", 156, 6),
+      w200: webp("w200", 200, 9),
+      w600: webp("w600", 600, 40),
+      w1600: webp("w1600", 1600, 210),
+      w600_avif: avif("w600", 600, 31),
+      w1600_avif: avif("w1600", 1600, 160)
+    }
+  });
+
+  const avifSource = html.match(
+    /<source srcSet="([^"]+)" sizes="[^"]+" type="image\/avif"\/>/
+  );
+  assert.ok(avifSource, "an AVIF source");
+  assert.ok(html.indexOf('type="image/avif"') < html.indexOf("<img "));
+  assert.equal(
+    avifSource[1],
+    [
+      `${CDN}/thumbnail_glass_abc.webp?v=${V} 156w`,
+      `${CDN}/w200_glass_abc.webp?v=${V} 200w`,
+      `${CDN}/avif_w600_glass_abc.avif?v=${V} 600w`,
+      `${CDN}/avif_w1600_glass_abc.avif?v=${V} 1600w`,
+      `${CDN}/glass_abc.webp?v=${V} 2000w`
+    ].join(", ")
+  );
+  assert.equal(
+    srcSetOf(html),
+    [
+      `${CDN}/thumbnail_glass_abc.webp?v=${V} 156w`,
+      `${CDN}/w200_glass_abc.webp?v=${V} 200w`,
+      `${CDN}/w600_glass_abc.webp?v=${V} 600w`,
+      `${CDN}/w1600_glass_abc.webp?v=${V} 1600w`,
+      `${CDN}/glass_abc.webp?v=${V} 2000w`
+    ].join(", ")
+  );
+  assert.doesNotMatch(html, /_next\/image/);
+});

@@ -157,3 +157,23 @@ test("gallery images keep the fill layout so the slides do not shift", () => {
     assert.equal(attr(tag, "sizes"), "(max-width: 779px) 33vw, 11rem");
   }
 });
+
+test("the gallery lists AVIF before WebP and never uses the image optimizer", () => {
+  const formats = {
+    ...flatFormats("kaloud_abc", ".webp"),
+    medium_avif: {
+      url: `${S3}/avif_medium_kaloud_abc.avif`,
+      width: 750,
+      mime: "image/avif"
+    }
+  };
+  const html = render(1, [product("kaloud_abc.webp", { formats })]);
+  const avifAt = html.indexOf('type="image/avif"');
+  assert.ok(avifAt > 0);
+  assert.ok(avifAt < html.indexOf("<img "));
+  assert.match(
+    html,
+    new RegExp(`${CDN}/avif_medium_kaloud_abc.avif\\?v=${V} 750w`)
+  );
+  assert.doesNotMatch(html, /_next\/image/);
+});

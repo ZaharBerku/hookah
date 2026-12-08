@@ -1,9 +1,12 @@
 import { replaceS3WithCDN } from "@/utils/helpers/replaceS3WithCDN";
 import type { TFormatType, TFormatsObject } from "@/utils/types";
 
-const FORMAT_KEYS = ["thumbnail", "small", "medium", "large"] as const;
-
-type Variant = { url?: string; width?: number | null; size?: number | null };
+type Variant = {
+  url?: string;
+  width?: number | null;
+  size?: number | null;
+  mime?: string;
+};
 type Candidate = Variant & { url: string };
 
 export interface CmsImage {
@@ -30,19 +33,27 @@ export const versionImageUrl = (url: string, updatedAt?: string | null) => {
   return `${url}${url.includes("?") ? "&" : "?"}v=${time.toString(36)}`;
 };
 
-// Strapi 5 stores one variant per breakpoint; older uploads nest variants by file type.
-const variantOf = (
+const isAvif = (variant: Variant) =>
+  variant.mime === "image/avif" || /\.avif(\?|$)/i.test(variant.url ?? "");
+
+// Strapi 5 stores one flat variant per key (AVIF twins under their own keys); older uploads nest
+// variants by file type under each breakpoint.
+const variantsOf = (
   formats: TFormatsObject | null | undefined,
-  key: (typeof FORMAT_KEYS)[number],
-  type: TFormatType
-): Variant | undefined => {
-  const entry = (formats as Record<string, unknown> | null | undefined)?.[
-    key
-  ] as (Variant & Partial<Record<TFormatType, Variant>>) | undefined;
-  if (!entry) return undefined;
-  if (entry[type]?.url) return entry[type];
-  return type === "origin" && typeof entry.url === "string" ? entry : undefined;
-};
+  type: "avif" | "webp" | "flat"
+): Variant[] =>
+  Object.values((formats ?? {}) as Record<string, unknown>).flatMap((value) => {
+    const entry = value as
+      | (Variant & Partial<Record<TFormatType, Variant>>)
+      | null;
+    if (!entry || typeof entry !== "object") return [];
+    if (typeof entry.url === "string") {
+      if (type === "webp") return [];
+      return isAvif(entry) === (type === "avif") ? [entry] : [];
+    }
+    const nested = entry[type === "flat" ? "origin" : type];
+    return nested?.url ? [nested] : [];
+  });
 
 const known = (size?: number | null): size is number =>
   typeof size === "number" && Number.isFinite(size) && size > 0;
@@ -60,25 +71,31 @@ const lighterThanWider = (candidates: Candidate[]) =>
       )
   );
 
-const candidatesOf = (image: CmsImage, type: TFormatType) => {
+const sortedByWidth = (variants: Variant[]) => {
   const byWidth = new Map<number, Candidate>();
-  for (const key of FORMAT_KEYS) {
-    const variant = variantOf(image.formats, key, type);
-    if (variant?.url && variant.width) {
+  for (const variant of variants) {
+    if (variant.url && variant.width) {
       byWidth.set(variant.width, { ...variant, url: variant.url });
     }
   }
-  if (type === "origin" && image.url && image.width) {
-    byWidth.set(image.width, {
-      url: image.url,
-      width: image.width,
-      size: image.size
-    });
-  }
-  const sorted = Array.from(byWidth.values()).sort(
+  return Array.from(byWidth.values()).sort(
     (a, b) => (a.width ?? 0) - (b.width ?? 0)
   );
-  return lighterThanWider(sorted);
+};
+
+const candidatesOf = (image: CmsImage, type: "avif" | "webp" | "flat") => {
+  const original =
+    image.url && image.width
+      ? [{ url: image.url, width: image.width, size: image.size }]
+      : [];
+  if (type === "webp")
+    return lighterThanWider(sortedByWidth(variantsOf(image.formats, "webp")));
+  const flat = [...variantsOf(image.formats, "flat"), ...original];
+  if (type === "flat") return lighterThanWider(sortedByWidth(flat));
+  const avif = variantsOf(image.formats, "avif");
+  if (!avif.length) return [];
+  // A width without an AVIF keeps its other file, so a small slot never takes a wider AVIF instead.
+  return lighterThanWider(sortedByWidth([...flat, ...avif]));
 };
 
 /** The files Strapi stored for an image, served from the CDN; no image optimizer is involved. */
@@ -86,7 +103,7 @@ export const cmsImageSources = (image: CmsImage): CmsImageSources | null => {
   if (!image.url) return null;
   const version = (url: string) =>
     versionImageUrl(replaceS3WithCDN(url), image.updatedAt);
-  const srcSetOf = (type: TFormatType) => {
+  const srcSetOf = (type: "avif" | "webp" | "flat") => {
     const candidates = candidatesOf(image, type);
     if (!candidates.length) return undefined;
     return {
@@ -105,7 +122,7 @@ export const cmsImageSources = (image: CmsImage): CmsImageSources | null => {
     const set = srcSetOf(type);
     if (set) sources.push({ type: mime, srcSet: set.srcSet });
   }
-  const origin = srcSetOf("origin");
+  const origin = srcSetOf("flat");
   const largest = origin?.largest ?? version(image.url);
   return { src: largest, srcSet: origin?.srcSet, sources, largest };
 };
@@ -116,7 +133,7 @@ export const cmsImageUrl = (
   minWidth: number
 ): string | undefined => {
   if (!image?.url) return undefined;
-  const candidates = candidatesOf(image, "origin");
+  const candidates = candidatesOf(image, "flat");
   const chosen =
     candidates.find(({ width }) => (width ?? 0) >= minWidth) ??
     candidates[candidates.length - 1];

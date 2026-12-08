@@ -71,11 +71,13 @@ const GalleryItem = forwardRef<HTMLElement, GalleryItemProps>(
     const sources = cmsImageSources(image);
 
     if (priority && sources) {
+      const first = sources.sources[0];
       (ReactDOM as any).preload?.(sources.src, {
         as: "image",
-        imageSrcSet: sources.srcSet,
+        imageSrcSet: first?.srcSet ?? sources.srcSet,
         imageSizes: sizes,
-        fetchPriority: "high"
+        fetchPriority: "high",
+        ...(first && { type: first.type })
       });
     }
 
@@ -113,23 +115,28 @@ const GalleryItem = forwardRef<HTMLElement, GalleryItemProps>(
             />
           </div>
         )}
-        {/* eslint-disable-next-line @next/next/no-img-element */}
-        <img
-          ref={imgRef}
-          alt={alt}
-          src={sources?.src}
-          srcSet={sources?.srcSet}
-          sizes={sources?.srcSet ? sizes : undefined}
-          loading={priority ? undefined : "lazy"}
-          fetchPriority={priority ? "high" : undefined}
-          decoding="async"
-          style={FILL}
-          className={clsx(className, "transition-all", {
-            "opacity-0": isLoading,
-            "opacity-100": !isLoading
-          })}
-          onLoad={() => setIsLoading(false)}
-        />
+        <picture className="contents">
+          {sources?.sources.map(({ type, srcSet }) => (
+            <source key={type} type={type} srcSet={srcSet} sizes={sizes} />
+          ))}
+          {/* eslint-disable-next-line @next/next/no-img-element */}
+          <img
+            ref={imgRef}
+            alt={alt}
+            src={sources?.src}
+            srcSet={sources?.srcSet}
+            sizes={sources?.srcSet ? sizes : undefined}
+            loading={priority ? undefined : "lazy"}
+            fetchPriority={priority ? "high" : undefined}
+            decoding="async"
+            style={FILL}
+            className={clsx(className, "transition-all", {
+              "opacity-0": isLoading,
+              "opacity-100": !isLoading
+            })}
+            onLoad={() => setIsLoading(false)}
+          />
+        </picture>
       </Wrapper>
     );
   }

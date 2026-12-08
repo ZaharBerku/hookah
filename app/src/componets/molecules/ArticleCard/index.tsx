@@ -13,6 +13,8 @@ interface ArticleCardProps {
   heading?: "h2" | "h3";
 }
 
+const CARD_SIZES = "(min-width: 1024px) 33vw, (min-width: 640px) 50vw, 100vw";
+
 export function ArticleCard({
   locale,
   article,
@@ -29,16 +31,26 @@ export function ArticleCard({
       >
         <div className="relative aspect-[16/9] w-full overflow-hidden rounded-lg bg-light">
           {cover && (
-            // eslint-disable-next-line @next/next/no-img-element
-            <img
-              src={cover.src}
-              srcSet={cover.srcSet}
-              alt=""
-              loading="lazy"
-              decoding="async"
-              sizes="(min-width: 1024px) 33vw, (min-width: 640px) 50vw, 100vw"
-              className="absolute inset-0 h-full w-full object-cover"
-            />
+            <picture>
+              {cover.sources.map(({ type, srcSet }) => (
+                <source
+                  key={type}
+                  type={type}
+                  srcSet={srcSet}
+                  sizes={CARD_SIZES}
+                />
+              ))}
+              {/* eslint-disable-next-line @next/next/no-img-element */}
+              <img
+                src={cover.src}
+                srcSet={cover.srcSet}
+                alt=""
+                loading="lazy"
+                decoding="async"
+                sizes={CARD_SIZES}
+                className="absolute inset-0 h-full w-full object-cover"
+              />
+            </picture>
           )}
         </div>
         <Heading className="text-lg font-bold text-black group-hover:text-primary-text">

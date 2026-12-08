@@ -29,6 +29,9 @@ export const withReadDeadline = async <T>(
       message,
       abort
     );
+  } catch (error) {
+    controller.abort(error);
+    throw error;
   } finally {
     parent?.removeEventListener("abort", abort);
   }

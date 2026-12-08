@@ -13,6 +13,9 @@ const { JsonLd, serializeJsonLd, siteJsonLd } = load(
   resolve(src, "utils/seo/jsonLd.tsx")
 );
 const { Head } = load(resolve(src, "componets/molecules/Head/index.tsx"));
+const { merchantReturnPolicyJsonLd, shippingServiceJsonLd } = load(
+  resolve(src, "utils/seo/storePolicies.ts")
+);
 
 const scripts = (html) =>
   [
@@ -53,29 +56,92 @@ const layoutSource = readFileSync(
   "utf8"
 );
 
-test("every page carries the organisation and the website", () => {
+test("every page carries the online store and the website", () => {
   const [organization, website] = siteJsonLd({
     locale: "uk",
-    name: "Магазин Кальянів",
     description: "Опис"
   });
   assert.deepEqual(organization, {
     "@context": "https://schema.org",
-    "@type": "Organization",
-    name: "Магазин Кальянів",
+    "@type": "OnlineStore",
+    "@id": "https://hookahstore.com.ua/#store",
+    name: "Hookah Store",
     description: "Опис",
     url: "https://hookahstore.com.ua/uk",
     logo: "https://strapi-hookah-images.s3.us-east-1.amazonaws.com/logo_b8a1bc1da6.png",
-    sameAs: [
-      "https://www.instagram.com/hookahstore.ua/?igsh=MW5yNTFjM29hang4dw%3D%3D"
-    ],
+    telephone: "+380636165809",
+    areaServed: "UA",
+    sameAs: ["https://www.instagram.com/hookahstore.ua/"],
     contactPoint: {
       "@type": "ContactPoint",
-      telephone: "+38 (063) 616-5809",
+      telephone: "+380636165809",
       contactType: "customer service",
       areaServed: "UA"
+    },
+    hasMerchantReturnPolicy: merchantReturnPolicyJsonLd("uk"),
+    hasShippingService: shippingServiceJsonLd()
+  });
+  assert.deepEqual(organization.hasMerchantReturnPolicy, {
+    "@type": "MerchantReturnPolicy",
+    applicableCountry: "UA",
+    returnPolicyCategory: "https://schema.org/MerchantReturnFiniteReturnWindow",
+    merchantReturnDays: 14,
+    returnMethod: "https://schema.org/ReturnByMail",
+    returnFees: "https://schema.org/ReturnFeesCustomerResponsibility",
+    merchantReturnLink: "https://hookahstore.com.ua/uk/returns",
+    returnPolicyCountry: "UA",
+    customerRemorseReturnFees:
+      "https://schema.org/ReturnFeesCustomerResponsibility",
+    itemDefectReturnFees: "https://schema.org/FreeReturn",
+    itemCondition: "https://schema.org/NewCondition"
+  });
+  assert.equal(organization.hasMerchantReturnPolicy.merchantReturnDays, 14);
+  assert.match(
+    organization.hasMerchantReturnPolicy.merchantReturnLink,
+    /\/uk\/returns$/
+  );
+  assert.equal("address" in organization, false);
+  assert.deepEqual(organization.hasShippingService, {
+    "@type": "ShippingService",
+    handlingTime: {
+      "@type": "ServicePeriod",
+      businessDays: [
+        "https://schema.org/Monday",
+        "https://schema.org/Tuesday",
+        "https://schema.org/Wednesday",
+        "https://schema.org/Thursday",
+        "https://schema.org/Friday"
+      ],
+      duration: {
+        "@type": "QuantitativeValue",
+        minValue: 1,
+        maxValue: 2,
+        unitCode: "DAY"
+      }
+    },
+    shippingConditions: {
+      "@type": "ShippingConditions",
+      shippingDestination: { "@type": "DefinedRegion", addressCountry: "UA" },
+      transitTime: {
+        "@type": "ServicePeriod",
+        duration: {
+          "@type": "QuantitativeValue",
+          minValue: 1,
+          maxValue: 3,
+          unitCode: "DAY"
+        }
+      }
     }
   });
+  assert.equal(
+    "shippingRate" in organization.hasShippingService.shippingConditions,
+    false
+  );
+  assert.match(
+    siteJsonLd({ locale: "ru", description: "d" })[0].hasMerchantReturnPolicy
+      .merchantReturnLink,
+    /\/ru\/returns$/
+  );
   assert.deepEqual(website, {
     "@context": "https://schema.org",
     "@type": "WebSite",
@@ -84,9 +150,9 @@ test("every page carries the organisation and the website", () => {
     inLanguage: "uk"
   });
   assert.equal(
-    siteJsonLd({ locale: "ru", name: "n", description: "d" })[1].url,
+    siteJsonLd({ locale: "ru", description: "d" })[1].url,
     "https://hookahstore.com.ua/ru"
   );
   assert.match(layoutSource, /siteJsonLd\(/);
-  assert.doesNotMatch(homeSource, /"@type": "Organization"/);
+  assert.doesNotMatch(homeSource, /"@type": "(Organization|OnlineStore)"/);
 });

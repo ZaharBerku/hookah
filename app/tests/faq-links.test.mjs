@@ -36,6 +36,7 @@ const listingPages = (m) => {
     add(`${ns}.Main`, m[ns].Main, base);
     brands(`${ns}.Brands`, m[ns].Brands, base);
   }
+  brands("Hookah.Landings", m.Hookah.Landings, "/hookah");
   add("Coal.Main", m.Coal.Main, "/coal");
   brands("Coal.Types", m.Coal.Types, "/coal");
   brands("Coal.Brands", m.Coal.Brands, null);
@@ -166,7 +167,9 @@ test("FAQ link guard rejects removed and unknown routes", () => {
     "/uk/bong/bonhy/toString",
     "/uk/bong/bonhy/sklyani/extra",
     "/uk/blog/unknown-article",
-    "/uk/hookah/yahya/extra"
+    "/uk/hookah/yahya/extra",
+    "/uk/hookah/kyiv/extra",
+    "/uk/hookah/odesa"
   ]) {
     assert.equal(isLiveRoute(m, path), false, path);
   }
@@ -174,6 +177,8 @@ test("FAQ link guard rejects removed and unknown routes", () => {
     "/uk",
     "/uk/delivery-payment",
     "/uk/hookah/gramm",
+    "/uk/hookah/kyiv",
+    "/uk/hookah/nerzhaviyucha-stal",
     "/uk/tobacco/swipe",
     "/uk/coal/kokosove/ignis",
     "/uk/accessory/chasha/lavart",

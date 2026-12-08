@@ -1,15 +1,10 @@
 import { getMessages, getTranslations } from "next-intl/server";
 
 import type { BongTotals } from "@/lib/bongTotals";
-import {
-  BONG_TYPES,
-  LANDING_GROUPS,
-  type LandingGroup,
-  landingsOf
-} from "@/utils/catalog/bong";
+import { BONG_TYPES, LANDING_GROUPS, landingsOf } from "@/utils/catalog/bong";
 
 export type ChipGroup = {
-  group: LandingGroup;
+  group: string;
   label: string;
   items: { slug: string; name: string; href: string }[];
 };

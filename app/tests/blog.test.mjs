@@ -566,6 +566,9 @@ const categorySetup = (options = {}) =>
       "@/componets/organisms/SectionFAQ": {
         SectionFAQ: () => React.createElement("section", { "data-faq": "" })
       },
+      "@/componets/organisms/SectionText": {
+        SectionText: () => React.createElement("section", { "data-text": "" })
+      },
       "@/lib/productList": {
         getInitialProductList: async () => ({ products: [] })
       }

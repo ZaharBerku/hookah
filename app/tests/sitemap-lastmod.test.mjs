@@ -94,6 +94,7 @@ const loadSitemap = (t, { pageSize = 250, fetchData } = {}) => {
   const { default: sitemap, dynamic } = createLoader({
     "@/lib/sitemapSnapshot": { readSitemap: (load) => load() },
     "@/utils/seo/articleSitemap": { loadArticleSitemap: async () => [] },
+    "@/lib/hookahTotals": { fetchHookahLandingTotals: async () => ({}) },
     "@/lib/server": {
       fetchCatalogData: async (query, variables) => {
         calls.push({ query, variables });

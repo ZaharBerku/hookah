@@ -94,7 +94,11 @@ test("the totals variables carry the listing filters", () => {
     buildListFilters({
       category: "bong",
       type: "bonhy",
-      landing: { field: "material", value: "glass" }
+      landing: {
+        field: "currentProduct.bong.material",
+        operator: "eq",
+        value: "glass"
+      }
     })
   );
 });

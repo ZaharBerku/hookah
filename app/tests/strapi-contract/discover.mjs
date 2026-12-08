@@ -5,6 +5,9 @@ import { load, src } from "../helpers/load-ts.mjs";
 
 const { buildListFilters } = load(resolve(src, "utils/catalog/filters.ts"));
 const { bongTotalsVariables } = load(resolve(src, "query/bong.ts"));
+const { hookahLandingTotalsVariables } = load(
+  resolve(src, "query/hookahLandingTotals.ts")
+);
 const { listSplit, splitFilters, PAGE_SIZE } = load(
   resolve(src, "utils/catalog/productPage.ts")
 );
@@ -375,6 +378,9 @@ export const discoverVariables = async (run) => {
     GET_BONG_BY_PRODUCT_OD_ID_QUERY: productOdIdCases("bong"),
     BONG_TOTALS_QUERY: LOCALES.map((locale) =>
       json(bongTotalsVariables(locale))
+    ),
+    HOOKAH_LANDING_TOTALS_QUERY: LOCALES.map((locale) =>
+      json(hookahLandingTotalsVariables(locale))
     ),
     GET_BRAND_BY_SLUG_QUERY: [
       ...categories.flatMap((category) => {

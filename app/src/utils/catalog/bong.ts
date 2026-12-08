@@ -25,12 +25,12 @@ export interface Landing {
 const bongLanding = (
   slug: string,
   field: LandingGroup,
-  value: LandingFilter["value"]
+  value: string | boolean
 ): Landing => ({
   slug,
   type: "bonhy",
   group: field,
-  filter: { field, value }
+  filter: { field: `currentProduct.bong.${field}`, operator: "eq", value }
 });
 
 export const LANDINGS: readonly Landing[] = [

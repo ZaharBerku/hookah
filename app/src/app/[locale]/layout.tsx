@@ -44,7 +44,6 @@ export default async function RootLayout({
         <script dangerouslySetInnerHTML={{ __html: LIST_VIEW_SCRIPT }} />
         {siteJsonLd({
           locale,
-          name: t("title"),
           description: t("description")
         }).map((data) => (
           <JsonLd key={data["@type"]} data={data} />

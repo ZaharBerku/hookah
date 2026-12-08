@@ -22,6 +22,7 @@ import { getBreadcrumbProps } from "@/utils/seo/breadcrumbs";
 import { productMetaDescription } from "@/utils/seo/productDescription";
 import { buildProductJsonLd } from "@/utils/seo/productJsonLd";
 import { encodePathSegments, getProductPath } from "@/utils/seo/productPath";
+import { NON_RETURNABLE_ACCESSORY_TYPES } from "@/utils/seo/storePolicies";
 
 type ProductParams = { locale: "uk" | "ru"; accessoryId: string };
 
@@ -115,7 +116,8 @@ export default async function AccessoryProduct({
     ),
     image: imageUrl,
     brandName,
-    url: productUrl
+    url: productUrl,
+    returnable: !NON_RETURNABLE_ACCESSORY_TYPES.has(path[1])
   });
 
   const compatibleIds = loadCompatibleParts(product.compositeId, locale, {

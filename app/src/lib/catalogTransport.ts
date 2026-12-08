@@ -1,6 +1,6 @@
 export const CATALOG_GRAPHQL_PATH = "/graphql?storefront=catalog";
 const READ_TIMEOUT_MS = 20_000;
-const MAX_ATTEMPTS = 5;
+const MAX_ATTEMPTS = 8;
 const BACKOFF_MS = 200;
 const MAX_WAIT_MS = 4000;
 const JITTER = 0.5;

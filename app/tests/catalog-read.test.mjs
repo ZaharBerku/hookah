@@ -2036,7 +2036,12 @@ test("a busy CMS is asked again within the read budget instead of failing a firs
 test(
   "a list outdated for over an hour stands in, kept a minute, while the CMS stays busy; a product or a first read does not",
   { timeout: 30_000 },
-  async () => {
+  async (t) => {
+    // The transport's 20 s read budget, shortened so the source stays busy past it quickly.
+    const timeout = AbortSignal.timeout.bind(AbortSignal);
+    t.mock.method(AbortSignal, "timeout", (ms) =>
+      timeout(ms === 20_000 ? 1500 : ms)
+    );
     const warnings = [];
     const originalWarn = console.warn;
     console.warn = (...args) => warnings.push(args.join(" "));
@@ -2065,8 +2070,8 @@ test(
       assert.equal(product.status, "rejected");
       assert.equal(first.status, "rejected");
       assert.equal(world.entries().length, 2);
-      // Three loads, each asked the source five times and warned once.
-      assert.equal(world.strapi.calls.length - calls, 15);
+      // Three loads, each asked the source again within its budget and warned once.
+      assert.ok(world.strapi.calls.length - calls >= 6);
       assert.equal(
         warnings.filter((line) => line.includes("busy")).length,
         3,

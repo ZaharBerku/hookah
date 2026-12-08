@@ -393,7 +393,8 @@ test("reads stop after a bounded number of attempts", async (t) => {
   const source = busySource(t, Array.from({ length: 10 }, () => [503]));
   const response = await source.read("http://cms/graphql", post);
   assert.equal(response.status, 503);
-  assert.equal(source.calls.length, 5);
+  assert.equal(source.calls.length, 8);
+  assert.deepEqual(source.sleeps, [250, 500, 1000, 2000, 4000, 4000, 4000]);
 });
 
 test("a caller that leaves during the wait ends the read without another request", async (t) => {

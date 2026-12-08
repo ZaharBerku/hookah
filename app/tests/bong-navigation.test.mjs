@@ -6,7 +6,6 @@ import { test } from "node:test";
 import { appRequire, createLoader, src } from "./support/load-tsx.mjs";
 
 const React = appRequire("react");
-const { renderToStaticMarkup } = appRequire("react-dom/server");
 const { createTranslator } = appRequire("next-intl");
 const { ApolloError } = appRequire("@apollo/client/errors");
 const { print } = appRequire("graphql");
@@ -49,14 +48,10 @@ const rejection = () =>
     })
   });
 
-const loadTotals = (cachedQuery) =>
-  loadSource("lib/bongTotals.ts", { "@/lib/server": { cachedQuery } });
+const loadTotals = (fetchCatalogData) =>
+  loadSource("lib/bongTotals.ts", { "@/lib/server": { fetchCatalogData } });
 
-const settled = (promise) => {
-  const state = {};
-  promise.then((value) => (state.value = value));
-  return state;
-};
+const signal = new AbortController().signal;
 
 test("one query counts every type and every landing", () => {
   const { BONG_TOTALS_QUERY } = loadSource("query/bong.ts");
@@ -103,15 +98,16 @@ test("the totals variables carry the listing filters", () => {
   );
 });
 
-test("totals are read once through the catalog cache", async () => {
+test("totals are read in one query", async () => {
   const calls = [];
-  const { loadBongTotals } = loadTotals(async (request) => {
-    calls.push(request);
-    return { data: totalsAnswer({ t0: 3, l1: 2 }) };
+  const { fetchBongTotals } = loadTotals(async (query, variables, abort) => {
+    calls.push({ variables, abort });
+    return totalsAnswer({ t0: 3, l1: 2 });
   });
-  const totals = await loadBongTotals("ru");
+  const totals = await fetchBongTotals("ru", signal);
   assert.equal(calls.length, 1);
   assert.equal(calls[0].variables.locale, "ru");
+  assert.equal(calls[0].abort, signal);
   assert.equal(totals.types.bonhy, 3);
   assert.equal(totals.types.hryndery, 0);
   assert.equal(totals.landings["bonhy/akrylovi"], 2);
@@ -123,10 +119,10 @@ test("totals are read once through the catalog cache", async () => {
 
 test("a rejected totals query counts nothing and says so once", async (t) => {
   const warn = t.mock.method(console, "warn", () => {});
-  const { loadBongTotals, EMPTY_BONG_TOTALS } = loadTotals(async () => {
+  const { fetchBongTotals, EMPTY_BONG_TOTALS } = loadTotals(async () => {
     throw rejection();
   });
-  assert.equal(await loadBongTotals("uk"), EMPTY_BONG_TOTALS);
+  assert.equal(await fetchBongTotals("uk", signal), EMPTY_BONG_TOTALS);
   assert.deepEqual(
     [
       ...Object.values(EMPTY_BONG_TOTALS.types),
@@ -141,52 +137,17 @@ test("a rejected totals query counts nothing and says so once", async (t) => {
   );
 });
 
-test("other totals failures are thrown unless the caller opts out", async (t) => {
+test("other totals failures are thrown", async (t) => {
   const warn = t.mock.method(console, "warn", () => {});
-  const error = t.mock.method(console, "error", () => {});
   const broken = new Error("fetch failed");
-  const { loadBongTotals, bongTotalsOrEmpty, EMPTY_BONG_TOTALS } = loadTotals(
-    async () => {
-      throw broken;
-    }
+  const { fetchBongTotals } = loadTotals(async () => {
+    throw broken;
+  });
+  await assert.rejects(
+    fetchBongTotals("uk", signal),
+    (thrown) => thrown === broken
   );
-  await assert.rejects(loadBongTotals("uk"), (thrown) => thrown === broken);
-  assert.equal(error.mock.callCount(), 0);
-  assert.equal(await bongTotalsOrEmpty("ru"), EMPTY_BONG_TOTALS);
-  assert.equal(error.mock.callCount(), 1);
-  const [message, logged] = error.mock.calls[0].arguments;
-  assert.match(message, /bong totals .*ru/);
-  assert.equal(logged, broken);
   assert.equal(warn.mock.callCount(), 0);
-});
-
-test("a stalled totals read is given up on within the listing budget", async (t) => {
-  const error = t.mock.method(console, "error", () => {});
-  t.mock.timers.enable({ apis: ["setTimeout"] });
-  const { bongTotalsOrEmpty, EMPTY_BONG_TOTALS } = loadTotals(
-    () => new Promise(() => {})
-  );
-  const read = settled(bongTotalsOrEmpty("uk"));
-  t.mock.timers.tick(39_999);
-  await new Promise(setImmediate);
-  assert.equal(read.value, undefined);
-  t.mock.timers.tick(1);
-  await new Promise(setImmediate);
-  assert.equal(read.value, EMPTY_BONG_TOTALS);
-  assert.equal(error.mock.callCount(), 1);
-  assert.match(error.mock.calls[0].arguments.join(" "), /uk.*timed out/);
-});
-
-test("a filtered URL gives the totals read the short listing budget", async (t) => {
-  t.mock.method(console, "error", () => {});
-  t.mock.timers.enable({ apis: ["setTimeout", "Date"] });
-  const { bongTotalsOrEmpty, EMPTY_BONG_TOTALS } = loadTotals(
-    () => new Promise(() => {})
-  );
-  const read = settled(bongTotalsOrEmpty("uk", { sort: "price-asc" }));
-  t.mock.timers.tick(3000);
-  await new Promise(setImmediate);
-  assert.equal(read.value, EMPTY_BONG_TOTALS);
 });
 
 test("the shared empty totals cannot be changed", () => {
@@ -201,142 +162,11 @@ test("the shared empty totals cannot be changed", () => {
 });
 
 test("an incomplete totals answer is not read as zero", async () => {
-  const { loadBongTotals } = loadTotals(async () => ({
-    data: { ...totalsAnswer(), l9: null }
+  const { fetchBongTotals } = loadTotals(async () => ({
+    ...totalsAnswer(),
+    l9: null
   }));
-  await assert.rejects(loadBongTotals("uk"), /incomplete/);
-});
-
-test("landing chips list only landings with products, by group", async () => {
-  const { landingChipGroups } = loadSource("lib/bongNav.ts");
-  const groups = await landingChipGroups("uk", "bonhy", {
-    types: {},
-    landings: {
-      "bonhy/do-20-sm": 1,
-      "bonhy/sklyani": 4,
-      "bonhy/akrylovi": 0,
-      "trubky/sklyani": 3
-    }
-  });
-  const names = messages.uk.Bong.Types.bonhy.Landings;
-  assert.deepEqual(groups, [
-    {
-      group: "material",
-      label: messages.uk.Bong.LandingGroups.material,
-      items: [
-        {
-          slug: "sklyani",
-          name: names.sklyani.name,
-          href: "/uk/bong/bonhy/sklyani"
-        }
-      ]
-    },
-    {
-      group: "height",
-      label: messages.uk.Bong.LandingGroups.height,
-      items: [
-        {
-          slug: "do-20-sm",
-          name: names["do-20-sm"].name,
-          href: "/uk/bong/bonhy/do-20-sm"
-        }
-      ]
-    }
-  ]);
-});
-
-test("landing chips keep the registry order inside a group", async () => {
-  const { landingChipGroups } = loadSource("lib/bongNav.ts");
-  const [material] = await landingChipGroups("ru", "bonhy", {
-    types: {},
-    landings: {
-      "bonhy/keramichni": 1,
-      "bonhy/sklyani": 1,
-      "bonhy/akrylovi": 1
-    }
-  });
-  assert.deepEqual(
-    material.items.map(({ slug, href }) => [slug, href]),
-    [
-      ["sklyani", "/ru/bong/bonhy/sklyani"],
-      ["akrylovi", "/ru/bong/bonhy/akrylovi"],
-      ["keramichni", "/ru/bong/bonhy/keramichni"]
-    ]
-  );
-});
-
-test("a landing without a name message gets no chip", async () => {
-  const uk = structuredClone(messages.uk);
-  delete uk.Bong.Types.bonhy.Landings.sklyani.name;
-  const { landingChipGroups } = loadSource("lib/bongNav.ts", {
-    "next-intl/server": {
-      ...nextIntlServer,
-      getMessages: async () => uk
-    }
-  });
-  assert.deepEqual(
-    await landingChipGroups("uk", "bonhy", {
-      types: {},
-      landings: { "bonhy/sklyani": 4 }
-    }),
-    []
-  );
-});
-
-test("there are no chips without products or landings", async () => {
-  const { landingChipGroups } = loadSource("lib/bongNav.ts");
-  const { EMPTY_BONG_TOTALS } = loadTotals(async () => ({}));
-  assert.deepEqual(
-    await landingChipGroups("uk", "bonhy", EMPTY_BONG_TOTALS),
-    []
-  );
-  assert.deepEqual(
-    await landingChipGroups("uk", "hryndery", {
-      types: {},
-      landings: { "bonhy/sklyani": 4, "hryndery/sklyani": 4 }
-    }),
-    []
-  );
-});
-
-test("pipe landing chips count only pipe landings", async () => {
-  const { landingChipGroups } = loadSource("lib/bongNav.ts");
-  const names = messages.ru.Bong.Types.trubky.Landings;
-  assert.deepEqual(
-    await landingChipGroups("ru", "trubky", {
-      types: {},
-      landings: {
-        "bonhy/sklyani": 4,
-        "trubky/sklyani": 0,
-        "trubky/derevyani": 2
-      }
-    }),
-    [
-      {
-        group: "material",
-        label: messages.ru.Bong.LandingGroups.material,
-        items: [
-          {
-            slug: "derevyani",
-            name: names.derevyani.name,
-            href: "/ru/bong/trubky/derevyani"
-          }
-        ]
-      }
-    ]
-  );
-});
-
-test("the chips label is the type's own when it has one", async () => {
-  const { landingChipsLabel } = loadSource("lib/bongNav.ts");
-  assert.equal(
-    await landingChipsLabel("uk", "trubky"),
-    messages.uk.Bong.Types.trubky.landingsLabel
-  );
-  assert.equal(
-    await landingChipsLabel("ru", "bonhy"),
-    messages.ru.Bong.landingsLabel
-  );
+  await assert.rejects(fetchBongTotals("uk", signal), /incomplete/);
 });
 
 test("hub types keep the section order and drop types without a route", () => {
@@ -352,37 +182,6 @@ test("hub types keep the section order and drop types without a route", () => {
     ["bonhy", "trubky", "papir-ta-konusy"]
   );
   assert.deepEqual(bongHubTypes([]), []);
-});
-
-const CHIPS = "componets/molecules/LandingChips/index.tsx";
-
-test("landing chips are plain server-rendered links", () => {
-  const { LandingChips } = loadSource(CHIPS);
-  const html = renderToStaticMarkup(
-    LandingChips({
-      label: "Landings",
-      groups: [
-        {
-          group: "material",
-          label: "Material",
-          items: [
-            { slug: "sklyani", name: "Glass", href: "/uk/bong/bonhy/sklyani" }
-          ]
-        }
-      ]
-    })
-  );
-  assert.match(html, /^<nav aria-label="Landings"/);
-  assert.match(html, /<a href="\/uk\/bong\/bonhy\/sklyani"[^>]*>Glass<\/a>/);
-  assert.match(html, />Material</);
-  assert.equal(LandingChips({ label: "Landings", groups: [] }), null);
-});
-
-test("landing chips add no client code", () => {
-  assert.doesNotMatch(
-    readFileSync(resolve(src, CHIPS), "utf8"),
-    /use client|useState|useEffect|next\/link|@\/utils\/navigation/
-  );
 });
 
 test("FAQ structured data carries the answers as plain text", () => {
@@ -502,18 +301,15 @@ const loadProductsPage = () => {
   return { childrenOf, Typography, DynamicLinkListList };
 };
 
-test("a products page can put links under its heading without a list", () => {
+test("a products page without a list shows its heading and no links", () => {
   const { childrenOf, Typography, DynamicLinkListList } = loadProductsPage();
-  const beforeList = React.createElement("b", null, "x");
   const children = childrenOf({
     label: "Bongs",
     category: "bong",
     type: "bonhy",
-    list: null,
-    beforeList
+    list: null
   });
   assert.equal(children[0].type, Typography);
-  assert.equal(children[1], beforeList);
   assert.equal(
     children.some((child) => child?.type === DynamicLinkListList),
     false

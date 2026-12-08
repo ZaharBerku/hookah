@@ -107,9 +107,13 @@ for (const locale of ["uk", "ru"]) {
       const hrefs = faqLinks(node, locale)
         .filter((part) => typeof part !== "string")
         .map((part) => part.href);
+      // A bong type page's own landings are capped per answer in the bong text tests.
+      const counted = /^Bong\.Types\.[^.]+$/.test(key)
+        ? hrefs.filter((href) => !href.startsWith(`/${locale}${own}/`))
+        : hrefs;
       assert.ok(
-        hrefs.length >= 2 && hrefs.length <= 5,
-        `${key} has ${hrefs.length} links`
+        counted.length >= 2 && counted.length <= 5,
+        `${key} has ${counted.length} links`
       );
       assert.equal(new Set(hrefs).size, hrefs.length, `${key} repeats a link`);
       if (own) {

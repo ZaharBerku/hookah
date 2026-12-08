@@ -154,10 +154,7 @@ const loadRoute = (route, answer = strapi(), calls = []) => {
         })
     }
   });
-  const page = load(resolve(src, `app/[locale]/${route}/page.tsx`));
-  const molecule = (name) =>
-    load(resolve(src, `componets/molecules/${name}/index.tsx`))[name];
-  return { ...page, molecule };
+  return load(resolve(src, `app/[locale]/${route}/page.tsx`));
 };
 
 const BRAND_HEADINGS = {
@@ -280,7 +277,6 @@ for (const locale of LOCALES) {
     );
     assert.equal(props.category, "bong");
     assert.equal(props.type, undefined);
-    assert.equal(props.beforeList, undefined);
     assert.equal(props.initialList.pagination.total, 0);
     const typesRequest = calls.find(
       ({ query }) =>
@@ -352,13 +348,9 @@ for (const locale of LOCALES) {
     assert.equal(own.openGraph.images[0].url, logo);
   });
 
-  test(`the bongs type page links brands and landings in ${locale}`, async () => {
+  test(`the bongs type page links brands and reads no landing totals in ${locale}`, async () => {
     const calls = [];
-    const route = loadRoute(
-      TYPE,
-      strapi({ brands: [STORM], totals: { l0: 1 } }),
-      calls
-    );
+    const route = loadRoute(TYPE, strapi({ brands: [STORM] }), calls);
     const tree = await route.default(request(locale, { type: "bonhy" }));
 
     const { structuredData } = find(tree, Head).props;
@@ -375,13 +367,9 @@ for (const locale of LOCALES) {
     assert.equal(props.type, "bonhy");
     assert.deepEqual(props.list, [STORM]);
     assert.equal(props.defaultPageFilter, "/bong/bonhy");
-    assert.equal(props.beforeList.type, route.molecule("LandingChips"));
-    assert.equal(props.beforeList.props.label, Bong.landingsLabel);
-    assert.deepEqual(
-      props.beforeList.props.groups.flatMap(({ items }) =>
-        items.map(({ href }) => href)
-      ),
-      [`/${locale}/bong/bonhy/sklyani`]
+    assert.equal(
+      calls.some(({ variables }) => "t0" in variables),
+      false
     );
     assert.equal(
       find(tree, SectionFAQ).props.nameTranslations,
@@ -396,27 +384,11 @@ for (const locale of LOCALES) {
     });
   });
 
-  test(`an empty bongs type page shows neither brands nor chips in ${locale}`, async () => {
-    const route = loadRoute(TYPE);
-    const tree = await route.default(request(locale, { type: "bonhy" }));
-    const { props } = find(tree, ProductsPage);
-    assert.equal(props.list, null);
-    assert.equal(props.beforeList.type, route.molecule("LandingChips"));
-    assert.equal(props.beforeList.type(props.beforeList.props), null);
-  });
-
-  test(`a type without landings has no chips and reads no totals in ${locale}`, async () => {
-    const calls = [];
-    const tree = await loadRoute(TYPE, strapi(), calls).default(
-      request(locale, { type: "hryndery" })
+  test(`an empty bongs type page shows no brands in ${locale}`, async () => {
+    const tree = await loadRoute(TYPE).default(
+      request(locale, { type: "bonhy" })
     );
-    const { props } = find(tree, ProductsPage);
-    assert.equal(props.beforeList, undefined);
-    assert.equal(props.defaultPageFilter, "/bong/hryndery");
-    assert.equal(
-      calls.some(({ variables }) => "t0" in variables),
-      false
-    );
+    assert.equal(find(tree, ProductsPage).props.list, null);
   });
 
   test(`unknown types are not found in ${locale}`, async () => {
@@ -653,34 +625,7 @@ for (const locale of LOCALES) {
       (thrown) => thrown === NOT_FOUND
     );
 
-    assert.equal(warn.mock.callCount(), 2);
-    for (const { arguments: args } of warn.mock.calls) {
-      assert.match(
-        args.join(" "),
-        /rejected the bong totals query .*code BAD_USER_INPUT/
-      );
-    }
+    assert.equal(warn.mock.callCount(), 0);
     assert.equal(error.mock.callCount(), 0);
-  });
-
-  test(`a failed totals read does not break the pages in ${locale}`, async (t) => {
-    const error = t.mock.method(console, "error", () => {});
-    const answer = (query) => {
-      if ("t0" in query.variables) throw new Error("fetch failed");
-      return strapi({ total: 3 })(query);
-    };
-    for (const [path, params] of [
-      [HUB, {}],
-      [TYPE, { type: "bonhy" }]
-    ]) {
-      const tree = await loadRoute(path, answer).default(
-        request(locale, params)
-      );
-      assert.equal(
-        find(tree, ProductsPage).props.initialList.pagination.total,
-        3
-      );
-    }
-    assert.equal(error.mock.callCount(), 1);
   });
 }

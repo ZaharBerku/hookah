@@ -14,7 +14,7 @@ import {
   canonicalListPage,
   getInitialProductList
 } from "@/lib/productList";
-import { cachedQuery, getCachedQuery } from "@/lib/server";
+import { cachedQuery } from "@/lib/server";
 import { faqPlainText } from "@/utils/faqText";
 import { getLocale } from "@/utils/helpers";
 import { replaceS3WithCDN } from "@/utils/helpers/replaceS3WithCDN";
@@ -34,8 +34,7 @@ export default async function Brand({
 }) {
   const locale = getLocale(params);
   const [{ loading, data }, initialList] = await Promise.all([
-    getCachedQuery({
-      params,
+    cachedQuery({
       query: GET_BRAND_BY_SLUG_QUERY,
       variables: {
         slug: params.brand

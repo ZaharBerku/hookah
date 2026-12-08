@@ -79,6 +79,7 @@ const createWorld = () => {
   const purged = [];
   const stateCalls = [];
   let stateDown = false;
+  let stateBusy = 0;
   let stateGate = null;
   let hangWrites = false;
   let hangReads = false;
@@ -117,6 +118,11 @@ const createWorld = () => {
       return new Response(null, { status: 200 });
     }
     if (url.pathname === STATE_PATH) {
+      if (stateBusy > 0) {
+        stateBusy--;
+        stateCalls.push({ status: 503 });
+        return Response.json({ error: "BUSY" }, { status: 503 });
+      }
       if (stateDown) {
         stateCalls.push({ status: "failed" });
         throw new TypeError("fetch failed");
@@ -152,6 +158,7 @@ const createWorld = () => {
     if (strapi.raw) return Response.json(strapi.raw(call));
     const answer = strapi.answer(call);
     if (answer instanceof Error) throw answer;
+    if (answer instanceof Response) return answer;
     return Response.json({
       data: {
         brands: [answer],
@@ -264,6 +271,9 @@ const createWorld = () => {
     setStateDown: (down) => {
       stateDown = down;
     },
+    busyState(times) {
+      stateBusy = times;
+    },
     holdState() {
       stateGate = Promise.withResolvers();
       return stateGate;
@@ -326,6 +336,12 @@ const productRead = (worker, compositeId, { isr = false, signal } = {}) =>
         ...(signal && { signal })
       }),
     { isr }
+  );
+
+const busy = () =>
+  Response.json(
+    { errors: [{ message: "Catalog temporarily unavailable" }] },
+    { status: 503 }
   );
 
 const productOf = (result) =>
@@ -2000,3 +2016,70 @@ test("a preview's own full refresh outdates what it stored before, also after la
     name: "Cola, production"
   });
 });
+
+test("a busy CMS is asked again within the read budget instead of failing a first read", async () => {
+  const world = createWorld();
+  const a = world.worker();
+  world.busyState(1);
+  let answered = 0;
+  world.strapi.answer = () => (answered++ < 2 ? busy() : { name: "v1" });
+  const render = await brands(a, { isr: true });
+  assert.deepEqual(render.value.data.brands, [{ name: "v1" }]);
+  assert.equal(render.store.revalidate, undefined);
+  assert.equal(world.strapi.calls.length, 3);
+  assert.deepEqual(
+    world.stateCalls.slice(0, 2).map(({ status }) => status),
+    [503, 200]
+  );
+});
+
+test(
+  "a list outdated for over an hour stands in, kept a minute, while the CMS stays busy; a product or a first read does not",
+  { timeout: 30_000 },
+  async () => {
+    const warnings = [];
+    const originalWarn = console.warn;
+    console.warn = (...args) => warnings.push(args.join(" "));
+    console.error = () => {};
+    try {
+      const world = createWorld();
+      const a = world.worker();
+      await brands(a);
+      world.strapi.answer = () => ({ name: "Cola" });
+      await productRead(a, "443-cola");
+      await world.settled();
+      await world.publish({ products: [cola] }, a);
+      world.catalog.advance(61 * MINUTE);
+      world.strapi.answer = () => busy();
+      const b = world.worker();
+      const calls = world.strapi.calls.length;
+      const [render, dynamic, product, first] = await Promise.allSettled([
+        brands(b, { isr: true }),
+        brands(b),
+        productRead(b, "443-cola", { isr: true }),
+        brands(b, { isr: true, variables: { slug: "never-read" } })
+      ]);
+      assert.deepEqual(render.value.value.data.brands, [{ name: "v1" }]);
+      assert.equal(render.value.store.revalidate, 60);
+      assert.deepEqual(dynamic.value.value.data.brands, [{ name: "v1" }]);
+      assert.equal(product.status, "rejected");
+      assert.equal(first.status, "rejected");
+      assert.equal(world.entries().length, 2);
+      // Three loads, each asked the source five times and warned once.
+      assert.equal(world.strapi.calls.length - calls, 15);
+      assert.equal(
+        warnings.filter((line) => line.includes("busy")).length,
+        3,
+        warnings.join("\n")
+      );
+
+      world.strapi.answer = () => ({ name: "v2" });
+      await world.settled();
+      const healed = await brands(world.worker(), { isr: true });
+      assert.deepEqual(healed.value.data.brands, [{ name: "v2" }]);
+      assert.equal(healed.store.revalidate, undefined);
+    } finally {
+      console.warn = originalWarn;
+    }
+  }
+);

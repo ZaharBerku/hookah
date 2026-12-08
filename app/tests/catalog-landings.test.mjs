@@ -622,15 +622,19 @@ const loadBrandPage = (messages, transform) =>
     {
       ...pageStubs(messages, strapi({ total: 5 }), []),
       "@/lib/server": {
-        cachedQuery: async (request) => strapi({ total: 5 })(request),
-        getCachedQuery: async () => ({
-          loading: false,
-          data: {
-            brands: {
-              data: [{ attributes: { name: "Swipe", logo: { data: null } } }]
-            }
-          }
-        })
+        cachedQuery: async (request) =>
+          operationOf(request) === "GetBrandBySlug"
+            ? {
+                loading: false,
+                data: {
+                  brands: {
+                    data: [
+                      { attributes: { name: "Swipe", logo: { data: null } } }
+                    ]
+                  }
+                }
+              }
+            : strapi({ total: 5 })(request)
       }
     },
     transform

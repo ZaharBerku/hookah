@@ -73,7 +73,7 @@ const brandQuery = (name, slug) => async () => ({
   data: { brands: { data: [{ attributes: { name, slug, logo: null } }] } }
 });
 
-const loadHookahBrandPage = (name, slug) =>
+const loadHookahBrandPage = (name, slug, server) =>
   load("app/[locale]/hookah/[brand]/page.tsx", {
     "next-intl/server": intl,
     "@/componets/molecules/Head": { Head: () => null },
@@ -87,7 +87,7 @@ const loadHookahBrandPage = (name, slug) =>
       canonicalListPage: () => undefined,
       getInitialProductList: async () => ({ products: [] })
     },
-    "@/lib/server": {
+    "@/lib/server": server ?? {
       cachedQuery: brandQuery(name, slug),
       getCachedQuery: brandQuery(name, slug)
     },
@@ -338,4 +338,23 @@ test("the Kaloud brand page targets the калуд and калауд queries", ()
     assert.match(text, /калауд/);
     assert.match(text, /kaloud lotus/);
   }
+});
+
+test("a brand page and its metadata read the brand under one cache key in either locale", async () => {
+  const reads = [];
+  const record = (name) => async (request) => {
+    reads.push(JSON.stringify([name, request]));
+    return brandQuery("AROMA", "aroma")();
+  };
+  const page = loadHookahBrandPage("AROMA", "aroma", {
+    cachedQuery: record("cachedQuery"),
+    getCachedQuery: record("getCachedQuery")
+  });
+  for (const locale of ["uk", "ru"]) {
+    const params = { locale, brand: "aroma" };
+    await page.default({ params, searchParams: {} });
+    await page.generateMetadata({ params, searchParams: {} });
+  }
+  assert.equal(reads.length, 4);
+  assert.equal(new Set(reads).size, 1, reads.join("\n"));
 });

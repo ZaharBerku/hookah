@@ -104,7 +104,8 @@ test("the rendered offer publishes the 14-day return policy and leaves shipping 
     merchantReturnDays: 14,
     returnMethod: "https://schema.org/ReturnByMail",
     returnFees: "https://schema.org/ReturnFeesCustomerResponsibility",
-    merchantReturnLink: "https://seo.example/uk/returns"
+    merchantReturnLink: "https://seo.example/uk/returns",
+    returnPolicyCountry: "UA"
   });
   assert.equal("shippingDetails" in offers, false);
   assert.equal("deliveryTime" in offers, false);

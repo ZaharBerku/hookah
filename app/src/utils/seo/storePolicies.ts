@@ -28,12 +28,12 @@ export const offerReturnPolicyJsonLd = (locale: string) => ({
   merchantReturnDays: 14,
   returnMethod: `${SCHEMA}/ReturnByMail`,
   returnFees: `${SCHEMA}/ReturnFeesCustomerResponsibility`,
-  merchantReturnLink: buildAlternates(locale, "returns").canonical
+  merchantReturnLink: buildAlternates(locale, "returns").canonical,
+  returnPolicyCountry: COUNTRY
 });
 
 export const merchantReturnPolicyJsonLd = (locale: string) => ({
   ...offerReturnPolicyJsonLd(locale),
-  returnPolicyCountry: COUNTRY,
   customerRemorseReturnFees: `${SCHEMA}/ReturnFeesCustomerResponsibility`,
   itemDefectReturnFees: `${SCHEMA}/FreeReturn`,
   itemCondition: `${SCHEMA}/NewCondition`

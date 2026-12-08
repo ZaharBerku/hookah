@@ -1,14 +1,9 @@
 import { gql } from "@apollo/client";
-import type { DocumentNode } from "graphql";
-
-import { buildListFilters } from "@/utils/catalog/filters";
-import { HOOKAH_LANDINGS } from "@/utils/catalog/hookahLandings";
 
 import {
   PRODUCT_ATTRIBUTES_FRAGMENT,
   HOOKAH_PRODUCT_FRAGMENT
 } from "./fragments";
-import { totalsQuery } from "./totals";
 
 export const GET_HOOKAH_PRODUCT_BY_COMPOSITE_ID_QUERY = gql`
   ${PRODUCT_ATTRIBUTES_FRAGMENT}
@@ -123,22 +118,3 @@ export const GET_HOOKAHS_BY_PRODUCT_OD_ID_QUERY = gql`
     }
   }
 `;
-
-const landingAliases = HOOKAH_LANDINGS.map((_, index) => `h${index}`);
-
-export const HOOKAH_LANDING_TOTALS_QUERY: DocumentNode = totalsQuery(
-  "HookahLandingTotals",
-  landingAliases
-);
-
-export const hookahLandingTotalsVariables = (
-  locale: "uk" | "ru"
-): Record<string, unknown> => ({
-  locale,
-  ...Object.fromEntries(
-    HOOKAH_LANDINGS.map(({ filter }, index) => [
-      landingAliases[index],
-      buildListFilters({ category: "hookah", landing: filter })
-    ])
-  )
-});

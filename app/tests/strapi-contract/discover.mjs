@@ -5,7 +5,9 @@ import { load, src } from "../helpers/load-ts.mjs";
 
 const { buildListFilters } = load(resolve(src, "utils/catalog/filters.ts"));
 const { bongTotalsVariables } = load(resolve(src, "query/bong.ts"));
-const { hookahLandingTotalsVariables } = load(resolve(src, "query/hookah.ts"));
+const { hookahLandingTotalsVariables } = load(
+  resolve(src, "query/hookahLandingTotals.ts")
+);
 const { listSplit, splitFilters, PAGE_SIZE } = load(
   resolve(src, "utils/catalog/productPage.ts")
 );

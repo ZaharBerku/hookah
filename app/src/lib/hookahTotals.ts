@@ -1,7 +1,7 @@
 import {
   HOOKAH_LANDING_TOTALS_QUERY,
   hookahLandingTotalsVariables
-} from "@/query/hookah";
+} from "@/query/hookahLandingTotals";
 
 import { describeRejection, isRejectedQuery } from "@/lib/rejectedQuery";
 import { fetchCatalogData } from "@/lib/server";

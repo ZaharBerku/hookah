@@ -561,7 +561,7 @@ for (const locale of LOCALES) {
 
 test("the totals query counts every hookah landing with its list filters", () => {
   const { HOOKAH_LANDING_TOTALS_QUERY, hookahLandingTotalsVariables } =
-    loadSource("query/hookah.ts");
+    loadSource("query/hookahLandingTotals.ts");
   const { buildListFilters } = loadSource("utils/catalog/filters.ts");
   const query = print(HOOKAH_LANDING_TOTALS_QUERY);
   assert.match(query, /^query HookahLandingTotals\(\$locale: I18NLocaleCode!/);
@@ -574,6 +574,13 @@ test("the totals query counts every hookah landing with its list filters", () =>
       buildListFilters({ category: "hookah", landing: filter })
     );
   });
+});
+
+test("the product queries the hookah page ships to the browser leave the totals query out", () => {
+  assert.deepEqual(Object.keys(loadSource("query/hookah.ts")).sort(), [
+    "GET_HOOKAHS_BY_PRODUCT_OD_ID_QUERY",
+    "GET_HOOKAH_PRODUCT_BY_COMPOSITE_ID_QUERY"
+  ]);
 });
 
 test("hookah landing totals come straight from Strapi and must be complete", async () => {

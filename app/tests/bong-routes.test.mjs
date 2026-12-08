@@ -152,7 +152,8 @@ const BRAND_HEADINGS = {
     trubky: "Трубки для куріння",
     shlify: "Шліфи та чаші",
     sitky: "Сітки",
-    "papir-ta-konusy": "Папір і конуси"
+    "papir-ta-konusy": "Папір і конуси",
+    vaporaizery: "Вапорайзери"
   },
   ru: {
     bonhy: "Бонги",
@@ -160,7 +161,8 @@ const BRAND_HEADINGS = {
     trubky: "Трубки для курения",
     shlify: "Шлифы и чаши",
     sitky: "Сеточки",
-    "papir-ta-konusy": "Бумага и конусы"
+    "papir-ta-konusy": "Бумага и конусы",
+    vaporaizery: "Вапорайзеры"
   }
 };
 const BRAND_TITLE_END = {
@@ -481,8 +483,8 @@ for (const locale of LOCALES) {
       seen.titles.add(title);
       seen.headings.add(heading);
     }
-    assert.equal(seen.titles.size, 6);
-    assert.equal(seen.headings.size, 6);
+    assert.equal(seen.titles.size, 7);
+    assert.equal(seen.headings.size, 7);
   });
 
   test(`a later bong brand page numbers its title and heading in ${locale}`, async (t) => {

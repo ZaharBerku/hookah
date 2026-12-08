@@ -1,7 +1,12 @@
 import { getMessages, getTranslations } from "next-intl/server";
 
 import type { BongTotals } from "@/lib/bongTotals";
-import { BONG_TYPES, LANDING_GROUPS, landingsOf } from "@/utils/catalog/bong";
+import {
+  BONG_TYPES,
+  LANDING_GROUPS,
+  landingKey,
+  landingsOf
+} from "@/utils/catalog/bong";
 
 export type ChipGroup = {
   group: string;
@@ -27,7 +32,8 @@ export const landingChipGroups = async (
   ]);
   const names = messages.Bong?.Types?.[type]?.Landings;
   const landings = landingsOf(type).filter(
-    ({ slug }) => totals.landings[slug] > 0 && names?.[slug]?.name
+    (landing) =>
+      totals.landings[landingKey(landing)] > 0 && names?.[landing.slug]?.name
   );
   return LANDING_GROUPS.flatMap((group) => {
     const items = landings
@@ -39,6 +45,15 @@ export const landingChipGroups = async (
       }));
     return items.length ? [{ group, label: t(group), items }] : [];
   });
+};
+
+export const landingChipsLabel = async (
+  locale: "uk" | "ru",
+  type: string
+): Promise<string> => {
+  const { Bong } = (await getMessages({ locale })) as any;
+  const own = Bong?.Types?.[type]?.landingsLabel;
+  return typeof own === "string" && own ? own : Bong.landingsLabel;
 };
 
 export const bongTypeTiles = async (

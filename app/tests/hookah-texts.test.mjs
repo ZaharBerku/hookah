@@ -171,6 +171,10 @@ const EXCLUDED_BRANDS = [
   ["Sunpipe", /sunpipe/i]
 ];
 
+const THIN_STOCK = JSON.parse(
+  readFileSync(new URL("./fixtures/thin-stock-hookahs.json", import.meta.url))
+).map(({ name, pattern }) => [name, new RegExp(pattern, "iu")]);
+
 const HOOKAH_WORD = /кальян/giu;
 const HOOKAH_OR_SHAFT = /кальян|шахт/giu;
 const ACCESSORY_WORDS = {
@@ -546,6 +550,25 @@ for (const locale of LOCALES) {
         assert.doesNotMatch(texts.join(" "), pattern, `${key}: ${brand}`);
         assert.doesNotMatch(links, pattern, `${key} links ${brand}`);
       }
+    }
+  });
+
+  test(`city landings build no copy on hookahs that are about to sell out in ${locale}`, () => {
+    for (const slug of CITY_SLUGS) {
+      const entry = m.Hookah.Landings[slug];
+      const texts = [
+        entry.name,
+        entry.title,
+        entry.Metadata.title,
+        entry.Metadata.description,
+        ...allSections(entry).flatMap(({ title, paragraphs }) => [
+          title,
+          ...paragraphs
+        ]),
+        ...entry.faq.flatMap(({ title, subtitle }) => [title, subtitle])
+      ].join(" ");
+      for (const [name, pattern] of THIN_STOCK)
+        assert.doesNotMatch(texts, pattern, `${slug}: ${name}`);
     }
   });
 

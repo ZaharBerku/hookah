@@ -213,7 +213,7 @@ test("the storefront never sends images through the Next.js image optimizer", ()
   assert.equal(nextConfig.images.minimumCacheTTL, undefined);
 });
 
-test("AVIF twins come first, and a width without one keeps its WebP file", () => {
+test("AVIF twins come first, and the WebP widths without a twin stay in the fallback", () => {
   const webp = (key, width, size) => ({
     url: `${S3}/${key}_glass_abc.webp`,
     width,
@@ -248,11 +248,8 @@ test("AVIF twins come first, and a width without one keeps its WebP file", () =>
   assert.equal(
     avifSource[1],
     [
-      `${CDN}/thumbnail_glass_abc.webp 156w`,
-      `${CDN}/w200_glass_abc.webp 200w`,
       `${CDN}/avif_w600_glass_abc.avif 600w`,
-      `${CDN}/avif_w1600_glass_abc.avif 1600w`,
-      `${CDN}/glass_abc.webp 2000w`
+      `${CDN}/avif_w1600_glass_abc.avif 1600w`
     ].join(", ")
   );
   assert.equal(
@@ -273,7 +270,7 @@ const sourceOf = (html, type) =>
     new RegExp(`<source srcSet="([^"]+)" sizes="[^"]+" type="${type}"/>`)
   )?.[1];
 
-test("older nested formats list AVIF, then WebP with every stored width, then the fallback", () => {
+test("older nested formats list AVIF twins, then WebP with every stored width, then the fallback", () => {
   const nested = (key, width) => ({
     origin: { url: `${S3}/${key}.jpg`, width, mime: "image/jpeg" },
     webp: { url: `${S3}/${key}.webp`, width, mime: "image/webp" },
@@ -294,7 +291,7 @@ test("older nested formats list AVIF, then WebP with every stored width, then th
   assert.ok(avifAt > 0 && avifAt < webpAt && webpAt < html.indexOf("<img "));
   assert.equal(
     sourceOf(html, "image/avif"),
-    `${CDN}/t.avif 156w, ${CDN}/s.avif 500w, ${CDN}/m.avif 750w, ${CDN}/o.jpg 1600w`
+    `${CDN}/t.avif 156w, ${CDN}/s.avif 500w, ${CDN}/m.avif 750w`
   );
   assert.equal(
     sourceOf(html, "image/webp"),
@@ -306,7 +303,7 @@ test("older nested formats list AVIF, then WebP with every stored width, then th
   );
 });
 
-test("an AVIF original is offered only in the typed AVIF source", () => {
+test("an AVIF original without AVIF twins is not every AVIF browser's only file", () => {
   const html = render({
     url: `${S3}/glass.avif`,
     width: 1600,
@@ -316,10 +313,7 @@ test("an AVIF original is offered only in the typed AVIF source", () => {
       w800: { url: `${S3}/w800_glass.webp`, width: 800, mime: "image/webp" }
     }
   });
-  assert.equal(
-    sourceOf(html, "image/avif"),
-    `${CDN}/w400_glass.webp 400w, ${CDN}/w800_glass.webp 800w, ${CDN}/glass.avif 1600w`
-  );
+  assert.doesNotMatch(html, /type="image\/avif"|glass\.avif/);
   assert.equal(
     srcSetOf(html),
     `${CDN}/w400_glass.webp 400w, ${CDN}/w800_glass.webp 800w`
@@ -337,12 +331,41 @@ test("the file type comes from the stored MIME type, never from the extension", 
       w600: { url: `${S3}/w600_cup.avif`, width: 600, mime: "image/webp" }
     }
   });
-  assert.equal(
-    sourceOf(html, "image/avif"),
-    `${CDN}/w400_cup.png 400w, ${CDN}/w600_cup.avif 600w, ${CDN}/cup.png 1200w`
-  );
+  assert.equal(sourceOf(html, "image/avif"), `${CDN}/w400_cup.png 400w`);
   assert.equal(
     srcSetOf(html),
     `${CDN}/w600_cup.avif 600w, ${CDN}/cup.png 1200w`
   );
+});
+
+test("the AVIF source holds only AVIF files, even when the original is wider than every twin", () => {
+  const file = (name, width, mime) => ({
+    url: `${S3}/${name}`,
+    width,
+    size: width / 10,
+    mime
+  });
+  const html = render({
+    url: `${S3}/hose.webp`,
+    width: 900,
+    size: 95,
+    mime: "image/webp",
+    formats: {
+      thumbnail: file("thumbnail_hose.webp", 156, "image/webp"),
+      w400: file("w400_hose.webp", 400, "image/webp"),
+      w800: file("w800_hose.webp", 800, "image/webp"),
+      thumbnail_avif: file("avif_thumbnail_hose.avif", 156, "image/avif"),
+      w400_avif: file("avif_w400_hose.avif", 400, "image/avif"),
+      w800_avif: file("avif_w800_hose.avif", 800, "image/avif")
+    }
+  });
+  assert.equal(
+    sourceOf(html, "image/avif"),
+    [
+      `${CDN}/avif_thumbnail_hose.avif 156w`,
+      `${CDN}/avif_w400_hose.avif 400w`,
+      `${CDN}/avif_w800_hose.avif 800w`
+    ].join(", ")
+  );
+  assert.match(srcSetOf(html), new RegExp(`${CDN}/hose\\.webp 900w$`));
 });

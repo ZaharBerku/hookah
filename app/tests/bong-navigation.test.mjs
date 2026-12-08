@@ -289,37 +289,22 @@ test("there are no chips without products or landings", async () => {
   );
 });
 
-test("type tiles show only types with products and their count", async () => {
-  const { bongTypeTiles } = loadSource("lib/bongNav.ts");
+test("hub types keep the section order and drop types without a route", () => {
+  const { bongHubTypes } = loadSource("lib/bongNav.ts");
+  const type = (slugType) => ({ id: slugType, attributes: { slugType } });
   assert.deepEqual(
-    await bongTypeTiles("ru", {
-      types: { bonhy: 2, hryndery: 0 },
-      landings: {}
-    }),
-    [
-      {
-        slug: "bonhy",
-        name: messages.ru.Breadcrumb.bonhy,
-        href: "/ru/bong/bonhy",
-        countText: "2 товара"
-      }
-    ]
+    bongHubTypes([
+      type("papir-ta-konusy"),
+      type("chasha"),
+      type("bonhy"),
+      type("trubky")
+    ]).map(({ attributes }) => attributes.slugType),
+    ["bonhy", "trubky", "papir-ta-konusy"]
   );
-  const tiles = await bongTypeTiles("uk", {
-    types: { "papir-ta-konusy": 5, trubky: 1 },
-    landings: {}
-  });
-  assert.deepEqual(
-    tiles.map(({ slug, countText }) => [slug, countText]),
-    [
-      ["trubky", "1 товар"],
-      ["papir-ta-konusy", "5 товарів"]
-    ]
-  );
+  assert.deepEqual(bongHubTypes([]), []);
 });
 
 const CHIPS = "componets/molecules/LandingChips/index.tsx";
-const TILES = "componets/molecules/BongTypeTiles/index.tsx";
 
 test("landing chips are plain server-rendered links", () => {
   const { LandingChips } = loadSource(CHIPS);
@@ -343,37 +328,11 @@ test("landing chips are plain server-rendered links", () => {
   assert.equal(LandingChips({ label: "Landings", groups: [] }), null);
 });
 
-test("type tiles are plain server-rendered links", () => {
-  const { BongTypeTiles } = loadSource(TILES);
-  const html = renderToStaticMarkup(
-    BongTypeTiles({
-      label: "Types",
-      tiles: [
-        {
-          slug: "bonhy",
-          name: "Bongs",
-          href: "/uk/bong/bonhy",
-          countText: "2 items"
-        }
-      ]
-    })
+test("landing chips add no client code", () => {
+  assert.doesNotMatch(
+    readFileSync(resolve(src, CHIPS), "utf8"),
+    /use client|useState|useEffect|next\/link|@\/utils\/navigation/
   );
-  assert.match(html, /^<nav aria-label="Types"/);
-  assert.match(html, /<a href="\/uk\/bong\/bonhy"/);
-  assert.match(html, /Bongs/);
-  assert.match(html, /2 items/);
-  assert.equal(BongTypeTiles({ label: "Types", tiles: [] }), null);
-});
-
-test("chips and tiles add no client code", () => {
-  for (const path of [CHIPS, TILES]) {
-    const source = readFileSync(resolve(src, path), "utf8");
-    assert.doesNotMatch(
-      source,
-      /use client|useState|useEffect|next\/link|@\/utils\/navigation/,
-      path
-    );
-  }
 });
 
 test("FAQ structured data carries the answers as plain text", () => {

@@ -5018,9 +5018,7 @@
         "description": "{name}: характеристики, цена и наличие в Hookah Store. Новая почта по Украине, продажа с 18 лет."
       }
     },
-    "typesLabel": "Типы товаров в разделе бонгов",
     "landingsLabel": "Подборки бонгов",
-    "productCount": "{count, plural, one {# товар} few {# товара} many {# товаров} other {# товара}}",
     "LandingGroups": {
       "material": "Материал",
       "height": "Высота",

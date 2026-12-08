@@ -9,13 +9,6 @@ export type ChipGroup = {
   items: { slug: string; name: string; href: string }[];
 };
 
-export type TypeTile = {
-  slug: string;
-  name: string;
-  href: string;
-  countText: string;
-};
-
 export const landingChipGroups = async (
   locale: "uk" | "ru",
   type: string,
@@ -41,18 +34,9 @@ export const landingChipGroups = async (
   });
 };
 
-export const bongTypeTiles = async (
-  locale: "uk" | "ru",
-  totals: BongTotals
-): Promise<TypeTile[]> => {
-  const [t, tNames] = await Promise.all([
-    getTranslations({ locale, namespace: "Bong" }),
-    getTranslations({ locale, namespace: "Breadcrumb" })
-  ]);
-  return BONG_TYPES.filter((type) => totals.types[type] > 0).map((type) => ({
-    slug: type,
-    name: tNames(type),
-    href: `/${locale}/bong/${type}`,
-    countText: t("productCount", { count: totals.types[type] })
-  }));
-};
+type CategoryTypeEntry = { attributes: { slugType: string } };
+
+export const bongHubTypes = <T extends CategoryTypeEntry>(types: T[]): T[] =>
+  BONG_TYPES.flatMap((slug) =>
+    types.filter(({ attributes }) => attributes.slugType === slug)
+  );

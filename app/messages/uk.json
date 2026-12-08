@@ -5018,9 +5018,7 @@
         "description": "{name}: характеристики, ціна й наявність у Hookah Store. Нова пошта по Україні, продаж від 18 років."
       }
     },
-    "typesLabel": "Типи товарів у розділі бонгів",
     "landingsLabel": "Добірки бонгів",
-    "productCount": "{count, plural, one {# товар} few {# товари} many {# товарів} other {# товару}}",
     "LandingGroups": {
       "material": "Матеріал",
       "height": "Висота",

@@ -7,6 +7,7 @@ import { appRequire, createLoader, src } from "./support/load-tsx.mjs";
 
 const { createTranslator } = appRequire("next-intl");
 const { ApolloError } = appRequire("@apollo/client/errors");
+const { print } = appRequire("graphql");
 
 const BASE = "https://hookahstore.com.ua";
 const LOCALES = ["uk", "ru"];
@@ -56,7 +57,14 @@ const connection = (total) => ({
 });
 
 const strapi =
-  ({ total = 0, brands = [], totals = {}, filter = null, logo = null } = {}) =>
+  ({
+    total = 0,
+    brands = [],
+    totals = {},
+    filter = null,
+    logo = null,
+    types = null
+  } = {}) =>
   ({ query, variables }) => {
     const operation = query.definitions.find(
       ({ kind }) => kind === "OperationDefinition"
@@ -77,13 +85,20 @@ const strapi =
       }),
       GetTypes: () => ({
         types: {
-          data: logo
-            ? [
-                {
-                  attributes: { logo: { data: { attributes: { url: logo } } } }
-                }
-              ]
-            : []
+          data: types
+            ? types.map((slugType) => ({
+                id: slugType,
+                attributes: { slugType, name: slugType }
+              }))
+            : logo
+              ? [
+                  {
+                    attributes: {
+                      logo: { data: { attributes: { url: logo } } }
+                    }
+                  }
+                ]
+              : []
         }
       }),
       GetFilterQuery: () => ({
@@ -239,7 +254,12 @@ for (const locale of LOCALES) {
   });
 
   test(`hub renders its FAQ data and type tiles, without brands or articles, in ${locale}`, async () => {
-    const route = loadRoute(HUB, strapi({ totals: { t0: 2 } }));
+    const calls = [];
+    const route = loadRoute(
+      HUB,
+      strapi({ types: ["trubky", "chasha", "bonhy"] }),
+      calls
+    );
     const tree = await route.default(request(locale));
 
     const { structuredData } = find(tree, Head).props;
@@ -252,15 +272,20 @@ for (const locale of LOCALES) {
 
     const { props } = find(tree, ProductsPage);
     assert.equal(props.label, Bong.title);
-    assert.equal(props.list, null);
-    assert.equal(props.category, "bong");
-    assert.equal(props.initialList.pagination.total, 0);
-    assert.equal(props.beforeList.type, route.molecule("BongTypeTiles"));
-    assert.equal(props.beforeList.props.label, Bong.typesLabel);
     assert.deepEqual(
-      props.beforeList.props.tiles.map(({ href }) => href),
-      [`/${locale}/bong/bonhy`]
+      props.list.map(({ attributes }) => attributes.slugType),
+      ["bonhy", "trubky"]
     );
+    assert.equal(props.category, "bong");
+    assert.equal(props.type, undefined);
+    assert.equal(props.beforeList, undefined);
+    assert.equal(props.initialList.pagination.total, 0);
+    const typesRequest = calls.find(
+      ({ query }) =>
+        query.definitions[0].name?.value === "GetTypes" &&
+        /products/.test(print(query))
+    );
+    assert.deepEqual(typesRequest.variables, { locale, category: "bong" });
 
     assert.equal(find(tree, SectionFAQ).props.nameTranslations, "Bong.Main");
     assert.equal(find(tree, SectionArticles), undefined);
@@ -589,7 +614,7 @@ for (const locale of LOCALES) {
       (thrown) => thrown === NOT_FOUND
     );
 
-    assert.equal(warn.mock.callCount(), 4);
+    assert.equal(warn.mock.callCount(), 2);
     for (const { arguments: args } of warn.mock.calls) {
       assert.match(
         args.join(" "),
@@ -617,6 +642,6 @@ for (const locale of LOCALES) {
         3
       );
     }
-    assert.equal(error.mock.callCount(), 2);
+    assert.equal(error.mock.callCount(), 1);
   });
 }

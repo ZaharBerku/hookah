@@ -202,6 +202,17 @@ const ACCESSORY_WORDS = {
   ]
 };
 
+const NOVA_POSHTA = { uk: /Нов(а|ої|у|ою) пошт/, ru: /Нов(ая|ой|ую) почт/ };
+
+const metadataTitles = (node, found = []) => {
+  if (node && typeof node === "object") {
+    if (typeof node.Metadata?.title === "string")
+      found.push(node.Metadata.title);
+    for (const value of Object.values(node)) metadataTitles(value, found);
+  }
+  return found;
+};
+
 const pagesOf = (locale) => {
   const { Hookah } = messages[locale];
   return [
@@ -253,9 +264,12 @@ const phrasesOf = (texts, size) =>
         .map((_, index) => words.slice(index, index + size).join(" "));
     })
   );
+const withoutSiteName = (title) => title.replace(/ \| Hookah Store$/, "");
 const pageTexts = (entry) => [
   entry.title ?? "",
-  ...(entry.Metadata ? [entry.Metadata.title, entry.Metadata.description] : []),
+  ...(entry.Metadata
+    ? [withoutSiteName(entry.Metadata.title), entry.Metadata.description]
+    : []),
   ...allSections(entry).flatMap(({ title, paragraphs }) => [
     title,
     ...paragraphs
@@ -606,18 +620,55 @@ for (const locale of LOCALES) {
     for (const slug of SLUGS) {
       const { title, description } = m.Hookah.Landings[slug].Metadata;
       assert.ok(title.endsWith(" | Hookah Store"), slug);
+      if (CITY_SLUGS.includes(slug)) continue;
       assert.ok(title.length <= 60, `${slug}: ${title.length}`);
       assert.ok(description.length <= 155, `${slug}: ${description.length}`);
     }
+    const buy = locale === "uk" ? /^Купити кальян / : /^Купить кальян /;
     for (const slug of CITY_SLUGS) {
-      const { title, description } = m.Hookah.Landings[slug].Metadata;
-      const buy = locale === "uk" ? /^Купити кальян / : /^Купить кальян /;
-      assert.match(title, buy, slug);
-      assert.match(title, CITY_NAMES[locale][slug], slug);
-      assert.match(description, CITY_NAMES[locale][slug], slug);
+      const { title: heading, Metadata } = m.Hookah.Landings[slug];
+      const { title, description } = Metadata;
+      const city = CITY_NAMES[locale][slug];
+      for (const text of [heading, title]) {
+        assert.match(text, buy, slug);
+        assert.match(text, city, slug);
+      }
+      assert.notEqual(heading, withoutSiteName(title), slug);
+      const [opening] = sentencesOf(
+        m.Hookah.Landings[slug].delivery[0].paragraphs
+      );
+      assert.match(
+        opening,
+        locale === "uk" ? /купити кальян /i : /купить кальян /i,
+        `${slug} opening sentence`
+      );
+      assert.match(opening, city, `${slug} opening sentence`);
+      assert.ok(title.length <= 64, `${slug}: ${title.length}`);
+      assert.match(description, city, slug);
       assert.match(description, locale === "uk" ? /купити/i : /купить/i, slug);
-      assert.ok(description.length >= 120, `${slug}: ${description.length}`);
+      assert.match(description, NOVA_POSHTA[locale], slug);
+      assert.ok(
+        description.length >= 100 && description.length <= 160,
+        `${slug}: ${description.length}`
+      );
     }
+    const titles = metadataTitles(m);
+    for (const key of ["title", "description"]) {
+      const values = CITY_SLUGS.map(
+        (slug) => m.Hookah.Landings[slug].Metadata[key]
+      );
+      assert.equal(new Set(values).size, values.length, key);
+    }
+    for (const slug of CITY_SLUGS)
+      assert.equal(
+        titles.filter(
+          (title) => title === m.Hookah.Landings[slug].Metadata.title
+        ).length,
+        1,
+        `${slug} title is used twice on the site`
+      );
+    const headings = CITY_SLUGS.map((slug) => m.Hookah.Landings[slug].title);
+    assert.equal(new Set(headings).size, headings.length);
   });
 }
 

@@ -24,9 +24,13 @@ const messages = Object.fromEntries(
 const loadSource = (path, stubs = {}) =>
   createLoader(stubs)(resolve(src, path));
 
-const { HOOKAH_LANDINGS } = loadSource("utils/catalog/hookahLandings.ts");
-const { catalogLandingOf, getCatalogLandingMessages, landingCities } =
-  loadSource("utils/catalog/catalogLandings.ts");
+const {
+  CATALOG_LANDINGS: REGISTRY,
+  catalogLandingOf,
+  getCatalogLandingMessages,
+  landingCities
+} = loadSource("utils/catalog/catalogLandings.ts");
+const HOOKAH_LANDINGS = REGISTRY.filter(({ section }) => section === "hookah");
 const hookahLandingOf = (slug) => catalogLandingOf("hookah", slug);
 const getHookahLandingMessages = (m, slug) =>
   getCatalogLandingMessages(m, "hookah", slug);

@@ -20,8 +20,11 @@ const messages = Object.fromEntries(
 );
 
 const load = createLoader({});
-const { HOOKAH_LANDINGS } = load(
-  resolve(src, "utils/catalog/hookahLandings.ts")
+const { CATALOG_LANDINGS } = load(
+  resolve(src, "utils/catalog/catalogLandings.ts")
+);
+const HOOKAH_LANDINGS = CATALOG_LANDINGS.filter(
+  ({ section }) => section === "hookah"
 );
 const { parseFaqText } = load(resolve(src, "utils/faqText.ts"));
 const SLUGS = HOOKAH_LANDINGS.map(({ slug }) => slug);

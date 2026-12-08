@@ -27,24 +27,31 @@ export interface CmsImageSources {
 const isAvif = (variant: Variant) =>
   variant.mime === "image/avif" || /\.avif(\?|$)/i.test(variant.url ?? "");
 
+// The nested sizes the storefront used to request; older uploads list a nested `large` that was
+// never stored.
+const LEGACY_KEYS = new Set(["thumbnail", "small", "medium"]);
+
 // Strapi 5 stores one flat variant per key (AVIF twins under their own keys); older uploads nest
 // variants by file type under each breakpoint.
 const variantsOf = (
   formats: TFormatsObject | null | undefined,
   type: "avif" | "webp" | "flat"
 ): Variant[] =>
-  Object.values((formats ?? {}) as Record<string, unknown>).flatMap((value) => {
-    const entry = value as
-      | (Variant & Partial<Record<TFormatType, Variant>>)
-      | null;
-    if (!entry || typeof entry !== "object") return [];
-    if (typeof entry.url === "string") {
-      if (type === "webp") return [];
-      return isAvif(entry) === (type === "avif") ? [entry] : [];
+  Object.entries((formats ?? {}) as Record<string, unknown>).flatMap(
+    ([key, value]) => {
+      const entry = value as
+        | (Variant & Partial<Record<TFormatType, Variant>>)
+        | null;
+      if (!entry || typeof entry !== "object") return [];
+      if (typeof entry.url === "string") {
+        if (type === "webp") return [];
+        return isAvif(entry) === (type === "avif") ? [entry] : [];
+      }
+      if (!LEGACY_KEYS.has(key)) return [];
+      const nested = entry[type === "flat" ? "origin" : type];
+      return nested?.url ? [nested] : [];
     }
-    const nested = entry[type === "flat" ? "origin" : type];
-    return nested?.url ? [nested] : [];
-  });
+  );
 
 const known = (size?: number | null): size is number =>
   typeof size === "number" && Number.isFinite(size) && size > 0;

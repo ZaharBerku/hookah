@@ -139,6 +139,25 @@ test("the older nested formats still produce typed sources", () => {
   assert.equal(srcSetOf(html), `${CDN}/t.jpg 156w, ${CDN}/s.jpg 500w`);
 });
 
+test("an older nested `large` size is never offered, since it was never stored", () => {
+  const nested = (key, width) => ({
+    webp: { url: `${S3}/images/${key}/x.webp`, width },
+    origin: { url: `${S3}/images/${key}/x.png`, width }
+  });
+  const html = render({
+    url: `${S3}/x.png`,
+    formats: {
+      thumbnail: nested("thumbnail", 156),
+      small: nested("small", 500),
+      medium: nested("medium", 750),
+      large: nested("large", 1000)
+    }
+  });
+
+  assert.doesNotMatch(html, /images\/large/);
+  assert.match(html, /images\/medium\/x\.webp 750w/);
+});
+
 test("a PNG card uses Strapi's resized files and drops those heavier than a wider one", () => {
   const html = render({
     url: `${S3}/catalog_abc.png`,

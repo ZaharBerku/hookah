@@ -16,6 +16,10 @@ const messages = Object.fromEntries(
   ])
 );
 
+const swipeProducts = JSON.parse(
+  readFileSync(new URL("./fixtures/swipe-products.json", import.meta.url))
+);
+
 const load = createLoader({});
 const { CITY_SLUGS, landingCities } = load(
   resolve(src, "utils/catalog/catalogLandings.ts")
@@ -97,7 +101,7 @@ const BANNED = {
     /идеальн/i
   ]
 };
-const PRODUCT_LINK = /^\/(uk|ru)\/tobacco\/swipe\/\d+-[a-z0-9-]+$/;
+const PRODUCT_LINK = /^\/(uk|ru)\/tobacco\/swipe\/(\d+-[a-z0-9-]+)$/;
 
 const cityName = (locale, slug) =>
   new RegExp(CITY_NAMES[locale][slug].source, "i");
@@ -226,10 +230,13 @@ for (const locale of LOCALES) {
           `${slug} must keep a branch in the address field`
         );
       } else {
-        assert.ok(
-          courier.every((sentence) => ASK[locale].test(sentence)),
-          `${slug} may only send the courier question to the manager`
-        );
+        for (const sentence of sentencesOf(pageTexts(entry)))
+          if (COURIER[locale].test(sentence))
+            assert.match(
+              sentence,
+              ASK[locale],
+              `${slug} may only send the courier question to the manager`
+            );
       }
       const links = [...sectionTexts(entry), ...faqTexts(entry)].flatMap(
         (part) => hrefs(part, locale)
@@ -259,10 +266,17 @@ for (const locale of LOCALES) {
       for (const href of [...links, ...faqLinks]) {
         assert.match(href, new RegExp(`^/${locale}/`), `${slug}: ${href}`);
         assert.notEqual(href, `/${locale}/tobacco/swipe/${slug}`, slug);
-        assert.ok(
-          PRODUCT_LINK.test(href) || isLiveRoute(messages[locale], href),
-          `${slug}: ${href} is not live`
-        );
+        const product = href.match(PRODUCT_LINK);
+        if (product)
+          assert.ok(
+            swipeProducts[locale].includes(product[2]),
+            `${slug}: ${href} is not a Swipe product in the catalog`
+          );
+        else
+          assert.ok(
+            isLiveRoute(messages[locale], href),
+            `${slug}: ${href} is not live`
+          );
       }
       for (const text of [...texts, ...faqTexts(entry)]) {
         for (const part of parseFaqText(text, locale).flat()) {

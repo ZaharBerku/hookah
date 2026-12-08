@@ -115,7 +115,6 @@ export async function catalogLandingPage(
           label={label}
           slugBrand={brandSlug}
           category={category}
-          landing={landing.filter ?? undefined}
           defaultPageFilter={filterPage}
         />
       ) : (

@@ -35,7 +35,6 @@ export interface LandingSection {
   cities: readonly CitySlug[];
   // Cities left out render noindex and drop out of the sitemap and city links; omitted means all.
   indexable?: readonly CitySlug[];
-  cityFilters?: Partial<Record<CitySlug, LandingFilter>>;
   extra?: readonly { slug: string; filter: LandingFilter }[];
 }
 
@@ -43,12 +42,6 @@ const priceFilter = (max: number): LandingFilter => ({
   field: "price",
   operator: "lte",
   value: max
-});
-
-const tasteFilter = (slug: string): LandingFilter => ({
-  field: "currentProduct.tobacco.tastes.slug",
-  operator: "eq",
-  value: slug
 });
 
 export const LANDING_SECTIONS = {
@@ -79,12 +72,7 @@ export const LANDING_SECTIONS = {
     deliveryFirst: true,
     cityLinks: "CityLandings.swipe.Links",
     cities: CITY_SLUGS,
-    indexable: CITY_SLUGS,
-    cityFilters: {
-      dnipro: tasteFilter("pryanij"),
-      zaporizhzhia: tasteFilter("svizhij"),
-      vinnytsia: tasteFilter("kislij")
-    }
+    indexable: CITY_SLUGS
   },
   // Bong cities go live with: their slugs here, CityLandings.bong.Cities.<city> and
   // CityLandings.bong.Links in both locales, the city page.tsx and its cached-listing copy, a texts test.
@@ -110,7 +98,7 @@ export interface CatalogLanding {
 }
 
 const sectionLandings = (section: LandingSectionKey): CatalogLanding[] => {
-  const { cities, indexable, cityFilters, extra }: LandingSection =
+  const { cities, indexable, extra }: LandingSection =
     LANDING_SECTIONS[section];
   return [
     ...(extra ?? []).map(({ slug, filter }) => ({
@@ -124,7 +112,7 @@ const sectionLandings = (section: LandingSectionKey): CatalogLanding[] => {
       section,
       slug,
       city: true,
-      filter: cityFilters?.[slug] ?? null,
+      filter: null,
       indexable: indexable?.includes(slug) ?? true
     }))
   ];

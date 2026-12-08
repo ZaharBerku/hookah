@@ -25,7 +25,6 @@ import { usePageHref } from "@/hooks/usePageHref";
 import { useRunQuery } from "@/hooks/useRunQuery";
 import {
   type InitialProductList,
-  type LandingFilter,
   buildListFilters,
   listKey
 } from "@/utils/catalog/filters";
@@ -45,7 +44,6 @@ interface BrandPageProps {
   subtype?: string;
   initialList?: InitialProductList | null;
   filterMissing?: boolean;
-  landing?: LandingFilter;
 }
 
 const WEIGHT_FILTER = "currentProduct.tobacco.weights.size.in";
@@ -73,18 +71,11 @@ const BrandPage: FC<BrandPageProps> = ({
   subtype,
   defaultPageFilter,
   initialList,
-  filterMissing,
-  landing
+  filterMissing
 }) => {
   const initialVariables = useGetAllSearchParams();
   const locale = useLocale();
-  const filterScope = {
-    category,
-    type,
-    subtype,
-    brandSlug: slugBrand,
-    landing
-  };
+  const filterScope = { category, type, subtype, brandSlug: slugBrand };
   const initialSort = parseSort(useSearchParams().getAll(SORT_PARAM));
   const listSort = currentSort;
   const [serverList] = useState(() =>
@@ -96,7 +87,6 @@ const BrandPage: FC<BrandPageProps> = ({
         type,
         subtype,
         brandSlug: slugBrand,
-        landing,
         urlFilters: initialVariables
       }),
       initialSort
@@ -140,7 +130,6 @@ const BrandPage: FC<BrandPageProps> = ({
         type,
         subtype,
         brandSlug: slugBrand,
-        landing,
         urlFilters: initialVariables
       }),
       page: (paginationMeta?.page ?? 0) + 1
@@ -172,7 +161,6 @@ const BrandPage: FC<BrandPageProps> = ({
             type,
             subtype,
             brandSlug: slugBrand,
-            landing,
             urlFilters: values
           }),
           page
@@ -189,7 +177,7 @@ const BrandPage: FC<BrandPageProps> = ({
         if (request === latestRequest.current) setIsLoadingProducts(false);
       }
     },
-    [locale, category, type, subtype, slugBrand, landing, runQuery]
+    [locale, category, type, subtype, slugBrand, runQuery]
   );
 
   const { updateCache, invalidateCache, getCacheKey } = useProductListCache({

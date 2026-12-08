@@ -1,7 +1,9 @@
 import {
+  GET_LANDING_CANDIDATES_QUERY,
   GET_LANDING_FILL_QUERY,
   GET_LANDING_PICKS_QUERY,
-  GET_LANDING_SELECTION_QUERY
+  GET_LANDING_SELECTION_QUERY,
+  landingCandidatesVariables
 } from "@/query/landingSelection";
 
 import {
@@ -23,15 +25,24 @@ import {
   landingSelectionFilters
 } from "@/utils/catalog/catalogLandings";
 import {
+  type CandidateProduct,
   MIN_SELECTION_SIZE,
   type SelectionFilters,
-  orderSelection
+  orderSelection,
+  ruleSelection
 } from "@/utils/catalog/landingSelections";
 import { getLocale } from "@/utils/helpers";
 
 const SELECTION_TIMEOUT = "Strapi landing selection timed out";
 
-const lastSelections = new Map<string, unknown[]>();
+interface SelectionResult {
+  products: unknown[];
+  shafts: ReadonlySet<number>;
+}
+
+const EMPTY: SelectionResult = { products: [], shafts: new Set() };
+
+const lastSelections = new Map<string, SelectionResult>();
 
 const selectionRead = (locale: "uk" | "ru", filters: SelectionFilters) => {
   const { picked, fill, sort } = filters;
@@ -51,23 +62,26 @@ const selectionRead = (locale: "uk" | "ru", filters: SelectionFilters) => {
   };
 };
 
+const timedRead = async (
+  request: { query: any; variables: Record<string, unknown> },
+  searchParams: ListSearchParams
+) =>
+  (
+    await withTimeout(
+      cachedQuery({ ...request, pageTags: [LISTS_PAGE_TAG] }),
+      listingReadBudget(searchParams).timeoutMs,
+      SELECTION_TIMEOUT
+    )
+  ).data as any;
+
 const readSelection = async (
   locale: "uk" | "ru",
   landing: CatalogLanding,
   filters: SelectionFilters,
   searchParams: ListSearchParams
 ) => {
-  const read = async (parts: SelectionFilters) =>
-    (
-      await withTimeout(
-        cachedQuery({
-          ...selectionRead(locale, parts),
-          pageTags: [LISTS_PAGE_TAG]
-        }),
-        listingReadBudget(searchParams).timeoutMs,
-        SELECTION_TIMEOUT
-      )
-    ).data as any;
+  const read = (parts: SelectionFilters) =>
+    timedRead(selectionRead(locale, parts), searchParams);
   let rejection: unknown;
   try {
     return await read(filters);
@@ -92,17 +106,82 @@ const readSelection = async (
   return {};
 };
 
+const listedSelection = async (
+  locale: "uk" | "ru",
+  landing: CatalogLanding,
+  filters: SelectionFilters,
+  searchParams: ListSearchParams
+): Promise<SelectionResult> => {
+  const data = await readSelection(locale, landing, filters, searchParams);
+  return {
+    products: orderSelection(
+      filters.ids,
+      data?.picked?.data?.filter(isRenderable),
+      data?.fill?.data?.filter(isRenderable)
+    ),
+    shafts: new Set()
+  };
+};
+
+const ruledSelection = async (
+  locale: "uk" | "ru",
+  landing: CatalogLanding,
+  filters: SelectionFilters,
+  searchParams: ListSearchParams
+): Promise<SelectionResult> => {
+  let candidates: any;
+  try {
+    candidates = await timedRead(
+      {
+        query: GET_LANDING_CANDIDATES_QUERY,
+        variables: landingCandidatesVariables(filters.candidates)
+      },
+      searchParams
+    );
+  } catch (error) {
+    if (!isRejectedQuery(error)) throw error;
+    console.warn(
+      `Strapi rejected the candidates of ${landingPath(landing)} (${describeRejection(error)}); listing it as empty`
+    );
+    return EMPTY;
+  }
+  const groups = ruleSelection(
+    landing.selection!.rule!,
+    (candidates?.primary?.data ?? []) as CandidateProduct[],
+    ((candidates?.secondary?.data ?? []) as CandidateProduct[]).map(
+      ({ attributes }) => attributes.odId
+    )
+  );
+  const ids = [...groups.assembled, ...groups.shafts];
+  if (!ids.length) return EMPTY;
+  return {
+    ...(await listedSelection(
+      locale,
+      landing,
+      landingSelectionFilters(landing, ids)!,
+      searchParams
+    )),
+    shafts: new Set(groups.shafts)
+  };
+};
+
 const loadSelection = async (
   locale: "uk" | "ru",
   landing: CatalogLanding,
   searchParams: ListSearchParams
-): Promise<unknown[]> => {
+): Promise<SelectionResult> => {
   const filters = landingSelectionFilters(landing);
-  if (!filters || (!filters.picked && !filters.fill)) return [];
+  if (!filters || (!filters.picked && !filters.fill && !filters.candidates))
+    return EMPTY;
   const key = `${locale}/${landingPath(landing)}`;
-  let data: any;
+  let result: SelectionResult;
   try {
-    data = await readSelection(locale, landing, filters, searchParams);
+    result = await (filters.candidates ? ruledSelection : listedSelection)(
+      locale,
+      landing,
+      filters,
+      searchParams
+    );
   } catch (error) {
     const timedOut =
       error instanceof Error && error.message === SELECTION_TIMEOUT;
@@ -114,32 +193,50 @@ const loadSelection = async (
       `The selection of ${key} timed out; ${last ? "showing the last one read" : "listing it as empty"}`
     );
     markCatalogDegraded();
-    return last ?? [];
+    return last ?? EMPTY;
   }
-  const products = orderSelection(
-    filters.ids,
-    data?.picked?.data?.filter(isRenderable),
-    data?.fill?.data?.filter(isRenderable)
-  );
+  const { products } = result;
   if (!products.length) markCatalogDegraded();
   else {
-    lastSelections.set(key, products);
+    lastSelections.set(key, result);
     if (products.length < MIN_SELECTION_SIZE) {
       console.warn(
         `The selection of ${landingPath(landing)} in ${locale} has ${products.length} products`
       );
     }
   }
-  return products;
+  return result;
 };
 
-export const getLandingSelection = (
+const selectionOf = (
   locale: "uk" | "ru",
   landing: CatalogLanding,
-  searchParams: ListSearchParams = {}
-): Promise<unknown[]> => {
+  searchParams: ListSearchParams
+) => {
   const current = getLocale({ locale });
   return memoizeInRender(`selection:${current}/${landingPath(landing)}`, () =>
     loadSelection(current, landing, searchParams)
   );
+};
+
+export const getLandingSelection = async (
+  locale: "uk" | "ru",
+  landing: CatalogLanding,
+  searchParams: ListSearchParams = {}
+): Promise<unknown[]> =>
+  (await selectionOf(locale, landing, searchParams)).products;
+
+// Hookahs sold whole, then shafts; a selection without a rule has no shafts.
+export const getLandingSelectionGroups = async (
+  locale: "uk" | "ru",
+  landing: CatalogLanding,
+  searchParams: ListSearchParams = {}
+) => {
+  const { products, shafts } = await selectionOf(locale, landing, searchParams);
+  const isShaft = (product: unknown) =>
+    shafts.has((product as CandidateProduct).attributes.odId);
+  return {
+    assembled: products.filter((product) => !isShaft(product)),
+    shafts: products.filter(isShaft)
+  };
 };

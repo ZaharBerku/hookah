@@ -2,6 +2,10 @@ import { GET_ACCESSORY_BY_PRODUCT_OD_ID_QUERY } from "@/query/accessory";
 import { GET_BONG_BY_PRODUCT_OD_ID_QUERY } from "@/query/bongProduct";
 import { GET_FILTER_QUERY } from "@/query/filter";
 import { GET_HOOKAHS_BY_PRODUCT_OD_ID_QUERY } from "@/query/hookah";
+import {
+  GET_LANDING_CANDIDATES_QUERY,
+  landingCandidatesVariables
+} from "@/query/landingSelection";
 import { CHECK_PROMOCODE } from "@/query/promocode";
 import {
   GET_ALL_PRODUCTS_BY_NAME_QUERY,
@@ -16,6 +20,10 @@ import {
 } from "@/query/schema";
 import { DocumentNode, parse, print, visit } from "graphql";
 
+import {
+  CATALOG_LANDINGS,
+  landingSelectionFilters
+} from "@/utils/catalog/catalogLandings";
 import { isAllowedSortOrder } from "@/utils/catalog/sort";
 import { MAX_ORDER_ITEMS } from "@/utils/helpers/stock";
 
@@ -43,6 +51,19 @@ const hasValidSort = (variables: Variables) =>
   variables.sort === undefined || isAllowedSortOrder(variables.sort);
 
 const validateProducts = (variables: Variables) => hasValidSort(variables);
+
+// Only the reads city pages make, so the selection can be checked against the live catalog.
+const CANDIDATE_READS = new Set(
+  CATALOG_LANDINGS.flatMap((landing) => {
+    const candidates = landingSelectionFilters(landing)?.candidates;
+    return candidates
+      ? [JSON.stringify(landingCandidatesVariables(candidates))]
+      : [];
+  })
+);
+
+const validateCandidates = (variables: Variables) =>
+  CANDIDATE_READS.has(JSON.stringify(variables));
 
 const validateRange = (variables: Variables) =>
   hasOnlyKeys(variables, [
@@ -87,6 +108,7 @@ const ALLOWED_OPERATIONS: AllowedOperation[] = [
   { document: GET_ACCESSORY_BY_PRODUCT_OD_ID_QUERY },
   { document: GET_BONG_BY_PRODUCT_OD_ID_QUERY },
   { document: GET_HOOKAHS_BY_PRODUCT_OD_ID_QUERY },
+  { document: GET_LANDING_CANDIDATES_QUERY, validate: validateCandidates },
   {
     document: CHECK_PROMOCODE,
     checkoutRead: (variables) =>

@@ -1,3 +1,4 @@
+import { calculeteAmountWithDiscount } from "../helpers/calculeteAmountWithDiscount";
 import type { CitySlug } from "./catalogLandings";
 import type { ListFilters } from "./filters";
 import productNameWords from "./productNameWords.json";
@@ -26,29 +27,32 @@ export interface SelectionCondition {
   value: string | number | boolean | readonly (string | number)[];
 }
 
+export const SELECTION_GROUPS = ["assembled", "shafts"] as const;
+
+export type SelectionGroupKey = (typeof SELECTION_GROUPS)[number];
+
+export interface SelectionRule {
+  // Candidates need this many units in each locale; a product missing from either locale is left out.
+  minUnits: number;
+  conditions: readonly SelectionCondition[];
+  // Hookahs sold whole come first, then shafts; both take the most liked model of each price band in turn.
+  groups: Record<SelectionGroupKey, { size: number; perBrand: number }>;
+  priceBands: readonly number[];
+}
+
 export interface LandingSelection {
   // Product odIds in display order; the name only labels the entry.
   products: readonly { id: number; name: string }[];
   // Conditions, all together, for products that take the place of sold-out listed ones.
   fill?: readonly SelectionCondition[];
   fillSort?: SortOption;
+  // Picks the products from the live catalog instead of a list.
+  rule?: SelectionRule;
 }
 
-export type SelectionSectionKey = "hookah" | "swipe";
+export type SelectionSectionKey = "swipe";
 
 const product = (id: number, name: string) => ({ id, name });
-
-const shafts: SelectionCondition = {
-  field: "name",
-  operator: "startsWith",
-  value: productNameWords.shaft
-};
-
-const notShafts: SelectionCondition = {
-  field: "name",
-  operator: "notContainsi",
-  value: productNameWords.shaft.toLowerCase()
-};
 
 const packs = (...ids: number[]): SelectionCondition => ({
   field: "odId",
@@ -56,417 +60,37 @@ const packs = (...ids: number[]): SelectionCondition => ({
   value: ids
 });
 
+// Lines the supplier keeps one or two of at a time.
+export const THIN_STOCK_BRANDS = [
+  "moze",
+  "amotion",
+  "storm",
+  "adalya",
+  "replica"
+] as const;
+
+export const HOOKAH_CITY_RULE: SelectionRule = {
+  minUnits: FILL_MIN_UNITS,
+  conditions: [
+    { field: "brand.slug", operator: "notIn", value: THIN_STOCK_BRANDS },
+    { field: "name", operator: "notContainsi", value: "monolit optima" }
+  ],
+  groups: {
+    assembled: { size: 12, perBrand: 4 },
+    shafts: { size: 8, perBrand: 2 }
+  },
+  priceBands: [1500, 3000, 6000]
+};
+
+export const HOOKAH_CITY_SELECTION: LandingSelection = {
+  products: [],
+  rule: HOOKAH_CITY_RULE
+};
+
 export const LANDING_SELECTIONS: Record<
   SelectionSectionKey,
   Partial<Record<CitySlug, LandingSelection>>
 > = {
-  hookah: {
-    kyiv: {
-      products: [
-        product(619, "KARMA 3.0 Black"),
-        product(894, "Totem Monolit Ultra"),
-        product(628, "Karma 0.1 Epoxy White"),
-        product(826, "Totem Idol Full Black"),
-        product(625, "KARMA 3.0 Walnut"),
-        product(896, "Totem Monolit Ultra Wood Cherry"),
-        product(821, "Tiaga Astra Crystal Gold"),
-        product(632, "Karma 0.0 Red"),
-        product(900, "Totem Monolit Ultra Premium Set"),
-        product(652, "Karma 3.0 Mini Black"),
-        product(621, "KARMA 3.0 Clear Walnut"),
-        product(624, "KARMA 3.0 Mini Line Red"),
-        product(636, "Karma 0.0 Black"),
-        product(656, "Karma 3.1 Black"),
-        product(646, "Karma 1.2 Brown"),
-        product(641, "Karma 0.1 Black"),
-        product(664, "Karma 3.3 Yellow"),
-        product(643, "Karma 1.1 Brown"),
-        product(825, "Totem Idol Burned Cherry"),
-        product(822, "Tiaga Astra Crystal Silver"),
-        product(654, "Karma 3.1 Green"),
-        product(929, "Hornet MAX Black"),
-        product(940, "Hornet Tube Black"),
-        product(587, "GRAMM Solo Black")
-      ],
-      fill: [
-        { field: "price", operator: "gte", value: 5000 },
-        { field: "name", operator: "notContainsi", value: "karma 3.0" }
-      ],
-      fillSort: "expensive"
-    },
-    kharkiv: {
-      products: [
-        product(826, "Totem Idol Full Black"),
-        product(597, "Yahya Elegance SS 01 Black"),
-        product(816, "Tiaga Astra Amethyst"),
-        product(808, "Tiaga Iris Black"),
-        product(194, "GRAMM SOLO Purple (Silver)"),
-        product(788, "Aroma Zulu Black"),
-        product(780, "Aroma X-Ray White"),
-        product(901, "Hornet A White"),
-        product(932, "Hornet Nozzle Black"),
-        product(926, "Hornet M490 White"),
-        product(894, "Totem Monolit Ultra"),
-        product(897, "Totem Monolit Ultra Wood Pure"),
-        product(822, "Tiaga Astra Crystal Silver"),
-        product(220, "Yahya S200 (Black)"),
-        product(918, "Hornet ECO 01"),
-        product(610, "Sunrise Classic Wood Black"),
-        product(723, "Aroma Classic Black"),
-        product(805, "Tiaga Bita Black"),
-        product(208, "YAHYA SPRAY (Black)"),
-        product(654, "Karma 3.1 Green"),
-        product(913, "Hornet Capsule White"),
-        product(938, "Hornet Tube White")
-      ],
-      fill: [
-        {
-          field: "brand.slug",
-          operator: "in",
-          value: ["tiaga", "totem", "yahya", "aroma", "gramm"]
-        }
-      ],
-      fillSort: "popular"
-    },
-    dnipro: {
-      products: [
-        product(724, "Aroma Classic White"),
-        product(590, "GRAMM Solo Green"),
-        product(809, "Tiaga Iris Burgundy"),
-        product(903, "Hornet A Blue"),
-        product(825, "Totem Idol Burned Cherry"),
-        product(611, "Sunrise Classic Wood Brown"),
-        product(742, "Aroma X-Ray Mini White"),
-        product(638, "Karma 0.1 Green"),
-        product(907, "Hornet B Blue"),
-        product(911, "Hornet C Blue"),
-        product(616, "Sunrise Windskull new Green Rock"),
-        product(895, "Totem Monolit Ultra Wood Black"),
-        product(894, "Totem Monolit Ultra"),
-        product(628, "Karma 0.1 Epoxy White"),
-        product(624, "KARMA 3.0 Mini Line Red"),
-        product(755, "Aroma Golf White"),
-        product(753, "Aroma Delta Black"),
-        product(806, "Tiaga Bita Pink"),
-        product(817, "Tiaga Astra Silver"),
-        product(727, "Aroma Mike Turquoise"),
-        product(283, "Gramm ECO mini Light Wood"),
-        product(787, "Aroma Zulu Brown")
-      ],
-      fill: [shafts],
-      fillSort: "popular"
-    },
-    lviv: {
-      products: [
-        product(739, "Aroma Mini Black"),
-        product(291, "Gramm ERA Voyager"),
-        product(813, "Tiaga Iris Lilac"),
-        product(617, "Sunrise Windskull Lite Black"),
-        product(195, "GRAMM SOLO Purple (Black)"),
-        product(622, "KARMA 3.0 Clear Brown"),
-        product(299, "Gipsy Purple"),
-        product(725, "Aroma Mike Grey"),
-        product(280, "Gramm ECO mini Black Gold"),
-        product(589, "GRAMM Solo Blue"),
-        product(820, "Tiaga Astra Crystal Purple"),
-        product(818, "Tiaga Astra Gold"),
-        product(612, "Sunrise Classic Wood Tesla"),
-        product(900, "Totem Monolit Ultra Premium Set"),
-        product(826, "Totem Idol Full Black"),
-        product(655, "Karma 3.1 Brown"),
-        product(645, "Karma 1.2 White"),
-        product(631, "Karma 0.0 Yellow"),
-        product(781, "Aroma X-Ray Black"),
-        product(766, "Aroma Lima Light Brown"),
-        product(770, "Aroma Oscar Blue"),
-        product(807, "Tiaga Bita Red"),
-        product(628, "Karma 0.1 Epoxy White"),
-        product(651, "Karma 3.0 Mini Walnut")
-      ],
-      fill: [{ field: "country", operator: "eq", value: "Ukraine" }],
-      fillSort: "popular"
-    },
-    odesa: {
-      products: [
-        product(216, "Yahya Smoke"),
-        product(190, "GRAMM SOLO (Silver)"),
-        product(225, "Yahya Skull (Red)"),
-        product(619, "KARMA 3.0 Black"),
-        product(179, "YAHYA CAPSULE (Light Blue)"),
-        product(213, "Yahya Nozzle (Black)"),
-        product(208, "YAHYA SPRAY (Black)"),
-        product(245, "Yahya Lotus Click Mini (Red)"),
-        product(918, "Hornet ECO 01"),
-        product(900, "Totem Monolit Ultra Premium Set"),
-        product(620, "KARMA 3.0 Brown"),
-        product(172, "YAHYA CAPSULE (Red)"),
-        product(187, "YAHYA SKY (Silver)"),
-        product(597, "Yahya Elegance SS 01 Black"),
-        product(914, "Hornet Capsule Red"),
-        product(935, "Hornet Trophy Black"),
-        product(933, "Hornet SS01"),
-        product(939, "Hornet Tube Red"),
-        product(928, "Hornet MAX Red"),
-        product(234, "Yahya Stick"),
-        product(204, "YAHYA KERNEL MINI (Black)"),
-        product(902, "Hornet A Red"),
-        product(590, "GRAMM Solo Green")
-      ],
-      fill: [
-        notShafts,
-        {
-          field: "brand.slug",
-          operator: "in",
-          value: ["yahya", "gramm", "karma", "totem"]
-        }
-      ],
-      fillSort: "popular"
-    },
-    zaporizhzhia: {
-      products: [
-        product(904, "Hornet A Yellow"),
-        product(614, "Sunrise Windskull new Rock"),
-        product(216, "Yahya Smoke"),
-        product(819, "Tiaga Astra Crystal Blue"),
-        product(754, "Aroma Delta White"),
-        product(191, "GRAMM SOLO (Black)"),
-        product(908, "Hornet B Yellow"),
-        product(912, "Hornet C Yellow"),
-        product(915, "Hornet Capsule Black"),
-        product(936, "Hornet Trophy Silver"),
-        product(930, "Hornet MAX Purple"),
-        product(667, "Karma 3.3 Brown"),
-        product(178, "YAHYA CAPSULE (Purple)"),
-        product(900, "Totem Monolit Ultra Premium Set"),
-        product(617, "Sunrise Windskull Lite Black"),
-        product(783, "Aroma Yankee White"),
-        product(281, "Gramm ECO mini Black Red"),
-        product(810, "Tiaga Iris Grey"),
-        product(613, "Sunrise Classic Wood White"),
-        product(222, "Yahya Skull (Blue)")
-      ],
-      fill: [
-        {
-          field: "brand.slug",
-          operator: "in",
-          value: ["sunrise", "tiaga", "yahya", "gramm", "totem"]
-        }
-      ],
-      fillSort: "popular"
-    },
-    vinnytsia: {
-      products: [
-        product(222, "Yahya Skull (Blue)"),
-        product(739, "Aroma Mini Black"),
-        product(245, "Yahya Lotus Click Mini (Red)"),
-        product(172, "YAHYA CAPSULE (Red)"),
-        product(751, "Aroma Charlie Mini White"),
-        product(288, "Gramm ERA Alien"),
-        product(784, "Aroma Yankee Mini Black"),
-        product(741, "Aroma X-Ray Mini Black"),
-        product(915, "Hornet Capsule Black"),
-        product(918, "Hornet ECO 01"),
-        product(917, "Hornet Capsule Blue"),
-        product(225, "Yahya Skull (Red)"),
-        product(740, "Aroma Mini White"),
-        product(244, "Yahya Lotus Click Mini (Blue)"),
-        product(179, "YAHYA CAPSULE (Light Blue)"),
-        product(752, "Aroma Charlie Mini Black"),
-        product(785, "Aroma Yankee Mini White"),
-        product(742, "Aroma X-Ray Mini White"),
-        product(290, "Gramm ERA Dead Space"),
-        product(938, "Hornet Tube White"),
-        product(934, "Hornet Tower mini"),
-        product(921, "Hornet Ember"),
-        product(937, "Hornet Trophy Gold"),
-        product(723, "Aroma Classic Black")
-      ],
-      fill: [
-        {
-          field: "currentProduct.hookah.height",
-          operator: "eq",
-          value: "to30"
-        },
-        { field: "name", operator: "notContainsi", value: "tube" }
-      ],
-      fillSort: "popular"
-    },
-    zhytomyr: {
-      products: [
-        product(904, "Hornet A Yellow"),
-        product(820, "Tiaga Astra Crystal Purple"),
-        product(906, "Hornet B Red"),
-        product(616, "Sunrise Windskull new Green Rock"),
-        product(813, "Tiaga Iris Lilac"),
-        product(911, "Hornet C Blue"),
-        product(289, "Gramm ERA Andromeda"),
-        product(631, "Karma 0.0 Yellow"),
-        product(809, "Tiaga Iris Burgundy"),
-        product(821, "Tiaga Astra Crystal Gold"),
-        product(903, "Hornet A Blue"),
-        product(617, "Sunrise Windskull Lite Black"),
-        product(590, "GRAMM Solo Green"),
-        product(633, "Karma 0.0 Green"),
-        product(905, "Hornet B White"),
-        product(814, "Tiaga Iris Green"),
-        product(291, "Gramm ERA Voyager"),
-        product(912, "Hornet C Yellow"),
-        product(916, "Hornet Capsule Purple"),
-        product(819, "Tiaga Astra Crystal Blue"),
-        product(589, "GRAMM Solo Blue"),
-        product(812, "Tiaga Iris Pink"),
-        product(914, "Hornet Capsule Red"),
-        product(924, "Hornet Flash Yellow")
-      ],
-      fill: [
-        shafts,
-        {
-          field: "brand.slug",
-          operator: "in",
-          value: ["tiaga", "sunrise", "gramm", "karma"]
-        }
-      ],
-      fillSort: "new"
-    },
-    khmelnytskyi: {
-      products: [
-        product(625, "KARMA 3.0 Walnut"),
-        product(225, "Yahya Skull (Red)"),
-        product(726, "Aroma Mike Gold"),
-        product(816, "Tiaga Astra Amethyst"),
-        product(646, "Karma 1.2 Brown"),
-        product(651, "Karma 3.0 Mini Walnut"),
-        product(724, "Aroma Classic White"),
-        product(293, "Gramm ERA Big Bang"),
-        product(900, "Totem Monolit Ultra Premium Set"),
-        product(894, "Totem Monolit Ultra"),
-        product(808, "Tiaga Iris Black"),
-        product(220, "Yahya S200 (Black)"),
-        product(822, "Tiaga Astra Crystal Silver"),
-        product(645, "Karma 1.2 White"),
-        product(177, "YAHYA CAPSULE (White)"),
-        product(727, "Aroma Mike Turquoise"),
-        product(818, "Tiaga Astra Gold"),
-        product(191, "GRAMM SOLO (Black)"),
-        product(754, "Aroma Delta White"),
-        product(756, "Aroma Golf Black"),
-        product(937, "Hornet Trophy Gold"),
-        product(825, "Totem Idol Burned Cherry")
-      ],
-      fill: [
-        { field: "price", operator: "gte", value: 2300 },
-        {
-          field: "brand.slug",
-          operator: "in",
-          value: ["aroma", "karma", "tiaga", "totem", "gramm"]
-        }
-      ],
-      fillSort: "popular"
-    },
-    poltava: {
-      products: [
-        product(204, "YAHYA KERNEL MINI (Black)"),
-        product(187, "YAHYA SKY (Silver)"),
-        product(234, "Yahya Stick"),
-        product(194, "GRAMM SOLO Purple (Silver)"),
-        product(216, "Yahya Smoke"),
-        product(220, "Yahya S200 (Black)"),
-        product(227, "Yahya Snake"),
-        product(195, "GRAMM SOLO Purple (Black)"),
-        product(918, "Hornet ECO 01"),
-        product(925, "Hornet Futr"),
-        product(931, "Hornet MAX Green"),
-        product(936, "Hornet Trophy Silver"),
-        product(248, "YAHYA Minimal (Blue)"),
-        product(191, "GRAMM SOLO (Black)"),
-        product(222, "Yahya Skull (Blue)"),
-        product(244, "Yahya Lotus Click Mini (Blue)")
-      ],
-      fill: [
-        notShafts,
-        { field: "price", operator: "lte", value: 3000 },
-        { field: "brand.slug", operator: "in", value: ["yahya", "gramm"] }
-      ],
-      fillSort: "popular"
-    },
-    cherkasy: {
-      products: [
-        product(636, "Karma 0.0 Black"),
-        product(619, "KARMA 3.0 Black"),
-        product(208, "YAHYA SPRAY (Black)"),
-        product(643, "Karma 1.1 Brown"),
-        product(787, "Aroma Zulu Brown"),
-        product(655, "Karma 3.1 Brown"),
-        product(738, "Aroma Zulu 2.0 Black"),
-        product(597, "Yahya Elegance SS 01 Black"),
-        product(942, "Hornet Wing"),
-        product(900, "Totem Monolit Ultra Premium Set"),
-        product(730, "Aroma Mike Coyote"),
-        product(933, "Hornet SS01"),
-        product(642, "Karma 1.1 White"),
-        product(662, "Karma 3.2 Yellow"),
-        product(667, "Karma 3.3 Brown"),
-        product(621, "KARMA 3.0 Clear Walnut"),
-        product(647, "Karma 1.2 Black"),
-        product(790, "Aroma Zulu Black Red"),
-        product(657, "Karma 3.1 Yellow"),
-        product(665, "Karma 3.3 Red"),
-        product(190, "GRAMM SOLO (Silver)"),
-        product(930, "Hornet MAX Purple"),
-        product(932, "Hornet Nozzle Black"),
-        product(220, "Yahya S200 (Black)")
-      ],
-      fill: [
-        {
-          field: "currentProduct.hookah.height",
-          operator: "eq",
-          value: "from55"
-        },
-        {
-          field: "brand.slug",
-          operator: "in",
-          value: ["karma", "aroma", "yahya", "totem"]
-        }
-      ],
-      fillSort: "popular"
-    },
-    rivne: {
-      products: [
-        product(778, "Aroma Tango Light Brown"),
-        product(805, "Tiaga Bita Black"),
-        product(611, "Sunrise Classic Wood Brown"),
-        product(897, "Totem Monolit Ultra Wood Pure"),
-        product(640, "Karma 0.1 Brown"),
-        product(283, "Gramm ECO mini Light Wood"),
-        product(762, "Aroma Lima Dark Brown"),
-        product(825, "Totem Idol Burned Cherry"),
-        product(746, "Aroma Bravo Blue"),
-        product(772, "Aroma Oscar Light Brown"),
-        product(791, "Aroma Zulu Black Yellow"),
-        product(635, "Karma 0.0 Blue"),
-        product(613, "Sunrise Classic Wood White"),
-        product(806, "Tiaga Bita Pink"),
-        product(896, "Totem Monolit Ultra Wood Cherry"),
-        product(622, "KARMA 3.0 Clear Brown"),
-        product(779, "Aroma Tango White"),
-        product(826, "Totem Idol Full Black"),
-        product(654, "Karma 3.1 Green"),
-        product(767, "Aroma Lima Red"),
-        product(280, "Gramm ECO mini Black Gold"),
-        product(747, "Aroma Bravo Dark Brown"),
-        product(770, "Aroma Oscar Blue"),
-        product(628, "Karma 0.1 Epoxy White")
-      ],
-      fill: [
-        {
-          field: "currentProduct.hookah.material",
-          operator: "containsi",
-          value: "wood"
-        }
-      ],
-      fillSort: "popular"
-    }
-  },
   swipe: {
     kyiv: {
       products: [
@@ -747,14 +371,18 @@ export interface SelectionFilters {
   picked: ListFilters | null;
   fill: ListFilters | null;
   sort: string[];
+  candidates: ListFilters | null;
+  inStock: ListFilters;
 }
 
+// `ruleIds` are the products a rule picked; they are then read like a listed selection.
 export const selectionFilters = (
-  { products, fill, fillSort = "recommended" }: LandingSelection,
+  { products, fill, fillSort = "recommended", rule }: LandingSelection,
   base: ListFilters,
-  excluded: readonly string[] = []
+  excluded: readonly string[] = [],
+  ruleIds?: readonly number[]
 ): SelectionFilters => {
-  const ids = products.map(({ id }) => id);
+  const ids = ruleIds ? [...ruleIds] : products.map(({ id }) => id);
   const shared: ListFilters[] = [
     base,
     { numberOf: { gt: 0 } },
@@ -773,12 +401,26 @@ export const selectionFilters = (
           ]
         }
       : null,
-    sort: sortFields(fillSort)
+    sort: sortFields(fillSort),
+    candidates: rule
+      ? {
+          and: [
+            ...shared,
+            { numberOf: { gte: rule.minUnits } },
+            ...rule.conditions.map(condition)
+          ]
+        }
+      : null,
+    inStock: { and: shared }
   };
 };
 
-export const selectionCountFilters = ({ picked, fill }: SelectionFilters) => {
-  const parts = [picked, fill].filter(Boolean) as ListFilters[];
+export const selectionCountFilters = ({
+  picked,
+  fill,
+  candidates
+}: SelectionFilters) => {
+  const parts = [picked, fill, candidates].filter(Boolean) as ListFilters[];
   return parts.length === 1 ? parts[0] : { or: parts };
 };
 
@@ -804,4 +446,96 @@ export const orderSelection = <P extends SelectionProduct>(
     ...listed,
     ...fill.filter(({ attributes }) => !seen.has(attributes.odId))
   ].slice(0, size);
+};
+
+export interface CandidateProduct {
+  attributes: {
+    odId: number;
+    productOdId?: number | null;
+    name?: string | null;
+    price?: number | null;
+    discount?: number | null;
+    likes?: number | null;
+    brand?: { data?: { attributes?: { slug?: string | null } } | null } | null;
+  };
+}
+
+export const isShaftName = (name?: string | null) =>
+  (name ?? "").toLowerCase().startsWith(productNameWords.shaft.toLowerCase());
+
+export const shownPrice = ({ attributes }: CandidateProduct) =>
+  calculeteAmountWithDiscount(
+    Number(attributes.price) || 0,
+    Number(attributes.discount) || 0
+  );
+
+const byPopularity = (a: CandidateProduct, b: CandidateProduct) =>
+  (b.attributes.likes ?? 0) - (a.attributes.likes ?? 0) ||
+  b.attributes.odId - a.attributes.odId;
+
+const pickGroup = (
+  ranked: CandidateProduct[],
+  { size, perBrand }: SelectionRule["groups"][SelectionGroupKey],
+  bands: readonly number[]
+) => {
+  const queues: CandidateProduct[][] = Array.from(
+    { length: bands.length + 1 },
+    () => []
+  );
+  for (const product of ranked) {
+    const band = bands.findIndex((top) => shownPrice(product) <= top);
+    queues[band < 0 ? bands.length : band].push(product);
+  }
+  const brandOf = ({ attributes }: CandidateProduct) =>
+    attributes.brand?.data?.attributes?.slug ?? `#${attributes.odId}`;
+  const brands = new Map<string, number>();
+  const picked: CandidateProduct[] = [];
+  let added = true;
+  while (added && picked.length < size) {
+    added = false;
+    for (const queue of queues) {
+      if (picked.length >= size) break;
+      const index = queue.findIndex(
+        (product) => (brands.get(brandOf(product)) ?? 0) < perBrand
+      );
+      if (index < 0) continue;
+      const [product] = queue.splice(index, 1);
+      picked.push(product);
+      brands.set(brandOf(product), (brands.get(brandOf(product)) ?? 0) + 1);
+      added = true;
+    }
+  }
+  return picked
+    .sort((a, b) => shownPrice(a) - shownPrice(b) || byPopularity(a, b))
+    .map(({ attributes }) => attributes.odId);
+};
+
+// Ranks by the primary locale only, so both locales show the same products.
+export const ruleSelection = (
+  rule: SelectionRule,
+  primary: readonly CandidateProduct[],
+  secondaryIds: readonly number[]
+): Record<SelectionGroupKey, number[]> => {
+  const inBoth = new Set(secondaryIds);
+  const models = new Set<string>();
+  const groups: Record<SelectionGroupKey, CandidateProduct[]> = {
+    assembled: [],
+    shafts: []
+  };
+  for (const product of [...primary].sort(byPopularity)) {
+    const { odId, productOdId, name } = product.attributes;
+    const model = productOdId ? `m${productOdId}` : `p${odId}`;
+    if (!inBoth.has(odId) || models.has(model) || !(shownPrice(product) > 0))
+      continue;
+    models.add(model);
+    groups[isShaftName(name) ? "shafts" : "assembled"].push(product);
+  }
+  return {
+    assembled: pickGroup(
+      groups.assembled,
+      rule.groups.assembled,
+      rule.priceBands
+    ),
+    shafts: pickGroup(groups.shafts, rule.groups.shafts, rule.priceBands)
+  };
 };

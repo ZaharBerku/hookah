@@ -29,7 +29,7 @@ export const CITY_SLUGS = [
 export type CitySlug = (typeof CITY_SLUGS)[number];
 
 // Bump with every edit of city texts or selections: no city sitemap entry is older.
-export const CITY_PAGES_EDITED_AT = new Date("2026-12-08T16:50:00.000Z");
+export const CITY_PAGES_EDITED_AT = new Date("2026-12-08T17:15:00.000Z");
 
 export interface LandingSection {
   path: string;

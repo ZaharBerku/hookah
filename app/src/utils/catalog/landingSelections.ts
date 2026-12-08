@@ -84,7 +84,9 @@ export const LANDING_SELECTIONS: Record<
         product(825, "Totem Idol Burned Cherry"),
         product(822, "Tiaga Astra Crystal Silver"),
         product(654, "Karma 3.1 Green"),
-        product(929, "Hornet MAX Black")
+        product(929, "Hornet MAX Black"),
+        product(940, "Hornet Tube Black"),
+        product(587, "GRAMM Solo Black")
       ],
       fill: [
         { field: "price", operator: "gte", value: 5000 },
@@ -177,7 +179,9 @@ export const LANDING_SELECTIONS: Record<
         product(781, "Aroma X-Ray Black"),
         product(766, "Aroma Lima Light Brown"),
         product(770, "Aroma Oscar Blue"),
-        product(807, "Tiaga Bita Red")
+        product(807, "Tiaga Bita Red"),
+        product(628, "Karma 0.1 Epoxy White"),
+        product(651, "Karma 3.0 Mini Walnut")
       ],
       fill: [{ field: "country", operator: "eq", value: "Ukraine" }],
       fillSort: "popular"
@@ -202,7 +206,11 @@ export const LANDING_SELECTIONS: Record<
         product(935, "Hornet Trophy Black"),
         product(933, "Hornet SS01"),
         product(939, "Hornet Tube Red"),
-        product(928, "Hornet MAX Red")
+        product(928, "Hornet MAX Red"),
+        product(234, "Yahya Stick"),
+        product(204, "YAHYA KERNEL MINI (Black)"),
+        product(902, "Hornet A Red"),
+        product(590, "GRAMM Solo Green")
       ],
       fill: [
         notShafts,
@@ -268,7 +276,10 @@ export const LANDING_SELECTIONS: Record<
         product(742, "Aroma X-Ray Mini White"),
         product(290, "Gramm ERA Dead Space"),
         product(938, "Hornet Tube White"),
-        product(934, "Hornet Tower mini")
+        product(934, "Hornet Tower mini"),
+        product(921, "Hornet Ember"),
+        product(937, "Hornet Trophy Gold"),
+        product(723, "Aroma Classic Black")
       ],
       fill: [
         {
@@ -339,7 +350,8 @@ export const LANDING_SELECTIONS: Record<
         product(191, "GRAMM SOLO (Black)"),
         product(754, "Aroma Delta White"),
         product(756, "Aroma Golf Black"),
-        product(937, "Hornet Trophy Gold")
+        product(937, "Hornet Trophy Gold"),
+        product(825, "Totem Idol Burned Cherry")
       ],
       fill: [
         { field: "price", operator: "gte", value: 2300 },
@@ -398,7 +410,11 @@ export const LANDING_SELECTIONS: Record<
         product(647, "Karma 1.2 Black"),
         product(790, "Aroma Zulu Black Red"),
         product(657, "Karma 3.1 Yellow"),
-        product(665, "Karma 3.3 Red")
+        product(665, "Karma 3.3 Red"),
+        product(190, "GRAMM SOLO (Silver)"),
+        product(930, "Hornet MAX Purple"),
+        product(932, "Hornet Nozzle Black"),
+        product(220, "Yahya S200 (Black)")
       ],
       fill: [
         {

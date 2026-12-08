@@ -2,8 +2,9 @@ import { Button } from "@/componets/atoms/Button";
 import { Icon } from "@/componets/atoms/Icon";
 import { List } from "@/componets/atoms/List";
 import clsx from "clsx";
-import Link from "next/link";
 import { FC } from "react";
+
+import Link from "@/utils/navigation/link";
 
 interface DropdownMenuProps {
   list: string[];

@@ -22,6 +22,7 @@ const {
   CACHED_LISTING_ROUTES,
   CACHED_LISTING_SEGMENT,
   cachedListingPathname,
+  listingPrefetch,
   publicPathname
 } = createLoader({})(join(src, "lib/cachedListing.ts"));
 
@@ -177,6 +178,80 @@ test("client code reads the pathname only through the hooks that hide the static
     "hooks/usePublicPathname.ts",
     "utils/navigation/index.ts"
   ]);
+});
+
+test("links to a cached listing do not prefetch it; other links keep the default", () => {
+  for (const href of [
+    "/hookah",
+    "/uk/hookah",
+    "/ru/tobacco/darkside",
+    "/coal/kokosove/crown",
+    "/uk/hookah/kalyany-do-1500-hrn",
+    "/accessory/chasha/hlyniani/oblako"
+  ]) {
+    assert.equal(listingPrefetch(href), false, href);
+  }
+  for (const href of [
+    "/",
+    "/uk",
+    "/cart",
+    "/uk/delivery-payment",
+    "/blog/yak-vybraty",
+    "/uk/hookah/amy/123-amy-deluxe",
+    "/uk/hookah?page=2",
+    "/hookah#faq",
+    "#",
+    "https://example.com/uk/hookah",
+    { pathname: "/hookah" },
+    undefined
+  ]) {
+    assert.equal(listingPrefetch(href), undefined, JSON.stringify(href));
+  }
+});
+
+test("both link components apply the listing prefetch default and keep an explicit choice", () => {
+  const React = appRequire("react");
+  const { renderToStaticMarkup } = appRequire("react-dom/server");
+  const seen = [];
+  const Recorder = React.forwardRef((props, ref) => {
+    seen.push({ href: props.href, prefetch: props.prefetch, ref });
+    return null;
+  });
+  const NextLink = createLoader({ "next/link": Recorder })(
+    join(src, "utils/navigation/link.ts")
+  ).default;
+  const { Link: IntlLink } = createLoader({
+    "next-intl/navigation": {
+      createLocalizedPathnamesNavigation: () => ({ Link: Recorder })
+    }
+  })(join(src, "utils/navigation/index.ts"));
+  for (const Link of [NextLink, IntlLink]) {
+    seen.length = 0;
+    const ref = React.createRef();
+    renderToStaticMarkup(
+      React.createElement(
+        React.Fragment,
+        null,
+        React.createElement(Link, { href: "/uk/hookah/yahya", ref }),
+        React.createElement(Link, { href: "/uk/hookah", prefetch: true }),
+        React.createElement(Link, { href: "/uk/delivery-payment" })
+      )
+    );
+    assert.deepEqual(
+      seen.map(({ href, prefetch }) => [href, prefetch]),
+      [
+        ["/uk/hookah/yahya", false],
+        ["/uk/hookah", true],
+        ["/uk/delivery-payment", undefined]
+      ]
+    );
+    assert.equal(seen[0].ref, ref);
+  }
+  const direct = walk(src)
+    .filter((path) => /\.(ts|tsx)$/.test(path))
+    .filter((path) => /from\s*"next\/link"/.test(readFileSync(path, "utf8")))
+    .map((path) => relative(src, path).split(sep).join("/"));
+  assert.deepEqual(direct, ["utils/navigation/link.ts"]);
 });
 
 const loadMiddleware = () => {

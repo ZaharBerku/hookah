@@ -1,9 +1,9 @@
 import type { NextRequest } from "next/server";
 
-/** The segment under which listing routes have a static copy for their clean URL. */
+/** The segment under which listing routes have a cached copy for their clean URL. */
 export const CACHED_LISTING_SEGMENT = "cached-listing";
 
-/** Listing routes, relative to the locale, that have a static copy; `[name]` is a dynamic segment. */
+/** Listing routes, relative to the locale, that have a cached copy; `[name]` is a dynamic segment. */
 export const CACHED_LISTING_ROUTES = [
   "hookah",
   "hookah/[brand]",
@@ -56,19 +56,33 @@ const isListing = (segments: string[]) =>
       )
   );
 
-/** The static copy of a listing pathname such as `/uk/hookah`, or undefined when it has none. */
+/** The cached copy of a listing pathname such as `/uk/hookah`, or undefined when it has none. */
 export const cachedListingPathname = (pathname: string) => {
   const [, locale, ...segments] = pathname.split("/");
   if (!LOCALES.includes(locale) || !isListing(segments)) return undefined;
   return `/${locale}/${CACHED_LISTING_SEGMENT}/${segments.join("/")}`;
 };
 
-/** The address a visitor sees for a pathname a static copy rendered, with or without the locale. */
+/**
+ * Links to a cached listing do not prefetch it: Next prefetches a cached route in full, so every
+ * visible link would download the page and, after a catalog publication, render it again.
+ */
+export const listingPrefetch = (href: unknown): false | undefined => {
+  if (typeof href !== "string" || !href.startsWith("/") || /[?#]/.test(href)) {
+    return undefined;
+  }
+  const localized = new RegExp(`^/(?:${LOCALES.join("|")})(?:/|$)`).test(href)
+    ? href
+    : `/${LOCALES[0]}${href}`;
+  return cachedListingPathname(localized) ? false : undefined;
+};
+
+/** The address a visitor sees for a pathname a cached copy rendered, with or without the locale. */
 export const publicPathname = (pathname: string) =>
   pathname.replace(INTERNAL_PREFIX, "$1") || "/";
 
 /**
- * Points the locale rewrite of a clean listing URL at its static copy. Any query string, including
+ * Points the locale rewrite of a clean listing URL at its cached copy. Any query string, including
  * tracking parameters, keeps the per-request route, which reads filters, sort and page from it.
  */
 export const serveCachedListing = <R extends Response>(

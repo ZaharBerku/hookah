@@ -1,7 +1,7 @@
-import Link from "next/link";
 import { FC, Fragment } from "react";
 
 import { parseFaqText } from "@/utils/faqText";
+import Link from "@/utils/navigation/link";
 
 interface TextLinksProps {
   text: string;

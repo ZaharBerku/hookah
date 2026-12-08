@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
-import { resolve } from "node:path";
+import { readFileSync, readdirSync } from "node:fs";
+import { join, resolve } from "node:path";
 import { test } from "node:test";
 
 import { appRequire, createLoader, src } from "./support/load-tsx.mjs";
@@ -80,7 +80,7 @@ test("stock status uses positive quantity, without claiming a purchase limit", (
   }
 });
 
-test("the rendered offer publishes the 14-day return policy and leaves shipping to the store", (t) => {
+test("the rendered offer publishes the 14-day return policy and shipping times", (t) => {
   const saved = process.env.NEXT_PUBLIC_BASE_URL;
   process.env.NEXT_PUBLIC_BASE_URL = "https://seo.example";
   t.after(() => {
@@ -107,7 +107,32 @@ test("the rendered offer publishes the 14-day return policy and leaves shipping 
     merchantReturnLink: "https://seo.example/uk/returns",
     returnPolicyCountry: "UA"
   });
-  assert.equal("shippingDetails" in offers, false);
+  const days = (minValue, maxValue) => ({
+    "@type": "QuantitativeValue",
+    minValue,
+    maxValue,
+    unitCode: "DAY"
+  });
+  assert.deepEqual(offers.shippingDetails, {
+    "@type": "OfferShippingDetails",
+    shippingDestination: { "@type": "DefinedRegion", addressCountry: "UA" },
+    deliveryTime: {
+      "@type": "ShippingDeliveryTime",
+      businessDays: {
+        "@type": "OpeningHoursSpecification",
+        dayOfWeek: [
+          "https://schema.org/Monday",
+          "https://schema.org/Tuesday",
+          "https://schema.org/Wednesday",
+          "https://schema.org/Thursday",
+          "https://schema.org/Friday"
+        ]
+      },
+      handlingTime: days(1, 2),
+      transitTime: days(1, 3)
+    }
+  });
+  assert.equal("shippingRate" in offers.shippingDetails, false);
   assert.equal("deliveryTime" in offers, false);
   assert.equal("validFrom" in offers, false);
 });
@@ -220,4 +245,79 @@ test("personal mouthpiece pages mark their products as non-returnable", async ()
     "https://schema.org/MerchantReturnFiniteReturnWindow"
   );
   assert.equal(bowl.offers.hasMerchantReturnPolicy.merchantReturnDays, 14);
+});
+
+test("offer shipping times match the store shipping service", () => {
+  const { shippingServiceJsonLd } = load(
+    resolve(src, "utils/seo/storePolicies.ts")
+  );
+  const store = shippingServiceJsonLd();
+  for (const returnable of [true, false]) {
+    const { shippingDetails } = build({ returnable }).offers;
+    const { deliveryTime } = shippingDetails;
+    assert.deepEqual(deliveryTime.handlingTime, store.handlingTime.duration);
+    assert.deepEqual(
+      deliveryTime.transitTime,
+      store.shippingConditions.transitTime.duration
+    );
+    assert.deepEqual(
+      deliveryTime.businessDays.dayOfWeek,
+      store.handlingTime.businessDays
+    );
+    assert.deepEqual(
+      shippingDetails.shippingDestination,
+      store.shippingConditions.shippingDestination
+    );
+  }
+});
+
+test("product Open Graph tags declare a product with the offer price", () => {
+  const React = appRequire("react");
+  const { renderToStaticMarkup } = appRequire("react-dom/server");
+  const { Head } = load(resolve(src, "componets/molecules/Head/index.tsx"));
+  const { offers } = build({
+    product: { ...product, price: 700, discount: 9 }
+  });
+  const html = renderToStaticMarkup(
+    React.createElement(Head, { productOffer: offers })
+  );
+  assert.equal(
+    html,
+    '<meta property="og:type" content="product"/>' +
+      '<meta property="product:price:amount" content="637"/>' +
+      '<meta property="product:price:currency" content="UAH"/>'
+  );
+  assert.doesNotMatch(
+    renderToStaticMarkup(React.createElement(Head, { structuredData: {} })),
+    /og:type/
+  );
+});
+
+const productPages = () => {
+  const pages = [];
+  const walk = (dir) => {
+    for (const entry of readdirSync(dir, { withFileTypes: true })) {
+      const path = join(dir, entry.name);
+      if (entry.isDirectory()) walk(path);
+      else if (entry.name === "page.tsx" && /\[\w+Id\]$/.test(dir))
+        pages.push(path);
+    }
+  };
+  walk(resolve(src, "app/[locale]"));
+  return pages;
+};
+
+test("every product page renders product Open Graph and leaves og:type out of metadata", () => {
+  const pages = productPages();
+  assert.equal(pages.length, 5);
+  for (const page of pages) {
+    const source = readFileSync(page, "utf8");
+    assert.match(
+      source,
+      /<Head structuredData=\{jsonLd\} productOffer=\{jsonLd\.offers\} \/>/,
+      page
+    );
+    const metadata = source.slice(source.indexOf("generateMetadata"));
+    assert.doesNotMatch(metadata, /\btype: "(website|article)"/, page);
+  }
 });

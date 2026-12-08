@@ -87,7 +87,7 @@ export default async function TobaccoProduct({
   await confirmCatalogRender();
   return (
     <>
-      <Head structuredData={jsonLd} />
+      <Head structuredData={jsonLd} productOffer={jsonLd.offers} />
       <Breadcrumb
         {...await getBreadcrumbProps(getLocale(params), [
           { slug: "tobacco" },
@@ -162,7 +162,6 @@ export async function generateMetadata({
             }
           ]
         : [],
-      type: "website",
       url: alternates.canonical,
       locale: locale === "uk" ? "uk_UA" : "ru_RU"
     }

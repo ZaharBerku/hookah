@@ -82,7 +82,7 @@ export default async function BongProduct({
   await confirmCatalogRender();
   return (
     <>
-      <Head structuredData={jsonLd} />
+      <Head structuredData={jsonLd} productOffer={jsonLd.offers} />
       <Breadcrumb
         {...await getBreadcrumbProps(locale, [
           { slug: "bong" },
@@ -149,7 +149,6 @@ export async function generateMetadata({ params }: { params: ProductParams }) {
             }
           ]
         : [],
-      type: "website",
       url: alternates.canonical,
       locale: locale === "uk" ? "uk_UA" : "ru_UA"
     }

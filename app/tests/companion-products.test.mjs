@@ -34,6 +34,7 @@ test("maps rows to canonical hrefs including tobacco", async () => {
       compositeId: "706-x",
       href: "/uk/tobacco/swipe/706-x",
       name: "Swipe",
+      category: "tobacco",
       imageUrl: "https://cdn.test/a.jpg",
       price: 250,
       discount: null
@@ -144,6 +145,7 @@ const part = (compositeId, inStock = true) => ({
   compositeId,
   href: `/uk/hookah/x/${compositeId}`,
   name: `Part ${compositeId}`,
+  category: "accessory",
   fit: "32 mm",
   inStock,
   imageUrl: null,
@@ -178,6 +180,7 @@ test("route orders compatible parts before companions and dedupes", async () => 
     compositeId: "1-a",
     href: "/uk/hookah/x/1-a",
     name: "Part 1-a",
+    category: "accessory",
     imageUrl: null,
     price: 100,
     discount: 10
@@ -227,6 +230,7 @@ test("compatible parts carry price and discount", async () => {
     "@/utils/helpers/replaceS3WithCDN": { replaceS3WithCDN: (url) => url }
   })(`${src}lib/compatibleParts.ts`);
   const [result] = await loadCompatibleParts("1-a", "uk");
+  assert.equal(result.category, "hookah");
   assert.equal(result.price, 250);
   assert.equal(result.discount, 5);
   assert.equal(result.inStock, false);

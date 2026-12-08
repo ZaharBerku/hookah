@@ -24,9 +24,12 @@ const messages = Object.fromEntries(
 const loadSource = (path, stubs = {}) =>
   createLoader(stubs)(resolve(src, path));
 
-const { HOOKAH_LANDINGS, HOOKAH_CITY_SLUGS, hookahLandingOf } = loadSource(
-  "utils/catalog/hookahLandings.ts"
-);
+const { HOOKAH_LANDINGS } = loadSource("utils/catalog/hookahLandings.ts");
+const { catalogLandingOf, getCatalogLandingMessages, landingCities } =
+  loadSource("utils/catalog/catalogLandings.ts");
+const hookahLandingOf = (slug) => catalogLandingOf("hookah", slug);
+const getHookahLandingMessages = (m, slug) =>
+  getCatalogLandingMessages(m, "hookah", slug);
 const SLUGS = HOOKAH_LANDINGS.map(({ slug }) => slug);
 const CITY_SLUGS = [
   "kyiv",
@@ -61,7 +64,7 @@ test("the registry lists the price, material and city hookah landings", () => {
       ...CITY_SLUGS.map((slug) => [slug, null])
     ]
   );
-  assert.deepEqual([...HOOKAH_CITY_SLUGS], CITY_SLUGS);
+  assert.deepEqual([...landingCities("hookah")], CITY_SLUGS);
   assert.equal(new Set(SLUGS).size, SLUGS.length);
   assert.deepEqual(hookahLandingOf("kyiv").filter, null);
   for (const slug of ["unknown", "toString", "__proto__", "sklyani"]) {
@@ -188,9 +191,6 @@ test("the sidebar hides the group a hookah landing fixes", () => {
 });
 
 test("landing messages exist only for a registered hookah landing", () => {
-  const { getHookahLandingMessages } = loadSource(
-    "utils/catalog/listingType.ts"
-  );
   for (const locale of LOCALES) {
     for (const slug of SLUGS) {
       const entry = getHookahLandingMessages(messages[locale], slug);

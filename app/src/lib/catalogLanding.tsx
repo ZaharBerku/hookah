@@ -115,6 +115,7 @@ export async function catalogLandingPage(
           label={label}
           slugBrand={brandSlug}
           category={category}
+          landing={landing.filter ?? undefined}
           defaultPageFilter={filterPage}
         />
       ) : (
@@ -166,14 +167,16 @@ export async function catalogLandingMetadata(
   return {
     title,
     description,
-    robots: await getListingRobots({
-      locale,
-      searchParams,
-      category: section.category,
-      type: section.type,
-      brandSlug: section.brandSlug,
-      landing: landing.filter
-    }),
+    robots: landing.indexable
+      ? await getListingRobots({
+          locale,
+          searchParams,
+          category: section.category,
+          type: section.type,
+          brandSlug: section.brandSlug,
+          landing: landing.filter
+        })
+      : { index: false, follow: true },
     alternates: buildAlternates(locale, path, canonicalListPage(searchParams)),
     openGraph: {
       title,

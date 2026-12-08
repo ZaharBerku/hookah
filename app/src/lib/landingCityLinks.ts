@@ -4,7 +4,7 @@ import {
   LANDING_SECTIONS,
   type LandingSectionKey,
   getCatalogLandingMessages,
-  landingCities,
+  indexableLandingCities,
   landingCityLinksTexts,
   landingSectionOf
 } from "@/utils/catalog/catalogLandings";
@@ -14,7 +14,7 @@ export async function landingCityLinks(
   sectionKey: LandingSectionKey
 ) {
   const messages = await getMessages({ locale });
-  return landingCities(sectionKey).flatMap((slug) => {
+  return indexableLandingCities(sectionKey).flatMap((slug) => {
     const entry = getCatalogLandingMessages(messages, sectionKey, slug);
     return typeof entry?.name === "string"
       ? [

@@ -20,6 +20,7 @@ export default function sitemapCatalogLandings(
   totals: Record<SitemapLocale, LandingTotals>
 ): MetadataRoute.Sitemap {
   return CATALOG_LANDINGS.flatMap((landing) => {
+    if (!landing.indexable) return [];
     const path = landingPath(landing);
     return (["uk", "ru"] as const)
       .filter(

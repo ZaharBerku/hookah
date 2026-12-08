@@ -1,5 +1,4 @@
 import { landingOf } from "./bong";
-import { getCatalogLandingMessages } from "./catalogLandings";
 import type { ListingNamespace } from "./categories";
 import { isSubtypeOf } from "./subtypes";
 
@@ -48,9 +47,6 @@ export function getLandingMessages(
   const entry = messageObject(messageObject(typeEntry?.Landings)?.[slug]);
   if (typeof entry?.title === "string") return entry;
 }
-
-export const getHookahLandingMessages = (messages: unknown, slug: string) =>
-  getCatalogLandingMessages(messages, "hookah", slug);
 
 export const hasTypeBrandDescription = (entry: MessageObject) =>
   typeof messageObject(entry.Brands)?.description === "string";

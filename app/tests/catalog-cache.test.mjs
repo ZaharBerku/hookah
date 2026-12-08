@@ -795,6 +795,16 @@ const BRAND_PAGES = [
   "app/[locale]/bong/[type]/[brand]/page.tsx"
 ];
 
+test("brand pages read the brand without a locale, as their metadata does", () => {
+  for (const page of BRAND_PAGES) {
+    assert.doesNotMatch(
+      read(page),
+      /getCachedQuery\(\{\s*params,\s*query: GET_BRAND_BY_SLUG_QUERY/,
+      page
+    );
+  }
+});
+
 test("an unknown brand renders a 404 instead of crashing on empty data", () => {
   for (const page of BRAND_PAGES) {
     const guards = read(page).match(

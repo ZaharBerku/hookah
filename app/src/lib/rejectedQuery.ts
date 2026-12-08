@@ -1,5 +1,7 @@
 import type { ApolloError, ServerError } from "@apollo/client";
 
+import { isBusyStatus, isNetworkReset } from "@/lib/catalogTransport";
+
 const REJECTED_CODES = new Set<unknown>([
   "BAD_USER_INPUT",
   "GRAPHQL_VALIDATION_FAILED"
@@ -29,4 +31,14 @@ export const isRejectedQuery = (error: unknown): boolean => {
 export const describeRejection = (error: unknown): string => {
   const { statusCode, code } = readFailure(error);
   return `status ${statusCode ?? "n/a"}, code ${code ?? "n/a"}`;
+};
+
+/** The CMS refused the read as busy, or reset the connection, after the transport's own retries. */
+export const isCatalogBusy = (error: unknown): boolean => {
+  const { networkError } = (error ?? {}) as Partial<ApolloError>;
+  return (
+    isBusyStatus(readFailure(error).statusCode) ||
+    isNetworkReset(networkError) ||
+    isNetworkReset(error)
+  );
 };

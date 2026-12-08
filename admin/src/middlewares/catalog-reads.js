@@ -1,6 +1,6 @@
 "use strict";
 
-const { createReadQueue } = require("../storefront/read-queue");
+const { createReadQueue, queueLimit, MAX_WAIT_MS } = require("../storefront/read-queue");
 const { trackCatalogFields } = require("../storefront/catalog-execution");
 
 async function renewTokenForRead(strapi, { strategy, credentials }) {
@@ -20,8 +20,9 @@ module.exports = (_config, { strapi }) => {
   const reserved = poolMax > 2 ? 2 : 1;
   const catalogQueue = createReadQueue({
     maxActive: Math.max(0, Math.min(3, poolMax - reserved)),
-    maxWaiting: 12,
-    waitMs: 1000,
+    // A storefront read has a 20 s budget: two full waits and its backoff fit in it.
+    maxWaiting: queueLimit("STOREFRONT_CATALOG_QUEUE_MAX_WAITING", 48),
+    waitMs: queueLimit("STOREFRONT_CATALOG_QUEUE_WAIT_MS", 8000, MAX_WAIT_MS),
   });
   const checkoutQueue = poolMax > 2
     ? createReadQueue({ maxActive: 1, maxWaiting: 4, waitMs: 1000 })

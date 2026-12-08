@@ -70,6 +70,110 @@ test("a single database connection stays available for native requests", async (
   assert.equal(await middleware(ctx, () => "native"), "native");
 });
 
+const fakeStrapi = (poolMax = 10) => ({
+  config: { get: () => poolMax },
+  db: { dialect: { client: "sqlite" }, transaction: (run) => run({ trx: {} }) },
+  auth: { authenticate: async () => true },
+});
+
+const catalogRequest = (middleware, next, path = "/graphql") => {
+  const res = new EventEmitter();
+  res.destroyed = false;
+  const ctx = {
+    path,
+    method: "POST",
+    query: path === "/graphql" ? { storefront: "catalog" } : {},
+    res,
+    state: {},
+    headers: {},
+    set(name, value) {
+      this.headers[name.toLowerCase()] = value;
+    },
+  };
+  return { res, ctx, done: Promise.resolve(middleware(ctx, next)).then(() => ctx) };
+};
+
+const withEnv = (t, values) => {
+  const previous = Object.fromEntries(Object.keys(values).map((key) => [key, process.env[key]]));
+  Object.assign(process.env, values);
+  t.after(() => {
+    for (const [key, value] of Object.entries(previous)) {
+      if (value === undefined) delete process.env[key];
+      else process.env[key] = value;
+    }
+  });
+};
+
+test("catalog reads wait up to eight seconds, forty-eight in line behind three, and health checks never queue", { timeout: 5000 }, async (t) => {
+  withEnv(t, {});
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const middleware = catalogMiddleware({}, { strapi: fakeStrapi() });
+  const gate = Promise.withResolvers();
+  let running = 0;
+  const next = async () => {
+    running++;
+    await gate.promise;
+  };
+  const active = Array.from({ length: 3 }, () => catalogRequest(middleware, next));
+  const queued = Array.from({ length: 48 }, () => catalogRequest(middleware, next));
+  const refused = await catalogRequest(middleware, next).done;
+  assert.equal(refused.status, 503);
+  assert.equal(refused.headers["retry-after"], "1");
+  await new Promise(setImmediate);
+  assert.equal(running, 3);
+
+  const health = catalogRequest(middleware, async () => "healthy", "/_health");
+  assert.equal(await health.done.then(() => "passed"), "passed");
+  assert.equal(health.ctx.status, undefined);
+
+  const leaving = queued.pop();
+  leaving.res.destroyed = true;
+  leaving.res.emit("close");
+  assert.equal((await leaving.done).status, 503);
+
+  t.mock.timers.tick(7999);
+  await new Promise(setImmediate);
+  assert.equal(queued.filter(({ ctx }) => ctx.status === 503).length, 0);
+  t.mock.timers.tick(1);
+  const expired = await Promise.all(queued.map(({ done }) => done));
+  assert.ok(expired.every(({ status }) => status === 503));
+  assert.equal(running, 3);
+  gate.resolve();
+  await Promise.all(active.map(({ done }) => done));
+});
+
+test("the catalog queue's wait and length come from the environment", { timeout: 5000 }, async (t) => {
+  withEnv(t, { STOREFRONT_CATALOG_QUEUE_WAIT_MS: "50", STOREFRONT_CATALOG_QUEUE_MAX_WAITING: "1" });
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const middleware = catalogMiddleware({}, { strapi: fakeStrapi() });
+  const gate = Promise.withResolvers();
+  const next = () => gate.promise;
+  const active = Array.from({ length: 3 }, () => catalogRequest(middleware, next));
+  const waiting = catalogRequest(middleware, next);
+  assert.equal((await catalogRequest(middleware, next).done).status, 503);
+  t.mock.timers.tick(50);
+  assert.equal((await waiting.done).status, 503);
+  gate.resolve();
+  await Promise.all(active.map(({ done }) => done));
+});
+
+test("a catalog queue wait from the environment is capped at a minute", { timeout: 5000 }, async (t) => {
+  withEnv(t, { STOREFRONT_CATALOG_QUEUE_WAIT_MS: "9999999999", STOREFRONT_CATALOG_QUEUE_MAX_WAITING: "1" });
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const middleware = catalogMiddleware({}, { strapi: fakeStrapi() });
+  const gate = Promise.withResolvers();
+  const next = () => gate.promise;
+  const active = Array.from({ length: 3 }, () => catalogRequest(middleware, next));
+  const waiting = catalogRequest(middleware, next);
+  t.mock.timers.tick(59_999);
+  await new Promise(setImmediate);
+  assert.equal(waiting.ctx.status, undefined);
+  t.mock.timers.tick(1);
+  assert.equal((await waiting.done).status, 503);
+  gate.resolve();
+  await Promise.all(active.map(({ done }) => done));
+});
+
 const catalogPath = "/graphql?storefront=catalog";
 const brandQuery = `
   query Brand($slug: String!) {
@@ -108,7 +212,7 @@ describe("catalog reads at the shared Strapi source", { skip: SKIP_REASON }, () 
     app = await startStrapi({
       name: "catalog_reads",
       listen: true,
-      env: { DATABASE_POOL_MAX: "5", STOREFRONT_REVALIDATE_URL: "" },
+      env: { DATABASE_POOL_MAX: "5", STOREFRONT_REVALIDATE_URL: "", STOREFRONT_CATALOG_QUEUE_WAIT_MS: "1000" },
     });
     fixtures = createOrderFixtures(app.strapi);
     product = await fixtures.createProduct({ name: "Fixture coal", price: 237, stock: 3 });

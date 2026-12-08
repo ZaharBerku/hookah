@@ -273,3 +273,163 @@ test(
     }
   }
 );
+
+// A clock that moves only when the transport waits or the source answers.
+const busySource = (t, answers, { latencyMs = 0, random = () => 0.5 } = {}) => {
+  let clock = 0;
+  const calls = [];
+  const sleeps = [];
+  const deadline = new AbortController();
+  const { createCatalogReadFetch } = frontend()(
+    join(src, "lib/catalogTransport.ts")
+  );
+  t.mock.method(AbortSignal, "timeout", () => deadline.signal);
+  const read = createCatalogReadFetch({
+    fetch: async (_input, init) => {
+      calls.push({ at: clock, signal: init.signal, body: init.body });
+      clock += latencyMs;
+      const answer = answers[calls.length - 1];
+      if (answer === "hang") {
+        return new Promise((_, reject) =>
+          init.signal.addEventListener("abort", () =>
+            reject(init.signal.reason)
+          )
+        );
+      }
+      if (answer instanceof Error) throw answer;
+      const [status, headers = {}] = answer;
+      return new Response(JSON.stringify({ status, call: calls.length }), {
+        status,
+        headers
+      });
+    },
+    now: () => clock,
+    random,
+    sleep: async (ms, signal) => {
+      signal.throwIfAborted();
+      sleeps.push(ms);
+      clock += ms;
+    }
+  });
+  return { read, calls, sleeps, deadline, now: () => clock };
+};
+
+const post = { method: "POST", body: '{"query":"{ brands { name } }"}' };
+
+test("a busy catalog source is read again after its Retry-After with jitter, then answers", async (t) => {
+  const source = busySource(t, [
+    [503, { "retry-after": "2" }],
+    [429],
+    [503, { "retry-after": "120" }],
+    [200]
+  ]);
+  const response = await source.read("http://cms/graphql", post);
+  assert.equal(response.status, 200);
+  assert.deepEqual(source.sleeps, [2500, 500, 5000]);
+  assert.equal(source.calls.length, 4);
+  assert.ok(source.calls.every(({ body }) => body === post.body));
+});
+
+test("a Retry-After given as a date is honoured against the injected clock", async (t) => {
+  const source = busySource(t, [
+    [503, { "retry-after": new Date(1000).toUTCString() }],
+    [200]
+  ]);
+  assert.equal((await source.read("http://cms/graphql", post)).status, 200);
+  assert.deepEqual(source.sleeps, [1250]);
+});
+
+test("a reset connection is read again; refusals, plain failures and server errors are not", async (t) => {
+  const reset = new TypeError("fetch failed", {
+    cause: Object.assign(new Error("socket hang up"), { code: "ECONNRESET" })
+  });
+  const retried = busySource(t, [reset, [200]]);
+  assert.equal((await retried.read("http://cms/graphql", post)).status, 200);
+  assert.deepEqual(retried.sleeps, [250]);
+
+  for (const answer of [[400], [500], [502], [404]]) {
+    const source = busySource(t, [answer, [200]]);
+    assert.equal(
+      (await source.read("http://cms/graphql", post)).status,
+      answer[0]
+    );
+    assert.equal(source.calls.length, 1);
+  }
+  const plain = busySource(t, [new TypeError("fetch failed"), [200]]);
+  await assert.rejects(plain.read("http://cms/graphql", post), {
+    message: "fetch failed"
+  });
+  assert.equal(plain.calls.length, 1);
+});
+
+test("a busy answer is returned as is once the budget leaves no room for another read", async (t) => {
+  const source = busySource(
+    t,
+    [[503, { "retry-after": "1" }], [503, { "retry-after": "1" }], [200]],
+    { latencyMs: 500 }
+  );
+  const response = await source.read("http://cms/graphql", post, {
+    budgetMs: 3000
+  });
+  assert.equal(response.status, 503);
+  assert.equal(source.calls.length, 2);
+  assert.deepEqual(source.sleeps, [1250]);
+  assert.ok(source.now() <= 3000);
+  assert.equal(response.headers.get("retry-after"), "1");
+  assert.equal(await response.text(), '{"status":503,"call":2}');
+});
+
+test("a retry cut off by the read deadline ends as the busy answer before it", async (t) => {
+  const source = busySource(t, [[503, { "retry-after": "1" }], "hang"]);
+  const pending = source.read("http://cms/graphql", post);
+  while (source.calls.length < 2) await new Promise(setImmediate);
+  source.deadline.abort(new DOMException("timed out", "TimeoutError"));
+  const response = await pending;
+  assert.equal(response.status, 503);
+  assert.equal(await response.text(), '{"status":503,"call":1}');
+});
+
+test("reads stop after a bounded number of attempts", async (t) => {
+  const source = busySource(t, Array.from({ length: 10 }, () => [503]));
+  const response = await source.read("http://cms/graphql", post);
+  assert.equal(response.status, 503);
+  assert.equal(source.calls.length, 8);
+  assert.deepEqual(source.sleeps, [250, 500, 1000, 2000, 4000, 5000, 5000]);
+  assert.ok(source.now() <= 20_000);
+});
+
+test("waits at the backoff cap keep their jitter and stay within the read budget", async (t) => {
+  const rolls = [0, 1, 0.25, 0.75, 0, 1, 0.5, 0.5];
+  const source = busySource(
+    t,
+    Array.from({ length: 10 }, () => [503, { "retry-after": "60" }]),
+    { random: () => rolls.shift() }
+  );
+  const response = await source.read("http://cms/graphql", post);
+  assert.equal(response.status, 503);
+  assert.deepEqual(source.sleeps, [4000, 6000, 4500]);
+  assert.equal(source.calls.length, 4);
+  assert.ok(source.now() + 5500 + 500 > 20_000);
+});
+
+test("a caller that leaves during the wait ends the read without another request", async (t) => {
+  const { createCatalogReadFetch } = frontend()(
+    join(src, "lib/catalogTransport.ts")
+  );
+  const caller = new AbortController();
+  let calls = 0;
+  const read = createCatalogReadFetch({
+    fetch: async (_input, init) => {
+      calls++;
+      assert.equal(init.signal.aborted, false);
+      return new Response(null, { status: 503 });
+    },
+    random: () => 0
+  });
+  const pending = read("http://cms/graphql", { ...post, signal: caller.signal });
+  await new Promise((resolve) => setTimeout(resolve, 20));
+  caller.abort(new Error("caller left"));
+  await assert.rejects(pending, { message: "caller left" });
+  await new Promise((resolve) => setTimeout(resolve, 300));
+  assert.equal(calls, 1);
+});

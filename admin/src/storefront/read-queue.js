@@ -42,10 +42,12 @@ function createReadQueue({ maxActive, maxWaiting, waitMs }) {
   return { acquire, release };
 }
 
-// A queue limit from the environment; anything but a non-negative integer keeps the default.
-function queueLimit(name, fallback) {
+const MAX_WAIT_MS = 60_000;
+
+// A queue limit from the environment, at most `max`; anything but a non-negative integer keeps the default.
+function queueLimit(name, fallback, max = Number.MAX_SAFE_INTEGER) {
   const raw = process.env[name]?.trim();
-  return raw && /^\d+$/.test(raw) ? Number(raw) : fallback;
+  return raw && /^\d+$/.test(raw) ? Math.min(Number(raw), max) : fallback;
 }
 
-module.exports = { createReadQueue, queueLimit };
+module.exports = { createReadQueue, queueLimit, MAX_WAIT_MS };

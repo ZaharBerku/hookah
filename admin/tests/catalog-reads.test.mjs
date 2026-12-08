@@ -104,7 +104,7 @@ const withEnv = (t, values) => {
   });
 };
 
-test("catalog reads wait up to eight seconds, forty-eight in line behind three, and health checks never queue", async (t) => {
+test("catalog reads wait up to eight seconds, forty-eight in line behind three, and health checks never queue", { timeout: 5000 }, async (t) => {
   withEnv(t, {});
   t.mock.timers.enable({ apis: ["setTimeout"] });
   const middleware = catalogMiddleware({}, { strapi: fakeStrapi() });
@@ -142,7 +142,7 @@ test("catalog reads wait up to eight seconds, forty-eight in line behind three, 
   await Promise.all(active.map(({ done }) => done));
 });
 
-test("the catalog queue's wait and length come from the environment", async (t) => {
+test("the catalog queue's wait and length come from the environment", { timeout: 5000 }, async (t) => {
   withEnv(t, { STOREFRONT_CATALOG_QUEUE_WAIT_MS: "50", STOREFRONT_CATALOG_QUEUE_MAX_WAITING: "1" });
   t.mock.timers.enable({ apis: ["setTimeout"] });
   const middleware = catalogMiddleware({}, { strapi: fakeStrapi() });
@@ -152,6 +152,23 @@ test("the catalog queue's wait and length come from the environment", async (t) 
   const waiting = catalogRequest(middleware, next);
   assert.equal((await catalogRequest(middleware, next).done).status, 503);
   t.mock.timers.tick(50);
+  assert.equal((await waiting.done).status, 503);
+  gate.resolve();
+  await Promise.all(active.map(({ done }) => done));
+});
+
+test("a catalog queue wait from the environment is capped at a minute", { timeout: 5000 }, async (t) => {
+  withEnv(t, { STOREFRONT_CATALOG_QUEUE_WAIT_MS: "9999999999", STOREFRONT_CATALOG_QUEUE_MAX_WAITING: "1" });
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const middleware = catalogMiddleware({}, { strapi: fakeStrapi() });
+  const gate = Promise.withResolvers();
+  const next = () => gate.promise;
+  const active = Array.from({ length: 3 }, () => catalogRequest(middleware, next));
+  const waiting = catalogRequest(middleware, next);
+  t.mock.timers.tick(59_999);
+  await new Promise(setImmediate);
+  assert.equal(waiting.ctx.status, undefined);
+  t.mock.timers.tick(1);
   assert.equal((await waiting.done).status, 503);
   gate.resolve();
   await Promise.all(active.map(({ done }) => done));

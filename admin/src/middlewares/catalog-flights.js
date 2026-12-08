@@ -1,7 +1,7 @@
 "use strict";
 
 const { createHash } = require("node:crypto");
-const { createReadQueue, queueLimit } = require("../storefront/read-queue");
+const { createReadQueue, queueLimit, MAX_WAIT_MS } = require("../storefront/read-queue");
 
 const REVISION_HEADER = "x-catalog-revision";
 const SHARED_HEADER = "x-catalog-shared";
@@ -32,7 +32,7 @@ module.exports = () => {
   const stateReads = createReadQueue({
     maxActive: 2,
     maxWaiting: queueLimit("STOREFRONT_STATE_QUEUE_MAX_WAITING", 32),
-    waitMs: queueLimit("STOREFRONT_STATE_QUEUE_WAIT_MS", 2000),
+    waitMs: queueLimit("STOREFRONT_STATE_QUEUE_WAIT_MS", 2000, MAX_WAIT_MS),
   });
 
   return async (ctx, next) => {

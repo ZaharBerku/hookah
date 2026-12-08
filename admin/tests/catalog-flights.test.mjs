@@ -27,7 +27,7 @@ test("requests other than revisioned storefront catalog reads pass straight thro
   }
 });
 
-test("state reads run two at a time, wait up to two seconds and are refused when thirty-two wait", async (t) => {
+test("state reads run two at a time, wait up to two seconds and are refused when thirty-two wait", { timeout: 5000 }, async (t) => {
   t.mock.timers.enable({ apis: ["setTimeout"] });
   const middleware = catalogFlights();
   const gate = Promise.withResolvers();
@@ -55,7 +55,7 @@ test("state reads run two at a time, wait up to two seconds and are refused when
   assert.equal(answers.filter(({ status }) => status === 503).length, 32);
 });
 
-test("state reads take their queue's wait and length from the environment", async (t) => {
+test("state reads take their queue's wait and length from the environment", { timeout: 5000 }, async (t) => {
   const keys = ["STOREFRONT_STATE_QUEUE_WAIT_MS", "STOREFRONT_STATE_QUEUE_MAX_WAITING"];
   const previous = keys.map((key) => process.env[key]);
   process.env.STOREFRONT_STATE_QUEUE_WAIT_MS = "1000";

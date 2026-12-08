@@ -99,8 +99,11 @@ const wordCount = (texts) =>
     .join(" ")
     .split(/\s+/)
     .filter((word) => /\p{L}/u.test(word)).length;
+const allSections = (entry) => [...(entry.delivery ?? []), ...entry.sections];
 const sectionTexts = (entry) =>
-  entry.sections.flatMap(({ paragraphs }) => paragraphs);
+  allSections(entry).flatMap(({ paragraphs }) => paragraphs);
+const sentencesOf = (texts) =>
+  texts.flatMap((text) => plain(text).split(/(?<=[.:;])\s+/));
 const faqTexts = (entry) => entry.faq.map(({ subtitle }) => subtitle);
 
 for (const locale of LOCALES) {
@@ -193,6 +196,48 @@ for (const locale of LOCALES) {
     );
   });
 
+  test(`each city landing has its own delivery block in ${locale}`, () => {
+    for (const { key, entry } of pagesOf(locale)) {
+      if (!CITY_SLUGS.includes(key))
+        assert.equal(entry.delivery, undefined, `${key} has a city block`);
+    }
+    const blocks = CITY_SLUGS.map((slug) => {
+      const { delivery } = m.Hookah.Landings[slug];
+      assert.ok(delivery?.length >= 3, `${slug} delivery sections`);
+      const texts = delivery.flatMap(({ paragraphs }) => paragraphs);
+      const text = plain(
+        [...delivery.map(({ title }) => title), ...texts].join(" ")
+      );
+      const other = CITY_SLUGS.find((city) => city !== slug);
+      assert.ok(wordCount(texts) >= 250, `${slug}: ${wordCount(texts)} words`);
+      assert.match(text, CITY_NAMES[locale][slug], slug);
+      assert.doesNotMatch(text, CITY_NAMES[locale][other], slug);
+      assert.match(
+        text,
+        locale === "uk" ? /Нов(а|ої|у) пошт/ : /Нов(ая|ой|ую) почт/
+      );
+      assert.match(text, /14 дн/, `${slug} names the return window`);
+      assert.deepEqual(
+        [...new Set(text.match(/\d+/g))].sort(),
+        ["1", "14", "2", "3"],
+        `${slug} quotes a number the delivery terms do not have`
+      );
+      const links = texts.flatMap((part) => hrefs(part, locale));
+      for (const page of ["delivery-payment", "returns", "contacts"])
+        assert.ok(links.includes(`/${locale}/${page}`), `${slug}: ${page}`);
+      return { titles: delivery.map(({ title }) => title), texts };
+    });
+    const [first, second] = blocks;
+    assert.deepEqual(
+      first.titles.filter((title) => second.titles.includes(title)),
+      []
+    );
+    const shared = sentencesOf(first.texts).filter((sentence) =>
+      sentencesOf(second.texts).includes(sentence)
+    );
+    assert.deepEqual(shared, []);
+  });
+
   test(`hookah texts avoid filler and invented local claims in ${locale}`, () => {
     for (const { key, entry } of pagesOf(locale)) {
       const text = [
@@ -200,7 +245,7 @@ for (const locale of LOCALES) {
         ...(entry.Metadata
           ? [entry.Metadata.title, entry.Metadata.description]
           : []),
-        ...entry.sections.flatMap(({ title, paragraphs }) => [
+        ...allSections(entry).flatMap(({ title, paragraphs }) => [
           title,
           ...paragraphs
         ]),
@@ -226,6 +271,7 @@ test("uk and ru hookah texts share one structure", () => {
     pagesOf(locale).map(({ key, entry }) => [
       key,
       entry.sections.map(({ paragraphs }) => paragraphs.length),
+      (entry.delivery ?? []).map(({ paragraphs }) => paragraphs.length),
       entry.faq.length
     ]);
   assert.deepEqual(shape("ru"), shape("uk"));

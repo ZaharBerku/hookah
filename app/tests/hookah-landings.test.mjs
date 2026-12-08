@@ -386,9 +386,10 @@ for (const locale of LOCALES) {
         `Hookah.Landings.${slug}`
       );
       assert.deepEqual(find(tree, SectionText).props, {
-        sections: texts.sections,
+        sections: [...(texts.delivery ?? []), ...texts.sections],
         locale
       });
+      assert.equal(Boolean(texts.delivery), filter === null, slug);
       const order = [tree.props.children]
         .flat(Infinity)
         .map(({ type }) => type);

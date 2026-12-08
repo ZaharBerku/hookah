@@ -7,7 +7,7 @@ import { listArticles } from "@/lib/articles";
 import type { Locale } from "@/utils/helpers/requireLocale";
 import { buildAlternates } from "@/utils/seo/alternates";
 import { getBreadcrumbProps } from "@/utils/seo/breadcrumbs";
-import { SITE_OPEN_GRAPH_IMAGES } from "@/utils/seo/openGraph";
+import { SITE_NAME, SITE_OPEN_GRAPH_IMAGES } from "@/utils/seo/openGraph";
 
 const otherLocale = (locale: Locale): Locale => (locale === "uk" ? "ru" : "uk");
 
@@ -42,7 +42,7 @@ export async function getBlogPageMetadata(locale: Locale) {
     openGraph: {
       title,
       description,
-      siteName: "Hookah Store",
+      siteName: SITE_NAME,
       images: SITE_OPEN_GRAPH_IMAGES,
       type: "website" as const,
       url: canonical,

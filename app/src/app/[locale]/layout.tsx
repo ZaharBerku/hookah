@@ -21,7 +21,7 @@ import { LIST_VIEW_SCRIPT } from "@/lib/listView";
 import { getLocale } from "@/utils/helpers";
 import { locales } from "@/utils/navigation";
 import { JsonLd, siteJsonLd } from "@/utils/seo/jsonLd";
-import { SITE_OPEN_GRAPH_IMAGES } from "@/utils/seo/openGraph";
+import { SITE_NAME, SITE_OPEN_GRAPH_IMAGES } from "@/utils/seo/openGraph";
 
 export default async function RootLayout({
   children,
@@ -85,7 +85,7 @@ export async function generateMetadata({
     openGraph: {
       title: t("title"),
       description: t("description"),
-      siteName: t("title"),
+      siteName: SITE_NAME,
       images: SITE_OPEN_GRAPH_IMAGES,
       type: "website",
       url: `${process.env.NEXT_PUBLIC_BASE_URL}/${locale}`,

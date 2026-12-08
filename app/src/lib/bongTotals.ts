@@ -5,7 +5,7 @@ import { type ListSearchParams, listingReadBudget } from "@/lib/productList";
 import { describeRejection, isRejectedQuery } from "@/lib/rejectedQuery";
 import { cachedQuery, fetchCatalogData } from "@/lib/server";
 import { withTimeout } from "@/lib/withTimeout";
-import { BONG_TYPES, LANDINGS } from "@/utils/catalog/bong";
+import { BONG_TYPES, LANDINGS, landingKey } from "@/utils/catalog/bong";
 import { getLocale } from "@/utils/helpers";
 
 export type BongTotals = Readonly<{
@@ -27,7 +27,10 @@ const toTotals = (data?: Record<string, any>): BongTotals => {
       BONG_TYPES.map((type, index) => [type, total(`t${index}`)])
     ),
     landings: Object.fromEntries(
-      LANDINGS.map(({ slug }, index) => [slug, total(`l${index}`)])
+      LANDINGS.map((landing, index) => [
+        landingKey(landing),
+        total(`l${index}`)
+      ])
     )
   };
 };

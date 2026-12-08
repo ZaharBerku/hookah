@@ -140,7 +140,9 @@ test("BlogPosting maps publication dates, canonical, cover CDN and shared organi
     name: "Hookah Store",
     url: "https://hookahstore.com.ua/uk"
   };
-  const { SITE_OPEN_GRAPH_IMAGES } = load(join(src, "utils/seo/openGraph.ts"));
+  const { SITE_OPEN_GRAPH_IMAGE_URL } = load(
+    join(src, "utils/seo/openGraph.ts")
+  );
   const { articleAlternates } = load(
     join(src, "utils/seo/articleAlternates.ts")
   );
@@ -164,7 +166,7 @@ test("BlogPosting maps publication dates, canonical, cover CDN and shared organi
   assert.equal(store["@id"], STORE_ID);
   for (const missing of [null, { data: null }]) {
     const noCover = articleJsonLd("ru", { ...row, cover: missing });
-    assert.equal(noCover.image, SITE_OPEN_GRAPH_IMAGES[1].url);
+    assert.equal(noCover.image, SITE_OPEN_GRAPH_IMAGE_URL);
     assert.equal(noCover.inLanguage, "ru");
     assert.deepEqual(noCover.publisher, storeRef);
   }

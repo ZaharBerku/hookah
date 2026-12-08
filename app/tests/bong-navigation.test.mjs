@@ -36,8 +36,8 @@ const totalOf = (total) => ({ meta: { pagination: { total } } });
 const totalsAnswer = (totals = {}) =>
   Object.fromEntries(
     [
-      ...Array.from({ length: 6 }, (_, index) => `t${index}`),
-      ...Array.from({ length: 8 }, (_, index) => `l${index}`)
+      ...Array.from({ length: 7 }, (_, index) => `t${index}`),
+      ...Array.from({ length: 10 }, (_, index) => `l${index}`)
     ].map((alias) => [alias, totalOf(totals[alias] ?? 0)])
   );
 
@@ -63,10 +63,10 @@ test("one query counts every type and every landing", () => {
   const query = print(BONG_TOTALS_QUERY);
   assert.equal(BONG_TOTALS_QUERY.definitions.length, 1);
   assert.match(query, /^query BongTotals\(\$locale: I18NLocaleCode!/);
-  assert.equal(query.match(/products_connection\(/g).length, 14);
+  assert.equal(query.match(/products_connection\(/g).length, 17);
   const aliases = [
-    ...Array.from({ length: 6 }, (_, index) => `t${index}`),
-    ...Array.from({ length: 8 }, (_, index) => `l${index}`)
+    ...Array.from({ length: 7 }, (_, index) => `t${index}`),
+    ...Array.from({ length: 10 }, (_, index) => `l${index}`)
   ];
   for (const alias of aliases) {
     assert.match(query, new RegExp(`\\$${alias}: ProductFiltersInput`));
@@ -84,7 +84,7 @@ test("the totals variables carry the listing filters", () => {
   const { buildListFilters } = loadSource("utils/catalog/filters.ts");
   const variables = bongTotalsVariables("uk");
   assert.equal(variables.locale, "uk");
-  assert.equal(Object.keys(variables).length, 15);
+  assert.equal(Object.keys(variables).length, 18);
   assert.deepEqual(
     variables.t1,
     buildListFilters({ category: "bong", type: "hryndery" })
@@ -114,10 +114,11 @@ test("totals are read once through the catalog cache", async () => {
   assert.equal(calls[0].variables.locale, "ru");
   assert.equal(totals.types.bonhy, 3);
   assert.equal(totals.types.hryndery, 0);
-  assert.equal(totals.landings.akrylovi, 2);
-  assert.equal(totals.landings.sklyani, 0);
-  assert.equal(Object.keys(totals.types).length, 6);
-  assert.equal(Object.keys(totals.landings).length, 8);
+  assert.equal(totals.landings["bonhy/akrylovi"], 2);
+  assert.equal(totals.landings["bonhy/sklyani"], 0);
+  assert.equal(totals.landings["trubky/sklyani"], 0);
+  assert.equal(Object.keys(totals.types).length, 7);
+  assert.equal(Object.keys(totals.landings).length, 10);
 });
 
 test("a rejected totals query counts nothing and says so once", async (t) => {
@@ -131,7 +132,7 @@ test("a rejected totals query counts nothing and says so once", async (t) => {
       ...Object.values(EMPTY_BONG_TOTALS.types),
       ...Object.values(EMPTY_BONG_TOTALS.landings)
     ],
-    Array(14).fill(0)
+    Array(17).fill(0)
   );
   assert.equal(warn.mock.callCount(), 1);
   assert.match(
@@ -201,7 +202,7 @@ test("the shared empty totals cannot be changed", () => {
 
 test("an incomplete totals answer is not read as zero", async () => {
   const { loadBongTotals } = loadTotals(async () => ({
-    data: { ...totalsAnswer(), l7: null }
+    data: { ...totalsAnswer(), l9: null }
   }));
   await assert.rejects(loadBongTotals("uk"), /incomplete/);
 });
@@ -210,7 +211,12 @@ test("landing chips list only landings with products, by group", async () => {
   const { landingChipGroups } = loadSource("lib/bongNav.ts");
   const groups = await landingChipGroups("uk", "bonhy", {
     types: {},
-    landings: { "do-20-sm": 1, sklyani: 4, akrylovi: 0 }
+    landings: {
+      "bonhy/do-20-sm": 1,
+      "bonhy/sklyani": 4,
+      "bonhy/akrylovi": 0,
+      "trubky/sklyani": 3
+    }
   });
   const names = messages.uk.Bong.Types.bonhy.Landings;
   assert.deepEqual(groups, [
@@ -243,7 +249,11 @@ test("landing chips keep the registry order inside a group", async () => {
   const { landingChipGroups } = loadSource("lib/bongNav.ts");
   const [material] = await landingChipGroups("ru", "bonhy", {
     types: {},
-    landings: { keramichni: 1, sklyani: 1, akrylovi: 1 }
+    landings: {
+      "bonhy/keramichni": 1,
+      "bonhy/sklyani": 1,
+      "bonhy/akrylovi": 1
+    }
   });
   assert.deepEqual(
     material.items.map(({ slug, href }) => [slug, href]),
@@ -267,7 +277,7 @@ test("a landing without a name message gets no chip", async () => {
   assert.deepEqual(
     await landingChipGroups("uk", "bonhy", {
       types: {},
-      landings: { sklyani: 4 }
+      landings: { "bonhy/sklyani": 4 }
     }),
     []
   );
@@ -283,43 +293,68 @@ test("there are no chips without products or landings", async () => {
   assert.deepEqual(
     await landingChipGroups("uk", "hryndery", {
       types: {},
-      landings: { sklyani: 4 }
+      landings: { "bonhy/sklyani": 4, "hryndery/sklyani": 4 }
     }),
     []
   );
 });
 
-test("type tiles show only types with products and their count", async () => {
-  const { bongTypeTiles } = loadSource("lib/bongNav.ts");
+test("pipe landing chips count only pipe landings", async () => {
+  const { landingChipGroups } = loadSource("lib/bongNav.ts");
+  const names = messages.ru.Bong.Types.trubky.Landings;
   assert.deepEqual(
-    await bongTypeTiles("ru", {
-      types: { bonhy: 2, hryndery: 0 },
-      landings: {}
+    await landingChipGroups("ru", "trubky", {
+      types: {},
+      landings: {
+        "bonhy/sklyani": 4,
+        "trubky/sklyani": 0,
+        "trubky/derevyani": 2
+      }
     }),
     [
       {
-        slug: "bonhy",
-        name: messages.ru.Breadcrumb.bonhy,
-        href: "/ru/bong/bonhy",
-        countText: "2 товара"
+        group: "material",
+        label: messages.ru.Bong.LandingGroups.material,
+        items: [
+          {
+            slug: "derevyani",
+            name: names.derevyani.name,
+            href: "/ru/bong/trubky/derevyani"
+          }
+        ]
       }
-    ]
-  );
-  const tiles = await bongTypeTiles("uk", {
-    types: { "papir-ta-konusy": 5, trubky: 1 },
-    landings: {}
-  });
-  assert.deepEqual(
-    tiles.map(({ slug, countText }) => [slug, countText]),
-    [
-      ["trubky", "1 товар"],
-      ["papir-ta-konusy", "5 товарів"]
     ]
   );
 });
 
+test("the chips label is the type's own when it has one", async () => {
+  const { landingChipsLabel } = loadSource("lib/bongNav.ts");
+  assert.equal(
+    await landingChipsLabel("uk", "trubky"),
+    messages.uk.Bong.Types.trubky.landingsLabel
+  );
+  assert.equal(
+    await landingChipsLabel("ru", "bonhy"),
+    messages.ru.Bong.landingsLabel
+  );
+});
+
+test("hub types keep the section order and drop types without a route", () => {
+  const { bongHubTypes } = loadSource("lib/bongNav.ts");
+  const type = (slugType) => ({ id: slugType, attributes: { slugType } });
+  assert.deepEqual(
+    bongHubTypes([
+      type("papir-ta-konusy"),
+      type("chasha"),
+      type("bonhy"),
+      type("trubky")
+    ]).map(({ attributes }) => attributes.slugType),
+    ["bonhy", "trubky", "papir-ta-konusy"]
+  );
+  assert.deepEqual(bongHubTypes([]), []);
+});
+
 const CHIPS = "componets/molecules/LandingChips/index.tsx";
-const TILES = "componets/molecules/BongTypeTiles/index.tsx";
 
 test("landing chips are plain server-rendered links", () => {
   const { LandingChips } = loadSource(CHIPS);
@@ -343,37 +378,11 @@ test("landing chips are plain server-rendered links", () => {
   assert.equal(LandingChips({ label: "Landings", groups: [] }), null);
 });
 
-test("type tiles are plain server-rendered links", () => {
-  const { BongTypeTiles } = loadSource(TILES);
-  const html = renderToStaticMarkup(
-    BongTypeTiles({
-      label: "Types",
-      tiles: [
-        {
-          slug: "bonhy",
-          name: "Bongs",
-          href: "/uk/bong/bonhy",
-          countText: "2 items"
-        }
-      ]
-    })
+test("landing chips add no client code", () => {
+  assert.doesNotMatch(
+    readFileSync(resolve(src, CHIPS), "utf8"),
+    /use client|useState|useEffect|next\/link|@\/utils\/navigation/
   );
-  assert.match(html, /^<nav aria-label="Types"/);
-  assert.match(html, /<a href="\/uk\/bong\/bonhy"/);
-  assert.match(html, /Bongs/);
-  assert.match(html, /2 items/);
-  assert.equal(BongTypeTiles({ label: "Types", tiles: [] }), null);
-});
-
-test("chips and tiles add no client code", () => {
-  for (const path of [CHIPS, TILES]) {
-    const source = readFileSync(resolve(src, path), "utf8");
-    assert.doesNotMatch(
-      source,
-      /use client|useState|useEffect|next\/link|@\/utils\/navigation/,
-      path
-    );
-  }
 });
 
 test("FAQ structured data carries the answers as plain text", () => {

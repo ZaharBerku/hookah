@@ -734,7 +734,7 @@ export interface ApiBongBong extends Struct.CollectionTypeSchema {
           localized: true;
         };
       }>;
-    parts: Schema.Attribute.Enumeration<['p2', 'p3', 'p4']> &
+    parts: Schema.Attribute.Enumeration<['p2', 'p3', 'p4', 'p5']> &
       Schema.Attribute.SetPluginOptions<{
         i18n: {
           localized: false;

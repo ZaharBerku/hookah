@@ -3,12 +3,12 @@ import { ArticleCard } from "@/componets/molecules/ArticleCard";
 import { Breadcrumb } from "@/componets/molecules/Breadcrumb";
 import { ProductList } from "@/componets/organisms/ProductList";
 import { getTranslations } from "next-intl/server";
-import Link from "next/link";
 
 import { cmsImageSources } from "@/utils/helpers/cmsImage";
 import { formatArticleDate } from "@/utils/helpers/formatArticleDate";
 import { IMAGE_SIZES } from "@/utils/imageSizes";
 import { articleMarkdownToHtml } from "@/utils/markdown";
+import Link from "@/utils/navigation/link";
 import { articleBrandLinks } from "@/utils/seo/articleBrandLinks";
 import { getBreadcrumbProps } from "@/utils/seo/breadcrumbs";
 import type {

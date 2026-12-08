@@ -1,14 +1,18 @@
 import Script from "next/script";
 import { useEffect } from "react";
 
-import { getGoogleTag, measurementId } from "@/lib/googleTag";
+import {
+  getGoogleTag,
+  isGoogleTagEnabled,
+  measurementId
+} from "@/lib/googleTag";
 
 const GoogleAnalytics = () => {
   useEffect(() => {
     getGoogleTag();
   }, []);
 
-  if (!measurementId) return null;
+  if (!isGoogleTagEnabled()) return null;
   return (
     <Script
       strategy="lazyOnload"

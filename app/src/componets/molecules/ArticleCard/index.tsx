@@ -1,9 +1,9 @@
 import { PreloadCmsImage } from "@/componets/atoms/PreloadCmsImage";
-import Link from "next/link";
 
 import { cmsImageSources } from "@/utils/helpers/cmsImage";
 import { formatArticleDate } from "@/utils/helpers/formatArticleDate";
 import { IMAGE_SIZES } from "@/utils/imageSizes";
+import Link from "@/utils/navigation/link";
 import type {
   ArticleCard as ArticleCardData,
   ArticleLocale

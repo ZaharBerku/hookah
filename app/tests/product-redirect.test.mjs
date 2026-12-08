@@ -916,10 +916,11 @@ test("middleware redirects before the locale handling", async (t) => {
   t.after(() => {
     globalThis.fetch = originalFetch;
   });
+  const localeResponse = new Response("locale response");
   const middleware = createLoader({
     "next-intl/middleware": {
       __esModule: true,
-      default: () => () => "locale response"
+      default: () => () => localeResponse
     },
     "@/utils/navigation": {}
   })(join(src, "middleware.ts")).default;
@@ -927,7 +928,7 @@ test("middleware redirects before the locale handling", async (t) => {
   const misspelled = await middleware(
     new NextRequest("https://store.example/uk/cola/kokosove/crown/600-coco")
   );
-  assert.equal(misspelled, "locale response");
+  assert.equal(misspelled, localeResponse);
   const moved = await middleware(
     new NextRequest("https://store.example/uk/coal/x/crown/600-coco")
   );
@@ -940,6 +941,6 @@ test("middleware redirects before the locale handling", async (t) => {
     await middleware(
       new NextRequest("https://store.example/uk/coal/kokosove/crown/600-coco")
     ),
-    "locale response"
+    localeResponse
   );
 });

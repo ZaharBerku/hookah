@@ -6,7 +6,7 @@ import { FC, MouseEvent } from "react";
 import toast from "react-hot-toast";
 
 import { useStores } from "@/hooks";
-import { changeCartQuantity } from "@/lib/cartAnalytics";
+import { changeCartQuantity, itemVariantOf } from "@/lib/cartAnalytics";
 import type { AddSurface } from "@/lib/storefrontAnalytics";
 import { isInStock } from "@/utils/helpers";
 import { modalNames } from "@/utils/variables";
@@ -47,7 +47,8 @@ const BuyButton: FC<BuyButtonProps> = ({
             price: data.price,
             odId: data.odId,
             name: data.name,
-            numberOf: data.numberOf
+            numberOf: data.numberOf,
+            itemVariant: itemVariantOf(data)
           }
         }),
       addSurface ?? listSurface(),

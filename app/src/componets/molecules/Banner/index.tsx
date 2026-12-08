@@ -2,9 +2,9 @@
 
 import { Button, Icon, Wrapper } from "@/componets/atoms";
 import { observer } from "mobx-react";
-import Link from "next/link";
 
 import { useStores } from "@/hooks/index";
+import Link from "@/utils/navigation/link";
 
 const Banner = observer(() => {
   const { banner } = useStores();

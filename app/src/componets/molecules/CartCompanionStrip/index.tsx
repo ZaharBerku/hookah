@@ -3,7 +3,6 @@
 import clsx from "clsx";
 import { observer } from "mobx-react-lite";
 import { useLocale, useTranslations } from "next-intl";
-import Link from "next/link";
 import { MouseEvent, useEffect, useId, useRef, useState } from "react";
 
 import { useMediaQuery, useStores } from "@/hooks";
@@ -15,6 +14,7 @@ import {
 import { fetchStripItems, pickStripItems } from "@/lib/cartStrip";
 import type { Companion } from "@/lib/companionProducts";
 import { calculeteAmountWithDiscount } from "@/utils/helpers/calculeteAmountWithDiscount";
+import Link from "@/utils/navigation/link";
 
 const ADDED_MS = 1500;
 const SCROLLS_QUERY = "(max-width: 767px)";

@@ -37,8 +37,13 @@ const BLOG_PAGES = [
   "app/[locale]/blog/[slug]/page.tsx"
 ];
 const ON_DEMAND_PAGES = [...PRODUCT_PAGES, ...INFO_PAGES, ...BLOG_PAGES];
-const ON_DEMAND_ROUTES = ON_DEMAND_PAGES.map((page) =>
-  page.replace(/^app/, "").replace(/\/page\.tsx$/, "")
+const CACHED_LISTING_PREFIX = "app/[locale]/cached-listing/";
+const CACHED_LISTING_PAGES = localePages.filter((page) =>
+  page.startsWith(CACHED_LISTING_PREFIX)
+);
+const routeOf = (page) => page.replace(/^app/, "").replace(/\/page\.tsx$/, "");
+const ON_DEMAND_ROUTES = [...ON_DEMAND_PAGES, ...CACHED_LISTING_PAGES].map(
+  routeOf
 );
 
 const stubModule = new Proxy(() => {}, {
@@ -54,7 +59,10 @@ test("every locale page except home and on-demand static pages renders per reque
   assert.ok(localePages.includes(HOME_PAGE));
   assert.ok(localePages.length > 10);
   const perRequest = localePages.filter(
-    (file) => file !== HOME_PAGE && !ON_DEMAND_PAGES.includes(file)
+    (file) =>
+      file !== HOME_PAGE &&
+      !ON_DEMAND_PAGES.includes(file) &&
+      !CACHED_LISTING_PAGES.includes(file)
   );
   for (const page of perRequest) {
     assert.equal(
@@ -84,6 +92,60 @@ test("product, info and blog pages are generated on first request and kept until
     assert.equal(page.revalidate, false, file);
     assert.equal(page.dynamicParams, undefined, file);
     assert.deepEqual(await page.generateStaticParams(), [], file);
+  }
+});
+
+const LISTING_CATEGORIES =
+  /^app\/\[locale\]\/(hookah|tobacco|coal|accessory|bong)(\/|$)/;
+const { CACHED_LISTING_ROUTES } = createLoader({})(
+  join(src, "lib/cachedListing.ts")
+);
+
+test("every category, type, brand and landing listing has a static copy for its clean URL", () => {
+  const listings = localePages
+    .filter(
+      (page) => LISTING_CATEGORIES.test(page) && !PRODUCT_PAGES.includes(page)
+    )
+    .map((page) => routeOf(page).replace(/^\/\[locale\]\//, ""))
+    .sort();
+  assert.ok(listings.length > 0);
+  assert.deepEqual([...CACHED_LISTING_ROUTES].sort(), listings);
+  assert.deepEqual(
+    CACHED_LISTING_PAGES.map((page) =>
+      routeOf(page).replace(/^\/\[locale\]\/cached-listing\//, "")
+    ).sort(),
+    listings
+  );
+});
+
+test("static listing copies render the listing page and are kept until an on-demand refresh", async () => {
+  for (const file of CACHED_LISTING_PAGES) {
+    const route = file
+      .slice(CACHED_LISTING_PREFIX.length)
+      .replace(/\/page\.tsx$/, "");
+    const original = `app/[locale]/${route}/page.tsx`;
+    const source = readFileSync(join(src, file), "utf8");
+    assert.match(
+      source,
+      new RegExp(
+        `from "@/app/\\[locale\\]/${route.replace(/[[\]]/g, "\\$&")}/page";`
+      ),
+      file
+    );
+    assert.match(source, /export default cachedListingPage\(Page\);/, file);
+    assert.match(
+      source,
+      /export const generateMetadata = cachedListingMetadata\(pageMetadata\);/,
+      file
+    );
+    const page = loadPage(join(src, file));
+    assert.equal(page.dynamic, "force-static", file);
+    assert.equal(page.revalidate, false, file);
+    assert.equal(page.dynamicParams, undefined, file);
+    assert.deepEqual(await page.generateStaticParams(), [], file);
+    const dynamicPage = loadPage(join(src, original));
+    assert.equal(dynamicPage.dynamic, "force-dynamic", original);
+    assert.equal(page.maxDuration, dynamicPage.maxDuration, file);
   }
 });
 
@@ -231,6 +293,7 @@ const load = createLoader({
   "@/assets/logo-with-name.svg?url": wordmark,
   "@/assets/logo-with-name-black.svg?url": blackWordmark,
   "@/assets/logo.svg?url": icon,
+  "next-intl": { useLocale: () => "uk" },
   "@/utils/navigation": {
     Link: ({ children, href, className }) =>
       React.createElement("a", { href, className }, children)

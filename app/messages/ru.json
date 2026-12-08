@@ -647,12 +647,6 @@
       ]
     },
     "title": "Кальяны для дома",
-    "landingsLabel": "Подборки кальянов",
-    "LandingGroups": {
-      "price": "Цена",
-      "material": "Материал",
-      "city": "Доставка"
-    },
     "Landings": {
       "kalyany-do-1500-hrn": {
         "name": "До 1500 грн",

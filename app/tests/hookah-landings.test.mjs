@@ -24,7 +24,7 @@ const messages = Object.fromEntries(
 const loadSource = (path, stubs = {}) =>
   createLoader(stubs)(resolve(src, path));
 
-const { HOOKAH_LANDINGS, HOOKAH_LANDING_GROUPS, hookahLandingOf } = loadSource(
+const { HOOKAH_LANDINGS, hookahLandingOf } = loadSource(
   "utils/catalog/hookahLandings.ts"
 );
 const SLUGS = HOOKAH_LANDINGS.map(({ slug }) => slug);
@@ -37,20 +37,15 @@ const STAINLESS = {
   value: "stainless-steel"
 };
 
-test("the registry lists five hookah landings in group order", () => {
-  assert.deepEqual([...HOOKAH_LANDING_GROUPS], ["price", "material", "city"]);
+test("the registry lists five hookah landings", () => {
   assert.deepEqual(
-    HOOKAH_LANDINGS.map(({ slug, group, filter }) => [slug, group, filter]),
+    HOOKAH_LANDINGS.map(({ slug, filter }) => [slug, filter]),
     [
-      ["kalyany-do-1500-hrn", "price", UP_TO_1500],
-      [
-        "kalyany-do-3000-hrn",
-        "price",
-        { field: "price", operator: "lte", value: 3000 }
-      ],
-      ["nerzhaviyucha-stal", "material", STAINLESS],
-      ["kyiv", "city", null],
-      ["kharkiv", "city", null]
+      ["kalyany-do-1500-hrn", UP_TO_1500],
+      ["kalyany-do-3000-hrn", { field: "price", operator: "lte", value: 3000 }],
+      ["nerzhaviyucha-stal", STAINLESS],
+      ["kyiv", null],
+      ["kharkiv", null]
     ]
   );
   assert.equal(new Set(SLUGS).size, SLUGS.length);
@@ -191,12 +186,6 @@ test("landing messages exist only for a registered hookah landing", () => {
       assert.equal(typeof entry.Metadata.description, "string");
       assert.ok(entry.faq.length >= 1, slug);
     }
-    for (const label of HOOKAH_LANDING_GROUPS) {
-      assert.equal(
-        typeof messages[locale].Hookah.LandingGroups[label],
-        "string"
-      );
-    }
   }
   for (const slug of ["unknown", "toString", "__proto__"]) {
     assert.equal(getHookahLandingMessages(messages.uk, slug), undefined);
@@ -237,7 +226,6 @@ const SectionFAQ = () => null;
 const SectionText = () => null;
 const SectionArticles = () => null;
 const ProductsPage = () => null;
-const LandingChips = () => null;
 
 const connection = (total) => ({
   data: [],
@@ -504,11 +492,10 @@ for (const locale of LOCALES) {
     }
   });
 
-  test(`/hookah links every landing with a server-rendered anchor in ${locale}`, async () => {
+  test(`/hookah links every landing from its text in ${locale}`, async () => {
     const page = createLoader({
       "@/componets/molecules/Head": { Head },
       "@/componets/molecules/Breadcrumb": { Breadcrumb },
-      "@/componets/molecules/LandingChips": { LandingChips },
       "@/componets/organisms/SectionFAQ": { SectionFAQ },
       "@/componets/organisms/SectionText": { SectionText },
       "@/componets/organisms/SectionArticles": { SectionArticles },
@@ -527,32 +514,13 @@ for (const locale of LOCALES) {
       sections: Hookah.Main.sections,
       locale
     });
-    const { beforeList } = find(tree, ProductsPage).props;
-    assert.equal(beforeList.type, LandingChips);
-    assert.equal(beforeList.props.label, Hookah.landingsLabel);
-    const { groups } = beforeList.props;
-    assert.deepEqual(
-      groups.map(({ group, label }) => [group, label]),
-      HOOKAH_LANDING_GROUPS.map((group) => [group, Hookah.LandingGroups[group]])
-    );
-    assert.deepEqual(
-      groups.flatMap(({ items }) => items.map(({ href }) => href)),
-      SLUGS.map((slug) => `/${locale}/hookah/${slug}`)
-    );
-
-    const real = createLoader({})(
-      resolve(src, "componets/molecules/LandingChips/index.tsx")
-    );
-    const markup = renderToStaticMarkup(
-      createElement(real.LandingChips, beforeList.props)
-    );
+    assert.equal(find(tree, ProductsPage).props.beforeList, undefined);
+    const text = [
+      ...Hookah.Main.sections.flatMap(({ paragraphs }) => paragraphs),
+      ...Hookah.Main.faq.map(({ subtitle }) => subtitle)
+    ].join(" ");
     for (const slug of SLUGS) {
-      assert.match(
-        markup,
-        new RegExp(
-          `<a href="/${locale}/hookah/${slug}"[^>]*>${Hookah.Landings[slug].name}</a>`
-        )
-      );
+      assert.ok(text.includes(`](/${locale}/hookah/${slug})`), slug);
     }
   });
 }

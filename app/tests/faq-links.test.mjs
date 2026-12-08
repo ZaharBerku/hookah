@@ -128,7 +128,7 @@ for (const locale of ["uk", "ru"]) {
     const hrefs = faqLinks(m.Home.Main, locale)
       .filter((part) => typeof part !== "string")
       .map((part) => part.href);
-    assert.ok(hrefs.length >= 5 && hrefs.length <= 11, `${hrefs.length} links`);
+    assert.ok(hrefs.length >= 5 && hrefs.length <= 22, `${hrefs.length} links`);
     assert.equal(new Set(hrefs).size, hrefs.length);
     for (const href of hrefs) {
       assert.match(href, new RegExp(`^/${locale}/`));

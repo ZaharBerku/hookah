@@ -1,3 +1,4 @@
+import { SITE_NAME } from "./openGraph";
 import {
   merchantReturnPolicyJsonLd,
   shippingServiceJsonLd
@@ -19,7 +20,7 @@ export const JsonLd = ({ data }: { data?: object | null }) =>
 const PHONE = "+380636165809";
 
 export const STORE_ID = `${SITE_URL}/#store`;
-export const STORE_NAME = "Hookah Store";
+export const STORE_NAME = SITE_NAME;
 
 const organizationJsonLd = (description: string, locale: string) => ({
   "@type": "OnlineStore",

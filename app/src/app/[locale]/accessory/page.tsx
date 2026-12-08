@@ -16,6 +16,7 @@ import { getLocale } from "@/utils/helpers";
 import { locales } from "@/utils/navigation";
 import { buildAlternates } from "@/utils/seo/alternates";
 import { getBreadcrumbProps } from "@/utils/seo/breadcrumbs";
+import { SITE_NAME } from "@/utils/seo/openGraph";
 import { Category } from "@/utils/types";
 
 export const dynamic = "force-dynamic";
@@ -90,7 +91,7 @@ export async function generateMetadata({
     openGraph: {
       title,
       description,
-      siteName: t("title"),
+      siteName: SITE_NAME,
       images: [
         {
           url: "https://strapi-hookah-images.s3.us-east-1.amazonaws.com/logo_b8a1bc1da6.png",

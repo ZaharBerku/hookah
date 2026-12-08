@@ -18,6 +18,7 @@ import { subtypeChips } from "@/lib/subtypes";
 import { checkImageFormat, getLocale } from "@/utils/helpers";
 import { buildAlternates } from "@/utils/seo/alternates";
 import { getBreadcrumbProps } from "@/utils/seo/breadcrumbs";
+import { SITE_NAME } from "@/utils/seo/openGraph";
 import { Category } from "@/utils/types";
 
 export const dynamic = "force-dynamic";
@@ -134,7 +135,7 @@ export async function generateMetadata({
     openGraph: {
       title,
       description,
-      siteName: t(`${params.type}.Metadata.title`),
+      siteName: SITE_NAME,
       type: "website",
       images: [
         {

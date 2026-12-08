@@ -7,7 +7,7 @@ import type {
 
 import { articleAlternates } from "./articleAlternates";
 import { SITE_URL, STORE_ID, STORE_NAME } from "./jsonLd";
-import { SITE_OPEN_GRAPH_IMAGES } from "./openGraph";
+import { SITE_OPEN_GRAPH_IMAGE_URL } from "./openGraph";
 
 const STORE = {
   "@type": "OnlineStore",
@@ -29,7 +29,7 @@ export const articleJsonLd = (locale: ArticleLocale, article: Article) => {
     "@type": "BlogPosting",
     headline: article.title,
     description: article.metaDescription,
-    image: cover ? replaceS3WithCDN(cover) : SITE_OPEN_GRAPH_IMAGES[1].url,
+    image: cover ? replaceS3WithCDN(cover) : SITE_OPEN_GRAPH_IMAGE_URL,
     datePublished: article.publishedOn,
     dateModified: article.updatedAt,
     inLanguage: locale,

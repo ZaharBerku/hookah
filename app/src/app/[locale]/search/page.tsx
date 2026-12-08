@@ -12,22 +12,24 @@ export default async function Search({
   searchParams,
   params
 }: {
-  searchParams: { seach: string };
+  searchParams: { search?: string; seach?: string };
   params: { locale: "uk" | "ru" };
 }) {
   const t = await getTranslations({
     locale: params.locale,
     namespace: "SearchPage"
   });
+  // Support both 'search' (new) and 'seach' (legacy) parameters
+  const query = searchParams.search || searchParams.seach || "";
   return (
     <>
       <Breadcrumb
         {...await getBreadcrumbProps(params.locale, [{ slug: "search" }])}
       />
       <SearchPage
-        key={searchParams.seach}
-        value={searchParams.seach}
-        label={`${t("title")} - ${searchParams.seach}`}
+        key={query}
+        value={query}
+        label={`${t("title")} - ${query}`}
         emptyMessage={t("empty")}
         errorMessage={t("unavailable")}
       />

@@ -31,7 +31,7 @@ const MainSearch = () => {
     event.preventDefault();
     if (value) {
       trackSearch(value);
-      const query = new URLSearchParams({ seach: value }).toString();
+      const query = new URLSearchParams({ search: value }).toString();
       router.push(`/search?${query}`);
       setValue("");
       setOpen(false);

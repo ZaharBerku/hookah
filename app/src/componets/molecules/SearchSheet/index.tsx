@@ -68,7 +68,7 @@ const SearchSheet = () => {
     if (!query) return;
     trackSearch(query);
     remember(query);
-    router.push(`/search?${new URLSearchParams({ seach: query })}`);
+    router.push(`/search?${new URLSearchParams({ search: query })}`);
     close();
   };
 

@@ -1,4 +1,5 @@
 import { Breadcrumb } from "@/componets/molecules/Breadcrumb";
+import { CityLinks } from "@/componets/molecules/CityLinks";
 import { Head } from "@/componets/molecules/Head";
 import { SectionArticles } from "@/componets/organisms/SectionArticles";
 import { SectionFAQ } from "@/componets/organisms/SectionFAQ";
@@ -11,6 +12,7 @@ import { GET_ALL_BRANDS_QUERY } from "@/query/brand";
 import { getTranslations } from "next-intl/server";
 
 import { categoryMetadataText } from "@/lib/categoryPrice";
+import { landingCityLinks } from "@/lib/landingCityLinks";
 import { listPageText } from "@/lib/listPageText";
 import {
   type ListSearchParams,
@@ -89,7 +91,12 @@ export default async function Hookah({
       <SectionText
         sections={tFAQ.raw("sections") as TextSection[]}
         locale={locale}
-      />
+      >
+        <CityLinks
+          label={tFAQ("cityLinks")}
+          links={await landingCityLinks(locale, "hookah")}
+        />
+      </SectionText>
       <SectionFAQ nameTranslations={"Hookah.Main"} params={params} />
     </>
   );

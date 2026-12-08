@@ -1,15 +1,13 @@
 import type { NextRequest } from "next/server";
 
+import { CATALOG_LANDINGS, landingPath } from "@/utils/catalog/catalogLandings";
+
 export const CACHED_LISTING_SEGMENT = "cached-listing";
 
-export const CACHED_LISTING_ROUTES = [
+export const CACHED_LISTING_ROUTES: readonly string[] = [
   "hookah",
   "hookah/[brand]",
-  "hookah/kalyany-do-1500-hrn",
-  "hookah/kalyany-do-3000-hrn",
-  "hookah/kharkiv",
-  "hookah/kyiv",
-  "hookah/nerzhaviyucha-stal",
+  ...CATALOG_LANDINGS.map(landingPath),
   "tobacco",
   "tobacco/[brand]",
   "coal",
@@ -35,7 +33,7 @@ export const CACHED_LISTING_ROUTES = [
   "bong/[type]/sylikonovi",
   "bong/[type]/vid-36-sm",
   "bong/[type]/z-perkolyatorom"
-] as const;
+];
 
 const LOCALES = ["uk", "ru"];
 const ROUTES = CACHED_LISTING_ROUTES.map((route) => route.split("/"));

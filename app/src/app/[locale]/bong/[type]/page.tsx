@@ -1,7 +1,9 @@
 import { Breadcrumb } from "@/componets/molecules/Breadcrumb";
+import { CityLinks } from "@/componets/molecules/CityLinks";
 import { Head } from "@/componets/molecules/Head";
 import { LandingChips } from "@/componets/molecules/LandingChips";
 import { SectionFAQ } from "@/componets/organisms/SectionFAQ";
+import { SectionText } from "@/componets/organisms/SectionText";
 import { ProductsPage } from "@/componets/pages/ProductsPage";
 import { GET_BRANDS_BY_TYPE_SLUG_QUERY } from "@/query/brand";
 import { GET_TYPES_BY_SLUG_QUERY } from "@/query/type";
@@ -9,6 +11,7 @@ import { getTranslations } from "next-intl/server";
 
 import { landingChipGroups } from "@/lib/bongNav";
 import { bongTotalsOrEmpty } from "@/lib/bongTotals";
+import { listingCityLinks } from "@/lib/landingCityLinks";
 import { listPageHeading, listPageText } from "@/lib/listPageText";
 import { listingFilterMissing } from "@/lib/listingFilter";
 import { getListingRobots } from "@/lib/listingRobots";
@@ -67,6 +70,10 @@ export default async function BongType({
       listingFilterMissing({ locale, page, type: params.type, searchParams })
     ]);
   const brands = data.brands.data;
+  const cityLinks = await listingCityLinks(locale, {
+    category: Category.BONG,
+    type: params.type
+  });
 
   return (
     <>
@@ -95,6 +102,11 @@ export default async function BongType({
           ) : undefined
         }
       />
+      {cityLinks && (
+        <SectionText sections={cityLinks.sections} locale={locale}>
+          <CityLinks label={cityLinks.label} links={cityLinks.links} />
+        </SectionText>
+      )}
       <SectionFAQ
         nameTranslations={`Bong.Types.${params.type}`}
         params={params}

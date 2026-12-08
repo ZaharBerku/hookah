@@ -1,6 +1,6 @@
 import { TextLinks } from "@/componets/atoms/TextLinks";
 import { Typography } from "@/componets/atoms/Typography";
-import { FC } from "react";
+import { FC, ReactNode } from "react";
 
 export interface TextSection {
   title: string;
@@ -10,9 +10,10 @@ export interface TextSection {
 interface SectionTextProps {
   sections?: TextSection[] | null;
   locale: "uk" | "ru";
+  children?: ReactNode;
 }
 
-const SectionText: FC<SectionTextProps> = ({ sections, locale }) => {
+const SectionText: FC<SectionTextProps> = ({ sections, locale, children }) => {
   if (!sections?.length) return null;
   return (
     <section className="flex flex-col w-full max-w-4xl gap-10 mt-24 mx-auto">
@@ -34,6 +35,7 @@ const SectionText: FC<SectionTextProps> = ({ sections, locale }) => {
           ))}
         </div>
       ))}
+      {children}
     </section>
   );
 };

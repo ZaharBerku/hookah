@@ -1,6 +1,5 @@
 import { landingOf } from "./bong";
 import type { ListingNamespace } from "./categories";
-import { hookahLandingOf } from "./hookahLandings";
 import { isSubtypeOf } from "./subtypes";
 
 type MessageObject = Record<string, unknown>;
@@ -46,13 +45,6 @@ export function getLandingMessages(
   if (!landingOf(type, slug)) return;
   const typeEntry = getListingTypeMessages(messages, "Bong", type);
   const entry = messageObject(messageObject(typeEntry?.Landings)?.[slug]);
-  if (typeof entry?.title === "string") return entry;
-}
-
-export function getHookahLandingMessages(messages: unknown, slug: string) {
-  if (!hookahLandingOf(slug)) return;
-  const hookah = messageObject(messageObject(messages)?.Hookah);
-  const entry = messageObject(messageObject(hookah?.Landings)?.[slug]);
   if (typeof entry?.title === "string") return entry;
 }
 

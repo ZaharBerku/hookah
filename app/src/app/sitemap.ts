@@ -2,16 +2,17 @@ import { MetadataRoute } from "next";
 
 import { fetchBongTotals } from "@/lib/bongTotals";
 import { fetchSitemapProducts } from "@/lib/catalogProducts";
-import { fetchHookahLandingTotals } from "@/lib/hookahTotals";
+import { fetchLandingTotals } from "@/lib/landingTotals";
 import { readSitemap } from "@/lib/sitemapSnapshot";
 import { withReadDeadline } from "@/lib/withTimeout";
+import { hasLandingSection } from "@/utils/catalog/catalogLandings";
 import { loadArticleSitemap } from "@/utils/seo/articleSitemap";
 import { INFO_PAGES } from "@/utils/seo/infoPages";
 import { getProductPath } from "@/utils/seo/productPath";
 import { buildLastmodIndex, listingEntry } from "@/utils/seo/sitemapLastmod";
 
 import sitemapBrands from "./sitemapBrands";
-import sitemapHookahLandings from "./sitemapHookahLandings";
+import sitemapCatalogLandings from "./sitemapCatalogLandings";
 import sitemapLandings from "./sitemapLandings";
 import sitemapProducts from "./sitemapProducts";
 import sitemapTypes from "./sitemapTypes";
@@ -52,10 +53,10 @@ const generateSitemap = async (): Promise<MetadataRoute.Sitemap> => {
     ({ attributes }) => getProductPath(attributes)?.[0] === "bong"
   );
   const categories = hasBongs ? [...CATEGORIES, "bong"] : CATEGORIES;
-  const hasHookahs = products.some(
-    ({ attributes }) => getProductPath(attributes)?.[0] === "hookah"
+  const hasLandings = products.some(({ attributes }) =>
+    hasLandingSection(getProductPath(attributes))
   );
-  const [bongTotals, hookahTotals] = await withReadDeadline(
+  const [bongTotals, landingTotals] = await withReadDeadline(
     (signal) =>
       Promise.all([
         hasBongs
@@ -64,10 +65,10 @@ const generateSitemap = async (): Promise<MetadataRoute.Sitemap> => {
               fetchBongTotals("ru", signal)
             ])
           : undefined,
-        hasHookahs
+        hasLandings
           ? Promise.all([
-              fetchHookahLandingTotals("uk", signal),
-              fetchHookahLandingTotals("ru", signal)
+              fetchLandingTotals("uk", signal),
+              fetchLandingTotals("ru", signal)
             ])
           : undefined
       ]),
@@ -92,10 +93,10 @@ const generateSitemap = async (): Promise<MetadataRoute.Sitemap> => {
     ...(bongTotals
       ? sitemapLandings(index, { uk: bongTotals[0], ru: bongTotals[1] })
       : []),
-    ...(hookahTotals
-      ? sitemapHookahLandings(index, {
-          uk: hookahTotals[0],
-          ru: hookahTotals[1]
+    ...(landingTotals
+      ? sitemapCatalogLandings(index, {
+          uk: landingTotals[0],
+          ru: landingTotals[1]
         })
       : []),
     ...articles

@@ -1,12 +1,15 @@
 import { Breadcrumb } from "@/componets/molecules/Breadcrumb";
+import { CityLinks } from "@/componets/molecules/CityLinks";
 import { Head } from "@/componets/molecules/Head";
 import { SectionFAQ } from "@/componets/organisms/SectionFAQ";
+import { SectionText } from "@/componets/organisms/SectionText";
 import { BrandPage } from "@/componets/pages/BrandPage";
 import { GET_BRAND_BY_SLUG_QUERY } from "@/query/brand";
 import { getTranslations } from "next-intl/server";
 import { notFound } from "next/navigation";
 
 import { getBrandTexts } from "@/lib/brandTexts";
+import { listingCityLinks } from "@/lib/landingCityLinks";
 import { listPageText } from "@/lib/listPageText";
 import { getListingRobots } from "@/lib/listingRobots";
 import {
@@ -57,6 +60,10 @@ export default async function Brand({
     `Tobacco.Brands.${params.brand}`,
     brandName
   );
+  const cityLinks = await listingCityLinks(locale, {
+    category: Category.TOBACCO,
+    brandSlug: params.brand
+  });
   const mainEntity = brandTexts.faq.map(
     ({ title, subtitle }: { title: string; subtitle: string }) => ({
       "@type": "Question",
@@ -90,6 +97,11 @@ export default async function Brand({
         category={Category.TOBACCO}
         defaultPageFilter="/tobacco/*"
       />
+      {cityLinks && (
+        <SectionText sections={cityLinks.sections} locale={locale}>
+          <CityLinks label={cityLinks.label} links={cityLinks.links} />
+        </SectionText>
+      )}
       {brandTexts.hasFaq && (
         <SectionFAQ
           nameTranslations={`Tobacco.Brands.${params.brand}`}

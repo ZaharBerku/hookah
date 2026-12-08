@@ -167,6 +167,29 @@ const pairs = (items) =>
   );
 const sharedWith = (first, second) =>
   first.filter((item) => second.includes(item));
+const wordsOf = (text) =>
+  plain(text)
+    .toLowerCase()
+    .replace(/[’ʼ`]/g, "'")
+    .match(/[\p{L}\p{N}']+/gu) ?? [];
+const phrasesOf = (texts, size) =>
+  new Set(
+    texts.flatMap((text) => {
+      const words = wordsOf(text);
+      return words
+        .slice(0, Math.max(words.length - size + 1, 0))
+        .map((_, index) => words.slice(index, index + size).join(" "));
+    })
+  );
+const pageTexts = (entry) => [
+  entry.title ?? "",
+  ...(entry.Metadata ? [entry.Metadata.title, entry.Metadata.description] : []),
+  ...allSections(entry).flatMap(({ title, paragraphs }) => [
+    title,
+    ...paragraphs
+  ]),
+  ...entry.faq.flatMap(({ title, subtitle }) => [title, subtitle])
+];
 
 for (const locale of LOCALES) {
   const m = messages[locale];
@@ -290,6 +313,22 @@ for (const locale of LOCALES) {
           [],
           `${pair} ${key}`
         );
+    }
+  });
+
+  test(`city landings share no 6-word phrase with each other or another hookah page in ${locale}`, () => {
+    const pages = pagesOf(locale).map(({ key, entry }) => ({
+      key,
+      phrases: phrasesOf(pageTexts(entry), 6)
+    }));
+    for (const [first, second] of pairs(pages)) {
+      if (!CITY_SLUGS.includes(first.key) && !CITY_SLUGS.includes(second.key))
+        continue;
+      assert.deepEqual(
+        [...first.phrases].filter((phrase) => second.phrases.has(phrase)),
+        [],
+        `${first.key}/${second.key}`
+      );
     }
   });
 

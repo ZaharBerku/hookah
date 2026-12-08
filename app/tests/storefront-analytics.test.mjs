@@ -115,6 +115,14 @@ const openTab = ({
         react.createElement(GoogleAnalytics)
       );
       for (const effect of effects.splice(0)) effect();
+    },
+    mountClarity() {
+      const { ClarityAnalytics } = load(
+        resolve(src, "componets/molecules/ClarityAnalytics/index.tsx")
+      );
+      appRequire("react-dom/server").renderToStaticMarkup(
+        react.createElement(ClarityAnalytics)
+      );
     }
   };
 };
@@ -513,6 +521,33 @@ test("previews, localhost and deployment URLs never load the tag or queue events
   live.trackCommerceEvent("purchase", receipt);
   assert.equal(live.scripts.length, 1);
   assert.equal(live.events("purchase").length, 1);
+});
+
+test("Clarity loads only on the production storefront host", () => {
+  for (const options of [
+    { host: "localhost" },
+    { host: "hookah-git-feature-team.vercel.app" },
+    { host: "hookah-abc123-team.vercel.app" },
+    { env: { NEXT_PUBLIC_VERCEL_ENV: "preview" } },
+    { ssr: true }
+  ]) {
+    const tab = openTab(options);
+    tab.mountClarity();
+    assert.deepEqual(tab.scripts, [], JSON.stringify(options));
+  }
+  const live = openTab({
+    host: "www.hookahstore.com.ua",
+    env: {
+      NEXT_PUBLIC_VERCEL_ENV: "production",
+      NEXT_PUBLIC_CLARITY_ID: "clarity-test"
+    }
+  });
+  live.mountClarity();
+  assert.deepEqual(
+    live.scripts.map(({ id }) => id),
+    ["clarity-script"]
+  );
+  assert.match(live.scripts[0].children, /"clarity-test"/);
 });
 
 test("view_item keeps brand, category and variant and drops unknown fields", () => {

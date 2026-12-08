@@ -1,6 +1,7 @@
 import type { Companion } from "@/lib/companionProducts";
 import type { OrderReceipt, OrderReceiptItem } from "@/lib/orderReceipt";
 import {
+  type AnalyticsItem,
   trackCommerceEvent,
   trackPartList,
   type AddSurface,
@@ -18,7 +19,7 @@ export type CartFacts = {
   promocode?: unknown;
 };
 
-type Line = { item: OrderReceiptItem; total: number };
+type Line = { item: AnalyticsItem; total: number };
 
 const nonEmpty = (value: unknown): value is string =>
   typeof value === "string" && value.trim().length > 0;
@@ -264,11 +265,9 @@ function readReceipt(value: unknown): OrderReceipt | null {
     items.push({
       item_id: item.item_id,
       item_name: item.item_name,
-      ...(nonEmpty(item.item_brand) && { item_brand: item.item_brand }),
       ...(nonEmpty(item.item_category) && {
         item_category: item.item_category
       }),
-      ...(nonEmpty(item.item_variant) && { item_variant: item.item_variant }),
       price: item.price,
       quantity: item.quantity as number
     });

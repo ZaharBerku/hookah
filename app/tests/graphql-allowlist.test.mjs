@@ -31,7 +31,10 @@ test("the proxy accepts the Strapi 5 documents the browser sends", () => {
   ]) {
     const query = print(document);
     assert.match(query, /_connection\(/);
-    assert.equal(isAllowedGraphqlRequest(query, { locale: "uk" }), true);
+    assert.equal(
+      isAllowedGraphqlRequest(query, { locale: "uk", name: "Cola", limit: 10 }),
+      true
+    );
   }
 });
 
@@ -112,7 +115,8 @@ test("the proxy accepts the bong variants document and no edited copy of it", ()
 const VARIABLES = {
   GetProductsRange: { locale: "uk", start: 0, limit: 24 },
   ChangeProductLikes: { odId: 1, delta: 1 },
-  CheckPromocode: { name: "WELCOME" }
+  CheckPromocode: { name: "WELCOME" },
+  SearchProductsQuery: { locale: "uk", name: "Cola", limit: 10 }
 };
 const rejectedOf = (documents) =>
   Object.entries(documents)
@@ -176,4 +180,20 @@ test("a tab from the deployment before pack weights still sends the image fields
     isAllowedGraphqlRequest(range, { locale: "uk", start: 0, limit: 24 }),
     true
   );
+});
+
+test("header search may ask for at most one catalogue page of products", () => {
+  for (const query of [
+    print(schema.SEARCH_PRODUCTS_QUERY),
+    previousDocuments.SearchProductsQuery
+  ]) {
+    const allowed = (limit) =>
+      isAllowedGraphqlRequest(query, { locale: "uk", name: "Cola", limit });
+    assert.equal(allowed(10), true);
+    assert.equal(allowed(1), true);
+    assert.equal(allowed(24), true);
+    for (const limit of [0, -1, 25, 500, 10.5, "10", null, undefined]) {
+      assert.equal(allowed(limit), false, String(limit));
+    }
+  }
 });

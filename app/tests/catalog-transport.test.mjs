@@ -346,7 +346,7 @@ test("the browser proxy sends stored files without Strapi's bookkeeping fields",
       method: "POST",
       body: JSON.stringify({
         query: print(SEARCH_PRODUCTS_QUERY),
-        variables: { locale: "uk", name: "wing" }
+        variables: { locale: "uk", name: "wing", limit: 10 }
       })
     })
   );

@@ -58,6 +58,9 @@ const validateRange = (variables: Variables) =>
   isIntegerBetween(variables.start, 0, Number.MAX_SAFE_INTEGER) &&
   isIntegerBetween(variables.limit, 1, MAX_RANGE_LIMIT);
 
+const validateSearch = (variables: Variables) =>
+  isIntegerBetween(variables.limit, 1, MAX_RANGE_LIMIT);
+
 type AllowedOperation = {
   document: DocumentNode;
   validate?: (variables: Variables) => boolean;
@@ -72,7 +75,7 @@ const ALLOWED_OPERATIONS: AllowedOperation[] = [
   { document: GET_NEW_PRODUCTS_QUERY },
   { document: GET_DISCOUNT_PRODUCTS_QUERY },
   { document: GET_FILTER_QUERY },
-  { document: SEARCH_PRODUCTS_QUERY },
+  { document: SEARCH_PRODUCTS_QUERY, validate: validateSearch },
   { document: GET_ALL_PRODUCTS_BY_NAME_QUERY },
   {
     document: GET_PRODUCTS_BY_COMPOSITE_ID_QUERY,

@@ -6,6 +6,7 @@ import { loadNativeFormTransforms } from "./support/admin-form.mjs";
 import { SKIP_REASON, adminClient, createTestImage, startStrapi } from "./support/strapi.mjs";
 
 const require = createRequire(import.meta.url);
+const { versionImageUrl } = require("../src/media/image-version.js");
 const { productKind } = require("../src/companions/kind.js");
 const { transformDocument, handleInvisibleAttributes } = loadNativeFormTransforms();
 
@@ -159,7 +160,7 @@ describe("companion products on PostgreSQL", { skip: SKIP_REASON }, () => {
     assert.deepEqual(await names(shaft), ["Coal E"]);
     const [first, second] = (await query(source, "uk")).data.companionProducts;
     assert.deepEqual(first, {
-      name: "Tongs A", inStock: true, imageUrl: image.url, compositeId: a.compositeId,
+      name: "Tongs A", inStock: true, imageUrl: versionImageUrl(image.url, image.updatedAt), compositeId: a.compositeId,
       category: "accessory", brandSlug: "companion-brand", typeSlug: "kolbi", price: 100, discount: 0,
     });
     assert.equal(second.category, "tobacco");

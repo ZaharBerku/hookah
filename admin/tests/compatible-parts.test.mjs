@@ -3,6 +3,9 @@ import assert from "node:assert/strict";
 import { after, before, describe, test } from "node:test";
 import { loadNativeFormTransforms } from "./support/admin-form.mjs";
 import { SKIP_REASON, adminClient, createTestImage, startStrapi } from "./support/strapi.mjs";
+import { createRequire } from "node:module";
+
+const { versionImageUrl } = createRequire(import.meta.url)("../src/media/image-version.js");
 
 const PRODUCT = "api::product.product";
 const SET = "api::compatibility-set.compatibility-set";
@@ -1370,7 +1373,7 @@ describe("compatible parts on PostgreSQL", { skip: SKIP_REASON }, () => {
       assert.deepEqual(result.errors, undefined);
       assert.deepEqual(result.data.compatibleParts, [{
         name: locale === "uk" ? part.name : part.name + " RU",
-        fit: "32 mm", inStock: false, imageUrl: image.url, compositeId: part.compositeId,
+        fit: "32 mm", inStock: false, imageUrl: versionImageUrl(image.url, image.updatedAt), compositeId: part.compositeId,
         category: "hookah", brandSlug: brand.slug, typeSlug: null, price: 199.5, discount: 10,
       }]);
     }

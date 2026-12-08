@@ -30,7 +30,7 @@ async function readPublishedParts(strapi, sourceFilter, locale) {
     fields: ["name", "odId", "compositeId", "numberOf", "price", "discount"],
     populate: {
       ...routePopulate,
-      previewImage: { fields: ["url", "alternativeText", "formats"] },
+      previewImage: { fields: ["url", "alternativeText", "formats", "updatedAt"] },
     },
   });
   const seen = new Set();

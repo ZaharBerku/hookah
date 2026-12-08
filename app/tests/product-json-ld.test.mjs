@@ -140,20 +140,84 @@ test("non-returnable products publish a no-returns policy without a window", () 
   });
 });
 
-test("personal mouthpiece pages mark their products as non-returnable", () => {
-  const page = readFileSync(
-    resolve(
-      src,
-      "app/[locale]/accessory/[type]/[brand]/[accessoryId]/page.tsx"
-    ),
-    "utf8"
+const renderAccessoryJsonLd = async (type) => {
+  const locale = "uk";
+  const messages = JSON.parse(
+    readFileSync(resolve(src, "../messages", `${locale}.json`), "utf8")
   );
-  assert.match(
-    page,
-    /returnable: !NON_RETURNABLE_ACCESSORY_TYPES\.has\(path\[1\]\)/
+  const { createTranslator } = appRequire("next-intl");
+  const relation = (attributes) => ({ data: { attributes } });
+  const page = createLoader({
+    "next-intl/server": {
+      getMessages: async () => messages,
+      getTranslations: async ({ namespace }) =>
+        createTranslator({ locale, messages, namespace }),
+      unstable_setRequestLocale: () => {}
+    },
+    "@/componets/molecules/Head": { Head: () => null },
+    "@/componets/molecules/Breadcrumb": { Breadcrumb: () => null },
+    "@/componets/organisms/CompanionProducts": {
+      CompanionProducts: () => null
+    },
+    "@/componets/organisms/CompatibleParts": { CompatibleParts: () => null },
+    "@/componets/pages/AccessoryProductPage": {
+      AccessoryProductPage: () => null
+    },
+    "@/lib/compatibleParts": { loadCompatibleParts: async () => [] },
+    "@/lib/server": {
+      getCachedQuery: async () => ({
+        data: {
+          products: {
+            data: [
+              {
+                id: "1",
+                attributes: {
+                  name: "Test Accessory",
+                  compositeId: "7-test-accessory",
+                  price: 300,
+                  numberOf: 2,
+                  category: relation({ name: "accessory" }),
+                  type: relation({ slugType: type }),
+                  brand: relation({ name: "Test Brand", slug: "test-brand" })
+                }
+              }
+            ]
+          }
+        }
+      }),
+      productReadSettings: () => ({})
+    }
+  })(
+    resolve(src, "app/[locale]/accessory/[type]/[brand]/[accessoryId]/page.tsx")
   );
-  const { NON_RETURNABLE_ACCESSORY_TYPES } = load(
-    resolve(src, "utils/seo/storePolicies.ts")
+  const tree = await page.default({
+    params: {
+      locale,
+      type,
+      brand: "test-brand",
+      accessoryId: "7-test-accessory"
+    }
+  });
+  return [tree.props.children]
+    .flat()
+    .find((child) => child?.props?.structuredData).props.structuredData;
+};
+
+test("personal mouthpiece pages mark their products as non-returnable", async () => {
+  const mouthpiece = await renderAccessoryJsonLd("personalni-mundshtuki");
+  assert.equal(
+    mouthpiece.offers.hasMerchantReturnPolicy.returnPolicyCategory,
+    "https://schema.org/MerchantReturnNotPermitted"
   );
-  assert.ok(NON_RETURNABLE_ACCESSORY_TYPES.has("personalni-mundshtuki"));
+  assert.equal(
+    "merchantReturnDays" in mouthpiece.offers.hasMerchantReturnPolicy,
+    false
+  );
+
+  const bowl = await renderAccessoryJsonLd("chasha");
+  assert.equal(
+    bowl.offers.hasMerchantReturnPolicy.returnPolicyCategory,
+    "https://schema.org/MerchantReturnFiniteReturnWindow"
+  );
+  assert.equal(bowl.offers.hasMerchantReturnPolicy.merchantReturnDays, 14);
 });

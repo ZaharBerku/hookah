@@ -115,8 +115,6 @@ const BANNED = {
     /наш магазин в/i
   ]
 };
-// A warehouse hints at a pickup point, a damage act is carrier procedure, and a
-// summed day range ignores weekends; none of them is on the store's own pages.
 const CITY_BANNED = {
   uk: [
     /(?<!\p{L})склад(у|і|ом|ах)?(?!\p{L})/iu,
@@ -129,6 +127,46 @@ const CITY_BANNED = {
     /от [^.]{0,15} до [^.]{0,15} дн/
   ]
 };
+
+const COURIER_CITIES = [
+  "kyiv",
+  "kharkiv",
+  "lviv",
+  "odesa",
+  "dnipro",
+  "zaporizhzhia",
+  "vinnytsia",
+  "poltava"
+];
+const COURIER = { uk: /кур'єр/i, ru: /курьер/i };
+const ASK_MANAGER = {
+  uk: /уточн|спит|питайте|з'ясуйте/i,
+  ru: /уточн|спрос|спраш|выясните/i
+};
+const EXCLUDED_BRANDS = [
+  ["Hi-tech", /hi-?tech/i],
+  ["T-Hookah", /t-hookah/i],
+  ["Oduman", /oduman/i],
+  ["2x2 Hookah", /2x2/i],
+  ["Koress", /koress/i],
+  ["Mamay Custom", /mamay/i],
+  ["Hoob", /(?<!\p{L})hoob(?!\p{L})/iu],
+  ["Khalil Mamoon", /khalil/i],
+  ["Maklaud", /maklaud/i],
+  ["Khmara", /khmara/i],
+  ["Alpha Hookah", /alpha[ -]?hookah/i],
+  ["Sky Hookah", /sky[ -]?hookah/i],
+  ["Amy", /(?<!\p{L})amy(?!\p{L})/iu],
+  ["Cascade", /cascade/i],
+  ["Kaya", /(?<!\p{L})kaya(?!\p{L})/iu],
+  ["Dud", /(?<!\p{L})dud(?!\p{L})/iu],
+  ["Nube", /(?<!\p{L})nube(?!\p{L})/iu],
+  ["Easy Blow", /easy[ -]?blow/i],
+  ["Soft Smoke", /soft[ -]?smoke/i],
+  ["Snake", /(?<!\p{L})snake(?!\p{L})/iu],
+  ["Paradise", /paradise/i],
+  ["Sunpipe", /sunpipe/i]
+];
 
 const HOOKAH_WORD = /кальян/giu;
 const HOOKAH_OR_SHAFT = /кальян|шахт/giu;
@@ -344,10 +382,18 @@ for (const locale of LOCALES) {
 
       const hookahPart = sections.slice(0, -1).flatMap((s) => s.paragraphs);
       const extras = sections.at(-1).paragraphs;
+      const delivery = m.Hookah.Landings[slug].delivery.flatMap(
+        ({ paragraphs }) => paragraphs
+      );
       assert.ok(hookahPart.length > 0, slug);
       assert.ok(
         wordCount(hookahPart) >= 2 * wordCount(extras),
         `${slug}: ${wordCount(hookahPart)} hookah words, ${wordCount(extras)} extra`
+      );
+      assert.ok(
+        wordCount(hookahPart) > wordCount(delivery) &&
+          wordCount(hookahPart) >= 200,
+        `${slug}: ${wordCount(hookahPart)} hookah words, ${wordCount(delivery)} delivery`
       );
       const hookahLinks = hookahPart.flatMap((text) => hrefs(text, locale));
       assert.ok(
@@ -421,12 +467,16 @@ for (const locale of LOCALES) {
     }
     for (const slug of CITY_SLUGS) {
       const { delivery } = m.Hookah.Landings[slug];
-      assert.ok(delivery?.length >= 3, `${slug} delivery sections`);
-      const texts = delivery.flatMap(({ paragraphs }) => paragraphs);
+      assert.equal(delivery?.length, 1, `${slug} delivery sections`);
+      const texts = delivery[0].paragraphs;
+      assert.equal(texts.length, 1, `${slug} delivery paragraphs`);
       const text = plain(
         [...delivery.map(({ title }) => title), ...texts].join(" ")
       );
-      assert.ok(wordCount(texts) >= 250, `${slug}: ${wordCount(texts)} words`);
+      assert.ok(
+        wordCount(texts) >= 80 && wordCount(texts) <= 130,
+        `${slug}: ${wordCount(texts)} words`
+      );
       assert.match(text, CITY_NAMES[locale][slug], slug);
       assert.match(
         text,
@@ -442,6 +492,69 @@ for (const locale of LOCALES) {
       const links = texts.flatMap((part) => hrefs(part, locale));
       for (const page of ["delivery-payment", "returns", "contacts"])
         assert.ok(links.includes(`/${locale}/${page}`), `${slug}: ${page}`);
+    }
+  });
+
+  test(`city landings state a courier only where the store delivers by courier in ${locale}`, () => {
+    for (const slug of CITY_SLUGS) {
+      const entry = m.Hookah.Landings[slug];
+      const courier = sentencesOf([
+        ...sectionTexts(entry),
+        ...faqTexts(entry)
+      ]).filter((sentence) => COURIER[locale].test(sentence));
+      const delivery = sentencesOf(
+        entry.delivery.flatMap(({ paragraphs }) => paragraphs)
+      );
+      assert.ok(
+        delivery.some((sentence) => COURIER[locale].test(sentence)),
+        `${slug} says nothing about a courier`
+      );
+      if (COURIER_CITIES.includes(slug))
+        assert.ok(
+          courier.some((sentence) => !ASK_MANAGER[locale].test(sentence)),
+          `${slug} must state the courier as available`
+        );
+      else
+        for (const sentence of courier)
+          assert.match(
+            sentence,
+            ASK_MANAGER[locale],
+            `${slug} may only send the courier question to the manager`
+          );
+    }
+  });
+
+  test(`city landings and /hookah never name a brand the store does not carry in ${locale}`, () => {
+    for (const { key, entry } of pagesOf(locale)) {
+      if (key !== "Main" && !CITY_SLUGS.includes(key)) continue;
+      const texts = [
+        entry.title ?? "",
+        ...(entry.Metadata
+          ? [entry.Metadata.title, entry.Metadata.description]
+          : []),
+        ...allSections(entry).flatMap(({ title, paragraphs }) => [
+          title,
+          ...paragraphs
+        ]),
+        ...entry.faq.flatMap(({ title, subtitle }) => [title, subtitle])
+      ];
+      const links = texts.flatMap((text) => hrefs(text, locale)).join(" ");
+      for (const [brand, pattern] of EXCLUDED_BRANDS) {
+        assert.doesNotMatch(texts.join(" "), pattern, `${key}: ${brand}`);
+        assert.doesNotMatch(links, pattern, `${key} links ${brand}`);
+      }
+    }
+  });
+
+  test(`no hookah text paragraph reads as a list of links in ${locale}`, () => {
+    for (const { key, entry } of pagesOf(locale)) {
+      if (!CITY_SLUGS.includes(key)) continue;
+      for (const text of sectionTexts(entry))
+        assert.ok(
+          hrefs(text, locale).length <=
+            Math.max(1, Math.floor(wordCount([text]) / 12)),
+          `${key}: ${hrefs(text, locale).length} links in ${wordCount([text])} words`
+        );
     }
   });
 
@@ -469,6 +582,15 @@ for (const locale of LOCALES) {
       assert.ok(title.endsWith(" | Hookah Store"), slug);
       assert.ok(title.length <= 60, `${slug}: ${title.length}`);
       assert.ok(description.length <= 155, `${slug}: ${description.length}`);
+    }
+    for (const slug of CITY_SLUGS) {
+      const { title, description } = m.Hookah.Landings[slug].Metadata;
+      const buy = locale === "uk" ? /^Купити кальян / : /^Купить кальян /;
+      assert.match(title, buy, slug);
+      assert.match(title, CITY_NAMES[locale][slug], slug);
+      assert.match(description, CITY_NAMES[locale][slug], slug);
+      assert.match(description, locale === "uk" ? /купити/i : /купить/i, slug);
+      assert.ok(description.length >= 120, `${slug}: ${description.length}`);
     }
   });
 }

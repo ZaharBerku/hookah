@@ -15,23 +15,35 @@ import {
   fillCityList
 } from "@/utils/catalog/cityListText";
 
+type CityForm = (typeof CITY_FORMS)[keyof typeof CITY_FORMS];
+
+const buyPhrase = (messages: unknown, sectionKey: LandingSectionKey) => {
+  const buy = (
+    messages as { CityLandings?: Record<string, { buy?: unknown }> }
+  )?.CityLandings?.[sectionKey]?.buy;
+  return typeof buy === "string" ? buy : undefined;
+};
+
 const cityLinks = (
   messages: unknown,
   locale: "uk" | "ru",
   sectionKey: LandingSectionKey,
-  form: "to" | "of" = "to"
-) =>
-  indexableLandingCities(sectionKey).flatMap((slug) => {
+  form: CityForm = "to"
+) => {
+  const buy = form === "in" ? buyPhrase(messages, sectionKey) : "";
+  if (buy === undefined) return [];
+  return indexableLandingCities(sectionKey).flatMap((slug) => {
     const name = getCatalogLandingMessages(messages, sectionKey, slug)?.[form];
     return typeof name === "string"
       ? [
           {
             href: `/${locale}/${LANDING_SECTIONS[sectionKey].path}/${slug}`,
-            name
+            name: buy ? `${buy} ${name}` : name
           }
         ]
       : [];
   });
+};
 
 const conjunction = (messages: unknown) => {
   const and = (messages as { CityLandings?: { and?: unknown } })?.CityLandings
@@ -45,11 +57,12 @@ export async function landingCityLists(
 ): Promise<CityLists> {
   const messages = await getMessages({ locale });
   const and = conjunction(messages);
-  const list = (form: "to" | "of") =>
+  const list = (form: CityForm) =>
     cityListMarkdown(cityLinks(messages, locale, sectionKey, form), and);
   return {
     cities: list(CITY_FORMS.cities),
-    citiesOf: list(CITY_FORMS.citiesOf)
+    citiesOf: list(CITY_FORMS.citiesOf),
+    citiesBuy: list(CITY_FORMS.citiesBuy)
   };
 }
 

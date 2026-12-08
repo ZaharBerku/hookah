@@ -1552,17 +1552,22 @@ test("a city list joins its last city with the conjunction and drops its sentenc
     cityListMarkdown([link("a"), link("b"), link("c")], "и"),
     "[a](/uk/hookah/a), [b](/uk/hookah/b) и [c](/uk/hookah/c)"
   );
-  const text = "First one. Sent to {cities} today. For {citiesOf} too. Last.";
+  const text =
+    "First one. Sent to {cities} today. For {citiesOf} too. Buy: {citiesBuy}. Last.";
   assert.equal(
-    fillCityList(text, { cities: "X", citiesOf: "Y" }),
-    "First one. Sent to X today. For Y too. Last."
+    fillCityList(text, { cities: "X", citiesOf: "Y", citiesBuy: "Z" }),
+    "First one. Sent to X today. For Y too. Buy: Z. Last."
   );
   assert.equal(
-    fillCityList(text, { cities: "", citiesOf: "" }),
+    fillCityList(text, { cities: "", citiesOf: "", citiesBuy: "" }),
     "First one. Last."
   );
   assert.equal(
-    fillCityList("Shipped to {cities}.", { cities: "", citiesOf: "" }),
+    fillCityList("Shipped to {cities}.", {
+      cities: "",
+      citiesOf: "",
+      citiesBuy: ""
+    }),
     ""
   );
 });
@@ -1648,7 +1653,13 @@ const loadTobacco = (transform) =>
 const faqWithCities = (faq, section) =>
   faq.filter(({ subtitle }) => cityPart(subtitle, section).length);
 
-test("home names hookah cities inside its delivery answer below the products, with no list of its own", async () => {
+const buyLinksOf = (locale, cities = CITY_SLUGS) =>
+  cityLinksOf(locale, "hookah", "in", cities).map(([href, name]) => [
+    href,
+    `${messages[locale].CityLandings.hookah.buy} ${name}`
+  ]);
+
+test("home links every hookah city with a buying phrase inside its delivery answer below the products, with no list of its own", async () => {
   const page = loadHome();
   const hrefs = {};
   for (const locale of LOCALES) {
@@ -1666,20 +1677,13 @@ test("home names hookah cities inside its delivery answer below the products, wi
     assert.equal(others.length, 0);
     assert.equal(
       delivery.title,
-      source.find(({ subtitle }) => subtitle.includes("{cities}")).title
+      source.find(({ subtitle }) => subtitle.includes("{citiesBuy}")).title
     );
     assert.deepEqual(
       cityPart(delivery.subtitle, "hookah"),
-      cityLinksOf(locale, "hookah", "to")
+      buyLinksOf(locale)
     );
-    assert.ok(
-      delivery.subtitle.includes(
-        cityList(locale, cityLinksOf(locale, "hookah", "to"))
-      )
-    );
-    for (const [, name] of cityPart(delivery.subtitle, "hookah")) {
-      assert.doesNotMatch(name, /^(Купити|Купить)\s/);
-    }
+    assert.ok(delivery.subtitle.includes(cityList(locale, buyLinksOf(locale))));
     assert.ok(!faq.some(({ subtitle }) => subtitle.includes("{")));
     hrefs[locale] = markdownLinks(delivery.subtitle).map(([href]) =>
       href.replace(/^\/(uk|ru)\//, "/")
@@ -1731,7 +1735,7 @@ test("a city closed to indexing drops out of the home and /tobacco sentences, wh
       find(await home.default({ params: { locale } }), SectionFAQ).props.faq,
       "hookah"
     );
-    const pair = cityLinksOf(locale, "hookah", "to", ["kyiv", "lviv"]);
+    const pair = buyLinksOf(locale, ["kyiv", "lviv"]);
     assert.deepEqual(cityPart(delivery.subtitle, "hookah"), pair);
     assert.ok(delivery.subtitle.includes(`${cityList(locale, pair)}.`));
     const [answer] = faqWithCities(

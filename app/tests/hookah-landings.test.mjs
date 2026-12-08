@@ -613,7 +613,7 @@ for (const locale of LOCALES) {
       cityLinks,
       CITY_SLUGS.map((slug) => [
         `/${locale}/hookah/${slug}`,
-        Hookah.Landings[slug].of
+        `${messages[locale].CityLandings.hookah.buy} ${Hookah.Landings[slug].in}`
       ])
     );
     const text = [

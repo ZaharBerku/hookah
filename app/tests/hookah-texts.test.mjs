@@ -130,6 +130,33 @@ const CITY_BANNED = {
   ]
 };
 
+const HOOKAH_WORD = /кальян/giu;
+const HOOKAH_OR_SHAFT = /кальян|шахт/giu;
+const ACCESSORY_WORDS = {
+  uk: [
+    /чаш/giu,
+    /калауд/giu,
+    /колб/giu,
+    /шланг/giu,
+    /мундштук/giu,
+    /ущільнюв/giu,
+    /вугіл/giu,
+    /щипц/giu,
+    /суміш/giu
+  ],
+  ru: [
+    /чаш/giu,
+    /калауд/giu,
+    /колб/giu,
+    /шланг/giu,
+    /мундштук/giu,
+    /уплотнит/giu,
+    /угол|угл[ия]/giu,
+    /щипц/giu,
+    /смес/giu
+  ]
+};
+
 const pagesOf = (locale) => {
   const { Hookah } = messages[locale];
   return [
@@ -292,6 +319,47 @@ for (const locale of LOCALES) {
           CITY_NAMES[locale][other],
           `${slug}: ${other}`
         );
+    }
+  });
+
+  test(`city landings are about hookahs first and the extras come last in ${locale}`, () => {
+    for (const slug of CITY_SLUGS) {
+      const { sections, faq } = m.Hookah.Landings[slug];
+      const text = plain(
+        [
+          ...sections.flatMap(({ title, paragraphs }) => [
+            title,
+            ...paragraphs
+          ]),
+          ...faq.flatMap(({ title, subtitle }) => [title, subtitle])
+        ].join(" ")
+      );
+      const count = (pattern) => text.match(pattern)?.length ?? 0;
+      assert.ok(count(HOOKAH_WORD) >= 6, `${slug}: ${count(HOOKAH_WORD)}`);
+      for (const pattern of ACCESSORY_WORDS[locale])
+        assert.ok(
+          count(HOOKAH_OR_SHAFT) > count(pattern),
+          `${slug} says ${pattern} more often than hookah`
+        );
+
+      const hookahPart = sections.slice(0, -1).flatMap((s) => s.paragraphs);
+      const extras = sections.at(-1).paragraphs;
+      assert.ok(hookahPart.length > 0, slug);
+      assert.ok(
+        wordCount(hookahPart) >= 2 * wordCount(extras),
+        `${slug}: ${wordCount(hookahPart)} hookah words, ${wordCount(extras)} extra`
+      );
+      const hookahLinks = hookahPart.flatMap((text) => hrefs(text, locale));
+      assert.ok(
+        hookahLinks.some((href) => href.startsWith(`/${locale}/hookah/`)),
+        `${slug} links no hookah page`
+      );
+      assert.ok(
+        extras
+          .flatMap((text) => hrefs(text, locale))
+          .includes(`/${locale}/tobacco/swipe/${slug}`),
+        `${slug} skips the Swipe page of its city`
+      );
     }
   });
 

@@ -34,6 +34,8 @@ export interface LandingSection {
   crumbName?: string;
   /** Message key of the text section with city links that the section listing shows below its grid. */
   cityLinks?: string;
+  /** Whether the city delivery block opens the text below the grid, ahead of the topic sections. */
+  deliveryFirst?: boolean;
   /** Cities with a live landing; a city is listed only once its texts exist in both locales. */
   cities: readonly CitySlug[];
   /** Landings other than cities, each with the filter it fixes over the section listing. */
@@ -71,6 +73,7 @@ export const LANDING_SECTIONS = {
     brandSlug: "swipe",
     namespace: "CityLandings.swipe.Cities",
     crumbName: "CityLandings.swipe.crumb",
+    deliveryFirst: true,
     cityLinks: "CityLandings.swipe.Links",
     cities: CITY_SLUGS
   },
@@ -79,6 +82,7 @@ export const LANDING_SECTIONS = {
     category: Category.BONG,
     type: "bonhy",
     namespace: "CityLandings.bong.Cities",
+    deliveryFirst: true,
     cityLinks: "CityLandings.bong.Links",
     cities: []
   }

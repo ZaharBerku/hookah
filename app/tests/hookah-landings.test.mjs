@@ -401,7 +401,7 @@ for (const locale of LOCALES) {
         `Hookah.Landings.${slug}`
       );
       assert.deepEqual(find(tree, SectionText).props, {
-        sections: [...(texts.delivery ?? []), ...texts.sections],
+        sections: [...texts.sections, ...(texts.delivery ?? [])],
         locale
       });
       assert.equal(Boolean(texts.delivery), CITY_SLUGS.includes(slug), slug);

@@ -131,7 +131,11 @@ export async function catalogLandingPage(
         />
       )}
       <SectionText
-        sections={[...(entry.delivery ?? []), ...(entry.sections ?? [])]}
+        sections={
+          section.deliveryFirst
+            ? [...(entry.delivery ?? []), ...(entry.sections ?? [])]
+            : [...(entry.sections ?? []), ...(entry.delivery ?? [])]
+        }
         locale={locale}
       />
       <SectionFAQ

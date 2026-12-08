@@ -43,11 +43,12 @@ const origin =
     (arg, index) => !arg.startsWith("--") && args[index - 1] !== "--city"
   ) ?? "https://hookahstore.com.ua";
 const LIMIT = 24;
-// One request a second: the CMS turns away bursts.
-const pause = () => new Promise((done) => setTimeout(done, 1000));
+// One request a second: the CMS turns away bursts, and a busy one answers 503 for a while.
+const pause = (ms = 1000) => new Promise((done) => setTimeout(done, ms));
+const BUSY_WAITS_MS = [5000, 15000, 30000, 60000];
 const bypass = process.env.VERCEL_AUTOMATION_BYPASS_SECRET;
 
-const run = async (query, variables) => {
+const run = async (query, variables, attempt = 0) => {
   await pause();
   const response = await fetch(`${origin}/api/graphql`, {
     method: "POST",
@@ -61,6 +62,11 @@ const run = async (query, variables) => {
     throw new Error(
       `${origin} does not allow this read; check against a deployment of this code`
     );
+  }
+  if (response.status === 503 && attempt < BUSY_WAITS_MS.length) {
+    await response.body?.cancel();
+    await pause(BUSY_WAITS_MS[attempt]);
+    return run(query, variables, attempt + 1);
   }
   const { data, errors } = await response.json();
   if (errors || !data) {

@@ -67,6 +67,7 @@ const CITY_NAMES = {
   }
 };
 const MIX = { uk: /суміш|заправк/i, ru: /смес|заправк/i };
+const BUY = { uk: /купити/i, ru: /купить/i };
 const COURIER = { uk: /кур'єр/i, ru: /курьер/i };
 const ASK = {
   uk: /уточн|спит|питайте|з'ясуйте/i,
@@ -293,10 +294,42 @@ for (const locale of LOCALES) {
   test(`Swipe city metadata is unique on the site and fits search snippets in ${locale}`, () => {
     const titles = metadataTitles(messages[locale]);
     for (const slug of CITY_SLUGS) {
-      const { title, description } = cityEntry(locale, slug).Metadata;
+      const entry = cityEntry(locale, slug);
+      const { title, description } = entry.Metadata;
+      const own = cityName(locale, slug);
       assert.ok(title.endsWith(" | Hookah Store"), slug);
       assert.ok(title.length <= 60, `${slug}: ${title.length}`);
-      assert.ok(description.length <= 155, `${slug}: ${description.length}`);
+      assert.ok(
+        description.length >= 100 && description.length <= 160,
+        `${slug}: ${description.length}`
+      );
+      for (const [field, text] of [
+        ["H1", entry.title],
+        ["title", title],
+        ["description", description]
+      ]) {
+        assert.match(text, BUY[locale], `${slug} ${field}`);
+        assert.match(text, own, `${slug} ${field}`);
+      }
+      for (const text of [entry.title, title]) {
+        assert.match(text, /Swipe/, slug);
+        assert.doesNotMatch(text, /Свайп/, slug);
+      }
+      assert.notEqual(entry.title, withoutSiteName(title), slug);
+      const [opening] = sentencesOf([entry.delivery[0].paragraphs[0]]);
+      assert.match(opening, BUY[locale], `${slug} opening sentence`);
+      assert.match(opening, own, `${slug} opening sentence`);
+      assert.match(
+        [description, entry.delivery[0].paragraphs[0]].join(" "),
+        /18/,
+        `${slug} names the age limit up front`
+      );
+      const body = [...sectionTexts(entry), ...faqTexts(entry)].join(" ");
+      assert.equal(
+        body.match(/Свайп/g)?.length ?? 0,
+        1,
+        `${slug} names the Cyrillic spelling once`
+      );
       assert.equal(
         titles.filter((other) => other === title).length,
         1,

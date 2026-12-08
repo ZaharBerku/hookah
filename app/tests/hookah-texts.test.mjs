@@ -626,8 +626,6 @@ for (const locale of LOCALES) {
     }
     const buy = locale === "uk" ? /^Купити кальян / : /^Купить кальян /;
     for (const slug of CITY_SLUGS) {
-      if (!["kyiv", "kharkiv", "dnipro", "lviv", "odesa"].includes(slug))
-        continue;
       const { title: heading, Metadata } = m.Hookah.Landings[slug];
       const { title, description } = Metadata;
       const city = CITY_NAMES[locale][slug];
@@ -636,6 +634,15 @@ for (const locale of LOCALES) {
         assert.match(text, city, slug);
       }
       assert.notEqual(heading, withoutSiteName(title), slug);
+      const [opening] = sentencesOf(
+        m.Hookah.Landings[slug].delivery[0].paragraphs
+      );
+      assert.match(
+        opening,
+        locale === "uk" ? /купити кальян /i : /купить кальян /i,
+        `${slug} opening sentence`
+      );
+      assert.match(opening, city, `${slug} opening sentence`);
       assert.ok(title.length <= 64, `${slug}: ${title.length}`);
       assert.match(description, city, slug);
       assert.match(description, locale === "uk" ? /купити/i : /купить/i, slug);

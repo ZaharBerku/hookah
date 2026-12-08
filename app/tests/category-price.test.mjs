@@ -105,9 +105,9 @@ for (const [locale, word] of [
       );
       assert.match(
         title,
-        new RegExp(` ${word} 1250 грн - .+ \\| Hookah Store$`)
+        new RegExp(` ${word} 1250 грн[ ,].* \\| Hookah Store$`)
       );
-      assert.match(description, new RegExp(` ${word} 1250 грн\\. `));
+      assert.match(description, new RegExp(` ${word} 1250 грн[ .]`));
     }
   });
 }

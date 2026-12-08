@@ -91,7 +91,7 @@ export default async function Brand({
       <BrandPage
         initialList={initialList}
         loading={loading}
-        label={data.brands.data.at(0).attributes.name}
+        label={brandTexts.heading ?? brandName}
         slugBrand={params.brand}
         category={Category.TOBACCO}
         defaultPageFilter="/tobacco/*"
@@ -128,14 +128,11 @@ export async function generateMetadata({
     locale,
     namespace: "Tobacco.Brands"
   });
-  const { title: brandTitle } = await getBrandTexts(
-    locale,
-    `Tobacco.Brands.${params.brand}`,
-    brand.name
-  );
+  const { title: brandTitle, description: brandDescription } =
+    await getBrandTexts(locale, `Tobacco.Brands.${params.brand}`, brand.name);
   const { title, description } = await listPageText(locale, searchParams, {
     title: brandTitle,
-    description: t("description", { name: brand.name })
+    description: brandDescription ?? t("description", { name: brand.name })
   });
   return {
     title,

@@ -6,6 +6,7 @@ import {
   type AddSurface,
   type CheckoutEntry
 } from "@/lib/storefrontAnalytics";
+import { packWeightVariant } from "@/utils/catalog/packWeightVariant";
 import {
   calculeteAmountWithDiscount,
   cartLineDiscount
@@ -37,6 +38,8 @@ const brandOf = (attributes: any) => {
   return nonEmpty(name) ? name.trim() : undefined;
 };
 
+type FieldReader = typeof brandOf;
+
 /** Colour for hookahs and accessories, pack weight for tobacco. */
 export const itemVariantOf = (attributes: any): string | undefined => {
   if (nonEmpty(attributes?.itemVariant)) return attributes.itemVariant;
@@ -47,13 +50,12 @@ export const itemVariantOf = (attributes: any): string | undefined => {
     ?.attributes?.name;
   if (nonEmpty(color)) return color.trim();
   const parts = Array.isArray(attributes?.product) ? attributes.product : [];
-  const size = Number(
+  return packWeightVariant(
     parts.find((part: any) => part?.weight)?.weight?.data?.attributes?.size
   );
-  return Number.isFinite(size) && size > 0 ? `${size}g` : undefined;
 };
 
-const firstOf = (sources: unknown[], read: typeof itemVariantOf) =>
+const firstOf = (sources: unknown[], read: FieldReader) =>
   sources.map(read).find((value) => value !== undefined);
 
 const productFields = (sources: unknown[]) => {
@@ -342,6 +344,7 @@ export function trackProductView(attributes: any) {
 const COMPANIONS_CART = "companions_cart";
 
 type CompanionItem = Pick<Companion, "compositeId" | "name" | "price"> & {
+  category?: string;
   discount: number | null;
 };
 
@@ -384,6 +387,7 @@ export function trackCompanionAdd(item: CompanionItem, index: number) {
         {
           item_id: item.compositeId,
           item_name: item.name,
+          ...(nonEmpty(item.category) && { item_category: item.category }),
           price,
           quantity: 1,
           index

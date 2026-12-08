@@ -81,6 +81,8 @@ function openDocument({
   const requests = [];
   const answers = [];
   let formik;
+  // Set while a mounted component re-renders, so its refs survive between renders.
+  let refSlots;
   globalThis.window = {
     localStorage: storage,
     sessionStorage: memoryStorage(),
@@ -123,7 +125,11 @@ function openDocument({
       ...React,
       useEffect: (effect) => effects.push(effect),
       useId: () => "id",
-      useRef: (current) => ({ current }),
+      useRef: (current) => {
+        if (!refSlots) return { current };
+        const slot = refSlots.next++;
+        return (refSlots.list[slot] ??= { current });
+      },
       useState: (initial) => [
         typeof initial === "function" ? initial() : initial,
         () => {}
@@ -287,13 +293,29 @@ function openDocument({
       await setImmediate();
     },
     submit: () => formik.onSubmit(values),
-    viewProduct(attributes) {
+    /** One mounted product page; each render runs its effects like React does on changed deps. */
+    productPage() {
       const { WrapperProduct } = load(
         resolve(src, "componets/organisms/WrapperProduct/index.tsx")
       );
-      effects.length = 0;
-      WrapperProduct({ data: { id: "1", attributes } });
-      for (const effect of effects.splice(0)) effect();
+      const slots = { list: [] };
+      return {
+        render(attributes, { strictMode = false } = {}) {
+          effects.length = 0;
+          refSlots = Object.assign(slots, { next: 0 });
+          try {
+            WrapperProduct({ data: { id: "1", attributes } });
+          } finally {
+            refSlots = undefined;
+          }
+          const mounted = effects.splice(0);
+          for (const effect of mounted) effect();
+          if (strictMode) for (const effect of mounted) effect();
+        }
+      };
+    },
+    viewProduct(attributes) {
+      this.productPage().render(attributes);
     }
   };
 }
@@ -875,9 +897,23 @@ const blackHookah = branded(
     ]
   }
 );
-const brandedTobacco = branded(tobacco, "Darkside", {
-  product: [{ weight: { data: { attributes: { size: 100 } } } }]
+const { withPackWeightVariant } = createLoader({})(
+  resolve(src, "utils/catalog/packWeightVariant.ts")
+);
+const sizes = (...grams) => ({
+  data: grams.map((size) => ({ attributes: { size } }))
 });
+// The product page query lists the brand line's weights; the page resolves this pack's own.
+const brandedTobacco = withPackWeightVariant(
+  branded(tobacco, "Darkside", {
+    product: [
+      {
+        tobacco: { data: { id: "7", attributes: { weights: sizes(50, 100) } } }
+      }
+    ]
+  }),
+  100
+);
 
 test("a product page reports one view_item with brand, category, variant and shelf price", () => {
   const doc = openDocument({ path: "/uk/hookah/alpha/303-alpha-black" });
@@ -920,6 +956,25 @@ test("a product page reports one view_item with brand, category, variant and she
       ]
     }
   ]);
+});
+
+test("a mounted product page sends view_item once per product across re-renders", () => {
+  const doc = openDocument({ path: "/uk/hookah/alpha/303-alpha-black" });
+  const page = doc.productPage();
+  page.render(blackHookah.attributes, { strictMode: true });
+  page.render({ ...blackHookah.attributes });
+  page.render({ ...blackHookah.attributes, numberOf: 1 });
+  assert.deepEqual(
+    doc.events("view_item").map(({ items }) => items[0].item_id),
+    ["303-alpha-black"]
+  );
+
+  page.render(brandedTobacco.attributes);
+  page.render({ ...brandedTobacco.attributes });
+  assert.deepEqual(
+    doc.events("view_item").map(({ items }) => items[0].item_id),
+    ["303-alpha-black", "101-blend"]
+  );
 });
 
 test("brand and variant follow a product from add_to_cart through begin_checkout to purchase", async () => {

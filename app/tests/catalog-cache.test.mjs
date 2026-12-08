@@ -423,6 +423,7 @@ test("a rejected weight variant query leaves the tobacco page as it was", async 
   await settle();
   assert.equal("weight" in after.jsonLd, false);
   assert.equal(after.page.data.attributes.compositeId, "1-product");
+  assert.equal("itemVariant" in after.page.data.attributes, false);
   assert.deepEqual(after.page.weightOptions, []);
   assert.equal(dataKeys(incrementalCache).length, 1);
   assert.ok(
@@ -446,6 +447,7 @@ test("a rejected weight variant query leaves the tobacco page as it was", async 
       [100, true]
     ]
   );
+  assert.equal(recovered.page.data.attributes.itemVariant, "100g");
   assert.deepEqual(recovered.jsonLd.weight, {
     "@type": "QuantitativeValue",
     value: 100,

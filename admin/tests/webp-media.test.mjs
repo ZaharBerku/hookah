@@ -270,6 +270,24 @@ describe("backfill of JPEG and WebP files", () => {
   });
 });
 
+test("a backfill gives an upload that kept WebP only its AVIF twins and rewrites nothing", async () => {
+  const jpeg = await photo(900, 900).jpeg({ quality: 90 }).toBuffer();
+  const w600 = await sharp(jpeg).resize(600).webp({ quality: 80 }).toBuffer();
+  storage.objects.set("uploads/w600_glass_abc.webp", { body: w600 });
+  const formats = {
+    w600: { url: `${S3}/uploads/w600_glass_abc.webp`, hash: "w600_glass_abc", width: 600, height: 600, size: 500, mime: "image/webp" },
+  };
+  await addFile(9, "uploads/glass_abc.webp", await sharp(jpeg).webp({ quality: 90 }).toBuffer(), { mime: "image/webp", ext: ".webp", formats });
+
+  await run({ backfill: true });
+
+  const written = storage.operations.filter(([kind, key]) => kind === "write" && key !== MANIFEST_KEY).map(([, key]) => key);
+  assert.deepEqual(written, ["uploads/avif_w600_glass_abc.avif"]);
+  const stored = JSON.parse((await db("files").where({ id: 9 }).first()).formats);
+  assert.deepEqual(Object.keys(stored), ["w600", "w600_avif"]);
+  assert.equal(stored.w600.url, formats.w600.url);
+});
+
 describe("restoreMedia", () => {
   test("points the rows back at the original files and restores missing originals from the backup", async () => {
     const original = await photo(1200, 900).png().toBuffer();

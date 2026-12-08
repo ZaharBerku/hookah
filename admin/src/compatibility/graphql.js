@@ -3,7 +3,7 @@
 const { errors } = require("@strapi/utils");
 const { readPublishedParts } = require("./read");
 const { canonicalRouteProblem, readCanonicalRoutes } = require("./canonical-route");
-const { thumbnailUrl } = require("../media/image-version");
+const { thumbnailUrl } = require("../media/thumbnail-url");
 
 async function compatibleParts(strapi, { compositeId, locale }) {
   if (!compositeId) return [];

@@ -4,7 +4,7 @@ const { errors } = require("@strapi/utils");
 const { PRODUCT } = require("../compatibility/rules");
 const { canonicalRouteProblem, readCanonicalRoutes, routePopulate } = require("../compatibility/canonical-route");
 const { COMPANIONS, MAX_COMPANIONS, productKind } = require("./kind");
-const { thumbnailUrl } = require("../media/image-version");
+const { thumbnailUrl } = require("../media/thumbnail-url");
 
 const routeCategories = new Set(["accessory", "hookah", "coal", "tobacco", "bong"]);
 const routable = (product) => routeCategories.has(product?.category?.name);
@@ -53,7 +53,7 @@ async function companionProducts(strapi, { compositeId, locale, includeSoldOut =
     fields: ["name", "odId", "compositeId", "numberOf", "price", "discount"],
     populate: {
       ...routePopulate,
-      previewImage: { fields: ["url", "alternativeText", "formats", "updatedAt"] },
+      previewImage: { fields: ["url", "alternativeText", "formats"] },
     },
   });
   const canonical = locale === "uk" ? targets : await readCanonicalRoutes(strapi, ids);

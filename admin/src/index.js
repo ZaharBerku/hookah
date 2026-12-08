@@ -11,6 +11,7 @@ const { fillMissingStockBase } = require("./api/product/utils/stock");
 const { keepUnpublishedOrders } = require("./api/order/utils/unpublished-orders");
 const { registerMediaRefresh } = require("./storefront/media-refresh");
 const { registerDeferredAvif } = require("./media/webp-conversion");
+const { useLongCacheControl } = require("./media/replace-key");
 const { routeRefreshMiddleware } = require("./storefront/route-refresh");
 const { registerStorefrontRefreshRoute } = require("./storefront/admin-route");
 const { registerStorefrontCatalogRoutes } = require("./storefront/catalog-routes");
@@ -96,6 +97,7 @@ module.exports = {
     registerStorefrontRefreshRoute(strapi);
     registerMediaRefresh(strapi);
     registerDeferredAvif(strapi);
+    useLongCacheControl(strapi.plugin("upload").provider);
     registerEditorRoutes(strapi);
     registerCompanionRoutes(strapi);
     await configureCompanionEditor(strapi);

@@ -6,6 +6,7 @@ const path = require("node:path");
 const sharp = require("sharp");
 const { file: fileUtils } = require("@strapi/utils");
 const { AVIF_OPTIONS, WEBP_QUALITY, avifKey } = require("./image-sizes");
+const { withNewKeyOnReplace } = require("./replace-key");
 
 const CONVERTIBLE_FORMATS = new Set(["jpeg", "png", "gif", "tiff"]);
 const MAX_DIMENSION = 2000;
@@ -262,6 +263,11 @@ const extendUploadPlugin = (plugin) => {
   const original = plugin.services["image-manipulation"];
   plugin.services["image-manipulation"] =
     typeof original === "function" ? (context) => withWebpConversion(original(context), () => context.strapi) : withWebpConversion(original);
+  const upload = plugin.services.upload;
+  if (upload) {
+    plugin.services.upload =
+      typeof upload === "function" ? (context) => withNewKeyOnReplace(upload(context), () => context.strapi) : withNewKeyOnReplace(upload);
+  }
   return plugin;
 };
 

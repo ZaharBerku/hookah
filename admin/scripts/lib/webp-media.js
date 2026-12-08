@@ -7,6 +7,7 @@ const sharp = require("sharp");
 const { convertToWebp } = require("../../src/media/webp-conversion");
 const { AVIF_OPTIONS, BREAKPOINTS, WEBP_QUALITY, avifKey } = require("../../src/media/image-sizes");
 const { UsageError, parseFormats } = require("./webp-candidates");
+const { CACHE_CONTROL } = require("../../src/media/replace-key");
 
 const BACKUP_PREFIX = "webp-conversion-backup";
 const MANIFEST_KEY = `${BACKUP_PREFIX}/manifest.json`;
@@ -128,6 +129,24 @@ const convertRow = async (row, source, directory, { backfill = false } = {}) => 
   const animated = (metadata.pages ?? 1) > 1;
   const oldFormatsBytes = Object.values(parseFormats(row.formats)).reduce((sum, f) => sum + (Number(f?.size) || 0) * 1000, 0);
 
+  if (backfill && hasStorefrontWidths(row)) {
+    // An upload that stored WebP widths without AVIF only gets the twins, under keys not used yet.
+    const formats = { ...parseFormats(row.formats) };
+    const objects = [];
+    for (const [key, format] of Object.entries(parseFormats(row.formats))) {
+      if (!(key in BREAKPOINTS) || formats[avifKey(key)] || animated || !format?.url) continue;
+      const avifPath = path.join(directory, `${key}-${row.id}.avif`);
+      const avif = await sharp(original).rotate().resize({ width: format.width, height: format.height, fit: "inside" }).avif(AVIF_OPTIONS).toFile(avifPath);
+      if (!format.size || avif.size >= format.size * 1000) continue;
+      const avifHash = `avif_${format.hash}`;
+      const objectKey = siblingKey(keyOf(format.url), `${avifHash}.avif`);
+      objects.push({ key: objectKey, file: avifPath, mime: "image/avif" });
+      formats[avifKey(key)] = formatEntry(row.url, objectKey, avifHash, `${key}_${row.name.replace(/\.[^.]+$/, "")}.avif`, "image/avif", ".avif", avif);
+    }
+    const addedBytes = objects.reduce((sum, object) => sum + fs.statSync(object.file).size, 0);
+    return { animated, beforeBytes: source.length, afterBytes: source.length, addedBytes, objects, fields: { formats } };
+  }
+
   if (backfill) {
     const base = { filepath: original, width: metadata.width, height: metadata.pageHeight ?? metadata.height };
     const mainKey = keyOf(row.url);
@@ -193,6 +212,7 @@ const saveManifest = (storage, manifest) =>
   storage.write(MANIFEST_KEY, Buffer.from(JSON.stringify(manifest, null, 2)), "application/json");
 
 const hasStorefrontWidths = (row) => Object.keys(parseFormats(row.formats)).some((key) => key in BREAKPOINTS);
+const hasAvif = (row) => Object.keys(parseFormats(row.formats)).some((key) => key.endsWith("_avif"));
 
 const candidateRows = async (db, table, { ids = [], limit = null, backfill = false } = {}) => {
   let query = db(table)
@@ -200,7 +220,7 @@ const candidateRows = async (db, table, { ids = [], limit = null, backfill = fal
     .whereIn("mime", backfill ? BACKFILL_MIMES : CONVERT_MIMES)
     .orderBy("id");
   if (ids.length) query = query.whereIn("id", ids);
-  const rows = (await query).filter((row) => !backfill || !hasStorefrontWidths(row));
+  const rows = (await query).filter((row) => !backfill || !hasStorefrontWidths(row) || !hasAvif(row));
   return limit ? rows.slice(0, limit) : rows;
 };
 
@@ -298,7 +318,7 @@ const streamToBuffer = async (body) => {
 };
 
 /** The bucket the upload provider writes to, with the same credentials and ACL. */
-const s3Storage = ({ client, bucket, acl, commands }) => {
+const s3Storage = ({ client, bucket, acl, commands, cacheControl = CACHE_CONTROL }) => {
   const { GetObjectCommand, PutObjectCommand, CopyObjectCommand, HeadObjectCommand } = commands;
   const missing = (error) => error?.name === "NoSuchKey" || error?.name === "NotFound" || error?.$metadata?.httpStatusCode === 404;
   return {
@@ -311,7 +331,9 @@ const s3Storage = ({ client, bucket, acl, commands }) => {
       }
     },
     async write(key, body, contentType) {
-      await client.send(new PutObjectCommand({ Bucket: bucket, Key: key, Body: body, ContentType: contentType, ...(acl && { ACL: acl }) }));
+      await client.send(
+        new PutObjectCommand({ Bucket: bucket, Key: key, Body: body, ContentType: contentType, CacheControl: cacheControl, ...(acl && { ACL: acl }) })
+      );
     },
     async copy(from, to) {
       const source = `${bucket}/${from.split("/").map(encodeURIComponent).join("/")}`;

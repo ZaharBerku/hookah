@@ -74,11 +74,8 @@ type ReadFetchDeps = {
   sleep?: typeof pause;
 };
 
-/**
- * A catalog read that asks again while the CMS answers busy (503, 429) or resets the connection, with
- * jittered backoff that honours Retry-After, all within one deadline. The last busy answer is returned
- * when no further attempt fits.
- */
+/** Retries busy (503, 429) or reset catalog reads with jittered backoff within one deadline;
+ * returns the last busy answer when no further attempt fits. */
 export const createCatalogReadFetch =
   ({
     fetch: send = (input, init) => fetch(input, init),
@@ -125,7 +122,7 @@ export const createCatalogReadFetch =
           BACKOFF_MS * 2 ** (attempt - 1)
         )
       );
-      const wait = Math.min(MAX_WAIT_MS, base * (1 + JITTER * random()));
+      const wait = base * (1 + JITTER * random());
       const fits =
         now() - started + wait + MIN_ATTEMPT_MS <= budgetMs &&
         attempt < MAX_ATTEMPTS &&

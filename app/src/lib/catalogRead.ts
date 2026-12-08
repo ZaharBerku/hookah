@@ -958,7 +958,7 @@ async function readCatalog<T>(options: CatalogReadOptions<T>, recheck = false) {
     const standIn = fallback ?? (isCatalogBusy(error) ? lastResort : undefined);
     if (!standIn) throw error;
     degrade(store, DEGRADED_REVALIDATE_S);
-    if (isr) {
+    if (isr && fallback) {
       healAfter(
         () => startLoad(hashed, options, context).stored,
         options.pageTags,

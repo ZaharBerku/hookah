@@ -275,7 +275,7 @@ test(
 );
 
 // A clock that moves only when the transport waits or the source answers.
-const busySource = (t, answers, { latencyMs = 0 } = {}) => {
+const busySource = (t, answers, { latencyMs = 0, random = () => 0.5 } = {}) => {
   let clock = 0;
   const calls = [];
   const sleeps = [];
@@ -304,7 +304,7 @@ const busySource = (t, answers, { latencyMs = 0 } = {}) => {
       });
     },
     now: () => clock,
-    random: () => 0.5,
+    random,
     sleep: async (ms, signal) => {
       signal.throwIfAborted();
       sleeps.push(ms);
@@ -325,7 +325,7 @@ test("a busy catalog source is read again after its Retry-After with jitter, the
   ]);
   const response = await source.read("http://cms/graphql", post);
   assert.equal(response.status, 200);
-  assert.deepEqual(source.sleeps, [2500, 500, 4000]);
+  assert.deepEqual(source.sleeps, [2500, 500, 5000]);
   assert.equal(source.calls.length, 4);
   assert.ok(source.calls.every(({ body }) => body === post.body));
 });
@@ -394,7 +394,22 @@ test("reads stop after a bounded number of attempts", async (t) => {
   const response = await source.read("http://cms/graphql", post);
   assert.equal(response.status, 503);
   assert.equal(source.calls.length, 8);
-  assert.deepEqual(source.sleeps, [250, 500, 1000, 2000, 4000, 4000, 4000]);
+  assert.deepEqual(source.sleeps, [250, 500, 1000, 2000, 4000, 5000, 5000]);
+  assert.ok(source.now() <= 20_000);
+});
+
+test("waits at the backoff cap keep their jitter and stay within the read budget", async (t) => {
+  const rolls = [0, 1, 0.25, 0.75, 0, 1, 0.5, 0.5];
+  const source = busySource(
+    t,
+    Array.from({ length: 10 }, () => [503, { "retry-after": "60" }]),
+    { random: () => rolls.shift() }
+  );
+  const response = await source.read("http://cms/graphql", post);
+  assert.equal(response.status, 503);
+  assert.deepEqual(source.sleeps, [4000, 6000, 4500]);
+  assert.equal(source.calls.length, 4);
+  assert.ok(source.now() + 5500 + 500 > 20_000);
 });
 
 test("a caller that leaves during the wait ends the read without another request", async (t) => {

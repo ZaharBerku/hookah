@@ -2044,6 +2044,7 @@ test(
     );
     const warnings = [];
     const originalWarn = console.warn;
+    const originalError = console.error;
     console.warn = (...args) => warnings.push(args.join(" "));
     console.error = () => {};
     try {
@@ -2085,6 +2086,40 @@ test(
       assert.equal(healed.store.revalidate, undefined);
     } finally {
       console.warn = originalWarn;
+      console.error = originalError;
     }
+  }
+);
+
+test(
+  "a list page served a last-resort stand-in is not marked stale when the CMS recovers",
+  { timeout: 30_000 },
+  async (t) => {
+    const timeout = AbortSignal.timeout.bind(AbortSignal);
+    t.mock.method(AbortSignal, "timeout", (ms) =>
+      timeout(ms === 20_000 ? 1500 : ms)
+    );
+    t.mock.method(console, "warn", () => {});
+    t.mock.method(console, "error", () => {});
+    const world = createWorld();
+    const a = world.worker();
+    await brands(a);
+    await world.settled();
+    await world.publish({ products: [cola] }, a);
+    world.catalog.advance(61 * MINUTE);
+    world.strapi.answer = () => busy();
+    const b = world.worker();
+    const render = await brands(b, {
+      isr: true,
+      pageTags: [b.reader.LISTS_PAGE_TAG]
+    });
+    assert.deepEqual(render.value.data.brands, [{ name: "v1" }]);
+    assert.equal(render.store.revalidate, 60);
+    world.strapi.answer = () => ({ name: "v2" });
+    await world.settled();
+    assert.ok(
+      !world.purged.some((tags) => tags.includes("catalog:lists")),
+      JSON.stringify(world.purged)
+    );
   }
 );

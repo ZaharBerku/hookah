@@ -231,6 +231,7 @@ const load = createLoader({
   "@/assets/logo-with-name.svg?url": wordmark,
   "@/assets/logo-with-name-black.svg?url": blackWordmark,
   "@/assets/logo.svg?url": icon,
+  "next-intl": { useLocale: () => "uk" },
   "@/utils/navigation": {
     Link: ({ children, href, className }) =>
       React.createElement("a", { href, className }, children)

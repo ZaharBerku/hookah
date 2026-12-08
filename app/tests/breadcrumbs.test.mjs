@@ -24,6 +24,21 @@ for (const locale of ["uk", "ru"]) {
     }
   });
 
+  test(`${locale}: the store's own brand reads as no brand in the trail`, async () => {
+    const { getBreadcrumbProps } = load(
+      resolve(src, "utils/seo/breadcrumbs.ts")
+    );
+    const { items } = await getBreadcrumbProps(locale, [
+      { slug: "bong" },
+      { slug: "shlify" },
+      { slug: "hookah-store", name: "Hookah Store" }
+    ]);
+    assert.deepEqual(items.at(-1), {
+      name: messages.Unbranded.name,
+      path: `/${locale}/bong/shlify/hookah-store`
+    });
+  });
+
   test(`${locale}: catalog trail includes localized category, type and brand`, async () => {
     const { getBreadcrumbProps } = load(
       resolve(src, "utils/seo/breadcrumbs.ts")

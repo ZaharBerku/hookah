@@ -1,3 +1,4 @@
+import { isUnbranded } from "@/utils/catalog/unbranded";
 import { calculeteAmountWithDiscount } from "@/utils/helpers/calculeteAmountWithDiscount";
 import { isInStock } from "@/utils/helpers/stock";
 import { parseOdId } from "@/utils/seo/productRoute";
@@ -20,6 +21,7 @@ interface ProductJsonLdInput {
   description: string;
   image?: string;
   brandName?: string;
+  brandSlug?: string;
   url: string;
   weight?: number;
   returnable?: boolean;
@@ -32,6 +34,7 @@ export function buildProductJsonLd({
   description,
   image,
   brandName,
+  brandSlug,
   url,
   weight,
   returnable = true
@@ -45,10 +48,12 @@ export function buildProductJsonLd({
     description,
     image,
     sku: odId === undefined ? undefined : String(odId),
-    brand: {
-      "@type": "Brand",
-      name: brandName
-    },
+    ...(!isUnbranded(brandSlug) && {
+      brand: {
+        "@type": "Brand",
+        name: brandName
+      }
+    }),
     ...(weight && {
       weight: {
         "@type": "QuantitativeValue",

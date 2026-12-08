@@ -488,6 +488,43 @@ for (const locale of LOCALES) {
     assert.equal(find(tree, SectionFAQ), undefined);
   });
 
+  test(`the store's own brand page reads as items without a brand in ${locale}`, async (t) => {
+    withBase(t);
+    const params = { type: "shlify", brand: "hookah-store" };
+    const route = loadRoute(
+      BRAND,
+      strapi({
+        brands: [
+          {
+            id: "2",
+            attributes: {
+              name: "Hookah Store",
+              slug: "hookah-store",
+              logo: { data: null }
+            }
+          }
+        ]
+      })
+    );
+    const unbranded = messages[locale].Unbranded;
+    const heading = `${BRAND_HEADINGS[locale].shlify} ${unbranded.inline}`;
+
+    const metadata = await route.generateMetadata(request(locale, params));
+    assert.equal(metadata.title, `${heading}${BRAND_TITLE_END[locale]}`);
+    assert.equal(
+      metadata.description,
+      Bong.Types.shlify.Brands.description.replace("{name}", unbranded.inline)
+    );
+    assert.doesNotMatch(metadata.description, /Hookah Store[^:]*Hookah Store/);
+
+    const tree = await route.default(request(locale, params));
+    assert.equal(find(tree, BrandPage).props.label, heading);
+    assert.equal(
+      find(tree, Breadcrumb).props.items.at(-1).name,
+      unbranded.name
+    );
+  });
+
   test(`bong brand pages of different types get their own title and heading in ${locale}`, async (t) => {
     withBase(t);
     const seen = { titles: new Set(), headings: new Set() };

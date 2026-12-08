@@ -116,6 +116,7 @@ export default async function AccessoryProduct({
     ),
     image: imageUrl,
     brandName,
+    brandSlug: path[2],
     url: productUrl,
     returnable: !NON_RETURNABLE_ACCESSORY_TYPES.has(path[1])
   });

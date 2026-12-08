@@ -1,4 +1,5 @@
 import cx from "clsx";
+import { useLocale } from "next-intl";
 import Link from "next/link";
 import { FC } from "react";
 
@@ -29,6 +30,7 @@ interface LogoProps {
 }
 
 const Logo: FC<LogoProps> = ({ type = "LogoWithNameIcon", media, classes }) => {
+  const locale = useLocale();
   const entry = IMAGES[type];
   const img = (
     // eslint-disable-next-line @next/next/no-img-element
@@ -43,7 +45,7 @@ const Logo: FC<LogoProps> = ({ type = "LogoWithNameIcon", media, classes }) => {
     />
   );
   return (
-    <Link className={classes?.link} href={"/"}>
+    <Link className={classes?.link} href={`/${locale}`}>
       {media ? (
         <picture>
           <source media={media} srcSet={entry.image.src} />

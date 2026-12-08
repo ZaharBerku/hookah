@@ -587,7 +587,7 @@ for (const locale of LOCALES) {
       ),
       CITY_SLUGS.map((slug) => [
         `/${locale}/hookah/${slug}`,
-        Hookah.Landings[slug].anchor
+        Hookah.Landings[slug].name
       ])
     );
   });

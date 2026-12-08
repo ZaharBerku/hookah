@@ -47,16 +47,13 @@ export default async function HomePageSSG({
     pageTags: [LISTS_PAGE_TAG]
   });
   await confirmCatalogRender();
-  const cityBlocks = await Promise.all([
-    landingCityBlock(locale, "hookah"),
-    landingCityBlock(locale, "swipe")
-  ]);
+  const cityBlock = await landingCityBlock(locale, "hookah");
 
   return (
     <>
       <h1 className="sr-only">{t("heading")}</h1>
       <HomePage loading={loading} data={data} />
-      <CityLinksBlock blocks={cityBlocks} />
+      <CityLinksBlock block={cityBlock} />
       <SectionFAQ nameTranslations={"Home.Main"} params={params} />
     </>
   );

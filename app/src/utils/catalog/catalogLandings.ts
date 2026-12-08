@@ -74,8 +74,6 @@ export const LANDING_SECTIONS = {
     cities: CITY_SLUGS,
     indexable: CITY_SLUGS
   },
-  // Bong cities go live with: their slugs here, CityLandings.bong.Cities.<city> and
-  // CityLandings.bong.Links in both locales, the city page.tsx and its cached-listing copy, a texts test.
   bong: {
     path: "bong/bonhy",
     category: Category.BONG,

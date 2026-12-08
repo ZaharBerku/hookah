@@ -20,8 +20,7 @@ export const dynamic = "force-dynamic";
 export const maxDuration = 60;
 
 const CATEGORIES = ["hookah", "tobacco", "coal", "accessory"];
-const BONG_TOTALS_TIMEOUT_MS = 8_000;
-const HOOKAH_TOTALS_TIMEOUT_MS = 8_000;
+const LANDING_TOTALS_TIMEOUT_MS = 8_000;
 
 const fetchSitemapSources = async () => {
   const controller = new AbortController();
@@ -53,31 +52,28 @@ const generateSitemap = async (): Promise<MetadataRoute.Sitemap> => {
     ({ attributes }) => getProductPath(attributes)?.[0] === "bong"
   );
   const categories = hasBongs ? [...CATEGORIES, "bong"] : CATEGORIES;
-  const bongTotals = hasBongs
-    ? await withReadDeadline(
-        (signal) =>
-          Promise.all([
-            fetchBongTotals("uk", signal),
-            fetchBongTotals("ru", signal)
-          ]),
-        BONG_TOTALS_TIMEOUT_MS,
-        "Strapi bong totals timed out"
-      )
-    : undefined;
   const hasHookahs = products.some(
     ({ attributes }) => getProductPath(attributes)?.[0] === "hookah"
   );
-  const hookahTotals = hasHookahs
-    ? await withReadDeadline(
-        (signal) =>
-          Promise.all([
-            fetchHookahLandingTotals("uk", signal),
-            fetchHookahLandingTotals("ru", signal)
-          ]),
-        HOOKAH_TOTALS_TIMEOUT_MS,
-        "Strapi hookah landing totals timed out"
-      )
-    : undefined;
+  const [bongTotals, hookahTotals] = await withReadDeadline(
+    (signal) =>
+      Promise.all([
+        hasBongs
+          ? Promise.all([
+              fetchBongTotals("uk", signal),
+              fetchBongTotals("ru", signal)
+            ])
+          : undefined,
+        hasHookahs
+          ? Promise.all([
+              fetchHookahLandingTotals("uk", signal),
+              fetchHookahLandingTotals("ru", signal)
+            ])
+          : undefined
+      ]),
+    LANDING_TOTALS_TIMEOUT_MS,
+    "Strapi landing totals timed out"
+  );
 
   return [
     listingEntry(index, "uk", "", 1, "weekly"),

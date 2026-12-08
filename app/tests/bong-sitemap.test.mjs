@@ -373,10 +373,51 @@ test("a totals read that never answers fails the sitemap", async (t) => {
     [bong()],
     () => new Promise(() => {})
   );
-  const rejected = assert.rejects(sitemap(), /bong totals timed out/);
+  const rejected = assert.rejects(sitemap(), /landing totals timed out/);
   for (let turn = 0; turn < 100 && calls.length < 2; turn++)
     await setImmediate();
   assert.deepEqual(calls.sort(), ["ru", "uk"]);
   t.mock.timers.tick(8_000);
   await rejected;
+});
+
+test("bong and hookah totals are read together under one deadline", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const calls = [];
+  const signals = new Set();
+  const hang = (kind) => (locale, signal) => {
+    assert.ok(signal instanceof AbortSignal);
+    signals.add(signal);
+    calls.push(`${kind}:${locale}`);
+    return new Promise(() => {});
+  };
+  const sitemap = loadSitemap(t, {
+    products: [OTHER_PRODUCTS[0], bong()],
+    stubs: {
+      "@/lib/bongTotals": {
+        EMPTY_BONG_TOTALS: EMPTY_TOTALS,
+        fetchBongTotals: hang("bong")
+      },
+      "@/lib/hookahTotals": { fetchHookahLandingTotals: hang("hookah") }
+    }
+  });
+  let settled = false;
+  const rejected = assert
+    .rejects(sitemap(), /landing totals timed out/)
+    .finally(() => (settled = true));
+  for (let turn = 0; turn < 100 && calls.length < 4; turn++)
+    await setImmediate();
+  assert.deepEqual(calls.sort(), [
+    "bong:ru",
+    "bong:uk",
+    "hookah:ru",
+    "hookah:uk"
+  ]);
+  assert.equal(signals.size, 1);
+  t.mock.timers.tick(7_999);
+  await setImmediate();
+  assert.equal(settled, false);
+  t.mock.timers.tick(1);
+  await rejected;
+  assert.ok([...signals][0].aborted);
 });

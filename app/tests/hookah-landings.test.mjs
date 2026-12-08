@@ -244,6 +244,7 @@ const SectionFAQ = () => null;
 const SectionText = () => null;
 const SectionArticles = () => null;
 const ProductsPage = () => null;
+const LandingSelection = () => null;
 
 const connection = (total) => ({
   data: [],
@@ -261,10 +262,41 @@ const operationOf = ({ query }) =>
   query.definitions.find(({ kind }) => kind === "OperationDefinition").name
     .value;
 
+const card = (odId) => ({
+  id: String(odId),
+  attributes: {
+    odId,
+    compositeId: `${odId}-hookah`,
+    category: { data: { attributes: { name: "hookah" } } },
+    brand: { data: { attributes: { slug: "brand", name: "Brand" } } }
+  }
+});
+
+const pickedIds = (filters) =>
+  filters?.and?.find((part) => part.odId?.in)?.odId.in ?? [];
+
+// A selection answers with its listed products when the catalog has any.
+const selectionAnswer = (total, variables) => ({
+  ...(variables.picked
+    ? {
+        picked: {
+          data: total ? pickedIds(variables.picked).map(card) : []
+        }
+      }
+    : {}),
+  ...(variables.fill
+    ? { fill: { data: total ? [card(9001), card(9002)] : [] } }
+    : {})
+});
+
 const strapi =
   ({ total = 0 } = {}) =>
   (request) => {
+    const selection = () => selectionAnswer(total, request.variables);
     const answers = {
+      GetLandingPicks: selection,
+      GetLandingFill: selection,
+      GetLandingSelection: selection,
       GetProductsRange: () => ({
         products: connection(total),
         counted: connection(0)
@@ -291,6 +323,7 @@ const loadRoute = (slug, answer = strapi(), calls = []) =>
     "@/componets/molecules/Breadcrumb": { Breadcrumb },
     "@/componets/organisms/SectionFAQ": { SectionFAQ },
     "@/componets/organisms/SectionText": { SectionText },
+    "@/componets/organisms/LandingSelection": { LandingSelection },
     "@/componets/pages/ProductsPage": { ProductsPage },
     "@/componets/pages/BrandPage": { BrandPage: () => null },
     "next-intl/server": translations,
@@ -376,9 +409,11 @@ for (const locale of LOCALES) {
   const { Hookah, Breadcrumb: names, Pagination } = messages[locale];
   const pageSuffix = Pagination.pageSuffix.replace("{page}", 3);
 
-  test(`every hookah landing lists its own filter under its own texts in ${locale}`, async (t) => {
+  test(`every hookah landing without a selection lists its own filter under its own texts in ${locale}`, async (t) => {
     withBase(t);
-    for (const { slug, filter } of HOOKAH_LANDINGS) {
+    for (const { slug, filter } of HOOKAH_LANDINGS.filter(
+      ({ selection }) => !selection
+    )) {
       const texts = Hookah.Landings[slug];
       const calls = [];
       const route = loadRoute(slug, strapi(), calls);
@@ -405,7 +440,7 @@ for (const locale of LOCALES) {
         `Hookah.Landings.${slug}`
       );
       assert.deepEqual(find(tree, SectionText).props, {
-        sections: [...texts.sections, ...(texts.delivery ?? [])],
+        sections: [...(texts.delivery ?? []), ...texts.sections],
         locale
       });
       assert.equal(Boolean(texts.delivery), CITY_SLUGS.includes(slug), slug);
@@ -458,7 +493,8 @@ for (const locale of LOCALES) {
 
   test(`a later hookah landing page numbers its title and canonical in ${locale}`, async (t) => {
     withBase(t);
-    const route = loadRoute("kyiv", strapi({ total: 60 }));
+    const slug = "kalyany-do-3000-hrn";
+    const route = loadRoute(slug, strapi({ total: 60 }));
     const metadata = await route.generateMetadata(
       request(locale, { page: "3" })
     );
@@ -466,14 +502,11 @@ for (const locale of LOCALES) {
       metadata.title.endsWith(` ${pageSuffix} | Hookah Store`),
       metadata.title
     );
-    assert.deepEqual(
-      metadata.alternates,
-      alternates(locale, "kyiv", "?page=3")
-    );
+    assert.deepEqual(metadata.alternates, alternates(locale, slug, "?page=3"));
     const tree = await route.default(request(locale, { page: "3" }));
     assert.equal(
       find(tree, ProductsPage).props.label,
-      `${Hookah.Landings.kyiv.title} ${pageSuffix}`
+      `${Hookah.Landings[slug].title} ${pageSuffix}`
     );
   });
 
@@ -554,7 +587,7 @@ for (const locale of LOCALES) {
       ),
       CITY_SLUGS.map((slug) => [
         `/${locale}/hookah/${slug}`,
-        Hookah.Landings[slug].name
+        Hookah.Landings[slug].anchor
       ])
     );
   });
@@ -562,11 +595,13 @@ for (const locale of LOCALES) {
 
 // Sitemap
 
-test("the totals query counts every hookah landing with its list filters", () => {
+test("the totals query counts every hookah landing with its list filters or selection", () => {
   const { LANDING_TOTALS_QUERY, landingTotalsVariables } = loadSource(
     "query/landingTotals.ts"
   );
-  const { CATALOG_LANDINGS } = loadSource("utils/catalog/catalogLandings.ts");
+  const { CATALOG_LANDINGS, landingSelectionFilters } = loadSource(
+    "utils/catalog/catalogLandings.ts"
+  );
   const { buildListFilters } = loadSource("utils/catalog/filters.ts");
   const query = print(LANDING_TOTALS_QUERY);
   assert.match(query, /^query CatalogLandingTotals\(\$locale: I18NLocaleCode!/);
@@ -577,14 +612,32 @@ test("the totals query counts every hookah landing with its list filters", () =>
   const variables = landingTotalsVariables("ru");
   assert.equal(variables.locale, "ru");
   let counted = 0;
-  CATALOG_LANDINGS.forEach(({ section, slug, filter }, index) => {
+  CATALOG_LANDINGS.forEach((landing, index) => {
+    const { section, slug, filter, selection } = landing;
     if (section !== "hookah") return;
     counted++;
     assert.deepEqual(filter, hookahLandingOf(slug).filter, slug);
+    if (!selection) {
+      assert.deepEqual(
+        variables[`l${index}`],
+        buildListFilters({ category: "hookah", landing: filter })
+      );
+      return;
+    }
+    const { picked, fill } = landingSelectionFilters(landing);
+    const parts = [picked, fill].filter(Boolean);
     assert.deepEqual(
       variables[`l${index}`],
-      buildListFilters({ category: "hookah", landing: filter })
+      parts.length === 1 ? parts[0] : { or: parts },
+      slug
     );
+    for (const part of parts) {
+      assert.deepEqual(part.and[0].category, { name: { eq: "hookah" } });
+      assert.ok(
+        part.and.some(({ numberOf }) => numberOf?.gt === 0),
+        slug
+      );
+    }
   });
   assert.equal(counted, SLUGS.length);
 });

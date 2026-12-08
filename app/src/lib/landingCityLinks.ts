@@ -6,7 +6,8 @@ import {
   getCatalogLandingMessages,
   indexableLandingCities,
   landingCityLinksTexts,
-  landingSectionOf
+  landingSectionOf,
+  landingSectionText
 } from "@/utils/catalog/catalogLandings";
 
 export async function landingCityLinks(
@@ -16,15 +17,29 @@ export async function landingCityLinks(
   const messages = await getMessages({ locale });
   return indexableLandingCities(sectionKey).flatMap((slug) => {
     const entry = getCatalogLandingMessages(messages, sectionKey, slug);
-    return typeof entry?.name === "string"
+    const name = typeof entry?.anchor === "string" ? entry.anchor : entry?.name;
+    return typeof name === "string"
       ? [
           {
             href: `/${locale}/${LANDING_SECTIONS[sectionKey].path}/${slug}`,
-            name: entry.name
+            name
           }
         ]
       : [];
   });
+}
+
+export async function landingCityBlock(
+  locale: "uk" | "ru",
+  sectionKey: LandingSectionKey
+) {
+  const heading = landingSectionText(
+    await getMessages({ locale }),
+    sectionKey,
+    "cityLinksHeading"
+  );
+  const links = await landingCityLinks(locale, sectionKey);
+  return heading && links.length ? { heading, links } : undefined;
 }
 
 export async function listingCityLinks(

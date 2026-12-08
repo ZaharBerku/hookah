@@ -1,5 +1,6 @@
 import { Breadcrumb } from "@/componets/molecules/Breadcrumb";
 import { Head } from "@/componets/molecules/Head";
+import { LandingSelection } from "@/componets/organisms/LandingSelection";
 import { SectionFAQ } from "@/componets/organisms/SectionFAQ";
 import {
   SectionText,
@@ -10,6 +11,7 @@ import { ProductsPage } from "@/componets/pages/ProductsPage";
 import { getMessages } from "next-intl/server";
 import { notFound } from "next/navigation";
 
+import { getLandingSelection } from "@/lib/landingSelection";
 import { listPageHeading, listPageText } from "@/lib/listPageText";
 import { listingFilterMissing } from "@/lib/listingFilter";
 import { getListingRobots } from "@/lib/listingRobots";
@@ -26,7 +28,8 @@ import {
   getCatalogLandingMessages,
   landingCrumbName,
   landingNamespace,
-  landingPath
+  landingPath,
+  landingSectionText
 } from "@/utils/catalog/catalogLandings";
 import { getLocale } from "@/utils/helpers";
 import { buildAlternates } from "@/utils/seo/alternates";
@@ -67,21 +70,34 @@ async function requireLanding(
     landing,
     entry,
     section,
-    crumbName: landingCrumbName(messages, sectionKey)
+    crumbName: landingCrumbName(messages, sectionKey),
+    allProducts: landingSectionText(messages, sectionKey, "allProducts")
   };
 }
 
-export async function catalogLandingPage(
-  sectionKey: LandingSectionKey,
-  slug: string,
-  { params, searchParams }: CatalogLandingPageProps
+// A city selection has no pages, sorting or filters: texts come straight from the messages.
+async function selectionContent(
+  locale: "uk" | "ru",
+  { landing, entry, section, allProducts }: Landing
 ) {
-  const locale = getLocale(params);
-  const { landing, entry, section, crumbName } = await requireLanding(
-    locale,
-    sectionKey,
-    slug
+  const products = await getLandingSelection(locale, landing);
+  return (
+    <LandingSelection
+      label={entry.title}
+      products={products}
+      all={{
+        href: `/${locale}/${section.path}`,
+        label: allProducts ?? entry.name
+      }}
+    />
   );
+}
+
+async function listingContent(
+  locale: "uk" | "ru",
+  { landing, entry, section }: Landing,
+  searchParams: ListSearchParams
+) {
   const { category, type, brandSlug } = section;
   const filterPage = filterPageOf(section);
   const listing = { category, type, brandSlug, landing: landing.filter };
@@ -92,6 +108,40 @@ export async function catalogLandingPage(
       : listingFilterMissing({ locale, page: filterPage, type, searchParams })
   ]);
   const label = await listPageHeading(locale, searchParams, entry.title);
+  return brandSlug ? (
+    <BrandPage
+      initialList={initialList}
+      loading={false}
+      label={label}
+      slugBrand={brandSlug}
+      category={category}
+      defaultPageFilter={filterPage}
+    />
+  ) : (
+    <ProductsPage
+      initialList={initialList}
+      loading={false}
+      label={label}
+      list={null}
+      category={category}
+      type={type}
+      landing={landing.filter ?? undefined}
+      defaultPageFilter={filterPage}
+      filterMissing={filterMissing}
+    />
+  );
+}
+
+type Landing = Awaited<ReturnType<typeof requireLanding>>;
+
+export async function catalogLandingPage(
+  sectionKey: LandingSectionKey,
+  slug: string,
+  { params, searchParams }: CatalogLandingPageProps
+) {
+  const locale = getLocale(params);
+  const found = await requireLanding(locale, sectionKey, slug);
+  const { landing, entry, section, crumbName } = found;
   const parts = section.path.split("/");
   const crumbs = parts.map((part, index) =>
     crumbName && index === parts.length - 1
@@ -108,34 +158,11 @@ export async function catalogLandingPage(
           { slug, name: entry.name }
         ])}
       />
-      {brandSlug ? (
-        <BrandPage
-          initialList={initialList}
-          loading={false}
-          label={label}
-          slugBrand={brandSlug}
-          category={category}
-          defaultPageFilter={filterPage}
-        />
-      ) : (
-        <ProductsPage
-          initialList={initialList}
-          loading={false}
-          label={label}
-          list={null}
-          category={category}
-          type={type}
-          landing={landing.filter ?? undefined}
-          defaultPageFilter={filterPage}
-          filterMissing={filterMissing}
-        />
-      )}
+      {landing.selection
+        ? await selectionContent(locale, found)
+        : await listingContent(locale, found, searchParams)}
       <SectionText
-        sections={
-          section.deliveryFirst
-            ? [...(entry.delivery ?? []), ...(entry.sections ?? [])]
-            : [...(entry.sections ?? []), ...(entry.delivery ?? [])]
-        }
+        sections={[...(entry.delivery ?? []), ...(entry.sections ?? [])]}
         locale={locale}
       />
       <SectionFAQ
@@ -145,6 +172,14 @@ export async function catalogLandingPage(
     </>
   );
 }
+
+const selectionRobots = async (
+  locale: "uk" | "ru",
+  landing: Landing["landing"]
+) =>
+  (await getLandingSelection(locale, landing)).length
+    ? undefined
+    : { index: false, follow: true };
 
 export async function catalogLandingMetadata(
   sectionKey: LandingSectionKey,
@@ -157,26 +192,29 @@ export async function catalogLandingMetadata(
     sectionKey,
     slug
   );
-  const { title, description } = await listPageText(
-    locale,
-    searchParams,
-    entry.Metadata
-  );
+  const { title, description } = landing.selection
+    ? entry.Metadata
+    : await listPageText(locale, searchParams, entry.Metadata);
   const path = landingPath(landing);
-  return {
-    title,
-    description,
-    robots: landing.indexable
-      ? await getListingRobots({
+  const robots = !landing.indexable
+    ? { index: false, follow: true }
+    : landing.selection
+      ? await selectionRobots(locale, landing)
+      : await getListingRobots({
           locale,
           searchParams,
           category: section.category,
           type: section.type,
           brandSlug: section.brandSlug,
           landing: landing.filter
-        })
-      : { index: false, follow: true },
-    alternates: buildAlternates(locale, path, canonicalListPage(searchParams)),
+        });
+  return {
+    title,
+    description,
+    robots,
+    alternates: landing.selection
+      ? buildAlternates(locale, path)
+      : buildAlternates(locale, path, canonicalListPage(searchParams)),
     openGraph: {
       title,
       description,

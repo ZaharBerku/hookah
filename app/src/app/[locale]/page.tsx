@@ -1,3 +1,4 @@
+import { CityLinksBlock } from "@/componets/molecules/CityLinksBlock";
 import { SectionFAQ } from "@/componets/organisms/SectionFAQ";
 import { HomePage } from "@/componets/pages/HomePage";
 import { GET_ALL_PRODUCTS_QUERY } from "@/query/schema";
@@ -5,6 +6,7 @@ import { getTranslations, unstable_setRequestLocale } from "next-intl/server";
 import { notFound } from "next/navigation";
 
 import { LISTS_PAGE_TAG, confirmCatalogRender } from "@/lib/catalogRead";
+import { landingCityBlock } from "@/lib/landingCityLinks";
 import { getCachedQuery } from "@/lib/server";
 import { getLocale } from "@/utils/helpers";
 import { locales } from "@/utils/navigation";
@@ -45,11 +47,16 @@ export default async function HomePageSSG({
     pageTags: [LISTS_PAGE_TAG]
   });
   await confirmCatalogRender();
+  const cityBlocks = await Promise.all([
+    landingCityBlock(locale, "hookah"),
+    landingCityBlock(locale, "swipe")
+  ]);
 
   return (
     <>
       <h1 className="sr-only">{t("heading")}</h1>
       <HomePage loading={loading} data={data} />
+      <CityLinksBlock blocks={cityBlocks} />
       <SectionFAQ nameTranslations={"Home.Main"} params={params} />
     </>
   );

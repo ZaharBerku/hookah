@@ -30,6 +30,8 @@ export const parseSort = (value: unknown): SortOption => {
 export const sortOrder = (option: SortOption) =>
   option === DEFAULT_SORT ? undefined : SORT_ORDERS[option];
 
+export const sortFields = (option: SortOption) => SORT_ORDERS[option];
+
 export const isAllowedSortOrder = (value: unknown) =>
   Array.isArray(value) &&
   Object.values(SORT_ORDERS).some(

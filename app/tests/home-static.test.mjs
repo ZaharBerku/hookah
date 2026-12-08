@@ -450,6 +450,8 @@ test("home renders each localized heading and returns 404 for other locales", as
     },
     "next-intl/server": {
       unstable_setRequestLocale: () => {},
+      getMessages: async ({ locale }) =>
+        JSON.parse(readFileSync(join(appRoot, "messages", `${locale}.json`))),
       getTranslations: async ({ locale, namespace }) =>
         createTranslator({
           locale,

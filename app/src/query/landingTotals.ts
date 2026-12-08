@@ -2,7 +2,7 @@ import type { DocumentNode } from "graphql";
 
 import {
   CATALOG_LANDINGS,
-  landingListFilters
+  landingCountFilters
 } from "@/utils/catalog/catalogLandings";
 
 import { totalsQuery } from "./totals";
@@ -21,7 +21,7 @@ export const landingTotalsVariables = (
   ...Object.fromEntries(
     CATALOG_LANDINGS.map((landing, index) => [
       landingAliases[index],
-      landingListFilters(landing)
+      landingCountFilters(landing)
     ])
   )
 });

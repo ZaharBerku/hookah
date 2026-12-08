@@ -482,7 +482,7 @@ for (const locale of LOCALES) {
 
       assert.ok(calls.length > 0, city);
       for (const { query, variables } of calls) {
-        assert.equal(operationOf({ query }), "GetLandingPicks");
+        assert.equal(operationOf({ query }), "GetLandingSelection");
         assert.deepEqual(variables.picked.and[0].category, {
           name: { eq: "tobacco" }
         });
@@ -798,7 +798,10 @@ test("city landings enter the sitemap only with products and texts in that local
     )
   );
   for (const entry of entries) {
-    assert.equal(entry.lastModified, date);
+    assert.equal(
+      entry.lastModified.toISOString(),
+      registry.CITY_PAGES_EDITED_AT.toISOString()
+    );
     assert.equal(entry.priority, 0.5);
   }
   const closedEntries = createLoader(

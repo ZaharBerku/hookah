@@ -15,13 +15,14 @@ export const LANDING_TOTALS_QUERY: DocumentNode = totalsQuery(
 );
 
 export const landingTotalsVariables = (
-  locale: "uk" | "ru"
+  locale: "uk" | "ru",
+  options?: { picksOnly?: boolean }
 ): Record<string, unknown> => ({
   locale,
   ...Object.fromEntries(
     CATALOG_LANDINGS.map((landing, index) => [
       landingAliases[index],
-      landingCountFilters(landing)
+      landingCountFilters(landing, options)
     ])
   )
 });

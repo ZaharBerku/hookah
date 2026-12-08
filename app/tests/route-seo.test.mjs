@@ -41,6 +41,9 @@ const load = (file, mocks = {}) => {
     if (specifier.startsWith("@/")) {
       return load(`${specifier.slice(2)}.ts`, mocks);
     }
+    if (specifier.startsWith(".") && specifier.endsWith(".json")) {
+      return require(resolve(dirname(filename), specifier));
+    }
     if (specifier.startsWith(".")) {
       return load(resolve(dirname(filename), `${specifier}.ts`), mocks);
     }

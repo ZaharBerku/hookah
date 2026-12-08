@@ -76,12 +76,12 @@ async function requireLanding(
   };
 }
 
-// A city selection has no pages, sorting or filters: texts come straight from the messages.
 async function selectionContent(
   locale: "uk" | "ru",
-  { landing, entry, section, allProducts }: Landing
+  { landing, entry, section, allProducts }: Landing,
+  searchParams: ListSearchParams
 ) {
-  const products = await getLandingSelection(locale, landing);
+  const products = await getLandingSelection(locale, landing, searchParams);
   return (
     <LandingSelection
       label={entry.title}
@@ -160,7 +160,7 @@ export async function catalogLandingPage(
         ])}
       />
       {landing.selection
-        ? await selectionContent(locale, found)
+        ? await selectionContent(locale, found, searchParams)
         : await listingContent(locale, found, searchParams)}
       <SectionText
         sections={[...(entry.delivery ?? []), ...(entry.sections ?? [])]}
@@ -177,9 +177,10 @@ export async function catalogLandingPage(
 
 const selectionRobots = async (
   locale: "uk" | "ru",
-  landing: Landing["landing"]
+  landing: Landing["landing"],
+  searchParams: ListSearchParams
 ) =>
-  (await getLandingSelection(locale, landing)).length
+  (await getLandingSelection(locale, landing, searchParams)).length
     ? undefined
     : { index: false, follow: true };
 
@@ -201,7 +202,7 @@ export async function catalogLandingMetadata(
   const robots = !landing.indexable
     ? { index: false, follow: true }
     : landing.selection
-      ? await selectionRobots(locale, landing)
+      ? await selectionRobots(locale, landing, searchParams)
       : await getListingRobots({
           locale,
           searchParams,

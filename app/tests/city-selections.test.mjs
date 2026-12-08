@@ -4,6 +4,13 @@ import { existsSync, readFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { test } from "node:test";
 
+import {
+  FIRST_ROWS,
+  THIN_STOCK,
+  fillRule,
+  resolveSelection,
+  selectionProblems
+} from "./support/landing-selections.mjs";
 import { appRequire, createLoader, src } from "./support/load-tsx.mjs";
 
 globalThis.AsyncLocalStorage ??= AsyncLocalStorage;
@@ -27,9 +34,6 @@ const messages = Object.fromEntries(
 const fixture = JSON.parse(
   readFileSync(new URL("./fixtures/landing-selections.json", import.meta.url))
 );
-const THIN_STOCK = JSON.parse(
-  readFileSync(new URL("./fixtures/thin-stock-hookahs.json", import.meta.url))
-).map(({ name, pattern }) => [name, new RegExp(pattern, "iu")]);
 
 const registry = createLoader({})(
   resolve(src, "utils/catalog/catalogLandings.ts")
@@ -198,6 +202,25 @@ test("selection filters keep products in stock, in their section and away from u
   }
   assert.deepEqual([...LANDING_SECTIONS.hookah.excludedBrands].sort(), [
     "2x2-hookah",
+    "alpha-hookah",
+    "amy",
+    "cascade",
+    "dud",
+    "easy-blow",
+    "hi-tech",
+    "hoob",
+    "kaya",
+    "khalil-mamoon",
+    "khmara",
+    "koress",
+    "maklaud",
+    "mamay-custom",
+    "nube",
+    "oduman",
+    "paradise",
+    "sky-hookah",
+    "snake",
+    "soft-smoke",
     "sunpipe",
     "t-hookah"
   ]);
@@ -218,7 +241,28 @@ test("a selection shows its listed products in order, skips sold-out ones and fi
   assert.deepEqual(orderSelection(ids), []);
 });
 
+test("the fill-up never makes a selection longer than its own list", () => {
+  const fill = Array.from({ length: 10 }, (_, index) => card(10 + index));
+  assert.deepEqual(
+    odIdsOf(orderSelection([1, 2, 3, 4], [card(1)], fill)),
+    [1, 10, 11, 12]
+  );
+  const long = Array.from({ length: 30 }, (_, index) => index + 1);
+  assert.equal(
+    orderSelection(
+      long,
+      long.map((id) => card(id)),
+      fill
+    ).length,
+    SELECTION_SIZE
+  );
+});
+
 // Reading a selection
+
+const { memoizeInRender } = createLoader({})(
+  resolve(src, "lib/catalogRead.ts")
+);
 
 const loadReader = ({ answer, degraded = [], calls = [] }) =>
   createLoader({
@@ -230,13 +274,30 @@ const loadReader = ({ answer, degraded = [], calls = [] }) =>
     },
     "@/lib/catalogRead": {
       LISTS_PAGE_TAG: "catalog:lists",
-      markCatalogDegraded: () => degraded.push(true)
+      markCatalogDegraded: () => degraded.push(true),
+      memoizeInRender
     }
   })(resolve(src, "lib/landingSelection.ts"));
 
+const withRenderStore = async (run) => {
+  const previous = globalThis.fetch.__nextGetStaticStore;
+  const store = {};
+  globalThis.fetch.__nextGetStaticStore = () => ({ getStore: () => store });
+  try {
+    return await run();
+  } finally {
+    if (previous) globalThis.fetch.__nextGetStaticStore = previous;
+    else delete globalThis.fetch.__nextGetStaticStore;
+  }
+};
+
 const landingOf = (section, slug) => registry.catalogLandingOf(section, slug);
 
-test("a selection is read once per page with the catalog list tag and the query its parts need", async (t) => {
+const REJECTED = {
+  graphQLErrors: [{ extensions: { code: "GRAPHQL_VALIDATION_FAILED" } }]
+};
+
+test("a selection is read with the catalog list tag and the query its parts need", async (t) => {
   t.mock.method(console, "warn", () => {});
   for (const landing of SELECTION_LANDINGS) {
     const calls = [];
@@ -275,6 +336,33 @@ test("a selection is read once per page with the catalog list tag and the query 
   }
 });
 
+test("a page and its metadata read a selection once and report a thin one once", async (t) => {
+  const warnings = t.mock.method(console, "warn", () => {});
+  const landing = landingOf("hookah", "kyiv");
+  const ids = landing.selection.products.map(({ id }) => id);
+  const calls = [];
+  const { getLandingSelection } = loadReader({
+    calls,
+    answer: () => ({
+      picked: { data: ids.slice(0, 3).map((id) => card(id)) },
+      fill: { data: [] }
+    })
+  });
+  await withRenderStore(async () => {
+    const [page, metadata] = await Promise.all([
+      getLandingSelection("uk", landing, {}),
+      getLandingSelection("uk", landing, {})
+    ]);
+    assert.equal(page, metadata);
+    assert.equal((await getLandingSelection("uk", landing)).length, 3);
+    await getLandingSelection("ru", landing);
+  });
+  assert.equal(calls.length, 2);
+  assert.equal(warnings.mock.callCount(), 2);
+  await withRenderStore(() => getLandingSelection("uk", landing));
+  assert.equal(calls.length, 3);
+});
+
 test("an empty selection keeps its page only briefly and a thin one is reported", async (t) => {
   const warnings = t.mock.method(console, "warn", () => {});
   const landing = landingOf("hookah", "kyiv");
@@ -311,19 +399,41 @@ test("an empty selection keeps its page only briefly and a thin one is reported"
   assert.equal(warnings.mock.callCount(), 1);
 });
 
-test("a selection the CMS rejects lists nothing, and other failures fail the render", async (t) => {
-  t.mock.method(console, "warn", () => {});
+test("a rejected fill-up falls back to the listed products, and other failures fail the render", async (t) => {
+  const warnings = t.mock.method(console, "warn", () => {});
   const landing = landingOf("swipe", "odesa");
+  const ids = landing.selection.products.map(({ id }) => id);
+  const calls = [];
   const degraded = [];
-  const rejecting = loadReader({
+  const fillRejected = loadReader({
+    calls,
     degraded,
-    answer: () => {
-      throw {
-        graphQLErrors: [{ extensions: { code: "GRAPHQL_VALIDATION_FAILED" } }]
-      };
+    answer: ({ variables }) => {
+      if (variables.fill) throw REJECTED;
+      return { picked: { data: ids.map((id) => card(id)) } };
     }
   });
-  assert.deepEqual(await rejecting.getLandingSelection("uk", landing), []);
+  assert.deepEqual(
+    odIdsOf(await fillRejected.getLandingSelection("uk", landing)),
+    ids
+  );
+  assert.deepEqual(
+    calls.map(({ query }) => operationOf(query)),
+    ["GetLandingSelection", "GetLandingPicks"]
+  );
+  assert.equal(degraded.length, 0);
+  assert.match(
+    String(warnings.mock.calls[0].arguments[0]),
+    /fill-up of tobacco\/swipe\/odesa/
+  );
+
+  const allRejected = loadReader({
+    degraded,
+    answer: () => {
+      throw REJECTED;
+    }
+  });
+  assert.deepEqual(await allRejected.getLandingSelection("uk", landing), []);
   assert.equal(degraded.length, 1);
   const failing = loadReader({
     answer: () => {
@@ -334,6 +444,50 @@ test("a selection the CMS rejects lists nothing, and other failures fail the ren
     failing.getLandingSelection("uk", landing),
     /socket hang up/
   );
+});
+
+test("a tracked city URL waits for its selection only as long as a listing does", async (t) => {
+  t.mock.method(console, "warn", () => {});
+  t.mock.timers.enable({ apis: ["setTimeout", "Date"] });
+  const landing = landingOf("hookah", "lviv");
+  const ids = landing.selection.products.map(({ id }) => id);
+  let hang = false;
+  const degraded = [];
+  const { getLandingSelection } = loadReader({
+    degraded,
+    answer: () =>
+      hang
+        ? new Promise(() => {})
+        : {
+            picked: { data: ids.map((id) => card(id)) },
+            fill: { data: [] }
+          }
+  });
+  const tracked = () => ({ utm_source: "news" });
+  const late = async (locale, searchParams) => {
+    const pending = getLandingSelection(locale, landing, searchParams);
+    await Promise.resolve();
+    t.mock.timers.tick(3000);
+    return pending;
+  };
+
+  hang = true;
+  assert.deepEqual(await late("ru", tracked()), []);
+  assert.equal(degraded.length, 1);
+
+  hang = false;
+  assert.deepEqual(
+    odIdsOf(await getLandingSelection("uk", landing, tracked())),
+    ids
+  );
+  hang = true;
+  assert.deepEqual(odIdsOf(await late("uk", tracked())), ids);
+  assert.equal(degraded.length, 2);
+
+  const clean = getLandingSelection("uk", landing, {});
+  await Promise.resolve();
+  t.mock.timers.tick(40_000);
+  await assert.rejects(clean, /timed out/);
 });
 
 test("the selection queries are only read on the server and ask for the product cards", () => {
@@ -724,6 +878,7 @@ test("a static copy of a city page renders the same selection as the clean URL",
       "@/lib/catalogRead": {
         LISTS_PAGE_TAG: "catalog:lists",
         markCatalogDegraded: () => {},
+        memoizeInRender,
         confirmCatalogRender: async () => events.push("confirm"),
         catalogNotFound: async () => {
           throw NOT_FOUND;
@@ -924,26 +1079,133 @@ test("sitemap and noindex totals count what a city selection can show", () => {
   });
 });
 
+test("a rejected fill-up counts that city by its listed products and keeps every other total", async (t) => {
+  const warnings = t.mock.method(console, "warn", () => {});
+  const { landingTotalsVariables } = createLoader({})(
+    resolve(src, "query/landingTotals.ts")
+  );
+  const seen = [];
+  const { fetchLandingTotals } = createLoader({
+    "@/lib/server": {
+      fetchCatalogData: async (query, variables) => {
+        seen.push(variables);
+        const fills = Object.values(variables).some((filters) =>
+          JSON.stringify(filters)?.includes('"numberOf":{"gte"')
+        );
+        if (fills) throw REJECTED;
+        return Object.fromEntries(
+          CATALOG_LANDINGS.map((_, index) => [
+            `l${index}`,
+            { meta: { pagination: { total: index + 1 } } }
+          ])
+        );
+      }
+    }
+  })(resolve(src, "lib/landingTotals.ts"));
+  const totals = await fetchLandingTotals("uk", new AbortController().signal);
+  assert.deepEqual(
+    totals,
+    Object.fromEntries(
+      CATALOG_LANDINGS.map((landing, index) => [
+        landingPath(landing),
+        index + 1
+      ])
+    )
+  );
+  assert.equal(seen.length, 2);
+  assert.deepEqual(seen[1], landingTotalsVariables("uk", { picksOnly: true }));
+  CATALOG_LANDINGS.forEach((landing, index) => {
+    const built = landingSelectionFilters(landing);
+    assert.deepEqual(
+      seen[1][`l${index}`],
+      built ? built.picked : seen[0][`l${index}`],
+      landingPath(landing)
+    );
+  });
+  assert.equal(warnings.mock.callCount(), 1);
+});
+
+test("a city sitemap entry dates from its newest listed product, never before its last edit", () => {
+  const { CITY_PAGES_EDITED_AT } = registry;
+  const sitemapLandings = createLoader({})(
+    resolve(src, "app/sitemapCatalogLandings.ts")
+  ).default;
+  const parentDate = new Date("2026-12-20T10:00:00.000Z");
+  const index = { uk: new Map(), ru: new Map() };
+  index.uk.set("hookah", parentDate);
+  index.ru.set("hookah", parentDate);
+  const totals = Object.fromEntries(
+    CATALOG_LANDINGS.map((landing) => [landingPath(landing), 3])
+  );
+  const [kyivPick] = landingOf("hookah", "kyiv").selection.products;
+  const stranger = 99999;
+  const entries = sitemapLandings(index, { uk: totals, ru: totals }, [
+    {
+      attributes: {
+        compositeId: `${kyivPick.id}-pick`,
+        updatedAt: "2026-12-15T08:00:00.000Z",
+        ruUpdatedAt: "2026-12-16T08:00:00.000Z"
+      }
+    },
+    {
+      attributes: {
+        compositeId: `${stranger}-other`,
+        updatedAt: "2026-12-30T08:00:00.000Z"
+      }
+    }
+  ]);
+  const dateOf = (locale, path) =>
+    entries
+      .find(({ url }) => url === `${BASE}/${locale}/${path}`)
+      ?.lastModified?.toISOString();
+  assert.equal(dateOf("uk", "hookah/kyiv"), "2026-12-15T08:00:00.000Z");
+  assert.equal(dateOf("ru", "hookah/kyiv"), "2026-12-16T08:00:00.000Z");
+  assert.equal(dateOf("uk", "hookah/lviv"), CITY_PAGES_EDITED_AT.toISOString());
+  assert.equal(
+    dateOf("uk", "hookah/kalyany-do-1500-hrn"),
+    parentDate.toISOString()
+  );
+  const old = sitemapLandings(index, { uk: totals, ru: totals }, [
+    {
+      attributes: {
+        compositeId: `${kyivPick.id}-pick`,
+        updatedAt: "2020-01-01T00:00:00.000Z"
+      }
+    }
+  ]);
+  assert.equal(
+    old
+      .find(({ url }) => url === `${BASE}/uk/hookah/kyiv`)
+      .lastModified.toISOString(),
+    CITY_PAGES_EDITED_AT.toISOString()
+  );
+});
+
 // Data, checked against the catalog the fixture recorded
 
 const sameSet = (a, b) =>
   a.length === b.length && a.every((id) => b.includes(id));
 const overlap = (a, b) => a.filter((id) => b.includes(id)).length;
+const recorded = (section, slug) => ({
+  catalog: fixture.catalog[section],
+  candidates: fixture.fills[section]?.[slug]?.candidates,
+  parentFirstPage: fixture.parentFirstPage[section]
+});
+const resolved = (section, slug, locale) =>
+  resolveSelection(landingOf(section, slug), recorded(section, slug), locale);
 
-test("the selection fixture was recorded from the selections in the code", () => {
-  for (const section of SECTIONS) {
-    assert.deepEqual(
-      Object.keys(fixture.selections[section]).sort(),
-      selectionCities(section).sort(),
-      `${section}: run node tests/fixtures/landing-selections.mjs`
-    );
-    for (const slug of selectionCities(section)) {
-      const landing = registry.catalogLandingOf(section, slug);
-      assert.deepEqual(
-        fixture.selections[section][slug].definition,
-        JSON.parse(JSON.stringify(landing.selection)),
-        `${section} ${slug}: run node tests/fixtures/landing-selections.mjs`
-      );
+test("the fixture holds a recent catalog and a fill-up recording for every rule in the code", () => {
+  assert.ok(Number.isFinite(Date.parse(fixture.recordedAt)));
+  for (const { section, slug, selection } of SELECTION_LANDINGS) {
+    const fill = fixture.fills[section]?.[slug];
+    const hint = `${section} ${slug}: run node tests/fixtures/landing-selections.mjs --city ${section}/${slug}`;
+    if (!selection.fill?.length) {
+      assert.equal(fill, undefined, hint);
+      continue;
+    }
+    assert.deepEqual(fill?.rule, fillRule(landingOf(section, slug)), hint);
+    for (const locale of LOCALES) {
+      assert.ok(Array.isArray(fill.candidates[locale]), hint);
     }
   }
 });
@@ -970,20 +1232,95 @@ test("every listed product exists in both locales, was in stock and is promoted"
   }
 });
 
+test("no city page opens with a product from its parent's first page", () => {
+  for (const { section, slug } of SELECTION_LANDINGS) {
+    for (const locale of LOCALES) {
+      const parent = fixture.parentFirstPage[section][locale];
+      const first = resolved(section, slug, locale).slice(0, FIRST_ROWS);
+      assert.equal(first.length, FIRST_ROWS, `${section} ${slug} ${locale}`);
+      assert.deepEqual(
+        first.filter((id) => parent.includes(id)),
+        [],
+        `${section} ${slug} ${locale}`
+      );
+    }
+  }
+});
+
+test("a city page keeps at least eight cards once its single-unit picks sell", () => {
+  for (const { section, slug } of SELECTION_LANDINGS) {
+    const landing = landingOf(section, slug);
+    for (const locale of LOCALES) {
+      const sold = resolveSelection(landing, recorded(section, slug), locale, {
+        sold: true
+      });
+      assert.ok(
+        sold.length >= MIN_SELECTION_SIZE,
+        `${section} ${slug} ${locale}: ${sold.length}`
+      );
+    }
+  }
+  for (const slug of selectionCities("swipe")) {
+    assert.ok(landingOf("swipe", slug).selection.fill?.length, slug);
+  }
+});
+
+test("the fixture check reports what would break a city page", () => {
+  const landing = landingOf("swipe", "poltava");
+  const ids = landing.selection.products.map(({ id }) => id);
+  const catalog = Object.fromEntries(
+    ids.map((id) => [
+      id,
+      { name: `Pack ${id}`, brand: "swipe", units: { uk: 1, ru: 1 } }
+    ])
+  );
+  catalog[ids[0]] = { ...catalog[ids[0]], units: { uk: 0, ru: 1 } };
+  delete catalog[ids[1]].units.ru;
+  const parentFirstPage = { uk: [ids[2]], ru: [ids[2]] };
+  const { problems, warnings } = selectionProblems(landing, {
+    catalog,
+    candidates: { uk: [], ru: [] },
+    parentFirstPage
+  });
+  const text = problems.join("\n");
+  assert.match(text, new RegExp(`pick ${ids[0]} .* sold out in uk`));
+  assert.match(text, new RegExp(`pick ${ids[1]} .* missing in ru`));
+  assert.match(
+    text,
+    new RegExp(`cards ${ids[2]} \\(#\\d\\) are on the parent's first page`)
+  );
+  assert.match(text, /would show 0 cards once its single-unit picks sell/);
+  assert.deepEqual(warnings, []);
+
+  const hookah = landingOf("hookah", "kyiv");
+  const [first] = hookah.selection.products;
+  const thin = selectionProblems(hookah, {
+    catalog: {
+      [first.id]: {
+        name: "Кальян Storm Mini",
+        brand: "sunpipe",
+        units: { uk: 5, ru: 5 }
+      }
+    },
+    candidates: undefined,
+    parentFirstPage: { uk: [], ru: [] }
+  }).problems.join("\n");
+  assert.match(thin, /excluded brand sunpipe/);
+  assert.match(thin, /thin-stock line Storm hookahs/);
+  assert.match(thin, /shows 0 cards/);
+});
+
 test("city selections differ from each other and from their section's first page", () => {
   for (const section of SECTIONS) {
     const cities = selectionCities(section);
     for (const locale of LOCALES) {
       const parent = fixture.parentFirstPage[section][locale];
       assert.equal(parent.length, SELECTION_SIZE, `${section} ${locale}`);
-      const resolved = Object.fromEntries(
-        cities.map((city) => [
-          city,
-          fixture.selections[section][city].resolved[locale]
-        ])
+      const shown = Object.fromEntries(
+        cities.map((city) => [city, resolved(section, city, locale)])
       );
       for (const city of cities) {
-        const ids = resolved[city];
+        const ids = shown[city];
         const label = `${section} ${city} ${locale}`;
         assert.ok(ids.length >= MIN_SELECTION_SIZE, label);
         assert.ok(ids.length <= SELECTION_SIZE, label);
@@ -993,7 +1330,7 @@ test("city selections differ from each other and from their section's first page
       cities.forEach((a, index) => {
         for (const b of cities.slice(index + 1)) {
           assert.ok(
-            !sameSet(resolved[a], resolved[b]),
+            !sameSet(shown[a], shown[b]),
             `${section} ${a} ${b} ${locale}`
           );
         }
@@ -1010,7 +1347,7 @@ test("a Swipe city page shows every in-stock Swipe pack its text links", () => {
       const linked = [
         ...text.matchAll(/\]\(\/(?:uk|ru)\/tobacco\/swipe\/(\d+)-[^)]*\)/g)
       ].map(([, id]) => Number(id));
-      const shown = fixture.selections.swipe[city].resolved[locale];
+      const shown = resolved("swipe", city, locale);
       for (const id of linked) {
         if (!(catalog[id]?.units[locale] > 0)) continue;
         assert.ok(shown.includes(id), `${city} ${locale} ${id}`);

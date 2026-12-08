@@ -1,5 +1,6 @@
 {
   "origin": "https://hookahstore.com.ua",
+  "recordedAt": "2026-12-08T16:47:46.377Z",
   "catalog": {
     "hookah": {
       "172": {
@@ -5630,359 +5631,344 @@
   "parentFirstPage": {
     "hookah": {
       "uk": [
-        942, 941, 940, 939, 938, 937, 936, 935, 934, 933, 932, 931, 930, 929,
-        928, 927, 926, 925, 924, 923, 922, 921, 920, 919
+        942,
+        941,
+        940,
+        939,
+        938,
+        937,
+        936,
+        935,
+        934,
+        933,
+        932,
+        931,
+        930,
+        929,
+        928,
+        927,
+        926,
+        925,
+        924,
+        923,
+        922,
+        921,
+        920,
+        919
       ],
       "ru": [
-        942, 941, 940, 939, 938, 937, 936, 935, 934, 933, 932, 931, 930, 929,
-        928, 927, 926, 925, 924, 923, 922, 921, 920, 919
+        942,
+        941,
+        940,
+        939,
+        938,
+        937,
+        936,
+        935,
+        934,
+        933,
+        932,
+        931,
+        930,
+        929,
+        928,
+        927,
+        926,
+        925,
+        924,
+        923,
+        922,
+        921,
+        920,
+        919
       ]
     },
     "swipe": {
       "uk": [
-        722, 721, 720, 719, 718, 717, 716, 715, 714, 713, 712, 711, 710, 709,
-        708, 707, 706, 705, 704, 703, 702, 701, 700, 699
+        722,
+        721,
+        720,
+        719,
+        718,
+        717,
+        716,
+        715,
+        714,
+        713,
+        712,
+        711,
+        710,
+        709,
+        708,
+        707,
+        706,
+        705,
+        704,
+        703,
+        702,
+        701,
+        700,
+        699
       ],
       "ru": [
-        722, 721, 720, 719, 718, 717, 716, 715, 714, 713, 712, 711, 710, 709,
-        708, 707, 706, 705, 704, 703, 702, 701, 700, 699
+        722,
+        721,
+        720,
+        719,
+        718,
+        717,
+        716,
+        715,
+        714,
+        713,
+        712,
+        711,
+        710,
+        709,
+        708,
+        707,
+        706,
+        705,
+        704,
+        703,
+        702,
+        701,
+        700,
+        699
       ]
     }
   },
-  "selections": {
+  "fills": {
     "hookah": {
       "kyiv": {
-        "definition": {
-          "products": [
-            {
-              "id": 619,
-              "name": "KARMA 3.0 Black"
-            },
-            {
-              "id": 900,
-              "name": "Totem Monolit Ultra Premium Set"
-            },
-            {
-              "id": 894,
-              "name": "Totem Monolit Ultra"
-            },
-            {
-              "id": 628,
-              "name": "Karma 0.1 Epoxy White"
-            },
-            {
-              "id": 826,
-              "name": "Totem Idol Full Black"
-            },
-            {
-              "id": 625,
-              "name": "KARMA 3.0 Walnut"
-            },
-            {
-              "id": 896,
-              "name": "Totem Monolit Ultra Wood Cherry"
-            },
-            {
-              "id": 821,
-              "name": "Tiaga Astra Crystal Золотий"
-            },
-            {
-              "id": 649,
-              "name": "Karma 3.0 Brown"
-            },
-            {
-              "id": 652,
-              "name": "Karma 3.0 Mini Black"
-            },
-            {
-              "id": 621,
-              "name": "KARMA 3.0 Clear Walnut"
-            },
-            {
-              "id": 624,
-              "name": "KARMA 3.0 Mini Line Red"
-            },
-            {
-              "id": 636,
-              "name": "Karma 0.0 Black"
-            },
-            {
-              "id": 656,
-              "name": "Karma 3.1 Black"
-            },
-            {
-              "id": 646,
-              "name": "Karma 1.2 Brown"
-            },
-            {
-              "id": 641,
-              "name": "Karma 0.1 Black"
-            },
-            {
-              "id": 664,
-              "name": "Karma 3.3 Yellow"
-            },
-            {
-              "id": 643,
-              "name": "Karma 1.1 Brown"
-            },
-            {
-              "id": 587,
-              "name": "GRAMM Solo Black"
-            },
-            {
-              "id": 929,
-              "name": "Hornet MAX Чорний"
-            },
-            {
-              "id": 940,
-              "name": "Hornet Tube Чорний"
-            }
-          ],
+        "rule": {
           "fill": [
             {
               "field": "price",
               "operator": "gte",
               "value": 5000
+            },
+            {
+              "field": "name",
+              "operator": "notContainsi",
+              "value": "karma 3.0"
             }
           ],
           "fillSort": "expensive"
         },
-        "listFilters": {
-          "category": {
-            "name": {
-              "eq": "hookah"
-            }
-          },
-          "type": {
-            "slugType": {}
-          }
-        },
-        "resolved": {
+        "recordedAt": "2026-12-08T16:48:31.839Z",
+        "candidates": {
           "uk": [
-            619, 900, 894, 628, 826, 625, 896, 821, 649, 652, 621, 624, 636,
-            656, 646, 641, 664, 643, 587, 929, 940
+            900,
+            897,
+            896,
+            895,
+            894,
+            628,
+            826,
+            825,
+            822,
+            821,
+            820,
+            819,
+            636,
+            635,
+            634,
+            633,
+            632,
+            631,
+            667,
+            666,
+            665,
+            664,
+            663,
+            662,
+            660,
+            658,
+            657,
+            656,
+            655,
+            654,
+            647,
+            646,
+            645,
+            644,
+            643,
+            642,
+            641,
+            640,
+            639,
+            638,
+            637
           ],
           "ru": [
-            619, 900, 894, 628, 826, 625, 896, 821, 649, 652, 621, 624, 636,
-            656, 646, 641, 664, 643, 587, 929, 940
+            900,
+            897,
+            896,
+            895,
+            894,
+            628,
+            826,
+            825,
+            822,
+            821,
+            820,
+            819,
+            636,
+            635,
+            634,
+            633,
+            632,
+            631,
+            667,
+            666,
+            665,
+            664,
+            663,
+            662,
+            660,
+            658,
+            657,
+            656,
+            655,
+            654,
+            647,
+            646,
+            645,
+            644,
+            643,
+            642,
+            641,
+            640,
+            639,
+            638,
+            637
           ]
         }
       },
       "kharkiv": {
-        "definition": {
-          "products": [
-            {
-              "id": 826,
-              "name": "Totem Idol Full Black"
-            },
-            {
-              "id": 597,
-              "name": "Yahya Elegance SS 01 Black"
-            },
-            {
-              "id": 816,
-              "name": "Tiaga Astra Аметист"
-            },
-            {
-              "id": 808,
-              "name": "Tiaga Iris Чорний"
-            },
-            {
-              "id": 194,
-              "name": "GRAMM SOLO Purple (Сріблястий)"
-            },
-            {
-              "id": 788,
-              "name": "Aroma Zulu Чорний"
-            },
-            {
-              "id": 780,
-              "name": "Aroma X-Ray Білий"
-            },
-            {
-              "id": 913,
-              "name": "Hornet Capsule Білий"
-            },
-            {
-              "id": 932,
-              "name": "Hornet Nozzle Black"
-            },
-            {
-              "id": 926,
-              "name": "Hornet M490 Білий"
-            },
-            {
-              "id": 894,
-              "name": "Totem Monolit Ultra"
-            },
-            {
-              "id": 897,
-              "name": "Totem Monolit Ultra Wood Pure"
-            },
-            {
-              "id": 822,
-              "name": "Tiaga Astra Crystal Срібний"
-            },
-            {
-              "id": 220,
-              "name": "Yahya S200 (Чорний)"
-            },
-            {
-              "id": 918,
-              "name": "Hornet ECO 01"
-            },
-            {
-              "id": 610,
-              "name": "Sunrise Classic Wood Black"
-            },
-            {
-              "id": 723,
-              "name": "Aroma Classic Чорний"
-            },
-            {
-              "id": 805,
-              "name": "Tiaga Бита Чорний"
-            },
-            {
-              "id": 208,
-              "name": "YAHYA SPRAY (Чорний)"
-            },
-            {
-              "id": 654,
-              "name": "Karma 3.1 Green"
-            },
-            {
-              "id": 901,
-              "name": "Hornet A Білий"
-            },
-            {
-              "id": 938,
-              "name": "Hornet Tube Білий"
-            }
-          ],
+        "rule": {
           "fill": [
             {
               "field": "brand.slug",
               "operator": "in",
-              "value": ["tiaga", "totem", "yahya", "aroma", "gramm"]
+              "value": [
+                "tiaga",
+                "totem",
+                "yahya",
+                "aroma",
+                "gramm"
+              ]
             }
           ],
           "fillSort": "popular"
         },
-        "listFilters": {
-          "category": {
-            "name": {
-              "eq": "hookah"
-            }
-          },
-          "type": {
-            "slugType": {}
-          }
-        },
-        "resolved": {
+        "recordedAt": "2026-12-08T16:48:36.063Z",
+        "candidates": {
           "uk": [
-            826, 597, 816, 808, 194, 788, 780, 913, 932, 926, 894, 897, 822,
-            220, 918, 610, 723, 805, 208, 654, 901, 938
+            172,
+            597,
+            900,
+            812,
+            587,
+            204,
+            826,
+            820,
+            586,
+            818,
+            815,
+            809,
+            777,
+            770,
+            762,
+            740,
+            590,
+            589,
+            588,
+            288,
+            234,
+            227,
+            195,
+            897,
+            780,
+            763,
+            759,
+            753,
+            291,
+            287,
+            194,
+            187,
+            895,
+            787,
+            783,
+            782,
+            778,
+            756,
+            745,
+            730,
+            295,
+            289,
+            178,
+            808,
+            785,
+            781,
+            768,
+            767
           ],
           "ru": [
-            826, 597, 816, 808, 194, 788, 780, 913, 932, 926, 894, 897, 822,
-            220, 918, 610, 723, 805, 208, 654, 901, 938
+            172,
+            597,
+            900,
+            812,
+            587,
+            204,
+            826,
+            820,
+            586,
+            818,
+            815,
+            809,
+            777,
+            770,
+            762,
+            740,
+            590,
+            589,
+            588,
+            288,
+            234,
+            227,
+            195,
+            897,
+            780,
+            763,
+            759,
+            753,
+            291,
+            287,
+            194,
+            187,
+            895,
+            787,
+            783,
+            782,
+            778,
+            756,
+            745,
+            730,
+            295,
+            289,
+            178,
+            808,
+            785,
+            781,
+            768,
+            767
           ]
         }
       },
       "lviv": {
-        "definition": {
-          "products": [
-            {
-              "id": 739,
-              "name": "Aroma Mini Чорний"
-            },
-            {
-              "id": 291,
-              "name": "Gramm ERA Voyager"
-            },
-            {
-              "id": 813,
-              "name": "Tiaga Iris Бузковий"
-            },
-            {
-              "id": 617,
-              "name": "Sunrise Windskull Lite Black"
-            },
-            {
-              "id": 195,
-              "name": "GRAMM SOLO Purple (Чорний)"
-            },
-            {
-              "id": 622,
-              "name": "KARMA 3.0 Clear Brown"
-            },
-            {
-              "id": 299,
-              "name": "Gipsy Фіолетовий"
-            },
-            {
-              "id": 725,
-              "name": "Aroma Mike Сірий"
-            },
-            {
-              "id": 280,
-              "name": "Gramm ECO mini Чорно-Золотий"
-            },
-            {
-              "id": 589,
-              "name": "GRAMM Solo Blue"
-            },
-            {
-              "id": 820,
-              "name": "Tiaga Astra Crystal Фіолетовий"
-            },
-            {
-              "id": 818,
-              "name": "Tiaga Astra Золотий"
-            },
-            {
-              "id": 612,
-              "name": "Sunrise Classic Wood Tesla"
-            },
-            {
-              "id": 900,
-              "name": "Totem Monolit Ultra Premium Set"
-            },
-            {
-              "id": 826,
-              "name": "Totem Idol Full Black"
-            },
-            {
-              "id": 655,
-              "name": "Karma 3.1 Brown"
-            },
-            {
-              "id": 645,
-              "name": "Karma 1.2 White"
-            },
-            {
-              "id": 631,
-              "name": "Karma 0.0 Yellow"
-            },
-            {
-              "id": 781,
-              "name": "Aroma X-Ray Чорний"
-            },
-            {
-              "id": 766,
-              "name": "Aroma Lima Світло-коричневий"
-            },
-            {
-              "id": 770,
-              "name": "Aroma Oscar Синій"
-            },
-            {
-              "id": 807,
-              "name": "Tiaga Бита Червоний"
-            }
-          ],
+        "rule": {
           "fill": [
             {
               "field": "country",
@@ -5992,107 +5978,112 @@
           ],
           "fillSort": "popular"
         },
-        "listFilters": {
-          "category": {
-            "name": {
-              "eq": "hookah"
-            }
-          },
-          "type": {
-            "slugType": {}
-          }
-        },
-        "resolved": {
+        "recordedAt": "2026-12-08T16:48:39.373Z",
+        "candidates": {
           "uk": [
-            739, 291, 813, 617, 195, 622, 299, 725, 280, 589, 820, 818, 612,
-            900, 826, 655, 645, 631, 781, 766, 770, 807
+            900,
+            812,
+            587,
+            826,
+            820,
+            586,
+            818,
+            815,
+            809,
+            777,
+            770,
+            762,
+            740,
+            613,
+            590,
+            589,
+            588,
+            288,
+            195,
+            897,
+            780,
+            763,
+            759,
+            753,
+            667,
+            610,
+            291,
+            287,
+            194,
+            895,
+            787,
+            783,
+            782,
+            778,
+            756,
+            745,
+            730,
+            662,
+            656,
+            647,
+            644,
+            642,
+            636,
+            614,
+            611,
+            295,
+            289,
+            808
           ],
           "ru": [
-            739, 291, 813, 617, 195, 622, 299, 725, 280, 589, 820, 818, 612,
-            900, 826, 655, 645, 631, 781, 766, 770, 807
+            900,
+            812,
+            587,
+            826,
+            820,
+            586,
+            818,
+            815,
+            809,
+            777,
+            770,
+            762,
+            740,
+            613,
+            590,
+            589,
+            588,
+            288,
+            195,
+            897,
+            780,
+            763,
+            759,
+            753,
+            667,
+            610,
+            291,
+            287,
+            194,
+            895,
+            787,
+            783,
+            782,
+            778,
+            756,
+            745,
+            730,
+            662,
+            656,
+            647,
+            644,
+            642,
+            636,
+            614,
+            611,
+            295,
+            289,
+            808
           ]
         }
       },
       "odesa": {
-        "definition": {
-          "products": [
-            {
-              "id": 216,
-              "name": "Yahya Smoke"
-            },
-            {
-              "id": 190,
-              "name": "GRAMM SOLO (Сріблястий)"
-            },
-            {
-              "id": 225,
-              "name": "Yahya Skull (Червоний)"
-            },
-            {
-              "id": 918,
-              "name": "Hornet ECO 01"
-            },
-            {
-              "id": 619,
-              "name": "KARMA 3.0 Black"
-            },
-            {
-              "id": 900,
-              "name": "Totem Monolit Ultra Premium Set"
-            },
-            {
-              "id": 179,
-              "name": "YAHYA CAPSULE (Блакитний)"
-            },
-            {
-              "id": 213,
-              "name": "Yahya Nozzle (Чорний)"
-            },
-            {
-              "id": 208,
-              "name": "YAHYA SPRAY (Чорний)"
-            },
-            {
-              "id": 204,
-              "name": "YAHYA KERNEL MINI (Чорний)"
-            },
-            {
-              "id": 245,
-              "name": "Yahya Lotus Click Mini (Червоний)"
-            },
-            {
-              "id": 234,
-              "name": "Yahya Stick"
-            },
-            {
-              "id": 187,
-              "name": "YAHYA SKY (Сріблястий)"
-            },
-            {
-              "id": 597,
-              "name": "Yahya Elegance SS 01 Black"
-            },
-            {
-              "id": 914,
-              "name": "Hornet Capsule Червоний"
-            },
-            {
-              "id": 935,
-              "name": "Hornet Trophy Чорний"
-            },
-            {
-              "id": 933,
-              "name": "Hornet SS01"
-            },
-            {
-              "id": 939,
-              "name": "Hornet Tube Червоний"
-            },
-            {
-              "id": 928,
-              "name": "Hornet MAX Червоний"
-            }
-          ],
+        "rule": {
           "fill": [
             {
               "field": "name",
@@ -6102,124 +6093,85 @@
             {
               "field": "brand.slug",
               "operator": "in",
-              "value": ["yahya", "gramm", "karma", "totem"]
+              "value": [
+                "yahya",
+                "gramm",
+                "karma",
+                "totem"
+              ]
             }
           ],
           "fillSort": "popular"
         },
-        "listFilters": {
-          "category": {
-            "name": {
-              "eq": "hookah"
-            }
-          },
-          "type": {
-            "slugType": {}
-          }
-        },
-        "resolved": {
+        "recordedAt": "2026-12-08T16:48:42.491Z",
+        "candidates": {
           "uk": [
-            216, 190, 225, 918, 619, 900, 179, 213, 208, 204, 245, 234, 187,
-            597, 914, 935, 933, 939, 928
+            172,
+            597,
+            900,
+            204,
+            234,
+            227,
+            195,
+            194,
+            187,
+            178,
+            245,
+            225,
+            213,
+            179,
+            625,
+            248,
+            244,
+            216,
+            208,
+            191,
+            177,
+            620,
+            220,
+            190,
+            180,
+            621,
+            619,
+            222,
+            623,
+            622
           ],
           "ru": [
-            216, 190, 225, 918, 619, 900, 179, 213, 208, 204, 245, 234, 187,
-            597, 914, 935, 933, 939, 928
+            172,
+            597,
+            900,
+            204,
+            234,
+            227,
+            195,
+            194,
+            187,
+            178,
+            245,
+            225,
+            213,
+            179,
+            625,
+            248,
+            244,
+            216,
+            208,
+            191,
+            177,
+            620,
+            220,
+            190,
+            180,
+            621,
+            619,
+            222,
+            622
           ]
         }
       },
       "dnipro": {
-        "definition": {
-          "products": [
-            {
-              "id": 724,
-              "name": "Aroma Classic Білий"
-            },
-            {
-              "id": 590,
-              "name": "GRAMM Solo Green"
-            },
-            {
-              "id": 809,
-              "name": "Tiaga Iris Бордовий"
-            },
-            {
-              "id": 903,
-              "name": "Hornet A Синій"
-            },
-            {
-              "id": 825,
-              "name": "Totem Idol Burned Cherry"
-            },
-            {
-              "id": 611,
-              "name": "Sunrise Classic Wood Brown"
-            },
-            {
-              "id": 742,
-              "name": "Aroma X-Ray Mini Білий"
-            },
-            {
-              "id": 638,
-              "name": "Karma 0.1 Green"
-            },
-            {
-              "id": 907,
-              "name": "Hornet B Синій"
-            },
-            {
-              "id": 911,
-              "name": "Hornet C Синій"
-            },
-            {
-              "id": 616,
-              "name": "Sunrise Windskull new Green Rock"
-            },
-            {
-              "id": 895,
-              "name": "Totem Monolit Ultra Wood Black"
-            },
-            {
-              "id": 894,
-              "name": "Totem Monolit Ultra"
-            },
-            {
-              "id": 628,
-              "name": "Karma 0.1 Epoxy White"
-            },
-            {
-              "id": 624,
-              "name": "KARMA 3.0 Mini Line Red"
-            },
-            {
-              "id": 755,
-              "name": "Aroma Golf Білий"
-            },
-            {
-              "id": 753,
-              "name": "Aroma Delta Чорний"
-            },
-            {
-              "id": 806,
-              "name": "Tiaga Бита Рожевий"
-            },
-            {
-              "id": 817,
-              "name": "Tiaga Astra Срібний"
-            },
-            {
-              "id": 727,
-              "name": "Aroma Mike Бірюзовий"
-            },
-            {
-              "id": 283,
-              "name": "Gramm ECO mini Світле дерево"
-            },
-            {
-              "id": 787,
-              "name": "Aroma Zulu Коричневий"
-            }
-          ],
+        "rule": {
           "fill": [
             {
               "field": "name",
@@ -6229,359 +6181,281 @@
           ],
           "fillSort": "popular"
         },
-        "listFilters": {
-          "category": {
-            "name": {
-              "eq": "hookah"
-            }
-          },
-          "type": {
-            "slugType": {}
-          }
-        },
-        "resolved": {
+        "recordedAt": "2026-12-08T16:48:45.736Z",
+        "candidates": {
           "uk": [
-            724, 590, 809, 903, 825, 611, 742, 638, 907, 911, 616, 895, 894,
-            628, 624, 755, 753, 806, 817, 727, 283, 787
+            812,
+            587,
+            902,
+            826,
+            820,
+            586,
+            908,
+            906,
+            818,
+            815,
+            809,
+            777,
+            770,
+            762,
+            740,
+            613,
+            590,
+            589,
+            588,
+            288,
+            912,
+            897,
+            780,
+            763,
+            759,
+            753,
+            667,
+            610,
+            291,
+            287,
+            895,
+            787,
+            783,
+            782,
+            778,
+            756,
+            745,
+            730,
+            662,
+            656,
+            647,
+            644,
+            642,
+            636,
+            614,
+            611,
+            295,
+            289
           ],
           "ru": [
-            724, 590, 809, 903, 825, 611, 742, 638, 907, 911, 616, 895, 894,
-            628, 624, 755, 753, 806, 817, 727, 283, 787
+            812,
+            587,
+            902,
+            826,
+            820,
+            586,
+            908,
+            906,
+            818,
+            815,
+            809,
+            777,
+            770,
+            762,
+            740,
+            613,
+            590,
+            589,
+            588,
+            288,
+            912,
+            897,
+            780,
+            763,
+            759,
+            753,
+            667,
+            610,
+            291,
+            287,
+            895,
+            787,
+            783,
+            782,
+            778,
+            756,
+            745,
+            730,
+            662,
+            656,
+            647,
+            644,
+            642,
+            636,
+            614,
+            611,
+            295,
+            289
           ]
         }
       },
       "zaporizhzhia": {
-        "definition": {
-          "products": [
-            {
-              "id": 904,
-              "name": "Hornet A Жовтий"
-            },
-            {
-              "id": 614,
-              "name": "Sunrise Windskull new Rock"
-            },
-            {
-              "id": 915,
-              "name": "Hornet Capsule Чорний"
-            },
-            {
-              "id": 216,
-              "name": "Yahya Smoke"
-            },
-            {
-              "id": 819,
-              "name": "Tiaga Astra Crystal Синій"
-            },
-            {
-              "id": 754,
-              "name": "Aroma Delta Білий"
-            },
-            {
-              "id": 191,
-              "name": "GRAMM SOLO (Чорний)"
-            },
-            {
-              "id": 908,
-              "name": "Hornet B Жовтий"
-            },
-            {
-              "id": 912,
-              "name": "Hornet C Жовтий"
-            },
-            {
-              "id": 936,
-              "name": "Hornet Trophy Срібний"
-            },
-            {
-              "id": 930,
-              "name": "Hornet MAX Фіолетовий"
-            },
-            {
-              "id": 667,
-              "name": "Karma 3.3 Brown"
-            },
-            {
-              "id": 178,
-              "name": "YAHYA CAPSULE (Фіолетовий)"
-            },
-            {
-              "id": 900,
-              "name": "Totem Monolit Ultra Premium Set"
-            },
-            {
-              "id": 617,
-              "name": "Sunrise Windskull Lite Black"
-            },
-            {
-              "id": 783,
-              "name": "Aroma Yankee Білий"
-            },
-            {
-              "id": 281,
-              "name": "Gramm ECO mini Чорно-Червоний"
-            },
-            {
-              "id": 810,
-              "name": "Tiaga Iris Сірий"
-            },
-            {
-              "id": 613,
-              "name": "Sunrise Classic Wood White"
-            },
-            {
-              "id": 222,
-              "name": "Yahya Skull (Синій)"
-            }
-          ],
+        "rule": {
           "fill": [
             {
               "field": "brand.slug",
               "operator": "in",
-              "value": ["sunrise", "tiaga", "yahya", "gramm", "totem"]
+              "value": [
+                "sunrise",
+                "tiaga",
+                "yahya",
+                "gramm",
+                "totem"
+              ]
             }
           ],
           "fillSort": "popular"
         },
-        "listFilters": {
-          "category": {
-            "name": {
-              "eq": "hookah"
-            }
-          },
-          "type": {
-            "slugType": {}
-          }
-        },
-        "resolved": {
+        "recordedAt": "2026-12-08T16:48:49.179Z",
+        "candidates": {
           "uk": [
-            904, 614, 915, 216, 819, 754, 191, 908, 912, 936, 930, 667, 178,
-            900, 617, 783, 281, 810, 613, 222
+            172,
+            597,
+            900,
+            812,
+            587,
+            204,
+            826,
+            820,
+            586,
+            818,
+            815,
+            809,
+            613,
+            590,
+            589,
+            588,
+            288,
+            234,
+            227,
+            195,
+            897,
+            610,
+            291,
+            287,
+            194,
+            187,
+            895,
+            614,
+            611,
+            295,
+            289,
+            178,
+            808,
+            612,
+            290,
+            283,
+            282,
+            245,
+            225,
+            213,
+            179,
+            819,
+            806,
+            616,
+            294,
+            293,
+            292,
+            279
           ],
           "ru": [
-            904, 614, 915, 216, 819, 754, 191, 908, 912, 936, 930, 667, 178,
-            900, 617, 783, 281, 810, 613, 222
+            172,
+            597,
+            900,
+            812,
+            587,
+            204,
+            826,
+            820,
+            586,
+            818,
+            815,
+            809,
+            613,
+            590,
+            589,
+            588,
+            288,
+            234,
+            227,
+            195,
+            897,
+            610,
+            291,
+            287,
+            194,
+            187,
+            895,
+            614,
+            611,
+            295,
+            289,
+            178,
+            808,
+            612,
+            290,
+            283,
+            282,
+            245,
+            225,
+            213,
+            179,
+            819,
+            806,
+            616,
+            294,
+            293,
+            292,
+            279
           ]
         }
       },
       "vinnytsia": {
-        "definition": {
-          "products": [
-            {
-              "id": 915,
-              "name": "Hornet Capsule Чорний"
-            },
-            {
-              "id": 222,
-              "name": "Yahya Skull (Синій)"
-            },
-            {
-              "id": 739,
-              "name": "Aroma Mini Чорний"
-            },
-            {
-              "id": 245,
-              "name": "Yahya Lotus Click Mini (Червоний)"
-            },
-            {
-              "id": 172,
-              "name": "YAHYA CAPSULE (Червоний)"
-            },
-            {
-              "id": 751,
-              "name": "Aroma Charlie Mini Білий"
-            },
-            {
-              "id": 918,
-              "name": "Hornet ECO 01"
-            },
-            {
-              "id": 288,
-              "name": "Gramm ERA Alien"
-            },
-            {
-              "id": 784,
-              "name": "Aroma Yankee Mini Чорний"
-            },
-            {
-              "id": 741,
-              "name": "Aroma X-Ray Mini Чорний"
-            },
-            {
-              "id": 917,
-              "name": "Hornet Capsule Синій"
-            },
-            {
-              "id": 225,
-              "name": "Yahya Skull (Червоний)"
-            },
-            {
-              "id": 740,
-              "name": "Aroma Mini Білий"
-            },
-            {
-              "id": 244,
-              "name": "Yahya Lotus Click Mini (Синій)"
-            },
-            {
-              "id": 179,
-              "name": "YAHYA CAPSULE (Блакитний)"
-            },
-            {
-              "id": 752,
-              "name": "Aroma Charlie Mini Чорний"
-            },
-            {
-              "id": 785,
-              "name": "Aroma Yankee Mini Білий"
-            },
-            {
-              "id": 742,
-              "name": "Aroma X-Ray Mini Білий"
-            },
-            {
-              "id": 290,
-              "name": "Gramm ERA Dead Space"
-            },
-            {
-              "id": 938,
-              "name": "Hornet Tube Білий"
-            },
-            {
-              "id": 934,
-              "name": "Hornet Tower mini"
-            }
-          ],
+        "rule": {
           "fill": [
             {
               "field": "currentProduct.hookah.height",
               "operator": "eq",
               "value": "to30"
+            },
+            {
+              "field": "name",
+              "operator": "notContainsi",
+              "value": "tube"
             }
           ],
           "fillSort": "popular"
         },
-        "listFilters": {
-          "category": {
-            "name": {
-              "eq": "hookah"
-            }
-          },
-          "type": {
-            "slugType": {}
-          }
-        },
-        "resolved": {
+        "recordedAt": "2026-12-08T16:48:50.762Z",
+        "candidates": {
           "uk": [
-            915, 222, 739, 245, 172, 751, 918, 288, 784, 741, 917, 225, 740,
-            244, 179, 752, 785, 742, 290, 938, 934
+            172,
+            916,
+            913,
+            178,
+            915,
+            225,
+            179,
+            177,
+            180,
+            917,
+            222,
+            914
           ],
           "ru": [
-            915, 222, 739, 245, 172, 751, 918, 288, 784, 741, 917, 225, 740,
-            244, 179, 752, 785, 742, 290, 938, 934
+            172,
+            916,
+            913,
+            178,
+            915,
+            225,
+            179,
+            177,
+            180,
+            917,
+            222,
+            914
           ]
         }
       },
       "zhytomyr": {
-        "definition": {
-          "products": [
-            {
-              "id": 904,
-              "name": "Hornet A Жовтий"
-            },
-            {
-              "id": 820,
-              "name": "Tiaga Astra Crystal Фіолетовий"
-            },
-            {
-              "id": 906,
-              "name": "Hornet B Червоний"
-            },
-            {
-              "id": 616,
-              "name": "Sunrise Windskull new Green Rock"
-            },
-            {
-              "id": 813,
-              "name": "Tiaga Iris Бузковий"
-            },
-            {
-              "id": 911,
-              "name": "Hornet C Синій"
-            },
-            {
-              "id": 289,
-              "name": "Gramm ERA Andromeda"
-            },
-            {
-              "id": 631,
-              "name": "Karma 0.0 Yellow"
-            },
-            {
-              "id": 809,
-              "name": "Tiaga Iris Бордовий"
-            },
-            {
-              "id": 821,
-              "name": "Tiaga Astra Crystal Золотий"
-            },
-            {
-              "id": 903,
-              "name": "Hornet A Синій"
-            },
-            {
-              "id": 617,
-              "name": "Sunrise Windskull Lite Black"
-            },
-            {
-              "id": 590,
-              "name": "GRAMM Solo Green"
-            },
-            {
-              "id": 633,
-              "name": "Karma 0.0 Green"
-            },
-            {
-              "id": 905,
-              "name": "Hornet B Білий"
-            },
-            {
-              "id": 814,
-              "name": "Tiaga Iris Зелений"
-            },
-            {
-              "id": 291,
-              "name": "Gramm ERA Voyager"
-            },
-            {
-              "id": 912,
-              "name": "Hornet C Жовтий"
-            },
-            {
-              "id": 916,
-              "name": "Hornet Capsule Фіолетовий"
-            },
-            {
-              "id": 819,
-              "name": "Tiaga Astra Crystal Синій"
-            },
-            {
-              "id": 589,
-              "name": "GRAMM Solo Blue"
-            },
-            {
-              "id": 812,
-              "name": "Tiaga Iris Рожевий"
-            },
-            {
-              "id": 914,
-              "name": "Hornet Capsule Червоний"
-            },
-            {
-              "id": 924,
-              "name": "Hornet Flash Жовтий"
-            }
-          ],
+        "rule": {
           "fill": [
             {
               "field": "name",
@@ -6591,120 +6465,122 @@
             {
               "field": "brand.slug",
               "operator": "in",
-              "value": ["tiaga", "sunrise", "gramm", "karma"]
+              "value": [
+                "tiaga",
+                "sunrise",
+                "gramm",
+                "karma"
+              ]
             }
           ],
           "fillSort": "new"
         },
-        "listFilters": {
-          "category": {
-            "name": {
-              "eq": "hookah"
-            }
-          },
-          "type": {
-            "slugType": {}
-          }
-        },
-        "resolved": {
+        "recordedAt": "2026-12-08T16:48:54.218Z",
+        "candidates": {
           "uk": [
-            904, 820, 906, 616, 813, 911, 289, 631, 809, 821, 903, 617, 590,
-            633, 905, 814, 291, 912, 916, 819, 589, 812, 914, 924
+            822,
+            821,
+            820,
+            819,
+            818,
+            817,
+            816,
+            815,
+            814,
+            813,
+            812,
+            811,
+            810,
+            809,
+            808,
+            807,
+            806,
+            805,
+            667,
+            666,
+            665,
+            664,
+            663,
+            662,
+            660,
+            658,
+            657,
+            656,
+            655,
+            654,
+            652,
+            651,
+            650,
+            649,
+            648,
+            647,
+            646,
+            645,
+            644,
+            643,
+            642,
+            641,
+            640,
+            639,
+            638,
+            637,
+            636,
+            635
           ],
           "ru": [
-            904, 820, 906, 616, 813, 911, 289, 631, 809, 821, 903, 617, 590,
-            633, 905, 814, 291, 912, 916, 819, 589, 812, 914, 924
+            822,
+            821,
+            820,
+            819,
+            818,
+            817,
+            816,
+            815,
+            814,
+            813,
+            812,
+            811,
+            810,
+            809,
+            808,
+            807,
+            806,
+            805,
+            667,
+            666,
+            665,
+            664,
+            663,
+            662,
+            660,
+            658,
+            657,
+            656,
+            655,
+            654,
+            652,
+            651,
+            650,
+            649,
+            648,
+            647,
+            646,
+            645,
+            644,
+            643,
+            642,
+            641,
+            640,
+            639,
+            638,
+            637,
+            636,
+            635
           ]
         }
       },
       "khmelnytskyi": {
-        "definition": {
-          "products": [
-            {
-              "id": 900,
-              "name": "Totem Monolit Ultra Premium Set"
-            },
-            {
-              "id": 625,
-              "name": "KARMA 3.0 Walnut"
-            },
-            {
-              "id": 225,
-              "name": "Yahya Skull (Червоний)"
-            },
-            {
-              "id": 726,
-              "name": "Aroma Mike Золотий"
-            },
-            {
-              "id": 816,
-              "name": "Tiaga Astra Аметист"
-            },
-            {
-              "id": 646,
-              "name": "Karma 1.2 Brown"
-            },
-            {
-              "id": 651,
-              "name": "Karma 3.0 Mini Walnut"
-            },
-            {
-              "id": 724,
-              "name": "Aroma Classic Білий"
-            },
-            {
-              "id": 293,
-              "name": "Gramm ERA Big Bang"
-            },
-            {
-              "id": 894,
-              "name": "Totem Monolit Ultra"
-            },
-            {
-              "id": 808,
-              "name": "Tiaga Iris Чорний"
-            },
-            {
-              "id": 220,
-              "name": "Yahya S200 (Чорний)"
-            },
-            {
-              "id": 822,
-              "name": "Tiaga Astra Crystal Срібний"
-            },
-            {
-              "id": 645,
-              "name": "Karma 1.2 White"
-            },
-            {
-              "id": 177,
-              "name": "YAHYA CAPSULE (Білий)"
-            },
-            {
-              "id": 727,
-              "name": "Aroma Mike Бірюзовий"
-            },
-            {
-              "id": 818,
-              "name": "Tiaga Astra Золотий"
-            },
-            {
-              "id": 191,
-              "name": "GRAMM SOLO (Чорний)"
-            },
-            {
-              "id": 754,
-              "name": "Aroma Delta Білий"
-            },
-            {
-              "id": 756,
-              "name": "Aroma Golf Чорний"
-            },
-            {
-              "id": 937,
-              "name": "Hornet Trophy Золотий"
-            }
-          ],
+        "rule": {
           "fill": [
             {
               "field": "price",
@@ -6714,100 +6590,123 @@
             {
               "field": "brand.slug",
               "operator": "in",
-              "value": ["aroma", "karma", "tiaga", "totem", "gramm"]
+              "value": [
+                "aroma",
+                "karma",
+                "tiaga",
+                "totem",
+                "gramm"
+              ]
             }
           ],
           "fillSort": "popular"
         },
-        "listFilters": {
-          "category": {
-            "name": {
-              "eq": "hookah"
-            }
-          },
-          "type": {
-            "slugType": {}
-          }
-        },
-        "resolved": {
+        "recordedAt": "2026-12-08T16:48:57.547Z",
+        "candidates": {
           "uk": [
-            900, 625, 225, 726, 816, 646, 651, 724, 293, 894, 808, 220, 822,
-            645, 177, 727, 818, 191, 754, 756, 937
+            900,
+            812,
+            826,
+            820,
+            818,
+            815,
+            809,
+            777,
+            770,
+            762,
+            740,
+            288,
+            195,
+            897,
+            780,
+            763,
+            759,
+            753,
+            667,
+            291,
+            287,
+            194,
+            895,
+            787,
+            783,
+            782,
+            778,
+            756,
+            745,
+            730,
+            662,
+            656,
+            647,
+            644,
+            642,
+            636,
+            295,
+            289,
+            808,
+            785,
+            781,
+            768,
+            767,
+            761,
+            752,
+            747,
+            746,
+            727
           ],
           "ru": [
-            900, 625, 225, 726, 816, 646, 651, 724, 293, 894, 808, 220, 822,
-            645, 177, 727, 818, 191, 754, 756, 937
+            900,
+            812,
+            826,
+            820,
+            818,
+            815,
+            809,
+            777,
+            770,
+            762,
+            740,
+            288,
+            195,
+            897,
+            780,
+            763,
+            759,
+            753,
+            667,
+            291,
+            287,
+            194,
+            895,
+            787,
+            783,
+            782,
+            778,
+            756,
+            745,
+            730,
+            662,
+            656,
+            647,
+            644,
+            642,
+            636,
+            295,
+            289,
+            808,
+            785,
+            781,
+            768,
+            767,
+            761,
+            752,
+            747,
+            746,
+            727
           ]
         }
       },
       "poltava": {
-        "definition": {
-          "products": [
-            {
-              "id": 204,
-              "name": "YAHYA KERNEL MINI (Чорний)"
-            },
-            {
-              "id": 187,
-              "name": "YAHYA SKY (Сріблястий)"
-            },
-            {
-              "id": 918,
-              "name": "Hornet ECO 01"
-            },
-            {
-              "id": 234,
-              "name": "Yahya Stick"
-            },
-            {
-              "id": 194,
-              "name": "GRAMM SOLO Purple (Сріблястий)"
-            },
-            {
-              "id": 216,
-              "name": "Yahya Smoke"
-            },
-            {
-              "id": 220,
-              "name": "Yahya S200 (Чорний)"
-            },
-            {
-              "id": 227,
-              "name": "Yahya Snake"
-            },
-            {
-              "id": 925,
-              "name": "Hornet Futr"
-            },
-            {
-              "id": 931,
-              "name": "Hornet MAX Зелений"
-            },
-            {
-              "id": 936,
-              "name": "Hornet Trophy Срібний"
-            },
-            {
-              "id": 195,
-              "name": "GRAMM SOLO Purple (Чорний)"
-            },
-            {
-              "id": 248,
-              "name": "YAHYA Minimal (Синій)"
-            },
-            {
-              "id": 900,
-              "name": "Totem Monolit Ultra Premium Set"
-            },
-            {
-              "id": 222,
-              "name": "Yahya Skull (Синій)"
-            },
-            {
-              "id": 244,
-              "name": "Yahya Lotus Click Mini (Синій)"
-            }
-          ],
+        "rule": {
           "fill": [
             {
               "field": "name",
@@ -6822,116 +6721,66 @@
             {
               "field": "brand.slug",
               "operator": "in",
-              "value": ["yahya", "gramm"]
+              "value": [
+                "yahya",
+                "gramm"
+              ]
             }
           ],
           "fillSort": "popular"
         },
-        "listFilters": {
-          "category": {
-            "name": {
-              "eq": "hookah"
-            }
-          },
-          "type": {
-            "slugType": {}
-          }
-        },
-        "resolved": {
+        "recordedAt": "2026-12-08T16:48:59.362Z",
+        "candidates": {
           "uk": [
-            204, 187, 918, 234, 194, 216, 220, 227, 925, 931, 936, 195, 248,
-            900, 222, 244
+            172,
+            204,
+            234,
+            227,
+            195,
+            194,
+            187,
+            178,
+            245,
+            225,
+            213,
+            179,
+            248,
+            244,
+            216,
+            191,
+            177,
+            220,
+            190,
+            180,
+            222
           ],
           "ru": [
-            204, 187, 918, 234, 194, 216, 220, 227, 925, 931, 936, 195, 248,
-            900, 222, 244
+            172,
+            204,
+            234,
+            227,
+            195,
+            194,
+            187,
+            178,
+            245,
+            225,
+            213,
+            179,
+            248,
+            244,
+            216,
+            191,
+            177,
+            220,
+            190,
+            180,
+            222
           ]
         }
       },
       "cherkasy": {
-        "definition": {
-          "products": [
-            {
-              "id": 942,
-              "name": "Hornet Wing"
-            },
-            {
-              "id": 636,
-              "name": "Karma 0.0 Black"
-            },
-            {
-              "id": 619,
-              "name": "KARMA 3.0 Black"
-            },
-            {
-              "id": 208,
-              "name": "YAHYA SPRAY (Чорний)"
-            },
-            {
-              "id": 643,
-              "name": "Karma 1.1 Brown"
-            },
-            {
-              "id": 787,
-              "name": "Aroma Zulu Коричневий"
-            },
-            {
-              "id": 655,
-              "name": "Karma 3.1 Brown"
-            },
-            {
-              "id": 900,
-              "name": "Totem Monolit Ultra Premium Set"
-            },
-            {
-              "id": 649,
-              "name": "Karma 3.0 Brown"
-            },
-            {
-              "id": 933,
-              "name": "Hornet SS01"
-            },
-            {
-              "id": 597,
-              "name": "Yahya Elegance SS 01 Black"
-            },
-            {
-              "id": 738,
-              "name": "Aroma Zulu 2.0 Чорний"
-            },
-            {
-              "id": 642,
-              "name": "Karma 1.1 White"
-            },
-            {
-              "id": 662,
-              "name": "Karma 3.2 Yellow"
-            },
-            {
-              "id": 667,
-              "name": "Karma 3.3 Brown"
-            },
-            {
-              "id": 621,
-              "name": "KARMA 3.0 Clear Walnut"
-            },
-            {
-              "id": 647,
-              "name": "Karma 1.2 Black"
-            },
-            {
-              "id": 790,
-              "name": "Aroma Zulu Чорно-червоний"
-            },
-            {
-              "id": 657,
-              "name": "Karma 3.1 Yellow"
-            },
-            {
-              "id": 665,
-              "name": "Karma 3.3 Red"
-            }
-          ],
+        "rule": {
           "fill": [
             {
               "field": "currentProduct.hookah.height",
@@ -6941,132 +6790,122 @@
             {
               "field": "brand.slug",
               "operator": "in",
-              "value": ["karma", "aroma", "yahya", "totem"]
+              "value": [
+                "karma",
+                "aroma",
+                "yahya",
+                "totem"
+              ]
             }
           ],
           "fillSort": "popular"
         },
-        "listFilters": {
-          "category": {
-            "name": {
-              "eq": "hookah"
-            }
-          },
-          "type": {
-            "slugType": {}
-          }
-        },
-        "resolved": {
+        "recordedAt": "2026-12-08T16:49:03.234Z",
+        "candidates": {
           "uk": [
-            942, 636, 619, 208, 643, 787, 655, 900, 649, 933, 597, 738, 642,
-            662, 667, 621, 647, 790, 657, 665
+            597,
+            900,
+            667,
+            787,
+            730,
+            662,
+            656,
+            647,
+            644,
+            642,
+            636,
+            727,
+            666,
+            664,
+            654,
+            632,
+            213,
+            728,
+            725,
+            658,
+            635,
+            625,
+            208,
+            665,
+            657,
+            649,
+            646,
+            643,
+            633,
+            631,
+            620,
+            220,
+            738,
+            663,
+            660,
+            655,
+            650,
+            648,
+            645,
+            634,
+            621,
+            619,
+            791,
+            790,
+            788,
+            623,
+            622,
+            729
           ],
           "ru": [
-            942, 636, 619, 208, 643, 787, 655, 900, 649, 933, 597, 738, 642,
-            662, 667, 621, 647, 790, 657, 665
+            597,
+            900,
+            667,
+            787,
+            730,
+            662,
+            656,
+            647,
+            644,
+            642,
+            636,
+            727,
+            666,
+            664,
+            654,
+            632,
+            213,
+            728,
+            725,
+            658,
+            635,
+            625,
+            208,
+            665,
+            657,
+            649,
+            646,
+            643,
+            633,
+            631,
+            620,
+            220,
+            738,
+            663,
+            660,
+            655,
+            650,
+            648,
+            645,
+            634,
+            621,
+            619,
+            791,
+            790,
+            788,
+            622,
+            729,
+            726
           ]
         }
       },
       "rivne": {
-        "definition": {
-          "products": [
-            {
-              "id": 778,
-              "name": "Aroma Tango Світло-коричневий"
-            },
-            {
-              "id": 805,
-              "name": "Tiaga Бита Чорний"
-            },
-            {
-              "id": 611,
-              "name": "Sunrise Classic Wood Brown"
-            },
-            {
-              "id": 897,
-              "name": "Totem Monolit Ultra Wood Pure"
-            },
-            {
-              "id": 640,
-              "name": "Karma 0.1 Brown"
-            },
-            {
-              "id": 283,
-              "name": "Gramm ECO mini Світле дерево"
-            },
-            {
-              "id": 762,
-              "name": "Aroma Lima Темно-коричневий"
-            },
-            {
-              "id": 825,
-              "name": "Totem Idol Burned Cherry"
-            },
-            {
-              "id": 746,
-              "name": "Aroma Bravo Синій"
-            },
-            {
-              "id": 772,
-              "name": "Aroma Oscar Світло-коричневий"
-            },
-            {
-              "id": 791,
-              "name": "Aroma Zulu Чорно-жовтий"
-            },
-            {
-              "id": 635,
-              "name": "Karma 0.0 Blue"
-            },
-            {
-              "id": 613,
-              "name": "Sunrise Classic Wood White"
-            },
-            {
-              "id": 806,
-              "name": "Tiaga Бита Рожевий"
-            },
-            {
-              "id": 896,
-              "name": "Totem Monolit Ultra Wood Cherry"
-            },
-            {
-              "id": 622,
-              "name": "KARMA 3.0 Clear Brown"
-            },
-            {
-              "id": 779,
-              "name": "Aroma Tango Білий"
-            },
-            {
-              "id": 826,
-              "name": "Totem Idol Full Black"
-            },
-            {
-              "id": 654,
-              "name": "Karma 3.1 Green"
-            },
-            {
-              "id": 767,
-              "name": "Aroma Lima Червоний"
-            },
-            {
-              "id": 280,
-              "name": "Gramm ECO mini Чорно-Золотий"
-            },
-            {
-              "id": 747,
-              "name": "Aroma Bravo Темно-коричневий"
-            },
-            {
-              "id": 770,
-              "name": "Aroma Oscar Синій"
-            },
-            {
-              "id": 628,
-              "name": "Karma 0.1 Epoxy White"
-            }
-          ],
+        "rule": {
           "fill": [
             {
               "field": "currentProduct.hookah.material",
@@ -7076,1078 +6915,460 @@
           ],
           "fillSort": "popular"
         },
-        "listFilters": {
-          "category": {
-            "name": {
-              "eq": "hookah"
-            }
-          },
-          "type": {
-            "slugType": {}
-          }
-        },
-        "resolved": {
+        "recordedAt": "2026-12-08T16:49:07.026Z",
+        "candidates": {
           "uk": [
-            778, 805, 611, 897, 640, 283, 762, 825, 746, 772, 791, 635, 613,
-            806, 896, 622, 779, 826, 654, 767, 280, 747, 770, 628
+            826,
+            777,
+            770,
+            762,
+            613,
+            897,
+            763,
+            667,
+            610,
+            895,
+            787,
+            778,
+            745,
+            662,
+            656,
+            647,
+            644,
+            642,
+            636,
+            611,
+            768,
+            767,
+            747,
+            746,
+            666,
+            664,
+            654,
+            652,
+            632,
+            612,
+            283,
+            282,
+            806,
+            774,
+            769,
+            658,
+            635,
+            625,
+            279,
+            896,
+            807,
+            665,
+            657,
+            649,
+            646,
+            643,
+            633,
+            631
           ],
           "ru": [
-            778, 805, 611, 897, 640, 283, 762, 825, 746, 772, 791, 635, 613,
-            806, 896, 622, 779, 826, 654, 767, 280, 747, 770, 628
+            826,
+            777,
+            770,
+            762,
+            613,
+            897,
+            763,
+            667,
+            610,
+            895,
+            787,
+            778,
+            745,
+            662,
+            656,
+            647,
+            644,
+            642,
+            636,
+            611,
+            768,
+            767,
+            747,
+            746,
+            666,
+            664,
+            654,
+            652,
+            632,
+            612,
+            283,
+            282,
+            806,
+            774,
+            769,
+            658,
+            635,
+            625,
+            279,
+            896,
+            807,
+            665,
+            657,
+            649,
+            646,
+            643,
+            633,
+            631
           ]
         }
       }
     },
     "swipe": {
       "kyiv": {
-        "definition": {
-          "products": [
+        "rule": {
+          "fill": [
             {
-              "id": 1367,
-              "name": "Bubble Gum 250 g"
-            },
-            {
-              "id": 1401,
-              "name": "Lollipops 250 g"
-            },
-            {
-              "id": 1356,
-              "name": "Banana Jelly 250 g"
-            },
-            {
-              "id": 1395,
-              "name": "Morning Flakes 250 g"
-            },
-            {
-              "id": 156,
-              "name": "Bubble Gum 50 g"
-            },
-            {
-              "id": 158,
-              "name": "Lollipops 50 g"
-            },
-            {
-              "id": 127,
-              "name": "Banana Jelly 50 g"
-            },
-            {
-              "id": 133,
-              "name": "Morning Flakes 50 g"
-            },
-            {
-              "id": 679,
-              "name": "Bubble Gum 100 g"
-            },
-            {
-              "id": 692,
-              "name": "Lollipops 100 g"
-            },
-            {
-              "id": 676,
-              "name": "Banana Jelly 100 g"
-            },
-            {
-              "id": 698,
-              "name": "Morning Flakes 100 g"
+              "field": "odId",
+              "operator": "in",
+              "value": [
+                159,
+                126,
+                680,
+                160
+              ]
             }
-          ]
-        },
-        "listFilters": {
-          "category": {
-            "name": {
-              "eq": "tobacco"
-            }
-          },
-          "type": {
-            "slugType": {}
-          },
-          "brand": {
-            "slug": {
-              "eq": "swipe"
-            }
-          }
-        },
-        "resolved": {
-          "uk": [
-            1367, 1401, 1356, 1395, 156, 158, 127, 133, 679, 692, 676, 698
           ],
-          "ru": [1367, 1401, 1356, 1395, 156, 158, 127, 133, 679, 692, 676, 698]
+          "fillSort": "popular"
+        },
+        "recordedAt": "2026-12-08T16:49:21.573Z",
+        "candidates": {
+          "uk": [
+            680,
+            159,
+            160,
+            126
+          ],
+          "ru": [
+            680,
+            159,
+            160,
+            126
+          ]
         }
       },
       "kharkiv": {
-        "definition": {
-          "products": [
+        "rule": {
+          "fill": [
             {
-              "id": 138,
-              "name": "Strawberry 50 g"
-            },
-            {
-              "id": 711,
-              "name": "Strawberry 100 g"
-            },
-            {
-              "id": 1393,
-              "name": "Strawberry 250 g"
-            },
-            {
-              "id": 163,
-              "name": "Pink Lemonade 50 g"
-            },
-            {
-              "id": 706,
-              "name": "Pink Lemonade 100 g"
-            },
-            {
-              "id": 1397,
-              "name": "Pink Lemonade 250 g"
-            },
-            {
-              "id": 128,
-              "name": "Cherry Splash 50 g"
-            },
-            {
-              "id": 670,
-              "name": "Cherry Splash 100 g"
-            },
-            {
-              "id": 1359,
-              "name": "Cherry Splash 250 g"
-            },
-            {
-              "id": 131,
-              "name": "Grenade Crush 50 g"
-            },
-            {
-              "id": 685,
-              "name": "Grenade Crush 100 g"
-            },
-            {
-              "id": 1362,
-              "name": "Grenade Crush 250 g"
+              "field": "odId",
+              "operator": "in",
+              "value": [
+                141,
+                682,
+                130,
+                686
+              ]
             }
-          ]
-        },
-        "listFilters": {
-          "category": {
-            "name": {
-              "eq": "tobacco"
-            }
-          },
-          "type": {
-            "slugType": {}
-          },
-          "brand": {
-            "slug": {
-              "eq": "swipe"
-            }
-          }
-        },
-        "resolved": {
-          "uk": [
-            138, 711, 1393, 163, 706, 1397, 128, 670, 1359, 131, 685, 1362
           ],
-          "ru": [138, 711, 1393, 163, 706, 1397, 128, 670, 1359, 131, 685, 1362]
+          "fillSort": "popular"
+        },
+        "recordedAt": "2026-12-08T16:49:22.619Z",
+        "candidates": {
+          "uk": [
+            682,
+            686,
+            130,
+            141
+          ],
+          "ru": [
+            682,
+            686,
+            130,
+            141
+          ]
         }
       },
       "lviv": {
-        "definition": {
-          "products": [
+        "rule": {
+          "fill": [
             {
-              "id": 1399,
-              "name": "Tiramisu 250 g"
-            },
-            {
-              "id": 1369,
-              "name": "Zhushenka 250 g"
-            },
-            {
-              "id": 1374,
-              "name": "Coconut Shake 250 g"
-            },
-            {
-              "id": 1394,
-              "name": "Strawberry Milkshake 250 g"
-            },
-            {
-              "id": 1411,
-              "name": "Apple Tart 250 g"
-            },
-            {
-              "id": 159,
-              "name": "Tiramisu 50 g"
-            },
-            {
-              "id": 126,
-              "name": "Apple Tart 50 g"
-            },
-            {
-              "id": 716,
-              "name": "Zhushenka 100 g"
-            },
-            {
-              "id": 680,
-              "name": "Coconut Shake 100 g"
-            },
-            {
-              "id": 715,
-              "name": "Strawberry Milkshake 100 g"
-            },
-            {
-              "id": 714,
-              "name": "Tiramisu 100 g"
-            },
-            {
-              "id": 674,
-              "name": "Apple Tart 100 g"
+              "field": "odId",
+              "operator": "in",
+              "value": [
+                722,
+                698,
+                681
+              ]
             }
-          ]
+          ],
+          "fillSort": "popular"
         },
-        "listFilters": {
-          "category": {
-            "name": {
-              "eq": "tobacco"
-            }
-          },
-          "type": {
-            "slugType": {}
-          },
-          "brand": {
-            "slug": {
-              "eq": "swipe"
-            }
-          }
-        },
-        "resolved": {
+        "recordedAt": "2026-12-08T16:49:23.627Z",
+        "candidates": {
           "uk": [
-            1399, 1369, 1374, 1394, 1411, 159, 126, 716, 680, 715, 714, 674
+            722,
+            698,
+            681
           ],
           "ru": [
-            1399, 1369, 1374, 1394, 1411, 159, 126, 716, 680, 715, 714, 674
+            722,
+            698,
+            681
           ]
         }
       },
       "odesa": {
-        "definition": {
-          "products": [
+        "rule": {
+          "fill": [
             {
-              "id": 1373,
-              "name": "Pina Colada 250 g"
-            },
-            {
-              "id": 1386,
-              "name": "Margarita 250 g"
-            },
-            {
-              "id": 1389,
-              "name": "Orangecello 250 g"
-            },
-            {
-              "id": 1392,
-              "name": "Peach Tea 250 g"
-            },
-            {
-              "id": 1376,
-              "name": "Cola 250 g"
-            },
-            {
-              "id": 1397,
-              "name": "Pink Lemonade 250 g"
-            },
-            {
-              "id": 1410,
-              "name": "Apple Punch 250 g"
-            },
-            {
-              "id": 671,
-              "name": "Apple Punch 100 g"
-            },
-            {
-              "id": 335,
-              "name": "Pina Colada 50 g"
-            },
-            {
-              "id": 145,
-              "name": "Margarita 50 g"
-            },
-            {
-              "id": 135,
-              "name": "Orangecello 50 g"
-            },
-            {
-              "id": 151,
-              "name": "Peach Tea 50 g"
-            },
-            {
-              "id": 155,
-              "name": "Cola 50 g"
-            },
-            {
-              "id": 163,
-              "name": "Pink Lemonade 50 g"
-            },
-            {
-              "id": 1387,
-              "name": "Mors 250 g"
-            },
-            {
-              "id": 134,
-              "name": "Mors 50 g"
-            },
-            {
-              "id": 1360,
-              "name": "Grape Juice 250 g"
-            },
-            {
-              "id": 164,
-              "name": "Grape Juice 50 g"
+              "field": "odId",
+              "operator": "in",
+              "value": [
+                707,
+                695,
+                701,
+                703,
+                669,
+                706,
+                700,
+                719
+              ]
             }
-          ]
+          ],
+          "fillSort": "popular"
         },
-        "listFilters": {
-          "category": {
-            "name": {
-              "eq": "tobacco"
-            }
-          },
-          "type": {
-            "slugType": {}
-          },
-          "brand": {
-            "slug": {
-              "eq": "swipe"
-            }
-          }
-        },
-        "resolved": {
+        "recordedAt": "2026-12-08T16:49:25.127Z",
+        "candidates": {
           "uk": [
-            1373, 1386, 1389, 1392, 1376, 1397, 1410, 671, 335, 145, 135, 151,
-            155, 163, 1387, 134, 1360, 164
+            701,
+            719,
+            706,
+            707,
+            703,
+            700,
+            669,
+            695
           ],
           "ru": [
-            1373, 1386, 1389, 1392, 1376, 1397, 1410, 671, 335, 145, 135, 151,
-            155, 163, 1387, 134, 1360, 164
+            701,
+            719,
+            706,
+            707,
+            703,
+            700,
+            669,
+            695
           ]
         }
       },
       "dnipro": {
-        "definition": {
-          "products": [
+        "rule": {
+          "fill": [
             {
-              "id": 1375,
-              "name": "Cinnamon 250 g"
-            },
-            {
-              "id": 1364,
-              "name": "Pumpkin Pie 250 g"
-            },
-            {
-              "id": 1404,
-              "name": "Easy Needles 250 g"
-            },
-            {
-              "id": 1378,
-              "name": "Lemongrass 250 g"
-            },
-            {
-              "id": 1365,
-              "name": "Energy 250 g"
-            },
-            {
-              "id": 681,
-              "name": "Cinnamon 100 g"
-            },
-            {
-              "id": 722,
-              "name": "Pumpkin Pie 100 g"
-            },
-            {
-              "id": 710,
-              "name": "Energy 100 g"
-            },
-            {
-              "id": 129,
-              "name": "Easy Needles 50 g"
-            },
-            {
-              "id": 143,
-              "name": "Lemongrass 50 g"
-            },
-            {
-              "id": 683,
-              "name": "Easy Needles 100 g"
-            },
-            {
-              "id": 690,
-              "name": "Lemongrass 100 g"
-            },
-            {
-              "id": 669,
-              "name": "Cola 100 g"
+              "field": "odId",
+              "operator": "in",
+              "value": [
+                155
+              ]
             }
-          ]
+          ],
+          "fillSort": "popular"
         },
-        "listFilters": {
-          "category": {
-            "name": {
-              "eq": "tobacco"
-            }
-          },
-          "type": {
-            "slugType": {}
-          },
-          "brand": {
-            "slug": {
-              "eq": "swipe"
-            }
-          }
-        },
-        "resolved": {
+        "recordedAt": "2026-12-08T16:49:26.092Z",
+        "candidates": {
           "uk": [
-            1375, 1364, 1404, 1378, 1365, 681, 722, 710, 129, 143, 683, 690, 669
+            155
           ],
           "ru": [
-            1375, 1364, 1404, 1378, 1365, 681, 722, 710, 129, 143, 683, 690, 669
+            155
           ]
         }
       },
       "zaporizhzhia": {
-        "definition": {
-          "products": [
+        "rule": {
+          "fill": [
             {
-              "id": 1405,
-              "name": "Frost Boost 250 g"
-            },
-            {
-              "id": 1380,
-              "name": "Mint 250 g"
-            },
-            {
-              "id": 1382,
-              "name": "Mango Orange Mint 250 g"
-            },
-            {
-              "id": 1414,
-              "name": "Berry Splash 250 g"
-            },
-            {
-              "id": 1404,
-              "name": "Easy Needles 250 g"
-            },
-            {
-              "id": 684,
-              "name": "Frost Boost 100 g"
-            },
-            {
-              "id": 162,
-              "name": "Mint 50 g"
-            },
-            {
-              "id": 139,
-              "name": "Berry Splash 50 g"
-            },
-            {
-              "id": 717,
-              "name": "Mint 100 g"
-            },
-            {
-              "id": 161,
-              "name": "Mango Orange Mint 50 g"
-            },
-            {
-              "id": 693,
-              "name": "Mango Orange Mint 100 g"
-            },
-            {
-              "id": 1416,
-              "name": "Berry Sorbet 250 g"
+              "field": "odId",
+              "operator": "in",
+              "value": [
+                158,
+                677
+              ]
             }
-          ]
+          ],
+          "fillSort": "popular"
         },
-        "listFilters": {
-          "category": {
-            "name": {
-              "eq": "tobacco"
-            }
-          },
-          "type": {
-            "slugType": {}
-          },
-          "brand": {
-            "slug": {
-              "eq": "swipe"
-            }
-          }
-        },
-        "resolved": {
+        "recordedAt": "2026-12-08T16:49:27.109Z",
+        "candidates": {
           "uk": [
-            1405, 1380, 1382, 1414, 1404, 684, 162, 139, 717, 161, 693, 1416
+            158,
+            677
           ],
           "ru": [
-            1405, 1380, 1382, 1414, 1404, 684, 162, 139, 717, 161, 693, 1416
+            158,
+            677
           ]
         }
       },
       "vinnytsia": {
-        "definition": {
-          "products": [
+        "rule": {
+          "fill": [
             {
-              "id": 1379,
-              "name": "Lemon 250 g"
-            },
-            {
-              "id": 1377,
-              "name": "Lime Crush 250 g"
-            },
-            {
-              "id": 1362,
-              "name": "Grenade Crush 250 g"
-            },
-            {
-              "id": 1361,
-              "name": "Grape Limeade 250 g"
-            },
-            {
-              "id": 157,
-              "name": "Lime Crush 50 g"
-            },
-            {
-              "id": 131,
-              "name": "Grenade Crush 50 g"
-            },
-            {
-              "id": 142,
-              "name": "Lemon 50 g"
-            },
-            {
-              "id": 130,
-              "name": "Grape Limeade 50 g"
-            },
-            {
-              "id": 688,
-              "name": "Lemon 100 g"
-            },
-            {
-              "id": 691,
-              "name": "Lime Crush 100 g"
-            },
-            {
-              "id": 685,
-              "name": "Grenade Crush 100 g"
-            },
-            {
-              "id": 686,
-              "name": "Grape Limeade 100 g"
+              "field": "odId",
+              "operator": "in",
+              "value": [
+                163,
+                135,
+                149
+              ]
             }
-          ]
-        },
-        "listFilters": {
-          "category": {
-            "name": {
-              "eq": "tobacco"
-            }
-          },
-          "type": {
-            "slugType": {}
-          },
-          "brand": {
-            "slug": {
-              "eq": "swipe"
-            }
-          }
-        },
-        "resolved": {
-          "uk": [
-            1379, 1377, 1362, 1361, 157, 131, 142, 130, 688, 691, 685, 686
           ],
-          "ru": [1379, 1377, 1362, 1361, 157, 131, 142, 130, 688, 691, 685, 686]
+          "fillSort": "popular"
+        },
+        "recordedAt": "2026-12-08T16:49:28.103Z",
+        "candidates": {
+          "uk": [
+            149,
+            135,
+            163
+          ],
+          "ru": [
+            149,
+            135,
+            163
+          ]
         }
       },
       "zhytomyr": {
-        "definition": {
-          "products": [
+        "rule": {
+          "fill": [
             {
-              "id": 1406,
-              "name": "Blueberry 250 g"
-            },
-            {
-              "id": 1381,
-              "name": "Raspberry 250 g"
-            },
-            {
-              "id": 1398,
-              "name": "Currant 250 g"
-            },
-            {
-              "id": 1393,
-              "name": "Strawberry 250 g"
-            },
-            {
-              "id": 1402,
-              "name": "Pinky Twist 250 g"
-            },
-            {
-              "id": 1415,
-              "name": "Triple Berry Fizz 250 g"
-            },
-            {
-              "id": 141,
-              "name": "Currant 50 g"
-            },
-            {
-              "id": 709,
-              "name": "Pinky Twist 100 g"
-            },
-            {
-              "id": 140,
-              "name": "Blueberry 50 g"
-            },
-            {
-              "id": 137,
-              "name": "Raspberry 50 g"
-            },
-            {
-              "id": 138,
-              "name": "Strawberry 50 g"
-            },
-            {
-              "id": 136,
-              "name": "Pinky Twist 50 g"
-            },
-            {
-              "id": 160,
-              "name": "Triple Berry Fizz 50 g"
-            },
-            {
-              "id": 668,
-              "name": "Blueberry 100 g"
-            },
-            {
-              "id": 720,
-              "name": "Raspberry 100 g"
-            },
-            {
-              "id": 682,
-              "name": "Currant 100 g"
-            },
-            {
-              "id": 711,
-              "name": "Strawberry 100 g"
-            },
-            {
-              "id": 712,
-              "name": "Triple Berry Fizz 100 g"
-            },
-            {
-              "id": 677,
-              "name": "Berry Splash 100 g"
+              "field": "odId",
+              "operator": "in",
+              "value": [
+                139,
+                678,
+                134
+              ]
             }
-          ]
+          ],
+          "fillSort": "popular"
         },
-        "listFilters": {
-          "category": {
-            "name": {
-              "eq": "tobacco"
-            }
-          },
-          "type": {
-            "slugType": {}
-          },
-          "brand": {
-            "slug": {
-              "eq": "swipe"
-            }
-          }
-        },
-        "resolved": {
+        "recordedAt": "2026-12-08T16:49:29.164Z",
+        "candidates": {
           "uk": [
-            1406, 1381, 1398, 1393, 1402, 1415, 141, 709, 140, 137, 138, 136,
-            160, 668, 720, 682, 711, 712, 677
+            139,
+            134,
+            678
           ],
           "ru": [
-            1406, 1381, 1398, 1393, 1402, 1415, 141, 709, 140, 137, 138, 136,
-            160, 668, 720, 682, 711, 712, 677
+            139,
+            134,
+            678
           ]
         }
       },
       "khmelnytskyi": {
-        "definition": {
-          "products": [
+        "rule": {
+          "fill": [
             {
-              "id": 162,
-              "name": "Mint 50 g"
-            },
-            {
-              "id": 156,
-              "name": "Bubble Gum 50 g"
-            },
-            {
-              "id": 153,
-              "name": "Pineapple Mango 50 g"
-            },
-            {
-              "id": 142,
-              "name": "Lemon 50 g"
-            },
-            {
-              "id": 140,
-              "name": "Blueberry 50 g"
-            },
-            {
-              "id": 150,
-              "name": "Peach 50 g"
-            },
-            {
-              "id": 335,
-              "name": "Pina Colada 50 g"
-            },
-            {
-              "id": 159,
-              "name": "Tiramisu 50 g"
-            },
-            {
-              "id": 143,
-              "name": "Lemongrass 50 g"
-            },
-            {
-              "id": 146,
-              "name": "Melon 50 g"
-            },
-            {
-              "id": 160,
-              "name": "Triple Berry Fizz 50 g"
-            },
-            {
-              "id": 148,
-              "name": "Melon Watermelon 50 g"
+              "field": "odId",
+              "operator": "in",
+              "value": [
+                158,
+                133,
+                144,
+                128
+              ]
             }
+          ],
+          "fillSort": "popular"
+        },
+        "recordedAt": "2026-12-08T16:49:30.171Z",
+        "candidates": {
+          "uk": [
+            158,
+            133,
+            144,
+            128
+          ],
+          "ru": [
+            158,
+            133,
+            144,
+            128
           ]
-        },
-        "listFilters": {
-          "category": {
-            "name": {
-              "eq": "tobacco"
-            }
-          },
-          "type": {
-            "slugType": {}
-          },
-          "brand": {
-            "slug": {
-              "eq": "swipe"
-            }
-          }
-        },
-        "resolved": {
-          "uk": [162, 156, 153, 142, 140, 150, 335, 159, 143, 146, 160, 148],
-          "ru": [162, 156, 153, 142, 140, 150, 335, 159, 143, 146, 160, 148]
         }
       },
       "poltava": {
-        "definition": {
-          "products": [
+        "rule": {
+          "fill": [
             {
-              "id": 721,
-              "name": "Pear 100 g"
-            },
-            {
-              "id": 1363,
-              "name": "Pear 250 g"
-            },
-            {
-              "id": 687,
-              "name": "Green Apple 100 g"
-            },
-            {
-              "id": 1368,
-              "name": "Green Apple 250 g"
-            },
-            {
-              "id": 702,
-              "name": "Passion Fruit 100 g"
-            },
-            {
-              "id": 1383,
-              "name": "Passion Fruit 250 g"
-            },
-            {
-              "id": 675,
-              "name": "Banana Cherry 100 g"
-            },
-            {
-              "id": 1357,
-              "name": "Banana Cherry 250 g"
-            },
-            {
-              "id": 678,
-              "name": "Berry Sorbet 100 g"
-            },
-            {
-              "id": 1416,
-              "name": "Berry Sorbet 250 g"
-            },
-            {
-              "id": 1410,
-              "name": "Apple Punch 250 g"
-            },
-            {
-              "id": 1375,
-              "name": "Cinnamon 250 g"
-            },
-            {
-              "id": 1374,
-              "name": "Coconut Shake 250 g"
-            },
-            {
-              "id": 1365,
-              "name": "Energy 250 g"
-            },
-            {
-              "id": 1405,
-              "name": "Frost Boost 250 g"
-            },
-            {
-              "id": 1364,
-              "name": "Pumpkin Pie 250 g"
-            },
-            {
-              "id": 1394,
-              "name": "Strawberry Milkshake 250 g"
-            },
-            {
-              "id": 1369,
-              "name": "Zhushenka 250 g"
+              "field": "odId",
+              "operator": "in",
+              "value": [
+                710,
+                715
+              ]
             }
-          ]
+          ],
+          "fillSort": "popular"
         },
-        "listFilters": {
-          "category": {
-            "name": {
-              "eq": "tobacco"
-            }
-          },
-          "type": {
-            "slugType": {}
-          },
-          "brand": {
-            "slug": {
-              "eq": "swipe"
-            }
-          }
-        },
-        "resolved": {
+        "recordedAt": "2026-12-08T16:49:31.130Z",
+        "candidates": {
           "uk": [
-            721, 1363, 687, 1368, 702, 1383, 675, 1357, 678, 1416, 1410, 1375,
-            1374, 1365, 1405, 1364, 1394, 1369
+            715,
+            710
           ],
           "ru": [
-            721, 1363, 687, 1368, 702, 1383, 675, 1357, 678, 1416, 1410, 1375,
-            1374, 1365, 1405, 1364, 1394, 1369
+            715,
+            710
           ]
         }
       },
       "cherkasy": {
-        "definition": {
-          "products": [
+        "rule": {
+          "fill": [
             {
-              "id": 1409,
-              "name": "Melon Blueberry 250 g"
-            },
-            {
-              "id": 1371,
-              "name": "Melon Watermelon 250 g"
-            },
-            {
-              "id": 1358,
-              "name": "Pineapple Mango 250 g"
-            },
-            {
-              "id": 1385,
-              "name": "Passion Orange 250 g"
-            },
-            {
-              "id": 1372,
-              "name": "Watermelon Currant 250 g"
-            },
-            {
-              "id": 154,
-              "name": "Watermelon Currant 50 g"
-            },
-            {
-              "id": 1357,
-              "name": "Banana Cherry 250 g"
-            },
-            {
-              "id": 675,
-              "name": "Banana Cherry 100 g"
-            },
-            {
-              "id": 147,
-              "name": "Melon Blueberry 50 g"
-            },
-            {
-              "id": 148,
-              "name": "Melon Watermelon 50 g"
-            },
-            {
-              "id": 153,
-              "name": "Pineapple Mango 50 g"
-            },
-            {
-              "id": 149,
-              "name": "Passion Orange 50 g"
-            },
-            {
-              "id": 696,
-              "name": "Melon Blueberry 100 g"
-            },
-            {
-              "id": 699,
-              "name": "Melon Watermelon 100 g"
-            },
-            {
-              "id": 718,
-              "name": "Pineapple Mango 100 g"
-            },
-            {
-              "id": 704,
-              "name": "Passion Orange 100 g"
-            },
-            {
-              "id": 713,
-              "name": "Watermelon Currant 100 g"
-            },
-            {
-              "id": 1384,
-              "name": "Mango 250 g"
+              "field": "odId",
+              "operator": "in",
+              "value": [
+                686
+              ]
             }
-          ]
+          ],
+          "fillSort": "popular"
         },
-        "listFilters": {
-          "category": {
-            "name": {
-              "eq": "tobacco"
-            }
-          },
-          "type": {
-            "slugType": {}
-          },
-          "brand": {
-            "slug": {
-              "eq": "swipe"
-            }
-          }
-        },
-        "resolved": {
+        "recordedAt": "2026-12-08T16:49:32.035Z",
+        "candidates": {
           "uk": [
-            1409, 1371, 1358, 1385, 1372, 154, 1357, 675, 147, 148, 153, 149,
-            696, 699, 718, 704, 713, 1384
+            686
           ],
           "ru": [
-            1409, 1371, 1358, 1385, 1372, 154, 1357, 675, 147, 148, 153, 149,
-            696, 699, 718, 704, 713, 1384
+            686
           ]
         }
       },
       "rivne": {
-        "definition": {
-          "products": [
+        "rule": {
+          "fill": [
             {
-              "id": 1384,
-              "name": "Mango 250 g"
-            },
-            {
-              "id": 1390,
-              "name": "Peach 250 g"
-            },
-            {
-              "id": 1366,
-              "name": "Melon 250 g"
-            },
-            {
-              "id": 1355,
-              "name": "Pineapple 250 g"
-            },
-            {
-              "id": 1370,
-              "name": "Kiwi Bloom 250 g"
-            },
-            {
-              "id": 1359,
-              "name": "Cherry Splash 250 g"
-            },
-            {
-              "id": 150,
-              "name": "Peach 50 g"
-            },
-            {
-              "id": 144,
-              "name": "Mango 50 g"
-            },
-            {
-              "id": 146,
-              "name": "Melon 50 g"
-            },
-            {
-              "id": 152,
-              "name": "Pineapple 50 g"
-            },
-            {
-              "id": 132,
-              "name": "Kiwi Bloom 50 g"
-            },
-            {
-              "id": 128,
-              "name": "Cherry Splash 50 g"
-            },
-            {
-              "id": 694,
-              "name": "Mango 100 g"
-            },
-            {
-              "id": 705,
-              "name": "Peach 100 g"
-            },
-            {
-              "id": 697,
-              "name": "Melon 100 g"
-            },
-            {
-              "id": 708,
-              "name": "Pineapple 100 g"
-            },
-            {
-              "id": 689,
-              "name": "Kiwi Bloom 100 g"
-            },
-            {
-              "id": 670,
-              "name": "Cherry Splash 100 g"
+              "field": "odId",
+              "operator": "in",
+              "value": [
+                687,
+                721
+              ]
             }
-          ]
+          ],
+          "fillSort": "popular"
         },
-        "listFilters": {
-          "category": {
-            "name": {
-              "eq": "tobacco"
-            }
-          },
-          "type": {
-            "slugType": {}
-          },
-          "brand": {
-            "slug": {
-              "eq": "swipe"
-            }
-          }
-        },
-        "resolved": {
+        "recordedAt": "2026-12-08T16:49:32.978Z",
+        "candidates": {
           "uk": [
-            1384, 1390, 1366, 1355, 1370, 1359, 150, 144, 146, 152, 132, 128,
-            694, 705, 697, 708, 689, 670
+            687,
+            721
           ],
           "ru": [
-            1384, 1390, 1366, 1355, 1370, 1359, 150, 144, 146, 152, 132, 128,
-            694, 705, 697, 708, 689, 670
+            687,
+            721
           ]
         }
       }

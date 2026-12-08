@@ -426,6 +426,28 @@ const degrade = (store: RenderStore | undefined, seconds: number) => {
   }
 };
 
+const renderMemos = new WeakMap<object, Map<string, Promise<unknown>>>();
+
+/** One answer per key for everything a request renders, such as a page and its metadata. */
+export const memoizeInRender = <T>(
+  key: string,
+  load: () => Promise<T>
+): Promise<T> => {
+  const store = renderStore();
+  if (!store) return load();
+  let memo = renderMemos.get(store);
+  if (!memo) {
+    memo = new Map();
+    renderMemos.set(store, memo);
+  }
+  let pending = memo.get(key) as Promise<T> | undefined;
+  if (!pending) {
+    pending = load();
+    memo.set(key, pending);
+  }
+  return pending;
+};
+
 /** A stored page that shows a fallback for missing catalog data is replaced again within a minute. */
 export const markCatalogDegraded = () =>
   degrade(renderStore(), DEGRADED_REVALIDATE_S);

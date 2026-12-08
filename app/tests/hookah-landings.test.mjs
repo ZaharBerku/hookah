@@ -782,11 +782,20 @@ test("hookah landings are listed only in locales where they have products", asyn
   const kyiv = entries.find(({ url }) => url === `${BASE}/uk/hookah/kyiv`);
   assert.equal(kyiv.priority, 0.5);
   assert.equal(kyiv.changeFrequency, "monthly");
+  const parentDate = entries
+    .find(({ url }) => url === `${BASE}/uk/hookah`)
+    .lastModified.toISOString();
   assert.equal(
     kyiv.lastModified.toISOString(),
+    loadSource(
+      "utils/catalog/catalogLandings.ts"
+    ).CITY_PAGES_EDITED_AT.toISOString()
+  );
+  assert.equal(
     entries
-      .find(({ url }) => url === `${BASE}/uk/hookah`)
-      .lastModified.toISOString()
+      .find(({ url }) => url === `${BASE}/uk/hookah/kalyany-do-1500-hrn`)
+      .lastModified.toISOString(),
+    parentDate
   );
 });
 

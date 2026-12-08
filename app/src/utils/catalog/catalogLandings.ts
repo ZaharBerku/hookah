@@ -28,6 +28,9 @@ export const CITY_SLUGS = [
 
 export type CitySlug = (typeof CITY_SLUGS)[number];
 
+// Bump with every edit of city texts or selections: no city sitemap entry is older.
+export const CITY_PAGES_EDITED_AT = new Date("2026-12-08T16:50:00.000Z");
+
 export interface LandingSection {
   path: string;
   category: Category.HOOKAH | Category.TOBACCO | Category.BONG;
@@ -36,10 +39,8 @@ export interface LandingSection {
   namespace: string;
   crumbName?: string;
   cityLinks?: string;
-  // Message keys: the link from a city selection to the whole section, and the heading of a city link block.
   allProducts?: string;
   cityLinksHeading?: string;
-  // City pages show these selections instead of the section's listing.
   selections?: Partial<Record<CitySlug, LandingSelection>>;
   excludedBrands?: readonly string[];
   // Add a city only together with its texts in both locales.
@@ -55,8 +56,31 @@ const priceFilter = (max: number): LandingFilter => ({
   value: max
 });
 
-// Brands the store does not promote that still have hookahs in the catalog.
-const UNPROMOTED_HOOKAH_BRANDS = ["2x2-hookah", "sunpipe", "t-hookah"];
+// The owner's list of brands the store does not sell; brands missing from the CMS carry the slug they would get.
+const EXCLUDED_HOOKAH_BRANDS = [
+  "hi-tech",
+  "t-hookah",
+  "oduman",
+  "2x2-hookah",
+  "koress",
+  "mamay-custom",
+  "hoob",
+  "khalil-mamoon",
+  "maklaud",
+  "khmara",
+  "alpha-hookah",
+  "sky-hookah",
+  "amy",
+  "cascade",
+  "kaya",
+  "dud",
+  "nube",
+  "easy-blow",
+  "soft-smoke",
+  "snake",
+  "paradise",
+  "sunpipe"
+];
 
 export const LANDING_SECTIONS = {
   hookah: {
@@ -66,7 +90,7 @@ export const LANDING_SECTIONS = {
     allProducts: "CityLandings.hookah.all",
     cityLinksHeading: "CityLandings.hookah.heading",
     selections: LANDING_SELECTIONS.hookah,
-    excludedBrands: UNPROMOTED_HOOKAH_BRANDS,
+    excludedBrands: EXCLUDED_HOOKAH_BRANDS,
     cities: CITY_SLUGS,
     extra: [
       { slug: "kalyany-do-1500-hrn", filter: priceFilter(1500) },
@@ -219,12 +243,15 @@ export const landingSelectionFilters = (landing: CatalogLanding) => {
   );
 };
 
-// What a landing can list: the products of its selection, else its filtered section.
-export const landingCountFilters = (landing: CatalogLanding): ListFilters => {
+export const landingCountFilters = (
+  landing: CatalogLanding,
+  { picksOnly = false } = {}
+): ListFilters => {
   const selection = landingSelectionFilters(landing);
-  return selection
-    ? selectionCountFilters(selection)
-    : landingListFilters(landing);
+  if (!selection) return landingListFilters(landing);
+  return selectionCountFilters(
+    picksOnly && selection.picked ? { ...selection, fill: null } : selection
+  );
 };
 
 type MessageObject = Record<string, unknown>;

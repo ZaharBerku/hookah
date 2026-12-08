@@ -19,6 +19,10 @@ export const load = (filename) => {
     if (specifier.startsWith("@/")) {
       return load(resolve(src, `${specifier.slice(2)}.ts`));
     }
+    if (specifier.startsWith(".") && specifier.endsWith(".json")) {
+      const json = require(resolve(dirname(filename), specifier));
+      return { __esModule: true, default: json, ...json };
+    }
     if (specifier.startsWith(".")) {
       return load(resolve(dirname(filename), `${specifier}.ts`));
     }

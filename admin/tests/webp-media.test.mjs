@@ -154,13 +154,20 @@ describe("convertMedia", () => {
     assert.ok(row.size > 0 && row.size < report.converted[0].beforeKB);
     assert.equal(new Date(row.updated_at).toISOString(), NOW.toISOString());
     const formats = JSON.parse(row.formats);
-    assert.deepEqual(Object.keys(formats).sort(), ["large", "medium", "small", "thumbnail"]);
+    const webpKeys = Object.keys(formats).filter((key) => !key.endsWith("_avif")).sort();
+    assert.deepEqual(webpKeys, ["thumbnail", "w1200", "w1600", "w200", "w400", "w600", "w800"]);
     for (const [key, format] of Object.entries(formats)) {
-      assert.equal(format.url, `${S3}/uploads/${key}_hookah_abc_webp.webp`);
-      assert.equal(format.mime, "image/webp");
-      assert.equal((await sharp(storage.objects.get(`uploads/${key}_hookah_abc_webp.webp`).body).metadata()).format, "webp");
+      const ext = key.endsWith("_avif") ? "avif" : "webp";
+      const object = new URL(format.url).pathname.slice(1);
+      assert.match(object, new RegExp(`^uploads/.*_hookah_abc_webp\\.${ext}$`));
+      assert.equal(format.mime, `image/${ext}`);
+      assert.equal((await sharp(storage.objects.get(object).body).metadata()).format, ext === "avif" ? "heif" : "webp");
     }
-    assert.equal(formats.medium.width, 750);
+    assert.equal(formats.w1600.width, 1600);
+    for (const key of Object.keys(formats).filter((key) => key.endsWith("_avif"))) {
+      assert.ok(formats[key].size < formats[key.replace("_avif", "")].size, key);
+      assert.equal(formats[key].width, formats[key.replace("_avif", "")].width);
+    }
     assert.equal((await sharp(storage.objects.get("uploads/hookah_abc_webp.webp").body).metadata()).format, "webp");
   });
 
@@ -216,6 +223,53 @@ describe("convertMedia", () => {
   });
 });
 
+describe("backfill of JPEG and WebP files", () => {
+  test("is off by default and leaves JPEG files to the conversion run untouched", async () => {
+    await addFile(1, "uploads/photo_abc.jpg", await photo(1300, 1300).jpeg({ quality: 90 }).toBuffer(), { mime: "image/jpeg", ext: ".jpg" });
+
+    const report = await run();
+
+    assert.equal(report.scanned, 0);
+    assert.deepEqual(storage.operations, []);
+  });
+
+  test("a dry run reports the files and storage the widths and AVIF would add", async () => {
+    await addFile(1, "uploads/photo_abc.jpg", await photo(1300, 1300).jpeg({ quality: 90 }).toBuffer(), { mime: "image/jpeg", ext: ".jpg" });
+
+    const report = await convertMedia({ db, storage, backfill: true, now: () => NOW });
+
+    assert.equal(report.converted.length, 1);
+    assert.ok(report.converted[0].files >= 6);
+    assert.ok(report.addedKB > 0);
+    assert.deepEqual(storage.operations, []);
+  });
+
+  test("keeps the original, adds the storefront widths with AVIF twins and is not repeated", async () => {
+    const jpeg = await photo(1300, 1300).jpeg({ quality: 90 }).toBuffer();
+    await addFile(1, "uploads/photo_abc.jpg", jpeg, { mime: "image/jpeg", ext: ".jpg" });
+
+    await run({ backfill: true });
+    const row = await db("files").where({ id: 1 }).first();
+    const formats = JSON.parse(row.formats);
+
+    assert.equal(row.url, `${S3}/uploads/photo_abc.jpg`);
+    assert.equal(row.mime, "image/jpeg");
+    assert.deepEqual(
+      Object.keys(formats).filter((key) => /^w\d+$/.test(key)).map((key) => formats[key].width).sort((a, b) => a - b),
+      [200, 400, 600, 800, 1200]
+    );
+    assert.ok(Object.keys(formats).some((key) => key.endsWith("_avif")));
+    assert.ok(!storage.operations.some(([kind]) => kind === "copy"));
+    assert.deepEqual(storage.objects.get("uploads/photo_abc.jpg").body, jpeg);
+    const operations = storage.operations.length;
+    assert.equal((await run({ backfill: true })).scanned, 0);
+    assert.equal(storage.operations.length, operations);
+
+    assert.deepEqual((await restoreMedia({ db, storage, now: () => NOW })).restored, [1]);
+    assert.equal((await db("files").where({ id: 1 }).first()).formats, null);
+  });
+});
+
 describe("restoreMedia", () => {
   test("points the rows back at the original files and restores missing originals from the backup", async () => {
     const original = await photo(1200, 900).png().toBuffer();
@@ -249,11 +303,12 @@ describe("restoreMedia", () => {
 });
 
 test("the conversion only writes when asked to", () => {
-  assert.deepEqual(parseArgs([]), { apply: false, restore: false, refresh: false, limit: null, ids: [] });
-  assert.deepEqual(parseArgs(["--apply", "--limit", "20", "--id", "4,5", "--refresh"]), {
+  assert.deepEqual(parseArgs([]), { apply: false, restore: false, refresh: false, backfill: false, limit: null, ids: [] });
+  assert.deepEqual(parseArgs(["--apply", "--limit", "20", "--id", "4,5", "--refresh", "--backfill"]), {
     apply: true,
     restore: false,
     refresh: true,
+    backfill: true,
     limit: 20,
     ids: [4, 5],
   });

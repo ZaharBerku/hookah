@@ -5,22 +5,25 @@ const os = require("node:os");
 const path = require("node:path");
 const sharp = require("sharp");
 const { convertToWebp } = require("../../src/media/webp-conversion");
-const { CONVERTIBLE_MIMES, UsageError, parseFormats } = require("./webp-candidates");
+const { AVIF_OPTIONS, BREAKPOINTS, WEBP_QUALITY, avifKey } = require("../../src/media/image-sizes");
+const { UsageError, parseFormats } = require("./webp-candidates");
 
 const BACKUP_PREFIX = "webp-conversion-backup";
 const MANIFEST_KEY = `${BACKUP_PREFIX}/manifest.json`;
 const THUMBNAIL = { width: 245, height: 156 };
-const BREAKPOINTS = { large: 1000, medium: 750, small: 500 };
+const CONVERT_MIMES = ["image/png", "image/gif", "image/tiff"];
+const BACKFILL_MIMES = ["image/jpeg", "image/webp"];
 const ROW_FIELDS = ["url", "ext", "mime", "size", "hash", "name", "width", "height", "formats"];
 
 const parseArgs = (argv) => {
-  const args = { apply: false, restore: false, refresh: false, limit: null, ids: [] };
+  const args = { apply: false, restore: false, refresh: false, backfill: false, limit: null, ids: [] };
   for (let i = 0; i < argv.length; i += 1) {
     const flag = argv[i];
     const value = argv[i + 1];
     if (flag === "--apply") args.apply = true;
     else if (flag === "--restore") args.restore = true;
     else if (flag === "--refresh") args.refresh = true;
+    else if (flag === "--backfill") args.backfill = true;
     else if (flag === "--limit" && /^\d+$/.test(value ?? "")) {
       args.limit = Number(value);
       i += 1;
@@ -62,22 +65,77 @@ const oldKeysOf = (row) => {
 const webpName = (name) =>
   typeof name === "string" ? `${name.replace(/\.(png|gif|jpe?g|tiff?)$/i, "")}.webp` : name;
 
-const resizeVariant = async (filepath, animated, options, directory, label) => {
-  const target = path.join(directory, label);
-  const info = await sharp(filepath, { animated }).resize({ ...options, fit: "inside" }).webp({ quality: 80 }).toFile(target);
-  return { target, info };
+const formatEntry = (rowUrl, key, hash, name, mime, ext, info) => ({
+  ext,
+  url: withKey(rowUrl, key),
+  hash,
+  mime,
+  name,
+  path: null,
+  size: kb(info.size),
+  width: info.width,
+  height: info.pageHeight ?? info.height,
+  sizeInBytes: info.size,
+});
+
+/**
+ * The thumbnail and every storefront width as WebP, each with a smaller AVIF twin made from the
+ * source, the same set an upload gets. Widths are never wider than the base image.
+ */
+const buildVariants = async ({ base, source, animated, hash, name, mainKey, rowUrl, directory, id }) => {
+  const { width, height } = base;
+  const sizes = [];
+  if (width > THUMBNAIL.width || height > THUMBNAIL.height) sizes.push(["thumbnail", THUMBNAIL]);
+  for (const [key, breakpoint] of Object.entries(BREAKPOINTS)) {
+    if (breakpoint < width || breakpoint < height) sizes.push([key, { width: breakpoint, height: breakpoint }]);
+  }
+  const objects = [];
+  const formats = {};
+  for (const [key, box] of sizes) {
+    const webpPath = path.join(directory, `${key}-${id}.webp`);
+    const webp = await sharp(base.filepath, { animated })
+      .resize({ ...box, fit: "inside" })
+      .webp({ quality: WEBP_QUALITY })
+      .toFile(webpPath);
+    const webpHash = `${key}_${hash}`;
+    const webpKey = siblingKey(mainKey, `${webpHash}.webp`);
+    objects.push({ key: webpKey, file: webpPath, mime: "image/webp" });
+    formats[key] = formatEntry(rowUrl, webpKey, webpHash, `${key}_${name}`, "image/webp", ".webp", webp);
+    if (animated || key === "thumbnail") continue;
+    const avifPath = path.join(directory, `${key}-${id}.avif`);
+    const avif = await sharp(source)
+      .rotate()
+      .resize({ width: webp.width, height: webp.pageHeight ?? webp.height, fit: "inside" })
+      .avif(AVIF_OPTIONS)
+      .toFile(avifPath);
+    if (avif.size >= webp.size) continue;
+    const avifHash = `avif_${webpHash}`;
+    const avifObjectKey = siblingKey(mainKey, `${avifHash}.avif`);
+    objects.push({ key: avifObjectKey, file: avifPath, mime: "image/avif" });
+    formats[avifKey(key)] = formatEntry(rowUrl, avifObjectKey, avifHash, `${key}_${name.replace(/\.[^.]+$/, "")}.avif`, "image/avif", ".avif", avif);
+  }
+  return { objects, formats };
 };
 
 /**
- * Converts one media row to WebP in memory and on a temporary directory: the new original and the
- * thumbnail and breakpoints Strapi would make from it. Returns null fields and a reason when the
- * WebP would not be smaller than the source.
+ * Plans one media row in a temporary directory. PNG, GIF and TIFF get a WebP original; with
+ * `backfill`, JPEG and WebP keep theirs. Both get the storefront widths and AVIF twins.
  */
-const convertRow = async (row, source, directory) => {
+const convertRow = async (row, source, directory, { backfill = false } = {}) => {
   const original = path.join(directory, `source-${row.id}`);
   fs.writeFileSync(original, source);
   const metadata = await sharp(original, { animated: true }).metadata();
   const animated = (metadata.pages ?? 1) > 1;
+  const oldFormatsBytes = Object.values(parseFormats(row.formats)).reduce((sum, f) => sum + (Number(f?.size) || 0) * 1000, 0);
+
+  if (backfill) {
+    const base = { filepath: original, width: metadata.width, height: metadata.pageHeight ?? metadata.height };
+    const mainKey = keyOf(row.url);
+    const { objects, formats } = await buildVariants({ base, source: original, animated, hash: row.hash, name: row.name, mainKey, rowUrl: row.url, directory, id: row.id });
+    const addedBytes = objects.reduce((sum, object) => sum + fs.statSync(object.file).size, 0);
+    return { animated, beforeBytes: source.length, afterBytes: source.length, addedBytes, objects, fields: { formats } };
+  }
+
   const converted = await convertToWebp({
     filepath: original,
     hash: `${row.hash}_webp`,
@@ -86,42 +144,19 @@ const convertRow = async (row, source, directory) => {
     name: row.name,
     ext: row.ext,
   });
-  if (!converted) return { skipped: "WebP is not smaller than the source" };
-  if (converted.sizeInBytes >= source.length) return { skipped: "WebP is not smaller than the source" };
+  if (!converted || converted.sizeInBytes >= source.length) return { skipped: "WebP is not smaller than the source" };
 
   const hash = `${row.hash}_webp`;
   const mainKey = siblingKey(keyOf(row.url), `${hash}.webp`);
   const name = webpName(row.name);
-  const objects = [{ key: mainKey, file: converted.filepath }];
-  const formats = {};
-  const variants = [];
-  const { width, height } = converted;
-  if (width > THUMBNAIL.width || height > THUMBNAIL.height) variants.push(["thumbnail", THUMBNAIL]);
-  for (const [key, breakpoint] of Object.entries(BREAKPOINTS)) {
-    if (breakpoint < width || breakpoint < height) variants.push([key, { width: breakpoint, height: breakpoint }]);
-  }
-  for (const [key, options] of variants) {
-    const { target, info } = await resizeVariant(converted.filepath, animated, options, directory, `${key}-${row.id}`);
-    const variantHash = `${key}_${hash}`;
-    const variantKey = siblingKey(mainKey, `${variantHash}.webp`);
-    objects.push({ key: variantKey, file: target });
-    formats[key] = {
-      ext: ".webp",
-      url: withKey(row.url, variantKey),
-      hash: variantHash,
-      mime: "image/webp",
-      name: `${key}_${name}`,
-      path: null,
-      size: kb(info.size),
-      width: info.width,
-      height: info.pageHeight ?? info.height,
-      sizeInBytes: info.size,
-    };
-  }
+  const variants = await buildVariants({ base: converted, source: original, animated, hash, name, mainKey, rowUrl: row.url, directory, id: row.id });
+  const objects = [{ key: mainKey, file: converted.filepath, mime: "image/webp" }, ...variants.objects];
+  const addedBytes = objects.reduce((sum, object) => sum + fs.statSync(object.file).size, 0);
   return {
     animated,
-    beforeBytes: source.length,
-    afterBytes: converted.sizeInBytes,
+    beforeBytes: source.length + oldFormatsBytes,
+    afterBytes: addedBytes,
+    addedBytes,
     objects,
     fields: {
       url: withKey(row.url, mainKey),
@@ -130,18 +165,21 @@ const convertRow = async (row, source, directory) => {
       size: kb(converted.sizeInBytes),
       hash,
       name,
-      width,
-      height,
-      formats,
+      width: converted.width,
+      height: converted.height,
+      formats: variants.formats,
     },
   };
 };
 
-const pickRow = (row) => Object.fromEntries(ROW_FIELDS.map((field) => [field, field === "formats" ? parseFormats(row[field]) : row[field]]));
+const pickRow = (row) =>
+  Object.fromEntries(
+    ROW_FIELDS.map((field) => [field, field === "formats" && row.formats != null ? parseFormats(row.formats) : row[field]])
+  );
 
 const rowValues = (fields, now) => ({
   ...fields,
-  formats: JSON.stringify(fields.formats ?? null),
+  formats: fields.formats == null ? null : JSON.stringify(fields.formats),
   updated_at: now(),
 });
 
@@ -154,15 +192,16 @@ const loadManifest = async (storage) => {
 const saveManifest = (storage, manifest) =>
   storage.write(MANIFEST_KEY, Buffer.from(JSON.stringify(manifest, null, 2)), "application/json");
 
-const candidateRows = async (db, table, { ids = [], limit = null } = {}) => {
+const hasStorefrontWidths = (row) => Object.keys(parseFormats(row.formats)).some((key) => key in BREAKPOINTS);
+
+const candidateRows = async (db, table, { ids = [], limit = null, backfill = false } = {}) => {
   let query = db(table)
     .select("id", ...ROW_FIELDS)
-    .whereIn("mime", [...CONVERTIBLE_MIMES])
-    .whereNot("mime", "image/jpeg")
+    .whereIn("mime", backfill ? BACKFILL_MIMES : CONVERT_MIMES)
     .orderBy("id");
   if (ids.length) query = query.whereIn("id", ids);
-  if (limit) query = query.limit(limit);
-  return query;
+  const rows = (await query).filter((row) => !backfill || !hasStorefrontWidths(row));
+  return limit ? rows.slice(0, limit) : rows;
 };
 
 /**
@@ -170,37 +209,40 @@ const candidateRows = async (db, table, { ids = [], limit = null } = {}) => {
  * object to the backup prefix and records it in the manifest before it writes anything new, then
  * points the same file row at the WebP files. Old objects stay where they are.
  */
-const convertMedia = async ({ db, table = "files", storage, apply = false, ids, limit, now = () => new Date(), log = () => {} }) => {
-  const rows = await candidateRows(db, table, { ids, limit });
+const convertMedia = async ({ db, table = "files", storage, apply = false, backfill = false, ids, limit, now = () => new Date(), log = () => {} }) => {
+  const rows = await candidateRows(db, table, { ids, limit, backfill });
   const manifest = apply ? await loadManifest(storage) : null;
   const directory = fs.mkdtempSync(path.join(os.tmpdir(), "webp-media-"));
-  const report = { scanned: rows.length, converted: [], skipped: [], failed: [], beforeKB: 0, afterKB: 0 };
+  const report = { mode: backfill ? "backfill" : "convert", scanned: rows.length, converted: [], skipped: [], failed: [], beforeKB: 0, afterKB: 0, addedKB: 0, avifFiles: 0 };
   try {
     for (const row of rows) {
       try {
         const source = await storage.read(keyOf(row.url), row.url);
         if (!source) throw new Error("the original object is missing");
-        const result = await convertRow(row, source, directory);
+        const result = await convertRow(row, source, directory, { backfill });
         if (result.skipped) {
           report.skipped.push({ id: row.id, name: row.name, mime: row.mime, reason: result.skipped });
           continue;
         }
         report.beforeKB += kb(result.beforeBytes);
+        report.addedKB += kb(result.addedBytes);
+        report.avifFiles += result.objects.filter((object) => object.mime === "image/avif").length;
         report.afterKB += kb(result.afterBytes);
-        const line = { id: row.id, name: row.name, mime: row.mime, animated: result.animated, beforeKB: kb(result.beforeBytes), afterKB: kb(result.afterBytes) };
+        const line = { id: row.id, name: row.name, mime: row.mime, animated: result.animated, beforeKB: kb(result.beforeBytes), afterKB: kb(result.afterBytes), addedKB: kb(result.addedBytes), files: result.objects.length };
         if (!apply) {
           report.converted.push(line);
           continue;
         }
 
-        const backup = oldKeysOf(row).map((key) => ({ key, backup: `${BACKUP_PREFIX}/${key}` }));
+        // A backfill adds new objects next to the old ones and overwrites nothing, so it needs no copies.
+        const backup = backfill ? [] : oldKeysOf(row).map((key) => ({ key, backup: `${BACKUP_PREFIX}/${key}` }));
         for (const { key, backup: target } of backup) await storage.copy(key, target);
         manifest.entries[row.id] ??= { id: row.id, before: pickRow(row), backup };
         manifest.entries[row.id].after = null;
         await saveManifest(storage, manifest);
 
         for (const object of result.objects) {
-          await storage.write(object.key, fs.readFileSync(object.file), "image/webp");
+          await storage.write(object.key, fs.readFileSync(object.file), object.mime);
         }
         await db(table).where({ id: row.id }).update(rowValues(result.fields, now));
         manifest.entries[row.id].after = result.fields;
@@ -216,6 +258,7 @@ const convertMedia = async ({ db, table = "files", storage, apply = false, ids, 
   }
   report.beforeKB = Math.round(report.beforeKB * 100) / 100;
   report.afterKB = Math.round(report.afterKB * 100) / 100;
+  report.addedKB = Math.round(report.addedKB * 100) / 100;
   return report;
 };
 
@@ -230,7 +273,7 @@ const restoreMedia = async ({ db, table = "files", storage, ids = [], now = () =
       continue;
     }
     const row = await db(table).where({ id: entry.id }).first("id", "url");
-    if (!row || row.url !== entry.after.url) {
+    if (!row || row.url !== (entry.after.url ?? entry.before.url)) {
       report.skipped.push({ id: entry.id, reason: "the file was changed after the conversion" });
       continue;
     }

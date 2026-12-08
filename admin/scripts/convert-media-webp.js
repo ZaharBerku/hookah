@@ -1,7 +1,8 @@
 "use strict";
 
 // Converts PNG, GIF and TIFF media to WebP in place of the same file rows. Dry run by default.
-// Usage: node scripts/convert-media-webp.js [--apply | --restore] [--limit <n>] [--id <id,...>] [--refresh]
+// --backfill instead adds the storefront widths and AVIF to JPEG and WebP files, keeping their originals.
+// Usage: node scripts/convert-media-webp.js [--apply | --restore] [--backfill] [--limit <n>] [--id <id,...>] [--refresh]
 
 const { env } = require("@strapi/utils");
 const { connect, runCli } = require("./lib/catalog-db");
@@ -9,7 +10,7 @@ const { convertMedia, parseArgs, publicStorage, restoreMedia, s3Storage } = requ
 const { refreshStorefront } = require("../src/storefront/refresh");
 const storefrontConfig = require("../config/storefront");
 
-const USAGE = "node scripts/convert-media-webp.js [--apply | --restore] [--limit <n>] [--id <id,...>] [--refresh]";
+const USAGE = "node scripts/convert-media-webp.js [--apply | --restore] [--backfill] [--limit <n>] [--id <id,...>] [--refresh]";
 
 const bucketStorage = () => {
   const { S3Client, GetObjectCommand, PutObjectCommand, CopyObjectCommand, HeadObjectCommand } = require("@aws-sdk/client-s3");
@@ -46,7 +47,7 @@ const main = async () => {
     const log = (message) => console.error(message);
     const report = args.restore
       ? await restoreMedia({ db, table, storage, ids: args.ids })
-      : await convertMedia({ db, table, storage, apply: args.apply, ids: args.ids, limit: args.limit, log });
+      : await convertMedia({ db, table, storage, apply: args.apply, backfill: args.backfill, ids: args.ids, limit: args.limit, log });
     console.log(JSON.stringify({ mode: args.restore ? "restore" : args.apply ? "apply" : "dry-run", ...report }, null, 2));
     if (writes) {
       if (args.refresh) {

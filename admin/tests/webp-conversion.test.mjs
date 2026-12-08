@@ -7,7 +7,14 @@ import { after, before, describe, test } from "node:test";
 
 const require = createRequire(import.meta.url);
 const sharp = require("sharp");
-const { convertToWebp, extendUploadPlugin, withWebpConversion } = require("../src/media/webp-conversion.js");
+const {
+  MAX_AVIF_WAITING,
+  completeDeferredAvif,
+  convertToWebp,
+  extendUploadPlugin,
+  withWebpConversion,
+} = require("../src/media/webp-conversion.js");
+const { BREAKPOINTS, WIDTHS } = require("../src/media/image-sizes.js");
 
 let directory;
 
@@ -238,6 +245,155 @@ describe("withWebpConversion", () => {
     const file = await fileFrom("huge", await artwork(200, 200, 3).png().toBuffer(), ".png");
 
     assert.equal(await wrapped.isOptimizableImage(file), false);
+  });
+});
+
+describe("AVIF twins of the WebP breakpoints", () => {
+  const photo = (width, height) =>
+    sharp(
+      Buffer.from(`<svg xmlns="http://www.w3.org/2000/svg" width="${width}" height="${height}">
+        <defs><linearGradient id="g"><stop offset="0" stop-color="#222"/><stop offset="1" stop-color="#ddd"/></linearGradient></defs>
+        <rect width="100%" height="100%" fill="url(#g)"/><circle cx="50%" cy="50%" r="30%" fill="#a33"/>
+      </svg>`)
+    ).jpeg({ quality: 92 });
+
+  // What Strapi's own generateResponsiveFormats returns for the configured breakpoints.
+  const webpBreakpoints = async (file) => {
+    const { width: fileWidth, height: fileHeight } = await sharp(file.filepath).metadata();
+    file.width ??= fileWidth;
+    file.height ??= fileHeight;
+    const formats = [];
+    for (const [key, width] of Object.entries(BREAKPOINTS)) {
+      if (width >= file.width && width >= file.height) continue;
+      const filepath = join(directory, `${key}_${file.hash}`);
+      const info = await sharp(file.filepath).resize({ width, height: width, fit: "inside" }).webp({ quality: 80 }).toFile(filepath);
+      formats.push({
+        key,
+        file: { name: `${key}_${file.name}`, hash: `${key}_${file.hash}`, ext: ".webp", mime: "image/webp", filepath, width: info.width, height: info.height, sizeInBytes: info.size },
+      });
+    }
+    return formats;
+  };
+
+  const strapiWith = (warnings = []) => ({
+    config: { get: () => ({}) },
+    log: { warn: (message) => warnings.push(message) },
+  });
+
+  const wrap = (generate = webpBreakpoints, warnings = []) =>
+    withWebpConversion({ isOptimizableImage: async () => false, optimize: async (f) => f, generateResponsiveFormats: generate }, () => strapiWith(warnings));
+
+  test("the breakpoints are the storefront widths", () => {
+    assert.deepEqual(Object.values(BREAKPOINTS), WIDTHS);
+    assert.deepEqual(WIDTHS, [200, 400, 600, 800, 1200, 1600]);
+  });
+
+  test("adds a smaller AVIF next to every WebP width, never wider than the original", async () => {
+    const source = await fileFrom("glass", await photo(900, 900).toBuffer(), ".jpg");
+    const webp = await convertToWebp(source);
+    const formats = await wrap().generateResponsiveFormats(webp);
+
+    const keys = formats.map(({ key }) => key);
+    assert.deepEqual(keys.slice(0, 4), ["w200", "w400", "w600", "w800"]);
+    const avif = keys.filter((key) => key.endsWith("_avif"));
+    assert.ok(avif.length >= 2);
+    assert.ok(avif.every((key) => keys.includes(key.replace("_avif", ""))));
+    for (const { key, file } of formats.filter(({ key }) => key.endsWith("_avif"))) {
+      const twin = formats.find((format) => format.key === key.replace("_avif", "")).file;
+      assert.equal(file.mime, "image/avif");
+      assert.equal(file.ext, ".avif");
+      assert.equal(file.width, twin.width);
+      assert.ok(file.sizeInBytes < twin.sizeInBytes, key);
+      assert.equal((await sharp(file.filepath).metadata()).format, "heif");
+    }
+  });
+
+  test("leaves out an AVIF that would be larger than its WebP", async () => {
+    const source = await fileFrom("heavy", await photo(500, 500).toBuffer(), ".jpg");
+    const generate = async (file) =>
+      (await webpBreakpoints(file)).map((format) => ({ ...format, file: { ...format.file, sizeInBytes: 10 } }));
+
+    const formats = await wrap(generate).generateResponsiveFormats(source);
+
+    assert.deepEqual(formats.map(({ key }) => key), ["w200", "w400"]);
+  });
+
+  test("keeps the WebP widths when the AVIF encode fails", async () => {
+    const source = await fileFrom("missing", await photo(500, 500).toBuffer(), ".jpg");
+    const warnings = [];
+    const generate = async (file) => {
+      const formats = await webpBreakpoints(file);
+      file.sourceFilepath = join(directory, "gone.jpg");
+      return formats;
+    };
+
+    const formats = await wrap(generate, warnings).generateResponsiveFormats(source);
+
+    assert.deepEqual(formats.map(({ key }) => key), ["w200", "w400"]);
+    assert.match(warnings[0], /AVIF for missing\.jpg failed, kept WebP only/);
+  });
+
+  test("an animated image keeps WebP only", async () => {
+    const frames = [0, 85, 170].map(gradientFrame);
+    const gif = await sharp(Buffer.concat(frames), { raw: { width: 64, height: 64 * 3, channels: 3, pageHeight: 64 } })
+      .gif({ delay: [100, 100, 100], loop: 0 })
+      .toBuffer();
+    const file = await fileFrom("moving", gif, ".gif");
+    const generate = async () => [{ key: "w200", file: { filepath: file.filepath, width: 64, height: 64, hash: "x", sizeInBytes: 99999 } }];
+
+    const formats = await wrap(generate).generateResponsiveFormats(file);
+
+    assert.deepEqual(formats.map(({ key }) => key), ["w200"]);
+  });
+
+  test("an upload queued behind busy AVIF encodes answers with WebP and gets AVIF after its row is written", async () => {
+    const source = await fileFrom("queued", await photo(900, 900).toBuffer(), ".jpg");
+    let release;
+    const gate = new Promise((resolve) => (release = resolve));
+    const wrapped = wrap(async (file) => {
+      const formats = await webpBreakpoints(file);
+      await gate;
+      return formats;
+    });
+
+    const uploads = Array.from({ length: MAX_AVIF_WAITING + 2 }, (_, index) => ({ ...source, hash: `queued_${index}` }));
+    const pending = uploads.map((file) => wrapped.generateResponsiveFormats(file));
+    await new Promise((resolve) => setTimeout(resolve, 300));
+    release();
+    const results = await Promise.all(pending);
+
+    const deferred = uploads.filter((_, index) => !results[index].some(({ key }) => key.endsWith("_avif")));
+    assert.equal(results.length - deferred.length, MAX_AVIF_WAITING);
+    assert.equal(deferred.length, 2);
+    assert.ok(results.every((formats) => formats.some(({ key }) => key === "w600")));
+
+    for (const [index, upload] of deferred.entries()) {
+      const formats = Object.fromEntries(results[uploads.indexOf(upload)].map(({ key, file }) => [key, { url: `/u/${file.hash}.webp`, width: file.width }]));
+      const uploaded = [];
+      const updates = [];
+      const strapi = {
+        config: { get: () => ({}) },
+        log: { warn: () => {} },
+        plugin: () => ({ service: () => ({ upload: async (file) => uploaded.push((file.url = `/u/${file.hash}${file.ext}`)) }) }),
+        db: {
+          query: () => ({
+            findOne: async () => ({ id: index + 1, hash: upload.hash, formats }),
+            update: async ({ data }) => updates.push(data.formats),
+          }),
+        },
+      };
+
+      assert.equal(await completeDeferredAvif(strapi, { id: index + 1, hash: upload.hash }), true);
+
+      assert.ok(uploaded.length >= 1);
+      const avifKeys = Object.keys(updates[0]).filter((key) => key.endsWith("_avif"));
+      assert.equal(avifKeys.length, uploaded.length);
+      for (const key of avifKeys) {
+        assert.equal(updates[0][key].mime, "image/avif");
+        assert.equal(updates[0][key].getStream, undefined);
+      }
+      assert.equal(await completeDeferredAvif(strapi, { id: index + 1, hash: upload.hash }), false);
+    }
   });
 });
 

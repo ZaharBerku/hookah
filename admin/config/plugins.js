@@ -1,4 +1,5 @@
 const { catalogExecution } = require("../src/storefront/catalog-execution");
+const { BREAKPOINTS } = require("../src/media/image-sizes");
 
 module.exports = ({ env }) => {
   const jwtSecret = env("JWT_SECRET");
@@ -35,6 +36,7 @@ module.exports = ({ env }) => {
         security: {
           allowedTypes: ["image/*"],
         },
+        breakpoints: BREAKPOINTS,
       },
     },
     graphql: {

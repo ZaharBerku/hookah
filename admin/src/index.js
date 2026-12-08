@@ -10,6 +10,7 @@ const { resolveChangeLikes } = require("./api/product/utils/likes");
 const { fillMissingStockBase } = require("./api/product/utils/stock");
 const { keepUnpublishedOrders } = require("./api/order/utils/unpublished-orders");
 const { registerMediaRefresh } = require("./storefront/media-refresh");
+const { registerDeferredAvif } = require("./media/webp-conversion");
 const { routeRefreshMiddleware } = require("./storefront/route-refresh");
 const { registerStorefrontRefreshRoute } = require("./storefront/admin-route");
 const { registerStorefrontCatalogRoutes } = require("./storefront/catalog-routes");
@@ -94,6 +95,7 @@ module.exports = {
   async bootstrap({ strapi }) {
     registerStorefrontRefreshRoute(strapi);
     registerMediaRefresh(strapi);
+    registerDeferredAvif(strapi);
     registerEditorRoutes(strapi);
     registerCompanionRoutes(strapi);
     await configureCompanionEditor(strapi);

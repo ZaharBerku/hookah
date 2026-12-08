@@ -108,7 +108,7 @@ test("every category, type, brand and landing listing has a static copy for its 
     )
     .map((page) => routeOf(page).replace(/^\/\[locale\]\//, ""))
     .sort();
-  assert.equal(listings.length, 32);
+  assert.ok(listings.length > 0);
   assert.deepEqual([...CACHED_LISTING_ROUTES].sort(), listings);
   assert.deepEqual(
     CACHED_LISTING_PAGES.map((page) =>

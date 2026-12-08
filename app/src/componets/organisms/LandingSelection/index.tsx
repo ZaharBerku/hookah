@@ -60,7 +60,7 @@ const LandingSelection: FC<LandingSelectionProps> = ({
       href={all.href}
       data-landing-all=""
       className={clsx(
-        "flex items-center justify-center self-center w-full md:max-w-74 h-12 mt-4 md:mt-8 rounded-2sm box-border font-normal text-3xs md:leading-4.5",
+        "flex items-center justify-center self-center w-full md:max-w-74 h-12 mt-4 md:mt-8 rounded-lg box-border font-normal text-3xs md:leading-4.5",
         colorClasses.second
       )}
     >

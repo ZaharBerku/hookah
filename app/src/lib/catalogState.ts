@@ -1,6 +1,6 @@
 import { waitUntil } from "@vercel/functions";
 
-import { fetchCatalog } from "@/lib/catalogTransport";
+import { fetchCatalogRead } from "@/lib/catalogTransport";
 import { waitForRead, withTimeout } from "@/lib/withTimeout";
 
 /** A publication: its revision and the CMS time it was recorded at, strictly increasing per state row. */
@@ -172,15 +172,18 @@ const requestState = (timeoutMs: number, minimum?: number) => {
   const url = new URL(`${STRAPI_URL}${STATE_PATH}`);
   if (minimum) url.searchParams.set("revision", String(minimum));
   return (async () => {
-    const response = await fetchCatalog(url, {
-      headers: {
-        authorization: `Bearer ${process.env.API_TOKEN ?? ""}`,
-        ...(known?.tag && { "if-none-match": known.tag })
+    const response = await fetchCatalogRead(
+      url,
+      {
+        headers: {
+          authorization: `Bearer ${process.env.API_TOKEN ?? ""}`,
+          ...(known?.tag && { "if-none-match": known.tag })
+        },
+        cache: "no-store",
+        redirect: "manual"
       },
-      cache: "no-store",
-      redirect: "manual",
-      signal: AbortSignal.timeout(timeoutMs)
-    });
+      { budgetMs: timeoutMs }
+    );
     noteClock(response);
     if (response.status === 304 && known) return known.state;
     if (response.status !== 200) {

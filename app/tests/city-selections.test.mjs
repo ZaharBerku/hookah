@@ -1552,17 +1552,22 @@ test("a city list joins its last city with the conjunction and drops its sentenc
     cityListMarkdown([link("a"), link("b"), link("c")], "и"),
     "[a](/uk/hookah/a), [b](/uk/hookah/b) и [c](/uk/hookah/c)"
   );
-  const text = "First one. Sent to {cities} today. For {citiesOf} too. Last.";
+  const text =
+    "First one. Sent to {cities} today. For {citiesOf} too. Buy: {citiesBuy}. Last.";
   assert.equal(
-    fillCityList(text, { cities: "X", citiesOf: "Y" }),
-    "First one. Sent to X today. For Y too. Last."
+    fillCityList(text, { cities: "X", citiesOf: "Y", citiesBuy: "Z" }),
+    "First one. Sent to X today. For Y too. Buy: Z. Last."
   );
   assert.equal(
-    fillCityList(text, { cities: "", citiesOf: "" }),
+    fillCityList(text, { cities: "", citiesOf: "", citiesBuy: "" }),
     "First one. Last."
   );
   assert.equal(
-    fillCityList("Shipped to {cities}.", { cities: "", citiesOf: "" }),
+    fillCityList("Shipped to {cities}.", {
+      cities: "",
+      citiesOf: "",
+      citiesBuy: ""
+    }),
     ""
   );
 });

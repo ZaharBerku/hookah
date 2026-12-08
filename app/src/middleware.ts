@@ -1,8 +1,8 @@
 import createMiddleware from "next-intl/middleware";
-import type { NextRequest } from "next/server";
+import { type NextRequest, NextResponse } from "next/server";
 
 import { articleRedirect } from "@/lib/articleRedirect";
-import { serveCachedListing } from "@/lib/cachedListing";
+import { isCachedListingPath, serveCachedListing } from "@/lib/cachedListing";
 import { productRedirect } from "@/lib/productRedirect";
 import { removedCatalog } from "@/lib/removedCatalog";
 import {
@@ -21,6 +21,9 @@ const intlMiddleware = createMiddleware({
 });
 
 export default async function middleware(request: NextRequest) {
+  if (isCachedListingPath(request.nextUrl.pathname)) {
+    return new NextResponse(null, { status: 404 });
+  }
   return (
     removedCatalog(request) ??
     (await productRedirect(request)) ??
@@ -30,6 +33,6 @@ export default async function middleware(request: NextRequest) {
 }
 
 export const config = {
-  // Match only internationalized pathnames
-  matcher: ["/", "/(ru|uk)/:path*"]
+  // Internationalized pathnames, and direct requests for cached copies under any locale
+  matcher: ["/", "/(ru|uk)/:path*", "/:locale/cached-listing/:path*"]
 };

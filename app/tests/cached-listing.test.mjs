@@ -341,6 +341,44 @@ test("middleware keeps per-request rendering for queries, products and other pag
   );
 });
 
+test("middleware answers 404 to direct requests for a cached copy under any locale", async (t) => {
+  const { middleware, restore } = loadMiddleware();
+  t.after(restore);
+  const { config } = createLoader({})(join(src, "middleware.ts"));
+  const { pathToRegexp } = appRequire("next/dist/compiled/path-to-regexp");
+  for (const path of [
+    "/uk/cached-listing/hookah",
+    "/uk/cached-listing/hookah?sort=cheap",
+    "/ru/cached-listing/tobacco/darkside",
+    "/uk/cached-listing",
+    "/de/cached-listing/hookah",
+    "/xx/cached-listing/tobacco/abc",
+    "/uk/cached%2Dlisting/hookah",
+    "/uk/cached%2dlisting/tobacco/abc",
+    "/uk/cached-listing/%E0%A4%A"
+  ]) {
+    const { pathname } = new URL(path, "https://store.example");
+    assert.ok(
+      config.matcher.some((pattern) => pathToRegexp(pattern).test(pathname)),
+      path
+    );
+    for (const method of ["GET", "HEAD"]) {
+      const response = await middleware(
+        new NextRequest(`https://store.example${path}`, { method })
+      );
+      assert.equal(response.status, 404, `${method} ${path}`);
+      assert.equal(response.headers.get("x-middleware-rewrite"), null, path);
+      assert.equal(response.headers.get("location"), null, path);
+    }
+  }
+  for (const path of ["/uk/hookah/cached", "/uk/hookah/cached-listings"]) {
+    const response = await middleware(
+      new NextRequest(`https://store.example${path}`)
+    );
+    assert.notEqual(response.status, 404, path);
+  }
+});
+
 const isNotFound = (error) => error?.digest === "NEXT_NOT_FOUND";
 
 const loadRoute = () => {
@@ -386,6 +424,42 @@ test("a static copy renders the clean URL and confirms its catalog reads before 
   });
   assert.deepEqual(await metadata(props), { title: "Amy" });
   assert.deepEqual(events, [["locale", "ru"], ["metadata", {}], ["confirm"]]);
+});
+
+test("page and metadata of one request share one clean URL, so they share its read budget", async () => {
+  const { cachedListingPage, cachedListingMetadata } = loadRoute();
+  const received = [];
+  const page = cachedListingPage((props) => received.push(props.searchParams));
+  const metadata = cachedListingMetadata((props) =>
+    received.push(props.searchParams)
+  );
+  const params = { locale: "uk" };
+  const request = { page: "2" };
+  await page({ params, searchParams: request });
+  await metadata({ params, searchParams: request });
+  await metadata({ params, searchParams: { page: "2" } });
+  assert.deepEqual(received, [{}, {}, {}]);
+  assert.equal(received[0], received[1]);
+  assert.notEqual(received[2], received[0]);
+  assert.notEqual(received[0], request);
+});
+
+test("a static copy for an unsupported locale is not found before anything renders", async () => {
+  for (const wrap of ["cachedListingPage", "cachedListingMetadata"]) {
+    const route = loadRoute();
+    let rendered = false;
+    for (const locale of ["de", "xx", "", undefined]) {
+      await assert.rejects(
+        route[wrap](() => {
+          rendered = true;
+        })({ params: { locale }, searchParams: {} }),
+        isNotFound,
+        `${wrap} ${locale}`
+      );
+    }
+    assert.equal(rendered, false);
+    assert.deepEqual(route.events, []);
+  }
 });
 
 test("a static copy keeps a missing listing's 404 only briefly and passes other failures on", async () => {

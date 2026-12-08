@@ -44,6 +44,7 @@ const ROUTES = CACHED_LISTING_ROUTES.map((route) => route.split("/"));
 const INTERNAL_PREFIX = new RegExp(
   `^(/(?:${LOCALES.join("|")}))?/${CACHED_LISTING_SEGMENT}(?=/|$)`
 );
+const DIRECT_PATH = new RegExp(`^(?:/[^/]+)?/${CACHED_LISTING_SEGMENT}(?:/|$)`);
 
 const isListing = (segments: string[]) =>
   ROUTES.some(
@@ -80,6 +81,17 @@ export const listingPrefetch = (href: unknown): false | undefined => {
 /** The address a visitor sees for a pathname a cached copy rendered, with or without the locale. */
 export const publicPathname = (pathname: string) =>
   pathname.replace(INTERNAL_PREFIX, "$1") || "/";
+
+/** Whether a requested pathname addresses a cached copy directly, under any first segment. */
+export const isCachedListingPath = (pathname: string) => {
+  if (DIRECT_PATH.test(pathname)) return true;
+  // Next routes the decoded pathname, so `cached%2Dlisting` reaches the copy too.
+  try {
+    return DIRECT_PATH.test(decodeURIComponent(pathname));
+  } catch {
+    return false;
+  }
+};
 
 /**
  * Points the locale rewrite of a clean listing URL at its cached copy. Any query string, including

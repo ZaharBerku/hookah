@@ -1,8 +1,10 @@
 import { unstable_setRequestLocale } from "next-intl/server";
 import { isNotFoundError } from "next/dist/client/components/not-found";
+import { notFound } from "next/navigation";
 
 import { catalogNotFound, confirmCatalogRender } from "@/lib/catalogRead";
 import { getLocale } from "@/utils/helpers";
+import { locales } from "@/utils/navigation";
 
 type ListingProps = {
   params: { locale: "uk" | "ru" };
@@ -17,6 +19,7 @@ const renderStatic = async <T>(
   { params }: ListingProps,
   render: () => T | Promise<T>
 ) => {
+  if (!(locales as readonly string[]).includes(params.locale)) notFound();
   unstable_setRequestLocale(getLocale(params));
   let result: T;
   try {
@@ -29,8 +32,18 @@ const renderStatic = async <T>(
   return result;
 };
 
-const cleanUrl = <P extends ListingProps>(props: P) =>
-  ({ ...props, searchParams: {} }) as P;
+// Page and metadata share one request's read budget, which is keyed by the searchParams object.
+const cleanSearchParams = new WeakMap<object, object>();
+
+const cleanUrl = <P extends ListingProps>(props: P) => {
+  const incoming = props.searchParams;
+  if (typeof incoming !== "object" || incoming === null) {
+    return { ...props, searchParams: {} } as P;
+  }
+  const searchParams = cleanSearchParams.get(incoming) ?? {};
+  cleanSearchParams.set(incoming, searchParams);
+  return { ...props, searchParams } as P;
+};
 
 /** A listing page rendered for its clean URL and stored until a catalog publication. */
 export const cachedListingPage =

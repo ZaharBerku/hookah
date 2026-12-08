@@ -66,7 +66,9 @@ test("every image states its alt text", () => {
 test("an image inside a link or button that shows the name has an empty alt", () => {
   const checked = images.filter((image) => enclosingControlWithText(image));
   assert.ok(checked.length >= 6);
-  const redundant = checked.filter(({ element }) => !isEmptyAlt(altOf(element)));
+  const redundant = checked.filter(
+    ({ element }) => !isEmptyAlt(altOf(element))
+  );
   assert.deepEqual(
     redundant.map(({ file, element }) => `${file}: ${altOf(element)}`),
     []
@@ -92,7 +94,10 @@ test("the brand, search and product thumbnails next to a visible name are decora
 });
 
 test("an image that is the only content of a link keeps a meaningful alt", () => {
-  assert.match(read("componets/molecules/Logo/index.tsx"), /alt="Hookah Store"/);
+  assert.match(
+    read("componets/molecules/Logo/index.tsx"),
+    /alt="Hookah Store"/
+  );
   assert.match(
     read("componets/organisms/CartCard/index.tsx"),
     /alt=\{image\?\.alt \|\| name\}/
@@ -101,8 +106,7 @@ test("an image that is the only content of a link keeps a meaningful alt", () =>
 
 test("an empty alt is not doubled with aria-hidden", () => {
   const doubled = images.filter(
-    ({ element }) =>
-      isEmptyAlt(altOf(element)) && /aria-hidden=/.test(element)
+    ({ element }) => isEmptyAlt(altOf(element)) && /aria-hidden=/.test(element)
   );
   assert.deepEqual(
     doubled.map(({ file }) => file),

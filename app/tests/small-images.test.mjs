@@ -20,6 +20,6 @@ test("brand line avatars are not loaded from S3", () => {
 test("brand avatars in catalog menus come from the CDN", () => {
   assert.match(
     read("componets/molecules/DynamicLinkListList/index.tsx"),
-    /src=\{replaceS3WithCDN\(avatar\)\}/
+    /avatar=\{cmsImageUrl\(\s*item\.attributes\?\.logo\?\.data\?\.attributes,\s*\d+\s*\)\}/
   );
 });

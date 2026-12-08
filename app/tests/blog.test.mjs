@@ -341,7 +341,7 @@ test("an article renders title, cover, safe body, products without tobacco, bran
   assert.match(html, /<h1[^>]*>Title vybir-vuhillya<\/h1>/);
   assert.match(
     html,
-    /<img src="https:\/\/d2l5za98n7intq.cloudfront.net\/cover.png" alt="Title vybir-vuhillya" data-priority="true"/
+    /<img src="https:\/\/d2l5za98n7intq.cloudfront.net\/cover.png" srcSet="https:\/\/d2l5za98n7intq.cloudfront.net\/cover.png 1600w" sizes="[^"]+" alt="Title vybir-vuhillya" width="1600" height="900" fetchPriority="high"/
   );
   assert.ok(html.includes('class="markdown article"'));
   assert.ok(html.includes("<h2>Section</h2>"));

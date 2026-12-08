@@ -10,8 +10,8 @@ const { renderToStaticMarkup } = appRequire("react-dom/server");
 const { CardHeader } = createLoader({
   "@/componets/atoms/Icon": { Icon: () => null },
   "@/componets/atoms/Image": {
-    Image: ({ alt, fallbackSrc }) =>
-      React.createElement("img", { src: fallbackSrc, alt })
+    Image: ({ alt, image }) =>
+      React.createElement("img", { src: image.url, alt })
   }
 })(resolve(src, "componets/organisms/Card/CardHeader.tsx"));
 
@@ -19,7 +19,7 @@ test("the no-JavaScript card image carries the product name", () => {
   const html = renderToStaticMarkup(
     React.createElement(CardHeader, {
       image: { src: "/image.webp", alt: "Тютюн Molfar 100 г" },
-      formats: {},
+      cmsImage: { url: "/image.webp" },
       showImage: false
     })
   );
@@ -31,7 +31,7 @@ test("assistive technology gets the label and not the no-JavaScript image", () =
   const html = renderToStaticMarkup(
     React.createElement(CardHeader, {
       image: { src: "/image.webp", alt: "Тютюн Molfar 100 г" },
-      formats: {},
+      cmsImage: { url: "/image.webp" },
       showImage: false
     })
   );

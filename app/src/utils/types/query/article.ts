@@ -1,3 +1,5 @@
+import type { TFormatsObject } from "../shared.types";
+
 export type ArticleLocale = "uk" | "ru";
 export type ArticleCategory =
   | "hookah"
@@ -18,6 +20,9 @@ type ArticleImage = {
   alternativeText: string | null;
   width?: number | null;
   height?: number | null;
+  size?: number | null;
+  formats?: TFormatsObject | null;
+  updatedAt?: string | null;
 };
 
 type Category = { name: string };

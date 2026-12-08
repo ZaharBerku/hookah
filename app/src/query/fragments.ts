@@ -28,6 +28,10 @@ export const PRODUCT_ATTRIBUTES_FRAGMENT = gql`
             url
             alternativeText
             formats
+            width
+            height
+            size
+            updatedAt
           }
         }
       }
@@ -88,6 +92,7 @@ export const BRAND_ATTRIBUTES_FRAGMENT = gql`
         data {
           attributes {
             url
+            updatedAt
           }
         }
       }

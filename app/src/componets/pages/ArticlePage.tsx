@@ -2,11 +2,10 @@ import { ArticleCard } from "@/componets/molecules/ArticleCard";
 import { Breadcrumb } from "@/componets/molecules/Breadcrumb";
 import { ProductList } from "@/componets/organisms/ProductList";
 import { getTranslations } from "next-intl/server";
-import Image from "next/image";
 import Link from "next/link";
 
+import { cmsImageSources } from "@/utils/helpers/cmsImage";
 import { formatArticleDate } from "@/utils/helpers/formatArticleDate";
-import { replaceS3WithCDN } from "@/utils/helpers/replaceS3WithCDN";
 import { articleMarkdownToHtml } from "@/utils/markdown";
 import { articleBrandLinks } from "@/utils/seo/articleBrandLinks";
 import { getBreadcrumbProps } from "@/utils/seo/breadcrumbs";
@@ -29,6 +28,7 @@ export async function ArticlePage({
 }: ArticlePageProps) {
   const t = await getTranslations({ locale, namespace: "Blog" });
   const cover = article.cover?.data?.attributes;
+  const coverSources = cover ? cmsImageSources(cover) : null;
   const brands = articleBrandLinks(
     locale,
     article.category,
@@ -61,14 +61,17 @@ export async function ArticlePage({
             </p>
           )}
         </header>
-        {cover && (
-          <Image
-            src={replaceS3WithCDN(cover.url)}
-            alt={article.title}
-            width={cover.width || 1200}
-            height={cover.height || 675}
+        {coverSources && (
+          // eslint-disable-next-line @next/next/no-img-element
+          <img
+            src={coverSources.src}
+            srcSet={coverSources.srcSet}
             sizes="(min-width: 768px) 768px, 100vw"
-            priority
+            alt={article.title}
+            width={cover?.width || 1200}
+            height={cover?.height || 675}
+            fetchPriority="high"
+            decoding="async"
             className="h-auto w-full rounded-lg"
           />
         )}

@@ -1,3 +1,4 @@
+import type { TFormatsObject } from "../shared.types";
 import { TobaccoProduct, ProductAttributes } from "./fragments";
 
 export type GetAllTobaccoProductsResponse = {
@@ -30,6 +31,11 @@ export type GetProductByCompositeIdResponse = {
               url: string;
               previewUrl: string;
               alternativeText: string;
+              formats?: TFormatsObject | null;
+              width?: number | null;
+              height?: number | null;
+              size?: number | null;
+              updatedAt?: string | null;
             };
           };
         };
@@ -51,6 +57,11 @@ export type GetProductByIdResponse = {
               url: string;
               previewUrl: string;
               alternativeText: string;
+              formats?: TFormatsObject | null;
+              width?: number | null;
+              height?: number | null;
+              size?: number | null;
+              updatedAt?: string | null;
             };
           };
         };

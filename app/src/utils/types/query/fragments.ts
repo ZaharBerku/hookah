@@ -24,7 +24,12 @@ export const ProductAttributesSchema = z.object({
       data: z.object({
         attributes: z.object({
           url: z.string(),
-          alternativeText: z.string()
+          alternativeText: z.string(),
+          formats: z.any().optional(),
+          width: z.number().nullable().optional(),
+          height: z.number().nullable().optional(),
+          size: z.number().nullable().optional(),
+          updatedAt: z.string().nullable().optional()
         })
       })
     }),

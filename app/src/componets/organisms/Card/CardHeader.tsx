@@ -4,7 +4,7 @@ import { type FC, useState } from "react";
 
 import { useListView } from "@/hooks/useListView";
 import { MOBILE_SIZES_MEDIA } from "@/utils/breakpoints";
-import type { TFormatsObject } from "@/utils/types";
+import type { CmsImage } from "@/utils/helpers/cmsImage";
 
 import type { CardProps, CardType } from "./index";
 
@@ -17,7 +17,7 @@ const CARD_IMAGE_SIZES = {
 interface CardHeaderProps
   extends Pick<CardType, "image">,
     Pick<CardProps, "imageLoading" | "initiallyLoaded"> {
-  formats: TFormatsObject;
+  cmsImage: CmsImage;
   showImage: boolean;
   fetchPriority?: CardProps["imageFetchPriority"];
   followListView?: boolean;
@@ -25,7 +25,7 @@ interface CardHeaderProps
 
 const CardHeader: FC<CardHeaderProps> = ({
   image,
-  formats,
+  cmsImage,
   showImage,
   imageLoading,
   initiallyLoaded = false,
@@ -48,8 +48,7 @@ const CardHeader: FC<CardHeaderProps> = ({
       )}
       {showImage ? (
         <Image
-          formats={formats}
-          fallbackSrc={image.src}
+          image={cmsImage}
           alt={image.alt}
           sizes={sizes}
           loading={imageLoading}
@@ -61,13 +60,7 @@ const CardHeader: FC<CardHeaderProps> = ({
         <>
           <span className="sr-only" role="img" aria-label={image.alt} />
           <noscript aria-hidden="true">
-            <Image
-              formats={formats}
-              fallbackSrc={image.src}
-              alt={image.alt}
-              sizes={sizes}
-              isLoaded
-            />
+            <Image image={cmsImage} alt={image.alt} sizes={sizes} isLoaded />
           </noscript>
         </>
       )}

@@ -1,8 +1,7 @@
-import Image from "next/image";
 import Link from "next/link";
 
+import { cmsImageSources } from "@/utils/helpers/cmsImage";
 import { formatArticleDate } from "@/utils/helpers/formatArticleDate";
-import { replaceS3WithCDN } from "@/utils/helpers/replaceS3WithCDN";
 import type {
   ArticleCard as ArticleCardData,
   ArticleLocale
@@ -19,7 +18,8 @@ export function ArticleCard({
   article,
   heading: Heading = "h2"
 }: ArticleCardProps) {
-  const cover = article.cover?.data?.attributes.url;
+  const coverImage = article.cover?.data?.attributes;
+  const cover = coverImage ? cmsImageSources(coverImage) : null;
 
   return (
     <article className="flex flex-col gap-3">
@@ -29,12 +29,15 @@ export function ArticleCard({
       >
         <div className="relative aspect-[16/9] w-full overflow-hidden rounded-lg bg-light">
           {cover && (
-            <Image
-              src={replaceS3WithCDN(cover)}
+            // eslint-disable-next-line @next/next/no-img-element
+            <img
+              src={cover.src}
+              srcSet={cover.srcSet}
               alt=""
-              fill
+              loading="lazy"
+              decoding="async"
               sizes="(min-width: 1024px) 33vw, (min-width: 640px) 50vw, 100vw"
-              className="object-cover"
+              className="absolute inset-0 h-full w-full object-cover"
             />
           )}
         </div>

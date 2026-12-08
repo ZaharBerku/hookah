@@ -7,6 +7,7 @@ export const useImageDimensions = ({ url }: { url: string }) => {
   });
 
   useEffect(() => {
+    if (!url) return;
     const image = new window.Image();
     image.src = url;
     image.onload = function () {

@@ -17,6 +17,7 @@ const typesByCategoryQuery = (productFilter = "") => gql`
             data {
               attributes {
                 url
+                updatedAt
               }
             }
           }
@@ -50,6 +51,7 @@ export const GET_TYPES_BY_SLUG_QUERY = gql`
             data {
               attributes {
                 url
+                updatedAt
               }
             }
           }

@@ -420,7 +420,7 @@ test("article metadata uses meta fields, the cover and real sibling hreflang", a
   });
 });
 
-test("article metadata without a Russian sibling has no ru hreflang and falls back to the logo", async () => {
+test("article metadata without a Russian sibling has no ru hreflang and falls back to the site share image", async () => {
   const { detail } = setup();
   const metadata = await detail.generateMetadata({
     params: { locale: "uk", slug: "only-uk" }
@@ -432,7 +432,7 @@ test("article metadata without a Russian sibling has no ru hreflang and falls ba
   });
   assert.equal(
     metadata.openGraph.images[0].url.split("/").at(-1),
-    "logo_b8a1bc1da6.png"
+    "og-image.png"
   );
 });
 

@@ -1,20 +1,14 @@
+export const SITE_NAME = "Hookah Store";
+
+export const SITE_OPEN_GRAPH_IMAGE_URL =
+  "https://hookahstore.com.ua/og-image.png";
+
 export const SITE_OPEN_GRAPH_IMAGES = [
   {
-    url: "https://strapi-hookah-images.s3.us-east-1.amazonaws.com/logo_b8a1bc1da6.png",
+    url: SITE_OPEN_GRAPH_IMAGE_URL,
     type: "image/png",
-    width: 200,
-    height: 200,
-    media: "(max-width: 600px)",
-    secureUrl:
-      "https://strapi-hookah-images.s3.us-east-1.amazonaws.com/logo_b8a1bc1da6.png"
-  },
-  {
-    url: "https://strapi-hookah-images.s3.us-east-1.amazonaws.com/logo_with_full_name_f0d133e35b.png",
-    type: "image/png",
-    width: 500,
-    height: 300,
-    media: "(min-width: 601px)",
-    secureUrl:
-      "https://strapi-hookah-images.s3.us-east-1.amazonaws.com/logo_with_full_name_f0d133e35b.png"
+    width: 1200,
+    height: 630,
+    alt: "Hookah Store"
   }
 ];

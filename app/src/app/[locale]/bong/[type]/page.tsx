@@ -26,7 +26,7 @@ import { checkImageFormat, getLocale } from "@/utils/helpers";
 import { buildAlternates } from "@/utils/seo/alternates";
 import { getBreadcrumbProps } from "@/utils/seo/breadcrumbs";
 import { faqPageJsonLd } from "@/utils/seo/faqJsonLd";
-import { SITE_OPEN_GRAPH_IMAGES } from "@/utils/seo/openGraph";
+import { SITE_NAME, SITE_OPEN_GRAPH_IMAGES } from "@/utils/seo/openGraph";
 import { Category } from "@/utils/types";
 
 export const dynamic = "force-dynamic";
@@ -152,7 +152,7 @@ export async function generateMetadata({
     openGraph: {
       title,
       description,
-      siteName: t("title"),
+      siteName: SITE_NAME,
       type: "website",
       images: image
         ? [

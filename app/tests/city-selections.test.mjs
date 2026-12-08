@@ -1067,7 +1067,9 @@ const cityLinksOf = (locale, section, form, cities = CITY_SLUGS) =>
 
 const cityPart = (text, section) =>
   markdownLinks(text).filter(([href]) =>
-    new RegExp(`^/(uk|ru)/${LANDING_SECTIONS[section].path}/`).test(href)
+    new RegExp(
+      `^/(uk|ru)/${LANDING_SECTIONS[section].path}/(${CITY_SLUGS.join("|")})$`
+    ).test(href)
   );
 
 const cityList = (locale, links) =>
@@ -1148,7 +1150,10 @@ test("home names hookah cities inside its delivery answer below the products, wi
     assert.equal(faq.length, source.length);
     const [delivery, ...others] = faqWithCities(faq, "hookah");
     assert.equal(others.length, 0);
-    assert.equal(delivery.title, source[3].title);
+    assert.equal(
+      delivery.title,
+      source.find(({ subtitle }) => subtitle.includes("{cities}")).title
+    );
     assert.deepEqual(
       cityPart(delivery.subtitle, "hookah"),
       cityLinksOf(locale, "hookah", "to")

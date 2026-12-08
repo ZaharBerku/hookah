@@ -20,6 +20,7 @@ import { isSubtypeOf } from "@/utils/catalog/subtypes";
 import { checkImageFormat, getLocale } from "@/utils/helpers";
 import { buildAlternates } from "@/utils/seo/alternates";
 import { getBreadcrumbProps } from "@/utils/seo/breadcrumbs";
+import { SITE_NAME } from "@/utils/seo/openGraph";
 import { Category } from "@/utils/types";
 
 export type SubtypePageProps = {
@@ -131,7 +132,7 @@ export async function subtypeListingMetadata(
     openGraph: {
       title,
       description,
-      siteName: t("Metadata.title"),
+      siteName: SITE_NAME,
       type: "website",
       images: [
         {

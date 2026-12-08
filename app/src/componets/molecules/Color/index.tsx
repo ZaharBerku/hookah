@@ -36,14 +36,7 @@ const Color: FC<ColorProps> = (props) => {
       )}
     >
       {imageData && (
-        <Image
-          fill
-          src={imageData.url}
-          unoptimized
-          loading="lazy"
-          alt=""
-          aria-hidden="true"
-        />
+        <Image fill src={imageData.url} unoptimized loading="lazy" alt="" />
       )}
       {isSelected && (
         <Icon

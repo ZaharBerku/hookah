@@ -39,7 +39,6 @@ const AgeGate = async ({ locale }: AgeGateProps) => {
                   loading="lazy"
                   decoding="async"
                   alt=""
-                  aria-hidden="true"
                   className="absolute inset-0 w-full h-full"
                 />
               </div>

@@ -35,7 +35,6 @@ const RootHeader: FC<RootHeaderProps> = ({ isCloseBanner }) => {
           loading="lazy"
           decoding="async"
           alt=""
-          aria-hidden="true"
           className="absolute z-5 -left-10 xl:left-0 pointer-events-none"
         />
         <Wrapper className="w-full box-border relative">
@@ -65,7 +64,6 @@ const RootHeader: FC<RootHeaderProps> = ({ isCloseBanner }) => {
           loading="lazy"
           decoding="async"
           alt=""
-          aria-hidden="true"
           className="absolute z-5 right-0 w-14 md:w-20 pointer-events-none"
         />
       </div>

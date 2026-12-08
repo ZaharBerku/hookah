@@ -40,7 +40,7 @@ const Brand: FC<BrandProps> = ({ label, avatar, slug, category, type }) => {
             sizes="(max-width: 768px) 100vw, (max-width: 1200px) 50vw, 33vw"
             className="object-contain"
             src={replaceS3WithCDN(avatar)}
-            alt={label}
+            alt=""
           />
         </span>
       )}

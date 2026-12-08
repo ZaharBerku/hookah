@@ -288,7 +288,7 @@ const Autocomplete = forwardRef<HTMLInputElement, AutocompleteProps>(
                                 sizes="48px"
                                 src={option.image}
                                 loading="lazy"
-                                alt={option.alt}
+                                alt=""
                               />
                             </div>
                           )}

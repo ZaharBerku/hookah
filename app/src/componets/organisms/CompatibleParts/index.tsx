@@ -45,7 +45,7 @@ export async function CompatibleParts({
               {part.imageUrl && (
                 <Image
                   src={part.imageUrl}
-                  alt={part.name}
+                  alt=""
                   width={56}
                   height={56}
                   loading="lazy"

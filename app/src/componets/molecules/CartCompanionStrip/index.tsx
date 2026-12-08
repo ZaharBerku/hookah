@@ -136,7 +136,7 @@ export const CartCompanionStrip = observer(
                   {item.imageUrl && (
                     <Image
                       src={item.imageUrl}
-                      alt={item.name}
+                      alt=""
                       width={56}
                       height={56}
                       loading="lazy"

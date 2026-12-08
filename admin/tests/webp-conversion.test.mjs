@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdtempSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -7,14 +7,19 @@ import { after, before, describe, test } from "node:test";
 
 const require = createRequire(import.meta.url);
 const sharp = require("sharp");
+const knex = require("knex");
 const {
   MAX_AVIF_WAITING,
+  MAX_DEFERRED,
   completeDeferredAvif,
   convertToWebp,
   extendUploadPlugin,
+  inAvifSlot,
+  inBackground,
   withWebpConversion,
 } = require("../src/media/webp-conversion.js");
 const { BREAKPOINTS, WIDTHS } = require("../src/media/image-sizes.js");
+const { MAX_FRAMES } = require("../src/media/image-limits.js");
 
 let directory;
 
@@ -99,6 +104,34 @@ describe("convertToWebp", () => {
 
     assert.equal(converted.width, 100);
     assert.equal(converted.height, 300);
+  });
+
+  test("applies EXIF orientation even when the WebP is not smaller, so no size is made sideways", async () => {
+    const noise = Buffer.alloc(600 * 300 * 3);
+    let seed = 9;
+    for (let i = 0; i < noise.length; i += 1) {
+      seed = (seed * 1103515245 + 12345) >>> 0;
+      noise[i] = seed >>> 24;
+    }
+    const jpeg = await sharp(noise, { raw: { width: 600, height: 300, channels: 3 } }).jpeg({ quality: 25 }).withMetadata({ orientation: 6 }).toBuffer();
+    const file = await fileFrom("turned-noise", jpeg, ".jpg");
+
+    const converted = await convertToWebp(file);
+
+    assert.ok(converted.sizeInBytes > jpeg.length);
+    assert.deepEqual([converted.width, converted.height], [300, 600]);
+    const stored = await readBack(converted);
+    assert.deepEqual([stored.width, stored.height, stored.orientation], [300, 600, undefined]);
+  });
+
+  test("refuses an animation over the frame limit before decoding it", async () => {
+    const frames = Array.from({ length: MAX_FRAMES + 1 }, (_, index) => gradientFrame(index * 37).subarray(0, 8 * 8 * 3));
+    const gif = await sharp(Buffer.concat(frames), { raw: { width: 8, height: 8 * frames.length, channels: 3, pageHeight: 8 } })
+      .gif({ delay: Array(frames.length).fill(50), loop: 0 })
+      .toBuffer();
+    const file = await fileFrom("endless", gif, ".gif");
+
+    await assert.rejects(convertToWebp(file), { name: "ImageLimitError", message: /frame limit/ });
   });
 
   test("keeps every frame of an animated GIF", async () => {
@@ -215,6 +248,23 @@ describe("withWebpConversion", () => {
     assert.match(warnings[0], /WebP conversion of broken\.png failed/);
   });
 
+  test("an oversized image keeps its original and the skip is logged, not reported as a failure", async () => {
+    const { service, calls } = baseService();
+    const warnings = [];
+    const wrapped = withWebpConversion(service, () => strapiWith({ sizeOptimization: true }, warnings));
+    const frames = Array.from({ length: MAX_FRAMES + 1 }, (_, index) => gradientFrame(index * 37).subarray(0, 8 * 8 * 3));
+    const gif = await sharp(Buffer.concat(frames), { raw: { width: 8, height: 8 * frames.length, channels: 3, pageHeight: 8 } })
+      .gif({ delay: Array(frames.length).fill(50), loop: 0 })
+      .toBuffer();
+    const file = await fileFrom("too-long", gif, ".gif");
+
+    const result = await wrapped.optimize(file);
+
+    assert.equal(result.optimizedBy, "strapi");
+    assert.deepEqual(calls, ["too-long.gif"]);
+    assert.match(warnings[0], /WebP conversion of too-long\.gif was skipped, kept the original: \d+ frames, over the/);
+  });
+
   test("turning size optimization off in the media library also turns the conversion off", async () => {
     const { service, calls } = baseService();
     const wrapped = withWebpConversion(service, () => strapiWith({ sizeOptimization: false }));
@@ -323,7 +373,7 @@ describe("AVIF twins of the WebP breakpoints", () => {
     const warnings = [];
     const generate = async (file) => {
       const formats = await webpBreakpoints(file);
-      file.sourceFilepath = join(directory, "gone.jpg");
+      writeFileSync(file.filepath, "no longer an image");
       return formats;
     };
 
@@ -331,6 +381,42 @@ describe("AVIF twins of the WebP breakpoints", () => {
 
     assert.deepEqual(formats.map(({ key }) => key), ["w200", "w400"]);
     assert.match(warnings[0], /AVIF for missing\.jpg failed, kept WebP only/);
+  });
+
+  test("a file Strapi stored as is still gets AVIF after its filepath was dropped", async () => {
+    const webp = await fileFrom("stored-as-is", await photo(900, 900).webp({ quality: 95 }).toBuffer(), ".webp");
+    const wrapped = withWebpConversion(
+      {
+        isOptimizableImage: async () => true,
+        optimize: async (file) => file,
+        generateResponsiveFormats: async (file) => {
+          const formats = await webpBreakpoints({ ...file });
+          delete file.filepath;
+          return formats;
+        },
+      },
+      () => strapiWith()
+    );
+
+    const optimized = await wrapped.optimize(webp);
+    const formats = await wrapped.generateResponsiveFormats(optimized);
+
+    assert.ok(formats.some(({ key }) => key.endsWith("_avif")));
+  });
+
+  test("a source that is gone from disk is reported instead of encoded", async () => {
+    const source = await fileFrom("vanished", await photo(500, 500).toBuffer(), ".jpg");
+    const warnings = [];
+    const generate = async (file) => {
+      const formats = await webpBreakpoints(file);
+      rmSync(file.filepath);
+      return formats;
+    };
+
+    const formats = await wrap(generate, warnings).generateResponsiveFormats(source);
+
+    assert.deepEqual(formats.map(({ key }) => key), ["w200", "w400"]);
+    assert.match(warnings[0], /AVIF for vanished\.jpg was skipped: its source file is no longer on disk/);
   });
 
   test("an animated image keeps WebP only", async () => {
@@ -346,8 +432,55 @@ describe("AVIF twins of the WebP breakpoints", () => {
     assert.deepEqual(formats.map(({ key }) => key), ["w200"]);
   });
 
-  test("an upload queued behind busy AVIF encodes answers with WebP and gets AVIF after its row is written", async () => {
-    const source = await fileFrom("queued", await photo(900, 900).toBuffer(), ".jpg");
+  const databases = [];
+  after(() => Promise.all(databases.map((db) => db.destroy())));
+
+  // A Strapi with a real files table, enough for the deferred AVIF work.
+  const strapiWithFiles = async () => {
+    const db = knex({ client: "better-sqlite3", connection: { filename: ":memory:" }, useNullAsDefault: true });
+    databases.push(db);
+    await db.schema.createTable("files", (table) => {
+      table.increments("id");
+      table.string("hash");
+      table.string("name");
+      table.text("formats");
+    });
+    let current = null;
+    const uploaded = [];
+    const warnings = [];
+    const strapi = {
+      config: { get: () => ({}) },
+      log: { warn: (message) => warnings.push(message) },
+      plugin: () => ({ service: () => ({ upload: async (file) => uploaded.push((file.url = `/u/${file.hash}${file.ext}`)) }) }),
+      db: {
+        dialect: { client: "sqlite" },
+        metadata: { get: () => ({ tableName: "files", attributes: { hash: { columnName: "hash" }, formats: { columnName: "formats" } } }) },
+        transaction: (callback) =>
+          db.transaction(async (trx) => {
+            current = trx;
+            try {
+              return await callback({ trx });
+            } finally {
+              current = null;
+            }
+          }),
+        query: () => ({
+          findOne: async ({ where }) => {
+            const row = await (current ?? db)("files").where(where).first();
+            return row && { ...row, formats: JSON.parse(row.formats ?? "null") };
+          },
+          update: async ({ where, data }) => (current ?? db)("files").where(where).update({ formats: JSON.stringify(data.formats) }),
+        }),
+      },
+    };
+    const insert = async (hash, formats) => (await db("files").insert({ hash, name: `${hash}.webp`, formats: JSON.stringify(formats) }))[0];
+    const formatsOf = async (id) => JSON.parse((await db("files").where({ id }).first()).formats);
+    return { db, strapi, uploaded, warnings, insert, formatsOf };
+  };
+
+  // Uploads that arrive together while the encoder is busy: the first MAX_AVIF_WAITING get AVIF in the request.
+  const uploadTogether = async (name, count) => {
+    const source = await fileFrom(name, await photo(900, 900).toBuffer(), ".jpg");
     let release;
     const gate = new Promise((resolve) => (release = resolve));
     const wrapped = wrap(async (file) => {
@@ -355,45 +488,136 @@ describe("AVIF twins of the WebP breakpoints", () => {
       await gate;
       return formats;
     });
-
-    const uploads = Array.from({ length: MAX_AVIF_WAITING + 2 }, (_, index) => ({ ...source, hash: `queued_${index}` }));
+    const uploads = Array.from({ length: count }, (_, index) => ({ ...source, hash: `${name}_${index}` }));
     const pending = uploads.map((file) => wrapped.generateResponsiveFormats(file));
     await new Promise((resolve) => setTimeout(resolve, 300));
     release();
     const results = await Promise.all(pending);
+    const stored = (index) => Object.fromEntries(results[index].map(({ key, file }) => [key, { url: `/u/${file.hash}.webp`, hash: file.hash, width: file.width }]));
+    const deferred = uploads.map((upload, index) => ({ upload, index })).filter(({ index }) => !results[index].some(({ key }) => key.endsWith("_avif")));
+    return { results, deferred, stored };
+  };
 
-    const deferred = uploads.filter((_, index) => !results[index].some(({ key }) => key.endsWith("_avif")));
+  test("an upload queued behind busy AVIF encodes answers with WebP and gets AVIF after its row is written", async () => {
+    const { results, deferred, stored } = await uploadTogether("queued", MAX_AVIF_WAITING + 2);
+    const files = await strapiWithFiles();
+
     assert.equal(results.length - deferred.length, MAX_AVIF_WAITING);
     assert.equal(deferred.length, 2);
     assert.ok(results.every((formats) => formats.some(({ key }) => key === "w600")));
 
-    for (const [index, upload] of deferred.entries()) {
-      const formats = Object.fromEntries(results[uploads.indexOf(upload)].map(({ key, file }) => [key, { url: `/u/${file.hash}.webp`, width: file.width }]));
-      const uploaded = [];
-      const updates = [];
-      const strapi = {
-        config: { get: () => ({}) },
-        log: { warn: () => {} },
-        plugin: () => ({ service: () => ({ upload: async (file) => uploaded.push((file.url = `/u/${file.hash}${file.ext}`)) }) }),
-        db: {
-          query: () => ({
-            findOne: async () => ({ id: index + 1, hash: upload.hash, formats }),
-            update: async ({ data }) => updates.push(data.formats),
-          }),
-        },
-      };
+    for (const { upload, index } of deferred) {
+      const id = await files.insert(upload.hash, stored(index));
+      const before = files.uploaded.length;
 
-      assert.equal(await completeDeferredAvif(strapi, { id: index + 1, hash: upload.hash }), true);
+      assert.equal(await completeDeferredAvif(files.strapi, { id, hash: upload.hash }), true);
 
-      assert.ok(uploaded.length >= 1);
-      const avifKeys = Object.keys(updates[0]).filter((key) => key.endsWith("_avif"));
-      assert.equal(avifKeys.length, uploaded.length);
+      const formats = await files.formatsOf(id);
+      const avifKeys = Object.keys(formats).filter((key) => key.endsWith("_avif"));
+      assert.ok(avifKeys.length >= 1);
+      assert.equal(avifKeys.length, files.uploaded.length - before);
       for (const key of avifKeys) {
-        assert.equal(updates[0][key].mime, "image/avif");
-        assert.equal(updates[0][key].getStream, undefined);
+        assert.equal(formats[key].mime, "image/avif");
+        assert.equal(formats[key].getStream, undefined);
+        assert.equal(formats[key].width, formats[key.replace("_avif", "")].width);
       }
-      assert.equal(await completeDeferredAvif(strapi, { id: index + 1, hash: upload.hash }), false);
+      assert.equal(await completeDeferredAvif(files.strapi, { id, hash: upload.hash }), false);
     }
+  });
+
+  test("deferred AVIF for a file replaced in the meantime uploads nothing and changes nothing", async () => {
+    const { deferred, stored } = await uploadTogether("replaced", MAX_AVIF_WAITING + 2);
+    const files = await strapiWithFiles();
+    const [{ upload, index }, other] = deferred;
+    const id = await files.insert("a_new_hash", stored(index));
+
+    assert.equal(await completeDeferredAvif(files.strapi, { id, hash: upload.hash }), true);
+    assert.deepEqual(files.uploaded, []);
+    assert.deepEqual(await files.formatsOf(id), stored(index));
+
+    const otherId = await files.insert(other.upload.hash, stored(other.index));
+    const query = files.strapi.db.query;
+    files.strapi.db.query = () => ({
+      ...query(),
+      findOne: async (args) => {
+        const row = await query().findOne(args);
+        if (files.uploaded.length) await files.db("files").where({ id: otherId }).update({ hash: "replaced_meanwhile" });
+        return row;
+      },
+    });
+    files.strapi.plugin = () => ({
+      service: () => ({
+        upload: async (file) => {
+          files.uploaded.push(file.hash);
+          await files.db("files").where({ id: otherId }).update({ hash: "replaced_meanwhile" });
+        },
+      }),
+    });
+    assert.equal(await completeDeferredAvif(files.strapi, { id: otherId, hash: other.upload.hash }), true);
+    assert.ok(files.uploaded.length > 0);
+    assert.deepEqual(await files.formatsOf(otherId), stored(other.index), "the formats of the new file are left alone");
+  });
+
+  test("an encode for an upload in progress runs before deferred work that was queued first", async () => {
+    const order = [];
+    let release;
+    const gate = new Promise((resolve) => (release = resolve));
+    const running = inBackground(async () => {
+      await gate;
+      order.push("running");
+    });
+    const backlog = ["first", "second", "third"].map((name) => inBackground(async () => order.push(name)));
+    const request = inAvifSlot(async () => order.push("request"));
+
+    release();
+    await Promise.all([running, request, ...backlog]);
+
+    assert.deepEqual(order, ["running", "request", "first", "second", "third"]);
+  });
+
+  test("deferred twins are encoded as background work", async () => {
+    const { deferred, stored } = await uploadTogether("backlog", MAX_AVIF_WAITING + 1);
+    const files = await strapiWithFiles();
+    const [{ upload, index }] = deferred;
+    const id = await files.insert(upload.hash, stored(index));
+    const order = [];
+    let release;
+    const gate = new Promise((resolve) => (release = resolve));
+    const blocker = inBackground(() => gate);
+
+    const job = completeDeferredAvif(files.strapi, { id, hash: upload.hash }).then(() => order.push("deferred"));
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    const request = inAvifSlot(async () => order.push("request"));
+    release();
+    await Promise.all([blocker, job, request]);
+
+    assert.deepEqual(order, ["request", "deferred"]);
+    assert.ok(Object.keys(await files.formatsOf(id)).some((key) => key.endsWith("_avif")));
+  });
+
+  test("deferred work is bounded: past the limit an upload keeps WebP only and says so", async () => {
+    const warnings = [];
+    const { deferred } = await (async () => {
+      const source = await fileFrom("flood", await photo(900, 900).toBuffer(), ".jpg");
+      let release;
+      const gate = new Promise((resolve) => (release = resolve));
+      const wrapped = wrap(async (file) => {
+        const formats = await webpBreakpoints(file);
+        await gate;
+        return formats;
+      }, warnings);
+      const uploads = Array.from({ length: MAX_AVIF_WAITING + MAX_DEFERRED + 2 }, (_, index) => ({ ...source, hash: `flood_${index}` }));
+      const pending = uploads.map((file) => wrapped.generateResponsiveFormats(file));
+      await new Promise((resolve) => setTimeout(resolve, 300));
+      release();
+      const results = await Promise.all(pending);
+      return { deferred: uploads.filter((_, index) => !results[index].some(({ key }) => key.endsWith("_avif"))) };
+    })();
+
+    assert.equal(deferred.length, MAX_DEFERRED + 2);
+    assert.equal(warnings.filter((line) => /was skipped while other uploads were encoding/.test(line)).length, 2);
+    const files = await strapiWithFiles();
+    for (const upload of deferred) await completeDeferredAvif(files.strapi, { id: 0, hash: upload.hash });
   });
 });
 

@@ -10,6 +10,25 @@ import { SKIP_REASON, startStrapi } from "./support/strapi.mjs";
 const require = createRequire(import.meta.url);
 const sharp = require("sharp");
 const { CACHE_CONTROL, useLongCacheControl } = require("../src/media/replace-key.js");
+const { MAX_AVIF_WAITING, inAvifSlot } = require("../src/media/webp-conversion.js");
+
+const warmPhoto = (width, height) =>
+  sharp(
+    Buffer.from(`<svg xmlns="http://www.w3.org/2000/svg" width="${width}" height="${height}">
+      <defs><radialGradient id="g"><stop offset="0" stop-color="#3a2a1a"/><stop offset="1" stop-color="#d8c8b0"/></radialGradient></defs>
+      <rect width="100%" height="100%" fill="url(#g)"/><circle cx="40%" cy="45%" r="25%" fill="#222"/>
+    </svg>`)
+  );
+
+const noise = (width, height) => {
+  const data = Buffer.alloc(width * height * 3);
+  let seed = 9;
+  for (let i = 0; i < data.length; i += 1) {
+    seed = (seed * 1103515245 + 12345) >>> 0;
+    data[i] = seed >>> 24;
+  }
+  return sharp(data, { raw: { width, height, channels: 3 } });
+};
 
 const artwork = (width, height) =>
   sharp(
@@ -28,6 +47,7 @@ describe("upload stores images as WebP on Strapi 5", { skip: SKIP_REASON }, () =
   const deleted = [];
   const headers = [];
   let failUploads = false;
+  let onUpload = null;
 
   before(async () => {
     app = await startStrapi({ name: "upload_webp" });
@@ -40,6 +60,7 @@ describe("upload stores images as WebP on Strapi 5", { skip: SKIP_REASON }, () =
       longCacheControl: false,
       checkFileSize: async () => {},
       async uploadStream(file, params) {
+        await onUpload?.(file);
         if (failUploads) throw new Error("storage is down");
         const chunks = [];
         for await (const chunk of file.stream) chunks.push(chunk);
@@ -77,6 +98,31 @@ describe("upload stores images as WebP on Strapi 5", { skip: SKIP_REASON }, () =
   };
 
   const formatOf = async (url) => (await sharp(stored.get(url).buffer, { animated: true }).metadata()).format;
+  const pixelsOf = async (url) => sharp(stored.get(url).buffer).metadata();
+  const replaceWith = async (id, name, buffer, mimetype) => {
+    const filepath = join(directory, name);
+    writeFileSync(filepath, buffer);
+    return strapi.plugin("upload").service("upload").replace(id, {
+      data: { fileInfo: {} },
+      file: { filepath, originalFilename: name, mimetype, size: statSync(filepath).size },
+    });
+  };
+  const rawRow = (id) => strapi.db.connection("files").where({ id }).first();
+
+  const assertUpright = async (file) => {
+    assert.ok(file.height > file.width, `stored as ${file.width}x${file.height}`);
+    const main = await pixelsOf(file.url);
+    assert.deepEqual([main.width, main.height], [file.width, file.height]);
+    for (const [key, format] of Object.entries(file.formats)) {
+      const pixels = await pixelsOf(format.url);
+      assert.ok(pixels.height > pixels.width, `${key} is ${pixels.width}x${pixels.height}`);
+      assert.deepEqual([pixels.width, pixels.height], [format.width, format.height], key);
+    }
+    for (const key of Object.keys(file.formats).filter((key) => key.endsWith("_avif"))) {
+      const twin = file.formats[key.replace("_avif", "")];
+      assert.deepEqual([file.formats[key].width, file.formats[key].height], [twin.width, twin.height], key);
+    }
+  };
 
   test("a large transparent PNG becomes a capped WebP with WebP breakpoints", async () => {
     const png = await artwork(2400, 1800).png().toBuffer();
@@ -142,6 +188,27 @@ describe("upload stores images as WebP on Strapi 5", { skip: SKIP_REASON }, () =
     for (const key of avif) assert.ok(file.formats[key].size < file.formats[key.replace("_avif", "")].size);
   });
 
+  test("a photo turned by EXIF orientation is stored upright in every WebP and AVIF size", async () => {
+    const jpeg = await warmPhoto(1300, 700).jpeg({ quality: 92 }).withMetadata({ orientation: 6 }).toBuffer();
+
+    const file = await upload("turned.jpg", jpeg, "image/jpeg");
+
+    assert.deepEqual([file.width, file.height], [700, 1300]);
+    assert.ok(file.formats.w1200_avif, "the larger sizes get AVIF");
+    await assertUpright(file);
+  });
+
+  test("a turned photo whose WebP is not smaller is still stored upright, never sideways", async () => {
+    const jpeg = await noise(600, 300).jpeg({ quality: 25 }).withMetadata({ orientation: 6 }).toBuffer();
+
+    const file = await upload("turned-noise.jpg", jpeg, "image/jpeg");
+
+    assert.equal(file.ext, ".webp");
+    assert.deepEqual([file.width, file.height], [300, 600]);
+    assert.ok(file.formats.thumbnail && file.formats.w200 && file.formats.w400);
+    await assertUpright(file);
+  });
+
   test("a replaced image gets new object keys, and the old objects stay in the bucket", async () => {
     const first = await upload("kaloud.jpg", await sharp(await artwork(1300, 1300).png().toBuffer()).jpeg({ quality: 92 }).toBuffer(), "image/jpeg");
     const oldUrls = [first.url, ...Object.values(first.formats).map((format) => format.url)];
@@ -164,27 +231,90 @@ describe("upload stores images as WebP on Strapi 5", { skip: SKIP_REASON }, () =
     assert.ok(oldUrls.every((url) => stored.has(url)));
   });
 
-  test("a failed replace leaves the file row as it was", async () => {
+  test("a failed replace leaves the file row exactly as it was, and no reader sees it half replaced", async () => {
     const file = await upload("stays.jpg", await sharp(await artwork(600, 600).png().toBuffer()).jpeg().toBuffer(), "image/jpeg");
-    const filepath = join(directory, "next.jpg");
-    writeFileSync(filepath, await sharp(await artwork(500, 500).png().toBuffer()).jpeg().toBuffer());
+    const before = await rawRow(file.id);
+    const seen = [];
+    onUpload = async () => {
+      seen.push(await rawRow(file.id));
+    };
 
     failUploads = true;
     try {
       await assert.rejects(
-        strapi.plugin("upload").service("upload").replace(file.id, {
-          data: { fileInfo: {} },
-          file: { filepath, originalFilename: "next.jpg", mimetype: "image/jpeg", size: statSync(filepath).size },
-        }),
+        replaceWith(file.id, "next.jpg", await sharp(await artwork(500, 500).png().toBuffer()).jpeg().toBuffer(), "image/jpeg"),
         /storage is down/
       );
     } finally {
       failUploads = false;
+      onUpload = null;
     }
 
-    const row = await strapi.db.query("plugin::upload.file").findOne({ where: { id: file.id } });
-    assert.equal(row.hash, file.hash);
-    assert.deepEqual(row.formats, file.formats);
+    assert.ok(seen.length > 0);
+    for (const row of seen) {
+      assert.equal(row.hash, before.hash);
+      assert.deepEqual(row.formats, before.formats);
+    }
+    assert.deepEqual(await rawRow(file.id), before);
+  });
+
+  test("while a replace runs, readers keep seeing the file as it was", async () => {
+    const file = await upload("busy.jpg", await sharp(await artwork(700, 700).png().toBuffer()).jpeg().toBuffer(), "image/jpeg");
+    const before = await rawRow(file.id);
+    const seen = [];
+    onUpload = async () => {
+      seen.push(await rawRow(file.id));
+    };
+    let replaced;
+    try {
+      replaced = await replaceWith(file.id, "busy-new.jpg", await sharp(await artwork(650, 650).png().toBuffer()).jpeg().toBuffer(), "image/jpeg");
+    } finally {
+      onUpload = null;
+    }
+
+    assert.ok(seen.length > 0);
+    assert.ok(seen.every((row) => row.hash === before.hash && row.formats !== null));
+    assert.notEqual((await rawRow(file.id)).hash, before.hash);
+    assert.equal(replaced.id, file.id);
+  });
+
+  test("a PNG replaced by an upload stored as WebP gets the WebP extension in its row and key", async () => {
+    const png = await artwork(300, 300).png().toBuffer();
+    const legacy = await strapi.db.query("plugin::upload.file").create({
+      data: { name: "legacy.png", hash: "legacy_0123456789", ext: ".png", mime: "image/png", size: png.length / 1000, width: 300, height: 300, url: "/test/legacy_0123456789.png", provider: strapi.config.get("plugin::upload").provider, folderPath: "/" },
+    });
+
+    const replaced = await replaceWith(legacy.id, "new-art.png", await artwork(800, 800).png().toBuffer(), "image/png");
+
+    assert.equal(replaced.mime, "image/webp");
+    assert.equal(replaced.ext, ".webp");
+    assert.match(replaced.url, /\.webp$/);
+    assert.equal(await formatOf(replaced.url), "webp");
+    assert.equal((await rawRow(legacy.id)).ext, ".webp");
+  });
+
+  test("an upload that found the encoder busy gets its AVIF after its row is committed", async () => {
+    let release;
+    const gate = new Promise((resolve) => (release = resolve));
+    const blockers = Array.from({ length: MAX_AVIF_WAITING }, () => inAvifSlot(() => gate));
+
+    const file = await upload("later.jpg", await warmPhoto(1300, 1300).jpeg({ quality: 92 }).toBuffer(), "image/jpeg");
+
+    assert.ok(!Object.keys(file.formats).some((key) => key.endsWith("_avif")), "answered with WebP only");
+    release();
+    await Promise.all(blockers);
+    let formats = {};
+    for (let attempt = 0; attempt < 100 && !Object.keys(formats).some((key) => key.endsWith("_avif")); attempt += 1) {
+      await new Promise((resolve) => setTimeout(resolve, 100));
+      formats = (await strapi.db.query("plugin::upload.file").findOne({ where: { id: file.id } })).formats;
+    }
+    const avif = Object.keys(formats).filter((key) => key.endsWith("_avif"));
+    assert.ok(avif.length > 0);
+    for (const key of avif) {
+      assert.equal(await formatOf(formats[key].url), "heif");
+      assert.equal(formats[key].width, formats[key.replace("_avif", "")].width);
+    }
+    assert.ok(Object.keys(file.formats).every((key) => formats[key]?.url === file.formats[key].url), "the WebP sizes are kept");
   });
 
   test("every stored object is cached for a year", () => {

@@ -1,5 +1,7 @@
 const en = {
   "storefront.refresh.button": "Refresh site",
+  "storefront.refresh.button.product": "Refresh this product on the site",
+  "storefront.refresh.success.product": "Product refreshed on the site",
   "storefront.refresh.widget.title": "Site",
   "storefront.refresh.widget.description":
     "The site keeps the catalog in its cache. Press the button after editing products to show the changes now.",
@@ -20,6 +22,8 @@ const en = {
 
 const uk = {
   "storefront.refresh.button": "Оновити сайт",
+  "storefront.refresh.button.product": "Оновити цей товар на сайті",
+  "storefront.refresh.success.product": "Товар на сайті оновлено",
   "storefront.refresh.widget.title": "Сайт",
   "storefront.refresh.widget.description":
     "Сайт тримає каталог у кеші. Після змін у товарах натисніть кнопку, щоб сайт показав їх одразу.",

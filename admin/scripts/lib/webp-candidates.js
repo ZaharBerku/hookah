@@ -1,8 +1,12 @@
 "use strict";
 
 const { UsageError } = require("./tobacco-weights");
+const { BREAKPOINTS, avifKey } = require("../../src/media/image-sizes");
 
-const CONVERTIBLE_MIMES = new Set(["image/jpeg", "image/png", "image/gif", "image/tiff"]);
+// The conversion turns these into WebP; JPEG and WebP keep their originals and only get a backfill.
+const CONVERT_MIMES = ["image/png", "image/gif", "image/tiff"];
+const BACKFILL_MIMES = ["image/jpeg", "image/webp"];
+const CONVERTIBLE_MIMES = new Set(CONVERT_MIMES);
 
 const parseArgs = (argv) => {
   const args = { out: null, estimate: 0 };
@@ -33,6 +37,14 @@ const parseFormats = (formats) => {
     }
   }
   return formats;
+};
+
+/** A JPEG or WebP row without the storefront widths, or with widths and no AVIF twin at all. */
+const needsBackfill = (row) => {
+  if (!BACKFILL_MIMES.includes(row.mime)) return false;
+  const keys = Object.keys(parseFormats(row.formats));
+  const widths = keys.filter((key) => key in BREAKPOINTS);
+  return widths.length === 0 || !widths.some((key) => keys.includes(avifKey(key)));
 };
 
 const kb = (value) => Math.round(Number(value ?? 0) * 100) / 100;
@@ -67,7 +79,7 @@ const candidatesOf = (rows) =>
     .map(toCandidate)
     .sort((a, b) => b.totalKB - a.totalKB);
 
-const summarize = (candidates, scanned) => {
+const summarize = (candidates, scanned, backfill = 0) => {
   const byMime = {};
   for (const candidate of candidates) {
     const entry = (byMime[candidate.mime] ??= { files: 0, originalKB: 0, formatsKB: 0 });
@@ -82,6 +94,7 @@ const summarize = (candidates, scanned) => {
     formatsKB: kb(candidates.reduce((sum, c) => sum + c.formatsKB, 0)),
     oversized: candidates.filter((c) => Math.max(c.width ?? 0, c.height ?? 0) > 2000).length,
     byMime,
+    backfill,
   };
 };
 
@@ -99,7 +112,8 @@ const formatReport = (candidates, summary, estimate, format) => {
   const lines = [
     "# WebP conversion candidates (dry run)",
     "",
-    `Scanned ${summary.scanned} media files; ${summary.files} are JPEG/PNG/GIF/TIFF.`,
+    `Scanned ${summary.scanned} media files; ${summary.files} are PNG/GIF/TIFF and would become WebP.`,
+    `JPEG and WebP files a --backfill would add storefront widths or AVIF to: ${summary.backfill ?? 0}.`,
     `Originals: ${summary.originalKB} KB; responsive formats: ${summary.formatsKB} KB; longer side over 2000px: ${summary.oversized}.`,
     "",
     "| MIME | Files | Originals KB | Formats KB |",
@@ -125,4 +139,16 @@ const formatReport = (candidates, summary, estimate, format) => {
   return `${lines.join("\n")}\n`;
 };
 
-module.exports = { CONVERTIBLE_MIMES, UsageError, candidatesOf, formatReport, formatSize, parseArgs, parseFormats, summarize };
+module.exports = {
+  BACKFILL_MIMES,
+  CONVERTIBLE_MIMES,
+  CONVERT_MIMES,
+  UsageError,
+  candidatesOf,
+  formatReport,
+  formatSize,
+  needsBackfill,
+  parseArgs,
+  parseFormats,
+  summarize,
+};

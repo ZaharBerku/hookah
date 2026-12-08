@@ -1,19 +1,20 @@
 "use strict";
 
-// Read-only: media files that the upload WebP conversion would turn into WebP, with sizes.
+// Read-only: media files the conversion tool would turn into WebP, with sizes.
 // Usage: node scripts/report-webp-candidates.js [--out <file.csv|file.md>] [--estimate <count>]
 
 const fs = require("node:fs");
 const os = require("node:os");
 const path = require("node:path");
-const { candidatesOf, formatReport, parseArgs, summarize } = require("./lib/webp-candidates");
+const { candidatesOf, formatReport, needsBackfill, parseArgs, summarize } = require("./lib/webp-candidates");
 const { connect, runCli } = require("./lib/catalog-db");
 const { convertToWebp } = require("../src/media/webp-conversion");
+const { configureSharp } = require("./lib/webp-media");
 
 const USAGE = "node scripts/report-webp-candidates.js [--out <file.csv|file.md>] [--estimate <count>]";
 
 const loadFiles = async (db, schema) =>
-  db(schema ? `${schema}.files` : "files").select("id", "name", "mime", "width", "height", "size", "formats", "url");
+  db(schema ? `${schema}.files` : "files").select("id", "name", "mime", "width", "height", "size", "formats", "url", "provider");
 
 const estimateSample = async (candidates, count) => {
   const directory = fs.mkdtempSync(path.join(os.tmpdir(), "webp-estimate-"));
@@ -52,11 +53,12 @@ const estimateSample = async (candidates, count) => {
 
 const main = async () => {
   const args = parseArgs(process.argv.slice(2));
+  configureSharp();
   const { db, schema } = connect();
   try {
     const rows = await loadFiles(db, schema);
     const candidates = candidatesOf(rows);
-    const summary = summarize(candidates, rows.length);
+    const summary = summarize(candidates, rows.length, rows.filter(needsBackfill).length);
     const estimate = args.estimate > 0 ? await estimateSample(candidates, args.estimate) : null;
     if (args.out) {
       const format = args.out.toLowerCase().endsWith(".csv") ? "csv" : "md";

@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { createServer } from "node:http";
-import { mkdtempSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -810,6 +810,19 @@ describe("createStorefrontNotifier", () => {
   });
 });
 
+test("the product panel button is labelled as refreshing that product, in both admin languages", async () => {
+  const { translations } = await import("../src/admin/storefront/translations.js");
+  for (const locale of ["en", "uk"]) {
+    const product = translations[locale]["storefront.refresh.button.product"];
+    assert.ok(product && product !== translations[locale]["storefront.refresh.button"], locale);
+    assert.ok(translations[locale]["storefront.refresh.success.product"], locale);
+  }
+  const button = readFileSync(new URL("../src/admin/storefront/RefreshStorefrontButton.jsx", import.meta.url), "utf8");
+  assert.match(button, /message\(documentId \? "button\.product" : "button"\)/);
+  const panel = readFileSync(new URL("../src/admin/storefront/StorefrontPanel.jsx", import.meta.url), "utf8");
+  assert.match(panel, /<RefreshStorefrontButton fullWidth documentId=\{documentId\} \/>/);
+});
+
 describe("registerStorefrontMcpTool", () => {
   const strapiWith = (ai) => {
     const warnings = [];
@@ -1077,6 +1090,91 @@ describe("storefront refresh in a running Strapi", () => {
         assert.equal(await loadPending(strapi), null);
       });
     }
+
+    test("an image only a draft product shows does not refresh the site", async () => {
+      const product = await f.catalog.coal();
+      const image = await createTestImage(strapi, `draft-only-${randomUUID()}.png`);
+      await strapi.documents(PRODUCT_UID).update({ documentId: product.documentId, locale: "uk", data: { previewImage: image.id } });
+      await settled();
+      stub.reset();
+
+      await updateFile(image.id, { alternativeText: "draft only" });
+
+      await noRefreshArrives();
+    });
+
+    const SITE_MEDIA = [
+      ["api::brand.brand", "logo", () => ({ name: `Brand ${randomUUID()}`, slug: `brand-${randomUUID()}` })],
+      ["api::type.type", "logo", () => ({ slug: `type-${randomUUID()}` }), "uk"],
+      ["api::subtype.subtype", "logo", () => ({ name: "Subtype", slug: `subtype-${randomUUID().slice(0, 8)}` }), "uk"],
+      ["api::color.color", "imageColor", () => ({ name: `Colour ${randomUUID()}` })],
+      [
+        "api::article.article",
+        "cover",
+        () => ({ title: "Article", slug: `article-${randomUUID()}`, metaDescription: "A short article about hookah bowls, written for the storefront refresh test, long enough for the schema.", body: "Text", category: "general", publishedOn: "2026-12-01" }),
+        "uk",
+      ],
+    ];
+    const fullRefreshes = () => scopedBodies().filter((body) => body.all === true);
+
+    for (const [uid, field, data, locale] of SITE_MEDIA) {
+      test(`an image a published ${uid.split(".").pop()} shows as its ${field} refreshes the whole site once`, async () => {
+        const image = await createTestImage(strapi, `${field}-${randomUUID()}.png`);
+        await strapi.documents(uid).create({ ...(locale && { locale }), data: { ...data(), [field]: image.id }, status: "published" });
+        await settled();
+        stub.reset();
+
+        await updateFile(image.id, { alternativeText: "new logo" });
+        await settled();
+
+        assert.equal(fullRefreshes().length, 1);
+        assert.equal(scopedBodies().length, 1);
+      });
+    }
+
+    test("an image a draft brand shows does not refresh the site", async () => {
+      const image = await createTestImage(strapi, `draft-logo-${randomUUID()}.png`);
+      await strapi.documents("api::brand.brand").create({ data: { name: `Draft ${randomUUID()}`, slug: `draft-${randomUUID()}`, logo: image.id } });
+      await settled();
+      stub.reset();
+
+      await updateFile(image.id, { alternativeText: "draft logo" });
+
+      await noRefreshArrives();
+    });
+
+    test("an image a product and a brand both show sends one full refresh, not a product one too", async () => {
+      const { image } = await productShowing("previewImage");
+      await strapi.documents("api::brand.brand").create({ data: { name: `Shared ${randomUUID()}`, slug: `shared-${randomUUID()}`, logo: image.id }, status: "published" });
+      await settled();
+      stub.reset();
+
+      await updateFile(image.id, { alternativeText: "shared" });
+      await settled();
+
+      assert.equal(scopedBodies().length, 1);
+      assert.equal(scopedBodies()[0].all, true);
+    });
+
+    test("a failed site lookup never fails the media update", async () => {
+      const image = await createTestImage(strapi, `lookup-${randomUUID()}.png`);
+      await settled();
+      stub.reset();
+      const warnings = captureWarnings();
+      const query = strapi.db.query.bind(strapi.db);
+      strapi.db.query = (uid) => {
+        if (uid === "api::brand.brand") throw new Error("brand lookup failed");
+        return query(uid);
+      };
+      try {
+        const updated = await updateFile(image.id, { alternativeText: "still saved" });
+        assert.equal(updated.alternativeText, "still saved");
+      } finally {
+        strapi.db.query = query;
+        warnings.restore();
+      }
+      assert.ok(warnings.warnings.some((line) => /media change was not scheduled: brand lookup failed/.test(line)));
+    });
 
     test("an image no published product shows does not refresh the site", async () => {
       const image = await createTestImage(strapi, `unused-${randomUUID()}.png`);

@@ -26,7 +26,7 @@ export const RefreshStorefrontButton = ({ fullWidth = false, documentId }) => {
       const { data } = await post("/storefront/refresh", documentId ? { documentId } : {});
       const result = data?.data;
       if (result?.ok) {
-        toggleNotification({ type: "success", message: formatMessage(message("success")) });
+        toggleNotification({ type: "success", message: formatMessage(message(documentId ? "success.product" : "success")) });
         return;
       }
       const code = KNOWN_ERRORS.has(result?.error) ? result.error : "BAD_STATUS";
@@ -50,7 +50,7 @@ export const RefreshStorefrontButton = ({ fullWidth = false, documentId }) => {
       fullWidth={fullWidth}
       variant="secondary"
     >
-      {formatMessage(message("button"))}
+      {formatMessage(message(documentId ? "button.product" : "button"))}
     </Button>
   );
 };

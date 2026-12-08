@@ -2,7 +2,7 @@
 
 const { PRODUCT } = require("../compatibility/rules");
 const { notifyStorefront, refreshStorefrontCoalesced } = require("./refresh");
-const { productsUsingFile } = require("./product-scope");
+const { productsUsingFile, siteUsesFile } = require("./product-scope");
 
 const warn = (strapi, message) => {
   try {
@@ -26,15 +26,17 @@ function registerMediaRefresh(strapi) {
         onCommit(() => refreshStorefrontCoalesced(strapi, { reason: "a product preview removal" }));
       });
     },
-    // A replaced or edited image keeps its URL, so the pages that show it are rebuilt with its new updatedAt.
+    // A replaced image has new URLs, so the pages that show it are rebuilt; one refresh per update.
     async afterUpdate({ result, params }) {
       const id = result?.id ?? params?.where?.id;
       if (id == null) return;
       try {
-        const products = await productsUsingFile(strapi, id);
-        if (!products.length) return;
+        const change = (await siteUsesFile(strapi, id))
+          ? { all: true, reason: "a site image change" }
+          : { products: await productsUsingFile(strapi, id), reason: "a product image change" };
+        if (!change.all && !change.products.length) return;
         await strapi.db.transaction(({ onCommit }) => {
-          onCommit(() => notifyStorefront(strapi, { products, reason: "a product image change" }));
+          onCommit(() => notifyStorefront(strapi, change));
         });
       } catch (error) {
         warn(strapi, `Storefront refresh after a media change was not scheduled: ${error?.message ?? error}`);

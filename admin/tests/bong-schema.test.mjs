@@ -42,7 +42,7 @@ test("bong carries typed size and feature fields", () => {
   assert.equal(attributes.iceNotches?.type, "boolean");
   assert.equal(attributes.iceNotches.default, undefined);
   assertOrderedEnum(attributes.jointSize, ["j14", "j18", "j29", "other"]);
-  assertOrderedEnum(attributes.parts, ["p2", "p3", "p4"]);
+  assertOrderedEnum(attributes.parts, ["p2", "p3", "p4", "p5"]);
 });
 
 test("only the bong name is localized", () => {

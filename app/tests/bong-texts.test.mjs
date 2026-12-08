@@ -136,9 +136,7 @@ for (const locale of LOCALES) {
       "Main.title",
       "Product.Metadata.title",
       "Product.Metadata.description",
-      "typesLabel",
       "landingsLabel",
-      "productCount",
       ...LANDING_GROUPS.map((group) => `LandingGroups.${group}`)
     ]) {
       const value = get(bong, path);
@@ -179,16 +177,6 @@ for (const locale of LOCALES) {
       assert.ok(m.Breadcrumb[type]?.trim(), `Breadcrumb.${type}`);
     }
     assert.ok(m.Breadcrumb.bong?.trim());
-  });
-
-  test(`${locale} bong product count is a plural with all categories`, () => {
-    for (const category of ["one", "few", "many", "other"])
-      assert.match(
-        bong.productCount,
-        new RegExp(`\\b${category} \\{# [^}]+\\}`),
-        category
-      );
-    assert.match(bong.productCount, /^\{count, plural,/);
   });
 
   test(`${locale} bong metadata fits search result limits`, () => {

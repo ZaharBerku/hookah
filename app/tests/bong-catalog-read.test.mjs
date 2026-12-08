@@ -25,8 +25,8 @@ const LANDING = { category: "bong", type: "bonhy", landing: GLASS };
 const totalsAnswer = (counts = {}) =>
   Object.fromEntries(
     [
-      ...Array.from({ length: 6 }, (_, index) => `t${index}`),
-      ...Array.from({ length: 8 }, (_, index) => `l${index}`)
+      ...Array.from({ length: 7 }, (_, index) => `t${index}`),
+      ...Array.from({ length: 10 }, (_, index) => `l${index}`)
     ].map((alias) => [
       alias,
       { meta: { pagination: { total: counts[alias] ?? 0 } } }
@@ -199,7 +199,7 @@ test("a catalog refresh replaces the bong totals, landing list and filter record
     );
     return [
       totals.types.bonhy,
-      totals.landings.sklyani,
+      totals.landings["bonhy/sklyani"],
       missing,
       list.products[0].attributes.compositeId
     ];
@@ -242,7 +242,7 @@ test("a Strapi without the bong fields still yields empty totals and an empty la
 
   const totals = await render(() => loadBongTotals("ru"));
   assert.equal(totals.types.bonhy, 0);
-  assert.equal(totals.landings.sklyani, 0);
+  assert.equal(totals.landings["bonhy/sklyani"], 0);
   const list = await render(() =>
     getInitialProductList({ locale: "ru", searchParams: {}, ...LANDING })
   );

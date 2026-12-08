@@ -1,4 +1,5 @@
 import { CATALOG_CATEGORIES } from "./categories";
+import { isUnbranded } from "./unbranded";
 
 const CATEGORIES: readonly string[] = CATALOG_CATEGORIES;
 export const BRAND_FIELD = "brand.slug.in";
@@ -63,3 +64,15 @@ export const withBrandOptions = (
     return { ...group, data: [...kept, ...added] };
   });
 };
+
+export const withUnbrandedLabel = (groups: FilterGroup[], label: string) =>
+  groups.map((group) =>
+    group.generalName !== BRAND_FIELD
+      ? group
+      : {
+          ...group,
+          data: group.data?.map((option) =>
+            isUnbranded(String(option.value)) ? { ...option, label } : option
+          )
+        }
+  );

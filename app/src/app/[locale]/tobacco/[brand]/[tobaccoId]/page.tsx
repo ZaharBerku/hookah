@@ -82,6 +82,7 @@ export default async function TobaccoProduct({
     ),
     image: imageUrl,
     brandName,
+    brandSlug: slugBrand,
     url: productUrl,
     weight
   });

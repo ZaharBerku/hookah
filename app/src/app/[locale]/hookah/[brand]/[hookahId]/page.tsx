@@ -66,6 +66,7 @@ export default async function HookahProduct({
     ),
     image: imageUrl,
     brandName,
+    brandSlug: slugBrand,
     url: productUrl
   });
 

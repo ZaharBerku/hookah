@@ -30,7 +30,10 @@ import { FilterUrlSyncContext } from "@/hooks/useFilterUrlSync";
 import { useMediaQuery } from "@/hooks/useMediaQuery";
 import { useSheetDrag } from "@/hooks/useSheetDrag";
 import type { FacetRequest } from "@/lib/filterFacets";
-import { brandFiltersForPage } from "@/utils/catalog/filterBrands";
+import {
+  brandFiltersForPage,
+  withUnbrandedLabel
+} from "@/utils/catalog/filterBrands";
 import {
   FilterScope,
   FilterToggle,
@@ -266,6 +269,7 @@ const Filter: FC<FilterProps> = ({
   isDesktopFilter
 }) => {
   const t = useTranslations("Filter");
+  const tUnbranded = useTranslations("Unbranded");
   const pathname = usePathname();
   const initialValues = useGetAllSearchParams();
   const { localization } = useStores();
@@ -347,11 +351,14 @@ const Filter: FC<FilterProps> = ({
     return null;
   }
 
-  const groups = pageFilterGroups(
-    storedFilter,
-    data?.brands?.data?.map(({ attributes }: any) => attributes),
-    scope,
-    t("brand")
+  const groups = withUnbrandedLabel(
+    pageFilterGroups(
+      storedFilter,
+      data?.brands?.data?.map(({ attributes }: any) => attributes),
+      scope,
+      t("brand")
+    ),
+    tUnbranded("name")
   );
 
   return (

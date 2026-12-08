@@ -30,6 +30,7 @@ export const CLIENT_MESSAGE_PATHS = [
   "Sort",
   "Taste",
   "Toaster",
+  "Unbranded",
   "Weight"
 ] as const;
 

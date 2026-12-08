@@ -1,13 +1,12 @@
-import { BongTypeTiles } from "@/componets/molecules/BongTypeTiles";
 import { Breadcrumb } from "@/componets/molecules/Breadcrumb";
 import { Head } from "@/componets/molecules/Head";
 import { SectionFAQ } from "@/componets/organisms/SectionFAQ";
 import { ProductsPage } from "@/componets/pages/ProductsPage";
 import { getTranslations } from "next-intl/server";
 
-import { bongTypeTiles } from "@/lib/bongNav";
-import { bongTotalsOrEmpty } from "@/lib/bongTotals";
+import { bongHubTypes } from "@/lib/bongNav";
 import { categoryMetadataText } from "@/lib/categoryPrice";
+import { getPopulatedCategoryTypes } from "@/lib/categoryTypes";
 import { listPageHeading, listPageText } from "@/lib/listPageText";
 import { listingFilterMissing } from "@/lib/listingFilter";
 import { getListingRobots } from "@/lib/listingRobots";
@@ -36,8 +35,8 @@ export default async function Bong({
   const locale = getLocale(params);
   const t = await getTranslations({ locale, namespace: "Bong" });
 
-  const [totals, initialList, filterMissing] = await Promise.all([
-    bongTotalsOrEmpty(locale, searchParams),
+  const [{ data, loading }, initialList, filterMissing] = await Promise.all([
+    getPopulatedCategoryTypes(locale, Category.BONG),
     getInitialProductList({
       locale: params.locale,
       searchParams,
@@ -46,22 +45,19 @@ export default async function Bong({
     listingFilterMissing({ locale, page: "/bong", searchParams })
   ]);
 
+  const types = bongHubTypes(data.types.data);
+
   return (
     <>
       <Head structuredData={faqPageJsonLd(t.raw("Main.faq")) ?? undefined} />
       <Breadcrumb {...await getBreadcrumbProps(locale, [{ slug: "bong" }])} />
       <ProductsPage
         initialList={initialList}
+        loading={loading}
         label={await listPageHeading(locale, searchParams, t("title"))}
-        list={null}
+        list={types.length ? types : null}
         category={Category.BONG}
         filterMissing={filterMissing}
-        beforeList={
-          <BongTypeTiles
-            label={t("typesLabel")}
-            tiles={await bongTypeTiles(locale, totals)}
-          />
-        }
       />
       <SectionFAQ nameTranslations={"Bong.Main"} params={params} />
     </>

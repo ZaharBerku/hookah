@@ -74,6 +74,7 @@ export default async function CoalProduct({
     ),
     image: imageUrl,
     brandName,
+    brandSlug: brand,
     url: productUrl
   });
 

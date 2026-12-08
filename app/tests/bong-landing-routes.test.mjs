@@ -22,7 +22,7 @@ const messages = Object.fromEntries(
 );
 
 const { LANDINGS } = createLoader({})(resolve(src, "utils/catalog/bong.ts"));
-const SLUGS = LANDINGS.map(({ slug }) => slug);
+const SLUGS = [...new Set(LANDINGS.map(({ slug }) => slug))];
 const TYPE_DIR = resolve(src, "app/[locale]/bong/[type]");
 
 const NOT_FOUND = new Error("NEXT_NOT_FOUND");
@@ -141,8 +141,8 @@ const listFilters = (calls) =>
 
 const NOINDEX = { index: false, follow: true };
 
-const alternates = (locale, slug, suffix = "") => {
-  const path = `bong/bonhy/${slug}${suffix}`;
+const alternates = (locale, slug, suffix = "", type = "bonhy") => {
+  const path = `bong/${type}/${slug}${suffix}`;
   return {
     canonical: `${BASE}/${locale}/${path}`,
     languages: {
@@ -242,46 +242,65 @@ for (const locale of LOCALES) {
 
   test(`every landing lists its own filter under its own texts in ${locale}`, async (t) => {
     withBase(t);
-    for (const { slug, filter } of LANDINGS) {
-      const texts = Bong.Types.bonhy.Landings[slug];
+    for (const { type, slug, filter } of LANDINGS) {
+      const texts = Bong.Types[type].Landings[slug];
       const calls = [];
       const route = loadRoute(slug, strapi(), calls);
 
-      const metadata = await route.generateMetadata(request(locale));
+      const metadata = await route.generateMetadata(request(locale, {}, type));
       assert.equal(metadata.title, texts.Metadata.title);
       assert.equal(metadata.description, texts.Metadata.description);
-      assert.deepEqual(metadata.alternates, alternates(locale, slug));
+      assert.deepEqual(metadata.alternates, alternates(locale, slug, "", type));
       assert.deepEqual(metadata.robots, NOINDEX);
       assert.equal(
         metadata.openGraph.url,
-        `${BASE}/${locale}/bong/bonhy/${slug}`
+        `${BASE}/${locale}/bong/${type}/${slug}`
       );
       assert.equal(metadata.openGraph.title, metadata.title);
 
-      const tree = await route.default(request(locale));
+      const tree = await route.default(request(locale, {}, type));
       const { props } = find(tree, ProductsPage);
       assert.equal(props.label, texts.title);
       assert.deepEqual(props.landing, filter);
       assert.equal(props.list, null);
       assert.equal(props.category, "bong");
-      assert.equal(props.type, "bonhy");
-      assert.equal(props.defaultPageFilter, "/bong/bonhy");
+      assert.equal(props.type, type);
+      assert.equal(props.defaultPageFilter, `/bong/${type}`);
       assert.equal(props.initialList.pagination.total, 0);
       assert.equal(
         find(tree, SectionFAQ).props.nameTranslations,
-        `Bong.Types.bonhy.Landings.${slug}`
+        `Bong.Types.${type}.Landings.${slug}`
       );
 
       const lists = listFilters(calls);
       assert.ok(lists.length >= 2, slug);
       for (const filters of lists) {
         assert.deepEqual(filters.category, { name: { eq: "bong" } });
-        assert.deepEqual(filters.type, { slugType: { eq: "bonhy" } });
+        assert.deepEqual(filters.type, { slugType: { eq: type } });
         assert.deepEqual(filters.currentProduct.bong, {
           [filter.field.split(".").at(-1)]: { [filter.operator]: filter.value }
         });
       }
     }
+  });
+
+  test(`a pipe landing is found only under pipes and breadcrumbs through them in ${locale}`, async (t) => {
+    withBase(t);
+    const route = loadRoute("derevyani");
+    await assert.rejects(route.default(request(locale)), isNotFound);
+    await assert.rejects(route.generateMetadata(request(locale)), isNotFound);
+    const tree = await route.default(request(locale, {}, "trubky"));
+    const list = breadcrumbJsonLd(find(tree, Breadcrumb).props).itemListElement;
+    assert.deepEqual(
+      list.map(({ name }) => name),
+      [
+        names.home,
+        names.bong,
+        names.trubky,
+        Bong.Types.trubky.Landings.derevyani.name
+      ]
+    );
+    assert.equal(list.at(-1).item, `${BASE}/${locale}/bong/trubky/derevyani`);
   });
 
   test(`a landing with products is indexable in ${locale}`, async (t) => {

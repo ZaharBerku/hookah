@@ -6,7 +6,8 @@ export const BONG_TYPES = [
   "trubky",
   "shlify",
   "sitky",
-  "papir-ta-konusy"
+  "papir-ta-konusy",
+  "vaporaizery"
 ] as const;
 
 export type BongType = (typeof BONG_TYPES)[number];
@@ -22,16 +23,17 @@ export interface Landing {
   filter: LandingFilter;
 }
 
-const bongLanding = (
-  slug: string,
-  field: LandingGroup,
-  value: string | boolean
-): Landing => ({
-  slug,
-  type: "bonhy",
-  group: field,
-  filter: { field: `currentProduct.bong.${field}`, operator: "eq", value }
-});
+const typeLanding =
+  (type: BongType) =>
+  (slug: string, field: LandingGroup, value: string | boolean): Landing => ({
+    slug,
+    type,
+    group: field,
+    filter: { field: `currentProduct.bong.${field}`, operator: "eq", value }
+  });
+
+const bongLanding = typeLanding("bonhy");
+const pipeLanding = typeLanding("trubky");
 
 export const LANDINGS: readonly Landing[] = [
   bongLanding("sklyani", "material", "glass"),
@@ -41,8 +43,13 @@ export const LANDINGS: readonly Landing[] = [
   bongLanding("do-20-sm", "height", "to20"),
   bongLanding("21-35-sm", "height", "from21to35"),
   bongLanding("vid-36-sm", "height", "from36"),
-  bongLanding("z-perkolyatorom", "percolator", true)
+  bongLanding("z-perkolyatorom", "percolator", true),
+  pipeLanding("sklyani", "material", "glass"),
+  pipeLanding("derevyani", "material", "wood")
 ];
+
+export const landingKey = ({ type, slug }: Pick<Landing, "type" | "slug">) =>
+  `${type}/${slug}`;
 
 export const landingsOf = (type: string): readonly Landing[] =>
   LANDINGS.filter((landing) => landing.type === type);

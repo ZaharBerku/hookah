@@ -3,6 +3,7 @@
 const { errors } = require("@strapi/utils");
 const { readPublishedParts } = require("./read");
 const { canonicalRouteProblem, readCanonicalRoutes } = require("./canonical-route");
+const { thumbnailUrl } = require("../media/thumbnail-url");
 
 async function compatibleParts(strapi, { compositeId, locale }) {
   if (!compositeId) return [];
@@ -25,7 +26,7 @@ async function compatibleParts(strapi, { compositeId, locale }) {
         name: target.name,
         fit,
         inStock: target.numberOf > 0,
-        imageUrl: image?.formats?.thumbnail?.webp?.url || image?.formats?.thumbnail?.url || image?.url,
+        imageUrl: thumbnailUrl(image),
         compositeId: route.compositeId,
         category,
         brandSlug: route.brand.slug,

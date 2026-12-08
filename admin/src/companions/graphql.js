@@ -4,6 +4,7 @@ const { errors } = require("@strapi/utils");
 const { PRODUCT } = require("../compatibility/rules");
 const { canonicalRouteProblem, readCanonicalRoutes, routePopulate } = require("../compatibility/canonical-route");
 const { COMPANIONS, MAX_COMPANIONS, productKind } = require("./kind");
+const { thumbnailUrl } = require("../media/thumbnail-url");
 
 const routeCategories = new Set(["accessory", "hookah", "coal", "tobacco", "bong"]);
 const routable = (product) => routeCategories.has(product?.category?.name);
@@ -78,7 +79,7 @@ async function companionProducts(strapi, { compositeId, locale, includeSoldOut =
     result.push({
       name: target.name,
       inStock,
-      imageUrl: image?.formats?.thumbnail?.webp?.url || image?.formats?.thumbnail?.url || image?.url,
+      imageUrl: thumbnailUrl(image),
       compositeId: route.compositeId,
       category: route.category.name,
       brandSlug: route.brand.slug,

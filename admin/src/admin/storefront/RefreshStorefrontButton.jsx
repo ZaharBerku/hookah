@@ -12,9 +12,10 @@ const KNOWN_ERRORS = new Set([
   "TIMEOUT",
   "UNREACHABLE",
   "BAD_STATUS",
+  "NOT_PUBLISHED",
 ]);
 
-export const RefreshStorefrontButton = ({ fullWidth = false }) => {
+export const RefreshStorefrontButton = ({ fullWidth = false, documentId }) => {
   const { post } = useFetchClient();
   const { toggleNotification } = useNotification();
   const { formatMessage } = useIntl();
@@ -23,15 +24,15 @@ export const RefreshStorefrontButton = ({ fullWidth = false }) => {
   const refresh = async () => {
     setBusy(true);
     try {
-      const { data } = await post("/storefront/refresh");
+      const { data } = await post("/storefront/refresh", documentId ? { documentId } : {});
       const result = data?.data;
       if (result?.ok) {
-        toggleNotification({ type: "success", message: formatMessage(message("success")) });
+        toggleNotification({ type: "success", message: formatMessage(message(documentId ? "success.product" : "success")) });
         return;
       }
       const code = KNOWN_ERRORS.has(result?.error) ? result.error : "BAD_STATUS";
       toggleNotification({
-        type: "danger",
+        type: code === "NOT_PUBLISHED" ? "warning" : "danger",
         message: formatMessage(message(`error.${code}`), { status: result?.status ?? "?" }),
       });
     } catch {
@@ -50,7 +51,7 @@ export const RefreshStorefrontButton = ({ fullWidth = false }) => {
       fullWidth={fullWidth}
       variant="secondary"
     >
-      {formatMessage(message("button"))}
+      {formatMessage(message(documentId ? "button.product" : "button"))}
     </Button>
   );
 };

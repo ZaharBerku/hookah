@@ -1,7 +1,9 @@
-import { usePathname, useSearchParams } from "next/navigation";
+import { useSearchParams } from "next/navigation";
+
+import { usePublicPathname } from "@/hooks/usePublicPathname";
 
 const useURLParams = () => {
-  const pathname = usePathname();
+  const pathname = usePublicPathname();
   const searchParams = useSearchParams();
 
   const updateURLParams = (

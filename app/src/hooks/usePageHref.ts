@@ -1,10 +1,12 @@
 "use client";
 
-import { usePathname, useSearchParams } from "next/navigation";
+import { useSearchParams } from "next/navigation";
 import { useCallback } from "react";
 
+import { usePublicPathname } from "@/hooks/usePublicPathname";
+
 export const usePageHref = () => {
-  const pathname = usePathname();
+  const pathname = usePublicPathname();
   const searchParams = useSearchParams();
   return useCallback(
     (page: number) => {

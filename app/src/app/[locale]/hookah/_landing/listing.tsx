@@ -88,7 +88,7 @@ export async function hookahLandingPage(
         filterMissing={filterMissing}
       />
       <SectionText
-        sections={[...(entry.delivery ?? []), ...(entry.sections ?? [])]}
+        sections={[...(entry.sections ?? []), ...(entry.delivery ?? [])]}
         locale={locale}
       />
       <SectionFAQ

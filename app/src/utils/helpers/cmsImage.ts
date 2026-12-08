@@ -102,11 +102,10 @@ export const cmsImageSources = (image: CmsImage): CmsImageSources | null => {
   const { flat, webp, avif } = filesOf(image);
   const fallback = candidatesOf(flat);
   const sources: CmsImageSources["sources"] = [];
-  if (avif.length) {
-    sources.push({
-      type: AVIF,
-      srcSet: srcSetOf(candidatesOf(flat, webp, avif))
-    });
+  const avifFiles = candidatesOf(avif);
+  // An AVIF original alone would be every AVIF browser's only choice, at any slot width.
+  if (avifFiles.some(({ url }) => url !== image.url)) {
+    sources.push({ type: AVIF, srcSet: srcSetOf(avifFiles) });
   }
   if (webp.length) {
     sources.push({

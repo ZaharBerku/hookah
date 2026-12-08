@@ -1,5 +1,6 @@
 import { Typography } from "@/componets/atoms/Typography";
-import Link from "next/link";
+
+import Link from "@/utils/navigation/link";
 
 interface ErrorPageProps {
   title: string;

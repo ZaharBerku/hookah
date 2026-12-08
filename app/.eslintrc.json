@@ -15,6 +15,10 @@
           {
             "name": "next/image",
             "message": "Render the stored CMS files with <img>; the image optimizer is not used."
+          },
+          {
+            "name": "next/legacy/image",
+            "message": "Render the stored CMS files with <img>; the image optimizer is not used."
           }
         ]
       }

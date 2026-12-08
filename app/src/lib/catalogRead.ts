@@ -91,7 +91,7 @@ const LOAD_TIMEOUT_MS = 25_000;
 const CACHE_TIMEOUT_MS = 1500;
 const STORE_TIMEOUT_MS = 5000;
 const PART_BYTES = 1_000_000;
-const MAX_PARTS = 16;
+export const MAX_PARTS = 16;
 const MAX_TRACKED_FAILURES = 1000;
 // Answers the data cache does not keep, such as a product URL that never existed, stay in memory.
 const UNSTORED_MS = 60_000;
@@ -317,7 +317,7 @@ const storedSize = (code: number) =>
             : 3;
 
 // Splits at code point boundaries so that every part, as stored, stays within the item limit.
-const splitStored = (text: string) => {
+export const splitStored = (text: string) => {
   const parts: string[] = [];
   let start = 0;
   let index = 0;

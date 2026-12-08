@@ -39,22 +39,41 @@ export const merchantReturnPolicyJsonLd = (locale: string) => ({
   itemCondition: `${SCHEMA}/NewCondition`
 });
 
+const handlingDays = () => days(1, 2);
+const transitDays = () => days(1, 3);
+const businessDays = () => WEEKDAYS.map((day) => `${SCHEMA}/${day}`);
+const shippingDestination = () => ({
+  "@type": "DefinedRegion",
+  addressCountry: COUNTRY
+});
+
 export const shippingServiceJsonLd = () => ({
   "@type": "ShippingService",
   handlingTime: {
     "@type": "ServicePeriod",
-    businessDays: WEEKDAYS.map((day) => `${SCHEMA}/${day}`),
-    duration: days(1, 2)
+    businessDays: businessDays(),
+    duration: handlingDays()
   },
   shippingConditions: {
     "@type": "ShippingConditions",
-    shippingDestination: {
-      "@type": "DefinedRegion",
-      addressCountry: COUNTRY
-    },
+    shippingDestination: shippingDestination(),
     transitTime: {
       "@type": "ServicePeriod",
-      duration: days(1, 3)
+      duration: transitDays()
     }
+  }
+});
+
+export const offerShippingDetailsJsonLd = () => ({
+  "@type": "OfferShippingDetails",
+  shippingDestination: shippingDestination(),
+  deliveryTime: {
+    "@type": "ShippingDeliveryTime",
+    businessDays: {
+      "@type": "OpeningHoursSpecification",
+      dayOfWeek: businessDays()
+    },
+    handlingTime: handlingDays(),
+    transitTime: transitDays()
   }
 });

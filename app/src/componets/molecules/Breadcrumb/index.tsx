@@ -1,7 +1,7 @@
 import { Icon } from "@/componets/atoms/Icon";
 import clsx from "clsx";
-import Link from "next/link";
 
+import Link from "@/utils/navigation/link";
 import { baseUrl } from "@/utils/seo/alternates";
 import type { BreadcrumbProps } from "@/utils/seo/breadcrumbs";
 import { JsonLd } from "@/utils/seo/jsonLd";

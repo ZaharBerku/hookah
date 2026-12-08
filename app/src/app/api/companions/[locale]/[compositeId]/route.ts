@@ -38,14 +38,17 @@ export async function GET(
   const candidates: Companion[] = [
     ...parts
       .filter((part) => part.inStock)
-      .map(({ compositeId, href, name, imageUrl, price, discount }) => ({
-        compositeId,
-        href,
-        name,
-        imageUrl,
-        price,
-        discount
-      })),
+      .map(
+        ({ compositeId, href, name, category, imageUrl, price, discount }) => ({
+          compositeId,
+          href,
+          name,
+          category,
+          imageUrl,
+          price,
+          discount
+        })
+      ),
     ...companions
   ];
   const seen = new Set<string>();

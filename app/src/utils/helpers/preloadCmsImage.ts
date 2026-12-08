@@ -9,6 +9,7 @@ type PreloadOptions = {
   fetchPriority: "high";
   type?: string;
 };
+// eslint-disable-next-line no-unused-vars
 type Preload = (...args: [string, PreloadOptions]) => void;
 
 /** Asks early for the file the first `<source>` resolves to; React adds no preload for an image inside `<picture>`. */

@@ -101,6 +101,9 @@ test("repeated search params use the last value and empty ones are skipped", asy
   assert.equal("slug" in calls[0].variables.filters, false);
 });
 
+const { CACHED_LISTING_ROUTES } = createLoader({})(
+  resolve(src, "lib/cachedListing.ts")
+);
 const functionManifest = new URL(
   "../.next/server/functions-config-manifest.json",
   import.meta.url
@@ -144,7 +147,8 @@ test(
       ].map((landing) => `bong/[type]/${landing}`),
       "new-products",
       "discount-products",
-      "blog/[slug]"
+      "blog/[slug]",
+      ...CACHED_LISTING_ROUTES.map((route) => `cached-listing/${route}`)
     ]) {
       assert.ok(functions[`/[locale]/${path}`]?.maxDuration >= 45, path);
     }

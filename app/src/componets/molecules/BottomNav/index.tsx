@@ -4,10 +4,10 @@ import { Icon } from "@/componets/atoms";
 import clsx from "clsx";
 import { observer } from "mobx-react-lite";
 import { useTranslations } from "next-intl";
-import { usePathname } from "next/navigation";
 import { ReactNode, useEffect, useState } from "react";
 
 import { useStores } from "@/hooks";
+import { usePublicPathname } from "@/hooks/usePublicPathname";
 import {
   openCatalogMenu,
   openSearchSheet,
@@ -31,7 +31,7 @@ const Item = ({ icon, label }: { icon: ReactNode; label: string }) => (
 
 const BottomNav = observer(() => {
   const t = useTranslations("BottomNav");
-  const pathname = usePathname() ?? "";
+  const pathname = usePublicPathname();
   const { cart } = useStores();
   const [mounted, setMounted] = useState(false);
   useEffect(() => setMounted(true), []);

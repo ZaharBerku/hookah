@@ -3,6 +3,33 @@ export const measurementId =
     ? ""
     : process.env.NEXT_PUBLIC_MEASUREMENT_ID?.trim() || "";
 
+const productionHosts = new Set([
+  "hookahstore.com.ua",
+  "www.hookahstore.com.ua"
+]);
+
+export function isProductionHost(
+  hostname: string,
+  vercelEnv: string | undefined = process.env.NEXT_PUBLIC_VERCEL_ENV
+) {
+  if (vercelEnv && vercelEnv !== "production") return false;
+  return productionHosts.has(hostname.toLowerCase().replace(/\.$/, ""));
+}
+
+export function isAnalyticsHost() {
+  try {
+    return (
+      typeof window !== "undefined" &&
+      isProductionHost(window.location.hostname)
+    );
+  } catch {
+    return false;
+  }
+}
+
+export const isGoogleTagEnabled = () =>
+  Boolean(measurementId) && isAnalyticsHost();
+
 type TagCommand =
   | ["js", Date]
   | ["config", string, { page_path: string }]
@@ -17,7 +44,7 @@ type TagWindow = Window & {
 };
 
 export function getGoogleTag(): GoogleTag | undefined {
-  if (!measurementId || typeof window === "undefined") return;
+  if (!isGoogleTagEnabled()) return;
   const browser = window as TagWindow;
   let tag: GoogleTag | undefined;
   try {

@@ -108,17 +108,20 @@ export async function generateMetadata({
     locale,
     namespace: `Accessory.Types.${params.type}.Brands`
   });
-  const { title: brandTitle } = await getBrandTexts(
-    locale,
-    `Accessory.Types.${params.type}.Brands.${params.brand}`,
-    brand?.name ?? params.brand
-  );
+  const { title: brandTitle, description: brandDescription } =
+    await getBrandTexts(
+      locale,
+      `Accessory.Types.${params.type}.Brands.${params.brand}`,
+      brand?.name ?? params.brand
+    );
   const { title, description } = await listPageText(locale, searchParams, {
     title: brandTitle,
-    description: t("description", {
-      name: brand?.name,
-      slug: params.brand.replace(/-/g, "_")
-    })
+    description:
+      brandDescription ??
+      t("description", {
+        name: brand?.name,
+        slug: params.brand.replace(/-/g, "_")
+      })
   });
   return {
     title,

@@ -1,5 +1,6 @@
 import { GET_FILTER_QUERY } from "@/query/filter";
 
+import { markCatalogDegraded } from "@/lib/catalogRead";
 import { type ListSearchParams, listingReadBudget } from "@/lib/productList";
 import { cachedQuery } from "@/lib/server";
 import { withTimeout } from "@/lib/withTimeout";
@@ -37,6 +38,7 @@ export const listingFilterMissing = async ({
     return !data?.filters?.data?.at(0)?.attributes?.filter;
   } catch (error) {
     console.error(`Failed to load the filter record for ${page}`, error);
+    markCatalogDegraded();
     return false;
   }
 };

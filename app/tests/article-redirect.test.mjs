@@ -219,11 +219,12 @@ test("a failed or malformed article lookup lets the request through", async (t) 
   }
 });
 
+const localeResponse = new Response("locale response");
 const loadMiddleware = () =>
   createLoader({
     "next-intl/middleware": {
       __esModule: true,
-      default: () => () => "locale response"
+      default: () => () => localeResponse
     },
     "@/utils/navigation": {}
   })(join(src, "middleware.ts"));
@@ -266,6 +267,6 @@ test("the middleware redirects article URLs before the locale handling", async (
     await middleware(
       new NextRequest("https://store.example/ru/blog/vybor-uglya")
     ),
-    "locale response"
+    localeResponse
   );
 });

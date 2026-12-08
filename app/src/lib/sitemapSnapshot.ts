@@ -22,6 +22,8 @@ type Newest = Line & { key: string };
 
 const NEWEST = "newest";
 const BUILD_TIMEOUT_MS = 55_000;
+const MAX_VIEW_ATTEMPTS = 4;
+const SUPERSEDED_TTL_SECONDS = 86_400;
 
 const readPublication = async (): Promise<Publication> => {
   const value = await readSitemapValue("publication");
@@ -61,23 +63,71 @@ const isAhead = (build: Line, state: Publication) => {
   );
 };
 
+// The newest complete sitemap besides the current one: a build kept after it was superseded, or
+// the retired generation when it completed after the invalidation looked at it.
 const newerFallback = async (state: Publication, newest?: Newest) => {
-  if (!newest || !isAhead(newest, state)) return undefined;
-  const value = await readSitemapValue(newest.key);
-  return value ? { seq: newest.seq, value } : undefined;
+  const line = lineOf(state);
+  let best: { seq: number; value: string } | undefined;
+  let missing = false;
+  if (newest && isAhead(newest, state)) {
+    const value = await readSitemapValue(newest.key);
+    if (value) best = { seq: newest.seq, value };
+    else missing = true;
+  }
+  // A record from an older deployment has no sequence; its retired snapshot is never older than its fallback.
+  const retiredSeq = line ? line.seq - 1 : 0;
+  if (
+    state.retired &&
+    retiredSeq > Math.max(state.fallbackSeq ?? -1, best?.seq ?? -1)
+  ) {
+    const value = await readSitemapValue(state.retired);
+    if (value) return { best: { seq: retiredSeq, value }, missing: false };
+    missing = true;
+  }
+  return { best, missing };
+};
+
+const hasMoved = async (state: Publication, newest?: Newest) =>
+  (await readPublication()).current !== state.current ||
+  (await readNewest())?.key !== newest?.key;
+
+// A snapshot can be promoted or replaced between reading the record and reading the snapshot;
+// reading again then avoids serving the older fallback.
+const readView = async () => {
+  for (let attempt = 1; ; attempt++) {
+    const state = await readPublication();
+    const complete = await readSitemapValue(state.current);
+    if (complete) return { state, complete };
+    const newest = await readNewest();
+    const { best, missing } = await newerFallback(state, newest);
+    if (
+      missing &&
+      attempt < MAX_VIEW_ATTEMPTS &&
+      (await hasMoved(state, newest))
+    ) {
+      continue;
+    }
+    return {
+      state,
+      newest,
+      fallback: best?.value ?? state.fallback,
+      fallbackSeq: best
+        ? best.seq
+        : lineOf(state)
+          ? state.fallbackSeq
+          : undefined
+    };
+  }
 };
 
 export const invalidateSitemap = async () => {
-  const state = await readPublication();
+  const view = await readView();
+  const { state, complete } = view;
   const line = lineOf(state);
-  const complete = await readSitemapValue(state.current);
-  const newest = await readNewest();
-  const promoted = complete ? undefined : await newerFallback(state, newest);
+  const newest = complete ? await readNewest() : view.newest;
   // Rotate the generation only after capturing the last complete response.
-  const fallback = complete ?? promoted?.value ?? state.fallback;
-  const fallbackSeq = complete
-    ? line?.seq ?? 0
-    : promoted?.seq ?? (line ? state.fallbackSeq : undefined);
+  const fallback = complete ?? view.fallback;
+  const fallbackSeq = complete ? line?.seq ?? 0 : view.fallbackSeq;
   const next = randomUUID();
   await writeSitemapValue(
     "publication",
@@ -153,7 +203,13 @@ const generateSnapshot = async (
     throw new Error("Sitemap exceeds the shared cache item limit");
   const existing = await readSitemapValue(current);
   if (existing) return decode(existing);
-  await writeSitemapValue(current, packed);
+  const superseded = (await readPublication()).current !== current;
+  // A superseded build can lose the race for the pointer and be left behind; let the cache drop it.
+  await writeSitemapValue(
+    current,
+    packed,
+    superseded ? SUPERSEDED_TTL_SECONDS : undefined
+  );
   const state = await readPublication();
   if (state.current !== current) {
     const kept = build && (await keepAsNewest(current, build, state));
@@ -167,12 +223,10 @@ const generateSnapshot = async (
 export const readSitemap = async (
   generate: () => Promise<MetadataRoute.Sitemap>
 ) => {
-  const state = await readPublication();
+  const view = await readView();
+  if (view.complete) return decode(view.complete);
+  const { state, fallback } = view;
   const { current } = state;
-  const complete = await readSitemapValue(current);
-  if (complete) return decode(complete);
-  const fallback =
-    (await newerFallback(state, await readNewest()))?.value ?? state.fallback;
   if (
     fallback &&
     lastFailure?.revision === current &&

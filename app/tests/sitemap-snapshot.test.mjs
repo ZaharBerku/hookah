@@ -77,6 +77,7 @@ const workers = async (t) => {
     start,
     peek,
     until,
+    background,
     settle: () => Promise.all(background.splice(0))
   };
 };
@@ -244,7 +245,7 @@ test("a superseded build finishing after a newer one never rolls the fallback ba
   await writer.invalidateSitemap();
   const second = holdable();
   assert.deepEqual(await start().readSitemap(() => second.promise), a);
-  await writer.invalidateSitemap();
+  await rotate(writer, 2);
 
   second.release(newer);
   await until(newer);
@@ -380,10 +381,192 @@ test("the higher of two superseded builds wins when both record themselves at on
   await writer.invalidateSitemap();
   const high = holdable();
   assert.deepEqual(await start().readSitemap(() => high.promise), a);
-  await writer.invalidateSitemap();
+  await rotate(writer, 2);
 
   high.release(newer);
   low.release(older);
   await Promise.all(background.splice(0));
   assert.deepEqual(await start().readSitemap(pending), newer);
+});
+
+// Shared storage in memory, with one read that can be held until released.
+const memoryWorkers = () => {
+  const values = new Map();
+  let pause;
+  const storage = {
+    readSitemapValue: async (key) => {
+      if (pause?.key === key) {
+        const held = pause;
+        pause = undefined;
+        held.reached();
+        await held.released;
+      }
+      return values.get(key) ?? null;
+    },
+    writeSitemapValue: async (key, value) => {
+      values.set(key, value);
+    },
+    deleteSitemapValue: async (key) => {
+      values.delete(key);
+    }
+  };
+  const background = [];
+  const start = () =>
+    createLoader({
+      "@vercel/functions": { waitUntil: (task) => background.push(task) },
+      "./sitemapStorage": storage
+    })(join(src, "lib/sitemapSnapshot.ts"));
+  const holdRead = (key) => {
+    let release, reached;
+    const released = new Promise((resolve) => (release = resolve));
+    const hit = new Promise((resolve) => (reached = resolve));
+    pause = { key, released, reached };
+    return { release, hit };
+  };
+  const peek = async () => {
+    const queued = background.length;
+    const served = await start().readSitemap(pending);
+    background.splice(queued);
+    return served[0].url;
+  };
+  const settle = () => Promise.all(background.splice(0));
+  const pointer = () => JSON.parse(values.get("newest")).key;
+  // `a` is complete for seq 0; `b` was built for seq 1 and finished after the rotation to seq 2.
+  const withKeptBuild = async () => {
+    const writer = start();
+    await writer.readSitemap(async () => entries("a"));
+    await writer.invalidateSitemap();
+    const build = holdable();
+    await start().readSitemap(() => build.promise);
+    await writer.invalidateSitemap();
+    build.release(entries("b"));
+    await settle();
+    return writer;
+  };
+  return {
+    start,
+    holdRead,
+    peek,
+    settle,
+    pointer,
+    withKeptBuild,
+    background,
+    values
+  };
+};
+
+const url = (id) => entries(id)[0].url;
+
+test("a reader whose kept build is folded into the fallback meanwhile still serves it", async () => {
+  const { start, holdRead, peek, pointer, withKeptBuild } = memoryWorkers();
+  const writer = await withKeptBuild();
+  assert.equal(await peek(), url("b"));
+  const held = holdRead(pointer());
+  const reader = start().readSitemap(pending);
+  await held.hit;
+  await writer.invalidateSitemap();
+  held.release();
+  assert.equal((await reader)[0].url, url("b"));
+});
+
+test("two concurrent invalidations keep the kept build as the fallback", async () => {
+  const { start, holdRead, peek, pointer, withKeptBuild } = memoryWorkers();
+  const writer = await withKeptBuild();
+  const held = holdRead(pointer());
+  const slow = start().invalidateSitemap();
+  await held.hit;
+  await writer.invalidateSitemap();
+  held.release();
+  await slow;
+  assert.equal(await peek(), url("b"));
+});
+
+test("a reader whose kept build is replaced by a newer one serves the newer one", async () => {
+  const { start, holdRead, peek, pointer, background } = memoryWorkers();
+  const writer = start();
+  await writer.readSitemap(async () => entries("a"));
+  await writer.invalidateSitemap();
+  const first = holdable();
+  await start().readSitemap(() => first.promise);
+  await writer.invalidateSitemap();
+  const second = holdable();
+  await start().readSitemap(() => second.promise);
+  await writer.invalidateSitemap();
+  const [firstBuild, secondBuild] = background.splice(0);
+  first.release(entries("b1"));
+  await firstBuild;
+  assert.equal(await peek(), url("b1"));
+
+  const held = holdRead(pointer());
+  const reader = start().readSitemap(pending);
+  await held.hit;
+  second.release(entries("b2"));
+  await secondBuild;
+  held.release();
+  assert.equal((await reader)[0].url, url("b2"));
+});
+
+test("a build completed while an invalidation is rotating stays served after the rotation", async () => {
+  const { start, holdRead, peek, settle } = memoryWorkers();
+  const writer = start();
+  await writer.readSitemap(async () => entries("a"));
+  await writer.invalidateSitemap();
+  const build = holdable();
+  await start().readSitemap(() => build.promise);
+  const held = holdRead("newest");
+  const rotation = start().invalidateSitemap();
+  await held.hit;
+  build.release(entries("b"));
+  await settle();
+  assert.equal(await peek(), url("b"));
+  held.release();
+  await rotation;
+  assert.equal(await peek(), url("b"));
+});
+
+test("snapshots kept from superseded builds do not pile up", async (t) => {
+  const { start, background } = await workers(t);
+  const writer = start();
+  assert.deepEqual(
+    await writer.readSitemap(async () => entries("a")),
+    entries("a")
+  );
+  for (let round = 0; round < 6; round++) {
+    await writer.invalidateSitemap();
+    const older = holdable();
+    await start().readSitemap(() => older.promise);
+    await writer.invalidateSitemap();
+    const newer = holdable();
+    await start().readSitemap(() => newer.promise);
+    await rotate(writer, 2);
+    const [olderBuild, newerBuild] = background.splice(0);
+    older.release(entries(`older${round}`));
+    await olderBuild;
+    newer.release(entries(`newer${round}`));
+    await newerBuild;
+  }
+  assert.ok((await storedSnapshots()).length <= 2);
+  await rotate(writer, 2);
+  assert.deepEqual(await storedSnapshots(), []);
+});
+
+test("a retired build completed after an older deployment rotated outranks its fallback", async () => {
+  const { start, peek, settle, values } = memoryWorkers();
+  const writer = start();
+  await writer.readSitemap(async () => entries("a"));
+  await writer.invalidateSitemap();
+  const build = holdable();
+  await start().readSitemap(() => build.promise);
+  const state = JSON.parse(values.get("publication"));
+  values.set(
+    "publication",
+    JSON.stringify({
+      current: "rotated-by-older-code",
+      retired: state.current,
+      fallback: state.fallback
+    })
+  );
+  build.release(entries("b"));
+  await settle();
+  assert.equal(await peek(), url("b"));
 });

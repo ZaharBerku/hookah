@@ -32,6 +32,41 @@ const categoryOf = (attributes: any) => {
   return nonEmpty(name) ? name : undefined;
 };
 
+const brandOf = (attributes: any) => {
+  const name = attributes?.brand?.data?.attributes?.name;
+  return nonEmpty(name) ? name.trim() : undefined;
+};
+
+/** Colour for hookahs and accessories, pack weight for tobacco. */
+export const itemVariantOf = (attributes: any): string | undefined => {
+  if (nonEmpty(attributes?.itemVariant)) return attributes.itemVariant;
+  const infos = Array.isArray(attributes?.additionalInfo)
+    ? attributes.additionalInfo
+    : [];
+  const color = infos.find((info: any) => info?.colors)?.colors?.data?.[0]
+    ?.attributes?.name;
+  if (nonEmpty(color)) return color.trim();
+  const parts = Array.isArray(attributes?.product) ? attributes.product : [];
+  const size = Number(
+    parts.find((part: any) => part?.weight)?.weight?.data?.attributes?.size
+  );
+  return Number.isFinite(size) && size > 0 ? `${size}g` : undefined;
+};
+
+const firstOf = (sources: unknown[], read: typeof itemVariantOf) =>
+  sources.map(read).find((value) => value !== undefined);
+
+const productFields = (sources: unknown[]) => {
+  const item_brand = firstOf(sources, brandOf);
+  const item_category = firstOf(sources, categoryOf);
+  const item_variant = firstOf(sources, itemVariantOf);
+  return {
+    ...(item_brand && { item_brand }),
+    ...(item_category && { item_category }),
+    ...(item_variant && { item_variant })
+  };
+};
+
 const catalogRow = (cart: CartFacts, compositeId: string) =>
   cart.cart.find((row) => row?.attributes?.compositeId === compositeId)
     ?.attributes;
@@ -62,13 +97,15 @@ function lineOf(
     return null;
   }
   const price = calculeteAmountWithDiscount(listPrice, discount);
-  const category =
-    categoryOf(attributes) ?? categoryOf(catalogRow(cart, compositeId));
   return {
     item: {
       item_id: compositeId,
       item_name: attributes.name,
-      ...(category && { item_category: category }),
+      ...productFields([
+        attributes,
+        catalogRow(cart, compositeId),
+        cart.selectedProducts[compositeId]?.attributes
+      ]),
       price,
       quantity
     },
@@ -225,9 +262,11 @@ function readReceipt(value: unknown): OrderReceipt | null {
     items.push({
       item_id: item.item_id,
       item_name: item.item_name,
+      ...(nonEmpty(item.item_brand) && { item_brand: item.item_brand }),
       ...(nonEmpty(item.item_category) && {
         item_category: item.item_category
       }),
+      ...(nonEmpty(item.item_variant) && { item_variant: item.item_variant }),
       price: item.price,
       quantity: item.quantity as number
     });
@@ -272,14 +311,31 @@ export function trackPurchase(serverReceipt: unknown, cart: CartFacts) {
     if (!receipt || !claimPurchase(receipt.transaction_id)) return;
     trackCommerceEvent("purchase", {
       ...receipt,
-      items: receipt.items.map((item) => {
-        const category =
-          item.item_category ?? categoryOf(catalogRow(cart, item.item_id));
-        return category ? { ...item, item_category: category } : item;
-      })
+      items: receipt.items.map((item) => ({
+        ...productFields([
+          catalogRow(cart, item.item_id),
+          cart.selectedProducts[item.item_id]?.attributes
+        ]),
+        ...item
+      }))
     });
   } catch {
     // Analytics never blocks the order confirmation.
+  }
+}
+
+/** Product page view at the shelf price, without a cart promocode. */
+export function trackProductView(attributes: any) {
+  try {
+    const line = lineOf(
+      { cart: [], selectedProducts: {} },
+      attributes?.compositeId,
+      1,
+      attributes
+    );
+    if (line) trackCommerceEvent("view_item", basketOf([line]));
+  } catch {
+    // Analytics never blocks the product page.
   }
 }
 

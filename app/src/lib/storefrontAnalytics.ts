@@ -26,6 +26,7 @@ type CommerceEvent =
         items: ListedItem[];
       }
     ]
+  | ["view_item", AnalyticsBasket]
   | ["begin_checkout", AnalyticsBasket & { checkout_entry: CheckoutEntry }]
   | ["purchase", OrderReceipt];
 
@@ -162,10 +163,21 @@ export function trackCommerceEvent(...[event, data]: CommerceEvent): void {
   const tag = getGoogleTag();
   if (!tag) return;
   const items = (data.items as ListedItem[]).map(
-    ({ item_id, item_name, item_category, price, quantity, index }) => ({
+    ({
       item_id,
       item_name,
+      item_brand,
+      item_category,
+      item_variant,
+      price,
+      quantity,
+      index
+    }) => ({
+      item_id,
+      item_name,
+      ...(item_brand !== undefined && { item_brand }),
       ...(item_category !== undefined && { item_category }),
+      ...(item_variant !== undefined && { item_variant }),
       price,
       quantity,
       ...(index !== undefined && { index })

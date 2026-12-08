@@ -475,22 +475,24 @@ test("home, catalog, brand and product pages read Strapi through the data cache"
   const catalogPages = localePages.filter((page) =>
     /^app\/\[locale\]\/(tobacco|hookah|coal|accessory|bong)\//.test(page)
   );
-  assert.equal(catalogPages.length, 47);
+  assert.equal(catalogPages.length, 59);
   const subtypeModules = [
     "app/[locale]/accessory/[type]/_subtype/listing.tsx",
     "app/[locale]/accessory/[type]/_subtype/brandListing.tsx",
     "lib/subtypes.ts"
   ];
-  // Hookah landings read their list only through the product list reader.
+  // Catalog landings read their list only through the product list reader.
+  const catalogLanding = ["lib/catalogLanding.tsx", "lib/productList.ts"];
   const landingModules = (page) =>
     page.startsWith("app/[locale]/hookah/")
-      ? ["app/[locale]/hookah/_landing/listing.tsx", "lib/productList.ts"]
+      ? ["app/[locale]/hookah/_landing/listing.tsx", ...catalogLanding]
       : ["app/[locale]/bong/[type]/_landing/listing.tsx"];
   for (const page of [...catalogPages, "app/[locale]/page.tsx"]) {
     const source = [
       page,
       ...(read(page).includes("/_subtype/") ? subtypeModules : []),
-      ...(read(page).includes("/_landing/") ? landingModules(page) : [])
+      ...(read(page).includes("/_landing/") ? landingModules(page) : []),
+      ...(read(page).includes('"@/lib/catalogLanding"') ? catalogLanding : [])
     ]
       .map(read)
       .join("\n");

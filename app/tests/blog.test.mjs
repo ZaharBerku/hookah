@@ -177,6 +177,7 @@ const setup = ({ strapi = defaultStrapi, fail = false, extra = {} } = {}) => {
       }
     },
     "next-intl/server": {
+      getMessages: async ({ locale }) => messages[locale],
       getTranslations: async ({ locale, namespace }) =>
         createTranslator({
           locale,

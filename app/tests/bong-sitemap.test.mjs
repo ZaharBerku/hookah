@@ -85,7 +85,7 @@ const loadSitemap = (t, { products, stubs }) => {
   return createLoader({
     "@/lib/sitemapSnapshot": { readSitemap: (generate) => generate() },
     "@/utils/seo/articleSitemap": { loadArticleSitemap: async () => [] },
-    "@/lib/hookahTotals": { fetchHookahLandingTotals: async () => ({}) },
+    "@/lib/landingTotals": { fetchLandingTotals: async () => ({}) },
     "@/lib/catalogProducts": {
       fetchSitemapProducts: async () => ({
         uk: products.map(({ attributes }) => ({ attributes })),
@@ -381,7 +381,7 @@ test("a totals read that never answers fails the sitemap", async (t) => {
   await rejected;
 });
 
-test("bong and hookah totals are read together under one deadline", async (t) => {
+test("bong and landing totals are read together under one deadline", async (t) => {
   t.mock.timers.enable({ apis: ["setTimeout"] });
   const calls = [];
   const signals = new Set();
@@ -398,7 +398,7 @@ test("bong and hookah totals are read together under one deadline", async (t) =>
         EMPTY_BONG_TOTALS: EMPTY_TOTALS,
         fetchBongTotals: hang("bong")
       },
-      "@/lib/hookahTotals": { fetchHookahLandingTotals: hang("hookah") }
+      "@/lib/landingTotals": { fetchLandingTotals: hang("landing") }
     }
   });
   let settled = false;
@@ -410,8 +410,8 @@ test("bong and hookah totals are read together under one deadline", async (t) =>
   assert.deepEqual(calls.sort(), [
     "bong:ru",
     "bong:uk",
-    "hookah:ru",
-    "hookah:uk"
+    "landing:ru",
+    "landing:uk"
   ]);
   assert.equal(signals.size, 1);
   t.mock.timers.tick(7_999);

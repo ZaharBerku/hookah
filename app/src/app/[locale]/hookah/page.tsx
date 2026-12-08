@@ -1,4 +1,5 @@
 import { Breadcrumb } from "@/componets/molecules/Breadcrumb";
+import { CityLinks } from "@/componets/molecules/CityLinks";
 import { Head } from "@/componets/molecules/Head";
 import { SectionArticles } from "@/componets/organisms/SectionArticles";
 import { SectionFAQ } from "@/componets/organisms/SectionFAQ";
@@ -11,6 +12,7 @@ import { GET_ALL_BRANDS_QUERY } from "@/query/brand";
 import { getTranslations } from "next-intl/server";
 
 import { categoryMetadataText } from "@/lib/categoryPrice";
+import { landingCityLinks } from "@/lib/landingCityLinks";
 import { listPageText } from "@/lib/listPageText";
 import {
   type ListSearchParams,
@@ -18,14 +20,11 @@ import {
   getInitialProductList
 } from "@/lib/productList";
 import { getCachedQuery } from "@/lib/server";
-import { HOOKAH_CITY_SLUGS } from "@/utils/catalog/hookahLandings";
 import { faqPlainText } from "@/utils/faqText";
 import { getLocale } from "@/utils/helpers";
 import { buildAlternates } from "@/utils/seo/alternates";
 import { getBreadcrumbProps } from "@/utils/seo/breadcrumbs";
 import { Category } from "@/utils/types";
-
-import { HookahCityLinks } from "./_landing/cityLinks";
 
 export const dynamic = "force-dynamic";
 export const maxDuration = 45;
@@ -43,10 +42,6 @@ export default async function Hookah({
   });
   const locale = getLocale(params);
   const tFAQ = await getTranslations({ locale, namespace: "Hookah.Main" });
-  const tLandings = await getTranslations({
-    locale,
-    namespace: "Hookah.Landings"
-  });
 
   const [{ data, loading }, initialList] = await Promise.all([
     getCachedQuery({
@@ -97,13 +92,9 @@ export default async function Hookah({
         sections={tFAQ.raw("sections") as TextSection[]}
         locale={locale}
       >
-        <HookahCityLinks
-          locale={locale}
+        <CityLinks
           label={tFAQ("cityLinks")}
-          cities={HOOKAH_CITY_SLUGS.map((slug) => ({
-            slug,
-            name: tLandings(`${slug}.name`)
-          }))}
+          links={await landingCityLinks(locale, "hookah")}
         />
       </SectionText>
       <SectionFAQ nameTranslations={"Hookah.Main"} params={params} />

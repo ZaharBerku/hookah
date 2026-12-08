@@ -115,6 +115,13 @@ const hasRows = (data: Record<string, any>) =>
 
 const PROJECTION_SLOTS = 1024;
 
+// Spreads every input bit over the low bits that pick a slot.
+const mix = (hash: number) => {
+  hash = Math.imul(hash ^ (hash >>> 16), 0x85ebca6b);
+  hash = Math.imul(hash ^ (hash >>> 13), 0xc2b2ae35);
+  return (hash ^ (hash >>> 16)) >>> 0;
+};
+
 // Two independent slots per list, so a list is displaced only when both hold other lists.
 const slotsOf = (text: string) => {
   let first = 0;
@@ -124,8 +131,8 @@ const slotsOf = (text: string) => {
     first = (Math.imul(31, first) + code) >>> 0;
     second = Math.imul(second ^ code, 16777619) >>> 0;
   }
-  const a = first % PROJECTION_SLOTS;
-  const b = second % PROJECTION_SLOTS;
+  const a = mix(first) % PROJECTION_SLOTS;
+  const b = mix(second) % PROJECTION_SLOTS;
   return [a, b === a ? (a + 1) % PROJECTION_SLOTS : b].map((slot) => [
     "catalog-projection",
     String(slot)

@@ -1,3 +1,4 @@
+import { PreloadCmsImage } from "@/componets/atoms/PreloadCmsImage";
 import { ArticleCard } from "@/componets/molecules/ArticleCard";
 import { Breadcrumb } from "@/componets/molecules/Breadcrumb";
 import { ProductList } from "@/componets/organisms/ProductList";
@@ -6,6 +7,7 @@ import Link from "next/link";
 
 import { cmsImageSources } from "@/utils/helpers/cmsImage";
 import { formatArticleDate } from "@/utils/helpers/formatArticleDate";
+import { IMAGE_SIZES } from "@/utils/imageSizes";
 import { articleMarkdownToHtml } from "@/utils/markdown";
 import { articleBrandLinks } from "@/utils/seo/articleBrandLinks";
 import { getBreadcrumbProps } from "@/utils/seo/breadcrumbs";
@@ -21,7 +23,7 @@ interface ArticlePageProps {
   related: ArticleCardData[];
 }
 
-const COVER_SIZES = "(min-width: 768px) 768px, 100vw";
+const COVER_SIZES = IMAGE_SIZES.articleCover;
 
 export async function ArticlePage({
   locale,
@@ -64,6 +66,9 @@ export async function ArticlePage({
           )}
         </header>
         {coverSources && (
+          <PreloadCmsImage sources={coverSources} sizes={COVER_SIZES} />
+        )}
+        {coverSources && (
           <picture>
             {coverSources.sources.map(({ type, srcSet }) => (
               <source
@@ -73,7 +78,6 @@ export async function ArticlePage({
                 sizes={COVER_SIZES}
               />
             ))}
-            {/* eslint-disable-next-line @next/next/no-img-element */}
             <img
               src={coverSources.src}
               srcSet={coverSources.srcSet}

@@ -30,6 +30,8 @@ export const GET_TOBACCO_PRODUCT_BY_COMPOSITE_ID_QUERY = gql`
                 width
                 height
                 size
+                mime
+                name
               }
             }
           }

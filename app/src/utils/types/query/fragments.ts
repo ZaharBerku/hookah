@@ -28,7 +28,8 @@ export const ProductAttributesSchema = z.object({
           formats: z.any().optional(),
           width: z.number().nullable().optional(),
           height: z.number().nullable().optional(),
-          size: z.number().nullable().optional()
+          size: z.number().nullable().optional(),
+          mime: z.string().nullable().optional()
         })
       })
     }),

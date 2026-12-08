@@ -31,7 +31,7 @@ const load = createLoader({
   }
 });
 
-const { MOBILE_SIZES_MEDIA } = load(resolve(src, "utils/breakpoints.ts"));
+const { IMAGE_SIZES } = load(resolve(src, "utils/imageSizes.ts"));
 const { ProductRow } = load(
   resolve(src, "componets/organisms/ProductRow/index.tsx")
 );
@@ -85,7 +85,7 @@ const renderCards = (props) => {
     }));
 };
 
-const SIZES = `${MOBILE_SIZES_MEDIA} 12.375rem, 18.4375rem`;
+const SIZES = IMAGE_SIZES.productRow;
 const escapeRegExp = (text) => text.replace(/[()]/g, "\\$&");
 
 test("first four cards of a priority row put a visible lazy image in the initial markup", () => {

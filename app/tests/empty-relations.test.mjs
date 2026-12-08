@@ -87,7 +87,7 @@ test("a cart card without a product page renders without a link", () => {
     renderToStaticMarkup(
       React.createElement(CartCard, {
         compositeId: "7-molfar-pear",
-        image: { src: "/pear.webp" },
+        image: { cmsImage: { url: "/pear.webp" } },
         name: "Molfar Pear",
         price: 100,
         discount: 0,
@@ -103,7 +103,7 @@ test("a cart card without a product page renders without a link", () => {
     renderToStaticMarkup(
       React.createElement(CartCard, {
         compositeId: "7-molfar-pear",
-        image: { src: undefined },
+        image: {},
         name: "Molfar Pear",
         price: 100,
         discount: 0,

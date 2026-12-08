@@ -1,10 +1,18 @@
 import { print } from "graphql";
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { test } from "node:test";
 
 import { load, src } from "./helpers/load-ts.mjs";
+import {
+  allowlistedDocumentsAt,
+  hasGitRef
+} from "./support/allowlisted-documents.mjs";
 
+const previousDocuments = JSON.parse(
+  readFileSync(resolve(src, "lib/previousGraphqlDocuments.json"), "utf8")
+);
 const { isAllowedGraphqlRequest } = load(
   resolve(src, "lib/graphqlAllowlist.ts")
 );
@@ -99,4 +107,66 @@ test("the proxy accepts the bong variants document and no edited copy of it", ()
     assert.notEqual(edited, query);
     assert.equal(isAllowedGraphqlRequest(edited, variables), false, to);
   }
+});
+
+const VARIABLES = {
+  GetProductsRange: { locale: "uk", start: 0, limit: 24 },
+  ChangeProductLikes: { odId: 1, delta: 1 },
+  CheckPromocode: { name: "WELCOME" }
+};
+const rejectedOf = (documents) =>
+  Object.entries(documents)
+    .filter(
+      ([name, query]) =>
+        !isAllowedGraphqlRequest(query, VARIABLES[name] ?? { locale: "uk" })
+    )
+    .map(([name]) => name);
+
+test("a tab left open from the previous deployment keeps every request working", () => {
+  assert.ok(Object.keys(previousDocuments).length >= 10);
+  assert.deepEqual(rejectedOf(previousDocuments), []);
+});
+
+test(
+  "every document the browser code on origin/main sends is accepted",
+  {
+    skip: !hasGitRef("origin/main") && "origin/main is not fetched"
+  },
+  () => {
+    const documents = allowlistedDocumentsAt("origin/main");
+    assert.ok(documents.SearchProductsQuery);
+    assert.ok(documents.GetProductsByCompositeId);
+    assert.ok(documents.GetProductsRange);
+    assert.deepEqual(rejectedOf(documents), []);
+  }
+);
+
+test("a previous document keeps its variable checks and nothing else is let in", () => {
+  const range = previousDocuments.GetProductsRange;
+  assert.equal(
+    isAllowedGraphqlRequest(range, { locale: "uk", start: 0, limit: 1000 }),
+    false
+  );
+  assert.equal(
+    isAllowedGraphqlRequest(
+      previousDocuments.SearchProductsQuery.replace(
+        "alternativeText",
+        "alternativeText\n caption"
+      ),
+      { locale: "uk" }
+    ),
+    false
+  );
+});
+
+test("a tab from the deployment before pack weights still sends the image fields it knew", () => {
+  const range = previousDocuments.GetProductsRange.replace(
+    /\nfragment ProductCard[\s\S]*?\n}\n/,
+    "\n"
+  ).replace("...ProductCard", "...ProductAttributes");
+  assert.doesNotMatch(range, /ProductCard/);
+  assert.equal(
+    isAllowedGraphqlRequest(range, { locale: "uk", start: 0, limit: 24 }),
+    true
+  );
 });

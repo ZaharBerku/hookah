@@ -21,6 +21,7 @@ type ArticleImage = {
   width?: number | null;
   height?: number | null;
   size?: number | null;
+  mime?: string | null;
   formats?: TFormatsObject | null;
 };
 

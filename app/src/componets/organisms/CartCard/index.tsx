@@ -3,19 +3,20 @@
 import { Typography, Button, Icon } from "@/componets/atoms";
 import { Counter } from "@/componets/molecules";
 import { useTranslations } from "next-intl";
-import Image from "next/image";
 import { FC, ReactNode } from "react";
 
 import { useStores } from "@/hooks";
 import type { AddSurface } from "@/lib/storefrontAnalytics";
 import { calculeteAmountWithDiscount } from "@/utils/helpers";
+import { type CmsImage, cmsImageSources } from "@/utils/helpers/cmsImage";
 import { PRODUCT_IMAGE_PLACEHOLDER } from "@/utils/helpers/productImage";
+import { IMAGE_SIZES } from "@/utils/imageSizes";
 import { Link } from "@/utils/navigation";
 import { modalNames } from "@/utils/variables";
 
 interface CartCardProps {
   compositeId: string;
-  image: any;
+  image: { cmsImage?: CmsImage; alt?: string };
   name: string;
   discount: number;
   price: number;
@@ -49,6 +50,7 @@ const CartCard: FC<CartCardProps> = ({
   addSurface
 }) => {
   const priceWithDiscount = calculeteAmountWithDiscount(price, discount);
+  const sources = image.cmsImage ? cmsImageSources(image.cmsImage) : null;
   const { modal } = useStores();
   const t = useTranslations("A11y");
 
@@ -64,15 +66,25 @@ const CartCard: FC<CartCardProps> = ({
     <article className="w-full py-6 flex gap-4">
       <MaybeLink href={href}>
         <div className="relative rounded-lg min-w-16 h-16 md:min-w-32 md:h-32 shadow-3xl shadow-card-shadow-color">
-          <Image
-            fill
-            loading="lazy"
-            src={image?.src || PRODUCT_IMAGE_PLACEHOLDER}
-            alt={image?.alt || name}
-            unoptimized
-            sizes="(max-width: 768px) 100vw, (max-width: 1200px) 50vw, 33vw"
-            className="rounded-lg object-cover"
-          />
+          <picture className="contents">
+            {sources?.sources.map(({ type, srcSet }) => (
+              <source
+                key={type}
+                type={type}
+                srcSet={srcSet}
+                sizes={IMAGE_SIZES.cartItem}
+              />
+            ))}
+            <img
+              loading="lazy"
+              decoding="async"
+              src={sources?.src || PRODUCT_IMAGE_PLACEHOLDER}
+              srcSet={sources?.srcSet}
+              sizes={sources?.srcSet ? IMAGE_SIZES.cartItem : undefined}
+              alt={image?.alt || name}
+              className="absolute inset-0 h-full w-full rounded-lg object-cover"
+            />
+          </picture>
         </div>
       </MaybeLink>
       <div className="flex flex-col w-full justify-between">

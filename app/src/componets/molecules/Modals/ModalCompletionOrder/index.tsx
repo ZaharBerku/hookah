@@ -1,7 +1,6 @@
 import { Button } from "@/componets/atoms/Button";
 import { Modal } from "@/componets/atoms/Modal";
 import { useTranslations } from "next-intl";
-import Image from "next/image";
 import { FC, useId } from "react";
 
 import { useRouter } from "@/utils/navigation";
@@ -39,13 +38,11 @@ const ModalCompletionOrder: FC<ModalCompletionOrderProps> = ({
         }}
       >
         <div className="max-w-80 relative h-80 w-full">
-          <Image
-            fill
+          <img
             loading="lazy"
-            sizes="(max-width: 768px) 100vw, (max-width: 1200px) 50vw, 33vw"
-            className="object-contain"
-            unoptimized
-            src={"/images/avatar-grass.webp"}
+            decoding="async"
+            className="absolute inset-0 h-full w-full object-contain"
+            src="/images/avatar-grass.webp"
             alt=""
           />
         </div>

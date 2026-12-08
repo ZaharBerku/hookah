@@ -267,3 +267,82 @@ test("AVIF twins come first, and a width without one keeps its WebP file", () =>
   );
   assert.doesNotMatch(html, /_next\/image/);
 });
+
+const sourceOf = (html, type) =>
+  html.match(
+    new RegExp(`<source srcSet="([^"]+)" sizes="[^"]+" type="${type}"/>`)
+  )?.[1];
+
+test("older nested formats list AVIF, then WebP with every stored width, then the fallback", () => {
+  const nested = (key, width) => ({
+    origin: { url: `${S3}/${key}.jpg`, width, mime: "image/jpeg" },
+    webp: { url: `${S3}/${key}.webp`, width, mime: "image/webp" },
+    avif: { url: `${S3}/${key}.avif`, width, mime: "image/avif" }
+  });
+  const html = render({
+    url: `${S3}/o.jpg`,
+    width: 1600,
+    mime: "image/jpeg",
+    formats: {
+      thumbnail: nested("t", 156),
+      small: nested("s", 500),
+      medium: nested("m", 750)
+    }
+  });
+  const avifAt = html.indexOf('type="image/avif"');
+  const webpAt = html.indexOf('type="image/webp"');
+  assert.ok(avifAt > 0 && avifAt < webpAt && webpAt < html.indexOf("<img "));
+  assert.equal(
+    sourceOf(html, "image/avif"),
+    `${CDN}/t.avif 156w, ${CDN}/s.avif 500w, ${CDN}/m.avif 750w, ${CDN}/o.jpg 1600w`
+  );
+  assert.equal(
+    sourceOf(html, "image/webp"),
+    `${CDN}/t.webp 156w, ${CDN}/s.webp 500w, ${CDN}/m.webp 750w, ${CDN}/o.jpg 1600w`
+  );
+  assert.equal(
+    srcSetOf(html),
+    `${CDN}/t.jpg 156w, ${CDN}/s.jpg 500w, ${CDN}/m.jpg 750w, ${CDN}/o.jpg 1600w`
+  );
+});
+
+test("an AVIF original is offered only in the typed AVIF source", () => {
+  const html = render({
+    url: `${S3}/glass.avif`,
+    width: 1600,
+    mime: "image/avif",
+    formats: {
+      w400: { url: `${S3}/w400_glass.webp`, width: 400, mime: "image/webp" },
+      w800: { url: `${S3}/w800_glass.webp`, width: 800, mime: "image/webp" }
+    }
+  });
+  assert.equal(
+    sourceOf(html, "image/avif"),
+    `${CDN}/w400_glass.webp 400w, ${CDN}/w800_glass.webp 800w, ${CDN}/glass.avif 1600w`
+  );
+  assert.equal(
+    srcSetOf(html),
+    `${CDN}/w400_glass.webp 400w, ${CDN}/w800_glass.webp 800w`
+  );
+  assert.match(html, new RegExp(`<img src="${CDN}/w800_glass.webp"`));
+});
+
+test("the file type comes from the stored MIME type, never from the extension", () => {
+  const html = render({
+    url: `${S3}/cup.png`,
+    width: 1200,
+    mime: "image/webp",
+    formats: {
+      w400: { url: `${S3}/w400_cup.png`, width: 400, mime: "image/avif" },
+      w600: { url: `${S3}/w600_cup.avif`, width: 600, mime: "image/webp" }
+    }
+  });
+  assert.equal(
+    sourceOf(html, "image/avif"),
+    `${CDN}/w400_cup.png 400w, ${CDN}/w600_cup.avif 600w, ${CDN}/cup.png 1200w`
+  );
+  assert.equal(
+    srcSetOf(html),
+    `${CDN}/w600_cup.avif 600w, ${CDN}/cup.png 1200w`
+  );
+});

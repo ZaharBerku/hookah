@@ -31,6 +31,8 @@ export const GET_HOOKAH_PRODUCT_BY_COMPOSITE_ID_QUERY = gql`
                 width
                 height
                 size
+                mime
+                name
               }
             }
           }
@@ -107,6 +109,10 @@ export const GET_HOOKAHS_BY_PRODUCT_OD_ID_QUERY = gql`
                           previewUrl
                           url
                           alternativeText
+                          width
+                          size
+                          mime
+                          formats
                         }
                       }
                     }

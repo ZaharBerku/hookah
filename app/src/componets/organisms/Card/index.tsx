@@ -4,6 +4,7 @@ import { memo } from "react";
 
 import { getCardPackWeight } from "@/utils/catalog/tobaccoWeight";
 import { isInStock, saveScrollTarget } from "@/utils/helpers";
+import { imageAlt } from "@/utils/helpers/imageAlt";
 import { PRODUCT_IMAGE_PLACEHOLDER } from "@/utils/helpers/productImage";
 import { Link } from "@/utils/navigation";
 import { getProductHref } from "@/utils/seo/productPath";
@@ -33,6 +34,7 @@ export interface CardProps {
   initiallyLoaded?: boolean;
   imageFetchPriority?: "high";
   inProductList?: boolean;
+  imageSizes?: string;
 }
 
 const Card = memo<CardProps>(
@@ -42,7 +44,8 @@ const Card = memo<CardProps>(
     imageLoading,
     initiallyLoaded,
     imageFetchPriority,
-    inProductList
+    inProductList,
+    imageSizes
   }) => {
     const { id, attributes } = card;
     const { name, price, discount, previewImage, compositeId, numberOf } =
@@ -59,7 +62,7 @@ const Card = memo<CardProps>(
         <CardHeader
           image={{
             src,
-            alt: preview?.alternativeText || name
+            alt: imageAlt(preview?.alternativeText, name)
           }}
           cmsImage={preview?.url ? preview : { url: src }}
           showImage={showImage}
@@ -67,6 +70,7 @@ const Card = memo<CardProps>(
           initiallyLoaded={initiallyLoaded}
           fetchPriority={imageFetchPriority}
           followListView={inProductList}
+          sizes={imageSizes}
         />
         <CardBody
           price={price}

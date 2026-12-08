@@ -1,6 +1,5 @@
 import { Icon } from "@/componets/atoms/Icon";
 import clsx from "clsx";
-import Image from "next/image";
 import { FC } from "react";
 
 import { type CmsImage, cmsImageUrl } from "@/utils/helpers/cmsImage";
@@ -35,7 +34,13 @@ const Color: FC<ColorProps> = (props) => {
       )}
     >
       {imageSrc && (
-        <Image fill src={imageSrc} unoptimized loading="lazy" alt="" />
+        <img
+          src={imageSrc}
+          loading="lazy"
+          decoding="async"
+          alt=""
+          className="absolute inset-0 h-full w-full"
+        />
       )}
       {isSelected && (
         <Icon

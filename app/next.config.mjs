@@ -41,7 +41,6 @@ const nextConfig = {
     return config;
   },
   images: {
-    // CMS images are served as the files Strapi stores, never through the paid image optimizer.
     unoptimized: true,
     domains: [
       "strapi-hookah-images.s3.us-east-1.amazonaws.com",

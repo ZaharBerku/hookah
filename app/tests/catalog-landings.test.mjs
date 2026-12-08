@@ -661,7 +661,7 @@ for (const locale of LOCALES) {
       props.links,
       CITY_SLUGS.map((city) => ({
         href: `/${locale}/tobacco/swipe/${city}`,
-        name: messages.CityLandings.swipe.Cities[city].anchor
+        name: messages.CityLandings.swipe.Cities[city].name
       }))
     );
 

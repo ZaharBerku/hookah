@@ -40,7 +40,7 @@ export interface LandingSection {
   crumbName?: string;
   cityLinks?: string;
   allProducts?: string;
-  cityLinksHeading?: string;
+  cityLinksLead?: string;
   selections?: Partial<Record<CitySlug, LandingSelection>>;
   excludedBrands?: readonly string[];
   // Add a city only together with its texts in both locales.
@@ -88,7 +88,7 @@ export const LANDING_SECTIONS = {
     category: Category.HOOKAH,
     namespace: "Hookah.Landings",
     allProducts: "CityLandings.hookah.all",
-    cityLinksHeading: "CityLandings.hookah.heading",
+    cityLinksLead: "CityLandings.hookah.lead",
     selections: LANDING_SELECTIONS.hookah,
     excludedBrands: EXCLUDED_HOOKAH_BRANDS,
     cities: CITY_SLUGS,
@@ -113,7 +113,7 @@ export const LANDING_SECTIONS = {
     crumbName: "CityLandings.swipe.crumb",
     cityLinks: "CityLandings.swipe.Links",
     allProducts: "CityLandings.swipe.all",
-    cityLinksHeading: "CityLandings.swipe.heading",
+    cityLinksLead: "CityLandings.swipe.lead",
     selections: LANDING_SELECTIONS.swipe,
     cities: CITY_SLUGS,
     indexable: CITY_SLUGS
@@ -302,7 +302,7 @@ export const landingCrumbName = (
 export const landingSectionText = (
   messages: unknown,
   section: LandingSectionKey,
-  key: "allProducts" | "cityLinksHeading"
+  key: "allProducts" | "cityLinksLead"
 ) => {
   const path = (LANDING_SECTIONS[section] as LandingSection)[key];
   const text = path ? messageAt(messages, path) : undefined;

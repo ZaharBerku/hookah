@@ -17,7 +17,7 @@ export async function landingCityLinks(
   const messages = await getMessages({ locale });
   return indexableLandingCities(sectionKey).flatMap((slug) => {
     const entry = getCatalogLandingMessages(messages, sectionKey, slug);
-    const name = typeof entry?.anchor === "string" ? entry.anchor : entry?.name;
+    const name = entry?.name;
     return typeof name === "string"
       ? [
           {
@@ -33,13 +33,15 @@ export async function landingCityBlock(
   locale: "uk" | "ru",
   sectionKey: LandingSectionKey
 ) {
-  const heading = landingSectionText(
+  const lead = landingSectionText(
     await getMessages({ locale }),
     sectionKey,
-    "cityLinksHeading"
+    "cityLinksLead"
   );
   const links = await landingCityLinks(locale, sectionKey);
-  return heading && links.length ? { heading, links } : undefined;
+  return lead && links.length
+    ? { id: `city-links-${sectionKey}`, lead, links }
+    : undefined;
 }
 
 export async function listingCityLinks(

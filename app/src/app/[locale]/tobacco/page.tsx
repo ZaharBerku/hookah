@@ -140,7 +140,7 @@ export default async function TobaccoPage({
         list={data.brands.data}
         category={Category.TOBACCO}
       />
-      <CityLinksBlock blocks={[await landingCityBlock(locale, "swipe")]} />
+      <CityLinksBlock block={await landingCityBlock(locale, "swipe")} />
       <SectionFAQ nameTranslations="Tobacco.Main" params={params} />
     </>
   );

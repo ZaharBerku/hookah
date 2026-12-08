@@ -12,6 +12,9 @@ const { isSubtypeOf } = load(resolve(src, "utils/catalog/subtypes.ts"));
 const { hookahLandingOf } = load(
   resolve(src, "utils/catalog/hookahLandings.ts")
 );
+const { CATALOG_LANDINGS, getCatalogLandingMessages, landingPath } = load(
+  resolve(src, "utils/catalog/catalogLandings.ts")
+);
 const sitemapBrands = new Set(
   load(resolve(src, "app/sitemapBrands.ts")).default(new Map())
 );
@@ -25,7 +28,8 @@ const BLOG_SLUGS = new Set([
   "yak-vybraty-kalian",
   "yak-zibraty-kalian",
   "yake-vuhillia-vybraty",
-  "yaku-chashu-vybraty"
+  "yaku-chashu-vybraty",
+  "zapravka-dlia-kalianu"
 ]);
 const STATIC_PAGES = new Set([
   "",
@@ -77,7 +81,16 @@ const isLiveSubtypeListing = (m, [, type, subtype, brand, ...rest]) => {
   );
 };
 
+const isLiveCatalogLanding = (m, segments) =>
+  CATALOG_LANDINGS.some(
+    (landing) =>
+      landing.section !== "hookah" &&
+      landingPath(landing) === segments.join("/") &&
+      getCatalogLandingMessages(m, landing.section, landing.slug) !== undefined
+  );
+
 const isLiveListing = (m, segments) => {
+  if (isLiveCatalogLanding(m, segments)) return true;
   const [category, type, brand, ...rest] = segments;
   if (category === "accessory" && brand && isSubtypeOf(type, brand))
     return isLiveSubtypeListing(m, segments);

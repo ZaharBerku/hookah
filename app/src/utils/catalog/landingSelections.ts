@@ -32,7 +32,6 @@ export const SELECTION_GROUPS = ["assembled", "shafts"] as const;
 export type SelectionGroupKey = (typeof SELECTION_GROUPS)[number];
 
 export interface SelectionRule {
-  // Candidates need this many units in each locale; a product missing from either locale is left out.
   minUnits: number;
   conditions: readonly SelectionCondition[];
   // Hookahs sold whole come first, then shafts; both take the most liked model of each price band in turn.
@@ -46,7 +45,6 @@ export interface LandingSelection {
   // Conditions, all together, for products that take the place of sold-out listed ones.
   fill?: readonly SelectionCondition[];
   fillSort?: SortOption;
-  // Picks the products from the live catalog instead of a list.
   rule?: SelectionRule;
 }
 
@@ -60,7 +58,6 @@ const packs = (...ids: number[]): SelectionCondition => ({
   value: ids
 });
 
-// Lines the supplier keeps one or two of at a time.
 export const THIN_STOCK_BRANDS = [
   "moze",
   "amotion",
@@ -375,7 +372,6 @@ export interface SelectionFilters {
   inStock: ListFilters;
 }
 
-// `ruleIds` are the products a rule picked; they are then read like a listed selection.
 export const selectionFilters = (
   { products, fill, fillSort = "recommended", rule }: LandingSelection,
   base: ListFilters,

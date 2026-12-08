@@ -452,6 +452,26 @@ test("a rule takes the most liked model of each price band in turn, a few per br
   );
 });
 
+test("among equally liked models or colours a rule takes the newer one", () => {
+  const rule = {
+    ...HOOKAH_CITY_RULE,
+    groups: {
+      assembled: { size: 1, perBrand: 1 },
+      shafts: { size: 1, perBrand: 1 }
+    }
+  };
+  const models = [
+    candidate(5, "Кальян Older", 700, { likes: 3 }),
+    candidate(7, "Кальян Newer", 800, { likes: 3 })
+  ];
+  assert.deepEqual(ruleSelection(rule, models, [5, 7]).assembled, [7]);
+  const colours = [
+    candidate(11, "Кальян Older colour", 900, { likes: 2, model: 20 }),
+    candidate(13, "Кальян Newer colour", 900, { likes: 2, model: 20 })
+  ];
+  assert.deepEqual(ruleSelection(rule, colours, [11, 13]).assembled, [13]);
+});
+
 test("both locales show the same rule selection, ranked by the primary locale only", () => {
   const ru = CANDIDATES.map((row) => ({
     attributes: { ...row.attributes, likes: 100 - row.attributes.likes }
@@ -769,6 +789,39 @@ test("a rule page reads one set of candidates for both locales and splits whole 
   assert.equal(warnings.mock.callCount(), 0);
 });
 
+test("a candidates read that fills its limit is reported, since the least liked may be cut", async (t) => {
+  const warnings = t.mock.method(console, "warn", () => {});
+  const { CANDIDATE_LIMIT } = createLoader({})(
+    resolve(src, "query/landingSelection.ts")
+  );
+  const read = async (count) => {
+    const rows = Array.from({ length: count }, (_, index) =>
+      candidate(20000 + index, `Кальян ${index}`, 1000 + index, {
+        brand: `b${index}`
+      })
+    );
+    const { getLandingSelection } = loadReader({
+      answer: ({ variables }) =>
+        variables.candidates
+          ? candidatesAnswer(rows)
+          : {
+              picked: {
+                data: pickedIds(variables.picked).map((id) => card(id))
+              }
+            }
+    });
+    await getLandingSelection("uk", landingOf("hookah", "kyiv"));
+  };
+  await read(CANDIDATE_LIMIT - 1);
+  assert.equal(warnings.mock.callCount(), 0);
+  await read(CANDIDATE_LIMIT);
+  assert.equal(warnings.mock.callCount(), 1);
+  assert.match(
+    String(warnings.mock.calls[0].arguments[0]),
+    new RegExp(`hookah/kyiv reached the read limit of ${CANDIDATE_LIMIT}`)
+  );
+});
+
 test("a rejected candidates read lists a rule page as empty, and other failures fail the render", async (t) => {
   const warnings = t.mock.method(console, "warn", () => {});
   const landing = landingOf("hookah", "odesa");
@@ -833,7 +886,10 @@ test("the card queries are only read on the server and the candidates read only 
   const variables = queries.landingCandidatesVariables(
     landingSelectionFilters(landingOf("hookah", "kyiv")).candidates
   );
-  assert.ok(findAllowedGraphqlOperation(candidates, variables));
+  assert.equal(
+    findAllowedGraphqlOperation(candidates, variables)?.automationOnly,
+    true
+  );
   for (const changed of [
     { ...variables, primary: "ru" },
     { ...variables, candidates: { category: { name: { eq: "hookah" } } } },
@@ -841,6 +897,53 @@ test("the card queries are only read on the server and the candidates read only 
     {}
   ])
     assert.equal(findAllowedGraphqlOperation(candidates, changed), null);
+});
+
+test("the public endpoint answers the candidates read only to the project's automation secret", async (t) => {
+  const previous = process.env.VERCEL_AUTOMATION_BYPASS_SECRET;
+  t.after(() => {
+    if (previous === undefined)
+      delete process.env.VERCEL_AUTOMATION_BYPASS_SECRET;
+    else process.env.VERCEL_AUTOMATION_BYPASS_SECRET = previous;
+  });
+  const upstream = [];
+  const { POST } = createLoader({
+    "@/lib/catalogTransport": {
+      CATALOG_GRAPHQL_PATH: "/graphql?storefront=catalog",
+      fetchCatalog: async (url) => {
+        upstream.push(url);
+        return new Response('{"data":{}}', { status: 200 });
+      }
+    },
+    "@/utils/helpers/getClientIp": { getClientIp: () => "127.0.0.1" }
+  })(resolve(src, "app/api/graphql/route.ts"));
+  const queries = createLoader({})(resolve(src, "query/landingSelection.ts"));
+  const body = JSON.stringify({
+    query: print(queries.GET_LANDING_CANDIDATES_QUERY),
+    variables: queries.landingCandidatesVariables(
+      landingSelectionFilters(landingOf("hookah", "kyiv")).candidates
+    )
+  });
+  const post = async (headers = {}) =>
+    (
+      await POST(
+        new NextRequest("http://localhost/api/graphql", {
+          method: "POST",
+          body,
+          headers
+        })
+      )
+    ).status;
+  const BYPASS = "x-vercel-protection-bypass";
+  delete process.env.VERCEL_AUTOMATION_BYPASS_SECRET;
+  assert.equal(await post({ [BYPASS]: "anything" }), 403);
+  process.env.VERCEL_AUTOMATION_BYPASS_SECRET = "s3cret-value";
+  assert.equal(await post(), 403);
+  assert.equal(await post({ [BYPASS]: "s3cret-valuX" }), 403);
+  assert.equal(await post({ [BYPASS]: "s3cret" }), 403);
+  assert.equal(upstream.length, 0);
+  assert.equal(await post({ [BYPASS]: "s3cret-value" }), 200);
+  assert.equal(upstream.length, 1);
 });
 
 // Pages

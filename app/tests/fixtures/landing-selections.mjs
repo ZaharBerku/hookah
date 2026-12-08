@@ -2,8 +2,8 @@
 //   node tests/fixtures/landing-selections.mjs [origin]                  record everything
 //   node tests/fixtures/landing-selections.mjs --city swipe/poltava ...  record these cities' fill-ups or rule
 //   node tests/fixtures/landing-selections.mjs --check [origin]          check the live catalog, write nothing
-// A rule's candidates read is allowed only on a deployment of the same code; for a protected preview
-// set VERCEL_AUTOMATION_BYPASS_SECRET.
+// A rule's candidates read is answered only by a deployment of the same code and only with the
+// project's VERCEL_AUTOMATION_BYPASS_SECRET set here, which also opens a protected preview.
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { resolve } from "node:path";
 
@@ -60,7 +60,7 @@ const run = async (query, variables, attempt = 0) => {
   });
   if (response.status === 403) {
     throw new Error(
-      `${origin} does not allow this read; check against a deployment of this code`
+      `${origin} does not allow this read; check against a deployment of this code with VERCEL_AUTOMATION_BYPASS_SECRET set`
     );
   }
   if (response.status === 503 && attempt < BUSY_WAITS_MS.length) {

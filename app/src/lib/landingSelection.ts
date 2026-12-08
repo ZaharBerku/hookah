@@ -1,4 +1,5 @@
 import {
+  CANDIDATE_LIMIT,
   GET_LANDING_CANDIDATES_QUERY,
   GET_LANDING_FILL_QUERY,
   GET_LANDING_PICKS_QUERY,
@@ -145,12 +146,17 @@ const ruledSelection = async (
     );
     return EMPTY;
   }
+  const primary = (candidates?.primary?.data ?? []) as CandidateProduct[];
+  const secondary = (candidates?.secondary?.data ?? []) as CandidateProduct[];
+  if (Math.max(primary.length, secondary.length) >= CANDIDATE_LIMIT) {
+    console.warn(
+      `The candidates of ${landingPath(landing)} reached the read limit of ${CANDIDATE_LIMIT}; the least liked are left out`
+    );
+  }
   const groups = ruleSelection(
     landing.selection!.rule!,
-    (candidates?.primary?.data ?? []) as CandidateProduct[],
-    ((candidates?.secondary?.data ?? []) as CandidateProduct[]).map(
-      ({ attributes }) => attributes.odId
-    )
+    primary,
+    secondary.map(({ attributes }) => attributes.odId)
   );
   const ids = [...groups.assembled, ...groups.shafts];
   if (!ids.length) return EMPTY;
@@ -226,7 +232,6 @@ export const getLandingSelection = async (
 ): Promise<unknown[]> =>
   (await selectionOf(locale, landing, searchParams)).products;
 
-// Hookahs sold whole, then shafts; a selection without a rule has no shafts.
 export const getLandingSelectionGroups = async (
   locale: "uk" | "ru",
   landing: CatalogLanding,

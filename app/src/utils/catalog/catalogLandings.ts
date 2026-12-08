@@ -50,7 +50,6 @@ export interface LandingSection {
   extra?: readonly { slug: string; filter: LandingFilter }[];
   // One text template for every city page; the city entry then holds only the city's name forms.
   cityTemplate?: string;
-  // Cities the delivery page names for courier delivery.
   courierCities?: readonly CitySlug[];
   // A city page links this section's page of the same city while that page is indexable.
   sisterSection?: string;
@@ -99,6 +98,7 @@ export const LANDING_SECTIONS = {
     ),
     excludedBrands: EXCLUDED_HOOKAH_BRANDS,
     cities: CITY_SLUGS,
+    indexable: CITY_SLUGS,
     cityTemplate: "Hookah.CityPage",
     courierCities: [
       "kyiv",

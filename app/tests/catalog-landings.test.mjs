@@ -44,16 +44,20 @@ const withBongCities = (code, options) =>
     options
   );
 
-const withSwipeIndexable = (cities) => (code, options) =>
+const withIndexable = (path, cities) => (code, options) =>
   runInThisContext(
     options.filename.endsWith(`${sep}catalogLandings.ts`)
       ? code.replace(
-          /indexable: (exports\.)?CITY_SLUGS\b/,
-          `indexable: ${JSON.stringify(cities)}`
+          new RegExp(
+            `(path: "${path}",[\\s\\S]*?indexable: )(exports\\.)?CITY_SLUGS\\b`
+          ),
+          `$1${JSON.stringify(cities)}`
         )
       : code,
     options
   );
+const withSwipeIndexable = (cities) => withIndexable("tobacco/swipe", cities);
+const withHookahIndexable = (cities) => withIndexable("hookah", cities);
 
 const cityTexts = (city, prefix) => ({
   name: `${prefix} ${city}`,
@@ -578,6 +582,51 @@ for (const locale of LOCALES) {
       .catalogLandingRoute("hookah", "lviv")
       .generateMetadata(request(locale));
     assert.equal(hookah.robots, undefined);
+  });
+
+  test(`a hookah city left out of its indexable list renders noindex, follow and leaves the others open in ${locale}`, async (t) => {
+    withBase(t);
+    const open = [
+      "kyiv",
+      "kharkiv",
+      "lviv",
+      "odesa",
+      "dnipro",
+      "zaporizhzhia",
+      "vinnytsia",
+      "poltava"
+    ];
+    const closed = loadLanding({
+      answer: strapi({ total: 60 }),
+      transform: withHookahIndexable(open)
+    });
+    const closedRegistry = createLoader(
+      {},
+      withHookahIndexable(open)
+    )(resolve(src, LANDINGS_MODULE));
+    assert.deepEqual(
+      [...closedRegistry.indexableLandingCities("hookah")],
+      open
+    );
+    assert.deepEqual(
+      [...closedRegistry.indexableLandingCities("swipe")],
+      [...CITY_SLUGS]
+    );
+    for (const slug of CITY_SLUGS) {
+      const metadata = await closed
+        .catalogLandingRoute("hookah", slug)
+        .generateMetadata(request(locale));
+      assert.deepEqual(
+        metadata.robots,
+        open.includes(slug) ? undefined : { index: false, follow: true },
+        slug
+      );
+      assert.deepEqual(
+        metadata.alternates,
+        alternates(locale, `hookah/${slug}`),
+        slug
+      );
+    }
   });
 
   test(`a section without city texts or config has no city landing in ${locale}`, async () => {

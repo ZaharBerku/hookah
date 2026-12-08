@@ -52,7 +52,7 @@ const hasValidSort = (variables: Variables) =>
 
 const validateProducts = (variables: Variables) => hasValidSort(variables);
 
-// Only the reads city pages make, so the selection can be checked against the live catalog.
+// Only the reads city pages make; the fixture check replays them against a deployment.
 const CANDIDATE_READS = new Set(
   CATALOG_LANDINGS.flatMap((landing) => {
     const candidates = landingSelectionFilters(landing)?.candidates;
@@ -83,6 +83,7 @@ type AllowedOperation = {
   validate?: (variables: Variables) => boolean;
   checkoutRead?: (variables: unknown) => boolean;
   rateLimited?: boolean;
+  automationOnly?: boolean;
 };
 
 const ALLOWED_OPERATIONS: AllowedOperation[] = [
@@ -108,7 +109,11 @@ const ALLOWED_OPERATIONS: AllowedOperation[] = [
   { document: GET_ACCESSORY_BY_PRODUCT_OD_ID_QUERY },
   { document: GET_BONG_BY_PRODUCT_OD_ID_QUERY },
   { document: GET_HOOKAHS_BY_PRODUCT_OD_ID_QUERY },
-  { document: GET_LANDING_CANDIDATES_QUERY, validate: validateCandidates },
+  {
+    document: GET_LANDING_CANDIDATES_QUERY,
+    validate: validateCandidates,
+    automationOnly: true
+  },
   {
     document: CHECK_PROMOCODE,
     checkoutRead: (variables) =>

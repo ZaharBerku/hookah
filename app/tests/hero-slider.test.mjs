@@ -109,7 +109,7 @@ for (const locale of ["uk", "ru"]) {
       categories.map((category) => `/${locale}/${category}`)
     );
     context.window = Object.assign(new EventTarget(), {
-      location: new URL(`https://example.test/${locale}`)
+      location: new URL(`https://hookahstore.com.ua/${locale}`)
     });
     const events = () =>
       Array.from(context.window.dataLayer ?? [], (args) =>

@@ -34,10 +34,11 @@ const openTab = ({
   shared = origin(),
   env = {},
   blockedStorage = false,
-  ssr = false
+  ssr = false,
+  host = "hookahstore.com.ua"
 } = {}) => {
   const win = Object.assign(new EventTarget(), {
-    location: new URL("https://example.test/uk"),
+    location: new URL(`https://${host}/uk`),
     setTimeout,
     clearTimeout
   });
@@ -114,6 +115,14 @@ const openTab = ({
         react.createElement(GoogleAnalytics)
       );
       for (const effect of effects.splice(0)) effect();
+    },
+    mountClarity() {
+      const { ClarityAnalytics } = load(
+        resolve(src, "componets/molecules/ClarityAnalytics/index.tsx")
+      );
+      appRequire("react-dom/server").renderToStaticMarkup(
+        react.createElement(ClarityAnalytics)
+      );
     }
   };
 };
@@ -362,10 +371,17 @@ test("part list events share the commerce destination and preserve the SKU and l
   ];
   tab.trackPartList("view_item_list", items);
   tab.trackPartList("select_item", [items[1]]);
-  for (const [event, expected] of [["view_item_list", items], ["select_item", [items[1]]]]) {
-    assert.deepEqual(tab.events(event), [{
-      item_list_id: "compatible_parts", items: expected, send_to: id
-    }]);
+  for (const [event, expected] of [
+    ["view_item_list", items],
+    ["select_item", [items[1]]]
+  ]) {
+    assert.deepEqual(tab.events(event), [
+      {
+        item_list_id: "compatible_parts",
+        items: expected,
+        send_to: id
+      }
+    ]);
   }
 });
 
@@ -373,9 +389,13 @@ test("part list events carry a custom list name when one is given", () => {
   const tab = openTab();
   const items = [{ item_id: "706-swipe", item_name: "Swipe", index: 0 }];
   tab.trackPartList("view_item_list", items, "companions_pdp");
-  assert.deepEqual(tab.events("view_item_list"), [{
-    item_list_id: "companions_pdp", items, send_to: id
-  }]);
+  assert.deepEqual(tab.events("view_item_list"), [
+    {
+      item_list_id: "companions_pdp",
+      items,
+      send_to: id
+    }
+  ]);
 });
 
 test("part impressions use the visible space between the product bars", () => {
@@ -384,33 +404,50 @@ test("part impressions use the visible space between the product bars", () => {
   const row = {};
   const bars = {
     "[data-store-header]": { getBoundingClientRect: () => ({ height: 81 }) },
-    "[data-product-actions]": { getBoundingClientRect: () => ({ height: barHeight }) }
+    "[data-product-actions]": {
+      getBoundingClientRect: () => ({ height: barHeight })
+    }
   };
   const document = Object.assign(new EventTarget(), {
-    querySelector: selector => bars[selector] ?? null
+    querySelector: (selector) => bars[selector] ?? null
   });
   let observer;
   class IntersectionObserver {
     constructor(callback, { rootMargin }) {
       const [top, , bottom] = rootMargin.split(" ").map(parseFloat);
       this.sample = () => {
-        const height = Math.min(844 + bottom, rowTop + 60) - Math.max(-top, rowTop);
+        const height =
+          Math.min(844 + bottom, rowTop + 60) - Math.max(-top, rowTop);
         callback([{ intersectionRatio: Math.max(0, height) / 60 }], this);
       };
       observer = this;
     }
-    observe(target) { assert.equal(target, row); }
+    observe(target) {
+      assert.equal(target, row);
+    }
     disconnect() {}
   }
   let reflow;
   class ResizeObserver {
-    constructor(callback) { reflow = callback; }
+    constructor(callback) {
+      reflow = callback;
+    }
     observe() {}
     disconnect() {}
   }
-  const context = createContext({ document, window: new EventTarget(), IntersectionObserver, ResizeObserver, AbortController });
-  const load = createLoader({}, (code, options) => runInContext(code, context, options));
-  const { observePartRows } = load(resolve(src, "componets/organisms/CompatibleParts/observePartRows.ts"));
+  const context = createContext({
+    document,
+    window: new EventTarget(),
+    IntersectionObserver,
+    ResizeObserver,
+    AbortController
+  });
+  const load = createLoader({}, (code, options) =>
+    runInContext(code, context, options)
+  );
+  const { observePartRows } = load(
+    resolve(src, "componets/organisms/CompatibleParts/observePartRows.ts")
+  );
   let impressions = 0;
   const stop = observePartRows({ children: [row] }, () => impressions++);
   observer.sample();
@@ -431,4 +468,105 @@ test("part impressions use the visible space between the product bars", () => {
   observer.sample();
   assert.equal(impressions, 1, "one pixel of the first row is exposed");
   stop();
+});
+
+test("the production host guard accepts only the storefront domains outside Vercel previews", () => {
+  const context = createContext({ process: { env: {} } });
+  const load = createLoader({}, (source, options) =>
+    runInContext(source, context, options)
+  );
+  const { isProductionHost } = load(resolve(src, "lib/googleTag.ts"));
+  for (const [hostname, vercelEnv, expected] of [
+    ["hookahstore.com.ua", undefined, true],
+    ["www.hookahstore.com.ua", undefined, true],
+    ["HookahStore.com.ua.", undefined, true],
+    ["hookahstore.com.ua", "production", true],
+    ["hookahstore.com.ua", "preview", false],
+    ["hookahstore.com.ua", "development", false],
+    ["hookah-git-feature-team.vercel.app", "preview", false],
+    ["hookah-abc123-team.vercel.app", "production", false],
+    ["localhost", undefined, false],
+    ["127.0.0.1", undefined, false],
+    ["hookahstore.com.ua.evil.test", undefined, false],
+    ["shop.hookahstore.com.ua", undefined, false]
+  ]) {
+    assert.equal(
+      isProductionHost(hostname, vercelEnv),
+      expected,
+      `${hostname} (${vercelEnv})`
+    );
+  }
+});
+
+test("previews, localhost and deployment URLs never load the tag or queue events", () => {
+  for (const options of [
+    { host: "localhost" },
+    { host: "hookah-git-feature-team.vercel.app" },
+    { host: "hookah-abc123-team.vercel.app" },
+    { env: { NEXT_PUBLIC_VERCEL_ENV: "preview" } }
+  ]) {
+    const tab = openTab(options);
+    tab.mountTag();
+    tab.trackPromotionClick("home_tobacco");
+    tab.trackSearch("blueberry");
+    tab.trackCommerceEvent("purchase", receipt);
+    assert.deepEqual(tab.scripts, [], JSON.stringify(options));
+    assert.equal(tab.win.dataLayer, undefined, JSON.stringify(options));
+  }
+  const live = openTab({
+    host: "www.hookahstore.com.ua",
+    env: { NEXT_PUBLIC_VERCEL_ENV: "production" }
+  });
+  live.mountTag();
+  live.trackCommerceEvent("purchase", receipt);
+  assert.equal(live.scripts.length, 1);
+  assert.equal(live.events("purchase").length, 1);
+});
+
+test("Clarity loads only on the production storefront host", () => {
+  for (const options of [
+    { host: "localhost" },
+    { host: "hookah-git-feature-team.vercel.app" },
+    { host: "hookah-abc123-team.vercel.app" },
+    { env: { NEXT_PUBLIC_VERCEL_ENV: "preview" } },
+    { ssr: true }
+  ]) {
+    const tab = openTab(options);
+    tab.mountClarity();
+    assert.deepEqual(tab.scripts, [], JSON.stringify(options));
+  }
+  const live = openTab({
+    host: "www.hookahstore.com.ua",
+    env: {
+      NEXT_PUBLIC_VERCEL_ENV: "production",
+      NEXT_PUBLIC_CLARITY_ID: "clarity-test"
+    }
+  });
+  live.mountClarity();
+  assert.deepEqual(
+    live.scripts.map(({ id }) => id),
+    ["clarity-script"]
+  );
+  assert.match(live.scripts[0].children, /"clarity-test"/);
+});
+
+test("view_item keeps brand, category and variant and drops unknown fields", () => {
+  const tab = openTab();
+  const item = {
+    item_id: "303-alpha-black",
+    item_name: "Alpha X",
+    item_brand: "Alpha Hookah",
+    item_category: "hookah",
+    item_variant: "Black",
+    price: 8550,
+    quantity: 1
+  };
+  tab.trackCommerceEvent("view_item", {
+    currency: "UAH",
+    value: 8550,
+    items: [{ ...item, numberOf: 2 }]
+  });
+  assert.deepEqual(tab.events("view_item"), [
+    { currency: "UAH", value: 8550, items: [item], send_to: id }
+  ]);
 });

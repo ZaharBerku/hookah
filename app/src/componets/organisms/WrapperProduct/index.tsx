@@ -7,7 +7,9 @@ import {
   WrapperInfoProduct
 } from "@/componets/organisms";
 import { useTranslations } from "next-intl";
-import { FC, PropsWithChildren, ReactNode } from "react";
+import { FC, PropsWithChildren, ReactNode, useEffect, useRef } from "react";
+
+import { trackProductView } from "@/lib/cartAnalytics";
 
 interface WrapperProductProps extends PropsWithChildren {
   compatibleParts?: ReactNode;
@@ -22,6 +24,12 @@ const WrapperProduct: FC<WrapperProductProps> = ({
 }) => {
   const { attributes, id } = data || {};
   const t = useTranslations("Product");
+  const viewed = useRef<string>();
+  useEffect(() => {
+    if (viewed.current === attributes?.compositeId) return;
+    viewed.current = attributes?.compositeId;
+    trackProductView(attributes);
+  }, [attributes]);
   return (
     <div className="flex flex-col gap-16">
       {children}

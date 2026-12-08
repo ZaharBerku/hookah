@@ -1,10 +1,11 @@
 import cx from "clsx";
-import Link from "next/link";
+import { useLocale } from "next-intl";
 import { FC } from "react";
 
 import logoWithNameBlack from "@/assets/logo-with-name-black.svg?url";
 import logoWithName from "@/assets/logo-with-name.svg?url";
 import logo from "@/assets/logo.svg?url";
+import Link from "@/utils/navigation/link";
 
 const BLANK_IMAGE =
   "data:image/gif;base64,R0lGODlhAQABAAAAACH5BAEKAAEALAAAAAABAAEAAAICTAEAOw==";
@@ -29,6 +30,7 @@ interface LogoProps {
 }
 
 const Logo: FC<LogoProps> = ({ type = "LogoWithNameIcon", media, classes }) => {
+  const locale = useLocale();
   const entry = IMAGES[type];
   const img = (
     // eslint-disable-next-line @next/next/no-img-element
@@ -43,7 +45,7 @@ const Logo: FC<LogoProps> = ({ type = "LogoWithNameIcon", media, classes }) => {
     />
   );
   return (
-    <Link className={classes?.link} href={"/"}>
+    <Link className={classes?.link} href={`/${locale}`}>
       {media ? (
         <picture>
           <source media={media} srcSet={entry.image.src} />

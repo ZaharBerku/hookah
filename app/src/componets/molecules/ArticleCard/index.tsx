@@ -1,8 +1,8 @@
 import Image from "next/image";
-import Link from "next/link";
 
 import { formatArticleDate } from "@/utils/helpers/formatArticleDate";
 import { replaceS3WithCDN } from "@/utils/helpers/replaceS3WithCDN";
+import Link from "@/utils/navigation/link";
 import type {
   ArticleCard as ArticleCardData,
   ArticleLocale

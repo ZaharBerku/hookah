@@ -11,6 +11,7 @@ const companion = (compositeId, overrides = {}) => ({
   compositeId,
   href: `/uk/accessories/brand/${compositeId}`,
   name: `Item ${compositeId}`,
+  category: "accessory",
   imageUrl: null,
   price: 100,
   discount: null,
@@ -19,7 +20,7 @@ const companion = (compositeId, overrides = {}) => ({
 
 const items = [
   companion("10-tongs"),
-  companion("20-coal", { name: "Вугілля", discount: 10 }),
+  companion("20-coal", { name: "Вугілля", category: "coal", discount: 10 }),
   companion("30-swipe"),
   companion("40-bowl"),
   companion("50-hose")
@@ -240,6 +241,7 @@ test("adding removes the card", async () => {
     {
       item_id: "20-coal",
       item_name: "Вугілля",
+      item_category: "coal",
       price: 90,
       quantity: 1,
       index: 1

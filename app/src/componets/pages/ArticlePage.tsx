@@ -3,11 +3,11 @@ import { Breadcrumb } from "@/componets/molecules/Breadcrumb";
 import { ProductList } from "@/componets/organisms/ProductList";
 import { getTranslations } from "next-intl/server";
 import Image from "next/image";
-import Link from "next/link";
 
 import { formatArticleDate } from "@/utils/helpers/formatArticleDate";
 import { replaceS3WithCDN } from "@/utils/helpers/replaceS3WithCDN";
 import { articleMarkdownToHtml } from "@/utils/markdown";
+import Link from "@/utils/navigation/link";
 import { articleBrandLinks } from "@/utils/seo/articleBrandLinks";
 import { getBreadcrumbProps } from "@/utils/seo/breadcrumbs";
 import type {

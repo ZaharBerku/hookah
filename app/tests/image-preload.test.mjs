@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { readFileSync, readdirSync } from "node:fs";
 import { resolve } from "node:path";
 import { test } from "node:test";
 
@@ -23,7 +24,13 @@ const load = createLoader({
     __esModule: true,
     default: () => [() => {}, undefined]
   },
-  "@/componets/atoms": { Icon: () => null },
+  "@/componets/atoms": {
+    Icon: () => null,
+    get PreloadCmsImage() {
+      return load(resolve(src, "componets/atoms/PreloadCmsImage/index.tsx"))
+        .PreloadCmsImage;
+    }
+  },
   "@/componets/atoms/Icon": { Icon: () => null },
   "next-intl": { useTranslations: () => (key) => key },
   "@/componets/molecules": { PaginationButton: () => null },
@@ -179,4 +186,19 @@ test("the rest of the first row loads eagerly, and later cards lazily", () => {
   const later = article(3);
   assert.deepEqual(preloads(later), []);
   assert.equal(attr(tags(later, "img")[0], "loading"), "lazy");
+});
+
+test("only client components call the image preload", () => {
+  const files = readdirSync(src, { recursive: true }).filter((file) =>
+    /\.(ts|tsx)$/.test(file)
+  );
+  const serverCallers = files.filter((file) => {
+    const text = readFileSync(resolve(src, file), "utf8");
+    return (
+      /\bpreloadCmsImage\b|ReactDOM\.preload|\bpreload\(/.test(text) &&
+      !file.endsWith("preloadCmsImage.ts") &&
+      !/^["']use client["']/.test(text.trimStart())
+    );
+  });
+  assert.deepEqual(serverCallers, []);
 });

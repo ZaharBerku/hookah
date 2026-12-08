@@ -1,8 +1,8 @@
+import { PreloadCmsImage } from "@/componets/atoms/PreloadCmsImage";
 import Link from "next/link";
 
 import { cmsImageSources } from "@/utils/helpers/cmsImage";
 import { formatArticleDate } from "@/utils/helpers/formatArticleDate";
-import { preloadCmsImage } from "@/utils/helpers/preloadCmsImage";
 import { IMAGE_SIZES } from "@/utils/imageSizes";
 import type {
   ArticleCard as ArticleCardData,
@@ -35,10 +35,10 @@ export function ArticleCard({
   const coverImage = article.cover?.data?.attributes;
   const cover = coverImage ? cmsImageSources(coverImage) : null;
   const high = priority === "high";
-  if (cover && high) preloadCmsImage(cover, CARD_SIZES);
 
   return (
     <article className="flex flex-col gap-3">
+      {cover && high && <PreloadCmsImage sources={cover} sizes={CARD_SIZES} />}
       <Link
         href={`/${locale}/blog/${article.slug}`}
         className="group flex flex-col gap-3"

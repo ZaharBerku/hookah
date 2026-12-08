@@ -1,3 +1,4 @@
+import { PreloadCmsImage } from "@/componets/atoms/PreloadCmsImage";
 import { ArticleCard } from "@/componets/molecules/ArticleCard";
 import { Breadcrumb } from "@/componets/molecules/Breadcrumb";
 import { ProductList } from "@/componets/organisms/ProductList";
@@ -6,7 +7,6 @@ import Link from "next/link";
 
 import { cmsImageSources } from "@/utils/helpers/cmsImage";
 import { formatArticleDate } from "@/utils/helpers/formatArticleDate";
-import { preloadCmsImage } from "@/utils/helpers/preloadCmsImage";
 import { IMAGE_SIZES } from "@/utils/imageSizes";
 import { articleMarkdownToHtml } from "@/utils/markdown";
 import { articleBrandLinks } from "@/utils/seo/articleBrandLinks";
@@ -33,7 +33,6 @@ export async function ArticlePage({
   const t = await getTranslations({ locale, namespace: "Blog" });
   const cover = article.cover?.data?.attributes;
   const coverSources = cover ? cmsImageSources(cover) : null;
-  if (coverSources) preloadCmsImage(coverSources, COVER_SIZES);
   const brands = articleBrandLinks(
     locale,
     article.category,
@@ -66,6 +65,9 @@ export async function ArticlePage({
             </p>
           )}
         </header>
+        {coverSources && (
+          <PreloadCmsImage sources={coverSources} sizes={COVER_SIZES} />
+        )}
         {coverSources && (
           <picture>
             {coverSources.sources.map(({ type, srcSet }) => (

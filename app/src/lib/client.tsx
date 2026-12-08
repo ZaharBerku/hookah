@@ -15,7 +15,7 @@ import { CATALOG_GRAPHQL_PATH, fetchCatalog } from "@/lib/catalogTransport";
 import { PUBLIC_GRAPHQL_PATH } from "@/lib/publicGraphql";
 import { compactImages } from "@/utils/helpers/cmsImage";
 
-function makeServerLink() {
+export function makeServerLink() {
   const STRAPI_URL = process.env.STRAPI_URL || "http://127.0.0.1:1337";
   const httpLink = ApolloLink.split(
     ({ query }) => getOperationAST(query)?.operation !== "mutation",

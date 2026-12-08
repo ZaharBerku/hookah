@@ -336,6 +336,22 @@ test("server reads keep only the stored-file fields the image helpers read", asy
   assert.deepEqual(formatsOf(await read), compactFormats);
 });
 
+test("server-rendered client components get the same trimmed stored files", async (t) => {
+  const origin = await fixture(t);
+  const { execute } = appRequire("@apollo/client");
+  const { makeServerLink } = frontend()(join(src, "lib/client.tsx"));
+  const result = new Promise((resolve, reject) =>
+    execute(makeServerLink(), { query: QUERY, variables }).subscribe({
+      next: resolve,
+      error: reject
+    })
+  );
+  const call = await origin.arrival(0);
+  assert.equal(call.url, "/graphql?storefront=catalog");
+  call.finish(productWithImage);
+  assert.deepEqual(formatsOf((await result).data), compactFormats);
+});
+
 test("the browser proxy sends stored files without Strapi's bookkeeping fields", async (t) => {
   const origin = await fixture(t);
   const load = frontend();

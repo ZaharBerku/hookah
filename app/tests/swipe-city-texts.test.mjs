@@ -410,13 +410,20 @@ for (const locale of LOCALES) {
     assert.equal(new Set(headings).size, headings.length);
   });
 
-  test(`the Swipe brand page city text links the delivery page in ${locale}`, () => {
+  test(`the Swipe brand page city text links the delivery page and holds one city list in ${locale}`, () => {
     assert.equal(typeof swipe.crumb, "string");
-    assert.equal(typeof swipe.Links.label, "string");
-    const links = swipe.Links.sections.flatMap(({ paragraphs }) =>
-      paragraphs.flatMap((text) => hrefs(text, locale))
+    assert.equal(swipe.Links.label, undefined);
+    const paragraphs = swipe.Links.sections.flatMap(
+      ({ paragraphs }) => paragraphs
     );
-    assert.deepEqual(links, [`/${locale}/delivery-payment`]);
+    assert.deepEqual(
+      paragraphs.flatMap((text) => hrefs(text, locale)),
+      [`/${locale}/delivery-payment`]
+    );
+    assert.equal(
+      paragraphs.filter((text) => text.includes("{citiesOf}")).length,
+      1
+    );
   });
 }
 

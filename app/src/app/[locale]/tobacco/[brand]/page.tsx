@@ -1,5 +1,4 @@
 import { Breadcrumb } from "@/componets/molecules/Breadcrumb";
-import { CityLinks } from "@/componets/molecules/CityLinks";
 import { Head } from "@/componets/molecules/Head";
 import { SectionFAQ } from "@/componets/organisms/SectionFAQ";
 import { SectionText } from "@/componets/organisms/SectionText";
@@ -9,7 +8,7 @@ import { getTranslations } from "next-intl/server";
 import { notFound } from "next/navigation";
 
 import { getBrandTexts } from "@/lib/brandTexts";
-import { listingCityLinks } from "@/lib/landingCityLinks";
+import { listingCityTexts } from "@/lib/landingCityLinks";
 import { listPageText } from "@/lib/listPageText";
 import { getListingRobots } from "@/lib/listingRobots";
 import {
@@ -60,7 +59,7 @@ export default async function Brand({
     `Tobacco.Brands.${params.brand}`,
     brandName
   );
-  const cityLinks = await listingCityLinks(locale, {
+  const citySections = await listingCityTexts(locale, {
     category: Category.TOBACCO,
     brandSlug: params.brand
   });
@@ -97,11 +96,7 @@ export default async function Brand({
         category={Category.TOBACCO}
         defaultPageFilter="/tobacco/*"
       />
-      {cityLinks && (
-        <SectionText sections={cityLinks.sections} locale={locale}>
-          <CityLinks label={cityLinks.label} links={cityLinks.links} />
-        </SectionText>
-      )}
+      {citySections && <SectionText sections={citySections} locale={locale} />}
       {brandTexts.hasFaq && (
         <SectionFAQ
           nameTranslations={`Tobacco.Brands.${params.brand}`}

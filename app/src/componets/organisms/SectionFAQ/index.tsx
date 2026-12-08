@@ -9,6 +9,7 @@ import Link from "@/utils/navigation/link";
 interface SectionFAQProps {
   nameTranslations: string;
   title?: string;
+  faq?: { title: string; subtitle: string }[];
   params: {
     locale: "uk" | "ru";
   };
@@ -17,6 +18,7 @@ interface SectionFAQProps {
 const SectionFAQ: FC<SectionFAQProps> = async ({
   nameTranslations,
   title,
+  faq,
   params
 }) => {
   const locale = getLocale(params);
@@ -33,46 +35,44 @@ const SectionFAQ: FC<SectionFAQProps> = async ({
         text={title ?? t("title")}
       />
       <div className="grid gap-4 grid-cols-1 md:grid-cols-2">
-        {t
-          .raw("faq")
-          ?.map(
-            (
-              { title, subtitle }: { title: string; subtitle: string },
-              index: number
-            ) => {
-              return (
-                <div className="flex gap-4 flex-col" key={index}>
-                  <Typography
-                    tag="h3"
-                    variant="h2"
-                    className="!text-base text-black font-bold"
+        {(faq ?? t.raw("faq"))?.map(
+          (
+            { title, subtitle }: { title: string; subtitle: string },
+            index: number
+          ) => {
+            return (
+              <div className="flex gap-4 flex-col" key={index}>
+                <Typography
+                  tag="h3"
+                  variant="h2"
+                  className="!text-base text-black font-bold"
+                >
+                  {title}
+                </Typography>
+                {parseFaqText(subtitle, locale).map((paragraph, index) => (
+                  <p
+                    key={index}
+                    className="text-black text-opacity-70 text-sm font-normal"
                   >
-                    {title}
-                  </Typography>
-                  {parseFaqText(subtitle, locale).map((paragraph, index) => (
-                    <p
-                      key={index}
-                      className="text-black text-opacity-70 text-sm font-normal"
-                    >
-                      {paragraph.map((part, partIndex) =>
-                        typeof part === "string" ? (
-                          part
-                        ) : (
-                          <Link
-                            key={partIndex}
-                            href={part.href}
-                            className="underline"
-                          >
-                            {part.text}
-                          </Link>
-                        )
-                      )}
-                    </p>
-                  ))}
-                </div>
-              );
-            }
-          )}
+                    {paragraph.map((part, partIndex) =>
+                      typeof part === "string" ? (
+                        part
+                      ) : (
+                        <Link
+                          key={partIndex}
+                          href={part.href}
+                          className="underline"
+                        >
+                          {part.text}
+                        </Link>
+                      )
+                    )}
+                  </p>
+                ))}
+              </div>
+            );
+          }
+        )}
       </div>
     </section>
   );

@@ -82,6 +82,12 @@ const sectionTexts = (prefix, crumb) => ({
 });
 
 // Real messages plus landing texts for both new sections, so routing is checked apart from the copy.
+const markdownLinks = (text) =>
+  [...text.matchAll(/\[([^\]]+)\]\(([^)]+)\)/g)].map(([, name, href]) => [
+    href,
+    name
+  ]);
+
 const messagesWithTexts = Object.fromEntries(
   LOCALES.map((locale) => [
     locale,
@@ -239,7 +245,6 @@ const SectionFAQ = () => null;
 const SectionText = () => null;
 const ProductsPage = () => null;
 const BrandPage = () => null;
-const CityLinks = () => null;
 const LandingSelection = () => null;
 
 const connection = (total) => ({
@@ -321,7 +326,6 @@ const withBase = (t) => {
 const pageStubs = (messages, answer, calls) => ({
   "@/componets/molecules/Head": { Head },
   "@/componets/molecules/Breadcrumb": { Breadcrumb },
-  "@/componets/molecules/CityLinks": { CityLinks },
   "@/componets/organisms/LandingSelection": { LandingSelection },
   "@/componets/organisms/SectionFAQ": { SectionFAQ },
   "@/componets/organisms/SectionText": { SectionText },
@@ -637,7 +641,7 @@ const loadBrandPage = (messages, transform) =>
   )(resolve(src, "app/[locale]/tobacco/[brand]/page.tsx"));
 
 for (const locale of LOCALES) {
-  test(`the Swipe brand page links every Swipe city landing below its grid in ${locale}`, async () => {
+  test(`the Swipe brand page names every Swipe city inside its text below the grid in ${locale}`, async () => {
     const messages = messagesWithTexts[locale];
     const page = loadBrandPage(messagesWithTexts);
     const tree = await page.default({
@@ -651,20 +655,21 @@ for (const locale of LOCALES) {
     const text = find(tree, SectionText);
     assert.ok(order.indexOf(BrandPage) < order.indexOf(SectionText));
     assert.ok(order.indexOf(SectionText) < order.indexOf(SectionFAQ));
+    const [section] = text.props.sections;
+    const { sections } = messages.CityLandings.swipe.Links;
+    assert.equal(text.props.sections.length, 1);
+    assert.equal(text.props.children, undefined);
+    assert.equal(section.title, sections[0].title);
+    assert.equal(section.paragraphs.length, 1);
+    const [delivery, ...cityLinks] = markdownLinks(section.paragraphs[0]);
+    assert.equal(delivery[0], `/${locale}/delivery-payment`);
     assert.deepEqual(
-      text.props.sections,
-      messages.CityLandings.swipe.Links.sections
+      cityLinks,
+      CITY_SLUGS.map((city) => [
+        `/${locale}/tobacco/swipe/${city}`,
+        messages.CityLandings.swipe.Cities[city].of
+      ])
     );
-    const { props } = text.props.children;
-    assert.equal(props.label, messages.CityLandings.swipe.Links.label);
-    assert.deepEqual(
-      props.links,
-      CITY_SLUGS.map((city) => ({
-        href: `/${locale}/tobacco/swipe/${city}`,
-        name: messages.CityLandings.swipe.Cities[city].name
-      }))
-    );
-
     const other = await page.default({
       params: { locale, brand: "darkside" },
       searchParams: {}
@@ -675,44 +680,25 @@ for (const locale of LOCALES) {
       messagesWithTexts,
       withSwipeIndexable(["kyiv", "odesa"])
     ).default({ params: { locale, brand: "swipe" }, searchParams: {} });
-    assert.deepEqual(
-      find(closed, SectionText).props.children.props.links.map(
-        ({ href }) => href
+    const [closedParagraph] = find(closed, SectionText).props.sections[0]
+      .paragraphs;
+    const cities = messages.CityLandings.swipe.Cities;
+    assert.ok(
+      closedParagraph.includes(
+        `[${cities.kyiv.of}](/${locale}/tobacco/swipe/kyiv) ${messages.CityLandings.and} [${cities.odesa.of}](/${locale}/tobacco/swipe/odesa) `
       ),
-      [`/${locale}/tobacco/swipe/kyiv`, `/${locale}/tobacco/swipe/odesa`]
+      closedParagraph
+    );
+    assert.deepEqual(
+      markdownLinks(closedParagraph).map(([href]) => href),
+      [
+        `/${locale}/delivery-payment`,
+        `/${locale}/tobacco/swipe/kyiv`,
+        `/${locale}/tobacco/swipe/odesa`
+      ]
     );
   });
 }
-
-test("the city links render as plain links that do not prefetch the cached listings", () => {
-  const seen = [];
-  const { CityLinks: RealCityLinks } = createLoader({
-    "next/link": ({ href, prefetch, className, children }) => {
-      seen.push(prefetch);
-      return createElement("a", { href, className }, children);
-    }
-  })(resolve(src, "componets/molecules/CityLinks/index.tsx"));
-  const markup = renderToStaticMarkup(
-    createElement(RealCityLinks, {
-      label: "Cities",
-      links: [
-        { href: "/uk/tobacco/swipe/kyiv", name: "Київ" },
-        { href: "/uk/tobacco/swipe/lviv", name: "Львів" }
-      ]
-    })
-  );
-  assert.match(markup, /^<nav aria-label="Cities"/);
-  assert.deepEqual(
-    [...markup.matchAll(/<a href="([^"]+)"[^>]*>([^<]+)<\/a>/g)].map(
-      ([, href, name]) => [href, name]
-    ),
-    [
-      ["/uk/tobacco/swipe/kyiv", "Київ"],
-      ["/uk/tobacco/swipe/lviv", "Львів"]
-    ]
-  );
-  assert.deepEqual(seen, [false, false]);
-});
 
 test("clean Swipe city URLs are served from their static copy and list parameters move to them", async () => {
   const { AsyncLocalStorage } = await import("node:async_hooks");

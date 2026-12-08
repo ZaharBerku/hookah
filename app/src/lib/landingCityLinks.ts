@@ -6,18 +6,23 @@ import {
   getCatalogLandingMessages,
   indexableLandingCities,
   landingCityLinksTexts,
-  landingSectionOf,
-  landingSectionText
+  landingSectionOf
 } from "@/utils/catalog/catalogLandings";
+import {
+  CITY_FORMS,
+  type CityLists,
+  cityListMarkdown,
+  fillCityList
+} from "@/utils/catalog/cityListText";
 
-export async function landingCityLinks(
+const cityLinks = (
+  messages: unknown,
   locale: "uk" | "ru",
-  sectionKey: LandingSectionKey
-) {
-  const messages = await getMessages({ locale });
-  return indexableLandingCities(sectionKey).flatMap((slug) => {
-    const entry = getCatalogLandingMessages(messages, sectionKey, slug);
-    const name = entry?.name;
+  sectionKey: LandingSectionKey,
+  form: "to" | "of" = "to"
+) =>
+  indexableLandingCities(sectionKey).flatMap((slug) => {
+    const name = getCatalogLandingMessages(messages, sectionKey, slug)?.[form];
     return typeof name === "string"
       ? [
           {
@@ -27,38 +32,71 @@ export async function landingCityLinks(
         ]
       : [];
   });
+
+const conjunction = (messages: unknown) => {
+  const and = (messages as { CityLandings?: { and?: unknown } })?.CityLandings
+    ?.and;
+  return typeof and === "string" ? and : "";
+};
+
+export async function landingCityLists(
+  locale: "uk" | "ru",
+  sectionKey: LandingSectionKey
+): Promise<CityLists> {
+  const messages = await getMessages({ locale });
+  const and = conjunction(messages);
+  const list = (form: "to" | "of") =>
+    cityListMarkdown(cityLinks(messages, locale, sectionKey, form), and);
+  return {
+    cities: list(CITY_FORMS.cities),
+    citiesOf: list(CITY_FORMS.citiesOf)
+  };
 }
 
-export async function landingCityBlock(
+export async function landingCityFiller(
   locale: "uk" | "ru",
   sectionKey: LandingSectionKey
 ) {
-  const lead = landingSectionText(
-    await getMessages({ locale }),
-    sectionKey,
-    "cityLinksLead"
-  );
-  const links = await landingCityLinks(locale, sectionKey);
-  return lead && links.length
-    ? { id: `city-links-${sectionKey}`, lead, links }
-    : undefined;
+  const lists = await landingCityLists(locale, sectionKey);
+  return (text: string) => fillCityList(text, lists);
 }
 
-export async function listingCityLinks(
+export async function withLandingCityFaq(
+  locale: "uk" | "ru",
+  sectionKey: LandingSectionKey,
+  faq: { title: string; subtitle: string }[]
+) {
+  const fill = await landingCityFiller(locale, sectionKey);
+  return faq.map(({ title, subtitle }) => ({
+    title,
+    subtitle: fill(subtitle)
+  }));
+}
+
+export async function withLandingCitySections(
+  locale: "uk" | "ru",
+  sectionKey: LandingSectionKey,
+  sections: { title: string; paragraphs: string[] }[]
+) {
+  const fill = await landingCityFiller(locale, sectionKey);
+  return sections.map(({ title, paragraphs }) => ({
+    title,
+    paragraphs: paragraphs.map(fill)
+  }));
+}
+
+export async function listingCityTexts(
   locale: "uk" | "ru",
   listing: Parameters<typeof landingSectionOf>[0]
 ) {
   const sectionKey = landingSectionOf(listing);
   if (!sectionKey) return;
-  const texts = landingCityLinksTexts(
-    await getMessages({ locale }),
-    sectionKey
+  const messages = await getMessages({ locale });
+  const texts = landingCityLinksTexts(messages, sectionKey);
+  if (!texts || !cityLinks(messages, locale, sectionKey).length) return;
+  return withLandingCitySections(
+    locale,
+    sectionKey,
+    texts.sections as { title: string; paragraphs: string[] }[]
   );
-  const links = await landingCityLinks(locale, sectionKey);
-  if (!texts || !links.length) return;
-  return {
-    label: texts.label,
-    sections: texts.sections as { title: string; paragraphs: string[] }[],
-    links
-  };
 }

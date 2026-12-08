@@ -14,5 +14,6 @@ export const IMAGE_SIZES = {
     "(max-width: 607px) calc(33.33vw - 17px), (max-width: 767px) 186px, (max-width: 779px) 49px, 167px",
   articleCard:
     "(min-width: 1240px) 382px, (min-width: 1024px) calc(33.33vw - 32px), (min-width: 640px) calc(50vw - 32px), calc(100vw - 32px)",
-  articleCover: "(min-width: 800px) 768px, calc(100vw - 32px)"
+  articleCover: "(min-width: 800px) 768px, calc(100vw - 32px)",
+  cartItem: "(min-width: 768px) 128px, 64px"
 } as const;

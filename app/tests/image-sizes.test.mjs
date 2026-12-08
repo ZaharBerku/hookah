@@ -52,7 +52,8 @@ const MEASURED = {
   productRow: { 360: 156, 767: 198, 1440: 287 },
   galleryMain: { 360: 328, 768: 389.2, 780: 389.2, 1024: 389.2, 1440: 389.2 },
   galleryThumb: { 360: 102.7, 768: 48.9, 780: 166.8, 1024: 166.8, 1440: 166.8 },
-  articleCard: { 360: 328, 1440: 381.3 }
+  articleCard: { 360: 328, 1440: 381.3 },
+  cartItem: { 360: 64, 1440: 128 }
 };
 
 for (const [slot, widths] of Object.entries(MEASURED)) {

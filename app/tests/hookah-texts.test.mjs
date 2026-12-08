@@ -25,7 +25,7 @@ const { HOOKAH_LANDINGS } = load(
 );
 const { parseFaqText } = load(resolve(src, "utils/faqText.ts"));
 const SLUGS = HOOKAH_LANDINGS.map(({ slug }) => slug);
-const CITY_SLUGS = HOOKAH_LANDINGS.filter(({ group }) => group === "city").map(
+const CITY_SLUGS = HOOKAH_LANDINGS.filter(({ filter }) => filter === null).map(
   ({ slug }) => slug
 );
 

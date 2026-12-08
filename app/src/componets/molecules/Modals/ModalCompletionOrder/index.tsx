@@ -47,6 +47,7 @@ const ModalCompletionOrder: FC<ModalCompletionOrderProps> = ({
             unoptimized
             src={"/images/avatar-grass.webp"}
             alt=""
+            aria-hidden="true"
           />
         </div>
       </Modal.Header>

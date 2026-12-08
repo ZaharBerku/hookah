@@ -19,6 +19,7 @@ const ErrorPage = ({ title, homeLabel, homeHref }: ErrorPageProps) => {
           src={"/images/oops-grass-avatar.webp"}
           sizes="(max-width: 768px) 100vw, (max-width: 1200px) 50vw, 33vw"
           alt=""
+          aria-hidden="true"
         />
       </div>
       <Typography tag={"h1"}>{title}</Typography>

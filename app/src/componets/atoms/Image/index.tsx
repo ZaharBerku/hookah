@@ -1,46 +1,50 @@
 "use client";
 
 import clsx from "clsx";
+import { getImageProps } from "next/image";
 import { type FC, type ImgHTMLAttributes, useEffect, useRef } from "react";
 
 import { replaceS3WithCDN } from "@/utils/helpers/replaceS3WithCDN";
-import type { TFormatsObject } from "@/utils/types";
+import type { TFormatsObject, TFormatType } from "@/utils/types";
 
-const buildSrcSetForSmall = (
-  formats: TFormatsObject,
-  formatKey: "avif" | "webp" | "origin"
-) => {
-  const { small, thumbnail } = formats || {};
-  if (thumbnail && small) {
-    return Object.entries({ thumbnail, small })
-      .map(([_, formatSet]) => {
-        const format = formatSet[formatKey];
-        return format?.url && format.width
-          ? `${replaceS3WithCDN(format.url)} ${format.width}w`
-          : null;
-      })
-      .filter(Boolean)
-      .join(", ");
-  }
+type Variant = { url?: string; width?: number | null; mime?: string };
+type FormatKey = keyof TFormatsObject;
+
+// Strapi 5 stores one variant per breakpoint; older uploads nest variants by file type.
+const variantOf = (
+  formats: TFormatsObject | null | undefined,
+  key: FormatKey,
+  type: TFormatType
+): Variant | undefined => {
+  const entry = formats?.[key] as unknown as
+    | (Variant & Partial<Record<TFormatType, Variant>>)
+    | undefined;
+  if (!entry) return undefined;
+  if (entry[type]?.url) return entry[type];
+  return type === "origin" && typeof entry.url === "string" ? entry : undefined;
 };
 
-const buildSrcSetForBig = (
-  formats: TFormatsObject,
-  formatKey: "avif" | "webp" | "origin"
+const buildSrcSet = (
+  formats: TFormatsObject | null | undefined,
+  keys: FormatKey[],
+  type: TFormatType
 ) => {
-  const { medium } = formats || {};
-  if (medium) {
-    return Object.entries({ medium })
-      .map(([_, formatSet]) => {
-        const format = formatSet[formatKey];
-        return format?.url && format.width
-          ? `${format.url} ${format.width}w`
-          : null;
-      })
-      .filter(Boolean)
-      .join(", ");
-  }
+  const variants = keys.map((key) => variantOf(formats, key, type));
+  if (variants.some((variant) => !variant)) return undefined;
+  return variants
+    .map((variant) =>
+      variant?.url && variant.width
+        ? `${replaceS3WithCDN(variant.url)} ${variant.width}w`
+        : null
+    )
+    .filter(Boolean)
+    .join(", ");
 };
+
+// Resized PNG and GIF variants are often larger than the original, so these go through the image optimizer as WebP.
+const OPTIMIZED_TYPES = /\.(png|gif)(\?|$)/i;
+
+export const needsOptimizer = (src: string) => OPTIMIZED_TYPES.test(src);
 
 interface IImageProps {
   formats: TFormatsObject;
@@ -67,10 +71,14 @@ export const Image: FC<IImageProps> = ({
   loading = "lazy",
   fetchPriority
 }) => {
-  const func = isBig ? buildSrcSetForBig : buildSrcSetForSmall;
-  const avifSrcSet = func(formats, "avif");
-  const webpSrcSet = func(formats, "webp");
-  const originSrcSet = func(formats, "origin");
+  const keys: FormatKey[] = isBig ? ["medium"] : ["thumbnail", "small"];
+  const src = replaceS3WithCDN(fallbackSrc);
+  const optimize = needsOptimizer(src);
+  const avifSrcSet = optimize ? undefined : buildSrcSet(formats, keys, "avif");
+  const webpSrcSet = optimize ? undefined : buildSrcSet(formats, keys, "webp");
+  const originSrcSet = optimize
+    ? undefined
+    : buildSrcSet(formats, keys, "origin");
 
   const hasSources = avifSrcSet || webpSrcSet || originSrcSet;
 
@@ -86,8 +94,13 @@ export const Image: FC<IImageProps> = ({
     }
   }, [setIsLoaded]);
 
+  const optimized = optimize
+    ? getImageProps({ src, alt, fill: true, sizes }).props
+    : undefined;
+
   const imgProps: ImgHTMLAttributes<HTMLImageElement> = {
-    src: replaceS3WithCDN(fallbackSrc),
+    src: optimized?.src ?? src,
+    srcSet: optimized?.srcSet,
     sizes,
     alt,
     onLoad: handleLoad,

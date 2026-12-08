@@ -41,6 +41,8 @@ const nextConfig = {
     return config;
   },
   images: {
+    // CMS file names carry a content hash, so an optimized copy never goes stale.
+    minimumCacheTTL: 2678400,
     domains: [
       "strapi-hookah-images.s3.us-east-1.amazonaws.com",
       "d2l5za98n7intq.cloudfront.net"

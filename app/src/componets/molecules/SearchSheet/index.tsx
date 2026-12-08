@@ -158,9 +158,8 @@ const SearchSheet = () => {
                     >
                       {option.image && (
                         <Image
-                          unoptimized
                           src={option.image}
-                          alt=""
+                          alt={option.alt || option.label}
                           width={48}
                           height={48}
                           loading="lazy"

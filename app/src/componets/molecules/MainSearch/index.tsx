@@ -79,6 +79,7 @@ const MainSearch = () => {
           loading="lazy"
           decoding="async"
           alt=""
+          aria-hidden="true"
           className="absolute pointer-events-none z-50 w-12 h-12 hidden md:block -right-5 -top-5"
         />
         <Autocomplete

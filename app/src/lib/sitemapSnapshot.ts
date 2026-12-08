@@ -9,22 +9,54 @@ import {
   writeSitemapValue
 } from "./sitemapStorage";
 
-type Publication = { current: string; retired?: string; fallback?: string };
+type Publication = {
+  current: string;
+  seq?: number;
+  retired?: string;
+  fallback?: string;
+  fallbackSeq?: number;
+};
+
+const NEWEST = "newest";
 
 const readPublication = async (): Promise<Publication> => {
   const value = await readSitemapValue("publication");
   return value ? JSON.parse(value) : { current: "initial" };
 };
 
+// A generation superseded while it was being built is kept apart from the publication,
+// so it can replace an older fallback without racing invalidations for that key.
+const readNewest = async () => {
+  const value = await readSitemapValue(NEWEST);
+  const split = value?.indexOf(":") ?? -1;
+  if (!value || split < 1) return undefined;
+  return { seq: Number(value.slice(0, split)), value: value.slice(split + 1) };
+};
+
+const resolveFallback = async (state: Publication) => {
+  const newest = await readNewest();
+  return newest && newest.seq > (state.fallbackSeq ?? -1)
+    ? newest.value
+    : state.fallback;
+};
+
 export const invalidateSitemap = async () => {
   const state = await readPublication();
+  const seq = state.seq ?? 0;
   const complete = await readSitemapValue(state.current);
   // Rotate the generation only after capturing the last complete response.
   const fallback = complete ?? state.fallback;
+  const fallbackSeq = complete ? seq : state.fallbackSeq;
   const next = randomUUID();
   await writeSitemapValue(
     "publication",
-    JSON.stringify({ current: next, retired: state.current, fallback })
+    JSON.stringify({
+      current: next,
+      seq: seq + 1,
+      retired: state.current,
+      fallback,
+      fallbackSeq
+    })
   );
   const observed = await readPublication();
   if (observed.current === state.current)
@@ -44,6 +76,7 @@ const decode = (value: string): MetadataRoute.Sitemap =>
 
 const generateSnapshot = async (
   current: string,
+  seq: number,
   generate: () => Promise<MetadataRoute.Sitemap>
 ) => {
   const entries = await generate();
@@ -54,6 +87,12 @@ const generateSnapshot = async (
   if (existing) return decode(existing);
   await writeSitemapValue(current, packed);
   const state = await readPublication();
+  if (state.current !== current) {
+    const newest = await readNewest();
+    if (seq > Math.max(newest?.seq ?? -1, state.fallbackSeq ?? -1)) {
+      await writeSitemapValue(NEWEST, `${seq}:${packed}`);
+    }
+  }
   if (state.current !== current && state.retired !== current) {
     await deleteSitemapValue(current);
   } else if (!(await readSitemapValue(current))) {
@@ -65,9 +104,11 @@ const generateSnapshot = async (
 export const readSitemap = async (
   generate: () => Promise<MetadataRoute.Sitemap>
 ) => {
-  const { current, fallback } = await readPublication();
+  const state = await readPublication();
+  const { current } = state;
   const complete = await readSitemapValue(current);
   if (complete) return decode(complete);
+  const fallback = await resolveFallback(state);
   if (
     fallback &&
     lastFailure?.revision === current &&
@@ -76,8 +117,9 @@ export const readSitemap = async (
     return decode(fallback);
   }
 
-  if (inFlight?.revision !== current) {
-    const result = generateSnapshot(current, generate)
+  // One build per worker: builds for every rotation would pile up while the catalog keeps changing.
+  if (!inFlight) {
+    const result = generateSnapshot(current, state.seq ?? 0, generate)
       .catch((error) => {
         lastFailure = { revision: current, retryAt: Date.now() + 5000 };
         if (fallback) console.error("Sitemap refresh failed", error);

@@ -99,3 +99,90 @@ test("a first failure cannot create a sitemap and a later successful read can se
     a
   );
 });
+
+const holdable = () => {
+  let release;
+  const promise = new Promise((resolve) => {
+    release = resolve;
+  });
+  return { promise, release };
+};
+
+const pending = () => new Promise(() => {});
+
+test("a build superseded by later publications still replaces the older fallback", async (t) => {
+  const { start, settle } = await workers(t);
+  const a = entries("a"),
+    b = entries("b");
+  const writer = start();
+  assert.deepEqual(await writer.readSitemap(async () => a), a);
+
+  await writer.invalidateSitemap();
+  const build = holdable();
+  const worker = start();
+  assert.deepEqual(await worker.readSitemap(() => build.promise), a);
+  await writer.invalidateSitemap();
+  await writer.invalidateSitemap();
+  build.release(b);
+  await settle();
+
+  assert.deepEqual(await start().readSitemap(pending), b);
+  await writer.invalidateSitemap();
+  assert.deepEqual(await start().readSitemap(pending), b);
+});
+
+test("a slow superseded build never replaces a newer complete sitemap", async (t) => {
+  const { start, settle } = await workers(t);
+  const a = entries("a"),
+    stale = entries("stale"),
+    c = entries("c");
+  const writer = start();
+  assert.deepEqual(await writer.readSitemap(async () => a), a);
+
+  await writer.invalidateSitemap();
+  const slow = holdable();
+  assert.deepEqual(await start().readSitemap(() => slow.promise), a);
+  await writer.invalidateSitemap();
+  const fresh = start();
+  assert.deepEqual(await fresh.readSitemap(async () => c), a);
+  while (
+    (await fresh.readSitemap(() => assert.fail("already building")))[0].url !==
+    c[0].url
+  ) {
+    await setImmediate();
+  }
+  await writer.invalidateSitemap();
+  slow.release(stale);
+  await settle();
+
+  assert.deepEqual(await start().readSitemap(pending), c);
+});
+
+test("a worker keeps one build running while publications keep rotating the sitemap", async (t) => {
+  const { start, settle } = await workers(t);
+  const a = entries("a"),
+    b = entries("b"),
+    c = entries("c");
+  const writer = start();
+  assert.deepEqual(await writer.readSitemap(async () => a), a);
+
+  const worker = start();
+  const build = holdable();
+  let builds = 0;
+  const generate = () => {
+    builds += 1;
+    return builds === 1 ? build.promise : Promise.resolve(c);
+  };
+  await writer.invalidateSitemap();
+  assert.deepEqual(await worker.readSitemap(generate), a);
+  await writer.invalidateSitemap();
+  assert.deepEqual(await worker.readSitemap(generate), a);
+  assert.equal(builds, 1);
+
+  build.release(b);
+  await settle();
+  assert.deepEqual(await worker.readSitemap(generate), b);
+  await settle();
+  assert.equal(builds, 2);
+  assert.deepEqual(await worker.readSitemap(pending), c);
+});

@@ -130,9 +130,16 @@ test("a tab left open from the previous deployment keeps every request working",
 test(
   "every document the browser code on origin/main sends is accepted",
   {
-    skip: !hasGitRef("origin/main") && "origin/main is not fetched"
+    skip:
+      !process.env.CI &&
+      !hasGitRef("origin/main") &&
+      "origin/main is not fetched"
   },
   () => {
+    assert.ok(
+      hasGitRef("origin/main"),
+      "CI must fetch origin/main: this test is what catches a stale previousGraphqlDocuments.json"
+    );
     const documents = allowlistedDocumentsAt("origin/main");
     assert.ok(documents.SearchProductsQuery);
     assert.ok(documents.GetProductsByCompositeId);

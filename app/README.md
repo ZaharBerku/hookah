@@ -20,6 +20,19 @@ You can start editing the page by modifying `app/page.tsx`. The page auto-update
 
 This project uses [`next/font`](https://nextjs.org/docs/basic-features/font-optimization) to automatically optimize and load Inter, a custom Google Font.
 
+## GraphQL documents from the previous deployment
+
+The browser's GraphQL requests go through `/api/graphql`, which accepts only the documents listed in `src/lib/graphqlAllowlist.ts`. A tab opened before a deploy keeps sending the old documents until it reloads, so the proxy also accepts the documents stored in `src/lib/previousGraphqlDocuments.json`: the browser documents of the deployment that is live now (`main`).
+
+Regenerate the file whenever your branch changes a GraphQL document the browser sends (any `@/query/*` document imported by `graphqlAllowlist.ts`, or a fragment it uses), and commit the result:
+
+```bash
+git fetch origin main
+node tests/support/allowlisted-documents.mjs origin/main
+```
+
+`tests/graphql-allowlist.test.mjs` fails when a document on `origin/main` would be rejected. It skips locally when `origin/main` is not fetched, and fails instead when `CI` is set.
+
 ## Learn More
 
 To learn more about Next.js, take a look at the following resources:

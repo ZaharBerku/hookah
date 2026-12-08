@@ -34,10 +34,8 @@ const networkRejection = (statusCode, code) =>
     })
   });
 
-test("the landing registry lists the bong and pipe landings in group order", () => {
-  const { BONG_TYPES, LANDING_GROUPS, LANDINGS } = loadSource(
-    "utils/catalog/bong.ts"
-  );
+test("the landing registry lists the bong and pipe landings", () => {
+  const { BONG_TYPES, LANDINGS } = loadSource("utils/catalog/bong.ts");
   assert.deepEqual(
     [...BONG_TYPES],
     [
@@ -50,80 +48,24 @@ test("the landing registry lists the bong and pipe landings in group order", () 
       "vaporaizery"
     ]
   );
-  assert.deepEqual([...LANDING_GROUPS], ["material", "height", "percolator"]);
   assert.deepEqual(
-    LANDINGS.map(({ type, slug, group, filter }) => [
+    LANDINGS.map(({ type, slug, filter }) => [
       `${type}/${slug}`,
-      group,
       filter.field,
       filter.operator,
       filter.value
     ]),
     [
-      [
-        "bonhy/sklyani",
-        "material",
-        "currentProduct.bong.material",
-        "eq",
-        "glass"
-      ],
-      [
-        "bonhy/akrylovi",
-        "material",
-        "currentProduct.bong.material",
-        "eq",
-        "acrylic"
-      ],
-      [
-        "bonhy/sylikonovi",
-        "material",
-        "currentProduct.bong.material",
-        "eq",
-        "silicone"
-      ],
-      [
-        "bonhy/keramichni",
-        "material",
-        "currentProduct.bong.material",
-        "eq",
-        "ceramics"
-      ],
-      ["bonhy/do-20-sm", "height", "currentProduct.bong.height", "eq", "to20"],
-      [
-        "bonhy/21-35-sm",
-        "height",
-        "currentProduct.bong.height",
-        "eq",
-        "from21to35"
-      ],
-      [
-        "bonhy/vid-36-sm",
-        "height",
-        "currentProduct.bong.height",
-        "eq",
-        "from36"
-      ],
-      [
-        "bonhy/z-perkolyatorom",
-        "percolator",
-        "currentProduct.bong.percolator",
-        "eq",
-        true
-      ],
-      [
-        "trubky/sklyani",
-        "material",
-        "currentProduct.bong.material",
-        "eq",
-        "glass"
-      ],
-      [
-        "trubky/derevyani",
-        "material",
-        "currentProduct.bong.material",
-        "eq",
-        "wood"
-      ]
+      ["bonhy/sklyani", "currentProduct.bong.material", "eq", "glass"],
+      ["bonhy/akrylovi", "currentProduct.bong.material", "eq", "acrylic"],
+      ["bonhy/sylikonovi", "currentProduct.bong.material", "eq", "silicone"],
+      ["bonhy/keramichni", "currentProduct.bong.material", "eq", "ceramics"],
+      ["bonhy/do-20-sm", "currentProduct.bong.height", "eq", "to20"],
+      ["bonhy/21-35-sm", "currentProduct.bong.height", "eq", "from21to35"],
+      ["bonhy/vid-36-sm", "currentProduct.bong.height", "eq", "from36"],
+      ["bonhy/z-perkolyatorom", "currentProduct.bong.percolator", "eq", true],
+      ["trubky/sklyani", "currentProduct.bong.material", "eq", "glass"],
+      ["trubky/derevyani", "currentProduct.bong.material", "eq", "wood"]
     ]
   );
   const { landingKey } = loadSource("utils/catalog/bong.ts");

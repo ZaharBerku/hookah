@@ -12,7 +12,6 @@ import { useLocale } from "next-intl";
 import { useSearchParams } from "next/navigation";
 import {
   FC,
-  ReactNode,
   useState,
   useEffect,
   useLayoutEffect,
@@ -51,7 +50,6 @@ interface ProductsPageProps {
   quary?: any;
   loading?: boolean;
   list?: any;
-  beforeList?: ReactNode;
   type?: string;
   subtype?: string;
   landing?: LandingFilter;
@@ -63,7 +61,6 @@ const ProductsPage: FC<ProductsPageProps> = ({
   label,
   loading,
   list,
-  beforeList,
   category,
   type,
   subtype,
@@ -224,8 +221,6 @@ const ProductsPage: FC<ProductsPageProps> = ({
         variant="h2"
         text={label}
       />
-
-      {beforeList}
 
       {category && list !== null && (
         <DynamicLinkListList

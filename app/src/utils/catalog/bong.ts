@@ -12,23 +12,19 @@ export const BONG_TYPES = [
 
 export type BongType = (typeof BONG_TYPES)[number];
 
-export const LANDING_GROUPS = ["material", "height", "percolator"] as const;
-
-export type LandingGroup = (typeof LANDING_GROUPS)[number];
+type LandingField = "material" | "height" | "percolator";
 
 export interface Landing {
   slug: string;
   type: BongType;
-  group: LandingGroup;
   filter: LandingFilter;
 }
 
 const typeLanding =
   (type: BongType) =>
-  (slug: string, field: LandingGroup, value: string | boolean): Landing => ({
+  (slug: string, field: LandingField, value: string | boolean): Landing => ({
     slug,
     type,
-    group: field,
     filter: { field: `currentProduct.bong.${field}`, operator: "eq", value }
   });
 

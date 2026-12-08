@@ -508,14 +508,10 @@ test("listing fallbacks are stored for a minute instead of until the next public
   const load = createLoader(failingServer);
   const { getCategoryMinPrice } = load(join(src, "lib/categoryPrice.ts"));
   const { listingFilterMissing } = load(join(src, "lib/listingFilter.ts"));
-  const { bongTotalsOrEmpty, EMPTY_BONG_TOTALS } = load(
-    join(src, "lib/bongTotals.ts")
-  );
   const { getInitialProductList } = load(join(src, "lib/productList.ts"));
   for (const [render, expected] of [
     [() => getCategoryMinPrice("hookah"), null],
     [() => listingFilterMissing({ locale: "uk", page: "/bong" }), false],
-    [() => bongTotalsOrEmpty("uk"), EMPTY_BONG_TOTALS],
     [
       () =>
         getInitialProductList({

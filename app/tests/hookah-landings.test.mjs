@@ -600,7 +600,6 @@ for (const locale of LOCALES) {
     const tree = await page.default(request(locale));
     const { sections, ...textProps } = find(tree, SectionText).props;
     assert.deepEqual(textProps, { locale });
-    assert.equal(find(tree, ProductsPage).props.beforeList, undefined);
     assert.deepEqual(sections.slice(0, -1), Hookah.Main.sections.slice(0, -1));
     const delivery = sections.at(-1);
     assert.equal(delivery.title, Hookah.Main.sections.at(-1).title);

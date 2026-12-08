@@ -6,7 +6,7 @@ import { test } from "node:test";
 import { isLiveRoute } from "./support/live-routes.mjs";
 import { createLoader, src } from "./support/load-tsx.mjs";
 
-const { BONG_TYPES, LANDINGS, LANDING_GROUPS } = createLoader({})(
+const { BONG_TYPES, LANDINGS } = createLoader({})(
   resolve(src, "utils/catalog/bong.ts")
 );
 
@@ -98,6 +98,13 @@ const isAllowedFaqLink = (m, locale, href, own) => {
     return false;
   if (!isLiveRoute(m, href)) return false;
   const segments = href.split("/").slice(2);
+  if (segments.length === 3)
+    return (
+      own === `/${segments[0]}/${segments[1]}` &&
+      LANDINGS.some(
+        ({ type, slug }) => `bong/${type}/${slug}` === segments.join("/")
+      )
+    );
   if (segments.length === 1)
     return ["delivery-payment", ...CATEGORY_PAGES].includes(segments[0]);
   return segments.length === 2 && TYPE_PAGE_CATEGORIES.includes(segments[0]);
@@ -135,9 +142,7 @@ for (const locale of LOCALES) {
       "Metadata.descriptionWithPrice",
       "Main.title",
       "Product.Metadata.title",
-      "Product.Metadata.description",
-      "landingsLabel",
-      ...LANDING_GROUPS.map((group) => `LandingGroups.${group}`)
+      "Product.Metadata.description"
     ]) {
       const value = get(bong, path);
       assert.equal(typeof value, "string", path);
@@ -151,7 +156,6 @@ for (const locale of LOCALES) {
         landingSlugs(type),
         type
       );
-    assert.deepEqual(Object.keys(bong.LandingGroups), [...LANDING_GROUPS]);
     for (const { key, node, faq, min, max } of pages(bong)) {
       for (const path of ["title", "Metadata.title", "Metadata.description"]) {
         const value = get(node, path);
@@ -169,7 +173,6 @@ for (const locale of LOCALES) {
       const { name } = bong.Types[type].Landings[slug];
       assert.ok(name?.trim() && name.length <= 24, `${type}/${slug} name`);
     }
-    assert.ok(bong.Types.trubky.landingsLabel?.trim());
     for (const type of BONG_TYPES) {
       assert.match(bong.Types[type].Brands.description, /\{name\}/, type);
       assert.match(bong.Types[type].Brands.title, /\{name\}/, type);
@@ -249,11 +252,33 @@ for (const locale of LOCALES) {
     }
   });
 
-  test(`${locale} bong FAQs link only category, type and delivery pages`, () => {
+  test(`${locale} bong FAQs link only category, type, own landing and delivery pages`, () => {
     for (const { key, own, faq } of pages(bong))
       for (const { subtitle } of faq)
         for (const href of links(subtitle))
           assert.ok(isAllowedFaqLink(m, locale, href, own), `${key}: ${href}`);
+  });
+
+  test(`${locale} type FAQs link every landing that lists products`, () => {
+    // No ceramic bong is on sale yet, so its landing stays unlinked and noindex.
+    const unlinked = new Set(["bonhy/keramichni"]);
+    for (const type of LANDING_TYPES) {
+      const linked = bong.Types[type].faq.flatMap(({ subtitle }) => {
+        const hrefs = links(subtitle).filter((href) =>
+          href.startsWith(`/${locale}/bong/${type}/`)
+        );
+        if (hrefs.length) assert.ok(hrefs.length <= 5, subtitle);
+        return hrefs;
+      });
+      assert.deepEqual(
+        [...new Set(linked)].sort(),
+        landingSlugs(type)
+          .filter((slug) => !unlinked.has(`${type}/${slug}`))
+          .map((slug) => `/${locale}/bong/${type}/${slug}`)
+          .sort(),
+        type
+      );
+    }
   });
 
   test(`${locale} hub and type FAQs name cities in their own delivery answer`, () => {
@@ -315,10 +340,13 @@ for (const locale of LOCALES) {
   });
 }
 
-test("bong FAQ link guard rejects landings, brands, other locales and self links", () => {
+test("bong FAQ link guard rejects foreign landings, brands, other locales and self links", () => {
   const m = messages.uk;
   for (const [href, own] of [
     ["/uk/bong/bonhy/sklyani", "/bong"],
+    ["/uk/bong/trubky/sklyani", "/bong/bonhy"],
+    ["/uk/bong/bonhy/sklyani", "/bong/bonhy/akrylovi"],
+    ["/uk/bong/bonhy/unknown", "/bong/bonhy"],
     ["/uk/hookah/gramm", "/bong"],
     ["/uk/accessory/chasha/lavart", "/bong"],
     ["/uk/coal/kokosove/ignis", "/bong"],
@@ -335,7 +363,8 @@ test("bong FAQ link guard rejects landings, brands, other locales and self links
     "/uk/accessory/chasha",
     "/uk/coal/kokosove",
     "/uk/accessory",
-    "/uk/delivery-payment"
+    "/uk/delivery-payment",
+    "/uk/bong/bonhy/sklyani"
   ])
     assert.equal(isAllowedFaqLink(m, "uk", href, "/bong/bonhy"), true, href);
 });

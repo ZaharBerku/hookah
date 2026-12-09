@@ -1,4 +1,4 @@
-/* Inter variable font, self-hosted; Inter Fallback matches its metrics on Arial to avoid layout shift. */
+/* Inter variable font, self-hosted. Each fallback family scales a system font to Inter's width on the site's own text, per weight, so the swap does not reflow lines; Linux gets its own family because it rounds glyph advances. */
 @font-face {
   font-family: "Inter Hryvnia";
   font-style: normal;
@@ -67,9 +67,9 @@
   font-weight: 300 700;
   font-display: swap;
   src: url(/fonts/inter-latin.0ffdf481.woff2) format("woff2");
-  unicode-range: U+0000-00BF, U+00D7-00D8, U+00F7, U+0131, U+0152-0153, U+02BB-02BC,
-    U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122,
-    U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD;
+  unicode-range: U+0000-00BF, U+00D7-00D8, U+00F7, U+0131, U+0152-0153,
+    U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329, U+2000-206F,
+    U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD;
 }
 @font-face {
   font-family: Inter;
@@ -81,14 +81,63 @@
 }
 @font-face {
   font-family: "Inter Fallback";
-  src: local("Arial");
-  ascent-override: 90.2%;
-  descent-override: 22.48%;
+  font-weight: 300 500;
+  src: local("Arial"), local("ArialMT");
+  ascent-override: 91.16%;
+  descent-override: 22.72%;
   line-gap-override: 0%;
-  size-adjust: 107.4%;
+  size-adjust: 106.27%;
+}
+@font-face {
+  font-family: "Inter Fallback";
+  font-weight: 600 700;
+  src: local("Arial Bold"), local("Arial-BoldMT");
+  ascent-override: 95.03%;
+  descent-override: 23.68%;
+  line-gap-override: 0%;
+  size-adjust: 101.94%;
+}
+@font-face {
+  font-family: "Inter Fallback Linux";
+  font-weight: 300 500;
+  src: local("Liberation Sans"), local("LiberationSans"), local("Arimo"),
+    local("Arimo-Regular");
+  ascent-override: 89.25%;
+  descent-override: 22.24%;
+  line-gap-override: 0%;
+  size-adjust: 108.54%;
+}
+@font-face {
+  font-family: "Inter Fallback Linux";
+  font-weight: 600 700;
+  src: local("Liberation Sans Bold"), local("LiberationSans-Bold"),
+    local("Arimo Bold"), local("Arimo-Bold");
+  ascent-override: 90.83%;
+  descent-override: 22.63%;
+  line-gap-override: 0%;
+  size-adjust: 106.65%;
+}
+@font-face {
+  font-family: "Inter Fallback Roboto";
+  font-weight: 300 500;
+  src: local("Roboto"), local("Roboto-Regular"), local("Roboto Regular");
+  ascent-override: 92.64%;
+  descent-override: 23.09%;
+  line-gap-override: 0%;
+  size-adjust: 104.57%;
+}
+@font-face {
+  font-family: "Inter Fallback Roboto";
+  font-weight: 600 700;
+  src: local("Roboto Bold"), local("Roboto-Bold");
+  ascent-override: 90.51%;
+  descent-override: 22.55%;
+  line-gap-override: 0%;
+  size-adjust: 107.03%;
 }
 
 :root {
-  --font-inter: Inter, "Inter Fallback";
+  --font-inter: Inter, "Inter Fallback", "Inter Fallback Linux",
+    "Inter Fallback Roboto";
   --font-hryvnia: "Inter Hryvnia";
 }

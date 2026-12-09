@@ -109,11 +109,41 @@ test("the hryvnia sign has its own font file that covers nothing else", () => {
   assert.ok(size <= 4 * 1024);
 });
 
-test("the fallback face keeps Inter's metrics on Arial", () => {
-  const [fallback] = family("Inter Fallback");
-  assert.equal(fallback.src, 'local("Arial")');
-  assert.equal(fallback["size-adjust"], "107.4%");
-  assert.match(fontsCss, /--font-inter:\s*Inter,\s*"Inter Fallback"/);
+const INTER_ASCENT = 96.875;
+const INTER_DESCENT = 24.14;
+
+test("each fallback family scales a system font per weight and keeps Inter's line box", () => {
+  const families = {
+    "Inter Fallback": /local\("Arial"\)/,
+    "Inter Fallback Linux": /local\("Liberation Sans"\)/,
+    "Inter Fallback Roboto": /local\("Roboto"\)/
+  };
+  for (const [name, regular] of Object.entries(families)) {
+    const faces = family(name);
+    assert.deepEqual(
+      faces.map((face) => face["font-weight"]),
+      ["300 500", "600 700"],
+      name
+    );
+    assert.match(faces[0].src, regular, name);
+    assert.match(faces[1].src, /Bold/, name);
+    for (const face of faces) {
+      const size = parseFloat(face["size-adjust"]);
+      assert.ok(size > 100 && size < 112, `${name} ${size}`);
+      const ascent = parseFloat(face["ascent-override"]) * size;
+      const descent = parseFloat(face["descent-override"]) * size;
+      assert.ok(Math.abs(ascent / 100 - INTER_ASCENT) < 0.1, `${name} ascent`);
+      assert.ok(
+        Math.abs(descent / 100 - INTER_DESCENT) < 0.1,
+        `${name} descent`
+      );
+      assert.equal(face["line-gap-override"], "0%");
+    }
+  }
+  assert.match(
+    fontsCss,
+    /--font-inter:\s*Inter,\s*"Inter Fallback",\s*"Inter Fallback Linux",\s*"Inter Fallback Roboto"/
+  );
   assert.match(fontsCss, /--font-hryvnia:\s*"Inter Hryvnia"/);
 });
 

@@ -17,7 +17,7 @@ const isParseError = (pattern) => (error) => {
 
 describe("supplier adapter registry", () => {
   test("finds adapters by name and rejects unknown ones", () => {
-    assert.deepEqual(ADAPTER_NAMES, ["kalyanchik-opt"]);
+    assert.deepEqual(ADAPTER_NAMES, ["kalyanchik-opt", "stormhookah"]);
     assert.equal(getAdapter("kalyanchik-opt"), adapter);
     assert.throws(() => getAdapter("schema-org"), /unknown supplier adapter "schema-org"/);
     assert.throws(() => getAdapter("toString"), /unknown supplier adapter/);

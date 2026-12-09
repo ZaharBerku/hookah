@@ -25,7 +25,8 @@
     "adapter": {
       "type": "enumeration",
       "enum": [
-        "kalyanchik-opt"
+        "kalyanchik-opt",
+        "stormhookah"
       ],
       "default": "kalyanchik-opt"
     },

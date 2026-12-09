@@ -332,6 +332,76 @@ test("sitemap lists only populated sub-categories", () => {
   );
 });
 
+test("flask, mouthpiece and hose brand pages stay in the sitemap next to their sub-categories", () => {
+  const products = [
+    sitemapProduct(
+      "1",
+      "kolbi",
+      "storm",
+      "pid-ushchilnyuvach",
+      "2026-02-01T00:00:00.000Z"
+    ),
+    sitemapProduct(
+      "2",
+      "kolbi",
+      "hornet",
+      "pid-rizbu-ta-klik",
+      "2026-02-01T00:00:00.000Z"
+    ),
+    sitemapProduct(
+      "3",
+      "mundshtuki",
+      "hookah-store",
+      "z-oholodzhuvachem",
+      "2026-02-01T00:00:00.000Z"
+    ),
+    sitemapProduct(
+      "4",
+      "shlangi",
+      "2x2-hookah",
+      "z-oholodzhuvachem",
+      "2026-02-01T00:00:00.000Z"
+    ),
+    sitemapProduct("5", "shlangi", "yahya", null, "2026-02-01T00:00:00.000Z"),
+    sitemapProduct(
+      "6",
+      "chasha",
+      "gorilla",
+      "hlyniani",
+      "2026-02-01T00:00:00.000Z"
+    )
+  ];
+  const { buildLastmodIndex } = load(
+    resolve(src, "utils/seo/sitemapLastmod.ts")
+  );
+  const { default: sitemapTypes } = load(resolve(src, "app/sitemapTypes.ts"));
+  const paths = sitemapTypes(buildLastmodIndex(products), products).map(
+    ({ url }) => new URL(url).pathname
+  );
+  for (const locale of ["uk", "ru"]) {
+    for (const path of [
+      "accessory/kolbi/storm",
+      "accessory/kolbi/pid-ushchilnyuvach",
+      "accessory/kolbi/pid-ushchilnyuvach/storm",
+      "accessory/kolbi/hornet",
+      "accessory/kolbi/pid-rizbu-ta-klik/hornet",
+      "accessory/mundshtuki/hookah-store",
+      "accessory/mundshtuki/z-oholodzhuvachem",
+      "accessory/mundshtuki/z-oholodzhuvachem/hookah-store",
+      "accessory/shlangi/2x2-hookah",
+      "accessory/shlangi/z-oholodzhuvachem/2x2-hookah",
+      "accessory/shlangi/yahya",
+      "accessory/chasha/hlyniani/gorilla"
+    ]) {
+      assert.ok(paths.includes(`/${locale}/${path}`), `${locale} ${path}`);
+    }
+    assert.ok(!paths.includes(`/${locale}/accessory/chasha/gorilla`));
+    assert.ok(
+      !paths.includes(`/${locale}/accessory/shlangi/z-oholodzhuvachem/yahya`)
+    );
+  }
+});
+
 test("the mobile menu goes back from a sub-category to chasha", () => {
   const { getSelectObject } = load(
     resolve(src, "utils/helpers/getSelectObject.ts")

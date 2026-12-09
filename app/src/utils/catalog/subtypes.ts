@@ -5,6 +5,9 @@ export const SUBTYPES: Readonly<Record<string, readonly string[]>> = {
   shlangi: ["z-oholodzhuvachem"]
 };
 
+// Bowl brand pages are reached through their material, so the sitemap lists only those.
+const BRANDS_UNDER_SUBTYPE_ONLY: ReadonlySet<string> = new Set(["chasha"]);
+
 const PARTIAL_SUBTYPE_TYPES: ReadonlySet<string> = new Set([
   "mundshtuki",
   "shlangi"
@@ -18,3 +21,6 @@ export const isSubtypeOf = (type: string, slug: string) =>
 
 export const subtypesCoverType = (type: string) =>
   subtypeSlugs(type).length > 0 && !PARTIAL_SUBTYPE_TYPES.has(type);
+
+export const brandsListedUnderSubtypeOnly = (type: string) =>
+  BRANDS_UNDER_SUBTYPE_ONLY.has(type);

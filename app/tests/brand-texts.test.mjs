@@ -279,10 +279,14 @@ test("hose brands have matching menu links and localized texts", () => {
     );
     const hoses = accessories.list[tongsIndex + 1];
     assert.equal(hoses.link, `/${path}`);
-    assert.deepEqual(
-      hoses.list,
-      brands.map(([slug, name]) => ({ name, link: `/${path}/${slug}` }))
-    );
+    assert.deepEqual(hoses.list, [
+      {
+        name: catalog.Accessory.Types.shlangi.Subtypes["z-oholodzhuvachem"]
+          .name,
+        link: `/${path}/z-oholodzhuvachem`
+      },
+      ...brands.map(([slug, name]) => ({ name, link: `/${path}/${slug}` }))
+    ]);
     const texts = catalog.Accessory.Types.shlangi.Brands;
     assert.deepEqual(
       Object.keys(texts)

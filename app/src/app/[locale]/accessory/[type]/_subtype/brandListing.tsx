@@ -10,6 +10,7 @@ import { getListingRobots } from "@/lib/listingRobots";
 import { canonicalListPage, getInitialProductList } from "@/lib/productList";
 import { loadSubtypeBrands } from "@/lib/subtypes";
 import { hasTypeBrandDescription } from "@/utils/catalog/listingType";
+import { isUnbranded } from "@/utils/catalog/unbranded";
 import { checkImageFormat, getLocale } from "@/utils/helpers";
 import { replaceS3WithCDN } from "@/utils/helpers/replaceS3WithCDN";
 import { buildAlternates } from "@/utils/seo/alternates";
@@ -30,7 +31,10 @@ async function requireSubtypeBrand(
     (row) => row?.attributes?.slug === brand
   );
   if (!brand || !brandRow) notFound();
-  return { ...gate, brand, brandRow };
+  const name: string = isUnbranded(brand)
+    ? (await getTranslations({ locale, namespace: "Unbranded" }))("name")
+    : brandRow.attributes.name ?? brand;
+  return { ...gate, brand, brandRow, name };
 }
 
 export async function subtypeBrandPage(
@@ -39,13 +43,12 @@ export async function subtypeBrandPage(
 ) {
   const locale = getLocale(params);
   const { type } = params;
-  const { current, brand, brandRow } = await requireSubtypeBrand(
+  const { current, brand, name } = await requireSubtypeBrand(
     locale,
     type,
     subtype,
     params.brand
   );
-  const name: string = brandRow.attributes.name ?? brand;
   const namespace = `Accessory.Types.${type}.Subtypes.${subtype}.Brands.${brand}`;
   const [initialList, brandTexts] = await Promise.all([
     getInitialProductList({
@@ -92,13 +95,12 @@ export async function subtypeBrandMetadata(
 ) {
   const locale = getLocale(params);
   const { type } = params;
-  const { entry, brand, brandRow } = await requireSubtypeBrand(
+  const { entry, brand, brandRow, name } = await requireSubtypeBrand(
     locale,
     type,
     subtype,
     params.brand
   );
-  const name: string = brandRow.attributes.name ?? brand;
   const image = replaceS3WithCDN(
     brandRow.attributes.logo?.data?.attributes?.url
   );

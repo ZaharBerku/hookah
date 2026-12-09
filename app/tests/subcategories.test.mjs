@@ -29,13 +29,19 @@ const registered = Object.entries(SUBTYPES).flatMap(([type, slugs]) =>
   slugs.map((slug) => [type, slug])
 );
 
-test("the registry lists the bowl sub-categories in menu order", () => {
+test("the registry lists the sub-categories in menu order", () => {
   assert.deepEqual(subtypeSlugs("chasha"), [
     "hlyniani",
     "elektronni",
     "sylikonovi"
   ]);
-  assert.deepEqual(subtypeSlugs("kolbi"), []);
+  assert.deepEqual(subtypeSlugs("kolbi"), [
+    "pid-ushchilnyuvach",
+    "pid-rizbu-ta-klik"
+  ]);
+  assert.deepEqual(subtypeSlugs("mundshtuki"), ["z-oholodzhuvachem"]);
+  assert.deepEqual(subtypeSlugs("shlangi"), ["z-oholodzhuvachem"]);
+  assert.deepEqual(subtypeSlugs("kalaudi"), []);
   assert.deepEqual(subtypeSlugs("__proto__"), []);
   assert.deepEqual(subtypeSlugs("constructor"), []);
 });
@@ -179,7 +185,7 @@ test("subtypeChips lists every registered material when the logo query fails", a
     { slug: "elektronni", name: "Электронные" },
     { slug: "sylikonovi", name: "Силиконовые" }
   ]);
-  assert.deepEqual(await subtypeChips("uk", "kolbi"), []);
+  assert.deepEqual(await subtypeChips("uk", "kalaudi"), []);
 });
 
 const logoRow = (slug, url) => ({
@@ -324,6 +330,76 @@ test("sitemap lists only populated sub-categories", () => {
     index.uk.get("accessory/chasha")?.toISOString(),
     "2026-05-01T00:00:00.000Z"
   );
+});
+
+test("flask, mouthpiece and hose brand pages stay in the sitemap next to their sub-categories", () => {
+  const products = [
+    sitemapProduct(
+      "1",
+      "kolbi",
+      "storm",
+      "pid-ushchilnyuvach",
+      "2026-02-01T00:00:00.000Z"
+    ),
+    sitemapProduct(
+      "2",
+      "kolbi",
+      "hornet",
+      "pid-rizbu-ta-klik",
+      "2026-02-01T00:00:00.000Z"
+    ),
+    sitemapProduct(
+      "3",
+      "mundshtuki",
+      "hookah-store",
+      "z-oholodzhuvachem",
+      "2026-02-01T00:00:00.000Z"
+    ),
+    sitemapProduct(
+      "4",
+      "shlangi",
+      "2x2-hookah",
+      "z-oholodzhuvachem",
+      "2026-02-01T00:00:00.000Z"
+    ),
+    sitemapProduct("5", "shlangi", "yahya", null, "2026-02-01T00:00:00.000Z"),
+    sitemapProduct(
+      "6",
+      "chasha",
+      "gorilla",
+      "hlyniani",
+      "2026-02-01T00:00:00.000Z"
+    )
+  ];
+  const { buildLastmodIndex } = load(
+    resolve(src, "utils/seo/sitemapLastmod.ts")
+  );
+  const { default: sitemapTypes } = load(resolve(src, "app/sitemapTypes.ts"));
+  const paths = sitemapTypes(buildLastmodIndex(products), products).map(
+    ({ url }) => new URL(url).pathname
+  );
+  for (const locale of ["uk", "ru"]) {
+    for (const path of [
+      "accessory/kolbi/storm",
+      "accessory/kolbi/pid-ushchilnyuvach",
+      "accessory/kolbi/pid-ushchilnyuvach/storm",
+      "accessory/kolbi/hornet",
+      "accessory/kolbi/pid-rizbu-ta-klik/hornet",
+      "accessory/mundshtuki/hookah-store",
+      "accessory/mundshtuki/z-oholodzhuvachem",
+      "accessory/mundshtuki/z-oholodzhuvachem/hookah-store",
+      "accessory/shlangi/2x2-hookah",
+      "accessory/shlangi/z-oholodzhuvachem/2x2-hookah",
+      "accessory/shlangi/yahya",
+      "accessory/chasha/hlyniani/gorilla"
+    ]) {
+      assert.ok(paths.includes(`/${locale}/${path}`), `${locale} ${path}`);
+    }
+    assert.ok(!paths.includes(`/${locale}/accessory/chasha/gorilla`));
+    assert.ok(
+      !paths.includes(`/${locale}/accessory/shlangi/z-oholodzhuvachem/yahya`)
+    );
+  }
 });
 
 test("the mobile menu goes back from a sub-category to chasha", () => {

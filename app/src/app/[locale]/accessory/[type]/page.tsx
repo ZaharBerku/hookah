@@ -16,6 +16,7 @@ import {
 import { requireListingType } from "@/lib/requireListingType";
 import { cachedQuery, getCachedQuery } from "@/lib/server";
 import { subtypeChips } from "@/lib/subtypes";
+import { subtypesCoverType } from "@/utils/catalog/subtypes";
 import { checkImageFormat, getLocale } from "@/utils/helpers";
 import { buildAlternates } from "@/utils/seo/alternates";
 import { getBreadcrumbProps } from "@/utils/seo/breadcrumbs";
@@ -39,7 +40,9 @@ export default async function CoalType({
     namespace: `Accessory.Types.${params.type}`
   });
 
-  const subtypes = await subtypeChips(locale, params.type);
+  const subtypes = subtypesCoverType(params.type)
+    ? await subtypeChips(locale, params.type)
+    : [];
   const [brands, initialList, filterPage] = await Promise.all([
     subtypes.length
       ? null

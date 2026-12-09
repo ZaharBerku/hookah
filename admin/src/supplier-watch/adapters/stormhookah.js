@@ -105,6 +105,15 @@ const parseCard = (startTag, card, pageUrl) => {
   };
 };
 
+// The site's rel="next" link drops sort/order/limit, so carry them over from the current page.
+const withListingParams = (nextUrl, currentUrl) => {
+  const next = new URL(nextUrl);
+  for (const [key, value] of new URL(currentUrl).searchParams) {
+    if (key !== "page" && !next.searchParams.has(key)) next.searchParams.set(key, value);
+  }
+  return normalizeUrl(next.toString());
+};
+
 const parseListing = (html, pageUrl) => {
   if (typeof html !== "string" || html.trim() === "") throw new ParseError("empty listing page", pageUrl);
   const page = stripNonContent(html);
@@ -118,7 +127,7 @@ const parseListing = (html, pageUrl) => {
     parseCard(start[0], region.slice(start.index, starts[index + 1]?.index ?? region.length), current)
   );
   const nextHref = linkHref(page, "next");
-  const nextUrl = nextHref ? normalizeUrl(nextHref, current) : null;
+  const nextUrl = nextHref ? withListingParams(normalizeUrl(nextHref, current), current) : null;
   return { items, nextUrl: nextUrl === current ? null : nextUrl };
 };
 

@@ -35,6 +35,17 @@ describe("stormhookah registration", () => {
   });
 });
 
+describe("stormhookah pagination", () => {
+  test("the next page keeps the sort and limit of a watch URL", () => {
+    const { nextUrl } = adapter.parseListing(fixture("listing-first-page.html"), `${LISTING_URL}?sort=p.price&order=DESC&limit=100`);
+    const next = new URL(nextUrl);
+    assert.equal(next.searchParams.get("page"), "2");
+    assert.equal(next.searchParams.get("sort"), "p.price");
+    assert.equal(next.searchParams.get("order"), "DESC");
+    assert.equal(next.searchParams.get("limit"), "100");
+  });
+});
+
 describe("stormhookah URLs", () => {
   test("normalises links to absolute https URLs on the www host", () => {
     assert.equal(adapter.normalizeUrl("/kaliany-uk"), LISTING_URL);
@@ -96,7 +107,7 @@ describe("stormhookah listing pages", () => {
     assert.equal(new Set(items.map((item) => item.externalId)).size, 24);
   });
 
-  test("the last page has no next page and marks cards without a cart button as out of stock", () => {
+  test("the last page has no next page and marks cards whose button says out of stock as out of stock", () => {
     const { items, nextUrl } = adapter.parseListing(fixture("listing-last-page.html"), `${LISTING_URL}?page=15`);
     assert.equal(nextUrl, null);
     assert.equal(items.length, 20);

@@ -149,7 +149,7 @@ admin or through MCP (`list_supplier`, `update_supplier-item`, ...).
   runs in a row fail that way with the same count, the third run with that count accepts it as the new
   baseline. To accept a shrink at once, clear `lastListedCount` of the watch in the admin (empty means no
   baseline). An empty listing that the adapter accepts counts as a shrink to 0. Both adapters refuse a
-  listing page without product cards, because it cannot tell an empty category from a broken
+  listing page without product cards, because they cannot tell an empty category from a broken
   page; such a watch fails with `listing-error` until the category has products again or the watch is
   disabled.
 - Banned category URLs are shared by all suppliers. A URL on another host is skipped; one on the host of
@@ -243,9 +243,9 @@ and its name is added to the `adapter` enum of the `supplier` schema. Test it on
   paths (`/kaliany` against `/kaliany-uk`) and `<html lang="ru">`. The adapter refuses `/ru` URLs and every
   page whose language is not `uk`, so a watch on a Russian URL fails with `listing-error`.
 - Listing: cards are `.product-layout` blocks, 24 per page; the next page comes from `<link rel="next">`
-  (`?page=N`). Each card gives the OpenCart product id (`data-pid`), link, name and retail price. Stock is
-  the cart button label: `До кошика` means in stock; `Немає в наявності`, `Очікується`, `Передзамовлення` and
-  `Під замовлення` mean out of stock; any other label fails the listing with a parse error. A page past the
+  (`?page=N`), and the sort, order and limit parameters of the watch URL are carried over to it because the site's link drops them. Each card gives the OpenCart product id (`data-pid`), link, name and retail price. Stock is
+  the cart button label: `До кошика` means in stock; `Немає в наявності` means out of stock (the site
+  shows only these two today; `Очікується`, `Передзамовлення` and `Під замовлення` are also read as out of stock); any other label fails the listing with a parse error. A page past the
   end has no cards and fails like Kalyanchik's.
 - Product page: everything comes from the JSON-LD `Product`: `productID` is the id, `sku` the article
   (stored as `model`), `brand.name` the brand, `offers.price` the retail price (the price for "Роздрібний
@@ -262,6 +262,6 @@ and its name is added to the `adapter` enum of the `supplier` schema. Test it on
 
 To add it in the admin: create a `supplier` with name `Storm Hookah`, `baseUrl`
 `https://www.stormhookah.com.ua/`, `adapter: stormhookah`, `enabled: true` and `mode: report`; then a
-`supplier-watch` for it with `listingUrl` `https://www.stormhookah.com.ua/kaliany-uk` (all hookahs, about
-15 pages) or a brand inside it such as `https://www.stormhookah.com.ua/kaliany-uk/kaliany-storm-uk`. Then
+`supplier-watch` for it with `listingUrl` `https://www.stormhookah.com.ua/kaliany-uk` (about 15 pages; it also
+holds a few mouthpieces, mats and shafts, which arrive as supplier items too) or a brand inside it such as `https://www.stormhookah.com.ua/kaliany-uk/kaliany-storm-uk`. Then
 follow "First run" above.

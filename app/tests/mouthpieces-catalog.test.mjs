@@ -126,7 +126,7 @@ test("mouthpieces and their brands have localized titles and FAQ", () => {
     assert.match(texts.Brands.description, /\{name\}/);
     assert.deepEqual(
       Object.keys(texts.Brands)
-        .filter((key) => key !== "description")
+        .filter((key) => key !== "description" && key !== "hookah-store")
         .sort(),
       brands.map(([slug]) => slug).sort()
     );

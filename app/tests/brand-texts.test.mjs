@@ -265,7 +265,8 @@ test("hose brands have matching menu links and localized texts", () => {
     ["kaya", "Kaya"],
     ["amy", "AMY"],
     ["embery", "Embery"],
-    ["storm", "Storm"]
+    ["storm", "Storm"],
+    ["interhookah", "Interhookah"]
   ];
   const path = "accessory/shlangi";
   for (const locale of ["uk", "ru"]) {

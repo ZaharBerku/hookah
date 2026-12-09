@@ -38,7 +38,7 @@ const chunks = (values) => {
 
 const urlArgument = (args) => {
   const first = String(args ?? "").trim().split(/\s+/)[0] ?? "";
-  const token = first.replace(/^<|>$/g, "").replace(TRAILING_PUNCTUATION, "");
+  const token = first.replace(/^[<(\[«"']+/u, "").replace(TRAILING_PUNCTUATION, "").replace(/>$/, "").replace(TRAILING_PUNCTUATION, "");
   if (!token) return null;
   return /^https?:\/\//i.test(token) ? token : /^[\w-]+(\.[\w-]+)+(\/|$)/.test(token) ? `https://${token}` : null;
 };
@@ -138,7 +138,7 @@ const productLines = (products) =>
 const ignoredLinkNote = (products) => [
   "Він пов'язаний з нашими товарами:",
   ...productLines(products),
-  "Тепер цей товар постачальника не впливає на ціну й наявність наших товарів. Самі товари я не змінював, опубліковані лишаються в магазині; якщо їх треба прибрати, зніміть їх з публікації в адмінці.",
+  "Тепер цей товар постачальника не впливає на ціну й наявність наших товарів. Якщо наш товар прив'язаний ще й до іншого постачальника, з наступної перевірки ціну й наявність визначає той постачальник; товари без інших прив'язок лишаються як є. Самі товари я не змінював і з публікації не знімав; якщо їх треба прибрати, зніміть їх з публікації в адмінці.",
 ];
 
 const updateItem = (strapi, item, data) => strapi.documents(SUPPLIER_ITEM_UID).update({ documentId: item.documentId, data });
@@ -185,7 +185,11 @@ const unignoreOne = async (strapi, item, settings) => {
   const next = linked ? "linked" : "new";
   if (item.state === "gone") {
     await updateItem(strapi, item, { stateBeforeGone: next });
-    return [`Зняв ігнор: ${label}. Зараз його немає в лістингах постачальника; коли повернеться, буде в роботі.`];
+    return [
+      linked
+        ? `Зняв ігнор: ${label}. Зараз його немає в лістингах постачальника, тож з наступної перевірки він знову рахується як «немає в наявності»: пов'язані наші товари отримають наявність 0, якщо їх немає в інших постачальників.`
+        : `Зняв ігнор: ${label}. Зараз його немає в лістингах постачальника; коли повернеться, буде в роботі.`,
+    ];
   }
   await updateItem(strapi, item, { state: next });
   if (linked) {

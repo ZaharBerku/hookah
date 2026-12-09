@@ -4,7 +4,6 @@ const { PRODUCT_UID, SUPPLIER_LINK_UID } = require("./content-types");
 const { rankLinks } = require("./diff");
 const { cleanOption } = require("./links");
 
-
 const hasLegacyFields = (strapi) => {
   const attributes = strapi.contentType(PRODUCT_UID)?.attributes ?? {};
   return Boolean(attributes.supplierItem && attributes.supplierOption);

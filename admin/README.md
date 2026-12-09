@@ -154,7 +154,7 @@ admin or through MCP (`list_supplier`, `update_supplier-item`, `list_supplier-li
   `other-supplier-stale` warning, so a new supplier can be tried in `report` mode without touching the
   catalogue; the report lists such a supplier once under «Не враховано» (not in a quiet report). A link to
   an item ignored by a person (`state: ignored` not by a rule, or `gone` with `stateBeforeGone: ignored`),
-  of any supplier, is left out the same way and listed under «Не враховано» as `item-ignored`; a product
+  of any supplier, is left out the same way and listed in the report under «Не враховано» (code `item-ignored` in the run result); a product
   left without a usable link is not changed at all (never zeroed). An item ignored by a rule still counts.
   The remaining links either have fresh data or are stale:
   - an item of the supplier being run is fresh when this run listed it and read its page in a watch that

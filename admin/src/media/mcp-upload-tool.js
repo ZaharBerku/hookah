@@ -42,12 +42,13 @@ const sniffImage = (buffer) => SIGNATURES.find((s) => buffer.length > 12 && s.te
 
 const tooLarge = (limit) => new Error(`file is larger than ${Math.round(limit / 1024)} KB`);
 
-const getOnce = async (url, signal) => {
+const getOnce = async (url, signal, get) => {
   const { status, headers, body } = await httpsGet(url, {
     headers: REQUEST_HEADERS,
     signal,
     maxBytes: MAX_BYTES,
     tooLarge: () => tooLarge(MAX_BYTES),
+    ...(get ? { get } : {}),
   });
   if (status >= 300 && status < 400 && headers.location) return { redirect: headers.location };
   if (status < 200 || status >= 300) throw new Error(`download failed with HTTP ${status}`);
@@ -62,11 +63,11 @@ const safeBasename = (pathname) => {
   }
 };
 
-const downloadImage = async (raw) => {
+const downloadImage = async (raw, { get } = {}) => {
   let url = parseHttpsUrl(raw);
   const signal = AbortSignal.timeout(DOWNLOAD_TIMEOUT_MS);
   for (let hop = 0; hop <= MAX_REDIRECTS; hop += 1) {
-    const result = await getOnce(url, signal);
+    const result = await getOnce(url, signal, get);
     if (result.buffer) return { buffer: result.buffer, sourceName: safeBasename(url.pathname) };
     url = parseHttpsUrl(result.redirect, url);
   }
@@ -113,12 +114,12 @@ const assertCanUpload = (strapi, context) => {
   if (!manager.isAllowed) throw new Error("this token may not upload to the Media Library");
 };
 
-const uploadImage = async (strapi, args, context) => {
+const uploadImage = async (strapi, args, context, { get } = {}) => {
   if (Boolean(args.url) === Boolean(args.base64)) throw new Error("pass exactly one of url or base64");
   assertCanUpload(strapi, context);
 
   const { buffer, sourceName } = args.url
-    ? await downloadImage(args.url)
+    ? await downloadImage(args.url, { get })
     : { buffer: decodeBase64(args.base64), sourceName: null };
   if (buffer.length === 0) throw new Error("the file is empty");
   const kind = sniffImage(buffer);
@@ -219,6 +220,7 @@ module.exports = {
   MAX_BYTES,
   MAX_BASE64_BYTES,
   buildTool,
+  downloadImage,
   sniffImage,
   isPrivateAddress,
   uploadImage,

@@ -1,6 +1,8 @@
 import assert from "node:assert/strict";
+import { EventEmitter } from "node:events";
 import { existsSync } from "node:fs";
 import { createRequire } from "node:module";
+import { Readable } from "node:stream";
 import { describe, test } from "node:test";
 
 const require = createRequire(import.meta.url);
@@ -8,7 +10,9 @@ const { z } = require("@strapi/utils");
 const {
   MAX_BASE64_BYTES,
   TOOL_NAME,
+  MAX_BYTES,
   buildTool,
+  downloadImage,
   isPrivateAddress,
   registerMediaUploadMcpTool,
   sniffImage,
@@ -196,5 +200,81 @@ describe("media_upload_image", () => {
     const { strapi, uploads } = fakeStrapi({ failUpload: true });
     await assert.rejects(uploadImage(strapi, { base64: JPEG.toString("base64") }, CONTEXT), /S3 is down/);
     assert.equal(existsSync(uploads[0].files.filepath), false);
+  });
+});
+
+/** A stand-in for https.get that answers from a table of URLs and records what was asked. */
+const fakeGet = (routes) => {
+  const calls = [];
+  const get = (url, options, callback) => {
+    calls.push({ url: String(url), options });
+    const request = new EventEmitter();
+    const route = routes[String(url)];
+    setImmediate(() => {
+      if (!route) return request.emit("error", new Error(`unexpected request ${url}`));
+      const response = Readable.from(route.chunks ?? (route.body ? [route.body] : []));
+      response.statusCode = route.status;
+      response.headers = route.headers ?? {};
+      callback(response);
+    });
+    return request;
+  };
+  return { get, calls };
+};
+
+describe("media_upload_image download", () => {
+  test("follows redirects to the image and names it after the final URL", async () => {
+    const { get, calls } = fakeGet({
+      "https://cdn.example/start.jpg": { status: 302, headers: { location: "/moved/photo%20one.jpg" } },
+      "https://cdn.example/moved/photo%20one.jpg": { status: 200, body: JPEG },
+    });
+    const { buffer, sourceName } = await downloadImage("https://cdn.example/start.jpg", { get });
+    assert.deepEqual(buffer, JPEG);
+    assert.equal(sourceName, "photo one.jpg");
+    assert.deepEqual(calls.map((call) => call.url), ["https://cdn.example/start.jpg", "https://cdn.example/moved/photo%20one.jpg"]);
+    assert.match(calls[0].options.headers["User-Agent"], /Mozilla/);
+  });
+
+  test("refuses a redirect to plain http, a private address or a loop", async () => {
+    const insecure = fakeGet({ "https://cdn.example/a.jpg": { status: 301, headers: { location: "http://cdn.example/a.jpg" } } });
+    await assert.rejects(downloadImage("https://cdn.example/a.jpg", insecure), /https/);
+    const private_ = fakeGet({ "https://cdn.example/a.jpg": { status: 302, headers: { location: "https://10.0.0.1/a.jpg" } } });
+    await assert.rejects(downloadImage("https://cdn.example/a.jpg", private_), /private/);
+    const loop = fakeGet({ "https://cdn.example/a.jpg": { status: 302, headers: { location: "/a.jpg" } } });
+    await assert.rejects(downloadImage("https://cdn.example/a.jpg", loop), /too many redirects/);
+    assert.equal(loop.calls.length, 4);
+  });
+
+  test("a non-2xx answer fails with its status", async () => {
+    for (const status of [404, 500, 304]) {
+      const { get } = fakeGet({ "https://cdn.example/a.jpg": { status, body: Buffer.from("nope") } });
+      await assert.rejects(downloadImage("https://cdn.example/a.jpg", { get }), new RegExp(`HTTP ${status}`));
+    }
+  });
+
+  test("an empty body is refused before the upload", async () => {
+    const { strapi, uploads } = fakeStrapi();
+    const { get } = fakeGet({ "https://cdn.example/a.jpg": { status: 200, chunks: [] } });
+    assert.equal((await downloadImage("https://cdn.example/a.jpg", { get })).buffer.length, 0);
+    await assert.rejects(uploadImage(strapi, { url: "https://cdn.example/a.jpg" }, CONTEXT, { get }), /the file is empty/);
+    assert.equal(uploads.length, 0);
+  });
+
+  test("a body over the size cap is refused, by its declared length or by the bytes read", async () => {
+    const declared = fakeGet({ "https://cdn.example/a.jpg": { status: 200, headers: { "content-length": String(MAX_BYTES + 1) }, body: JPEG } });
+    await assert.rejects(downloadImage("https://cdn.example/a.jpg", declared), /larger than/);
+    const chunk = Buffer.alloc(1024 * 1024);
+    const streamed = fakeGet({ "https://cdn.example/a.jpg": { status: 200, chunks: Array.from({ length: 11 }, () => chunk) } });
+    await assert.rejects(downloadImage("https://cdn.example/a.jpg", streamed), /larger than/);
+    const exact = fakeGet({ "https://cdn.example/a.jpg": { status: 200, chunks: Array.from({ length: 10 }, () => chunk) } });
+    assert.equal((await downloadImage("https://cdn.example/a.jpg", exact)).buffer.length, MAX_BYTES);
+  });
+
+  test("a downloaded image reaches the upload service", async () => {
+    const { strapi, uploads } = fakeStrapi();
+    const { get } = fakeGet({ "https://cdn.example/a.png": { status: 200, body: PNG } });
+    const result = await uploadImage(strapi, { url: "https://cdn.example/a.png" }, CONTEXT, { get });
+    assert.equal(result.mime, "image/png");
+    assert.equal(uploads[0].data.fileInfo.name, "a.png");
   });
 });

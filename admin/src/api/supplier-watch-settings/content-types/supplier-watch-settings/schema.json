@@ -19,6 +19,9 @@
     "telegramChatId": {
       "type": "string"
     },
+    "telegramThreadId": {
+      "type": "integer"
+    },
     "bannedBrands": {
       "type": "json"
     },

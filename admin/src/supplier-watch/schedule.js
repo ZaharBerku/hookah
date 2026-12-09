@@ -57,7 +57,6 @@ const isRunning = (supplier, now) => {
   return Number.isFinite(started) && now.getTime() - started < STALE_RUN_MS;
 };
 
-/** The earliest moment the interval allows the next scheduled run, or null when it may run at once. */
 const earliestRunAt = (supplier, { failedRetryMs = DEFAULT_FAILED_RETRY_MS } = {}) => {
   if (!supplier?.lastScheduledRunAt) return null;
   const last = new Date(supplier.lastScheduledRunAt).getTime();
@@ -87,7 +86,6 @@ const isDue = (supplier, now, options = {}) => {
   return earliest === null || now.getTime() >= earliest.getTime();
 };
 
-/** When the scheduler will next start this supplier, or null when it is disabled. */
 const nextScheduledRunAt = (supplier, now, options = {}) => {
   if (supplier?.enabled !== true) return null;
   const earliest = earliestRunAt(supplier, options);

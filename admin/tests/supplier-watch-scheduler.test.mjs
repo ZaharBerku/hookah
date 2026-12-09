@@ -125,6 +125,17 @@ describe("supplier watch schedule", () => {
     assert.deepEqual(ran, ["a"]);
   });
 
+  test("due suppliers run least recently scheduled first", async () => {
+    const suppliers = [
+      { id: 1, documentId: "daily", enabled: true, intervalDays: 1, lastScheduledRunAt: ago(DAY_MS) },
+      { id: 2, documentId: "weekly", enabled: true, intervalDays: 7, lastScheduledRunAt: ago(8 * DAY_MS) },
+      { id: 3, documentId: "fresh", enabled: true, intervalDays: 7, lastScheduledRunAt: null },
+    ];
+    const strapi = { db: { query: () => ({ findMany: async () => suppliers }) }, log: { error: () => {} } };
+    const ran = await runDueSuppliers({ strapi, now: () => NOW, runOne: async () => {} });
+    assert.deepEqual(ran, ["fresh", "weekly", "daily"]);
+  });
+
   test("a supplier with a run in progress is not due until the run lock is stale", () => {
     const running = (startedAgo) => ({
       enabled: true,

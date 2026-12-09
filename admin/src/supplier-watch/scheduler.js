@@ -8,7 +8,6 @@ const { startCommandPoller, stopCommandPoller } = require("./commands");
 const { createScheduler } = require("./loop");
 
 const DEFAULT_TICK_MS = 5 * 60 * 1000;
-// Every night hour must see at least one tick, even when a run of a previous tick took long.
 const MAX_TICK_MS = 15 * 60 * 1000;
 const DEFAULT_START_DELAY_MS = 60 * 1000;
 const DEFAULT_SHUTDOWN_WAIT_MS = 10 * 1000;
@@ -40,10 +39,16 @@ const dueSuppliers = async (strapi, now) => {
     orderBy: { id: "asc" },
   });
   const failedRetryMs = failedRetryMsOf(strapi);
-  return suppliers.filter((supplier) => isDue(supplier, now, { failedRetryMs }));
+  const lastScheduled = (supplier) => {
+    const at = new Date(supplier.lastScheduledRunAt ?? 0).getTime();
+    return Number.isFinite(at) ? at : 0;
+  };
+  return suppliers
+    .filter((supplier) => isDue(supplier, now, { failedRetryMs }))
+    .sort((a, b) => lastScheduled(a) - lastScheduled(b));
 };
 
-// A supplier whose turn comes after the night hour has ended waits for its next night.
+// Least recently run first, so a supplier that keeps the hour busy cannot starve the others.
 const runDueSuppliers = async ({ strapi, now = () => new Date(), runOne, isStopped = () => false }) => {
   const run = runOne ?? ((supplier) => runAndReport({ strapi, supplier: supplier.documentId, scheduled: true }));
   const failedRetryMs = failedRetryMsOf(strapi);

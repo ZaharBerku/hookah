@@ -162,7 +162,7 @@ describe("supplier watch Telegram commands", () => {
     assert.equal(bot.of("getMe").length, 1);
     const registered = bot.of("setMyCommands");
     assert.equal(registered.length, 1);
-    assert.deepEqual(registered[0].body.scope, { type: "chat", chat_id: String(CHAT) });
+    assert.deepEqual(registered[0].body.scope, { type: "chat_administrators", chat_id: String(CHAT) });
     assert.deepEqual(registered[0].body.commands.map((entry) => entry.command), ["check", "status", "help"]);
   });
 
@@ -188,15 +188,16 @@ describe("supplier watch Telegram commands", () => {
     assert.deepEqual(runs, []);
   });
 
-  test("refuses members who are not administrators, and caches the check", async () => {
+  test("refuses members who are not administrators once, then ignores them, and caches the check", async () => {
     const { bot, poller, runs } = setup({ suppliers: [supplier({ name: "Kalyanchik" })] });
-    bot.queue(update({ text: "/check", from: MEMBER }), update({ text: "/status", from: MEMBER }));
+    bot.queue(
+      update({ text: "/check", from: MEMBER }),
+      update({ text: "/status", from: MEMBER }),
+      ...Array.from({ length: 20 }, () => update({ text: "/check", from: MEMBER }))
+    );
     await poller.poll();
     await poller.idle();
-    assert.deepEqual(bot.sent().map((message) => message.text), [
-      "Ця команда лише для адміністраторів групи.",
-      "Ця команда лише для адміністраторів групи.",
-    ]);
+    assert.deepEqual(bot.sent().map((message) => message.text), ["Ця команда лише для адміністраторів групи."]);
     assert.equal(bot.of("getChatMember").length, 1, "the member status is cached");
     assert.deepEqual(bot.of("getChatMember")[0].body, { chat_id: CHAT, user_id: MEMBER });
     assert.deepEqual(runs, []);
@@ -259,6 +260,57 @@ describe("supplier watch Telegram commands", () => {
     await poller.idle();
     assert.deepEqual(runs, ["kalyanchik opt"]);
     assert.match(bot.sent()[0].text, /^Запустив перевірку: Kalyanchik Opt\./);
+  });
+
+  test("the default runner starts a manual run in the supplier's own mode", async () => {
+    const strapi = fakeStrapi({ suppliers: [supplier({ name: "Kalyanchik" })] });
+    const bot = createBot();
+    const calls = [];
+    const poller = createCommandPoller({
+      strapi,
+      client: bot.client,
+      token: TOKEN,
+      now: () => NOW,
+      runAndReportImpl: async (args) => {
+        calls.push(args);
+        return { result: { status: "ok" } };
+      },
+    });
+    bot.queue(update({ text: "/check" }));
+    await poller.poll();
+    await poller.idle();
+    assert.equal(calls.length, 1);
+    assert.deepEqual(Object.keys(calls[0]).sort(), ["strapi", "supplier"], "no scheduled flag and no mode");
+    assert.equal(calls[0].supplier, "kalyanchik");
+  });
+
+  test("a run that throws is reported back to the command", async () => {
+    const strapi = fakeStrapi({ suppliers: [supplier({ name: "Kalyanchik" })] });
+    const bot = createBot();
+    const poller = createCommandPoller({
+      strapi,
+      client: bot.client,
+      token: TOKEN,
+      now: () => NOW,
+      runOne: async () => {
+        throw new Error(`boom ${TOKEN}`);
+      },
+    });
+    bot.queue(update({ text: "/check" }));
+    await poller.poll();
+    await poller.idle();
+    const texts = bot.sent().map((message) => message.text);
+    assert.equal(texts.at(-1), "Перевірка Kalyanchik не вдалася, деталі в логах сервера.");
+    assert.ok(strapi.logs.every(([, message]) => !message.includes(TOKEN)));
+  });
+
+  test("an unknown supplier name is echoed shortened", async () => {
+    const { bot, poller } = setup({ suppliers: [supplier({ name: "Kalyanchik" })] });
+    bot.queue(update({ text: `/check ${"x".repeat(5000)}` }));
+    await poller.poll();
+    const [reply] = bot.sent();
+    assert.ok(reply.text.length < 200);
+    assert.match(reply.text, /«x{60}…»/);
   });
 
   test("/check with an unknown or disabled supplier runs nothing", async () => {

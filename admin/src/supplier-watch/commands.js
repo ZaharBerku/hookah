@@ -12,6 +12,7 @@ const DEFAULT_COOLDOWN_MS = 15 * 60 * 1000;
 const ADMIN_CACHE_MS = 5 * 60 * 1000;
 // A command older than this is dropped, so a lost update offset never replays old runs.
 const MAX_COMMAND_AGE_MS = 10 * 60 * 1000;
+const MAX_ECHO_LENGTH = 60;
 const ADMIN_STATUSES = new Set(["creator", "administrator"]);
 
 const COMMANDS = [
@@ -143,16 +144,14 @@ const saveOffset = async (strapi, settingsId, offset) => {
   await strapi.db.query(SUPPLIER_WATCH_SETTINGS_UID).update({ where: { id: settingsId }, data: { telegramUpdateOffset: offset } });
 };
 
-/**
- * Reads the report chat's messages with getUpdates and answers /check, /status and /help from its
- * administrators. Update offsets are saved before the commands run, so a crash never repeats a run.
- */
+// Offsets are saved before the commands run, so a crash never repeats a run.
 const createCommandPoller = ({
   strapi,
   client,
   token = "",
   now = () => new Date(),
-  runOne = (supplier) => runAndReport({ strapi, supplier: supplier.documentId }),
+  runAndReportImpl = runAndReport,
+  runOne = (supplier) => runAndReportImpl({ strapi, supplier: supplier.documentId }),
   cooldownMs = DEFAULT_COOLDOWN_MS,
   failedRetryMs = DEFAULT_FAILED_RETRY_MS,
 }) => {
@@ -164,6 +163,7 @@ const createCommandPoller = ({
   let queue = Promise.resolve();
   const pending = new Set();
   const admins = new Map();
+  const refusedAt = new Map();
 
   const log = (level, message) => strapi.log?.[level]?.(`Supplier watch commands: ${scrub(message, token)}`);
 
@@ -181,7 +181,7 @@ const createCommandPoller = ({
     if (registeredChat === chatId) return;
     registeredChat = chatId;
     try {
-      await client.call("setMyCommands", { commands: COMMANDS, scope: { type: "chat", chat_id: chatId } });
+      await client.call("setMyCommands", { commands: COMMANDS, scope: { type: "chat_administrators", chat_id: chatId } });
     } catch (error) {
       log("warn", `the command list was not registered: ${errorMessage(error)}`);
     }
@@ -191,11 +191,12 @@ const createCommandPoller = ({
     if (message.sender_chat) return message.sender_chat.id === message.chat.id;
     const userId = message.from?.id;
     if (userId == null) return false;
-    const cached = admins.get(userId);
+    const key = `${message.chat.id}:${userId}`;
+    const cached = admins.get(key);
     if (cached && now().getTime() - cached.at < ADMIN_CACHE_MS) return cached.admin;
     const member = await client.call("getChatMember", { chat_id: message.chat.id, user_id: userId });
     const admin = ADMIN_STATUSES.has(member?.status);
-    admins.set(userId, { admin, at: now().getTime() });
+    admins.set(key, { admin, at: now().getTime() });
     return admin;
   };
 
@@ -237,6 +238,9 @@ const createCommandPoller = ({
           }
         } catch (error) {
           log("error", `the run of ${supplier.documentId} failed: ${errorMessage(error)}`);
+          try {
+            await reply(message, `Перевірка ${supplierName(supplier)} не вдалася, деталі в логах сервера.`);
+          } catch {}
         } finally {
           pending.delete(supplier.documentId);
         }
@@ -252,7 +256,8 @@ const createCommandPoller = ({
       const match = suppliers.find((supplier) => normalize(supplier.name) === wanted);
       if (!match) {
         const known = suppliers.map(supplierName).join(", ") || "немає жодного";
-        await reply(message, `Не знайшов постачальника «${args}». Є: ${known}.`);
+        const shown = args.length > MAX_ECHO_LENGTH ? `${args.slice(0, MAX_ECHO_LENGTH)}…` : args;
+        await reply(message, `Не знайшов постачальника «${shown}». Є: ${known}.`);
         return;
       }
       if (match.enabled !== true) {
@@ -289,6 +294,10 @@ const createCommandPoller = ({
     if (!command || !COMMANDS.some((entry) => entry.command === command.name)) return;
     if (Number.isFinite(message.date) && now().getTime() - message.date * 1000 > MAX_COMMAND_AGE_MS) return;
     if (!(await isAdmin(message))) {
+      const senderKey = `${message.chat.id}:${message.from?.id ?? message.sender_chat?.id}`;
+      const last = refusedAt.get(senderKey);
+      if (last !== undefined && now().getTime() - last < ADMIN_CACHE_MS) return;
+      refusedAt.set(senderKey, now().getTime());
       await reply(message, REFUSAL_TEXT);
       return;
     }
@@ -353,7 +362,6 @@ const cooldownMsOf = (strapi) => {
   return Number.isFinite(value) && value >= 0 ? value : DEFAULT_COOLDOWN_MS;
 };
 
-// Polls only with a bot token and a poll interval above 0; each poll also needs the chat in the settings.
 const startCommandPoller = (strapi, { fetchImpl = globalThis.fetch, setTimer, clearTimer } = {}) => {
   const previous = pollers.get(strapi);
   if (previous) {

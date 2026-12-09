@@ -102,9 +102,9 @@ admin or through MCP (`list_supplier`, `update_supplier-item`, ...).
   summer and winter time follow the clock on the wall) equals its `runHour` and its last scheduled run
   (`lastScheduledRunAt`) started at least `intervalDays` minus 3 hours ago, unless a run is in progress.
   The 3 hours of slack keep a weekly run on the same night even when last week's run started late in the
-  hour or the clocks moved in between. The scheduler checks every 5 minutes (at most every 15, so every
-  night hour sees a check) and runs due suppliers one at a time; a supplier whose turn comes after its
-  hour has ended waits for its next night. When clocks go forward the 03:00 hour does not exist, so a
+  hour or the clocks moved in between. The scheduler checks every 5 minutes (at most every 15) and runs
+  due suppliers one at a time, least recently run first; a supplier whose turn comes after its hour has
+  ended, for example because a long run of another supplier filled the hour, waits for its next night. When clocks go forward the 03:00 hour does not exist, so a
   supplier with `runHour: 3` skips that night; when they go back the hour repeats, and a supplier still
   runs once (two scheduled runs are always at least 2 hours apart).
 - Manual runs never move the night schedule: MCP `supplier_watch_run` and the Telegram `/check` command
@@ -194,8 +194,9 @@ registered with `setMyCommands` for that chat on the first poll.
 
 The update offset is saved in the settings before the commands of a batch run, so a restart never runs a
 command twice (a command lost in a crash has to be sent again). The backend must be the only consumer of
-the bot's updates: a webhook on the same bot, or a second process polling, makes `getUpdates` fail with
-409 (logged once). Set `SUPPLIER_WATCH_COMMAND_POLL_MS=0` to turn the commands off.
+the bot's updates: a webhook on the same bot makes `getUpdates` fail with 409 (logged once), and a second
+process polling the same bot silently takes some of the commands. Members who are not administrators get
+one refusal per 5 minutes, then are ignored; the command menu is shown to administrators only. Set `SUPPLIER_WATCH_COMMAND_POLL_MS=0` to turn the commands off.
 
 ### Environment
 

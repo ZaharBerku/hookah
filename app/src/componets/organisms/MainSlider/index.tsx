@@ -9,15 +9,26 @@ import { useEffect, useState } from "react";
 import FirstSlide from "./FirstSlide";
 import SecondSlide from "./SecondSlide";
 import ThirdSlide from "./ThirdSlide";
+import { whenPageLoaded } from "./whenPageLoaded";
 
 const SLIDES = [FirstSlide, SecondSlide, ThirdSlide];
 
 const MainSlider = () => {
   const t = useTranslations("Home.Main.Hero");
   const [viewportRef, carousel] = useEmblaCarousel({ loop: true }, [
-    Autoplay({ delay: 5000, stopOnInteraction: false })
+    Autoplay({ delay: 5000, stopOnInteraction: false, playOnInit: false })
   ]);
   const [selected, setSelected] = useState(0);
+  const [restShown, setRestShown] = useState(false);
+
+  useEffect(() => {
+    if (restShown) return;
+    return whenPageLoaded(window, carousel, () => setRestShown(true));
+  }, [carousel, restShown]);
+
+  useEffect(() => {
+    if (restShown) carousel?.plugins().autoplay?.play();
+  }, [carousel, restShown]);
 
   useEffect(() => {
     if (!carousel) return;
@@ -41,7 +52,7 @@ const MainSlider = () => {
           {SLIDES.map((Slide, index) => (
             <div key={index} className="hero-slider__slide">
               <div className="hero-slider__frame aspect-[2/1]">
-                <Slide />
+                <Slide deferred={index > 0 && !restShown} />
               </div>
             </div>
           ))}

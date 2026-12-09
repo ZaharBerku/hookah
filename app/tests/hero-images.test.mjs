@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { statSync } from "node:fs";
+import { readFileSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
@@ -24,5 +24,15 @@ test("mobile hero slides exist and stay under 60 KB", () => {
     "slide-3-mobile.webp"
   ]) {
     assert.ok(size(name) <= 60 * KB, `${name} is ${size(name)} bytes`);
+  }
+});
+
+test("header decorations are sized for their 80 px slot", () => {
+  for (const name of ["winter/tree-left.webp", "winter/tree-right.webp"]) {
+    assert.ok(size(name) <= 20 * KB, `${name} is ${size(name)} bytes`);
+    const file = readFileSync(join(images, name));
+    assert.equal(file.toString("ascii", 12, 16), "VP8X");
+    assert.equal(file.readUIntLE(24, 3) + 1, 160, `${name} width`);
+    assert.equal(file.readUIntLE(27, 3) + 1, 160, `${name} height`);
   }
 });

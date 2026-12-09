@@ -84,8 +84,9 @@ admin or through MCP (`list_supplier`, `update_supplier-item`, ...).
   `state: ignored` in the admin or through MCP makes it `person`; to keep a rule-ignored item ignored
   after its rule changes, set `ignoredBy` to `person`. `lastSeenAt` is the last run that listed the item,
   `lastPageAt` the last run that read its product page.
-- `supplier-watch-settings` (single type): `telegramChatId`, `bannedBrands`, `bannedCategoryUrls`,
-  `inStockOnlyBrands`.
+- `supplier-watch-settings` (single type): `telegramChatId`, `telegramThreadId`, `bannedBrands`,
+  `bannedCategoryUrls`, `inStockOnlyBrands`. `telegramThreadId` (optional) sends the report to that forum topic
+  of the chat instead of General.
 - `product.supplierItem` and `product.supplierOption` (the supplier's colour name of a variant) are private
   fields. `update_product` cannot write them; use the MCP tool `supplier_watch_link`. It writes every row of
   the product (both locales, draft and published), needs the update permission on that product in every

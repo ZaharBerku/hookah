@@ -10,12 +10,12 @@ const TOKEN = "123456:secret-bot-token";
 
 const json = (status, body) => ({ ok: status >= 200 && status < 300, status, json: async () => body });
 
-const fakeStrapi = ({ chatId = "-100777", token = TOKEN, settings = true } = {}) => {
+const fakeStrapi = ({ chatId = "-100777", threadId, token = TOKEN, settings = true } = {}) => {
   const logs = [];
   return {
     logs,
     config: { get: (key, fallback) => ({ "supplier-watch.telegramBotToken": token, "supplier-watch.telegramTimeoutMs": 1000 })[key] ?? fallback },
-    documents: () => ({ findFirst: async () => (settings ? { telegramChatId: chatId } : null) }),
+    documents: () => ({ findFirst: async () => (settings ? { telegramChatId: chatId, ...(threadId !== undefined && { telegramThreadId: threadId }) } : null) }),
     log: {
       info: (message) => logs.push(["info", message]),
       warn: (message) => logs.push(["warn", message]),
@@ -136,6 +136,40 @@ describe("supplier watch Telegram client", () => {
     for (const message of sent) {
       assert.equal(message.chat_id, "-100777");
       assert.ok(message.text.length <= MESSAGE_LIMIT);
+    }
+  });
+
+  test("a thread id sends every report message to that forum topic", async () => {
+    const sent = [];
+    const outcome = await sendRunReport({
+      strapi: fakeStrapi({ threadId: 42 }),
+      result: runResult(15),
+      fetchImpl: async (url, init) => {
+        sent.push(JSON.parse(init.body));
+        return json(200, { ok: true, result: {} });
+      },
+    });
+    assert.equal(outcome.sent, true);
+    assert.ok(sent.length > 1);
+    for (const message of sent) {
+      assert.equal(message.chat_id, "-100777");
+      assert.equal(message.message_thread_id, 42);
+    }
+  });
+
+  test("without a thread id the request has no message_thread_id", async () => {
+    for (const threadId of [undefined, null]) {
+      const sent = [];
+      await sendRunReport({
+        strapi: fakeStrapi({ threadId }),
+        result: runResult(),
+        fetchImpl: async (url, init) => {
+          sent.push(JSON.parse(init.body));
+          return json(200, { ok: true, result: {} });
+        },
+      });
+      assert.ok(sent.length > 0);
+      for (const message of sent) assert.equal(Object.hasOwn(message, "message_thread_id"), false);
     }
   });
 

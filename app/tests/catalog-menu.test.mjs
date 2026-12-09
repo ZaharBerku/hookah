@@ -61,9 +61,14 @@ const stubs = {
   "@/hooks": { useMediaQuery: () => false }
 };
 const load = createLoader(stubs);
-const { Menu, panelLayout, panelRoom, firstTapOpens, childClassName } = load(
-  resolve(src, "componets/molecules/Menu/index.tsx")
-);
+const {
+  Menu,
+  panelLayout,
+  panelRoom,
+  panelTypes,
+  firstTapOpens,
+  childClassName
+} = load(resolve(src, "componets/molecules/Menu/index.tsx"));
 stubs["@/componets/molecules"] = { Menu };
 const { Catalog } = load(resolve(src, "componets/molecules/Catalog/index.tsx"));
 
@@ -331,14 +336,14 @@ const roomOf = (width, height = 600) => ({ width, height, offset: 0 });
 
 test("the panel takes as many 164px columns as the room allows, at most five", () => {
   const columns = (width) => panelLayout(accessoryMenu, roomOf(width)).columns;
-  assert.equal(columns(940), 5);
-  assert.equal(columns(939), 4);
-  assert.equal(columns(756), 4);
-  assert.equal(columns(755), 3);
+  assert.equal(columns(956), 5);
+  assert.equal(columns(955), 4);
+  assert.equal(columns(768), 4);
+  assert.equal(columns(767), 3);
   assert.equal(columns(200), 1);
   assert.equal(panelLayout(accessoryMenu, null).columns, 5);
   const layout = panelLayout(accessoryMenu, roomOf(1200, 500));
-  assert.equal(layout.panel.width, 940);
+  assert.equal(layout.panel.width, 956);
   assert.equal(layout.panel.maxHeight, 500);
   assert.equal(layout.list.columnCount, 5);
 });
@@ -394,4 +399,28 @@ test("without hover the first tap on a category opens its panel", () => {
   assert.equal(firstTapOpens({ ...tap, canHover: true }), false);
   assert.equal(firstTapOpens({ ...tap, hasPanel: false }), false);
   assert.equal(firstTapOpens({ ...tap, fromPointer: false }), false);
+});
+
+test("short types come before the long blocks and keep their order", () => {
+  const names = (link) =>
+    panelTypes(nav.find((item) => item.link === link)).map(({ link }) =>
+      link.split("/").pop()
+    );
+  assert.deepEqual(names("/bong"), [
+    "bonhy",
+    "hryndery",
+    "shlify",
+    "sitky",
+    "papir-ta-konusy",
+    "vaporaizery",
+    "trubky"
+  ]);
+  assert.deepEqual(
+    names("/accessory"),
+    accessoryMenu.list.map(({ link }) => link.split("/").pop())
+  );
+  assert.deepEqual(
+    names("/hookah"),
+    nav[0].list.map(({ link }) => link.split("/").pop())
+  );
 });

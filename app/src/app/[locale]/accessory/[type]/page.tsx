@@ -6,6 +6,7 @@ import { GET_TYPES_BY_SLUG_QUERY } from "@/query/type";
 import { getTranslations } from "next-intl/server";
 
 import { listPageText } from "@/lib/listPageText";
+import { listingFilterPage } from "@/lib/listingFilter";
 import { getListingRobots } from "@/lib/listingRobots";
 import {
   type ListSearchParams,
@@ -39,7 +40,7 @@ export default async function CoalType({
   });
 
   const subtypes = await subtypeChips(locale, params.type);
-  const [brands, initialList] = await Promise.all([
+  const [brands, initialList, filterPage] = await Promise.all([
     subtypes.length
       ? null
       : getCachedQuery({
@@ -55,6 +56,13 @@ export default async function CoalType({
       searchParams,
       category: Category.ACCESSORY,
       type: params.type
+    }),
+    listingFilterPage({
+      locale,
+      page: `/accessory/${params.type}`,
+      fallback: "/accessory/*",
+      type: params.type,
+      searchParams
     })
   ]);
   const list = brands
@@ -83,7 +91,7 @@ export default async function CoalType({
         list={list}
         category={Category.ACCESSORY}
         type={params.type}
-        defaultPageFilter={"/accessory/*"}
+        defaultPageFilter={filterPage}
       />
       <SectionFAQ
         nameTranslations={`Accessory.Types.${params.type}`}

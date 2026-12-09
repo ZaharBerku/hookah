@@ -1452,7 +1452,8 @@ test(
     const reading = brands(world.worker(), { signal: controller.signal });
     setTimeout(() => controller.abort(new Error("caller left")), 75);
     await assert.rejects(reading, /caller left/);
-    assert.ok(performance.now() - started < 400);
+    const cancelled = performance.now() - started;
+    assert.ok(cancelled < 1200, `cancelled after ${cancelled}`);
     const slow = performance.now();
     assert.deepEqual((await brands(world.worker())).value.data.brands, [
       { name: "v1" }

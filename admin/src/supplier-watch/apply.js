@@ -1,11 +1,11 @@
 "use strict";
 
 const { diffProduct } = require("./diff");
+const { PRODUCT_UID } = require("./content-types");
 const { classifyLink } = require("./freshness");
 const { loadProductEntries, ownStockProducts } = require("./links");
 const { applyStock, isBusyError, lockDocumentRows } = require("../api/product/utils/stock");
 
-const PRODUCT_UID = "api::product.product";
 const DEFAULT_MAX_CHANGE_SHARE = 0.3;
 const DEFAULT_MIN_CHANGE_FLOOR = 5;
 const LOCK_TIMEOUT = "5s";
@@ -35,7 +35,8 @@ const minChangeFloorOf = (supplier) => {
 const allowedChanges = ({ linkedProducts, maxChangeShare, minChangeFloor }) =>
   Math.max(Math.ceil(maxChangeShare * linkedProducts - 1e-9), minChangeFloor);
 
-// A link of another supplier that is disabled or only reports is left out of the decision, as if absent.
+// A link of another supplier that is disabled or only reports, and a link to an item a person ignored, are
+// left out of the decision, as if absent.
 const planEntry = (entry, context, okWatches) => {
   const classified = entry.links.map((link) => classifyLink(link, context, okWatches));
   const links = classified.filter((link) => !link.unused);
@@ -50,8 +51,9 @@ const planEntry = (entry, context, okWatches) => {
 
 const noteUnused = (unused, documentId, links) => {
   for (const link of links) {
-    const key = link.supplier.documentId;
-    const known = unused.get(key) ?? { supplierDocumentId: key, supplierName: link.supplier.name, reason: link.unused, products: new Set() };
+    const supplierDocumentId = link.supplier?.documentId ?? null;
+    const key = `${supplierDocumentId}:${link.unused}`;
+    const known = unused.get(key) ?? { supplierDocumentId, supplierName: link.supplier?.name ?? null, reason: link.unused, products: new Set() };
     known.products.add(documentId);
     unused.set(key, known);
   }

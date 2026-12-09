@@ -1,6 +1,6 @@
 "use strict";
 
-const { exclusionOf, toTime } = require("./freshness");
+const { exclusionOf, isPersonIgnored, toTime } = require("./freshness");
 const { loadProductEntries, productsLinkedToSupplier } = require("./links");
 
 const publicItem = (item) => ({
@@ -19,8 +19,8 @@ const publicItem = (item) => ({
 /**
  * Every existing product with at least one link to the supplier, with all its links, except our own stock:
  * those are only counted in `ownStockProducts`. `excluded` lists the supplier's items linked to the other
- * products whose data this run (started at `runAt`) did not refresh; they are stale links in the diff.
- * `now` dates the data of the other suppliers.
+ * products, other than those a person ignored, whose data this run (started at `runAt`) did not refresh;
+ * they are stale links in the diff. `now` dates the data of the other suppliers.
  */
 const loadSupplierWorkList = async ({ strapi, supplier, runAt, now = new Date() }) => {
   const documentId = typeof supplier === "string" ? supplier : supplier?.documentId;
@@ -32,7 +32,7 @@ const loadSupplierWorkList = async ({ strapi, supplier, runAt, now = new Date() 
   const excluded = new Map();
   for (const entry of products) {
     for (const link of entry.links) {
-      if (link.supplier?.documentId !== documentId || !link.item || excluded.has(link.item.id)) continue;
+      if (link.supplier?.documentId !== documentId || !link.item || isPersonIgnored(link.item) || excluded.has(link.item.id)) continue;
       const exclusion = exclusionOf(link.item, runTime);
       if (exclusion) excluded.set(link.item.id, { ...publicItem(link.item), ...exclusion });
     }

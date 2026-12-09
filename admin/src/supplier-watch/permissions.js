@@ -2,7 +2,7 @@
 
 const { errors } = require("@strapi/utils");
 
-const PRODUCT_UID = "api::product.product";
+const { PRODUCT_UID } = require("./content-types");
 const UPDATE = "plugin::content-manager.explorer.update";
 
 const bearerToken = (ctx) => {

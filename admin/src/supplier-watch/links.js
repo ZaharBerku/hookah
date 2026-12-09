@@ -1,9 +1,8 @@
 "use strict";
 
 const { adapterHasOptions } = require("./adapters");
-const { SUPPLIER_LINK_UID, SUPPLIER_OWN_STOCK_UID } = require("./content-types");
+const { PRODUCT_UID, SUPPLIER_LINK_UID, SUPPLIER_OWN_STOCK_UID } = require("./content-types");
 
-const PRODUCT_UID = "api::product.product";
 const ID_CHUNK = 500;
 const PRODUCT_FIELDS = ["id", "documentId", "locale", "publishedAt", "price", "numberOf"];
 const ITEM_FIELDS = [
@@ -16,6 +15,8 @@ const ITEM_FIELDS = [
   "inStock",
   "options",
   "state",
+  "ignoredBy",
+  "stateBeforeGone",
   "lastSeenAt",
   "lastPageAt",
   "lastPageError",
@@ -56,6 +57,8 @@ const itemFields = (row) => ({
   inStock: typeof row.inStock === "boolean" ? row.inStock : null,
   options: Array.isArray(row.options) ? row.options : [],
   state: row.state ?? null,
+  ignoredBy: row.ignoredBy ?? null,
+  stateBeforeGone: row.stateBeforeGone ?? null,
   watchDocumentId: row.watch?.documentId ?? null,
   lastSeenAt: row.lastSeenAt ?? null,
   lastPageAt: row.lastPageAt ?? null,

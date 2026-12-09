@@ -265,6 +265,35 @@ describe("supplier watch apply on Strapi", { skip: SKIP_REASON }, () => {
     assert.equal(refreshCalls.length, 0);
   });
 
+  test("an apply run leaves a product alone while its only supplier item is ignored by a person, and follows it again after unignore", async () => {
+    const { supplier, path } = await setup();
+    const site = createSite();
+    site.product("351", { price: 900, inStock: false });
+    site.listing(path(), ["351"]);
+    await run(supplier, site, { mode: "report" });
+    const product = await createLinked(supplier, "351");
+    const documentId = (await itemOf(supplier, "351")).documentId;
+    await strapi.documents(SUPPLIER_ITEM_UID).update({ documentId, data: { state: "ignored" } });
+    refreshCalls = [];
+
+    const ignored = await run(supplier, site);
+    assert.equal(ignored.status, "ok");
+    assert.deepEqual(ignored.apply.changes, []);
+    assert.deepEqual(ignored.apply.unusedSuppliers.map((entry) => [entry.reason, entry.products]), [["item-ignored", 1]]);
+    assert.deepEqual(await prices(product), [100, 100, 100, 100]);
+    assert.deepEqual(await stocks(product), Array(4).fill([2, 2]));
+    assert.equal(refreshCalls.length, 0);
+
+    await strapi.documents(SUPPLIER_ITEM_UID).update({ documentId, data: { state: "linked" } });
+    const restored = await run(supplier, site);
+    assert.deepEqual(restored.apply.changes.map((change) => [change.field, change.to, change.status]), [
+      ["price", 900, "applied"],
+      ["numberOf", 0, "applied"],
+    ]);
+    assert.deepEqual(await prices(product), [900, 900, 900, 900]);
+    assert.deepEqual((await stocks(product)).map(([numberOf]) => numberOf), [0, 0, 0, 0]);
+  });
+
   test("the safety valve blocks a run that would change too many linked products", async () => {
     const { supplier, path } = await setup({ maxChangeShare: 0.3, minChangeFloor: 1 });
     const site = createSite();

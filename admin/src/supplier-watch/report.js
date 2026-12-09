@@ -2,6 +2,7 @@
 
 const MESSAGE_LIMIT = 4096;
 const LIST_CAP = 15;
+const MAX_ECHO_LENGTH = 60;
 
 const REASON_TEXT = {
   "supplier-not-found": () => "постачальника не знайдено",
@@ -60,6 +61,8 @@ const amount = (value) => {
 };
 
 const withOption = (name, option) => `${name || "без назви"}${option ? ` (${option})` : ""}`;
+
+const shorten = (text, max = MAX_ECHO_LENGTH) => (text.length > max ? `${text.slice(0, max)}…` : text);
 
 const capped = (lines, cap = LIST_CAP) =>
   lines.length > cap ? [...lines.slice(0, cap), `… і ще ${lines.length - cap}`] : lines;
@@ -257,11 +260,12 @@ const UNUSED_TEXT = {
   "supplier-disabled": "постачальника вимкнено",
 };
 
-const unusedLines = (result) =>
-  (result.apply?.unusedSuppliers ?? []).map(
-    (supplier) =>
-      `• ${supplierName(supplier)}: ${UNUSED_TEXT[supplier.reason] ?? supplier.reason}, його дані не враховано для ${supplier.products} прив'язаних товарів`
-  );
+const unusedLine = (supplier) =>
+  supplier.reason === "item-ignored"
+    ? `• ${supplierName(supplier)}: товари в ручному ігнорі не враховано для ${supplier.products} прив'язаних товарів`
+    : `• ${supplierName(supplier)}: ${UNUSED_TEXT[supplier.reason] ?? supplier.reason}, його дані не враховано для ${supplier.products} прив'язаних товарів`;
+
+const unusedLines = (result) => (result.apply?.unusedSuppliers ?? []).map(unusedLine);
 
 const errorLines = (result) =>
   watchesOf(result).flatMap((watch) =>
@@ -341,4 +345,4 @@ const splitMessages = (lines, limit = MESSAGE_LIMIT) => {
   return messages;
 };
 
-module.exports = { LIST_CAP, MESSAGE_LIMIT, formatRunReport, splitMessages };
+module.exports = { LIST_CAP, MAX_ECHO_LENGTH, MESSAGE_LIMIT, capped, formatRunReport, shorten, splitMessages };

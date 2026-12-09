@@ -18,7 +18,11 @@ const resolveFile = (base) =>
 // A stub for a component layer also answers direct imports of its modules.
 const COMPONENT_LAYER = /^(@\/componets\/[^/]+)\//;
 
-export const createLoader = (stubs, evaluate = runInThisContext) => {
+export const createLoader = (
+  stubs,
+  evaluate = runInThisContext,
+  root = src
+) => {
   const modules = new Map();
   const load = (filename) => {
     if (modules.has(filename)) return modules.get(filename).exports;
@@ -28,8 +32,11 @@ export const createLoader = (stubs, evaluate = runInThisContext) => {
       if (specifier in stubs) return stubs[specifier];
       const layer = specifier.match(COMPONENT_LAYER)?.[1];
       if (layer && layer in stubs) return stubs[layer];
+      if (specifier.startsWith("@/") && specifier.endsWith(".json")) {
+        return appRequire(resolve(root, specifier.slice(2)));
+      }
       if (specifier.startsWith("@/")) {
-        return load(resolveFile(resolve(src, specifier.slice(2))));
+        return load(resolveFile(resolve(root, specifier.slice(2))));
       }
       if (specifier.startsWith(".") && specifier.endsWith(".json")) {
         return appRequire(resolve(dirname(filename), specifier));

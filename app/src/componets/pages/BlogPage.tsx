@@ -1,5 +1,8 @@
 import { TextLinks } from "@/componets/atoms/TextLinks";
-import { ArticleCard } from "@/componets/molecules/ArticleCard";
+import {
+  ArticleCard,
+  articleCardPriority
+} from "@/componets/molecules/ArticleCard";
 import { Breadcrumb } from "@/componets/molecules/Breadcrumb";
 import { getTranslations } from "next-intl/server";
 
@@ -77,9 +80,13 @@ export async function BlogPage({ locale }: { locale: Locale }) {
         </div>
         {articles.length ? (
           <ul className="grid gap-8 sm:grid-cols-2 lg:grid-cols-3">
-            {articles.map((article) => (
+            {articles.map((article, index) => (
               <li key={article.slug}>
-                <ArticleCard locale={locale} article={article} />
+                <ArticleCard
+                  locale={locale}
+                  article={article}
+                  priority={articleCardPriority(index)}
+                />
               </li>
             ))}
           </ul>

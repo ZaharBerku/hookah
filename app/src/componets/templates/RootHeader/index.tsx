@@ -27,7 +27,6 @@ const RootHeader: FC<RootHeaderProps> = ({ isCloseBanner }) => {
       {!isCloseBanner && <Banner />}
       <SnowEffect />
       <div className="w-full flex justify-center items-center relative">
-        {/* eslint-disable-next-line @next/next/no-img-element */}
         <img
           src="/images/winter/tree-left.webp"
           width={80}
@@ -56,7 +55,6 @@ const RootHeader: FC<RootHeaderProps> = ({ isCloseBanner }) => {
             <ShoppingCart />
           </div>
         </Wrapper>
-        {/* eslint-disable-next-line @next/next/no-img-element */}
         <img
           src="/images/winter/tree-right.webp"
           width={80}

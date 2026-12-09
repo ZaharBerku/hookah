@@ -2,6 +2,8 @@
 
 import { type FC, type RefObject, useEffect, useState } from "react";
 
+import { IMAGE_SIZES } from "@/utils/imageSizes";
+
 import Card from "../Card";
 
 const INITIAL_IMAGE_COUNT = 4;
@@ -89,6 +91,7 @@ const ProductRow: FC<ProductRowProps> = ({
         >
           <Card
             card={card}
+            imageSizes={IMAGE_SIZES.productRow}
             showImage={
               index < initialImageCount ||
               (requestedImages?.has(card.id) ?? true)

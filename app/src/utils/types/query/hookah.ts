@@ -1,3 +1,4 @@
+import type { TFormatsObject } from "../shared.types";
 import { HookahProduct, ProductAttributes } from "./fragments";
 
 export type GetAllHookahProductsResponse = {
@@ -30,6 +31,12 @@ export type GetHookahProductResponse = {
               url: string;
               previewUrl: string;
               alternativeText: string;
+              formats?: TFormatsObject | null;
+              width?: number | null;
+              height?: number | null;
+              size?: number | null;
+              mime?: string | null;
+              name?: string | null;
             };
           };
         };

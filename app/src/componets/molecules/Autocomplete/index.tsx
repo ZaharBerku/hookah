@@ -3,7 +3,6 @@
 import { Label, Icon, Button } from "@/componets/atoms";
 import cx from "clsx";
 import { useTranslations } from "next-intl";
-import Image from "next/image";
 import {
   ChangeEvent,
   KeyboardEvent,
@@ -283,12 +282,12 @@ const Autocomplete = forwardRef<HTMLInputElement, AutocompleteProps>(
                         >
                           {option.image && option.alt && (
                             <div className="min-w-12 h-12 relative">
-                              <Image
-                                fill
+                              <img
                                 src={option.image}
-                                unoptimized
                                 loading="lazy"
-                                alt={option.alt}
+                                decoding="async"
+                                alt=""
+                                className="absolute inset-0 h-full w-full"
                               />
                             </div>
                           )}

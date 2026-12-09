@@ -71,7 +71,6 @@ const MainSearch = () => {
         noValidate={false}
         onSubmit={handleSubmit}
       >
-        {/* eslint-disable-next-line @next/next/no-img-element */}
         <img
           src="/images/winter/holly.webp"
           width={48}

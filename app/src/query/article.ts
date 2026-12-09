@@ -25,6 +25,11 @@ export const GET_ARTICLES_QUERY = gql`
               attributes {
                 url
                 alternativeText
+                width
+                height
+                size
+                formats
+                mime
               }
             }
           }
@@ -66,6 +71,9 @@ export const GET_ARTICLE_BY_SLUG_QUERY = gql`
                 alternativeText
                 width
                 height
+                size
+                formats
+                mime
               }
             }
           }

@@ -6,6 +6,22 @@
     "no-duplicate-case": "off", // this will turn off a rule
     "no-unused-vars": "warn", // this will notify violation but not output error
     "no-func-assign": "error",
-    "unused-imports/no-unused-imports": "error" // this will notify violation and outputs error
+    "unused-imports/no-unused-imports": "error", // this will notify violation and outputs error
+    "@next/next/no-img-element": "off",
+    "no-restricted-imports": [
+      "error",
+      {
+        "paths": [
+          {
+            "name": "next/image",
+            "message": "Render the stored CMS files with <img>; the image optimizer is not used."
+          },
+          {
+            "name": "next/legacy/image",
+            "message": "Render the stored CMS files with <img>; the image optimizer is not used."
+          }
+        ]
+      }
+    ]
   }
 }

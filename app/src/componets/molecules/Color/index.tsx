@@ -1,8 +1,8 @@
 import { Icon } from "@/componets/atoms/Icon";
 import clsx from "clsx";
-import Image from "next/image";
 import { FC } from "react";
 
+import { type CmsImage, cmsImageUrl } from "@/utils/helpers/cmsImage";
 import { Link } from "@/utils/navigation";
 
 interface ColorProps {
@@ -10,14 +10,12 @@ interface ColorProps {
   color: string;
   isSelected: boolean;
   name: string;
-  imageData: {
-    url: string;
-    alternativeText: string;
-  };
+  imageData: CmsImage & { alternativeText?: string };
 }
 
 const Color: FC<ColorProps> = (props) => {
   const { href, color, isSelected, name, imageData } = props;
+  const imageSrc = cmsImageUrl(imageData, 108);
 
   return (
     <Link
@@ -35,8 +33,14 @@ const Color: FC<ColorProps> = (props) => {
         }
       )}
     >
-      {imageData && (
-        <Image fill src={imageData.url} unoptimized loading="lazy" alt="" />
+      {imageSrc && (
+        <img
+          src={imageSrc}
+          loading="lazy"
+          decoding="async"
+          alt=""
+          className="absolute inset-0 h-full w-full"
+        />
       )}
       {isSelected && (
         <Icon

@@ -33,7 +33,6 @@ const Logo: FC<LogoProps> = ({ type = "LogoWithNameIcon", media, classes }) => {
   const locale = useLocale();
   const entry = IMAGES[type];
   const img = (
-    // eslint-disable-next-line @next/next/no-img-element
     <img
       src={media ? BLANK_IMAGE : entry.image.src}
       width={entry.image.width}

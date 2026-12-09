@@ -5,9 +5,10 @@ import { PaginationButton } from "@/componets/molecules";
 import clsx from "clsx";
 import useEmblaCarousel from "embla-carousel-react";
 import { useTranslations } from "next-intl";
-import Image, { type ImageProps } from "next/image";
 import {
+  type CSSProperties,
   type FC,
+  type MouseEventHandler,
   type MutableRefObject,
   forwardRef,
   useCallback,
@@ -18,13 +19,29 @@ import {
 
 import { useImageDimensions } from "@/hooks";
 import type { LightboxItem } from "@/lib/lightbox";
-import { replaceS3WithCDN } from "@/utils/helpers/replaceS3WithCDN";
+import { type CmsImage, cmsImageSources } from "@/utils/helpers/cmsImage";
+import { imageAlt } from "@/utils/helpers/imageAlt";
+import { preloadCmsImage } from "@/utils/helpers/preloadCmsImage";
+import { IMAGE_SIZES } from "@/utils/imageSizes";
 
-interface GalleryItemProps extends ImageProps {
+const FILL: CSSProperties = {
+  position: "absolute",
+  height: "100%",
+  width: "100%",
+  inset: 0,
+  color: "transparent"
+};
+
+interface GalleryItemProps {
+  image: CmsImage;
+  alt: string;
+  sizes: string;
+  priority?: boolean;
+  className?: string;
   classNameWrapper?: string;
   isMainItem?: boolean;
   label?: string;
-  ref?: any;
+  onClick?: MouseEventHandler<HTMLElement>;
 }
 
 interface GalleryProps {
@@ -32,62 +49,91 @@ interface GalleryProps {
   name?: string;
 }
 
-const GalleryItem: FC<GalleryItemProps> = forwardRef<
-  HTMLElement,
-  GalleryItemProps
->(({ classNameWrapper, isMainItem, className, onClick, ...props }, ref) => {
-  const { label, ...imageProps } = props;
-  const [isLoading, setIsLoading] = useState(!props.priority);
-  const Wrapper = onClick ? "button" : "div";
+const GalleryItem = forwardRef<HTMLElement, GalleryItemProps>(
+  (
+    {
+      image,
+      alt,
+      sizes,
+      priority,
+      className,
+      classNameWrapper,
+      isMainItem,
+      label,
+      onClick
+    },
+    ref
+  ) => {
+    const [isLoading, setIsLoading] = useState(!priority);
+    const imgRef = useRef<HTMLImageElement>(null);
+    const Wrapper = onClick ? "button" : "div";
+    const sources = cmsImageSources(image);
 
-  return (
-    <Wrapper
-      ref={ref as any}
-      type={onClick ? "button" : undefined}
-      aria-label={onClick ? label : undefined}
-      onClick={onClick as any}
-      className={clsx(
-        "relative flex justify-center items-center border border-gray-300 rounded-3xl focus-visible:outline focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-primary-text",
-        classNameWrapper,
-        isMainItem ? "aspect-square" : "aspect-[1/1]"
-      )}
-    >
-      {isLoading && (
-        <div
-          className={clsx(
-            "absolute inset-0 flex justify-center items-center",
-            isMainItem ? "py-24" : "py-6"
-          )}
-        >
-          <Icon
-            type="SpinnerIcon"
+    if (priority && sources) preloadCmsImage(sources, sizes);
+
+    useEffect(() => {
+      if (imgRef.current?.complete && imgRef.current.naturalWidth > 0) {
+        setIsLoading(false);
+      }
+    }, []);
+
+    return (
+      <Wrapper
+        ref={ref as any}
+        type={onClick ? "button" : undefined}
+        aria-label={onClick ? label : undefined}
+        onClick={onClick}
+        className={clsx(
+          "relative flex justify-center items-center border border-gray-300 rounded-3xl focus-visible:outline focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-primary-text",
+          classNameWrapper,
+          isMainItem ? "aspect-square" : "aspect-[1/1]"
+        )}
+      >
+        {isLoading && (
+          <div
             className={clsx(
-              "animate-spin",
-              isMainItem ? "w-24 h-24" : "w-20 h-20"
+              "absolute inset-0 flex justify-center items-center",
+              isMainItem ? "py-24" : "py-6"
             )}
+          >
+            <Icon
+              type="SpinnerIcon"
+              className={clsx(
+                "animate-spin",
+                isMainItem ? "w-24 h-24" : "w-20 h-20"
+              )}
+            />
+          </div>
+        )}
+        <picture className="contents">
+          {sources?.sources.map(({ type, srcSet }) => (
+            <source key={type} type={type} srcSet={srcSet} sizes={sizes} />
+          ))}
+          <img
+            ref={imgRef}
+            alt={alt}
+            src={sources?.src}
+            srcSet={sources?.srcSet}
+            sizes={sources?.srcSet ? sizes : undefined}
+            loading={priority ? undefined : "lazy"}
+            fetchPriority={priority ? "high" : undefined}
+            decoding="async"
+            style={FILL}
+            className={clsx(className, "transition-all", {
+              "opacity-0": isLoading,
+              "opacity-100": !isLoading
+            })}
+            onLoad={() => setIsLoading(false)}
           />
-        </div>
-      )}
-      <Image
-        fill
-        sizes="(max-width: 768px) 100vw, (max-width: 1200px) 50vw, 33vw"
-        {...imageProps}
-        loading={props.priority ? undefined : "lazy"}
-        unoptimized
-        className={clsx(className, "transition-all", {
-          "opacity-0": isLoading,
-          "opacity-100": !isLoading
-        })}
-        onLoad={() => setIsLoading(false)}
-      />
-    </Wrapper>
-  );
-});
+        </picture>
+      </Wrapper>
+    );
+  }
+);
 
 GalleryItem.displayName = "GalleryItem";
 
-interface GalleryMainItemProps
-  extends Omit<GalleryItemProps, "ref" | "onClick"> {
+interface GalleryMainItemProps extends Omit<GalleryItemProps, "onClick"> {
   index: number;
   items: MutableRefObject<LightboxItem[]>;
   onOpen: (index: number) => void;
@@ -97,45 +143,55 @@ const GalleryMainItem: FC<GalleryMainItemProps> = ({
   index,
   items,
   onOpen,
-  src,
+  image,
   alt,
   ...props
 }) => {
-  const { width, height } = useImageDimensions({ url: src as string });
+  const sources = cmsImageSources(image);
+  const known = Boolean(image.width && image.height);
+  const measured = useImageDimensions({
+    url: known ? "" : sources?.largest ?? ""
+  });
+  const width = image.width || measured.width || 500;
+  const height = image.height || measured.height || 500;
   const element = useRef<HTMLElement>(null);
   const t = useTranslations("A11y");
+  const largest = sources?.largest ?? "";
 
   useEffect(() => {
     items.current[index] = {
-      src: src as string,
-      alt: alt || "product",
-      width: width || 500,
-      height: height || 500,
+      src: largest,
+      alt,
+      width,
+      height,
       element: element.current
     };
-  }, [items, index, src, alt, width, height]);
+  }, [items, index, largest, alt, width, height]);
 
   return (
     <GalleryItem
       {...props}
+      image={image}
       onClick={() => onOpen(index)}
       label={t("openImage", { index: index + 1 })}
       ref={element}
-      src={src}
-      alt={alt || "product"}
+      alt={alt}
     />
   );
 };
 
 const VIEWPORT = "relative z-[1] mx-auto w-full h-full overflow-hidden";
 const SLIDE = "min-w-0 flex justify-center items-center bg-white";
-const imageUrl = (image: any) =>
-  replaceS3WithCDN(
-    image.attributes?.formats?.medium?.webp?.url || image.attributes.url
-  );
+const cmsImageOf = (image: any): CmsImage => image?.attributes ?? {};
 
-const Gallery: FC<GalleryProps> = ({ images, name }) => {
+const Gallery: FC<GalleryProps> = ({ images, name = "" }) => {
   const t = useTranslations("A11y");
+  const altOf = (image: any, index: number) =>
+    imageAlt(
+      image?.attributes?.alternativeText,
+      images.length > 1 ? t("productImage", { name, index: index + 1 }) : name,
+      image?.attributes?.name
+    );
   const [selectedIndex, setSelectedIndex] = useState(0);
   const [mainRef, main] = useEmblaCarousel();
   const [thumbsRef, thumbs] = useEmblaCarousel({
@@ -207,8 +263,9 @@ const Gallery: FC<GalleryProps> = ({ images, name }) => {
                     className="rounded-3xl object-cover !static"
                     onClick={() => main?.scrollTo(index)}
                     label={t("showImage", { index: index + 1 })}
-                    src={imageUrl(image)}
-                    alt={image.attributes?.alternativeText || name}
+                    image={cmsImageOf(image)}
+                    sizes={IMAGE_SIZES.galleryThumb}
+                    alt={altOf(image, index)}
                   />
                 </div>
               ))}
@@ -234,8 +291,9 @@ const Gallery: FC<GalleryProps> = ({ images, name }) => {
                     classNameWrapper="w-full h-full"
                     className="rounded-3xl !object-contain !static"
                     priority={index === 0}
-                    src={imageUrl(image)}
-                    alt={image.attributes?.alternativeText || name}
+                    sizes={IMAGE_SIZES.galleryMain}
+                    image={cmsImageOf(image)}
+                    alt={altOf(image, index)}
                   />
                 </div>
               ))}
@@ -262,8 +320,9 @@ const Gallery: FC<GalleryProps> = ({ images, name }) => {
           classNameWrapper="w-full md:max-w-[450px] aspect-square flex-1 h-auto rounded-3xl"
           className="object-contain rounded-3xl"
           priority
-          src={imageUrl(images[0])}
-          alt={images[0]?.attributes?.alternativeText || name}
+          sizes={IMAGE_SIZES.gallerySingle}
+          image={cmsImageOf(images[0])}
+          alt={altOf(images[0], 0)}
         />
       )}
     </div>

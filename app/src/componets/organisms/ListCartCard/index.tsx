@@ -10,7 +10,7 @@ import { FC } from "react";
 import { useStores } from "@/hooks";
 import type { AddSurface } from "@/lib/storefrontAnalytics";
 import { getAvailableQuantity } from "@/utils/helpers";
-import { replaceS3WithCDN } from "@/utils/helpers/replaceS3WithCDN";
+import { imageAlt } from "@/utils/helpers/imageAlt";
 import { useRouter } from "@/utils/navigation";
 import { getProductHref } from "@/utils/seo/productPath";
 
@@ -56,12 +56,11 @@ const ListCartCard: FC<ListCartCardProps> = observer(
                   <CartCard
                     compositeId={product.compositeId}
                     image={{
-                      src: replaceS3WithCDN(
-                        product.previewImage?.data?.attributes?.url
-                      ),
-                      alt:
-                        product.previewImage?.data?.attributes
-                          ?.alternativeText || product.name
+                      cmsImage: product.previewImage?.data?.attributes,
+                      alt: imageAlt(
+                        product.previewImage?.data?.attributes?.alternativeText,
+                        product.name
+                      )
                     }}
                     price={product.price}
                     discount={product.discount}

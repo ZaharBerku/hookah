@@ -2,11 +2,10 @@
 
 import clsx from "clsx";
 import { useTranslations } from "next-intl";
-import Image from "next/image";
 import { ComponentProps, FC } from "react";
 
 import { isUnbranded } from "@/utils/catalog/unbranded";
-import { replaceS3WithCDN } from "@/utils/helpers/replaceS3WithCDN";
+import { cmsImageUrl } from "@/utils/helpers/cmsImage";
 import { Link } from "@/utils/navigation";
 import { CategoryType } from "@/utils/types";
 
@@ -14,7 +13,7 @@ import { BrandSkeleton } from "./BrandSkeleton";
 
 interface BrandProps extends ComponentProps<"input"> {
   label: string;
-  avatar: string;
+  avatar?: string;
   slug: string;
   category: CategoryType;
 }
@@ -35,13 +34,11 @@ const Brand: FC<BrandProps> = ({ label, avatar, slug, category, type }) => {
     >
       {avatar && (
         <span className="h-8 min-w-8 md:h-15 md:min-w-15 relative">
-          <Image
-            fill
+          <img
             loading="lazy"
-            unoptimized
-            sizes="(max-width: 768px) 100vw, (max-width: 1200px) 50vw, 33vw"
-            className="object-contain"
-            src={replaceS3WithCDN(avatar)}
+            decoding="async"
+            className="absolute inset-0 h-full w-full object-contain"
+            src={avatar}
             alt=""
           />
         </span>
@@ -67,7 +64,10 @@ const DynamicLinkListList: FC<DynamicLinkListListProps> = ({
                 return (
                   <Brand
                     label={isUnbranded(slug) ? t("name") : item.attributes.name}
-                    avatar={item.attributes?.logo?.data?.attributes?.url}
+                    avatar={cmsImageUrl(
+                      item.attributes?.logo?.data?.attributes,
+                      180
+                    )}
                     key={item.id}
                     category={category}
                     slug={slug}

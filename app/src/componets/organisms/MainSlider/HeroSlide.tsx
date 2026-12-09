@@ -55,7 +55,7 @@ const HeroSlide: FC<HeroSlideProps> = ({
         </>
       )}
       {deferred ? (
-        <span className="sr-only">{alt}</span>
+        <span className="sr-only" role="img" aria-label={alt} />
       ) : (
         <picture>
           <source media={MOBILE_MEDIA} srcSet={mobileSrc} />

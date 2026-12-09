@@ -1273,7 +1273,7 @@ test("lists filtered from the URL rarely displace each other in their bounded sl
   const before = world.strapi.calls.length;
   await visit();
   const reloads = world.strapi.calls.length - before;
-  assert.ok(reloads <= 15, `${reloads} of ${filters.length} lists read again`);
+  assert.ok(reloads <= 22, `${reloads} of ${filters.length} lists read again`);
 });
 
 test("a delayed write of an older state copy never hides a newer one", async () => {

@@ -6232,6 +6232,7 @@
     "nextImage": "Наступне фото",
     "showImage": "Показати фото {index}",
     "openImage": "Відкрити фото {index} на весь екран",
+    "productImage": "{name}, фото {index}",
     "priceFrom": "Мінімальна ціна",
     "priceTo": "Максимальна ціна",
     "searchResults": "Результати пошуку",

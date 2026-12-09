@@ -1,10 +1,18 @@
 import { print } from "graphql";
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { test } from "node:test";
 
 import { load, src } from "./helpers/load-ts.mjs";
+import {
+  allowlistedDocumentsAt,
+  hasGitRef
+} from "./support/allowlisted-documents.mjs";
 
+const previousDocuments = JSON.parse(
+  readFileSync(resolve(src, "lib/previousGraphqlDocuments.json"), "utf8")
+);
 const { isAllowedGraphqlRequest } = load(
   resolve(src, "lib/graphqlAllowlist.ts")
 );
@@ -23,7 +31,10 @@ test("the proxy accepts the Strapi 5 documents the browser sends", () => {
   ]) {
     const query = print(document);
     assert.match(query, /_connection\(/);
-    assert.equal(isAllowedGraphqlRequest(query, { locale: "uk" }), true);
+    assert.equal(
+      isAllowedGraphqlRequest(query, { locale: "uk", name: "Cola", limit: 10 }),
+      true
+    );
   }
 });
 
@@ -98,5 +109,102 @@ test("the proxy accepts the bong variants document and no edited copy of it", ()
     const edited = query.replace(from, to);
     assert.notEqual(edited, query);
     assert.equal(isAllowedGraphqlRequest(edited, variables), false, to);
+  }
+});
+
+const { CATALOG_LANDINGS, landingSelectionFilters } = load(
+  resolve(src, "utils/catalog/catalogLandings.ts")
+);
+const { landingCandidatesVariables } = load(
+  resolve(src, "query/landingSelection.ts")
+);
+const candidateReads = CATALOG_LANDINGS.map(
+  (landing) => landingSelectionFilters(landing)?.candidates
+).filter(Boolean);
+
+const VARIABLES = {
+  GetLandingCandidates: landingCandidatesVariables(candidateReads[0]),
+  GetProductsRange: { locale: "uk", start: 0, limit: 24 },
+  ChangeProductLikes: { odId: 1, delta: 1 },
+  CheckPromocode: { name: "WELCOME" },
+  SearchProductsQuery: { locale: "uk", name: "Cola", limit: 10 }
+};
+const rejectedOf = (documents) =>
+  Object.entries(documents)
+    .filter(
+      ([name, query]) =>
+        !isAllowedGraphqlRequest(query, VARIABLES[name] ?? { locale: "uk" })
+    )
+    .map(([name]) => name);
+
+test("a tab left open from the previous deployment keeps every request working", () => {
+  assert.ok(Object.keys(previousDocuments).length >= 10);
+  assert.deepEqual(rejectedOf(previousDocuments), []);
+});
+
+test(
+  "every document the browser code on origin/main sends is accepted",
+  {
+    skip:
+      !process.env.CI &&
+      !hasGitRef("origin/main") &&
+      "origin/main is not fetched"
+  },
+  () => {
+    assert.ok(
+      hasGitRef("origin/main"),
+      "CI must fetch origin/main: this test is what catches a stale previousGraphqlDocuments.json"
+    );
+    const documents = allowlistedDocumentsAt("origin/main");
+    assert.ok(documents.SearchProductsQuery);
+    assert.ok(documents.GetProductsByCompositeId);
+    assert.ok(documents.GetProductsRange);
+    assert.deepEqual(rejectedOf(documents), []);
+  }
+);
+
+test("a previous document keeps its variable checks and nothing else is let in", () => {
+  const range = previousDocuments.GetProductsRange;
+  assert.equal(
+    isAllowedGraphqlRequest(range, { locale: "uk", start: 0, limit: 1000 }),
+    false
+  );
+  assert.equal(
+    isAllowedGraphqlRequest(
+      previousDocuments.SearchProductsQuery.replace(
+        "alternativeText",
+        "alternativeText\n caption"
+      ),
+      { locale: "uk" }
+    ),
+    false
+  );
+});
+
+test("a tab from the deployment before pack weights still sends the image fields it knew", () => {
+  const range = previousDocuments.GetProductsRange.replace(
+    /\nfragment ProductCard[\s\S]*?\n}\n/,
+    "\n"
+  ).replace("...ProductCard", "...ProductAttributes");
+  assert.doesNotMatch(range, /ProductCard/);
+  assert.equal(
+    isAllowedGraphqlRequest(range, { locale: "uk", start: 0, limit: 24 }),
+    true
+  );
+});
+
+test("header search may ask for at most one catalogue page of products", () => {
+  for (const query of [
+    print(schema.SEARCH_PRODUCTS_QUERY),
+    previousDocuments.SearchProductsQuery
+  ]) {
+    const allowed = (limit) =>
+      isAllowedGraphqlRequest(query, { locale: "uk", name: "Cola", limit });
+    assert.equal(allowed(10), true);
+    assert.equal(allowed(1), true);
+    assert.equal(allowed(24), true);
+    for (const limit of [0, -1, 25, 500, 10.5, "10", null, undefined]) {
+      assert.equal(allowed(limit), false, String(limit));
+    }
   }
 });

@@ -31,7 +31,6 @@ const AgeGate = async ({ locale }: AgeGateProps) => {
           >
             <div className="w-full flex justify-center items-center">
               <div className="w-40 h-40 relative">
-                {/* eslint-disable-next-line @next/next/no-img-element */}
                 <img
                   src="/images/adult.webp"
                   width={160}

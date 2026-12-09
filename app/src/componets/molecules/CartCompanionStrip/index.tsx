@@ -3,7 +3,6 @@
 import clsx from "clsx";
 import { observer } from "mobx-react-lite";
 import { useLocale, useTranslations } from "next-intl";
-import Image from "next/image";
 import { MouseEvent, useEffect, useId, useRef, useState } from "react";
 
 import { useMediaQuery, useStores } from "@/hooks";
@@ -134,13 +133,13 @@ export const CartCompanionStrip = observer(
                   className="flex w-[16rem] shrink-0 snap-start items-center gap-3 rounded-lg border border-secondary p-2 text-primary-content md:w-auto"
                 >
                   {item.imageUrl && (
-                    <Image
-                      unoptimized
+                    <img
                       src={item.imageUrl}
                       alt=""
                       width={56}
                       height={56}
                       loading="lazy"
+                      decoding="async"
                       className="h-[56px] w-[56px] shrink-0 object-contain"
                     />
                   )}

@@ -48,6 +48,10 @@ export const GET_BONG_BY_PRODUCT_OD_ID_QUERY = gql`
                           previewUrl
                           url
                           alternativeText
+                          width
+                          size
+                          mime
+                          formats
                         }
                       }
                     }

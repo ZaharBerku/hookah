@@ -28,6 +28,10 @@ export const PRODUCT_ATTRIBUTES_FRAGMENT = gql`
             url
             alternativeText
             formats
+            width
+            height
+            size
+            mime
           }
         }
       }

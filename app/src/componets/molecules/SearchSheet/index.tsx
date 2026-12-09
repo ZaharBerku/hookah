@@ -3,7 +3,6 @@
 import { Icon, Modal } from "@/componets/atoms";
 import { Price } from "@/componets/molecules/Price";
 import { useTranslations } from "next-intl";
-import Image from "next/image";
 import { FormEvent, useEffect, useId, useRef, useState } from "react";
 
 import {
@@ -157,13 +156,13 @@ const SearchSheet = () => {
                       className="flex min-h-[64px] items-center gap-3 border-b border-black border-opacity-10 py-2 focus-visible:outline focus-visible:outline-2 focus-visible:outline-primary-text"
                     >
                       {option.image && (
-                        <Image
-                          unoptimized
+                        <img
                           src={option.image}
                           alt=""
                           width={48}
                           height={48}
                           loading="lazy"
+                          decoding="async"
                           className="h-12 w-12 shrink-0 object-contain"
                         />
                       )}

@@ -274,6 +274,104 @@ test(
   }
 );
 
+const S3 = "https://strapi-hookah-images.s3.us-east-1.amazonaws.com";
+const storedFile = (key, width, mime = "image/webp") => ({
+  ext: mime === "image/avif" ? ".avif" : ".webp",
+  url: `${S3}/${key}_wing_abc.webp`,
+  etag: "a2073c71cd9a153204045ec7d0898a19",
+  hash: `${key}_wing_abc`,
+  mime,
+  name: `${key}_wing.webp`,
+  path: null,
+  size: 12.5,
+  width,
+  height: width,
+  sizeInBytes: 12500
+});
+const productWithImage = {
+  products: {
+    data: [
+      {
+        attributes: {
+          name: "Wing",
+          previewImage: {
+            data: {
+              attributes: {
+                url: `${S3}/wing_abc.webp`,
+                width: 1600,
+                formats: {
+                  w400: storedFile("w400", 400),
+                  w400_avif: storedFile("w400_avif", 400, "image/avif")
+                }
+              }
+            }
+          }
+        }
+      }
+    ]
+  }
+};
+const compactFormats = {
+  w400: {
+    url: `${S3}/w400_wing_abc.webp`,
+    width: 400,
+    size: 12.5,
+    mime: "image/webp"
+  },
+  w400_avif: {
+    url: `${S3}/w400_avif_wing_abc.webp`,
+    width: 400,
+    size: 12.5,
+    mime: "image/avif"
+  }
+};
+const formatsOf = (data) =>
+  data.products.data[0].attributes.previewImage.data.attributes.formats;
+
+test("server reads keep only the stored-file fields the image helpers read", async (t) => {
+  const origin = await fixture(t);
+  const { fetchCatalogData } = frontend()(join(src, "lib/server.tsx"));
+  const read = fetchCatalogData(QUERY, variables);
+  (await origin.arrival(0)).finish(productWithImage);
+  assert.deepEqual(formatsOf(await read), compactFormats);
+});
+
+test("server-rendered client components get the same trimmed stored files", async (t) => {
+  const origin = await fixture(t);
+  const { execute } = appRequire("@apollo/client");
+  const { makeServerLink } = frontend()(join(src, "lib/client.tsx"));
+  const result = new Promise((resolve, reject) =>
+    execute(makeServerLink(), { query: QUERY, variables }).subscribe({
+      next: resolve,
+      error: reject
+    })
+  );
+  const call = await origin.arrival(0);
+  assert.equal(call.url, "/graphql?storefront=catalog");
+  call.finish(productWithImage);
+  assert.deepEqual(formatsOf((await result).data), compactFormats);
+});
+
+test("the browser proxy sends stored files without Strapi's bookkeeping fields", async (t) => {
+  const origin = await fixture(t);
+  const load = frontend();
+  const { SEARCH_PRODUCTS_QUERY } = load(join(src, "query/schema.ts"));
+  const { POST } = load(join(src, "app/api/graphql/route.ts"));
+  const response = POST(
+    new NextRequest("http://localhost/api/graphql", {
+      method: "POST",
+      body: JSON.stringify({
+        query: print(SEARCH_PRODUCTS_QUERY),
+        variables: { locale: "uk", name: "wing", limit: 10 }
+      })
+    })
+  );
+  (await origin.arrival(0)).finish(productWithImage);
+  const body = await (await response).json();
+  assert.deepEqual(formatsOf(body.data), compactFormats);
+  assert.equal(body.data.products.data[0].attributes.name, "Wing");
+});
+
 // A clock that moves only when the transport waits or the source answers.
 const busySource = (t, answers, { latencyMs = 0, random = () => 0.5 } = {}) => {
   let clock = 0;
@@ -390,7 +488,10 @@ test("a retry cut off by the read deadline ends as the busy answer before it", a
 });
 
 test("reads stop after a bounded number of attempts", async (t) => {
-  const source = busySource(t, Array.from({ length: 10 }, () => [503]));
+  const source = busySource(
+    t,
+    Array.from({ length: 10 }, () => [503])
+  );
   const response = await source.read("http://cms/graphql", post);
   assert.equal(response.status, 503);
   assert.equal(source.calls.length, 8);
@@ -426,7 +527,10 @@ test("a caller that leaves during the wait ends the read without another request
     },
     random: () => 0
   });
-  const pending = read("http://cms/graphql", { ...post, signal: caller.signal });
+  const pending = read("http://cms/graphql", {
+    ...post,
+    signal: caller.signal
+  });
   await new Promise((resolve) => setTimeout(resolve, 20));
   caller.abort(new Error("caller left"));
   await assert.rejects(pending, { message: "caller left" });

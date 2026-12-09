@@ -1,6 +1,5 @@
 import { CompatiblePartList } from "@/componets/organisms/CompatibleParts/CompatiblePartList";
 import { getTranslations } from "next-intl/server";
-import Image from "next/image";
 
 import { loadCompanionProducts } from "@/lib/companionProducts";
 import { selectCompanions } from "@/lib/companionSelection";
@@ -51,13 +50,13 @@ export async function CompanionProducts({
                 className="group flex h-full min-h-[44px] scroll-my-[5.5rem] flex-wrap content-center items-center gap-[12px] rounded-lg border border-secondary px-[12px] py-[8px] leading-[1.3] text-primary-content focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary-text md:py-[12px] md:leading-[1.35]"
               >
                 {item.imageUrl && (
-                  <Image
-                    unoptimized
+                  <img
                     src={item.imageUrl}
                     alt=""
                     width={56}
                     height={56}
                     loading="lazy"
+                    decoding="async"
                     className="h-[56px] w-[56px] shrink-0 object-contain"
                   />
                 )}

@@ -118,7 +118,11 @@ for (const locale of ["uk", "ru"]) {
     );
     const hero = appRequire(`./messages/${locale}.json`).Home.Main.Hero;
     for (const name of [hero.tobacco, hero.accessories]) {
-      assert.ok(html.includes(`<span class="sr-only">${name}</span>`));
+      assert.ok(
+        html.includes(
+          `<span class="sr-only" role="img" aria-label="${name}"></span>`
+        )
+      );
     }
     context.window = Object.assign(new EventTarget(), {
       location: new URL(`https://hookahstore.com.ua/${locale}`)

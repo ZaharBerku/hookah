@@ -7,7 +7,7 @@ import { useRef, useState } from "react";
 
 import { useAsyncList } from "@/hooks";
 import { getCardPackWeight } from "@/utils/catalog/tobaccoWeight";
-import { replaceS3WithCDN } from "@/utils/helpers/replaceS3WithCDN";
+import { cmsImageUrl } from "@/utils/helpers/cmsImage";
 import { locales } from "@/utils/navigation";
 import { getProductHref } from "@/utils/seo/productPath";
 import { OptionsType } from "@/utils/types";
@@ -16,9 +16,7 @@ const toOptions = (result: any): OptionsType[] =>
   (result?.products?.data ?? [])
     .filter((item: any) => getProductHref(item.attributes))
     .map((item: any) => ({
-      image: replaceS3WithCDN(
-        item.attributes.previewImage?.data?.attributes?.url
-      ),
+      image: cmsImageUrl(item.attributes.previewImage?.data?.attributes, 144),
       alt:
         item.attributes.previewImage?.data?.attributes?.alternativeText ||
         item.attributes.name,

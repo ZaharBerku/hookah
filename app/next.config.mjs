@@ -41,6 +41,7 @@ const nextConfig = {
     return config;
   },
   images: {
+    unoptimized: true,
     domains: [
       "strapi-hookah-images.s3.us-east-1.amazonaws.com",
       "d2l5za98n7intq.cloudfront.net"

@@ -4,6 +4,7 @@ import { memo } from "react";
 
 import { getCardPackWeight } from "@/utils/catalog/tobaccoWeight";
 import { isInStock, saveScrollTarget } from "@/utils/helpers";
+import { imageAlt } from "@/utils/helpers/imageAlt";
 import { PRODUCT_IMAGE_PLACEHOLDER } from "@/utils/helpers/productImage";
 import { Link } from "@/utils/navigation";
 import { getProductHref } from "@/utils/seo/productPath";
@@ -33,6 +34,7 @@ export interface CardProps {
   initiallyLoaded?: boolean;
   imageFetchPriority?: "high";
   inProductList?: boolean;
+  imageSizes?: string;
 }
 
 const Card = memo<CardProps>(
@@ -42,13 +44,14 @@ const Card = memo<CardProps>(
     imageLoading,
     initiallyLoaded,
     imageFetchPriority,
-    inProductList
+    inProductList,
+    imageSizes
   }) => {
     const { id, attributes } = card;
     const { name, price, discount, previewImage, compositeId, numberOf } =
       attributes;
-    const { url, alternativeText, formats } =
-      previewImage?.data?.attributes ?? {};
+    const preview = previewImage?.data?.attributes;
+    const src = preview?.url || PRODUCT_IMAGE_PLACEHOLDER;
     const href = getProductHref(attributes);
     const bodyClassName =
       "max-w-49 flex-1 md:max-w-74 cursor-pointer flex flex-col justify-center items-center w-full h-full gap-2 md:gap-4 relative view-large:max-w-none view-list:max-w-none view-list:col-start-1 view-list:row-start-1 view-list:col-span-2 view-list:row-span-2 view-list:grid view-list:grid-cols-subgrid view-list:grid-rows-subgrid view-list:gap-x-3 view-list:gap-y-2";
@@ -58,15 +61,16 @@ const Card = memo<CardProps>(
         {!isInStock(numberOf) && <DisabledCape />}
         <CardHeader
           image={{
-            src: url || PRODUCT_IMAGE_PLACEHOLDER,
-            alt: alternativeText || name
+            src,
+            alt: imageAlt(preview?.alternativeText, name)
           }}
-          formats={formats}
+          cmsImage={preview?.url ? preview : { url: src }}
           showImage={showImage}
           imageLoading={imageLoading}
           initiallyLoaded={initiallyLoaded}
           fetchPriority={imageFetchPriority}
           followListView={inProductList}
+          sizes={imageSizes}
         />
         <CardBody
           price={price}

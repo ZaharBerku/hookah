@@ -63,12 +63,12 @@ listing pages of its watches, records each supplier product as a `supplier-item`
 items writes the price (RRP) and stock (in stock at any linked supplier → 10 when ours is 0, out of stock or
 gone at every linked supplier → 0; colour variants follow each supplier's colours in stock). One product may
 be linked to items of several suppliers. New supplier products wait as items in state `new` for the catalog
-agent; nothing is published automatically. A product without any link is never touched. Code lives in
-`src/supplier-watch/`.
+agent; nothing is published automatically. A product without any link is never touched, and neither is
+a product marked as our own stock (see below). Code lives in `src/supplier-watch/`.
 
 ### Content types
 
-All five are private (no content API, no GraphQL), unlocalised, without draft and publish; edit them in the
+All six are private (no content API, no GraphQL), unlocalised, without draft and publish; edit them in the
 admin or through MCP (`list_supplier`, `update_supplier-item`, `list_supplier-link`, ...).
 
 - `supplier`: site, `adapter`, `enabled` (off by default), `mode` (`report` by default or `apply`),
@@ -110,11 +110,45 @@ admin or through MCP (`list_supplier`, `update_supplier-item`, `list_supplier-li
   locale; code outside a request is not limited. A supplier whose adapter has no colour options
   (`hasOptions: false`, each colour is a separate item, as at Storm Hookah) takes no `supplierOption`: the
   link is refused, and a colour stored on such a link anyway is ignored.
+- `supplier-own-stock`: one product we keep in our own warehouse and check ourselves: `product` (its
+  `documentId`, so the mark covers both locales, draft and published; unique), `productName` (filled from
+  the product, Ukrainian and published first, and recomputed from the remaining rows whenever the product
+  is saved, published, unpublished, its draft discarded or a locale deleted; read-only and
+  the title in the admin list) and an optional `note`. See «Our own stock» below for what it does.
 - `product.supplierItem` and `product.supplierOption` are the links of the previous release: private,
   read-only in the admin and ignored by the watch. Every link change copies the product's best-ranked link
   (lowest supplier `priority`, then the older supplier, then the older item) into them on every row, and
   empties them when the product has no link left, so a rollback finds one sane link per product. Drop them
   in the release after the one that adds `supplier-link`, once no rollback past it is planned.
+
+### Our own stock
+
+Products we added ourselves and keep in our own warehouse are marked as our own stock: we check and
+update their price and stock by hand, so no supplier decides them.
+
+- Mark or unmark a product on its edit screen in the admin (side panel «Постачальники», checkbox «Наш
+  склад, контролюємо самі»), through MCP `supplier_watch_own_stock({ product, ownStock, note? })`, or by
+  creating or deleting its `supplier-own-stock` entry (admin, MCP `create_supplier-own-stock`). Every way
+  needs the update permission on the product in every locale it has; the MCP tool and the side panel also
+  need the update permission on supplier items, like `supplier_watch_link`. `note` is kept when left
+  out and cleared with `null`. All marks are listed under «Own stock product» in the admin and with MCP
+  `list_supplier-own-stock`; the mark goes with the product's last row.
+- No run changes the price or stock of a marked product, whatever its links say. Its links stay (so
+  unmarking needs no relinking) but are ignored: the product is not in any work list, does not count
+  toward the safety valve's linked products, and is never named under the changes or warnings of the
+  report. Marking or unmarking locks the product's rows (in the order the order code locks them) until the
+  mark is committed, and a run writes a product only under the same locks after checking the mark again,
+  so a product marked while a run is planning or writing is left alone.
+- A supplier item linked only to products of our own stock is `linked` like any linked item, so it is
+  never offered as `new`. The warnings leave it out (a page that failed to load is still listed under the
+  crawl errors), and when it is gone the report says it is linked only to our own stock. The mark alone
+  does not do that: an unlinked supplier item of a model we keep as our own stock stays `new` until the
+  catalog agent links it to the marked product.
+- The report adds one line «N товарів на нашому складі — не перевіряються» when the supplier is linked to
+  marked products, also in a quiet report; the run result has `apply.ownStockProducts`, `lastRunSummary`
+  `ownStockProducts`, and `/status` shows the count.
+- Unmarking writes nothing at once; the next run of a linked supplier decides the product's price and
+  stock again, within the safety valve.
 
 ### Runs, modes and safety
 
@@ -184,11 +218,13 @@ admin or through MCP (`list_supplier`, `update_supplier-item`, `list_supplier-li
 - A link whose supplier item or supplier was removed from the database leaves the product unzeroed with
   the warning `broken-link`; delete that link in the admin.
 - The watch owns the stock of linked products. A stock set to 0 by hand is restocked on the next run while
-  the supplier has the product; to take a product off sale, unpublish it or unlink it. An order cancelled
+  the supplier has the product; to take a product off sale, unpublish it or unlink it. To manage a product
+  by hand, mark it as our own stock. An order cancelled
   after the watch zeroed a product returns its units to stock, and they stay sellable until the next run.
 - Nothing is applied when the crawl failed, when more than half of the watches failed, or when the run would
   change more products than `max(ceil(maxChangeShare × linked products), minChangeFloor)` (status
-  `blocked`). Linked products are those with at least one link to the supplier being run, and a change
+  `blocked`). Linked products are those with at least one link to the supplier being run that are not our
+  own stock, and a change
   decided by another supplier's data counts like any other. The floor lets a small catalogue through: with
   3 linked products and the defaults, up to 5 may change. A partial run applies only items of the watches
   that succeeded; the items of the others are stale links.
@@ -208,7 +244,7 @@ admin or through MCP (`list_supplier`, `update_supplier-item`, `list_supplier-li
   report is skipped and logged; the run still counts. The MCP tool returns the run result with every list
   cut to 50 entries (`truncated` counts the rest); every change carries `sources` (the supplier, item and
   verdict that decided it) and `linkCount`. `lastRunSummary` keeps the counts, including
-  `multiSupplierProducts`, `decidedByOtherSupplier` and `otherSupplierStale`.
+  `multiSupplierProducts`, `decidedByOtherSupplier`, `otherSupplierStale` and `ownStockProducts`.
 - A `failed` scheduled run is retried after `SUPPLIER_WATCH_FAILED_RETRY_MS` (a day) when that is sooner
   than `intervalDays`, still only in the supplier's night hour, so by default on the next night;
   `blocked`, `partial` and `skipped` runs wait for the interval.
@@ -240,7 +276,7 @@ registered with `setMyCommands` for that chat on the first poll.
   kind) started or finished less than `SUPPLIER_WATCH_COMMAND_COOLDOWN_MS` (15 minutes) ago, with the
   minutes left, to spare the supplier's site.
 - `/status` sends one message per supplier: enabled, mode, the last run (Kyiv time), its status and
-  counts, and the next scheduled night run.
+  counts (with the products of our own stock it left alone), and the next scheduled night run.
 - `/help` lists the commands.
 - `/ignore <URL>` ignores a supplier item as a person's decision (`state: ignored`, `ignoredBy: person`),
   so it never comes back as a new item to draft. Before the lookup, trailing punctuation, the fragment and

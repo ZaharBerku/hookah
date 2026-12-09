@@ -286,6 +286,24 @@ describe("supplier watch report", () => {
     );
   });
 
+  test("own stock products are only counted, in one line", () => {
+    const own = (fields = {}) => result({ ...fields, apply: { ...result().apply, ownStockProducts: 3, ...fields.apply } });
+    assert.deepEqual(formatRunReport(own()), [
+      "Kalyanchik: змін немає, переглянуто 24 товарів постачальника.",
+      "3 товарів на нашому складі — не перевіряються",
+    ]);
+    const lines = formatRunReport(own({ apply: { changedProducts: 1, written: 1, changes: [change({ field: "price", from: 1, to: 2, reason: "price-changed" })] } }));
+    assert.equal(lines.filter((line) => line.includes("на нашому складі")).length, 1);
+    assert.equal(lines[3], "3 товарів на нашому складі — не перевіряються");
+    assert.deepEqual(formatRunReport(result({ apply: { ...result().apply, ownStockProducts: 0 } })), formatRunReport(result()));
+  });
+
+  test("a gone item linked only to our own stock says it is not checked", () => {
+    const goneItems = [{ documentId: "g5", externalId: "g5", name: "Own", url: null, linkedProducts: ["p9"], ownStockOnly: true, previousState: "linked" }];
+    const text = formatRunReport(result({ crawl: { ...result().crawl, watches: [watch({ goneItems })] } })).join("\n");
+    assert.match(text, /• Own — прив'язаний лише до товарів нашого складу, їх не перевіряємо/);
+  });
+
   test("products the links migration could not link are named", () => {
     const text = formatRunReport(
       result({

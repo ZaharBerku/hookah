@@ -452,7 +452,7 @@ describe("supplier watch Telegram commands", () => {
           mode: "apply",
           lastRunAt: "2026-12-09T01:05:00.000Z",
           lastRunStatus: "ok",
-          lastRunSummary: { mode: "apply", changedProducts: 3, written: 3, warnings: 1, watches: [{ listed: 40, new: 2, gone: 1 }] },
+          lastRunSummary: { mode: "apply", changedProducts: 3, written: 3, warnings: 1, ownStockProducts: 2, watches: [{ listed: 40, new: 2, gone: 1 }] },
           lastScheduledRunAt: "2026-12-09T01:05:00.000Z",
           lastScheduledRunStatus: "ok",
         }),
@@ -469,7 +469,7 @@ describe("supplier watch Telegram commands", () => {
         "Kalyanchik",
         "Увімкнено: так; режим: застосування змін (apply)",
         "Останній обхід: 09.12, 03:05, успішно",
-        "Змінено товарів 3 з 3, у лістингах 40, нових 2, зникло 1, попереджень 1",
+        "Змінено товарів 3 з 3, у лістингах 40, нових 2, зникло 1, попереджень 1, на нашому складі 2, не перевіряються",
         "Розклад: о 03:00 за Києвом раз на 7 дн.; наступна нічна перевірка 16.12, 03:00",
       ].join("\n")
     );

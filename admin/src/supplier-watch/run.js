@@ -3,14 +3,8 @@
 const { SUPPLIER_UID } = require("./content-types");
 const { crawlSupplier, withSupplierLock } = require("./crawl");
 const { loadSupplierWorkList } = require("./work-list");
-const {
-  applyChanges,
-  maxChangeShareOf,
-  minChangeFloorOf,
-  planChanges,
-  productNames,
-  safetyBlock,
-} = require("./apply");
+const { applyChanges, maxChangeShareOf, minChangeFloorOf, planChanges, safetyBlock } = require("./apply");
+const { productNames } = require("./links");
 const { clearLinkProblems, pendingLinkProblems } = require("./migrate-links");
 const { refreshStorefrontCoalesced } = require("../storefront/refresh");
 const { sendRunReport } = require("./telegram");
@@ -32,6 +26,7 @@ const supplierSummary = (supplier, documentId) => ({
 
 const emptyApply = (maxChangeShare = null, minChangeFloor = null) => ({
   linkedProducts: 0,
+  ownStockProducts: 0,
   multiSupplierProducts: 0,
   changedProducts: 0,
   maxChangeShare,
@@ -105,6 +100,7 @@ const evaluate = async ({ strapi, supplier, mode, crawl, refresh, now }) => {
   apply.unusedSuppliers = plan.unusedSuppliers;
   apply.excluded = workList.excluded;
   apply.linkedProducts = workList.linkedProducts;
+  apply.ownStockProducts = workList.ownStockProducts;
   apply.multiSupplierProducts = workList.products.filter(
     (entry) => new Set(entry.links.map((link) => link.supplier?.documentId ?? null)).size > 1
   ).length;
@@ -160,6 +156,7 @@ const compactSummary = (result) => ({
     errors: watch.errors.length,
   })),
   linkedProducts: result.apply.linkedProducts,
+  ownStockProducts: result.apply.ownStockProducts ?? 0,
   multiSupplierProducts: result.apply.multiSupplierProducts ?? 0,
   changedProducts: result.apply.changedProducts,
   written: result.apply.written,

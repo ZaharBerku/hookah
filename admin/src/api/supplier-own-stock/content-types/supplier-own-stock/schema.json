@@ -1,0 +1,62 @@
+{
+  "kind": "collectionType",
+  "collectionName": "supplier_own_stocks",
+  "info": {
+    "singularName": "supplier-own-stock",
+    "pluralName": "supplier-own-stocks",
+    "displayName": "Own stock product",
+    "description": "One of our products (every locale, draft and published) kept in our own warehouse: the supplier watch never changes its price or stock"
+  },
+  "options": {
+    "draftAndPublish": false
+  },
+  "pluginOptions": {
+    "i18n": {
+      "localized": false
+    }
+  },
+  "config": {
+    "settings": {
+      "bulkable": true,
+      "filterable": true,
+      "searchable": true,
+      "pageSize": 20,
+      "mainField": "productName",
+      "defaultSortBy": "productName",
+      "defaultSortOrder": "ASC"
+    },
+    "metadatas": {
+      "productName": {
+        "edit": {
+          "visible": true,
+          "editable": false
+        },
+        "list": {
+          "searchable": true,
+          "sortable": true
+        }
+      }
+    }
+  },
+  "attributes": {
+    "product": {
+      "type": "string",
+      "required": true
+    },
+    "productName": {
+      "type": "string"
+    },
+    "note": {
+      "type": "text"
+    }
+  },
+  "indexes": [
+    {
+      "name": "supplier_own_stocks_product_unique",
+      "type": "unique",
+      "columns": [
+        "product"
+      ]
+    }
+  ]
+}

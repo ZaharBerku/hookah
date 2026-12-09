@@ -3,13 +3,12 @@
 const { diffProduct } = require("./diff");
 const { PRODUCT_UID } = require("./content-types");
 const { classifyLink } = require("./freshness");
-const { loadProductEntries } = require("./links");
+const { loadProductEntries, ownStockProducts } = require("./links");
 const { applyStock, isBusyError, lockDocumentRows } = require("../api/product/utils/stock");
 
 const DEFAULT_MAX_CHANGE_SHARE = 0.3;
 const DEFAULT_MIN_CHANGE_FLOOR = 5;
 const LOCK_TIMEOUT = "5s";
-const ID_CHUNK = 500;
 
 const toNumber = (value) => {
   if (value === null || value === undefined || value === "") return null;
@@ -82,26 +81,6 @@ const planChanges = ({ workList, watchDocumentIds }) => {
   return { changes, warnings, heldBack: [...heldBack.values()], unusedSuppliers, snapshots, context: workList.context, watchDocumentIds };
 };
 
-const productNames = async (strapi, documentIds) => {
-  const names = new Map();
-  const ids = [...new Set(documentIds)];
-  for (let index = 0; index < ids.length; index += ID_CHUNK) {
-    const rows = await strapi.db.query(PRODUCT_UID).findMany({
-      select: ["documentId", "locale", "name", "publishedAt"],
-      where: { documentId: { $in: ids.slice(index, index + ID_CHUNK) } },
-      orderBy: { id: "asc" },
-    });
-    for (const row of rows) {
-      const rank = (row.locale === "uk" ? 2 : 0) + (row.publishedAt ? 1 : 0);
-      const known = names.get(row.documentId);
-      const published = Boolean(row.publishedAt) || Boolean(known?.published);
-      if (!known || rank > known.rank) names.set(row.documentId, { rank, name: row.name, published });
-      else known.published = published;
-    }
-  }
-  return names;
-};
-
 const safetyBlock = ({ crawl, changedProducts, linkedProducts, maxChangeShare, minChangeFloor = DEFAULT_MIN_CHANGE_FLOOR }) => {
   const watches = crawl.watches.length;
   const failedWatches = crawl.watches.filter((watch) => watch.status === "failed").length;
@@ -141,6 +120,7 @@ const applyProductChanges = async (strapi, { documentId, expected, changes }) =>
       }
       const locked = await lockDocumentRows(strapi, trx, documentId);
       if (locked.length === 0) return { status: "skipped", code: "product-missing" };
+      if ((await ownStockProducts(strapi, [documentId])).has(documentId)) return { status: "skipped", code: "own-stock" };
       const rows = await strapi.db.query(PRODUCT_UID).findMany({ select: ["id", "price"], where: { documentId } });
       const prices = new Map(rows.map((row) => [row.id, row.price]));
       if (!unchangedSince(expected, locked, prices)) return { status: "skipped", code: "product-changed" };
@@ -196,10 +176,12 @@ const skipWarning = (documentId, [first], code) => ({
   message: SKIP_MESSAGES[code],
 });
 
-// Re-diffs one product from its current rows and links; null when it is no longer linked to the supplier.
+// Re-diffs one product from its current rows and links; null when it is no longer linked to the supplier,
+// no changes when it became our own stock.
 const freshPlan = async (strapi, documentId, plan) => {
   const [entry] = await loadProductEntries(strapi, [documentId]);
   if (!entry) return null;
+  if (entry.ownStock) return { rows: entry.rows, changes: [], warnings: [] };
   const planned = planEntry(entry, plan.context, plan.watchDocumentIds);
   if (!planned.links.some((link) => link.own)) return null;
   return { rows: entry.rows, changes: planned.changes, warnings: planned.warnings };
@@ -211,14 +193,19 @@ const replaceChanges = (changes, documentId, fresh) => {
   changes.splice(0, changes.length, ...kept.slice(0, at), ...fresh, ...kept.slice(at));
 };
 
-// A product skipped as busy or changed is re-read and retried once after the others. Skip warnings go
-// to `warnings` as they happen, so they survive a later throw.
+// A product skipped as busy or changed is re-read and retried once after the others; one marked as our own
+// stock during the run loses its changes. Skip warnings go to `warnings` as they happen, so they survive a
+// later throw.
 const applyChanges = async (strapi, plan, warnings = []) => {
   const { changes, snapshots } = plan;
   const canRetry = Boolean(plan.context);
   const retry = [];
   for (const [documentId, productChanges] of groupByProduct(changes)) {
     const outcome = await applyProductChanges(strapi, { documentId, expected: snapshots.get(documentId) ?? [], changes: productChanges });
+    if (outcome.code === "own-stock") {
+      replaceChanges(changes, documentId, []);
+      continue;
+    }
     if (outcome.status !== "applied" && RETRIED_CODES.has(outcome.code) && canRetry) {
       retry.push({ documentId, code: outcome.code });
       continue;
@@ -239,6 +226,10 @@ const applyChanges = async (strapi, plan, warnings = []) => {
     warnings.push(...fresh.warnings.filter((warning) => !known.has(`${warning.productDocumentId}:${warning.code}`)));
     if (fresh.changes.length === 0) continue;
     const outcome = await applyProductChanges(strapi, { documentId, expected: fresh.rows, changes: fresh.changes });
+    if (outcome.code === "own-stock") {
+      replaceChanges(changes, documentId, []);
+      continue;
+    }
     markOutcome(fresh.changes, outcome);
     if (outcome.status !== "applied") warnings.push(skipWarning(documentId, fresh.changes, outcome.code));
   }
@@ -255,6 +246,5 @@ module.exports = {
   maxChangeShareOf,
   minChangeFloorOf,
   planChanges,
-  productNames,
   safetyBlock,
 };

@@ -19,6 +19,11 @@ const {
   supplierItemDeleteGuardMiddleware,
   supplierLinkMiddleware,
 } = require("./api/supplier-link/utils/document-middleware");
+const {
+  productOwnStockNameMiddleware,
+  supplierOwnStockMiddleware,
+} = require("./api/supplier-own-stock/utils/document-middleware");
+const { registerOwnStockRoutes } = require("./supplier-watch/own-stock-routes");
 const { SUPPLIER_WATCH_UIDS } = require("./supplier-watch/content-types");
 const { bootSupplierLinks } = require("./supplier-watch/migrate-links");
 const { resolveChangeLikes } = require("./api/product/utils/likes");
@@ -85,6 +90,8 @@ module.exports = {
     strapi.documents.use(supplierLinkMiddleware(strapi));
     strapi.documents.use(supplierItemDeleteGuardMiddleware(strapi));
     strapi.documents.use(productLinkCleanupMiddleware(strapi));
+    strapi.documents.use(supplierOwnStockMiddleware(strapi));
+    strapi.documents.use(productOwnStockNameMiddleware(strapi));
     registerProductRouteQuery(strapi);
 
     const extensionService = strapi.plugin("graphql").service("extension");
@@ -124,6 +131,7 @@ module.exports = {
   },
   async bootstrap({ strapi }) {
     registerStorefrontRefreshRoute(strapi);
+    registerOwnStockRoutes(strapi);
     registerMediaRefresh(strapi);
     registerDeferredAvif(strapi);
     useLongCacheControl(strapi.plugin("upload").provider);

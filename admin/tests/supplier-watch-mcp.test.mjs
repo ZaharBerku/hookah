@@ -4,10 +4,16 @@ import { createRequire } from "node:module";
 import { after, before, describe, test } from "node:test";
 
 import { PRODUCT_UID, createOrderFixtures } from "./order-fixtures.mjs";
-import { SKIP_REASON, startStrapi } from "./support/strapi.mjs";
+import { SKIP_REASON, adminClient, startStrapi } from "./support/strapi.mjs";
 
 const require = createRequire(import.meta.url);
-const { SUPPLIER_ITEM_UID, SUPPLIER_LINK_UID, SUPPLIER_UID, SUPPLIER_WATCH_UIDS } = require("../src/supplier-watch/content-types.js");
+const {
+  SUPPLIER_ITEM_UID,
+  SUPPLIER_LINK_UID,
+  SUPPLIER_OWN_STOCK_UID,
+  SUPPLIER_UID,
+  SUPPLIER_WATCH_UIDS,
+} = require("../src/supplier-watch/content-types.js");
 const { MCP_LIST_CAP, capLists } = require("../src/supplier-watch/mcp-tools.js");
 
 describe("supplier watch MCP run output", () => {
@@ -48,6 +54,7 @@ describe("supplier watch MCP tools", { skip: SKIP_REASON }, () => {
   let productOnlyToken;
   let ukOnlyToken;
   let linkOnlyToken;
+  let ownStockOnlyToken;
 
   const mcp = async (method, params, token) => {
     const response = await fetch(`${app.url}/mcp`, {
@@ -115,6 +122,7 @@ describe("supplier watch MCP tools", { skip: SKIP_REASON }, () => {
     supplierOnlyToken = await tokenFor([SUPPLIER_UID], owner);
     productOnlyToken = await tokenFor([PRODUCT_UID], owner);
     linkOnlyToken = await tokenFor([SUPPLIER_LINK_UID, SUPPLIER_ITEM_UID], owner);
+    ownStockOnlyToken = await tokenFor([SUPPLIER_OWN_STOCK_UID, SUPPLIER_ITEM_UID], owner);
     ukOnlyToken = await tokenFor([...SUPPLIER_WATCH_UIDS, PRODUCT_UID], owner, (permission) =>
       permission.subject === PRODUCT_UID && permission.action.endsWith(".update")
         ? { ...permission, properties: { ...permission.properties, locales: ["uk"] } }
@@ -149,6 +157,7 @@ describe("supplier watch MCP tools", { skip: SKIP_REASON }, () => {
     assert.ok(names.includes("supplier_watch_run"));
     assert.ok(names.includes("supplier_watch_link"));
     assert.ok(names.includes("supplier_watch_unlink"));
+    assert.ok(names.includes("supplier_watch_own_stock"));
 
     await initialize(productOnlyToken);
     const productNames = (await mcp("tools/list", {}, productOnlyToken)).body.result.tools.map((tool) => tool.name);
@@ -376,5 +385,100 @@ describe("supplier watch MCP tools", { skip: SKIP_REASON }, () => {
     const edited = await callTool("update_supplier-link", { documentId: link.documentId, data: { supplierOption: "Red" } }, linkOnlyToken);
     assert.equal(edited.isError, true, JSON.stringify(edited));
     assert.deepEqual(await linkedItems(product), [[item.documentId, null]]);
+  });
+
+  const isOwnStock = async (product) => (await strapi.db.query(SUPPLIER_OWN_STOCK_UID).count({ where: { product: product.documentId } })) > 0;
+
+  test("marking a product as own stock needs the update permission on supplier items and on the product in every locale", async () => {
+    const both = await fixtures.createProduct({ name: "Own stock both", ruName: "Свой склад" });
+    const ukOnly = await fixtures.createProduct({ name: "Own stock uk" });
+
+    const withoutItemRight = await callTool("supplier_watch_own_stock", { product: both.documentId, ownStock: true }, productOnlyToken);
+    assert.equal(withoutItemRight.isError, true);
+    assert.match(withoutItemRight.content[0].text, /Nothing was changed: this needs the update permission on supplier items/);
+    const withoutProductRight = await callTool("supplier_watch_own_stock", { product: both.documentId, ownStock: true }, ownStockOnlyToken);
+    assert.ok(withoutProductRight.isError === true || /disabled/.test(withoutProductRight.message ?? ""), JSON.stringify(withoutProductRight));
+    const oneLocale = await callTool("supplier_watch_own_stock", { product: both.documentId, ownStock: true }, ukOnlyToken);
+    assert.equal(oneLocale.isError, true);
+    assert.match(oneLocale.content[0].text, /cannot update product .* in every locale/);
+    assert.equal(await isOwnStock(both), false);
+
+    const marked = await callTool("supplier_watch_own_stock", { product: both.documentId, ownStock: true, note: "Наш склад" });
+    assert.equal(marked.isError, undefined, JSON.stringify(marked));
+    assert.deepEqual(
+      [marked.structuredContent.ownStock, marked.structuredContent.changed, marked.structuredContent.note, marked.structuredContent.productName],
+      [true, true, "Наш склад", "Own stock both"]
+    );
+    assert.match(marked.content[0].text, /is now marked as our own stock: the supplier watch no longer changes its price or stock/);
+    assert.equal(await isOwnStock(both), true);
+    const repeated = await callTool("supplier_watch_own_stock", { product: both.documentId, ownStock: true });
+    assert.equal(repeated.structuredContent.changed, false);
+    assert.equal(repeated.structuredContent.note, "Наш склад", "leaving the note out keeps it");
+
+    const refusedUnmark = await callTool("supplier_watch_own_stock", { product: both.documentId, ownStock: false }, ukOnlyToken);
+    assert.equal(refusedUnmark.isError, true);
+    assert.equal(await isOwnStock(both), true);
+    const unmarked = await callTool("supplier_watch_own_stock", { product: both.documentId, ownStock: false });
+    assert.deepEqual([unmarked.structuredContent.ownStock, unmarked.structuredContent.changed], [false, true]);
+    assert.match(unmarked.content[0].text, /is back under supplier control from the next run/);
+    assert.equal(await isOwnStock(both), false);
+
+    const allowed = await callTool("supplier_watch_own_stock", { product: ukOnly.documentId, ownStock: true }, ukOnlyToken);
+    assert.equal(allowed.isError, undefined, JSON.stringify(allowed));
+    assert.equal(await isOwnStock(ukOnly), true);
+
+    const missing = await callTool("supplier_watch_own_stock", { product: "missing", ownStock: true });
+    assert.equal(missing.isError, true);
+  });
+
+  test("an own stock mark written directly needs the update permission on its product in every locale", async () => {
+    const product = await fixtures.createProduct({ name: "Own stock generic", ruName: "Прямая отметка" });
+
+    for (const token of [ownStockOnlyToken, ukOnlyToken]) {
+      const refused = await callTool("create_supplier-own-stock", { data: { product: product.documentId } }, token);
+      assert.equal(refused.isError, true, JSON.stringify(refused));
+      assert.match(JSON.stringify(refused), /needs the update permission on that product in every locale/);
+    }
+    assert.equal(await isOwnStock(product), false);
+
+    const created = await callTool("create_supplier-own-stock", { data: { product: product.documentId } });
+    assert.equal(created.isError, undefined, JSON.stringify(created));
+    assert.equal(created.structuredContent.data.productName, "Own stock generic");
+    const listed = await callTool("list_supplier-own-stock", {});
+    assert.ok(listed.structuredContent.results.some((row) => row.product === product.documentId));
+
+    const removed = await callTool("delete_supplier-own-stock", { documentId: created.structuredContent.data.documentId }, ownStockOnlyToken);
+    assert.ok(removed.isError === true || /disabled/.test(removed.message ?? ""), JSON.stringify(removed));
+    assert.equal(await isOwnStock(product), true);
+  });
+
+  test("the product edit screen reads and sets the mark for admins with the rights", async () => {
+    const product = await fixtures.createProduct({ name: "Own stock panel", ruName: "Панель" });
+    const owner = await adminClient(strapi, app.url);
+
+    const read = await owner("GET", `/supplier-watch/own-stock/${product.documentId}`);
+    assert.equal(read.status, 200, JSON.stringify(read.body));
+    assert.deepEqual(read.body.data, { ownStock: false, note: null, canChange: true }, "the panel gets no product or link details");
+    const marked = await owner("PUT", `/supplier-watch/own-stock/${product.documentId}`, { ownStock: true, note: "Склад" });
+    assert.equal(marked.status, 200, JSON.stringify(marked.body));
+    assert.deepEqual(marked.body.data, { ownStock: true, note: "Склад", changed: true, canChange: true });
+    assert.equal(await isOwnStock(product), true);
+    const invalid = await owner("PUT", `/supplier-watch/own-stock/${product.documentId}`, { ownStock: "yes" });
+    assert.deepEqual([invalid.status, invalid.body.error.code], [400, "INVALID"]);
+    const missing = await owner("GET", "/supplier-watch/own-stock/missing");
+    assert.deepEqual([missing.status, missing.body.error.code], [404, "NOT_FOUND"]);
+
+    const role = await strapi.service("admin::role").create({ name: `Products only ${randomUUID()}`, description: "" });
+    await strapi.service("admin::role").assignPermissions(
+      role.id,
+      ["read", "update"].map((action) => ({ action: `plugin::content-manager.explorer.${action}`, subject: PRODUCT_UID, properties: { locales: ["uk", "ru"] }, conditions: [] }))
+    );
+    const editor = await adminClient(strapi, app.url, { role: role.id });
+    const seen = await editor("GET", `/supplier-watch/own-stock/${product.documentId}`);
+    assert.equal(seen.status, 200, JSON.stringify(seen.body));
+    assert.deepEqual(seen.body.data, { ownStock: true, note: "Склад", canChange: false });
+    const refused = await editor("PUT", `/supplier-watch/own-stock/${product.documentId}`, { ownStock: false });
+    assert.deepEqual([refused.status, refused.body.error.code], [403, "FORBIDDEN"]);
+    assert.equal(await isOwnStock(product), true);
   });
 });

@@ -241,6 +241,23 @@ test("every written type brand has a title and FAQ in both languages", () => {
   }
 });
 
+test("unbranded hoses have their own texts with a heading and a short FAQ", () => {
+  for (const locale of ["uk", "ru"]) {
+    const brands = messages[locale].Accessory.Types.shlangi.Brands;
+    const texts = brands["hookah-store"];
+    assert.ok(texts.Metadata.title.trim() && texts.Metadata.description.trim());
+    assert.ok(texts.heading.trim());
+    assert.ok(texts.faq.length >= 3 && texts.faq.length <= 4);
+    for (const { title, subtitle } of texts.faq) {
+      assert.ok(title.trim() && subtitle.trim());
+    }
+    const titles = Object.entries(brands)
+      .filter(([slug]) => slug !== "description")
+      .map(([, brand]) => brand.Metadata.title);
+    assert.equal(new Set(titles).size, titles.length);
+  }
+});
+
 test("hose brands have matching menu links and localized texts", () => {
   const brands = [
     ["yahya", "YAHYA"],

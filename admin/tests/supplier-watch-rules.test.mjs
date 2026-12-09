@@ -43,6 +43,22 @@ describe("brand spelling", () => {
     assert.equal(containsBrand(null, "Amy"), false);
   });
 
+  test("words next to each other do not join into a brand", () => {
+    assert.equal(containsBrand("Кальян A my style", "Amy"), false);
+    assert.equal(containsBrand("Кальян Hor net", "Hornet"), false);
+    assert.equal(containsBrand("Кальян hi tech", "hitech"), false);
+    assert.equal(containsBrand("T Hookah", "THookah"), true, "a capital letter inside a brand marks a word boundary");
+    assert.ok(containsBrand("Кальян (Amy) Deluxe", "Amy"));
+    assert.ok(containsBrand("Кальян Amy/Deluxe", "Amy"));
+    assert.ok(containsBrand("Кальян Amy.Deluxe", "Amy"));
+    assert.ok(containsBrand("Кальян Dr. Smoke", "Dr.Smoke"));
+    assert.ok(containsBrand("Кальян Ya-Hya Mini", "yahya"));
+    assert.ok(containsBrand("Кальян Hi-Tech Square", "hi tech"));
+    assert.ok(containsBrand("Кальян Hi Tech Square", "Hi-tech"));
+    assert.ok(containsBrand("Кальян Hi Tech Square", "HiTech"));
+    assert.ok(containsBrand("Кальян Khalil Mamoon", "Khalil-Mamoon"));
+  });
+
   test("lists come from JSON arrays or typed text", () => {
     assert.deepEqual(toList(["Amy", " Kaya ", "", null, { name: "Dud" }]), ["Amy", "Kaya", "Dud"]);
     assert.deepEqual(toList("Amy, Kaya;Dud\nNube"), ["Amy", "Kaya", "Dud", "Nube"]);

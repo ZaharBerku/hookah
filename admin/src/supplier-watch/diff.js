@@ -8,10 +8,16 @@ const toNumber = (value) => {
   return Number.isFinite(number) ? number : null;
 };
 
+const positivePrice = (value) => {
+  const number = toNumber(value);
+  return number !== null && number > 0 ? number : null;
+};
+
 const samePrice = (a, b) => Math.abs(a - b) < 0.005;
 
 const optionKey = (name) =>
   String(name ?? "")
+    .normalize("NFC")
     .toLowerCase()
     .replace(/\s+/g, " ")
     .trim();
@@ -23,7 +29,7 @@ const optionNames = (options) =>
       .filter(Boolean)
   );
 
-/** Groups product rows (locales, draft and published) into one entry per document. */
+// Rows of one document (locales, draft and published) merge into one entry; the lowest stock decides.
 const groupProducts = (products) => {
   const documents = new Map();
   for (const row of products ?? []) {
@@ -49,22 +55,22 @@ const stockTarget = (item, product, available) => {
   if (item.inStock !== true && item.inStock !== false) return null;
   if (!item.inStock) return { inStock: false, reason: "supplier-out-of-stock" };
   if (!product.supplierOption) return { inStock: true, reason: "supplier-in-stock" };
+  if (available.size === 0) return { warning: "options-missing" };
   return available.has(optionKey(product.supplierOption))
     ? { inStock: true, reason: "option-in-stock" }
     : { inStock: false, reason: "option-not-listed" };
 };
 
-/**
- * The price and stock changes our products need so they follow one supplier item.
- * `linkedProducts` are product rows that link to the item: `{ documentId, price, numberOf, supplierOption }`;
- * several rows of the same document are merged. Each change is
- * `{ productDocumentId, supplierItemDocumentId, field, from, to, reason, option }`.
- */
-const diffSupplierItem = (supplierItem, linkedProducts) => {
+const WARNING_MESSAGES = {
+  "options-missing": "the supplier item lists no options, so the stock of this option is left unchanged",
+};
+
+const diffSupplierItemWithWarnings = (supplierItem, linkedProducts) => {
   const item = supplierItem ?? {};
   const changes = [];
+  const warnings = [];
   const available = optionNames(item.options);
-  const supplierPrice = toNumber(item.price);
+  const supplierPrice = positivePrice(item.price);
 
   for (const product of groupProducts(linkedProducts)) {
     const base = { productDocumentId: product.documentId, supplierItemDocumentId: item.documentId ?? null };
@@ -79,13 +85,17 @@ const diffSupplierItem = (supplierItem, linkedProducts) => {
     const target = stockTarget(item, product, available);
     if (!target) continue;
     const option = product.supplierOption;
-    if (!target.inStock && product.numberOf !== 0) {
+    if (target.warning) {
+      warnings.push({ ...base, code: target.warning, option, message: WARNING_MESSAGES[target.warning] });
+    } else if (!target.inStock && product.numberOf !== 0) {
       changes.push({ ...base, field: "numberOf", from: product.numberOf, to: 0, reason: target.reason, option });
     } else if (target.inStock && product.numberOf <= 0) {
       changes.push({ ...base, field: "numberOf", from: product.numberOf, to: RESTOCK_QUANTITY, reason: target.reason, option });
     }
   }
-  return changes;
+  return { changes, warnings };
 };
 
-module.exports = { RESTOCK_QUANTITY, diffSupplierItem, groupProducts };
+const diffSupplierItem = (supplierItem, linkedProducts) => diffSupplierItemWithWarnings(supplierItem, linkedProducts).changes;
+
+module.exports = { RESTOCK_QUANTITY, diffSupplierItem, diffSupplierItemWithWarnings, groupProducts, optionKey };

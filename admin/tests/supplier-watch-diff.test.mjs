@@ -3,7 +3,7 @@ import { createRequire } from "node:module";
 import { describe, test } from "node:test";
 
 const require = createRequire(import.meta.url);
-const { RESTOCK_QUANTITY, diffSupplierItem } = require("../src/supplier-watch/diff.js");
+const { RESTOCK_QUANTITY, diffSupplierItem, diffSupplierItemWithWarnings } = require("../src/supplier-watch/diff.js");
 
 const supplierItem = (fields = {}) => ({
   documentId: "item-1",
@@ -42,6 +42,11 @@ describe("diffSupplierItem", () => {
       expected: [change({ field: "price", from: null, to: 1500, reason: "price-changed" })],
     },
     { title: "the supplier price is unknown", item: supplierItem({ price: null }), products: [product({ price: 999 })], expected: [] },
+    { title: "a zero supplier price is not a price", item: supplierItem({ price: 0 }), products: [product({ price: 999 })], expected: [] },
+    { title: "a zero supplier price read as a string", item: supplierItem({ price: "0.00" }), products: [product()], expected: [] },
+    { title: "a negative supplier price", item: supplierItem({ price: -5 }), products: [product()], expected: [] },
+    { title: "a missing supplier price", item: supplierItem({ price: undefined }), products: [product({ price: null })], expected: [] },
+    { title: "a non-numeric supplier price", item: supplierItem({ price: "n/a" }), products: [product()], expected: [] },
     {
       title: "in stock to out of stock",
       item: supplierItem({ inStock: false }),
@@ -148,6 +153,63 @@ describe("diffSupplierItem", () => {
     assert.deepEqual(diffSupplierItem(supplierItem(), rows), [
       change({ field: "numberOf", from: 0, to: RESTOCK_QUANTITY, reason: "supplier-in-stock" }),
     ]);
+  });
+
+  test("option names compare in Unicode normal form", () => {
+    const decomposed = "Сірий".normalize("NFD");
+    assert.notEqual(decomposed, "Сірий");
+    assert.deepEqual(
+      diffSupplierItem(supplierItem({ options: [{ name: decomposed, id: "1" }] }), [product({ supplierOption: "Сірий", numberOf: 0 })]),
+      [change({ field: "numberOf", from: 0, to: RESTOCK_QUANTITY, reason: "option-in-stock", option: "Сірий" })]
+    );
+    assert.deepEqual(
+      diffSupplierItem(supplierItem({ options: [{ name: "Сірий", id: "1" }] }), [product({ supplierOption: decomposed, numberOf: 3 })]),
+      []
+    );
+  });
+
+  for (const options of [[], null, undefined]) {
+    test(`a product with supplierOption keeps its stock and gets a warning when the item options are ${JSON.stringify(options)}`, () => {
+      const item = supplierItem({ price: 1600, options });
+      const products = [
+        product({ documentId: "red", supplierOption: "Червоний", numberOf: 4 }),
+        product({ documentId: "plain", supplierOption: null, numberOf: 0 }),
+      ];
+      const result = diffSupplierItemWithWarnings(item, products);
+      assert.deepEqual(
+        result.changes.map(({ productDocumentId, field, to, reason }) => [productDocumentId, field, to, reason]),
+        [
+          ["red", "price", 1600, "price-changed"],
+          ["plain", "price", 1600, "price-changed"],
+          ["plain", "numberOf", RESTOCK_QUANTITY, "supplier-in-stock"],
+        ]
+      );
+      assert.deepEqual(result.warnings, [
+        {
+          productDocumentId: "red",
+          supplierItemDocumentId: "item-1",
+          code: "options-missing",
+          option: "Червоний",
+          message: "the supplier item lists no options, so the stock of this option is left unchanged",
+        },
+      ]);
+      assert.deepEqual(diffSupplierItem(item, products), result.changes);
+    });
+  }
+
+  test("an item out of stock zeroes an option product even without options, and a gone item too", () => {
+    for (const fields of [{ inStock: false }, { state: "gone" }]) {
+      const result = diffSupplierItemWithWarnings(supplierItem({ options: [], ...fields }), [
+        product({ supplierOption: "Червоний", numberOf: 2 }),
+      ]);
+      assert.equal(result.changes.length, 1);
+      assert.equal(result.changes[0].to, 0);
+      assert.deepEqual(result.warnings, []);
+    }
+  });
+
+  test("without warnings the result has an empty list", () => {
+    assert.deepEqual(diffSupplierItemWithWarnings(supplierItem(), [product()]), { changes: [], warnings: [] });
   });
 
   test("does not change its inputs", () => {

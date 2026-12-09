@@ -1,5 +1,9 @@
 import { Breadcrumb } from "@/componets/molecules/Breadcrumb";
 import { SectionFAQ } from "@/componets/organisms/SectionFAQ";
+import {
+  SectionText,
+  type TextSection
+} from "@/componets/organisms/SectionText";
 import { ProductsPage } from "@/componets/pages/ProductsPage";
 import { GET_TYPES_BY_SLUG_QUERY } from "@/query/type";
 import { getMessages, getTranslations } from "next-intl/server";
@@ -83,6 +87,12 @@ export async function subtypeListingPage(
         subtype={subtype}
         defaultPageFilter={"/accessory/*"}
       />
+      {Array.isArray(entry.sections) && (
+        <SectionText
+          sections={entry.sections as TextSection[]}
+          locale={locale}
+        />
+      )}
       {Array.isArray(entry.faq) && entry.faq.length > 0 && (
         <SectionFAQ
           nameTranslations={`Accessory.Types.${type}.Subtypes.${subtype}`}

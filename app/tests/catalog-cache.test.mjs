@@ -477,7 +477,7 @@ test("home, catalog, brand and product pages read Strapi through the data cache"
   const catalogPages = localePages.filter((page) =>
     /^app\/\[locale\]\/(tobacco|hookah|coal|accessory|bong)\//.test(page)
   );
-  assert.equal(catalogPages.length, 60);
+  assert.equal(catalogPages.length, 66);
   const subtypeModules = [
     "app/[locale]/accessory/[type]/_subtype/listing.tsx",
     "app/[locale]/accessory/[type]/_subtype/brandListing.tsx",

@@ -29,13 +29,19 @@ const registered = Object.entries(SUBTYPES).flatMap(([type, slugs]) =>
   slugs.map((slug) => [type, slug])
 );
 
-test("the registry lists the bowl sub-categories in menu order", () => {
+test("the registry lists the sub-categories in menu order", () => {
   assert.deepEqual(subtypeSlugs("chasha"), [
     "hlyniani",
     "elektronni",
     "sylikonovi"
   ]);
-  assert.deepEqual(subtypeSlugs("kolbi"), []);
+  assert.deepEqual(subtypeSlugs("kolbi"), [
+    "pid-ushchilnyuvach",
+    "pid-rizbu-ta-klik"
+  ]);
+  assert.deepEqual(subtypeSlugs("mundshtuki"), ["z-oholodzhuvachem"]);
+  assert.deepEqual(subtypeSlugs("shlangi"), ["z-oholodzhuvachem"]);
+  assert.deepEqual(subtypeSlugs("kalaudi"), []);
   assert.deepEqual(subtypeSlugs("__proto__"), []);
   assert.deepEqual(subtypeSlugs("constructor"), []);
 });
@@ -179,7 +185,7 @@ test("subtypeChips lists every registered material when the logo query fails", a
     { slug: "elektronni", name: "Электронные" },
     { slug: "sylikonovi", name: "Силиконовые" }
   ]);
-  assert.deepEqual(await subtypeChips("uk", "kolbi"), []);
+  assert.deepEqual(await subtypeChips("uk", "kalaudi"), []);
 });
 
 const logoRow = (slug, url) => ({

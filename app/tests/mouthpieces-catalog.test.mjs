@@ -70,10 +70,15 @@ test("mouthpieces have a menu entry with their brands in both languages", () => 
     );
     assert.ok(mouthpieces, locale);
     assert.equal(mouthpieces.name, messages[locale].Breadcrumb[type]);
-    assert.deepEqual(
-      mouthpieces.list,
-      brands.map(([slug, name]) => ({ name, link: `/${path}/${slug}` }))
-    );
+    assert.deepEqual(mouthpieces.list, [
+      {
+        name: messages[locale].Accessory.Types[type].Subtypes[
+          "z-oholodzhuvachem"
+        ].name,
+        link: `/${path}/z-oholodzhuvachem`
+      },
+      ...brands.map(([slug, name]) => ({ name, link: `/${path}/${slug}` }))
+    ]);
   }
 });
 

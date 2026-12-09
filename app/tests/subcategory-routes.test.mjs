@@ -15,6 +15,9 @@ const messages = Object.fromEntries(
   ])
 );
 
+const SUBTYPE_TYPES = ["chasha", "kolbi", "mundshtuki", "shlangi"];
+const SectionText = () => null;
+
 const routeDir = (subtype) =>
   resolve(src, `app/[locale]/accessory/[type]/${subtype}`);
 
@@ -30,10 +33,9 @@ const loadRoute = (
       return {
         data: {
           types: {
-            data:
-              variables.slug === "chasha"
-                ? [{ attributes: { logo: null } }]
-                : []
+            data: SUBTYPE_TYPES.includes(variables.slug)
+              ? [{ attributes: { logo: null } }]
+              : []
           }
         }
       };
@@ -69,7 +71,7 @@ const loadRoute = (
   return createLoader({
     "@/componets/molecules": { Breadcrumb: () => null, Head: () => null },
     "@/componets/pages": { ProductsPage: () => null, BrandPage: () => null },
-    "@/componets/organisms": { SectionFAQ: () => null },
+    "@/componets/organisms": { SectionFAQ: () => null, SectionText },
     "next-intl/server": {
       getMessages: async ({ locale }) => messages[locale],
       getTranslations: async ({ locale, namespace }) =>
@@ -157,7 +159,7 @@ test("an unknown material slug answers 404", async () => {
   const { subtypeListingPage, subtypeListingMetadata } = createLoader({
     "@/componets/molecules": { Breadcrumb: () => null },
     "@/componets/pages": { ProductsPage: () => null },
-    "@/componets/organisms": { SectionFAQ: () => null },
+    "@/componets/organisms": { SectionFAQ: () => null, SectionText },
     "next-intl/server": {
       getMessages: async ({ locale }) => messages[locale],
       getTranslations: async () => () => ""
@@ -266,7 +268,7 @@ test("every registered sub-category has both route files with literal config", (
   const { SUBTYPES } = createLoader({})(
     resolve(src, "utils/catalog/subtypes.ts")
   );
-  for (const slug of SUBTYPES.chasha) {
+  for (const slug of new Set(Object.values(SUBTYPES).flat())) {
     for (const file of ["page.tsx", "[brand]/page.tsx"]) {
       const path = resolve(routeDir(slug), file);
       assert.ok(existsSync(path), `${path} is missing`);
@@ -274,6 +276,81 @@ test("every registered sub-category has both route files with literal config", (
       assert.match(source, /export const dynamic = "force-dynamic";/);
       assert.match(source, /export const maxDuration = 45;/);
       assert.ok(source.includes(`const SUBTYPE = "${slug}";`));
+    }
+  }
+});
+
+test("flask, mouthpiece and hose sub-categories render their own texts", async (t) => {
+  withBaseUrl(t);
+  for (const [type, subtype] of [
+    ["kolbi", "pid-ushchilnyuvach"],
+    ["kolbi", "pid-rizbu-ta-klik"],
+    ["mundshtuki", "z-oholodzhuvachem"],
+    ["shlangi", "z-oholodzhuvachem"]
+  ]) {
+    const listing = loadRoute(subtype);
+    for (const locale of ["uk", "ru"]) {
+      const entry = messages[locale].Accessory.Types[type].Subtypes[subtype];
+      const params = { locale, type };
+      const meta = await listing.generateMetadata({ params, searchParams: {} });
+      const path = `accessory/${type}/${subtype}`;
+      assert.equal(meta.title, entry.Metadata.title);
+      assert.equal(meta.description, entry.Metadata.description);
+      assert.equal(meta.alternates.canonical, `${BASE}/${locale}/${path}`);
+      const tree = await listing.default({ params, searchParams: {} });
+      const children = [tree.props.children].flat();
+      assert.deepEqual(
+        children.find((child) => child?.type === SectionText)?.props.sections,
+        entry.sections,
+        `${locale} ${path}`
+      );
+      assert.equal(breadcrumbOf(tree).at(-1).name, entry.name);
+      assert.equal(breadcrumbOf(tree).at(-1).path, `/${locale}/${path}`);
+    }
+  }
+  for (const type of ["kolbi", "chasha"]) {
+    await assert.rejects(
+      loadRoute("z-oholodzhuvachem").default({
+        params: { locale: "uk", type },
+        searchParams: {}
+      }),
+      notFound
+    );
+  }
+});
+
+test("bowl sub-categories keep rendering without an intro block", async () => {
+  const tree = await loadRoute("hlyniani").default({
+    params: { locale: "uk", type: "chasha" },
+    searchParams: {}
+  });
+  assert.equal(
+    [tree.props.children].flat().some((child) => child?.type === SectionText),
+    false
+  );
+});
+
+test("sub-category intro links point to live pages of the same locale", async () => {
+  const { isLiveRoute } = await import("./support/live-routes.mjs");
+  for (const locale of ["uk", "ru"]) {
+    for (const [type, entry] of Object.entries(
+      messages[locale].Accessory.Types
+    )) {
+      for (const [subtype, node] of Object.entries(entry.Subtypes ?? {})) {
+        const text = (node.sections ?? [])
+          .flatMap(({ paragraphs }) => paragraphs)
+          .join("\n");
+        const hrefs = [...text.matchAll(/\]\(([^)]+)\)/g)].map((m) => m[1]);
+        if (node.sections) assert.ok(hrefs.length >= 3, `${type}/${subtype}`);
+        for (const href of hrefs) {
+          assert.match(href, new RegExp(`^/${locale}/`), href);
+          assert.ok(isLiveRoute(messages[locale], href), `${href} is not live`);
+          assert.notEqual(href, `/${locale}/accessory/${type}/${subtype}`);
+        }
+        if (locale === "ru") {
+          assert.doesNotMatch(JSON.stringify(node), /[іїєґІЇЄҐ]/, subtype);
+        }
+      }
     }
   }
 });

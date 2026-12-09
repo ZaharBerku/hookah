@@ -108,6 +108,15 @@ for (const locale of ["uk", "ru"]) {
       [...html.matchAll(/<a\b[^>]*\bhref="([^"]+)"/g)].map((match) => match[1]),
       categories.map((category) => `/${locale}/${category}`)
     );
+    assert.deepEqual(
+      [...html.matchAll(/\/images\/(slide-\d)/g)].map((match) => match[1]),
+      ["slide-1", "slide-1", "slide-1", "slide-1"],
+      "the server HTML carries only the first slide's images"
+    );
+    const hero = appRequire(`./messages/${locale}.json`).Home.Main.Hero;
+    for (const name of [hero.tobacco, hero.accessories]) {
+      assert.ok(html.includes(`<span class="sr-only">${name}</span>`));
+    }
     context.window = Object.assign(new EventTarget(), {
       location: new URL(`https://hookahstore.com.ua/${locale}`)
     });

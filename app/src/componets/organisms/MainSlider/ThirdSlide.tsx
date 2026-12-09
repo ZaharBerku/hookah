@@ -1,8 +1,9 @@
 import { useTranslations } from "next-intl";
+import type { FC } from "react";
 
 import HeroSlide from "./HeroSlide";
 
-const ThirdSlide = () => {
+const ThirdSlide: FC<{ deferred?: boolean }> = ({ deferred }) => {
   const t = useTranslations("Home.Main.Hero");
   return (
     <HeroSlide
@@ -11,6 +12,7 @@ const ThirdSlide = () => {
       desktopSrc="/images/slide-3.webp"
       mobileSrc="/images/slide-3-mobile.webp"
       alt={t("accessories")}
+      deferred={deferred}
     />
   );
 };

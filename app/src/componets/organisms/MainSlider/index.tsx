@@ -19,6 +19,20 @@ const MainSlider = () => {
   ]);
   const [selected, setSelected] = useState(0);
 
+  const [restShown, setRestShown] = useState(false);
+
+  useEffect(() => {
+    if (restShown) return;
+    const show = () => setRestShown(true);
+    if (document.readyState === "complete") return show();
+    window.addEventListener("load", show);
+    carousel?.on("pointerDown", show).on("select", show);
+    return () => {
+      window.removeEventListener("load", show);
+      carousel?.off("pointerDown", show).off("select", show);
+    };
+  }, [carousel, restShown]);
+
   useEffect(() => {
     if (!carousel) return;
     const handleSelect = () => setSelected(carousel.selectedScrollSnap());
@@ -41,7 +55,7 @@ const MainSlider = () => {
           {SLIDES.map((Slide, index) => (
             <div key={index} className="hero-slider__slide">
               <div className="hero-slider__frame aspect-[2/1]">
-                <Slide />
+                <Slide deferred={index > 0 && !restShown} />
               </div>
             </div>
           ))}

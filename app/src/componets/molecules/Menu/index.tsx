@@ -9,6 +9,7 @@ import {
   FocusEvent,
   KeyboardEvent,
   KeyboardEventHandler,
+  MouseEvent,
   useCallback,
   useEffect,
   useId,
@@ -31,6 +32,8 @@ const COLUMN_GAP = 20;
 const PANEL_PADDING_X = 40;
 const MIN_PANEL_HEIGHT = 240;
 const MIN_LINES_PER_COLUMN = 4;
+const HEADER_GAP = 8;
+const SCROLL_END_SLACK = 4;
 
 const useIsomorphicLayoutEffect =
   typeof window === "undefined" ? useEffect : useLayoutEffect;
@@ -48,12 +51,61 @@ interface MenuProps {
 interface Room {
   width: number;
   height: number;
+  offset: number;
 }
+
+interface RoomInput {
+  navTop: number;
+  navRight: number;
+  headerBottom: number;
+  viewportWidth: number;
+  viewportHeight: number;
+}
+
+export const panelRoom = ({
+  navTop,
+  navRight,
+  headerBottom,
+  viewportWidth,
+  viewportHeight
+}: RoomInput): Room => {
+  const top = Math.max(navTop, headerBottom, 0);
+  return {
+    width: viewportWidth - navRight - VIEWPORT_GUTTER,
+    height: viewportHeight - top - VIEWPORT_GUTTER,
+    offset: top - navTop
+  };
+};
+
+const sameRoom = (a: Room | null, b: Room) =>
+  a !== null &&
+  a.width === b.width &&
+  a.height === b.height &&
+  a.offset === b.offset;
+
+interface TapInput {
+  canHover: boolean;
+  hasPanel: boolean;
+  wasOpen: boolean;
+  fromPointer: boolean;
+}
+
+export const firstTapOpens = ({
+  canHover,
+  hasPanel,
+  wasOpen,
+  fromPointer
+}: TapInput) => !canHover && hasPanel && !wasOpen && fromPointer;
+
+export const childClassName = (index: number) =>
+  index === MENU_CHILD_LIMIT - 1
+    ? "[@media(max-height:760px)]:hidden"
+    : undefined;
 
 const focusRing =
   "rounded-sm outline-none focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary-text";
 
-const panelLayout = (category: NavListType, room: Room | null) => {
+export const panelLayout = (category: NavListType, room: Room | null) => {
   const lines = (category.list ?? []).reduce(
     (sum, type) =>
       sum +
@@ -80,13 +132,19 @@ const panelLayout = (category: NavListType, room: Room | null) => {
   const panel: CSSProperties = {
     width: room ? Math.min(width, room.width) : width
   };
-  if (room) panel.maxHeight = Math.max(MIN_PANEL_HEIGHT, room.height);
+  if (room) {
+    panel.maxHeight = Math.max(MIN_PANEL_HEIGHT, room.height);
+    panel.top = room.offset - 1;
+    panel.minHeight = `calc(100% + 2px - ${room.offset}px)`;
+  }
   const list: CSSProperties = { columnCount: columns, columnGap: COLUMN_GAP };
-  return { panel, list };
+  return { columns, panel, list };
 };
 
 const linksIn = (element: Element | null | undefined) =>
-  Array.from(element?.querySelectorAll<HTMLAnchorElement>("a[href]") ?? []);
+  Array.from(
+    element?.querySelectorAll<HTMLAnchorElement>("a[href]") ?? []
+  ).filter((link) => link.getClientRects().length > 0);
 
 const moveFocus = (links: HTMLElement[], current: Element, step: number) => {
   const index = links.indexOf(current as HTMLElement);
@@ -118,13 +176,30 @@ const Panel: FC<PanelProps> = ({
   const types = category.list ?? [];
   const grouped = types.some((type) => type.list?.length);
   const layout = panelLayout(category, room);
+  const ref = useRef<HTMLDivElement>(null);
+  const [hasMore, setHasMore] = useState(false);
+
+  const updateMore = useCallback(() => {
+    const element = ref.current;
+    if (!element) return;
+    setHasMore(
+      element.scrollTop + element.clientHeight <
+        element.scrollHeight - SCROLL_END_SLACK
+    );
+  }, []);
+
+  useIsomorphicLayoutEffect(() => {
+    if (!hidden) updateMore();
+  }, [hidden, room, updateMore]);
 
   return (
     <div
+      ref={ref}
       id={id}
       hidden={hidden}
       onMouseEnter={onMouseEnter}
       onKeyDown={onKeyDown}
+      onScroll={updateMore}
       style={layout.panel}
       className={cx(
         "absolute -top-px left-[calc(100%+1px)] min-h-[calc(100%+2px)] max-h-[calc(100dvh-8rem)]",
@@ -159,10 +234,7 @@ const Panel: FC<PanelProps> = ({
                   {children.slice(0, MENU_CHILD_LIMIT).map((child, index) => (
                     <List.Item
                       key={child.link}
-                      className={cx({
-                        "[@media(max-height:760px)]:hidden":
-                          index === MENU_CHILD_LIMIT - 1
-                      })}
+                      className={childClassName(index)}
                     >
                       <Link
                         href={child.link}
@@ -199,6 +271,12 @@ const Panel: FC<PanelProps> = ({
           );
         })}
       </List>
+      {hasMore && (
+        <div
+          aria-hidden="true"
+          className="sticky bottom-0 -mx-5 -mt-12 h-12 bg-gradient-to-t from-white pointer-events-none"
+        />
+      )}
     </div>
   );
 };
@@ -211,6 +289,8 @@ const Menu: FC<MenuProps> = ({ classes, closed, handleClose, onEscape }) => {
   const baseId = useId();
   const navRef = useRef<HTMLElement>(null);
   const timer = useRef<ReturnType<typeof setTimeout>>();
+  const tap = useRef<{ link: string; wasOpen: boolean } | null>(null);
+  const backTab = useRef(false);
   const [active, setActive] = useState<string | null>(null);
   const [room, setRoom] = useState<Room | null>(null);
 
@@ -269,11 +349,18 @@ const Menu: FC<MenuProps> = ({ classes, closed, handleClose, onEscape }) => {
     const measure = () => {
       const rect = navRef.current?.getBoundingClientRect();
       if (!rect) return;
-      setRoom({
-        width:
-          document.documentElement.clientWidth - rect.right - VIEWPORT_GUTTER,
-        height: window.innerHeight - Math.max(rect.top, 0) - VIEWPORT_GUTTER
+      const header = document.querySelector("[data-store-header]");
+      const next = panelRoom({
+        navTop: rect.top,
+        navRight: rect.right,
+        headerBottom:
+          header && !header.contains(navRef.current)
+            ? header.getBoundingClientRect().bottom + HEADER_GAP
+            : 0,
+        viewportWidth: document.documentElement.clientWidth,
+        viewportHeight: window.innerHeight
       });
+      setRoom((current) => (sameRoom(current, next) ? current : next));
     };
     measure();
     window.addEventListener("resize", measure);
@@ -283,6 +370,68 @@ const Menu: FC<MenuProps> = ({ classes, closed, handleClose, onEscape }) => {
       window.removeEventListener("scroll", measure);
     };
   }, [active]);
+
+  useEffect(() => {
+    const handleKeyDown = (event: { key: string; shiftKey: boolean }) => {
+      backTab.current = event.key === "Tab" && event.shiftKey;
+    };
+    const handlePointerDown = () => {
+      backTab.current = false;
+    };
+    window.addEventListener("keydown", handleKeyDown, true);
+    window.addEventListener("pointerdown", handlePointerDown, true);
+    return () => {
+      window.removeEventListener("keydown", handleKeyDown, true);
+      window.removeEventListener("pointerdown", handlePointerDown, true);
+    };
+  }, []);
+
+  const focusPanelEdge = (panelId: string, edge: "first" | "last") =>
+    requestAnimationFrame(() => {
+      const links = linksIn(document.getElementById(panelId));
+      (edge === "first" ? links[0] : links[links.length - 1])?.focus();
+    });
+
+  const handleCategoryFocus =
+    (item: NavListType, panelId: string) =>
+    (event: FocusEvent<HTMLAnchorElement>) => {
+      if (!item.list) {
+        close();
+        return;
+      }
+      open(item.link);
+      const from = event.relatedTarget as Node | null;
+      const cameBack =
+        backTab.current &&
+        from &&
+        !document.getElementById(panelId)?.contains(from) &&
+        event.currentTarget.compareDocumentPosition(from) &
+          Node.DOCUMENT_POSITION_FOLLOWING;
+      if (cameBack) focusPanelEdge(panelId, "last");
+    };
+
+  const handleCategoryPointerDown = (item: NavListType) => () => {
+    tap.current = { link: item.link, wasOpen: active === item.link };
+  };
+
+  const handleCategoryClick =
+    (item: NavListType) => (event: MouseEvent<HTMLAnchorElement>) => {
+      const pressed = tap.current?.link === item.link ? tap.current : null;
+      tap.current = null;
+      if (
+        firstTapOpens({
+          canHover: !window.matchMedia("(hover: none)").matches,
+          hasPanel: Boolean(item.list),
+          wasOpen: pressed?.wasOpen ?? false,
+          fromPointer: Boolean(pressed)
+        })
+      ) {
+        event.preventDefault();
+        open(item.link);
+        return;
+      }
+      finish();
+    };
 
   const categoryLinks = () =>
     Array.from(
@@ -314,9 +463,7 @@ const Menu: FC<MenuProps> = ({ classes, closed, handleClose, onEscape }) => {
           if (!item.list) break;
           event.preventDefault();
           open(item.link);
-          requestAnimationFrame(() =>
-            linksIn(document.getElementById(panelId))[0]?.focus()
-          );
+          focusPanelEdge(panelId, "first");
           break;
         case "Escape":
           event.preventDefault();
@@ -385,9 +532,10 @@ const Menu: FC<MenuProps> = ({ classes, closed, handleClose, onEscape }) => {
                 id={triggerId}
                 href={item.link}
                 data-category=""
-                onClick={finish}
+                onPointerDown={handleCategoryPointerDown(item)}
+                onClick={handleCategoryClick(item)}
                 onMouseEnter={() => item.list && openWithIntent(item.link)}
-                onFocus={() => (item.list ? open(item.link) : close())}
+                onFocus={handleCategoryFocus(item, panelId)}
                 onKeyDown={handleCategoryKeyDown(item, panelId)}
                 aria-expanded={item.list ? isActive : undefined}
                 aria-controls={item.list ? panelId : undefined}

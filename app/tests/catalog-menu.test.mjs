@@ -61,7 +61,9 @@ const stubs = {
   "@/hooks": { useMediaQuery: () => false }
 };
 const load = createLoader(stubs);
-const { Menu } = load(resolve(src, "componets/molecules/Menu/index.tsx"));
+const { Menu, panelLayout, panelRoom, firstTapOpens, childClassName } = load(
+  resolve(src, "componets/molecules/Menu/index.tsx")
+);
 stubs["@/componets/molecules"] = { Menu };
 const { Catalog } = load(resolve(src, "componets/molecules/Catalog/index.tsx"));
 
@@ -322,4 +324,74 @@ test("cleaning brands have distinct translated descriptions in both locales", ()
       assert.ok(description.includes(detail), `${locale} ${slug}`);
     }
   }
+});
+
+const accessoryMenu = nav.find(({ link }) => link === "/accessory");
+const roomOf = (width, height = 600) => ({ width, height, offset: 0 });
+
+test("the panel takes as many 164px columns as the room allows, at most five", () => {
+  const columns = (width) => panelLayout(accessoryMenu, roomOf(width)).columns;
+  assert.equal(columns(940), 5);
+  assert.equal(columns(939), 4);
+  assert.equal(columns(756), 4);
+  assert.equal(columns(755), 3);
+  assert.equal(columns(200), 1);
+  assert.equal(panelLayout(accessoryMenu, null).columns, 5);
+  const layout = panelLayout(accessoryMenu, roomOf(1200, 500));
+  assert.equal(layout.panel.width, 940);
+  assert.equal(layout.panel.maxHeight, 500);
+  assert.equal(layout.list.columnCount, 5);
+});
+
+test("small categories get only the columns they fill", () => {
+  const byLink = (link) => nav.find((item) => item.link === link);
+  assert.equal(panelLayout(byLink("/tobacco"), roomOf(1200)).columns, 1);
+  assert.equal(panelLayout(byLink("/coal"), roomOf(1200)).columns, 2);
+  assert.equal(panelLayout(byLink("/bong"), roomOf(1200)).columns, 3);
+  assert.equal(panelLayout(byLink("/hookah"), roomOf(1200)).columns, 5);
+});
+
+test("the panel never starts above the sticky header and its height follows", () => {
+  const base = { navRight: 333, viewportWidth: 1280, viewportHeight: 720 };
+  assert.deepEqual(panelRoom({ ...base, navTop: 72, headerBottom: 0 }), {
+    width: 931,
+    height: 632,
+    offset: 0
+  });
+  assert.deepEqual(panelRoom({ ...base, navTop: -20, headerBottom: 88 }), {
+    width: 931,
+    height: 616,
+    offset: 108
+  });
+  assert.deepEqual(panelRoom({ ...base, navTop: 140, headerBottom: 88 }), {
+    width: 931,
+    height: 564,
+    offset: 0
+  });
+  const scrolled = panelLayout(
+    accessoryMenu,
+    panelRoom({ ...base, navTop: -20, headerBottom: 88 })
+  );
+  assert.equal(scrolled.panel.top, 107);
+  assert.equal(scrolled.panel.minHeight, "calc(100% + 2px - 108px)");
+});
+
+test("only the fourth child hides on screens under 760px tall", () => {
+  assert.equal(childClassName(0), undefined);
+  assert.equal(childClassName(2), undefined);
+  assert.equal(childClassName(3), "[@media(max-height:760px)]:hidden");
+});
+
+test("without hover the first tap on a category opens its panel", () => {
+  const tap = {
+    canHover: false,
+    hasPanel: true,
+    wasOpen: false,
+    fromPointer: true
+  };
+  assert.equal(firstTapOpens(tap), true);
+  assert.equal(firstTapOpens({ ...tap, wasOpen: true }), false);
+  assert.equal(firstTapOpens({ ...tap, canHover: true }), false);
+  assert.equal(firstTapOpens({ ...tap, hasPanel: false }), false);
+  assert.equal(firstTapOpens({ ...tap, fromPointer: false }), false);
 });

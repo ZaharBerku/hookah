@@ -1,12 +1,14 @@
 import { Breadcrumb } from "@/componets/molecules/Breadcrumb";
 import { Head } from "@/componets/molecules/Head";
 import { SectionFAQ } from "@/componets/organisms/SectionFAQ";
+import { SectionText } from "@/componets/organisms/SectionText";
 import { BrandPage } from "@/componets/pages/BrandPage";
 import { GET_BRAND_BY_SLUG_QUERY } from "@/query/brand";
 import { getTranslations } from "next-intl/server";
 import { notFound } from "next/navigation";
 
 import { getBrandTexts } from "@/lib/brandTexts";
+import { listingCityTexts } from "@/lib/landingCityLinks";
 import { listPageText } from "@/lib/listPageText";
 import { getListingRobots } from "@/lib/listingRobots";
 import {
@@ -14,12 +16,13 @@ import {
   canonicalListPage,
   getInitialProductList
 } from "@/lib/productList";
-import { cachedQuery, getCachedQuery } from "@/lib/server";
+import { cachedQuery } from "@/lib/server";
 import { faqPlainText } from "@/utils/faqText";
 import { getLocale } from "@/utils/helpers";
 import { replaceS3WithCDN } from "@/utils/helpers/replaceS3WithCDN";
 import { buildAlternates } from "@/utils/seo/alternates";
 import { getBreadcrumbProps } from "@/utils/seo/breadcrumbs";
+import { SITE_NAME } from "@/utils/seo/openGraph";
 import { Category } from "@/utils/types";
 
 export const dynamic = "force-dynamic";
@@ -34,8 +37,7 @@ export default async function Brand({
 }) {
   const locale = getLocale(params);
   const [{ loading, data }, initialList] = await Promise.all([
-    getCachedQuery({
-      params,
+    cachedQuery({
       query: GET_BRAND_BY_SLUG_QUERY,
       variables: {
         slug: params.brand
@@ -57,6 +59,10 @@ export default async function Brand({
     `Tobacco.Brands.${params.brand}`,
     brandName
   );
+  const citySections = await listingCityTexts(locale, {
+    category: Category.TOBACCO,
+    brandSlug: params.brand
+  });
   const mainEntity = brandTexts.faq.map(
     ({ title, subtitle }: { title: string; subtitle: string }) => ({
       "@type": "Question",
@@ -85,11 +91,12 @@ export default async function Brand({
       <BrandPage
         initialList={initialList}
         loading={loading}
-        label={data.brands.data.at(0).attributes.name}
+        label={brandTexts.heading ?? brandName}
         slugBrand={params.brand}
         category={Category.TOBACCO}
         defaultPageFilter="/tobacco/*"
       />
+      {citySections && <SectionText sections={citySections} locale={locale} />}
       {brandTexts.hasFaq && (
         <SectionFAQ
           nameTranslations={`Tobacco.Brands.${params.brand}`}
@@ -121,14 +128,11 @@ export async function generateMetadata({
     locale,
     namespace: "Tobacco.Brands"
   });
-  const { title: brandTitle } = await getBrandTexts(
-    locale,
-    `Tobacco.Brands.${params.brand}`,
-    brand.name
-  );
+  const { title: brandTitle, description: brandDescription } =
+    await getBrandTexts(locale, `Tobacco.Brands.${params.brand}`, brand.name);
   const { title, description } = await listPageText(locale, searchParams, {
     title: brandTitle,
-    description: t("description", { name: brand.name })
+    description: brandDescription ?? t("description", { name: brand.name })
   });
   return {
     title,
@@ -147,7 +151,7 @@ export async function generateMetadata({
     openGraph: {
       title,
       description,
-      siteName: brandTitle,
+      siteName: SITE_NAME,
       images: [
         {
           url: image,

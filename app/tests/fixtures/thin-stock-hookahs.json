@@ -1,0 +1,11 @@
+[
+  { "name": "Moze", "pattern": "(?<!\\p{L})moze(?!\\p{L})" },
+  { "name": "Amotion", "pattern": "amotion" },
+  {
+    "name": "Storm hookahs",
+    "pattern": "/hookah/storm|(?<!\\p{L})storm[ -]+(?:mini|small|rocket|hookah)(?!\\p{L})"
+  },
+  { "name": "Totem Monolit Optima", "pattern": "monolit[ -]+optima" },
+  { "name": "Adalya", "pattern": "adalya" },
+  { "name": "Replica", "pattern": "(?<!\\p{L})replica(?!\\p{L})" }
+]

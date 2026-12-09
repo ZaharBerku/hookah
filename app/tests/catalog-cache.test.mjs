@@ -477,44 +477,33 @@ test("home, catalog, brand and product pages read Strapi through the data cache"
   const catalogPages = localePages.filter((page) =>
     /^app\/\[locale\]\/(tobacco|hookah|coal|accessory|bong)\//.test(page)
   );
-  assert.equal(catalogPages.length, 37);
+  assert.equal(catalogPages.length, 60);
   const subtypeModules = [
     "app/[locale]/accessory/[type]/_subtype/listing.tsx",
     "app/[locale]/accessory/[type]/_subtype/brandListing.tsx",
     "lib/subtypes.ts"
   ];
-  // Hookah landings read their list only through the product list reader.
+  // Catalog landings read their list only through the product list reader.
+  const catalogLanding = ["lib/catalogLanding.tsx", "lib/productList.ts"];
   const landingModules = (page) =>
     page.startsWith("app/[locale]/hookah/")
-      ? ["app/[locale]/hookah/_landing/listing.tsx", "lib/productList.ts"]
+      ? ["app/[locale]/hookah/_landing/listing.tsx", ...catalogLanding]
       : ["app/[locale]/bong/[type]/_landing/listing.tsx"];
   for (const page of [...catalogPages, "app/[locale]/page.tsx"]) {
     const source = [
       page,
       ...(read(page).includes("/_subtype/") ? subtypeModules : []),
-      ...(read(page).includes("/_landing/") ? landingModules(page) : [])
+      ...(read(page).includes("/_landing/") ? landingModules(page) : []),
+      ...(read(page).includes('"@/lib/catalogLanding"') ? catalogLanding : [])
     ]
       .map(read)
       .join("\n");
     assert.doesNotMatch(source, /\b(getQuery|getClient)\b/, page);
-    if (/^app\/\[locale\]\/(coal|accessory)\/page\.tsx$/.test(page)) {
+    if (/^app\/\[locale\]\/(coal|accessory|bong)\/page\.tsx$/.test(page)) {
       assert.match(source, /\bgetPopulatedCategoryTypes\(/, page);
       const types = read("lib/categoryTypes.ts");
       assert.doesNotMatch(types, /\b(getQuery|getClient|fetchCatalogData)\b/);
       assert.match(types, /\bgetCachedQuery\(/);
-    } else if (page === "app/[locale]/bong/page.tsx") {
-      assert.match(source, /\bbongTotalsOrEmpty\(/, page);
-      const totals = read("lib/bongTotals.ts");
-      const sitemapRead = totals.slice(
-        totals.indexOf("export const fetchBongTotals"),
-        totals.indexOf("export const bongTotalsOrEmpty")
-      );
-      assert.match(sitemapRead, /\bfetchCatalogData\(/);
-      assert.doesNotMatch(
-        totals.replace(sitemapRead, ""),
-        /\b(getQuery|getClient|fetchCatalogData\()/
-      );
-      assert.match(totals, /\bcachedQuery\(/);
     } else {
       assert.match(source, /\b(getCachedQuery|cachedQuery)\(/, page);
     }
@@ -792,6 +781,16 @@ const BRAND_PAGES = [
   "app/[locale]/accessory/[type]/[brand]/page.tsx",
   "app/[locale]/bong/[type]/[brand]/page.tsx"
 ];
+
+test("brand pages read the brand without a locale, as their metadata does", () => {
+  for (const page of BRAND_PAGES) {
+    assert.doesNotMatch(
+      read(page),
+      /getCachedQuery\(\{\s*params,\s*query: GET_BRAND_BY_SLUG_QUERY/,
+      page
+    );
+  }
+});
 
 test("an unknown brand renders a 404 instead of crashing on empty data", () => {
   for (const page of BRAND_PAGES) {

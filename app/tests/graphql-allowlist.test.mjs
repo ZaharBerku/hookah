@@ -112,7 +112,18 @@ test("the proxy accepts the bong variants document and no edited copy of it", ()
   }
 });
 
+const { CATALOG_LANDINGS, landingSelectionFilters } = load(
+  resolve(src, "utils/catalog/catalogLandings.ts")
+);
+const { landingCandidatesVariables } = load(
+  resolve(src, "query/landingSelection.ts")
+);
+const candidateReads = CATALOG_LANDINGS.map(
+  (landing) => landingSelectionFilters(landing)?.candidates
+).filter(Boolean);
+
 const VARIABLES = {
+  GetLandingCandidates: landingCandidatesVariables(candidateReads[0]),
   GetProductsRange: { locale: "uk", start: 0, limit: 24 },
   ChangeProductLikes: { odId: 1, delta: 1 },
   CheckPromocode: { name: "WELCOME" },

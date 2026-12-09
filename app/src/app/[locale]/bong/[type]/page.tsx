@@ -1,14 +1,13 @@
 import { Breadcrumb } from "@/componets/molecules/Breadcrumb";
 import { Head } from "@/componets/molecules/Head";
-import { LandingChips } from "@/componets/molecules/LandingChips";
 import { SectionFAQ } from "@/componets/organisms/SectionFAQ";
+import { SectionText } from "@/componets/organisms/SectionText";
 import { ProductsPage } from "@/componets/pages/ProductsPage";
 import { GET_BRANDS_BY_TYPE_SLUG_QUERY } from "@/query/brand";
 import { GET_TYPES_BY_SLUG_QUERY } from "@/query/type";
 import { getTranslations } from "next-intl/server";
 
-import { landingChipGroups } from "@/lib/bongNav";
-import { bongTotalsOrEmpty } from "@/lib/bongTotals";
+import { listingCityTexts } from "@/lib/landingCityLinks";
 import { listPageHeading, listPageText } from "@/lib/listPageText";
 import { listingFilterMissing } from "@/lib/listingFilter";
 import { getListingRobots } from "@/lib/listingRobots";
@@ -19,12 +18,11 @@ import {
 } from "@/lib/productList";
 import { requireListingType } from "@/lib/requireListingType";
 import { cachedQuery, getCachedQuery } from "@/lib/server";
-import { landingsOf } from "@/utils/catalog/bong";
 import { checkImageFormat, getLocale } from "@/utils/helpers";
 import { buildAlternates } from "@/utils/seo/alternates";
 import { getBreadcrumbProps } from "@/utils/seo/breadcrumbs";
 import { faqPageJsonLd } from "@/utils/seo/faqJsonLd";
-import { SITE_OPEN_GRAPH_IMAGES } from "@/utils/seo/openGraph";
+import { SITE_NAME, SITE_OPEN_GRAPH_IMAGES } from "@/utils/seo/openGraph";
 import { Category } from "@/utils/types";
 
 export const dynamic = "force-dynamic";
@@ -39,34 +37,34 @@ export default async function BongType({
 }) {
   const locale = getLocale(params);
   await requireListingType(locale, "Bong", params.type);
-  const [t, tBong] = await Promise.all([
-    getTranslations({ locale, namespace: `Bong.Types.${params.type}` }),
-    getTranslations({ locale, namespace: "Bong" })
-  ]);
+  const t = await getTranslations({
+    locale,
+    namespace: `Bong.Types.${params.type}`
+  });
 
   const page = `/bong/${params.type}`;
-  const [{ data, loading }, initialList, totals, filterMissing] =
-    await Promise.all([
-      getCachedQuery({
-        params,
-        query: GET_BRANDS_BY_TYPE_SLUG_QUERY,
-        variables: {
-          slugType: params.type,
-          category: Category.BONG
-        }
-      }),
-      getInitialProductList({
-        locale: params.locale,
-        searchParams,
-        category: Category.BONG,
-        type: params.type
-      }),
-      landingsOf(params.type).length
-        ? bongTotalsOrEmpty(locale, searchParams)
-        : null,
-      listingFilterMissing({ locale, page, type: params.type, searchParams })
-    ]);
+  const [{ data, loading }, initialList, filterMissing] = await Promise.all([
+    getCachedQuery({
+      params,
+      query: GET_BRANDS_BY_TYPE_SLUG_QUERY,
+      variables: {
+        slugType: params.type,
+        category: Category.BONG
+      }
+    }),
+    getInitialProductList({
+      locale: params.locale,
+      searchParams,
+      category: Category.BONG,
+      type: params.type
+    }),
+    listingFilterMissing({ locale, page, type: params.type, searchParams })
+  ]);
   const brands = data.brands.data;
+  const citySections = await listingCityTexts(locale, {
+    category: Category.BONG,
+    type: params.type
+  });
 
   return (
     <>
@@ -86,15 +84,8 @@ export default async function BongType({
         type={params.type}
         defaultPageFilter={page}
         filterMissing={filterMissing}
-        beforeList={
-          totals ? (
-            <LandingChips
-              label={tBong("landingsLabel")}
-              groups={await landingChipGroups(locale, params.type, totals)}
-            />
-          ) : undefined
-        }
       />
+      {citySections && <SectionText sections={citySections} locale={locale} />}
       <SectionFAQ
         nameTranslations={`Bong.Types.${params.type}`}
         params={params}
@@ -145,7 +136,7 @@ export async function generateMetadata({
     openGraph: {
       title,
       description,
-      siteName: t("title"),
+      siteName: SITE_NAME,
       type: "website",
       images: image
         ? [

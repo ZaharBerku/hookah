@@ -27,7 +27,45 @@ test("requests other than revisioned storefront catalog reads pass straight thro
   }
 });
 
-test("state reads run two at a time, wait at most a second and are refused when sixteen wait", async () => {
+test("state reads run two at a time, wait up to two seconds and are refused when thirty-two wait", { timeout: 5000 }, async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const middleware = catalogFlights();
+  const gate = Promise.withResolvers();
+  let running = 0;
+  const next = async () => {
+    running++;
+    await gate.promise;
+  };
+  const request = () => {
+    const res = new EventEmitter();
+    res.destroyed = false;
+    const ctx = { path: "/api/storefront/catalog-state", method: "GET", query: {}, res, set() {} };
+    return { ctx, done: middleware(ctx, next).then(() => ctx) };
+  };
+  const queued = Array.from({ length: 34 }, request);
+  assert.equal((await request().done).status, 503);
+  await new Promise(setImmediate);
+  assert.equal(running, 2);
+  t.mock.timers.tick(1999);
+  await new Promise(setImmediate);
+  assert.ok(queued.every(({ ctx }) => ctx.status === undefined));
+  t.mock.timers.tick(1);
+  gate.resolve();
+  const answers = await Promise.all(queued.map(({ done }) => done));
+  assert.equal(answers.filter(({ status }) => status === 503).length, 32);
+});
+
+test("state reads take their queue's wait and length from the environment", { timeout: 5000 }, async (t) => {
+  const keys = ["STOREFRONT_STATE_QUEUE_WAIT_MS", "STOREFRONT_STATE_QUEUE_MAX_WAITING"];
+  const previous = keys.map((key) => process.env[key]);
+  process.env.STOREFRONT_STATE_QUEUE_WAIT_MS = "1000";
+  process.env.STOREFRONT_STATE_QUEUE_MAX_WAITING = "16";
+  t.after(() =>
+    keys.forEach((key, index) => {
+      if (previous[index] === undefined) delete process.env[key];
+      else process.env[key] = previous[index];
+    })
+  );
   const middleware = catalogFlights();
   let gate = Promise.withResolvers();
   let running = 0;

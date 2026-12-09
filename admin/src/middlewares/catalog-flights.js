@@ -1,7 +1,7 @@
 "use strict";
 
 const { createHash } = require("node:crypto");
-const { createReadQueue } = require("../storefront/read-queue");
+const { createReadQueue, queueLimit, MAX_WAIT_MS } = require("../storefront/read-queue");
 
 const REVISION_HEADER = "x-catalog-revision";
 const SHARED_HEADER = "x-catalog-shared";
@@ -29,7 +29,11 @@ const captureResponse = (ctx) =>
 // reach the database once. Publication state reads have a small queue of their own.
 module.exports = () => {
   const flights = new Map();
-  const stateReads = createReadQueue({ maxActive: 2, maxWaiting: 16, waitMs: 1000 });
+  const stateReads = createReadQueue({
+    maxActive: 2,
+    maxWaiting: queueLimit("STOREFRONT_STATE_QUEUE_MAX_WAITING", 32),
+    waitMs: queueLimit("STOREFRONT_STATE_QUEUE_WAIT_MS", 2000, MAX_WAIT_MS),
+  });
 
   return async (ctx, next) => {
     if (ctx.path === STATE_PATH && ctx.method === "GET") {

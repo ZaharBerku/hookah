@@ -15,6 +15,7 @@ import {
   snapshotOf
 } from "@/lib/catalogState";
 import { deploymentPageTag, purgePageTags } from "@/lib/pagePurge";
+import { describeRejection, isCatalogBusy } from "@/lib/rejectedQuery";
 import { waitForRead, withTimeout } from "@/lib/withTimeout";
 
 export type CatalogScope = "lists" | { c: string } | { n: number };
@@ -426,6 +427,28 @@ const degrade = (store: RenderStore | undefined, seconds: number) => {
   }
 };
 
+const renderMemos = new WeakMap<object, Map<string, Promise<unknown>>>();
+
+/** One answer per key for everything a request renders, such as a page and its metadata. */
+export const memoizeInRender = <T>(
+  key: string,
+  load: () => Promise<T>
+): Promise<T> => {
+  const store = renderStore();
+  if (!store) return load();
+  let memo = renderMemos.get(store);
+  if (!memo) {
+    memo = new Map();
+    renderMemos.set(store, memo);
+  }
+  let pending = memo.get(key) as Promise<T> | undefined;
+  if (!pending) {
+    pending = load();
+    memo.set(key, pending);
+  }
+  return pending;
+};
+
 /** A stored page that shows a fallback for missing catalog data is replaced again within a minute. */
 export const markCatalogDegraded = () =>
   degrade(renderStore(), DEGRADED_REVALIDATE_S);
@@ -614,7 +637,13 @@ const startLoad = <T>(
       })
     )
     .finally(() => clearTimeout(timer));
-  promise.catch(() => {});
+  promise.catch((error) => {
+    if (isCatalogBusy(error)) {
+      console.warn(
+        `The CMS stayed busy for a catalog load (${describeRejection(error)})`
+      );
+    }
+  });
   const stored = promise.then(
     (entry) => storeLoaded(options, entry, context),
     () => false
@@ -893,6 +922,9 @@ async function readCatalog<T>(options: CatalogReadOptions<T>, recheck = false) {
       STALE_LIMIT_MS
       ? usable
       : undefined;
+  // Past the limit only an answer naming no products, such as a list, stands in for a busy CMS.
+  const lastResort =
+    !fallback && usable && !identitiesOf(usable).length ? usable : undefined;
   const publication = snapshotOf(state);
   const hashed = `${ownKey}${
     options.id === undefined ? "" : `#${options.id}`
@@ -906,7 +938,7 @@ async function readCatalog<T>(options: CatalogReadOptions<T>, recheck = false) {
     alternateKnown: Boolean(matching),
     memoryKey
   };
-  const previousAnswer = () => answer(fallback!.value as T, false);
+  const previousAnswer = (entry = fallback!) => answer(entry.value as T, false);
   if (fallback && !isr) {
     if (!recentlyFailed(hashed)) detach(startLoad(hashed, options, context));
     return previousAnswer();
@@ -923,16 +955,17 @@ async function readCatalog<T>(options: CatalogReadOptions<T>, recheck = false) {
     detach(load);
   } catch (error) {
     if (signal?.aborted) throw error;
-    if (!fallback) throw error;
+    const standIn = fallback ?? (isCatalogBusy(error) ? lastResort : undefined);
+    if (!standIn) throw error;
     degrade(store, DEGRADED_REVALIDATE_S);
-    if (isr) {
+    if (isr && fallback) {
       healAfter(
         () => startLoad(hashed, options, context).stored,
         options.pageTags,
         HEAL_RETRY_MS
       );
     }
-    return previousAnswer();
+    return previousAnswer(standIn);
   }
   degrade(store, DEGRADED_REVALIDATE_S);
   healAfter(() => load.stored, options.pageTags);

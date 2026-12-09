@@ -14,12 +14,13 @@ import {
   canonicalListPage,
   getInitialProductList
 } from "@/lib/productList";
-import { cachedQuery, getCachedQuery } from "@/lib/server";
+import { cachedQuery } from "@/lib/server";
 import { faqPlainText } from "@/utils/faqText";
 import { getLocale } from "@/utils/helpers";
 import { replaceS3WithCDN } from "@/utils/helpers/replaceS3WithCDN";
 import { buildAlternates } from "@/utils/seo/alternates";
 import { getBreadcrumbProps } from "@/utils/seo/breadcrumbs";
+import { SITE_NAME } from "@/utils/seo/openGraph";
 import { Category } from "@/utils/types";
 
 export const dynamic = "force-dynamic";
@@ -34,8 +35,7 @@ export default async function Brand({
 }) {
   const locale = getLocale(params);
   const [{ loading, data }, initialList] = await Promise.all([
-    getCachedQuery({
-      params,
+    cachedQuery({
       query: GET_BRAND_BY_SLUG_QUERY,
       variables: {
         slug: params.brand
@@ -144,7 +144,7 @@ export async function generateMetadata({
     openGraph: {
       title,
       description,
-      siteName: brandTitle,
+      siteName: SITE_NAME,
       images: image
         ? [
             {

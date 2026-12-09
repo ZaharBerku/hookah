@@ -1,11 +1,9 @@
 import { BONG_TOTALS_QUERY, bongTotalsVariables } from "@/query/bong";
 
 import { markCatalogDegraded } from "@/lib/catalogRead";
-import { type ListSearchParams, listingReadBudget } from "@/lib/productList";
 import { describeRejection, isRejectedQuery } from "@/lib/rejectedQuery";
-import { cachedQuery, fetchCatalogData } from "@/lib/server";
-import { withTimeout } from "@/lib/withTimeout";
-import { BONG_TYPES, LANDINGS } from "@/utils/catalog/bong";
+import { fetchCatalogData } from "@/lib/server";
+import { BONG_TYPES, LANDINGS, landingKey } from "@/utils/catalog/bong";
 import { getLocale } from "@/utils/helpers";
 
 export type BongTotals = Readonly<{
@@ -27,7 +25,10 @@ const toTotals = (data?: Record<string, any>): BongTotals => {
       BONG_TYPES.map((type, index) => [type, total(`t${index}`)])
     ),
     landings: Object.fromEntries(
-      LANDINGS.map(({ slug }, index) => [slug, total(`l${index}`)])
+      LANDINGS.map((landing, index) => [
+        landingKey(landing),
+        total(`l${index}`)
+      ])
     )
   };
 };
@@ -60,39 +61,8 @@ const readTotals = async (
   }
 };
 
-export const loadBongTotals = (locale: "uk" | "ru") =>
-  readTotals(
-    locale,
-    async (query, variables) =>
-      (
-        await cachedQuery({
-          query,
-          variables,
-          // Counts have no rows, and one fixed key per locale may keep zeros too.
-          storeWhen: () => "store"
-        })
-      ).data
-  );
-
 // For the sitemap, which reads every source from Strapi, never an answer from before a publication.
 export const fetchBongTotals = (locale: "uk" | "ru", signal: AbortSignal) =>
   readTotals(locale, (query, variables) =>
     fetchCatalogData(query, variables, signal)
   );
-
-export const bongTotalsOrEmpty = (
-  locale: "uk" | "ru",
-  searchParams?: ListSearchParams
-): Promise<BongTotals> =>
-  withTimeout(
-    loadBongTotals(locale),
-    listingReadBudget(searchParams).timeoutMs,
-    "Strapi bong totals timed out"
-  ).catch((error) => {
-    console.error(
-      `Failed to load bong totals for ${getLocale({ locale })}`,
-      error
-    );
-    markCatalogDegraded();
-    return EMPTY_BONG_TOTALS;
-  });

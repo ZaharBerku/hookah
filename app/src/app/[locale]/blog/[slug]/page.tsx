@@ -9,7 +9,7 @@ import { type Locale, requireLocale } from "@/utils/helpers/requireLocale";
 import { articleAlternates } from "@/utils/seo/articleAlternates";
 import { articleFaqJsonLd, articleJsonLd } from "@/utils/seo/articleJsonLd";
 import { JsonLd } from "@/utils/seo/jsonLd";
-import { SITE_OPEN_GRAPH_IMAGES } from "@/utils/seo/openGraph";
+import { SITE_NAME, SITE_OPEN_GRAPH_IMAGES } from "@/utils/seo/openGraph";
 
 export const dynamic = "force-static";
 export const revalidate = false;
@@ -61,7 +61,7 @@ export async function generateMetadata({ params }: PageProps) {
     openGraph: {
       title,
       description,
-      siteName: "Hookah Store",
+      siteName: SITE_NAME,
       images: cover
         ? [
             {

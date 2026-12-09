@@ -70,6 +70,7 @@ export const allowlistedDocumentsAt = (ref) => {
         .map((ext) => resolve(root, `${module.slice(2)}.${ext}`))
         .find(existsSync);
       const document = load(file)[name];
+      if (document?.kind !== "Document") continue;
       documents[getOperationAST(document).name.value] = print(document);
     }
     return documents;

@@ -1,13 +1,12 @@
-import { BongTypeTiles } from "@/componets/molecules/BongTypeTiles";
 import { Breadcrumb } from "@/componets/molecules/Breadcrumb";
 import { Head } from "@/componets/molecules/Head";
 import { SectionFAQ } from "@/componets/organisms/SectionFAQ";
 import { ProductsPage } from "@/componets/pages/ProductsPage";
 import { getTranslations } from "next-intl/server";
 
-import { bongTypeTiles } from "@/lib/bongNav";
-import { bongTotalsOrEmpty } from "@/lib/bongTotals";
+import { bongHubTypes } from "@/lib/bongNav";
 import { categoryMetadataText } from "@/lib/categoryPrice";
+import { getPopulatedCategoryTypes } from "@/lib/categoryTypes";
 import { listPageHeading, listPageText } from "@/lib/listPageText";
 import { listingFilterMissing } from "@/lib/listingFilter";
 import { getListingRobots } from "@/lib/listingRobots";
@@ -20,6 +19,7 @@ import { getLocale } from "@/utils/helpers";
 import { buildAlternates } from "@/utils/seo/alternates";
 import { getBreadcrumbProps } from "@/utils/seo/breadcrumbs";
 import { faqPageJsonLd } from "@/utils/seo/faqJsonLd";
+import { SITE_NAME, SITE_OPEN_GRAPH_IMAGES } from "@/utils/seo/openGraph";
 import { Category } from "@/utils/types";
 
 export const dynamic = "force-dynamic";
@@ -35,8 +35,8 @@ export default async function Bong({
   const locale = getLocale(params);
   const t = await getTranslations({ locale, namespace: "Bong" });
 
-  const [totals, initialList, filterMissing] = await Promise.all([
-    bongTotalsOrEmpty(locale, searchParams),
+  const [{ data, loading }, initialList, filterMissing] = await Promise.all([
+    getPopulatedCategoryTypes(locale, Category.BONG),
     getInitialProductList({
       locale: params.locale,
       searchParams,
@@ -45,22 +45,19 @@ export default async function Bong({
     listingFilterMissing({ locale, page: "/bong", searchParams })
   ]);
 
+  const types = bongHubTypes(data.types.data);
+
   return (
     <>
       <Head structuredData={faqPageJsonLd(t.raw("Main.faq")) ?? undefined} />
       <Breadcrumb {...await getBreadcrumbProps(locale, [{ slug: "bong" }])} />
       <ProductsPage
         initialList={initialList}
+        loading={loading}
         label={await listPageHeading(locale, searchParams, t("title"))}
-        list={null}
+        list={types.length ? types : null}
         category={Category.BONG}
         filterMissing={filterMissing}
-        beforeList={
-          <BongTypeTiles
-            label={t("typesLabel")}
-            tiles={await bongTypeTiles(locale, totals)}
-          />
-        }
       />
       <SectionFAQ nameTranslations={"Bong.Main"} params={params} />
     </>
@@ -97,27 +94,8 @@ export async function generateMetadata({
     openGraph: {
       title,
       description,
-      siteName: t("title"),
-      images: [
-        {
-          url: "https://strapi-hookah-images.s3.us-east-1.amazonaws.com/logo_b8a1bc1da6.png",
-          type: "image/png",
-          width: 200,
-          height: 200,
-          media: "(max-width: 600px)",
-          secureUrl:
-            "https://strapi-hookah-images.s3.us-east-1.amazonaws.com/logo_b8a1bc1da6.png"
-        },
-        {
-          url: "https://strapi-hookah-images.s3.us-east-1.amazonaws.com/logo_with_full_name_f0d133e35b.png",
-          type: "image/png",
-          width: 500,
-          height: 300,
-          media: "(min-width: 601px)",
-          secureUrl:
-            "https://strapi-hookah-images.s3.us-east-1.amazonaws.com/logo_with_full_name_f0d133e35b.png"
-        }
-      ],
+      siteName: SITE_NAME,
+      images: SITE_OPEN_GRAPH_IMAGES,
       type: "website",
       url: `${process.env.NEXT_PUBLIC_BASE_URL}/${locale}/bong`,
       locale: locale === "uk" ? "uk_UA" : "ru_UA"

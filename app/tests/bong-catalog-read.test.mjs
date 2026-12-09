@@ -22,17 +22,6 @@ const GLASS = {
 };
 const LANDING = { category: "bong", type: "bonhy", landing: GLASS };
 
-const totalsAnswer = (counts = {}) =>
-  Object.fromEntries(
-    [
-      ...Array.from({ length: 6 }, (_, index) => `t${index}`),
-      ...Array.from({ length: 8 }, (_, index) => `l${index}`)
-    ].map((alias) => [
-      alias,
-      { meta: { pagination: { total: counts[alias] ?? 0 } } }
-    ])
-  );
-
 const bong = (compositeId) => ({
   id: compositeId,
   attributes: {
@@ -80,7 +69,6 @@ const setUp = () => {
   const catalog = createCatalogState();
   const calls = [];
   const answers = {
-    BongTotals: () => totalsAnswer(),
     GetFilterQuery: () => filterAnswer(),
     GetProductsQuery: () => listAnswer([])
   };
@@ -108,7 +96,6 @@ const setUp = () => {
       callback
     );
   return {
-    ...load(join(src, "lib/bongTotals.ts")),
     ...load(join(src, "lib/listingFilter.ts")),
     ...load(join(src, "lib/productList.ts")),
     answers,
@@ -137,40 +124,25 @@ test.afterEach(() => {
   globalThis.fetch = originalFetch;
 });
 
-test("bong totals and a missing filter record are kept in the data cache", async () => {
-  const {
-    loadBongTotals,
-    listingFilterMissing,
-    calls,
-    incrementalCache,
-    render
-  } = setUp();
+test("a missing filter record is kept in the data cache", async () => {
+  const { listingFilterMissing, calls, incrementalCache, render } = setUp();
   const read = () =>
     render(() =>
-      Promise.all([
-        loadBongTotals("uk"),
-        listingFilterMissing({
-          locale: "uk",
-          page: "/bong/bonhy",
-          type: "bonhy"
-        })
-      ])
+      listingFilterMissing({
+        locale: "uk",
+        page: "/bong/bonhy",
+        type: "bonhy"
+      })
     );
-  const [totals, missing] = await read();
-  assert.equal(totals.types.bonhy, 0);
-  assert.equal(missing, true);
+  assert.equal(await read(), true);
   await settle();
-  assert.deepEqual(storedOperations(incrementalCache).sort(), [
-    "BongTotals",
-    "GetFilterQuery"
-  ]);
+  assert.deepEqual(storedOperations(incrementalCache), ["GetFilterQuery"]);
   await read();
-  assert.deepEqual(calls.sort(), ["BongTotals", "GetFilterQuery"]);
+  assert.deepEqual(calls, ["GetFilterQuery"]);
 });
 
-test("a catalog refresh replaces the bong totals, landing list and filter record answers", async () => {
+test("a catalog refresh replaces the landing list and filter record answers", async () => {
   const {
-    loadBongTotals,
     listingFilterMissing,
     getInitialProductList,
     answers,
@@ -180,15 +152,13 @@ test("a catalog refresh replaces the bong totals, landing list and filter record
   } = setUp();
   let version = 0;
   const answerVersion = () => {
-    answers.BongTotals = () => totalsAnswer({ t0: version, l0: version % 2 });
     answers.GetFilterQuery = () =>
       filterAnswer(version % 2 ? [{ generalName: "price" }] : undefined);
     answers.GetProductsQuery = () => listAnswer([bong(`${version}-bong`)]);
   };
   const read = async () => {
-    const [totals, missing, list] = await render(() =>
+    const [missing, list] = await render(() =>
       Promise.all([
-        loadBongTotals("uk"),
         listingFilterMissing({
           locale: "uk",
           page: "/bong/bonhy",
@@ -197,14 +167,9 @@ test("a catalog refresh replaces the bong totals, landing list and filter record
         getInitialProductList({ locale: "uk", searchParams: {}, ...LANDING })
       ])
     );
-    return [
-      totals.types.bonhy,
-      totals.landings.sklyani,
-      missing,
-      list.products[0].attributes.compositeId
-    ];
+    return [missing, list.products[0].attributes.compositeId];
   };
-  const expected = (v) => [v, v % 2, v % 2 === 0, `${v}-bong`];
+  const expected = (v) => [v % 2 === 0, `${v}-bong`];
   answerVersion();
   assert.deepEqual(await read(), expected(0));
   await settle();
@@ -224,25 +189,15 @@ test("a catalog refresh replaces the bong totals, landing list and filter record
     await read();
     await settle();
     assert.deepEqual(await read(), expected(version), label);
-    assert.equal(calls.length, total + 3, label);
+    assert.equal(calls.length, total + 2, label);
   }
 });
 
-test("a Strapi without the bong fields still yields empty totals and an empty landing through the catalog reader", async (t) => {
+test("a Strapi without the bong fields still yields an empty landing through the catalog reader", async (t) => {
   const warn = t.mock.method(console, "warn", () => {});
-  const {
-    loadBongTotals,
-    getInitialProductList,
-    answers,
-    incrementalCache,
-    render
-  } = setUp();
-  answers.BongTotals = () => REJECTED;
+  const { getInitialProductList, answers, incrementalCache, render } = setUp();
   answers.GetProductsQuery = () => REJECTED;
 
-  const totals = await render(() => loadBongTotals("ru"));
-  assert.equal(totals.types.bonhy, 0);
-  assert.equal(totals.landings.sklyani, 0);
   const list = await render(() =>
     getInitialProductList({ locale: "ru", searchParams: {}, ...LANDING })
   );
@@ -250,7 +205,7 @@ test("a Strapi without the bong fields still yields empty totals and an empty la
   assert.equal(list.pagination.total, 0);
   await settle();
   assert.equal(dataKeys(incrementalCache).length, 0);
-  assert.equal(warn.mock.callCount(), 2);
+  assert.equal(warn.mock.callCount(), 1);
   for (const [message] of warn.mock.calls.map(({ arguments: args }) => args)) {
     assert.match(message, /status 400, code GRAPHQL_VALIDATION_FAILED/);
   }
@@ -258,13 +213,8 @@ test("a Strapi without the bong fields still yields empty totals and an empty la
 
 test("other Strapi failures still fail bong reads through the catalog reader", async (t) => {
   t.mock.method(console, "error", () => {});
-  const { loadBongTotals, getInitialProductList, answers, render } = setUp();
-  answers.BongTotals = () => ({
-    status: 500,
-    body: { errors: [{ extensions: { code: "INTERNAL_SERVER_ERROR" } }] }
-  });
+  const { getInitialProductList, answers, render } = setUp();
   answers.GetProductsQuery = () => new TypeError("fetch failed");
-  await assert.rejects(render(() => loadBongTotals("uk")));
   await assert.rejects(
     render(() =>
       getInitialProductList({

@@ -4,8 +4,12 @@ import { test } from "node:test";
 
 import { createLoader, src } from "./support/load-tsx.mjs";
 
-const { filterPageCategory, brandFiltersForPage, withBrandOptions } =
-  createLoader({})(resolve(src, "utils/catalog/filterBrands.ts"));
+const {
+  filterPageCategory,
+  brandFiltersForPage,
+  withBrandOptions,
+  withUnbrandedLabel
+} = createLoader({})(resolve(src, "utils/catalog/filterBrands.ts"));
 
 const brandGroup = (values) => ({
   label: "Виробник",
@@ -64,6 +68,25 @@ test("without a brand list the stored filter is shown as it is", () => {
   const groups = [priceGroup, brandGroup([["Gramm", "gramm"]])];
   assert.equal(withBrandOptions(groups, undefined), groups);
   assert.equal(withBrandOptions(groups, []), groups);
+});
+
+test("the unbranded brand option gets the neutral label", () => {
+  const groups = withBrandOptions(
+    [priceGroup, brandGroup([["Hookah Store", "hookah-store"]])],
+    [
+      { name: "Hookah Store", slug: "hookah-store" },
+      { name: "GRAMM", slug: "gramm" }
+    ]
+  );
+  const result = withUnbrandedLabel(groups, "Без бренду");
+  assert.equal(result[0], priceGroup);
+  assert.deepEqual(
+    result[1].data.map(({ label, value }) => [label, value]),
+    [
+      ["Без бренду", "hookah-store"],
+      ["GRAMM", "gramm"]
+    ]
+  );
 });
 
 test("brand options narrow to the page type", () => {

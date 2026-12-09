@@ -11,6 +11,7 @@ interface HeroSlideProps {
   mobileSrc: string;
   alt: string;
   priority?: boolean;
+  deferred?: boolean;
 }
 
 const HeroSlide: FC<HeroSlideProps> = ({
@@ -19,7 +20,8 @@ const HeroSlide: FC<HeroSlideProps> = ({
   desktopSrc,
   mobileSrc,
   alt,
-  priority = false
+  priority = false,
+  deferred = false
 }) => {
   return (
     <Link
@@ -52,17 +54,21 @@ const HeroSlide: FC<HeroSlideProps> = ({
           />
         </>
       )}
-      <picture>
-        <source media={MOBILE_MEDIA} srcSet={mobileSrc} />
-        <img
-          src={desktopSrc}
-          loading={priority ? "eager" : "lazy"}
-          fetchPriority={priority ? "high" : undefined}
-          decoding="async"
-          alt={alt}
-          className="rounded-lg w-full h-full object-contain"
-        />
-      </picture>
+      {deferred ? (
+        <span className="sr-only" role="img" aria-label={alt} />
+      ) : (
+        <picture>
+          <source media={MOBILE_MEDIA} srcSet={mobileSrc} />
+          <img
+            src={desktopSrc}
+            loading={priority ? "eager" : "lazy"}
+            fetchPriority={priority ? "high" : undefined}
+            decoding="async"
+            alt={alt}
+            className="rounded-lg w-full h-full object-contain"
+          />
+        </picture>
+      )}
     </Link>
   );
 };

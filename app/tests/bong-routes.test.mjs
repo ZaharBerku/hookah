@@ -7,6 +7,7 @@ import { appRequire, createLoader, src } from "./support/load-tsx.mjs";
 
 const { createTranslator } = appRequire("next-intl");
 const { ApolloError } = appRequire("@apollo/client/errors");
+const { print } = appRequire("graphql");
 
 const BASE = "https://hookahstore.com.ua";
 const LOCALES = ["uk", "ru"];
@@ -56,7 +57,14 @@ const connection = (total) => ({
 });
 
 const strapi =
-  ({ total = 0, brands = [], totals = {}, filter = null, logo = null } = {}) =>
+  ({
+    total = 0,
+    brands = [],
+    totals = {},
+    filter = null,
+    logo = null,
+    types = null
+  } = {}) =>
   ({ query, variables }) => {
     const operation = query.definitions.find(
       ({ kind }) => kind === "OperationDefinition"
@@ -77,13 +85,20 @@ const strapi =
       }),
       GetTypes: () => ({
         types: {
-          data: logo
-            ? [
-                {
-                  attributes: { logo: { data: { attributes: { url: logo } } } }
-                }
-              ]
-            : []
+          data: types
+            ? types.map((slugType) => ({
+                id: slugType,
+                attributes: { slugType, name: slugType }
+              }))
+            : logo
+              ? [
+                  {
+                    attributes: {
+                      logo: { data: { attributes: { url: logo } } }
+                    }
+                  }
+                ]
+              : []
         }
       }),
       GetFilterQuery: () => ({
@@ -139,10 +154,7 @@ const loadRoute = (route, answer = strapi(), calls = []) => {
         })
     }
   });
-  const page = load(resolve(src, `app/[locale]/${route}/page.tsx`));
-  const molecule = (name) =>
-    load(resolve(src, `componets/molecules/${name}/index.tsx`))[name];
-  return { ...page, molecule };
+  return load(resolve(src, `app/[locale]/${route}/page.tsx`));
 };
 
 const BRAND_HEADINGS = {
@@ -152,7 +164,8 @@ const BRAND_HEADINGS = {
     trubky: "Трубки для куріння",
     shlify: "Шліфи та чаші",
     sitky: "Сітки",
-    "papir-ta-konusy": "Папір і конуси"
+    "papir-ta-konusy": "Папір і конуси",
+    vaporaizery: "Вапорайзери"
   },
   ru: {
     bonhy: "Бонги",
@@ -160,7 +173,8 @@ const BRAND_HEADINGS = {
     trubky: "Трубки для курения",
     shlify: "Шлифы и чаши",
     sitky: "Сеточки",
-    "papir-ta-konusy": "Бумага и конусы"
+    "papir-ta-konusy": "Бумага и конусы",
+    vaporaizery: "Вапорайзеры"
   }
 };
 const BRAND_TITLE_END = {
@@ -239,7 +253,12 @@ for (const locale of LOCALES) {
   });
 
   test(`hub renders its FAQ data and type tiles, without brands or articles, in ${locale}`, async () => {
-    const route = loadRoute(HUB, strapi({ totals: { t0: 2 } }));
+    const calls = [];
+    const route = loadRoute(
+      HUB,
+      strapi({ types: ["trubky", "chasha", "bonhy"] }),
+      calls
+    );
     const tree = await route.default(request(locale));
 
     const { structuredData } = find(tree, Head).props;
@@ -252,15 +271,19 @@ for (const locale of LOCALES) {
 
     const { props } = find(tree, ProductsPage);
     assert.equal(props.label, Bong.title);
-    assert.equal(props.list, null);
-    assert.equal(props.category, "bong");
-    assert.equal(props.initialList.pagination.total, 0);
-    assert.equal(props.beforeList.type, route.molecule("BongTypeTiles"));
-    assert.equal(props.beforeList.props.label, Bong.typesLabel);
     assert.deepEqual(
-      props.beforeList.props.tiles.map(({ href }) => href),
-      [`/${locale}/bong/bonhy`]
+      props.list.map(({ attributes }) => attributes.slugType),
+      ["bonhy", "trubky"]
     );
+    assert.equal(props.category, "bong");
+    assert.equal(props.type, undefined);
+    assert.equal(props.initialList.pagination.total, 0);
+    const typesRequest = calls.find(
+      ({ query }) =>
+        query.definitions[0].name?.value === "GetTypes" &&
+        /products/.test(print(query))
+    );
+    assert.deepEqual(typesRequest.variables, { locale, category: "bong" });
 
     assert.equal(find(tree, SectionFAQ).props.nameTranslations, "Bong.Main");
     assert.equal(find(tree, SectionArticles), undefined);
@@ -325,13 +348,9 @@ for (const locale of LOCALES) {
     assert.equal(own.openGraph.images[0].url, logo);
   });
 
-  test(`the bongs type page links brands and landings in ${locale}`, async () => {
+  test(`the bongs type page links brands and reads no landing totals in ${locale}`, async () => {
     const calls = [];
-    const route = loadRoute(
-      TYPE,
-      strapi({ brands: [STORM], totals: { l0: 1 } }),
-      calls
-    );
+    const route = loadRoute(TYPE, strapi({ brands: [STORM] }), calls);
     const tree = await route.default(request(locale, { type: "bonhy" }));
 
     const { structuredData } = find(tree, Head).props;
@@ -348,13 +367,9 @@ for (const locale of LOCALES) {
     assert.equal(props.type, "bonhy");
     assert.deepEqual(props.list, [STORM]);
     assert.equal(props.defaultPageFilter, "/bong/bonhy");
-    assert.equal(props.beforeList.type, route.molecule("LandingChips"));
-    assert.equal(props.beforeList.props.label, Bong.landingsLabel);
-    assert.deepEqual(
-      props.beforeList.props.groups.flatMap(({ items }) =>
-        items.map(({ href }) => href)
-      ),
-      [`/${locale}/bong/bonhy/sklyani`]
+    assert.equal(
+      calls.some(({ variables }) => "t0" in variables),
+      false
     );
     assert.equal(
       find(tree, SectionFAQ).props.nameTranslations,
@@ -369,27 +384,11 @@ for (const locale of LOCALES) {
     });
   });
 
-  test(`an empty bongs type page shows neither brands nor chips in ${locale}`, async () => {
-    const route = loadRoute(TYPE);
-    const tree = await route.default(request(locale, { type: "bonhy" }));
-    const { props } = find(tree, ProductsPage);
-    assert.equal(props.list, null);
-    assert.equal(props.beforeList.type, route.molecule("LandingChips"));
-    assert.equal(props.beforeList.type(props.beforeList.props), null);
-  });
-
-  test(`a type without landings has no chips and reads no totals in ${locale}`, async () => {
-    const calls = [];
-    const tree = await loadRoute(TYPE, strapi(), calls).default(
-      request(locale, { type: "hryndery" })
+  test(`an empty bongs type page shows no brands in ${locale}`, async () => {
+    const tree = await loadRoute(TYPE).default(
+      request(locale, { type: "bonhy" })
     );
-    const { props } = find(tree, ProductsPage);
-    assert.equal(props.beforeList, undefined);
-    assert.equal(props.defaultPageFilter, "/bong/hryndery");
-    assert.equal(
-      calls.some(({ variables }) => "t0" in variables),
-      false
-    );
+    assert.equal(find(tree, ProductsPage).props.list, null);
   });
 
   test(`unknown types are not found in ${locale}`, async () => {
@@ -463,6 +462,43 @@ for (const locale of LOCALES) {
     assert.equal(find(tree, SectionFAQ), undefined);
   });
 
+  test(`the store's own brand page reads as items without a brand in ${locale}`, async (t) => {
+    withBase(t);
+    const params = { type: "shlify", brand: "hookah-store" };
+    const route = loadRoute(
+      BRAND,
+      strapi({
+        brands: [
+          {
+            id: "2",
+            attributes: {
+              name: "Hookah Store",
+              slug: "hookah-store",
+              logo: { data: null }
+            }
+          }
+        ]
+      })
+    );
+    const unbranded = messages[locale].Unbranded;
+    const heading = `${BRAND_HEADINGS[locale].shlify} ${unbranded.inline}`;
+
+    const metadata = await route.generateMetadata(request(locale, params));
+    assert.equal(metadata.title, `${heading}${BRAND_TITLE_END[locale]}`);
+    assert.equal(
+      metadata.description,
+      Bong.Types.shlify.Brands.description.replace("{name}", unbranded.inline)
+    );
+    assert.doesNotMatch(metadata.description, /Hookah Store[^:]*Hookah Store/);
+
+    const tree = await route.default(request(locale, params));
+    assert.equal(find(tree, BrandPage).props.label, heading);
+    assert.equal(
+      find(tree, Breadcrumb).props.items.at(-1).name,
+      unbranded.name
+    );
+  });
+
   test(`bong brand pages of different types get their own title and heading in ${locale}`, async (t) => {
     withBase(t);
     const seen = { titles: new Set(), headings: new Set() };
@@ -481,8 +517,8 @@ for (const locale of LOCALES) {
       seen.titles.add(title);
       seen.headings.add(heading);
     }
-    assert.equal(seen.titles.size, 6);
-    assert.equal(seen.headings.size, 6);
+    assert.equal(seen.titles.size, 7);
+    assert.equal(seen.headings.size, 7);
   });
 
   test(`a later bong brand page numbers its title and heading in ${locale}`, async (t) => {
@@ -589,34 +625,7 @@ for (const locale of LOCALES) {
       (thrown) => thrown === NOT_FOUND
     );
 
-    assert.equal(warn.mock.callCount(), 4);
-    for (const { arguments: args } of warn.mock.calls) {
-      assert.match(
-        args.join(" "),
-        /rejected the bong totals query .*code BAD_USER_INPUT/
-      );
-    }
+    assert.equal(warn.mock.callCount(), 0);
     assert.equal(error.mock.callCount(), 0);
-  });
-
-  test(`a failed totals read does not break the pages in ${locale}`, async (t) => {
-    const error = t.mock.method(console, "error", () => {});
-    const answer = (query) => {
-      if ("t0" in query.variables) throw new Error("fetch failed");
-      return strapi({ total: 3 })(query);
-    };
-    for (const [path, params] of [
-      [HUB, {}],
-      [TYPE, { type: "bonhy" }]
-    ]) {
-      const tree = await loadRoute(path, answer).default(
-        request(locale, params)
-      );
-      assert.equal(
-        find(tree, ProductsPage).props.initialList.pagination.total,
-        3
-      );
-    }
-    assert.equal(error.mock.callCount(), 2);
   });
 }

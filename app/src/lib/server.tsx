@@ -13,7 +13,7 @@ import {
   currentFillRevision,
   productPageTag
 } from "@/lib/catalogRead";
-import { CATALOG_GRAPHQL_PATH, fetchCatalog } from "@/lib/catalogTransport";
+import { CATALOG_GRAPHQL_PATH, fetchCatalogRead } from "@/lib/catalogTransport";
 import { waitForRead } from "@/lib/withTimeout";
 import { getLocale } from "@/utils/helpers";
 import { compactImages } from "@/utils/helpers/cmsImage";
@@ -24,7 +24,7 @@ const token = process.env.API_TOKEN;
 
 const httpLink = new HttpLink({
   uri: `${STRAPI_URL}${CATALOG_GRAPHQL_PATH}`,
-  fetch: fetchCatalog,
+  fetch: fetchCatalogRead,
   fetchOptions: { cache: "no-store" }
 });
 

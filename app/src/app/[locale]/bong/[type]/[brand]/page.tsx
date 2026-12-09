@@ -16,10 +16,12 @@ import {
 } from "@/lib/productList";
 import { requireListingType } from "@/lib/requireListingType";
 import { cachedQuery } from "@/lib/server";
+import { isUnbranded } from "@/utils/catalog/unbranded";
 import { checkImageFormat, getLocale } from "@/utils/helpers";
 import { replaceS3WithCDN } from "@/utils/helpers/replaceS3WithCDN";
 import { buildAlternates } from "@/utils/seo/alternates";
 import { getBreadcrumbProps } from "@/utils/seo/breadcrumbs";
+import { SITE_NAME } from "@/utils/seo/openGraph";
 import { Category } from "@/utils/types";
 
 export const dynamic = "force-dynamic";
@@ -29,15 +31,18 @@ const bongBrandTexts = async (
   locale: "uk" | "ru",
   type: string,
   brand: string,
-  name: string
+  brandName: string
 ) => {
-  const [texts, t] = await Promise.all([
-    getBrandTexts(locale, `Bong.Types.${type}.Brands.${brand}`, name),
-    getTranslations({ locale, namespace: `Bong.Types.${type}.Brands` })
+  const [texts, t, unbranded] = await Promise.all([
+    getBrandTexts(locale, `Bong.Types.${type}.Brands.${brand}`, brandName),
+    getTranslations({ locale, namespace: `Bong.Types.${type}.Brands` }),
+    getTranslations({ locale, namespace: "Unbranded" })
   ]);
-  if (texts.hasFaq) return { ...texts, heading: name };
+  const name = isUnbranded(brand) ? unbranded("inline") : brandName;
+  if (texts.hasFaq) return { ...texts, name, heading: name };
   return {
     ...texts,
+    name,
     title: t("Metadata.title", { name }),
     heading: t("title", { name })
   };
@@ -131,7 +136,7 @@ export async function generateMetadata({
     locale,
     namespace: `Bong.Types.${params.type}.Brands`
   });
-  const { title: brandTitle } = await bongBrandTexts(
+  const { title: brandTitle, name } = await bongBrandTexts(
     locale,
     params.type,
     params.brand,
@@ -140,7 +145,7 @@ export async function generateMetadata({
   const { title, description } = await listPageText(locale, searchParams, {
     title: brandTitle,
     description: t("description", {
-      name: brand?.name,
+      name,
       slug: params.brand.replace(/-/g, "_")
     })
   });
@@ -162,7 +167,7 @@ export async function generateMetadata({
     openGraph: {
       title,
       description,
-      siteName: brandTitle,
+      siteName: SITE_NAME,
       images: [
         {
           url: image,

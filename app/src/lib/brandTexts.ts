@@ -4,6 +4,7 @@ export type BrandFaqItem = { title: string; subtitle: string };
 
 export type BrandTexts = {
   title: string;
+  heading?: string;
   faq: BrandFaqItem[];
   description?: string;
   hasFaq: boolean;
@@ -30,8 +31,10 @@ export function pickBrandTexts(
   if (typeof title !== "string") return null;
   const faq = lookup(messages, `${namespace}.faq`);
   const description = lookup(messages, `${namespace}.Metadata.description`);
+  const heading = lookup(messages, `${namespace}.heading`);
   return {
     title,
+    ...(typeof heading === "string" && { heading }),
     ...(typeof description === "string" && { description }),
     faq: Array.isArray(faq) ? (faq as BrandFaqItem[]) : []
   };

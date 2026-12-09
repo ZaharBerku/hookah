@@ -33,6 +33,14 @@ node tests/support/allowlisted-documents.mjs origin/main
 
 `tests/graphql-allowlist.test.mjs` fails when a document on `origin/main` would be rejected. It skips locally when `origin/main` is not fetched, and fails instead when `CI` is set.
 
+## City selections
+
+The hookah and Swipe city pages list products from `src/utils/catalog/landingSelections.ts`. Their tests run against `tests/fixtures/landing-selections.json`, a recording of the live catalog.
+
+- Before and after editing selections, and whenever stock changes, run `node tests/fixtures/landing-selections.mjs --check`. It reads the live catalog, writes nothing and exits non-zero when a pick is missing or sold out, a city opens with products from its parent's first page, a city would show fewer than 8 cards or a pick comes from an excluded brand or thin-stock line.
+- After changing a city's fill-up rule, record it with `node tests/fixtures/landing-selections.mjs --city swipe/poltava`. Changing picks needs no recording while they are in the recorded catalog.
+- Record the whole fixture again (`node tests/fixtures/landing-selections.mjs`, a few minutes) when the tests should see newer stock. After editing city texts or selections, also bump `CITY_PAGES_EDITED_AT` in `src/utils/catalog/catalogLandings.ts`.
+
 ## Learn More
 
 To learn more about Next.js, take a look at the following resources:

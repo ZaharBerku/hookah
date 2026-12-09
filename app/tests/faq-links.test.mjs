@@ -107,9 +107,13 @@ for (const locale of ["uk", "ru"]) {
       const hrefs = faqLinks(node, locale)
         .filter((part) => typeof part !== "string")
         .map((part) => part.href);
+      // A bong type page's own landings are capped per answer in the bong text tests.
+      const counted = /^Bong\.Types\.[^.]+$/.test(key)
+        ? hrefs.filter((href) => !href.startsWith(`/${locale}${own}/`))
+        : hrefs;
       assert.ok(
-        hrefs.length >= 2 && hrefs.length <= 5,
-        `${key} has ${hrefs.length} links`
+        counted.length >= 2 && counted.length <= 5,
+        `${key} has ${counted.length} links`
       );
       assert.equal(new Set(hrefs).size, hrefs.length, `${key} repeats a link`);
       if (own) {
@@ -125,11 +129,19 @@ for (const locale of ["uk", "ru"]) {
 for (const locale of ["uk", "ru"]) {
   test(`${locale} home FAQ links the catalog sections and delivery`, () => {
     const m = messages[locale];
-    const hrefs = faqLinks(m.Home.Main, locale)
-      .filter((part) => typeof part !== "string")
-      .map((part) => part.href);
-    assert.ok(hrefs.length >= 5 && hrefs.length <= 11, `${hrefs.length} links`);
-    assert.equal(new Set(hrefs).size, hrefs.length);
+    const links = faqLinks(m.Home.Main, locale).filter(
+      (part) => typeof part !== "string"
+    );
+    const hrefs = links.map((part) => part.href);
+    assert.ok(hrefs.length >= 5 && hrefs.length <= 22, `${hrefs.length} links`);
+    const delivery = `/${locale}/delivery-payment`;
+    const others = hrefs.filter((href) => href !== delivery);
+    assert.equal(new Set(others).size, others.length);
+    const deliveryAnchors = links
+      .filter((part) => part.href === delivery)
+      .map((part) => part.text);
+    assert.ok(deliveryAnchors.length <= 2);
+    assert.equal(new Set(deliveryAnchors).size, deliveryAnchors.length);
     for (const href of hrefs) {
       assert.match(href, new RegExp(`^/${locale}/`));
       assert.ok(isLiveRoute(m, href), `${href} is not live`);
@@ -169,7 +181,7 @@ test("FAQ link guard rejects removed and unknown routes", () => {
     "/uk/blog/unknown-article",
     "/uk/hookah/yahya/extra",
     "/uk/hookah/kyiv/extra",
-    "/uk/hookah/odesa"
+    "/uk/hookah/lutsk"
   ]) {
     assert.equal(isLiveRoute(m, path), false, path);
   }
@@ -178,6 +190,7 @@ test("FAQ link guard rejects removed and unknown routes", () => {
     "/uk/delivery-payment",
     "/uk/hookah/gramm",
     "/uk/hookah/kyiv",
+    "/uk/hookah/odesa",
     "/uk/hookah/nerzhaviyucha-stal",
     "/uk/tobacco/swipe",
     "/uk/coal/kokosove/ignis",

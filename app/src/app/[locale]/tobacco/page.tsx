@@ -6,6 +6,7 @@ import { GET_ALL_BRANDS_QUERY } from "@/query/brand";
 import { getTranslations } from "next-intl/server";
 
 import { categoryMetadataText } from "@/lib/categoryPrice";
+import { withLandingCityFaq } from "@/lib/landingCityLinks";
 import { listPageText } from "@/lib/listPageText";
 import {
   type ListSearchParams,
@@ -17,6 +18,7 @@ import { faqPlainText } from "@/utils/faqText";
 import { getLocale } from "@/utils/helpers";
 import { buildAlternates } from "@/utils/seo/alternates";
 import { getBreadcrumbProps } from "@/utils/seo/breadcrumbs";
+import { SITE_NAME, SITE_OPEN_GRAPH_IMAGES } from "@/utils/seo/openGraph";
 import { Category } from "@/utils/types";
 
 export const dynamic = "force-dynamic";
@@ -51,27 +53,8 @@ export async function generateMetadata({
     openGraph: {
       title,
       description,
-      siteName: t("title"),
-      images: [
-        {
-          url: "https://strapi-hookah-images.s3.us-east-1.amazonaws.com/logo_b8a1bc1da6.png",
-          type: "image/png",
-          width: 200,
-          height: 200,
-          media: "(max-width: 600px)",
-          secureUrl:
-            "https://strapi-hookah-images.s3.us-east-1.amazonaws.com/logo_b8a1bc1da6.png"
-        },
-        {
-          url: "https://strapi-hookah-images.s3.us-east-1.amazonaws.com/logo_with_full_name_f0d133e35b.png",
-          type: "image/png",
-          width: 500,
-          height: 300,
-          media: "(min-width: 601px)",
-          secureUrl:
-            "https://strapi-hookah-images.s3.us-east-1.amazonaws.com/logo_with_full_name_f0d133e35b.png"
-        }
-      ],
+      siteName: SITE_NAME,
+      images: SITE_OPEN_GRAPH_IMAGES,
       type: "website",
       url: `${process.env.NEXT_PUBLIC_BASE_URL}/${locale}/tobacco`,
       locale: locale === "uk" ? "uk_UA" : "ru_UA"
@@ -108,16 +91,15 @@ export default async function TobaccoPage({
     })
   ]);
 
-  const mainEntity = tFAQ
-    .raw("faq")
-    .map(({ title, subtitle }: { title: string; subtitle: string }) => ({
-      "@type": "Question",
-      name: title,
-      acceptedAnswer: {
-        "@type": "Answer",
-        text: faqPlainText(subtitle)
-      }
-    }));
+  const faq = await withLandingCityFaq(locale, "swipe", tFAQ.raw("faq"));
+  const mainEntity = faq.map(({ title, subtitle }) => ({
+    "@type": "Question",
+    name: title,
+    acceptedAnswer: {
+      "@type": "Answer",
+      text: faqPlainText(subtitle)
+    }
+  }));
 
   const faqSchema = {
     "@context": "https://schema.org",
@@ -138,7 +120,7 @@ export default async function TobaccoPage({
         list={data.brands.data}
         category={Category.TOBACCO}
       />
-      <SectionFAQ nameTranslations="Tobacco.Main" params={params} />
+      <SectionFAQ nameTranslations="Tobacco.Main" faq={faq} params={params} />
     </>
   );
 }

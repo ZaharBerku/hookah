@@ -49,6 +49,14 @@ test("the product and offer preserve product data with a numeric ID as text SKU"
   assert.equal(build({ weight: 50 }).weight.unitCode, "GRM");
 });
 
+test("items filed under the store's own brand carry no brand", () => {
+  assert.equal("brand" in build({ brandSlug: "hookah-store" }), false);
+  assert.deepEqual(build({ brandSlug: "karma" }).brand, {
+    "@type": "Brand",
+    name: input.brandName
+  });
+});
+
 test("the offer uses the effective price shown on the product page", () => {
   for (const [discount, expected] of [
     ["9", 637],
@@ -319,5 +327,14 @@ test("every product page renders product Open Graph and leaves og:type out of me
     );
     const metadata = source.slice(source.indexOf("generateMetadata"));
     assert.doesNotMatch(metadata, /\btype: "(website|article)"/, page);
+  }
+});
+
+test("every product page passes its brand slug to the product JSON-LD", () => {
+  for (const page of productPages()) {
+    const source = readFileSync(page, "utf8");
+    const start = source.indexOf("buildProductJsonLd({");
+    const call = source.slice(start, source.indexOf("\n  });", start));
+    assert.match(call, /\bbrandSlug: /, page);
   }
 });

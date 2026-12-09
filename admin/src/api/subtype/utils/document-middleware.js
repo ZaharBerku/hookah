@@ -17,6 +17,7 @@ const RESERVED_BRAND_SLUGS = [
   "21-35-sm",
   "vid-36-sm",
   "z-perkolyatorom",
+  "derevyani",
 ];
 
 const reject = (message) => {

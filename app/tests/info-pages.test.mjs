@@ -103,7 +103,7 @@ for (const locale of locales) {
       assert.equal(metadata.openGraph.url, canonical);
       assert.deepEqual(
         metadata.openGraph.images.map(({ url }) => url.split("/").at(-1)),
-        ["logo_b8a1bc1da6.png", "logo_with_full_name_f0d133e35b.png"]
+        ["og-image.png"]
       );
 
       const element = await page.default(args);

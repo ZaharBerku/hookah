@@ -14,6 +14,7 @@ import { replaceS3WithCDN } from "@/utils/helpers/replaceS3WithCDN";
 import { withDescriptionHtml } from "@/utils/markdown";
 import { buildAlternates } from "@/utils/seo/alternates";
 import { getBreadcrumbProps } from "@/utils/seo/breadcrumbs";
+import { SITE_NAME } from "@/utils/seo/openGraph";
 import { productMetaDescription } from "@/utils/seo/productDescription";
 import { buildProductJsonLd } from "@/utils/seo/productJsonLd";
 import { getProductPath } from "@/utils/seo/productPath";
@@ -65,6 +66,7 @@ export default async function HookahProduct({
     ),
     image: imageUrl,
     brandName,
+    brandSlug: slugBrand,
     url: productUrl
   });
 
@@ -142,7 +144,7 @@ export async function generateMetadata({
         product,
         t("description", { name: product.name })
       ),
-      siteName: t("title", { name: product.name }),
+      siteName: SITE_NAME,
       images: image
         ? [
             {

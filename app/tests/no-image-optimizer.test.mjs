@@ -63,7 +63,8 @@ test("product cards, gallery and thumbnails render no image optimizer URL", () =
   });
   const { Color } = load("componets/molecules/Color/index.tsx");
   const { DynamicLinkListList } = load(
-    "componets/molecules/DynamicLinkListList/index.tsx"
+    "componets/molecules/DynamicLinkListList/index.tsx",
+    { "next-intl": { useTranslations: () => (key) => key } }
   );
   const { ArticleCard } = load("componets/molecules/ArticleCard/index.tsx");
 

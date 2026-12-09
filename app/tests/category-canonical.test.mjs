@@ -15,9 +15,6 @@ const loadCategory = (category, { priceFails = false } = {}) =>
     "@/query/brand": {},
     "@/query/type": {},
     "@/lib/listingRobots": { getListingRobots: async () => undefined },
-    "@/lib/bongTotals": {
-      bongTotalsOrEmpty: async () => ({ types: {}, landings: {} })
-    },
     "next-intl/server": {
       getTranslations: async () => (key, values) =>
         values ? `${key}:${values.price}` : key

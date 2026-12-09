@@ -1,8 +1,10 @@
 "use client";
 
 import clsx from "clsx";
+import { useTranslations } from "next-intl";
 import { ComponentProps, FC } from "react";
 
+import { isUnbranded } from "@/utils/catalog/unbranded";
 import { cmsImageUrl } from "@/utils/helpers/cmsImage";
 import { Link } from "@/utils/navigation";
 import { CategoryType } from "@/utils/types";
@@ -51,22 +53,24 @@ const DynamicLinkListList: FC<DynamicLinkListListProps> = ({
   type,
   category
 }) => {
+  const t = useTranslations("Unbranded");
   return (
     <div className="p-2">
       <div className="bg-white shadow-3xl shadow-card-shadow-color rounded-3xl overflow-hidden -mr-1">
         <menu className="grid grid-cols-auto-fill-mobile md:grid-cols-auto-fill">
           {list
             ? list.map((item: any) => {
+                const slug = item.attributes.slugType || item.attributes.slug;
                 return (
                   <Brand
-                    label={item.attributes.name}
+                    label={isUnbranded(slug) ? t("name") : item.attributes.name}
                     avatar={cmsImageUrl(
                       item.attributes?.logo?.data?.attributes,
                       180
                     )}
                     key={item.id}
                     category={category}
-                    slug={item.attributes.slugType || item.attributes.slug}
+                    slug={slug}
                     type={type}
                   />
                 );

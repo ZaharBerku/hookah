@@ -6,7 +6,7 @@ import { test } from "node:test";
 import { isLiveRoute } from "./support/live-routes.mjs";
 import { createLoader, src } from "./support/load-tsx.mjs";
 
-const { BONG_TYPES, LANDINGS, LANDING_GROUPS } = createLoader({})(
+const { BONG_TYPES, LANDINGS } = createLoader({})(
   resolve(src, "utils/catalog/bong.ts")
 );
 
@@ -53,7 +53,9 @@ const CATEGORY_PAGES = ["hookah", "tobacco", "coal", "accessory", "bong"];
 const TYPE_PAGE_CATEGORIES = ["coal", "accessory", "bong"];
 const LONG_NAME = "A Forty Character Product Name For Tests";
 const BRAND_NAME = "Brand Name Twenty Ch";
-const LANDING_SLUGS = LANDINGS.map(({ slug }) => slug);
+const LANDING_TYPES = [...new Set(LANDINGS.map(({ type }) => type))];
+const landingSlugs = (type) =>
+  LANDINGS.filter((landing) => landing.type === type).map(({ slug }) => slug);
 
 const get = (node, path) =>
   path.split(".").reduce((value, key) => value?.[key], node);
@@ -68,11 +70,11 @@ const pages = (bong) => [
     min: 3,
     max: 5
   })),
-  ...LANDING_SLUGS.map((slug) => ({
-    key: `Bong.Types.bonhy.Landings.${slug}`,
-    own: `/bong/bonhy/${slug}`,
-    node: bong.Types.bonhy.Landings[slug],
-    faq: bong.Types.bonhy.Landings[slug].faq,
+  ...LANDINGS.map(({ type, slug }) => ({
+    key: `Bong.Types.${type}.Landings.${slug}`,
+    own: `/bong/${type}/${slug}`,
+    node: bong.Types[type].Landings[slug],
+    faq: bong.Types[type].Landings[slug].faq,
     min: 3,
     max: 5
   }))
@@ -96,6 +98,13 @@ const isAllowedFaqLink = (m, locale, href, own) => {
     return false;
   if (!isLiveRoute(m, href)) return false;
   const segments = href.split("/").slice(2);
+  if (segments.length === 3)
+    return (
+      own === `/${segments[0]}/${segments[1]}` &&
+      LANDINGS.some(
+        ({ type, slug }) => `bong/${type}/${slug}` === segments.join("/")
+      )
+    );
   if (segments.length === 1)
     return ["delivery-payment", ...CATEGORY_PAGES].includes(segments[0]);
   return segments.length === 2 && TYPE_PAGE_CATEGORIES.includes(segments[0]);
@@ -133,19 +142,20 @@ for (const locale of LOCALES) {
       "Metadata.descriptionWithPrice",
       "Main.title",
       "Product.Metadata.title",
-      "Product.Metadata.description",
-      "typesLabel",
-      "landingsLabel",
-      "productCount",
-      ...LANDING_GROUPS.map((group) => `LandingGroups.${group}`)
+      "Product.Metadata.description"
     ]) {
       const value = get(bong, path);
       assert.equal(typeof value, "string", path);
       assert.ok(value.trim().length > 0, path);
     }
     assert.deepEqual(Object.keys(bong.Types), [...BONG_TYPES]);
-    assert.deepEqual(Object.keys(bong.Types.bonhy.Landings), LANDING_SLUGS);
-    assert.deepEqual(Object.keys(bong.LandingGroups), [...LANDING_GROUPS]);
+    assert.deepEqual(LANDING_TYPES, ["bonhy", "trubky"]);
+    for (const type of BONG_TYPES)
+      assert.deepEqual(
+        Object.keys(bong.Types[type].Landings ?? {}),
+        landingSlugs(type),
+        type
+      );
     for (const { key, node, faq, min, max } of pages(bong)) {
       for (const path of ["title", "Metadata.title", "Metadata.description"]) {
         const value = get(node, path);
@@ -159,9 +169,9 @@ for (const locale of LOCALES) {
         assert.ok(item.subtitle?.trim(), `${key} FAQ answer`);
       }
     }
-    for (const slug of LANDING_SLUGS) {
-      const { name } = bong.Types.bonhy.Landings[slug];
-      assert.ok(name?.trim() && name.length <= 24, `${slug} name`);
+    for (const { type, slug } of LANDINGS) {
+      const { name } = bong.Types[type].Landings[slug];
+      assert.ok(name?.trim() && name.length <= 24, `${type}/${slug} name`);
     }
     for (const type of BONG_TYPES) {
       assert.match(bong.Types[type].Brands.description, /\{name\}/, type);
@@ -170,16 +180,6 @@ for (const locale of LOCALES) {
       assert.ok(m.Breadcrumb[type]?.trim(), `Breadcrumb.${type}`);
     }
     assert.ok(m.Breadcrumb.bong?.trim());
-  });
-
-  test(`${locale} bong product count is a plural with all categories`, () => {
-    for (const category of ["one", "few", "many", "other"])
-      assert.match(
-        bong.productCount,
-        new RegExp(`\\b${category} \\{# [^}]+\\}`),
-        category
-      );
-    assert.match(bong.productCount, /^\{count, plural,/);
   });
 
   test(`${locale} bong metadata fits search result limits`, () => {
@@ -252,11 +252,33 @@ for (const locale of LOCALES) {
     }
   });
 
-  test(`${locale} bong FAQs link only category, type and delivery pages`, () => {
+  test(`${locale} bong FAQs link only category, type, own landing and delivery pages`, () => {
     for (const { key, own, faq } of pages(bong))
       for (const { subtitle } of faq)
         for (const href of links(subtitle))
           assert.ok(isAllowedFaqLink(m, locale, href, own), `${key}: ${href}`);
+  });
+
+  test(`${locale} type FAQs link every landing that lists products`, () => {
+    // No ceramic bong is on sale yet, so its landing stays unlinked and noindex.
+    const unlinked = new Set(["bonhy/keramichni"]);
+    for (const type of LANDING_TYPES) {
+      const linked = bong.Types[type].faq.flatMap(({ subtitle }) => {
+        const hrefs = links(subtitle).filter((href) =>
+          href.startsWith(`/${locale}/bong/${type}/`)
+        );
+        if (hrefs.length) assert.ok(hrefs.length <= 5, subtitle);
+        return hrefs;
+      });
+      assert.deepEqual(
+        [...new Set(linked)].sort(),
+        landingSlugs(type)
+          .filter((slug) => !unlinked.has(`${type}/${slug}`))
+          .map((slug) => `/${locale}/bong/${type}/${slug}`)
+          .sort(),
+        type
+      );
+    }
   });
 
   test(`${locale} hub and type FAQs name cities in their own delivery answer`, () => {
@@ -279,7 +301,10 @@ for (const locale of LOCALES) {
 
   test(`${locale} hub, bong type and landing FAQs state the age limit and purpose`, () => {
     for (const { key, faq } of pages(bong).filter(
-      ({ key }) => key === "Bong" || key.startsWith("Bong.Types.bonhy")
+      ({ key }) =>
+        key === "Bong" ||
+        key.startsWith("Bong.Types.bonhy") ||
+        key.includes(".Landings.")
     )) {
       const text = faq.map(({ subtitle }) => subtitle).join(" ");
       assert.match(text, /18 (років|лет)/, key);
@@ -294,7 +319,13 @@ for (const locale of LOCALES) {
       link: "/bong",
       list: BONG_TYPES.map((type) => ({
         name: m.Breadcrumb[type],
-        link: `/bong/${type}`
+        link: `/bong/${type}`,
+        ...(type === "trubky" && {
+          list: landingSlugs(type).map((slug) => ({
+            name: bong.Types[type].Landings[slug].name,
+            link: `/bong/${type}/${slug}`
+          }))
+        })
       }))
     });
     assert.equal(m.Nav.menu.at(-1), item);
@@ -309,10 +340,13 @@ for (const locale of LOCALES) {
   });
 }
 
-test("bong FAQ link guard rejects landings, brands, other locales and self links", () => {
+test("bong FAQ link guard rejects foreign landings, brands, other locales and self links", () => {
   const m = messages.uk;
   for (const [href, own] of [
     ["/uk/bong/bonhy/sklyani", "/bong"],
+    ["/uk/bong/trubky/sklyani", "/bong/bonhy"],
+    ["/uk/bong/bonhy/sklyani", "/bong/bonhy/akrylovi"],
+    ["/uk/bong/bonhy/unknown", "/bong/bonhy"],
     ["/uk/hookah/gramm", "/bong"],
     ["/uk/accessory/chasha/lavart", "/bong"],
     ["/uk/coal/kokosove/ignis", "/bong"],
@@ -329,7 +363,8 @@ test("bong FAQ link guard rejects landings, brands, other locales and self links
     "/uk/accessory/chasha",
     "/uk/coal/kokosove",
     "/uk/accessory",
-    "/uk/delivery-payment"
+    "/uk/delivery-payment",
+    "/uk/bong/bonhy/sklyani"
   ])
     assert.equal(isAllowedFaqLink(m, "uk", href, "/bong/bonhy"), true, href);
 });

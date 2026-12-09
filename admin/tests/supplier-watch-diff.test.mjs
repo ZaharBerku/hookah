@@ -148,9 +148,18 @@ describe("diffSupplierItem", () => {
     ]);
   });
 
-  test("the lowest stock of a document's rows decides, like the order code", () => {
-    const rows = [product({ numberOf: 4 }), product({ numberOf: 0 })];
-    assert.deepEqual(diffSupplierItem(supplierItem(), rows), [
+  test("rows that disagree on stock are zeroed when the supplier is out, and left with a warning when it is in", () => {
+    const rows = [product({ numberOf: 5 }), product({ numberOf: 0 })];
+    assert.deepEqual(diffSupplierItem(supplierItem({ inStock: false }), rows), [
+      change({ field: "numberOf", from: 5, to: 0, reason: "supplier-out-of-stock" }),
+    ]);
+    assert.deepEqual(diffSupplierItem(supplierItem({ state: "gone" }), [product({ numberOf: 0 }), product({ numberOf: 2 })]), [
+      change({ field: "numberOf", from: 2, to: 0, reason: "supplier-gone" }),
+    ]);
+    const inStock = diffSupplierItemWithWarnings(supplierItem(), rows);
+    assert.deepEqual(inStock.changes, [], "a restock needs every row at 0");
+    assert.deepEqual(inStock.warnings.map((warning) => warning.code), ["stock-rows-differ"]);
+    assert.deepEqual(diffSupplierItem(supplierItem(), [product({ numberOf: 0 }), product({ numberOf: 0 })]), [
       change({ field: "numberOf", from: 0, to: RESTOCK_QUANTITY, reason: "supplier-in-stock" }),
     ]);
   });

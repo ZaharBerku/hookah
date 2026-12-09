@@ -29,7 +29,8 @@ const optionNames = (options) =>
       .filter(Boolean)
   );
 
-// Rows of one document (locales, draft and published) merge into one entry; the lowest stock decides.
+// Rows of one document (locales, draft and published) merge into one entry. Zeroing is due while any row
+// has stock; a restock only when every row is empty.
 const groupProducts = (products) => {
   const documents = new Map();
   for (const row of products ?? []) {
@@ -44,7 +45,8 @@ const groupProducts = (products) => {
     return {
       documentId,
       prices: rows.map((row) => toNumber(row.price)),
-      numberOf: Math.min(...stocks),
+      lowestStock: Math.min(...stocks),
+      highestStock: Math.max(...stocks),
       supplierOption: option ? option.trim() : null,
     };
   });
@@ -63,6 +65,7 @@ const stockTarget = (item, product, available) => {
 
 const WARNING_MESSAGES = {
   "options-missing": "the supplier item lists no options, so the stock of this option is left unchanged",
+  "stock-rows-differ": "some rows of the product are out of stock and some are not, so the stock is left unchanged",
 };
 
 const diffSupplierItemWithWarnings = (supplierItem, linkedProducts) => {
@@ -87,10 +90,13 @@ const diffSupplierItemWithWarnings = (supplierItem, linkedProducts) => {
     const option = product.supplierOption;
     if (target.warning) {
       warnings.push({ ...base, code: target.warning, option, message: WARNING_MESSAGES[target.warning] });
-    } else if (!target.inStock && product.numberOf !== 0) {
-      changes.push({ ...base, field: "numberOf", from: product.numberOf, to: 0, reason: target.reason, option });
-    } else if (target.inStock && product.numberOf <= 0) {
-      changes.push({ ...base, field: "numberOf", from: product.numberOf, to: RESTOCK_QUANTITY, reason: target.reason, option });
+    } else if (!target.inStock && (product.highestStock !== 0 || product.lowestStock !== 0)) {
+      const from = product.highestStock !== 0 ? product.highestStock : product.lowestStock;
+      changes.push({ ...base, field: "numberOf", from, to: 0, reason: target.reason, option });
+    } else if (target.inStock && product.highestStock <= 0) {
+      changes.push({ ...base, field: "numberOf", from: product.highestStock, to: RESTOCK_QUANTITY, reason: target.reason, option });
+    } else if (target.inStock && product.lowestStock <= 0) {
+      warnings.push({ ...base, code: "stock-rows-differ", option, message: WARNING_MESSAGES["stock-rows-differ"] });
     }
   }
   return { changes, warnings };

@@ -33,6 +33,11 @@ const {
 const { registerStorefrontMcpTool } = require("./storefront/mcp-tool");
 const { registerSetProductTobaccoTool } = require("./api/product/mcp/set-product-tobacco");
 const { registerMediaUploadMcpTool } = require("./media/mcp-upload-tool");
+const { registerSupplierWatchMcpTools } = require("./supplier-watch/mcp-tools");
+const {
+  startSupplierWatchScheduler,
+  stopSupplierWatchScheduler,
+} = require("./supplier-watch/scheduler");
 
 const { compatibilityMiddleware } = require("./compatibility/document-middleware");
 const { registerCatalogAssignmentInput } = require("./compatibility/catalog-mcp");
@@ -56,6 +61,7 @@ module.exports = {
     registerStorefrontMcpTool(strapi);
     registerSetProductTobaccoTool(strapi);
     registerMediaUploadMcpTool(strapi);
+    registerSupplierWatchMcpTools(strapi);
     strapi.documents.use(productDocumentMiddleware(strapi));
     strapi.documents.use(typeDocumentMiddleware(strapi));
     strapi.documents.use(subtypeSlugMiddleware(strapi));
@@ -114,8 +120,10 @@ module.exports = {
     await fillMissingStockBase(strapi);
     await startProductRoutes(strapi);
     resumeStorefrontDelivery(strapi);
+    startSupplierWatchScheduler(strapi);
   },
   destroy({ strapi }) {
+    stopSupplierWatchScheduler(strapi);
     stopStorefrontNotifier(strapi);
     stopProductRoutes(strapi);
   },

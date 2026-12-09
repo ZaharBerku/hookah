@@ -1,0 +1,110 @@
+"use strict";
+
+const { SUPPLIER_ITEM_UID, SUPPLIER_UID } = require("./content-types");
+const { LinkRefusal, linkProductToSupplierItem } = require("./link");
+const { formatRunReport } = require("./report");
+const { runAndReport } = require("./scheduler");
+const { registerMcpTool } = require("../storefront/mcp-tool");
+
+const RUN_TOOL = "supplier_watch_run";
+const LINK_TOOL = "supplier_watch_link";
+const PRODUCT_UID = "api::product.product";
+const UPDATE = "plugin::content-manager.explorer.update";
+
+const allows = (context, subject) =>
+  typeof context?.userAbility?.can === "function" && context.userAbility.can(UPDATE, subject) === true;
+
+const failure = (message) => ({
+  content: [{ type: "text", text: message }],
+  structuredContent: { ok: false, message },
+  isError: true,
+});
+
+const buildRunTool = (z, deps = {}) => ({
+  name: RUN_TOOL,
+  title: "Run supplier watch",
+  description:
+    "Crawls one supplier now: records its listed items (new, changed, gone) and, when the supplier's mode is apply, writes the price and stock changes of linked products and refreshes the storefront once. Sends the Telegram report and returns the run result. mode \"report\" only reports; a run can never be raised from report to apply. watchDocumentIds limits the run to some watches (gone items are not counted then). May take minutes on a large supplier. Needs the update permission on suppliers, and on products unless mode is \"report\".",
+  auth: { policies: [{ action: UPDATE, subject: SUPPLIER_UID }] },
+  resolveInputSchema: () =>
+    z.object({
+      supplier: z.string().min(1).describe("documentId of the supplier."),
+      mode: z.enum(["report", "apply"]).optional().describe("\"report\" to only report; leave out to use the supplier's mode."),
+      watchDocumentIds: z.array(z.string().min(1)).min(1).optional().describe("documentIds of the watches to run; all enabled watches when left out."),
+    }),
+  resolveOutputSchema: () =>
+    z.looseObject({
+      status: z.string(),
+      mode: z.string().optional(),
+      telegram: z.looseObject({ sent: z.boolean() }).optional(),
+      ok: z.boolean().optional(),
+      message: z.string().optional(),
+    }),
+  createHandler: (strapi, context) => async ({ args }) => {
+    if (args.mode !== "report" && !allows(context, PRODUCT_UID)) {
+      return failure('Nothing was run: applying changes needs the update permission on products. Pass mode "report" to only report.');
+    }
+    try {
+      const { result, telegram } = await runAndReport({
+        strapi,
+        supplier: args.supplier,
+        mode: args.mode ?? null,
+        watchDocumentIds: args.watchDocumentIds ?? null,
+        deps,
+      });
+      return {
+        content: [{ type: "text", text: formatRunReport(result).join("\n") }],
+        structuredContent: { ...result, telegram },
+        ...(result.status === "failed" ? { isError: true } : {}),
+      };
+    } catch (error) {
+      return failure(`The supplier watch run failed: ${error?.message ?? error}`);
+    }
+  },
+});
+
+const buildLinkTool = (z) => ({
+  name: LINK_TOOL,
+  title: "Link product to supplier item",
+  description:
+    "Links a product (every locale, draft and published, nothing is published) to a supplier item so the supplier watch keeps its price and stock in sync, or unlinks it with supplierItem null. supplierOption names the supplier's colour of this variant (as the supplier writes it); leave it out for products without colours. A supplier item in state new becomes linked. update_product cannot write these fields; use this tool.",
+  auth: { policies: [{ action: UPDATE, subject: PRODUCT_UID }] },
+  resolveInputSchema: () =>
+    z.object({
+      product: z.string().min(1).describe("documentId of the product."),
+      supplierItem: z.string().min(1).nullable().describe("documentId of the supplier item, or null to unlink."),
+      supplierOption: z.string().nullable().optional().describe("The supplier's colour name of this variant."),
+    }),
+  resolveOutputSchema: () =>
+    z.object({
+      ok: z.boolean(),
+      message: z.string().optional(),
+      product: z.string().optional(),
+      rows: z.number().int().optional(),
+      supplierItem: z.object({ documentId: z.string(), name: z.string().nullable(), state: z.string().nullable() }).nullable().optional(),
+      supplierOption: z.string().nullable().optional(),
+      previousSupplierItems: z.array(z.string()).optional(),
+    }),
+  createHandler: (strapi, context) => async ({ args }) => {
+    if (args.supplierItem !== null && !allows(context, SUPPLIER_ITEM_UID)) {
+      return failure("Nothing was linked: linking needs the update permission on supplier items.");
+    }
+    try {
+      const result = await linkProductToSupplierItem(strapi, args);
+      const text = result.supplierItem
+        ? `Linked ${result.rows} rows of product ${result.product} to supplier item ${result.supplierItem.documentId} (${result.supplierItem.state}).`
+        : `Unlinked ${result.rows} rows of product ${result.product}.`;
+      return { content: [{ type: "text", text }], structuredContent: result };
+    } catch (error) {
+      const message = error instanceof LinkRefusal ? error.message : `Nothing was linked: ${error?.message ?? error}`;
+      return failure(message);
+    }
+  },
+});
+
+const registerSupplierWatchMcpTools = (strapi, { zod, deps } = {}) => [
+  registerMcpTool(strapi, RUN_TOOL, (z) => buildRunTool(z, deps), zod),
+  registerMcpTool(strapi, LINK_TOOL, buildLinkTool, zod),
+];
+
+module.exports = { LINK_TOOL, RUN_TOOL, buildLinkTool, buildRunTool, registerSupplierWatchMcpTools };

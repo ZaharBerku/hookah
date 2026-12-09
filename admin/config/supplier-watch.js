@@ -1,0 +1,7 @@
+module.exports = ({ env }) => ({
+  schedulerEnabled: env.bool("SUPPLIER_WATCH_SCHEDULER", env("NODE_ENV") === "production"),
+  schedulerTickMs: env.int("SUPPLIER_WATCH_TICK_MS", 60 * 60 * 1000),
+  schedulerStartDelayMs: env.int("SUPPLIER_WATCH_START_DELAY_MS", 60 * 1000),
+  telegramBotToken: env("TELEGRAM_BOT_TOKEN", ""),
+  telegramTimeoutMs: env.int("SUPPLIER_WATCH_TELEGRAM_TIMEOUT_MS", 10 * 1000),
+});

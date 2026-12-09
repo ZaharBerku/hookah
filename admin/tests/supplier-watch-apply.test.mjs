@@ -116,7 +116,7 @@ describe("supplier watch apply on Strapi", { skip: SKIP_REASON }, () => {
       .products()
       .where("document_id", product.documentId)
       .orderBy("id")
-      .select("id", "locale", "published_at", "name", "price", "number_of", "stock_base");
+      .select("id", "locale", "published_at", "name", "price", "number_of", "stock_base", "updated_at");
 
   const prices = async (product) => (await rows(product)).map((row) => Number(row.price));
   const stocks = async (product) => (await rows(product)).map((row) => [Number(row.number_of), Number(row.stock_base)]);
@@ -133,7 +133,8 @@ describe("supplier watch apply on Strapi", { skip: SKIP_REASON }, () => {
     const priced = await createLinked(supplier, "101");
     const stocked = await createLinked(supplier, "102", { price: 500 });
     await strapi.documents(PRODUCT_UID).update({ documentId: priced.documentId, locale: "uk", data: { name: "Draft name" } });
-    assert.equal((await rows(priced)).length, 4);
+    const beforeApply = await rows(priced);
+    assert.equal(beforeApply.length, 4);
     site.product("101", { price: 1100 });
     site.product("102", { inStock: false });
     refreshCalls = [];
@@ -159,6 +160,11 @@ describe("supplier watch apply on Strapi", { skip: SKIP_REASON }, () => {
       [0, 0],
     ]);
     const priceRows = await rows(priced);
+    assert.deepEqual(
+      priceRows.map((row) => new Date(row.updated_at).getTime()),
+      beforeApply.map((row) => new Date(row.updated_at).getTime()),
+      "the draft keeps its modified state"
+    );
     assert.equal(priceRows.filter((row) => row.published_at).length, 2, "nothing is published or unpublished");
     assert.equal(priceRows.find((row) => row.locale === "uk" && row.published_at).name, priced.name, "the draft is not published");
     assert.equal(priceRows.find((row) => row.locale === "uk" && !row.published_at).name, "Draft name");

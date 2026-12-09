@@ -94,6 +94,22 @@ Brand pages read texts through `app/src/lib/brandTexts.ts`; without texts they f
    open two live product pages and the brand page (`curl -sL`, expect 200 and the product name). The
    storefront caches catalog data for about 5 minutes.
 
+## Supplier watch: new items
+
+The supplier watch (see `admin/README.md`) records supplier products it has not seen before as
+`supplier-item` entries in state `new`. To turn them into drafts:
+
+1. `list_supplier-item` with a filter on `state` = `new` (and the supplier). Each item has `name`, `brand`,
+   `price`, `inStock`, `options` (colours in stock), `url`, and its `watch`, whose `category`, `type` and
+   `subtype` say where the product belongs.
+2. Import them as drafts with the usual workflow (section B: photos, colours, `descriptionMarkdown`, spec,
+   `import_products.py` without `--publish`). Do not publish; the owner reviews and publishes.
+3. For every created product call `supplier_watch_link` with `product` (its documentId) and `supplierItem`
+   (the item's documentId); for a colour variant also pass `supplierOption`, the colour exactly as the item's
+   `options` writes it. `update_product` cannot write these fields.
+4. Set the item to `drafted` with `update_supplier-item` (`data: { state: "drafted" }`). An item you decide
+   not to import goes to `ignored` instead.
+
 ## Naming and fields
 
 - `name` uk: `Шахта кальяну <Brand> <Model> <Колір>`; ru: `Шахта кальяна <Brand> <Model> <Цвет>`.

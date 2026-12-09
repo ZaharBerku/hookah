@@ -15,6 +15,7 @@ import {
   getInitialProductList
 } from "@/lib/productList";
 import { cachedQuery } from "@/lib/server";
+import { isUnbranded } from "@/utils/catalog/unbranded";
 import { faqPlainText } from "@/utils/faqText";
 import { getLocale } from "@/utils/helpers";
 import { replaceS3WithCDN } from "@/utils/helpers/replaceS3WithCDN";
@@ -25,6 +26,16 @@ import { Category } from "@/utils/types";
 
 export const dynamic = "force-dynamic";
 export const maxDuration = 45;
+
+const brandDisplayName = async (
+  locale: "uk" | "ru",
+  slug: string,
+  name: string
+) => {
+  if (!isUnbranded(slug)) return name;
+  const t = await getTranslations({ locale, namespace: "Unbranded" });
+  return t("name");
+};
 
 export default async function Brand({
   params,
@@ -50,7 +61,11 @@ export default async function Brand({
   ]);
 
   if (!data.brands?.data?.length) notFound();
-  const brandName = data.brands.data.at(0).attributes.name;
+  const brandName = await brandDisplayName(
+    locale,
+    params.brand,
+    data.brands.data.at(0).attributes.name
+  );
 
   const brandTexts = await getBrandTexts(
     locale,
@@ -85,7 +100,7 @@ export default async function Brand({
       <BrandPage
         initialList={initialList}
         loading={loading}
-        label={data.brands.data.at(0).attributes.name}
+        label={brandName}
         slugBrand={params.brand}
         category={Category.HOOKAH}
         defaultPageFilter="/hookah/*"
@@ -121,21 +136,24 @@ export async function generateMetadata({
     locale,
     namespace: "Hookah.Brands"
   });
+  const brandName = await brandDisplayName(locale, params.brand, brand.name);
   const { title: brandTitle, description: brandDescription } =
-    await getBrandTexts(locale, `Hookah.Brands.${params.brand}`, brand.name);
+    await getBrandTexts(locale, `Hookah.Brands.${params.brand}`, brandName);
   const { title, description } = await listPageText(locale, searchParams, {
     title: brandTitle,
-    description: brandDescription ?? t("description", { brand: brand.name })
+    description: brandDescription ?? t("description", { brand: brandName })
   });
   return {
     title,
     description,
-    robots: await getListingRobots({
-      locale,
-      searchParams,
-      category: Category.HOOKAH,
-      brandSlug: params.brand
-    }),
+    robots: isUnbranded(params.brand)
+      ? { index: false, follow: true }
+      : await getListingRobots({
+          locale,
+          searchParams,
+          category: Category.HOOKAH,
+          brandSlug: params.brand
+        }),
     alternates: buildAlternates(
       locale,
       `hookah/${params.brand}`,

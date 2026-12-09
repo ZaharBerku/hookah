@@ -41,16 +41,20 @@ const summarizeRows = (rows) => {
   };
 };
 
+// Items of a supplier without colour options are whole models, so a colour on their link means nothing.
+const optionOf = (link) => (link.supplier?.hasOptions === false ? null : link.option ?? null);
+
 const linkVerdict = (link) => {
   if (!link.fresh) return { state: "stale" };
   const item = link.item;
   if (item.state === "gone") return { state: "out", reason: "supplier-gone" };
   if (item.inStock !== true && item.inStock !== false) return { state: "unknown" };
   if (!item.inStock) return { state: "out", reason: "supplier-out-of-stock" };
-  if (!link.option) return { state: "in", reason: "supplier-in-stock" };
+  const option = optionOf(link);
+  if (!option) return { state: "in", reason: "supplier-in-stock" };
   const available = optionNames(item.options);
   if (available.size === 0) return { state: "unknown", warning: "options-missing" };
-  return available.has(optionKey(link.option)) ? { state: "in", reason: "option-in-stock" } : { state: "out", reason: "option-not-listed" };
+  return available.has(optionKey(option)) ? { state: "in", reason: "option-in-stock" } : { state: "out", reason: "option-not-listed" };
 };
 
 const priorityOf = (supplier) => toNumber(supplier?.priority) ?? DEFAULT_PRIORITY;
@@ -70,7 +74,7 @@ const sourceOf = ({ link, verdict }) => ({
   supplierItemDocumentId: link.item?.documentId ?? null,
   itemName: link.item?.name ?? null,
   itemUrl: link.item?.url ?? null,
-  option: link.option ?? null,
+  option: optionOf(link),
   verdict: verdict.state,
   reason: verdict.reason ?? link.staleReason ?? null,
 });
@@ -78,15 +82,27 @@ const sourceOf = ({ link, verdict }) => ({
 const WARNING_MESSAGES = {
   "options-missing": "the supplier item lists no options, so the stock of this option is left unchanged",
   "stock-rows-differ": "some rows of the product are out of stock and some are not, so the stock is left unchanged",
-  "partially-linked": "a link of the product has no supplier item or supplier any more, so the product is never zeroed; delete that link",
+  "broken-link": "a link of the product points to a supplier item or supplier that no longer exists, so the product is never zeroed; delete that link",
   "other-supplier-stale": "a linked item of another supplier has no fresh data, so the product is left unchanged where that item could decide",
+  "price-missing": "the best-ranked supplier that has the product in stock shows no price, so the price is left unchanged",
+};
+
+const hasPrice = (entry) => positivePrice(entry.link.item?.price) !== null;
+
+// The in-stock link of the best-ranked supplier sets the price; while nobody has the product, the
+// best-ranked fresh link that is not gone and has a price does. An in-stock link without a price keeps it.
+const priceSource = (ranked) => {
+  const inStock = ranked.find((entry) => entry.verdict.state === "in");
+  if (inStock) return hasPrice(inStock) ? { entry: inStock } : { missing: inStock };
+  const known = ranked.find((entry) => entry.link.fresh && entry.link.item.state !== "gone" && hasPrice(entry));
+  return known ? { entry: known } : {};
 };
 
 /**
  * Price and stock changes of one product from all its links. Each link carries `fresh` (its data may be
  * used now) and `own` (it belongs to the supplier being run). Stock: 10 when any fresh link is in stock;
- * 0 only when every link is fresh and out. Price: the in-stock fresh link of the best-ranked supplier, held
- * back while a better-ranked link is stale.
+ * 0 only when every link is fresh and out. Price: see `priceSource`, held back while a better-ranked link
+ * is stale.
  */
 const diffProduct = ({ documentId, rows }, links) => {
   const product = summarizeRows(rows);
@@ -100,16 +116,17 @@ const diffProduct = ({ documentId, rows }, links) => {
     supplierItemDocumentId: entry.link.item?.documentId ?? null,
     itemName: entry.link.item?.name ?? null,
     itemUrl: entry.link.item?.url ?? null,
-    option: entry.link.option ?? null,
+    option: optionOf(entry.link),
     linkCount: ranked.length,
   });
   const warn = (entry, code, extra = {}) => warnings.push({ ...base(entry), code, message: WARNING_MESSAGES[code], ...extra });
 
   for (const entry of ranked) if (entry.verdict.warning) warn(entry, entry.verdict.warning);
-  if (ranked.some((entry) => entry.link.staleReason === "link-broken")) warn(main, "partially-linked", { option: null });
+  if (ranked.some((entry) => entry.link.staleReason === "link-broken")) warn(main, "broken-link", { option: null });
 
   let priceHeldBy = [];
-  const winner = ranked.find((entry) => entry.verdict.state === "in" && positivePrice(entry.link.item.price) !== null);
+  const { entry: winner, missing } = priceSource(ranked);
+  if (missing) warn(missing, "price-missing", { option: null, supplierName: missing.link.supplier?.name ?? null });
   if (winner) {
     const to = positivePrice(winner.link.item.price);
     const current = product.prices.find((price) => price === null || !samePrice(price, to));

@@ -10,4 +10,8 @@ const getAdapter = (name) => {
   return ADAPTERS[name];
 };
 
-module.exports = { ADAPTER_NAMES, getAdapter };
+// An adapter whose items are whole models (each colour a separate item) exports `hasOptions: false`.
+// A name not registered in this build keeps colour links, which then leave the stock alone.
+const adapterHasOptions = (name) => !Object.hasOwn(ADAPTERS, name) || ADAPTERS[name].hasOptions !== false;
+
+module.exports = { ADAPTER_NAMES, adapterHasOptions, getAdapter };

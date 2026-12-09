@@ -98,14 +98,20 @@ admin or through MCP (`list_supplier`, `update_supplier-item`, `list_supplier-li
   colour name of the variant). A product has at most one link per supplier item (the private `linkKey`
   carries a unique index) and any number of links to items of other suppliers. Link and unlink with the
   MCP tools `supplier_watch_link` and `supplier_watch_unlink`: both need the update permission on supplier
-  items and on the product in every locale it has, never touch or publish the product's rows, and leave its
-  other links alone. `supplier_watch_link` adds a link or changes its colour, moves an item in state `new`
+  items and on the product in every locale it has, never publish the product or change any field of it
+  but the legacy link copy (see below), and leave its other links alone. `supplier_watch_link` adds a link or changes its colour, moves an item in state `new`
   to `linked`, and still links a colour the item does not list right now (it may be sold out) but returns a
   warning with the colours the item lists. A linked supplier item cannot be deleted; the links of a deleted
-  product go with its last row.
+  product go with its last row. Creating, editing or deleting a link any other way (the admin, MCP
+  `create_supplier-link`/`update_supplier-link`) also needs the update permission on its product in every
+  locale; code outside a request is not limited. A supplier whose adapter has no colour options
+  (`hasOptions: false`, each colour is a separate item, as at Storm Hookah) takes no `supplierOption`: the
+  link is refused, and a colour stored on such a link anyway is ignored.
 - `product.supplierItem` and `product.supplierOption` are the links of the previous release: private,
-  read-only in the admin and ignored. They are kept for one release so a rollback still has its data; drop
-  them in the release after the one that adds `supplier-link`, once no rollback past it is planned.
+  read-only in the admin and ignored by the watch. Every link change copies the product's best-ranked link
+  (lowest supplier `priority`, then the older supplier, then the older item) into them on every row, and
+  empties them when the product has no link left, so a rollback finds one sane link per product. Drop them
+  in the release after the one that adds `supplier-link`, once no rollback past it is planned.
 
 ### Runs, modes and safety
 
@@ -140,15 +146,19 @@ admin or through MCP (`list_supplier`, `update_supplier-item`, `list_supplier-li
   `applied` changes as changed and the rest under «Не змінено», names the apply error, and says when the
   storefront refresh failed, so the site still shows the old values until it is refreshed.
 - A run of one supplier evaluates every product with at least one link to that supplier, with all its
-  links. Each link either has fresh data or is stale:
+  links to suppliers that are `enabled` and in `apply` mode, plus its own. A link to another supplier that
+  is disabled or in `report` mode is left out as if it did not exist: it gives no stock, no price and no
+  `other-supplier-stale` warning, so a new supplier can be tried in `report` mode without touching the
+  catalogue; the report lists such a supplier once under «Не враховано» (not in a quiet report). The
+  remaining links either have fresh data or are stale:
   - an item of the supplier being run is fresh when this run listed it and read its page in a watch that
     succeeded (`lastSeenAt` and `lastPageAt` at or after the run's start, no `lastPageError`). Otherwise
     the report names it (missed once, its watch failed, was disabled, deleted or left out of a partial run,
     its page failed, or this run did not read its page, `page-not-read-this-run`, for example a product
     linked while the run was going);
-  - an item of another supplier is fresh when that supplier is enabled, its last full run
-    (`lastFullRunAt`) ended `ok`, `partial` or `blocked` no more than `2 × intervalDays + 1` days ago, and
-    that run listed the item and read its page by the same test;
+  - an item of another supplier is fresh when its last full run (`lastFullRunAt`) ended `ok` or `partial`
+    no more than `2 × intervalDays + 1` days ago, and that run listed the item and read its page by the
+    same test. A `blocked` run is not fresh: its safety valve fired, so its data may be wrong;
   - a `gone` item is always fresh and out of stock, as long as its supplier passes the test above.
 - Stock: 10 (when every row is at 0) as soon as one fresh link is in stock (with a colour, that colour is
   listed). 0 only when every link is fresh and out of stock, gone or without its colour. Otherwise the
@@ -156,14 +166,17 @@ admin or through MCP (`list_supplier`, `update_supplier-item`, `list_supplier-li
   `other-supplier-stale` and says why that supplier's data is stale. A fresh link with unknown stock or
   without any colours (`options-missing`) also keeps the stock.
 - Price: the RRP of the fresh, in-stock link whose supplier has the lowest `priority` (then the older
-  supplier, then the older item). While nobody has the product, or the price is missing or not positive,
-  the price stays. While a better-ranked link is stale the price stays too (warned as
-  `other-supplier-stale` when the stale link belongs to another supplier), so a failed page does not
-  flip the price to the second supplier and back.
+  supplier, then the older item). While no fresh link has the product in stock, the RRP of the best-ranked
+  fresh link that is not gone and has a positive price, so every colour of a model follows the model price
+  even when one colour is sold out, and a colour without options (`options-missing`) follows its item. When
+  the best-ranked in-stock link has no price, the price stays and the report warns `price-missing` instead
+  of taking another supplier's price. Gone everywhere or no fresh price: the price stays. While a
+  better-ranked link is stale the price stays too (warned as `other-supplier-stale` when the stale link
+  belongs to another supplier), so a failed page does not flip the price to the second supplier and back.
 - For a product linked to several items the report names the supplier that decided each change, and for
   a zeroing every supplier's verdict.
-- A link whose supplier item was removed from the database leaves the product unzeroed with the warning
-  `partially-linked`; delete that link in the admin.
+- A link whose supplier item or supplier was removed from the database leaves the product unzeroed with
+  the warning `broken-link`; delete that link in the admin.
 - The watch owns the stock of linked products. A stock set to 0 by hand is restocked on the next run while
   the supplier has the product; to take a product off sale, unpublish it or unlink it. An order cancelled
   after the watch zeroed a product returns its units to stock, and they stay sellable until the next run.
@@ -263,21 +276,32 @@ one refusal per 5 minutes, then are ignored; the command menu is shown to admini
 On start the backend turns the legacy `product.supplierItem`/`supplierOption` into `supplier-link`
 records, one transaction per product, and records that in the core store (`legacy-links-migration`). It
 runs until it has finished once, and again whenever the links table is empty, never changing an existing
-link. A product whose rows are linked on some rows only gets the link for the whole document; one whose
-rows point at different items or colours gets none and is logged with a warning, to be linked by hand.
+link. A product whose rows are linked on some rows only gets the link for the whole document. A product
+whose rows point at different items or colours gets none, and a product whose transaction fails is
+skipped while the others go on; both are kept in the core store (`legacy-links-problems`) and named once
+in the next supplier watch report that reaches Telegram, to be linked by hand. Locking the legacy fields
+in the admin runs after the migration, and its failure does not stop it.
 
 Rollback: the previous release does not know `supplier-link` and drops its table and the `priority`
-column, and keeps using the legacy fields, which still hold the links as they were at the migration
-(links made since then are not in them). Deploying this release again refills the empty table from the
-legacy fields, including links the previous release changed in the meantime. To re-run the migration on a
-non-empty table, delete the `legacy-links-migration` entry of `strapi_core_store_settings` and the links
-that should be rebuilt.
+column, and keeps using the legacy fields. They hold each product's best-ranked link as it was at the
+rollback, so a product linked to several suppliers falls back to its main supplier and a removed link
+stays removed. Deploying this release again refills the empty table from the legacy fields, one link per
+product, including links the previous release changed in the meantime; links to second suppliers have to
+be made again. To re-run the migration on a non-empty table, delete the `legacy-links-migration` entry of
+`strapi_core_store_settings` and the links that should be rebuilt.
+
+The first apply run after this release may change many prices at once, since out-of-stock and sold-out
+colour products now follow the supplier price too. If it is `blocked` by the safety valve, check the list,
+raise `maxChangeShare` for one run and lower it back.
 
 ### Another supplier
 
 A new site needs a `supplier` record and its watches. A new adapter in `src/supplier-watch/adapters/` is
-needed only when the site's pages differ from every existing adapter: it exports `name`,
-`normalizeUrl(url)`, `parseListing(html, url)` (cards and the next page URL) and
-`parseProduct(html, url)` (id, name, brand, price, stock, colours), is registered in `adapters/index.js`,
-and its name is added to the `adapter` enum of the `supplier` schema. Test it on saved pages in
-`tests/fixtures/supplier-watch/`, never on the live site.
+needed only when the site's pages differ from every existing adapter: it exports `name`, `hasOptions`
+(`true` when one item lists its colours as options, as at Kalyanchik; `false` when every colour is a
+separate item, as at Storm Hookah, whose adapter must export `hasOptions: false`), `normalizeUrl(url)`,
+`parseListing(html, url)` (cards and the next page URL) and `parseProduct(html, url)` (id, name, brand,
+price, stock, colours), is registered in `adapters/index.js`,
+and its name is added to the `adapter` enum of the `supplier` schema. An adapter name this build does
+not register is treated as having colour options, so its colour links leave the stock alone. Test it on
+saved pages in `tests/fixtures/supplier-watch/`, never on the live site.

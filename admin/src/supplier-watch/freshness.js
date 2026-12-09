@@ -2,7 +2,7 @@
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 const DEFAULT_INTERVAL_DAYS = 7;
-const FRESH_RUN_STATUSES = new Set(["ok", "partial", "blocked"]);
+const FRESH_RUN_STATUSES = new Set(["ok", "partial"]);
 
 const toTime = (value) => {
   if (value === null || value === undefined) return null;
@@ -28,7 +28,7 @@ const freshnessWindowMs = (supplier) => {
 
 /**
  * Why the data of another supplier's item cannot be used now, or null when it is fresh: the supplier is
- * enabled, its latest full run ended ok, partial or blocked no longer than two intervals and a day ago,
+ * enabled, its latest full run ended ok or partial no longer than two intervals and a day ago,
  * and that run saw the item and read its page (or the item is gone).
  */
 const otherSupplierStaleReason = (link, now) => {
@@ -50,10 +50,19 @@ const ownStaleReason = (link, runTime, okWatches) => {
   return null;
 };
 
-const classifyLink = (link, { supplierDocumentId, runTime, now }, okWatches = null) => {
-  const own = Boolean(link.supplier) && link.supplier.documentId === supplierDocumentId;
-  const staleReason = own ? ownStaleReason(link, runTime, okWatches) : otherSupplierStaleReason(link, now);
-  return { ...link, own, fresh: staleReason === null, staleReason };
+/** Why a link of another supplier takes no part in the decision: only enabled suppliers in apply mode count. */
+const unusedReason = (link) => {
+  if (!link.supplier) return null;
+  if (link.supplier.enabled !== true) return "supplier-disabled";
+  if (link.supplier.mode !== "apply") return "supplier-report-mode";
+  return null;
 };
 
-module.exports = { DAY_MS, FRESH_RUN_STATUSES, classifyLink, exclusionOf, freshnessWindowMs, otherSupplierStaleReason, toTime };
+const classifyLink = (link, { supplierDocumentId, runTime, now }, okWatches = null) => {
+  const own = Boolean(link.supplier) && link.supplier.documentId === supplierDocumentId;
+  const unused = own ? null : unusedReason(link);
+  const staleReason = own ? ownStaleReason(link, runTime, okWatches) : unused ?? otherSupplierStaleReason(link, now);
+  return { ...link, own, unused, fresh: staleReason === null, staleReason };
+};
+
+module.exports = { DAY_MS, FRESH_RUN_STATUSES, classifyLink, exclusionOf, freshnessWindowMs, otherSupplierStaleReason, toTime, unusedReason };

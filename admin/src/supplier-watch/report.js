@@ -184,8 +184,10 @@ const itemLine = (item, { price = false } = {}) => {
 const WARNING_TEXT = {
   "options-missing": (warning) =>
     `постачальник не показав жодного кольору, наявність кольору «${warning.option ?? ""}» не змінено`,
-  "partially-linked": () =>
-    "одна з прив'язок товару вказує на видалений товар постачальника чи постачальника, тож наявність не обнулюється; видаліть цю прив'язку (Supplier link в адмінці)",
+  "broken-link": () =>
+    "одна з прив'язок товару вказує на товар постачальника чи постачальника, якого вже немає в базі, тож наявність не обнулюється; видаліть цю прив'язку (Supplier link в адмінці)",
+  "price-missing": (warning) =>
+    `${warning.supplierName ? `у ${warning.supplierName} ` : ""}товар є в наявності, але без ціни, тож ціну не змінено`,
   "other-supplier-stale": (warning) => {
     const what = [warning.held?.stock ? "наявність" : null, warning.held?.price ? "ціну" : null].filter(Boolean).join(" і ");
     const who = (warning.staleSources ?? [])
@@ -236,6 +238,28 @@ const warningLines = (result) => {
   return lines;
 };
 
+const MIGRATION_PROBLEM_TEXT = {
+  "different-items": "версії товару (мови, чернетка й опублікований) прив'язані до різних товарів постачальника",
+  "different-options": "версії товару (мови, чернетка й опублікований) мають різні кольори постачальника",
+};
+
+const migrationLines = (result) =>
+  (result.linkMigrationProblems ?? []).map((problem) => {
+    const why = MIGRATION_PROBLEM_TEXT[problem.code] ?? `помилка: ${problem.message ?? problem.code}`;
+    return `• ${problem.productName || problem.product}: не вдалося перенести прив'язку до постачальника (${why}) — прив'яжіть вручну через supplier_watch_link`;
+  });
+
+const UNUSED_TEXT = {
+  "supplier-report-mode": "постачальник у режимі звіту",
+  "supplier-disabled": "постачальника вимкнено",
+};
+
+const unusedLines = (result) =>
+  (result.apply?.unusedSuppliers ?? []).map(
+    (supplier) =>
+      `• ${supplierName(supplier)}: ${UNUSED_TEXT[supplier.reason] ?? supplier.reason}, його дані не враховано для ${supplier.products} прив'язаних товарів`
+  );
+
 const errorLines = (result) =>
   watchesOf(result).flatMap((watch) =>
     watch.errors.map((error) => {
@@ -260,8 +284,9 @@ const formatRunReport = (result) => {
   const returned = collect(result, "returnedItems").map((item) => itemLine(item));
   const warnings = warningLines(result);
   const errors = errorLines(result);
+  const migration = migrationLines(result);
 
-  if (isQuiet(result, [prices, stocks, unwritten, fresh, gone, returned, warnings, errors])) {
+  if (isQuiet(result, [prices, stocks, unwritten, fresh, gone, returned, warnings, errors, migration])) {
     const listed = watchesOf(result).reduce((sum, watch) => sum + watch.counts.listed, 0);
     return [`${name}: змін немає, переглянуто ${listed} товарів постачальника.`];
   }
@@ -278,6 +303,8 @@ const formatRunReport = (result) => {
     ...section("Знову з'явились у постачальника", returned),
     ...section("Попередження", warnings),
     ...section("Помилки", errors),
+    ...section("Не враховано", unusedLines(result)),
+    ...section("Прив'язки, які не вдалося перенести", migration),
   ];
 };
 

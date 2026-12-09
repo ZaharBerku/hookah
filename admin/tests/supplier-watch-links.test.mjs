@@ -9,7 +9,15 @@ import { BASE, createSite, fakeAdapter } from "./support/supplier-site.mjs";
 const require = createRequire(import.meta.url);
 const { runSupplier } = require("../src/supplier-watch/run.js");
 const { linkProductToSupplierItem, unlinkProductFromSupplierItem } = require("../src/supplier-watch/link.js");
-const { MARKER, ensureSupplierLinksMigrated, migrateLegacySupplierLinks } = require("../src/supplier-watch/migrate-links.js");
+const {
+  MARKER,
+  bootSupplierLinks,
+  ensureSupplierLinksMigrated,
+  migrateLegacySupplierLinks,
+  pendingLinkProblems,
+} = require("../src/supplier-watch/migrate-links.js");
+const { runAndReport } = require("../src/supplier-watch/run.js");
+const kalyanchikAdapter = require("../src/supplier-watch/adapters/kalyanchik-opt.js");
 const { formatRunReport } = require("../src/supplier-watch/report.js");
 const { SUPPLIER_ITEM_UID, SUPPLIER_LINK_UID, SUPPLIER_UID, SUPPLIER_WATCH_UID } = require("../src/supplier-watch/content-types.js");
 
@@ -24,10 +32,18 @@ describe("supplier links on Strapi", { skip: SKIP_REASON }, () => {
   const now = () => new Date(clock);
   const refresh = async () => ({ ok: true, status: 200 });
 
+  const failOnLinkOf = new Set();
+
   before(async () => {
     app = await startStrapi({ name: "supplier_watch_links" });
     strapi = app.strapi;
     fixtures = createOrderFixtures(strapi);
+    strapi.documents.use(async (context, next) => {
+      if (context.uid === SUPPLIER_LINK_UID && context.action === "create" && failOnLinkOf.has(context.params?.data?.product)) {
+        throw new Error("injected failure");
+      }
+      return next();
+    });
   });
 
   after(() => app?.stop());
@@ -42,6 +58,16 @@ describe("supplier links on Strapi", { skip: SKIP_REASON }, () => {
     (
       await strapi.db.query(SUPPLIER_LINK_UID).findMany({
         where: { product: product.documentId },
+        populate: { supplierItem: { select: ["documentId"] } },
+        orderBy: { id: "asc" },
+      })
+    ).map((row) => [row.supplierItem?.documentId ?? null, row.supplierOption ?? null]);
+
+  const legacyOf = async (product) =>
+    (
+      await strapi.db.query(PRODUCT_UID).findMany({
+        select: ["supplierOption"],
+        where: { documentId: product.documentId },
         populate: { supplierItem: { select: ["documentId"] } },
         orderBy: { id: "asc" },
       })
@@ -128,14 +154,88 @@ describe("supplier links on Strapi", { skip: SKIP_REASON }, () => {
       assert.ok(resumed.created >= 1, "an unfinished migration runs again");
       assert.deepEqual(await linksOf(product), [[item.documentId, null]]);
 
+      const kept = await fixtures.createProduct({ name: "Legacy kept", ruName: "Остался" });
+      await linkProductToSupplierItem(strapi, { product: kept.documentId, supplierItem: item.documentId, supplierOption: "Синій" });
       await unlinkProductFromSupplierItem(strapi, { product: product.documentId, supplierItem: item.documentId });
       assert.equal(await ensureSupplierLinksMigrated(strapi), null, "an unlink is not undone while other links exist");
       assert.deepEqual(await linksOf(product), []);
+      assert.deepEqual(await legacyOf(product), [[null, null], [null, null], [null, null], [null, null]], "the unlink cleared the legacy fields");
 
       await strapi.db.query(SUPPLIER_LINK_UID).deleteMany({});
       const refilled = await ensureSupplierLinksMigrated(strapi);
       assert.ok(refilled.created >= 1);
-      assert.deepEqual(await linksOf(product), [[item.documentId, null]], "an emptied table is refilled from the legacy fields");
+      assert.deepEqual(await linksOf(kept), [[item.documentId, "Синій"]], "an emptied table is refilled from the legacy fields");
+      assert.deepEqual(await linksOf(product), [], "a removed link does not come back");
+    });
+
+    test("the legacy fields mirror the best-ranked link while links are added and removed", async () => {
+      sequence += 1;
+      const main = await createSupplier(`Mirror main ${sequence}`, { enabled: false, mode: "report", priority: 1 });
+      const second = await createSupplier(`Mirror second ${sequence}`, { enabled: false, mode: "report", priority: 2 });
+      const [mainItem, secondItem] = [await createItem(main, `m${sequence}`), await createItem(second, `s${sequence}`)];
+      const product = await fixtures.createProduct({ name: "Mirror", ruName: "Зеркало" });
+      const everyRow = (value) => [value, value, value, value];
+
+      await linkProductToSupplierItem(strapi, { product: product.documentId, supplierItem: secondItem.documentId, supplierOption: "Red" });
+      assert.deepEqual(await legacyOf(product), everyRow([secondItem.documentId, "Red"]), "a single link is written to every row");
+      await linkProductToSupplierItem(strapi, { product: product.documentId, supplierItem: mainItem.documentId, supplierOption: "Червоний" });
+      assert.deepEqual(await legacyOf(product), everyRow([mainItem.documentId, "Червоний"]), "several links: the best-ranked supplier's");
+      await linkProductToSupplierItem(strapi, { product: product.documentId, supplierItem: secondItem.documentId, supplierOption: "Blue" });
+      assert.deepEqual(await legacyOf(product), everyRow([mainItem.documentId, "Червоний"]));
+      await unlinkProductFromSupplierItem(strapi, { product: product.documentId, supplierItem: mainItem.documentId });
+      assert.deepEqual(await legacyOf(product), everyRow([secondItem.documentId, "Blue"]), "the remaining link takes over");
+      await unlinkProductFromSupplierItem(strapi, { product: product.documentId, supplierItem: secondItem.documentId });
+      assert.deepEqual(await legacyOf(product), everyRow([null, null]));
+    });
+
+    test("a product that fails to migrate does not stop the others and is reported once", async () => {
+      sequence += 1;
+      const supplier = await createSupplier(`Legacy fail ${sequence}`, { enabled: true, mode: "report" });
+      const item = await createItem(supplier, `f${sequence}`);
+      const failing = await fixtures.createProduct({ name: "Legacy failing", ruName: "Сбой" });
+      const fine = await fixtures.createProduct({ name: "Legacy fine", ruName: "Норм" });
+      await setLegacy(failing, item, null);
+      await setLegacy(fine, item, null);
+      await strapi.db.query(SUPPLIER_LINK_UID).deleteMany({ where: { product: { $in: [failing.documentId, fine.documentId] } } });
+      await strapi.store(MARKER).delete({ key: MARKER.key });
+      failOnLinkOf.add(failing.documentId);
+      const lockService = strapi.plugin("content-manager").service("content-types");
+      const findConfiguration = lockService.findConfiguration;
+      lockService.findConfiguration = async () => {
+        throw new Error("layout store is down");
+      };
+      let result;
+      try {
+        result = await bootSupplierLinks(strapi);
+      } finally {
+        failOnLinkOf.delete(failing.documentId);
+        lockService.findConfiguration = findConfiguration;
+      }
+
+      assert.ok(result, "a failing lock does not skip the migration");
+      assert.deepEqual(await linksOf(fine), [[item.documentId, null]]);
+      assert.deepEqual(await linksOf(failing), []);
+      assert.deepEqual(result.failures.map((failure) => [failure.product, failure.code]), [[failing.documentId, "migration-error"]]);
+      const pending = await pendingLinkProblems(strapi);
+      assert.ok(pending.some((problem) => problem.product === failing.documentId && /injected failure/.test(problem.message)));
+
+      const sent = [];
+      const deps = {
+        sendReport: async ({ result: report }) => {
+          sent.push(formatRunReport(report).join("\n"));
+          return { sent: true };
+        },
+        fetchText: async () => {
+          throw new Error("offline");
+        },
+        adapter: fakeAdapter,
+        refresh,
+      };
+      await runAndReport({ strapi, supplier: supplier.documentId, mode: "report", deps });
+      assert.match(sent[0], /Legacy failing: не вдалося перенести прив'язку до постачальника \(помилка: injected failure\) — прив'яжіть вручну/);
+      assert.deepEqual(await pendingLinkProblems(strapi), [], "named once, then cleared");
+      await runAndReport({ strapi, supplier: supplier.documentId, mode: "report", deps });
+      assert.doesNotMatch(sent[1], /не вдалося перенести/);
     });
   });
 
@@ -223,10 +323,13 @@ describe("supplier links on Strapi", { skip: SKIP_REASON }, () => {
         "Storm's latest full run still had it in stock, so the stock stays"
       );
       const out = await run(storm);
-      assert.deepEqual(summary(out), [["Aroma both", "numberOf", 10, 0, "all-suppliers-out", ["Kalyanchik", "Storm Hookah"], "applied"]]);
+      assert.deepEqual(summary(out), [
+        ["Aroma both", "price", 2100, 2000, "price-changed", ["Kalyanchik"], "applied"],
+        ["Aroma both", "numberOf", 10, 0, "all-suppliers-out", ["Kalyanchik", "Storm Hookah"], "applied"],
+      ]);
       assert.match(formatRunReport(out).join("\n"), /• Aroma both: 10 → 0 шт\., немає в жодного прив'язаного постачальника \(Kalyanchik: немає; Storm Hookah: немає\)/);
       assert.deepEqual(await stocks(both), [0, 0, 0, 0]);
-      assert.deepEqual(await prices(both), [2100, 2100, 2100, 2100], "nobody has it: the price stays");
+      assert.deepEqual(await prices(both), [2000, 2000, 2000, 2000], "nobody has it: the main supplier's price");
       assert.deepEqual(await stocks(kalOnly), [2, 2, 2, 2]);
       assert.deepEqual(await stocks(stormOnly), [2, 2, 2, 2]);
     });
@@ -255,18 +358,83 @@ describe("supplier links on Strapi", { skip: SKIP_REASON }, () => {
       assert.deepEqual(await stocks(product), [0, 0, 0, 0], "once both are fresh and out, the stock goes to 0");
 
       await strapi.documents(SUPPLIER_UID).update({ documentId: storm.documentId, data: { enabled: false } });
+      site.product("s3", { inStock: true });
       await setStock(product, 3);
       const disabled = await run(kalyanchik);
-      assert.equal(disabled.apply.warnings.find((entry) => entry.productDocumentId === product.documentId).staleSources[0].reason, "supplier-disabled");
-      assert.deepEqual(await stocks(product), [3, 3, 3, 3]);
-      await unlinkProductFromSupplierItem(strapi, { product: product.documentId, supplierItem: (await itemOf(storm, "s3")).documentId });
-      const unlinked = await run(kalyanchik);
       assert.deepEqual(
-        unlinked.apply.changes.filter((change) => change.productDocumentId === product.documentId).map((change) => [change.field, change.to, change.reason]),
+        disabled.apply.changes.filter((change) => change.productDocumentId === product.documentId).map((change) => [change.field, change.to, change.reason]),
         [["numberOf", 0, "supplier-out-of-stock"]],
-        "without the Storm link Kalyanchik decides alone"
+        "a disabled Storm is left out, so Kalyanchik decides alone"
       );
+      assert.equal(disabled.apply.warnings.filter((entry) => entry.productDocumentId === product.documentId).length, 0);
+      assert.deepEqual(await stocks(product), [0, 0, 0, 0]);
       await strapi.documents(SUPPLIER_UID).update({ documentId: storm.documentId, data: { enabled: true } });
+      await run(storm);
+    });
+
+    test("a supplier in report mode does not decide for an apply supplier and only reports", async () => {
+      const product = await fixtures.createProduct({ name: "Report storm", ruName: "Отчет", stock: 4, price: 2000 });
+      site.product("k4", { price: 2000, inStock: false });
+      site.product("s4", { price: 2100, inStock: true });
+      site.listing("kal/", ["k1", "k2", "k3", "k4"]);
+      site.listing("storm/", ["s1", "s2", "s3", "s4"]);
+      await run(kalyanchik);
+      await run(storm);
+      await linkTo(product, kalyanchik, "k4");
+      await linkTo(product, storm, "s4");
+      await strapi.documents(SUPPLIER_UID).update({ documentId: storm.documentId, data: { mode: "report" } });
+      try {
+        const kalRun = await run(kalyanchik);
+        const mine = kalRun.apply.changes.filter((change) => change.productDocumentId === product.documentId);
+        assert.deepEqual(mine.map((change) => [change.field, change.to, change.reason, change.status]), [["numberOf", 0, "supplier-out-of-stock", "applied"]]);
+        assert.deepEqual(kalRun.apply.warnings.filter((entry) => entry.productDocumentId === product.documentId), []);
+        const unused = kalRun.apply.unusedSuppliers.find((entry) => entry.supplierDocumentId === storm.documentId);
+        assert.deepEqual([unused.reason, unused.products], ["supplier-report-mode", kalRun.apply.multiSupplierProducts]);
+        assert.match(formatRunReport(kalRun).join("\n"), /Не враховано \(1\):\n• Storm Hookah: постачальник у режимі звіту, його дані не враховано для \d+ прив'язаних товарів/);
+        assert.deepEqual(await stocks(product), [0, 0, 0, 0]);
+
+        const stormRun = await run(storm);
+        assert.equal(stormRun.mode, "report");
+        const would = stormRun.apply.changes.filter((change) => change.productDocumentId === product.documentId);
+        assert.deepEqual(
+          would.map((change) => [change.field, change.to, change.status]),
+          [
+            ["price", 2100, "planned"],
+            ["numberOf", 10, "planned"],
+          ],
+          "its own run reports what it would do with both suppliers' data"
+        );
+        assert.deepEqual(await stocks(product), [0, 0, 0, 0]);
+      } finally {
+        await strapi.documents(SUPPLIER_UID).update({ documentId: storm.documentId, data: { mode: "apply" } });
+      }
+    });
+
+    test("a supplier whose items are whole models takes no colour and its links decide as the model", async () => {
+      const product = await fixtures.createProduct({ name: "Storm red", ruName: "Шторм красный", stock: 0, price: 2100 });
+      site.product("s5", { price: 2100, inStock: true });
+      site.listing("storm/", ["s1", "s2", "s3", "s4", "s5"]);
+      await run(storm);
+      const item = await itemOf(storm, "s5");
+      kalyanchikAdapter.hasOptions = false;
+      try {
+        await assert.rejects(
+          linkProductToSupplierItem(strapi, { product: product.documentId, supplierItem: item.documentId, supplierOption: "Red" }),
+          /lists every colour as a separate item, so its links take no supplierOption/
+        );
+        await assert.rejects(
+          strapi.documents(SUPPLIER_LINK_UID).create({ data: { product: product.documentId, supplierItem: item.documentId, supplierOption: "Red" } }),
+          /lists every colour as a separate item/
+        );
+        await linkProductToSupplierItem(strapi, { product: product.documentId, supplierItem: item.documentId });
+        await strapi.db.query(SUPPLIER_LINK_UID).updateMany({ where: { product: product.documentId }, data: { supplierOption: "Red" } });
+        const result = await run(storm);
+        const mine = result.apply.changes.filter((change) => change.productDocumentId === product.documentId);
+        assert.deepEqual(mine.map((change) => [change.field, change.to, change.reason, change.option]), [["numberOf", 10, "supplier-in-stock", null]], "the stored colour is ignored");
+        assert.deepEqual(result.apply.warnings.filter((entry) => entry.productDocumentId === product.documentId), []);
+      } finally {
+        kalyanchikAdapter.hasOptions = true;
+      }
     });
   });
 });

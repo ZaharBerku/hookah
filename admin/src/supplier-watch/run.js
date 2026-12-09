@@ -11,6 +11,7 @@ const {
   productNames,
   safetyBlock,
 } = require("./apply");
+const { clearLinkProblems, pendingLinkProblems } = require("./migrate-links");
 const { refreshStorefrontCoalesced } = require("../storefront/refresh");
 const { sendRunReport } = require("./telegram");
 
@@ -41,6 +42,7 @@ const emptyApply = (maxChangeShare = null, minChangeFloor = null) => ({
   warnings: [],
   heldBack: [],
   excluded: [],
+  unusedSuppliers: [],
 });
 
 const skippedRun = ({ supplier, documentId, mode, requestedMode, startedAt, now, code }) => ({
@@ -100,6 +102,7 @@ const evaluate = async ({ strapi, supplier, mode, crawl, refresh, now }) => {
   const okWatches = new Set(crawl.watches.filter((watch) => watch.status === "ok").map((watch) => watch.watch.documentId));
   const plan = planChanges({ workList, watchDocumentIds: okWatches });
   apply.heldBack = plan.heldBack;
+  apply.unusedSuppliers = plan.unusedSuppliers;
   apply.excluded = workList.excluded;
   apply.linkedProducts = workList.linkedProducts;
   apply.multiSupplierProducts = workList.products.filter(
@@ -259,9 +262,31 @@ const runSupplier = async ({
   return outcome.locked ? outcome.value : skip("already-running");
 };
 
+const linkProblems = async (strapi) => {
+  try {
+    const problems = await pendingLinkProblems(strapi);
+    if (problems.length === 0) return [];
+    const names = await productNames(strapi, problems.map((problem) => problem.product));
+    return problems.map((problem) => ({ ...problem, productName: names.get(problem.product)?.name ?? null }));
+  } catch (error) {
+    strapi.log.warn(`Supplier watch: the supplier link migration problems were not read: ${errorMessage(error)}`);
+    return [];
+  }
+};
+
+// The products the links migration could not link are named in the next report that reaches Telegram.
 const runAndReport = async ({ strapi, supplier, mode = null, watchDocumentIds = null, scheduled = false, deps = {} }) => {
   const result = await runSupplier({ strapi, supplier, mode, watchDocumentIds, scheduled, deps });
+  const problems = await linkProblems(strapi);
+  if (problems.length > 0) result.linkMigrationProblems = problems;
   const telegram = await (deps.sendReport ?? sendRunReport)({ strapi, result });
+  if (problems.length > 0 && telegram?.sent) {
+    try {
+      await clearLinkProblems(strapi, problems);
+    } catch (error) {
+      strapi.log.warn(`Supplier watch: the reported link migration problems were not cleared: ${errorMessage(error)}`);
+    }
+  }
   return { result, telegram };
 };
 

@@ -36,10 +36,26 @@ const minChangeFloorOf = (supplier) => {
 const allowedChanges = ({ linkedProducts, maxChangeShare, minChangeFloor }) =>
   Math.max(Math.ceil(maxChangeShare * linkedProducts - 1e-9), minChangeFloor);
 
+// A link of another supplier that is disabled or only reports is left out of the decision, as if absent.
 const planEntry = (entry, context, okWatches) => {
-  const links = entry.links.map((link) => classifyLink(link, context, okWatches));
+  const classified = entry.links.map((link) => classifyLink(link, context, okWatches));
+  const links = classified.filter((link) => !link.unused);
   const diff = diffProduct(entry, links);
-  return { links, changes: diff.changes.map((change) => ({ ...change, status: "planned" })), warnings: diff.warnings };
+  return {
+    links,
+    unused: classified.filter((link) => link.unused),
+    changes: diff.changes.map((change) => ({ ...change, status: "planned" })),
+    warnings: diff.warnings,
+  };
+};
+
+const noteUnused = (unused, documentId, links) => {
+  for (const link of links) {
+    const key = link.supplier.documentId;
+    const known = unused.get(key) ?? { supplierDocumentId: key, supplierName: link.supplier.name, reason: link.unused, products: new Set() };
+    known.products.add(documentId);
+    unused.set(key, known);
+  }
 };
 
 // An own link outside the watches that succeeded is held back: stale for the diff and listed in the report.
@@ -47,9 +63,11 @@ const planChanges = ({ workList, watchDocumentIds }) => {
   const changes = [];
   const warnings = [...(workList.warnings ?? [])];
   const heldBack = new Map();
+  const unused = new Map();
   const snapshots = new Map();
   for (const entry of workList.products) {
     const planned = planEntry(entry, workList.context, watchDocumentIds);
+    noteUnused(unused, entry.documentId, planned.unused);
     for (const link of planned.links) {
       if (link.staleReason !== "held-back" || heldBack.has(link.item.documentId)) continue;
       heldBack.set(link.item.documentId, { supplierItemDocumentId: link.item.documentId, name: link.item.name, watchDocumentId: link.item.watchDocumentId });
@@ -58,7 +76,8 @@ const planChanges = ({ workList, watchDocumentIds }) => {
     changes.push(...planned.changes);
     snapshots.set(entry.documentId, entry.rows);
   }
-  return { changes, warnings, heldBack: [...heldBack.values()], snapshots, context: workList.context, watchDocumentIds };
+  const unusedSuppliers = [...unused.values()].map(({ products, ...supplier }) => ({ ...supplier, products: products.size }));
+  return { changes, warnings, heldBack: [...heldBack.values()], unusedSuppliers, snapshots, context: workList.context, watchDocumentIds };
 };
 
 const productNames = async (strapi, documentIds) => {

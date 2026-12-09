@@ -2,6 +2,7 @@
 
 const { SUPPLIER_ITEM_UID, SUPPLIER_UID } = require("./content-types");
 const { LinkRefusal, linkProductToSupplierItem, unlinkProductFromSupplierItem } = require("./link");
+const { PRODUCT_UID, UPDATE, canUpdateProductDocument } = require("./permissions");
 const { formatRunReport } = require("./report");
 const { runAndReport } = require("./run");
 const { registerMcpTool } = require("../storefront/mcp-tool");
@@ -9,8 +10,6 @@ const { registerMcpTool } = require("../storefront/mcp-tool");
 const RUN_TOOL = "supplier_watch_run";
 const LINK_TOOL = "supplier_watch_link";
 const UNLINK_TOOL = "supplier_watch_unlink";
-const PRODUCT_UID = "api::product.product";
-const UPDATE = "plugin::content-manager.explorer.update";
 
 const MCP_LIST_CAP = 50;
 
@@ -33,21 +32,6 @@ const capLists = (result, cap = MCP_LIST_CAP) => {
 
 const allows = (context, subject) =>
   typeof context?.userAbility?.can === "function" && context.userAbility.can(UPDATE, subject) === true;
-
-// Checks every locale's draft the way the Content Manager does, so role conditions and locale limits apply.
-const canUpdateProductDocument = async (strapi, userAbility, documentId) => {
-  const contentManager = strapi.plugin("content-manager");
-  const checker = contentManager.service("permission-checker").create({ userAbility, model: PRODUCT_UID });
-  if (checker.cannot.update()) return false;
-  const rows = await strapi.db.query(PRODUCT_UID).findMany({ select: ["locale"], where: { documentId } });
-  for (const locale of new Set(rows.map((row) => row.locale))) {
-    const permissionQuery = await checker.sanitizedQuery.update({ locale });
-    const populate = await contentManager.service("populate-builder")(PRODUCT_UID).populateFromQuery(permissionQuery).build();
-    const version = await contentManager.service("document-manager").findOne(documentId, PRODUCT_UID, { populate, locale, status: "draft" });
-    if (!version || checker.cannot.update(version)) return false;
-  }
-  return true;
-};
 
 const failure = (message) => ({
   content: [{ type: "text", text: message }],
@@ -136,7 +120,7 @@ const buildLinkTool = (z) => ({
   name: LINK_TOOL,
   title: "Link product to supplier item",
   description:
-    "Adds a link from a product (every locale, draft and published, nothing is published) to one supplier item, or updates the colour of that link, so the supplier watch keeps its price and stock in sync. A product may be linked to items of several suppliers; links to other items are kept. Stock is 10 while any linked item with fresh data is in stock and 0 only when every linked item has fresh data and none is; the price follows the in-stock item of the supplier with the lowest priority number. supplierOption names the supplier's colour of this variant (as that supplier writes it); leave it out for products without colours. A colour the item does not list right now is still linked, with a warning naming the colours it lists. A supplier item in state new becomes linked. To remove a link use supplier_watch_unlink. Needs the update permission on supplier items and on this product in every locale it has.",
+    "Adds a link from a product (every locale, draft and published, nothing is published) to one supplier item, or updates the colour of that link, so the supplier watch keeps its price and stock in sync. A product may be linked to items of several suppliers; links to other items are kept. Only suppliers that are enabled and in apply mode decide: stock is 10 while any of their linked items with fresh data is in stock and 0 only when every one has fresh data and none is; the price is the RRP of the in-stock item of the supplier with the lowest priority number, or, while none is in stock, of the best-ranked item that is not gone. supplierOption names the supplier's colour of this variant (as that supplier writes it); leave it out for products without colours and for suppliers that list every colour as a separate item (refused there). A colour the item does not list right now is still linked, with a warning naming the colours it lists. A supplier item in state new becomes linked. To remove a link use supplier_watch_unlink. Needs the update permission on supplier items and on this product in every locale it has.",
   auth: { policies: [{ action: UPDATE, subject: PRODUCT_UID }] },
   resolveInputSchema: () =>
     z.object({

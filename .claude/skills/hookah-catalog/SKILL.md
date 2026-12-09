@@ -106,19 +106,24 @@ The supplier watch (see `admin/README.md`) records supplier products it has not 
 2. Import them as drafts with the usual workflow (section B: photos, colours, `descriptionMarkdown`, spec,
    `import_products.py` without `--publish`). Do not publish; the owner reviews and publishes.
 3. For every created product call `supplier_watch_link` with `product` (its documentId) and `supplierItem`
-   (the item's documentId); for a colour variant also pass `supplierOption`, the colour exactly as the item's
-   `options` writes it. A colour the item does not list is still linked, but the tool returns a warning with
+   (the item's documentId); for a colour variant of a supplier whose items list colours as options
+   (Kalyanchik) also pass `supplierOption`, the colour exactly as the item's `options` writes it. Storm
+   Hookah lists every colour as a separate item: link the item of that colour and pass no `supplierOption`
+   (the tool refuses one). A colour the item does not list is still linked, but the tool returns a warning with
    the listed colours: fix a typo at once, since an unlisted colour counts as out of stock. One call links
    every locale, draft and published, and publishes nothing. The product fields `supplierItem` and
    `supplierOption` are the old links, read-only and ignored; links live in `supplier-link`
    (`list_supplier-link` to read them).
    - A model sold by several suppliers (for example Kalyanchik and Storm Hookah) gets one
      `supplier_watch_link` call per supplier item; each call adds or updates that one link and keeps the
-     others. Pass each supplier's own colour name. Before linking, check the item really is the same model
-     and colour.
-   - Our stock is 10 while any linked supplier has it (by fresh data) and 0 only when every linked supplier
-     has fresh data and none has it; the price follows the in-stock supplier with the lowest `priority`
-     number (`update_supplier` to set it; Kalyanchik 1 keeps it the main source).
+     others. Pass the colour name only where that supplier has colour options. Before linking, check the
+     item really is the same model and colour.
+   - Only suppliers that are enabled and in `apply` mode decide: our stock is 10 while any of them has it
+     (by fresh data) and 0 only when all of them have fresh data and none has it. The price is the RRP of
+     the in-stock supplier with the lowest `priority` number (`update_supplier` to set it; Kalyanchik 1 keeps
+     it the main source); while nobody has it, the RRP of the best-ranked supplier that still lists it. A
+     supplier in `report` mode (a new one on trial) changes nothing for products linked to an `apply`
+     supplier.
    - To remove one link call `supplier_watch_unlink` with `product` and `supplierItem`; other links stay. A
      product with no link left is not touched by the watch.
 4. Set the item to `drafted` with `update_supplier-item` (`data: { state: "drafted" }`). An item you decide

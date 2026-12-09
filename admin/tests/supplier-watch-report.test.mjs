@@ -269,17 +269,47 @@ describe("supplier watch report", () => {
     assert.match(formatRunReport(report("apply", "skipped")).join("\n"), /• Zeroed — наявність наших товарів не обнулено, див\. попередження/);
   });
 
-  test("partly linked products and items whose page this run did not read are explained", () => {
+  test("a supplier left out of the decision is listed once without breaking a quiet report", () => {
+    const unusedSuppliers = [
+      { supplierDocumentId: "s2", supplierName: "Storm Hookah", reason: "supplier-report-mode", products: 3 },
+      { supplierDocumentId: "s3", supplierName: "Old", reason: "supplier-disabled", products: 1 },
+    ];
+    assert.deepEqual(formatRunReport(result({ apply: { ...result().apply, unusedSuppliers } })), ["Kalyanchik: змін немає, переглянуто 24 товарів постачальника."]);
+    const text = formatRunReport(
+      result({ apply: { ...result().apply, unusedSuppliers, warnings: [{ productName: "Aroma", code: "price-missing", supplierName: "Kalyanchik" }] } })
+    ).join("\n");
+    assert.match(text, /• Aroma: у Kalyanchik товар є в наявності, але без ціни, тож ціну не змінено/);
+    assert.match(
+      text,
+      /Не враховано \(2\):\n• Storm Hookah: постачальник у режимі звіту, його дані не враховано для 3 прив'язаних товарів\n• Old: постачальника вимкнено, його дані не враховано для 1 прив'язаних товарів/
+    );
+  });
+
+  test("products the links migration could not link are named", () => {
+    const text = formatRunReport(
+      result({
+        linkMigrationProblems: [
+          { product: "p1", productName: "Aroma", code: "different-items" },
+          { product: "p2", productName: null, code: "migration-error", message: "deadlock" },
+        ],
+      })
+    ).join("\n");
+    assert.match(text, /Прив'язки, які не вдалося перенести \(2\):/);
+    assert.match(text, /• Aroma: не вдалося перенести прив'язку до постачальника \(версії товару .* прив'язані до різних товарів постачальника\) — прив'яжіть вручну через supplier_watch_link/);
+    assert.match(text, /• p2: не вдалося перенести прив'язку до постачальника \(помилка: deadlock\)/);
+  });
+
+  test("broken links and items whose page this run did not read are explained", () => {
     const text = formatRunReport(
       result({
         apply: {
           ...result().apply,
-          warnings: [{ productDocumentId: "p6", productName: "Кальян Half", code: "partially-linked", option: null }],
+          warnings: [{ productDocumentId: "p6", productName: "Кальян Half", code: "broken-link", option: null }],
           excluded: [{ documentId: "i5", externalId: "5", name: "Кальян Late", url: "https://opt.example/5/", watchDocumentId: "w1", reason: "page-not-read-this-run" }],
         },
       })
     ).join("\n");
-    assert.match(text, /• Кальян Half: одна з прив'язок товару вказує на видалений товар постачальника чи постачальника, тож наявність не обнулюється; видаліть цю прив'язку/);
+    assert.match(text, /• Кальян Half: одна з прив'язок товару вказує на товар постачальника чи постачальника, якого вже немає в базі, тож наявність не обнулюється; видаліть цю прив'язку/);
     assert.match(text, /• Кальян Late: дані постачальника цього разу не оновлено .* перевірю наступного обходу — https:\/\/opt\.example\/5\//);
   });
 

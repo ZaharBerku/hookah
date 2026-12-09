@@ -1,5 +1,6 @@
 "use strict";
 
+const { adapterHasOptions } = require("./adapters");
 const { SUPPLIER_LINK_UID } = require("./content-types");
 
 const PRODUCT_UID = "api::product.product";
@@ -19,7 +20,18 @@ const ITEM_FIELDS = [
   "lastPageAt",
   "lastPageError",
 ];
-const SUPPLIER_FIELDS = ["id", "documentId", "name", "priority", "enabled", "intervalDays", "lastFullRunAt", "lastFullRunStatus"];
+const SUPPLIER_FIELDS = [
+  "id",
+  "documentId",
+  "name",
+  "priority",
+  "enabled",
+  "mode",
+  "adapter",
+  "intervalDays",
+  "lastFullRunAt",
+  "lastFullRunStatus",
+];
 
 const chunks = (values) => {
   const result = [];
@@ -30,6 +42,9 @@ const chunks = (values) => {
 const linkKeyOf = (productDocumentId, itemDocumentId) => `${productDocumentId}:${itemDocumentId}`;
 
 const cleanOption = (value) => (typeof value === "string" && value.trim() !== "" ? value.trim() : null);
+
+const optionRefusal = (supplierName) =>
+  `${supplierName || "This supplier"} lists every colour as a separate item, so its links take no supplierOption; link the item of that colour without one`;
 
 const itemFields = (row) => ({
   id: row.id,
@@ -53,18 +68,24 @@ const supplierFields = (row) => ({
   name: row.name ?? null,
   priority: row.priority ?? null,
   enabled: row.enabled === true,
+  mode: row.mode ?? null,
+  hasOptions: adapterHasOptions(row.adapter),
   intervalDays: row.intervalDays ?? null,
   lastFullRunAt: row.lastFullRunAt ?? null,
   lastFullRunStatus: row.lastFullRunStatus ?? null,
 });
 
-const toLink = (row) => ({
-  documentId: row.documentId,
-  productDocumentId: row.product,
-  option: cleanOption(row.supplierOption),
-  item: row.supplierItem ? itemFields(row.supplierItem) : null,
-  supplier: row.supplierItem?.supplier ? supplierFields(row.supplierItem.supplier) : null,
-});
+// The colour of a link to a supplier whose items are whole models is ignored.
+const toLink = (row) => {
+  const supplier = row.supplierItem?.supplier ? supplierFields(row.supplierItem.supplier) : null;
+  return {
+    documentId: row.documentId,
+    productDocumentId: row.product,
+    option: supplier?.hasOptions === false ? null : cleanOption(row.supplierOption),
+    item: row.supplierItem ? itemFields(row.supplierItem) : null,
+    supplier,
+  };
+};
 
 const LINK_POPULATE = {
   supplierItem: {
@@ -159,6 +180,7 @@ const productLinksSummary = async (strapi, productDocumentId) =>
 module.exports = {
   cleanOption,
   linkKeyOf,
+  optionRefusal,
   loadDocumentRows,
   loadLinks,
   loadProductEntries,

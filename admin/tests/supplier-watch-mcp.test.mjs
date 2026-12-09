@@ -47,6 +47,7 @@ describe("supplier watch MCP tools", { skip: SKIP_REASON }, () => {
   let supplierOnlyToken;
   let productOnlyToken;
   let ukOnlyToken;
+  let linkOnlyToken;
 
   const mcp = async (method, params, token) => {
     const response = await fetch(`${app.url}/mcp`, {
@@ -113,6 +114,7 @@ describe("supplier watch MCP tools", { skip: SKIP_REASON }, () => {
     fullToken = await tokenFor([...SUPPLIER_WATCH_UIDS, PRODUCT_UID], owner);
     supplierOnlyToken = await tokenFor([SUPPLIER_UID], owner);
     productOnlyToken = await tokenFor([PRODUCT_UID], owner);
+    linkOnlyToken = await tokenFor([SUPPLIER_LINK_UID, SUPPLIER_ITEM_UID], owner);
     ukOnlyToken = await tokenFor([...SUPPLIER_WATCH_UIDS, PRODUCT_UID], owner, (permission) =>
       permission.subject === PRODUCT_UID && permission.action.endsWith(".update")
         ? { ...permission, properties: { ...permission.properties, locales: ["uk"] } }
@@ -247,11 +249,11 @@ describe("supplier watch MCP tools", { skip: SKIP_REASON }, () => {
     ]);
 
     const after = await rows(product);
-    assert.deepEqual(after.map((row) => row.supplier_option), [null, null, null, null], "the legacy field is not written");
+    assert.deepEqual(after.map((row) => row.supplier_option), ["Синій", "Синій", "Синій", "Синій"], "the legacy field mirrors the best-ranked link");
     assert.deepEqual(
-      after.map((row) => [row.id, row.locale, Boolean(row.published_at), row.name, new Date(row.updated_at).getTime()]),
-      before.map((row) => [row.id, row.locale, Boolean(row.published_at), row.name, new Date(row.updated_at).getTime()]),
-      "no product row is written or published"
+      after.map((row) => [row.id, row.locale, Boolean(row.published_at), row.name]),
+      before.map((row) => [row.id, row.locale, Boolean(row.published_at), row.name]),
+      "no product row is renamed, published or unpublished"
     );
 
     const unlinked = await callTool("supplier_watch_unlink", { product: product.documentId, supplierItem: item.documentId });
@@ -352,5 +354,27 @@ describe("supplier watch MCP tools", { skip: SKIP_REASON }, () => {
     assert.equal(enabled.isError, true, "a supplier already in apply mode cannot be switched on without the product right");
     assert.match(JSON.stringify(enabled), /needs the update permission on products/);
     assert.equal((await strapi.db.query(SUPPLIER_UID).findOne({ where: { documentId: supplier.documentId } })).enabled, false);
+  });
+
+  test("creating or editing a supplier link directly needs the update permission on its product in every locale", async () => {
+    const supplier = await strapi.documents(SUPPLIER_UID).create({ data: { name: "Mcp generic link" } });
+    const item = await strapi.documents(SUPPLIER_ITEM_UID).create({ data: { supplier: supplier.documentId, externalId: "g1" } });
+    const product = await fixtures.createProduct({ name: "Generic link", ruName: "Прямая связь" });
+
+    for (const token of [linkOnlyToken, ukOnlyToken]) {
+      const refused = await callTool("create_supplier-link", { data: { product: product.documentId, supplierItem: item.documentId } }, token);
+      assert.equal(refused.isError, true, JSON.stringify(refused));
+      assert.match(JSON.stringify(refused), /needs the update permission on that product in every locale/);
+    }
+    assert.deepEqual(await linkedItems(product), []);
+
+    const created = await callTool("create_supplier-link", { data: { product: product.documentId, supplierItem: item.documentId } });
+    assert.equal(created.isError, undefined, JSON.stringify(created));
+    assert.deepEqual(await linkedItems(product), [[item.documentId, null]]);
+
+    const [link] = await strapi.db.query(SUPPLIER_LINK_UID).findMany({ where: { product: product.documentId } });
+    const edited = await callTool("update_supplier-link", { documentId: link.documentId, data: { supplierOption: "Red" } }, linkOnlyToken);
+    assert.equal(edited.isError, true, JSON.stringify(edited));
+    assert.deepEqual(await linkedItems(product), [[item.documentId, null]]);
   });
 });

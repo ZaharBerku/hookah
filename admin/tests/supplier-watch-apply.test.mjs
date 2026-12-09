@@ -578,9 +578,9 @@ describe("supplier watch apply on Strapi", { skip: SKIP_REASON }, () => {
     assert.deepEqual(result.apply.changes, []);
     assert.deepEqual(
       result.apply.warnings.map((warning) => [warning.code, warning.productDocumentId, warning.productName]),
-      [["partially-linked", product.documentId, product.name]]
+      [["broken-link", product.documentId, product.name]]
     );
-    assert.match(formatRunReport(result).join("\n"), new RegExp(`• ${product.name}: одна з прив'язок товару вказує на видалений товар постачальника`));
+    assert.match(formatRunReport(result).join("\n"), new RegExp(`• ${product.name}: одна з прив'язок товару вказує на товар постачальника чи постачальника, якого вже немає в базі`));
     assert.deepEqual(await stocks(product), [
       [2, 2],
       [2, 2],
@@ -760,9 +760,11 @@ describe("supplier watch apply on Strapi", { skip: SKIP_REASON }, () => {
       result.apply.changes.map((change) => [change.productDocumentId, change.field, change.from, change.to, change.reason, change.status]),
       [
         [red.documentId, "price", 3200, 3400, "price-changed", "applied"],
+        [blue.documentId, "price", 3200, 3400, "price-changed", "applied"],
         [blue.documentId, "numberOf", 3, 0, "option-not-listed", "applied"],
+        [green.documentId, "price", 3200, 3400, "price-changed", "applied"],
       ],
-      "a colour that is not in stock keeps its price"
+      "every colour of the model follows the model price, sold out or not"
     );
     assert.deepEqual(await stocks(red), [
       [10, 10],
@@ -776,8 +778,7 @@ describe("supplier watch apply on Strapi", { skip: SKIP_REASON }, () => {
       [0, 0],
       [0, 0],
     ]);
-    assert.deepEqual(await prices(red), [3400, 3400, 3400, 3400]);
-    for (const product of [blue, green]) assert.deepEqual(await prices(product), [3200, 3200, 3200, 3200]);
+    for (const product of [red, blue, green]) assert.deepEqual(await prices(product), [3400, 3400, 3400, 3400]);
     assert.match(formatRunReport(result).join("\n"), new RegExp(`${blue.name} \\(Синій\\): 3 → 0 шт\\., кольору немає в постачальника`));
   });
 

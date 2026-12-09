@@ -1,8 +1,9 @@
 "use strict";
 
+const { adapterHasOptions } = require("./adapters");
 const { SUPPLIER_ITEM_UID, SUPPLIER_LINK_UID } = require("./content-types");
 const { optionKey } = require("./diff");
-const { linkKeyOf, productLinksSummary } = require("./links");
+const { linkKeyOf, optionRefusal, productLinksSummary } = require("./links");
 
 const PRODUCT_UID = "api::product.product";
 
@@ -42,7 +43,7 @@ const findItem = async (strapi, documentId) => {
   const item = await strapi.db.query(SUPPLIER_ITEM_UID).findOne({
     select: ["id", "documentId", "state", "name", "options"],
     where: { documentId },
-    populate: { supplier: { select: ["documentId", "name"] } },
+    populate: { supplier: { select: ["documentId", "name", "adapter"] } },
   });
   if (!item) throw new LinkRefusal(`Supplier item ${documentId} not found`);
   return item;
@@ -63,6 +64,7 @@ const linkProductToSupplierItem = (strapi, { product, supplierItem, supplierOpti
     const rows = await strapi.db.query(PRODUCT_UID).count({ where: { documentId: product } });
     if (rows === 0) throw new LinkRefusal(`Product ${product} not found`);
     const item = await findItem(strapi, supplierItem);
+    if (option !== null && item.supplier && !adapterHasOptions(item.supplier.adapter)) throw new LinkRefusal(optionRefusal(item.supplier.name));
     const existing = await findLink(strapi, product, item);
     if (existing) {
       await strapi.documents(SUPPLIER_LINK_UID).update({ documentId: existing.documentId, data: { supplierOption: option } });

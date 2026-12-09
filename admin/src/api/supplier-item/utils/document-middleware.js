@@ -67,4 +67,19 @@ const supplierItemUniqueMiddleware = (strapi) => async (context, next) => {
   }
 };
 
-module.exports = { supplierItemUniqueMiddleware };
+const IGNORED_BY = new Set(["rule", "person"]);
+
+/**
+ * `ignoredBy` follows the state written: an `ignored` state without an explicit `rule` or `person` is a
+ * person's decision (the crawl always names itself), any other state clears it.
+ */
+const supplierItemIgnoredByMiddleware = () => async (context, next) => {
+  if (context.uid !== SUPPLIER_ITEM_UID || !ACTIONS.has(context.action)) return next();
+  const data = context.params?.data;
+  if (!data || data.state === undefined) return next();
+  const ignoredBy = data.state === "ignored" ? (IGNORED_BY.has(data.ignoredBy) ? data.ignoredBy : "person") : null;
+  context.params.data = { ...data, ignoredBy };
+  return next();
+};
+
+module.exports = { supplierItemIgnoredByMiddleware, supplierItemUniqueMiddleware };

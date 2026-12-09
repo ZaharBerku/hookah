@@ -44,11 +44,29 @@ const itemFields = (row) => ({
   lastSeenAt: row.lastSeenAt ?? null,
 });
 
-// Items whose data the apply step may act on: linked, drafted or gone items with at least one linked
-// product row, minus those whose last product page load failed.
-const loadSupplierWorkList = async ({ strapi, supplier }) => {
+const toTime = (value) => {
+  const time = value instanceof Date ? value.getTime() : Date.parse(value);
+  return Number.isFinite(time) ? time : null;
+};
+
+const exclusionOf = (row, runTime) => {
+  if (row.state === "gone") return null;
+  const seenAt = toTime(row.lastSeenAt);
+  if (seenAt === null || seenAt < runTime) return { reason: "not-seen-this-run" };
+  if (row.lastPageError) return { reason: "page-error", lastPageError: row.lastPageError };
+  return null;
+};
+
+/**
+ * Items whose data the apply step may act on: linked, drafted or gone items with at least one linked
+ * product row. A linked or drafted item counts only when the crawl that started at `runAt` saw it and
+ * read its page; a gone item always counts, since its diff does not read the item's data.
+ */
+const loadSupplierWorkList = async ({ strapi, supplier, runAt }) => {
   const documentId = typeof supplier === "string" ? supplier : supplier?.documentId;
   if (!documentId) throw new Error("loadSupplierWorkList needs a supplier documentId");
+  const runTime = toTime(runAt);
+  if (runTime === null) throw new Error("loadSupplierWorkList needs the start time of the crawl");
   const rows = await strapi.db.query(SUPPLIER_ITEM_UID).findMany({
     where: { supplier: { documentId }, state: { $in: WORK_STATES } },
     populate: { watch: { select: ["documentId"] } },
@@ -60,8 +78,9 @@ const loadSupplierWorkList = async ({ strapi, supplier }) => {
   for (const row of rows) {
     const linked = products.get(row.id) ?? [];
     if (linked.length === 0) continue;
-    if (row.lastPageError) {
-      excluded.push({ ...itemFields(row), reason: "page-error", lastPageError: row.lastPageError });
+    const exclusion = exclusionOf(row, runTime);
+    if (exclusion) {
+      excluded.push({ ...itemFields(row), ...exclusion });
       continue;
     }
     items.push({ item: itemFields(row), products: linked });

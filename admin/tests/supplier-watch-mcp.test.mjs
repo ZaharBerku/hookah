@@ -8,6 +8,36 @@ import { SKIP_REASON, startStrapi } from "./support/strapi.mjs";
 
 const require = createRequire(import.meta.url);
 const { SUPPLIER_ITEM_UID, SUPPLIER_UID, SUPPLIER_WATCH_UIDS } = require("../src/supplier-watch/content-types.js");
+const { MCP_LIST_CAP, capLists } = require("../src/supplier-watch/mcp-tools.js");
+
+describe("supplier watch MCP run output", () => {
+  test("every list is cut to the cap and the cut is counted", () => {
+    const items = (count) => Array.from({ length: count }, (_, index) => ({ externalId: String(index), options: [{ name: "x" }] }));
+    const result = {
+      status: "ok",
+      startedAt: "2026-12-09T03:00:00.000Z",
+      crawl: { bannedListings: [], watches: [{ watch: { documentId: "w1" }, newItems: items(320), goneItems: items(3), errors: items(51) }] },
+      apply: { changes: items(MCP_LIST_CAP), warnings: items(75), heldBack: [], excluded: items(200) },
+      telegram: { sent: true },
+    };
+    const capped = capLists(result);
+    assert.equal(MCP_LIST_CAP, 50);
+    assert.equal(capped.crawl.watches[0].newItems.length, 50);
+    assert.equal(capped.crawl.watches[0].goneItems.length, 3);
+    assert.equal(capped.apply.changes.length, 50);
+    assert.deepEqual(capped.truncated, {
+      "crawl.watches.0.newItems": 270,
+      "crawl.watches.0.errors": 1,
+      "apply.warnings": 25,
+      "apply.excluded": 150,
+    });
+    assert.equal(capped.listCap, 50);
+    assert.equal(capped.status, "ok");
+    assert.deepEqual(capped.telegram, { sent: true });
+    assert.equal(result.crawl.watches[0].newItems.length, 320, "the run result itself is not changed");
+    assert.ok(JSON.stringify(capped).length < 20_000);
+  });
+});
 
 describe("supplier watch MCP tools", { skip: SKIP_REASON }, () => {
   let app;
@@ -147,6 +177,8 @@ describe("supplier watch MCP tools", { skip: SKIP_REASON }, () => {
     assert.equal(result.structuredContent.status, "skipped");
     assert.equal(result.structuredContent.reason.code, "no-watches");
     assert.deepEqual(result.structuredContent.telegram, { sent: false, reason: "not-configured", messages: 0 });
+    assert.equal(result.structuredContent.listCap, 50);
+    assert.deepEqual(result.structuredContent.truncated, {});
     assert.match(result.content[0].text, /Обхід пропущено: немає увімкнених правил/);
     assert.equal((await strapi.db.query(SUPPLIER_UID).findOne({ where: { documentId: supplier.documentId } })).lastRunStatus, "skipped");
 

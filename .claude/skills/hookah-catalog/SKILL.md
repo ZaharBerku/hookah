@@ -108,7 +108,7 @@ The supplier watch (see `admin/README.md`) records supplier products it has not 
    (the item's documentId); for a colour variant also pass `supplierOption`, the colour exactly as the item's
    `options` writes it. `update_product` cannot write these fields.
 4. Set the item to `drafted` with `update_supplier-item` (`data: { state: "drafted" }`). An item you decide
-   not to import goes to `ignored` instead.
+   not to import goes to `ignored` instead; the watch then keeps it ignored (`ignoredBy: person`).
 
 ## Naming and fields
 

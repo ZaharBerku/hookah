@@ -10,7 +10,10 @@ const REASON_TEXT = {
   "already-running": () => "інший обхід цього постачальника ще триває",
   "max-change-share": (reason, result) => {
     const blocked = result.apply?.blocked ?? {};
-    return `змінилось би ${blocked.changedProducts} з ${blocked.linkedProducts} прив'язаних товарів, ліміт ${Math.round((blocked.maxChangeShare ?? 0) * 100)}%`;
+    const share = `${Math.round((blocked.maxChangeShare ?? 0) * 100)}%`;
+    const limit = blocked.allowedChanges ?? null;
+    const rule = limit === null ? share : `${limit} (${share}, але не менше ${blocked.minChangeFloor})`;
+    return `змінилось би ${blocked.changedProducts} з ${blocked.linkedProducts} прив'язаних товарів, ліміт ${rule}`;
   },
   "too-many-failed-watches": (reason, result) => {
     const blocked = result.apply?.blocked ?? {};
@@ -69,10 +72,25 @@ const statusLines = (result) => {
   return lines;
 };
 
+const shrinkText = (reason) => {
+  if (!Number.isInteger(reason.listed) || !Number.isInteger(reason.previous)) return null;
+  const now = reason.listed === 0 ? "лістинг порожній" : `у лістингу ${reason.listed} товарів`;
+  const when = reason.runsLeft === 1 ? "на наступному обході" : `у ${reason.runsLeft} наступних обходах поспіль`;
+  return `${now}, минулого разу було ${reason.previous}. Якщо стільки ж буде ${when}, це число стане новою базою; щоб прийняти його одразу, очистіть lastListedCount у правилі`;
+};
+
+const WATCH_REASON_TEXT = {
+  "listing-shrank": shrinkText,
+  "banned-url-invalid": (reason) => `заборонену категорію ${reason.url ?? ""} не вдалося розібрати, тож її товари неможливо відсіяти`,
+};
+
+const watchReasonText = (reason) =>
+  WATCH_REASON_TEXT[reason?.code]?.(reason) ?? reason?.message ?? reason?.code ?? "помилка";
+
 const watchLines = (result) =>
   watchesOf(result).map((watch) => {
     const title = watch.watch.title || watch.watch.listingUrl || watch.watch.documentId;
-    if (watch.status === "failed") return `• ${title}: не вдалося обійти — ${watch.reason?.message ?? watch.reason?.code ?? "помилка"}`;
+    if (watch.status === "failed") return `• ${title}: не вдалося обійти — ${watchReasonText(watch.reason)}`;
     const parts = [`у лістингу ${watch.counts.listed}`, `нових ${watch.newItems.length}`, `зникло ${watch.goneItems.length}`];
     if (watch.errors.length > 0) parts.push(`помилок ${watch.errors.length}`);
     return `• ${title}: ${parts.join(", ")}`;
@@ -107,6 +125,7 @@ const WARNING_TEXT = {
   "product-changed": () => "товар змінився під час обходу (замовлення чи редагування), перевірю наступного разу",
   "product-busy": () => "товар був зайнятий замовленням, перевірю наступного разу",
   "product-missing": () => "товару вже немає в каталозі",
+  "stock-rows-differ": () => "версії товару (мови, чернетка й опублікований) мають різну наявність, наявність не змінено",
 };
 
 const warningLines = (result) => {
@@ -115,16 +134,30 @@ const warningLines = (result) => {
     const text = WARNING_TEXT[warning.code]?.(warning) ?? warning.message ?? warning.code;
     lines.push(`• ${warning.productName || warning.itemName || warning.productDocumentId}: ${text}`);
   }
+  const excluded = result.apply?.excluded ?? [];
   const stale = new Map();
   for (const item of collect(result, "linkedItems")) if (item.stale) stale.set(item.documentId, item);
-  for (const item of result.apply?.excluded ?? []) if (!stale.has(item.documentId)) stale.set(item.documentId, item);
+  for (const item of excluded) if (item.reason === "page-error" && !stale.has(item.documentId)) stale.set(item.documentId, item);
   for (const item of stale.values()) {
     lines.push(`• ${item.name || item.externalId}: картку постачальника не вдалося відкрити, ціну й наявність не перевірено${item.url ? ` — ${item.url}` : ""}`);
   }
-  for (const listing of result.crawl?.bannedListings ?? []) {
-    if (listing.status === "failed") lines.push(`• заборонену категорію ${listing.url} не вдалося прочитати, правила під нею не обійдено`);
+  const okWatches = new Set(watchesOf(result).filter((watch) => watch.status === "ok").map((watch) => watch.watch.documentId));
+  const unseen = excluded.filter((item) => item.reason === "not-seen-this-run");
+  for (const item of unseen.filter((entry) => okWatches.has(entry.watchDocumentId))) {
+    lines.push(`• ${item.name || item.externalId}: цього разу немає в лістингу постачальника, ціну й наявність не змінено${item.url ? ` — ${item.url}` : ""}`);
   }
-  const heldBack = result.apply?.heldBack?.length ?? 0;
+  for (const listing of result.crawl?.bannedListings ?? []) {
+    if (listing.status !== "failed") continue;
+    if (listing.reason?.code === "banned-url-invalid") {
+      lines.push(`• заборонену категорію ${listing.url} не вдалося розібрати адаптером цього постачальника, правила, яких вона може стосуватись, не обійдено; виправте адресу в налаштуваннях`);
+    } else lines.push(`• заборонену категорію ${listing.url} не вдалося прочитати, правила під нею не обійдено`);
+  }
+  for (const watch of watchesOf(result)) {
+    if (!watch.acceptedShrink) continue;
+    const { from, to } = watch.acceptedShrink;
+    lines.push(`• ${watch.watch.title || watch.watch.documentId}: лістинг кілька обходів поспіль має ${to} товарів замість ${from}, це число прийнято як нову базу`);
+  }
+  const heldBack = (result.apply?.heldBack?.length ?? 0) + unseen.filter((entry) => !okWatches.has(entry.watchDocumentId)).length;
   if (heldBack > 0) lines.push(`• ${heldBack} прив'язаних товарів постачальника не перевірено: їхні правила не обійдено`);
   return lines;
 };

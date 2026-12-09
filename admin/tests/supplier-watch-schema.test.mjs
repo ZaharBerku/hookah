@@ -51,6 +51,7 @@ describe("supplier watch content types", () => {
       "intervalDays",
       "requestDelayMs",
       "maxChangeShare",
+      "minChangeFloor",
       "lastRunAt",
       "lastRunStatus",
       "lastRunSummary",
@@ -69,6 +70,8 @@ describe("supplier watch content types", () => {
       "type",
       "subtype",
       "lastListedCount",
+      "shrinkCount",
+      "shrinkStreak",
     ]);
     assert.deepEqual(Object.keys(schemaOf("supplier-item").attributes), [
       "supplier",
@@ -81,6 +84,7 @@ describe("supplier watch content types", () => {
       "inStock",
       "options",
       "state",
+      "ignoredBy",
       "firstSeenAt",
       "lastSeenAt",
       "missedRuns",
@@ -100,7 +104,7 @@ describe("supplier watch content types", () => {
   });
 
   test("supplier enums match the adapters and the safe defaults", () => {
-    const { adapter, mode, enabled, intervalDays, requestDelayMs, maxChangeShare } = schemaOf("supplier").attributes;
+    const { adapter, mode, enabled, intervalDays, requestDelayMs, maxChangeShare, minChangeFloor } = schemaOf("supplier").attributes;
     assert.deepEqual(adapter.enum, [...ADAPTER_NAMES]);
     assert.deepEqual(mode.enum, ["report", "apply"]);
     assert.equal(mode.default, "report");
@@ -108,6 +112,8 @@ describe("supplier watch content types", () => {
     assert.equal(intervalDays.default, 7);
     assert.equal(requestDelayMs.default, 1000);
     assert.equal(maxChangeShare.default, 0.3);
+    assert.deepEqual([minChangeFloor.type, minChangeFloor.default, minChangeFloor.min], ["integer", 5, 0]);
+    assert.deepEqual(schemaOf("supplier-item").attributes.ignoredBy.enum, ["rule", "person"]);
     assert.deepEqual(schemaOf("supplier-item").attributes.state.enum, ["new", "linked", "drafted", "ignored", "gone"]);
     assert.equal(schemaOf("supplier-item").attributes.state.default, "new");
   });

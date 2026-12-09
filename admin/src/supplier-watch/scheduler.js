@@ -1,6 +1,7 @@
 "use strict";
 
 const { SUPPLIER_UID } = require("./content-types");
+const { resetInterruptedRuns, waitForSupplierRuns } = require("./crawl");
 const { runSupplier } = require("./run");
 const { sendRunReport } = require("./telegram");
 
@@ -8,18 +9,28 @@ const DAY_MS = 24 * 60 * 60 * 1000;
 const DEFAULT_INTERVAL_DAYS = 7;
 const DEFAULT_TICK_MS = 60 * 60 * 1000;
 const DEFAULT_START_DELAY_MS = 60 * 1000;
+const DEFAULT_FAILED_RETRY_MS = DAY_MS;
+const DEFAULT_SHUTDOWN_WAIT_MS = 10 * 1000;
 // Keeps a weekly run on the same hourly tick instead of drifting by one tick each week.
 const DUE_SLACK_MS = 10 * 60 * 1000;
 
 const errorMessage = (error) => String(error?.message ?? error);
 
-const isDue = (supplier, now) => {
+/** A failed run is retried after `failedRetryMs` when that is sooner than the supplier's interval. */
+const isDue = (supplier, now, { failedRetryMs = DEFAULT_FAILED_RETRY_MS } = {}) => {
   if (supplier?.enabled !== true) return false;
   if (!supplier.lastRunAt) return true;
   const days = Number(supplier.intervalDays) >= 1 ? Number(supplier.intervalDays) : DEFAULT_INTERVAL_DAYS;
   const last = new Date(supplier.lastRunAt).getTime();
   if (!Number.isFinite(last)) return true;
-  return now.getTime() - last >= days * DAY_MS - DUE_SLACK_MS;
+  let wait = days * DAY_MS;
+  if (supplier.lastRunStatus === "failed" && Number(failedRetryMs) > 0) wait = Math.min(wait, Number(failedRetryMs));
+  return now.getTime() - last >= wait - DUE_SLACK_MS;
+};
+
+const failedRetryMsOf = (strapi) => {
+  const value = Number(strapi.config?.get?.("supplier-watch.failedRetryMs", DEFAULT_FAILED_RETRY_MS));
+  return Number.isFinite(value) && value > 0 ? value : DEFAULT_FAILED_RETRY_MS;
 };
 
 const dueSuppliers = async (strapi, now) => {
@@ -28,7 +39,8 @@ const dueSuppliers = async (strapi, now) => {
     where: { enabled: true },
     orderBy: { id: "asc" },
   });
-  return suppliers.filter((supplier) => isDue(supplier, now));
+  const failedRetryMs = failedRetryMsOf(strapi);
+  return suppliers.filter((supplier) => isDue(supplier, now, { failedRetryMs }));
 };
 
 /** Runs one supplier and sends its report; the report never fails the run. */
@@ -38,11 +50,15 @@ const runAndReport = async ({ strapi, supplier, mode = null, watchDocumentIds = 
   return { result, telegram };
 };
 
-/** Runs the due suppliers one after another; a failing supplier does not stop the others. */
-const runDueSuppliers = async ({ strapi, now = () => new Date(), runOne }) => {
+/**
+ * Runs the due suppliers one after another; a failing supplier does not stop the others, and
+ * `isStopped` ends the loop between suppliers.
+ */
+const runDueSuppliers = async ({ strapi, now = () => new Date(), runOne, isStopped = () => false }) => {
   const run = runOne ?? ((supplier) => runAndReport({ strapi, supplier: supplier.documentId }));
   const ran = [];
   for (const supplier of await dueSuppliers(strapi, now())) {
+    if (isStopped()) break;
     try {
       await run(supplier);
       ran.push(supplier.documentId);
@@ -106,9 +122,10 @@ const schedulers = new WeakMap();
 
 const startSupplierWatchScheduler = (strapi) => {
   if (strapi.config.get("supplier-watch.schedulerEnabled", false) !== true) return null;
-  stopSupplierWatchScheduler(strapi);
-  const scheduler = createScheduler({
-    tick: () => runDueSuppliers({ strapi }),
+  schedulers.get(strapi)?.stop();
+  let scheduler = null;
+  scheduler = createScheduler({
+    tick: () => runDueSuppliers({ strapi, isStopped: () => !scheduler?.running }),
     tickMs: Number(strapi.config.get("supplier-watch.schedulerTickMs", DEFAULT_TICK_MS)) || DEFAULT_TICK_MS,
     startDelayMs: Number(strapi.config.get("supplier-watch.schedulerStartDelayMs", DEFAULT_START_DELAY_MS)) || 0,
     log: (message) => strapi.log.error(message),
@@ -118,13 +135,31 @@ const startSupplierWatchScheduler = (strapi) => {
   return scheduler;
 };
 
-const stopSupplierWatchScheduler = (strapi) => {
+/** Stops the scheduler and waits, up to the configured time, for runs of this process to end. */
+const stopSupplierWatchScheduler = async (strapi, { timeoutMs } = {}) => {
   schedulers.get(strapi)?.stop();
   schedulers.delete(strapi);
+  const configured = Number(strapi.config?.get?.("supplier-watch.shutdownWaitMs", DEFAULT_SHUTDOWN_WAIT_MS));
+  const wait = timeoutMs ?? (Number.isFinite(configured) && configured >= 0 ? configured : DEFAULT_SHUTDOWN_WAIT_MS);
+  const ended = await waitForSupplierRuns(wait);
+  if (!ended) strapi.log?.warn?.("Supplier watch: a run was still going at shutdown; the next boot marks it failed");
+  return ended;
+};
+
+/** Marks runs left `running` by a previous process as failed, then starts the scheduler. */
+const bootSupplierWatch = async (strapi) => {
+  try {
+    await resetInterruptedRuns(strapi);
+  } catch (error) {
+    strapi.log.error(`Supplier watch: interrupted runs were not reset: ${errorMessage(error)}`);
+  }
+  return startSupplierWatchScheduler(strapi);
 };
 
 module.exports = {
   DAY_MS,
+  DEFAULT_FAILED_RETRY_MS,
+  bootSupplierWatch,
   createScheduler,
   dueSuppliers,
   isDue,

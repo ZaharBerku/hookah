@@ -11,6 +11,25 @@ const LINK_TOOL = "supplier_watch_link";
 const PRODUCT_UID = "api::product.product";
 const UPDATE = "plugin::content-manager.explorer.update";
 
+const MCP_LIST_CAP = 50;
+
+/** Copies a run result with every list cut to `cap` entries; `truncated` maps each cut list's path to what was left out. */
+const capLists = (result, cap = MCP_LIST_CAP) => {
+  const truncated = {};
+  const walk = (value, path) => {
+    if (Array.isArray(value)) {
+      if (value.length > cap) truncated[path] = value.length - cap;
+      return value.slice(0, cap).map((entry, index) => walk(entry, `${path}.${index}`));
+    }
+    if (value && typeof value === "object" && !(value instanceof Date)) {
+      return Object.fromEntries(Object.entries(value).map(([key, entry]) => [key, walk(entry, path ? `${path}.${key}` : key)]));
+    }
+    return value;
+  };
+  const capped = walk(result, "");
+  return { ...capped, listCap: cap, truncated };
+};
+
 const allows = (context, subject) =>
   typeof context?.userAbility?.can === "function" && context.userAbility.can(UPDATE, subject) === true;
 
@@ -24,7 +43,7 @@ const buildRunTool = (z, deps = {}) => ({
   name: RUN_TOOL,
   title: "Run supplier watch",
   description:
-    "Crawls one supplier now: records its listed items (new, changed, gone) and, when the supplier's mode is apply, writes the price and stock changes of linked products and refreshes the storefront once. Sends the Telegram report and returns the run result. mode \"report\" only reports; a run can never be raised from report to apply. watchDocumentIds limits the run to some watches (gone items are not counted then). May take minutes on a large supplier. Needs the update permission on suppliers, and on products unless mode is \"report\".",
+    "Crawls one supplier now: records its listed items (new, changed, gone) and, when the supplier's mode is apply, writes the price and stock changes of linked products and refreshes the storefront once. Sends the Telegram report and returns the run result; every list in it holds at most 50 entries and \"truncated\" counts what was left out. mode \"report\" only reports; a run can never be raised from report to apply. watchDocumentIds limits the run to some watches (gone items are not counted then). May take minutes on a large supplier. Needs the update permission on suppliers, and on products unless mode is \"report\".",
   auth: { policies: [{ action: UPDATE, subject: SUPPLIER_UID }] },
   resolveInputSchema: () =>
     z.object({
@@ -54,7 +73,7 @@ const buildRunTool = (z, deps = {}) => ({
       });
       return {
         content: [{ type: "text", text: formatRunReport(result).join("\n") }],
-        structuredContent: { ...result, telegram },
+        structuredContent: capLists({ ...result, telegram }),
         ...(result.status === "failed" ? { isError: true } : {}),
       };
     } catch (error) {
@@ -107,4 +126,4 @@ const registerSupplierWatchMcpTools = (strapi, { zod, deps } = {}) => [
   registerMcpTool(strapi, LINK_TOOL, buildLinkTool, zod),
 ];
 
-module.exports = { LINK_TOOL, RUN_TOOL, buildLinkTool, buildRunTool, registerSupplierWatchMcpTools };
+module.exports = { LINK_TOOL, MCP_LIST_CAP, RUN_TOOL, buildLinkTool, buildRunTool, capLists, registerSupplierWatchMcpTools };

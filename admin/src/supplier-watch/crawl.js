@@ -8,6 +8,7 @@ const { findBannedCategory, ineligibilityReasons, toList } = require("./rules");
 const PRODUCT_UID = "api::product.product";
 const GONE_AFTER_MISSES = 2;
 const MIN_LISTING_SHARE = 0.5;
+const SHRINK_RUNS_BEFORE_ACCEPT = 2;
 const MAX_LISTING_PAGES = 500;
 const STALE_RUN_MS = 6 * 60 * 60 * 1000;
 const ID_CHUNK = 500;
@@ -19,12 +20,13 @@ const FINISHED_STATUSES = new Set(["ok", "partial", "failed", "blocked", "skippe
 const runningSuppliers = new Set();
 
 class WatchFailure extends Error {
-  constructor(code, message, { url = null, status = null } = {}) {
+  constructor(code, message, { url = null, status = null, details = null } = {}) {
     super(message);
     this.name = "WatchFailure";
     this.code = code;
     this.url = url;
     this.status = status;
+    this.details = details;
   }
 }
 
@@ -86,6 +88,7 @@ const toRecord = (row) => ({
   inStock: typeof row.inStock === "boolean" ? row.inStock : null,
   options: normalizeOptions(row.options),
   state: row.state ?? "new",
+  ignoredBy: row.ignoredBy ?? null,
   stateBeforeGone: row.stateBeforeGone ?? null,
   missedRuns: Number(row.missedRuns) || 0,
   watchId: row.watch?.id ?? null,
@@ -212,6 +215,7 @@ const createCrawlContext = async ({ strapi, supplier, runAt, fetchText, adapter,
     obsByExternalId: new Map(),
     obsByItemId: new Map(),
     seen: new Set(),
+    listedGone: new Set(),
     written: new Set(),
   };
   for (const item of items) index(ctx, item);
@@ -220,7 +224,10 @@ const createCrawlContext = async ({ strapi, supplier, runAt, fetchText, adapter,
 
 const isLinked = (ctx, item) => (ctx.links.get(item.id)?.size ?? 0) > 0;
 
-const isRuleIgnored = (item) => item.state === "ignored" && Array.isArray(item.lastChange?.ignoredReasons);
+// Rows written before `ignoredBy` existed fall back to the rule reasons the crawl stored.
+const isRuleIgnored = (item) =>
+  item.state === "ignored" &&
+  (item.ignoredBy === "rule" || (item.ignoredBy === null && Array.isArray(item.lastChange?.ignoredReasons)));
 
 const summarize = (ctx, item, previousState = item.state) => ({
   documentId: item.documentId,
@@ -243,7 +250,13 @@ const failRun = (run, error) => {
   run.status = "failed";
   run.reason =
     error instanceof WatchFailure
-      ? { code: error.code, message: scrubCredentials(error.message), url: withoutCredentials(error.url), status: error.status }
+      ? {
+          code: error.code,
+          message: scrubCredentials(error.message),
+          url: withoutCredentials(error.url),
+          status: error.status,
+          ...(error.details ?? {}),
+        }
       : { code: "unexpected-error", message: scrubCredentials(error?.message ?? error), url: null, status: null };
 };
 
@@ -251,6 +264,7 @@ const newRun = (watch) => ({
   watch,
   status: "ok",
   reason: null,
+  acceptedShrink: null,
   brands: [],
   cards: [],
   counts: emptyCounts(),
@@ -264,6 +278,31 @@ const newRun = (watch) => ({
   errors: [],
 });
 
+const shrinkOf = (watch) => ({
+  count: Number.isInteger(watch.shrinkCount) ? watch.shrinkCount : null,
+  streak: Number(watch.shrinkStreak) || 0,
+});
+
+// A shrink seen on SHRINK_RUNS_BEFORE_ACCEPT failed runs in a row with the same count becomes the new
+// baseline on the next run with that count.
+const checkShrink = (ctx, run, listed) => {
+  const previous = Number(run.watch.lastListedCount) || 0;
+  if (previous === 0 || listed >= previous * ctx.minListingShare) return;
+  const shrink = shrinkOf(run.watch);
+  const streak = shrink.count === listed ? shrink.streak : 0;
+  if (streak >= SHRINK_RUNS_BEFORE_ACCEPT) {
+    run.acceptedShrink = { from: previous, to: listed, runs: streak };
+    return;
+  }
+  run.shrink = { count: listed, streak: streak + 1 };
+  const what = listed === 0 ? "listing is empty" : `listing has ${listed} items`;
+  throw new WatchFailure(
+    "listing-shrank",
+    `${what}, the previous successful run saw ${previous}; the new count is accepted after ${SHRINK_RUNS_BEFORE_ACCEPT - streak} more run(s) with ${listed} items, or when lastListedCount of the watch is cleared`,
+    { url: run.watch.listingUrl, details: { listed, previous, runsLeft: SHRINK_RUNS_BEFORE_ACCEPT - streak } }
+  );
+};
+
 const walkWatch = async (ctx, run) => {
   try {
     const listing = await walkListing(ctx, run.watch.listingUrl);
@@ -271,17 +310,41 @@ const walkWatch = async (ctx, run) => {
     run.brands = listing.brands;
     run.counts.listed = listing.cards.length;
     run.counts.listingPages = listing.pages;
-    const previous = Number(run.watch.lastListedCount) || 0;
-    if (previous > 0 && listing.cards.length < previous * ctx.minListingShare) {
-      throw new WatchFailure(
-        "listing-shrank",
-        `listing has ${listing.cards.length} items, the previous successful run saw ${previous}`,
-        { url: run.watch.listingUrl }
-      );
-    }
+    checkShrink(ctx, run, listing.cards.length);
   } catch (error) {
     failRun(run, error);
   }
+};
+
+const hostOf = (raw) => {
+  try {
+    return new URL(String(raw).trim()).hostname.toLowerCase().replace(/^www\./, "");
+  } catch {
+    return null;
+  }
+};
+
+// A banned URL on another host belongs to another supplier. One on this supplier's host, or one without a
+// host, that the adapter refuses fails the watches it lies under, or every watch when that is unknown.
+const refuseBannedUrl = (ctx, runs, banned, error) => {
+  const host = hostOf(banned);
+  const ownHosts = new Set(runs.map((run) => hostOf(run.watch.listingUrl)).filter(Boolean));
+  if (host !== null && !ownHosts.has(host)) return;
+  const active = runs.filter((run) => run.status === "ok");
+  const under = host === null ? [] : active.filter((run) => findBannedCategory(banned, [run.watch.listingUrl]));
+  const failing = under.length > 0 ? under : active;
+  const url = withoutCredentials(banned);
+  const message = `banned category ${url} cannot be read by this supplier's adapter: ${scrubCredentials(error?.message ?? error)}`;
+  const failure = new WatchFailure("banned-url-invalid", message, { url });
+  for (const run of failing) failRun(run, failure);
+  ctx.bannedListings.push({
+    url,
+    status: "failed",
+    pages: 0,
+    listed: 0,
+    reason: { code: "banned-url-invalid", status: null, message },
+    watches: failing.map((run) => run.watch.documentId),
+  });
 };
 
 const bannedListingsUnder = (ctx, runs) => {
@@ -290,7 +353,8 @@ const bannedListingsUnder = (ctx, runs) => {
     let url;
     try {
       url = ctx.adapter.normalizeUrl(banned);
-    } catch {
+    } catch (error) {
+      refuseBannedUrl(ctx, runs, banned, error);
       continue;
     }
     for (const run of runs) {
@@ -315,7 +379,7 @@ const walkBannedListings = async (ctx, runs) => {
         ctx.banned.urls.set(card.url, entry.value);
         if (card.externalId) ctx.banned.externalIds.set(String(card.externalId), entry.value);
       }
-      ctx.bannedListings.push({ url: entry.url, status: "ok", pages: listing.pages, listed: listing.cards.length, reason: null });
+      ctx.bannedListings.push({ url: entry.url, status: "ok", pages: listing.pages, listed: listing.cards.length, reason: null, watches: active.map((run) => run.watch.documentId) });
     } catch (error) {
       const failure = new WatchFailure(
         "banned-listing-error",
@@ -323,7 +387,14 @@ const walkBannedListings = async (ctx, runs) => {
         { url: error.url ?? entry.url, status: error.status ?? null }
       );
       for (const run of active) failRun(run, failure);
-      ctx.bannedListings.push({ url: entry.url, status: "failed", pages: 0, listed: 0, reason: { code: error.code ?? null, ...errorDetails(error) } });
+      ctx.bannedListings.push({
+        url: entry.url,
+        status: "failed",
+        pages: 0,
+        listed: 0,
+        reason: { code: error.code ?? null, ...errorDetails(error) },
+        watches: active.map((run) => run.watch.documentId),
+      });
     }
   }
 };
@@ -464,6 +535,7 @@ const createItem = async (ctx, run, owner, obs) => {
       supplier: ctx.supplier.documentId,
       watch: owner.documentId,
       state,
+      ignoredBy: state === "ignored" ? "rule" : null,
       firstSeenAt: ctx.runAt,
       lastSeenAt: ctx.runAt,
       missedRuns: 0,
@@ -476,6 +548,7 @@ const createItem = async (ctx, run, owner, obs) => {
     ...created,
     ...fields,
     state,
+    ignoredBy: state === "ignored" ? "rule" : null,
     missedRuns: 0,
     lastChange,
     reportedNewAt,
@@ -491,6 +564,7 @@ const createItem = async (ctx, run, owner, obs) => {
 };
 
 const keepGone = async (ctx, run, item, obs) => {
+  ctx.listedGone.add(item.id);
   await ctx.strapi.db.query(SUPPLIER_ITEM_UID).update({ where: { id: item.id }, data: { lastPageError: obs.pageError } });
   item.lastPageError = obs.pageError;
   run.counts.unchanged += 1;
@@ -518,6 +592,8 @@ const updateItem = async (ctx, run, owner, obs) => {
   const returned = previousState === "gone";
   const reportNew = state === "new" && !item.reportedNewAt;
   if (stateChanged) data.state = state;
+  const ignoredBy = state === "ignored" ? (reasons ? "rule" : item.ignoredBy ?? "person") : null;
+  if (stateChanged || ignoredBy !== item.ignoredBy) data.ignoredBy = ignoredBy;
   if (returned || item.stateBeforeGone !== null) data.stateBeforeGone = null;
   if (hasFieldChanges || stateChanged || reasonsChanged) {
     data.lastChange = {
@@ -541,7 +617,7 @@ const updateItem = async (ctx, run, owner, obs) => {
     });
     if (data.url && data.url !== item.url && ctx.byUrl.get(item.url) === item) ctx.byUrl.delete(item.url);
     for (const field of DATA_FIELDS) if (Object.hasOwn(data, field)) item[field] = data[field];
-    for (const field of ["lastChange", "lastPageError", "reportedNewAt", "stateBeforeGone"]) {
+    for (const field of ["lastChange", "lastPageError", "reportedNewAt", "stateBeforeGone", "ignoredBy"]) {
       if (Object.hasOwn(data, field)) item[field] = data[field];
     }
     if (data.watch) Object.assign(item, { watchId: owner.id, watchDocumentId: owner.documentId });
@@ -599,11 +675,17 @@ const markSeen = async (ctx) => {
   for (const item of ctx.items) if (ctx.seen.has(item.id)) item.missedRuns = 0;
 };
 
+const clearPageError = async (ctx, item) => {
+  await ctx.strapi.db.query(SUPPLIER_ITEM_UID).update({ where: { id: item.id }, data: { lastPageError: null } });
+  item.lastPageError = null;
+};
+
 const recordMiss = async (ctx, run, item) => {
   const missedRuns = item.missedRuns + 1;
   if (missedRuns < GONE_AFTER_MISSES) {
-    await ctx.strapi.db.query(SUPPLIER_ITEM_UID).update({ where: { id: item.id }, data: { missedRuns } });
+    await ctx.strapi.db.query(SUPPLIER_ITEM_UID).update({ where: { id: item.id }, data: { missedRuns, lastPageError: null } });
     item.missedRuns = missedRuns;
+    item.lastPageError = null;
     run.counts.missed += 1;
     run.missedItems.push(summarize(ctx, item));
     return;
@@ -611,7 +693,7 @@ const recordMiss = async (ctx, run, item) => {
   const previousState = item.state;
   const stateBeforeGone = isRuleIgnored(item) ? "new" : previousState;
   const lastChange = { at: ctx.runAt.toISOString(), fields: {}, state: { from: previousState, to: "gone" } };
-  const data = { state: "gone", missedRuns, lastChange, stateBeforeGone, lastPageError: null };
+  const data = { state: "gone", ignoredBy: null, missedRuns, lastChange, stateBeforeGone, lastPageError: null };
   await ctx.strapi.documents(SUPPLIER_ITEM_UID).update({ documentId: item.documentId, data });
   Object.assign(item, data);
   run.counts.gone += 1;
@@ -620,10 +702,14 @@ const recordMiss = async (ctx, run, item) => {
 
 const recordMisses = async (ctx) => {
   for (const item of ctx.items) {
-    if (item.state === "gone" || ctx.seen.has(item.id) || !ctx.enabledWatchIds.has(item.watchId)) continue;
+    if (ctx.seen.has(item.id) || ctx.listedGone.has(item.id) || !ctx.enabledWatchIds.has(item.watchId)) continue;
     const run = ctx.runsByWatchId.get(item.watchId);
     if (!run) continue;
     try {
+      if (item.state === "gone") {
+        if (item.lastPageError !== null) await clearPageError(ctx, item);
+        continue;
+      }
       await recordMiss(ctx, run, item);
     } catch (error) {
       run.counts.writeErrors += 1;
@@ -632,18 +718,32 @@ const recordMisses = async (ctx) => {
   }
 };
 
+const listingState = (run) => {
+  if (run.status === "ok") {
+    const data = { lastListedCount: run.cards.length };
+    if (run.watch.shrinkCount !== null && run.watch.shrinkCount !== undefined) data.shrinkCount = null;
+    if (run.watch.shrinkStreak) data.shrinkStreak = null;
+    return data;
+  }
+  if (run.reason?.code === "listing-shrank" && run.shrink) {
+    return { shrinkCount: run.shrink.count, shrinkStreak: run.shrink.streak };
+  }
+  return null;
+};
+
 const storeListedCounts = async (ctx, runs) => {
   for (const run of runs) {
-    if (run.status !== "ok") continue;
+    const data = listingState(run);
+    if (!data) continue;
     try {
-      await ctx.strapi.db.query(SUPPLIER_WATCH_UID).update({ where: { id: run.watch.id }, data: { lastListedCount: run.cards.length } });
+      await ctx.strapi.db.query(SUPPLIER_WATCH_UID).update({ where: { id: run.watch.id }, data });
     } catch (error) {
       run.errors.push({ code: "write", url: withoutCredentials(run.watch.listingUrl), externalId: null, itemState: null, ...errorDetails(error) });
     }
   }
 };
 
-const publicRun = ({ watch, brands, cards, ...run }) => ({
+const publicRun = ({ watch, brands, cards, shrink, ...run }) => ({
   watch: { documentId: watch.documentId, title: watch.title ?? null, listingUrl: withoutCredentials(watch.listingUrl) },
   ...run,
 });
@@ -740,28 +840,76 @@ const acquireSupplierLock = async (strapi, supplier, startedAt) => {
   return false;
 };
 
-const releaseSupplierLock = async (strapi, supplier, status) => {
+const errorText = (error) => scrubCredentials(error?.message ?? error);
+
+// Writes the final status only while the row still carries this run's start time, so a run that lost the
+// lock to a stale takeover does not overwrite the run that took it.
+const releaseSupplierLock = async (strapi, supplier, startedAt, status) => {
   try {
-    await strapi.db.query(SUPPLIER_UID).update({
-      where: { id: supplier.id },
-      data: { lastRunStatus: FINISHED_STATUSES.has(status) ? status : "failed" },
+    await strapi.db.query(SUPPLIER_UID).updateMany({
+      where: { id: supplier.id, lastRunAt: startedAt },
+      data: { lastRunStatus: status },
     });
+  } catch (error) {
+    strapi.log.error(`Supplier watch: the run status of ${supplier.documentId} was not saved: ${errorText(error)}`);
   } finally {
     runningSuppliers.delete(supplier.documentId);
   }
 };
 
+const inFlight = new Set();
+
+const taskStatus = (strapi, supplier, value) => {
+  if (FINISHED_STATUSES.has(value?.status)) return value.status;
+  strapi.log.error(`Supplier watch: the run of ${supplier.documentId} ended without a known status (${value?.status})`);
+  return null;
+};
+
 // Runs `task` while holding the supplier's run lock; `{ locked: false }` when another run holds it.
 const withSupplierLock = async ({ strapi, supplier, startedAt = new Date() }, task) => {
   if (!(await acquireSupplierLock(strapi, supplier, startedAt))) return { locked: false, value: null };
-  let status = "failed";
+  const work = (async () => {
+    let status = "failed";
+    try {
+      const value = await task();
+      status = taskStatus(strapi, supplier, value);
+      return { locked: true, value };
+    } finally {
+      await releaseSupplierLock(strapi, supplier, startedAt, status);
+    }
+  })();
+  inFlight.add(work);
   try {
-    const value = await task();
-    status = value?.status;
-    return { locked: true, value };
+    return await work;
   } finally {
-    await releaseSupplierLock(strapi, supplier, status);
+    inFlight.delete(work);
   }
+};
+
+/** Resolves when the runs of this process have ended, or after `timeoutMs`; true when none is left. */
+const waitForSupplierRuns = async (timeoutMs) => {
+  if (inFlight.size === 0) return true;
+  let timer;
+  const timeout = new Promise((resolve) => {
+    timer = setTimeout(() => resolve(false), timeoutMs);
+    timer.unref?.();
+  });
+  const settled = Promise.allSettled([...inFlight]).then(() => true);
+  try {
+    return await Promise.race([settled, timeout]);
+  } finally {
+    clearTimeout(timer);
+  }
+};
+
+/** Marks runs a previous process left as running as failed; the backend runs as one instance. */
+const resetInterruptedRuns = async (strapi) => {
+  const { count } = await strapi.db.query(SUPPLIER_UID).updateMany({
+    where: { lastRunStatus: "running" },
+    data: { lastRunStatus: "failed" },
+  });
+  if (count > 0) strapi.log.warn(`Supplier watch: ${count} run(s) interrupted by a restart were marked failed`);
+  return count;
 };
 
 const findSupplier = async (strapi, supplier) => {
@@ -814,4 +962,13 @@ const crawlSupplier = async ({
   return outcome.locked ? outcome.value : skippedResult(supplier, startedAt, now, "already-running");
 };
 
-module.exports = { GONE_AFTER_MISSES, MIN_LISTING_SHARE, STALE_RUN_MS, WatchFailure, crawlSupplier, withSupplierLock };
+module.exports = {
+  GONE_AFTER_MISSES,
+  MIN_LISTING_SHARE,
+  STALE_RUN_MS,
+  WatchFailure,
+  crawlSupplier,
+  resetInterruptedRuns,
+  waitForSupplierRuns,
+  withSupplierLock,
+};

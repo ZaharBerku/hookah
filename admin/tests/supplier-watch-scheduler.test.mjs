@@ -11,7 +11,9 @@ const {
   isDue,
   runDueSuppliers,
   startSupplierWatchScheduler,
+  stopSupplierWatchScheduler,
 } = require("../src/supplier-watch/scheduler.js");
+const { withSupplierLock } = require("../src/supplier-watch/crawl.js");
 const { SUPPLIER_UID } = require("../src/supplier-watch/content-types.js");
 
 const NOW = new Date("2026-12-09T03:00:00.000Z");
@@ -27,6 +29,76 @@ describe("supplier watch schedule", () => {
     assert.equal(isDue({ enabled: true, intervalDays: null, lastRunAt: ago(6 * DAY_MS) }, NOW), false, "the default interval is a week");
     assert.equal(isDue({ enabled: false, intervalDays: 1, lastRunAt: null }, NOW), false);
     assert.equal(isDue({ enabled: true, intervalDays: 7, lastRunAt: ago(30 * 60 * 1000) }, NOW), false, "a run that just started is not due");
+  });
+
+  test("a failed run is retried after a day, other statuses wait for the interval", () => {
+    const at = (lastRunStatus, days = 1) => ({ enabled: true, intervalDays: 7, lastRunAt: ago(days * DAY_MS), lastRunStatus });
+    assert.equal(isDue(at("failed"), NOW), true);
+    assert.equal(isDue(at("failed", 0.5), NOW), false);
+    for (const status of ["blocked", "skipped", "partial", "ok", "running", null]) assert.equal(isDue(at(status), NOW), false, status);
+    assert.equal(isDue(at("failed", 0.5), NOW, { failedRetryMs: DAY_MS / 4 }), true, "the retry delay is configurable");
+    assert.equal(isDue({ ...at("failed", 0.5), intervalDays: 1 }, NOW, { failedRetryMs: 3 * DAY_MS }), false, "never later than the interval");
+    assert.equal(isDue({ ...at("failed", 1), intervalDays: 1 }, NOW, { failedRetryMs: 3 * DAY_MS }), true);
+  });
+
+  test("a stopped scheduler runs no further supplier of its tick", async () => {
+    const suppliers = ["a", "b", "c"].map((documentId, id) => ({ id, documentId, enabled: true, intervalDays: 7, lastRunAt: null }));
+    const strapi = { db: { query: () => ({ findMany: async () => suppliers }) }, log: { error: () => {} } };
+    let stopped = false;
+    const ran = await runDueSuppliers({
+      strapi,
+      now: () => NOW,
+      isStopped: () => stopped,
+      runOne: async (supplier) => {
+        if (supplier.documentId === "a") stopped = true;
+      },
+    });
+    assert.deepEqual(ran, ["a"]);
+  });
+
+  test("shutdown waits for a run in progress, up to a timeout", async () => {
+    const calls = [];
+    const fakeStrapi = {
+      config: { get: (key, fallback) => fallback },
+      log: { error: (message) => calls.push(["error", message]), warn: (message) => calls.push(["warn", message]) },
+      db: { query: () => ({ updateMany: async () => ({ count: 1 }) }) },
+    };
+    let finish;
+    const running = withSupplierLock({ strapi: fakeStrapi, supplier: { id: 1, documentId: "slow" } }, () => new Promise((resolve) => {
+      finish = resolve;
+    }));
+    await new Promise((resolve) => setImmediate(resolve));
+    assert.equal(await stopSupplierWatchScheduler(fakeStrapi, { timeoutMs: 20 }), false);
+    assert.match(calls.at(-1)[1], /still going at shutdown/);
+    const waiting = stopSupplierWatchScheduler(fakeStrapi, { timeoutMs: 5000 });
+    finish({ status: "ok" });
+    assert.equal(await waiting, true);
+    assert.equal((await running).value.status, "ok");
+    assert.equal(await stopSupplierWatchScheduler(fakeStrapi, { timeoutMs: 0 }), true, "nothing to wait for");
+  });
+
+  test("a failing lock release is logged and the run result is still returned", async () => {
+    const errors = [];
+    const writes = [];
+    const fakeStrapi = {
+      log: { error: (message) => errors.push(message) },
+      db: {
+        query: () => ({
+          updateMany: async ({ data }) => {
+            writes.push(data.lastRunStatus);
+            if (data.lastRunStatus !== "running") throw new Error("database went away");
+            return { count: 1 };
+          },
+        }),
+      },
+    };
+    const supplier = { id: 1, documentId: "release" };
+    const outcome = await withSupplierLock({ strapi: fakeStrapi, supplier }, async () => ({ status: "partial" }));
+    assert.deepEqual(outcome, { locked: true, value: { status: "partial" } });
+    assert.deepEqual(writes, ["running", "partial"]);
+    assert.match(errors[0], /run status of release was not saved: database went away/);
+    const again = await withSupplierLock({ strapi: fakeStrapi, supplier }, async () => ({ status: "ok" }));
+    assert.equal(again.locked, true, "the in-process lock is released anyway");
   });
 
   test("due suppliers run one at a time and a failure does not stop the next", async () => {

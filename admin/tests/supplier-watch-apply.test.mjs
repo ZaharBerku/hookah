@@ -8,9 +8,10 @@ import { BASE, createSite, fakeAdapter } from "./support/supplier-site.mjs";
 
 const require = createRequire(import.meta.url);
 const { runSupplier } = require("../src/supplier-watch/run.js");
-const { applyChanges, maxChangeShareOf, planChanges, safetyBlock } = require("../src/supplier-watch/apply.js");
+const { allowedChanges, applyChanges, maxChangeShareOf, minChangeFloorOf, planChanges, safetyBlock } = require("../src/supplier-watch/apply.js");
 const { loadSupplierWorkList } = require("../src/supplier-watch/work-list.js");
 const { SUPPLIER_ITEM_UID, SUPPLIER_UID, SUPPLIER_WATCH_UID } = require("../src/supplier-watch/content-types.js");
+const { formatRunReport } = require("../src/supplier-watch/report.js");
 
 describe("supplier watch safety valve", () => {
   const crawl = (...statuses) => ({ watches: statuses.map((status) => ({ status })) });
@@ -21,11 +22,27 @@ describe("supplier watch safety valve", () => {
   });
 
   test("blocks when the changed share of linked products exceeds the limit", () => {
-    assert.equal(safetyBlock({ crawl: crawl("ok"), changedProducts: 3, linkedProducts: 10, maxChangeShare: 0.3 }), null);
-    const blocked = safetyBlock({ crawl: crawl("ok"), changedProducts: 4, linkedProducts: 10, maxChangeShare: 0.3 });
+    assert.equal(safetyBlock({ crawl: crawl("ok"), changedProducts: 3, linkedProducts: 10, maxChangeShare: 0.3, minChangeFloor: 0 }), null);
+    const blocked = safetyBlock({ crawl: crawl("ok"), changedProducts: 4, linkedProducts: 10, maxChangeShare: 0.3, minChangeFloor: 0 });
     assert.equal(blocked.code, "max-change-share");
     assert.equal(blocked.changedProducts, 4);
     assert.equal(blocked.linkedProducts, 10);
+    assert.equal(blocked.allowedChanges, 3);
+  });
+
+  test("a small catalogue may change up to the floor, a large one up to the share rounded up", () => {
+    assert.equal(allowedChanges({ linkedProducts: 3, maxChangeShare: 0.3, minChangeFloor: 5 }), 5);
+    assert.equal(allowedChanges({ linkedProducts: 10, maxChangeShare: 0.3, minChangeFloor: 0 }), 3, "0.3 of 10 is 3, not 4");
+    assert.equal(allowedChanges({ linkedProducts: 11, maxChangeShare: 0.3, minChangeFloor: 0 }), 4);
+    assert.equal(allowedChanges({ linkedProducts: 100, maxChangeShare: 0.3, minChangeFloor: 5 }), 30);
+    assert.equal(safetyBlock({ crawl: crawl("ok"), changedProducts: 1, linkedProducts: 3, maxChangeShare: 0.3 }), null, "the default floor is 5");
+    assert.equal(safetyBlock({ crawl: crawl("ok"), changedProducts: 5, linkedProducts: 3, maxChangeShare: 0.3 }), null);
+    assert.equal(safetyBlock({ crawl: crawl("ok"), changedProducts: 6, linkedProducts: 8, maxChangeShare: 0.3 }).code, "max-change-share");
+    assert.equal(safetyBlock({ crawl: crawl("ok"), changedProducts: 31, linkedProducts: 100, maxChangeShare: 0.3, minChangeFloor: 5 }).allowedChanges, 30);
+    assert.equal(minChangeFloorOf({ minChangeFloor: 2 }), 2);
+    assert.equal(minChangeFloorOf({ minChangeFloor: 0 }), 0);
+    assert.equal(minChangeFloorOf({ minChangeFloor: null }), 5);
+    assert.equal(minChangeFloorOf({ minChangeFloor: -1 }), 5);
   });
 
   test("an invalid limit falls back to the default share", () => {
@@ -56,10 +73,18 @@ describe("supplier watch apply on Strapi", { skip: SKIP_REASON }, () => {
 
   after(() => app?.stop());
 
-  const setup = async ({ watches = 1, mode = "apply", maxChangeShare = 1 } = {}) => {
+  const setup = async ({ watches = 1, mode = "apply", maxChangeShare = 1, minChangeFloor } = {}) => {
     sequence += 1;
     const supplier = await strapi.documents(SUPPLIER_UID).create({
-      data: { name: `Supplier ${sequence}`, baseUrl: BASE, adapter: "kalyanchik-opt", enabled: true, mode, maxChangeShare },
+      data: {
+        name: `Supplier ${sequence}`,
+        baseUrl: BASE,
+        adapter: "kalyanchik-opt",
+        enabled: true,
+        mode,
+        maxChangeShare,
+        ...(minChangeFloor === undefined ? {} : { minChangeFloor }),
+      },
     });
     const created = [];
     for (let index = 0; index < watches; index += 1) {
@@ -245,7 +270,7 @@ describe("supplier watch apply on Strapi", { skip: SKIP_REASON }, () => {
   });
 
   test("the safety valve blocks a run that would change too many linked products", async () => {
-    const { supplier, path } = await setup({ maxChangeShare: 0.3 });
+    const { supplier, path } = await setup({ maxChangeShare: 0.3, minChangeFloor: 1 });
     const site = createSite();
     for (const id of ["401", "402", "403", "404"]) site.product(id, { price: 100 });
     site.listing(path(), ["401", "402", "403", "404"]);
@@ -254,14 +279,17 @@ describe("supplier watch apply on Strapi", { skip: SKIP_REASON }, () => {
     for (const id of ["401", "402", "403", "404"]) products.push(await createLinked(supplier, id));
     site.product("401", { price: 150 });
     site.product("402", { price: 160 });
+    site.product("403", { price: 170 });
     refreshCalls = [];
 
     const result = await run(supplier, site);
 
     assert.equal(result.status, "blocked");
     assert.equal(result.reason.code, "max-change-share");
-    assert.equal(result.apply.blocked.changedProducts, 2);
+    assert.equal(result.apply.blocked.changedProducts, 3);
     assert.equal(result.apply.blocked.linkedProducts, 4);
+    assert.equal(result.apply.blocked.allowedChanges, 2);
+    assert.equal(result.apply.minChangeFloor, 1);
     assert.equal(result.apply.written, 0);
     assert.ok(result.apply.changes.every((change) => change.status === "planned"));
     for (const product of products) assert.deepEqual(await prices(product), [100, 100, 100, 100]);
@@ -270,11 +298,29 @@ describe("supplier watch apply on Strapi", { skip: SKIP_REASON }, () => {
     assert.equal(stored.lastRunStatus, "blocked");
     assert.equal(stored.lastRunSummary.blocked, "max-change-share");
 
-    await strapi.documents(SUPPLIER_UID).update({ documentId: supplier.documentId, data: { maxChangeShare: 0.5 } });
+    await strapi.documents(SUPPLIER_UID).update({ documentId: supplier.documentId, data: { maxChangeShare: 0.75 } });
     const allowed = await run(supplier, site);
     assert.equal(allowed.status, "ok");
-    assert.equal(allowed.apply.written, 2);
+    assert.equal(allowed.apply.written, 3);
     assert.deepEqual(await prices(products[0]), [150, 150, 150, 150]);
+  });
+
+  test("on a small catalogue the default floor lets a first apply through", async () => {
+    const { supplier, path } = await setup({ maxChangeShare: 0.3 });
+    const site = createSite();
+    for (const id of ["451", "452", "453"]) site.product(id, { price: 100 });
+    site.listing(path(), ["451", "452", "453"]);
+    await run(supplier, site, { mode: "report" });
+    const products = [];
+    for (const id of ["451", "452", "453"]) products.push(await createLinked(supplier, id));
+    site.product("451", { price: 130 });
+
+    const result = await run(supplier, site);
+
+    assert.equal(result.status, "ok");
+    assert.equal(result.apply.minChangeFloor, 5);
+    assert.equal(result.apply.written, 1);
+    assert.deepEqual(await prices(products[0]), [130, 130, 130, 130]);
   });
 
   test("a failed or skipped crawl writes nothing", async () => {
@@ -326,7 +372,10 @@ describe("supplier watch apply on Strapi", { skip: SKIP_REASON }, () => {
       result.apply.changes.map((change) => [change.productDocumentId, change.field, change.status]),
       [[good.documentId, "price", "applied"]]
     );
-    assert.deepEqual(result.apply.heldBack.map((item) => item.name), ["Кальян Hornet 602"]);
+    assert.deepEqual(
+      result.apply.excluded.map((item) => [item.name, item.reason]),
+      [["Кальян Hornet 602", "not-seen-this-run"]]
+    );
     assert.deepEqual(await prices(good), [120, 120, 120, 120]);
     assert.deepEqual(await stocks(held), [
       [5, 5],
@@ -346,9 +395,9 @@ describe("supplier watch apply on Strapi", { skip: SKIP_REASON }, () => {
     await run(supplier, site, { mode: "report" });
     const product = await createLinked(supplier, "701", { price: 1000 });
     site.product("701", { inStock: false });
-    await run(supplier, site, { mode: "report" });
+    const crawled = await run(supplier, site, { mode: "report" });
 
-    const workList = await loadSupplierWorkList({ strapi, supplier: supplier.documentId });
+    const workList = await loadSupplierWorkList({ strapi, supplier: supplier.documentId, runAt: crawled.crawl.startedAt });
     const plan = planChanges({ workList, watchDocumentIds: new Set([watches[0].documentId]) });
     assert.deepEqual(
       plan.changes.map((change) => [change.field, change.from, change.to]),
@@ -381,6 +430,67 @@ describe("supplier watch apply on Strapi", { skip: SKIP_REASON }, () => {
       [0, 0],
     ]);
     assert.equal(refreshCalls.length, 1);
+  });
+
+  test("an item missing from this run's listing keeps its product stock instead of restocking from old data", async () => {
+    const { supplier, path } = await setup();
+    const site = createSite();
+    for (const id of ["901", "902", "903"]) site.product(id, { price: 100, inStock: true });
+    site.listing(path(), ["901", "902", "903"]);
+    await run(supplier, site, { mode: "report" });
+    const soldOut = await createLinked(supplier, "901");
+    await createLinked(supplier, "902");
+    assert.deepEqual((await run(supplier, site)).apply.changes, []);
+    assert.equal((await itemOf(supplier, "901")).state, "linked");
+    await fixtures.products().where("document_id", soldOut.documentId).update({ number_of: 0, stock_base: 0 });
+    site.listing(path(), ["902", "903"]);
+    refreshCalls = [];
+
+    const result = await run(supplier, site);
+
+    assert.equal(result.status, "ok");
+    assert.deepEqual(result.apply.changes, []);
+    assert.deepEqual(
+      result.apply.excluded.map((item) => [item.externalId, item.reason]),
+      [["901", "not-seen-this-run"]]
+    );
+    assert.deepEqual(await stocks(soldOut), [
+      [0, 0],
+      [0, 0],
+      [0, 0],
+      [0, 0],
+    ]);
+    assert.equal(refreshCalls.length, 0);
+    assert.equal((await supplierRow(supplier)).lastRunSummary.notSeenItems, 1);
+    assert.ok(
+      formatRunReport(result).some((line) => line.includes("Кальян Hornet 901") && line.includes("немає в лістингу")),
+      "the report names the item that was not checked"
+    );
+  });
+
+  test("an out-of-stock supplier item zeroes every row when the rows disagree on stock", async () => {
+    const { supplier, path } = await setup();
+    const site = createSite();
+    site.product("951", { price: 100 });
+    site.listing(path(), ["951"]);
+    await run(supplier, site, { mode: "report" });
+    const product = await createLinked(supplier, "951", { stock: 5 });
+    await fixtures.products().where("document_id", product.documentId).whereNull("published_at").update({ number_of: 0, stock_base: 0 });
+    assert.deepEqual((await stocks(product)).map(([stock]) => stock).sort(), [0, 0, 5, 5]);
+    site.product("951", { inStock: false });
+
+    const result = await run(supplier, site);
+
+    assert.deepEqual(
+      result.apply.changes.map((change) => [change.field, change.from, change.to, change.status]),
+      [["numberOf", 5, 0, "applied"]]
+    );
+    assert.deepEqual(await stocks(product), [
+      [0, 0],
+      [0, 0],
+      [0, 0],
+      [0, 0],
+    ]);
   });
 
   test("a run that finds the supplier locked returns skipped without touching it", async () => {

@@ -7,6 +7,7 @@ const {
   applyChanges,
   countLinkedProducts,
   maxChangeShareOf,
+  minChangeFloorOf,
   planChanges,
   productNames,
   safetyBlock,
@@ -28,10 +29,11 @@ const supplierSummary = (supplier, documentId) => ({
   adapter: supplier?.adapter ?? null,
 });
 
-const emptyApply = (maxChangeShare = null) => ({
+const emptyApply = (maxChangeShare = null, minChangeFloor = null) => ({
   linkedProducts: 0,
   changedProducts: 0,
   maxChangeShare,
+  minChangeFloor,
   blocked: null,
   written: 0,
   changes: [],
@@ -53,7 +55,8 @@ const skippedRun = ({ supplier, documentId, mode, requestedMode, startedAt, now,
   refresh: null,
 });
 
-const crawlPart = ({ status, reason, partialRun, missesCounted, bannedListings, watches }) => ({
+const crawlPart = ({ startedAt, status, reason, partialRun, missesCounted, bannedListings, watches }) => ({
+  startedAt,
   status,
   reason,
   partialRun,
@@ -87,10 +90,10 @@ const withProductName = (warning, names) => ({
 });
 
 const evaluate = async ({ strapi, supplier, mode, crawl, refresh }) => {
-  const apply = emptyApply(maxChangeShareOf(supplier));
+  const apply = emptyApply(maxChangeShareOf(supplier), minChangeFloorOf(supplier));
   if (crawl.status !== "ok" && crawl.status !== "partial") return { apply, refreshResult: null };
 
-  const workList = await loadSupplierWorkList({ strapi, supplier: supplier.documentId });
+  const workList = await loadSupplierWorkList({ strapi, supplier: supplier.documentId, runAt: crawl.startedAt });
   const okWatches = new Set(crawl.watches.filter((watch) => watch.status === "ok").map((watch) => watch.watch.documentId));
   const plan = planChanges({ workList, watchDocumentIds: okWatches });
   apply.heldBack = plan.heldBack;
@@ -102,6 +105,7 @@ const evaluate = async ({ strapi, supplier, mode, crawl, refresh }) => {
     changedProducts: apply.changedProducts,
     linkedProducts: apply.linkedProducts,
     maxChangeShare: apply.maxChangeShare,
+    minChangeFloor: apply.minChangeFloor,
   });
   for (const change of plan.changes) change.status = "planned";
 
@@ -153,6 +157,8 @@ const compactSummary = (result) => ({
   stockChanges: result.apply.changes.filter((change) => change.field === "numberOf").length,
   skippedChanges: result.apply.changes.filter((change) => change.status === "skipped").length,
   warnings: result.apply.warnings.length,
+  notSeenItems: result.apply.excluded.filter((item) => item.reason === "not-seen-this-run").length,
+  pageErrorItems: result.apply.excluded.filter((item) => item.reason === "page-error").length,
   blocked: result.apply.blocked?.code ?? null,
   refreshed: result.refresh ? result.refresh.ok === true : null,
 });
@@ -202,7 +208,7 @@ const runSupplier = async ({
       startedAt: startedAt.toISOString(),
       finishedAt: null,
       crawl: null,
-      apply: emptyApply(maxChangeShareOf(supplier)),
+      apply: emptyApply(maxChangeShareOf(supplier), minChangeFloorOf(supplier)),
       refresh: null,
     };
     try {

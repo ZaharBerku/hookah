@@ -150,6 +150,61 @@ describe("supplier watch report", () => {
     assert.match(formatRunReport(subset).join("\n"), /обійдено лише частину правил/);
   });
 
+  test("the safety valve message names the limit with its floor", () => {
+    const blocked = sampleResult();
+    blocked.status = "blocked";
+    blocked.reason = { code: "max-change-share", message: "x" };
+    blocked.apply.blocked = { code: "max-change-share", changedProducts: 7, linkedProducts: 8, maxChangeShare: 0.3, minChangeFloor: 5, allowedChanges: 5 };
+    assert.match(formatRunReport(blocked).join("\n"), /змінилось би 7 з 8 прив'язаних товарів, ліміт 5 \(30%, але не менше 5\)/);
+  });
+
+  test("items left out of the work list are reported by why they were left out", () => {
+    const report = result({
+      status: "partial",
+      apply: {
+        ...result().apply,
+        warnings: [{ productDocumentId: "p5", productName: "Кальян Hornet Duo", code: "stock-rows-differ", option: null }],
+        excluded: [
+          { documentId: "i1", externalId: "1", name: "Кальян Hornet Missed", url: "https://opt.example/1/", watchDocumentId: "w1", reason: "not-seen-this-run" },
+          { documentId: "i2", externalId: "2", name: "Чаша з невдалого правила", url: null, watchDocumentId: "w2", reason: "not-seen-this-run" },
+          { documentId: "i3", externalId: "3", name: "Чаша без власника", url: null, watchDocumentId: null, reason: "not-seen-this-run" },
+          { documentId: "i4", externalId: "4", name: "Кальян Hornet Broken", url: null, watchDocumentId: "w1", reason: "page-error" },
+        ],
+      },
+      crawl: {
+        ...result().crawl,
+        status: "partial",
+        missesCounted: false,
+        bannedListings: [{ url: "https://opt.example/uk/nakladki/", status: "failed", reason: { code: "banned-url-invalid" } }],
+        watches: [watch(), watch({ watch: { documentId: "w2", title: "Чаші" }, status: "failed", reason: { code: "banned-url-invalid", url: "https://opt.example/uk/nakladki/" } })],
+      },
+    });
+    const text = formatRunReport(report).join("\n");
+    assert.match(text, /• Кальян Hornet Missed: цього разу немає в лістингу постачальника, ціну й наявність не змінено — https:\/\/opt\.example\/1\//);
+    assert.match(text, /• Кальян Hornet Broken: картку постачальника не вдалося відкрити/);
+    assert.match(text, /• 2 прив'язаних товарів постачальника не перевірено: їхні правила не обійдено/);
+    assert.doesNotMatch(text, /невдалого правила: /);
+    assert.match(text, /• Кальян Hornet Duo: версії товару .* мають різну наявність, наявність не змінено/);
+    assert.match(text, /заборонену категорію https:\/\/opt\.example\/uk\/nakladki\/ не вдалося розібрати адаптером/);
+    assert.match(text, /• Чаші: не вдалося обійти — заборонену категорію https:\/\/opt\.example\/uk\/nakladki\/ не вдалося розібрати/);
+  });
+
+  test("a shrunk listing explains how its new count becomes the baseline", () => {
+    const shrunk = (listed, runsLeft) =>
+      formatRunReport(
+        result({
+          status: "failed",
+          crawl: {
+            ...result().crawl,
+            status: "failed",
+            watches: [watch({ status: "failed", reason: { code: "listing-shrank", message: "x", listed, previous: 40, runsLeft } })],
+          },
+        })
+      ).join("\n");
+    assert.match(shrunk(12, 2), /у лістингу 12 товарів, минулого разу було 40\. Якщо стільки ж буде у 2 наступних обходах поспіль, це число стане новою базою; щоб прийняти його одразу, очистіть lastListedCount у правилі/);
+    assert.match(shrunk(0, 1), /лістинг порожній, минулого разу було 40\. Якщо стільки ж буде на наступному обході/);
+  });
+
   test("long lists are capped", () => {
     const report = result();
     report.crawl.watches[0].newItems = Array.from({ length: LIST_CAP + 5 }, (_, index) => ({ name: `Item ${index}`, price: 100, url: `https://x/${index}` }));

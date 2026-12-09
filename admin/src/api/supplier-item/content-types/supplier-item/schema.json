@@ -71,6 +71,13 @@
       ],
       "default": "new"
     },
+    "ignoredBy": {
+      "type": "enumeration",
+      "enum": [
+        "rule",
+        "person"
+      ]
+    },
     "firstSeenAt": {
       "type": "datetime"
     },

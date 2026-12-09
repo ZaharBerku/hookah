@@ -5,6 +5,7 @@ const { applyStock, isBusyError, lockDocumentRows } = require("../api/product/ut
 
 const PRODUCT_UID = "api::product.product";
 const DEFAULT_MAX_CHANGE_SHARE = 0.3;
+const DEFAULT_MIN_CHANGE_FLOOR = 5;
 const LOCK_TIMEOUT = "5s";
 const ID_CHUNK = 500;
 
@@ -23,6 +24,15 @@ const maxChangeShareOf = (supplier) => {
   const share = toNumber(supplier?.maxChangeShare);
   return share !== null && share >= 0 && share <= 1 ? share : DEFAULT_MAX_CHANGE_SHARE;
 };
+
+const minChangeFloorOf = (supplier) => {
+  const floor = toNumber(supplier?.minChangeFloor);
+  return floor !== null && Number.isInteger(floor) && floor >= 0 ? floor : DEFAULT_MIN_CHANGE_FLOOR;
+};
+
+// The share is rounded up with a small tolerance, so 0.3 of 10 allows 3 and not 4.
+const allowedChanges = ({ linkedProducts, maxChangeShare, minChangeFloor }) =>
+  Math.max(Math.ceil(maxChangeShare * linkedProducts - 1e-9), minChangeFloor);
 
 /**
  * Diffs the work list items owned by `watchDocumentIds`. Items of other watches are held back, and a
@@ -95,29 +105,19 @@ const productNames = async (strapi, documentIds) => {
   return names;
 };
 
-const safetyBlock = ({ crawl, changedProducts, linkedProducts, maxChangeShare }) => {
+const safetyBlock = ({ crawl, changedProducts, linkedProducts, maxChangeShare, minChangeFloor = DEFAULT_MIN_CHANGE_FLOOR }) => {
   const watches = crawl.watches.length;
   const failedWatches = crawl.watches.filter((watch) => watch.status === "failed").length;
+  const allowed = allowedChanges({ linkedProducts, maxChangeShare, minChangeFloor });
+  const details = { failedWatches, watches, changedProducts, linkedProducts, maxChangeShare, minChangeFloor, allowedChanges: allowed };
   if (watches > 0 && failedWatches * 2 > watches) {
-    return {
-      code: "too-many-failed-watches",
-      message: `${failedWatches} of ${watches} watches failed`,
-      failedWatches,
-      watches,
-      changedProducts,
-      linkedProducts,
-      maxChangeShare,
-    };
+    return { code: "too-many-failed-watches", message: `${failedWatches} of ${watches} watches failed`, ...details };
   }
-  if (changedProducts > 0 && changedProducts > maxChangeShare * linkedProducts) {
+  if (changedProducts > allowed) {
     return {
       code: "max-change-share",
-      message: `${changedProducts} of ${linkedProducts} linked products would change, the limit is ${Math.round(maxChangeShare * 100)}%`,
-      failedWatches,
-      watches,
-      changedProducts,
-      linkedProducts,
-      maxChangeShare,
+      message: `${changedProducts} of ${linkedProducts} linked products would change, the limit is ${allowed} (${Math.round(maxChangeShare * 100)}%, at least ${minChangeFloor})`,
+      ...details,
     };
   }
   return null;
@@ -215,10 +215,13 @@ const applyChanges = async (strapi, { changes, snapshots }) => {
 
 module.exports = {
   DEFAULT_MAX_CHANGE_SHARE,
+  DEFAULT_MIN_CHANGE_FLOOR,
+  allowedChanges,
   applyChanges,
   applyProductChanges,
   countLinkedProducts,
   maxChangeShareOf,
+  minChangeFloorOf,
   planChanges,
   productNames,
   safetyBlock,

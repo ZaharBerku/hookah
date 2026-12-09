@@ -70,12 +70,18 @@ All four are private (no content API, no GraphQL), unlocalised, without draft an
 admin or through MCP (`list_supplier`, `update_supplier-item`, ...).
 
 - `supplier`: site, `adapter`, `enabled` (off by default), `mode` (`report` by default or `apply`),
-  `intervalDays` (7), `requestDelayMs` (1000), `maxChangeShare` (0.3), and the last run: `lastRunAt`,
-  `lastRunStatus` (`running`, `ok`, `partial`, `failed`, `blocked`, `skipped`), `lastRunSummary`.
+  `intervalDays` (7), `requestDelayMs` (1000), `maxChangeShare` (0.3), `minChangeFloor` (5), and the last
+  run: `lastRunAt`, `lastRunStatus` (`running`, `ok`, `partial`, `failed`, `blocked`, `skipped`),
+  `lastRunSummary`.
 - `supplier-watch`: one listing URL (a category or a brand inside it) with brand filters, `requireInStock`,
-  `trackNew`, and the category, type and subtype new products belong to.
+  `trackNew`, and the category, type and subtype new products belong to. `lastListedCount` is the size of
+  the listing on the last successful run; `shrinkCount` and `shrinkStreak` track a listing that shrank
+  (see below).
 - `supplier-item`: one supplier product. `state` is `new`, `linked`, `drafted`, `ignored` or `gone`
-  (gone after two complete runs without it).
+  (gone after two complete runs without it). `ignoredBy` says who ignored it: `rule` (the crawl, from the
+  watch and settings rules, re-checked every run) or `person` (kept until a person changes it). Setting
+  `state: ignored` in the admin or through MCP makes it `person`; to keep a rule-ignored item ignored
+  after its rule changes, set `ignoredBy` to `person`.
 - `supplier-watch-settings` (single type): `telegramChatId`, `bannedBrands`, `bannedCategoryUrls`,
   `inStockOnlyBrands`.
 - `product.supplierItem` and `product.supplierOption` (the supplier's colour name of a variant) are private
@@ -90,11 +96,37 @@ admin or through MCP (`list_supplier`, `update_supplier-item`, ...).
   stock to every row of the product (both locales, draft and published) under the order code's row locks,
   never publishes or unpublishes, skips a product whose price or stock moved during the run, and refreshes
   the storefront once when something was written.
+- Only data read in the current run is applied. A linked or drafted item that this run did not list (missed
+  once, its watch failed, was disabled, deleted or left out of a partial run) or whose page failed to load
+  keeps its product as it is, and the report names it. A `gone` item always counts: its product goes to 0.
 - Nothing is applied when the crawl failed, when more than half of the watches failed, or when the run would
-  change more than `maxChangeShare` of the supplier's linked products (status `blocked`). A partial run
-  applies only items of the watches that succeeded.
+  change more products than `max(ceil(maxChangeShare × linked products), minChangeFloor)` (status
+  `blocked`). The floor lets a small catalogue through: with 3 linked products and the defaults, up to 5
+  may change. A partial run applies only items of the watches that succeeded.
+- When rows of one product (locales, draft and published) disagree on stock, an out-of-stock supplier
+  item zeroes all of them; a restock happens only when every row is at 0, otherwise the report warns.
+- A watch whose listing has less than half of `lastListedCount` fails with `listing-shrank`. When two
+  runs in a row fail that way with the same count, the third run with that count accepts it as the new
+  baseline. To accept a shrink at once, clear `lastListedCount` of the watch in the admin (empty means no
+  baseline). An empty listing that the adapter accepts counts as a shrink to 0. The Kalyanchik adapter
+  refuses a listing page without product cards, because it cannot tell an empty category from a broken
+  page; such a watch fails with `listing-error` until the category has products again or the watch is
+  disabled.
+- Banned category URLs are shared by all suppliers. A URL on another host is skipped; one on the host of
+  a watch that the adapter refuses (for Kalyanchik, a `/uk/` URL) fails the watches it lies under, or every
+  watch of the run when that cannot be told, until the URL is fixed in the settings.
 - After each run a plain-text report goes to the Telegram chat in the settings. Without a token or chat the
-  report is skipped and logged; the run still counts.
+  report is skipped and logged; the run still counts. The MCP tool returns the run result with every list
+  cut to 50 entries (`truncated` counts the rest); `lastRunSummary` keeps the counts.
+- A `failed` run is retried after `SUPPLIER_WATCH_FAILED_RETRY_MS` (a day) when that is sooner than
+  `intervalDays`; `blocked`, `partial` and `skipped` runs wait for the interval.
+- The run lock is `lastRunStatus: running` on the supplier, plus an in-process guard. The backend is
+  expected to run as a single instance (one Render service): on boot it marks every supplier still
+  `running` as `failed`, since that run died with the previous process. A second instance would reset
+  the lock of a run that is still going. On shutdown the scheduler stops and waits up to
+  `SUPPLIER_WATCH_SHUTDOWN_WAIT_MS` for a run in progress. A run writes its final status only while
+  `lastRunAt` still holds its own start time, so a run whose lock was taken over (stale after 6 hours)
+  does not overwrite the newer one.
 
 ### Environment
 
@@ -105,6 +137,8 @@ admin or through MCP (`list_supplier`, `update_supplier-item`, ...).
 | `SUPPLIER_WATCH_TICK_MS` | 3600000 | How often the scheduler checks for due suppliers. |
 | `SUPPLIER_WATCH_START_DELAY_MS` | 60000 | First check after boot. |
 | `SUPPLIER_WATCH_TELEGRAM_TIMEOUT_MS` | 10000 | Timeout of one Telegram request. |
+| `SUPPLIER_WATCH_FAILED_RETRY_MS` | 86400000 | How soon a failed run is retried, if sooner than `intervalDays`. |
+| `SUPPLIER_WATCH_SHUTDOWN_WAIT_MS` | 10000 | How long shutdown waits for a run in progress. |
 
 ### First run
 
@@ -114,8 +148,10 @@ admin or through MCP (`list_supplier`, `update_supplier-item`, ...).
 3. Run `supplier_watch_run` and read the report: every listed product is now a `supplier-item`.
 4. Link our products to their items with `supplier_watch_link` (`supplierOption` for colour variants) and
    run again until the report shows only the changes you expect.
-5. Switch the supplier to `mode: apply`. If the first apply has to correct many prices at once, raise
-   `maxChangeShare` for that run and lower it back afterwards.
+5. Switch the supplier to `mode: apply`. The first apply may change up to
+   `max(ceil(maxChangeShare × linked products), minChangeFloor)` products. If it has to correct more at
+   once, the run is `blocked` and the report lists what would change: check the list, raise
+   `maxChangeShare` or `minChangeFloor` for one run and lower it back afterwards.
 
 ### Another supplier
 

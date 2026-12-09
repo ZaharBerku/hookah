@@ -64,6 +64,14 @@
     "lastListedCount": {
       "type": "integer",
       "min": 0
+    },
+    "shrinkCount": {
+      "type": "integer",
+      "min": 0
+    },
+    "shrinkStreak": {
+      "type": "integer",
+      "min": 0
     }
   }
 }

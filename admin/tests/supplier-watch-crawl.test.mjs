@@ -8,7 +8,8 @@ import { SKIP_REASON, startStrapi } from "./support/strapi.mjs";
 
 const require = createRequire(import.meta.url);
 const { HttpError } = require("../src/supplier-watch/http.js");
-const { STALE_RUN_MS, crawlSupplier } = require("../src/supplier-watch/crawl.js");
+const { STALE_RUN_MS, crawlSupplier, resetInterruptedRuns, withSupplierLock } = require("../src/supplier-watch/crawl.js");
+const { formatRunReport } = require("../src/supplier-watch/report.js");
 const { loadSupplierWorkList } = require("../src/supplier-watch/work-list.js");
 const {
   SUPPLIER_ITEM_UID,
@@ -1066,7 +1067,7 @@ describe("supplier crawl on Strapi", { skip: SKIP_REASON }, () => {
   });
 
   test("items listed in a banned sub-category of a broader watch are ignored", async () => {
-    const { supplier, path } = await setup({ watches: [{}, {}] });
+    const { supplier, watches, path } = await setup({ watches: [{}, {}] });
     const banned = `${path(0)}banned/`;
     await withSettings({ bannedCategoryUrls: [`${BASE}${banned}`, `${BASE}elsewhere/`] }, async () => {
       const site = createSite();
@@ -1081,7 +1082,9 @@ describe("supplier crawl on Strapi", { skip: SKIP_REASON }, () => {
         2,
         "the banned listing is read once per run"
       );
-      assert.deepEqual(first.bannedListings, [{ url: site.pageUrl(banned, 1), status: "ok", pages: 1, listed: 2, reason: null }]);
+      assert.deepEqual(first.bannedListings, [
+        { url: site.pageUrl(banned, 1), status: "ok", pages: 1, listed: 2, reason: null, watches: [watches[0].documentId] },
+      ]);
       assert.deepEqual(
         (await itemRows(supplier)).map((row) => [row.externalId, row.state]),
         [
@@ -1190,9 +1193,9 @@ describe("supplier crawl on Strapi", { skip: SKIP_REASON }, () => {
     await crawl(supplier, site);
     await crawl(supplier, site);
     site.fail(`${BASE}1702_item/`);
-    await crawl(supplier, site);
+    const last = await crawl(supplier, site);
 
-    const workList = await loadSupplierWorkList({ strapi, supplier: supplier.documentId });
+    const workList = await loadSupplierWorkList({ strapi, supplier: supplier.documentId, runAt: last.startedAt });
     assert.deepEqual(
       workList.items.map(({ item, products }) => [item.externalId, item.state, products.length]),
       [
@@ -1207,5 +1210,306 @@ describe("supplier crawl on Strapi", { skip: SKIP_REASON }, () => {
     assert.deepEqual(Object.keys(first.products[0]).sort(), ["documentId", "id", "locale", "numberOf", "price", "publishedAt", "supplierOption"]);
     assert.ok(first.products.every((row) => row.documentId === linked.documentId));
     assert.deepEqual(new Set(first.products.map((row) => `${row.locale}:${row.publishedAt ? "published" : "draft"}`)), new Set(["uk:published", "uk:draft", "ru:published", "ru:draft"]));
+  });
+  const workListAfter = async (supplier, result) => {
+    const workList = await loadSupplierWorkList({ strapi, supplier: supplier.documentId, runAt: result.startedAt });
+    return {
+      items: workList.items.map(({ item }) => item.externalId).sort(),
+      excluded: workList.excluded.map((item) => [item.externalId, item.reason]).sort(),
+    };
+  };
+
+  test("the work list leaves out linked items the current run did not see", async () => {
+    const { supplier, watches, path } = await setup({ watches: [{}, {}, {}] });
+    const site = createSite();
+    for (const id of ["2001", "2002", "2003", "2011", "2021"]) site.product(id);
+    site.listing(path(0), ["2001", "2002", "2003"]);
+    site.listing(path(1), ["2011"]);
+    site.listing(path(2), ["2021"]);
+    await crawl(supplier, site);
+    for (const id of ["2001", "2002", "2011", "2021"]) await linkProduct(supplier, id);
+    const linked = await crawl(supplier, site);
+    assert.deepEqual(await workListAfter(supplier, linked), { items: ["2001", "2002", "2011", "2021"], excluded: [] });
+
+    site.listing(path(0), ["2001", "2003"]);
+    const missedOnce = await crawl(supplier, site);
+    assert.equal(missedOnce.missesCounted, true);
+    assert.deepEqual(await workListAfter(supplier, missedOnce), {
+      items: ["2001", "2011", "2021"],
+      excluded: [["2002", "not-seen-this-run"]],
+    });
+    assert.equal((await itemOf(supplier, "2002")).state, "linked", "a single miss keeps the state, but not the data");
+
+    site.listing(path(0), ["2001", "2002", "2003"]);
+    site.fail(site.pageUrl(path(1), 1));
+    const failing = await crawl(supplier, site);
+    assert.equal(failing.status, "partial");
+    assert.deepEqual(await workListAfter(supplier, failing), {
+      items: ["2001", "2002", "2021"],
+      excluded: [["2011", "not-seen-this-run"]],
+    });
+
+    site.heal(site.pageUrl(path(1), 1));
+    await strapi.documents(SUPPLIER_WATCH_UID).update({ documentId: watches[2].documentId, data: { enabled: false } });
+    const disabled = await crawl(supplier, site);
+    assert.equal(disabled.status, "ok");
+    assert.deepEqual(await workListAfter(supplier, disabled), {
+      items: ["2001", "2002", "2011"],
+      excluded: [["2021", "not-seen-this-run"]],
+    });
+
+    await strapi.documents(SUPPLIER_WATCH_UID).update({ documentId: watches[2].documentId, data: { enabled: true } });
+    const selected = await crawl(supplier, site, { watchDocumentIds: [watches[0].documentId] });
+    assert.equal(selected.partialRun, true);
+    assert.deepEqual(await workListAfter(supplier, selected), {
+      items: ["2001", "2002"],
+      excluded: [
+        ["2011", "not-seen-this-run"],
+        ["2021", "not-seen-this-run"],
+      ],
+    });
+
+    await strapi.documents(SUPPLIER_WATCH_UID).delete({ documentId: watches[2].documentId });
+    const deleted = await crawl(supplier, site);
+    assert.equal((await itemOf(supplier, "2021")).watch, null);
+    assert.deepEqual(await workListAfter(supplier, deleted), {
+      items: ["2001", "2002", "2011"],
+      excluded: [["2021", "not-seen-this-run"]],
+    });
+
+    await assert.rejects(loadSupplierWorkList({ strapi, supplier: supplier.documentId }), /start time of the crawl/);
+  });
+
+  test("a gone item stays in the work list after a failed page load, and the error clears when it is missed again", async () => {
+    const { supplier, path } = await setup();
+    const site = createSite();
+    for (const id of ["2101", "2102", "2103"]) site.product(id);
+    site.listing(path(), ["2101", "2102", "2103"]);
+    await crawl(supplier, site);
+    await linkProduct(supplier, "2103");
+    site.listing(path(), ["2101", "2102"]);
+    await crawl(supplier, site);
+    await crawl(supplier, site);
+    assert.equal((await itemOf(supplier, "2103")).state, "gone");
+
+    site.listing(path(), ["2101", "2102", "2103"]);
+    site.fail(`${BASE}2103_item/`);
+    const failed = await crawl(supplier, site);
+    assert.equal((await itemOf(supplier, "2103")).lastPageError.status, 500);
+    assert.deepEqual(await workListAfter(supplier, failed), { items: ["2103"], excluded: [] });
+
+    site.listing(path(), ["2101", "2102"]);
+    const missed = await crawl(supplier, site);
+    assert.equal(missed.missesCounted, true);
+    const stored = await itemOf(supplier, "2103");
+    assert.equal(stored.state, "gone");
+    assert.equal(stored.lastPageError, null);
+    assert.deepEqual(await workListAfter(supplier, missed), { items: ["2103"], excluded: [] });
+  });
+
+  const strictAdapter = {
+    ...fakeAdapter,
+    normalizeUrl: (raw, base = BASE) => {
+      const url = new URL(raw, base);
+      if (url.username || url.password) throw new Error("URLs with credentials are not accepted");
+      if (url.hostname !== "supplier.test") throw new Error(`not a supplier.test URL: ${url.hostname}`);
+      if (/^\/uk\//.test(url.pathname)) throw new Error("the Ukrainian version is not supported");
+      return url.href;
+    },
+  };
+
+  test("a banned category on the supplier's host that the adapter refuses fails the watches instead of being skipped", async () => {
+    const { supplier, watches, path } = await setup({ watches: [{}, {}] });
+    const site = createSite();
+    for (const id of ["2201", "2202", "2203"]) site.product(id);
+    site.listing(path(0), ["2201", "2202"]);
+    site.listing(path(1), ["2203"]);
+    const withAdapter = { adapter: strictAdapter };
+
+    const unknownPlace = `${BASE}uk/${path(0)}banned/`;
+    await withSettings({ bannedCategoryUrls: [unknownPlace, "https://other-supplier.test/kaljany/nakladki/"] }, async () => {
+      const result = await crawl(supplier, site, withAdapter);
+      assert.equal(result.status, "failed");
+      assert.deepEqual(
+        result.watches.map((watch) => [watch.status, watch.reason.code]),
+        [
+          ["failed", "banned-url-invalid"],
+          ["failed", "banned-url-invalid"],
+        ]
+      );
+      assert.equal(result.bannedListings.length, 1, "a URL of another supplier is skipped quietly");
+      assert.deepEqual(
+        [result.bannedListings[0].url, result.bannedListings[0].status, result.bannedListings[0].reason.code, result.bannedListings[0].watches],
+        [unknownPlace, "failed", "banned-url-invalid", [watches[0].documentId, watches[1].documentId]]
+      );
+      assert.equal((await itemRows(supplier)).length, 0, "nothing is recorded while the ban cannot be applied");
+      const report = formatRunReport({ supplier: result.supplier, mode: "report", status: result.status, reason: result.reason, crawl: result, apply: { changes: [], warnings: [], excluded: [], heldBack: [] } });
+      assert.ok(report.some((line) => line.includes(unknownPlace) && line.includes("не вдалося розібрати")));
+    });
+
+    const knownPlace = `https://user:secret@supplier.test/${path(0)}banned/`;
+    await withSettings({ bannedCategoryUrls: [knownPlace] }, async () => {
+      const result = await crawl(supplier, site, withAdapter);
+      assert.equal(result.status, "partial");
+      assert.deepEqual(result.watches.map((watch) => watch.status), ["failed", "ok"], "only the watch the URL lies under fails");
+      assert.equal(result.bannedListings[0].url, `https://supplier.test/${path(0)}banned/`);
+      assert.doesNotMatch(JSON.stringify(result), /secret/);
+      assert.deepEqual((await itemRows(supplier)).map((row) => row.externalId), ["2203"]);
+    });
+  });
+
+  test("a shrunk listing becomes the new baseline after two failed runs with the same count, or when a person clears it", async () => {
+    const { supplier, watches, path } = await setup();
+    const site = createSite();
+    const all = ["2401", "2402", "2403", "2404", "2405", "2406"];
+    for (const id of all) site.product(id);
+    site.listing(path(), all);
+    await crawl(supplier, site);
+    const watchRow = () => strapi.db.query(SUPPLIER_WATCH_UID).findOne({ where: { documentId: watches[0].documentId } });
+
+    site.listing(path(), ["2401", "2402"]);
+    const first = watchResult(await crawl(supplier, site));
+    assert.equal(first.reason.code, "listing-shrank");
+    assert.deepEqual([first.reason.listed, first.reason.previous, first.reason.runsLeft], [2, 6, 2]);
+    assert.deepEqual(
+      await watchRow().then((row) => [row.lastListedCount, row.shrinkCount, row.shrinkStreak]),
+      [6, 2, 1]
+    );
+
+    site.listing(path(), ["2401"]);
+    assert.equal(watchResult(await crawl(supplier, site)).reason.code, "listing-shrank");
+    assert.deepEqual(await watchRow().then((row) => [row.shrinkCount, row.shrinkStreak]), [1, 1], "another count starts again");
+
+    site.listing(path(), ["2401", "2402"]);
+    assert.equal(watchResult(await crawl(supplier, site)).reason.runsLeft, 2);
+    const second = watchResult(await crawl(supplier, site));
+    assert.equal(second.status, "failed");
+    assert.equal(second.reason.runsLeft, 1);
+    assert.deepEqual(await watchRow().then((row) => [row.shrinkCount, row.shrinkStreak]), [2, 2]);
+
+    const accepted = await crawl(supplier, site);
+    assert.equal(accepted.status, "ok");
+    assert.deepEqual(watchResult(accepted).acceptedShrink, { from: 6, to: 2, runs: 2 });
+    assert.equal(accepted.missesCounted, true, "gone detection works again");
+    assert.deepEqual(ids(watchResult(accepted).missedItems), ["2403", "2404", "2405", "2406"]);
+    assert.deepEqual(await watchRow().then((row) => [row.lastListedCount, row.shrinkCount, row.shrinkStreak]), [2, null, null]);
+    const report = formatRunReport({ supplier: accepted.supplier, mode: "report", status: "ok", crawl: accepted, apply: { changes: [], warnings: [], excluded: [], heldBack: [] } });
+    assert.ok(report.some((line) => line.includes("прийнято як нову базу")));
+
+    site.listing(path(), all);
+    await crawl(supplier, site);
+    site.listing(path(), ["2401"]);
+    assert.equal(watchResult(await crawl(supplier, site)).reason.code, "listing-shrank");
+    await strapi.documents(SUPPLIER_WATCH_UID).update({ documentId: watches[0].documentId, data: { lastListedCount: null } });
+    const reset = await crawl(supplier, site);
+    assert.equal(watchResult(reset).status, "ok", "a cleared baseline accepts the listing as it is");
+    assert.deepEqual(await watchRow().then((row) => [row.lastListedCount, row.shrinkCount, row.shrinkStreak]), [1, null, null]);
+  });
+
+  test("an empty listing the adapter accepts is a shrink to zero and recovers the same way", async () => {
+    const { supplier, path } = await setup();
+    const site = createSite();
+    for (const id of ["2451", "2452"]) site.product(id);
+    site.listing(path(), ["2451", "2452"]);
+    const emptyAllowed = {
+      ...fakeAdapter,
+      parseListing: (text) => {
+        const page = JSON.parse(text);
+        return { items: page.items, nextUrl: page.nextUrl, brands: [] };
+      },
+    };
+    const options = { adapter: emptyAllowed };
+    await crawl(supplier, site, options);
+
+    site.listing(path(), []);
+    for (const runsLeft of [2, 1]) {
+      const run = watchResult(await crawl(supplier, site, options));
+      assert.equal(run.status, "failed");
+      assert.deepEqual([run.reason.code, run.reason.listed, run.reason.runsLeft], ["listing-shrank", 0, runsLeft]);
+      const report = formatRunReport({ supplier: { name: "S" }, mode: "report", status: "failed", crawl: { status: "failed", watches: [run] }, apply: {} });
+      assert.ok(report.some((line) => line.includes("лістинг порожній")));
+    }
+    const accepted = await crawl(supplier, site, options);
+    assert.equal(accepted.status, "ok");
+    assert.deepEqual(ids(watchResult(accepted).missedItems), ["2451", "2452"]);
+  });
+
+  test("ignoredBy tells a person's decision from a rule, and old rows fall back to the stored reasons", async () => {
+    const { supplier, watches, path } = await setup({ watches: [{ excludeBrands: ["Tiaga"] }] });
+    const site = createSite();
+    for (const id of ["2301", "2303", "2304"]) site.product(id, { name: `Чаша Tiaga ${id}`, brand: "Tiaga" });
+    site.product("2302");
+    site.listing(path(), ["2301", "2302", "2303", "2304"]);
+    await crawl(supplier, site);
+    assert.deepEqual(
+      (await itemRows(supplier)).map((row) => [row.externalId, row.state, row.ignoredBy]),
+      [
+        ["2301", "ignored", "rule"],
+        ["2302", "new", null],
+        ["2303", "ignored", "rule"],
+        ["2304", "ignored", "rule"],
+      ]
+    );
+
+    const item = async (id) => itemOf(supplier, id);
+    await strapi.documents(SUPPLIER_ITEM_UID).update({ documentId: (await item("2301")).documentId, data: { state: "ignored", ignoredBy: "person" } });
+    await strapi.documents(SUPPLIER_ITEM_UID).update({ documentId: (await item("2302")).documentId, data: { state: "ignored", ignoredBy: null } });
+    await strapi.db.query(SUPPLIER_ITEM_UID).update({ where: { id: (await item("2304")).id }, data: { ignoredBy: null } });
+    assert.equal((await item("2302")).ignoredBy, "person", "an ignore without a source is a person's");
+    assert.ok(Array.isArray((await item("2301")).lastChange.ignoredReasons), "the rule's reasons are still stored");
+
+    await strapi.documents(SUPPLIER_WATCH_UID).update({ documentId: watches[0].documentId, data: { excludeBrands: [] } });
+    await crawl(supplier, site);
+    assert.deepEqual(
+      (await itemRows(supplier)).map((row) => [row.externalId, row.state, row.ignoredBy]),
+      [
+        ["2301", "ignored", "person"],
+        ["2302", "ignored", "person"],
+        ["2303", "new", null],
+        ["2304", "new", null],
+      ]
+    );
+
+    await strapi.documents(SUPPLIER_ITEM_UID).update({ documentId: (await item("2301")).documentId, data: { state: "new", ignoredBy: "person" } });
+    assert.equal((await item("2301")).ignoredBy, null, "a state other than ignored clears the source");
+  });
+
+  test("the run lock records the task's own status and only while this run still holds it", async () => {
+    const { supplier } = await setup();
+    const row = () => strapi.db.query(SUPPLIER_UID).findOne({ where: { documentId: supplier.documentId } });
+    const startedAt = () => new Date(clock);
+    const stored = await row();
+
+    nextDay();
+    let outcome = await withSupplierLock({ strapi, supplier: stored, startedAt: startedAt() }, async () => ({ status: "blocked" }));
+    assert.equal(outcome.locked, true);
+    assert.equal((await row()).lastRunStatus, "blocked");
+
+    nextDay();
+    outcome = await withSupplierLock({ strapi, supplier: stored, startedAt: startedAt() }, async () => ({ status: "something-else" }));
+    assert.equal((await row()).lastRunStatus, null, "an unknown status is not reported as a failure");
+
+    nextDay();
+    await assert.rejects(withSupplierLock({ strapi, supplier: stored, startedAt: startedAt() }, async () => {
+      throw new Error("task broke");
+    }), /task broke/);
+    assert.equal((await row()).lastRunStatus, "failed");
+
+    nextDay();
+    const takenOverAt = new Date(clock + STALE_RUN_MS);
+    await withSupplierLock({ strapi, supplier: stored, startedAt: startedAt() }, async () => {
+      await strapi.db.query(SUPPLIER_UID).update({ where: { id: stored.id }, data: { lastRunStatus: "running", lastRunAt: takenOverAt } });
+      return { status: "ok" };
+    });
+    const after = await row();
+    assert.equal(after.lastRunStatus, "running", "the run that took the lock over keeps it");
+    assert.equal(new Date(after.lastRunAt).getTime(), takenOverAt.getTime());
+
+    const other = (await setup()).supplier;
+    await strapi.db.query(SUPPLIER_UID).update({ where: { documentId: other.documentId }, data: { lastRunStatus: "ok" } });
+    assert.ok((await resetInterruptedRuns(strapi)) >= 1);
+    assert.equal((await row()).lastRunStatus, "failed", "a run left running by a previous process is marked failed");
+    assert.equal((await strapi.db.query(SUPPLIER_UID).findOne({ where: { documentId: other.documentId } })).lastRunStatus, "ok");
+    clock = takenOverAt.getTime();
   });
 });

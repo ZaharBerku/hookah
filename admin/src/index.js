@@ -6,7 +6,10 @@ const {
 const { typeDocumentMiddleware } = require("./api/type/utils/document-middleware");
 const { subtypeSlugMiddleware } = require("./api/subtype/utils/document-middleware");
 const { bongHeightMiddleware } = require("./api/bong/utils/document-middleware");
-const { supplierItemUniqueMiddleware } = require("./api/supplier-item/utils/document-middleware");
+const {
+  supplierItemIgnoredByMiddleware,
+  supplierItemUniqueMiddleware,
+} = require("./api/supplier-item/utils/document-middleware");
 const { supplierDeleteGuardMiddleware } = require("./api/supplier/utils/document-middleware");
 const { SUPPLIER_WATCH_UIDS } = require("./supplier-watch/content-types");
 const { resolveChangeLikes } = require("./api/product/utils/likes");
@@ -35,7 +38,7 @@ const { registerSetProductTobaccoTool } = require("./api/product/mcp/set-product
 const { registerMediaUploadMcpTool } = require("./media/mcp-upload-tool");
 const { registerSupplierWatchMcpTools } = require("./supplier-watch/mcp-tools");
 const {
-  startSupplierWatchScheduler,
+  bootSupplierWatch,
   stopSupplierWatchScheduler,
 } = require("./supplier-watch/scheduler");
 
@@ -67,6 +70,7 @@ module.exports = {
     strapi.documents.use(subtypeSlugMiddleware(strapi));
     strapi.documents.use(bongHeightMiddleware(strapi));
     strapi.documents.use(supplierItemUniqueMiddleware(strapi));
+    strapi.documents.use(supplierItemIgnoredByMiddleware());
     strapi.documents.use(supplierDeleteGuardMiddleware(strapi));
     registerProductRouteQuery(strapi);
 
@@ -120,11 +124,11 @@ module.exports = {
     await fillMissingStockBase(strapi);
     await startProductRoutes(strapi);
     resumeStorefrontDelivery(strapi);
-    startSupplierWatchScheduler(strapi);
+    await bootSupplierWatch(strapi);
   },
-  destroy({ strapi }) {
-    stopSupplierWatchScheduler(strapi);
+  async destroy({ strapi }) {
     stopStorefrontNotifier(strapi);
     stopProductRoutes(strapi);
+    await stopSupplierWatchScheduler(strapi);
   },
 };

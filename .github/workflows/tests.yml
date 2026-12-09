@@ -1,0 +1,80 @@
+name: Tests
+
+on:
+  pull_request:
+    branches: [main]
+  push:
+    branches: [main]
+
+concurrency:
+  group: tests-${{ github.head_ref || github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+env:
+  HUSKY: "0"
+
+jobs:
+  app:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    defaults:
+      run:
+        working-directory: app
+    steps:
+      - uses: actions/checkout@v5
+      - name: Fetch origin/main for the GraphQL allowlist test
+        run: git fetch --no-tags --depth=1 origin +refs/heads/main:refs/remotes/origin/main
+      - uses: actions/setup-node@v5
+        with:
+          node-version-file: app/package.json
+          cache: yarn
+          cache-dependency-path: app/yarn.lock
+      - run: yarn install --frozen-lockfile
+      - name: Type check
+        run: npx tsc --noEmit -p .
+      - name: Tests
+        run: npm test
+
+  admin:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    defaults:
+      run:
+        working-directory: admin
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_HOST_AUTH_METHOD: trust
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres"
+          --health-interval 2s
+          --health-timeout 5s
+          --health-retries 30
+      s3:
+        image: motoserver/moto:5.1.4
+        ports:
+          - 5000:5000
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 24.x
+          cache: yarn
+          cache-dependency-path: admin/yarn.lock
+      - name: Raise Postgres limits for parallel Strapi boots
+        run: |
+          psql -h 127.0.0.1 -U postgres -c "alter system set max_locks_per_transaction = 256" -c "alter system set max_connections = 300"
+          docker restart ${{ job.services.postgres.id }}
+          until pg_isready -h 127.0.0.1 -U postgres; do sleep 1; done
+      - run: yarn install --frozen-lockfile
+      - name: Tests
+        run: node --test --test-concurrency=2 tests/*.test.mjs
+        env:
+          STRAPI_TEST_PG_URL: postgresql://postgres@127.0.0.1:5432/postgres
+          S3_TEST_ENDPOINT: http://127.0.0.1:5000

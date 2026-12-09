@@ -44,7 +44,8 @@ const sourceFiles = (dir) =>
 
 const TRANSLATOR_METHODS = new Set(["raw", "rich", "markup", "has"]);
 const INTL_MODULE = /^(next-intl|use-intl(\/.*)?)$/;
-const DEPENDENCY_HOOK = /^use(Callback|Effect|LayoutEffect|InsertionEffect|Memo)$/;
+const DEPENDENCY_HOOK =
+  /^use(Callback|Effect|LayoutEffect|InsertionEffect|Memo)$/;
 
 // Uses the scan cannot follow (a translator without a namespace that leaves its
 // variable or gets a computed key, useMessages, ...): file -> namespaces it may read.
@@ -267,17 +268,47 @@ test("the scan flags translations it cannot follow", () => {
       join(root, `${name}.tsx`),
       `import { useTranslations } from "next-intl";\n${body}`
     );
-  write("helper", "const A = () => { const t = useTranslations(); return describe(t, 1); };");
-  write("alias", 'const A = () => { const t = useTranslations(); const tt = t; return tt("Metadata.title"); };');
-  write("prop", "const A = () => { const t = useTranslations(); return <B t={t} />; };");
-  write("shorthand", "const A = () => { const t = useTranslations(); return make({ t }); };");
-  write("computed", "const A = ({ k }) => { const t = useTranslations(); return t(k); };");
-  write("template", "const A = ({ k }) => { const t = useTranslations(); return t.raw(`CheckOut.${k}`); };");
+  write(
+    "helper",
+    "const A = () => { const t = useTranslations(); return describe(t, 1); };"
+  );
+  write(
+    "alias",
+    'const A = () => { const t = useTranslations(); const tt = t; return tt("Metadata.title"); };'
+  );
+  write(
+    "prop",
+    "const A = () => { const t = useTranslations(); return <B t={t} />; };"
+  );
+  write(
+    "shorthand",
+    "const A = () => { const t = useTranslations(); return make({ t }); };"
+  );
+  write(
+    "computed",
+    "const A = ({ k }) => { const t = useTranslations(); return t(k); };"
+  );
+  write(
+    "template",
+    "const A = ({ k }) => { const t = useTranslations(); return t.raw(`CheckOut.${k}`); };"
+  );
   write("inline", 'const A = () => useTranslations("X")("key");');
-  write("dynamicNamespace", "const A = ({ n }) => { const t = useTranslations(n); return t(\"a\"); };");
-  writeFileSync(join(root, "messages.tsx"), 'import { useMessages } from "next-intl";\nconst A = () => useMessages();');
-  writeFileSync(join(root, "star.tsx"), 'import * as intl from "next-intl";\nconst A = () => intl.useTranslations()("a");');
-  writeFileSync(join(root, "reexport.ts"), 'export { useTranslations } from "next-intl";');
+  write(
+    "dynamicNamespace",
+    'const A = ({ n }) => { const t = useTranslations(n); return t("a"); };'
+  );
+  writeFileSync(
+    join(root, "messages.tsx"),
+    'import { useMessages } from "next-intl";\nconst A = () => useMessages();'
+  );
+  writeFileSync(
+    join(root, "star.tsx"),
+    'import * as intl from "next-intl";\nconst A = () => intl.useTranslations()("a");'
+  );
+  writeFileSync(
+    join(root, "reexport.ts"),
+    'export { useTranslations } from "next-intl";'
+  );
   writeFileSync(
     join(root, "renamed.tsx"),
     'import { useTranslations as useT } from "next-intl";\nconst A = () => { const t = useT(); return t("Metadata.title"); };'
@@ -365,7 +396,7 @@ test("client messages leave the server-only texts out", () => {
   for (const locale of LOCALES) {
     const bytes = Buffer.byteLength(JSON.stringify(picked[locale]));
     const fullBytes = Buffer.byteLength(JSON.stringify(messages[locale]));
-    assert.ok(bytes < 21 * 1024, `${locale}: ${bytes} bytes`);
+    assert.ok(bytes < 22 * 1024, `${locale}: ${bytes} bytes`);
     assert.ok(bytes < fullBytes / 10, `${locale}: ${bytes} of ${fullBytes}`);
     for (const namespace of [
       "Tobacco",

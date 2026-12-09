@@ -14,7 +14,7 @@ const { brandFiltersForPage } = createLoader({})(
 
 const loadMissing = (answer, { timeoutMs = 1_000 } = {}) => {
   const requests = [];
-  const { listingFilterMissing } = createLoader({
+  const { listingFilterMissing, listingFilterPage } = createLoader({
     "@/query/filter": { GET_FILTER_QUERY },
     "@/lib/productList": { listingReadBudget: () => ({ timeoutMs }) },
     "@/lib/server": {
@@ -24,7 +24,7 @@ const loadMissing = (answer, { timeoutMs = 1_000 } = {}) => {
       }
     }
   })(resolve(src, "lib/listingFilter.ts"));
-  return { listingFilterMissing, requests };
+  return { listingFilterMissing, listingFilterPage, requests };
 };
 
 const record = (filter) => ({
@@ -88,6 +88,50 @@ test("a failed or slow filter read keeps the filter as it is today", async (t) =
     await slow.listingFilterMissing({ locale: "uk", page: "/bong/bonhy" }),
     false
   );
+  assert.equal(error.mock.callCount(), 2);
+});
+
+test("a type with its own filter record uses it instead of the shared one", async () => {
+  const { listingFilterPage, requests } = loadMissing(async () =>
+    record([{ generalName: "price.between" }])
+  );
+  assert.equal(
+    await listingFilterPage({
+      locale: "uk",
+      page: "/accessory/shlangi",
+      fallback: "/accessory/*",
+      type: "shlangi"
+    }),
+    "/accessory/shlangi"
+  );
+  assert.equal(requests[0].query, GET_FILTER_QUERY);
+  assert.equal(
+    JSON.stringify(requests[0].variables),
+    JSON.stringify({
+      locale: "uk",
+      page: "/accessory/shlangi",
+      brandFilters: brandFiltersForPage("/accessory/shlangi", "shlangi")
+    })
+  );
+});
+
+test("a type without its own record, or whose read fails, keeps the shared one", async (t) => {
+  const error = t.mock.method(console, "error", () => {});
+  const read = {
+    locale: "ru",
+    page: "/accessory/kolbi",
+    fallback: "/accessory/*",
+    type: "kolbi"
+  };
+  for (const loaded of [
+    loadMissing(async () => record(null)),
+    loadMissing(async () => {
+      throw new Error("fetch failed");
+    }),
+    loadMissing(() => new Promise(() => {}), { timeoutMs: 5 })
+  ]) {
+    assert.equal(await loaded.listingFilterPage(read), "/accessory/*");
+  }
   assert.equal(error.mock.callCount(), 2);
 });
 
@@ -166,7 +210,6 @@ test("other categories read no filter record and pass no flag", async () => {
   );
   const brand = { id: "1", attributes: { name: "YAHYA", slug: "yahya" } };
   for (const [route, params, pageName] of [
-    ["accessory/[type]", { type: "kolbi" }, "ProductsPage"],
     [
       "accessory/[type]/[brand]",
       { type: "kolbi", brand: "yahya" },
@@ -209,4 +252,63 @@ test("other categories read no filter record and pass no flag", async () => {
     assert.equal("filterMissing" in page.props, false, route);
     assert.equal(operations.includes("GetFilterQuery"), false, route);
   }
+});
+
+const loadAccessoryType = async (filterFor) => {
+  const { readFileSync } = await import("node:fs");
+  const { createTranslator } = appRequire("next-intl");
+  const messages = JSON.parse(
+    readFileSync(new URL("../messages/uk.json", import.meta.url), "utf8")
+  );
+  const pages = [];
+  const answer = async (request) => {
+    const name = operationOf(request);
+    if (name === "GetFilterQuery") {
+      pages.push(request.variables.page);
+      return record(filterFor(request.variables.page));
+    }
+    if (name === "GetTypes") return { data: { types: { data: [] } } };
+    if (name === "GetBrandsBySlugType") {
+      return { data: { brands: { data: [] } }, loading: false };
+    }
+    return { data: productsAnswer() };
+  };
+  const Page = () => null;
+  const route = createLoader({
+    "@/componets/molecules": { Breadcrumb: () => null },
+    "@/componets/molecules/Breadcrumb": { Breadcrumb: () => null },
+    "@/componets/pages": { ProductsPage: Page },
+    "@/componets/pages/ProductsPage": { ProductsPage: Page },
+    "@/componets/organisms": { SectionFAQ: () => null },
+    "@/componets/organisms/SectionFAQ": { SectionFAQ: () => null },
+    "next-intl/server": {
+      getMessages: async () => messages,
+      getTranslations: async ({ locale, namespace }) =>
+        createTranslator({ locale, namespace, messages })
+    },
+    "@/lib/server": { cachedQuery: answer, getCachedQuery: answer }
+  })(resolve(src, "app/[locale]/accessory/[type]/page.tsx"));
+  const render = async (type) => {
+    const tree = await route.default({
+      params: { locale: "uk", type },
+      searchParams: {}
+    });
+    return [tree.props.children]
+      .flat(Infinity)
+      .find((child) => child?.type === Page).props;
+  };
+  return { pages, render };
+};
+
+test("an accessory type page filters with its own record when one exists", async () => {
+  const { pages, render } = await loadAccessoryType((page) =>
+    page === "/accessory/shlangi" ? [{ generalName: "price.between" }] : null
+  );
+  const hoses = await render("shlangi");
+  assert.equal(hoses.defaultPageFilter, "/accessory/shlangi");
+  assert.equal("filterMissing" in hoses, false);
+  const flasks = await render("kolbi");
+  assert.equal(flasks.defaultPageFilter, "/accessory/*");
+  assert.equal("filterMissing" in flasks, false);
+  assert.deepEqual(pages, ["/accessory/shlangi", "/accessory/kolbi"]);
 });

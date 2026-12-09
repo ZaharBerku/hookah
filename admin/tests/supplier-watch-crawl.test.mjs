@@ -585,6 +585,37 @@ describe("supplier crawl on Strapi", { skip: SKIP_REASON }, () => {
     assert.equal((await itemOf(supplier, "903")).state, "ignored", "an item ignored by a person stays ignored");
   });
 
+  test("an in-stock-only brand from the settings is ignored while out of stock", async () => {
+    const settings = await strapi.documents(SUPPLIER_WATCH_SETTINGS_UID).findFirst();
+    await strapi.documents(SUPPLIER_WATCH_SETTINGS_UID).update({
+      documentId: settings.documentId,
+      data: { inStockOnlyBrands: ["Yahya"] },
+    });
+    try {
+      const { supplier, path } = await setup();
+      const site = createSite();
+      site.product("951", { name: "Кальян Yahya Mini", brand: "YAHYA", inStock: false });
+      site.product("952", { name: "Кальян Yahya Maxi", brand: "YAHYA" });
+      site.product("953", { inStock: false });
+      site.listing(path(), ["951", "952", "953"]);
+      const first = watchResult(await crawl(supplier, site));
+      assert.deepEqual(ids(first.newItems), ["952", "953"]);
+      assert.deepEqual(
+        first.ignoredItems.map((item) => [item.externalId, item.reasons]),
+        [["951", [{ code: "brand-in-stock-only", value: "Yahya" }]]]
+      );
+
+      site.product("951", { inStock: true });
+      const second = watchResult(await crawl(supplier, site));
+      assert.deepEqual(ids(second.newItems), ["951"]);
+    } finally {
+      await strapi.documents(SUPPLIER_WATCH_SETTINGS_UID).update({
+        documentId: settings.documentId,
+        data: { inStockOnlyBrands: null },
+      });
+    }
+  });
+
   test("the real adapter resolves a card without an id from its product page", async () => {
     const { supplier } = await setup({
       watches: [{ listingUrl: "https://opt.kalyanchik.ua/kaljany/kalny-hornet/" }],

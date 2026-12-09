@@ -73,7 +73,11 @@ describe("banned category URLs", () => {
 });
 
 describe("item eligibility", () => {
-  const settings = { bannedBrands: BANNED, bannedCategoryUrls: [`${SITE}/accessories/nakladki-dlja-kaljana/`] };
+  const settings = {
+    bannedBrands: BANNED,
+    bannedCategoryUrls: [`${SITE}/accessories/nakladki-dlja-kaljana/`],
+    inStockOnlyBrands: ["Yahya"],
+  };
   const watch = { listingUrl: `${SITE}/kaljany/`, includeBrands: null, excludeBrands: null, requireInStock: false, trackNew: true };
   const item = (fields) => ({ name: "Кальян Hornet Wing", brand: "Hornet", inStock: true, ...fields });
 
@@ -102,6 +106,19 @@ describe("item eligibility", () => {
     { title: "out of stock when stock is not required", item: item({ inStock: false }), watch: {}, expected: [] },
     { title: "a watch that does not track new items", item: item({}), watch: { trackNew: false }, expected: ["not-tracking-new"] },
     {
+      title: "an in-stock-only brand out of stock",
+      item: item({ brand: "YAHYA", name: "Кальян Yahya Mini", inStock: false }),
+      watch: {},
+      expected: ["brand-in-stock-only"],
+    },
+    {
+      title: "an in-stock-only brand with unknown stock",
+      item: item({ brand: null, name: "Уголь Coco Yahya", inStock: null }),
+      watch: {},
+      expected: ["brand-in-stock-only"],
+    },
+    { title: "an in-stock-only brand in stock", item: item({ brand: "Yahya", inStock: true }), watch: {}, expected: [] },
+    {
       title: "several reasons at once",
       item: item({ brand: "T-HOOKAH", inStock: false }),
       watch: { requireInStock: true, excludeBrands: ["t hookah"] },
@@ -120,6 +137,11 @@ describe("item eligibility", () => {
   test("reasons name the matched rule", () => {
     const [reason] = ineligibilityReasons(item({ brand: "AMY Deluxe" }), { watch, settings });
     assert.deepEqual(reason, { code: "banned-brand", value: "Amy" });
+  });
+
+  test("the in-stock-only reason names the matched brand", () => {
+    const reasons = ineligibilityReasons(item({ brand: "Ya-Hya", inStock: false }), { watch, settings: { inStockOnlyBrands: "yahya" } });
+    assert.deepEqual(reasons, [{ code: "brand-in-stock-only", value: "yahya" }]);
   });
 
   test("missing settings and watch fields allow everything", () => {

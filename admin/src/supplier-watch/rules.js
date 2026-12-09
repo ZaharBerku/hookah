@@ -74,6 +74,9 @@ const ineligibilityReasons = (item, { watch = {}, settings = {} } = {}) => {
   const banned = findBrand(texts, settings.bannedBrands);
   if (banned) reasons.push({ code: "banned-brand", value: banned });
 
+  const stockOnly = findBrand(texts, settings.inStockOnlyBrands);
+  if (stockOnly && item.inStock !== true) reasons.push({ code: "brand-in-stock-only", value: stockOnly });
+
   const category = findBannedCategory(watch.listingUrl, settings.bannedCategoryUrls);
   if (category) reasons.push({ code: "banned-category", value: category });
 

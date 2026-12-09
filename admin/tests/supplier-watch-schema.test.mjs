@@ -91,6 +91,7 @@ describe("supplier watch content types", () => {
       "telegramChatId",
       "bannedBrands",
       "bannedCategoryUrls",
+      "inStockOnlyBrands",
     ]);
   });
 

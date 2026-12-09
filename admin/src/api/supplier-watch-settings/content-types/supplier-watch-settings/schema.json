@@ -24,6 +24,9 @@
     },
     "bannedCategoryUrls": {
       "type": "json"
+    },
+    "inStockOnlyBrands": {
+      "type": "json"
     }
   }
 }

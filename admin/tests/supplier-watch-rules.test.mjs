@@ -59,6 +59,24 @@ describe("brand spelling", () => {
     assert.ok(containsBrand("Кальян Khalil Mamoon", "Khalil-Mamoon"));
   });
 
+  test("a brand followed or preceded by a hyphenated word is still found", () => {
+    assert.equal(containsBrand("Чаша Tangiers-F15", "Tangiers"), true);
+    assert.equal(containsBrand("Кальян Amy-Deluxe 4 Stars", "Amy"), true);
+    assert.equal(containsBrand("Yahya-Mini bowl", "Yahya"), true);
+    assert.equal(containsBrand("Чаша Hornet\u2013Pro", "Hornet"), true, "en dash");
+    assert.equal(containsBrand("Чаша Hornet\u2014Pro", "Hornet"), true, "em dash");
+    assert.equal(containsBrand("Чаша Pro-Hornet", "Hornet"), true);
+    assert.equal(containsBrand("Кальян A my style", "Amy"), false);
+    assert.equal(containsBrand("Кальян Amyris-Deluxe", "Amy"), false);
+    for (const spelling of ["Hi-tech", "HiTech", "hi tech", "Hi\u2013tech"]) {
+      assert.equal(containsBrand(`Кальян ${spelling} Square`, "HiTech"), true, spelling);
+      assert.equal(containsBrand(`Кальян ${spelling} Square`, "Hi-tech"), true, spelling);
+    }
+    assert.equal(containsBrand("Кальян Ya-Hya Mini", "yahya"), true);
+    assert.equal(containsBrand("Кальян Ya\u2013Hya Mini", "Yahya"), true);
+    assert.equal(findBrand(["Чаша Tangiers-F15"], ["Tangiers"]), "Tangiers");
+  });
+
   test("lists come from JSON arrays or typed text", () => {
     assert.deepEqual(toList(["Amy", " Kaya ", "", null, { name: "Dud" }]), ["Amy", "Kaya", "Dud"]);
     assert.deepEqual(toList("Amy, Kaya;Dud\nNube"), ["Amy", "Kaya", "Dud", "Nube"]);

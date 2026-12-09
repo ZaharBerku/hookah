@@ -11,15 +11,18 @@ const words = (text) =>
 
 const brandKey = (text) => words(text).join("");
 
-const HYPHENS = /[-\u2010-\u2013]/gu;
+const HYPHENS = /[-\u2010-\u2015\u2212]/gu;
 
-const textTokens = (text) =>
-  String(text ?? "")
+// Hyphenated words are read twice: joined ("Ya-Hya" as "yahya") and split ("Amy-Deluxe" as "amy deluxe").
+const textTokenings = (text) => {
+  const raw = String(text ?? "")
     .normalize("NFC")
     .toLowerCase()
-    .split(/[^\p{L}\p{N}\-\u2010-\u2013]+/u)
-    .map((token) => token.replace(HYPHENS, ""))
-    .filter(Boolean);
+    .split(/[^\p{L}\p{N}\-\u2010-\u2015\u2212]+/u);
+  const joined = raw.map((token) => token.replace(HYPHENS, "")).filter(Boolean);
+  const split = raw.flatMap((token) => token.split(HYPHENS)).filter(Boolean);
+  return [joined, split];
+};
 
 const isUpper = (char) => char !== char.toLowerCase() && char === char.toUpperCase();
 const isLower = (char) => char !== char.toUpperCase() && char === char.toLowerCase();
@@ -47,13 +50,7 @@ const toList = (value) => {
     .map((entry) => entry.trim());
 };
 
-// Words of the text may join into the brand only where the brand itself has a word boundary,
-// so "Hi Tech" matches "Hi-tech" but "A my" does not match "Amy".
-const containsBrand = (text, brand) => {
-  const target = brandKey(brand);
-  if (!target) return false;
-  const allowed = brandBoundaries(brand);
-  const tokens = textTokens(text);
+const tokensContain = (tokens, target, allowed) => {
   for (let start = 0; start < tokens.length; start += 1) {
     let joined = "";
     for (let end = start; end < Math.min(tokens.length, start + MAX_BRAND_WORDS); end += 1) {
@@ -64,6 +61,15 @@ const containsBrand = (text, brand) => {
     }
   }
   return false;
+};
+
+// Words of the text may join into the brand only where the brand itself has a word boundary,
+// so "Hi Tech" matches "Hi-tech" but "A my" does not match "Amy".
+const containsBrand = (text, brand) => {
+  const target = brandKey(brand);
+  if (!target) return false;
+  const allowed = brandBoundaries(brand);
+  return textTokenings(text).some((tokens) => tokensContain(tokens, target, allowed));
 };
 
 const findBrand = (texts, brands) => {

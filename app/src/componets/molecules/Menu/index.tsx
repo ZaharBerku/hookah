@@ -28,10 +28,11 @@ const CLOSE_DELAY = 200;
 const VIEWPORT_GUTTER = 16;
 const MAX_COLUMNS = 5;
 const COLUMN_WIDTH = 164;
-const COLUMN_GAP = 20;
+const COLUMN_GAP = 24;
 const PANEL_PADDING_X = 40;
 const MIN_PANEL_HEIGHT = 240;
 const MIN_LINES_PER_COLUMN = 4;
+const COLUMN_RULE = "1px solid rgba(0, 0, 0, 0.08)";
 const HEADER_GAP = 8;
 const SCROLL_END_SLACK = 4;
 
@@ -105,6 +106,16 @@ export const childClassName = (index: number) =>
 const focusRing =
   "rounded-sm outline-none focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary-text";
 
+const hasChildren = (type: NavListType) => Boolean(type.list?.length);
+
+export const panelTypes = (category: NavListType) => {
+  const types = category.list ?? [];
+  return [
+    ...types.filter((type) => !hasChildren(type)),
+    ...types.filter(hasChildren)
+  ];
+};
+
 export const panelLayout = (category: NavListType, room: Room | null) => {
   const lines = (category.list ?? []).reduce(
     (sum, type) =>
@@ -137,7 +148,11 @@ export const panelLayout = (category: NavListType, room: Room | null) => {
     panel.top = room.offset - 1;
     panel.minHeight = `calc(100% + 2px - ${room.offset}px)`;
   }
-  const list: CSSProperties = { columnCount: columns, columnGap: COLUMN_GAP };
+  const list: CSSProperties = {
+    columnCount: columns,
+    columnGap: COLUMN_GAP,
+    columnRule: COLUMN_RULE
+  };
   return { columns, panel, list };
 };
 
@@ -173,7 +188,7 @@ const Panel: FC<PanelProps> = ({
   onMouseEnter,
   onKeyDown
 }) => {
-  const types = category.list ?? [];
+  const types = panelTypes(category);
   const grouped = types.some((type) => type.list?.length);
   const layout = panelLayout(category, room);
   const ref = useRef<HTMLDivElement>(null);
@@ -205,7 +220,7 @@ const Panel: FC<PanelProps> = ({
         "absolute -top-px left-[calc(100%+1px)] min-h-[calc(100%+2px)] max-h-[calc(100dvh-8rem)]",
         "bg-white border border-l-0 border-black border-opacity-10 rounded-r-2xl",
         "shadow-3xl shadow-card-shadow-color overflow-y-auto overscroll-contain",
-        "py-5 px-5"
+        "py-4 px-5"
       )}
     >
       <List style={layout.list}>
@@ -214,7 +229,7 @@ const Panel: FC<PanelProps> = ({
           return (
             <List.Item
               key={type.link}
-              className={cx("break-inside-avoid", grouped ? "pb-3" : "pb-1")}
+              className={cx("break-inside-avoid", grouped ? "pb-4" : "pb-1")}
             >
               <Link
                 href={type.link}
@@ -230,7 +245,7 @@ const Panel: FC<PanelProps> = ({
                 {type.name}
               </Link>
               {children.length > 0 && (
-                <List className="mt-1">
+                <List className="mt-1 ml-px pl-3 border-l border-black border-opacity-10">
                   {children.slice(0, MENU_CHILD_LIMIT).map((child, index) => (
                     <List.Item
                       key={child.link}

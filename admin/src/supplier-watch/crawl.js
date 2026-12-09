@@ -622,6 +622,18 @@ const updateItem = async (ctx, run, owner, obs) => {
   if (page) ctx.pageRead.add(item.id);
 };
 
+// A person may ignore or unignore an item while the crawl runs, so its state is read again right before
+// the crawl decides on it. Returns false when the item was deleted meanwhile.
+const rereadState = async (ctx, item) => {
+  const row = await ctx.strapi.db.query(SUPPLIER_ITEM_UID).findOne({
+    select: ["state", "ignoredBy", "stateBeforeGone"],
+    where: { id: item.id },
+  });
+  if (!row) return false;
+  Object.assign(item, { state: row.state ?? "new", ignoredBy: row.ignoredBy ?? null, stateBeforeGone: row.stateBeforeGone ?? null });
+  return true;
+};
+
 const writeObservations = async (ctx) => {
   for (const obs of ctx.observations) {
     const listers = obs.listers.filter((run) => run.status === "ok");
@@ -630,6 +642,7 @@ const writeObservations = async (ctx) => {
     const run = listers.find((candidate) => candidate.watch.id === owner.id) ?? listers[0];
     const { item } = obs;
     try {
+      if (item && !(await rereadState(ctx, item))) continue;
       if (!item) await createItem(ctx, run, owner, obs);
       else if (item.state === "gone" && !obs.page) await keepGone(ctx, run, item, obs);
       else {
@@ -698,6 +711,7 @@ const recordMisses = async (ctx) => {
         if (item.lastPageError !== null) await clearPageError(ctx, item);
         continue;
       }
+      if (!(await rereadState(ctx, item)) || item.state === "gone") continue;
       await recordMiss(ctx, run, item);
     } catch (error) {
       run.counts.writeErrors += 1;

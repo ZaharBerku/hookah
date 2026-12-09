@@ -123,7 +123,8 @@ The supplier watch (see `admin/README.md`) records supplier products it has not 
      the in-stock supplier with the lowest `priority` number (`update_supplier` to set it; Kalyanchik 1 keeps
      it the main source); while nobody has it, the RRP of the best-ranked supplier that still lists it. A
      supplier in `report` mode (a new one on trial) changes nothing for products linked to an `apply`
-     supplier.
+     supplier, and neither does an item ignored by a person (`/ignore` in Telegram or `state: ignored`):
+     its link stays but is left out, and a product with no other usable link is not changed at all.
    - To remove one link call `supplier_watch_unlink` with `product` and `supplierItem`; other links stay. A
      product with no link left is not touched by the watch.
 4. Set the item to `drafted` with `update_supplier-item` (`data: { state: "drafted" }`). An item you decide

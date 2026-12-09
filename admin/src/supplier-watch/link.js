@@ -1,11 +1,10 @@
 "use strict";
 
 const { adapterHasOptions } = require("./adapters");
-const { SUPPLIER_ITEM_UID, SUPPLIER_LINK_UID } = require("./content-types");
+const { PRODUCT_UID, SUPPLIER_ITEM_UID, SUPPLIER_LINK_UID } = require("./content-types");
 const { optionKey } = require("./diff");
 const { linkKeyOf, optionRefusal, productLinksSummary } = require("./links");
 
-const PRODUCT_UID = "api::product.product";
 
 class LinkRefusal extends Error {}
 

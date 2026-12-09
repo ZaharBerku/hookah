@@ -11,6 +11,7 @@ const { HttpError } = require("../src/supplier-watch/http.js");
 const { STALE_RUN_MS, crawlSupplier, resetInterruptedRuns, withSupplierLock } = require("../src/supplier-watch/crawl.js");
 const { formatRunReport } = require("../src/supplier-watch/report.js");
 const { loadSupplierWorkList } = require("../src/supplier-watch/work-list.js");
+const { planChanges } = require("../src/supplier-watch/apply.js");
 const {
   SUPPLIER_ITEM_UID,
   SUPPLIER_LINK_UID,
@@ -1482,7 +1483,7 @@ describe("supplier crawl on Strapi", { skip: SKIP_REASON }, () => {
 
     site.product("2351", { price: 1700 });
     const run = watchResult(await crawl(supplier, site));
-    assert.deepEqual(ids(run.linkedItems), ["2351"], "the link still feeds our product");
+    assert.deepEqual(ids(run.linkedItems), ["2351"], "the crawl still reads the linked item");
     const stored = await itemOf(supplier, "2351");
     assert.deepEqual([stored.state, stored.ignoredBy, Number(stored.price)], ["ignored", "person", 1700]);
 
@@ -1494,6 +1495,132 @@ describe("supplier crawl on Strapi", { skip: SKIP_REASON }, () => {
     await crawl(supplier, site);
     const back = await itemOf(supplier, "2351");
     assert.deepEqual([back.state, back.ignoredBy], ["ignored", "person"]);
+  });
+
+  test("the work list leaves a person-ignored linked item out of the decision until it is unignored", async () => {
+    const { supplier, path } = await setup();
+    const site = createSite();
+    site.product("2361", { price: 900, inStock: false });
+    site.listing(path(), ["2361"]);
+    await crawl(supplier, site);
+    const product = await linkProduct(supplier, "2361");
+    const documentId = (await itemOf(supplier, "2361")).documentId;
+    await strapi.documents(SUPPLIER_ITEM_UID).update({ documentId, data: { state: "ignored", ignoredBy: "person" } });
+
+    const decide = async (result) => {
+      const workList = await loadSupplierWorkList({ strapi, supplier: supplier.documentId, runAt: result.startedAt });
+      const plan = planChanges({ workList, watchDocumentIds: null });
+      return {
+        changes: plan.changes.filter((change) => change.productDocumentId === product.documentId).map((change) => [change.field, change.to]),
+        unused: plan.unusedSuppliers.map((entry) => [entry.reason, entry.products]),
+        excluded: workList.excluded.map((item) => item.externalId),
+      };
+    };
+    assert.deepEqual(await decide(await crawl(supplier, site)), { changes: [], unused: [["item-ignored", 1]], excluded: [] });
+
+    site.product("2399");
+    site.listing(path(), ["2399"]);
+    assert.deepEqual(await decide(await crawl(supplier, site)), { changes: [], unused: [["item-ignored", 1]], excluded: [] }, "an ignored item the run did not see is not a stale link either");
+
+    await strapi.documents(SUPPLIER_ITEM_UID).update({ documentId, data: { state: "linked" } });
+    site.listing(path(), ["2361", "2399"]);
+    assert.deepEqual(await decide(await crawl(supplier, site)), {
+      changes: [
+        ["price", 900],
+        ["numberOf", 0],
+      ],
+      unused: [],
+      excluded: [],
+    });
+  });
+
+  test("a rule-ignored item that gets linked becomes linked and drives its product", async () => {
+    const { supplier, path } = await setup({ watches: [{ excludeBrands: ["Tiaga"] }] });
+    const site = createSite();
+    site.product("2371", { name: "Чаша Tiaga 2371", brand: "Tiaga", price: 700 });
+    site.listing(path(), ["2371"]);
+    await crawl(supplier, site);
+    assert.deepEqual([(await itemOf(supplier, "2371")).state, (await itemOf(supplier, "2371")).ignoredBy], ["ignored", "rule"]);
+    const product = await linkProduct(supplier, "2371");
+    const result = await crawl(supplier, site);
+    assert.deepEqual([(await itemOf(supplier, "2371")).state, (await itemOf(supplier, "2371")).ignoredBy], ["linked", null]);
+    const workList = await loadSupplierWorkList({ strapi, supplier: supplier.documentId, runAt: result.startedAt });
+    const plan = planChanges({ workList, watchDocumentIds: null });
+    assert.deepEqual(plan.changes.filter((change) => change.productDocumentId === product.documentId).map((change) => [change.field, change.to]), [["price", 700]]);
+    assert.deepEqual(plan.unusedSuppliers, []);
+  });
+
+  describe("a person's ignore or unignore made while the crawl runs", () => {
+    const during = (site, url, action) => {
+      let done = false;
+      return async (requested) => {
+        if (requested === url && !done) {
+          done = true;
+          await action();
+        }
+        return site.fetchText(requested);
+      };
+    };
+    const setItem = (supplier, externalId, data) =>
+      itemOf(supplier, externalId).then((row) => strapi.db.query(SUPPLIER_ITEM_UID).update({ where: { id: row.id }, data }));
+    const stateOf = async (supplier, externalId) => {
+      const row = await itemOf(supplier, externalId);
+      return [row.state, row.ignoredBy, row.stateBeforeGone];
+    };
+
+    test("an ignore of a gone item that returns in this run keeps it ignored", async () => {
+      const { supplier, path } = await setup();
+      const site = createSite();
+      const url = site.product("2381");
+      site.listing(path(), ["2381"]);
+      await crawl(supplier, site);
+      await setItem(supplier, "2381", { state: "gone", stateBeforeGone: "new", ignoredBy: null });
+      const fetchText = during(site, url, () => setItem(supplier, "2381", { stateBeforeGone: "ignored" }));
+      await crawl(supplier, site, { fetchText });
+      assert.deepEqual(await stateOf(supplier, "2381"), ["ignored", "person", null]);
+    });
+
+    test("an unignore of a gone item that returns in this run brings it back new", async () => {
+      const { supplier, path } = await setup();
+      const site = createSite();
+      const url = site.product("2382");
+      site.listing(path(), ["2382"]);
+      await crawl(supplier, site);
+      await setItem(supplier, "2382", { state: "gone", stateBeforeGone: "ignored", ignoredBy: null });
+      const fetchText = during(site, url, () => setItem(supplier, "2382", { stateBeforeGone: "new" }));
+      await crawl(supplier, site, { fetchText });
+      assert.deepEqual(await stateOf(supplier, "2382"), ["new", null, null]);
+    });
+
+    test("an ignore of an item this run marks gone survives its return", async () => {
+      const { supplier, path } = await setup();
+      const site = createSite();
+      site.product("2383");
+      site.product("2384");
+      site.listing(path(), ["2383", "2384"]);
+      await crawl(supplier, site);
+      site.listing(path(), ["2384"]);
+      await crawl(supplier, site);
+      const fetchText = during(site, site.pageUrl(path(), 1), () => setItem(supplier, "2383", { state: "ignored", ignoredBy: "person" }));
+      await crawl(supplier, site, { fetchText });
+      assert.deepEqual(await stateOf(supplier, "2383"), ["gone", null, "ignored"]);
+      site.listing(path(), ["2383", "2384"]);
+      await crawl(supplier, site);
+      assert.deepEqual(await stateOf(supplier, "2383"), ["ignored", "person", null]);
+    });
+
+    test("an ignore of a new item that a rule would ignore stays a person's", async () => {
+      const { supplier, watches, path } = await setup();
+      const site = createSite();
+      const url = site.product("2385", { name: "Чаша Tiaga 2385", brand: "Tiaga" });
+      site.listing(path(), ["2385"]);
+      await crawl(supplier, site);
+      await strapi.documents(SUPPLIER_WATCH_UID).update({ documentId: watches[0].documentId, data: { excludeBrands: ["Tiaga"] } });
+      site.product("2385", { price: 1300 });
+      const fetchText = during(site, url, () => setItem(supplier, "2385", { state: "ignored", ignoredBy: "person" }));
+      await crawl(supplier, site, { fetchText });
+      assert.deepEqual(await stateOf(supplier, "2385"), ["ignored", "person", null]);
+    });
   });
 
   test("the run lock records the task's own status and only while this run still holds it", async () => {

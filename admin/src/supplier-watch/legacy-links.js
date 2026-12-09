@@ -1,10 +1,9 @@
 "use strict";
 
-const { SUPPLIER_LINK_UID } = require("./content-types");
+const { PRODUCT_UID, SUPPLIER_LINK_UID } = require("./content-types");
 const { rankLinks } = require("./diff");
 const { cleanOption } = require("./links");
 
-const PRODUCT_UID = "api::product.product";
 
 const hasLegacyFields = (strapi) => {
   const attributes = strapi.contentType(PRODUCT_UID)?.attributes ?? {};

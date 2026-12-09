@@ -394,17 +394,32 @@ const loadTypeRoute = (subtypeLogos) => {
   return { operations, ProductsPage, route };
 };
 
-test("the bowl type page links the three materials instead of brands", async () => {
-  for (const [type, expected] of [
+test("a type page links its sub-categories before or instead of brands", async () => {
+  for (const [type, subtypes, withBrands] of [
     [
       "chasha",
       [
         { slug: "hlyniani", name: "Глиняні" },
         { slug: "elektronni", name: "Електронні" },
         { slug: "sylikonovi", name: "Силіконові" }
-      ]
+      ],
+      false
     ],
-    ["kolbi", []]
+    [
+      "kolbi",
+      [
+        { slug: "pid-ushchilnyuvach", name: "Під ущільнювач" },
+        { slug: "pid-rizbu-ta-klik", name: "Під різьбу та клік" }
+      ],
+      false
+    ],
+    [
+      "mundshtuki",
+      [{ slug: "z-oholodzhuvachem", name: "З охолоджувачем" }],
+      true
+    ],
+    ["shlangi", [{ slug: "z-oholodzhuvachem", name: "З охолоджувачем" }], true],
+    ["kalaudi", [], true]
   ]) {
     const { operations, ProductsPage, route } = loadTypeRoute();
     const tree = await route.default({
@@ -415,37 +430,31 @@ test("the bowl type page links the three materials instead of brands", async () 
       .flat()
       .find((child) => child?.type === ProductsPage);
     assert.equal(grid.props.subtypes, undefined, type);
-    if (type === "chasha") {
-      assert.deepEqual(
-        grid.props.list.map(({ id, attributes }) => ({
-          slug: id,
-          name: attributes.name
-        })),
-        expected
-      );
-    }
-    assert.equal(
-      operations.includes("GetBrandsBySlugType"),
-      type !== "chasha",
+    const tiles = grid.props.list.slice(0, subtypes.length);
+    assert.deepEqual(
+      tiles.map(({ id, attributes }) => ({ slug: id, name: attributes.name })),
+      subtypes,
       type
     );
-    if (type === "chasha") {
-      const html = renderToStaticMarkup(
-        React.createElement(loadListing().DynamicLinkListList, {
-          list: grid.props.list,
-          type: grid.props.type,
-          category: grid.props.category
-        })
-      );
-      assert.deepEqual(hrefs(html), [
-        "/accessory/chasha/hlyniani",
-        "/accessory/chasha/elektronni",
-        "/accessory/chasha/sylikonovi"
-      ]);
-      assert.doesNotMatch(html, /yahya|YAHYA/);
-    } else {
-      assert.deepEqual(grid.props.list, [brand], type);
-    }
+    assert.deepEqual(
+      grid.props.list.slice(subtypes.length),
+      withBrands ? [brand] : [],
+      type
+    );
+    assert.equal(operations.includes("GetBrandsBySlugType"), withBrands, type);
+    const html = renderToStaticMarkup(
+      React.createElement(loadListing().DynamicLinkListList, {
+        list: grid.props.list,
+        type: grid.props.type,
+        category: grid.props.category
+      })
+    );
+    assert.deepEqual(
+      hrefs(html).slice(0, subtypes.length),
+      subtypes.map(({ slug }) => `/accessory/${type}/${slug}`),
+      type
+    );
+    if (!withBrands) assert.doesNotMatch(html, /yahya|YAHYA/, type);
   }
 });
 

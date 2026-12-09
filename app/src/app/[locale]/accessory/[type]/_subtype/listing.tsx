@@ -1,5 +1,10 @@
 import { Breadcrumb } from "@/componets/molecules/Breadcrumb";
+import { Head } from "@/componets/molecules/Head";
 import { SectionFAQ } from "@/componets/organisms/SectionFAQ";
+import {
+  SectionText,
+  type TextSection
+} from "@/componets/organisms/SectionText";
 import { ProductsPage } from "@/componets/pages/ProductsPage";
 import { GET_TYPES_BY_SLUG_QUERY } from "@/query/type";
 import { getMessages, getTranslations } from "next-intl/server";
@@ -20,6 +25,7 @@ import { isSubtypeOf } from "@/utils/catalog/subtypes";
 import { checkImageFormat, getLocale } from "@/utils/helpers";
 import { buildAlternates } from "@/utils/seo/alternates";
 import { getBreadcrumbProps } from "@/utils/seo/breadcrumbs";
+import { faqPageJsonLd } from "@/utils/seo/faqJsonLd";
 import { SITE_NAME } from "@/utils/seo/openGraph";
 import { Category } from "@/utils/types";
 
@@ -66,6 +72,7 @@ export async function subtypeListingPage(
 
   return (
     <>
+      <Head structuredData={faqPageJsonLd(entry.faq) ?? undefined} />
       <Breadcrumb
         {...await getBreadcrumbProps(locale, [
           { slug: "accessory" },
@@ -83,6 +90,12 @@ export async function subtypeListingPage(
         subtype={subtype}
         defaultPageFilter={"/accessory/*"}
       />
+      {Array.isArray(entry.sections) && (
+        <SectionText
+          sections={entry.sections as TextSection[]}
+          locale={locale}
+        />
+      )}
       {Array.isArray(entry.faq) && entry.faq.length > 0 && (
         <SectionFAQ
           nameTranslations={`Accessory.Types.${type}.Subtypes.${subtype}`}

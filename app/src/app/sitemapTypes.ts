@@ -6,7 +6,10 @@ import {
   getListingTypeMessages,
   hasTypeBrandDescription
 } from "@/utils/catalog/listingType";
-import { isSubtypeOf } from "@/utils/catalog/subtypes";
+import {
+  brandsListedUnderSubtypeOnly,
+  isSubtypeOf
+} from "@/utils/catalog/subtypes";
 import { getProductPath } from "@/utils/seo/productPath";
 import { type LastmodIndex, listingEntry } from "@/utils/seo/sitemapLastmod";
 
@@ -31,10 +34,13 @@ export default function sitemapTypes(
     if (path?.length !== 4) continue;
     paths.add(path.slice(0, 2).join("/"));
     const subtype = attributes.subtype?.data?.attributes?.slug;
-    if (path[0] === "accessory" && subtype && isSubtypeOf(path[1], subtype)) {
+    const inSubtype =
+      path[0] === "accessory" && subtype && isSubtypeOf(path[1], subtype);
+    if (inSubtype) {
       subtypePaths.add(`${path[0]}/${path[1]}/${subtype}`);
       subtypePaths.add(`${path[0]}/${path[1]}/${subtype}/${path[2]}`);
-    } else {
+    }
+    if (!inSubtype || !brandsListedUnderSubtypeOnly(path[1])) {
       paths.add(path.slice(0, 3).join("/"));
     }
   }

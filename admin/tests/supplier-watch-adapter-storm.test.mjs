@@ -1,0 +1,405 @@
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import { createRequire } from "node:module";
+import { after, before, describe, test } from "node:test";
+
+import { SKIP_REASON, startStrapi } from "./support/strapi.mjs";
+
+const require = createRequire(import.meta.url);
+const { getAdapter } = require("../src/supplier-watch/adapters/index.js");
+const adapter = require("../src/supplier-watch/adapters/stormhookah.js");
+const { HttpError } = require("../src/supplier-watch/http.js");
+const { crawlSupplier } = require("../src/supplier-watch/crawl.js");
+const { SUPPLIER_ITEM_UID, SUPPLIER_UID, SUPPLIER_WATCH_UID } = require("../src/supplier-watch/content-types.js");
+
+const fixture = (name) => readFileSync(new URL(`./fixtures/supplier-watch/storm/${name}`, import.meta.url), "utf8");
+const SITE = "https://www.stormhookah.com.ua";
+const LISTING_URL = `${SITE}/kaliany-uk`;
+const IN_STOCK_URL = `${SITE}/kalian-storm-hookah-mini-dark-crystal-glass-82c-4583349258`;
+const OUT_OF_STOCK_URL = `${SITE}/kalyan-adalya-ath-l-steel-with-firuze-base-rana-stem-4583346987`;
+const isParseError = (pattern) => (error) => {
+  assert.equal(error.code, "SUPPLIER_PARSE_ERROR");
+  assert.match(error.message, pattern);
+  return true;
+};
+const replaceOnce = (text, from, to) => {
+  assert.ok(text.includes(from), `fixture contains ${from}`);
+  return text.replace(from, to);
+};
+
+describe("stormhookah registration", () => {
+  test("the registry returns the adapter by name", () => {
+    assert.equal(getAdapter("stormhookah"), adapter);
+    assert.equal(adapter.name, "stormhookah");
+    assert.equal(adapter.baseUrl, `${SITE}/`);
+  });
+});
+
+describe("stormhookah URLs", () => {
+  test("normalises links to absolute https URLs on the www host", () => {
+    assert.equal(adapter.normalizeUrl("/kaliany-uk"), LISTING_URL);
+    assert.equal(adapter.normalizeUrl("http://stormhookah.com.ua/kaliany-uk#top"), LISTING_URL);
+    assert.equal(adapter.normalizeUrl(" https://WWW.stormhookah.com.ua:443//kaliany-uk//kaliany-storm-uk "), `${LISTING_URL}/kaliany-storm-uk`);
+    assert.equal(adapter.normalizeUrl(`${LISTING_URL}?page=1`), LISTING_URL);
+    assert.equal(adapter.normalizeUrl(`${LISTING_URL}?utm_source=x&page=2`), `${LISTING_URL}?page=2`);
+    assert.equal(adapter.normalizeUrl(`${LISTING_URL}?sort=p.price&limit=100`), `${LISTING_URL}?limit=100&sort=p.price`);
+    assert.equal(adapter.normalizeUrl("?page=3", LISTING_URL), `${LISTING_URL}?page=3`);
+  });
+
+  test("rejects other hosts and malformed URLs", () => {
+    assert.throws(() => adapter.normalizeUrl("https://opt.kalyanchik.ua/kaljany/"), isParseError(/not a www\.stormhookah\.com\.ua URL/));
+    assert.throws(() => adapter.normalizeUrl("https://shop.stormhookah.com.ua/kaliany-uk"), isParseError(/not a www\.stormhookah/));
+    assert.throws(() => adapter.normalizeUrl("ftp://www.stormhookah.com.ua/"), isParseError(/not a www\.stormhookah/));
+    assert.throws(() => adapter.normalizeUrl("https://[bad"), isParseError(/invalid URL/));
+  });
+
+  test("rejects /ru URLs", () => {
+    for (const url of [`${SITE}/ru/kaliany-uk`, `${SITE}/ru`, `${SITE}/RU/`]) {
+      assert.throws(() => adapter.normalizeUrl(url), isParseError(/Russian version of www\.stormhookah\.com\.ua is not supported/));
+    }
+    assert.equal(adapter.normalizeUrl(`${SITE}/rukav-dlia-kalianu`), `${SITE}/rukav-dlia-kalianu`);
+  });
+
+  test("rejects URLs with credentials without repeating them", () => {
+    for (const url of [`https://user:secret@www.stormhookah.com.ua/kaliany-uk`, "https://user:secret@evil.example/", "https://user:secret@[bad/"]) {
+      assert.throws(
+        () => adapter.normalizeUrl(url),
+        (error) => {
+          assert.equal(error.code, "SUPPLIER_PARSE_ERROR");
+          assert.doesNotMatch(error.message, /secret/);
+          return true;
+        }
+      );
+    }
+  });
+});
+
+describe("stormhookah listing pages", () => {
+  test("a first page returns every card with its id, price and stock, and the next page", () => {
+    const { items, nextUrl } = adapter.parseListing(fixture("listing-first-page.html"), LISTING_URL);
+    assert.equal(items.length, 24);
+    assert.equal(nextUrl, `${LISTING_URL}?page=2`);
+    assert.deepEqual(items[0], {
+      externalId: "1296",
+      url: `${SITE}/amotion-pedal-rx-azure-mundshtuk-dlia-kalianu-4583349266`,
+      name: "Amotion Pedal RX Azure – мундштук для кальяну",
+      price: 1300,
+      inStock: true,
+    });
+    for (const item of items) {
+      assert.match(item.externalId, /^\d+$/);
+      assert.match(item.url, /^https:\/\/www\.stormhookah\.com\.ua\/[^?#]+$/);
+      assert.ok(item.name.length > 0);
+      assert.equal(typeof item.price, "number");
+      assert.equal(item.inStock, true);
+    }
+    assert.equal(new Set(items.map((item) => item.externalId)).size, 24);
+  });
+
+  test("the last page has no next page and marks cards without a cart button as out of stock", () => {
+    const { items, nextUrl } = adapter.parseListing(fixture("listing-last-page.html"), `${LISTING_URL}?page=15`);
+    assert.equal(nextUrl, null);
+    assert.equal(items.length, 20);
+    assert.ok(items.every((item) => item.inStock === false));
+    assert.deepEqual(items[0], {
+      externalId: "1641",
+      url: `${SITE}/kalyan-totem-idol-old-wood-4583349405`,
+      name: "Кальян Totem Idol Old Wood",
+      price: 6900,
+      inStock: false,
+    });
+  });
+
+  test("HTML entities in card names are decoded", () => {
+    const listing = fixture("listing-first-page.html").replace(
+      ">Amotion Pedal RX Azure – мундштук для кальяну</a>",
+      ">Amotion Pedal RX Azure &amp; Grape</a>"
+    );
+    assert.equal(adapter.parseListing(listing, LISTING_URL).items[0].name, "Amotion Pedal RX Azure & Grape");
+  });
+
+  test("a page past the end raises an error instead of returning an empty list", () => {
+    assert.throws(
+      () => adapter.parseListing(fixture("listing-past-end.html"), `${LISTING_URL}?page=16`),
+      isParseError(/no product cards/)
+    );
+  });
+
+  test("a 404 page or a product page is not a listing", () => {
+    assert.throws(() => adapter.parseListing(fixture("not-found.html"), `${SITE}/nope`), isParseError(/not a listing page/));
+    assert.throws(() => adapter.parseListing(fixture("product-in-stock.html"), IN_STOCK_URL), isParseError(/not a listing page/));
+  });
+
+  test("the Russian version of a listing is refused by its page language", () => {
+    assert.throws(
+      () => adapter.parseListing(fixture("listing-russian.html"), `${SITE}/kaliany`),
+      isParseError(/Russian version of www\.stormhookah\.com\.ua is not supported \(page language "ru"\)/)
+    );
+  });
+
+  test("a card without a link, a name or a cart button, or with an unknown stock label, raises an error", () => {
+    const listing = fixture("listing-first-page.html");
+    assert.throws(
+      () => adapter.parseListing(listing.replace('<div class="us-module-title">', '<div class="title">'), LISTING_URL),
+      isParseError(/without a link/)
+    );
+    assert.throws(
+      () => adapter.parseListing(listing.replace(">Amotion Pedal RX Azure – мундштук для кальяну</a>", "> </a>"), LISTING_URL),
+      isParseError(/without a name/)
+    );
+    assert.throws(
+      () => adapter.parseListing(listing.replace("us-module-cart-btn", "us-module-other-btn"), LISTING_URL),
+      isParseError(/without a cart button/)
+    );
+    assert.throws(
+      () => adapter.parseListing(listing.replace(">До кошика</button>", ">Знято з продажу</button>"), LISTING_URL),
+      isParseError(/unknown stock label "Знято з продажу"/)
+    );
+  });
+
+  test("known non-purchasable labels mean out of stock", () => {
+    const listing = fixture("listing-first-page.html");
+    for (const label of ["Очікується", "Передзамовлення", "Під замовлення"]) {
+      const [first, second] = adapter.parseListing(listing.replace(">До кошика</button>", `>${label}</button>`), LISTING_URL).items;
+      assert.equal(first.inStock, false, label);
+      assert.equal(second.inStock, true);
+    }
+  });
+
+  test("a card without data-pid has no id, so the crawl resolves it from the product page", () => {
+    const listing = fixture("listing-first-page.html").replace(' data-pid="1296"', "");
+    const [first, second] = adapter.parseListing(listing, LISTING_URL).items;
+    assert.equal(first.externalId, null);
+    assert.equal(second.externalId, "1299");
+  });
+});
+
+describe("stormhookah product pages", () => {
+  test("an in-stock product reads id, name, brand, article, retail price and gallery", () => {
+    const { images, ...fields } = adapter.parseProduct(fixture("product-in-stock.html"), IN_STOCK_URL);
+    assert.deepEqual(fields, {
+      externalId: "1217",
+      url: IN_STOCK_URL,
+      name: "Кальян Storm Hookah Mini DARK, Crystal Glass 82C",
+      brand: "Storm hookah",
+      model: "4583349258",
+      price: 2600,
+      inStock: true,
+      options: [],
+    });
+    assert.equal(images.length, 9);
+    assert.equal(images[0], `${SITE}/image/cache/catalog/storm%20hookah/Storm%20Mini/DARK/%20Storm%20Hookah%20Mini%20Dark,%20Crystal%20Glass%2082C-1000x1000.png`);
+    assert.equal(new Set(images).size, images.length);
+  });
+
+  test("an out-of-stock product keeps its price and decodes entities in the name", () => {
+    const product = adapter.parseProduct(fixture("product-out-of-stock.html"), OUT_OF_STOCK_URL);
+    assert.equal(product.externalId, "1338");
+    assert.equal(product.name, "Кальян Adalya ATH L-Steel With Firuze Base & Rana Stem");
+    assert.equal(product.brand, "Adalya Hookah");
+    assert.equal(product.model, "4583346987");
+    assert.equal(product.price, 4500);
+    assert.equal(product.inStock, false);
+    assert.deepEqual(product.options, []);
+    assert.equal(product.images.length, 1);
+  });
+
+  test("the product name matches its listing card so a known card does not need its page again", () => {
+    const product = adapter.parseProduct(fixture("product-in-stock.html"), IN_STOCK_URL);
+    assert.notEqual(product.name, "Storm Hookah mini DARK Crystal Glass 82C – міні-кальян з чорною кристалічною колбою");
+    const page = replaceOnce(fixture("product-in-stock.html"), `"@id": "${IN_STOCK_URL}"`, `"@id": "${LISTING_URL}"`);
+    assert.equal(
+      adapter.parseProduct(page, IN_STOCK_URL).name,
+      "Storm Hookah mini DARK Crystal Glass 82C – міні-кальян з чорною кристалічною колбою",
+      "without a breadcrumb for the product itself the Product name is used"
+    );
+  });
+
+  test("availability values map to stock explicitly", () => {
+    const page = fixture("product-in-stock.html");
+    const cases = {
+      "https://schema.org/InStock": true,
+      "http://schema.org/LimitedAvailability": true,
+      "https://schema.org/OutOfStock": false,
+      "https://schema.org/SoldOut": false,
+      "https://schema.org/Discontinued": false,
+      "https://schema.org/PreOrder": false,
+      "https://schema.org/PreSale": false,
+      "https://schema.org/BackOrder": false,
+      "https://schema.org/MadeToOrder": false,
+      InStock: true,
+    };
+    for (const [value, inStock] of Object.entries(cases)) {
+      const changed = replaceOnce(page, '"availability": "https://schema.org/InStock"', `"availability": "${value}"`);
+      assert.equal(adapter.parseProduct(changed, IN_STOCK_URL).inStock, inStock, value);
+    }
+    assert.throws(
+      () => adapter.parseProduct(replaceOnce(page, "https://schema.org/InStock", "Очікується"), IN_STOCK_URL),
+      isParseError(/unknown availability "Очікується"/)
+    );
+    assert.throws(
+      () => adapter.parseProduct(replaceOnce(page, '"availability": "https://schema.org/InStock",', ""), IN_STOCK_URL),
+      isParseError(/stock status/)
+    );
+  });
+
+  test("the canonical link replaces the requested URL", () => {
+    const product = adapter.parseProduct(fixture("product-in-stock.html"), `${IN_STOCK_URL}?utm_source=feed`);
+    assert.equal(product.url, IN_STOCK_URL);
+  });
+
+  test("a 404 page or a listing is not a product", () => {
+    assert.throws(() => adapter.parseProduct(fixture("not-found.html"), `${SITE}/nope`), isParseError(/not a product page/));
+    assert.throws(() => adapter.parseProduct(fixture("listing-first-page.html"), LISTING_URL), isParseError(/not a product page/));
+  });
+
+  test("a Russian product page is refused by its page language", () => {
+    const russian = replaceOnce(fixture("product-in-stock.html"), '<html dir="ltr" lang="uk">', '<html dir="ltr" lang="ru">');
+    assert.throws(() => adapter.parseProduct(russian, IN_STOCK_URL), isParseError(/Russian version/));
+  });
+
+  test("a product with OpenCart options raises an error instead of hiding the colours", () => {
+    const page = replaceOnce(
+      fixture("product-in-stock.html"),
+      '<div id="product"',
+      '<div id="us-product-options-box"><select name="option[12]"><option value="5">Червоний</option></select></div><div id="product"'
+    );
+    assert.throws(() => adapter.parseProduct(page, IN_STOCK_URL), isParseError(/options are not supported/));
+  });
+});
+
+describe("stormhookah broken pages", () => {
+  const product = fixture("product-in-stock.html");
+
+  test("empty or non-HTML input raises an explicit error", () => {
+    for (const html of ["", "   ", "<html><body>Service unavailable</body></html>", undefined, null]) {
+      assert.throws(() => adapter.parseListing(html, LISTING_URL), isParseError(/listing/));
+      assert.throws(() => adapter.parseProduct(html, IN_STOCK_URL), isParseError(/product/));
+    }
+  });
+
+  test("a listing cut off before the cards raises an error", () => {
+    const listing = fixture("listing-first-page.html");
+    const cut = listing.slice(0, listing.indexOf('<div class="row us-category-products">') + 40);
+    assert.throws(() => adapter.parseListing(cut, LISTING_URL), isParseError(/no product cards/));
+  });
+
+  test("broken JSON-LD, a missing id, price or offer, or another currency raises an error", () => {
+    assert.throws(
+      () => adapter.parseProduct(replaceOnce(product, '"productID": "1217",', '"productID": "1217",,'), IN_STOCK_URL),
+      isParseError(/invalid JSON-LD/)
+    );
+    assert.throws(
+      () => adapter.parseProduct(replaceOnce(product, '"productID": "1217"', '"productID": ""'), IN_STOCK_URL),
+      isParseError(/without a product id/)
+    );
+    assert.throws(
+      () => adapter.parseProduct(replaceOnce(product, '"price": "2600"', '"price": ""'), IN_STOCK_URL),
+      isParseError(/without a price/)
+    );
+    assert.throws(
+      () => adapter.parseProduct(replaceOnce(product, '"priceCurrency": "UAH"', '"priceCurrency": "USD"'), IN_STOCK_URL),
+      isParseError(/unexpected currency "USD"/)
+    );
+    assert.throws(
+      () => adapter.parseProduct(replaceOnce(product, '"offers"', '"offersMissing"'), IN_STOCK_URL),
+      isParseError(/without an offer/)
+    );
+  });
+
+  test("a zero or negative price is a missing price on the product page and on the listing card", () => {
+    for (const price of ["0", "-100"]) {
+      const page = replaceOnce(product, '"price": "2600"', `"price": "${price}"`);
+      const parsed = adapter.parseProduct(page, IN_STOCK_URL);
+      assert.equal(parsed.price, null, price);
+      assert.equal(parsed.externalId, "1217");
+    }
+    const listing = replaceOnce(fixture("listing-first-page.html"), ">₴1 300</span>", ">₴0</span>");
+    const [card, next] = adapter.parseListing(listing, LISTING_URL).items;
+    assert.equal(card.price, null);
+    assert.equal(next.price, 1300);
+  });
+
+  test("markup inside HTML comments is ignored", () => {
+    const commented = product.replace(/<script type="application\/ld\+json">/g, '<!-- <script type="application/ld+json"> -->');
+    assert.throws(() => adapter.parseProduct(commented, IN_STOCK_URL), isParseError(/invalid JSON-LD|not a product page/));
+    const hidden = `<!-- <script type="application/ld+json">{"@type": "Product", "productID": "1"}</script> -->${product}`;
+    assert.equal(adapter.parseProduct(hidden, IN_STOCK_URL).externalId, "1217");
+  });
+});
+
+describe("stormhookah crawl on Strapi", { skip: SKIP_REASON }, () => {
+  let app;
+  let strapi;
+  let clock = Date.parse("2026-12-01T03:00:00.000Z");
+  const now = () => new Date(clock);
+
+  before(async () => {
+    app = await startStrapi({ name: "supplier_watch_storm" });
+    strapi = app.strapi;
+  });
+
+  after(() => app?.stop());
+
+  const productPage = (card) => {
+    let page = fixture("product-in-stock.html").replaceAll(IN_STOCK_URL, card.url);
+    page = replaceOnce(page, '"productID": "1217"', `"productID": "${card.externalId}"`);
+    page = replaceOnce(page, '"name": "Кальян Storm Hookah Mini DARK, Crystal Glass 82C"', `"name": ${JSON.stringify(card.name)}`);
+    page = replaceOnce(page, '"price": "2600"', `"price": "${card.price}"`);
+    if (!card.inStock) page = replaceOnce(page, "https://schema.org/InStock", "https://schema.org/OutOfStock");
+    return page;
+  };
+
+  test("walks two listing pages, reads every product once and later trusts the listing cards", async () => {
+    const supplier = await strapi.documents(SUPPLIER_UID).create({
+      data: { name: "Storm Hookah", baseUrl: `${SITE}/`, adapter: "stormhookah", enabled: true },
+    });
+    await strapi.documents(SUPPLIER_WATCH_UID).create({
+      data: { supplier: supplier.documentId, title: "Кальяни", listingUrl: LISTING_URL },
+    });
+    const first = fixture("listing-first-page.html");
+    const second = fixture("listing-last-page.html");
+    const cards = [
+      ...adapter.parseListing(first, LISTING_URL).items,
+      ...adapter.parseListing(second, `${LISTING_URL}?page=2`).items,
+    ];
+    const pages = new Map([
+      [LISTING_URL, first],
+      [`${LISTING_URL}?page=2`, second],
+      ...cards.map((card) => [card.url, productPage(card)]),
+    ]);
+    const requests = [];
+    const fetchText = async (url) => {
+      requests.push(url);
+      if (!pages.has(url)) throw new HttpError("HTTP 404", { url, status: 404 });
+      return { url, status: 200, text: pages.get(url) };
+    };
+
+    clock += 24 * 60 * 60 * 1000;
+    const result = await crawlSupplier({ strapi, supplier: supplier.documentId, fetchText, now });
+    const run = result.watches[0];
+    assert.equal(run.status, "ok");
+    assert.equal(run.counts.listed, 44);
+    assert.equal(run.counts.listingPages, 2);
+    assert.equal(run.counts.productPages, 44);
+    assert.equal(run.counts.productPageErrors, 0);
+    assert.equal(run.newItems.length + run.ignoredItems.length, 44);
+
+    const rows = await strapi.db.query(SUPPLIER_ITEM_UID).findMany({ where: { supplier: { documentId: supplier.documentId } } });
+    assert.equal(rows.length, 44);
+    const azure = rows.find((row) => row.externalId === "1296");
+    assert.equal(azure.url, `${SITE}/amotion-pedal-rx-azure-mundshtuk-dlia-kalianu-4583349266`);
+    assert.equal(azure.name, "Amotion Pedal RX Azure – мундштук для кальяну");
+    assert.equal(azure.brand, "Storm hookah");
+    assert.equal(Number(azure.price), 1300);
+    assert.equal(azure.inStock, true);
+    assert.equal(rows.find((row) => row.externalId === "1641").inStock, false);
+
+    requests.length = 0;
+    clock += 24 * 60 * 60 * 1000;
+    const again = (await crawlSupplier({ strapi, supplier: supplier.documentId, fetchText, now })).watches[0];
+    assert.equal(again.status, "ok");
+    assert.equal(again.counts.productPages, 0);
+    assert.deepEqual(requests, [LISTING_URL, `${LISTING_URL}?page=2`]);
+  });
+});

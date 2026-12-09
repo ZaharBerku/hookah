@@ -74,4 +74,4 @@ const subtypeSlugMiddleware = (strapi) => async (context, next) => {
   return next();
 };
 
-module.exports = { RESERVED_BRAND_SLUGS, subtypeSlugMiddleware };
+module.exports = { RESERVED_BRAND_SLUGS, relationRef, subtypeSlugMiddleware };

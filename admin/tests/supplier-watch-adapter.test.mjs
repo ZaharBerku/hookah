@@ -1,0 +1,312 @@
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import { createRequire } from "node:module";
+import { describe, test } from "node:test";
+
+const require = createRequire(import.meta.url);
+const { ADAPTER_NAMES, getAdapter } = require("../src/supplier-watch/adapters/index.js");
+const adapter = require("../src/supplier-watch/adapters/kalyanchik-opt.js");
+
+const fixture = (name) => readFileSync(new URL(`./fixtures/supplier-watch/${name}`, import.meta.url), "utf8");
+const SITE = "https://opt.kalyanchik.ua";
+const isParseError = (pattern) => (error) => {
+  assert.equal(error.code, "SUPPLIER_PARSE_ERROR");
+  assert.match(error.message, pattern);
+  return true;
+};
+
+describe("supplier adapter registry", () => {
+  test("finds adapters by name and rejects unknown ones", () => {
+    assert.deepEqual(ADAPTER_NAMES, ["kalyanchik-opt"]);
+    assert.equal(getAdapter("kalyanchik-opt"), adapter);
+    assert.throws(() => getAdapter("schema-org"), /unknown supplier adapter "schema-org"/);
+    assert.throws(() => getAdapter("toString"), /unknown supplier adapter/);
+  });
+});
+
+describe("kalyanchik-opt URLs", () => {
+  test("normalises links to absolute https URLs on the supplier host", () => {
+    assert.equal(adapter.normalizeUrl("/kaljany/"), `${SITE}/kaljany/`);
+    assert.equal(adapter.normalizeUrl("http://opt.kalyanchik.ua/kaljany/#top"), `${SITE}/kaljany/`);
+    assert.equal(adapter.normalizeUrl(" https://OPT.kalyanchik.ua:443//kaljany//x/ "), `${SITE}/kaljany/x/`);
+    assert.equal(adapter.normalizeUrl(`${SITE}/kaljany/?page=1`), `${SITE}/kaljany/`);
+    assert.equal(adapter.normalizeUrl(`${SITE}/kaljany/?utm_source=x&page=2`), `${SITE}/kaljany/?page=2`);
+    assert.equal(adapter.normalizeUrl(`${SITE}/kaljany/?sort=p.price&limit=100`), `${SITE}/kaljany/?limit=100&sort=p.price`);
+    assert.equal(adapter.normalizeUrl("?page=3", `${SITE}/kaljany/`), `${SITE}/kaljany/?page=3`);
+  });
+
+  test("rejects other hosts and malformed URLs", () => {
+    assert.throws(() => adapter.normalizeUrl("https://kalyanchik.ua/kaljany/"), isParseError(/not a opt\.kalyanchik\.ua URL/));
+    assert.throws(() => adapter.normalizeUrl("ftp://opt.kalyanchik.ua/"), isParseError(/not a opt\.kalyanchik\.ua URL/));
+    assert.throws(() => adapter.normalizeUrl("https://[bad"), isParseError(/invalid URL/));
+  });
+
+  test("rejects the Ukrainian version of the site", () => {
+    for (const url of [`${SITE}/uk/kaljany/`, `${SITE}/uk`, `${SITE}/UK/10226_kalyan/`]) {
+      assert.throws(() => adapter.normalizeUrl(url), isParseError(/Ukrainian version of opt\.kalyanchik\.ua is not supported/));
+    }
+    assert.equal(adapter.normalizeUrl(`${SITE}/ukrainian-hookahs/`), `${SITE}/ukrainian-hookahs/`);
+  });
+
+  test("rejects URLs with credentials without repeating them", () => {
+    for (const url of [`https://user:secret@opt.kalyanchik.ua/kaljany/`, "https://user:secret@evil.example/", "https://user:secret@[bad/"]) {
+      assert.throws(
+        () => adapter.normalizeUrl(url),
+        (error) => {
+          assert.equal(error.code, "SUPPLIER_PARSE_ERROR");
+          assert.doesNotMatch(error.message, /secret/);
+          return true;
+        }
+      );
+    }
+    assert.throws(() => adapter.normalizeUrl(`https://user:secret@opt.kalyanchik.ua/kaljany/`), isParseError(/credentials/));
+  });
+
+  test("reads the product id from links that start with it", () => {
+    assert.equal(adapter.externalIdFromUrl(`${SITE}/10277_kalyan_hornet_wing/`), "10277");
+    assert.equal(adapter.externalIdFromUrl(`${SITE}/kalyan-hornet-flash/`), null);
+    assert.equal(adapter.externalIdFromUrl(`${SITE}/kaljany/`), null);
+  });
+});
+
+describe("kalyanchik-opt listing pages", () => {
+  test("a first page returns every card, the next page and the manufacturer filter", () => {
+    const { items, nextUrl, brands } = adapter.parseListing(fixture("listing-first-page.html"), `${SITE}/kaljany/`);
+    assert.equal(items.length, 24);
+    assert.equal(nextUrl, `${SITE}/kaljany/?page=2`);
+    assert.deepEqual(items[0], {
+      externalId: "10238",
+      url: `${SITE}/10238_kalyan_hornet_eco_01/`,
+      name: "Кальян Hornet ECO 01",
+      price: 1500,
+      inStock: true,
+    });
+    for (const item of items) {
+      assert.match(item.url, /^https:\/\/opt\.kalyanchik\.ua\/[^?#]+\/$/);
+      assert.ok(item.name.length > 0);
+      assert.equal(typeof item.price, "number");
+      assert.equal(typeof item.inStock, "boolean");
+    }
+    assert.equal(new Set(items.map((item) => item.url)).size, 24);
+    assert.deepEqual(
+      items.filter((item) => item.externalId === null).map((item) => item.url),
+      [
+        `${SITE}/kalyan-hornet-flash/`,
+        `${SITE}/kalyan-hornet-futr/`,
+        `${SITE}/kalyan-hornet-nozzle-black/`,
+        `${SITE}/kalyan-hornet-ss01/`,
+        `${SITE}/kalyan-hornet-tube/`,
+        `${SITE}/kalyan-yahya-sky-mini/`,
+      ]
+    );
+    const redLight = items.find((item) => item.externalId === "10227");
+    assert.equal(redLight.inStock, true, "a red stock light still means the product can be bought");
+    assert.equal(brands.length, 38);
+    assert.deepEqual(
+      brands.find((brand) => brand.name === "Hornet"),
+      { name: "Hornet", url: `${SITE}/kaljany/proizvoditel:hornet/` }
+    );
+  });
+
+  test("the last page has no next page and marks sold out cards", () => {
+    const { items, nextUrl } = adapter.parseListing(fixture("listing-last-page.html"), `${SITE}/kaljany/?page=47`);
+    assert.equal(nextUrl, null);
+    assert.equal(items.length, 11);
+    assert.ok(items.every((item) => item.inStock === false));
+    assert.deepEqual(items[0], {
+      externalId: "8157",
+      url: `${SITE}/8157_shahta_yahya_full_box_sky/`,
+      name: "Шахта Yahya Full Box Sky",
+      price: 3127,
+      inStock: false,
+    });
+  });
+
+  test("a brand category on a single page has no next page", () => {
+    const { items, nextUrl, brands } = adapter.parseListing(
+      fixture("listing-brand-single-page.html"),
+      `${SITE}/kaljany/kalny-hornet/`
+    );
+    assert.equal(nextUrl, null);
+    assert.equal(items.length, 19);
+    assert.ok(items.every((item) => item.name.includes("Hornet")));
+    assert.equal(items.filter((item) => item.externalId === null).length, 5);
+    assert.deepEqual(brands, [{ name: "Hornet", url: `${SITE}/kaljany/kalny-hornet/proizvoditel:hornet/` }]);
+  });
+
+  test("a page past the end raises an error instead of returning an empty list", () => {
+    assert.throws(
+      () => adapter.parseListing(fixture("listing-past-end.html"), `${SITE}/kaljany/?page=48`),
+      isParseError(/no product cards/)
+    );
+  });
+
+  test("a 404 page or a product page is not a listing", () => {
+    assert.throws(() => adapter.parseListing(fixture("not-found.html"), `${SITE}/nope/`), isParseError(/not a listing page/));
+    assert.throws(
+      () => adapter.parseListing(fixture("product-colours.html"), `${SITE}/10226_kalyan_tiaga_bita_shahta/`),
+      isParseError(/not a listing page/)
+    );
+  });
+});
+
+describe("kalyanchik-opt product pages", () => {
+  test("a product with colour variants lists the colours in stock", () => {
+    const product = adapter.parseProduct(fixture("product-colours.html"), `${SITE}/10226_kalyan_tiaga_bita_shahta/`);
+    const { images, ...fields } = product;
+    assert.deepEqual(fields, {
+      externalId: "10226",
+      url: `${SITE}/10226_kalyan_tiaga_bita_shahta/`,
+      name: "Кальян Tiaga Бита (Шахта)",
+      brand: "TIAGA",
+      model: "21740",
+      price: 3400,
+      inStock: true,
+      options: [
+        { name: "Червоний", id: "8081" },
+        { name: "Чорний", id: "8032" },
+        { name: "Рожевий", id: "8082" },
+      ],
+    });
+    assert.equal(images.length, 9);
+    assert.equal(images[0], `${SITE}/image/cache/data/87/4e/kalyan_tiaga_bita_shahta_logo-701x701.jpg`);
+    assert.equal(new Set(images).size, images.length);
+  });
+
+  test("a product without variants has no options", () => {
+    const product = adapter.parseProduct(fixture("product-no-options.html"), `${SITE}/10238_kalyan_hornet_eco_01/`);
+    assert.equal(product.externalId, "10238");
+    assert.equal(product.name, "Кальян Hornet ECO 01");
+    assert.equal(product.brand, "Hornet");
+    assert.equal(product.model, "21653");
+    assert.equal(product.price, 1500);
+    assert.equal(product.inStock, true);
+    assert.deepEqual(product.options, []);
+    assert.equal(product.images.length, 4);
+  });
+
+  test("an out of stock product keeps its price and has no options", () => {
+    const product = adapter.parseProduct(fixture("product-out-of-stock.html"), `${SITE}/8157_shahta_yahya_full_box_sky/`);
+    assert.equal(product.externalId, "8157");
+    assert.equal(product.name, "Шахта Yahya Full Box Sky");
+    assert.equal(product.brand, "YAHYA");
+    assert.equal(product.model, "22023");
+    assert.equal(product.price, 3127);
+    assert.equal(product.inStock, false);
+    assert.deepEqual(product.options, []);
+  });
+
+  test("the canonical link replaces the requested URL", () => {
+    const product = adapter.parseProduct(
+      fixture("product-no-options.html"),
+      `${SITE}/10238_kalyan_hornet_eco_01/?utm_source=feed`
+    );
+    assert.equal(product.url, `${SITE}/10238_kalyan_hornet_eco_01/`);
+  });
+
+  test("brands passed by the caller win over the site menu", () => {
+    const product = adapter.parseProduct(fixture("product-colours.html"), `${SITE}/10226_kalyan_tiaga_bita_shahta/`, {
+      brands: [{ name: "Tiaga", url: null }],
+    });
+    assert.equal(product.brand, "Tiaga");
+  });
+
+  test("a 404 page or a listing is not a product", () => {
+    assert.throws(() => adapter.parseProduct(fixture("not-found.html"), `${SITE}/nope/`), isParseError(/not a product page/));
+    assert.throws(
+      () => adapter.parseProduct(fixture("listing-first-page.html"), `${SITE}/kaljany/`),
+      isParseError(/not a product page/)
+    );
+  });
+});
+
+describe("kalyanchik-opt brand detection", () => {
+  const BRANDS = ["Hookah", "Sky Hookah", "Geometry Hookah", "YAHYA", "Aroma Hookah", "Hornet", "T-HOOKAH", "2x2 hookah"];
+
+  test("matches whole words, prefers the longest full name, then a name without the generic suffix", () => {
+    assert.equal(adapter.detectBrand("Шахта кальяна SKY HOOKAH Vertigo Black", BRANDS), "Sky Hookah");
+    assert.equal(adapter.detectBrand("Шахта кальяна Geometry Hookah Litle Bro Dragon", BRANDS), "Geometry Hookah");
+    assert.equal(adapter.detectBrand("Кальян Yahya Sky", BRANDS), "YAHYA");
+    assert.equal(adapter.detectBrand("Шахта кальяна Aroma Classic", BRANDS), "Aroma Hookah");
+    assert.equal(adapter.detectBrand("Чаша силиконовая Hornet, под калауд", BRANDS), "Hornet");
+    assert.equal(adapter.detectBrand("Кальян T-Hookah Edge", BRANDS), "T-HOOKAH");
+    assert.equal(adapter.detectBrand("Кальян 2X2 Hookah Bomb", BRANDS), "2x2 hookah");
+  });
+
+  test("returns null when no brand matches", () => {
+    assert.equal(adapter.detectBrand("Щипцы для угля", BRANDS), null);
+    assert.equal(adapter.detectBrand("Кальян Hornetto", BRANDS), null);
+    assert.equal(adapter.detectBrand("Кальян Hornet", []), null);
+  });
+});
+
+describe("kalyanchik-opt broken pages", () => {
+  const listing = fixture("listing-first-page.html");
+  const product = fixture("product-colours.html");
+  const LISTING_URL = `${SITE}/kaljany/`;
+  const PRODUCT_URL = `${SITE}/10226_kalyan_tiaga_bita_shahta/`;
+
+  test("empty or non-HTML input raises an explicit error", () => {
+    for (const html of ["", "   ", "<html><body>Service unavailable</body></html>", undefined, null]) {
+      assert.throws(() => adapter.parseListing(html, LISTING_URL), isParseError(/listing/));
+      assert.throws(() => adapter.parseProduct(html, PRODUCT_URL), isParseError(/product/));
+    }
+  });
+
+  test("a listing cut off before the cards raises an error", () => {
+    const cut = listing.slice(0, listing.indexOf('id="catalog-list"') + 20);
+    assert.throws(() => adapter.parseListing(cut, LISTING_URL), isParseError(/no product cards/));
+  });
+
+  test("a card with an unknown stock label raises an error", () => {
+    assert.throws(
+      () => adapter.parseListing(listing.replace(">Купить</a>", ">Под заказ</a>"), LISTING_URL),
+      isParseError(/unknown stock label "Под заказ"/)
+    );
+  });
+
+  test("a card without a name or a buy button raises an error", () => {
+    assert.throws(
+      () => adapter.parseListing(listing.replace('class="prod-name"', 'class="title"'), LISTING_URL),
+      isParseError(/without a name/)
+    );
+    assert.throws(
+      () => adapter.parseListing(listing.replace("btn-buy", "btn-other"), LISTING_URL),
+      isParseError(/without a buy button/)
+    );
+  });
+
+  test("a product page without id, price or stock status raises an error", () => {
+    assert.throws(
+      () => adapter.parseProduct(product.replace('name="product_id"', 'name="other_id"'), PRODUCT_URL),
+      isParseError(/without a product id/)
+    );
+    assert.throws(
+      () => adapter.parseProduct(product.replace("Цена РРЦ:", "Цена:"), PRODUCT_URL),
+      isParseError(/recommended retail price/)
+    );
+    assert.throws(
+      () => adapter.parseProduct(product.replace("one-card__available", "one-card__status"), PRODUCT_URL),
+      isParseError(/stock status/)
+    );
+  });
+
+  test("a zero price is a missing price on the product page and on the listing card", () => {
+    const zeroProduct = adapter.parseProduct(product.replace("<span>3400 грн </span>", "<span>0 грн</span>"), PRODUCT_URL);
+    assert.equal(zeroProduct.price, null);
+    assert.equal(zeroProduct.externalId, "10226");
+    const firstCard = listing.indexOf("РРЦ: 1500 грн");
+    const zeroListing = `${listing.slice(0, firstCard)}РРЦ: 0 грн${listing.slice(firstCard + "РРЦ: 1500 грн".length)}`;
+    const [card, next] = adapter.parseListing(zeroListing, LISTING_URL).items;
+    assert.equal(card.price, null);
+    assert.equal(next.price, 1500);
+  });
+
+  test("markup inside HTML comments is ignored", () => {
+    const commented = product.replace('<div class="one-card__info"', "<!-- <div class=\"one-card__info\"> --><div class=\"one-card__info\"");
+    assert.equal(adapter.parseProduct(commented, PRODUCT_URL).externalId, "10226");
+    const hidden = listing.replace(/<div class="catalog-list "[\s\S]*$/, '<div id="catalog-list"><!-- <div class="productions-slider__card"> --></div>');
+    assert.notEqual(hidden, listing);
+    assert.throws(() => adapter.parseListing(hidden, LISTING_URL), isParseError(/no product cards/));
+  });
+});

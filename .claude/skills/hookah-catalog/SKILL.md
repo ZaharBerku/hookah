@@ -94,6 +94,30 @@ Brand pages read texts through `app/src/lib/brandTexts.ts`; without texts they f
    open two live product pages and the brand page (`curl -sL`, expect 200 and the product name). The
    storefront caches catalog data for about 5 minutes.
 
+## Supplier watch: new items
+
+The supplier watch (see `admin/README.md`) records supplier products it has not seen before as
+`supplier-item` entries in state `new`. To turn them into drafts:
+
+1. `list_supplier-item` with a filter on `state` = `new` (and the supplier). Each item has `name`, `brand`,
+   `price`, `inStock`, `options` (colours in stock), `url`, and its `watch`. Relations come back only as
+   `{documentId}`: call `get_supplier-watch` with the watch's documentId to read its `category`, `type`
+   and `subtype`, which say where the product belongs.
+2. Import them as drafts with the usual workflow (section B: photos, colours, `descriptionMarkdown`, spec,
+   `import_products.py` without `--publish`). Do not publish; the owner reviews and publishes.
+3. For every created product call `supplier_watch_link` with `product` (its documentId) and `supplierItem`
+   (the item's documentId); for a colour variant also pass `supplierOption`, the colour exactly as the item's
+   `options` writes it. A colour the item does not list is still linked, but the tool returns a warning with
+   the listed colours: fix a typo at once, since an unlisted colour goes to stock 0. `update_product` cannot
+   write these fields, and editing the relation in the admin links only one row, which the watch refuses to
+   sync (`partially-linked` in the report) until the product is relinked with this tool.
+4. Set the item to `drafted` with `update_supplier-item` (`data: { state: "drafted" }`). An item you decide
+   not to import goes to `ignored` instead; the watch then keeps it ignored (`ignoredBy: person`).
+
+The watch owns the stock of linked products: a stock set to 0 by hand is restocked on the next run while
+the supplier has the product, so take a linked product off sale by unpublishing or unlinking it. An order
+cancelled after the watch zeroed a product returns its units to stock until the next run.
+
 ## Naming and fields
 
 - `name` uk: `Шахта кальяну <Brand> <Model> <Колір>`; ru: `Шахта кальяна <Brand> <Model> <Цвет>`.

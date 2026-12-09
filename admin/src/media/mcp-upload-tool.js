@@ -3,11 +3,10 @@
 const fs = require("node:fs/promises");
 const os = require("node:os");
 const path = require("node:path");
-const net = require("node:net");
-const dns = require("node:dns");
-const https = require("node:https");
 const { randomUUID } = require("node:crypto");
 const { registerMcpTool } = require("../storefront/mcp-tool");
+const { isPrivateAddress, parseHttpsUrl } = require("../net/public-url");
+const { httpsGet } = require("../net/https-get");
 
 const TOOL_NAME = "media_upload_image";
 const CREATE = "plugin::upload.assets.create";
@@ -41,90 +40,20 @@ const SIGNATURES = [
 
 const sniffImage = (buffer) => SIGNATURES.find((s) => buffer.length > 12 && s.test(buffer)) ?? null;
 
-const blocked = new net.BlockList();
-for (const [prefix, bits] of [
-  ["0.0.0.0", 8], ["10.0.0.0", 8], ["100.64.0.0", 10], ["127.0.0.0", 8], ["169.254.0.0", 16],
-  ["172.16.0.0", 12], ["192.0.0.0", 24], ["192.0.2.0", 24], ["192.88.99.0", 24], ["192.168.0.0", 16],
-  ["198.18.0.0", 15], ["198.51.100.0", 24], ["203.0.113.0", 24], ["224.0.0.0", 4], ["240.0.0.0", 4],
-]) {
-  blocked.addSubnet(prefix, bits, "ipv4");
-}
-for (const [prefix, bits] of [["2001::", 23], ["2001:db8::", 32], ["2002::", 16], ["3fff::", 20]]) {
-  blocked.addSubnet(prefix, bits, "ipv6");
-}
-const globalUnicastV6 = new net.BlockList();
-globalUnicastV6.addSubnet("2000::", 3, "ipv6");
-
-const isPrivateAddress = (address) => {
-  if (net.isIPv4(address)) return blocked.check(address, "ipv4");
-  if (net.isIPv6(address)) return !globalUnicastV6.check(address, "ipv6") || blocked.check(address, "ipv6");
-  return true;
-};
-
-// Runs at connect time, so the checked address is the one the socket uses (no DNS rebinding gap).
-const publicLookup = (hostname, options, callback) => {
-  dns.lookup(hostname, { ...options, all: true }, (error, addresses) => {
-    if (error) return callback(error);
-    const unsafe = addresses.find(({ address }) => isPrivateAddress(address));
-    if (unsafe || addresses.length === 0) {
-      return callback(new Error("the URL host resolves to a private or local address"));
-    }
-    if (options.all) return callback(null, addresses);
-    return callback(null, addresses[0].address, addresses[0].family);
-  });
-};
-
-const parseHttpsUrl = (raw, base) => {
-  let url;
-  try {
-    url = new URL(raw, base);
-  } catch {
-    throw new Error("url is not a valid URL");
-  }
-  if (url.protocol !== "https:") throw new Error("only https:// URLs are accepted");
-  if (net.isIP(url.hostname.replace(/^\[|\]$/g, "")) && isPrivateAddress(url.hostname.replace(/^\[|\]$/g, ""))) {
-    throw new Error("the URL host resolves to a private or local address");
-  }
-  return url;
-};
-
 const tooLarge = (limit) => new Error(`file is larger than ${Math.round(limit / 1024)} KB`);
 
-const getOnce = (url, signal) =>
-  new Promise((resolve, reject) => {
-    const request = https.get(url, { agent: false, headers: REQUEST_HEADERS, lookup: publicLookup, signal }, (response) => {
-      const { statusCode = 0, headers } = response;
-      if (statusCode >= 300 && statusCode < 400 && headers.location) {
-        response.resume();
-        resolve({ redirect: headers.location });
-        return;
-      }
-      if (statusCode < 200 || statusCode >= 300) {
-        response.resume();
-        reject(new Error(`download failed with HTTP ${statusCode}`));
-        return;
-      }
-      if (Number(headers["content-length"]) > MAX_BYTES) {
-        response.destroy();
-        reject(tooLarge(MAX_BYTES));
-        return;
-      }
-      const chunks = [];
-      let size = 0;
-      response.on("data", (chunk) => {
-        size += chunk.length;
-        if (size > MAX_BYTES) {
-          response.destroy();
-          reject(tooLarge(MAX_BYTES));
-          return;
-        }
-        chunks.push(chunk);
-      });
-      response.on("end", () => resolve({ buffer: Buffer.concat(chunks) }));
-      response.on("error", reject);
-    });
-    request.on("error", reject);
+const getOnce = async (url, signal, get) => {
+  const { status, headers, body } = await httpsGet(url, {
+    headers: REQUEST_HEADERS,
+    signal,
+    maxBytes: MAX_BYTES,
+    tooLarge: () => tooLarge(MAX_BYTES),
+    ...(get ? { get } : {}),
   });
+  if (status >= 300 && status < 400 && headers.location) return { redirect: headers.location };
+  if (status < 200 || status >= 300) throw new Error(`download failed with HTTP ${status}`);
+  return { buffer: body };
+};
 
 const safeBasename = (pathname) => {
   try {
@@ -134,11 +63,11 @@ const safeBasename = (pathname) => {
   }
 };
 
-const downloadImage = async (raw) => {
+const downloadImage = async (raw, { get } = {}) => {
   let url = parseHttpsUrl(raw);
   const signal = AbortSignal.timeout(DOWNLOAD_TIMEOUT_MS);
   for (let hop = 0; hop <= MAX_REDIRECTS; hop += 1) {
-    const result = await getOnce(url, signal);
+    const result = await getOnce(url, signal, get);
     if (result.buffer) return { buffer: result.buffer, sourceName: safeBasename(url.pathname) };
     url = parseHttpsUrl(result.redirect, url);
   }
@@ -185,12 +114,12 @@ const assertCanUpload = (strapi, context) => {
   if (!manager.isAllowed) throw new Error("this token may not upload to the Media Library");
 };
 
-const uploadImage = async (strapi, args, context) => {
+const uploadImage = async (strapi, args, context, { get } = {}) => {
   if (Boolean(args.url) === Boolean(args.base64)) throw new Error("pass exactly one of url or base64");
   assertCanUpload(strapi, context);
 
   const { buffer, sourceName } = args.url
-    ? await downloadImage(args.url)
+    ? await downloadImage(args.url, { get })
     : { buffer: decodeBase64(args.base64), sourceName: null };
   if (buffer.length === 0) throw new Error("the file is empty");
   const kind = sniffImage(buffer);
@@ -291,6 +220,7 @@ module.exports = {
   MAX_BYTES,
   MAX_BASE64_BYTES,
   buildTool,
+  downloadImage,
   sniffImage,
   isPrivateAddress,
   uploadImage,

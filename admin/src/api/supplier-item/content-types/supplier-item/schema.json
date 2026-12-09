@@ -1,0 +1,138 @@
+{
+  "kind": "collectionType",
+  "collectionName": "supplier_items",
+  "info": {
+    "singularName": "supplier-item",
+    "pluralName": "supplier-items",
+    "displayName": "Supplier item",
+    "description": "A product as the supplier lists it, one per supplier and supplier product id"
+  },
+  "options": {
+    "draftAndPublish": false
+  },
+  "pluginOptions": {
+    "i18n": {
+      "localized": false
+    }
+  },
+  "config": {
+    "metadatas": {
+      "supplierKey": {
+        "edit": {
+          "visible": false,
+          "editable": false
+        },
+        "list": {
+          "searchable": false,
+          "sortable": false
+        }
+      }
+    }
+  },
+  "attributes": {
+    "supplier": {
+      "type": "relation",
+      "relation": "manyToOne",
+      "target": "api::supplier.supplier"
+    },
+    "externalId": {
+      "type": "string"
+    },
+    "url": {
+      "type": "string"
+    },
+    "name": {
+      "type": "string"
+    },
+    "brand": {
+      "type": "string"
+    },
+    "model": {
+      "type": "string"
+    },
+    "price": {
+      "type": "decimal",
+      "min": 0
+    },
+    "inStock": {
+      "type": "boolean"
+    },
+    "options": {
+      "type": "json"
+    },
+    "state": {
+      "type": "enumeration",
+      "enum": [
+        "new",
+        "linked",
+        "drafted",
+        "ignored",
+        "gone"
+      ],
+      "default": "new"
+    },
+    "ignoredBy": {
+      "type": "enumeration",
+      "enum": [
+        "rule",
+        "person"
+      ]
+    },
+    "firstSeenAt": {
+      "type": "datetime"
+    },
+    "lastSeenAt": {
+      "type": "datetime"
+    },
+    "missedRuns": {
+      "type": "integer",
+      "default": 0,
+      "min": 0
+    },
+    "watch": {
+      "type": "relation",
+      "relation": "manyToOne",
+      "target": "api::supplier-watch.supplier-watch"
+    },
+    "lastChange": {
+      "type": "json"
+    },
+    "stateBeforeGone": {
+      "type": "enumeration",
+      "enum": [
+        "new",
+        "linked",
+        "drafted",
+        "ignored"
+      ]
+    },
+    "reportedNewAt": {
+      "type": "datetime"
+    },
+    "lastPageError": {
+      "type": "json"
+    },
+    "lastPageAt": {
+      "type": "datetime"
+    },
+    "supplierKey": {
+      "type": "string",
+      "private": true
+    }
+  },
+  "indexes": [
+    {
+      "name": "supplier_items_external_id_idx",
+      "columns": [
+        "external_id"
+      ]
+    },
+    {
+      "name": "supplier_items_supplier_key_unique",
+      "type": "unique",
+      "columns": [
+        "supplier_key"
+      ]
+    }
+  ]
+}

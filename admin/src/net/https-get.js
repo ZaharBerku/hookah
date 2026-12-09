@@ -25,11 +25,8 @@ const decodedBody = (response) => {
   return pipeline(response, DECODERS[encoding](), () => {});
 };
 
-/**
- * One GET without following redirects. The guarded `lookup` runs when the socket connects, so the
- * checked address is the one used. Resolves `{ status, headers, body }`; `body` is null unless 2xx.
- * `maxBytes` caps the declared length and the bytes read (after decoding when `decompress` is set).
- */
+// Does not follow redirects; `body` is null unless 2xx. `maxBytes` caps the declared length and the bytes
+// read (after decoding when `decompress` is set).
 const httpsGet = async (
   url,
   { headers = {}, lookup = publicLookup, signal, maxBytes, tooLarge, decompress = false, get = https.get }
@@ -37,7 +34,7 @@ const httpsGet = async (
   const response = await openResponse(get, url, { agent: false, headers, lookup, signal });
   const status = response.statusCode ?? 0;
   if (status < 200 || status >= 300) {
-    response.resume();
+    response.destroy();
     return { status, headers: response.headers, body: null };
   }
   try {

@@ -392,6 +392,25 @@ describe("HTTPS GET transport", () => {
     assert.deepEqual([moved.status, moved.headers.location, moved.body], [301, "/there", null]);
   });
 
+  test("closes the connection of an error response with an endless body", async () => {
+    let closed;
+    const connectionClosed = new Promise((resolve) => {
+      closed = resolve;
+    });
+    routes.set("/endless-error", (req, res) => {
+      res.writeHead(500);
+      const timer = setInterval(() => res.write("x".repeat(1024)), 5);
+      res.on("close", () => {
+        clearInterval(timer);
+        closed(true);
+      });
+    });
+    const failed = await get("/endless-error");
+    assert.deepEqual([failed.status, failed.body], [500, null]);
+    const outcome = await Promise.race([connectionClosed, new Promise((resolve) => setTimeout(() => resolve(false), 2000))]);
+    assert.equal(outcome, true, "the body is not drained forever");
+  });
+
   test("caps the declared, streamed and decoded size", async () => {
     routes.set("/declared", (req, res) => res.writeHead(200, { "content-length": "5000" }).end("x".repeat(5000)));
     routes.set("/streamed", (req, res) => {

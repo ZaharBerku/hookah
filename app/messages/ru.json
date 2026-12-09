@@ -1753,15 +1753,15 @@
               }
             ]
           },
-          "interhookah": {
+          "2x2-hookah": {
             "Metadata": {
-              "title": "Колбы Interhookah Candy Loop для кальяна | Hookah Store"
+              "title": "Колбы 2x2 для кальяна: Candy Loop, Drop | Hookah Store"
             },
-            "title": "Колбы Interhookah для кальянов",
+            "title": "Колбы 2x2 для кальянов",
             "faq": [
               {
-                "title": "Какие колбы Interhookah есть в каталоге?",
-                "subtitle": "Колбы Candy Loop под уплотнитель в голубом, синем, красном и черном цвете, с граненым узором на стекле. Высота 24,5–24,7 см."
+                "title": "Какие колбы 2x2 есть в каталоге?",
+                "subtitle": "Колбы Candy Loop под уплотнитель в голубом, синем, красном и черном цвете, с граненым узором на стекле, высотой 24,5–24,7 см. Также есть колбы 2x2 Drop."
               },
               {
                 "title": "Какое горлышко у колбы Candy Loop?",
@@ -3202,14 +3202,14 @@
               }
             ]
           },
-          "interhookah": {
+          "2x2-hookah": {
             "Metadata": {
-              "title": "Шланги Interhookah Bazuka Freeze Ice для кальяна | Hookah Store"
+              "title": "Шланги 2x2 Bazuka Freeze Ice для кальяна | Hookah Store"
             },
-            "title": "Шланги Interhookah для кальянов",
+            "title": "Шланги 2x2 для кальянов",
             "faq": [
               {
-                "title": "Что такое шланг Interhookah Bazuka Freeze Ice?",
+                "title": "Что такое шланг 2x2 Bazuka Freeze Ice?",
                 "subtitle": "Силиконовый шланг Soft Touch длиной 150 см с пластиковым охлаждающим мундштуком Bazuka на 31 см, у красного варианта — 33 см. В каталоге есть зеленый, синий, черный и красный цвета."
               },
               {
@@ -4506,14 +4506,14 @@
               }
             ]
           },
-          "interhookah": {
+          "2x2-hookah": {
             "Metadata": {
-              "title": "Защитная сетка Interhookah для угля | Hookah Store"
+              "title": "Защитная сетка 2x2 для угля | Hookah Store"
             },
-            "title": "Колпаки и сетки Interhookah",
+            "title": "Колпаки и сетки 2x2",
             "faq": [
               {
-                "title": "Что такое защитная сетка Interhookah M?",
+                "title": "Что такое защитная сетка 2x2 M?",
                 "subtitle": "Зеленый алюминиевый цилиндр-сетка диаметром 12 см и длиной 21 см. Его ставят над чашей с углем, чтобы ветер не сдувал жар и пепел."
               },
               {
@@ -5580,8 +5580,8 @@
                 "link": "/accessory/kolbi/karma"
               },
               {
-                "name": "Interhookah",
-                "link": "/accessory/kolbi/interhookah"
+                "name": "2x2",
+                "link": "/accessory/kolbi/2x2-hookah"
               }
             ]
           },
@@ -5644,8 +5644,8 @@
                 "link": "/accessory/shlangi/storm"
               },
               {
-                "name": "Interhookah",
-                "link": "/accessory/shlangi/interhookah"
+                "name": "2x2",
+                "link": "/accessory/shlangi/2x2-hookah"
               }
             ]
           },
@@ -6050,8 +6050,8 @@
                 "link": "/accessory/kovpaky-dlia-kalianu/tenarat"
               },
               {
-                "name": "Interhookah",
-                "link": "/accessory/kovpaky-dlia-kalianu/interhookah"
+                "name": "2x2",
+                "link": "/accessory/kovpaky-dlia-kalianu/2x2-hookah"
               }
             ]
           },

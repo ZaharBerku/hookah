@@ -153,9 +153,9 @@ const accessoryBrandMenus = {
   ],
   "shyla-dlia-kalianu": ["gramm", "hornet", "yahya"],
   "kovpaky-dlia-kalianu": [
+    "2x2-hookah",
     "embery",
     "hornet",
-    "interhookah",
     "storm",
     "tenarat"
   ],

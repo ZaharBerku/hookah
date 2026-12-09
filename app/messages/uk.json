@@ -1765,15 +1765,15 @@
               }
             ]
           },
-          "interhookah": {
+          "2x2-hookah": {
             "Metadata": {
-              "title": "Колби Interhookah Candy Loop для кальяну | Hookah Store"
+              "title": "Колби 2x2 для кальяну: Candy Loop, Drop | Hookah Store"
             },
-            "title": "Колби Interhookah для кальянів",
+            "title": "Колби 2x2 для кальянів",
             "faq": [
               {
-                "title": "Які колби Interhookah є в каталозі?",
-                "subtitle": "Колби Candy Loop під ущільнювач у блакитному, синьому, червоному й чорному кольорах, з гранованим візерунком на склі. Висота 24,5–24,7 см."
+                "title": "Які колби 2x2 є в каталозі?",
+                "subtitle": "Колби Candy Loop під ущільнювач у блакитному, синьому, червоному й чорному кольорах, з гранованим візерунком на склі, висотою 24,5–24,7 см. Також є колби 2x2 Drop."
               },
               {
                 "title": "Яка горловина в колби Candy Loop?",
@@ -3214,14 +3214,14 @@
               }
             ]
           },
-          "interhookah": {
+          "2x2-hookah": {
             "Metadata": {
-              "title": "Шланги Interhookah Bazuka Freeze Ice для кальяну | Hookah Store"
+              "title": "Шланги 2x2 Bazuka Freeze Ice для кальяну | Hookah Store"
             },
-            "title": "Шланги Interhookah для кальянів",
+            "title": "Шланги 2x2 для кальянів",
             "faq": [
               {
-                "title": "Що таке шланг Interhookah Bazuka Freeze Ice?",
+                "title": "Що таке шланг 2x2 Bazuka Freeze Ice?",
                 "subtitle": "Силіконовий шланг Soft Touch завдовжки 150 см із пластиковим охолоджуючим мундштуком Bazuka на 31 см, у червоного варіанта — 33 см. У каталозі є зелений, синій, чорний і червоний кольори."
               },
               {
@@ -4518,14 +4518,14 @@
               }
             ]
           },
-          "interhookah": {
+          "2x2-hookah": {
             "Metadata": {
-              "title": "Захисна сітка Interhookah для вугілля | Hookah Store"
+              "title": "Захисна сітка 2x2 для вугілля | Hookah Store"
             },
-            "title": "Ковпаки та сітки Interhookah",
+            "title": "Ковпаки та сітки 2x2",
             "faq": [
               {
-                "title": "Що таке захисна сітка Interhookah M?",
+                "title": "Що таке захисна сітка 2x2 M?",
                 "subtitle": "Зелений алюмінієвий циліндр-сітка діаметром 12 см і довжиною 21 см. Його ставлять над чашею з вугіллям, щоб вітер не здував жар і попіл."
               },
               {
@@ -5592,8 +5592,8 @@
                 "link": "/accessory/kolbi/karma"
               },
               {
-                "name": "Interhookah",
-                "link": "/accessory/kolbi/interhookah"
+                "name": "2x2",
+                "link": "/accessory/kolbi/2x2-hookah"
               }
             ]
           },
@@ -5656,8 +5656,8 @@
                 "link": "/accessory/shlangi/storm"
               },
               {
-                "name": "Interhookah",
-                "link": "/accessory/shlangi/interhookah"
+                "name": "2x2",
+                "link": "/accessory/shlangi/2x2-hookah"
               }
             ]
           },
@@ -6062,8 +6062,8 @@
                 "link": "/accessory/kovpaky-dlia-kalianu/tenarat"
               },
               {
-                "name": "Interhookah",
-                "link": "/accessory/kovpaky-dlia-kalianu/interhookah"
+                "name": "2x2",
+                "link": "/accessory/kovpaky-dlia-kalianu/2x2-hookah"
               }
             ]
           },

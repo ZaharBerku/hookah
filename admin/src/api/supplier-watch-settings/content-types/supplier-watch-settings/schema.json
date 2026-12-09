@@ -15,6 +15,20 @@
       "localized": false
     }
   },
+  "config": {
+    "metadatas": {
+      "telegramUpdateOffset": {
+        "edit": {
+          "visible": false,
+          "editable": false
+        },
+        "list": {
+          "searchable": false,
+          "sortable": false
+        }
+      }
+    }
+  },
   "attributes": {
     "telegramChatId": {
       "type": "string"
@@ -30,6 +44,10 @@
     },
     "inStockOnlyBrands": {
       "type": "json"
+    },
+    "telegramUpdateOffset": {
+      "type": "biginteger",
+      "private": true
     }
   }
 }

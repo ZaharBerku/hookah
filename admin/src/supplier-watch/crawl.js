@@ -847,11 +847,15 @@ const errorText = (error) => scrubCredentials(error?.message ?? error);
 
 // Writes the final status only while the row still carries this run's start time, so a run that lost the
 // lock to a stale takeover does not overwrite the run that took it.
-const releaseSupplierLock = async (strapi, supplier, startedAt, status, scheduled) => {
+const releaseSupplierLock = async (strapi, supplier, startedAt, status, { full, scheduled }) => {
   try {
     await strapi.db.query(SUPPLIER_UID).updateMany({
       where: { id: supplier.id, lastRunAt: startedAt },
-      data: { lastRunStatus: status, ...(scheduled ? { lastFullRunAt: startedAt, lastFullRunStatus: status } : {}) },
+      data: {
+        lastRunStatus: status,
+        ...(full ? { lastFullRunAt: startedAt, lastFullRunStatus: status } : {}),
+        ...(full && scheduled ? { lastScheduledRunAt: startedAt, lastScheduledRunStatus: status } : {}),
+      },
     });
   } catch (error) {
     strapi.log.error(`Supplier watch: the run status of ${supplier.documentId} was not saved: ${errorText(error)}`);
@@ -868,8 +872,9 @@ const taskStatus = (strapi, supplier, value) => {
   return null;
 };
 
-// `scheduled` marks a run that counts for the schedule: all watches in the supplier's own mode.
-const withSupplierLock = async ({ strapi, supplier, startedAt = new Date(), scheduled = false }, task) => {
+// `full` marks a run of all watches in the supplier's own mode; only a full run started by the scheduler
+// (`scheduled`) moves the night schedule.
+const withSupplierLock = async ({ strapi, supplier, startedAt = new Date(), full = false, scheduled = false }, task) => {
   if (!(await acquireSupplierLock(strapi, supplier, startedAt))) return { locked: false, value: null };
   const work = (async () => {
     let status = "failed";
@@ -878,7 +883,7 @@ const withSupplierLock = async ({ strapi, supplier, startedAt = new Date(), sche
       status = taskStatus(strapi, supplier, value);
       return { locked: true, value };
     } finally {
-      await releaseSupplierLock(strapi, supplier, startedAt, status, scheduled);
+      await releaseSupplierLock(strapi, supplier, startedAt, status, { full, scheduled });
     }
   })();
   inFlight.add(work);
@@ -903,6 +908,8 @@ const waitForSupplierRuns = async (timeoutMs) => {
     clearTimeout(timer);
   }
 };
+
+const isSupplierRunning = (documentId) => runningSuppliers.has(documentId);
 
 const resetInterruptedRuns = async (strapi) => {
   const { count } = await strapi.db.query(SUPPLIER_UID).updateMany({
@@ -969,6 +976,7 @@ module.exports = {
   STALE_RUN_MS,
   WatchFailure,
   crawlSupplier,
+  isSupplierRunning,
   resetInterruptedRuns,
   waitForSupplierRuns,
   withSupplierLock,

@@ -8,40 +8,139 @@ import { SKIP_REASON, startStrapi } from "./support/strapi.mjs";
 const require = createRequire(import.meta.url);
 const {
   DAY_MS,
+  MAX_TICK_MS,
   bootSupplierWatchWhenListening,
   createScheduler,
   isDue,
   runDueSuppliers,
   startSupplierWatchScheduler,
   stopSupplierWatchScheduler,
+  tickMsOf,
 } = require("../src/supplier-watch/scheduler.js");
 const { STALE_RUN_MS, withSupplierLock } = require("../src/supplier-watch/crawl.js");
 const { SUPPLIER_UID } = require("../src/supplier-watch/content-types.js");
+const { MIN_GAP_MS, earliestRunAt, kyivHour, nextScheduledRunAt } = require("../src/supplier-watch/schedule.js");
 
-const NOW = new Date("2026-12-09T03:00:00.000Z");
+// 03:00 in Kyiv (UTC+2 in winter), the default night hour.
+const NOW = new Date("2026-12-09T01:00:00.000Z");
 const ago = (ms) => new Date(NOW.getTime() - ms).toISOString();
 
 describe("supplier watch schedule", () => {
-  test("a supplier is due when enabled and its last full run is older than its interval", () => {
-    assert.equal(isDue({ enabled: true, intervalDays: 7, lastFullRunAt: null }, NOW), true);
-    assert.equal(isDue({ enabled: true, intervalDays: 7, lastFullRunAt: ago(7 * DAY_MS) }, NOW), true);
-    assert.equal(isDue({ enabled: true, intervalDays: 7, lastFullRunAt: ago(7 * DAY_MS - 5 * 60 * 1000) }, NOW), true, "within the slack of one tick");
-    assert.equal(isDue({ enabled: true, intervalDays: 7, lastFullRunAt: ago(6 * DAY_MS) }, NOW), false);
-    assert.equal(isDue({ enabled: true, intervalDays: 1, lastFullRunAt: ago(DAY_MS + 1) }, NOW), true);
-    assert.equal(isDue({ enabled: true, intervalDays: null, lastFullRunAt: ago(6 * DAY_MS) }, NOW), false, "the default interval is a week");
-    assert.equal(isDue({ enabled: false, intervalDays: 1, lastFullRunAt: null }, NOW), false);
+  test("a supplier is due in its night hour when its last scheduled run is older than its interval", () => {
+    assert.equal(isDue({ enabled: true, intervalDays: 7, lastScheduledRunAt: null }, NOW), true);
+    assert.equal(isDue({ enabled: true, intervalDays: 7, lastScheduledRunAt: ago(7 * DAY_MS) }, NOW), true);
+    assert.equal(isDue({ enabled: true, intervalDays: 7, lastScheduledRunAt: ago(7 * DAY_MS - 5 * 60 * 1000) }, NOW), true, "a run late in last week's night hour keeps this week's night");
+    assert.equal(isDue({ enabled: true, intervalDays: 7, lastScheduledRunAt: ago(6 * DAY_MS) }, NOW), false);
+    assert.equal(isDue({ enabled: true, intervalDays: 1, lastScheduledRunAt: ago(DAY_MS + 1) }, NOW), true);
+    assert.equal(isDue({ enabled: true, intervalDays: null, lastScheduledRunAt: ago(6 * DAY_MS) }, NOW), false, "the default interval is a week");
+    assert.equal(isDue({ enabled: false, intervalDays: 1, lastScheduledRunAt: null }, NOW), false);
     assert.equal(
-      isDue({ enabled: true, intervalDays: 7, lastFullRunAt: ago(8 * DAY_MS), lastRunAt: ago(DAY_MS), lastRunStatus: "ok" }, NOW),
+      isDue({ enabled: true, intervalDays: 7, lastScheduledRunAt: ago(8 * DAY_MS), lastRunAt: ago(DAY_MS), lastRunStatus: "ok" }, NOW),
       true,
       "a later manual report or partial run does not delay the schedule"
     );
+  });
+
+  test("scheduled runs start only in the supplier's night hour, Kyiv time", () => {
+    const fresh = { enabled: true, intervalDays: 7, lastScheduledRunAt: null };
+    assert.equal(kyivHour(NOW), 3);
+    assert.equal(isDue(fresh, new Date("2026-12-09T00:59:59.000Z")), false, "02:59 in Kyiv");
+    assert.equal(isDue(fresh, new Date("2026-12-09T01:59:59.000Z")), true, "03:59 in Kyiv");
+    assert.equal(isDue(fresh, new Date("2026-12-09T02:00:00.000Z")), false, "04:00 in Kyiv");
+    assert.equal(isDue({ ...fresh, runHour: 0 }, new Date("2026-12-08T22:30:00.000Z")), true, "midnight in Kyiv is the previous UTC day");
+    assert.equal(isDue({ ...fresh, runHour: 23 }, NOW), false);
+    assert.equal(isDue({ ...fresh, runHour: null }, NOW), true, "the default hour is 3");
+    assert.equal(isDue({ ...fresh, runHour: 3 }, new Date("2026-07-09T00:30:00.000Z")), true, "summer time is UTC+3");
+    assert.equal(isDue({ ...fresh, runHour: 3 }, new Date("2026-07-09T01:30:00.000Z")), false);
+  });
+
+  test("the night hour follows the DST switches of Kyiv", () => {
+    const fresh = { enabled: true, intervalDays: 1, lastScheduledRunAt: null };
+    assert.equal(kyivHour(new Date("2026-03-29T00:30:00.000Z")), 2, "02:30 before clocks go forward");
+    assert.equal(kyivHour(new Date("2026-03-29T01:00:00.000Z")), 4, "03:00 does not exist on the spring night");
+    assert.equal(
+      nextScheduledRunAt(fresh, new Date("2026-03-28T23:00:00.000Z")).toISOString(),
+      "2026-03-30T00:00:00.000Z",
+      "a 03:00 supplier skips the spring night and runs at 03:00 summer time the next night"
+    );
+    const firstPass = new Date("2026-10-25T00:10:00.000Z");
+    const repeat = new Date("2026-10-25T01:10:00.000Z");
+    const latePass = new Date("2026-10-25T01:59:00.000Z");
+    assert.equal(kyivHour(firstPass), 3);
+    assert.equal(kyivHour(repeat), 3, "03:00 repeats when clocks go back");
+    assert.equal(isDue(fresh, firstPass), true);
+    const ranOnce = { ...fresh, lastScheduledRunAt: firstPass.toISOString(), lastScheduledRunStatus: "failed" };
+    assert.equal(isDue(ranOnce, repeat, { failedRetryMs: 60 * 1000 }), false, "no second run in the repeated hour");
+    assert.equal(isDue(ranOnce, latePass, { failedRetryMs: 60 * 1000 }), false);
+    assert.ok(MIN_GAP_MS > latePass.getTime() - firstPass.getTime());
+    const weekly = { enabled: true, intervalDays: 7, lastScheduledRunAt: "2026-10-21T00:55:00.000Z", lastScheduledRunStatus: "ok" };
+    assert.equal(isDue(weekly, new Date("2026-10-28T01:00:00.000Z")), true, "03:55 summer time last week, 03:00 winter time this week");
+  });
+
+  test("the interval keeps the same night hour each week, with slack for a late start", () => {
+    const at = (iso) => ({ enabled: true, intervalDays: 7, lastScheduledRunAt: iso, lastScheduledRunStatus: "ok" });
+    const lastWeek = at("2026-12-02T01:05:00.000Z");
+    assert.equal(isDue(lastWeek, NOW), true, "03:05 last week makes 03:00 this week eligible");
+    assert.equal(isDue(lastWeek, new Date("2026-12-08T01:30:00.000Z")), false, "a day early");
+    const lateLastWeek = at("2026-12-02T01:59:00.000Z");
+    assert.equal(isDue(lateLastWeek, NOW), true);
+    assert.equal(earliestRunAt(lateLastWeek).toISOString(), "2026-12-08T22:59:00.000Z");
+    assert.equal(nextScheduledRunAt(lastWeek, new Date("2026-12-03T12:00:00.000Z")).toISOString(), "2026-12-09T01:00:00.000Z");
+    assert.equal(nextScheduledRunAt(lastWeek, new Date("2026-12-09T01:20:00.000Z")).toISOString(), "2026-12-09T01:20:00.000Z", "inside the hour it is now");
+    assert.equal(nextScheduledRunAt({ ...lastWeek, enabled: false }, NOW), null);
+  });
+
+  test("a failed scheduled run waits for the next night window", () => {
+    const failed = { enabled: true, intervalDays: 7, lastScheduledRunAt: "2026-12-08T01:10:00.000Z", lastScheduledRunStatus: "failed" };
+    assert.equal(isDue(failed, new Date("2026-12-08T14:00:00.000Z")), false, "a day has not passed and it is daytime");
+    assert.equal(isDue(failed, new Date("2026-12-09T00:30:00.000Z")), false, "02:30 is not the night hour");
+    assert.equal(isDue(failed, NOW), true, "03:00 the next night");
+    assert.equal(isDue(failed, NOW, { failedRetryMs: 6 * 60 * 60 * 1000 }), true);
+    assert.equal(
+      nextScheduledRunAt(failed, new Date("2026-12-08T03:00:00.000Z"), { failedRetryMs: 60 * 1000 }).toISOString(),
+      NOW.toISOString(),
+      "even a short retry delay waits for the next night hour"
+    );
+  });
+
+  test("the tick is capped so every night hour sees a tick", () => {
+    const strapiWith = (value) => ({ config: { get: (key, fallback) => (key === "supplier-watch.schedulerTickMs" ? value : fallback) } });
+    assert.equal(tickMsOf(strapiWith(undefined)), 5 * 60 * 1000);
+    assert.equal(tickMsOf(strapiWith(60 * 60 * 1000)), MAX_TICK_MS);
+    assert.equal(tickMsOf(strapiWith(200)), 200);
+    assert.equal(tickMsOf(strapiWith(0)), 5 * 60 * 1000);
+  });
+
+  test("a supplier whose turn comes after the night hour has ended waits for its next night", async () => {
+    const suppliers = ["a", "b"].map((documentId, id) => ({ id, documentId, enabled: true, intervalDays: 7, lastScheduledRunAt: null }));
+    const strapi = { db: { query: () => ({ findMany: async () => suppliers }) }, log: { error: () => {} } };
+    let clock = NOW.getTime();
+    const ran = await runDueSuppliers({
+      strapi,
+      now: () => new Date(clock),
+      runOne: async () => {
+        clock += 61 * 60 * 1000;
+      },
+    });
+    assert.deepEqual(ran, ["a"]);
+  });
+
+  test("due suppliers run least recently scheduled first", async () => {
+    const suppliers = [
+      { id: 1, documentId: "daily", enabled: true, intervalDays: 1, lastScheduledRunAt: ago(DAY_MS) },
+      { id: 2, documentId: "weekly", enabled: true, intervalDays: 7, lastScheduledRunAt: ago(8 * DAY_MS) },
+      { id: 3, documentId: "fresh", enabled: true, intervalDays: 7, lastScheduledRunAt: null },
+    ];
+    const strapi = { db: { query: () => ({ findMany: async () => suppliers }) }, log: { error: () => {} } };
+    const ran = await runDueSuppliers({ strapi, now: () => NOW, runOne: async () => {} });
+    assert.deepEqual(ran, ["fresh", "weekly", "daily"]);
   });
 
   test("a supplier with a run in progress is not due until the run lock is stale", () => {
     const running = (startedAgo) => ({
       enabled: true,
       intervalDays: 7,
-      lastFullRunAt: ago(8 * DAY_MS),
+      lastScheduledRunAt: ago(8 * DAY_MS),
       lastRunAt: ago(startedAgo),
       lastRunStatus: "running",
     });
@@ -49,8 +148,8 @@ describe("supplier watch schedule", () => {
     assert.equal(isDue(running(STALE_RUN_MS + 1000), NOW), true);
   });
 
-  test("a failed full run is retried after a day, other statuses wait for the interval", () => {
-    const at = (lastFullRunStatus, days = 1) => ({ enabled: true, intervalDays: 7, lastFullRunAt: ago(days * DAY_MS), lastFullRunStatus });
+  test("a failed scheduled run is retried the next night, other statuses wait for the interval", () => {
+    const at = (lastScheduledRunStatus, days = 1) => ({ enabled: true, intervalDays: 7, lastScheduledRunAt: ago(days * DAY_MS), lastScheduledRunStatus });
     assert.equal(isDue(at("failed"), NOW), true);
     assert.equal(isDue(at("failed", 0.5), NOW), false);
     for (const status of ["blocked", "skipped", "partial", "ok", null]) assert.equal(isDue(at(status), NOW), false, status);
@@ -60,12 +159,13 @@ describe("supplier watch schedule", () => {
       "a failed manual run does not bring the scheduled run forward"
     );
     assert.equal(isDue(at("failed", 0.5), NOW, { failedRetryMs: DAY_MS / 4 }), true, "the retry delay is configurable");
+    assert.equal(isDue(at("failed", 1 / 48), NOW, { failedRetryMs: 60 * 1000 }), false, "never twice in one night");
     assert.equal(isDue({ ...at("failed", 0.5), intervalDays: 1 }, NOW, { failedRetryMs: 3 * DAY_MS }), false, "never later than the interval");
     assert.equal(isDue({ ...at("failed", 1), intervalDays: 1 }, NOW, { failedRetryMs: 3 * DAY_MS }), true);
   });
 
   test("a stopped scheduler runs no further supplier of its tick", async () => {
-    const suppliers = ["a", "b", "c"].map((documentId, id) => ({ id, documentId, enabled: true, intervalDays: 7, lastFullRunAt: null }));
+    const suppliers = ["a", "b", "c"].map((documentId, id) => ({ id, documentId, enabled: true, intervalDays: 7, lastScheduledRunAt: null }));
     const strapi = { db: { query: () => ({ findMany: async () => suppliers }) }, log: { error: () => {} } };
     let stopped = false;
     const ran = await runDueSuppliers({
@@ -126,9 +226,9 @@ describe("supplier watch schedule", () => {
 
   test("due suppliers run one at a time and a failure does not stop the next", async () => {
     const suppliers = [
-      { id: 1, documentId: "a", enabled: true, intervalDays: 7, lastFullRunAt: null },
-      { id: 2, documentId: "b", enabled: true, intervalDays: 7, lastFullRunAt: ago(DAY_MS) },
-      { id: 3, documentId: "c", enabled: true, intervalDays: 7, lastFullRunAt: ago(8 * DAY_MS) },
+      { id: 1, documentId: "a", enabled: true, intervalDays: 7, lastScheduledRunAt: null },
+      { id: 2, documentId: "b", enabled: true, intervalDays: 7, lastScheduledRunAt: ago(DAY_MS) },
+      { id: 3, documentId: "c", enabled: true, intervalDays: 7, lastScheduledRunAt: ago(8 * DAY_MS) },
     ];
     const errors = [];
     const queries = [];
@@ -264,7 +364,7 @@ describe("supplier watch scheduler on Strapi", { skip: SKIP_REASON }, () => {
   test("boots with the scheduler on and no Telegram config, and runs a due supplier", async () => {
     assert.equal(strapi.config.get("supplier-watch.schedulerEnabled"), true);
     const supplier = await strapi.documents(SUPPLIER_UID).create({
-      data: { name: "Scheduled", baseUrl: "https://supplier.test/", enabled: true },
+      data: { name: "Scheduled", baseUrl: "https://supplier.test/", enabled: true, runHour: kyivHour(new Date()) },
     });
     const deadline = Date.now() + 10_000;
     let row;
@@ -275,8 +375,9 @@ describe("supplier watch scheduler on Strapi", { skip: SKIP_REASON }, () => {
     assert.equal(row.lastRunStatus, "skipped", "a supplier without watches is run and skipped");
     assert.equal(row.lastRunSummary.reason, "no-watches");
     assert.ok(row.lastRunAt);
+    assert.equal(row.lastScheduledRunStatus, "skipped");
+    assert.equal(new Date(row.lastScheduledRunAt).getTime(), new Date(row.lastRunAt).getTime());
     assert.equal(row.lastFullRunStatus, "skipped");
-    assert.equal(new Date(row.lastFullRunAt).getTime(), new Date(row.lastRunAt).getTime());
     assert.deepEqual(problems, []);
   });
 });

@@ -9,6 +9,7 @@ import { SKIP_REASON, startStrapi } from "./support/strapi.mjs";
 const require = createRequire(import.meta.url);
 const { HttpError } = require("../src/supplier-watch/http.js");
 const { STALE_RUN_MS, crawlSupplier } = require("../src/supplier-watch/crawl.js");
+const { loadSupplierWorkList } = require("../src/supplier-watch/work-list.js");
 const {
   SUPPLIER_ITEM_UID,
   SUPPLIER_UID,
@@ -1171,5 +1172,40 @@ describe("supplier crawl on Strapi", { skip: SKIP_REASON }, () => {
     const staleRun = await crawlSupplier({ ...options, now: at(STALE_RUN_MS + 1000) });
     assert.equal(staleRun.status, "ok", "a stale running mark is taken over");
     clock = markedAt + STALE_RUN_MS + 1000;
+  });
+
+  test("the work list holds linked, drafted and gone items with product rows, minus failed page loads", async () => {
+    const { supplier, path } = await setup();
+    const site = createSite();
+    for (const id of ["1701", "1702", "1703", "1704", "1705", "1706"]) site.product(id);
+    site.listing(path(), ["1701", "1702", "1703", "1704", "1705", "1706"]);
+    await crawl(supplier, site);
+    const linked = await linkProduct(supplier, "1701");
+    await linkProduct(supplier, "1702");
+    await linkProduct(supplier, "1703");
+    await linkProduct(supplier, "1704", { supplierOption: "Червоний" });
+    await setState(supplier, "1704", "drafted");
+    await crawl(supplier, site);
+    site.listing(path(), ["1701", "1702", "1704", "1705", "1706"]);
+    await crawl(supplier, site);
+    await crawl(supplier, site);
+    site.fail(`${BASE}1702_item/`);
+    await crawl(supplier, site);
+
+    const workList = await loadSupplierWorkList({ strapi, supplier: supplier.documentId });
+    assert.deepEqual(
+      workList.items.map(({ item, products }) => [item.externalId, item.state, products.length]),
+      [
+        ["1701", "linked", 4],
+        ["1703", "gone", 4],
+        ["1704", "drafted", 4],
+      ]
+    );
+    assert.deepEqual(workList.excluded.map((item) => [item.externalId, item.reason, item.lastPageError.status]), [["1702", "page-error", 500]]);
+    const [first] = workList.items;
+    assert.equal(first.item.price, 1000);
+    assert.deepEqual(Object.keys(first.products[0]).sort(), ["documentId", "id", "locale", "numberOf", "price", "publishedAt", "supplierOption"]);
+    assert.ok(first.products.every((row) => row.documentId === linked.documentId));
+    assert.deepEqual(new Set(first.products.map((row) => `${row.locale}:${row.publishedAt ? "published" : "draft"}`)), new Set(["uk:published", "uk:draft", "ru:published", "ru:draft"]));
   });
 });

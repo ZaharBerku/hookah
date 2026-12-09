@@ -61,7 +61,7 @@ const parsePrice = (text) => {
   const match = /(\d[\d\s]*(?:[.,]\d+)?)/.exec(text ?? "");
   if (!match) return null;
   const value = Number(match[1].replace(/\s+/g, "").replace(",", "."));
-  return Number.isFinite(value) ? value : null;
+  return Number.isFinite(value) && value > 0 ? value : null;
 };
 
 module.exports = { ParseError, attribute, decodeEntities, hasClass, openingTags, parsePrice, stripNonContent, textOf };

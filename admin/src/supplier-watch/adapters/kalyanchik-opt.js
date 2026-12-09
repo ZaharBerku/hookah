@@ -22,20 +22,25 @@ const MODEL_LABEL = "Модель:";
 const TITLE_SUFFIX = /\s+оптом(?:\s*-\s*\S*)?$/i;
 const GENERIC_BRAND_SUFFIX = /\s(hookah|bowls)$/;
 const MIN_ALIAS_LENGTH = 4;
+const UKRAINIAN_PATH = /^\/uk(?:\/|$)/i;
+
+const withoutCredentials = (raw) => String(raw).replace(/\/\/[^/?#\s]*@/, "//");
 
 const normalizeUrl = (raw, base = BASE_URL) => {
   let url;
   try {
     url = new URL(String(raw).trim(), base);
   } catch {
-    throw new ParseError(`invalid URL "${raw}"`);
+    throw new ParseError(`invalid URL "${withoutCredentials(raw)}"`);
   }
+  if (url.username || url.password) throw new ParseError("URLs with credentials are not accepted");
   if (url.protocol === "http:") url.protocol = "https:";
-  if (url.protocol !== "https:" || url.hostname !== HOST) throw new ParseError(`not a ${HOST} URL: ${raw}`);
+  if (url.protocol !== "https:" || url.hostname !== HOST) throw new ParseError(`not a ${HOST} URL: ${withoutCredentials(raw)}`);
+  if (UKRAINIAN_PATH.test(url.pathname)) {
+    throw new ParseError(`the Ukrainian version of ${HOST} is not supported, use the URL without /uk/: ${url.origin}${url.pathname}`);
+  }
   url.hash = "";
   url.port = "";
-  url.username = "";
-  url.password = "";
   url.pathname = url.pathname.replace(/\/{2,}/g, "/");
   for (const key of [...url.searchParams.keys()]) {
     if (/^utm_/i.test(key)) url.searchParams.delete(key);
@@ -214,8 +219,9 @@ const parseProduct = (html, pageUrl, { brands } = {}) => {
   const name = title ? textOf(title[1]).replace(TITLE_SUFFIX, "") : "";
   if (!name) throw new ParseError("product page without a name", pageUrl);
 
-  const price = parsePrice(fieldValue(info, PRICE_LABEL));
-  if (price === null) throw new ParseError("product page without a recommended retail price", pageUrl);
+  const priceText = fieldValue(info, PRICE_LABEL);
+  if (!priceText || !/\d/.test(priceText)) throw new ParseError("product page without a recommended retail price", pageUrl);
+  const price = parsePrice(priceText);
 
   const available = openingTags(info, "span").map(([tag]) => tag);
   let inStock;

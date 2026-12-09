@@ -41,6 +41,27 @@ describe("kalyanchik-opt URLs", () => {
     assert.throws(() => adapter.normalizeUrl("https://[bad"), isParseError(/invalid URL/));
   });
 
+  test("rejects the Ukrainian version of the site", () => {
+    for (const url of [`${SITE}/uk/kaljany/`, `${SITE}/uk`, `${SITE}/UK/10226_kalyan/`]) {
+      assert.throws(() => adapter.normalizeUrl(url), isParseError(/Ukrainian version of opt\.kalyanchik\.ua is not supported/));
+    }
+    assert.equal(adapter.normalizeUrl(`${SITE}/ukrainian-hookahs/`), `${SITE}/ukrainian-hookahs/`);
+  });
+
+  test("rejects URLs with credentials without repeating them", () => {
+    for (const url of [`https://user:secret@opt.kalyanchik.ua/kaljany/`, "https://user:secret@evil.example/", "https://user:secret@[bad/"]) {
+      assert.throws(
+        () => adapter.normalizeUrl(url),
+        (error) => {
+          assert.equal(error.code, "SUPPLIER_PARSE_ERROR");
+          assert.doesNotMatch(error.message, /secret/);
+          return true;
+        }
+      );
+    }
+    assert.throws(() => adapter.normalizeUrl(`https://user:secret@opt.kalyanchik.ua/kaljany/`), isParseError(/credentials/));
+  });
+
   test("reads the product id from links that start with it", () => {
     assert.equal(adapter.externalIdFromUrl(`${SITE}/10277_kalyan_hornet_wing/`), "10277");
     assert.equal(adapter.externalIdFromUrl(`${SITE}/kalyan-hornet-flash/`), null);
@@ -268,6 +289,17 @@ describe("kalyanchik-opt broken pages", () => {
       () => adapter.parseProduct(product.replace("one-card__available", "one-card__status"), PRODUCT_URL),
       isParseError(/stock status/)
     );
+  });
+
+  test("a zero price is a missing price on the product page and on the listing card", () => {
+    const zeroProduct = adapter.parseProduct(product.replace("<span>3400 грн </span>", "<span>0 грн</span>"), PRODUCT_URL);
+    assert.equal(zeroProduct.price, null);
+    assert.equal(zeroProduct.externalId, "10226");
+    const firstCard = listing.indexOf("РРЦ: 1500 грн");
+    const zeroListing = `${listing.slice(0, firstCard)}РРЦ: 0 грн${listing.slice(firstCard + "РРЦ: 1500 грн".length)}`;
+    const [card, next] = adapter.parseListing(zeroListing, LISTING_URL).items;
+    assert.equal(card.price, null);
+    assert.equal(next.price, 1500);
   });
 
   test("markup inside HTML comments is ignored", () => {

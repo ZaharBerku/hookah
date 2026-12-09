@@ -103,10 +103,12 @@ The supplier watch (see `admin/README.md`) records supplier products it has not 
    `price`, `inStock`, `options` (colours in stock), `url`, and its `watch`. Relations come back only as
    `{documentId}`: call `get_supplier-watch` with the watch's documentId to read its `category`, `type`
    and `subtype`, which say where the product belongs.
-   Before drafting an item, check that we have no product of that model yet. A product marked as our own
-   stock (`list_supplier-own-stock`, see below) counts as "we already have this model": never draft a
-   supplier item for it; set the item to `ignored` (step 4), or link it if the owner asks, which changes
-   nothing while the mark stays.
+   Before drafting an item, search our catalog for a product of that model, including the own stock marks:
+   `list_supplier-own-stock` is paginated, so read every page (or filter on `productName`). A product
+   marked as our own stock without a link to this supplier item does not stop the item from being `new`.
+   When the item is a model we keep as our own stock, never draft it: link it to that product with
+   `supplier_watch_link` (it changes nothing while the mark stays), and the next run sets the item to
+   `linked`, so it is never offered as new again.
 2. Import them as drafts with the usual workflow (section B: photos, colours, `descriptionMarkdown`, spec,
    `import_products.py` without `--publish`). Do not publish; the owner reviews and publishes.
 3. For every created product call `supplier_watch_link` with `product` (its documentId) and `supplierItem`
@@ -145,7 +147,9 @@ marks with `list_supplier-own-stock` (each has `product` and `productName`).
 - The supplier watch never changes the price or stock of a marked product, whatever its links say. The
   links stay and are ignored, so do not unlink it. The product is left out of the safety valve, the
   changes and the warnings; the report only says «N товарів на нашому складі — не перевіряються».
-- A supplier item linked only to our own stock is never `new`, so it is never offered for drafting.
+- A supplier item linked only to our own stock is never `new`, so it is never offered for drafting. The
+  mark alone does not do that: an unlinked item of the same model stays `new` until you link it (step 1
+  of «Supplier watch: new items»).
 - `ownStock: false` returns the product to supplier control: nothing is written at once, the next run of a
   linked supplier sets its price and stock again.
 - Mark a product only when the owner says we keep it ourselves; a product without supplier links needs no

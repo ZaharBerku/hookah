@@ -1,21 +1,17 @@
 "use strict";
 
-const { errors } = require("@strapi/utils");
 const { relationRef } = require("../../subtype/utils/document-middleware");
 const { SUPPLIER_ITEM_UID, SUPPLIER_UID } = require("../../../supplier-watch/content-types");
+const { isUniqueViolation, reject } = require("../../../supplier-watch/validation");
 
 const ACTIONS = new Set(["create", "update", "clone"]);
-const UNIQUE_VIOLATION_CODES = new Set(["23505", "SQLITE_CONSTRAINT", "SQLITE_CONSTRAINT_UNIQUE", "ER_DUP_ENTRY"]);
 
-const reject = (message) => {
-  throw new errors.ValidationError(message, { errors: [{ path: ["externalId"], message, name: "ValidationError" }] });
-};
+const rejectId = (message) => reject("externalId", message);
 
 const duplicateMessage = (externalId, documentId) =>
   `This supplier already has an item with the id "${externalId}"${documentId ? ` (${documentId})` : ""}`;
 
-const isSupplierKeyViolation = (error) =>
-  UNIQUE_VIOLATION_CODES.has(String(error?.code)) && /supplier_key/.test(`${error.constraint ?? ""} ${error.message ?? ""}`);
+const isSupplierKeyViolation = (error) => isUniqueViolation(error, /supplier_key/);
 
 const currentItem = (strapi, documentId) =>
   strapi.db.query(SUPPLIER_ITEM_UID).findOne({
@@ -44,7 +40,7 @@ const supplierItemUniqueMiddleware = (strapi) => async (context, next) => {
   const provided = data.externalId !== undefined;
   const raw = provided ? data.externalId : existing?.externalId;
   const externalId = typeof raw === "string" ? raw.trim() : null;
-  if (!externalId && (provided || context.action !== "update")) reject("A supplier item needs the supplier product id");
+  if (!externalId && (provided || context.action !== "update")) rejectId("A supplier item needs the supplier product id");
 
   let supplier = relationRef(data.supplier);
   if (supplier === undefined) supplier = existing?.supplier ?? null;
@@ -55,14 +51,14 @@ const supplierItemUniqueMiddleware = (strapi) => async (context, next) => {
     const where = { supplierKey };
     if (context.action === "update") where.documentId = { $ne: documentId };
     const clash = await strapi.db.query(SUPPLIER_ITEM_UID).findOne({ select: ["documentId"], where });
-    if (clash) reject(duplicateMessage(externalId, clash.documentId));
+    if (clash) rejectId(duplicateMessage(externalId, clash.documentId));
   }
 
   params.data = { ...data, ...(provided ? { externalId } : {}), supplierKey };
   try {
     return await next();
   } catch (error) {
-    if (supplierKey && isSupplierKeyViolation(error)) reject(duplicateMessage(externalId));
+    if (supplierKey && isSupplierKeyViolation(error)) rejectId(duplicateMessage(externalId));
     throw error;
   }
 };

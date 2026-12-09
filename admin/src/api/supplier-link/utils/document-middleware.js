@@ -7,19 +7,14 @@ const { SUPPLIER_ITEM_UID, SUPPLIER_LINK_UID, SUPPLIER_OWN_STOCK_UID } = require
 const { mirrorLegacyLink } = require("../../../supplier-watch/legacy-links");
 const { cleanOption, linkKeyOf, optionRefusal } = require("../../../supplier-watch/links");
 const { PRODUCT_UID, requireProductRights } = require("../../../supplier-watch/permissions");
+const { isUniqueViolation, reject } = require("../../../supplier-watch/validation");
 
 const ACTIONS = new Set(["create", "update", "clone"]);
-const UNIQUE_VIOLATION_CODES = new Set(["23505", "SQLITE_CONSTRAINT", "SQLITE_CONSTRAINT_UNIQUE", "ER_DUP_ENTRY"]);
-
-const reject = (path, message) => {
-  throw new errors.ValidationError(message, { errors: [{ path: [path], message, name: "ValidationError" }] });
-};
 
 const duplicateMessage = (documentId) =>
   `This product is already linked to this supplier item${documentId ? ` (${documentId})` : ""}; edit that link instead`;
 
-const isLinkKeyViolation = (error) =>
-  UNIQUE_VIOLATION_CODES.has(String(error?.code)) && /link_key/.test(`${error.constraint ?? ""} ${error.message ?? ""}`);
+const isLinkKeyViolation = (error) => isUniqueViolation(error, /link_key/);
 
 const currentLink = (strapi, documentId) =>
   strapi.db.query(SUPPLIER_LINK_UID).findOne({

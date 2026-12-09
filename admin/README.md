@@ -109,7 +109,8 @@ admin or through MCP (`list_supplier`, `update_supplier-item`, `list_supplier-li
   link is refused, and a colour stored on such a link anyway is ignored.
 - `supplier-own-stock`: one product we keep in our own warehouse and check ourselves: `product` (its
   `documentId`, so the mark covers both locales, draft and published; unique), `productName` (filled from
-  the product, Ukrainian and published first, and kept up to date when the product is saved; read-only and
+  the product, Ukrainian and published first, and recomputed from the remaining rows whenever the product
+  is saved, published, unpublished, its draft discarded or a locale deleted; read-only and
   the title in the admin list) and an optional `note`. See «Our own stock» below for what it does.
 - `product.supplierItem` and `product.supplierOption` are the links of the previous release: private,
   read-only in the admin and ignored by the watch. Every link change copies the product's best-ranked link
@@ -132,11 +133,14 @@ update their price and stock by hand, so no supplier decides them.
 - No run changes the price or stock of a marked product, whatever its links say. Its links stay (so
   unmarking needs no relinking) but are ignored: the product is not in any work list, does not count
   toward the safety valve's linked products, and is never named under the changes or warnings of the
-  report. A product marked while a run is planning is checked again under the row locks and left alone.
+  report. Marking or unmarking locks the product's rows (in the order the order code locks them) until the
+  mark is committed, and a run writes a product only under the same locks after checking the mark again,
+  so a product marked while a run is planning or writing is left alone.
 - A supplier item linked only to products of our own stock is `linked` like any linked item, so it is
   never offered as `new`. The warnings leave it out (a page that failed to load is still listed under the
-  crawl errors), and when it is gone the report says it is linked only to our own stock. An unlinked supplier item of a model we keep as our own stock
-  stays `new` until the catalog agent sets it to `ignored`.
+  crawl errors), and when it is gone the report says it is linked only to our own stock. The mark alone
+  does not do that: an unlinked supplier item of a model we keep as our own stock stays `new` until the
+  catalog agent links it to the marked product.
 - The report adds one line «N товарів на нашому складі — не перевіряються» when the supplier is linked to
   marked products, also in a quiet report; the run result has `apply.ownStockProducts`, `lastRunSummary`
   `ownStockProducts`, and `/status` shows the count.

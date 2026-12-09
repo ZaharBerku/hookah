@@ -458,13 +458,15 @@ describe("supplier watch MCP tools", { skip: SKIP_REASON }, () => {
 
     const read = await owner("GET", `/supplier-watch/own-stock/${product.documentId}`);
     assert.equal(read.status, 200, JSON.stringify(read.body));
-    assert.deepEqual([read.body.data.ownStock, read.body.data.canChange, read.body.data.productName], [false, true, "Own stock panel"]);
-    const marked = await owner("PUT", `/supplier-watch/own-stock/${product.documentId}`, { ownStock: true });
+    assert.deepEqual(read.body.data, { ownStock: false, note: null, canChange: true }, "the panel gets no product or link details");
+    const marked = await owner("PUT", `/supplier-watch/own-stock/${product.documentId}`, { ownStock: true, note: "Склад" });
     assert.equal(marked.status, 200, JSON.stringify(marked.body));
-    assert.equal(marked.body.data.ownStock, true);
+    assert.deepEqual(marked.body.data, { ownStock: true, note: "Склад", changed: true, canChange: true });
     assert.equal(await isOwnStock(product), true);
-    assert.equal((await owner("PUT", `/supplier-watch/own-stock/${product.documentId}`, { ownStock: "yes" })).status, 400);
-    assert.equal((await owner("GET", "/supplier-watch/own-stock/missing")).status, 404);
+    const invalid = await owner("PUT", `/supplier-watch/own-stock/${product.documentId}`, { ownStock: "yes" });
+    assert.deepEqual([invalid.status, invalid.body.error.code], [400, "INVALID"]);
+    const missing = await owner("GET", "/supplier-watch/own-stock/missing");
+    assert.deepEqual([missing.status, missing.body.error.code], [404, "NOT_FOUND"]);
 
     const role = await strapi.service("admin::role").create({ name: `Products only ${randomUUID()}`, description: "" });
     await strapi.service("admin::role").assignPermissions(
@@ -474,9 +476,9 @@ describe("supplier watch MCP tools", { skip: SKIP_REASON }, () => {
     const editor = await adminClient(strapi, app.url, { role: role.id });
     const seen = await editor("GET", `/supplier-watch/own-stock/${product.documentId}`);
     assert.equal(seen.status, 200, JSON.stringify(seen.body));
-    assert.deepEqual([seen.body.data.ownStock, seen.body.data.canChange], [true, false]);
+    assert.deepEqual(seen.body.data, { ownStock: true, note: "Склад", canChange: false });
     const refused = await editor("PUT", `/supplier-watch/own-stock/${product.documentId}`, { ownStock: false });
-    assert.equal(refused.status, 403);
+    assert.deepEqual([refused.status, refused.body.error.code], [403, "FORBIDDEN"]);
     assert.equal(await isOwnStock(product), true);
   });
 });

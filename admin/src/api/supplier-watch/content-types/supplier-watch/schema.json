@@ -60,6 +60,10 @@
       "type": "relation",
       "relation": "manyToOne",
       "target": "api::subtype.subtype"
+    },
+    "lastListedCount": {
+      "type": "integer",
+      "min": 0
     }
   }
 }

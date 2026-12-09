@@ -68,6 +68,7 @@ describe("supplier watch content types", () => {
       "category",
       "type",
       "subtype",
+      "lastListedCount",
     ]);
     assert.deepEqual(Object.keys(schemaOf("supplier-item").attributes), [
       "supplier",
@@ -85,6 +86,9 @@ describe("supplier watch content types", () => {
       "missedRuns",
       "watch",
       "lastChange",
+      "stateBeforeGone",
+      "reportedNewAt",
+      "lastPageError",
       "supplierKey",
     ]);
     assert.deepEqual(Object.keys(schemaOf("supplier-watch-settings").attributes), [

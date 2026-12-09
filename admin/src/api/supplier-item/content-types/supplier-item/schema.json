@@ -90,6 +90,21 @@
     "lastChange": {
       "type": "json"
     },
+    "stateBeforeGone": {
+      "type": "enumeration",
+      "enum": [
+        "new",
+        "linked",
+        "drafted",
+        "ignored"
+      ]
+    },
+    "reportedNewAt": {
+      "type": "datetime"
+    },
+    "lastPageError": {
+      "type": "json"
+    },
     "supplierKey": {
       "type": "string",
       "private": true

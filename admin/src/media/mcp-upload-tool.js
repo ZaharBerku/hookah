@@ -3,10 +3,10 @@
 const fs = require("node:fs/promises");
 const os = require("node:os");
 const path = require("node:path");
-const https = require("node:https");
 const { randomUUID } = require("node:crypto");
 const { registerMcpTool } = require("../storefront/mcp-tool");
-const { isPrivateAddress, parseHttpsUrl, publicLookup } = require("../net/public-url");
+const { isPrivateAddress, parseHttpsUrl } = require("../net/public-url");
+const { httpsGet } = require("../net/https-get");
 
 const TOOL_NAME = "media_upload_image";
 const CREATE = "plugin::upload.assets.create";
@@ -42,41 +42,17 @@ const sniffImage = (buffer) => SIGNATURES.find((s) => buffer.length > 12 && s.te
 
 const tooLarge = (limit) => new Error(`file is larger than ${Math.round(limit / 1024)} KB`);
 
-const getOnce = (url, signal) =>
-  new Promise((resolve, reject) => {
-    const request = https.get(url, { agent: false, headers: REQUEST_HEADERS, lookup: publicLookup, signal }, (response) => {
-      const { statusCode = 0, headers } = response;
-      if (statusCode >= 300 && statusCode < 400 && headers.location) {
-        response.resume();
-        resolve({ redirect: headers.location });
-        return;
-      }
-      if (statusCode < 200 || statusCode >= 300) {
-        response.resume();
-        reject(new Error(`download failed with HTTP ${statusCode}`));
-        return;
-      }
-      if (Number(headers["content-length"]) > MAX_BYTES) {
-        response.destroy();
-        reject(tooLarge(MAX_BYTES));
-        return;
-      }
-      const chunks = [];
-      let size = 0;
-      response.on("data", (chunk) => {
-        size += chunk.length;
-        if (size > MAX_BYTES) {
-          response.destroy();
-          reject(tooLarge(MAX_BYTES));
-          return;
-        }
-        chunks.push(chunk);
-      });
-      response.on("end", () => resolve({ buffer: Buffer.concat(chunks) }));
-      response.on("error", reject);
-    });
-    request.on("error", reject);
+const getOnce = async (url, signal) => {
+  const { status, headers, body } = await httpsGet(url, {
+    headers: REQUEST_HEADERS,
+    signal,
+    maxBytes: MAX_BYTES,
+    tooLarge: () => tooLarge(MAX_BYTES),
   });
+  if (status >= 300 && status < 400 && headers.location) return { redirect: headers.location };
+  if (status < 200 || status >= 300) throw new Error(`download failed with HTTP ${status}`);
+  return { buffer: body };
+};
 
 const safeBasename = (pathname) => {
   try {

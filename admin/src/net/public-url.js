@@ -57,15 +57,4 @@ const parseHttpsUrl = (raw, base) => {
   return url;
 };
 
-const assertPublicHost = (url, lookup = systemLookup) =>
-  new Promise((resolve, reject) => {
-    const host = bareHostname(url);
-    if (net.isIP(host)) {
-      if (isPrivateAddress(host)) reject(new Error(PRIVATE_HOST_MESSAGE));
-      else resolve([{ address: host, family: net.isIP(host) }]);
-      return;
-    }
-    createPublicLookup(lookup)(host, { all: true }, (error, addresses) => (error ? reject(error) : resolve(addresses)));
-  });
-
-module.exports = { PRIVATE_HOST_MESSAGE, isPrivateAddress, publicLookup, parseHttpsUrl, assertPublicHost };
+module.exports = { PRIVATE_HOST_MESSAGE, createPublicLookup, isPrivateAddress, publicLookup, parseHttpsUrl };

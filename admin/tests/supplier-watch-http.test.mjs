@@ -1,15 +1,21 @@
 import assert from "node:assert/strict";
+import http from "node:http";
 import { createRequire } from "node:module";
-import { describe, test } from "node:test";
+import { after, before, describe, test } from "node:test";
+import zlib from "node:zlib";
 
 const require = createRequire(import.meta.url);
-const { createHttpClient, HttpError } = require("../src/supplier-watch/http.js");
+const { DEFAULTS, createHttpClient, HttpError } = require("../src/supplier-watch/http.js");
+const { httpsGet } = require("../src/net/https-get.js");
 
 const PUBLIC = [{ address: "93.184.216.34", family: 4 }];
 const publicLookup = (host, options, callback) => callback(null, PUBLIC);
 
-const html = (body = "<html>ok</html>", init = {}) =>
-  new Response(body, { status: 200, headers: { "content-type": "text/html; charset=utf-8" }, ...init });
+const html = (body = "<html>ok</html>", { status = 200, headers = {} } = {}) => ({
+  status,
+  headers: { "content-type": "text/html; charset=utf-8", ...headers },
+  body: status >= 200 && status < 300 ? Buffer.from(body) : null,
+});
 
 const setup = ({ responses = [], lookup = publicLookup, ...options } = {}) => {
   const calls = [];
@@ -18,10 +24,10 @@ const setup = ({ responses = [], lookup = publicLookup, ...options } = {}) => {
   let inFlight = 0;
   let maxInFlight = 0;
   const queue = [...responses];
-  const fetch = async (url, init) => {
+  const request = async (url, init) => {
     inFlight += 1;
     maxInFlight = Math.max(maxInFlight, inFlight);
-    calls.push({ url, init, at: clock });
+    calls.push({ url: url.href, init, at: clock });
     try {
       await new Promise((resolve) => setImmediate(resolve));
       const next = queue.length > 1 ? queue.shift() : queue[0];
@@ -31,7 +37,7 @@ const setup = ({ responses = [], lookup = publicLookup, ...options } = {}) => {
     }
   };
   const client = createHttpClient({
-    fetch,
+    request,
     lookup,
     now: () => clock,
     sleep: async (ms) => {
@@ -81,11 +87,13 @@ describe("supplier watch HTTP client", () => {
     assert.deepEqual(sleeps, [600, 250]);
   });
 
-  test("sends a browser user agent and does not follow redirects blindly", async () => {
+  test("sends a browser user agent, asks for compressed bodies and passes the guarded lookup", async () => {
     const { client, calls } = setup();
     await client.fetchText("https://shop.example/a");
     assert.match(calls[0].init.headers["User-Agent"], /^Mozilla\/5\.0 .*Chrome/);
-    assert.equal(calls[0].init.redirect, "manual");
+    assert.equal(calls[0].init.headers["Accept-Encoding"], "gzip, deflate, br");
+    assert.equal(calls[0].init.decompress, true);
+    assert.equal(typeof calls[0].init.lookup, "function");
     assert.ok(calls[0].init.signal instanceof AbortSignal);
   });
 
@@ -120,7 +128,7 @@ describe("supplier watch HTTP client", () => {
     const { client, calls } = setup({
       responses: [
         () => {
-          throw new TypeError("fetch failed", { cause: new Error("ECONNRESET") });
+          throw Object.assign(new Error("connect ECONNREFUSED 93.184.216.34:443"), { code: "ECONNREFUSED" });
         },
         html("<p>back</p>"),
       ],
@@ -129,10 +137,85 @@ describe("supplier watch HTTP client", () => {
     assert.equal(calls.length, 2);
   });
 
+  test("a connection cut while the body is read is retried and reported with the URL", async () => {
+    const cut = () => {
+      throw Object.assign(new Error("aborted"), { code: "ECONNRESET" });
+    };
+    const recovered = setup({ responses: [cut, html("<p>whole</p>")] });
+    assert.equal((await recovered.client.fetchText("https://shop.example/a")).text, "<p>whole</p>");
+    assert.equal(recovered.calls.length, 2);
+
+    const broken = setup({ retries: 1, responses: [cut] });
+    await assert.rejects(broken.client.fetchText("https://shop.example/b"), (error) => {
+      assert.ok(error instanceof HttpError);
+      assert.equal(error.url, "https://shop.example/b");
+      assert.match(error.message, /network error: ECONNRESET \(https:\/\/shop\.example\/b\)/);
+      return true;
+    });
+    assert.equal(broken.calls.length, 2);
+  });
+
+  test("retries wait at least the minimum backoff even without a request delay", async () => {
+    const { client, sleeps } = setup({
+      delayMs: 0,
+      responses: [html("busy", { status: 502 }), html("busy", { status: 502 }), html("<p>fine</p>")],
+    });
+    await client.fetchText("https://shop.example/a");
+    assert.deepEqual(sleeps, [2000, 4000]);
+    assert.equal(DEFAULTS.minRetryDelayMs, 1000);
+  });
+
+  test("honours Retry-After on 429 and 503 up to a cap", async () => {
+    const seconds = setup({
+      responses: [html("", { status: 429, headers: { "retry-after": "7" } }), html("<p>ok</p>")],
+    });
+    await seconds.client.fetchText("https://shop.example/a");
+    assert.deepEqual(seconds.sleeps, [7000]);
+
+    const capped = setup({
+      maxRetryAfterMs: 30_000,
+      responses: [html("", { status: 503, headers: { "retry-after": "3600" } }), html("<p>ok</p>")],
+    });
+    await capped.client.fetchText("https://shop.example/a");
+    assert.deepEqual(capped.sleeps, [30_000]);
+
+    const dated = setup({
+      responses: [html("", { status: 503, headers: { "retry-after": new Date(12_000).toUTCString() } }), html("<p>ok</p>")],
+    });
+    await dated.client.fetchText("https://shop.example/a");
+    assert.deepEqual(dated.sleeps, [12_000]);
+
+    const shorter = setup({
+      responses: [html("", { status: 429, headers: { "retry-after": "0" } }), html("<p>ok</p>")],
+    });
+    await shorter.client.fetchText("https://shop.example/a");
+    assert.deepEqual(shorter.sleeps, [2000]);
+
+    const ignored = setup({
+      responses: [html("", { status: 500, headers: { "retry-after": "9" } }), html("<p>ok</p>")],
+    });
+    await ignored.client.fetchText("https://shop.example/a");
+    assert.deepEqual(ignored.sleeps, [2000]);
+  });
+
+  test("undefined options fall back to the defaults", async () => {
+    const { client, sleeps } = setup({
+      delayMs: undefined,
+      retries: undefined,
+      timeoutMs: undefined,
+      maxBytes: undefined,
+      maxRedirects: undefined,
+      responses: [html("busy", { status: 503 }), html("<p>a</p>")],
+    });
+    await client.fetchText("https://shop.example/a");
+    await client.fetchText("https://shop.example/b", { delayMs: undefined });
+    assert.deepEqual(sleeps, [2000, 1000]);
+  });
+
   test("aborts a request that takes longer than the timeout", async () => {
     const hang = (url, { signal }) =>
       new Promise((resolve, reject) => {
-        signal.addEventListener("abort", () => reject(new DOMException("aborted", "AbortError")));
+        signal.addEventListener("abort", () => reject(Object.assign(new Error("aborted"), { name: "AbortError", code: "ABORT_ERR" })));
       });
     const { client, calls } = setup({ timeoutMs: 20, retries: 1, responses: [hang] });
     await assert.rejects(client.fetchText("https://shop.example/slow"), /timed out after 20 ms/);
@@ -150,16 +233,33 @@ describe("supplier watch HTTP client", () => {
     assert.equal(calls.length, 1);
   });
 
-  test("refuses private and local addresses before connecting", async () => {
-    const { client, calls } = setup({
-      lookup: (host, options, callback) =>
-        callback(null, host === "intranet.example" ? [{ address: "10.0.0.5", family: 4 }] : PUBLIC),
-    });
+  test("refuses private and local address literals before any request", async () => {
+    const { client, calls } = setup();
     await assert.rejects(client.fetchText("https://127.0.0.1/a"), /private or local/);
     await assert.rejects(client.fetchText("https://[::1]/a"), /private or local/);
     await assert.rejects(client.fetchText("https://169.254.169.254/latest"), /private or local/);
-    await assert.rejects(client.fetchText("https://intranet.example/a"), /private or local/);
     assert.equal(calls.length, 0);
+  });
+
+  test("refuses URLs with credentials, also in a redirect, without repeating them", async () => {
+    const { client, calls } = setup({
+      responses: [html("", { status: 302, headers: { location: "https://admin:hunter2@shop.example/b" } })],
+    });
+    for (const url of ["https://user:secret@shop.example/a", "https://user@shop.example/a", "https://:secret@shop.example/a"]) {
+      await assert.rejects(client.fetchText(url), (error) => {
+        assert.match(error.message, /credentials are not accepted/);
+        assert.doesNotMatch(error.message, /secret|user/);
+        return true;
+      });
+    }
+    assert.equal(calls.length, 0);
+    await assert.rejects(client.fetchText("https://shop.example/a"), (error) => {
+      assert.ok(error instanceof HttpError);
+      assert.match(error.message, /redirect refused: URLs with credentials are not accepted \(https:\/\/shop\.example\/a\)/);
+      assert.doesNotMatch(`${error.message} ${error.url}`, /admin|hunter2/);
+      return true;
+    });
+    assert.equal(calls.length, 1);
   });
 
   test("refuses a redirect to a private address and follows a public one", async () => {
@@ -186,28 +286,10 @@ describe("supplier watch HTTP client", () => {
     assert.equal(calls.length, 3);
   });
 
-  test("caps the response size, declared or streamed", async () => {
-    const declared = setup({
-      maxBytes: 100,
-      responses: [html("x".repeat(10), { headers: { "content-length": "5000" } })],
-    });
-    await assert.rejects(declared.client.fetchText("https://shop.example/a"), /larger than 100 bytes/);
-
-    const stream = () =>
-      new ReadableStream({
-        pull(controller) {
-          controller.enqueue(new TextEncoder().encode("y".repeat(64)));
-        },
-      });
-    const streamed = setup({ maxBytes: 100, responses: [() => new Response(stream())] });
-    await assert.rejects(streamed.client.fetchText("https://shop.example/a"), /larger than 100 bytes/);
-    assert.equal(streamed.calls.length, 1);
-  });
-
   test("decodes the body with the charset the server declares", async () => {
-    const bytes = new Uint8Array([0xca, 0xe0, 0xeb, 0xfc, 0xff, 0xed]);
+    const bytes = Buffer.from([0xca, 0xe0, 0xeb, 0xfc, 0xff, 0xed]);
     const { client } = setup({
-      responses: [new Response(bytes, { headers: { "content-type": "text/html; charset=windows-1251" } })],
+      responses: [{ status: 200, headers: { "content-type": "text/html; charset=windows-1251" }, body: bytes }],
     });
     assert.equal((await client.fetchText("https://shop.example/a")).text, "Кальян");
   });
@@ -219,5 +301,144 @@ describe("supplier watch HTTP client", () => {
     await assert.rejects(first, /HTTP 404/);
     assert.equal((await second).text, "<p>next</p>");
     assert.equal(calls.length, 2);
+  });
+});
+
+describe("supplier watch HTTP client on the real transport", () => {
+  const client = (lookup, options = {}) => {
+    const sleeps = [];
+    const instance = createHttpClient({ lookup, sleep: async (ms) => sleeps.push(ms), ...options });
+    return { fetchText: instance.fetchText, sleeps };
+  };
+
+  test("checks the host when the socket connects and resolves it once per attempt", async () => {
+    const hosts = [];
+    const { fetchText } = client((host, options, callback) => {
+      hosts.push(host);
+      callback(null, [{ address: "10.0.0.5", family: 4 }]);
+    });
+    await assert.rejects(fetchText("https://intranet.example/a"), (error) => {
+      assert.ok(error instanceof HttpError);
+      assert.match(error.message, /private or local address \(https:\/\/intranet\.example\/a\)/);
+      assert.equal(error.retryable, false);
+      return true;
+    });
+    assert.deepEqual(hosts, ["intranet.example"]);
+  });
+
+  test("a DNS failure is an HttpError with the URL; a temporary one is retried", async () => {
+    const missing = client((host, options, callback) =>
+      callback(Object.assign(new Error(`getaddrinfo ENOTFOUND ${host}`), { code: "ENOTFOUND" }))
+    );
+    await assert.rejects(missing.fetchText("https://nowhere.example/a"), (error) => {
+      assert.ok(error instanceof HttpError);
+      assert.equal(error.url, "https://nowhere.example/a");
+      assert.match(error.message, /DNS lookup failed: ENOTFOUND \(https:\/\/nowhere\.example\/a\)/);
+      return true;
+    });
+    assert.deepEqual(missing.sleeps, []);
+
+    let lookups = 0;
+    const flaky = client(
+      (host, options, callback) => {
+        lookups += 1;
+        callback(Object.assign(new Error(`getaddrinfo EAI_AGAIN ${host}`), { code: "EAI_AGAIN" }));
+      },
+      { retries: 1, delayMs: 0 }
+    );
+    await assert.rejects(flaky.fetchText("https://flaky.example/a"), (error) => error instanceof HttpError && error.retryable);
+    assert.equal(lookups, 2);
+    assert.deepEqual(flaky.sleeps, [2000]);
+  });
+});
+
+describe("HTTPS GET transport", () => {
+  let server;
+  let base;
+  const routes = new Map();
+
+  before(async () => {
+    server = http.createServer((req, res) => {
+      const route = routes.get(req.url);
+      if (route) route(req, res);
+      else res.writeHead(404).end();
+    });
+    await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
+    base = `http://127.0.0.1:${server.address().port}`;
+  });
+
+  after(() => new Promise((resolve) => server.close(resolve)));
+
+  const tooLarge = () => new Error("too large");
+  const get = (path, options = {}) =>
+    httpsGet(new URL(path, base), { get: http.get, maxBytes: 1000, tooLarge, ...options });
+
+  test("decodes gzip, deflate and brotli bodies when asked", async () => {
+    const text = "<p>Кальян</p>".repeat(20);
+    const encoders = { gzip: zlib.gzipSync, deflate: zlib.deflateSync, br: zlib.brotliCompressSync };
+    for (const [encoding, encode] of Object.entries(encoders)) {
+      routes.set(`/${encoding}`, (req, res) => res.writeHead(200, { "content-encoding": encoding }).end(encode(text)));
+      const { status, body } = await get(`/${encoding}`, { decompress: true });
+      assert.equal(status, 200);
+      assert.equal(body.toString("utf8"), text, encoding);
+    }
+    const raw = await get("/gzip");
+    assert.notEqual(raw.body.toString("utf8"), text);
+  });
+
+  test("returns the headers of a redirect or an error without reading the body", async () => {
+    routes.set("/moved", (req, res) => res.writeHead(301, { location: "/there" }).end("moved"));
+    const moved = await get("/moved");
+    assert.deepEqual([moved.status, moved.headers.location, moved.body], [301, "/there", null]);
+  });
+
+  test("caps the declared, streamed and decoded size", async () => {
+    routes.set("/declared", (req, res) => res.writeHead(200, { "content-length": "5000" }).end("x".repeat(5000)));
+    routes.set("/streamed", (req, res) => {
+      res.writeHead(200);
+      res.end("y".repeat(5000));
+    });
+    routes.set("/bomb", (req, res) => res.writeHead(200, { "content-encoding": "gzip" }).end(zlib.gzipSync("z".repeat(50_000))));
+    await assert.rejects(get("/declared"), /too large/);
+    await assert.rejects(get("/streamed"), /too large/);
+    await assert.rejects(get("/bomb", { decompress: true }), /too large/);
+  });
+
+  test("rejects a body cut off by the server instead of returning part of it", async () => {
+    routes.set("/cut", (req, res) => {
+      res.writeHead(200, { "content-length": "900" });
+      res.write("partial");
+      setImmediate(() => res.socket.destroy());
+    });
+    await assert.rejects(get("/cut"), (error) => {
+      assert.ok(["ECONNRESET", "ERR_STREAM_PREMATURE_CLOSE"].includes(error.code), `${error.code} ${error.message}`);
+      return true;
+    });
+    routes.set("/cut-gzip", (req, res) => {
+      const packed = zlib.gzipSync("w".repeat(800));
+      res.writeHead(200, { "content-encoding": "gzip", "content-length": String(packed.length) });
+      res.write(packed.subarray(0, 10));
+      setImmediate(() => res.socket.destroy());
+    });
+    await assert.rejects(get("/cut-gzip", { decompress: true }));
+  });
+
+  test("the supplier client retries a cut body and then succeeds", async () => {
+    let served = 0;
+    routes.set("/flaky", (req, res) => {
+      served += 1;
+      if (served === 1) {
+        res.writeHead(200, { "content-length": "900" });
+        res.write("partial");
+        setImmediate(() => res.socket.destroy());
+        return;
+      }
+      res.writeHead(200, { "content-type": "text/html; charset=utf-8" }).end("<p>whole</p>");
+    });
+    const toLocal = (url, init) => httpsGet(new URL(url.pathname, base), { ...init, get: http.get });
+    const { fetchText } = createHttpClient({ request: toLocal, sleep: async () => {} });
+    const result = await fetchText("https://shop.example/flaky");
+    assert.equal(result.text, "<p>whole</p>");
+    assert.equal(served, 2);
   });
 });

@@ -26,3 +26,9 @@ test("mobile hero slides exist and stay under 60 KB", () => {
     assert.ok(size(name) <= 60 * KB, `${name} is ${size(name)} bytes`);
   }
 });
+
+test("header decorations are sized for their 80 px slot", () => {
+  for (const name of ["winter/tree-left.webp", "winter/tree-right.webp"]) {
+    assert.ok(size(name) <= 20 * KB, `${name} is ${size(name)} bytes`);
+  }
+});

@@ -2,6 +2,7 @@
 
 const { SUPPLIER_UID, SUPPLIER_WATCH_SETTINGS_UID } = require("./content-types");
 const { isSupplierRunning } = require("./crawl");
+const itemCommands = require("./item-commands");
 const { createScheduler } = require("./loop");
 const { runAndReport } = require("./run");
 const { DEFAULT_FAILED_RETRY_MS, failedRetryMsOf, formatKyiv, isRunning, nextScheduledRunAt, runHourOf } = require("./schedule");
@@ -18,6 +19,10 @@ const ADMIN_STATUSES = new Set(["creator", "administrator"]);
 const COMMANDS = [
   { command: "check", description: "Перевірити постачальників зараз: /check або /check назва" },
   { command: "status", description: "Стан моніторингу постачальників" },
+  { command: "ignore", description: "Ігнорувати товар постачальника: /ignore посилання" },
+  { command: "unignore", description: "Зняти ігнор з товару: /unignore посилання" },
+  { command: "ban", description: "Заборонити бренд для всіх постачальників: /ban бренд" },
+  { command: "unban", description: "Прибрати бренд із заборонених: /unban бренд" },
   { command: "help", description: "Список команд" },
 ];
 
@@ -26,9 +31,14 @@ const HELP_TEXT = [
   "/check — перевірити зараз усіх увімкнених постачальників, кожного в його режимі",
   "/check назва — перевірити одного постачальника",
   "/status — стан кожного постачальника і наступна нічна перевірка",
+  "/ignore посилання — ігнорувати товар постачальника, щоб він не потрапив у магазин як новий",
+  "/unignore посилання — зняти ручний ігнор з товару",
+  "/ban бренд — заборонити бренд для всіх постачальників з наступної перевірки",
+  "/unban бренд — прибрати бренд із заборонених",
   "/help — цей список",
   "",
   "Ручна перевірка не зсуває нічний розклад. Звіт приходить у тему звітів.",
+  "Наші товари, пов'язані з постачальником, ці команди не змінюють.",
 ].join("\n");
 
 const REFUSAL_TEXT = "Ця команда лише для адміністраторів групи.";
@@ -288,6 +298,15 @@ const createCommandPoller = ({
     await reply(message, lines.join("\n"));
   };
 
+  const runItemCommand = async (command) => {
+    try {
+      return await itemCommands[command.name](strapi, command.args);
+    } catch (error) {
+      log("error", `/${command.name} failed: ${errorMessage(error)}`);
+      return `Не вдалося виконати /${command.name}, деталі в логах сервера.`;
+    }
+  };
+
   const handle = async (message, settings) => {
     if (!message || String(message.chat?.id) !== settings.chatId) return;
     const command = parseCommand(message.text, botUsername);
@@ -303,7 +322,8 @@ const createCommandPoller = ({
     }
     if (command.name === "help") await reply(message, HELP_TEXT);
     else if (command.name === "status") await status(message);
-    else await check(message, command.args, settings);
+    else if (command.name === "check") await check(message, command.args, settings);
+    else await reply(message, await runItemCommand(command));
   };
 
   const poll = async () => {

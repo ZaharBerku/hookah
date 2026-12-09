@@ -87,7 +87,8 @@ admin or through MCP (`list_supplier`, `update_supplier-item`, `list_supplier-li
   (gone after two complete runs without it). `ignoredBy` says who ignored it: `rule` (the crawl, from the
   watch and settings rules, re-checked every run) or `person` (kept until a person changes it). Setting
   `state: ignored` in the admin or through MCP makes it `person`; to keep a rule-ignored item ignored
-  after its rule changes, set `ignoredBy` to `person`. `lastSeenAt` is the last run that listed the item,
+  after its rule changes, set `ignoredBy` to `person`. A linked item ignored by a person stays ignored (a
+  rule's ignore gives way to the link), and its links still feed our products. `lastSeenAt` is the last run that listed the item,
   `lastPageAt` the last run that read its product page.
 - `supplier-watch-settings` (single type): `telegramChatId`, `telegramThreadId`, `bannedBrands`,
   `bannedCategoryUrls`, `inStockOnlyBrands`. `telegramThreadId` (optional) sends the report to that forum topic
@@ -236,6 +237,18 @@ registered with `setMyCommands` for that chat on the first poll.
 - `/status` sends one message per supplier: enabled, mode, the last run (Kyiv time), its status and
   counts, and the next scheduled night run.
 - `/help` lists the commands.
+- `/ignore <URL>` ignores one supplier item as a person's decision (`state: ignored`, `ignoredBy: person`),
+  so it never comes back as a new item to draft. The URL is read by the adapter whose site it belongs to
+  (a `/uk/` or `/ru/` prefix is dropped), normalised and matched against the stored item `url`; when that
+  fails, the supplier id in the URL (Kalyanchik `/<id>_slug/`) is tried. A rule's ignore becomes a person's;
+  an item that is gone is marked to come back ignored. Our products linked to the item are never changed:
+  the reply lists them (published or not) and says to unpublish or unlink them in the admin if they must go.
+- `/unignore <URL>` undoes a person's ignore: the item goes back to `new`, or `linked` when it has links,
+  with a warning when a rule will ignore it again on the next run. An item a rule ignores is left as it is
+  and the reply names the rule.
+- `/ban <brand>` adds the brand to `bannedBrands` in the settings, unless the same brand is there in
+  another spelling (compared the way the rules compare brands, so `Ya-Hya` and `yahya` are one brand);
+  `/unban <brand>` removes it. Both apply to every supplier from the next run and change no product.
 
 The update offset is saved in the settings before the commands of a batch run, so a restart never runs a
 command twice (a command lost in a crash has to be sent again). The backend must be the only consumer of

@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { createRequire } from "node:module";
 import { after, before, describe, test } from "node:test";
 
+import { PRODUCT_UID, createOrderFixtures } from "./order-fixtures.mjs";
 import { SKIP_REASON, startStrapi } from "./support/strapi.mjs";
 
 const require = createRequire(import.meta.url);
@@ -13,7 +14,12 @@ const {
   stopCommandPoller,
 } = require("../src/supplier-watch/commands.js");
 const { createTelegramClient } = require("../src/supplier-watch/telegram.js");
-const { SUPPLIER_UID, SUPPLIER_WATCH_SETTINGS_UID } = require("../src/supplier-watch/content-types.js");
+const {
+  SUPPLIER_ITEM_UID,
+  SUPPLIER_LINK_UID,
+  SUPPLIER_UID,
+  SUPPLIER_WATCH_SETTINGS_UID,
+} = require("../src/supplier-watch/content-types.js");
 
 const TOKEN = "123456:secret-bot-token";
 const CHAT = -100777;
@@ -163,7 +169,8 @@ describe("supplier watch Telegram commands", () => {
     const registered = bot.of("setMyCommands");
     assert.equal(registered.length, 1);
     assert.deepEqual(registered[0].body.scope, { type: "chat_administrators", chat_id: String(CHAT) });
-    assert.deepEqual(registered[0].body.commands.map((entry) => entry.command), ["check", "status", "help"]);
+    assert.deepEqual(registered[0].body.commands.map((entry) => entry.command), ["check", "status", "ignore", "unignore", "ban", "unban", "help"]);
+    assert.ok(registered[0].body.commands.every((entry) => entry.description.length <= 256));
   });
 
   test("does not poll until the chat is configured", async () => {
@@ -249,6 +256,38 @@ describe("supplier watch Telegram commands", () => {
     bot.queue(update({ text: "/help" }));
     await poller.poll();
     assert.equal(Object.hasOwn(bot.sent().at(-1), "message_thread_id"), false);
+  });
+
+  test("/help lists the item and brand commands", async () => {
+    const { bot, poller } = setup();
+    bot.queue(update({ text: "/help" }));
+    await poller.poll();
+    const text = bot.sent().at(-1).text;
+    for (const command of ["/check", "/status", "/ignore посилання", "/unignore посилання", "/ban бренд", "/unban бренд", "/help"]) {
+      assert.ok(text.includes(`\n${command} — `), `help lists ${command}`);
+    }
+  });
+
+  test("members who are not administrators cannot ignore items or ban brands", async () => {
+    const { strapi, bot, poller } = setup();
+    strapi.db.query = (uid) => {
+      if (uid !== SUPPLIER_WATCH_SETTINGS_UID) throw new Error(`unexpected query of ${uid}`);
+      return { findOne: async () => ({ ...strapi.row }), update: async ({ data }) => Object.assign(strapi.row, data) };
+    };
+    strapi.documents = (uid) => {
+      throw new Error(`unexpected document call on ${uid}`);
+    };
+    bot.queue(
+      update({ text: "/ignore https://opt.kalyanchik.ua/123_x/", from: MEMBER }),
+      update({ text: "/ban Amy", from: 3 }),
+      update({ text: "/unban Amy", from: 4 })
+    );
+    await poller.poll();
+    assert.deepEqual(
+      bot.sent().map((message) => message.text),
+      ["Ця команда лише для адміністраторів групи.", "Ця команда лише для адміністраторів групи.", "Ця команда лише для адміністраторів групи."]
+    );
+    assert.deepEqual(strapi.logs, []);
   });
 
   test("/check name runs one supplier by name, ignoring case", async () => {
@@ -528,5 +567,204 @@ describe("supplier watch commands on Strapi", { skip: SKIP_REASON }, () => {
       () => assert.fail("runHour 24 must be refused"),
       (error) => assert.match(String(error?.message ?? error), /runHour|23/)
     );
+  });
+});
+
+describe("supplier watch item and brand commands on Strapi", { skip: SKIP_REASON }, () => {
+  let app;
+  let strapi;
+  let fixtures;
+  let kalyanchik;
+  let storm;
+  let sequence = 0;
+  const KALYANCHIK = "https://opt.kalyanchik.ua/";
+  const STORM = "https://www.stormhookah.com.ua/";
+
+  before(async () => {
+    app = await startStrapi({ name: "supplier_watch_item_commands" });
+    strapi = app.strapi;
+    fixtures = createOrderFixtures(strapi);
+    await strapi.documents(SUPPLIER_WATCH_SETTINGS_UID).create({
+      data: { telegramChatId: String(CHAT), telegramThreadId: 5, bannedBrands: ["Hi-tech", "Amy"] },
+    });
+    kalyanchik = await strapi.documents(SUPPLIER_UID).create({ data: { name: "Kalyanchik", baseUrl: KALYANCHIK, adapter: "kalyanchik-opt" } });
+    storm = await strapi.documents(SUPPLIER_UID).create({ data: { name: "Storm Hookah", baseUrl: STORM, adapter: "stormhookah" } });
+  });
+
+  after(() => app?.stop());
+
+  const createItem = (supplier, fields) =>
+    strapi.documents(SUPPLIER_ITEM_UID).create({ data: { supplier: supplier.documentId, state: "new", ...fields } });
+
+  const kalyanchikItem = (fields = {}) => {
+    sequence += 1;
+    const externalId = String(7000 + sequence);
+    return createItem(kalyanchik, { externalId, url: `${KALYANCHIK}${externalId}_kalyan-test-${sequence}/`, name: `Кальян Test ${sequence}`, ...fields });
+  };
+
+  const itemRow = (item) =>
+    strapi.db.query(SUPPLIER_ITEM_UID).findOne({
+      select: ["state", "ignoredBy", "stateBeforeGone", "updatedAt"],
+      where: { documentId: item.documentId },
+    });
+
+  const send = async (text, from = ADMIN) => {
+    const bot = createBot();
+    const poller = createCommandPoller({ strapi, client: bot.client, token: TOKEN, now: () => NOW });
+    bot.queue(update({ text, from }));
+    await poller.poll();
+    const sent = bot.sent();
+    assert.equal(sent.length, 1, `one reply to ${text}`);
+    return sent[0].text;
+  };
+
+  const settingsRow = () => strapi.db.query(SUPPLIER_WATCH_SETTINGS_UID).findOne({ select: ["bannedBrands", "telegramUpdateOffset"] });
+
+  test("/ignore finds a Kalyanchik item by its URL and ignores it as a person's decision", async () => {
+    const item = await kalyanchikItem();
+    const text = await send(`/ignore http://opt.kalyanchik.ua${new URL(item.url).pathname}?utm_source=tg#reviews`);
+    assert.equal(text, `Проігнорував: ${item.name} (Kalyanchik). Як новий товар у магазин він більше не потрапить.`);
+    const row = await itemRow(item);
+    assert.equal(row.state, "ignored");
+    assert.equal(row.ignoredBy, "person");
+  });
+
+  test("/ignore finds a Storm Hookah item by its URL, with or without www", async () => {
+    const item = await createItem(storm, { externalId: "4512", url: `${STORM}kalyan-storm-test`, name: "Кальян Storm Test" });
+    const text = await send("/ignore https://stormhookah.com.ua/kalyan-storm-test");
+    assert.equal(text, "Проігнорував: Кальян Storm Test (Storm Hookah). Як новий товар у магазин він більше не потрапить.");
+    assert.equal((await itemRow(item)).state, "ignored");
+  });
+
+  test("/ignore falls back to the id in a Kalyanchik URL with another slug or the Ukrainian prefix", async () => {
+    const renamed = await kalyanchikItem();
+    assert.match(await send(`/ignore ${KALYANCHIK}${renamed.externalId}_new-slug/`), /^Проігнорував: Кальян Test/);
+    assert.equal((await itemRow(renamed)).state, "ignored");
+
+    const ukrainian = await kalyanchikItem();
+    assert.match(await send(`/ignore ${KALYANCHIK}uk/${ukrainian.externalId}_slug/`), /^Проігнорував: Кальян Test/);
+    assert.equal((await itemRow(ukrainian)).ignoredBy, "person");
+  });
+
+  test("/ignore of an item already ignored by a person changes nothing", async () => {
+    const item = await kalyanchikItem({ state: "ignored", ignoredBy: "person" });
+    const before = await itemRow(item);
+    assert.equal(await send(`/ignore ${item.url}`), `Вже в ігнорі: ${item.name} (Kalyanchik). Нічого не змінював.`);
+    assert.deepEqual(await itemRow(item), before);
+  });
+
+  test("/ignore turns a rule's ignore into a person's, and marks a gone item to stay ignored when it returns", async () => {
+    const ruled = await kalyanchikItem({ state: "ignored", ignoredBy: "rule" });
+    assert.match(await send(`/ignore ${ruled.url}`), /Раніше його ігнорувало правило, тепер ігнор ручний/);
+    assert.equal((await itemRow(ruled)).ignoredBy, "person");
+
+    const gone = await kalyanchikItem({ state: "gone", stateBeforeGone: "new" });
+    assert.match(await send(`/ignore ${gone.url}`), /Зараз його немає в лістингах постачальника; коли повернеться, лишиться в ігнорі\.$/);
+    const row = await itemRow(gone);
+    assert.deepEqual([row.state, row.stateBeforeGone], ["gone", "ignored"]);
+    assert.match(await send(`/ignore ${gone.url}`), /^Вже в ігнорі/);
+  });
+
+  test("/ignore of a linked item lists our products and leaves them as they are", async () => {
+    const item = await kalyanchikItem({ state: "linked" });
+    const published = await fixtures.createProduct({ name: "Linked published", ruName: "Связан" });
+    const draft = await fixtures.createProduct({ name: "Linked draft", publish: false });
+    for (const product of [published, draft]) {
+      await strapi.documents(SUPPLIER_LINK_UID).create({ data: { product: product.documentId, supplierItem: item.documentId } });
+    }
+    const productRows = () =>
+      strapi.db.query(PRODUCT_UID).findMany({
+        select: ["documentId", "locale", "name", "numberOf", "price", "publishedAt", "updatedAt"],
+        where: { documentId: { $in: [published.documentId, draft.documentId] } },
+        orderBy: { id: "asc" },
+      });
+    const before = await productRows();
+
+    const text = await send(`/ignore ${item.url}`);
+    assert.equal(
+      text,
+      [
+        `Проігнорував: ${item.name} (Kalyanchik). Як новий товар у магазин він більше не потрапить.`,
+        "Він пов'язаний з нашими товарами, їх я не змінював:",
+        "• Linked published — опубліковано",
+        "• Linked draft — не опубліковано",
+        "Зв'язок лишився, тож ціна й наявність цих товарів і далі оновлюються з нього. Якщо їх треба прибрати з магазину, зніміть їх з публікації або приберіть зв'язок в адмінці.",
+      ].join("\n")
+    );
+    assert.deepEqual(await productRows(), before, "the products are untouched");
+    assert.equal(await strapi.db.query(SUPPLIER_LINK_UID).count({ where: { supplierItem: { documentId: item.documentId } } }), 2);
+    assert.equal((await itemRow(item)).state, "ignored");
+
+    assert.equal(
+      await send(`/unignore ${item.url}`),
+      `Зняв ігнор: ${item.name} (Kalyanchik). Тепер стан linked (пов'язаний з нашими товарами).`
+    );
+    const row = await itemRow(item);
+    assert.deepEqual([row.state, row.ignoredBy], ["linked", null]);
+  });
+
+  test("/ignore explains an unsupported site, an unknown item and a missing URL", async () => {
+    assert.equal(
+      await send("/ignore https://example.com/product/1"),
+      "Це не посилання на товар постачальника: https://example.com/product/1. Підтримуються сайти: opt.kalyanchik.ua, stormhookah.com.ua."
+    );
+    assert.match(await send(`/ignore ${KALYANCHIK}999999_nothing/`), /^Не знайшов такого товару серед товарів постачальників/);
+    assert.equal(await send("/ignore"), "Надішліть посилання на товар постачальника: /ignore https://…");
+    assert.equal(await send("/unignore просто текст"), "Надішліть посилання на товар постачальника: /unignore https://…");
+  });
+
+  test("a member who is not an administrator cannot ignore an item", async () => {
+    const item = await kalyanchikItem();
+    assert.equal(await send(`/ignore ${item.url}`, 7), "Ця команда лише для адміністраторів групи.");
+    assert.equal((await itemRow(item)).state, "new");
+  });
+
+  test("/unignore returns a person's ignore to new and leaves a rule's ignore alone", async () => {
+    const person = await kalyanchikItem({ state: "ignored", ignoredBy: "person" });
+    assert.equal(await send(`/unignore ${person.url}`), `Зняв ігнор: ${person.name} (Kalyanchik). Тепер стан new.`);
+    const row = await itemRow(person);
+    assert.deepEqual([row.state, row.ignoredBy], ["new", null]);
+
+    const banned = await kalyanchikItem({ state: "ignored", ignoredBy: "person", name: "Кальян Amy Deluxe 1", brand: "Amy" });
+    assert.match(
+      await send(`/unignore ${banned.url}`),
+      /\nАле під правило він підпадає, тож наступна перевірка знову його проігнорує: заборонений бренд Amy\.$/
+    );
+
+    const ruled = await kalyanchikItem({
+      state: "ignored",
+      ignoredBy: "rule",
+      lastChange: { at: NOW.toISOString(), fields: {}, ignoredReasons: [{ code: "banned-brand", value: "Hi-tech" }] },
+    });
+    const before = await itemRow(ruled);
+    assert.equal(
+      await send(`/unignore ${ruled.url}`),
+      `${ruled.name} (Kalyanchik) ігнорує правило: заборонений бренд Hi-tech. Нічого не змінював; щоб повернути товар, змініть правило в налаштуваннях моніторингу.`
+    );
+    assert.deepEqual(await itemRow(ruled), before);
+
+    const fresh = await kalyanchikItem();
+    assert.equal(await send(`/unignore ${fresh.url}`), `${fresh.name} (Kalyanchik) не в ігнорі. Нічого не змінював.`);
+  });
+
+  test("/ban skips another spelling of a banned brand, /unban removes it, and the offset survives", async () => {
+    const offset = Number((await settingsRow()).telegramUpdateOffset);
+    assert.ok(offset > 0);
+    assert.equal(await send("/ban HI TECH"), "«Hi-tech» вже в заборонених брендах (усього 2). Нічого не змінював.");
+    assert.equal(
+      await send("/ban  Ya-Hya "),
+      "Додав «Ya-Hya» до заборонених брендів (усього 3).\nДіє для всіх постачальників з наступної перевірки: товари цього бренду йтимуть в ігнор. Наші товари, вже пов'язані з постачальником, не змінюються."
+    );
+    assert.equal(await send("/ban yahya"), "«Ya-Hya» вже в заборонених брендах (усього 3). Нічого не змінював.");
+    assert.deepEqual((await settingsRow()).bannedBrands, ["Hi-tech", "Amy", "Ya-Hya"]);
+
+    assert.equal(await send("/unban hitech"), "Прибрав «Hi-tech» із заборонених брендів (лишилось 2). Діє з наступної перевірки.");
+    assert.equal(await send("/unban Tiaga"), "«Tiaga» немає в заборонених брендах. Зараз там: Amy, Ya-Hya.");
+    assert.equal(await send("/ban"), "Напишіть бренд: /ban назва");
+    const stored = await settingsRow();
+    assert.deepEqual(stored.bannedBrands, ["Amy", "Ya-Hya"]);
+    assert.ok(Number(stored.telegramUpdateOffset) > offset, "the brand edits keep the update offset");
+    await send("/unban Ya-Hya");
+    await send("/ban Hi-tech");
   });
 });

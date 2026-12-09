@@ -485,7 +485,10 @@ const reasonsFor = (ctx, candidate, owner, obs) => {
 
 const nextStateFor = (ctx, owner, obs, state, candidate) => {
   const { item } = obs;
-  if (isLinked(ctx, item)) return { state: state === "drafted" ? "drafted" : "linked", reasons: null };
+  if (isLinked(ctx, item)) {
+    const kept = state === "drafted" || (state === "ignored" && !isRuleIgnored(item));
+    return { state: kept ? state : "linked", reasons: null };
+  }
   if (state === "drafted") return { state, reasons: null };
   if (state === "ignored" && !isRuleIgnored(item)) return { state, reasons: null };
   const reasons = reasonsFor(ctx, candidate, owner, obs);

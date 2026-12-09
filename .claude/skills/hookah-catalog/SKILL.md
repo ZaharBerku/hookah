@@ -128,6 +128,7 @@ The supplier watch (see `admin/README.md`) records supplier products it has not 
      product with no link left is not touched by the watch.
 4. Set the item to `drafted` with `update_supplier-item` (`data: { state: "drafted" }`). An item you decide
    not to import goes to `ignored` instead; the watch then keeps it ignored (`ignoredBy: person`).
+   The owner may also ignore items from Telegram (`/ignore <URL>`); never draft an item ignored by a person.
 
 Scheduled runs happen only at night (each supplier's `runHour`, Kyiv time); a manual `supplier_watch_run`, or
 `/check` from a group administrator in the Telegram report chat, runs now without moving that schedule.

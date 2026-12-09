@@ -70,9 +70,10 @@ All four are private (no content API, no GraphQL), unlocalised, without draft an
 admin or through MCP (`list_supplier`, `update_supplier-item`, ...).
 
 - `supplier`: site, `adapter`, `enabled` (off by default), `mode` (`report` by default or `apply`),
-  `intervalDays` (7), `requestDelayMs` (1000), `maxChangeShare` (0.3), `minChangeFloor` (5), and the last
-  run: `lastRunAt`, `lastRunStatus` (`running`, `ok`, `partial`, `failed`, `blocked`, `skipped`),
-  `lastRunSummary`.
+  `intervalDays` (7), `requestDelayMs` (1000), `maxChangeShare` (0.3), `minChangeFloor` (5), the last
+  run of any kind: `lastRunAt`, `lastRunStatus` (`running`, `ok`, `partial`, `failed`, `blocked`,
+  `skipped`), `lastRunSummary`, and the last full run in the supplier's own mode, which the schedule
+  follows: `lastFullRunAt`, `lastFullRunStatus`.
 - `supplier-watch`: one listing URL (a category or a brand inside it) with brand filters, `requireInStock`,
   `trackNew`, and the category, type and subtype new products belong to. `lastListedCount` is the size of
   the listing on the last successful run; `shrinkCount` and `shrinkStreak` track a listing that shrank
@@ -81,24 +82,50 @@ admin or through MCP (`list_supplier`, `update_supplier-item`, ...).
   (gone after two complete runs without it). `ignoredBy` says who ignored it: `rule` (the crawl, from the
   watch and settings rules, re-checked every run) or `person` (kept until a person changes it). Setting
   `state: ignored` in the admin or through MCP makes it `person`; to keep a rule-ignored item ignored
-  after its rule changes, set `ignoredBy` to `person`.
+  after its rule changes, set `ignoredBy` to `person`. `lastSeenAt` is the last run that listed the item,
+  `lastPageAt` the last run that read its product page.
 - `supplier-watch-settings` (single type): `telegramChatId`, `bannedBrands`, `bannedCategoryUrls`,
   `inStockOnlyBrands`.
 - `product.supplierItem` and `product.supplierOption` (the supplier's colour name of a variant) are private
-  fields. `update_product` cannot write them; use the MCP tool `supplier_watch_link`.
+  fields. `update_product` cannot write them; use the MCP tool `supplier_watch_link`. It writes every row of
+  the product (both locales, draft and published), needs the update permission on that product in every
+  locale it has, and still links a colour the item does not list right now (it may be sold out) but
+  returns a warning with the colours the item lists.
 
 ### Runs, modes and safety
 
-- A scheduler checks every hour and runs, one at a time, enabled suppliers whose last run is older than
-  `intervalDays`. MCP `supplier_watch_run` runs one supplier now (`mode: "report"` lowers an `apply`
-  supplier to a report; a run can never raise `report` to `apply`).
+- A scheduler checks every hour and runs, one at a time, enabled suppliers whose last full run in their
+  own mode (`lastFullRunAt`) is older than `intervalDays`, unless a run is in progress. MCP
+  `supplier_watch_run` runs one supplier now (`mode: "report"` lowers an `apply` supplier to a report; a
+  run can never raise `report` to `apply`). A manual report run of an `apply` supplier, or a run limited
+  by `watchDocumentIds`, moves only `lastRunAt` and does not delay the scheduled run.
+- Only the process that serves HTTP boots the watch (resets interrupted runs and starts the scheduler),
+  once its server is listening. `strapi console` and data transfers load the app without listening, so
+  opening a console on Render does not touch a run in progress.
+- A supplier in `apply` mode writes product prices and stock, so creating one, switching one to `apply`
+  or editing one (including `enabled`) through the admin or MCP needs the update permission on products.
+  Code outside a request (the watch itself, scripts) is not limited. MCP `supplier_watch_run` needs the
+  update permission on products unless `mode` is `"report"`.
 - `report` mode crawls and reports what would change, writing no product. `apply` mode writes price and
   stock to every row of the product (both locales, draft and published) under the order code's row locks,
-  never publishes or unpublishes, skips a product whose price or stock moved during the run, and refreshes
-  the storefront once when something was written.
+  never publishes or unpublishes, and refreshes the storefront once when something was written. A product
+  whose price or stock moved during the run, or whose rows were locked by an order for 5 seconds, is
+  re-read and retried once after the others; if it is still busy it waits for the next run.
+- Every change in the result has a status: `planned` (report mode or blocked), `applied`, `skipped` (see
+  its warning) or `not-applied` (the apply step failed before reaching it). The report lists only
+  `applied` changes as changed and the rest under «Не змінено», names the apply error, and says when the
+  storefront refresh failed, so the site still shows the old values until it is refreshed.
 - Only data read in the current run is applied. A linked or drafted item that this run did not list (missed
-  once, its watch failed, was disabled, deleted or left out of a partial run) or whose page failed to load
-  keeps its product as it is, and the report names it. A `gone` item always counts: its product goes to 0.
+  once, its watch failed, was disabled, deleted or left out of a partial run), whose page failed to load,
+  or whose page this run did not read (`page-not-read-this-run`, for example a product linked while the
+  run was going) keeps its product as it is, and the report names it; the next run syncs it. A `gone`
+  item always counts: its product goes to 0.
+- A product is synced only when every row (both locales, draft and published) is linked to the same item
+  with the same colour. A relation edited in the Content Manager links only the row being edited, so such
+  a product is left alone with the warning `partially-linked`; relink it with `supplier_watch_link`.
+- The watch owns the stock of linked products. A stock set to 0 by hand is restocked on the next run while
+  the supplier has the product; to take a product off sale, unpublish it or unlink it. An order cancelled
+  after the watch zeroed a product returns its units to stock, and they stay sellable until the next run.
 - Nothing is applied when the crawl failed, when more than half of the watches failed, or when the run would
   change more products than `max(ceil(maxChangeShare × linked products), minChangeFloor)` (status
   `blocked`). The floor lets a small catalogue through: with 3 linked products and the defaults, up to 5
@@ -124,7 +151,8 @@ admin or through MCP (`list_supplier`, `update_supplier-item`, ...).
   expected to run as a single instance (one Render service): on boot it marks every supplier still
   `running` as `failed`, since that run died with the previous process. A second instance would reset
   the lock of a run that is still going. On shutdown the scheduler stops and waits up to
-  `SUPPLIER_WATCH_SHUTDOWN_WAIT_MS` for a run in progress. A run writes its final status only while
+  `SUPPLIER_WATCH_SHUTDOWN_WAIT_MS` for a run in progress before the storefront notifier stops, so the
+  run's refresh still goes out. A run writes its final status only while
   `lastRunAt` still holds its own start time, so a run whose lock was taken over (stale after 6 hours)
   does not overwrite the newer one.
 

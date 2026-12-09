@@ -273,6 +273,7 @@ describe("supplier watch report", () => {
     const unusedSuppliers = [
       { supplierDocumentId: "s2", supplierName: "Storm Hookah", reason: "supplier-report-mode", products: 3 },
       { supplierDocumentId: "s3", supplierName: "Old", reason: "supplier-disabled", products: 1 },
+      { supplierDocumentId: "s1", supplierName: "Kalyanchik", reason: "item-ignored", products: 2 },
     ];
     assert.deepEqual(formatRunReport(result({ apply: { ...result().apply, unusedSuppliers } })), ["Kalyanchik: змін немає, переглянуто 24 товарів постачальника."]);
     const text = formatRunReport(
@@ -281,7 +282,7 @@ describe("supplier watch report", () => {
     assert.match(text, /• Aroma: у Kalyanchik товар є в наявності, але без ціни, тож ціну не змінено/);
     assert.match(
       text,
-      /Не враховано \(2\):\n• Storm Hookah: постачальник у режимі звіту, його дані не враховано для 3 прив'язаних товарів\n• Old: постачальника вимкнено, його дані не враховано для 1 прив'язаних товарів/
+      /Не враховано \(3\):\n• Storm Hookah: постачальник у режимі звіту, його дані не враховано для 3 прив'язаних товарів\n• Old: постачальника вимкнено, його дані не враховано для 1 прив'язаних товарів\n• Kalyanchik: товари в ручному ігнорі не враховано для 2 прив'язаних товарів/
     );
   });
 

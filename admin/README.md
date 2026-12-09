@@ -87,7 +87,10 @@ admin or through MCP (`list_supplier`, `update_supplier-item`, `list_supplier-li
   (gone after two complete runs without it). `ignoredBy` says who ignored it: `rule` (the crawl, from the
   watch and settings rules, re-checked every run) or `person` (kept until a person changes it). Setting
   `state: ignored` in the admin or through MCP makes it `person`; to keep a rule-ignored item ignored
-  after its rule changes, set `ignoredBy` to `person`. `lastSeenAt` is the last run that listed the item,
+  after its rule changes, set `ignoredBy` to `person`. A linked item ignored by a person stays ignored (a
+  rule's ignore gives way to the link), and its links no longer decide our products' price and stock (see
+  the apply rules below). The crawl reads `state`, `ignoredBy` and `stateBeforeGone` of an item again right
+  before it writes the item, so a person's change made during a run is kept. `lastSeenAt` is the last run that listed the item,
   `lastPageAt` the last run that read its product page.
 - `supplier-watch-settings` (single type): `telegramChatId`, `telegramThreadId`, `bannedBrands`,
   `bannedCategoryUrls`, `inStockOnlyBrands`. `telegramThreadId` (optional) sends the report to that forum topic
@@ -149,8 +152,11 @@ admin or through MCP (`list_supplier`, `update_supplier-item`, `list_supplier-li
   links to suppliers that are `enabled` and in `apply` mode, plus its own. A link to another supplier that
   is disabled or in `report` mode is left out as if it did not exist: it gives no stock, no price and no
   `other-supplier-stale` warning, so a new supplier can be tried in `report` mode without touching the
-  catalogue; the report lists such a supplier once under «Не враховано» (not in a quiet report). The
-  remaining links either have fresh data or are stale:
+  catalogue; the report lists such a supplier once under «Не враховано» (not in a quiet report). A link to
+  an item ignored by a person (`state: ignored` not by a rule, or `gone` with `stateBeforeGone: ignored`),
+  of any supplier, is left out the same way and listed in the report under «Не враховано» (code `item-ignored` in the run result); a product
+  left without a usable link is not changed at all (never zeroed). An item ignored by a rule still counts.
+  The remaining links either have fresh data or are stale:
   - an item of the supplier being run is fresh when this run listed it and read its page in a watch that
     succeeded (`lastSeenAt` and `lastPageAt` at or after the run's start, no `lastPageError`). Otherwise
     the report names it (missed once, its watch failed, was disabled, deleted or left out of a partial run,
@@ -236,6 +242,27 @@ registered with `setMyCommands` for that chat on the first poll.
 - `/status` sends one message per supplier: enabled, mode, the last run (Kyiv time), its status and
   counts, and the next scheduled night run.
 - `/help` lists the commands.
+- `/ignore <URL>` ignores a supplier item as a person's decision (`state: ignored`, `ignoredBy: person`),
+  so it never comes back as a new item to draft. Before the lookup, trailing punctuation, the fragment and
+  the whole query string are dropped, and so is a leading `/uk/` or `/ru/`; the rest is normalised by the
+  adapter whose site it is and matched against the stored item `url` (a stored URL with a query is still
+  found by the full link). When nothing matches, the supplier id in the URL (Kalyanchik `/<id>_slug/`) is
+  tried. Items that are not gone win over gone ones; when several items share the URL, all of them are
+  changed and the reply says so. A rule's ignore becomes a person's; an item that is gone is marked to come
+  back ignored. When the item is linked to our products, the reply lists them (published or not) and says
+  that the item no longer affects their price and stock, that they stay published as they are, and to
+  unpublish them in the admin if they must go.
+- `/unignore <URL>` undoes a person's ignore: the item goes back to `new`, or `linked` when it has links
+  (its links decide the price and stock again from the next run), with a warning when a rule will ignore it
+  again on the next run. A gone item comes back in that state. An item a rule ignores is left as it is and
+  the reply names the rule.
+- `/ban <brand>` adds brands to `bannedBrands` in the settings; several are separated by commas or
+  semicolons. A brand already there in another spelling (compared the way the rules compare brands, so
+  `Ya-Hya` and `yahya` are one brand) is skipped, and so is one shorter than 3 letters or digits or a
+  category word (`hookah`, `кальян`, `кальяни`, `shisha` and their plurals). The reply says how many
+  supplier items that are not gone each added brand matches now. `/unban <brand>` removes brands the same
+  way. Both apply to every supplier from the next run and change no product. Long replies are capped at 15
+  entries per list and split under Telegram's 4096-character limit.
 
 The update offset is saved in the settings before the commands of a batch run, so a restart never runs a
 command twice (a command lost in a crash has to be sent again). The backend must be the only consumer of

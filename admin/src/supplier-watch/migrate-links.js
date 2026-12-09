@@ -1,10 +1,9 @@
 "use strict";
 
-const { SUPPLIER_LINK_UID } = require("./content-types");
+const { PRODUCT_UID, SUPPLIER_LINK_UID } = require("./content-types");
 const { adapterHasOptions } = require("./adapters");
 const { cleanOption, linkKeyOf } = require("./links");
 
-const PRODUCT_UID = "api::product.product";
 const MARKER = { type: "api", name: "supplier-watch", key: "legacy-links-migration" };
 const PROBLEMS = { type: "api", name: "supplier-watch", key: "legacy-links-problems" };
 const LEGACY_FIELDS = ["supplierItem", "supplierOption"];

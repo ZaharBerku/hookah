@@ -1,11 +1,9 @@
 "use strict";
 
 const { adapterHasOptions } = require("./adapters");
-const { SUPPLIER_ITEM_UID, SUPPLIER_LINK_UID } = require("./content-types");
+const { PRODUCT_UID, SUPPLIER_ITEM_UID, SUPPLIER_LINK_UID } = require("./content-types");
 const { optionKey } = require("./diff");
 const { linkKeyOf, optionRefusal, productLinksSummary } = require("./links");
-
-const PRODUCT_UID = "api::product.product";
 
 class LinkRefusal extends Error {}
 
@@ -31,6 +29,15 @@ const optionWarning = (item, option) => {
   };
 };
 
+const ignoredItemWarning = (item) => {
+  const ignored = (item?.state === "ignored" && item.ignoredBy !== "rule") || (item?.state === "gone" && item.stateBeforeGone === "ignored");
+  if (!ignored) return null;
+  return {
+    code: "item-ignored",
+    message: "This supplier item is ignored by a person, so the link does not affect the product's price or stock until the item is unignored (Telegram /unignore or its state in the admin).",
+  };
+};
+
 const requireProduct = (product) => {
   if (typeof product !== "string" || product === "") throw new LinkRefusal("product must be a product documentId");
 };
@@ -41,7 +48,7 @@ const requireItemId = (supplierItem, hint) => {
 
 const findItem = async (strapi, documentId) => {
   const item = await strapi.db.query(SUPPLIER_ITEM_UID).findOne({
-    select: ["id", "documentId", "state", "name", "options"],
+    select: ["id", "documentId", "state", "ignoredBy", "stateBeforeGone", "name", "options"],
     where: { documentId },
     populate: { supplier: { select: ["documentId", "name", "adapter"] } },
   });
@@ -85,7 +92,7 @@ const linkProductToSupplierItem = (strapi, { product, supplierItem, supplierOpti
       supplierOption: option,
       previousOption: existing ? existing.supplierOption ?? null : null,
       links: await productLinksSummary(strapi, product),
-      warning: optionWarning(item, option),
+      warning: ignoredItemWarning(item) ?? optionWarning(item, option),
     };
   });
 

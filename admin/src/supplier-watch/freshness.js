@@ -50,9 +50,17 @@ const ownStaleReason = (link, runTime, okWatches) => {
   return null;
 };
 
-/** Why a link of another supplier takes no part in the decision: only enabled suppliers in apply mode count. */
-const unusedReason = (link) => {
-  if (!link.supplier) return null;
+/** An item ignored by a person, also one that is gone and will come back ignored. */
+const isPersonIgnored = (item) =>
+  Boolean(item) && ((item.state === "ignored" && item.ignoredBy !== "rule") || (item.state === "gone" && item.stateBeforeGone === "ignored"));
+
+/**
+ * Why a link takes no part in the decision: an item ignored by a person never does; of another supplier,
+ * only enabled suppliers in apply mode count.
+ */
+const unusedReason = (link, own) => {
+  if (isPersonIgnored(link.item)) return "item-ignored";
+  if (own || !link.supplier) return null;
   if (link.supplier.enabled !== true) return "supplier-disabled";
   if (link.supplier.mode !== "apply") return "supplier-report-mode";
   return null;
@@ -60,9 +68,19 @@ const unusedReason = (link) => {
 
 const classifyLink = (link, { supplierDocumentId, runTime, now }, okWatches = null) => {
   const own = Boolean(link.supplier) && link.supplier.documentId === supplierDocumentId;
-  const unused = own ? null : unusedReason(link);
-  const staleReason = own ? ownStaleReason(link, runTime, okWatches) : unused ?? otherSupplierStaleReason(link, now);
+  const unused = unusedReason(link, own);
+  const staleReason = unused ?? (own ? ownStaleReason(link, runTime, okWatches) : otherSupplierStaleReason(link, now));
   return { ...link, own, unused, fresh: staleReason === null, staleReason };
 };
 
-module.exports = { DAY_MS, FRESH_RUN_STATUSES, classifyLink, exclusionOf, freshnessWindowMs, otherSupplierStaleReason, toTime, unusedReason };
+module.exports = {
+  DAY_MS,
+  FRESH_RUN_STATUSES,
+  classifyLink,
+  exclusionOf,
+  freshnessWindowMs,
+  isPersonIgnored,
+  otherSupplierStaleReason,
+  toTime,
+  unusedReason,
+};

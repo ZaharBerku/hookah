@@ -483,6 +483,45 @@ describe("suppliers that take no part in a decision", () => {
     });
   }
 
+  test("an item a person ignored is left out like an absent link, whichever supplier it belongs to", () => {
+    const ignoredOwn = { ...kal, item: item({ inStock: true, price: 2500, state: "ignored", ignoredBy: "person" }) };
+    const alone = plan([ignoredOwn]);
+    assert.deepEqual(alone.changes, [], "no usable link left: the product is not zeroed or repriced");
+    assert.deepEqual(alone.warnings, []);
+    assert.deepEqual(alone.unusedSuppliers, [{ supplierDocumentId: "kal", supplierName: "Kalyanchik", reason: "item-ignored", products: 1 }]);
+
+    const withOther = plan([ignoredOwn, other({ priority: 5 }, { inStock: false })], [row({ numberOf: 5, price: 2000 })]);
+    assert.deepEqual(brief2(withOther), [
+      ["price", 2000, 1500, "price-changed"],
+      ["numberOf", 5, 0, "supplier-out-of-stock"],
+    ], "the other supplier decides alone");
+    assert.equal(withOther.changes[0].linkCount, 1);
+
+    const ignoredOther = plan([kal, other({}, { state: "ignored", ignoredBy: null })]);
+    assert.deepEqual(brief2(ignoredOther), [["numberOf", 5, 0, "supplier-out-of-stock"]]);
+    assert.deepEqual(ignoredOther.unusedSuppliers.map((entry) => [entry.supplierDocumentId, entry.reason]), [["storm", "item-ignored"]]);
+
+    const goneIgnored = plan([{ ...kal, item: item({ state: "gone", stateBeforeGone: "ignored" }) }]);
+    assert.deepEqual(goneIgnored.changes, [], "a gone item that comes back ignored does not zero the product");
+  });
+
+  test("an item a rule ignored still counts", () => {
+    const result = plan([{ ...kal, item: item({ state: "ignored", ignoredBy: "rule" }) }]);
+    assert.deepEqual(brief2(result), [["numberOf", 5, 0, "supplier-out-of-stock"]]);
+    assert.deepEqual(result.unusedSuppliers, []);
+  });
+
+  test("one supplier is listed once per reason it was left out", () => {
+    const result = plan([other({ mode: "report" }), other({ mode: "report" }, { id: 3, documentId: "c", state: "ignored", ignoredBy: "person" }), kal]);
+    assert.deepEqual(
+      result.unusedSuppliers.map((entry) => [entry.supplierDocumentId, entry.reason, entry.products]),
+      [
+        ["storm", "supplier-report-mode", 1],
+        ["storm", "item-ignored", 1],
+      ]
+    );
+  });
+
   test("the running supplier's own links count whatever its mode", () => {
     const result = plan([{ ...kal, supplier: supplier({ mode: "report" }) }]);
     assert.deepEqual(brief2(result), [["numberOf", 5, 0, "supplier-out-of-stock"]]);

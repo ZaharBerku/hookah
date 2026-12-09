@@ -306,6 +306,14 @@ test("flask, mouthpiece and hose sub-categories render their own texts", async (
       );
       assert.equal(breadcrumbOf(tree).at(-1).name, entry.name);
       assert.equal(breadcrumbOf(tree).at(-1).path, `/${locale}/${path}`);
+      const jsonLd = children.find((child) => child?.props?.structuredData)
+        ?.props.structuredData;
+      assert.equal(jsonLd["@type"], "FAQPage");
+      assert.deepEqual(
+        jsonLd.mainEntity.map(({ name }) => name),
+        entry.faq.map(({ title }) => title)
+      );
+      assert.doesNotMatch(JSON.stringify(jsonLd), /\]\(/);
     }
   }
   for (const type of ["kolbi", "chasha"]) {

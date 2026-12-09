@@ -1,4 +1,5 @@
 import { Breadcrumb } from "@/componets/molecules/Breadcrumb";
+import { Head } from "@/componets/molecules/Head";
 import { SectionFAQ } from "@/componets/organisms/SectionFAQ";
 import {
   SectionText,
@@ -24,6 +25,7 @@ import { isSubtypeOf } from "@/utils/catalog/subtypes";
 import { checkImageFormat, getLocale } from "@/utils/helpers";
 import { buildAlternates } from "@/utils/seo/alternates";
 import { getBreadcrumbProps } from "@/utils/seo/breadcrumbs";
+import { faqPageJsonLd } from "@/utils/seo/faqJsonLd";
 import { SITE_NAME } from "@/utils/seo/openGraph";
 import { Category } from "@/utils/types";
 
@@ -70,6 +72,7 @@ export async function subtypeListingPage(
 
   return (
     <>
+      <Head structuredData={faqPageJsonLd(entry.faq) ?? undefined} />
       <Breadcrumb
         {...await getBreadcrumbProps(locale, [
           { slug: "accessory" },

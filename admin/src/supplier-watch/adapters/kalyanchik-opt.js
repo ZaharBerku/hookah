@@ -17,6 +17,9 @@ const STOCK_LABELS = { Купить: true, Продано: false };
 const VARIANT_LABEL = "Вид";
 const MANUFACTURER_LABEL = "Производитель";
 const BRAND_MENU_LABEL = "По брендам";
+const PRICE_LABEL = "Цена РРЦ:";
+const MODEL_LABEL = "Модель:";
+const TITLE_SUFFIX = /\s+оптом(?:\s*-\s*\S*)?$/i;
 const GENERIC_BRAND_SUFFIX = /\s(hookah|bowls)$/;
 const MIN_ALIAS_LENGTH = 4;
 
@@ -208,10 +211,10 @@ const parseProduct = (html, pageUrl, { brands } = {}) => {
   if (!externalId || !/^\d+$/.test(externalId)) throw new ParseError("product page without a product id", pageUrl);
 
   const title = /<h1\b[^>]*class="one-card__title"[^>]*>([\s\S]*?)<\/h1>/.exec(info);
-  const name = title ? textOf(title[1]).replace(/\s+оптом(?:\s*-\s*\S*)?$/i, "") : "";
+  const name = title ? textOf(title[1]).replace(TITLE_SUFFIX, "") : "";
   if (!name) throw new ParseError("product page without a name", pageUrl);
 
-  const price = parsePrice(fieldValue(info, "Цена РРЦ:"));
+  const price = parsePrice(fieldValue(info, PRICE_LABEL));
   if (price === null) throw new ParseError("product page without a recommended retail price", pageUrl);
 
   const available = openingTags(info, "span").map(([tag]) => tag);
@@ -230,7 +233,7 @@ const parseProduct = (html, pageUrl, { brands } = {}) => {
     url,
     name,
     brand: detectBrand(name, knownBrands),
-    model: fieldValue(info, "Модель:") || null,
+    model: fieldValue(info, MODEL_LABEL) || null,
     price,
     inStock,
     options: variantOptions(info),

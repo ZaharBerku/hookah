@@ -1,0 +1,65 @@
+{
+  "kind": "collectionType",
+  "collectionName": "supplier_watches",
+  "info": {
+    "singularName": "supplier-watch",
+    "pluralName": "supplier-watches",
+    "displayName": "Supplier watch",
+    "description": "A supplier listing to crawl and where new products from it belong in our catalog"
+  },
+  "options": {
+    "draftAndPublish": false
+  },
+  "pluginOptions": {
+    "i18n": {
+      "localized": false
+    }
+  },
+  "attributes": {
+    "supplier": {
+      "type": "relation",
+      "relation": "manyToOne",
+      "target": "api::supplier.supplier",
+      "inversedBy": "watches"
+    },
+    "title": {
+      "type": "string"
+    },
+    "listingUrl": {
+      "type": "string"
+    },
+    "enabled": {
+      "type": "boolean",
+      "default": true
+    },
+    "includeBrands": {
+      "type": "json"
+    },
+    "excludeBrands": {
+      "type": "json"
+    },
+    "requireInStock": {
+      "type": "boolean",
+      "default": false
+    },
+    "trackNew": {
+      "type": "boolean",
+      "default": true
+    },
+    "category": {
+      "type": "relation",
+      "relation": "manyToOne",
+      "target": "api::category.category"
+    },
+    "type": {
+      "type": "relation",
+      "relation": "manyToOne",
+      "target": "api::type.type"
+    },
+    "subtype": {
+      "type": "relation",
+      "relation": "manyToOne",
+      "target": "api::subtype.subtype"
+    }
+  }
+}

@@ -1,0 +1,82 @@
+{
+  "kind": "collectionType",
+  "collectionName": "suppliers",
+  "info": {
+    "singularName": "supplier",
+    "pluralName": "suppliers",
+    "displayName": "Supplier",
+    "description": "A supplier site whose catalog is watched for price, stock and new products"
+  },
+  "options": {
+    "draftAndPublish": false
+  },
+  "pluginOptions": {
+    "i18n": {
+      "localized": false
+    }
+  },
+  "attributes": {
+    "name": {
+      "type": "string"
+    },
+    "baseUrl": {
+      "type": "string"
+    },
+    "adapter": {
+      "type": "enumeration",
+      "enum": [
+        "kalyanchik-opt"
+      ],
+      "default": "kalyanchik-opt"
+    },
+    "enabled": {
+      "type": "boolean",
+      "default": false
+    },
+    "mode": {
+      "type": "enumeration",
+      "enum": [
+        "report",
+        "apply"
+      ],
+      "default": "report"
+    },
+    "intervalDays": {
+      "type": "integer",
+      "default": 7,
+      "min": 1
+    },
+    "requestDelayMs": {
+      "type": "integer",
+      "default": 1000,
+      "min": 0
+    },
+    "maxChangeShare": {
+      "type": "decimal",
+      "default": 0.3,
+      "min": 0,
+      "max": 1
+    },
+    "lastRunAt": {
+      "type": "datetime"
+    },
+    "lastRunStatus": {
+      "type": "enumeration",
+      "enum": [
+        "running",
+        "ok",
+        "partial",
+        "failed"
+      ]
+    },
+    "lastRunSummary": {
+      "type": "json"
+    },
+    "watches": {
+      "type": "relation",
+      "relation": "oneToMany",
+      "target": "api::supplier-watch.supplier-watch",
+      "mappedBy": "supplier"
+    }
+  }
+}

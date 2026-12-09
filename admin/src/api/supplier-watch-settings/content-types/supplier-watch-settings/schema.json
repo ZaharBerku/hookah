@@ -1,0 +1,29 @@
+{
+  "kind": "singleType",
+  "collectionName": "supplier_watch_settings",
+  "info": {
+    "singularName": "supplier-watch-settings",
+    "pluralName": "supplier-watch-settings-list",
+    "displayName": "Supplier watch settings",
+    "description": "Report chat and catalog exclusions shared by every supplier"
+  },
+  "options": {
+    "draftAndPublish": false
+  },
+  "pluginOptions": {
+    "i18n": {
+      "localized": false
+    }
+  },
+  "attributes": {
+    "telegramChatId": {
+      "type": "string"
+    },
+    "bannedBrands": {
+      "type": "json"
+    },
+    "bannedCategoryUrls": {
+      "type": "json"
+    }
+  }
+}

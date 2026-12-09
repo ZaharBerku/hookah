@@ -6,6 +6,8 @@ const {
 const { typeDocumentMiddleware } = require("./api/type/utils/document-middleware");
 const { subtypeSlugMiddleware } = require("./api/subtype/utils/document-middleware");
 const { bongHeightMiddleware } = require("./api/bong/utils/document-middleware");
+const { supplierItemUniqueMiddleware } = require("./api/supplier-item/utils/document-middleware");
+const { SUPPLIER_WATCH_UIDS } = require("./supplier-watch/content-types");
 const { resolveChangeLikes } = require("./api/product/utils/likes");
 const { fillMissingStockBase } = require("./api/product/utils/stock");
 const { keepUnpublishedOrders } = require("./api/order/utils/unpublished-orders");
@@ -57,12 +59,14 @@ module.exports = {
     strapi.documents.use(typeDocumentMiddleware(strapi));
     strapi.documents.use(subtypeSlugMiddleware(strapi));
     strapi.documents.use(bongHeightMiddleware(strapi));
+    strapi.documents.use(supplierItemUniqueMiddleware(strapi));
     registerProductRouteQuery(strapi);
 
     const extensionService = strapi.plugin("graphql").service("extension");
 
     extensionService.shadowCRUD(SET).disable();
     extensionService.shadowCRUD(COMPANIONS).disable();
+    for (const uid of SUPPLIER_WATCH_UIDS) extensionService.shadowCRUD(uid).disable();
     extensionService.use(require("./compatibility/graphql")(strapi));
     extensionService.use(require("./companions/graphql")(strapi));
     extensionService.use(require("./facets/graphql")(strapi));

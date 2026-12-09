@@ -1,6 +1,8 @@
 "use strict";
 
 const RESTOCK_QUANTITY = 10;
+const DEFAULT_PRIORITY = 100;
+const LAST = Number.MAX_SAFE_INTEGER;
 
 const toNumber = (value) => {
   if (value === null || value === undefined || value === "") return null;
@@ -29,79 +31,120 @@ const optionNames = (options) =>
       .filter(Boolean)
   );
 
-// Rows of one document (locales, draft and published) merge into one entry. Zeroing is due while any row
-// has stock; a restock only when every row is empty.
-const groupProducts = (products) => {
-  const documents = new Map();
-  for (const row of products ?? []) {
-    if (!row?.documentId) continue;
-    const entry = documents.get(row.documentId) ?? { documentId: row.documentId, rows: [] };
-    entry.rows.push(row);
-    documents.set(row.documentId, entry);
-  }
-  return [...documents.values()].map(({ documentId, rows }) => {
-    const option = rows.map((row) => row.supplierOption).find((value) => typeof value === "string" && value.trim() !== "");
-    const stocks = rows.map((row) => toNumber(row.numberOf) ?? 0);
-    return {
-      documentId,
-      prices: rows.map((row) => toNumber(row.price)),
-      lowestStock: Math.min(...stocks),
-      highestStock: Math.max(...stocks),
-      supplierOption: option ? option.trim() : null,
-    };
-  });
+// Zeroing is due while any row has stock; a restock only when every row is empty.
+const summarizeRows = (rows) => {
+  const stocks = rows.map((row) => toNumber(row.numberOf) ?? 0);
+  return {
+    prices: rows.map((row) => toNumber(row.price)),
+    lowestStock: Math.min(...stocks),
+    highestStock: Math.max(...stocks),
+  };
 };
 
-const stockTarget = (item, product, available) => {
-  if (item.state === "gone") return { inStock: false, reason: "supplier-gone" };
-  if (item.inStock !== true && item.inStock !== false) return null;
-  if (!item.inStock) return { inStock: false, reason: "supplier-out-of-stock" };
-  if (!product.supplierOption) return { inStock: true, reason: "supplier-in-stock" };
-  if (available.size === 0) return { warning: "options-missing" };
-  return available.has(optionKey(product.supplierOption))
-    ? { inStock: true, reason: "option-in-stock" }
-    : { inStock: false, reason: "option-not-listed" };
+const linkVerdict = (link) => {
+  if (!link.fresh) return { state: "stale" };
+  const item = link.item;
+  if (item.state === "gone") return { state: "out", reason: "supplier-gone" };
+  if (item.inStock !== true && item.inStock !== false) return { state: "unknown" };
+  if (!item.inStock) return { state: "out", reason: "supplier-out-of-stock" };
+  if (!link.option) return { state: "in", reason: "supplier-in-stock" };
+  const available = optionNames(item.options);
+  if (available.size === 0) return { state: "unknown", warning: "options-missing" };
+  return available.has(optionKey(link.option)) ? { state: "in", reason: "option-in-stock" } : { state: "out", reason: "option-not-listed" };
 };
+
+const priorityOf = (supplier) => toNumber(supplier?.priority) ?? DEFAULT_PRIORITY;
+
+// Lower priority number first, then the older supplier, then the older item.
+const rankLinks = (links) =>
+  [...links].sort(
+    (a, b) =>
+      priorityOf(a.supplier) - priorityOf(b.supplier) ||
+      (a.supplier?.id ?? LAST) - (b.supplier?.id ?? LAST) ||
+      (a.item?.id ?? LAST) - (b.item?.id ?? LAST)
+  );
+
+const sourceOf = ({ link, verdict }) => ({
+  supplierDocumentId: link.supplier?.documentId ?? null,
+  supplierName: link.supplier?.name ?? null,
+  supplierItemDocumentId: link.item?.documentId ?? null,
+  itemName: link.item?.name ?? null,
+  itemUrl: link.item?.url ?? null,
+  option: link.option ?? null,
+  verdict: verdict.state,
+  reason: verdict.reason ?? link.staleReason ?? null,
+});
 
 const WARNING_MESSAGES = {
   "options-missing": "the supplier item lists no options, so the stock of this option is left unchanged",
   "stock-rows-differ": "some rows of the product are out of stock and some are not, so the stock is left unchanged",
+  "partially-linked": "a link of the product has no supplier item or supplier any more, so the product is never zeroed; delete that link",
+  "other-supplier-stale": "a linked item of another supplier has no fresh data, so the product is left unchanged where that item could decide",
 };
 
-const diffSupplierItemWithWarnings = (supplierItem, linkedProducts) => {
-  const item = supplierItem ?? {};
+/**
+ * Price and stock changes of one product from all its links. Each link carries `fresh` (its data may be
+ * used now) and `own` (it belongs to the supplier being run). Stock: 10 when any fresh link is in stock;
+ * 0 only when every link is fresh and out. Price: the in-stock fresh link of the best-ranked supplier, held
+ * back while a better-ranked link is stale.
+ */
+const diffProduct = ({ documentId, rows }, links) => {
+  const product = summarizeRows(rows);
+  const ranked = rankLinks(links).map((link) => ({ link, verdict: linkVerdict(link) }));
   const changes = [];
   const warnings = [];
-  const available = optionNames(item.options);
-  const supplierPrice = positivePrice(item.price);
+  if (ranked.length === 0) return { changes, warnings };
+  const main = ranked.find((entry) => entry.link.own) ?? ranked[0];
+  const base = (entry) => ({
+    productDocumentId: documentId,
+    supplierItemDocumentId: entry.link.item?.documentId ?? null,
+    itemName: entry.link.item?.name ?? null,
+    itemUrl: entry.link.item?.url ?? null,
+    option: entry.link.option ?? null,
+    linkCount: ranked.length,
+  });
+  const warn = (entry, code, extra = {}) => warnings.push({ ...base(entry), code, message: WARNING_MESSAGES[code], ...extra });
 
-  for (const product of groupProducts(linkedProducts)) {
-    const base = { productDocumentId: product.documentId, supplierItemDocumentId: item.documentId ?? null };
+  for (const entry of ranked) if (entry.verdict.warning) warn(entry, entry.verdict.warning);
+  if (ranked.some((entry) => entry.link.staleReason === "link-broken")) warn(main, "partially-linked", { option: null });
 
-    if (item.state !== "gone" && supplierPrice !== null) {
-      const current = product.prices.find((price) => price === null || !samePrice(price, supplierPrice));
-      if (current !== undefined) {
-        changes.push({ ...base, field: "price", from: current, to: supplierPrice, reason: "price-changed", option: null });
+  let priceHeldBy = [];
+  const winner = ranked.find((entry) => entry.verdict.state === "in" && positivePrice(entry.link.item.price) !== null);
+  if (winner) {
+    const to = positivePrice(winner.link.item.price);
+    const current = product.prices.find((price) => price === null || !samePrice(price, to));
+    if (current !== undefined) {
+      priceHeldBy = ranked.slice(0, ranked.indexOf(winner)).filter((entry) => entry.verdict.state === "stale");
+      if (priceHeldBy.length === 0) {
+        changes.push({ ...base(winner), option: null, field: "price", from: current, to, reason: "price-changed", sources: [sourceOf(winner)] });
       }
     }
+  }
 
-    const target = stockTarget(item, product, available);
-    if (!target) continue;
-    const option = product.supplierOption;
-    if (target.warning) {
-      warnings.push({ ...base, code: target.warning, option, message: WARNING_MESSAGES[target.warning] });
-    } else if (!target.inStock && (product.highestStock !== 0 || product.lowestStock !== 0)) {
+  const hasStock = product.highestStock !== 0 || product.lowestStock !== 0;
+  let stockHeldBy = [];
+  const inStock = ranked.find((entry) => entry.verdict.state === "in");
+  if (inStock) {
+    if (product.highestStock <= 0) {
+      changes.push({ ...base(inStock), field: "numberOf", from: product.highestStock, to: RESTOCK_QUANTITY, reason: inStock.verdict.reason, sources: [sourceOf(inStock)] });
+    } else if (product.lowestStock <= 0) warn(inStock, "stock-rows-differ");
+  } else if (ranked.every((entry) => entry.verdict.state === "out")) {
+    if (hasStock) {
       const from = product.highestStock !== 0 ? product.highestStock : product.lowestStock;
-      changes.push({ ...base, field: "numberOf", from, to: 0, reason: target.reason, option });
-    } else if (target.inStock && product.highestStock <= 0) {
-      changes.push({ ...base, field: "numberOf", from: product.highestStock, to: RESTOCK_QUANTITY, reason: target.reason, option });
-    } else if (target.inStock && product.lowestStock <= 0) {
-      warnings.push({ ...base, code: "stock-rows-differ", option, message: WARNING_MESSAGES["stock-rows-differ"] });
+      const reason = ranked.length === 1 ? main.verdict.reason : "all-suppliers-out";
+      changes.push({ ...base(main), field: "numberOf", from, to: 0, reason, sources: ranked.map(sourceOf) });
     }
+  } else if (hasStock && ranked.some((entry) => entry.verdict.state === "out")) {
+    stockHeldBy = ranked.filter((entry) => entry.verdict.state === "stale");
+  }
+
+  const isOther = (entry) => !entry.link.own && entry.link.staleReason !== "link-broken";
+  const held = { stock: stockHeldBy.some(isOther), price: priceHeldBy.some(isOther) };
+  if (held.stock || held.price) {
+    const stale = new Map([...stockHeldBy, ...priceHeldBy].filter(isOther).map((entry) => [entry.link.item.documentId, sourceOf(entry)]));
+    warn(main, "other-supplier-stale", { held, staleSources: [...stale.values()] });
   }
   return { changes, warnings };
 };
 
-const diffSupplierItem = (supplierItem, linkedProducts) => diffSupplierItemWithWarnings(supplierItem, linkedProducts).changes;
-
-module.exports = { RESTOCK_QUANTITY, diffSupplierItem, diffSupplierItemWithWarnings, groupProducts, optionKey };
+module.exports = { DEFAULT_PRIORITY, RESTOCK_QUANTITY, diffProduct, linkVerdict, optionKey, rankLinks, summarizeRows };

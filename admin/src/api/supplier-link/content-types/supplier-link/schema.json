@@ -1,0 +1,65 @@
+{
+  "kind": "collectionType",
+  "collectionName": "supplier_links",
+  "info": {
+    "singularName": "supplier-link",
+    "pluralName": "supplier-links",
+    "displayName": "Supplier link",
+    "description": "Links one of our products (every locale, draft and published) to a supplier item and its colour"
+  },
+  "options": {
+    "draftAndPublish": false
+  },
+  "pluginOptions": {
+    "i18n": {
+      "localized": false
+    }
+  },
+  "config": {
+    "metadatas": {
+      "linkKey": {
+        "edit": {
+          "visible": false,
+          "editable": false
+        },
+        "list": {
+          "searchable": false,
+          "sortable": false
+        }
+      }
+    }
+  },
+  "attributes": {
+    "product": {
+      "type": "string",
+      "required": true
+    },
+    "supplierItem": {
+      "type": "relation",
+      "relation": "manyToOne",
+      "target": "api::supplier-item.supplier-item"
+    },
+    "supplierOption": {
+      "type": "string"
+    },
+    "linkKey": {
+      "type": "string",
+      "private": true
+    }
+  },
+  "indexes": [
+    {
+      "name": "supplier_links_product_idx",
+      "columns": [
+        "product"
+      ]
+    },
+    {
+      "name": "supplier_links_link_key_unique",
+      "type": "unique",
+      "columns": [
+        "link_key"
+      ]
+    }
+  ]
+}

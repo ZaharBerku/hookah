@@ -246,7 +246,18 @@ describe("supplier watch report", () => {
         },
         apply: {
           ...result().apply,
-          changes: [change({ supplierItemDocumentId: "g1", productName: "Ours", field: "numberOf", from: 3, to: 0, reason: "supplier-gone", status })],
+          changes: [
+            change({
+              supplierItemDocumentId: "g1",
+              productName: "Ours",
+              field: "numberOf",
+              from: 3,
+              to: 0,
+              reason: "supplier-gone",
+              sources: [{ supplierItemDocumentId: "g1", reason: "supplier-gone" }],
+              status,
+            }),
+          ],
         },
       });
     const applied = formatRunReport(report("apply", "applied")).join("\n");
@@ -268,8 +279,51 @@ describe("supplier watch report", () => {
         },
       })
     ).join("\n");
-    assert.match(text, /• Кальян Half: прив'язаний до постачальника не повністю .* прив'яжіть товар заново через supplier_watch_link/);
+    assert.match(text, /• Кальян Half: одна з прив'язок товару вказує на видалений товар постачальника чи постачальника, тож наявність не обнулюється; видаліть цю прив'язку/);
     assert.match(text, /• Кальян Late: дані постачальника цього разу не оновлено .* перевірю наступного обходу — https:\/\/opt\.example\/5\//);
+  });
+
+  test("a product linked to several suppliers names the supplier that decided, and stale data of another supplier is explained", () => {
+    const kalyanchik = { supplierDocumentId: "s1", supplierName: "Kalyanchik", supplierItemDocumentId: "i1" };
+    const storm = { supplierDocumentId: "s2", supplierName: "Storm Hookah", supplierItemDocumentId: "i9" };
+    const text = formatRunReport(
+      result({
+        apply: {
+          ...result().apply,
+          changes: [
+            change({ productName: "Aroma", field: "price", from: 1000, to: 1200, reason: "price-changed", linkCount: 2, sources: [storm] }),
+            change({ productName: "Aroma", field: "numberOf", from: 0, to: 10, reason: "supplier-in-stock", linkCount: 2, sources: [storm] }),
+            change({
+              productName: "Totem",
+              field: "numberOf",
+              from: 4,
+              to: 0,
+              reason: "all-suppliers-out",
+              linkCount: 2,
+              sources: [
+                { ...kalyanchik, reason: "supplier-out-of-stock" },
+                { ...storm, reason: "supplier-gone" },
+              ],
+            }),
+            change({ productName: "Single", field: "price", from: 1, to: 2, reason: "price-changed", linkCount: 1, sources: [kalyanchik] }),
+          ],
+          warnings: [
+            {
+              productDocumentId: "p7",
+              productName: "Gramm",
+              code: "other-supplier-stale",
+              held: { stock: true, price: false },
+              staleSources: [{ ...storm, reason: "no-successful-full-run" }],
+            },
+          ],
+        },
+      })
+    ).join("\n");
+    assert.match(text, /• Aroma: 1000 → 1200 грн, за даними Storm Hookah/);
+    assert.match(text, /• Aroma: 0 → 10 шт\., є в постачальника, за даними Storm Hookah/);
+    assert.match(text, /• Totem: 4 → 0 шт\., немає в жодного прив'язаного постачальника \(Kalyanchik: немає; Storm Hookah: зник\)/);
+    assert.match(text, /• Single: 1 → 2 грн\n/);
+    assert.match(text, /• Gramm: немає свіжих даних іншого прив'язаного постачальника \(Storm Hookah — останній повний обхід не вдався\), тож наявність не змінено/);
   });
 
   test("a shrunk listing explains how its new count becomes the baseline", () => {

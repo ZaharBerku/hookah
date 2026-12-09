@@ -60,18 +60,21 @@ Feel free to check out the [Strapi GitHub repository](https://github.com/strapi/
 
 Strapi keeps the catalog in line with supplier sites (Kalyanchik first). For every supplier it walks the
 listing pages of its watches, records each supplier product as a `supplier-item`, and for products linked to
-an item writes the supplier's price (RRP) and stock (in stock → 10 when ours is 0, out of stock or gone → 0;
-colour variants follow the supplier's colours in stock). New supplier products wait as items in state `new`
-for the catalog agent; nothing is published automatically. Code lives in `src/supplier-watch/`.
+items writes the price (RRP) and stock (in stock at any linked supplier → 10 when ours is 0, out of stock or
+gone at every linked supplier → 0; colour variants follow each supplier's colours in stock). One product may
+be linked to items of several suppliers. New supplier products wait as items in state `new` for the catalog
+agent; nothing is published automatically. A product without any link is never touched. Code lives in
+`src/supplier-watch/`.
 
 ### Content types
 
-All four are private (no content API, no GraphQL), unlocalised, without draft and publish; edit them in the
-admin or through MCP (`list_supplier`, `update_supplier-item`, ...).
+All five are private (no content API, no GraphQL), unlocalised, without draft and publish; edit them in the
+admin or through MCP (`list_supplier`, `update_supplier-item`, `list_supplier-link`, ...).
 
 - `supplier`: site, `adapter`, `enabled` (off by default), `mode` (`report` by default or `apply`),
   `intervalDays` (7), `runHour` (3, the Kyiv hour 0–23 its scheduled runs start in), `requestDelayMs`
-  (1000), `maxChangeShare` (0.3), `minChangeFloor` (5), the last run of any kind: `lastRunAt`,
+  (1000), `maxChangeShare` (0.3), `minChangeFloor` (5), `priority` (100; the lower number wins the price of
+  a product linked to several suppliers, ties go to the older supplier), the last run of any kind: `lastRunAt`,
   `lastRunStatus` (`running`, `ok`, `partial`, `failed`, `blocked`, `skipped`), `lastRunSummary`, the last
   full run in the supplier's own mode, manual or scheduled: `lastFullRunAt`, `lastFullRunStatus`, and the
   last full run the scheduler started, which the schedule follows: `lastScheduledRunAt`,
@@ -90,11 +93,19 @@ admin or through MCP (`list_supplier`, `update_supplier-item`, ...).
   `bannedCategoryUrls`, `inStockOnlyBrands`. `telegramThreadId` (optional) sends the report to that forum topic
   of the chat instead of General. `telegramUpdateOffset` is private and hidden in the Content Manager: the
   command poller keeps its Bot API update offset there.
-- `product.supplierItem` and `product.supplierOption` (the supplier's colour name of a variant) are private
-  fields. `update_product` cannot write them; use the MCP tool `supplier_watch_link`. It writes every row of
-  the product (both locales, draft and published), needs the update permission on that product in every
-  locale it has, and still links a colour the item does not list right now (it may be sold out) but
-  returns a warning with the colours the item lists.
+- `supplier-link`: one link of our product to one supplier item: `product` (the product's `documentId`, so
+  one link covers both locales, draft and published), `supplierItem` and `supplierOption` (that supplier's
+  colour name of the variant). A product has at most one link per supplier item (the private `linkKey`
+  carries a unique index) and any number of links to items of other suppliers. Link and unlink with the
+  MCP tools `supplier_watch_link` and `supplier_watch_unlink`: both need the update permission on supplier
+  items and on the product in every locale it has, never touch or publish the product's rows, and leave its
+  other links alone. `supplier_watch_link` adds a link or changes its colour, moves an item in state `new`
+  to `linked`, and still links a colour the item does not list right now (it may be sold out) but returns a
+  warning with the colours the item lists. A linked supplier item cannot be deleted; the links of a deleted
+  product go with its last row.
+- `product.supplierItem` and `product.supplierOption` are the links of the previous release: private,
+  read-only in the admin and ignored. They are kept for one release so a rollback still has its data; drop
+  them in the release after the one that adds `supplier-link`, once no rollback past it is planned.
 
 ### Runs, modes and safety
 
@@ -128,23 +139,42 @@ admin or through MCP (`list_supplier`, `update_supplier-item`, ...).
   its warning) or `not-applied` (the apply step failed before reaching it). The report lists only
   `applied` changes as changed and the rest under «Не змінено», names the apply error, and says when the
   storefront refresh failed, so the site still shows the old values until it is refreshed.
-- Only data read in the current run is applied. A linked or drafted item that this run did not list (missed
-  once, its watch failed, was disabled, deleted or left out of a partial run), whose page failed to load,
-  or whose page this run did not read (`page-not-read-this-run`, for example a product linked while the
-  run was going) keeps its product as it is, and the report names it; the next run syncs it. A `gone`
-  item always counts: its product goes to 0.
-- A product is synced only when every row (both locales, draft and published) is linked to the same item
-  with the same colour. A relation edited in the Content Manager links only the row being edited, so such
-  a product is left alone with the warning `partially-linked`; relink it with `supplier_watch_link`.
+- A run of one supplier evaluates every product with at least one link to that supplier, with all its
+  links. Each link either has fresh data or is stale:
+  - an item of the supplier being run is fresh when this run listed it and read its page in a watch that
+    succeeded (`lastSeenAt` and `lastPageAt` at or after the run's start, no `lastPageError`). Otherwise
+    the report names it (missed once, its watch failed, was disabled, deleted or left out of a partial run,
+    its page failed, or this run did not read its page, `page-not-read-this-run`, for example a product
+    linked while the run was going);
+  - an item of another supplier is fresh when that supplier is enabled, its last full run
+    (`lastFullRunAt`) ended `ok`, `partial` or `blocked` no more than `2 × intervalDays + 1` days ago, and
+    that run listed the item and read its page by the same test;
+  - a `gone` item is always fresh and out of stock, as long as its supplier passes the test above.
+- Stock: 10 (when every row is at 0) as soon as one fresh link is in stock (with a colour, that colour is
+  listed). 0 only when every link is fresh and out of stock, gone or without its colour. Otherwise the
+  stock stays; when a stale link of another supplier is what stops the zeroing, the report warns
+  `other-supplier-stale` and says why that supplier's data is stale. A fresh link with unknown stock or
+  without any colours (`options-missing`) also keeps the stock.
+- Price: the RRP of the fresh, in-stock link whose supplier has the lowest `priority` (then the older
+  supplier, then the older item). While nobody has the product, or the price is missing or not positive,
+  the price stays. While a better-ranked link is stale the price stays too (warned as
+  `other-supplier-stale` when the stale link belongs to another supplier), so a failed page does not
+  flip the price to the second supplier and back.
+- For a product linked to several items the report names the supplier that decided each change, and for
+  a zeroing every supplier's verdict.
+- A link whose supplier item was removed from the database leaves the product unzeroed with the warning
+  `partially-linked`; delete that link in the admin.
 - The watch owns the stock of linked products. A stock set to 0 by hand is restocked on the next run while
   the supplier has the product; to take a product off sale, unpublish it or unlink it. An order cancelled
   after the watch zeroed a product returns its units to stock, and they stay sellable until the next run.
 - Nothing is applied when the crawl failed, when more than half of the watches failed, or when the run would
   change more products than `max(ceil(maxChangeShare × linked products), minChangeFloor)` (status
-  `blocked`). The floor lets a small catalogue through: with 3 linked products and the defaults, up to 5
-  may change. A partial run applies only items of the watches that succeeded.
-- When rows of one product (locales, draft and published) disagree on stock, an out-of-stock supplier
-  item zeroes all of them; a restock happens only when every row is at 0, otherwise the report warns.
+  `blocked`). Linked products are those with at least one link to the supplier being run, and a change
+  decided by another supplier's data counts like any other. The floor lets a small catalogue through: with
+  3 linked products and the defaults, up to 5 may change. A partial run applies only items of the watches
+  that succeeded; the items of the others are stale links.
+- When rows of one product (locales, draft and published) disagree on stock, a zeroing sets all of them to
+  0; a restock happens only when every row is at 0, otherwise the report warns.
 - A watch whose listing has less than half of `lastListedCount` fails with `listing-shrank`. When two
   runs in a row fail that way with the same count, the third run with that count accepts it as the new
   baseline. To accept a shrink at once, clear `lastListedCount` of the watch in the admin (empty means no
@@ -157,7 +187,9 @@ admin or through MCP (`list_supplier`, `update_supplier-item`, ...).
   watch of the run when that cannot be told, until the URL is fixed in the settings.
 - After each run a plain-text report goes to the Telegram chat in the settings. Without a token or chat the
   report is skipped and logged; the run still counts. The MCP tool returns the run result with every list
-  cut to 50 entries (`truncated` counts the rest); `lastRunSummary` keeps the counts.
+  cut to 50 entries (`truncated` counts the rest); every change carries `sources` (the supplier, item and
+  verdict that decided it) and `linkCount`. `lastRunSummary` keeps the counts, including
+  `multiSupplierProducts`, `decidedByOtherSupplier` and `otherSupplierStale`.
 - A `failed` scheduled run is retried after `SUPPLIER_WATCH_FAILED_RETRY_MS` (a day) when that is sooner
   than `intervalDays`, still only in the supplier's night hour, so by default on the next night;
   `blocked`, `partial` and `skipped` runs wait for the interval.
@@ -219,11 +251,27 @@ one refusal per 5 minutes, then are ignored; the command menu is shown to admini
 2. Create the `supplier` with `enabled: true` and `mode: report`, then its watches.
 3. Run `supplier_watch_run` and read the report: every listed product is now a `supplier-item`.
 4. Link our products to their items with `supplier_watch_link` (`supplierOption` for colour variants) and
-   run again until the report shows only the changes you expect.
+   run again until the report shows only the changes you expect. A product sold by several suppliers gets
+   one link per supplier item; set `priority` on the suppliers (lower wins the price).
 5. Switch the supplier to `mode: apply`. The first apply may change up to
    `max(ceil(maxChangeShare × linked products), minChangeFloor)` products. If it has to correct more at
    once, the run is `blocked` and the report lists what would change: check the list, raise
    `maxChangeShare` or `minChangeFloor` for one run and lower it back afterwards.
+
+### Supplier links migration
+
+On start the backend turns the legacy `product.supplierItem`/`supplierOption` into `supplier-link`
+records, one transaction per product, and records that in the core store (`legacy-links-migration`). It
+runs until it has finished once, and again whenever the links table is empty, never changing an existing
+link. A product whose rows are linked on some rows only gets the link for the whole document; one whose
+rows point at different items or colours gets none and is logged with a warning, to be linked by hand.
+
+Rollback: the previous release does not know `supplier-link` and drops its table and the `priority`
+column, and keeps using the legacy fields, which still hold the links as they were at the migration
+(links made since then are not in them). Deploying this release again refills the empty table from the
+legacy fields, including links the previous release changed in the meantime. To re-run the migration on a
+non-empty table, delete the `legacy-links-migration` entry of `strapi_core_store_settings` and the links
+that should be rebuilt.
 
 ### Another supplier
 

@@ -108,9 +108,19 @@ The supplier watch (see `admin/README.md`) records supplier products it has not 
 3. For every created product call `supplier_watch_link` with `product` (its documentId) and `supplierItem`
    (the item's documentId); for a colour variant also pass `supplierOption`, the colour exactly as the item's
    `options` writes it. A colour the item does not list is still linked, but the tool returns a warning with
-   the listed colours: fix a typo at once, since an unlisted colour goes to stock 0. `update_product` cannot
-   write these fields, and editing the relation in the admin links only one row, which the watch refuses to
-   sync (`partially-linked` in the report) until the product is relinked with this tool.
+   the listed colours: fix a typo at once, since an unlisted colour counts as out of stock. One call links
+   every locale, draft and published, and publishes nothing. The product fields `supplierItem` and
+   `supplierOption` are the old links, read-only and ignored; links live in `supplier-link`
+   (`list_supplier-link` to read them).
+   - A model sold by several suppliers (for example Kalyanchik and Storm Hookah) gets one
+     `supplier_watch_link` call per supplier item; each call adds or updates that one link and keeps the
+     others. Pass each supplier's own colour name. Before linking, check the item really is the same model
+     and colour.
+   - Our stock is 10 while any linked supplier has it (by fresh data) and 0 only when every linked supplier
+     has fresh data and none has it; the price follows the in-stock supplier with the lowest `priority`
+     number (`update_supplier` to set it; Kalyanchik 1 keeps it the main source).
+   - To remove one link call `supplier_watch_unlink` with `product` and `supplierItem`; other links stay. A
+     product with no link left is not touched by the watch.
 4. Set the item to `drafted` with `update_supplier-item` (`data: { state: "drafted" }`). An item you decide
    not to import goes to `ignored` instead; the watch then keeps it ignored (`ignoredBy: person`).
 
@@ -118,7 +128,8 @@ Scheduled runs happen only at night (each supplier's `runHour`, Kyiv time); a ma
 `/check` from a group administrator in the Telegram report chat, runs now without moving that schedule.
 
 The watch owns the stock of linked products: a stock set to 0 by hand is restocked on the next run while
-the supplier has the product, so take a linked product off sale by unpublishing or unlinking it. An order
+any linked supplier has the product, so take a linked product off sale by unpublishing it or unlinking it
+from every supplier. An order
 cancelled after the watch zeroed a product returns its units to stock until the next run.
 
 ## Naming and fields

@@ -5,7 +5,6 @@ const { crawlSupplier, withSupplierLock } = require("./crawl");
 const { loadSupplierWorkList } = require("./work-list");
 const {
   applyChanges,
-  countLinkedProducts,
   maxChangeShareOf,
   minChangeFloorOf,
   planChanges,
@@ -32,6 +31,7 @@ const supplierSummary = (supplier, documentId) => ({
 
 const emptyApply = (maxChangeShare = null, minChangeFloor = null) => ({
   linkedProducts: 0,
+  multiSupplierProducts: 0,
   changedProducts: 0,
   maxChangeShare,
   minChangeFloor,
@@ -80,6 +80,8 @@ const describeChange = (change, names) => {
     to: change.to,
     reason: change.reason,
     option: change.option ?? null,
+    linkCount: change.linkCount ?? 1,
+    sources: change.sources ?? [],
     status: change.status,
     ...(change.skipCode ? { skipCode: change.skipCode } : {}),
   };
@@ -90,16 +92,19 @@ const withProductName = (warning, names) => ({
   productName: warning.productDocumentId ? names.get(warning.productDocumentId)?.name ?? null : null,
 });
 
-const evaluate = async ({ strapi, supplier, mode, crawl, refresh }) => {
+const evaluate = async ({ strapi, supplier, mode, crawl, refresh, now }) => {
   const apply = emptyApply(maxChangeShareOf(supplier), minChangeFloorOf(supplier));
   if (crawl.status !== "ok" && crawl.status !== "partial") return { apply, refreshResult: null };
 
-  const workList = await loadSupplierWorkList({ strapi, supplier: supplier.documentId, runAt: crawl.startedAt });
+  const workList = await loadSupplierWorkList({ strapi, supplier: supplier.documentId, runAt: crawl.startedAt, now: now() });
   const okWatches = new Set(crawl.watches.filter((watch) => watch.status === "ok").map((watch) => watch.watch.documentId));
   const plan = planChanges({ workList, watchDocumentIds: okWatches });
   apply.heldBack = plan.heldBack;
   apply.excluded = workList.excluded;
-  apply.linkedProducts = await countLinkedProducts(strapi, supplier.documentId);
+  apply.linkedProducts = workList.linkedProducts;
+  apply.multiSupplierProducts = workList.products.filter(
+    (entry) => new Set(entry.links.map((link) => link.supplier?.documentId ?? null)).size > 1
+  ).length;
   apply.changedProducts = new Set(plan.changes.map((change) => change.productDocumentId)).size;
   apply.blocked = safetyBlock({
     crawl,
@@ -152,6 +157,7 @@ const compactSummary = (result) => ({
     errors: watch.errors.length,
   })),
   linkedProducts: result.apply.linkedProducts,
+  multiSupplierProducts: result.apply.multiSupplierProducts ?? 0,
   changedProducts: result.apply.changedProducts,
   written: result.apply.written,
   priceChanges: result.apply.changes.filter((change) => change.field === "price").length,
@@ -159,6 +165,10 @@ const compactSummary = (result) => ({
   skippedChanges: result.apply.changes.filter((change) => change.status === "skipped").length,
   notAppliedChanges: result.apply.changes.filter((change) => change.status === "not-applied").length,
   warnings: result.apply.warnings.length,
+  otherSupplierStale: result.apply.warnings.filter((warning) => warning.code === "other-supplier-stale").length,
+  decidedByOtherSupplier: result.apply.changes.filter((change) =>
+    change.sources?.length === 1 && change.sources[0].supplierDocumentId !== result.supplier.documentId
+  ).length,
   notSeenItems: result.apply.excluded.filter((item) => item.reason === "not-seen-this-run").length,
   pageErrorItems: result.apply.excluded.filter((item) => item.reason === "page-error").length,
   pageNotReadItems: result.apply.excluded.filter((item) => item.reason === "page-not-read-this-run").length,
@@ -227,7 +237,7 @@ const runSupplier = async ({
       result.crawl = crawlPart(crawl);
       result.status = crawl.status;
       result.reason = crawl.reason;
-      const { apply, refreshResult, applyError } = await evaluate({ strapi, supplier, mode, crawl, refresh });
+      const { apply, refreshResult, applyError } = await evaluate({ strapi, supplier, mode, crawl, refresh, now });
       result.apply = apply;
       result.refresh = refreshResult;
       if (applyError) {

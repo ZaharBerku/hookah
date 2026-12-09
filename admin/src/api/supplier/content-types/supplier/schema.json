@@ -68,6 +68,11 @@
       "default": 5,
       "min": 0
     },
+    "priority": {
+      "type": "integer",
+      "default": 100,
+      "min": 0
+    },
     "lastRunAt": {
       "type": "datetime"
     },

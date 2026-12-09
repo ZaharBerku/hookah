@@ -7,7 +7,7 @@ import { PRODUCT_UID, createOrderFixtures } from "./order-fixtures.mjs";
 import { SKIP_REASON, startStrapi } from "./support/strapi.mjs";
 
 const require = createRequire(import.meta.url);
-const { SUPPLIER_ITEM_UID, SUPPLIER_UID, SUPPLIER_WATCH_UIDS } = require("../src/supplier-watch/content-types.js");
+const { SUPPLIER_ITEM_UID, SUPPLIER_LINK_UID, SUPPLIER_UID, SUPPLIER_WATCH_UIDS } = require("../src/supplier-watch/content-types.js");
 const { MCP_LIST_CAP, capLists } = require("../src/supplier-watch/mcp-tools.js");
 
 describe("supplier watch MCP run output", () => {
@@ -130,13 +130,13 @@ describe("supplier watch MCP tools", { skip: SKIP_REASON }, () => {
       .select("id", "locale", "published_at", "name", "supplier_option", "updated_at");
 
   const linkedItems = async (product) => {
-    const found = await strapi.db.query(PRODUCT_UID).findMany({
-      select: ["id"],
-      where: { documentId: product.documentId },
+    const found = await strapi.db.query(SUPPLIER_LINK_UID).findMany({
+      select: ["supplierOption"],
+      where: { product: product.documentId },
       populate: { supplierItem: { select: ["documentId"] } },
       orderBy: { id: "asc" },
     });
-    return found.map((row) => row.supplierItem?.documentId ?? null);
+    return found.map((row) => [row.supplierItem?.documentId ?? null, row.supplierOption ?? null]);
   };
 
   test("the tools need a token with the right permissions", async () => {
@@ -146,6 +146,7 @@ describe("supplier watch MCP tools", { skip: SKIP_REASON }, () => {
     const names = (await mcp("tools/list", {}, fullToken)).body.result.tools.map((tool) => tool.name);
     assert.ok(names.includes("supplier_watch_run"));
     assert.ok(names.includes("supplier_watch_link"));
+    assert.ok(names.includes("supplier_watch_unlink"));
 
     await initialize(productOnlyToken);
     const productNames = (await mcp("tools/list", {}, productOnlyToken)).body.result.tools.map((tool) => tool.name);
@@ -169,7 +170,17 @@ describe("supplier watch MCP tools", { skip: SKIP_REASON }, () => {
       productOnlyToken
     );
     assert.equal(linkWithoutItemRight.isError, true);
-    assert.deepEqual(await linkedItems(product), [null, null]);
+    assert.deepEqual(await linkedItems(product), []);
+
+    await strapi.documents(SUPPLIER_LINK_UID).create({ data: { product: product.documentId, supplierItem: item.documentId } });
+    const unlinkWithoutItemRight = await callTool(
+      "supplier_watch_unlink",
+      { product: product.documentId, supplierItem: item.documentId },
+      productOnlyToken
+    );
+    assert.equal(unlinkWithoutItemRight.isError, true);
+    assert.match(unlinkWithoutItemRight.content[0].text, /Nothing was unlinked: this needs the update permission on supplier items/);
+    assert.deepEqual(await linkedItems(product), [[item.documentId, null]]);
   });
 
   test("a run cannot raise the mode and reports without Telegram config", async () => {
@@ -192,9 +203,11 @@ describe("supplier watch MCP tools", { skip: SKIP_REASON }, () => {
     assert.ok(invalid.isError || invalid.code, JSON.stringify(invalid));
   });
 
-  test("linking writes every row of the product without publishing, and unlinking clears them", async () => {
+  test("links to items of several suppliers live side by side, without touching or publishing the product", async () => {
     const supplier = await strapi.documents(SUPPLIER_UID).create({ data: { name: "Mcp link" } });
+    const other = await strapi.documents(SUPPLIER_UID).create({ data: { name: "Mcp link 2" } });
     const item = await strapi.documents(SUPPLIER_ITEM_UID).create({ data: { supplier: supplier.documentId, externalId: "10277", name: "Hornet Wing" } });
+    const otherItem = await strapi.documents(SUPPLIER_ITEM_UID).create({ data: { supplier: other.documentId, externalId: "s-1", name: "Wing at Storm" } });
     const product = await fixtures.createProduct({ name: "Wing red", ruName: "Винг красный" });
     await strapi.documents(PRODUCT_UID).update({ documentId: product.documentId, locale: "uk", data: { name: "Draft only edit" } });
     const before = await rows(product);
@@ -208,36 +221,65 @@ describe("supplier watch MCP tools", { skip: SKIP_REASON }, () => {
 
     assert.equal(linked.isError, undefined, JSON.stringify(linked));
     assert.equal(linked.structuredContent.rows, 4);
-    assert.deepEqual(linked.structuredContent.supplierItem, { documentId: item.documentId, name: "Hornet Wing", state: "linked" });
+    assert.equal(linked.structuredContent.created, true);
+    assert.deepEqual(linked.structuredContent.supplierItem, { documentId: item.documentId, name: "Hornet Wing", state: "linked", supplier: supplier.documentId });
     assert.equal(linked.structuredContent.supplierOption, "Червоний");
-    assert.deepEqual(await linkedItems(product), [item.documentId, item.documentId, item.documentId, item.documentId]);
-    const after = await rows(product);
-    assert.deepEqual(after.map((row) => row.supplier_option), ["Червоний", "Червоний", "Червоний", "Червоний"]);
-    assert.deepEqual(
-      after.map((row) => [row.id, row.locale, Boolean(row.published_at), row.name]),
-      before.map((row) => [row.id, row.locale, Boolean(row.published_at), row.name]),
-      "nothing is published"
-    );
-    assert.deepEqual(
-      after.map((row) => new Date(row.updated_at).getTime()),
-      before.map((row) => new Date(row.updated_at).getTime()),
-      "the draft and published versions keep their modification state"
-    );
+    assert.deepEqual(await linkedItems(product), [[item.documentId, "Червоний"]]);
     assert.equal((await strapi.documents(SUPPLIER_ITEM_UID).findOne({ documentId: item.documentId })).state, "linked");
 
-    const unlinked = await callTool("supplier_watch_link", { product: product.documentId, supplierItem: null });
-    assert.equal(unlinked.isError, undefined, JSON.stringify(unlinked));
-    assert.equal(unlinked.structuredContent.supplierItem, null);
-    assert.deepEqual(unlinked.structuredContent.previousSupplierItems, [item.documentId]);
-    assert.deepEqual(await linkedItems(product), [null, null, null, null]);
-    assert.deepEqual((await rows(product)).map((row) => row.supplier_option), [null, null, null, null]);
+    const second = await callTool("supplier_watch_link", { product: product.documentId, supplierItem: otherItem.documentId, supplierOption: "Red" });
+    assert.equal(second.isError, undefined, JSON.stringify(second));
+    assert.deepEqual(
+      second.structuredContent.links.map((link) => [link.supplierItem, link.supplier.name, link.supplierOption]),
+      [
+        [item.documentId, "Mcp link", "Червоний"],
+        [otherItem.documentId, "Mcp link 2", "Red"],
+      ]
+    );
+    assert.match(second.content[0].text, /Its links now: Mcp link .*; Mcp link 2 .*\(Red\)/);
 
+    const recoloured = await callTool("supplier_watch_link", { product: product.documentId, supplierItem: item.documentId, supplierOption: "Синій" });
+    assert.equal(recoloured.structuredContent.created, false);
+    assert.equal(recoloured.structuredContent.previousOption, "Червоний");
+    assert.deepEqual(await linkedItems(product), [
+      [item.documentId, "Синій"],
+      [otherItem.documentId, "Red"],
+    ]);
+
+    const after = await rows(product);
+    assert.deepEqual(after.map((row) => row.supplier_option), [null, null, null, null], "the legacy field is not written");
+    assert.deepEqual(
+      after.map((row) => [row.id, row.locale, Boolean(row.published_at), row.name, new Date(row.updated_at).getTime()]),
+      before.map((row) => [row.id, row.locale, Boolean(row.published_at), row.name, new Date(row.updated_at).getTime()]),
+      "no product row is written or published"
+    );
+
+    const unlinked = await callTool("supplier_watch_unlink", { product: product.documentId, supplierItem: item.documentId });
+    assert.equal(unlinked.isError, undefined, JSON.stringify(unlinked));
+    assert.equal(unlinked.structuredContent.removed, true);
+    assert.deepEqual(unlinked.structuredContent.links.map((link) => link.supplierItem), [otherItem.documentId]);
+    assert.deepEqual(await linkedItems(product), [[otherItem.documentId, "Red"]]);
+    const again = await callTool("supplier_watch_unlink", { product: product.documentId, supplierItem: item.documentId });
+    assert.equal(again.structuredContent.removed, false);
+    assert.match(again.content[0].text, /was not linked to supplier item/);
+
+    const noNull = await callTool("supplier_watch_link", { product: product.documentId, supplierItem: null });
+    assert.ok(noNull.isError || noNull.code, JSON.stringify(noNull));
+    assert.deepEqual(await linkedItems(product), [[otherItem.documentId, "Red"]]);
     const missing = await callTool("supplier_watch_link", { product: product.documentId, supplierItem: "nope" });
     assert.equal(missing.isError, true);
     assert.match(missing.content[0].text, /Supplier item nope not found/);
     const noProduct = await callTool("supplier_watch_link", { product: "nope", supplierItem: item.documentId });
     assert.equal(noProduct.isError, true);
     assert.match(noProduct.content[0].text, /Product nope not found/);
+
+    await assert.rejects(strapi.documents(SUPPLIER_ITEM_UID).delete({ documentId: otherItem.documentId }), /linked to 1 products/);
+    await assert.rejects(
+      strapi.documents(SUPPLIER_LINK_UID).create({ data: { product: product.documentId, supplierItem: otherItem.documentId } }),
+      /already linked to this supplier item/
+    );
+    for (const locale of ["uk", "ru"]) await strapi.documents(PRODUCT_UID).delete({ documentId: product.documentId, locale });
+    assert.deepEqual(await linkedItems(product), [], "the links of a deleted product go with it");
   });
 
   test("a drafted or ignored item keeps its state when linked", async () => {
@@ -247,7 +289,7 @@ describe("supplier watch MCP tools", { skip: SKIP_REASON }, () => {
     const linked = await callTool("supplier_watch_link", { product: product.documentId, supplierItem: item.documentId });
     assert.equal(linked.structuredContent.supplierItem.state, "drafted");
     assert.equal(linked.structuredContent.supplierOption, null);
-    assert.deepEqual(await linkedItems(product), [item.documentId]);
+    assert.deepEqual(await linkedItems(product), [[item.documentId, null]]);
   });
 
   test("linking needs the update permission on the product in every locale it has", async () => {
@@ -259,11 +301,13 @@ describe("supplier watch MCP tools", { skip: SKIP_REASON }, () => {
     const refused = await callTool("supplier_watch_link", { product: both.documentId, supplierItem: item.documentId }, ukOnlyToken);
     assert.equal(refused.isError, true);
     assert.match(refused.content[0].text, /cannot update product .* in every locale/);
-    assert.deepEqual(await linkedItems(both), [null, null, null, null]);
+    assert.deepEqual(await linkedItems(both), []);
+    const refusedUnlink = await callTool("supplier_watch_unlink", { product: both.documentId, supplierItem: item.documentId }, ukOnlyToken);
+    assert.match(refusedUnlink.content[0].text, /Nothing was unlinked: this token cannot update product/);
 
     const allowed = await callTool("supplier_watch_link", { product: ukOnly.documentId, supplierItem: item.documentId }, ukOnlyToken);
     assert.equal(allowed.isError, undefined, JSON.stringify(allowed));
-    assert.deepEqual(await linkedItems(ukOnly), [item.documentId, item.documentId]);
+    assert.deepEqual(await linkedItems(ukOnly), [[item.documentId, null]]);
   });
 
   test("a colour the supplier item does not list is linked with a warning", async () => {
@@ -282,7 +326,7 @@ describe("supplier watch MCP tools", { skip: SKIP_REASON }, () => {
     assert.equal(unknown.structuredContent.warning.code, "option-not-listed");
     assert.deepEqual(unknown.structuredContent.warning.knownOptions, ["Червоний", "Синій"]);
     assert.match(unknown.content[0].text, /Warning: .*known colours: Червоний, Синій/);
-    assert.deepEqual(await linkedItems(product), [item.documentId, item.documentId]);
+    assert.deepEqual(await linkedItems(product), [[item.documentId, "Зелений"]]);
   });
 
   test("only a token that can update products may put a supplier in apply mode or edit one", async () => {

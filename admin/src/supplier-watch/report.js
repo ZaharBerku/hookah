@@ -29,6 +29,22 @@ const STOCK_REASON_TEXT = {
   "option-in-stock": "колір є в постачальника",
   "option-not-listed": "кольору немає в постачальника",
   "supplier-gone": "зник у постачальника",
+  "all-suppliers-out": "немає в жодного прив'язаного постачальника",
+};
+
+const SOURCE_TEXT = {
+  "supplier-out-of-stock": "немає",
+  "option-not-listed": "кольору немає",
+  "supplier-gone": "зник",
+};
+
+const STALE_TEXT = {
+  "supplier-disabled": "постачальника вимкнено",
+  "no-successful-full-run": "останній повний обхід не вдався",
+  "full-run-too-old": "останній повний обхід давно",
+  "not-seen-this-run": "товару не було в останньому обході",
+  "page-error": "картку не вдалося відкрити",
+  "page-not-read-this-run": "картку не прочитано в останньому обході",
 };
 
 const reasonText = (reason, result) => {
@@ -108,11 +124,23 @@ const UNWRITTEN_TEXT = {
   "not-applied": "не записано через помилку",
 };
 
+const supplierName = (source) => source?.supplierName || source?.supplierDocumentId || "постачальник";
+
+// Only a product linked to several items names the supplier that decided the change.
+const sourceText = (change) => {
+  const sources = change.sources ?? [];
+  if ((change.linkCount ?? 1) <= 1 || sources.length === 0) return "";
+  if (change.reason === "all-suppliers-out") {
+    return ` (${sources.map((source) => `${supplierName(source)}: ${SOURCE_TEXT[source.reason] ?? source.reason}`).join("; ")})`;
+  }
+  return `, за даними ${supplierName(sources[0])}`;
+};
+
 const changeText = (change) => {
   const name = withOption(change.productName ?? change.itemName, change.option);
-  if (change.field === "price") return `${name}: ${amount(change.from)} → ${amount(change.to)} грн`;
+  if (change.field === "price") return `${name}: ${amount(change.from)} → ${amount(change.to)} грн${sourceText(change)}`;
   const why = STOCK_REASON_TEXT[change.reason] ?? change.reason;
-  return `${name}: ${amount(change.from)} → ${amount(change.to)} шт., ${why}`;
+  return `${name}: ${amount(change.from)} → ${amount(change.to)} шт., ${why}${sourceText(change)}`;
 };
 
 const changeLines = (changes, field) => changes.filter((change) => change.field === field).map((change) => `• ${changeText(change)}`);
@@ -131,7 +159,10 @@ const GONE_STOCK_TEXT = {
 
 const goneMarker = (item, result, wouldChange) => {
   const zeroing = (result.apply?.changes ?? []).filter(
-    (change) => change.supplierItemDocumentId === item.documentId && change.reason === "supplier-gone"
+    (change) =>
+      change.field === "numberOf" &&
+      change.to === 0 &&
+      (change.sources ?? []).some((source) => source.supplierItemDocumentId === item.documentId && source.reason === "supplier-gone")
   );
   if (zeroing.length > 0) {
     if (wouldChange) return "наявність наших товарів було б обнулено";
@@ -154,7 +185,14 @@ const WARNING_TEXT = {
   "options-missing": (warning) =>
     `постачальник не показав жодного кольору, наявність кольору «${warning.option ?? ""}» не змінено`,
   "partially-linked": () =>
-    "прив'язаний до постачальника не повністю (мови, чернетка й опублікована версія мають різну прив'язку чи колір), ціну й наявність не змінено; прив'яжіть товар заново через supplier_watch_link",
+    "одна з прив'язок товару вказує на видалений товар постачальника чи постачальника, тож наявність не обнулюється; видаліть цю прив'язку (Supplier link в адмінці)",
+  "other-supplier-stale": (warning) => {
+    const what = [warning.held?.stock ? "наявність" : null, warning.held?.price ? "ціну" : null].filter(Boolean).join(" і ");
+    const who = (warning.staleSources ?? [])
+      .map((source) => `${supplierName(source)}${STALE_TEXT[source.reason] ? ` — ${STALE_TEXT[source.reason]}` : ""}`)
+      .join("; ");
+    return `немає свіжих даних іншого прив'язаного постачальника (${who}), тож ${what || "товар"} не змінено`;
+  },
   "product-changed": () => "товар змінився під час обходу (замовлення чи редагування), перевірю наступного разу",
   "product-busy": () => "товар був зайнятий замовленням, перевірю наступного разу",
   "product-missing": () => "товару вже немає в каталозі",

@@ -12,6 +12,7 @@ const require = createRequire(import.meta.url);
 const { ADAPTER_NAMES } = require("../src/supplier-watch/adapters/index.js");
 const {
   SUPPLIER_ITEM_UID,
+  SUPPLIER_LINK_UID,
   SUPPLIER_UID,
   SUPPLIER_WATCH_SETTINGS_UID,
   SUPPLIER_WATCH_UID,
@@ -21,7 +22,7 @@ const {
 const apiDir = (name) => join(APP_DIR, "src/api", name);
 const schemaOf = (name) =>
   JSON.parse(readFileSync(join(apiDir(name), "content-types", name, "schema.json"), "utf8"));
-const NAMES = ["supplier", "supplier-watch", "supplier-item", "supplier-watch-settings"];
+const NAMES = ["supplier", "supplier-watch", "supplier-item", "supplier-watch-settings", "supplier-link"];
 
 describe("supplier watch content types", () => {
   test("are private, unlocalised and without draft and publish", () => {
@@ -53,6 +54,7 @@ describe("supplier watch content types", () => {
       "requestDelayMs",
       "maxChangeShare",
       "minChangeFloor",
+      "priority",
       "lastRunAt",
       "lastRunStatus",
       "lastRunSummary",
@@ -101,6 +103,7 @@ describe("supplier watch content types", () => {
       "lastPageAt",
       "supplierKey",
     ]);
+    assert.deepEqual(Object.keys(schemaOf("supplier-link").attributes), ["product", "supplierItem", "supplierOption", "linkKey"]);
     assert.deepEqual(Object.keys(schemaOf("supplier-watch-settings").attributes), [
       "telegramChatId",
       "telegramThreadId",
@@ -112,7 +115,8 @@ describe("supplier watch content types", () => {
   });
 
   test("supplier enums match the adapters and the safe defaults", () => {
-    const { adapter, mode, enabled, intervalDays, runHour, requestDelayMs, maxChangeShare, minChangeFloor } = schemaOf("supplier").attributes;
+    const { adapter, mode, enabled, intervalDays, runHour, requestDelayMs, maxChangeShare, minChangeFloor, priority } = schemaOf("supplier").attributes;
+    assert.deepEqual(priority, { type: "integer", default: 100, min: 0 });
     assert.deepEqual(runHour, { type: "integer", default: 3, min: 0, max: 23 });
     assert.deepEqual(adapter.enum, [...ADAPTER_NAMES]);
     assert.deepEqual(mode.enum, ["report", "apply"]);
@@ -137,13 +141,25 @@ describe("supplier watch content types", () => {
     assert.deepEqual(schema.config.metadatas.supplierKey.edit, { visible: false, editable: false });
   });
 
+  test("a supplier link is unique per product and supplier item and names the product by documentId", () => {
+    const schema = schemaOf("supplier-link");
+    assert.deepEqual(schema.attributes.product, { type: "string", required: true });
+    assert.deepEqual(schema.attributes.supplierItem, { type: "relation", relation: "manyToOne", target: SUPPLIER_ITEM_UID });
+    assert.deepEqual(schema.attributes.linkKey, { type: "string", private: true });
+    assert.deepEqual(schema.config.metadatas.linkKey.edit, { visible: false, editable: false });
+    assert.deepEqual(schema.indexes, [
+      { name: "supplier_links_product_idx", columns: ["product"] },
+      { name: "supplier_links_link_key_unique", type: "unique", columns: ["link_key"] },
+    ]);
+  });
+
   test("the Telegram update offset is private and hidden in the Content Manager", () => {
     const schema = schemaOf("supplier-watch-settings");
     assert.deepEqual(schema.attributes.telegramUpdateOffset, { type: "biginteger", private: true });
     assert.deepEqual(schema.config.metadatas.telegramUpdateOffset.edit, { visible: false, editable: false });
   });
 
-  test("products link to a supplier item through private, unlocalised fields", () => {
+  test("the legacy product link fields stay private and unlocalised for a rollback", () => {
     const { supplierItem, supplierOption } = schemaOf("product").attributes;
     assert.deepEqual(supplierItem, {
       type: "relation",
@@ -363,7 +379,7 @@ describe("supplier watch types on Strapi", { skip: SKIP_REASON }, () => {
   });
 
   test("the new types have no content API, even for a full-access token", async () => {
-    for (const path of ["/api/suppliers", "/api/supplier-watches", "/api/supplier-items", "/api/supplier-watch-settings"]) {
+    for (const path of ["/api/suppliers", "/api/supplier-watches", "/api/supplier-items", "/api/supplier-watch-settings", "/api/supplier-links"]) {
       assert.equal((await call(path)).status, 404, path);
       assert.equal((await call(path, { token: apiToken })).status, 404, path);
     }
@@ -372,6 +388,7 @@ describe("supplier watch types on Strapi", { skip: SKIP_REASON }, () => {
       "{ supplierItems { data { id } } }",
       "{ supplierWatches { data { id } } }",
       "{ supplierWatchSetting { data { id } } }",
+      "{ supplierLinks { data { id } } }",
     ]) {
       const { body } = await call("/graphql", { token: apiToken, method: "POST", body: { query } });
       assert.match(body.errors[0].message, /Cannot query field/, query);
@@ -422,6 +439,39 @@ describe("supplier watch types on Strapi", { skip: SKIP_REASON }, () => {
     assert.equal(form.status, 200);
     assert.equal(form.body.data.supplierOption, "Red/Black");
     assert.equal(form.body.data.supplierItem.count, 1);
+    const layout = await admin("GET", `/content-manager/content-types/${PRODUCT_UID}/configuration`);
+    for (const field of ["supplierItem", "supplierOption"]) {
+      assert.equal(layout.body.data.contentType.metadatas[field].edit.editable, false, `${field} is read-only in the admin`);
+    }
+  });
+
+  test("supplier links are listed in the admin and through MCP, and a supplier's priority defaults to 100", async () => {
+    const supplier = await documents(SUPPLIER_UID).create({ data: { name: "Prioritised", baseUrl: "https://five.example/" } });
+    assert.equal(supplier.priority, 100);
+    const item = await documents(SUPPLIER_ITEM_UID).create({ data: { supplier: supplier.documentId, externalId: "9", name: "Linked in admin" } });
+    const product = await fixtures.createProduct({ name: "Admin link" });
+    const link = await documents(SUPPLIER_LINK_UID).create({ data: { product: ` ${product.documentId} `, supplierItem: item.documentId, supplierOption: " " } });
+    assert.equal(link.product, product.documentId);
+    assert.equal(link.supplierOption, null);
+    assert.equal((await strapi.db.query(SUPPLIER_LINK_UID).findOne({ where: { id: link.id } })).linkKey, `${product.documentId}:${item.documentId}`);
+    await assert.rejects(documents(SUPPLIER_LINK_UID).create({ data: { product: "missing", supplierItem: item.documentId } }), /Product missing not found/);
+    await assert.rejects(documents(SUPPLIER_LINK_UID).create({ data: { product: product.documentId } }), /needs an existing supplier item/);
+
+    const listed = await admin("GET", `/content-manager/collection-types/${SUPPLIER_LINK_UID}?filters[product][$eq]=${product.documentId}`);
+    assert.equal(listed.status, 200, JSON.stringify(listed.body));
+    assert.deepEqual(listed.body.results.map((row) => row.documentId), [link.documentId]);
+    const edited = await admin("PUT", `/content-manager/collection-types/${SUPPLIER_LINK_UID}/${link.documentId}`, { supplierOption: "Синій" });
+    assert.equal(edited.status, 200, JSON.stringify(edited.body));
+    assert.equal((await documents(SUPPLIER_LINK_UID).findOne({ documentId: link.documentId })).supplierOption, "Синій");
+
+    const viaMcp = await callTool("list_supplier-link", {});
+    assert.equal(viaMcp.isError, undefined, JSON.stringify(viaMcp));
+    const listedByMcp = viaMcp.structuredContent.results.find((row) => row.documentId === link.documentId);
+    assert.equal(listedByMcp.product, product.documentId);
+    assert.equal(listedByMcp.supplierItem.documentId, item.documentId);
+    const raised = await callTool("update_supplier", { documentId: supplier.documentId, data: { priority: 1 } });
+    assert.equal(raised.isError, undefined, JSON.stringify(raised));
+    assert.equal(raised.structuredContent.data.priority, 1);
   });
 
   test("MCP lists the new types for a token and refuses calls without one", async () => {
@@ -440,6 +490,8 @@ describe("supplier watch types on Strapi", { skip: SKIP_REASON }, () => {
       "list_supplier-item",
       "update_supplier-item",
       "get_supplier-watch-settings",
+      "list_supplier-link",
+      "get_supplier-link",
     ]) {
       assert.ok(names.includes(name), `${name} in ${names.filter((n) => n.includes("supplier")).join(", ")}`);
     }

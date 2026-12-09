@@ -54,3 +54,12 @@ test("type and subtype tiles are left as they are", () => {
     "/accessory/kolbi"
   ]);
 });
+
+test("a list holding only the unbranded brand renders nothing", () => {
+  const html = render({
+    list: [brand("hookah-store", "Hookah Store")],
+    category: "bong",
+    type: "sitky"
+  });
+  assert.equal(html, "");
+});

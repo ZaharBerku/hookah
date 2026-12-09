@@ -52,12 +52,14 @@ const DynamicLinkListList: FC<DynamicLinkListListProps> = ({
   type,
   category
 }) => {
+  const tiles = list ? withoutUnbrandedTiles(list) : null;
+  if (tiles && !tiles.length) return null;
   return (
     <div className="p-2">
       <div className="bg-white shadow-3xl shadow-card-shadow-color rounded-3xl overflow-hidden -mr-1">
         <menu className="grid grid-cols-auto-fill-mobile md:grid-cols-auto-fill">
-          {list
-            ? withoutUnbrandedTiles(list).map((item: any) => {
+          {tiles
+            ? tiles.map((item: any) => {
                 const slug = tileSlug(item);
                 return (
                   <Brand

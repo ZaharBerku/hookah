@@ -160,6 +160,23 @@ test("a hookah brand without written texts renders with a fallback title and no 
   }
 });
 
+test("the hookah page for the store's own brand is named unbranded and kept out of the index", async () => {
+  const page = loadHookahBrandPage("Hookah Store", "hookah-store");
+  for (const locale of ["uk", "ru"]) {
+    const params = { locale, brand: "hookah-store" };
+    const tree = await page.default({ params, searchParams: {} });
+    const unbranded = messages[locale].Unbranded.name;
+    assert.match(JSON.stringify(tree), new RegExp(`"label":"${unbranded}"`));
+    assert.doesNotMatch(JSON.stringify(tree), /Hookah Store/);
+    const metadata = await page.generateMetadata({ params, searchParams: {} });
+    assert.equal(
+      metadata.title,
+      messages[locale].BrandFallback.title.replace("{name}", unbranded)
+    );
+    assert.deepEqual(metadata.robots, { index: false, follow: true });
+  }
+});
+
 test("the Aroma brand page uses its own title and FAQ", async () => {
   const page = loadHookahBrandPage("AROMA", "aroma");
   for (const locale of ["uk", "ru"]) {

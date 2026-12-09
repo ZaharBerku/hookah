@@ -1,13 +1,12 @@
-interface CarouselEvents {
-  on(event: "pointerDown" | "select", callback: () => void): unknown;
-  off(event: "pointerDown" | "select", callback: () => void): unknown;
-}
+import type { UseEmblaCarouselType } from "embla-carousel-react";
+
+type Carousel = NonNullable<UseEmblaCarouselType[1]>;
 
 export const whenPageLoaded = (
   win: Pick<Window, "addEventListener" | "removeEventListener"> & {
     document: Pick<Document, "readyState">;
   },
-  carousel: CarouselEvents | undefined,
+  carousel: Pick<Carousel, "on" | "off"> | undefined,
   callback: () => void
 ) => {
   if (win.document.readyState === "complete") {

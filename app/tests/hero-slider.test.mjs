@@ -59,11 +59,14 @@ test("the hero renders three slides and labelled dots without Swiper markup", ()
   assert.doesNotMatch(html, /class="[^"]*\bswiper/);
 });
 
-test("the hero carousel is set to loop with a five second autoplay that survives interaction", () => {
+test("the hero carousel loops and autoplays every five seconds once the other slides are shown", () => {
   assert.equal(carousels.length, 1);
   assert.deepEqual(carousels[0].options, { loop: true });
   assert.deepEqual(carousels[0].plugins, [
-    { name: "autoplay", options: { delay: 5000, stopOnInteraction: false } }
+    {
+      name: "autoplay",
+      options: { delay: 5000, stopOnInteraction: false, playOnInit: false }
+    }
   ]);
 });
 
@@ -152,3 +155,56 @@ for (const locale of ["uk", "ru"]) {
     }
   });
 }
+
+const { whenPageLoaded } = createLoader({})(
+  resolve(src, "componets/organisms/MainSlider/whenPageLoaded.ts")
+);
+
+const fakePage = (readyState) => {
+  const win = Object.assign(new EventTarget(), { document: { readyState } });
+  const listeners = { pointerDown: new Set(), select: new Set() };
+  const carousel = {
+    on: (event, callback) => listeners[event].add(callback),
+    off: (event, callback) => listeners[event].delete(callback),
+    emit: (event) => [...listeners[event]].forEach((callback) => callback())
+  };
+  const calls = [];
+  const cleanup = whenPageLoaded(win, carousel, () => calls.push(1));
+  return { win, carousel, listeners, calls, cleanup };
+};
+const listenerCount = ({ listeners }) =>
+  listeners.pointerDown.size + listeners.select.size;
+
+test("the other slides show at once when the page has already loaded", () => {
+  const page = fakePage("complete");
+  assert.equal(page.calls.length, 1);
+  assert.equal(listenerCount(page), 0);
+});
+
+test("the other slides show on window load, once", () => {
+  const page = fakePage("interactive");
+  assert.equal(page.calls.length, 0);
+  page.win.dispatchEvent(new Event("load"));
+  page.win.dispatchEvent(new Event("load"));
+  page.carousel.emit("select");
+  assert.equal(page.calls.length, 1);
+  assert.equal(listenerCount(page), 0);
+});
+
+for (const event of ["pointerDown", "select"]) {
+  test(`the other slides show on carousel ${event} before the page loads`, () => {
+    const page = fakePage("loading");
+    page.carousel.emit(event);
+    page.win.dispatchEvent(new Event("load"));
+    assert.equal(page.calls.length, 1);
+  });
+}
+
+test("cleanup removes every listener", () => {
+  const page = fakePage("loading");
+  page.cleanup();
+  page.win.dispatchEvent(new Event("load"));
+  page.carousel.emit("select");
+  assert.equal(page.calls.length, 0);
+  assert.equal(listenerCount(page), 0);
+});

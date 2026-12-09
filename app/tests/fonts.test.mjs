@@ -92,8 +92,9 @@ test("no style asks for a weight the font files do not carry", () => {
     }
   };
   walk(src);
+  files.push(fileURLToPath(new URL("../tailwind.config.ts", import.meta.url)));
   const outside =
-    /\bfont-(thin|extralight|extrabold|black)\b|font-weight:\s*(100|200|800|900)\b|fontWeight:\s*["']?(100|200|800|900)\b/;
+    /\bfont-(thin|extralight|extrabold|black)\b|font-\[(100|200|800|900)\]|font-weight:\s*(100|200|800|900)\b|fontWeight:\s*["']?(100|200|800|900)\b/;
   const offenders = files.filter(
     (file) =>
       !file.endsWith("fonts.css") && outside.test(readFileSync(file, "utf8"))

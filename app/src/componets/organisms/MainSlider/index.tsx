@@ -9,28 +9,25 @@ import { useEffect, useState } from "react";
 import FirstSlide from "./FirstSlide";
 import SecondSlide from "./SecondSlide";
 import ThirdSlide from "./ThirdSlide";
+import { whenPageLoaded } from "./whenPageLoaded";
 
 const SLIDES = [FirstSlide, SecondSlide, ThirdSlide];
 
 const MainSlider = () => {
   const t = useTranslations("Home.Main.Hero");
   const [viewportRef, carousel] = useEmblaCarousel({ loop: true }, [
-    Autoplay({ delay: 5000, stopOnInteraction: false })
+    Autoplay({ delay: 5000, stopOnInteraction: false, playOnInit: false })
   ]);
   const [selected, setSelected] = useState(0);
-
   const [restShown, setRestShown] = useState(false);
 
   useEffect(() => {
     if (restShown) return;
-    const show = () => setRestShown(true);
-    if (document.readyState === "complete") return show();
-    window.addEventListener("load", show);
-    carousel?.on("pointerDown", show).on("select", show);
-    return () => {
-      window.removeEventListener("load", show);
-      carousel?.off("pointerDown", show).off("select", show);
-    };
+    return whenPageLoaded(window, carousel, () => setRestShown(true));
+  }, [carousel, restShown]);
+
+  useEffect(() => {
+    if (restShown) carousel?.plugins().autoplay?.play();
   }, [carousel, restShown]);
 
   useEffect(() => {

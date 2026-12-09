@@ -1,0 +1,129 @@
+import assert from "node:assert/strict";
+import { createRequire } from "node:module";
+import { describe, test } from "node:test";
+
+const require = createRequire(import.meta.url);
+const {
+  brandKey,
+  containsBrand,
+  findBannedCategory,
+  findBrand,
+  ineligibilityReasons,
+  isEligible,
+  toList,
+} = require("../src/supplier-watch/rules.js");
+
+const SITE = "https://opt.kalyanchik.ua";
+const BANNED = ["Hi-tech", "T-Hookah", "2x2 hookah", "Amy", "Sky Hookah", "Khalil Mamoon", "Easy blow"];
+const codes = (reasons) => reasons.map((reason) => reason.code);
+
+describe("brand spelling", () => {
+  test("ignores case, spaces, hyphens and punctuation", () => {
+    for (const spelling of ["Hi-tech", "HiTech", "hi tech", "HI-TECH", "Hi Tech!"]) {
+      assert.equal(brandKey(spelling), "hitech", spelling);
+      assert.ok(containsBrand(spelling, "Hi-tech"), spelling);
+      assert.ok(containsBrand("Hi-tech", spelling), spelling);
+    }
+    assert.ok(containsBrand("Кальян HiTech Square", "hi tech"));
+    assert.ok(containsBrand("Кальян Hi-Tech Square", "HiTech"));
+    assert.ok(containsBrand("T-HOOKAH", "t hookah"));
+    assert.ok(containsBrand("2X2 Hookah Bomb", "2x2 hookah"));
+    assert.ok(containsBrand("Кальян Khalil-Mamoon Classic", "Khalil Mamoon"));
+  });
+
+  test("a longer brand name contains a banned brand only as whole words", () => {
+    assert.ok(containsBrand("AMY Deluxe", "Amy"));
+    assert.ok(containsBrand("Кальян Amy Deluxe Unio", "AMY"));
+    assert.equal(containsBrand("Amyris", "Amy"), false);
+    assert.equal(containsBrand("Кальян Hornetto", "Hornet"), false);
+    assert.equal(containsBrand("Sky", "Sky Hookah"), false);
+    assert.equal(containsBrand("Kayak", "Kaya"), false);
+    assert.equal(containsBrand("", "Amy"), false);
+    assert.equal(containsBrand("Amy", ""), false);
+    assert.equal(containsBrand(null, "Amy"), false);
+  });
+
+  test("lists come from JSON arrays or typed text", () => {
+    assert.deepEqual(toList(["Amy", " Kaya ", "", null, { name: "Dud" }]), ["Amy", "Kaya", "Dud"]);
+    assert.deepEqual(toList("Amy, Kaya;Dud\nNube"), ["Amy", "Kaya", "Dud", "Nube"]);
+    assert.deepEqual(toList(null), []);
+    assert.deepEqual(toList({ Amy: true }), []);
+    assert.equal(findBrand(["AMY Deluxe"], BANNED), "Amy");
+    assert.equal(findBrand(["Hornet"], BANNED), null);
+  });
+});
+
+describe("banned category URLs", () => {
+  const banned = [`${SITE}/accessories/nakladki-dlja-kaljana/`];
+
+  test("match the category and everything below it on the same host", () => {
+    assert.equal(findBannedCategory(`${SITE}/accessories/nakladki-dlja-kaljana/`, banned), banned[0]);
+    assert.equal(findBannedCategory(`${SITE}/accessories/nakladki-dlja-kaljana`, banned), banned[0]);
+    assert.equal(findBannedCategory(`${SITE}/accessories/nakladki-dlja-kaljana/brand-x/?page=2`, banned), banned[0]);
+    assert.equal(findBannedCategory(`https://www.opt.kalyanchik.ua/Accessories/nakladki-dlja-kaljana/`, banned), banned[0]);
+  });
+
+  test("do not match siblings, other hosts or broken URLs", () => {
+    assert.equal(findBannedCategory(`${SITE}/accessories/`, banned), null);
+    assert.equal(findBannedCategory(`${SITE}/accessories/nakladki-dlja-kaljana-2/`, banned), null);
+    assert.equal(findBannedCategory("https://kalyanchik.ua/accessories/nakladki-dlja-kaljana/", banned), null);
+    assert.equal(findBannedCategory("not a url", banned), null);
+    assert.equal(findBannedCategory(`${SITE}/accessories/nakladki-dlja-kaljana/`, ["not a url"]), null);
+  });
+});
+
+describe("item eligibility", () => {
+  const settings = { bannedBrands: BANNED, bannedCategoryUrls: [`${SITE}/accessories/nakladki-dlja-kaljana/`] };
+  const watch = { listingUrl: `${SITE}/kaljany/`, includeBrands: null, excludeBrands: null, requireInStock: false, trackNew: true };
+  const item = (fields) => ({ name: "Кальян Hornet Wing", brand: "Hornet", inStock: true, ...fields });
+
+  const cases = [
+    { title: "an ordinary item", item: item({}), watch: {}, expected: [] },
+    { title: "a banned brand", item: item({ brand: "HiTech", name: "Кальян HiTech Square" }), watch: {}, expected: ["banned-brand"] },
+    { title: "a banned brand spelled differently", item: item({ brand: "AMY Deluxe" }), watch: {}, expected: ["banned-brand"] },
+    { title: "a banned brand only in the name", item: item({ brand: null, name: "Кальян Hi Tech Mini" }), watch: {}, expected: ["banned-brand"] },
+    {
+      title: "a banned category listing",
+      item: item({}),
+      watch: { listingUrl: `${SITE}/accessories/nakladki-dlja-kaljana/` },
+      expected: ["banned-category"],
+    },
+    { title: "a brand outside includeBrands", item: item({}), watch: { includeBrands: ["Tiaga", "Yahya"] }, expected: ["brand-not-included"] },
+    { title: "a brand inside includeBrands", item: item({ brand: "TIAGA" }), watch: { includeBrands: "tiaga, yahya" }, expected: [] },
+    {
+      title: "includeBrands falls back to the name without a brand",
+      item: item({ brand: null, name: "Чаша Tiaga Bowl" }),
+      watch: { includeBrands: ["Tiaga"] },
+      expected: [],
+    },
+    { title: "a brand in excludeBrands", item: item({}), watch: { excludeBrands: ["hornet"] }, expected: ["brand-excluded"] },
+    { title: "out of stock when stock is required", item: item({ inStock: false }), watch: { requireInStock: true }, expected: ["out-of-stock"] },
+    { title: "unknown stock when stock is required", item: item({ inStock: null }), watch: { requireInStock: true }, expected: ["out-of-stock"] },
+    { title: "out of stock when stock is not required", item: item({ inStock: false }), watch: {}, expected: [] },
+    { title: "a watch that does not track new items", item: item({}), watch: { trackNew: false }, expected: ["not-tracking-new"] },
+    {
+      title: "several reasons at once",
+      item: item({ brand: "T-HOOKAH", inStock: false }),
+      watch: { requireInStock: true, excludeBrands: ["t hookah"] },
+      expected: ["banned-brand", "brand-excluded", "out-of-stock"],
+    },
+  ];
+
+  for (const { title, item: candidate, watch: overrides, expected } of cases) {
+    test(title, () => {
+      const reasons = ineligibilityReasons(candidate, { watch: { ...watch, ...overrides }, settings });
+      assert.deepEqual(codes(reasons), expected);
+      assert.equal(isEligible(candidate, { watch: { ...watch, ...overrides }, settings }), expected.length === 0);
+    });
+  }
+
+  test("reasons name the matched rule", () => {
+    const [reason] = ineligibilityReasons(item({ brand: "AMY Deluxe" }), { watch, settings });
+    assert.deepEqual(reason, { code: "banned-brand", value: "Amy" });
+  });
+
+  test("missing settings and watch fields allow everything", () => {
+    assert.deepEqual(ineligibilityReasons(item({})), []);
+    assert.deepEqual(ineligibilityReasons(item({}), { watch: {}, settings: { bannedBrands: null } }), []);
+  });
+});

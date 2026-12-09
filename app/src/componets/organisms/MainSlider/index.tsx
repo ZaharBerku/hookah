@@ -41,10 +41,8 @@ const MainSlider = () => {
 
   return (
     <section className="flex gap-10 w-full relative">
-      <div className="relative hidden lg:block max-w-74 w-full">
-        <Menu
-          classes={{ wrapper: "absolute min-w-74 z-20", list: "min-w-74" }}
-        />
+      <div className="relative hidden lg:block w-60 shrink-0">
+        <Menu classes={{ wrapper: "absolute z-20", list: "min-w-60" }} />
       </div>
 
       <div ref={viewportRef} className="hero-slider">

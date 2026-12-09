@@ -3,7 +3,7 @@
 import { Button, Icon } from "@/componets/atoms";
 import { Menu } from "@/componets/molecules";
 import cx from "clsx";
-import { useId, useState } from "react";
+import { useId, useRef, useState } from "react";
 
 import { useMediaQuery } from "@/hooks";
 import { MOBILE_MEDIA } from "@/utils/breakpoints";
@@ -12,6 +12,7 @@ const Catalog = () => {
   const isMobile = useMediaQuery(MOBILE_MEDIA);
   const [open, setOpen] = useState(false);
   const menuId = useId();
+  const buttonRef = useRef<HTMLButtonElement>(null);
 
   const handleToggle = () => {
     setOpen((currentValue) => !currentValue);
@@ -19,6 +20,11 @@ const Catalog = () => {
 
   const handleClose = () => {
     setOpen(false);
+  };
+
+  const handleEscape = () => {
+    setOpen(false);
+    buttonRef.current?.focus();
   };
 
   return (
@@ -29,15 +35,16 @@ const Catalog = () => {
           onClick={handleToggle}
         ></div>
       )}
-      <div className="relative max-w-36 w-full z-20 hidden md:block">
+      <div className="max-w-36 w-full hidden md:block">
         <Button
+          ref={buttonRef}
           onClick={handleToggle}
           type="button"
           aria-expanded={open}
           aria-controls={menuId}
           color="transparent"
           className={
-            "flex gap-2 rounded-md px-4 !bg-catalog text-white hover:!bg-primary-base hover:!border-primary-base"
+            "relative z-20 flex gap-2 rounded-md px-4 !bg-catalog text-white hover:!bg-primary-base hover:!border-primary-base"
           }
         >
           <Icon
@@ -50,9 +57,9 @@ const Catalog = () => {
           <Menu
             closed={!open || isMobile}
             handleClose={handleClose}
+            onEscape={handleEscape}
             classes={{
-              wrapper: "absolute top-full mt-2 min-w-74 max-h-[calc(100dvh-8rem)]",
-              list: "min-w-74"
+              wrapper: "absolute z-20 left-4 top-[calc(100%-0.5rem)]"
             }}
           />
         </div>

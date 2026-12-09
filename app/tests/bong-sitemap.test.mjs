@@ -203,7 +203,8 @@ test("a catalog without bong products keeps the same sitemap", async (t) => {
       "adalya",
       "sunpipe",
       "hookah",
-      "replica"
+      "replica",
+      "embery"
     ].flatMap((brand) => listing(`hookah/${brand}`)),
     // Type listings alternate locales starting with ru.
     ...typeListings.flatMap(([path, date]) => listing(path, date).reverse())

@@ -23,6 +23,18 @@ const walk = (list) =>
   });
 walk(nav);
 
+const MENU_CHILD_LIMIT = 4;
+const menuLinks = new Set();
+for (const category of nav) {
+  menuLinks.add(category.link);
+  for (const type of category.list ?? []) {
+    menuLinks.add(type.link);
+    type.list?.slice(0, MENU_CHILD_LIMIT).forEach(({ link }) => {
+      menuLinks.add(link);
+    });
+  }
+}
+
 const passThrough =
   (tag) =>
   ({ children, ...props }) =>
@@ -36,10 +48,15 @@ const stubs = {
     Button: ({ children, onClick, color, ...props }) =>
       React.createElement("button", props, children)
   },
-  "next-intl": { useTranslations: () => ({ raw: () => nav }) },
+  "next-intl": {
+    useTranslations: () =>
+      Object.assign((key) => (key === "Nav.menuAll" ? "Усі товари" : key), {
+        raw: () => nav
+      })
+  },
   "@/utils/navigation": {
-    Link: ({ href, children, className }) =>
-      React.createElement("a", { href, className }, children)
+    Link: ({ children, ...props }) => React.createElement("a", props, children),
+    usePathname: () => "/uk"
   },
   "@/hooks": { useMediaQuery: () => false }
 };
@@ -49,26 +66,94 @@ stubs["@/componets/molecules"] = { Menu };
 const { Catalog } = load(resolve(src, "componets/molecules/Catalog/index.tsx"));
 
 const hrefs = (html) =>
-  [...html.matchAll(/<a href="([^"]+)"/g)].map((m) => m[1]);
+  [...html.matchAll(/<a [^>]*?href="([^"]+)"/g)].map((m) => m[1]);
 
-test("the menu holds every catalog link and shows only the top level", () => {
+const sorted = (links) => [...new Set(links)].sort();
+
+test("the menu links every category, type and subtype and the first children of each type", () => {
   const html = renderToStaticMarkup(React.createElement(Menu, {}));
   assert.equal(allLinks.length, 192);
-  assert.ok(allLinks.includes("/accessory/chasha/hlyniani/gorilla"));
-  assert.ok(allLinks.includes("/accessory/kolbi/pid-rizbu-ta-klik/hornet"));
-  assert.ok(allLinks.includes("/accessory/shlangi/z-oholodzhuvachem"));
-  for (const brand of ["storm", "hookah", "replica"]) {
-    assert.ok(allLinks.includes(`/hookah/${brand}`));
+  assert.equal(menuLinks.size, 125);
+  assert.deepEqual(sorted(hrefs(html)), sorted(menuLinks));
+  for (const link of [
+    "/accessory/kolbi/pid-ushchilnyuvach",
+    "/accessory/kolbi/pid-rizbu-ta-klik",
+    "/accessory/chasha/hlyniani",
+    "/accessory/chasha/elektronni",
+    "/accessory/chasha/sylikonovi",
+    "/accessory/shlangi/z-oholodzhuvachem",
+    "/accessory/mundshtuki/z-oholodzhuvachem"
+  ]) {
+    assert.ok(hrefs(html).includes(link), link);
   }
-  assert.deepEqual([...hrefs(html)].sort(), [...allLinks].sort());
-  const visibleLists = html.match(/<ul(?![^>]*\bhidden)[^>]*>/g) ?? [];
-  assert.equal(visibleLists.length, 1);
+  for (const brand of ["storm", "hookah", "replica"]) {
+    assert.ok(hrefs(html).includes(`/hookah/${brand}`));
+  }
+  assert.ok(!hrefs(html).includes("/accessory/chasha/hlyniani/gorilla"));
 });
 
-test("the closed catalog keeps its menu in the HTML but hidden", () => {
-  const html = renderToStaticMarkup(React.createElement(Catalog));
-  assert.deepEqual([...hrefs(html)].sort(), [...allLinks].sort());
-  assert.match(html, /<div hidden=""[^>]*><nav/);
+test("subtypes come first, so a short viewport never hides them", () => {
+  const { isSubtypeOf } = load(resolve(src, "utils/catalog/subtypes.ts"));
+  const isSubtype = (child) => {
+    const [, category, typeSlug, slug] = child.link.split("/");
+    return (
+      Boolean(child.list) ||
+      (category === "accessory" && isSubtypeOf(typeSlug, slug)) ||
+      category === "bong"
+    );
+  };
+  for (const locale of ["uk", "ru"]) {
+    const menu = JSON.parse(
+      readFileSync(new URL(`../messages/${locale}.json`, import.meta.url))
+    ).Nav.menu;
+    for (const category of menu) {
+      for (const type of category.list ?? []) {
+        const children = type.list ?? [];
+        const last = children.findLastIndex(isSubtype);
+        assert.ok(last < MENU_CHILD_LIMIT - 1, `${locale} ${type.link}`);
+      }
+    }
+  }
+});
+
+test("every type with children ends with a link to the whole type", () => {
+  const html = renderToStaticMarkup(React.createElement(Menu, {}));
+  for (const category of nav) {
+    for (const type of category.list ?? []) {
+      if (!type.list) continue;
+      const all = new RegExp(
+        `<a href="${type.link}"[^>]*>Усі товари<span class="sr-only">: ${type.name}</span>`
+      );
+      assert.match(html, all, type.link);
+    }
+  }
+});
+
+test("every panel starts hidden and belongs to its category link", () => {
+  const html = renderToStaticMarkup(React.createElement(Menu, {}));
+  const controls = [...html.matchAll(/aria-controls="([^"]+)"/g)].map(
+    (m) => m[1]
+  );
+  assert.equal(controls.length, nav.filter((item) => item.list).length);
+  for (const id of controls) {
+    assert.match(html, new RegExp(`<div id="${id}" hidden=""`));
+  }
+  assert.doesNotMatch(html, /aria-expanded="true"/);
+});
+
+test("the fourth child hides on short screens and the rest stay out", () => {
+  const html = renderToStaticMarkup(React.createElement(Menu, {}));
+  const calaudi = nav
+    .find(({ link }) => link === "/accessory")
+    .list.find(({ link }) => link === "/accessory/kalaudi");
+  const fourth = calaudi.list[MENU_CHILD_LIMIT - 1].link;
+  assert.match(
+    html,
+    new RegExp(
+      `<li class="\\[@media\\(max-height:760px\\)\\]:hidden"><a href="${fourth}"`
+    )
+  );
+  assert.ok(!hrefs(html).includes(calaudi.list[MENU_CHILD_LIMIT].link));
 });
 
 test("the catalog is rendered on mobile too, hidden by its CSS class", () => {
@@ -78,7 +163,7 @@ test("the catalog is rendered on mobile too, hidden by its CSS class", () => {
   );
   const html = renderToStaticMarkup(React.createElement(MobileCatalog));
   assert.match(html, /class="[^"]*\bhidden md:block/);
-  assert.equal(hrefs(html).length, 192);
+  assert.deepEqual(sorted(hrefs(html)), sorted(menuLinks));
   stubs["@/hooks"].useMediaQuery = () => false;
 });
 

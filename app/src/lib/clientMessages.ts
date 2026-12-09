@@ -23,6 +23,7 @@ export const CLIENT_MESSAGE_PATHS = [
   "ModalDeleteProductFromCart",
   "ModalProductAddToCart",
   "Nav.menu",
+  "Nav.menuAll",
   "OrderAmount",
   "Pagination",
   "Product",

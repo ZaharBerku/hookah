@@ -66,7 +66,9 @@
         "running",
         "ok",
         "partial",
-        "failed"
+        "failed",
+        "blocked",
+        "skipped"
       ]
     },
     "lastRunSummary": {

@@ -1,0 +1,244 @@
+"use strict";
+
+const { SUPPLIER_UID } = require("./content-types");
+const { crawlSupplier, withSupplierLock } = require("./crawl");
+const { loadSupplierWorkList } = require("./work-list");
+const {
+  applyChanges,
+  countLinkedProducts,
+  maxChangeShareOf,
+  planChanges,
+  productNames,
+  safetyBlock,
+} = require("./apply");
+const { refreshStorefrontCoalesced } = require("../storefront/refresh");
+
+const MODES = new Set(["report", "apply"]);
+const SKIP_MESSAGES = {
+  "supplier-not-found": "the supplier does not exist",
+  "supplier-disabled": "the supplier is disabled",
+  "already-running": "another run of this supplier is in progress",
+};
+
+const errorMessage = (error) => String(error?.message ?? error);
+
+const supplierSummary = (supplier, documentId) => ({
+  documentId: supplier?.documentId ?? documentId,
+  name: supplier?.name ?? null,
+  adapter: supplier?.adapter ?? null,
+});
+
+const emptyApply = (maxChangeShare = null) => ({
+  linkedProducts: 0,
+  changedProducts: 0,
+  maxChangeShare,
+  blocked: null,
+  written: 0,
+  changes: [],
+  warnings: [],
+  heldBack: [],
+  excluded: [],
+});
+
+const skippedRun = ({ supplier, documentId, mode, requestedMode, startedAt, now, code }) => ({
+  supplier: supplierSummary(supplier, documentId),
+  mode,
+  requestedMode,
+  status: "skipped",
+  reason: { code, message: SKIP_MESSAGES[code] },
+  startedAt: startedAt.toISOString(),
+  finishedAt: now().toISOString(),
+  crawl: null,
+  apply: emptyApply(),
+  refresh: null,
+});
+
+const crawlPart = ({ status, reason, partialRun, missesCounted, bannedListings, watches }) => ({
+  status,
+  reason,
+  partialRun,
+  missesCounted,
+  bannedListings,
+  watches,
+});
+
+const describeChange = (change, names) => {
+  const product = names.get(change.productDocumentId);
+  return {
+    productDocumentId: change.productDocumentId,
+    productName: product?.name ?? null,
+    productPublished: product?.published ?? false,
+    supplierItemDocumentId: change.supplierItemDocumentId,
+    itemName: change.itemName ?? null,
+    itemUrl: change.itemUrl ?? null,
+    field: change.field,
+    from: change.from,
+    to: change.to,
+    reason: change.reason,
+    option: change.option ?? null,
+    status: change.status,
+    ...(change.skipCode ? { skipCode: change.skipCode } : {}),
+  };
+};
+
+const withProductName = (warning, names) => ({
+  ...warning,
+  productName: warning.productDocumentId ? names.get(warning.productDocumentId)?.name ?? null : null,
+});
+
+const evaluate = async ({ strapi, supplier, mode, crawl, refresh }) => {
+  const apply = emptyApply(maxChangeShareOf(supplier));
+  if (crawl.status !== "ok" && crawl.status !== "partial") return { apply, refreshResult: null };
+
+  const workList = await loadSupplierWorkList({ strapi, supplier: supplier.documentId });
+  const okWatches = new Set(crawl.watches.filter((watch) => watch.status === "ok").map((watch) => watch.watch.documentId));
+  const plan = planChanges({ workList, watchDocumentIds: okWatches });
+  apply.heldBack = plan.heldBack;
+  apply.excluded = workList.excluded;
+  apply.linkedProducts = await countLinkedProducts(strapi, supplier.documentId);
+  apply.changedProducts = new Set(plan.changes.map((change) => change.productDocumentId)).size;
+  apply.blocked = safetyBlock({
+    crawl,
+    changedProducts: apply.changedProducts,
+    linkedProducts: apply.linkedProducts,
+    maxChangeShare: apply.maxChangeShare,
+  });
+  for (const change of plan.changes) change.status = "planned";
+
+  let skipWarnings = [];
+  let refreshResult = null;
+  let applyError = null;
+  if (mode === "apply" && !apply.blocked && plan.changes.length > 0) {
+    try {
+      const outcome = await applyChanges(strapi, plan);
+      skipWarnings = outcome.warnings;
+    } catch (error) {
+      applyError = { code: "apply-error", message: errorMessage(error) };
+    }
+    apply.written = new Set(plan.changes.filter((change) => change.status === "applied").map((change) => change.productDocumentId)).size;
+    if (apply.written > 0) refreshResult = await refresh(strapi, { reason: "a supplier watch run" });
+  }
+
+  const names = await productNames(strapi, [
+    ...plan.changes.map((change) => change.productDocumentId),
+    ...plan.warnings.map((warning) => warning.productDocumentId),
+  ]);
+  apply.changes = plan.changes.map((change) => describeChange(change, names));
+  apply.warnings = [...plan.warnings, ...skipWarnings].map((warning) => withProductName(warning, names));
+  return { apply, refreshResult, applyError };
+};
+
+const compactSummary = (result) => ({
+  startedAt: result.startedAt,
+  finishedAt: result.finishedAt,
+  mode: result.mode,
+  status: result.status,
+  reason: result.reason?.code ?? null,
+  crawlStatus: result.crawl?.status ?? null,
+  missesCounted: result.crawl?.missesCounted ?? false,
+  watches: (result.crawl?.watches ?? []).map((watch) => ({
+    documentId: watch.watch.documentId,
+    title: watch.watch.title,
+    status: watch.status,
+    reason: watch.reason?.code ?? null,
+    listed: watch.counts.listed,
+    new: watch.newItems.length,
+    gone: watch.goneItems.length,
+    errors: watch.errors.length,
+  })),
+  linkedProducts: result.apply.linkedProducts,
+  changedProducts: result.apply.changedProducts,
+  written: result.apply.written,
+  priceChanges: result.apply.changes.filter((change) => change.field === "price").length,
+  stockChanges: result.apply.changes.filter((change) => change.field === "numberOf").length,
+  skippedChanges: result.apply.changes.filter((change) => change.status === "skipped").length,
+  warnings: result.apply.warnings.length,
+  blocked: result.apply.blocked?.code ?? null,
+  refreshed: result.refresh ? result.refresh.ok === true : null,
+});
+
+const saveSummary = async (strapi, supplier, result) => {
+  try {
+    await strapi.db.query(SUPPLIER_UID).update({
+      where: { id: supplier.id },
+      data: { lastRunSummary: compactSummary(result) },
+    });
+  } catch (error) {
+    strapi.log.error(`Supplier watch: the run summary of ${supplier.documentId} was not saved: ${errorMessage(error)}`);
+  }
+};
+
+/**
+ * Crawls one supplier and, in `apply` mode, writes the price and stock changes of its linked products,
+ * all under the supplier's run lock. `mode` can only lower the supplier's own mode to `report`.
+ */
+const runSupplier = async ({
+  strapi,
+  supplier: supplierRef,
+  mode: requestedMode = null,
+  watchDocumentIds = null,
+  now = () => new Date(),
+  deps = {},
+}) => {
+  if (requestedMode !== null && !MODES.has(requestedMode)) throw new Error(`Unknown supplier watch mode "${requestedMode}"`);
+  const documentId = typeof supplierRef === "string" ? supplierRef : supplierRef?.documentId;
+  if (!documentId) throw new Error("runSupplier needs a supplier documentId");
+  const refresh = deps.refresh ?? refreshStorefrontCoalesced;
+  const startedAt = now();
+
+  const supplier = await strapi.documents(SUPPLIER_UID).findOne({ documentId });
+  const mode = supplier?.mode === "apply" && requestedMode !== "report" ? "apply" : "report";
+  const skip = (code) => skippedRun({ supplier, documentId, mode, requestedMode, startedAt, now, code });
+  if (!supplier) return skip("supplier-not-found");
+  if (supplier.enabled !== true) return skip("supplier-disabled");
+
+  const outcome = await withSupplierLock({ strapi, supplier, startedAt }, async () => {
+    const result = {
+      supplier: supplierSummary(supplier, documentId),
+      mode,
+      requestedMode,
+      status: "failed",
+      reason: null,
+      startedAt: startedAt.toISOString(),
+      finishedAt: null,
+      crawl: null,
+      apply: emptyApply(maxChangeShareOf(supplier)),
+      refresh: null,
+    };
+    try {
+      const crawl = await crawlSupplier({
+        strapi,
+        supplier: documentId,
+        watchDocumentIds,
+        fetchText: deps.fetchText ?? null,
+        adapter: deps.adapter ?? null,
+        now,
+        lock: false,
+        ...(deps.crawlOptions ?? {}),
+      });
+      result.crawl = crawlPart(crawl);
+      result.status = crawl.status;
+      result.reason = crawl.reason;
+      const { apply, refreshResult, applyError } = await evaluate({ strapi, supplier, mode, crawl, refresh });
+      result.apply = apply;
+      result.refresh = refreshResult;
+      if (applyError) {
+        result.status = "failed";
+        result.reason = applyError;
+      } else if (apply.blocked && (crawl.status === "ok" || crawl.status === "partial")) {
+        result.status = "blocked";
+        result.reason = { code: apply.blocked.code, message: apply.blocked.message };
+      }
+    } catch (error) {
+      result.status = "failed";
+      result.reason = { code: "unexpected-error", message: errorMessage(error) };
+      strapi.log.error(`Supplier watch run of ${documentId} failed: ${result.reason.message}`);
+    }
+    result.finishedAt = now().toISOString();
+    await saveSummary(strapi, supplier, result);
+    return result;
+  });
+  return outcome.locked ? outcome.value : skip("already-running");
+};
+
+module.exports = { MODES, compactSummary, runSupplier };

@@ -14,7 +14,7 @@ const ID_CHUNK = 500;
 const DATA_FIELDS = ["url", "name", "brand", "model", "price", "inStock", "options"];
 const KEPT_WHEN_MISSING = ["brand", "model", "price"];
 const RESTORABLE_STATES = new Set(["new", "linked", "drafted", "ignored"]);
-const FINISHED_STATUSES = new Set(["ok", "partial", "failed"]);
+const FINISHED_STATUSES = new Set(["ok", "partial", "failed", "blocked", "skipped"]);
 
 const runningSuppliers = new Set();
 

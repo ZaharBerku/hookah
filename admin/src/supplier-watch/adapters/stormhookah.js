@@ -251,6 +251,7 @@ const parseProduct = (html, pageUrl) => {
 module.exports = {
   name: NAME,
   baseUrl: BASE_URL,
+  hasOptions: false,
   normalizeUrl,
   parseListing,
   parseProduct,

@@ -58,7 +58,7 @@ Feel free to check out the [Strapi GitHub repository](https://github.com/strapi/
 
 ## Supplier watch
 
-Strapi keeps the catalog in line with supplier sites (Kalyanchik first). For every supplier it walks the
+Strapi keeps the catalog in line with supplier sites (Kalyanchik and Storm Hookah). For every supplier it walks the
 listing pages of its watches, records each supplier product as a `supplier-item`, and for products linked to
 items writes the price (RRP) and stock (in stock at any linked supplier → 10 when ours is 0, out of stock or
 gone at every linked supplier → 0; colour variants follow each supplier's colours in stock). One product may
@@ -191,12 +191,12 @@ admin or through MCP (`list_supplier`, `update_supplier-item`, `list_supplier-li
 - A watch whose listing has less than half of `lastListedCount` fails with `listing-shrank`. When two
   runs in a row fail that way with the same count, the third run with that count accepts it as the new
   baseline. To accept a shrink at once, clear `lastListedCount` of the watch in the admin (empty means no
-  baseline). An empty listing that the adapter accepts counts as a shrink to 0. The Kalyanchik adapter
-  refuses a listing page without product cards, because it cannot tell an empty category from a broken
+  baseline). An empty listing that the adapter accepts counts as a shrink to 0. Both adapters refuse a
+  listing page without product cards, because they cannot tell an empty category from a broken
   page; such a watch fails with `listing-error` until the category has products again or the watch is
   disabled.
 - Banned category URLs are shared by all suppliers. A URL on another host is skipped; one on the host of
-  a watch that the adapter refuses (for Kalyanchik, a `/uk/` URL) fails the watches it lies under, or every
+  a watch that the adapter refuses (for Kalyanchik, a `/uk/` URL; for Storm Hookah, a `/ru` URL) fails the watches it lies under, or every
   watch of the run when that cannot be told, until the URL is fixed in the settings.
 - After each run a plain-text report goes to the Telegram chat in the settings. Without a token or chat the
   report is skipped and logged; the run still counts. The MCP tool returns the run result with every list
@@ -305,3 +305,36 @@ price, stock, colours), is registered in `adapters/index.js`,
 and its name is added to the `adapter` enum of the `supplier` schema. An adapter name this build does
 not register is treated as having colour options, so its colour links leave the stock alone. Test it on
 saved pages in `tests/fixtures/supplier-watch/`, never on the live site.
+
+### Storm Hookah adapter
+
+`adapter: stormhookah` reads the Ukrainian version of https://www.stormhookah.com.ua (an OpenCart shop).
+
+- URLs: `stormhookah.com.ua` and `http` links become `https://www.stormhookah.com.ua/...`; `utm_*` and
+  `page=1` are dropped. The site has no `/ru/` prefix: the Russian version uses its own slugs on the same
+  paths (`/kaliany` against `/kaliany-uk`) and `<html lang="ru">`. The adapter refuses `/ru` URLs and every
+  page whose language is not `uk`, so a watch on a Russian URL fails with `listing-error`.
+- Listing: cards are `.product-layout` blocks, 24 per page; the next page comes from `<link rel="next">`
+  (`?page=N`), and the sort, order and limit parameters of the watch URL are carried over to it because the site's link drops them. Each card gives the OpenCart product id (`data-pid`), link, name and retail price. Stock is
+  the cart button label: `До кошика` means in stock; `Немає в наявності` means out of stock (the site
+  shows only these two today; `Очікується`, `Передзамовлення` and `Під замовлення` are also read as out of stock); any other label fails the listing with a parse error. A page past the
+  end has no cards and fails like Kalyanchik's.
+- Product page: everything comes from the JSON-LD `Product`: `productID` is the id, `sku` the article
+  (stored as `model`), `brand.name` the brand, `offers.price` the retail price (the price for "Роздрібний
+  покупець"; the HORECA price is ignored), which must be in `UAH`. The name is the last breadcrumb, the same
+  short name the listing card shows (the `Product` name is a longer SEO title), so known cards do not need
+  their product page on every run. Images are the gallery links.
+- Availability (`offers.availability`, with or without the `https://schema.org/` prefix): `InStock` and
+  `LimitedAvailability` → in stock; `OutOfStock`, `SoldOut`, `Discontinued`, `PreOrder`, `PreSale`,
+  `BackOrder` and `MadeToOrder` → out of stock, because none of them can be shipped now. Any other value,
+  or none, is a parse error for that product.
+- Colours: the shop lists each colour as its own product with its own id, so `options` is always empty. A
+  product page with OpenCart options (`option[...]` fields) is a parse error, so a change on the site shows
+  up in the report instead of hiding colours. The adapter exports `hasOptions: false`, so links to Storm
+  items carry no colour.
+
+To add it in the admin: create a `supplier` with name `Storm Hookah`, `baseUrl`
+`https://www.stormhookah.com.ua/`, `adapter: stormhookah`, `enabled: true` and `mode: report`; then a
+`supplier-watch` for it with `listingUrl` `https://www.stormhookah.com.ua/kaliany-uk` (about 15 pages; it also
+holds a few mouthpieces, mats and shafts, which arrive as supplier items too) or a brand inside it such as `https://www.stormhookah.com.ua/kaliany-uk/kaliany-storm-uk`. Then
+follow "First run" above.

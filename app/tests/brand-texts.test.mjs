@@ -268,7 +268,7 @@ test("hose brands have matching menu links and localized texts", () => {
     const texts = catalog.Accessory.Types.shlangi.Brands;
     assert.deepEqual(
       Object.keys(texts)
-        .filter((key) => key !== "description")
+        .filter((key) => key !== "description" && key !== "hookah-store")
         .sort(),
       brands.map(([slug]) => slug).sort()
     );

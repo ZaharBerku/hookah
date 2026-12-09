@@ -3,229 +3,510 @@ import { createRequire } from "node:module";
 import { describe, test } from "node:test";
 
 const require = createRequire(import.meta.url);
-const { RESTOCK_QUANTITY, diffSupplierItem, diffSupplierItemWithWarnings } = require("../src/supplier-watch/diff.js");
+const { RESTOCK_QUANTITY, diffProduct, rankLinks } = require("../src/supplier-watch/diff.js");
+const { classifyLink, freshnessWindowMs, otherSupplierStaleReason } = require("../src/supplier-watch/freshness.js");
+const { planChanges } = require("../src/supplier-watch/apply.js");
+const { ADAPTER_NAMES, adapterHasOptions, getAdapter } = require("../src/supplier-watch/adapters/index.js");
 
 const supplierItem = (fields = {}) => ({
+  id: 1,
   documentId: "item-1",
+  name: "Wing",
+  url: "https://supplier.test/1/",
   price: 1500,
   inStock: true,
   options: [],
   state: "linked",
   ...fields,
 });
-const product = (fields = {}) => ({ documentId: "product-1", price: 1500, numberOf: 10, supplierOption: null, ...fields });
+const row = (fields = {}) => ({ price: 1500, numberOf: 10, ...fields });
+const link = (item, option = null, fields = {}) => ({ item, option, supplier: null, fresh: true, own: true, staleReason: null, ...fields });
+const brief = ({ productDocumentId, supplierItemDocumentId, field, from, to, reason, option }) => ({
+  productDocumentId,
+  supplierItemDocumentId,
+  field,
+  from,
+  to,
+  reason,
+  option,
+});
 const change = (fields) => ({ productDocumentId: "product-1", supplierItemDocumentId: "item-1", option: null, ...fields });
+const diffOne = (item, rows, option = null) => diffProduct({ documentId: "product-1", rows }, [link(item, option)]);
+const changesOf = (item, rows, option) => diffOne(item, rows, option).changes.map(brief);
 const COLOURS = [
   { name: "Червоний", id: "8081" },
   { name: "Чорний", id: "8032" },
 ];
 
-describe("diffSupplierItem", () => {
+describe("diffProduct with one link", () => {
   const cases = [
-    { title: "nothing differs", item: supplierItem(), products: [product()], expected: [] },
+    { title: "nothing differs", item: supplierItem(), rows: [row()], expected: [] },
     {
       title: "the supplier price changed",
       item: supplierItem({ price: 1650 }),
-      products: [product()],
+      rows: [row()],
       expected: [change({ field: "price", from: 1500, to: 1650, reason: "price-changed" })],
     },
-    {
-      title: "decimal prices read as strings compare by value",
-      item: supplierItem({ price: "1500.00" }),
-      products: [product({ price: "1500" })],
-      expected: [],
-    },
+    { title: "decimal prices read as strings compare by value", item: supplierItem({ price: "1500.00" }), rows: [row({ price: "1500" })], expected: [] },
     {
       title: "our product has no price yet",
       item: supplierItem(),
-      products: [product({ price: null })],
+      rows: [row({ price: null })],
       expected: [change({ field: "price", from: null, to: 1500, reason: "price-changed" })],
     },
-    { title: "the supplier price is unknown", item: supplierItem({ price: null }), products: [product({ price: 999 })], expected: [] },
-    { title: "a zero supplier price is not a price", item: supplierItem({ price: 0 }), products: [product({ price: 999 })], expected: [] },
-    { title: "a zero supplier price read as a string", item: supplierItem({ price: "0.00" }), products: [product()], expected: [] },
-    { title: "a negative supplier price", item: supplierItem({ price: -5 }), products: [product()], expected: [] },
-    { title: "a missing supplier price", item: supplierItem({ price: undefined }), products: [product({ price: null })], expected: [] },
-    { title: "a non-numeric supplier price", item: supplierItem({ price: "n/a" }), products: [product()], expected: [] },
+    { title: "the supplier price is unknown", item: supplierItem({ price: null }), rows: [row({ price: 999 })], expected: [] },
+    { title: "a zero supplier price is not a price", item: supplierItem({ price: 0 }), rows: [row({ price: 999 })], expected: [] },
+    { title: "a zero supplier price read as a string", item: supplierItem({ price: "0.00" }), rows: [row()], expected: [] },
+    { title: "a negative supplier price", item: supplierItem({ price: -5 }), rows: [row()], expected: [] },
+    { title: "a non-numeric supplier price", item: supplierItem({ price: "n/a" }), rows: [row()], expected: [] },
     {
       title: "in stock to out of stock",
       item: supplierItem({ inStock: false }),
-      products: [product({ numberOf: 5 })],
+      rows: [row({ numberOf: 5 })],
       expected: [change({ field: "numberOf", from: 5, to: 0, reason: "supplier-out-of-stock" })],
     },
-    { title: "out of stock and ours is already 0", item: supplierItem({ inStock: false }), products: [product({ numberOf: 0 })], expected: [] },
+    { title: "out of stock and ours is already 0", item: supplierItem({ inStock: false }), rows: [row({ numberOf: 0 })], expected: [] },
     {
       title: "back in stock and ours is 0",
       item: supplierItem(),
-      products: [product({ numberOf: 0 })],
+      rows: [row({ numberOf: 0 })],
       expected: [change({ field: "numberOf", from: 0, to: RESTOCK_QUANTITY, reason: "supplier-in-stock" })],
     },
-    { title: "back in stock and ours is 5", item: supplierItem(), products: [product({ numberOf: 5 })], expected: [] },
-    { title: "stock unknown leaves ours alone", item: supplierItem({ inStock: null }), products: [product({ numberOf: 0 })], expected: [] },
+    { title: "back in stock and ours is 5", item: supplierItem(), rows: [row({ numberOf: 5 })], expected: [] },
     {
-      title: "price and stock change together",
+      title: "stock unknown leaves ours alone while the price follows the item",
+      item: supplierItem({ inStock: null, price: 1700 }),
+      rows: [row({ numberOf: 0 })],
+      expected: [change({ field: "price", from: 1500, to: 1700, reason: "price-changed" })],
+    },
+    {
+      title: "an out-of-stock item zeroes the stock and still sets the price",
       item: supplierItem({ price: 1400, inStock: false }),
-      products: [product({ numberOf: 3 })],
+      rows: [row({ numberOf: 3 })],
       expected: [
         change({ field: "price", from: 1500, to: 1400, reason: "price-changed" }),
         change({ field: "numberOf", from: 3, to: 0, reason: "supplier-out-of-stock" }),
       ],
     },
     {
+      title: "an out-of-stock item with our stock at 0 changes only the price",
+      item: supplierItem({ price: 1400, inStock: false }),
+      rows: [row({ numberOf: 0 })],
+      expected: [change({ field: "price", from: 1500, to: 1400, reason: "price-changed" })],
+    },
+    {
+      title: "price and restock change together",
+      item: supplierItem({ price: 1400 }),
+      rows: [row({ numberOf: 0 })],
+      expected: [
+        change({ field: "price", from: 1500, to: 1400, reason: "price-changed" }),
+        change({ field: "numberOf", from: 0, to: RESTOCK_QUANTITY, reason: "supplier-in-stock" }),
+      ],
+    },
+    {
+      title: "a gone item zeroes the stock and leaves the price",
+      item: supplierItem({ state: "gone", price: 2000 }),
+      rows: [row({ numberOf: 7 })],
+      expected: [change({ field: "numberOf", from: 7, to: 0, reason: "supplier-gone" })],
+    },
+    { title: "a gone item with our stock at 0 needs nothing", item: supplierItem({ state: "gone" }), rows: [row({ numberOf: 0 })], expected: [] },
+  ];
+
+  for (const { title, item, rows, expected } of cases) {
+    test(title, () => {
+      assert.deepEqual(changesOf(item, rows), expected);
+    });
+  }
+
+  const colourCases = [
+    {
       title: "a colour disappeared from the options",
       item: supplierItem({ options: [COLOURS[1]] }),
-      products: [product({ supplierOption: "Червоний", numberOf: 4 })],
+      option: "Червоний",
+      rows: [row({ numberOf: 4 })],
       expected: [change({ field: "numberOf", from: 4, to: 0, reason: "option-not-listed", option: "Червоний" })],
     },
     {
       title: "a colour came back while ours is 0",
       item: supplierItem({ options: COLOURS }),
-      products: [product({ supplierOption: " червоний ", numberOf: 0 })],
+      option: "червоний",
+      rows: [row({ numberOf: 0 })],
       expected: [change({ field: "numberOf", from: 0, to: RESTOCK_QUANTITY, reason: "option-in-stock", option: "червоний" })],
     },
-    {
-      title: "a listed colour with stock is left alone",
-      item: supplierItem({ options: COLOURS }),
-      products: [product({ supplierOption: "Чорний", numberOf: 2 })],
-      expected: [],
-    },
+    { title: "a listed colour with stock is left alone", item: supplierItem({ options: COLOURS }), option: "Чорний", rows: [row({ numberOf: 2 })], expected: [] },
     {
       title: "the item is out of stock even if a colour was listed",
       item: supplierItem({ inStock: false, options: COLOURS }),
-      products: [product({ supplierOption: "Чорний", numberOf: 2 })],
+      option: "Чорний",
+      rows: [row({ numberOf: 2 })],
       expected: [change({ field: "numberOf", from: 2, to: 0, reason: "supplier-out-of-stock", option: "Чорний" })],
     },
     {
-      title: "a product without supplierOption follows the item stock",
+      title: "a product without a colour follows the item stock",
       item: supplierItem({ options: [COLOURS[1]] }),
-      products: [product({ supplierOption: "", numberOf: 0 })],
+      option: null,
+      rows: [row({ numberOf: 0 })],
       expected: [change({ field: "numberOf", from: 0, to: RESTOCK_QUANTITY, reason: "supplier-in-stock" })],
     },
     {
-      title: "a gone item zeroes the stock and leaves the price",
-      item: supplierItem({ state: "gone", price: 2000 }),
-      products: [product({ numberOf: 7 })],
-      expected: [change({ field: "numberOf", from: 7, to: 0, reason: "supplier-gone" })],
+      title: "a sold-out colour still follows the model price",
+      item: supplierItem({ price: 1600, options: [COLOURS[0]] }),
+      option: "Рожевий",
+      rows: [row({ numberOf: 0 })],
+      expected: [change({ field: "price", from: 1500, to: 1600, reason: "price-changed" })],
     },
-    { title: "a gone item with our stock at 0 needs nothing", item: supplierItem({ state: "gone" }), products: [product({ numberOf: 0 })], expected: [] },
-    { title: "no linked products", item: supplierItem({ price: 1 }), products: [], expected: [] },
   ];
 
-  for (const { title, item, products, expected } of cases) {
+  for (const { title, item, option, rows, expected } of colourCases) {
     test(title, () => {
-      assert.deepEqual(diffSupplierItem(item, products), expected);
+      assert.deepEqual(changesOf(item, rows, option), expected);
     });
   }
 
-  test("colour variants of one item get their own stock", () => {
-    const changes = diffSupplierItem(supplierItem({ price: 1600, options: [COLOURS[0]] }), [
-      product({ documentId: "red", supplierOption: "Червоний", numberOf: 0 }),
-      product({ documentId: "black", supplierOption: "Чорний", numberOf: 3 }),
-      product({ documentId: "pink", supplierOption: "Рожевий", numberOf: 0 }),
-    ]);
-    assert.deepEqual(
-      changes.map(({ productDocumentId, field, to, reason }) => [productDocumentId, field, to, reason]),
-      [
-        ["red", "price", 1600, "price-changed"],
-        ["red", "numberOf", RESTOCK_QUANTITY, "option-in-stock"],
-        ["black", "price", 1600, "price-changed"],
-        ["black", "numberOf", 0, "option-not-listed"],
-        ["pink", "price", 1600, "price-changed"],
-      ]
-    );
-  });
-
   test("locale and draft rows of one product give one change per field", () => {
-    const rows = [
-      product({ numberOf: 0, price: 1500 }),
-      product({ numberOf: 0, price: 1500 }),
-      product({ numberOf: 0, price: 1450 }),
-      product({ numberOf: 0, price: 1500, supplierOption: null }),
-    ];
-    assert.deepEqual(diffSupplierItem(supplierItem(), rows), [
+    const rows = [row({ numberOf: 0 }), row({ numberOf: 0 }), row({ numberOf: 0, price: 1450 }), row({ numberOf: 0 })];
+    assert.deepEqual(changesOf(supplierItem(), rows), [
       change({ field: "price", from: 1450, to: 1500, reason: "price-changed" }),
       change({ field: "numberOf", from: 0, to: RESTOCK_QUANTITY, reason: "supplier-in-stock" }),
     ]);
   });
 
   test("rows that disagree on stock are zeroed when the supplier is out, and left with a warning when it is in", () => {
-    const rows = [product({ numberOf: 5 }), product({ numberOf: 0 })];
-    assert.deepEqual(diffSupplierItem(supplierItem({ inStock: false }), rows), [
-      change({ field: "numberOf", from: 5, to: 0, reason: "supplier-out-of-stock" }),
-    ]);
-    assert.deepEqual(diffSupplierItem(supplierItem({ state: "gone" }), [product({ numberOf: 0 }), product({ numberOf: 2 })]), [
+    const rows = [row({ numberOf: 5 }), row({ numberOf: 0 })];
+    assert.deepEqual(changesOf(supplierItem({ inStock: false }), rows), [change({ field: "numberOf", from: 5, to: 0, reason: "supplier-out-of-stock" })]);
+    assert.deepEqual(changesOf(supplierItem({ state: "gone" }), [row({ numberOf: 0 }), row({ numberOf: 2 })]), [
       change({ field: "numberOf", from: 2, to: 0, reason: "supplier-gone" }),
     ]);
-    const inStock = diffSupplierItemWithWarnings(supplierItem(), rows);
+    const inStock = diffOne(supplierItem(), rows);
     assert.deepEqual(inStock.changes, [], "a restock needs every row at 0");
     assert.deepEqual(inStock.warnings.map((warning) => warning.code), ["stock-rows-differ"]);
-    assert.deepEqual(diffSupplierItem(supplierItem(), [product({ numberOf: 0 }), product({ numberOf: 0 })]), [
-      change({ field: "numberOf", from: 0, to: RESTOCK_QUANTITY, reason: "supplier-in-stock" }),
-    ]);
   });
 
   test("option names compare in Unicode normal form", () => {
     const decomposed = "Сірий".normalize("NFD");
     assert.notEqual(decomposed, "Сірий");
-    assert.deepEqual(
-      diffSupplierItem(supplierItem({ options: [{ name: decomposed, id: "1" }] }), [product({ supplierOption: "Сірий", numberOf: 0 })]),
-      [change({ field: "numberOf", from: 0, to: RESTOCK_QUANTITY, reason: "option-in-stock", option: "Сірий" })]
-    );
-    assert.deepEqual(
-      diffSupplierItem(supplierItem({ options: [{ name: "Сірий", id: "1" }] }), [product({ supplierOption: decomposed, numberOf: 3 })]),
-      []
-    );
+    assert.deepEqual(changesOf(supplierItem({ options: [{ name: decomposed, id: "1" }] }), [row({ numberOf: 0 })], "Сірий"), [
+      change({ field: "numberOf", from: 0, to: RESTOCK_QUANTITY, reason: "option-in-stock", option: "Сірий" }),
+    ]);
+    assert.deepEqual(changesOf(supplierItem({ options: [{ name: "Сірий", id: "1" }] }), [row({ numberOf: 3 })], decomposed), []);
   });
 
   for (const options of [[], null, undefined]) {
-    test(`a product with supplierOption keeps its stock and gets a warning when the item options are ${JSON.stringify(options)}`, () => {
-      const item = supplierItem({ price: 1600, options });
-      const products = [
-        product({ documentId: "red", supplierOption: "Червоний", numberOf: 4 }),
-        product({ documentId: "plain", supplierOption: null, numberOf: 0 }),
-      ];
-      const result = diffSupplierItemWithWarnings(item, products);
+    test(`a colour keeps its stock, follows the item price and gets a warning when the item options are ${JSON.stringify(options)}`, () => {
+      const result = diffOne(supplierItem({ price: 1600, options }), [row({ numberOf: 4 })], "Червоний");
+      assert.deepEqual(result.changes.map(brief), [change({ field: "price", from: 1500, to: 1600, reason: "price-changed" })]);
       assert.deepEqual(
-        result.changes.map(({ productDocumentId, field, to, reason }) => [productDocumentId, field, to, reason]),
+        result.warnings.map(({ code, option, message, supplierItemDocumentId }) => ({ code, option, message, supplierItemDocumentId })),
         [
-          ["red", "price", 1600, "price-changed"],
-          ["plain", "price", 1600, "price-changed"],
-          ["plain", "numberOf", RESTOCK_QUANTITY, "supplier-in-stock"],
+          {
+            code: "options-missing",
+            option: "Червоний",
+            message: "the supplier item lists no options, so the stock of this option is left unchanged",
+            supplierItemDocumentId: "item-1",
+          },
         ]
       );
-      assert.deepEqual(result.warnings, [
-        {
-          productDocumentId: "red",
-          supplierItemDocumentId: "item-1",
-          code: "options-missing",
-          option: "Червоний",
-          message: "the supplier item lists no options, so the stock of this option is left unchanged",
-        },
-      ]);
-      assert.deepEqual(diffSupplierItem(item, products), result.changes);
     });
   }
 
-  test("an item out of stock zeroes an option product even without options, and a gone item too", () => {
+  test("an item out of stock zeroes a colour even without options, and a gone item too", () => {
     for (const fields of [{ inStock: false }, { state: "gone" }]) {
-      const result = diffSupplierItemWithWarnings(supplierItem({ options: [], ...fields }), [
-        product({ supplierOption: "Червоний", numberOf: 2 }),
-      ]);
+      const result = diffOne(supplierItem({ options: [], ...fields }), [row({ numberOf: 2 })], "Червоний");
       assert.equal(result.changes.length, 1);
       assert.equal(result.changes[0].to, 0);
       assert.deepEqual(result.warnings, []);
     }
   });
 
-  test("without warnings the result has an empty list", () => {
-    assert.deepEqual(diffSupplierItemWithWarnings(supplierItem(), [product()]), { changes: [], warnings: [] });
+  test("a stale own link changes nothing and warns about nothing, the run lists the item instead", () => {
+    const result = diffProduct({ documentId: "p", rows: [row({ numberOf: 3, price: 1 })] }, [link(supplierItem({ inStock: false }), null, { fresh: false, staleReason: "page-error" })]);
+    assert.deepEqual(result, { changes: [], warnings: [] });
+  });
+
+  test("a change names its link, item and source", () => {
+    const [price] = diffOne(supplierItem({ price: 1600 }), [row()]).changes;
+    assert.deepEqual(price, {
+      productDocumentId: "product-1",
+      supplierItemDocumentId: "item-1",
+      itemName: "Wing",
+      itemUrl: "https://supplier.test/1/",
+      option: null,
+      linkCount: 1,
+      field: "price",
+      from: 1500,
+      to: 1600,
+      reason: "price-changed",
+      sources: [
+        {
+          supplierDocumentId: null,
+          supplierName: null,
+          supplierItemDocumentId: "item-1",
+          itemName: "Wing",
+          itemUrl: "https://supplier.test/1/",
+          option: null,
+          verdict: "in",
+          reason: "supplier-in-stock",
+        },
+      ],
+    });
+  });
+
+  test("no links, no changes", () => {
+    assert.deepEqual(diffProduct({ documentId: "p", rows: [row({ numberOf: 0 })] }, []), { changes: [], warnings: [] });
   });
 
   test("does not change its inputs", () => {
     const item = supplierItem({ price: 1700, options: COLOURS });
-    const products = [product({ supplierOption: "Чорний", numberOf: 0 })];
-    const snapshot = JSON.stringify([item, products]);
-    diffSupplierItem(item, products);
-    assert.equal(JSON.stringify([item, products]), snapshot);
+    const links = [link(item, "Чорний")];
+    const rows = [row({ numberOf: 0 })];
+    const snapshot = JSON.stringify([links, rows]);
+    diffProduct({ documentId: "p", rows }, links);
+    assert.equal(JSON.stringify([links, rows]), snapshot);
+  });
+});
+
+describe("diffProduct across suppliers", () => {
+  const kalyanchik = { id: 1, documentId: "kal", name: "Kalyanchik", priority: 1 };
+  const storm = { id: 2, documentId: "storm", name: "Storm Hookah", priority: 2 };
+  const itemA = (fields = {}) => supplierItem({ id: 11, documentId: "a", name: "Aroma at Kalyanchik", price: 2000, ...fields });
+  const itemB = (fields = {}) => supplierItem({ id: 21, documentId: "b", name: "Aroma at Storm", price: 2100, ...fields });
+  const linkA = (fields = {}, extra = {}) => link(itemA(fields), extra.option ?? null, { supplier: kalyanchik, own: true, ...extra });
+  const linkB = (fields = {}, extra = {}) => link(itemB(fields), extra.option ?? null, { supplier: storm, own: false, ...extra });
+  const diff = (rows, links) => diffProduct({ documentId: "p", rows }, links);
+  const fields = (result) => result.changes.map((entry) => [entry.field, entry.from, entry.to, entry.reason, entry.sources.map((source) => source.supplierName)]);
+
+  test("A in stock and B out of stock keeps or restores 10", () => {
+    assert.deepEqual(fields(diff([row({ numberOf: 0, price: 2000 })], [linkA(), linkB({ inStock: false })])), [
+      ["numberOf", 0, 10, "supplier-in-stock", ["Kalyanchik"]],
+    ]);
+    assert.deepEqual(fields(diff([row({ numberOf: 0, price: 2100 })], [linkA({ inStock: false }), linkB()])), [
+      ["numberOf", 0, 10, "supplier-in-stock", ["Storm Hookah"]],
+    ]);
+    assert.deepEqual(diff([row({ numberOf: 10, price: 2000 })], [linkA(), linkB({ inStock: false })]).changes, []);
+  });
+
+  test("A out and B out, both fresh, zeroes the stock and names both", () => {
+    const result = diff([row({ numberOf: 10, price: 2000 })], [linkA({ inStock: false }), linkB({ state: "gone" })]);
+    assert.deepEqual(fields(result), [["numberOf", 10, 0, "all-suppliers-out", ["Kalyanchik", "Storm Hookah"]]]);
+    assert.deepEqual(result.changes[0].sources.map((source) => source.reason), ["supplier-out-of-stock", "supplier-gone"]);
+    assert.equal(result.changes[0].supplierItemDocumentId, "a", "the own item stands for the change");
+    assert.deepEqual(result.warnings, []);
+  });
+
+  test("A out and B stale leaves the stock and warns about B", () => {
+    const result = diff([row({ numberOf: 10, price: 2000 })], [linkA({ inStock: false }), linkB({}, { fresh: false, staleReason: "no-successful-full-run" })]);
+    assert.deepEqual(result.changes, []);
+    assert.deepEqual(
+      result.warnings.map((warning) => [warning.code, warning.held, warning.staleSources.map((source) => [source.supplierName, source.reason])]),
+      [["other-supplier-stale", { stock: true, price: false }, [["Storm Hookah", "no-successful-full-run"]]]]
+    );
+    assert.deepEqual(diff([row({ numberOf: 0, price: 2000 })], [linkA({ inStock: false }), linkB({}, { fresh: false })]), { changes: [], warnings: [] }, "nothing to zero, nothing to say");
+  });
+
+  test("A out and B with unknown stock leaves the stock without a stale warning", () => {
+    assert.deepEqual(diff([row({ numberOf: 10, price: 2000 })], [linkA({ inStock: false }), linkB({ inStock: null })]), { changes: [], warnings: [] });
+  });
+
+  test("a stale link never blocks a restock from a fresh one", () => {
+    assert.deepEqual(fields(diff([row({ numberOf: 0, price: 2100 })], [linkA({}, { fresh: false, staleReason: "page-error" }), linkB()])), [
+      ["numberOf", 0, 10, "supplier-in-stock", ["Storm Hookah"]],
+    ]);
+  });
+
+  test("colours are matched per link with that supplier's colour name", () => {
+    const red = (supplierOptions) => [
+      linkA({ options: [{ name: "Червоний" }] }, { option: supplierOptions[0] }),
+      linkB({ options: [{ name: "Red" }] }, { option: supplierOptions[1] }),
+    ];
+    assert.deepEqual(diff([row({ numberOf: 10, price: 2100 })], red(["Синій", "red"])).changes, [], "Storm still has red");
+    const out = diff([row({ numberOf: 10, price: 2000 })], red(["Синій", "Blue"]));
+    assert.deepEqual(fields(out), [["numberOf", 10, 0, "all-suppliers-out", ["Kalyanchik", "Storm Hookah"]]]);
+    assert.deepEqual(out.changes[0].sources.map((source) => [source.option, source.reason]), [
+      ["Синій", "option-not-listed"],
+      ["Blue", "option-not-listed"],
+    ]);
+    assert.deepEqual(fields(diff([row({ numberOf: 0, price: 2100 })], red([" синій ", " RED "]))), [["numberOf", 0, 10, "option-in-stock", ["Storm Hookah"]]]);
+  });
+
+  test("the price follows the in-stock supplier with the lowest priority number", () => {
+    assert.deepEqual(fields(diff([row({ price: 1000 })], [linkA(), linkB()])), [["price", 1000, 2000, "price-changed", ["Kalyanchik"]]]);
+    assert.deepEqual(fields(diff([row({ price: 1000 })], [linkB(), linkA()])), [["price", 1000, 2000, "price-changed", ["Kalyanchik"]]], "the order of the links does not matter");
+    assert.deepEqual(fields(diff([row({ price: 1000 })], [linkA({ inStock: false }), linkB()])), [["price", 1000, 2100, "price-changed", ["Storm Hookah"]]], "the out-of-stock main supplier gives way");
+    assert.deepEqual(fields(diff([row({ price: 1000 })], [linkA({ state: "gone" }), linkB()])), [["price", 1000, 2100, "price-changed", ["Storm Hookah"]]]);
+    const cheaperStorm = { ...storm, priority: 0 };
+    assert.deepEqual(fields(diff([row({ price: 1000 })], [linkA(), linkB({}, { supplier: cheaperStorm })])), [["price", 1000, 2100, "price-changed", ["Storm Hookah"]]]);
+  });
+
+  test("while nobody has it, the price follows the best-ranked fresh supplier that is not gone", () => {
+    const out = { inStock: false };
+    assert.deepEqual(fields(diff([row({ price: 1000, numberOf: 0 })], [linkA(out), linkB(out)])), [["price", 1000, 2000, "price-changed", ["Kalyanchik"]]]);
+    assert.deepEqual(fields(diff([row({ price: 1000, numberOf: 0 })], [linkA({ state: "gone" }), linkB(out)])), [["price", 1000, 2100, "price-changed", ["Storm Hookah"]]]);
+    assert.deepEqual(fields(diff([row({ price: 1000, numberOf: 0 })], [linkA({ ...out, price: null }), linkB(out)])), [["price", 1000, 2100, "price-changed", ["Storm Hookah"]]]);
+    assert.deepEqual(diff([row({ price: 1000, numberOf: 0 })], [linkA({ state: "gone" }), linkB({ state: "gone" })]).changes, [], "gone everywhere: the price stays");
+    const held = diff([row({ price: 1000, numberOf: 0 })], [linkA(out, { own: false, fresh: false, staleReason: "page-error" }), linkB(out, { own: true })]);
+    assert.deepEqual(held.changes, [], "a stale better-ranked supplier holds the price");
+    assert.deepEqual(held.warnings.map((warning) => [warning.code, warning.held]), [["other-supplier-stale", { stock: false, price: true }]]);
+  });
+
+  test("colour variants of one model keep the model price when one colour is sold out", () => {
+    const colours = { options: [{ name: "Чорний" }] };
+    const black = diff([row({ price: 1000, numberOf: 2 })], [linkA(colours, { option: "Чорний" })]);
+    const red = diff([row({ price: 1000, numberOf: 2 })], [linkA(colours, { option: "Червоний" })]);
+    assert.deepEqual(fields(black), [["price", 1000, 2000, "price-changed", ["Kalyanchik"]]]);
+    assert.deepEqual(fields(red), [
+      ["price", 1000, 2000, "price-changed", ["Kalyanchik"]],
+      ["numberOf", 2, 0, "option-not-listed", ["Kalyanchik"]],
+    ]);
+  });
+
+  test("an in-stock best-ranked supplier without a price keeps the price and warns instead of using another supplier", () => {
+    const result = diff([row({ price: 1000 })], [linkA({ price: null }), linkB()]);
+    assert.deepEqual(result.changes, []);
+    assert.deepEqual(
+      result.warnings.map((warning) => [warning.code, warning.supplierItemDocumentId, warning.supplierName]),
+      [["price-missing", "a", "Kalyanchik"]]
+    );
+  });
+
+  test("a colour on a link to a supplier whose items are whole models is ignored", () => {
+    const modelLevel = { ...storm, hasOptions: false };
+    const result = diff([row({ price: 2100, numberOf: 0 })], [linkB({ options: [] }, { supplier: modelLevel, option: "Red", own: true })]);
+    assert.deepEqual(fields(result), [["numberOf", 0, 10, "supplier-in-stock", ["Storm Hookah"]]]);
+    assert.equal(result.changes[0].option, null);
+    assert.deepEqual(result.warnings, [], "no options-missing warning");
+    const out = diff([row({ price: 2100, numberOf: 3 })], [linkB({ inStock: false, options: [] }, { supplier: modelLevel, option: "Red", own: true })]);
+    assert.deepEqual(fields(out), [["numberOf", 3, 0, "supplier-out-of-stock", ["Storm Hookah"]]]);
+  });
+
+  test("equal priorities fall back to the older supplier, then the older item", () => {
+    const same = { ...storm, priority: 1 };
+    assert.deepEqual(fields(diff([row({ price: 1000 })], [linkB({}, { supplier: same }), linkA()])), [["price", 1000, 2000, "price-changed", ["Kalyanchik"]]]);
+    const unset = [{ ...kalyanchik, priority: null }, { ...storm, priority: null }];
+    assert.deepEqual(rankLinks([linkB({}, { supplier: unset[1] }), linkA({}, { supplier: unset[0] })]).map((entry) => entry.item.documentId), ["a", "b"]);
+    const second = link(supplierItem({ id: 5, documentId: "a0", price: 1900 }), null, { supplier: kalyanchik, own: true });
+    assert.deepEqual(rankLinks([linkA(), second]).map((entry) => entry.item.documentId), ["a0", "a"]);
+  });
+
+  test("a stale better-ranked supplier holds the price back", () => {
+    const own = diff([row({ price: 1000 })], [linkA({}, { fresh: false, staleReason: "page-error" }), linkB()]);
+    assert.deepEqual(own, { changes: [], warnings: [] }, "the run lists its own stale item");
+    const other = diff([row({ price: 1000 })], [linkA({}, { own: false, fresh: false, staleReason: "full-run-too-old" }), linkB({}, { own: true })]);
+    assert.deepEqual(other.changes, []);
+    assert.deepEqual(other.warnings.map((warning) => [warning.code, warning.held]), [["other-supplier-stale", { stock: false, price: true }]]);
+    const worse = diff([row({ price: 1000 })], [linkA(), linkB({}, { fresh: false })]);
+    assert.deepEqual(fields(worse), [["price", 1000, 2000, "price-changed", ["Kalyanchik"]]], "a stale worse-ranked supplier does not matter");
+  });
+
+  test("a link without its supplier item is a broken link and blocks zeroing", () => {
+    const broken = { item: null, supplier: null, option: null, own: false, fresh: false, staleReason: "link-broken" };
+    const result = diff([row({ numberOf: 5, price: 2000 })], [linkA({ inStock: false }), broken]);
+    assert.deepEqual(result.changes, []);
+    assert.deepEqual(result.warnings.map((warning) => [warning.code, warning.supplierItemDocumentId]), [["broken-link", "a"]]);
+  });
+});
+
+describe("supplier data freshness", () => {
+  const now = Date.parse("2026-12-10T03:00:00.000Z");
+  const runAt = "2026-12-09T03:00:00.000Z";
+  const supplier = (fields = {}) => ({ id: 2, documentId: "storm", enabled: true, mode: "apply", intervalDays: 7, lastFullRunAt: runAt, lastFullRunStatus: "ok", ...fields });
+  const item = (fields = {}) => ({ id: 1, documentId: "b", state: "linked", lastSeenAt: runAt, lastPageAt: runAt, lastPageError: null, watchDocumentId: "w1", ...fields });
+  const reason = (itemFields, supplierFields) => otherSupplierStaleReason({ item: item(itemFields), supplier: supplier(supplierFields) }, now);
+
+  test("an item seen and read in the supplier's latest good full run is fresh", () => {
+    for (const status of ["ok", "partial"]) assert.equal(reason({}, { lastFullRunStatus: status }), null, status);
+    assert.equal(reason({ lastSeenAt: "2026-12-09T03:10:00.000Z", lastPageAt: "2026-12-09T03:10:00.000Z" }), null, "a later run is fresher still");
+  });
+
+  test("anything else is stale, with a reason", () => {
+    assert.equal(reason({}, { enabled: false }), "supplier-disabled");
+    assert.equal(reason({}, { lastFullRunStatus: "failed" }), "no-successful-full-run");
+    assert.equal(reason({}, { lastFullRunStatus: "skipped" }), "no-successful-full-run");
+    assert.equal(reason({}, { lastFullRunStatus: "blocked" }), "no-successful-full-run", "a blocked run may have read bad data");
+    assert.equal(reason({}, { lastFullRunAt: null }), "no-successful-full-run");
+    assert.equal(reason({ lastSeenAt: "2026-12-08T03:00:00.000Z" }), "not-seen-this-run");
+    assert.equal(reason({ lastPageAt: "2026-12-08T03:00:00.000Z" }), "page-not-read-this-run");
+    assert.equal(reason({ lastPageError: { status: 500 } }), "page-error");
+    assert.equal(otherSupplierStaleReason({ item: null, supplier: null }, now), "link-broken");
+  });
+
+  test("a gone item counts as out whatever its dates", () => {
+    assert.equal(reason({ state: "gone", lastSeenAt: null, lastPageAt: null }), null);
+    assert.equal(reason({ state: "gone" }, { lastFullRunStatus: "failed" }), "no-successful-full-run");
+  });
+
+  test("a full run older than two intervals and a day is too old", () => {
+    assert.equal(freshnessWindowMs({ intervalDays: 7 }), 15 * 24 * 60 * 60 * 1000);
+    assert.equal(freshnessWindowMs({ intervalDays: null }), 15 * 24 * 60 * 60 * 1000);
+    const day = 24 * 60 * 60 * 1000;
+    assert.equal(reason({}, { intervalDays: 1 }), null);
+    assert.equal(otherSupplierStaleReason({ item: item(), supplier: supplier({ intervalDays: 1 }) }, Date.parse(runAt) + 3 * day + 1), "full-run-too-old");
+  });
+
+  test("the running supplier's own links follow this run and its watches", () => {
+    const context = { supplierDocumentId: "storm", runTime: Date.parse(runAt), now };
+    const own = (fields) => classifyLink({ item: item(fields), supplier: supplier() }, context, new Set(["w1"]));
+    assert.deepEqual([own({}).own, own({}).fresh, own({}).staleReason], [true, true, null]);
+    assert.equal(own({ watchDocumentId: "w2" }).staleReason, "held-back");
+    assert.equal(own({ lastPageAt: null }).staleReason, "page-not-read-this-run");
+    const other = classifyLink({ item: item(), supplier: supplier({ documentId: "kal" }) }, context, new Set(["w1"]));
+    assert.deepEqual([other.own, other.fresh], [false, true]);
+  });
+});
+
+describe("suppliers that take no part in a decision", () => {
+  const runAt = "2026-12-09T03:00:00.000Z";
+  const context = { supplierDocumentId: "kal", runTime: Date.parse(runAt), now: Date.parse("2026-12-10T03:00:00.000Z") };
+  const supplier = (fields) => ({ id: 1, documentId: "kal", name: "Kalyanchik", priority: 1, enabled: true, mode: "apply", lastFullRunAt: runAt, lastFullRunStatus: "ok", ...fields });
+  const item = (fields) => ({ id: 1, documentId: "a", name: "Aroma", price: 2000, inStock: false, options: [], state: "linked", lastSeenAt: runAt, lastPageAt: runAt, lastPageError: null, watchDocumentId: "w1", ...fields });
+  const kal = { option: null, item: item(), supplier: supplier() };
+  const other = (supplierFields, itemFields = {}) => ({
+    option: null,
+    item: item({ id: 2, documentId: "b", price: 1500, inStock: true, ...itemFields }),
+    supplier: supplier({ id: 2, documentId: "storm", name: "Storm Hookah", priority: 0, ...supplierFields }),
+  });
+  const plan = (links, rows = [row({ numberOf: 5, price: 2000 })]) =>
+    planChanges({ workList: { products: [{ documentId: "p", rows, links }], context }, watchDocumentIds: new Set(["w1"]) });
+  const brief2 = (result) => result.changes.map((entry) => [entry.field, entry.from, entry.to, entry.reason]);
+
+  for (const [title, fields, reason] of [
+    ["in report mode", { mode: "report" }, "supplier-report-mode"],
+    ["disabled", { enabled: false }, "supplier-disabled"],
+  ]) {
+    test(`a supplier ${title} is left out: no stock, no price, no stale warning`, () => {
+      const result = plan([kal, other(fields)]);
+      assert.deepEqual(brief2(result), [["numberOf", 5, 0, "supplier-out-of-stock"]], "Kalyanchik decides alone");
+      assert.equal(result.changes[0].linkCount, 1);
+      assert.deepEqual(result.warnings, []);
+      assert.deepEqual(result.unusedSuppliers, [{ supplierDocumentId: "storm", supplierName: "Storm Hookah", reason, products: 1 }]);
+      const stale = plan([kal, other({ ...fields, lastFullRunStatus: "failed" })]);
+      assert.deepEqual(stale.warnings, [], "its stale data is not mentioned either");
+    });
+  }
+
+  test("the running supplier's own links count whatever its mode", () => {
+    const result = plan([{ ...kal, supplier: supplier({ mode: "report" }) }]);
+    assert.deepEqual(brief2(result), [["numberOf", 5, 0, "supplier-out-of-stock"]]);
+    assert.deepEqual(result.unusedSuppliers, []);
+  });
+
+  test("a blocked other supplier is stale even when its data looks good", () => {
+    const result = plan([kal, other({ lastFullRunStatus: "blocked" }, { inStock: false, price: 1 })], [row({ numberOf: 5, price: 1000 })]);
+    assert.deepEqual(result.changes, []);
+    assert.deepEqual(
+      result.warnings.map((warning) => [warning.code, warning.held, warning.staleSources.map((source) => source.reason)]),
+      [["other-supplier-stale", { stock: true, price: true }, ["no-successful-full-run"]]]
+    );
+  });
+});
+
+describe("supplier adapters and colour options", () => {
+  test("every registered adapter says whether its items have colour options", () => {
+    for (const name of ADAPTER_NAMES) assert.equal(typeof getAdapter(name).hasOptions, "boolean", name);
+    assert.equal(adapterHasOptions("kalyanchik-opt"), true);
+  });
+
+  test("an adapter that is not registered in this build keeps colour links", () => {
+    assert.equal(adapterHasOptions("not-in-this-build"), true);
+    assert.equal(adapterHasOptions(null), true);
   });
 });

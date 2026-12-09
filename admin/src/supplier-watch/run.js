@@ -5,13 +5,13 @@ const { crawlSupplier, withSupplierLock } = require("./crawl");
 const { loadSupplierWorkList } = require("./work-list");
 const {
   applyChanges,
-  countLinkedProducts,
   maxChangeShareOf,
   minChangeFloorOf,
   planChanges,
   productNames,
   safetyBlock,
 } = require("./apply");
+const { clearLinkProblems, pendingLinkProblems } = require("./migrate-links");
 const { refreshStorefrontCoalesced } = require("../storefront/refresh");
 const { sendRunReport } = require("./telegram");
 
@@ -32,6 +32,7 @@ const supplierSummary = (supplier, documentId) => ({
 
 const emptyApply = (maxChangeShare = null, minChangeFloor = null) => ({
   linkedProducts: 0,
+  multiSupplierProducts: 0,
   changedProducts: 0,
   maxChangeShare,
   minChangeFloor,
@@ -41,6 +42,7 @@ const emptyApply = (maxChangeShare = null, minChangeFloor = null) => ({
   warnings: [],
   heldBack: [],
   excluded: [],
+  unusedSuppliers: [],
 });
 
 const skippedRun = ({ supplier, documentId, mode, requestedMode, startedAt, now, code }) => ({
@@ -80,6 +82,8 @@ const describeChange = (change, names) => {
     to: change.to,
     reason: change.reason,
     option: change.option ?? null,
+    linkCount: change.linkCount ?? 1,
+    sources: change.sources ?? [],
     status: change.status,
     ...(change.skipCode ? { skipCode: change.skipCode } : {}),
   };
@@ -90,16 +94,20 @@ const withProductName = (warning, names) => ({
   productName: warning.productDocumentId ? names.get(warning.productDocumentId)?.name ?? null : null,
 });
 
-const evaluate = async ({ strapi, supplier, mode, crawl, refresh }) => {
+const evaluate = async ({ strapi, supplier, mode, crawl, refresh, now }) => {
   const apply = emptyApply(maxChangeShareOf(supplier), minChangeFloorOf(supplier));
   if (crawl.status !== "ok" && crawl.status !== "partial") return { apply, refreshResult: null };
 
-  const workList = await loadSupplierWorkList({ strapi, supplier: supplier.documentId, runAt: crawl.startedAt });
+  const workList = await loadSupplierWorkList({ strapi, supplier: supplier.documentId, runAt: crawl.startedAt, now: now() });
   const okWatches = new Set(crawl.watches.filter((watch) => watch.status === "ok").map((watch) => watch.watch.documentId));
   const plan = planChanges({ workList, watchDocumentIds: okWatches });
   apply.heldBack = plan.heldBack;
+  apply.unusedSuppliers = plan.unusedSuppliers;
   apply.excluded = workList.excluded;
-  apply.linkedProducts = await countLinkedProducts(strapi, supplier.documentId);
+  apply.linkedProducts = workList.linkedProducts;
+  apply.multiSupplierProducts = workList.products.filter(
+    (entry) => new Set(entry.links.map((link) => link.supplier?.documentId ?? null)).size > 1
+  ).length;
   apply.changedProducts = new Set(plan.changes.map((change) => change.productDocumentId)).size;
   apply.blocked = safetyBlock({
     crawl,
@@ -152,6 +160,7 @@ const compactSummary = (result) => ({
     errors: watch.errors.length,
   })),
   linkedProducts: result.apply.linkedProducts,
+  multiSupplierProducts: result.apply.multiSupplierProducts ?? 0,
   changedProducts: result.apply.changedProducts,
   written: result.apply.written,
   priceChanges: result.apply.changes.filter((change) => change.field === "price").length,
@@ -159,6 +168,10 @@ const compactSummary = (result) => ({
   skippedChanges: result.apply.changes.filter((change) => change.status === "skipped").length,
   notAppliedChanges: result.apply.changes.filter((change) => change.status === "not-applied").length,
   warnings: result.apply.warnings.length,
+  otherSupplierStale: result.apply.warnings.filter((warning) => warning.code === "other-supplier-stale").length,
+  decidedByOtherSupplier: result.apply.changes.filter((change) =>
+    change.sources?.length === 1 && change.sources[0].supplierDocumentId !== result.supplier.documentId
+  ).length,
   notSeenItems: result.apply.excluded.filter((item) => item.reason === "not-seen-this-run").length,
   pageErrorItems: result.apply.excluded.filter((item) => item.reason === "page-error").length,
   pageNotReadItems: result.apply.excluded.filter((item) => item.reason === "page-not-read-this-run").length,
@@ -227,7 +240,7 @@ const runSupplier = async ({
       result.crawl = crawlPart(crawl);
       result.status = crawl.status;
       result.reason = crawl.reason;
-      const { apply, refreshResult, applyError } = await evaluate({ strapi, supplier, mode, crawl, refresh });
+      const { apply, refreshResult, applyError } = await evaluate({ strapi, supplier, mode, crawl, refresh, now });
       result.apply = apply;
       result.refresh = refreshResult;
       if (applyError) {
@@ -249,9 +262,31 @@ const runSupplier = async ({
   return outcome.locked ? outcome.value : skip("already-running");
 };
 
+const linkProblems = async (strapi) => {
+  try {
+    const problems = await pendingLinkProblems(strapi);
+    if (problems.length === 0) return [];
+    const names = await productNames(strapi, problems.map((problem) => problem.product));
+    return problems.map((problem) => ({ ...problem, productName: names.get(problem.product)?.name ?? null }));
+  } catch (error) {
+    strapi.log.warn(`Supplier watch: the supplier link migration problems were not read: ${errorMessage(error)}`);
+    return [];
+  }
+};
+
+// The products the links migration could not link are named in the next report that reaches Telegram.
 const runAndReport = async ({ strapi, supplier, mode = null, watchDocumentIds = null, scheduled = false, deps = {} }) => {
   const result = await runSupplier({ strapi, supplier, mode, watchDocumentIds, scheduled, deps });
+  const problems = await linkProblems(strapi);
+  if (problems.length > 0) result.linkMigrationProblems = problems;
   const telegram = await (deps.sendReport ?? sendRunReport)({ strapi, result });
+  if (problems.length > 0 && telegram?.sent) {
+    try {
+      await clearLinkProblems(strapi, problems);
+    } catch (error) {
+      strapi.log.warn(`Supplier watch: the reported link migration problems were not cleared: ${errorMessage(error)}`);
+    }
+  }
   return { result, telegram };
 };
 

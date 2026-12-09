@@ -246,7 +246,18 @@ describe("supplier watch report", () => {
         },
         apply: {
           ...result().apply,
-          changes: [change({ supplierItemDocumentId: "g1", productName: "Ours", field: "numberOf", from: 3, to: 0, reason: "supplier-gone", status })],
+          changes: [
+            change({
+              supplierItemDocumentId: "g1",
+              productName: "Ours",
+              field: "numberOf",
+              from: 3,
+              to: 0,
+              reason: "supplier-gone",
+              sources: [{ supplierItemDocumentId: "g1", reason: "supplier-gone" }],
+              status,
+            }),
+          ],
         },
       });
     const applied = formatRunReport(report("apply", "applied")).join("\n");
@@ -258,18 +269,91 @@ describe("supplier watch report", () => {
     assert.match(formatRunReport(report("apply", "skipped")).join("\n"), /• Zeroed — наявність наших товарів не обнулено, див\. попередження/);
   });
 
-  test("partly linked products and items whose page this run did not read are explained", () => {
+  test("a supplier left out of the decision is listed once without breaking a quiet report", () => {
+    const unusedSuppliers = [
+      { supplierDocumentId: "s2", supplierName: "Storm Hookah", reason: "supplier-report-mode", products: 3 },
+      { supplierDocumentId: "s3", supplierName: "Old", reason: "supplier-disabled", products: 1 },
+    ];
+    assert.deepEqual(formatRunReport(result({ apply: { ...result().apply, unusedSuppliers } })), ["Kalyanchik: змін немає, переглянуто 24 товарів постачальника."]);
+    const text = formatRunReport(
+      result({ apply: { ...result().apply, unusedSuppliers, warnings: [{ productName: "Aroma", code: "price-missing", supplierName: "Kalyanchik" }] } })
+    ).join("\n");
+    assert.match(text, /• Aroma: у Kalyanchik товар є в наявності, але без ціни, тож ціну не змінено/);
+    assert.match(
+      text,
+      /Не враховано \(2\):\n• Storm Hookah: постачальник у режимі звіту, його дані не враховано для 3 прив'язаних товарів\n• Old: постачальника вимкнено, його дані не враховано для 1 прив'язаних товарів/
+    );
+  });
+
+  test("products the links migration could not link are named", () => {
+    const text = formatRunReport(
+      result({
+        linkMigrationProblems: [
+          { product: "p1", productName: "Aroma", code: "different-items" },
+          { product: "p2", productName: null, code: "migration-error", message: "deadlock" },
+        ],
+      })
+    ).join("\n");
+    assert.match(text, /Прив'язки, які не вдалося перенести \(2\):/);
+    assert.match(text, /• Aroma: не вдалося перенести прив'язку до постачальника \(версії товару .* прив'язані до різних товарів постачальника\) — прив'яжіть вручну через supplier_watch_link/);
+    assert.match(text, /• p2: не вдалося перенести прив'язку до постачальника \(помилка: deadlock\)/);
+  });
+
+  test("broken links and items whose page this run did not read are explained", () => {
     const text = formatRunReport(
       result({
         apply: {
           ...result().apply,
-          warnings: [{ productDocumentId: "p6", productName: "Кальян Half", code: "partially-linked", option: null }],
+          warnings: [{ productDocumentId: "p6", productName: "Кальян Half", code: "broken-link", option: null }],
           excluded: [{ documentId: "i5", externalId: "5", name: "Кальян Late", url: "https://opt.example/5/", watchDocumentId: "w1", reason: "page-not-read-this-run" }],
         },
       })
     ).join("\n");
-    assert.match(text, /• Кальян Half: прив'язаний до постачальника не повністю .* прив'яжіть товар заново через supplier_watch_link/);
+    assert.match(text, /• Кальян Half: одна з прив'язок товару вказує на товар постачальника чи постачальника, якого вже немає в базі, тож наявність не обнулюється; видаліть цю прив'язку/);
     assert.match(text, /• Кальян Late: дані постачальника цього разу не оновлено .* перевірю наступного обходу — https:\/\/opt\.example\/5\//);
+  });
+
+  test("a product linked to several suppliers names the supplier that decided, and stale data of another supplier is explained", () => {
+    const kalyanchik = { supplierDocumentId: "s1", supplierName: "Kalyanchik", supplierItemDocumentId: "i1" };
+    const storm = { supplierDocumentId: "s2", supplierName: "Storm Hookah", supplierItemDocumentId: "i9" };
+    const text = formatRunReport(
+      result({
+        apply: {
+          ...result().apply,
+          changes: [
+            change({ productName: "Aroma", field: "price", from: 1000, to: 1200, reason: "price-changed", linkCount: 2, sources: [storm] }),
+            change({ productName: "Aroma", field: "numberOf", from: 0, to: 10, reason: "supplier-in-stock", linkCount: 2, sources: [storm] }),
+            change({
+              productName: "Totem",
+              field: "numberOf",
+              from: 4,
+              to: 0,
+              reason: "all-suppliers-out",
+              linkCount: 2,
+              sources: [
+                { ...kalyanchik, reason: "supplier-out-of-stock" },
+                { ...storm, reason: "supplier-gone" },
+              ],
+            }),
+            change({ productName: "Single", field: "price", from: 1, to: 2, reason: "price-changed", linkCount: 1, sources: [kalyanchik] }),
+          ],
+          warnings: [
+            {
+              productDocumentId: "p7",
+              productName: "Gramm",
+              code: "other-supplier-stale",
+              held: { stock: true, price: false },
+              staleSources: [{ ...storm, reason: "no-successful-full-run" }],
+            },
+          ],
+        },
+      })
+    ).join("\n");
+    assert.match(text, /• Aroma: 1000 → 1200 грн, за даними Storm Hookah/);
+    assert.match(text, /• Aroma: 0 → 10 шт\., є в постачальника, за даними Storm Hookah/);
+    assert.match(text, /• Totem: 4 → 0 шт\., немає в жодного прив'язаного постачальника \(Kalyanchik: немає; Storm Hookah: зник\)/);
+    assert.match(text, /• Single: 1 → 2 грн\n/);
+    assert.match(text, /• Gramm: немає свіжих даних іншого прив'язаного постачальника \(Storm Hookah — останній повний обхід не вдався\), тож наявність не змінено/);
   });
 
   test("a shrunk listing explains how its new count becomes the baseline", () => {

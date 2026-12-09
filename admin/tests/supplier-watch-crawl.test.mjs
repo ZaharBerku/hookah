@@ -13,6 +13,7 @@ const { formatRunReport } = require("../src/supplier-watch/report.js");
 const { loadSupplierWorkList } = require("../src/supplier-watch/work-list.js");
 const {
   SUPPLIER_ITEM_UID,
+  SUPPLIER_LINK_UID,
   SUPPLIER_UID,
   SUPPLIER_WATCH_SETTINGS_UID,
   SUPPLIER_WATCH_UID,
@@ -170,14 +171,7 @@ describe("supplier crawl on Strapi", { skip: SKIP_REASON }, () => {
   const linkProduct = async (supplier, externalId, { supplierOption = null } = {}) => {
     const item = await itemOf(supplier, externalId);
     const product = await fixtures.createProduct({ name: `Linked ${externalId} ${sequence}`, ruName: `Связан ${externalId}` });
-    for (const locale of ["uk", "ru"]) {
-      await strapi.documents(PRODUCT_UID).update({
-        documentId: product.documentId,
-        locale,
-        data: { supplierItem: item.documentId, supplierOption },
-        status: "published",
-      });
-    }
+    await strapi.documents(SUPPLIER_LINK_UID).create({ data: { product: product.documentId, supplierItem: item.documentId, supplierOption } });
     return product;
   };
 
@@ -682,16 +676,7 @@ describe("supplier crawl on Strapi", { skip: SKIP_REASON }, () => {
     assert.equal(requests.filter((url) => url !== listingUrl).length, 17, "only the unresolved cards are retried");
   });
 
-  const unlinkProduct = async (product) => {
-    for (const locale of ["uk", "ru"]) {
-      await strapi.documents(PRODUCT_UID).update({
-        documentId: product.documentId,
-        locale,
-        data: { supplierItem: null, supplierOption: null },
-        status: "published",
-      });
-    }
-  };
+  const unlinkProduct = (product) => strapi.db.query(SUPPLIER_LINK_UID).deleteMany({ where: { product: product.documentId } });
 
   const withSettings = async (fields, task) => {
     const settings = await strapi.documents(SUPPLIER_WATCH_SETTINGS_UID).findFirst();
@@ -1200,24 +1185,33 @@ describe("supplier crawl on Strapi", { skip: SKIP_REASON }, () => {
 
     const workList = await loadSupplierWorkList({ strapi, supplier: supplier.documentId, runAt: last.startedAt });
     assert.deepEqual(
-      workList.items.map(({ item, products }) => [item.externalId, item.state, products.length]),
+      workList.products.map(({ rows, links }) => [links.map((link) => [link.item.externalId, link.item.state, link.option]), rows.length]),
       [
-        ["1701", "linked", 4],
-        ["1703", "gone", 4],
-        ["1704", "drafted", 4],
+        [[["1701", "linked", null]], 4],
+        [[["1702", "linked", null]], 4],
+        [[["1703", "gone", null]], 4],
+        [[["1704", "drafted", "Червоний"]], 4],
       ]
     );
+    assert.equal(workList.linkedProducts, 4);
     assert.deepEqual(workList.excluded.map((item) => [item.externalId, item.reason, item.lastPageError.status]), [["1702", "page-error", 500]]);
-    const [first] = workList.items;
-    assert.equal(first.item.price, 1000);
-    assert.deepEqual(Object.keys(first.products[0]).sort(), ["documentId", "id", "locale", "numberOf", "price", "publishedAt", "supplierOption"]);
-    assert.ok(first.products.every((row) => row.documentId === linked.documentId));
-    assert.deepEqual(new Set(first.products.map((row) => `${row.locale}:${row.publishedAt ? "published" : "draft"}`)), new Set(["uk:published", "uk:draft", "ru:published", "ru:draft"]));
+    const [first] = workList.products;
+    assert.equal(first.links[0].item.price, 1000);
+    assert.equal(first.links[0].supplier.documentId, supplier.documentId);
+    assert.deepEqual(Object.keys(first.rows[0]).sort(), ["documentId", "id", "locale", "numberOf", "price", "publishedAt"]);
+    assert.equal(first.documentId, linked.documentId);
+    assert.ok(first.rows.every((row) => row.documentId === linked.documentId));
+    assert.deepEqual(new Set(first.rows.map((row) => `${row.locale}:${row.publishedAt ? "published" : "draft"}`)), new Set(["uk:published", "uk:draft", "ru:published", "ru:draft"]));
   });
   const workListAfter = async (supplier, result) => {
     const workList = await loadSupplierWorkList({ strapi, supplier: supplier.documentId, runAt: result.startedAt });
+    const excluded = new Set(workList.excluded.map((item) => item.documentId));
     return {
-      items: workList.items.map(({ item }) => item.externalId).sort(),
+      items: workList.products
+        .flatMap(({ links }) => links.map((link) => link.item))
+        .filter((item) => !excluded.has(item.documentId))
+        .map((item) => item.externalId)
+        .sort(),
       excluded: workList.excluded.map((item) => [item.externalId, item.reason]).sort(),
     };
   };

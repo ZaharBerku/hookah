@@ -1,5 +1,7 @@
 "use strict";
 
+const { mirrorLegacyLink } = require("../../../supplier-watch/legacy-links");
+
 const {
   asInteger,
   assertStockAllowed,
@@ -226,6 +228,7 @@ const onClone = (strapi) => async (context, next) =>
     if (!result?.documentId) {
       return result;
     }
+    await mirrorLegacyLink(strapi, result.documentId);
     await takeLock(strapi, trx);
     const odId = await nextNumber(strapi, "odId");
     const rows = await strapi.db.query(PRODUCT_UID).findMany({

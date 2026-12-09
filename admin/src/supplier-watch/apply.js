@@ -1,7 +1,8 @@
 "use strict";
 
-const { diffSupplierItemWithWarnings } = require("./diff");
-const { documentLink, loadDocumentRows, stripLink } = require("./work-list");
+const { diffProduct } = require("./diff");
+const { classifyLink } = require("./freshness");
+const { loadProductEntries } = require("./links");
 const { applyStock, isBusyError, lockDocumentRows } = require("../api/product/utils/stock");
 
 const PRODUCT_UID = "api::product.product";
@@ -35,38 +36,48 @@ const minChangeFloorOf = (supplier) => {
 const allowedChanges = ({ linkedProducts, maxChangeShare, minChangeFloor }) =>
   Math.max(Math.ceil(maxChangeShare * linkedProducts - 1e-9), minChangeFloor);
 
-const withItem = (entry, item) => ({ ...entry, itemName: item.name, itemUrl: item.url });
+// A link of another supplier that is disabled or only reports is left out of the decision, as if absent.
+const planEntry = (entry, context, okWatches) => {
+  const classified = entry.links.map((link) => classifyLink(link, context, okWatches));
+  const links = classified.filter((link) => !link.unused);
+  const diff = diffProduct(entry, links);
+  return {
+    links,
+    unused: classified.filter((link) => link.unused),
+    changes: diff.changes.map((change) => ({ ...change, status: "planned" })),
+    warnings: diff.warnings,
+  };
+};
 
+const noteUnused = (unused, documentId, links) => {
+  for (const link of links) {
+    const key = link.supplier.documentId;
+    const known = unused.get(key) ?? { supplierDocumentId: key, supplierName: link.supplier.name, reason: link.unused, products: new Set() };
+    known.products.add(documentId);
+    unused.set(key, known);
+  }
+};
+
+// An own link outside the watches that succeeded is held back: stale for the diff and listed in the report.
 const planChanges = ({ workList, watchDocumentIds }) => {
   const changes = [];
   const warnings = [...(workList.warnings ?? [])];
-  const heldBack = [];
+  const heldBack = new Map();
+  const unused = new Map();
   const snapshots = new Map();
-  const items = new Map();
-  for (const { item, products } of workList.items) {
-    if (!watchDocumentIds.has(item.watchDocumentId)) {
-      heldBack.push({ supplierItemDocumentId: item.documentId, name: item.name, watchDocumentId: item.watchDocumentId });
-      continue;
+  for (const entry of workList.products) {
+    const planned = planEntry(entry, workList.context, watchDocumentIds);
+    noteUnused(unused, entry.documentId, planned.unused);
+    for (const link of planned.links) {
+      if (link.staleReason !== "held-back" || heldBack.has(link.item.documentId)) continue;
+      heldBack.set(link.item.documentId, { supplierItemDocumentId: link.item.documentId, name: link.item.name, watchDocumentId: link.item.watchDocumentId });
     }
-    const diff = diffSupplierItemWithWarnings(item, products);
-    for (const warning of diff.warnings) warnings.push(withItem(warning, item));
-    for (const change of diff.changes) changes.push({ ...withItem(change, item), status: "planned" });
-    for (const row of products) {
-      const rows = snapshots.get(row.documentId) ?? [];
-      rows.push(row);
-      snapshots.set(row.documentId, rows);
-      items.set(row.documentId, item);
-    }
+    warnings.push(...planned.warnings);
+    changes.push(...planned.changes);
+    snapshots.set(entry.documentId, entry.rows);
   }
-  return { changes, warnings, heldBack, snapshots, items };
-};
-
-const countLinkedProducts = async (strapi, supplierDocumentId) => {
-  const rows = await strapi.db.query(PRODUCT_UID).findMany({
-    select: ["documentId"],
-    where: { supplierItem: { supplier: { documentId: supplierDocumentId } } },
-  });
-  return new Set(rows.map((row) => row.documentId)).size;
+  const unusedSuppliers = [...unused.values()].map(({ products, ...supplier }) => ({ ...supplier, products: products.size }));
+  return { changes, warnings, heldBack: [...heldBack.values()], unusedSuppliers, snapshots, context: workList.context, watchDocumentIds };
 };
 
 const productNames = async (strapi, documentIds) => {
@@ -175,25 +186,21 @@ const markOutcome = (changes, outcome) => {
 const skipWarning = (documentId, [first], code) => ({
   productDocumentId: documentId,
   supplierItemDocumentId: first.supplierItemDocumentId,
-  code,
-  option: first.option,
-  message: SKIP_MESSAGES[code],
   itemName: first.itemName,
   itemUrl: first.itemUrl,
+  option: first.option,
+  linkCount: first.linkCount,
+  code,
+  message: SKIP_MESSAGES[code],
 });
 
-// Re-diffs one product from its current rows; null when it is no longer wholly linked to `item`.
-const freshPlan = async (strapi, documentId, item) => {
-  const rows = (await loadDocumentRows(strapi, [documentId])).get(documentId) ?? [];
-  const link = documentLink(rows);
-  if (!link || link.itemDocumentId !== item.documentId) return null;
-  const products = rows.map(stripLink);
-  const diff = diffSupplierItemWithWarnings(item, products);
-  return {
-    rows: products,
-    changes: diff.changes.map((change) => ({ ...withItem(change, item), status: "planned" })),
-    warnings: diff.warnings.map((warning) => withItem(warning, item)),
-  };
+// Re-diffs one product from its current rows and links; null when it is no longer linked to the supplier.
+const freshPlan = async (strapi, documentId, plan) => {
+  const [entry] = await loadProductEntries(strapi, [documentId]);
+  if (!entry) return null;
+  const planned = planEntry(entry, plan.context, plan.watchDocumentIds);
+  if (!planned.links.some((link) => link.own)) return null;
+  return { rows: entry.rows, changes: planned.changes, warnings: planned.warnings };
 };
 
 const replaceChanges = (changes, documentId, fresh) => {
@@ -205,11 +212,12 @@ const replaceChanges = (changes, documentId, fresh) => {
 // A product skipped as busy or changed is re-read and retried once after the others. Skip warnings go
 // to `warnings` as they happen, so they survive a later throw.
 const applyChanges = async (strapi, plan, warnings = []) => {
-  const { changes, snapshots, items = new Map() } = plan;
+  const { changes, snapshots } = plan;
+  const canRetry = Boolean(plan.context);
   const retry = [];
   for (const [documentId, productChanges] of groupByProduct(changes)) {
     const outcome = await applyProductChanges(strapi, { documentId, expected: snapshots.get(documentId) ?? [], changes: productChanges });
-    if (outcome.status !== "applied" && RETRIED_CODES.has(outcome.code) && items.has(documentId)) {
+    if (outcome.status !== "applied" && RETRIED_CODES.has(outcome.code) && canRetry) {
       retry.push({ documentId, code: outcome.code });
       continue;
     }
@@ -217,7 +225,7 @@ const applyChanges = async (strapi, plan, warnings = []) => {
     if (outcome.status !== "applied") warnings.push(skipWarning(documentId, productChanges, outcome.code));
   }
   for (const { documentId, code } of retry) {
-    const fresh = await freshPlan(strapi, documentId, items.get(documentId));
+    const fresh = await freshPlan(strapi, documentId, plan);
     if (!fresh) {
       const productChanges = changes.filter((change) => change.productDocumentId === documentId);
       markOutcome(productChanges, { status: "skipped", code });
@@ -242,7 +250,6 @@ module.exports = {
   allowedChanges,
   applyChanges,
   applyProductChanges,
-  countLinkedProducts,
   maxChangeShareOf,
   minChangeFloorOf,
   planChanges,

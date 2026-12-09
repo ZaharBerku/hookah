@@ -1,7 +1,9 @@
 "use strict";
 
-const { SUPPLIER_ITEM_UID } = require("./content-types");
+const { adapterHasOptions } = require("./adapters");
+const { SUPPLIER_ITEM_UID, SUPPLIER_LINK_UID } = require("./content-types");
 const { optionKey } = require("./diff");
+const { linkKeyOf, optionRefusal, productLinksSummary } = require("./links");
 
 const PRODUCT_UID = "api::product.product";
 
@@ -24,53 +26,84 @@ const optionWarning = (item, option) => {
   if (known.length === 0 || known.some((name) => optionKey(name) === optionKey(option))) return null;
   return {
     code: "option-not-listed",
-    message: `The supplier item lists no colour "${option}" right now (it may be sold out); known colours: ${known.join(", ")}. Check the spelling: until the supplier lists it, the product's stock goes to 0.`,
+    message: `The supplier item lists no colour "${option}" right now (it may be sold out); known colours: ${known.join(", ")}. Check the spelling: until the supplier lists it, this link counts the colour as out of stock.`,
     knownOptions: known,
   };
 };
 
+const requireProduct = (product) => {
+  if (typeof product !== "string" || product === "") throw new LinkRefusal("product must be a product documentId");
+};
+
+const requireItemId = (supplierItem, hint) => {
+  if (typeof supplierItem !== "string" || supplierItem === "") throw new LinkRefusal(`supplierItem must be a supplier item documentId${hint}`);
+};
+
+const findItem = async (strapi, documentId) => {
+  const item = await strapi.db.query(SUPPLIER_ITEM_UID).findOne({
+    select: ["id", "documentId", "state", "name", "options"],
+    where: { documentId },
+    populate: { supplier: { select: ["documentId", "name", "adapter"] } },
+  });
+  if (!item) throw new LinkRefusal(`Supplier item ${documentId} not found`);
+  return item;
+};
+
+const findLink = (strapi, product, item) =>
+  strapi.db.query(SUPPLIER_LINK_UID).findOne({
+    select: ["id", "documentId", "supplierOption"],
+    where: { linkKey: linkKeyOf(product, item.documentId) },
+  });
+
+/** Adds or updates the product's link to one supplier item; links to other items are kept. */
 const linkProductToSupplierItem = (strapi, { product, supplierItem, supplierOption }) =>
   strapi.db.transaction(async () => {
-    if (typeof product !== "string" || product === "") throw new LinkRefusal("product must be a product documentId");
-    if (supplierItem !== null && (typeof supplierItem !== "string" || supplierItem === "")) {
-      throw new LinkRefusal("supplierItem must be a supplier item documentId or null");
+    requireProduct(product);
+    requireItemId(supplierItem, "; remove a link with supplier_watch_unlink");
+    const option = cleanOption(supplierOption);
+    const rows = await strapi.db.query(PRODUCT_UID).count({ where: { documentId: product } });
+    if (rows === 0) throw new LinkRefusal(`Product ${product} not found`);
+    const item = await findItem(strapi, supplierItem);
+    if (option !== null && item.supplier && !adapterHasOptions(item.supplier.adapter)) throw new LinkRefusal(optionRefusal(item.supplier.name));
+    const existing = await findLink(strapi, product, item);
+    if (existing) {
+      await strapi.documents(SUPPLIER_LINK_UID).update({ documentId: existing.documentId, data: { supplierOption: option } });
+    } else {
+      await strapi.documents(SUPPLIER_LINK_UID).create({ data: { product, supplierItem: item.documentId, supplierOption: option } });
     }
-    const option = supplierItem === null ? null : cleanOption(supplierOption);
-    const rows = await strapi.db.query(PRODUCT_UID).findMany({
-      select: ["id", "updatedAt"],
-      where: { documentId: product },
-      populate: { supplierItem: { select: ["documentId"] } },
-      orderBy: { id: "asc" },
-    });
-    if (rows.length === 0) throw new LinkRefusal(`Product ${product} not found`);
-    let item = null;
-    if (supplierItem !== null) {
-      item = await strapi.db.query(SUPPLIER_ITEM_UID).findOne({
-        select: ["id", "documentId", "state", "name", "options"],
-        where: { documentId: supplierItem },
-      });
-      if (!item) throw new LinkRefusal(`Supplier item ${supplierItem} not found`);
-    }
-    const previous = [...new Set(rows.map((row) => row.supplierItem?.documentId).filter(Boolean))];
-    // The query engine stamps updatedAt on update; restoring it keeps the draft or published status.
-    for (const row of rows) {
-      await strapi.db.query(PRODUCT_UID).update({ where: { id: row.id }, data: { supplierItem: item ? item.id : null } });
-      await strapi.db.query(PRODUCT_UID).updateMany({ where: { id: row.id }, data: { supplierOption: option, updatedAt: row.updatedAt } });
-    }
-    let state = item?.state ?? null;
-    if (item && item.state === "new") {
+    let state = item.state ?? null;
+    if (item.state === "new") {
       await strapi.db.query(SUPPLIER_ITEM_UID).update({ where: { id: item.id }, data: { state: "linked" } });
       state = "linked";
     }
     return {
       ok: true,
       product,
-      rows: rows.length,
-      supplierItem: item ? { documentId: item.documentId, name: item.name ?? null, state } : null,
+      rows,
+      created: !existing,
+      supplierItem: { documentId: item.documentId, name: item.name ?? null, state, supplier: item.supplier?.documentId ?? null },
       supplierOption: option,
-      previousSupplierItems: previous,
+      previousOption: existing ? existing.supplierOption ?? null : null,
+      links: await productLinksSummary(strapi, product),
       warning: optionWarning(item, option),
     };
   });
 
-module.exports = { LinkRefusal, linkProductToSupplierItem };
+/** Removes the product's link to one supplier item; its other links stay. */
+const unlinkProductFromSupplierItem = (strapi, { product, supplierItem }) =>
+  strapi.db.transaction(async () => {
+    requireProduct(product);
+    requireItemId(supplierItem, "");
+    const item = await findItem(strapi, supplierItem);
+    const existing = await findLink(strapi, product, item);
+    if (existing) await strapi.documents(SUPPLIER_LINK_UID).delete({ documentId: existing.documentId });
+    return {
+      ok: true,
+      product,
+      removed: Boolean(existing),
+      supplierItem: { documentId: item.documentId, name: item.name ?? null, state: item.state ?? null, supplier: item.supplier?.documentId ?? null },
+      links: await productLinksSummary(strapi, product),
+    };
+  });
+
+module.exports = { LinkRefusal, linkProductToSupplierItem, unlinkProductFromSupplierItem };

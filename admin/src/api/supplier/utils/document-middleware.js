@@ -2,9 +2,7 @@
 
 const { errors } = require("@strapi/utils");
 const { SUPPLIER_ITEM_UID, SUPPLIER_UID } = require("../../../supplier-watch/content-types");
-
-const PRODUCT_UID = "api::product.product";
-const UPDATE = "plugin::content-manager.explorer.update";
+const { PRODUCT_UID, UPDATE, requestAbility } = require("../../../supplier-watch/permissions");
 
 /** A supplier with items cannot be deleted, so no item is left without its supplier. */
 const supplierDeleteGuardMiddleware = (strapi) => async (context, next) => {
@@ -16,20 +14,6 @@ const supplierDeleteGuardMiddleware = (strapi) => async (context, next) => {
     throw new errors.ValidationError(`This supplier still has ${count} supplier items; delete them before the supplier`);
   }
   return next();
-};
-
-const bearerToken = (ctx) => {
-  const [scheme, token, ...rest] = String(ctx.request?.header?.authorization ?? "").trim().split(/\s+/);
-  return scheme?.toLowerCase() === "bearer" && token && rest.length === 0 ? token : null;
-};
-
-// MCP requests keep their ability in the MCP session, not on ctx.state, so their token is read again.
-const requestAbility = async (strapi, ctx) => {
-  if (ctx.state?.userAbility) return ctx.state.userAbility;
-  const token = ctx.state?.auditSource === "mcp" ? bearerToken(ctx) : null;
-  if (!token) return null;
-  const result = await strapi.admin.services["api-token-admin"].authenticateAdminToken(token);
-  return result?.authenticated ? result.ability : null;
 };
 
 const resultingMode = async (strapi, context) => {

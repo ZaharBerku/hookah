@@ -13,7 +13,7 @@ const { loadSupplierWorkList } = require("../src/supplier-watch/work-list.js");
 const { linkProductToSupplierItem } = require("../src/supplier-watch/link.js");
 const { isDue } = require("../src/supplier-watch/scheduler.js");
 const { kyivHour } = require("../src/supplier-watch/schedule.js");
-const { SUPPLIER_ITEM_UID, SUPPLIER_UID, SUPPLIER_WATCH_UID } = require("../src/supplier-watch/content-types.js");
+const { SUPPLIER_ITEM_UID, SUPPLIER_LINK_UID, SUPPLIER_UID, SUPPLIER_WATCH_UID } = require("../src/supplier-watch/content-types.js");
 const { formatRunReport } = require("../src/supplier-watch/report.js");
 
 describe("supplier watch safety valve", () => {
@@ -114,16 +114,9 @@ describe("supplier watch apply on Strapi", { skip: SKIP_REASON }, () => {
   const itemOf = (supplier, externalId) =>
     strapi.db.query(SUPPLIER_ITEM_UID).findOne({ where: { supplier: { documentId: supplier.documentId }, externalId } });
 
-  const link = async (supplier, externalId, product, { supplierOption = null, publish = true } = {}) => {
+  const link = async (supplier, externalId, product, { supplierOption = null } = {}) => {
     const item = await itemOf(supplier, externalId);
-    for (const locale of ["uk", "ru"]) {
-      await strapi.documents(PRODUCT_UID).update({
-        documentId: product.documentId,
-        locale,
-        data: { supplierItem: item.documentId, supplierOption },
-        ...(publish ? { status: "published" } : {}),
-      });
-    }
+    await linkProductToSupplierItem(strapi, { product: product.documentId, supplierItem: item.documentId, supplierOption });
   };
 
   const createLinked = async (supplier, externalId, options = {}) => {
@@ -408,7 +401,7 @@ describe("supplier watch apply on Strapi", { skip: SKIP_REASON }, () => {
     );
     await fixtures.products().where("document_id", product.documentId).update({ number_of: 1, stock_base: 1 });
 
-    const stale = { ...plan, items: new Map() };
+    const stale = { ...plan, context: null };
     const skipped = await applyChanges(strapi, stale);
     assert.equal(skipped.written, 0, "without the item to re-read, a moved product is only skipped");
     assert.equal(stale.changes[0].status, "skipped");
@@ -566,61 +559,45 @@ describe("supplier watch apply on Strapi", { skip: SKIP_REASON }, () => {
     ]);
   });
 
-  test("a product linked only on some rows is not synced and the report asks to relink it", async () => {
+  test("a link that lost its supplier item keeps the product from being zeroed and the report asks to delete it", async () => {
     const { supplier, path } = await setup();
     const site = createSite();
-    site.product("1101", { price: 1000 });
-    site.listing(path(), ["1101"]);
+    site.product("1101", { price: 1000, inStock: false });
+    site.product("1102", { price: 1000 });
+    site.listing(path(), ["1101", "1102"]);
     await run(supplier, site, { mode: "report" });
-    const item = await itemOf(supplier, "1101");
-    const product = await fixtures.createProduct({ name: `Partly ${sequence}`, ruName: "Частично", stock: 2, price: 100 });
-    await strapi.documents(PRODUCT_UID).update({ documentId: product.documentId, locale: "uk", data: { supplierItem: item.documentId } });
-    await strapi.documents(PRODUCT_UID).publish({ documentId: product.documentId, locale: "uk" });
-    const linkedRows = await strapi.db.query(PRODUCT_UID).findMany({
-      select: ["id"],
-      where: { documentId: product.documentId },
-      populate: { supplierItem: { select: ["documentId"] } },
-    });
-    assert.equal(linkedRows.filter((row) => row.supplierItem).length, 2, "two of four rows are linked");
+    const product = await createLinked(supplier, "1101", { stock: 2, price: 1000 });
+    await link(supplier, "1102", product);
+    const lost = await itemOf(supplier, "1102");
+    await strapi.db.query(SUPPLIER_ITEM_UID).delete({ where: { id: lost.id } });
     refreshCalls = [];
-
-    for (let attempt = 0; attempt < 2; attempt += 1) {
-      const result = await run(supplier, site);
-      assert.equal(result.status, "ok");
-      assert.deepEqual(result.apply.changes, []);
-      assert.deepEqual(
-        result.apply.warnings.map((warning) => [warning.code, warning.productDocumentId, warning.productName]),
-        [["partially-linked", product.documentId, product.name]]
-      );
-      const text = formatRunReport(result).join("\n");
-      assert.match(text, new RegExp(`• ${product.name}: прив'язаний до постачальника не повністю.*прив'яжіть товар заново через supplier_watch_link`));
-      assert.doesNotMatch(text, /товар змінився під час обходу/);
-    }
-    assert.deepEqual(await prices(product), [100, 100, 100, 100]);
-    assert.equal(refreshCalls.length, 0);
-
-    await linkProductToSupplierItem(strapi, { product: product.documentId, supplierItem: item.documentId });
-    const relinked = await run(supplier, site);
-    assert.deepEqual(
-      relinked.apply.changes.map((change) => [change.field, change.to, change.status]),
-      [["price", 1000, "applied"]]
-    );
-    assert.deepEqual(await prices(product), [1000, 1000, 1000, 1000]);
-  });
-
-  test("rows that disagree on the colour count as partly linked", async () => {
-    const { supplier, path } = await setup();
-    const site = createSite();
-    site.product("1151", { price: 100, options: [{ name: "Синій", id: "1" }] });
-    site.listing(path(), ["1151"]);
-    await run(supplier, site, { mode: "report" });
-    const product = await createLinked(supplier, "1151", { supplierOption: "Синій" });
-    await fixtures.products().where({ document_id: product.documentId, locale: "ru" }).update({ supplier_option: "Червоний" });
 
     const result = await run(supplier, site);
 
-    assert.deepEqual(result.apply.warnings.map((warning) => warning.code), ["partially-linked"]);
+    assert.equal(result.status, "ok");
     assert.deepEqual(result.apply.changes, []);
+    assert.deepEqual(
+      result.apply.warnings.map((warning) => [warning.code, warning.productDocumentId, warning.productName]),
+      [["broken-link", product.documentId, product.name]]
+    );
+    assert.match(formatRunReport(result).join("\n"), new RegExp(`• ${product.name}: одна з прив'язок товару вказує на товар постачальника чи постачальника, якого вже немає в базі`));
+    assert.deepEqual(await stocks(product), [
+      [2, 2],
+      [2, 2],
+      [2, 2],
+      [2, 2],
+    ]);
+    assert.equal(refreshCalls.length, 0);
+
+    const links = await strapi.db.query(SUPPLIER_LINK_UID).findMany({ where: { product: product.documentId }, populate: { supplierItem: true } });
+    const broken = links.filter((entry) => !entry.supplierItem);
+    assert.equal(broken.length, 1);
+    await strapi.db.query(SUPPLIER_LINK_UID).delete({ where: { id: broken[0].id } });
+    const cleaned = await run(supplier, site);
+    assert.deepEqual(
+      cleaned.apply.changes.map((change) => [change.field, change.to, change.reason, change.status]),
+      [["numberOf", 0, "supplier-out-of-stock", "applied"]]
+    );
   });
 
   test("only a scheduled full run moves the night schedule; manual and partial runs never delay it", async () => {
@@ -771,7 +748,14 @@ describe("supplier watch apply on Strapi", { skip: SKIP_REASON }, () => {
     const result = await run(supplier, site);
 
     const workList = await loadSupplierWorkList({ strapi, supplier: supplier.documentId, runAt: result.crawl.startedAt });
-    assert.deepEqual(workList.items.map(({ item: entry, products }) => [entry.externalId, products.length]), [["1501", 12]]);
+    assert.deepEqual(
+      workList.products.map(({ documentId, rows: productRows, links }) => [documentId, productRows.length, links.map((entry) => [entry.item.externalId, entry.option])]),
+      [
+        [red.documentId, 4, [["1501", "червоний"]]],
+        [blue.documentId, 4, [["1501", "Синій"]]],
+        [green.documentId, 4, [["1501", "Зелений"]]],
+      ]
+    );
     assert.deepEqual(
       result.apply.changes.map((change) => [change.productDocumentId, change.field, change.from, change.to, change.reason, change.status]),
       [
@@ -779,7 +763,8 @@ describe("supplier watch apply on Strapi", { skip: SKIP_REASON }, () => {
         [blue.documentId, "price", 3200, 3400, "price-changed", "applied"],
         [blue.documentId, "numberOf", 3, 0, "option-not-listed", "applied"],
         [green.documentId, "price", 3200, 3400, "price-changed", "applied"],
-      ]
+      ],
+      "every colour of the model follows the model price, sold out or not"
     );
     assert.deepEqual(await stocks(red), [
       [10, 10],

@@ -4,8 +4,8 @@ const { getAdapter } = require("./adapters");
 const { createHttpClient } = require("./http");
 const { SUPPLIER_ITEM_UID, SUPPLIER_UID, SUPPLIER_WATCH_SETTINGS_UID, SUPPLIER_WATCH_UID } = require("./content-types");
 const { findBannedCategory, ineligibilityReasons, toList } = require("./rules");
+const { productsByItem } = require("./links");
 
-const PRODUCT_UID = "api::product.product";
 const GONE_AFTER_MISSES = 2;
 const MIN_LISTING_SHARE = 0.5;
 const SHRINK_RUNS_BEFORE_ACCEPT = 2;
@@ -130,24 +130,6 @@ const emptyCounts = () => ({
   writeErrors: 0,
 });
 
-const loadLinks = async (strapi, itemIds) => {
-  const links = new Map();
-  for (const ids of chunks(itemIds)) {
-    const rows = await strapi.db.query(PRODUCT_UID).findMany({
-      select: ["id", "documentId"],
-      where: { supplierItem: { id: { $in: ids } } },
-      populate: { supplierItem: { select: ["id"] } },
-    });
-    for (const row of rows) {
-      const itemId = row.supplierItem?.id;
-      if (itemId === undefined || itemId === null) continue;
-      if (!links.has(itemId)) links.set(itemId, new Set());
-      links.get(itemId).add(row.documentId);
-    }
-  }
-  return links;
-};
-
 const walkListing = async (ctx, rawUrl) => {
   let url;
   try {
@@ -207,7 +189,7 @@ const createCrawlContext = async ({ strapi, supplier, runAt, fetchText, adapter,
     runsByWatchId: new Map(),
     byExternalId: new Map(),
     byUrl: new Map(),
-    links: await loadLinks(strapi, items.map((item) => item.id)),
+    links: await productsByItem(strapi, items.map((item) => item.id)),
     banned: { urls: new Map(), externalIds: new Map() },
     bannedListings: [],
     observations: [],

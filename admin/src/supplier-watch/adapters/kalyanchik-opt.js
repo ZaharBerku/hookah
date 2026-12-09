@@ -249,6 +249,7 @@ const parseProduct = (html, pageUrl, { brands } = {}) => {
 
 module.exports = {
   name: NAME,
+  hasOptions: true,
   baseUrl: BASE_URL,
   normalizeUrl,
   externalIdFromUrl,

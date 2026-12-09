@@ -251,9 +251,9 @@ describe("supplier watch MCP tools", { skip: SKIP_REASON }, () => {
     const after = await rows(product);
     assert.deepEqual(after.map((row) => row.supplier_option), ["Синій", "Синій", "Синій", "Синій"], "the legacy field mirrors the best-ranked link");
     assert.deepEqual(
-      after.map((row) => [row.id, row.locale, Boolean(row.published_at), row.name]),
-      before.map((row) => [row.id, row.locale, Boolean(row.published_at), row.name]),
-      "no product row is renamed, published or unpublished"
+      after.map((row) => [row.id, row.locale, Boolean(row.published_at), row.name, new Date(row.updated_at).getTime()]),
+      before.map((row) => [row.id, row.locale, Boolean(row.published_at), row.name, new Date(row.updated_at).getTime()]),
+      "no product row is renamed, published, unpublished or marked modified"
     );
 
     const unlinked = await callTool("supplier_watch_unlink", { product: product.documentId, supplierItem: item.documentId });

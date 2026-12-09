@@ -188,6 +188,25 @@ describe("supplier links on Strapi", { skip: SKIP_REASON }, () => {
       assert.deepEqual(await legacyOf(product), everyRow([null, null]));
     });
 
+    test("a duplicated product starts without the original's legacy link", async () => {
+      sequence += 1;
+      const supplier = await createSupplier(`Clone ${sequence}`, { enabled: false, mode: "report" });
+      const item = await createItem(supplier, `c${sequence}`);
+      const product = await fixtures.createProduct({ name: "Clone source", ruName: "Источник" });
+      await linkProductToSupplierItem(strapi, { product: product.documentId, supplierItem: item.documentId, supplierOption: "Red" });
+      const copy = await strapi.documents("api::product.product").clone({ documentId: product.documentId, locale: "uk", data: {} });
+      const copyId = copy?.documentId ?? copy?.entries?.[0]?.documentId;
+      assert.ok(copyId, "the clone has a document");
+      const rowsOfCopy = await strapi.db.query("api::product.product").findMany({
+        select: ["id", "supplierOption"],
+        where: { documentId: copyId },
+        populate: { supplierItem: { select: ["id"] } },
+      });
+      assert.ok(rowsOfCopy.length > 0);
+      assert.ok(rowsOfCopy.every((row) => row.supplierItem === null && row.supplierOption === null));
+      assert.deepEqual(await legacyOf(product), [[item.documentId, "Red"], [item.documentId, "Red"], [item.documentId, "Red"], [item.documentId, "Red"]]);
+    });
+
     test("a product that fails to migrate does not stop the others and is reported once", async () => {
       sequence += 1;
       const supplier = await createSupplier(`Legacy fail ${sequence}`, { enabled: true, mode: "report" });

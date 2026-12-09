@@ -1,6 +1,7 @@
 "use strict";
 
 const { SUPPLIER_LINK_UID } = require("./content-types");
+const { adapterHasOptions } = require("./adapters");
 const { cleanOption, linkKeyOf } = require("./links");
 
 const PRODUCT_UID = "api::product.product";
@@ -13,7 +14,7 @@ const legacyRows = (strapi) =>
   strapi.db.query(PRODUCT_UID).findMany({
     select: ["id", "documentId", "supplierOption"],
     where: { supplierItem: { id: { $notNull: true } } },
-    populate: { supplierItem: { select: ["id", "documentId"] } },
+    populate: { supplierItem: { select: ["id", "documentId"], populate: { supplier: { select: ["id", "adapter"] } } } },
     orderBy: { id: "asc" },
   });
 
@@ -23,7 +24,8 @@ const legacyLink = (rows) => {
   if (items.size > 1) return { conflict: "different-items", items: [...items] };
   const options = new Set(rows.map((row) => cleanOption(row.supplierOption)));
   if (options.size > 1) return { conflict: "different-options", items: [...items], options: [...options] };
-  return { itemDocumentId: [...items][0], option: [...options][0] };
+  const adapter = rows[0].supplierItem.supplier?.adapter;
+  return { itemDocumentId: [...items][0], option: adapter && !adapterHasOptions(adapter) ? null : [...options][0] };
 };
 
 const migrateProduct = (strapi, documentId, link) =>

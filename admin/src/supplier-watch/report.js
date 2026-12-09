@@ -64,6 +64,8 @@ const withOption = (name, option) => `${name || "без назви"}${option ? `
 const capped = (lines, cap = LIST_CAP) =>
   lines.length > cap ? [...lines.slice(0, cap), `… і ще ${lines.length - cap}`] : lines;
 
+const fullSection = (title, lines) => (lines.length === 0 ? [] : ["", `${title} (${lines.length}):`, ...lines]);
+
 const section = (title, lines) => (lines.length === 0 ? [] : ["", `${title} (${lines.length}):`, ...capped(lines)]);
 
 const watchesOf = (result) => result.crawl?.watches ?? [];
@@ -304,7 +306,7 @@ const formatRunReport = (result) => {
     ...section("Попередження", warnings),
     ...section("Помилки", errors),
     ...section("Не враховано", unusedLines(result)),
-    ...section("Прив'язки, які не вдалося перенести", migration),
+    ...fullSection("Прив'язки, які не вдалося перенести", migration),
   ];
 };
 

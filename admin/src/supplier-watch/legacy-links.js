@@ -24,21 +24,21 @@ const legacyTarget = async (strapi, documentId) => {
   return best ? { itemId: best.item.id, option: best.option } : { itemId: null, option: null };
 };
 
-/**
- * Keeps the legacy product fields equal to the product's best-ranked link (or empty without links), so a
- * rollback, and the migration that refills an emptied links table, never bring back a removed link.
- */
+// The legacy fields follow the best-ranked link (empty without links) so a rollback never revives a removed link.
 const mirrorLegacyLink = async (strapi, documentId) => {
   if (!documentId || !hasLegacyFields(strapi)) return;
   const target = await legacyTarget(strapi, documentId);
   const rows = await strapi.db.query(PRODUCT_UID).findMany({
-    select: ["id", "supplierOption"],
+    select: ["id", "supplierOption", "updatedAt"],
     where: { documentId },
     populate: { supplierItem: { select: ["id"] } },
+    orderBy: { id: "asc" },
   });
   for (const row of rows) {
     if ((row.supplierItem?.id ?? null) === target.itemId && cleanOption(row.supplierOption) === target.option) continue;
     await strapi.db.query(PRODUCT_UID).update({ where: { id: row.id }, data: { supplierItem: target.itemId, supplierOption: target.option } });
+    // The query engine stamps updatedAt; restoring it keeps the draft or published status.
+    await strapi.db.query(PRODUCT_UID).updateMany({ where: { id: row.id }, data: { updatedAt: row.updatedAt } });
   }
 };
 

@@ -10,7 +10,10 @@ const {
   supplierItemIgnoredByMiddleware,
   supplierItemUniqueMiddleware,
 } = require("./api/supplier-item/utils/document-middleware");
-const { supplierDeleteGuardMiddleware } = require("./api/supplier/utils/document-middleware");
+const {
+  supplierApplyModeGuardMiddleware,
+  supplierDeleteGuardMiddleware,
+} = require("./api/supplier/utils/document-middleware");
 const { SUPPLIER_WATCH_UIDS } = require("./supplier-watch/content-types");
 const { resolveChangeLikes } = require("./api/product/utils/likes");
 const { fillMissingStockBase } = require("./api/product/utils/stock");
@@ -38,7 +41,7 @@ const { registerSetProductTobaccoTool } = require("./api/product/mcp/set-product
 const { registerMediaUploadMcpTool } = require("./media/mcp-upload-tool");
 const { registerSupplierWatchMcpTools } = require("./supplier-watch/mcp-tools");
 const {
-  bootSupplierWatch,
+  bootSupplierWatchWhenListening,
   stopSupplierWatchScheduler,
 } = require("./supplier-watch/scheduler");
 
@@ -72,6 +75,7 @@ module.exports = {
     strapi.documents.use(supplierItemUniqueMiddleware(strapi));
     strapi.documents.use(supplierItemIgnoredByMiddleware());
     strapi.documents.use(supplierDeleteGuardMiddleware(strapi));
+    strapi.documents.use(supplierApplyModeGuardMiddleware(strapi));
     registerProductRouteQuery(strapi);
 
     const extensionService = strapi.plugin("graphql").service("extension");
@@ -124,11 +128,11 @@ module.exports = {
     await fillMissingStockBase(strapi);
     await startProductRoutes(strapi);
     resumeStorefrontDelivery(strapi);
-    await bootSupplierWatch(strapi);
+    bootSupplierWatchWhenListening(strapi);
   },
   async destroy({ strapi }) {
+    await stopSupplierWatchScheduler(strapi);
     stopStorefrontNotifier(strapi);
     stopProductRoutes(strapi);
-    await stopSupplierWatchScheduler(strapi);
   },
 };

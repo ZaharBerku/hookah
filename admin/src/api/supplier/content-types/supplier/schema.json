@@ -79,6 +79,19 @@
     "lastRunSummary": {
       "type": "json"
     },
+    "lastFullRunAt": {
+      "type": "datetime"
+    },
+    "lastFullRunStatus": {
+      "type": "enumeration",
+      "enum": [
+        "ok",
+        "partial",
+        "failed",
+        "blocked",
+        "skipped"
+      ]
+    },
     "watches": {
       "type": "relation",
       "relation": "oneToMany",

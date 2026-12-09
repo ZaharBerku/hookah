@@ -215,6 +215,7 @@ const createCrawlContext = async ({ strapi, supplier, runAt, fetchText, adapter,
     obsByExternalId: new Map(),
     obsByItemId: new Map(),
     seen: new Set(),
+    pageRead: new Set(),
     listedGone: new Set(),
     written: new Set(),
   };
@@ -224,10 +225,7 @@ const createCrawlContext = async ({ strapi, supplier, runAt, fetchText, adapter,
 
 const isLinked = (ctx, item) => (ctx.links.get(item.id)?.size ?? 0) > 0;
 
-// Rows written before `ignoredBy` existed fall back to the rule reasons the crawl stored.
-const isRuleIgnored = (item) =>
-  item.state === "ignored" &&
-  (item.ignoredBy === "rule" || (item.ignoredBy === null && Array.isArray(item.lastChange?.ignoredReasons)));
+const isRuleIgnored = (item) => item.state === "ignored" && item.ignoredBy === "rule";
 
 const summarize = (ctx, item, previousState = item.state) => ({
   documentId: item.documentId,
@@ -542,6 +540,7 @@ const createItem = async (ctx, run, owner, obs) => {
       lastChange,
       reportedNewAt,
       lastPageError: null,
+      lastPageAt: ctx.runAt,
     },
   });
   const item = toRecord({
@@ -635,6 +634,7 @@ const updateItem = async (ctx, run, owner, obs) => {
   else if (reportNew) run.newItems.push(summary);
   else if (stateChanged && state === "ignored") run.ignoredItems.push({ ...summary, reasons: reasons ?? [] });
   if (isLinked(ctx, item)) run.linkedItems.push({ ...summary, stale: obs.pageError !== null });
+  if (page) ctx.pageRead.add(item.id);
 };
 
 const writeObservations = async (ctx) => {
@@ -671,6 +671,9 @@ const markSeen = async (ctx) => {
       where: { id: { $in: chunk } },
       data: { lastSeenAt: ctx.runAt, missedRuns: 0 },
     });
+  }
+  for (const chunk of chunks([...ctx.pageRead])) {
+    await ctx.strapi.db.query(SUPPLIER_ITEM_UID).updateMany({ where: { id: { $in: chunk } }, data: { lastPageAt: ctx.runAt } });
   }
   for (const item of ctx.items) if (ctx.seen.has(item.id)) item.missedRuns = 0;
 };
@@ -844,11 +847,11 @@ const errorText = (error) => scrubCredentials(error?.message ?? error);
 
 // Writes the final status only while the row still carries this run's start time, so a run that lost the
 // lock to a stale takeover does not overwrite the run that took it.
-const releaseSupplierLock = async (strapi, supplier, startedAt, status) => {
+const releaseSupplierLock = async (strapi, supplier, startedAt, status, scheduled) => {
   try {
     await strapi.db.query(SUPPLIER_UID).updateMany({
       where: { id: supplier.id, lastRunAt: startedAt },
-      data: { lastRunStatus: status },
+      data: { lastRunStatus: status, ...(scheduled ? { lastFullRunAt: startedAt, lastFullRunStatus: status } : {}) },
     });
   } catch (error) {
     strapi.log.error(`Supplier watch: the run status of ${supplier.documentId} was not saved: ${errorText(error)}`);
@@ -865,8 +868,8 @@ const taskStatus = (strapi, supplier, value) => {
   return null;
 };
 
-// Runs `task` while holding the supplier's run lock; `{ locked: false }` when another run holds it.
-const withSupplierLock = async ({ strapi, supplier, startedAt = new Date() }, task) => {
+// `scheduled` marks a run that counts for the schedule: all watches in the supplier's own mode.
+const withSupplierLock = async ({ strapi, supplier, startedAt = new Date(), scheduled = false }, task) => {
   if (!(await acquireSupplierLock(strapi, supplier, startedAt))) return { locked: false, value: null };
   const work = (async () => {
     let status = "failed";
@@ -875,7 +878,7 @@ const withSupplierLock = async ({ strapi, supplier, startedAt = new Date() }, ta
       status = taskStatus(strapi, supplier, value);
       return { locked: true, value };
     } finally {
-      await releaseSupplierLock(strapi, supplier, startedAt, status);
+      await releaseSupplierLock(strapi, supplier, startedAt, status, scheduled);
     }
   })();
   inFlight.add(work);
@@ -886,7 +889,6 @@ const withSupplierLock = async ({ strapi, supplier, startedAt = new Date() }, ta
   }
 };
 
-/** Resolves when the runs of this process have ended, or after `timeoutMs`; true when none is left. */
 const waitForSupplierRuns = async (timeoutMs) => {
   if (inFlight.size === 0) return true;
   let timer;
@@ -902,7 +904,6 @@ const waitForSupplierRuns = async (timeoutMs) => {
   }
 };
 
-/** Marks runs a previous process left as running as failed; the backend runs as one instance. */
 const resetInterruptedRuns = async (strapi) => {
   const { count } = await strapi.db.query(SUPPLIER_UID).updateMany({
     where: { lastRunStatus: "running" },

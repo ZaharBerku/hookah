@@ -1,6 +1,7 @@
 "use strict";
 
 const { SUPPLIER_ITEM_UID } = require("./content-types");
+const { optionKey } = require("./diff");
 
 const PRODUCT_UID = "api::product.product";
 
@@ -13,10 +14,21 @@ const cleanOption = (value) => {
   return option === "" ? null : option;
 };
 
-/**
- * Points every row of a product document (locales, draft and published) at a supplier item, or
- * unlinks it with `supplierItem: null`, without publishing anything. A `new` item becomes `linked`.
- */
+const knownOptionNames = (options) =>
+  (Array.isArray(options) ? options : []).map((option) => (typeof option === "string" ? option : option?.name)).filter((name) => typeof name === "string" && name.trim() !== "");
+
+// The supplier lists only colours in stock, so an unknown colour is linked anyway, with a warning.
+const optionWarning = (item, option) => {
+  if (!item || option === null) return null;
+  const known = knownOptionNames(item.options);
+  if (known.length === 0 || known.some((name) => optionKey(name) === optionKey(option))) return null;
+  return {
+    code: "option-not-listed",
+    message: `The supplier item lists no colour "${option}" right now (it may be sold out); known colours: ${known.join(", ")}. Check the spelling: until the supplier lists it, the product's stock goes to 0.`,
+    knownOptions: known,
+  };
+};
+
 const linkProductToSupplierItem = (strapi, { product, supplierItem, supplierOption }) =>
   strapi.db.transaction(async () => {
     if (typeof product !== "string" || product === "") throw new LinkRefusal("product must be a product documentId");
@@ -34,7 +46,7 @@ const linkProductToSupplierItem = (strapi, { product, supplierItem, supplierOpti
     let item = null;
     if (supplierItem !== null) {
       item = await strapi.db.query(SUPPLIER_ITEM_UID).findOne({
-        select: ["id", "documentId", "state", "name"],
+        select: ["id", "documentId", "state", "name", "options"],
         where: { documentId: supplierItem },
       });
       if (!item) throw new LinkRefusal(`Supplier item ${supplierItem} not found`);
@@ -57,6 +69,7 @@ const linkProductToSupplierItem = (strapi, { product, supplierItem, supplierOpti
       supplierItem: item ? { documentId: item.documentId, name: item.name ?? null, state } : null,
       supplierOption: option,
       previousSupplierItems: previous,
+      warning: optionWarning(item, option),
     };
   });
 

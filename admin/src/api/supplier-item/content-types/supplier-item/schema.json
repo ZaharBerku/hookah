@@ -112,6 +112,9 @@
     "lastPageError": {
       "type": "json"
     },
+    "lastPageAt": {
+      "type": "datetime"
+    },
     "supplierKey": {
       "type": "string",
       "private": true

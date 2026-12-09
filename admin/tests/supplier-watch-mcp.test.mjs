@@ -46,6 +46,7 @@ describe("supplier watch MCP tools", { skip: SKIP_REASON }, () => {
   let fullToken;
   let supplierOnlyToken;
   let productOnlyToken;
+  let ukOnlyToken;
 
   const mcp = async (method, params, token) => {
     const response = await fetch(`${app.url}/mcp`, {
@@ -77,7 +78,7 @@ describe("supplier watch MCP tools", { skip: SKIP_REASON }, () => {
     return body.result ?? body.error;
   };
 
-  const tokenFor = async (subjects, owner) => {
+  const tokenFor = async (subjects, owner, adjust = (permission) => permission) => {
     const superAdmin = await strapi.service("admin::role").getSuperAdmin();
     const granted = await strapi.db.query("admin::permission").findMany({
       where: { role: superAdmin.id, subject: { $in: subjects } },
@@ -89,7 +90,7 @@ describe("supplier watch MCP tools", { skip: SKIP_REASON }, () => {
         lifespan: null,
         adminPermissions: granted
           .filter(({ action }) => /explorer\.(read|create|update)$/.test(action))
-          .map(({ action, subject, properties }) => ({ action, subject, properties, conditions: [] })),
+          .map(({ action, subject, properties }) => adjust({ action, subject, properties, conditions: [] })),
       },
       owner
     );
@@ -112,6 +113,11 @@ describe("supplier watch MCP tools", { skip: SKIP_REASON }, () => {
     fullToken = await tokenFor([...SUPPLIER_WATCH_UIDS, PRODUCT_UID], owner);
     supplierOnlyToken = await tokenFor([SUPPLIER_UID], owner);
     productOnlyToken = await tokenFor([PRODUCT_UID], owner);
+    ukOnlyToken = await tokenFor([...SUPPLIER_WATCH_UIDS, PRODUCT_UID], owner, (permission) =>
+      permission.subject === PRODUCT_UID && permission.action.endsWith(".update")
+        ? { ...permission, properties: { ...permission.properties, locales: ["uk"] } }
+        : permission
+    );
   });
 
   after(() => app?.stop());
@@ -242,5 +248,65 @@ describe("supplier watch MCP tools", { skip: SKIP_REASON }, () => {
     assert.equal(linked.structuredContent.supplierItem.state, "drafted");
     assert.equal(linked.structuredContent.supplierOption, null);
     assert.deepEqual(await linkedItems(product), [item.documentId]);
+  });
+
+  test("linking needs the update permission on the product in every locale it has", async () => {
+    const supplier = await strapi.documents(SUPPLIER_UID).create({ data: { name: "Mcp locale gate" } });
+    const item = await strapi.documents(SUPPLIER_ITEM_UID).create({ data: { supplier: supplier.documentId, externalId: "77" } });
+    const both = await fixtures.createProduct({ name: "Both locales", ruName: "Обе локали" });
+    const ukOnly = await fixtures.createProduct({ name: "Uk locale only" });
+
+    const refused = await callTool("supplier_watch_link", { product: both.documentId, supplierItem: item.documentId }, ukOnlyToken);
+    assert.equal(refused.isError, true);
+    assert.match(refused.content[0].text, /cannot update product .* in every locale/);
+    assert.deepEqual(await linkedItems(both), [null, null, null, null]);
+
+    const allowed = await callTool("supplier_watch_link", { product: ukOnly.documentId, supplierItem: item.documentId }, ukOnlyToken);
+    assert.equal(allowed.isError, undefined, JSON.stringify(allowed));
+    assert.deepEqual(await linkedItems(ukOnly), [item.documentId, item.documentId]);
+  });
+
+  test("a colour the supplier item does not list is linked with a warning", async () => {
+    const supplier = await strapi.documents(SUPPLIER_UID).create({ data: { name: "Mcp colours" } });
+    const item = await strapi.documents(SUPPLIER_ITEM_UID).create({
+      data: { supplier: supplier.documentId, externalId: "88", options: [{ name: "Червоний", id: "1" }, { name: "Синій", id: "2" }] },
+    });
+    const product = await fixtures.createProduct({ name: "Colour check" });
+
+    const known = await callTool("supplier_watch_link", { product: product.documentId, supplierItem: item.documentId, supplierOption: " червоний  " });
+    assert.equal(known.structuredContent.warning, null, "case and spaces do not matter");
+
+    const unknown = await callTool("supplier_watch_link", { product: product.documentId, supplierItem: item.documentId, supplierOption: "Зелений" });
+    assert.equal(unknown.isError, undefined, JSON.stringify(unknown));
+    assert.equal(unknown.structuredContent.supplierOption, "Зелений");
+    assert.equal(unknown.structuredContent.warning.code, "option-not-listed");
+    assert.deepEqual(unknown.structuredContent.warning.knownOptions, ["Червоний", "Синій"]);
+    assert.match(unknown.content[0].text, /Warning: .*known colours: Червоний, Синій/);
+    assert.deepEqual(await linkedItems(product), [item.documentId, item.documentId]);
+  });
+
+  test("only a token that can update products may put a supplier in apply mode or edit one", async () => {
+    const supplier = await strapi.documents(SUPPLIER_UID).create({ data: { name: "Mcp mode gate", mode: "report" } });
+    const mode = async () => (await strapi.db.query(SUPPLIER_UID).findOne({ where: { documentId: supplier.documentId } })).mode;
+
+    const raised = await callTool("update_supplier", { documentId: supplier.documentId, data: { mode: "apply" } }, supplierOnlyToken);
+    assert.equal(raised.isError, true, JSON.stringify(raised));
+    assert.match(JSON.stringify(raised), /needs the update permission on products/);
+    assert.equal(await mode(), "report");
+    const created = await callTool("create_supplier", { data: { name: "Mcp apply create", mode: "apply" } }, supplierOnlyToken);
+    assert.equal(created.isError, true, JSON.stringify(created));
+    assert.match(JSON.stringify(created), /needs the update permission on products/);
+
+    const renamed = await callTool("update_supplier", { documentId: supplier.documentId, data: { name: "Mcp mode gate 2" } }, supplierOnlyToken);
+    assert.equal(renamed.isError, undefined, JSON.stringify(renamed));
+
+    const byOwner = await callTool("update_supplier", { documentId: supplier.documentId, data: { mode: "apply" } });
+    assert.equal(byOwner.isError, undefined, JSON.stringify(byOwner));
+    assert.equal(await mode(), "apply");
+
+    const enabled = await callTool("update_supplier", { documentId: supplier.documentId, data: { enabled: true } }, supplierOnlyToken);
+    assert.equal(enabled.isError, true, "a supplier already in apply mode cannot be switched on without the product right");
+    assert.match(JSON.stringify(enabled), /needs the update permission on products/);
+    assert.equal((await strapi.db.query(SUPPLIER_UID).findOne({ where: { documentId: supplier.documentId } })).enabled, false);
   });
 });

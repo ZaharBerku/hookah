@@ -165,7 +165,7 @@ describe("supplier crawl on Strapi", { skip: SKIP_REASON }, () => {
 
   const itemOf = async (supplier, externalId) => (await itemRows(supplier)).find((row) => row.externalId === externalId);
 
-  const withoutSeenAt = (rows) => rows.map(({ lastSeenAt, ...row }) => row);
+  const withoutSeenAt = (rows) => rows.map(({ lastSeenAt, lastPageAt, ...row }) => row);
 
   const linkProduct = async (supplier, externalId, { supplierOption = null } = {}) => {
     const item = await itemOf(supplier, externalId);
@@ -278,8 +278,11 @@ describe("supplier crawl on Strapi", { skip: SKIP_REASON }, () => {
       assert.equal(run.linkedItems[0].linkedProducts.length, 1);
 
       const after = await itemRows(supplier);
-      assert.deepEqual(withoutSeenAt(after), withoutSeenAt(before), "only lastSeenAt moves");
+      assert.deepEqual(withoutSeenAt(after), withoutSeenAt(before), "only lastSeenAt and lastPageAt move");
       for (const row of after) assert.equal(new Date(row.lastSeenAt).getTime(), clock, row.externalId);
+      const pageReadAt = Object.fromEntries(after.map((row) => [row.externalId, new Date(row.lastPageAt).getTime()]));
+      assert.equal(pageReadAt["202"], clock, "the page of the linked item was read in this run");
+      assert.ok(pageReadAt["201"] < clock, "an item whose page was not opened keeps its last page time");
     }
   });
 
@@ -1434,7 +1437,7 @@ describe("supplier crawl on Strapi", { skip: SKIP_REASON }, () => {
     assert.deepEqual(ids(watchResult(accepted).missedItems), ["2451", "2452"]);
   });
 
-  test("ignoredBy tells a person's decision from a rule, and old rows fall back to the stored reasons", async () => {
+  test("ignoredBy tells a person's decision from a rule", async () => {
     const { supplier, watches, path } = await setup({ watches: [{ excludeBrands: ["Tiaga"] }] });
     const site = createSite();
     for (const id of ["2301", "2303", "2304"]) site.product(id, { name: `Чаша Tiaga ${id}`, brand: "Tiaga" });
@@ -1454,7 +1457,6 @@ describe("supplier crawl on Strapi", { skip: SKIP_REASON }, () => {
     const item = async (id) => itemOf(supplier, id);
     await strapi.documents(SUPPLIER_ITEM_UID).update({ documentId: (await item("2301")).documentId, data: { state: "ignored", ignoredBy: "person" } });
     await strapi.documents(SUPPLIER_ITEM_UID).update({ documentId: (await item("2302")).documentId, data: { state: "ignored", ignoredBy: null } });
-    await strapi.db.query(SUPPLIER_ITEM_UID).update({ where: { id: (await item("2304")).id }, data: { ignoredBy: null } });
     assert.equal((await item("2302")).ignoredBy, "person", "an ignore without a source is a person's");
     assert.ok(Array.isArray((await item("2301")).lastChange.ignoredReasons), "the rule's reasons are still stored");
 

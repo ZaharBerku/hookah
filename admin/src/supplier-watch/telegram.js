@@ -16,7 +16,7 @@ class TelegramError extends Error {
 
 const scrub = (text, token) => (token ? String(text).split(token).join("<token>") : String(text));
 
-/** Sends plain-text messages through the Bot API. Errors never carry the token. */
+// Errors never carry the token.
 const createTelegramClient = ({ token, fetchImpl = globalThis.fetch, timeoutMs = DEFAULT_TIMEOUT_MS }) => {
   if (!token) throw new TelegramError("Telegram bot token is not configured");
   return {
@@ -55,10 +55,7 @@ const readChatId = async (strapi) => {
   return chatId || null;
 };
 
-/**
- * Sends the report of a run to the chat from the supplier watch settings. Without a token or a chat
- * it logs and skips; it never throws.
- */
+// Never throws: without a token or a chat it logs and skips.
 const sendRunReport = async ({ strapi, result, fetchImpl = globalThis.fetch, token, timeoutMs } = {}) => {
   const botToken = token ?? String(strapi.config.get("supplier-watch.telegramBotToken", "") || "").trim();
   const timeout = timeoutMs ?? (Number(strapi.config.get("supplier-watch.telegramTimeoutMs", DEFAULT_TIMEOUT_MS)) || DEFAULT_TIMEOUT_MS);

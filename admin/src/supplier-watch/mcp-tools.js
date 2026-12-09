@@ -13,7 +13,7 @@ const UPDATE = "plugin::content-manager.explorer.update";
 
 const MCP_LIST_CAP = 50;
 
-/** Copies a run result with every list cut to `cap` entries; `truncated` maps each cut list's path to what was left out. */
+// `truncated` maps the path of each cut list to the number of entries left out.
 const capLists = (result, cap = MCP_LIST_CAP) => {
   const truncated = {};
   const walk = (value, path) => {
@@ -32,6 +32,21 @@ const capLists = (result, cap = MCP_LIST_CAP) => {
 
 const allows = (context, subject) =>
   typeof context?.userAbility?.can === "function" && context.userAbility.can(UPDATE, subject) === true;
+
+// Checks every locale's draft the way the Content Manager does, so role conditions and locale limits apply.
+const canUpdateProductDocument = async (strapi, userAbility, documentId) => {
+  const contentManager = strapi.plugin("content-manager");
+  const checker = contentManager.service("permission-checker").create({ userAbility, model: PRODUCT_UID });
+  if (checker.cannot.update()) return false;
+  const rows = await strapi.db.query(PRODUCT_UID).findMany({ select: ["locale"], where: { documentId } });
+  for (const locale of new Set(rows.map((row) => row.locale))) {
+    const permissionQuery = await checker.sanitizedQuery.update({ locale });
+    const populate = await contentManager.service("populate-builder")(PRODUCT_UID).populateFromQuery(permissionQuery).build();
+    const version = await contentManager.service("document-manager").findOne(documentId, PRODUCT_UID, { populate, locale, status: "draft" });
+    if (!version || checker.cannot.update(version)) return false;
+  }
+  return true;
+};
 
 const failure = (message) => ({
   content: [{ type: "text", text: message }],
@@ -86,7 +101,7 @@ const buildLinkTool = (z) => ({
   name: LINK_TOOL,
   title: "Link product to supplier item",
   description:
-    "Links a product (every locale, draft and published, nothing is published) to a supplier item so the supplier watch keeps its price and stock in sync, or unlinks it with supplierItem null. supplierOption names the supplier's colour of this variant (as the supplier writes it); leave it out for products without colours. A supplier item in state new becomes linked. update_product cannot write these fields; use this tool.",
+    "Links a product (every locale, draft and published, nothing is published) to a supplier item so the supplier watch keeps its price and stock in sync, or unlinks it with supplierItem null. supplierOption names the supplier's colour of this variant (as the supplier writes it); leave it out for products without colours. A colour the item does not list right now is still linked, with a warning naming the colours it lists. A supplier item in state new becomes linked. update_product cannot write these fields; use this tool. Needs the update permission on this product in every locale it has.",
   auth: { policies: [{ action: UPDATE, subject: PRODUCT_UID }] },
   resolveInputSchema: () =>
     z.object({
@@ -103,17 +118,25 @@ const buildLinkTool = (z) => ({
       supplierItem: z.object({ documentId: z.string(), name: z.string().nullable(), state: z.string().nullable() }).nullable().optional(),
       supplierOption: z.string().nullable().optional(),
       previousSupplierItems: z.array(z.string()).optional(),
+      warning: z
+        .object({ code: z.string(), message: z.string(), knownOptions: z.array(z.string()) })
+        .nullable()
+        .optional(),
     }),
   createHandler: (strapi, context) => async ({ args }) => {
     if (args.supplierItem !== null && !allows(context, SUPPLIER_ITEM_UID)) {
       return failure("Nothing was linked: linking needs the update permission on supplier items.");
     }
     try {
+      if (!(await canUpdateProductDocument(strapi, context?.userAbility, args.product))) {
+        return failure(`Nothing was linked: this token cannot update product ${args.product} in every locale.`);
+      }
       const result = await linkProductToSupplierItem(strapi, args);
       const text = result.supplierItem
         ? `Linked ${result.rows} rows of product ${result.product} to supplier item ${result.supplierItem.documentId} (${result.supplierItem.state}).`
         : `Unlinked ${result.rows} rows of product ${result.product}.`;
-      return { content: [{ type: "text", text }], structuredContent: result };
+      const warning = result.warning ? ` Warning: ${result.warning.message}` : "";
+      return { content: [{ type: "text", text: `${text}${warning}` }], structuredContent: result };
     } catch (error) {
       const message = error instanceof LinkRefusal ? error.message : `Nothing was linked: ${error?.message ?? error}`;
       return failure(message);

@@ -107,17 +107,16 @@ const evaluate = async ({ strapi, supplier, mode, crawl, refresh }) => {
     maxChangeShare: apply.maxChangeShare,
     minChangeFloor: apply.minChangeFloor,
   });
-  for (const change of plan.changes) change.status = "planned";
 
-  let skipWarnings = [];
+  const skipWarnings = [];
   let refreshResult = null;
   let applyError = null;
   if (mode === "apply" && !apply.blocked && plan.changes.length > 0) {
     try {
-      const outcome = await applyChanges(strapi, plan);
-      skipWarnings = outcome.warnings;
+      await applyChanges(strapi, plan, skipWarnings);
     } catch (error) {
       applyError = { code: "apply-error", message: errorMessage(error) };
+      for (const change of plan.changes) if (change.status === "planned") change.status = "not-applied";
     }
     apply.written = new Set(plan.changes.filter((change) => change.status === "applied").map((change) => change.productDocumentId)).size;
     if (apply.written > 0) refreshResult = await refresh(strapi, { reason: "a supplier watch run" });
@@ -126,6 +125,7 @@ const evaluate = async ({ strapi, supplier, mode, crawl, refresh }) => {
   const names = await productNames(strapi, [
     ...plan.changes.map((change) => change.productDocumentId),
     ...plan.warnings.map((warning) => warning.productDocumentId),
+    ...skipWarnings.map((warning) => warning.productDocumentId),
   ]);
   apply.changes = plan.changes.map((change) => describeChange(change, names));
   apply.warnings = [...plan.warnings, ...skipWarnings].map((warning) => withProductName(warning, names));
@@ -156,9 +156,11 @@ const compactSummary = (result) => ({
   priceChanges: result.apply.changes.filter((change) => change.field === "price").length,
   stockChanges: result.apply.changes.filter((change) => change.field === "numberOf").length,
   skippedChanges: result.apply.changes.filter((change) => change.status === "skipped").length,
+  notAppliedChanges: result.apply.changes.filter((change) => change.status === "not-applied").length,
   warnings: result.apply.warnings.length,
   notSeenItems: result.apply.excluded.filter((item) => item.reason === "not-seen-this-run").length,
   pageErrorItems: result.apply.excluded.filter((item) => item.reason === "page-error").length,
+  pageNotReadItems: result.apply.excluded.filter((item) => item.reason === "page-not-read-this-run").length,
   blocked: result.apply.blocked?.code ?? null,
   refreshed: result.refresh ? result.refresh.ok === true : null,
 });
@@ -174,10 +176,7 @@ const saveSummary = async (strapi, supplier, result) => {
   }
 };
 
-/**
- * Crawls one supplier and, in `apply` mode, writes the price and stock changes of its linked products,
- * all under the supplier's run lock. `mode` can only lower the supplier's own mode to `report`.
- */
+// `mode` can only lower the supplier's own mode to `report`.
 const runSupplier = async ({
   strapi,
   supplier: supplierRef,
@@ -198,7 +197,8 @@ const runSupplier = async ({
   if (!supplier) return skip("supplier-not-found");
   if (supplier.enabled !== true) return skip("supplier-disabled");
 
-  const outcome = await withSupplierLock({ strapi, supplier, startedAt }, async () => {
+  const scheduled = watchDocumentIds === null && mode === (supplier.mode === "apply" ? "apply" : "report");
+  const outcome = await withSupplierLock({ strapi, supplier, startedAt, scheduled }, async () => {
     const result = {
       supplier: supplierSummary(supplier, documentId),
       mode,

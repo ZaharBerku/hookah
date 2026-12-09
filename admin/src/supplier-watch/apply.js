@@ -1,6 +1,7 @@
 "use strict";
 
 const { diffSupplierItemWithWarnings } = require("./diff");
+const { documentLink, loadDocumentRows, stripLink } = require("./work-list");
 const { applyStock, isBusyError, lockDocumentRows } = require("../api/product/utils/stock");
 
 const PRODUCT_UID = "api::product.product";
@@ -34,47 +35,30 @@ const minChangeFloorOf = (supplier) => {
 const allowedChanges = ({ linkedProducts, maxChangeShare, minChangeFloor }) =>
   Math.max(Math.ceil(maxChangeShare * linkedProducts - 1e-9), minChangeFloor);
 
-/**
- * Diffs the work list items owned by `watchDocumentIds`. Items of other watches are held back, and a
- * second change of the same field of one product (two items linked to it) is dropped with a warning.
- */
+const withItem = (entry, item) => ({ ...entry, itemName: item.name, itemUrl: item.url });
+
 const planChanges = ({ workList, watchDocumentIds }) => {
   const changes = [];
-  const warnings = [];
+  const warnings = [...(workList.warnings ?? [])];
   const heldBack = [];
   const snapshots = new Map();
-  const planned = new Set();
+  const items = new Map();
   for (const { item, products } of workList.items) {
     if (!watchDocumentIds.has(item.watchDocumentId)) {
       heldBack.push({ supplierItemDocumentId: item.documentId, name: item.name, watchDocumentId: item.watchDocumentId });
       continue;
     }
     const diff = diffSupplierItemWithWarnings(item, products);
-    for (const warning of diff.warnings) warnings.push({ ...warning, itemName: item.name, itemUrl: item.url });
-    for (const change of diff.changes) {
-      const key = `${change.productDocumentId}:${change.field}`;
-      if (planned.has(key)) {
-        warnings.push({
-          productDocumentId: change.productDocumentId,
-          supplierItemDocumentId: item.documentId,
-          code: "several-items",
-          option: change.option,
-          message: "the product is linked to several supplier items; only the first change of this field was kept",
-          itemName: item.name,
-          itemUrl: item.url,
-        });
-        continue;
-      }
-      planned.add(key);
-      changes.push({ ...change, itemName: item.name, itemUrl: item.url });
-    }
+    for (const warning of diff.warnings) warnings.push(withItem(warning, item));
+    for (const change of diff.changes) changes.push({ ...withItem(change, item), status: "planned" });
     for (const row of products) {
       const rows = snapshots.get(row.documentId) ?? [];
-      if (!rows.some((known) => known.id === row.id)) rows.push(row);
+      rows.push(row);
       snapshots.set(row.documentId, rows);
+      items.set(row.documentId, item);
     }
   }
-  return { changes, warnings, heldBack, snapshots };
+  return { changes, warnings, heldBack, snapshots, items };
 };
 
 const countLinkedProducts = async (strapi, supplierDocumentId) => {
@@ -135,10 +119,7 @@ const unchangedSince = (expected, locked, prices) => {
   return true;
 };
 
-/**
- * Writes price and stock to every row of one product document (locales, draft and published) under
- * the row locks the order code takes. Skips the product when its rows moved since the work list.
- */
+// Locks every row of the document like the order code does, and writes only if no row moved since `expected`.
 const applyProductChanges = async (strapi, { documentId, expected, changes }) => {
   try {
     return await strapi.db.transaction(async ({ trx }) => {
@@ -181,35 +162,77 @@ const SKIP_MESSAGES = {
   "product-busy": "the product was locked by an order or another save; it is checked again next run",
 };
 
-/** Applies planned changes product by product; returns how many products were written and the skips. */
-const applyChanges = async (strapi, { changes, snapshots }) => {
-  let written = 0;
-  const warnings = [];
-  for (const [documentId, productChanges] of groupByProduct(changes)) {
-    const outcome = await applyProductChanges(strapi, {
-      documentId,
-      expected: snapshots.get(documentId) ?? [],
-      changes: productChanges,
-    });
-    for (const change of productChanges) {
-      change.status = outcome.status;
-      if (outcome.code) change.skipCode = outcome.code;
-    }
-    if (outcome.status === "applied") {
-      written += 1;
-    } else {
-      const [first] = productChanges;
-      warnings.push({
-        productDocumentId: documentId,
-        supplierItemDocumentId: first.supplierItemDocumentId,
-        code: outcome.code,
-        option: first.option,
-        message: SKIP_MESSAGES[outcome.code],
-        itemName: first.itemName,
-        itemUrl: first.itemUrl,
-      });
-    }
+const RETRIED_CODES = new Set(["product-busy", "product-changed"]);
+
+const markOutcome = (changes, outcome) => {
+  for (const change of changes) {
+    change.status = outcome.status;
+    if (outcome.code) change.skipCode = outcome.code;
+    else delete change.skipCode;
   }
+};
+
+const skipWarning = (documentId, [first], code) => ({
+  productDocumentId: documentId,
+  supplierItemDocumentId: first.supplierItemDocumentId,
+  code,
+  option: first.option,
+  message: SKIP_MESSAGES[code],
+  itemName: first.itemName,
+  itemUrl: first.itemUrl,
+});
+
+// Re-diffs one product from its current rows; null when it is no longer wholly linked to `item`.
+const freshPlan = async (strapi, documentId, item) => {
+  const rows = (await loadDocumentRows(strapi, [documentId])).get(documentId) ?? [];
+  const link = documentLink(rows);
+  if (!link || link.itemDocumentId !== item.documentId) return null;
+  const products = rows.map(stripLink);
+  const diff = diffSupplierItemWithWarnings(item, products);
+  return {
+    rows: products,
+    changes: diff.changes.map((change) => ({ ...withItem(change, item), status: "planned" })),
+    warnings: diff.warnings.map((warning) => withItem(warning, item)),
+  };
+};
+
+const replaceChanges = (changes, documentId, fresh) => {
+  const at = changes.findIndex((change) => change.productDocumentId === documentId);
+  const kept = changes.filter((change) => change.productDocumentId !== documentId);
+  changes.splice(0, changes.length, ...kept.slice(0, at), ...fresh, ...kept.slice(at));
+};
+
+// A product skipped as busy or changed is re-read and retried once after the others. Skip warnings go
+// to `warnings` as they happen, so they survive a later throw.
+const applyChanges = async (strapi, plan, warnings = []) => {
+  const { changes, snapshots, items = new Map() } = plan;
+  const retry = [];
+  for (const [documentId, productChanges] of groupByProduct(changes)) {
+    const outcome = await applyProductChanges(strapi, { documentId, expected: snapshots.get(documentId) ?? [], changes: productChanges });
+    if (outcome.status !== "applied" && RETRIED_CODES.has(outcome.code) && items.has(documentId)) {
+      retry.push({ documentId, code: outcome.code });
+      continue;
+    }
+    markOutcome(productChanges, outcome);
+    if (outcome.status !== "applied") warnings.push(skipWarning(documentId, productChanges, outcome.code));
+  }
+  for (const { documentId, code } of retry) {
+    const fresh = await freshPlan(strapi, documentId, items.get(documentId));
+    if (!fresh) {
+      const productChanges = changes.filter((change) => change.productDocumentId === documentId);
+      markOutcome(productChanges, { status: "skipped", code });
+      warnings.push(skipWarning(documentId, productChanges, code));
+      continue;
+    }
+    replaceChanges(changes, documentId, fresh.changes);
+    const known = new Set((plan.warnings ?? []).map((warning) => `${warning.productDocumentId}:${warning.code}`));
+    warnings.push(...fresh.warnings.filter((warning) => !known.has(`${warning.productDocumentId}:${warning.code}`)));
+    if (fresh.changes.length === 0) continue;
+    const outcome = await applyProductChanges(strapi, { documentId, expected: fresh.rows, changes: fresh.changes });
+    markOutcome(fresh.changes, outcome);
+    if (outcome.status !== "applied") warnings.push(skipWarning(documentId, fresh.changes, outcome.code));
+  }
+  const written = new Set(changes.filter((change) => change.status === "applied").map((change) => change.productDocumentId)).size;
   return { written, warnings };
 };
 

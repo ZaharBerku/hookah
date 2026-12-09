@@ -60,10 +60,17 @@ const statusLines = (result) => {
   else if (result.status === "partial") {
     const failed = watchesOf(result).filter((watch) => watch.status === "failed").length;
     lines.push(`Обхід: частково, не вдалося обійти ${failed} з ${watchesOf(result).length} правил`);
-  } else if (result.status === "failed") lines.push(`Обхід: помилка — ${reasonText(result.reason, result)}`);
-  else if (result.status === "skipped") lines.push(`Обхід пропущено: ${reasonText(result.reason, result)}`);
+  } else if (result.status === "failed") {
+    lines.push(`Обхід: помилка — ${reasonText(result.reason, result)}`);
+    if (result.reason?.code === "apply-error") {
+      lines.push(`До помилки записано зміни ${result.apply?.written ?? 0} товарів; решту не записано, вони в розділі «Не змінено»`);
+    }
+  } else if (result.status === "skipped") lines.push(`Обхід пропущено: ${reasonText(result.reason, result)}`);
   else if (result.status === "blocked") {
     lines.push(`Зміни не застосовано, спрацював запобіжник: ${reasonText(result.reason, result)}`);
+  }
+  if (result.refresh && result.refresh.ok === false) {
+    lines.push("Сайт не оновлено: вітрина показує старі ціни й наявність, доки її не оновити (кнопка в адмінці або refresh_storefront)");
   }
   if (crawl && crawl.status !== "failed" && crawl.status !== "skipped" && !crawl.missesCounted) {
     const why = crawl.partialRun ? "обійдено лише частину правил" : "не всі правила обійдено успішно";
@@ -96,20 +103,45 @@ const watchLines = (result) =>
     return `• ${title}: ${parts.join(", ")}`;
   });
 
-const changeSuffix = (change) => (change.status === "skipped" ? " — не змінено, див. попередження" : "");
+const UNWRITTEN_TEXT = {
+  skipped: "пропущено, див. попередження",
+  "not-applied": "не записано через помилку",
+};
 
-const priceLines = (changes) =>
-  changes
-    .filter((change) => change.field === "price")
-    .map((change) => `• ${withOption(change.productName ?? change.itemName, change.option)}: ${amount(change.from)} → ${amount(change.to)} грн${changeSuffix(change)}`);
+const changeText = (change) => {
+  const name = withOption(change.productName ?? change.itemName, change.option);
+  if (change.field === "price") return `${name}: ${amount(change.from)} → ${amount(change.to)} грн`;
+  const why = STOCK_REASON_TEXT[change.reason] ?? change.reason;
+  return `${name}: ${amount(change.from)} → ${amount(change.to)} шт., ${why}`;
+};
 
-const stockLines = (changes) =>
-  changes
-    .filter((change) => change.field === "numberOf")
-    .map((change) => {
-      const why = STOCK_REASON_TEXT[change.reason] ?? change.reason;
-      return `• ${withOption(change.productName ?? change.itemName, change.option)}: ${amount(change.from)} → ${amount(change.to)} шт., ${why}${changeSuffix(change)}`;
-    });
+const changeLines = (changes, field) => changes.filter((change) => change.field === field).map((change) => `• ${changeText(change)}`);
+
+const unwrittenLines = (changes) =>
+  changes.map((change) => {
+    const what = change.field === "price" ? "ціна" : "наявність";
+    return `• ${what}, ${changeText(change)} — ${UNWRITTEN_TEXT[change.status] ?? "не записано"}`;
+  });
+
+const GONE_STOCK_TEXT = {
+  applied: "наявність наших товарів обнулено",
+  skipped: "наявність наших товарів не обнулено, див. попередження",
+  "not-applied": "наявність наших товарів не обнулено через помилку",
+};
+
+const goneMarker = (item, result, wouldChange) => {
+  const zeroing = (result.apply?.changes ?? []).filter(
+    (change) => change.supplierItemDocumentId === item.documentId && change.reason === "supplier-gone"
+  );
+  if (zeroing.length > 0) {
+    if (wouldChange) return "наявність наших товарів було б обнулено";
+    const status = ["not-applied", "skipped", "applied"].find((candidate) => zeroing.some((change) => change.status === candidate));
+    return GONE_STOCK_TEXT[status] ?? "наявність наших товарів не обнулено";
+  }
+  if ((item.linkedProducts?.length ?? 0) > 0) return "прив'язаний до наших товарів, наявність не змінено";
+  if (item.previousState === "ignored") return "був у проігнорованих, наших товарів не стосується";
+  return "не прив'язаний до наших товарів";
+};
 
 const itemLine = (item, { price = false } = {}) => {
   const parts = [item.name || item.externalId || "без назви"];
@@ -121,7 +153,8 @@ const itemLine = (item, { price = false } = {}) => {
 const WARNING_TEXT = {
   "options-missing": (warning) =>
     `постачальник не показав жодного кольору, наявність кольору «${warning.option ?? ""}» не змінено`,
-  "several-items": () => "прив'язаний до кількох товарів постачальника, застосовано лише першу зміну",
+  "partially-linked": () =>
+    "прив'язаний до постачальника не повністю (мови, чернетка й опублікована версія мають різну прив'язку чи колір), ціну й наявність не змінено; прив'яжіть товар заново через supplier_watch_link",
   "product-changed": () => "товар змінився під час обходу (замовлення чи редагування), перевірю наступного разу",
   "product-busy": () => "товар був зайнятий замовленням, перевірю наступного разу",
   "product-missing": () => "товару вже немає в каталозі",
@@ -140,6 +173,9 @@ const warningLines = (result) => {
   for (const item of excluded) if (item.reason === "page-error" && !stale.has(item.documentId)) stale.set(item.documentId, item);
   for (const item of stale.values()) {
     lines.push(`• ${item.name || item.externalId}: картку постачальника не вдалося відкрити, ціну й наявність не перевірено${item.url ? ` — ${item.url}` : ""}`);
+  }
+  for (const item of excluded.filter((entry) => entry.reason === "page-not-read-this-run")) {
+    lines.push(`• ${item.name || item.externalId}: дані постачальника цього разу не оновлено (наприклад, товар прив'язали під час обходу), ціну й наявність не змінено, перевірю наступного обходу${item.url ? ` — ${item.url}` : ""}`);
   }
   const okWatches = new Set(watchesOf(result).filter((watch) => watch.status === "ok").map((watch) => watch.watch.documentId));
   const unseen = excluded.filter((item) => item.reason === "not-seen-this-run");
@@ -173,20 +209,21 @@ const errorLines = (result) =>
 const isQuiet = (result, sections) =>
   result.status === "ok" && result.crawl?.missesCounted !== false && sections.every((lines) => lines.length === 0);
 
-/** The Telegram report of one run, as plain text lines; a quiet run is one line. */
 const formatRunReport = (result) => {
   const name = result.supplier?.name || result.supplier?.documentId || "постачальник";
   const changes = result.apply?.changes ?? [];
   const wouldChange = result.mode !== "apply" || result.status === "blocked";
-  const prices = priceLines(changes);
-  const stocks = stockLines(changes);
+  const shown = wouldChange ? changes : changes.filter((change) => change.status === "applied");
+  const prices = changeLines(shown, "price");
+  const stocks = changeLines(shown, "numberOf");
+  const unwritten = wouldChange ? [] : unwrittenLines(changes.filter((change) => change.status !== "applied"));
   const fresh = collect(result, "newItems").map((item) => itemLine(item, { price: true }));
-  const gone = collect(result, "goneItems").map((item) => itemLine(item));
+  const gone = collect(result, "goneItems").map((item) => `${itemLine(item)} — ${goneMarker(item, result, wouldChange)}`);
   const returned = collect(result, "returnedItems").map((item) => itemLine(item));
   const warnings = warningLines(result);
   const errors = errorLines(result);
 
-  if (isQuiet(result, [prices, stocks, fresh, gone, returned, warnings, errors])) {
+  if (isQuiet(result, [prices, stocks, unwritten, fresh, gone, returned, warnings, errors])) {
     const listed = watchesOf(result).reduce((sum, watch) => sum + watch.counts.listed, 0);
     return [`${name}: змін немає, переглянуто ${listed} товарів постачальника.`];
   }
@@ -197,6 +234,7 @@ const formatRunReport = (result) => {
     ...section("Правила", watchLines(result)),
     ...section(wouldChange ? "Ціни, які було б змінено" : "Змінено ціни", prices),
     ...section(wouldChange ? "Наявність, яку було б змінено" : "Змінено наявність", stocks),
+    ...section("Не змінено", unwritten),
     ...section("Нові товари", fresh),
     ...section("Зникли в постачальника", gone),
     ...section("Знову з'явились у постачальника", returned),
@@ -205,7 +243,6 @@ const formatRunReport = (result) => {
   ];
 };
 
-/** Packs lines into messages of at most `limit` characters, breaking only between lines when it can. */
 const splitMessages = (lines, limit = MESSAGE_LIMIT) => {
   const messages = [];
   let current = "";

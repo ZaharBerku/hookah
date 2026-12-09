@@ -189,6 +189,89 @@ describe("supplier watch report", () => {
     assert.match(text, /• Чаші: не вдалося обійти — заборонену категорію https:\/\/opt\.example\/uk\/nakladki\/ не вдалося розібрати/);
   });
 
+  test("an apply run that threw midway lists only written changes as changed", () => {
+    const report = result({
+      status: "failed",
+      reason: { code: "apply-error", message: "connection terminated" },
+      apply: {
+        ...result().apply,
+        written: 1,
+        changes: [
+          change({ productName: "Written", field: "price", from: 100, to: 200, reason: "price-changed", status: "applied" }),
+          change({ productDocumentId: "p2", productName: "Skipped", field: "price", from: 100, to: 200, reason: "price-changed", status: "skipped" }),
+          change({ productDocumentId: "p3", productName: "Never written", field: "numberOf", from: 4, to: 0, reason: "supplier-out-of-stock", status: "not-applied" }),
+        ],
+        warnings: [{ productDocumentId: "p2", productName: "Skipped", code: "product-busy", option: null }],
+      },
+      refresh: { ok: false, status: null, error: "UNREACHABLE" },
+    });
+    const text = formatRunReport(report).join("\n");
+    assert.match(text, /Обхід: помилка — помилка під час запису змін: connection terminated/);
+    assert.match(text, /До помилки записано зміни 1 товарів; решту не записано/);
+    assert.match(text, /Сайт не оновлено: вітрина показує старі ціни й наявність/);
+    assert.match(text, /Змінено ціни \(1\):\n• Written: 100 → 200 грн\n/);
+    assert.doesNotMatch(text, /Змінено наявність/);
+    assert.match(
+      text,
+      /Не змінено \(2\):\n• ціна, Skipped: 100 → 200 грн — пропущено, див\. попередження\n• наявність, Never written: 4 → 0 шт\., немає в постачальника — не записано через помилку/
+    );
+    assert.match(text, /• Skipped: товар був зайнятий замовленням/);
+  });
+
+  test("a failed storefront refresh is reported even when every change was written", () => {
+    const report = sampleResult();
+    report.refresh = { ok: false, status: 500 };
+    assert.match(formatRunReport(report).join("\n"), /Обхід: успішно\nСайт не оновлено/);
+    report.refresh = { ok: true, status: 200 };
+    assert.doesNotMatch(formatRunReport(report).join("\n"), /Сайт не оновлено/);
+  });
+
+  test("gone items say whether our products were zeroed", () => {
+    const gone = (fields) => ({ documentId: fields.documentId, externalId: fields.documentId, name: fields.name, url: null, linkedProducts: [], previousState: "new", ...fields });
+    const report = (mode, status) =>
+      result({
+        mode,
+        crawl: {
+          ...result().crawl,
+          watches: [
+            watch({
+              goneItems: [
+                gone({ documentId: "g1", name: "Zeroed", linkedProducts: ["p1"], previousState: "linked" }),
+                gone({ documentId: "g2", name: "Already empty", linkedProducts: ["p2"], previousState: "linked" }),
+                gone({ documentId: "g3", name: "Ignored", previousState: "ignored" }),
+                gone({ documentId: "g4", name: "Unlinked" }),
+              ],
+            }),
+          ],
+        },
+        apply: {
+          ...result().apply,
+          changes: [change({ supplierItemDocumentId: "g1", productName: "Ours", field: "numberOf", from: 3, to: 0, reason: "supplier-gone", status })],
+        },
+      });
+    const applied = formatRunReport(report("apply", "applied")).join("\n");
+    assert.match(applied, /• Zeroed — наявність наших товарів обнулено/);
+    assert.match(applied, /• Already empty — прив'язаний до наших товарів, наявність не змінено/);
+    assert.match(applied, /• Ignored — був у проігнорованих, наших товарів не стосується/);
+    assert.match(applied, /• Unlinked — не прив'язаний до наших товарів/);
+    assert.match(formatRunReport(report("report", "planned")).join("\n"), /• Zeroed — наявність наших товарів було б обнулено/);
+    assert.match(formatRunReport(report("apply", "skipped")).join("\n"), /• Zeroed — наявність наших товарів не обнулено, див\. попередження/);
+  });
+
+  test("partly linked products and items whose page this run did not read are explained", () => {
+    const text = formatRunReport(
+      result({
+        apply: {
+          ...result().apply,
+          warnings: [{ productDocumentId: "p6", productName: "Кальян Half", code: "partially-linked", option: null }],
+          excluded: [{ documentId: "i5", externalId: "5", name: "Кальян Late", url: "https://opt.example/5/", watchDocumentId: "w1", reason: "page-not-read-this-run" }],
+        },
+      })
+    ).join("\n");
+    assert.match(text, /• Кальян Half: прив'язаний до постачальника не повністю .* прив'яжіть товар заново через supplier_watch_link/);
+    assert.match(text, /• Кальян Late: дані постачальника цього разу не оновлено .* перевірю наступного обходу — https:\/\/opt\.example\/5\//);
+  });
+
   test("a shrunk listing explains how its new count becomes the baseline", () => {
     const shrunk = (listed, runsLeft) =>
       formatRunReport(

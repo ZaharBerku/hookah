@@ -7,38 +7,60 @@ import { withTimeout } from "@/lib/withTimeout";
 import { brandFiltersForPage } from "@/utils/catalog/filterBrands";
 import { getLocale } from "@/utils/helpers";
 
-// The same request the client filter sends; a page without a record can then
-// render without the filter column instead of removing it after load.
-export const listingFilterMissing = async ({
-  locale,
-  page,
-  type,
-  searchParams
-}: {
+interface FilterRecordRead {
   locale: "uk" | "ru";
   page: string;
   type?: string;
   searchParams?: ListSearchParams;
-}): Promise<boolean> => {
+}
+
+// Same query and variables as the client filter, so a read of the page it shows is shared.
+const hasFilterRecord = async ({
+  locale,
+  page,
+  type,
+  searchParams
+}: FilterRecordRead): Promise<boolean> => {
+  const { data } = await withTimeout(
+    cachedQuery({
+      query: GET_FILTER_QUERY,
+      variables: {
+        locale: getLocale({ locale }),
+        page,
+        brandFilters: brandFiltersForPage(page, type, undefined)
+      },
+      // Callers pass only known pages, so an answer without a record is kept too.
+      storeWhen: () => "store"
+    }),
+    listingReadBudget(searchParams).timeoutMs,
+    "Strapi filter record timed out"
+  );
+  return Boolean(data?.filters?.data?.at(0)?.attributes?.filter);
+};
+
+// A page without a record can then render without the filter column instead
+// of removing it after load.
+export const listingFilterMissing = async (
+  read: FilterRecordRead
+): Promise<boolean> => {
   try {
-    const { data } = await withTimeout(
-      cachedQuery({
-        query: GET_FILTER_QUERY,
-        variables: {
-          locale: getLocale({ locale }),
-          page,
-          brandFilters: brandFiltersForPage(page, type, undefined)
-        },
-        // Callers pass only known pages, so an answer without a record is kept too.
-        storeWhen: () => "store"
-      }),
-      listingReadBudget(searchParams).timeoutMs,
-      "Strapi filter record timed out"
-    );
-    return !data?.filters?.data?.at(0)?.attributes?.filter;
+    return !(await hasFilterRecord(read));
   } catch (error) {
-    console.error(`Failed to load the filter record for ${page}`, error);
+    console.error(`Failed to load the filter record for ${read.page}`, error);
     markCatalogDegraded();
     return false;
+  }
+};
+
+export const listingFilterPage = async ({
+  fallback,
+  ...read
+}: FilterRecordRead & { fallback: string }): Promise<string> => {
+  try {
+    return (await hasFilterRecord(read)) ? read.page : fallback;
+  } catch (error) {
+    console.error(`Failed to load the filter record for ${read.page}`, error);
+    markCatalogDegraded();
+    return fallback;
   }
 };

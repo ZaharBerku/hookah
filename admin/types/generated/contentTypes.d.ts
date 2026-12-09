@@ -1267,15 +1267,14 @@ export interface ApiHoseHose extends Struct.CollectionTypeSchema {
       Schema.Attribute.Private;
     length: Schema.Attribute.Enumeration<
       ['from_100_to_149_cm', 'from_150_to_180_cm']
-    > &
-      Schema.Attribute.DefaultTo<'from_100_to_149_cm'>;
+    >;
     locale: Schema.Attribute.String & Schema.Attribute.Private;
     localizations: Schema.Attribute.Relation<'oneToMany', 'api::hose.hose'> &
       Schema.Attribute.Private;
     material: Schema.Attribute.Enumeration<
       ['silicon', 'silicone_soft_touch ']
-    > &
-      Schema.Attribute.DefaultTo<'silicon'>;
+    >;
+    mouthpiece: Schema.Attribute.Boolean;
     name: Schema.Attribute.String;
     publishedAt: Schema.Attribute.DateTime;
     updatedAt: Schema.Attribute.DateTime;

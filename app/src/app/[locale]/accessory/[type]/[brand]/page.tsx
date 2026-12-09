@@ -15,6 +15,7 @@ import {
 } from "@/lib/productList";
 import { requireListingType } from "@/lib/requireListingType";
 import { cachedQuery } from "@/lib/server";
+import { isUnbranded } from "@/utils/catalog/unbranded";
 import { checkImageFormat, getLocale } from "@/utils/helpers";
 import { replaceS3WithCDN } from "@/utils/helpers/replaceS3WithCDN";
 import { buildAlternates } from "@/utils/seo/alternates";
@@ -24,6 +25,16 @@ import { Category } from "@/utils/types";
 
 export const dynamic = "force-dynamic";
 export const maxDuration = 45;
+
+const brandDisplayName = async (
+  locale: "uk" | "ru",
+  slug: string,
+  name?: string
+) => {
+  if (!isUnbranded(slug)) return name ?? slug;
+  const t = await getTranslations({ locale, namespace: "Unbranded" });
+  return t("name");
+};
 
 export default async function Brand({
   params,
@@ -52,10 +63,15 @@ export default async function Brand({
   ]);
 
   if (!data.brands?.data?.length) notFound();
+  const brandName = await brandDisplayName(
+    locale,
+    params.brand,
+    data.brands.data.at(0)?.attributes?.name
+  );
   const brandTexts = await getBrandTexts(
-    getLocale(params),
+    locale,
     `Accessory.Types.${params.type}.Brands.${params.brand}`,
-    data.brands.data.at(0)?.attributes?.name ?? params.brand
+    brandName
   );
 
   return (
@@ -70,7 +86,7 @@ export default async function Brand({
       <BrandPage
         initialList={initialList}
         loading={loading}
-        label={data.brands?.data.at(0)?.attributes?.name}
+        label={brandTexts.heading ?? brandName}
         slugBrand={params.brand}
         category={Category.ACCESSORY}
         type={params.type}
@@ -109,18 +125,19 @@ export async function generateMetadata({
     locale,
     namespace: `Accessory.Types.${params.type}.Brands`
   });
+  const brandName = await brandDisplayName(locale, params.brand, brand?.name);
   const { title: brandTitle, description: brandDescription } =
     await getBrandTexts(
       locale,
       `Accessory.Types.${params.type}.Brands.${params.brand}`,
-      brand?.name ?? params.brand
+      brandName
     );
   const { title, description } = await listPageText(locale, searchParams, {
     title: brandTitle,
     description:
       brandDescription ??
       t("description", {
-        name: brand?.name,
+        name: brandName,
         slug: params.brand.replace(/-/g, "_")
       })
   });

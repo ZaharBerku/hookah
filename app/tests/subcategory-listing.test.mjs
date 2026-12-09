@@ -394,7 +394,7 @@ const loadTypeRoute = (subtypeLogos) => {
   return { operations, ProductsPage, route };
 };
 
-test("a type page links its sub-categories before or instead of brands", async () => {
+test("a type page links its sub-categories instead of brands", async () => {
   for (const [type, subtypes, withBrands] of [
     [
       "chasha",
@@ -413,12 +413,8 @@ test("a type page links its sub-categories before or instead of brands", async (
       ],
       false
     ],
-    [
-      "mundshtuki",
-      [{ slug: "z-oholodzhuvachem", name: "З охолоджувачем" }],
-      true
-    ],
-    ["shlangi", [{ slug: "z-oholodzhuvachem", name: "З охолоджувачем" }], true],
+    ["mundshtuki", [], true],
+    ["shlangi", [], true],
     ["kalaudi", [], true]
   ]) {
     const { operations, ProductsPage, route } = loadTypeRoute();
@@ -442,6 +438,7 @@ test("a type page links its sub-categories before or instead of brands", async (
       type
     );
     assert.equal(operations.includes("GetBrandsBySlugType"), withBrands, type);
+    assert.equal(operations.includes("GetSubtypeLogos"), !withBrands, type);
     const html = renderToStaticMarkup(
       React.createElement(loadListing().DynamicLinkListList, {
         list: grid.props.list,

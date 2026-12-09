@@ -40,9 +40,11 @@ export default async function CoalType({
     namespace: `Accessory.Types.${params.type}`
   });
 
-  const subtypes = await subtypeChips(locale, params.type);
+  const subtypes = subtypesCoverType(params.type)
+    ? await subtypeChips(locale, params.type)
+    : [];
   const [brands, initialList, filterPage] = await Promise.all([
-    subtypes.length && subtypesCoverType(params.type)
+    subtypes.length
       ? null
       : getCachedQuery({
           params,
@@ -66,17 +68,16 @@ export default async function CoalType({
       searchParams
     })
   ]);
-  const subtypeTiles = subtypes.map(({ slug, name, logo }) => ({
-    id: slug,
-    attributes: {
-      name,
-      slug,
-      ...(logo && { logo: { data: { attributes: { url: logo } } } })
-    }
-  }));
   const list = brands
-    ? [...subtypeTiles, ...brands.data.brands.data]
-    : subtypeTiles;
+    ? brands.data.brands.data
+    : subtypes.map(({ slug, name, logo }) => ({
+        id: slug,
+        attributes: {
+          name,
+          slug,
+          ...(logo && { logo: { data: { attributes: { url: logo } } } })
+        }
+      }));
 
   return (
     <>

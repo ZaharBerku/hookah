@@ -35,6 +35,19 @@ describe("stormhookah registration", () => {
   });
 });
 
+describe("stormhookah card and product page agree", () => {
+  test("a card of the saved listing has the same id, name, price and stock as its product page", () => {
+    const { items } = adapter.parseListing(fixture("listing-first-page.html"), LISTING_URL);
+    const card = items.find((item) => item.externalId === "1339");
+    const product = adapter.parseProduct(fixture("product-in-listing.html"), card.url);
+    assert.equal(product.externalId, card.externalId);
+    assert.equal(product.name, card.name);
+    assert.equal(product.price, card.price);
+    assert.equal(product.inStock, card.inStock);
+    assert.equal(product.url, card.url);
+  });
+});
+
 describe("stormhookah pagination", () => {
   test("the next page keeps the sort and limit of a watch URL", () => {
     const { nextUrl } = adapter.parseListing(fixture("listing-first-page.html"), `${LISTING_URL}?sort=p.price&order=DESC&limit=100`);

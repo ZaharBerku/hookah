@@ -14,7 +14,7 @@ interface FilterRecordRead {
   searchParams?: ListSearchParams;
 }
 
-// The same request the client filter sends, so both share one cached answer.
+// Same query and variables as the client filter, so a read of the page it shows is shared.
 const hasFilterRecord = async ({
   locale,
   page,
@@ -52,7 +52,6 @@ export const listingFilterMissing = async (
   }
 };
 
-// The page's own record when it has one, otherwise the shared fallback.
 export const listingFilterPage = async ({
   fallback,
   ...read

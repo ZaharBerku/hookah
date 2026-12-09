@@ -13,6 +13,7 @@ const {
   safetyBlock,
 } = require("./apply");
 const { refreshStorefrontCoalesced } = require("../storefront/refresh");
+const { sendRunReport } = require("./telegram");
 
 const MODES = new Set(["report", "apply"]);
 const SKIP_MESSAGES = {
@@ -182,6 +183,7 @@ const runSupplier = async ({
   supplier: supplierRef,
   mode: requestedMode = null,
   watchDocumentIds = null,
+  scheduled = false,
   now = () => new Date(),
   deps = {},
 }) => {
@@ -197,8 +199,8 @@ const runSupplier = async ({
   if (!supplier) return skip("supplier-not-found");
   if (supplier.enabled !== true) return skip("supplier-disabled");
 
-  const scheduled = watchDocumentIds === null && mode === (supplier.mode === "apply" ? "apply" : "report");
-  const outcome = await withSupplierLock({ strapi, supplier, startedAt, scheduled }, async () => {
+  const full = watchDocumentIds === null && mode === (supplier.mode === "apply" ? "apply" : "report");
+  const outcome = await withSupplierLock({ strapi, supplier, startedAt, full, scheduled }, async () => {
     const result = {
       supplier: supplierSummary(supplier, documentId),
       mode,
@@ -247,4 +249,10 @@ const runSupplier = async ({
   return outcome.locked ? outcome.value : skip("already-running");
 };
 
-module.exports = { MODES, compactSummary, runSupplier };
+const runAndReport = async ({ strapi, supplier, mode = null, watchDocumentIds = null, scheduled = false, deps = {} }) => {
+  const result = await runSupplier({ strapi, supplier, mode, watchDocumentIds, scheduled, deps });
+  const telegram = await (deps.sendReport ?? sendRunReport)({ strapi, result });
+  return { result, telegram };
+};
+
+module.exports = { MODES, compactSummary, runAndReport, runSupplier };

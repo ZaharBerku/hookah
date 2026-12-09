@@ -3,7 +3,7 @@
 const { SUPPLIER_ITEM_UID, SUPPLIER_UID } = require("./content-types");
 const { LinkRefusal, linkProductToSupplierItem } = require("./link");
 const { formatRunReport } = require("./report");
-const { runAndReport } = require("./scheduler");
+const { runAndReport } = require("./run");
 const { registerMcpTool } = require("../storefront/mcp-tool");
 
 const RUN_TOOL = "supplier_watch_run";
@@ -58,7 +58,7 @@ const buildRunTool = (z, deps = {}) => ({
   name: RUN_TOOL,
   title: "Run supplier watch",
   description:
-    "Crawls one supplier now: records its listed items (new, changed, gone) and, when the supplier's mode is apply, writes the price and stock changes of linked products and refreshes the storefront once. Sends the Telegram report and returns the run result; every list in it holds at most 50 entries and \"truncated\" counts what was left out. mode \"report\" only reports; a run can never be raised from report to apply. watchDocumentIds limits the run to some watches (gone items are not counted then). May take minutes on a large supplier. Needs the update permission on suppliers, and on products unless mode is \"report\".",
+    "Crawls one supplier now: records its listed items (new, changed, gone) and, when the supplier's mode is apply, writes the price and stock changes of linked products and refreshes the storefront once. Sends the Telegram report and returns the run result; every list in it holds at most 50 entries and \"truncated\" counts what was left out. mode \"report\" only reports; a run can never be raised from report to apply. watchDocumentIds limits the run to some watches (gone items are not counted then). A manual run never moves the supplier's night schedule. May take minutes on a large supplier. Needs the update permission on suppliers, and on products unless mode is \"report\".",
   auth: { policies: [{ action: UPDATE, subject: SUPPLIER_UID }] },
   resolveInputSchema: () =>
     z.object({

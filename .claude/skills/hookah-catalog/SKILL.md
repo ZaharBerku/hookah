@@ -114,6 +114,9 @@ The supplier watch (see `admin/README.md`) records supplier products it has not 
 4. Set the item to `drafted` with `update_supplier-item` (`data: { state: "drafted" }`). An item you decide
    not to import goes to `ignored` instead; the watch then keeps it ignored (`ignoredBy: person`).
 
+Scheduled runs happen only at night (each supplier's `runHour`, Kyiv time); a manual `supplier_watch_run`, or
+`/check` from a group administrator in the Telegram report chat, runs now without moving that schedule.
+
 The watch owns the stock of linked products: a stock set to 0 by hand is restocked on the next run while
 the supplier has the product, so take a linked product off sale by unpublishing or unlinking it. An order
 cancelled after the watch zeroed a product returns its units to stock until the next run.

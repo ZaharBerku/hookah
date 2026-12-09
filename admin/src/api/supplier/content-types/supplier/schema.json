@@ -46,6 +46,12 @@
       "default": 7,
       "min": 1
     },
+    "runHour": {
+      "type": "integer",
+      "default": 3,
+      "min": 0,
+      "max": 23
+    },
     "requestDelayMs": {
       "type": "integer",
       "default": 1000,
@@ -83,6 +89,19 @@
       "type": "datetime"
     },
     "lastFullRunStatus": {
+      "type": "enumeration",
+      "enum": [
+        "ok",
+        "partial",
+        "failed",
+        "blocked",
+        "skipped"
+      ]
+    },
+    "lastScheduledRunAt": {
+      "type": "datetime"
+    },
+    "lastScheduledRunStatus": {
       "type": "enumeration",
       "enum": [
         "ok",

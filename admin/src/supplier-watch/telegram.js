@@ -19,38 +19,42 @@ const scrub = (text, token) => (token ? String(text).split(token).join("<token>"
 // Errors never carry the token.
 const createTelegramClient = ({ token, fetchImpl = globalThis.fetch, timeoutMs = DEFAULT_TIMEOUT_MS }) => {
   if (!token) throw new TelegramError("Telegram bot token is not configured");
+  const call = async (method, params = {}) => {
+    let response;
+    try {
+      response = await fetchImpl(`${API_URL}/bot${token}/${method}`, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify(params),
+        redirect: "error",
+        signal: AbortSignal.timeout(timeoutMs),
+      });
+    } catch (error) {
+      const timedOut = error?.name === "TimeoutError" || error?.name === "AbortError";
+      throw new TelegramError(timedOut ? "Telegram request timed out" : "Telegram is unreachable");
+    }
+    let body = null;
+    try {
+      body = await response.json();
+    } catch {
+      body = null;
+    }
+    if (!response.ok || body?.ok !== true) {
+      const description = typeof body?.description === "string" ? `: ${scrub(body.description, token).slice(0, 200)}` : "";
+      throw new TelegramError(`Telegram answered HTTP ${response.status}${description}`, response.status);
+    }
+    return body.result ?? null;
+  };
   return {
-    async sendMessage(chatId, text, { threadId = null } = {}) {
-      let response;
-      try {
-        response = await fetchImpl(`${API_URL}/bot${token}/sendMessage`, {
-          method: "POST",
-          headers: { "content-type": "application/json" },
-          body: JSON.stringify({
-            chat_id: chatId,
-            ...(threadId != null && { message_thread_id: threadId }),
-            text,
-            link_preview_options: { is_disabled: true },
-          }),
-          redirect: "error",
-          signal: AbortSignal.timeout(timeoutMs),
-        });
-      } catch (error) {
-        const timedOut = error?.name === "TimeoutError" || error?.name === "AbortError";
-        throw new TelegramError(timedOut ? "Telegram request timed out" : "Telegram is unreachable");
-      }
-      let body = null;
-      try {
-        body = await response.json();
-      } catch {
-        body = null;
-      }
-      if (!response.ok || body?.ok !== true) {
-        const description = typeof body?.description === "string" ? `: ${scrub(body.description, token).slice(0, 200)}` : "";
-        throw new TelegramError(`Telegram answered HTTP ${response.status}${description}`, response.status);
-      }
-      return body.result ?? null;
-    },
+    call,
+    sendMessage: (chatId, text, { threadId = null, replyTo = null } = {}) =>
+      call("sendMessage", {
+        chat_id: chatId,
+        ...(threadId != null && { message_thread_id: threadId }),
+        text,
+        ...(replyTo != null && { reply_parameters: { message_id: replyTo, allow_sending_without_reply: true } }),
+        link_preview_options: { is_disabled: true },
+      }),
   };
 };
 
@@ -61,10 +65,13 @@ const readTarget = async (strapi) => {
   return { chatId: chatId || null, threadId };
 };
 
+const botTokenOf = (strapi) => String(strapi.config.get("supplier-watch.telegramBotToken", "") || "").trim();
+const timeoutMsOf = (strapi) => Number(strapi.config.get("supplier-watch.telegramTimeoutMs", DEFAULT_TIMEOUT_MS)) || DEFAULT_TIMEOUT_MS;
+
 // Never throws: without a token or a chat it logs and skips.
 const sendRunReport = async ({ strapi, result, fetchImpl = globalThis.fetch, token, timeoutMs } = {}) => {
-  const botToken = token ?? String(strapi.config.get("supplier-watch.telegramBotToken", "") || "").trim();
-  const timeout = timeoutMs ?? (Number(strapi.config.get("supplier-watch.telegramTimeoutMs", DEFAULT_TIMEOUT_MS)) || DEFAULT_TIMEOUT_MS);
+  const botToken = token ?? botTokenOf(strapi);
+  const timeout = timeoutMs ?? timeoutMsOf(strapi);
   let delivered = 0;
   try {
     const { chatId, threadId } = await readTarget(strapi);
@@ -87,4 +94,4 @@ const sendRunReport = async ({ strapi, result, fetchImpl = globalThis.fetch, tok
   }
 };
 
-module.exports = { API_URL, TelegramError, createTelegramClient, sendRunReport };
+module.exports = { API_URL, TelegramError, botTokenOf, createTelegramClient, readTarget, scrub, sendRunReport, timeoutMsOf };

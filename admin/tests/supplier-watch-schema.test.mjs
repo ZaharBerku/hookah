@@ -49,6 +49,7 @@ describe("supplier watch content types", () => {
       "enabled",
       "mode",
       "intervalDays",
+      "runHour",
       "requestDelayMs",
       "maxChangeShare",
       "minChangeFloor",
@@ -57,6 +58,8 @@ describe("supplier watch content types", () => {
       "lastRunSummary",
       "lastFullRunAt",
       "lastFullRunStatus",
+      "lastScheduledRunAt",
+      "lastScheduledRunStatus",
       "watches",
     ]);
     assert.deepEqual(Object.keys(schemaOf("supplier-watch").attributes), [
@@ -104,11 +107,13 @@ describe("supplier watch content types", () => {
       "bannedBrands",
       "bannedCategoryUrls",
       "inStockOnlyBrands",
+      "telegramUpdateOffset",
     ]);
   });
 
   test("supplier enums match the adapters and the safe defaults", () => {
-    const { adapter, mode, enabled, intervalDays, requestDelayMs, maxChangeShare, minChangeFloor } = schemaOf("supplier").attributes;
+    const { adapter, mode, enabled, intervalDays, runHour, requestDelayMs, maxChangeShare, minChangeFloor } = schemaOf("supplier").attributes;
+    assert.deepEqual(runHour, { type: "integer", default: 3, min: 0, max: 23 });
     assert.deepEqual(adapter.enum, [...ADAPTER_NAMES]);
     assert.deepEqual(mode.enum, ["report", "apply"]);
     assert.equal(mode.default, "report");
@@ -130,6 +135,12 @@ describe("supplier watch content types", () => {
     ]);
     assert.deepEqual(schema.attributes.supplierKey, { type: "string", private: true });
     assert.deepEqual(schema.config.metadatas.supplierKey.edit, { visible: false, editable: false });
+  });
+
+  test("the Telegram update offset is private and hidden in the Content Manager", () => {
+    const schema = schemaOf("supplier-watch-settings");
+    assert.deepEqual(schema.attributes.telegramUpdateOffset, { type: "biginteger", private: true });
+    assert.deepEqual(schema.config.metadatas.telegramUpdateOffset.edit, { visible: false, editable: false });
   });
 
   test("products link to a supplier item through private, unlocalised fields", () => {

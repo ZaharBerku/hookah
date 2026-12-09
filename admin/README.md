@@ -70,10 +70,12 @@ All four are private (no content API, no GraphQL), unlocalised, without draft an
 admin or through MCP (`list_supplier`, `update_supplier-item`, ...).
 
 - `supplier`: site, `adapter`, `enabled` (off by default), `mode` (`report` by default or `apply`),
-  `intervalDays` (7), `requestDelayMs` (1000), `maxChangeShare` (0.3), `minChangeFloor` (5), the last
-  run of any kind: `lastRunAt`, `lastRunStatus` (`running`, `ok`, `partial`, `failed`, `blocked`,
-  `skipped`), `lastRunSummary`, and the last full run in the supplier's own mode, which the schedule
-  follows: `lastFullRunAt`, `lastFullRunStatus`.
+  `intervalDays` (7), `runHour` (3, the Kyiv hour 0–23 its scheduled runs start in), `requestDelayMs`
+  (1000), `maxChangeShare` (0.3), `minChangeFloor` (5), the last run of any kind: `lastRunAt`,
+  `lastRunStatus` (`running`, `ok`, `partial`, `failed`, `blocked`, `skipped`), `lastRunSummary`, the last
+  full run in the supplier's own mode, manual or scheduled: `lastFullRunAt`, `lastFullRunStatus`, and the
+  last full run the scheduler started, which the schedule follows: `lastScheduledRunAt`,
+  `lastScheduledRunStatus`. Clear `lastScheduledRunAt` to make a supplier due on its next night.
 - `supplier-watch`: one listing URL (a category or a brand inside it) with brand filters, `requireInStock`,
   `trackNew`, and the category, type and subtype new products belong to. `lastListedCount` is the size of
   the listing on the last successful run; `shrinkCount` and `shrinkStreak` track a listing that shrank
@@ -86,7 +88,8 @@ admin or through MCP (`list_supplier`, `update_supplier-item`, ...).
   `lastPageAt` the last run that read its product page.
 - `supplier-watch-settings` (single type): `telegramChatId`, `telegramThreadId`, `bannedBrands`,
   `bannedCategoryUrls`, `inStockOnlyBrands`. `telegramThreadId` (optional) sends the report to that forum topic
-  of the chat instead of General.
+  of the chat instead of General. `telegramUpdateOffset` is private and hidden in the Content Manager: the
+  command poller keeps its Bot API update offset there.
 - `product.supplierItem` and `product.supplierOption` (the supplier's colour name of a variant) are private
   fields. `update_product` cannot write them; use the MCP tool `supplier_watch_link`. It writes every row of
   the product (both locales, draft and published), needs the update permission on that product in every
@@ -95,11 +98,20 @@ admin or through MCP (`list_supplier`, `update_supplier-item`, ...).
 
 ### Runs, modes and safety
 
-- A scheduler checks every hour and runs, one at a time, enabled suppliers whose last full run in their
-  own mode (`lastFullRunAt`) is older than `intervalDays`, unless a run is in progress. MCP
-  `supplier_watch_run` runs one supplier now (`mode: "report"` lowers an `apply` supplier to a report; a
-  run can never raise `report` to `apply`). A manual report run of an `apply` supplier, or a run limited
-  by `watchDocumentIds`, moves only `lastRunAt` and does not delay the scheduled run.
+- Scheduled runs happen only at night: a supplier is due when the current hour in Kyiv (`Europe/Kyiv`, so
+  summer and winter time follow the clock on the wall) equals its `runHour` and its last scheduled run
+  (`lastScheduledRunAt`) started at least `intervalDays` minus 3 hours ago, unless a run is in progress.
+  The 3 hours of slack keep a weekly run on the same night even when last week's run started late in the
+  hour or the clocks moved in between. The scheduler checks every 5 minutes (at most every 15, so every
+  night hour sees a check) and runs due suppliers one at a time; a supplier whose turn comes after its
+  hour has ended waits for its next night. When clocks go forward the 03:00 hour does not exist, so a
+  supplier with `runHour: 3` skips that night; when they go back the hour repeats, and a supplier still
+  runs once (two scheduled runs are always at least 2 hours apart).
+- Manual runs never move the night schedule: MCP `supplier_watch_run` and the Telegram `/check` command
+  update `lastRunAt` (and `lastFullRunAt` for a full run in the supplier's own mode) but not
+  `lastScheduledRunAt`. MCP `supplier_watch_run` runs one supplier now (`mode: "report"` lowers an
+  `apply` supplier to a report; a run can never raise `report` to `apply`). A manual run in progress
+  during the night hour only delays the scheduled run until the manual one ends.
 - Only the process that serves HTTP boots the watch (resets interrupted runs and starts the scheduler),
   once its server is listening. `strapi console` and data transfers load the app without listening, so
   opening a console on Render does not touch a run in progress.
@@ -146,8 +158,9 @@ admin or through MCP (`list_supplier`, `update_supplier-item`, ...).
 - After each run a plain-text report goes to the Telegram chat in the settings. Without a token or chat the
   report is skipped and logged; the run still counts. The MCP tool returns the run result with every list
   cut to 50 entries (`truncated` counts the rest); `lastRunSummary` keeps the counts.
-- A `failed` run is retried after `SUPPLIER_WATCH_FAILED_RETRY_MS` (a day) when that is sooner than
-  `intervalDays`; `blocked`, `partial` and `skipped` runs wait for the interval.
+- A `failed` scheduled run is retried after `SUPPLIER_WATCH_FAILED_RETRY_MS` (a day) when that is sooner
+  than `intervalDays`, still only in the supplier's night hour, so by default on the next night;
+  `blocked`, `partial` and `skipped` runs wait for the interval.
 - The run lock is `lastRunStatus: running` on the supplier, plus an in-process guard. The backend is
   expected to run as a single instance (one Render service): on boot it marks every supplier still
   `running` as `failed`, since that run died with the previous process. A second instance would reset
@@ -157,22 +170,51 @@ admin or through MCP (`list_supplier`, `update_supplier-item`, ...).
   `lastRunAt` still holds its own start time, so a run whose lock was taken over (stale after 6 hours)
   does not overwrite the newer one.
 
+### Commands in the Telegram group
+
+While the scheduler is on and `TELEGRAM_BOT_TOKEN` and `telegramChatId` are set, the backend polls the
+Bot API with `getUpdates` every 30 seconds (no webhook, no public route) and answers commands posted in
+the report chat, in any forum topic, replying in the topic of the command. Messages from other chats,
+other bots' commands (`/check@OtherBot`), unknown commands and commands older than 10 minutes are
+ignored silently. Only chat administrators (status `creator` or `administrator`, checked with
+`getChatMember` and cached for 5 minutes, or an anonymous administrator posting as the group) may use
+them; anyone else gets a short refusal. `/command@<bot username>` works as well as `/command`. The list is
+registered with `setMyCommands` for that chat on the first poll.
+
+- `/check` runs every enabled supplier now, one at a time in the background, each in its own mode, like a
+  scheduled run but without moving the night schedule. `/check <name>` runs one supplier (the name is
+  matched without regard to case). The report goes to the report topic as usual; when the command was
+  posted in another topic, a one-line «Готово» with the status and a link to the report topic follows
+  there. A supplier whose run is in progress or queued is refused, and so is one whose last run (any
+  kind) started or finished less than `SUPPLIER_WATCH_COMMAND_COOLDOWN_MS` (15 minutes) ago, with the
+  minutes left, to spare the supplier's site.
+- `/status` sends one message per supplier: enabled, mode, the last run (Kyiv time), its status and
+  counts, and the next scheduled night run.
+- `/help` lists the commands.
+
+The update offset is saved in the settings before the commands of a batch run, so a restart never runs a
+command twice (a command lost in a crash has to be sent again). The backend must be the only consumer of
+the bot's updates: a webhook on the same bot, or a second process polling, makes `getUpdates` fail with
+409 (logged once). Set `SUPPLIER_WATCH_COMMAND_POLL_MS=0` to turn the commands off.
+
 ### Environment
 
 | Variable | Default | Meaning |
 | --- | --- | --- |
 | `TELEGRAM_BOT_TOKEN` | empty | Bot API token for the reports. The storefront sends orders through a user session, not a bot, so this is a separate bot added to the report chat. |
-| `SUPPLIER_WATCH_SCHEDULER` | `true` when `NODE_ENV=production` | `false` turns the hourly scheduler off; MCP runs keep working. |
-| `SUPPLIER_WATCH_TICK_MS` | 3600000 | How often the scheduler checks for due suppliers. |
+| `SUPPLIER_WATCH_SCHEDULER` | `true` when `NODE_ENV=production` | `false` turns the night scheduler and the Telegram commands off; MCP runs keep working. |
+| `SUPPLIER_WATCH_TICK_MS` | 300000 | How often the scheduler checks for due suppliers; values above 900000 are capped to it. |
 | `SUPPLIER_WATCH_START_DELAY_MS` | 60000 | First check after boot. |
 | `SUPPLIER_WATCH_TELEGRAM_TIMEOUT_MS` | 10000 | Timeout of one Telegram request. |
 | `SUPPLIER_WATCH_FAILED_RETRY_MS` | 86400000 | How soon a failed run is retried, if sooner than `intervalDays`. |
 | `SUPPLIER_WATCH_SHUTDOWN_WAIT_MS` | 10000 | How long shutdown waits for a run in progress. |
+| `SUPPLIER_WATCH_COMMAND_POLL_MS` | 30000 | How often the Telegram commands are polled; `0` turns the commands off. |
+| `SUPPLIER_WATCH_COMMAND_COOLDOWN_MS` | 900000 | Minimum time between the last run of a supplier and a `/check` of it. |
 
 ### First run
 
 1. Set `TELEGRAM_BOT_TOKEN` on the server and `telegramChatId` in the settings; fill the banned brands and
-   category URLs.
+   category URLs. Make the bot an administrator of the chat so it sees the commands.
 2. Create the `supplier` with `enabled: true` and `mode: report`, then its watches.
 3. Run `supplier_watch_run` and read the report: every listed product is now a `supplier-item`.
 4. Link our products to their items with `supplier_watch_link` (`supplierOption` for colour variants) and

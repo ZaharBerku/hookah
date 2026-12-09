@@ -12,6 +12,7 @@ const { allowedChanges, applyChanges, maxChangeShareOf, minChangeFloorOf, planCh
 const { loadSupplierWorkList } = require("../src/supplier-watch/work-list.js");
 const { linkProductToSupplierItem } = require("../src/supplier-watch/link.js");
 const { isDue } = require("../src/supplier-watch/scheduler.js");
+const { kyivHour } = require("../src/supplier-watch/schedule.js");
 const { SUPPLIER_ITEM_UID, SUPPLIER_UID, SUPPLIER_WATCH_UID } = require("../src/supplier-watch/content-types.js");
 const { formatRunReport } = require("../src/supplier-watch/report.js");
 
@@ -622,37 +623,41 @@ describe("supplier watch apply on Strapi", { skip: SKIP_REASON }, () => {
     assert.deepEqual(result.apply.changes, []);
   });
 
-  test("a manual report run or a partial run does not delay the scheduled run", async () => {
+  test("only a scheduled full run moves the night schedule; manual and partial runs never delay it", async () => {
     const { supplier, watches, path } = await setup({ watches: 2 });
+    await strapi.documents(SUPPLIER_UID).update({ documentId: supplier.documentId, data: { runHour: kyivHour(new Date(clock)) } });
     const site = createSite();
     site.product("1201", { price: 100 });
     site.product("1202", { price: 100 });
     site.listing(path(0), ["1201"]);
     site.listing(path(1), ["1202"]);
-    await run(supplier, site);
+    await run(supplier, site, { scheduled: true });
     const scheduled = await supplierRow(supplier);
+    assert.equal(new Date(scheduled.lastScheduledRunAt).getTime(), clock);
+    assert.equal(scheduled.lastScheduledRunStatus, "ok");
     assert.equal(new Date(scheduled.lastFullRunAt).getTime(), clock);
-    assert.equal(scheduled.lastFullRunStatus, "ok");
-    const fullRunAt = clock;
-    const dueAt = new Date(fullRunAt + 7 * 24 * 60 * 60 * 1000);
+    const scheduledAt = clock;
+    const dueAt = new Date(scheduledAt + 7 * 24 * 60 * 60 * 1000);
 
+    await run(supplier, site);
+    assert.equal(new Date((await supplierRow(supplier)).lastFullRunAt).getTime(), clock, "a manual full run is still recorded as full");
     await run(supplier, site, { mode: "report" });
-    await run(supplier, site, { watchDocumentIds: [watches[0].documentId] });
+    await run(supplier, site, { watchDocumentIds: [watches[0].documentId], scheduled: true });
     site.fail(site.pageUrl(path(0)));
     const failedManual = await run(supplier, site, { mode: "report" });
     assert.equal(failedManual.status, "partial");
 
     const after = await supplierRow(supplier);
     assert.equal(new Date(after.lastRunAt).getTime(), clock, "the lock bookkeeping follows every run");
-    assert.equal(new Date(after.lastFullRunAt).getTime(), fullRunAt, "manual runs leave the schedule alone");
-    assert.equal(after.lastFullRunStatus, "ok");
-    assert.equal(isDue(after, dueAt), true, "the weekly apply run is due on time");
+    assert.equal(new Date(after.lastScheduledRunAt).getTime(), scheduledAt, "manual and partial runs leave the schedule alone");
+    assert.equal(after.lastScheduledRunStatus, "ok");
+    assert.equal(isDue(after, dueAt), true, "the weekly run is due on time");
     assert.equal(isDue(after, new Date(dueAt.getTime() - 24 * 60 * 60 * 1000)), false);
 
     site.heal(site.pageUrl(path(0)));
     await strapi.documents(SUPPLIER_UID).update({ documentId: supplier.documentId, data: { mode: "report" } });
-    await run(supplier, site, { mode: "apply" });
-    assert.equal(new Date((await supplierRow(supplier)).lastFullRunAt).getTime(), clock, "a full run in the supplier's own mode counts");
+    await run(supplier, site, { mode: "apply", scheduled: true });
+    assert.equal(new Date((await supplierRow(supplier)).lastScheduledRunAt).getTime(), clock, "a scheduled run in the supplier's own mode counts");
   });
 
   test("an apply run that fails midway reports what was written and what was not", async () => {

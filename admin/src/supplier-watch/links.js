@@ -1,7 +1,7 @@
 "use strict";
 
 const { adapterHasOptions } = require("./adapters");
-const { SUPPLIER_LINK_UID } = require("./content-types");
+const { SUPPLIER_LINK_UID, SUPPLIER_OWN_STOCK_UID } = require("./content-types");
 
 const PRODUCT_UID = "api::product.product";
 const ID_CHUNK = 500;
@@ -157,16 +157,48 @@ const loadDocumentRows = async (strapi, documentIds) => {
   return documents;
 };
 
+/** The documentIds among the given products that are marked as our own stock. */
+const ownStockProducts = async (strapi, productDocumentIds) => {
+  const marked = new Set();
+  for (const ids of chunks([...new Set(productDocumentIds)])) {
+    const rows = await strapi.db.query(SUPPLIER_OWN_STOCK_UID).findMany({ select: ["product"], where: { product: { $in: ids } } });
+    for (const row of rows) marked.add(row.product);
+  }
+  return marked;
+};
+
 /**
- * One entry per existing product: its rows (every locale, draft and published) and all its links, in the
- * order the products were created. A link left behind by a deleted product is skipped.
+ * One entry per existing product: its rows (every locale, draft and published), all its links and whether
+ * it is our own stock, in the order the products were created. A link left behind by a deleted product is
+ * skipped.
  */
 const loadProductEntries = async (strapi, documentIds) => {
   const documents = await loadDocumentRows(strapi, documentIds);
   const links = await loadLinks(strapi, [...documents.keys()]);
+  const ownStock = await ownStockProducts(strapi, [...documents.keys()]);
   return [...documents.entries()]
-    .map(([documentId, rows]) => ({ documentId, rows, links: links.get(documentId) ?? [] }))
+    .map(([documentId, rows]) => ({ documentId, rows, links: links.get(documentId) ?? [], ownStock: ownStock.has(documentId) }))
     .sort((a, b) => a.rows[0].id - b.rows[0].id);
+};
+
+/** The name of each product, Ukrainian and published first, and whether any of its rows is published. */
+const productNames = async (strapi, documentIds) => {
+  const names = new Map();
+  for (const ids of chunks([...new Set(documentIds)].filter(Boolean))) {
+    const rows = await strapi.db.query(PRODUCT_UID).findMany({
+      select: ["documentId", "locale", "name", "publishedAt"],
+      where: { documentId: { $in: ids } },
+      orderBy: { id: "asc" },
+    });
+    for (const row of rows) {
+      const rank = (row.locale === "uk" ? 2 : 0) + (row.publishedAt ? 1 : 0);
+      const known = names.get(row.documentId);
+      const published = Boolean(row.publishedAt) || Boolean(known?.published);
+      if (!known || rank > known.rank) names.set(row.documentId, { rank, name: row.name, published });
+      else known.published = published;
+    }
+  }
+  return names;
 };
 
 const productLinksSummary = async (strapi, productDocumentId) =>
@@ -184,7 +216,9 @@ module.exports = {
   loadDocumentRows,
   loadLinks,
   loadProductEntries,
+  ownStockProducts,
   productLinksSummary,
+  productNames,
   productsByItem,
   productsLinkedToSupplier,
 };

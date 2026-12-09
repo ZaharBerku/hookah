@@ -171,6 +171,7 @@ const goneMarker = (item, result, wouldChange) => {
     const status = ["not-applied", "skipped", "applied"].find((candidate) => zeroing.some((change) => change.status === candidate));
     return GONE_STOCK_TEXT[status] ?? "наявність наших товарів не обнулено";
   }
+  if (item.ownStockOnly) return "прив'язаний лише до товарів нашого складу, їх не перевіряємо";
   if ((item.linkedProducts?.length ?? 0) > 0) return "прив'язаний до наших товарів, наявність не змінено";
   if (item.previousState === "ignored") return "був у проігнорованих, наших товарів не стосується";
   return "не прив'язаний до наших товарів";
@@ -270,6 +271,11 @@ const errorLines = (result) =>
     })
   );
 
+const ownStockLines = (result) => {
+  const count = Number(result.apply?.ownStockProducts) || 0;
+  return count > 0 ? [`${count} товарів на нашому складі — не перевіряються`] : [];
+};
+
 const isQuiet = (result, sections) =>
   result.status === "ok" && result.crawl?.missesCounted !== false && sections.every((lines) => lines.length === 0);
 
@@ -290,12 +296,13 @@ const formatRunReport = (result) => {
 
   if (isQuiet(result, [prices, stocks, unwritten, fresh, gone, returned, warnings, errors, migration])) {
     const listed = watchesOf(result).reduce((sum, watch) => sum + watch.counts.listed, 0);
-    return [`${name}: змін немає, переглянуто ${listed} товарів постачальника.`];
+    return [`${name}: змін немає, переглянуто ${listed} товарів постачальника.`, ...ownStockLines(result)];
   }
   return [
     `Моніторинг постачальника: ${name}`,
     `Режим: ${result.mode === "apply" ? "застосування змін" : "лише звіт, у каталозі нічого не змінено"}`,
     ...statusLines(result),
+    ...ownStockLines(result),
     ...section("Правила", watchLines(result)),
     ...section(wouldChange ? "Ціни, які було б змінено" : "Змінено ціни", prices),
     ...section(wouldChange ? "Наявність, яку було б змінено" : "Змінено наявність", stocks),

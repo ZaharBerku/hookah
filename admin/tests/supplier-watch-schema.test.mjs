@@ -22,7 +22,7 @@ const {
 const apiDir = (name) => join(APP_DIR, "src/api", name);
 const schemaOf = (name) =>
   JSON.parse(readFileSync(join(apiDir(name), "content-types", name, "schema.json"), "utf8"));
-const NAMES = ["supplier", "supplier-watch", "supplier-item", "supplier-watch-settings", "supplier-link"];
+const NAMES = ["supplier", "supplier-watch", "supplier-item", "supplier-watch-settings", "supplier-link", "supplier-own-stock"];
 
 describe("supplier watch content types", () => {
   test("are private, unlocalised and without draft and publish", () => {
@@ -151,6 +151,15 @@ describe("supplier watch content types", () => {
       { name: "supplier_links_product_idx", columns: ["product"] },
       { name: "supplier_links_link_key_unique", type: "unique", columns: ["link_key"] },
     ]);
+  });
+
+  test("an own stock mark is unique per product, names it by documentId and shows its name read-only", () => {
+    const schema = schemaOf("supplier-own-stock");
+    assert.deepEqual(schema.attributes.product, { type: "string", required: true });
+    assert.deepEqual(schema.attributes.productName, { type: "string" });
+    assert.deepEqual(schema.config.metadatas.productName.edit, { visible: true, editable: false });
+    assert.equal(schema.config.settings.mainField, "productName");
+    assert.deepEqual(schema.indexes, [{ name: "supplier_own_stocks_product_unique", type: "unique", columns: ["product"] }]);
   });
 
   test("the Telegram update offset is private and hidden in the Content Manager", () => {
@@ -379,7 +388,7 @@ describe("supplier watch types on Strapi", { skip: SKIP_REASON }, () => {
   });
 
   test("the new types have no content API, even for a full-access token", async () => {
-    for (const path of ["/api/suppliers", "/api/supplier-watches", "/api/supplier-items", "/api/supplier-watch-settings", "/api/supplier-links"]) {
+    for (const path of ["/api/suppliers", "/api/supplier-watches", "/api/supplier-items", "/api/supplier-watch-settings", "/api/supplier-links", "/api/supplier-own-stocks"]) {
       assert.equal((await call(path)).status, 404, path);
       assert.equal((await call(path, { token: apiToken })).status, 404, path);
     }
@@ -389,6 +398,7 @@ describe("supplier watch types on Strapi", { skip: SKIP_REASON }, () => {
       "{ supplierWatches { data { id } } }",
       "{ supplierWatchSetting { data { id } } }",
       "{ supplierLinks { data { id } } }",
+      "{ supplierOwnStocks { data { id } } }",
     ]) {
       const { body } = await call("/graphql", { token: apiToken, method: "POST", body: { query } });
       assert.match(body.errors[0].message, /Cannot query field/, query);
@@ -492,6 +502,8 @@ describe("supplier watch types on Strapi", { skip: SKIP_REASON }, () => {
       "get_supplier-watch-settings",
       "list_supplier-link",
       "get_supplier-link",
+      "list_supplier-own-stock",
+      "create_supplier-own-stock",
     ]) {
       assert.ok(names.includes(name), `${name} in ${names.filter((n) => n.includes("supplier")).join(", ")}`);
     }

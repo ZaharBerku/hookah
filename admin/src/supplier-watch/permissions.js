@@ -1,5 +1,7 @@
 "use strict";
 
+const { errors } = require("@strapi/utils");
+
 const PRODUCT_UID = "api::product.product";
 const UPDATE = "plugin::content-manager.explorer.update";
 
@@ -33,4 +35,15 @@ const canUpdateProductDocument = async (strapi, userAbility, documentId) => {
   return true;
 };
 
-module.exports = { PRODUCT_UID, UPDATE, canUpdateProductDocument, requestAbility };
+// A request needs the update permission on every given product in every locale; code running outside a
+// request is not limited.
+const requireProductRights = async (strapi, documentIds, messageOf) => {
+  const ctx = strapi.requestContext?.get?.();
+  if (!ctx) return;
+  const ability = await requestAbility(strapi, ctx);
+  for (const documentId of new Set(documentIds.filter(Boolean))) {
+    if (!(await canUpdateProductDocument(strapi, ability, documentId))) throw new errors.ForbiddenError(messageOf(documentId));
+  }
+};
+
+module.exports = { PRODUCT_UID, UPDATE, canUpdateProductDocument, requestAbility, requireProductRights };

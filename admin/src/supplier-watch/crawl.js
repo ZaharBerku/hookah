@@ -4,7 +4,7 @@ const { getAdapter } = require("./adapters");
 const { createHttpClient } = require("./http");
 const { SUPPLIER_ITEM_UID, SUPPLIER_UID, SUPPLIER_WATCH_SETTINGS_UID, SUPPLIER_WATCH_UID } = require("./content-types");
 const { findBannedCategory, ineligibilityReasons, toList } = require("./rules");
-const { productsByItem } = require("./links");
+const { ownStockProducts, productsByItem } = require("./links");
 
 const GONE_AFTER_MISSES = 2;
 const MIN_LISTING_SHARE = 0.5;
@@ -174,6 +174,7 @@ const createCrawlContext = async ({ strapi, supplier, runAt, fetchText, adapter,
     orderBy: { id: "asc" },
   });
   const items = rows.map(toRecord);
+  const links = await productsByItem(strapi, items.map((item) => item.id));
   const ctx = {
     strapi,
     supplier,
@@ -189,7 +190,8 @@ const createCrawlContext = async ({ strapi, supplier, runAt, fetchText, adapter,
     runsByWatchId: new Map(),
     byExternalId: new Map(),
     byUrl: new Map(),
-    links: await productsByItem(strapi, items.map((item) => item.id)),
+    links,
+    ownStock: await ownStockProducts(strapi, [...links.values()].flatMap((products) => [...products])),
     banned: { urls: new Map(), externalIds: new Map() },
     bannedListings: [],
     observations: [],
@@ -206,6 +208,8 @@ const createCrawlContext = async ({ strapi, supplier, runAt, fetchText, adapter,
 };
 
 const isLinked = (ctx, item) => (ctx.links.get(item.id)?.size ?? 0) > 0;
+
+const isOwnStockOnly = (ctx, item) => isLinked(ctx, item) && [...ctx.links.get(item.id)].every((product) => ctx.ownStock.has(product));
 
 const isRuleIgnored = (item) => item.state === "ignored" && item.ignoredBy === "rule";
 
@@ -224,6 +228,7 @@ const summarize = (ctx, item, previousState = item.state) => ({
   missedRuns: item.missedRuns,
   watchDocumentId: item.watchDocumentId,
   linkedProducts: [...(ctx.links.get(item.id) ?? [])],
+  ownStockOnly: isOwnStockOnly(ctx, item),
 });
 
 const failRun = (run, error) => {
@@ -615,7 +620,7 @@ const updateItem = async (ctx, run, owner, obs) => {
   if (returned) run.returnedItems.push(state === "ignored" ? { ...summary, reasons: reasons ?? [] } : summary);
   else if (reportNew) run.newItems.push(summary);
   else if (stateChanged && state === "ignored") run.ignoredItems.push({ ...summary, reasons: reasons ?? [] });
-  if (isLinked(ctx, item)) run.linkedItems.push({ ...summary, stale: obs.pageError !== null });
+  if (isLinked(ctx, item) && !summary.ownStockOnly) run.linkedItems.push({ ...summary, stale: obs.pageError !== null });
   if (page) ctx.pageRead.add(item.id);
 };
 

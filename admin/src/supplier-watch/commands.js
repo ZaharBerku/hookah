@@ -93,6 +93,7 @@ const countsText = (summary) => {
     `зникло ${sum("gone")}`,
   ];
   if (Number(summary.warnings) > 0) parts.push(`попереджень ${summary.warnings}`);
+  if (Number(summary.ownStockProducts) > 0) parts.push(`на нашому складі ${summary.ownStockProducts}, не перевіряються`);
   return parts.join(", ");
 };
 

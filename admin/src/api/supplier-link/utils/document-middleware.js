@@ -3,10 +3,10 @@
 const { errors } = require("@strapi/utils");
 const { relationRef } = require("../../subtype/utils/document-middleware");
 const { adapterHasOptions } = require("../../../supplier-watch/adapters");
-const { SUPPLIER_ITEM_UID, SUPPLIER_LINK_UID } = require("../../../supplier-watch/content-types");
+const { SUPPLIER_ITEM_UID, SUPPLIER_LINK_UID, SUPPLIER_OWN_STOCK_UID } = require("../../../supplier-watch/content-types");
 const { mirrorLegacyLink } = require("../../../supplier-watch/legacy-links");
 const { cleanOption, linkKeyOf, optionRefusal } = require("../../../supplier-watch/links");
-const { PRODUCT_UID, canUpdateProductDocument, requestAbility } = require("../../../supplier-watch/permissions");
+const { PRODUCT_UID, requireProductRights } = require("../../../supplier-watch/permissions");
 
 const ACTIONS = new Set(["create", "update", "clone"]);
 const UNIQUE_VIOLATION_CODES = new Set(["23505", "SQLITE_CONSTRAINT", "SQLITE_CONSTRAINT_UNIQUE", "ER_DUP_ENTRY"]);
@@ -37,25 +37,18 @@ const findItem = (strapi, ref) =>
       })
     : null;
 
-// A link decides the price and stock of its product, so a request needs the update permission on that
-// product in every locale. Code running outside a request is not limited.
-const requireProductRights = async (strapi, documentIds) => {
-  const ctx = strapi.requestContext?.get?.();
-  if (!ctx) return;
-  const ability = await requestAbility(strapi, ctx);
-  for (const documentId of new Set(documentIds.filter(Boolean))) {
-    if (!(await canUpdateProductDocument(strapi, ability, documentId))) {
-      throw new errors.ForbiddenError(
-        `A supplier link sets the price and stock of product ${documentId}; this needs the update permission on that product in every locale`
-      );
-    }
-  }
-};
+// A link decides the price and stock of its product.
+const requireLinkRights = (strapi, documentIds) =>
+  requireProductRights(
+    strapi,
+    documentIds,
+    (documentId) => `A supplier link sets the price and stock of product ${documentId}; this needs the update permission on that product in every locale`
+  );
 
 const deleteLink = async (strapi, context, next) => {
   const existing = context.params?.documentId ? await currentLink(strapi, context.params.documentId) : null;
   if (!existing) return next();
-  await requireProductRights(strapi, [existing.product]);
+  await requireLinkRights(strapi, [existing.product]);
   const result = await next();
   await mirrorLegacyLink(strapi, existing.product);
   return result;
@@ -80,7 +73,7 @@ const supplierLinkMiddleware = (strapi) => async (context, next) => {
   if ((await strapi.db.query(PRODUCT_UID).count({ where: { documentId: product } })) === 0) {
     reject("product", `Product ${product} not found`);
   }
-  await requireProductRights(strapi, [product, existing?.product]);
+  await requireLinkRights(strapi, [product, existing?.product]);
 
   let ref = relationRef(data.supplierItem);
   if (ref === undefined) ref = existing?.supplierItem ? { id: existing.supplierItem.id } : null;
@@ -122,13 +115,14 @@ const supplierItemDeleteGuardMiddleware = (strapi) => async (context, next) => {
   return next();
 };
 
-/** The links of a product go once its last row is deleted. */
+/** The links and the own stock mark of a product go once its last row is deleted. */
 const productLinkCleanupMiddleware = (strapi) => async (context, next) => {
   if (context.uid !== PRODUCT_UID || context.action !== "delete" || !context.params?.documentId) return next();
   const result = await next();
   const { documentId } = context.params;
   if ((await strapi.db.query(PRODUCT_UID).count({ where: { documentId } })) === 0) {
     await strapi.db.query(SUPPLIER_LINK_UID).deleteMany({ where: { product: documentId } });
+    await strapi.db.query(SUPPLIER_OWN_STOCK_UID).deleteMany({ where: { product: documentId } });
   }
   return result;
 };

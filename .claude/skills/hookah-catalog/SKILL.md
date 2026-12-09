@@ -103,6 +103,10 @@ The supplier watch (see `admin/README.md`) records supplier products it has not 
    `price`, `inStock`, `options` (colours in stock), `url`, and its `watch`. Relations come back only as
    `{documentId}`: call `get_supplier-watch` with the watch's documentId to read its `category`, `type`
    and `subtype`, which say where the product belongs.
+   Before drafting an item, check that we have no product of that model yet. A product marked as our own
+   stock (`list_supplier-own-stock`, see below) counts as "we already have this model": never draft a
+   supplier item for it; set the item to `ignored` (step 4), or link it if the owner asks, which changes
+   nothing while the mark stays.
 2. Import them as drafts with the usual workflow (section B: photos, colours, `descriptionMarkdown`, spec,
    `import_products.py` without `--publish`). Do not publish; the owner reviews and publishes.
 3. For every created product call `supplier_watch_link` with `product` (its documentId) and `supplierItem`
@@ -129,12 +133,30 @@ The supplier watch (see `admin/README.md`) records supplier products it has not 
 4. Set the item to `drafted` with `update_supplier-item` (`data: { state: "drafted" }`). An item you decide
    not to import goes to `ignored` instead; the watch then keeps it ignored (`ignoredBy: person`).
 
+### Our own stock
+
+Products we added ourselves and keep in our own warehouse, checking and updating them by hand, are marked
+as our own stock: `supplier_watch_own_stock` with `product` (its documentId), `ownStock: true` and an
+optional `note` (why; `null` clears it, leaving it out keeps it). One call covers every locale, draft and
+published, and publishes nothing; it needs the same rights as `supplier_watch_link`. The owner can also
+tick «Наш склад, контролюємо самі» in the «Постачальники» panel of the product's edit screen. Read the
+marks with `list_supplier-own-stock` (each has `product` and `productName`).
+
+- The supplier watch never changes the price or stock of a marked product, whatever its links say. The
+  links stay and are ignored, so do not unlink it. The product is left out of the safety valve, the
+  changes and the warnings; the report only says «N товарів на нашому складі — не перевіряються».
+- A supplier item linked only to our own stock is never `new`, so it is never offered for drafting.
+- `ownStock: false` returns the product to supplier control: nothing is written at once, the next run of a
+  linked supplier sets its price and stock again.
+- Mark a product only when the owner says we keep it ourselves; a product without supplier links needs no
+  mark to stay untouched, but the mark still tells the drafting step that we have the model.
+
 Scheduled runs happen only at night (each supplier's `runHour`, Kyiv time); a manual `supplier_watch_run`, or
 `/check` from a group administrator in the Telegram report chat, runs now without moving that schedule.
 
 The watch owns the stock of linked products: a stock set to 0 by hand is restocked on the next run while
 any linked supplier has the product, so take a linked product off sale by unpublishing it or unlinking it
-from every supplier. An order
+from every supplier, or mark it as our own stock to manage its stock by hand. An order
 cancelled after the watch zeroed a product returns its units to stock until the next run.
 
 ## Naming and fields

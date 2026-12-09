@@ -17,16 +17,18 @@ const publicItem = (item) => ({
 });
 
 /**
- * Every existing product with at least one link to the supplier, with all its links. `excluded` lists the
- * supplier's linked items whose data this run (started at `runAt`) did not refresh; they are stale links
- * in the diff. `now` dates the data of the other suppliers.
+ * Every existing product with at least one link to the supplier, with all its links, except our own stock:
+ * those are only counted in `ownStockProducts`. `excluded` lists the supplier's items linked to the other
+ * products whose data this run (started at `runAt`) did not refresh; they are stale links in the diff.
+ * `now` dates the data of the other suppliers.
  */
 const loadSupplierWorkList = async ({ strapi, supplier, runAt, now = new Date() }) => {
   const documentId = typeof supplier === "string" ? supplier : supplier?.documentId;
   if (!documentId) throw new Error("loadSupplierWorkList needs a supplier documentId");
   const runTime = toTime(runAt);
   if (runTime === null) throw new Error("loadSupplierWorkList needs the start time of the crawl");
-  const products = await loadProductEntries(strapi, await productsLinkedToSupplier(strapi, documentId));
+  const linked = await loadProductEntries(strapi, await productsLinkedToSupplier(strapi, documentId));
+  const products = linked.filter((entry) => !entry.ownStock);
   const excluded = new Map();
   for (const entry of products) {
     for (const link of entry.links) {
@@ -40,6 +42,7 @@ const loadSupplierWorkList = async ({ strapi, supplier, runAt, now = new Date() 
     context: { supplierDocumentId: documentId, runTime, now: toTime(now) ?? Date.now() },
     products,
     linkedProducts: products.length,
+    ownStockProducts: linked.length - products.length,
     excluded: [...excluded.entries()].sort(([a], [b]) => a - b).map(([, item]) => item),
     warnings: [],
   };

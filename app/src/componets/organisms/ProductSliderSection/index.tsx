@@ -33,6 +33,8 @@ const ProductSliderSection: FC<ProductSliderSectionProps> = ({
     row.scrollBy({ left: direction * row.clientWidth, behavior: "smooth" });
   }, []);
 
+  if (!data?.length) return null;
+
   return (
     <section className="flex flex-col w-full gap-8 md:gap-14 relative">
       <div className="flex justify-between items-center">
@@ -50,11 +52,9 @@ const ProductSliderSection: FC<ProductSliderSectionProps> = ({
           />
         </div>
       </div>
-      {Boolean(data?.length) && (
-        <WrapperActionsProduct>
-          <ProductRow data={data} rowRef={rowRef} priority={priority} />
-        </WrapperActionsProduct>
-      )}
+      <WrapperActionsProduct>
+        <ProductRow data={data} rowRef={rowRef} priority={priority} />
+      </WrapperActionsProduct>
       <Button
         className="md:max-w-49 w-full self-end !h-12 md:!h-10"
         color="second"

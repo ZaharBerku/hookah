@@ -85,6 +85,7 @@ describe("supplier watch content types", () => {
       "missedRuns",
       "watch",
       "lastChange",
+      "supplierKey",
     ]);
     assert.deepEqual(Object.keys(schemaOf("supplier-watch-settings").attributes), [
       "telegramChatId",
@@ -106,10 +107,14 @@ describe("supplier watch content types", () => {
     assert.equal(schemaOf("supplier-item").attributes.state.default, "new");
   });
 
-  test("supplier items are indexed by supplier product id", () => {
-    assert.deepEqual(schemaOf("supplier-item").indexes, [
+  test("supplier items are indexed by supplier product id and unique per supplier", () => {
+    const schema = schemaOf("supplier-item");
+    assert.deepEqual(schema.indexes, [
       { name: "supplier_items_external_id_idx", columns: ["external_id"] },
+      { name: "supplier_items_supplier_key_unique", type: "unique", columns: ["supplier_key"] },
     ]);
+    assert.deepEqual(schema.attributes.supplierKey, { type: "string", private: true });
+    assert.deepEqual(schema.config.metadatas.supplierKey.edit, { visible: false, editable: false });
   });
 
   test("products link to a supplier item through private, unlocalised fields", () => {
@@ -261,6 +266,74 @@ describe("supplier watch types on Strapi", { skip: SKIP_REASON }, () => {
       populate: { supplier: { select: ["name"] } },
     });
     assert.deepEqual(rows.map((row) => row.supplier.name).sort(), ["First", "Second"]);
+  });
+
+  test("the supplier key is maintained and enforced by the database", async () => {
+    const supplier = await documents(SUPPLIER_UID).create({ data: { name: "Keyed", baseUrl: "https://keyed.example/" } });
+    const other = await documents(SUPPLIER_UID).create({ data: { name: "Keyed 2", baseUrl: "https://keyed2.example/" } });
+    const item = await documents(SUPPLIER_ITEM_UID).create({ data: { supplier: supplier.documentId, externalId: " 5 " } });
+    const stored = () => strapi.db.query(SUPPLIER_ITEM_UID).findOne({ where: { documentId: item.documentId } });
+    assert.equal((await stored()).externalId, "5");
+    assert.equal((await stored()).supplierKey, `${supplier.documentId}:5`);
+
+    await assert.rejects(
+      documents(SUPPLIER_ITEM_UID).create({ data: { supplier: supplier.documentId, externalId: "5" } }),
+      /already has an item with the id "5"/
+    );
+    await documents(SUPPLIER_ITEM_UID).update({ documentId: item.documentId, data: { name: "Renamed" } });
+    assert.equal((await stored()).supplierKey, `${supplier.documentId}:5`);
+    await documents(SUPPLIER_ITEM_UID).update({ documentId: item.documentId, data: { supplier: { connect: [{ id: other.id }] } } });
+    assert.equal((await stored()).supplierKey, `${other.documentId}:5`);
+    await documents(SUPPLIER_ITEM_UID).update({ documentId: item.documentId, data: { externalId: "6", supplierKey: "forged" } });
+    assert.equal((await stored()).supplierKey, `${other.documentId}:6`);
+
+    for (const externalId of [null, "", "  "]) {
+      await assert.rejects(
+        documents(SUPPLIER_ITEM_UID).update({ documentId: item.documentId, data: { externalId } }),
+        /needs the supplier product id/,
+        String(externalId)
+      );
+    }
+    assert.equal((await stored()).externalId, "6");
+
+    const { id: rowId } = await strapi.db.query(SUPPLIER_ITEM_UID).create({ data: { supplierKey: "raw:1" } });
+    await assert.rejects(strapi.db.query(SUPPLIER_ITEM_UID).create({ data: { supplierKey: "raw:1" } }), (error) => error.code === "23505");
+    await strapi.db.query(SUPPLIER_ITEM_UID).delete({ where: { id: rowId } });
+  });
+
+  test("parallel creates of the same supplier item leave one row and fail with a validation error", async () => {
+    const supplier = await documents(SUPPLIER_UID).create({ data: { name: "Racing", baseUrl: "https://race.example/" } });
+    const results = await Promise.allSettled(
+      Array.from({ length: 4 }, () =>
+        documents(SUPPLIER_ITEM_UID).create({ data: { supplier: supplier.documentId, externalId: "321" } })
+      )
+    );
+    assert.equal(results.filter(({ status }) => status === "fulfilled").length, 1);
+    for (const { reason } of results.filter(({ status }) => status === "rejected")) {
+      assert.equal(reason.name, "ValidationError", reason.stack);
+      assert.match(reason.message, /already has an item with the id "321"/);
+    }
+    const rows = await strapi.db.query(SUPPLIER_ITEM_UID).findMany({ where: { supplier: { documentId: supplier.documentId } } });
+    assert.equal(rows.length, 1);
+  });
+
+  test("a supplier with items cannot be deleted", async () => {
+    const supplier = await documents(SUPPLIER_UID).create({ data: { name: "Kept", baseUrl: "https://kept.example/" } });
+    const item = await documents(SUPPLIER_ITEM_UID).create({ data: { supplier: supplier.documentId, externalId: "1" } });
+    await assert.rejects(documents(SUPPLIER_UID).delete({ documentId: supplier.documentId }), (error) => {
+      assert.equal(error.name, "ValidationError");
+      assert.match(error.message, /still has 1 supplier items/);
+      return true;
+    });
+    assert.ok(await documents(SUPPLIER_UID).findOne({ documentId: supplier.documentId }));
+
+    const viaAdmin = await admin("DELETE", `/content-manager/collection-types/${SUPPLIER_UID}/${supplier.documentId}`);
+    assert.equal(viaAdmin.status, 400, JSON.stringify(viaAdmin.body));
+    assert.ok(await documents(SUPPLIER_UID).findOne({ documentId: supplier.documentId }));
+
+    await documents(SUPPLIER_ITEM_UID).delete({ documentId: item.documentId });
+    await documents(SUPPLIER_UID).delete({ documentId: supplier.documentId });
+    assert.equal(await documents(SUPPLIER_UID).findOne({ documentId: supplier.documentId }), null);
   });
 
   test("the new types have no content API, even for a full-access token", async () => {

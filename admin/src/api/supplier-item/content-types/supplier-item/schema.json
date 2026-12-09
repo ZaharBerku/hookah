@@ -15,6 +15,20 @@
       "localized": false
     }
   },
+  "config": {
+    "metadatas": {
+      "supplierKey": {
+        "edit": {
+          "visible": false,
+          "editable": false
+        },
+        "list": {
+          "searchable": false,
+          "sortable": false
+        }
+      }
+    }
+  },
   "attributes": {
     "supplier": {
       "type": "relation",
@@ -75,6 +89,10 @@
     },
     "lastChange": {
       "type": "json"
+    },
+    "supplierKey": {
+      "type": "string",
+      "private": true
     }
   },
   "indexes": [
@@ -82,6 +100,13 @@
       "name": "supplier_items_external_id_idx",
       "columns": [
         "external_id"
+      ]
+    },
+    {
+      "name": "supplier_items_supplier_key_unique",
+      "type": "unique",
+      "columns": [
+        "supplier_key"
       ]
     }
   ]

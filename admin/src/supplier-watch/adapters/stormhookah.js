@@ -95,7 +95,9 @@ const parseCard = (startTag, card, pageUrl) => {
   const name = textOf(title[2]);
   if (!name) throw new ParseError("product card without a name", url);
   const pid = attribute(startTag, "data-pid");
-  const price = /<span class="us-module-price-actual">([\s\S]*?)<\/span>/.exec(card);
+  const price =
+    /<span class="us-module-price-actual">([\s\S]*?)<\/span>/.exec(card) ??
+    /<span class="us-module-price-old">([\s\S]*?)<\/span>/.exec(card);
   return {
     externalId: pid && /^\d+$/.test(pid) ? pid : null,
     url,
@@ -190,6 +192,14 @@ const priceOf = (offer, pageUrl) => {
   return value > 0 ? value : null;
 };
 
+const regularPrice = (page) => {
+  const block = /<div\b[^>]*\bid\s*=\s*["']storm-price["'][^>]*>([\s\S]*?)<\/div>/i.exec(page);
+  if (!block) return undefined;
+  const spans = [...block[1].matchAll(/<span\b([^>]*)>([\s\S]*?)<\/span>/gi)];
+  const actual = spans.find(([, attributes]) => hasClass(`<x ${attributes}>`, "us-price-actual"));
+  return actual ? parsePrice(textOf(actual[2])) : undefined;
+};
+
 const stockOf = (offer, pageUrl) => {
   const raw = typeof offer.availability === "string" ? offer.availability.trim() : "";
   if (!raw) throw new ParseError("product page without a stock status", pageUrl);
@@ -235,13 +245,14 @@ const parseProduct = (html, pageUrl) => {
   }
 
   const model = cleanText(String(product.sku ?? product.model ?? ""));
+  const regular = regularPrice(page);
   return {
     externalId,
     url,
     name,
     brand: brandOf(product),
     model: model || null,
-    price: priceOf(offer, pageUrl),
+    price: regular === undefined ? priceOf(offer, pageUrl) : regular,
     inStock: stockOf(offer, pageUrl),
     options: [],
     images: productImages(page, product, url),

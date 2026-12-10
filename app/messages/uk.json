@@ -141,10 +141,11 @@
   },
   "Hookah": {
     "Metadata": {
-      "title": "Кальяни: купити кальян з доставкою | Hookah Store",
+      "title": "Купити кальян в Україні — доставка | Hookah Store",
       "description": "Кальяни з доставкою Новою поштою по Україні: купуйте шахти Hornet, YAHYA, Karma, AROMA і GRAMM або моделі з нержавіючої сталі.",
-      "titleWithPrice": "Купити кальян від {price} грн - з доставкою | Hookah Store",
-      "descriptionWithPrice": "Кальяни від {price} грн із доставкою Новою поштою по Україні: купуйте шахти Hornet, Karma, AROMA і GRAMM або моделі з нержавіючої сталі."
+      "titleWithPrice": "Купити кальян в Україні — ціни від {price} грн, доставка | Hookah Store",
+      "descriptionWithPrice": "Кальяни від {price} грн із доставкою Новою поштою по Україні: купуйте шахти Hornet, Karma, AROMA і GRAMM або моделі з нержавіючої сталі.",
+      "descriptionWithRange": "Кальяни від {min} до {max} грн із доставкою Новою поштою по Україні: купуйте шахти Hornet, YAHYA, Karma, AROMA і GRAMM або моделі з нержавіючої сталі."
     },
     "Product": {
       "Metadata": {

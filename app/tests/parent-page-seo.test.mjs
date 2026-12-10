@@ -53,6 +53,8 @@ const priceAnswer = (price) => async () => ({
   data: {
     cheapest: { data: [{ attributes: { price, discount: 0 } }] },
     discounted: { data: [] },
+    priciest: { data: [{ attributes: { price: price * 100, discount: 0 } }] },
+    priciestDiscounted: { data: [] },
     brands: {
       data: [{ attributes: { name: "Swipe", logo: { data: null } } }]
     }
@@ -124,9 +126,9 @@ for (const locale of LOCALES) {
     }
     assert.equal(
       seen.hookah.title,
-      `${{ uk: "Купити кальян від 599 грн - з доставкою", ru: "Купить кальян от 599 грн - с доставкой" }[locale]}${SUFFIX}`
+      `${{ uk: "Купити кальян в Україні — ціни від 599 грн, доставка", ru: "Купить кальян в Украине — цены от 599 грн, доставка" }[locale]}${SUFFIX}`
     );
-    assert.match(seen.hookah.description, /599 грн/);
+    assert.match(seen.hookah.description, / 599 до 59900 грн /);
     assert.ok(seen.tobacco.title.length <= 62, seen.tobacco.title);
     assert.match(seen.tobacco.title, /120 грн/);
     assert.match(

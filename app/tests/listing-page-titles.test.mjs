@@ -91,13 +91,17 @@ for (const [route, params] of [
         third.title,
         new RegExp(` ${SUFFIX[locale]} \\| Hookah Store$`)
       );
-      assert.equal(
-        third.title,
-        first.title.replace(
-          " | Hookah Store",
-          ` ${SUFFIX[locale]} | Hookah Store`
-        )
+      const fullTitle = first.title.replace(
+        " | Hookah Store",
+        ` ${SUFFIX[locale]} | Hookah Store`
       );
+      if (fullTitle.length <= 65) {
+        assert.equal(third.title, fullTitle);
+      } else {
+        assert.ok(third.title.length <= 65);
+        assert.ok(third.title.endsWith(`… ${SUFFIX[locale]} | Hookah Store`));
+        assert.ok(first.title.startsWith(third.title.split("…")[0]));
+      }
       const fullDescription = `${first.description} ${SUFFIX[locale]}`;
       if (fullDescription.length <= 160) {
         assert.equal(third.description, fullDescription);

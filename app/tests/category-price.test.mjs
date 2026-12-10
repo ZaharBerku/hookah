@@ -34,13 +34,33 @@ test("the price hook is the lowest in-stock price after discounts", async () => 
     }
   }));
   assert.equal(await getCategoryMinPrice("tobacco"), 400);
-  const { filters, discountedFilters } = calls[0].variables;
+  const { filters, discountedFilters, undiscountedFilters } =
+    calls[0].variables;
   assert.deepEqual(filters, {
     category: { name: { eq: "tobacco" } },
     numberOf: { gt: 0 },
     price: { gt: 0 }
   });
   assert.deepEqual(discountedFilters, { ...filters, discount: { gte: 1 } });
+  assert.deepEqual(undiscountedFilters, {
+    ...filters,
+    or: [{ discount: { null: true } }, { discount: { lt: 1 } }]
+  });
+});
+
+test("the price range tops out at the highest in-stock price after discounts", async () => {
+  const { getCategoryPriceRange } = setUp(async () => ({
+    data: {
+      cheapest: { data: [priced(450)] },
+      discounted: { data: [priced(500, "20")] },
+      priciest: { data: [priced(9000)] },
+      priciestDiscounted: { data: [priced(20000, 50), priced(12000, "10")] }
+    }
+  }));
+  assert.deepEqual(await getCategoryPriceRange("hookah"), {
+    min: 400,
+    max: 10800
+  });
 });
 
 test("the hookah category quotes hookahs, not shafts", async () => {
@@ -48,11 +68,14 @@ test("the hookah category quotes hookahs, not shafts", async () => {
     data: { cheapest: { data: [priced(3200)] }, discounted: { data: [] } }
   }));
   assert.equal(await getCategoryMinPrice("hookah"), 3200);
-  const excluded = calls[0].variables.filters.not.or;
-  assert.deepEqual(excluded.slice(0, 2), [
-    { name: { startsWith: "Шахта" } },
-    { name: { startsWith: "шахта" } }
-  ]);
+  const { filters, discountedFilters, undiscountedFilters } =
+    calls[0].variables;
+  for (const variables of [filters, discountedFilters, undiscountedFilters]) {
+    assert.deepEqual(variables.not.or.slice(0, 2), [
+      { name: { startsWith: "Шахта" } },
+      { name: { startsWith: "шахта" } }
+    ]);
+  }
 });
 
 test("no data or a failure gives no price", async () => {
@@ -125,4 +148,111 @@ test("without a price the original texts stay", async () => {
     title: t("title"),
     description: t("description")
   });
+});
+
+const hookahText = async (locale, data) => {
+  const { categoryMetadataText } = setUp(async () => ({ data }));
+  const t = createTranslator({
+    locale,
+    messages: messages(locale),
+    namespace: "Hookah.Metadata"
+  });
+  return {
+    t,
+    text: await categoryMetadataText("hookah", t, { withRange: true })
+  };
+};
+
+const rangeData = (min, max) => ({
+  cheapest: { data: [priced(min)] },
+  discounted: { data: [] },
+  priciest: { data: [priced(max)] },
+  priciestDiscounted: { data: [] }
+});
+
+for (const [locale, from, to, delivery] of [
+  ["uk", "від", "до", "Новою поштою"],
+  ["ru", "от", "до", "Новой почтой"]
+]) {
+  test(`${locale} hookah description quotes the price range`, async () => {
+    const { t, text } = await hookahText(locale, rangeData(3200, 48500));
+    assert.equal(text.title, t("titleWithPrice", { price: "3200" }));
+    assert.match(text.title, new RegExp(` ${from} 3200 грн, `));
+    assert.match(
+      text.description,
+      new RegExp(` ${from} 3200 ${to} 48500 грн `)
+    );
+    assert.ok(text.description.includes(delivery));
+    for (const brand of ["Hornet", "YAHYA", "Karma", "AROMA", "GRAMM"]) {
+      assert.ok(text.description.includes(brand), brand);
+    }
+  });
+
+  test(`${locale} hookah description stays within 160 characters`, async () => {
+    for (const [min, max] of [
+      [100, 999999],
+      [99999, 999999],
+      [999998, 999999]
+    ]) {
+      const { text } = await hookahText(locale, rangeData(min, max));
+      assert.ok(
+        text.description.length <= 160,
+        `${text.description.length}: ${text.description}`
+      );
+    }
+  });
+
+  test(`${locale} hookah description falls back to the lowest price alone`, async () => {
+    const noMax = await hookahText(locale, {
+      cheapest: { data: [priced(3200)] },
+      discounted: { data: [] },
+      priciest: { data: [] },
+      priciestDiscounted: { data: [] }
+    });
+    const sameMax = await hookahText(locale, rangeData(3200, 3200.5));
+    const missingRead = await hookahText(locale, {
+      cheapest: { data: [priced(3200)] },
+      discounted: { data: [] }
+    });
+    for (const { t, text } of [noMax, sameMax, missingRead]) {
+      assert.deepEqual(text, {
+        title: t("titleWithPrice", { price: "3200" }),
+        description: t("descriptionWithPrice", { price: "3200" })
+      });
+    }
+  });
+}
+
+test("other categories keep the lowest-price description", async () => {
+  const { categoryMetadataText } = setUp(async () => ({
+    data: rangeData(250, 5000)
+  }));
+  for (const locale of ["uk", "ru"]) {
+    for (const namespace of ["Tobacco", "Coal", "Accessory", "Bong"]) {
+      const t = createTranslator({
+        locale,
+        messages: messages(locale),
+        namespace: `${namespace}.Metadata`
+      });
+      assert.deepEqual(
+        await categoryMetadataText(namespace.toLowerCase(), t),
+        {
+          title: t("titleWithPrice", { price: "250" }),
+          description: t("descriptionWithPrice", { price: "250" })
+        },
+        `${locale} ${namespace}`
+      );
+    }
+  }
+});
+
+test("the hookah page asks for the price range", () => {
+  const page = readFileSync(
+    resolve(src, "app/[locale]/hookah/page.tsx"),
+    "utf8"
+  );
+  assert.match(
+    page,
+    /categoryMetadataText\(Category\.HOOKAH, t, \{ withRange: true \}\)/
+  );
 });

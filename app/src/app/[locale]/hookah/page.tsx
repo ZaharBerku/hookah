@@ -113,7 +113,7 @@ export async function generateMetadata({
   const { title, description } = await listPageText(
     locale,
     searchParams,
-    await categoryMetadataText(Category.HOOKAH, t)
+    await categoryMetadataText(Category.HOOKAH, t, { withRange: true })
   );
   return {
     title,

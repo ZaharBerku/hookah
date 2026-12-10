@@ -15,11 +15,19 @@ const effectivePrice = ({ attributes }: PricedProduct) => {
   return calculeteAmountWithDiscount(price, Number(attributes?.discount) || 0);
 };
 
+type PriceRange = { min: number; max: number | null };
+
+const pricesOf = (...lists: (PricedProduct[] | undefined)[]) =>
+  lists
+    .flatMap((list) => list ?? [])
+    .map(effectivePrice)
+    .filter((price): price is number => price !== undefined);
+
 // Awaited without a deadline: on Vercel a request abandoned by a timeout race
 // may never finish writing the data cache, so the price would never appear.
-export const getCategoryMinPrice = async (
+export const getCategoryPriceRange = async (
   category: string
-): Promise<number | null> => {
+): Promise<PriceRange | null> => {
   const split = listSplit(category);
   const filters = {
     category: { name: { eq: category } },
@@ -32,34 +40,53 @@ export const getCategoryMinPrice = async (
       query: GET_CATEGORY_MIN_PRICE_QUERY,
       variables: {
         filters,
-        discountedFilters: { ...filters, discount: { gte: 1 } }
+        discountedFilters: { ...filters, discount: { gte: 1 } },
+        undiscountedFilters: {
+          ...filters,
+          or: [{ discount: { null: true } }, { discount: { lt: 1 } }]
+        }
       },
       pageTags: [LISTS_PAGE_TAG]
     });
-    const prices = [
-      ...(result?.data?.cheapest?.data ?? []),
-      ...(result?.data?.discounted?.data ?? [])
-    ]
-      .map(effectivePrice)
-      .filter((price): price is number => price !== undefined);
-    return prices.length ? Math.min(...prices) : null;
+    const data = result?.data;
+    const lowest = pricesOf(data?.cheapest?.data, data?.discounted?.data);
+    if (!lowest.length) return null;
+    const highest = pricesOf(
+      data?.priciest?.data,
+      data?.priciestDiscounted?.data
+    );
+    return {
+      min: Math.min(...lowest),
+      max: highest.length ? Math.max(...highest) : null
+    };
   } catch {
     markCatalogDegraded();
     return null;
   }
 };
 
+export const getCategoryMinPrice = async (
+  category: string
+): Promise<number | null> =>
+  (await getCategoryPriceRange(category))?.min ?? null;
+
 export const categoryMetadataText = async (
   category: string,
-  t: (key: string, values?: Record<string, string>) => string
+  t: (key: string, values?: Record<string, string>) => string,
+  { withRange = false }: { withRange?: boolean } = {}
 ) => {
-  const price = await getCategoryMinPrice(category);
-  if (price === null) {
+  const range = await getCategoryPriceRange(category);
+  if (range === null) {
     return { title: t("title"), description: t("description") };
   }
-  const values = { price: String(Math.floor(price)) };
+  const min = Math.floor(range.min);
+  const max = range.max === null ? null : Math.floor(range.max);
+  const values = { price: String(min) };
   return {
     title: t("titleWithPrice", values),
-    description: t("descriptionWithPrice", values)
+    description:
+      withRange && max !== null && max > min
+        ? t("descriptionWithRange", { min: String(min), max: String(max) })
+        : t("descriptionWithPrice", values)
   };
 };

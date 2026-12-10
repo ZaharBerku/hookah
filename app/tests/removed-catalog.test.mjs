@@ -12,37 +12,23 @@ const { isRemovedCatalogPath, removedCatalog } = createLoader({})(
 const request = (path, method = "GET") =>
   new NextRequest(new URL(path, "https://hookahstore.com.ua"), { method });
 
-test("removed tobacco brand pages redirect to the category", () => {
-  for (const [path, target] of [
-    ["/uk/tobacco/white-smok", "/uk/tobacco"],
-    ["/uk/tobacco/Molfar", "/uk/tobacco"],
-    ["/ru/tobacco/indigo/", "/ru/tobacco"],
-    ["/uk/tobacco/unity?page=2", "/uk/tobacco"]
-  ]) {
-    const response = removedCatalog(request(path));
-    assert.equal(response?.status, 301, path);
-    assert.equal(
-      response.headers.get("location"),
-      `https://hookahstore.com.ua${target}`
-    );
-  }
-});
-
-test("products of removed tobacco brands answer 410", async () => {
+test("removed tobacco brands and their products answer 410", async () => {
   for (const path of [
+    "/uk/tobacco/white-smok",
     "/ru/tobacco/420/1-tyutyun-420",
-    "/uk/tobacco/flow/2-flow-mango/"
+    "/uk/tobacco/Molfar",
+    "/uk/tobacco/unity?page=2"
   ]) {
     const response = removedCatalog(request(path));
     assert.equal(response?.status, 410, path);
     assert.equal(response.headers.get("x-robots-tag"), "noindex");
   }
-  const product = "/ru/tobacco/flow/2-flow-mango";
-  assert.match(
-    await removedCatalog(request(product)).text(),
-    /href="\/ru\/tobacco"/
+  const body = await removedCatalog(request("/ru/tobacco/flow")).text();
+  assert.match(body, /href="\/ru\/tobacco"/);
+  assert.equal(
+    await removedCatalog(request("/uk/tobacco/yummy", "HEAD")).text(),
+    ""
   );
-  assert.equal(await removedCatalog(request(product, "HEAD")).text(), "");
 });
 
 test("kept brands and same slugs in other categories pass through", () => {

@@ -26,11 +26,13 @@ const pricesOf = (...lists: (PricedProduct[] | undefined)[]) =>
 // Awaited without a deadline: on Vercel a request abandoned by a timeout race
 // may never finish writing the data cache, so the price would never appear.
 export const getCategoryPriceRange = async (
-  category: string
+  category: string,
+  brandSlug?: string
 ): Promise<PriceRange | null> => {
   const split = listSplit(category);
   const filters = {
     category: { name: { eq: category } },
+    ...(brandSlug ? { brand: { slug: { eq: brandSlug } } } : {}),
     numberOf: { gt: 0 },
     price: { gt: 0 },
     ...(split ? { not: split } : {})
@@ -66,9 +68,10 @@ export const getCategoryPriceRange = async (
 };
 
 export const getCategoryMinPrice = async (
-  category: string
+  category: string,
+  brandSlug?: string
 ): Promise<number | null> =>
-  (await getCategoryPriceRange(category))?.min ?? null;
+  (await getCategoryPriceRange(category, brandSlug))?.min ?? null;
 
 export const categoryMetadataText = async (
   category: string,

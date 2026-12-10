@@ -78,6 +78,29 @@ test("the hookah category quotes hookahs, not shafts", async () => {
   }
 });
 
+test("a brand price reads the same in-stock hookahs narrowed to the brand", async () => {
+  const { getCategoryMinPrice, calls } = setUp(async () => ({
+    data: {
+      cheapest: { data: [priced(2900)] },
+      discounted: { data: [priced(3000, 10)] }
+    }
+  }));
+  assert.equal(await getCategoryMinPrice("hookah", "yahya"), 2700);
+  await getCategoryMinPrice("hookah");
+  const [brand, category] = calls.map(({ variables }) => variables);
+  assert.deepEqual(brand.filters, {
+    ...category.filters,
+    brand: { slug: { eq: "yahya" } }
+  });
+  assert.deepEqual(brand.discountedFilters, {
+    ...brand.filters,
+    discount: { gte: 1 }
+  });
+  assert.equal("brand" in category.filters, false);
+  assert.deepEqual(calls[0].pageTags, calls[1].pageTags);
+  assert.equal(calls[0].query, calls[1].query);
+});
+
 test("no data or a failure gives no price", async () => {
   const empty = setUp(async () => ({
     data: { cheapest: { data: [] }, discounted: { data: [priced(0)] } }

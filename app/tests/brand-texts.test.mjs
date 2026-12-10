@@ -68,19 +68,24 @@ const load = (file, mocks = {}) => {
 };
 
 const SectionFAQ = () => null;
+const BrandPage = () => null;
 const brandQuery = (name, slug) => async () => ({
   loading: false,
   data: { brands: { data: [{ attributes: { name, slug, logo: null } }] } }
 });
 
-const loadHookahBrandPage = (name, slug, server) =>
+const loadHookahBrandPage = (
+  name,
+  slug,
+  { server, price = null, priceReads = [], overrides = {} } = {}
+) =>
   load("app/[locale]/hookah/[brand]/page.tsx", {
     "next-intl/server": intl,
     "@/componets/molecules/Head": { Head: () => null },
     "@/componets/molecules/Breadcrumb": { Breadcrumb: () => null },
     "@/componets/organisms/SectionFAQ": { SectionFAQ },
     "@/componets/organisms/SiblingBrands": { SiblingBrands: () => null },
-    "@/componets/pages/BrandPage": { BrandPage: () => null },
+    "@/componets/pages/BrandPage": { BrandPage },
     "@/query/brand": { GET_BRAND_BY_SLUG_QUERY: {} },
     "@/lib/listPageText": { listPageText: async (_l, _s, texts) => texts },
     "@/lib/listingRobots": { getListingRobots: async () => undefined },
@@ -95,7 +100,14 @@ const loadHookahBrandPage = (name, slug, server) =>
     "@/utils/helpers": { getLocale: ({ locale }) => locale },
     "@/utils/helpers/replaceS3WithCDN": { replaceS3WithCDN: (url) => url },
     "@/utils/seo/alternates": { buildAlternates: () => ({}) },
-    "@/utils/types": { Category: { HOOKAH: "hookah" } }
+    "@/utils/types": { Category: { HOOKAH: "hookah" } },
+    "@/lib/categoryPrice": {
+      getCategoryMinPrice: async (...args) => {
+        priceReads.push(args);
+        return price;
+      }
+    },
+    ...overrides
   });
 
 const loadAccessoryBrandPage = (name, slug) =>
@@ -147,23 +159,146 @@ test("pickBrandTexts reads a brand's title and FAQ and returns null without them
   );
 });
 
-test("a hookah brand without written texts renders with a fallback title and no FAQ", async () => {
-  const page = loadHookahBrandPage("New Brand", "new-brand");
+const labelOf = (node) => {
+  if (node === null || typeof node !== "object") return undefined;
+  if (node.type === BrandPage) return node.props.label;
+  for (const child of [node.props?.children].flat()) {
+    const label = labelOf(child);
+    if (label !== undefined) return label;
+  }
+  return undefined;
+};
+
+const hookahDescription = (locale, slug, name) =>
+  messages[locale].Hookah.Brands[slug]?.Metadata?.description ??
+  messages[locale].Hookah.Brands.description.replace("{brand}", name);
+
+const HOOKAH_BRAND = {
+  uk: {
+    heading: (brand) => `Кальяни ${brand}`,
+    title: (brand) => `Кальяни ${brand} — купити | Hookah Store`,
+    priced: (brand, price) =>
+      `Кальяни ${brand} — купити, ціни від ${price} грн | Hookah Store`
+  },
+  ru: {
+    heading: (brand) => `Кальяны ${brand}`,
+    title: (brand) => `Кальяны ${brand} — купить | Hookah Store`,
+    priced: (brand, price) =>
+      `Кальяны ${brand} — купить, цены от ${price} грн | Hookah Store`
+  }
+};
+
+test("a hookah brand without written texts or an in-stock price gets the plain template title and no FAQ", async () => {
+  const priceReads = [];
+  const page = loadHookahBrandPage("New Brand", "new-brand", { priceReads });
   for (const locale of ["uk", "ru"]) {
     const params = { locale, brand: "new-brand" };
     const tree = await page.default({ params, searchParams: {} });
     assert.equal(rendersFaq(tree), false);
+    assert.equal(labelOf(tree), HOOKAH_BRAND[locale].heading("New Brand"));
     const metadata = await page.generateMetadata({ params, searchParams: {} });
+    assert.equal(metadata.title, HOOKAH_BRAND[locale].title("New Brand"));
+    assert.equal(metadata.openGraph.title, metadata.title);
     assert.equal(
-      metadata.title,
-      messages[locale].BrandFallback.title.replace("{name}", "New Brand")
+      metadata.description,
+      hookahDescription(locale, "new-brand", "New Brand")
     );
-    assert.doesNotMatch(metadata.title, /Hookah\.Brands/);
+  }
+  assert.deepEqual(priceReads, [
+    ["hookah", "new-brand"],
+    ["hookah", "new-brand"]
+  ]);
+});
+
+test("a hookah brand title quotes the lowest in-stock price in whole hryvnias", async () => {
+  for (const [name, slug, price, quoted] of [
+    ["YAHYA", "yahya", 2900, "2900"],
+    ["Karma", "karma", 4150.6, "4150"]
+  ]) {
+    const page = loadHookahBrandPage(name, slug, { price });
+    for (const locale of ["uk", "ru"]) {
+      const params = { locale, brand: slug };
+      const metadata = await page.generateMetadata({
+        params,
+        searchParams: {}
+      });
+      assert.equal(metadata.title, HOOKAH_BRAND[locale].priced(name, quoted));
+      assert.equal(metadata.description, hookahDescription(locale, slug, name));
+      const tree = await page.default({ params, searchParams: {} });
+      assert.equal(labelOf(tree), HOOKAH_BRAND[locale].heading(name));
+    }
+  }
+});
+
+test("a written heading does not replace the hookah brand H1", async (t) => {
+  const originals = ["uk", "ru"].map(
+    (locale) => messages[locale].Hookah.Brands.aroma.heading
+  );
+  t.after(() =>
+    ["uk", "ru"].forEach((locale, index) => {
+      if (originals[index] === undefined)
+        delete messages[locale].Hookah.Brands.aroma.heading;
+      else messages[locale].Hookah.Brands.aroma.heading = originals[index];
+    })
+  );
+  const page = loadHookahBrandPage("AROMA", "aroma", { price: 3100 });
+  for (const locale of ["uk", "ru"]) {
+    messages[locale].Hookah.Brands.aroma.heading = "Written heading";
+    const tree = await page.default({
+      params: { locale, brand: "aroma" },
+      searchParams: {}
+    });
+    assert.equal(labelOf(tree), HOOKAH_BRAND[locale].heading("AROMA"));
+  }
+});
+
+test("page 2 of a hookah brand keeps the template title with the page suffix", async () => {
+  const productList = {
+    canonicalListPage: (searchParams) => Number(searchParams?.page ?? 1),
+    getInitialProductList: async () => ({ products: [] })
+  };
+  const overrides = {
+    "@/lib/listPageText": load("lib/listPageText.ts", {
+      "next-intl/server": intl,
+      "@/lib/productList": productList,
+      "@/utils/seo/alternates": { buildAlternates: () => ({}) }
+    }),
+    "@/lib/productList": productList
+  };
+  const priced = loadHookahBrandPage("Karma", "karma", {
+    price: 900,
+    overrides
+  });
+  const unpriced = loadHookahBrandPage("Karma", "karma", { overrides });
+  for (const [locale, suffix] of [
+    ["uk", "— стор. 2"],
+    ["ru", "— стр. 2"]
+  ]) {
+    const request = {
+      params: { locale, brand: "karma" },
+      searchParams: { page: "2" }
+    };
+    assert.equal(
+      (await priced.generateMetadata(request)).title,
+      HOOKAH_BRAND[locale]
+        .priced("Karma", "900")
+        .replace(" | Hookah Store", ` ${suffix} | Hookah Store`)
+    );
+    assert.equal(
+      (await unpriced.generateMetadata(request)).title,
+      HOOKAH_BRAND[locale]
+        .title("Karma")
+        .replace(" | Hookah Store", ` ${suffix} | Hookah Store`)
+    );
   }
 });
 
 test("the hookah page for the store's own brand is named unbranded and kept out of the index", async () => {
-  const page = loadHookahBrandPage("Hookah Store", "hookah-store");
+  const priceReads = [];
+  const page = loadHookahBrandPage("Hookah Store", "hookah-store", {
+    price: 500,
+    priceReads
+  });
   for (const locale of ["uk", "ru"]) {
     const params = { locale, brand: "hookah-store" };
     const tree = await page.default({ params, searchParams: {} });
@@ -177,10 +312,11 @@ test("the hookah page for the store's own brand is named unbranded and kept out 
     );
     assert.deepEqual(metadata.robots, { index: false, follow: true });
   }
+  assert.deepEqual(priceReads, []);
 });
 
-test("the Aroma brand page uses its own title and FAQ", async () => {
-  const page = loadHookahBrandPage("AROMA", "aroma");
+test("the Aroma brand page keeps its written FAQ under the template title", async () => {
+  const page = loadHookahBrandPage("AROMA", "aroma", { price: 3100 });
   for (const locale of ["uk", "ru"]) {
     const params = { locale, brand: "aroma" };
     assert.equal(
@@ -188,9 +324,14 @@ test("the Aroma brand page uses its own title and FAQ", async () => {
       true
     );
     const metadata = await page.generateMetadata({ params, searchParams: {} });
-    assert.equal(
+    assert.equal(metadata.title, HOOKAH_BRAND[locale].priced("AROMA", "3100"));
+    assert.notEqual(
       metadata.title,
       messages[locale].Hookah.Brands.aroma.Metadata.title
+    );
+    assert.equal(
+      metadata.description,
+      hookahDescription(locale, "aroma", "AROMA")
     );
   }
 });
@@ -388,8 +529,10 @@ test("a brand page and its metadata read the brand under one cache key in either
     return brandQuery("AROMA", "aroma")();
   };
   const page = loadHookahBrandPage("AROMA", "aroma", {
-    cachedQuery: record("cachedQuery"),
-    getCachedQuery: record("getCachedQuery")
+    server: {
+      cachedQuery: record("cachedQuery"),
+      getCachedQuery: record("getCachedQuery")
+    }
   });
   for (const locale of ["uk", "ru"]) {
     const params = { locale, brand: "aroma" };

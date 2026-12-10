@@ -145,7 +145,10 @@
       "description": "Кальяны с доставкой Новой почтой по Украине: покупайте шахты Hornet, YAHYA, Karma, AROMA и GRAMM или модели из нержавеющей стали.",
       "titleWithPrice": "Купить кальян в Украине — цены от {price} грн, доставка | Hookah Store",
       "descriptionWithPrice": "Кальяны от {price} грн с доставкой Новой почтой по Украине: покупайте шахты Hornet, Karma, AROMA и GRAMM или модели из нержавеющей стали.",
-      "descriptionWithRange": "Кальяны от {min} до {max} грн с доставкой Новой почтой по Украине: покупайте шахты Hornet, YAHYA, Karma, AROMA и GRAMM или модели из нержавеющей стали."
+      "descriptionWithRange": "Кальяны от {min} до {max} грн с доставкой Новой почтой по Украине: покупайте шахты Hornet, YAHYA, Karma, AROMA и GRAMM или модели из нержавеющей стали.",
+      "brandTitle": "Кальяны {brand} — купить | Hookah Store",
+      "brandTitleWithPrice": "Кальяны {brand} — купить, цены от {price} грн | Hookah Store",
+      "brandHeading": "Кальяны {brand}"
     },
     "Product": {
       "Metadata": {

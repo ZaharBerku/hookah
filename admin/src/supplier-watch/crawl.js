@@ -7,6 +7,7 @@ const { findBannedCategory, ineligibilityReasons, toList } = require("./rules");
 const { ownStockProducts, productsByItem } = require("./links");
 
 const GONE_AFTER_MISSES = 2;
+const GONE_PAGE_STATUSES = new Set([404, 410]);
 const MIN_LISTING_SHARE = 0.5;
 const SHRINK_RUNS_BEFORE_ACCEPT = 2;
 const MAX_LISTING_PAGES = 500;
@@ -162,6 +163,27 @@ const walkListing = async (ctx, rawUrl) => {
   return { cards: [...cards.values()], brands: [...brands.values()], pages };
 };
 
+// A product-page watch lists its one product. A gone page lists nothing, so the item is missed as usual,
+// unless no item was ever recorded at that URL: then the URL is more likely a typo and the watch fails.
+const readProductWatch = async (ctx, run) => {
+  const rawUrl = run.watch.listingUrl;
+  let url;
+  try {
+    url = ctx.adapter.normalizeUrl(rawUrl);
+  } catch (error) {
+    throw new WatchFailure("invalid-listing-url", error.message, { url: withoutCredentials(rawUrl) });
+  }
+  try {
+    const page = await loadProductPage(ctx, url, []);
+    const card = { externalId: page.externalId, url, name: page.name, price: page.price, inStock: page.inStock, page };
+    return { cards: [card], brands: [], pages: 0 };
+  } catch (error) {
+    const known = ctx.byUrl.has(url);
+    if (known && GONE_PAGE_STATUSES.has(error.status)) return { cards: [], brands: [], pages: 0 };
+    throw new WatchFailure("product-page-error", error.message, { url, status: error.status ?? null });
+  }
+};
+
 const index = (ctx, item) => {
   if (item.externalId) ctx.byExternalId.set(item.externalId, item);
   if (item.url) ctx.byUrl.set(item.url, item);
@@ -290,12 +312,13 @@ const checkShrink = (ctx, run, listed) => {
 
 const walkWatch = async (ctx, run) => {
   try {
-    const listing = await walkListing(ctx, run.watch.listingUrl);
+    const productPage = ctx.adapter.productPageWatches === true;
+    const listing = productPage ? await readProductWatch(ctx, run) : await walkListing(ctx, run.watch.listingUrl);
     run.cards = listing.cards;
     run.brands = listing.brands;
     run.counts.listed = listing.cards.length;
     run.counts.listingPages = listing.pages;
-    checkShrink(ctx, run, listing.cards.length);
+    if (!productPage) checkShrink(ctx, run, listing.cards.length);
   } catch (error) {
     failRun(run, error);
   }
@@ -414,9 +437,10 @@ const observeCard = async (ctx, run, card) => {
   let item = (card.externalId && ctx.byExternalId.get(String(card.externalId))) || ctx.byUrl.get(card.url) || null;
   if (item && ctx.obsByItemId.has(item.id)) return addLister(ctx, ctx.obsByItemId.get(item.id), run, card.url);
 
-  let page = null;
+  let page = card.page ?? null;
   let pageError = null;
-  if (!item || needsProductPage(ctx, item, card)) {
+  if (page) run.counts.productPages += 1;
+  else if (!item || needsProductPage(ctx, item, card)) {
     run.counts.productPages += 1;
     try {
       page = await loadProductPage(ctx, card.url, run.brands);
@@ -706,11 +730,11 @@ const recordMiss = async (ctx, run, item) => {
   run.goneItems.push(summarize(ctx, item, previousState));
 };
 
-const recordMisses = async (ctx) => {
+const recordMisses = async (ctx, { okRunsOnly = false } = {}) => {
   for (const item of ctx.items) {
     if (ctx.seen.has(item.id) || ctx.listedGone.has(item.id) || !ctx.enabledWatchIds.has(item.watchId)) continue;
     const run = ctx.runsByWatchId.get(item.watchId);
-    if (!run) continue;
+    if (!run || (okRunsOnly && run.status !== "ok")) continue;
     try {
       if (item.state === "gone") {
         if (item.lastPageError !== null) await clearPageError(ctx, item);
@@ -790,21 +814,25 @@ const runCrawl = async (options) => {
   const { supplier, runAt, now, watches, partialRun } = options;
   const runs = watches.map(newRun);
   let reason = null;
+  let productPages = false;
   let ctx = null;
   try {
-    const delayMs = Number.isInteger(supplier.requestDelayMs) ? { delayMs: supplier.requestDelayMs } : {};
-    ctx = await createCrawlContext({
-      ...options,
-      fetchText: options.fetchText ?? createHttpClient(delayMs).fetchText,
-      adapter: options.adapter ?? getAdapter(supplier.adapter),
-    });
+    const adapter = options.adapter ?? getAdapter(supplier.adapter);
+    productPages = adapter.productPageWatches === true;
+    const http = {
+      ...(Number.isInteger(supplier.requestDelayMs) ? { delayMs: supplier.requestDelayMs } : {}),
+      ...(Number.isInteger(adapter.requestTimeoutMs) ? { timeoutMs: adapter.requestTimeoutMs } : {}),
+    };
+    ctx = await createCrawlContext({ ...options, fetchText: options.fetchText ?? createHttpClient(http).fetchText, adapter });
     for (const run of runs) ctx.runsByWatchId.set(run.watch.id, run);
     for (const run of runs) await walkWatch(ctx, run);
-    await walkBannedListings(ctx, runs);
+    if (!productPages) await walkBannedListings(ctx, runs);
     for (const run of runs) if (run.status === "ok") await observeWatch(ctx, run);
     await writeObservations(ctx);
     await markSeen(ctx);
-    if (!partialRun && runs.every((run) => run.status === "ok")) await recordMisses(ctx);
+    // Each product-page watch owns its one item, so a failed watch holds back only its own misses.
+    if (productPages) await recordMisses(ctx, { okRunsOnly: true });
+    else if (!partialRun && runs.every((run) => run.status === "ok")) await recordMisses(ctx);
     await storeListedCounts(ctx, runs);
   } catch (error) {
     reason = { code: "unexpected-error", ...errorDetails(error) };
@@ -816,7 +844,7 @@ const runCrawl = async (options) => {
     status: reason ? "failed" : runStatus(runs),
     reason,
     partialRun,
-    missesCounted: !reason && !partialRun && runs.every((run) => run.status === "ok"),
+    missesCounted: !reason && (productPages || (!partialRun && runs.every((run) => run.status === "ok"))),
     bannedListings: ctx?.bannedListings ?? [],
     watches: runs.map(publicRun),
   };

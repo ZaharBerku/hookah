@@ -825,7 +825,7 @@ describe("supplier watch item and brand commands on Strapi", { skip: SKIP_REASON
   test("/ignore explains an unsupported site, an unknown item and a missing URL", async () => {
     assert.equal(
       await send("/ignore https://example.com/product/1"),
-      "Це не посилання на товар постачальника: https://example.com/product/1. Підтримуються сайти: opt.kalyanchik.ua, stormhookah.com.ua."
+      "Це не посилання на товар постачальника: https://example.com/product/1. Підтримуються сайти: opt.kalyanchik.ua, stormhookah.com.ua, kalyanchik.ua."
     );
     assert.equal(await send(`/ignore ${KALYANCHIK}999999_nothing/`), `Не знайшов товар з таким посиланням: ${KALYANCHIK}999999_nothing/.`);
     assert.equal(await send(`/ignore ${STORM}ru/no-such-item?x=1`), `Не знайшов товар з таким посиланням: ${STORM}ru/no-such-item?x=1.`);

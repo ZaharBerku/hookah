@@ -401,3 +401,32 @@ To add it in the admin: create a `supplier` with name `Storm Hookah`, `baseUrl`
 `supplier-watch` for it with `listingUrl` `https://www.stormhookah.com.ua/kaliany-uk` (about 15 pages; it also
 holds a few mouthpieces, mats and shafts, which arrive as supplier items too) or a brand inside it such as `https://www.stormhookah.com.ua/kaliany-uk/kaliany-storm-uk`. Then
 follow "First run" above.
+
+### Kalyanchik retail adapter
+
+`adapter: kalyanchik-retail` reads single product pages of the retail site https://kalyanchik.ua, for the
+few products the wholesale site does not list. The retail site answers in 15–25 seconds a page and
+Cloudflare blocks part of the requests, so its categories are not walked.
+
+- Watches: every `supplier-watch` of this supplier has a product page as its `listingUrl`, one product per
+  watch. The run reads that page only: there is no listing, no shrink check and no banned sub-category walk.
+  Requests time out after 60 seconds instead of 20; a timeout or a 503 is retried twice, so one stuck page
+  can take about three minutes.
+- URLs: `www.` and `http` links become `https://kalyanchik.ua/uk/...`. The Russian version has no prefix
+  and the same slugs, so a URL without `/uk/` gets it; a page whose `<html lang>` is not `uk` is refused.
+- Product page: the id is the `product_id` field, the name the `one-card__title` heading, the brand comes
+  from the page's own `Product` microdata (related products nested in it are skipped), the model from the
+  `Модель:` field or the `sku`. The price is the regular one: the highest of the prices shown in the price
+  block (a discount shows the old price next to the new one) and the declared microdata and `product:price`
+  metas, in `UAH`. A price more than twice the lowest price of the block is a parse error, so an unrelated
+  sum in the block (a free delivery threshold) cannot become the price. Stock is `one-card__available` or `one-card__not-available`; neither is a parse error.
+  Colours (`Вид`) and images are read as on the wholesale site, so the adapter has colour options.
+- Failures: a Cloudflare challenge, a timeout or a server error fails the watch with `product-page-error`
+  and leaves its item, price and stock as they were. A page that answers 404 or 410 lists nothing, so its
+  item is missed and becomes gone after two runs. Each watch counts the misses of its own item, so a
+  blocked page of another watch does not hold them back. A 404 on a URL where no item was ever recorded
+  fails the watch instead, since the URL is more likely wrong, and the watch's old item is left alone.
+
+To add it in the admin: create a `supplier` with name `Kalyanchik retail`, `baseUrl`
+`https://kalyanchik.ua/`, `adapter: kalyanchik-retail`, `enabled: true` and `mode: report`; then one
+`supplier-watch` per product with the product's `/uk/` URL. Then follow "First run" above.

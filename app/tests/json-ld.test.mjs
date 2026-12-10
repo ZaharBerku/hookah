@@ -9,7 +9,7 @@ const React = appRequire("react");
 const { renderToStaticMarkup } = appRequire("react-dom/server");
 
 const load = createLoader({});
-const { JsonLd, serializeJsonLd, siteJsonLd } = load(
+const { JsonLd, serializeJsonLd, homeJsonLd } = load(
   resolve(src, "utils/seo/jsonLd.tsx")
 );
 const { Head } = load(resolve(src, "componets/molecules/Head/index.tsx"));
@@ -56,8 +56,8 @@ const layoutSource = readFileSync(
   "utf8"
 );
 
-test("every page carries the online store and the website", () => {
-  const [organization, website] = siteJsonLd({
+test("the home page builds the online store and the website", () => {
+  const [organization, website] = homeJsonLd({
     locale: "uk",
     description: "Опис"
   });
@@ -138,7 +138,7 @@ test("every page carries the online store and the website", () => {
     false
   );
   assert.match(
-    siteJsonLd({ locale: "ru", description: "d" })[0].hasMerchantReturnPolicy
+    homeJsonLd({ locale: "ru", description: "d" })[0].hasMerchantReturnPolicy
       .merchantReturnLink,
     /\/ru\/returns$/
   );
@@ -150,9 +150,10 @@ test("every page carries the online store and the website", () => {
     inLanguage: "uk"
   });
   assert.equal(
-    siteJsonLd({ locale: "ru", description: "d" })[1].url,
+    homeJsonLd({ locale: "ru", description: "d" })[1].url,
     "https://hookahstore.com.ua/ru"
   );
-  assert.match(layoutSource, /siteJsonLd\(/);
+  assert.doesNotMatch(layoutSource, /JsonLd/);
+  assert.match(homeSource, /homeJsonLd\(/);
   assert.doesNotMatch(homeSource, /"@type": "(Organization|OnlineStore)"/);
 });

@@ -10,6 +10,7 @@ import { getCachedQuery } from "@/lib/server";
 import { getLocale } from "@/utils/helpers";
 import { locales } from "@/utils/navigation";
 import { buildAlternates } from "@/utils/seo/alternates";
+import { JsonLd, homeJsonLd } from "@/utils/seo/jsonLd";
 
 export const dynamic = "force-static";
 export const revalidate = false;
@@ -49,9 +50,13 @@ export default async function HomePageSSG({
   await confirmCatalogRender();
   const tMain = await getTranslations({ locale, namespace: "Home.Main" });
   const faq = await withLandingCityFaq(locale, "hookah", tMain.raw("faq"));
+  const tMeta = await getTranslations({ locale, namespace: "Metadata" });
 
   return (
     <>
+      {homeJsonLd({ locale, description: tMeta("description") }).map((data) => (
+        <JsonLd key={data["@type"]} data={data} />
+      ))}
       <h1 className="sr-only">{t("heading")}</h1>
       <HomePage loading={loading} data={data} />
       <SectionFAQ nameTranslations={"Home.Main"} faq={faq} params={params} />

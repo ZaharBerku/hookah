@@ -133,7 +133,7 @@ test("article alternates use real sibling slugs and the shared base URL", (t) =>
 test("BlogPosting maps publication dates, canonical, cover CDN and shared organization", () => {
   const { load } = setup();
   const { articleJsonLd } = load(join(src, "utils/seo/articleJsonLd.ts"));
-  const { STORE_ID, siteJsonLd } = load(join(src, "utils/seo/jsonLd.tsx"));
+  const { STORE_ID, homeJsonLd } = load(join(src, "utils/seo/jsonLd.tsx"));
   const storeRef = {
     "@type": "OnlineStore",
     "@id": STORE_ID,
@@ -161,7 +161,7 @@ test("BlogPosting maps publication dates, canonical, cover CDN and shared organi
     author: storeRef,
     publisher: storeRef
   });
-  const [store] = siteJsonLd({ locale: "uk", description: "d" });
+  const [store] = homeJsonLd({ locale: "uk", description: "d" });
   assert.equal(store.name, storeRef.name);
   assert.equal(store["@id"], STORE_ID);
   for (const missing of [null, { data: null }]) {

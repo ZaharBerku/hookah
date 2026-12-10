@@ -71,6 +71,7 @@ export function buildProductJsonLd({
       availability: isInStock(product.numberOf)
         ? "https://schema.org/InStock"
         : "https://schema.org/OutOfStock",
+      itemCondition: "https://schema.org/NewCondition",
       url,
       hasMerchantReturnPolicy: returnable
         ? offerReturnPolicyJsonLd(locale)

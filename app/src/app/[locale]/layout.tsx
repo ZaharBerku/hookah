@@ -20,7 +20,6 @@ import { pickClientMessages } from "@/lib/clientMessages";
 import { LIST_VIEW_SCRIPT } from "@/lib/listView";
 import { getLocale } from "@/utils/helpers";
 import { locales } from "@/utils/navigation";
-import { JsonLd, siteJsonLd } from "@/utils/seo/jsonLd";
 import { SITE_NAME, SITE_OPEN_GRAPH_IMAGES } from "@/utils/seo/openGraph";
 
 export default async function RootLayout({
@@ -33,7 +32,6 @@ export default async function RootLayout({
   const locale = getLocale(params);
   unstable_setRequestLocale(locale);
   const messages = await getMessages();
-  const t = await getTranslations({ locale, namespace: "Metadata" });
   const isCloseBanner = true;
 
   return (
@@ -42,12 +40,6 @@ export default async function RootLayout({
       <body data-age-gate="">
         <AgeGate locale={locale} />
         <script dangerouslySetInnerHTML={{ __html: LIST_VIEW_SCRIPT }} />
-        {siteJsonLd({
-          locale,
-          description: t("description")
-        }).map((data) => (
-          <JsonLd key={data["@type"]} data={data} />
-        ))}
         <NextTopLoader
           showSpinner={false}
           height={5}

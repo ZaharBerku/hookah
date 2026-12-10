@@ -138,7 +138,9 @@ export async function generateMetadata({
     await getBrandTexts(
       locale,
       `Accessory.Types.${params.type}.Brands.${params.brand}`,
-      brandName,
+      isUnbranded(params.brand)
+        ? (await getTranslations({ locale, namespace: "Unbranded" }))("inline")
+        : brandName,
       (await getTranslations({ locale, namespace: "Breadcrumb" }))(params.type)
     );
   const { title, description } = await listPageText(locale, searchParams, {

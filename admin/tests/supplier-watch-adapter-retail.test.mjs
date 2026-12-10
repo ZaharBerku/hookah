@@ -111,6 +111,11 @@ describe("kalyanchik-retail product pages", () => {
     assert.equal(adapter.parseProduct(page, NO_OPTIONS_URL).price, 1999);
   });
 
+  test("a price block whose prices differ more than twice is refused", () => {
+    const page = replaceOnce(fixture("product-no-options.html"), VISIBLE_PRICE, `${VISIBLE_PRICE} <span>Безкоштовна доставка від 5000 грн</span>`);
+    assert.throws(() => adapter.parseProduct(page, NO_OPTIONS_URL), /prices on the page differ more than 2 times/);
+  });
+
   test("prices of related products are ignored", () => {
     const page = replaceOnce(fixture("product-no-options.html"), '<meta itemprop="price" content="450">', '<meta itemprop="price" content="9999">');
     assert.equal(adapter.parseProduct(page, NO_OPTIONS_URL).price, 1999);
@@ -309,7 +314,7 @@ describe("kalyanchik-retail crawl on Strapi", { skip: SKIP_REASON }, () => {
       else site.failures.set(NO_OPTIONS_URL, failure.error);
       const result = await crawl(supplier, site);
       assert.equal(result.status, "partial");
-      assert.equal(result.missesCounted, false);
+      assert.equal(result.missesCounted, true);
       assert.equal(result.watches[0].status, "failed");
       assert.equal(result.watches[0].reason.code, failure.code);
       assert.match(result.watches[0].reason.message, failure.message);
@@ -320,6 +325,46 @@ describe("kalyanchik-retail crawl on Strapi", { skip: SKIP_REASON }, () => {
     const after = await snapshot(supplier);
     const ember = (list) => list.find((row) => row.externalId === "5121");
     assert.deepEqual(ember(after), ember(before), "the item of the failed watch is untouched");
+  });
+
+  test("a failed watch does not hold back the misses of another watch", async () => {
+    const { supplier } = await setup("Kalyanchik retail 5", [NO_OPTIONS_URL, OUT_OF_STOCK_URL]);
+    const site = createSite(
+      new Map([
+        [NO_OPTIONS_URL, fixture("product-no-options.html")],
+        [OUT_OF_STOCK_URL, fixture("product-out-of-stock.html")],
+      ])
+    );
+    await crawl(supplier, site);
+    site.pages.set(NO_OPTIONS_URL, fixture("cloudflare-challenge.html"));
+    site.pages.delete(OUT_OF_STOCK_URL);
+
+    await crawl(supplier, site);
+    const result = await crawl(supplier, site);
+
+    assert.deepEqual(result.watches.map((run) => run.status), ["failed", "ok"]);
+    const items = await rows(supplier);
+    assert.deepEqual(
+      items.map((row) => [row.externalId, row.state, row.missedRuns ?? 0]),
+      [
+        ["3738", "gone", 2],
+        ["5121", "new", 0],
+      ]
+    );
+  });
+
+  test("a watch moved to a URL that does not exist fails and leaves its old item alone", async () => {
+    const { supplier, watches } = await setup("Kalyanchik retail 6", [NO_OPTIONS_URL]);
+    const site = createSite(new Map([[NO_OPTIONS_URL, fixture("product-no-options.html")]]));
+    await crawl(supplier, site);
+    await strapi.documents(SUPPLIER_WATCH_UID).update({ documentId: watches[0].documentId, data: { listingUrl: `${SITE}/uk/typo-product/` } });
+
+    const result = await crawl(supplier, site);
+
+    assert.equal(result.watches[0].status, "failed");
+    assert.equal(result.watches[0].reason.status, 404);
+    const [item] = await rows(supplier);
+    assert.deepEqual([item.state, item.missedRuns ?? 0], ["new", 0]);
   });
 
   test("a new watch whose page does not exist fails instead of listing nothing", async () => {

@@ -12,6 +12,7 @@ const PAGE_LANGUAGE = /^uk(?:-|$)/i;
 const CURRENCY = "UAH";
 const MODEL_LABEL = "Модель:";
 const REQUEST_TIMEOUT_MS = 60_000;
+const MAX_PRICE_SPREAD = 2;
 const PRODUCT_TYPE = /^https?:\/\/schema\.org\/Product$/i;
 const PRICE_WITH_CURRENCY = /(\d[\d\s]*(?:[.,]\d+)?)\s*(?:грн|₴)/gi;
 const OLD_PRICE_CLASS = /(?:^|[-_])(?:old|was|regular)(?:[-_]|$)/i;
@@ -116,7 +117,11 @@ const regularPrice = (info, scope, page, pageUrl) => {
   const declared = [scope ? itemprop(scope, "price") : null, metaProperty(page, "product:price:amount"), metaProperty(page, "product:original_price:amount")]
     .map((value) => parsePrice(value))
     .filter((value) => value !== null);
-  return Math.max(...visible, ...declared);
+  const price = Math.max(...visible, ...declared);
+  if (price > Math.min(...visible) * MAX_PRICE_SPREAD) {
+    throw new ParseError(`prices on the page differ more than ${MAX_PRICE_SPREAD} times`, pageUrl);
+  }
+  return price;
 };
 
 const stockOf = (info, pageUrl) => {

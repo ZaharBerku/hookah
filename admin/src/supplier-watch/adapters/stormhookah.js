@@ -95,7 +95,9 @@ const parseCard = (startTag, card, pageUrl) => {
   const name = textOf(title[2]);
   if (!name) throw new ParseError("product card without a name", url);
   const pid = attribute(startTag, "data-pid");
-  const price = /<span class="us-module-price-actual">([\s\S]*?)<\/span>/.exec(card);
+  const price =
+    /<span class="us-module-price-actual">([\s\S]*?)<\/span>/.exec(card) ??
+    /<span class="us-module-price-old">([\s\S]*?)<\/span>/.exec(card);
   return {
     externalId: pid && /^\d+$/.test(pid) ? pid : null,
     url,
@@ -190,6 +192,27 @@ const priceOf = (offer, pageUrl) => {
   return value > 0 ? value : null;
 };
 
+const elementBody = (page, start) => {
+  const tags = /<(\/?)div\b[^>]*>/gi;
+  tags.lastIndex = start.index + start[0].length;
+  let depth = 1;
+  for (const tag of page.matchAll(tags)) {
+    depth += tag[1] ? -1 : 1;
+    if (depth === 0) return page.slice(start.index + start[0].length, tag.index);
+  }
+  return page.slice(start.index + start[0].length);
+};
+
+const regularPrice = (page, pageUrl) => {
+  const start = openingTags(page, "div").find(([tag]) => attribute(tag, "id") === "storm-price");
+  if (!start) return undefined;
+  const elements = [...elementBody(page, start).matchAll(/<(span|del)\b([^>]*)>([\s\S]*?)<\/\1>/gi)];
+  const byClass = (name) => elements.find(([, , attributes]) => hasClass(`<x ${attributes}>`, name));
+  const price = byClass("us-price-actual") ?? byClass("us-price-old");
+  if (!price) throw new ParseError("product page price block without a regular price", pageUrl);
+  return parsePrice(textOf(price[3]));
+};
+
 const stockOf = (offer, pageUrl) => {
   const raw = typeof offer.availability === "string" ? offer.availability.trim() : "";
   if (!raw) throw new ParseError("product page without a stock status", pageUrl);
@@ -235,13 +258,14 @@ const parseProduct = (html, pageUrl) => {
   }
 
   const model = cleanText(String(product.sku ?? product.model ?? ""));
+  const regular = regularPrice(page, pageUrl);
   return {
     externalId,
     url,
     name,
     brand: brandOf(product),
     model: model || null,
-    price: priceOf(offer, pageUrl),
+    price: regular === undefined ? priceOf(offer, pageUrl) : regular,
     inStock: stockOf(offer, pageUrl),
     options: [],
     images: productImages(page, product, url),

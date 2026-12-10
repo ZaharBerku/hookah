@@ -17,6 +17,8 @@ const SITE = "https://www.stormhookah.com.ua";
 const LISTING_URL = `${SITE}/kaliany-uk`;
 const IN_STOCK_URL = `${SITE}/kalian-storm-hookah-mini-dark-crystal-glass-82c-4583349258`;
 const OUT_OF_STOCK_URL = `${SITE}/kalyan-adalya-ath-l-steel-with-firuze-base-rana-stem-4583346987`;
+const ON_SALE_URL = `${SITE}/kolba-ukraina-drop-tonovana-9-sht-iashch-4583349312`;
+const IN_STOCK_REGULAR_PRICE = '<span class="us-price-actual" >₴2 600</span>';
 const isParseError = (pattern) => (error) => {
   assert.equal(error.code, "SUPPLIER_PARSE_ERROR");
   assert.match(error.message, pattern);
@@ -134,6 +136,28 @@ describe("stormhookah listing pages", () => {
     });
   });
 
+  test("a card on sale reads the regular price, not the sale price", () => {
+    const listing = replaceOnce(
+      fixture("listing-first-page.html"),
+      '<span class="us-module-price-actual">₴1 300</span>',
+      '<span class="us-module-price-old">₴1 300</span><span class="us-module-price-new">₴1 105</span>'
+    );
+    const [card] = adapter.parseListing(listing, LISTING_URL).items;
+    assert.equal(card.externalId, "1296");
+    assert.equal(card.price, 1300);
+  });
+
+  test("a card with only a sale price has no price", () => {
+    const listing = replaceOnce(
+      fixture("listing-first-page.html"),
+      '<span class="us-module-price-actual">₴1 300</span>',
+      '<span class="us-module-price-new">₴1 105</span>'
+    );
+    const [card] = adapter.parseListing(listing, LISTING_URL).items;
+    assert.equal(card.externalId, "1296");
+    assert.equal(card.price, null);
+  });
+
   test("HTML entities in card names are decoded", () => {
     const listing = fixture("listing-first-page.html").replace(
       ">Amotion Pedal RX Azure – мундштук для кальяну</a>",
@@ -228,6 +252,46 @@ describe("stormhookah product pages", () => {
     assert.equal(product.images.length, 1);
   });
 
+  test("a product on sale reads the regular price, not the sale price", () => {
+    const product = adapter.parseProduct(fixture("product-on-sale.html"), ON_SALE_URL);
+    assert.equal(product.externalId, "1223");
+    assert.equal(product.url, ON_SALE_URL);
+    assert.equal(product.price, 570);
+    assert.equal(product.inStock, true);
+  });
+
+  test("the regular price wins over a different JSON-LD price, which is used only without the price block", () => {
+    const product = fixture("product-in-stock.html");
+    const higher = replaceOnce(product, '"price": "2600"', '"price": "3000"');
+    assert.equal(adapter.parseProduct(higher, IN_STOCK_URL).price, 2600);
+    const withoutBlock = replaceOnce(product, 'id="storm-price"', 'id="other-price"');
+    assert.equal(adapter.parseProduct(replaceOnce(withoutBlock, '"price": "2600"', '"price": "2400"'), IN_STOCK_URL).price, 2400);
+  });
+
+  test("without the regular price span the struck-through old price is read, never the JSON-LD sale price", () => {
+    const sale = fixture("product-on-sale.html");
+    const withoutActual = replaceOnce(sale, '<span class="us-price-actual" style="display:none">₴570</span>', "");
+    assert.equal(adapter.parseProduct(withoutActual, ON_SALE_URL).price, 570);
+    const withoutEither = replaceOnce(withoutActual, '<del class="us-price-old" >₴570</del>', "");
+    assert.throws(() => adapter.parseProduct(withoutEither, ON_SALE_URL), isParseError(/price block without a regular price/));
+  });
+
+  test("a nested div inside the price block does not hide the regular price", () => {
+    const sale = fixture("product-on-sale.html");
+    const nested = replaceOnce(
+      sale,
+      '<div id="storm-price"><span class="us-price-actual" style="display:none">₴570</span>',
+      '<div id="storm-price"><div class="wrap"><span class="us-price-new">₴484</span></div><span class="us-price-actual" style="display:none">₴570</span>'
+    );
+    assert.equal(adapter.parseProduct(nested, ON_SALE_URL).price, 570);
+  });
+
+  test("only an exact storm-price id marks the price block", () => {
+    const product = fixture("product-in-stock.html");
+    const dataId = replaceOnce(product, 'id="storm-price"', 'data-id="storm-price"');
+    assert.equal(adapter.parseProduct(replaceOnce(dataId, '"price": "2600"', '"price": "2400"'), IN_STOCK_URL).price, 2400);
+  });
+
   test("the product name matches its listing card so a known card does not need its page again", () => {
     const product = adapter.parseProduct(fixture("product-in-stock.html"), IN_STOCK_URL);
     assert.notEqual(product.name, "Storm Hookah mini DARK Crystal Glass 82C – міні-кальян з чорною кристалічною колбою");
@@ -294,6 +358,7 @@ describe("stormhookah product pages", () => {
 
 describe("stormhookah broken pages", () => {
   const product = fixture("product-in-stock.html");
+  const withoutPriceBlock = replaceOnce(product, 'id="storm-price"', 'id="other-price"');
 
   test("empty or non-HTML input raises an explicit error", () => {
     for (const html of ["", "   ", "<html><body>Service unavailable</body></html>", undefined, null]) {
@@ -318,7 +383,7 @@ describe("stormhookah broken pages", () => {
       isParseError(/without a product id/)
     );
     assert.throws(
-      () => adapter.parseProduct(replaceOnce(product, '"price": "2600"', '"price": ""'), IN_STOCK_URL),
+      () => adapter.parseProduct(replaceOnce(withoutPriceBlock, '"price": "2600"', '"price": ""'), IN_STOCK_URL),
       isParseError(/without a price/)
     );
     assert.throws(
@@ -333,11 +398,13 @@ describe("stormhookah broken pages", () => {
 
   test("a zero or negative price is a missing price on the product page and on the listing card", () => {
     for (const price of ["0", "-100"]) {
-      const page = replaceOnce(product, '"price": "2600"', `"price": "${price}"`);
+      const page = replaceOnce(withoutPriceBlock, '"price": "2600"', `"price": "${price}"`);
       const parsed = adapter.parseProduct(page, IN_STOCK_URL);
       assert.equal(parsed.price, null, price);
       assert.equal(parsed.externalId, "1217");
     }
+    const zeroRegular = replaceOnce(product, IN_STOCK_REGULAR_PRICE, '<span class="us-price-actual" >₴0</span>');
+    assert.equal(adapter.parseProduct(zeroRegular, IN_STOCK_URL).price, null);
     const listing = replaceOnce(fixture("listing-first-page.html"), ">₴1 300</span>", ">₴0</span>");
     const [card, next] = adapter.parseListing(listing, LISTING_URL).items;
     assert.equal(card.price, null);
@@ -370,6 +437,7 @@ describe("stormhookah crawl on Strapi", { skip: SKIP_REASON }, () => {
     page = replaceOnce(page, '"productID": "1217"', `"productID": "${card.externalId}"`);
     page = replaceOnce(page, '"name": "Кальян Storm Hookah Mini DARK, Crystal Glass 82C"', `"name": ${JSON.stringify(card.name)}`);
     page = replaceOnce(page, '"price": "2600"', `"price": "${card.price}"`);
+    page = replaceOnce(page, IN_STOCK_REGULAR_PRICE, `<span class="us-price-actual" >₴${card.price}</span>`);
     if (!card.inStock) page = replaceOnce(page, "https://schema.org/InStock", "https://schema.org/OutOfStock");
     return page;
   };

@@ -192,12 +192,25 @@ const priceOf = (offer, pageUrl) => {
   return value > 0 ? value : null;
 };
 
-const regularPrice = (page) => {
-  const block = /<div\b[^>]*\bid\s*=\s*["']storm-price["'][^>]*>([\s\S]*?)<\/div>/i.exec(page);
-  if (!block) return undefined;
-  const spans = [...block[1].matchAll(/<span\b([^>]*)>([\s\S]*?)<\/span>/gi)];
-  const actual = spans.find(([, attributes]) => hasClass(`<x ${attributes}>`, "us-price-actual"));
-  return actual ? parsePrice(textOf(actual[2])) : undefined;
+const elementBody = (page, start) => {
+  const tags = /<(\/?)div\b[^>]*>/gi;
+  tags.lastIndex = start.index + start[0].length;
+  let depth = 1;
+  for (const tag of page.matchAll(tags)) {
+    depth += tag[1] ? -1 : 1;
+    if (depth === 0) return page.slice(start.index + start[0].length, tag.index);
+  }
+  return page.slice(start.index + start[0].length);
+};
+
+const regularPrice = (page, pageUrl) => {
+  const start = openingTags(page, "div").find(([tag]) => attribute(tag, "id") === "storm-price");
+  if (!start) return undefined;
+  const elements = [...elementBody(page, start).matchAll(/<(span|del)\b([^>]*)>([\s\S]*?)<\/\1>/gi)];
+  const byClass = (name) => elements.find(([, , attributes]) => hasClass(`<x ${attributes}>`, name));
+  const price = byClass("us-price-actual") ?? byClass("us-price-old");
+  if (!price) throw new ParseError("product page price block without a regular price", pageUrl);
+  return parsePrice(textOf(price[3]));
 };
 
 const stockOf = (offer, pageUrl) => {
@@ -245,7 +258,7 @@ const parseProduct = (html, pageUrl) => {
   }
 
   const model = cleanText(String(product.sku ?? product.model ?? ""));
-  const regular = regularPrice(page);
+  const regular = regularPrice(page, pageUrl);
   return {
     externalId,
     url,

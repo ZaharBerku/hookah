@@ -147,6 +147,17 @@ describe("stormhookah listing pages", () => {
     assert.equal(card.price, 1300);
   });
 
+  test("a card with only a sale price has no price", () => {
+    const listing = replaceOnce(
+      fixture("listing-first-page.html"),
+      '<span class="us-module-price-actual">₴1 300</span>',
+      '<span class="us-module-price-new">₴1 105</span>'
+    );
+    const [card] = adapter.parseListing(listing, LISTING_URL).items;
+    assert.equal(card.externalId, "1296");
+    assert.equal(card.price, null);
+  });
+
   test("HTML entities in card names are decoded", () => {
     const listing = fixture("listing-first-page.html").replace(
       ">Amotion Pedal RX Azure – мундштук для кальяну</a>",
@@ -255,6 +266,30 @@ describe("stormhookah product pages", () => {
     assert.equal(adapter.parseProduct(higher, IN_STOCK_URL).price, 2600);
     const withoutBlock = replaceOnce(product, 'id="storm-price"', 'id="other-price"');
     assert.equal(adapter.parseProduct(replaceOnce(withoutBlock, '"price": "2600"', '"price": "2400"'), IN_STOCK_URL).price, 2400);
+  });
+
+  test("without the regular price span the struck-through old price is read, never the JSON-LD sale price", () => {
+    const sale = fixture("product-on-sale.html");
+    const withoutActual = replaceOnce(sale, '<span class="us-price-actual" style="display:none">₴570</span>', "");
+    assert.equal(adapter.parseProduct(withoutActual, ON_SALE_URL).price, 570);
+    const withoutEither = replaceOnce(withoutActual, '<del class="us-price-old" >₴570</del>', "");
+    assert.throws(() => adapter.parseProduct(withoutEither, ON_SALE_URL), isParseError(/price block without a regular price/));
+  });
+
+  test("a nested div inside the price block does not hide the regular price", () => {
+    const sale = fixture("product-on-sale.html");
+    const nested = replaceOnce(
+      sale,
+      '<div id="storm-price"><span class="us-price-actual" style="display:none">₴570</span>',
+      '<div id="storm-price"><div class="wrap"><span class="us-price-new">₴484</span></div><span class="us-price-actual" style="display:none">₴570</span>'
+    );
+    assert.equal(adapter.parseProduct(nested, ON_SALE_URL).price, 570);
+  });
+
+  test("only an exact storm-price id marks the price block", () => {
+    const product = fixture("product-in-stock.html");
+    const dataId = replaceOnce(product, 'id="storm-price"', 'data-id="storm-price"');
+    assert.equal(adapter.parseProduct(replaceOnce(dataId, '"price": "2600"', '"price": "2400"'), IN_STOCK_URL).price, 2400);
   });
 
   test("the product name matches its listing card so a known card does not need its page again", () => {

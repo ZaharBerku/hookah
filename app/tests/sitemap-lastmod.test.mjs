@@ -147,11 +147,11 @@ test("listing URLs take the latest change of their products or owner", async (t)
   );
 });
 
-test("URLs without a known date have no lastmod instead of the current time", async (t) => {
+test("URLs without a known date have no lastmod and a brand without products is not listed", async (t) => {
   const { sitemap } = loadSitemap(t);
   const entries = await sitemap();
   assert.equal(lastmodOf(entries, "/uk/tobacco"), undefined);
-  assert.equal(lastmodOf(entries, "/uk/tobacco/swipe"), undefined);
+  assert.ok(!entries.some(({ url }) => url === `${BASE}/uk/tobacco/swipe`));
   assert.ok(!entries.some(({ url }) => url === `${BASE}/uk/accessory/shlangi`));
   const now = Date.now();
   for (const { lastModified } of entries) {

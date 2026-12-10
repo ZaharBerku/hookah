@@ -110,14 +110,17 @@ export async function subtypeBrandMetadata(
       ? `Accessory.Types.${type}.Subtypes.${subtype}.Brands`
       : `Accessory.Types.${type}.Brands`
   });
-  const { title: brandTitle } = await getBrandTexts(
-    locale,
-    `Accessory.Types.${type}.Subtypes.${subtype}.Brands.${brand}`,
-    name
-  );
+  const { title: brandTitle, description: brandDescription } =
+    await getBrandTexts(
+      locale,
+      `Accessory.Types.${type}.Subtypes.${subtype}.Brands.${brand}`,
+      name
+    );
   const { title, description } = await listPageText(locale, searchParams, {
     title: brandTitle,
-    description: t("description", { name, slug: brand.replace(/-/g, "_") })
+    description:
+      brandDescription ??
+      t("description", { name, slug: brand.replace(/-/g, "_") })
   });
   return {
     title,

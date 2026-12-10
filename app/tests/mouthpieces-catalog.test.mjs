@@ -29,7 +29,10 @@ const personalBrands = [
   ["cascade", "Cascade"],
   ["rigal", "Rigal"],
   ["storm", "Storm"],
-  ["vantablack", "Vantablack"]
+  ["vantablack", "Vantablack"],
+  ["hornet", "Hornet"],
+  ["gramm", "GRAMM"],
+  ["unltd", "UNLTD"]
 ];
 
 const messages = Object.fromEntries(

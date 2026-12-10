@@ -48,6 +48,14 @@ const loadRoute = (
                   {
                     id: "1",
                     attributes: { name: "Gorilla", slug: "gorilla", logo: null }
+                  },
+                  {
+                    id: "2",
+                    attributes: {
+                      name: "Storm Hookah",
+                      slug: "storm",
+                      logo: null
+                    }
                   }
                 ]
               : []
@@ -236,6 +244,15 @@ test("sub-category pages set canonical, hreflang and breadcrumbs", async (t) => 
         "{name}",
         "Gorilla"
       )
+    );
+    const ownMeta = await brand.generateMetadata({
+      params: { locale, type: "chasha", brand: "storm" },
+      searchParams: {}
+    });
+    assert.equal(
+      ownMeta.description,
+      messages[locale].Accessory.Types.chasha.Subtypes.hlyniani.Brands.storm
+        .Metadata.description
     );
   }
 

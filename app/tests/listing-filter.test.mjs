@@ -305,10 +305,10 @@ test("an accessory type page filters with its own record when one exists", async
     page === "/accessory/shlangi" ? [{ generalName: "price.between" }] : null
   );
   const hoses = await render("shlangi");
-  assert.equal(hoses.defaultPageFilter, "/accessory/shlangi");
+  assert.equal(hoses.defaultPageFilter, "accessory:shlangi");
   assert.equal("filterMissing" in hoses, false);
   const flasks = await render("kolbi");
-  assert.equal(flasks.defaultPageFilter, "/accessory/*");
+  assert.equal(flasks.defaultPageFilter, "accessory:*");
   assert.equal("filterMissing" in flasks, false);
   assert.deepEqual(pages, ["/accessory/shlangi", "/accessory/kolbi"]);
 });

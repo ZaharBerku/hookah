@@ -80,7 +80,7 @@ export async function subtypeBrandPage(
         category={Category.ACCESSORY}
         type={type}
         subtype={subtype}
-        defaultPageFilter={"/accessory/*"}
+        defaultPageFilter="accessory:*"
       />
       {brandTexts.hasFaq && (
         <SectionFAQ nameTranslations={namespace} params={params} />

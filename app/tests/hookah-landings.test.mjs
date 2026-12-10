@@ -465,7 +465,7 @@ for (const locale of LOCALES) {
       assert.equal(props.list, null);
       assert.equal(props.category, "hookah");
       assert.equal(props.type, undefined);
-      assert.equal(props.defaultPageFilter, "/hookah");
+      assert.equal(props.defaultPageFilter, "hookah");
       assert.equal(props.filterMissing, false);
       assert.equal(
         find(tree, SectionFAQ).props.nameTranslations,
@@ -780,7 +780,7 @@ const loadSitemap = (t, products, totals) => {
         return totals(locale);
       }
     }
-  })(resolve(src, "app/sitemap.ts")).default;
+  })(resolve(src, "app/sitemapEntries.ts")).default;
   return { sitemap, calls };
 };
 

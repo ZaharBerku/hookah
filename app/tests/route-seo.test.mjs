@@ -132,7 +132,7 @@ const args = (category, locale, id = "123-test-product") => ({
   }
 });
 
-test("robots allows noindex routes and their queries while blocking other queries", () => {
+test("robots lets crawlers read noindex routes and blocks every query on them", () => {
   const {
     rules: [rules]
   } = load("app/robots.ts").default();
@@ -150,24 +150,25 @@ test("robots allows noindex routes and their queries while blocking other querie
   };
 
   for (const locale of ["uk", "ru"]) {
-    for (const route of ["cart", "cart/checkout", "search"]) {
+    for (const route of ["cart", "cart/checkout", "search", "favorites"]) {
       const path = `/${locale}/${route}`;
       assert.equal(canCrawl(path), true, path);
       for (const query of ["?seach=test&sort=price", "/?seach=test"]) {
-        assert.equal(canCrawl(path + query), true, path + query);
+        assert.equal(canCrawl(path + query), false, path + query);
       }
     }
     assert.equal(canCrawl(`/${locale}/search-other?sort=price`), false);
     assert.equal(canCrawl(`/${locale}/coal?sort=price`), false);
     assert.equal(canCrawl(`/${locale}/coal`), true);
   }
-  for (const route of ["cart", "cart/checkout", "search"]) {
+  assert.deepEqual(rules.allow, ["/*?page="]);
+  for (const route of ["cart", "cart/checkout", "search", "favorites"]) {
     const page = load(`app/[locale]/${route}/page.tsx`, {
       "@/componets/pages": {},
       "@/componets/molecules": { Breadcrumb },
       "next-intl/server": {}
     });
-    assert.equal(page.metadata.robots.index, false);
+    assert.deepEqual(page.metadata.robots, { index: false, follow: true });
   }
   assert.equal(canCrawl("/404"), false);
   assert.equal(canCrawl("/500"), false);

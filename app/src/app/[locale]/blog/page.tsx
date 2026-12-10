@@ -5,6 +5,7 @@ import { requireLocale } from "@/utils/helpers/requireLocale";
 
 export const dynamic = "force-static";
 export const revalidate = false;
+export const maxDuration = 45;
 export const generateStaticParams = () => [];
 
 type PageProps = { params: { locale: string } };

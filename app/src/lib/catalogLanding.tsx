@@ -34,6 +34,7 @@ import {
   landingPath,
   landingSectionText
 } from "@/utils/catalog/catalogLandings";
+import { encodeFilterPage } from "@/utils/catalog/filterPageKey";
 import {
   type CandidateProduct,
   shownPrice
@@ -188,7 +189,7 @@ async function listingContent(
       label={label}
       slugBrand={brandSlug}
       category={category}
-      defaultPageFilter={filterPage}
+      defaultPageFilter={encodeFilterPage(filterPage)}
     />
   ) : (
     <ProductsPage
@@ -199,7 +200,7 @@ async function listingContent(
       category={category}
       type={type}
       landing={landing.filter ?? undefined}
-      defaultPageFilter={filterPage}
+      defaultPageFilter={encodeFilterPage(filterPage)}
       filterMissing={filterMissing}
     />
   );

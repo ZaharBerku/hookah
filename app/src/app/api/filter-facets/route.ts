@@ -5,6 +5,7 @@ import { createRateLimiter } from "@/lib/rateLimit";
 import { getClientIp } from "@/utils/helpers/getClientIp";
 
 export const dynamic = "force-dynamic";
+export const maxDuration = 30;
 
 const MAX_BODY_BYTES = 8000;
 const NO_STORE = { "Cache-Control": "no-store" };

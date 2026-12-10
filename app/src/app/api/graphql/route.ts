@@ -8,6 +8,8 @@ import { createRateLimiter } from "@/lib/rateLimit";
 import { compactImages } from "@/utils/helpers/cmsImage";
 import { getClientIp } from "@/utils/helpers/getClientIp";
 
+export const maxDuration = 30;
+
 const MAX_BODY_BYTES = 100_000;
 const mutationRateLimiter = createRateLimiter({
   limit: 30,

@@ -265,7 +265,7 @@ for (const locale of LOCALES) {
       assert.equal(props.list, null);
       assert.equal(props.category, "bong");
       assert.equal(props.type, type);
-      assert.equal(props.defaultPageFilter, `/bong/${type}`);
+      assert.equal(props.defaultPageFilter, `bong:${type}`);
       assert.equal(props.initialList.pagination.total, 0);
       assert.equal(
         find(tree, SectionFAQ).props.nameTranslations,

@@ -720,7 +720,7 @@ test("catalog data is stored without a time limit and only by the catalog reader
     /export const revalidate = false;/
   );
   assert.match(
-    read("app/sitemap.ts"),
+    read("app/sitemap.xml/route.ts"),
     /export const dynamic = "force-dynamic";/
   );
 });

@@ -135,7 +135,7 @@ for (const locale of LOCALES) {
     );
     assert.doesNotMatch(seen.tobacco.description, /Swipe/);
     assert.match(seen.swipe.description, /50, 100 (і|и) 250 г/);
-    assert.match(seen.swipe.description, /120 грн/);
+    assert.doesNotMatch(seen.swipe.description, /\d\s*грн/);
     assert.match(seen.swipe.description, /18\+/);
     for (const field of ["heading", "title", "description"]) {
       const values = Object.values(seen).map((page) => page[field]);

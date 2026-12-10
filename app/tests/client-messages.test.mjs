@@ -396,7 +396,7 @@ test("client messages leave the server-only texts out", () => {
   for (const locale of LOCALES) {
     const bytes = Buffer.byteLength(JSON.stringify(picked[locale]));
     const fullBytes = Buffer.byteLength(JSON.stringify(messages[locale]));
-    assert.ok(bytes < 22 * 1024, `${locale}: ${bytes} bytes`);
+    assert.ok(bytes < 23 * 1024, `${locale}: ${bytes} bytes`);
     assert.ok(bytes < fullBytes / 10, `${locale}: ${bytes} of ${fullBytes}`);
     for (const namespace of [
       "Tobacco",

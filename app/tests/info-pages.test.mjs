@@ -166,7 +166,7 @@ test("all eight info URLs are present in the generated sitemap", async () => {
     "@/lib/catalogProducts": {
       fetchSitemapProducts: async () => ({ uk: [], ru: [] })
     }
-  })(resolve(src, "app/sitemap.ts"));
+  })(resolve(src, "app/sitemapEntries.ts"));
   const entries = await sitemap();
   for (const locale of locales) {
     for (const path of Object.keys(pages)) {

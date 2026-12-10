@@ -780,7 +780,7 @@ const loadSitemap = (t, products, totals) => {
         return totals(locale);
       }
     }
-  })(resolve(src, "app/sitemap.ts")).default;
+  })(resolve(src, "app/sitemapEntries.ts")).default;
   return { sitemap, calls };
 };
 

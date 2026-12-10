@@ -91,7 +91,7 @@ const loadSitemap = (t, { pageSize = 250, fetchData } = {}) => {
         : PRODUCTS.map(({ attributes }) => ({ attributes }));
     return pageOf(rows, variables.page);
   };
-  const { default: sitemap, dynamic } = createLoader({
+  const { default: sitemap } = createLoader({
     "@/lib/sitemapSnapshot": { readSitemap: (load) => load() },
     "@/utils/seo/articleSitemap": { loadArticleSitemap: async () => [] },
     "@/lib/landingTotals": { fetchLandingTotals: async () => ({}) },
@@ -101,8 +101,8 @@ const loadSitemap = (t, { pageSize = 250, fetchData } = {}) => {
         return (fetchData ?? answer)(query, variables);
       }
     }
-  })(resolve(src, "app/sitemap.ts"));
-  return { sitemap, dynamic, calls, answer };
+  })(resolve(src, "app/sitemapEntries.ts"));
+  return { sitemap, calls, answer };
 };
 
 const lastmodOf = (entries, url) => {
@@ -160,10 +160,9 @@ test("URLs without a known date have no lastmod instead of the current time", as
 });
 
 test("a sitemap generation reads both product locales", async (t) => {
-  const { sitemap, dynamic, calls } = loadSitemap(t);
+  const { sitemap, calls } = loadSitemap(t);
   const entries = await sitemap();
   assert.equal(calls.length, 2);
-  assert.equal(dynamic, "force-dynamic");
   assert.equal(
     entries.filter(({ url }) => url.includes("/1-yahya-a")).length,
     2

@@ -525,7 +525,7 @@ test("the sitemap lists the blog and its articles and rejects an incomplete repl
         }
       }
     })
-      .load(resolve(src, "app/sitemap.ts"))
+      .load(resolve(src, "app/sitemapEntries.ts"))
       .default();
 
   const urls = (await sitemap(false)).map(({ url }) => url);

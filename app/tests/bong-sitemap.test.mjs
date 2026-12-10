@@ -100,7 +100,7 @@ const loadSitemap = (t, { products, stubs }) => {
       })
     },
     ...stubs
-  })(resolve(src, "app/sitemap.ts")).default;
+  })(resolve(src, "app/sitemapEntries.ts")).default;
 };
 
 const withTotals = (t, products, load) => {

@@ -43,10 +43,14 @@ export function pickBrandTexts(
 export async function getBrandTexts(
   locale: "uk" | "ru",
   namespace: string,
-  brandName: string
+  brandName: string,
+  context?: string
 ): Promise<BrandTexts> {
   const texts = pickBrandTexts(await getMessages({ locale }), namespace);
   if (texts) return { ...texts, hasFaq: true };
   const t = await getTranslations({ locale, namespace: "BrandFallback" });
-  return { title: t("title", { name: brandName }), faq: [], hasFaq: false };
+  const title = context
+    ? t("titleIn", { name: brandName, context })
+    : t("title", { name: brandName });
+  return { title, faq: [], hasFaq: false };
 }

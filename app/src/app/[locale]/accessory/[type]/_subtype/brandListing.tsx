@@ -114,7 +114,8 @@ export async function subtypeBrandMetadata(
     await getBrandTexts(
       locale,
       `Accessory.Types.${type}.Subtypes.${subtype}.Brands.${brand}`,
-      name
+      name,
+      typeof entry.name === "string" ? entry.name : undefined
     );
   const { title, description } = await listPageText(locale, searchParams, {
     title: brandTitle,

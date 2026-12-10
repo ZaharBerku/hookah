@@ -52,10 +52,9 @@ export const renderSitemapXml = (entries: Entry[]) => {
             hreflang
           )}" href="${escapeXml(href as string)}"/>\n`
       );
+    const date = entry.lastModified ? new Date(entry.lastModified) : undefined;
     const lastModified =
-      entry.lastModified === undefined
-        ? undefined
-        : new Date(entry.lastModified).toISOString();
+      date && !Number.isNaN(date.getTime()) ? date.toISOString() : undefined;
     return `<url>\n${tag("loc", entry.url)}${
       links.length > 2 ? links.join("") : ""
     }${tag("lastmod", lastModified)}${tag(

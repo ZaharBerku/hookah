@@ -89,3 +89,12 @@ test("reserved characters in a URL are escaped", () => {
     /<loc>https:\/\/hookahstore\.com\.ua\/uk\/a\?x=1&amp;y=&lt;2&gt;<\/loc>/
   );
 });
+
+test("a missing or broken date leaves lastmod out instead of failing the sitemap", () => {
+  const xml = renderSitemapXml([
+    { url: `${BASE}/uk/a`, lastModified: "not a date" },
+    { url: `${BASE}/uk/b`, lastModified: null }
+  ]);
+  assert.doesNotMatch(xml, /<lastmod>/);
+  assert.equal(xml.match(/<url>/g).length, 2);
+});

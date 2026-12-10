@@ -75,7 +75,7 @@ const StickyFilterBar: FC<StickyFilterBarProps> = ({
       >
         <div
           className={clsx(
-            "w-full p-3 relative flex justify-between gap-2 after:block after:absolute after:left-full  after:w-4 after:bottom-0 after:top-0 before:block before:absolute before:right-full before:w-4 before:bottom-0 before:top-0",
+            "w-full py-3 relative flex justify-between gap-1 xxs:gap-2 text-xs xxs:text-sm xs:text-base after:block after:absolute after:left-full  after:w-4 after:bottom-0 after:top-0 before:block before:absolute before:right-full before:w-4 before:bottom-0 before:top-0",
             isSticky
               ? "bg-white after:bg-white before:bg-white shadow-lg shadow-card-shadow-colo"
               : "bg-transparent after:bg-transparent before:bg-transparent"
@@ -88,13 +88,13 @@ const StickyFilterBar: FC<StickyFilterBarProps> = ({
               type="button"
               aria-haspopup="dialog"
               aria-expanded={open}
-              className="px-3 py-1 gap-1 items-center rounded-full flex bg-light"
+              className="px-2 xxs:px-3 py-1 gap-1 items-center rounded-full flex bg-light"
               onClick={handleOpen}
             >
               {t("title")} <Icon type="SettingIcon" className="w-4 h-4" />
             </button>
           )}
-          <div className="flex gap-2">
+          <div className="flex gap-1 xxs:gap-2">
             {sortable && (
               <SortSheetButton fetchFilterProduct={fetchFilterProduct} />
             )}

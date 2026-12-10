@@ -1,6 +1,7 @@
 import { Breadcrumb } from "@/componets/molecules/Breadcrumb";
 import { Head } from "@/componets/molecules/Head";
 import { SectionFAQ } from "@/componets/organisms/SectionFAQ";
+import { SiblingBrands } from "@/componets/organisms/SiblingBrands";
 import { BrandPage } from "@/componets/pages/BrandPage";
 import { GET_BRAND_BY_SLUG_QUERY } from "@/query/brand";
 import { getTranslations } from "next-intl/server";
@@ -104,6 +105,12 @@ export default async function Brand({
         slugBrand={params.brand}
         category={Category.HOOKAH}
         defaultPageFilter="hookah:*"
+      />
+      <SiblingBrands
+        locale={locale}
+        category={Category.HOOKAH}
+        current={params.brand}
+        total={initialList?.pagination?.total}
       />
       {brandTexts.hasFaq && (
         <SectionFAQ

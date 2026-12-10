@@ -18,9 +18,8 @@ import {
 type CityForm = (typeof CITY_FORMS)[keyof typeof CITY_FORMS];
 
 const buyPhrase = (messages: unknown, sectionKey: LandingSectionKey) => {
-  const buy = (
-    messages as { CityLandings?: Record<string, { buy?: unknown }> }
-  )?.CityLandings?.[sectionKey]?.buy;
+  const buy = (messages as { CityLandings?: Record<string, { buy?: unknown }> })
+    ?.CityLandings?.[sectionKey]?.buy;
   return typeof buy === "string" ? buy : undefined;
 };
 

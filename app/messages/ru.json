@@ -7181,7 +7181,9 @@
     "home": "На главную страницу"
   },
   "BrandFallback": {
-    "title": "{name} — купить в Hookah Store"
+    "title": "{name} — купить в Hookah Store",
+    "similar": "Похожие бренды",
+    "titleIn": "{context} {name} — купить в Hookah Store"
   },
   "A11y": {
     "cart": "Корзина",

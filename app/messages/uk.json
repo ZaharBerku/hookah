@@ -7193,7 +7193,9 @@
     "home": "На головну сторінку"
   },
   "BrandFallback": {
-    "title": "{name} — купити в Hookah Store"
+    "title": "{name} — купити в Hookah Store",
+    "similar": "Схожі бренди",
+    "titleIn": "{context} {name} — купити в Hookah Store"
   },
   "A11y": {
     "cart": "Кошик",

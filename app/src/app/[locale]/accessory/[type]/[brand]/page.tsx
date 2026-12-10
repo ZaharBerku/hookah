@@ -1,5 +1,6 @@
 import { Breadcrumb } from "@/componets/molecules/Breadcrumb";
 import { SectionFAQ } from "@/componets/organisms/SectionFAQ";
+import { SiblingBrands } from "@/componets/organisms/SiblingBrands";
 import { BrandPage } from "@/componets/pages/BrandPage";
 import { GET_BRAND_BY_SLUG_QUERY } from "@/query/brand";
 import { getTranslations } from "next-intl/server";
@@ -92,6 +93,13 @@ export default async function Brand({
         type={params.type}
         defaultPageFilter="accessory:*"
       />
+      <SiblingBrands
+        locale={locale}
+        category={Category.ACCESSORY}
+        type={params.type}
+        current={params.brand}
+        total={initialList?.pagination?.total}
+      />
       {brandTexts.hasFaq && (
         <SectionFAQ
           nameTranslations={`Accessory.Types.${params.type}.Brands.${params.brand}`}
@@ -130,7 +138,8 @@ export async function generateMetadata({
     await getBrandTexts(
       locale,
       `Accessory.Types.${params.type}.Brands.${params.brand}`,
-      brandName
+      brandName,
+      (await getTranslations({ locale, namespace: "Breadcrumb" }))(params.type)
     );
   const { title, description } = await listPageText(locale, searchParams, {
     title: brandTitle,

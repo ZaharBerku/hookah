@@ -182,8 +182,9 @@ test("all eight info URLs are present in the generated sitemap", async () => {
 });
 
 test("legacy info routes redirect permanently to Ukrainian", () => {
-  const redirect = legacyRedirects.find(({ source }) =>
-    source.startsWith("/:section(")
+  const redirect = legacyRedirects.find(
+    ({ source }) =>
+      source.startsWith("/:section(") && source.endsWith("/:path*")
   );
   const match = getPathMatch(redirect.source, { removeUnnamedParams: true });
   for (const path of Object.keys(pages)) {
@@ -192,6 +193,23 @@ test("legacy info routes redirect permanently to Ukrainian", () => {
     assert.equal(match(`/ru/${path}`), false);
   }
   assert.equal(redirect.destination, "/uk/:section/:path*");
+  assert.equal(redirect.permanent, true);
+});
+
+test("a bare section without a locale redirects in one step without a trailing slash", () => {
+  const index = legacyRedirects.findIndex(
+    ({ source }) => source.startsWith("/:section(") && source.endsWith(")")
+  );
+  const nested = legacyRedirects.findIndex(({ source }) =>
+    source.endsWith(")/:path*")
+  );
+  const redirect = legacyRedirects[index];
+  assert.ok(index >= 0 && index < nested);
+  const match = getPathMatch(redirect.source, { removeUnnamedParams: true });
+  assert.equal(match("/hookah").section, "hookah");
+  assert.equal(match("/hookah/karma"), false);
+  assert.equal(match("/uk/hookah"), false);
+  assert.equal(redirect.destination, "/uk/:section");
   assert.equal(redirect.permanent, true);
 });
 

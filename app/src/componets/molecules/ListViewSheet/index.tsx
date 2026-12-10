@@ -84,7 +84,7 @@ const ListViewButton = () => {
         aria-haspopup="dialog"
         aria-expanded={open}
         aria-label={`${t("title")}: ${t(`options.${view}`)}`}
-        className="flex items-center gap-1.5 rounded-full bg-light px-3 py-1"
+        className="flex items-center gap-1.5 rounded-full bg-light px-2 xxs:px-3 py-1"
         onClick={() => setOpen(true)}
       >
         <Preview view={view} small />

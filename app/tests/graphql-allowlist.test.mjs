@@ -124,6 +124,7 @@ const candidateReads = CATALOG_LANDINGS.map(
 
 const VARIABLES = {
   GetLandingCandidates: landingCandidatesVariables(candidateReads[0]),
+  GetProductsByOdId: { locale: "uk", odIds: [1], limit: 1 },
   GetProductsRange: { locale: "uk", start: 0, limit: 24 },
   ChangeProductLikes: { odId: 1, delta: 1 },
   CheckPromocode: { name: "WELCOME" },

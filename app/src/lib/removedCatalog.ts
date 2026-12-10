@@ -43,7 +43,17 @@ export const isRemovedCatalogPath = (pathname: string) => {
 export const removedCatalog = (request: NextRequest) => {
   const { pathname } = request.nextUrl;
   if (!isRemovedCatalogPath(pathname)) return;
-  const locale = pathname.split("/")[1] as keyof typeof TEXT;
+  const [, locale, category, , ...rest] = pathname.split("/") as [
+    string,
+    keyof typeof TEXT,
+    ...string[]
+  ];
+  if (!rest.some(Boolean)) {
+    return NextResponse.redirect(
+      new URL(`/${locale}/${category}`, request.url),
+      301
+    );
+  }
   const text = TEXT[locale];
   const html = `<!doctype html><html lang="${locale}"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><meta name="robots" content="noindex"><title>${text.title} | Hookah Store</title></head><body><h1>${text.title}</h1><p>${text.body}</p><p><a href="/${locale}/tobacco">${text.link}</a></p></body></html>`;
   return new NextResponse(request.method === "HEAD" ? null : html, {

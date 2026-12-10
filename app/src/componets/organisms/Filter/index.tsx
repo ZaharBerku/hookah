@@ -44,6 +44,7 @@ import {
   filterToggles,
   pageFilterGroups
 } from "@/utils/catalog/filterFacets";
+import { decodeFilterPage } from "@/utils/catalog/filterPageKey";
 import {
   ListFilters,
   parseFilterParams,
@@ -277,7 +278,9 @@ const Filter: FC<FilterProps> = ({
   const drawerRef = useRef<HTMLDivElement>(null);
   const isDrawer = Boolean(onClose) && open !== undefined;
 
-  const page = defaultPageFilter || pathname;
+  const page = defaultPageFilter
+    ? decodeFilterPage(defaultPageFilter)
+    : pathname;
   const { data, loading } = useQuery(GET_FILTER_QUERY, {
     variables: {
       locale: localization.locale,

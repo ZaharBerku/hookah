@@ -88,7 +88,7 @@ export async function subtypeListingPage(
         category={Category.ACCESSORY}
         type={type}
         subtype={subtype}
-        defaultPageFilter={"/accessory/*"}
+        defaultPageFilter="accessory:*"
       />
       {Array.isArray(entry.sections) && (
         <SectionText

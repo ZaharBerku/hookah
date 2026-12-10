@@ -13,6 +13,7 @@ import { getLocale } from "@/utils/helpers";
 import { getBreadcrumbProps } from "@/utils/seo/breadcrumbs";
 
 export const dynamic = "force-dynamic";
+export const maxDuration = 45;
 
 export default async function TopProducts({
   params,
@@ -47,7 +48,7 @@ export default async function TopProducts({
         quary={GET_TOP_PRODUCTS_QUERY}
         defaultFilter={defaultFilter}
         initialList={initialList}
-        defaultPageFilter="/category"
+        defaultPageFilter="category"
       />
     </>
   );

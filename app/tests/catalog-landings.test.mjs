@@ -680,7 +680,7 @@ for (const locale of LOCALES) {
     assert.equal(props.label, texts.title);
     assert.equal(props.category, "bong");
     assert.equal(props.type, "bonhy");
-    assert.equal(props.defaultPageFilter, "/bong/bonhy");
+    assert.equal(props.defaultPageFilter, "bong:bonhy");
     assert.equal(props.landing, undefined);
     const crumbs = breadcrumbJsonLd(
       find(tree, Breadcrumb).props
@@ -903,7 +903,7 @@ test("city landings enter the sitemap only with products and texts in that local
     "@/lib/landingTotals": {
       fetchLandingTotals: async () => totals
     }
-  })(resolve(src, "app/sitemap.ts")).default;
+  })(resolve(src, "app/sitemapEntries.ts")).default;
   const urls = (await sitemap()).map(({ url }) => url);
   for (const city of CITY_SLUGS) {
     for (const locale of LOCALES) {
@@ -934,7 +934,7 @@ test("the sitemap skips landing totals when no product sits under a landing sect
         return {};
       }
     }
-  })(resolve(src, "app/sitemap.ts")).default;
+  })(resolve(src, "app/sitemapEntries.ts")).default;
   const urls = (await sitemap()).map(({ url }) => url);
   assert.equal(totalsRequested, false);
   assert.ok(urls.includes(`${BASE}/uk/tobacco/darkside/3-darkside-mint`));

@@ -39,6 +39,11 @@ export const legacyRedirects = [
   },
   { source: "/cola/:path*", destination: "/uk/coal/:path*", permanent: true },
   {
+    source: `/:section(${SECTIONS})`,
+    destination: "/uk/:section",
+    permanent: true
+  },
+  {
     source: `/:section(${SECTIONS})/:path*`,
     destination: "/uk/:section/:path*",
     permanent: true

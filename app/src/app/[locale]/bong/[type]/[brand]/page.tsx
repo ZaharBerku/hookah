@@ -16,6 +16,7 @@ import {
 } from "@/lib/productList";
 import { requireListingType } from "@/lib/requireListingType";
 import { cachedQuery } from "@/lib/server";
+import { encodeFilterPage } from "@/utils/catalog/filterPageKey";
 import { isUnbranded } from "@/utils/catalog/unbranded";
 import { checkImageFormat, getLocale } from "@/utils/helpers";
 import { replaceS3WithCDN } from "@/utils/helpers/replaceS3WithCDN";
@@ -100,7 +101,7 @@ export default async function Brand({
         slugBrand={params.brand}
         category={Category.BONG}
         type={params.type}
-        defaultPageFilter={page}
+        defaultPageFilter={encodeFilterPage(page)}
         filterMissing={filterMissing}
       />
       {brandTexts.hasFaq && (

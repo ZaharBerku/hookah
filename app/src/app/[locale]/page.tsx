@@ -13,6 +13,7 @@ import { buildAlternates } from "@/utils/seo/alternates";
 
 export const dynamic = "force-static";
 export const revalidate = false;
+export const maxDuration = 45;
 
 export async function generateStaticParams() {
   return [{ locale: "uk" }, { locale: "ru" }];

@@ -6,7 +6,7 @@ import { getBreadcrumbProps } from "@/utils/seo/breadcrumbs";
 
 export const dynamic = "force-dynamic";
 
-export const metadata = { robots: { index: false, follow: false } };
+export const metadata = { robots: { index: false, follow: true } };
 
 export default async function Checkout({
   params

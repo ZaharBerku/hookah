@@ -17,9 +17,6 @@ import sitemapLandings from "./sitemapLandings";
 import sitemapProducts from "./sitemapProducts";
 import sitemapTypes from "./sitemapTypes";
 
-export const dynamic = "force-dynamic";
-export const maxDuration = 60;
-
 const CATEGORIES = ["hookah", "tobacco", "coal", "accessory"];
 const SOURCES_TIMEOUT_MS = 45_000;
 const LANDING_TOTALS_TIMEOUT_MS = 8_000;

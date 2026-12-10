@@ -103,7 +103,7 @@ export default async function Brand({
         label={brandName}
         slugBrand={params.brand}
         category={Category.HOOKAH}
-        defaultPageFilter="/hookah/*"
+        defaultPageFilter="hookah:*"
       />
       {brandTexts.hasFaq && (
         <SectionFAQ

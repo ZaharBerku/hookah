@@ -94,7 +94,7 @@ export default async function Brand({
         label={brandTexts.heading ?? brandName}
         slugBrand={params.brand}
         category={Category.TOBACCO}
-        defaultPageFilter="/tobacco/*"
+        defaultPageFilter="tobacco:*"
       />
       {citySections && <SectionText sections={citySections} locale={locale} />}
       {brandTexts.hasFaq && (

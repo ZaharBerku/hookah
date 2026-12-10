@@ -47,7 +47,7 @@ export default async function TopProducts({
         quary={GET_TOP_PRODUCTS_QUERY}
         defaultFilter={defaultFilter}
         initialList={initialList}
-        defaultPageFilter="/category"
+        defaultPageFilter="category"
       />
     </>
   );

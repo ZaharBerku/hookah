@@ -680,7 +680,7 @@ for (const locale of LOCALES) {
     assert.equal(props.label, texts.title);
     assert.equal(props.category, "bong");
     assert.equal(props.type, "bonhy");
-    assert.equal(props.defaultPageFilter, "/bong/bonhy");
+    assert.equal(props.defaultPageFilter, "bong:bonhy");
     assert.equal(props.landing, undefined);
     const crumbs = breadcrumbJsonLd(
       find(tree, Breadcrumb).props

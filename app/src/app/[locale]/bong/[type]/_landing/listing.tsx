@@ -17,6 +17,7 @@ import {
 import { requireListingType } from "@/lib/requireListingType";
 import { cachedQuery } from "@/lib/server";
 import { landingOf } from "@/utils/catalog/bong";
+import { encodeFilterPage } from "@/utils/catalog/filterPageKey";
 import { getLandingMessages } from "@/utils/catalog/listingType";
 import { checkImageFormat, getLocale } from "@/utils/helpers";
 import { buildAlternates } from "@/utils/seo/alternates";
@@ -90,7 +91,7 @@ export async function landingListingPage(
         category={Category.BONG}
         type={type}
         landing={landing.filter}
-        defaultPageFilter={page}
+        defaultPageFilter={encodeFilterPage(page)}
         filterMissing={filterMissing}
       />
       <SectionFAQ

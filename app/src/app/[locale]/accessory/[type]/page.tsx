@@ -16,6 +16,7 @@ import {
 import { requireListingType } from "@/lib/requireListingType";
 import { cachedQuery, getCachedQuery } from "@/lib/server";
 import { subtypeChips } from "@/lib/subtypes";
+import { encodeFilterPage } from "@/utils/catalog/filterPageKey";
 import { subtypesCoverType } from "@/utils/catalog/subtypes";
 import { checkImageFormat, getLocale } from "@/utils/helpers";
 import { buildAlternates } from "@/utils/seo/alternates";
@@ -94,7 +95,7 @@ export default async function CoalType({
         list={list}
         category={Category.ACCESSORY}
         type={params.type}
-        defaultPageFilter={filterPage}
+        defaultPageFilter={encodeFilterPage(filterPage)}
       />
       <SectionFAQ
         nameTranslations={`Accessory.Types.${params.type}`}

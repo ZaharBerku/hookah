@@ -18,6 +18,7 @@ import {
 } from "@/lib/productList";
 import { requireListingType } from "@/lib/requireListingType";
 import { cachedQuery, getCachedQuery } from "@/lib/server";
+import { encodeFilterPage } from "@/utils/catalog/filterPageKey";
 import { checkImageFormat, getLocale } from "@/utils/helpers";
 import { buildAlternates } from "@/utils/seo/alternates";
 import { getBreadcrumbProps } from "@/utils/seo/breadcrumbs";
@@ -82,7 +83,7 @@ export default async function BongType({
         list={brands.length ? brands : null}
         category={Category.BONG}
         type={params.type}
-        defaultPageFilter={page}
+        defaultPageFilter={encodeFilterPage(page)}
         filterMissing={filterMissing}
       />
       {citySections && <SectionText sections={citySections} locale={locale} />}

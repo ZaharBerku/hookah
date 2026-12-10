@@ -90,7 +90,7 @@ export default async function Brand({
         slugBrand={params.brand}
         category={Category.ACCESSORY}
         type={params.type}
-        defaultPageFilter={"/accessory/*"}
+        defaultPageFilter="accessory:*"
       />
       {brandTexts.hasFaq && (
         <SectionFAQ

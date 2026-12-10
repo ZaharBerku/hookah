@@ -366,7 +366,7 @@ for (const locale of LOCALES) {
     assert.equal(props.category, "bong");
     assert.equal(props.type, "bonhy");
     assert.deepEqual(props.list, [STORM]);
-    assert.equal(props.defaultPageFilter, "/bong/bonhy");
+    assert.equal(props.defaultPageFilter, "bong:bonhy");
     assert.equal(
       calls.some(({ variables }) => "t0" in variables),
       false
@@ -448,7 +448,7 @@ for (const locale of LOCALES) {
     assert.equal(props.slugBrand, "storm-hookah");
     assert.equal(props.category, "bong");
     assert.equal(props.type, "bonhy");
-    assert.equal(props.defaultPageFilter, "/bong/bonhy");
+    assert.equal(props.defaultPageFilter, "bong:bonhy");
     assert.deepEqual(
       find(tree, Breadcrumb).props.items.map(({ path }) => path),
       [

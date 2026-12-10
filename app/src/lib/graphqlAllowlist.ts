@@ -12,6 +12,7 @@ import {
   GET_DISCOUNT_PRODUCTS_QUERY,
   GET_NEW_PRODUCTS_QUERY,
   GET_PRODUCTS_BY_COMPOSITE_ID_QUERY,
+  GET_PRODUCTS_BY_OD_ID_QUERY,
   GET_PRODUCTS_QUERY,
   GET_PRODUCTS_RANGE_QUERY,
   GET_TOP_PRODUCTS_QUERY,
@@ -20,6 +21,7 @@ import {
 } from "@/query/schema";
 import { DocumentNode, getOperationAST, parse, print, visit } from "graphql";
 
+import { MAX_FAVORITES } from "@/lib/likes";
 import previousDocuments from "@/lib/previousGraphqlDocuments.json";
 import {
   CATALOG_LANDINGS,
@@ -47,6 +49,17 @@ const validateLikeDelta = (variables: Variables) =>
   hasOnlyKeys(variables, ["odId", "delta"]) &&
   isIntegerBetween(variables.odId, 0, Number.MAX_SAFE_INTEGER) &&
   (variables.delta === 1 || variables.delta === -1);
+
+const validateFavorites = (variables: Variables) =>
+  hasOnlyKeys(variables, ["locale", "odIds", "limit"]) &&
+  (variables.locale === "uk" || variables.locale === "ru") &&
+  Array.isArray(variables.odIds) &&
+  variables.odIds.length > 0 &&
+  variables.odIds.length <= MAX_FAVORITES &&
+  variables.odIds.every((id) =>
+    isIntegerBetween(id, 0, Number.MAX_SAFE_INTEGER)
+  ) &&
+  variables.limit === variables.odIds.length;
 
 const hasValidSort = (variables: Variables) =>
   variables.sort === undefined || isAllowedSortOrder(variables.sort);
@@ -110,6 +123,7 @@ const ALLOWED_OPERATIONS: AllowedOperation[] = [
         (id) => typeof id === "string" && id.length > 0 && id.length <= 200
       )
   },
+  { document: GET_PRODUCTS_BY_OD_ID_QUERY, validate: validateFavorites },
   { document: GET_ACCESSORY_BY_PRODUCT_OD_ID_QUERY },
   { document: GET_BONG_BY_PRODUCT_OD_ID_QUERY },
   { document: GET_HOOKAHS_BY_PRODUCT_OD_ID_QUERY },

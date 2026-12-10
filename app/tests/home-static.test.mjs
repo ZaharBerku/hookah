@@ -418,6 +418,7 @@ test("header passes the shared media strings to its logos", () => {
     "@/componets/molecules": {
       Banner: () => null,
       Catalog: () => null,
+      FavoritesLink: () => null,
       MainSearch: () => null,
       ShoppingCart: () => null,
       Sidebar: () => null,

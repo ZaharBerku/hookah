@@ -4,6 +4,7 @@ import { Header } from "@/componets/atoms/Header";
 import { Wrapper } from "@/componets/atoms/Wrapper";
 import { Banner } from "@/componets/molecules/Banner";
 import { Catalog } from "@/componets/molecules/Catalog";
+import { FavoritesLink } from "@/componets/molecules/FavoritesLink";
 import { Logo } from "@/componets/molecules/Logo";
 import { MainSearch } from "@/componets/molecules/MainSearch";
 import { ShoppingCart } from "@/componets/molecules/ShoppingCart";
@@ -52,6 +53,7 @@ const RootHeader: FC<RootHeaderProps> = ({ isCloseBanner }) => {
               textClassName="text-muted"
               activeClassName="text-primary"
             />
+            <FavoritesLink />
             <ShoppingCart />
           </div>
         </Wrapper>

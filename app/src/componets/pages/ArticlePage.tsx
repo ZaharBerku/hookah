@@ -1,4 +1,5 @@
 import { PreloadCmsImage } from "@/componets/atoms/PreloadCmsImage";
+import { TextLinks } from "@/componets/atoms/TextLinks";
 import { ArticleCard } from "@/componets/molecules/ArticleCard";
 import { Breadcrumb } from "@/componets/molecules/Breadcrumb";
 import { ProductList } from "@/componets/organisms/ProductList";
@@ -10,6 +11,7 @@ import { IMAGE_SIZES } from "@/utils/imageSizes";
 import { articleMarkdownToHtml } from "@/utils/markdown";
 import Link from "@/utils/navigation/link";
 import { articleBrandLinks } from "@/utils/seo/articleBrandLinks";
+import { articleSeeAlso } from "@/utils/seo/articleSeeAlso";
 import { getBreadcrumbProps } from "@/utils/seo/breadcrumbs";
 import type {
   Article,
@@ -39,6 +41,7 @@ export async function ArticlePage({
     article.brands.data.map(({ attributes }) => attributes)
   );
   const products = article.products.data;
+  const seeAlso = articleSeeAlso(article.slug, article.category);
 
   return (
     <>
@@ -98,6 +101,20 @@ export async function ArticlePage({
           }}
         />
       </article>
+      <section data-see-also className="mx-auto mt-16 max-w-3xl space-y-4">
+        <h2 className="text-xl font-bold">{t("seeAlso.title")}</h2>
+        <ul className="list-disc space-y-2 pl-6 leading-relaxed">
+          {seeAlso.map((key) => (
+            <li key={key}>
+              <TextLinks
+                text={t(`seeAlso.links.${key}`)}
+                locale={locale}
+                className="text-primary-text underline hover:text-primary-hover"
+              />
+            </li>
+          ))}
+        </ul>
+      </section>
       {products.length > 0 && (
         <section className="mt-16 space-y-6">
           <h2 className="text-xl font-bold">{t("products")}</h2>

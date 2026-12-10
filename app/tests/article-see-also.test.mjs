@@ -1,0 +1,211 @@
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import { resolve } from "node:path";
+import { test } from "node:test";
+
+import { isLiveRoute } from "./support/live-routes.mjs";
+import { appRequire, createLoader, src } from "./support/load-tsx.mjs";
+
+const React = appRequire("react");
+const { createTranslator } = appRequire("next-intl");
+const { renderToStaticMarkup } = appRequire("react-dom/server");
+const { micromark } = await import("micromark");
+
+const locales = ["uk", "ru"];
+const messages = Object.fromEntries(
+  locales.map((locale) => [
+    locale,
+    JSON.parse(
+      readFileSync(
+        new URL(`../messages/${locale}.json`, import.meta.url),
+        "utf8"
+      )
+    )
+  ])
+);
+const BUY_HOOKAH = { uk: "купити кальян", ru: "купить кальян" };
+
+const HOOKAH_ARTICLES = [
+  "budova-kalianu",
+  "personalnyi-mundshtuk",
+  "shcho-take-kalaud",
+  "yak-pochystyty-kalian",
+  "yak-rozpalyty-vuhillia",
+  "yak-vybraty-kalian",
+  "yak-vybraty-kolbu",
+  "yak-zibraty-kalian",
+  "yake-vuhillia-vybraty",
+  "yaku-chashu-vybraty",
+  "zapravka-dlia-kalianu"
+];
+const BONG_ARTICLES = [
+  "yak-vybraty-bonh",
+  "rozmir-shlifa-bonha",
+  "yak-vybraty-hrynder"
+];
+const TOPIC_LINKS = {
+  "personalnyi-mundshtuk": "accessory/personalni-mundshtuki",
+  "shcho-take-kalaud": "accessory/kalaudi",
+  "yak-rozpalyty-vuhillia": "coal",
+  "yak-vybraty-kolbu": "accessory/kolbi",
+  "yake-vuhillia-vybraty": "coal",
+  "yaku-chashu-vybraty": "accessory/chasha",
+  "yak-vybraty-hrynder": "bong/hryndery",
+  "yak-vybraty-bonh": "bong/bonhy",
+  "rozmir-shlifa-bonha": "bong/shlify"
+};
+
+const load = createLoader({
+  "next-intl/server": {
+    getTranslations: async ({ locale, namespace }) =>
+      createTranslator({
+        locale,
+        messages: messages[locale],
+        namespace,
+        onError: (error) => {
+          throw error;
+        }
+      })
+  },
+  "@/utils/navigation": { locales },
+  "@/utils/seo/breadcrumbs": { getBreadcrumbProps: async () => ({}) },
+  "@/componets/molecules/Breadcrumb": { Breadcrumb: () => null },
+  "@/componets/atoms/Icon": { Icon: () => null },
+  "@/componets/organisms/ProductList": { ProductList: () => null },
+  micromark: { micromark }
+});
+const { ArticlePage } = load(resolve(src, "componets/pages/ArticlePage.tsx"));
+const { SEE_ALSO_LINKS, articleSeeAlso } = load(
+  resolve(src, "utils/seo/articleSeeAlso.ts")
+);
+
+const article = (slug, category = "hookah") => ({
+  slug,
+  title: `Title ${slug}`,
+  excerpt: null,
+  cover: null,
+  category,
+  publishedOn: "2026-11-20",
+  updatedAt: "2026-11-20T12:00:00.000Z",
+  metaTitle: null,
+  metaDescription: "Description",
+  body: "Intro\n\n## Section",
+  brands: { data: [] },
+  products: { data: [] },
+  faq: [],
+  localizations: []
+});
+
+const expand = async (node) => {
+  if (Array.isArray(node)) return Promise.all(node.map(expand));
+  if (!React.isValidElement(node)) return node;
+  if (typeof node.type === "function" && !node.type.prototype?.render) {
+    const rendered = await expand(await node.type(node.props));
+    return node.key === null
+      ? rendered
+      : React.createElement(React.Fragment, { key: node.key }, rendered);
+  }
+  const { children } = node.props;
+  if (children === undefined) return node;
+  const expanded = await expand(children);
+  return Array.isArray(children)
+    ? React.cloneElement(node, undefined, ...expanded)
+    : React.cloneElement(node, undefined, expanded);
+};
+
+const seeAlso = async (locale, slug, category) => {
+  const html = renderToStaticMarkup(
+    await expand(
+      ArticlePage({ locale, article: article(slug, category), related: [] })
+    )
+  );
+  const block = html.match(/<section data-see-also[^>]*>[\s\S]*?<\/section>/);
+  assert.ok(block, `${locale}/${slug} has no see-also block`);
+  const links = [
+    ...block[0].matchAll(/<a [^>]*href="([^"]+)"[^>]*>([^<]+)<\/a>/g)
+  ].map(([, href, text]) => ({ href, text }));
+  return { html: block[0], links };
+};
+
+test("every see-also link has copy with one live same-locale link in both locales", () => {
+  for (const locale of locales) {
+    const copy = messages[locale].Blog.seeAlso;
+    assert.equal(typeof copy.title, "string");
+    assert.deepEqual(
+      Object.keys(copy.links).sort(),
+      [...SEE_ALSO_LINKS].sort()
+    );
+    const anchors = Object.values(copy.links).map((text) => {
+      const found = [...text.matchAll(/\[([^\]]+)\]\((\/[^)]*)\)/g)];
+      assert.equal(found.length, 1, text);
+      const [, anchor, path] = found[0];
+      assert.ok(isLiveRoute(messages[locale], `/${locale}${path}`), path);
+      assert.doesNotMatch(anchor, /^(тут|здесь|детальніше|подробнее)$/i);
+      return anchor;
+    });
+    assert.equal(new Set(anchors).size, anchors.length);
+  }
+});
+
+test("every known article renders a see-also block of live links of its own locale", async () => {
+  for (const locale of locales) {
+    for (const slug of [...HOOKAH_ARTICLES, ...BONG_ARTICLES]) {
+      const { html, links } = await seeAlso(locale, slug);
+      assert.match(html, /<h2[^>]*>/);
+      assert.ok(links.length >= 2, `${locale}/${slug}`);
+      assert.equal(new Set(links.map(({ text }) => text)).size, links.length);
+      for (const { href } of links) {
+        assert.ok(href.startsWith(`/${locale}/`), href);
+        assert.ok(isLiveRoute(messages[locale], href), `${href} is not live`);
+      }
+      if (TOPIC_LINKS[slug]) {
+        assert.ok(
+          links.some(({ href }) => href === `/${locale}/${TOPIC_LINKS[slug]}`),
+          `${locale}/${slug} misses its topic link`
+        );
+      }
+    }
+  }
+});
+
+test("hookah articles link the hookah catalog with a buying anchor", async () => {
+  for (const locale of locales) {
+    for (const slug of HOOKAH_ARTICLES) {
+      const { links } = await seeAlso(locale, slug);
+      assert.ok(
+        links.some(
+          ({ href, text }) =>
+            href === `/${locale}/hookah` && text === BUY_HOOKAH[locale]
+        ),
+        `${locale}/${slug}`
+      );
+    }
+  }
+});
+
+test("bong and grinder articles link the bong section and not hookahs", async () => {
+  for (const locale of locales) {
+    for (const slug of BONG_ARTICLES) {
+      const { links } = await seeAlso(locale, slug);
+      assert.ok(links.some(({ href }) => href === `/${locale}/bong`));
+      assert.ok(
+        links.every(({ href }) => !href.startsWith(`/${locale}/hookah`)),
+        `${locale}/${slug}`
+      );
+    }
+  }
+});
+
+test("an unknown article falls back to the hookah catalog plus its category", async () => {
+  assert.deepEqual(articleSeeAlso("new-article", "general"), ["hookah"]);
+  assert.deepEqual(articleSeeAlso("new-article", "coal"), ["hookah", "coal"]);
+  assert.deepEqual(articleSeeAlso("toString", "unknown"), ["hookah"]);
+  for (const locale of locales) {
+    const { links } = await seeAlso(locale, "new-article", "accessory");
+    assert.deepEqual(
+      links.map(({ href }) => href),
+      [`/${locale}/hookah`, `/${locale}/accessory`]
+    );
+    assert.equal(links[0].text, BUY_HOOKAH[locale]);
+  }
+});

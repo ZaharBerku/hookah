@@ -204,6 +204,28 @@ for (const locale of LOCALES) {
     }
   });
 
+  test(`${locale}: the favorites link is named with and without likes`, () => {
+    for (const count of [0, 3]) {
+      const { FavoritesLink } = loadFor(locale, {
+        "@/hooks": { useStores: () => ({ favorites: { count } }) },
+        react: { ...React, useState: () => React.useState(true) }
+      })(resolve(src, "componets/molecules/FavoritesLink/index.tsx"));
+      const html = renderToStaticMarkup(React.createElement(FavoritesLink));
+      const [favorites] = assertAllNamed(html);
+      assert.equal(favorites.href, "/favorites");
+      assert.equal(
+        favorites.name,
+        count
+          ? createTranslator({
+              locale,
+              messages: messages[locale],
+              namespace: "A11y"
+            })("favoritesWithCount", { count })
+          : a11y.favorites
+      );
+    }
+  });
+
   test(`${locale}: the mobile menu button is named and reports its state`, () => {
     const { Sidebar } = loadFor(locale, {
       "@/componets/molecules": { SwitchLanguage: () => null, Logo: () => null },

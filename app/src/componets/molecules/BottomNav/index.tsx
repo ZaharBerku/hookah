@@ -29,10 +29,19 @@ const Item = ({ icon, label }: { icon: ReactNode; label: string }) => (
   </>
 );
 
+const Badge = ({ count }: { count: number }) => (
+  <span
+    aria-hidden="true"
+    className="absolute -right-2.5 -top-1.5 flex h-[18px] min-w-[18px] items-center justify-center rounded-full bg-primary px-1 text-[11px] leading-none text-black"
+  >
+    {count > 99 ? "99+" : count}
+  </span>
+);
+
 const BottomNav = observer(() => {
   const t = useTranslations("BottomNav");
   const pathname = usePublicPathname();
-  const { cart } = useStores();
+  const { cart, favorites } = useStores();
   const [mounted, setMounted] = useState(false);
   useEffect(() => setMounted(true), []);
 
@@ -41,8 +50,10 @@ const BottomNav = observer(() => {
   const section = pathname.split("/")[2] ?? "";
   const home = !section;
   const inCart = section === "cart";
+  const inFavorites = section === "favorites";
   const inCatalog = (CATALOG_CATEGORIES as readonly string[]).includes(section);
   const count = mounted ? cart.totalProductsQuantity : 0;
+  const liked = mounted ? favorites.count : 0;
 
   return (
     <>
@@ -92,6 +103,28 @@ const BottomNav = observer(() => {
           />
         </button>
         <Link
+          href="/favorites"
+          prefetch={false}
+          aria-current={inFavorites ? "page" : undefined}
+          aria-label={
+            liked ? t("favoritesWithCount", { count: liked }) : t("favorites")
+          }
+          className={itemClass(inFavorites)}
+        >
+          <Item
+            icon={
+              <span className="relative">
+                <Icon
+                  type="LikeIcon"
+                  className="h-6 w-6 [&_path]:stroke-current"
+                />
+                {liked > 0 && <Badge count={liked} />}
+              </span>
+            }
+            label={t("favorites")}
+          />
+        </Link>
+        <Link
           href="/cart"
           aria-current={inCart ? "page" : undefined}
           aria-label={count ? t("cartWithCount", { count }) : t("cart")}
@@ -101,14 +134,7 @@ const BottomNav = observer(() => {
             icon={
               <span className="relative">
                 <Icon type="CartIcon" className="h-6 w-6 fill-current" />
-                {count > 0 && (
-                  <span
-                    aria-hidden="true"
-                    className="absolute -right-2.5 -top-1.5 flex h-[18px] min-w-[18px] items-center justify-center rounded-full bg-primary px-1 text-[11px] leading-none text-black"
-                  >
-                    {count > 99 ? "99+" : count}
-                  </span>
-                )}
+                {count > 0 && <Badge count={count} />}
               </span>
             }
             label={t("cart")}

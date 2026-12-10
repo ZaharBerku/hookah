@@ -38,6 +38,40 @@ const readLikedIds = (storage: LikeStorage | null, key: string): unknown[] => {
   }
 };
 
+export const MAX_FAVORITES = 100;
+
+export const readLikedOdIds = (
+  storage: LikeStorage | null,
+  key: string
+): number[] => {
+  const ids = readLikedIds(storage, key)
+    .map((id) => (typeof id === "string" && id.trim() ? Number(id) : id))
+    .filter(
+      (id): id is number => Number.isSafeInteger(id) && (id as number) >= 0
+    );
+  return Array.from(new Set(ids));
+};
+
+export const latestFavorites = (ids: number[], max = MAX_FAVORITES) =>
+  ids.slice(-max).reverse();
+
+export const forgetLikes = (
+  storage: LikeStorage | null,
+  key: string,
+  odIds: number[]
+) => {
+  if (!odIds.length) return true;
+  const kept = readLikedIds(storage, key).filter(
+    (id) => !odIds.some((odId) => sameId(id, odId))
+  );
+  try {
+    storage?.setItem(key, JSON.stringify(kept));
+    return true;
+  } catch {
+    return false;
+  }
+};
+
 export const isLiked = (
   storage: LikeStorage | null,
   key: string,

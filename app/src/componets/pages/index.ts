@@ -6,5 +6,6 @@ export { HookahProductPage } from "./HookahProductPage";
 export { TobaccoProductPage } from "./TobaccoProductPage";
 export { AccessoryProductPage } from "./AccessoryProductPage";
 export { SearchPage } from "./SearchPage";
+export { FavoritesPage } from "./FavoritesPage";
 export { BrandPage } from "./BrandPage";
 export { ErrorPage } from "./ErrorPage";

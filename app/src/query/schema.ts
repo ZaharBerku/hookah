@@ -364,6 +364,26 @@ export const CHANGE_LIKES_MUTATION = gql`
   }
 `;
 
+export const GET_PRODUCTS_BY_OD_ID_QUERY = gql`
+  ${PRODUCT_CARD_FRAGMENT}
+  query GetProductsByOdId(
+    $locale: I18NLocaleCode!
+    $odIds: [Int]!
+    $limit: Int!
+  ) {
+    products: products_connection(
+      locale: $locale
+      filters: { odId: { in: $odIds } }
+      pagination: { limit: $limit }
+      sort: ["compositeId:asc"]
+    ) {
+      data {
+        ...ProductCard
+      }
+    }
+  }
+`;
+
 export const GET_PRODUCTS_BY_COMPOSITE_ID_QUERY = gql`
   ${PRODUCT_ATTRIBUTES_FRAGMENT}
   query GetProductsByCompositeId(

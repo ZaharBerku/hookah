@@ -8,6 +8,7 @@ import { useTranslations } from "next-intl";
 import { FC, useEffect, useRef, useState, MouseEvent } from "react";
 import toast from "react-hot-toast";
 
+import { useStores } from "@/hooks";
 import {
   getLikeStorage,
   isLiked,
@@ -29,6 +30,7 @@ const Liker: FC<LikerPops> = ({ likes, odId, id }) => {
     count: toLikesCount(likes)
   }));
   const pending = useRef(false);
+  const { favorites } = useStores();
   const [changeLikes] = useMutation(CHANGE_LIKES_MUTATION);
   const t = useTranslations("Toaster");
   const tA11y = useTranslations("A11y");
@@ -45,7 +47,10 @@ const Liker: FC<LikerPops> = ({ likes, odId, id }) => {
         key: localStorageKeys.likes,
         send: (change) =>
           changeLikes({ variables: { odId: Number(odId), delta: change } }),
-        render: setState
+        render: (next) => {
+          setState(next);
+          favorites.sync();
+        }
       });
       if (delta !== null) toast.success(delta === 1 ? t("like") : t("dislike"));
     } finally {

@@ -211,6 +211,7 @@ describe("like button rendering", () => {
       }
     },
     "next-intl": { useTranslations: () => (key) => key },
+    "@/hooks": { useStores: () => ({ favorites: { sync: () => {} } }) },
     "react-hot-toast": { __esModule: true, default: { success: () => {} } },
     "@/utils/variables": { localStorageKeys: { likes: KEY } }
   })(resolve(src, "componets/molecules/Liker/index.tsx"));

@@ -79,7 +79,7 @@ const sorted = (links) => [...new Set(links)].sort();
 
 test("the menu links every category, type and subtype and the first children of each type", () => {
   const html = renderToStaticMarkup(React.createElement(Menu, {}));
-  assert.equal(allLinks.length, 193);
+  assert.equal(allLinks.length, 196);
   assert.equal(menuLinks.size, 126);
   assert.deepEqual(sorted(hrefs(html)), sorted(menuLinks));
   for (const link of [

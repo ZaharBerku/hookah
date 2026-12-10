@@ -13,6 +13,7 @@ import { getLocale } from "@/utils/helpers";
 import { getBreadcrumbProps } from "@/utils/seo/breadcrumbs";
 
 export const dynamic = "force-dynamic";
+export const maxDuration = 45;
 
 export default async function TopProducts({
   params,

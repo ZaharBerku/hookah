@@ -7,6 +7,7 @@ import { getClientIp } from "@/utils/helpers/getClientIp";
 import { isSupportedLocale, parseOdId } from "@/utils/seo/productRoute";
 
 export const dynamic = "force-dynamic";
+export const maxDuration = 30;
 
 const MAX_ITEMS = 8;
 const rateLimiter = createRateLimiter({ limit: 60, windowMs: 10 * 60 * 1000 });

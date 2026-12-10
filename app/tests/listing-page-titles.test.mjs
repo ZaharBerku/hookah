@@ -99,8 +99,7 @@ for (const [route, params] of [
         assert.equal(third.title, fullTitle);
       } else {
         assert.ok(third.title.length <= 65);
-        assert.ok(third.title.endsWith(`… ${SUFFIX[locale]} | Hookah Store`));
-        assert.ok(first.title.startsWith(third.title.split("…")[0]));
+        assert.doesNotMatch(third.title, /\d\s*…|(від|от)\s*…/);
       }
       const fullDescription = `${first.description} ${SUFFIX[locale]}`;
       if (fullDescription.length <= 160) {
@@ -294,4 +293,38 @@ test("bong hub, type and landing texts fit page 2–99", async () => {
       }
     }
   }
+});
+
+test("a later page drops the price from a title that would otherwise be cut", async () => {
+  const { listPageText } = createLoader({
+    "next-intl/server": {
+      getTranslations:
+        async () =>
+        (key, { page }) =>
+          `— стор. ${page}`
+    },
+    "@/lib/productList": {
+      canonicalListPage: (searchParams) => Number(searchParams?.page ?? 1)
+    },
+    "@/utils/seo/alternates": {}
+  })(resolve(src, "lib/listPageText.ts"));
+  const long = {
+    title:
+      "Купити кальян в Україні — ціни від 3200 грн, доставка | Hookah Store",
+    shortTitle: "Купити кальян в Україні — доставка | Hookah Store",
+    description: "Опис"
+  };
+  assert.equal((await listPageText("uk", {}, long)).title, long.title);
+  assert.equal(
+    (await listPageText("uk", { page: "3" }, long)).title,
+    "Купити кальян в Україні — доставка — стор. 3 | Hookah Store"
+  );
+  const short = {
+    ...long,
+    title: "Кальяни Karma — від 900 грн | Hookah Store"
+  };
+  assert.equal(
+    (await listPageText("uk", { page: "3" }, short)).title,
+    "Кальяни Karma — від 900 грн — стор. 3 | Hookah Store"
+  );
 });

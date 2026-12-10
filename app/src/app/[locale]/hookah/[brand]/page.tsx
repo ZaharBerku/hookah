@@ -48,9 +48,14 @@ const hookahBrandTitle = async (
     getTranslations({ locale, namespace: "Hookah.Metadata" }),
     getCategoryMinPrice(Category.HOOKAH, slug)
   ]);
-  return price === null
-    ? t("brandTitle", { brand })
-    : t("brandTitleWithPrice", { brand, price: String(Math.floor(price)) });
+  const shortTitle = t("brandTitle", { brand });
+  return {
+    shortTitle,
+    title:
+      price === null
+        ? shortTitle
+        : t("brandTitleWithPrice", { brand, price: String(Math.floor(price)) })
+  };
 };
 
 const hookahBrandHeading = async (
@@ -172,9 +177,9 @@ export async function generateMetadata({
   const { title: brandTitle, description: brandDescription } =
     await getBrandTexts(locale, `Hookah.Brands.${params.brand}`, brandName);
   const { title, description } = await listPageText(locale, searchParams, {
-    title: isUnbranded(params.brand)
-      ? brandTitle
-      : await hookahBrandTitle(locale, params.brand, brandName),
+    ...(isUnbranded(params.brand)
+      ? { title: brandTitle }
+      : await hookahBrandTitle(locale, params.brand, brandName)),
     description: brandDescription ?? t("description", { brand: brandName })
   });
   return {

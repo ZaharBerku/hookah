@@ -87,6 +87,7 @@ export const categoryMetadataText = async (
   const values = { price: String(min) };
   return {
     title: t("titleWithPrice", values),
+    shortTitle: t("title"),
     description:
       withRange && max !== null && max > min
         ? t("descriptionWithRange", { min: String(min), max: String(max) })

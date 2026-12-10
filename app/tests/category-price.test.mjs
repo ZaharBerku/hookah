@@ -240,6 +240,7 @@ for (const [locale, from, to, delivery] of [
     for (const { t, text } of [noMax, sameMax, missingRead]) {
       assert.deepEqual(text, {
         title: t("titleWithPrice", { price: "3200" }),
+        shortTitle: t("title"),
         description: t("descriptionWithPrice", { price: "3200" })
       });
     }
@@ -261,6 +262,7 @@ test("other categories keep the lowest-price description", async () => {
         await categoryMetadataText(namespace.toLowerCase(), t),
         {
           title: t("titleWithPrice", { price: "250" }),
+          shortTitle: t("title"),
           description: t("descriptionWithPrice", { price: "250" })
         },
         `${locale} ${namespace}`

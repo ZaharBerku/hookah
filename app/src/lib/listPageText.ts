@@ -4,8 +4,10 @@ import { type ListSearchParams, canonicalListPage } from "@/lib/productList";
 import { buildAlternates } from "@/utils/seo/alternates";
 
 const BRAND_SUFFIX = " | Hookah Store";
+const TITLE_LIMIT = 65;
 
 type ListText = { title: string; description: string };
+type ListInput = ListText & { shortTitle?: string };
 
 const appendWithinLimit = (text: string, suffix: string, limit: number) => {
   const available = limit - suffix.length;
@@ -25,20 +27,24 @@ const appendWithinLimit = (text: string, suffix: string, limit: number) => {
 export const listPageText = async (
   locale: "uk" | "ru",
   searchParams: ListSearchParams | undefined,
-  { title, description }: ListText
+  { title: fullTitle, shortTitle, description }: ListInput
 ): Promise<ListText> => {
   const page = canonicalListPage(searchParams);
-  if (page <= 1) return { title, description };
+  if (page <= 1) return { title: fullTitle, description };
   const t = await getTranslations({ locale, namespace: "Pagination" });
   const suffix = t("pageSuffix", { page });
+  const title =
+    shortTitle && fullTitle.length + suffix.length + 1 > TITLE_LIMIT
+      ? shortTitle
+      : fullTitle;
   return {
     title: title.endsWith(BRAND_SUFFIX)
       ? appendWithinLimit(
           title.slice(0, -BRAND_SUFFIX.length),
           ` ${suffix}${BRAND_SUFFIX}`,
-          65
+          TITLE_LIMIT
         )
-      : appendWithinLimit(title, ` ${suffix}`, 65),
+      : appendWithinLimit(title, ` ${suffix}`, TITLE_LIMIT),
     description: appendWithinLimit(description, ` ${suffix}`, 160)
   };
 };

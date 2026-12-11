@@ -17,6 +17,7 @@ interface UseProductListCacheOptions {
   fetchFilterProduct: (values?: any, page?: number) => Promise<void>;
   initialVariables: any;
   hasInitialList?: boolean;
+  initialCount?: number;
 }
 
 export const useProductListCache = ({
@@ -24,7 +25,8 @@ export const useProductListCache = ({
   setPaginationMeta,
   fetchFilterProduct,
   initialVariables,
-  hasInitialList = false
+  hasInitialList = false,
+  initialCount = 0
 }: UseProductListCacheOptions) => {
   const pathname = usePathname();
   const restoredRef = useRef(false);
@@ -36,7 +38,7 @@ export const useProductListCache = ({
 
   const updateCache = useCallback(
     (products: any[], pagination: any, key = getCacheKey()) => {
-      if (products && pagination) {
+      if (products?.length && pagination) {
         saveProductListCache(key, { products, pagination });
       }
     },
@@ -51,7 +53,7 @@ export const useProductListCache = ({
     const cacheKey = getCacheKey();
     const cached = getProductListCache(cacheKey);
 
-    if (cached) {
+    if (cached && cached.products.length > initialCount) {
       restoredRef.current = true;
       setProducts(cached.products);
       setPaginationMeta(cached.pagination);

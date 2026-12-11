@@ -25,6 +25,9 @@ const STRING_FIELD_LIMITS = {
   requestHash: 255,
   address: 1000,
   department: 1000,
+  street: 255,
+  house: 255,
+  apartment: 255,
 };
 
 const ERROR_CODES = {
@@ -67,6 +70,9 @@ const VARCHAR_FIELDS = [
   "idempotencyKey",
   "requestHash",
   "promocode",
+  "street",
+  "house",
+  "apartment",
 ];
 
 const validateColumnLimits = (data) => {

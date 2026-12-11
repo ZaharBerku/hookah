@@ -272,10 +272,10 @@ test("the delivery block states the recorded term, prices, branch counts and dat
     items: [
       messages.uk.CityDelivery.sent,
       `До відділення: орієнтовно ${facts.kyiv.prices.hookah.branch} грн, наступного дня після відправлення.`,
-      `Кур'єром Нової пошти: орієнтовно ${facts.kyiv.prices.hookah.courier} грн, наступного дня після відправлення, оберіть при оформленні.`,
+      `Кур'єр: орієнтовно ${facts.kyiv.prices.hookah.courier} грн, наступного дня після відправлення. Обирається при оформленні.`,
       `Відділень Нової пошти в Києві: ${facts.kyiv.branches}. Поштоматів: ${facts.kyiv.postomats}.`
     ],
-    note: `Тариф Нової пошти на ${recorded.recordedAt.split("-").reverse().join(".")} для посилки 3 кг (2000 грн) у будній день; оплачує отримувач. [Умови доставки й оплати](/uk/delivery-payment).`
+    note: `Тариф Нової пошти на ${recorded.recordedAt.split("-").reverse().join(".")}. Посилка 3 кг, оголошена вартість 2000 грн. Відправлення в будній день, оплачує отримувач. [Умови доставки й оплати](/uk/delivery-payment).`
   });
   assert.deepEqual(facts.kyiv.days, { branch: 1, courier: 1 });
 
@@ -288,13 +288,13 @@ test("the delivery block states the recorded term, prices, branch counts and dat
     `В отделение: ориентировочно ${Math.round(facts.kharkiv.prices.pod.branch)} грн, на следующий день после отправки.`
   );
   assert.equal(pod.items.at(-1), messages.ru.CityDelivery.adults);
-  assert.match(pod.note, /посылки 0,3 кг \(700 грн\)/);
+  assert.match(pod.note, /Посылка 0,3 кг, объявленная стоимость 700 грн/);
 
   assert.equal(facts.dnipro.days.courier, 2);
   const dnipro = cityDeliveryBlock(messages.uk, "swipe", "dnipro");
   assert.equal(
     dnipro.items[2],
-    `Кур'єром Нової пошти: орієнтовно ${facts.dnipro.prices.swipe.courier} грн, через 2 дні після відправлення, оберіть при оформленні.`
+    `Кур'єр: орієнтовно ${facts.dnipro.prices.swipe.courier} грн, через 2 дні після відправлення. Обирається при оформленні.`
   );
   assert.ok(!dnipro.items.includes(messages.uk.CityDelivery.adults));
   assert.equal(cityDeliveryBlock(messages.uk, "hookah", "london"), undefined);

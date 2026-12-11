@@ -50,6 +50,7 @@ const TOPIC_LINKS = {
   "yak-vybraty-kolbu": "accessory/kolbi",
   "yake-vuhillia-vybraty": "coal",
   "yaku-chashu-vybraty": "accessory/chasha",
+  "zapravka-dlia-kalianu": "tobacco",
   "yak-vybraty-hrynder": "bong/hryndery",
   "yak-vybraty-bonh": "bong/bonhy",
   "rozmir-shlifa-bonha": "bong/shlify"
@@ -75,7 +76,7 @@ const load = createLoader({
   micromark: { micromark }
 });
 const { ArticlePage } = load(resolve(src, "componets/pages/ArticlePage.tsx"));
-const { SEE_ALSO_LINKS, articleSeeAlso } = load(
+const { SEE_ALSO_ARTICLES, SEE_ALSO_LINKS, articleSeeAlso } = load(
   resolve(src, "utils/seo/articleSeeAlso.ts")
 );
 
@@ -144,6 +145,18 @@ test("every see-also link has copy with one live same-locale link in both locale
       return anchor;
     });
     assert.equal(new Set(anchors).size, anchors.length);
+  }
+});
+
+test("the slug map covers exactly the published articles with 2-5 links each", () => {
+  assert.deepEqual(
+    [...SEE_ALSO_ARTICLES].sort(),
+    [...HOOKAH_ARTICLES, ...BONG_ARTICLES].sort()
+  );
+  for (const slug of SEE_ALSO_ARTICLES) {
+    const links = articleSeeAlso(slug, "general");
+    assert.ok(links.length >= 2 && links.length <= 5, slug);
+    assert.equal(new Set(links).size, links.length, slug);
   }
 });
 

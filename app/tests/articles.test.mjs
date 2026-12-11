@@ -164,6 +164,13 @@ test("BlogPosting maps publication dates, canonical, cover CDN and shared organi
   const [store] = homeJsonLd({ locale: "uk", description: "d" });
   assert.equal(store.name, storeRef.name);
   assert.equal(store["@id"], STORE_ID);
+  const backdated = articleJsonLd("uk", {
+    ...row,
+    publishedOn: "2026-12-08",
+    updatedAt: "2026-12-07T23:08:17.553Z"
+  });
+  assert.equal(backdated.datePublished, "2026-12-08");
+  assert.equal(backdated.dateModified, "2026-12-08");
   for (const missing of [null, { data: null }]) {
     const noCover = articleJsonLd("ru", { ...row, cover: missing });
     assert.equal(noCover.image, SITE_OPEN_GRAPH_IMAGE_URL);

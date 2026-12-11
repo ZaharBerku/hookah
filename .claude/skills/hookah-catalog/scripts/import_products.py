@@ -22,7 +22,7 @@ CATEGORIES = {
     "tobacco": "bw8lnloyvmi0uw1azkynxyq1",
     "coal": "sxsjebp46z4ox6swrcycjygl",
     "accessory": "bwhf0cwyummfigyoe25qf6bz",
-    "pod": None,
+    "pod": "jc2sklf7x484em65f7xw7brb",
 }
 POD_DEVICE_FIELDS = ("batteryMah", "powerW", "cartridgeMl")
 POD_CARTRIDGE_FIELDS = ("resistanceOhm", "cartridgeMl", "compatibleSeries")

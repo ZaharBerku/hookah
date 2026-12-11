@@ -284,6 +284,55 @@ for (const locale of LOCALES) {
     }
   });
 
+  test(`${locale} pod hub guide text follows the text rules`, () => {
+    const sections = pod.Main.sections;
+    assert.ok(Array.isArray(sections) && sections.length > 0, "sections");
+    for (const { title, paragraphs } of sections) {
+      assert.ok(title?.trim(), "section title");
+      assert.ok(Array.isArray(paragraphs) && paragraphs.length > 0, title);
+      for (const paragraph of paragraphs) assert.ok(paragraph.trim(), title);
+    }
+    const texts = sections.flatMap(({ title, paragraphs }) => [
+      title,
+      ...paragraphs
+    ]);
+    const words = texts
+      .join(" ")
+      .replace(/\]\([^)]+\)/g, "")
+      .split(/\s+/)
+      .filter((word) => /[\p{L}\d]/u.test(word)).length;
+    assert.ok(words >= 600 && words <= 900, `${words} words`);
+    for (const text of texts) {
+      assert.doesNotMatch(text, FORBIDDEN, text);
+      if (locale === "ru") assert.doesNotMatch(text, /[іїєґІЇЄҐ]/, text);
+    }
+    const hrefs = texts.flatMap(links);
+    assert.ok(hrefs.length >= 3, `${hrefs.length} links`);
+    assert.ok(hrefs.length <= (words / 100) * 5, `${hrefs.length} links`);
+    for (const href of hrefs) {
+      assert.ok(href.startsWith(`/${locale}/`), href);
+      assert.notEqual(href, `/${locale}/pod`, "links to itself");
+      assert.ok(isLiveRoute(m, href), `${href} is not live`);
+    }
+    const delivery = texts.filter((text) =>
+      links(text).includes(`/${locale}/delivery-payment`)
+    );
+    assert.equal(delivery.length, 1, "delivery paragraphs");
+    const cities = CITIES[locale].filter((city) => city.test(delivery[0]));
+    assert.ok(cities.length >= 2, `${cities.length} cities`);
+    const faqDelivery = pod.Main.faq
+      .map(({ subtitle }) => subtitle)
+      .find((text) => links(text).includes(`/${locale}/delivery-payment`));
+    assert.notEqual(
+      withoutCities(delivery[0], locale),
+      withoutCities(faqDelivery, locale)
+    );
+    assert.ok(
+      texts.some((text) => /(?<!\d)18(?!\d)/.test(text)),
+      "age limit"
+    );
+  });
+
   test(`${locale} home FAQ names the pod section`, () => {
     assert.ok(
       links(m.Home.Main.faq[0].subtitle).includes(`/${locale}/pod`),

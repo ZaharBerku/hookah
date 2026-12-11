@@ -6,6 +6,7 @@ const {
 const { typeDocumentMiddleware } = require("./api/type/utils/document-middleware");
 const { subtypeSlugMiddleware } = require("./api/subtype/utils/document-middleware");
 const { bongHeightMiddleware } = require("./api/bong/utils/document-middleware");
+const { podBucketMiddleware } = require("./api/pod/utils/document-middleware");
 const {
   supplierItemIgnoredByMiddleware,
   supplierItemUniqueMiddleware,
@@ -83,6 +84,7 @@ module.exports = {
     strapi.documents.use(typeDocumentMiddleware(strapi));
     strapi.documents.use(subtypeSlugMiddleware(strapi));
     strapi.documents.use(bongHeightMiddleware(strapi));
+    strapi.documents.use(podBucketMiddleware(strapi));
     strapi.documents.use(supplierItemUniqueMiddleware(strapi));
     strapi.documents.use(supplierItemIgnoredByMiddleware());
     strapi.documents.use(supplierDeleteGuardMiddleware(strapi));

@@ -28,6 +28,7 @@ const {
   CATALOG_LANDINGS: REGISTRY,
   catalogLandingOf,
   getCatalogLandingMessages,
+  LANDING_SECTIONS,
   landingCities
 } = loadSource("utils/catalog/catalogLandings.ts");
 const HOOKAH_LANDINGS = REGISTRY.filter(({ section }) => section === "hookah");
@@ -57,14 +58,29 @@ const STAINLESS = {
   operator: "containsi",
   value: "stainless-steel"
 };
+const facet = (attribute, value) => ({
+  field: `currentProduct.hookah.${attribute}`,
+  operator: attribute === "material" ? "containsi" : "eq",
+  value
+});
+const CLICK = facet("connectionType", "click");
 
-test("the registry lists the price, material and city hookah landings", () => {
+test("the registry lists the price, material, height, connection and city hookah landings", () => {
   assert.deepEqual(
     HOOKAH_LANDINGS.map(({ slug, filter }) => [slug, filter]),
     [
       ["kalyany-do-1500-hrn", UP_TO_1500],
       ["kalyany-do-3000-hrn", { field: "price", operator: "lte", value: 3000 }],
       ["nerzhaviyucha-stal", STAINLESS],
+      ["aliuminii", facet("material", "anodized-aluminum")],
+      ["derevo", facet("material", "wood")],
+      ["poliatsetal", facet("material", "polyacetal")],
+      ["plastyk", facet("material", "plastic")],
+      ["kalyany-do-30-sm", facet("height", "to30")],
+      ["kalyany-30-55-sm", facet("height", "from30-to55")],
+      ["kalyany-vid-55-sm", facet("height", "from55")],
+      ["kalyany-z-klik-zyednannyam", CLICK],
+      ["kalyany-pid-ushchilnyuvach", facet("connectionType", "seal")],
       ...CITY_SLUGS.map((slug) => [slug, null])
     ]
   );
@@ -140,6 +156,24 @@ test("the material landing keeps its material over a URL one", () => {
   });
 });
 
+test("a connection landing keeps its connection and narrows by the URL material", () => {
+  const { buildListFilters, parseFilterParams } = loadSource(
+    "utils/catalog/filters.ts"
+  );
+  const filters = buildListFilters({
+    category: "hookah",
+    landing: CLICK,
+    urlFilters: parseFilterParams([
+      ["currentProduct.hookah.connectionType.in", "seal,thread"],
+      ["currentProduct.hookah.material.containsi", "wood"]
+    ])
+  });
+  assert.deepEqual(filters.currentProduct.hookah, {
+    connectionType: { eq: "click" },
+    material: { containsi: "wood" }
+  });
+});
+
 test("a city landing lists the same catalog as /hookah", () => {
   const { buildListFilters } = loadSource("utils/catalog/filters.ts");
   const urlFilters = { price: { between: [1, 2] } };
@@ -166,6 +200,12 @@ const HOOKAH_FILTER = [
     data: [option("gramm")]
   },
   {
+    label: "Connection",
+    generalName: "currentProduct.hookah.connectionType.in",
+    generalTypeFields: "Checkbox",
+    data: [option("click"), option("seal")]
+  },
+  {
     label: "Material",
     generalName: "currentProduct.hookah.material.containsi",
     generalTypeFields: "Checkbox",
@@ -184,12 +224,29 @@ test("the sidebar hides the group a hookah landing fixes", () => {
     ).map(({ generalName }) => generalName);
   assert.deepEqual(names(UP_TO_1500), [
     "brand.slug.in",
+    "currentProduct.hookah.connectionType.in",
     "currentProduct.hookah.material.containsi"
   ]);
-  assert.deepEqual(names(STAINLESS), ["price.between", "brand.slug.in"]);
+  assert.deepEqual(names(STAINLESS), [
+    "price.between",
+    "brand.slug.in",
+    "currentProduct.hookah.connectionType.in"
+  ]);
+  assert.deepEqual(names(CLICK), [
+    "price.between",
+    "brand.slug.in",
+    "currentProduct.hookah.material.containsi"
+  ]);
+  assert.deepEqual(names(facet("height", "to30")), [
+    "price.between",
+    "brand.slug.in",
+    "currentProduct.hookah.connectionType.in",
+    "currentProduct.hookah.material.containsi"
+  ]);
   assert.deepEqual(names(null), [
     "price.between",
     "brand.slug.in",
+    "currentProduct.hookah.connectionType.in",
     "currentProduct.hookah.material.containsi"
   ]);
 });
@@ -501,8 +558,9 @@ for (const locale of LOCALES) {
         if (filter?.field === "price") {
           assert.deepEqual(filters.price, { lte: filter.value });
         } else if (filter) {
-          assert.deepEqual(filters.currentProduct.hookah.material, {
-            containsi: filter.value
+          const attribute = filter.field.split(".").at(-1);
+          assert.deepEqual(filters.currentProduct.hookah, {
+            [attribute]: { [filter.operator]: filter.value }
           });
         } else {
           assert.equal(filters.price, undefined);
@@ -600,29 +658,23 @@ for (const locale of LOCALES) {
     const tree = await page.default(request(locale));
     const { sections, ...textProps } = find(tree, SectionText).props;
     assert.deepEqual(textProps, { locale });
-    assert.deepEqual(sections.slice(0, -1), Hookah.Main.sections.slice(0, -1));
-    const delivery = sections.at(-1);
-    assert.equal(delivery.title, Hookah.Main.sections.at(-1).title);
-    const [paragraph] = delivery.paragraphs;
-    assert.equal(delivery.paragraphs.length, 1);
-    assert.ok(!paragraph.includes("{"), paragraph);
-    const cityLinks = [...paragraph.matchAll(/\[([^\]]+)\]\(([^)]+)\)/g)]
-      .map(([, name, href]) => [href, name])
-      .filter(([href]) => !href.endsWith("/delivery-payment"));
+    assert.deepEqual(sections, Hookah.Main.sections);
+    const [paragraph] = sections.at(-1).paragraphs;
+    const cityLinks = [...paragraph.matchAll(/\]\(([^)]+)\)/g)]
+      .map(([, href]) => href)
+      .filter((href) => !href.endsWith("/delivery-payment"));
     assert.deepEqual(
-      cityLinks,
-      CITY_SLUGS.map((slug) => [
-        `/${locale}/hookah/${slug}`,
-        `${messages[locale].CityLandings.hookah.buy} ${Hookah.Landings[slug].in}`
-      ])
+      [...cityLinks].sort(),
+      LANDING_SECTIONS.hookah.indexable
+        .map((slug) => `/${locale}/hookah/${slug}`)
+        .sort()
     );
     const text = [
       ...sections.flatMap(({ paragraphs }) => paragraphs),
       ...Hookah.Main.faq.map(({ subtitle }) => subtitle)
     ].join(" ");
-    for (const slug of SLUGS) {
+    for (const slug of SLUGS)
       assert.ok(text.includes(`](/${locale}/hookah/${slug})`), slug);
-    }
   });
 }
 

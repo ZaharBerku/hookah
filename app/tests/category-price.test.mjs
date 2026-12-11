@@ -149,10 +149,14 @@ for (const [locale, word] of [
         namespace.toLowerCase(),
         t
       );
+      // Kyiv delivery titles drop the site name to stay within 65 characters.
       assert.match(
         title,
-        new RegExp(` ${word} 1250 грн[ ,].* \\| Hookah Store$`)
+        namespace === "Accessory"
+          ? new RegExp(` ${word} 1250 грн[ ,].* \\| Hookah Store$`)
+          : new RegExp(` ${word} 1250 грн$`)
       );
+      assert.ok(title.length <= 65, title);
       assert.match(description, new RegExp(` ${word} 1250 грн[ .]`));
     }
   });
@@ -200,7 +204,7 @@ for (const [locale, from, to, delivery] of [
   test(`${locale} hookah description quotes the price range`, async () => {
     const { t, text } = await hookahText(locale, rangeData(3200, 48500));
     assert.equal(text.title, t("titleWithPrice", { price: "3200" }));
-    assert.match(text.title, new RegExp(` ${from} 3200 грн, `));
+    assert.match(text.title, new RegExp(` ${from} 3200 грн$`));
     assert.match(
       text.description,
       new RegExp(` ${from} 3200 ${to} 48500 грн `)
@@ -280,4 +284,23 @@ test("the hookah page asks for the price range", () => {
     page,
     /categoryMetadataText\(Category\.HOOKAH, t, \{ withRange: true \}\)/
   );
+});
+
+test("a type price reads only the in-stock products of that type", async () => {
+  const { categoryMetadataText, calls } = setUp(async () => ({
+    data: { cheapest: { data: [priced(1450)] }, discounted: { data: [] } }
+  }));
+  const t = createTranslator({
+    locale: "uk",
+    messages: messages("uk"),
+    namespace: "Bong.Types.bonhy.Metadata"
+  });
+  const text = await categoryMetadataText("bong", t, { type: "bonhy" });
+  assert.equal(text.title, t("titleWithPrice", { price: "1450" }));
+  assert.equal(text.shortTitle, t("title"));
+  const { filters, discountedFilters, undiscountedFilters } =
+    calls[0].variables;
+  for (const variables of [filters, discountedFilters, undiscountedFilters])
+    assert.deepEqual(variables.type, { slugType: { eq: "bonhy" } });
+  assert.deepEqual(filters.category, { name: { eq: "bong" } });
 });

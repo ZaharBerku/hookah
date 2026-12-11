@@ -43,6 +43,17 @@ const selectionLastmod = (
     return date && date > latest ? date : latest;
   }, CITY_PAGES_EDITED_AT);
 
+const listingLastmod = (
+  { section, city }: CatalogLanding,
+  dates: LastmodIndex[SitemapLocale]
+) => {
+  const listed = dates.get(LANDING_SECTIONS[section].path);
+  if (!city) return listed;
+  return listed && listed > CITY_PAGES_EDITED_AT
+    ? listed
+    : CITY_PAGES_EDITED_AT;
+};
+
 export default function sitemapCatalogLandings(
   index: LastmodIndex,
   totals: Record<SitemapLocale, LandingTotals>,
@@ -66,7 +77,7 @@ export default function sitemapCatalogLandings(
         url: buildAlternates(locale, path).canonical,
         lastModified: landing.selection
           ? selectionLastmod(landing, locale, dates)
-          : index[locale].get(LANDING_SECTIONS[landing.section].path),
+          : listingLastmod(landing, index[locale]),
         priority: 0.5,
         changeFrequency: "monthly" as const
       }));

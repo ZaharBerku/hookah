@@ -1,9 +1,8 @@
 import assert from "node:assert/strict";
 import { AsyncLocalStorage } from "node:async_hooks";
 import { existsSync, readFileSync } from "node:fs";
-import { join, resolve, sep } from "node:path";
+import { join, resolve } from "node:path";
 import { test } from "node:test";
-import { runInThisContext } from "node:vm";
 
 import {
   FIRST_ROWS,
@@ -1572,24 +1571,13 @@ test("a city list joins its last city with the conjunction and drops its sentenc
     cityListMarkdown([link("a"), link("b"), link("c")], "и"),
     "[a](/uk/hookah/a), [b](/uk/hookah/b) и [c](/uk/hookah/c)"
   );
-  const text =
-    "First one. Sent to {cities} today. For {citiesOf} too. Buy: {citiesBuy}. Last.";
+  const text = "First one. Pages for {citiesOf} too. Last.";
   assert.equal(
-    fillCityList(text, { cities: "X", citiesOf: "Y", citiesBuy: "Z" }),
-    "First one. Sent to X today. For Y too. Buy: Z. Last."
+    fillCityList(text, { citiesOf: "Y" }),
+    "First one. Pages for Y too. Last."
   );
-  assert.equal(
-    fillCityList(text, { cities: "", citiesOf: "", citiesBuy: "" }),
-    "First one. Last."
-  );
-  assert.equal(
-    fillCityList("Shipped to {cities}.", {
-      cities: "",
-      citiesOf: "",
-      citiesBuy: ""
-    }),
-    ""
-  );
+  assert.equal(fillCityList(text, { citiesOf: "" }), "First one. Last.");
+  assert.equal(fillCityList("Pages for {citiesOf}.", { citiesOf: "" }), "");
 });
 
 const markdownLinks = (text) =>
@@ -1617,153 +1605,76 @@ const cityList = (locale, links) =>
     .join(", ")
     .replace(/, (?=[^,]*$)/, ` ${AND[locale]} `);
 
-const withIndexable = (section, cities) => (code, options) =>
-  runInThisContext(
-    options.filename.endsWith(`${sep}catalogLandings.ts`)
-      ? code.replace(
-          new RegExp(
-            `(${section}: \\{[\\s\\S]*?cities: (?:exports\\.)?CITY_SLUGS)(,\\s*indexable: (?:exports\\.)?CITY_SLUGS)?`
-          ),
-          `$1, indexable: ${JSON.stringify(cities)}`
-        )
-      : code,
-    options
-  );
-
 const HomePage = () => null;
 
-const loadHome = (transform) =>
-  createLoader(
-    {
-      "@/componets/organisms/SectionFAQ": { SectionFAQ },
-      "@/componets/pages": { HomePage },
-      "@/lib/server": {
-        getCachedQuery: async () => ({ loading: false, data: {} })
-      },
-      "next-intl/server": {
-        ...translations,
-        unstable_setRequestLocale: () => {}
-      }
+const loadHome = () =>
+  createLoader({
+    "@/componets/organisms/SectionFAQ": { SectionFAQ },
+    "@/componets/pages": { HomePage },
+    "@/lib/server": {
+      getCachedQuery: async () => ({ loading: false, data: {} })
     },
-    transform
-  )(join(src, "app/[locale]/page.tsx"));
+    "next-intl/server": {
+      ...translations,
+      unstable_setRequestLocale: () => {}
+    }
+  })(join(src, "app/[locale]/page.tsx"));
 
-const loadTobacco = (transform) =>
-  createLoader(
-    {
-      "@/componets/molecules/Breadcrumb": { Breadcrumb },
-      "@/componets/molecules/Head": { Head },
-      "@/componets/organisms/SectionFAQ": { SectionFAQ },
-      "@/componets/pages/ProductsPage": { ProductsPage },
-      "next-intl/server": translations,
-      "@/lib/productList": {
-        canonicalListPage: () => 1,
-        getInitialProductList: async () => null
-      },
-      "@/lib/server": {
-        getCachedQuery: async () => ({
-          loading: false,
-          data: { brands: { data: [] } }
-        })
-      }
+const loadTobacco = () =>
+  createLoader({
+    "@/componets/molecules/Breadcrumb": { Breadcrumb },
+    "@/componets/molecules/Head": { Head },
+    "@/componets/organisms/SectionFAQ": { SectionFAQ },
+    "@/componets/organisms/SectionText": { SectionText },
+    "@/componets/pages/ProductsPage": { ProductsPage },
+    "next-intl/server": translations,
+    "@/lib/productList": {
+      canonicalListPage: () => 1,
+      getInitialProductList: async () => null
     },
-    transform
-  )(join(src, "app/[locale]/tobacco/page.tsx"));
+    "@/lib/server": {
+      getCachedQuery: async () => ({
+        loading: false,
+        data: { brands: { data: [] } }
+      })
+    }
+  })(join(src, "app/[locale]/tobacco/page.tsx"));
 
-const faqWithCities = (faq, section) =>
-  faq.filter(({ subtitle }) => cityPart(subtitle, section).length);
+const anyCityPart = (text) =>
+  ["hookah", "swipe", "pod"].flatMap((section) => cityPart(text, section));
 
-const buyLinksOf = (locale, cities = CITY_SLUGS) =>
-  cityLinksOf(locale, "hookah", "in", cities).map(([href, name]) => [
-    href,
-    `${messages[locale].CityLandings.hookah.buy} ${name}`
-  ]);
-
-test("home links every hookah city with a buying phrase inside its delivery answer below the products, with no list of its own", async () => {
-  const page = loadHome();
-  const hrefs = {};
+test("home and /tobacco render their FAQ from messages without city page links", async () => {
+  const home = loadHome();
+  const tobacco = loadTobacco();
   for (const locale of LOCALES) {
-    const tree = await page.default({ params: { locale } });
-    const types = elements(tree).map(({ type }) => type);
+    const homeTree = await home.default({ params: { locale } });
+    const types = elements(homeTree).map(({ type }) => type);
     assert.deepEqual(types.slice(types.indexOf("h1") + 1), [
       HomePage,
       SectionFAQ
     ]);
-    const { faq } = find(tree, SectionFAQ).props;
-    const source = messages[locale].Home.Main.faq;
-    assert.equal(faq.length, source.length);
-    const [delivery, ...others] = faqWithCities(faq, "hookah");
-    assert.equal(others.length, 0);
-    assert.equal(
-      delivery.title,
-      source.find(({ subtitle }) => subtitle.includes("{citiesBuy}")).title
-    );
-    assert.deepEqual(cityPart(delivery.subtitle, "hookah"), buyLinksOf(locale));
-    assert.ok(delivery.subtitle.includes(cityList(locale, buyLinksOf(locale))));
-    assert.ok(!faq.some(({ subtitle }) => subtitle.includes("{")));
-    hrefs[locale] = markdownLinks(delivery.subtitle).map(([href]) =>
-      href.replace(/^\/(uk|ru)\//, "/")
-    );
-  }
-  assert.deepEqual(hrefs.ru, hrefs.uk);
-});
+    assert.equal(find(homeTree, SectionFAQ).props.faq, undefined);
+    for (const { subtitle } of messages[locale].Home.Main.faq)
+      assert.deepEqual(anyCityPart(subtitle), [], subtitle);
 
-test("/tobacco names Swipe cities inside one FAQ answer below the products and in its structured data", async () => {
-  const page = loadTobacco();
-  const hrefs = {};
-  for (const locale of LOCALES) {
-    const tree = await page.default({ params: { locale }, searchParams: {} });
+    const tree = await tobacco.default({
+      params: { locale },
+      searchParams: {}
+    });
     assert.deepEqual(
       elements(tree).map(({ type }) => type),
-      [Head, Breadcrumb, ProductsPage, SectionFAQ]
+      [Head, Breadcrumb, Head, ProductsPage, SectionText, SectionFAQ]
     );
     const { faq } = find(tree, SectionFAQ).props;
-    const [answer, ...others] = faqWithCities(faq, "swipe");
-    assert.equal(others.length, 0);
-    assert.deepEqual(
-      cityPart(answer.subtitle, "swipe"),
-      cityLinksOf(locale, "swipe", "to")
-    );
-    assert.ok(
-      markdownLinks(answer.subtitle).some(
-        ([href]) => href === `/${locale}/delivery-payment`
-      )
-    );
+    assert.deepEqual(faq, messages[locale].Tobacco.Main.faq);
+    for (const { subtitle } of faq)
+      assert.deepEqual(anyCityPart(subtitle), [], subtitle);
     const schema = find(tree, Head).props.structuredData;
-    const text = schema.mainEntity.map(
-      ({ acceptedAnswer }) => acceptedAnswer.text
-    );
-    assert.ok(!text.join(" ").includes("{"));
-    assert.ok(text.join(" ").includes(CITY_FORMS_OF[locale].to.at(-1)));
-    assert.ok(!text.join(" ").includes("](/"));
-    hrefs[locale] = markdownLinks(answer.subtitle).map(([href]) =>
-      href.replace(/^\/(uk|ru)\//, "/")
-    );
-  }
-  assert.deepEqual(hrefs.ru, hrefs.uk);
-});
-
-test("a city closed to indexing drops out of the home and /tobacco sentences, which stay whole", async () => {
-  const home = loadHome(withIndexable("hookah", ["kyiv", "lviv"]));
-  const tobacco = loadTobacco(withIndexable("swipe", ["odesa"]));
-  for (const locale of LOCALES) {
-    const [delivery] = faqWithCities(
-      find(await home.default({ params: { locale } }), SectionFAQ).props.faq,
-      "hookah"
-    );
-    const pair = buyLinksOf(locale, ["kyiv", "lviv"]);
-    assert.deepEqual(cityPart(delivery.subtitle, "hookah"), pair);
-    assert.ok(delivery.subtitle.includes(`${cityList(locale, pair)}.`));
-    const [answer] = faqWithCities(
-      find(
-        await tobacco.default({ params: { locale }, searchParams: {} }),
-        SectionFAQ
-      ).props.faq,
-      "swipe"
-    );
-    const one = cityLinksOf(locale, "swipe", "to", ["odesa"]);
-    assert.deepEqual(cityPart(answer.subtitle, "swipe"), one);
-    assert.ok(answer.subtitle.includes(` ${cityList(locale, one)}.`));
+    const text = schema.mainEntity
+      .map(({ acceptedAnswer }) => acceptedAnswer.text)
+      .join(" ");
+    assert.ok(!text.includes("{"));
+    assert.ok(!text.includes("](/"));
   }
 });
 

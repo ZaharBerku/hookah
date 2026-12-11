@@ -151,7 +151,7 @@ test("age-restricted groups say 18+ before the details", () => {
     product({ name: "Бонг скляний Leaf 30 см" }),
     ["bong", "bonhy"]
   );
-  assert.match(description, /Україні\. Продаж лише особам від 18 років\. /);
+  assert.match(description, /Україні\. 18\+\. /);
   const longName = `Бонг скляний Grace Glass ${"Purple Mushroom Percolator ".repeat(5)}36 см`;
   for (const [texts, path] of [
     [uk, ["bong", "bonhy"]],
@@ -192,8 +192,10 @@ test("descriptions stay within the snippet limit and cut on a word", () => {
     }),
     { adult: true }
   );
-  assert.ok(!tiny.endsWith("…"), tiny);
-  assert.ok(tiny.endsWith("від 18 років."), tiny);
+  assert.equal(
+    tiny,
+    "Безтютюнова суміш SWIPE APPLE TART (Яблуневий пиріг) 50 гр — 600 грн. Доставка Новою поштою по Україні. 18+. Безтютюнова суміш для кальяну Swipe, смак…"
+  );
   const huge = buildProductDescription(uk, product({ name: "X ".repeat(120) }));
   assert.ok(huge.length <= PRODUCT_DESCRIPTION_LIMIT);
 });
@@ -282,6 +284,84 @@ test("details end on a sentence or a whole word, never on a short scrap", () => 
   assert.equal(
     fitDetails("Коротко про колбу.", 30, dangling),
     "Коротко про колбу."
+  );
+});
+
+test("details never repeat the name without its leading type words", () => {
+  const short = buildProductDescription(
+    uk,
+    product({
+      name: "КАЛЬЯН GRAMM SOLO (Сріблястий)",
+      descriptionMarkdown:
+        "GRAMM SOLO (Сріблястий) — це компактний кальян зі сталі. Висота 45 см."
+    })
+  );
+  assert.ok(
+    short.endsWith("Україні. Це компактний кальян зі сталі. Висота 45 см."),
+    short
+  );
+  const inside = buildProductDescription(
+    uk,
+    product({
+      name: "Кальян Replica Roam White",
+      descriptionMarkdown:
+        "Портативний кальян Replica Roam White постачається з колбою з акрилу. Висота 30 см, вага 900 г."
+    })
+  );
+  assert.ok(inside.endsWith("Україні. Висота 30 см, вага 900 г."), inside);
+});
+
+test("a cut keeps units and model codes and never leaves a bracket open", () => {
+  const dangling = new Set(uk.danglingWords.split(" "));
+  const bowl =
+    "Глиняна чаша для кальяну турецької форми висотою 125 мм і з широким дном";
+  assert.equal(
+    fitDetails(bowl, 60, dangling),
+    "Глиняна чаша для кальяну турецької форми висотою 125 мм…"
+  );
+  assert.equal(
+    fitDetails(bowl, 54, dangling),
+    "Глиняна чаша для кальяну турецької форми висотою…"
+  );
+  assert.equal(
+    fitDetails(
+      "Безтютюнова суміш для кальяну у великій банці 250 г на основі чаю",
+      55,
+      dangling
+    ),
+    "Безтютюнова суміш для кальяну у великій банці 250 г…"
+  );
+  assert.equal(
+    fitDetails(
+      "Алюмінієвий регулятор жару для кальяну Kaloud Lotus XL з кришкою",
+      58,
+      dangling
+    ),
+    "Алюмінієвий регулятор жару для кальяну Kaloud Lotus XL…"
+  );
+  assert.equal(
+    fitDetails(
+      "Алюмінієвий регулятор жару для кальяну нової версії V2 з кришкою",
+      57,
+      dangling
+    ),
+    "Алюмінієвий регулятор жару для кальяну нової версії V2…"
+  );
+  assert.equal(
+    fitDetails(
+      "Висока колба для кальяну з товстого прозорого скла (боросилікатне скло високої якості) і широким дном",
+      70,
+      dangling
+    ),
+    "Висока колба для кальяну з товстого прозорого скла…"
+  );
+  assert.equal(
+    fitDetails(
+      "Безтютюнова суміш для кальяну на основі чаю зі смаком «Яблуневий пиріг з корицею» від Swipe",
+      70,
+      dangling
+    ),
+    "Безтютюнова суміш для кальяну на основі чаю зі смаком…"
   );
 });
 

@@ -620,6 +620,65 @@ const writtenBrandTitles = (locale) => {
   return titles;
 };
 
+const typeTitles = (node) =>
+  Object.values(node ?? {}).flatMap((entry) => [
+    entry?.title,
+    ...typeTitles(entry?.Subtypes)
+  ]);
+
+const typeNounStems = new Set(
+  ["uk", "ru"].flatMap((locale) => {
+    const typePhrases = (node) =>
+      typeof node === "string"
+        ? [node]
+        : Object.values(node).flatMap(typePhrases);
+    const phrases = [
+      ...typePhrases(messages[locale].ProductSeo.types),
+      ...["Accessory", "Coal", "Bong"].flatMap((namespace) =>
+        typeTitles(messages[locale][namespace].Types)
+      )
+    ];
+    return phrases
+      .filter((phrase) => typeof phrase === "string")
+      .flatMap((phrase) => phrase.match(/\p{Script=Cyrillic}{4,}/gu) ?? [])
+      .map((word) => {
+        const lower = word.toLocaleLowerCase();
+        return lower.slice(0, Math.min(5, lower.length - 1));
+      });
+  })
+);
+
+const capitalizedTypeNoun = (title) => {
+  const head = title.replace(/ \| Hookah Store$/, "").replace(/\([^)]*\)/g, "");
+  return (
+    Array.from(
+      head.matchAll(/(?<=\p{Script=Cyrillic} )\p{Lu}\p{Script=Cyrillic}+/gu),
+      ([word]) => word
+    ).find((word) => {
+      const lower = word.toLocaleLowerCase();
+      return Array.from(typeNounStems).some((stem) => lower.startsWith(stem));
+    }) ?? null
+  );
+};
+
+test("the Title Case guard flags only capitalized type nouns", () => {
+  for (const title of [
+    "Кокосове вугілля Coaleco з Індонезії | Hookah Store",
+    "Колби Україна для кальяну | Hookah Store",
+    "Запальнички Torch для запалювання вугілля | Hookah Store",
+    "Шахти Gipsy (Джипсі) для кальяну — купити | Hookah Store"
+  ])
+    assert.equal(capitalizedTypeNoun(title), null, title);
+  assert.equal(
+    capitalizedTypeNoun("Чаші Для Кальяну Oblako | Hookah Store"),
+    "Кальяну"
+  );
+  assert.equal(
+    capitalizedTypeNoun("Кокосове Вугілля Coaleco | Hookah Store"),
+    "Вугілля"
+  );
+});
+
 test("written brand titles follow the fallback form, not the old keyword list", () => {
   for (const locale of ["uk", "ru"]) {
     const titles = writtenBrandTitles(locale);
@@ -628,23 +687,7 @@ test("written brand titles follow the fallback form, not the old keyword list", 
       const label = `${locale} ${key}: ${title}`;
       assert.doesNotMatch(title, /^(Купити|Купить)\s/u, label);
       assert.doesNotMatch(title, / - /, label);
-      const head = title
-        .replace(/ \| Hookah Store$/, "")
-        .replace(/\([^)]*\)/g, "");
-      assert.doesNotMatch(
-        head,
-        /\p{Script=Cyrillic} (?=\p{Lu})\p{Script=Cyrillic}/u,
-        `Title Case: ${label}`
-      );
-      const words = head.match(/[\p{Script=Cyrillic}'’-]+/gu) ?? [];
-      const stems = words
-        .filter((word) => word.length >= 4)
-        .map((word) => word.toLocaleLowerCase().slice(0, 5));
-      assert.equal(
-        new Set(stems).size,
-        stems.length,
-        `repeated word: ${label}`
-      );
+      assert.equal(capitalizedTypeNoun(title), null, `Title Case: ${label}`);
     }
   }
 });

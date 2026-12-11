@@ -87,23 +87,72 @@ const upperFirst = (text: string) =>
   text.charAt(0).toLocaleUpperCase() + text.slice(1);
 
 const SENTENCE_END = /[.!?](?=\s+[\p{Lu}\p{N}«"]|$)/gu;
+const LATIN = /[A-Za-z]/;
+const NUMBER = /^\d+(?:[.,]\d+)?$/;
 
-const withoutLeadingName = (summary: string, names: string[]) => {
+// The full name and the name without its leading Cyrillic type words,
+// e.g. "Портативний кальян Replica Roam White" -> "Replica Roam White".
+const nameForms = (rawName: string, name: string) => {
+  const tokens = name.split(" ");
+  const forms = [rawName.trim(), name];
+  for (let i = 1; tokens.length - i >= 2; i++) {
+    if (LATIN.test(tokens[i - 1]) || /\d/.test(tokens[i - 1])) break;
+    const rest = tokens.slice(i).join(" ");
+    if (LATIN.test(rest)) forms.push(rest);
+  }
+  return forms
+    .filter(Boolean)
+    .map((form) => form.toLocaleLowerCase())
+    .sort((a, b) => b.length - a.length);
+};
+
+const isWordChar = (char: string) => /[\p{L}\p{N}]/u.test(char);
+
+const mentions = (text: string, forms: string[]) => {
+  const lower = text.toLocaleLowerCase();
+  return forms.some((form) => {
+    for (
+      let at = lower.indexOf(form);
+      at >= 0;
+      at = lower.indexOf(form, at + 1)
+    )
+      if (
+        !isWordChar(lower.charAt(at - 1)) &&
+        !isWordChar(lower.charAt(at + form.length))
+      )
+        return true;
+    return false;
+  });
+};
+
+const withoutLeadingName = (summary: string, forms: string[]) => {
   const lower = summary.toLocaleLowerCase();
-  for (const name of names) {
-    if (!name || !lower.startsWith(name.toLocaleLowerCase())) continue;
-    if (/^[\p{L}\p{N}]/u.test(summary.slice(name.length))) continue;
-    const rest = summary.slice(name.length).replace(/^[\s.!?,;:—–-]+/, "");
+  for (const form of forms) {
+    if (!lower.startsWith(form)) continue;
+    if (isWordChar(summary.charAt(form.length))) continue;
+    const rest = summary.slice(form.length).replace(/^[\s.!?,;:—–-]+/, "");
     return words(rest).length >= MIN_DETAILS_WORDS ? upperFirst(rest) : "";
   }
   return summary;
 };
 
-const beforeNamedSentence = (details: string, name: string) => {
-  const at = details
-    .toLocaleLowerCase()
-    .indexOf(`. ${name.toLocaleLowerCase()}`);
-  return at < 0 ? details : details.slice(0, at + 1);
+const sentences = (text: string) => {
+  const list: string[] = [];
+  let start = 0;
+  for (const match of Array.from(text.matchAll(SENTENCE_END))) {
+    const end = (match.index ?? 0) + 1;
+    list.push(text.slice(start, end).trim());
+    start = end;
+  }
+  const tail = text.slice(start).trim();
+  return tail ? [...list, tail] : list;
+};
+
+const withoutNameRepeats = (details: string, forms: string[]) => {
+  const list = sentences(details);
+  if (list.length && mentions(list[0], forms)) list.shift();
+  const repeat = list.findIndex((sentence) => mentions(sentence, forms));
+  return (repeat < 0 ? list : list.slice(0, repeat)).join(" ");
 };
 
 const productDetails = (product: ProductSeoInput, name: string) => {
@@ -111,16 +160,57 @@ const productDetails = (product: ProductSeoInput, name: string) => {
     markdownSummary(product.descriptionMarkdown, SUMMARY_LIMIT) ||
     plainTextSummary(product.descriptions, SUMMARY_LIMIT);
   if (!summary) return "";
-  const details = withoutLeadingName(summary.replace(/…$/, ""), [
-    product.name.trim(),
-    name
-  ]);
-  return beforeNamedSentence(details, name);
+  const forms = nameForms(product.name, name);
+  return withoutNameRepeats(
+    withoutLeadingName(summary.replace(/…$/, ""), forms),
+    forms
+  );
 };
 
-const isDangling = (token: string, dangling: Set<string>) => {
+const isDangling = (
+  token: string,
+  previous: string | undefined,
+  dangling: Set<string>
+) => {
   const word = token.toLocaleLowerCase().replace(/[^\p{L}\p{N}]+$/u, "");
+  if (!/[\p{L}\p{N}]/u.test(word)) return true;
+  if (/[\dA-Z]/.test(token)) return false;
+  if (previous && NUMBER.test(previous)) return false;
   return Array.from(word).length <= 2 || dangling.has(word);
+};
+
+const unclosedAt = (text: string) => {
+  const open: [string, number][] = [];
+  const closing: Record<string, string> = { ")": "(", "»": "«" };
+  Array.from(text).forEach((char, index) => {
+    if (char === "(" || char === "«") open.push([char, index]);
+    const opener = closing[char];
+    if (!opener) return;
+    const at = open.map(([value]) => value).lastIndexOf(opener);
+    if (at >= 0) open.splice(at);
+  });
+  return open.length ? open[0][1] : -1;
+};
+
+const wordCut = (details: string, room: number, dangling: Set<string>) => {
+  const all = details.split(" ");
+  let tokens = details.slice(0, room - 1).split(" ");
+  if (!/\s/.test(details.charAt(room - 1))) tokens.pop();
+  for (;;) {
+    while (tokens.length) {
+      const last = tokens[tokens.length - 1];
+      const next = all[tokens.length];
+      const unitCut =
+        NUMBER.test(last.replace(/[,;:]$/, "")) && !/^\p{Lu}/u.test(next ?? "");
+      if (!unitCut && !isDangling(last, tokens[tokens.length - 2], dangling))
+        break;
+      tokens.pop();
+    }
+    const head = tokens.join(" ");
+    const open = unclosedAt(head);
+    if (open < 0) return head.replace(/[\s,;:—–(-]+$/, "");
+    tokens = Array.from(head).slice(0, open).join("").trimEnd().split(" ");
+  }
 };
 
 export const fitDetails = (
@@ -134,15 +224,11 @@ export const fitDetails = (
   for (const match of Array.from(details.matchAll(SENTENCE_END))) {
     const end = (match.index ?? 0) + 1;
     if (end > room) break;
-    sentenceEnd = end;
+    if (unclosedAt(details.slice(0, end)) < 0) sentenceEnd = end;
   }
   if (sentenceEnd >= Math.max(MIN_DETAILS, room - SENTENCE_SLACK))
     return details.slice(0, sentenceEnd);
-  const tokens = details.slice(0, room - 1).split(" ");
-  if (!/\s/.test(details.charAt(room - 1))) tokens.pop();
-  while (tokens.length && isDangling(tokens[tokens.length - 1], dangling))
-    tokens.pop();
-  const head = tokens.join(" ").replace(/[\s,;:—–(-]+$/, "");
+  const head = wordCut(details, room, dangling);
   if (head.length >= MIN_DETAILS)
     return /[.!?]$/.test(head) ? head : `${head}…`;
   return sentenceEnd >= MIN_DETAILS ? details.slice(0, sentenceEnd) : "";

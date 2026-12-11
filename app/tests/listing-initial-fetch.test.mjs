@@ -8,6 +8,8 @@ const loadCacheHook = ({ cached = null } = {}) => {
   const calls = [];
   const restored = [];
   const saved = [];
+  const consumed = [];
+  const cleared = [];
   const listeners = new Map();
   const { useProductListCache } = createLoader({
     react: {
@@ -18,8 +20,11 @@ const loadCacheHook = ({ cached = null } = {}) => {
     "@/utils/helpers": {
       saveProductListCache: (...args) => saved.push(args),
       getProductListCache: () => cached,
-      clearProductListCache: () => {},
-      consumeScrollTarget: () => null
+      clearProductListCache: (key) => cleared.push(key),
+      consumeScrollTarget: () => {
+        consumed.push(true);
+        return null;
+      }
     },
     "@/utils/navigation": { usePathname: () => "/uk/hookah" }
   })(resolve(src, "hooks/useProductListCache.ts"));
@@ -29,6 +34,8 @@ const loadCacheHook = ({ cached = null } = {}) => {
     listeners,
     restored,
     saved,
+    consumed,
+    cleared,
     updateCache: (...args) => hook.updateCache(...args),
     run: (search, hasInitialList = false, initialCount = 0) => {
       globalThis.window = {
@@ -97,6 +104,7 @@ test("back or forward refetches even when the list cache has that URL", (t) => {
   t.after(() => {
     delete globalThis.window;
     delete globalThis.requestAnimationFrame;
+    delete globalThis.document;
   });
   globalThis.requestAnimationFrame = () => {};
   const { calls, listeners, run } = loadCacheHook({
@@ -112,6 +120,7 @@ const withCache = (t) =>
   t.after(() => {
     delete globalThis.window;
     delete globalThis.requestAnimationFrame;
+    delete globalThis.document;
   });
 
 test("an empty cached list is ignored in favour of the server list", (t) => {
@@ -138,13 +147,15 @@ test("an empty cached list without a server list still fetches", (t) => {
 
 test("a cached list with fewer or equal items than the server list is ignored", (t) => {
   withCache(t);
-  globalThis.requestAnimationFrame = () => {};
+  globalThis.requestAnimationFrame = (fn) => fn();
+  globalThis.document = { querySelector: () => null };
   for (const cachedItems of [["a"], ["a", "b", "c"]]) {
-    const { restored, run } = loadCacheHook({
+    const { restored, consumed, run } = loadCacheHook({
       cached: { products: cachedItems, pagination: { page: 1 } }
     });
     run("", true, 3);
     assert.deepEqual(restored, [], String(cachedItems.length));
+    assert.equal(consumed.length, 1, String(cachedItems.length));
   }
 });
 
@@ -163,10 +174,11 @@ test("a cached list that extends the server list is restored", (t) => {
 test("an empty product list is never written to the cache", (t) => {
   withCache(t);
   globalThis.requestAnimationFrame = () => {};
-  const { saved, run, updateCache } = loadCacheHook();
+  const { saved, cleared, run, updateCache } = loadCacheHook();
   run("", true, 3);
   updateCache([], { page: 1 });
   assert.deepEqual(saved, []);
+  assert.deepEqual(cleared, ["/uk/hookah"]);
   updateCache(["a"], { page: 1 });
   assert.equal(saved.length, 1);
 });

@@ -38,7 +38,11 @@ export const useProductListCache = ({
 
   const updateCache = useCallback(
     (products: any[], pagination: any, key = getCacheKey()) => {
-      if (products?.length && pagination) {
+      if (!products?.length) {
+        clearProductListCache(key);
+        return;
+      }
+      if (pagination) {
         saveProductListCache(key, { products, pagination });
       }
     },
@@ -53,11 +57,21 @@ export const useProductListCache = ({
     const cacheKey = getCacheKey();
     const cached = getProductListCache(cacheKey);
 
-    if (cached && cached.products.length > initialCount) {
-      restoredRef.current = true;
-      setProducts(cached.products);
-      setPaginationMeta(cached.pagination);
+    const hasCache = Boolean(cached?.products.length);
+    const useCached = hasCache && cached!.products.length > initialCount;
 
+    restoredRef.current = useCached;
+    if (useCached) {
+      setProducts(cached!.products);
+      setPaginationMeta(cached!.pagination);
+    } else if (!hasInitialList) {
+      const page = parseListPage(
+        new URLSearchParams(window.location.search).getAll("page")
+      );
+      fetchFilterProduct(initialVariables, page);
+    }
+
+    if (hasCache) {
       requestAnimationFrame(() => {
         const scrollTarget = consumeScrollTarget();
         if (scrollTarget) {
@@ -71,13 +85,6 @@ export const useProductListCache = ({
         }
       });
     } else {
-      restoredRef.current = false;
-      if (!hasInitialList) {
-        const page = parseListPage(
-          new URLSearchParams(window.location.search).getAll("page")
-        );
-        fetchFilterProduct(initialVariables, page);
-      }
       window.scrollTo(0, 0);
     }
   }, []);

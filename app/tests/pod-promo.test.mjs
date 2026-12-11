@@ -42,7 +42,8 @@ test("the new and top pages pass the shared promo list filter", () => {
       "utf8"
     );
     assert.match(source, /PROMO_LIST_FILTER/);
-    assert.match(source, /defaultFilter: PROMO_LIST_FILTER|defaultFilter\b/);
+    assert.match(source, /defaultFilter: PROMO_LIST_FILTER/);
+    assert.match(source, /defaultFilter=\{PROMO_LIST_FILTER\}/);
     assert.doesNotMatch(source, /const defaultFilter = \{ numberOf/);
   }
   assert.deepEqual(PROMO_LIST_FILTER, {
@@ -103,4 +104,46 @@ test("pod lines never count toward the promocode threshold or discount", () => {
     cartLineDiscount(line("hookah", 600).attributes, promo(["pod", "hookah"])),
     10
   );
+});
+
+test("load-more pagination builds filters through buildListFilters so the default exclusion survives", () => {
+  const source = readFileSync(
+    resolve(src, "componets/pages/ProductsPage.tsx"),
+    "utf8"
+  );
+  const body = source.slice(
+    source.indexOf("const fetchPaginationProduct"),
+    source.indexOf("const fetchFilterProduct")
+  );
+  assert.match(body, /buildListFilters\(/);
+  assert.doesNotMatch(body, /\.\.\.defaultFilter/);
+  assert.doesNotMatch(body, /category: \{ name: \{ eq: category/);
+  const filters = buildListFilters({
+    defaultFilter: PROMO_LIST_FILTER,
+    urlFilters: {}
+  });
+  assert.deepEqual(filters.category.name.notIn, ["pod"]);
+});
+
+test("the cart store exposes the eligible amount without pod lines", () => {
+  const helpers = {
+    ...load(resolve(src, "utils/helpers/calculeteAmountWithDiscount.ts")),
+    ...load(resolve(src, "utils/helpers/stock.ts")),
+    getLocale: ({ locale }) => locale
+  };
+  const { Cart } = createLoader({
+    "@/lib/publicGraphql": { queryPublicGraphql: async () => ({}) },
+    "@/query/schema": { GET_PRODUCTS_BY_COMPOSITE_ID_QUERY: "query" },
+    "@/utils/helpers": helpers,
+    "@/utils/variables": {
+      cookiesKeys: {},
+      localStorageKeys: { cart: "cart" },
+      modalNames: {}
+    }
+  })(resolve(src, "stores/cart.ts"));
+  const cart = new Cart({ localization: { locale: "uk" }, modal: {} });
+  cart.cart = [line("hookah", 600), line("pod", 900)];
+  cart.selectedProducts = { hookah: { quantity: 1 }, pod: { quantity: 1 } };
+  assert.equal(cart.amount, 1500);
+  assert.equal(cart.promocodeAmount, 600);
 });

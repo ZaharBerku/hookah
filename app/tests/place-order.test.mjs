@@ -228,6 +228,7 @@ test("creates the order from database ids and notifies from the stored order", a
     phoneNumber: "+380 67 123 45 67",
     address: "Kyiv",
     department: "Branch 1",
+    deliveryType: "warehouse",
     order: [{ compositeId: "10-bamboo", odId: 10, quantity: 2 }],
     promocode: null,
     idempotencyKey: "key-1234567890",
@@ -2177,4 +2178,140 @@ test("conflicting, stale and unfinished retries return no receipt", async () => 
     status: 422,
     body: { error: "PROMOCODE_INVALID" }
   });
+});
+
+const courierRequest = (overrides = {}) =>
+  request({
+    warehouses: undefined,
+    deliveryType: "courier",
+    street: "Khreshchatyk  St",
+    house: " 22 ",
+    apartment: "5",
+    ...overrides
+  });
+
+const courierHash = (overrides = {}) =>
+  createHash("sha256")
+    .update(
+      JSON.stringify({
+        items: [["10-bamboo", 2]],
+        name: "Ivan",
+        lastName: "Petrenko",
+        city: "Kyiv",
+        phone: "+380 67 123 45 67",
+        deliveryType: "courier",
+        street: "Khreshchatyk St",
+        house: "22",
+        apartment: "5",
+        promocode: null,
+        ...overrides
+      })
+    )
+    .digest("hex");
+
+test("a courier order stores the address instead of a branch and announces it", async () => {
+  createResponse = storedOrder({
+    department: null,
+    deliveryType: "courier",
+    street: "Khreshchatyk St",
+    house: "22",
+    apartment: "5",
+    requestHash: courierHash()
+  });
+  const result = await placeOrder(
+    courierRequest({ warehouses: "Ignored branch" }),
+    deps()
+  );
+  assert.equal(result.status, 200);
+  const { data } = created()[0].variables;
+  assert.deepEqual(
+    [
+      data.deliveryType,
+      data.street,
+      data.house,
+      data.apartment,
+      data.department
+    ],
+    ["courier", "Khreshchatyk St", "22", "5", null]
+  );
+  assert.equal(data.requestHash, courierHash());
+  assert.match(messages[0], /🚚 \*Доставка:\* кур'єр Нової пошти/);
+  assert.match(messages[0], /🏠 \*Адреса:\* Khreshchatyk St, буд\. 22, кв\. 5/);
+  assert.doesNotMatch(messages[0], /Відділення/);
+});
+
+test("the apartment is optional for a courier order and is stored empty", async () => {
+  for (const apartment of [undefined, null, "  "]) {
+    calls = [];
+    await placeOrder(courierRequest({ apartment }), deps());
+    const { data } = created()[0].variables;
+    assert.equal(data.apartment, null);
+    assert.equal(data.requestHash, courierHash({ apartment: null }));
+  }
+});
+
+test("each delivery type requires its own address fields", async () => {
+  const cases = [
+    [courierRequest({ street: " ", house: undefined }), ["street", "house"]],
+    [courierRequest({ house: "h".repeat(51) }), ["house"]],
+    [courierRequest({ apartment: "a".repeat(51) }), ["apartment"]],
+    [request({ warehouses: undefined }), ["warehouses"]],
+    [request({ deliveryType: "warehouse", warehouses: "" }), ["warehouses"]],
+    [request({ deliveryType: "drone" }), ["deliveryType"]]
+  ];
+  for (const [input, fields] of cases) {
+    const result = await placeOrder(input, deps());
+    assert.equal(result.status, 400, JSON.stringify(input));
+    assert.deepEqual(result.body, { error: "INVALID_ORDER", fields });
+  }
+  assert.equal(created().length, 0);
+});
+
+test("an explicit branch delivery keeps the request hash of older checkouts", async () => {
+  lookupReturns(existingOrder());
+  const result = await placeOrder(
+    request({ deliveryType: "warehouse", street: "Ignored" }),
+    deps()
+  );
+  assert.equal(result.status, 200);
+  assert.equal(created().length, 0);
+});
+
+test("a changed courier address makes the same key a conflict", async () => {
+  lookupReturns(existingOrder({ requestHash: courierHash() }));
+  for (const change of [
+    { street: "Shevchenka St" },
+    { house: "23" },
+    { apartment: null },
+    { deliveryType: "warehouse", warehouses: "Branch 1" }
+  ]) {
+    const result = await placeOrder(courierRequest(change), deps());
+    assert.equal(result.status, 409, JSON.stringify(change));
+    assert.equal(result.body.error, "IDEMPOTENCY_CONFLICT");
+  }
+  const same = await placeOrder(courierRequest(), deps());
+  assert.equal(same.status, 200);
+});
+
+test("the courier message keeps the owner layout without an apartment", () => {
+  const message = buildOrderMessage({
+    firstName: "Ivan",
+    lastName: "Petrenko",
+    city: "Kyiv",
+    phone: "+380 67 123 45 67",
+    warehouse: null,
+    deliveryType: "courier",
+    street: "Khreshchatyk St",
+    house: "22-A",
+    apartment: null,
+    items: [{ name: "Bamboo", price: 300, discount: 10, quantity: 2 }]
+  });
+  assert.ok(
+    message.includes(`
+    📞 *Телефон:* +380 67 123 45 67
+    🚚 *Доставка:* кур'єр Нової пошти
+    🏠 *Адреса:* Khreshchatyk St, буд. 22&#45;A
+    ----------------------`),
+    message
+  );
 });

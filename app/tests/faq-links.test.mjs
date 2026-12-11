@@ -375,7 +375,10 @@ for (const locale of ["uk", "ru"]) {
           .filter((part) => typeof part !== "string")
           .map((part) => part.href)
       );
-      assert.ok(hrefs.length >= 1, `${own} has no links`);
+      assert.ok(
+        hrefs.length >= Math.floor((words / 100) * 3),
+        `${own} has ${hrefs.length} links for ${words} words`
+      );
       assert.ok(
         hrefs.length <= (words / 100) * 5,
         `${own} has ${hrefs.length} links for ${words} words`

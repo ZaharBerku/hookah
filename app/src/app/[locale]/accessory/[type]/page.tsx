@@ -1,4 +1,5 @@
 import { Breadcrumb } from "@/componets/molecules/Breadcrumb";
+import { Head } from "@/componets/molecules/Head";
 import { SectionFAQ } from "@/componets/organisms/SectionFAQ";
 import { ProductsPage } from "@/componets/pages/ProductsPage";
 import { GET_BRANDS_BY_TYPE_SLUG_QUERY } from "@/query/brand";
@@ -21,6 +22,8 @@ import { subtypesCoverType } from "@/utils/catalog/subtypes";
 import { checkImageFormat, getLocale } from "@/utils/helpers";
 import { buildAlternates } from "@/utils/seo/alternates";
 import { getBreadcrumbProps } from "@/utils/seo/breadcrumbs";
+import { faqPageJsonLd } from "@/utils/seo/faqJsonLd";
+import { productItemListJsonLd } from "@/utils/seo/itemListJsonLd";
 import { SITE_NAME } from "@/utils/seo/openGraph";
 import { Category } from "@/utils/types";
 
@@ -82,12 +85,14 @@ export default async function CoalType({
 
   return (
     <>
+      <Head structuredData={faqPageJsonLd(t.raw("faq")) ?? undefined} />
       <Breadcrumb
         {...await getBreadcrumbProps(getLocale(params), [
           { slug: "accessory" },
           { slug: params.type }
         ])}
       />
+      <Head structuredData={productItemListJsonLd(locale, initialList)} />
       <ProductsPage
         initialList={initialList}
         loading={brands?.loading ?? false}

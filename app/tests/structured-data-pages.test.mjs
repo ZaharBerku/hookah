@@ -108,9 +108,50 @@ const listStubs = {
   }
 };
 
-const renderCategory = (locale) =>
-  loadPage("hookah/page.tsx", locale, {
-    ...listStubs,
+const relation = (attributes) => ({ data: { attributes } });
+const listedProduct = (category, type, brand, compositeId) => ({
+  id: compositeId,
+  attributes: {
+    name: `Listed ${compositeId}`,
+    compositeId,
+    price: 1000,
+    discount: 10,
+    numberOf: 1,
+    category: relation({ name: category }),
+    ...(type && { type: relation({ slugType: type }) }),
+    brand: relation({ name: brand, slug: brand }),
+    previewImage: relation({ url: `https://cdn.test/${compositeId}.webp` })
+  }
+});
+const listOf = (...products) => ({
+  key: "test",
+  products,
+  pagination: { page: 1, pageSize: 24, pageCount: 1, total: products.length }
+});
+const withList = (initialList) => ({
+  ...listStubs,
+  "@/lib/productList": {
+    canonicalListPage: () => undefined,
+    getInitialProductList: async () => initialList
+  }
+});
+
+// The cached copy of a listing renders the same page through the static route wrapper.
+const cachedStubs = {
+  "@/lib/catalogRead": {
+    LISTS_PAGE_TAG: "lists",
+    catalogNotFound: async () => {},
+    confirmCatalogRender: async () => {}
+  },
+  "@/utils/navigation": { locales: LOCALES }
+};
+const listingPath = (path, cached) =>
+  cached ? `cached-listing/${path}` : path;
+
+const renderCategory = (locale, { list = null, cached = false } = {}) =>
+  loadPage(listingPath("hookah/page.tsx", cached), locale, {
+    ...withList(list),
+    ...cachedStubs,
     "@/lib/categoryPrice": { categoryMetadataText: async () => ({}) },
     "@/lib/landingCityLinks": {
       withLandingCitySections: async (_locale, _section, sections) => sections
@@ -122,6 +163,22 @@ const renderCategory = (locale) =>
       })
     }
   }).default({ params: { locale }, searchParams: {} });
+
+const renderAccessoryType = (locale, { list = null, cached = false } = {}) =>
+  loadPage(listingPath("accessory/[type]/page.tsx", cached), locale, {
+    ...withList(list),
+    ...cachedStubs,
+    "@/lib/listingFilter": { listingFilterPage: async () => "/accessory/*" },
+    "@/lib/listingRobots": { getListingRobots: async () => ({}) },
+    "@/lib/requireListingType": { requireListingType: async () => {} },
+    "@/lib/subtypes": { subtypeChips: async () => [] },
+    "@/lib/server": {
+      getCachedQuery: async () => ({
+        loading: false,
+        data: { brands: { data: [] } }
+      })
+    }
+  }).default({ params: { locale, type: "chasha" }, searchParams: {} });
 
 const renderBrand = (locale) =>
   loadPage("hookah/[brand]/page.tsx", locale, {
@@ -141,7 +198,6 @@ const renderBrand = (locale) =>
     }
   }).default({ params: { locale, brand: "karma" }, searchParams: {} });
 
-const relation = (attributes) => ({ data: { attributes } });
 const renderProduct = (locale) =>
   loadPage("accessory/[type]/[brand]/[accessoryId]/page.tsx", locale, {
     "@/lib/compatibleParts": { loadCompatibleParts: async () => [] },
@@ -199,7 +255,8 @@ const renderArticle = (locale) => {
 };
 
 const PAGES = {
-  category: renderCategory,
+  category: (locale) => renderCategory(locale, { list: HOOKAH_LIST }),
+  listing: (locale) => renderAccessoryType(locale, { list: BOWL_LIST }),
   brand: renderBrand,
   product: renderProduct,
   article: renderArticle
@@ -300,7 +357,8 @@ for (const locale of LOCALES) {
   test(`${locale} listing, brand and product pages keep their breadcrumbs`, async (t) => {
     withBase(t);
     const expected = {
-      category: ["FAQPage", "BreadcrumbList"],
+      category: ["FAQPage", "BreadcrumbList", "ItemList"],
+      listing: ["FAQPage", "BreadcrumbList", "ItemList"],
       brand: ["FAQPage", "BreadcrumbList"],
       product: ["Product", "BreadcrumbList"],
       article: ["BlogPosting", "FAQPage"]
@@ -335,6 +393,89 @@ for (const locale of LOCALES) {
         url: `${BASE}/uk`
       });
     }
+  });
+}
+
+const HOOKAH_LIST = listOf(
+  listedProduct("hookah", null, "karma", "12-karma-0-2"),
+  listedProduct("hookah", null, "alpha", "13-alpha-x")
+);
+const BOWL_LIST = listOf(
+  listedProduct("accessory", "chasha", "oblako", "40-oblako-mono")
+);
+
+const LISTINGS = {
+  hookah: { render: renderCategory, list: HOOKAH_LIST, path: "hookah" },
+  chasha: {
+    render: renderAccessoryType,
+    list: BOWL_LIST,
+    path: "accessory/chasha"
+  }
+};
+
+for (const locale of LOCALES) {
+  for (const [name, { render, list, path }] of Object.entries(LISTINGS)) {
+    for (const cached of [false, true]) {
+      const copy = cached ? "cached copy of the " : "";
+      test(`the ${copy}${locale} ${name} listing lists its first products in structured data`, async (t) => {
+        withBase(t);
+        const objects = await renderDocument(
+          locale,
+          await render(locale, { list, cached })
+        );
+        assert.deepEqual(types(objects), [
+          "FAQPage",
+          "BreadcrumbList",
+          "ItemList"
+        ]);
+        const [faq, crumbs, itemList] = objects;
+        assert.ok(faq.mainEntity.length > 0);
+        assert.equal(
+          crumbs.itemListElement.at(-1).item,
+          `${BASE}/${locale}/${path}`
+        );
+        assert.deepEqual(
+          itemList.itemListElement.map(({ position, item }) => [
+            position,
+            item["@type"],
+            item.url,
+            item.offers.price,
+            item.offers.priceCurrency
+          ]),
+          list.products.map(({ attributes }, index) => [
+            index + 1,
+            "Product",
+            `${BASE}/${locale}/${path}/${attributes.brand.data.attributes.slug}/${attributes.compositeId}`,
+            900,
+            "UAH"
+          ])
+        );
+        assertNoDanglingIds(objects, `${locale} ${name}`);
+        assertNoPhysicalShop(objects, `${locale} ${name}`);
+      });
+    }
+
+    test(`the ${locale} ${name} listing without products has no item list`, async (t) => {
+      withBase(t);
+      const objects = await renderDocument(
+        locale,
+        await render(locale, { list: listOf() })
+      );
+      assert.deepEqual(types(objects), ["FAQPage", "BreadcrumbList"]);
+    });
+  }
+
+  test(`the ${locale} bowl listing answers its FAQ in structured data`, async (t) => {
+    withBase(t);
+    const [faq] = await renderDocument(
+      locale,
+      await renderAccessoryType(locale, { list: BOWL_LIST })
+    );
+    assert.equal(faq["@type"], "FAQPage");
+    assert.deepEqual(
+      faq.mainEntity.map(({ name }) => name),
+      messages[locale].Accessory.Types.chasha.faq.map(({ title }) => title)
+    );
   });
 }
 

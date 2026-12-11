@@ -1695,7 +1695,7 @@ test("/tobacco names Swipe cities inside one FAQ answer below the products and i
     const tree = await page.default({ params: { locale }, searchParams: {} });
     assert.deepEqual(
       elements(tree).map(({ type }) => type),
-      [Head, Breadcrumb, ProductsPage, SectionFAQ]
+      [Head, Breadcrumb, Head, ProductsPage, SectionFAQ]
     );
     const { faq } = find(tree, SectionFAQ).props;
     const [answer, ...others] = faqWithCities(faq, "swipe");

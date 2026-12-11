@@ -458,7 +458,13 @@ for (const locale of LOCALES) {
         `/${locale}/bong/bonhy/storm-hookah`
       ]
     );
-    assert.equal(find(tree, Head), undefined);
+    assert.equal(
+      elements(tree).some(
+        ({ type, props }) =>
+          type === Head && props.structuredData?.["@type"] === "FAQPage"
+      ),
+      false
+    );
     assert.equal(find(tree, SectionFAQ), undefined);
   });
 

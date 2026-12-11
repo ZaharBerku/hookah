@@ -43,6 +43,7 @@ import { getLocale } from "@/utils/helpers";
 import { buildAlternates } from "@/utils/seo/alternates";
 import { getBreadcrumbProps } from "@/utils/seo/breadcrumbs";
 import { faqPageJsonLd } from "@/utils/seo/faqJsonLd";
+import { productItemListJsonLd } from "@/utils/seo/itemListJsonLd";
 import { SITE_NAME, SITE_OPEN_GRAPH_IMAGES } from "@/utils/seo/openGraph";
 
 export type CatalogLandingPageProps = {
@@ -182,8 +183,9 @@ async function listingContent(
       : listingFilterMissing({ locale, page: filterPage, type, searchParams })
   ]);
   const label = await listPageHeading(locale, searchParams, entry.title);
-  return brandSlug ? (
+  const content = brandSlug ? (
     <BrandPage
+      key="list"
       initialList={initialList}
       loading={false}
       label={label}
@@ -193,6 +195,7 @@ async function listingContent(
     />
   ) : (
     <ProductsPage
+      key="list"
       initialList={initialList}
       loading={false}
       label={label}
@@ -204,6 +207,13 @@ async function listingContent(
       filterMissing={filterMissing}
     />
   );
+  return [
+    <Head
+      key="item-list"
+      structuredData={productItemListJsonLd(locale, initialList)}
+    />,
+    content
+  ];
 }
 
 type Landing = Awaited<ReturnType<typeof requireLanding>>;

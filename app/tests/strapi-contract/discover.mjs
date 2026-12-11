@@ -384,7 +384,10 @@ export const discoverVariables = async (run) => {
       json(bongTotalsVariables(locale))
     ),
     LANDING_TOTALS_QUERY: LOCALES.map((locale) =>
-      json(landingTotalsVariables(locale))
+      json(landingTotalsVariables(locale, { group: "base" }))
+    ),
+    POD_LANDING_TOTALS_QUERY: LOCALES.map((locale) =>
+      json(landingTotalsVariables(locale, { group: "pod" }))
     ),
     GET_BRAND_BY_SLUG_QUERY: [
       ...categories.flatMap((category) => {

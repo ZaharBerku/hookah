@@ -41,6 +41,16 @@ The hookah and Swipe city pages list products from `src/utils/catalog/landingSel
 - After changing a city's fill-up rule, record it with `node tests/fixtures/landing-selections.mjs --city swipe/poltava`. Changing picks needs no recording while they are in the recorded catalog.
 - Record the whole fixture again (`node tests/fixtures/landing-selections.mjs`, a few minutes) when the tests should see newer stock. After editing city texts or selections, also bump `CITY_PAGES_EDITED_AT` in `src/utils/catalog/catalogLandings.ts`.
 
+## Duplicated texts
+
+`tests/text-uniqueness.test.mjs` fails when two indexable pages of a locale share more than 0.3 of their 5-word runs, repeat a sentence of 12 or more words, or have the same title or meta description. Existing duplicates are listed per pair in `tests/support/text-uniqueness-allowlist.json`; that list may only shrink. After rewriting such a text, drop its entries with:
+
+```bash
+UPDATE_ALLOWLIST=1 node --test tests/text-uniqueness.test.mjs
+```
+
+Brand pages without written texts are listed in `tests/fixtures/brand-pages.json` (the brand listing URLs of the live sitemap); add a new brand page there.
+
 ## Learn More
 
 To learn more about Next.js, take a look at the following resources:

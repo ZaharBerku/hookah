@@ -140,15 +140,13 @@
       "titleWithPrice": "Купить кальян в Украине — цены от {price} грн, доставка | Hookah Store",
       "descriptionWithPrice": "Кальяны от {price} грн с доставкой Новой почтой по Украине: покупайте шахты Hornet, Karma, AROMA и GRAMM или модели из нержавеющей стали.",
       "descriptionWithRange": "Кальяны от {min} до {max} грн с доставкой Новой почтой по Украине: покупайте шахты Hornet, YAHYA, Karma, AROMA и GRAMM или модели из нержавеющей стали.",
-      "brandTitle": "Кальяны {brand} — купить | Hookah Store",
-      "brandTitleWithPrice": "Кальяны {brand} — купить, цены от {price} грн | Hookah Store",
-      "brandHeading": "Кальяны {brand}"
+      "brandTitle": "{kind} {brand} — купить | Hookah Store",
+      "brandTitleWithPrice": "{kind} {brand} — купить, цены от {price} грн | Hookah Store",
+      "brandHeading": "{kind} {brand}",
+      "brandKind": "Кальяны"
     },
     "Brands": {
       "yahya": {
-        "Metadata": {
-          "title": "Кальяны Yahya (Яха) — купить | Hookah Store"
-        },
         "title": "Кальяны Yahya (Кальян Яха)",
         "faq": [
           {
@@ -170,9 +168,7 @@
         ]
       },
       "gramm": {
-        "Metadata": {
-          "title": "Кальяны Gramm (Грамм) — купить | Hookah Store"
-        },
+        "kind": "Шахты и кальяны",
         "title": "Кальяны Gramm (Кальян Грамм)",
         "faq": [
           {
@@ -194,9 +190,7 @@
         ]
       },
       "gipsy": {
-        "Metadata": {
-          "title": "Шахты Gipsy (Джипси) для кальяна — купить | Hookah Store"
-        },
+        "kind": "Шахты",
         "title": "Кальяны Gipsy (Кальян Джипси)",
         "faq": [
           {
@@ -218,9 +212,7 @@
         ]
       },
       "t-hookah": {
-        "Metadata": {
-          "title": "Кальяны T-Hookah — купить | Hookah Store"
-        },
+        "kind": "Кальяны и шахты",
         "title": "Кальяны T-Hookah (Кальян Т-Хука)",
         "faq": [
           {
@@ -242,9 +234,7 @@
         ]
       },
       "2x2-hookah": {
-        "Metadata": {
-          "title": "Кальяны 2x2 Hookah — купить | Hookah Store"
-        },
+        "kind": "Кальяны и шахты",
         "title": "Кальяны 2x2 Hookah (Кальян 2x2)",
         "faq": [
           {
@@ -266,9 +256,7 @@
         ]
       },
       "sunrise": {
-        "Metadata": {
-          "title": "Шахты Sunrise для кальяна — купить | Hookah Store"
-        },
+        "kind": "Шахты",
         "title": "Кальяны Sunrise (Кальян Санрайз)",
         "faq": [
           {
@@ -290,9 +278,7 @@
         ]
       },
       "karma": {
-        "Metadata": {
-          "title": "Кальяны Karma — купить | Hookah Store"
-        },
+        "kind": "Шахты и кальяны",
         "title": "Кальяны Karma (Кальян Карма)",
         "faq": [
           {
@@ -314,9 +300,7 @@
         ]
       },
       "aroma": {
-        "Metadata": {
-          "title": "Шахты Aroma (Арома) для кальяна — купить | Hookah Store"
-        },
+        "kind": "Шахты и кальяны",
         "title": "Шахты и кальяны Aroma (Кальян Арома)",
         "faq": [
           {
@@ -342,9 +326,7 @@
         ]
       },
       "tiaga": {
-        "Metadata": {
-          "title": "Шахты Tiaga (Тиага) для кальяна — купить | Hookah Store"
-        },
+        "kind": "Шахты",
         "title": "Шахты и кальяны Tiaga (Кальян Тиага)",
         "faq": [
           {
@@ -370,9 +352,7 @@
         ]
       },
       "totem": {
-        "Metadata": {
-          "title": "Кальяны Totem (Тотем) — купить | Hookah Store"
-        },
+        "kind": "Шахты и кальяны",
         "title": "Шахты и кальяны Totem (Кальян Тотем)",
         "faq": [
           {
@@ -398,9 +378,7 @@
         ]
       },
       "hornet": {
-        "Metadata": {
-          "title": "Кальяны Hornet (Хорнет) — купить | Hookah Store"
-        },
+        "kind": "Кальяны и шахты",
         "title": "Кальяны и шахты Hornet (Кальян Хорнет)",
         "faq": [
           {
@@ -428,7 +406,6 @@
       "description": "Купите Кальяны {brand} в Hookah Store. Широкий ассортимент и высокое качество кальянов. Быстрая доставка по всей Украине!",
       "storm": {
         "Metadata": {
-          "title": "Кальяны Storm Hookah | Hookah Store",
           "description": "Комплекты Storm Mini Crystal Glass, модели Small 2.0 и Rocket. Сравните колбы, расцветки и состав комплектов."
         },
         "title": "Кальяны Storm Hookah",
@@ -453,7 +430,6 @@
       },
       "amotion": {
         "Metadata": {
-          "title": "Кальяны Amotion | Hookah Store",
           "description": "Amotion FUTR, Pedal RX и Valve. Сравните расцветки, материалы и комплектацию моделей перед покупкой."
         },
         "title": "Кальяны Amotion",
@@ -477,8 +453,8 @@
         ]
       },
       "moze": {
+        "kind": "Кальяны и шахты",
         "Metadata": {
-          "title": "Кальяны Moze | Hookah Store",
           "description": "Кальяны Moze Breeze Two, Sphere и Tradi. Сравните материалы шахты, расцветки и тип тяги."
         },
         "title": "Кальяны Moze",
@@ -503,7 +479,6 @@
       },
       "adalya": {
         "Metadata": {
-          "title": "Кальяны Adalya Hookah | Hookah Store",
           "description": "Adalya ATH серий L-Steel и T-Brass. Модели с хрустальными колбами Yakut, Safir и Firuze отличаются материалами шахты."
         },
         "title": "Кальяны Adalya Hookah",
@@ -527,8 +502,8 @@
         ]
       },
       "sunpipe": {
+        "kind": "Шахты",
         "Metadata": {
-          "title": "Шахты для кальяна Sunpipe Odin | Hookah Store",
           "description": "Шахты Sunpipe Odin украинского производства. В Classic Black сталь AISI 304 сочетается с ясенем. Посмотрите фотографии отделки и состав комплекта каждой шахты."
         },
         "title": "Шахты для кальяна Sunpipe Odin",
@@ -553,7 +528,6 @@
       },
       "hookah": {
         "Metadata": {
-          "title": "Кальяны HOOKAH | Hookah Store",
           "description": "Кальяны HOOKAH с колбой, чашей и шлангом. Сравните материалы шахт Aurora и Orbit и посмотрите, как устроена кубическая колба Meduza."
         },
         "title": "Кальяны HOOKAH",
@@ -577,8 +551,8 @@
         ]
       },
       "replica": {
+        "kind": "Кальяны и шахты",
         "Metadata": {
-          "title": "Кальяны Replica | Hookah Store",
           "description": "Шахты и кальяны Replica. Для AMG Y37-S колбу подбирают отдельно, а Flash Bang продаётся с колбой. В карточках указан состав комплекта каждой модели."
         },
         "title": "Кальяны Replica",
@@ -602,8 +576,8 @@
         ]
       },
       "embery": {
+        "kind": "Шахты и кальяны",
         "Metadata": {
-          "title": "Шахты Embery (Эмбери) для кальяна — купить | Hookah Store",
           "description": "Шахты Embery MONO-H 4.0 и Equal из нержавеющей стали и полиацеталя, кальян MiniMONO 3.1 с колбой. Трубка 13 мм, колба крепится через уплотнитель."
         },
         "title": "Шахты и кальяны Embery (Кальян Эмбери)",
@@ -1261,7 +1235,7 @@
       },
       "unity": {
         "Metadata": {
-          "title": "Кокосовый уголь Unity (Юнити) для кальяна — купить | Hookah Store"
+          "title": "Кокосовый уголь Unity (Юнити) — купить | Hookah Store"
         },
         "title": "Уголь для кальянов Unity (Кокосовый уголь Юнити)",
         "faq": [
@@ -1309,7 +1283,7 @@
       },
       "ignis": {
         "Metadata": {
-          "title": "Кокосовый уголь Ignis (Игнис) для кальяна — купить | Hookah Store"
+          "title": "Кокосовый уголь Ignis (Игнис) — купить | Hookah Store"
         },
         "title": "Уголь для кальянов Ignis (Кокосовый уголь Игнис)",
         "faq": [
@@ -7115,6 +7089,7 @@
     "noPrice": "{name}. Доставка Новой почтой по Украине.",
     "outOfStock": "{name}: цена {price} грн, сейчас нет в наличии.",
     "unavailable": "{name}: сейчас нет в наличии.",
+    "restockDelivery": "Доставка Новой почтой по Украине после поступления.",
     "adult": "18+.",
     "details": "Характеристики и фото — на странице товара.",
     "danglingWords": "для под над без при про через или что как изо между около после перед вокруг",
@@ -7142,6 +7117,10 @@
         "hryndery": "гриндер",
         "trubky": "трубку для курения",
         "vaporaizery": "вапорайзер"
+      },
+      "pod": {
+        "pod-systemy": "под-систему",
+        "kartrydzhi": "картридж"
       }
     }
   },

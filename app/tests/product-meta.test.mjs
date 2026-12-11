@@ -194,7 +194,7 @@ test("descriptions stay within the snippet limit and cut on a word", () => {
   );
   assert.equal(
     tiny,
-    "Безтютюнова суміш SWIPE APPLE TART (Яблуневий пиріг) 50 гр — 600 грн. Доставка Новою поштою по Україні. 18+. Безтютюнова суміш для кальяну Swipe, смак…"
+    "Безтютюнова суміш SWIPE APPLE TART (Яблуневий пиріг) 50 гр — 600 грн. Доставка Новою поштою по Україні. 18+. Характеристики й фото — на сторінці товару."
   );
   const huge = buildProductDescription(uk, product({ name: "X ".repeat(120) }));
   assert.ok(huge.length <= PRODUCT_DESCRIPTION_LIMIT);
@@ -233,9 +233,17 @@ test("details never repeat the name that leads the description", () => {
         "**Колба для кальяну Craft Black** має висоту 28 см і товсте скло."
     })
   );
+  assert.ok(plain.endsWith(` ${uk.details}`), plain);
+  const subject = buildProductDescription(
+    uk,
+    product({
+      descriptionMarkdown:
+        "**Колба для кальяну Craft Black** має висоту 28 см. Шийка під ущільнювач і товсте скло."
+    })
+  );
   assert.equal(
-    plain,
-    "Колба для кальяну Craft Black — 600 грн. Доставка Новою поштою по Україні. Має висоту 28 см і товсте скло."
+    subject,
+    "Колба для кальяну Craft Black — 600 грн. Доставка Новою поштою по Україні. Шийка під ущільнювач і товсте скло."
   );
   const nextSentence = buildProductDescription(
     uk,
@@ -369,13 +377,194 @@ test("details stop before a later sentence that starts with the name again", () 
   const description = buildProductDescription(
     uk,
     product({
-      numberOf: 0,
       descriptionMarkdown:
-        "Колба для кальяну від Craft. Матеріал — скло. Колба для кальяну Craft Black шукайте в каталозі."
+        "Колба для кальяну від Craft з товстого скла. Висота 28 см. Колба для кальяну Craft Black шукайте в каталозі."
     })
   );
   assert.ok(
-    description.endsWith("Колба для кальяну від Craft. Матеріал — скло."),
+    description.endsWith(
+      "Колба для кальяну від Craft з товстого скла. Висота 28 см."
+    ),
+    description
+  );
+});
+
+const brand = (name) => ({ data: { attributes: { name } } });
+
+test("a flavour quoted in the first sentence counts as the name", () => {
+  const description = buildProductDescription(
+    uk,
+    {
+      name: "Безнікотинова суміш Swipe Pumpkin Pie (Гарбуз Пиріг) 100 гр",
+      brand: brand("Swipe"),
+      price: 190,
+      numberOf: 5,
+      descriptionMarkdown:
+        "Смак «Pumpkin Pie (Гарбуз Пиріг)» — позиція Swipe, безнікотинова суміш для кальяну. Вага упаковки — 100 г, вироблено в Україні. Продаж лише особам від 18 років."
+    },
+    { adult: true }
+  );
+  assert.equal(
+    description,
+    "Безнікотинова суміш Swipe Pumpkin Pie (Гарбуз Пиріг) 100 гр — 190 грн. Доставка Новою поштою по Україні. 18+. Вага упаковки — 100 г, вироблено в Україні."
+  );
+});
+
+test("a number and its unit match with or without a space", () => {
+  const coal = buildProductDescription(uk, {
+    name: "Вугілля кокосове для кальяну Coco Yahya Asseel без уп., 1кг",
+    brand: brand("YAHYA"),
+    price: 169,
+    numberOf: 5,
+    descriptionMarkdown:
+      "## Вугілля\n\n**Вугілля кокосове для кальяну Coco Yahya Asseel без уп., 1 кг** — кокосове вугілля YAHYA, виготовлене з кокосової шкаралупи в Індонезії. В одному кілограмі 72 кубики розміром 25х25 мм."
+  });
+  assert.doesNotMatch(coal.split("Україні. ")[1], /Coco Yahya Asseel/, coal);
+  const king = buildProductDescription(uk, {
+    name: "Вугілля Coco Yahya Elegance King 1кг",
+    brand: brand("YAHYA"),
+    price: 300,
+    numberOf: 5,
+    descriptionMarkdown:
+      "Вугілля Coco Yahya Elegance King 1 кг пресоване з кокосової шкаралупи. Кубики 25 мм горять до години."
+  });
+  assert.ok(king.endsWith("Україні. Кубики 25 мм горять до години."), king);
+});
+
+test("details that only echo the name give way to the generic text", () => {
+  for (const [texts, name, markdown] of [
+    [
+      uk,
+      "Мундштук для кальяну Yahya Cobra Чорно-золотий",
+      "Мундштук для кальяну від Yahya."
+    ],
+    [
+      ru,
+      "Мундштук для кальяна Yahya Cobra Черно-золотой",
+      "Мундштук для кальяна от Yahya Cobra."
+    ]
+  ]) {
+    const description = buildProductDescription(texts, {
+      name,
+      brand: brand("YAHYA"),
+      price: 450,
+      numberOf: 2,
+      descriptionMarkdown: markdown
+    });
+    assert.ok(description.endsWith(` ${texts.details}`), description);
+  }
+});
+
+test("a name that is the subject of its sentence takes the sentence along", () => {
+  const description = buildProductDescription(uk, {
+    name: "Кальян YAHYA Octopus (Чорний)",
+    brand: brand("YAHYA"),
+    price: 5400,
+    numberOf: 1,
+    descriptionMarkdown:
+      "Кальян YAHYA Octopus (Чорний) заввишки 57 см з колбою на 1 л. Шахта зі сталі, мундштук з алюмінію."
+  });
+  assert.ok(
+    description.endsWith("Україні. Шахта зі сталі, мундштук з алюмінію."),
+    description
+  );
+  assert.doesNotMatch(description, /Заввишки/);
+});
+
+test("a cut never ends on a single word after a dash", () => {
+  const dangling = new Set(uk.danglingWords.split(" "));
+  const flavour =
+    "Смак яблуневого пирога з корицею й ваніллю — позиція Swipe, безнікотинова суміш";
+  const room = flavour.indexOf(" Swipe") + 3;
+  assert.equal(
+    fitDetails(flavour, room, dangling),
+    "Смак яблуневого пирога з корицею й ваніллю…"
+  );
+  assert.equal(
+    fitDetails(flavour, flavour.indexOf(",") + 2, dangling),
+    "Смак яблуневого пирога з корицею й ваніллю — позиція Swipe…"
+  );
+});
+
+test("a name that starts with its own Cyrillic noun gets no type phrase", () => {
+  for (const [texts, name] of [
+    [uk, "Екран для вугілля Classic Hornet"],
+    [ru, "Экран для угля Classic Hornet"]
+  ]) {
+    const { title } = buildProductMetaText(texts, product({ name }), [
+      "accessory",
+      "kalaudi"
+    ]);
+    assert.equal(
+      title,
+      `${name} — ${texts.title.split(" — ")[1].replace("{name}", name)}`
+    );
+  }
+  assert.equal(
+    buildProductTitle(ru, "Storm Mini Black", "кальян"),
+    "Storm Mini Black — купить кальян | Hookah Store"
+  );
+});
+
+test("pod devices and cartridges have a type phrase and an 18+ notice", () => {
+  for (const texts of [uk, ru]) {
+    assert.equal(
+      productTypePhrase(texts.types, ["pod", "pod-systemy"]),
+      "под-систему"
+    );
+    assert.equal(
+      productTypePhrase(texts.types, ["pod", "kartrydzhi"]),
+      "картридж"
+    );
+    const { title, description } = buildProductMetaText(
+      texts,
+      product({ name: "Elf Bar ELFX Pro" }),
+      ["pod", "pod-systemy"]
+    );
+    assert.match(title, /^Elf Bar ELFX Pro — \S+ под-систему \| Hookah Store$/);
+    assert.ok(description.includes(` ${texts.adult}`), description);
+  }
+});
+
+test("an out-of-stock description names the delivery when it has no details of its own", () => {
+  for (const [texts, delivery] of [
+    [uk, "Доставка Новою поштою по Україні після надходження."],
+    [ru, "Доставка Новой почтой по Украине после поступления."]
+  ]) {
+    assert.equal(texts.restockDelivery, delivery);
+    for (const extra of [{}, { price: null }]) {
+      const bare = buildProductDescription(
+        texts,
+        product({ numberOf: 0, descriptionMarkdown: "", ...extra })
+      );
+      assert.ok(bare.includes(`. ${delivery}`), bare);
+      assert.ok(bare.length <= PRODUCT_DESCRIPTION_LIMIT, bare);
+    }
+    const detailed = buildProductDescription(texts, product({ numberOf: 0 }));
+    assert.ok(!detailed.includes(delivery), detailed);
+    assert.ok(detailed.endsWith("Шийка під ущільнювач."), detailed);
+    assert.ok(
+      !buildProductDescription(
+        texts,
+        product({ descriptionMarkdown: "" })
+      ).includes(delivery)
+    );
+  }
+});
+
+test("the first words of the name are cut off before a separator", () => {
+  const description = buildProductDescription(uk, {
+    name: "Шахта кальяну Gipsy Червоний",
+    brand: { data: { attributes: { name: "Gipsy" } } },
+    price: 1800,
+    numberOf: 3,
+    descriptionMarkdown:
+      "Шахта кальяну Gipsy — сталева шахта заввишки 52 см з червоними вставками."
+  });
+  assert.ok(
+    description.endsWith(
+      "Україні. Сталева шахта заввишки 52 см з червоними вставками."
+    ),
     description
   );
 });

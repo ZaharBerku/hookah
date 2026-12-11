@@ -11,8 +11,8 @@ export const PRODUCT_DESCRIPTION_LIMIT = 160;
 const SUMMARY_LIMIT = 400;
 const MIN_DETAILS = 40;
 const SENTENCE_SLACK = 20;
-const MIN_DETAILS_WORDS = 3;
-const ADULT_GROUPS = new Set(["tobacco", "bong"]);
+const MIN_FRESH_WORDS = 4;
+const ADULT_GROUPS = new Set(["tobacco", "bong", "pod"]);
 
 type TypePhrases = { [key: string]: string | { [slug: string]: string } };
 
@@ -23,6 +23,7 @@ export interface ProductSeoTexts {
   noPrice: string;
   outOfStock: string;
   unavailable: string;
+  restockDelivery: string;
   adult: string;
   details: string;
   danglingWords: string;
@@ -36,6 +37,9 @@ export interface ProductSeoInput {
   numberOf?: number | string | null;
   descriptionMarkdown?: string | null;
   descriptions?: string | null;
+  brand?: {
+    data?: { attributes?: { name?: string | null } | null } | null;
+  } | null;
 }
 
 const fill = (template: string, values: Record<string, string>) =>
@@ -76,7 +80,7 @@ export const buildProductTitle = (
   type?: string
 ) => {
   const name = cleanProductName(productName);
-  if (type && !repeatsName(name, type)) {
+  if (type && !/^\p{Script=Cyrillic}/u.test(name) && !repeatsName(name, type)) {
     const title = fill(texts.titleWithType, { name, type });
     if (title.length <= PRODUCT_TITLE_LIMIT) return title;
   }
@@ -89,49 +93,135 @@ const upperFirst = (text: string) =>
 const SENTENCE_END = /[.!?](?=\s+[\p{Lu}\p{N}«"]|$)/gu;
 const LATIN = /[A-Za-z]/;
 const NUMBER = /^\d+(?:[.,]\d+)?$/;
+const QUOTE = /[«»"“”„]/;
+const MEASURE_TAIL = /,?\s+\d+(?:[.,]\d+)? \p{Script=Cyrillic}{1,3}\.?$/u;
 
-// The full name and the name without its leading Cyrillic type words,
-// e.g. "Портативний кальян Replica Roam White" -> "Replica Roam White".
-const nameForms = (rawName: string, name: string) => {
-  const tokens = name.split(" ");
-  const forms = [rawName.trim(), name];
+// Lower case without quotes and with one space between a number and its
+// unit, so "1kg" matches "1 kg". `at` maps each character back to the source.
+const normalize = (text: string) => {
+  let value = "";
+  const at: number[] = [];
+  const push = (char: string, index: number) => {
+    value += char;
+    at.push(index);
+  };
+  for (let index = 0; index < text.length; index++) {
+    const char = text.charAt(index).toLocaleLowerCase();
+    const last = value.charAt(value.length - 1);
+    if (QUOTE.test(char)) continue;
+    if (/\s/.test(char)) {
+      if (value && last !== " " && last !== "(") push(" ", index);
+      continue;
+    }
+    if (char === ")" && last === " ") {
+      value = value.slice(0, -1);
+      at.pop();
+    }
+    if (/\p{L}/u.test(char) && /\d/.test(last)) push(" ", index);
+    push(char, index);
+  }
+  if (value.endsWith(" ")) {
+    value = value.slice(0, -1);
+    at.pop();
+  }
+  return { value, at };
+};
+
+const withoutTypeWords = (form: string) => {
+  const list: string[] = [];
+  const tokens = form.split(" ");
   for (let i = 1; tokens.length - i >= 2; i++) {
     if (LATIN.test(tokens[i - 1]) || /\d/.test(tokens[i - 1])) break;
-    const rest = tokens.slice(i).join(" ");
-    if (LATIN.test(rest)) forms.push(rest);
+    list.push(tokens.slice(i).join(" "));
   }
-  return forms
-    .filter(Boolean)
-    .map((form) => form.toLocaleLowerCase())
-    .sort((a, b) => b.length - a.length);
+  return list;
+};
+
+const shorterForms = (form: string, brand: string) => {
+  const list = withoutTypeWords(form);
+  const measured = form.replace(MEASURE_TAIL, "");
+  if (measured !== form) list.push(measured);
+  if (brand && form.startsWith(`${brand} `))
+    list.push(form.slice(brand.length + 1));
+  const unbracketed = form.replace(/ \([^()]*\)$/, "");
+  if (unbracketed !== form) list.push(unbracketed);
+  return list;
+};
+
+const byLength = (forms: Iterable<string>) =>
+  Array.from(forms).sort((a, b) => b.length - a.length);
+
+const hasName = (form: string) =>
+  LATIN.test(form) && form.split(" ").length >= 2;
+
+// The full forms are the name as written or cleaned, with or without its
+// leading type words; the short ones also drop a trailing weight, the
+// brand or a closing bracket, so they can name just a flavour or model.
+const nameForms = (product: ProductSeoInput, name: string) => {
+  const brand = normalize(product.brand?.data?.attributes?.name ?? "").value;
+  const written = [product.name, name]
+    .map((form) => normalize(form).value)
+    .filter(Boolean);
+  const full = new Set([
+    ...written,
+    ...written.flatMap(withoutTypeWords).filter(hasName)
+  ]);
+  const short = new Set(full);
+  const queue = Array.from(full);
+  while (queue.length) {
+    for (const form of shorterForms(queue.shift() ?? "", brand)) {
+      if (short.has(form) || !hasName(form)) continue;
+      short.add(form);
+      queue.push(form);
+    }
+  }
+  return { full: byLength(full), short: byLength(short) };
 };
 
 const isWordChar = (char: string) => /[\p{L}\p{N}]/u.test(char);
 
+const formAt = (value: string, form: string, at: number) =>
+  !isWordChar(value.charAt(at - 1)) &&
+  !isWordChar(value.charAt(at + form.length));
+
 const mentions = (text: string, forms: string[]) => {
-  const lower = text.toLocaleLowerCase();
+  const { value } = normalize(text);
   return forms.some((form) => {
     for (
-      let at = lower.indexOf(form);
+      let at = value.indexOf(form);
       at >= 0;
-      at = lower.indexOf(form, at + 1)
+      at = value.indexOf(form, at + 1)
     )
-      if (
-        !isWordChar(lower.charAt(at - 1)) &&
-        !isWordChar(lower.charAt(at + form.length))
-      )
-        return true;
+      if (formAt(value, form, at)) return true;
     return false;
   });
 };
 
+const SEPARATED = /^[\s»"”)]*[—–:.,-]/;
+const afterSeparator = (rest: string) =>
+  upperFirst(rest.replace(/^[\s»"”).!?,;:—–-]+/, ""));
+
+// A name followed by a separator is cut off; a name that is the subject of
+// its sentence takes the whole sentence with it. The first words of the name
+// are cut off only before a separator.
 const withoutLeadingName = (summary: string, forms: string[]) => {
-  const lower = summary.toLocaleLowerCase();
-  for (const form of forms) {
-    if (!lower.startsWith(form)) continue;
-    if (isWordChar(summary.charAt(form.length))) continue;
-    const rest = summary.slice(form.length).replace(/^[\s.!?,;:—–-]+/, "");
-    return words(rest).length >= MIN_DETAILS_WORDS ? upperFirst(rest) : "";
+  const { value, at } = normalize(summary);
+  const restAfter = (form: string) => summary.slice(at[form.length - 1] + 1);
+  const startsWith = (form: string) =>
+    value.startsWith(form) && formAt(value, form, 0);
+  const form = forms.find(startsWith);
+  if (form) {
+    const rest = restAfter(form);
+    return SEPARATED.test(rest)
+      ? afterSeparator(rest)
+      : sentences(summary).slice(1).join(" ");
+  }
+  const tokens = forms[0]?.split(" ") ?? [];
+  for (let size = tokens.length - 1; size >= 3; size--) {
+    const prefix = tokens.slice(0, size).join(" ");
+    if (!LATIN.test(prefix) || !startsWith(prefix)) continue;
+    const rest = restAfter(prefix);
+    if (SEPARATED.test(rest)) return afterSeparator(rest);
   }
   return summary;
 };
@@ -148,23 +238,39 @@ const sentences = (text: string) => {
   return tail ? [...list, tail] : list;
 };
 
-const withoutNameRepeats = (details: string, forms: string[]) => {
-  const list = sentences(details);
-  if (list.length && mentions(list[0], forms)) list.shift();
-  const repeat = list.findIndex((sentence) => mentions(sentence, forms));
-  return (repeat < 0 ? list : list.slice(0, repeat)).join(" ");
+// Words of the details that the name does not already say.
+const freshWords = (details: string, name: string, dangling: Set<string>) => {
+  const known = new Set(words(normalize(name).value));
+  return words(normalize(details).value).filter(
+    (word) =>
+      !known.has(word) && !dangling.has(word) && Array.from(word).length > 1
+  ).length;
 };
 
-const productDetails = (product: ProductSeoInput, name: string) => {
+const productDetails = (
+  product: ProductSeoInput,
+  name: string,
+  dangling: Set<string>
+) => {
   const summary =
-    markdownSummary(product.descriptionMarkdown, SUMMARY_LIMIT) ||
-    plainTextSummary(product.descriptions, SUMMARY_LIMIT);
-  if (!summary) return "";
-  const forms = nameForms(product.name, name);
-  return withoutNameRepeats(
-    withoutLeadingName(summary.replace(/…$/, ""), forms),
-    forms
-  );
+    markdownSummary(
+      product.descriptionMarkdown,
+      SUMMARY_LIMIT,
+      SUMMARY_LIMIT
+    ) || plainTextSummary(product.descriptions, SUMMARY_LIMIT, SUMMARY_LIMIT);
+  if (!summary) return [];
+  const { full, short } = nameForms(product, name);
+  const list = sentences(withoutLeadingName(summary.replace(/…$/, ""), short));
+  const [first] = list;
+  if (
+    first &&
+    (mentions(first, full) ||
+      (mentions(first, short) &&
+        freshWords(first, product.name, dangling) < MIN_FRESH_WORDS))
+  )
+    list.shift();
+  const repeat = list.findIndex((sentence) => mentions(sentence, full));
+  return repeat < 0 ? list : list.slice(0, repeat);
 };
 
 const isDangling = (
@@ -208,8 +314,10 @@ const wordCut = (details: string, room: number, dangling: Set<string>) => {
     }
     const head = tokens.join(" ");
     const open = unclosedAt(head);
-    if (open < 0) return head.replace(/[\s,;:—–(-]+$/, "");
-    tokens = Array.from(head).slice(0, open).join("").trimEnd().split(" ");
+    const dash = head.search(/ [—–] \S+$/u);
+    if (open < 0 && dash < 0) return head.replace(/[\s,;:—–(-]+$/, "");
+    const end = open < 0 ? dash : open;
+    tokens = Array.from(head).slice(0, end).join("").trimEnd().split(" ");
   }
 };
 
@@ -262,13 +370,26 @@ export const buildProductDescription = (
   const notice = adult ? ` ${texts.adult}` : "";
   const offerRoom = PRODUCT_DESCRIPTION_LIMIT - notice.length;
   if (offer.length > offerRoom) return `${truncate(offer, offerRoom)}${notice}`;
-  const lead = `${offer}${notice}`;
-  const room = PRODUCT_DESCRIPTION_LIMIT - lead.length - 1;
   const dangling = new Set(texts.danglingWords.split(" "));
-  const details =
-    fitDetails(productDetails(product, name), room, dangling) ||
-    fitDetails(texts.details, room, dangling);
-  return details ? `${lead} ${details}` : lead;
+  const own = productDetails(product, name, dangling);
+  const describe = (lead: string) => {
+    const room = PRODUCT_DESCRIPTION_LIMIT - lead.length - 1;
+    const fitted = own
+      .map((_, start) => fitDetails(own.slice(start).join(" "), room, dangling))
+      .find(
+        (text) =>
+          text && freshWords(text, product.name, dangling) >= MIN_FRESH_WORDS
+      );
+    const details = fitted ?? fitDetails(texts.details, room, dangling);
+    return {
+      own: Boolean(fitted),
+      text: details ? `${lead} ${details}` : lead
+    };
+  };
+  const plain = describe(`${offer}${notice}`);
+  const restock = `${offer} ${texts.restockDelivery}`;
+  if (inStock || plain.own || restock.length > offerRoom) return plain.text;
+  return describe(`${restock}${notice}`).text;
 };
 
 export const buildProductMetaText = (

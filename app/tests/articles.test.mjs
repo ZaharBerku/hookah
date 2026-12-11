@@ -568,6 +568,30 @@ test("an article and its blog index take the CMS change date, never one before p
   });
 });
 
+test("the blog index takes its latest article date that is not in the future", () => {
+  const { load } = setup();
+  const { buildArticleSitemap } = load(
+    join(src, "utils/seo/articleSitemap.ts")
+  );
+  const row = (slug, publishedOn) => ({
+    slug,
+    publishedOn,
+    updatedAt: "2026-11-01T08:00:00.000Z",
+    localizations: []
+  });
+  const now = new Date("2026-12-11T12:00:00.000Z");
+  const [blog] = buildArticleSitemap(
+    { uk: [row("past", "2026-12-04"), row("scheduled", "2026-12-20")], ru: [] },
+    now
+  );
+  assert.equal(blog.lastModified, "2026-12-04");
+  const [future] = buildArticleSitemap(
+    { uk: [row("scheduled", "2026-12-20")], ru: [] },
+    now
+  );
+  assert.equal(future.lastModified, undefined);
+});
+
 test("a failed locale rejects the whole sitemap replacement", async () => {
   const { load } = setup({
     answer: (_, { locale }) => {

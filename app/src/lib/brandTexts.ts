@@ -23,17 +23,19 @@ const lookup = (tree: unknown, path: string): unknown =>
       tree
     );
 
+// Written texts need a title or a FAQ; hookah brands keep only the FAQ
+// because their title comes from a template.
 export function pickBrandTexts(
   messages: unknown,
   namespace: string
-): Omit<BrandTexts, "hasFaq"> | null {
+): (Omit<BrandTexts, "hasFaq" | "title"> & { title?: string }) | null {
   const title = lookup(messages, `${namespace}.Metadata.title`);
-  if (typeof title !== "string") return null;
   const faq = lookup(messages, `${namespace}.faq`);
+  if (typeof title !== "string" && !Array.isArray(faq)) return null;
   const description = lookup(messages, `${namespace}.Metadata.description`);
   const heading = lookup(messages, `${namespace}.heading`);
   return {
-    title,
+    ...(typeof title === "string" && { title }),
     ...(typeof heading === "string" && { heading }),
     ...(typeof description === "string" && { description }),
     faq: Array.isArray(faq) ? (faq as BrandFaqItem[]) : []
@@ -62,12 +64,14 @@ export async function getBrandTexts(
   context?: string
 ): Promise<BrandTexts> {
   const texts = pickBrandTexts(await getMessages({ locale }), namespace);
-  if (texts) return { ...texts, hasFaq: true };
+  if (texts?.title) return { ...texts, title: texts.title, hasFaq: true };
   const t = await getTranslations({ locale, namespace: "BrandFallback" });
   const title = context
     ? t("titleIn", {
         context: brandInContext(context, brandName, t("brandBefore"))
       })
     : t("title", { name: brandName });
-  return { title, faq: [], hasFaq: false };
+  return texts
+    ? { ...texts, title, hasFaq: true }
+    : { title, faq: [], hasFaq: false };
 }

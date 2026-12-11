@@ -238,6 +238,16 @@ test("all localized category, subtype and brand listing texts fit page 2–99", 
             page
           );
           assert.ok(result.title.includes(suffix), label);
+          assert.doesNotMatch(
+            result.title,
+            /[—–:,]\s*…/,
+            `${label}: ${result.title}`
+          );
+          assert.doesNotMatch(
+            result.title,
+            /[—–] (купити|купить) [—–]/,
+            `${label}: ${result.title}`
+          );
           assert.ok(result.description.endsWith(suffix), label);
           assert.equal(result.openGraph.title, result.title);
           assert.equal(result.openGraph.description, result.description);
@@ -317,7 +327,7 @@ test("a later page drops the price from a title that would otherwise be cut", as
   assert.equal((await listPageText("uk", {}, long)).title, long.title);
   assert.equal(
     (await listPageText("uk", { page: "3" }, long)).title,
-    "Купити кальян в Україні — доставка — стор. 3 | Hookah Store"
+    "Купити кальян в Україні — стор. 3 | Hookah Store"
   );
   const short = {
     ...long,
@@ -327,4 +337,27 @@ test("a later page drops the price from a title that would otherwise be cut", as
     (await listPageText("uk", { page: "3" }, short)).title,
     "Кальяни Karma — від 900 грн — стор. 3 | Hookah Store"
   );
+  for (const [title, paged] of [
+    [
+      "Суміші Swipe (Свайп): 50, 100 і 250 г — купити | Hookah Store",
+      "Суміші Swipe (Свайп): 50, 100 і 250 г — стор. 3 | Hookah Store"
+    ],
+    [
+      "Чаші Lavart для кальяну — купити | Hookah Store",
+      "Чаші Lavart для кальяну — стор. 3 | Hookah Store"
+    ],
+    [
+      "Колби Gorilla Hookah (Горила) для кальяну — купити | Hookah Store",
+      "Колби Gorilla Hookah (Горила)… — стор. 3 | Hookah Store"
+    ],
+    [
+      "Кокосове вугілля AVALON 25 мм і сегменти з доставкою | Hookah Store",
+      "Кокосове вугілля AVALON 25 мм… — стор. 3 | Hookah Store"
+    ]
+  ])
+    assert.equal(
+      (await listPageText("uk", { page: "3" }, { title, description: "Опис" }))
+        .title,
+      paged
+    );
 });

@@ -21,15 +21,16 @@ export type ArticleSitemapEntry = MetadataRoute.Sitemap[number] & {
 const lastModifiedOf = ({ publishedOn, updatedAt }: ArticleSitemapRow) =>
   publishedOn ? articleModifiedAt({ publishedOn, updatedAt }) : updatedAt;
 
-const latest = (dates: string[]) =>
-  dates.reduce<string | undefined>(
-    (max, date) =>
-      !max || new Date(date).getTime() > new Date(max).getTime() ? date : max,
-    undefined
-  );
+const latest = (dates: string[], now: Date) =>
+  dates.reduce<string | undefined>((max, date) => {
+    const time = new Date(date).getTime();
+    if (!(time <= now.getTime())) return max;
+    return !max || time > new Date(max).getTime() ? date : max;
+  }, undefined);
 
 export const buildArticleSitemap = (
-  articles: Record<ArticleLocale, ArticleSitemapRow[]>
+  articles: Record<ArticleLocale, ArticleSitemapRow[]>,
+  now = new Date()
 ): ArticleSitemapEntry[] => {
   const blogLanguages: Partial<Record<ArticleLocale, string>> = {};
   for (const locale of LOCALES) {
@@ -48,7 +49,10 @@ export const buildArticleSitemap = (
     return [
       {
         url: blogUrl,
-        lastModified: latest(rows.map(({ lastModified }) => lastModified)),
+        lastModified: latest(
+          rows.map(({ lastModified }) => lastModified),
+          now
+        ),
         priority: 0.6,
         changeFrequency: "weekly",
         alternates: {

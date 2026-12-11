@@ -64,20 +64,26 @@ export const truncate = (text: string, max: number) => {
   return `${head.replace(/[\s,;:.—-]+$/, "")}…`;
 };
 
-const summarize = (paragraphs: string[], max: number) => {
+const summarize = (paragraphs: string[], max: number, min: number) => {
   let text = "";
   for (const paragraph of paragraphs) {
     text = `${text} ${paragraph}`.trim();
-    if (text.length >= MIN_LENGTH) break;
+    if (text.length >= min) break;
   }
   return truncate(text, max);
 };
 
-export const markdownSummary = (markdown?: string | null, max = MAX_LENGTH) =>
-  markdown ? summarize(markdownParagraphs(markdown), max) : "";
+export const markdownSummary = (
+  markdown?: string | null,
+  max = MAX_LENGTH,
+  min = MIN_LENGTH
+) => (markdown ? summarize(markdownParagraphs(markdown), max, min) : "");
 
-export const plainTextSummary = (text?: string | null, max = MAX_LENGTH) =>
-  text ? summarize(plainParagraphs(text), max) : "";
+export const plainTextSummary = (
+  text?: string | null,
+  max = MAX_LENGTH,
+  min = MIN_LENGTH
+) => (text ? summarize(plainParagraphs(text), max, min) : "");
 
 export const productOwnDescription = (product: {
   name: string;

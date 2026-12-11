@@ -40,6 +40,17 @@ export function pickBrandTexts(
   };
 }
 
+const sentenceCase = (text: string) =>
+  text.charAt(0).toLocaleUpperCase() + text.slice(1).toLocaleLowerCase();
+
+export const brandInContext = (context: string, brand: string) => {
+  const phrase = sentenceCase(context.trim());
+  const at = phrase.search(/\sдля\s/);
+  return at < 0
+    ? `${phrase} ${brand}`
+    : `${phrase.slice(0, at)} ${brand}${phrase.slice(at)}`;
+};
+
 export async function getBrandTexts(
   locale: "uk" | "ru",
   namespace: string,
@@ -50,7 +61,7 @@ export async function getBrandTexts(
   if (texts) return { ...texts, hasFaq: true };
   const t = await getTranslations({ locale, namespace: "BrandFallback" });
   const title = context
-    ? t("titleIn", { name: brandName, context })
+    ? t("titleIn", { context: brandInContext(context, brandName) })
     : t("title", { name: brandName });
   return { title, faq: [], hasFaq: false };
 }

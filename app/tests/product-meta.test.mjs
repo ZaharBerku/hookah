@@ -1,0 +1,201 @@
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import { resolve } from "node:path";
+import { test } from "node:test";
+
+import { createLoader, src } from "./support/load-tsx.mjs";
+
+const {
+  PRODUCT_DESCRIPTION_LIMIT,
+  PRODUCT_TITLE_LIMIT,
+  buildProductDescription,
+  buildProductMetaText,
+  buildProductTitle,
+  cleanProductName,
+  productTypePhrase,
+  repeatsName
+} = createLoader({})(resolve(src, "utils/seo/productMeta.ts"));
+
+const messages = Object.fromEntries(
+  ["uk", "ru"].map((locale) => [
+    locale,
+    JSON.parse(
+      readFileSync(resolve(src, "../messages", `${locale}.json`), "utf8")
+    )
+  ])
+);
+const uk = messages.uk.ProductSeo;
+const ru = messages.ru.ProductSeo;
+
+test("a product title adds the singular type only when the name lacks it", () => {
+  assert.equal(
+    buildProductTitle(uk, "Hookah BMW X5 Yellow", "кальян"),
+    "Hookah BMW X5 Yellow — купити кальян | Hookah Store"
+  );
+  assert.equal(
+    buildProductTitle(uk, "Чаша для кальяну Oblako Mono", "чашу для кальяну"),
+    "Чаша для кальяну Oblako Mono — купити | Hookah Store"
+  );
+  assert.equal(
+    buildProductTitle(uk, "Регулятор жару (калауд) Lotus Black", "калауд"),
+    "Регулятор жару (калауд) Lotus Black — купити | Hookah Store"
+  );
+  assert.equal(
+    buildProductTitle(ru, "Шахта кальяна Aroma Mike", "кальян"),
+    "Шахта кальяна Aroma Mike — купить | Hookah Store"
+  );
+  assert.equal(
+    buildProductTitle(ru, "Storm Mini Black", "кальян"),
+    "Storm Mini Black — купить кальян | Hookah Store"
+  );
+});
+
+test("a long name drops the type phrase and is never cut", () => {
+  const name = "Amotion Valve GT12 Signature Edition Black Chrome";
+  const title = buildProductTitle(uk, name, "кальян");
+  assert.equal(title, `${name} — купити | Hookah Store`);
+  assert.ok(
+    buildProductTitle(uk, "Storm X", "кальян").length <= PRODUCT_TITLE_LIMIT
+  );
+  const longer = `${name} Limited Series With Extra Long Model Name`;
+  assert.equal(
+    buildProductTitle(uk, longer, "кальян"),
+    `${longer} — купити | Hookah Store`
+  );
+});
+
+test("names lose stray spacing and trailing punctuation", () => {
+  assert.equal(
+    cleanProductName("Безтабачная смесь SWIPE  (Яблочный пирог ) 50 гр. "),
+    "Безтабачная смесь SWIPE (Яблочный пирог) 50 гр"
+  );
+});
+
+test("type words match names by stem, short words are ignored", () => {
+  assert.equal(repeatsName("Чашка для кальяну 2x2", "чашу для кальяну"), true);
+  assert.equal(repeatsName("Hookah BMW X5", "кальян"), false);
+  assert.equal(repeatsName("Storm Bolt для бонга", "колбу для кальяну"), false);
+});
+
+test("type phrases come from the category or from the type slug", () => {
+  assert.equal(productTypePhrase(uk.types, ["hookah", "storm", "1"]), "кальян");
+  assert.equal(
+    productTypePhrase(uk.types, ["coal", "kokosove"]),
+    "вугілля для кальяну"
+  );
+  assert.equal(
+    productTypePhrase(uk.types, ["accessory", "chasha"]),
+    "чашу для кальяну"
+  );
+  assert.equal(productTypePhrase(uk.types, ["bong", "bonhy"]), "бонг");
+  assert.equal(
+    productTypePhrase(uk.types, ["accessory", "inshi-aksesuary-dlia-kalianu"]),
+    undefined
+  );
+});
+
+const product = (extra = {}) => ({
+  name: "Колба для кальяну Craft Black",
+  price: 600,
+  numberOf: 4,
+  descriptionMarkdown:
+    "## Колба\n\n**Колба для кальяну Craft Black** — колба з товстого скла, висота 28 см. Шийка під ущільнювач.",
+  ...extra
+});
+
+test("a description names the price, delivery and the product's own details", () => {
+  assert.equal(
+    buildProductDescription(uk, product()),
+    "Колба для кальяну Craft Black за 600 грн з доставкою Новою поштою по Україні. Колба з товстого скла, висота 28 см. Шийка під ущільнювач."
+  );
+  assert.equal(
+    buildProductDescription(
+      ru,
+      product({
+        name: "Колба для кальяна Craft Black",
+        descriptionMarkdown: ""
+      })
+    ),
+    "Колба для кальяна Craft Black за 600 грн с доставкой Новой почтой по Украине. Характеристики и фото — на странице товара."
+  );
+});
+
+test("the description uses the discounted price and honest stock", () => {
+  assert.match(
+    buildProductDescription(uk, product({ discount: 10 })),
+    /за 540 грн/
+  );
+  assert.match(
+    buildProductDescription(uk, product({ numberOf: 0 })),
+    /^Колба для кальяну Craft Black: ціна 600 грн, зараз немає в наявності\. /
+  );
+  assert.match(
+    buildProductDescription(uk, product({ price: 0 })),
+    /^Колба для кальяну Craft Black з доставкою Новою поштою по Україні\. /
+  );
+  assert.match(
+    buildProductDescription(uk, product({ price: null, numberOf: 0 })),
+    /^Колба для кальяну Craft Black: зараз немає в наявності\. /
+  );
+});
+
+test("age-restricted groups say 18+ before the details", () => {
+  const { description } = buildProductMetaText(
+    uk,
+    product({ name: "Бонг скляний Leaf 30 см" }),
+    ["bong", "bonhy"]
+  );
+  assert.match(description, /Україні\. Продаж лише особам від 18 років\. /);
+  const hookah = buildProductMetaText(uk, product(), ["hookah", "storm"]);
+  assert.doesNotMatch(hookah.description, /18/);
+});
+
+test("descriptions stay within the snippet limit and cut on a word", () => {
+  const long = product({
+    descriptionMarkdown: `Колба з товстого скла ${"і довгим описом ".repeat(30)}`
+  });
+  for (const texts of [uk, ru]) {
+    const description = buildProductDescription(texts, long, { adult: true });
+    assert.ok(description.length <= PRODUCT_DESCRIPTION_LIMIT, description);
+    assert.ok(description.length >= 140, description);
+    assert.match(description, /\S…$/);
+  }
+  const tiny = buildProductDescription(
+    uk,
+    product({
+      name: "Безтютюнова суміш SWIPE APPLE TART (Яблуневий пиріг) 50 гр.",
+      descriptionMarkdown:
+        "Безтютюнова суміш для кальяну Swipe, смак «APPLE TART». Фасування — 50 г."
+    }),
+    { adult: true }
+  );
+  assert.ok(!tiny.endsWith("…"), tiny);
+  assert.ok(tiny.endsWith("від 18 років."), tiny);
+  const huge = buildProductDescription(uk, product({ name: "X ".repeat(120) }));
+  assert.ok(huge.length <= PRODUCT_DESCRIPTION_LIMIT);
+});
+
+test("product SEO texts exist in both locales with the same keys", () => {
+  const keys = (node) =>
+    Object.entries(node).flatMap(([key, value]) =>
+      typeof value === "string"
+        ? [key]
+        : keys(value).map((child) => `${key}.${child}`)
+    );
+  assert.deepEqual(keys(ru), keys(uk));
+  assert.doesNotMatch(JSON.stringify(ru), /[іїєґІЇЄҐ]/);
+  for (const [group, namespace] of [
+    ["accessory", "Accessory"],
+    ["bong", "Bong"]
+  ]) {
+    for (const type of Object.keys(uk.types[group]))
+      assert.ok(messages.uk[namespace].Types[type], `${group}/${type}`);
+  }
+  for (const texts of [uk, ru]) {
+    assert.match(texts.title, /^\{name\} — \S+ \| Hookah Store$/);
+    assert.match(
+      texts.titleWithType,
+      /^\{name\} — \S+ \{type\} \| Hookah Store$/
+    );
+  }
+});

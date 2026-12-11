@@ -56,7 +56,7 @@ const plainParagraphs = (text: string) =>
     .map(htmlToText)
     .filter(Boolean);
 
-const truncate = (text: string, max: number) => {
+export const truncate = (text: string, max: number) => {
   if (text.length <= max) return text;
   const cut = text.slice(0, max - 1);
   const lastSpace = cut.lastIndexOf(" ");
@@ -78,13 +78,3 @@ export const markdownSummary = (markdown?: string | null, max = MAX_LENGTH) =>
 
 export const plainTextSummary = (text?: string | null, max = MAX_LENGTH) =>
   text ? summarize(plainParagraphs(text), max) : "";
-
-export const productMetaDescription = (
-  product:
-    | { descriptionMarkdown?: string | null; descriptions?: string | null }
-    | undefined,
-  fallback: string
-) =>
-  markdownSummary(product?.descriptionMarkdown) ||
-  plainTextSummary(product?.descriptions) ||
-  fallback;

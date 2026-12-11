@@ -288,6 +288,10 @@ const setUpProductPage = (category) => {
               readFileSync(join(src, "../messages", `${locale}.json`), "utf8")
             )[namespace][key]
         }),
+      getMessages: async ({ locale }) =>
+        JSON.parse(
+          readFileSync(join(src, "../messages", `${locale}.json`), "utf8")
+        ),
       unstable_setRequestLocale: () => {}
     }
   })(join(src, PRODUCT_PAGES[category]));

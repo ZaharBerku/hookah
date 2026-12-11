@@ -129,7 +129,11 @@ const loadAccessoryBrandPage = (name, slug) =>
       canonicalListPage: () => undefined,
       getInitialProductList: async () => ({ products: [] })
     },
-    "@/lib/requireListingType": { requireListingType: async () => {} },
+    "@/lib/requireListingType": {
+      requireListingType: async () => {},
+      listingTypeTitle: async (locale, category, type) =>
+        messages[locale][category].Types[type]?.title
+    },
     "@/lib/server": { cachedQuery: brandQuery(name, slug) },
     "@/utils/helpers": {
       getLocale: ({ locale }) => locale,
@@ -554,9 +558,48 @@ test("a brand without written texts is titled with its type so sibling listings 
     const plain = await getBrandTexts(locale, "Missing.Brand", "YAHYA");
     const flasks = await getBrandTexts(locale, "Missing.Brand", "YAHYA", "A");
     const hoses = await getBrandTexts(locale, "Missing.Brand", "YAHYA", "B");
-    assert.equal(plain.title, `YAHYA — ${verb} в Hookah Store`);
-    assert.equal(flasks.title, `A YAHYA — ${verb} в Hookah Store`);
+    assert.equal(plain.title, `YAHYA — ${verb} | Hookah Store`);
+    assert.equal(flasks.title, `A YAHYA — ${verb} | Hookah Store`);
     assert.notEqual(flasks.title, hoses.title);
     assert.equal(flasks.hasFaq, false);
+  }
+});
+
+test("a fallback brand title puts the brand after the plural type, in sentence case", async () => {
+  const { brandInContext, getBrandTexts } = load("lib/brandTexts.ts", {
+    "next-intl/server": intl
+  });
+  assert.equal(
+    brandInContext("Чаші для кальяну", "Karma"),
+    "Чаші Karma для кальяну"
+  );
+  assert.equal(
+    brandInContext("Горіхове Вугілля Для Кальяну", "MIND"),
+    "Горіхове вугілля MIND для кальяну"
+  );
+  assert.equal(
+    brandInContext("Щітки та очищувачі", "Storm"),
+    "Щітки та очищувачі Storm"
+  );
+  for (const [locale, type, expected] of [
+    [
+      "uk",
+      "inshi-aksesuary-dlia-kalianu",
+      "Інші аксесуари YAHYA для кальяну — купити | Hookah Store"
+    ],
+    [
+      "ru",
+      "inshi-aksesuary-dlia-kalianu",
+      "Другие аксессуары YAHYA для кальяна — купить | Hookah Store"
+    ]
+  ]) {
+    const { title } = await getBrandTexts(
+      locale,
+      "Missing.Brand",
+      "YAHYA",
+      messages[locale].Accessory.Types[type].title
+    );
+    assert.equal(title, expected);
+    assert.ok(title.length <= 65, title);
   }
 });

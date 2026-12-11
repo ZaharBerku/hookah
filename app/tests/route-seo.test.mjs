@@ -76,6 +76,21 @@ const requests = (products) => ({
   })
 });
 
+const storeMessages = Object.fromEntries(
+  ["uk", "ru"].map((locale) => [
+    locale,
+    JSON.parse(
+      readFileSync(resolve(src, "../messages", `${locale}.json`), "utf8")
+    )
+  ])
+);
+const fillText = (template, values) =>
+  template.replace(/\{(\w+)\}/g, (match, key) => values[key] ?? match);
+const productTypePhrase = (locale, category, type) => {
+  const entry = storeMessages[locale].ProductSeo.types[category];
+  return typeof entry === "string" ? entry : entry[type];
+};
+
 const loadProduct = (category, products, realNamespaces = []) =>
   load(
     `app/[locale]/${category}/${["accessory", "coal", "bong"].includes(category) ? "[type]/" : ""}[brand]/[${category}Id]/page.tsx`,
@@ -118,6 +133,7 @@ const loadProduct = (category, products, realNamespaces = []) =>
                 key === "title" && values?.name
                   ? `${values.name} | Store SEO title`
                   : key,
+        getMessages: async ({ locale }) => storeMessages[locale],
         unstable_setRequestLocale: () => {}
       }
     }
@@ -399,22 +415,30 @@ for (const [category, type] of [
   ["accessory", "chasha"],
   ["bong", "bonhy"]
 ]) {
-  test(`${category} metadata describes the product with its own text`, async () => {
+  test(`${category} metadata describes the product with its price and own text`, async () => {
     const product = fixture(category, type);
+    product.attributes.numberOf = 3;
     product.attributes.descriptionMarkdown =
-      "## Test Product — heading\n\n**Test Product** is a shaft made of steel.\n\n- **Height:** 50 cm";
+      "## Test Product — heading\n\n**Test Product** — a shaft made of steel.\n\n- **Height:** 50 cm";
+    const texts = storeMessages.uk.ProductSeo;
+    const lead = [
+      fillText(texts.price, { name: "Test Product", price: "700" }),
+      ...(["tobacco", "bong"].includes(category) ? [texts.adult] : [])
+    ].join(" ");
     const described = loadProduct(category, [product]);
     const metadata = await described.generateMetadata(args(category, "uk"));
-    assert.equal(
-      metadata.description,
-      "Test Product is a shaft made of steel."
-    );
+    assert.equal(metadata.description, `${lead} A shaft made of steel.`);
     assert.equal(metadata.openGraph.description, metadata.description);
+    const layout = await described.default(args(category, "uk"));
+    assert.equal(
+      layout.props.children[0].props.structuredData.description,
+      metadata.description
+    );
 
     delete product.attributes.descriptionMarkdown;
     const plain = loadProduct(category, [product]);
     const fallback = await plain.generateMetadata(args(category, "uk"));
-    assert.equal(fallback.description, "description");
+    assert.equal(fallback.description, `${lead} ${texts.details}`);
   });
 }
 
@@ -432,7 +456,14 @@ test("product schema uses the plain product name and effective price on every ro
     for (const locale of ["uk", "ru"]) {
       const input = args(category, locale);
       const metadata = await page.generateMetadata(input);
-      assert.equal(metadata.title, "Test Product | Store SEO title");
+      assert.equal(
+        metadata.title,
+        fillText(storeMessages[locale].ProductSeo.titleWithType, {
+          name: "Test Product",
+          type: productTypePhrase(locale, category, type)
+        })
+      );
+      assert.equal(metadata.openGraph.title, metadata.title);
       const layout = await page.default(input);
       const { structuredData } = layout.props.children[0].props;
       assert.equal(structuredData.name, product.attributes.name, category);
@@ -444,15 +475,25 @@ test("product schema uses the plain product name and effective price on every ro
 test("bong products use their own copy, category and four-step trail", async () => {
   const product = fixture("bong", "bonhy");
   product.attributes.subtype = relation({ slug: "hlyniani" });
-  const page = loadProduct("bong", [product], ["Bong.Product.Metadata"]);
+  const page = loadProduct("bong", [product]);
   for (const locale of ["uk", "ru"]) {
-    const { Bong, Breadcrumb: names } = JSON.parse(
-      readFileSync(resolve(src, "../messages", `${locale}.json`), "utf8")
-    );
-    const fill = (text) => text.replace("{name}", "Test Product");
+    const { ProductSeo, Breadcrumb: names } = storeMessages[locale];
     const metadata = await page.generateMetadata(args("bong", locale));
-    assert.equal(metadata.title, fill(Bong.Product.Metadata.title));
-    assert.equal(metadata.description, fill(Bong.Product.Metadata.description));
+    assert.equal(
+      metadata.title,
+      fillText(ProductSeo.titleWithType, {
+        name: "Test Product",
+        type: ProductSeo.types.bong.bonhy
+      })
+    );
+    assert.equal(
+      metadata.description,
+      [
+        fillText(ProductSeo.outOfStock, { name: "Test Product", price: "700" }),
+        ProductSeo.adult,
+        ProductSeo.details
+      ].join(" ")
+    );
 
     const layout = await page.default(args("bong", locale));
     const [head, breadcrumb, body] = layout.props.children;

@@ -77,12 +77,6 @@
       "titleWithPrice": "Купить табак для кальяна от {price} грн, 18+ | Hookah Store",
       "descriptionWithPrice": "Покупайте замену табака для кальяна: бестабачные безникотиновые смеси от {price} грн с доставкой Новой почтой по Украине. Продажа только лицам от 18 лет."
     },
-    "Product": {
-      "Metadata": {
-        "title": "{name} | Hookah Store",
-        "description": "{name} в каталоге Hookah Store: тип продукции, фасовка, страна производства, цена и наличие. Продажа только лицам от 18 лет."
-      }
-    },
     "Brands": {
       "swipe": {
         "Metadata": {
@@ -149,12 +143,6 @@
       "brandTitle": "Кальяны {brand} — купить | Hookah Store",
       "brandTitleWithPrice": "Кальяны {brand} — купить, цены от {price} грн | Hookah Store",
       "brandHeading": "Кальяны {brand}"
-    },
-    "Product": {
-      "Metadata": {
-        "title": "{name} Купить Онлайн с Доставкой | Hookah Store",
-        "description": "{name} в интернет-магазине кальянов Hookah Store: характеристики, цена и наличие. Отправка Новой почтой в течение 1–2 дней."
-      }
     },
     "Brands": {
       "yahya": {
@@ -975,12 +963,6 @@
       "titleWithPrice": "Уголь для кальяна купить — кокосовый уголь от {price} грн, доставка по Украине | Hookah Store",
       "descriptionWithPrice": "Кокосовый и ореховый уголь для кальяна от {price} грн. Кубики 25 мм и секторные формы, упаковки на 3, 18, 24, 33, 36 и 72 штуки. Доставка Новой почтой."
     },
-    "Product": {
-      "Metadata": {
-        "title": "{name} Купить Онлайн с Доставкой | Hookah Store",
-        "description": "{name} в разделе угля для кальяна Hookah Store: фасовка, цена и наличие. Отправка Новой почтой в течение 1–2 дней."
-      }
-    },
     "Main": {
       "title": "Уголь для кальяна в каталоге",
       "sections": [
@@ -1467,12 +1449,6 @@
       "description": "Аксессуары и комплектующие для кальяна: чаши, стеклянные колбы, калауды, уплотнители, щипцы и персональные мундштуки. Отправка Новой почтой.",
       "titleWithPrice": "Аксессуары для кальяна от {price} грн - купить | Hookah Store",
       "descriptionWithPrice": "Запчасти и аксессуары для кальяна от {price} грн. Чаши, стеклянные колбы, калауды, уплотнители, щипцы, шланги и персональные мундштуки. Hookah Store."
-    },
-    "Product": {
-      "Metadata": {
-        "title": "{name} Купить Онлайн с Доставкой | Hookah Store",
-        "description": "{name} в разделе аксессуаров для кальяна Hookah Store: характеристики, цена и наличие. Отправка Новой почтой в течение 1–2 дней."
-      }
     },
     "Main": {
       "title": "Аксессуары и запчасти для кальяна",
@@ -5370,12 +5346,6 @@
         }
       ]
     },
-    "Product": {
-      "Metadata": {
-        "title": "{name}: купить в Украине | Hookah Store",
-        "description": "{name}: характеристики, цена и наличие в Hookah Store. Новая почта по Украине, продажа с 18 лет."
-      }
-    },
     "Types": {
       "bonhy": {
         "title": "Бонги для курения",
@@ -7184,9 +7154,45 @@
     "home": "На главную страницу"
   },
   "BrandFallback": {
-    "title": "{name} — купить в Hookah Store",
+    "title": "{name} — купить | Hookah Store",
     "similar": "Похожие бренды",
-    "titleIn": "{context} {name} — купить в Hookah Store"
+    "titleIn": "{context} — купить | Hookah Store"
+  },
+  "ProductSeo": {
+    "title": "{name} — купить | Hookah Store",
+    "titleWithType": "{name} — купить {type} | Hookah Store",
+    "price": "{name} за {price} грн с доставкой Новой почтой по Украине.",
+    "noPrice": "{name} с доставкой Новой почтой по Украине.",
+    "outOfStock": "{name}: цена {price} грн, сейчас нет в наличии.",
+    "unavailable": "{name}: сейчас нет в наличии.",
+    "adult": "Продажа только лицам от 18 лет.",
+    "details": "Характеристики и фото — на странице товара.",
+    "types": {
+      "hookah": "кальян",
+      "tobacco": "бестабачную смесь",
+      "coal": "уголь для кальяна",
+      "accessory": {
+        "kalaudi": "калауд",
+        "kolbi": "колбу для кальяна",
+        "personalni-mundshtuki": "персональный мундштук",
+        "chasha": "чашу для кальяна",
+        "shlangi": "шланг для кальяна",
+        "shhipczi": "щипцы для кальяна",
+        "ushhilnyuvachi": "уплотнитель для кальяна",
+        "tarilki": "тарелку для кальяна",
+        "koshyky-dlia-vuhillia": "корзину для угля",
+        "sumky-dlia-kalianu": "сумку для кальяна",
+        "pidsvitky-dlia-kalianu": "подсветку для кальяна",
+        "vydelky-dlia-tiutiunu": "вилку для табака",
+        "shyla-dlia-kalianu": "шило для кальяна"
+      },
+      "bong": {
+        "bonhy": "бонг",
+        "hryndery": "гриндер",
+        "trubky": "трубку для курения",
+        "vaporaizery": "вапорайзер"
+      }
+    }
   },
   "A11y": {
     "cart": "Корзина",

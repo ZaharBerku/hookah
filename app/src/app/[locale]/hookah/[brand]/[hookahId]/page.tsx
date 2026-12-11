@@ -4,10 +4,11 @@ import { CompanionProducts } from "@/componets/organisms/CompanionProducts";
 import { CompatibleParts } from "@/componets/organisms/CompatibleParts";
 import { HookahProductPage } from "@/componets/pages/HookahProductPage";
 import { GET_HOOKAH_PRODUCT_BY_COMPOSITE_ID_QUERY } from "@/query/hookah";
-import { getTranslations, unstable_setRequestLocale } from "next-intl/server";
+import { unstable_setRequestLocale } from "next-intl/server";
 
 import { catalogNotFound, confirmCatalogRender } from "@/lib/catalogRead";
 import { loadCompatibleParts } from "@/lib/compatibleParts";
+import { getProductMetaText } from "@/lib/productMeta";
 import { getCachedQuery, productReadSettings } from "@/lib/server";
 import { getLocale } from "@/utils/helpers";
 import { replaceS3WithCDN } from "@/utils/helpers/replaceS3WithCDN";
@@ -15,7 +16,6 @@ import { withDescriptionHtml } from "@/utils/markdown";
 import { buildAlternates } from "@/utils/seo/alternates";
 import { getBreadcrumbProps } from "@/utils/seo/breadcrumbs";
 import { SITE_NAME } from "@/utils/seo/openGraph";
-import { productMetaDescription } from "@/utils/seo/productDescription";
 import { buildProductJsonLd } from "@/utils/seo/productJsonLd";
 import { getProductPath } from "@/utils/seo/productPath";
 
@@ -31,10 +31,6 @@ export default async function HookahProduct({
 }) {
   const locale = getLocale(params);
   unstable_setRequestLocale(locale);
-  const tMetadata = await getTranslations({
-    locale,
-    namespace: "Hookah.Product.Metadata"
-  });
 
   const { loading, data } = await getCachedQuery({
     params,
@@ -60,10 +56,7 @@ export default async function HookahProduct({
     product,
     locale,
     name: product.name,
-    description: productMetaDescription(
-      product,
-      tMetadata("description", { name: product.name })
-    ),
+    description: (await getProductMetaText(locale, product, path)).description,
     image: imageUrl,
     brandName,
     brandSlug: slugBrand,
@@ -126,24 +119,19 @@ export async function generateMetadata({
   }
   const image = replaceS3WithCDN(product.previewImage?.data?.attributes?.url);
   const alternates = buildAlternates(locale, path);
-  const t = await getTranslations({
+  const { title, description } = await getProductMetaText(
     locale,
-    namespace: "Hookah.Product.Metadata"
-  });
+    product,
+    path
+  );
   await confirmCatalogRender();
   return {
-    title: t("title", { name: product.name }),
-    description: productMetaDescription(
-      product,
-      t("description", { name: product.name })
-    ),
+    title,
+    description,
     alternates,
     openGraph: {
-      title: t("title", { name: product.name }),
-      description: productMetaDescription(
-        product,
-        t("description", { name: product.name })
-      ),
+      title,
+      description,
       siteName: SITE_NAME,
       images: image
         ? [

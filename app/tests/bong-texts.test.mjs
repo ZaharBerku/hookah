@@ -140,9 +140,7 @@ for (const locale of LOCALES) {
       "Metadata.description",
       "Metadata.titleWithPrice",
       "Metadata.descriptionWithPrice",
-      "Main.title",
-      "Product.Metadata.title",
-      "Product.Metadata.description"
+      "Main.title"
     ]) {
       const value = get(bong, path);
       assert.equal(typeof value, "string", path);
@@ -193,16 +191,8 @@ for (const locale of LOCALES) {
         `${path}: ${value.length}`
       );
     }
-    const nameRoom = (title) => 65 - title.replace("{name}", "").length;
-    assert.ok(
-      nameRoom(bong.Product.Metadata.title) >=
-        nameRoom(m.Accessory.Product.Metadata.title),
-      "Product.Metadata.title leaves less room for the name than Accessory"
-    );
     for (const key of ["titleWithPrice", "descriptionWithPrice"])
       assert.match(bong.Metadata[key], /\{price\}/, key);
-    for (const key of ["title", "description"])
-      assert.match(bong.Product.Metadata[key], /\{name\}/, key);
     for (const type of BONG_TYPES) {
       const { Brands } = bong.Types[type];
       const description = Brands.description.replace("{name}", BRAND_NAME);

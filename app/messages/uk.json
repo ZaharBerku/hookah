@@ -77,12 +77,6 @@
       "titleWithPrice": "Купити тютюн для кальяну від {price} грн, 18+ | Hookah Store",
       "descriptionWithPrice": "Купуйте заміну тютюну для кальяну: безтютюнові безнікотинові суміші від {price} грн з доставкою Новою поштою по Україні. Продаж лише особам від 18 років."
     },
-    "Product": {
-      "Metadata": {
-        "title": "{name} | Hookah Store",
-        "description": "{name} у каталозі Hookah Store: тип продукту, фасування, країна виробництва, ціна та наявність. Продаж лише особам від 18 років."
-      }
-    },
     "Main": {
       "title": "Безнікотинові суміші для кальяну",
       "faq": [
@@ -149,12 +143,6 @@
       "brandTitle": "Кальяни {brand} — купити | Hookah Store",
       "brandTitleWithPrice": "Кальяни {brand} — купити, ціни від {price} грн | Hookah Store",
       "brandHeading": "Кальяни {brand}"
-    },
-    "Product": {
-      "Metadata": {
-        "title": "{name} Купити Онлайн з Доставкою | Hookah Store",
-        "description": "{name} в інтернет-магазині кальянів Hookah Store: характеристики, ціна та наявність. Відправка Новою поштою протягом 1–2 днів."
-      }
     },
     "Brands": {
       "yahya": {
@@ -987,12 +975,6 @@
       "titleWithPrice": "Вугілля для кальяну купити — кокосове вугілля від {price} грн, доставка по Україні | Hookah Store",
       "descriptionWithPrice": "Кокосове й горіхове вугілля для кальяну від {price} грн. Кубики 25 мм, секторні форми, упаковки по 3, 18, 24, 33, 36 та 72 штуки. Доставка Новою поштою."
     },
-    "Product": {
-      "Metadata": {
-        "title": "{name} Купити Онлайн з Доставкою | Hookah Store",
-        "description": "{name} у розділі вугілля для кальяну Hookah Store: фасування, ціна та наявність. Відправка Новою поштою протягом 1–2 днів."
-      }
-    },
     "Main": {
       "title": "Вугілля для кальяну в каталозі",
       "sections": [
@@ -1479,12 +1461,6 @@
       "description": "Аксесуари й комплектуючі до кальяну: чаші, скляні колби, калауди, ущільнювачі, щипці та персональні мундштуки. Відправлення Новою поштою.",
       "titleWithPrice": "Аксесуари для кальяну від {price} грн - купити | Hookah Store",
       "descriptionWithPrice": "Запчастини та аксесуари до кальяну від {price} грн. Чаші, скляні колби, калауди, ущільнювачі, щипці, шланги й персональні мундштуки. Hookah Store."
-    },
-    "Product": {
-      "Metadata": {
-        "title": "{name} Купити Онлайн з Доставкою | Hookah Store",
-        "description": "{name} у розділі аксесуарів для кальяну Hookah Store: характеристики, ціна та наявність. Відправка Новою поштою протягом 1–2 днів."
-      }
     },
     "Main": {
       "title": "Аксесуари та запчастини до кальяну",
@@ -5382,12 +5358,6 @@
         }
       ]
     },
-    "Product": {
-      "Metadata": {
-        "title": "{name}: купити в Україні | Hookah Store",
-        "description": "{name}: характеристики, ціна й наявність у Hookah Store. Нова пошта по Україні, продаж від 18 років."
-      }
-    },
     "Types": {
       "bonhy": {
         "title": "Бонги для куріння",
@@ -7196,9 +7166,45 @@
     "home": "На головну сторінку"
   },
   "BrandFallback": {
-    "title": "{name} — купити в Hookah Store",
+    "title": "{name} — купити | Hookah Store",
     "similar": "Схожі бренди",
-    "titleIn": "{context} {name} — купити в Hookah Store"
+    "titleIn": "{context} — купити | Hookah Store"
+  },
+  "ProductSeo": {
+    "title": "{name} — купити | Hookah Store",
+    "titleWithType": "{name} — купити {type} | Hookah Store",
+    "price": "{name} за {price} грн з доставкою Новою поштою по Україні.",
+    "noPrice": "{name} з доставкою Новою поштою по Україні.",
+    "outOfStock": "{name}: ціна {price} грн, зараз немає в наявності.",
+    "unavailable": "{name}: зараз немає в наявності.",
+    "adult": "Продаж лише особам від 18 років.",
+    "details": "Характеристики й фото — на сторінці товару.",
+    "types": {
+      "hookah": "кальян",
+      "tobacco": "безтютюнову суміш",
+      "coal": "вугілля для кальяну",
+      "accessory": {
+        "kalaudi": "калауд",
+        "kolbi": "колбу для кальяну",
+        "personalni-mundshtuki": "персональний мундштук",
+        "chasha": "чашу для кальяну",
+        "shlangi": "шланг для кальяну",
+        "shhipczi": "щипці для кальяну",
+        "ushhilnyuvachi": "ущільнювач для кальяну",
+        "tarilki": "тарілку для кальяну",
+        "koshyky-dlia-vuhillia": "кошик для вугілля",
+        "sumky-dlia-kalianu": "сумку для кальяну",
+        "pidsvitky-dlia-kalianu": "підсвітку для кальяну",
+        "vydelky-dlia-tiutiunu": "виделку для тютюну",
+        "shyla-dlia-kalianu": "шило для кальяну"
+      },
+      "bong": {
+        "bonhy": "бонг",
+        "hryndery": "гриндер",
+        "trubky": "трубку для куріння",
+        "vaporaizery": "вапорайзер"
+      }
+    }
   },
   "A11y": {
     "cart": "Кошик",

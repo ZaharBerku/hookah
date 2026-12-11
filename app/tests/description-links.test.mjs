@@ -596,3 +596,40 @@ test("a personal mouthpiece page does not send its own word to the hose mouthpie
     1
   );
 });
+
+test("pod type nouns link to their pod type pages in both locales", () => {
+  const samples = {
+    uk: {
+      "pod-systemy": "Нові под-системи для щоденного використання.",
+      kartrydzhi: "Змінні картриджі з опором 0.8 Ом."
+    },
+    ru: {
+      "pod-systemy": "Новые под-системы для ежедневного использования.",
+      kartrydzhi: "Сменные картриджи с сопротивлением 0.8 Ом."
+    }
+  };
+  for (const locale of ["uk", "ru"]) {
+    for (const [type, text] of Object.entries(samples[locale])) {
+      const linked = linkDescriptionHtml(
+        `<p>${text}</p>`,
+        getDescriptionLinkTargets(
+          locale,
+          product({
+            category: "pod",
+            type,
+            brand: "elf-bar",
+            brandName: "Elf Bar"
+          })
+        )
+      );
+      assert.ok(
+        hrefs(linked).includes(`/${locale}/pod/${type}`),
+        `${locale} ${type}: ${linked}`
+      );
+      assert.ok(
+        hrefs(linked).every((href) => href.includes("/pod")),
+        linked
+      );
+    }
+  }
+});

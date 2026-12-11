@@ -268,3 +268,37 @@ A single product is the same with one variant and `"color": null`. For coal/acce
   `POST /upload?id=<media id>`: it keeps the same URL, and CloudFront and browsers keep showing the old
   picture. Upload the fixed file under a new name and relink `previewImage` and the entity's color gallery.
 - An update only changes the draft; publish again (`publish_product` for uk and ru) to make it live.
+
+## Pod systems and cartridges
+
+- Category `pod` (documentId `jc2sklf7x484em65f7xw7brb`, set in `CATEGORIES` of `scripts/import_products.py`;
+  types `pod-systemy` `l8h0z0f3iulovdam8crr7hp4`, `kartrydzhi` `wse1gjpxak9cv7r4f1nyxb3s`). Entity and component: `pod`
+  (`products.pod` / `currentProduct.pod`). Spec `type` (documentId) is required: `pod-systemy` (devices) or `kartrydzhi`
+  (cartridges). One spec per type: also set `typeSlug` to `pod-systemy` or `kartrydzhi`; `--check` rejects a spec whose
+  entities do not match it, or an invalid enum value or discount.
+- Brands: `elf-bar`, `lost-vape`, `vaporesso`. Create a missing brand by checklist A and connect it to the `pod`
+  category AND to the `pod-systemy` / `kartrydzhi` types it sells, otherwise its brand page returns 404. Brand texts
+  come from the `Pod.Types.<type>.Brands` template, so no per-brand message keys are needed.
+- Device entity fields: `series` (`elfx`, `s360`, `t360`, `ecoNano2`, `ecoNanoPro`), `batteryMah`, `powerW`,
+  `cartridgeMl`,
+  and as known `activation` (`draw`/`button`/`both`), `screen`, `airflow`, `drawType` (`mtl`/`rdl`/`dtl`), `charging`
+  (`typeC`/`microUsb`), `supportedOhm`, `kit` (localized). Required: `batteryMah`, `powerW`, `cartridgeMl`.
+  `battery` and `power` ranges are derived by the CMS from the numbers; do not send them.
+- Cartridge entity fields: `compatibleSeries` (same enum as `series`), `resistanceOhm`, `cartridgeMl`.
+  All three required.
+  The script treats an entity with `resistanceOhm` or `compatibleSeries` as a cartridge, everything else as a device.
+- Specs come only from the manufacturer and are checked against the box. Leave unknown optional fields out; never copy
+  numbers from a reseller.
+- Names: `Под-система <Brand> <Model> <колір>`, cartridge `Картридж Elf Bar ELFX 0,8 Ом, <N> мл` with the batch's
+  actual volume. The title template appends « | Hookah Store» (uk) or «в Hookah Store» (ru), so keep the name at most
+  50 characters in uk and 51 in ru. Transliteration (`pod`, `pod-sistema`) goes in the text and the slug only.
+- Color variants work as for hookahs: one entity per model, one product per color with `additionalInfo.color`.
+  A cartridge has a single variant, `"color": null`.
+- **Discount is always 0.** The script rejects `discount` ≠ 0 for `pod` and writes `"0"`. Pods are never added to
+  promocodes, banners or «Разом купують».
+- Photos go on a square canvas (same as other catalog images),
+  uploaded under a new name per fix, as in the pitfalls
+  above.
+- `descriptionMarkdown` is technical and neutral: no calls to buy, no "best"/"hit", no discounts or promos, no health or
+  harm claims, no flavours. Ukrainian law bans promoting e-cigarettes.
+- After import check that no `pod` product has `discount ≠ 0`, then `refresh_storefront`.

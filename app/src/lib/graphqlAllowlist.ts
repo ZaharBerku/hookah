@@ -6,6 +6,7 @@ import {
   GET_LANDING_CANDIDATES_QUERY,
   landingCandidatesVariables
 } from "@/query/landingSelection";
+import { GET_POD_BY_PRODUCT_OD_ID_QUERY } from "@/query/podProduct";
 import { CHECK_PROMOCODE } from "@/query/promocode";
 import {
   GET_ALL_PRODUCTS_BY_NAME_QUERY,
@@ -126,6 +127,7 @@ const ALLOWED_OPERATIONS: AllowedOperation[] = [
   { document: GET_PRODUCTS_BY_OD_ID_QUERY, validate: validateFavorites },
   { document: GET_ACCESSORY_BY_PRODUCT_OD_ID_QUERY },
   { document: GET_BONG_BY_PRODUCT_OD_ID_QUERY },
+  { document: GET_POD_BY_PRODUCT_OD_ID_QUERY },
   { document: GET_HOOKAHS_BY_PRODUCT_OD_ID_QUERY },
   {
     document: GET_LANDING_CANDIDATES_QUERY,

@@ -4,6 +4,7 @@ const SECTIONS = [
   "coal",
   "accessory",
   "bong",
+  "pod",
   "cart",
   "search",
   "new-products",

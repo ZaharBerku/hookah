@@ -1,4 +1,11 @@
+import { NO_PROMO_CATEGORIES } from "./categories";
+
 export type ListFilters = Record<string, unknown>;
+
+export const PROMO_LIST_FILTER: ListFilters = {
+  numberOf: { gt: 0 },
+  category: { name: { notIn: [...NO_PROMO_CATEGORIES] } }
+};
 
 export interface InitialProductList {
   key: string;
@@ -14,8 +21,8 @@ export interface InitialProductList {
 // `field` is the dotted product path the landing fixes; its condition replaces any URL one.
 export interface LandingFilter {
   field: string;
-  operator: "eq" | "containsi" | "lte";
-  value: string | number | boolean;
+  operator: "eq" | "containsi" | "lte" | "in";
+  value: string | number | boolean | readonly string[];
 }
 
 interface ListFiltersInput {
@@ -72,7 +79,9 @@ const NUMERIC_FIELDS = new Set([
   "numberOf",
   "odId",
   "productOdId",
-  "size"
+  "size",
+  "cartridgeMl",
+  "resistanceOhm"
 ]);
 
 const LIST_OPERATORS = new Set(["in", "notIn", "between"]);
@@ -235,6 +244,14 @@ export const buildListFilters = ({
     ...defaultFilter,
     ...urlFilters
   };
+  const defaultName = (defaultFilter?.category as any)?.name;
+  if (isOwnObject(defaultName)) {
+    const urlName = (urlFilters?.category as any)?.name;
+    filters.category = {
+      ...(isOwnObject(urlFilters?.category) ? urlFilters.category : {}),
+      name: { ...(isOwnObject(urlName) ? urlName : {}), ...defaultName }
+    };
+  }
   if (subtype) filters.subtype = { slug: { eq: subtype } };
   return applyLandingFilter(filters, landing);
 };

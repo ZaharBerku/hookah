@@ -11,6 +11,7 @@ import {
   selectionCountFilters,
   selectionFilters
 } from "./landingSelections";
+import { POD_CITIES, POD_LANDINGS } from "./pod";
 
 export const CITY_SLUGS = [
   "kyiv",
@@ -34,7 +35,12 @@ export const CITY_PAGES_EDITED_AT = new Date("2026-12-11T13:45:00.000Z");
 
 export interface LandingSection {
   path: string;
-  category: Category.HOOKAH | Category.TOBACCO | Category.BONG | Category.COAL;
+  category:
+    | Category.HOOKAH
+    | Category.TOBACCO
+    | Category.BONG
+    | Category.COAL
+    | Category.POD;
   type?: string;
   brandSlug?: string;
   namespace: string;
@@ -175,6 +181,25 @@ export const LANDING_SECTIONS = {
     category: Category.COAL,
     namespace: "CityLandings.coal.Cities",
     cities: ["kyiv"]
+  },
+  pod: {
+    path: "pod/pod-systemy",
+    category: Category.POD,
+    type: "pod-systemy",
+    namespace: "Pod.Types.pod-systemy.Landings",
+    cityLinks: "CityLandings.pod.Links",
+    cities: POD_CITIES,
+    indexable: [],
+    cityTemplate: "Pod.CityPage",
+    extra: POD_LANDINGS["pod-systemy"]
+  },
+  cartridge: {
+    path: "pod/kartrydzhi",
+    category: Category.POD,
+    type: "kartrydzhi",
+    namespace: "Pod.Types.kartrydzhi.Landings",
+    cities: [],
+    extra: POD_LANDINGS.kartrydzhi
   }
 } as const satisfies Record<string, LandingSection>;
 

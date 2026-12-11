@@ -8,6 +8,7 @@ import {
   type ListSearchParams,
   getInitialProductList
 } from "@/lib/productList";
+import { PROMO_LIST_FILTER } from "@/utils/catalog/filters";
 import { getLocale } from "@/utils/helpers";
 import { getBreadcrumbProps } from "@/utils/seo/breadcrumbs";
 
@@ -26,7 +27,7 @@ export default async function DiscountProducts({
     namespace: "DiscountProducts"
   });
 
-  const defaultFilter = { discount: { gt: 1 }, numberOf: { gt: 0 } };
+  const defaultFilter = { discount: { gt: 1 }, ...PROMO_LIST_FILTER };
   const initialList = await getInitialProductList({
     locale: params.locale,
     searchParams,

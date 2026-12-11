@@ -3,5 +3,6 @@ export enum Category {
   HOOKAH = "hookah",
   COAL = "coal",
   ACCESSORY = "accessory",
-  BONG = "bong"
+  BONG = "bong",
+  POD = "pod"
 }

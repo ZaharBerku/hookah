@@ -1836,17 +1836,23 @@ test("a rejected fill-up or rule counts that city by its listed or in-stock prod
       ])
     )
   );
-  assert.equal(seen.length, 2);
-  assert.deepEqual(seen[1], landingTotalsVariables("uk", { picksOnly: true }));
+  const baseCalls = seen.filter((variables) => "l0" in variables);
+  assert.equal(baseCalls.length, 2);
+  assert.equal(seen.length, 3);
+  assert.deepEqual(
+    baseCalls[1],
+    landingTotalsVariables("uk", { picksOnly: true, group: "base" })
+  );
   CATALOG_LANDINGS.forEach((landing, index) => {
+    if (!(`l${index}` in baseCalls[1])) return;
     const built = landingSelectionFilters(landing);
     assert.deepEqual(
-      seen[1][`l${index}`],
+      baseCalls[1][`l${index}`],
       built
         ? built.candidates
           ? built.inStock
           : built.picked
-        : seen[0][`l${index}`],
+        : baseCalls[0][`l${index}`],
       landingPath(landing)
     );
   });

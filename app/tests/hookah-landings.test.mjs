@@ -686,9 +686,11 @@ for (const locale of LOCALES) {
 // Sitemap
 
 test("the totals query counts every hookah landing with its list filters or selection", () => {
-  const { LANDING_TOTALS_QUERY, landingTotalsVariables } = loadSource(
-    "query/landingTotals.ts"
-  );
+  const {
+    LANDING_TOTALS_QUERY,
+    POD_LANDING_TOTALS_QUERY,
+    landingTotalsVariables
+  } = loadSource("query/landingTotals.ts");
   const { CATALOG_LANDINGS, landingSelectionFilters } = loadSource(
     "utils/catalog/catalogLandings.ts"
   );
@@ -696,9 +698,11 @@ test("the totals query counts every hookah landing with its list filters or sele
   const query = print(LANDING_TOTALS_QUERY);
   assert.match(query, /^query CatalogLandingTotals\(\$locale: I18NLocaleCode!/);
   assert.equal(
-    query.match(/products_connection\(/g).length,
+    query.match(/products_connection\(/g).length +
+      print(POD_LANDING_TOTALS_QUERY).match(/products_connection\(/g).length,
     CATALOG_LANDINGS.length
   );
+  assert.doesNotMatch(query, /pod/i);
   const variables = landingTotalsVariables("ru");
   assert.equal(variables.locale, "ru");
   let counted = 0;
@@ -754,7 +758,11 @@ test("landing totals come straight from Strapi and must be complete", async () =
       fetchCatalogData: async (query, variables, signal) => {
         assert.ok(signal instanceof AbortSignal);
         assert.equal(variables.locale, "uk");
-        return answers.shift();
+        const answer = answers[0];
+        const wanted = Object.keys(variables).filter((key) => key !== "locale");
+        return Object.fromEntries(
+          Object.entries(answer).filter(([key]) => wanted.includes(key))
+        );
       }
     }
   });
@@ -777,11 +785,38 @@ test("landing totals come straight from Strapi and must be complete", async () =
   for (const slug of SLUGS) {
     assert.equal(typeof totals[`hookah/${slug}`], "number", slug);
   }
+  answers.length = 0;
   answers.push({ l0: { meta: { pagination: { total: 1 } } } });
   await assert.rejects(
     fetchLandingTotals("uk", signal),
     /incomplete landing totals/
   );
+});
+
+test("a rejected pod totals query zeroes only the pod landings", async (t) => {
+  t.mock.method(console, "warn", () => {});
+  const { CATALOG_LANDINGS, landingPath } = loadSource(
+    "utils/catalog/catalogLandings.ts"
+  );
+  const { fetchLandingTotals } = loadSource("lib/landingTotals.ts", {
+    "@/lib/server": {
+      fetchCatalogData: async (query, variables) => {
+        if (print(query).includes("PodLandingTotals")) {
+          throw { networkError: { statusCode: 400 } };
+        }
+        return Object.fromEntries(
+          Object.keys(variables)
+            .filter((key) => key !== "locale")
+            .map((key) => [key, { meta: { pagination: { total: 4 } } }])
+        );
+      }
+    }
+  });
+  const totals = await fetchLandingTotals("uk", new AbortController().signal);
+  for (const landing of CATALOG_LANDINGS) {
+    const pod = ["pod", "cartridge"].includes(landing.section);
+    assert.equal(totals[landingPath(landing)], pod ? 0 : 4, landing.slug);
+  }
 });
 
 test("a rejected landing totals query counts nothing instead of failing the sitemap", async (t) => {

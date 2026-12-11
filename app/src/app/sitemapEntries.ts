@@ -59,7 +59,14 @@ const generateSitemap = async (): Promise<MetadataRoute.Sitemap> => {
   const hasBongs = products.some(
     ({ attributes }) => getProductPath(attributes)?.[0] === "bong"
   );
-  const categories = hasBongs ? [...CATEGORIES, "bong"] : CATEGORIES;
+  const hasPods = products.some(
+    ({ attributes }) => getProductPath(attributes)?.[0] === "pod"
+  );
+  const categories = [
+    ...CATEGORIES,
+    ...(hasBongs ? ["bong"] : []),
+    ...(hasPods ? ["pod"] : [])
+  ];
   const hasLandings = products.some(({ attributes }) =>
     hasLandingSection(getProductPath(attributes))
   );

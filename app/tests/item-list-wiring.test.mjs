@@ -8,7 +8,11 @@ import { src } from "./support/load-tsx.mjs";
 const NO_ITEM_LIST = new Set([
   "app/[locale]/top-products/page.tsx",
   "app/[locale]/new-products/page.tsx",
-  "app/[locale]/discount-products/page.tsx"
+  "app/[locale]/discount-products/page.tsx",
+  // Pod listings stay without price markup until the pod category is cleared for promotion.
+  "app/[locale]/pod/page.tsx",
+  "app/[locale]/pod/[type]/page.tsx",
+  "app/[locale]/pod/[type]/[brand]/page.tsx"
 ]);
 
 const files = (dir) =>

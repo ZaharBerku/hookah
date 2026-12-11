@@ -29,6 +29,7 @@ export default function sitemapTypes(
 ): MetadataRoute.Sitemap {
   const paths = new Set<string>();
   const subtypePaths = new Set<string>();
+  const podBrands = new Map<string, Set<string>>();
   for (const { attributes } of products) {
     const path = getProductPath(attributes);
     if (path?.length !== 4) continue;
@@ -40,6 +41,10 @@ export default function sitemapTypes(
       subtypePaths.add(`${path[0]}/${path[1]}/${subtype}`);
       subtypePaths.add(`${path[0]}/${path[1]}/${subtype}/${path[2]}`);
     }
+    if (path[0] === "pod") {
+      const brands = podBrands.get(path[1]) ?? new Set<string>();
+      podBrands.set(path[1], brands.add(path[2]));
+    }
     if (!inSubtype || !brandsListedUnderSubtypeOnly(path[1])) {
       paths.add(path.slice(0, 3).join("/"));
     }
@@ -48,10 +53,14 @@ export default function sitemapTypes(
   const typeEntries = Array.from(paths).flatMap((path) =>
     locales.flatMap((locale) => {
       const [category, type, brand] = path.split("/");
+      if (category === "pod" && brand && (podBrands.get(type)?.size ?? 0) < 2) {
+        return [];
+      }
       const namespace = listingNamespace(category);
       if (!namespace) return [];
       const entry = getListingTypeMessages(messages[locale], namespace, type);
-      const needsBrandText = category === "accessory" || category === "bong";
+      const needsBrandText =
+        category === "accessory" || category === "bong" || category === "pod";
       if (
         !entry ||
         (brand && needsBrandText && !hasTypeBrandDescription(entry))

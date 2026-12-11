@@ -28,7 +28,6 @@ import { useRunQuery } from "@/hooks/useRunQuery";
 import {
   type InitialProductList,
   type LandingFilter,
-  applyLandingFilter,
   buildListFilters,
   listKey
 } from "@/utils/catalog/filters";
@@ -129,16 +128,14 @@ const ProductsPage: FC<ProductsPageProps> = ({
       split: listSplit(category, listSort()),
       sort: listSort(),
       locale: currentLocale,
-      filters: applyLandingFilter(
-        {
-          ...defaultFilter,
-          ...initialVariables,
-          category: { name: { eq: category } },
-          type: { slugType: { eq: type } },
-          ...(subtype ? { subtype: { slug: { eq: subtype } } } : {})
-        },
-        landing
-      ),
+      filters: buildListFilters({
+        category,
+        type,
+        subtype,
+        defaultFilter,
+        landing,
+        urlFilters: initialVariables
+      }),
       page: (paginationMeta?.page ?? 0) + 1
     });
     if (request !== latestRequest.current) return;

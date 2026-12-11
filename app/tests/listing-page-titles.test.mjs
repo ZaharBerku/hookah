@@ -322,6 +322,58 @@ test("type pages priced by their own products keep the description within 160 ch
   }
 });
 
+test("pod hub, type and brand texts fit page 2–99", async () => {
+  const { listPageText } = createLoader({
+    "next-intl/server": { getTranslations }
+  })(resolve(src, "lib/listPageText.ts"));
+  const fill = (text) =>
+    text
+      .replace("{price}", "99999")
+      .replace("{name}", "Под-система Elf Bar ELFX");
+  for (const locale of ["uk", "ru"]) {
+    const { Pod } = messages[locale];
+    assert.ok(Pod?.Metadata && Pod?.Types, `${locale} Pod texts`);
+    const texts = [
+      ["Pod", Pod.Metadata.title, Pod.Metadata.description],
+      [
+        "Pod with price",
+        fill(Pod.Metadata.titleWithPrice),
+        fill(Pod.Metadata.descriptionWithPrice)
+      ]
+    ];
+    for (const [type, entry] of Object.entries(Pod.Types)) {
+      texts.push([type, entry.Metadata.title, entry.Metadata.description]);
+      texts.push([
+        `${type} brand`,
+        fill(entry.Brands.Metadata.title),
+        fill(entry.Brands.Metadata.description)
+      ]);
+    }
+    assert.equal(texts.length, 2 + 2 * 2);
+    for (const [key, title, description] of texts) {
+      for (let page = 2; page <= 99; page++) {
+        const result = await listPageText(
+          locale,
+          { page: String(page) },
+          { title, description }
+        );
+        const label = `${locale} ${key} page ${page}`;
+        const suffix = messages[locale].Pagination.pageSuffix.replace(
+          "{page}",
+          page
+        );
+        assert.ok(result.title.length <= 65, `${label}: ${result.title}`);
+        assert.ok(
+          result.description.length <= 160,
+          `${label}: ${result.description}`
+        );
+        assert.ok(result.title.includes(suffix), label);
+        assert.ok(result.description.endsWith(suffix), label);
+      }
+    }
+  }
+});
+
 test("a later page drops the price from a title that would otherwise be cut", async () => {
   const { listPageText } = createLoader({
     "next-intl/server": {

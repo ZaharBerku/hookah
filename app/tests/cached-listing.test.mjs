@@ -291,6 +291,12 @@ test("middleware serves clean listing URLs from their static copy", async (t) =>
       "/ru/bong/sklyani-bongi/sklyani",
       "/ru/cached-listing/bong/sklyani-bongi/sklyani"
     ],
+    ["/uk/pod/kartrydzhi", "/uk/cached-listing/pod/kartrydzhi"],
+    ["/ru/pod", "/ru/cached-listing/pod"],
+    [
+      "/uk/pod/pod-systemy/elf-bar",
+      "/uk/cached-listing/pod/pod-systemy/elf-bar"
+    ],
     [
       "/uk/hookah/%D0%B1%D1%80%D0%B5%D0%BD%D0%B4",
       "/uk/cached-listing/hookah/%D0%B1%D1%80%D0%B5%D0%BD%D0%B4"

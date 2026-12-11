@@ -8,6 +8,7 @@ const NESTED = new Set(["relation", "component", "dynamiczone", "media"]);
 const TEXT = new Set(["string", "text", "uid", "enumeration", "richtext", "email"]);
 const NUMERIC = new Set(["integer", "biginteger", "float", "decimal"]);
 const NUMBER_PATTERN = /^-?\d+(\.\d+)?$/;
+const MULTI_SELECT = "plugin::multi-select.multi-select";
 
 const invalid = (field) => new errors.ValidationError(`Invalid facet field "${field}"`);
 const isPlainObject = (value) => value !== null && typeof value === "object" && !Array.isArray(value);
@@ -35,7 +36,8 @@ function facetLeaf(strapi, field) {
     else throw invalid(field);
     if (!model) throw invalid(field);
   });
-  if (operator.startsWith("contains") && !TEXT.has(attribute.type)) throw invalid(field);
+  const searchable = TEXT.has(attribute.type) || attribute.customField === MULTI_SELECT;
+  if (operator.startsWith("contains") && !searchable) throw invalid(field);
   return { segments, operator, type: attribute.type };
 }
 

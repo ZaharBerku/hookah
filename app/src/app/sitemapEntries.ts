@@ -6,6 +6,7 @@ import { fetchLandingTotals } from "@/lib/landingTotals";
 import { readSitemap } from "@/lib/sitemapSnapshot";
 import { withReadDeadline } from "@/lib/withTimeout";
 import { hasLandingSection } from "@/utils/catalog/catalogLandings";
+import { buildAlternates } from "@/utils/seo/alternates";
 import { loadArticleSitemap } from "@/utils/seo/articleSitemap";
 import { INFO_PAGES } from "@/utils/seo/infoPages";
 import { getProductPath } from "@/utils/seo/productPath";
@@ -47,6 +48,14 @@ const generateSitemap = async (): Promise<MetadataRoute.Sitemap> => {
     }
   }));
   const index = buildLastmodIndex(products);
+  const populated = new Set(
+    products.flatMap(({ attributes }) => {
+      const path = getProductPath(attributes);
+      if (!path) return [];
+      const { languages } = buildAlternates("uk", path.slice(0, -1));
+      return [languages.uk, languages.ru];
+    })
+  );
   const hasBongs = products.some(
     ({ attributes }) => getProductPath(attributes)?.[0] === "bong"
   );
@@ -86,7 +95,7 @@ const generateSitemap = async (): Promise<MetadataRoute.Sitemap> => {
       listingEntry(index, "ru", path, 0.3, "monthly")
     ]),
     ...sitemapProducts(products),
-    ...sitemapBrands(index),
+    ...sitemapBrands(index).filter(({ url }) => populated.has(url)),
     ...sitemapTypes(index, products),
     ...(bongTotals
       ? sitemapLandings(index, { uk: bongTotals[0], ru: bongTotals[1] })

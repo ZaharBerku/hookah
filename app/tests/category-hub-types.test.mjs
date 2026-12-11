@@ -24,12 +24,20 @@ for (const [category, types] of [
     const populated = rows.filter((_, index) => index !== 1);
     const calls = [];
     const ProductsPage = () => null;
+    const BrandLinks = () => null;
+    const brandReads = [];
+    const brands = [
+      { attributes: { name: "YAHYA", slug: "yahya" } },
+      { attributes: { name: "No brand", slug: "hookah-store" } }
+    ];
     let unavailable = false;
     const load = createLoader({
       "@/componets/molecules": { Breadcrumb: () => null, Head: () => null },
       "@/componets/organisms": {
+        BrandLinks,
         SectionArticles: () => null,
-        SectionFAQ: () => null
+        SectionFAQ: () => null,
+        SectionText: () => null
       },
       "@/componets/pages": { ProductsPage },
       "@/lib/productList": { getInitialProductList: async () => null },
@@ -39,6 +47,10 @@ for (const [category, types] of [
           const operation = query.definitions.find(
             (node) => node.kind === "OperationDefinition"
           );
+          if (operation.name.value === "GetBrandsBySlugType") {
+            brandReads.push(variables.slugType);
+            return { loading: false, data: { brands: { data: brands } } };
+          }
           const filters = operation.selectionSet.selections[0].arguments.find(
             ({ name }) => name.value === "filters"
           ).value;
@@ -95,6 +107,26 @@ for (const [category, types] of [
         );
         assert.deepEqual(grid.props.list, fail ? rows : populated);
         assert.deepEqual(calls, fail ? [true, false] : [true]);
+        if (category === "coal") {
+          const links = tree.props.children.find(
+            (child) => child.type === BrandLinks
+          );
+          const shown = fail ? rows : populated;
+          assert.deepEqual(
+            brandReads.splice(0),
+            shown.map(({ attributes }) => attributes.slugType)
+          );
+          assert.deepEqual(
+            links.props.groups.map(({ href, brands }) => [
+              href,
+              brands.map((brand) => brand.href)
+            ]),
+            shown.map(({ attributes: { slugType } }) => [
+              `/${locale}/coal/${slugType}`,
+              [`/${locale}/coal/${slugType}/yahya`]
+            ])
+          );
+        }
       }
     }
   });

@@ -1,8 +1,17 @@
 import { Breadcrumb } from "@/componets/molecules/Breadcrumb";
 import { Head } from "@/componets/molecules/Head";
+import {
+  type BrandLinkGroup,
+  BrandLinks
+} from "@/componets/organisms/BrandLinks";
 import { SectionArticles } from "@/componets/organisms/SectionArticles";
 import { SectionFAQ } from "@/componets/organisms/SectionFAQ";
+import {
+  SectionText,
+  type TextSection
+} from "@/componets/organisms/SectionText";
 import { ProductsPage } from "@/componets/pages/ProductsPage";
+import { GET_BRANDS_BY_TYPE_SLUG_QUERY } from "@/query/brand";
 import { getTranslations } from "next-intl/server";
 
 import { categoryMetadataText } from "@/lib/categoryPrice";
@@ -13,6 +22,9 @@ import {
   canonicalListPage,
   getInitialProductList
 } from "@/lib/productList";
+import { getCachedQuery } from "@/lib/server";
+import { withReadDeadline } from "@/lib/withTimeout";
+import { isUnbranded } from "@/utils/catalog/unbranded";
 import { faqPlainText } from "@/utils/faqText";
 import { getLocale } from "@/utils/helpers";
 import { buildAlternates } from "@/utils/seo/alternates";
@@ -22,6 +34,44 @@ import { Category } from "@/utils/types";
 
 export const dynamic = "force-dynamic";
 export const maxDuration = 45;
+
+type Named = { attributes: { name: string; slug?: string; slugType?: string } };
+
+async function brandLinkGroups(
+  locale: "uk" | "ru",
+  types: Named[]
+): Promise<BrandLinkGroup[]> {
+  try {
+    return await withReadDeadline(
+      (signal) =>
+        Promise.all(
+          types.map(async ({ attributes: { name, slugType } }) => {
+            const { data } = await getCachedQuery({
+              params: { locale },
+              query: GET_BRANDS_BY_TYPE_SLUG_QUERY,
+              variables: { slugType, category: Category.COAL },
+              signal
+            });
+            const href = `/${locale}/coal/${slugType}`;
+            return {
+              name,
+              href,
+              brands: ((data?.brands?.data ?? []) as Named[])
+                .filter(({ attributes }) => !isUnbranded(attributes.slug))
+                .map(({ attributes }) => ({
+                  name: attributes.name,
+                  href: `${href}/${attributes.slug}`
+                }))
+            };
+          })
+        ),
+      5000,
+      "Coal brand links timed out"
+    );
+  } catch {
+    return [];
+  }
+}
 
 export default async function Coal({
   params,
@@ -45,6 +95,8 @@ export default async function Coal({
       category: Category.COAL
     })
   ]);
+
+  const brandGroups = await brandLinkGroups(locale, data?.types?.data ?? []);
 
   const mainEntity = tFAQ
     .raw("faq")
@@ -75,7 +127,12 @@ export default async function Coal({
         list={data.types.data}
         category={Category.COAL}
       />
+      <BrandLinks title={t("brandLinks")} groups={brandGroups} />
       <SectionArticles locale={locale} category={Category.COAL} />
+      <SectionText
+        sections={tFAQ.raw("sections") as TextSection[]}
+        locale={locale}
+      />
       <SectionFAQ nameTranslations={"Coal.Main"} params={params} />
     </>
   );

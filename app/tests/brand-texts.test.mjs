@@ -79,6 +79,7 @@ const loadHookahBrandPage = (name, slug, server) =>
     "@/componets/molecules/Head": { Head: () => null },
     "@/componets/molecules/Breadcrumb": { Breadcrumb: () => null },
     "@/componets/organisms/SectionFAQ": { SectionFAQ },
+    "@/componets/organisms/SiblingBrands": { SiblingBrands: () => null },
     "@/componets/pages/BrandPage": { BrandPage: () => null },
     "@/query/brand": { GET_BRAND_BY_SLUG_QUERY: {} },
     "@/lib/listPageText": { listPageText: async (_l, _s, texts) => texts },
@@ -107,6 +108,7 @@ const loadAccessoryBrandPage = (name, slug) =>
     },
     "@/componets/molecules/Breadcrumb": { Breadcrumb: () => null },
     "@/componets/organisms/SectionFAQ": { SectionFAQ },
+    "@/componets/organisms/SiblingBrands": { SiblingBrands: () => null },
     "@/componets/pages/BrandPage": { BrandPage: () => null },
     "@/query/brand": { GET_BRAND_BY_SLUG_QUERY: {} },
     "@/lib/listPageText": { listPageText: async (_l, _s, texts) => texts },
@@ -396,4 +398,22 @@ test("a brand page and its metadata read the brand under one cache key in either
   }
   assert.equal(reads.length, 4);
   assert.equal(new Set(reads).size, 1, reads.join("\n"));
+});
+
+test("a brand without written texts is titled with its type so sibling listings differ", async () => {
+  const { getBrandTexts } = load("lib/brandTexts.ts", {
+    "next-intl/server": intl
+  });
+  for (const [locale, verb] of [
+    ["uk", "купити"],
+    ["ru", "купить"]
+  ]) {
+    const plain = await getBrandTexts(locale, "Missing.Brand", "YAHYA");
+    const flasks = await getBrandTexts(locale, "Missing.Brand", "YAHYA", "A");
+    const hoses = await getBrandTexts(locale, "Missing.Brand", "YAHYA", "B");
+    assert.equal(plain.title, `YAHYA — ${verb} в Hookah Store`);
+    assert.equal(flasks.title, `A YAHYA — ${verb} в Hookah Store`);
+    assert.notEqual(flasks.title, hoses.title);
+    assert.equal(flasks.hasFaq, false);
+  }
 });

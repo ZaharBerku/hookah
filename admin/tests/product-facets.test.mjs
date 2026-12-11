@@ -266,6 +266,54 @@ describe("product facets on PostgreSQL", { skip: SKIP_REASON }, () => {
     assert.deepEqual(result.groups["brand.slug.in"], { a: 1, b: 0 });
   });
 
+  test("multi-select hookah material is counted by substring", async () => {
+    const category = (
+      await strapi.documents("api::category.category").create({ status: "published", data: { name: "hookah" } })
+    ).documentId;
+    const hookahs = strapi.documents("api::hookah.hookah");
+    for (const [name, material] of [
+      ["Wood shaft", ["wood", "plastic"]],
+      ["Steel shaft", ["stainless-steel"]],
+      ["No material", null],
+    ]) {
+      const hookah = await hookahs.create({ locale: "uk", status: "published", data: { name, material } });
+      await products().create({
+        status: "published",
+        locale: "uk",
+        data: {
+          name: "Кальян " + name,
+          price: 100,
+          previewImage: image.id,
+          category,
+          brand: brands.a,
+          product: [{ __component: "products.hookah", hookah: hookah.documentId }],
+          currentProduct: { hookah: hookah.documentId },
+        },
+      });
+    }
+    const field = "currentProduct.hookah.material.containsi";
+    const filters = { category: { name: { eq: "hookah" } } };
+    const result = await facets({
+      locale: "uk",
+      filters,
+      groups: [
+        { field, values: ["stainless-steel", "wood", "plastic", "polyacetal"] },
+        { field: "brand.slug.in", values: ["a"] },
+      ],
+    });
+    assert.deepEqual(result, {
+      total: 3,
+      groups: {
+        [field]: { "stainless-steel": 1, wood: 1, plastic: 1, polyacetal: 0 },
+        "brand.slug.in": { a: 3 },
+      },
+    });
+    const selected = { ...filters, currentProduct: { hookah: { material: { containsi: "wood" } } } };
+    assert.equal(await listTotal("uk", selected), 1);
+    const narrowed = await facets({ locale: "uk", filters: selected, groups: [{ field, values: ["wood", "stainless-steel"] }] });
+    assert.deepEqual(narrowed, { total: 1, groups: { [field]: { wood: 1, "stainless-steel": 1 } } });
+  });
+
   test("rejects unknown paths, ranges and oversized requests", async () => {
     const rejected = async (requestGroups) => {
       const result = await graphql(FACETS, { locale: "uk", filters: accessoryA, groups: requestGroups });
@@ -364,8 +412,11 @@ describe("product facets on PostgreSQL", { skip: SKIP_REASON }, () => {
     });
     assert.deepEqual(facetFilter(strapi, "type.slugType.containsi", "kol"), { type: { slugType: { containsi: "kol" } } });
     assert.deepEqual(facetFilter(strapi, "discount.gt", "5"), { discount: { gt: "5" } });
+    assert.deepEqual(facetFilter(strapi, "currentProduct.hookah.material.containsi", "wood"), {
+      currentProduct: { hookah: { material: { containsi: "wood" } } },
+    });
     assert.throws(() => facetFilter(strapi, "numberOf.gt", "x"), { name: "ValidationError" });
-    for (const field of ["brand.secret.in", "product.x.in", "price.between", "brand.in", "price", "", "numberOf.contains"]) {
+    for (const field of ["brand.secret.in", "product.x.in", "price.between", "brand.in", "price", "", "numberOf.contains", "details.containsi"]) {
       assert.throws(() => facetFilter(strapi, field, "a"), { name: "ValidationError" }, field);
     }
   });

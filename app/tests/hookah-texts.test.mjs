@@ -304,11 +304,15 @@ for (const locale of LOCALES) {
       const links = texts.flatMap((text) => hrefs(text, locale));
       const words = wordCount(texts);
       assert.equal(new Set(links).size, links.length, `${key} repeats a link`);
+      const textLinks = links.filter(
+        (href) =>
+          !CITY_SLUGS.some((slug) => href === `/${locale}/hookah/${slug}`)
+      );
       if (!city)
         assert.ok(
-          links.length >= Math.floor(words / 34) &&
-            links.length <= Math.ceil(words / 20),
-          `${key} has ${links.length} links for ${words} words`
+          textLinks.length >= Math.floor(words / 34) &&
+            textLinks.length <= Math.ceil(words / 20),
+          `${key} has ${textLinks.length} links for ${words} words`
         );
       for (const href of [
         ...links,

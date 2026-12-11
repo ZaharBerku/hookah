@@ -92,9 +92,6 @@ const renderHome = (locale) =>
       LISTS_PAGE_TAG: "lists",
       confirmCatalogRender: async () => {}
     },
-    "@/lib/landingCityLinks": {
-      withLandingCityFaq: async (_locale, _section, faq) => faq
-    },
     "@/lib/server": {
       getCachedQuery: async () => ({ loading: false, data: {} })
     }
@@ -153,9 +150,6 @@ const renderCategory = (locale, { list = null, cached = false } = {}) =>
     ...withList(list),
     ...cachedStubs,
     "@/lib/categoryPrice": { categoryMetadataText: async () => ({}) },
-    "@/lib/landingCityLinks": {
-      withLandingCitySections: async (_locale, _section, sections) => sections
-    },
     "@/lib/server": {
       getCachedQuery: async () => ({
         loading: false,

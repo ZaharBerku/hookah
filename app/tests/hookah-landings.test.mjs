@@ -28,6 +28,7 @@ const {
   CATALOG_LANDINGS: REGISTRY,
   catalogLandingOf,
   getCatalogLandingMessages,
+  LANDING_SECTIONS,
   landingCities
 } = loadSource("utils/catalog/catalogLandings.ts");
 const HOOKAH_LANDINGS = REGISTRY.filter(({ section }) => section === "hookah");
@@ -634,7 +635,7 @@ for (const locale of LOCALES) {
     }
   });
 
-  test(`/hookah links every filter landing from its text and names the city pages' cities without links in ${locale}`, async () => {
+  test(`/hookah links every landing from its text, cities inside its delivery sentence, in ${locale}`, async () => {
     const link = ({ href, className, children }) =>
       createElement("a", { href, className }, children);
     const page = createLoader({
@@ -659,20 +660,21 @@ for (const locale of LOCALES) {
     assert.deepEqual(textProps, { locale });
     assert.deepEqual(sections, Hookah.Main.sections);
     const [paragraph] = sections.at(-1).paragraphs;
-    for (const slug of CITY_SLUGS) {
-      const { to, of } = Hookah.Landings[slug];
-      assert.ok(paragraph.includes(to) || paragraph.includes(of), slug);
-    }
+    const cityLinks = [...paragraph.matchAll(/\]\(([^)]+)\)/g)]
+      .map(([, href]) => href)
+      .filter((href) => !href.endsWith("/delivery-payment"));
+    assert.deepEqual(
+      [...cityLinks].sort(),
+      LANDING_SECTIONS.hookah.indexable
+        .map((slug) => `/${locale}/hookah/${slug}`)
+        .sort()
+    );
     const text = [
       ...sections.flatMap(({ paragraphs }) => paragraphs),
       ...Hookah.Main.faq.map(({ subtitle }) => subtitle)
     ].join(" ");
     for (const slug of SLUGS)
-      assert.equal(
-        text.includes(`](/${locale}/hookah/${slug})`),
-        !CITY_SLUGS.includes(slug),
-        slug
-      );
+      assert.ok(text.includes(`](/${locale}/hookah/${slug})`), slug);
   });
 }
 

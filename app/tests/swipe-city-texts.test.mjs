@@ -26,16 +26,6 @@ const { CITY_SLUGS, landingCities } = load(
 );
 const { parseFaqText } = load(resolve(src, "utils/faqText.ts"));
 
-const COURIER_CITIES = [
-  "kyiv",
-  "kharkiv",
-  "lviv",
-  "odesa",
-  "dnipro",
-  "zaporizhzhia",
-  "vinnytsia",
-  "poltava"
-];
 const CITY_NAMES = {
   uk: {
     kyiv: /Київ|Києв/,
@@ -69,10 +59,6 @@ const CITY_NAMES = {
 const MIX = { uk: /суміш|заправк/i, ru: /смес|заправк/i };
 const BUY = { uk: /купити/i, ru: /купить/i };
 const COURIER = { uk: /кур'єр/i, ru: /курьер/i };
-const ASK = {
-  uk: /уточн|спит|питайте|з'ясуйте/i,
-  ru: /уточн|спрос|спраш|выясните/i
-};
 const BRANCH = { uk: /відділен/i, ru: /отделени/i };
 const NOVA_POSHTA = { uk: /Нов(а|ої|у|ою) пошт/, ru: /Нов(ая|ой|ую) почт/ };
 // Health and safety claims, made-up pickup points and the carrier's own procedures stay off these pages.
@@ -228,20 +214,10 @@ for (const locale of LOCALES) {
         COURIER[locale].test(sentence)
       );
       assert.ok(courier.length > 0, `${slug} says nothing about a courier`);
-      if (COURIER_CITIES.includes(slug)) {
-        assert.ok(
-          courier.some((sentence) => BRANCH[locale].test(sentence)),
-          `${slug} must keep a branch in the address field`
-        );
-      } else {
-        for (const sentence of sentencesOf(pageTexts(entry)))
-          if (COURIER[locale].test(sentence))
-            assert.match(
-              sentence,
-              ASK[locale],
-              `${slug} may only send the courier question to the manager`
-            );
-      }
+      assert.ok(
+        courier.some((sentence) => BRANCH[locale].test(sentence)),
+        `${slug} must keep a branch in the address field`
+      );
       const links = [...sectionTexts(entry), ...faqTexts(entry)].flatMap(
         (part) => hrefs(part, locale)
       );

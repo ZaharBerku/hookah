@@ -61,6 +61,15 @@ const priceFilter = (max: number): LandingFilter => ({
   value: max
 });
 
+const hookahFilter = (
+  attribute: "height" | "connectionType" | "material",
+  value: string
+): LandingFilter => ({
+  field: `currentProduct.hookah.${attribute}`,
+  operator: attribute === "material" ? "containsi" : "eq",
+  value
+});
+
 // The owner's list of brands the store does not sell; brands missing from the CMS carry the slug they would get.
 const EXCLUDED_HOOKAH_BRANDS = [
   "hi-tech",
@@ -116,11 +125,28 @@ export const LANDING_SECTIONS = {
       { slug: "kalyany-do-3000-hrn", filter: priceFilter(3000) },
       {
         slug: "nerzhaviyucha-stal",
-        filter: {
-          field: "currentProduct.hookah.material",
-          operator: "containsi",
-          value: "stainless-steel"
-        }
+        filter: hookahFilter("material", "stainless-steel")
+      },
+      {
+        slug: "aliuminii",
+        filter: hookahFilter("material", "anodized-aluminum")
+      },
+      { slug: "derevo", filter: hookahFilter("material", "wood") },
+      { slug: "poliatsetal", filter: hookahFilter("material", "polyacetal") },
+      { slug: "plastyk", filter: hookahFilter("material", "plastic") },
+      { slug: "kalyany-do-30-sm", filter: hookahFilter("height", "to30") },
+      {
+        slug: "kalyany-30-55-sm",
+        filter: hookahFilter("height", "from30-to55")
+      },
+      { slug: "kalyany-vid-55-sm", filter: hookahFilter("height", "from55") },
+      {
+        slug: "kalyany-z-klik-zyednannyam",
+        filter: hookahFilter("connectionType", "click")
+      },
+      {
+        slug: "kalyany-pid-ushchilnyuvach",
+        filter: hookahFilter("connectionType", "seal")
       }
     ]
   },

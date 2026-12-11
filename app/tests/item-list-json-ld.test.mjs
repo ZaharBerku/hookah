@@ -54,7 +54,7 @@ test("a listing page names its products in order with their links and offers", (
     category: relation({ name: "accessory" }),
     type: relation({ slugType: "chasha" }),
     brand: relation({ name: "Oblako", slug: "oblako" }),
-    previewImage: { data: null }
+    previewImage: relation({ url: `${S3}/oblako.webp` })
   });
   const schema = productItemListJsonLd("ru", list([product(), bowl]));
 
@@ -87,6 +87,7 @@ test("a listing page names its products in order with their links and offers", (
         "@type": "Product",
         name: "Oblako Mono",
         url: `${BASE}/ru/accessory/chasha/oblako/40-oblako-mono`,
+        image: `${CDN}/oblako.webp`,
         offers: {
           "@type": "Offer",
           priceCurrency: "UAH",
@@ -124,6 +125,8 @@ test("products without a page of their own are left out of the list", (t) => {
       product({ brand: { data: null } }),
       product({ name: "" }),
       product({ price: null }),
+      product({ discount: 100 }),
+      product({ previewImage: { data: null } }),
       product({ category: relation({ name: "accessory" }) }),
       product({ compositeId: "13-karma-0-3" })
     ])

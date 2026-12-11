@@ -129,7 +129,13 @@ export default async function Brand({
           { slug: params.brand, name: brandName }
         ])}
       />
-      <Head structuredData={productItemListJsonLd(locale, initialList)} />
+      <Head
+        structuredData={
+          isUnbranded(params.brand)
+            ? undefined
+            : productItemListJsonLd(locale, initialList)
+        }
+      />
       <BrandPage
         initialList={initialList}
         loading={loading}

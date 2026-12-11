@@ -19,22 +19,22 @@ const listedProduct = (locale: string, product: unknown) => {
   const path = getProductPath(
     attributes as Parameters<typeof getProductPath>[0]
   );
-  const price = Number(attributes?.price ?? NaN);
-  if (!path || !attributes?.name || !(price > 0)) return null;
+  const image = attributes?.previewImage?.data?.attributes?.url;
+  const price = calculeteAmountWithDiscount(
+    Number(attributes?.price ?? NaN),
+    Number(attributes?.discount) || 0
+  );
+  if (!path || !attributes?.name || !image || !(price > 0)) return null;
   const url = buildAlternates(locale, path).canonical;
-  const image = attributes.previewImage?.data?.attributes?.url;
   return {
     "@type": "Product",
     name: attributes.name,
     url,
-    ...(image && { image: replaceS3WithCDN(image) }),
+    image: replaceS3WithCDN(image),
     offers: {
       "@type": "Offer",
       priceCurrency: "UAH",
-      price: calculeteAmountWithDiscount(
-        price,
-        Number(attributes.discount) || 0
-      ),
+      price,
       availability: isInStock(attributes.numberOf)
         ? "https://schema.org/InStock"
         : "https://schema.org/OutOfStock",

@@ -210,7 +210,11 @@ async function listingContent(
   return [
     <Head
       key="item-list"
-      structuredData={productItemListJsonLd(locale, initialList)}
+      structuredData={
+        landing.indexable
+          ? productItemListJsonLd(locale, initialList)
+          : undefined
+      }
     />,
     content
   ];

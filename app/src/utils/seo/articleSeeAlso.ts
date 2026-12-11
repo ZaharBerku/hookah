@@ -3,6 +3,7 @@ import type { ArticleCategory } from "@/utils/types/query/article";
 export const SEE_ALSO_LINKS = [
   "hookah",
   "coal",
+  "tobacco",
   "accessory",
   "bowls",
   "flasks",
@@ -25,7 +26,7 @@ const BY_SLUG: Record<string, SeeAlsoLink[]> = {
   "yaku-chashu-vybraty": ["hookah", "bowls"],
   "yak-vybraty-kalian": ["hookah", "bowls", "hoses"],
   "yak-zibraty-kalian": ["hookah", "flasks", "hoses"],
-  "zapravka-dlia-kalianu": ["hookah", "coal", "bowls"],
+  "zapravka-dlia-kalianu": ["hookah", "tobacco", "coal", "bowls"],
   "personalnyi-mundshtuk": ["hookah", "personalMouthpieces"],
   "shcho-take-kalaud": ["hookah", "kalouds"],
   "yake-vuhillia-vybraty": ["hookah", "coal"],
@@ -35,6 +36,8 @@ const BY_SLUG: Record<string, SeeAlsoLink[]> = {
   "rozmir-shlifa-bonha": ["bongJoints", "bongs", "bong"],
   "yak-vybraty-hrynder": ["grinders", "bong"]
 };
+
+export const SEE_ALSO_ARTICLES = Object.keys(BY_SLUG);
 
 const BY_CATEGORY: Record<ArticleCategory, SeeAlsoLink[]> = {
   hookah: ["hookah", "bowls"],

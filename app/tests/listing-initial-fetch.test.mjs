@@ -6,6 +6,10 @@ import { createLoader, src } from "./support/load-tsx.mjs";
 
 const loadCacheHook = ({ cached = null } = {}) => {
   const calls = [];
+  const restored = [];
+  const saved = [];
+  const consumed = [];
+  const cleared = [];
   const listeners = new Map();
   const { useProductListCache } = createLoader({
     react: {
@@ -14,31 +18,41 @@ const loadCacheHook = ({ cached = null } = {}) => {
       useEffect: (fn) => fn()
     },
     "@/utils/helpers": {
-      saveProductListCache: () => {},
+      saveProductListCache: (...args) => saved.push(args),
       getProductListCache: () => cached,
-      clearProductListCache: () => {},
-      consumeScrollTarget: () => null
+      clearProductListCache: (key) => cleared.push(key),
+      consumeScrollTarget: () => {
+        consumed.push(true);
+        return null;
+      }
     },
     "@/utils/navigation": { usePathname: () => "/uk/hookah" }
   })(resolve(src, "hooks/useProductListCache.ts"));
+  let hook;
   return {
     calls,
     listeners,
-    run: (search, hasInitialList = false) => {
+    restored,
+    saved,
+    consumed,
+    cleared,
+    updateCache: (...args) => hook.updateCache(...args),
+    run: (search, hasInitialList = false, initialCount = 0) => {
       globalThis.window = {
         location: { search, pathname: "/uk/hookah" },
         scrollTo: () => {},
         addEventListener: (type, listener) => listeners.set(type, listener),
         removeEventListener: () => {}
       };
-      useProductListCache({
-        setProducts: () => {},
+      hook = useProductListCache({
+        setProducts: (products) => restored.push(products),
         setPaginationMeta: () => {},
         fetchFilterProduct: async (...args) => {
           calls.push(args);
         },
         initialVariables: { numberOf: { gt: 0 } },
-        hasInitialList
+        hasInitialList,
+        initialCount
       });
     }
   };
@@ -90,6 +104,7 @@ test("back or forward refetches even when the list cache has that URL", (t) => {
   t.after(() => {
     delete globalThis.window;
     delete globalThis.requestAnimationFrame;
+    delete globalThis.document;
   });
   globalThis.requestAnimationFrame = () => {};
   const { calls, listeners, run } = loadCacheHook({
@@ -99,4 +114,71 @@ test("back or forward refetches even when the list cache has that URL", (t) => {
   globalThis.window.location.search = "?sort=expensive";
   listeners.get("popstate")();
   assert.deepEqual(calls, [[{}, 1]]);
+});
+
+const withCache = (t) =>
+  t.after(() => {
+    delete globalThis.window;
+    delete globalThis.requestAnimationFrame;
+    delete globalThis.document;
+  });
+
+test("an empty cached list is ignored in favour of the server list", (t) => {
+  withCache(t);
+  globalThis.requestAnimationFrame = () => {};
+  const { restored, calls, run } = loadCacheHook({
+    cached: { products: [], pagination: { page: 1 } }
+  });
+  run("", true, 3);
+  assert.deepEqual(restored, []);
+  assert.deepEqual(calls, []);
+});
+
+test("an empty cached list without a server list still fetches", (t) => {
+  withCache(t);
+  globalThis.requestAnimationFrame = () => {};
+  const { restored, calls, run } = loadCacheHook({
+    cached: { products: [], pagination: { page: 1 } }
+  });
+  run("", false, 0);
+  assert.deepEqual(restored, []);
+  assert.equal(calls.length, 1);
+});
+
+test("a cached list with fewer or equal items than the server list is ignored", (t) => {
+  withCache(t);
+  globalThis.requestAnimationFrame = (fn) => fn();
+  globalThis.document = { querySelector: () => null };
+  for (const cachedItems of [["a"], ["a", "b", "c"]]) {
+    const { restored, consumed, run } = loadCacheHook({
+      cached: { products: cachedItems, pagination: { page: 1 } }
+    });
+    run("", true, 3);
+    assert.deepEqual(restored, [], String(cachedItems.length));
+    assert.equal(consumed.length, 1, String(cachedItems.length));
+  }
+});
+
+test("a cached list that extends the server list is restored", (t) => {
+  withCache(t);
+  globalThis.requestAnimationFrame = () => {};
+  const items = ["a", "b", "c", "d", "e"];
+  const { restored, calls, run } = loadCacheHook({
+    cached: { products: items, pagination: { page: 2 } }
+  });
+  run("", true, 3);
+  assert.deepEqual(restored, [items]);
+  assert.deepEqual(calls, []);
+});
+
+test("an empty product list is never written to the cache", (t) => {
+  withCache(t);
+  globalThis.requestAnimationFrame = () => {};
+  const { saved, cleared, run, updateCache } = loadCacheHook();
+  run("", true, 3);
+  updateCache([], { page: 1 });
+  assert.deepEqual(saved, []);
+  assert.deepEqual(cleared, ["/uk/hookah"]);
+  updateCache(["a"], { page: 1 });
+  assert.equal(saved.length, 1);
 });

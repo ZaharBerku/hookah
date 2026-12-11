@@ -138,7 +138,12 @@ export async function generateMetadata({
     namespace: "Tobacco.Brands"
   });
   const { title: brandTitle, description: brandDescription } =
-    await getBrandTexts(locale, `Tobacco.Brands.${params.brand}`, brand.name);
+    await getBrandTexts(
+      locale,
+      `Tobacco.Brands.${params.brand}`,
+      brand.name,
+      (await getTranslations({ locale, namespace: "Breadcrumb" }))("tobacco")
+    );
   const { title, description } = await listPageText(locale, searchParams, {
     title: brandTitle,
     description: brandDescription ?? t("description", { name: brand.name })

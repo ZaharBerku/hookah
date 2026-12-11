@@ -570,3 +570,30 @@ test("a retired build completed after an older deployment rotated outranks its f
   await settle();
   assert.equal(await peek(), url("b"));
 });
+
+test("a sitemap built from degraded totals is stored with a short TTL", async () => {
+  const { markDegraded } = createLoader({})(join(src, "lib/degradedMark.ts"));
+  const writes = [];
+  const values = new Map();
+  const storage = {
+    readSitemapValue: async (key) => values.get(key) ?? null,
+    deleteSitemapValue: async (key) => {
+      values.delete(key);
+    },
+    writeSitemapValue: async (key, value, ttl) => {
+      writes.push({ key, ttl });
+      values.set(key, value);
+    }
+  };
+  const start = () =>
+    createLoader({
+      "@vercel/functions": { waitUntil: () => {} },
+      "./sitemapStorage": storage
+    })(join(src, "lib/sitemapSnapshot.ts"));
+  await start().readSitemap(async () => markDegraded(entries("a")));
+  assert.equal(writes.at(-1).ttl, 600);
+  values.clear();
+  writes.length = 0;
+  await start().readSitemap(async () => entries("a"));
+  assert.equal(writes.at(-1).ttl, undefined);
+});

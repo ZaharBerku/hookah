@@ -537,10 +537,7 @@ for (const locale of LOCALES) {
     const tree = await route.default(second);
     assert.equal(find(tree, BrandPage).props.label, `${heading} ${suffix}`);
     const { title } = await route.generateMetadata(second);
-    assert.equal(
-      title,
-      `${heading}${BRAND_TITLE_END[locale].replace(" | Hookah Store", "")} ${suffix} | Hookah Store`
-    );
+    assert.equal(title, `${heading} ${suffix} | Hookah Store`);
   });
 
   test(`bong listings know on the server whether they have a filter in ${locale}`, async (t) => {

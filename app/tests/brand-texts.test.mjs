@@ -130,7 +130,11 @@ const loadAccessoryBrandPage = (name, slug) =>
       canonicalListPage: () => undefined,
       getInitialProductList: async () => ({ products: [] })
     },
-    "@/lib/requireListingType": { requireListingType: async () => {} },
+    "@/lib/requireListingType": {
+      requireListingType: async () => {},
+      listingTypeTitle: async (locale, category, type) =>
+        messages[locale][category].Types[type]?.title
+    },
     "@/lib/server": { cachedQuery: brandQuery(name, slug) },
     "@/utils/helpers": {
       getLocale: ({ locale }) => locale,
@@ -151,8 +155,11 @@ test("pickBrandTexts reads a brand's title and FAQ and returns null without them
   const { pickBrandTexts } = load("lib/brandTexts.ts", {
     "next-intl/server": intl
   });
+  const coal = pickBrandTexts(messages.uk, "Coal.Brands.yahya");
+  assert.equal(coal.title, messages.uk.Coal.Brands.yahya.Metadata.title);
+  assert.ok(coal.faq.length > 0);
   const gramm = pickBrandTexts(messages.uk, "Hookah.Brands.gramm");
-  assert.equal(gramm.title, messages.uk.Hookah.Brands.gramm.Metadata.title);
+  assert.equal(gramm.title, undefined);
   assert.ok(gramm.faq.length > 0);
   assert.equal(
     pickBrandTexts(messages.uk, "Hookah.Brands.no-such-brand"),
@@ -176,18 +183,22 @@ const hookahDescription = (locale, slug, name) =>
 
 const HOOKAH_BRAND = {
   uk: {
-    heading: (brand) => `Кальяни ${brand}`,
-    title: (brand) => `Кальяни ${brand} — купити | Hookah Store`,
-    priced: (brand, price) =>
-      `Кальяни ${brand} — купити, ціни від ${price} грн | Hookah Store`
+    heading: (brand, kind = "Кальяни") => `${kind} ${brand}`,
+    title: (brand, kind = "Кальяни") =>
+      `${kind} ${brand} — купити | Hookah Store`,
+    priced: (brand, price, kind = "Кальяни") =>
+      `${kind} ${brand} — купити, ціни від ${price} грн | Hookah Store`
   },
   ru: {
-    heading: (brand) => `Кальяны ${brand}`,
-    title: (brand) => `Кальяны ${brand} — купить | Hookah Store`,
-    priced: (brand, price) =>
-      `Кальяны ${brand} — купить, цены от ${price} грн | Hookah Store`
+    heading: (brand, kind = "Кальяны") => `${kind} ${brand}`,
+    title: (brand, kind = "Кальяны") =>
+      `${kind} ${brand} — купить | Hookah Store`,
+    priced: (brand, price, kind = "Кальяны") =>
+      `${kind} ${brand} — купить, цены от ${price} грн | Hookah Store`
   }
 };
+
+const kindOf = (locale, slug) => messages[locale].Hookah.Brands[slug]?.kind;
 
 test("a hookah brand without written texts or an in-stock price gets the plain template title and no FAQ", async () => {
   const priceReads = [];
@@ -223,10 +234,14 @@ test("a hookah brand title quotes the lowest in-stock price in whole hryvnias", 
         params,
         searchParams: {}
       });
-      assert.equal(metadata.title, HOOKAH_BRAND[locale].priced(name, quoted));
+      const kind = kindOf(locale, slug);
+      assert.equal(
+        metadata.title,
+        HOOKAH_BRAND[locale].priced(name, quoted, kind)
+      );
       assert.equal(metadata.description, hookahDescription(locale, slug, name));
       const tree = await page.default({ params, searchParams: {} });
-      assert.equal(labelOf(tree), HOOKAH_BRAND[locale].heading(name));
+      assert.equal(labelOf(tree), HOOKAH_BRAND[locale].heading(name, kind));
     }
   }
 });
@@ -249,7 +264,10 @@ test("a written heading does not replace the hookah brand H1", async (t) => {
       params: { locale, brand: "aroma" },
       searchParams: {}
     });
-    assert.equal(labelOf(tree), HOOKAH_BRAND[locale].heading("AROMA"));
+    assert.equal(
+      labelOf(tree),
+      HOOKAH_BRAND[locale].heading("AROMA", kindOf(locale, "aroma"))
+    );
   }
 });
 
@@ -279,18 +297,10 @@ test("page 2 of a hookah brand keeps the template title with the page suffix", a
       params: { locale, brand: "karma" },
       searchParams: { page: "2" }
     };
-    assert.equal(
-      (await priced.generateMetadata(request)).title,
-      HOOKAH_BRAND[locale]
-        .priced("Karma", "900")
-        .replace(" | Hookah Store", ` ${suffix} | Hookah Store`)
-    );
-    assert.equal(
-      (await unpriced.generateMetadata(request)).title,
-      HOOKAH_BRAND[locale]
-        .title("Karma")
-        .replace(" | Hookah Store", ` ${suffix} | Hookah Store`)
-    );
+    const kind = kindOf(locale, "karma");
+    const paged = `${kind} Karma ${suffix} | Hookah Store`;
+    assert.equal((await priced.generateMetadata(request)).title, paged);
+    assert.equal((await unpriced.generateMetadata(request)).title, paged);
   }
 });
 
@@ -309,7 +319,7 @@ test("the hookah page for the store's own brand is named unbranded and kept out 
     const metadata = await page.generateMetadata({ params, searchParams: {} });
     assert.equal(
       metadata.title,
-      messages[locale].BrandFallback.title.replace("{name}", unbranded)
+      HOOKAH_BRAND[locale].title(messages[locale].Unbranded.inline)
     );
     assert.deepEqual(metadata.robots, { index: false, follow: true });
   }
@@ -325,10 +335,9 @@ test("the Aroma brand page keeps its written FAQ under the template title", asyn
       true
     );
     const metadata = await page.generateMetadata({ params, searchParams: {} });
-    assert.equal(metadata.title, HOOKAH_BRAND[locale].priced("AROMA", "3100"));
-    assert.notEqual(
+    assert.equal(
       metadata.title,
-      messages[locale].Hookah.Brands.aroma.Metadata.title
+      HOOKAH_BRAND[locale].priced("AROMA", "3100", kindOf(locale, "aroma"))
     );
     assert.equal(
       metadata.description,
@@ -367,7 +376,7 @@ test("every brand in the sitemap has a title and FAQ in both languages", () => {
     const texts = lookup(messages[locale], namespace);
     assert.equal(
       typeof texts?.Metadata?.title,
-      "string",
+      category === "hookah" ? "undefined" : "string",
       `${locale} ${namespace}`
     );
     assert.ok(
@@ -555,9 +564,214 @@ test("a brand without written texts is titled with its type so sibling listings 
     const plain = await getBrandTexts(locale, "Missing.Brand", "YAHYA");
     const flasks = await getBrandTexts(locale, "Missing.Brand", "YAHYA", "A");
     const hoses = await getBrandTexts(locale, "Missing.Brand", "YAHYA", "B");
-    assert.equal(plain.title, `YAHYA — ${verb} в Hookah Store`);
-    assert.equal(flasks.title, `A YAHYA — ${verb} в Hookah Store`);
+    assert.equal(plain.title, `YAHYA — ${verb} | Hookah Store`);
+    assert.equal(flasks.title, `A YAHYA — ${verb} | Hookah Store`);
     assert.notEqual(flasks.title, hoses.title);
     assert.equal(flasks.hasFaq, false);
+  }
+});
+
+test("a fallback brand title puts the brand after the plural type, in sentence case", async () => {
+  const { brandInContext, getBrandTexts } = load("lib/brandTexts.ts", {
+    "next-intl/server": intl
+  });
+  assert.equal(
+    brandInContext("Чаші для кальяну", "Karma", "для"),
+    "Чаші Karma для кальяну"
+  );
+  assert.equal(
+    brandInContext("Горіхове Вугілля Для Кальяну", "MIND", "для"),
+    "Горіхове вугілля MIND для кальяну"
+  );
+  assert.equal(
+    brandInContext("Щітки та очищувачі", "Storm", "для"),
+    "Щітки та очищувачі Storm"
+  );
+  for (const [locale, type, expected] of [
+    [
+      "uk",
+      "inshi-aksesuary-dlia-kalianu",
+      "Інші аксесуари YAHYA для кальяну — купити | Hookah Store"
+    ],
+    [
+      "ru",
+      "inshi-aksesuary-dlia-kalianu",
+      "Другие аксессуары YAHYA для кальяна — купить | Hookah Store"
+    ]
+  ]) {
+    const { title } = await getBrandTexts(
+      locale,
+      "Missing.Brand",
+      "YAHYA",
+      messages[locale].Accessory.Types[type].title
+    );
+    assert.equal(title, expected);
+    assert.ok(title.length <= 65, title);
+  }
+});
+
+const writtenBrandTitles = (locale) => {
+  const titles = [];
+  const walk = (node, path) => {
+    for (const [key, value] of Object.entries(node ?? {})) {
+      if (!value || typeof value !== "object") continue;
+      if (key === "Brands") {
+        for (const [slug, brand] of Object.entries(value))
+          if (typeof brand?.Metadata?.title === "string")
+            titles.push([`${path}${key}.${slug}`, brand.Metadata.title]);
+      } else walk(value, `${path}${key}.`);
+    }
+  };
+  walk(messages[locale], "");
+  return titles;
+};
+
+const typeTitles = (node) =>
+  Object.values(node ?? {}).flatMap((entry) => [
+    entry?.title,
+    ...typeTitles(entry?.Subtypes)
+  ]);
+
+const typeNounStems = new Set(
+  ["uk", "ru"].flatMap((locale) => {
+    const typePhrases = (node) =>
+      typeof node === "string"
+        ? [node]
+        : Object.values(node).flatMap(typePhrases);
+    const phrases = [
+      ...typePhrases(messages[locale].ProductSeo.types),
+      ...["Accessory", "Coal", "Bong"].flatMap((namespace) =>
+        typeTitles(messages[locale][namespace].Types)
+      )
+    ];
+    return phrases
+      .filter((phrase) => typeof phrase === "string")
+      .flatMap((phrase) => phrase.match(/\p{Script=Cyrillic}{4,}/gu) ?? [])
+      .map((word) => {
+        const lower = word.toLocaleLowerCase();
+        return lower.slice(0, Math.min(5, lower.length - 1));
+      });
+  })
+);
+
+const capitalizedTypeNoun = (title) => {
+  const head = title.replace(/ \| Hookah Store$/, "").replace(/\([^)]*\)/g, "");
+  return (
+    Array.from(
+      head.matchAll(/(?<=\p{Script=Cyrillic} )\p{Lu}\p{Script=Cyrillic}+/gu),
+      ([word]) => word
+    ).find((word) => {
+      const lower = word.toLocaleLowerCase();
+      return Array.from(typeNounStems).some((stem) => lower.startsWith(stem));
+    }) ?? null
+  );
+};
+
+test("the Title Case guard flags only capitalized type nouns", () => {
+  for (const title of [
+    "Кокосове вугілля Coaleco з Індонезії | Hookah Store",
+    "Колби Україна для кальяну | Hookah Store",
+    "Запальнички Torch для запалювання вугілля | Hookah Store",
+    "Шахти Gipsy (Джипсі) для кальяну — купити | Hookah Store"
+  ])
+    assert.equal(capitalizedTypeNoun(title), null, title);
+  assert.equal(
+    capitalizedTypeNoun("Чаші Для Кальяну Oblako | Hookah Store"),
+    "Кальяну"
+  );
+  assert.equal(
+    capitalizedTypeNoun("Кокосове Вугілля Coaleco | Hookah Store"),
+    "Вугілля"
+  );
+});
+
+test("written brand titles follow the fallback form, not the old keyword list", () => {
+  for (const locale of ["uk", "ru"]) {
+    const titles = writtenBrandTitles(locale);
+    assert.ok(titles.length > 150, `${locale} ${titles.length}`);
+    for (const [key, title] of titles) {
+      const label = `${locale} ${key}: ${title}`;
+      assert.doesNotMatch(title, /^(Купити|Купить)\s/u, label);
+      assert.doesNotMatch(title, / - /, label);
+      assert.equal(capitalizedTypeNoun(title), null, `Title Case: ${label}`);
+    }
+  }
+});
+
+test("a shaft brand is titled and headed by what it sells", async () => {
+  const page = loadHookahBrandPage("Gipsy", "gipsy", { price: 1800 });
+  for (const [locale, kind] of [
+    ["uk", "Шахти"],
+    ["ru", "Шахты"]
+  ]) {
+    assert.equal(kindOf(locale, "gipsy"), kind);
+    const params = { locale, brand: "gipsy" };
+    const metadata = await page.generateMetadata({ params, searchParams: {} });
+    assert.equal(
+      metadata.title,
+      HOOKAH_BRAND[locale].priced("Gipsy", "1800", kind)
+    );
+    const tree = await page.default({ params, searchParams: {} });
+    assert.equal(labelOf(tree), `${kind} Gipsy`);
+    assert.equal(rendersFaq(tree), true);
+  }
+});
+
+test("a hookah brand title drops the price rather than run past 65 characters", async () => {
+  const page = loadHookahBrandPage("2x2 Hookah", "2x2-hookah", { price: 4000 });
+  for (const locale of ["uk", "ru"]) {
+    const kind = kindOf(locale, "2x2-hookah");
+    const metadata = await page.generateMetadata({
+      params: { locale, brand: "2x2-hookah" },
+      searchParams: {}
+    });
+    assert.ok(
+      HOOKAH_BRAND[locale].priced("2x2 Hookah", "4000", kind).length > 65
+    );
+    assert.equal(
+      metadata.title,
+      HOOKAH_BRAND[locale].title("2x2 Hookah", kind)
+    );
+  }
+});
+
+test("hookah brand kinds are written in both languages, ru without Ukrainian letters", () => {
+  const kinds = (locale) =>
+    Object.fromEntries(
+      Object.entries(messages[locale].Hookah.Brands)
+        .filter(([, texts]) => texts?.kind)
+        .map(([slug, texts]) => [slug, texts.kind])
+    );
+  assert.deepEqual(Object.keys(kinds("ru")), Object.keys(kinds("uk")));
+  assert.doesNotMatch(JSON.stringify(kinds("ru")), /[іїєґІЇЄҐ]/);
+});
+
+test("the store's own accessory brand is named unbranded in its title", async () => {
+  const page = loadAccessoryBrandPage("Hookah Store", "hookah-store");
+  for (const locale of ["uk", "ru"]) {
+    const metadata = await page.generateMetadata({
+      params: { locale, type: "kalaudi", brand: "hookah-store" },
+      searchParams: {}
+    });
+    assert.ok(
+      metadata.title.includes(messages[locale].Unbranded.inline),
+      metadata.title
+    );
+    assert.doesNotMatch(metadata.title, /Hookah Store (для|—)/);
+  }
+});
+
+test("coal brand titles take the same form in both languages", () => {
+  const uk = messages.uk.Coal.Brands;
+  const ru = messages.ru.Coal.Brands;
+  for (const slug of Object.keys(uk).filter((key) => key !== "description")) {
+    const ukTitle = uk[slug].Metadata.title;
+    const ruTitle = ru[slug].Metadata.title;
+    assert.equal(
+      ukTitle.includes("для кальяну"),
+      ruTitle.includes("для кальяна"),
+      `${ukTitle} / ${ruTitle}`
+    );
+    assert.equal(ukTitle.includes(" — купити"), ruTitle.includes(" — купить"));
   }
 });

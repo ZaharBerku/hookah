@@ -144,6 +144,7 @@ export const GET_ARTICLE_SITEMAP_QUERY = gql`
       data {
         attributes {
           slug
+          publishedOn
           updatedAt
           localizations {
             locale

@@ -23,6 +23,7 @@ const images = sources.flatMap(({ file, text }) =>
 const altOf = (element) =>
   element.match(/\balt=("[^"]*"|\{[^}]*\})/)?.[1] ?? null;
 const isEmptyAlt = (alt) => alt === '""' || alt === '{""}';
+const isHidden = (element) => /aria-hidden="true"/.test(element);
 
 const closingIndex = (text, tag, from) => {
   const open = new RegExp(`<${tag}\\b|</${tag}>`, "g");
@@ -63,11 +64,11 @@ test("every image states its alt text", () => {
   );
 });
 
-test("an image inside a link or button that shows the name has an empty alt", () => {
+test("an image inside a link or button that shows the name is not read twice", () => {
   const checked = images.filter((image) => enclosingControlWithText(image));
   assert.ok(checked.length >= 6);
   const redundant = checked.filter(
-    ({ element }) => !isEmptyAlt(altOf(element))
+    ({ element }) => !isEmptyAlt(altOf(element)) && !isHidden(element)
   );
   assert.deepEqual(
     redundant.map(({ file, element }) => `${file}: ${altOf(element)}`),
@@ -75,16 +76,28 @@ test("an image inside a link or button that shows the name has an empty alt", ()
   );
 });
 
-test("the brand, search and product thumbnails next to a visible name are decorative", () => {
+test("server-rendered brand, article and product thumbnails name what they show for crawlers and stay silent for screen readers", () => {
+  for (const [file, alt] of [
+    ["componets/molecules/DynamicLinkListList/index.tsx", "{label}"],
+    ["componets/molecules/ArticleCard/index.tsx", "{article.title}"],
+    ["componets/organisms/CompanionProducts/index.tsx", "{item.name}"],
+    ["componets/organisms/CompatibleParts/index.tsx", "{part.name}"]
+  ]) {
+    const found = images.filter((image) => image.file === file);
+    assert.deepEqual(
+      found.map(({ element }) => [altOf(element), isHidden(element)]),
+      [[alt, true]],
+      file
+    );
+  }
+});
+
+test("filter icons and client-only search and cart thumbnails next to a visible name are decorative", () => {
   for (const file of [
-    "componets/molecules/DynamicLinkListList/index.tsx",
     "componets/molecules/FilterTabs/index.tsx",
     "componets/molecules/SearchSheet/index.tsx",
     "componets/molecules/Autocomplete/index.tsx",
-    "componets/molecules/CartCompanionStrip/index.tsx",
-    "componets/molecules/ArticleCard/index.tsx",
-    "componets/organisms/CompanionProducts/index.tsx",
-    "componets/organisms/CompatibleParts/index.tsx"
+    "componets/molecules/CartCompanionStrip/index.tsx"
   ]) {
     const alts = images
       .filter((image) => image.file === file)

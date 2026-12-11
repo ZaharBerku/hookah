@@ -14,7 +14,11 @@ import { withDescriptionHtml } from "@/utils/markdown";
 import { buildAlternates } from "@/utils/seo/alternates";
 import { getBreadcrumbProps } from "@/utils/seo/breadcrumbs";
 import { SITE_NAME } from "@/utils/seo/openGraph";
-import { productMetaDescription } from "@/utils/seo/productDescription";
+import {
+  markdownSummary,
+  plainTextSummary,
+  productOwnDescription
+} from "@/utils/seo/productDescription";
 import { buildProductJsonLd } from "@/utils/seo/productJsonLd";
 import { getProductPath } from "@/utils/seo/productPath";
 
@@ -52,10 +56,6 @@ export default async function PodProduct({
 }) {
   const { entry, loading, path } = await getPodProduct(params);
   const locale = getLocale(params);
-  const tMetadata = await getTranslations({
-    locale,
-    namespace: "Pod.Product.Metadata"
-  });
   const [, type, brand, id] = path;
   const tPod = await getTranslations({ locale, namespace: "Pod" });
   const tProduct = await getTranslations({ locale, namespace: "Product" });
@@ -76,10 +76,7 @@ export default async function PodProduct({
     product,
     locale,
     name: product.name,
-    description: productMetaDescription(
-      product,
-      tMetadata("description", { name: product.name })
-    ),
+    description: productOwnDescription(product),
     image: imageUrl,
     brandName,
     brandSlug: brand,
@@ -120,20 +117,19 @@ export async function generateMetadata({ params }: { params: ProductParams }) {
     locale,
     namespace: "Pod.Product.Metadata"
   });
+  const title = t("title", { name: product.name });
+  const description =
+    markdownSummary(product.descriptionMarkdown) ||
+    plainTextSummary(product.descriptions) ||
+    t("description", { name: product.name });
   await confirmCatalogRender();
   return {
-    title: t("title", { name: product.name }),
-    description: productMetaDescription(
-      product,
-      t("description", { name: product.name })
-    ),
+    title,
+    description,
     alternates,
     openGraph: {
-      title: t("title", { name: product.name }),
-      description: productMetaDescription(
-        product,
-        t("description", { name: product.name })
-      ),
+      title,
+      description,
       siteName: SITE_NAME,
       images: image
         ? [

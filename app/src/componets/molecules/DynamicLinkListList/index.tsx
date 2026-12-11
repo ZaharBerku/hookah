@@ -38,7 +38,8 @@ const Brand: FC<BrandProps> = ({ label, avatar, slug, category, type }) => {
             decoding="async"
             className="absolute inset-0 h-full w-full object-contain"
             src={avatar}
-            alt=""
+            alt={label}
+            aria-hidden="true"
           />
         </span>
       )}

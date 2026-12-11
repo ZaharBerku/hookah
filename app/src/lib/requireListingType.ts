@@ -14,3 +14,16 @@ export async function requireListingType(
   if (!entry) notFound();
   return entry;
 }
+
+export async function listingTypeTitle(
+  locale: "uk" | "ru",
+  category: ListingNamespace,
+  type: string
+) {
+  const entry = getListingTypeMessages(
+    await getMessages({ locale }),
+    category,
+    type
+  );
+  return entry?.title as string | undefined;
+}

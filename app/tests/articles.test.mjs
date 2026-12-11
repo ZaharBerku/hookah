@@ -164,6 +164,13 @@ test("BlogPosting maps publication dates, canonical, cover CDN and shared organi
   const [store] = homeJsonLd({ locale: "uk", description: "d" });
   assert.equal(store.name, storeRef.name);
   assert.equal(store["@id"], STORE_ID);
+  const backdated = articleJsonLd("uk", {
+    ...row,
+    publishedOn: "2026-12-08",
+    updatedAt: "2026-12-07T23:08:17.553Z"
+  });
+  assert.equal(backdated.datePublished, "2026-12-08");
+  assert.equal(backdated.dateModified, "2026-12-08");
   for (const missing of [null, { data: null }]) {
     const noCover = articleJsonLd("ru", { ...row, cover: missing });
     assert.equal(noCover.image, SITE_OPEN_GRAPH_IMAGE_URL);
@@ -481,6 +488,7 @@ test("sitemap emits localized blogs only when nonempty and per-article sibling h
   assert.deepEqual(entries, [
     {
       url: ukBlog,
+      lastModified: updatedAt,
       priority: 0.6,
       changeFrequency: "weekly",
       alternates: { languages: { uk: ukBlog, ru: ruBlog, "x-default": ukBlog } }
@@ -499,6 +507,7 @@ test("sitemap emits localized blogs only when nonempty and per-article sibling h
     },
     {
       url: ruBlog,
+      lastModified: updatedAt,
       priority: 0.6,
       changeFrequency: "weekly",
       alternates: { languages: { uk: ukBlog, ru: ruBlog, "x-default": ukBlog } }
@@ -523,6 +532,64 @@ test("sitemap emits localized blogs only when nonempty and per-article sibling h
     ru: ruBlog,
     "x-default": ruBlog
   });
+});
+
+test("an article and its blog index take the CMS change date, never one before publication", () => {
+  const { load } = setup();
+  const { buildArticleSitemap } = load(
+    join(src, "utils/seo/articleSitemap.ts")
+  );
+  const entries = buildArticleSitemap({
+    uk: [
+      {
+        slug: "edited",
+        publishedOn: "2026-11-20",
+        updatedAt: "2026-12-03T09:30:00.000Z",
+        localizations: []
+      },
+      {
+        slug: "backdated",
+        publishedOn: "2026-12-05",
+        updatedAt: "2026-12-01T08:00:00.000Z",
+        localizations: []
+      },
+      { slug: "undated", updatedAt, localizations: [] }
+    ],
+    ru: []
+  });
+  const lastmod = Object.fromEntries(
+    entries.map(({ url, lastModified }) => [url.split("/").pop(), lastModified])
+  );
+  assert.deepEqual(lastmod, {
+    blog: "2026-12-05",
+    edited: "2026-12-03T09:30:00.000Z",
+    backdated: "2026-12-05",
+    undated: updatedAt
+  });
+});
+
+test("the blog index takes its latest article date that is not in the future", () => {
+  const { load } = setup();
+  const { buildArticleSitemap } = load(
+    join(src, "utils/seo/articleSitemap.ts")
+  );
+  const row = (slug, publishedOn) => ({
+    slug,
+    publishedOn,
+    updatedAt: "2026-11-01T08:00:00.000Z",
+    localizations: []
+  });
+  const now = new Date("2026-12-11T12:00:00.000Z");
+  const [blog] = buildArticleSitemap(
+    { uk: [row("past", "2026-12-04"), row("scheduled", "2026-12-20")], ru: [] },
+    now
+  );
+  assert.equal(blog.lastModified, "2026-12-04");
+  const [future] = buildArticleSitemap(
+    { uk: [row("scheduled", "2026-12-20")], ru: [] },
+    now
+  );
+  assert.equal(future.lastModified, undefined);
 });
 
 test("a failed locale rejects the whole sitemap replacement", async () => {

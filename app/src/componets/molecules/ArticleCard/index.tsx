@@ -57,7 +57,8 @@ export function ArticleCard({
               <img
                 src={cover.src}
                 srcSet={cover.srcSet}
-                alt=""
+                alt={article.title}
+                aria-hidden="true"
                 loading={priority ? undefined : "lazy"}
                 fetchPriority={high ? "high" : undefined}
                 decoding="async"

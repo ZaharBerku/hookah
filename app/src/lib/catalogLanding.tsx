@@ -307,18 +307,20 @@ export async function catalogLandingMetadata(
     ? entry.Metadata
     : await listPageText(locale, searchParams, entry.Metadata);
   const path = landingPath(landing);
-  const robots = !landing.indexable
-    ? { index: false, follow: true }
-    : landing.selection
-      ? await selectionRobots(locale, landing, searchParams)
-      : await getListingRobots({
-          locale,
-          searchParams,
-          category: section.category,
-          type: section.type,
-          brandSlug: section.brandSlug,
-          landing: landing.filter
-        });
+  const robots =
+    !landing.indexable ||
+    (landing.city && !landing.selection && canonicalListPage(searchParams) > 1)
+      ? { index: false, follow: true }
+      : landing.selection
+        ? await selectionRobots(locale, landing, searchParams)
+        : await getListingRobots({
+            locale,
+            searchParams,
+            category: section.category,
+            type: section.type,
+            brandSlug: section.brandSlug,
+            landing: landing.filter
+          });
   return {
     title,
     description,

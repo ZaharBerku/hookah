@@ -1068,6 +1068,15 @@ for (const locale of LOCALES) {
         .catalogLandingRoute(section, "kyiv")
         .generateMetadata(request(locale));
       assert.deepEqual(empty.robots, { index: false, follow: true }, path);
+
+      const later = await loadLanding({
+        messages: realMessages,
+        answer: strapi({ total: 60 })
+      })
+        .catalogLandingRoute(section, "kyiv")
+        .generateMetadata(request(locale, { page: "2" }));
+      assert.deepEqual(later.robots, { index: false, follow: true }, path);
+      assert.deepEqual(later.alternates, alternates(locale, path, "?page=2"));
     }
   });
 }

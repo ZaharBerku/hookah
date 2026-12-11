@@ -78,6 +78,7 @@ export type Article = ArticleCard & {
 
 export type ArticleSitemapRow = {
   slug: string;
+  publishedOn?: string | null;
   updatedAt: string;
   localizations: ArticleSibling[];
 };

@@ -137,6 +137,28 @@ for (const locale of ["uk", "ru"]) {
     assert.equal(battery.value, locale === "uk" ? "1000 мАг" : "1000 мАч");
     assert.ok(jsonLd.additionalProperty.some(({ name }) => name === "Колір"));
   });
+
+  test(`pod product metadata stays neutral and off the shop product template in ${locale}`, async (t) => {
+    withBase(t);
+    const page = loadPage([podProduct()]);
+    const metadata = await page.generateMetadata(request(locale));
+    const { Pod, ProductSeo } = messagesOf(locale);
+    const name = podProduct().attributes.name;
+    assert.equal(
+      metadata.title,
+      Pod.Product.Metadata.title.replace("{name}", name)
+    );
+    const layout = await page.default(request(locale));
+    const [head] = layout.props.children;
+    for (const text of [
+      metadata.title,
+      metadata.description,
+      metadata.openGraph.description,
+      head.props.structuredData.description
+    ])
+      assert.doesNotMatch(text, /купит|купить|знижк|скидк/i, text);
+    assert.equal(ProductSeo.types.pod, undefined);
+  });
 }
 
 test("a product of another category is not found through the pod route", async () => {

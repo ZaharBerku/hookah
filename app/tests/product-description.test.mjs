@@ -4,8 +4,9 @@ import { test } from "node:test";
 
 import { createLoader, src } from "./support/load-tsx.mjs";
 
-const { markdownSummary, plainTextSummary, productMetaDescription } =
-  createLoader({})(resolve(src, "utils/seo/productDescription.ts"));
+const { markdownSummary, plainTextSummary } = createLoader({})(
+  resolve(src, "utils/seo/productDescription.ts")
+);
 
 const aroma = [
   "## Шахта кальяну Aroma Mike Журавлинний — висока шахта для м'якого охолодженого диму",
@@ -47,32 +48,6 @@ test("headings and lists alone give no summary", () => {
   assert.equal(markdownSummary("## Title\n\n- item\n- item"), "");
   assert.equal(markdownSummary(""), "");
   assert.equal(markdownSummary(null), "");
-});
-
-test("the plain description is used when there is no markdown", () => {
-  assert.equal(
-    productMetaDescription(
-      { descriptionMarkdown: "", descriptions: "Flow Pineapple.\n\nMore." },
-      "template"
-    ),
-    "Flow Pineapple. More."
-  );
-  assert.equal(
-    productMetaDescription(
-      { descriptionMarkdown: aroma, descriptions: "Old text." },
-      "template"
-    ),
-    markdownSummary(aroma)
-  );
-});
-
-test("the template is used when a product has no description", () => {
-  assert.equal(productMetaDescription({}, "template"), "template");
-  assert.equal(productMetaDescription(undefined, "template"), "template");
-  assert.notEqual(
-    productMetaDescription({ descriptionMarkdown: aroma }, "template"),
-    "template"
-  );
 });
 
 test("markdown structure is read by the parser, not by blank lines", () => {

@@ -52,7 +52,8 @@ export async function CompanionProducts({
                 {item.imageUrl && (
                   <img
                     src={item.imageUrl}
-                    alt=""
+                    alt={item.name}
+                    aria-hidden="true"
                     width={56}
                     height={56}
                     loading="lazy"

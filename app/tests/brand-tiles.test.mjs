@@ -63,3 +63,23 @@ test("a list holding only the unbranded brand renders nothing", () => {
   });
   assert.equal(html, "");
 });
+
+test("a tile logo carries the tile name for crawlers and is hidden from screen readers", () => {
+  const html = render({
+    list: [
+      {
+        id: "yahya",
+        attributes: {
+          name: "YAHYA",
+          slug: "yahya",
+          logo: { data: { attributes: { url: "https://cdn.example/y.png" } } }
+        }
+      }
+    ],
+    category: "hookah"
+  });
+  const [img] = html.match(/<img\b[^>]*>/g);
+  assert.match(img, /\balt="YAHYA"/);
+  assert.match(img, /\baria-hidden="true"/);
+  assert.match(html, /<\/span>YAHYA<\/a>/);
+});

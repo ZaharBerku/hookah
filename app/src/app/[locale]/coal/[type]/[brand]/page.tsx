@@ -15,7 +15,7 @@ import {
   canonicalListPage,
   getInitialProductList
 } from "@/lib/productList";
-import { requireListingType } from "@/lib/requireListingType";
+import { listingTypeTitle, requireListingType } from "@/lib/requireListingType";
 import { cachedQuery } from "@/lib/server";
 import { faqPlainText } from "@/utils/faqText";
 import { checkImageFormat, getLocale } from "@/utils/helpers";
@@ -141,7 +141,8 @@ export async function generateMetadata({
   const { title: brandTitle } = await getBrandTexts(
     locale,
     `Coal.Brands.${params.brand}`,
-    brand.name
+    brand.name,
+    await listingTypeTitle(locale, "Coal", params.type)
   );
   const { title, description } = await listPageText(locale, searchParams, {
     title: brandTitle,

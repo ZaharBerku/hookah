@@ -126,12 +126,24 @@ const routeFor = (pathname) =>
   matchers.find(([, regex]) => regex.test(pathname))?.[0];
 
 test("the registry keeps every section's landings on unique, product-free slugs", () => {
-  assert.deepEqual(LANDING_SECTION_KEYS, ["hookah", "swipe", "bong"]);
+  assert.deepEqual(LANDING_SECTION_KEYS, [
+    "hookah",
+    "swipe",
+    "bong",
+    "pod",
+    "cartridge"
+  ]);
   assert.deepEqual(
     Object.fromEntries(
       LANDING_SECTION_KEYS.map((key) => [key, LANDING_SECTIONS[key].path])
     ),
-    { hookah: "hookah", swipe: "tobacco/swipe", bong: "bong/bonhy" }
+    {
+      hookah: "hookah",
+      swipe: "tobacco/swipe",
+      bong: "bong/bonhy",
+      pod: "pod/pod-systemy",
+      cartridge: "pod/kartrydzhi"
+    }
   );
   assert.deepEqual([...landingCities("swipe")], [...CITY_SLUGS]);
   assert.deepEqual([...landingCities("bong")], []);
@@ -246,7 +258,9 @@ test("each enabled city landing has one route folder wired to the shared module,
       .map((city) => `swipe/${city}`)
       .sort()
   );
-  for (const key of LANDING_SECTION_KEYS.filter((key) => key !== "hookah")) {
+  for (const key of LANDING_SECTION_KEYS.filter(
+    (key) => !["hookah", "pod", "cartridge"].includes(key)
+  )) {
     const dir = join(appDir, "[locale]", LANDING_SECTIONS[key].path);
     for (const city of CITY_SLUGS) {
       const file = join(dir, city, "page.tsx");

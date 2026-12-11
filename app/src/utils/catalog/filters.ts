@@ -21,8 +21,8 @@ export interface InitialProductList {
 // `field` is the dotted product path the landing fixes; its condition replaces any URL one.
 export interface LandingFilter {
   field: string;
-  operator: "eq" | "containsi" | "lte";
-  value: string | number | boolean;
+  operator: "eq" | "containsi" | "lte" | "in";
+  value: string | number | boolean | readonly string[];
 }
 
 interface ListFiltersInput {

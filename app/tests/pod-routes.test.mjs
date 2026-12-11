@@ -227,7 +227,20 @@ for (const locale of LOCALES) {
     assert.equal(props.category, "pod");
     assert.equal(props.type, undefined);
 
-    assert.deepEqual(find(tree, SectionText).props.sections, Pod.Main.sections);
+    const cities = ["kyiv", "kharkiv", "odesa", "dnipro", "lviv"]
+      .map(
+        (city) =>
+          `[${Pod.Types["pod-systemy"].Landings[city].of}](/${locale}/pod/pod-systemy/${city})`
+      )
+      .join(", ")
+      .replace(/, (?=[^,]*$)/, ` ${messages[locale].CityLandings.and} `);
+    assert.deepEqual(
+      find(tree, SectionText).props.sections,
+      Pod.Main.sections.map(({ title, paragraphs }) => ({
+        title,
+        paragraphs: paragraphs.map((text) => text.replace("{citiesOf}", cities))
+      }))
+    );
     assert.equal(find(tree, SectionFAQ).props.nameTranslations, "Pod.Main");
   });
 

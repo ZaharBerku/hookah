@@ -33,9 +33,8 @@ const LANDINGS = POD_TYPES.flatMap((type) =>
     path: `pod/${type}/${slug}`
   }))
 );
-const CITY_PATHS = POD_CITIES.map((city) => `pod/pod-systemy/${city}`);
-// Pages that render noindex at launch: cities until they get city-specific content, 0,6 Ohm until a product exists.
-const LAUNCH_NOINDEX = ["pod/kartrydzhi/0-6-om", ...CITY_PATHS];
+// Pages that render noindex at launch: 0,6 Ohm until a product exists.
+const LAUNCH_NOINDEX = ["pod/kartrydzhi/0-6-om"];
 const MIN_SECTION_LINKS = 5;
 const CITY_FORM_KEYS = [
   "name",
@@ -408,6 +407,85 @@ for (const locale of LOCALES) {
     }
   });
 
+  test(`${locale} every pod city page has its own sections, FAQ and metadata`, () => {
+    const own = (city) => landingNode(m, "pod-systemy", city);
+    for (const city of POD_CITIES) {
+      const node = own(city);
+      assert.ok(Array.isArray(node.sections) && node.sections.length, city);
+      assert.ok(
+        node.faq.length >= 3 && node.faq.length <= 5,
+        `${city} FAQ size ${node.faq.length}`
+      );
+      const texts = strings({
+        Metadata: node.Metadata,
+        sections: node.sections,
+        faq: node.faq
+      }).map(([, text]) => text);
+      assert.ok(
+        texts.some((text) => CITY_NAMES[locale][city].test(text)),
+        `${city} never names its city`
+      );
+    }
+    for (const read of [
+      (node) => node.Metadata.title,
+      (node) => node.Metadata.description,
+      (node) => JSON.stringify(node.sections),
+      (node) => node.sections[0].title
+    ]) {
+      const values = POD_CITIES.map((city) => read(own(city)));
+      assert.equal(new Set(values).size, values.length);
+    }
+    const questions = POD_CITIES.flatMap((city) =>
+      own(city).faq.map(({ title }) =>
+        title.replace(CITY_NAMES[locale][city], "")
+      )
+    );
+    assert.equal(new Set(questions).size, questions.length, "FAQ questions");
+  });
+
+  test(`${locale} pod city sections run 80–250 words with live, not dense links`, () => {
+    for (const city of POD_CITIES) {
+      const texts = landingNode(m, "pod-systemy", city).sections.flatMap(
+        ({ title, paragraphs }) => [title, ...paragraphs]
+      );
+      const words = wordCount(texts);
+      assert.ok(words >= 80 && words <= 250, `${city}: ${words} words`);
+      const hrefs = texts.flatMap(links);
+      assert.ok(hrefs.length >= 3, `${city}: ${hrefs.length} links`);
+      assert.ok(hrefs.length <= (words / 100) * 5, `${city}: ${hrefs.length}`);
+      assert.equal(new Set(hrefs).size, hrefs.length, `${city} repeats a link`);
+      for (const href of hrefs)
+        assertLiveLink(m, locale, city, href, `pod/pod-systemy/${city}`);
+    }
+  });
+
+  test(`${locale} pod city texts use only numbers the store's texts already state`, () => {
+    const known = new Set(
+      [
+        ...strings(m.Hookah.CityPage),
+        ...strings(m.Pod.Main),
+        ...strings(m.Pod.Types),
+        ...strings(m.Pod.CityPage)
+      ].flatMap(([, text]) => numbers(text))
+    );
+    for (const city of POD_CITIES) {
+      const { Metadata, sections, faq } = landingNode(m, "pod-systemy", city);
+      for (const [path, text] of strings({ Metadata, sections, faq }, city))
+        for (const value of numbers(text))
+          assert.ok(known.has(value), `${path}: ${value}`);
+    }
+  });
+
+  test(`${locale} the pod city links block names the other cities and the hookah page of the city`, () => {
+    const block = m.Pod.CityPage.links;
+    assert.ok(block.title.trim());
+    assert.equal(
+      block.paragraphs.filter((text) => text.includes("{citiesOf}")).length,
+      1
+    );
+    assert.deepEqual(links(block.sister), [`/${locale}/hookah/{slug}`]);
+  });
+
   test(`${locale} pod landing and city texts follow the wording rules`, () => {
     const all = newTexts(m);
     assert.ok(all.length >= LANDINGS.length * 6, `${all.length} texts`);
@@ -485,7 +563,7 @@ for (const locale of LOCALES) {
   });
 }
 
-test("pod landing routes are live only with their texts, city pages stay noindex", () => {
+test("pod landing and city routes are live only with their texts", () => {
   const paths = LANDINGS.map(({ path }) => path);
   for (const path of paths)
     assert.equal(isLiveRoute(messages.uk, `/uk/${path}`), true, path);
@@ -500,13 +578,13 @@ test("pod landing routes are live only with their texts, city pages stay noindex
     cities.map(({ slug }) => slug),
     [...POD_CITIES]
   );
+  const withoutCities = structuredClone(messages.uk);
+  delete withoutCities.Pod.CityPage;
   for (const landing of cities) {
-    assert.equal(landing.indexable, false, landing.slug);
-    assert.equal(
-      isLiveRoute(messages.uk, `/uk/pod/pod-systemy/${landing.slug}`),
-      false,
-      landing.slug
-    );
+    assert.equal(landing.indexable, true, landing.slug);
+    const href = `/uk/pod/pod-systemy/${landing.slug}`;
+    assert.equal(isLiveRoute(messages.uk, href), true, landing.slug);
+    assert.equal(isLiveRoute(withoutCities, href), false, landing.slug);
   }
   assert.equal(isLiveRoute(messages.uk, "/uk/pod/pod-systemy/lutsk"), false);
   assert.equal(isLiveRoute(messages.uk, "/uk/pod/kartrydzhi/kyiv"), false);

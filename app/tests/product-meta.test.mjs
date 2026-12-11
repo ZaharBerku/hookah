@@ -284,3 +284,18 @@ test("details end on a sentence or a whole word, never on a short scrap", () => 
     "Коротко про колбу."
   );
 });
+
+test("details stop before a later sentence that starts with the name again", () => {
+  const description = buildProductDescription(
+    uk,
+    product({
+      numberOf: 0,
+      descriptionMarkdown:
+        "Колба для кальяну від Craft. Матеріал — скло. Колба для кальяну Craft Black шукайте в каталозі."
+    })
+  );
+  assert.ok(
+    description.endsWith("Колба для кальяну від Craft. Матеріал — скло."),
+    description
+  );
+});

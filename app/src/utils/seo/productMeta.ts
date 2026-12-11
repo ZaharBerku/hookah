@@ -99,13 +99,23 @@ const withoutLeadingName = (summary: string, names: string[]) => {
   return summary;
 };
 
+const beforeNamedSentence = (details: string, name: string) => {
+  const at = details
+    .toLocaleLowerCase()
+    .indexOf(`. ${name.toLocaleLowerCase()}`);
+  return at < 0 ? details : details.slice(0, at + 1);
+};
+
 const productDetails = (product: ProductSeoInput, name: string) => {
   const summary =
     markdownSummary(product.descriptionMarkdown, SUMMARY_LIMIT) ||
     plainTextSummary(product.descriptions, SUMMARY_LIMIT);
-  return summary
-    ? withoutLeadingName(summary.replace(/…$/, ""), [product.name.trim(), name])
-    : "";
+  if (!summary) return "";
+  const details = withoutLeadingName(summary.replace(/…$/, ""), [
+    product.name.trim(),
+    name
+  ]);
+  return beforeNamedSentence(details, name);
 };
 
 const isDangling = (token: string, dangling: Set<string>) => {

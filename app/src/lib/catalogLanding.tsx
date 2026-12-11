@@ -34,6 +34,7 @@ import {
   landingPath,
   landingSectionText
 } from "@/utils/catalog/catalogLandings";
+import { NO_PROMO_CATEGORIES } from "@/utils/catalog/categories";
 import { encodeFilterPage } from "@/utils/catalog/filterPageKey";
 import {
   type CandidateProduct,
@@ -211,7 +212,8 @@ async function listingContent(
     <Head
       key="item-list"
       structuredData={
-        landing.indexable
+        landing.indexable &&
+        !(NO_PROMO_CATEGORIES as readonly string[]).includes(category)
           ? productItemListJsonLd(locale, initialList)
           : undefined
       }

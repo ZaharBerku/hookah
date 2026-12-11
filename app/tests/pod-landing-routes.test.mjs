@@ -116,8 +116,8 @@ test("each pod landing has one folder wired to the shared module, with a cached 
 const NOT_FOUND = new Error("NEXT_NOT_FOUND");
 const stub = () => null;
 
-const connection = (total) => ({
-  data: [],
+const connection = (total, data = []) => ({
+  data,
   meta: {
     pagination: {
       page: 1,
@@ -132,7 +132,7 @@ const operationOf = ({ query }) =>
   query.definitions.find(({ kind }) => kind === "OperationDefinition").name
     .value;
 
-const strapi = (total) => (request) => {
+const strapi = (total, listed) => (request) => {
   const selection = () => ({
     ...(request.variables.picked ? { picked: { data: [] } } : {}),
     ...(request.variables.fill ? { fill: { data: [] } } : {})
@@ -146,10 +146,10 @@ const strapi = (total) => (request) => {
     GetLandingFill: selection,
     GetLandingSelection: selection,
     GetProductsRange: () => ({
-      products: connection(total),
+      products: connection(total, listed),
       counted: connection(0)
     }),
-    GetProductsQuery: () => ({ products: connection(total) }),
+    GetProductsQuery: () => ({ products: connection(total, listed) }),
     GetFilterQuery: () => ({
       filters: { data: [{ attributes: { filter: [] } }] },
       brands: { data: [] }
@@ -160,10 +160,12 @@ const strapi = (total) => (request) => {
   return { data: answer() };
 };
 
-const loadLanding = (total) => {
-  const answer = strapi(total);
+const Head = () => null;
+
+const loadLanding = (total, listed) => {
+  const answer = strapi(total, listed);
   return createLoader({
-    "@/componets/molecules/Head": { Head: stub },
+    "@/componets/molecules/Head": { Head },
     "@/componets/molecules/Breadcrumb": { Breadcrumb: stub },
     "@/componets/organisms/LandingSelection": { LandingSelection: stub },
     "@/componets/organisms/SectionFAQ": { SectionFAQ: stub },
@@ -222,6 +224,42 @@ for (const locale of LOCALES) {
     assert.equal(
       metadata.alternates.canonical,
       `${BASE}/${locale}/pod/pod-systemy/do-500-hrn`
+    );
+  });
+
+  test(`a pod landing has no ItemList while a hookah landing has one in ${locale}`, async (t) => {
+    withBase(t);
+    const relation = (attributes) => ({ data: { attributes } });
+    const listed = (category, name) => [
+      {
+        id: "1",
+        attributes: {
+          name,
+          compositeId: `1-${category}`,
+          price: 1000,
+          discount: 0,
+          numberOf: 3,
+          category: relation({ name: category }),
+          type: relation({ slugType: "pod-systemy" }),
+          brand: relation({ name: "Brand", slug: "brand" }),
+          previewImage: relation({ url: "https://cdn.example/item.webp" })
+        }
+      }
+    ];
+    const itemList = async (section, slug, category) => {
+      const tree = await loadLanding(1, listed(category, slug))
+        .catalogLandingRoute(section, slug)
+        .Page(request(locale));
+      const heads = [tree.props.children]
+        .flat(Infinity)
+        .filter((node) => node?.type === Head);
+      return heads.find(({ key }) => key === "item-list")?.props.structuredData;
+    };
+    assert.equal(await itemList("pod", "do-500-hrn", "pod"), undefined);
+    assert.equal(await itemList("cartridge", "0-6-om", "pod"), undefined);
+    assert.equal(
+      (await itemList("hookah", "kalyany-do-1500-hrn", "hookah"))?.["@type"],
+      "ItemList"
     );
   });
 

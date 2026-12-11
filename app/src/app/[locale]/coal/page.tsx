@@ -29,6 +29,7 @@ import { faqPlainText } from "@/utils/faqText";
 import { getLocale } from "@/utils/helpers";
 import { buildAlternates } from "@/utils/seo/alternates";
 import { getBreadcrumbProps } from "@/utils/seo/breadcrumbs";
+import { productItemListJsonLd } from "@/utils/seo/itemListJsonLd";
 import { SITE_NAME, SITE_OPEN_GRAPH_IMAGES } from "@/utils/seo/openGraph";
 import { Category } from "@/utils/types";
 
@@ -120,6 +121,7 @@ export default async function Coal({
       <Breadcrumb
         {...await getBreadcrumbProps(getLocale(params), [{ slug: "coal" }])}
       />
+      <Head structuredData={productItemListJsonLd(locale, initialList)} />
       <ProductsPage
         initialList={initialList}
         loading={loading}

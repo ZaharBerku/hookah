@@ -23,6 +23,7 @@ import { getLocale } from "@/utils/helpers";
 import { replaceS3WithCDN } from "@/utils/helpers/replaceS3WithCDN";
 import { buildAlternates } from "@/utils/seo/alternates";
 import { getBreadcrumbProps } from "@/utils/seo/breadcrumbs";
+import { productItemListJsonLd } from "@/utils/seo/itemListJsonLd";
 import { SITE_NAME } from "@/utils/seo/openGraph";
 import { Category } from "@/utils/types";
 
@@ -146,6 +147,13 @@ export default async function Brand({
           { slug: "hookah" },
           { slug: params.brand, name: brandName }
         ])}
+      />
+      <Head
+        structuredData={
+          isUnbranded(params.brand)
+            ? undefined
+            : productItemListJsonLd(locale, initialList)
+        }
       />
       <BrandPage
         initialList={initialList}

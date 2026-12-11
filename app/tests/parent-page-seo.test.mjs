@@ -21,17 +21,19 @@ const messages = Object.fromEntries(
 
 const H1 = {
   uk: {
-    hookah: "Купити кальян для дому з доставкою по Україні",
-    tobacco: "Купити тютюн для кальяну: безтютюнові суміші",
+    hookah: "Купити кальян у Києві та Україні",
+    tobacco: "Безнікотинові суміші для кальяну (заправки)",
     swipe: "Купити суміші Swipe (Свайп)"
   },
   ru: {
-    hookah: "Купить кальян для дома с доставкой по Украине",
-    tobacco: "Купить табак для кальяна: бестабачные смеси",
+    hookah: "Купить кальян в Киеве и Украине",
+    tobacco: "Безникотиновые смеси для кальяна (заправки)",
     swipe: "Купить смеси Swipe (Свайп)"
   }
 };
 const NOVA_POSHTA = { uk: "Новою поштою", ru: "Новой почтой" };
+const KYIV = { uk: "у Києві та Україні", ru: "в Киеве и Украине" };
+const KYIV_AFTER_VOWEL = { uk: "в Києві та Україні", ru: "в Киеве и Украине" };
 const BUYING = /купи|купу|покупа/gi;
 const SUFFIX = " | Hookah Store";
 
@@ -61,8 +63,9 @@ const priceAnswer = (price) => async () => ({
   }
 });
 
-const loadPage = (path, price = 100) =>
+const loadPage = (path, price = 100, extraStubs = {}, calls = []) =>
   createLoader({
+    ...extraStubs,
     "@/componets/molecules/Head": { Head },
     "@/componets/molecules/Breadcrumb": { Breadcrumb },
     "@/componets/organisms/SectionFAQ": { SectionFAQ },
@@ -77,7 +80,10 @@ const loadPage = (path, price = 100) =>
       getInitialProductList: async () => null
     },
     "@/lib/server": {
-      cachedQuery: priceAnswer(price),
+      cachedQuery: async (options) => {
+        calls.push(options);
+        return priceAnswer(price)();
+      },
       getCachedQuery: async () => ({
         loading: false,
         data: {
@@ -114,23 +120,40 @@ for (const locale of LOCALES) {
         searchParams: {}
       });
       assert.equal(heading, H1[locale][key], key);
-      assert.ok(title.endsWith(SUFFIX), title);
-      assert.notEqual(title.slice(0, -SUFFIX.length), heading, key);
+      if (key === "swipe") assert.ok(title.endsWith(SUFFIX), title);
+      else assert.ok(title.length <= 65, `${key}: ${title}`);
+      assert.notEqual(title.replace(SUFFIX, ""), heading, key);
       assert.ok(description.length >= 120, `${key}: ${description}`);
       assert.ok(description.length <= 160, `${key}: ${description}`);
       assert.ok(description.includes(NOVA_POSHTA[locale]), key);
-      for (const text of [heading, title, description]) {
+      // The mixes heading names what is sold instead of a buying query.
+      assert.equal(buyingWords(heading), key === "tobacco" ? 0 : 1, heading);
+      for (const text of [title, description]) {
         assert.equal(buyingWords(text), 1, `${key}: ${text}`);
       }
       seen[key] = { heading, title, description };
     }
     assert.equal(
       seen.hookah.title,
-      `${{ uk: "Купити кальян в Україні — ціни від 599 грн, доставка", ru: "Купить кальян в Украине — цены от 599 грн, доставка" }[locale]}${SUFFIX}`
+      {
+        uk: "Кальяни — купити кальян у Києві та Україні, від 599 грн",
+        ru: "Кальяны — купить кальян в Киеве и Украине, от 599 грн"
+      }[locale]
     );
+    assert.ok(seen.hookah.heading.endsWith(KYIV[locale]));
     assert.match(seen.hookah.description, / 599 до 59900 грн /);
     assert.ok(seen.tobacco.title.length <= 62, seen.tobacco.title);
     assert.match(seen.tobacco.title, /120 грн/);
+    assert.ok(
+      seen.tobacco.title.startsWith(
+        { uk: "Тютюн для кальяну", ru: "Табак для кальяна" }[locale]
+      ),
+      seen.tobacco.title
+    );
+    assert.match(
+      `${seen.tobacco.title} ${seen.tobacco.description}`,
+      /безтютюнов|бестабачн/
+    );
     assert.match(
       `${seen.tobacco.title} ${seen.tobacco.description}`,
       /18\+|18 (років|лет)/
@@ -157,6 +180,109 @@ for (const locale of LOCALES) {
     assert.equal(
       description,
       messages[locale].Tobacco.Brands.description.replace("{name}", "Swipe")
+    );
+  });
+}
+
+const typePageStubs = {
+  "@/lib/listingFilter": {
+    listingFilterMissing: async () => false,
+    listingFilterPage: async ({ page }) => page
+  },
+  "@/lib/landingCityLinks": { listingCityMenu: async () => undefined },
+  "@/lib/subtypes": { subtypeChips: async () => [] }
+};
+
+const typeTitles = {
+  uk: {
+    coal: "Вугілля для кальяну — купити в Києві та Україні, від 45 грн",
+    bonhy: "Бонги — купити бонг у Києві та Україні, від 1450 грн",
+    chasha: "Чаші для кальяну — купити в Києві та Україні, від 250 грн"
+  },
+  ru: {
+    coal: "Уголь для кальяна — купить в Киеве и Украине, от 45 грн",
+    bonhy: "Бонги — купить бонг в Киеве и Украине, от 1450 грн",
+    chasha: "Чаши для кальяна — купить в Киеве и Украине, от 250 грн"
+  }
+};
+
+for (const locale of LOCALES) {
+  test(`coal, bong and bowl pages name Kyiv delivery and their own price in the title in ${locale}`, async () => {
+    const pages = {
+      coal: { path: "coal", price: 45, params: {} },
+      bonhy: { path: "bong/[type]", price: 1450, params: { type: "bonhy" } },
+      chasha: {
+        path: "accessory/[type]",
+        price: 250,
+        params: { type: "chasha" }
+      }
+    };
+    const texts = {};
+    for (const [key, { path, price, params }] of Object.entries(pages)) {
+      const calls = [];
+      const module = loadPage(path, price, typePageStubs, calls);
+      const { title, description } = await module.generateMetadata({
+        params: { locale, ...params },
+        searchParams: {}
+      });
+      assert.equal(title, typeTitles[locale][key]);
+      assert.ok(title.length <= 65, `${key}: ${title.length}`);
+      assert.ok(
+        title.includes(KYIV[locale]) ||
+          title.includes(KYIV_AFTER_VOWEL[locale]),
+        key
+      );
+      assert.equal(buyingWords(title), 1, title);
+      assert.ok(description.length >= 120, `${key}: ${description}`);
+      assert.ok(description.length <= 160, `${key}: ${description}`);
+      assert.ok(description.includes(NOVA_POSHTA[locale]), key);
+      const priceRead = calls.find(
+        ({ variables }) => variables?.filters?.price
+      );
+      assert.deepEqual(
+        priceRead.variables.filters.type,
+        params.type ? { slugType: { eq: params.type } } : undefined,
+        key
+      );
+      texts[key] = { title, description };
+    }
+    assert.match(texts.bonhy.description, /^Купи(ти|ть) бонг /);
+
+    const { Coal, Bong, Accessory } = messages[locale];
+    assert.equal(
+      Coal.title,
+      { uk: "Купити вугілля для кальяну", ru: "Купить уголь для кальяна" }[
+        locale
+      ]
+    );
+    assert.equal(
+      Bong.Types.bonhy.title,
+      { uk: "Купити бонг", ru: "Купить бонг" }[locale]
+    );
+    for (const heading of [Coal.title, Bong.Types.bonhy.title])
+      assert.equal(buyingWords(heading), 1, heading);
+  });
+
+  test(`bong and bowl type FAQs get a heading of their own in ${locale}`, async () => {
+    for (const [path, namespace, type] of [
+      ["bong/[type]", "Bong", "bonhy"],
+      ["accessory/[type]", "Accessory", "chasha"]
+    ]) {
+      const module = loadPage(path, 100, typePageStubs);
+      const tree = await module.default({
+        params: { locale, type },
+        searchParams: {}
+      });
+      const entry = messages[locale][namespace].Types[type];
+      const faqTitle = find(tree, SectionFAQ).props.title;
+      assert.equal(faqTitle, entry.faqTitle, type);
+      assert.notEqual(faqTitle, find(tree, ProductsPage).props.label, type);
+    }
+    assert.equal(
+      messages[locale].Accessory.Types.chasha.faqTitle,
+      { uk: "Як вибрати чашу для кальяну", ru: "Как выбрать чашу для кальяна" }[
+        locale
+      ]
     );
   });
 }

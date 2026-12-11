@@ -37,7 +37,12 @@ export const CITY_PAGES_EDITED_AT = new Date("2026-12-11T16:00:00.000Z");
 
 export interface LandingSection {
   path: string;
-  category: Category.HOOKAH | Category.TOBACCO | Category.BONG | Category.POD;
+  category:
+    | Category.HOOKAH
+    | Category.TOBACCO
+    | Category.BONG
+    | Category.COAL
+    | Category.POD;
   type?: string;
   brandSlug?: string;
   namespace: string;
@@ -59,12 +64,20 @@ const priceFilter = (max: number): LandingFilter => ({
   value: max
 });
 
+const hookahFilter = (
+  attribute: "height" | "connectionType" | "material",
+  value: string
+): LandingFilter => ({
+  field: `currentProduct.hookah.${attribute}`,
+  operator: attribute === "material" ? "containsi" : "eq",
+  value
+});
+
 export const LANDING_SECTIONS = {
   hookah: {
     path: "hookah",
     category: Category.HOOKAH,
     namespace: "Hookah.Landings",
-    cityLinks: "CityLandings.hookah.Links",
     cities: CITY_SLUGS,
     indexable: INDEXABLE_CITIES,
     extra: [
@@ -72,11 +85,28 @@ export const LANDING_SECTIONS = {
       { slug: "kalyany-do-3000-hrn", filter: priceFilter(3000) },
       {
         slug: "nerzhaviyucha-stal",
-        filter: {
-          field: "currentProduct.hookah.material",
-          operator: "containsi",
-          value: "stainless-steel"
-        }
+        filter: hookahFilter("material", "stainless-steel")
+      },
+      {
+        slug: "aliuminii",
+        filter: hookahFilter("material", "anodized-aluminum")
+      },
+      { slug: "derevo", filter: hookahFilter("material", "wood") },
+      { slug: "poliatsetal", filter: hookahFilter("material", "polyacetal") },
+      { slug: "plastyk", filter: hookahFilter("material", "plastic") },
+      { slug: "kalyany-do-30-sm", filter: hookahFilter("height", "to30") },
+      {
+        slug: "kalyany-30-55-sm",
+        filter: hookahFilter("height", "from30-to55")
+      },
+      { slug: "kalyany-vid-55-sm", filter: hookahFilter("height", "from55") },
+      {
+        slug: "kalyany-z-klik-zyednannyam",
+        filter: hookahFilter("connectionType", "click")
+      },
+      {
+        slug: "kalyany-pid-ushchilnyuvach",
+        filter: hookahFilter("connectionType", "seal")
       }
     ]
   },
@@ -98,7 +128,13 @@ export const LANDING_SECTIONS = {
     namespace: "CityLandings.bong.Cities",
     cityLinks: "CityLandings.bong.Links",
     adultsOnly: true,
-    cities: []
+    cities: ["kyiv"]
+  },
+  coal: {
+    path: "coal",
+    category: Category.COAL,
+    namespace: "CityLandings.coal.Cities",
+    cities: ["kyiv"]
   },
   pod: {
     path: "pod/pod-systemy",

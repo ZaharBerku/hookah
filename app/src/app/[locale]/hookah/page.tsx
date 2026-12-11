@@ -1,6 +1,5 @@
 import { Breadcrumb } from "@/componets/molecules/Breadcrumb";
 import { Head } from "@/componets/molecules/Head";
-import { CityMenu } from "@/componets/organisms/CityMenu";
 import { SectionArticles } from "@/componets/organisms/SectionArticles";
 import { SectionFAQ } from "@/componets/organisms/SectionFAQ";
 import {
@@ -12,7 +11,6 @@ import { GET_ALL_BRANDS_QUERY } from "@/query/brand";
 import { getTranslations } from "next-intl/server";
 
 import { categoryMetadataText } from "@/lib/categoryPrice";
-import { listingCityMenu } from "@/lib/landingCityLinks";
 import { listPageText } from "@/lib/listPageText";
 import {
   type ListSearchParams,
@@ -24,6 +22,7 @@ import { faqPlainText } from "@/utils/faqText";
 import { getLocale } from "@/utils/helpers";
 import { buildAlternates } from "@/utils/seo/alternates";
 import { getBreadcrumbProps } from "@/utils/seo/breadcrumbs";
+import { productItemListJsonLd } from "@/utils/seo/itemListJsonLd";
 import { SITE_NAME, SITE_OPEN_GRAPH_IMAGES } from "@/utils/seo/openGraph";
 import { Category } from "@/utils/types";
 
@@ -44,7 +43,7 @@ export default async function Hookah({
   const locale = getLocale(params);
   const tFAQ = await getTranslations({ locale, namespace: "Hookah.Main" });
 
-  const [{ data, loading }, initialList, cityMenu] = await Promise.all([
+  const [{ data, loading }, initialList] = await Promise.all([
     getCachedQuery({
       params,
       query: GET_ALL_BRANDS_QUERY,
@@ -56,8 +55,7 @@ export default async function Hookah({
       locale: params.locale,
       searchParams,
       category: Category.HOOKAH
-    }),
-    listingCityMenu(locale, { category: Category.HOOKAH })
+    })
   ]);
 
   const mainEntity = tFAQ
@@ -82,6 +80,7 @@ export default async function Hookah({
       <Breadcrumb
         {...await getBreadcrumbProps(getLocale(params), [{ slug: "hookah" }])}
       />
+      <Head structuredData={productItemListJsonLd(locale, initialList)} />
       <ProductsPage
         initialList={initialList}
         loading={loading}
@@ -91,16 +90,9 @@ export default async function Hookah({
       />
       <SectionArticles locale={locale} category={Category.HOOKAH} />
       <SectionText
-        sections={[
-          ...(tFAQ.raw("sections") as TextSection[]),
-          ...(cityMenu?.sections ?? [])
-        ]}
+        sections={tFAQ.raw("sections") as TextSection[]}
         locale={locale}
-      >
-        {cityMenu && (
-          <CityMenu summary={cityMenu.summary} links={cityMenu.links} />
-        )}
-      </SectionText>
+      />
       <SectionFAQ nameTranslations={"Hookah.Main"} params={params} />
     </>
   );

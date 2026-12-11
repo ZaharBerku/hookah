@@ -226,11 +226,15 @@ for (const locale of LOCALES) {
       const links = texts.flatMap((text) => hrefs(text, locale));
       const words = wordCount(texts);
       assert.equal(new Set(links).size, links.length, `${key} repeats a link`);
+      const textLinks = links.filter(
+        (href) =>
+          !CITY_SLUGS.some((slug) => href === `/${locale}/hookah/${slug}`)
+      );
       if (!city)
         assert.ok(
-          links.length >= Math.floor(words / 34) &&
-            links.length <= Math.ceil(words / 20),
-          `${key} has ${links.length} links for ${words} words`
+          textLinks.length >= Math.floor(words / 34) &&
+            textLinks.length <= Math.ceil(words / 20),
+          `${key} has ${textLinks.length} links for ${words} words`
         );
       for (const href of [
         ...links,
@@ -249,22 +253,19 @@ for (const locale of LOCALES) {
     }
   });
 
-  test(`hookah pages name delivery cities and link delivery in ${locale}`, () => {
-    const sentences = [];
+  test(`only the hookah hub lists delivery cities and every hookah page links delivery in ${locale}`, () => {
     for (const { key, entry } of pagesOf(locale)) {
       const all = [...sectionTexts(entry), ...faqTexts(entry)];
       const links = all.flatMap((text) => hrefs(text, locale));
       assert.ok(links.includes(`/${locale}/delivery-payment`), key);
       if (CITY_SLUGS.includes(key)) continue;
-      const sentence = all
+      const listing = all
         .flatMap((text) => plain(text).split(/(?<=\.)\s+/))
-        .find(
+        .filter(
           (part) => CITIES[locale].filter((city) => city.test(part)).length >= 4
         );
-      assert.ok(sentence, `${key} names no delivery cities`);
-      sentences.push(sentence);
+      assert.equal(listing.length, key === "Main" ? 1 : 0, key);
     }
-    assert.equal(new Set(sentences).size, sentences.length);
   });
 
   test(`the city landings are the registry landings without a filter in ${locale}`, () => {

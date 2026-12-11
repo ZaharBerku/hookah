@@ -38,7 +38,7 @@ const withBongCities = (code, options) =>
   runInThisContext(
     options.filename.endsWith(`${sep}catalogLandings.ts`)
       ? code.replace(
-          /(namespace: "CityLandings\.bong\.Cities",[\s\S]*?cities: )\[\]/,
+          /(namespace: "CityLandings\.bong\.Cities",[\s\S]*?cities: )\[[^\]]*\]/,
           "$1exports.CITY_SLUGS"
         )
       : code,
@@ -130,6 +130,7 @@ test("the registry keeps every section's landings on unique, product-free slugs"
     "hookah",
     "swipe",
     "bong",
+    "coal",
     "pod",
     "cartridge"
   ]);
@@ -141,12 +142,16 @@ test("the registry keeps every section's landings on unique, product-free slugs"
       hookah: "hookah",
       swipe: "tobacco/swipe",
       bong: "bong/bonhy",
+      coal: "coal",
       pod: "pod/pod-systemy",
       cartridge: "pod/kartrydzhi"
     }
   );
   assert.deepEqual([...landingCities("swipe")], [...CITY_SLUGS]);
-  assert.deepEqual([...landingCities("bong")], []);
+  for (const key of ["bong", "coal"]) {
+    assert.deepEqual([...landingCities(key)], ["kyiv"], key);
+    assert.deepEqual([...registry.indexableLandingCities(key)], ["kyiv"], key);
+  }
   assert.equal(new Set(CITY_SLUGS).size, 12);
   for (const key of ["hookah", "swipe"])
     assert.deepEqual([...registry.indexableLandingCities(key)], INDEXABLE);
@@ -192,14 +197,24 @@ test("a city page links the same city's pages of other sections only while they 
     loaded
       .sameCityLandings(loaded.catalogLandingOf(section, slug))
       .map(({ section: other }) => other);
-  assert.deepEqual(sameCity(registry, "hookah", "kyiv"), ["swipe", "pod"]);
+  assert.deepEqual(sameCity(registry, "hookah", "kyiv"), [
+    "swipe",
+    "bong",
+    "coal",
+    "pod"
+  ]);
   assert.deepEqual(sameCity(registry, "swipe", "rivne"), []);
   assert.deepEqual(sameCity(registry, "pod", "lviv"), ["hookah", "swipe"]);
   const closed = createLoader(
     {},
     withSwipeIndexable(["kyiv"])
   )(resolve(src, LANDINGS_MODULE));
-  assert.deepEqual(sameCity(closed, "hookah", "kyiv"), ["swipe", "pod"]);
+  assert.deepEqual(sameCity(closed, "hookah", "kyiv"), [
+    "swipe",
+    "bong",
+    "coal",
+    "pod"
+  ]);
   assert.deepEqual(sameCity(closed, "hookah", "odesa"), ["pod"]);
   assert.deepEqual(sameCity(closed, "hookah", "rivne"), []);
 });
@@ -233,6 +248,17 @@ test("a city URL reaches its landing route and a product URL beside it still rea
     );
     assert.equal(routeFor(`/${locale}/tobacco`), "/[locale]/tobacco");
     assert.equal(routeFor(`/${locale}/hookah/kyiv`), "/[locale]/hookah/kyiv");
+    for (const [path, route] of [
+      ["/bong/bonhy/kyiv", "/[locale]/bong/bonhy/kyiv"],
+      ["/bong/bonhy", "/[locale]/bong/[type]"],
+      ["/bong/bonhy/sklyani", "/[locale]/bong/[type]/sklyani"],
+      ["/bong/bonhy/mistiq", "/[locale]/bong/[type]/[brand]"],
+      ["/bong/trubky/kyiv", "/[locale]/bong/[type]/[brand]"],
+      ["/coal/kyiv", "/[locale]/coal/kyiv"],
+      ["/coal/kokosove", "/[locale]/coal/[type]"],
+      ["/coal/kokosove/yahya", "/[locale]/coal/[type]/[brand]"]
+    ])
+      assert.equal(routeFor(`/${locale}${path}`), route, path);
   }
 });
 
@@ -247,8 +273,9 @@ test("each enabled city landing has one route folder wired to the shared module,
   assert.deepEqual(
     wired.sort(),
     [
-      ...landingCities("swipe").map((city) => `swipe/${city}`),
-      ...landingCities("pod").map((city) => `pod/${city}`),
+      ...LANDING_SECTION_KEYS.filter((key) => key !== "hookah").flatMap((key) =>
+        landingCities(key).map((city) => `${key}/${city}`)
+      ),
       ...["pod", "cartridge"].flatMap((key) =>
         LANDING_SECTIONS[key].extra.map(({ slug }) => `${key}/${slug}`)
       )
@@ -487,6 +514,7 @@ for (const locale of LOCALES) {
       assert.deepEqual(order, [
         Head,
         Breadcrumb,
+        Head,
         BrandPage,
         CityDelivery,
         SectionText,
@@ -642,16 +670,19 @@ for (const locale of LOCALES) {
       ...messagesWithTexts,
       [locale]: { ...messages, CityLandings: {} }
     };
-    for (const [section, options] of [
-      ["swipe", { messages: withoutTexts }],
-      ["bong", {}],
-      ["bong", { messages: withoutTexts, bongCities: true }]
+    for (const [section, slug, options] of [
+      ["swipe", "kyiv", { messages: withoutTexts }],
+      ["bong", "odesa", {}],
+      ["bong", "kyiv", { messages: withoutTexts }],
+      ["bong", "odesa", { messages: withoutTexts, bongCities: true }],
+      ["coal", "odesa", {}],
+      ["coal", "kyiv", { messages: withoutTexts }]
     ]) {
       const { catalogLandingRoute } = loadLanding({
         ...options,
         answer: strapi({ total: 5 })
       });
-      const route = catalogLandingRoute(section, "kyiv");
+      const route = catalogLandingRoute(section, slug);
       await assert.rejects(route.Page(request(locale)), isNotFound, section);
       await assert.rejects(
         route.generateMetadata(request(locale)),
@@ -935,4 +966,184 @@ test("the sitemap skips landing totals when no product sits under a landing sect
   const urls = (await sitemap()).map(({ url }) => url);
   assert.equal(totalsRequested, false);
   assert.ok(urls.includes(`${BASE}/uk/tobacco/darkside/3-darkside-mint`));
+});
+
+const KYIV_LISTINGS = [
+  {
+    section: "bong",
+    path: "bong/bonhy/kyiv",
+    category: "bong",
+    type: "bonhy",
+    filterPage: "bong:bonhy",
+    crumbs: ["bong", "bong/bonhy"]
+  },
+  {
+    section: "coal",
+    path: "coal/kyiv",
+    category: "coal",
+    type: undefined,
+    filterPage: "coal",
+    crumbs: ["coal"]
+  }
+];
+
+for (const locale of LOCALES) {
+  test(`the Kyiv bong and coal pages list their whole section under their own texts in ${locale}`, async (t) => {
+    withBase(t);
+    for (const {
+      section,
+      path,
+      category,
+      type,
+      filterPage,
+      crumbs
+    } of KYIV_LISTINGS) {
+      const texts = realMessages[locale].CityLandings[section].Cities.kyiv;
+      const calls = [];
+      const route = loadLanding({
+        messages: realMessages,
+        answer: strapi({ total: 5 }),
+        calls
+      }).catalogLandingRoute(section, "kyiv");
+      const metadata = await route.generateMetadata(request(locale));
+      assert.equal(metadata.title, texts.Metadata.title, path);
+      assert.equal(metadata.description, texts.Metadata.description, path);
+      assert.equal(metadata.robots, undefined, path);
+      assert.deepEqual(metadata.alternates, alternates(locale, path));
+
+      const tree = await route.Page(request(locale));
+      const { props } = find(tree, ProductsPage);
+      assert.equal(props.label, texts.title, path);
+      assert.equal(props.category, category, path);
+      assert.equal(props.type, type, path);
+      assert.equal(props.landing, undefined, path);
+      assert.equal(props.defaultPageFilter, filterPage, path);
+      const heads = [tree.props.children]
+        .flat(Infinity)
+        .filter((element) => element?.type === Head);
+      assert.equal(heads[0].props.structuredData["@type"], "FAQPage", path);
+      assert.equal(
+        heads[0].props.structuredData.mainEntity.length,
+        texts.faq.length
+      );
+      assert.ok(
+        heads.some(({ key }) => key === "item-list"),
+        `${path} renders the ItemList slot`
+      );
+      assert.deepEqual(find(tree, SectionText).props.sections, texts.sections);
+      const delivery = find(tree, CityDelivery).props;
+      assert.equal(delivery.block.items.length >= 5, true, path);
+      assert.deepEqual(
+        delivery.paragraphs,
+        texts.delivery.flatMap(({ paragraphs }) => paragraphs)
+      );
+      const crumbItems = breadcrumbJsonLd(
+        find(tree, Breadcrumb).props
+      ).itemListElement;
+      assert.deepEqual(
+        crumbItems.map(({ item }) => item),
+        [
+          `${BASE}/${locale}`,
+          ...crumbs.map((crumb) => `${BASE}/${locale}/${crumb}`),
+          `${BASE}/${locale}/${path}`
+        ]
+      );
+      assert.equal(crumbItems.at(-1).name, texts.name);
+      assert.ok(listFilters(calls).length > 0, path);
+      for (const filters of listFilters(calls)) {
+        assert.deepEqual(filters.category, { name: { eq: category } });
+        assert.deepEqual(filters.type, { slugType: { eq: type } });
+      }
+
+      const empty = await loadLanding({ messages: realMessages })
+        .catalogLandingRoute(section, "kyiv")
+        .generateMetadata(request(locale));
+      assert.deepEqual(empty.robots, { index: false, follow: true }, path);
+
+      const later = await loadLanding({
+        messages: realMessages,
+        answer: strapi({ total: 60 })
+      })
+        .catalogLandingRoute(section, "kyiv")
+        .generateMetadata(request(locale, { page: "2" }));
+      assert.deepEqual(later.robots, { index: false, follow: true }, path);
+      assert.deepEqual(later.alternates, alternates(locale, path, "?page=2"));
+    }
+  });
+}
+
+test("clean Kyiv bong and coal URLs are served from their static copy", async () => {
+  const { AsyncLocalStorage } = await import("node:async_hooks");
+  globalThis.AsyncLocalStorage ??= AsyncLocalStorage;
+  const { NextRequest } = appRequire("next/server");
+  const originalFetch = globalThis.fetch;
+  globalThis.fetch = async () => Response.json({ path: null });
+  try {
+    const middleware = createLoader({})(join(src, "middleware.ts")).default;
+    for (const locale of LOCALES) {
+      for (const { path } of KYIV_LISTINGS) {
+        const response = await middleware(
+          new NextRequest(`https://store.example/${locale}/${path}`)
+        );
+        assert.equal(
+          response.headers.get("x-middleware-rewrite"),
+          `https://store.example/${locale}/cached-listing/${path}`
+        );
+        const copy = join(
+          appDir,
+          "[locale]",
+          "cached-listing",
+          path,
+          "page.tsx"
+        );
+        assert.match(
+          readFileSync(copy, "utf8"),
+          new RegExp(`from "@/app/\\[locale\\]/${path}/page";`)
+        );
+      }
+    }
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
+
+test("a city page that lists its whole section is never dated before the city texts", (t) => {
+  withBase(t);
+  const sitemapLandings = createLoader({})(
+    resolve(src, "app/sitemapCatalogLandings.ts")
+  ).default;
+  const edited = registry.CITY_PAGES_EDITED_AT;
+  const before = new Date(edited.getTime() - 86_400_000);
+  const after = new Date(edited.getTime() + 86_400_000);
+  const index = {
+    uk: new Map([
+      ["bong/bonhy", before],
+      ["coal", after]
+    ]),
+    ru: new Map()
+  };
+  const totals = {
+    "bong/bonhy/kyiv": 3,
+    "coal/kyiv": 2
+  };
+  const entries = sitemapLandings(index, {
+    uk: totals,
+    ru: { ...totals, "coal/kyiv": 0 }
+  }).filter(({ url }) => /\/(bong\/bonhy|coal)\/kyiv$/.test(url));
+  assert.deepEqual(
+    entries.map(({ url, lastModified }) => [url, lastModified.toISOString()]),
+    [
+      [`${BASE}/uk/bong/bonhy/kyiv`, edited.toISOString()],
+      [`${BASE}/ru/bong/bonhy/kyiv`, edited.toISOString()],
+      [`${BASE}/uk/coal/kyiv`, after.toISOString()]
+    ]
+  );
+  const facet = sitemapLandings(
+    { uk: new Map([["hookah", before]]), ru: new Map() },
+    {
+      uk: { "hookah/kalyany-do-1500-hrn": 4 },
+      ru: {}
+    }
+  ).find(({ url }) => url.endsWith("/uk/hookah/kalyany-do-1500-hrn"));
+  assert.equal(facet.lastModified, before);
 });

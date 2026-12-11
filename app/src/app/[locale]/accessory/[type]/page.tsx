@@ -1,10 +1,13 @@
 import { Breadcrumb } from "@/componets/molecules/Breadcrumb";
+import { Head } from "@/componets/molecules/Head";
 import { SectionFAQ } from "@/componets/organisms/SectionFAQ";
+import { SectionText } from "@/componets/organisms/SectionText";
 import { ProductsPage } from "@/componets/pages/ProductsPage";
 import { GET_BRANDS_BY_TYPE_SLUG_QUERY } from "@/query/brand";
 import { GET_TYPES_BY_SLUG_QUERY } from "@/query/type";
 import { getTranslations } from "next-intl/server";
 
+import { categoryMetadataText } from "@/lib/categoryPrice";
 import { listPageText } from "@/lib/listPageText";
 import { listingFilterPage } from "@/lib/listingFilter";
 import { getListingRobots } from "@/lib/listingRobots";
@@ -16,11 +19,15 @@ import {
 import { requireListingType } from "@/lib/requireListingType";
 import { cachedQuery, getCachedQuery } from "@/lib/server";
 import { subtypeChips } from "@/lib/subtypes";
+import { listingTypeSections } from "@/lib/typeTextSections";
 import { encodeFilterPage } from "@/utils/catalog/filterPageKey";
+import { hasTypePriceTitle, typeFaqTitle } from "@/utils/catalog/listingType";
 import { subtypesCoverType } from "@/utils/catalog/subtypes";
 import { checkImageFormat, getLocale } from "@/utils/helpers";
 import { buildAlternates } from "@/utils/seo/alternates";
 import { getBreadcrumbProps } from "@/utils/seo/breadcrumbs";
+import { faqPageJsonLd } from "@/utils/seo/faqJsonLd";
+import { productItemListJsonLd } from "@/utils/seo/itemListJsonLd";
 import { SITE_NAME } from "@/utils/seo/openGraph";
 import { Category } from "@/utils/types";
 
@@ -35,7 +42,7 @@ export default async function CoalType({
   searchParams: ListSearchParams;
 }) {
   const locale = getLocale(params);
-  await requireListingType(locale, "Accessory", params.type);
+  const entry = await requireListingType(locale, "Accessory", params.type);
   const t = await getTranslations({
     locale,
     namespace: `Accessory.Types.${params.type}`
@@ -44,7 +51,7 @@ export default async function CoalType({
   const subtypes = subtypesCoverType(params.type)
     ? await subtypeChips(locale, params.type)
     : [];
-  const [brands, initialList, filterPage] = await Promise.all([
+  const [brands, initialList, filterPage, sections] = await Promise.all([
     subtypes.length
       ? null
       : getCachedQuery({
@@ -67,7 +74,8 @@ export default async function CoalType({
       fallback: "/accessory/*",
       type: params.type,
       searchParams
-    })
+    }),
+    listingTypeSections(entry, Category.ACCESSORY, params.type)
   ]);
   const list = brands
     ? brands.data.brands.data
@@ -82,12 +90,14 @@ export default async function CoalType({
 
   return (
     <>
+      <Head structuredData={faqPageJsonLd(t.raw("faq")) ?? undefined} />
       <Breadcrumb
         {...await getBreadcrumbProps(getLocale(params), [
           { slug: "accessory" },
           { slug: params.type }
         ])}
       />
+      <Head structuredData={productItemListJsonLd(locale, initialList)} />
       <ProductsPage
         initialList={initialList}
         loading={brands?.loading ?? false}
@@ -97,8 +107,10 @@ export default async function CoalType({
         type={params.type}
         defaultPageFilter={encodeFilterPage(filterPage)}
       />
+      <SectionText sections={sections} locale={locale} />
       <SectionFAQ
         nameTranslations={`Accessory.Types.${params.type}`}
+        title={typeFaqTitle(entry)}
         params={params}
       />
     </>
@@ -113,23 +125,25 @@ export async function generateMetadata({
   searchParams: ListSearchParams;
 }) {
   const locale = getLocale(params);
-  await requireListingType(locale, "Accessory", params.type);
+  const entry = await requireListingType(locale, "Accessory", params.type);
   const t = await getTranslations({
     locale,
-    namespace: "Accessory.Types"
+    namespace: `Accessory.Types.${params.type}.Metadata`
   });
-  const { data } = await cachedQuery({
-    query: GET_TYPES_BY_SLUG_QUERY,
-    variables: {
-      slug: params.type
-    }
-  });
+  const [{ data }, text] = await Promise.all([
+    cachedQuery({
+      query: GET_TYPES_BY_SLUG_QUERY,
+      variables: {
+        slug: params.type
+      }
+    }),
+    hasTypePriceTitle(entry)
+      ? categoryMetadataText(Category.ACCESSORY, t, { type: params.type })
+      : { title: t("title"), description: t("description") }
+  ]);
   const image =
     data.types?.data?.at(0)?.attributes?.logo?.data?.attributes?.url;
-  const { title, description } = await listPageText(locale, searchParams, {
-    title: t(`${params.type}.Metadata.title`),
-    description: t(`${params.type}.Metadata.description`)
-  });
+  const { title, description } = await listPageText(locale, searchParams, text);
   return {
     title,
     description,

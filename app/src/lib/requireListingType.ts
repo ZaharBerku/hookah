@@ -10,7 +10,9 @@ export async function requireListingType(
   type: string
 ) {
   const messages = await getMessages({ locale });
-  if (!getListingTypeMessages(messages, category, type)) notFound();
+  const entry = getListingTypeMessages(messages, category, type);
+  if (!entry) notFound();
+  return entry;
 }
 
 export async function listingTypeTitle(

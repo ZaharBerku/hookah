@@ -263,7 +263,7 @@ for (const locale of LOCALES) {
     }
   });
 
-  test(`${locale} pod hub and type FAQs name cities in their own delivery answer`, () => {
+  test(`${locale} pod hub and type FAQs keep one delivery answer without a city list`, () => {
     const answers = pages(pod).map(({ key, faq }) => {
       assert.ok(Array.isArray(faq), `${key} FAQ`);
       const delivery = faq
@@ -271,7 +271,7 @@ for (const locale of LOCALES) {
         .filter((text) => links(text).includes(`/${locale}/delivery-payment`));
       assert.equal(delivery.length, 1, `${key} delivery answers`);
       const cities = CITIES[locale].filter((city) => city.test(delivery[0]));
-      assert.ok(cities.length >= 2, `${key} names ${cities.length} cities`);
+      assert.ok(cities.length <= 1, `${key} names ${cities.length} cities`);
       return delivery[0];
     });
     const wordings = answers.map((answer) => withoutCities(answer, locale));

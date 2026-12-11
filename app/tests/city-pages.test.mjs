@@ -38,6 +38,11 @@ const { parseFaqText } = load(resolve(src, "utils/faqText.ts"));
 
 const CITY_PAGES = CATALOG_LANDINGS.filter(({ city }) => city);
 const SECTIONS = [...new Set(CITY_PAGES.map(({ section }) => section))];
+// Sections whose city texts are written from the recorded facts; the Kyiv bong and coal texts have their own tests.
+const TEXT_SECTIONS = ["hookah", "swipe", "pod"];
+const TEXT_PAGES = CITY_PAGES.filter(({ section }) =>
+  TEXT_SECTIONS.includes(section)
+);
 
 // Every inflected form of every city name, so a city counts wherever it is named.
 const CITY_STEMS = {
@@ -368,7 +373,7 @@ test("only the five cities with search demand are indexable, and the section men
       `${landing.section}/${landing.slug}`
     );
   for (const locale of LOCALES)
-    for (const section of SECTIONS) {
+    for (const section of ["swipe", "pod"]) {
       const menu = landingCityMenu(messages[locale], locale, section);
       assert.deepEqual(
         menu.links.map(({ href }) => href),
@@ -382,6 +387,10 @@ test("only the five cities with search demand are indexable, and the section men
         .flatMap(({ paragraphs }) => paragraphs)
         .join(" ");
       const links = hrefs(hubText, locale);
+      assert.equal(
+        landingCityMenu(messages[locale], locale, "hookah"),
+        undefined
+      );
       assert.deepEqual(
         links,
         [
@@ -422,10 +431,10 @@ test("indexable city pages enter the sitemap in both locales once their section 
 });
 
 for (const locale of LOCALES) {
-  const pages = CITY_PAGES.map((landing) => pageOf(locale, landing));
+  const pages = TEXT_PAGES.map((landing) => pageOf(locale, landing));
 
   test(`${locale} city page metadata is unique and fits search snippets`, () => {
-    const parents = SECTIONS.map((section) => parentOf(locale, section));
+    const parents = TEXT_SECTIONS.map((section) => parentOf(locale, section));
     const titles = [
       ...pages.map(({ entry }) => entry.Metadata.title),
       ...parents.map(({ title }) => title)
@@ -527,7 +536,7 @@ for (const locale of LOCALES) {
         `${first} / ${second}: ${score.toFixed(2)}`
       );
     };
-    for (const section of SECTIONS) {
+    for (const section of TEXT_SECTIONS) {
       const own = pages.filter(({ landing }) => landing.section === section);
       for (const [first, second] of pairs(own))
         compare(
@@ -570,7 +579,7 @@ test("Ukrainian city texts put в or у before a city as the sounds around it as
     "gu"
   );
   let checked = 0;
-  for (const landing of CITY_PAGES) {
+  for (const landing of TEXT_PAGES) {
     const page = pageOf("uk", landing);
     const text = plain(ownTexts(page).join(" \n "));
     for (const [match, before, preposition, word] of text.matchAll(pattern)) {

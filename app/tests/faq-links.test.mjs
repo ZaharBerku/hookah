@@ -283,19 +283,21 @@ for (const locale of ["uk", "ru"]) {
     }
   });
 
-  test(`${locale} delivery and about texts name cities and cross-link`, () => {
+  test(`${locale} delivery and about texts name only Kyiv as the dispatch city and cross-link`, () => {
     const pages = Object.fromEntries(
       infoTexts(m).map(({ key, texts }) => [key, texts])
     );
-    const cities =
+    const otherCities =
       locale === "uk"
-        ? ["Києві", "Харкові", "Одесі", "Дніпрі", "Львові"]
-        : ["Киеве", "Харькове", "Одессе", "Днепре", "Львове"];
-    for (const key of ["Pages.Delivery", "Pages.About"]) {
-      const text = pages[key].join(" ");
-      for (const city of cities)
-        assert.ok(text.includes(city), `${key}: ${city}`);
-    }
+        ? /Харк|Одес|Дніпр|Льв|Запоріж|Вінниц|Полтав|Житомир/
+        : /Харьк|Одесс|Днепр|Львов|Запорож|Винниц|Полтав|Житомир/;
+    for (const key of ["Pages.Delivery", "Pages.About"])
+      assert.doesNotMatch(pages[key].join(" "), otherCities, key);
+    assert.ok(
+      pages["Pages.Delivery"]
+        .join(" ")
+        .includes(locale === "uk" ? "з Києва" : "из Киева")
+    );
     const about = pages["Pages.About"].flatMap((text) =>
       textLinks(text, locale)
     );

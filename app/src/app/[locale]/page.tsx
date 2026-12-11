@@ -47,8 +47,6 @@ export default async function HomePageSSG({
     pageTags: [LISTS_PAGE_TAG]
   });
   await confirmCatalogRender();
-  const tMain = await getTranslations({ locale, namespace: "Home.Main" });
-  const faq = tMain.raw("faq") as { title: string; subtitle: string }[];
   const tMeta = await getTranslations({ locale, namespace: "Metadata" });
 
   return (
@@ -58,7 +56,7 @@ export default async function HomePageSSG({
       ))}
       <h1 className="sr-only">{t("heading")}</h1>
       <HomePage loading={loading} data={data} />
-      <SectionFAQ nameTranslations={"Home.Main"} faq={faq} params={params} />
+      <SectionFAQ nameTranslations={"Home.Main"} params={params} />
     </>
   );
 }

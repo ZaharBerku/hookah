@@ -1,0 +1,281 @@
+import assert from "node:assert/strict";
+import { existsSync, readFileSync, readdirSync, statSync } from "node:fs";
+import { dirname, join, relative, resolve, sep } from "node:path";
+import { test } from "node:test";
+
+import { appRequire, createLoader, src } from "./support/load-tsx.mjs";
+
+const { createTranslator } = appRequire("next-intl");
+const { getSortedRoutes } = appRequire(
+  "next/dist/shared/lib/router/utils/sorted-routes"
+);
+const { getRouteRegex } = appRequire(
+  "next/dist/shared/lib/router/utils/route-regex"
+);
+
+const BASE = "https://hookahstore.com.ua";
+const LOCALES = ["uk", "ru"];
+const messages = Object.fromEntries(
+  LOCALES.map((locale) => [
+    locale,
+    JSON.parse(
+      readFileSync(new URL(`../messages/${locale}.json`, import.meta.url))
+    )
+  ])
+);
+const registry = createLoader({})(
+  resolve(src, "utils/catalog/catalogLandings.ts")
+);
+
+const TYPE_SLUGS = ["do-500-hrn", "z-ekranom", "z-knopkoiu"];
+const CARTRIDGE_SLUGS = ["dlia-elfx", "0-6-om", "0-8-om"];
+const CITIES = ["kyiv", "kharkiv", "odesa", "dnipro", "lviv"];
+
+const appDir = join(src, "app");
+const walk = (dir) =>
+  readdirSync(dir).flatMap((name) => {
+    const path = join(dir, name);
+    return statSync(path).isDirectory() ? walk(path) : [path];
+  });
+const matchers = getSortedRoutes(
+  walk(appDir)
+    .filter((path) => path.endsWith(`${sep}page.tsx`))
+    .map((path) => `/${relative(appDir, dirname(path)).split(sep).join("/")}`)
+    .filter((route) => route.startsWith("/[locale]/"))
+).map((route) => [route, getRouteRegex(route).re]);
+const routeFor = (pathname) =>
+  matchers.find(([, regex]) => regex.test(pathname))?.[0];
+
+test("pod landing and city URLs reach their own folders and nothing else does", () => {
+  for (const locale of LOCALES) {
+    for (const slug of [...TYPE_SLUGS, ...CITIES])
+      assert.equal(
+        routeFor(`/${locale}/pod/pod-systemy/${slug}`),
+        `/[locale]/pod/pod-systemy/${slug}`
+      );
+    for (const slug of CARTRIDGE_SLUGS)
+      assert.equal(
+        routeFor(`/${locale}/pod/kartrydzhi/${slug}`),
+        `/[locale]/pod/kartrydzhi/${slug}`
+      );
+    assert.equal(
+      routeFor(`/${locale}/pod/pod-systemy/elf-bar`),
+      "/[locale]/pod/[type]/[brand]"
+    );
+    assert.equal(
+      routeFor(`/${locale}/pod/kartrydzhi/kyiv`),
+      "/[locale]/pod/[type]/[brand]"
+    );
+    assert.equal(
+      routeFor(`/${locale}/pod/pod-systemy`),
+      "/[locale]/pod/[type]"
+    );
+  }
+});
+
+test("each pod landing has one folder wired to the shared module, with a cached mirror", () => {
+  const folders = {
+    "pod-systemy": ["pod", [...TYPE_SLUGS, ...CITIES]],
+    kartrydzhi: ["cartridge", CARTRIDGE_SLUGS]
+  };
+  for (const [type, [section, slugs]] of Object.entries(folders)) {
+    const dir = join(appDir, "[locale]", "pod", type);
+    const actual = readdirSync(dir)
+      .filter((name) => existsSync(join(dir, name, "page.tsx")))
+      .sort();
+    assert.deepEqual(actual, [...slugs].sort(), type);
+    for (const slug of slugs) {
+      const source = readFileSync(join(dir, slug, "page.tsx"), "utf8");
+      assert.match(
+        source,
+        new RegExp(`catalogLandingRoute\\("${section}", "${slug}"\\)`)
+      );
+      assert.match(source, /export const dynamic = "force-dynamic";/);
+      assert.match(source, /export const maxDuration = 45;/);
+      const mirror = readFileSync(
+        join(
+          appDir,
+          "[locale]",
+          "cached-listing",
+          "pod",
+          type,
+          slug,
+          "page.tsx"
+        ),
+        "utf8"
+      );
+      assert.ok(
+        mirror.includes(`@/app/[locale]/pod/${type}/${slug}/page`),
+        slug
+      );
+      assert.match(mirror, /export const dynamic = "force-static";/);
+    }
+  }
+});
+
+const NOT_FOUND = new Error("NEXT_NOT_FOUND");
+const stub = () => null;
+
+const connection = (total) => ({
+  data: [],
+  meta: {
+    pagination: {
+      page: 1,
+      pageSize: 24,
+      pageCount: Math.ceil(total / 24),
+      total
+    }
+  }
+});
+
+const operationOf = ({ query }) =>
+  query.definitions.find(({ kind }) => kind === "OperationDefinition").name
+    .value;
+
+const strapi = (total) => (request) => {
+  const selection = () => ({
+    ...(request.variables.picked ? { picked: { data: [] } } : {}),
+    ...(request.variables.fill ? { fill: { data: [] } } : {})
+  });
+  const answers = {
+    GetLandingCandidates: () => ({
+      primary: { data: [] },
+      secondary: { data: [] }
+    }),
+    GetLandingPicks: selection,
+    GetLandingFill: selection,
+    GetLandingSelection: selection,
+    GetProductsRange: () => ({
+      products: connection(total),
+      counted: connection(0)
+    }),
+    GetProductsQuery: () => ({ products: connection(total) }),
+    GetFilterQuery: () => ({
+      filters: { data: [{ attributes: { filter: [] } }] },
+      brands: { data: [] }
+    })
+  };
+  const answer = answers[operationOf(request)];
+  assert.ok(answer, `unexpected query ${operationOf(request)}`);
+  return { data: answer() };
+};
+
+const loadLanding = (total) => {
+  const answer = strapi(total);
+  return createLoader({
+    "@/componets/molecules/Head": { Head: stub },
+    "@/componets/molecules/Breadcrumb": { Breadcrumb: stub },
+    "@/componets/organisms/LandingSelection": { LandingSelection: stub },
+    "@/componets/organisms/SectionFAQ": { SectionFAQ: stub },
+    "@/componets/organisms/SectionText": { SectionText: stub },
+    "@/componets/pages/ProductsPage": { ProductsPage: stub },
+    "@/componets/pages/BrandPage": { BrandPage: stub },
+    "next-intl/server": {
+      getMessages: async ({ locale }) => messages[locale],
+      getTranslations: async ({ locale, namespace }) =>
+        createTranslator({ locale, namespace, messages: messages[locale] })
+    },
+    "next/navigation": {
+      notFound: () => {
+        throw NOT_FOUND;
+      }
+    },
+    "@/lib/server": {
+      cachedQuery: async (request) => answer(request),
+      getCachedQuery: async (request) => ({
+        ...answer(request),
+        loading: false
+      })
+    }
+  })(resolve(src, "lib/catalogLanding.tsx"));
+};
+
+const withBase = (t) => {
+  const previous = process.env.NEXT_PUBLIC_BASE_URL;
+  process.env.NEXT_PUBLIC_BASE_URL = BASE;
+  t.after(() => {
+    if (previous === undefined) delete process.env.NEXT_PUBLIC_BASE_URL;
+    else process.env.NEXT_PUBLIC_BASE_URL = previous;
+  });
+};
+
+const request = (locale, searchParams = {}) => ({
+  params: { locale },
+  searchParams
+});
+
+for (const locale of LOCALES) {
+  test(`pod landings are indexed only with products and keep their canonical in ${locale}`, async (t) => {
+    withBase(t);
+    const empty = loadLanding(0).catalogLandingRoute("pod", "z-ekranom");
+    assert.deepEqual((await empty.generateMetadata(request(locale))).robots, {
+      index: false,
+      follow: true
+    });
+    await assert.rejects(
+      empty.Page(request(locale, { page: "2" })),
+      (error) => error === NOT_FOUND
+    );
+    const filled = loadLanding(1).catalogLandingRoute("pod", "do-500-hrn");
+    const metadata = await filled.generateMetadata(request(locale));
+    assert.equal(metadata.robots, undefined);
+    assert.equal(
+      metadata.alternates.canonical,
+      `${BASE}/${locale}/pod/pod-systemy/do-500-hrn`
+    );
+  });
+
+  test(`a pod city page renders and is noindex, follow in ${locale}`, async (t) => {
+    withBase(t);
+    for (const city of CITIES) {
+      const route = loadLanding(5).catalogLandingRoute("pod", city);
+      const metadata = await route.generateMetadata(request(locale));
+      assert.deepEqual(metadata.robots, { index: false, follow: true }, city);
+      assert.equal(
+        metadata.alternates.canonical,
+        `${BASE}/${locale}/pod/pod-systemy/${city}`
+      );
+      assert.ok(await route.Page(request(locale)), city);
+    }
+  });
+}
+
+test("the sitemap lists indexable pod landings with products and no pod city", async (t) => {
+  const sitemap = createLoader({})(
+    resolve(src, "app/sitemapCatalogLandings.ts")
+  ).default;
+  const previous = process.env.NEXT_PUBLIC_BASE_URL;
+  process.env.NEXT_PUBLIC_BASE_URL = BASE;
+  t.after(() => {
+    if (previous === undefined) delete process.env.NEXT_PUBLIC_BASE_URL;
+    else process.env.NEXT_PUBLIC_BASE_URL = previous;
+  });
+  const totals = {
+    "pod/pod-systemy/do-500-hrn": 1,
+    "pod/pod-systemy/z-ekranom": 0,
+    "pod/pod-systemy/kyiv": 1
+  };
+  const index = { uk: new Map(), ru: new Map() };
+  const urls = sitemap(index, { uk: totals, ru: totals }).map(
+    ({ url }) => new URL(url).pathname
+  );
+  assert.ok(urls.includes("/uk/pod/pod-systemy/do-500-hrn"));
+  assert.ok(urls.includes("/ru/pod/pod-systemy/do-500-hrn"));
+  assert.ok(!urls.some((url) => url.includes("z-ekranom")));
+  assert.ok(!urls.some((url) => /pod-systemy\/(kyiv|lviv)/.test(url)));
+});
+
+test("the pod type page has no city block while no pod city is indexable", async () => {
+  const links = createLoader({
+    "next-intl/server": { getMessages: async ({ locale }) => messages[locale] }
+  })(resolve(src, "lib/landingCityLinks.ts"));
+  for (const locale of LOCALES) {
+    assert.equal(
+      await links.listingCityTexts(locale, {
+        category: "pod",
+        type: "pod-systemy"
+      }),
+      undefined
+    );
+  }
+});

@@ -32,7 +32,8 @@ const ROUTES = {
       "/[locale]/bong/[type]/[brand]/page",
       "/[locale]/pod/page",
       "/[locale]/pod/[type]/page",
-      "/[locale]/pod/[type]/[brand]/page"
+      "/[locale]/pod/[type]/[brand]/page",
+      "/[locale]/pod/pod-systemy/do-500-hrn/page"
     ].map((route) => [
       route,
       {

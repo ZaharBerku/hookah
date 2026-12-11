@@ -256,17 +256,19 @@ test("each enabled city landing has one route folder wired to the shared module,
     .map((path) => readFileSync(path, "utf8"))
     .join("\n");
   const wired = [
-    ...routes.matchAll(/catalogLandingRoute\("([a-z]+)", "([a-z-]+)"\)/g)
+    ...routes.matchAll(/catalogLandingRoute\("([a-z]+)", "([a-z0-9-]+)"\)/g)
   ].map(([, section, slug]) => `${section}/${slug}`);
   assert.deepEqual(
     wired.sort(),
-    landingCities("swipe")
-      .map((city) => `swipe/${city}`)
-      .sort()
+    [
+      ...landingCities("swipe").map((city) => `swipe/${city}`),
+      ...landingCities("pod").map((city) => `pod/${city}`),
+      ...["pod", "cartridge"].flatMap((key) =>
+        LANDING_SECTIONS[key].extra.map(({ slug }) => `${key}/${slug}`)
+      )
+    ].sort()
   );
-  for (const key of LANDING_SECTION_KEYS.filter(
-    (key) => !["hookah", "pod", "cartridge"].includes(key)
-  )) {
+  for (const key of LANDING_SECTION_KEYS.filter((key) => key !== "hookah")) {
     const dir = join(appDir, "[locale]", LANDING_SECTIONS[key].path);
     for (const city of CITY_SLUGS) {
       const file = join(dir, city, "page.tsx");

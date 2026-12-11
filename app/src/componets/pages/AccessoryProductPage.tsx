@@ -4,7 +4,7 @@ import { Accessory } from "@/componets/templates/Accessory";
 import { FC, ReactNode } from "react";
 
 interface AccessoryProductPagePorps {
-  category?: "accessory" | "bong";
+  category?: "accessory" | "bong" | "pod";
   compatibleParts?: ReactNode;
   data: any;
   loading: boolean;

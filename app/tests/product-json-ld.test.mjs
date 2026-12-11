@@ -317,7 +317,7 @@ const productPages = () => {
 
 test("every product page renders product Open Graph and leaves og:type out of metadata", () => {
   const pages = productPages();
-  assert.equal(pages.length, 5);
+  assert.equal(pages.length, 6);
   for (const page of pages) {
     const source = readFileSync(page, "utf8");
     assert.match(

@@ -378,6 +378,8 @@ export const discoverVariables = async (run) => {
     GET_ACCESSORY_BY_PRODUCT_OD_ID_QUERY: productOdIdCases("accessory"),
     GET_HOOKAHS_BY_PRODUCT_OD_ID_QUERY: productOdIdCases("hookah"),
     GET_BONG_BY_PRODUCT_OD_ID_QUERY: productOdIdCases("bong"),
+    GET_POD_BY_PRODUCT_OD_ID_QUERY: productOdIdCases("pod"),
+    GET_POD_PRODUCT_BY_COMPOSITE_ID_QUERY: productCases("pod"),
     BONG_TOTALS_QUERY: LOCALES.map((locale) =>
       json(bongTotalsVariables(locale))
     ),

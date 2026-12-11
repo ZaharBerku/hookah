@@ -240,7 +240,8 @@ const PRODUCT_PAGES = {
   hookah: "app/[locale]/hookah/[brand]/[hookahId]/page.tsx",
   coal: "app/[locale]/coal/[type]/[brand]/[coalId]/page.tsx",
   accessory: "app/[locale]/accessory/[type]/[brand]/[accessoryId]/page.tsx",
-  bong: "app/[locale]/bong/[type]/[brand]/[bongId]/page.tsx"
+  bong: "app/[locale]/bong/[type]/[brand]/[bongId]/page.tsx",
+  pod: "app/[locale]/pod/[type]/[brand]/[podId]/page.tsx"
 };
 const relation = (attributes) => ({ data: { attributes } });
 const productAnswer = (category) => ({
@@ -341,7 +342,7 @@ test("a product id that never existed stores nothing, while a removed product is
 });
 
 test("a product page fails without caching anything while Strapi is down", async () => {
-  for (const category of ["coal", "bong"]) {
+  for (const category of ["coal", "bong", "pod"]) {
     const { renders, answerWith, incrementalCache } =
       setUpProductPage(category);
     for (const failure of [
@@ -477,7 +478,7 @@ test("home, catalog, brand and product pages read Strapi through the data cache"
   const catalogPages = localePages.filter((page) =>
     /^app\/\[locale\]\/(tobacco|hookah|coal|accessory|bong|pod)\//.test(page)
   );
-  assert.equal(catalogPages.length, 69);
+  assert.equal(catalogPages.length, 70);
   const subtypeModules = [
     "app/[locale]/accessory/[type]/_subtype/listing.tsx",
     "app/[locale]/accessory/[type]/_subtype/brandListing.tsx",

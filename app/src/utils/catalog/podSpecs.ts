@@ -80,7 +80,7 @@ export const withSpecRows = <T extends { details?: SpecRow[] | null }>(
   return { ...product, details: [...rows, ...rest] };
 };
 
-const cardPod = (attributes: unknown): PodSpecs | undefined => {
+export const productPod = (attributes: unknown): PodSpecs | undefined => {
   const components = (attributes as { product?: unknown } | null | undefined)
     ?.product;
   if (!Array.isArray(components)) return undefined;
@@ -97,7 +97,7 @@ export const podCardLine = (
   attributes: unknown,
   units: CardUnits
 ): string | undefined => {
-  const pod = cardPod(attributes);
+  const pod = productPod(attributes);
   if (!pod) return undefined;
   const parts: string[] = [];
   const push = (value: unknown, unit: string) => {

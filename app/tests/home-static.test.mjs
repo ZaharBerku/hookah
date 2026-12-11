@@ -24,7 +24,8 @@ const PRODUCT_PAGES = [
   "app/[locale]/hookah/[brand]/[hookahId]/page.tsx",
   "app/[locale]/coal/[type]/[brand]/[coalId]/page.tsx",
   "app/[locale]/accessory/[type]/[brand]/[accessoryId]/page.tsx",
-  "app/[locale]/bong/[type]/[brand]/[bongId]/page.tsx"
+  "app/[locale]/bong/[type]/[brand]/[bongId]/page.tsx",
+  "app/[locale]/pod/[type]/[brand]/[podId]/page.tsx"
 ];
 const INFO_PAGES = [
   "app/[locale]/delivery-payment/page.tsx",

@@ -13,11 +13,30 @@ export const words = (text) =>
     .split(/[^\p{L}\p{N}]+/u)
     .filter(Boolean);
 
+// Cuts a word list around every ignored phrase, longest phrase first.
+const segments = (list, ignored) => {
+  const found = [];
+  let start = 0;
+  for (let i = 0; i < list.length; ) {
+    const hit = ignored.find((phrase) =>
+      phrase.every((word, offset) => list[i + offset] === word)
+    );
+    if (!hit) {
+      i++;
+      continue;
+    }
+    found.push(list.slice(start, i));
+    i += hit.length;
+    start = i;
+  }
+  found.push(list.slice(start));
+  return found;
+};
+
 // Shingles never span two blocks, so block order does not matter.
-export const shingles = (texts) => {
+const shingles = (texts, ignored) => {
   const found = new Set();
-  for (const text of texts) {
-    const list = words(text);
+  for (const list of texts.flatMap((text) => segments(words(text), ignored))) {
     for (let i = 0; i + SHINGLE_SIZE <= list.length; i++) {
       found.add(list.slice(i, i + SHINGLE_SIZE).join(" "));
     }
@@ -25,11 +44,11 @@ export const shingles = (texts) => {
   return found;
 };
 
-export const longSentences = (texts) =>
+const longSentences = (texts, ignored) =>
   new Set(
     texts
       .flatMap((text) => stripLinks(text).split(/(?<=[.!?…])\s+|\n+/))
-      .map(words)
+      .flatMap((sentence) => segments(words(sentence), ignored))
       .filter((list) => list.length >= LONG_SENTENCE_WORDS)
       .map((list) => list.join(" "))
   );
@@ -58,8 +77,8 @@ const forEachSharedPair = (owners, visit) => {
   }
 };
 
-const similarPairs = (pages) => {
-  const sets = pages.map(({ texts }) => shingles(texts));
+const similarPairs = (pages, ignored) => {
+  const sets = pages.map(({ texts }) => shingles(texts, ignored));
   const shared = new Map();
   forEachSharedPair(
     ownersOf(sets, (set) => set),
@@ -92,10 +111,36 @@ const repeated = (pages, itemsOf, idOf) => {
   return { result, text };
 };
 
-export const duplicates = (pages) => {
+// A similarity score is a number; the other rules list the ids of repeated texts.
+export const unallowed = (value, allowed) => {
+  if (Array.isArray(value)) {
+    return value.filter((id) => !allowed?.includes(id));
+  }
+  return value <= allowed ? [] : [value];
+};
+
+export const shrink = (allowed, value) => {
+  if (value === undefined) return;
+  if (!Array.isArray(allowed)) return Math.min(allowed, value);
+  const kept = allowed.filter((id) => value.includes(id));
+  return kept.length ? kept : undefined;
+};
+
+export const isFixed = (allowed, value, slack) => {
+  if (Array.isArray(allowed)) {
+    return allowed.some((id) => !value?.includes(id));
+  }
+  return !(value >= allowed - slack);
+};
+
+export const duplicates = (pages, boilerplate = []) => {
+  const ignored = boilerplate
+    .map(words)
+    .filter((phrase) => phrase.length)
+    .sort((a, b) => b.length - a.length);
   const sentences = repeated(
     pages,
-    ({ texts }) => longSentences(texts),
+    ({ texts }) => longSentences(texts, ignored),
     sentenceId
   );
   const normalised = (list) =>
@@ -108,7 +153,7 @@ export const duplicates = (pages) => {
   );
   return {
     violations: {
-      similarity: similarPairs(pages),
+      similarity: similarPairs(pages, ignored),
       sentences: sentences.result,
       titles: titles.result,
       descriptions: descriptions.result

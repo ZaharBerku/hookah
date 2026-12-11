@@ -43,11 +43,21 @@ The hookah and Swipe city pages list products from `src/utils/catalog/landingSel
 
 ## Duplicated texts
 
-`tests/text-uniqueness.test.mjs` fails when two indexable pages of a locale share more than 0.3 of their 5-word runs, repeat a sentence of 12 or more words, or have the same title or meta description. Existing duplicates are listed per pair in `tests/support/text-uniqueness-allowlist.json`; that list may only shrink. After rewriting such a text, drop its entries with:
+`tests/text-uniqueness.test.mjs` fails when two indexable pages of a locale share more than 0.3 of their 5-word runs, repeat a sentence of 12 or more words, or have the same title or meta description. Existing duplicates are listed per pair in `tests/support/text-uniqueness-allowlist.json`: the similarity score, and a hash of each repeated sentence, title or description, so a new repeated sentence fails even in a listed pair. After rewriting such a text, drop its entries with:
 
 ```bash
 UPDATE_ALLOWLIST=1 node --test tests/text-uniqueness.test.mjs
 ```
+
+Text that has to read the same everywhere (payment, delivery, returns, the 18+ rule) goes into `tests/support/shared-boilerplate.json`. Each entry is a phrase of at least five words, used on two pages or more, that both checks skip. Keep the list short and leave marketing copy out of it: an entry hides that text on every page.
+
+When two pages are meant to share more than that, add just that pair. The test prints a warning for what it adds, and the diff of the allowlist is what gets reviewed:
+
+```bash
+ALLOW_NEW_PAIR='/hookah/kyiv|/hookah/lviv' node --test tests/text-uniqueness.test.mjs
+```
+
+Separate several pairs with commas. Page paths are the ones the failure message prints, without the locale.
 
 Brand pages without written texts are listed in `tests/fixtures/brand-pages.json` (the brand listing URLs of the live sitemap); add a new brand page there.
 

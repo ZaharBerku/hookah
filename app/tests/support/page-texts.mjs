@@ -68,7 +68,8 @@ const sectionTexts = (sections = []) =>
     ...items
   ]);
 
-const answers = (faq = []) => faq.map(({ subtitle }) => subtitle);
+const faqTexts = (faq = []) =>
+  faq.flatMap(({ title, subtitle }) => [title, subtitle]);
 
 const typesOf = (types) =>
   Object.entries(types).filter(([, entry]) => typeof entry.title === "string");
@@ -123,7 +124,7 @@ async function pagesOf(locale) {
         ...meta.descriptions.slice(0, 1),
         ...meta.titles.slice(0, 1),
         ...sectionTexts(sections),
-        ...answers(faq ?? all[namespace].Main.faq)
+        ...faqTexts(faq ?? all[namespace].Main.faq)
       ]
     });
   };
@@ -135,7 +136,7 @@ async function pagesOf(locale) {
     Metadata?.description,
     ...sectionTexts(delivery),
     ...sectionTexts(sections),
-    ...answers(faq)
+    ...faqTexts(faq)
   ];
 
   const typePage = (path, entry, extraSections = []) =>
@@ -153,7 +154,7 @@ async function pagesOf(locale) {
       all.Home.Main.title,
       all.Metadata.title,
       all.Metadata.description,
-      ...answers(await withLandingCityFaq(locale, "hookah", all.Home.Main.faq))
+      ...faqTexts(await withLandingCityFaq(locale, "hookah", all.Home.Main.faq))
     ]
   });
 
@@ -285,7 +286,7 @@ async function pagesOf(locale) {
         allTitles[0],
         heading,
         text,
-        ...(brandTexts.hasFaq ? answers(brandTexts.faq) : []),
+        ...(brandTexts.hasFaq ? faqTexts(brandTexts.faq) : []),
         ...extra
       ]
     });

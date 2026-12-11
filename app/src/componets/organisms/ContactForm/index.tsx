@@ -6,7 +6,7 @@ import axios from "axios";
 import clsx from "clsx";
 import type { FormikValues } from "formik";
 import { useLocale, useTranslations } from "next-intl";
-import { type ChangeEvent, type FC, type Key, useState } from "react";
+import { type ChangeEvent, type FC, type Key, useId, useState } from "react";
 
 import { useAsyncList } from "@/hooks/index";
 import {
@@ -20,11 +20,18 @@ interface ContactFormProps {
   formik: FormikValues;
 }
 
+const ADDRESS_AUTOCOMPLETE = {
+  street: "address-line1",
+  house: "off",
+  apartment: "address-line2"
+};
+
 const ContactForm: FC<ContactFormProps> = ({ formik }) => {
   const currentLocation = useLocale();
   const t = useTranslations("ContactForm");
   // const localeUser = useGetLocaleUser()
   const [selectCityRef, setSlectCityRef] = useState<Key | null>("");
+  const courierNoteId = useId();
 
   const fetchNovaPoshta = async (query: any) => {
     const { data } = await axios.get("/api/novaposhta", {
@@ -105,6 +112,7 @@ const ContactForm: FC<ContactFormProps> = ({ formik }) => {
       label={t(`labels.${field}`)}
       full
       isRequred={required}
+      autoComplete={ADDRESS_AUTOCOMPLETE[field]}
     />
   );
 
@@ -172,7 +180,10 @@ const ContactForm: FC<ContactFormProps> = ({ formik }) => {
         text={t("sections.deliveryInfo")}
       />
 
-      <fieldset className="flex flex-col gap-2">
+      <fieldset
+        className="flex flex-col gap-2"
+        aria-describedby={isCourier ? courierNoteId : undefined}
+      >
         <legend className="sr-only">{t("labels.deliveryType")}</legend>
         <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
           {DELIVERY_TYPES.map((type) => (
@@ -198,7 +209,7 @@ const ContactForm: FC<ContactFormProps> = ({ formik }) => {
           ))}
         </div>
         {isCourier && (
-          <p className="text-sm text-black text-opacity-60">
+          <p id={courierNoteId} className="text-sm text-black text-opacity-60">
             {t("courierCost")}
           </p>
         )}

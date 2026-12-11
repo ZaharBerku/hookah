@@ -13,7 +13,11 @@ const { createCheckoutSchema, initialCheckoutValues, toOrderContact } = load(
   resolve(src, "lib/checkoutForm.ts")
 );
 
-const messages = { required: "required", phoneFormat: "phone" };
+const messages = {
+  required: "required",
+  phoneFormat: "phone",
+  tooLong: "long"
+};
 const schema = toFormikValidationSchema(createCheckoutSchema(messages));
 
 const errorsOf = async (values) => {
@@ -50,6 +54,26 @@ test("a courier delivery needs the street and house, the apartment is optional",
   assert.deepEqual(
     await errorsOf({ ...courier, street: "Khreshchatyk", house: "22" }),
     {}
+  );
+});
+
+test("courier address parts longer than the server accepts are refused", async () => {
+  const courier = {
+    ...contact,
+    deliveryType: "courier",
+    street: "s".repeat(200),
+    house: "h".repeat(50),
+    apartment: "a".repeat(50)
+  };
+  assert.deepEqual(await errorsOf(courier), {});
+  assert.deepEqual(
+    await errorsOf({
+      ...courier,
+      street: "s".repeat(201),
+      house: "h".repeat(51),
+      apartment: "a".repeat(51)
+    }),
+    { street: "long", house: "long", apartment: "long" }
   );
 });
 

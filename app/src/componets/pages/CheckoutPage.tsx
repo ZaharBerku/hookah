@@ -182,7 +182,8 @@ const CheckoutPage = observer(({ ordersPaused = false }: CheckoutPageProps) => {
       toFormikValidationSchema(
         createCheckoutSchema({
           required: t("ContactForm.errors.required"),
-          phoneFormat: t("ContactForm.errors.phoneFormat")
+          phoneFormat: t("ContactForm.errors.phoneFormat"),
+          tooLong: t("ContactForm.errors.tooLong")
         })
       ),
     [t]

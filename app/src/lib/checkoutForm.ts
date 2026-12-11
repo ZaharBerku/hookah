@@ -1,6 +1,6 @@
 import { z } from "zod";
 
-import type { DeliveryType } from "@/lib/delivery";
+import { ADDRESS_LIMITS, type DeliveryType } from "@/lib/delivery";
 
 const phoneRegex = /^(\+380)\s\d{2}\s\d{3}\s\d{2}\s\d{2}$/;
 
@@ -31,6 +31,7 @@ export const initialCheckoutValues: CheckoutFormValues = {
 export const createCheckoutSchema = (messages: {
   required: string;
   phoneFormat: string;
+  tooLong: string;
 }) => {
   const required = () =>
     z
@@ -53,9 +54,13 @@ export const createCheckoutSchema = (messages: {
     }),
     contact.extend({
       deliveryType: z.literal("courier"),
-      street: required(),
-      house: required(),
-      apartment: z.string().optional()
+      street: required().max(ADDRESS_LIMITS.street, messages.tooLong),
+      house: required().max(ADDRESS_LIMITS.house, messages.tooLong),
+      apartment: z
+        .string()
+        .trim()
+        .max(ADDRESS_LIMITS.apartment, messages.tooLong)
+        .optional()
     })
   ]);
 };

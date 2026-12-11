@@ -22,7 +22,16 @@ CATEGORIES = {
     "tobacco": "bw8lnloyvmi0uw1azkynxyq1",
     "coal": "sxsjebp46z4ox6swrcycjygl",
     "accessory": "bwhf0cwyummfigyoe25qf6bz",
+    "pod": None,
 }
+POD_DEVICE_FIELDS = ("batteryMah", "powerW", "cartridgeMl")
+POD_CARTRIDGE_FIELDS = ("resistanceOhm", "cartridgeMl", "compatibleSeries")
+POD_SERIES = ("elfx", "s360", "t360", "ecoNano2", "ecoNanoPro")
+POD_ENUMS = {
+    "series": POD_SERIES, "compatibleSeries": POD_SERIES, "activation": ("draw", "button", "both"),
+    "drawType": ("mtl", "rdl", "dtl"), "charging": ("typeC", "microUsb"),
+}
+POD_TYPE_SLUGS = {"pod-systemy": "pod device", "kartrydzhi": "cartridge"}
 REQUIRED_DETAILS_LOCALES = ("uk", "ru")
 MAX_LIKES = 40
 LIKES_MEAN = 8
@@ -42,8 +51,10 @@ def validate(spec):
         fail(f"category must be one of {sorted(CATEGORIES)}")
     if not spec.get("brand"):
         fail("brand documentId is required (create the brand first)")
-    if spec["category"] in ("coal", "accessory") and not spec.get("type"):
-        fail("coal and accessory products need a type documentId")
+    if spec["category"] in ("coal", "accessory", "pod") and not spec.get("type"):
+        fail("coal, accessory and pod products need a type documentId")
+    if spec["category"] == "pod" and spec.get("typeSlug") not in POD_TYPE_SLUGS:
+        fail(f"pod specs need typeSlug, one of {sorted(POD_TYPE_SLUGS)} (one spec per type)")
     slugs = set()
     for m, model in enumerate(spec.get("models", [])):
         for loc in ("uk", "ru"):
@@ -51,6 +62,21 @@ def validate(spec):
                 fail(f"models[{m}].entity.{loc}.name is required")
         if not model.get("variants"):
             fail(f"models[{m}] has no variants")
+        if spec["category"] == "pod":
+            for loc in ("uk", "ru"):
+                for key, allowed in POD_ENUMS.items():
+                    value = model["entity"][loc].get(key)
+                    if value is not None and value not in allowed:
+                        fail(f"models[{m}].entity.{loc}.{key} must be one of {list(allowed)}, got {value!r}")
+            entity = model["entity"]["uk"]
+            is_cartridge = "resistanceOhm" in entity or "compatibleSeries" in entity
+            kind = "cartridge" if is_cartridge else "pod device"
+            if kind != POD_TYPE_SLUGS[spec["typeSlug"]]:
+                fail(f"models[{m}] is a {kind} but typeSlug is {spec['typeSlug']}; use one spec per type")
+            fields = POD_CARTRIDGE_FIELDS if is_cartridge else POD_DEVICE_FIELDS
+            absent = [f for f in fields if entity.get(f) in (None, "")]
+            if absent:
+                fail(f"models[{m}].entity.uk ({kind}) needs {', '.join(absent)}")
         colored = [bool(v.get("color")) for v in model["variants"]]
         if len(model["variants"]) > 1 and not all(colored):
             fail(f"models[{m}] has several variants, so every variant needs a color")
@@ -65,6 +91,13 @@ def validate(spec):
                         fail(f"{where}.{loc}.{key} is required")
                 if variant[loc].get("descriptions"):
                     fail(f"{where}.{loc}.descriptions must stay empty; use descriptionMarkdown")
+            if spec["category"] == "pod":
+                try:
+                    discount = float(variant.get("discount") or 0)
+                except (TypeError, ValueError):
+                    fail(f"{where}.discount must be a number")
+                if discount != 0:
+                    fail(f"{where}: pod products cannot have a discount")
             slug = variant["uk"].get("slug")
             if not slug or slug in slugs:
                 fail(f"{where}.uk.slug missing or duplicated: {slug}")
@@ -98,6 +131,8 @@ def main():
     spec = json.load(open(spec_path, encoding="utf-8"))
     validate(spec)
     category = spec["category"]
+    if CATEGORIES[category] is None and not check_only:
+        raise SystemExit(f"create the {category} category in Strapi and set its documentId in CATEGORIES")
     mcp = Mcp()
 
     variants = [v for model in spec["models"] for v in model["variants"]]
@@ -149,7 +184,8 @@ def main():
                 continue
             stock = int(variant.get("stock", 0))
             common = {
-                "likes": variant.get("likes") or random_likes(), "price": variant["price"], "discount": str(variant.get("discount", "0")),
+                "likes": variant.get("likes") or random_likes(), "price": variant["price"],
+                "discount": "0" if category == "pod" else str(variant.get("discount", "0")),
                 "numberOf": stock, "stockBase": stock, "country": variant.get("country", "Ukraine"),
                 "category": CATEGORIES[category], "brand": spec["brand"],
                 "previewImage": media[variant["previewImage"]],

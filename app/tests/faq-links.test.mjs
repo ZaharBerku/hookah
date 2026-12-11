@@ -64,6 +64,9 @@ const listingPages = (m) => {
         `/bong/${type}/${landing}`
       );
   }
+  add("Pod.Main", m.Pod?.Main, "/pod");
+  for (const [type, node] of Object.entries(m.Pod?.Types ?? {}))
+    add(`Pod.Types.${type}`, node, `/pod/${type}`);
   return pages;
 };
 
@@ -156,6 +159,24 @@ for (const locale of ["uk", "ru"]) {
         .map((part) => part.href);
       assert.ok(hrefs.includes(`/${locale}/delivery-payment`), ns);
     }
+  });
+}
+
+for (const locale of ["uk", "ru"]) {
+  test(`${locale} pod hub and type FAQs are checked as listing pages`, () => {
+    const m = messages[locale];
+    const keys = listingPages(m)
+      .map(({ key }) => key)
+      .filter((key) => key.startsWith("Pod."));
+    assert.deepEqual(keys.sort(), [
+      "Pod.Main",
+      "Pod.Types.kartrydzhi",
+      "Pod.Types.pod-systemy"
+    ]);
+    const hrefs = faqLinks(m.Pod.Main, locale)
+      .filter((part) => typeof part !== "string")
+      .map((part) => part.href);
+    assert.ok(hrefs.includes(`/${locale}/delivery-payment`), "Pod");
   });
 }
 

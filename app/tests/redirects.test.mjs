@@ -53,6 +53,7 @@ test("locale-less section paths redirect permanently to the uk locale", () => {
     ],
     ["/coal/gorihove", "/uk/coal/gorihove"],
     ["/bong/bonhy", "/uk/bong/bonhy"],
+    ["/pod/pod-systemy", "/uk/pod/pod-systemy"],
     ["/hookah", "/uk/hookah"],
     ["/top-products", "/uk/top-products"],
     ["/blog", "/uk/blog"],

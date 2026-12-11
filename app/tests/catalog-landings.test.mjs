@@ -126,12 +126,24 @@ const routeFor = (pathname) =>
   matchers.find(([, regex]) => regex.test(pathname))?.[0];
 
 test("the registry keeps every section's landings on unique, product-free slugs", () => {
-  assert.deepEqual(LANDING_SECTION_KEYS, ["hookah", "swipe", "bong"]);
+  assert.deepEqual(LANDING_SECTION_KEYS, [
+    "hookah",
+    "swipe",
+    "bong",
+    "pod",
+    "cartridge"
+  ]);
   assert.deepEqual(
     Object.fromEntries(
       LANDING_SECTION_KEYS.map((key) => [key, LANDING_SECTIONS[key].path])
     ),
-    { hookah: "hookah", swipe: "tobacco/swipe", bong: "bong/bonhy" }
+    {
+      hookah: "hookah",
+      swipe: "tobacco/swipe",
+      bong: "bong/bonhy",
+      pod: "pod/pod-systemy",
+      cartridge: "pod/kartrydzhi"
+    }
   );
   assert.deepEqual([...landingCities("swipe")], [...CITY_SLUGS]);
   assert.deepEqual([...landingCities("bong")], []);
@@ -141,7 +153,13 @@ test("the registry keeps every section's landings on unique, product-free slugs"
       [...registry.indexableLandingCities(key)],
       [...CITY_SLUGS]
     );
-  assert.ok(registry.CATALOG_LANDINGS.every(({ indexable }) => indexable));
+  assert.deepEqual([...registry.indexableLandingCities("pod")], []);
+  assert.ok(
+    registry.CATALOG_LANDINGS.every(
+      ({ section, city, indexable }) =>
+        indexable === !(section === "pod" && city)
+    )
+  );
   assert.ok(
     registry.CATALOG_LANDINGS.filter(({ city }) => city).every(
       ({ filter }) => filter === null
@@ -238,13 +256,17 @@ test("each enabled city landing has one route folder wired to the shared module,
     .map((path) => readFileSync(path, "utf8"))
     .join("\n");
   const wired = [
-    ...routes.matchAll(/catalogLandingRoute\("([a-z]+)", "([a-z-]+)"\)/g)
+    ...routes.matchAll(/catalogLandingRoute\("([a-z]+)", "([a-z0-9-]+)"\)/g)
   ].map(([, section, slug]) => `${section}/${slug}`);
   assert.deepEqual(
     wired.sort(),
-    landingCities("swipe")
-      .map((city) => `swipe/${city}`)
-      .sort()
+    [
+      ...landingCities("swipe").map((city) => `swipe/${city}`),
+      ...landingCities("pod").map((city) => `pod/${city}`),
+      ...["pod", "cartridge"].flatMap((key) =>
+        LANDING_SECTIONS[key].extra.map(({ slug }) => `${key}/${slug}`)
+      )
+    ].sort()
   );
   for (const key of LANDING_SECTION_KEYS.filter((key) => key !== "hookah")) {
     const dir = join(appDir, "[locale]", LANDING_SECTIONS[key].path);

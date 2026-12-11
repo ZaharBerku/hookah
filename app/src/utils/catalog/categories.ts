@@ -3,12 +3,15 @@ export const CATALOG_CATEGORIES = [
   "tobacco",
   "coal",
   "accessory",
-  "bong"
+  "bong",
+  "pod"
 ] as const;
+
+export const NO_PROMO_CATEGORIES = ["pod"] as const;
 
 export type CatalogCategory = (typeof CATALOG_CATEGORIES)[number];
 
-export type ListingNamespace = "Coal" | "Accessory" | "Bong";
+export type ListingNamespace = "Coal" | "Accessory" | "Bong" | "Pod";
 
 export function listingNamespace(
   category: string
@@ -16,4 +19,5 @@ export function listingNamespace(
   if (category === "coal") return "Coal";
   if (category === "accessory") return "Accessory";
   if (category === "bong") return "Bong";
+  if (category === "pod") return "Pod";
 }

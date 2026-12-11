@@ -28,16 +28,16 @@ const product = ({
 
 const PATH = ["bong", "bonhy", "storm-hookah", "12-ufo"];
 
-test("the catalog categories end with bong", () => {
+test("the catalog categories include bong", () => {
   const { CATALOG_CATEGORIES } = lib("utils/catalog/categories.ts");
   assert.deepEqual(
     [...CATALOG_CATEGORIES],
-    ["hookah", "tobacco", "coal", "accessory", "bong"]
+    ["hookah", "tobacco", "coal", "accessory", "bong", "pod"]
   );
   assert.equal(lib("utils/types/enum.ts").Category.BONG, "bong");
 });
 
-test("only coal, accessory and bong have a listing namespace", () => {
+test("coal, accessory and bong have their own listing namespace", () => {
   const { listingNamespace } = lib("utils/catalog/categories.ts");
   assert.equal(listingNamespace("coal"), "Coal");
   assert.equal(listingNamespace("accessory"), "Accessory");

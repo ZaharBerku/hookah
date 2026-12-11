@@ -1,7 +1,9 @@
 import { Icon } from "@/componets/atoms/Icon";
 import { useTranslations } from "next-intl";
 
-const DeliveryInfo = () => {
+type DeliveryInfoProps = { adultsOnly?: boolean };
+
+const DeliveryInfo = ({ adultsOnly }: DeliveryInfoProps) => {
   const t = useTranslations("Delivery");
   return (
     <div className="flex flex-col w-full gap-2 mt-6 select-none">
@@ -15,6 +17,7 @@ const DeliveryInfo = () => {
           <Icon className="w-6 h-6" type={"NovaIcon"} />
           {t("nova-courier")}
         </li>
+        {adultsOnly && <li className="flex gap-2">{t("adultsOnly")}</li>}
       </ul>
     </div>
   );

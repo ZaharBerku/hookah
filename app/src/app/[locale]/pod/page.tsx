@@ -1,0 +1,108 @@
+import { Breadcrumb } from "@/componets/molecules/Breadcrumb";
+import { Head } from "@/componets/molecules/Head";
+import { SectionFAQ } from "@/componets/organisms/SectionFAQ";
+import {
+  SectionText,
+  type TextSection
+} from "@/componets/organisms/SectionText";
+import { ProductsPage } from "@/componets/pages/ProductsPage";
+import { getTranslations } from "next-intl/server";
+
+import { categoryMetadataText } from "@/lib/categoryPrice";
+import { getPopulatedCategoryTypes } from "@/lib/categoryTypes";
+import { listPageHeading, listPageText } from "@/lib/listPageText";
+import { listingFilterMissing } from "@/lib/listingFilter";
+import { getListingRobots } from "@/lib/listingRobots";
+import { podHubTypes } from "@/lib/podNav";
+import {
+  type ListSearchParams,
+  canonicalListPage,
+  getInitialProductList
+} from "@/lib/productList";
+import { getLocale } from "@/utils/helpers";
+import { buildAlternates } from "@/utils/seo/alternates";
+import { getBreadcrumbProps } from "@/utils/seo/breadcrumbs";
+import { faqPageJsonLd } from "@/utils/seo/faqJsonLd";
+import { SITE_NAME, SITE_OPEN_GRAPH_IMAGES } from "@/utils/seo/openGraph";
+import { Category } from "@/utils/types";
+
+export const dynamic = "force-dynamic";
+export const maxDuration = 45;
+
+export default async function Pod({
+  params,
+  searchParams
+}: {
+  params: { locale: "uk" | "ru" };
+  searchParams: ListSearchParams;
+}) {
+  const locale = getLocale(params);
+  const t = await getTranslations({ locale, namespace: "Pod" });
+
+  const [{ data, loading }, initialList, filterMissing] = await Promise.all([
+    getPopulatedCategoryTypes(locale, Category.POD),
+    getInitialProductList({
+      locale: params.locale,
+      searchParams,
+      category: Category.POD
+    }),
+    listingFilterMissing({ locale, page: "/pod", searchParams })
+  ]);
+
+  const types = podHubTypes(data.types.data);
+
+  return (
+    <>
+      <Head structuredData={faqPageJsonLd(t.raw("Main.faq")) ?? undefined} />
+      <Breadcrumb {...await getBreadcrumbProps(locale, [{ slug: "pod" }])} />
+      <ProductsPage
+        initialList={initialList}
+        loading={loading}
+        label={await listPageHeading(locale, searchParams, t("title"))}
+        list={types.length ? types : null}
+        category={Category.POD}
+        filterMissing={filterMissing}
+      />
+      <SectionText
+        sections={t.raw("Main.sections") as TextSection[]}
+        locale={locale}
+      />
+      <SectionFAQ nameTranslations={"Pod.Main"} params={params} />
+    </>
+  );
+}
+
+export async function generateMetadata({
+  params,
+  searchParams
+}: {
+  params: { locale: "uk" | "ru" };
+  searchParams: ListSearchParams;
+}) {
+  const locale = getLocale(params);
+  const t = await getTranslations({ locale, namespace: "Pod.Metadata" });
+  const { title, description } = await listPageText(
+    locale,
+    searchParams,
+    await categoryMetadataText(Category.POD, t, { type: "pod-systemy" })
+  );
+  return {
+    title,
+    description,
+    robots: await getListingRobots({
+      locale,
+      searchParams,
+      category: Category.POD
+    }),
+    alternates: buildAlternates(locale, `pod`, canonicalListPage(searchParams)),
+    openGraph: {
+      title,
+      description,
+      siteName: SITE_NAME,
+      images: SITE_OPEN_GRAPH_IMAGES,
+      type: "website",
+      url: `${process.env.NEXT_PUBLIC_BASE_URL}/${locale}/pod`,
+      locale: locale === "uk" ? "uk_UA" : "ru_UA"
+    }
+  };
+}

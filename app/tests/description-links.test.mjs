@@ -633,3 +633,44 @@ test("pod type nouns link to their pod type pages in both locales", () => {
     }
   }
 });
+
+test("pod descriptions link to the sibling pod type only", () => {
+  const cases = [
+    ["uk", "pod-systemy", "Підходить з картриджами Elf Bar.", "kartrydzhi"],
+    ["uk", "kartrydzhi", "Для под-системи Elf Bar.", "pod-systemy"],
+    ["ru", "pod-systemy", "Подходит с картриджами Elf Bar.", "kartrydzhi"],
+    ["ru", "kartrydzhi", "Для под-системы Elf Bar.", "pod-systemy"]
+  ];
+  for (const [locale, type, text, sibling] of cases) {
+    const targets = getDescriptionLinkTargets(
+      locale,
+      product({
+        category: "pod",
+        type,
+        brand: "elf-bar",
+        brandName: "Elf Bar"
+      })
+    );
+    const linked = linkDescriptionHtml(`<p>${text}</p>`, targets);
+    assert.ok(
+      hrefs(linked).includes(`/${locale}/pod/${sibling}`),
+      `${locale} ${type}: ${linked}`
+    );
+    assert.ok(
+      hrefs(linked).every((href) => href.startsWith(`/${locale}/pod`)),
+      linked
+    );
+    const hrefList = targets.map(({ href }) => href);
+    assert.equal(new Set(hrefList).size, hrefList.length);
+    const patterns = targets.map(({ pattern }) => pattern);
+    assert.equal(new Set(patterns).size, patterns.length);
+  }
+});
+
+test("pod products pull no accessory or coal targets", () => {
+  const targets = getDescriptionLinkTargets(
+    "uk",
+    product({ category: "pod", type: "pod-systemy", brand: "elf-bar" })
+  );
+  assert.ok(targets.every(({ href }) => !isRelatedType(href)));
+});

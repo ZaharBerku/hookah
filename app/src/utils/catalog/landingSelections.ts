@@ -48,7 +48,7 @@ export interface LandingSelection {
   rule?: SelectionRule;
 }
 
-export type SelectionSectionKey = "swipe";
+export type SelectionSectionKey = "swipe" | "pod";
 
 const product = (id: number, name: string) => ({ id, name });
 
@@ -352,6 +352,101 @@ export const LANDING_SELECTIONS: Record<
       ],
       fill: [packs(687, 721)],
       fillSort: "popular"
+    }
+  },
+  pod: {
+    kyiv: {
+      products: [
+        product(2370, "Eco Nano 2 Cali Blue"),
+        product(2359, "ELFX black"),
+        product(2360, "Galaxy S360 Ignite"),
+        product(2362, "Galaxy T360 Lava"),
+        product(2378, "Eco Nano Pro Silver"),
+        product(2358, "ELFX purple"),
+        product(2361, "Galaxy S360 Mystic"),
+        product(2363, "Galaxy T360 Ocean"),
+        product(2365, "Eco Nano 2 Sunkissed Amber"),
+        product(2373, "Eco Nano Pro Coral Red")
+      ]
+    },
+    kharkiv: {
+      products: [
+        product(2377, "Eco Nano Pro Sakura Pink"),
+        product(2366, "Eco Nano 2 Sky Blue"),
+        product(2372, "Eco Nano Pro Coffee Brown"),
+        product(2364, "Eco Nano 2 Night Dark"),
+        product(2375, "Eco Nano Pro Gunmetal"),
+        product(2367, "Eco Nano 2 Pristine White"),
+        product(2374, "Eco Nano Pro Emerald Green"),
+        product(2369, "Eco Nano 2 Misty Green"),
+        product(2376, "Eco Nano Pro Ocean Blue"),
+        product(2368, "Eco Nano 2 Mistic Purple"),
+        product(2378, "Eco Nano Pro Silver"),
+        product(2371, "Eco Nano 2 Blossom Pink"),
+        product(2373, "Eco Nano Pro Coral Red"),
+        product(2370, "Eco Nano 2 Cali Blue"),
+        product(2365, "Eco Nano 2 Sunkissed Amber")
+      ]
+    },
+    odesa: {
+      products: [
+        product(2355, "ELFX white"),
+        product(2371, "Eco Nano 2 Blossom Pink"),
+        product(2357, "ELFX blue"),
+        product(2366, "Eco Nano 2 Sky Blue"),
+        product(2356, "ELFX pink"),
+        product(2367, "Eco Nano 2 Pristine White"),
+        product(2359, "ELFX black"),
+        product(2364, "Eco Nano 2 Night Dark"),
+        product(2358, "ELFX purple"),
+        product(2368, "Eco Nano 2 Mistic Purple"),
+        product(2369, "Eco Nano 2 Misty Green"),
+        product(2370, "Eco Nano 2 Cali Blue"),
+        product(2365, "Eco Nano 2 Sunkissed Amber")
+      ]
+    },
+    dnipro: {
+      products: [
+        product(2363, "Galaxy T360 Ocean"),
+        product(2375, "Eco Nano Pro Gunmetal"),
+        product(2357, "ELFX blue"),
+        product(2360, "Galaxy S360 Ignite"),
+        product(2374, "Eco Nano Pro Emerald Green"),
+        product(2359, "ELFX black"),
+        product(2362, "Galaxy T360 Lava"),
+        product(2376, "Eco Nano Pro Ocean Blue"),
+        product(2355, "ELFX white"),
+        product(2361, "Galaxy S360 Mystic"),
+        product(2372, "Eco Nano Pro Coffee Brown"),
+        product(2358, "ELFX purple"),
+        product(2373, "Eco Nano Pro Coral Red"),
+        product(2356, "ELFX pink"),
+        product(2377, "Eco Nano Pro Sakura Pink"),
+        product(2378, "Eco Nano Pro Silver")
+      ]
+    },
+    lviv: {
+      products: [
+        product(2361, "Galaxy S360 Mystic"),
+        product(2360, "Galaxy S360 Ignite"),
+        product(2363, "Galaxy T360 Ocean"),
+        product(2362, "Galaxy T360 Lava"),
+        product(2364, "Eco Nano 2 Night Dark"),
+        product(2376, "Eco Nano Pro Ocean Blue"),
+        product(2369, "Eco Nano 2 Misty Green"),
+        product(2372, "Eco Nano Pro Coffee Brown"),
+        product(2365, "Eco Nano 2 Sunkissed Amber"),
+        product(2375, "Eco Nano Pro Gunmetal"),
+        product(2367, "Eco Nano 2 Pristine White"),
+        product(2378, "Eco Nano Pro Silver"),
+        product(2370, "Eco Nano 2 Cali Blue"),
+        product(2374, "Eco Nano Pro Emerald Green"),
+        product(2366, "Eco Nano 2 Sky Blue"),
+        product(2373, "Eco Nano Pro Coral Red"),
+        product(2368, "Eco Nano 2 Mistic Purple"),
+        product(2377, "Eco Nano Pro Sakura Pink"),
+        product(2371, "Eco Nano 2 Blossom Pink")
+      ]
     }
   }
 };

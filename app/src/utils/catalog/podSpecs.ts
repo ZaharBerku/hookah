@@ -80,15 +80,13 @@ export const withSpecRows = <T extends { details?: SpecRow[] | null }>(
   return { ...product, details: [...rows, ...rest] };
 };
 
-const cardPod = (attributes: unknown): PodSpecs | undefined => {
-  const components = (attributes as { product?: unknown } | null | undefined)
-    ?.product;
-  if (!Array.isArray(components)) return undefined;
-  return components.find(
-    (component) =>
-      component && typeof component === "object" && "pod" in component
-  )?.pod?.data?.attributes;
-};
+const cardPod = (attributes: unknown): PodSpecs | undefined =>
+  (
+    attributes as
+      | { currentProduct?: { pod?: { data?: { attributes?: PodSpecs } } } }
+      | null
+      | undefined
+  )?.currentProduct?.pod?.data?.attributes;
 
 export const hasCardPodLine = (attributes: unknown) =>
   podCardLine(attributes, { mah: "", w: "", ml: "", ohm: "" }) !== undefined;

@@ -148,7 +148,7 @@ test("the JSON-LD additionalProperty matches the table", () => {
 test("the card line summarises pods and cartridges only", () => {
   const units = uk.Product.Units;
   const wrap = (pod) => ({
-    product: [{ pod: { data: { attributes: pod } } }]
+    currentProduct: { pod: { data: { attributes: pod } } }
   });
   assert.equal(
     podCardLine(wrap({ batteryMah: 1000, powerW: 30, cartridgeMl: 3 }), units),
@@ -170,8 +170,16 @@ test("the card line summarises pods and cartridges only", () => {
 });
 
 test("only a card with pod numbers asks for the line", () => {
-  const wrap = (pod) => ({ product: [{ pod: { data: { attributes: pod } } }] });
+  const wrap = (pod) => ({
+    currentProduct: { pod: { data: { attributes: pod } } }
+  });
   assert.equal(hasCardPodLine(wrap({ powerW: 30 })), true);
   assert.equal(hasCardPodLine(wrap({})), false);
-  assert.equal(hasCardPodLine({ product: [{}] }), false);
+  assert.equal(hasCardPodLine({ currentProduct: {} }), false);
+  assert.equal(
+    hasCardPodLine({
+      product: [{ pod: { data: { attributes: { powerW: 30 } } } }]
+    }),
+    false
+  );
 });

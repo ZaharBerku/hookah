@@ -3,24 +3,33 @@ import { GET_CATEGORY_MIN_PRICE_QUERY } from "@/query/schema";
 import { LISTS_PAGE_TAG, markCatalogDegraded } from "@/lib/catalogRead";
 import { cachedQuery } from "@/lib/server";
 import { listSplit } from "@/utils/catalog/productPage";
-import { calculeteAmountWithDiscount } from "@/utils/helpers/calculeteAmountWithDiscount";
+import {
+  calculeteAmountWithDiscount,
+  effectiveDiscount
+} from "@/utils/helpers/calculeteAmountWithDiscount";
 
 type PricedProduct = {
   attributes?: { price?: number | string; discount?: number | string | null };
 };
 
-const effectivePrice = ({ attributes }: PricedProduct) => {
+const effectivePrice = ({ attributes }: PricedProduct, category: string) => {
   const price = Number(attributes?.price);
   if (!Number.isFinite(price) || price <= 0) return undefined;
-  return calculeteAmountWithDiscount(price, Number(attributes?.discount) || 0);
+  return calculeteAmountWithDiscount(
+    price,
+    effectiveDiscount(attributes, category)
+  );
 };
 
 type PriceRange = { min: number; max: number | null };
 
-const pricesOf = (...lists: (PricedProduct[] | undefined)[]) =>
+const pricesOf = (
+  category: string,
+  ...lists: (PricedProduct[] | undefined)[]
+) =>
   lists
     .flatMap((list) => list ?? [])
-    .map(effectivePrice)
+    .map((product) => effectivePrice(product, category))
     .filter((price): price is number => price !== undefined);
 
 // Awaited without a deadline: on Vercel a request abandoned by a timeout race
@@ -53,9 +62,14 @@ export const getCategoryPriceRange = async (
       pageTags: [LISTS_PAGE_TAG]
     });
     const data = result?.data;
-    const lowest = pricesOf(data?.cheapest?.data, data?.discounted?.data);
+    const lowest = pricesOf(
+      category,
+      data?.cheapest?.data,
+      data?.discounted?.data
+    );
     if (!lowest.length) return null;
     const highest = pricesOf(
+      category,
       data?.priciest?.data,
       data?.priciestDiscounted?.data
     );

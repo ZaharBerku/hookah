@@ -118,7 +118,11 @@ export const GET_ALL_PRODUCTS_QUERY = gql`
     }
     discountProducts: products_connection(
       locale: $locale
-      filters: { discount: { gt: $discountLimit }, numberOf: { gt: 0 } }
+      filters: {
+        discount: { gt: $discountLimit }
+        numberOf: { gt: 0 }
+        category: { name: { notIn: ["pod"] } }
+      }
       sort: ["discount:desc", "createdAt:desc"]
       pagination: { limit: $limit }
     ) {

@@ -6,6 +6,7 @@ import { memo } from "react";
 import { hasCardPodLine, podCardLine } from "@/utils/catalog/podSpecs";
 import { getCardPackWeight } from "@/utils/catalog/tobaccoWeight";
 import { isInStock, saveScrollTarget } from "@/utils/helpers";
+import { effectiveDiscount } from "@/utils/helpers/calculeteAmountWithDiscount";
 import { imageAlt } from "@/utils/helpers/imageAlt";
 import { PRODUCT_IMAGE_PLACEHOLDER } from "@/utils/helpers/productImage";
 import { Link } from "@/utils/navigation";
@@ -60,8 +61,8 @@ const Card = memo<CardProps>(
     imageSizes
   }) => {
     const { id, attributes } = card;
-    const { name, price, discount, previewImage, compositeId, numberOf } =
-      attributes;
+    const { name, price, previewImage, compositeId, numberOf } = attributes;
+    const discount = effectiveDiscount(attributes);
     const preview = previewImage?.data?.attributes;
     const src = preview?.url || PRODUCT_IMAGE_PLACEHOLDER;
     const href = getProductHref(attributes);

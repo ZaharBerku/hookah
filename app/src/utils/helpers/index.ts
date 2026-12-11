@@ -4,6 +4,7 @@ export { getSelectObject } from "./getSelectObject";
 export {
   calculeteAmountWithDiscount,
   cartLineDiscount,
+  effectiveDiscount,
   promocodeEligibleAmount
 } from "./calculeteAmountWithDiscount";
 export { getLocale } from "./getLocale";

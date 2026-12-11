@@ -14,7 +14,7 @@ const { NO_PROMO_CATEGORIES } = load(
 const { PROMO_LIST_FILTER, buildListFilters } = load(
   resolve(src, "utils/catalog/filters.ts")
 );
-const { cartLineDiscount, promocodeEligibleAmount } = load(
+const { cartLineDiscount, effectiveDiscount, promocodeEligibleAmount } = load(
   resolve(src, "utils/helpers/calculeteAmountWithDiscount.ts")
 );
 
@@ -32,7 +32,10 @@ test("new and top lists exclude pod while discounts stay untouched", () => {
       /category: \{name: \{notIn: \["pod"\]\}\}/
     );
   }
-  assert.doesNotMatch(aliasBlock(query, "discountProducts"), /notIn/);
+  assert.match(
+    aliasBlock(query, "discountProducts"),
+    /category: \{name: \{notIn: \["pod"\]\}\}/
+  );
 });
 
 test("the new and top pages pass the shared promo list filter", () => {
@@ -146,4 +149,69 @@ test("the cart store exposes the eligible amount without pod lines", () => {
   cart.selectedProducts = { hookah: { quantity: 1 }, pod: { quantity: 1 } };
   assert.equal(cart.amount, 1500);
   assert.equal(cart.promocodeAmount, 600);
+});
+
+const inCategory = (name, discount) => ({
+  discount,
+  category: { data: { attributes: { name } } }
+});
+
+test("a pod never shows a discount and other categories keep theirs", () => {
+  assert.equal(effectiveDiscount(inCategory("pod", 15)), 0);
+  assert.equal(effectiveDiscount(inCategory("hookah", 15)), 15);
+  assert.equal(effectiveDiscount(inCategory("hookah", "20")), 20);
+  assert.equal(effectiveDiscount({ discount: 10 }), 10);
+  assert.equal(effectiveDiscount({ discount: 15 }, "pod"), 0);
+  assert.equal(effectiveDiscount(null), 0);
+});
+
+test("the discount page filters pods out and the displays use the helper", () => {
+  const page = readFileSync(
+    resolve(src, "app/[locale]/discount-products/page.tsx"),
+    "utf8"
+  );
+  assert.match(page, /\.\.\.PROMO_LIST_FILTER/);
+  for (const file of [
+    "componets/organisms/Card/index.tsx",
+    "componets/organisms/ProductOverview/index.tsx",
+    "componets/organisms/ProductActionsStickyBar/index.tsx",
+    "componets/organisms/ListCartCard/index.tsx",
+    "componets/molecules/MainSearch/useProductSearch.ts"
+  ]) {
+    assert.match(
+      readFileSync(resolve(src, file), "utf8"),
+      /effectiveDiscount\(/
+    );
+  }
+});
+
+test("product JSON-LD offers a discounted pod at its full price", () => {
+  const { buildProductJsonLd } = load(
+    resolve(src, "utils/seo/productJsonLd.ts")
+  );
+  const offer = (category) =>
+    buildProductJsonLd({
+      product: { compositeId: "1_1", price: 1000, ...inCategory(category, 15) },
+      locale: "uk",
+      name: "Item",
+      description: "Text",
+      url: "https://example.com/item"
+    }).offers.price;
+  assert.equal(offer("pod"), 1000);
+  assert.equal(offer("hookah"), 850);
+});
+
+test("the hub from-price ignores a pod discount", async () => {
+  const { getCategoryMinPrice } = createLoader({
+    "@/lib/server": {
+      cachedQuery: async () => ({
+        data: {
+          cheapest: { data: [{ attributes: { price: 1000, discount: 0 } }] },
+          discounted: { data: [{ attributes: { price: 1200, discount: 50 } }] }
+        }
+      })
+    }
+  })(resolve(src, "lib/categoryPrice.ts"));
+  assert.equal(await getCategoryMinPrice("pod"), 1000);
+  assert.equal(await getCategoryMinPrice("hookah"), 600);
 });

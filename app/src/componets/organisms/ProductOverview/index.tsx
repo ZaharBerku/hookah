@@ -11,6 +11,7 @@ import { FC } from "react";
 
 import type { WeightOption } from "@/utils/catalog/tobaccoWeight";
 import { isInStock } from "@/utils/helpers";
+import { effectiveDiscount } from "@/utils/helpers/calculeteAmountWithDiscount";
 
 interface ProductOverviewProps {
   data: any;
@@ -31,7 +32,6 @@ const ProductOverview: FC<ProductOverviewProps> = ({
     odId,
     likes,
     price,
-    discount,
     product,
     compositeId,
     productOdId,
@@ -58,7 +58,7 @@ const ProductOverview: FC<ProductOverviewProps> = ({
         {weightOptions && <Weights options={weightOptions} />}
         {tastes && <RangesTaste taste={Object.entries(tastes)} />}
       </div>
-      <Price price={price} discount={discount} />
+      <Price price={price} discount={effectiveDiscount(data)} />
       <DeliveryInfo
         adultsOnly={data.category?.data?.attributes?.name === "pod"}
       />

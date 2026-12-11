@@ -1,5 +1,8 @@
 import { isUnbranded } from "@/utils/catalog/unbranded";
-import { calculeteAmountWithDiscount } from "@/utils/helpers/calculeteAmountWithDiscount";
+import {
+  calculeteAmountWithDiscount,
+  effectiveDiscount
+} from "@/utils/helpers/calculeteAmountWithDiscount";
 import { isInStock } from "@/utils/helpers/stock";
 import { parseOdId } from "@/utils/seo/productRoute";
 import {
@@ -13,6 +16,7 @@ interface ProductJsonLdInput {
     compositeId: string;
     price: number | string;
     discount?: number | string | null;
+    category?: { data?: { attributes?: { name?: string } } | null } | null;
     numberOf?: number | string | null;
     details?: { key: string; value: unknown }[] | null;
   };
@@ -66,7 +70,7 @@ export function buildProductJsonLd({
       priceCurrency: "UAH",
       price: calculeteAmountWithDiscount(
         Number(product.price),
-        Number(product.discount) || 0
+        effectiveDiscount(product)
       ),
       availability: isInStock(product.numberOf)
         ? "https://schema.org/InStock"

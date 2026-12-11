@@ -271,8 +271,8 @@ A single product is the same with one variant and `"color": null`. For coal/acce
 
 ## Pod systems and cartridges
 
-- Category `pod` (documentId is set in `CATEGORIES` of `scripts/import_products.py` once the category exists in Strapi;
-  until then the script refuses to import pods, while `--check` still validates the spec). Entity and component: `pod`
+- Category `pod` (documentId `jc2sklf7x484em65f7xw7brb`, set in `CATEGORIES` of `scripts/import_products.py`;
+  types `pod-systemy` `l8h0z0f3iulovdam8crr7hp4`, `kartrydzhi` `wse1gjpxak9cv7r4f1nyxb3s`). Entity and component: `pod`
   (`products.pod` / `currentProduct.pod`). Spec `type` (documentId) is required: `pod-systemy` (devices) or `kartrydzhi`
   (cartridges). One spec per type: also set `typeSlug` to `pod-systemy` or `kartrydzhi`; `--check` rejects a spec whose
   entities do not match it, or an invalid enum value or discount.

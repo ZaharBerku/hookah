@@ -4,6 +4,10 @@ import { resolve, sep } from "node:path";
 import { test } from "node:test";
 import { runInThisContext } from "node:vm";
 
+import {
+  parentShowsWholeSection,
+  selectionProblems
+} from "./support/landing-selections.mjs";
 import { appRequire, createLoader, src } from "./support/load-tsx.mjs";
 
 const { createTranslator } = appRequire("next-intl");
@@ -90,20 +94,24 @@ test("pod city pages differ from each other and each opens with another model", 
   assert.equal(new Set(leads).size, POD_CITIES.length, leads.join(", "));
 });
 
-test("no pod city page repeats a pod landing's product set", () => {
-  const landingSets = {
+test("no pod city page repeats the product set of a pod landing or brand page", () => {
+  const all = (model) =>
+    Object.keys(catalog)
+      .map(Number)
+      .filter((id) => modelOf(id) === model);
+  const pageSets = {
     "do-500-hrn": all("ELFX"),
     "z-ekranom": [...all("S360"), ...all("T360"), ...all("Eco Nano Pro")],
     "z-knopkoiu": [...all("S360"), ...all("T360")]
   };
-  for (const city of POD_CITIES)
-    for (const [slug, ids] of Object.entries(landingSets))
-      assert.ok(!sameSet(idsOf(city), ids), `${city} repeats ${slug}`);
-  function all(model) {
-    return Object.keys(catalog)
+  for (const brand of new Set(Object.values(catalog).map((p) => p.brand)))
+    pageSets[brand] = Object.keys(catalog)
       .map(Number)
-      .filter((id) => modelOf(id) === model);
-  }
+      .filter((id) => catalog[id].brand === brand);
+  assert.deepEqual(Object.keys(pageSets).length, 6);
+  for (const city of POD_CITIES)
+    for (const [page, ids] of Object.entries(pageSets))
+      assert.ok(!sameSet(idsOf(city), ids), `${city} repeats ${page}`);
 });
 
 test("pod city pages offer the courier exactly where hookah city pages do", () => {
@@ -359,4 +367,36 @@ test("the pod hub and the pod systems page link every pod city page", async () =
     "utf8"
   );
   assert.match(hubPage, /withLandingCitySections\(\s*locale,\s*"pod",/);
+});
+
+test("the selection check skips the parent's first page rule only while that page shows every pod system", () => {
+  const parent = fixture.parentFirstPage.pod;
+  for (const locale of LOCALES) {
+    assert.equal(parent[locale].length, 24, locale);
+    assert.ok(parentShowsWholeSection(catalog, parent[locale]), locale);
+  }
+  for (const city of POD_CITIES) {
+    const found = selectionProblems(catalogLandingOf("pod", city), {
+      catalog,
+      parentFirstPage: parent
+    });
+    assert.deepEqual(found, { problems: [], warnings: [] }, city);
+  }
+  const lead = idsOf("kyiv")[0];
+  const partial = Object.fromEntries(
+    LOCALES.map((locale) => [
+      locale,
+      parent[locale].filter((id) => id !== idsOf("kyiv").at(-1))
+    ])
+  );
+  assert.equal(parentShowsWholeSection(catalog, partial.uk), false);
+  const { problems } = selectionProblems(catalogLandingOf("pod", "kyiv"), {
+    catalog,
+    parentFirstPage: partial
+  });
+  assert.ok(
+    problems.some((problem) => problem.includes(`${lead} (#1)`)),
+    problems.join("\n")
+  );
+  assert.equal(parentShowsWholeSection({}, []), false);
 });

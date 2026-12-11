@@ -92,7 +92,6 @@ export async function withLandingCityFaq(
   }));
 }
 
-// A city page passes its own slug, so it links only the other cities of its section.
 export async function withLandingCitySections<
   Section extends { title: string; paragraphs: string[]; items?: string[] }
 >(

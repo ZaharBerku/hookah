@@ -42,6 +42,7 @@ export const createOrderFixtures = (strapi) => {
     shared = {
       tobacco: await category("tobacco"),
       coal: await category("coal"),
+      pod: await category("pod"),
       image,
     };
     return shared;

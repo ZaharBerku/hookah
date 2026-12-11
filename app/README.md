@@ -51,6 +51,8 @@ UPDATE_ALLOWLIST=1 node --test tests/text-uniqueness.test.mjs
 
 Brand pages without written texts are listed in `tests/fixtures/brand-pages.json` (the brand listing URLs of the live sitemap); add a new brand page there.
 
+To check new texts for copies elsewhere on the web (paid, run by hand), see `node scripts/copyscape-check.mjs --help`. Start with `--dry-run`.
+
 ## Learn More
 
 To learn more about Next.js, take a look at the following resources:

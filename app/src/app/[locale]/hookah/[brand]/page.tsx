@@ -4,7 +4,7 @@ import { SectionFAQ } from "@/componets/organisms/SectionFAQ";
 import { SiblingBrands } from "@/componets/organisms/SiblingBrands";
 import { BrandPage } from "@/componets/pages/BrandPage";
 import { GET_BRAND_BY_SLUG_QUERY } from "@/query/brand";
-import { getTranslations } from "next-intl/server";
+import { getMessages, getTranslations } from "next-intl/server";
 import { notFound } from "next/navigation";
 
 import { getBrandTexts } from "@/lib/brandTexts";
@@ -29,6 +29,8 @@ import { Category } from "@/utils/types";
 export const dynamic = "force-dynamic";
 export const maxDuration = 45;
 
+const TITLE_LIMIT = 65;
+
 const brandDisplayName = async (
   locale: "uk" | "ru",
   slug: string,
@@ -39,22 +41,36 @@ const brandDisplayName = async (
   return t("name");
 };
 
+const hookahBrandKind = async (locale: "uk" | "ru", slug: string) => {
+  const messages = (await getMessages({ locale })) as {
+    Hookah?: { Brands?: Record<string, { kind?: unknown } | undefined> };
+  };
+  const kind = messages.Hookah?.Brands?.[slug]?.kind;
+  return typeof kind === "string" ? kind : undefined;
+};
+
 const hookahBrandTitle = async (
   locale: "uk" | "ru",
   slug: string,
   brand: string
 ) => {
-  const [t, price] = await Promise.all([
+  const [t, kind, price] = await Promise.all([
     getTranslations({ locale, namespace: "Hookah.Metadata" }),
-    getCategoryMinPrice(Category.HOOKAH, slug)
+    hookahBrandKind(locale, slug),
+    isUnbranded(slug) ? null : getCategoryMinPrice(Category.HOOKAH, slug)
   ]);
-  const shortTitle = t("brandTitle", { brand });
+  const values = { brand, kind: kind ?? t("brandKind") };
+  const shortTitle = t("brandTitle", values);
+  const title =
+    price === null
+      ? shortTitle
+      : t("brandTitleWithPrice", {
+          ...values,
+          price: String(Math.floor(price))
+        });
   return {
     shortTitle,
-    title:
-      price === null
-        ? shortTitle
-        : t("brandTitleWithPrice", { brand, price: String(Math.floor(price)) })
+    title: title.length > TITLE_LIMIT ? shortTitle : title
   };
 };
 
@@ -64,8 +80,11 @@ const hookahBrandHeading = async (
   brand: string
 ) => {
   if (isUnbranded(slug)) return brand;
-  const t = await getTranslations({ locale, namespace: "Hookah.Metadata" });
-  return t("brandHeading", { brand });
+  const [t, kind] = await Promise.all([
+    getTranslations({ locale, namespace: "Hookah.Metadata" }),
+    hookahBrandKind(locale, slug)
+  ]);
+  return t("brandHeading", { brand, kind: kind ?? t("brandKind") });
 };
 
 export default async function Brand({
@@ -174,12 +193,16 @@ export async function generateMetadata({
     namespace: "Hookah.Brands"
   });
   const brandName = await brandDisplayName(locale, params.brand, brand.name);
-  const { title: brandTitle, description: brandDescription } =
-    await getBrandTexts(locale, `Hookah.Brands.${params.brand}`, brandName);
+  const { description: brandDescription } = await getBrandTexts(
+    locale,
+    `Hookah.Brands.${params.brand}`,
+    brandName
+  );
+  const titleBrand = isUnbranded(params.brand)
+    ? (await getTranslations({ locale, namespace: "Unbranded" }))("inline")
+    : brandName;
   const { title, description } = await listPageText(locale, searchParams, {
-    ...(isUnbranded(params.brand)
-      ? { title: brandTitle }
-      : await hookahBrandTitle(locale, params.brand, brandName)),
+    ...(await hookahBrandTitle(locale, params.brand, titleBrand)),
     description: brandDescription ?? t("description", { brand: brandName })
   });
   return {

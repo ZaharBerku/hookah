@@ -18,15 +18,11 @@ const strings = (node, path = []) =>
         strings(value, [...path, key])
       );
 
-// Leftover copy that no page reads.
-const UNUSED_PATHS = ["Accessory.Brands."];
 const UKRAINIAN_ONLY = /[іїєґІЇЄҐ]/;
 
 test("Russian messages contain no Ukrainian-only letters", () => {
-  const found = strings(readMessages("ru")).filter(
-    ([path, value]) =>
-      !UNUSED_PATHS.some((prefix) => path.startsWith(prefix)) &&
-      UKRAINIAN_ONLY.test(value)
+  const found = strings(readMessages("ru")).filter(([, value]) =>
+    UKRAINIAN_ONLY.test(value)
   );
   assert.deepEqual(found, []);
 });

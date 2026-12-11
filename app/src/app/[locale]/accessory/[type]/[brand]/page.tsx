@@ -14,7 +14,7 @@ import {
   canonicalListPage,
   getInitialProductList
 } from "@/lib/productList";
-import { requireListingType } from "@/lib/requireListingType";
+import { listingTypeTitle, requireListingType } from "@/lib/requireListingType";
 import { cachedQuery } from "@/lib/server";
 import { isUnbranded } from "@/utils/catalog/unbranded";
 import { checkImageFormat, getLocale } from "@/utils/helpers";
@@ -141,7 +141,7 @@ export async function generateMetadata({
       isUnbranded(params.brand)
         ? (await getTranslations({ locale, namespace: "Unbranded" }))("inline")
         : brandName,
-      (await getTranslations({ locale, namespace: "Breadcrumb" }))(params.type)
+      await listingTypeTitle(locale, "Accessory", params.type)
     );
   const { title, description } = await listPageText(locale, searchParams, {
     title: brandTitle,

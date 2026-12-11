@@ -4,10 +4,11 @@ import { CompanionProducts } from "@/componets/organisms/CompanionProducts";
 import { CompatibleParts } from "@/componets/organisms/CompatibleParts";
 import { AccessoryProductPage } from "@/componets/pages/AccessoryProductPage";
 import { GET_ACCESSORY_PRODUCT_BY_COMPOSITE_ID_QUERY } from "@/query/accessory";
-import { getTranslations, unstable_setRequestLocale } from "next-intl/server";
+import { unstable_setRequestLocale } from "next-intl/server";
 
 import { catalogNotFound, confirmCatalogRender } from "@/lib/catalogRead";
 import { loadCompatibleParts } from "@/lib/compatibleParts";
+import { getProductMetaText } from "@/lib/productMeta";
 import { getCachedQuery, productReadSettings } from "@/lib/server";
 import { checkImageFormat, getLocale } from "@/utils/helpers";
 import { replaceS3WithCDN } from "@/utils/helpers/replaceS3WithCDN";
@@ -15,7 +16,7 @@ import { withDescriptionHtml } from "@/utils/markdown";
 import { buildAlternates } from "@/utils/seo/alternates";
 import { getBreadcrumbProps } from "@/utils/seo/breadcrumbs";
 import { SITE_NAME } from "@/utils/seo/openGraph";
-import { productMetaDescription } from "@/utils/seo/productDescription";
+import { productOwnDescription } from "@/utils/seo/productDescription";
 import { buildProductJsonLd } from "@/utils/seo/productJsonLd";
 import { getProductPath } from "@/utils/seo/productPath";
 
@@ -53,10 +54,6 @@ export default async function BongProduct({
 }) {
   const { entry, loading, path } = await getBongProduct(params);
   const locale = getLocale(params);
-  const tMetadata = await getTranslations({
-    locale,
-    namespace: "Bong.Product.Metadata"
-  });
   const [, type, brand, id] = path;
   const product = entry.attributes;
   const imageUrl = replaceS3WithCDN(
@@ -68,10 +65,7 @@ export default async function BongProduct({
     product,
     locale,
     name: product.name,
-    description: productMetaDescription(
-      product,
-      tMetadata("description", { name: product.name })
-    ),
+    description: productOwnDescription(product),
     image: imageUrl,
     brandName,
     brandSlug: brand,
@@ -121,24 +115,19 @@ export async function generateMetadata({ params }: { params: ProductParams }) {
   const product = entry.attributes;
   const image = replaceS3WithCDN(product.previewImage?.data?.attributes?.url);
   const alternates = buildAlternates(locale, path);
-  const t = await getTranslations({
+  const { title, description } = await getProductMetaText(
     locale,
-    namespace: "Bong.Product.Metadata"
-  });
+    product,
+    path
+  );
   await confirmCatalogRender();
   return {
-    title: t("title", { name: product.name }),
-    description: productMetaDescription(
-      product,
-      t("description", { name: product.name })
-    ),
+    title,
+    description,
     alternates,
     openGraph: {
-      title: t("title", { name: product.name }),
-      description: productMetaDescription(
-        product,
-        t("description", { name: product.name })
-      ),
+      title,
+      description,
       siteName: SITE_NAME,
       images: image
         ? [

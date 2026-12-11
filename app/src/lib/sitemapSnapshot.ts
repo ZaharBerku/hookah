@@ -3,6 +3,7 @@ import type { MetadataRoute } from "next";
 import { randomUUID } from "node:crypto";
 import { gunzipSync, gzipSync } from "node:zlib";
 
+import { isDegraded } from "./degradedMark";
 import {
   deleteSitemapValue,
   readSitemapValue,
@@ -24,6 +25,7 @@ const NEWEST = "newest";
 const BUILD_TIMEOUT_MS = 55_000;
 const MAX_VIEW_ATTEMPTS = 4;
 const SUPERSEDED_TTL_SECONDS = 86_400;
+const DEGRADED_TTL_SECONDS = 600;
 
 const readPublication = async (): Promise<Publication> => {
   const value = await readSitemapValue("publication");
@@ -205,11 +207,13 @@ const generateSnapshot = async (
   if (existing) return decode(existing);
   const superseded = (await readPublication()).current !== current;
   // A superseded build can lose the race for the pointer and be left behind; let the cache drop it.
-  await writeSitemapValue(
-    current,
-    packed,
-    superseded ? SUPERSEDED_TTL_SECONDS : undefined
-  );
+  // A build from failed landing totals expires soon so the next read rebuilds it.
+  const ttl = superseded
+    ? SUPERSEDED_TTL_SECONDS
+    : isDegraded(entries)
+      ? DEGRADED_TTL_SECONDS
+      : undefined;
+  await writeSitemapValue(current, packed, ttl);
   const state = await readPublication();
   if (state.current !== current) {
     const kept = build && (await keepAsNewest(current, build, state));

@@ -7,7 +7,11 @@ import { confirmCatalogRender } from "@/lib/catalogRead";
 import { replaceS3WithCDN } from "@/utils/helpers/replaceS3WithCDN";
 import { type Locale, requireLocale } from "@/utils/helpers/requireLocale";
 import { articleAlternates } from "@/utils/seo/articleAlternates";
-import { articleFaqJsonLd, articleJsonLd } from "@/utils/seo/articleJsonLd";
+import {
+  articleFaqJsonLd,
+  articleJsonLd,
+  articleModifiedAt
+} from "@/utils/seo/articleJsonLd";
 import { JsonLd } from "@/utils/seo/jsonLd";
 import { SITE_NAME, SITE_OPEN_GRAPH_IMAGES } from "@/utils/seo/openGraph";
 
@@ -74,7 +78,7 @@ export async function generateMetadata({ params }: PageProps) {
         : SITE_OPEN_GRAPH_IMAGES,
       type: "article" as const,
       publishedTime: article.publishedOn,
-      modifiedTime: article.updatedAt,
+      modifiedTime: articleModifiedAt(article),
       url: alternates.canonical,
       locale: locale === "uk" ? "uk_UA" : "ru_UA"
     }

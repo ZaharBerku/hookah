@@ -2,6 +2,7 @@ import { MetadataRoute } from "next";
 
 import { fetchBongTotals } from "@/lib/bongTotals";
 import { fetchSitemapProducts } from "@/lib/catalogProducts";
+import { isDegraded, markDegraded } from "@/lib/degradedMark";
 import { fetchLandingTotals } from "@/lib/landingTotals";
 import { readSitemap } from "@/lib/sitemapSnapshot";
 import { withReadDeadline } from "@/lib/withTimeout";
@@ -90,7 +91,7 @@ const generateSitemap = async (): Promise<MetadataRoute.Sitemap> => {
     "Strapi landing totals timed out"
   );
 
-  return [
+  const entries: MetadataRoute.Sitemap = [
     listingEntry(index, "uk", "", 1, "weekly"),
     listingEntry(index, "ru", "", 1, "weekly"),
     ...categories.flatMap((category) => [
@@ -116,6 +117,7 @@ const generateSitemap = async (): Promise<MetadataRoute.Sitemap> => {
       : []),
     ...articles
   ];
+  return markDegraded(entries, landingTotals?.some(isDegraded) ?? false);
 };
 
 export default function sitemap() {

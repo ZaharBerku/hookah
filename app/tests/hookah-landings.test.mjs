@@ -896,3 +896,26 @@ test("a hookah landing with no products is not indexed", async (t) => {
   ).generateMetadata(request("uk"));
   assert.deepEqual(metadata.robots, { index: false, follow: true });
 });
+
+test("totals are marked degraded only when a query was rejected", async (t) => {
+  t.mock.method(console, "warn", () => {});
+  const { isDegraded } = loadSource("lib/degradedMark.ts");
+  const load = (rejectPods) =>
+    loadSource("lib/landingTotals.ts", {
+      "@/lib/server": {
+        fetchCatalogData: async (query, variables) => {
+          if (rejectPods && print(query).includes("PodLandingTotals")) {
+            throw { networkError: { statusCode: 400 } };
+          }
+          return Object.fromEntries(
+            Object.keys(variables)
+              .filter((key) => key !== "locale")
+              .map((key) => [key, { meta: { pagination: { total: 0 } } }])
+          );
+        }
+      }
+    }).fetchLandingTotals;
+  const signal = new AbortController().signal;
+  assert.equal(isDegraded(await load(false)("uk", signal)), false);
+  assert.equal(isDegraded(await load(true)("uk", signal)), true);
+});

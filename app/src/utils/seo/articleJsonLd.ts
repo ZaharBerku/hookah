@@ -16,6 +16,12 @@ const STORE = {
   url: `${SITE_URL}/uk`
 };
 
+export const articleModifiedAt = ({
+  publishedOn,
+  updatedAt
+}: Pick<Article, "publishedOn" | "updatedAt">) =>
+  updatedAt.slice(0, 10) < publishedOn.slice(0, 10) ? publishedOn : updatedAt;
+
 export const articleJsonLd = (locale: ArticleLocale, article: Article) => {
   const { canonical } = articleAlternates(
     locale,
@@ -31,7 +37,7 @@ export const articleJsonLd = (locale: ArticleLocale, article: Article) => {
     description: article.metaDescription,
     image: cover ? replaceS3WithCDN(cover) : SITE_OPEN_GRAPH_IMAGE_URL,
     datePublished: article.publishedOn,
-    dateModified: article.updatedAt,
+    dateModified: articleModifiedAt(article),
     inLanguage: locale,
     mainEntityOfPage: canonical,
     author: STORE,

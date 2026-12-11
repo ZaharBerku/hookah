@@ -12,3 +12,16 @@ export async function requireListingType(
   const messages = await getMessages({ locale });
   if (!getListingTypeMessages(messages, category, type)) notFound();
 }
+
+export async function listingTypeTitle(
+  locale: "uk" | "ru",
+  category: ListingNamespace,
+  type: string
+) {
+  const entry = getListingTypeMessages(
+    await getMessages({ locale }),
+    category,
+    type
+  );
+  return entry?.title as string | undefined;
+}

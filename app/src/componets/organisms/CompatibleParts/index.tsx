@@ -44,7 +44,8 @@ export async function CompatibleParts({
               {part.imageUrl && (
                 <img
                   src={part.imageUrl}
-                  alt=""
+                  alt={part.name}
+                  aria-hidden="true"
                   width={56}
                   height={56}
                   loading="lazy"

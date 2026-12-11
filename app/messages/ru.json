@@ -77,16 +77,10 @@
       "titleWithPrice": "Купить табак для кальяна от {price} грн, 18+ | Hookah Store",
       "descriptionWithPrice": "Покупайте замену табака для кальяна: бестабачные безникотиновые смеси от {price} грн с доставкой Новой почтой по Украине. Продажа только лицам от 18 лет."
     },
-    "Product": {
-      "Metadata": {
-        "title": "{name} | Hookah Store",
-        "description": "{name} в каталоге Hookah Store: тип продукции, фасовка, страна производства, цена и наличие. Продажа только лицам от 18 лет."
-      }
-    },
     "Brands": {
       "swipe": {
         "Metadata": {
-          "title": "Купить смеси Swipe (Свайп): 50, 100 и 250 г | Hookah Store",
+          "title": "Смеси Swipe (Свайп): 50, 100 и 250 г — купить | Hookah Store",
           "description": "Swipe — бестабачные смеси для кальяна украинского производства в фасовке 50, 100 и 250 г. Покупайте с доставкой Новой почтой, только 18+."
         },
         "heading": "Купить смеси Swipe (Свайп)",
@@ -146,21 +140,13 @@
       "titleWithPrice": "Купить кальян в Украине — цены от {price} грн, доставка | Hookah Store",
       "descriptionWithPrice": "Кальяны от {price} грн с доставкой Новой почтой по Украине: покупайте шахты Hornet, Karma, AROMA и GRAMM или модели из нержавеющей стали.",
       "descriptionWithRange": "Кальяны от {min} до {max} грн с доставкой Новой почтой по Украине: покупайте шахты Hornet, YAHYA, Karma, AROMA и GRAMM или модели из нержавеющей стали.",
-      "brandTitle": "Кальяны {brand} — купить | Hookah Store",
-      "brandTitleWithPrice": "Кальяны {brand} — купить, цены от {price} грн | Hookah Store",
-      "brandHeading": "Кальяны {brand}"
-    },
-    "Product": {
-      "Metadata": {
-        "title": "{name} Купить Онлайн с Доставкой | Hookah Store",
-        "description": "{name} в интернет-магазине кальянов Hookah Store: характеристики, цена и наличие. Отправка Новой почтой в течение 1–2 дней."
-      }
+      "brandTitle": "{kind} {brand} — купить | Hookah Store",
+      "brandTitleWithPrice": "{kind} {brand} — купить, цены от {price} грн | Hookah Store",
+      "brandHeading": "{kind} {brand}",
+      "brandKind": "Кальяны"
     },
     "Brands": {
       "yahya": {
-        "Metadata": {
-          "title": "Купить Кальян Yahya - Кальян Яха | Hookah Store"
-        },
         "title": "Кальяны Yahya (Кальян Яха)",
         "faq": [
           {
@@ -182,9 +168,7 @@
         ]
       },
       "gramm": {
-        "Metadata": {
-          "title": "Купить Кальян Gramm - Кальян Грамм | Hookah Store"
-        },
+        "kind": "Шахты и кальяны",
         "title": "Кальяны Gramm (Кальян Грамм)",
         "faq": [
           {
@@ -206,10 +190,8 @@
         ]
       },
       "gipsy": {
-        "Metadata": {
-          "title": "Купить Кальян Gipsy - Кальян Джипси | Hookah Store"
-        },
-        "title": "Кальяны Gipsy (Кальян Джипси)",
+        "kind": "Шахты",
+        "title": "Шахты Gipsy (Шахта Джипси)",
         "faq": [
           {
             "title": "Кальяны Gipsy",
@@ -230,9 +212,7 @@
         ]
       },
       "t-hookah": {
-        "Metadata": {
-          "title": "Купить Кальян T-Hookah - Обзор Кальянов | Hookah Store"
-        },
+        "kind": "Кальяны и шахты",
         "title": "Кальяны T-Hookah (Кальян Т-Хука)",
         "faq": [
           {
@@ -254,9 +234,7 @@
         ]
       },
       "2x2-hookah": {
-        "Metadata": {
-          "title": "Купить Кальян 2x2 Hookah - Кальяны 2x2 | Hookah Store"
-        },
+        "kind": "Кальяны и шахты",
         "title": "Кальяны 2x2 Hookah (Кальян 2x2)",
         "faq": [
           {
@@ -278,10 +256,8 @@
         ]
       },
       "sunrise": {
-        "Metadata": {
-          "title": "Купить Кальян Sunrise - Кальяны Sunrise | Hookah Store"
-        },
-        "title": "Кальяны Sunrise (Кальян Санрайз)",
+        "kind": "Шахты",
+        "title": "Шахты Sunrise (Шахта Санрайз)",
         "faq": [
           {
             "title": "Кальяны Sunrise",
@@ -302,9 +278,7 @@
         ]
       },
       "karma": {
-        "Metadata": {
-          "title": "Купить Кальян Karma - Кальяны Karma | Hookah Store"
-        },
+        "kind": "Шахты и кальяны",
         "title": "Кальяны Karma (Кальян Карма)",
         "faq": [
           {
@@ -326,9 +300,7 @@
         ]
       },
       "aroma": {
-        "Metadata": {
-          "title": "Купить шахту кальяна Aroma - Кальян Арома | Hookah Store"
-        },
+        "kind": "Шахты и кальяны",
         "title": "Шахты и кальяны Aroma (Кальян Арома)",
         "faq": [
           {
@@ -354,10 +326,8 @@
         ]
       },
       "tiaga": {
-        "Metadata": {
-          "title": "Купить шахту кальяна Tiaga - Кальян Тиага | Hookah Store"
-        },
-        "title": "Шахты и кальяны Tiaga (Кальян Тиага)",
+        "kind": "Шахты",
+        "title": "Шахты Tiaga (Шахта Тиага)",
         "faq": [
           {
             "title": "Шахты кальяна Tiaga",
@@ -382,9 +352,7 @@
         ]
       },
       "totem": {
-        "Metadata": {
-          "title": "Купить кальян Totem - Кальян Тотем | Hookah Store"
-        },
+        "kind": "Шахты и кальяны",
         "title": "Шахты и кальяны Totem (Кальян Тотем)",
         "faq": [
           {
@@ -410,9 +378,7 @@
         ]
       },
       "hornet": {
-        "Metadata": {
-          "title": "Купить кальян Hornet - Кальян Хорнет | Hookah Store"
-        },
+        "kind": "Кальяны и шахты",
         "title": "Кальяны и шахты Hornet (Кальян Хорнет)",
         "faq": [
           {
@@ -440,7 +406,6 @@
       "description": "Купите Кальяны {brand} в Hookah Store. Широкий ассортимент и высокое качество кальянов. Быстрая доставка по всей Украине!",
       "storm": {
         "Metadata": {
-          "title": "Кальяны Storm Hookah | Hookah Store",
           "description": "Комплекты Storm Mini Crystal Glass, модели Small 2.0 и Rocket. Сравните колбы, расцветки и состав комплектов."
         },
         "title": "Кальяны Storm Hookah",
@@ -465,7 +430,6 @@
       },
       "amotion": {
         "Metadata": {
-          "title": "Кальяны Amotion | Hookah Store",
           "description": "Amotion FUTR, Pedal RX и Valve. Сравните расцветки, материалы и комплектацию моделей перед покупкой."
         },
         "title": "Кальяны Amotion",
@@ -489,8 +453,8 @@
         ]
       },
       "moze": {
+        "kind": "Кальяны и шахты",
         "Metadata": {
-          "title": "Кальяны Moze | Hookah Store",
           "description": "Кальяны Moze Breeze Two, Sphere и Tradi. Сравните материалы шахты, расцветки и тип тяги."
         },
         "title": "Кальяны Moze",
@@ -515,7 +479,6 @@
       },
       "adalya": {
         "Metadata": {
-          "title": "Кальяны Adalya Hookah | Hookah Store",
           "description": "Adalya ATH серий L-Steel и T-Brass. Модели с хрустальными колбами Yakut, Safir и Firuze отличаются материалами шахты."
         },
         "title": "Кальяны Adalya Hookah",
@@ -539,8 +502,8 @@
         ]
       },
       "sunpipe": {
+        "kind": "Шахты",
         "Metadata": {
-          "title": "Шахты для кальяна Sunpipe Odin | Hookah Store",
           "description": "Шахты Sunpipe Odin украинского производства. В Classic Black сталь AISI 304 сочетается с ясенем. Посмотрите фотографии отделки и состав комплекта каждой шахты."
         },
         "title": "Шахты для кальяна Sunpipe Odin",
@@ -565,7 +528,6 @@
       },
       "hookah": {
         "Metadata": {
-          "title": "Кальяны HOOKAH | Hookah Store",
           "description": "Кальяны HOOKAH с колбой, чашей и шлангом. Сравните материалы шахт Aurora и Orbit и посмотрите, как устроена кубическая колба Meduza."
         },
         "title": "Кальяны HOOKAH",
@@ -589,8 +551,8 @@
         ]
       },
       "replica": {
+        "kind": "Кальяны и шахты",
         "Metadata": {
-          "title": "Кальяны Replica | Hookah Store",
           "description": "Шахты и кальяны Replica. Для AMG Y37-S колбу подбирают отдельно, а Flash Bang продаётся с колбой. В карточках указан состав комплекта каждой модели."
         },
         "title": "Кальяны Replica",
@@ -614,8 +576,8 @@
         ]
       },
       "embery": {
+        "kind": "Шахты и кальяны",
         "Metadata": {
-          "title": "Купить шахту кальяна Embery - Кальян Эмбери | Hookah Store",
           "description": "Шахты Embery MONO-H 4.0 и Equal из нержавеющей стали и полиацеталя, кальян MiniMONO 3.1 с колбой. Трубка 13 мм, колба крепится через уплотнитель."
         },
         "title": "Шахты и кальяны Embery (Кальян Эмбери)",
@@ -975,12 +937,6 @@
       "titleWithPrice": "Уголь для кальяна купить — кокосовый уголь от {price} грн, доставка по Украине | Hookah Store",
       "descriptionWithPrice": "Кокосовый и ореховый уголь для кальяна от {price} грн. Кубики 25 мм и секторные формы, упаковки на 3, 18, 24, 33, 36 и 72 штуки. Доставка Новой почтой."
     },
-    "Product": {
-      "Metadata": {
-        "title": "{name} Купить Онлайн с Доставкой | Hookah Store",
-        "description": "{name} в разделе угля для кальяна Hookah Store: фасовка, цена и наличие. Отправка Новой почтой в течение 1–2 дней."
-      }
-    },
     "Main": {
       "title": "Уголь для кальяна в каталоге",
       "sections": [
@@ -1043,10 +999,10 @@
     "Types": {
       "gorihove": {
         "Metadata": {
-          "title": "Купить Ореховый Уголь Для Кальяна в Украине | Hookah Store",
+          "title": "Купить ореховый уголь для кальяна в Украине | Hookah Store",
           "description": "Покупайте ореховый уголь для кальяна в Hookah Store - большой выбор продукции, высокое качество и доступные цены. Заказывайте ореховый уголь сейчас с быстрой доставкой по Украине!"
         },
-        "title": "Ореховый Уголь Для Кальяна",
+        "title": "Ореховый уголь для кальяна",
         "faq": [
           {
             "title": "Что такое ореховый уголь для кальяна?",
@@ -1111,7 +1067,7 @@
     "Brands": {
       "yahya": {
         "Metadata": {
-          "title": "Купить Уголь для Кальяна Yahya - Высококачественный Уголь | Hookah Store"
+          "title": "Кокосовый уголь Yahya (Яха) для кальяна — купить | Hookah Store"
         },
         "title": "Уголь для кальянов Yahya",
         "faq": [
@@ -1135,7 +1091,7 @@
       },
       "gorilla": {
         "Metadata": {
-          "title": "Купить Уголь для Кальяна Gorilla - Уголь Горилла | Hookah Store"
+          "title": "Кокосовый уголь Gorilla (Горилла) — купить | Hookah Store"
         },
         "title": "Уголь для кальянов Gorilla (Уголь Горилла)",
         "faq": [
@@ -1159,9 +1115,9 @@
       },
       "escobar": {
         "Metadata": {
-          "title": "Купить Уголь для Кальяна Escobar - Кокосовый Уголь Эскобар | Hookah Store"
+          "title": "Кокосовый уголь Escobar (Эскобар) — купить | Hookah Store"
         },
-        "title": "Уголь для кальянов Escobar (Кокосовый Уголь Эскобар)",
+        "title": "Уголь для кальянов Escobar (Кокосовый уголь Эскобар)",
         "faq": [
           {
             "title": "Уголь Escobar для кальянов",
@@ -1183,9 +1139,9 @@
       },
       "coaleco": {
         "Metadata": {
-          "title": "Купить Уголь для Кальяна Coaleco - Кокосовый Уголь Коалеко | Hookah Store"
+          "title": "Кокосовый уголь Coaleco (Коалеко) — купить | Hookah Store"
         },
-        "title": "Уголь для кальянов Coaleco (Кокосовый Уголь Коалеко)",
+        "title": "Уголь для кальянов Coaleco (Кокосовый уголь Коалеко)",
         "faq": [
           {
             "title": "Уголь Coaleco для кальянов",
@@ -1207,9 +1163,9 @@
       },
       "phoenix": {
         "Metadata": {
-          "title": "Купить Уголь для Кальяна Phoenix - Кокосовый Уголь Феникс | Hookah Store"
+          "title": "Кокосовый уголь Phoenix (Феникс) — купить | Hookah Store"
         },
-        "title": "Уголь для кальянов Phoenix (Кокосовый Уголь Феникс)",
+        "title": "Уголь для кальянов Phoenix (Кокосовый уголь Феникс)",
         "faq": [
           {
             "title": "Уголь Phoenix для кальянов",
@@ -1231,9 +1187,9 @@
       },
       "gresco": {
         "Metadata": {
-          "title": "Купить Ореховый Уголь для Кальяна Gresco - Натуральный Уголь | Hookah Store"
+          "title": "Ореховый уголь Gresco для кальяна — купить | Hookah Store"
         },
-        "title": "Уголь для кальянов Gresco (Ореховый Уголь Gresco)",
+        "title": "Уголь для кальянов Gresco (Ореховый уголь Gresco)",
         "faq": [
           {
             "title": "Уголь Gresco для кальянов",
@@ -1255,9 +1211,9 @@
       },
       "tom-coco-gold": {
         "Metadata": {
-          "title": "Купить Уголь для Кальяна Tom Coco - Кокосовый Уголь Том Коко | Hookah Store"
+          "title": "Кокосовый уголь Tom Coco (Том Коко) — купить | Hookah Store"
         },
-        "title": "Уголь для кальянов Tom Coco (Кокосовый Уголь Том Коко)",
+        "title": "Уголь для кальянов Tom Coco (Кокосовый уголь Том Коко)",
         "faq": [
           {
             "title": "Уголь Tom Coco для кальянов",
@@ -1279,9 +1235,9 @@
       },
       "unity": {
         "Metadata": {
-          "title": "Купить Уголь для Кальяна Unity - Кокосовый Уголь Юнити | Hookah Store"
+          "title": "Кокосовый уголь Unity (Юнити) — купить | Hookah Store"
         },
-        "title": "Уголь для кальянов Unity (Кокосовый Уголь Юнити)",
+        "title": "Уголь для кальянов Unity (Кокосовый уголь Юнити)",
         "faq": [
           {
             "title": "Уголь Unity для кальянов",
@@ -1303,9 +1259,9 @@
       },
       "garden": {
         "Metadata": {
-          "title": "Купить Уголь для Кальяна Garden - Кокосовый Уголь Гарден | Hookah Store"
+          "title": "Кокосовый уголь Garden (Гарден) — купить | Hookah Store"
         },
-        "title": "Уголь для кальянов Garden (Кокосовый Уголь Гарден)",
+        "title": "Уголь для кальянов Garden (Кокосовый уголь Гарден)",
         "faq": [
           {
             "title": "Уголь Garden для кальянов",
@@ -1327,9 +1283,9 @@
       },
       "ignis": {
         "Metadata": {
-          "title": "Купить Уголь для Кальяна Ignis - Кокосовый Уголь Игнис | Hookah Store"
+          "title": "Кокосовый уголь Ignis (Игнис) — купить | Hookah Store"
         },
-        "title": "Уголь для кальянов Ignis (Кокосовый Уголь Игнис)",
+        "title": "Уголь для кальянов Ignis (Кокосовый уголь Игнис)",
         "faq": [
           {
             "title": "Уголь Ignis для кальянов",
@@ -1371,7 +1327,7 @@
       },
       "avalon": {
         "Metadata": {
-          "title": "Кокосовый уголь AVALON 25 мм и сегменты для калауда | Hookah Store"
+          "title": "Кокосовый уголь AVALON 25 мм и сегменты | Hookah Store"
         },
         "title": "Кокосовый уголь AVALON",
         "faq": [
@@ -1468,12 +1424,6 @@
       "titleWithPrice": "Аксессуары для кальяна от {price} грн - купить | Hookah Store",
       "descriptionWithPrice": "Запчасти и аксессуары для кальяна от {price} грн. Чаши, стеклянные колбы, калауды, уплотнители, щипцы, шланги и персональные мундштуки. Hookah Store."
     },
-    "Product": {
-      "Metadata": {
-        "title": "{name} Купить Онлайн с Доставкой | Hookah Store",
-        "description": "{name} в разделе аксессуаров для кальяна Hookah Store: характеристики, цена и наличие. Отправка Новой почтой в течение 1–2 дней."
-      }
-    },
     "Main": {
       "title": "Аксессуары и запчасти для кальяна",
       "faq": [
@@ -1528,7 +1478,7 @@
         "Brands": {
           "yahya": {
             "Metadata": {
-              "title": "Купить Калауд для Кальяна Yahya - Калауд Яха | Hookah Store"
+              "title": "Калауды Yahya (Яха) для кальяна — купить | Hookah Store"
             },
             "title": "Калауд Yahya для кальянов (Калауд Яха)",
             "faq": [
@@ -1552,7 +1502,7 @@
           },
           "ocean-hookah": {
             "Metadata": {
-              "title": "Купить Калауд для Кальяна OCEAN Hookah - Калауд Ocean | Hookah Store"
+              "title": "Калауды OCEAN Hookah для кальяна — купить | Hookah Store"
             },
             "title": "Калауд OCEAN Hookah для кальянов",
             "faq": [
@@ -1597,7 +1547,7 @@
           },
           "mig": {
             "Metadata": {
-              "title": "Купить калауд MIG - Калауд Миг | Hookah Store"
+              "title": "Калауды MIG для кальяна — купить | Hookah Store"
             },
             "title": "Калауд MIG для кальянов",
             "faq": [
@@ -1726,7 +1676,7 @@
         "Brands": {
           "yahya": {
             "Metadata": {
-              "title": "Купить Колбу для Кальяна Yahya - Колба Яха | Hookah Store"
+              "title": "Колбы Yahya (Яха) для кальяна — купить | Hookah Store"
             },
             "title": "Колба Yahya для кальянов (Колба Яха)",
             "faq": [
@@ -1750,7 +1700,7 @@
           },
           "gorilla": {
             "Metadata": {
-              "title": "Купить Колбу Gorilla Hookah для Кальяна в Украине | Hookah Store"
+              "title": "Колбы Gorilla Hookah (Горилла) — купить | Hookah Store"
             },
             "title": "Колбы Gorilla Hookah для кальянов",
             "faq": [
@@ -2025,7 +1975,7 @@
       },
       "mundshtuki": {
         "Metadata": {
-          "title": "Купить Мундштуки для Кальяна в Украине | Hookah Store",
+          "title": "Купить мундштуки для кальяна в Украине | Hookah Store",
           "description": "Мундштуки для кальяна Hornet, Embery, Karma, Yahya, Kaya и Gramm: алюминий, сталь, дерево, с охлаждением и одноразовые. Доставка по Украине."
         },
         "title": "Мундштуки для кальяна",
@@ -2059,7 +2009,7 @@
           "description": "{slug, select, storm {Малиновые конусные насадки Storm продаются в пачке по 100 штук. У модели Killer XXL матовое покрытие Soft Touch и длина 5,5 см.} other {Мундштуки {name} для кальяна в Hookah Store: характеристики, фото и цены моделей. Доставка по Украине.}}",
           "hornet": {
             "Metadata": {
-              "title": "Купить Мундштуки Hornet для Кальяна в Украине | Hookah Store"
+              "title": "Мундштуки Hornet (Хорнет) для кальяна — купить | Hookah Store"
             },
             "title": "Мундштуки Hornet для кальяна",
             "faq": [
@@ -2083,7 +2033,7 @@
           },
           "embery": {
             "Metadata": {
-              "title": "Купить Мундштуки Embery для Кальяна в Украине | Hookah Store"
+              "title": "Мундштуки Embery (Эмбери) для кальяна — купить | Hookah Store"
             },
             "title": "Мундштуки Embery для кальяна",
             "faq": [
@@ -2107,7 +2057,7 @@
           },
           "karma": {
             "Metadata": {
-              "title": "Купить Мундштуки Karma для Кальяна в Украине | Hookah Store"
+              "title": "Мундштуки Karma для кальяна — купить | Hookah Store"
             },
             "title": "Мундштуки Karma для кальяна",
             "faq": [
@@ -2131,7 +2081,7 @@
           },
           "yahya": {
             "Metadata": {
-              "title": "Купить Мундштуки Yahya для Кальяна в Украине | Hookah Store"
+              "title": "Мундштуки Yahya (Яха) для кальяна — купить | Hookah Store"
             },
             "title": "Мундштуки Yahya для кальяна",
             "faq": [
@@ -2155,7 +2105,7 @@
           },
           "kaya": {
             "Metadata": {
-              "title": "Купить Мундштуки Kaya для Кальяна в Украине | Hookah Store"
+              "title": "Мундштуки Kaya для кальяна — купить | Hookah Store"
             },
             "title": "Мундштуки Kaya для кальяна",
             "faq": [
@@ -2179,7 +2129,7 @@
           },
           "gramm": {
             "Metadata": {
-              "title": "Купить Мундштуки Gramm для Кальяна в Украине | Hookah Store"
+              "title": "Мундштуки Gramm (Грамм) для кальяна — купить | Hookah Store"
             },
             "title": "Мундштуки Gramm для кальяна",
             "faq": [
@@ -2341,7 +2291,7 @@
         "Brands": {
           "yahya": {
             "Metadata": {
-              "title": "Купить Персональный Мундштук Yahya для Кальяна в Украине | Hookah Store"
+              "title": "Персональные мундштуки Yahya (Яха) — купить | Hookah Store"
             },
             "title": "Персональные мундштуки Yahya для кальянов",
             "faq": [
@@ -2365,7 +2315,7 @@
           },
           "gusto-bowls": {
             "Metadata": {
-              "title": "Купить Персональный Мундштук Gusto для Кальяна в Украине | Hookah Store"
+              "title": "Персональные мундштуки Gusto для кальяна — купить | Hookah Store"
             },
             "title": "Персональные мундштуки Gusto для кальянов",
             "faq": [
@@ -2389,7 +2339,7 @@
           },
           "lavart": {
             "Metadata": {
-              "title": "Купить Персональный Мундштук Lavart для Кальяна в Украине | Hookah Store"
+              "title": "Персональные мундштуки Lavart для кальяна — купить | Hookah Store"
             },
             "title": "Персональные мундштуки Lavart для кальянов",
             "faq": [
@@ -2414,7 +2364,7 @@
           "description": "{slug, select, storm {Силиконовый мундштук Storm AX12 надевают на трубку шланга. В комплекте есть лента для ношения на шее.} vantablack {Мундштуки Vantablack Tornado из глазурованного полуфарфора. Сравните оттенки на фото, от синего Blue до бирюзового Turquoise.} other {Покупайте персональный мундштук {name} для кальяна в Hookah Store. Характеристики, фото и цены моделей, доставка по всей Украине.}}",
           "sunpipe": {
             "Metadata": {
-              "title": "Купить Персональный Мундштук Sunpipe для Кальяна в Украине | Hookah Store"
+              "title": "Персональные мундштуки Sunpipe — купить | Hookah Store"
             },
             "title": "Персональные мундштуки Sunpipe для кальяна",
             "faq": [
@@ -2438,7 +2388,7 @@
           },
           "kaya": {
             "Metadata": {
-              "title": "Купить Персональный Мундштук Kaya для Кальяна в Украине | Hookah Store"
+              "title": "Персональные мундштуки Kaya для кальяна — купить | Hookah Store"
             },
             "title": "Персональные мундштуки Kaya для кальяна",
             "faq": [
@@ -2462,7 +2412,7 @@
           },
           "cascade": {
             "Metadata": {
-              "title": "Купить Персональный Мундштук Cascade для Кальяна в Украине | Hookah Store"
+              "title": "Персональные мундштуки Cascade — купить | Hookah Store"
             },
             "title": "Персональные мундштуки Cascade для кальяна",
             "faq": [
@@ -2486,7 +2436,7 @@
           },
           "totem": {
             "Metadata": {
-              "title": "Купить Персональный Мундштук Totem для Кальяна в Украине | Hookah Store"
+              "title": "Персональные мундштуки Totem (Тотем) — купить | Hookah Store"
             },
             "title": "Персональные мундштуки Totem для кальяна",
             "faq": [
@@ -2510,7 +2460,7 @@
           },
           "embery": {
             "Metadata": {
-              "title": "Купить Персональный Мундштук Embery для Кальяна в Украине | Hookah Store"
+              "title": "Персональные мундштуки Embery (Эмбери) — купить | Hookah Store"
             },
             "title": "Персональные мундштуки Embery для кальяна",
             "faq": [
@@ -2534,7 +2484,7 @@
           },
           "rigal": {
             "Metadata": {
-              "title": "Купить Персональный Мундштук Rigal для Кальяна в Украине | Hookah Store"
+              "title": "Персональные мундштуки Rigal для кальяна — купить | Hookah Store"
             },
             "title": "Персональные мундштуки Rigal для кальяна",
             "faq": [
@@ -2704,7 +2654,7 @@
         "Brands": {
           "gorilla": {
             "Metadata": {
-              "title": "Купить Чаши Gorilla Hookah для Кальяна в Украине | Hookah Store"
+              "title": "Чаши Gorilla Hookah (Горилла) для кальяна — купить | Hookah Store"
             },
             "title": "Чаши Gorilla Hookah для кальянов",
             "faq": [
@@ -2728,7 +2678,7 @@
           },
           "solaris": {
             "Metadata": {
-              "title": "Купить Чаши Solaris для Кальяна в Украине | Hookah Store"
+              "title": "Чаши Solaris для кальяна — купить | Hookah Store"
             },
             "title": "Чаши Solaris для кальянов",
             "faq": [
@@ -2752,7 +2702,7 @@
           },
           "lavart": {
             "Metadata": {
-              "title": "Купить Чаши Lavart для Кальяна в Украине | Hookah Store"
+              "title": "Чаши Lavart для кальяна — купить | Hookah Store"
             },
             "title": "Чаши Lavart для кальянов",
             "faq": [
@@ -2776,7 +2726,7 @@
           },
           "embery": {
             "Metadata": {
-              "title": "Купить Чаши Embery для Кальяна в Украине | Hookah Store"
+              "title": "Чаши Embery (Эмбери) для кальяна — купить | Hookah Store"
             },
             "title": "Чаши Embery для кальянов",
             "faq": [
@@ -2800,7 +2750,7 @@
           },
           "karma": {
             "Metadata": {
-              "title": "Купить Чаши Karma для Кальяна в Украине | Hookah Store"
+              "title": "Чаши Karma для кальяна — купить | Hookah Store"
             },
             "title": "Чаши Karma для кальянов",
             "faq": [
@@ -2824,7 +2774,7 @@
           },
           "gusto-bowls": {
             "Metadata": {
-              "title": "Купить Чаши Gusto Bowls для Кальяна в Украине | Hookah Store"
+              "title": "Чаши Gusto Bowls для кальяна — купить | Hookah Store"
             },
             "title": "Чаши Gusto Bowls для кальянов",
             "faq": [
@@ -3156,7 +3106,7 @@
               },
               "2x2-hookah": {
                 "Metadata": {
-                  "title": "Глиняные чашки 2x2 для кальяна: Classic, Phunnel, Flat | Hookah Store"
+                  "title": "Глиняные чаши 2x2: Classic, Phunnel, Flat | Hookah Store"
                 },
                 "title": "Глиняные чашки 2x2",
                 "faq": [
@@ -3389,7 +3339,7 @@
       },
       "shlangi": {
         "Metadata": {
-          "title": "Купить Шланги для Кальяна в Украине | Hookah Store",
+          "title": "Купить шланги для кальяна в Украине | Hookah Store",
           "description": "Покупайте шланги для кальяна в Hookah Store – широкий ассортимент, высокое качество и выгодные цены. Заказывайте шланги с быстрой доставкой по Украине!"
         },
         "title": "Шланги для кальянов",
@@ -3414,7 +3364,7 @@
         "Brands": {
           "yahya": {
             "Metadata": {
-              "title": "Купить Шланги YAHYA для Кальяна в Украине | Hookah Store"
+              "title": "Шланги YAHYA (Яха) для кальяна — купить | Hookah Store"
             },
             "title": "Шланги YAHYA для кальянов",
             "faq": [
@@ -3438,7 +3388,7 @@
           },
           "hornet": {
             "Metadata": {
-              "title": "Купить Шланги Hornet для Кальяна в Украине | Hookah Store"
+              "title": "Шланги Hornet (Хорнет) для кальяна — купить | Hookah Store"
             },
             "title": "Шланги Hornet для кальянов",
             "faq": [
@@ -3462,7 +3412,7 @@
           },
           "kaya": {
             "Metadata": {
-              "title": "Купить Шланги Kaya для Кальяна в Украине | Hookah Store"
+              "title": "Шланги Kaya для кальяна — купить | Hookah Store"
             },
             "title": "Шланги Kaya для кальянов",
             "faq": [
@@ -3486,7 +3436,7 @@
           },
           "amy": {
             "Metadata": {
-              "title": "Купить Шланги AMY для Кальяна в Украине | Hookah Store"
+              "title": "Шланги AMY для кальяна — купить | Hookah Store"
             },
             "title": "Шланги AMY для кальянов",
             "faq": [
@@ -3510,7 +3460,7 @@
           },
           "embery": {
             "Metadata": {
-              "title": "Купить Шланги Embery для Кальяна в Украине | Hookah Store"
+              "title": "Шланги Embery (Эмбери) для кальяна — купить | Hookah Store"
             },
             "title": "Шланги Embery для кальянов",
             "faq": [
@@ -3559,7 +3509,7 @@
           },
           "hookah-store": {
             "Metadata": {
-              "title": "Купить силиконовые шланги для кальяна без бренда | Hookah Store",
+              "title": "Силиконовые шланги для кальяна без бренда — купить | Hookah Store",
               "description": "Силиконовые шланги для кальяна без бренда с принтами: леопард, зебра, мрамор, черепа, камуфляж и граффити. Длина 150 см, без мундштука. Доставка Новой почтой по Украине."
             },
             "title": "Шланги для кальяна без бренда",
@@ -3648,7 +3598,7 @@
       },
       "shhipczi": {
         "Metadata": {
-          "title": "Купить Щипцы для Кальяна в Украине | Hookah Store",
+          "title": "Купить щипцы для кальяна в Украине | Hookah Store",
           "description": "Покупайте щипцы для кальяна в Hookah Store – широкий ассортимент, высокое качество и выгодные цены. Заказывайте щипцы с быстрой доставкой по Украине!"
         },
         "title": "Щипцы для кальянов",
@@ -3673,7 +3623,7 @@
         "Brands": {
           "yahya": {
             "Metadata": {
-              "title": "Купить Щипцы Yahya для Кальяна в Украине | Hookah Store"
+              "title": "Щипцы Yahya (Яха) для кальяна — купить | Hookah Store"
             },
             "title": "Щипцы Yahya для кальянов",
             "faq": [
@@ -3697,7 +3647,7 @@
           },
           "gorilla": {
             "Metadata": {
-              "title": "Купить Щипцы Gorilla для Кальяна в Украине | Hookah Store"
+              "title": "Щипцы Gorilla (Горилла) для кальяна — купить | Hookah Store"
             },
             "title": "Щипцы Gorilla для кальянов",
             "faq": [
@@ -3721,7 +3671,7 @@
           },
           "embery": {
             "Metadata": {
-              "title": "Купить Щипцы Embery для Кальяна в Украине | Hookah Store"
+              "title": "Щипцы Embery (Эмбери) для кальяна — купить | Hookah Store"
             },
             "title": "Щипцы Embery для кальянов",
             "faq": [
@@ -3745,7 +3695,7 @@
           },
           "gramm": {
             "Metadata": {
-              "title": "Купить Щипцы Gramm для Кальяна в Украине | Hookah Store"
+              "title": "Щипцы Gramm (Грамм) для кальяна — купить | Hookah Store"
             },
             "title": "Щипцы Gramm для кальянов",
             "faq": [
@@ -3866,7 +3816,7 @@
       },
       "ushhilnyuvachi": {
         "Metadata": {
-          "title": "Купить Уплотнители для Кальяна в Украине | Hookah Store",
+          "title": "Купить уплотнители для кальяна в Украине | Hookah Store",
           "description": "Уплотнители для кальяна YAHYA, Hornet и Kaya: силиконовые модели под колбу, чашу и шланг и уплотнительные кольца. Доставка по Украине."
         },
         "title": "Уплотнители для кальяна",
@@ -3899,7 +3849,7 @@
         "Brands": {
           "yahya": {
             "Metadata": {
-              "title": "Купить Уплотнители YAHYA для Кальяна в Украине | Hookah Store"
+              "title": "Уплотнители YAHYA (Яха) для кальяна — купить | Hookah Store"
             },
             "title": "Уплотнители YAHYA для кальяна",
             "faq": [
@@ -3923,7 +3873,7 @@
           },
           "hornet": {
             "Metadata": {
-              "title": "Купить Уплотнители Hornet для Кальяна в Украине | Hookah Store"
+              "title": "Уплотнители Hornet (Хорнет) для кальяна — купить | Hookah Store"
             },
             "title": "Уплотнители Hornet для кальяна",
             "faq": [
@@ -3947,7 +3897,7 @@
           },
           "kaya": {
             "Metadata": {
-              "title": "Купить Уплотнители Kaya для Кальяна в Украине | Hookah Store"
+              "title": "Уплотнители Kaya для кальяна — купить | Hookah Store"
             },
             "title": "Уплотнители Kaya для кальяна",
             "faq": [
@@ -3998,7 +3948,7 @@
       },
       "tarilki": {
         "Metadata": {
-          "title": "Купить Тарелки для Кальяна в Украине | Hookah Store",
+          "title": "Купить тарелки для кальяна в Украине | Hookah Store",
           "description": "Тарелки для кальяна YAHYA, Kaya, Embery, Karma и Gorilla: из стали, алюминия и стекла, от 15 до 25 см. Доставка по Украине."
         },
         "title": "Тарелки для кальяна",
@@ -4031,7 +3981,7 @@
         "Brands": {
           "yahya": {
             "Metadata": {
-              "title": "Купить Тарелки YAHYA для Кальяна в Украине | Hookah Store"
+              "title": "Тарелки YAHYA (Яха) для кальяна — купить | Hookah Store"
             },
             "title": "Тарелки YAHYA для кальяна",
             "faq": [
@@ -4055,7 +4005,7 @@
           },
           "kaya": {
             "Metadata": {
-              "title": "Купить Тарелки Kaya для Кальяна в Украине | Hookah Store"
+              "title": "Тарелки Kaya для кальяна — купить | Hookah Store"
             },
             "title": "Тарелки Kaya для кальяна",
             "faq": [
@@ -4079,7 +4029,7 @@
           },
           "embery": {
             "Metadata": {
-              "title": "Купить Тарелки Embery для Кальяна в Украине | Hookah Store"
+              "title": "Тарелки Embery (Эмбери) для кальяна — купить | Hookah Store"
             },
             "title": "Тарелки Embery для кальяна",
             "faq": [
@@ -4103,7 +4053,7 @@
           },
           "karma": {
             "Metadata": {
-              "title": "Купить Тарелки Karma для Кальяна в Украине | Hookah Store"
+              "title": "Тарелки Karma для кальяна — купить | Hookah Store"
             },
             "title": "Тарелки Karma для кальяна",
             "faq": [
@@ -4127,7 +4077,7 @@
           },
           "gorilla": {
             "Metadata": {
-              "title": "Купить Тарелки Gorilla для Кальяна в Украине | Hookah Store"
+              "title": "Тарелки Gorilla (Горилла) для кальяна — купить | Hookah Store"
             },
             "title": "Тарелки Gorilla для кальяна",
             "faq": [
@@ -5284,57 +5234,6 @@
           }
         }
       }
-    },
-    "Brands": {
-      "yahya": {
-        "Metadata": {
-          "title": "Купити Вугілля для Кальяну Yahya - Вугілля Яха | Hookah Store"
-        },
-        "title": "Вугілля для кальянів Yahya (Вугілля Яха)",
-        "faq": [
-          {
-            "title": "Вугілля Yahya для кальянів",
-            "subtitle": "Вугілля Yahya ідеально підходить для тих, хто шукає надійне та тривале горіння для свого кальяну. Воно забезпечує чисте та рівномірне горіння, не залишаючи запаху і диму. Це вугілля дозволяє вам насолоджуватися ароматним і густим димом в затишній атмосфері вдома або на пікніку. Бренд Yahya славиться своєю якістю та довговічністю, а його продукція відповідає найвищим стандартам."
-          },
-          {
-            "title": "Характеристики угля Yahya",
-            "subtitle": "В каталоге есть кокосовый уголь Coco Yahya линеек Elegance, Elegance King, Elegance Crystal и Asseel в упаковках по 0,5 и 1 кг. Размер и цена указаны в карточках товаров."
-          },
-          {
-            "title": "Різноманіття вугілля Yahya",
-            "subtitle": "Yahya пропонує широкий асортимент вугілля різних форм і розмірів, щоб задовольнити будь-які вподобання. Ви можете обрати як кубічне, так і пласке вугілля, яке підходить для різних чаш і пристроїв управління теплом. Вугілля Yahya ідеально підходить як для професійних курців, так і для початківців, гарантуючи чудову сесію куріння."
-          },
-          {
-            "title": "Де купити вугілля Yahya в Україні",
-            "subtitle": "У магазині Hookah Store представлений широкий асортимент вугілля Yahya. Ви можете замовити його онлайн і отримати з доставкою по всій Україні. Наші менеджери завжди готові допомогти вам з вибором і відповісти на всі ваші запитання. Швидка і надійна доставка гарантує, що ви зможете насолоджуватися ароматним димом вже наступного дня."
-          }
-        ]
-      },
-      "ocean-hookah": {
-        "Metadata": {
-          "title": "Купить Калауд для Кальяна OCEAN Hookah - Калауд Ocean | Hookah Store"
-        },
-        "title": "Калауд OCEAN Hookah для кальянов",
-        "faq": [
-          {
-            "title": "Что такое Калауд OCEAN Hookah для кальянов?",
-            "subtitle": "Калауд OCEAN Hookah — регулятор жара, который устанавливают на чашу кальяна вместо фольги. В каталоге есть модель HMD LIT V2 Steel, страна производства — Германия."
-          },
-          {
-            "title": "Преимущества Калауд OCEAN Hookah",
-            "subtitle": "Калауд OCEAN Hookah изготовлен из прочных материалов, таких как нержавеющая сталь V2A и боросиликатное стекло, что делает его долговечным и устойчивым к высоким температурам. Благодаря конструкции он позволяет лучше регулировать жар и снизить потребление угля, минимизируя количество пепла и сохраняя чистоту вкуса."
-          },
-          {
-            "title": "Где указаны характеристики калауда OCEAN Hookah?",
-            "subtitle": "Сведения о конкретной модели приведены в карточке товара."
-          },
-          {
-            "title": "Где купить Калауд OCEAN Hookah в Украине",
-            "subtitle": "Калауд OCEAN Hookah доступен в специализированных интернет-магазинах, таких как Hookah Store, с доставкой по всей Украине. Вы также можете получить консультацию по выбору и использованию аксессуаров для кальянов."
-          }
-        ]
-      },
-      "description": "Купіть Вугілля {name} для Кальянів в Hookah Store. Широкий асортимент та висока якість вугілля. Швидка доставка по всій Україні!"
     }
   },
   "Bong": {
@@ -5369,12 +5268,6 @@
           "subtitle": "В любой город Украины Новой почтой, например в Киев, Запорожье, Львов или Одессу. Получить посылку можно в отделении, почтомате или у курьера. Перевозчику заказ уходит в течение 1–2 дней после подтверждения, а все условия собраны на странице [доставки и оплаты](/ru/delivery-payment)."
         }
       ]
-    },
-    "Product": {
-      "Metadata": {
-        "title": "{name}: купить в Украине | Hookah Store",
-        "description": "{name}: характеристики, цена и наличие в Hookah Store. Новая почта по Украине, продажа с 18 лет."
-      }
     },
     "Types": {
       "bonhy": {
@@ -7925,9 +7818,48 @@
     "home": "На главную страницу"
   },
   "BrandFallback": {
-    "title": "{name} — купить в Hookah Store",
+    "title": "{name} — купить | Hookah Store",
     "similar": "Похожие бренды",
-    "titleIn": "{context} {name} — купить в Hookah Store"
+    "titleIn": "{context} — купить | Hookah Store",
+    "brandBefore": "для"
+  },
+  "ProductSeo": {
+    "title": "{name} — купить | Hookah Store",
+    "titleWithType": "{name} — купить {type} | Hookah Store",
+    "price": "{name} — {price} грн. Доставка Новой почтой по Украине.",
+    "noPrice": "{name}. Доставка Новой почтой по Украине.",
+    "outOfStock": "{name}: цена {price} грн, сейчас нет в наличии.",
+    "unavailable": "{name}: сейчас нет в наличии.",
+    "restockDelivery": "Доставка Новой почтой по Украине после поступления.",
+    "adult": "18+.",
+    "details": "Характеристики и фото — на странице товара.",
+    "danglingWords": "для под над без при про через или что как изо между около после перед вокруг",
+    "types": {
+      "hookah": "кальян",
+      "tobacco": "бестабачную смесь",
+      "coal": "уголь для кальяна",
+      "accessory": {
+        "kalaudi": "калауд",
+        "kolbi": "колбу для кальяна",
+        "personalni-mundshtuki": "персональный мундштук",
+        "chasha": "чашу для кальяна",
+        "shlangi": "шланг для кальяна",
+        "shhipczi": "щипцы для кальяна",
+        "ushhilnyuvachi": "уплотнитель для кальяна",
+        "tarilki": "тарелку для кальяна",
+        "koshyky-dlia-vuhillia": "корзину для угля",
+        "sumky-dlia-kalianu": "сумку для кальяна",
+        "pidsvitky-dlia-kalianu": "подсветку для кальяна",
+        "vydelky-dlia-tiutiunu": "вилку для табака",
+        "shyla-dlia-kalianu": "шило для кальяна"
+      },
+      "bong": {
+        "bonhy": "бонг",
+        "hryndery": "гриндер",
+        "trubky": "трубку для курения",
+        "vaporaizery": "вапорайзер"
+      }
+    }
   },
   "A11y": {
     "cart": "Корзина",
@@ -7963,9 +7895,9 @@
     "updated": "Обновлено {date}",
     "usefulArticles": "Полезные статьи",
     "title": "Блог",
-    "metaTitle": "Блог о кальянах, угле и аксессуарах | Hookah Store",
-    "metaDescription": "Как выбрать кальян, уголь и аксессуары и как ухаживать за кальяном. Статьи Hookah Store.",
-    "intro": "Пишем о [кальянах](/ru/hookah), [угле](/ru/coal) и [аксессуарах](/ru/accessory): как выбрать, чем они отличаются и как ухаживать за кальяном.",
+    "metaTitle": "Блог о кальянах, бонгах, POD-системах | Hookah Store",
+    "metaDescription": "Как выбрать кальян, уголь, бонг, POD-систему и аксессуары и как ухаживать за ними. Статьи Hookah Store.",
+    "intro": "Пишем о [кальянах](/ru/hookah), [угле](/ru/coal), [бонгах](/ru/bong), [POD-системах](/ru/pod) и [аксессуарах](/ru/accessory): как выбрать, чем они отличаются и как ухаживать за устройствами.",
     "empty": "Статей пока нет.",
     "products": "Товары из статьи",
     "brands": "Бренды из статьи",
@@ -7976,6 +7908,7 @@
       "links": {
         "hookah": "Выбрать и [купить кальян](/hookah) можно в нашем каталоге.",
         "coal": "Кокосовый и ореховый [уголь для кальяна](/coal) собрали в отдельном разделе.",
+        "tobacco": "Бестабачные [смеси для кальяна](/tobacco) Swipe разных вкусов и фасовок собрали в одном разделе.",
         "accessory": "Шланги, щипцы и другие мелочи есть среди [аксессуаров для кальяна](/accessory).",
         "bowls": "Отдельно продаём [чаши для кальяна](/accessory/chasha).",
         "flasks": "Разбитую или старую колбу легко заменить: [колбы для кальяна](/accessory/kolbi) продаются отдельно.",

@@ -5,6 +5,15 @@ import { buildAlternates } from "@/utils/seo/alternates";
 
 const BRAND_SUFFIX = " | Hookah Store";
 const TITLE_LIMIT = 65;
+// A cut ends on neither punctuation, a lowercase word of up to three letters
+// that is not a unit after a number, nor a lone word after a dash or colon.
+const CUT_TAIL = [
+  /[\s—–:,;-]+$/u,
+  /(?<!\d)\s\p{Ll}{1,3}$/u,
+  /\s*[—–:]\s*\S+$/u
+];
+// A closing call to action like "— buy" would sit next to the page suffix.
+const LONE_DASH_WORD = / [—–] \p{Ll}+$/u;
 
 type ListText = { title: string; description: string };
 type ListInput = ListText & { shortTitle?: string };
@@ -19,7 +28,12 @@ const appendWithinLimit = (text: string, suffix: string, limit: number) => {
     text[available - 1] === " " || boundary <= 0
       ? prefix
       : prefix.slice(0, boundary);
-  return `${trimmed.trimEnd()}…${suffix}`;
+  let head = trimmed;
+  for (let previous = ""; head !== previous; ) {
+    previous = head;
+    head = CUT_TAIL.reduce((text, tail) => text.replace(tail, ""), head);
+  }
+  return `${head}…${suffix}`;
 };
 
 // Page 1 and every filtered URL keep the base texts; only a clean page URL
@@ -37,14 +51,17 @@ export const listPageText = async (
     shortTitle && fullTitle.length + suffix.length + 1 > TITLE_LIMIT
       ? shortTitle
       : fullTitle;
+  const branded = title.endsWith(BRAND_SUFFIX);
+  const head = (branded ? title.slice(0, -BRAND_SUFFIX.length) : title).replace(
+    LONE_DASH_WORD,
+    ""
+  );
   return {
-    title: title.endsWith(BRAND_SUFFIX)
-      ? appendWithinLimit(
-          title.slice(0, -BRAND_SUFFIX.length),
-          ` ${suffix}${BRAND_SUFFIX}`,
-          TITLE_LIMIT
-        )
-      : appendWithinLimit(title, ` ${suffix}`, TITLE_LIMIT),
+    title: appendWithinLimit(
+      head,
+      ` ${suffix}${branded ? BRAND_SUFFIX : ""}`,
+      TITLE_LIMIT
+    ),
     description: appendWithinLimit(description, ` ${suffix}`, 160)
   };
 };

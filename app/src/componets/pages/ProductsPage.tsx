@@ -190,7 +190,8 @@ const ProductsPage: FC<ProductsPageProps> = ({
     setPaginationMeta,
     fetchFilterProduct,
     initialVariables,
-    hasInitialList: Boolean(serverList)
+    hasInitialList: Boolean(serverList),
+    initialCount: serverList?.products?.length ?? 0
   });
 
   readCacheKey.current = getCacheKey;

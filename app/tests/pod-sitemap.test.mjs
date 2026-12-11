@@ -83,3 +83,33 @@ test("a second brand in a type lists both brand pages of that type", async (t) =
     assert.ok(!paths.includes(`/${locale}/pod/kartrydzhi/elf-bar`));
   }
 });
+
+test("degraded landing totals mark the sitemap degraded", async (t) => {
+  const { isDegraded, markDegraded } = createLoader({})(
+    resolve(src, "lib/degradedMark.ts")
+  );
+  const run = async (totals) => {
+    const previous = process.env.NEXT_PUBLIC_BASE_URL;
+    process.env.NEXT_PUBLIC_BASE_URL = BASE;
+    t.after(() => {
+      if (previous === undefined) delete process.env.NEXT_PUBLIC_BASE_URL;
+      else process.env.NEXT_PUBLIC_BASE_URL = previous;
+    });
+    return createLoader({
+      "@/lib/sitemapSnapshot": { readSitemap: (generate) => generate() },
+      "@/utils/seo/articleSitemap": { loadArticleSitemap: async () => [] },
+      "@/lib/landingTotals": { fetchLandingTotals: async () => totals },
+      "@/lib/bongTotals": {
+        fetchBongTotals: async () => ({ types: {}, landings: {} })
+      },
+      "@/lib/catalogProducts": {
+        fetchSitemapProducts: async () => ({
+          uk: [pod("10-elfx", "pod-systemy", "elf-bar")],
+          ru: []
+        })
+      }
+    })(resolve(src, "app/sitemapEntries.ts")).default();
+  };
+  assert.equal(isDegraded(await run(markDegraded({}))), true);
+  assert.equal(isDegraded(await run({})), false);
+});

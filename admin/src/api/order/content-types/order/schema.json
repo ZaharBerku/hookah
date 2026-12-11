@@ -24,6 +24,22 @@
     "department": {
       "type": "text"
     },
+    "deliveryType": {
+      "type": "enumeration",
+      "enum": [
+        "warehouse",
+        "courier"
+      ]
+    },
+    "street": {
+      "type": "string"
+    },
+    "house": {
+      "type": "string"
+    },
+    "apartment": {
+      "type": "string"
+    },
     "phoneNumber": {
       "type": "string"
     },

@@ -386,7 +386,7 @@ test("the delivery block renders a heading, a list, a small note and the same-ci
   );
   assert.equal(
     sameCity,
-    "З доставкою в Одесу також: [кальяни](/uk/hookah/odesa) і [под-системи](/uk/pod/pod-systemy/odesa)."
+    "З доставкою в Одесу також: [кальяни](/uk/hookah/odesa)."
   );
   const markup = renderToStaticMarkup(
     createElement(CityDelivery, { block, sameCity, locale: "uk" })
@@ -406,19 +406,22 @@ test("the delivery block renders a heading, a list, a small note and the same-ci
   );
 });
 
-test("only the five cities with search demand are indexable, and the section menus link exactly them", async () => {
+test("only the five cities with search demand are indexable, pods only in Kyiv, and the section menus link exactly them", async () => {
   const { landingCityMenu } = createLoader({
     "next-intl/server": { getMessages: async ({ locale }) => messages[locale] }
   })(resolve(src, "lib/landingCityLinks.ts"));
   for (const landing of CITY_PAGES)
     assert.equal(
       landing.indexable,
-      INDEXABLE_CITIES.includes(landing.slug),
+      landing.section === "pod"
+        ? landing.slug === "kyiv"
+        : INDEXABLE_CITIES.includes(landing.slug),
       `${landing.section}/${landing.slug}`
     );
   for (const locale of LOCALES)
     for (const section of ["swipe", "pod"]) {
       const menu = landingCityMenu(messages[locale], locale, section);
+      if (section === "pod") assert.equal(menu.links.length, 1);
       assert.deepEqual(
         menu.links.map(({ href }) => href),
         indexableLandingCities(section).map(
@@ -719,4 +722,74 @@ test(`city selections share at most ${PRODUCT_LIMIT} of their products with each
           `${section}/${page.slug} / ${name}: ${setJaccard(page.ids, ids).toFixed(2)}`
         );
   }
+});
+
+const { orderSelection } = load(
+  resolve(src, "utils/catalog/landingSelections.ts")
+);
+
+// The products a selection can show: its picks, and every product its fill-up conditions admit.
+const reachable = (section, selection) => {
+  const products = catalog.sections[section];
+  const fill = selection.fill ?? [];
+  const admitted = (product) =>
+    fill.every(({ field, operator, value }) => {
+      const actual = field === "brand.slug" ? product.brand : product[field];
+      return operator === "in" ? value.includes(actual) : true;
+    });
+  const picks = new Set(selection.products.map(({ id }) => id));
+  return products.filter(
+    (product) => picks.has(product.odId) || (fill.length && admitted(product))
+  );
+};
+
+for (const locale of LOCALES)
+  test(`${locale} selection texts name only products their selection can show and no counts`, () => {
+    for (const landing of SELECTIONS) {
+      const key = `${landing.section}/${landing.slug}`;
+      const { selectionText } = getCatalogLandingMessages(
+        messages[locale],
+        landing.section,
+        landing.slug
+      );
+      assert.equal(typeof selectionText, "string", key);
+      assert.doesNotMatch(
+        selectionText,
+        /\d+\s*(г|гр|шт|моделей|моделі|пач)/u,
+        key
+      );
+      const slugs = reachable(landing.section, landing.selection).map(
+        ({ href }) => `-${href}-`
+      );
+      const names =
+        selectionText.match(/[A-Za-z0-9]+(?: [A-Za-z0-9]+)*/g) ?? [];
+      assert.ok(names.length > 0, key);
+      for (const name of names) {
+        const slug = `-${name.toLowerCase().replace(/ /g, "-")}-`;
+        assert.ok(
+          slugs.some((href) => href.includes(slug)),
+          `${locale} ${key}: «${name}» is in no product the selection can show`
+        );
+      }
+    }
+  });
+
+test("a selection keeps its own order, refills sold-out picks from the fill-up and never grows past its list", () => {
+  const card = (odId) => ({ attributes: { odId } });
+  const ids = (products) => products.map(({ attributes }) => attributes.odId);
+  assert.deepEqual(
+    ids(orderSelection([3, 1, 2], [card(2), card(1), card(3)])),
+    [3, 1, 2]
+  );
+  assert.deepEqual(
+    ids(
+      orderSelection([3, 1, 2], [card(1), card(2)], [card(9), card(2), card(8)])
+    ),
+    [1, 2, 9]
+  );
+  assert.deepEqual(
+    ids(orderSelection([3, 1], [card(7), card(1)], [card(5)])),
+    [1, 5]
+  );
+  assert.deepEqual(ids(orderSelection([4], [], [])), []);
 });

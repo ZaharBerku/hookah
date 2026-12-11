@@ -155,7 +155,8 @@ export const LANDING_SECTIONS = {
     selections: LANDING_SELECTIONS.pod,
     adultsOnly: true,
     cities: POD_CITIES,
-    indexable: INDEXABLE_CITIES,
+    // Five pod series in stock cannot make five distinct city selections yet.
+    indexable: ["kyiv"],
     extra: POD_LANDINGS["pod-systemy"]
   },
   cartridge: {

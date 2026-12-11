@@ -9,6 +9,7 @@ import Link from "@/utils/navigation/link";
 interface LandingSelectionProps {
   label: string;
   subtitle?: string;
+  text?: string;
   products: unknown[];
   all: { href: string; label: string };
 }
@@ -16,6 +17,7 @@ interface LandingSelectionProps {
 const LandingSelection: FC<LandingSelectionProps> = ({
   label,
   subtitle,
+  text,
   products,
   all
 }) => (
@@ -33,6 +35,9 @@ const LandingSelection: FC<LandingSelectionProps> = ({
       <p className="text-black text-opacity-70 text-sm font-normal">
         {subtitle}
       </p>
+    ) : null}
+    {text ? (
+      <p className="text-black text-opacity-70 text-sm font-normal">{text}</p>
     ) : null}
     <ProductSection data={products} />
     <Link

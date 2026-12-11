@@ -282,7 +282,7 @@ for (const locale of LOCALES) {
     );
   });
 
-  test(`a pod city page renders and is indexable while its selection shows products in ${locale}`, async (t) => {
+  test(`only the Kyiv pod city page is indexable, while its selection shows products, in ${locale}`, async (t) => {
     withBase(t);
     for (const city of CITIES) {
       const empty = loadLanding(0).catalogLandingRoute("pod", city);
@@ -293,7 +293,11 @@ for (const locale of LOCALES) {
       );
       const route = loadLanding(5, true).catalogLandingRoute("pod", city);
       const metadata = await route.generateMetadata(request(locale));
-      assert.equal(metadata.robots, undefined, city);
+      assert.deepEqual(
+        metadata.robots,
+        city === "kyiv" ? undefined : { index: false, follow: true },
+        city
+      );
       assert.equal(
         metadata.alternates.canonical,
         `${BASE}/${locale}/pod/pod-systemy/${city}`

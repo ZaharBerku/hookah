@@ -63,9 +63,13 @@ type DeliveryTexts = {
   sameCity: string;
   and: string;
   // Noun forms for one, a few and many, keyed by the "many" form the texts write after a count.
-  countForms: Record<string, [string, string, string]>;
-  // After these words a count takes the genitive, which the "many" form already is.
+  countForms: Record<
+    string,
+    { nominative: [string, string, string]; genitive: [string, string, string] }
+  >;
+  // A count after these words takes the genitive, and so does a count joined to it by a conjunction.
   genitiveAfter: string[];
+  conjunctions: string[];
   sections: Record<string, string>;
   all: Record<string, string>;
   selection: Record<string, string>;
@@ -186,17 +190,28 @@ const fillDeep = (node: unknown, values: Record<string, string>): unknown => {
   return node;
 };
 
-const agree = (text: string, texts: DeliveryTexts) =>
-  text.replace(
-    /(\p{L}+\s)?(\d+) (\p{L}+)/gu,
-    (match, before: string | undefined, count: string, noun: string) => {
+const agree = (text: string, texts: DeliveryTexts) => {
+  let genitive = false;
+  return text.replace(
+    /([.!?;:]\s*)|(\p{L}+\s)?(\d+) (\p{L}+)/gu,
+    (match, stop, before: string | undefined, count: string, noun: string) => {
+      if (stop) {
+        genitive = false;
+        return match;
+      }
       const forms = texts.countForms?.[noun];
       if (!forms) return match;
-      if (before && texts.genitiveAfter.includes(before.trim().toLowerCase()))
-        return match;
-      return `${before ?? ""}${count} ${forms[pluralIndex(Number(count))]}`;
+      const word = before?.trim().toLowerCase() ?? "";
+      genitive =
+        texts.genitiveAfter.includes(word) ||
+        (genitive && texts.conjunctions.includes(word));
+      const form = (genitive ? forms.genitive : forms.nominative)[
+        pluralIndex(Number(count))
+      ];
+      return `${before ?? ""}${count} ${form}`;
     }
   );
+};
 
 const agreeDeep = (node: unknown, texts: DeliveryTexts): unknown => {
   if (typeof node === "string") return agree(node, texts);

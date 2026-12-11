@@ -155,12 +155,13 @@ test("the registry keeps every section's landings on unique, product-free slugs"
   assert.equal(new Set(CITY_SLUGS).size, 12);
   for (const key of ["hookah", "swipe"])
     assert.deepEqual([...registry.indexableLandingCities(key)], INDEXABLE);
-  assert.deepEqual(
-    [...registry.indexableLandingCities("pod")],
-    [...landingCities("pod")]
-  );
-  for (const { city, slug, indexable } of registry.CATALOG_LANDINGS)
-    assert.equal(indexable, !city || INDEXABLE.includes(slug), slug);
+  assert.deepEqual([...registry.indexableLandingCities("pod")], ["kyiv"]);
+  for (const { section, city, slug, indexable } of registry.CATALOG_LANDINGS)
+    assert.equal(
+      indexable,
+      !city || (section === "pod" ? slug === "kyiv" : INDEXABLE.includes(slug)),
+      `${section}/${slug}`
+    );
   assert.ok(
     registry.CATALOG_LANDINGS.filter(({ city }) => city).every(
       ({ filter }) => filter === null
@@ -215,7 +216,7 @@ test("a city page links the same city's pages of other sections only while they 
     "coal",
     "pod"
   ]);
-  assert.deepEqual(sameCity(closed, "hookah", "odesa"), ["pod"]);
+  assert.deepEqual(sameCity(closed, "hookah", "odesa"), []);
   assert.deepEqual(sameCity(closed, "hookah", "rivne"), []);
 });
 

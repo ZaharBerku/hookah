@@ -358,9 +358,13 @@ test("pod landing and city routes are live only with their texts", () => {
   for (const city of POD_CITIES)
     delete withoutCities.Pod.Types["pod-systemy"].Landings[city];
   for (const landing of cities) {
-    assert.equal(landing.indexable, true, landing.slug);
+    assert.equal(landing.indexable, landing.slug === "kyiv", landing.slug);
     const href = `/uk/pod/pod-systemy/${landing.slug}`;
-    assert.equal(isLiveRoute(messages.uk, href), true, landing.slug);
+    assert.equal(
+      isLiveRoute(messages.uk, href),
+      landing.indexable,
+      landing.slug
+    );
     assert.equal(isLiveRoute(withoutCities, href), false, landing.slug);
   }
   assert.equal(isLiveRoute(messages.uk, "/uk/pod/pod-systemy/lutsk"), false);

@@ -58,6 +58,7 @@ type LandingTexts = {
   Metadata: { title: string; description: string };
   sections?: TextSection[];
   delivery?: TextSection[];
+  selectionText?: string;
   faq: { title: string; subtitle: string }[];
   faqTitle?: string;
 };
@@ -153,6 +154,7 @@ async function selectionContent(
     <LandingSelection
       label={entry.title}
       subtitle={texts?.subtitle}
+      text={entry.selectionText}
       products={products}
       all={{
         href: `/${locale}/${section.path}`,

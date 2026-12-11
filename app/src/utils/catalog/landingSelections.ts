@@ -27,44 +27,13 @@ export type SelectionSectionKey = "hookah" | "swipe" | "pod";
 
 const product = (id: number, name: string) => ({ id, name });
 
-// Brands the store does not sell or keeps only a few units of; a fill-up never adds them.
-const UNPROMOTED_HOOKAH_BRANDS = [
-  "hi-tech",
-  "t-hookah",
-  "oduman",
-  "2x2-hookah",
-  "koress",
-  "mamay-custom",
-  "hoob",
-  "khalil-mamoon",
-  "maklaud",
-  "khmara",
-  "alpha-hookah",
-  "sky-hookah",
-  "amy",
-  "cascade",
-  "kaya",
-  "dud",
-  "nube",
-  "easy-blow",
-  "soft-smoke",
-  "snake",
-  "paradise",
-  "sunpipe",
-  "moze",
-  "amotion",
-  "storm",
-  "adalya",
-  "replica"
+// A sold-out pick gives its place only to a product the selection's text still describes.
+const brands = (...slugs: string[]): SelectionCondition[] => [
+  { field: "brand.slug", operator: "in", value: slugs }
 ];
-
-const FILL: Record<SelectionSectionKey, readonly SelectionCondition[]> = {
-  hookah: [
-    { field: "brand.slug", operator: "notIn", value: UNPROMOTED_HOOKAH_BRANDS }
-  ],
-  swipe: [{ field: "numberOf", operator: "gte", value: FILL_MIN_UNITS }],
-  pod: [{ field: "numberOf", operator: "gte", value: FILL_MIN_UNITS }]
-};
+const packs = (...ids: number[]): SelectionCondition[] => [
+  { field: "odId", operator: "in", value: ids }
+];
 
 export const LANDING_SELECTIONS: Record<
   SelectionSectionKey,
@@ -86,7 +55,7 @@ export const LANDING_SELECTIONS: Record<
         product(656, "shahta-kalyanu-karma-3-1-black"),
         product(826, "shahta-kalyanu-totem-idol-full-black")
       ],
-      fill: FILL.hookah
+      fill: brands("aroma", "gramm", "hornet", "karma", "totem", "yahya")
     },
     kharkiv: {
       products: [
@@ -103,7 +72,7 @@ export const LANDING_SELECTIONS: Record<
         product(204, "kal-ya-n-yahya-kernel-mini-chornij"),
         product(902, "shahta-kalyanu-hornet-a-chervonij")
       ],
-      fill: FILL.hookah
+      fill: brands("aroma", "gramm", "hornet", "karma", "tiaga", "yahya")
     },
     odesa: {
       products: [
@@ -120,7 +89,7 @@ export const LANDING_SELECTIONS: Record<
         product(248, "kalyan-yahya-minimal-sinij"),
         product(925, "kalyan-hornet-futr")
       ],
-      fill: FILL.hookah
+      fill: brands("aroma", "hornet", "karma", "tiaga", "totem", "yahya")
     },
     dnipro: {
       products: [
@@ -137,7 +106,7 @@ export const LANDING_SELECTIONS: Record<
         product(753, "shahta-kalyanu-aroma-delta-chornij"),
         product(208, "kal-ya-n-yahya-spray-chornij")
       ],
-      fill: FILL.hookah
+      fill: brands("aroma", "gramm", "hornet", "karma", "yahya")
     },
     lviv: {
       products: [
@@ -154,7 +123,7 @@ export const LANDING_SELECTIONS: Record<
         product(662, "shahta-kalyanu-karma-3-2-yellow"),
         product(652, "shahta-kalyanu-karma-3-0-mini-black")
       ],
-      fill: FILL.hookah
+      fill: brands("aroma", "gipsy", "hornet", "karma", "tiaga", "yahya")
     }
   },
   swipe: {
@@ -190,7 +159,36 @@ export const LANDING_SELECTIONS: Record<
           "beztyutyunova-sumish-swipe-melon-watermelon-dinya-kavun-50-gr"
         )
       ],
-      fill: FILL.swipe
+      fill: packs(
+        1415,
+        1401,
+        1398,
+        1390,
+        1384,
+        1382,
+        1371,
+        1360,
+        1355,
+        720,
+        712,
+        706,
+        699,
+        698,
+        697,
+        694,
+        692,
+        688,
+        164,
+        163,
+        161,
+        152,
+        150,
+        146,
+        142,
+        141,
+        137,
+        133
+      )
     },
     kharkiv: {
       products: [
@@ -224,7 +222,35 @@ export const LANDING_SELECTIONS: Record<
         ),
         product(139, "beztyutyunova-sumish-swipe-berry-splash-yagodi-50-gr")
       ],
-      fill: FILL.swipe
+      fill: packs(
+        2293,
+        2290,
+        2285,
+        1414,
+        1402,
+        1383,
+        1377,
+        1374,
+        1373,
+        1367,
+        1366,
+        1359,
+        721,
+        717,
+        711,
+        709,
+        700,
+        697,
+        685,
+        679,
+        335,
+        162,
+        157,
+        138,
+        134,
+        131,
+        128
+      )
     },
     odesa: {
       products: [
@@ -255,7 +281,36 @@ export const LANDING_SELECTIONS: Record<
           "beztyutyunova-sumish-swipe-orangecello-oranzhchello-50-gr"
         )
       ],
-      fill: FILL.swipe
+      fill: packs(
+        2298,
+        2296,
+        1410,
+        1405,
+        1395,
+        1393,
+        1392,
+        1389,
+        1372,
+        1367,
+        1359,
+        718,
+        713,
+        705,
+        701,
+        698,
+        695,
+        693,
+        670,
+        669,
+        161,
+        156,
+        155,
+        153,
+        151,
+        150,
+        145,
+        138
+      )
     },
     dnipro: {
       products: [
@@ -289,7 +344,35 @@ export const LANDING_SELECTIONS: Record<
         product(155, "beztyutyutnova-sumish-swipe-cola-kola-50-gr"),
         product(138, "beztyutyunova-sumish-swipe-strawberry-poluniczya-50-gr")
       ],
-      fill: FILL.swipe
+      fill: packs(
+        2282,
+        1411,
+        1399,
+        1393,
+        1387,
+        1385,
+        1376,
+        1373,
+        1358,
+        1357,
+        713,
+        711,
+        707,
+        704,
+        701,
+        690,
+        686,
+        670,
+        669,
+        154,
+        153,
+        143,
+        135,
+        134,
+        130,
+        128,
+        126
+      )
     },
     lviv: {
       products: [
@@ -326,7 +409,34 @@ export const LANDING_SELECTIONS: Record<
           "beztyutyunova-sumish-swipe-grape-limeade-vinogradnij-limonad-50-gr"
         )
       ],
-      fill: FILL.swipe
+      fill: packs(
+        2287,
+        1415,
+        1409,
+        1397,
+        1389,
+        1384,
+        1379,
+        1361,
+        1358,
+        719,
+        718,
+        716,
+        703,
+        696,
+        692,
+        689,
+        686,
+        164,
+        163,
+        160,
+        158,
+        151,
+        144,
+        142,
+        135,
+        132
+      )
     }
   },
   pod: {
@@ -343,67 +453,7 @@ export const LANDING_SELECTIONS: Record<
         product(2368, "pod-sistema-vaporesso-eco-nano-2-mistic-purple"),
         product(2369, "pod-sistema-vaporesso-eco-nano-2-misty-green")
       ],
-      fill: FILL.pod
-    },
-    kharkiv: {
-      products: [
-        product(2356, "pod-sistema-elf-bar-elfx-rozhevij"),
-        product(2368, "pod-sistema-vaporesso-eco-nano-2-mistic-purple"),
-        product(2362, "pod-sistema-lost-vape-galaxy-t360-lava"),
-        product(2369, "pod-sistema-vaporesso-eco-nano-2-misty-green"),
-        product(2357, "pod-sistema-elf-bar-elfx-sinij"),
-        product(2370, "pod-sistema-vaporesso-eco-nano-2-cali-blue"),
-        product(2363, "pod-sistema-lost-vape-galaxy-t360-ocean"),
-        product(2371, "pod-sistema-vaporesso-eco-nano-2-blossom-pink"),
-        product(2372, "pod-sistema-vaporesso-eco-nano-pro-coffee-brown"),
-        product(2367, "pod-sistema-vaporesso-eco-nano-2-pristine-white")
-      ],
-      fill: FILL.pod
-    },
-    odesa: {
-      products: [
-        product(2371, "pod-sistema-vaporesso-eco-nano-2-blossom-pink"),
-        product(2360, "pod-sistema-lost-vape-galaxy-s360-ignite"),
-        product(2372, "pod-sistema-vaporesso-eco-nano-pro-coffee-brown"),
-        product(2358, "pod-sistema-elf-bar-elfx-fioletovij"),
-        product(2373, "pod-sistema-vaporesso-eco-nano-pro-coral-red"),
-        product(2361, "pod-sistema-lost-vape-galaxy-s360-mystic"),
-        product(2374, "pod-sistema-vaporesso-eco-nano-pro-emerald-green"),
-        product(2375, "pod-sistema-vaporesso-eco-nano-pro-gunmetal"),
-        product(2370, "pod-sistema-vaporesso-eco-nano-2-cali-blue"),
-        product(2357, "pod-sistema-elf-bar-elfx-sinij")
-      ],
-      fill: FILL.pod
-    },
-    dnipro: {
-      products: [
-        product(2362, "pod-sistema-lost-vape-galaxy-t360-lava"),
-        product(2375, "pod-sistema-vaporesso-eco-nano-pro-gunmetal"),
-        product(2359, "pod-sistema-elf-bar-elfx-chornij"),
-        product(2376, "pod-sistema-vaporesso-eco-nano-pro-ocean-blue"),
-        product(2363, "pod-sistema-lost-vape-galaxy-t360-ocean"),
-        product(2377, "pod-sistema-vaporesso-eco-nano-pro-sakura-pink"),
-        product(2378, "pod-sistema-vaporesso-eco-nano-pro-silver"),
-        product(2373, "pod-sistema-vaporesso-eco-nano-pro-coral-red"),
-        product(2358, "pod-sistema-elf-bar-elfx-fioletovij"),
-        product(2374, "pod-sistema-vaporesso-eco-nano-pro-emerald-green")
-      ],
-      fill: FILL.pod
-    },
-    lviv: {
-      products: [
-        product(2378, "pod-sistema-vaporesso-eco-nano-pro-silver"),
-        product(2355, "pod-sistema-elf-bar-elfx-bilij"),
-        product(2364, "pod-sistema-vaporesso-eco-nano-2-night-dark"),
-        product(2361, "pod-sistema-lost-vape-galaxy-s360-mystic"),
-        product(2365, "pod-sistema-vaporesso-eco-nano-2-sunkissed-amber"),
-        product(2366, "pod-sistema-vaporesso-eco-nano-2-sky-blue"),
-        product(2376, "pod-sistema-vaporesso-eco-nano-pro-ocean-blue"),
-        product(2359, "pod-sistema-elf-bar-elfx-chornij"),
-        product(2377, "pod-sistema-vaporesso-eco-nano-pro-sakura-pink"),
-        product(2360, "pod-sistema-lost-vape-galaxy-s360-ignite")
-      ],
-      fill: FILL.pod
+      fill: packs(2371, 2370, 2359, 2358, 2357)
     }
   }
 };

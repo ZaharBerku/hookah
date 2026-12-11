@@ -34,6 +34,8 @@ Options:
 
 Credentials come from COPYSCAPE_USER and COPYSCAPE_KEY (API key). Copyscape
 charges $0.03 per search for the first 200 words plus $0.01 per further 100.
+The estimate and --max-cost also add $0.01 for every full comparison asked for
+(--full), as an upper bound: the public price list names no fee for them.
 `;
 
 export const plainText = (text) => {
@@ -52,8 +54,9 @@ export const plainText = (text) => {
 
 export const countWords = (text) => text.split(/\s+/).filter(Boolean).length;
 
-export const searchCost = (words) =>
-  (3 + Math.ceil(Math.max(0, words - 200) / 100)) / 100;
+// In dollars, counting each full comparison as one more cent.
+export const searchCost = (words, full = 0) =>
+  (3 + Math.ceil(Math.max(0, words - 200) / 100) + full) / 100;
 
 const stringLeaves = (node, path = []) =>
   typeof node === "string"
@@ -181,6 +184,10 @@ const main = async () => {
   }
   const maxCost = Number(values["max-cost"]);
   if (!(maxCost >= 0)) throw new Error("--max-cost must be a number");
+  const full = Number(values.full);
+  if (!Number.isInteger(full) || full < 0 || full > 10) {
+    throw new Error("--full must be a whole number from 0 to 10");
+  }
 
   const texts = collect(positionals, values).filter(({ label, text }) => {
     const words = countWords(text);
@@ -191,29 +198,30 @@ const main = async () => {
   let total = 0;
   for (const { label, text } of texts) {
     const words = countWords(text);
-    total += searchCost(words);
-    console.log(`${label}: ${words} words, $${searchCost(words).toFixed(2)}`);
+    const cost = searchCost(words, full);
+    total += cost;
+    console.log(`${label}: ${words} words, $${cost.toFixed(2)}`);
     if (values["dry-run"]) console.log(`${text}\n`);
   }
   console.log(
-    `Searches: ${texts.length}, estimated$${total.toFixed(2)}${values["dry-run"] ? " (dry run, nothing sent)" : ""}`
+    `Searches: ${texts.length}, estimated $${total.toFixed(2)}${values["dry-run"] ? " (dry run, nothing sent)" : ""}`
   );
   if (values["dry-run"] || !texts.length) return;
 
-  const { COPYSCAPE_USER: user, COPYSCAPE_KEY: key } = process.env;
-  if (!user || !key) {
-    throw new Error("Set COPYSCAPE_USER and COPYSCAPE_KEY");
-  }
   if (!values.example && total > maxCost + 1e-9) {
     throw new Error(
       `Estimate $${total.toFixed(2)} is over --max-cost ${maxCost}`
     );
   }
+  const { COPYSCAPE_USER: user, COPYSCAPE_KEY: key } = process.env;
+  if (!user || !key) {
+    throw new Error("Set COPYSCAPE_USER and COPYSCAPE_KEY");
+  }
   for (const { label, text } of texts) {
     const found = await search(text, {
       user,
       key,
-      full: values.full,
+      full,
       ignore: values["include-own"] ? undefined : OWN_DOMAIN,
       example: values.example
     });

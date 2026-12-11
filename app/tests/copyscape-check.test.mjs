@@ -55,4 +55,6 @@ test("the estimate follows Copyscape's per-word price", () => {
   assert.equal(searchCost(200), 0.03);
   assert.equal(searchCost(201), 0.04);
   assert.equal(searchCost(450), 0.06);
+  assert.equal(searchCost(200, 3), 0.06);
+  assert.equal(searchCost(450, 10), 0.16);
 });

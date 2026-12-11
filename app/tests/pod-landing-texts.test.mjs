@@ -447,6 +447,22 @@ for (const locale of LOCALES) {
         );
   });
 
+  test(`${locale} every indexable pod landing is linked from the hub or type texts`, () => {
+    const texts = [
+      ...strings(m.Pod?.Main, "Pod.Main"),
+      ...POD_TYPES.flatMap((type) => {
+        const { Landings, ...own } = m.Pod?.Types?.[type] ?? {};
+        return strings(own, `Pod.Types.${type}`);
+      })
+    ];
+    const linked = new Set(texts.flatMap(([, text]) => links(text)));
+    for (const { path } of LANDINGS) {
+      const href = `/${locale}/${path}`;
+      if (LAUNCH_NOINDEX.includes(path)) continue;
+      assert.ok(linked.has(href), `${href} has no inbound link`);
+    }
+  });
+
   test(`${locale} pod hub and type FAQs link the pod landings`, () => {
     const landingPaths = new Set(
       LANDINGS.map(({ path }) => `/${locale}/${path}`)

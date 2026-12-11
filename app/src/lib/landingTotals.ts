@@ -5,6 +5,7 @@ import {
   landingTotalsVariables
 } from "@/query/landingTotals";
 
+import { isDegraded, markDegraded } from "@/lib/degradedMark";
 import { describeRejection, isRejectedQuery } from "@/lib/rejectedQuery";
 import { fetchCatalogData } from "@/lib/server";
 import { CATALOG_LANDINGS, landingPath } from "@/utils/catalog/catalogLandings";
@@ -56,7 +57,7 @@ const fetchBaseTotals = async (
       console.warn(
         `Strapi rejected the landing totals query for ${locale} again (${describeRejection(retryError)}); counting nothing`
       );
-      return zeros(indexes);
+      return markDegraded(zeros(indexes));
     }
   }
   return totalsOf(data, indexes);
@@ -80,7 +81,7 @@ const fetchPodTotals = async (
     console.warn(
       `Strapi rejected the pod landing totals query for ${locale} (${describeRejection(error)}); counting nothing`
     );
-    return zeros(indexes);
+    return markDegraded(zeros(indexes));
   }
 };
 
@@ -95,10 +96,13 @@ export const fetchLandingTotals = async (
     fetchPodTotals(currentLocale, signal)
   ]);
   const merged = { ...base, ...pod };
-  return Object.fromEntries(
-    CATALOG_LANDINGS.map((landing) => [
-      landingPath(landing),
-      merged[landingPath(landing)]
-    ])
+  return markDegraded(
+    Object.fromEntries(
+      CATALOG_LANDINGS.map((landing) => [
+        landingPath(landing),
+        merged[landingPath(landing)]
+      ])
+    ),
+    isDegraded(base) || isDegraded(pod)
   );
 };

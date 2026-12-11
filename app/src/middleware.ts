@@ -5,7 +5,6 @@ import { articleRedirect } from "@/lib/articleRedirect";
 import { isCachedListingPath, serveCachedListing } from "@/lib/cachedListing";
 import { productRedirect } from "@/lib/productRedirect";
 import { removedCatalog } from "@/lib/removedCatalog";
-import { selectionRedirect } from "@/lib/selectionRedirect";
 import {
   locales,
   localePrefix,
@@ -26,7 +25,6 @@ export default async function middleware(request: NextRequest) {
     return new NextResponse(null, { status: 404 });
   }
   return (
-    selectionRedirect(request) ??
     removedCatalog(request) ??
     (await productRedirect(request)) ??
     (await articleRedirect(request)) ??

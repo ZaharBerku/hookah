@@ -101,9 +101,6 @@ const numbers = (text) =>
 const landingNode = (m, type, slug) =>
   get(m, `Pod.Types.${type}.Landings.${slug}`);
 
-const cityEntry = (locale, city) =>
-  getCatalogLandingMessages(messages[locale], "pod", city);
-
 const landingTexts = (node) =>
   strings({
     name: node?.name,
@@ -120,7 +117,6 @@ const newTexts = (m) => [
   ...POD_CITIES.flatMap((city) =>
     strings(landingNode(m, "pod-systemy", city), city)
   ),
-  ...strings(m.Pod?.CityPage, "Pod.CityPage"),
   ...strings(m.CityLandings?.pod, "CityLandings.pod")
 ];
 
@@ -170,52 +166,6 @@ for (const locale of LOCALES) {
     }
   });
 
-  test(`${locale} pod city forms and city page template exist`, () => {
-    for (const city of POD_CITIES) {
-      const node = landingNode(m, "pod-systemy", city);
-      for (const form of CITY_FORM_KEYS) {
-        assert.equal(typeof node?.[form], "string", `${city}.${form}`);
-        assert.ok(node[form].trim(), `${city}.${form}`);
-      }
-      for (const form of SHARED_FORM_KEYS)
-        assert.equal(
-          node[form],
-          m.Hookah.Landings[city][form],
-          `${city}.${form}`
-        );
-    }
-    const page = m.Pod?.CityPage;
-    for (const path of [
-      "title",
-      "Metadata.title",
-      "Metadata.description",
-      "delivery.title",
-      "delivery.courier",
-      "faqTitle",
-      "courierFaq.title",
-      "courierFaq.subtitle"
-    ]) {
-      const value = get(page, path);
-      assert.equal(typeof value, "string", `Pod.CityPage.${path}`);
-      assert.ok(value.trim(), `Pod.CityPage.${path}`);
-    }
-    assert.ok(Array.isArray(page.delivery.paragraphs), "delivery.paragraphs");
-    assert.ok(Array.isArray(page.delivery.items), "delivery.items");
-    assert.ok(page.delivery.items.length > 0, "delivery.items");
-    assert.ok(
-      page.prices !== null &&
-        typeof page.prices === "object" &&
-        !Array.isArray(page.prices),
-      "prices"
-    );
-    assert.ok(Array.isArray(page.faq) && page.faq.length > 0, "faq");
-    for (const item of page.faq) {
-      assert.ok(item.title?.trim(), "city FAQ title");
-      assert.ok(item.subtitle?.trim(), "city FAQ answer");
-    }
-    assert.notEqual(page.faqTitle, page.title);
-  });
-
   test(`${locale} pod landings resolve through the landing registry`, () => {
     for (const { section, slug, type } of LANDINGS) {
       const entry = getCatalogLandingMessages(m, section, slug);
@@ -224,44 +174,11 @@ for (const locale of LOCALES) {
     }
   });
 
-  test(`${locale} pod city pages carry the city name in their title`, () => {
-    const kyiv = cityEntry(locale, "kyiv");
-    assert.ok(kyiv, "kyiv entry");
-    assert.equal(typeof kyiv.title, "string");
-    assert.match(kyiv.title, CITY_NAMES[locale].kyiv);
-    for (const city of POD_CITIES) {
-      const entry = cityEntry(locale, city);
-      assert.ok(entry, city);
-      assert.doesNotMatch(
-        JSON.stringify(entry),
-        /\{(?:name|to|of|in|inAfterVowel|intoAfterVowel|slug)\}/,
-        `${city} keeps a city placeholder`
-      );
-      assert.match(entry.title, CITY_NAMES[locale][city], `${city} H1`);
-      assert.match(entry.Metadata.title, CITY_NAMES[locale][city], city);
-      assert.notEqual(entry.Metadata.title, entry.title, city);
-    }
-    for (const key of [
-      "title",
-      "Metadata.title",
-      "Metadata.description",
-      "faqTitle"
-    ]) {
-      const values = POD_CITIES.map((city) =>
-        get(cityEntry(locale, city), key)
-      );
-      assert.equal(new Set(values).size, values.length, `city ${key}`);
-    }
-  });
-
-  test(`${locale} pod landing and city metadata fit search result limits`, () => {
-    const pages = [
-      ...LANDINGS.map(({ type, slug }) => [
-        slug,
-        landingNode(m, type, slug)?.Metadata
-      ]),
-      ...POD_CITIES.map((city) => [city, cityEntry(locale, city)?.Metadata])
-    ];
+  test(`${locale} pod landing metadata fits search result limits`, () => {
+    const pages = LANDINGS.map(({ type, slug }) => [
+      slug,
+      landingNode(m, type, slug)?.Metadata
+    ]);
     for (const [key, metadata] of pages) {
       assert.equal(typeof metadata?.title, "string", `${key} title`);
       assert.equal(typeof metadata?.description, "string", `${key} desc`);
@@ -339,57 +256,11 @@ for (const locale of LOCALES) {
     }
   });
 
-  test(`${locale} pod city FAQ carries 2–5 distinct live internal links`, () => {
-    for (const city of POD_CITIES) {
-      const entry = cityEntry(locale, city);
-      assert.ok(Array.isArray(entry?.faq), `${city} FAQ`);
-      const hrefs = entry.faq.flatMap(({ subtitle }) => links(subtitle));
-      assert.ok(
-        hrefs.length >= 2 && hrefs.length <= 5,
-        `${city} FAQ has ${hrefs.length} links`
-      );
-      assert.equal(new Set(hrefs).size, hrefs.length, `${city} repeats a link`);
-      const own = `pod/pod-systemy/${city}`;
-      for (const href of [
-        ...hrefs,
-        ...strings(entry.delivery).flatMap(([, text]) => links(text))
-      ])
-        assertLiveLink(m, locale, city, href, own);
-    }
-  });
-
-  test(`${locale} pod city delivery uses only the store's delivery facts`, () => {
-    const page = m.Pod?.CityPage;
-    assert.ok(page, "Pod.CityPage");
-    const known = new Set([
-      ...strings(m.Hookah.CityPage).flatMap(([, text]) => numbers(text)),
-      "18"
+  test(`${locale} every pod landing states the age limit`, () => {
+    const pages = LANDINGS.map(({ type, slug }) => [
+      slug,
+      landingTexts(landingNode(m, type, slug))
     ]);
-    const texts = strings({
-      delivery: page.delivery,
-      faq: page.faq,
-      courierFaq: page.courierFaq,
-      Metadata: page.Metadata
-    });
-    for (const [path, text] of texts)
-      for (const value of numbers(text))
-        assert.ok(known.has(value), `Pod.CityPage.${path}: ${value}`);
-    assert.ok(
-      strings(page.delivery).some(([, text]) =>
-        links(text).includes(`/${locale}/delivery-payment`)
-      ),
-      "delivery links the delivery page"
-    );
-  });
-
-  test(`${locale} pod city pages and every pod landing state the age limit`, () => {
-    const pages = [
-      ["Pod.CityPage", strings(m.Pod?.CityPage)],
-      ...LANDINGS.map(({ type, slug }) => [
-        slug,
-        landingTexts(landingNode(m, type, slug))
-      ])
-    ];
     for (const [key, texts] of pages)
       assert.ok(
         texts.some(([, value]) => /(?<!\d)18(?!\d)/.test(value)),
@@ -407,85 +278,6 @@ for (const locale of LOCALES) {
     }
   });
 
-  test(`${locale} every pod city page has its own sections, FAQ and metadata`, () => {
-    const own = (city) => landingNode(m, "pod-systemy", city);
-    for (const city of POD_CITIES) {
-      const node = own(city);
-      assert.ok(Array.isArray(node.sections) && node.sections.length, city);
-      assert.ok(
-        node.faq.length >= 3 && node.faq.length <= 5,
-        `${city} FAQ size ${node.faq.length}`
-      );
-      const texts = strings({
-        Metadata: node.Metadata,
-        sections: node.sections,
-        faq: node.faq
-      }).map(([, text]) => text);
-      assert.ok(
-        texts.some((text) => CITY_NAMES[locale][city].test(text)),
-        `${city} never names its city`
-      );
-    }
-    for (const read of [
-      (node) => node.Metadata.title,
-      (node) => node.Metadata.description,
-      (node) => JSON.stringify(node.sections),
-      (node) => node.sections[0].title
-    ]) {
-      const values = POD_CITIES.map((city) => read(own(city)));
-      assert.equal(new Set(values).size, values.length);
-    }
-    const questions = POD_CITIES.flatMap((city) =>
-      own(city).faq.map(({ title }) =>
-        title.replace(CITY_NAMES[locale][city], "")
-      )
-    );
-    assert.equal(new Set(questions).size, questions.length, "FAQ questions");
-  });
-
-  test(`${locale} pod city sections run 80–250 words with live, not dense links`, () => {
-    for (const city of POD_CITIES) {
-      const texts = landingNode(m, "pod-systemy", city).sections.flatMap(
-        ({ title, paragraphs }) => [title, ...paragraphs]
-      );
-      const words = wordCount(texts);
-      assert.ok(words >= 80 && words <= 250, `${city}: ${words} words`);
-      const hrefs = texts.flatMap(links);
-      assert.ok(hrefs.length >= 3, `${city}: ${hrefs.length} links`);
-      assert.ok(hrefs.length <= (words / 100) * 5, `${city}: ${hrefs.length}`);
-      assert.equal(new Set(hrefs).size, hrefs.length, `${city} repeats a link`);
-      for (const href of hrefs)
-        assertLiveLink(m, locale, city, href, `pod/pod-systemy/${city}`);
-    }
-  });
-
-  test(`${locale} pod city texts use only numbers the store's texts already state`, () => {
-    const known = new Set(
-      [
-        ...strings(m.Hookah.CityPage),
-        ...strings(m.Pod.Main),
-        ...strings(m.Pod.Types),
-        ...strings(m.Pod.CityPage)
-      ].flatMap(([, text]) => numbers(text))
-    );
-    for (const city of POD_CITIES) {
-      const { Metadata, sections, faq } = landingNode(m, "pod-systemy", city);
-      for (const [path, text] of strings({ Metadata, sections, faq }, city))
-        for (const value of numbers(text))
-          assert.ok(known.has(value), `${path}: ${value}`);
-    }
-  });
-
-  test(`${locale} the pod city links block names the other cities and the hookah page of the city`, () => {
-    const block = m.Pod.CityPage.links;
-    assert.ok(block.title.trim());
-    assert.equal(
-      block.paragraphs.filter((text) => text.includes("{citiesOf}")).length,
-      1
-    );
-    assert.deepEqual(links(block.sister), [`/${locale}/hookah/{slug}`]);
-  });
-
   test(`${locale} pod landing and city texts follow the wording rules`, () => {
     const all = newTexts(m);
     assert.ok(all.length >= LANDINGS.length * 6, `${all.length} texts`);
@@ -494,22 +286,6 @@ for (const locale of LOCALES) {
       if (locale === "uk") assert.doesNotMatch(value, /[ыэъёЫЭЪЁ]/, path);
       assert.doesNotMatch(value, FORBIDDEN, path);
     }
-  });
-
-  test(`${locale} pod type page city links hold one city list`, () => {
-    const sections = m.CityLandings?.pod?.Links?.sections;
-    assert.ok(Array.isArray(sections) && sections.length > 0, "sections");
-    const paragraphs = sections.flatMap(({ title, paragraphs }) => {
-      assert.ok(title?.trim(), "section title");
-      assert.ok(Array.isArray(paragraphs) && paragraphs.length, title);
-      return paragraphs;
-    });
-    assert.equal(
-      paragraphs.filter((text) => text.includes("{citiesOf}")).length,
-      1
-    );
-    for (const href of paragraphs.flatMap(links))
-      assertLiveLink(m, locale, "CityLandings.pod.Links", href);
   });
 
   test(`${locale} no pod text links a page that is noindex at launch`, () => {
@@ -579,7 +355,8 @@ test("pod landing and city routes are live only with their texts", () => {
     [...POD_CITIES]
   );
   const withoutCities = structuredClone(messages.uk);
-  delete withoutCities.Pod.CityPage;
+  for (const city of POD_CITIES)
+    delete withoutCities.Pod.Types["pod-systemy"].Landings[city];
   for (const landing of cities) {
     assert.equal(landing.indexable, true, landing.slug);
     const href = `/uk/pod/pod-systemy/${landing.slug}`;

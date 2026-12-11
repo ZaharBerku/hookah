@@ -10,7 +10,6 @@ import { getTranslations } from "next-intl/server";
 
 import { categoryMetadataText } from "@/lib/categoryPrice";
 import { getPopulatedCategoryTypes } from "@/lib/categoryTypes";
-import { withLandingCitySections } from "@/lib/landingCityLinks";
 import { listPageHeading, listPageText } from "@/lib/listPageText";
 import { listingFilterMissing } from "@/lib/listingFilter";
 import { getListingRobots } from "@/lib/listingRobots";
@@ -65,11 +64,7 @@ export default async function Pod({
         filterMissing={filterMissing}
       />
       <SectionText
-        sections={await withLandingCitySections(
-          locale,
-          "pod",
-          t.raw("Main.sections") as TextSection[]
-        )}
+        sections={t.raw("Main.sections") as TextSection[]}
         locale={locale}
       />
       <SectionFAQ nameTranslations={"Pod.Main"} params={params} />

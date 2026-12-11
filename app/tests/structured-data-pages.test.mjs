@@ -92,9 +92,6 @@ const renderHome = (locale) =>
       LISTS_PAGE_TAG: "lists",
       confirmCatalogRender: async () => {}
     },
-    "@/lib/landingCityLinks": {
-      withLandingCityFaq: async (_locale, _section, faq) => faq
-    },
     "@/lib/server": {
       getCachedQuery: async () => ({ loading: false, data: {} })
     }
@@ -112,9 +109,7 @@ const renderCategory = (locale) =>
   loadPage("hookah/page.tsx", locale, {
     ...listStubs,
     "@/lib/categoryPrice": { categoryMetadataText: async () => ({}) },
-    "@/lib/landingCityLinks": {
-      withLandingCitySections: async (_locale, _section, sections) => sections
-    },
+    "@/lib/landingCityLinks": { listingCityMenu: async () => undefined },
     "@/lib/server": {
       getCachedQuery: async () => ({
         loading: false,

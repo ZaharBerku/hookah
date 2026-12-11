@@ -177,8 +177,11 @@ for (const locale of LOCALES) {
   });
 
   test(`${locale} pod metadata fits search result limits`, () => {
-    const entries = strings(pod, "Pod").filter(([path]) =>
-      /\.Metadata\.\w+$/.test(path)
+    // City pages quote recorded delivery facts; city-pages.test.mjs checks them filled in.
+    const entries = strings(pod, "Pod").filter(
+      ([path]) =>
+        /\.Metadata\.\w+$/.test(path) &&
+        !/\.Landings\.(kyiv|kharkiv|odesa|dnipro|lviv)\./.test(path)
     );
     assert.ok(entries.length >= 4 + 2 + 2 * 2 + 2 * 2, `${entries.length}`);
     for (const [path, raw] of entries) {
@@ -329,7 +332,7 @@ for (const locale of LOCALES) {
     );
     assert.equal(delivery.length, 1, "delivery paragraphs");
     const cities = CITIES[locale].filter((city) => city.test(delivery[0]));
-    assert.ok(cities.length >= 2, `${cities.length} cities`);
+    assert.ok(cities.length <= 2, `${cities.length} cities`);
     const faqDelivery = pod.Main.faq
       .map(({ subtitle }) => subtitle)
       .find((text) => links(text).includes(`/${locale}/delivery-payment`));

@@ -298,13 +298,19 @@ test("the sitemap lists pod landings and pod city pages that show products", asy
   assert.ok(!urls.some((url) => url.includes("pod-systemy/lviv")));
 });
 
-test("the cartridge type page has no city block, since cartridges have no city pages", async () => {
+test("the cartridge type page has no city menu, since cartridges have no city pages", async () => {
   const links = createLoader({
     "next-intl/server": { getMessages: async ({ locale }) => messages[locale] }
   })(resolve(src, "lib/landingCityLinks.ts"));
   for (const locale of LOCALES) {
+    assert.ok(
+      await links.listingCityMenu(locale, {
+        category: "pod",
+        type: "pod-systemy"
+      })
+    );
     assert.equal(
-      await links.listingCityTexts(locale, {
+      await links.listingCityMenu(locale, {
         category: "pod",
         type: "kartrydzhi"
       }),

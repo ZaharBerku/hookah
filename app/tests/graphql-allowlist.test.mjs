@@ -138,18 +138,10 @@ test("the proxy accepts the pod variants document and no edited copy of it", () 
   }
 });
 
-const { CATALOG_LANDINGS, landingSelectionFilters } = load(
-  resolve(src, "utils/catalog/catalogLandings.ts")
-);
-const { landingCandidatesVariables } = load(
-  resolve(src, "query/landingSelection.ts")
-);
-const candidateReads = CATALOG_LANDINGS.map(
-  (landing) => landingSelectionFilters(landing)?.candidates
-).filter(Boolean);
+// City pages list whole sections now; this automation-only read had no browser caller.
+const RETIRED = new Set(["GetLandingCandidates"]);
 
 const VARIABLES = {
-  GetLandingCandidates: landingCandidatesVariables(candidateReads[0]),
   GetProductsByOdId: { locale: "uk", odIds: [1], limit: 1 },
   GetProductsRange: { locale: "uk", start: 0, limit: 24 },
   ChangeProductLikes: { odId: 1, delta: 1 },
@@ -182,7 +174,11 @@ test(
       hasGitRef("origin/main"),
       "CI must fetch origin/main: this test is what catches a stale previousGraphqlDocuments.json"
     );
-    const documents = allowlistedDocumentsAt("origin/main");
+    const documents = Object.fromEntries(
+      Object.entries(allowlistedDocumentsAt("origin/main")).filter(
+        ([name]) => !RETIRED.has(name)
+      )
+    );
     assert.ok(documents.SearchProductsQuery);
     assert.ok(documents.GetProductsByCompositeId);
     assert.ok(documents.GetProductsRange);

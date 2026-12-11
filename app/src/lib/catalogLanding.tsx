@@ -1,6 +1,6 @@
 import { Breadcrumb } from "@/componets/molecules/Breadcrumb";
 import { Head } from "@/componets/molecules/Head";
-import { LandingSelection } from "@/componets/organisms/LandingSelection";
+import { CityDelivery } from "@/componets/organisms/CityDelivery";
 import { SectionFAQ } from "@/componets/organisms/SectionFAQ";
 import {
   SectionText,
@@ -11,11 +11,6 @@ import { ProductsPage } from "@/componets/pages/ProductsPage";
 import { getMessages } from "next-intl/server";
 import { notFound } from "next/navigation";
 
-import { withLandingCitySections } from "@/lib/landingCityLinks";
-import {
-  getLandingSelection,
-  getLandingSelectionGroups
-} from "@/lib/landingSelection";
 import { listPageHeading, listPageText } from "@/lib/listPageText";
 import { listingFilterMissing } from "@/lib/listingFilter";
 import { getListingRobots } from "@/lib/listingRobots";
@@ -33,13 +28,14 @@ import {
   landingCrumbName,
   landingNamespace,
   landingPath,
-  landingSectionText
+  sameCityLandings
 } from "@/utils/catalog/catalogLandings";
-import { encodeFilterPage } from "@/utils/catalog/filterPageKey";
 import {
-  type CandidateProduct,
-  shownPrice
-} from "@/utils/catalog/landingSelections";
+  cityDeliveryBlock,
+  sameCityText,
+  withDeliveryFacts
+} from "@/utils/catalog/cityDelivery";
+import { encodeFilterPage } from "@/utils/catalog/filterPageKey";
 import { getLocale } from "@/utils/helpers";
 import { buildAlternates } from "@/utils/seo/alternates";
 import { getBreadcrumbProps } from "@/utils/seo/breadcrumbs";
@@ -56,63 +52,8 @@ type LandingTexts = {
   title: string;
   Metadata: { title: string; description: string };
   sections?: TextSection[];
-  delivery?: TextSection[];
-  prices?: Record<string, string>;
-  shafts?: { title: string; note: string };
   faq: { title: string; subtitle: string }[];
   faqTitle?: string;
-};
-
-type SelectionGroups = Awaited<ReturnType<typeof getLandingSelectionGroups>>;
-
-const fillPrices = (text: string, values: Record<string, number>) =>
-  text.replace(/\{(\w+)\}/g, (match, key: string) =>
-    key in values ? String(values[key]) : match
-  );
-
-const pricesOf = (products: unknown[]) =>
-  products
-    .map((product) => shownPrice(product as CandidateProduct))
-    .filter((price) => price > 0)
-    .sort((a, b) => a - b);
-
-// Mid range: the middle half of the hookahs shown, by price.
-const pricesSection = (
-  texts: Record<string, string> | undefined,
-  { assembled, shafts }: SelectionGroups
-): TextSection | undefined => {
-  if (!texts) return;
-  const whole = pricesOf(assembled);
-  const parts = pricesOf(shafts);
-  const sentences: string[] = [];
-  if (whole.length >= 4) {
-    const quarter = Math.floor(whole.length / 4);
-    sentences.push(
-      fillPrices(texts.assembled, {
-        min: whole[0],
-        max: whole[whole.length - 1],
-        midLow: whole[quarter],
-        midHigh: whole[whole.length - 1 - quarter]
-      })
-    );
-  } else if (whole.length >= 2) {
-    sentences.push(
-      fillPrices(texts.assembledRange, {
-        min: whole[0],
-        max: whole[whole.length - 1]
-      })
-    );
-  }
-  if (parts.length >= 2) {
-    sentences.push(
-      fillPrices(texts.shafts, { min: parts[0], max: parts[parts.length - 1] })
-    );
-  }
-  if (!sentences.length) return;
-  return {
-    title: texts.title,
-    paragraphs: [sentences.join(" "), ...(texts.sister ? [texts.sister] : [])]
-  };
 };
 
 const filterPageOf = ({ path, brandSlug }: LandingSection) =>
@@ -125,47 +66,21 @@ async function requireLanding(
 ) {
   const landing = catalogLandingOf(sectionKey, slug);
   const messages = await getMessages({ locale });
-  const entry = getCatalogLandingMessages(messages, sectionKey, slug) as
+  const texts = getCatalogLandingMessages(messages, sectionKey, slug) as
     | LandingTexts
     | undefined;
-  if (!landing || !entry) notFound();
+  if (!landing || !texts) notFound();
+  const entry = landing.city
+    ? withDeliveryFacts(messages, texts, sectionKey, slug)
+    : texts;
   const section: LandingSection = LANDING_SECTIONS[sectionKey];
   return {
     landing,
     entry,
     section,
-    crumbName: landingCrumbName(messages, sectionKey),
-    allProducts: landingSectionText(messages, sectionKey, "allProducts")
+    messages,
+    crumbName: landingCrumbName(messages, sectionKey)
   };
-}
-
-async function selectionContent(
-  locale: "uk" | "ru",
-  { landing, entry, section, allProducts }: Landing,
-  searchParams: ListSearchParams,
-  groups?: SelectionGroups
-) {
-  const all = {
-    href: `/${locale}/${section.path}`,
-    label: allProducts ?? entry.name
-  };
-  if (groups) {
-    const { assembled, shafts } = groups;
-    return (
-      <LandingSelection
-        label={entry.title}
-        products={assembled.length ? assembled : shafts}
-        groups={
-          assembled.length && entry.shafts
-            ? [{ ...entry.shafts, products: shafts }]
-            : []
-        }
-        all={all}
-      />
-    );
-  }
-  const products = await getLandingSelection(locale, landing, searchParams);
-  return <LandingSelection label={entry.title} products={products} all={all} />;
 }
 
 async function listingContent(
@@ -209,6 +124,23 @@ async function listingContent(
 
 type Landing = Awaited<ReturnType<typeof requireLanding>>;
 
+const cityDelivery = (locale: "uk" | "ru", { landing, messages }: Landing) => {
+  const { adultsOnly }: LandingSection = LANDING_SECTIONS[landing.section];
+  const block = cityDeliveryBlock(messages, landing.section, landing.slug, {
+    adultsOnly
+  });
+  if (!block) return null;
+  const sameCity = sameCityText(
+    messages,
+    landing.slug,
+    sameCityLandings(landing).map((other) => ({
+      section: other.section,
+      href: `/${locale}/${landingPath(other)}`
+    }))
+  );
+  return <CityDelivery block={block} sameCity={sameCity} locale={locale} />;
+};
+
 export async function catalogLandingPage(
   sectionKey: LandingSectionKey,
   slug: string,
@@ -224,19 +156,6 @@ export async function catalogLandingPage(
       : { slug: part }
   );
 
-  const groups = landing.selection?.rule
-    ? await getLandingSelectionGroups(locale, landing, searchParams)
-    : undefined;
-  const prices = groups ? pricesSection(entry.prices, groups) : undefined;
-  const sections = landing.city
-    ? await withLandingCitySections(
-        locale,
-        sectionKey,
-        entry.sections ?? [],
-        slug
-      )
-    : entry.sections ?? [];
-
   return (
     <>
       <Head structuredData={faqPageJsonLd(entry.faq) ?? undefined} />
@@ -246,17 +165,9 @@ export async function catalogLandingPage(
           { slug, name: entry.name }
         ])}
       />
-      {landing.selection
-        ? await selectionContent(locale, found, searchParams, groups)
-        : await listingContent(locale, found, searchParams)}
-      <SectionText
-        sections={[
-          ...(entry.delivery ?? []),
-          ...(prices ? [prices] : []),
-          ...sections
-        ]}
-        locale={locale}
-      />
+      {await listingContent(locale, found, searchParams)}
+      {landing.city ? cityDelivery(locale, found) : null}
+      <SectionText sections={entry.sections ?? []} locale={locale} />
       <SectionFAQ
         nameTranslations={landingNamespace(landing)}
         title={entry.faqTitle}
@@ -266,15 +177,6 @@ export async function catalogLandingPage(
     </>
   );
 }
-
-const selectionRobots = async (
-  locale: "uk" | "ru",
-  landing: Landing["landing"],
-  searchParams: ListSearchParams
-) =>
-  (await getLandingSelection(locale, landing, searchParams)).length
-    ? undefined
-    : { index: false, follow: true };
 
 export async function catalogLandingMetadata(
   sectionKey: LandingSectionKey,
@@ -287,29 +189,27 @@ export async function catalogLandingMetadata(
     sectionKey,
     slug
   );
-  const { title, description } = landing.selection
-    ? entry.Metadata
-    : await listPageText(locale, searchParams, entry.Metadata);
+  const { title, description } = await listPageText(
+    locale,
+    searchParams,
+    entry.Metadata
+  );
   const path = landingPath(landing);
-  const robots = !landing.indexable
-    ? { index: false, follow: true }
-    : landing.selection
-      ? await selectionRobots(locale, landing, searchParams)
-      : await getListingRobots({
-          locale,
-          searchParams,
-          category: section.category,
-          type: section.type,
-          brandSlug: section.brandSlug,
-          landing: landing.filter
-        });
+  const robots = landing.indexable
+    ? await getListingRobots({
+        locale,
+        searchParams,
+        category: section.category,
+        type: section.type,
+        brandSlug: section.brandSlug,
+        landing: landing.filter
+      })
+    : { index: false, follow: true };
   return {
     title,
     description,
     robots,
-    alternates: landing.selection
-      ? buildAlternates(locale, path)
-      : buildAlternates(locale, path, canonicalListPage(searchParams)),
+    alternates: buildAlternates(locale, path, canonicalListPage(searchParams)),
     openGraph: {
       title,
       description,

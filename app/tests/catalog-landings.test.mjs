@@ -44,14 +44,15 @@ const withBongCities = (code, options) =>
     options
   );
 
+// The registry with one section's indexable cities narrowed, as the config field would do.
 const withIndexable = (path, cities) => (code, options) =>
   runInThisContext(
     options.filename.endsWith(`${sep}catalogLandings.ts`)
       ? code.replace(
           new RegExp(
-            `(path: "${path}",[\\s\\S]*?indexable: )(exports\\.)?CITY_SLUGS\\b`
+            `(path: "${path}",[\\s\\S]*?cities: (exports\\.)?CITY_SLUGS)\\b`
           ),
-          `$1${JSON.stringify(cities)}`
+          `$1, indexable: ${JSON.stringify(cities)}`
         )
       : code,
     options
@@ -192,28 +193,21 @@ test("the registry keeps every section's landings on unique, product-free slugs"
   );
 });
 
-test("a hookah city page links its Swipe city page only while that page is indexable", () => {
-  const sisterOf = (loaded, locale, slug) =>
-    loaded.getCatalogLandingMessages(realMessages[locale], "hookah", slug)
-      .prices.sister;
-  for (const locale of LOCALES) {
-    for (const slug of CITY_SLUGS) {
-      const sister = sisterOf(registry, locale, slug);
-      assert.match(
-        sister,
-        new RegExp(`\\]\\(/${locale}/tobacco/swipe/${slug}\\)`)
-      );
-    }
-  }
+test("a city page links the same city's pages of other sections only while they are indexable", () => {
+  const sameCity = (loaded, section, slug) =>
+    loaded
+      .sameCityLandings(loaded.catalogLandingOf(section, slug))
+      .map(({ section: other }) => other);
+  assert.deepEqual(sameCity(registry, "hookah", "kyiv"), ["swipe", "pod"]);
+  assert.deepEqual(sameCity(registry, "swipe", "rivne"), ["hookah"]);
+  assert.deepEqual(sameCity(registry, "pod", "lviv"), ["hookah", "swipe"]);
   const closed = createLoader(
     {},
     withSwipeIndexable(["kyiv"])
   )(resolve(src, LANDINGS_MODULE));
-  for (const locale of LOCALES) {
-    assert.match(sisterOf(closed, locale, "kyiv"), /\/tobacco\/swipe\/kyiv\)/);
-    for (const slug of CITY_SLUGS.filter((city) => city !== "kyiv"))
-      assert.equal(sisterOf(closed, locale, slug), undefined, slug);
-  }
+  assert.deepEqual(sameCity(closed, "hookah", "kyiv"), ["swipe", "pod"]);
+  assert.deepEqual(sameCity(closed, "hookah", "odesa"), ["pod"]);
+  assert.deepEqual(sameCity(closed, "hookah", "rivne"), []);
 });
 
 test("a city URL reaches its landing route and a product URL beside it still reaches the product", () => {
@@ -293,7 +287,7 @@ const SectionFAQ = () => null;
 const SectionText = () => null;
 const ProductsPage = () => null;
 const BrandPage = () => null;
-const LandingSelection = () => null;
+const CityDelivery = () => null;
 
 const connection = (total) => ({
   data: [],
@@ -386,7 +380,7 @@ const withBase = (t) => {
 const pageStubs = (messages, answer, calls) => ({
   "@/componets/molecules/Head": { Head },
   "@/componets/molecules/Breadcrumb": { Breadcrumb },
-  "@/componets/organisms/LandingSelection": { LandingSelection },
+  "@/componets/organisms/CityDelivery": { CityDelivery },
   "@/componets/organisms/SectionFAQ": { SectionFAQ },
   "@/componets/organisms/SectionText": { SectionText },
   "@/componets/pages/ProductsPage": { ProductsPage },
@@ -465,30 +459,28 @@ for (const locale of LOCALES) {
     messages.Nav.menu.map(({ link, name, list }) => [link, { name, list }])
   );
 
-  test(`a Swipe city landing shows its selection above its own texts in ${locale}`, async (t) => {
+  test(`a Swipe city landing lists the whole Swipe section, then its delivery block, texts and FAQ in ${locale}`, async (t) => {
     withBase(t);
     for (const city of CITY_SLUGS) {
       const texts = messages.CityLandings.swipe.Cities[city];
-      const ids = registry
-        .catalogLandingOf("swipe", city)
-        .selection.products.map(({ id }) => id);
       const calls = [];
       const route = loadLanding({
         calls,
-        answer: strapi({ total: 5 })
+        answer: strapi({ total: 30 })
       }).catalogLandingRoute("swipe", city);
       const path = `tobacco/swipe/${city}`;
 
-      for (const query of [{}, { page: "2" }, { sort: "cheap" }]) {
-        const metadata = await route.generateMetadata(request(locale, query));
-        assert.equal(metadata.title, texts.Metadata.title);
-        assert.equal(metadata.description, texts.Metadata.description);
-        assert.deepEqual(metadata.alternates, alternates(locale, path));
-        assert.equal(metadata.robots, undefined);
-        assert.equal(metadata.openGraph.url, `${BASE}/${locale}/${path}`);
-      }
+      const metadata = await route.generateMetadata(request(locale));
+      assert.equal(metadata.robots, undefined);
+      assert.deepEqual(metadata.alternates, alternates(locale, path));
+      assert.equal(metadata.openGraph.url, `${BASE}/${locale}/${path}`);
+      assert.doesNotMatch(metadata.description, /\{\w+\}/);
+      const second = await route.generateMetadata(
+        request(locale, { page: "2" })
+      );
+      assert.deepEqual(second.alternates, alternates(locale, path, "?page=2"));
 
-      const tree = await route.Page(request(locale, { page: "3" }));
+      const tree = await route.Page(request(locale));
       const order = [tree.props.children]
         .flat(Infinity)
         .filter(Boolean)
@@ -496,24 +488,24 @@ for (const locale of LOCALES) {
       assert.deepEqual(order, [
         Head,
         Breadcrumb,
-        LandingSelection,
+        BrandPage,
+        CityDelivery,
         SectionText,
         SectionFAQ
       ]);
-      const { props } = find(tree, LandingSelection);
-      assert.equal(props.label, texts.title);
-      assert.deepEqual(
-        props.products.map(({ attributes }) => attributes.odId),
-        ids
+      const listing = find(tree, BrandPage).props;
+      assert.equal(listing.label, texts.title);
+      assert.equal(listing.slugBrand, "swipe");
+      const delivery = find(tree, CityDelivery).props;
+      assert.equal(delivery.locale, locale);
+      assert.equal(delivery.block.items.length, 6);
+      assert.match(
+        delivery.sameCity,
+        new RegExp(`/${locale}/hookah/${city}\\)`)
       );
-      assert.deepEqual(props.all, {
-        href: `/${locale}/tobacco/swipe`,
-        label: messages.CityLandings.swipe.all
-      });
-      assert.deepEqual(find(tree, SectionText).props, {
-        sections: [...texts.delivery, ...texts.sections],
-        locale
-      });
+      const { sections } = find(tree, SectionText).props;
+      assert.equal(sections.length, texts.sections.length);
+      assert.doesNotMatch(JSON.stringify(sections), /\{\w+\}/);
       assert.equal(
         find(tree, SectionFAQ).props.nameTranslations,
         `CityLandings.swipe.Cities.${city}`
@@ -543,21 +535,14 @@ for (const locale of LOCALES) {
           `${BASE}/${locale}/${path}`
         ]
       );
-
-      assert.ok(calls.length > 0, city);
-      for (const { query, variables } of calls) {
-        assert.equal(operationOf({ query }), "GetLandingSelection");
-        assert.deepEqual(variables.picked.and[0].category, {
-          name: { eq: "tobacco" }
-        });
-        assert.deepEqual(variables.picked.and[0].brand, {
-          slug: { eq: "swipe" }
-        });
+      for (const filters of listFilters(calls)) {
+        assert.deepEqual(filters.category, { name: { eq: "tobacco" } });
+        assert.deepEqual(filters.brand, { slug: { eq: "swipe" } });
       }
     }
   });
 
-  test(`a Swipe city landing without products in stock is noindex in ${locale}`, async (t) => {
+  test(`a Swipe city landing with an empty Swipe listing is noindex in ${locale}`, async (t) => {
     withBase(t);
     const route = loadLanding({
       answer: strapi({ total: 0 })
@@ -568,8 +553,6 @@ for (const locale of LOCALES) {
       metadata.alternates,
       alternates(locale, "tobacco/swipe/lviv")
     );
-    const tree = await route.Page(request(locale));
-    assert.deepEqual(find(tree, LandingSelection).props.products, []);
   });
 
   test(`a city left out of the indexable list renders noindex, follow in ${locale}`, async (t) => {
@@ -591,7 +574,11 @@ for (const locale of LOCALES) {
       assert.deepEqual(metadata.robots, { index: false, follow: true });
       assert.deepEqual(
         metadata.alternates,
-        alternates(locale, "tobacco/swipe/lviv")
+        alternates(
+          locale,
+          "tobacco/swipe/lviv",
+          query.page ? `?page=${query.page}` : ""
+        )
       );
     }
     const kept = await closed
@@ -750,7 +737,7 @@ const loadBrandPage = (messages, transform) =>
   )(resolve(src, "app/[locale]/tobacco/[brand]/page.tsx"));
 
 for (const locale of LOCALES) {
-  test(`the Swipe brand page names every Swipe city inside its text below the grid in ${locale}`, async () => {
+  test(`the Swipe brand page links its Kyiv page in its text and every city from a menu below the grid in ${locale}`, async () => {
     const messages = messagesWithTexts[locale];
     const page = loadBrandPage(messagesWithTexts);
     const tree = await page.default({
@@ -764,20 +751,23 @@ for (const locale of LOCALES) {
     const text = find(tree, SectionText);
     assert.ok(order.indexOf(BrandPage) < order.indexOf(SectionText));
     assert.ok(order.indexOf(SectionText) < order.indexOf(SectionFAQ));
-    const [section] = text.props.sections;
-    const { sections } = messages.CityLandings.swipe.Links;
-    assert.equal(text.props.sections.length, 1);
-    assert.equal(text.props.children, undefined);
-    assert.equal(section.title, sections[0].title);
-    assert.equal(section.paragraphs.length, 1);
-    const [delivery, ...cityLinks] = markdownLinks(section.paragraphs[0]);
-    assert.equal(delivery[0], `/${locale}/delivery-payment`);
+    const { sections, summary } = messages.CityLandings.swipe.Links;
+    assert.deepEqual(text.props.sections, sections);
+    const links = markdownLinks(sections[0].paragraphs.join(" ")).map(
+      ([href]) => href
+    );
+    assert.deepEqual(links, [
+      `/${locale}/tobacco/swipe/kyiv`,
+      `/${locale}/delivery-payment`
+    ]);
+    const menu = text.props.children.props;
+    assert.equal(menu.summary, summary);
     assert.deepEqual(
-      cityLinks,
-      CITY_SLUGS.map((city) => [
-        `/${locale}/tobacco/swipe/${city}`,
-        messages.CityLandings.swipe.Cities[city].of
-      ])
+      menu.links,
+      CITY_SLUGS.map((city) => ({
+        href: `/${locale}/tobacco/swipe/${city}`,
+        name: messages.CityDelivery.Cities[city].name
+      }))
     );
     const other = await page.default({
       params: { locale, brand: "darkside" },
@@ -789,27 +779,16 @@ for (const locale of LOCALES) {
       messagesWithTexts,
       withSwipeIndexable(["kyiv", "odesa"])
     ).default({ params: { locale, brand: "swipe" }, searchParams: {} });
-    const [closedParagraph] = find(closed, SectionText).props.sections[0]
-      .paragraphs;
-    const cities = messages.CityLandings.swipe.Cities;
-    assert.ok(
-      closedParagraph.includes(
-        `[${cities.kyiv.of}](/${locale}/tobacco/swipe/kyiv) ${messages.CityLandings.and} [${cities.odesa.of}](/${locale}/tobacco/swipe/odesa) `
-      ),
-      closedParagraph
-    );
     assert.deepEqual(
-      markdownLinks(closedParagraph).map(([href]) => href),
-      [
-        `/${locale}/delivery-payment`,
-        `/${locale}/tobacco/swipe/kyiv`,
-        `/${locale}/tobacco/swipe/odesa`
-      ]
+      find(closed, SectionText).props.children.props.links.map(
+        ({ href }) => href
+      ),
+      [`/${locale}/tobacco/swipe/kyiv`, `/${locale}/tobacco/swipe/odesa`]
     );
   });
 }
 
-test("clean Swipe city URLs are served from their static copy and list parameters move to them", async () => {
+test("clean Swipe city URLs are served from their static copy and keep their list parameters", async () => {
   const { AsyncLocalStorage } = await import("node:async_hooks");
   globalThis.AsyncLocalStorage ??= AsyncLocalStorage;
   const { NextRequest } = appRequire("next/server");
@@ -828,14 +807,11 @@ test("clean Swipe city URLs are served from their static copy and list parameter
           `https://store.example/${locale}/cached-listing/tobacco/swipe/${city}`
         );
         for (const query of ["?page=2", "?sort=cheap"]) {
-          const moved = await middleware(
+          const listed = await middleware(
             new NextRequest(`https://store.example${path}${query}`)
           );
-          assert.equal(moved.status, 308);
-          assert.equal(
-            moved.headers.get("location"),
-            `https://store.example${path}`
-          );
+          assert.notEqual(listed.status, 308);
+          assert.equal(listed.headers.get("location"), null);
         }
         const tracked = `https://store.example${path}?utm_source=x`;
         const dynamic = await middleware(new NextRequest(tracked));

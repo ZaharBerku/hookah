@@ -4,7 +4,6 @@ import type { LandingTotals } from "@/lib/landingTotals";
 import {
   CATALOG_LANDINGS,
   CITY_PAGES_EDITED_AT,
-  type CatalogLanding,
   LANDING_SECTIONS,
   getCatalogLandingMessages,
   landingPath
@@ -12,8 +11,7 @@ import {
 import { buildAlternates } from "@/utils/seo/alternates";
 import {
   type LastmodIndex,
-  type SitemapLocale,
-  productDates
+  type SitemapLocale
 } from "@/utils/seo/sitemapLastmod";
 
 import ruMessages from "../../messages/ru.json";
@@ -21,34 +19,14 @@ import ukMessages from "../../messages/uk.json";
 
 const MESSAGES = { uk: ukMessages, ru: ruMessages };
 
-type SitemapProduct = {
-  attributes: Parameters<typeof productDates>[0];
-};
-
-const datesByOdId = (products: SitemapProduct[]) =>
-  new Map(
-    products.map(({ attributes }) => [
-      Number(attributes.compositeId?.split("-")[0]),
-      productDates(attributes)
-    ])
-  );
-
-const selectionLastmod = (
-  { selection }: CatalogLanding,
-  locale: SitemapLocale,
-  dates: ReturnType<typeof datesByOdId>
-) =>
-  (selection?.products ?? []).reduce((latest, { id }) => {
-    const date = dates.get(id)?.[locale];
-    return date && date > latest ? date : latest;
-  }, CITY_PAGES_EDITED_AT);
+// A city page lists its whole section, and its own texts and delivery data date from the last edit.
+const cityLastmod = (listed: Date | undefined) =>
+  listed && listed > CITY_PAGES_EDITED_AT ? listed : CITY_PAGES_EDITED_AT;
 
 export default function sitemapCatalogLandings(
   index: LastmodIndex,
-  totals: Record<SitemapLocale, LandingTotals>,
-  products: SitemapProduct[] = []
+  totals: Record<SitemapLocale, LandingTotals>
 ): MetadataRoute.Sitemap {
-  const dates = datesByOdId(products);
   return CATALOG_LANDINGS.flatMap((landing) => {
     if (!landing.indexable) return [];
     const path = landingPath(landing);
@@ -62,13 +40,16 @@ export default function sitemapCatalogLandings(
             landing.slug
           )
       )
-      .map((locale) => ({
-        url: buildAlternates(locale, path).canonical,
-        lastModified: landing.selection
-          ? selectionLastmod(landing, locale, dates)
-          : index[locale].get(LANDING_SECTIONS[landing.section].path),
-        priority: 0.5,
-        changeFrequency: "monthly" as const
-      }));
+      .map((locale) => {
+        const listed = index[locale].get(
+          LANDING_SECTIONS[landing.section].path
+        );
+        return {
+          url: buildAlternates(locale, path).canonical,
+          lastModified: landing.city ? cityLastmod(listed) : listed,
+          priority: 0.5,
+          changeFrequency: "monthly" as const
+        };
+      });
   });
 }

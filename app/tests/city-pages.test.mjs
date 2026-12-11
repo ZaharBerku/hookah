@@ -1,0 +1,579 @@
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import { resolve } from "node:path";
+import { test } from "node:test";
+
+import { isLiveRoute } from "./support/live-routes.mjs";
+import { appRequire, createLoader, src } from "./support/load-tsx.mjs";
+
+const { createElement } = appRequire("react");
+const { renderToStaticMarkup } = appRequire("react-dom/server");
+
+const LOCALES = ["uk", "ru"];
+const messages = Object.fromEntries(
+  LOCALES.map((locale) => [
+    locale,
+    JSON.parse(
+      readFileSync(new URL(`../messages/${locale}.json`, import.meta.url))
+    )
+  ])
+);
+const recorded = JSON.parse(
+  readFileSync(resolve(src, "utils/catalog/cityDelivery.json"), "utf8")
+);
+
+const load = createLoader({});
+const {
+  CATALOG_LANDINGS,
+  CITY_SLUGS,
+  LANDING_SECTIONS,
+  getCatalogLandingMessages,
+  indexableLandingCities,
+  landingPath,
+  sameCityLandings
+} = load(resolve(src, "utils/catalog/catalogLandings.ts"));
+const { cityDeliveryBlock, cityDeliveryOf, sameCityText, withDeliveryFacts } =
+  load(resolve(src, "utils/catalog/cityDelivery.ts"));
+const { parseFaqText } = load(resolve(src, "utils/faqText.ts"));
+
+const CITY_PAGES = CATALOG_LANDINGS.filter(({ city }) => city);
+const SECTIONS = [...new Set(CITY_PAGES.map(({ section }) => section))];
+
+// Every inflected form of every city name, so a city counts wherever it is named.
+const CITY_STEMS = {
+  uk: {
+    kyiv: /Ки[їє]в/,
+    kharkiv: /Харк[іо]в/,
+    lviv: /Льв[іо]в/,
+    odesa: /Одес/,
+    dnipro: /Дніпр/,
+    zaporizhzhia: /Запоріж/,
+    vinnytsia: /Вінниц/,
+    zhytomyr: /Житомир/,
+    khmelnytskyi: /Хмельниць/,
+    poltava: /Полтав/,
+    cherkasy: /Черкас/,
+    rivne: /Рівн/,
+    other:
+      /Чернігів|Чернігов|Луцьк|Суми|Сумах|Тернопіл|Ужгород|Миколаїв|Франківськ|Херсон|Кропивницьк|Чернівц/
+  },
+  ru: {
+    kyiv: /Киев/,
+    kharkiv: /Харьков/,
+    lviv: /Львов/,
+    odesa: /Одесс/,
+    dnipro: /Днепр/,
+    zaporizhzhia: /Запорож/,
+    vinnytsia: /Винниц/,
+    zhytomyr: /Житомир/,
+    khmelnytskyi: /Хмельницк/,
+    poltava: /Полтав/,
+    cherkasy: /Черкасс/,
+    rivne: /Ровно/,
+    other:
+      /Чернигов|Луцк|Сумы|Сумах|Тернопол|Ужгород|Николаев|Франковск|Херсон|Кропивницк|Черновц/
+  }
+};
+const BANNED = {
+  uk: [
+    /широкий асортимент/i,
+    /ідеальн/i,
+    /найкращ/i,
+    /самовивіз/i,
+    /(?<!\p{L})склад(у|і|ом|ах)?(?!\p{L})/iu,
+    /безпечн|нешкідлив|корисн|здоров/i,
+    /знижк|акці|бонус|подарун|розпродаж/i
+  ],
+  ru: [
+    /широкий ассортимент/i,
+    /идеальн/i,
+    /лучш/i,
+    /самовывоз/i,
+    /(?<!\p{L})склад(а|е|ом)?(?!\p{L})/iu,
+    /безопасн|безвредн|полезн|здоров/i,
+    /скидк|акци|бонус|подарок|распродаж/i
+  ]
+};
+// Instructions to ask or tell the manager something, which the delivery terms never ask for.
+const ASK_MANAGER = {
+  uk: /уточн|спит|питайте|з'ясуйте|скажіть|попросіть|повідомте|домовтеся/i,
+  ru: /уточн|спрос|спраш|выясните|скажите|попросите|сообщите|договоритесь/i
+};
+// Pods are sold without any selling language, as on the rest of the pod section.
+const POD_FORBIDDEN =
+  /купит|купуй|купить|знижк|скидк|акці|акци|хіт|хит|найкращ|лучш|вигідн|выгодн|шкод|вред|здоров|смак|вкус|дешев|бонус|безпечн|безопасн|промо|безкоштовн|бесплатн|рідин|жидкост|нікотин|никотин/i;
+const SIMILARITY_LIMIT = 0.3;
+
+const plain = (text) => text.replace(/\[([^\]]+)\]\([^)]*\)/g, "$1");
+const hrefs = (text, locale) =>
+  parseFaqText(text, locale)
+    .flat()
+    .filter((part) => typeof part !== "string")
+    .map((part) => part.href);
+const withoutSiteName = (title) => title.replace(/ \| Hookah Store$/, "");
+const pairs = (items) =>
+  items.flatMap((first, index) =>
+    items.slice(index + 1).map((second) => [first, second])
+  );
+
+const pageOf = (locale, landing) => {
+  const m = messages[locale];
+  const { section, slug } = landing;
+  const entry = withDeliveryFacts(
+    m,
+    getCatalogLandingMessages(m, section, slug),
+    section,
+    slug
+  );
+  const block = cityDeliveryBlock(m, section, slug, {
+    adultsOnly: LANDING_SECTIONS[section].adultsOnly
+  });
+  return { key: `${section}/${slug}`, landing, entry, block };
+};
+
+const ownTexts = ({ entry, block }) => [
+  entry.title,
+  withoutSiteName(entry.Metadata.title),
+  entry.Metadata.description,
+  ...entry.sections.flatMap(({ title, paragraphs }) => [title, ...paragraphs]),
+  ...entry.faq.flatMap(({ title, subtitle }) => [title, subtitle]),
+  ...(block ? [block.title, ...block.items, block.note] : [])
+];
+
+const sectionTexts = ({ entry }) =>
+  entry.sections.flatMap(({ paragraphs }) => paragraphs);
+const faqAnswers = ({ entry }) => entry.faq.map(({ subtitle }) => subtitle);
+
+const parentOf = (locale, section) => {
+  const m = messages[locale];
+  const node = {
+    hookah: {
+      title: m.Hookah.title,
+      Metadata: m.Hookah.Metadata,
+      sections: m.Hookah.Main.sections,
+      faq: m.Hookah.Main.faq
+    },
+    swipe: m.Tobacco.Brands.swipe,
+    pod: m.Pod.Types["pod-systemy"]
+  }[section];
+  const links = m.CityLandings[section]?.Links?.sections ?? [];
+  return {
+    key: `${section} parent`,
+    title: node.Metadata.title,
+    description: node.Metadata.description,
+    texts: [
+      node.title,
+      withoutSiteName(node.Metadata.title),
+      node.Metadata.description,
+      ...[...(node.sections ?? []), ...links].flatMap(
+        ({ title, paragraphs }) => [title, ...paragraphs]
+      ),
+      ...(node.faq ?? []).flatMap(({ title, subtitle }) => [title, subtitle])
+    ]
+  };
+};
+
+// City names and numbers are masked, so two pages only differ by their own wording.
+const shinglesOf = (texts, locale, size = 5) => {
+  const words = texts
+    .map(plain)
+    .join(" \n ")
+    .replace(/[’ʼ`]/g, "'")
+    .match(/[\p{L}\p{N}']+/gu)
+    .map((word) => {
+      if (/\d/.test(word)) return "#";
+      return Object.values(CITY_STEMS[locale]).some((stem) =>
+        new RegExp(`^${stem.source}`, "i").test(word)
+      )
+        ? "@city"
+        : word.toLowerCase();
+    });
+  return new Set(
+    words
+      .slice(0, Math.max(words.length - size + 1, 0))
+      .map((_, index) => words.slice(index, index + size).join(" "))
+  );
+};
+const jaccard = (first, second) => {
+  const shared = [...first].filter((item) => second.has(item)).length;
+  return shared / (first.size + second.size - shared);
+};
+
+test("the recorded Nova Poshta data covers every city page with sane values", () => {
+  assert.match(recorded.recordedAt, /^\d{4}-\d{2}-\d{2}$/);
+  assert.ok(new Date(recorded.recordedAt) <= new Date(), "recorded in future");
+  assert.equal(recorded.sender, "kyiv");
+  for (const section of SECTIONS) {
+    const parcel = recorded.parcels[section];
+    assert.ok(parcel?.weight > 0 && parcel.cost > 0, section);
+  }
+  assert.deepEqual(Object.keys(recorded.cities).sort(), [...CITY_SLUGS].sort());
+  for (const [city, facts] of Object.entries(recorded.cities)) {
+    assert.match(facts.ref, /^[0-9a-f-]{36}$/, city);
+    for (const days of Object.values(facts.days))
+      assert.ok(Number.isInteger(days) && days >= 0 && days <= 5, city);
+    for (const [section, price] of Object.entries(facts.prices)) {
+      assert.ok(recorded.parcels[section], `${city} ${section}`);
+      assert.ok(price.branch > 0, `${city} ${section}`);
+      assert.ok(price.courier >= price.branch, `${city} ${section}`);
+    }
+    assert.ok(facts.branches > 0, city);
+    assert.ok(facts.cargoBranches <= facts.branches, city);
+    assert.ok(facts.postomats >= 0, city);
+  }
+  for (const { section, slug } of CITY_PAGES)
+    assert.ok(cityDeliveryOf(section, slug), `${section}/${slug}`);
+  assert.equal(cityDeliveryOf("hookah", "london"), undefined);
+  assert.equal(cityDeliveryOf("cartridge", "kyiv"), undefined);
+});
+
+test("the delivery block states the recorded term, prices, branch counts and date", () => {
+  const facts = recorded.cities;
+  const kyiv = cityDeliveryBlock(messages.uk, "hookah", "kyiv");
+  assert.deepEqual(kyiv, {
+    title: "Доставка в Київ",
+    items: [
+      messages.uk.CityDelivery.sent,
+      "Термін Нової пошти: у день відправлення.",
+      `До відділення: орієнтовно ${facts.kyiv.prices.hookah.branch} грн.`,
+      `Кур'єром: орієнтовно ${facts.kyiv.prices.hookah.courier} грн.`,
+      `Відділень Нової пошти в Києві: ${facts.kyiv.branches}, з них вантажних ${facts.kyiv.cargoBranches}. Поштоматів: ${facts.kyiv.postomats}.`
+    ],
+    note: `Тариф Нової пошти на ${recorded.recordedAt.split("-").reverse().join(".")} для посилки 3 кг, оголошена вартість 2000 грн; оплачує отримувач. [Умови доставки й оплати](/uk/delivery-payment).`
+  });
+  assert.equal(facts.kyiv.days.branch, 0);
+
+  const pod = cityDeliveryBlock(messages.ru, "pod", "kharkiv", {
+    adultsOnly: true
+  });
+  assert.equal(pod.title, "Доставка в Харьков");
+  assert.equal(pod.items[1], "Срок Новой почты: 1 день.");
+  assert.equal(
+    pod.items[2],
+    `В отделение: ориентировочно ${Math.round(facts.kharkiv.prices.pod.branch)} грн.`
+  );
+  assert.equal(pod.items.at(-1), messages.ru.CityDelivery.adults);
+  assert.match(pod.note, /посылки 0,3 кг, объявленная стоимость 700 грн/);
+
+  assert.equal(facts.dnipro.days.courier, 2);
+  const dnipro = cityDeliveryBlock(messages.uk, "swipe", "dnipro");
+  assert.equal(
+    dnipro.items[3],
+    `Кур'єром: орієнтовно ${facts.dnipro.prices.swipe.courier} грн, 2 дні.`
+  );
+  assert.ok(!dnipro.items.includes(messages.uk.CityDelivery.adults));
+  assert.equal(cityDeliveryBlock(messages.uk, "hookah", "london"), undefined);
+  assert.equal(cityDeliveryBlock({}, "hookah", "kyiv"), undefined);
+});
+
+test("city texts quote recorded facts through placeholders that always resolve", () => {
+  const facts = recorded.cities.lviv;
+  const filled = withDeliveryFacts(
+    messages.uk,
+    {
+      a: "{branches} і {postomats}, {cargo}",
+      b: [
+        "{branchPrice}/{courierPrice}/{courierExtra}",
+        "{days}, {courierDays}"
+      ],
+      c: "{weight} кг, {cost} грн, {unknown}"
+    },
+    "pod",
+    "lviv"
+  );
+  assert.deepEqual(filled, {
+    a: `${facts.branches} і ${facts.postomats}, ${facts.cargoBranches}`,
+    b: [
+      [
+        Math.round(facts.prices.pod.branch),
+        Math.round(facts.prices.pod.courier),
+        Math.round(facts.prices.pod.courier - facts.prices.pod.branch)
+      ].join("/"),
+      "1 день, 1 день"
+    ],
+    c: "0,3 кг, 700 грн, {unknown}"
+  });
+  for (const locale of LOCALES)
+    for (const landing of CITY_PAGES) {
+      const page = pageOf(locale, landing);
+      assert.ok(page.block, page.key);
+      for (const text of ownTexts(page))
+        assert.doesNotMatch(text, /\{\w+\}/, `${locale} ${page.key}: ${text}`);
+    }
+});
+
+test("city texts make only the comparisons the recorded data supports", () => {
+  const { cities } = recorded;
+  for (const section of ["hookah", "swipe", "pod"])
+    for (const city of CITY_SLUGS.filter((slug) => slug !== "kyiv"))
+      assert.ok(
+        cities.kyiv.prices[section].branch <
+          cities[city].prices[section].branch,
+        `kyiv ${section} is cheaper than ${city}`
+      );
+  assert.ok(cities.dnipro.days.courier > cities.dnipro.days.branch);
+  assert.ok(cities.vinnytsia.postomats > cities.vinnytsia.branches);
+});
+
+test("the delivery block renders a heading, a list, a small note and the same-city links", () => {
+  const { CityDelivery } = createLoader({
+    "next/link": ({ href, className, children }) =>
+      createElement("a", { href, className }, children)
+  })(resolve(src, "componets/organisms/CityDelivery/index.tsx"));
+  const { block, landing } = pageOf(
+    "uk",
+    CITY_PAGES.find(
+      ({ section, slug }) => section === "swipe" && slug === "odesa"
+    )
+  );
+  const sameCity = sameCityText(
+    messages.uk,
+    "odesa",
+    sameCityLandings(landing).map((other) => ({
+      section: other.section,
+      href: `/uk/${landingPath(other)}`
+    }))
+  );
+  assert.equal(
+    sameCity,
+    "З доставкою в Одесу також: [кальяни](/uk/hookah/odesa) і [под-системи](/uk/pod/pod-systemy/odesa)."
+  );
+  const markup = renderToStaticMarkup(
+    createElement(CityDelivery, { block, sameCity, locale: "uk" })
+  );
+  assert.match(markup, /<h2[^>]*>Доставка в Одесу<\/h2>/);
+  assert.equal(markup.match(/<li>/g).length, block.items.length);
+  assert.match(markup, /<p class="[^"]*text-xs[^"]*">Тариф Нової пошти на /);
+  assert.match(markup, /<a href="\/uk\/delivery-payment" class="underline">/);
+  assert.match(
+    markup,
+    /<a href="\/uk\/hookah\/odesa" class="underline">кальяни<\/a>/
+  );
+  assert.equal(
+    sameCityText(messages.uk, "rivne", []),
+    undefined,
+    "no sentence without other pages"
+  );
+});
+
+test("every city page is indexable and its section menu links it", async () => {
+  const { landingCityMenu } = createLoader({
+    "next-intl/server": { getMessages: async ({ locale }) => messages[locale] }
+  })(resolve(src, "lib/landingCityLinks.ts"));
+  for (const landing of CITY_PAGES) assert.equal(landing.indexable, true);
+  for (const locale of LOCALES)
+    for (const section of SECTIONS) {
+      const menu = landingCityMenu(messages[locale], locale, section);
+      assert.deepEqual(
+        menu.links.map(({ href }) => href),
+        indexableLandingCities(section).map(
+          (slug) => `/${locale}/${LANDING_SECTIONS[section].path}/${slug}`
+        ),
+        `${locale} ${section}`
+      );
+      assert.ok(menu.summary, section);
+      const hubText = menu.sections
+        .flatMap(({ paragraphs }) => paragraphs)
+        .join(" ");
+      const links = hrefs(hubText, locale);
+      assert.deepEqual(
+        links,
+        [
+          `/${locale}/${LANDING_SECTIONS[section].path}/kyiv`,
+          `/${locale}/delivery-payment`
+        ],
+        `${locale} ${section} hub links its Kyiv page and the delivery page only`
+      );
+      const named = Object.entries(CITY_STEMS[locale]).filter(([, stem]) =>
+        stem.test(plain(hubText))
+      );
+      assert.deepEqual(
+        named.map(([city]) => city),
+        ["kyiv"],
+        `${locale} ${section} hub names no other city`
+      );
+    }
+});
+
+test("every city page enters the sitemap in both locales once its section has products", () => {
+  const sitemapLandings = createLoader({})(
+    resolve(src, "app/sitemapCatalogLandings.ts")
+  ).default;
+  const totals = Object.fromEntries(
+    CATALOG_LANDINGS.map((landing) => [landingPath(landing), 5])
+  );
+  const index = { uk: new Map(), ru: new Map() };
+  const urls = sitemapLandings(index, { uk: totals, ru: totals }).map(
+    ({ url }) => url.replace(/^https?:\/\/[^/]+/, "")
+  );
+  for (const landing of CITY_PAGES)
+    for (const locale of LOCALES)
+      assert.ok(
+        urls.includes(`/${locale}/${landingPath(landing)}`),
+        `${locale} ${landingPath(landing)}`
+      );
+});
+
+for (const locale of LOCALES) {
+  const pages = CITY_PAGES.map((landing) => pageOf(locale, landing));
+
+  test(`${locale} city page metadata is unique and fits search snippets`, () => {
+    const parents = SECTIONS.map((section) => parentOf(locale, section));
+    const titles = [
+      ...pages.map(({ entry }) => entry.Metadata.title),
+      ...parents.map(({ title }) => title)
+    ];
+    const descriptions = [
+      ...pages.map(({ entry }) => entry.Metadata.description),
+      ...parents.map(({ description }) => description)
+    ];
+    const headings = pages.map(({ entry }) => entry.title);
+    assert.equal(new Set(titles).size, titles.length, "titles");
+    assert.equal(new Set(descriptions).size, descriptions.length);
+    assert.equal(new Set(headings).size, headings.length, "headings");
+    for (const { key, entry, landing } of pages) {
+      const { title, description } = entry.Metadata;
+      assert.ok(title.endsWith(" | Hookah Store"), key);
+      assert.ok(title.length <= 65, `${key}: ${title.length}`);
+      assert.ok(
+        description.length >= 100 && description.length <= 160,
+        `${key}: ${description.length} ${description}`
+      );
+      const own = CITY_STEMS[locale][landing.slug];
+      for (const text of [entry.title, title, description])
+        assert.match(text, own, `${key}: ${text}`);
+      assert.notEqual(entry.title, withoutSiteName(title), key);
+    }
+  });
+
+  test(`${locale} city pages name only their own city and Kyiv, where orders ship from`, () => {
+    for (const page of pages) {
+      const text = plain(ownTexts(page).join(" "));
+      const named = Object.entries(CITY_STEMS[locale])
+        .filter(([, stem]) => stem.test(text))
+        .map(([city]) => city);
+      const allowed = new Set([page.landing.slug, "kyiv"]);
+      assert.deepEqual(
+        named.filter((city) => !allowed.has(city)),
+        [],
+        `${page.key} names other cities`
+      );
+    }
+  });
+
+  test(`${locale} city texts keep to the wording rules`, () => {
+    for (const page of pages) {
+      for (const text of ownTexts(page)) {
+        const flat = plain(text);
+        for (const pattern of BANNED[locale])
+          assert.doesNotMatch(flat, pattern, `${page.key}: ${flat}`);
+        assert.doesNotMatch(flat, ASK_MANAGER[locale], `${page.key}: ${flat}`);
+        assert.doesNotMatch(flat, /!/, `${page.key}: ${flat}`);
+        if (locale === "ru")
+          assert.doesNotMatch(flat, /[іїєґІЇЄҐ]/, `${page.key}: ${flat}`);
+        if (locale === "uk")
+          assert.doesNotMatch(flat, /[ыэъёЫЭЪЁ]/, `${page.key}: ${flat}`);
+        if (page.landing.section === "pod")
+          assert.doesNotMatch(flat, POD_FORBIDDEN, `${page.key}: ${flat}`);
+      }
+      if (LANDING_SECTIONS[page.landing.section].adultsOnly)
+        assert.ok(
+          ownTexts(page).some((text) => /(?<!\d)18(?!\d)/.test(text)),
+          `${page.key} states the age limit`
+        );
+    }
+  });
+
+  test(`${locale} city texts link live pages of the same language, 2–5 in the FAQ`, () => {
+    const m = messages[locale];
+    for (const page of pages) {
+      const own = `/${locale}/${landingPath(page.landing)}`;
+      const faqLinks = faqAnswers(page).flatMap((text) => hrefs(text, locale));
+      assert.ok(
+        faqLinks.length >= 2 && faqLinks.length <= 5,
+        `${page.key} FAQ has ${faqLinks.length} links`
+      );
+      assert.equal(new Set(faqLinks).size, faqLinks.length, page.key);
+      const textLinks = sectionTexts(page).flatMap((text) =>
+        hrefs(text, locale)
+      );
+      assert.ok(textLinks.length >= 1, `${page.key} section has no link`);
+      assert.equal(new Set(textLinks).size, textLinks.length, page.key);
+      for (const href of [...faqLinks, ...textLinks]) {
+        assert.match(href, new RegExp(`^/${locale}/`), `${page.key}: ${href}`);
+        assert.notEqual(href, own, `${page.key} links to itself`);
+        assert.ok(isLiveRoute(m, href), `${page.key}: ${href} is not live`);
+      }
+    }
+  });
+
+  test(`${locale} city pages stay below ${SIMILARITY_LIMIT} shingle similarity with each other and their parents`, () => {
+    const shingles = new Map(
+      pages.map((page) => [page.key, shinglesOf(ownTexts(page), locale)])
+    );
+    const checked = [];
+    const compare = (first, second, a, b) => {
+      const score = jaccard(a, b);
+      checked.push(score);
+      assert.ok(
+        score <= SIMILARITY_LIMIT,
+        `${first} / ${second}: ${score.toFixed(2)}`
+      );
+    };
+    for (const section of SECTIONS) {
+      const own = pages.filter(({ landing }) => landing.section === section);
+      for (const [first, second] of pairs(own))
+        compare(
+          first.key,
+          second.key,
+          shingles.get(first.key),
+          shingles.get(second.key)
+        );
+      const parent = parentOf(locale, section);
+      const parentShingles = shinglesOf(parent.texts, locale);
+      for (const page of own)
+        compare(page.key, parent.key, shingles.get(page.key), parentShingles);
+    }
+    for (const city of CITY_SLUGS) {
+      const same = pages.filter(({ landing }) => landing.slug === city);
+      for (const [first, second] of pairs(same))
+        compare(
+          first.key,
+          second.key,
+          shingles.get(first.key),
+          shingles.get(second.key)
+        );
+    }
+    assert.ok(checked.length > 100, `${checked.length} pairs`);
+  });
+}
+
+// Ukrainian в/у: в after a vowel or before one, у after a consonant and before в, ф or льв.
+test("Ukrainian city texts put в or у before a city as the sounds around it ask", () => {
+  const vowelEnd = /[аеєиіїоуюя]$/i;
+  const takesU = (word) => /^(в|ф|льв)/i.test(word);
+  const startsVowel = (word) => /^[аеєиіїоуюя]/i.test(word);
+  const expected = (before, word) =>
+    takesU(word) ? "у" : startsVowel(word) || vowelEnd.test(before) ? "в" : "у";
+  const cities = Object.entries(CITY_STEMS.uk)
+    .filter(([city]) => city !== "other")
+    .map(([, stem]) => stem.source);
+  const pattern = new RegExp(
+    `(\\S+) ([ув]) ((?:${cities.join("|")})\\p{L}*)`,
+    "gu"
+  );
+  let checked = 0;
+  for (const landing of CITY_PAGES) {
+    const page = pageOf("uk", landing);
+    const text = plain(ownTexts(page).join(" \n "));
+    for (const [match, before, preposition, word] of text.matchAll(pattern)) {
+      assert.equal(
+        preposition,
+        expected(before.replace(/[^\p{L}]+$/u, ""), word),
+        `${page.key}: ${match}`
+      );
+      checked++;
+    }
+  }
+  assert.ok(checked >= 100, `${checked}`);
+});

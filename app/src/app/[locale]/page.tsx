@@ -5,7 +5,6 @@ import { getTranslations, unstable_setRequestLocale } from "next-intl/server";
 import { notFound } from "next/navigation";
 
 import { LISTS_PAGE_TAG, confirmCatalogRender } from "@/lib/catalogRead";
-import { withLandingCityFaq } from "@/lib/landingCityLinks";
 import { getCachedQuery } from "@/lib/server";
 import { getLocale } from "@/utils/helpers";
 import { locales } from "@/utils/navigation";
@@ -49,7 +48,7 @@ export default async function HomePageSSG({
   });
   await confirmCatalogRender();
   const tMain = await getTranslations({ locale, namespace: "Home.Main" });
-  const faq = await withLandingCityFaq(locale, "hookah", tMain.raw("faq"));
+  const faq = tMain.raw("faq") as { title: string; subtitle: string }[];
   const tMeta = await getTranslations({ locale, namespace: "Metadata" });
 
   return (

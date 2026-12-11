@@ -1,5 +1,6 @@
 import {
   LANDING_TOTALS_QUERY,
+  type LandingTotalsGroup,
   POD_LANDING_TOTALS_QUERY,
   landingIndexes,
   landingTotalsVariables
@@ -31,55 +32,24 @@ const totalsOf = (data: Data, indexes: readonly number[]): LandingTotals =>
     })
   );
 
-const fetchBaseTotals = async (
+// A CMS without the pod schema rejects the pod query; it must not take the other landings down with it.
+const fetchGroupTotals = async (
   locale: "uk" | "ru",
+  group: LandingTotalsGroup,
   signal: AbortSignal
 ): Promise<LandingTotals> => {
-  const indexes = landingIndexes("base");
-  const read = (picksOnly: boolean) =>
-    fetchCatalogData(
-      LANDING_TOTALS_QUERY,
-      landingTotalsVariables(locale, { picksOnly, group: "base" }),
-      signal
-    );
-  let data: Data;
-  try {
-    data = await read(false);
-  } catch (error) {
-    if (!isRejectedQuery(error)) throw error;
-    console.warn(
-      `Strapi rejected the landing totals query for ${locale} (${describeRejection(error)}); counting city selections by their listed products`
-    );
-    try {
-      data = await read(true);
-    } catch (retryError) {
-      if (!isRejectedQuery(retryError)) throw retryError;
-      console.warn(
-        `Strapi rejected the landing totals query for ${locale} again (${describeRejection(retryError)}); counting nothing`
-      );
-      return markDegraded(zeros(indexes));
-    }
-  }
-  return totalsOf(data, indexes);
-};
-
-// A CMS without the pod schema rejects this query; it must not take the other landings down with it.
-const fetchPodTotals = async (
-  locale: "uk" | "ru",
-  signal: AbortSignal
-): Promise<LandingTotals> => {
-  const indexes = landingIndexes("pod");
+  const indexes = landingIndexes(group);
   try {
     const data = await fetchCatalogData(
-      POD_LANDING_TOTALS_QUERY,
-      landingTotalsVariables(locale, { group: "pod" }),
+      group === "pod" ? POD_LANDING_TOTALS_QUERY : LANDING_TOTALS_QUERY,
+      landingTotalsVariables(locale, { group }),
       signal
     );
     return totalsOf(data, indexes);
   } catch (error) {
     if (!isRejectedQuery(error)) throw error;
     console.warn(
-      `Strapi rejected the pod landing totals query for ${locale} (${describeRejection(error)}); counting nothing`
+      `Strapi rejected the ${group} landing totals query for ${locale} (${describeRejection(error)}); counting nothing`
     );
     return markDegraded(zeros(indexes));
   }
@@ -92,8 +62,8 @@ export const fetchLandingTotals = async (
 ): Promise<LandingTotals> => {
   const currentLocale = getLocale({ locale });
   const [base, pod] = await Promise.all([
-    fetchBaseTotals(currentLocale, signal),
-    fetchPodTotals(currentLocale, signal)
+    fetchGroupTotals(currentLocale, "base", signal),
+    fetchGroupTotals(currentLocale, "pod", signal)
   ]);
   const merged = { ...base, ...pod };
   return markDegraded(

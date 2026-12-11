@@ -1,5 +1,6 @@
 import { Breadcrumb } from "@/componets/molecules/Breadcrumb";
 import { Head } from "@/componets/molecules/Head";
+import { CityMenu } from "@/componets/organisms/CityMenu";
 import { SectionFAQ } from "@/componets/organisms/SectionFAQ";
 import { SectionText } from "@/componets/organisms/SectionText";
 import { SiblingBrands } from "@/componets/organisms/SiblingBrands";
@@ -9,7 +10,7 @@ import { getTranslations } from "next-intl/server";
 import { notFound } from "next/navigation";
 
 import { getBrandTexts } from "@/lib/brandTexts";
-import { listingCityTexts } from "@/lib/landingCityLinks";
+import { listingCityMenu } from "@/lib/landingCityLinks";
 import { listPageText } from "@/lib/listPageText";
 import { getListingRobots } from "@/lib/listingRobots";
 import {
@@ -60,7 +61,7 @@ export default async function Brand({
     `Tobacco.Brands.${params.brand}`,
     brandName
   );
-  const citySections = await listingCityTexts(locale, {
+  const cityMenu = await listingCityMenu(locale, {
     category: Category.TOBACCO,
     brandSlug: params.brand
   });
@@ -103,7 +104,11 @@ export default async function Brand({
         current={params.brand}
         total={initialList?.pagination?.total}
       />
-      {citySections && <SectionText sections={citySections} locale={locale} />}
+      {cityMenu && (
+        <SectionText sections={cityMenu.sections} locale={locale}>
+          <CityMenu summary={cityMenu.summary} links={cityMenu.links} />
+        </SectionText>
+      )}
       {brandTexts.hasFaq && (
         <SectionFAQ
           nameTranslations={`Tobacco.Brands.${params.brand}`}

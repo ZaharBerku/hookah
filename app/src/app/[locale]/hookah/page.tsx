@@ -1,5 +1,6 @@
 import { Breadcrumb } from "@/componets/molecules/Breadcrumb";
 import { Head } from "@/componets/molecules/Head";
+import { CityMenu } from "@/componets/organisms/CityMenu";
 import { SectionArticles } from "@/componets/organisms/SectionArticles";
 import { SectionFAQ } from "@/componets/organisms/SectionFAQ";
 import {
@@ -11,7 +12,7 @@ import { GET_ALL_BRANDS_QUERY } from "@/query/brand";
 import { getTranslations } from "next-intl/server";
 
 import { categoryMetadataText } from "@/lib/categoryPrice";
-import { withLandingCitySections } from "@/lib/landingCityLinks";
+import { listingCityMenu } from "@/lib/landingCityLinks";
 import { listPageText } from "@/lib/listPageText";
 import {
   type ListSearchParams,
@@ -43,7 +44,7 @@ export default async function Hookah({
   const locale = getLocale(params);
   const tFAQ = await getTranslations({ locale, namespace: "Hookah.Main" });
 
-  const [{ data, loading }, initialList] = await Promise.all([
+  const [{ data, loading }, initialList, cityMenu] = await Promise.all([
     getCachedQuery({
       params,
       query: GET_ALL_BRANDS_QUERY,
@@ -55,7 +56,8 @@ export default async function Hookah({
       locale: params.locale,
       searchParams,
       category: Category.HOOKAH
-    })
+    }),
+    listingCityMenu(locale, { category: Category.HOOKAH })
   ]);
 
   const mainEntity = tFAQ
@@ -89,13 +91,16 @@ export default async function Hookah({
       />
       <SectionArticles locale={locale} category={Category.HOOKAH} />
       <SectionText
-        sections={await withLandingCitySections(
-          locale,
-          "hookah",
-          tFAQ.raw("sections") as TextSection[]
-        )}
+        sections={[
+          ...(tFAQ.raw("sections") as TextSection[]),
+          ...(cityMenu?.sections ?? [])
+        ]}
         locale={locale}
-      />
+      >
+        {cityMenu && (
+          <CityMenu summary={cityMenu.summary} links={cityMenu.links} />
+        )}
+      </SectionText>
       <SectionFAQ nameTranslations={"Hookah.Main"} params={params} />
     </>
   );

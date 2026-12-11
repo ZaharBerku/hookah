@@ -1,5 +1,9 @@
+import { NO_PROMO_CATEGORIES } from "@/utils/catalog/categories";
 import type { InitialProductList } from "@/utils/catalog/filters";
-import { calculeteAmountWithDiscount } from "@/utils/helpers/calculeteAmountWithDiscount";
+import {
+  calculeteAmountWithDiscount,
+  effectiveDiscount
+} from "@/utils/helpers/calculeteAmountWithDiscount";
 import { replaceS3WithCDN } from "@/utils/helpers/replaceS3WithCDN";
 import { isInStock } from "@/utils/helpers/stock";
 import { buildAlternates } from "@/utils/seo/alternates";
@@ -10,19 +14,23 @@ interface ListedProduct {
   price?: number | string | null;
   discount?: number | string | null;
   numberOf?: number | string | null;
+  category?: { data?: { attributes?: { name?: string } } | null } | null;
   previewImage?: { data?: { attributes?: { url?: string } } | null };
 }
 
 const listedProduct = (locale: string, product: unknown) => {
   const attributes = (product as { attributes?: ListedProduct } | null)
     ?.attributes;
+  const category = attributes?.category?.data?.attributes?.name;
+  if ((NO_PROMO_CATEGORIES as readonly string[]).includes(category as string))
+    return null;
   const path = getProductPath(
     attributes as Parameters<typeof getProductPath>[0]
   );
   const image = attributes?.previewImage?.data?.attributes?.url;
   const price = calculeteAmountWithDiscount(
     Number(attributes?.price ?? NaN),
-    Number(attributes?.discount) || 0
+    effectiveDiscount(attributes)
   );
   if (!path || !attributes?.name || !image || !(price > 0)) return null;
   const url = buildAlternates(locale, path).canonical;

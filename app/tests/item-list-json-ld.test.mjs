@@ -147,3 +147,23 @@ test("an empty, unreadable or unlinkable list gives no structured data", () => {
     undefined
   );
 });
+
+test("pods never enter the list, even with a discount set", (t) => {
+  withBase(t);
+  const pod = product({
+    name: "Vaporesso XROS 4",
+    compositeId: "70-xros-4",
+    discount: 20,
+    category: relation({ name: "pod" }),
+    type: relation({ slugType: "pod-systemy" }),
+    brand: relation({ name: "Vaporesso", slug: "vaporesso" })
+  });
+  assert.equal(productItemListJsonLd("uk", list([pod])), undefined);
+  const schema = productItemListJsonLd(
+    "uk",
+    list([pod, product({ discount: "10" })])
+  );
+  assert.equal(schema.numberOfItems, 1);
+  assert.equal(schema.itemListElement[0].item.name, "Karma 0.2");
+  assert.equal(schema.itemListElement[0].item.offers.price, 3600);
+});

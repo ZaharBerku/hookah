@@ -1,42 +1,18 @@
-import { calculeteAmountWithDiscount } from "../helpers/calculeteAmountWithDiscount";
 import type { CitySlug } from "./catalogLandings";
 import type { ListFilters } from "./filters";
-import productNameWords from "./productNameWords.json";
 import { type SortOption, sortFields } from "./sort";
 
+// A city selection never shows more cards than it lists.
 export const SELECTION_SIZE = 24;
-// Below this many cards a selection is reported as thin; it never borrows the section's own listing.
+// Below this many cards a selection is reported as thin.
 export const MIN_SELECTION_SIZE = 8;
-// Fill-up products need this many units, so a model about to sell out is never added by a rule.
+// Fill-up products need this many units, so a model about to sell out is never added.
 export const FILL_MIN_UNITS = 2;
 
 export interface SelectionCondition {
   field: string;
-  operator:
-    | "eq"
-    | "ne"
-    | "in"
-    | "notIn"
-    | "lt"
-    | "lte"
-    | "gt"
-    | "gte"
-    | "containsi"
-    | "notContainsi"
-    | "startsWith";
+  operator: "eq" | "ne" | "in" | "notIn" | "lt" | "lte" | "gt" | "gte";
   value: string | number | boolean | readonly (string | number)[];
-}
-
-export const SELECTION_GROUPS = ["assembled", "shafts"] as const;
-
-export type SelectionGroupKey = (typeof SELECTION_GROUPS)[number];
-
-export interface SelectionRule {
-  minUnits: number;
-  conditions: readonly SelectionCondition[];
-  // Hookahs sold whole come first, then shafts; both take the most liked model of each price band in turn.
-  groups: Record<SelectionGroupKey, { size: number; perBrand: number }>;
-  priceBands: readonly number[];
 }
 
 export interface LandingSelection {
@@ -45,413 +21,439 @@ export interface LandingSelection {
   // Conditions, all together, for products that take the place of sold-out listed ones.
   fill?: readonly SelectionCondition[];
   fillSort?: SortOption;
-  rule?: SelectionRule;
 }
 
-export type SelectionSectionKey = "swipe" | "pod";
+export type SelectionSectionKey = "hookah" | "swipe" | "pod";
 
 const product = (id: number, name: string) => ({ id, name });
 
-const packs = (...ids: number[]): SelectionCondition => ({
-  field: "odId",
-  operator: "in",
-  value: ids
-});
-
-export const THIN_STOCK_BRANDS = [
-  "moze",
-  "amotion",
-  "storm",
-  "adalya",
-  "replica"
-] as const;
-
-export const HOOKAH_CITY_RULE: SelectionRule = {
-  minUnits: FILL_MIN_UNITS,
-  conditions: [
-    { field: "brand.slug", operator: "notIn", value: THIN_STOCK_BRANDS },
-    { field: "name", operator: "notContainsi", value: "monolit optima" }
-  ],
-  groups: {
-    assembled: { size: 12, perBrand: 4 },
-    shafts: { size: 8, perBrand: 2 }
-  },
-  priceBands: [1500, 3000, 6000]
-};
-
-export const HOOKAH_CITY_SELECTION: LandingSelection = {
-  products: [],
-  rule: HOOKAH_CITY_RULE
-};
+// A sold-out pick gives its place only to a product the selection's text still describes.
+const brands = (...slugs: string[]): SelectionCondition[] => [
+  { field: "brand.slug", operator: "in", value: slugs }
+];
+const packs = (...ids: number[]): SelectionCondition[] => [
+  { field: "odId", operator: "in", value: ids }
+];
 
 export const LANDING_SELECTIONS: Record<
   SelectionSectionKey,
   Partial<Record<CitySlug, LandingSelection>>
 > = {
-  swipe: {
+  hookah: {
     kyiv: {
       products: [
-        product(156, "Bubble Gum 50 g"),
-        product(158, "Lollipops 50 g"),
-        product(127, "Banana Jelly 50 g"),
-        product(133, "Morning Flakes 50 g"),
-        product(1367, "Bubble Gum 250 g"),
-        product(1401, "Lollipops 250 g"),
-        product(1356, "Banana Jelly 250 g"),
-        product(1395, "Morning Flakes 250 g"),
-        product(679, "Bubble Gum 100 g"),
-        product(692, "Lollipops 100 g"),
-        product(676, "Banana Jelly 100 g"),
-        product(698, "Morning Flakes 100 g")
+        product(916, "kalyan-hornet-capsule-fioletovij"),
+        product(227, "kalyan-yahya-snake"),
+        product(932, "kalyan-hornet-nozzle-black"),
+        product(213, "kalyan-yahya-nozzle-chornij"),
+        product(587, "shahta-kalyanu-gramm-solo-black"),
+        product(594, "kalyan-yahya-net-gold"),
+        product(783, "shahta-kalyanu-aroma-yankee-bilij"),
+        product(762, "shahta-kalyanu-aroma-lima-temno-korichnevij"),
+        product(745, "shahta-kalyanu-aroma-bravo-chervonij"),
+        product(597, "kalyan-yahya-elegance-ss-01"),
+        product(656, "shahta-kalyanu-karma-3-1-black"),
+        product(826, "shahta-kalyanu-totem-idol-full-black")
       ],
-      fill: [packs(159, 126, 680, 160)],
-      fillSort: "popular"
+      fill: brands("aroma", "gramm", "hornet", "karma", "totem", "yahya")
     },
     kharkiv: {
       products: [
-        product(138, "Strawberry 50 g"),
-        product(163, "Pink Lemonade 50 g"),
-        product(128, "Cherry Splash 50 g"),
-        product(131, "Grenade Crush 50 g"),
-        product(140, "Blueberry 50 g"),
-        product(144, "Mango 50 g"),
-        product(1393, "Strawberry 250 g"),
-        product(1397, "Pink Lemonade 250 g"),
-        product(1359, "Cherry Splash 250 g"),
-        product(1362, "Grenade Crush 250 g"),
-        product(670, "Cherry Splash 100 g"),
-        product(685, "Grenade Crush 100 g"),
-        product(668, "Blueberry 100 g"),
-        product(694, "Mango 100 g"),
-        product(711, "Strawberry 100 g"),
-        product(706, "Pink Lemonade 100 g")
+        product(934, "kalyan-hornet-tower-mini"),
+        product(931, "kalyan-hornet-max-zelenij"),
+        product(926, "kalyan-hornet-m490-bilij"),
+        product(756, "shahta-kalyanu-aroma-golf-chornij"),
+        product(786, "shahta-kalyanu-aroma-zulu-bilo-biryuzovij"),
+        product(286, "shahta-kalyanu-gramm-eco-mini-korichnevij"),
+        product(288, "shahta-kalyanu-gramm-era-alien"),
+        product(647, "shahta-kalyanu-karma-1-2-black"),
+        product(820, "shahta-kalyanu-tiaga-astra-crystal-fioletovij"),
+        product(187, "kal-ya-n-yahya-sky-sriblyastij"),
+        product(204, "kal-ya-n-yahya-kernel-mini-chornij"),
+        product(902, "shahta-kalyanu-hornet-a-chervonij")
       ],
-      fill: [packs(141, 682, 130, 686)],
-      fillSort: "popular"
-    },
-    lviv: {
-      products: [
-        product(159, "Tiramisu 50 g"),
-        product(126, "Apple Tart 50 g"),
-        product(680, "Coconut Shake 100 g"),
-        product(674, "Apple Tart 100 g"),
-        product(1399, "Tiramisu 250 g"),
-        product(1411, "Apple Tart 250 g"),
-        product(1374, "Coconut Shake 250 g"),
-        product(127, "Banana Jelly 50 g"),
-        product(676, "Banana Jelly 100 g"),
-        product(678, "Berry Sorbet 100 g"),
-        product(133, "Morning Flakes 50 g"),
-        product(716, "Zhushenka 100 g"),
-        product(1369, "Zhushenka 250 g"),
-        product(715, "Strawberry Milkshake 100 g"),
-        product(1394, "Strawberry Milkshake 250 g"),
-        product(714, "Tiramisu 100 g")
-      ],
-      fill: [packs(722, 698, 681)],
-      fillSort: "popular"
+      fill: brands("aroma", "gramm", "hornet", "karma", "tiaga", "yahya")
     },
     odesa: {
       products: [
-        product(335, "Pina Colada 50 g"),
-        product(145, "Margarita 50 g"),
-        product(135, "Orangecello 50 g"),
-        product(151, "Peach Tea 50 g"),
-        product(1373, "Pina Colada 250 g"),
-        product(1386, "Margarita 250 g"),
-        product(1389, "Orangecello 250 g"),
-        product(1392, "Peach Tea 250 g"),
-        product(155, "Cola 50 g"),
-        product(163, "Pink Lemonade 50 g"),
-        product(671, "Apple Punch 100 g"),
-        product(134, "Mors 50 g"),
-        product(164, "Grape Juice 50 g"),
-        product(1376, "Cola 250 g"),
-        product(1397, "Pink Lemonade 250 g"),
-        product(1410, "Apple Punch 250 g"),
-        product(1387, "Mors 250 g"),
-        product(1360, "Grape Juice 250 g")
+        product(752, "shahta-kalyanu-aroma-charlie-mini-chornij"),
+        product(777, "shahta-kalyanu-aroma-tango-sinij"),
+        product(806, "shahta-kalyanu-tiaga-bita-rozhevij"),
+        product(887, "kalyan-totem-monolit-micra-orange-acid"),
+        product(644, "shahta-kalyanu-karma-1-1-black"),
+        product(897, "shahta-kalyanu-totem-monolit-ultra-wood-pure"),
+        product(225, "kalyan-yahya-skull-chervonij"),
+        product(920, "kalyan-hornet-eco-03"),
+        product(908, "shahta-kalyanu-hornet-b-zhovtij"),
+        product(912, "shahta-kalyanu-hornet-c-zhovtij"),
+        product(248, "kalyan-yahya-minimal-sinij"),
+        product(925, "kalyan-hornet-futr")
       ],
-      fill: [packs(707, 695, 701, 703, 669, 706, 700, 719)],
-      fillSort: "popular"
+      fill: brands("aroma", "hornet", "karma", "tiaga", "totem", "yahya")
     },
     dnipro: {
       products: [
-        product(129, "Easy Needles 50 g"),
-        product(143, "Lemongrass 50 g"),
-        product(681, "Cinnamon 100 g"),
-        product(683, "Easy Needles 100 g"),
-        product(1375, "Cinnamon 250 g"),
-        product(1404, "Easy Needles 250 g"),
-        product(1378, "Lemongrass 250 g"),
-        product(690, "Lemongrass 100 g"),
-        product(722, "Pumpkin Pie 100 g"),
-        product(1364, "Pumpkin Pie 250 g"),
-        product(669, "Cola 100 g"),
-        product(710, "Energy 100 g"),
-        product(1365, "Energy 250 g")
+        product(770, "shahta-kalyanu-aroma-oscar-sinij"),
+        product(667, "shahta-kalyanu-karma-3-3-brown"),
+        product(636, "shahta-kalyanu-karma-0-0-black"),
+        product(913, "kalyan-hornet-capsule-bilij"),
+        product(918, "kalyan-hornet-eco-01"),
+        product(922, "kalyan-hornet-flash-fioletovij"),
+        product(923, "kalyan-hornet-flash-sinij"),
+        product(191, "kal-ya-n-gramm-solo-chornij"),
+        product(780, "shahta-kalyanu-aroma-x-ray-bilij"),
+        product(799, "shahta-kalyanu-aroma-uniform-bilij"),
+        product(753, "shahta-kalyanu-aroma-delta-chornij"),
+        product(208, "kal-ya-n-yahya-spray-chornij")
       ],
-      fill: [packs(155)],
-      fillSort: "popular"
+      fill: brands("aroma", "gramm", "hornet", "karma", "yahya")
     },
-    zaporizhzhia: {
+    lviv: {
       products: [
-        product(162, "Mint 50 g"),
-        product(684, "Frost Boost 100 g"),
-        product(161, "Mango Orange Mint 50 g"),
-        product(129, "Easy Needles 50 g"),
-        product(1405, "Frost Boost 250 g"),
-        product(1380, "Mint 250 g"),
-        product(1382, "Mango Orange Mint 250 g"),
-        product(1404, "Easy Needles 250 g"),
-        product(693, "Mango Orange Mint 100 g"),
-        product(683, "Easy Needles 100 g"),
-        product(139, "Berry Splash 50 g"),
-        product(1414, "Berry Splash 250 g"),
-        product(678, "Berry Sorbet 100 g"),
-        product(1416, "Berry Sorbet 250 g"),
-        product(717, "Mint 100 g")
+        product(234, "kalyan-yahya-stick"),
+        product(919, "kalyan-hornet-eco-02"),
+        product(245, "kalyan-yahya-lotus-click-mini-chervonij"),
+        product(924, "kalyan-hornet-flash-zhovtij"),
+        product(740, "shahta-kalyanu-aroma-mini-bilij"),
+        product(812, "shahta-kalyanu-tiaga-iris-rozhevij"),
+        product(759, "shahta-kalyanu-aroma-kilo-chervonij"),
+        product(731, "shahta-kalyanu-aroma-mike-zhuravlinnij"),
+        product(933, "kalyan-hornet-ss01"),
+        product(299, "shahta-kalyana-gipsy-fioletovij"),
+        product(662, "shahta-kalyanu-karma-3-2-yellow"),
+        product(652, "shahta-kalyanu-karma-3-0-mini-black")
       ],
-      fill: [packs(158, 677)],
-      fillSort: "popular"
+      fill: brands("aroma", "gipsy", "hornet", "karma", "tiaga", "yahya")
+    }
+  },
+  swipe: {
+    kyiv: {
+      products: [
+        product(1397, "beztyutyunova-sumish-swipe-pink-lemonade-250-g"),
+        product(1366, "beztyutyunova-sumish-swipe-melon-250-g"),
+        product(1379, "beztyutyunova-sumish-swipe-lemon-250-g"),
+        product(1395, "beztyutyunova-sumish-swipe-morning-flakes-250-g"),
+        product(
+          693,
+          "beznikotinova-sumish-swipe-mango-orange-mint-mango-apelsin-m-yata-100-gr"
+        ),
+        product(682, "beznikotinova-sumish-swipe-currant-smorodina-100-gr"),
+        product(
+          719,
+          "beznikotinova-sumish-swipe-grape-juice-vinograd-sik-100-gr"
+        ),
+        product(1381, "beztyutyunova-sumish-swipe-raspberry-250-g"),
+        product(705, "beznikotinova-sumish-swipe-peach-persik-100-gr"),
+        product(
+          158,
+          "beztyutyunova-sumish-swipe-lollipops-osvizhayuchij-lodyanik-50-gr"
+        ),
+        product(708, "beznikotinova-sumish-swipe-pineapple-ananas-100-gr"),
+        product(
+          160,
+          "beztyutyunova-sumish-swipe-triple-berry-fizz-yagidna-shipuchka-50-gr"
+        ),
+        product(144, "beztyutyunova-sumish-swipe-mango-mango-50-gr"),
+        product(
+          148,
+          "beztyutyunova-sumish-swipe-melon-watermelon-dinya-kavun-50-gr"
+        )
+      ],
+      fill: packs(
+        1415,
+        1401,
+        1398,
+        1390,
+        1384,
+        1382,
+        1371,
+        1360,
+        1355,
+        720,
+        712,
+        706,
+        699,
+        698,
+        697,
+        694,
+        692,
+        688,
+        164,
+        163,
+        161,
+        152,
+        150,
+        146,
+        142,
+        141,
+        137,
+        133
+      )
     },
-    vinnytsia: {
+    kharkiv: {
       products: [
-        product(157, "Lime Crush 50 g"),
-        product(131, "Grenade Crush 50 g"),
-        product(142, "Lemon 50 g"),
-        product(130, "Grape Limeade 50 g"),
-        product(1377, "Lime Crush 250 g"),
-        product(1362, "Grenade Crush 250 g"),
-        product(1379, "Lemon 250 g"),
-        product(1361, "Grape Limeade 250 g"),
-        product(691, "Lime Crush 100 g"),
-        product(685, "Grenade Crush 100 g"),
-        product(688, "Lemon 100 g"),
-        product(686, "Grape Limeade 100 g")
+        product(1362, "beztyutyunova-sumish-swipe-grenade-crush-250-g"),
+        product(1387, "beztyutyunova-sumish-swipe-mors-250-g"),
+        product(1363, "beztyutyunova-sumish-swipe-pear-250-g"),
+        product(1393, "beztyutyunova-sumish-swipe-strawberry-250-g"),
+        product(691, "beznikotinova-sumish-swipe-lime-crush-lajm-krash-100-gr"),
+        product(
+          670,
+          "beznikotinova-sumish-swipe-cherry-splash-cherri-splesh-100-gr"
+        ),
+        product(
+          680,
+          "beznikotinova-sumish-swipe-coconut-shake-kokos-shejk-100-gr"
+        ),
+        product(1380, "beztyutyunova-sumish-swipe-mint-250-g"),
+        product(
+          702,
+          "beznikotinova-sumish-swipe-passion-fruit-marakuya-100-gr"
+        ),
+        product(146, "beztyutyunova-sumish-swipe-melon-dinya-50-gr"),
+        product(
+          707,
+          "beznikotinova-sumish-swipe-pina-colada-pina-kolada-100-gr"
+        ),
+        product(156, "beztyutyunova-sumish-swipe-bubble-gum-zhujka-50-gr"),
+        product(
+          136,
+          "beztyutyunova-sumish-swipe-pinky-twist-grejpfrut-malina-poluniczya-50-gr"
+        ),
+        product(139, "beztyutyunova-sumish-swipe-berry-splash-yagodi-50-gr")
       ],
-      fill: [packs(163, 135, 149)],
-      fillSort: "popular"
+      fill: packs(
+        2293,
+        2290,
+        2285,
+        1414,
+        1402,
+        1383,
+        1377,
+        1374,
+        1373,
+        1367,
+        1366,
+        1359,
+        721,
+        717,
+        711,
+        709,
+        700,
+        697,
+        685,
+        679,
+        335,
+        162,
+        157,
+        138,
+        134,
+        131,
+        128
+      )
     },
-    zhytomyr: {
+    odesa: {
       products: [
-        product(141, "Currant 50 g"),
-        product(140, "Blueberry 50 g"),
-        product(137, "Raspberry 50 g"),
-        product(138, "Strawberry 50 g"),
-        product(136, "Pinky Twist 50 g"),
-        product(160, "Triple Berry Fizz 50 g"),
-        product(1398, "Currant 250 g"),
-        product(1406, "Blueberry 250 g"),
-        product(1381, "Raspberry 250 g"),
-        product(1393, "Strawberry 250 g"),
-        product(1402, "Pinky Twist 250 g"),
-        product(1415, "Triple Berry Fizz 250 g"),
-        product(668, "Blueberry 100 g"),
-        product(682, "Currant 100 g"),
-        product(677, "Berry Splash 100 g"),
-        product(709, "Pinky Twist 100 g"),
-        product(720, "Raspberry 100 g"),
-        product(711, "Strawberry 100 g"),
-        product(712, "Triple Berry Fizz 100 g")
+        product(1382, "beztyutyunova-sumish-swipe-mango-orange-mint-250-g"),
+        product(1386, "beztyutyunova-sumish-swipe-margarita-250-g"),
+        product(1358, "beztyutyunova-sumish-swipe-pineapple-mango-250-g"),
+        product(1390, "beztyutyunova-sumish-swipe-peach-250-g"),
+        product(679, "beznikotinova-sumish-swipe-bubble-gum-babl-gam-100-gr"),
+        product(1376, "beztyutyunova-sumish-swipe-cola-250-g"),
+        product(671, "beznikotinova-sumish-swipe-apple-punch-epl-panch-100-gr"),
+        product(711, "beznikotinova-sumish-swipe-strawberry-poluniczya-100-gr"),
+        product(
+          684,
+          "beznikotinova-sumish-swipe-frost-boost-frost-bust-100-gr"
+        ),
+        product(
+          133,
+          "beztyutyunova-sumish-swipe-morning-flakes-plastivczi-50-gr"
+        ),
+        product(703, "beznikotinova-sumish-swipe-peach-tea-persik-chaj-100-gr"),
+        product(
+          154,
+          "beztyutyunova-sumish-swipe-watermelon-currant-kavun-smorodina-50-gr"
+        ),
+        product(128, "beztyutyunova-sumish-swipe-cherry-splash-vishnya-50-gr"),
+        product(
+          135,
+          "beztyutyunova-sumish-swipe-orangecello-oranzhchello-50-gr"
+        )
       ],
-      fill: [packs(139, 678, 134)],
-      fillSort: "popular"
+      fill: packs(
+        2298,
+        2296,
+        1410,
+        1405,
+        1395,
+        1393,
+        1392,
+        1389,
+        1372,
+        1367,
+        1359,
+        718,
+        713,
+        705,
+        701,
+        698,
+        695,
+        693,
+        670,
+        669,
+        161,
+        156,
+        155,
+        153,
+        151,
+        150,
+        145,
+        138
+      )
     },
-    khmelnytskyi: {
+    dnipro: {
       products: [
-        product(162, "Mint 50 g"),
-        product(156, "Bubble Gum 50 g"),
-        product(153, "Pineapple Mango 50 g"),
-        product(142, "Lemon 50 g"),
-        product(140, "Blueberry 50 g"),
-        product(150, "Peach 50 g"),
-        product(335, "Pina Colada 50 g"),
-        product(159, "Tiramisu 50 g"),
-        product(143, "Lemongrass 50 g"),
-        product(146, "Melon 50 g"),
-        product(160, "Triple Berry Fizz 50 g"),
-        product(148, "Melon Watermelon 50 g")
+        product(1359, "beztyutyunova-sumish-swipe-cherry-splash-250-g"),
+        product(1389, "beztyutyunova-sumish-swipe-orangecello-250-g"),
+        product(1372, "beztyutyunova-sumish-swipe-watermelon-currant-250-g"),
+        product(714, "beznikotinova-sumish-swipe-tiramisu-tiramisu-100-gr"),
+        product(
+          675,
+          "beznikotinova-sumish-swipe-banana-cherry-banan-vishnya-100-gr"
+        ),
+        product(1361, "beztyutyunova-sumish-swipe-grape-limeade-250-g"),
+        product(
+          335,
+          "beztyutyunova-sumish-swipe-pina-colada-pina-kolada-50-gr"
+        ),
+        product(1378, "beztyutyunova-sumish-swipe-lemongrass-250-g"),
+        product(
+          674,
+          "beznikotinova-sumish-swipe-apple-tart-yabluko-tart-100-gr"
+        ),
+        product(
+          718,
+          "beznikotinova-sumish-swipe-pineapple-mango-ananas-mango-100-gr"
+        ),
+        product(700, "beznikotinova-sumish-swipe-mors-mors-100-gr"),
+        product(
+          149,
+          "beztyutyunova-sumish-swipe-passion-orange-apelsin-marakujya-50-gr"
+        ),
+        product(155, "beztyutyutnova-sumish-swipe-cola-kola-50-gr"),
+        product(138, "beztyutyunova-sumish-swipe-strawberry-poluniczya-50-gr")
       ],
-      fill: [packs(158, 133, 144, 128)],
-      fillSort: "popular"
+      fill: packs(
+        2282,
+        1411,
+        1399,
+        1393,
+        1387,
+        1385,
+        1376,
+        1373,
+        1358,
+        1357,
+        713,
+        711,
+        707,
+        704,
+        701,
+        690,
+        686,
+        670,
+        669,
+        154,
+        153,
+        143,
+        135,
+        134,
+        130,
+        128,
+        126
+      )
     },
-    poltava: {
+    lviv: {
       products: [
-        product(687, "Green Apple 100 g"),
-        product(1368, "Green Apple 250 g"),
-        product(675, "Banana Cherry 100 g"),
-        product(1357, "Banana Cherry 250 g"),
-        product(678, "Berry Sorbet 100 g"),
-        product(1416, "Berry Sorbet 250 g"),
-        product(671, "Apple Punch 100 g"),
-        product(1410, "Apple Punch 250 g"),
-        product(721, "Pear 100 g"),
-        product(1363, "Pear 250 g"),
-        product(681, "Cinnamon 100 g"),
-        product(1375, "Cinnamon 250 g"),
-        product(680, "Coconut Shake 100 g"),
-        product(1374, "Coconut Shake 250 g"),
-        product(684, "Frost Boost 100 g"),
-        product(1405, "Frost Boost 250 g"),
-        product(702, "Passion Fruit 100 g"),
-        product(1383, "Passion Fruit 250 g"),
-        product(722, "Pumpkin Pie 100 g"),
-        product(1364, "Pumpkin Pie 250 g"),
-        product(716, "Zhushenka 100 g"),
-        product(1369, "Zhushenka 250 g")
+        product(1360, "beztyutyunova-sumish-swipe-grape-juice-250-g"),
+        product(1369, "beztyutyunova-sumish-swipe-zhushenka-250-g"),
+        product(1370, "beztyutyunova-sumish-swipe-kiwi-bloom-250-g"),
+        product(
+          712,
+          "beznikotinova-sumish-swipe-triple-berry-fizz-tripl-berri-fizz-100-gr"
+        ),
+        product(
+          701,
+          "beznikotinova-sumish-swipe-orangecello-oranzhchello-100-gr"
+        ),
+        product(694, "beznikotinova-sumish-swipe-mango-mango-100-gr"),
+        product(1392, "beztyutyunova-sumish-swipe-peach-tea-250-g"),
+        product(
+          706,
+          "beznikotinova-sumish-swipe-pink-lemonade-pink-lemonejd-100-gr"
+        ),
+        product(159, "beztyutyunova-sumish-swipe-tira-mi-su-tiramisu-50-gr"),
+        product(1401, "beztyutyunova-sumish-swipe-lollipops-250-g"),
+        product(688, "beznikotinova-sumish-swipe-lemon-limon-100-gr"),
+        product(
+          147,
+          "beztyutyunova-sumish-swipe-melon-blueberry-dinya-chorniczya-50-gr"
+        ),
+        product(
+          153,
+          "beztyutyunova-sumish-swipe-pineapple-mango-ananas-mango-50-gr"
+        ),
+        product(
+          130,
+          "beztyutyunova-sumish-swipe-grape-limeade-vinogradnij-limonad-50-gr"
+        )
       ],
-      fill: [packs(710, 715)],
-      fillSort: "popular"
-    },
-    cherkasy: {
-      products: [
-        product(147, "Melon Blueberry 50 g"),
-        product(148, "Melon Watermelon 50 g"),
-        product(153, "Pineapple Mango 50 g"),
-        product(149, "Passion Orange 50 g"),
-        product(154, "Watermelon Currant 50 g"),
-        product(1409, "Melon Blueberry 250 g"),
-        product(1371, "Melon Watermelon 250 g"),
-        product(1358, "Pineapple Mango 250 g"),
-        product(1385, "Passion Orange 250 g"),
-        product(1372, "Watermelon Currant 250 g"),
-        product(675, "Banana Cherry 100 g"),
-        product(1357, "Banana Cherry 250 g"),
-        product(130, "Grape Limeade 50 g"),
-        product(696, "Melon Blueberry 100 g"),
-        product(699, "Melon Watermelon 100 g"),
-        product(718, "Pineapple Mango 100 g"),
-        product(704, "Passion Orange 100 g"),
-        product(713, "Watermelon Currant 100 g"),
-        product(1384, "Mango 250 g")
-      ],
-      fill: [packs(686)],
-      fillSort: "popular"
-    },
-    rivne: {
-      products: [
-        product(144, "Mango 50 g"),
-        product(150, "Peach 50 g"),
-        product(146, "Melon 50 g"),
-        product(152, "Pineapple 50 g"),
-        product(132, "Kiwi Bloom 50 g"),
-        product(128, "Cherry Splash 50 g"),
-        product(1384, "Mango 250 g"),
-        product(1390, "Peach 250 g"),
-        product(1366, "Melon 250 g"),
-        product(1355, "Pineapple 250 g"),
-        product(1370, "Kiwi Bloom 250 g"),
-        product(1359, "Cherry Splash 250 g"),
-        product(694, "Mango 100 g"),
-        product(697, "Melon 100 g"),
-        product(689, "Kiwi Bloom 100 g"),
-        product(670, "Cherry Splash 100 g"),
-        product(705, "Peach 100 g"),
-        product(708, "Pineapple 100 g")
-      ],
-      fill: [packs(687, 721)],
-      fillSort: "popular"
+      fill: packs(
+        2287,
+        1415,
+        1409,
+        1397,
+        1389,
+        1384,
+        1379,
+        1361,
+        1358,
+        719,
+        718,
+        716,
+        703,
+        696,
+        692,
+        689,
+        686,
+        164,
+        163,
+        160,
+        158,
+        151,
+        144,
+        142,
+        135,
+        132
+      )
     }
   },
   pod: {
     kyiv: {
       products: [
-        product(2370, "Eco Nano 2 Cali Blue"),
-        product(2378, "Eco Nano Pro Silver"),
-        product(2359, "ELFX black"),
-        product(2360, "Galaxy S360 Ignite"),
-        product(2362, "Galaxy T360 Lava"),
-        product(2358, "ELFX purple"),
-        product(2361, "Galaxy S360 Mystic"),
-        product(2363, "Galaxy T360 Ocean"),
-        product(2365, "Eco Nano 2 Sunkissed Amber"),
-        product(2373, "Eco Nano Pro Coral Red")
-      ]
-    },
-    kharkiv: {
-      products: [
-        product(2377, "Eco Nano Pro Sakura Pink"),
-        product(2366, "Eco Nano 2 Sky Blue"),
-        product(2359, "ELFX black"),
-        product(2372, "Eco Nano Pro Coffee Brown"),
-        product(2364, "Eco Nano 2 Night Dark"),
-        product(2357, "ELFX blue"),
-        product(2375, "Eco Nano Pro Gunmetal"),
-        product(2367, "Eco Nano 2 Pristine White"),
-        product(2358, "ELFX purple"),
-        product(2374, "Eco Nano Pro Emerald Green"),
-        product(2369, "Eco Nano 2 Misty Green"),
-        product(2355, "ELFX white"),
-        product(2376, "Eco Nano Pro Ocean Blue"),
-        product(2368, "Eco Nano 2 Mistic Purple"),
-        product(2356, "ELFX pink"),
-        product(2378, "Eco Nano Pro Silver"),
-        product(2371, "Eco Nano 2 Blossom Pink"),
-        product(2373, "Eco Nano Pro Coral Red"),
-        product(2370, "Eco Nano 2 Cali Blue"),
-        product(2365, "Eco Nano 2 Sunkissed Amber")
-      ]
-    },
-    odesa: {
-      products: [
-        product(2355, "ELFX white"),
-        product(2371, "Eco Nano 2 Blossom Pink"),
-        product(2357, "ELFX blue"),
-        product(2366, "Eco Nano 2 Sky Blue"),
-        product(2356, "ELFX pink"),
-        product(2367, "Eco Nano 2 Pristine White"),
-        product(2359, "ELFX black"),
-        product(2364, "Eco Nano 2 Night Dark"),
-        product(2358, "ELFX purple"),
-        product(2368, "Eco Nano 2 Mistic Purple"),
-        product(2369, "Eco Nano 2 Misty Green"),
-        product(2370, "Eco Nano 2 Cali Blue"),
-        product(2365, "Eco Nano 2 Sunkissed Amber")
-      ]
-    },
-    dnipro: {
-      products: [
-        product(2363, "Galaxy T360 Ocean"),
-        product(2375, "Eco Nano Pro Gunmetal"),
-        product(2357, "ELFX blue"),
-        product(2360, "Galaxy S360 Ignite"),
-        product(2374, "Eco Nano Pro Emerald Green"),
-        product(2359, "ELFX black"),
-        product(2362, "Galaxy T360 Lava"),
-        product(2376, "Eco Nano Pro Ocean Blue"),
-        product(2355, "ELFX white"),
-        product(2361, "Galaxy S360 Mystic"),
-        product(2372, "Eco Nano Pro Coffee Brown"),
-        product(2358, "ELFX purple"),
-        product(2373, "Eco Nano Pro Coral Red"),
-        product(2356, "ELFX pink"),
-        product(2377, "Eco Nano Pro Sakura Pink"),
-        product(2378, "Eco Nano Pro Silver")
-      ]
-    },
-    lviv: {
-      products: [
-        product(2361, "Galaxy S360 Mystic"),
-        product(2360, "Galaxy S360 Ignite"),
-        product(2363, "Galaxy T360 Ocean"),
-        product(2362, "Galaxy T360 Lava"),
-        product(2364, "Eco Nano 2 Night Dark"),
-        product(2376, "Eco Nano Pro Ocean Blue"),
-        product(2369, "Eco Nano 2 Misty Green"),
-        product(2372, "Eco Nano Pro Coffee Brown"),
-        product(2365, "Eco Nano 2 Sunkissed Amber"),
-        product(2375, "Eco Nano Pro Gunmetal"),
-        product(2367, "Eco Nano 2 Pristine White"),
-        product(2378, "Eco Nano Pro Silver"),
-        product(2370, "Eco Nano 2 Cali Blue"),
-        product(2374, "Eco Nano Pro Emerald Green"),
-        product(2366, "Eco Nano 2 Sky Blue"),
-        product(2373, "Eco Nano Pro Coral Red"),
-        product(2368, "Eco Nano 2 Mistic Purple"),
-        product(2377, "Eco Nano Pro Sakura Pink"),
-        product(2371, "Eco Nano 2 Blossom Pink")
-      ]
+        product(2364, "pod-sistema-vaporesso-eco-nano-2-night-dark"),
+        product(2355, "pod-sistema-elf-bar-elfx-bilij"),
+        product(2365, "pod-sistema-vaporesso-eco-nano-2-sunkissed-amber"),
+        product(2360, "pod-sistema-lost-vape-galaxy-s360-ignite"),
+        product(2366, "pod-sistema-vaporesso-eco-nano-2-sky-blue"),
+        product(2356, "pod-sistema-elf-bar-elfx-rozhevij"),
+        product(2367, "pod-sistema-vaporesso-eco-nano-2-pristine-white"),
+        product(2361, "pod-sistema-lost-vape-galaxy-s360-mystic"),
+        product(2368, "pod-sistema-vaporesso-eco-nano-2-mistic-purple"),
+        product(2369, "pod-sistema-vaporesso-eco-nano-2-misty-green")
+      ],
+      fill: packs(2371, 2370, 2359, 2358, 2357)
     }
   }
 };
@@ -468,22 +470,14 @@ export interface SelectionFilters {
   picked: ListFilters | null;
   fill: ListFilters | null;
   sort: string[];
-  candidates: ListFilters | null;
-  inStock: ListFilters;
 }
 
 export const selectionFilters = (
-  { products, fill, fillSort = "recommended", rule }: LandingSelection,
-  base: ListFilters,
-  excluded: readonly string[] = [],
-  ruleIds?: readonly number[]
+  { products, fill, fillSort = "popular" }: LandingSelection,
+  base: ListFilters
 ): SelectionFilters => {
-  const ids = ruleIds ? [...ruleIds] : products.map(({ id }) => id);
-  const shared: ListFilters[] = [
-    base,
-    { numberOf: { gt: 0 } },
-    ...(excluded.length ? [{ brand: { slug: { notIn: [...excluded] } } }] : [])
-  ];
+  const ids = products.map(({ id }) => id);
+  const shared: ListFilters[] = [base, { numberOf: { gt: 0 } }];
   return {
     ids,
     picked: ids.length ? { and: [...shared, { odId: { in: ids } }] } : null,
@@ -497,26 +491,12 @@ export const selectionFilters = (
           ]
         }
       : null,
-    sort: sortFields(fillSort),
-    candidates: rule
-      ? {
-          and: [
-            ...shared,
-            { numberOf: { gte: rule.minUnits } },
-            ...rule.conditions.map(condition)
-          ]
-        }
-      : null,
-    inStock: { and: shared }
+    sort: sortFields(fillSort)
   };
 };
 
-export const selectionCountFilters = ({
-  picked,
-  fill,
-  candidates
-}: SelectionFilters) => {
-  const parts = [picked, fill, candidates].filter(Boolean) as ListFilters[];
+export const selectionCountFilters = ({ picked, fill }: SelectionFilters) => {
+  const parts = [picked, fill].filter(Boolean) as ListFilters[];
   return parts.length === 1 ? parts[0] : { or: parts };
 };
 
@@ -542,96 +522,4 @@ export const orderSelection = <P extends SelectionProduct>(
     ...listed,
     ...fill.filter(({ attributes }) => !seen.has(attributes.odId))
   ].slice(0, size);
-};
-
-export interface CandidateProduct {
-  attributes: {
-    odId: number;
-    productOdId?: number | null;
-    name?: string | null;
-    price?: number | null;
-    discount?: number | null;
-    likes?: number | null;
-    brand?: { data?: { attributes?: { slug?: string | null } } | null } | null;
-  };
-}
-
-export const isShaftName = (name?: string | null) =>
-  (name ?? "").toLowerCase().startsWith(productNameWords.shaft.toLowerCase());
-
-export const shownPrice = ({ attributes }: CandidateProduct) =>
-  calculeteAmountWithDiscount(
-    Number(attributes.price) || 0,
-    Number(attributes.discount) || 0
-  );
-
-const byPopularity = (a: CandidateProduct, b: CandidateProduct) =>
-  (b.attributes.likes ?? 0) - (a.attributes.likes ?? 0) ||
-  b.attributes.odId - a.attributes.odId;
-
-const pickGroup = (
-  ranked: CandidateProduct[],
-  { size, perBrand }: SelectionRule["groups"][SelectionGroupKey],
-  bands: readonly number[]
-) => {
-  const queues: CandidateProduct[][] = Array.from(
-    { length: bands.length + 1 },
-    () => []
-  );
-  for (const product of ranked) {
-    const band = bands.findIndex((top) => shownPrice(product) <= top);
-    queues[band < 0 ? bands.length : band].push(product);
-  }
-  const brandOf = ({ attributes }: CandidateProduct) =>
-    attributes.brand?.data?.attributes?.slug ?? `#${attributes.odId}`;
-  const brands = new Map<string, number>();
-  const picked: CandidateProduct[] = [];
-  let added = true;
-  while (added && picked.length < size) {
-    added = false;
-    for (const queue of queues) {
-      if (picked.length >= size) break;
-      const index = queue.findIndex(
-        (product) => (brands.get(brandOf(product)) ?? 0) < perBrand
-      );
-      if (index < 0) continue;
-      const [product] = queue.splice(index, 1);
-      picked.push(product);
-      brands.set(brandOf(product), (brands.get(brandOf(product)) ?? 0) + 1);
-      added = true;
-    }
-  }
-  return picked
-    .sort((a, b) => shownPrice(a) - shownPrice(b) || byPopularity(a, b))
-    .map(({ attributes }) => attributes.odId);
-};
-
-// Ranks by the primary locale only, so both locales show the same products.
-export const ruleSelection = (
-  rule: SelectionRule,
-  primary: readonly CandidateProduct[],
-  secondaryIds: readonly number[]
-): Record<SelectionGroupKey, number[]> => {
-  const inBoth = new Set(secondaryIds);
-  const models = new Set<string>();
-  const groups: Record<SelectionGroupKey, CandidateProduct[]> = {
-    assembled: [],
-    shafts: []
-  };
-  for (const product of [...primary].sort(byPopularity)) {
-    const { odId, productOdId, name } = product.attributes;
-    const model = productOdId ? `m${productOdId}` : `p${odId}`;
-    if (!inBoth.has(odId) || models.has(model) || !(shownPrice(product) > 0))
-      continue;
-    models.add(model);
-    groups[isShaftName(name) ? "shafts" : "assembled"].push(product);
-  }
-  return {
-    assembled: pickGroup(
-      groups.assembled,
-      rule.groups.assembled,
-      rule.priceBands
-    ),
-    shafts: pickGroup(groups.shafts, rule.groups.shafts, rule.priceBands)
-  };
 };

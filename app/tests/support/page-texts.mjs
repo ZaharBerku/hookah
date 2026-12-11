@@ -32,12 +32,22 @@ const load = createLoader({
 });
 const lib = (path) => load(resolve(src, path));
 const { getBrandTexts } = lib("lib/brandTexts.ts");
-const { withLandingCitySections, listingCityTexts } = lib(
-  "lib/landingCityLinks.ts"
-);
-const { CATALOG_LANDINGS, getCatalogLandingMessages, landingPath } = lib(
-  "utils/catalog/catalogLandings.ts"
-);
+const { listingCityMenu } = lib("lib/landingCityLinks.ts");
+const listingCityTexts = async (locale, listing) =>
+  (await listingCityMenu(locale, listing))?.sections;
+const {
+  CATALOG_LANDINGS,
+  LANDING_SECTIONS,
+  getCatalogLandingMessages,
+  landingPath,
+  sameCityLandings
+} = lib("utils/catalog/catalogLandings.ts");
+const {
+  cityDeliveryBlock,
+  citySelectionTexts,
+  sameCityText,
+  withDeliveryFacts
+} = lib("utils/catalog/cityDelivery.ts");
 const { landingsOf } = lib("utils/catalog/bong.ts");
 const { isSubtypeOf, subtypeSlugs } = lib("utils/catalog/subtypes.ts");
 const { hasTypeBrandDescription, hasTypePriceTitle, typeTextSections } = lib(
@@ -187,13 +197,7 @@ async function pagesOf(locale) {
   await category("coal", "Coal", { sections: all.Coal.Main.sections });
   await category("accessory", "Accessory");
   await category("bong", "Bong", { sections: all.Bong.Main.sections });
-  await category("pod", "Pod", {
-    sections: await withLandingCitySections(
-      locale,
-      "pod",
-      all.Pod.Main.sections
-    )
-  });
+  await category("pod", "Pod", { sections: all.Pod.Main.sections });
 
   for (const [path, page] of Object.entries(INFO_PAGES)) {
     const info = all.Pages[page];
@@ -253,17 +257,39 @@ async function pagesOf(locale) {
     }
   }
 
-  for (const landing of CATALOG_LANDINGS.filter((item) => item.indexable)) {
-    const entry = getCatalogLandingMessages(all, landing.section, landing.slug);
-    if (!entry) continue;
-    const sections = landing.city
-      ? await withLandingCitySections(
-          locale,
-          landing.section,
-          entry.sections ?? [],
-          landing.slug
+  // Noindex city pages still render, so their texts are compared too.
+  for (const landing of CATALOG_LANDINGS.filter(
+    (item) => item.indexable || item.city
+  )) {
+    const texts = getCatalogLandingMessages(all, landing.section, landing.slug);
+    if (!texts) continue;
+    const entry = landing.city
+      ? withDeliveryFacts(all, texts, landing.section, landing.slug)
+      : texts;
+    const { sections } = entry;
+    // A city page also renders its selection line and the recorded delivery facts.
+    const cityTexts = [];
+    if (landing.city) {
+      const block = cityDeliveryBlock(all, landing.section, landing.slug, {
+        adultsOnly: LANDING_SECTIONS[landing.section].adultsOnly
+      });
+      const selection = landing.selection
+        ? citySelectionTexts(all, landing.section, landing.slug)
+        : undefined;
+      cityTexts.push(
+        selection?.subtitle,
+        entry.selectionText,
+        ...(block ? [block.title, ...block.items, block.note] : []),
+        sameCityText(
+          all,
+          landing.slug,
+          sameCityLandings(landing).map((other) => ({
+            section: other.section,
+            href: `/${locale}/${landingPath(other)}`
+          }))
         )
-      : entry.sections;
+      );
+    }
     const { title: pricesTitle, ...prices } = entry.prices ?? {};
     const priceTexts = Object.values(prices)
       .filter(Boolean)
@@ -276,8 +302,9 @@ async function pagesOf(locale) {
       texts: [
         ...written({ ...entry, sections }),
         ...priceTexts,
-        entry.shafts?.note
-      ]
+        entry.shafts?.note,
+        ...cityTexts
+      ].filter(Boolean)
     });
   }
 

@@ -36,14 +36,14 @@ export const POD_LANDING_TOTALS_QUERY: DocumentNode = totalsQuery(
 
 export const landingTotalsVariables = (
   locale: "uk" | "ru",
-  options?: { picksOnly?: boolean; group?: LandingTotalsGroup }
+  options?: { group?: LandingTotalsGroup }
 ): Record<string, unknown> => ({
   locale,
   ...Object.fromEntries(
     CATALOG_LANDINGS.flatMap((landing, index) =>
       options?.group && isPodLanding(landing) !== (options.group === "pod")
         ? []
-        : [[`l${index}`, landingCountFilters(landing, options)]]
+        : [[`l${index}`, landingCountFilters(landing)]]
     )
   )
 });

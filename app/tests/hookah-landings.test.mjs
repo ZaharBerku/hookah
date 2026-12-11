@@ -256,8 +256,7 @@ test("landing messages exist only for a registered hookah landing", () => {
     for (const slug of SLUGS) {
       const entry = getHookahLandingMessages(messages[locale], slug);
       const own = messages[locale].Hookah.Landings[slug];
-      if (CITY_SLUGS.includes(slug)) assert.equal(entry.name, own.name, slug);
-      else assert.equal(entry, own, slug);
+      assert.equal(entry, own, slug);
       assert.equal(typeof entry.name, "string");
       assert.equal(typeof entry.Metadata.title, "string");
       assert.equal(typeof entry.Metadata.description, "string");
@@ -275,18 +274,6 @@ test("landing messages exist only for a registered hookah landing", () => {
     undefined
   );
   assert.equal(getHookahLandingMessages({}, "kyiv"), undefined);
-  const { CityPage, ...withoutTemplate } = messages.uk.Hookah;
-  assert.equal(typeof CityPage.title, "string");
-  const { delivery, ...withoutDelivery } = CityPage;
-  for (const Hookah of [
-    withoutTemplate,
-    { ...withoutTemplate, CityPage: withoutDelivery }
-  ])
-    assert.equal(
-      getHookahLandingMessages({ ...messages.uk, Hookah }, "kyiv"),
-      undefined
-    );
-  assert.ok(delivery.items.length);
 });
 
 test("landing titles and descriptions are unique across pages", () => {
@@ -362,27 +349,11 @@ const selectionAnswer = (total, variables) => ({
     : {})
 });
 
-const candidateRows = (total) =>
-  total
-    ? [901, 902].map((odId) => ({
-        attributes: {
-          odId,
-          productOdId: odId,
-          name: `Hookah ${odId}`,
-          price: 999
-        }
-      }))
-    : [];
-
 const strapi =
   ({ total = 0 } = {}) =>
   (request) => {
     const selection = () => selectionAnswer(total, request.variables);
     const answers = {
-      GetLandingCandidates: () => ({
-        primary: { data: candidateRows(total) },
-        secondary: { data: candidateRows(total) }
-      }),
       GetLandingPicks: selection,
       GetLandingFill: selection,
       GetLandingSelection: selection,
@@ -498,10 +469,10 @@ for (const locale of LOCALES) {
   const { Hookah, Breadcrumb: names, Pagination } = messages[locale];
   const pageSuffix = Pagination.pageSuffix.replace("{page}", 3);
 
-  test(`every hookah landing without a selection lists its own filter under its own texts in ${locale}`, async (t) => {
+  test(`every hookah filter landing lists its own filter under its own texts in ${locale}`, async (t) => {
     withBase(t);
     for (const { slug, filter } of HOOKAH_LANDINGS.filter(
-      ({ selection }) => !selection
+      ({ city }) => !city
     )) {
       const texts = Hookah.Landings[slug];
       const calls = [];
@@ -532,9 +503,10 @@ for (const locale of LOCALES) {
         sections: [...(texts.delivery ?? []), ...texts.sections],
         locale
       });
-      assert.equal(Boolean(texts.delivery), CITY_SLUGS.includes(slug), slug);
+      assert.equal(texts.delivery, undefined, slug);
       const order = [tree.props.children]
         .flat(Infinity)
+        .filter(Boolean)
         .map(({ type }) => type);
       assert.ok(order.indexOf(SectionText) < order.indexOf(SectionFAQ), slug);
 
@@ -570,15 +542,27 @@ for (const locale of LOCALES) {
     }
   });
 
-  test(`a hookah landing with products is indexable in ${locale}`, async (t) => {
+  test(`a hookah landing with products is indexable unless it is a city without search demand in ${locale}`, async (t) => {
     withBase(t);
-    for (const slug of SLUGS) {
+    for (const { slug, indexable } of HOOKAH_LANDINGS) {
       const metadata = await loadRoute(
         slug,
         strapi({ total: 5 })
       ).generateMetadata(request(locale));
-      assert.equal(metadata.robots, undefined, slug);
+      assert.deepEqual(
+        metadata.robots,
+        indexable ? undefined : { index: false, follow: true },
+        slug
+      );
     }
+    assert.deepEqual(
+      HOOKAH_LANDINGS.filter(({ indexable }) => !indexable).map(
+        ({ slug }) => slug
+      ),
+      CITY_SLUGS.filter(
+        (slug) => !["kyiv", "kharkiv", "lviv", "odesa", "dnipro"].includes(slug)
+      )
+    );
   });
 
   test(`a later hookah landing page numbers its title and canonical in ${locale}`, async (t) => {
@@ -635,7 +619,7 @@ for (const locale of LOCALES) {
     }
   });
 
-  test(`/hookah links every landing from its text, cities inside its delivery sentence, in ${locale}`, async () => {
+  test(`/hookah links every landing from its text and every city from its menu in ${locale}`, async () => {
     const link = ({ href, className, children }) =>
       createElement("a", { href, className }, children);
     const page = createLoader({
@@ -673,22 +657,24 @@ for (const locale of LOCALES) {
       ...sections.flatMap(({ paragraphs }) => paragraphs),
       ...Hookah.Main.faq.map(({ subtitle }) => subtitle)
     ].join(" ");
-    for (const slug of SLUGS)
+    for (const slug of SLUGS.filter(
+      (slug) =>
+        !CITY_SLUGS.includes(slug) ||
+        LANDING_SECTIONS.hookah.indexable.includes(slug)
+    ))
       assert.ok(text.includes(`](/${locale}/hookah/${slug})`), slug);
   });
 }
 
 // Sitemap
 
-test("the totals query counts every hookah landing with its list filters or selection", () => {
+test("the totals query counts every hookah landing with its list filters", () => {
   const {
     LANDING_TOTALS_QUERY,
     POD_LANDING_TOTALS_QUERY,
     landingTotalsVariables
   } = loadSource("query/landingTotals.ts");
-  const { CATALOG_LANDINGS, landingSelectionFilters } = loadSource(
-    "utils/catalog/catalogLandings.ts"
-  );
+  const { CATALOG_LANDINGS } = loadSource("utils/catalog/catalogLandings.ts");
   const { buildListFilters } = loadSource("utils/catalog/filters.ts");
   const query = print(LANDING_TOTALS_QUERY);
   assert.match(query, /^query CatalogLandingTotals\(\$locale: I18NLocaleCode!/);
@@ -702,31 +688,21 @@ test("the totals query counts every hookah landing with its list filters or sele
   assert.equal(variables.locale, "ru");
   let counted = 0;
   CATALOG_LANDINGS.forEach((landing, index) => {
-    const { section, slug, filter, selection } = landing;
+    const { section, slug, filter } = landing;
     if (section !== "hookah") return;
     counted++;
     assert.deepEqual(filter, hookahLandingOf(slug).filter, slug);
-    if (!selection) {
-      assert.deepEqual(
-        variables[`l${index}`],
-        buildListFilters({ category: "hookah", landing: filter })
-      );
+    const listing = buildListFilters({ category: "hookah", landing: filter });
+    if (!landing.selection) {
+      assert.deepEqual(variables[`l${index}`], listing, slug);
       return;
     }
-    const { picked, fill, candidates } = landingSelectionFilters(landing);
-    const parts = [picked, fill, candidates].filter(Boolean);
-    assert.deepEqual(
-      variables[`l${index}`],
-      parts.length === 1 ? parts[0] : { or: parts },
-      slug
-    );
-    for (const part of parts) {
-      assert.deepEqual(part.and[0].category, { name: { eq: "hookah" } });
-      assert.ok(
-        part.and.some(({ numberOf }) => numberOf?.gt === 0),
-        slug
-      );
-    }
+    const [picked, fill] = variables[`l${index}`].or;
+    assert.deepEqual(picked.and[0], listing, slug);
+    assert.deepEqual(picked.and.at(-1), {
+      odId: { in: landing.selection.products.map(({ id }) => id) }
+    });
+    assert.deepEqual(fill.and[0], listing, slug);
   });
   assert.equal(counted, SLUGS.length);
 });
@@ -887,7 +863,8 @@ test("hookah landings are listed only in locales where they have products", asyn
             "hookah/kyiv": 3,
             "hookah/kalyany-do-1500-hrn": 2,
             "hookah/nerzhaviyucha-stal": 0,
-            "hookah/rivne": 3
+            "hookah/rivne": 3,
+            "hookah/odesa": 3
           }
         : { "hookah/kyiv": 3, "hookah/lviv": 0 }
   );
@@ -897,7 +874,7 @@ test("hookah landings are listed only in locales where they have products", asyn
     "/ru/hookah/kyiv",
     "/uk/hookah/kalyany-do-1500-hrn",
     "/uk/hookah/kyiv",
-    "/uk/hookah/rivne"
+    "/uk/hookah/odesa"
   ]);
   const kyiv = entries.find(({ url }) => url === `${BASE}/uk/hookah/kyiv`);
   assert.equal(kyiv.priority, 0.5);

@@ -6,23 +6,19 @@ import { FC } from "react";
 
 import Link from "@/utils/navigation/link";
 
-interface LandingGroup {
-  title: string;
-  note: string;
-  products: unknown[];
-}
-
 interface LandingSelectionProps {
   label: string;
+  subtitle?: string;
+  text?: string;
   products: unknown[];
-  groups?: LandingGroup[];
   all: { href: string; label: string };
 }
 
 const LandingSelection: FC<LandingSelectionProps> = ({
   label,
+  subtitle,
+  text,
   products,
-  groups = [],
   all
 }) => (
   <section
@@ -35,27 +31,15 @@ const LandingSelection: FC<LandingSelectionProps> = ({
       variant="h2"
       text={label}
     />
+    {subtitle ? (
+      <p className="text-black text-opacity-70 text-sm font-normal">
+        {subtitle}
+      </p>
+    ) : null}
+    {text ? (
+      <p className="text-black text-opacity-70 text-sm font-normal">{text}</p>
+    ) : null}
     <ProductSection data={products} />
-    {groups
-      .filter((group) => group.products.length)
-      .map(({ title, note, products: groupProducts }) => (
-        <div
-          key={title}
-          data-landing-group=""
-          className="flex flex-col gap-4 mt-8"
-        >
-          <Typography
-            className="text-lg text-black font-bold select-none"
-            tag="h2"
-            variant="h3"
-            text={title}
-          />
-          <p className="text-black text-opacity-70 text-sm font-normal">
-            {note}
-          </p>
-          <ProductSection data={groupProducts} />
-        </div>
-      ))}
     <Link
       href={all.href}
       data-landing-all=""

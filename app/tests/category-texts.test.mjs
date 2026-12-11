@@ -421,7 +421,7 @@ const loadTypePage = (path) =>
       listingFilterMissing: async () => false,
       listingFilterPage: async ({ page }) => page
     },
-    "@/lib/landingCityLinks": { listingCityTexts: async () => null },
+    "@/lib/landingCityLinks": { listingCityMenu: async () => undefined },
     "@/lib/subtypes": { subtypeChips: async () => [] },
     "@/lib/productList": {
       canonicalListPage: () => 1,

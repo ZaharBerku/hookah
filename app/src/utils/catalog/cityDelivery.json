@@ -1,0 +1,412 @@
+{
+  "recordedAt": "2026-12-11",
+  "sender": "kyiv",
+  "parcels": {
+    "hookah": {
+      "weight": 3,
+      "cost": 2000
+    },
+    "pod": {
+      "weight": 0.3,
+      "cost": 700
+    },
+    "swipe": {
+      "weight": 0.5,
+      "cost": 300
+    },
+    "bong": {
+      "weight": 1.5,
+      "cost": 1500
+    },
+    "coal": {
+      "weight": 1,
+      "cost": 300
+    }
+  },
+  "cities": {
+    "kyiv": {
+      "ref": "8d5a980d-391c-11dd-90d9-001a92567626",
+      "days": {
+        "branch": 1,
+        "courier": 1
+      },
+      "prices": {
+        "hookah": {
+          "branch": 125,
+          "courier": 185
+        },
+        "pod": {
+          "branch": 73.5,
+          "courier": 133.5
+        },
+        "swipe": {
+          "branch": 70,
+          "courier": 130
+        },
+        "bong": {
+          "branch": 77.5,
+          "courier": 137.5
+        },
+        "coal": {
+          "branch": 70,
+          "courier": 130
+        }
+      },
+      "branches": 432,
+      "cargoBranches": 40,
+      "postomats": 3191
+    },
+    "kharkiv": {
+      "ref": "db5c88e0-391c-11dd-90d9-001a92567626",
+      "days": {
+        "branch": 1,
+        "courier": 1
+      },
+      "prices": {
+        "hookah": {
+          "branch": 145,
+          "courier": 205
+        },
+        "pod": {
+          "branch": 93.5,
+          "courier": 153.5
+        },
+        "swipe": {
+          "branch": 90,
+          "courier": 150
+        },
+        "bong": {
+          "branch": 97.5,
+          "courier": 157.5
+        },
+        "coal": {
+          "branch": 90,
+          "courier": 150
+        }
+      },
+      "branches": 129,
+      "cargoBranches": 26,
+      "postomats": 1290
+    },
+    "lviv": {
+      "ref": "db5c88f5-391c-11dd-90d9-001a92567626",
+      "days": {
+        "branch": 1,
+        "courier": 1
+      },
+      "prices": {
+        "hookah": {
+          "branch": 145,
+          "courier": 205
+        },
+        "pod": {
+          "branch": 93.5,
+          "courier": 153.5
+        },
+        "swipe": {
+          "branch": 90,
+          "courier": 150
+        },
+        "bong": {
+          "branch": 97.5,
+          "courier": 157.5
+        },
+        "coal": {
+          "branch": 90,
+          "courier": 150
+        }
+      },
+      "branches": 114,
+      "cargoBranches": 15,
+      "postomats": 1112
+    },
+    "odesa": {
+      "ref": "db5c88d0-391c-11dd-90d9-001a92567626",
+      "days": {
+        "branch": 1,
+        "courier": 1
+      },
+      "prices": {
+        "hookah": {
+          "branch": 145,
+          "courier": 205
+        },
+        "pod": {
+          "branch": 93.5,
+          "courier": 153.5
+        },
+        "swipe": {
+          "branch": 90,
+          "courier": 150
+        },
+        "bong": {
+          "branch": 97.5,
+          "courier": 157.5
+        },
+        "coal": {
+          "branch": 90,
+          "courier": 150
+        }
+      },
+      "branches": 157,
+      "cargoBranches": 18,
+      "postomats": 948
+    },
+    "dnipro": {
+      "ref": "db5c88f0-391c-11dd-90d9-001a92567626",
+      "days": {
+        "branch": 1,
+        "courier": 2
+      },
+      "prices": {
+        "hookah": {
+          "branch": 145,
+          "courier": 205
+        },
+        "pod": {
+          "branch": 93.5,
+          "courier": 153.5
+        },
+        "swipe": {
+          "branch": 90,
+          "courier": 150
+        },
+        "bong": {
+          "branch": 97.5,
+          "courier": 157.5
+        },
+        "coal": {
+          "branch": 90,
+          "courier": 150
+        }
+      },
+      "branches": 127,
+      "cargoBranches": 16,
+      "postomats": 1419
+    },
+    "zaporizhzhia": {
+      "ref": "db5c88c6-391c-11dd-90d9-001a92567626",
+      "days": {
+        "branch": 2,
+        "courier": 2
+      },
+      "prices": {
+        "hookah": {
+          "branch": 145,
+          "courier": 205
+        },
+        "pod": {
+          "branch": 93.5,
+          "courier": 153.5
+        },
+        "swipe": {
+          "branch": 90,
+          "courier": 150
+        },
+        "bong": {
+          "branch": 97.5,
+          "courier": 157.5
+        },
+        "coal": {
+          "branch": 90,
+          "courier": 150
+        }
+      },
+      "branches": 70,
+      "cargoBranches": 8,
+      "postomats": 689
+    },
+    "vinnytsia": {
+      "ref": "db5c88de-391c-11dd-90d9-001a92567626",
+      "days": {
+        "branch": 1,
+        "courier": 1
+      },
+      "prices": {
+        "hookah": {
+          "branch": 145,
+          "courier": 205
+        },
+        "pod": {
+          "branch": 93.5,
+          "courier": 153.5
+        },
+        "swipe": {
+          "branch": 90,
+          "courier": 150
+        },
+        "bong": {
+          "branch": 97.5,
+          "courier": 157.5
+        },
+        "coal": {
+          "branch": 90,
+          "courier": 150
+        }
+      },
+      "branches": 35,
+      "cargoBranches": 7,
+      "postomats": 505
+    },
+    "zhytomyr": {
+      "ref": "db5c88c4-391c-11dd-90d9-001a92567626",
+      "days": {
+        "branch": 1,
+        "courier": 1
+      },
+      "prices": {
+        "hookah": {
+          "branch": 145,
+          "courier": 205
+        },
+        "pod": {
+          "branch": 93.5,
+          "courier": 153.5
+        },
+        "swipe": {
+          "branch": 90,
+          "courier": 150
+        },
+        "bong": {
+          "branch": 97.5,
+          "courier": 157.5
+        },
+        "coal": {
+          "branch": 90,
+          "courier": 150
+        }
+      },
+      "branches": 35,
+      "cargoBranches": 5,
+      "postomats": 278
+    },
+    "khmelnytskyi": {
+      "ref": "db5c88ac-391c-11dd-90d9-001a92567626",
+      "days": {
+        "branch": 1,
+        "courier": 1
+      },
+      "prices": {
+        "hookah": {
+          "branch": 145,
+          "courier": 205
+        },
+        "pod": {
+          "branch": 93.5,
+          "courier": 153.5
+        },
+        "swipe": {
+          "branch": 90,
+          "courier": 150
+        },
+        "bong": {
+          "branch": 97.5,
+          "courier": 157.5
+        },
+        "coal": {
+          "branch": 90,
+          "courier": 150
+        }
+      },
+      "branches": 45,
+      "cargoBranches": 8,
+      "postomats": 314
+    },
+    "poltava": {
+      "ref": "db5c8892-391c-11dd-90d9-001a92567626",
+      "days": {
+        "branch": 1,
+        "courier": 1
+      },
+      "prices": {
+        "hookah": {
+          "branch": 145,
+          "courier": 205
+        },
+        "pod": {
+          "branch": 93.5,
+          "courier": 153.5
+        },
+        "swipe": {
+          "branch": 90,
+          "courier": 150
+        },
+        "bong": {
+          "branch": 97.5,
+          "courier": 157.5
+        },
+        "coal": {
+          "branch": 90,
+          "courier": 150
+        }
+      },
+      "branches": 39,
+      "cargoBranches": 6,
+      "postomats": 175
+    },
+    "cherkasy": {
+      "ref": "db5c8902-391c-11dd-90d9-001a92567626",
+      "days": {
+        "branch": 1,
+        "courier": 1
+      },
+      "prices": {
+        "hookah": {
+          "branch": 145,
+          "courier": 205
+        },
+        "pod": {
+          "branch": 93.5,
+          "courier": 153.5
+        },
+        "swipe": {
+          "branch": 90,
+          "courier": 150
+        },
+        "bong": {
+          "branch": 97.5,
+          "courier": 157.5
+        },
+        "coal": {
+          "branch": 90,
+          "courier": 150
+        }
+      },
+      "branches": 30,
+      "cargoBranches": 4,
+      "postomats": 366
+    },
+    "rivne": {
+      "ref": "db5c896a-391c-11dd-90d9-001a92567626",
+      "days": {
+        "branch": 1,
+        "courier": 1
+      },
+      "prices": {
+        "hookah": {
+          "branch": 145,
+          "courier": 205
+        },
+        "pod": {
+          "branch": 93.5,
+          "courier": 153.5
+        },
+        "swipe": {
+          "branch": 90,
+          "courier": 150
+        },
+        "bong": {
+          "branch": 97.5,
+          "courier": 157.5
+        },
+        "coal": {
+          "branch": 90,
+          "courier": 150
+        }
+      },
+      "branches": 42,
+      "cargoBranches": 5,
+      "postomats": 319
+    }
+  }
+}

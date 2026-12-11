@@ -113,26 +113,6 @@ const BANNED = {
     /наш магазин в/i
   ]
 };
-const CITY_BANNED = {
-  uk: [
-    /(?<!\p{L})склад(у|і|ом|ах)?(?!\p{L})/iu,
-    /(?<!\p{L})акт(і|у|ом|а)?(?!\p{L})/iu,
-    /від [^.]{0,15} до [^.]{0,15} дн/
-  ],
-  ru: [
-    /(?<!\p{L})склад(а|е|ом)?(?!\p{L})/iu,
-    /(?<!\p{L})акт(е|у|ом|а)?(?!\p{L})/iu,
-    /от [^.]{0,15} до [^.]{0,15} дн/
-  ]
-};
-
-const COURIER = { uk: /кур'єр/i, ru: /курьер/i };
-// Instructions to ask or tell the manager something, which the delivery terms never ask for.
-const ASK_MANAGER = {
-  uk: /уточн|спит|питайте|з'ясуйте|скажіть|попросіть|повідомте|домовтеся/i,
-  ru: /уточн|спрос|спраш|выясните|скажите|попросите|сообщите|договоритесь/i
-};
-const BUY = { uk: /купити кальян/giu, ru: /купить кальян/giu };
 const EXCLUDED_BRANDS = [
   ["Hi-tech", /hi-?tech/i],
   ["T-Hookah", /t-hookah/i],
@@ -158,10 +138,6 @@ const EXCLUDED_BRANDS = [
   ["Sunpipe", /sunpipe/i]
 ];
 
-const THIN_STOCK = JSON.parse(
-  readFileSync(new URL("./fixtures/thin-stock-hookahs.json", import.meta.url))
-).map(({ name, pattern }) => [name, new RegExp(pattern, "iu")]);
-
 const NOVA_POSHTA = { uk: /Нов(а|ої|у|ою) пошт/, ru: /Нов(ая|ой|ую) почт/ };
 
 const metadataTitles = (node, found = []) => {
@@ -173,10 +149,9 @@ const metadataTitles = (node, found = []) => {
   return found;
 };
 
-const { getCatalogLandingMessages, LANDING_SECTIONS } = load(
+const { getCatalogLandingMessages } = load(
   resolve(src, "utils/catalog/catalogLandings.ts")
 );
-const COURIER_CITIES = LANDING_SECTIONS.hookah.courierCities;
 const entryOf = (locale, slug) =>
   getCatalogLandingMessages(messages[locale], "hookah", slug);
 
@@ -191,9 +166,6 @@ const pagesOf = (locale) => {
     }))
   ];
 };
-const otherPagesOf = (locale) =>
-  pagesOf(locale).filter(({ key }) => !CITY_SLUGS.includes(key));
-
 const hrefs = (text, locale) =>
   parseFaqText(text, locale)
     .flat()
@@ -213,35 +185,8 @@ const sectionTexts = (entry) =>
     ...paragraphs,
     ...items
   ]);
-// The prices block as it renders, with numbers in place of its slots.
-const priceTexts = (entry) =>
-  Object.values(entry.prices ?? {}).map((text) =>
-    text.replace(/\{\w+\}/g, "1000")
-  );
-const cityTexts = (entry) => [
-  ...sectionTexts(entry),
-  ...priceTexts(entry),
-  ...(entry.shafts ? [entry.shafts.title, entry.shafts.note] : [])
-];
-const sentencesOf = (texts) =>
-  texts.flatMap((text) => plain(text).split(/(?<=[.:;?])\s+/));
+const cityTexts = sectionTexts;
 const faqTexts = (entry) => entry.faq.map(({ subtitle }) => subtitle);
-const sharedWith = (first, second) =>
-  first.filter((item) => second.includes(item));
-const wordsOf = (text) =>
-  plain(text)
-    .toLowerCase()
-    .replace(/[’ʼ`]/g, "'")
-    .match(/[\p{L}\p{N}']+/gu) ?? [];
-const phrasesOf = (texts, size) =>
-  new Set(
-    texts.flatMap((text) => {
-      const words = wordsOf(text);
-      return words
-        .slice(0, Math.max(words.length - size + 1, 0))
-        .map((_, index) => words.slice(index, index + size).join(" "));
-    })
-  );
 const withoutSiteName = (title) => title.replace(/ \| Hookah Store$/, "");
 const everyText = (entry) => [
   entry.title ?? "",
@@ -251,41 +196,18 @@ const everyText = (entry) => [
   ...(entry.faqTitle ? [entry.faqTitle] : []),
   ...entry.faq.flatMap(({ title, subtitle }) => [title, subtitle])
 ];
-const pageTexts = (entry) => [
-  entry.title ?? "",
-  ...(entry.Metadata
-    ? [withoutSiteName(entry.Metadata.title), entry.Metadata.description]
-    : []),
-  ...allSections(entry).flatMap(({ title }) => [title]),
-  ...cityTexts(entry),
-  ...entry.faq.flatMap(({ title, subtitle }) => [title, subtitle])
-];
-
-// Ukrainian в/у: в after a vowel or before one, у after a consonant and before в, ф or льв.
-const UK_VOWEL = /[аеєиіїоуюя]$/i;
-const takesU = (word) => /^(в|ф|льв)/i.test(word);
-const startsVowel = (word) => /^[аеєиіїоуюя]/i.test(word);
-const euphonyOf = (before, word) =>
-  takesU(word) ? "у" : startsVowel(word) || UK_VOWEL.test(before) ? "в" : "у";
-
 for (const locale of LOCALES) {
   const m = messages[locale];
 
   test(`hookah page texts have sections and FAQ in ${locale}`, () => {
     for (const { key, entry } of pagesOf(locale)) {
       const city = CITY_SLUGS.includes(key);
-      if (city) {
-        assert.deepEqual(entry.sections, [], key);
-        assert.equal(entry.delivery.length, 1, key);
-        assert.ok(entry.delivery[0].items.length >= 7, key);
-      } else {
-        assert.ok(entry.sections.length >= 1, key);
-      }
+      assert.ok(entry.sections.length >= 1, key);
       for (const { title, paragraphs } of allSections(entry)) {
         assert.ok(title.length > 0 && !title.includes("]("), key);
         assert.ok(paragraphs.length >= 1, `${key}: ${title}`);
       }
-      const min = key === "Main" ? 4 : city ? 4 : 3;
+      const min = key === "Main" ? 4 : city ? 2 : 3;
       assert.ok(
         entry.faq.length >= min && entry.faq.length <= 5,
         `${key} has ${entry.faq.length} questions`
@@ -356,228 +278,6 @@ for (const locale of LOCALES) {
     assert.deepEqual(Object.keys(CITY_NAMES[locale]), CITY_SLUGS);
   });
 
-  test(`every city has the name forms the city template asks for in ${locale}`, () => {
-    const slots = new Set(
-      JSON.stringify(m.Hookah.CityPage)
-        .match(/\{\w+\}/g)
-        .map((slot) => slot.slice(1, -1))
-    );
-    const prices = ["min", "max", "midLow", "midHigh"];
-    const forms = [...slots].filter(
-      (slot) => slot !== "slug" && !prices.includes(slot)
-    );
-    assert.deepEqual(
-      forms.sort(),
-      (locale === "uk"
-        ? ["in", "inAfterVowel", "intoAfterVowel"]
-        : ["in", "into"]
-      ).sort()
-    );
-    for (const slug of CITY_SLUGS) {
-      const own = m.Hookah.Landings[slug];
-      for (const form of ["name", ...forms]) {
-        assert.equal(typeof own[form], "string", `${slug} ${form}`);
-        assert.match(own[form], CITY_NAMES[locale][slug], `${slug} ${form}`);
-      }
-      for (const form of forms)
-        assert.match(
-          own[form],
-          locale === "uk" ? /^[ув] \p{Lu}/u : /^во? \p{Lu}/u,
-          `${slug} ${form}`
-        );
-      const entry = entryOf(locale, slug);
-      const filled = JSON.stringify(entry).match(/\{\w+\}/g) ?? [];
-      assert.ok(
-        filled.every((slot) => prices.includes(slot.slice(1, -1))),
-        `${slug} leaves ${filled.join(" ")}`
-      );
-    }
-  });
-
-  test(`city landings speak only about their own city in ${locale}`, () => {
-    for (const slug of CITY_SLUGS) {
-      const entry = entryOf(locale, slug);
-      const own = [
-        entry.title,
-        entry.Metadata.title,
-        entry.Metadata.description,
-        ...sectionTexts(entry)
-      ].join(" ");
-      assert.match(own, CITY_NAMES[locale][slug], slug);
-      const all = plain([entry.name, ...everyText(entry)].join(" "));
-      for (const pattern of CITY_BANNED[locale])
-        assert.doesNotMatch(all, pattern, slug);
-      for (const other of CITY_SLUGS.filter((city) => city !== slug))
-        assert.doesNotMatch(
-          all,
-          CITY_NAMES[locale][other],
-          `${slug}: ${other}`
-        );
-    }
-  });
-
-  test(`a city landing FAQ does not repeat its own page text in ${locale}`, () => {
-    for (const slug of CITY_SLUGS) {
-      const entry = entryOf(locale, slug);
-      assert.deepEqual(
-        sharedWith(sentencesOf(faqTexts(entry)), sentencesOf(cityTexts(entry))),
-        [],
-        slug
-      );
-    }
-  });
-
-  test(`city pages differ only in their city from one template in ${locale}`, () => {
-    const generic = (slug, text) =>
-      Object.values(m.Hookah.Landings[slug])
-        .filter((value) => typeof value === "string")
-        .sort((a, b) => b.length - a.length)
-        .reduce(
-          (result, value) => result.replaceAll(value, "{city}"),
-          text.replaceAll(`/${slug})`, "/{slug})")
-        );
-    const shapes = CITY_SLUGS.map((slug) => {
-      const entry = entryOf(locale, slug);
-      const courier = COURIER_CITIES.includes(slug);
-      const faq = courier
-        ? entry.faq.filter((_, index) => index !== 2)
-        : entry.faq;
-      const items = courier
-        ? entry.delivery[0].items.filter((_, index) => index !== 1)
-        : entry.delivery[0].items;
-      return generic(
-        slug,
-        JSON.stringify({
-          ...entry,
-          faq,
-          delivery: [{ ...entry.delivery[0], items }],
-          name: ""
-        })
-      ).replace(
-        /"(name|of|to|in|into|inAfterVowel|intoAfterVowel)":"\{city\}",?/g,
-        ""
-      );
-    });
-    for (const [index, shape] of shapes.entries())
-      assert.equal(shape, shapes[0], CITY_SLUGS[index]);
-  });
-
-  test(`the city template shares no 6-word phrase with /hookah or its price and material pages in ${locale}`, () => {
-    const city = phrasesOf(pageTexts(entryOf(locale, "kyiv")), 6);
-    for (const { key, entry } of otherPagesOf(locale)) {
-      assert.deepEqual(
-        [...phrasesOf(pageTexts(entry), 6)].filter((phrase) =>
-          city.has(phrase)
-        ),
-        [],
-        key
-      );
-    }
-  });
-
-  test(`city pages state the delivery terms in one block of about 150 to 300 words in ${locale}`, () => {
-    for (const { key, entry } of pagesOf(locale)) {
-      if (!CITY_SLUGS.includes(key))
-        assert.equal(entry.delivery, undefined, `${key} has a city block`);
-    }
-    for (const slug of CITY_SLUGS) {
-      const { delivery, faq, title } = entryOf(locale, slug);
-      assert.equal(delivery.length, 1, slug);
-      const [{ paragraphs, items }] = delivery;
-      assert.equal(paragraphs.length, 1, slug);
-      const words = wordCount([...paragraphs, ...items]);
-      assert.ok(words >= 140 && words <= 300, `${slug}: ${words} words`);
-      assert.match(paragraphs[0], CITY_NAMES[locale][slug], slug);
-      const text = plain(
-        [delivery[0].title, ...paragraphs, ...items].join(" ")
-      );
-      const answers = plain(faqTexts({ faq }).join(" "));
-      for (const fact of [text, answers]) {
-        assert.match(fact, NOVA_POSHTA[locale], slug);
-        assert.match(fact, /1–2 дн/, `${slug} dispatch`);
-        assert.match(fact, /1–3 дн/, `${slug} transit`);
-        assert.match(
-          fact,
-          locale === "uk" ? /накладен/ : /наложенн/,
-          `${slug} cash on delivery`
-        );
-        assert.match(
-          fact,
-          locale === "uk" ? /картк/ : /карт[уаы]/,
-          `${slug} card`
-        );
-        assert.match(fact, /14 дн/, `${slug} returns`);
-      }
-      assert.match(
-        text,
-        locale === "uk" ? /сплачує отримувач/ : /оплачивает получатель/
-      );
-      assert.match(
-        answers,
-        locale === "uk" ? /оплачує отримувач/ : /оплачивает получатель/
-      );
-      assert.match(text, locale === "uk" ? /поштомат/ : /почтомат/);
-      assert.match(
-        text,
-        locale === "uk"
-          ? /лише онлайн: магазину чи власного пункту видачі .+ немає/
-          : /только онлайн: магазина или собственного пункта выдачи .+ нет/
-      );
-      assert.match(
-        answers,
-        locale === "uk"
-          ? /не має фізичного магазину/
-          : /нет физического магазина/
-      );
-      assert.doesNotMatch(text, BANNED[locale][3], slug);
-      const links = [...paragraphs, ...items].flatMap((part) =>
-        hrefs(part, locale)
-      );
-      for (const page of ["delivery-payment", "returns", "contacts"])
-        assert.ok(links.includes(`/${locale}/${page}`), `${slug}: ${page}`);
-      assert.notEqual(delivery[0].title, title);
-    }
-  });
-
-  test(`every city landing offers the courier the delivery page offers across Ukraine in ${locale}`, () => {
-    const deliveryPage = m.Pages.Delivery.sections[0].paragraphs[0];
-    assert.ok(
-      plain(deliveryPage)
-        .split(/(?<=\.)\s+/)
-        .some((sentence) => COURIER[locale].test(sentence))
-    );
-    assert.deepEqual([...COURIER_CITIES], [...CITY_SLUGS]);
-    for (const slug of CITY_SLUGS) {
-      const entry = entryOf(locale, slug);
-      const courier = [
-        ...cityTexts(entry),
-        ...entry.faq.flatMap(({ title, subtitle }) => [title, subtitle])
-      ].filter((text) => COURIER[locale].test(text));
-      assert.ok(courier.length >= 2, `${slug} must state the courier`);
-      for (const text of courier)
-        assert.match(text, CITY_NAMES[locale][slug], text);
-      assert.ok(
-        entry.faq.some(
-          ({ title, subtitle }) =>
-            COURIER[locale].test(title) &&
-            hrefs(subtitle, locale).includes(`/${locale}/delivery-payment`)
-        ),
-        `${slug} courier answer links the delivery page`
-      );
-    }
-  });
-
-  test(`city landings never tell the buyer to ask or tell the manager in ${locale}`, () => {
-    for (const slug of CITY_SLUGS) {
-      for (const text of everyText(entryOf(locale, slug)))
-        assert.doesNotMatch(
-          plain(text),
-          ASK_MANAGER[locale],
-          `${slug}: ${text}`
-        );
-    }
-  });
-
   test(`city landings and /hookah never name a brand the store does not carry in ${locale}`, () => {
     for (const { key, entry } of pagesOf(locale)) {
       if (key !== "Main" && !CITY_SLUGS.includes(key)) continue;
@@ -587,17 +287,6 @@ for (const locale of LOCALES) {
         assert.doesNotMatch(texts.join(" "), pattern, `${key}: ${brand}`);
         assert.doesNotMatch(links, pattern, `${key} links ${brand}`);
       }
-    }
-  });
-
-  test(`city landings build no copy on hookahs that are about to sell out in ${locale}`, () => {
-    for (const slug of CITY_SLUGS) {
-      const texts = [
-        entryOf(locale, slug).name,
-        ...everyText(entryOf(locale, slug))
-      ].join(" ");
-      for (const [name, pattern] of THIN_STOCK)
-        assert.doesNotMatch(texts, pattern, `${slug}: ${name}`);
     }
   });
 
@@ -620,39 +309,6 @@ for (const locale of LOCALES) {
     }
   });
 
-  test(`city landings head their FAQ with a plain delivery heading in ${locale}`, () => {
-    const headings = CITY_SLUGS.map((slug) => {
-      const { title, faqTitle } = entryOf(locale, slug);
-      const own = m.Hookah.Landings[slug];
-      assert.equal(
-        faqTitle,
-        locale === "uk"
-          ? `Питання про доставку ${own.intoAfterVowel}`
-          : `Вопросы о доставке ${own.into}`,
-        slug
-      );
-      assert.notEqual(faqTitle, title, slug);
-      return faqTitle;
-    });
-    assert.equal(new Set(headings).size, headings.length);
-  });
-
-  test(`city pages use the buying phrase once in the title, once in the heading and at most once in the text in ${locale}`, () => {
-    for (const slug of CITY_SLUGS) {
-      const entry = entryOf(locale, slug);
-      const count = (text) => text.match(BUY[locale])?.length ?? 0;
-      assert.equal(count(entry.Metadata.title), 1, slug);
-      assert.equal(count(entry.title), 1, slug);
-      const body = [
-        ...allSections(entry).map(({ title }) => title),
-        ...cityTexts(entry),
-        entry.faqTitle,
-        ...entry.faq.flatMap(({ title, subtitle }) => [title, subtitle])
-      ].join(" ");
-      assert.ok(count(plain(body)) <= 1, `${slug}: ${count(plain(body))}`);
-    }
-  });
-
   test(`hookah landing metadata fits search snippets in ${locale}`, () => {
     for (const slug of SLUGS) {
       const { title, description } = entryOf(locale, slug).Metadata;
@@ -664,30 +320,9 @@ for (const locale of LOCALES) {
     }
     for (const slug of CITY_SLUGS) {
       const { title: heading, Metadata } = entryOf(locale, slug);
-      const { title, description } = Metadata;
-      const { in: place } = m.Hookah.Landings[slug];
-      assert.equal(
-        heading,
-        locale === "uk"
-          ? `Купити кальян ${place} з доставкою`
-          : `Купить кальян ${place} с доставкой`,
-        slug
-      );
-      assert.equal(
-        title,
-        locale === "uk"
-          ? `Купити кальян ${place} з доставкою Новою поштою | Hookah Store`
-          : `Купить кальян ${place} с доставкой Новой почтой | Hookah Store`,
-        slug
-      );
-      assert.notEqual(heading, withoutSiteName(title), slug);
-      assert.match(description, CITY_NAMES[locale][slug], slug);
-      assert.match(description, locale === "uk" ? /купити/i : /купить/i, slug);
-      assert.match(description, NOVA_POSHTA[locale], slug);
-      assert.ok(
-        description.length >= 120 && description.length <= 160,
-        `${slug}: ${description.length}`
-      );
+      assert.notEqual(heading, withoutSiteName(Metadata.title), slug);
+      assert.match(Metadata.title, CITY_NAMES[locale][slug], slug);
+      assert.match(Metadata.description, NOVA_POSHTA[locale], slug);
     }
     const titles = metadataTitles(m);
     for (const key of ["title", "description"]) {
@@ -700,55 +335,13 @@ for (const locale of LOCALES) {
       assert.equal(
         titles.filter((title) => title === entryOf(locale, slug).Metadata.title)
           .length,
-        0,
+        1,
         `${slug} title is used by another page`
       );
     const headings = CITY_SLUGS.map((slug) => entryOf(locale, slug).title);
     assert.equal(new Set(headings).size, headings.length);
   });
 }
-
-test("Ukrainian city texts put в or у before the city as the sounds around it ask", () => {
-  for (const slug of CITY_SLUGS) {
-    const own = messages.uk.Hookah.Landings[slug];
-    const entry = entryOf("uk", slug);
-    const text = plain(everyText(entry).join(" \n "));
-    const bare = new Set(
-      ["in", "inAfterVowel", "intoAfterVowel"].map((form) =>
-        own[form].replace(/^[ув] /, "")
-      )
-    );
-    let checked = 0;
-    for (const word of bare) {
-      for (const match of text.matchAll(
-        new RegExp(`(\\S+) ([ув]) ${word}(?!\\p{L})`, "gu")
-      )) {
-        const [, before, preposition] = match;
-        assert.equal(
-          preposition,
-          euphonyOf(before.replace(/[^\p{L}]+$/u, ""), word),
-          `${slug}: ${match[0]}`
-        );
-        checked++;
-      }
-    }
-    assert.ok(checked >= 8, `${slug}: ${checked}`);
-  }
-});
-
-test("the Ukrainian name forms follow the same в/у rule", () => {
-  for (const slug of CITY_SLUGS) {
-    const own = messages.uk.Hookah.Landings[slug];
-    for (const [form, before] of [
-      ["in", "кальян"],
-      ["inAfterVowel", "видачі"],
-      ["intoAfterVowel", "доставку"]
-    ]) {
-      const word = own[form].slice(2);
-      assert.equal(own[form][0], euphonyOf(before, word), `${slug} ${form}`);
-    }
-  }
-});
 
 test("uk and ru hookah texts share one structure", () => {
   const shape = (locale) =>

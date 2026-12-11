@@ -1,5 +1,6 @@
 import { Breadcrumb } from "@/componets/molecules/Breadcrumb";
 import { Head } from "@/componets/molecules/Head";
+import { CityMenu } from "@/componets/organisms/CityMenu";
 import { SectionFAQ } from "@/componets/organisms/SectionFAQ";
 import { SectionText } from "@/componets/organisms/SectionText";
 import { ProductsPage } from "@/componets/pages/ProductsPage";
@@ -7,7 +8,7 @@ import { GET_BRANDS_BY_TYPE_SLUG_QUERY } from "@/query/brand";
 import { GET_TYPES_BY_SLUG_QUERY } from "@/query/type";
 import { getTranslations } from "next-intl/server";
 
-import { listingCityTexts } from "@/lib/landingCityLinks";
+import { listingCityMenu } from "@/lib/landingCityLinks";
 import { listPageHeading, listPageText } from "@/lib/listPageText";
 import { listingFilterMissing } from "@/lib/listingFilter";
 import { getListingRobots } from "@/lib/listingRobots";
@@ -63,13 +64,13 @@ export default async function PodType({
     listingFilterMissing({ locale, page, type: params.type, searchParams })
   ]);
   const brands = data.brands.data;
-  const citySections = await listingCityTexts(locale, {
+  const cityMenu = await listingCityMenu(locale, {
     category: Category.POD,
     type: params.type
   });
   const sections = [
     ...(typeTextSections(entry) ?? []),
-    ...(citySections ?? [])
+    ...(cityMenu?.sections ?? [])
   ];
 
   return (
@@ -91,7 +92,11 @@ export default async function PodType({
         defaultPageFilter={encodeFilterPage(page)}
         filterMissing={filterMissing}
       />
-      <SectionText sections={sections} locale={locale} />
+      <SectionText sections={sections} locale={locale}>
+        {cityMenu && (
+          <CityMenu summary={cityMenu.summary} links={cityMenu.links} />
+        )}
+      </SectionText>
       <SectionFAQ
         nameTranslations={`Pod.Types.${params.type}`}
         title={typeFaqTitle(entry)}

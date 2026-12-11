@@ -1,10 +1,7 @@
 import {
-  CANDIDATE_LIMIT,
-  GET_LANDING_CANDIDATES_QUERY,
   GET_LANDING_FILL_QUERY,
   GET_LANDING_PICKS_QUERY,
-  GET_LANDING_SELECTION_QUERY,
-  landingCandidatesVariables
+  GET_LANDING_SELECTION_QUERY
 } from "@/query/landingSelection";
 
 import {
@@ -26,11 +23,9 @@ import {
   landingSelectionFilters
 } from "@/utils/catalog/catalogLandings";
 import {
-  type CandidateProduct,
   MIN_SELECTION_SIZE,
   type SelectionFilters,
-  orderSelection,
-  ruleSelection
+  orderSelection
 } from "@/utils/catalog/landingSelections";
 import { getLocale } from "@/utils/helpers";
 
@@ -38,10 +33,9 @@ const SELECTION_TIMEOUT = "Strapi landing selection timed out";
 
 interface SelectionResult {
   products: unknown[];
-  shafts: ReadonlySet<number>;
 }
 
-const EMPTY: SelectionResult = { products: [], shafts: new Set() };
+const EMPTY: SelectionResult = { products: [] };
 
 const lastSelections = new Map<string, SelectionResult>();
 
@@ -119,55 +113,7 @@ const listedSelection = async (
       filters.ids,
       data?.picked?.data?.filter(isRenderable),
       data?.fill?.data?.filter(isRenderable)
-    ),
-    shafts: new Set()
-  };
-};
-
-const ruledSelection = async (
-  locale: "uk" | "ru",
-  landing: CatalogLanding,
-  filters: SelectionFilters,
-  searchParams: ListSearchParams
-): Promise<SelectionResult> => {
-  let candidates: any;
-  try {
-    candidates = await timedRead(
-      {
-        query: GET_LANDING_CANDIDATES_QUERY,
-        variables: landingCandidatesVariables(filters.candidates)
-      },
-      searchParams
-    );
-  } catch (error) {
-    if (!isRejectedQuery(error)) throw error;
-    console.warn(
-      `Strapi rejected the candidates of ${landingPath(landing)} (${describeRejection(error)}); listing it as empty`
-    );
-    return EMPTY;
-  }
-  const primary = (candidates?.primary?.data ?? []) as CandidateProduct[];
-  const secondary = (candidates?.secondary?.data ?? []) as CandidateProduct[];
-  if (Math.max(primary.length, secondary.length) >= CANDIDATE_LIMIT) {
-    console.warn(
-      `The candidates of ${landingPath(landing)} reached the read limit of ${CANDIDATE_LIMIT}; the least liked are left out`
-    );
-  }
-  const groups = ruleSelection(
-    landing.selection!.rule!,
-    primary,
-    secondary.map(({ attributes }) => attributes.odId)
-  );
-  const ids = [...groups.assembled, ...groups.shafts];
-  if (!ids.length) return EMPTY;
-  return {
-    ...(await listedSelection(
-      locale,
-      landing,
-      landingSelectionFilters(landing, ids)!,
-      searchParams
-    )),
-    shafts: new Set(groups.shafts)
+    )
   };
 };
 
@@ -177,17 +123,11 @@ const loadSelection = async (
   searchParams: ListSearchParams
 ): Promise<SelectionResult> => {
   const filters = landingSelectionFilters(landing);
-  if (!filters || (!filters.picked && !filters.fill && !filters.candidates))
-    return EMPTY;
+  if (!filters || (!filters.picked && !filters.fill)) return EMPTY;
   const key = `${locale}/${landingPath(landing)}`;
   let result: SelectionResult;
   try {
-    result = await (filters.candidates ? ruledSelection : listedSelection)(
-      locale,
-      landing,
-      filters,
-      searchParams
-    );
+    result = await listedSelection(locale, landing, filters, searchParams);
   } catch (error) {
     const timedOut =
       error instanceof Error && error.message === SELECTION_TIMEOUT;
@@ -231,17 +171,3 @@ export const getLandingSelection = async (
   searchParams: ListSearchParams = {}
 ): Promise<unknown[]> =>
   (await selectionOf(locale, landing, searchParams)).products;
-
-export const getLandingSelectionGroups = async (
-  locale: "uk" | "ru",
-  landing: CatalogLanding,
-  searchParams: ListSearchParams = {}
-) => {
-  const { products, shafts } = await selectionOf(locale, landing, searchParams);
-  const isShaft = (product: unknown) =>
-    shafts.has((product as CandidateProduct).attributes.odId);
-  return {
-    assembled: products.filter((product) => !isShaft(product)),
-    shafts: products.filter(isShaft)
-  };
-};

@@ -17,7 +17,7 @@ const messages = Object.fromEntries(
 );
 
 const load = createLoader({});
-const { LANDING_SECTIONS, getCatalogLandingMessages, landingCities } = load(
+const { getCatalogLandingMessages, landingCities } = load(
   resolve(src, "utils/catalog/catalogLandings.ts")
 );
 const { parseFaqText } = load(resolve(src, "utils/faqText.ts"));
@@ -31,7 +31,7 @@ const SECTIONS = Object.keys(PAGES);
 const KYIV = { uk: /Київ|Києв/, ru: /Киев/ };
 const BUY = { uk: /купити/i, ru: /купить/i };
 const COURIER = { uk: /кур'єр/i, ru: /курьер/i };
-const BRANCH = { uk: /відділен/i, ru: /отделени/i };
+const CHECKOUT = { uk: /при оформленні/i, ru: /при оформлении/i };
 const NOVA_POSHTA = { uk: /Нов(а|ої|у|ою) пошт/, ru: /Нов(ая|ой|ую) почт/ };
 const BANNED = {
   uk: [
@@ -210,25 +210,23 @@ for (const locale of LOCALES) {
   });
 
   test(`Kyiv bong and coal delivery keeps to the store's terms and its courier list in ${locale}`, () => {
-    const courierInKyiv =
-      LANDING_SECTIONS.hookah.courierCities.includes("kyiv");
     for (const section of SECTIONS) {
       const entry = entryOf(locale, section);
       const delivery = entry.delivery.flatMap(({ paragraphs }) => paragraphs);
       const text = plain(delivery.join(" "));
       assert.match(text, NOVA_POSHTA[locale], section);
       assert.match(text, /1–2 дн/, section);
-      assert.match(text, /1–3 дн/, section);
+      assert.match(text, /наступного дня|следующ(ий|его) д(ень|ня)/, section);
       for (const number of new Set(text.match(/\d+/g)))
         assert.ok(["1", "2", "3"].includes(number), `${section}: ${number}`);
       const courier = sentencesOf([
         ...delivery,
         ...entry.faq.map(({ subtitle }) => subtitle)
       ]).filter((sentence) => COURIER[locale].test(sentence));
-      assert.equal(courier.length > 0, courierInKyiv, section);
+      assert.ok(courier.length > 0, section);
       assert.ok(
-        courier.some((sentence) => BRANCH[locale].test(sentence)),
-        `${section} must keep a branch in the order form`
+        courier.some((sentence) => CHECKOUT[locale].test(sentence)),
+        `${section} must offer the courier at checkout`
       );
       const all = plain(pageTexts(entry).join(" "));
       for (const pattern of BANNED[locale])

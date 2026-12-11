@@ -18,7 +18,7 @@ const messages = Object.fromEntries(
 const { LANDING_SECTIONS } = createLoader({})(
   resolve(src, "utils/catalog/catalogLandings.ts")
 );
-const CITY_SLUGS = [...LANDING_SECTIONS.hookah.indexable];
+const CITY_SLUGS = [...LANDING_SECTIONS.hookah.cities];
 
 const PAGE_CITIES = {
   uk: {
@@ -150,6 +150,18 @@ const isCityForm = (path) =>
 const sentencesOf = (text) => text.split(/(?<=[.!?])\s+/);
 const countCities = (locale, text) =>
   CITIES[locale].filter((city) => city.test(text)).length;
+// A city page may also name Kyiv, where every order ships from.
+const cityPageOf = (key) =>
+  key.split(".").find((part) => CITY_SLUGS.includes(part));
+const countOwnCities = (locale, key, text) => {
+  const city = cityPageOf(key);
+  return city && city !== "kyiv"
+    ? countCities(
+        locale,
+        text.replace(new RegExp(PAGE_CITIES[locale].kyiv, "g"), "")
+      )
+    : countCities(locale, text);
+};
 
 test("every city with its own pages has a name pattern", () => {
   for (const locale of LOCALES)
@@ -169,7 +181,7 @@ for (const locale of LOCALES) {
   test(`no ${locale} text outside the hub delivery sentences names more than one city`, () => {
     for (const [key, text] of texts) {
       if (!hubOf(key)) {
-        const named = countCities(locale, text);
+        const named = countOwnCities(locale, key, text);
         assert.ok(named <= MAX_ELSEWHERE, `${key} names ${named} cities`);
       }
     }

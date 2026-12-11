@@ -162,10 +162,6 @@ const strapi =
       ...(request.variables.fill ? { fill: { data: [] } } : {})
     });
     const answers = {
-      GetLandingCandidates: () => ({
-        primary: { data: [] },
-        secondary: { data: [] }
-      }),
       GetLandingPicks: selection,
       GetLandingFill: selection,
       GetLandingSelection: selection,
@@ -286,7 +282,7 @@ for (const locale of LOCALES) {
     );
   });
 
-  test(`a pod city page renders and is indexable while its selection shows products in ${locale}`, async (t) => {
+  test(`only the Kyiv pod city page is indexable, while its selection shows products, in ${locale}`, async (t) => {
     withBase(t);
     for (const city of CITIES) {
       const empty = loadLanding(0).catalogLandingRoute("pod", city);
@@ -297,7 +293,11 @@ for (const locale of LOCALES) {
       );
       const route = loadLanding(5, true).catalogLandingRoute("pod", city);
       const metadata = await route.generateMetadata(request(locale));
-      assert.equal(metadata.robots, undefined, city);
+      assert.deepEqual(
+        metadata.robots,
+        city === "kyiv" ? undefined : { index: false, follow: true },
+        city
+      );
       assert.equal(
         metadata.alternates.canonical,
         `${BASE}/${locale}/pod/pod-systemy/${city}`
@@ -335,13 +335,19 @@ test("the sitemap lists pod landings and pod city pages that show products", asy
   assert.ok(!urls.some((url) => url.includes("pod-systemy/lviv")));
 });
 
-test("the cartridge type page has no city block, since cartridges have no city pages", async () => {
+test("the cartridge type page has no city menu, since cartridges have no city pages", async () => {
   const links = createLoader({
     "next-intl/server": { getMessages: async ({ locale }) => messages[locale] }
   })(resolve(src, "lib/landingCityLinks.ts"));
   for (const locale of LOCALES) {
+    assert.ok(
+      await links.listingCityMenu(locale, {
+        category: "pod",
+        type: "pod-systemy"
+      })
+    );
     assert.equal(
-      await links.listingCityTexts(locale, {
+      await links.listingCityMenu(locale, {
         category: "pod",
         type: "kartrydzhi"
       }),

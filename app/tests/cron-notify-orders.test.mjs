@@ -175,6 +175,27 @@ test("an authorized call sends every unnotified order and answers without person
   assert.match(telegramBatches[0][0], /№ 3/);
 });
 
+test("a swept courier order is announced with its address and the query reads it", async () => {
+  const courier = order("5");
+  Object.assign(courier.attributes, {
+    department: null,
+    deliveryType: "courier",
+    street: "Khreshchatyk",
+    house: "22",
+    apartment: "5"
+  });
+  unnotifiedResponse = { data: { orders: { data: [courier] } } };
+  const response = await call(`Bearer ${SECRET}`);
+  assert.equal(response.status, 200);
+  for (const field of ["deliveryType", "street", "house", "apartment"]) {
+    assert.match(graphqlCalls[0].text, new RegExp(`\\b${field}\\b`));
+  }
+  assert.match(
+    telegramBatches[0][0],
+    /\*Адреса:\* Khreshchatyk, буд\. 22, кв\. 5/
+  );
+});
+
 test("nothing to send is a quiet success", async () => {
   const response = await call(`Bearer ${SECRET}`);
   assert.equal(response.status, 200);

@@ -32,7 +32,7 @@ const load = createLoader({
 });
 const lib = (path) => load(resolve(src, path));
 const { getBrandTexts } = lib("lib/brandTexts.ts");
-const { withLandingCityFaq, withLandingCitySections, listingCityTexts } = lib(
+const { withLandingCitySections, listingCityTexts } = lib(
   "lib/landingCityLinks.ts"
 );
 const { CATALOG_LANDINGS, getCatalogLandingMessages, landingPath } = lib(
@@ -40,7 +40,10 @@ const { CATALOG_LANDINGS, getCatalogLandingMessages, landingPath } = lib(
 );
 const { landingsOf } = lib("utils/catalog/bong.ts");
 const { isSubtypeOf, subtypeSlugs } = lib("utils/catalog/subtypes.ts");
-const { hasTypeBrandDescription } = lib("utils/catalog/listingType.ts");
+const { hasTypeBrandDescription, hasTypePriceTitle, typeTextSections } = lib(
+  "utils/catalog/listingType.ts"
+);
+const { fillSectionPrices } = lib("utils/catalog/textPrices.ts");
 const { isUnbranded } = lib("utils/catalog/unbranded.ts");
 const { INFO_PAGES } = lib("utils/seo/infoPages.ts");
 
@@ -55,6 +58,8 @@ const PRICES = {
   midLow: "1500",
   midHigh: "3000"
 };
+
+const PRICE_RANGE = { min: 500, max: 5000 };
 
 const titleCase = (slug) =>
   slug.replace(
@@ -101,9 +106,9 @@ async function pagesOf(locale) {
     });
   };
 
-  const categoryMeta = (namespace) => {
+  const categoryMeta = (namespace, entry = all[namespace]) => {
     const meta = t(`${namespace}.Metadata`);
-    const keys = all[namespace].Metadata;
+    const keys = entry.Metadata;
     return {
       titles: [meta("titleWithPrice", PRICES), meta("title")],
       descriptions: [
@@ -114,7 +119,7 @@ async function pagesOf(locale) {
     };
   };
 
-  const category = async (path, namespace, { sections, faq } = {}) => {
+  const category = async (path, namespace, { sections } = {}) => {
     const meta = categoryMeta(namespace);
     add(path, {
       titles: meta.titles,
@@ -124,7 +129,7 @@ async function pagesOf(locale) {
         ...meta.descriptions.slice(0, 1),
         ...meta.titles.slice(0, 1),
         ...sectionTexts(sections),
-        ...faqTexts(faq ?? all[namespace].Main.faq)
+        ...faqTexts(all[namespace].Main.faq)
       ]
     });
   };
@@ -139,12 +144,31 @@ async function pagesOf(locale) {
     ...faqTexts(faq)
   ];
 
-  const typePage = (path, entry, extraSections = []) =>
+  // `namespace` marks the type pages whose title and description carry a price.
+  const typePage = (path, entry, { extraSections, namespace } = {}) => {
+    const { titles, descriptions } =
+      namespace && hasTypePriceTitle(entry)
+        ? categoryMeta(namespace, entry)
+        : {
+            titles: [entry.Metadata.title],
+            descriptions: [entry.Metadata.description]
+          };
     add(path, {
-      titles: [entry.Metadata.title],
-      descriptions: [entry.Metadata.description],
-      texts: [...written(entry), ...sectionTexts(extraSections)]
+      titles,
+      descriptions,
+      texts: [
+        ...written({
+          ...entry,
+          Metadata: { title: titles[0], description: descriptions[0] },
+          sections: fillSectionPrices(
+            typeTextSections(entry) ?? [],
+            PRICE_RANGE
+          )
+        }),
+        ...sectionTexts(extraSections)
+      ]
     });
+  };
 
   add("", {
     titles: [all.Metadata.title],
@@ -154,23 +178,15 @@ async function pagesOf(locale) {
       all.Home.Main.title,
       all.Metadata.title,
       all.Metadata.description,
-      ...faqTexts(await withLandingCityFaq(locale, "hookah", all.Home.Main.faq))
+      ...faqTexts(all.Home.Main.faq)
     ]
   });
 
-  await category("hookah", "Hookah", {
-    sections: await withLandingCitySections(
-      locale,
-      "hookah",
-      all.Hookah.Main.sections
-    )
-  });
-  await category("tobacco", "Tobacco", {
-    faq: await withLandingCityFaq(locale, "swipe", all.Tobacco.Main.faq)
-  });
+  await category("hookah", "Hookah", { sections: all.Hookah.Main.sections });
+  await category("tobacco", "Tobacco", { sections: all.Tobacco.Main.sections });
   await category("coal", "Coal", { sections: all.Coal.Main.sections });
   await category("accessory", "Accessory");
-  await category("bong", "Bong");
+  await category("bong", "Bong", { sections: all.Bong.Main.sections });
   await category("pod", "Pod", {
     sections: await withLandingCitySections(
       locale,
@@ -211,7 +227,9 @@ async function pagesOf(locale) {
     typePage(`coal/${type}`, entry);
   }
   for (const [type, entry] of typesOf(all.Accessory.Types)) {
-    typePage(`accessory/${type}`, entry);
+    typePage(`accessory/${type}`, entry, {
+      namespace: `Accessory.Types.${type}`
+    });
     for (const subtype of subtypeSlugs(type)) {
       if (entry.Subtypes?.[subtype]) {
         typePage(`accessory/${type}/${subtype}`, entry.Subtypes[subtype]);
@@ -223,11 +241,10 @@ async function pagesOf(locale) {
     ["pod", all.Pod.Types]
   ]) {
     for (const [type, entry] of typesOf(types)) {
-      const citySections = await listingCityTexts(locale, {
-        category,
-        type
+      typePage(`${category}/${type}`, entry, {
+        extraSections: await listingCityTexts(locale, { category, type }),
+        namespace: category === "bong" ? `Bong.Types.${type}` : undefined
       });
-      typePage(`${category}/${type}`, entry, citySections);
     }
   }
   for (const [type] of typesOf(all.Bong.Types)) {
@@ -326,7 +343,10 @@ async function pagesOf(locale) {
     await brand(`tobacco/${slug}`, `Tobacco.Brands.${slug}`, name, {
       context: all.Breadcrumb.tobacco,
       fallbackDescription: t("Tobacco.Brands")("description", { name }),
-      extra: sectionTexts(citySections)
+      extra: [
+        ...sectionTexts(all.Tobacco.Brands[slug]?.sections),
+        ...sectionTexts(citySections)
+      ]
     });
   }
 

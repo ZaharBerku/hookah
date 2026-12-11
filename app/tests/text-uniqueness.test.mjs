@@ -213,6 +213,37 @@ test("every live brand page and written brand text is compared", () => {
   }
 });
 
+const bodyTexts = (node, path = [], body = false) => {
+  if (typeof node === "string") {
+    return body ? [{ key: path.join("."), text: node }] : [];
+  }
+  return Object.entries(node ?? {}).flatMap(([key, value]) =>
+    bodyTexts(
+      value,
+      [...path, key],
+      body || ["items", "paragraphs", "subtitle"].includes(key)
+    )
+  );
+};
+
+test("every written paragraph and answer is on a compared page", () => {
+  for (const locale of LOCALES) {
+    const compared = new Set(pages[locale].flatMap(({ texts }) => texts));
+    const unread = bodyTexts(messages[locale]).filter(
+      ({ key, text }) =>
+        // Every pod city writes its own answers, so the template's go unused.
+        !key.startsWith("Pod.CityPage.faq.") &&
+        !/\{\w/.test(text) &&
+        !compared.has(text.replace(/<\/?\w+>/g, ""))
+    );
+    assert.deepEqual(
+      unread.map(({ key }) => key),
+      [],
+      `${locale}: add these to support/page-texts.mjs`
+    );
+  }
+});
+
 test("copied text between two pages is reported", () => {
   const sentence =
     "one two three four five six seven eight nine ten eleven twelve.";

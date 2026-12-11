@@ -69,6 +69,18 @@ export const PRODUCT_CARD_FRAGMENT = gql`
             }
           }
         }
+        ... on ComponentProductsPod {
+          pod {
+            data {
+              attributes {
+                batteryMah
+                powerW
+                cartridgeMl
+                resistanceOhm
+              }
+            }
+          }
+        }
       }
     }
   }

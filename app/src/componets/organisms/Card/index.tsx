@@ -1,7 +1,9 @@
 "use client";
 
+import { useTranslations } from "next-intl";
 import { memo } from "react";
 
+import { hasCardPodLine, podCardLine } from "@/utils/catalog/podSpecs";
 import { getCardPackWeight } from "@/utils/catalog/tobaccoWeight";
 import { isInStock, saveScrollTarget } from "@/utils/helpers";
 import { imageAlt } from "@/utils/helpers/imageAlt";
@@ -36,6 +38,16 @@ export interface CardProps {
   inProductList?: boolean;
   imageSizes?: string;
 }
+
+const PodLine = ({ attributes }: { attributes: unknown }) => {
+  const units = useTranslations("Product.Units");
+  return podCardLine(attributes, {
+    mah: units("mah"),
+    w: units("w"),
+    ml: units("ml"),
+    ohm: units("ohm")
+  });
+};
 
 const Card = memo<CardProps>(
   ({
@@ -77,6 +89,11 @@ const Card = memo<CardProps>(
           name={name}
           discount={discount}
           weight={getCardPackWeight(attributes)}
+          line={
+            hasCardPodLine(attributes) ? (
+              <PodLine attributes={attributes} />
+            ) : undefined
+          }
         />
       </>
     );

@@ -87,14 +87,17 @@ for (const [route, params] of [
       const first = await metadataFor(route, locale, {}, params);
       const third = await metadataFor(route, locale, { page: "3" }, params);
 
+      const branded = first.title.endsWith(" | Hookah Store");
       assert.match(
         third.title,
-        new RegExp(` ${SUFFIX[locale]} \\| Hookah Store$`)
+        new RegExp(` ${SUFFIX[locale]}${branded ? " \\| Hookah Store" : ""}$`)
       );
-      const fullTitle = first.title.replace(
-        " | Hookah Store",
-        ` ${SUFFIX[locale]} | Hookah Store`
-      );
+      const fullTitle = branded
+        ? first.title.replace(
+            " | Hookah Store",
+            ` ${SUFFIX[locale]} | Hookah Store`
+          )
+        : `${first.title} ${SUFFIX[locale]}`;
       if (fullTitle.length <= 65) {
         assert.equal(third.title, fullTitle);
       } else {
@@ -273,6 +276,12 @@ test("bong hub, type and landing texts fit page 2–99", async () => {
     ];
     for (const [type, entry] of Object.entries(Bong.Types)) {
       texts.push([type, entry.Metadata.title, entry.Metadata.description]);
+      if (entry.Metadata.titleWithPrice)
+        texts.push([
+          `${type} with price`,
+          entry.Metadata.titleWithPrice.replace("{price}", "99999"),
+          entry.Metadata.descriptionWithPrice.replace("{price}", "99999")
+        ]);
       for (const [landing, node] of Object.entries(entry.Landings ?? {}))
         texts.push([
           `${type}/${landing}`,
@@ -280,7 +289,7 @@ test("bong hub, type and landing texts fit page 2–99", async () => {
           node.Metadata.description
         ]);
     }
-    assert.equal(texts.length, 2 + 7 + 10);
+    assert.equal(texts.length, 2 + 7 + 1 + 10);
     for (const [key, title, description] of texts) {
       for (let page = 2; page <= 99; page++) {
         const result = await listPageText(
@@ -300,6 +309,24 @@ test("bong hub, type and landing texts fit page 2–99", async () => {
         );
         assert.ok(result.title.includes(suffix), label);
         assert.ok(result.description.endsWith(suffix), label);
+      }
+    }
+  }
+});
+
+test("type pages priced by their own products keep the description within 160 characters", () => {
+  for (const locale of ["uk", "ru"]) {
+    for (const [category, types] of [
+      ["Accessory", messages[locale].Accessory.Types],
+      ["Bong", messages[locale].Bong.Types]
+    ]) {
+      for (const [type, { Metadata }] of Object.entries(types)) {
+        if (!Metadata.titleWithPrice) continue;
+        assert.ok(
+          Metadata.descriptionWithPrice.replace("{price}", "99999").length <=
+            160,
+          `${locale} ${category}.${type}`
+        );
       }
     }
   }

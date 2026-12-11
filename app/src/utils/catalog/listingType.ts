@@ -50,3 +50,21 @@ export function getLandingMessages(
 
 export const hasTypeBrandDescription = (entry: MessageObject) =>
   typeof messageObject(entry.Brands)?.description === "string";
+
+export const hasTypePriceTitle = (entry: MessageObject | undefined) => {
+  const metadata = messageObject(entry?.Metadata);
+  return (
+    typeof metadata?.titleWithPrice === "string" &&
+    typeof metadata?.descriptionWithPrice === "string"
+  );
+};
+
+export const typeFaqTitle = (entry: MessageObject | undefined) =>
+  typeof entry?.faqTitle === "string" ? entry.faqTitle : undefined;
+
+export type TypeTextSection = { title?: string; paragraphs: string[] };
+
+export const typeTextSections = (entry: MessageObject | undefined) =>
+  Array.isArray(entry?.sections) && entry.sections.length > 0
+    ? (entry.sections as TypeTextSection[])
+    : undefined;

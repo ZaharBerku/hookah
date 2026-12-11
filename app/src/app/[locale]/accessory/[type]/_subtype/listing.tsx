@@ -26,6 +26,7 @@ import { checkImageFormat, getLocale } from "@/utils/helpers";
 import { buildAlternates } from "@/utils/seo/alternates";
 import { getBreadcrumbProps } from "@/utils/seo/breadcrumbs";
 import { faqPageJsonLd } from "@/utils/seo/faqJsonLd";
+import { productItemListJsonLd } from "@/utils/seo/itemListJsonLd";
 import { SITE_NAME } from "@/utils/seo/openGraph";
 import { Category } from "@/utils/types";
 
@@ -80,6 +81,7 @@ export async function subtypeListingPage(
           { slug: subtype, name: current.name }
         ])}
       />
+      <Head structuredData={productItemListJsonLd(locale, initialList)} />
       <ProductsPage
         initialList={initialList}
         loading={false}

@@ -11,7 +11,6 @@ import { GET_ALL_BRANDS_QUERY } from "@/query/brand";
 import { getTranslations } from "next-intl/server";
 
 import { categoryMetadataText } from "@/lib/categoryPrice";
-import { withLandingCitySections } from "@/lib/landingCityLinks";
 import { listPageText } from "@/lib/listPageText";
 import {
   type ListSearchParams,
@@ -23,6 +22,7 @@ import { faqPlainText } from "@/utils/faqText";
 import { getLocale } from "@/utils/helpers";
 import { buildAlternates } from "@/utils/seo/alternates";
 import { getBreadcrumbProps } from "@/utils/seo/breadcrumbs";
+import { productItemListJsonLd } from "@/utils/seo/itemListJsonLd";
 import { SITE_NAME, SITE_OPEN_GRAPH_IMAGES } from "@/utils/seo/openGraph";
 import { Category } from "@/utils/types";
 
@@ -80,6 +80,7 @@ export default async function Hookah({
       <Breadcrumb
         {...await getBreadcrumbProps(getLocale(params), [{ slug: "hookah" }])}
       />
+      <Head structuredData={productItemListJsonLd(locale, initialList)} />
       <ProductsPage
         initialList={initialList}
         loading={loading}
@@ -89,11 +90,7 @@ export default async function Hookah({
       />
       <SectionArticles locale={locale} category={Category.HOOKAH} />
       <SectionText
-        sections={await withLandingCitySections(
-          locale,
-          "hookah",
-          tFAQ.raw("sections") as TextSection[]
-        )}
+        sections={tFAQ.raw("sections") as TextSection[]}
         locale={locale}
       />
       <SectionFAQ nameTranslations={"Hookah.Main"} params={params} />

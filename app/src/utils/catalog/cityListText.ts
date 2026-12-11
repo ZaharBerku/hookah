@@ -1,7 +1,5 @@
 export const CITY_FORMS = {
-  cities: "to",
-  citiesOf: "of",
-  citiesBuy: "in"
+  citiesOf: "of"
 } as const;
 
 export type CityLists = Record<keyof typeof CITY_FORMS, string>;

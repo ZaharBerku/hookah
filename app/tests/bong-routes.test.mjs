@@ -458,7 +458,13 @@ for (const locale of LOCALES) {
         `/${locale}/bong/bonhy/storm-hookah`
       ]
     );
-    assert.equal(find(tree, Head), undefined);
+    assert.deepEqual(
+      elements(tree)
+        .filter(({ type }) => type === Head)
+        .map(({ props }) => props.structuredData?.["@type"])
+        .filter((type) => type !== undefined && type !== "ItemList"),
+      []
+    );
     assert.equal(find(tree, SectionFAQ), undefined);
   });
 

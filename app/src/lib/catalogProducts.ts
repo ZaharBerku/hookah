@@ -8,7 +8,7 @@ import { type DocumentNode, print } from "graphql";
 
 import { cachedCatalog, fetchCatalogData } from "@/lib/server";
 import { withReadDeadline } from "@/lib/withTimeout";
-import { MERCHANT_FEED_TYPE_SLUGS } from "@/utils/seo/merchantFeed";
+import { MERCHANT_FEED_TYPE_SLUGS } from "@/utils/catalog/merchantFeedTypes";
 
 const MAX_PAGES = 100;
 const PAGE_TIMEOUT_MS = 10_000;

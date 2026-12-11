@@ -1,3 +1,4 @@
+import { MERCHANT_FEED_TYPES } from "@/utils/catalog/merchantFeedTypes";
 import { isUnbranded } from "@/utils/catalog/unbranded";
 import { calculeteAmountWithDiscount } from "@/utils/helpers/calculeteAmountWithDiscount";
 import { replaceS3WithCDN } from "@/utils/helpers/replaceS3WithCDN";
@@ -8,36 +9,8 @@ import { htmlToText } from "@/utils/seo/productDescription";
 import { getProductPath } from "@/utils/seo/productPath";
 import { parseOdId } from "@/utils/seo/productRoute";
 
-// Google Shopping bans tobacco and anything that directly facilitates smoking, so only
-// accessories that are not part of the smoking act itself are listed. A new accessory type
-// stays out of the feed until it is reviewed and added here.
-export const MERCHANT_FEED_TYPES: Readonly<
-  Record<string, { label: string; slugIncludes?: readonly string[] }>
-> = {
-  shhipczi: { label: "Щипці" },
-  "sumky-dlia-kalianu": { label: "Сумки" },
-  "shchitky-ta-ochyshchuvachi": { label: "Щітки та очищувачі" },
-  ushhilnyuvachi: { label: "Ущільнювачі" },
-  kolbi: { label: "Колби" },
-  shlangi: { label: "Шланги" },
-  mundshtuki: { label: "Мундштуки" },
-  "personalni-mundshtuki": { label: "Персональні мундштуки" },
-  "pidsvitky-dlia-kalianu": { label: "Підсвітки" },
-  tarilki: { label: "Тарілки" },
-  "koshyky-dlia-vuhillia": { label: "Кошики для вугілля" },
-  "shyla-dlia-kalianu": { label: "Шила" },
-  "kovpaky-dlia-kalianu": { label: "Ковпаки та сітки" },
-  "rozpaliuvachi-dlia-vuhillia": { label: "Розпалювачі" },
-  // Foil, tobacco packing kits, molasses catchers and shaft parts in this type are smoking supplies.
-  "inshi-aksesuary-dlia-kalianu": {
-    label: "Інші аксесуари",
-    slugIncludes: ["pruzhina", "trymach", "kylymok", "kilimok"]
-  }
-};
-
-export const MERCHANT_FEED_TYPE_SLUGS = Object.keys(MERCHANT_FEED_TYPES);
-
-const BANNED_WORDS = /тютюн|табак|нікотин|никотин|tobacco|nicotine/i;
+const BANNED_WORDS =
+  /тютюн|табак|табач|нікотин|никотин|tobac|tabak|nicotin|tiutiun|tyutyun/i;
 const MAX_DESCRIPTION_LENGTH = 5000;
 const MAX_ADDITIONAL_IMAGES = 10;
 
@@ -100,9 +73,10 @@ export const toMerchantFeedItem = (
   const [, type, brandSlug, compositeId] = path;
   const rule = MERCHANT_FEED_TYPES[type];
   if (!rule) return;
+  const slug = compositeId.replace(/^\d+-/, "");
   if (
-    rule.slugIncludes &&
-    !rule.slugIncludes.some((part) => compositeId.includes(part))
+    rule.slugPrefixes &&
+    !rule.slugPrefixes.some((prefix) => slug.startsWith(`${prefix}-`))
   ) {
     return;
   }
@@ -115,13 +89,18 @@ export const toMerchantFeedItem = (
 
   const markdown = markdownText(product);
   const plain = plainText(product);
-  if ([title, markdown, plain].some((value) => BANNED_WORDS.test(value))) {
+  if (
+    [title, markdown, plain, compositeId].some((value) =>
+      BANNED_WORDS.test(value)
+    )
+  ) {
     return;
   }
   const text = markdown || plain;
 
   const discount = Number(product.discount) || 0;
   const salePrice = calculeteAmountWithDiscount(price, discount);
+  if (!(salePrice > 0)) return;
   const brandName = product.brand?.data?.attributes?.name?.trim();
 
   return {

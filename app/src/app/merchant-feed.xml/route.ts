@@ -8,8 +8,9 @@ export const dynamic = "force-dynamic";
 export const maxDuration = 60;
 
 const READ_TIMEOUT_MS = 50_000;
-const CDN_MAX_AGE_SECONDS = 10_800;
-const CDN_STALE_SECONDS = 86_400;
+// A short stale window keeps a once-a-day fetch from getting a day-old copy.
+const CDN_MAX_AGE_SECONDS = 3600;
+const CDN_STALE_SECONDS = 600;
 
 export async function GET() {
   try {

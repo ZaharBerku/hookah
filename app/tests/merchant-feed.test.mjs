@@ -5,8 +5,10 @@ import { test } from "node:test";
 import { appRequire, createLoader, src } from "./support/load-tsx.mjs";
 
 const load = createLoader({});
+const { MERCHANT_FEED_TYPES } = load(
+  resolve(src, "utils/catalog/merchantFeedTypes.ts")
+);
 const {
-  MERCHANT_FEED_TYPES,
   buildMerchantFeedItems,
   escapeXml,
   renderMerchantFeed,
@@ -101,7 +103,7 @@ test("a discount keeps the old price and adds the sale price", () => {
 
 test("only the listed accessory types reach the feed", () => {
   for (const slug of Object.keys(MERCHANT_FEED_TYPES)) {
-    if (MERCHANT_FEED_TYPES[slug].slugIncludes) continue;
+    if (MERCHANT_FEED_TYPES[slug].slugPrefixes) continue;
     assert.ok(toMerchantFeedItem(ofType(slug)), slug);
   }
   for (const slug of [
@@ -145,7 +147,8 @@ test("other accessories are limited to springs, hose holders and mats", () => {
     "2316-filtr-shahti-hornet-molasses-catcher-v3-0-chervonij",
     "2329-difuzor-dlya-kalyanu-embery-mini-mono-2-0-bilij",
     "1289-kiltse-embery-dlia-fruktovoi-chashi",
-    "1285-probka-gramm-bowl-bung"
+    "1285-probka-gramm-bowl-bung",
+    "3000-folga-z-trymachem-pruzhina"
   ]) {
     assert.equal(toMerchantFeedItem(ofType(other, id)), undefined, id);
   }
@@ -157,7 +160,10 @@ test("tobacco and nicotine mentions keep a product out", () => {
     { descriptionMarkdown: "Підходить для будь-якого табака" },
     { descriptions: "Без nicotine" },
     { descriptionMarkdown: "", descriptions: "Нікотин" },
-    { name: "Tobacco bowl" }
+    { name: "Tobacco bowl" },
+    { descriptionMarkdown: "Табачна суміш" },
+    { descriptions: "nicotin-free" },
+    { compositeId: "1579-shhiptsi-dlia-tiutiunu" }
   ]) {
     assert.equal(toMerchantFeedItem(product(overrides)), undefined);
   }
@@ -201,6 +207,7 @@ test("unbranded products have no brand and at most ten extra images", () => {
 });
 
 test("products without an image, a price or an id are skipped", () => {
+  assert.equal(toMerchantFeedItem(product({ discount: 100 })), undefined);
   assert.equal(toMerchantFeedItem(product({ previewImage: null })), undefined);
   assert.equal(toMerchantFeedItem(product({ price: 0 })), undefined);
   assert.equal(

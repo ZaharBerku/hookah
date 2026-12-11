@@ -47,15 +47,14 @@ export const cityDeliveryOf = (
   };
 };
 
-type CityForms = { name: string; in: string; into: string };
+type CityForms = { name: string; of: string; in: string; into: string };
 
 type DeliveryTexts = {
   title: string;
   dayForms: [string, string, string];
   nextDay: string;
+  inDays: string;
   sent: string;
-  term: string;
-  courierTerm: string;
   branch: string;
   courier: string;
   points: string;
@@ -63,7 +62,13 @@ type DeliveryTexts = {
   note: string;
   sameCity: string;
   and: string;
+  // Noun forms for one, a few and many, keyed by the "many" form the texts write after a count.
+  countForms: Record<string, [string, string, string]>;
+  // After these words a count takes the genitive, which the "many" form already is.
+  genitiveAfter: string[];
   sections: Record<string, string>;
+  all: Record<string, string>;
+  selection: Record<string, string>;
   Cities: Record<string, CityForms>;
 };
 
@@ -84,7 +89,9 @@ const days = (texts: DeliveryTexts, count: number) =>
   `${count} ${texts.dayForms[pluralIndex(count)]}`;
 
 const term = (texts: DeliveryTexts, count: number) =>
-  count === 1 ? texts.nextDay : days(texts, count);
+  count === 1
+    ? texts.nextDay
+    : fill(texts.inDays, { days: days(texts, count) });
 
 const money = (value: number) => String(Math.round(value));
 
@@ -121,24 +128,21 @@ export const cityDeliveryBlock = (
   const facts = cityDeliveryOf(section, city);
   if (!texts || !forms || !facts) return;
   const values = { in: forms.in, into: forms.into };
-  const courierDays =
-    facts.days.courier === facts.days.branch
-      ? ""
-      : fill(texts.courierTerm, { days: term(texts, facts.days.courier) });
   return {
     title: fill(texts.title, values),
     items: [
       texts.sent,
-      fill(texts.term, { days: term(texts, facts.days.branch) }),
-      fill(texts.branch, { price: money(facts.price.branch) }),
+      fill(texts.branch, {
+        price: money(facts.price.branch),
+        term: term(texts, facts.days.branch)
+      }),
       fill(texts.courier, {
         price: money(facts.price.courier),
-        courierTerm: courierDays
+        term: term(texts, facts.days.courier)
       }),
       fill(texts.points, {
         ...values,
         branches: facts.branches,
-        cargo: facts.cargoBranches,
         postomats: facts.postomats
       }),
       ...(adultsOnly ? [texts.adults] : [])
@@ -182,6 +186,28 @@ const fillDeep = (node: unknown, values: Record<string, string>): unknown => {
   return node;
 };
 
+const agree = (text: string, texts: DeliveryTexts) =>
+  text.replace(
+    /(\p{L}+\s)?(\d+) (\p{L}+)/gu,
+    (match, before: string | undefined, count: string, noun: string) => {
+      const forms = texts.countForms?.[noun];
+      if (!forms) return match;
+      if (before && texts.genitiveAfter.includes(before.trim().toLowerCase()))
+        return match;
+      return `${before ?? ""}${count} ${forms[pluralIndex(Number(count))]}`;
+    }
+  );
+
+const agreeDeep = (node: unknown, texts: DeliveryTexts): unknown => {
+  if (typeof node === "string") return agree(node, texts);
+  if (Array.isArray(node)) return node.map((item) => agreeDeep(item, texts));
+  if (node && typeof node === "object")
+    return Object.fromEntries(
+      Object.entries(node).map(([key, value]) => [key, agreeDeep(value, texts)])
+    );
+  return node;
+};
+
 // City texts quote the recorded facts through {placeholders}, so a new recording updates them.
 export const withDeliveryFacts = <T>(
   messages: unknown,
@@ -192,7 +218,7 @@ export const withDeliveryFacts = <T>(
   const texts = deliveryTexts(messages);
   const facts = cityDeliveryOf(section, city);
   if (!texts || !facts) return entry;
-  return fillDeep(entry, {
+  const filled = fillDeep(entry, {
     days: days(texts, facts.days.branch),
     courierDays: days(texts, facts.days.courier),
     branchPrice: money(facts.price.branch),
@@ -203,5 +229,28 @@ export const withDeliveryFacts = <T>(
     postomats: String(facts.postomats),
     weight: decimal(facts.parcel.weight),
     cost: String(facts.parcel.cost)
-  }) as T;
+  });
+  return agreeDeep(filled, texts) as T;
+};
+
+// The neutral heading line over a city's selection and the label of the link to the whole section.
+export const citySelectionTexts = (
+  messages: unknown,
+  section: string,
+  city: string
+) => {
+  const texts = deliveryTexts(messages);
+  const forms = texts?.Cities?.[city];
+  const facts = cityDeliveryOf(section, city);
+  const note = texts?.selection?.[section];
+  const all = texts?.all?.[section];
+  if (!texts || !forms || !facts || !note || !all) return;
+  return {
+    subtitle: fill(note, {
+      of: forms.of,
+      into: forms.into,
+      term: term(texts, facts.days.branch)
+    }),
+    all
+  };
 };

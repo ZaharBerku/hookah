@@ -119,15 +119,19 @@ const formatDate = (date) =>
     .map((part) => String(part).padStart(2, "0"))
     .join(".");
 
-// Terms are measured from the next Monday so that a weekend never stretches them.
-const nextMonday = (from) => {
-  const date = new Date(from);
-  date.setHours(12, 0, 0, 0);
-  date.setDate(date.getDate() + ((8 - date.getDay()) % 7 || 7));
-  return date;
+// Terms are the longest over next week's weekdays, so a weekend never stretches them.
+const nextWeekdays = (from) => {
+  const monday = new Date(from);
+  monday.setHours(12, 0, 0, 0);
+  monday.setDate(monday.getDate() + ((8 - monday.getDay()) % 7 || 7));
+  return [0, 1, 2, 3, 4].map((offset) => {
+    const date = new Date(monday);
+    date.setDate(monday.getDate() + offset);
+    return date;
+  });
 };
 
-const deliveryDays = async (sender, recipient, serviceType, sendDate) => {
+const daysFor = async (sender, recipient, serviceType, sendDate) => {
   const { data } = await call("InternetDocument", "getDocumentDeliveryDate", {
     CitySender: sender,
     CityRecipient: recipient,
@@ -137,6 +141,16 @@ const deliveryDays = async (sender, recipient, serviceType, sendDate) => {
   const delivered = new Date(data[0].DeliveryDate.date.slice(0, 10));
   const sent = new Date(sendDate.toISOString().slice(0, 10));
   return Math.round((delivered - sent) / 86_400_000);
+};
+
+const deliveryDays = async (sender, recipient, serviceType, sendDates) => {
+  let longest = 0;
+  for (const date of sendDates)
+    longest = Math.max(
+      longest,
+      await daysFor(sender, recipient, serviceType, date)
+    );
+  return longest;
 };
 
 const price = async (sender, recipient, serviceType, { weight, cost }) => {
@@ -153,7 +167,7 @@ const price = async (sender, recipient, serviceType, { weight, cost }) => {
 };
 
 const recordedAt = new Date();
-const sendDate = nextMonday(recordedAt);
+const sendDates = nextWeekdays(recordedAt);
 const senderRef = await cityRef(SENDER);
 const cities = {};
 for (const city of CITIES) {
@@ -172,9 +186,9 @@ for (const city of CITIES) {
         senderRef,
         ref,
         "WarehouseWarehouse",
-        sendDate
+        sendDates
       ),
-      courier: await deliveryDays(senderRef, ref, "WarehouseDoors", sendDate)
+      courier: await deliveryDays(senderRef, ref, "WarehouseDoors", sendDates)
     },
     prices,
     ...countWarehouses(await warehouses(ref))

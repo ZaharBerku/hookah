@@ -4,6 +4,12 @@ import {
   type ListFilters,
   buildListFilters
 } from "./filters";
+import {
+  LANDING_SELECTIONS,
+  type LandingSelection,
+  selectionCountFilters,
+  selectionFilters
+} from "./landingSelections";
 import { POD_CITIES, POD_LANDINGS } from "./pod";
 
 export const CITY_SLUGS = [
@@ -51,6 +57,8 @@ export interface LandingSection {
   cityLinks?: string;
   // Sold only to buyers from 18; city pages say so in their delivery block.
   adultsOnly?: boolean;
+  // A city listed here shows its own selection instead of the section listing.
+  selections?: Partial<Record<CitySlug, LandingSelection>>;
   // Add a city only together with its texts in both locales and its recorded delivery data.
   cities: readonly CitySlug[];
   // Cities left out render noindex and drop out of the sitemap and city links; omitted means all.
@@ -78,6 +86,7 @@ export const LANDING_SECTIONS = {
     path: "hookah",
     category: Category.HOOKAH,
     namespace: "Hookah.Landings",
+    selections: LANDING_SELECTIONS.hookah,
     cities: CITY_SLUGS,
     indexable: INDEXABLE_CITIES,
     extra: [
@@ -117,6 +126,7 @@ export const LANDING_SECTIONS = {
     namespace: "CityLandings.swipe.Cities",
     crumbName: "CityLandings.swipe.crumb",
     cityLinks: "CityLandings.swipe.Links",
+    selections: LANDING_SELECTIONS.swipe,
     adultsOnly: true,
     cities: CITY_SLUGS,
     indexable: INDEXABLE_CITIES
@@ -142,6 +152,7 @@ export const LANDING_SECTIONS = {
     type: "pod-systemy",
     namespace: "Pod.Types.pod-systemy.Landings",
     cityLinks: "CityLandings.pod.Links",
+    selections: LANDING_SELECTIONS.pod,
     adultsOnly: true,
     cities: POD_CITIES,
     indexable: INDEXABLE_CITIES,
@@ -164,11 +175,12 @@ export interface CatalogLanding {
   slug: string;
   city: boolean;
   filter: LandingFilter | null;
+  selection: LandingSelection | null;
   indexable: boolean;
 }
 
 const sectionLandings = (section: LandingSectionKey): CatalogLanding[] => {
-  const { cities, indexable, extra }: LandingSection =
+  const { cities, indexable, extra, selections }: LandingSection =
     LANDING_SECTIONS[section];
   return [
     ...(extra ?? []).map(({ slug, filter }) => ({
@@ -176,6 +188,7 @@ const sectionLandings = (section: LandingSectionKey): CatalogLanding[] => {
       slug,
       city: false,
       filter,
+      selection: null,
       indexable: true
     })),
     ...cities.map((slug) => ({
@@ -183,6 +196,7 @@ const sectionLandings = (section: LandingSectionKey): CatalogLanding[] => {
       slug,
       city: true,
       filter: null,
+      selection: selections?.[slug] ?? null,
       indexable: indexable?.includes(slug) ?? true
     }))
   ];
@@ -264,6 +278,19 @@ export const landingListFilters = (
     urlFilters,
     landing: filter
   });
+};
+
+export const landingSelectionFilters = (landing: CatalogLanding) =>
+  landing.selection
+    ? selectionFilters(landing.selection, landingListFilters(landing))
+    : null;
+
+// What a landing can show: its selection, or its whole listing.
+export const landingCountFilters = (landing: CatalogLanding): ListFilters => {
+  const selection = landingSelectionFilters(landing);
+  return selection
+    ? selectionCountFilters(selection)
+    : landingListFilters(landing);
 };
 
 type MessageObject = Record<string, unknown>;

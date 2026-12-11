@@ -32,8 +32,13 @@ const {
   landingPath,
   sameCityLandings
 } = load(resolve(src, "utils/catalog/catalogLandings.ts"));
-const { cityDeliveryBlock, cityDeliveryOf, sameCityText, withDeliveryFacts } =
-  load(resolve(src, "utils/catalog/cityDelivery.ts"));
+const {
+  cityDeliveryBlock,
+  cityDeliveryOf,
+  citySelectionTexts,
+  sameCityText,
+  withDeliveryFacts
+} = load(resolve(src, "utils/catalog/cityDelivery.ts"));
 const { parseFaqText } = load(resolve(src, "utils/faqText.ts"));
 
 const CITY_PAGES = CATALOG_LANDINGS.filter(({ city }) => city);
@@ -134,16 +139,42 @@ const pageOf = (locale, landing) => {
   const block = cityDeliveryBlock(m, section, slug, {
     adultsOnly: LANDING_SECTIONS[section].adultsOnly
   });
-  return { key: `${section}/${slug}`, landing, entry, block };
+  const sameCity = sameCityText(
+    m,
+    slug,
+    sameCityLandings(landing).map((other) => ({
+      section: other.section,
+      href: `/${locale}/${landingPath(other)}`
+    }))
+  );
+  const selection = landing.selection
+    ? citySelectionTexts(m, section, slug)
+    : undefined;
+  return {
+    key: `${section}/${slug}`,
+    landing,
+    entry,
+    block,
+    sameCity,
+    selection
+  };
 };
 
-const ownTexts = ({ entry, block }) => [
+// Everything a city page writes besides its product cards.
+const ownTexts = ({ entry, block, sameCity, selection }) => [
   entry.title,
   withoutSiteName(entry.Metadata.title),
   entry.Metadata.description,
+  ...(selection ? [selection.subtitle, selection.all] : []),
+  ...(entry.delivery ?? []).flatMap(({ title, paragraphs }) => [
+    title,
+    ...paragraphs
+  ]),
   ...entry.sections.flatMap(({ title, paragraphs }) => [title, ...paragraphs]),
+  ...(entry.faqTitle ? [entry.faqTitle] : []),
   ...entry.faq.flatMap(({ title, subtitle }) => [title, subtitle]),
-  ...(block ? [block.title, ...block.items, block.note] : [])
+  ...(block ? [block.title, ...block.items, block.note] : []),
+  ...(sameCity ? [sameCity] : [])
 ];
 
 const sectionTexts = ({ entry }) =>
@@ -237,15 +268,14 @@ test("the delivery block states the recorded term, prices, branch counts and dat
   const facts = recorded.cities;
   const kyiv = cityDeliveryBlock(messages.uk, "hookah", "kyiv");
   assert.deepEqual(kyiv, {
-    title: "Доставка в Київ",
+    title: "Доставка по Києву",
     items: [
       messages.uk.CityDelivery.sent,
-      "Термін Нової пошти: наступного дня.",
-      `До відділення: орієнтовно ${facts.kyiv.prices.hookah.branch} грн.`,
-      `Кур'єром Нової пошти: орієнтовно ${facts.kyiv.prices.hookah.courier} грн, оберіть при оформленні.`,
-      `Відділень Нової пошти в Києві: ${facts.kyiv.branches}, з них вантажних ${facts.kyiv.cargoBranches}. Поштоматів: ${facts.kyiv.postomats}.`
+      `До відділення: орієнтовно ${facts.kyiv.prices.hookah.branch} грн, наступного дня після відправлення.`,
+      `Кур'єром Нової пошти: орієнтовно ${facts.kyiv.prices.hookah.courier} грн, наступного дня після відправлення, оберіть при оформленні.`,
+      `Відділень Нової пошти в Києві: ${facts.kyiv.branches}. Поштоматів: ${facts.kyiv.postomats}.`
     ],
-    note: `Тариф Нової пошти на ${recorded.recordedAt.split("-").reverse().join(".")} для посилки 3 кг, оголошена вартість 2000 грн; оплачує отримувач. [Умови доставки й оплати](/uk/delivery-payment).`
+    note: `Тариф Нової пошти на ${recorded.recordedAt.split("-").reverse().join(".")} для посилки 3 кг (2000 грн) у будній день; оплачує отримувач. [Умови доставки й оплати](/uk/delivery-payment).`
   });
   assert.deepEqual(facts.kyiv.days, { branch: 1, courier: 1 });
 
@@ -253,23 +283,37 @@ test("the delivery block states the recorded term, prices, branch counts and dat
     adultsOnly: true
   });
   assert.equal(pod.title, "Доставка в Харьков");
-  assert.equal(pod.items[1], "Срок Новой почты: на следующий день.");
   assert.equal(
-    pod.items[2],
-    `В отделение: ориентировочно ${Math.round(facts.kharkiv.prices.pod.branch)} грн.`
+    pod.items[1],
+    `В отделение: ориентировочно ${Math.round(facts.kharkiv.prices.pod.branch)} грн, на следующий день после отправки.`
   );
   assert.equal(pod.items.at(-1), messages.ru.CityDelivery.adults);
-  assert.match(pod.note, /посылки 0,3 кг, объявленная стоимость 700 грн/);
+  assert.match(pod.note, /посылки 0,3 кг \(700 грн\)/);
 
   assert.equal(facts.dnipro.days.courier, 2);
   const dnipro = cityDeliveryBlock(messages.uk, "swipe", "dnipro");
   assert.equal(
-    dnipro.items[3],
-    `Кур'єром Нової пошти: орієнтовно ${facts.dnipro.prices.swipe.courier} грн, 2 дні, оберіть при оформленні.`
+    dnipro.items[2],
+    `Кур'єром Нової пошти: орієнтовно ${facts.dnipro.prices.swipe.courier} грн, через 2 дні після відправлення, оберіть при оформленні.`
   );
   assert.ok(!dnipro.items.includes(messages.uk.CityDelivery.adults));
   assert.equal(cityDeliveryBlock(messages.uk, "hookah", "london"), undefined);
   assert.equal(cityDeliveryBlock({}, "hookah", "kyiv"), undefined);
+});
+
+test("counts after a number agree with it, except after a preposition that takes the genitive", () => {
+  const facts = recorded.cities.kyiv;
+  const filled = withDeliveryFacts(
+    messages.uk,
+    ["У місті {branches} відділень", "в одному з {branches} відділень"],
+    "hookah",
+    "kyiv"
+  );
+  assert.equal(facts.branches % 10 >= 2 && facts.branches % 10 <= 4, true);
+  assert.deepEqual(filled, [
+    `У місті ${facts.branches} відділення`,
+    `в одному з ${facts.branches} відділень`
+  ]);
 });
 
 test("city texts quote recorded facts through placeholders that always resolve", () => {
@@ -592,4 +636,87 @@ test("Ukrainian city texts put в or у before a city as the sounds around it as
     }
   }
   assert.ok(checked >= 100, `${checked}`);
+});
+
+const catalog = JSON.parse(
+  readFileSync(
+    new URL("./fixtures/city-selection-catalog.json", import.meta.url),
+    "utf8"
+  )
+);
+const PRODUCT_LIMIT = 0.5;
+const setJaccard = (first, second) => {
+  const shared = [...first].filter((item) => second.has(item)).length;
+  return shared / (first.size + second.size - shared);
+};
+// What the section's own pages show, from the recorded catalog: its first page, each brand and each price landing.
+const comparedListings = (section) => {
+  const products = catalog.sections[section];
+  const ids = (list) => new Set(list.map(({ odId }) => odId));
+  const brands = [...new Set(products.map(({ brand }) => brand))].map(
+    (brand) => [
+      `brand ${brand}`,
+      ids(products.filter((product) => product.brand === brand))
+    ]
+  );
+  const prices = { hookah: [1500, 3000], swipe: [], pod: [500] }[section].map(
+    (max) => [`up to ${max}`, ids(products.filter(({ price }) => price <= max))]
+  );
+  return [
+    ["parent first page", ids(products.slice(0, 24))],
+    ...brands,
+    ...prices
+  ];
+};
+const SELECTIONS = CITY_PAGES.filter(({ selection }) => selection);
+
+test("every indexable city page of hookah, Swipe and pod has a selection and only they do", () => {
+  for (const landing of CITY_PAGES.filter(({ section }) =>
+    TEXT_SECTIONS.includes(section)
+  ))
+    assert.equal(
+      Boolean(landing.selection),
+      landing.indexable,
+      `${landing.section}/${landing.slug}`
+    );
+});
+
+test("selections list in-stock products of their own section, each once", () => {
+  for (const { section, slug, selection } of SELECTIONS) {
+    const known = new Map(
+      catalog.sections[section].map((product) => [product.odId, product])
+    );
+    const ids = selection.products.map(({ id }) => id);
+    assert.equal(new Set(ids).size, ids.length, `${section}/${slug}`);
+    assert.ok(ids.length >= 10, `${section}/${slug}: ${ids.length}`);
+    for (const id of ids) {
+      assert.ok(known.has(id), `${section}/${slug}: ${id} is not in stock`);
+      assert.ok(known.get(id).units >= 2, `${section}/${slug}: ${id} is thin`);
+    }
+  }
+});
+
+test(`city selections share at most ${PRODUCT_LIMIT} of their products with each other, the section's first page, a brand or a price landing`, () => {
+  for (const section of TEXT_SECTIONS) {
+    const own = SELECTIONS.filter((landing) => landing.section === section).map(
+      ({ slug, selection }) => ({
+        slug,
+        ids: new Set(selection.products.map(({ id }) => id)),
+        order: selection.products.map(({ id }) => id).join(",")
+      })
+    );
+    for (const [first, second] of pairs(own)) {
+      assert.ok(
+        setJaccard(first.ids, second.ids) <= PRODUCT_LIMIT,
+        `${section}: ${first.slug} / ${second.slug}`
+      );
+      assert.notEqual(first.order, second.order);
+    }
+    for (const page of own)
+      for (const [name, ids] of comparedListings(section))
+        assert.ok(
+          setJaccard(page.ids, ids) <= PRODUCT_LIMIT,
+          `${section}/${page.slug} / ${name}: ${setJaccard(page.ids, ids).toFixed(2)}`
+        );
+  }
 });

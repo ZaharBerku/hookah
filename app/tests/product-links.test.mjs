@@ -126,7 +126,5 @@ test("only stocked weights have a link and it does not prefetch", () => {
       ]
     })
   );
-  assert.deepEqual(links, [
-    { href: "/tobacco/molfar/7-a", prefetch: false }
-  ]);
+  assert.deepEqual(links, [{ href: "/tobacco/molfar/7-a", prefetch: false }]);
 });

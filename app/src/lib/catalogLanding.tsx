@@ -1,6 +1,7 @@
 import { Breadcrumb } from "@/componets/molecules/Breadcrumb";
 import { Head } from "@/componets/molecules/Head";
 import { CityDelivery } from "@/componets/organisms/CityDelivery";
+import { LandingSelection } from "@/componets/organisms/LandingSelection";
 import { SectionFAQ } from "@/componets/organisms/SectionFAQ";
 import {
   SectionText,
@@ -11,6 +12,7 @@ import { ProductsPage } from "@/componets/pages/ProductsPage";
 import { getMessages } from "next-intl/server";
 import { notFound } from "next/navigation";
 
+import { getLandingSelection } from "@/lib/landingSelection";
 import { listPageHeading, listPageText } from "@/lib/listPageText";
 import { listingFilterMissing } from "@/lib/listingFilter";
 import { getListingRobots } from "@/lib/listingRobots";
@@ -33,6 +35,7 @@ import {
 import { NO_PROMO_CATEGORIES } from "@/utils/catalog/categories";
 import {
   cityDeliveryBlock,
+  citySelectionTexts,
   sameCityText,
   withDeliveryFacts
 } from "@/utils/catalog/cityDelivery";
@@ -139,6 +142,26 @@ async function listingContent(
   ];
 }
 
+async function selectionContent(
+  locale: "uk" | "ru",
+  { landing, entry, section, messages }: Landing,
+  searchParams: ListSearchParams
+) {
+  const products = await getLandingSelection(locale, landing, searchParams);
+  const texts = citySelectionTexts(messages, landing.section, landing.slug);
+  return (
+    <LandingSelection
+      label={entry.title}
+      subtitle={texts?.subtitle}
+      products={products}
+      all={{
+        href: `/${locale}/${section.path}`,
+        label: texts?.all ?? entry.name
+      }}
+    />
+  );
+}
+
 type Landing = Awaited<ReturnType<typeof requireLanding>>;
 
 const cityDelivery = (
@@ -192,7 +215,9 @@ export async function catalogLandingPage(
           { slug, name: entry.name }
         ])}
       />
-      {await listingContent(locale, found, searchParams)}
+      {landing.selection
+        ? await selectionContent(locale, found, searchParams)
+        : await listingContent(locale, found, searchParams)}
       {landing.city ? cityDelivery(locale, found) : null}
       <SectionText sections={entry.sections ?? []} locale={locale} />
       <SectionFAQ
@@ -205,6 +230,16 @@ export async function catalogLandingPage(
   );
 }
 
+// A selection is one page; with nothing in stock it stays out of the index.
+const selectionRobots = async (
+  locale: "uk" | "ru",
+  landing: Landing["landing"],
+  searchParams: ListSearchParams
+) =>
+  (await getLandingSelection(locale, landing, searchParams)).length
+    ? undefined
+    : { index: false, follow: true };
+
 export async function catalogLandingMetadata(
   sectionKey: LandingSectionKey,
   slug: string,
@@ -216,29 +251,32 @@ export async function catalogLandingMetadata(
     sectionKey,
     slug
   );
-  const { title, description } = await listPageText(
-    locale,
-    searchParams,
-    entry.Metadata
-  );
+  const { title, description } = landing.selection
+    ? entry.Metadata
+    : await listPageText(locale, searchParams, entry.Metadata);
   const path = landingPath(landing);
   // A city page indexes its first page only; later pages repeat the section listing.
-  const robots =
-    landing.indexable && !(landing.city && canonicalListPage(searchParams) > 1)
-      ? await getListingRobots({
-          locale,
-          searchParams,
-          category: section.category,
-          type: section.type,
-          brandSlug: section.brandSlug,
-          landing: landing.filter
-        })
-      : { index: false, follow: true };
+  const robots = !landing.indexable
+    ? { index: false, follow: true }
+    : landing.selection
+      ? await selectionRobots(locale, landing, searchParams)
+      : !(landing.city && canonicalListPage(searchParams) > 1)
+        ? await getListingRobots({
+            locale,
+            searchParams,
+            category: section.category,
+            type: section.type,
+            brandSlug: section.brandSlug,
+            landing: landing.filter
+          })
+        : { index: false, follow: true };
   return {
     title,
     description,
     robots,
-    alternates: buildAlternates(locale, path, canonicalListPage(searchParams)),
+    alternates: landing.selection
+      ? buildAlternates(locale, path)
+      : buildAlternates(locale, path, canonicalListPage(searchParams)),
     openGraph: {
       title,
       description,

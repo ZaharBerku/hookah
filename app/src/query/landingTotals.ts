@@ -3,7 +3,7 @@ import type { DocumentNode } from "graphql";
 import {
   CATALOG_LANDINGS,
   LANDING_SECTIONS,
-  landingListFilters
+  landingCountFilters
 } from "@/utils/catalog/catalogLandings";
 import { Category } from "@/utils/types/enum";
 
@@ -43,7 +43,7 @@ export const landingTotalsVariables = (
     CATALOG_LANDINGS.flatMap((landing, index) =>
       options?.group && isPodLanding(landing) !== (options.group === "pod")
         ? []
-        : [[`l${index}`, landingListFilters(landing)]]
+        : [[`l${index}`, landingCountFilters(landing)]]
     )
   )
 });

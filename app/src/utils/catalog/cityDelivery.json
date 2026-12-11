@@ -54,7 +54,7 @@
       },
       "branches": 432,
       "cargoBranches": 40,
-      "postomats": 3190
+      "postomats": 3191
     },
     "kharkiv": {
       "ref": "db5c88e0-391c-11dd-90d9-001a92567626",
@@ -187,8 +187,8 @@
     "zaporizhzhia": {
       "ref": "db5c88c6-391c-11dd-90d9-001a92567626",
       "days": {
-        "branch": 1,
-        "courier": 1
+        "branch": 2,
+        "courier": 2
       },
       "prices": {
         "hookah": {

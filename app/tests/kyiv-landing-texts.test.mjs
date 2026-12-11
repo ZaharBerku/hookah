@@ -216,7 +216,7 @@ for (const locale of LOCALES) {
       const text = plain(delivery.join(" "));
       assert.match(text, NOVA_POSHTA[locale], section);
       assert.match(text, /1–2 дн/, section);
-      assert.match(text, /1–3 дн/, section);
+      assert.match(text, /наступного дня|следующ(ий|его) д(ень|ня)/, section);
       for (const number of new Set(text.match(/\d+/g)))
         assert.ok(["1", "2", "3"].includes(number), `${section}: ${number}`);
       const courier = sentencesOf([

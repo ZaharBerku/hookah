@@ -11,6 +11,7 @@ import { ProductsPage } from "@/componets/pages/ProductsPage";
 import { getMessages } from "next-intl/server";
 import { notFound } from "next/navigation";
 
+import { withLandingCitySections } from "@/lib/landingCityLinks";
 import {
   getLandingSelection,
   getLandingSelectionGroups
@@ -243,6 +244,14 @@ export async function catalogLandingPage(
     ? await getLandingSelectionGroups(locale, landing, searchParams)
     : undefined;
   const prices = groups ? pricesSection(entry.prices, groups) : undefined;
+  const sections = landing.city
+    ? await withLandingCitySections(
+        locale,
+        sectionKey,
+        entry.sections ?? [],
+        slug
+      )
+    : entry.sections ?? [];
 
   return (
     <>
@@ -260,7 +269,7 @@ export async function catalogLandingPage(
         sections={[
           ...(entry.delivery ?? []),
           ...(prices ? [prices] : []),
-          ...(entry.sections ?? [])
+          ...sections
         ]}
         locale={locale}
       />

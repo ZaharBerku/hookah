@@ -31,7 +31,7 @@ export const CITY_SLUGS = [
 export type CitySlug = (typeof CITY_SLUGS)[number];
 
 // Bump with every edit of city texts or selections: no city sitemap entry is older.
-export const CITY_PAGES_EDITED_AT = new Date("2026-12-11T13:45:00.000Z");
+export const CITY_PAGES_EDITED_AT = new Date("2026-12-11T14:40:00.000Z");
 
 export interface LandingSection {
   path: string;
@@ -102,6 +102,18 @@ const EXCLUDED_HOOKAH_BRANDS = [
   "sunpipe"
 ];
 
+// Cities where Nova Poshta also delivers by courier, as the store's delivery texts state.
+const COURIER_CITIES = [
+  "kyiv",
+  "lviv",
+  "kharkiv",
+  "odesa",
+  "dnipro",
+  "zaporizhzhia",
+  "vinnytsia",
+  "poltava"
+] as const satisfies readonly CitySlug[];
+
 export const LANDING_SECTIONS = {
   hookah: {
     path: "hookah",
@@ -115,16 +127,7 @@ export const LANDING_SECTIONS = {
     cities: CITY_SLUGS,
     indexable: CITY_SLUGS,
     cityTemplate: "Hookah.CityPage",
-    courierCities: [
-      "kyiv",
-      "lviv",
-      "kharkiv",
-      "odesa",
-      "dnipro",
-      "zaporizhzhia",
-      "vinnytsia",
-      "poltava"
-    ],
+    courierCities: COURIER_CITIES,
     sisterSection: "swipe",
     extra: [
       { slug: "kalyany-do-1500-hrn", filter: priceFilter(1500) },
@@ -188,9 +191,15 @@ export const LANDING_SECTIONS = {
     type: "pod-systemy",
     namespace: "Pod.Types.pod-systemy.Landings",
     cityLinks: "CityLandings.pod.Links",
+    allProducts: "CityLandings.pod.all",
+    selections: LANDING_SELECTIONS.pod,
     cities: POD_CITIES,
-    indexable: [],
+    indexable: POD_CITIES,
     cityTemplate: "Pod.CityPage",
+    courierCities: POD_CITIES.filter((city) =>
+      (COURIER_CITIES as readonly CitySlug[]).includes(city)
+    ),
+    sisterSection: "hookah",
     extra: POD_LANDINGS["pod-systemy"]
   },
   cartridge: {
@@ -386,6 +395,14 @@ interface CityTemplate {
   faqTitle: string;
   faq: unknown[];
   courierFaq: unknown;
+  links?: { title: string; paragraphs: string[]; sister?: string };
+}
+
+// A city entry may replace the template's metadata and FAQ and add sections of its own.
+interface CityOwnTexts {
+  Metadata?: CityTemplate["Metadata"];
+  sections?: unknown[];
+  faq?: unknown[];
 }
 
 const cityTemplateEntry = (
@@ -412,10 +429,16 @@ const cityTemplateEntry = (
     )
   );
   const forms = { ...cityForms, slug: landing.slug };
-  const { delivery, prices, courierFaq, faq, ...texts } = fillForms(
+  const { delivery, prices, courierFaq, faq, links, ...texts } = fillForms(
     template,
     forms
   ) as CityTemplate;
+  const own = fillForms(
+    Object.fromEntries(
+      Object.entries(city).filter(([, value]) => typeof value !== "string")
+    ),
+    forms
+  ) as CityOwnTexts;
   const courier = Boolean(
     section.courierCities?.includes(landing.slug as CitySlug)
   );
@@ -428,6 +451,7 @@ const cityTemplateEntry = (
   return {
     ...cityForms,
     ...texts,
+    ...(own.Metadata ? { Metadata: own.Metadata } : {}),
     delivery: [
       {
         title: delivery.title,
@@ -437,9 +461,24 @@ const cityTemplateEntry = (
           : delivery.items
       }
     ],
-    sections: [],
+    sections: [
+      ...(own.sections ?? []),
+      ...(links
+        ? [
+            {
+              title: links.title,
+              paragraphs: [
+                ...links.paragraphs,
+                ...(sister && links.sister ? [links.sister] : [])
+              ]
+            }
+          ]
+        : [])
+    ],
     prices: sister ? { ...ownPrices, sister: sisterText } : ownPrices,
-    faq: courier ? [...faq.slice(0, 2), courierFaq, ...faq.slice(2)] : faq
+    faq:
+      own.faq ??
+      (courier ? [...faq.slice(0, 2), courierFaq, ...faq.slice(2)] : faq)
   } as MessageObject;
 };
 

@@ -27,11 +27,13 @@ const cityLinks = (
   messages: unknown,
   locale: "uk" | "ru",
   sectionKey: LandingSectionKey,
-  form: CityForm = "to"
+  form: CityForm = "to",
+  exclude?: string
 ) => {
   const buy = form === "in" ? buyPhrase(messages, sectionKey) : "";
   if (buy === undefined) return [];
   return indexableLandingCities(sectionKey).flatMap((slug) => {
+    if (slug === exclude) return [];
     const name = getCatalogLandingMessages(messages, sectionKey, slug)?.[form];
     return typeof name === "string"
       ? [
@@ -52,12 +54,16 @@ const conjunction = (messages: unknown) => {
 
 export async function landingCityLists(
   locale: "uk" | "ru",
-  sectionKey: LandingSectionKey
+  sectionKey: LandingSectionKey,
+  exclude?: string
 ): Promise<CityLists> {
   const messages = await getMessages({ locale });
   const and = conjunction(messages);
   const list = (form: CityForm) =>
-    cityListMarkdown(cityLinks(messages, locale, sectionKey, form), and);
+    cityListMarkdown(
+      cityLinks(messages, locale, sectionKey, form, exclude),
+      and
+    );
   return {
     cities: list(CITY_FORMS.cities),
     citiesOf: list(CITY_FORMS.citiesOf),
@@ -67,9 +73,10 @@ export async function landingCityLists(
 
 export async function landingCityFiller(
   locale: "uk" | "ru",
-  sectionKey: LandingSectionKey
+  sectionKey: LandingSectionKey,
+  exclude?: string
 ) {
-  const lists = await landingCityLists(locale, sectionKey);
+  const lists = await landingCityLists(locale, sectionKey, exclude);
   return (text: string) => fillCityList(text, lists);
 }
 
@@ -86,13 +93,20 @@ export async function withLandingCityFaq(
 }
 
 export async function withLandingCitySections<
-  Section extends { paragraphs: string[] }
->(locale: "uk" | "ru", sectionKey: LandingSectionKey, sections: Section[]) {
-  const fill = await landingCityFiller(locale, sectionKey);
-  return sections.map((section) => ({
-    ...section,
-    paragraphs: section.paragraphs.map(fill)
-  }));
+  Section extends { title?: string; paragraphs: string[]; items?: string[] }
+>(
+  locale: "uk" | "ru",
+  sectionKey: LandingSectionKey,
+  sections: Section[],
+  exclude?: string
+) {
+  const fill = await landingCityFiller(locale, sectionKey, exclude);
+  return sections.flatMap((section) => {
+    const paragraphs = section.paragraphs.map(fill).filter(Boolean);
+    return paragraphs.length || section.items?.length
+      ? [{ ...section, paragraphs }]
+      : [];
+  });
 }
 
 export async function listingCityTexts(

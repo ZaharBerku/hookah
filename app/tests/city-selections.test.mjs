@@ -1111,7 +1111,27 @@ for (const locale of LOCALES) {
             ).map(({ attributes }) => attributes.odId)
           );
           assert.equal(props.groups, undefined);
-          assert.deepEqual(sections, [...texts.delivery, ...texts.sections]);
+          // A city list in a section names the section's other cities, never the page itself.
+          const expected = [...texts.delivery, ...texts.sections];
+          assert.equal(sections.length, expected.length, path);
+          sections.forEach(({ paragraphs, ...rest }, index) => {
+            const { paragraphs: source, ...own } = expected[index];
+            assert.deepEqual(rest, own, path);
+            assert.equal(paragraphs.length, source.length, path);
+            paragraphs.forEach((text, line) => {
+              if (!source[line].includes("{citiesOf}"))
+                return assert.equal(text, source[line], path);
+              assert.doesNotMatch(text, /\{\w+\}/, path);
+              assert.match(
+                text,
+                new RegExp(
+                  `\\]\\(/${locale}/${LANDING_SECTIONS[section].path}/[a-z]+\\)`
+                ),
+                path
+              );
+              assert.ok(!text.includes(`](/${locale}/${path})`), path);
+            });
+          });
         }
         const faq = find(tree, SectionFAQ).props;
         assert.equal(

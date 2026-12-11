@@ -154,6 +154,12 @@ const ruleProblems = (landing, { rule, parentFirstPage }) => {
   return { problems, warnings };
 };
 
+// When the parent's first page already shows every product of the section, a city page cannot open with others.
+export const parentShowsWholeSection = (catalog, parent = []) => {
+  const ids = Object.keys(catalog).map(Number);
+  return ids.length > 0 && ids.every((id) => parent.includes(id));
+};
+
 // Problems with one city page; `warnings` do not fail a check.
 export const selectionProblems = (landing, recorded) => {
   if (landing.selection.rule) return ruleProblems(landing, recorded);
@@ -179,7 +185,10 @@ export const selectionProblems = (landing, recorded) => {
     }
   }
   for (const locale of LOCALES) {
-    const parent = parentFirstPage[locale] ?? [];
+    const recordedParent = parentFirstPage?.[locale] ?? [];
+    const parent = parentShowsWholeSection(catalog, recordedParent)
+      ? []
+      : recordedParent;
     const shown = resolveSelection(landing, { catalog, candidates }, locale);
     const sold = resolveSelection(landing, { catalog, candidates }, locale, {
       sold: true

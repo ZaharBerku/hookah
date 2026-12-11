@@ -132,38 +132,62 @@ const operationOf = ({ query }) =>
   query.definitions.find(({ kind }) => kind === "OperationDefinition").name
     .value;
 
-const strapi = (total, listed) => (request) => {
-  const selection = () => ({
-    ...(request.variables.picked ? { picked: { data: [] } } : {}),
-    ...(request.variables.fill ? { fill: { data: [] } } : {})
-  });
-  const answers = {
-    GetLandingCandidates: () => ({
-      primary: { data: [] },
-      secondary: { data: [] }
-    }),
-    GetLandingPicks: selection,
-    GetLandingFill: selection,
-    GetLandingSelection: selection,
-    GetProductsRange: () => ({
-      products: connection(total, listed),
-      counted: connection(0)
-    }),
-    GetProductsQuery: () => ({ products: connection(total, listed) }),
-    GetFilterQuery: () => ({
-      filters: { data: [{ attributes: { filter: [] } }] },
-      brands: { data: [] }
-    })
+const card = (odId) => ({
+  id: String(odId),
+  attributes: {
+    odId,
+    compositeId: `${odId}-pod`,
+    name: `Pod ${odId}`,
+    price: 700,
+    discount: 0,
+    numberOf: 10,
+    category: { data: { attributes: { name: "pod" } } },
+    brand: { data: { attributes: { slug: "vaporesso", name: "Vaporesso" } } }
+  }
+});
+const pickedIds = (filters) =>
+  filters?.and?.find((part) => part.odId?.in)?.odId.in ?? [];
+
+const strapi =
+  (total, picks = false, listed = []) =>
+  (request) => {
+    const selection = () => ({
+      ...(request.variables.picked
+        ? {
+            picked: {
+              data: picks ? pickedIds(request.variables.picked).map(card) : []
+            }
+          }
+        : {}),
+      ...(request.variables.fill ? { fill: { data: [] } } : {})
+    });
+    const answers = {
+      GetLandingCandidates: () => ({
+        primary: { data: [] },
+        secondary: { data: [] }
+      }),
+      GetLandingPicks: selection,
+      GetLandingFill: selection,
+      GetLandingSelection: selection,
+      GetProductsRange: () => ({
+        products: connection(total, listed),
+        counted: connection(0)
+      }),
+      GetProductsQuery: () => ({ products: connection(total, listed) }),
+      GetFilterQuery: () => ({
+        filters: { data: [{ attributes: { filter: [] } }] },
+        brands: { data: [] }
+      })
+    };
+    const answer = answers[operationOf(request)];
+    assert.ok(answer, `unexpected query ${operationOf(request)}`);
+    return { data: answer() };
   };
-  const answer = answers[operationOf(request)];
-  assert.ok(answer, `unexpected query ${operationOf(request)}`);
-  return { data: answer() };
-};
 
 const Head = () => null;
 
-const loadLanding = (total, listed) => {
-  const answer = strapi(total, listed);
+const loadLanding = (total, picks, listed) => {
+  const answer = strapi(total, picks, listed);
   return createLoader({
     "@/componets/molecules/Head": { Head },
     "@/componets/molecules/Breadcrumb": { Breadcrumb: stub },
@@ -229,25 +253,24 @@ for (const locale of LOCALES) {
 
   test(`a pod landing has no ItemList while a hookah landing has one in ${locale}`, async (t) => {
     withBase(t);
-    const relation = (attributes) => ({ data: { attributes } });
-    const listed = (category, name) => [
-      {
-        id: "1",
-        attributes: {
-          name,
-          compositeId: `1-${category}`,
-          price: 1000,
-          discount: 0,
-          numberOf: 3,
-          category: relation({ name: category }),
-          type: relation({ slugType: "pod-systemy" }),
-          brand: relation({ name: "Brand", slug: "brand" }),
-          previewImage: relation({ url: "https://cdn.example/item.webp" })
+    const listed = (category) => {
+      const { id, attributes } = card(1);
+      return [
+        {
+          id,
+          attributes: {
+            ...attributes,
+            category: { data: { attributes: { name: category } } },
+            type: { data: { attributes: { slugType: "pod-systemy" } } },
+            previewImage: {
+              data: { attributes: { url: "https://cdn.example/item.webp" } }
+            }
+          }
         }
-      }
-    ];
+      ];
+    };
     const itemList = async (section, slug, category) => {
-      const tree = await loadLanding(1, listed(category, slug))
+      const tree = await loadLanding(1, false, listed(category))
         .catalogLandingRoute(section, slug)
         .Page(request(locale));
       const heads = [tree.props.children]
@@ -263,12 +286,18 @@ for (const locale of LOCALES) {
     );
   });
 
-  test(`a pod city page renders and is noindex, follow in ${locale}`, async (t) => {
+  test(`a pod city page renders and is indexable while its selection shows products in ${locale}`, async (t) => {
     withBase(t);
     for (const city of CITIES) {
-      const route = loadLanding(5).catalogLandingRoute("pod", city);
+      const empty = loadLanding(0).catalogLandingRoute("pod", city);
+      assert.deepEqual(
+        (await empty.generateMetadata(request(locale))).robots,
+        { index: false, follow: true },
+        city
+      );
+      const route = loadLanding(5, true).catalogLandingRoute("pod", city);
       const metadata = await route.generateMetadata(request(locale));
-      assert.deepEqual(metadata.robots, { index: false, follow: true }, city);
+      assert.equal(metadata.robots, undefined, city);
       assert.equal(
         metadata.alternates.canonical,
         `${BASE}/${locale}/pod/pod-systemy/${city}`
@@ -278,7 +307,7 @@ for (const locale of LOCALES) {
   });
 }
 
-test("the sitemap lists indexable pod landings with products and no pod city", async (t) => {
+test("the sitemap lists pod landings and pod city pages that show products", async (t) => {
   const sitemap = createLoader({})(
     resolve(src, "app/sitemapCatalogLandings.ts")
   ).default;
@@ -291,7 +320,8 @@ test("the sitemap lists indexable pod landings with products and no pod city", a
   const totals = {
     "pod/pod-systemy/do-500-hrn": 1,
     "pod/pod-systemy/z-ekranom": 0,
-    "pod/pod-systemy/kyiv": 1
+    "pod/pod-systemy/kyiv": 1,
+    "pod/pod-systemy/lviv": 0
   };
   const index = { uk: new Map(), ru: new Map() };
   const urls = sitemap(index, { uk: totals, ru: totals }).map(
@@ -300,10 +330,12 @@ test("the sitemap lists indexable pod landings with products and no pod city", a
   assert.ok(urls.includes("/uk/pod/pod-systemy/do-500-hrn"));
   assert.ok(urls.includes("/ru/pod/pod-systemy/do-500-hrn"));
   assert.ok(!urls.some((url) => url.includes("z-ekranom")));
-  assert.ok(!urls.some((url) => /pod-systemy\/(kyiv|lviv)/.test(url)));
+  for (const locale of LOCALES)
+    assert.ok(urls.includes(`/${locale}/pod/pod-systemy/kyiv`), locale);
+  assert.ok(!urls.some((url) => url.includes("pod-systemy/lviv")));
 });
 
-test("the pod type page has no city block while no pod city is indexable", async () => {
+test("the cartridge type page has no city block, since cartridges have no city pages", async () => {
   const links = createLoader({
     "next-intl/server": { getMessages: async ({ locale }) => messages[locale] }
   })(resolve(src, "lib/landingCityLinks.ts"));
@@ -311,7 +343,7 @@ test("the pod type page has no city block while no pod city is indexable", async
     assert.equal(
       await links.listingCityTexts(locale, {
         category: "pod",
-        type: "pod-systemy"
+        type: "kartrydzhi"
       }),
       undefined
     );

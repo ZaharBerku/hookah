@@ -463,6 +463,9 @@ test("invalid contact fields are rejected before anything is reserved", async ()
     { name: "x".repeat(256) },
     { lastName: "x".repeat(256) },
     { phoneNumber: "1".repeat(256) },
+    { street: "s".repeat(256) },
+    { house: "h".repeat(256) },
+    { apartment: "a".repeat(256) },
     { idempotencyKey: "k".repeat(256) },
   ]) {
     await assert.rejects(f.createOrder(items, extra), {
@@ -473,14 +476,29 @@ test("invalid contact fields are rejected before anything is reserved", async ()
   for (const extra of [{ name: 5 }, { department: {} }]) {
     await assert.rejects(f.createOrder(items, extra));
   }
-  await assertRejected(
-    strapi.db.query(ORDER_UID).create({
-      data: { name: "x".repeat(256), order: items },
-    }),
-    "INVALID_ORDER"
-  );
+  for (const data of [{ name: "x".repeat(256) }, { street: "s".repeat(256) }]) {
+    await assertRejected(
+      strapi.db.query(ORDER_UID).create({ data: { ...data, order: items } }),
+      "INVALID_ORDER"
+    );
+  }
+  await assert.rejects(f.createOrder(items, { deliveryType: "drone" }));
   assert.deepEqual(await f.stock(bamboo), [5, 5, 5, 5]);
   assert.equal(await f.orderCount(), orders);
+});
+
+test("a courier order stores its delivery type and address next to the reservation", async () => {
+  const bamboo = await f.catalog.bamboo();
+  const order = await f.createOrder(
+    [{ compositeId: bamboo.compositeId, quantity: 1 }],
+    { deliveryType: "courier", street: "Khreshchatyk", house: "22", apartment: null }
+  );
+  const row = await f.orderRow(order);
+  assert.deepEqual(
+    [row.delivery_type, row.street, row.house, row.apartment, row.department],
+    ["courier", "Khreshchatyk", "22", null, null]
+  );
+  assert.equal(await f.isReserved(order), true);
 });
 
 test("a repeated idempotency key creates nothing and reserves nothing", async () => {

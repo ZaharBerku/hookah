@@ -68,6 +68,7 @@ test("the product dynamic zone accepts the bong component", () => {
     "products.coal",
     "products.accessory",
     "products.bong",
+    "products.pod",
   ]);
 });
 

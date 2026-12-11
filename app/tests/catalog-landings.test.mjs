@@ -153,7 +153,13 @@ test("the registry keeps every section's landings on unique, product-free slugs"
       [...registry.indexableLandingCities(key)],
       [...CITY_SLUGS]
     );
-  assert.ok(registry.CATALOG_LANDINGS.every(({ indexable }) => indexable));
+  assert.deepEqual([...registry.indexableLandingCities("pod")], []);
+  assert.ok(
+    registry.CATALOG_LANDINGS.every(
+      ({ section, city, indexable }) =>
+        indexable === !(section === "pod" && city)
+    )
+  );
   assert.ok(
     registry.CATALOG_LANDINGS.filter(({ city }) => city).every(
       ({ filter }) => filter === null

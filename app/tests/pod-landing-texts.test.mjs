@@ -20,7 +20,7 @@ const load = createLoader({});
 const { POD_CITIES, POD_LANDINGS, POD_TYPES } = load(
   resolve(src, "utils/catalog/pod.ts")
 );
-const { getCatalogLandingMessages } = load(
+const { CATALOG_LANDINGS, getCatalogLandingMessages } = load(
   resolve(src, "utils/catalog/catalogLandings.ts")
 );
 
@@ -34,6 +34,9 @@ const LANDINGS = POD_TYPES.flatMap((type) =>
   }))
 );
 const CITY_PATHS = POD_CITIES.map((city) => `pod/pod-systemy/${city}`);
+// Pages that render noindex at launch: cities until they get city-specific content, 0,6 Ohm until a product exists.
+const LAUNCH_NOINDEX = ["pod/kartrydzhi/0-6-om", ...CITY_PATHS];
+const MIN_SECTION_LINKS = 5;
 const CITY_FORM_KEYS = [
   "name",
   "to",
@@ -46,7 +49,7 @@ const CITY_FORM_KEYS = [
 const SHARED_FORM_KEYS = ["name", "to", "of", "in"];
 
 const FORBIDDEN =
-  /купит|купуй|купить|знижк|скидк|акці|акци|хіт|хит|найкращ|лучш|вигідн|выгодн|шкод|вред|здоров|смак|вкус|дешев|бонус|безпечн|безопасн/i;
+  /купит|купуй|купить|знижк|скидк|акці|акци|хіт|хит|найкращ|лучш|вигідн|выгодн|шкод|вред|здоров|смак|вкус|дешев|бонус|безпечн|безопасн|промо|розпродаж|распродаж|кешбек|кэшбэк|подарун|подарок|новинк|популярн|безкоштовн|бесплатн|рідин|жидкост|нікотин|никотин/i;
 const CITY_NAMES = {
   uk: {
     kyiv: /Київ|Києв/,
@@ -124,6 +127,10 @@ const newTexts = (m) => [
 
 const assertLiveLink = (m, locale, key, href, own) => {
   assert.ok(href.startsWith(`/${locale}/`), `${key}: ${href}`);
+  assert.ok(
+    !LAUNCH_NOINDEX.some((path) => href === `/${locale}/${path}`),
+    `${key}: ${href} is noindex at launch`
+  );
   if (own) assert.notEqual(href, `/${locale}/${own}`, `${key} links to itself`);
   assert.ok(isLiveRoute(m, href), `${key}: ${href} is not live`);
 };
@@ -322,6 +329,10 @@ for (const locale of LOCALES) {
       );
       const hrefs = texts.flatMap(links);
       assert.ok(
+        hrefs.length >= MIN_SECTION_LINKS,
+        `${slug}: only ${hrefs.length} links`
+      );
+      assert.ok(
         hrefs.length <= (wordCount(texts) / 100) * 5,
         `${slug}: ${hrefs.length} links`
       );
@@ -372,12 +383,13 @@ for (const locale of LOCALES) {
     );
   });
 
-  test(`${locale} pod city pages and pod system landings state the age limit`, () => {
+  test(`${locale} pod city pages and every pod landing state the age limit`, () => {
     const pages = [
       ["Pod.CityPage", strings(m.Pod?.CityPage)],
-      ...LANDINGS.filter(({ type }) => type === "pod-systemy").map(
-        ({ type, slug }) => [slug, landingTexts(landingNode(m, type, slug))]
-      )
+      ...LANDINGS.map(({ type, slug }) => [
+        slug,
+        landingTexts(landingNode(m, type, slug))
+      ])
     ];
     for (const [key, texts] of pages)
       assert.ok(
@@ -422,13 +434,23 @@ for (const locale of LOCALES) {
       assertLiveLink(m, locale, "CityLandings.pod.Links", href);
   });
 
-  test(`${locale} pod hub and type FAQs link the pod landings and cities`, () => {
+  test(`${locale} no pod text links a page that is noindex at launch`, () => {
+    const texts = [
+      ...strings(m.Pod, "Pod"),
+      ...strings(m.CityLandings?.pod, "CityLandings.pod")
+    ];
+    for (const [key, text] of texts)
+      for (const href of links(text))
+        assert.ok(
+          !LAUNCH_NOINDEX.some((path) => href === `/${locale}/${path}`),
+          `${key}: ${href}`
+        );
+  });
+
+  test(`${locale} pod hub and type FAQs link the pod landings`, () => {
     const landingPaths = new Set(
-      [...LANDINGS.map(({ path }) => path), ...CITY_PATHS].map(
-        (path) => `/${locale}/${path}`
-      )
+      LANDINGS.map(({ path }) => `/${locale}/${path}`)
     );
-    const cityPaths = new Set(CITY_PATHS.map((path) => `/${locale}/${path}`));
     const faqs = [
       ["Pod.Main", m.Pod?.Main?.faq],
       ...POD_TYPES.map((type) => [
@@ -436,30 +458,40 @@ for (const locale of LOCALES) {
         m.Pod?.Types?.[type]?.faq
       ])
     ];
-    const all = faqs.flatMap(([key, faq]) => {
+    for (const [key, faq] of faqs) {
       assert.ok(Array.isArray(faq), `${key} FAQ`);
       const hrefs = faq.flatMap(({ subtitle }) => links(subtitle));
       assert.ok(
         hrefs.some((href) => landingPaths.has(href)),
         `${key} links no pod landing`
       );
-      return hrefs;
-    });
-    assert.ok(
-      all.some((href) => cityPaths.has(href)),
-      "no hub or type FAQ links a pod city page"
-    );
+    }
   });
 }
 
-test("pod landing and city routes are live only with their texts", () => {
-  const paths = [...LANDINGS.map(({ path }) => path), ...CITY_PATHS];
+test("pod landing routes are live only with their texts, city pages stay noindex", () => {
+  const paths = LANDINGS.map(({ path }) => path);
   for (const path of paths)
     assert.equal(isLiveRoute(messages.uk, `/uk/${path}`), true, path);
   const withoutLandings = structuredClone(messages.uk);
   for (const type of POD_TYPES) delete withoutLandings.Pod.Types[type].Landings;
   for (const path of paths)
     assert.equal(isLiveRoute(withoutLandings, `/uk/${path}`), false, path);
+  const cities = CATALOG_LANDINGS.filter(
+    ({ section, city }) => section === "pod" && city
+  );
+  assert.deepEqual(
+    cities.map(({ slug }) => slug),
+    [...POD_CITIES]
+  );
+  for (const landing of cities) {
+    assert.equal(landing.indexable, false, landing.slug);
+    assert.equal(
+      isLiveRoute(messages.uk, `/uk/pod/pod-systemy/${landing.slug}`),
+      false,
+      landing.slug
+    );
+  }
   assert.equal(isLiveRoute(messages.uk, "/uk/pod/pod-systemy/lutsk"), false);
   assert.equal(isLiveRoute(messages.uk, "/uk/pod/kartrydzhi/kyiv"), false);
 });

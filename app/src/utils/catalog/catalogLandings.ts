@@ -152,6 +152,7 @@ export const LANDING_SECTIONS = {
     namespace: "Pod.Types.pod-systemy.Landings",
     cityLinks: "CityLandings.pod.Links",
     cities: POD_CITIES,
+    indexable: [],
     cityTemplate: "Pod.CityPage",
     extra: POD_LANDINGS["pod-systemy"]
   },

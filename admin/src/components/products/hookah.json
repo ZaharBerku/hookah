@@ -30,6 +30,11 @@
       "type": "relation",
       "relation": "oneToOne",
       "target": "api::bong.bong"
+    },
+    "pod": {
+      "type": "relation",
+      "relation": "oneToOne",
+      "target": "api::pod.pod"
     }
   }
 }

@@ -114,7 +114,8 @@
         "products.tobacco",
         "products.coal",
         "products.accessory",
-        "products.bong"
+        "products.bong",
+        "products.pod"
       ],
       "required": true
     },

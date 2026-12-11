@@ -175,7 +175,19 @@ export interface ProductsHookah extends Struct.ComponentSchema {
     bong: Schema.Attribute.Relation<'oneToOne', 'api::bong.bong'>;
     coal: Schema.Attribute.Relation<'oneToOne', 'api::coal.coal'>;
     hookah: Schema.Attribute.Relation<'oneToOne', 'api::hookah.hookah'>;
+    pod: Schema.Attribute.Relation<'oneToOne', 'api::pod.pod'>;
     tobacco: Schema.Attribute.Relation<'oneToOne', 'api::tobacco.tobacco'>;
+  };
+}
+
+export interface ProductsPod extends Struct.ComponentSchema {
+  collectionName: 'components_products_pods';
+  info: {
+    description: '';
+    displayName: 'pod';
+  };
+  attributes: {
+    pod: Schema.Attribute.Relation<'oneToOne', 'api::pod.pod'>;
   };
 }
 
@@ -217,6 +229,7 @@ declare module '@strapi/strapi' {
       'products.bong': ProductsBong;
       'products.coal': ProductsCoal;
       'products.hookah': ProductsHookah;
+      'products.pod': ProductsPod;
       'products.tobacco': ProductsTobacco;
       'style.colors': StyleColors;
     }

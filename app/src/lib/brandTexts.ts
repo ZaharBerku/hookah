@@ -43,12 +43,16 @@ export function pickBrandTexts(
 const sentenceCase = (text: string) =>
   text.charAt(0).toLocaleUpperCase() + text.slice(1).toLocaleLowerCase();
 
-export const brandInContext = (context: string, brand: string) => {
+export const brandInContext = (
+  context: string,
+  brand: string,
+  beforeWord: string
+) => {
   const phrase = sentenceCase(context.trim());
-  const at = phrase.search(/\sдля\s/);
-  return at < 0
+  const at = ` ${phrase} `.indexOf(` ${beforeWord} `);
+  return at < 1
     ? `${phrase} ${brand}`
-    : `${phrase.slice(0, at)} ${brand}${phrase.slice(at)}`;
+    : `${phrase.slice(0, at - 1)} ${brand}${phrase.slice(at - 1)}`;
 };
 
 export async function getBrandTexts(
@@ -61,7 +65,9 @@ export async function getBrandTexts(
   if (texts) return { ...texts, hasFaq: true };
   const t = await getTranslations({ locale, namespace: "BrandFallback" });
   const title = context
-    ? t("titleIn", { context: brandInContext(context, brandName) })
+    ? t("titleIn", {
+        context: brandInContext(context, brandName, t("brandBefore"))
+      })
     : t("title", { name: brandName });
   return { title, faq: [], hasFaq: false };
 }

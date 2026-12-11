@@ -16,6 +16,7 @@ import { withDescriptionHtml } from "@/utils/markdown";
 import { buildAlternates } from "@/utils/seo/alternates";
 import { getBreadcrumbProps } from "@/utils/seo/breadcrumbs";
 import { SITE_NAME } from "@/utils/seo/openGraph";
+import { productOwnDescription } from "@/utils/seo/productDescription";
 import { buildProductJsonLd } from "@/utils/seo/productJsonLd";
 import { getProductPath } from "@/utils/seo/productPath";
 
@@ -64,7 +65,7 @@ export default async function CoalProduct({
     product,
     locale,
     name: product.name,
-    description: (await getProductMetaText(locale, product, path)).description,
+    description: productOwnDescription(product),
     image: imageUrl,
     brandName,
     brandSlug: brand,

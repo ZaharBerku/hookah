@@ -78,3 +78,12 @@ export const markdownSummary = (markdown?: string | null, max = MAX_LENGTH) =>
 
 export const plainTextSummary = (text?: string | null, max = MAX_LENGTH) =>
   text ? summarize(plainParagraphs(text), max) : "";
+
+export const productOwnDescription = (product: {
+  name: string;
+  descriptionMarkdown?: string | null;
+  descriptions?: string | null;
+}) =>
+  markdownSummary(product.descriptionMarkdown) ||
+  plainTextSummary(product.descriptions) ||
+  product.name;

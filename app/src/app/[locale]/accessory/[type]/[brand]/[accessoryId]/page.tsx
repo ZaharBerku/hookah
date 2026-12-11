@@ -17,6 +17,7 @@ import { withDescriptionHtml } from "@/utils/markdown";
 import { buildAlternates } from "@/utils/seo/alternates";
 import { getBreadcrumbProps } from "@/utils/seo/breadcrumbs";
 import { SITE_NAME } from "@/utils/seo/openGraph";
+import { productOwnDescription } from "@/utils/seo/productDescription";
 import { buildProductJsonLd } from "@/utils/seo/productJsonLd";
 import { encodePathSegments, getProductPath } from "@/utils/seo/productPath";
 import { NON_RETURNABLE_ACCESSORY_TYPES } from "@/utils/seo/storePolicies";
@@ -103,7 +104,7 @@ export default async function AccessoryProduct({
     product,
     locale,
     name: product.name,
-    description: (await getProductMetaText(locale, product, path)).description,
+    description: productOwnDescription(product),
     image: imageUrl,
     brandName,
     brandSlug: path[2],

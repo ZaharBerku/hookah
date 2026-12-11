@@ -91,7 +91,7 @@ const productTypePhrase = (locale, category, type) => {
   return typeof entry === "string" ? entry : entry[type];
 };
 
-const loadProduct = (category, products, realNamespaces = []) =>
+const loadProduct = (category, products) =>
   load(
     `app/[locale]/${category}/${["accessory", "coal", "bong"].includes(category) ? "[type]/" : ""}[brand]/[${category}Id]/page.tsx`,
     {
@@ -118,7 +118,7 @@ const loadProduct = (category, products, realNamespaces = []) =>
       },
       "next-intl/server": {
         getTranslations: async ({ locale, namespace }) =>
-          ["Nav", "Breadcrumb", "A11y", ...realNamespaces].includes(namespace)
+          ["Nav", "Breadcrumb", "A11y"].includes(namespace)
             ? createTranslator({
                 locale,
                 namespace,
@@ -419,7 +419,7 @@ for (const [category, type] of [
     const product = fixture(category, type);
     product.attributes.numberOf = 3;
     product.attributes.descriptionMarkdown =
-      "## Test Product — heading\n\n**Test Product** — a shaft made of steel.\n\n- **Height:** 50 cm";
+      "## Test Product — heading\n\n**Test Product** is a shaft made of steel.\n\n- **Height:** 50 cm";
     const texts = storeMessages.uk.ProductSeo;
     const lead = [
       fillText(texts.price, { name: "Test Product", price: "700" }),
@@ -427,18 +427,24 @@ for (const [category, type] of [
     ].join(" ");
     const described = loadProduct(category, [product]);
     const metadata = await described.generateMetadata(args(category, "uk"));
-    assert.equal(metadata.description, `${lead} A shaft made of steel.`);
+    assert.equal(metadata.description, `${lead} Is a shaft made of steel.`);
     assert.equal(metadata.openGraph.description, metadata.description);
     const layout = await described.default(args(category, "uk"));
     assert.equal(
       layout.props.children[0].props.structuredData.description,
-      metadata.description
+      "Test Product is a shaft made of steel."
     );
 
     delete product.attributes.descriptionMarkdown;
+    delete product.attributes.descriptions;
     const plain = loadProduct(category, [product]);
     const fallback = await plain.generateMetadata(args(category, "uk"));
     assert.equal(fallback.description, `${lead} ${texts.details}`);
+    const plainLayout = await plain.default(args(category, "uk"));
+    assert.equal(
+      plainLayout.props.children[0].props.structuredData.description,
+      "Test Product"
+    );
   });
 }
 
@@ -497,7 +503,7 @@ test("bong products use their own copy, category and four-step trail", async () 
 
     const layout = await page.default(args("bong", locale));
     const [head, breadcrumb, body] = layout.props.children;
-    assert.equal(head.props.structuredData.description, metadata.description);
+    assert.equal(head.props.structuredData.description, "Test Product");
     assert.deepEqual(
       breadcrumb.props.items.slice(1).map(({ name }) => name),
       [names.bong, names.bonhy, "Test Brand", "Test Product"]

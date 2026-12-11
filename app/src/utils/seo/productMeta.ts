@@ -9,7 +9,8 @@ import {
 export const PRODUCT_TITLE_LIMIT = 60;
 export const PRODUCT_DESCRIPTION_LIMIT = 160;
 const SUMMARY_LIMIT = 400;
-const MIN_DETAILS_ROOM = 20;
+const MIN_DETAILS = 40;
+const SENTENCE_SLACK = 20;
 const MIN_DETAILS_WORDS = 3;
 const ADULT_GROUPS = new Set(["tobacco", "bong"]);
 
@@ -24,6 +25,7 @@ export interface ProductSeoTexts {
   unavailable: string;
   adult: string;
   details: string;
+  danglingWords: string;
   types: TypePhrases;
 }
 
@@ -53,7 +55,7 @@ const words = (text: string) =>
 const stem = (word: string) => word.slice(0, Math.min(5, word.length - 1));
 
 // A type phrase repeats the name when any of its longer words shares a stem
-// with a word of the name ("чашу" and "Чаша", "кальяну" and "кальян").
+// with a word of the name, so an inflected form of the same noun counts.
 export const repeatsName = (name: string, phrase: string) => {
   const nameWords = words(name);
   return words(phrase)
@@ -84,12 +86,15 @@ export const buildProductTitle = (
 const upperFirst = (text: string) =>
   text.charAt(0).toLocaleUpperCase() + text.slice(1);
 
+const SENTENCE_END = /[.!?](?=\s+[\p{Lu}\p{N}«"]|$)/gu;
+
 const withoutLeadingName = (summary: string, names: string[]) => {
-  const lower = summary.toLowerCase();
+  const lower = summary.toLocaleLowerCase();
   for (const name of names) {
-    if (!name || !lower.startsWith(name.toLowerCase())) continue;
-    const rest = summary.slice(name.length).match(/^\s*[—–:,-]\s*(\S[\s\S]*)$/);
-    if (rest) return upperFirst(rest[1]);
+    if (!name || !lower.startsWith(name.toLocaleLowerCase())) continue;
+    if (/^[\p{L}\p{N}]/u.test(summary.slice(name.length))) continue;
+    const rest = summary.slice(name.length).replace(/^[\s.!?,;:—–-]+/, "");
+    return words(rest).length >= MIN_DETAILS_WORDS ? upperFirst(rest) : "";
   }
   return summary;
 };
@@ -103,10 +108,44 @@ const productDetails = (product: ProductSeoInput, name: string) => {
     : "";
 };
 
+const isDangling = (token: string, dangling: Set<string>) => {
+  const word = token.toLocaleLowerCase().replace(/[^\p{L}\p{N}]+$/u, "");
+  return Array.from(word).length <= 2 || dangling.has(word);
+};
+
+export const fitDetails = (
+  details: string,
+  room: number,
+  dangling: Set<string>
+) => {
+  if (details.length <= room) return details;
+  if (room < MIN_DETAILS) return "";
+  let sentenceEnd = 0;
+  for (const match of Array.from(details.matchAll(SENTENCE_END))) {
+    const end = (match.index ?? 0) + 1;
+    if (end > room) break;
+    sentenceEnd = end;
+  }
+  if (sentenceEnd >= Math.max(MIN_DETAILS, room - SENTENCE_SLACK))
+    return details.slice(0, sentenceEnd);
+  const tokens = details.slice(0, room - 1).split(" ");
+  if (!/\s/.test(details.charAt(room - 1))) tokens.pop();
+  while (tokens.length && isDangling(tokens[tokens.length - 1], dangling))
+    tokens.pop();
+  const head = tokens.join(" ").replace(/[\s,;:—–(-]+$/, "");
+  if (head.length >= MIN_DETAILS)
+    return /[.!?]$/.test(head) ? head : `${head}…`;
+  return sentenceEnd >= MIN_DETAILS ? details.slice(0, sentenceEnd) : "";
+};
+
 const effectivePrice = (product: ProductSeoInput) => {
   const price = Number(product.price);
   if (!Number.isFinite(price) || price <= 0) return null;
-  return calculeteAmountWithDiscount(price, Number(product.discount) || 0);
+  const final = calculeteAmountWithDiscount(
+    price,
+    Number(product.discount) || 0
+  );
+  return final > 0 ? final : null;
 };
 
 export const buildProductDescription = (
@@ -124,16 +163,16 @@ export const buildProductDescription = (
           name,
           price: String(price)
         });
-  const lead = adult ? `${offer} ${texts.adult}` : offer;
+  const notice = adult ? ` ${texts.adult}` : "";
+  const offerRoom = PRODUCT_DESCRIPTION_LIMIT - notice.length;
+  if (offer.length > offerRoom) return `${truncate(offer, offerRoom)}${notice}`;
+  const lead = `${offer}${notice}`;
   const room = PRODUCT_DESCRIPTION_LIMIT - lead.length - 1;
-  if (room < MIN_DETAILS_ROOM) return truncate(lead, PRODUCT_DESCRIPTION_LIMIT);
-  const details = truncate(
-    productDetails(product, name) || texts.details,
-    room
-  );
-  return details.endsWith("…") && words(details).length < MIN_DETAILS_WORDS
-    ? lead
-    : `${lead} ${details}`;
+  const dangling = new Set(texts.danglingWords.split(" "));
+  const details =
+    fitDetails(productDetails(product, name), room, dangling) ||
+    fitDetails(texts.details, room, dangling);
+  return details ? `${lead} ${details}` : lead;
 };
 
 export const buildProductMetaText = (

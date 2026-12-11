@@ -12,6 +12,7 @@ const {
   buildProductMetaText,
   buildProductTitle,
   cleanProductName,
+  fitDetails,
   productTypePhrase,
   repeatsName
 } = createLoader({})(resolve(src, "utils/seo/productMeta.ts"));
@@ -106,7 +107,7 @@ const product = (extra = {}) => ({
 test("a description names the price, delivery and the product's own details", () => {
   assert.equal(
     buildProductDescription(uk, product()),
-    "Колба для кальяну Craft Black за 600 грн з доставкою Новою поштою по Україні. Колба з товстого скла, висота 28 см. Шийка під ущільнювач."
+    "Колба для кальяну Craft Black — 600 грн. Доставка Новою поштою по Україні. Колба з товстого скла, висота 28 см. Шийка під ущільнювач."
   );
   assert.equal(
     buildProductDescription(
@@ -116,14 +117,14 @@ test("a description names the price, delivery and the product's own details", ()
         descriptionMarkdown: ""
       })
     ),
-    "Колба для кальяна Craft Black за 600 грн с доставкой Новой почтой по Украине. Характеристики и фото — на странице товара."
+    "Колба для кальяна Craft Black — 600 грн. Доставка Новой почтой по Украине. Характеристики и фото — на странице товара."
   );
 });
 
 test("the description uses the discounted price and honest stock", () => {
   assert.match(
     buildProductDescription(uk, product({ discount: 10 })),
-    /за 540 грн/
+    /— 540 грн\. /
   );
   assert.match(
     buildProductDescription(uk, product({ numberOf: 0 })),
@@ -131,8 +132,13 @@ test("the description uses the discounted price and honest stock", () => {
   );
   assert.match(
     buildProductDescription(uk, product({ price: 0 })),
-    /^Колба для кальяну Craft Black з доставкою Новою поштою по Україні\. /
+    /^Колба для кальяну Craft Black\. Доставка Новою поштою по Україні\. /
   );
+  for (const discount of [100, 150]) {
+    const description = buildProductDescription(uk, product({ discount }));
+    assert.doesNotMatch(description, /грн/, description);
+    assert.match(description, /^Колба для кальяну Craft Black\. Доставка /);
+  }
   assert.match(
     buildProductDescription(uk, product({ price: null, numberOf: 0 })),
     /^Колба для кальяну Craft Black: зараз немає в наявності\. /
@@ -146,6 +152,22 @@ test("age-restricted groups say 18+ before the details", () => {
     ["bong", "bonhy"]
   );
   assert.match(description, /Україні\. Продаж лише особам від 18 років\. /);
+  const longName = `Бонг скляний Grace Glass ${"Purple Mushroom Percolator ".repeat(5)}36 см`;
+  for (const [texts, path] of [
+    [uk, ["bong", "bonhy"]],
+    [ru, ["tobacco", "swipe"]]
+  ]) {
+    const long = buildProductMetaText(texts, product({ name: longName }), path);
+    assert.ok(long.description.length <= PRODUCT_DESCRIPTION_LIMIT);
+    assert.ok(long.description.endsWith(` ${texts.adult}`), long.description);
+    const edge = buildProductMetaText(
+      texts,
+      product({ name: "Бонг ".repeat(16).trim() }),
+      path
+    );
+    assert.ok(edge.description.length <= PRODUCT_DESCRIPTION_LIMIT);
+    assert.ok(edge.description.includes(texts.adult), edge.description);
+  }
   const hookah = buildProductMetaText(uk, product(), ["hookah", "storm"]);
   assert.doesNotMatch(hookah.description, /18/);
 });
@@ -159,6 +181,7 @@ test("descriptions stay within the snippet limit and cut on a word", () => {
     assert.ok(description.length <= PRODUCT_DESCRIPTION_LIMIT, description);
     assert.ok(description.length >= 140, description);
     assert.match(description, /\S…$/);
+    assert.doesNotMatch(description, /(^|\s)\S{1,2}…$/u);
   }
   const tiny = buildProductDescription(
     uk,
@@ -198,4 +221,66 @@ test("product SEO texts exist in both locales with the same keys", () => {
       /^\{name\} — \S+ \{type\} \| Hookah Store$/
     );
   }
+});
+
+test("details never repeat the name that leads the description", () => {
+  const plain = buildProductDescription(
+    uk,
+    product({
+      descriptionMarkdown:
+        "**Колба для кальяну Craft Black** має висоту 28 см і товсте скло."
+    })
+  );
+  assert.equal(
+    plain,
+    "Колба для кальяну Craft Black — 600 грн. Доставка Новою поштою по Україні. Має висоту 28 см і товсте скло."
+  );
+  const nextSentence = buildProductDescription(
+    uk,
+    product({
+      descriptionMarkdown:
+        "Колба для кальяну Craft Black. Висота 28 см, шийка під ущільнювач."
+    })
+  );
+  assert.match(nextSentence, /Україні\. Висота 28 см, шийка під ущільнювач\.$/);
+  const bare = buildProductDescription(
+    uk,
+    product({ descriptionMarkdown: "Колба для кальяну Craft Black (чорна)." })
+  );
+  assert.ok(bare.endsWith(uk.details), bare);
+  const longerWord = buildProductDescription(
+    uk,
+    product({
+      name: "Колба Craft",
+      descriptionMarkdown: "Колба Crafted Glass з товстого скла, висота 28 см."
+    })
+  );
+  assert.match(longerWord, /Україні\. Колба Crafted Glass з товстого скла/);
+});
+
+test("details end on a sentence or a whole word, never on a short scrap", () => {
+  const dangling = new Set(uk.danglingWords.split(" "));
+  const sentence =
+    "Колба з товстого боросилікатного скла, висота 28 см. Шийка під ущільнювач і широке дно для стійкості.";
+  assert.equal(
+    fitDetails(sentence, 70, dangling),
+    "Колба з товстого боросилікатного скла, висота 28 см."
+  );
+  assert.equal(
+    fitDetails(
+      "Колба з товстого прозорого боросилікатного скла для кальяну з широким дном",
+      55,
+      dangling
+    ),
+    "Колба з товстого прозорого боросилікатного скла…"
+  );
+  assert.equal(
+    fitDetails("Висока колба з товстого скла і з широким дном", 40, dangling),
+    ""
+  );
+  assert.equal(fitDetails("Коротко про колбу.", 10, dangling), "");
+  assert.equal(
+    fitDetails("Коротко про колбу.", 30, dangling),
+    "Коротко про колбу."
+  );
 });

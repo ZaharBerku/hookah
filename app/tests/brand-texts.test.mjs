@@ -570,15 +570,15 @@ test("a fallback brand title puts the brand after the plural type, in sentence c
     "next-intl/server": intl
   });
   assert.equal(
-    brandInContext("Чаші для кальяну", "Karma"),
+    brandInContext("Чаші для кальяну", "Karma", "для"),
     "Чаші Karma для кальяну"
   );
   assert.equal(
-    brandInContext("Горіхове Вугілля Для Кальяну", "MIND"),
+    brandInContext("Горіхове Вугілля Для Кальяну", "MIND", "для"),
     "Горіхове вугілля MIND для кальяну"
   );
   assert.equal(
-    brandInContext("Щітки та очищувачі", "Storm"),
+    brandInContext("Щітки та очищувачі", "Storm", "для"),
     "Щітки та очищувачі Storm"
   );
   for (const [locale, type, expected] of [
@@ -601,5 +601,50 @@ test("a fallback brand title puts the brand after the plural type, in sentence c
     );
     assert.equal(title, expected);
     assert.ok(title.length <= 65, title);
+  }
+});
+
+const writtenBrandTitles = (locale) => {
+  const titles = [];
+  const walk = (node, path) => {
+    for (const [key, value] of Object.entries(node ?? {})) {
+      if (!value || typeof value !== "object") continue;
+      if (key === "Brands") {
+        for (const [slug, brand] of Object.entries(value))
+          if (typeof brand?.Metadata?.title === "string")
+            titles.push([`${path}${key}.${slug}`, brand.Metadata.title]);
+      } else walk(value, `${path}${key}.`);
+    }
+  };
+  walk(messages[locale], "");
+  return titles;
+};
+
+test("written brand titles follow the fallback form, not the old keyword list", () => {
+  for (const locale of ["uk", "ru"]) {
+    const titles = writtenBrandTitles(locale);
+    assert.ok(titles.length > 150, `${locale} ${titles.length}`);
+    for (const [key, title] of titles) {
+      const label = `${locale} ${key}: ${title}`;
+      assert.doesNotMatch(title, /^(Купити|Купить)\s/u, label);
+      assert.doesNotMatch(title, / - /, label);
+      const head = title
+        .replace(/ \| Hookah Store$/, "")
+        .replace(/\([^)]*\)/g, "");
+      assert.doesNotMatch(
+        head,
+        /\p{Script=Cyrillic} (?=\p{Lu})\p{Script=Cyrillic}/u,
+        `Title Case: ${label}`
+      );
+      const words = head.match(/[\p{Script=Cyrillic}'’-]+/gu) ?? [];
+      const stems = words
+        .filter((word) => word.length >= 4)
+        .map((word) => word.toLocaleLowerCase().slice(0, 5));
+      assert.equal(
+        new Set(stems).size,
+        stems.length,
+        `repeated word: ${label}`
+      );
+    }
   }
 });

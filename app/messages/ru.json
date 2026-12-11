@@ -5863,6 +5863,49 @@
       }
     }
   },
+  "Pod": {
+    "Specs": {
+      "labels": {
+        "battery": "Емкость аккумулятора",
+        "power": "Мощность",
+        "cartridgeMl": "Объем картриджа",
+        "resistanceOhm": "Сопротивление испарителя",
+        "supportedOhm": "Поддерживаемое сопротивление испарителя",
+        "activation": "Активация",
+        "screen": "Экран",
+        "airflow": "Регулировка потока воздуха",
+        "drawType": "Тип затяжки",
+        "charging": "Зарядка",
+        "compatibleSeries": "Совместимые серии",
+        "kit": "Комплектация"
+      },
+      "values": {
+        "activation": {
+          "draw": "От затяжки",
+          "button": "Кнопкой",
+          "both": "От затяжки и кнопкой"
+        },
+        "drawType": {
+          "mtl": "MTL",
+          "rdl": "RDL",
+          "dtl": "DTL"
+        },
+        "charging": {
+          "typeC": "USB Type-C",
+          "microUsb": "Micro-USB"
+        },
+        "series": {
+          "elfx": "ELFX",
+          "s360": "Galaxy S360",
+          "t360": "Galaxy T360",
+          "ecoNano2": "Eco Nano 2",
+          "ecoNanoPro": "Eco Nano Pro"
+        }
+      },
+      "yes": "Да",
+      "no": "Нет"
+    }
+  },
   "NewProducts": {
     "title": "Новинки"
   },
@@ -6802,6 +6845,20 @@
             "link": "/bong/vaporaizery"
           }
         ]
+      },
+      {
+        "name": "POD-системы",
+        "link": "/pod",
+        "list": [
+          {
+            "name": "Под-системы",
+            "link": "/pod/pod-systemy"
+          },
+          {
+            "name": "Картриджи",
+            "link": "/pod/kartrydzhi"
+          }
+        ]
       }
     ],
     "menuAll": "Все товары"
@@ -7025,7 +7082,10 @@
     "shlify": "Шлифы и чаши для бонга",
     "sitky": "Сеточки",
     "papir-ta-konusy": "Бумага и конусы",
-    "vaporaizery": "Вапорайзеры"
+    "vaporaizery": "Вапорайзеры",
+    "pod": "POD-системы",
+    "pod-systemy": "Под-системы",
+    "kartrydzhi": "Картриджи"
   },
   "Availability": {
     "isHave": "В наличии",
@@ -7042,7 +7102,13 @@
   "Product": {
     "isNotHave": "Продукта еще нет в наличии",
     "details": "Детали товара",
-    "description": "Описание"
+    "description": "Описание",
+    "Units": {
+      "mah": "мАч",
+      "w": "Вт",
+      "ml": "мл",
+      "ohm": "Ом"
+    }
   },
   "Taste": {
     "sour": "Кислость",
@@ -7089,7 +7155,8 @@
   },
   "Delivery": {
     "nova-pickup": "Самовывоз из Новой Почты",
-    "nova-courier": "Курьер Новая почта"
+    "nova-courier": "Курьер Новая почта",
+    "adultsOnly": "Продажа только лицам от 18 лет, при получении могут попросить документ"
   },
   "CheckOut": {
     "your-order": "Ваш заказ",

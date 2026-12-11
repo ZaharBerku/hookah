@@ -5875,6 +5875,49 @@
       }
     }
   },
+  "Pod": {
+    "Specs": {
+      "labels": {
+        "battery": "Ємність акумулятора",
+        "power": "Потужність",
+        "cartridgeMl": "Об'єм картриджа",
+        "resistanceOhm": "Опір випарника",
+        "supportedOhm": "Опір випарника, що підтримується",
+        "activation": "Активація",
+        "screen": "Екран",
+        "airflow": "Регулювання потоку повітря",
+        "drawType": "Тип затяжки",
+        "charging": "Зарядка",
+        "compatibleSeries": "Сумісні серії",
+        "kit": "Комплектація"
+      },
+      "values": {
+        "activation": {
+          "draw": "Від затяжки",
+          "button": "Кнопкою",
+          "both": "Від затяжки і кнопкою"
+        },
+        "drawType": {
+          "mtl": "MTL",
+          "rdl": "RDL",
+          "dtl": "DTL"
+        },
+        "charging": {
+          "typeC": "USB Type-C",
+          "microUsb": "Micro-USB"
+        },
+        "series": {
+          "elfx": "ELFX",
+          "s360": "Galaxy S360",
+          "t360": "Galaxy T360",
+          "ecoNano2": "Eco Nano 2",
+          "ecoNanoPro": "Eco Nano Pro"
+        }
+      },
+      "yes": "Так",
+      "no": "Ні"
+    }
+  },
   "NewProducts": {
     "title": "Новинки"
   },
@@ -6814,6 +6857,20 @@
             "link": "/bong/vaporaizery"
           }
         ]
+      },
+      {
+        "name": "POD-системи",
+        "link": "/pod",
+        "list": [
+          {
+            "name": "Под-системи",
+            "link": "/pod/pod-systemy"
+          },
+          {
+            "name": "Картриджі",
+            "link": "/pod/kartrydzhi"
+          }
+        ]
       }
     ],
     "menuAll": "Усі товари"
@@ -7037,7 +7094,10 @@
     "shlify": "Шліфи та чаші для бонга",
     "sitky": "Сітки",
     "papir-ta-konusy": "Папір і конуси",
-    "vaporaizery": "Вапорайзери"
+    "vaporaizery": "Вапорайзери",
+    "pod": "POD-системи",
+    "pod-systemy": "Под-системи",
+    "kartrydzhi": "Картриджі"
   },
   "Availability": {
     "isHave": "В наявності",
@@ -7054,7 +7114,13 @@
   "Product": {
     "isNotHave": "Продукта ще немає в наявності",
     "details": "Деталі товару",
-    "description": "Опис"
+    "description": "Опис",
+    "Units": {
+      "mah": "мАг",
+      "w": "Вт",
+      "ml": "мл",
+      "ohm": "Ом"
+    }
   },
   "Taste": {
     "sour": "Кислість",
@@ -7101,7 +7167,8 @@
   },
   "Delivery": {
     "nova-pickup": "Самовивіз із Нової Пошти",
-    "nova-courier": "Кур'єр Нова пошта"
+    "nova-courier": "Кур'єр Нова пошта",
+    "adultsOnly": "Продаж лише особам від 18 років, під час отримання можуть попросити документ"
   },
   "CheckOut": {
     "your-order": "Ваше замовлення",

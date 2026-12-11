@@ -59,7 +59,9 @@ const ProductOverview: FC<ProductOverviewProps> = ({
         {tastes && <RangesTaste taste={Object.entries(tastes)} />}
       </div>
       <Price price={price} discount={discount} />
-      <DeliveryInfo />
+      <DeliveryInfo
+        adultsOnly={data.category?.data?.attributes?.name === "pod"}
+      />
       <ProductActions
         data={data}
         id={id}

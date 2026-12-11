@@ -19,6 +19,7 @@ import { faqPlainText } from "@/utils/faqText";
 import { checkImageFormat, getLocale } from "@/utils/helpers";
 import { buildAlternates } from "@/utils/seo/alternates";
 import { getBreadcrumbProps } from "@/utils/seo/breadcrumbs";
+import { productItemListJsonLd } from "@/utils/seo/itemListJsonLd";
 import { SITE_NAME } from "@/utils/seo/openGraph";
 import { Category } from "@/utils/types";
 
@@ -81,6 +82,7 @@ export default async function CoalType({
           { slug: params.type }
         ])}
       />
+      <Head structuredData={productItemListJsonLd(locale, initialList)} />
       <ProductsPage
         initialList={initialList}
         loading={loading}

@@ -35,7 +35,12 @@ export const CITY_PAGES_EDITED_AT = new Date("2026-12-11T14:40:00.000Z");
 
 export interface LandingSection {
   path: string;
-  category: Category.HOOKAH | Category.TOBACCO | Category.BONG | Category.POD;
+  category:
+    | Category.HOOKAH
+    | Category.TOBACCO
+    | Category.BONG
+    | Category.COAL
+    | Category.POD;
   type?: string;
   brandSlug?: string;
   namespace: string;
@@ -60,6 +65,15 @@ const priceFilter = (max: number): LandingFilter => ({
   field: "price",
   operator: "lte",
   value: max
+});
+
+const hookahFilter = (
+  attribute: "height" | "connectionType" | "material",
+  value: string
+): LandingFilter => ({
+  field: `currentProduct.hookah.${attribute}`,
+  operator: attribute === "material" ? "containsi" : "eq",
+  value
 });
 
 // The owner's list of brands the store does not sell; brands missing from the CMS carry the slug they would get.
@@ -88,18 +102,6 @@ const EXCLUDED_HOOKAH_BRANDS = [
   "sunpipe"
 ];
 
-// Cities where Nova Poshta also delivers by courier, as the store's delivery texts state.
-const COURIER_CITIES = [
-  "kyiv",
-  "lviv",
-  "kharkiv",
-  "odesa",
-  "dnipro",
-  "zaporizhzhia",
-  "vinnytsia",
-  "poltava"
-] as const satisfies readonly CitySlug[];
-
 export const LANDING_SECTIONS = {
   hookah: {
     path: "hookah",
@@ -113,18 +115,35 @@ export const LANDING_SECTIONS = {
     cities: CITY_SLUGS,
     indexable: CITY_SLUGS,
     cityTemplate: "Hookah.CityPage",
-    courierCities: COURIER_CITIES,
+    courierCities: CITY_SLUGS,
     sisterSection: "swipe",
     extra: [
       { slug: "kalyany-do-1500-hrn", filter: priceFilter(1500) },
       { slug: "kalyany-do-3000-hrn", filter: priceFilter(3000) },
       {
         slug: "nerzhaviyucha-stal",
-        filter: {
-          field: "currentProduct.hookah.material",
-          operator: "containsi",
-          value: "stainless-steel"
-        }
+        filter: hookahFilter("material", "stainless-steel")
+      },
+      {
+        slug: "aliuminii",
+        filter: hookahFilter("material", "anodized-aluminum")
+      },
+      { slug: "derevo", filter: hookahFilter("material", "wood") },
+      { slug: "poliatsetal", filter: hookahFilter("material", "polyacetal") },
+      { slug: "plastyk", filter: hookahFilter("material", "plastic") },
+      { slug: "kalyany-do-30-sm", filter: hookahFilter("height", "to30") },
+      {
+        slug: "kalyany-30-55-sm",
+        filter: hookahFilter("height", "from30-to55")
+      },
+      { slug: "kalyany-vid-55-sm", filter: hookahFilter("height", "from55") },
+      {
+        slug: "kalyany-z-klik-zyednannyam",
+        filter: hookahFilter("connectionType", "click")
+      },
+      {
+        slug: "kalyany-pid-ushchilnyuvach",
+        filter: hookahFilter("connectionType", "seal")
       }
     ]
   },
@@ -146,7 +165,13 @@ export const LANDING_SECTIONS = {
     type: "bonhy",
     namespace: "CityLandings.bong.Cities",
     cityLinks: "CityLandings.bong.Links",
-    cities: []
+    cities: ["kyiv"]
+  },
+  coal: {
+    path: "coal",
+    category: Category.COAL,
+    namespace: "CityLandings.coal.Cities",
+    cities: ["kyiv"]
   },
   pod: {
     path: "pod/pod-systemy",
@@ -159,9 +184,7 @@ export const LANDING_SECTIONS = {
     cities: POD_CITIES,
     indexable: POD_CITIES,
     cityTemplate: "Pod.CityPage",
-    courierCities: POD_CITIES.filter((city) =>
-      (COURIER_CITIES as readonly CitySlug[]).includes(city)
-    ),
+    courierCities: POD_CITIES,
     sisterSection: "hookah",
     extra: POD_LANDINGS["pod-systemy"]
   },

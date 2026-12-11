@@ -35,6 +35,7 @@ import {
   landingPath,
   landingSectionText
 } from "@/utils/catalog/catalogLandings";
+import { NO_PROMO_CATEGORIES } from "@/utils/catalog/categories";
 import { encodeFilterPage } from "@/utils/catalog/filterPageKey";
 import {
   type CandidateProduct,
@@ -44,6 +45,7 @@ import { getLocale } from "@/utils/helpers";
 import { buildAlternates } from "@/utils/seo/alternates";
 import { getBreadcrumbProps } from "@/utils/seo/breadcrumbs";
 import { faqPageJsonLd } from "@/utils/seo/faqJsonLd";
+import { productItemListJsonLd } from "@/utils/seo/itemListJsonLd";
 import { SITE_NAME, SITE_OPEN_GRAPH_IMAGES } from "@/utils/seo/openGraph";
 
 export type CatalogLandingPageProps = {
@@ -183,8 +185,9 @@ async function listingContent(
       : listingFilterMissing({ locale, page: filterPage, type, searchParams })
   ]);
   const label = await listPageHeading(locale, searchParams, entry.title);
-  return brandSlug ? (
+  const content = brandSlug ? (
     <BrandPage
+      key="list"
       initialList={initialList}
       loading={false}
       label={label}
@@ -194,6 +197,7 @@ async function listingContent(
     />
   ) : (
     <ProductsPage
+      key="list"
       initialList={initialList}
       loading={false}
       label={label}
@@ -205,6 +209,18 @@ async function listingContent(
       filterMissing={filterMissing}
     />
   );
+  return [
+    <Head
+      key="item-list"
+      structuredData={
+        landing.indexable &&
+        !(NO_PROMO_CATEGORIES as readonly string[]).includes(category)
+          ? productItemListJsonLd(locale, initialList)
+          : undefined
+      }
+    />,
+    content
+  ];
 }
 
 type Landing = Awaited<ReturnType<typeof requireLanding>>;
@@ -291,18 +307,20 @@ export async function catalogLandingMetadata(
     ? entry.Metadata
     : await listPageText(locale, searchParams, entry.Metadata);
   const path = landingPath(landing);
-  const robots = !landing.indexable
-    ? { index: false, follow: true }
-    : landing.selection
-      ? await selectionRobots(locale, landing, searchParams)
-      : await getListingRobots({
-          locale,
-          searchParams,
-          category: section.category,
-          type: section.type,
-          brandSlug: section.brandSlug,
-          landing: landing.filter
-        });
+  const robots =
+    !landing.indexable ||
+    (landing.city && !landing.selection && canonicalListPage(searchParams) > 1)
+      ? { index: false, follow: true }
+      : landing.selection
+        ? await selectionRobots(locale, landing, searchParams)
+        : await getListingRobots({
+            locale,
+            searchParams,
+            category: section.category,
+            type: section.type,
+            brandSlug: section.brandSlug,
+            landing: landing.filter
+          });
   return {
     title,
     description,

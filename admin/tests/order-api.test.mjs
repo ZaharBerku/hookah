@@ -14,6 +14,7 @@ import {
 import { dialect, startStrapi } from "./support/strapi.mjs";
 
 const require = createRequire(import.meta.url);
+const addDeliveryFields = require("../database/migrations/2026.12.11T00.00.00.000.add-order-delivery-fields.js");
 const {
   NOTIFY_CLAIM_TTL_MS,
   claimOrderNotification,
@@ -33,6 +34,10 @@ const CREATE_ORDER_MUTATION = `
           status: orderStatus
           order
           department
+          deliveryType
+          street
+          house
+          apartment
           promocode
           promocodeDiscount
           notifiedAt
@@ -78,6 +83,10 @@ const GET_ORDER_BY_KEY_QUERY = `
           phoneNumber
           address
           department
+          deliveryType
+          street
+          house
+          apartment
           order
           promocode
           promocodeDiscount
@@ -112,6 +121,10 @@ const GET_UNNOTIFIED_ORDERS_QUERY = `
           phoneNumber
           address
           department
+          deliveryType
+          street
+          house
+          apartment
           order
           promocode
           promocodeDiscount
@@ -256,6 +269,8 @@ describe("storefront GraphQL with the API token", () => {
     assert.match(String(order.id), /^\d+$/);
     assert.equal(order.attributes.status, "V_obrobczi");
     assert.equal(order.attributes.promocodeDiscount, 0);
+    assert.equal(order.attributes.deliveryType, null);
+    assert.equal(order.attributes.department, "Branch 1");
     assert.deepEqual(
       order.attributes.order.map((item) => [
         item.compositeId,
@@ -317,6 +332,45 @@ describe("storefront GraphQL with the API token", () => {
       data: { id: Number(order.id), marked: true },
     });
     assert.equal((await unnotified()).includes(String(order.id)), false);
+  });
+
+  test("a courier order keeps its delivery type and address", async () => {
+    const coal = await f.catalog.coal();
+    const courier = storefrontOrder([{ compositeId: coal.compositeId, quantity: 1 }], {
+      department: null,
+      deliveryType: "courier",
+      street: "Khreshchatyk",
+      house: "22",
+      apartment: "5",
+    });
+    const created = await graphql(CREATE_ORDER_MUTATION, { data: courier });
+    assert.equal(created.errors, undefined, JSON.stringify(created.errors));
+    const { attributes } = created.data.createOrder.data;
+    assert.deepEqual(
+      [attributes.deliveryType, attributes.street, attributes.house, attributes.apartment, attributes.department],
+      ["courier", "Khreshchatyk", "22", "5", null]
+    );
+    const [stored] = (await graphql(GET_ORDER_BY_KEY_QUERY, { key: courier.idempotencyKey })).data.orders.data;
+    assert.equal(stored.attributes.deliveryType, "courier");
+    assert.equal(stored.attributes.street, "Khreshchatyk");
+    const unnotified = (await graphql(GET_UNNOTIFIED_ORDERS_QUERY, { limit: 100 })).data.orders.data.find(
+      (row) => String(row.id) === String(created.data.createOrder.data.id)
+    );
+    assert.equal(unnotified.attributes.house, "22");
+
+    const orders = await f.orderCount();
+    const unknown = await request("/graphql", {
+      token: storefrontToken,
+      body: {
+        query: CREATE_ORDER_MUTATION,
+        variables: {
+          data: storefrontOrder([{ compositeId: coal.compositeId, quantity: 1 }], { deliveryType: "drone" }),
+        },
+      },
+    });
+    assert.equal(unknown.status, 400);
+    assert.match(unknown.text, /ENUM_ORDER_DELIVERYTYPE/);
+    assert.equal(await f.orderCount(), orders);
   });
 
   test("every order status reads back with its GraphQL enum name and filters by its label", async () => {
@@ -1206,6 +1260,47 @@ describe("admin edits through the Content Manager and MCP", () => {
     assert.equal(await f.statusOf(order), CANCELLED);
     assert.equal(await f.isReserved(order), false);
     assert.deepEqual(await f.stock(coal), [2, 2, 2, 2]);
+  });
+
+  test("the migration lets roles that edit the branch also see and edit the delivery address", async () => {
+    const role = await strapi
+      .service("admin::role")
+      .create({ name: `delivery-${randomUUID()}`, description: "" });
+    await strapi.service("admin::role").assignPermissions(role.id, [
+      {
+        action: "plugin::content-manager.explorer.read",
+        subject: ORDER_UID,
+        properties: { fields: ["name", "department"] },
+        conditions: [],
+      },
+      {
+        action: "plugin::content-manager.explorer.update",
+        subject: ORDER_UID,
+        properties: { fields: ["orderStatus"] },
+        conditions: [],
+      },
+    ]);
+
+    await addDeliveryFields.up(f.db);
+    await addDeliveryFields.up(f.db);
+
+    const granted = await strapi.db
+      .query("admin::permission")
+      .findMany({ where: { role: role.id, subject: ORDER_UID } });
+    const fieldsOf = (action) =>
+      granted.find((permission) => permission.action === action).properties
+        .fields;
+    assert.deepEqual(fieldsOf("plugin::content-manager.explorer.read"), [
+      "name",
+      "department",
+      "deliveryType",
+      "street",
+      "house",
+      "apartment",
+    ]);
+    assert.deepEqual(fieldsOf("plugin::content-manager.explorer.update"), [
+      "orderStatus",
+    ]);
   });
 
   test("an MCP edit of a reserved order's items is refused and moves nothing", async () => {

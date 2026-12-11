@@ -283,19 +283,21 @@ for (const locale of ["uk", "ru"]) {
     }
   });
 
-  test(`${locale} delivery and about texts name cities and cross-link`, () => {
+  test(`${locale} delivery and about texts name only Kyiv as the dispatch city and cross-link`, () => {
     const pages = Object.fromEntries(
       infoTexts(m).map(({ key, texts }) => [key, texts])
     );
-    const cities =
+    const otherCities =
       locale === "uk"
-        ? ["Києві", "Харкові", "Одесі", "Дніпрі", "Львові"]
-        : ["Киеве", "Харькове", "Одессе", "Днепре", "Львове"];
-    for (const key of ["Pages.Delivery", "Pages.About"]) {
-      const text = pages[key].join(" ");
-      for (const city of cities)
-        assert.ok(text.includes(city), `${key}: ${city}`);
-    }
+        ? /Харк|Одес|Дніпр|Льв|Запоріж|Вінниц|Полтав|Житомир/
+        : /Харьк|Одесс|Днепр|Львов|Запорож|Винниц|Полтав|Житомир/;
+    for (const key of ["Pages.Delivery", "Pages.About"])
+      assert.doesNotMatch(pages[key].join(" "), otherCities, key);
+    assert.ok(
+      pages["Pages.Delivery"]
+        .join(" ")
+        .includes(locale === "uk" ? "з Києва" : "из Киева")
+    );
     const about = pages["Pages.About"].flatMap((text) =>
       textLinks(text, locale)
     );
@@ -321,6 +323,81 @@ for (const locale of ["uk", "ru"]) {
           hrefs.includes(`/${locale}/contacts`),
         key
       );
+    }
+  });
+}
+
+const GUIDES = [
+  { own: "/bong", node: (m) => m.Bong.Main, h1: (m) => m.Bong.title },
+  {
+    own: "/pod/pod-systemy",
+    node: (m) => m.Pod.Types["pod-systemy"],
+    h1: (m) => m.Pod.Types["pod-systemy"].title,
+    legal: true
+  },
+  {
+    own: "/tobacco/swipe",
+    node: (m) => m.Tobacco.Brands.swipe,
+    h1: (m) => m.Tobacco.Brands.swipe.heading,
+    legal: true
+  }
+];
+const LEGAL_BANNED =
+  /купи|купу|покупа|найкращ|лучш|дешев|вигідн|выгодн|знижк|скидк|акці|акци|промо|здоров|шкод|вред|безпечн|безопасн/i;
+const guideWords = (texts) =>
+  texts
+    .join(" ")
+    .replace(/\]\([^)]*\)/g, "")
+    .split(/\s+/)
+    .filter((word) => /[\p{L}\d]/u.test(word)).length;
+
+for (const locale of ["uk", "ru"]) {
+  const m = messages[locale];
+
+  test(`${locale} bong hub, pod systems and Swipe guides link live pages and keep a neutral tone`, () => {
+    for (const { own, node, h1, legal } of GUIDES) {
+      const { sections } = node(m);
+      assert.ok(Array.isArray(sections) && sections.length >= 2, own);
+      const titles = sections.map(({ title }) => title);
+      assert.equal(new Set(titles).size, titles.length, `${own} titles`);
+      assert.ok(!titles.includes(h1(m)), `${own} repeats the H1`);
+      const texts = sections.flatMap(({ title, paragraphs, items }) => {
+        assert.ok(title?.trim(), own);
+        assert.doesNotMatch(title, /\]\(/, `${own}: ${title}`);
+        assert.ok(paragraphs?.length > 0, `${own}: ${title}`);
+        return [...paragraphs, ...(items ?? [])];
+      });
+      const words = guideWords(texts);
+      assert.ok(words >= 150 && words <= 700, `${own} has ${words} words`);
+      const hrefs = texts.flatMap((text) =>
+        parseFaqText(text, locale)
+          .flat()
+          .filter((part) => typeof part !== "string")
+          .map((part) => part.href)
+      );
+      assert.ok(
+        hrefs.length >= Math.floor((words / 100) * 3),
+        `${own} has ${hrefs.length} links for ${words} words`
+      );
+      assert.ok(
+        hrefs.length <= (words / 100) * 5,
+        `${own} has ${hrefs.length} links for ${words} words`
+      );
+      assert.equal(new Set(hrefs).size, hrefs.length, `${own} repeats a link`);
+      for (const href of hrefs) {
+        assert.match(href, new RegExp(`^/${locale}/`), `${own}: ${href}`);
+        assert.notEqual(href, `/${locale}${own}`, `${own} links to itself`);
+        assert.ok(isLiveRoute(m, href), `${own}: ${href} is not live`);
+      }
+      for (const text of [...titles, ...texts]) {
+        assert.doesNotMatch(text, /\d+\s*(грн|₴)/, `${own}: ${text}`);
+        if (legal) assert.doesNotMatch(text, LEGAL_BANNED, `${own}: ${text}`);
+      }
+      if (legal)
+        assert.ok(
+          texts.some((text) => /(?<!\d)18(?!\d)/.test(text)),
+          `${own} age limit`
+        );
     }
   });
 }

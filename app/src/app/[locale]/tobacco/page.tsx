@@ -1,12 +1,15 @@
 import { Breadcrumb } from "@/componets/molecules/Breadcrumb";
 import { Head } from "@/componets/molecules/Head";
 import { SectionFAQ } from "@/componets/organisms/SectionFAQ";
+import {
+  SectionText,
+  type TextSection
+} from "@/componets/organisms/SectionText";
 import { ProductsPage } from "@/componets/pages/ProductsPage";
 import { GET_ALL_BRANDS_QUERY } from "@/query/brand";
 import { getTranslations } from "next-intl/server";
 
 import { categoryMetadataText } from "@/lib/categoryPrice";
-import { withLandingCityFaq } from "@/lib/landingCityLinks";
 import { listPageText } from "@/lib/listPageText";
 import {
   type ListSearchParams,
@@ -18,6 +21,7 @@ import { faqPlainText } from "@/utils/faqText";
 import { getLocale } from "@/utils/helpers";
 import { buildAlternates } from "@/utils/seo/alternates";
 import { getBreadcrumbProps } from "@/utils/seo/breadcrumbs";
+import { productItemListJsonLd } from "@/utils/seo/itemListJsonLd";
 import { SITE_NAME, SITE_OPEN_GRAPH_IMAGES } from "@/utils/seo/openGraph";
 import { Category } from "@/utils/types";
 
@@ -91,7 +95,8 @@ export default async function TobaccoPage({
     })
   ]);
 
-  const faq = await withLandingCityFaq(locale, "swipe", tFAQ.raw("faq"));
+  const faq = tFAQ.raw("faq") as { title: string; subtitle: string }[];
+  const sections = tFAQ.raw("sections") as TextSection[];
   const mainEntity = faq.map(({ title, subtitle }) => ({
     "@type": "Question",
     name: title,
@@ -113,6 +118,7 @@ export default async function TobaccoPage({
       <Breadcrumb
         {...await getBreadcrumbProps(getLocale(params), [{ slug: "tobacco" }])}
       />
+      <Head structuredData={productItemListJsonLd(locale, initialList)} />
       <ProductsPage
         initialList={initialList}
         loading={false}
@@ -120,6 +126,7 @@ export default async function TobaccoPage({
         list={data.brands.data}
         category={Category.TOBACCO}
       />
+      <SectionText sections={sections} locale={locale} />
       <SectionFAQ nameTranslations="Tobacco.Main" faq={faq} params={params} />
     </>
   );

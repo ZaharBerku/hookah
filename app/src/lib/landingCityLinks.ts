@@ -17,34 +17,25 @@ import {
 
 type CityForm = (typeof CITY_FORMS)[keyof typeof CITY_FORMS];
 
-const buyPhrase = (messages: unknown, sectionKey: LandingSectionKey) => {
-  const buy = (messages as { CityLandings?: Record<string, { buy?: unknown }> })
-    ?.CityLandings?.[sectionKey]?.buy;
-  return typeof buy === "string" ? buy : undefined;
-};
-
 const cityLinks = (
   messages: unknown,
   locale: "uk" | "ru",
   sectionKey: LandingSectionKey,
-  form: CityForm = "to",
+  form: CityForm = "of",
   exclude?: string
-) => {
-  const buy = form === "in" ? buyPhrase(messages, sectionKey) : "";
-  if (buy === undefined) return [];
-  return indexableLandingCities(sectionKey).flatMap((slug) => {
+) =>
+  indexableLandingCities(sectionKey).flatMap((slug) => {
     if (slug === exclude) return [];
     const name = getCatalogLandingMessages(messages, sectionKey, slug)?.[form];
     return typeof name === "string"
       ? [
           {
             href: `/${locale}/${LANDING_SECTIONS[sectionKey].path}/${slug}`,
-            name: buy ? `${buy} ${name}` : name
+            name
           }
         ]
       : [];
   });
-};
 
 const conjunction = (messages: unknown) => {
   const and = (messages as { CityLandings?: { and?: unknown } })?.CityLandings
@@ -64,11 +55,7 @@ export async function landingCityLists(
       cityLinks(messages, locale, sectionKey, form, exclude),
       and
     );
-  return {
-    cities: list(CITY_FORMS.cities),
-    citiesOf: list(CITY_FORMS.citiesOf),
-    citiesBuy: list(CITY_FORMS.citiesBuy)
-  };
+  return { citiesOf: list(CITY_FORMS.citiesOf) };
 }
 
 export async function landingCityFiller(
@@ -80,20 +67,8 @@ export async function landingCityFiller(
   return (text: string) => fillCityList(text, lists);
 }
 
-export async function withLandingCityFaq(
-  locale: "uk" | "ru",
-  sectionKey: LandingSectionKey,
-  faq: { title: string; subtitle: string }[]
-) {
-  const fill = await landingCityFiller(locale, sectionKey);
-  return faq.map(({ title, subtitle }) => ({
-    title,
-    subtitle: fill(subtitle)
-  }));
-}
-
 export async function withLandingCitySections<
-  Section extends { title: string; paragraphs: string[]; items?: string[] }
+  Section extends { title?: string; paragraphs: string[]; items?: string[] }
 >(
   locale: "uk" | "ru",
   sectionKey: LandingSectionKey,

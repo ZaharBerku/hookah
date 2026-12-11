@@ -118,6 +118,7 @@ const loadAccessoryBrandPage = (name, slug) =>
         throw new Error("notFound");
       }
     },
+    "@/componets/molecules/Head": { Head: () => null },
     "@/componets/molecules/Breadcrumb": { Breadcrumb: () => null },
     "@/componets/organisms/SectionFAQ": { SectionFAQ },
     "@/componets/organisms/SiblingBrands": { SiblingBrands: () => null },

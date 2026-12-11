@@ -3,7 +3,7 @@ import { Typography } from "@/componets/atoms/Typography";
 import { FC, ReactNode } from "react";
 
 export interface TextSection {
-  title: string;
+  title?: string;
   paragraphs: string[];
   items?: string[];
 }
@@ -18,14 +18,16 @@ const SectionText: FC<SectionTextProps> = ({ sections, locale, children }) => {
   if (!sections?.length) return null;
   return (
     <section className="flex flex-col w-full max-w-4xl gap-10 mt-24 mx-auto">
-      {sections.map(({ title, paragraphs, items }) => (
-        <div className="flex flex-col gap-4" key={title}>
-          <Typography
-            tag="h2"
-            variant="h3"
-            className="!text-base-lg"
-            text={title}
-          />
+      {sections.map(({ title, paragraphs, items }, index) => (
+        <div className="flex flex-col gap-4" key={title ?? index}>
+          {title ? (
+            <Typography
+              tag="h2"
+              variant="h3"
+              className="!text-base-lg"
+              text={title}
+            />
+          ) : null}
           {paragraphs.map((paragraph, index) => (
             <p
               key={index}

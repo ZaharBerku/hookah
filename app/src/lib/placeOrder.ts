@@ -8,6 +8,7 @@ import type { DocumentNode } from "graphql";
 import { createHash } from "node:crypto";
 import { z } from "zod";
 
+import { ADDRESS_LIMITS } from "@/lib/delivery";
 import { buildOrderMessages, type StoredOrderItem } from "@/lib/orderMessage";
 import { buildOrderReceipt } from "@/lib/orderReceipt";
 import type { RateLimitResult } from "@/lib/rateLimit";
@@ -40,12 +41,19 @@ const text = (max: number) =>
     .transform((value) => value.replace(/\s+/g, " ").trim())
     .pipe(z.string().min(1).max(max));
 
-const OrderRequestSchema = z.object({
+const optionalText = (max: number) =>
+  z
+    .string()
+    .transform((value) => value.replace(/\s+/g, " ").trim())
+    .pipe(z.string().max(max))
+    .nullish()
+    .transform((value) => value || null);
+
+const OrderBaseSchema = z.object({
   name: text(100),
   lastName: text(100),
   city: text(200),
   phone: z.string().regex(phoneRegex),
-  warehouses: text(300),
   locale: z.enum(["uk", "ru"]),
   idempotencyKey: z
     .string()
@@ -63,6 +71,27 @@ const OrderRequestSchema = z.object({
     .min(1)
     .max(MAX_ORDER_ITEMS)
 });
+
+const OrderRequestSchema = z.preprocess(
+  (input) =>
+    input &&
+    typeof input === "object" &&
+    (input as { deliveryType?: unknown }).deliveryType == null
+      ? { ...input, deliveryType: "warehouse" }
+      : input,
+  z.discriminatedUnion("deliveryType", [
+    OrderBaseSchema.extend({
+      deliveryType: z.literal("warehouse"),
+      warehouses: text(300)
+    }),
+    OrderBaseSchema.extend({
+      deliveryType: z.literal("courier"),
+      street: text(ADDRESS_LIMITS.street),
+      house: text(ADDRESS_LIMITS.house),
+      apartment: optionalText(ADDRESS_LIMITS.apartment)
+    })
+  ])
+);
 
 export type GraphqlOptions = { recovery?: boolean };
 
@@ -224,6 +253,10 @@ const createOrderNotifier = (deps: NotifierDeps) => {
           city: stored.address,
           phone: stored.phoneNumber,
           warehouse: stored.department,
+          deliveryType: stored.deliveryType,
+          street: stored.street,
+          house: stored.house,
+          apartment: stored.apartment,
           items: parseStoredItems(stored.order),
           promocode: stored.promocode,
           promocodeDiscount: stored.promocodeDiscount
@@ -326,6 +359,15 @@ export const placeOrder = async (
     return invalidOrder(["items"]);
   }
 
+  const delivery =
+    request.deliveryType === "courier"
+      ? {
+          deliveryType: request.deliveryType,
+          street: request.street,
+          house: request.house,
+          apartment: request.apartment
+        }
+      : { warehouses: request.warehouses };
   const requestHash = createHash("sha256")
     .update(
       JSON.stringify({
@@ -336,7 +378,7 @@ export const placeOrder = async (
         lastName: request.lastName,
         city: request.city,
         phone: request.phone,
-        warehouses: request.warehouses,
+        ...delivery,
         promocode: request.promocode || null
       })
     )
@@ -497,7 +539,14 @@ export const placeOrder = async (
           lastName: request.lastName,
           phoneNumber: request.phone,
           address: request.city,
-          department: request.warehouses,
+          department:
+            request.deliveryType === "warehouse" ? request.warehouses : null,
+          deliveryType: request.deliveryType,
+          ...(request.deliveryType === "courier" && {
+            street: request.street,
+            house: request.house,
+            apartment: request.apartment
+          }),
           order,
           promocode: request.promocode || null,
           idempotencyKey: request.idempotencyKey,

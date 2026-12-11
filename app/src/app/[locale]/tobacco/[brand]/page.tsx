@@ -23,6 +23,7 @@ import { getLocale } from "@/utils/helpers";
 import { replaceS3WithCDN } from "@/utils/helpers/replaceS3WithCDN";
 import { buildAlternates } from "@/utils/seo/alternates";
 import { getBreadcrumbProps } from "@/utils/seo/breadcrumbs";
+import { productItemListJsonLd } from "@/utils/seo/itemListJsonLd";
 import { SITE_NAME } from "@/utils/seo/openGraph";
 import { Category } from "@/utils/types";
 
@@ -64,6 +65,7 @@ export default async function Brand({
     category: Category.TOBACCO,
     brandSlug: params.brand
   });
+  const sections = [...(brandTexts.sections ?? []), ...(citySections ?? [])];
   const mainEntity = brandTexts.faq.map(
     ({ title, subtitle }: { title: string; subtitle: string }) => ({
       "@type": "Question",
@@ -89,6 +91,7 @@ export default async function Brand({
           { slug: params.brand, name: brandName }
         ])}
       />
+      <Head structuredData={productItemListJsonLd(locale, initialList)} />
       <BrandPage
         initialList={initialList}
         loading={loading}
@@ -103,7 +106,9 @@ export default async function Brand({
         current={params.brand}
         total={initialList?.pagination?.total}
       />
-      {citySections && <SectionText sections={citySections} locale={locale} />}
+      {sections.length > 0 && (
+        <SectionText sections={sections} locale={locale} />
+      )}
       {brandTexts.hasFaq && (
         <SectionFAQ
           nameTranslations={`Tobacco.Brands.${params.brand}`}

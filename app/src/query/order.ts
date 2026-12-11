@@ -13,6 +13,10 @@ export const CREATE_ORDER_MUTATION = gql`
           status: orderStatus
           order
           department
+          deliveryType
+          street
+          house
+          apartment
           promocode
           promocodeDiscount
           notifiedAt
@@ -57,6 +61,10 @@ export const GET_ORDER_BY_KEY_QUERY = gql`
           phoneNumber
           address
           department
+          deliveryType
+          street
+          house
+          apartment
           order
           promocode
           promocodeDiscount
@@ -91,6 +99,10 @@ export const GET_UNNOTIFIED_ORDERS_QUERY = gql`
           phoneNumber
           address
           department
+          deliveryType
+          street
+          house
+          apartment
           order
           promocode
           promocodeDiscount

@@ -1,6 +1,10 @@
 import { Breadcrumb } from "@/componets/molecules/Breadcrumb";
 import { Head } from "@/componets/molecules/Head";
 import { SectionFAQ } from "@/componets/organisms/SectionFAQ";
+import {
+  SectionText,
+  type TextSection
+} from "@/componets/organisms/SectionText";
 import { ProductsPage } from "@/componets/pages/ProductsPage";
 import { getTranslations } from "next-intl/server";
 
@@ -19,6 +23,7 @@ import { getLocale } from "@/utils/helpers";
 import { buildAlternates } from "@/utils/seo/alternates";
 import { getBreadcrumbProps } from "@/utils/seo/breadcrumbs";
 import { faqPageJsonLd } from "@/utils/seo/faqJsonLd";
+import { productItemListJsonLd } from "@/utils/seo/itemListJsonLd";
 import { SITE_NAME, SITE_OPEN_GRAPH_IMAGES } from "@/utils/seo/openGraph";
 import { Category } from "@/utils/types";
 
@@ -51,6 +56,7 @@ export default async function Bong({
     <>
       <Head structuredData={faqPageJsonLd(t.raw("Main.faq")) ?? undefined} />
       <Breadcrumb {...await getBreadcrumbProps(locale, [{ slug: "bong" }])} />
+      <Head structuredData={productItemListJsonLd(locale, initialList)} />
       <ProductsPage
         initialList={initialList}
         loading={loading}
@@ -58,6 +64,10 @@ export default async function Bong({
         list={types.length ? types : null}
         category={Category.BONG}
         filterMissing={filterMissing}
+      />
+      <SectionText
+        sections={t.raw("Main.sections") as TextSection[]}
+        locale={locale}
       />
       <SectionFAQ nameTranslations={"Bong.Main"} params={params} />
     </>

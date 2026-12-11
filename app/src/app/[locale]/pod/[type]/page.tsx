@@ -19,6 +19,7 @@ import {
 import { requireListingType } from "@/lib/requireListingType";
 import { cachedQuery, getCachedQuery } from "@/lib/server";
 import { encodeFilterPage } from "@/utils/catalog/filterPageKey";
+import { typeFaqTitle, typeTextSections } from "@/utils/catalog/listingType";
 import { checkImageFormat, getLocale } from "@/utils/helpers";
 import { buildAlternates } from "@/utils/seo/alternates";
 import { getBreadcrumbProps } from "@/utils/seo/breadcrumbs";
@@ -37,7 +38,7 @@ export default async function PodType({
   searchParams: ListSearchParams;
 }) {
   const locale = getLocale(params);
-  await requireListingType(locale, "Pod", params.type);
+  const entry = await requireListingType(locale, "Pod", params.type);
   const t = await getTranslations({
     locale,
     namespace: `Pod.Types.${params.type}`
@@ -66,6 +67,10 @@ export default async function PodType({
     category: Category.POD,
     type: params.type
   });
+  const sections = [
+    ...(typeTextSections(entry) ?? []),
+    ...(citySections ?? [])
+  ];
 
   return (
     <>
@@ -86,9 +91,10 @@ export default async function PodType({
         defaultPageFilter={encodeFilterPage(page)}
         filterMissing={filterMissing}
       />
-      {citySections && <SectionText sections={citySections} locale={locale} />}
+      <SectionText sections={sections} locale={locale} />
       <SectionFAQ
         nameTranslations={`Pod.Types.${params.type}`}
+        title={typeFaqTitle(entry)}
         params={params}
       />
     </>

@@ -30,11 +30,11 @@ export const CITY_SLUGS = [
 export type CitySlug = (typeof CITY_SLUGS)[number];
 
 // Bump with every edit of city texts or selections: no city sitemap entry is older.
-export const CITY_PAGES_EDITED_AT = new Date("2026-12-08T19:15:00.000Z");
+export const CITY_PAGES_EDITED_AT = new Date("2026-12-11T13:45:00.000Z");
 
 export interface LandingSection {
   path: string;
-  category: Category.HOOKAH | Category.TOBACCO | Category.BONG;
+  category: Category.HOOKAH | Category.TOBACCO | Category.BONG | Category.COAL;
   type?: string;
   brandSlug?: string;
   namespace: string;
@@ -142,7 +142,13 @@ export const LANDING_SECTIONS = {
     type: "bonhy",
     namespace: "CityLandings.bong.Cities",
     cityLinks: "CityLandings.bong.Links",
-    cities: []
+    cities: ["kyiv"]
+  },
+  coal: {
+    path: "coal",
+    category: Category.COAL,
+    namespace: "CityLandings.coal.Cities",
+    cities: ["kyiv"]
   }
 } as const satisfies Record<string, LandingSection>;
 

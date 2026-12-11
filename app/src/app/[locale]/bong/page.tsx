@@ -1,6 +1,10 @@
 import { Breadcrumb } from "@/componets/molecules/Breadcrumb";
 import { Head } from "@/componets/molecules/Head";
 import { SectionFAQ } from "@/componets/organisms/SectionFAQ";
+import {
+  SectionText,
+  type TextSection
+} from "@/componets/organisms/SectionText";
 import { ProductsPage } from "@/componets/pages/ProductsPage";
 import { getTranslations } from "next-intl/server";
 
@@ -60,6 +64,10 @@ export default async function Bong({
         list={types.length ? types : null}
         category={Category.BONG}
         filterMissing={filterMissing}
+      />
+      <SectionText
+        sections={t.raw("Main.sections") as TextSection[]}
+        locale={locale}
       />
       <SectionFAQ nameTranslations={"Bong.Main"} params={params} />
     </>

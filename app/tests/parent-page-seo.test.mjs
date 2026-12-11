@@ -286,3 +286,55 @@ for (const locale of LOCALES) {
     );
   });
 }
+
+const guideStubs = {
+  ...typePageStubs,
+  "@/lib/categoryTypes": {
+    getPopulatedCategoryTypes: async () => ({
+      loading: false,
+      data: { types: { data: [] } }
+    })
+  }
+};
+
+for (const locale of LOCALES) {
+  test(`the bong hub, pod systems and Swipe pages render their guide above the FAQ in ${locale}`, async () => {
+    const m = messages[locale];
+    for (const [path, params, guide] of [
+      ["bong", {}, m.Bong.Main.sections],
+      [
+        "pod/[type]",
+        { type: "pod-systemy" },
+        m.Pod.Types["pod-systemy"].sections
+      ],
+      ["tobacco/[brand]", { brand: "swipe" }, m.Tobacco.Brands.swipe.sections]
+    ]) {
+      const tree = await loadPage(path, 100, guideStubs).default({
+        params: { locale, ...params },
+        searchParams: {}
+      });
+      assert.ok(guide.length > 0, path);
+      const order = [tree.props.children]
+        .flat(Infinity)
+        .filter(Boolean)
+        .map(({ type }) => type);
+      assert.ok(order.indexOf(SectionText) < order.indexOf(SectionFAQ), path);
+      assert.deepEqual(
+        find(tree, SectionText).props.sections.slice(0, guide.length),
+        guide,
+        path
+      );
+    }
+  });
+
+  test(`the pod systems FAQ gets a heading of its own in ${locale}`, async () => {
+    const tree = await loadPage("pod/[type]", 100, guideStubs).default({
+      params: { locale, type: "pod-systemy" },
+      searchParams: {}
+    });
+    const entry = messages[locale].Pod.Types["pod-systemy"];
+    const faqTitle = find(tree, SectionFAQ).props.title;
+    assert.equal(faqTitle, entry.faqTitle);
+    assert.notEqual(faqTitle, find(tree, ProductsPage).props.label);
+  });
+}

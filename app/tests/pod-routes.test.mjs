@@ -227,7 +227,7 @@ for (const locale of LOCALES) {
     assert.equal(props.category, "pod");
     assert.equal(props.type, undefined);
 
-    const cities = ["kyiv", "kharkiv", "odesa", "dnipro", "lviv"]
+    const cities = ["kyiv"]
       .map(
         (city) =>
           `[${Pod.Types["pod-systemy"].Landings[city].of}](/${locale}/pod/pod-systemy/${city})`

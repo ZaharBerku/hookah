@@ -62,11 +62,17 @@ const withIndexable = (path, list, cities) => (code, options) =>
     options
   );
 
-test("every pod city page is indexable and lists its own subset of pod systems", () => {
-  assert.deepEqual(
-    [...registry.indexableLandingCities("pod")],
-    [...POD_CITIES]
-  );
+// Other pod cities stay noindex until their pages have facts about the city itself.
+const INDEXED = ["kyiv"];
+
+test("only the Kyiv pod city page is indexable and every pod city lists its own subset of pod systems", () => {
+  assert.deepEqual([...registry.indexableLandingCities("pod")], INDEXED);
+  for (const city of POD_CITIES)
+    assert.equal(
+      catalogLandingOf("pod", city).indexable,
+      INDEXED.includes(city),
+      city
+    );
   const all = Object.keys(catalog).map(Number);
   assert.equal(all.length, 24);
   for (const city of POD_CITIES) {
@@ -277,7 +283,7 @@ const pageSections = async (landing, locale, city) => {
     .flatMap(({ props }) => props.sections);
 };
 
-test("a pod city page shows its selection and links every other pod city page but itself", async (t) => {
+test("a pod city page shows its selection and links only the other indexable pod city pages", async (t) => {
   const previous = process.env.NEXT_PUBLIC_BASE_URL;
   process.env.NEXT_PUBLIC_BASE_URL = BASE;
   t.after(() => {
@@ -312,17 +318,14 @@ test("a pod city page shows its selection and links every other pod city page bu
       for (const other of POD_CITIES)
         assert.equal(
           hrefs.includes(`/${locale}/pod/pod-systemy/${other}`),
-          other !== city,
+          INDEXED.includes(other) && other !== city,
           `${locale} ${city} -> ${other}`
         );
     }
 });
 
 test("a pod city page with no other indexable pod city drops the city sentence and keeps its section", async () => {
-  const landing = loadLanding(
-    {},
-    withIndexable("pod/pod-systemy", "POD_CITIES", ["kyiv"])
-  );
+  const landing = loadLanding();
   for (const locale of LOCALES) {
     const sections = await pageSections(landing, locale, "kyiv");
     const last = sections.at(-1);
@@ -337,7 +340,7 @@ test("a pod city page with no other indexable pod city drops the city sentence a
   }
 });
 
-test("the pod hub and the pod systems page link every pod city page", async () => {
+test("the pod hub and the pod systems page link only the indexable pod city pages", async () => {
   const cityLinks = createLoader({
     "next-intl/server": { getMessages: async ({ locale }) => messages[locale] }
   })(resolve(src, "lib/landingCityLinks.ts"));
@@ -356,8 +359,9 @@ test("the pod hub and the pod systems page link every pod city page", async () =
         paragraphs.flatMap(links)
       );
       for (const city of POD_CITIES)
-        assert.ok(
+        assert.equal(
           hrefs.includes(`/${locale}/pod/pod-systemy/${city}`),
+          INDEXED.includes(city),
           `${locale} ${city}`
         );
     }

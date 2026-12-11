@@ -33,8 +33,14 @@ const LANDINGS = POD_TYPES.flatMap((type) =>
     path: `pod/${type}/${slug}`
   }))
 );
-// Pages that render noindex at launch: 0,6 Ohm until a product exists.
-const LAUNCH_NOINDEX = ["pod/kartrydzhi/0-6-om"];
+// Pages that render noindex at launch: 0,6 Ohm until a product exists, cities other than Kyiv until they have city facts.
+const INDEXED_CITIES = ["kyiv"];
+const LAUNCH_NOINDEX = [
+  "pod/kartrydzhi/0-6-om",
+  ...POD_CITIES.filter((city) => !INDEXED_CITIES.includes(city)).map(
+    (city) => `pod/pod-systemy/${city}`
+  )
+];
 const MIN_SECTION_LINKS = 5;
 const CITY_FORM_KEYS = [
   "name",
@@ -581,9 +587,10 @@ test("pod landing and city routes are live only with their texts", () => {
   const withoutCities = structuredClone(messages.uk);
   delete withoutCities.Pod.CityPage;
   for (const landing of cities) {
-    assert.equal(landing.indexable, true, landing.slug);
+    const indexed = INDEXED_CITIES.includes(landing.slug);
+    assert.equal(landing.indexable, indexed, landing.slug);
     const href = `/uk/pod/pod-systemy/${landing.slug}`;
-    assert.equal(isLiveRoute(messages.uk, href), true, landing.slug);
+    assert.equal(isLiveRoute(messages.uk, href), indexed, landing.slug);
     assert.equal(isLiveRoute(withoutCities, href), false, landing.slug);
   }
   assert.equal(isLiveRoute(messages.uk, "/uk/pod/pod-systemy/lutsk"), false);

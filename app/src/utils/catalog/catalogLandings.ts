@@ -157,7 +157,8 @@ export const LANDING_SECTIONS = {
     allProducts: "CityLandings.pod.all",
     selections: LANDING_SELECTIONS.pod,
     cities: POD_CITIES,
-    indexable: POD_CITIES,
+    // Other pod cities stay noindex until their pages have facts about the city itself.
+    indexable: ["kyiv"],
     cityTemplate: "Pod.CityPage",
     courierCities: POD_CITIES.filter((city) =>
       (COURIER_CITIES as readonly CitySlug[]).includes(city)

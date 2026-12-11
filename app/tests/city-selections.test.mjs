@@ -1064,7 +1064,13 @@ for (const locale of LOCALES) {
         assert.equal(metadata.title, texts.Metadata.title, path);
         assert.equal(metadata.description, texts.Metadata.description, path);
         assert.deepEqual(metadata.alternates, alternates(locale, path), path);
-        assert.equal(metadata.robots, undefined, path);
+        assert.deepEqual(
+          metadata.robots,
+          registry.catalogLandingOf(section, slug).indexable
+            ? undefined
+            : { index: false, follow: true },
+          path
+        );
         assert.equal(metadata.openGraph.url, `${BASE}/${locale}/${path}`);
 
         const tree = await route.Page({ params, searchParams });
@@ -1111,8 +1117,18 @@ for (const locale of LOCALES) {
             ).map(({ attributes }) => attributes.odId)
           );
           assert.equal(props.groups, undefined);
-          // A city list in a section names the section's other cities, never the page itself.
-          const expected = [...texts.delivery, ...texts.sections];
+          // A city list names the section's other indexable cities, and goes when there are none.
+          const others = registry
+            .indexableLandingCities(section)
+            .filter((city) => city !== slug);
+          const expected = [...texts.delivery, ...texts.sections].map(
+            (part) => ({
+              ...part,
+              paragraphs: part.paragraphs.filter(
+                (text) => others.length || !text.includes("{citiesOf}")
+              )
+            })
+          );
           assert.equal(sections.length, expected.length, path);
           sections.forEach(({ paragraphs, ...rest }, index) => {
             const { paragraphs: source, ...own } = expected[index];
@@ -1121,6 +1137,13 @@ for (const locale of LOCALES) {
             paragraphs.forEach((text, line) => {
               if (!source[line].includes("{citiesOf}"))
                 return assert.equal(text, source[line], path);
+              for (const city of others)
+                assert.ok(
+                  text.includes(
+                    `](/${locale}/${LANDING_SECTIONS[section].path}/${city})`
+                  ),
+                  `${path} -> ${city}`
+                );
               assert.doesNotMatch(text, /\{\w+\}/, path);
               assert.match(
                 text,

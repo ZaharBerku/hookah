@@ -19,6 +19,7 @@ import {
 } from "@/lib/productList";
 import { requireListingType } from "@/lib/requireListingType";
 import { cachedQuery, getCachedQuery } from "@/lib/server";
+import { listingTypeSections } from "@/lib/typeTextSections";
 import { encodeFilterPage } from "@/utils/catalog/filterPageKey";
 import { hasTypePriceTitle, typeFaqTitle } from "@/utils/catalog/listingType";
 import { checkImageFormat, getLocale } from "@/utils/helpers";
@@ -65,10 +66,13 @@ export default async function BongType({
     listingFilterMissing({ locale, page, type: params.type, searchParams })
   ]);
   const brands = data.brands.data;
-  const citySections = await listingCityTexts(locale, {
-    category: Category.BONG,
-    type: params.type
-  });
+  const [ownSections, citySections] = await Promise.all([
+    listingTypeSections(entry, Category.BONG, params.type),
+    listingCityTexts(locale, {
+      category: Category.BONG,
+      type: params.type
+    })
+  ]);
 
   return (
     <>
@@ -90,7 +94,10 @@ export default async function BongType({
         defaultPageFilter={encodeFilterPage(page)}
         filterMissing={filterMissing}
       />
-      {citySections && <SectionText sections={citySections} locale={locale} />}
+      <SectionText
+        sections={[...ownSections, ...(citySections ?? [])]}
+        locale={locale}
+      />
       <SectionFAQ
         nameTranslations={`Bong.Types.${params.type}`}
         title={typeFaqTitle(entry)}

@@ -1634,6 +1634,7 @@ const loadTobacco = (transform) =>
       "@/componets/molecules/Breadcrumb": { Breadcrumb },
       "@/componets/molecules/Head": { Head },
       "@/componets/organisms/SectionFAQ": { SectionFAQ },
+      "@/componets/organisms/SectionText": { SectionText },
       "@/componets/pages/ProductsPage": { ProductsPage },
       "next-intl/server": translations,
       "@/lib/productList": {
@@ -1695,8 +1696,13 @@ test("/tobacco names Swipe cities inside one FAQ answer below the products and i
     const tree = await page.default({ params: { locale }, searchParams: {} });
     assert.deepEqual(
       elements(tree).map(({ type }) => type),
-      [Head, Breadcrumb, Head, ProductsPage, SectionFAQ]
+      [Head, Breadcrumb, Head, ProductsPage, SectionText, SectionFAQ]
     );
+    const { sections } = find(tree, SectionText).props;
+    assert.ok(sections.length > 0);
+    for (const { paragraphs } of sections)
+      for (const paragraph of paragraphs)
+        assert.deepEqual(cityPart(paragraph, "swipe"), [], paragraph);
     const { faq } = find(tree, SectionFAQ).props;
     const [answer, ...others] = faqWithCities(faq, "swipe");
     assert.equal(others.length, 0);

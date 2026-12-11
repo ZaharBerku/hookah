@@ -61,3 +61,10 @@ export const hasTypePriceTitle = (entry: MessageObject | undefined) => {
 
 export const typeFaqTitle = (entry: MessageObject | undefined) =>
   typeof entry?.faqTitle === "string" ? entry.faqTitle : undefined;
+
+export type TypeTextSection = { title?: string; paragraphs: string[] };
+
+export const typeTextSections = (entry: MessageObject | undefined) =>
+  Array.isArray(entry?.sections) && entry.sections.length > 0
+    ? (entry.sections as TypeTextSection[])
+    : undefined;

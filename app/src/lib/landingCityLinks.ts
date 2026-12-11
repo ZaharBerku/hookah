@@ -85,15 +85,13 @@ export async function withLandingCityFaq(
   }));
 }
 
-export async function withLandingCitySections(
-  locale: "uk" | "ru",
-  sectionKey: LandingSectionKey,
-  sections: { title: string; paragraphs: string[] }[]
-) {
+export async function withLandingCitySections<
+  Section extends { paragraphs: string[] }
+>(locale: "uk" | "ru", sectionKey: LandingSectionKey, sections: Section[]) {
   const fill = await landingCityFiller(locale, sectionKey);
-  return sections.map(({ title, paragraphs }) => ({
-    title,
-    paragraphs: paragraphs.map(fill)
+  return sections.map((section) => ({
+    ...section,
+    paragraphs: section.paragraphs.map(fill)
   }));
 }
 

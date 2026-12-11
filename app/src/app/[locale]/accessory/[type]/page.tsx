@@ -1,6 +1,7 @@
 import { Breadcrumb } from "@/componets/molecules/Breadcrumb";
 import { Head } from "@/componets/molecules/Head";
 import { SectionFAQ } from "@/componets/organisms/SectionFAQ";
+import { SectionText } from "@/componets/organisms/SectionText";
 import { ProductsPage } from "@/componets/pages/ProductsPage";
 import { GET_BRANDS_BY_TYPE_SLUG_QUERY } from "@/query/brand";
 import { GET_TYPES_BY_SLUG_QUERY } from "@/query/type";
@@ -18,6 +19,7 @@ import {
 import { requireListingType } from "@/lib/requireListingType";
 import { cachedQuery, getCachedQuery } from "@/lib/server";
 import { subtypeChips } from "@/lib/subtypes";
+import { listingTypeSections } from "@/lib/typeTextSections";
 import { encodeFilterPage } from "@/utils/catalog/filterPageKey";
 import { hasTypePriceTitle, typeFaqTitle } from "@/utils/catalog/listingType";
 import { subtypesCoverType } from "@/utils/catalog/subtypes";
@@ -49,7 +51,7 @@ export default async function CoalType({
   const subtypes = subtypesCoverType(params.type)
     ? await subtypeChips(locale, params.type)
     : [];
-  const [brands, initialList, filterPage] = await Promise.all([
+  const [brands, initialList, filterPage, sections] = await Promise.all([
     subtypes.length
       ? null
       : getCachedQuery({
@@ -72,7 +74,8 @@ export default async function CoalType({
       fallback: "/accessory/*",
       type: params.type,
       searchParams
-    })
+    }),
+    listingTypeSections(entry, Category.ACCESSORY, params.type)
   ]);
   const list = brands
     ? brands.data.brands.data
@@ -104,6 +107,7 @@ export default async function CoalType({
         type={params.type}
         defaultPageFilter={encodeFilterPage(filterPage)}
       />
+      <SectionText sections={sections} locale={locale} />
       <SectionFAQ
         nameTranslations={`Accessory.Types.${params.type}`}
         title={typeFaqTitle(entry)}

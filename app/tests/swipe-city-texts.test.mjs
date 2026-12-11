@@ -151,7 +151,7 @@ const pageTexts = (entry) => [
     ...paragraphs
   ]),
   ...(entry.sections ?? []).flatMap(({ title, paragraphs }) => [
-    title,
+    ...(title ? [title] : []),
     ...paragraphs
   ]),
   ...(entry.faq ?? []).flatMap(({ title, subtitle }) => [title, subtitle])

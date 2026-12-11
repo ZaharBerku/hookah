@@ -17,8 +17,13 @@ const messages = Object.fromEntries(
 
 const PRICE = "99999";
 const NAME = "Под-система Elf Bar ELFX";
+// Longest product names of the launch assortment, `<type> <brand> <model> <colour>`.
+const LONGEST_PRODUCT_NAME = {
+  uk: "Под-система Vaporesso Eco Nano Pro сріблястий",
+  ru: "Под-система Vaporesso Eco Nano Pro серебристый"
+};
 const FORBIDDEN =
-  /купит|купуй|купить|знижк|скидк|акці|акци|хіт|хит|найкращ|лучш|вигідн|выгодн|шкод|вред|здоров|смак|вкус/i;
+  /купит|купуй|купить|знижк|скидк|акці|акци|хіт|хит|найкращ|лучш|вигідн|выгодн|шкод|вред|здоров|смак|вкус|дешев|бонус|безпечн|безопасн/i;
 const CITIES = {
   uk: [
     /Київ|Києв/,
@@ -181,6 +186,11 @@ for (const locale of LOCALES) {
       const limit = /\.title\w*$/.test(path) ? 65 : 160;
       assert.ok(value.length <= limit, `${path}: ${value.length}`);
     }
+    const productTitle = pod.Product.Metadata.title.replace(
+      "{name}",
+      LONGEST_PRODUCT_NAME[locale]
+    );
+    assert.ok(productTitle.length <= 65, productTitle);
     for (const type of POD_TYPES) {
       const description = fill(pod.Types[type].Brands.description);
       assert.ok(description.length <= 160, `${type} brand description`);
@@ -375,7 +385,9 @@ test("pod FAQ link guard accepts only stocked pod brands", () => {
 test("uk and ru pod texts are written separately", () => {
   const ru = new Map(pageTexts(messages.ru.Pod));
   const compared = pageTexts(messages.uk.Pod).filter(([path]) =>
-    /(\.Metadata\.\w+|\.title|\.subtitle|\.description)$/.test(path)
+    /(\.Metadata\.\w+|\.title|\.subtitle|\.description|\.paragraphs\.\d+)$/.test(
+      path
+    )
   );
   assert.ok(compared.length >= 30, `${compared.length} texts compared`);
   for (const [path, uk] of compared) {

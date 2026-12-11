@@ -31,6 +31,7 @@ const LANDINGS_MODULE = "utils/catalog/catalogLandings.ts";
 const registry = createLoader({})(resolve(src, LANDINGS_MODULE));
 const { CITY_SLUGS, LANDING_SECTIONS, LANDING_SECTION_KEYS, landingCities } =
   registry;
+const INDEXABLE = ["kyiv", "kharkiv", "lviv", "odesa", "dnipro"];
 
 // The registry with bong cities switched on, as the one config entry would do.
 const withBongCities = (code, options) =>
@@ -49,10 +50,8 @@ const withIndexable = (path, cities) => (code, options) =>
   runInThisContext(
     options.filename.endsWith(`${sep}catalogLandings.ts`)
       ? code.replace(
-          new RegExp(
-            `(path: "${path}",[\\s\\S]*?cities: (exports\\.)?CITY_SLUGS)\\b`
-          ),
-          `$1, indexable: ${JSON.stringify(cities)}`
+          new RegExp(`(path: "${path}",[\\s\\S]*?indexable: )[A-Z_]+`),
+          `$1${JSON.stringify(cities)}`
         )
       : code,
     options
@@ -150,15 +149,13 @@ test("the registry keeps every section's landings on unique, product-free slugs"
   assert.deepEqual([...landingCities("bong")], []);
   assert.equal(new Set(CITY_SLUGS).size, 12);
   for (const key of ["hookah", "swipe"])
-    assert.deepEqual(
-      [...registry.indexableLandingCities(key)],
-      [...CITY_SLUGS]
-    );
+    assert.deepEqual([...registry.indexableLandingCities(key)], INDEXABLE);
   assert.deepEqual(
     [...registry.indexableLandingCities("pod")],
     [...landingCities("pod")]
   );
-  assert.ok(registry.CATALOG_LANDINGS.every(({ indexable }) => indexable));
+  for (const { city, slug, indexable } of registry.CATALOG_LANDINGS)
+    assert.equal(indexable, !city || INDEXABLE.includes(slug), slug);
   assert.ok(
     registry.CATALOG_LANDINGS.filter(({ city }) => city).every(
       ({ filter }) => filter === null
@@ -170,10 +167,7 @@ test("the registry keeps every section's landings on unique, product-free slugs"
   )(resolve(src, LANDINGS_MODULE));
   assert.deepEqual([...closed.indexableLandingCities("swipe")], ["kyiv"]);
   assert.deepEqual([...closed.landingCities("swipe")], [...CITY_SLUGS]);
-  assert.deepEqual(
-    [...closed.indexableLandingCities("hookah")],
-    [...CITY_SLUGS]
-  );
+  assert.deepEqual([...closed.indexableLandingCities("hookah")], INDEXABLE);
   const { parseOdId, parseProductUrl } = createLoader({})(
     resolve(src, "utils/seo/productRoute.ts")
   );
@@ -199,7 +193,7 @@ test("a city page links the same city's pages of other sections only while they 
       .sameCityLandings(loaded.catalogLandingOf(section, slug))
       .map(({ section: other }) => other);
   assert.deepEqual(sameCity(registry, "hookah", "kyiv"), ["swipe", "pod"]);
-  assert.deepEqual(sameCity(registry, "swipe", "rivne"), ["hookah"]);
+  assert.deepEqual(sameCity(registry, "swipe", "rivne"), []);
   assert.deepEqual(sameCity(registry, "pod", "lviv"), ["hookah", "swipe"]);
   const closed = createLoader(
     {},
@@ -470,8 +464,13 @@ for (const locale of LOCALES) {
       }).catalogLandingRoute("swipe", city);
       const path = `tobacco/swipe/${city}`;
 
+      const indexable = INDEXABLE.includes(city);
       const metadata = await route.generateMetadata(request(locale));
-      assert.equal(metadata.robots, undefined);
+      assert.deepEqual(
+        metadata.robots,
+        indexable ? undefined : { index: false, follow: true },
+        city
+      );
       assert.deepEqual(metadata.alternates, alternates(locale, path));
       assert.equal(metadata.openGraph.url, `${BASE}/${locale}/${path}`);
       assert.doesNotMatch(metadata.description, /\{\w+\}/);
@@ -499,10 +498,12 @@ for (const locale of LOCALES) {
       const delivery = find(tree, CityDelivery).props;
       assert.equal(delivery.locale, locale);
       assert.equal(delivery.block.items.length, 6);
-      assert.match(
-        delivery.sameCity,
-        new RegExp(`/${locale}/hookah/${city}\\)`)
-      );
+      if (indexable)
+        assert.match(
+          delivery.sameCity,
+          new RegExp(`/${locale}/hookah/${city}\\)`)
+        );
+      else assert.equal(delivery.sameCity, undefined, city);
       const { sections } = find(tree, SectionText).props;
       assert.equal(sections.length, texts.sections.length);
       assert.doesNotMatch(JSON.stringify(sections), /\{\w+\}/);
@@ -617,7 +618,7 @@ for (const locale of LOCALES) {
     );
     assert.deepEqual(
       [...closedRegistry.indexableLandingCities("swipe")],
-      [...CITY_SLUGS]
+      INDEXABLE
     );
     for (const slug of CITY_SLUGS) {
       const metadata = await closed
@@ -764,7 +765,7 @@ for (const locale of LOCALES) {
     assert.equal(menu.summary, summary);
     assert.deepEqual(
       menu.links,
-      CITY_SLUGS.map((city) => ({
+      INDEXABLE.map((city) => ({
         href: `/${locale}/tobacco/swipe/${city}`,
         name: messages.CityDelivery.Cities[city].name
       }))
@@ -856,7 +857,7 @@ test("city landings enter the sitemap only with products and texts in that local
   index.uk.set("tobacco/swipe", date);
   const totals = Object.fromEntries(swipePaths.map((path) => [path, 4]));
   const entries = sitemapLandings(index, {
-    uk: { ...totals, "tobacco/swipe/rivne": 0 },
+    uk: { ...totals, "tobacco/swipe/lviv": 0 },
     ru: {}
   });
   const hasTexts = (locale, city) =>
@@ -864,7 +865,7 @@ test("city landings enter the sitemap only with products and texts in that local
     "string";
   assert.deepEqual(
     entries.map(({ url }) => url),
-    CITY_SLUGS.filter((city) => city !== "rivne" && hasTexts("uk", city)).map(
+    INDEXABLE.filter((city) => city !== "lviv" && hasTexts("uk", city)).map(
       (city) => `${BASE}/uk/tobacco/swipe/${city}`
     )
   );
@@ -905,7 +906,7 @@ test("city landings enter the sitemap only with products and texts in that local
     for (const locale of LOCALES) {
       assert.equal(
         urls.includes(`${BASE}/${locale}/tobacco/swipe/${city}`),
-        hasTexts(locale, city),
+        INDEXABLE.includes(city) && hasTexts(locale, city),
         `${locale} ${city}`
       );
     }

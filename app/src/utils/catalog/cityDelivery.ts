@@ -52,7 +52,7 @@ type CityForms = { name: string; in: string; into: string };
 type DeliveryTexts = {
   title: string;
   dayForms: [string, string, string];
-  sameDay: string;
+  nextDay: string;
   sent: string;
   term: string;
   courierTerm: string;
@@ -81,9 +81,10 @@ const pluralIndex = (count: number) => {
 };
 
 const days = (texts: DeliveryTexts, count: number) =>
-  count === 0
-    ? texts.sameDay
-    : `${count} ${texts.dayForms[pluralIndex(count)]}`;
+  `${count} ${texts.dayForms[pluralIndex(count)]}`;
+
+const term = (texts: DeliveryTexts, count: number) =>
+  count === 1 ? texts.nextDay : days(texts, count);
 
 const money = (value: number) => String(Math.round(value));
 
@@ -123,12 +124,12 @@ export const cityDeliveryBlock = (
   const courierDays =
     facts.days.courier === facts.days.branch
       ? ""
-      : fill(texts.courierTerm, { days: days(texts, facts.days.courier) });
+      : fill(texts.courierTerm, { days: term(texts, facts.days.courier) });
   return {
     title: fill(texts.title, values),
     items: [
       texts.sent,
-      fill(texts.term, { days: days(texts, facts.days.branch) }),
+      fill(texts.term, { days: term(texts, facts.days.branch) }),
       fill(texts.branch, { price: money(facts.price.branch) }),
       fill(texts.courier, {
         price: money(facts.price.courier),

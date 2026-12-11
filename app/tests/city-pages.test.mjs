@@ -103,6 +103,7 @@ const ASK_MANAGER = {
 const POD_FORBIDDEN =
   /купит|купуй|купить|знижк|скидк|акці|акци|хіт|хит|найкращ|лучш|вигідн|выгодн|шкод|вред|здоров|смак|вкус|дешев|бонус|безпечн|безопасн|промо|безкоштовн|бесплатн|рідин|жидкост|нікотин|никотин/i;
 const SIMILARITY_LIMIT = 0.3;
+const INDEXABLE_CITIES = ["kyiv", "kharkiv", "lviv", "odesa", "dnipro"];
 
 const plain = (text) => text.replace(/\[([^\]]+)\]\([^)]*\)/g, "$1");
 const hrefs = (text, locale) =>
@@ -234,20 +235,20 @@ test("the delivery block states the recorded term, prices, branch counts and dat
     title: "Доставка в Київ",
     items: [
       messages.uk.CityDelivery.sent,
-      "Термін Нової пошти: у день відправлення.",
+      "Термін Нової пошти: наступного дня.",
       `До відділення: орієнтовно ${facts.kyiv.prices.hookah.branch} грн.`,
-      `Кур'єром: орієнтовно ${facts.kyiv.prices.hookah.courier} грн.`,
+      `Кур'єром Нової пошти: орієнтовно ${facts.kyiv.prices.hookah.courier} грн, оберіть при оформленні.`,
       `Відділень Нової пошти в Києві: ${facts.kyiv.branches}, з них вантажних ${facts.kyiv.cargoBranches}. Поштоматів: ${facts.kyiv.postomats}.`
     ],
     note: `Тариф Нової пошти на ${recorded.recordedAt.split("-").reverse().join(".")} для посилки 3 кг, оголошена вартість 2000 грн; оплачує отримувач. [Умови доставки й оплати](/uk/delivery-payment).`
   });
-  assert.equal(facts.kyiv.days.branch, 0);
+  assert.deepEqual(facts.kyiv.days, { branch: 1, courier: 1 });
 
   const pod = cityDeliveryBlock(messages.ru, "pod", "kharkiv", {
     adultsOnly: true
   });
   assert.equal(pod.title, "Доставка в Харьков");
-  assert.equal(pod.items[1], "Срок Новой почты: 1 день.");
+  assert.equal(pod.items[1], "Срок Новой почты: на следующий день.");
   assert.equal(
     pod.items[2],
     `В отделение: ориентировочно ${Math.round(facts.kharkiv.prices.pod.branch)} грн.`
@@ -259,7 +260,7 @@ test("the delivery block states the recorded term, prices, branch counts and dat
   const dnipro = cityDeliveryBlock(messages.uk, "swipe", "dnipro");
   assert.equal(
     dnipro.items[3],
-    `Кур'єром: орієнтовно ${facts.dnipro.prices.swipe.courier} грн, 2 дні.`
+    `Кур'єром Нової пошти: орієнтовно ${facts.dnipro.prices.swipe.courier} грн, 2 дні, оберіть при оформленні.`
   );
   assert.ok(!dnipro.items.includes(messages.uk.CityDelivery.adults));
   assert.equal(cityDeliveryBlock(messages.uk, "hookah", "london"), undefined);
@@ -356,11 +357,16 @@ test("the delivery block renders a heading, a list, a small note and the same-ci
   );
 });
 
-test("every city page is indexable and its section menu links it", async () => {
+test("only the five cities with search demand are indexable, and the section menus link exactly them", async () => {
   const { landingCityMenu } = createLoader({
     "next-intl/server": { getMessages: async ({ locale }) => messages[locale] }
   })(resolve(src, "lib/landingCityLinks.ts"));
-  for (const landing of CITY_PAGES) assert.equal(landing.indexable, true);
+  for (const landing of CITY_PAGES)
+    assert.equal(
+      landing.indexable,
+      INDEXABLE_CITIES.includes(landing.slug),
+      `${landing.section}/${landing.slug}`
+    );
   for (const locale of LOCALES)
     for (const section of SECTIONS) {
       const menu = landingCityMenu(messages[locale], locale, section);
@@ -395,7 +401,7 @@ test("every city page is indexable and its section menu links it", async () => {
     }
 });
 
-test("every city page enters the sitemap in both locales once its section has products", () => {
+test("indexable city pages enter the sitemap in both locales once their section has products, the others stay out", () => {
   const sitemapLandings = createLoader({})(
     resolve(src, "app/sitemapCatalogLandings.ts")
   ).default;
@@ -408,8 +414,9 @@ test("every city page enters the sitemap in both locales once its section has pr
   );
   for (const landing of CITY_PAGES)
     for (const locale of LOCALES)
-      assert.ok(
+      assert.equal(
         urls.includes(`/${locale}/${landingPath(landing)}`),
+        landing.indexable,
         `${locale} ${landingPath(landing)}`
       );
 });

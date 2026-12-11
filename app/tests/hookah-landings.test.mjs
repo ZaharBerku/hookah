@@ -500,15 +500,27 @@ for (const locale of LOCALES) {
     }
   });
 
-  test(`a hookah landing with products is indexable in ${locale}`, async (t) => {
+  test(`a hookah landing with products is indexable unless it is a city without search demand in ${locale}`, async (t) => {
     withBase(t);
-    for (const slug of SLUGS) {
+    for (const { slug, indexable } of HOOKAH_LANDINGS) {
       const metadata = await loadRoute(
         slug,
         strapi({ total: 5 })
       ).generateMetadata(request(locale));
-      assert.equal(metadata.robots, undefined, slug);
+      assert.deepEqual(
+        metadata.robots,
+        indexable ? undefined : { index: false, follow: true },
+        slug
+      );
     }
+    assert.deepEqual(
+      HOOKAH_LANDINGS.filter(({ indexable }) => !indexable).map(
+        ({ slug }) => slug
+      ),
+      CITY_SLUGS.filter(
+        (slug) => !["kyiv", "kharkiv", "lviv", "odesa", "dnipro"].includes(slug)
+      )
+    );
   });
 
   test(`a later hookah landing page numbers its title and canonical in ${locale}`, async (t) => {
@@ -593,7 +605,7 @@ for (const locale of LOCALES) {
     assert.equal(children.props.summary, Links.summary);
     assert.deepEqual(
       children.props.links,
-      CITY_SLUGS.map((slug) => ({
+      ["kyiv", "kharkiv", "lviv", "odesa", "dnipro"].map((slug) => ({
         href: `/${locale}/hookah/${slug}`,
         name: messages[locale].CityDelivery.Cities[slug].name
       }))
@@ -802,7 +814,8 @@ test("hookah landings are listed only in locales where they have products", asyn
             "hookah/kyiv": 3,
             "hookah/kalyany-do-1500-hrn": 2,
             "hookah/nerzhaviyucha-stal": 0,
-            "hookah/rivne": 3
+            "hookah/rivne": 3,
+            "hookah/odesa": 3
           }
         : { "hookah/kyiv": 3, "hookah/lviv": 0 }
   );
@@ -812,7 +825,7 @@ test("hookah landings are listed only in locales where they have products", asyn
     "/ru/hookah/kyiv",
     "/uk/hookah/kalyany-do-1500-hrn",
     "/uk/hookah/kyiv",
-    "/uk/hookah/rivne"
+    "/uk/hookah/odesa"
   ]);
   const kyiv = entries.find(({ url }) => url === `${BASE}/uk/hookah/kyiv`);
   assert.equal(kyiv.priority, 0.5);

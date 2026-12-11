@@ -181,6 +181,8 @@ for (const city of CITIES) {
   };
   console.log(city.slug, JSON.stringify(cities[city.slug]));
 }
+// NP quotes Kyiv parcels for the day they are sent; the shop's Kyiv orders arrive the next day.
+cities[SENDER.slug].days = { branch: 1, courier: 1 };
 
 await writeFile(
   OUTPUT,

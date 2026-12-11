@@ -23,6 +23,15 @@ export const CITY_SLUGS = [
 
 export type CitySlug = (typeof CITY_SLUGS)[number];
 
+// The cities with search demand; other city pages stay reachable but noindex.
+const INDEXABLE_CITIES = [
+  "kyiv",
+  "kharkiv",
+  "odesa",
+  "dnipro",
+  "lviv"
+] as const satisfies readonly CitySlug[];
+
 // Bump with every edit of city texts or delivery data: no city sitemap entry is older.
 export const CITY_PAGES_EDITED_AT = new Date("2026-12-11T16:00:00.000Z");
 
@@ -57,6 +66,7 @@ export const LANDING_SECTIONS = {
     namespace: "Hookah.Landings",
     cityLinks: "CityLandings.hookah.Links",
     cities: CITY_SLUGS,
+    indexable: INDEXABLE_CITIES,
     extra: [
       { slug: "kalyany-do-1500-hrn", filter: priceFilter(1500) },
       { slug: "kalyany-do-3000-hrn", filter: priceFilter(3000) },
@@ -78,7 +88,8 @@ export const LANDING_SECTIONS = {
     crumbName: "CityLandings.swipe.crumb",
     cityLinks: "CityLandings.swipe.Links",
     adultsOnly: true,
-    cities: CITY_SLUGS
+    cities: CITY_SLUGS,
+    indexable: INDEXABLE_CITIES
   },
   bong: {
     path: "bong/bonhy",
@@ -97,6 +108,7 @@ export const LANDING_SECTIONS = {
     cityLinks: "CityLandings.pod.Links",
     adultsOnly: true,
     cities: POD_CITIES,
+    indexable: INDEXABLE_CITIES,
     extra: POD_LANDINGS["pod-systemy"]
   },
   cartridge: {

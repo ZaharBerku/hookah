@@ -27,8 +27,8 @@
     "kyiv": {
       "ref": "8d5a980d-391c-11dd-90d9-001a92567626",
       "days": {
-        "branch": 0,
-        "courier": 0
+        "branch": 1,
+        "courier": 1
       },
       "prices": {
         "hookah": {

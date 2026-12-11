@@ -5,7 +5,7 @@ import { test } from "node:test";
 
 import { load, src } from "./helpers/load-ts.mjs";
 
-const { podSpecRows, withSpecRows, podCardLine } = load(
+const { podSpecRows, withSpecRows, podCardLine, hasCardPodLine } = load(
   resolve(src, "utils/catalog/podSpecs.ts")
 );
 const { buildProductJsonLd } = load(resolve(src, "utils/seo/productJsonLd.ts"));
@@ -170,7 +170,6 @@ test("the card line summarises pods and cartridges only", () => {
 });
 
 test("only a card with pod numbers asks for the line", () => {
-  const { hasCardPodLine } = load(resolve(src, "utils/catalog/podSpecs.ts"));
   const wrap = (pod) => ({ product: [{ pod: { data: { attributes: pod } } }] });
   assert.equal(hasCardPodLine(wrap({ powerW: 30 })), true);
   assert.equal(hasCardPodLine(wrap({})), false);

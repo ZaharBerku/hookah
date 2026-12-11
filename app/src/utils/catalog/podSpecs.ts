@@ -90,15 +90,8 @@ const cardPod = (attributes: unknown): PodSpecs | undefined => {
   )?.pod?.data?.attributes;
 };
 
-export const hasCardPodLine = (attributes: unknown) => {
-  const pod = cardPod(attributes);
-  return Boolean(
-    pod &&
-      [pod.batteryMah, pod.powerW, pod.resistanceOhm, pod.cartridgeMl].some(
-        present
-      )
-  );
-};
+export const hasCardPodLine = (attributes: unknown) =>
+  podCardLine(attributes, { mah: "", w: "", ml: "", ohm: "" }) !== undefined;
 
 export const podCardLine = (
   attributes: unknown,

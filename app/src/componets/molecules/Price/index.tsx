@@ -23,9 +23,8 @@ const PackWeight = ({ size }: { size: number }) => {
 };
 
 const SpecLine = ({ children }: { children: ReactNode }) => (
-  <span className="inline-flex items-baseline gap-1.5 whitespace-nowrap text-sm font-medium text-primary-text">
-    <span aria-hidden="true">·</span>
-    <span>{children}</span>
+  <span className="basis-full text-sm font-medium text-primary-text">
+    {children}
   </span>
 );
 
@@ -45,8 +44,8 @@ const Price: FC<PriceProps> = ({
           ₴{priceWithDiscount}
         </span>
         {weight !== undefined && <PackWeight size={weight} />}
-        {line && <SpecLine>{line}</SpecLine>}
       </span>
+      {line && <SpecLine>{line}</SpecLine>}
       {Boolean(discount) && (
         <>
           <span className="select-none text-lg text-secondary-base line-through">

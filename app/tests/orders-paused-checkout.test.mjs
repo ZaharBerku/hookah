@@ -174,3 +174,22 @@ test("the paused message exists in every locale", () => {
     assert.match(text, /15/, locale);
   }
 });
+
+test("the checkout sends the courier address instead of a branch", async () => {
+  render({});
+  answers.push({ status: 200, body: {} });
+  await formik.onSubmit({
+    ...values,
+    deliveryType: "courier",
+    street: "Khreshchatyk",
+    house: "22",
+    apartment: ""
+  });
+  const { body } = requests[0];
+  assert.equal(body.deliveryType, "courier");
+  assert.deepEqual(
+    [body.street, body.house, body.apartment, body.warehouses],
+    ["Khreshchatyk", "22", null, undefined]
+  );
+  assert.equal(formik.initialValues.deliveryType, "warehouse");
+});

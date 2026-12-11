@@ -9,7 +9,6 @@ import { useLocale, useTranslations } from "next-intl";
 import dynamic from "next/dynamic";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { toast } from "react-hot-toast";
-import { z } from "zod";
 import { toFormikValidationSchema } from "zod-formik-adapter";
 
 import { useStores } from "@/hooks";
@@ -18,6 +17,12 @@ import {
   trackCheckoutEntry,
   trackPurchase
 } from "@/lib/cartAnalytics";
+import {
+  type CheckoutFormValues,
+  createCheckoutSchema,
+  initialCheckoutValues,
+  toOrderContact
+} from "@/lib/checkoutForm";
 import type { CheckoutEntry } from "@/lib/storefrontAnalytics";
 import {
   clearPendingOrderKey,
@@ -30,40 +35,10 @@ import { modalNames, cookiesKeys } from "@/utils/variables";
 
 const ALREADY_ACCEPTED_TOAST_MS = 10_000;
 
-const phoneRegex = /^(\+380)\s\d{2}\s\d{3}\s\d{2}\s\d{2}$/;
-
-const createSchema = (messages: { required: string; phoneFormat: string }) =>
-  z.object({
-    name: z.string({ required_error: messages.required }).trim(),
-    lastName: z.string({ required_error: messages.required }).trim(),
-    city: z.string({ required_error: messages.required }),
-    phone: z
-      .string({ required_error: messages.required })
-      .min(5, messages.required)
-      .regex(phoneRegex, messages.phoneFormat),
-    warehouses: z.string({ required_error: messages.required })
-  });
-
 const OrderAmount = dynamic(() => import("../organisms/OrderAmount"), {
   ssr: false,
   loading: () => <OrderAmountSkeleton />
 });
-
-interface ContactFormValues {
-  name: string;
-  lastName: string;
-  city: string;
-  phone: string | null;
-  warehouses: string;
-}
-
-const initialValues: ContactFormValues = {
-  name: "",
-  lastName: "",
-  city: "",
-  phone: "",
-  warehouses: ""
-};
 
 interface CheckoutPageProps {
   ordersPaused?: boolean;
@@ -85,7 +60,7 @@ const CheckoutPage = observer(({ ordersPaused = false }: CheckoutPageProps) => {
   const [hasPendingOrder, setHasPendingOrder] = useState(false);
   const [paused, setPaused] = useState(ordersPaused);
 
-  const handleSubmit = async (values: ContactFormValues) => {
+  const handleSubmit = async (values: CheckoutFormValues) => {
     if (isSubmitting.current) return;
     isSubmitting.current = true;
     modal.showSpinner();
@@ -105,7 +80,7 @@ const CheckoutPage = observer(({ ordersPaused = false }: CheckoutPageProps) => {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
-          ...values,
+          ...toOrderContact(values),
           idempotencyKey: key,
           locale: getLocale({ locale: locale as "uk" | "ru" }),
           promocode: promocode?.name ?? getCookie(cookiesKeys.promocode),
@@ -205,7 +180,7 @@ const CheckoutPage = observer(({ ordersPaused = false }: CheckoutPageProps) => {
   const validationSchema = useMemo(
     () =>
       toFormikValidationSchema(
-        createSchema({
+        createCheckoutSchema({
           required: t("ContactForm.errors.required"),
           phoneFormat: t("ContactForm.errors.phoneFormat")
         })
@@ -214,7 +189,7 @@ const CheckoutPage = observer(({ ordersPaused = false }: CheckoutPageProps) => {
   );
 
   const formik = useFormik({
-    initialValues,
+    initialValues: initialCheckoutValues,
     onSubmit: handleSubmit,
     validationSchema
   });

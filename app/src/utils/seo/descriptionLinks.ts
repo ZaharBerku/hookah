@@ -242,11 +242,12 @@ function ownLinkTargets(
 
 const relatedTypeTargets = (
   locale: Locale,
-  own: DescriptionLinkTarget[]
+  own: DescriptionLinkTarget[],
+  categories: readonly ("accessory" | "coal" | "pod")[] = ["accessory", "coal"]
 ): DescriptionLinkTarget[] => {
   const taken = new Set(own.map(({ pattern }) => pattern));
   const ownHrefs = new Set(own.map(({ href }) => href));
-  return (["accessory", "coal"] as const).flatMap((category) =>
+  return categories.flatMap((category) =>
     Object.entries(DESCRIPTION_LINK_TYPES[category]).flatMap(([type, terms]) =>
       target([category, type], locale, terms[locale]).filter(
         ({ href, pattern }) => !ownHrefs.has(href) && !taken.has(pattern)
@@ -270,7 +271,13 @@ export function getDescriptionLinkTargets(
 ): DescriptionLinkTarget[] {
   const own = ownLinkTargets(locale, product);
   const category = getProductPath(product)?.[0];
-  if (!own.length || category === "bong" || category === "pod") return own;
+  if (!own.length || category === "bong") return own;
+  if (category === "pod") {
+    return [
+      ...own,
+      ...uniquePatterns(relatedTypeTargets(locale, own, ["pod"]))
+    ];
+  }
   return [...own, ...uniquePatterns(relatedTypeTargets(locale, own))];
 }
 

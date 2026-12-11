@@ -634,7 +634,7 @@ for (const locale of LOCALES) {
     }
   });
 
-  test(`/hookah links every landing from its text, cities inside its delivery sentence, in ${locale}`, async () => {
+  test(`/hookah links every filter landing from its text and names the city pages' cities without links in ${locale}`, async () => {
     const link = ({ href, className, children }) =>
       createElement("a", { href, className }, children);
     const page = createLoader({
@@ -657,29 +657,22 @@ for (const locale of LOCALES) {
     const tree = await page.default(request(locale));
     const { sections, ...textProps } = find(tree, SectionText).props;
     assert.deepEqual(textProps, { locale });
-    assert.deepEqual(sections.slice(0, -1), Hookah.Main.sections.slice(0, -1));
-    const delivery = sections.at(-1);
-    assert.equal(delivery.title, Hookah.Main.sections.at(-1).title);
-    const [paragraph] = delivery.paragraphs;
-    assert.equal(delivery.paragraphs.length, 1);
-    assert.ok(!paragraph.includes("{"), paragraph);
-    const cityLinks = [...paragraph.matchAll(/\[([^\]]+)\]\(([^)]+)\)/g)]
-      .map(([, name, href]) => [href, name])
-      .filter(([href]) => !href.endsWith("/delivery-payment"));
-    assert.deepEqual(
-      cityLinks,
-      CITY_SLUGS.map((slug) => [
-        `/${locale}/hookah/${slug}`,
-        `${messages[locale].CityLandings.hookah.buy} ${Hookah.Landings[slug].in}`
-      ])
-    );
+    assert.deepEqual(sections, Hookah.Main.sections);
+    const [paragraph] = sections.at(-1).paragraphs;
+    for (const slug of CITY_SLUGS) {
+      const { to, of } = Hookah.Landings[slug];
+      assert.ok(paragraph.includes(to) || paragraph.includes(of), slug);
+    }
     const text = [
       ...sections.flatMap(({ paragraphs }) => paragraphs),
       ...Hookah.Main.faq.map(({ subtitle }) => subtitle)
     ].join(" ");
-    for (const slug of SLUGS) {
-      assert.ok(text.includes(`](/${locale}/hookah/${slug})`), slug);
-    }
+    for (const slug of SLUGS)
+      assert.equal(
+        text.includes(`](/${locale}/hookah/${slug})`),
+        !CITY_SLUGS.includes(slug),
+        slug
+      );
   });
 }
 

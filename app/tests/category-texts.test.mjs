@@ -41,6 +41,7 @@ const PAGES = {
   tobacco: { own: "tobacco", entry: (m) => m.Tobacco.Main, words: [400, 500] }
 };
 const KEYS = Object.keys(PAGES);
+const HUBS = ["tobacco", "hookah", "coal"];
 
 const BONG_HEADINGS = {
   uk: [
@@ -219,7 +220,7 @@ for (const locale of LOCALES) {
     }
   });
 
-  test(`bong, bowl and mixes texts name delivery cities in a sentence of their own and link delivery in ${locale}`, () => {
+  test(`hub texts name delivery cities in one sentence each, type texts in none, and all link delivery in ${locale}`, () => {
     const sentences = [];
     const pages = [
       ...KEYS.map((key) => ({ key, sections: PAGES[key].entry(m).sections })),
@@ -233,11 +234,13 @@ for (const locale of LOCALES) {
           linksOf(sections, locale).includes(`/${locale}/delivery-payment`),
           key
         );
-      const sentence = sentencesOf(texts).find(
+      const listing = sentencesOf(texts).filter(
         (part) => CITIES[locale].filter((city) => city.test(part)).length >= 4
       );
-      if (sentence) sentences.push(sentence);
-      else assert.ok(!KEYS.includes(key), `${key} names no delivery cities`);
+      if (HUBS.includes(key)) {
+        assert.equal(listing.length, 1, key);
+        sentences.push(...listing);
+      } else assert.deepEqual(listing, [], key);
     }
     assert.equal(new Set(sentences).size, sentences.length);
   });

@@ -327,22 +327,19 @@ for (const locale of LOCALES) {
     }
   });
 
-  test(`hookah pages name delivery cities and link delivery in ${locale}`, () => {
-    const sentences = [];
+  test(`only the hookah hub lists delivery cities and every hookah page links delivery in ${locale}`, () => {
     for (const { key, entry } of pagesOf(locale)) {
       const all = [...sectionTexts(entry), ...faqTexts(entry)];
       const links = all.flatMap((text) => hrefs(text, locale));
       assert.ok(links.includes(`/${locale}/delivery-payment`), key);
       if (CITY_SLUGS.includes(key)) continue;
-      const sentence = all
+      const listing = all
         .flatMap((text) => plain(text).split(/(?<=\.)\s+/))
-        .find(
+        .filter(
           (part) => CITIES[locale].filter((city) => city.test(part)).length >= 4
         );
-      assert.ok(sentence, `${key} names no delivery cities`);
-      sentences.push(sentence);
+      assert.equal(listing.length, key === "Main" ? 1 : 0, key);
     }
-    assert.equal(new Set(sentences).size, sentences.length);
   });
 
   test(`the city landings are the registry landings without a filter in ${locale}`, () => {
@@ -538,34 +535,32 @@ for (const locale of LOCALES) {
     }
   });
 
-  test(`city landings name a courier only where the delivery page does in ${locale}`, () => {
+  test(`every city landing offers the courier the delivery page offers across Ukraine in ${locale}`, () => {
     const deliveryPage = m.Pages.Delivery.sections[0].paragraphs[0];
-    const courierSentence = plain(deliveryPage)
-      .split(/(?<=\.)\s+/)
-      .find((sentence) => COURIER[locale].test(sentence));
+    assert.ok(
+      plain(deliveryPage)
+        .split(/(?<=\.)\s+/)
+        .some((sentence) => COURIER[locale].test(sentence))
+    );
+    assert.deepEqual([...COURIER_CITIES], [...CITY_SLUGS]);
     for (const slug of CITY_SLUGS) {
       const entry = entryOf(locale, slug);
-      const listed = CITY_NAMES[locale][slug].test(courierSentence);
-      assert.equal(COURIER_CITIES.includes(slug), listed, slug);
       const courier = [
         ...cityTexts(entry),
         ...entry.faq.flatMap(({ title, subtitle }) => [title, subtitle])
       ].filter((text) => COURIER[locale].test(text));
-      if (listed) {
-        assert.ok(courier.length >= 2, `${slug} must state the courier`);
-        for (const text of courier)
-          assert.match(text, CITY_NAMES[locale][slug], text);
-        assert.ok(
-          entry.faq.some(
-            ({ title, subtitle }) =>
-              COURIER[locale].test(title) &&
-              hrefs(subtitle, locale).includes(`/${locale}/delivery-payment`)
-          ),
-          `${slug} courier answer links the delivery page`
-        );
-      } else assert.deepEqual(courier, [], slug);
+      assert.ok(courier.length >= 2, `${slug} must state the courier`);
+      for (const text of courier)
+        assert.match(text, CITY_NAMES[locale][slug], text);
+      assert.ok(
+        entry.faq.some(
+          ({ title, subtitle }) =>
+            COURIER[locale].test(title) &&
+            hrefs(subtitle, locale).includes(`/${locale}/delivery-payment`)
+        ),
+        `${slug} courier answer links the delivery page`
+      );
     }
-    assert.equal(COURIER_CITIES.length, 8);
   });
 
   test(`city landings never tell the buyer to ask or tell the manager in ${locale}`, () => {

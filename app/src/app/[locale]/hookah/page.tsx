@@ -11,7 +11,6 @@ import { GET_ALL_BRANDS_QUERY } from "@/query/brand";
 import { getTranslations } from "next-intl/server";
 
 import { categoryMetadataText } from "@/lib/categoryPrice";
-import { withLandingCitySections } from "@/lib/landingCityLinks";
 import { listPageText } from "@/lib/listPageText";
 import {
   type ListSearchParams,
@@ -91,11 +90,7 @@ export default async function Hookah({
       />
       <SectionArticles locale={locale} category={Category.HOOKAH} />
       <SectionText
-        sections={await withLandingCitySections(
-          locale,
-          "hookah",
-          tFAQ.raw("sections") as TextSection[]
-        )}
+        sections={tFAQ.raw("sections") as TextSection[]}
         locale={locale}
       />
       <SectionFAQ nameTranslations={"Hookah.Main"} params={params} />

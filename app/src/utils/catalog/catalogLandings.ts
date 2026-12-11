@@ -102,18 +102,6 @@ const EXCLUDED_HOOKAH_BRANDS = [
   "sunpipe"
 ];
 
-// Cities where Nova Poshta also delivers by courier, as the store's delivery texts state.
-const COURIER_CITIES = [
-  "kyiv",
-  "lviv",
-  "kharkiv",
-  "odesa",
-  "dnipro",
-  "zaporizhzhia",
-  "vinnytsia",
-  "poltava"
-] as const satisfies readonly CitySlug[];
-
 export const LANDING_SECTIONS = {
   hookah: {
     path: "hookah",
@@ -127,7 +115,7 @@ export const LANDING_SECTIONS = {
     cities: CITY_SLUGS,
     indexable: CITY_SLUGS,
     cityTemplate: "Hookah.CityPage",
-    courierCities: COURIER_CITIES,
+    courierCities: CITY_SLUGS,
     sisterSection: "swipe",
     extra: [
       { slug: "kalyany-do-1500-hrn", filter: priceFilter(1500) },
@@ -196,9 +184,7 @@ export const LANDING_SECTIONS = {
     cities: POD_CITIES,
     indexable: POD_CITIES,
     cityTemplate: "Pod.CityPage",
-    courierCities: POD_CITIES.filter((city) =>
-      (COURIER_CITIES as readonly CitySlug[]).includes(city)
-    ),
+    courierCities: POD_CITIES,
     sisterSection: "hookah",
     extra: POD_LANDINGS["pod-systemy"]
   },

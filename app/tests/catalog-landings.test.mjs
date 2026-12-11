@@ -784,9 +784,10 @@ for (const locale of LOCALES) {
     const text = find(tree, SectionText);
     assert.ok(order.indexOf(BrandPage) < order.indexOf(SectionText));
     assert.ok(order.indexOf(SectionText) < order.indexOf(SectionFAQ));
-    const [section] = text.props.sections;
+    const guide = messages.Tobacco.Brands.swipe.sections;
+    const section = text.props.sections.at(-1);
     const { sections } = messages.CityLandings.swipe.Links;
-    assert.equal(text.props.sections.length, 1);
+    assert.deepEqual(text.props.sections.slice(0, -1), guide);
     assert.equal(text.props.children, undefined);
     assert.equal(section.title, sections[0].title);
     assert.equal(section.paragraphs.length, 1);
@@ -809,8 +810,9 @@ for (const locale of LOCALES) {
       messagesWithTexts,
       withSwipeIndexable(["kyiv", "odesa"])
     ).default({ params: { locale, brand: "swipe" }, searchParams: {} });
-    const [closedParagraph] = find(closed, SectionText).props.sections[0]
-      .paragraphs;
+    const [closedParagraph] = find(closed, SectionText).props.sections.at(
+      -1
+    ).paragraphs;
     const cities = messages.CityLandings.swipe.Cities;
     assert.ok(
       closedParagraph.includes(

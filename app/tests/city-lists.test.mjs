@@ -136,18 +136,6 @@ const CITY_FORM_KEYS = new Set([
   "title",
   "faqTitle"
 ]);
-// Pod texts still awaiting the same cleanup on their own branch.
-const PENDING = new Set([
-  "Pod.Main.sections.5.paragraphs.0",
-  "Pod.Main.faq.5.subtitle",
-  "Pod.Types.pod-systemy.faq.3.subtitle",
-  "Pod.Types.pod-systemy.Landings.z-ekranom.faq.2.subtitle",
-  "Pod.Types.pod-systemy.Landings.z-knopkoiu.faq.2.subtitle",
-  "Pod.Types.kartrydzhi.faq.3.subtitle",
-  "Pod.Types.kartrydzhi.Landings.dlia-elfx.faq.2.subtitle",
-  "Pod.Types.kartrydzhi.Landings.0-6-om.faq.2.subtitle",
-  "Pod.Types.kartrydzhi.Landings.0-8-om.faq.2.subtitle"
-]);
 
 const strings = (node, path = [], found = []) => {
   if (typeof node === "string") found.push([path, node]);
@@ -175,8 +163,7 @@ test("every city with its own pages has a name pattern", () => {
 for (const locale of LOCALES) {
   const texts = strings(messages[locale])
     .filter(([path]) => !isCityForm(path))
-    .map(([path, text]) => [path.join("."), text])
-    .filter(([key]) => !PENDING.has(key));
+    .map(([path, text]) => [path.join("."), text]);
   const hubOf = (key) => HUB_TEXTS.find((hub) => hub.test(key));
 
   test(`no ${locale} text outside the hub delivery sentences names more than one city`, () => {

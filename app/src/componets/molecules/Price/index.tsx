@@ -1,6 +1,6 @@
 import clsx from "clsx";
 import { useTranslations } from "next-intl";
-import { FC } from "react";
+import { FC, ReactNode } from "react";
 
 import { calculeteAmountWithDiscount } from "@/utils/helpers";
 
@@ -9,6 +9,7 @@ interface PriceProps {
   discount: number;
   className?: string;
   weight?: number;
+  line?: ReactNode;
 }
 
 const PackWeight = ({ size }: { size: number }) => {
@@ -21,7 +22,19 @@ const PackWeight = ({ size }: { size: number }) => {
   );
 };
 
-const Price: FC<PriceProps> = ({ price, discount, className, weight }) => {
+const SpecLine = ({ children }: { children: ReactNode }) => (
+  <span className="basis-full text-sm font-medium text-primary-text">
+    {children}
+  </span>
+);
+
+const Price: FC<PriceProps> = ({
+  price,
+  discount,
+  className,
+  weight,
+  line
+}) => {
   const priceWithDiscount = calculeteAmountWithDiscount(price, discount);
 
   return (
@@ -32,6 +45,7 @@ const Price: FC<PriceProps> = ({ price, discount, className, weight }) => {
         </span>
         {weight !== undefined && <PackWeight size={weight} />}
       </span>
+      {line && <SpecLine>{line}</SpecLine>}
       {Boolean(discount) && (
         <>
           <span className="select-none text-lg text-secondary-base line-through">

@@ -93,7 +93,7 @@ const productTypePhrase = (locale, category, type) => {
 
 const loadProduct = (category, products) =>
   load(
-    `app/[locale]/${category}/${["accessory", "coal", "bong"].includes(category) ? "[type]/" : ""}[brand]/[${category}Id]/page.tsx`,
+    `app/[locale]/${category}/${["accessory", "coal", "bong", "pod"].includes(category) ? "[type]/" : ""}[brand]/[${category}Id]/page.tsx`,
     {
       "@/lib/server": requests(products),
       "@/componets/organisms/CompatibleParts": { CompatibleParts: () => null },
@@ -534,12 +534,16 @@ test("the product template picks the variants query of its category", () => {
   const { GET_BONG_BY_PRODUCT_OD_ID_QUERY } = loadTsx(
     resolve(src, "query/bongProduct.ts")
   );
+  const { GET_POD_BY_PRODUCT_OD_ID_QUERY } = loadTsx(
+    resolve(src, "query/podProduct.ts")
+  );
   const queryFor = (category) =>
     Accessory({ data: {}, category }).props.children.props.query;
 
   assert.equal(queryFor(undefined), GET_ACCESSORY_BY_PRODUCT_OD_ID_QUERY);
   assert.equal(queryFor("accessory"), GET_ACCESSORY_BY_PRODUCT_OD_ID_QUERY);
   assert.equal(queryFor("bong"), GET_BONG_BY_PRODUCT_OD_ID_QUERY);
+  assert.equal(queryFor("pod"), GET_POD_BY_PRODUCT_OD_ID_QUERY);
 
   const { AccessoryProductPage } = createLoader({
     "@/componets/templates": { Accessory }

@@ -14,7 +14,8 @@ import {
   cartLineDiscount,
   getAvailableQuantity,
   getLocale,
-  MAX_ITEM_QUANTITY
+  MAX_ITEM_QUANTITY,
+  promocodeEligibleAmount
 } from "@/utils/helpers";
 import { localStorageKeys, modalNames } from "@/utils/variables";
 
@@ -40,6 +41,7 @@ export class Cart {
       promocode: observable,
       amount: computed,
       amountWithDiscount: computed,
+      promocodeAmount: computed,
       totalProductsQuantity: computed,
       unavailableItems: computed,
       hasUnavailableItems: computed,
@@ -257,6 +259,10 @@ export class Cart {
   get amount() {
     const { amount } = this.calculeteSumProductsWithDiscount();
     return amount;
+  }
+
+  get promocodeAmount() {
+    return promocodeEligibleAmount(this.cart, this.selectedProducts);
   }
 
   get amountWithDiscount() {

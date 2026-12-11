@@ -8,6 +8,7 @@ import {
   type ListSearchParams,
   getInitialProductList
 } from "@/lib/productList";
+import { PROMO_LIST_FILTER } from "@/utils/catalog/filters";
 import { getLocale } from "@/utils/helpers";
 import { getBreadcrumbProps } from "@/utils/seo/breadcrumbs";
 
@@ -26,12 +27,11 @@ export default async function NewProducts({
     namespace: "NewProducts"
   });
 
-  const defaultFilter = { numberOf: { gt: 0 } };
   const initialList = await getInitialProductList({
     locale: params.locale,
     searchParams,
     query: GET_NEW_PRODUCTS_QUERY,
-    defaultFilter
+    defaultFilter: PROMO_LIST_FILTER
   });
 
   return (
@@ -44,7 +44,7 @@ export default async function NewProducts({
       <ProductsPage
         label={t("title")}
         quary={GET_NEW_PRODUCTS_QUERY}
-        defaultFilter={defaultFilter}
+        defaultFilter={PROMO_LIST_FILTER}
         initialList={initialList}
         defaultPageFilter="category"
       />

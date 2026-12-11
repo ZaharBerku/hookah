@@ -7,6 +7,7 @@ import { useRef, useState } from "react";
 
 import { useAsyncList } from "@/hooks";
 import { getCardPackWeight } from "@/utils/catalog/tobaccoWeight";
+import { effectiveDiscount } from "@/utils/helpers/calculeteAmountWithDiscount";
 import { cmsImageUrl } from "@/utils/helpers/cmsImage";
 import { locales } from "@/utils/navigation";
 import { getProductHref } from "@/utils/seo/productPath";
@@ -21,7 +22,7 @@ const toOptions = (result: any): OptionsType[] =>
         item.attributes.previewImage?.data?.attributes?.alternativeText ||
         item.attributes.name,
       price: item.attributes.price,
-      discount: item.attributes.discount,
+      discount: effectiveDiscount(item.attributes),
       weight: getCardPackWeight(item.attributes),
       label: item.attributes.name,
       value: getProductHref(item.attributes)

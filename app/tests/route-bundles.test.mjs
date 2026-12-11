@@ -29,7 +29,11 @@ const ROUTES = {
       "/[locale]/bong/page",
       "/[locale]/bong/[type]/page",
       "/[locale]/bong/[type]/sklyani/page",
-      "/[locale]/bong/[type]/[brand]/page"
+      "/[locale]/bong/[type]/[brand]/page",
+      "/[locale]/pod/page",
+      "/[locale]/pod/[type]/page",
+      "/[locale]/pod/[type]/[brand]/page",
+      "/[locale]/pod/pod-systemy/do-500-hrn/page"
     ].map((route) => [
       route,
       {
@@ -41,7 +45,8 @@ const ROUTES = {
   ...Object.fromEntries(
     [
       "/[locale]/accessory/[type]/[brand]/[accessoryId]/page",
-      "/[locale]/bong/[type]/[brand]/[bongId]/page"
+      "/[locale]/bong/[type]/[brand]/[bongId]/page",
+      "/[locale]/pod/[type]/[brand]/[podId]/page"
     ].map((route) => [
       route,
       { without: ["swiper", "photoswipe", "markdown", "zod", "rc-slider"] }

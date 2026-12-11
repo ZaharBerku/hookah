@@ -9,12 +9,12 @@ const React = appRequire("react");
 const { renderToStaticMarkup } = appRequire("react-dom/server");
 const { observable, runInAction } = appRequire("mobx");
 
-function reopenCheckout() {
+function reopenCheckout(minAmount = 100) {
   const code = "SPRING";
   const promo = {
     name: code,
     numberOfUses: 1,
-    minAmount: 100,
+    minAmount,
     dateStart: "2000-01-01",
     dateEnd: "2999-01-01"
   };
@@ -22,6 +22,7 @@ function reopenCheckout() {
     loading: true,
     refreshFailed: false,
     amount: 50,
+    promocodeAmount: 50,
     promocode: null,
     setPromocode(value) {
       this.promocode = value;
@@ -59,6 +60,7 @@ function reopenCheckout() {
   const settleCart = () =>
     runInAction(() => {
       cart.amount = 250;
+      cart.promocodeAmount = 250;
       cart.loading = false;
     });
   return { code, cart, writes, settleCart, unmount };
@@ -82,4 +84,21 @@ test("leaving checkout while the cart refreshes cancels the pending promo decisi
   await setImmediate();
   assert.equal(cart.promocode, null);
   assert.deepEqual(writes, []);
+});
+
+test("the promocode minimum is checked against the eligible amount, not the full cart", async () => {
+  for (const [promocodeAmount, active] of [
+    [600, false],
+    [1100, true]
+  ]) {
+    const { cart, writes } = reopenCheckout(1000);
+    runInAction(() => {
+      cart.amount = 1500;
+      cart.promocodeAmount = promocodeAmount;
+      cart.loading = false;
+    });
+    await setImmediate();
+    assert.equal(Boolean(cart.promocode), active);
+    assert.deepEqual(writes, active ? ["SPRING"] : [null]);
+  }
 });

@@ -318,8 +318,8 @@ for (const locale of LOCALES) {
         })
       }))
     });
-    assert.equal(m.Nav.menu.at(-1), item);
-    assert.equal(m.Nav.menu.at(-2).link, "/accessory");
+    assert.equal(m.Nav.menu.at(-2), item);
+    assert.equal(m.Nav.menu.at(-3).link, "/accessory");
   });
 
   test(`${locale} home FAQ names the bong section`, () => {

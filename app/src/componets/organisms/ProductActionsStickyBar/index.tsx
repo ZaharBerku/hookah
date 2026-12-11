@@ -3,6 +3,8 @@ import { Liker } from "@/componets/molecules/Liker";
 import { Price } from "@/componets/molecules/Price";
 import { FC, useEffect } from "react";
 
+import { effectiveDiscount } from "@/utils/helpers/calculeteAmountWithDiscount";
+
 interface ProductActionsStickyBarProps {
   id: string;
   odId: string;
@@ -34,7 +36,7 @@ const ProductActionsStickyBar: FC<ProductActionsStickyBarProps> = ({
       }
     >
       <div className="flex-1">
-        <Price price={data.price} discount={data.discount} />
+        <Price price={data.price} discount={effectiveDiscount(data)} />
       </div>
       <div className="flex gap-1 flex-1">
         <Liker id={id} likes={likes} odId={odId} />

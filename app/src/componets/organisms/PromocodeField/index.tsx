@@ -77,7 +77,7 @@ const PromocodeField: FC<PromocodeFieldProps> = () => {
       setErrorMessage(messages.promocode);
       return;
     }
-    if (promocode.minAmount > cart.amount) {
+    if (promocode.minAmount > cart.promocodeAmount) {
       cart.setPromocode(null);
       deleteCookie(cookiesKeys.promocode);
       setIsPromocodeActive(false);

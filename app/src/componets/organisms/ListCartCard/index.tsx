@@ -10,6 +10,7 @@ import { FC } from "react";
 import { useStores } from "@/hooks";
 import type { AddSurface } from "@/lib/storefrontAnalytics";
 import { getAvailableQuantity } from "@/utils/helpers";
+import { effectiveDiscount } from "@/utils/helpers/calculeteAmountWithDiscount";
 import { imageAlt } from "@/utils/helpers/imageAlt";
 import { useRouter } from "@/utils/navigation";
 import { getProductHref } from "@/utils/seo/productPath";
@@ -63,7 +64,7 @@ const ListCartCard: FC<ListCartCardProps> = observer(
                       )
                     }}
                     price={product.price}
-                    discount={product.discount}
+                    discount={effectiveDiscount(product)}
                     name={product.name}
                     href={getProductHref(product)}
                     availabilityQuantity={available}

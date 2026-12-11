@@ -6,10 +6,11 @@ import {
 } from "@/componets/organisms";
 import { GET_ACCESSORY_BY_PRODUCT_OD_ID_QUERY } from "@/query/accessory";
 import { GET_BONG_BY_PRODUCT_OD_ID_QUERY } from "@/query/bongProduct";
+import { GET_POD_BY_PRODUCT_OD_ID_QUERY } from "@/query/podProduct";
 import { FC, ReactNode } from "react";
 
 interface AccessoryProps {
-  category?: "accessory" | "bong";
+  category?: "accessory" | "bong" | "pod";
   compatibleParts?: ReactNode;
   data: any;
   loading?: boolean;
@@ -20,10 +21,11 @@ const Accessory: FC<AccessoryProps> = ({
   compatibleParts,
   data
 }) => {
-  const variantsQuery =
-    category === "bong"
-      ? GET_BONG_BY_PRODUCT_OD_ID_QUERY
-      : GET_ACCESSORY_BY_PRODUCT_OD_ID_QUERY;
+  const variantsQuery = {
+    accessory: GET_ACCESSORY_BY_PRODUCT_OD_ID_QUERY,
+    bong: GET_BONG_BY_PRODUCT_OD_ID_QUERY,
+    pod: GET_POD_BY_PRODUCT_OD_ID_QUERY
+  }[category];
 
   return (
     <WrapperProduct compatibleParts={compatibleParts} data={data}>

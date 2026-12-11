@@ -240,7 +240,8 @@ const PRODUCT_PAGES = {
   hookah: "app/[locale]/hookah/[brand]/[hookahId]/page.tsx",
   coal: "app/[locale]/coal/[type]/[brand]/[coalId]/page.tsx",
   accessory: "app/[locale]/accessory/[type]/[brand]/[accessoryId]/page.tsx",
-  bong: "app/[locale]/bong/[type]/[brand]/[bongId]/page.tsx"
+  bong: "app/[locale]/bong/[type]/[brand]/[bongId]/page.tsx",
+  pod: "app/[locale]/pod/[type]/[brand]/[podId]/page.tsx"
 };
 const relation = (attributes) => ({ data: { attributes } });
 const productAnswer = (category) => ({
@@ -345,7 +346,7 @@ test("a product id that never existed stores nothing, while a removed product is
 });
 
 test("a product page fails without caching anything while Strapi is down", async () => {
-  for (const category of ["coal", "bong"]) {
+  for (const category of ["coal", "bong", "pod"]) {
     const { renders, answerWith, incrementalCache } =
       setUpProductPage(category);
     for (const failure of [
@@ -479,9 +480,9 @@ const UNCACHED_PAGES = [
 
 test("home, catalog, brand and product pages read Strapi through the data cache", () => {
   const catalogPages = localePages.filter((page) =>
-    /^app\/\[locale\]\/(tobacco|hookah|coal|accessory|bong)\//.test(page)
+    /^app\/\[locale\]\/(tobacco|hookah|coal|accessory|bong|pod)\//.test(page)
   );
-  assert.equal(catalogPages.length, 66);
+  assert.equal(catalogPages.length, 81);
   const subtypeModules = [
     "app/[locale]/accessory/[type]/_subtype/listing.tsx",
     "app/[locale]/accessory/[type]/_subtype/brandListing.tsx",
@@ -503,7 +504,7 @@ test("home, catalog, brand and product pages read Strapi through the data cache"
       .map(read)
       .join("\n");
     assert.doesNotMatch(source, /\b(getQuery|getClient)\b/, page);
-    if (/^app\/\[locale\]\/(coal|accessory|bong)\/page\.tsx$/.test(page)) {
+    if (/^app\/\[locale\]\/(coal|accessory|bong|pod)\/page\.tsx$/.test(page)) {
       assert.match(source, /\bgetPopulatedCategoryTypes\(/, page);
       const types = read("lib/categoryTypes.ts");
       assert.doesNotMatch(types, /\b(getQuery|getClient|fetchCatalogData)\b/);
@@ -783,7 +784,8 @@ const BRAND_PAGES = [
   "app/[locale]/hookah/[brand]/page.tsx",
   "app/[locale]/coal/[type]/[brand]/page.tsx",
   "app/[locale]/accessory/[type]/[brand]/page.tsx",
-  "app/[locale]/bong/[type]/[brand]/page.tsx"
+  "app/[locale]/bong/[type]/[brand]/page.tsx",
+  "app/[locale]/pod/[type]/[brand]/page.tsx"
 ];
 
 test("brand pages read the brand without a locale, as their metadata does", () => {

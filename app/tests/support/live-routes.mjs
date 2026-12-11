@@ -72,6 +72,12 @@ export const COAL_BRAND_TYPES = {
   yahya: "kokosove"
 };
 
+// Brands with stock in each pod type at launch.
+export const POD_BRANDS = {
+  "pod-systemy": ["elf-bar", "lost-vape", "vaporesso"],
+  kartrydzhi: ["elf-bar"]
+};
+
 export const hasFaq = (node) => Array.isArray(node?.faq) && node.faq.length > 0;
 
 const isLiveSubtypeListing = (m, [, type, subtype, brand, ...rest]) => {
@@ -133,6 +139,16 @@ const isLiveListing = (m, segments) => {
         typeof typeEntry.Landings[brand]?.title === "string")
     );
   }
+  if (category === "pod") {
+    if (!Object.hasOwn(POD_BRANDS, type)) return false;
+    const typeEntry = m.Pod?.Types?.[type];
+    if (typeof typeEntry?.title !== "string") return false;
+    return (
+      brand === undefined ||
+      (POD_BRANDS[type].includes(brand) &&
+        typeof typeEntry.Brands?.title === "string")
+    );
+  }
   if (category === "accessory") {
     const typeEntry = m.Accessory.Types?.[type];
     if (typeof typeEntry?.title !== "string") return false;
@@ -148,6 +164,8 @@ const isLiveListing = (m, segments) => {
 export const isLiveRoute = (m, path) => {
   if (isRemovedCatalogPath(path)) return false;
   const [, , ...segments] = path.split("/");
+  if (segments.length === 1 && segments[0] === "pod")
+    return typeof m.Pod?.Main?.title === "string";
   if (segments.length <= 1) return STATIC_PAGES.has(segments[0] ?? "");
   if (segments[0] === "blog")
     return segments.length === 2 && BLOG_SLUGS.has(segments[1]);

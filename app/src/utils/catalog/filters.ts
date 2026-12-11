@@ -72,7 +72,9 @@ const NUMERIC_FIELDS = new Set([
   "numberOf",
   "odId",
   "productOdId",
-  "size"
+  "size",
+  "cartridgeMl",
+  "resistanceOhm"
 ]);
 
 const LIST_OPERATORS = new Set(["in", "notIn", "between"]);

@@ -28,11 +28,11 @@ const product = ({
 
 const PATH = ["bong", "bonhy", "storm-hookah", "12-ufo"];
 
-test("the catalog categories end with bong", () => {
+test("the catalog categories end with pod", () => {
   const { CATALOG_CATEGORIES } = lib("utils/catalog/categories.ts");
   assert.deepEqual(
     [...CATALOG_CATEGORIES],
-    ["hookah", "tobacco", "coal", "accessory", "bong"]
+    ["hookah", "tobacco", "coal", "accessory", "bong", "pod"]
   );
   assert.equal(lib("utils/types/enum.ts").Category.BONG, "bong");
 });

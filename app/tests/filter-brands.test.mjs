@@ -31,7 +31,7 @@ test("the filter page key gives the category of its brands", () => {
   assert.deepEqual(brandFiltersForPage("/category"), {
     products: {
       category: {
-        name: { in: ["hookah", "tobacco", "coal", "accessory", "bong"] }
+        name: { in: ["hookah", "tobacco", "coal", "accessory", "bong", "pod"] }
       }
     }
   });

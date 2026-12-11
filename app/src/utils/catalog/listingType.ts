@@ -51,8 +51,13 @@ export function getLandingMessages(
 export const hasTypeBrandDescription = (entry: MessageObject) =>
   typeof messageObject(entry.Brands)?.description === "string";
 
-export const hasTypePriceTitle = (entry: MessageObject | undefined) =>
-  typeof messageObject(entry?.Metadata)?.titleWithPrice === "string";
+export const hasTypePriceTitle = (entry: MessageObject | undefined) => {
+  const metadata = messageObject(entry?.Metadata);
+  return (
+    typeof metadata?.titleWithPrice === "string" &&
+    typeof metadata?.descriptionWithPrice === "string"
+  );
+};
 
 export const typeFaqTitle = (entry: MessageObject | undefined) =>
   typeof entry?.faqTitle === "string" ? entry.faqTitle : undefined;

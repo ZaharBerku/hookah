@@ -304,6 +304,24 @@ test("bong hub, type and landing texts fit page 2–99", async () => {
   }
 });
 
+test("type pages priced by their own products keep the description within 160 characters", () => {
+  for (const locale of ["uk", "ru"]) {
+    for (const [category, types] of [
+      ["Accessory", messages[locale].Accessory.Types],
+      ["Bong", messages[locale].Bong.Types]
+    ]) {
+      for (const [type, { Metadata }] of Object.entries(types)) {
+        if (!Metadata.titleWithPrice) continue;
+        assert.ok(
+          Metadata.descriptionWithPrice.replace("{price}", "99999").length <=
+            160,
+          `${locale} ${category}.${type}`
+        );
+      }
+    }
+  }
+});
+
 test("a later page drops the price from a title that would otherwise be cut", async () => {
   const { listPageText } = createLoader({
     "next-intl/server": {

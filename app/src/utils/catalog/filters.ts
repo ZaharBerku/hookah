@@ -1,4 +1,11 @@
+import { NO_PROMO_CATEGORIES } from "./categories";
+
 export type ListFilters = Record<string, unknown>;
+
+export const PROMO_LIST_FILTER: ListFilters = {
+  numberOf: { gt: 0 },
+  category: { name: { notIn: [...NO_PROMO_CATEGORIES] } }
+};
 
 export interface InitialProductList {
   key: string;
@@ -237,6 +244,14 @@ export const buildListFilters = ({
     ...defaultFilter,
     ...urlFilters
   };
+  const defaultName = (defaultFilter?.category as any)?.name;
+  if (isOwnObject(defaultName)) {
+    const urlName = (urlFilters?.category as any)?.name;
+    filters.category = {
+      ...(isOwnObject(urlFilters?.category) ? urlFilters.category : {}),
+      name: { ...(isOwnObject(urlName) ? urlName : {}), ...defaultName }
+    };
+  }
   if (subtype) filters.subtype = { slug: { eq: subtype } };
   return applyLandingFilter(filters, landing);
 };

@@ -100,7 +100,7 @@ export const GET_ALL_PRODUCTS_QUERY = gql`
       locale: $locale
       sort: ["likes:desc", "createdAt:desc"]
       pagination: { limit: $limit }
-      filters: { numberOf: { gt: 0 } }
+      filters: { numberOf: { gt: 0 }, category: { name: { notIn: ["pod"] } } }
     ) {
       data {
         ...ProductCard
@@ -110,7 +110,7 @@ export const GET_ALL_PRODUCTS_QUERY = gql`
       locale: $locale
       sort: "createdAt:desc"
       pagination: { limit: $limit }
-      filters: { numberOf: { gt: 0 } }
+      filters: { numberOf: { gt: 0 }, category: { name: { notIn: ["pod"] } } }
     ) {
       data {
         ...ProductCard

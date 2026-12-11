@@ -3,7 +3,8 @@ export { convertToBase64 } from "./convertToBase64";
 export { getSelectObject } from "./getSelectObject";
 export {
   calculeteAmountWithDiscount,
-  cartLineDiscount
+  cartLineDiscount,
+  promocodeEligibleAmount
 } from "./calculeteAmountWithDiscount";
 export { getLocale } from "./getLocale";
 export { checkImageFormat } from "./checkImageFormat";

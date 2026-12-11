@@ -18,6 +18,12 @@ const RESERVED_BRAND_SLUGS = [
   "vid-36-sm",
   "z-perkolyatorom",
   "derevyani",
+  "do-500-hrn",
+  "z-ekranom",
+  "z-knopkoiu",
+  "dlia-elfx",
+  "0-6-om",
+  "0-8-om",
 ];
 
 const reject = (message) => {

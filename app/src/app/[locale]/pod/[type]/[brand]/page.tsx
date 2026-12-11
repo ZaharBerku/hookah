@@ -40,7 +40,13 @@ const podBrandTexts = async (
     getTranslations({ locale, namespace: "Unbranded" })
   ]);
   const name = isUnbranded(brand) ? unbranded("inline") : brandName;
-  if (texts.hasFaq) return { ...texts, name, heading: name };
+  if (texts.hasFaq)
+    return {
+      ...texts,
+      name,
+      heading: name,
+      title: texts.writtenTitle ? texts.title : t("Metadata.title", { name })
+    };
   return {
     ...texts,
     name,

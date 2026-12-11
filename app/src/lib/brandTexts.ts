@@ -8,6 +8,7 @@ export type BrandTexts = {
   faq: BrandFaqItem[];
   description?: string;
   hasFaq: boolean;
+  writtenTitle: boolean;
 };
 
 type MessageTree = { [key: string]: unknown };
@@ -28,7 +29,11 @@ const lookup = (tree: unknown, path: string): unknown =>
 export function pickBrandTexts(
   messages: unknown,
   namespace: string
-): (Omit<BrandTexts, "hasFaq" | "title"> & { title?: string }) | null {
+):
+  | (Omit<BrandTexts, "hasFaq" | "title" | "writtenTitle"> & {
+      title?: string;
+    })
+  | null {
   const title = lookup(messages, `${namespace}.Metadata.title`);
   const faq = lookup(messages, `${namespace}.faq`);
   if (typeof title !== "string" && !Array.isArray(faq)) return null;
@@ -64,7 +69,8 @@ export async function getBrandTexts(
   context?: string
 ): Promise<BrandTexts> {
   const texts = pickBrandTexts(await getMessages({ locale }), namespace);
-  if (texts?.title) return { ...texts, title: texts.title, hasFaq: true };
+  if (texts?.title)
+    return { ...texts, title: texts.title, hasFaq: true, writtenTitle: true };
   const t = await getTranslations({ locale, namespace: "BrandFallback" });
   const title = context
     ? t("titleIn", {
@@ -72,6 +78,6 @@ export async function getBrandTexts(
       })
     : t("title", { name: brandName });
   return texts
-    ? { ...texts, title, hasFaq: true }
-    : { title, faq: [], hasFaq: false };
+    ? { ...texts, title, hasFaq: true, writtenTitle: false }
+    : { title, faq: [], hasFaq: false, writtenTitle: false };
 }

@@ -1331,10 +1331,13 @@ export interface ApiOrderOrder extends Struct.CollectionTypeSchema {
   };
   attributes: {
     address: Schema.Attribute.Text;
+    apartment: Schema.Attribute.String;
     createdAt: Schema.Attribute.DateTime;
     createdBy: Schema.Attribute.Relation<'oneToOne', 'admin::user'> &
       Schema.Attribute.Private;
+    deliveryType: Schema.Attribute.Enumeration<['warehouse', 'courier']>;
     department: Schema.Attribute.Text;
+    house: Schema.Attribute.String;
     idempotencyKey: Schema.Attribute.String & Schema.Attribute.Unique;
     lastName: Schema.Attribute.String;
     locale: Schema.Attribute.String & Schema.Attribute.Private;
@@ -1358,6 +1361,7 @@ export interface ApiOrderOrder extends Struct.CollectionTypeSchema {
     publishedAt: Schema.Attribute.DateTime;
     requestHash: Schema.Attribute.String;
     stockReserved: Schema.Attribute.Boolean;
+    street: Schema.Attribute.String;
     updatedAt: Schema.Attribute.DateTime;
     updatedBy: Schema.Attribute.Relation<'oneToOne', 'admin::user'> &
       Schema.Attribute.Private;

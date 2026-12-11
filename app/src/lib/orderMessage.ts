@@ -1,3 +1,4 @@
+import type { DeliveryType } from "@/lib/delivery";
 import { calculeteAmountWithDiscount } from "@/utils/helpers/calculeteAmountWithDiscount";
 
 export type StoredOrderItem = {
@@ -13,7 +14,11 @@ export type OrderMessageInput = {
   lastName: string;
   city: string;
   phone: string;
-  warehouse: string;
+  warehouse?: string | null;
+  deliveryType?: DeliveryType | null;
+  street?: string | null;
+  house?: string | null;
+  apartment?: string | null;
   items: StoredOrderItem[];
   promocode?: string | null;
   promocodeDiscount?: number | null;
@@ -56,6 +61,21 @@ export const calculateOrderAmounts = (items: StoredOrderItem[]) =>
 
 export const TELEGRAM_MESSAGE_LIMIT = 4096;
 
+const deliveryLines = (input: OrderMessageInput) => {
+  if (input.deliveryType !== "courier") {
+    return `🏢 *Відділення:* ${escapeMessageText(input.warehouse ?? "")}`;
+  }
+  const address = [
+    input.street,
+    `буд. ${input.house ?? ""}`,
+    input.apartment && `кв. ${input.apartment}`
+  ]
+    .filter(Boolean)
+    .join(", ");
+  return `🚚 *Доставка:* кур'єр Нової пошти
+    🏠 *Адреса:* ${escapeMessageText(address)}`;
+};
+
 export const buildOrderMessages = (input: OrderMessageInput) => {
   const { amount, amountWithDiscount } = calculateOrderAmounts(input.items);
   const blocks = input.items.map((product, index) => {
@@ -84,7 +104,7 @@ ${orderNumber(partMark(part, total))}    🔔 *Нове замовлення*
     👤 *Ім'я:* ${escapeMessageText(input.firstName)} ${escapeMessageText(input.lastName)}
     🏙️ *Місто:* ${escapeMessageText(input.city)}
     📞 *Телефон:* ${escapeMessageText(input.phone)}
-    🏢 *Відділення:* ${escapeMessageText(input.warehouse)}
+    ${deliveryLines(input)}
     ----------------------
     🛒 *Замовлення:*
         `;

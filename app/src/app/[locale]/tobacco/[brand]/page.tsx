@@ -66,6 +66,10 @@ export default async function Brand({
     category: Category.TOBACCO,
     brandSlug: params.brand
   });
+  const sections = [
+    ...(brandTexts.sections ?? []),
+    ...(cityMenu?.sections ?? [])
+  ];
   const mainEntity = brandTexts.faq.map(
     ({ title, subtitle }: { title: string; subtitle: string }) => ({
       "@type": "Question",
@@ -106,9 +110,11 @@ export default async function Brand({
         current={params.brand}
         total={initialList?.pagination?.total}
       />
-      {cityMenu && (
-        <SectionText sections={cityMenu.sections} locale={locale}>
-          <CityMenu summary={cityMenu.summary} links={cityMenu.links} />
+      {sections.length > 0 && (
+        <SectionText sections={sections} locale={locale}>
+          {cityMenu && (
+            <CityMenu summary={cityMenu.summary} links={cityMenu.links} />
+          )}
         </SectionText>
       )}
       {brandTexts.hasFaq && (

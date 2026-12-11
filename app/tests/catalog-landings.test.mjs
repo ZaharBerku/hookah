@@ -802,8 +802,9 @@ for (const locale of LOCALES) {
     const text = find(tree, SectionText);
     assert.ok(order.indexOf(BrandPage) < order.indexOf(SectionText));
     assert.ok(order.indexOf(SectionText) < order.indexOf(SectionFAQ));
+    const guide = messages.Tobacco.Brands.swipe.sections;
     const { sections, summary } = messages.CityLandings.swipe.Links;
-    assert.deepEqual(text.props.sections, sections);
+    assert.deepEqual(text.props.sections, [...guide, ...sections]);
     const links = markdownLinks(sections[0].paragraphs.join(" ")).map(
       ([href]) => href
     );

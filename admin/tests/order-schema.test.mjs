@@ -45,6 +45,16 @@ test("the order schema stores the last name and the notification timestamps", ()
   ]);
 });
 
+test("the delivery type and courier address are optional fields, so older orders stay valid", () => {
+  assert.deepEqual(orderSchema.attributes.deliveryType, {
+    type: "enumeration",
+    enum: ["warehouse", "courier"],
+  });
+  for (const field of ["street", "house", "apartment"]) {
+    assert.deepEqual(orderSchema.attributes[field], { type: "string" }, field);
+  }
+});
+
 test("the order status keeps the status column and moves the admin settings to its new name", () => {
   assert.equal(orderSchema.attributes.orderStatus.columnName, "status");
   const migrations = readdirSync(migrationsDir).filter((name) =>

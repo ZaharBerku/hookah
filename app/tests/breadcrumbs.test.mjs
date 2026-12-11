@@ -39,6 +39,25 @@ for (const locale of ["uk", "ru"]) {
     });
   });
 
+  test(`${locale}: a pod product trail keeps four catalog segments`, async () => {
+    const { getBreadcrumbProps } = load(
+      resolve(src, "utils/seo/breadcrumbs.ts")
+    );
+    const { items } = await getBreadcrumbProps(locale, [
+      { slug: "pod", name: "Pod" },
+      { slug: "kartrydzhi", name: "Cartridges" },
+      { slug: "elf-bar", name: "Elf Bar" }
+    ]);
+    assert.deepEqual(
+      items.slice(1).map(({ path }) => path),
+      [
+        `/${locale}/pod`,
+        `/${locale}/pod/kartrydzhi`,
+        `/${locale}/pod/kartrydzhi/elf-bar`
+      ]
+    );
+  });
+
   test(`${locale}: catalog trail includes localized category, type and brand`, async () => {
     const { getBreadcrumbProps } = load(
       resolve(src, "utils/seo/breadcrumbs.ts")

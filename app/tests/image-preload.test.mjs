@@ -167,6 +167,12 @@ const article = (index) =>
     })
   );
 
+test("a blog card cover names the article for crawlers and is hidden from screen readers", () => {
+  const [img] = tags(article(3), "img");
+  assert.equal(attr(img, "alt"), "A");
+  assert.equal(attr(img, "aria-hidden"), "true");
+});
+
 test("the first blog card loads eagerly with high priority and a preload", () => {
   const html = article(0);
   assertPreloadsFirstSource(html, "image/avif");

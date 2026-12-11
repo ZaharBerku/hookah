@@ -7,21 +7,22 @@ export const hasPriceSlots = (sections: readonly { paragraphs: string[] }[]) =>
     paragraphs.some((paragraph) => SLOT.test(paragraph))
   );
 
-// A paragraph quoting the range is dropped when the catalog has no range to quote.
+// A paragraph is dropped when the catalog cannot fill every slot it quotes.
 export const fillSectionPrices = <Section extends { paragraphs: string[] }>(
   sections: readonly Section[],
   range: PriceRange
 ): Section[] => {
   const min = range ? Math.floor(range.min) : null;
   const max = range?.max == null ? null : Math.floor(range.max);
-  const filled = (paragraph: string) =>
-    min !== null && max !== null && max > min
-      ? [
-          paragraph
-            .replaceAll("{min}", String(min))
-            .replaceAll("{max}", String(max))
-        ]
-      : [];
+  const filled = (paragraph: string) => {
+    const needsMax = paragraph.includes("{max}");
+    if (min === null || (needsMax && (max === null || max <= min))) return [];
+    return [
+      paragraph
+        .replaceAll("{min}", String(min))
+        .replaceAll("{max}", String(max))
+    ];
+  };
   return sections
     .map((section) => ({
       ...section,

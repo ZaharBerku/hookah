@@ -54,6 +54,11 @@ const BONG_HEADINGS = {
     "Как выбрать высоту и материал"
   ]
 };
+// Pinned legal wording that the bong text and its FAQ both have to carry.
+const BONG_PURPOSE = {
+  uk: "для курильних сумішей і трав'яних зборів",
+  ru: "для курительных смесей и травяных сборов"
+};
 const CITIES = {
   uk: [
     /Київ|Києв/,
@@ -249,6 +254,21 @@ for (const locale of LOCALES) {
     }
   });
 
+  test(`bong, bowl and mixes texts share no 6-word phrase with their own FAQ in ${locale}`, () => {
+    for (const key of KEYS) {
+      const { sections, faq } = PAGES[key].entry(m);
+      const unpinned = (texts) =>
+        texts.map((text) => plain(text).replaceAll(BONG_PURPOSE[locale], " "));
+      const own = phrasesOf(unpinned(sectionText(sections)));
+      const shared = [
+        ...phrasesOf(
+          unpinned(faq.flatMap(({ title, subtitle }) => [title, subtitle]))
+        )
+      ].filter((phrase) => own.has(phrase));
+      assert.deepEqual(shared, [], key);
+    }
+  });
+
   test(`bong, bowl and mixes texts quote prices only through the catalog range in ${locale}`, () => {
     for (const key of KEYS) {
       const texts = sectionText(PAGES[key].entry(m).sections);
@@ -279,14 +299,7 @@ for (const locale of LOCALES) {
       }
     }
     const bong = plain(sectionText(m.Bong.Types.bonhy.sections).join(" "));
-    assert.ok(
-      bong.includes(
-        {
-          uk: "для курильних сумішей і трав'яних зборів",
-          ru: "для курительных смесей и травяных сборов"
-        }[locale]
-      )
-    );
+    assert.ok(bong.includes(BONG_PURPOSE[locale]));
     assert.match(bong, /18 (років|лет)/);
   });
 
@@ -355,7 +368,7 @@ test("uk and ru bong, bowl and mixes texts share one structure and one set of li
   assert.deepEqual(shape("ru"), shape("uk"));
 });
 
-test("a paragraph quoting the price range is filled from the catalog or left out", () => {
+test("a paragraph quoting prices is filled from the catalog or left out when a slot it uses has no value", () => {
   const sections = [
     { paragraphs: ["Intro."] },
     { title: "Prices", paragraphs: ["From {min} to {max} UAH.", "Tiers."] },
@@ -368,12 +381,19 @@ test("a paragraph quoting the price range is filled from the catalog or left out
     { title: "Prices", paragraphs: ["From 160 to 6820 UAH.", "Tiers."] },
     { title: "Only prices", paragraphs: ["Cheapest is 160 UAH."] }
   ]);
-  const unpriced = [
+  assert.deepEqual(fillSectionPrices(sections, null), [
     { paragraphs: ["Intro."] },
     { title: "Prices", paragraphs: ["Tiers."] }
-  ];
-  for (const range of [null, { min: 100, max: null }, { min: 100, max: 100 }])
-    assert.deepEqual(fillSectionPrices(sections, range), unpriced);
+  ]);
+  for (const range of [
+    { min: 100.7, max: null },
+    { min: 100, max: 100 }
+  ])
+    assert.deepEqual(fillSectionPrices(sections, range), [
+      { paragraphs: ["Intro."] },
+      { title: "Prices", paragraphs: ["Tiers."] },
+      { title: "Only prices", paragraphs: ["Cheapest is 100 UAH."] }
+    ]);
 });
 
 const Head = () => null;

@@ -10,10 +10,7 @@ import { GET_ALL_BRANDS_QUERY } from "@/query/brand";
 import { getTranslations } from "next-intl/server";
 
 import { categoryMetadataText } from "@/lib/categoryPrice";
-import {
-  withLandingCityFaq,
-  withLandingCitySections
-} from "@/lib/landingCityLinks";
+import { withLandingCityFaq } from "@/lib/landingCityLinks";
 import { listPageText } from "@/lib/listPageText";
 import {
   type ListSearchParams,
@@ -99,14 +96,8 @@ export default async function TobaccoPage({
     })
   ]);
 
-  const [faq, sections] = await Promise.all([
-    withLandingCityFaq(locale, "swipe", tFAQ.raw("faq")),
-    withLandingCitySections(
-      locale,
-      "swipe",
-      tFAQ.raw("sections") as TextSection[]
-    )
-  ]);
+  const faq = await withLandingCityFaq(locale, "swipe", tFAQ.raw("faq"));
+  const sections = tFAQ.raw("sections") as TextSection[];
   const mainEntity = faq.map(({ title, subtitle }) => ({
     "@type": "Question",
     name: title,

@@ -160,6 +160,17 @@ test("the slug map covers exactly the published articles with 2-5 links each", (
   }
 });
 
+test("every known article is a live blog route in both locales", () => {
+  for (const locale of locales) {
+    for (const slug of [...HOOKAH_ARTICLES, ...BONG_ARTICLES]) {
+      assert.ok(
+        isLiveRoute(messages[locale], `/${locale}/blog/${slug}`),
+        `${locale}/${slug}`
+      );
+    }
+  }
+});
+
 test("every known article renders a see-also block of live links of its own locale", async () => {
   for (const locale of locales) {
     for (const slug of [...HOOKAH_ARTICLES, ...BONG_ARTICLES]) {

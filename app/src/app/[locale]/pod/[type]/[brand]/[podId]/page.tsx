@@ -7,11 +7,7 @@ import { getTranslations, unstable_setRequestLocale } from "next-intl/server";
 
 import { catalogNotFound, confirmCatalogRender } from "@/lib/catalogRead";
 import { getCachedQuery, productReadSettings } from "@/lib/server";
-import {
-  podSpecRows,
-  productPod,
-  withSpecRows
-} from "@/utils/catalog/podSpecs";
+import { podSpecRows, withSpecRows } from "@/utils/catalog/podSpecs";
 import { checkImageFormat, getLocale } from "@/utils/helpers";
 import { replaceS3WithCDN } from "@/utils/helpers/replaceS3WithCDN";
 import { withDescriptionHtml } from "@/utils/markdown";
@@ -66,7 +62,7 @@ export default async function PodProduct({
   const product = withSpecRows(
     entry.attributes,
     podSpecRows(
-      productPod(entry.attributes),
+      entry.attributes.currentProduct?.pod?.data?.attributes,
       { specs: tPod.raw("Specs"), units: tProduct.raw("Units") },
       locale
     )

@@ -30,16 +30,14 @@ const podProduct = (overrides = {}) => ({
     numberOf: 5,
     details: [{ key: "Колір", value: "Чорний" }],
     previewImage: relation({ url: "https://images.example/elfx.png" }),
-    product: [
-      {
-        pod: relation({
-          batteryMah: 1000,
-          powerW: 30,
-          cartridgeMl: 3,
-          screen: false
-        })
-      }
-    ],
+    currentProduct: {
+      pod: relation({
+        batteryMah: 1000,
+        powerW: 30,
+        cartridgeMl: 3,
+        screen: false
+      })
+    },
     ...overrides
   }
 });
@@ -214,6 +212,8 @@ test("the pod product query selects the category and every typed spec", () => {
     " "
   );
   assert.match(query, /category \{ data \{ id attributes \{ name \} \} \}/);
+  assert.match(query, /currentProduct \{ pod \{ data \{ attributes \{/);
+  assert.ok(!query.includes("ComponentProductsPod"));
   for (const field of [
     "batteryMah",
     "powerW",

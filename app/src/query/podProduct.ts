@@ -39,25 +39,23 @@ export const GET_POD_PRODUCT_BY_COMPOSITE_ID_QUERY = gql`
               }
             }
           }
-          product {
-            ... on ComponentProductsPod {
-              pod {
-                data {
-                  attributes {
-                    batteryMah
-                    powerW
-                    cartridgeMl
-                    resistanceOhm
-                    supportedOhm
-                    activation
-                    screen
-                    airflow
-                    drawType
-                    charging
-                    series
-                    compatibleSeries
-                    kit
-                  }
+          currentProduct {
+            pod {
+              data {
+                attributes {
+                  batteryMah
+                  powerW
+                  cartridgeMl
+                  resistanceOhm
+                  supportedOhm
+                  activation
+                  screen
+                  airflow
+                  drawType
+                  charging
+                  series
+                  compatibleSeries
+                  kit
                 }
               }
             }

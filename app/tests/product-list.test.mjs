@@ -135,6 +135,9 @@ test(
       "bong/[type]",
       "bong/[type]/[brand]",
       "bong/[type]/[brand]/[bongId]",
+      "pod",
+      "pod/[type]",
+      "pod/[type]/[brand]",
       ...[
         "sklyani",
         "akrylovi",

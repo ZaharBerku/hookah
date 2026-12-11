@@ -475,9 +475,9 @@ const UNCACHED_PAGES = [
 
 test("home, catalog, brand and product pages read Strapi through the data cache", () => {
   const catalogPages = localePages.filter((page) =>
-    /^app\/\[locale\]\/(tobacco|hookah|coal|accessory|bong)\//.test(page)
+    /^app\/\[locale\]\/(tobacco|hookah|coal|accessory|bong|pod)\//.test(page)
   );
-  assert.equal(catalogPages.length, 66);
+  assert.equal(catalogPages.length, 69);
   const subtypeModules = [
     "app/[locale]/accessory/[type]/_subtype/listing.tsx",
     "app/[locale]/accessory/[type]/_subtype/brandListing.tsx",
@@ -499,7 +499,7 @@ test("home, catalog, brand and product pages read Strapi through the data cache"
       .map(read)
       .join("\n");
     assert.doesNotMatch(source, /\b(getQuery|getClient)\b/, page);
-    if (/^app\/\[locale\]\/(coal|accessory|bong)\/page\.tsx$/.test(page)) {
+    if (/^app\/\[locale\]\/(coal|accessory|bong|pod)\/page\.tsx$/.test(page)) {
       assert.match(source, /\bgetPopulatedCategoryTypes\(/, page);
       const types = read("lib/categoryTypes.ts");
       assert.doesNotMatch(types, /\b(getQuery|getClient|fetchCatalogData)\b/);
@@ -779,7 +779,8 @@ const BRAND_PAGES = [
   "app/[locale]/hookah/[brand]/page.tsx",
   "app/[locale]/coal/[type]/[brand]/page.tsx",
   "app/[locale]/accessory/[type]/[brand]/page.tsx",
-  "app/[locale]/bong/[type]/[brand]/page.tsx"
+  "app/[locale]/bong/[type]/[brand]/page.tsx",
+  "app/[locale]/pod/[type]/[brand]/page.tsx"
 ];
 
 test("brand pages read the brand without a locale, as their metadata does", () => {

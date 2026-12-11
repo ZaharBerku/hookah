@@ -1,0 +1,157 @@
+import { Breadcrumb } from "@/componets/molecules/Breadcrumb";
+import { Head } from "@/componets/molecules/Head";
+import { SectionFAQ } from "@/componets/organisms/SectionFAQ";
+import { SectionText } from "@/componets/organisms/SectionText";
+import { ProductsPage } from "@/componets/pages/ProductsPage";
+import { GET_BRANDS_BY_TYPE_SLUG_QUERY } from "@/query/brand";
+import { GET_TYPES_BY_SLUG_QUERY } from "@/query/type";
+import { getTranslations } from "next-intl/server";
+
+import { listingCityTexts } from "@/lib/landingCityLinks";
+import { listPageHeading, listPageText } from "@/lib/listPageText";
+import { listingFilterMissing } from "@/lib/listingFilter";
+import { getListingRobots } from "@/lib/listingRobots";
+import {
+  type ListSearchParams,
+  canonicalListPage,
+  getInitialProductList
+} from "@/lib/productList";
+import { requireListingType } from "@/lib/requireListingType";
+import { cachedQuery, getCachedQuery } from "@/lib/server";
+import { encodeFilterPage } from "@/utils/catalog/filterPageKey";
+import { checkImageFormat, getLocale } from "@/utils/helpers";
+import { buildAlternates } from "@/utils/seo/alternates";
+import { getBreadcrumbProps } from "@/utils/seo/breadcrumbs";
+import { faqPageJsonLd } from "@/utils/seo/faqJsonLd";
+import { SITE_NAME, SITE_OPEN_GRAPH_IMAGES } from "@/utils/seo/openGraph";
+import { Category } from "@/utils/types";
+
+export const dynamic = "force-dynamic";
+export const maxDuration = 45;
+
+export default async function PodType({
+  params,
+  searchParams
+}: {
+  params: { locale: "uk" | "ru"; type: string };
+  searchParams: ListSearchParams;
+}) {
+  const locale = getLocale(params);
+  await requireListingType(locale, "Pod", params.type);
+  const t = await getTranslations({
+    locale,
+    namespace: `Pod.Types.${params.type}`
+  });
+
+  const page = `/pod/${params.type}`;
+  const [{ data, loading }, initialList, filterMissing] = await Promise.all([
+    getCachedQuery({
+      params,
+      query: GET_BRANDS_BY_TYPE_SLUG_QUERY,
+      variables: {
+        slugType: params.type,
+        category: Category.POD
+      }
+    }),
+    getInitialProductList({
+      locale: params.locale,
+      searchParams,
+      category: Category.POD,
+      type: params.type
+    }),
+    listingFilterMissing({ locale, page, type: params.type, searchParams })
+  ]);
+  const brands = data.brands.data;
+  const citySections = await listingCityTexts(locale, {
+    category: Category.POD,
+    type: params.type
+  });
+
+  return (
+    <>
+      <Head structuredData={faqPageJsonLd(t.raw("faq")) ?? undefined} />
+      <Breadcrumb
+        {...await getBreadcrumbProps(locale, [
+          { slug: "pod" },
+          { slug: params.type }
+        ])}
+      />
+      <ProductsPage
+        initialList={initialList}
+        loading={loading}
+        label={await listPageHeading(locale, searchParams, t("title"))}
+        list={brands.length ? brands : null}
+        category={Category.POD}
+        type={params.type}
+        defaultPageFilter={encodeFilterPage(page)}
+        filterMissing={filterMissing}
+      />
+      {citySections && <SectionText sections={citySections} locale={locale} />}
+      <SectionFAQ
+        nameTranslations={`Pod.Types.${params.type}`}
+        params={params}
+      />
+    </>
+  );
+}
+
+export async function generateMetadata({
+  params,
+  searchParams
+}: {
+  params: { locale: "uk" | "ru"; type: string };
+  searchParams: ListSearchParams;
+}) {
+  const locale = getLocale(params);
+  await requireListingType(locale, "Pod", params.type);
+  const t = await getTranslations({
+    locale,
+    namespace: `Pod.Types.${params.type}.Metadata`
+  });
+  const { data } = await cachedQuery({
+    query: GET_TYPES_BY_SLUG_QUERY,
+    variables: {
+      slug: params.type
+    }
+  });
+  const image =
+    data.types?.data?.at(0)?.attributes?.logo?.data?.attributes?.url;
+  const { title, description } = await listPageText(locale, searchParams, {
+    title: t("title"),
+    description: t("description")
+  });
+  return {
+    title,
+    description,
+    robots: await getListingRobots({
+      locale,
+      searchParams,
+      category: Category.POD,
+      type: params.type
+    }),
+    alternates: buildAlternates(
+      locale,
+      `pod/${params.type}`,
+      canonicalListPage(searchParams)
+    ),
+    openGraph: {
+      title,
+      description,
+      siteName: SITE_NAME,
+      type: "website",
+      images: image
+        ? [
+            {
+              url: image,
+              type: checkImageFormat(image),
+              width: 200,
+              height: 200,
+              secureUrl: image
+            }
+          ]
+        : SITE_OPEN_GRAPH_IMAGES,
+      url: `${process.env.NEXT_PUBLIC_BASE_URL}/${locale}/pod/${params.type}`,
+      locale: locale === "uk" ? "uk_UA" : "ru_UA"
+    }
+  };
+}

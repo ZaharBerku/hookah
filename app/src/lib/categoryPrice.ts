@@ -27,12 +27,14 @@ const pricesOf = (...lists: (PricedProduct[] | undefined)[]) =>
 // may never finish writing the data cache, so the price would never appear.
 export const getCategoryPriceRange = async (
   category: string,
-  brandSlug?: string
+  brandSlug?: string,
+  type?: string
 ): Promise<PriceRange | null> => {
   const split = listSplit(category);
   const filters = {
     category: { name: { eq: category } },
     ...(brandSlug ? { brand: { slug: { eq: brandSlug } } } : {}),
+    ...(type ? { type: { slugType: { eq: type } } } : {}),
     numberOf: { gt: 0 },
     price: { gt: 0 },
     ...(split ? { not: split } : {})
@@ -69,16 +71,17 @@ export const getCategoryPriceRange = async (
 
 export const getCategoryMinPrice = async (
   category: string,
-  brandSlug?: string
+  brandSlug?: string,
+  type?: string
 ): Promise<number | null> =>
-  (await getCategoryPriceRange(category, brandSlug))?.min ?? null;
+  (await getCategoryPriceRange(category, brandSlug, type))?.min ?? null;
 
 export const categoryMetadataText = async (
   category: string,
   t: (key: string, values?: Record<string, string>) => string,
-  { withRange = false }: { withRange?: boolean } = {}
+  { withRange = false, type }: { withRange?: boolean; type?: string } = {}
 ) => {
-  const range = await getCategoryPriceRange(category);
+  const range = await getCategoryPriceRange(category, undefined, type);
   if (range === null) {
     return { title: t("title"), description: t("description") };
   }

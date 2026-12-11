@@ -96,7 +96,7 @@ test("product, info and blog pages are generated on first request and kept until
 });
 
 const LISTING_CATEGORIES =
-  /^app\/\[locale\]\/(hookah|tobacco|coal|accessory|bong)(\/|$)/;
+  /^app\/\[locale\]\/(hookah|tobacco|coal|accessory|bong|pod)(\/|$)/;
 const { CACHED_LISTING_ROUTES } = createLoader({})(
   join(src, "lib/cachedListing.ts")
 );
@@ -192,7 +192,7 @@ test("every listing route fetches its first product page on the server", () => {
   const listingPages = localePages.filter((page) =>
     /<(BrandPage|ProductsPage)\b/.test(readFileSync(join(src, page), "utf8"))
   );
-  assert.equal(listingPages.length, 16);
+  assert.equal(listingPages.length, 19);
   for (const page of listingPages) {
     const source = readFileSync(join(src, page), "utf8");
     assert.match(source, /getInitialProductList\(/, page);
@@ -224,7 +224,7 @@ test("each listing route gives the server query and the component the same filte
       );
     }
   }
-  assert.equal(checked, 16);
+  assert.equal(checked, 19);
 });
 
 test("request headers are only read by API helpers", () => {

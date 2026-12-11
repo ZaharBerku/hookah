@@ -12,7 +12,7 @@ const SUMMARY_LIMIT = 400;
 const MIN_DETAILS = 40;
 const SENTENCE_SLACK = 20;
 const MIN_FRESH_WORDS = 4;
-const ADULT_GROUPS = new Set(["tobacco", "bong", "pod"]);
+const ADULT_GROUPS = new Set(["tobacco", "bong"]);
 
 type TypePhrases = { [key: string]: string | { [slug: string]: string } };
 

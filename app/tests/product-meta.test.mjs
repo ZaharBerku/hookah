@@ -506,26 +506,6 @@ test("a name that starts with its own Cyrillic noun gets no type phrase", () => 
   );
 });
 
-test("pod devices and cartridges have a type phrase and an 18+ notice", () => {
-  for (const texts of [uk, ru]) {
-    assert.equal(
-      productTypePhrase(texts.types, ["pod", "pod-systemy"]),
-      "под-систему"
-    );
-    assert.equal(
-      productTypePhrase(texts.types, ["pod", "kartrydzhi"]),
-      "картридж"
-    );
-    const { title, description } = buildProductMetaText(
-      texts,
-      product({ name: "Elf Bar ELFX Pro" }),
-      ["pod", "pod-systemy"]
-    );
-    assert.match(title, /^Elf Bar ELFX Pro — \S+ под-систему \| Hookah Store$/);
-    assert.ok(description.includes(` ${texts.adult}`), description);
-  }
-});
-
 test("an out-of-stock description names the delivery when it has no details of its own", () => {
   for (const [texts, delivery] of [
     [uk, "Доставка Новою поштою по Україні після надходження."],

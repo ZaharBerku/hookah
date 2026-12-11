@@ -8,6 +8,7 @@ import type {
 
 import { baseUrl } from "./alternates";
 import { articleAlternates } from "./articleAlternates";
+import { articleModifiedAt } from "./articleJsonLd";
 
 const LOCALES = ["uk", "ru"] as const;
 
@@ -16,6 +17,16 @@ export type ArticleSitemapEntry = MetadataRoute.Sitemap[number] & {
     languages: Partial<Record<ArticleLocale, string>> & { "x-default": string };
   };
 };
+
+const lastModifiedOf = ({ publishedOn, updatedAt }: ArticleSitemapRow) =>
+  publishedOn ? articleModifiedAt({ publishedOn, updatedAt }) : updatedAt;
+
+const latest = (dates: string[]) =>
+  dates.reduce<string | undefined>(
+    (max, date) =>
+      !max || new Date(date).getTime() > new Date(max).getTime() ? date : max,
+    undefined
+  );
 
 export const buildArticleSitemap = (
   articles: Record<ArticleLocale, ArticleSitemapRow[]>
@@ -29,10 +40,15 @@ export const buildArticleSitemap = (
   return LOCALES.flatMap((locale): ArticleSitemapEntry[] => {
     const blogUrl = blogLanguages[locale];
     if (!blogUrl) return [];
+    const rows = articles[locale].map((row) => ({
+      ...row,
+      lastModified: lastModifiedOf(row)
+    }));
 
     return [
       {
         url: blogUrl,
+        lastModified: latest(rows.map(({ lastModified }) => lastModified)),
         priority: 0.6,
         changeFrequency: "weekly",
         alternates: {
@@ -42,7 +58,7 @@ export const buildArticleSitemap = (
           }
         }
       },
-      ...articles[locale].map(({ slug, updatedAt, localizations }) => {
+      ...rows.map(({ slug, lastModified, localizations }) => {
         const { canonical, languages } = articleAlternates(
           locale,
           slug,
@@ -50,7 +66,7 @@ export const buildArticleSitemap = (
         );
         return {
           url: canonical,
-          lastModified: updatedAt,
+          lastModified,
           priority: 0.6,
           alternates: { languages }
         };

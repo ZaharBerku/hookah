@@ -488,6 +488,7 @@ test("sitemap emits localized blogs only when nonempty and per-article sibling h
   assert.deepEqual(entries, [
     {
       url: ukBlog,
+      lastModified: updatedAt,
       priority: 0.6,
       changeFrequency: "weekly",
       alternates: { languages: { uk: ukBlog, ru: ruBlog, "x-default": ukBlog } }
@@ -506,6 +507,7 @@ test("sitemap emits localized blogs only when nonempty and per-article sibling h
     },
     {
       url: ruBlog,
+      lastModified: updatedAt,
       priority: 0.6,
       changeFrequency: "weekly",
       alternates: { languages: { uk: ukBlog, ru: ruBlog, "x-default": ukBlog } }
@@ -529,6 +531,40 @@ test("sitemap emits localized blogs only when nonempty and per-article sibling h
   assert.deepEqual(ruOnly[0].alternates.languages, {
     ru: ruBlog,
     "x-default": ruBlog
+  });
+});
+
+test("an article and its blog index take the CMS change date, never one before publication", () => {
+  const { load } = setup();
+  const { buildArticleSitemap } = load(
+    join(src, "utils/seo/articleSitemap.ts")
+  );
+  const entries = buildArticleSitemap({
+    uk: [
+      {
+        slug: "edited",
+        publishedOn: "2026-11-20",
+        updatedAt: "2026-12-03T09:30:00.000Z",
+        localizations: []
+      },
+      {
+        slug: "backdated",
+        publishedOn: "2026-12-05",
+        updatedAt: "2026-12-01T08:00:00.000Z",
+        localizations: []
+      },
+      { slug: "undated", updatedAt, localizations: [] }
+    ],
+    ru: []
+  });
+  const lastmod = Object.fromEntries(
+    entries.map(({ url, lastModified }) => [url.split("/").pop(), lastModified])
+  );
+  assert.deepEqual(lastmod, {
+    blog: "2026-12-05",
+    edited: "2026-12-03T09:30:00.000Z",
+    backdated: "2026-12-05",
+    undated: updatedAt
   });
 });
 

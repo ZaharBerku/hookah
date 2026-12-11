@@ -98,3 +98,21 @@ test("a missing or broken date leaves lastmod out instead of failing the sitemap
   assert.doesNotMatch(xml, /<lastmod>/);
   assert.equal(xml.match(/<url>/g).length, 2);
 });
+
+test("a date later than the moment of rendering is never emitted as lastmod", () => {
+  const now = new Date("2026-12-11T12:00:00.000Z");
+  const xml = renderSitemapXml(
+    [
+      { url: `${BASE}/uk/past`, lastModified: "2026-12-11T11:59:59.000Z" },
+      { url: `${BASE}/uk/now`, lastModified: now },
+      { url: `${BASE}/uk/future`, lastModified: "2026-12-11T12:00:01.000Z" }
+    ],
+    now
+  );
+  assert.match(
+    block(xml, `${BASE}/uk/past`),
+    /<lastmod>2026-12-11T11:59:59\.000Z<\/lastmod>/
+  );
+  assert.match(block(xml, `${BASE}/uk/now`), /<lastmod>/);
+  assert.doesNotMatch(block(xml, `${BASE}/uk/future`), /<lastmod>/);
+});

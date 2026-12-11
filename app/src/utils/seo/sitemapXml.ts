@@ -36,7 +36,16 @@ const siblingLanguages = (url: string, listed: Set<string>) => {
 const tag = (name: string, value?: string | number) =>
   value === undefined ? "" : `<${name}>${escapeXml(String(value))}</${name}>\n`;
 
-export const renderSitemapXml = (entries: Entry[]) => {
+const lastmodOf = (value: Entry["lastModified"], now: Date) => {
+  if (!value) return undefined;
+  const date = new Date(value);
+  const time = date.getTime();
+  return Number.isNaN(time) || time > now.getTime()
+    ? undefined
+    : date.toISOString();
+};
+
+export const renderSitemapXml = (entries: Entry[], now = new Date()) => {
   const listed = new Set(entries.map(({ url }) => url));
   const urls = entries.map((entry) => {
     const languages =
@@ -52,9 +61,7 @@ export const renderSitemapXml = (entries: Entry[]) => {
             hreflang
           )}" href="${escapeXml(href as string)}"/>\n`
       );
-    const date = entry.lastModified ? new Date(entry.lastModified) : undefined;
-    const lastModified =
-      date && !Number.isNaN(date.getTime()) ? date.toISOString() : undefined;
+    const lastModified = lastmodOf(entry.lastModified, now);
     return `<url>\n${tag("loc", entry.url)}${
       links.length > 2 ? links.join("") : ""
     }${tag("lastmod", lastModified)}${tag(

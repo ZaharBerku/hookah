@@ -33,7 +33,14 @@ const loadCategory = (category, { priceFails = false } = {}) =>
     }
   })(resolve(src, `app/[locale]/${category}/page.tsx`));
 
-for (const category of ["hookah", "tobacco", "coal", "accessory", "bong", "pod"]) {
+for (const category of [
+  "hookah",
+  "tobacco",
+  "coal",
+  "accessory",
+  "bong",
+  "pod"
+]) {
   test(`${category} pages are their own canonical in both locales, never the site root`, async (t) => {
     const previous = process.env.NEXT_PUBLIC_BASE_URL;
     process.env.NEXT_PUBLIC_BASE_URL = BASE;

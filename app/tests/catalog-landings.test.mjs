@@ -326,48 +326,10 @@ const operationOf = ({ query }) =>
   query.definitions.find(({ kind }) => kind === "OperationDefinition").name
     .value;
 
-const card = (odId) => ({
-  id: String(odId),
-  attributes: {
-    odId,
-    compositeId: `${odId}-product`,
-    category: { data: { attributes: { name: "tobacco" } } },
-    brand: { data: { attributes: { slug: "swipe", name: "Swipe" } } }
-  }
-});
-
-const pickedIds = (filters) =>
-  filters?.and?.find((part) => part.odId?.in)?.odId.in ?? [];
-
 const strapi =
   ({ total = 0 } = {}) =>
   (request) => {
-    const selection = () => ({
-      ...(request.variables.picked
-        ? {
-            picked: {
-              data: total ? pickedIds(request.variables.picked).map(card) : []
-            }
-          }
-        : {}),
-      ...(request.variables.fill ? { fill: { data: [] } } : {})
-    });
-    const candidates = [901, 902, 903].map((odId) => ({
-      attributes: {
-        odId,
-        productOdId: odId,
-        name: `Hookah ${odId}`,
-        price: 1000
-      }
-    }));
     const answers = {
-      GetLandingCandidates: () => ({
-        primary: { data: total ? candidates : [] },
-        secondary: { data: total ? candidates : [] }
-      }),
-      GetLandingPicks: selection,
-      GetLandingFill: selection,
-      GetLandingSelection: selection,
       GetProductsRange: () => ({
         products: connection(total),
         counted: connection(0)

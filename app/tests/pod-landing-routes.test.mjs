@@ -145,30 +145,11 @@ const card = (odId) => ({
     brand: { data: { attributes: { slug: "vaporesso", name: "Vaporesso" } } }
   }
 });
-const pickedIds = (filters) =>
-  filters?.and?.find((part) => part.odId?.in)?.odId.in ?? [];
 
 const strapi =
-  (total, picks = false, listed = []) =>
+  (total, listed = []) =>
   (request) => {
-    const selection = () => ({
-      ...(request.variables.picked
-        ? {
-            picked: {
-              data: picks ? pickedIds(request.variables.picked).map(card) : []
-            }
-          }
-        : {}),
-      ...(request.variables.fill ? { fill: { data: [] } } : {})
-    });
     const answers = {
-      GetLandingCandidates: () => ({
-        primary: { data: [] },
-        secondary: { data: [] }
-      }),
-      GetLandingPicks: selection,
-      GetLandingFill: selection,
-      GetLandingSelection: selection,
       GetProductsRange: () => ({
         products: connection(total, listed),
         counted: connection(0)
@@ -186,12 +167,11 @@ const strapi =
 
 const Head = () => null;
 
-const loadLanding = (total, picks, listed) => {
-  const answer = strapi(total, picks, listed);
+const loadLanding = (total, listed) => {
+  const answer = strapi(total, listed);
   return createLoader({
     "@/componets/molecules/Head": { Head },
     "@/componets/molecules/Breadcrumb": { Breadcrumb: stub },
-    "@/componets/organisms/LandingSelection": { LandingSelection: stub },
     "@/componets/organisms/SectionFAQ": { SectionFAQ: stub },
     "@/componets/organisms/SectionText": { SectionText: stub },
     "@/componets/pages/ProductsPage": { ProductsPage: stub },
@@ -270,7 +250,7 @@ for (const locale of LOCALES) {
       ];
     };
     const itemList = async (section, slug, category) => {
-      const tree = await loadLanding(1, false, listed(category))
+      const tree = await loadLanding(1, listed(category))
         .catalogLandingRoute(section, slug)
         .Page(request(locale));
       const heads = [tree.props.children]
@@ -295,7 +275,7 @@ for (const locale of LOCALES) {
         { index: false, follow: true },
         city
       );
-      const route = loadLanding(5, true).catalogLandingRoute("pod", city);
+      const route = loadLanding(5).catalogLandingRoute("pod", city);
       const metadata = await route.generateMetadata(request(locale));
       assert.equal(metadata.robots, undefined, city);
       assert.equal(

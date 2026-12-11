@@ -304,7 +304,6 @@ const SectionFAQ = () => null;
 const SectionText = () => null;
 const SectionArticles = () => null;
 const ProductsPage = () => null;
-const LandingSelection = () => null;
 
 const connection = (total) => ({
   data: [],
@@ -322,57 +321,10 @@ const operationOf = ({ query }) =>
   query.definitions.find(({ kind }) => kind === "OperationDefinition").name
     .value;
 
-const card = (odId) => ({
-  id: String(odId),
-  attributes: {
-    odId,
-    compositeId: `${odId}-hookah`,
-    category: { data: { attributes: { name: "hookah" } } },
-    brand: { data: { attributes: { slug: "brand", name: "Brand" } } }
-  }
-});
-
-const pickedIds = (filters) =>
-  filters?.and?.find((part) => part.odId?.in)?.odId.in ?? [];
-
-// A selection answers with its listed products when the catalog has any.
-const selectionAnswer = (total, variables) => ({
-  ...(variables.picked
-    ? {
-        picked: {
-          data: total ? pickedIds(variables.picked).map(card) : []
-        }
-      }
-    : {}),
-  ...(variables.fill
-    ? { fill: { data: total ? [card(9001), card(9002)] : [] } }
-    : {})
-});
-
-const candidateRows = (total) =>
-  total
-    ? [901, 902].map((odId) => ({
-        attributes: {
-          odId,
-          productOdId: odId,
-          name: `Hookah ${odId}`,
-          price: 999
-        }
-      }))
-    : [];
-
 const strapi =
   ({ total = 0 } = {}) =>
   (request) => {
-    const selection = () => selectionAnswer(total, request.variables);
     const answers = {
-      GetLandingCandidates: () => ({
-        primary: { data: candidateRows(total) },
-        secondary: { data: candidateRows(total) }
-      }),
-      GetLandingPicks: selection,
-      GetLandingFill: selection,
-      GetLandingSelection: selection,
       GetProductsRange: () => ({
         products: connection(total),
         counted: connection(0)
@@ -399,7 +351,6 @@ const loadRoute = (slug, answer = strapi(), calls = []) =>
     "@/componets/molecules/Breadcrumb": { Breadcrumb },
     "@/componets/organisms/SectionFAQ": { SectionFAQ },
     "@/componets/organisms/SectionText": { SectionText },
-    "@/componets/organisms/LandingSelection": { LandingSelection },
     "@/componets/pages/ProductsPage": { ProductsPage },
     "@/componets/pages/BrandPage": { BrandPage: () => null },
     "next-intl/server": translations,

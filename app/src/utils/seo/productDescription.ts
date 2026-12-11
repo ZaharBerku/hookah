@@ -27,7 +27,7 @@ const decodeEntities = (text: string) =>
 const stripTags = (html: string) =>
   html.replace(/<br\s*\/?>/gi, " ").replace(/<[^>]*>/g, "");
 
-const htmlToText = (html: string) =>
+export const htmlToText = (html: string) =>
   stripTags(decodeEntities(stripTags(html)))
     .replace(/\s+/g, " ")
     .trim();

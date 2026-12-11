@@ -13,7 +13,7 @@ export default function robots(): MetadataRoute.Robots {
     rules: [
       {
         userAgent: "*",
-        allow: [...queryExceptions, "/*?page="],
+        allow: [...queryExceptions, "/*?page=", "/merchant-feed.xml"],
         disallow: ["/404", "/500", "/*?", "/*?page=*&"]
       }
     ],

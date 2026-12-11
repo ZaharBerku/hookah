@@ -1,3 +1,4 @@
+import { GET_MERCHANT_FEED_PRODUCTS_QUERY } from "@/query/merchantFeed";
 import {
   GET_SITEMAP_PRODUCTS_QUERY,
   GET_SITEMAP_TRANSLATIONS_QUERY
@@ -7,6 +8,7 @@ import { type DocumentNode, print } from "graphql";
 
 import { cachedCatalog, fetchCatalogData } from "@/lib/server";
 import { withReadDeadline } from "@/lib/withTimeout";
+import { MERCHANT_FEED_TYPE_SLUGS } from "@/utils/seo/merchantFeed";
 
 const MAX_PAGES = 100;
 const PAGE_TIMEOUT_MS = 10_000;
@@ -135,4 +137,12 @@ export const loadCatalogProducts = () =>
   cachedCatalog(
     [print(GET_SITEMAP_PRODUCTS_QUERY), print(GET_SITEMAP_TRANSLATIONS_QUERY)],
     (signal) => readSitemapProducts(signal, PAGE_TIMEOUT_MS)
+  );
+
+export const fetchMerchantFeedProducts = (signal?: AbortSignal) =>
+  fetchAllPages(
+    GET_MERCHANT_FEED_PRODUCTS_QUERY,
+    { types: MERCHANT_FEED_TYPE_SLUGS },
+    signal,
+    PAGE_TIMEOUT_MS
   );

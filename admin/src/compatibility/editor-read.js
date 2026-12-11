@@ -6,8 +6,8 @@ const { canonicalRouteProblem, readCanonicalRoutes, routePopulate } = require(".
 
 const { colorKeys, packKeys } = require("./translations/variant-labels");
 
-const GROUP_TYPES = ["hookah", "accessory", "coal", "bong"];
-const COMPANION_TYPES = [...GROUP_TYPES, "tobacco"];
+const GROUP_TYPES = ["hookah", "accessory", "coal", "bong", "pod"];
+const COMPANION_TYPES = [...GROUP_TYPES.filter((key) => key !== "pod"), "tobacco"];
 const PAGE = 25;
 const validId = (id) => typeof id === "string" && /^[a-z0-9]{24}$/.test(id);
 function requireId(id) {
@@ -197,4 +197,4 @@ function groupIdentity(row) {
   return row.product?.length === 1 && row.product[0][kind]?.documentId;
 }
 
-module.exports = { PAGE, editorReader, requireId, groupPopulate, groupIdentity };
+module.exports = { PAGE, editorReader, requireId, groupPopulate, groupIdentity, COMPANION_TYPES };

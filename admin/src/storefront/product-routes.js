@@ -27,7 +27,7 @@ const READ_SCOPES = [
   "api::brand.brand.find",
   "api::type.type.find",
 ];
-const TYPED_CATEGORIES = ["accessory", "coal", "bong"];
+const TYPED_CATEGORIES = ["accessory", "coal", "bong", "pod"];
 const BRAND_CATEGORIES = ["hookah", "tobacco"];
 const PATH_RELATIONS = [
   ["category", "name"],

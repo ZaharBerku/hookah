@@ -1271,9 +1271,7 @@ export interface ApiHoseHose extends Struct.CollectionTypeSchema {
     locale: Schema.Attribute.String & Schema.Attribute.Private;
     localizations: Schema.Attribute.Relation<'oneToMany', 'api::hose.hose'> &
       Schema.Attribute.Private;
-    material: Schema.Attribute.Enumeration<
-      ['silicon', 'silicone_soft_touch ']
-    >;
+    material: Schema.Attribute.Enumeration<['silicon', 'silicone_soft_touch ']>;
     mouthpiece: Schema.Attribute.Boolean;
     name: Schema.Attribute.String;
     publishedAt: Schema.Attribute.DateTime;
@@ -1403,6 +1401,161 @@ export interface ApiPersonalMouthpiecePersonalMouthpiece
       Schema.Attribute.DefaultTo<'clay'>;
     name: Schema.Attribute.String;
     publishedAt: Schema.Attribute.DateTime;
+    updatedAt: Schema.Attribute.DateTime;
+    updatedBy: Schema.Attribute.Relation<'oneToOne', 'admin::user'> &
+      Schema.Attribute.Private;
+  };
+}
+
+export interface ApiPodPod extends Struct.CollectionTypeSchema {
+  collectionName: 'pods';
+  info: {
+    description: '';
+    displayName: 'pod';
+    pluralName: 'pods';
+    singularName: 'pod';
+  };
+  options: {
+    draftAndPublish: true;
+  };
+  pluginOptions: {
+    i18n: {
+      localized: true;
+    };
+  };
+  attributes: {
+    activation: Schema.Attribute.Enumeration<['draw', 'button', 'both']> &
+      Schema.Attribute.SetPluginOptions<{
+        i18n: {
+          localized: false;
+        };
+      }>;
+    airflow: Schema.Attribute.Boolean &
+      Schema.Attribute.SetPluginOptions<{
+        i18n: {
+          localized: false;
+        };
+      }>;
+    battery: Schema.Attribute.Enumeration<
+      ['to1000', 'from1000to1499', 'from1500']
+    > &
+      Schema.Attribute.SetPluginOptions<{
+        i18n: {
+          localized: false;
+        };
+      }>;
+    batteryMah: Schema.Attribute.Integer &
+      Schema.Attribute.SetPluginOptions<{
+        i18n: {
+          localized: false;
+        };
+      }> &
+      Schema.Attribute.SetMinMax<
+        {
+          min: 1;
+        },
+        number
+      >;
+    cartridgeMl: Schema.Attribute.Decimal &
+      Schema.Attribute.SetPluginOptions<{
+        i18n: {
+          localized: false;
+        };
+      }> &
+      Schema.Attribute.SetMinMax<
+        {
+          min: 0;
+        },
+        number
+      >;
+    charging: Schema.Attribute.Enumeration<['typeC', 'microUsb']> &
+      Schema.Attribute.SetPluginOptions<{
+        i18n: {
+          localized: false;
+        };
+      }>;
+    compatibleSeries: Schema.Attribute.Enumeration<
+      ['elfx', 's360', 't360', 'ecoNano2', 'ecoNanoPro']
+    > &
+      Schema.Attribute.SetPluginOptions<{
+        i18n: {
+          localized: false;
+        };
+      }>;
+    createdAt: Schema.Attribute.DateTime;
+    createdBy: Schema.Attribute.Relation<'oneToOne', 'admin::user'> &
+      Schema.Attribute.Private;
+    drawType: Schema.Attribute.Enumeration<['mtl', 'rdl', 'dtl']> &
+      Schema.Attribute.SetPluginOptions<{
+        i18n: {
+          localized: false;
+        };
+      }>;
+    kit: Schema.Attribute.Text &
+      Schema.Attribute.SetPluginOptions<{
+        i18n: {
+          localized: true;
+        };
+      }>;
+    locale: Schema.Attribute.String;
+    localizations: Schema.Attribute.Relation<'oneToMany', 'api::pod.pod'>;
+    name: Schema.Attribute.String &
+      Schema.Attribute.SetPluginOptions<{
+        i18n: {
+          localized: true;
+        };
+      }>;
+    power: Schema.Attribute.Enumeration<['to20', 'from21to40', 'from41']> &
+      Schema.Attribute.SetPluginOptions<{
+        i18n: {
+          localized: false;
+        };
+      }>;
+    powerW: Schema.Attribute.Integer &
+      Schema.Attribute.SetPluginOptions<{
+        i18n: {
+          localized: false;
+        };
+      }> &
+      Schema.Attribute.SetMinMax<
+        {
+          min: 1;
+        },
+        number
+      >;
+    publishedAt: Schema.Attribute.DateTime;
+    resistanceOhm: Schema.Attribute.Decimal &
+      Schema.Attribute.SetPluginOptions<{
+        i18n: {
+          localized: false;
+        };
+      }> &
+      Schema.Attribute.SetMinMax<
+        {
+          min: 0;
+        },
+        number
+      >;
+    screen: Schema.Attribute.Boolean &
+      Schema.Attribute.SetPluginOptions<{
+        i18n: {
+          localized: false;
+        };
+      }>;
+    series: Schema.Attribute.Enumeration<
+      ['elfx', 's360', 't360', 'ecoNano2', 'ecoNanoPro']
+    > &
+      Schema.Attribute.SetPluginOptions<{
+        i18n: {
+          localized: false;
+        };
+      }>;
+    supportedOhm: Schema.Attribute.String &
+      Schema.Attribute.SetPluginOptions<{
+        i18n: {
+          localized: false;
+        };
+      }>;
     updatedAt: Schema.Attribute.DateTime;
     updatedBy: Schema.Attribute.Relation<'oneToOne', 'admin::user'> &
       Schema.Attribute.Private;
@@ -1581,6 +1734,7 @@ export interface ApiProductProduct extends Struct.CollectionTypeSchema {
         'products.coal',
         'products.accessory',
         'products.bong',
+        'products.pod',
       ]
     > &
       Schema.Attribute.Required &
@@ -1610,6 +1764,23 @@ export interface ApiProductProduct extends Struct.CollectionTypeSchema {
         };
       }>;
     subtype: Schema.Attribute.Relation<'manyToOne', 'api::subtype.subtype'>;
+    supplierItem: Schema.Attribute.Relation<
+      'manyToOne',
+      'api::supplier-item.supplier-item'
+    > &
+      Schema.Attribute.Private &
+      Schema.Attribute.SetPluginOptions<{
+        i18n: {
+          localized: false;
+        };
+      }>;
+    supplierOption: Schema.Attribute.String &
+      Schema.Attribute.Private &
+      Schema.Attribute.SetPluginOptions<{
+        i18n: {
+          localized: false;
+        };
+      }>;
     type: Schema.Attribute.Relation<'manyToOne', 'api::type.type'>;
     updatedAt: Schema.Attribute.DateTime;
     updatedBy: Schema.Attribute.Relation<'oneToOne', 'admin::user'> &
@@ -1748,6 +1919,377 @@ export interface ApiSubtypeSubtype extends Struct.CollectionTypeSchema {
     updatedAt: Schema.Attribute.DateTime;
     updatedBy: Schema.Attribute.Relation<'oneToOne', 'admin::user'> &
       Schema.Attribute.Private;
+  };
+}
+
+export interface ApiSupplierItemSupplierItem
+  extends Struct.CollectionTypeSchema {
+  collectionName: 'supplier_items';
+  info: {
+    description: 'A product as the supplier lists it, one per supplier and supplier product id';
+    displayName: 'Supplier item';
+    pluralName: 'supplier-items';
+    singularName: 'supplier-item';
+  };
+  options: {
+    draftAndPublish: false;
+  };
+  pluginOptions: {
+    i18n: {
+      localized: false;
+    };
+  };
+  attributes: {
+    brand: Schema.Attribute.String;
+    createdAt: Schema.Attribute.DateTime;
+    createdBy: Schema.Attribute.Relation<'oneToOne', 'admin::user'> &
+      Schema.Attribute.Private;
+    externalId: Schema.Attribute.String;
+    firstSeenAt: Schema.Attribute.DateTime;
+    ignoredBy: Schema.Attribute.Enumeration<['rule', 'person']>;
+    inStock: Schema.Attribute.Boolean;
+    lastChange: Schema.Attribute.JSON;
+    lastPageAt: Schema.Attribute.DateTime;
+    lastPageError: Schema.Attribute.JSON;
+    lastSeenAt: Schema.Attribute.DateTime;
+    locale: Schema.Attribute.String & Schema.Attribute.Private;
+    localizations: Schema.Attribute.Relation<
+      'oneToMany',
+      'api::supplier-item.supplier-item'
+    > &
+      Schema.Attribute.Private;
+    missedRuns: Schema.Attribute.Integer &
+      Schema.Attribute.SetMinMax<
+        {
+          min: 0;
+        },
+        number
+      > &
+      Schema.Attribute.DefaultTo<0>;
+    model: Schema.Attribute.String;
+    name: Schema.Attribute.String;
+    options: Schema.Attribute.JSON;
+    price: Schema.Attribute.Decimal &
+      Schema.Attribute.SetMinMax<
+        {
+          min: 0;
+        },
+        number
+      >;
+    publishedAt: Schema.Attribute.DateTime;
+    reportedNewAt: Schema.Attribute.DateTime;
+    state: Schema.Attribute.Enumeration<
+      ['new', 'linked', 'drafted', 'ignored', 'gone']
+    > &
+      Schema.Attribute.DefaultTo<'new'>;
+    stateBeforeGone: Schema.Attribute.Enumeration<
+      ['new', 'linked', 'drafted', 'ignored']
+    >;
+    supplier: Schema.Attribute.Relation<'manyToOne', 'api::supplier.supplier'>;
+    supplierKey: Schema.Attribute.String & Schema.Attribute.Private;
+    updatedAt: Schema.Attribute.DateTime;
+    updatedBy: Schema.Attribute.Relation<'oneToOne', 'admin::user'> &
+      Schema.Attribute.Private;
+    url: Schema.Attribute.String;
+    watch: Schema.Attribute.Relation<
+      'manyToOne',
+      'api::supplier-watch.supplier-watch'
+    >;
+  };
+}
+
+export interface ApiSupplierLinkSupplierLink
+  extends Struct.CollectionTypeSchema {
+  collectionName: 'supplier_links';
+  info: {
+    description: 'Links one of our products (every locale, draft and published) to a supplier item and its colour';
+    displayName: 'Supplier link';
+    pluralName: 'supplier-links';
+    singularName: 'supplier-link';
+  };
+  options: {
+    draftAndPublish: false;
+  };
+  pluginOptions: {
+    i18n: {
+      localized: false;
+    };
+  };
+  attributes: {
+    createdAt: Schema.Attribute.DateTime;
+    createdBy: Schema.Attribute.Relation<'oneToOne', 'admin::user'> &
+      Schema.Attribute.Private;
+    linkKey: Schema.Attribute.String & Schema.Attribute.Private;
+    locale: Schema.Attribute.String & Schema.Attribute.Private;
+    localizations: Schema.Attribute.Relation<
+      'oneToMany',
+      'api::supplier-link.supplier-link'
+    > &
+      Schema.Attribute.Private;
+    product: Schema.Attribute.String & Schema.Attribute.Required;
+    publishedAt: Schema.Attribute.DateTime;
+    supplierItem: Schema.Attribute.Relation<
+      'manyToOne',
+      'api::supplier-item.supplier-item'
+    >;
+    supplierOption: Schema.Attribute.String;
+    updatedAt: Schema.Attribute.DateTime;
+    updatedBy: Schema.Attribute.Relation<'oneToOne', 'admin::user'> &
+      Schema.Attribute.Private;
+  };
+}
+
+export interface ApiSupplierOwnStockSupplierOwnStock
+  extends Struct.CollectionTypeSchema {
+  collectionName: 'supplier_own_stocks';
+  info: {
+    description: 'One of our products (every locale, draft and published) kept in our own warehouse: the supplier watch never changes its price or stock';
+    displayName: 'Own stock product';
+    pluralName: 'supplier-own-stocks';
+    singularName: 'supplier-own-stock';
+  };
+  options: {
+    draftAndPublish: false;
+  };
+  pluginOptions: {
+    i18n: {
+      localized: false;
+    };
+  };
+  attributes: {
+    createdAt: Schema.Attribute.DateTime;
+    createdBy: Schema.Attribute.Relation<'oneToOne', 'admin::user'> &
+      Schema.Attribute.Private;
+    locale: Schema.Attribute.String & Schema.Attribute.Private;
+    localizations: Schema.Attribute.Relation<
+      'oneToMany',
+      'api::supplier-own-stock.supplier-own-stock'
+    > &
+      Schema.Attribute.Private;
+    note: Schema.Attribute.Text;
+    product: Schema.Attribute.String & Schema.Attribute.Required;
+    productName: Schema.Attribute.String;
+    publishedAt: Schema.Attribute.DateTime;
+    updatedAt: Schema.Attribute.DateTime;
+    updatedBy: Schema.Attribute.Relation<'oneToOne', 'admin::user'> &
+      Schema.Attribute.Private;
+  };
+}
+
+export interface ApiSupplierWatchSettingsSupplierWatchSettings
+  extends Struct.SingleTypeSchema {
+  collectionName: 'supplier_watch_settings';
+  info: {
+    description: 'Report chat and catalog exclusions shared by every supplier';
+    displayName: 'Supplier watch settings';
+    pluralName: 'supplier-watch-settings-list';
+    singularName: 'supplier-watch-settings';
+  };
+  options: {
+    draftAndPublish: false;
+  };
+  pluginOptions: {
+    i18n: {
+      localized: false;
+    };
+  };
+  attributes: {
+    bannedBrands: Schema.Attribute.JSON;
+    bannedCategoryUrls: Schema.Attribute.JSON;
+    createdAt: Schema.Attribute.DateTime;
+    createdBy: Schema.Attribute.Relation<'oneToOne', 'admin::user'> &
+      Schema.Attribute.Private;
+    inStockOnlyBrands: Schema.Attribute.JSON;
+    locale: Schema.Attribute.String & Schema.Attribute.Private;
+    localizations: Schema.Attribute.Relation<
+      'oneToMany',
+      'api::supplier-watch-settings.supplier-watch-settings'
+    > &
+      Schema.Attribute.Private;
+    publishedAt: Schema.Attribute.DateTime;
+    telegramChatId: Schema.Attribute.String;
+    telegramThreadId: Schema.Attribute.Integer;
+    telegramUpdateOffset: Schema.Attribute.BigInteger &
+      Schema.Attribute.Private;
+    updatedAt: Schema.Attribute.DateTime;
+    updatedBy: Schema.Attribute.Relation<'oneToOne', 'admin::user'> &
+      Schema.Attribute.Private;
+  };
+}
+
+export interface ApiSupplierWatchSupplierWatch
+  extends Struct.CollectionTypeSchema {
+  collectionName: 'supplier_watches';
+  info: {
+    description: 'A supplier listing to crawl and where new products from it belong in our catalog';
+    displayName: 'Supplier watch';
+    pluralName: 'supplier-watches';
+    singularName: 'supplier-watch';
+  };
+  options: {
+    draftAndPublish: false;
+  };
+  pluginOptions: {
+    i18n: {
+      localized: false;
+    };
+  };
+  attributes: {
+    category: Schema.Attribute.Relation<'manyToOne', 'api::category.category'>;
+    createdAt: Schema.Attribute.DateTime;
+    createdBy: Schema.Attribute.Relation<'oneToOne', 'admin::user'> &
+      Schema.Attribute.Private;
+    enabled: Schema.Attribute.Boolean & Schema.Attribute.DefaultTo<true>;
+    excludeBrands: Schema.Attribute.JSON;
+    includeBrands: Schema.Attribute.JSON;
+    lastListedCount: Schema.Attribute.Integer &
+      Schema.Attribute.SetMinMax<
+        {
+          min: 0;
+        },
+        number
+      >;
+    listingUrl: Schema.Attribute.String;
+    locale: Schema.Attribute.String & Schema.Attribute.Private;
+    localizations: Schema.Attribute.Relation<
+      'oneToMany',
+      'api::supplier-watch.supplier-watch'
+    > &
+      Schema.Attribute.Private;
+    publishedAt: Schema.Attribute.DateTime;
+    requireInStock: Schema.Attribute.Boolean &
+      Schema.Attribute.DefaultTo<false>;
+    shrinkCount: Schema.Attribute.Integer &
+      Schema.Attribute.SetMinMax<
+        {
+          min: 0;
+        },
+        number
+      >;
+    shrinkStreak: Schema.Attribute.Integer &
+      Schema.Attribute.SetMinMax<
+        {
+          min: 0;
+        },
+        number
+      >;
+    subtype: Schema.Attribute.Relation<'manyToOne', 'api::subtype.subtype'>;
+    supplier: Schema.Attribute.Relation<'manyToOne', 'api::supplier.supplier'>;
+    title: Schema.Attribute.String;
+    trackNew: Schema.Attribute.Boolean & Schema.Attribute.DefaultTo<true>;
+    type: Schema.Attribute.Relation<'manyToOne', 'api::type.type'>;
+    updatedAt: Schema.Attribute.DateTime;
+    updatedBy: Schema.Attribute.Relation<'oneToOne', 'admin::user'> &
+      Schema.Attribute.Private;
+  };
+}
+
+export interface ApiSupplierSupplier extends Struct.CollectionTypeSchema {
+  collectionName: 'suppliers';
+  info: {
+    description: 'A supplier site whose catalog is watched for price, stock and new products';
+    displayName: 'Supplier';
+    pluralName: 'suppliers';
+    singularName: 'supplier';
+  };
+  options: {
+    draftAndPublish: false;
+  };
+  pluginOptions: {
+    i18n: {
+      localized: false;
+    };
+  };
+  attributes: {
+    adapter: Schema.Attribute.Enumeration<
+      ['kalyanchik-opt', 'stormhookah', 'kalyanchik-retail']
+    > &
+      Schema.Attribute.DefaultTo<'kalyanchik-opt'>;
+    baseUrl: Schema.Attribute.String;
+    createdAt: Schema.Attribute.DateTime;
+    createdBy: Schema.Attribute.Relation<'oneToOne', 'admin::user'> &
+      Schema.Attribute.Private;
+    enabled: Schema.Attribute.Boolean & Schema.Attribute.DefaultTo<false>;
+    intervalDays: Schema.Attribute.Integer &
+      Schema.Attribute.SetMinMax<
+        {
+          min: 1;
+        },
+        number
+      > &
+      Schema.Attribute.DefaultTo<7>;
+    lastFullRunAt: Schema.Attribute.DateTime;
+    lastFullRunStatus: Schema.Attribute.Enumeration<
+      ['ok', 'partial', 'failed', 'blocked', 'skipped']
+    >;
+    lastRunAt: Schema.Attribute.DateTime;
+    lastRunStatus: Schema.Attribute.Enumeration<
+      ['running', 'ok', 'partial', 'failed', 'blocked', 'skipped']
+    >;
+    lastRunSummary: Schema.Attribute.JSON;
+    lastScheduledRunAt: Schema.Attribute.DateTime;
+    lastScheduledRunStatus: Schema.Attribute.Enumeration<
+      ['ok', 'partial', 'failed', 'blocked', 'skipped']
+    >;
+    locale: Schema.Attribute.String & Schema.Attribute.Private;
+    localizations: Schema.Attribute.Relation<
+      'oneToMany',
+      'api::supplier.supplier'
+    > &
+      Schema.Attribute.Private;
+    maxChangeShare: Schema.Attribute.Decimal &
+      Schema.Attribute.SetMinMax<
+        {
+          max: 1;
+          min: 0;
+        },
+        number
+      > &
+      Schema.Attribute.DefaultTo<0.3>;
+    minChangeFloor: Schema.Attribute.Integer &
+      Schema.Attribute.SetMinMax<
+        {
+          min: 0;
+        },
+        number
+      > &
+      Schema.Attribute.DefaultTo<5>;
+    mode: Schema.Attribute.Enumeration<['report', 'apply']> &
+      Schema.Attribute.DefaultTo<'report'>;
+    name: Schema.Attribute.String;
+    priority: Schema.Attribute.Integer &
+      Schema.Attribute.SetMinMax<
+        {
+          min: 0;
+        },
+        number
+      > &
+      Schema.Attribute.DefaultTo<100>;
+    publishedAt: Schema.Attribute.DateTime;
+    requestDelayMs: Schema.Attribute.Integer &
+      Schema.Attribute.SetMinMax<
+        {
+          min: 0;
+        },
+        number
+      > &
+      Schema.Attribute.DefaultTo<1000>;
+    runHour: Schema.Attribute.Integer &
+      Schema.Attribute.SetMinMax<
+        {
+          max: 23;
+          min: 0;
+        },
+        number
+      > &
+      Schema.Attribute.DefaultTo<3>;
+    updatedAt: Schema.Attribute.DateTime;
+    updatedBy: Schema.Attribute.Relation<'oneToOne', 'admin::user'> &
+      Schema.Attribute.Private;
+    watches: Schema.Attribute.Relation<
+      'oneToMany',
+      'api::supplier-watch.supplier-watch'
+    >;
   };
 }
 
@@ -2519,10 +3061,17 @@ declare module '@strapi/strapi' {
       'api::mouthpiece.mouthpiece': ApiMouthpieceMouthpiece;
       'api::order.order': ApiOrderOrder;
       'api::personal-mouthpiece.personal-mouthpiece': ApiPersonalMouthpiecePersonalMouthpiece;
+      'api::pod.pod': ApiPodPod;
       'api::product.product': ApiProductProduct;
       'api::promocode.promocode': ApiPromocodePromocode;
       'api::saucer.saucer': ApiSaucerSaucer;
       'api::subtype.subtype': ApiSubtypeSubtype;
+      'api::supplier-item.supplier-item': ApiSupplierItemSupplierItem;
+      'api::supplier-link.supplier-link': ApiSupplierLinkSupplierLink;
+      'api::supplier-own-stock.supplier-own-stock': ApiSupplierOwnStockSupplierOwnStock;
+      'api::supplier-watch-settings.supplier-watch-settings': ApiSupplierWatchSettingsSupplierWatchSettings;
+      'api::supplier-watch.supplier-watch': ApiSupplierWatchSupplierWatch;
+      'api::supplier.supplier': ApiSupplierSupplier;
       'api::taste.taste': ApiTasteTaste;
       'api::tobacco.tobacco': ApiTobaccoTobacco;
       'api::tong.tong': ApiTongTong;

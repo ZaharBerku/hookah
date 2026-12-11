@@ -1665,9 +1665,10 @@ describe("storefront refresh in a running Strapi", () => {
     });
   });
 
-  describe("bong entries and filter records", () => {
+  describe("bong and pod entries and filter records", () => {
     const ENTRIES = [
       ["api::bong.bong", { name: "Refresh bong", material: "glass", heightCm: 25 }, { material: "metal" }],
+      ["api::pod.pod", { name: "Refresh pod", batteryMah: 650 }, { batteryMah: 700 }],
       ["api::filter.filter", { page: "bong", filter: { brand: true } }, { filter: { brand: false } }],
     ];
 

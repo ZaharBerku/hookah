@@ -87,7 +87,7 @@ const pathOf = ({ compositeId, category, type, brand }) => {
   const name = category?.data?.attributes?.name;
   const slug = brand?.data?.attributes?.slug;
   if (!slug || !compositeId) return;
-  if (name === "accessory" || name === "coal" || name === "bong") {
+  if (name === "accessory" || name === "coal" || name === "bong" || name === "pod") {
     const slugType = type?.data?.attributes?.slugType;
     if (slugType) return [name, slugType, slug, compositeId];
   }
@@ -340,6 +340,68 @@ const addBongCatalog = async (strapi) => {
       product: [{ __component: "products.accessory" }],
     }),
   };
+};
+
+const POD_ROUTE = ["pod", "pod-systemy", "elf-bar", "940-pod"];
+const POD_SEGMENTS = ["940-pod", "941-untyped"];
+
+const addPodCatalog = async (strapi) => {
+  const documents = (kind) => strapi.documents(`api::${kind}.${kind}`);
+  const published = async (kind, data) =>
+    (await documents(kind).create({ status: "published", data })).documentId;
+  const translated = async (kind, data) => {
+    const documentId = (await documents(kind).create({ locale: "uk", status: "published", data }))
+      .documentId;
+    await documents(kind).update({ documentId, locale: "ru", status: "published", data });
+    return documentId;
+  };
+  const image = await createTestImage(strapi);
+  const pod = await published("category", { name: "pod" });
+  const brand = await published("brand", { name: "Elf Bar", slug: "elf-bar" });
+  const type = await translated("type", { name: "Pod systems", slug: "pod-systemy", categories: [pod] });
+  const entry = await translated("pod", { name: "Pod device", batteryMah: 650, powerW: 20, cartridgeMl: 2 });
+  const add = async (compositeId, odId, shape) => {
+    const data = (name) => ({
+      name,
+      slug: `${compositeId}-${name.length}`,
+      price: 120,
+      numberOf: 2,
+      likes: 0,
+      previewImage: image.id,
+      brand,
+      category: pod,
+      product: [{ __component: "products.pod", pod: entry }],
+      currentProduct: { pod: entry },
+      ...shape,
+    });
+    const { documentId } = await documents("product").create({
+      locale: "uk",
+      status: "published",
+      data: data(`Pod route ${compositeId}`),
+    });
+    await documents("product").update({
+      documentId,
+      locale: "ru",
+      status: "published",
+      data: data(`Pod route translation ${compositeId}`),
+    });
+    await strapi.db
+      .connection("products")
+      .where({ document_id: documentId })
+      .update({ composite_id: compositeId, od_id: odId });
+    return documentId;
+  };
+  await add("940-pod", 940, { type });
+  await add("941-untyped", 941, {});
+};
+
+const assertPodRoutes = async (app, token) => {
+  const route = { compositeId: "940-pod", number: 940, path: POD_ROUTE };
+  for (const locale of ["uk", "ru"]) {
+    assert.deepEqual(await lookup(app, token, locale, "940-pod"), { exact: route, byNumber: route });
+    assert.deepEqual(await lookup(app, token, locale, "941-untyped"), { exact: null, byNumber: null });
+  }
+  await assertRoutesMatchFullIndex(app, token, POD_SEGMENTS);
 };
 
 const assertBongRoutes = async (app, token) => {
@@ -2315,5 +2377,10 @@ describe("product routes on SQLite", () => {
   test("a published bong gets the four-segment route in both locales", async () => {
     await addBongCatalog(app.strapi);
     await assertBongRoutes(app, token);
+  });
+
+  test("a published pod gets the four-segment route and a pod without a type gets none", async () => {
+    await addPodCatalog(app.strapi);
+    await assertPodRoutes(app, token);
   });
 });

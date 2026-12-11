@@ -7,6 +7,7 @@ import { GET_BRANDS_BY_TYPE_SLUG_QUERY } from "@/query/brand";
 import { GET_TYPES_BY_SLUG_QUERY } from "@/query/type";
 import { getTranslations } from "next-intl/server";
 
+import { categoryMetadataText } from "@/lib/categoryPrice";
 import { listingCityTexts } from "@/lib/landingCityLinks";
 import { listPageHeading, listPageText } from "@/lib/listPageText";
 import { listingFilterMissing } from "@/lib/listingFilter";
@@ -19,6 +20,7 @@ import {
 import { requireListingType } from "@/lib/requireListingType";
 import { cachedQuery, getCachedQuery } from "@/lib/server";
 import { encodeFilterPage } from "@/utils/catalog/filterPageKey";
+import { hasTypePriceTitle, typeFaqTitle } from "@/utils/catalog/listingType";
 import { checkImageFormat, getLocale } from "@/utils/helpers";
 import { buildAlternates } from "@/utils/seo/alternates";
 import { getBreadcrumbProps } from "@/utils/seo/breadcrumbs";
@@ -38,7 +40,7 @@ export default async function BongType({
   searchParams: ListSearchParams;
 }) {
   const locale = getLocale(params);
-  await requireListingType(locale, "Bong", params.type);
+  const entry = await requireListingType(locale, "Bong", params.type);
   const t = await getTranslations({
     locale,
     namespace: `Bong.Types.${params.type}`
@@ -91,6 +93,7 @@ export default async function BongType({
       {citySections && <SectionText sections={citySections} locale={locale} />}
       <SectionFAQ
         nameTranslations={`Bong.Types.${params.type}`}
+        title={typeFaqTitle(entry)}
         params={params}
       />
     </>
@@ -105,23 +108,25 @@ export async function generateMetadata({
   searchParams: ListSearchParams;
 }) {
   const locale = getLocale(params);
-  await requireListingType(locale, "Bong", params.type);
+  const entry = await requireListingType(locale, "Bong", params.type);
   const t = await getTranslations({
     locale,
     namespace: `Bong.Types.${params.type}.Metadata`
   });
-  const { data } = await cachedQuery({
-    query: GET_TYPES_BY_SLUG_QUERY,
-    variables: {
-      slug: params.type
-    }
-  });
+  const [{ data }, text] = await Promise.all([
+    cachedQuery({
+      query: GET_TYPES_BY_SLUG_QUERY,
+      variables: {
+        slug: params.type
+      }
+    }),
+    hasTypePriceTitle(entry)
+      ? categoryMetadataText(Category.BONG, t, { type: params.type })
+      : { title: t("title"), description: t("description") }
+  ]);
   const image =
     data.types?.data?.at(0)?.attributes?.logo?.data?.attributes?.url;
-  const { title, description } = await listPageText(locale, searchParams, {
-    title: t("title"),
-    description: t("description")
-  });
+  const { title, description } = await listPageText(locale, searchParams, text);
   return {
     title,
     description,

@@ -8,6 +8,7 @@ import { getTranslations } from "next-intl/server";
 import { notFound } from "next/navigation";
 
 import { getBrandTexts } from "@/lib/brandTexts";
+import { getCategoryMinPrice } from "@/lib/categoryPrice";
 import { listPageText } from "@/lib/listPageText";
 import { getListingRobots } from "@/lib/listingRobots";
 import {
@@ -36,6 +37,35 @@ const brandDisplayName = async (
   if (!isUnbranded(slug)) return name;
   const t = await getTranslations({ locale, namespace: "Unbranded" });
   return t("name");
+};
+
+const hookahBrandTitle = async (
+  locale: "uk" | "ru",
+  slug: string,
+  brand: string
+) => {
+  const [t, price] = await Promise.all([
+    getTranslations({ locale, namespace: "Hookah.Metadata" }),
+    getCategoryMinPrice(Category.HOOKAH, slug)
+  ]);
+  const shortTitle = t("brandTitle", { brand });
+  return {
+    shortTitle,
+    title:
+      price === null
+        ? shortTitle
+        : t("brandTitleWithPrice", { brand, price: String(Math.floor(price)) })
+  };
+};
+
+const hookahBrandHeading = async (
+  locale: "uk" | "ru",
+  slug: string,
+  brand: string
+) => {
+  if (isUnbranded(slug)) return brand;
+  const t = await getTranslations({ locale, namespace: "Hookah.Metadata" });
+  return t("brandHeading", { brand });
 };
 
 export default async function Brand({
@@ -101,7 +131,7 @@ export default async function Brand({
       <BrandPage
         initialList={initialList}
         loading={loading}
-        label={brandName}
+        label={await hookahBrandHeading(locale, params.brand, brandName)}
         slugBrand={params.brand}
         category={Category.HOOKAH}
         defaultPageFilter="hookah:*"
@@ -147,7 +177,9 @@ export async function generateMetadata({
   const { title: brandTitle, description: brandDescription } =
     await getBrandTexts(locale, `Hookah.Brands.${params.brand}`, brandName);
   const { title, description } = await listPageText(locale, searchParams, {
-    title: brandTitle,
+    ...(isUnbranded(params.brand)
+      ? { title: brandTitle }
+      : await hookahBrandTitle(locale, params.brand, brandName)),
     description: brandDescription ?? t("description", { brand: brandName })
   });
   return {

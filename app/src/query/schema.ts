@@ -326,6 +326,7 @@ export const GET_CATEGORY_MIN_PRICE_QUERY = gql`
   query GetCategoryMinPrice(
     $filters: ProductFiltersInput
     $discountedFilters: ProductFiltersInput
+    $undiscountedFilters: ProductFiltersInput
   ) {
     cheapest: products_connection(
       locale: "uk"
@@ -344,6 +345,32 @@ export const GET_CATEGORY_MIN_PRICE_QUERY = gql`
       locale: "uk"
       filters: $discountedFilters
       sort: "price:asc"
+      pagination: { limit: 100 }
+    ) {
+      data {
+        attributes {
+          price
+          discount
+        }
+      }
+    }
+    priciest: products_connection(
+      locale: "uk"
+      filters: $undiscountedFilters
+      sort: "price:desc"
+      pagination: { limit: 1 }
+    ) {
+      data {
+        attributes {
+          price
+          discount
+        }
+      }
+    }
+    priciestDiscounted: products_connection(
+      locale: "uk"
+      filters: $discountedFilters
+      sort: "price:desc"
       pagination: { limit: 100 }
     ) {
       data {

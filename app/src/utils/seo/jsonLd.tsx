@@ -42,7 +42,7 @@ const organizationJsonLd = (description: string, locale: string) => ({
   hasShippingService: shippingServiceJsonLd()
 });
 
-export const siteJsonLd = ({
+export const homeJsonLd = ({
   locale,
   description
 }: {

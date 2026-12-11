@@ -354,7 +354,11 @@ export const discoverVariables = async (run) => {
       };
       return {
         filters,
-        discountedFilters: { ...filters, discount: { gte: 1 } }
+        discountedFilters: { ...filters, discount: { gte: 1 } },
+        undiscountedFilters: {
+          ...filters,
+          or: [{ discount: { null: true } }, { discount: { lt: 1 } }]
+        }
       };
     });
 

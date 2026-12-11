@@ -1664,12 +1664,11 @@ test("home links every hookah city with a buying phrase inside its delivery answ
   const hrefs = {};
   for (const locale of LOCALES) {
     const tree = await page.default({ params: { locale } });
-    assert.deepEqual(
-      elements(tree)
-        .map(({ type }) => type)
-        .slice(1),
-      [HomePage, SectionFAQ]
-    );
+    const types = elements(tree).map(({ type }) => type);
+    assert.deepEqual(types.slice(types.indexOf("h1") + 1), [
+      HomePage,
+      SectionFAQ
+    ]);
     const { faq } = find(tree, SectionFAQ).props;
     const source = messages[locale].Home.Main.faq;
     assert.equal(faq.length, source.length);
@@ -1679,10 +1678,7 @@ test("home links every hookah city with a buying phrase inside its delivery answ
       delivery.title,
       source.find(({ subtitle }) => subtitle.includes("{citiesBuy}")).title
     );
-    assert.deepEqual(
-      cityPart(delivery.subtitle, "hookah"),
-      buyLinksOf(locale)
-    );
+    assert.deepEqual(cityPart(delivery.subtitle, "hookah"), buyLinksOf(locale));
     assert.ok(delivery.subtitle.includes(cityList(locale, buyLinksOf(locale))));
     assert.ok(!faq.some(({ subtitle }) => subtitle.includes("{")));
     hrefs[locale] = markdownLinks(delivery.subtitle).map(([href]) =>

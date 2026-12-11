@@ -141,10 +141,14 @@
   },
   "Hookah": {
     "Metadata": {
-      "title": "Кальяны: купить кальян с доставкой | Hookah Store",
+      "title": "Купить кальян в Украине — доставка | Hookah Store",
       "description": "Кальяны с доставкой Новой почтой по Украине: покупайте шахты Hornet, YAHYA, Karma, AROMA и GRAMM или модели из нержавеющей стали.",
-      "titleWithPrice": "Купить кальян от {price} грн - с доставкой | Hookah Store",
-      "descriptionWithPrice": "Кальяны от {price} грн с доставкой Новой почтой по Украине: покупайте шахты Hornet, Karma, AROMA и GRAMM или модели из нержавеющей стали."
+      "titleWithPrice": "Купить кальян в Украине — цены от {price} грн, доставка | Hookah Store",
+      "descriptionWithPrice": "Кальяны от {price} грн с доставкой Новой почтой по Украине: покупайте шахты Hornet, Karma, AROMA и GRAMM или модели из нержавеющей стали.",
+      "descriptionWithRange": "Кальяны от {min} до {max} грн с доставкой Новой почтой по Украине: покупайте шахты Hornet, YAHYA, Karma, AROMA и GRAMM или модели из нержавеющей стали.",
+      "brandTitle": "Кальяны {brand} — купить | Hookah Store",
+      "brandTitleWithPrice": "Кальяны {brand} — купить, цены от {price} грн | Hookah Store",
+      "brandHeading": "Кальяны {brand}"
     },
     "Product": {
       "Metadata": {
@@ -7225,7 +7229,26 @@
     "products": "Товары из статьи",
     "brands": "Бренды из статьи",
     "faq": "Частые вопросы",
-    "related": "Другие статьи"
+    "related": "Другие статьи",
+    "seeAlso": {
+      "title": "Смотрите также",
+      "links": {
+        "hookah": "Выбрать и [купить кальян](/hookah) можно в нашем каталоге.",
+        "coal": "Кокосовый и ореховый [уголь для кальяна](/coal) собрали в отдельном разделе.",
+        "accessory": "Шланги, щипцы и другие мелочи есть среди [аксессуаров для кальяна](/accessory).",
+        "bowls": "Отдельно продаём [чаши для кальяна](/accessory/chasha).",
+        "flasks": "Разбитую или старую колбу легко заменить: [колбы для кальяна](/accessory/kolbi) продаются отдельно.",
+        "hoses": "Если шланг износился, подберите новый среди [шлангов для кальяна](/accessory/shlangi).",
+        "kalouds": "Посмотреть и сравнить [калауды](/accessory/kalaudi) можно в каталоге.",
+        "personalMouthpieces": "Свой [персональный мундштук](/accessory/personalni-mundshtuki) подберите в разделе аксессуаров.",
+        "lighters": "Чтобы разжечь уголь быстрее, понадобится [разжигатель для угля](/accessory/rozpaliuvachi-dlia-vuhillia).",
+        "brushes": "Для чистки шахты и колбы пригодятся [щётки и очистители](/accessory/shchitky-ta-ochyshchuvachi).",
+        "bong": "Остальные принадлежности ищите в разделе [бонгов и аксессуаров для курения](/bong).",
+        "bongs": "Выбрать и [купить бонг](/bong/bonhy) можно в нашем каталоге.",
+        "bongJoints": "Запасные [шлифы и чаши для бонгов](/bong/shlify) подбирайте под размер своего бонга.",
+        "grinders": "Выбрать и [купить гриндер](/bong/hryndery) можно в нашем каталоге."
+      }
+    }
   },
   "BottomNav": {
     "label": "Быстрая навигация",

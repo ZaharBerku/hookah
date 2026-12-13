@@ -8,7 +8,11 @@ import { getTranslations } from "next-intl/server";
 import { notFound } from "next/navigation";
 
 import { getBrandTexts } from "@/lib/brandTexts";
-import { listPageText } from "@/lib/listPageText";
+import {
+  isLaterListPage,
+  listPageHeading,
+  listPageText
+} from "@/lib/listPageText";
 import { getListingRobots } from "@/lib/listingRobots";
 import {
   type ListSearchParams,
@@ -80,9 +84,11 @@ export default async function Brand({
     mainEntity
   };
 
+  const showFaq = brandTexts.hasFaq && !isLaterListPage(searchParams);
+
   return (
     <>
-      <Head structuredData={brandTexts.hasFaq ? faqSchema : undefined} />
+      <Head structuredData={showFaq ? faqSchema : undefined} />
       <Breadcrumb
         {...await getBreadcrumbProps(getLocale(params), [
           { slug: "coal" },
@@ -94,7 +100,11 @@ export default async function Brand({
       <BrandPage
         initialList={initialList}
         loading={loading}
-        label={data.brands?.data.at(0)?.attributes?.name}
+        label={await listPageHeading(
+          locale,
+          searchParams,
+          data.brands?.data.at(0)?.attributes?.name
+        )}
         slugBrand={params.brand}
         category={Category.COAL}
         type={params.type}
@@ -107,7 +117,7 @@ export default async function Brand({
         current={params.brand}
         total={initialList?.pagination?.total}
       />
-      {brandTexts.hasFaq && (
+      {showFaq && (
         <SectionFAQ
           nameTranslations={`Coal.Brands.${params.brand}`}
           params={params}

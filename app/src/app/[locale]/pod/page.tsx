@@ -10,7 +10,11 @@ import { getTranslations } from "next-intl/server";
 
 import { categoryMetadataText } from "@/lib/categoryPrice";
 import { getPopulatedCategoryTypes } from "@/lib/categoryTypes";
-import { listPageHeading, listPageText } from "@/lib/listPageText";
+import {
+  isLaterListPage,
+  listPageHeading,
+  listPageText
+} from "@/lib/listPageText";
 import { listingFilterMissing } from "@/lib/listingFilter";
 import { getListingRobots } from "@/lib/listingRobots";
 import { podHubTypes } from "@/lib/podNav";
@@ -50,10 +54,15 @@ export default async function Pod({
   ]);
 
   const types = podHubTypes(data.types.data);
+  const laterPage = isLaterListPage(searchParams);
 
   return (
     <>
-      <Head structuredData={faqPageJsonLd(t.raw("Main.faq")) ?? undefined} />
+      <Head
+        structuredData={
+          laterPage ? undefined : faqPageJsonLd(t.raw("Main.faq")) ?? undefined
+        }
+      />
       <Breadcrumb {...await getBreadcrumbProps(locale, [{ slug: "pod" }])} />
       <ProductsPage
         initialList={initialList}
@@ -63,11 +72,15 @@ export default async function Pod({
         category={Category.POD}
         filterMissing={filterMissing}
       />
-      <SectionText
-        sections={t.raw("Main.sections") as TextSection[]}
-        locale={locale}
-      />
-      <SectionFAQ nameTranslations={"Pod.Main"} params={params} />
+      {laterPage ? null : (
+        <SectionText
+          sections={t.raw("Main.sections") as TextSection[]}
+          locale={locale}
+        />
+      )}
+      {laterPage ? null : (
+        <SectionFAQ nameTranslations={"Pod.Main"} params={params} />
+      )}
     </>
   );
 }

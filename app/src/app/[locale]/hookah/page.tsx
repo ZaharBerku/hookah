@@ -11,7 +11,11 @@ import { GET_ALL_BRANDS_QUERY } from "@/query/brand";
 import { getTranslations } from "next-intl/server";
 
 import { categoryMetadataText } from "@/lib/categoryPrice";
-import { listPageText } from "@/lib/listPageText";
+import {
+  isLaterListPage,
+  listPageHeading,
+  listPageText
+} from "@/lib/listPageText";
 import {
   type ListSearchParams,
   canonicalListPage,
@@ -74,9 +78,11 @@ export default async function Hookah({
     mainEntity
   };
 
+  const laterPage = isLaterListPage(searchParams);
+
   return (
     <>
-      <Head structuredData={faqSchema} />
+      <Head structuredData={laterPage ? undefined : faqSchema} />
       <Breadcrumb
         {...await getBreadcrumbProps(getLocale(params), [{ slug: "hookah" }])}
       />
@@ -84,16 +90,20 @@ export default async function Hookah({
       <ProductsPage
         initialList={initialList}
         loading={loading}
-        label={t("title")}
+        label={await listPageHeading(locale, searchParams, t("title"))}
         list={data.brands.data}
         category={Category.HOOKAH}
       />
       <SectionArticles locale={locale} category={Category.HOOKAH} />
-      <SectionText
-        sections={tFAQ.raw("sections") as TextSection[]}
-        locale={locale}
-      />
-      <SectionFAQ nameTranslations={"Hookah.Main"} params={params} />
+      {laterPage ? null : (
+        <SectionText
+          sections={tFAQ.raw("sections") as TextSection[]}
+          locale={locale}
+        />
+      )}
+      {laterPage ? null : (
+        <SectionFAQ nameTranslations={"Hookah.Main"} params={params} />
+      )}
     </>
   );
 }

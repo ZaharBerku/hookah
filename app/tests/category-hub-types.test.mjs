@@ -40,7 +40,10 @@ for (const [category, types] of [
         SectionText: () => null
       },
       "@/componets/pages": { ProductsPage },
-      "@/lib/productList": { getInitialProductList: async () => null },
+      "@/lib/productList": {
+        canonicalListPage: () => 1,
+        getInitialProductList: async () => null
+      },
       "@/lib/server": {
         getCachedQuery: async ({ query, variables }) => {
           assert.equal(variables.category, category);

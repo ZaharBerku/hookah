@@ -87,7 +87,11 @@ const loadHookahBrandPage = (
     "@/componets/organisms/SiblingBrands": { SiblingBrands: () => null },
     "@/componets/pages/BrandPage": { BrandPage },
     "@/query/brand": { GET_BRAND_BY_SLUG_QUERY: {} },
-    "@/lib/listPageText": { listPageText: async (_l, _s, texts) => texts },
+    "@/lib/listPageText": {
+      isLaterListPage: () => false,
+      listPageHeading: async (_l, _s, heading) => heading,
+      listPageText: async (_l, _s, texts) => texts
+    },
     "@/lib/listingRobots": { getListingRobots: async () => undefined },
     "@/lib/productList": {
       canonicalListPage: () => undefined,
@@ -124,7 +128,11 @@ const loadAccessoryBrandPage = (name, slug) =>
     "@/componets/organisms/SiblingBrands": { SiblingBrands: () => null },
     "@/componets/pages/BrandPage": { BrandPage: () => null },
     "@/query/brand": { GET_BRAND_BY_SLUG_QUERY: {} },
-    "@/lib/listPageText": { listPageText: async (_l, _s, texts) => texts },
+    "@/lib/listPageText": {
+      isLaterListPage: () => false,
+      listPageHeading: async (_l, _s, heading) => heading,
+      listPageText: async (_l, _s, texts) => texts
+    },
     "@/lib/listingRobots": { getListingRobots: async () => undefined },
     "@/lib/productList": {
       canonicalListPage: () => undefined,

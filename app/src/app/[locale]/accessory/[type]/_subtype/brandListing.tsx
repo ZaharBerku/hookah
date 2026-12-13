@@ -6,7 +6,11 @@ import { getTranslations } from "next-intl/server";
 import { notFound } from "next/navigation";
 
 import { getBrandTexts } from "@/lib/brandTexts";
-import { listPageText } from "@/lib/listPageText";
+import {
+  isLaterListPage,
+  listPageHeading,
+  listPageText
+} from "@/lib/listPageText";
 import { getListingRobots } from "@/lib/listingRobots";
 import { canonicalListPage, getInitialProductList } from "@/lib/productList";
 import { loadSubtypeBrands } from "@/lib/subtypes";
@@ -78,14 +82,14 @@ export async function subtypeBrandPage(
       <BrandPage
         initialList={initialList}
         loading={false}
-        label={name}
+        label={await listPageHeading(locale, searchParams, name)}
         slugBrand={brand}
         category={Category.ACCESSORY}
         type={type}
         subtype={subtype}
         defaultPageFilter="accessory:*"
       />
-      {brandTexts.hasFaq && (
+      {brandTexts.hasFaq && !isLaterListPage(searchParams) && (
         <SectionFAQ nameTranslations={namespace} params={params} />
       )}
     </>

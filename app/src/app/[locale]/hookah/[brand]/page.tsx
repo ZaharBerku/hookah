@@ -9,7 +9,11 @@ import { notFound } from "next/navigation";
 
 import { getBrandTexts } from "@/lib/brandTexts";
 import { getCategoryMinPrice } from "@/lib/categoryPrice";
-import { listPageText } from "@/lib/listPageText";
+import {
+  isLaterListPage,
+  listPageHeading,
+  listPageText
+} from "@/lib/listPageText";
 import { getListingRobots } from "@/lib/listingRobots";
 import {
   type ListSearchParams,
@@ -139,9 +143,11 @@ export default async function Brand({
     mainEntity
   };
 
+  const showFaq = brandTexts.hasFaq && !isLaterListPage(searchParams);
+
   return (
     <>
-      <Head structuredData={brandTexts.hasFaq ? faqSchema : undefined} />
+      <Head structuredData={showFaq ? faqSchema : undefined} />
       <Breadcrumb
         {...await getBreadcrumbProps(getLocale(params), [
           { slug: "hookah" },
@@ -158,7 +164,11 @@ export default async function Brand({
       <BrandPage
         initialList={initialList}
         loading={loading}
-        label={await hookahBrandHeading(locale, params.brand, brandName)}
+        label={await listPageHeading(
+          locale,
+          searchParams,
+          await hookahBrandHeading(locale, params.brand, brandName)
+        )}
         slugBrand={params.brand}
         category={Category.HOOKAH}
         defaultPageFilter="hookah:*"
@@ -169,7 +179,7 @@ export default async function Brand({
         current={params.brand}
         total={initialList?.pagination?.total}
       />
-      {brandTexts.hasFaq && (
+      {showFaq && (
         <SectionFAQ
           nameTranslations={`Hookah.Brands.${params.brand}`}
           params={params}

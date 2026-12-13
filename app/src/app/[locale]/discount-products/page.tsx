@@ -3,7 +3,7 @@ import { ProductsPage } from "@/componets/pages/ProductsPage";
 import { GET_DISCOUNT_PRODUCTS_QUERY } from "@/query/schema";
 import { getTranslations } from "next-intl/server";
 
-import { plainListMetadata } from "@/lib/listPageText";
+import { listPageHeading, plainListMetadata } from "@/lib/listPageText";
 import {
   type ListSearchParams,
   getInitialProductList
@@ -43,7 +43,11 @@ export default async function DiscountProducts({
         ])}
       />
       <ProductsPage
-        label={t("title")}
+        label={await listPageHeading(
+          getLocale(params),
+          searchParams,
+          t("title")
+        )}
         quary={GET_DISCOUNT_PRODUCTS_QUERY}
         defaultFilter={defaultFilter}
         initialList={initialList}

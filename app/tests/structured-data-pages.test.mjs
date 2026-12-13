@@ -98,7 +98,11 @@ const renderHome = (locale) =>
   }).default({ params: { locale } });
 
 const listStubs = {
-  "@/lib/listPageText": { listPageText: async (_l, _s, text) => text },
+  "@/lib/listPageText": {
+    isLaterListPage: () => false,
+    listPageHeading: async (_l, _s, heading) => heading,
+    listPageText: async (_l, _s, text) => text
+  },
   "@/lib/productList": {
     canonicalListPage: () => undefined,
     getInitialProductList: async () => null

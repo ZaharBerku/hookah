@@ -13,7 +13,11 @@ import { getMessages } from "next-intl/server";
 import { notFound } from "next/navigation";
 
 import { getLandingSelection } from "@/lib/landingSelection";
-import { listPageHeading, listPageText } from "@/lib/listPageText";
+import {
+  isLaterListPage,
+  listPageHeading,
+  listPageText
+} from "@/lib/listPageText";
 import { listingFilterMissing } from "@/lib/listingFilter";
 import { getListingRobots } from "@/lib/listingRobots";
 import {
@@ -201,6 +205,7 @@ export async function catalogLandingPage(
   const locale = getLocale(params);
   const found = await requireLanding(locale, sectionKey, slug);
   const { landing, entry, section, crumbName } = found;
+  const laterPage = !landing.selection && isLaterListPage(searchParams);
   const parts = section.path.split("/");
   const crumbs = parts.map((part, index) =>
     crumbName && index === parts.length - 1
@@ -210,7 +215,11 @@ export async function catalogLandingPage(
 
   return (
     <>
-      <Head structuredData={faqPageJsonLd(entry.faq) ?? undefined} />
+      <Head
+        structuredData={
+          laterPage ? undefined : faqPageJsonLd(entry.faq) ?? undefined
+        }
+      />
       <Breadcrumb
         {...await getBreadcrumbProps(locale, [
           ...crumbs,
@@ -220,14 +229,18 @@ export async function catalogLandingPage(
       {landing.selection
         ? await selectionContent(locale, found, searchParams)
         : await listingContent(locale, found, searchParams)}
-      {landing.city ? cityDelivery(locale, found) : null}
-      <SectionText sections={entry.sections ?? []} locale={locale} />
-      <SectionFAQ
-        nameTranslations={landingNamespace(landing)}
-        title={entry.faqTitle}
-        faq={entry.faq}
-        params={params}
-      />
+      {laterPage || !landing.city ? null : cityDelivery(locale, found)}
+      {laterPage ? null : (
+        <SectionText sections={entry.sections ?? []} locale={locale} />
+      )}
+      {laterPage ? null : (
+        <SectionFAQ
+          nameTranslations={landingNamespace(landing)}
+          title={entry.faqTitle}
+          faq={entry.faq}
+          params={params}
+        />
+      )}
     </>
   );
 }

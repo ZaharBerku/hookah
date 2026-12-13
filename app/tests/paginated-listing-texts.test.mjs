@@ -182,6 +182,12 @@ const ROUTES = [
     { type: "pod-systemy", brand: "vaporesso" }
   ],
   ["pod city", "app/[locale]/pod/pod-systemy/odesa/page.tsx", {}],
+  ["tobacco hub", "app/[locale]/tobacco/page.tsx", {}],
+  [
+    "tobacco brand",
+    "app/[locale]/tobacco/[brand]/page.tsx",
+    { brand: "swipe" }
+  ],
   ["top products", "app/[locale]/top-products/page.tsx", {}],
   ["new products", "app/[locale]/new-products/page.tsx", {}],
   ["discount products", "app/[locale]/discount-products/page.tsx", {}]

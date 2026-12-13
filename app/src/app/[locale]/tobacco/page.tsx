@@ -10,7 +10,11 @@ import { GET_ALL_BRANDS_QUERY } from "@/query/brand";
 import { getTranslations } from "next-intl/server";
 
 import { categoryMetadataText } from "@/lib/categoryPrice";
-import { listPageText } from "@/lib/listPageText";
+import {
+  isLaterListPage,
+  listPageHeading,
+  listPageText
+} from "@/lib/listPageText";
 import {
   type ListSearchParams,
   canonicalListPage,
@@ -112,9 +116,11 @@ export default async function TobaccoPage({
     mainEntity
   };
 
+  const laterPage = isLaterListPage(searchParams);
+
   return (
     <>
-      <Head structuredData={faqSchema} />
+      <Head structuredData={laterPage ? undefined : faqSchema} />
       <Breadcrumb
         {...await getBreadcrumbProps(getLocale(params), [{ slug: "tobacco" }])}
       />
@@ -122,12 +128,14 @@ export default async function TobaccoPage({
       <ProductsPage
         initialList={initialList}
         loading={false}
-        label={t("title")}
+        label={await listPageHeading(locale, searchParams, t("title"))}
         list={data.brands.data}
         category={Category.TOBACCO}
       />
-      <SectionText sections={sections} locale={locale} />
-      <SectionFAQ nameTranslations="Tobacco.Main" faq={faq} params={params} />
+      {laterPage ? null : <SectionText sections={sections} locale={locale} />}
+      {laterPage ? null : (
+        <SectionFAQ nameTranslations="Tobacco.Main" faq={faq} params={params} />
+      )}
     </>
   );
 }

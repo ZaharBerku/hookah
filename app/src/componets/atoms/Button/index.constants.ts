@@ -2,7 +2,7 @@ import type { Color, Position, Roundness } from "./index.types";
 
 const colorClasses: Record<Color, string> = {
   default:
-    "text-white bg-gradient-primary border border-gradient-primary md:hover:bg-primary-base md:hover:border-primary-base active:bg-white disabled:!bg-gradient-primary-disabled disabled:hover:!bg-gradient-primary-disabled disabled:text-white disabled:active:!bg-gradient-primary-disabled disabled:!border-primary-base",
+    "text-white bg-cta border border-cta md:hover:bg-cta-hover md:hover:border-cta-hover active:bg-cta-hover active:border-cta-hover disabled:!bg-gradient-primary-disabled disabled:hover:!bg-gradient-primary-disabled disabled:text-white disabled:active:!bg-gradient-primary-disabled disabled:!border-primary-base",
   second:
     "text-black bg-white border border-primary-base md:hover:bg-black hover:border-black md:hover:text-white active:bg-primary-base active:border-primary-base",
   accent:
@@ -26,7 +26,7 @@ const borderClasses: Record<Roundness, string> = {
   start: "rounded-r-none",
   middle: "!rounded-none",
   end: "rounded-l-none",
-  normal: "rounded-2sm",
+  normal: "rounded-lg",
   rounded: "rounded-full",
   none: "rounded-none"
 };

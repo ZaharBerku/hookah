@@ -19,7 +19,7 @@ const CardBody: FC<CardPropsBody> = ({
   return (
     <div className="w-full flex flex-col gap-2 md:gap-4 flex-1 justify-between view-list:gap-1 view-list:self-end">
       <Typography
-        className="line-clamp-1 max-w-60 w-full text-start view-list:line-clamp-2 view-list:max-w-none"
+        className="line-clamp-2 min-h-10 max-w-60 w-full text-start view-list:min-h-0 view-list:max-w-none"
         tag="h3"
         variant="h5"
         text={name}

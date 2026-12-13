@@ -51,7 +51,7 @@ test("a card links without a type when Strapi returns the empty relation as null
     renderToStaticMarkup(
       React.createElement(Card, { card: card({ previewImage: null }) })
     ),
-    /src="\/images\/avatar.webp" alt="Molfar Pear"/
+    /src="\/images\/product-placeholder.svg" alt="Molfar Pear"/
   );
 
   const before = links.length;
@@ -111,7 +111,7 @@ test("a cart card without a product page renders without a link", () => {
         availabilityQuantity: 3
       })
     ),
-    /avatar.webp/
+    /product-placeholder\.svg/
   );
   render("/tobacco/molfar/7-molfar-pear");
   assert.deepEqual(links, [

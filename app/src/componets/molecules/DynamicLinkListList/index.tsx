@@ -58,7 +58,12 @@ const DynamicLinkListList: FC<DynamicLinkListListProps> = ({
   return (
     <div className="p-2">
       <div className="bg-white shadow-3xl shadow-card-shadow-color rounded-3xl overflow-hidden -mr-1">
-        <menu className="grid grid-cols-auto-fill-mobile md:grid-cols-auto-fill">
+        <menu
+          className={clsx(
+            "grid grid-flow-col auto-cols-[minmax(9rem,max-content)] overflow-x-auto scrollbar-hide md:grid-flow-row md:grid-rows-none md:auto-cols-auto md:grid-cols-auto-fill md:overflow-visible",
+            (!tiles || tiles.length > 4) && "grid-rows-2"
+          )}
+        >
           {tiles
             ? tiles.map((item: any) => {
                 const slug = tileSlug(item);

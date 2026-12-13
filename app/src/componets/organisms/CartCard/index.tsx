@@ -82,7 +82,7 @@ const CartCard: FC<CartCardProps> = ({
               srcSet={sources?.srcSet}
               sizes={sources?.srcSet ? IMAGE_SIZES.cartItem : undefined}
               alt={image?.alt || name}
-              className="absolute inset-0 h-full w-full rounded-lg object-cover"
+              className="absolute inset-0 h-full w-full rounded-lg bg-white object-contain"
             />
           </picture>
         </div>
@@ -91,7 +91,7 @@ const CartCard: FC<CartCardProps> = ({
         <div className="flex items-center justify-between">
           <MaybeLink href={href}>
             <Typography
-              className="overflow-hidden text-ellipsis-1 line-clamp-1 text-start md:text-base"
+              className="line-clamp-2 text-start md:text-base"
               tag="h2"
               variant="h5"
               text={name}

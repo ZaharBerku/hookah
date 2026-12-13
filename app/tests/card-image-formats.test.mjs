@@ -202,9 +202,9 @@ test("a resized file is never shipped when it outweighs the original", () => {
 });
 
 test("the local placeholder is served as is", () => {
-  const html = render({ url: "/images/avatar.webp" });
+  const html = render({ url: "/images/product-placeholder.svg" });
 
-  assert.match(html, /<img src="\/images\/avatar\.webp"/);
+  assert.match(html, /<img src="\/images\/product-placeholder\.svg"/);
   assert.doesNotMatch(html, /srcSet|<picture/);
 });
 

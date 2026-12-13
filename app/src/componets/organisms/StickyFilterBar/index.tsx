@@ -77,7 +77,7 @@ const StickyFilterBar: FC<StickyFilterBarProps> = ({
           className={clsx(
             "w-full py-3 relative flex justify-between gap-1 xxs:gap-2 text-xs xxs:text-sm xs:text-base after:block after:absolute after:left-full  after:w-4 after:bottom-0 after:top-0 before:block before:absolute before:right-full before:w-4 before:bottom-0 before:top-0",
             isSticky
-              ? "bg-white after:bg-white before:bg-white shadow-lg shadow-card-shadow-colo"
+              ? "bg-white after:bg-white before:bg-white shadow-lg shadow-card-shadow-color"
               : "bg-transparent after:bg-transparent before:bg-transparent"
           )}
         >

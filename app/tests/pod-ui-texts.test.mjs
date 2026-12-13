@@ -78,7 +78,11 @@ for (const locale of ["uk", "ru"]) {
         useTranslations: (namespace) =>
           createTranslator({ locale, messages, namespace })
       },
-      "@/componets/atoms/Icon": { Icon: () => null }
+      "@/componets/atoms/Icon": { Icon: () => null },
+      "@/utils/navigation": {
+        Link: ({ href, children }) =>
+          React.createElement("a", { href }, children)
+      }
     })(resolve(src, "componets/molecules/DeliveryInfo/index.tsx"));
     const line = messages.Delivery.adultsOnly;
     assert.ok(

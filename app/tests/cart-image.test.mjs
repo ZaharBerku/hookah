@@ -68,5 +68,8 @@ test("a cart line lets the browser pick a small stored file for its 64-128 px sl
 });
 
 test("a cart line without an image shows the placeholder", () => {
-  assert.match(render(undefined), /<img [^>]*src="[^"]*avatar[^"]*"/);
+  assert.match(
+    render(undefined),
+    /<img [^>]*src="[^"]*product-placeholder\.svg"/
+  );
 });

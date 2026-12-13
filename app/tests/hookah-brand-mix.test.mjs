@@ -415,10 +415,12 @@ test("the public GraphQL route accepts the order query up to Strapi's limit", ()
     resolve(src, "query/schema.ts")
   );
   const query = appRequire("graphql").print(GET_PRODUCTS_ORDER_QUERY);
+  const { splitFilters } = real(resolve(src, "utils/catalog/productPage.ts"));
+  const { head, tail } = splitFilters(plainFilters, listSplit("hookah"));
   const variables = (overrides) => ({
     locale: "uk",
-    filters: {},
-    countFilters: {},
+    filters: JSON.parse(JSON.stringify(head)),
+    countFilters: JSON.parse(JSON.stringify(tail)),
     start: 0,
     limit: PRODUCTS_ORDER_LIMIT,
     ...overrides
@@ -429,7 +431,11 @@ test("the public GraphQL route accepts the order query up to Strapi's limit", ()
     { limit: 0 },
     { start: -1 },
     { sort: ["price:asc"] },
-    { extra: 1 }
+    { extra: 1 },
+    { locale: "en" },
+    { filters: {} },
+    { filters: { and: [{ price: { gt: 0 } }] } },
+    { countFilters: head }
   ]) {
     assert.equal(isAllowedGraphqlRequest(query, variables(overrides)), false);
   }
@@ -449,4 +455,26 @@ test("a Strapi that caps pages below the order limit still yields the whole orde
     names((await page(items, 13, capped)).products),
     names((await page(items, 13)).products)
   );
+});
+
+test("a product read twice across order chunks appears once", async () => {
+  const items = [...many("hornet", 5), ...many("yahya", 5)];
+  const strapi = fakeStrapi(items, { maxLimit: 4 });
+  const run = async (query, variables) => {
+    const result = await strapi.run(query, variables);
+    if (query === ORDER && variables.start === 4) {
+      result.products.data.unshift(result.products.data[0]);
+    }
+    return result;
+  };
+  const { products } = await fetchProductPage({
+    run,
+    locale: "uk",
+    filters: plainFilters,
+    page: 1,
+    split: listSplit("hookah"),
+    mixBrands: true
+  });
+  const seen = names(products);
+  assert.equal(new Set(seen).size, seen.length);
 });

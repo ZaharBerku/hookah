@@ -52,7 +52,6 @@ export const splitFilters = (filters: ListFilters, split: ListSplit) => ({
   tail: { and: [filters, split] }
 });
 
-// Only the plain hookah listing in the recommended order interleaves brands.
 export const mixesBrands = (
   category: string | null | undefined,
   sort: SortOption,
@@ -93,6 +92,7 @@ const fetchHeadOrder = async (
   tail: ListFilters
 ) => {
   const entries: OrderEntry[] = [];
+  const seen = new Set<string>();
   let tailTotal = 0;
   let headTotal = Infinity;
   while (entries.length < headTotal) {
@@ -107,6 +107,8 @@ const fetchHeadOrder = async (
     tailTotal = counted.meta.pagination.total;
     if (!products.data.length) break;
     for (const { attributes } of products.data) {
+      if (seen.has(attributes.compositeId)) continue;
+      seen.add(attributes.compositeId);
       entries.push({
         compositeId: attributes.compositeId,
         brand: attributes.brand?.data?.attributes?.slug ?? ""
@@ -151,19 +153,23 @@ const fetchSortedHead = async (
   };
 };
 
+type FetchTail = (slice: Omit<HeadSlice, "headProducts">) => Promise<unknown[]>;
+
 const fetchMixedHead = async (
   run: RunQuery,
   locale: string,
   head: ListFilters,
   tail: ListFilters,
-  start: number
-): Promise<HeadSlice> => {
+  start: number,
+  fetchTail: FetchTail
+): Promise<HeadSlice & { tailProducts: unknown[] }> => {
   const { order, tailTotal } = await fetchHeadOrder(run, locale, head, tail);
   const ids = order
     .slice(start, start + PAGE_SIZE)
     .map(({ compositeId }) => compositeId);
-  let headProducts: unknown[] = [];
-  if (ids.length) {
+  const slice = { headCount: ids.length, headTotal: order.length, tailTotal };
+  const readCards = async () => {
+    if (!ids.length) return [];
     const cards = { and: [head, { compositeId: { in: ids } }] };
     const { products } = await run(GET_PRODUCTS_RANGE_QUERY, {
       locale,
@@ -178,15 +184,14 @@ const fetchMixedHead = async (
         product
       ])
     );
-    headProducts = ids.flatMap((id) => (byId.has(id) ? [byId.get(id)] : []));
-  }
-  // A card missing from a stale read leaves a gap instead of shifting later pages.
-  return {
-    headProducts,
-    headCount: ids.length,
-    headTotal: order.length,
-    tailTotal
+    // A card missing from a stale read leaves a gap instead of shifting later pages.
+    return ids.flatMap((id) => (byId.has(id) ? [byId.get(id)] : []));
   };
+  const [headProducts, tailProducts] = await Promise.all([
+    readCards(),
+    fetchTail(slice)
+  ]);
+  return { ...slice, headProducts, tailProducts };
 };
 
 interface ProductPageInput {
@@ -226,12 +231,14 @@ export const fetchProductPage = async ({
 
   const { head, tail } = splitFilters(filters, split);
   const start = (page - 1) * PAGE_SIZE;
-  const { headProducts, headCount, headTotal, tailTotal } = mixBrands
-    ? await fetchMixedHead(run, locale, head, tail, start)
-    : await fetchSortedHead(run, locale, head, tail, start, sortVariables);
-
-  let tailProducts: unknown[] = [];
-  if (headCount < PAGE_SIZE && tailTotal > 0 && start < headTotal + tailTotal) {
+  const fetchTail: FetchTail = async ({ headCount, headTotal, tailTotal }) => {
+    if (
+      headCount >= PAGE_SIZE ||
+      tailTotal <= 0 ||
+      start >= headTotal + tailTotal
+    ) {
+      return [];
+    }
     const second = await run(GET_PRODUCTS_RANGE_QUERY, {
       locale,
       filters: tail,
@@ -240,8 +247,13 @@ export const fetchProductPage = async ({
       limit: PAGE_SIZE - headCount,
       ...sortVariables
     });
-    tailProducts = second.products.data;
-  }
+    return second.products.data;
+  };
+  const { headProducts, tailProducts, headTotal, tailTotal } = mixBrands
+    ? await fetchMixedHead(run, locale, head, tail, start, fetchTail)
+    : await fetchSortedHead(run, locale, head, tail, start, sortVariables).then(
+        async (slice) => ({ ...slice, tailProducts: await fetchTail(slice) })
+      );
 
   const total = headTotal + tailTotal;
   return {

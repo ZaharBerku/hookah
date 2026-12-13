@@ -22,7 +22,8 @@ import {
   PAGE_SIZE,
   type ProductPage,
   fetchProductPage,
-  listSplit
+  listSplit,
+  mixesBrands
 } from "@/utils/catalog/productPage";
 import { DEFAULT_SORT, SORT_PARAM, parseSort } from "@/utils/catalog/sort";
 import { getLocale } from "@/utils/helpers";
@@ -120,7 +121,8 @@ export const getInitialProductList = async ({
         page,
         query,
         split: listSplit(route.category, sort),
-        sort
+        sort,
+        mixBrands: !query && mixesBrands(route.category, sort, filters)
       }),
       timeoutMs ?? budget.timeoutMs,
       "Strapi product listing timed out"

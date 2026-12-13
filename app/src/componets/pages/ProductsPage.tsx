@@ -31,7 +31,11 @@ import {
   buildListFilters,
   listKey
 } from "@/utils/catalog/filters";
-import { fetchProductPage, listSplit } from "@/utils/catalog/productPage";
+import {
+  fetchProductPage,
+  listSplit,
+  mixesBrands
+} from "@/utils/catalog/productPage";
 import {
   DEFAULT_SORT,
   SORT_PARAM,
@@ -122,20 +126,23 @@ const ProductsPage: FC<ProductsPageProps> = ({
     const request = ++latestRequest.current;
     const cacheKey = readCacheKey.current();
     const currentLocale = getLocale({ locale } as { locale: "uk" | "ru" });
+    const sort = listSort();
+    const filters = buildListFilters({
+      category,
+      type,
+      subtype,
+      defaultFilter,
+      landing,
+      urlFilters: initialVariables
+    });
     const next = await fetchProductPage({
       run: runQuery,
       query: quary,
-      split: listSplit(category, listSort()),
-      sort: listSort(),
+      split: listSplit(category, sort),
+      sort,
+      mixBrands: sortable && mixesBrands(category, sort, filters),
       locale: currentLocale,
-      filters: buildListFilters({
-        category,
-        type,
-        subtype,
-        defaultFilter,
-        landing,
-        urlFilters: initialVariables
-      }),
+      filters,
       page: (paginationMeta?.page ?? 0) + 1
     });
     if (request !== latestRequest.current) return;
@@ -154,20 +161,23 @@ const ProductsPage: FC<ProductsPageProps> = ({
       const cacheKey = readCacheKey.current();
       const currentLocale = getLocale({ locale } as { locale: "uk" | "ru" });
       try {
+        const sort = listSort();
+        const filters = buildListFilters({
+          category,
+          type,
+          subtype,
+          defaultFilter,
+          landing,
+          urlFilters: values
+        });
         const next = await fetchProductPage({
           run: runQuery,
           query: quary,
-          split: listSplit(category, listSort()),
-          sort: listSort(),
+          split: listSplit(category, sort),
+          sort,
+          mixBrands: sortable && mixesBrands(category, sort, filters),
           locale: currentLocale,
-          filters: buildListFilters({
-            category,
-            type,
-            subtype,
-            defaultFilter,
-            landing,
-            urlFilters: values
-          }),
+          filters,
           page
         });
         if (request !== latestRequest.current) return;

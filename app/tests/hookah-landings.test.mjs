@@ -361,6 +361,10 @@ const strapi =
         products: connection(total),
         counted: connection(0)
       }),
+      GetProductsOrder: () => ({
+        products: connection(total),
+        counted: connection(0)
+      }),
       GetFilterQuery: () => ({
         filters: { data: [{ attributes: { filter: HOOKAH_FILTER } }] },
         brands: { data: [] }

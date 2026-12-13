@@ -10,8 +10,10 @@ import {
   GET_NEW_PRODUCTS_QUERY,
   GET_PRODUCTS_BY_COMPOSITE_ID_QUERY,
   GET_PRODUCTS_BY_OD_ID_QUERY,
+  GET_PRODUCTS_ORDER_QUERY,
   GET_PRODUCTS_QUERY,
   GET_PRODUCTS_RANGE_QUERY,
+  PRODUCTS_ORDER_LIMIT,
   GET_TOP_PRODUCTS_QUERY,
   SEARCH_PRODUCTS_QUERY,
   CHANGE_LIKES_MUTATION
@@ -20,8 +22,11 @@ import { DocumentNode, getOperationAST, parse, print, visit } from "graphql";
 
 import { MAX_FAVORITES } from "@/lib/likes";
 import previousDocuments from "@/lib/previousGraphqlDocuments.json";
+import { buildListFilters, sameFilters } from "@/utils/catalog/filters";
+import { listSplit, splitFilters } from "@/utils/catalog/productPage";
 import { isAllowedSortOrder } from "@/utils/catalog/sort";
 import { MAX_ORDER_ITEMS } from "@/utils/helpers/stock";
+import { Category } from "@/utils/types/enum";
 
 type Variables = Record<string, unknown>;
 
@@ -72,6 +77,32 @@ const validateRange = (variables: Variables) =>
   isIntegerBetween(variables.start, 0, Number.MAX_SAFE_INTEGER) &&
   isIntegerBetween(variables.limit, 1, MAX_RANGE_LIMIT);
 
+// Round-tripped like request variables, which drop undefined filter values.
+const HOOKAH_ORDER = JSON.parse(
+  JSON.stringify(
+    splitFilters(
+      buildListFilters({ category: Category.HOOKAH }),
+      listSplit(Category.HOOKAH) ?? {}
+    )
+  )
+);
+
+const validateOrder = (variables: Variables) =>
+  (variables.locale === "uk" || variables.locale === "ru") &&
+  isPlainObject(variables.filters) &&
+  isPlainObject(variables.countFilters) &&
+  sameFilters(variables.filters, HOOKAH_ORDER.head) &&
+  sameFilters(variables.countFilters, HOOKAH_ORDER.tail) &&
+  hasOnlyKeys(variables, [
+    "locale",
+    "filters",
+    "countFilters",
+    "start",
+    "limit"
+  ]) &&
+  isIntegerBetween(variables.start, 0, Number.MAX_SAFE_INTEGER) &&
+  isIntegerBetween(variables.limit, 1, PRODUCTS_ORDER_LIMIT);
+
 const validateSearch = (variables: Variables) =>
   isIntegerBetween(variables.limit, 1, MAX_RANGE_LIMIT);
 
@@ -86,6 +117,7 @@ type AllowedOperation = {
 const ALLOWED_OPERATIONS: AllowedOperation[] = [
   { document: GET_PRODUCTS_QUERY, validate: validateProducts },
   { document: GET_PRODUCTS_RANGE_QUERY, validate: validateRange },
+  { document: GET_PRODUCTS_ORDER_QUERY, validate: validateOrder },
   { document: GET_TOP_PRODUCTS_QUERY },
   { document: GET_NEW_PRODUCTS_QUERY },
   { document: GET_DISCOUNT_PRODUCTS_QUERY },

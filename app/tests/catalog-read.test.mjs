@@ -1085,10 +1085,27 @@ const hookahCard = (index) => ({
 const splitListWorld = ({ headTotal, tailTotal }) => {
   const world = createWorld();
   world.strapi.raw = ({ operation, variables }) => {
-    if (operation !== "GetProductsRange") {
+    if (operation !== "GetProductsRange" && operation !== "GetProductsOrder") {
       return { data: { brands: [], products: { data: [] } } };
     }
     const head = JSON.stringify(variables.filters).includes('"not"');
+    const ids = JSON.stringify(variables.filters).match(
+      /"compositeId":\{"in":(\[[^\]]*\])/
+    );
+    if (ids) {
+      const cards = JSON.parse(ids[1]).map((id) =>
+        hookahCard(parseInt(id, 10))
+      );
+      return {
+        data: {
+          products: {
+            data: cards,
+            meta: { pagination: { total: cards.length } }
+          },
+          counted: { meta: { pagination: { total: cards.length } } }
+        }
+      };
+    }
     const total = head ? headTotal : tailTotal;
     const count = Math.max(
       0,

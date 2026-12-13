@@ -4,6 +4,7 @@ import {
   type BrandLinkGroup,
   BrandLinks
 } from "@/componets/organisms/BrandLinks";
+import { PriceTable } from "@/componets/organisms/PriceTable";
 import { SectionArticles } from "@/componets/organisms/SectionArticles";
 import { SectionFAQ } from "@/componets/organisms/SectionFAQ";
 import {
@@ -28,6 +29,8 @@ import {
 } from "@/lib/productList";
 import { getCachedQuery } from "@/lib/server";
 import { withReadDeadline } from "@/lib/withTimeout";
+import { priceTableMonth, priceTableRows } from "@/utils/catalog/priceTable";
+import { SORT_PARAM } from "@/utils/catalog/sort";
 import { isUnbranded } from "@/utils/catalog/unbranded";
 import { faqPlainText } from "@/utils/faqText";
 import { getLocale } from "@/utils/helpers";
@@ -39,6 +42,8 @@ import { Category } from "@/utils/types";
 
 export const dynamic = "force-dynamic";
 export const maxDuration = 45;
+
+const PRICE_TABLE_TIMEOUT_MS = 40_000;
 
 type Named = { attributes: { name: string; slug?: string; slugType?: string } };
 
@@ -92,14 +97,25 @@ export default async function Coal({
   });
   const tFAQ = await getTranslations({ locale, namespace: "Coal.Main" });
 
-  const [{ data, loading }, initialList] = await Promise.all([
+  const laterPage = isLaterListPage(searchParams);
+
+  const [{ data, loading }, initialList, popularList] = await Promise.all([
     getPopulatedCategoryTypes(locale, Category.COAL),
     getInitialProductList({
       locale: params.locale,
       searchParams,
       category: Category.COAL
-    })
+    }),
+    laterPage
+      ? null
+      : getInitialProductList({
+          locale: params.locale,
+          searchParams: { [SORT_PARAM]: "popular" },
+          category: Category.COAL,
+          timeoutMs: PRICE_TABLE_TIMEOUT_MS
+        })
   ]);
+  const priceRows = priceTableRows(locale, popularList?.products);
 
   const brandGroups = await brandLinkGroups(locale, data?.types?.data ?? []);
 
@@ -118,8 +134,6 @@ export default async function Coal({
     "@type": "FAQPage",
     mainEntity
   };
-
-  const laterPage = isLaterListPage(searchParams);
 
   return (
     <>
@@ -141,7 +155,20 @@ export default async function Coal({
         <SectionText
           sections={tFAQ.raw("sections") as TextSection[]}
           locale={locale}
-        />
+        >
+          <PriceTable
+            caption={tFAQ("priceTable.caption", {
+              count: priceRows.length,
+              month: priceTableMonth(locale)
+            })}
+            productLabel={tFAQ("priceTable.product")}
+            priceLabel={tFAQ("priceTable.price")}
+            rows={priceRows}
+            formatPrice={(price) =>
+              tFAQ("priceTable.priceValue", { price: String(price) })
+            }
+          />
+        </SectionText>
       )}
       {laterPage ? null : (
         <SectionFAQ nameTranslations={"Coal.Main"} params={params} />

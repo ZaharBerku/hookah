@@ -191,8 +191,6 @@ const config: Config = {
       },
       colors: {
         primary: "#F57906",
-        cta: "#BF5600",
-        "cta-hover": "#9A4403",
         "primary-text": "#B25804",
         "primary-hover": "#D76903",
         secondary: "#CDD0D3",

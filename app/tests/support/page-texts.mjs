@@ -195,7 +195,9 @@ async function pagesOf(locale) {
   await category("hookah", "Hookah", { sections: all.Hookah.Main.sections });
   await category("tobacco", "Tobacco", { sections: all.Tobacco.Main.sections });
   await category("coal", "Coal", { sections: all.Coal.Main.sections });
-  await category("accessory", "Accessory");
+  await category("accessory", "Accessory", {
+    sections: all.Accessory.Main.sections
+  });
   await category("bong", "Bong", { sections: all.Bong.Main.sections });
   await category("pod", "Pod", { sections: all.Pod.Main.sections });
 

@@ -2,6 +2,10 @@ import { Breadcrumb } from "@/componets/molecules/Breadcrumb";
 import { Head } from "@/componets/molecules/Head";
 import { SectionArticles } from "@/componets/organisms/SectionArticles";
 import { SectionFAQ } from "@/componets/organisms/SectionFAQ";
+import {
+  SectionText,
+  type TextSection
+} from "@/componets/organisms/SectionText";
 import { ProductsPage } from "@/componets/pages/ProductsPage";
 import { getTranslations } from "next-intl/server";
 
@@ -65,6 +69,10 @@ export default async function Accessory({
       <SectionArticles
         locale={getLocale(params)}
         category={Category.ACCESSORY}
+      />
+      <SectionText
+        sections={t.raw("Main.sections") as TextSection[]}
+        locale={getLocale(params)}
       />
       <SectionFAQ nameTranslations={"Accessory.Main"} params={params} />
     </>

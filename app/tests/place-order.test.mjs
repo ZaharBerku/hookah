@@ -445,6 +445,7 @@ test("malformed requests never reach Strapi or Telegram", async () => {
     request({ items: [{ compositeId: "10-bamboo", quantity: 1.5 }] }),
     request({ items: [{ compositeId: "", quantity: 1 }] }),
     request({ phone: "123" }),
+    request({ phone: "+380 09 963 49 65" }),
     request({ name: "   " }),
     request({ locale: "en" }),
     request({ items: undefined }),

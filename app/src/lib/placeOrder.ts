@@ -11,6 +11,7 @@ import { z } from "zod";
 import { ADDRESS_LIMITS } from "@/lib/delivery";
 import { buildOrderMessages, type StoredOrderItem } from "@/lib/orderMessage";
 import { buildOrderReceipt } from "@/lib/orderReceipt";
+import { UA_PHONE_REGEX } from "@/lib/phone";
 import type { RateLimitResult } from "@/lib/rateLimit";
 import type {
   NotificationClaim,
@@ -33,7 +34,6 @@ const CLAIM_UNAVAILABLE_STATUSES = new Set([403, 404, 405]);
 const RESERVATION_WINDOW_MS = 2 * 60 * 1000;
 const REPLAY_WINDOW_MS = 24 * 60 * 60 * 1000;
 const LOOKUP_FAILED = Symbol("LOOKUP_FAILED");
-const phoneRegex = /^(\+380)\s\d{2}\s\d{3}\s\d{2}\s\d{2}$/;
 
 const text = (max: number) =>
   z
@@ -53,7 +53,7 @@ const OrderBaseSchema = z.object({
   name: text(100),
   lastName: text(100),
   city: text(200),
-  phone: z.string().regex(phoneRegex),
+  phone: z.string().regex(UA_PHONE_REGEX),
   locale: z.enum(["uk", "ru"]),
   idempotencyKey: z
     .string()

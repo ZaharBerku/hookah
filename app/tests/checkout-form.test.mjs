@@ -120,3 +120,42 @@ test("the order request carries only the fields of the chosen delivery", () => {
     apartment: null
   });
 });
+
+const { normalizeUaPhoneDigits, UA_PHONE_REGEX } = load(
+  resolve(src, "lib/phone.ts")
+);
+
+test("an operator code that starts with zero is not a valid phone", async () => {
+  const errors = await errorsOf({
+    ...contact,
+    warehouses: "Branch 1",
+    phone: "+380 09 963 49 65"
+  });
+  assert.equal(errors.phone, "phone");
+  assert.equal(UA_PHONE_REGEX.test("+380 99 963 49 65"), true);
+});
+
+test("phone digits drop the trunk zero and the country code people type", () => {
+  const cases = {
+    0: "",
+    "00": "",
+    "09": "9",
+    "0999634965": "999634965",
+    "099 963 49 65": "999634965",
+    "+380999634965": "999634965",
+    "380 99 963 49 65": "999634965",
+    80999634965: "999634965",
+    "+380 (099) 963-49-65": "999634965",
+    999634965: "999634965",
+    9996349651: "999634965",
+    380: "380"
+  };
+  for (const [input, expected] of Object.entries(cases)) {
+    assert.equal(normalizeUaPhoneDigits(input), expected, input);
+  }
+});
+
+test("phone digits keep a zero that an edit further in leaves at the front", () => {
+  assert.equal(normalizeUaPhoneDigits("00123456", false), "00123456");
+  assert.equal(normalizeUaPhoneDigits("6001234567", false), "600123456");
+});

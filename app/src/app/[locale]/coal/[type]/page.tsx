@@ -1,6 +1,7 @@
 import { Breadcrumb } from "@/componets/molecules/Breadcrumb";
 import { Head } from "@/componets/molecules/Head";
 import { SectionFAQ } from "@/componets/organisms/SectionFAQ";
+import { SectionText } from "@/componets/organisms/SectionText";
 import { ProductsPage } from "@/componets/pages/ProductsPage";
 import { GET_BRANDS_BY_TYPE_SLUG_QUERY } from "@/query/brand";
 import { GET_TYPES_BY_SLUG_QUERY } from "@/query/type";
@@ -15,6 +16,7 @@ import {
 } from "@/lib/productList";
 import { requireListingType } from "@/lib/requireListingType";
 import { cachedQuery, getCachedQuery } from "@/lib/server";
+import { listingTypeSections } from "@/lib/typeTextSections";
 import { faqPlainText } from "@/utils/faqText";
 import { checkImageFormat, getLocale } from "@/utils/helpers";
 import { buildAlternates } from "@/utils/seo/alternates";
@@ -34,13 +36,13 @@ export default async function CoalType({
   searchParams: ListSearchParams;
 }) {
   const locale = getLocale(params);
-  await requireListingType(locale, "Coal", params.type);
+  const entry = await requireListingType(locale, "Coal", params.type);
   const t = await getTranslations({
     locale,
     namespace: `Coal.Types.${params.type}`
   });
 
-  const [{ data, loading }, initialList] = await Promise.all([
+  const [{ data, loading }, initialList, sections] = await Promise.all([
     getCachedQuery({
       params,
       query: GET_BRANDS_BY_TYPE_SLUG_QUERY,
@@ -54,7 +56,8 @@ export default async function CoalType({
       searchParams,
       category: Category.COAL,
       type: params.type
-    })
+    }),
+    listingTypeSections(entry, Category.COAL, params.type)
   ]);
 
   const mainEntity = t
@@ -92,6 +95,7 @@ export default async function CoalType({
         type={params.type}
         defaultPageFilter="coal:*"
       />
+      <SectionText sections={sections} locale={locale} />
       <SectionFAQ
         nameTranslations={`Coal.Types.${params.type}`}
         params={params}

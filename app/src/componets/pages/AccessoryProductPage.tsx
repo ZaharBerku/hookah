@@ -6,6 +6,7 @@ import { FC, ReactNode } from "react";
 interface AccessoryProductPagePorps {
   category?: "accessory" | "bong" | "pod";
   compatibleParts?: ReactNode;
+  overviewNote?: ReactNode;
   data: any;
   loading: boolean;
 }
@@ -13,6 +14,7 @@ interface AccessoryProductPagePorps {
 const AccessoryProductPage: FC<AccessoryProductPagePorps> = ({
   category,
   compatibleParts,
+  overviewNote,
   data,
   loading
 }) => {
@@ -25,6 +27,7 @@ const AccessoryProductPage: FC<AccessoryProductPagePorps> = ({
       <Accessory
         category={category}
         compatibleParts={compatibleParts}
+        overviewNote={overviewNote}
         data={data}
       />
     </div>

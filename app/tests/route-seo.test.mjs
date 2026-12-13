@@ -100,6 +100,11 @@ const loadProduct = (category, products) =>
       "@/componets/organisms/CompanionProducts": {
         CompanionProducts: () => null
       },
+      "@/componets/organisms/JointFit": {
+        JointFit: () => null,
+        JointFitNote: () => null
+      },
+      "@/lib/jointFit": { loadJointSource: async () => null },
       "@/lib/compatibleParts": {
         loadCompatibleParts: async () => [{ compositeId: "9-ring" }]
       },
@@ -367,7 +372,13 @@ test("product pages render without a preview image or gallery", async () => {
       if (category === "tobacco") {
         assert.deepEqual(slot.props, ids);
       } else {
-        const [parts, companions] = slot.props.children;
+        const children = [...slot.props.children];
+        if (category === "bong") {
+          const { source, ...joint } = children.shift().props;
+          assert.deepEqual(joint, ids);
+          assert.equal(await source, null);
+        }
+        const [parts, companions] = children;
         assert.deepEqual(parts.props, ids);
         const { exclude, ...rest } = companions.props;
         assert.deepEqual(rest, ids);

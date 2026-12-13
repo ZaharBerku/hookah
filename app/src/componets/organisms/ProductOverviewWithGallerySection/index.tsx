@@ -1,7 +1,7 @@
 import { Gallery } from "@/componets/organisms/Gallery";
 import { ProductOverview } from "@/componets/organisms/ProductOverview";
 import { DocumentNode } from "@apollo/client";
-import { FC } from "react";
+import { FC, ReactNode } from "react";
 
 import type { WeightOption } from "@/utils/catalog/tobaccoWeight";
 
@@ -9,11 +9,12 @@ interface ProductOverviewWithGallerySectionProps {
   data: any;
   query?: DocumentNode;
   weightOptions?: WeightOption[];
+  note?: ReactNode;
 }
 
 const ProductOverviewWithGallerySection: FC<
   ProductOverviewWithGallerySectionProps
-> = ({ data, query, weightOptions }) => {
+> = ({ data, query, weightOptions, note }) => {
   const { attributes, id } = data || {};
   const { previewImage, gallery } = attributes;
   const images = [previewImage?.data, ...(gallery?.data ?? [])].filter(Boolean);
@@ -27,6 +28,7 @@ const ProductOverviewWithGallerySection: FC<
         id={id}
         query={query}
         weightOptions={weightOptions}
+        note={note}
       />
     </section>
   );

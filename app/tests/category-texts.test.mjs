@@ -38,7 +38,32 @@ const PAGES = {
     entry: (m) => m.Accessory.Types.chasha,
     words: [450, 600]
   },
-  tobacco: { own: "tobacco", entry: (m) => m.Tobacco.Main, words: [400, 500] }
+  tobacco: { own: "tobacco", entry: (m) => m.Tobacco.Main, words: [400, 500] },
+  kalaudi: {
+    own: "accessory/kalaudi",
+    entry: (m) => m.Accessory.Types.kalaudi,
+    words: [400, 550]
+  },
+  kolbi: {
+    own: "accessory/kolbi",
+    entry: (m) => m.Accessory.Types.kolbi,
+    words: [400, 550]
+  },
+  shlangi: {
+    own: "accessory/shlangi",
+    entry: (m) => m.Accessory.Types.shlangi,
+    words: [300, 450]
+  },
+  mundshtuki: {
+    own: "accessory/mundshtuki",
+    entry: (m) => m.Accessory.Types.mundshtuki,
+    words: [300, 450]
+  },
+  kokosove: {
+    own: "coal/kokosove",
+    entry: (m) => m.Coal.Types.kokosove,
+    words: [300, 450]
+  }
 };
 const KEYS = Object.keys(PAGES);
 const HUBS = ["tobacco", "hookah", "coal"];
@@ -47,12 +72,14 @@ const BONG_HEADINGS = {
   uk: [
     "Купити бонг у Києві та Україні",
     "Ціни на бонги",
-    "Як вибрати висоту і матеріал"
+    "Як вибрати висоту і матеріал",
+    "Діаметр колби і догляд"
   ],
   ru: [
     "Купить бонг в Киеве и Украине",
     "Цены на бонги",
-    "Как выбрать высоту и материал"
+    "Как выбрать высоту и материал",
+    "Диаметр колбы и уход"
   ]
 };
 // Pinned legal wording that the bong text and its FAQ both have to carry.
@@ -168,7 +195,12 @@ const otherCatalogTexts = (m, ownPath) => {
 const sectionsPath = {
   bonhy: "Bong.Types.bonhy.sections",
   chasha: "Accessory.Types.chasha.sections",
-  tobacco: "Tobacco.Main.sections"
+  tobacco: "Tobacco.Main.sections",
+  kalaudi: "Accessory.Types.kalaudi.sections",
+  kolbi: "Accessory.Types.kolbi.sections",
+  shlangi: "Accessory.Types.shlangi.sections",
+  mundshtuki: "Accessory.Types.mundshtuki.sections",
+  kokosove: "Coal.Types.kokosove.sections"
 };
 
 for (const locale of LOCALES) {
@@ -284,6 +316,8 @@ for (const locale of LOCALES) {
     assert.ok(hasPriceSlots(m.Bong.Types.bonhy.sections));
     assert.ok(hasPriceSlots(m.Accessory.Types.chasha.sections));
     assert.ok(!hasPriceSlots(m.Tobacco.Main.sections));
+    for (const key of ["kalaudi", "kolbi", "shlangi", "mundshtuki", "kokosove"])
+      assert.ok(hasPriceSlots(PAGES[key].entry(m).sections), key);
   });
 
   test(`bong, bowl and mixes texts follow the wording rules in ${locale}`, () => {
@@ -450,7 +484,7 @@ const findAll = (tree, type) =>
     .filter((element) => element.type === type);
 
 for (const locale of LOCALES) {
-  test(`bong and accessory type pages render their own text with catalog prices and only when it exists in ${locale}`, async () => {
+  test(`bong, accessory and coal type pages render their own text with catalog prices and only when it exists in ${locale}`, async () => {
     for (const [path, type, own] of [
       ["bong/[type]", "bonhy", messages[locale].Bong.Types.bonhy.sections],
       [
@@ -458,8 +492,23 @@ for (const locale of LOCALES) {
         "chasha",
         messages[locale].Accessory.Types.chasha.sections
       ],
+      [
+        "accessory/[type]",
+        "kolbi",
+        messages[locale].Accessory.Types.kolbi.sections
+      ],
+      [
+        "accessory/[type]",
+        "kalaudi",
+        messages[locale].Accessory.Types.kalaudi.sections
+      ],
+      [
+        "coal/[type]",
+        "kokosove",
+        messages[locale].Coal.Types.kokosove.sections
+      ],
       ["bong/[type]", "sitky", undefined],
-      ["accessory/[type]", "kolbi", undefined]
+      ["accessory/[type]", "ushhilnyuvachi", undefined]
     ]) {
       const tree = await loadTypePage(path).default({
         params: { locale, type },
@@ -492,6 +541,24 @@ for (const locale of LOCALES) {
     }
   });
 }
+
+test("the accessory hub text links every live accessory type once in both languages", () => {
+  for (const locale of LOCALES) {
+    const m = messages[locale];
+    const links = linksOf(m.Accessory.Main.sections, locale);
+    assert.equal(new Set(links).size, links.length, locale);
+    const types = Object.keys(m.Accessory.Types)
+      .map((type) => `/${locale}/accessory/${type}`)
+      .filter((href) => isLiveRoute(m, href));
+    assert.ok(types.length >= 15, `${locale}: ${types.length} types`);
+    assert.deepEqual(
+      types.filter((href) => !links.includes(href)),
+      [],
+      locale
+    );
+    for (const href of links) assert.ok(isLiveRoute(m, href), href);
+  }
+});
 
 test("SectionText renders an untitled intro without a heading", () => {
   const { SectionText: RealSectionText } = createLoader({

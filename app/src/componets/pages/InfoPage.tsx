@@ -90,7 +90,7 @@ export async function InfoPage({ locale, path }: InfoPageProps) {
         {...await getBreadcrumbProps(locale, [{ slug: path, name: title }])}
       />
       <article className="max-w-3xl space-y-8">
-        <h1 className="text-3xl font-bold">{title}</h1>
+        <h1 className="text-4xl font-bold">{title}</h1>
         {sections.map((section, index) => (
           <section key={index} className="space-y-3">
             <h2 className="text-xl md:text-2xl font-bold">{section.title}</h2>

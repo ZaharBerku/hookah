@@ -69,7 +69,7 @@ export async function BlogPage({ locale }: { locale: Locale }) {
       />
       <div className="space-y-8">
         <div className="max-w-3xl space-y-3">
-          <h1 className="text-3xl font-bold">{t("title")}</h1>
+          <h1 className="text-4xl font-bold">{t("title")}</h1>
           <p className="text-base leading-relaxed">
             <TextLinks
               text={t("intro")}

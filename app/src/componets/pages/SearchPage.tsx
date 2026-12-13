@@ -68,11 +68,7 @@ const SearchPage: FC<SearchPageProps> = ({
 
   return (
     <section className="relative flex flex-col gap-4 w-full">
-      <Typography
-        className="text-xl text-black font-bold"
-        tag="h1"
-        text={label}
-      />
+      <Typography className="text-black font-bold" tag="h1" text={label} />
       {failed && (
         <div role="status">
           <p>{errorMessage}</p>

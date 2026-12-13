@@ -83,11 +83,7 @@ const FavoritesPage: FC<FavoritesPageProps> = observer(
 
     return (
       <section className="relative flex flex-col gap-4 w-full">
-        <Typography
-          className="text-xl text-black font-bold"
-          tag="h1"
-          text={title}
-        />
+        <Typography className="text-black font-bold" tag="h1" text={title} />
         {failed && (
           <div role="status">
             <p>{errorMessage}</p>

@@ -53,7 +53,7 @@ export async function ArticlePage({
       />
       <article data-blog-article className="mx-auto max-w-3xl space-y-6">
         <header className="space-y-3">
-          <h1 className="text-3xl font-bold">{article.title}</h1>
+          <h1 className="text-4xl font-bold">{article.title}</h1>
           <time dateTime={article.publishedOn} className="text-sm text-muted">
             {formatArticleDate(locale, article.publishedOn)}
           </time>

@@ -32,7 +32,7 @@ const ListCartCard: FC<ListCartCardProps> = observer(
     const t = useTranslations("Cart");
     const tCheckOut = useTranslations("CheckOut");
     const tRoot = useTranslations();
-    const isEmpty = !cart.cart.length;
+    const isEmpty = Object.keys(cart.selectedProducts).length === 0;
 
     const handleBack = () => {
       router.push("/");

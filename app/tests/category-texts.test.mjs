@@ -484,7 +484,7 @@ const findAll = (tree, type) =>
     .filter((element) => element.type === type);
 
 for (const locale of LOCALES) {
-  test(`bong and accessory type pages render their own text with catalog prices and only when it exists in ${locale}`, async () => {
+  test(`bong, accessory and coal type pages render their own text with catalog prices and only when it exists in ${locale}`, async () => {
     for (const [path, type, own] of [
       ["bong/[type]", "bonhy", messages[locale].Bong.Types.bonhy.sections],
       [

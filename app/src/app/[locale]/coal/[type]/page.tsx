@@ -6,7 +6,11 @@ import { GET_BRANDS_BY_TYPE_SLUG_QUERY } from "@/query/brand";
 import { GET_TYPES_BY_SLUG_QUERY } from "@/query/type";
 import { getTranslations } from "next-intl/server";
 
-import { listPageText } from "@/lib/listPageText";
+import {
+  isLaterListPage,
+  listPageHeading,
+  listPageText
+} from "@/lib/listPageText";
 import { getListingRobots } from "@/lib/listingRobots";
 import {
   type ListSearchParams,
@@ -73,9 +77,11 @@ export default async function CoalType({
     mainEntity
   };
 
+  const laterPage = isLaterListPage(searchParams);
+
   return (
     <>
-      <Head structuredData={faqSchema} />
+      <Head structuredData={laterPage ? undefined : faqSchema} />
       <Breadcrumb
         {...await getBreadcrumbProps(getLocale(params), [
           { slug: "coal" },
@@ -86,16 +92,18 @@ export default async function CoalType({
       <ProductsPage
         initialList={initialList}
         loading={loading}
-        label={t("title")}
+        label={await listPageHeading(locale, searchParams, t("title"))}
         list={data.brands.data}
         category={Category.COAL}
         type={params.type}
         defaultPageFilter="coal:*"
       />
-      <SectionFAQ
-        nameTranslations={`Coal.Types.${params.type}`}
-        params={params}
-      />
+      {laterPage ? null : (
+        <SectionFAQ
+          nameTranslations={`Coal.Types.${params.type}`}
+          params={params}
+        />
+      )}
     </>
   );
 }

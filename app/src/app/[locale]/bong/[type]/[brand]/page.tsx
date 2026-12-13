@@ -7,7 +7,11 @@ import { getTranslations } from "next-intl/server";
 import { notFound } from "next/navigation";
 
 import { getBrandTexts } from "@/lib/brandTexts";
-import { listPageHeading, listPageText } from "@/lib/listPageText";
+import {
+  isLaterListPage,
+  listPageHeading,
+  listPageText
+} from "@/lib/listPageText";
 import { listingFilterMissing } from "@/lib/listingFilter";
 import { getListingRobots } from "@/lib/listingRobots";
 import {
@@ -107,7 +111,7 @@ export default async function Brand({
         defaultPageFilter={encodeFilterPage(page)}
         filterMissing={filterMissing}
       />
-      {brandTexts.hasFaq && (
+      {brandTexts.hasFaq && !isLaterListPage(searchParams) && (
         <SectionFAQ
           nameTranslations={`Bong.Types.${params.type}.Brands.${params.brand}`}
           params={params}

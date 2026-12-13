@@ -10,7 +10,11 @@ import { GET_TYPES_BY_SLUG_QUERY } from "@/query/type";
 import { getMessages, getTranslations } from "next-intl/server";
 import { notFound } from "next/navigation";
 
-import { listPageText } from "@/lib/listPageText";
+import {
+  isLaterListPage,
+  listPageHeading,
+  listPageText
+} from "@/lib/listPageText";
 import { getListingRobots } from "@/lib/listingRobots";
 import {
   type ListSearchParams,
@@ -70,10 +74,15 @@ export async function subtypeListingPage(
       subtype
     })
   ]);
+  const laterPage = isLaterListPage(searchParams);
 
   return (
     <>
-      <Head structuredData={faqPageJsonLd(entry.faq) ?? undefined} />
+      <Head
+        structuredData={
+          laterPage ? undefined : faqPageJsonLd(entry.faq) ?? undefined
+        }
+      />
       <Breadcrumb
         {...await getBreadcrumbProps(locale, [
           { slug: "accessory" },
@@ -85,20 +94,24 @@ export async function subtypeListingPage(
       <ProductsPage
         initialList={initialList}
         loading={false}
-        label={entry.title as string}
+        label={await listPageHeading(
+          locale,
+          searchParams,
+          entry.title as string
+        )}
         list={brands}
         category={Category.ACCESSORY}
         type={type}
         subtype={subtype}
         defaultPageFilter="accessory:*"
       />
-      {Array.isArray(entry.sections) && (
+      {!laterPage && Array.isArray(entry.sections) && (
         <SectionText
           sections={entry.sections as TextSection[]}
           locale={locale}
         />
       )}
-      {Array.isArray(entry.faq) && entry.faq.length > 0 && (
+      {!laterPage && Array.isArray(entry.faq) && entry.faq.length > 0 && (
         <SectionFAQ
           nameTranslations={`Accessory.Types.${type}.Subtypes.${subtype}`}
           params={params}

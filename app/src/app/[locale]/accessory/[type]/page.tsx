@@ -8,7 +8,11 @@ import { GET_TYPES_BY_SLUG_QUERY } from "@/query/type";
 import { getTranslations } from "next-intl/server";
 
 import { categoryMetadataText } from "@/lib/categoryPrice";
-import { listPageText } from "@/lib/listPageText";
+import {
+  isLaterListPage,
+  listPageHeading,
+  listPageText
+} from "@/lib/listPageText";
 import { listingFilterPage } from "@/lib/listingFilter";
 import { getListingRobots } from "@/lib/listingRobots";
 import {
@@ -77,6 +81,7 @@ export default async function CoalType({
     }),
     listingTypeSections(entry, Category.ACCESSORY, params.type)
   ]);
+  const laterPage = isLaterListPage(searchParams);
   const list = brands
     ? brands.data.brands.data
     : subtypes.map(({ slug, name, logo }) => ({
@@ -90,7 +95,11 @@ export default async function CoalType({
 
   return (
     <>
-      <Head structuredData={faqPageJsonLd(t.raw("faq")) ?? undefined} />
+      <Head
+        structuredData={
+          laterPage ? undefined : faqPageJsonLd(t.raw("faq")) ?? undefined
+        }
+      />
       <Breadcrumb
         {...await getBreadcrumbProps(getLocale(params), [
           { slug: "accessory" },
@@ -101,18 +110,20 @@ export default async function CoalType({
       <ProductsPage
         initialList={initialList}
         loading={brands?.loading ?? false}
-        label={t("title")}
+        label={await listPageHeading(locale, searchParams, t("title"))}
         list={list}
         category={Category.ACCESSORY}
         type={params.type}
         defaultPageFilter={encodeFilterPage(filterPage)}
       />
-      <SectionText sections={sections} locale={locale} />
-      <SectionFAQ
-        nameTranslations={`Accessory.Types.${params.type}`}
-        title={typeFaqTitle(entry)}
-        params={params}
-      />
+      {laterPage ? null : <SectionText sections={sections} locale={locale} />}
+      {laterPage ? null : (
+        <SectionFAQ
+          nameTranslations={`Accessory.Types.${params.type}`}
+          title={typeFaqTitle(entry)}
+          params={params}
+        />
+      )}
     </>
   );
 }

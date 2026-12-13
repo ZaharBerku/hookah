@@ -11,7 +11,11 @@ import { notFound } from "next/navigation";
 
 import { getBrandTexts } from "@/lib/brandTexts";
 import { listingCityMenu } from "@/lib/landingCityLinks";
-import { listPageText } from "@/lib/listPageText";
+import {
+  isLaterListPage,
+  listPageHeading,
+  listPageText
+} from "@/lib/listPageText";
 import { getListingRobots } from "@/lib/listingRobots";
 import {
   type ListSearchParams,
@@ -86,9 +90,12 @@ export default async function Brand({
     mainEntity
   };
 
+  const laterPage = isLaterListPage(searchParams);
+  const showFaq = brandTexts.hasFaq && !laterPage;
+
   return (
     <>
-      <Head structuredData={brandTexts.hasFaq ? faqSchema : undefined} />
+      <Head structuredData={showFaq ? faqSchema : undefined} />
       <Breadcrumb
         {...await getBreadcrumbProps(getLocale(params), [
           { slug: "tobacco" },
@@ -99,7 +106,11 @@ export default async function Brand({
       <BrandPage
         initialList={initialList}
         loading={loading}
-        label={brandTexts.heading ?? brandName}
+        label={await listPageHeading(
+          locale,
+          searchParams,
+          brandTexts.heading ?? brandName
+        )}
         slugBrand={params.brand}
         category={Category.TOBACCO}
         defaultPageFilter="tobacco:*"
@@ -110,14 +121,14 @@ export default async function Brand({
         current={params.brand}
         total={initialList?.pagination?.total}
       />
-      {sections.length > 0 && (
+      {!laterPage && sections.length > 0 && (
         <SectionText sections={sections} locale={locale}>
           {cityMenu && (
             <CityMenu summary={cityMenu.summary} links={cityMenu.links} />
           )}
         </SectionText>
       )}
-      {brandTexts.hasFaq && (
+      {showFaq && (
         <SectionFAQ
           nameTranslations={`Tobacco.Brands.${params.brand}`}
           params={params}

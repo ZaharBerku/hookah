@@ -16,7 +16,11 @@ import { getTranslations } from "next-intl/server";
 
 import { categoryMetadataText } from "@/lib/categoryPrice";
 import { getPopulatedCategoryTypes } from "@/lib/categoryTypes";
-import { listPageText } from "@/lib/listPageText";
+import {
+  isLaterListPage,
+  listPageHeading,
+  listPageText
+} from "@/lib/listPageText";
 import {
   type ListSearchParams,
   canonicalListPage,
@@ -115,9 +119,11 @@ export default async function Coal({
     mainEntity
   };
 
+  const laterPage = isLaterListPage(searchParams);
+
   return (
     <>
-      <Head structuredData={faqSchema} />
+      <Head structuredData={laterPage ? undefined : faqSchema} />
       <Breadcrumb
         {...await getBreadcrumbProps(getLocale(params), [{ slug: "coal" }])}
       />
@@ -125,17 +131,21 @@ export default async function Coal({
       <ProductsPage
         initialList={initialList}
         loading={loading}
-        label={t("title")}
+        label={await listPageHeading(locale, searchParams, t("title"))}
         list={data.types.data}
         category={Category.COAL}
       />
       <BrandLinks title={t("brandLinks")} groups={brandGroups} />
       <SectionArticles locale={locale} category={Category.COAL} />
-      <SectionText
-        sections={tFAQ.raw("sections") as TextSection[]}
-        locale={locale}
-      />
-      <SectionFAQ nameTranslations={"Coal.Main"} params={params} />
+      {laterPage ? null : (
+        <SectionText
+          sections={tFAQ.raw("sections") as TextSection[]}
+          locale={locale}
+        />
+      )}
+      {laterPage ? null : (
+        <SectionFAQ nameTranslations={"Coal.Main"} params={params} />
+      )}
     </>
   );
 }

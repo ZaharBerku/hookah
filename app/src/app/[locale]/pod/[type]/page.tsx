@@ -9,7 +9,11 @@ import { GET_TYPES_BY_SLUG_QUERY } from "@/query/type";
 import { getTranslations } from "next-intl/server";
 
 import { listingCityMenu } from "@/lib/landingCityLinks";
-import { listPageHeading, listPageText } from "@/lib/listPageText";
+import {
+  isLaterListPage,
+  listPageHeading,
+  listPageText
+} from "@/lib/listPageText";
 import { listingFilterMissing } from "@/lib/listingFilter";
 import { getListingRobots } from "@/lib/listingRobots";
 import {
@@ -72,10 +76,15 @@ export default async function PodType({
     ...(typeTextSections(entry) ?? []),
     ...(cityMenu?.sections ?? [])
   ];
+  const laterPage = isLaterListPage(searchParams);
 
   return (
     <>
-      <Head structuredData={faqPageJsonLd(t.raw("faq")) ?? undefined} />
+      <Head
+        structuredData={
+          laterPage ? undefined : faqPageJsonLd(t.raw("faq")) ?? undefined
+        }
+      />
       <Breadcrumb
         {...await getBreadcrumbProps(locale, [
           { slug: "pod" },
@@ -92,16 +101,20 @@ export default async function PodType({
         defaultPageFilter={encodeFilterPage(page)}
         filterMissing={filterMissing}
       />
-      <SectionText sections={sections} locale={locale}>
-        {cityMenu && (
-          <CityMenu summary={cityMenu.summary} links={cityMenu.links} />
-        )}
-      </SectionText>
-      <SectionFAQ
-        nameTranslations={`Pod.Types.${params.type}`}
-        title={typeFaqTitle(entry)}
-        params={params}
-      />
+      {laterPage ? null : (
+        <SectionText sections={sections} locale={locale}>
+          {cityMenu && (
+            <CityMenu summary={cityMenu.summary} links={cityMenu.links} />
+          )}
+        </SectionText>
+      )}
+      {laterPage ? null : (
+        <SectionFAQ
+          nameTranslations={`Pod.Types.${params.type}`}
+          title={typeFaqTitle(entry)}
+          params={params}
+        />
+      )}
     </>
   );
 }

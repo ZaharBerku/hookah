@@ -6,7 +6,11 @@ import { GET_TYPES_BY_SLUG_QUERY } from "@/query/type";
 import { getMessages } from "next-intl/server";
 import { notFound } from "next/navigation";
 
-import { listPageHeading, listPageText } from "@/lib/listPageText";
+import {
+  isLaterListPage,
+  listPageHeading,
+  listPageText
+} from "@/lib/listPageText";
 import { listingFilterMissing } from "@/lib/listingFilter";
 import { getListingRobots } from "@/lib/listingRobots";
 import {
@@ -76,7 +80,13 @@ export async function landingListingPage(
 
   return (
     <>
-      <Head structuredData={faqPageJsonLd(entry.faq) ?? undefined} />
+      <Head
+        structuredData={
+          isLaterListPage(searchParams)
+            ? undefined
+            : faqPageJsonLd(entry.faq) ?? undefined
+        }
+      />
       <Breadcrumb
         {...await getBreadcrumbProps(locale, [
           { slug: "bong" },
@@ -96,10 +106,12 @@ export async function landingListingPage(
         defaultPageFilter={encodeFilterPage(page)}
         filterMissing={filterMissing}
       />
-      <SectionFAQ
-        nameTranslations={`Bong.Types.${type}.Landings.${slug}`}
-        params={params}
-      />
+      {isLaterListPage(searchParams) ? null : (
+        <SectionFAQ
+          nameTranslations={`Bong.Types.${type}.Landings.${slug}`}
+          params={params}
+        />
+      )}
     </>
   );
 }

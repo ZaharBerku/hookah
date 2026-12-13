@@ -12,8 +12,9 @@ import type { AddSurface } from "@/lib/storefrontAnalytics";
 import { getAvailableQuantity } from "@/utils/helpers";
 import { effectiveDiscount } from "@/utils/helpers/calculeteAmountWithDiscount";
 import { imageAlt } from "@/utils/helpers/imageAlt";
-import { useRouter } from "@/utils/navigation";
+import { Link, useRouter } from "@/utils/navigation";
 import { getProductHref } from "@/utils/seo/productPath";
+import type { NavListType } from "@/utils/types";
 
 interface ListCartCardProps {
   isHideButtonReturnToShopping?: boolean;
@@ -30,6 +31,8 @@ const ListCartCard: FC<ListCartCardProps> = observer(
     const { cart } = useStores();
     const t = useTranslations("Cart");
     const tCheckOut = useTranslations("CheckOut");
+    const tRoot = useTranslations();
+    const isEmpty = !cart.cart.length;
 
     const handleBack = () => {
       router.push("/");
@@ -83,8 +86,31 @@ const ListCartCard: FC<ListCartCardProps> = observer(
             })}
           </List>
         )}
+        {isEmpty && !isHideButtonReturnToShopping && (
+          <div className="flex flex-col items-center gap-3 pb-5 text-center">
+            <p className="text-lg font-bold text-black">{t("emptyTitle")}</p>
+            <p className="text-sm text-secondary-base">{t("emptyText")}</p>
+            <ul className="flex flex-wrap justify-center gap-2">
+              {tRoot.raw("Nav.menu").map((item: NavListType) => (
+                <li key={item.link}>
+                  <Link
+                    href={item.link}
+                    className="flex h-11 items-center rounded-full border border-secondary px-4 text-sm text-black md:hover:border-black focus-visible:outline focus-visible:outline-2 focus-visible:outline-primary-text"
+                  >
+                    {item.name}
+                  </Link>
+                </li>
+              ))}
+            </ul>
+          </div>
+        )}
         {!isHideButtonReturnToShopping && (
-          <div className="pt-5 border-black border-opacity-10 border-t">
+          <div
+            className={clsx(
+              "pt-5 border-black border-opacity-10",
+              !isEmpty && "border-t"
+            )}
+          >
             <Button
               onClick={handleBack}
               color="second"

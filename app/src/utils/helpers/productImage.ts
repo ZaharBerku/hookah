@@ -1,1 +1,1 @@
-export const PRODUCT_IMAGE_PLACEHOLDER = "/images/avatar.webp";
+export const PRODUCT_IMAGE_PLACEHOLDER = "/images/product-placeholder.svg";

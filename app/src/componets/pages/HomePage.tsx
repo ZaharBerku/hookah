@@ -1,5 +1,6 @@
 "use client";
 
+import { TrustPoints } from "@/componets/molecules/TrustPoints";
 import { ProductSliderSection } from "@/componets/organisms";
 import { useTranslations } from "next-intl";
 import { FC } from "react";
@@ -17,6 +18,8 @@ const HomePage: FC<HomePagePorps> = ({ data }) => {
   return (
     <div className="flex flex-col gap-12 relative">
       <MainSlider />
+
+      <TrustPoints className="-mt-6 md:-mt-4" />
 
       <ProductSliderSection
         name={t("Top.name")}

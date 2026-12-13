@@ -36,7 +36,7 @@ const Textarea: FC<TextareaProps> = ({
           id={id}
           {...props}
           className={cx(
-            "text-black resize-none outline-none px-4 rounded-4xl border focus:shadow-lg border-black disabled:border-borderColor h-12 placeholder:text-sm placeholder:font-light placeholder:text-seconderyGray",
+            "text-black resize-none outline-none px-4 rounded-md border border-secondary disabled:border-light-dark-accent focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-primary-text h-12 placeholder:text-sm placeholder:font-light placeholder:text-muted",
             props?.className,
             full ? "w-full" : "w-fit"
           )}

@@ -208,12 +208,7 @@ const BrandPage: FC<BrandPageProps> = ({
 
   return (
     <section className="relative flex flex-col gap-4 w-full">
-      <Typography
-        className="text-xl text-black font-bold"
-        tag="h1"
-        variant="h2"
-        text={label}
-      />
+      <Typography tag="h1" text={label} />
       {slugBrand === "swipe" && <SwipeWeightList />}
       <WrapperProductWithFilter
         fetchFilterProduct={handleFetchFilterProduct}

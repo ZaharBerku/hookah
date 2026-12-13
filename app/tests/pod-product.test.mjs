@@ -274,7 +274,12 @@ for (const locale of ["uk", "ru"]) {
       },
       "@/componets/molecules/Weights": { Weights: () => null },
       "@/componets/organisms/ProductActions": { ProductActions: () => null },
-      "@/componets/organisms/RangesTaste": { RangesTaste: () => null }
+      "@/componets/organisms/RangesTaste": { RangesTaste: () => null },
+      "@/componets/atoms/Icon": { Icon: () => null },
+      "@/utils/navigation": {
+        Link: ({ href, children }) =>
+          React.createElement("a", { href }, children)
+      }
     })(resolve(src, "componets/organisms/ProductOverview/index.tsx"));
 
     const page = loadPage([podProduct()]);

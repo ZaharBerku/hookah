@@ -1,6 +1,6 @@
 "use client";
 
-import { Icon, Typography } from "@/componets/atoms";
+import { Typography } from "@/componets/atoms";
 import {
   ListCartCardSkeleton,
   OrderAmountSkeleton
@@ -46,8 +46,9 @@ const CartPage = observer(() => {
     <section className="relative flex flex-col gap-4 w-full">
       <Typography tag="h1" text={t("Breadcrumb.cart")} />
       {loading ? (
-        <div className="flex justify-center items-center py-36">
-          <Icon type="SpinnerIcon" className="w-24 h-24 animate-spin" />
+        <div className="flex gap-5 flex-col lg:flex-row">
+          <ListCartCardSkeleton />
+          <OrderAmountSkeleton />
         </div>
       ) : (
         <div className="flex gap-5 flex-col lg:flex-row">

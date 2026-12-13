@@ -122,7 +122,7 @@ html:not([data-adult]) body[data-age-gate] {
   height: 8px;
   margin: -4px 0 0 -4px;
   border-radius: 50%;
-  background-color: rgba(245, 121, 6, 1);
+  background-color: theme("colors.primary");
   opacity: 0.2;
 }
 
@@ -192,7 +192,7 @@ html:not([data-adult]) body[data-age-gate] {
   height: 15px !important;
   box-sizing: border-box;
   background-color: #fff !important;
-  border: 2px solid #243656 !important;
+  border: 2px solid theme("colors.primary-text") !important;
   box-shadow: 0px 1px 10px rgba(13, 33, 69, 0.17) !important;
   opacity: 1 !important;
 }
@@ -238,7 +238,7 @@ html:not([data-adult]) body[data-age-gate] {
 
 .link {
   text-decoration: underline;
-  color: #f57906;
+  color: theme("colors.primary-text");
 }
 
 .markdown p {
@@ -270,7 +270,7 @@ html:not([data-adult]) body[data-age-gate] {
   width: 8px;
   display: block;
   height: 8px;
-  background-color: rgba(245, 121, 6, 1);
+  background-color: theme("colors.primary");
   position: absolute;
   border-radius: 50%;
   left: 0;
@@ -292,7 +292,7 @@ html:not([data-adult]) body[data-age-gate] {
   max-width: 70ch;
   font-size: 17px;
   line-height: 1.7;
-  color: #1c1c21;
+  color: theme("colors.primary-content");
   overflow-wrap: break-word;
 }
 
@@ -313,13 +313,13 @@ html:not([data-adult]) body[data-age-gate] {
 }
 
 .markdown.article a {
-  color: #b25804;
+  color: theme("colors.primary-text");
   text-decoration: underline;
   text-underline-offset: 2px;
 }
 
 .markdown.article a:hover {
-  color: #d76903;
+  color: theme("colors.primary-hover");
 }
 
 .markdown.article ul,
@@ -351,7 +351,7 @@ html:not([data-adult]) body[data-age-gate] {
 .markdown.article blockquote {
   margin: 0 0 1em;
   padding-left: 1em;
-  border-left: 3px solid #f57906;
+  border-left: 3px solid theme("colors.primary");
 }
 
 .markdown.article img {
@@ -371,7 +371,7 @@ html:not([data-adult]) body[data-age-gate] {
 
 .markdown.article th,
 .markdown.article td {
-  border: 1px solid #f0f0f0;
+  border: 1px solid theme("colors.light");
   padding: 8px 12px;
   text-align: left;
 }

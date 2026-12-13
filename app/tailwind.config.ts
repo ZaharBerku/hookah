@@ -153,7 +153,7 @@ const config: Config = {
         DEFAULT: {
           fontWeight: "700",
           fontSize: "20px",
-          lineHeight: "48px"
+          lineHeight: "1.25"
         },
         xs: {
           fontSize: "20px"
@@ -169,7 +169,7 @@ const config: Config = {
         DEFAULT: {
           fontWeight: "700",
           fontSize: "24px",
-          lineHeight: "48px"
+          lineHeight: "1.25"
         },
         xs: {
           fontSize: "24px"
@@ -191,6 +191,8 @@ const config: Config = {
       },
       colors: {
         primary: "#F57906",
+        cta: "#BF5600",
+        "cta-hover": "#9A4403",
         "primary-text": "#B25804",
         "primary-hover": "#D76903",
         secondary: "#CDD0D3",

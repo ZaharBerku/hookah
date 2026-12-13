@@ -11,10 +11,13 @@ import HomeIcon from "./home.svg";
 import InstagramIcon from "./instagram.svg";
 import LikeIcon from "./like.svg";
 import NovaIcon from "./nova-logo.svg";
+import ReturnIcon from "./return.svg";
 import SearchIcon from "./search.svg";
 import SettingIcon from "./setting.svg";
 import SortIcon from "./sort.svg";
 import SpinnerIcon from "./spinner.svg";
+import TruckIcon from "./truck.svg";
+import WalletIcon from "./wallet.svg";
 
 export default {
   SpinnerIcon,
@@ -33,5 +36,8 @@ export default {
   InstagramIcon,
   SettingIcon,
   SortIcon,
-  NovaIcon
+  NovaIcon,
+  TruckIcon,
+  WalletIcon,
+  ReturnIcon
 };

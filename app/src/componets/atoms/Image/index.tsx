@@ -15,6 +15,7 @@ interface IImageProps {
   isLoaded?: boolean;
   loading?: ImgHTMLAttributes<HTMLImageElement>["loading"];
   fetchPriority?: ImgHTMLAttributes<HTMLImageElement>["fetchPriority"];
+  fit?: "cover" | "contain";
 }
 
 export const Image: FC<IImageProps> = ({
@@ -25,7 +26,8 @@ export const Image: FC<IImageProps> = ({
   setIsLoaded,
   isLoaded,
   loading = "lazy",
-  fetchPriority
+  fetchPriority,
+  fit = "cover"
 }) => {
   const resolved = cmsImageSources(image);
   if (resolved && fetchPriority === "high") preloadCmsImage(resolved, sizes);
@@ -51,7 +53,8 @@ export const Image: FC<IImageProps> = ({
     loading,
     fetchPriority,
     className: clsx(
-      "object-cover w-full h-full transition-opacity duration-500",
+      fit === "contain" ? "object-contain" : "object-cover",
+      "w-full h-full transition-opacity duration-500",
       isLoaded ? "opacity-100" : "opacity-0"
     )
   };

@@ -25,12 +25,7 @@ const LandingSelection: FC<LandingSelectionProps> = ({
     data-landing-selection=""
     className="relative flex flex-col gap-4 w-full"
   >
-    <Typography
-      className="text-xl text-black font-bold select-none"
-      tag="h1"
-      variant="h2"
-      text={label}
-    />
+    <Typography className="select-none" tag="h1" text={label} />
     {subtitle ? (
       <p className="text-black text-opacity-70 text-sm font-normal">
         {subtitle}

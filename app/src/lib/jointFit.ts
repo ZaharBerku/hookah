@@ -16,7 +16,7 @@ export type JointRole = "bong" | "part";
 const BONG_TYPE = "bonhy";
 const PART_TYPE = "shlify";
 export const MAX_JOINT_ITEMS = 8;
-const MAX_JOINT_ROWS = 60;
+const MAX_JOINT_ROWS = 24;
 
 export interface JointSource {
   joint: Joint;

@@ -326,6 +326,54 @@ export const GET_PRODUCTS_RANGE_QUERY = gql`
   }
 `;
 
+export const PRODUCTS_ORDER_LIMIT = 250;
+
+export const GET_PRODUCTS_ORDER_QUERY = gql`
+  query GetProductsOrder(
+    $locale: I18NLocaleCode!
+    $filters: ProductFiltersInput
+    $countFilters: ProductFiltersInput
+    $start: Int
+    $limit: Int
+  ) {
+    products: products_connection(
+      locale: $locale
+      filters: $filters
+      pagination: { start: $start, limit: $limit }
+      sort: ["numberOf:desc", "createdAt:desc"]
+    ) {
+      data {
+        attributes {
+          compositeId
+          brand {
+            data {
+              attributes {
+                slug
+              }
+            }
+          }
+        }
+      }
+      meta {
+        pagination {
+          total
+        }
+      }
+    }
+    counted: products_connection(
+      locale: $locale
+      filters: $countFilters
+      pagination: { limit: 1 }
+    ) {
+      meta {
+        pagination {
+          total
+        }
+      }
+    }
+  }
+`;
+
 export const GET_CATEGORY_MIN_PRICE_QUERY = gql`
   query GetCategoryMinPrice(
     $filters: ProductFiltersInput

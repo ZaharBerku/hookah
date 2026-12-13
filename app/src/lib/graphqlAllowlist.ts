@@ -10,8 +10,10 @@ import {
   GET_NEW_PRODUCTS_QUERY,
   GET_PRODUCTS_BY_COMPOSITE_ID_QUERY,
   GET_PRODUCTS_BY_OD_ID_QUERY,
+  GET_PRODUCTS_ORDER_QUERY,
   GET_PRODUCTS_QUERY,
   GET_PRODUCTS_RANGE_QUERY,
+  PRODUCTS_ORDER_LIMIT,
   GET_TOP_PRODUCTS_QUERY,
   SEARCH_PRODUCTS_QUERY,
   CHANGE_LIKES_MUTATION
@@ -72,6 +74,17 @@ const validateRange = (variables: Variables) =>
   isIntegerBetween(variables.start, 0, Number.MAX_SAFE_INTEGER) &&
   isIntegerBetween(variables.limit, 1, MAX_RANGE_LIMIT);
 
+const validateOrder = (variables: Variables) =>
+  hasOnlyKeys(variables, [
+    "locale",
+    "filters",
+    "countFilters",
+    "start",
+    "limit"
+  ]) &&
+  isIntegerBetween(variables.start, 0, Number.MAX_SAFE_INTEGER) &&
+  isIntegerBetween(variables.limit, 1, PRODUCTS_ORDER_LIMIT);
+
 const validateSearch = (variables: Variables) =>
   isIntegerBetween(variables.limit, 1, MAX_RANGE_LIMIT);
 
@@ -86,6 +99,7 @@ type AllowedOperation = {
 const ALLOWED_OPERATIONS: AllowedOperation[] = [
   { document: GET_PRODUCTS_QUERY, validate: validateProducts },
   { document: GET_PRODUCTS_RANGE_QUERY, validate: validateRange },
+  { document: GET_PRODUCTS_ORDER_QUERY, validate: validateOrder },
   { document: GET_TOP_PRODUCTS_QUERY },
   { document: GET_NEW_PRODUCTS_QUERY },
   { document: GET_DISCOUNT_PRODUCTS_QUERY },

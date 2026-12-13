@@ -6,6 +6,7 @@ import { load, src } from "../helpers/load-ts.mjs";
 const { buildListFilters } = load(resolve(src, "utils/catalog/filters.ts"));
 const { bongTotalsVariables } = load(resolve(src, "query/bong.ts"));
 const { landingTotalsVariables } = load(resolve(src, "query/landingTotals.ts"));
+const { PRODUCTS_ORDER_LIMIT } = load(resolve(src, "query/schema.ts"));
 const { listSplit, splitFilters, PAGE_SIZE } = load(
   resolve(src, "utils/catalog/productPage.ts")
 );
@@ -323,6 +324,22 @@ export const discoverVariables = async (run) => {
     ]);
   });
 
+  const orderCases = splitCategories.flatMap((category) => {
+    const { head, tail } = splitFilters(
+      buildListFilters({ category }),
+      listSplit(category)
+    );
+    return LOCALES.map((locale) =>
+      json({
+        locale,
+        filters: head,
+        countFilters: tail,
+        start: 0,
+        limit: PRODUCTS_ORDER_LIMIT
+      })
+    );
+  });
+
   const categoryListCases = plainCategories.flatMap((category) => {
     const sample = byCategory("uk", category).find((p) => p.brand);
     return LOCALES.flatMap((locale) =>
@@ -444,6 +461,7 @@ export const discoverVariables = async (run) => {
     })),
     GET_PRODUCTS_QUERY: categoryListCases,
     GET_PRODUCTS_RANGE_QUERY: rangeCases,
+    GET_PRODUCTS_ORDER_QUERY: orderCases,
     GET_CATEGORY_MIN_PRICE_QUERY: minPriceCases,
     GET_SITEMAP_PRODUCTS_QUERY: sitemapPages(totals.uk),
     GET_SITEMAP_TRANSLATIONS_QUERY: sitemapPages(totals.ru),

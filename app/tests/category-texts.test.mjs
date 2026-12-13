@@ -461,7 +461,7 @@ for (const locale of LOCALES) {
         messages[locale].Accessory.Types.chasha.sections
       ],
       ["bong/[type]", "sitky", undefined],
-      ["accessory/[type]", "kolbi", undefined]
+      ["accessory/[type]", "ushhilnyuvachi", undefined]
     ]) {
       const tree = await loadTypePage(path).default({
         params: { locale, type },

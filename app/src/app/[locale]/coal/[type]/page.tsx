@@ -7,6 +7,7 @@ import { GET_BRANDS_BY_TYPE_SLUG_QUERY } from "@/query/brand";
 import { GET_TYPES_BY_SLUG_QUERY } from "@/query/type";
 import { getTranslations } from "next-intl/server";
 
+import { categoryMetadataText } from "@/lib/categoryPrice";
 import {
   isLaterListPage,
   listPageHeading,
@@ -21,6 +22,7 @@ import {
 import { requireListingType } from "@/lib/requireListingType";
 import { cachedQuery, getCachedQuery } from "@/lib/server";
 import { listingTypeSections } from "@/lib/typeTextSections";
+import { hasTypePriceTitle } from "@/utils/catalog/listingType";
 import { faqPlainText } from "@/utils/faqText";
 import { checkImageFormat, getLocale } from "@/utils/helpers";
 import { buildAlternates } from "@/utils/seo/alternates";
@@ -120,23 +122,25 @@ export async function generateMetadata({
   searchParams: ListSearchParams;
 }) {
   const locale = getLocale(params);
-  await requireListingType(locale, "Coal", params.type);
+  const entry = await requireListingType(locale, "Coal", params.type);
   const t = await getTranslations({
     locale,
-    namespace: "Coal.Types"
+    namespace: `Coal.Types.${params.type}.Metadata`
   });
-  const { data } = await cachedQuery({
-    query: GET_TYPES_BY_SLUG_QUERY,
-    variables: {
-      slug: params.type
-    }
-  });
+  const [{ data }, text] = await Promise.all([
+    cachedQuery({
+      query: GET_TYPES_BY_SLUG_QUERY,
+      variables: {
+        slug: params.type
+      }
+    }),
+    hasTypePriceTitle(entry)
+      ? categoryMetadataText(Category.COAL, t, { type: params.type })
+      : { title: t("title"), description: t("description") }
+  ]);
   const image =
     data.types?.data?.at(0)?.attributes?.logo?.data?.attributes?.url;
-  const { title, description } = await listPageText(locale, searchParams, {
-    title: t(`${params.type}.Metadata.title`),
-    description: t(`${params.type}.Metadata.description`)
-  });
+  const { title, description } = await listPageText(locale, searchParams, text);
   return {
     title,
     description,

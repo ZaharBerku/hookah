@@ -1,8 +1,7 @@
 import { z } from "zod";
 
 import { ADDRESS_LIMITS, type DeliveryType } from "@/lib/delivery";
-
-const phoneRegex = /^(\+380)\s\d{2}\s\d{3}\s\d{2}\s\d{2}$/;
+import { UA_PHONE_REGEX } from "@/lib/phone";
 
 export type CheckoutFormValues = {
   name: string;
@@ -45,7 +44,7 @@ export const createCheckoutSchema = (messages: {
     phone: z
       .string({ required_error: messages.required })
       .min(5, messages.required)
-      .regex(phoneRegex, messages.phoneFormat)
+      .regex(UA_PHONE_REGEX, messages.phoneFormat)
   });
   return z.discriminatedUnion("deliveryType", [
     contact.extend({

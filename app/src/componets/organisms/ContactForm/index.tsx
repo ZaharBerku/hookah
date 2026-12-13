@@ -14,6 +14,7 @@ import {
   DELIVERY_TYPES,
   type DeliveryType
 } from "@/lib/delivery";
+import { UA_PHONE_FORMAT, normalizeUaPhoneDigits } from "@/lib/phone";
 import type { OptionsType } from "@/utils/types";
 
 interface ContactFormProps {
@@ -166,7 +167,8 @@ const ContactForm: FC<ContactFormProps> = ({ formik }) => {
           name={"phone"}
           type="tel"
           placeholder={t("placeholders.phone")}
-          format={"+380 ## ### ## ##"}
+          format={UA_PHONE_FORMAT}
+          normalizeDigits={normalizeUaPhoneDigits}
           mask={"_"}
           label={t("labels.phone")}
           full

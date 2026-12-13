@@ -1,7 +1,7 @@
 import { Label } from "@/componets/atoms/Label";
 import cx from "clsx";
 import { FC, useId } from "react";
-import { PatternFormat } from "react-number-format";
+import { NumberFormatBase, usePatternFormat } from "react-number-format";
 
 import { FieldFormatProps } from "./index.types";
 
@@ -14,8 +14,17 @@ const FieldFormat: FC<FieldFormatProps> = ({
   isRequred,
   sideElements = {},
   isError = Boolean(helperText),
+  normalizeDigits,
   ...props
 }) => {
+  const patternProps = usePatternFormat(props);
+  const removeFormatting: typeof patternProps.removeFormatting = (
+    value,
+    changeMeta
+  ) => {
+    const digits = patternProps.removeFormatting!(value, changeMeta);
+    return normalizeDigits ? normalizeDigits(digits) : digits;
+  };
   const { left, right } = sideElements;
   const baseId = useId();
   const inputId = id ?? `${baseId}input`;
@@ -49,12 +58,13 @@ const FieldFormat: FC<FieldFormatProps> = ({
           )}
         >
           {left}
-          <PatternFormat
+          <NumberFormatBase
+            {...patternProps}
+            removeFormatting={removeFormatting}
             id={inputId}
             aria-required={label && isRequred ? true : undefined}
             aria-invalid={isError ? true : undefined}
             aria-describedby={helperText ? helperId : undefined}
-            {...props}
             className={cx(
               "text-black outline-none h-full w-full placeholder:text-base placeholder:font-light",
               props?.className

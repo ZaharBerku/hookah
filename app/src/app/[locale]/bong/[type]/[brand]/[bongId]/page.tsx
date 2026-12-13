@@ -2,12 +2,14 @@ import { Breadcrumb } from "@/componets/molecules/Breadcrumb";
 import { Head } from "@/componets/molecules/Head";
 import { CompanionProducts } from "@/componets/organisms/CompanionProducts";
 import { CompatibleParts } from "@/componets/organisms/CompatibleParts";
+import { JointFit, JointFitNote } from "@/componets/organisms/JointFit";
 import { AccessoryProductPage } from "@/componets/pages/AccessoryProductPage";
 import { GET_ACCESSORY_PRODUCT_BY_COMPOSITE_ID_QUERY } from "@/query/accessory";
 import { unstable_setRequestLocale } from "next-intl/server";
 
 import { catalogNotFound, confirmCatalogRender } from "@/lib/catalogRead";
 import { loadCompatibleParts } from "@/lib/compatibleParts";
+import { loadJointSource } from "@/lib/jointFit";
 import { getProductMetaText } from "@/lib/productMeta";
 import { getCachedQuery, productReadSettings } from "@/lib/server";
 import { checkImageFormat, getLocale } from "@/utils/helpers";
@@ -75,6 +77,7 @@ export default async function BongProduct({
   const compatibleIds = loadCompatibleParts(product.compositeId, locale, {
     onPage: true
   }).then((parts) => parts.map((part) => part.compositeId));
+  const jointSource = loadJointSource(product.compositeId, locale);
   await confirmCatalogRender();
   return (
     <>
@@ -88,8 +91,14 @@ export default async function BongProduct({
         ])}
       />
       <AccessoryProductPage
+        overviewNote={<JointFitNote locale={locale} source={jointSource} />}
         compatibleParts={
           <>
+            <JointFit
+              compositeId={product.compositeId}
+              locale={locale}
+              source={jointSource}
+            />
             <CompatibleParts
               compositeId={product.compositeId}
               locale={locale}

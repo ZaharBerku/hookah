@@ -81,7 +81,8 @@ test("server-rendered brand, article and product thumbnails name what they show 
     ["componets/molecules/DynamicLinkListList/index.tsx", "{label}"],
     ["componets/molecules/ArticleCard/index.tsx", "{article.title}"],
     ["componets/organisms/CompanionProducts/index.tsx", "{item.name}"],
-    ["componets/organisms/CompatibleParts/index.tsx", "{part.name}"]
+    ["componets/organisms/CompatibleParts/index.tsx", "{part.name}"],
+    ["componets/organisms/JointFit/index.tsx", "{item.name}"]
   ]) {
     const found = images.filter((image) => image.file === file);
     assert.deepEqual(

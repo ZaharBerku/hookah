@@ -1,0 +1,100 @@
+import assert from "node:assert/strict";
+import { resolve } from "node:path";
+import { test } from "node:test";
+
+import { createLoader, src } from "./support/load-tsx.mjs";
+
+const load = createLoader({});
+const { jointSourceOf, selectJointItems, MAX_JOINT_ITEMS } = load(
+  resolve(src, "lib/jointFit.ts")
+);
+
+const relation = (attributes) => ({ data: { attributes } });
+const source = ({
+  category = "bong",
+  type = "shlify",
+  joint = "j18"
+} = {}) => ({
+  category: relation({ name: category }),
+  type: relation({ slugType: type }),
+  currentProduct: { bong: relation({ jointSize: joint }) }
+});
+const row = (compositeId, overrides = {}) => ({
+  attributes: {
+    name: `Bong ${compositeId}`,
+    numberOf: 3,
+    price: 1200,
+    discount: null,
+    compositeId,
+    brand: relation({ slug: "boost" }),
+    category: relation({ name: "bong" }),
+    type: relation({ slugType: "bonhy" }),
+    previewImage: relation({
+      url: "https://cdn.test/full.webp",
+      formats: { w200: { url: "https://cdn.test/w200.webp" } }
+    }),
+    ...overrides
+  }
+});
+
+test("a part lists bongs and a bong lists parts of the same joint", () => {
+  assert.deepEqual(jointSourceOf(source()), { joint: "j18", role: "part" });
+  assert.deepEqual(jointSourceOf(source({ type: "bonhy", joint: "j14" })), {
+    joint: "j14",
+    role: "bong"
+  });
+});
+
+test("no joint section without a known joint or outside bongs and parts", () => {
+  for (const attributes of [
+    source({ joint: "other" }),
+    source({ joint: null }),
+    source({ joint: "toString" }),
+    source({ type: "trubky" }),
+    source({ category: "accessory" }),
+    { ...source(), currentProduct: null },
+    undefined
+  ]) {
+    assert.equal(jointSourceOf(attributes), null);
+  }
+});
+
+test("only products in stock with a price and a route are listed", () => {
+  const items = selectJointItems(
+    [
+      row("1-a"),
+      row("2-sold-out", { numberOf: 0 }),
+      row("3-no-price", { price: null }),
+      row("4-no-brand", { brand: { data: null } }),
+      row("1-a"),
+      row("5-b", { discount: "10", previewImage: { data: null } })
+    ],
+    "uk"
+  );
+  assert.deepEqual(items, [
+    {
+      compositeId: "1-a",
+      href: "/uk/bong/bonhy/boost/1-a",
+      name: "Bong 1-a",
+      imageUrl: "https://cdn.test/w200.webp",
+      price: 1200,
+      discount: null
+    },
+    {
+      compositeId: "5-b",
+      href: "/uk/bong/bonhy/boost/5-b",
+      name: "Bong 5-b",
+      imageUrl: null,
+      price: 1200,
+      discount: 10
+    }
+  ]);
+});
+
+test("the list stops at its limit", () => {
+  const rows = Array.from({ length: MAX_JOINT_ITEMS + 3 }, (_, index) =>
+    row(`${index + 1}-x`)
+  );
+  assert.equal(selectJointItems(rows, "ru").length, MAX_JOINT_ITEMS);
+  assert.match(selectJointItems(rows, "ru")[0].href, /^\/ru\/bong\//);
+});

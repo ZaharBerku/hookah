@@ -188,6 +188,11 @@ const renderProductTrail = async (locale, subtype) => {
     "@/componets/pages/AccessoryProductPage": {
       AccessoryProductPage: () => null
     },
+    "@/componets/organisms/JointFit": {
+      JointFit: () => null,
+      JointFitNote: () => null
+    },
+    "@/lib/jointFit": { loadJointSource: async () => null },
     "@/lib/compatibleParts": { loadCompatibleParts: async () => [] },
     "@/lib/server": {
       getCachedQuery: async () => bowl(subtype),

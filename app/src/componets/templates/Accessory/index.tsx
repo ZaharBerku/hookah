@@ -12,6 +12,7 @@ import { FC, ReactNode } from "react";
 interface AccessoryProps {
   category?: "accessory" | "bong" | "pod";
   compatibleParts?: ReactNode;
+  overviewNote?: ReactNode;
   data: any;
   loading?: boolean;
 }
@@ -19,6 +20,7 @@ interface AccessoryProps {
 const Accessory: FC<AccessoryProps> = ({
   category = "accessory",
   compatibleParts,
+  overviewNote,
   data
 }) => {
   const variantsQuery = {
@@ -29,7 +31,11 @@ const Accessory: FC<AccessoryProps> = ({
 
   return (
     <WrapperProduct compatibleParts={compatibleParts} data={data}>
-      <ProductOverviewWithGallerySection data={data} query={variantsQuery} />
+      <ProductOverviewWithGallerySection
+        data={data}
+        query={variantsQuery}
+        note={overviewNote}
+      />
     </WrapperProduct>
   );
 };

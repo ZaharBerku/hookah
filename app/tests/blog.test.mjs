@@ -571,6 +571,7 @@ const categorySetup = (options = {}) =>
         SectionText: () => React.createElement("section", { "data-text": "" })
       },
       "@/lib/productList": {
+        canonicalListPage: () => 1,
         getInitialProductList: async () => ({ products: [] })
       }
     }

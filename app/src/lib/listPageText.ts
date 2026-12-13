@@ -37,7 +37,10 @@ const appendWithinLimit = (text: string, suffix: string, limit: number) => {
 };
 
 // Page 1 and every filtered URL keep the base texts; only a clean page URL
-// that is its own canonical gets the page number.
+// that is its own canonical gets the page number and drops the category texts.
+export const isLaterListPage = (searchParams: ListSearchParams | undefined) =>
+  canonicalListPage(searchParams) > 1;
+
 export const listPageText = async (
   locale: "uk" | "ru",
   searchParams: ListSearchParams | undefined,

@@ -10,7 +10,11 @@ import { getTranslations } from "next-intl/server";
 
 import { categoryMetadataText } from "@/lib/categoryPrice";
 import { listingCityMenu } from "@/lib/landingCityLinks";
-import { listPageHeading, listPageText } from "@/lib/listPageText";
+import {
+  isLaterListPage,
+  listPageHeading,
+  listPageText
+} from "@/lib/listPageText";
 import { listingFilterMissing } from "@/lib/listingFilter";
 import { getListingRobots } from "@/lib/listingRobots";
 import {
@@ -74,10 +78,15 @@ export default async function BongType({
       type: params.type
     })
   ]);
+  const laterPage = isLaterListPage(searchParams);
 
   return (
     <>
-      <Head structuredData={faqPageJsonLd(t.raw("faq")) ?? undefined} />
+      <Head
+        structuredData={
+          laterPage ? undefined : faqPageJsonLd(t.raw("faq")) ?? undefined
+        }
+      />
       <Breadcrumb
         {...await getBreadcrumbProps(locale, [
           { slug: "bong" },
@@ -95,19 +104,23 @@ export default async function BongType({
         defaultPageFilter={encodeFilterPage(page)}
         filterMissing={filterMissing}
       />
-      <SectionText
-        sections={[...ownSections, ...(cityMenu?.sections ?? [])]}
-        locale={locale}
-      >
-        {cityMenu && (
-          <CityMenu summary={cityMenu.summary} links={cityMenu.links} />
-        )}
-      </SectionText>
-      <SectionFAQ
-        nameTranslations={`Bong.Types.${params.type}`}
-        title={typeFaqTitle(entry)}
-        params={params}
-      />
+      {laterPage ? null : (
+        <SectionText
+          sections={[...ownSections, ...(cityMenu?.sections ?? [])]}
+          locale={locale}
+        >
+          {cityMenu && (
+            <CityMenu summary={cityMenu.summary} links={cityMenu.links} />
+          )}
+        </SectionText>
+      )}
+      {laterPage ? null : (
+        <SectionFAQ
+          nameTranslations={`Bong.Types.${params.type}`}
+          title={typeFaqTitle(entry)}
+          params={params}
+        />
+      )}
     </>
   );
 }

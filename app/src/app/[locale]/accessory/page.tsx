@@ -7,7 +7,11 @@ import { getTranslations } from "next-intl/server";
 
 import { categoryMetadataText } from "@/lib/categoryPrice";
 import { getPopulatedCategoryTypes } from "@/lib/categoryTypes";
-import { listPageText } from "@/lib/listPageText";
+import {
+  isLaterListPage,
+  listPageHeading,
+  listPageText
+} from "@/lib/listPageText";
 import {
   type ListSearchParams,
   canonicalListPage,
@@ -58,7 +62,11 @@ export default async function Accessory({
       <ProductsPage
         initialList={initialList}
         loading={loading}
-        label={t("title")}
+        label={await listPageHeading(
+          getLocale(params),
+          searchParams,
+          t("title")
+        )}
         list={data.types.data}
         category={Category.ACCESSORY}
       />
@@ -66,7 +74,9 @@ export default async function Accessory({
         locale={getLocale(params)}
         category={Category.ACCESSORY}
       />
-      <SectionFAQ nameTranslations={"Accessory.Main"} params={params} />
+      {isLaterListPage(searchParams) ? null : (
+        <SectionFAQ nameTranslations={"Accessory.Main"} params={params} />
+      )}
     </>
   );
 }

@@ -8,7 +8,11 @@ import { getTranslations } from "next-intl/server";
 import { notFound } from "next/navigation";
 
 import { getBrandTexts } from "@/lib/brandTexts";
-import { listPageText } from "@/lib/listPageText";
+import {
+  isLaterListPage,
+  listPageHeading,
+  listPageText
+} from "@/lib/listPageText";
 import { getListingRobots } from "@/lib/listingRobots";
 import {
   type ListSearchParams,
@@ -90,7 +94,11 @@ export default async function Brand({
       <BrandPage
         initialList={initialList}
         loading={loading}
-        label={brandTexts.heading ?? brandName}
+        label={await listPageHeading(
+          locale,
+          searchParams,
+          brandTexts.heading ?? brandName
+        )}
         slugBrand={params.brand}
         category={Category.ACCESSORY}
         type={params.type}
@@ -103,7 +111,7 @@ export default async function Brand({
         current={params.brand}
         total={initialList?.pagination?.total}
       />
-      {brandTexts.hasFaq && (
+      {brandTexts.hasFaq && !isLaterListPage(searchParams) && (
         <SectionFAQ
           nameTranslations={`Accessory.Types.${params.type}.Brands.${params.brand}`}
           params={params}

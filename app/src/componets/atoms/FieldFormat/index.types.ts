@@ -14,7 +14,7 @@ export type FieldFormatProps = PatternFormatProps & {
   isError?: boolean;
   isRequred?: boolean;
   full?: boolean;
-  normalizeDigits?: (digits: string) => string;
+  normalizeDigits?: (digits: string, insertedAtStart: boolean) => string;
   sideElements?: {
     right?: ReactNode;
     left?: ReactNode;

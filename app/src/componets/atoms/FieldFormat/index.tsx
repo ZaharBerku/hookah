@@ -23,7 +23,13 @@ const FieldFormat: FC<FieldFormatProps> = ({
     changeMeta
   ) => {
     const digits = patternProps.removeFormatting!(value, changeMeta);
-    return normalizeDigits ? normalizeDigits(digits) : digits;
+    if (!normalizeDigits) return digits;
+    const firstSlot = props.format.indexOf(props.patternChar ?? "#");
+    const insertedAtStart =
+      !!changeMeta &&
+      changeMeta.to.end > changeMeta.to.start &&
+      changeMeta.to.start <= firstSlot;
+    return normalizeDigits(digits, insertedAtStart);
   };
   const { left, right } = sideElements;
   const baseId = useId();

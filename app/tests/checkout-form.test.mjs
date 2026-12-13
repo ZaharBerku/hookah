@@ -154,3 +154,8 @@ test("phone digits drop the trunk zero and the country code people type", () => 
     assert.equal(normalizeUaPhoneDigits(input), expected, input);
   }
 });
+
+test("phone digits keep a zero that an edit further in leaves at the front", () => {
+  assert.equal(normalizeUaPhoneDigits("00123456", false), "00123456");
+  assert.equal(normalizeUaPhoneDigits("6001234567", false), "600123456");
+});

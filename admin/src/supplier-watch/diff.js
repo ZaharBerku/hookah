@@ -1,5 +1,7 @@
 "use strict";
 
+const { DEFAULT_ROUNDING, rulePrice } = require("./price-rules");
+
 const RESTOCK_QUANTITY = 10;
 const DEFAULT_PRIORITY = 100;
 const LAST = Number.MAX_SAFE_INTEGER;
@@ -85,7 +87,21 @@ const WARNING_MESSAGES = {
   "broken-link": "a link of the product points to a supplier item or supplier that no longer exists, so the product is never zeroed; delete that link",
   "other-supplier-stale": "a linked item of another supplier has no fresh data, so the product is left unchanged where that item could decide",
   "price-missing": "the best-ranked supplier that has the product in stock shows no price, so the price is left unchanged",
+  "price-rule-invalid": "the price rule of the product gives no valid price (zero or below, or too large) for the supplier price, so the price is left unchanged",
 };
+
+const ruleSnapshot = (rule) => ({
+  documentId: rule.documentId ?? null,
+  target: rule.target ?? null,
+  targetDocumentId: rule.targetDocumentId ?? null,
+  targetName: rule.targetName ?? null,
+  kind: rule.kind,
+  markupPercent: rule.markupPercent ?? null,
+  markupAmount: rule.markupAmount ?? null,
+  fixedPrice: rule.fixedPrice ?? null,
+  rounding: rule.rounding ?? DEFAULT_ROUNDING,
+  valuesChangedAt: rule.valuesChangedAt ?? null,
+});
 
 const hasPrice = (entry) => positivePrice(entry.link.item?.price) !== null;
 
@@ -102,9 +118,9 @@ const priceSource = (ranked) => {
  * Price and stock changes of one product from all its links. Each link carries `fresh` (its data may be
  * used now) and `own` (it belongs to the supplier being run). Stock: 10 when any fresh link is in stock;
  * 0 only when every link is fresh and out. Price: see `priceSource`, held back while a better-ranked link
- * is stale.
+ * is stale, then passed through the product's `priceRule`; a fixed price ignores the suppliers.
  */
-const diffProduct = ({ documentId, rows }, links) => {
+const diffProduct = ({ documentId, rows, priceRule = null }, links) => {
   const product = summarizeRows(rows);
   const ranked = rankLinks(links).map((link) => ({ link, verdict: linkVerdict(link) }));
   const changes = [];
@@ -126,14 +142,31 @@ const diffProduct = ({ documentId, rows }, links) => {
 
   let priceHeldBy = [];
   const { entry: winner, missing } = priceSource(ranked);
-  if (missing) warn(missing, "price-missing", { option: null, supplierName: missing.link.supplier?.name ?? null });
-  if (winner) {
-    const to = positivePrice(winner.link.item.price);
-    const current = product.prices.find((price) => price === null || !samePrice(price, to));
+  const differing = (to) => product.prices.find((price) => price === null || !samePrice(price, to));
+  const rule = priceRule ? ruleSnapshot(priceRule) : null;
+  if (rule?.kind === "fixed") {
+    const to = rulePrice(rule, null);
+    const current = to === null ? undefined : differing(to);
     if (current !== undefined) {
-      priceHeldBy = ranked.slice(0, ranked.indexOf(winner)).filter((entry) => entry.verdict.state === "stale");
-      if (priceHeldBy.length === 0) {
-        changes.push({ ...base(winner), option: null, field: "price", from: current, to, reason: "price-changed", sources: [sourceOf(winner)] });
+      const supplierPrice = winner ? positivePrice(winner.link.item.price) : null;
+      const source = winner ?? main;
+      changes.push({ ...base(source), option: null, field: "price", from: current, to, reason: "price-rule", supplierPrice, priceRule: rule, sources: winner ? [sourceOf(winner)] : [] });
+    }
+  } else {
+    if (missing) warn(missing, "price-missing", { option: null, supplierName: missing.link.supplier?.name ?? null });
+    if (winner) {
+      const supplierPrice = positivePrice(winner.link.item.price);
+      const to = rule ? rulePrice(rule, supplierPrice) : supplierPrice;
+      const current = to === null ? undefined : differing(to);
+      if (to === null) warn(winner, "price-rule-invalid", { option: null, supplierPrice, priceRule: rule });
+      if (current !== undefined) {
+        priceHeldBy = ranked.slice(0, ranked.indexOf(winner)).filter((entry) => entry.verdict.state === "stale");
+        if (priceHeldBy.length === 0) {
+          const ruled = rule
+            ? { reason: "price-rule", supplierPrice, priceRule: rule, sourceChangedAt: winner.link.item.lastChangeAt ?? null }
+            : { reason: "price-changed" };
+          changes.push({ ...base(winner), option: null, field: "price", from: current, to, ...ruled, sources: [sourceOf(winner)] });
+        }
       }
     }
   }

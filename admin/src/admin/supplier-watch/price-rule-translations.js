@@ -1,0 +1,73 @@
+const PREFIX = "supplier-watch.price-rule";
+
+const en = {
+  [`${PREFIX}.title`]: "Price",
+  [`${PREFIX}.kind`]: "Price rule",
+  [`${PREFIX}.kind.none`]: "No own rule",
+  [`${PREFIX}.kind.markup`]: "Markup on the supplier price",
+  [`${PREFIX}.kind.fixed`]: "Fixed price",
+  [`${PREFIX}.markupPercent`]: "Markup, %",
+  [`${PREFIX}.markupAmount`]: "Extra, UAH",
+  [`${PREFIX}.fixedPrice`]: "Price, UAH",
+  [`${PREFIX}.rounding`]: "Rounding",
+  [`${PREFIX}.rounding.whole`]: "To whole hryvnias",
+  [`${PREFIX}.rounding.up5`]: "Up to 5 UAH",
+  [`${PREFIX}.rounding.up10`]: "Up to 10 UAH",
+  [`${PREFIX}.rounding.none`]: "Keep kopecks",
+  [`${PREFIX}.save`]: "Save the rule",
+  [`${PREFIX}.own`]: "Own rule: {rule}",
+  [`${PREFIX}.inherited.brand`]: "The rule of brand «{name}» applies: {rule}",
+  [`${PREFIX}.inherited.type`]: "The rule of type «{name}» applies: {rule}",
+  [`${PREFIX}.supplier`]: "The supplier sets the price.",
+  [`${PREFIX}.describe.fixed`]: "fixed {price} UAH",
+  [`${PREFIX}.describe.markup`]: "supplier price {parts}",
+  [`${PREFIX}.hint`]: "Stock still follows the supplier. The next supplier run applies the price; a product marked as our own stock ignores every rule.",
+  [`${PREFIX}.denied`]: "Only someone who can edit supplier items and this product in every locale can change the rule.",
+  [`${PREFIX}.loading`]: "Loading…",
+  [`${PREFIX}.saved`]: "The price rule is saved; the next supplier run applies it",
+  [`${PREFIX}.cleared`]: "The product has no own price rule now",
+  [`${PREFIX}.error.load`]: "Could not read the price rule.",
+  [`${PREFIX}.error.FORBIDDEN`]: "You may not change the price rule of this product.",
+  [`${PREFIX}.error.NOT_FOUND`]: "The product no longer exists. Reload the page.",
+  [`${PREFIX}.error.INVALID`]: "The server refused the rule: {message}",
+  [`${PREFIX}.error.save`]: "The rule was not saved. Try again.",
+};
+
+const uk = {
+  [`${PREFIX}.title`]: "Ціна",
+  [`${PREFIX}.kind`]: "Правило ціни",
+  [`${PREFIX}.kind.none`]: "Без власного правила",
+  [`${PREFIX}.kind.markup`]: "Націнка на ціну постачальника",
+  [`${PREFIX}.kind.fixed`]: "Фіксована ціна",
+  [`${PREFIX}.markupPercent`]: "Націнка, %",
+  [`${PREFIX}.markupAmount`]: "Надбавка, грн",
+  [`${PREFIX}.fixedPrice`]: "Ціна, грн",
+  [`${PREFIX}.rounding`]: "Округлення",
+  [`${PREFIX}.rounding.whole`]: "До цілої гривні",
+  [`${PREFIX}.rounding.up5`]: "Вгору до 5 грн",
+  [`${PREFIX}.rounding.up10`]: "Вгору до 10 грн",
+  [`${PREFIX}.rounding.none`]: "З копійками",
+  [`${PREFIX}.save`]: "Зберегти правило",
+  [`${PREFIX}.own`]: "Власне правило: {rule}",
+  [`${PREFIX}.inherited.brand`]: "Діє правило бренду «{name}»: {rule}",
+  [`${PREFIX}.inherited.type`]: "Діє правило типу «{name}»: {rule}",
+  [`${PREFIX}.supplier`]: "Ціну ставить постачальник.",
+  [`${PREFIX}.describe.fixed`]: "фіксовано {price} грн",
+  [`${PREFIX}.describe.markup`]: "ціна постачальника {parts}",
+  [`${PREFIX}.hint`]: "Наявність і далі веде постачальник. Ціну застосує наступний обхід постачальника; товар із позначкою «Наш склад» ігнорує будь-які правила.",
+  [`${PREFIX}.denied`]: "Змінити правило може лише той, хто може редагувати товари постачальників і цей товар у всіх мовах.",
+  [`${PREFIX}.loading`]: "Завантаження…",
+  [`${PREFIX}.saved`]: "Правило ціни збережено, його застосує наступний обхід постачальника",
+  [`${PREFIX}.cleared`]: "У товару більше немає власного правила ціни",
+  [`${PREFIX}.error.load`]: "Не вдалося прочитати правило ціни.",
+  [`${PREFIX}.error.FORBIDDEN`]: "Ви не можете змінити правило ціни цього товару.",
+  [`${PREFIX}.error.NOT_FOUND`]: "Товару вже немає. Оновіть сторінку.",
+  [`${PREFIX}.error.INVALID`]: "Сервер не прийняв правило: {message}",
+  [`${PREFIX}.error.save`]: "Правило не збережено. Спробуйте ще раз.",
+};
+
+export const translations = { en, uk };
+
+export const message = (id) => ({ id: `${PREFIX}.${id}`, defaultMessage: en[`${PREFIX}.${id}`] });
+
+export const errorMessage = (code) => message(en[`${PREFIX}.error.${code}`] ? `error.${code}` : "error.save");

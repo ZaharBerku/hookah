@@ -2,6 +2,7 @@
 
 const { adapterHasOptions } = require("./adapters");
 const { PRODUCT_UID, SUPPLIER_LINK_UID, SUPPLIER_OWN_STOCK_UID } = require("./content-types");
+const { loadPriceRules } = require("./price-rule-store");
 
 const ID_CHUNK = 500;
 const PRODUCT_FIELDS = ["id", "documentId", "locale", "publishedAt", "price", "numberOf"];
@@ -20,6 +21,7 @@ const ITEM_FIELDS = [
   "lastSeenAt",
   "lastPageAt",
   "lastPageError",
+  "lastChange",
 ];
 const SUPPLIER_FIELDS = [
   "id",
@@ -63,6 +65,7 @@ const itemFields = (row) => ({
   lastSeenAt: row.lastSeenAt ?? null,
   lastPageAt: row.lastPageAt ?? null,
   lastPageError: row.lastPageError ?? null,
+  lastChangeAt: row.lastChange?.at ?? null,
 });
 
 const supplierFields = (row) => ({
@@ -171,16 +174,23 @@ const ownStockProducts = async (strapi, productDocumentIds) => {
 };
 
 /**
- * One entry per existing product: its rows (every locale, draft and published), all its links and whether
- * it is our own stock, in the order the products were created. A link left behind by a deleted product is
- * skipped.
+ * One entry per existing product: its rows (every locale, draft and published), all its links, whether
+ * it is our own stock and its winning price rule (null for none or for our own stock), in the order the
+ * products were created. A link left behind by a deleted product is skipped.
  */
 const loadProductEntries = async (strapi, documentIds) => {
   const documents = await loadDocumentRows(strapi, documentIds);
   const links = await loadLinks(strapi, [...documents.keys()]);
   const ownStock = await ownStockProducts(strapi, [...documents.keys()]);
+  const rules = await loadPriceRules(strapi, [...documents.keys()].filter((documentId) => !ownStock.has(documentId)));
   return [...documents.entries()]
-    .map(([documentId, rows]) => ({ documentId, rows, links: links.get(documentId) ?? [], ownStock: ownStock.has(documentId) }))
+    .map(([documentId, rows]) => ({
+      documentId,
+      rows,
+      links: links.get(documentId) ?? [],
+      ownStock: ownStock.has(documentId),
+      priceRule: rules.get(documentId) ?? null,
+    }))
     .sort((a, b) => a.rows[0].id - b.rows[0].id);
 };
 

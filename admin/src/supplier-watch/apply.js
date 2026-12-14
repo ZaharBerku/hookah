@@ -2,8 +2,9 @@
 
 const { diffProduct } = require("./diff");
 const { PRODUCT_UID } = require("./content-types");
-const { classifyLink } = require("./freshness");
+const { classifyLink, toTime } = require("./freshness");
 const { loadProductEntries, ownStockProducts } = require("./links");
+const { loadPriceRules, ruleFingerprint } = require("./price-rule-store");
 const { applyStock, isBusyError, lockDocumentRows } = require("../api/product/utils/stock");
 
 const DEFAULT_MAX_CHANGE_SHARE = 0.3;
@@ -66,6 +67,7 @@ const planChanges = ({ workList, watchDocumentIds }) => {
   const heldBack = new Map();
   const unused = new Map();
   const snapshots = new Map();
+  const rules = new Map();
   for (const entry of workList.products) {
     const planned = planEntry(entry, workList.context, watchDocumentIds);
     noteUnused(unused, entry.documentId, planned.unused);
@@ -76,16 +78,17 @@ const planChanges = ({ workList, watchDocumentIds }) => {
     warnings.push(...planned.warnings);
     changes.push(...planned.changes);
     snapshots.set(entry.documentId, entry.rows);
+    rules.set(entry.documentId, ruleFingerprint(entry.priceRule));
   }
   const unusedSuppliers = [...unused.values()].map(({ products, ...supplier }) => ({ ...supplier, products: products.size }));
-  return { changes, warnings, heldBack: [...heldBack.values()], unusedSuppliers, snapshots, context: workList.context, watchDocumentIds };
+  return { changes, warnings, heldBack: [...heldBack.values()], unusedSuppliers, snapshots, rules, context: workList.context, watchDocumentIds };
 };
 
-const safetyBlock = ({ crawl, changedProducts, linkedProducts, maxChangeShare, minChangeFloor = DEFAULT_MIN_CHANGE_FLOOR }) => {
+const safetyBlock = ({ crawl, changedProducts, linkedProducts, maxChangeShare, minChangeFloor = DEFAULT_MIN_CHANGE_FLOOR, valveExemptProducts = 0 }) => {
   const watches = crawl.watches.length;
   const failedWatches = crawl.watches.filter((watch) => watch.status === "failed").length;
   const allowed = allowedChanges({ linkedProducts, maxChangeShare, minChangeFloor });
-  const details = { failedWatches, watches, changedProducts, linkedProducts, maxChangeShare, minChangeFloor, allowedChanges: allowed };
+  const details = { failedWatches, watches, changedProducts, linkedProducts, maxChangeShare, minChangeFloor, allowedChanges: allowed, valveExemptProducts };
   if (watches > 0 && failedWatches * 2 > watches) {
     return { code: "too-many-failed-watches", message: `${failedWatches} of ${watches} watches failed`, ...details };
   }
@@ -111,8 +114,9 @@ const unchangedSince = (expected, locked, prices) => {
   return true;
 };
 
-// Locks every row of the document like the order code does, and writes only if no row moved since `expected`.
-const applyProductChanges = async (strapi, { documentId, expected, changes }) => {
+// Locks every row of the document like the order code does, and writes only if no row moved and the price
+// rule did not change since `expected` and `expectedRule` were read.
+const applyProductChanges = async (strapi, { documentId, expected, expectedRule, changes }) => {
   try {
     return await strapi.db.transaction(async ({ trx }) => {
       if (strapi.db.dialect.client === "postgres") {
@@ -124,6 +128,9 @@ const applyProductChanges = async (strapi, { documentId, expected, changes }) =>
       const rows = await strapi.db.query(PRODUCT_UID).findMany({ select: ["id", "price"], where: { documentId } });
       const prices = new Map(rows.map((row) => [row.id, row.price]));
       if (!unchangedSince(expected, locked, prices)) return { status: "skipped", code: "product-changed" };
+      if (expectedRule !== undefined && ruleFingerprint((await loadPriceRules(strapi, [documentId])).get(documentId)) !== expectedRule) {
+        return { status: "skipped", code: "product-changed" };
+      }
       for (const change of changes) {
         if (change.field === "price") {
           await strapi.db.query(PRODUCT_UID).updateMany({ where: { documentId }, data: { price: change.to } });
@@ -151,7 +158,7 @@ const groupByProduct = (changes) => {
 
 const SKIP_MESSAGES = {
   "product-missing": "the product no longer exists",
-  "product-changed": "the product price or stock changed while the supplier was read; it is checked again next run",
+  "product-changed": "the product price, stock or price rule changed while the supplier was read; it is checked again next run",
   "product-busy": "the product was locked by an order or another save; it is checked again next run",
 };
 
@@ -184,7 +191,7 @@ const freshPlan = async (strapi, documentId, plan) => {
   if (entry.ownStock) return { rows: entry.rows, changes: [], warnings: [] };
   const planned = planEntry(entry, plan.context, plan.watchDocumentIds);
   if (!planned.links.some((link) => link.own)) return null;
-  return { rows: entry.rows, changes: planned.changes, warnings: planned.warnings };
+  return { rows: entry.rows, rule: ruleFingerprint(entry.priceRule), changes: planned.changes, warnings: planned.warnings };
 };
 
 const replaceChanges = (changes, documentId, fresh) => {
@@ -201,7 +208,12 @@ const applyChanges = async (strapi, plan, warnings = []) => {
   const canRetry = Boolean(plan.context);
   const retry = [];
   for (const [documentId, productChanges] of groupByProduct(changes)) {
-    const outcome = await applyProductChanges(strapi, { documentId, expected: snapshots.get(documentId) ?? [], changes: productChanges });
+    const outcome = await applyProductChanges(strapi, {
+      documentId,
+      expected: snapshots.get(documentId) ?? [],
+      expectedRule: plan.rules?.has(documentId) ? plan.rules.get(documentId) : undefined,
+      changes: productChanges,
+    });
     if (outcome.code === "own-stock") {
       replaceChanges(changes, documentId, []);
       continue;
@@ -225,7 +237,7 @@ const applyChanges = async (strapi, plan, warnings = []) => {
     const known = new Set((plan.warnings ?? []).map((warning) => `${warning.productDocumentId}:${warning.code}`));
     warnings.push(...fresh.warnings.filter((warning) => !known.has(`${warning.productDocumentId}:${warning.code}`)));
     if (fresh.changes.length === 0) continue;
-    const outcome = await applyProductChanges(strapi, { documentId, expected: fresh.rows, changes: fresh.changes });
+    const outcome = await applyProductChanges(strapi, { documentId, expected: fresh.rows, expectedRule: fresh.rule, changes: fresh.changes });
     if (outcome.code === "own-stock") {
       replaceChanges(changes, documentId, []);
       continue;
@@ -235,6 +247,22 @@ const applyChanges = async (strapi, plan, warnings = []) => {
   }
   const written = new Set(changes.filter((change) => change.status === "applied").map((change) => change.productDocumentId)).size;
   return { written, warnings };
+};
+
+// Products whose only changes are rule price changes without new supplier data; README «Price rules».
+const valveExemptProducts = (changes, { supplier }) => {
+  const since = supplier?.lastFullRunStatus === "ok" ? toTime(supplier.lastFullRunAt) : null;
+  const exempt = (change) => {
+    if (change.field !== "price" || change.reason !== "price-rule" || !change.priceRule) return false;
+    if (change.priceRule.kind === "fixed") return true;
+    if (since === null || change.sources?.[0]?.supplierDocumentId !== supplier.documentId) return false;
+    const ruleChangedAt = toTime(change.priceRule.valuesChangedAt);
+    const sourceChangedAt = toTime(change.sourceChangedAt);
+    return ruleChangedAt !== null && ruleChangedAt > since && sourceChangedAt !== null && sourceChangedAt <= since;
+  };
+  const products = new Set();
+  for (const [documentId, productChanges] of groupByProduct(changes)) if (productChanges.every(exempt)) products.add(documentId);
+  return products;
 };
 
 module.exports = {
@@ -247,4 +275,5 @@ module.exports = {
   minChangeFloorOf,
   planChanges,
   safetyBlock,
+  valveExemptProducts,
 };

@@ -3,7 +3,7 @@
 const { SUPPLIER_UID } = require("./content-types");
 const { crawlSupplier, withSupplierLock } = require("./crawl");
 const { loadSupplierWorkList } = require("./work-list");
-const { applyChanges, maxChangeShareOf, minChangeFloorOf, planChanges, safetyBlock } = require("./apply");
+const { applyChanges, maxChangeShareOf, minChangeFloorOf, planChanges, safetyBlock, valveExemptProducts } = require("./apply");
 const { productNames } = require("./links");
 const { clearLinkProblems, pendingLinkProblems } = require("./migrate-links");
 const { refreshStorefrontCoalesced } = require("../storefront/refresh");
@@ -27,8 +27,10 @@ const supplierSummary = (supplier, documentId) => ({
 const emptyApply = (maxChangeShare = null, minChangeFloor = null) => ({
   linkedProducts: 0,
   ownStockProducts: 0,
+  ruleProducts: 0,
   multiSupplierProducts: 0,
   changedProducts: 0,
+  valveExemptProducts: 0,
   maxChangeShare,
   minChangeFloor,
   blocked: null,
@@ -76,6 +78,7 @@ const describeChange = (change, names) => {
     from: change.from,
     to: change.to,
     reason: change.reason,
+    ...(change.priceRule ? { supplierPrice: change.supplierPrice ?? null, priceRule: change.priceRule } : {}),
     option: change.option ?? null,
     linkCount: change.linkCount ?? 1,
     sources: change.sources ?? [],
@@ -101,13 +104,16 @@ const evaluate = async ({ strapi, supplier, mode, crawl, refresh, now }) => {
   apply.excluded = workList.excluded;
   apply.linkedProducts = workList.linkedProducts;
   apply.ownStockProducts = workList.ownStockProducts;
+  apply.ruleProducts = workList.products.filter((entry) => entry.priceRule).length;
   apply.multiSupplierProducts = workList.products.filter(
     (entry) => new Set(entry.links.map((link) => link.supplier?.documentId ?? null)).size > 1
   ).length;
   apply.changedProducts = new Set(plan.changes.map((change) => change.productDocumentId)).size;
+  apply.valveExemptProducts = valveExemptProducts(plan.changes, { supplier }).size;
   apply.blocked = safetyBlock({
     crawl,
-    changedProducts: apply.changedProducts,
+    changedProducts: apply.changedProducts - apply.valveExemptProducts,
+    valveExemptProducts: apply.valveExemptProducts,
     linkedProducts: apply.linkedProducts,
     maxChangeShare: apply.maxChangeShare,
     minChangeFloor: apply.minChangeFloor,
@@ -157,10 +163,13 @@ const compactSummary = (result) => ({
   })),
   linkedProducts: result.apply.linkedProducts,
   ownStockProducts: result.apply.ownStockProducts ?? 0,
+  ruleProducts: result.apply.ruleProducts ?? 0,
   multiSupplierProducts: result.apply.multiSupplierProducts ?? 0,
   changedProducts: result.apply.changedProducts,
   written: result.apply.written,
   priceChanges: result.apply.changes.filter((change) => change.field === "price").length,
+  rulePriceChanges: result.apply.changes.filter((change) => change.field === "price" && change.reason === "price-rule").length,
+  valveExemptProducts: result.apply.valveExemptProducts ?? 0,
   stockChanges: result.apply.changes.filter((change) => change.field === "numberOf").length,
   skippedChanges: result.apply.changes.filter((change) => change.status === "skipped").length,
   notAppliedChanges: result.apply.changes.filter((change) => change.status === "not-applied").length,

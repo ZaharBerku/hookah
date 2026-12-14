@@ -3,11 +3,16 @@ import { UsagePanel, installOwnerReview } from "./compatibility/UsagePanel";
 import { ArrowClockwise } from "@strapi/icons";
 import { StorefrontPanel } from "./storefront/StorefrontPanel";
 import { OwnStockPanel } from "./supplier-watch/OwnStockPanel";
+import { PriceRulePanel } from "./supplier-watch/PriceRulePanel";
 import { message, translations as storefrontTranslations } from "./storefront/translations";
 import { translations as ownStockTranslations } from "./supplier-watch/translations";
+import { translations as priceRuleTranslations } from "./supplier-watch/price-rule-translations";
 
 const translations = Object.fromEntries(
-  Object.entries(storefrontTranslations).map(([locale, messages]) => [locale, { ...messages, ...ownStockTranslations[locale] }])
+  Object.entries(storefrontTranslations).map(([locale, messages]) => [
+    locale,
+    { ...messages, ...ownStockTranslations[locale], ...priceRuleTranslations[locale] },
+  ])
 );
 
 export default {
@@ -40,6 +45,6 @@ export default {
   bootstrap(app) {
     installVersionedActions(app);
     installOwnerReview(app);
-    app.getPlugin("content-manager").apis.addEditViewSidePanel([StorefrontPanel, OwnStockPanel, UsagePanel]);
+    app.getPlugin("content-manager").apis.addEditViewSidePanel([StorefrontPanel, OwnStockPanel, PriceRulePanel, UsagePanel]);
   },
 };

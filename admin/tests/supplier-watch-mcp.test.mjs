@@ -11,8 +11,10 @@ const {
   SUPPLIER_ITEM_UID,
   SUPPLIER_LINK_UID,
   SUPPLIER_OWN_STOCK_UID,
+  SUPPLIER_PRICE_RULE_UID,
   SUPPLIER_UID,
   SUPPLIER_WATCH_UIDS,
+  BRAND_UID,
 } = require("../src/supplier-watch/content-types.js");
 const { MCP_LIST_CAP, capLists } = require("../src/supplier-watch/mcp-tools.js");
 
@@ -55,6 +57,7 @@ describe("supplier watch MCP tools", { skip: SKIP_REASON }, () => {
   let ukOnlyToken;
   let linkOnlyToken;
   let ownStockOnlyToken;
+  let priceRuleOnlyToken;
 
   const mcp = async (method, params, token) => {
     const response = await fetch(`${app.url}/mcp`, {
@@ -123,6 +126,7 @@ describe("supplier watch MCP tools", { skip: SKIP_REASON }, () => {
     productOnlyToken = await tokenFor([PRODUCT_UID], owner);
     linkOnlyToken = await tokenFor([SUPPLIER_LINK_UID, SUPPLIER_ITEM_UID], owner);
     ownStockOnlyToken = await tokenFor([SUPPLIER_OWN_STOCK_UID, SUPPLIER_ITEM_UID], owner);
+    priceRuleOnlyToken = await tokenFor([SUPPLIER_PRICE_RULE_UID, SUPPLIER_ITEM_UID], owner);
     ukOnlyToken = await tokenFor([...SUPPLIER_WATCH_UIDS, PRODUCT_UID], owner, (permission) =>
       permission.subject === PRODUCT_UID && permission.action.endsWith(".update")
         ? { ...permission, properties: { ...permission.properties, locales: ["uk"] } }
@@ -158,6 +162,8 @@ describe("supplier watch MCP tools", { skip: SKIP_REASON }, () => {
     assert.ok(names.includes("supplier_watch_link"));
     assert.ok(names.includes("supplier_watch_unlink"));
     assert.ok(names.includes("supplier_watch_own_stock"));
+    assert.ok(names.includes("supplier_watch_price_rule"));
+    assert.ok(names.includes("supplier_watch_price_rules"));
 
     await initialize(productOnlyToken);
     const productNames = (await mcp("tools/list", {}, productOnlyToken)).body.result.tools.map((tool) => tool.name);
@@ -480,5 +486,92 @@ describe("supplier watch MCP tools", { skip: SKIP_REASON }, () => {
     const refused = await editor("PUT", `/supplier-watch/own-stock/${product.documentId}`, { ownStock: false });
     assert.deepEqual([refused.status, refused.body.error.code], [403, "FORBIDDEN"]);
     assert.equal(await isOwnStock(product), true);
+  });
+
+  const ruleOf = (target, documentId) => strapi.db.query(SUPPLIER_PRICE_RULE_UID).findOne({ where: { target, targetDocumentId: documentId } });
+
+  test("setting a price rule needs the rights of the own stock mark, a brand rule the update permission on products", async () => {
+    const both = await fixtures.createProduct({ name: "Rule both", ruName: "Правило" });
+    const brand = await strapi.documents(BRAND_UID).create({ data: { name: `Mcp rule brand ${randomUUID().slice(0, 6)}`, slug: `mcp-rule-${randomUUID().slice(0, 8)}` } });
+    const rule = { kind: "markup", markupPercent: 10, rounding: "up5" };
+
+    const withoutItemRight = await callTool("supplier_watch_price_rule", { documentId: both.documentId, rule }, productOnlyToken);
+    assert.equal(withoutItemRight.isError, true);
+    assert.match(withoutItemRight.content[0].text, /Nothing was changed: this needs the update permission on supplier items/);
+    const oneLocale = await callTool("supplier_watch_price_rule", { documentId: both.documentId, rule }, ukOnlyToken);
+    assert.equal(oneLocale.isError, true);
+    assert.match(oneLocale.content[0].text, /cannot update product .* in every locale/);
+    const withoutProducts = await callTool("supplier_watch_price_rule", { documentId: both.documentId, rule }, priceRuleOnlyToken);
+    assert.ok(withoutProducts.isError === true || /disabled/.test(withoutProducts.message ?? ""), JSON.stringify(withoutProducts));
+    assert.equal(await ruleOf("product", both.documentId), null);
+
+    const set = await callTool("supplier_watch_price_rule", { documentId: both.documentId, rule, note: "Наша ціна" });
+    assert.equal(set.isError, undefined, JSON.stringify(set));
+    assert.deepEqual(
+      [set.structuredContent.changed, set.structuredContent.targetName, set.structuredContent.rule.markupPercent, set.structuredContent.rule.rounding, set.structuredContent.note],
+      [true, "Rule both", 10, "up5", "Наша ціна"]
+    );
+    assert.match(set.content[0].text, /now has the price rule: supplier price \+ 10%, rounded up to 5 UAH\. Nothing is written now/);
+
+    const brandRule = await callTool("supplier_watch_price_rule", { target: "brand", documentId: brand.documentId, rule: { kind: "fixed", fixedPrice: 450 } });
+    assert.equal(brandRule.isError, undefined, JSON.stringify(brandRule));
+    const direct = await callTool("create_supplier-price-rule", { data: { target: "type", targetDocumentId: "missing", kind: "fixed", fixedPrice: 1 } }, priceRuleOnlyToken);
+    assert.equal(direct.isError, true, JSON.stringify(direct));
+    assert.match(JSON.stringify(direct), /needs the update permission on products/);
+    const directProduct = await callTool("create_supplier-price-rule", { data: { target: "product", targetDocumentId: both.documentId, kind: "fixed", fixedPrice: 1 } }, ukOnlyToken);
+    assert.equal(directProduct.isError, true, JSON.stringify(directProduct));
+    assert.match(JSON.stringify(directProduct), /needs the update permission on that product in every locale/);
+
+    const listed = await callTool("supplier_watch_price_rules", { target: "brand", product: both.documentId }, priceRuleOnlyToken);
+    assert.equal(listed.isError, undefined, JSON.stringify(listed));
+    assert.ok(listed.structuredContent.rules.some((entry) => entry.targetDocumentId === brand.documentId && entry.fixedPrice === 450));
+    assert.ok(listed.structuredContent.rules.every((entry) => entry.target === "brand"));
+    assert.equal(listed.structuredContent.product.effective.target, "product");
+    assert.match(listed.content[0].text, /is priced by: product rule, supplier price \+ 10%/);
+
+    const cleared = await callTool("supplier_watch_price_rule", { documentId: both.documentId, rule: null });
+    assert.deepEqual([cleared.structuredContent.changed, cleared.structuredContent.rule], [true, null]);
+    assert.match(cleared.content[0].text, /no longer has price rule\. Without a rule the watch sets the supplier price/);
+    const refused = await callTool("supplier_watch_price_rule", { documentId: both.documentId, rule: { kind: "fixed" } });
+    assert.equal(refused.isError, true);
+    assert.match(refused.content[0].text, /fixedPrice must be a positive number/);
+    assert.equal((await callTool("supplier_watch_price_rule", { documentId: "missing", rule: null })).isError, true);
+  });
+
+  test("the product edit screen reads and sets the price rule for admins with the rights", async () => {
+    const product = await fixtures.createProduct({ name: "Rule panel", ruName: "Панель правила" });
+    const owner = await adminClient(strapi, app.url);
+
+    const read = await owner("GET", `/supplier-watch/price-rule/${product.documentId}`);
+    assert.equal(read.status, 200, JSON.stringify(read.body));
+    assert.deepEqual(read.body.data, { rule: null, note: null, inherited: null, canChange: true });
+    const set = await owner("PUT", `/supplier-watch/price-rule/${product.documentId}`, { rule: { kind: "fixed", fixedPrice: "450" }, note: "Порошок" });
+    assert.equal(set.status, 200, JSON.stringify(set.body));
+    assert.deepEqual(set.body.data, {
+      rule: { target: "product", targetDocumentId: product.documentId, targetName: "Rule panel", kind: "fixed", markupPercent: null, markupAmount: null, fixedPrice: 450, rounding: "whole" },
+      note: "Порошок",
+      inherited: null,
+      changed: true,
+      canChange: true,
+    });
+    const invalid = await owner("PUT", `/supplier-watch/price-rule/${product.documentId}`, { rule: { kind: "markup" } });
+    assert.deepEqual([invalid.status, invalid.body.error.code], [400, "INVALID"]);
+    const missing = await owner("GET", "/supplier-watch/price-rule/missing");
+    assert.deepEqual([missing.status, missing.body.error.code], [404, "NOT_FOUND"]);
+
+    const role = await strapi.service("admin::role").create({ name: `Products only rules ${randomUUID()}`, description: "" });
+    await strapi.service("admin::role").assignPermissions(
+      role.id,
+      ["read", "update"].map((action) => ({ action: `plugin::content-manager.explorer.${action}`, subject: PRODUCT_UID, properties: { locales: ["uk", "ru"] }, conditions: [] }))
+    );
+    const editor = await adminClient(strapi, app.url, { role: role.id });
+    const seen = await editor("GET", `/supplier-watch/price-rule/${product.documentId}`);
+    assert.equal(seen.status, 200, JSON.stringify(seen.body));
+    assert.deepEqual([seen.body.data.rule.fixedPrice, seen.body.data.canChange], [450, false]);
+    const refused = await editor("PUT", `/supplier-watch/price-rule/${product.documentId}`, { rule: null });
+    assert.deepEqual([refused.status, refused.body.error.code], [403, "FORBIDDEN"]);
+    assert.notEqual(await ruleOf("product", product.documentId), null);
+    const cleared = await owner("PUT", `/supplier-watch/price-rule/${product.documentId}`, { rule: null });
+    assert.deepEqual([cleared.status, cleared.body.data.rule, cleared.body.data.changed], [200, null, true]);
   });
 });

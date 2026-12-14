@@ -14,7 +14,8 @@ const REASON_TEXT = {
     const share = `${Math.round((blocked.maxChangeShare ?? 0) * 100)}%`;
     const limit = blocked.allowedChanges ?? null;
     const rule = limit === null ? share : `${limit} (${share}, але не менше ${blocked.minChangeFloor})`;
-    return `змінилось би ${blocked.changedProducts} з ${blocked.linkedProducts} прив'язаних товарів, ліміт ${rule}`;
+    const exempt = Number(blocked.valveExemptProducts) > 0 ? `; ще ${blocked.valveExemptProducts} змінюються лише через нові правила ціни, їх не враховано` : "";
+    return `змінилось би ${blocked.changedProducts} з ${blocked.linkedProducts} прив'язаних товарів, ліміт ${rule}${exempt}`;
   },
   "too-many-failed-watches": (reason, result) => {
     const blocked = result.apply?.blocked ?? {};
@@ -141,14 +142,33 @@ const sourceText = (change) => {
   return `, за даними ${supplierName(sources[0])}`;
 };
 
+const signed = (value) => (Number(value) < 0 ? `-${amount(Math.abs(Number(value)))}` : `+${amount(value)}`);
+
+const ROUNDING_TEXT = { none: "з копійками", up5: "вгору до 5 грн", up10: "вгору до 10 грн" };
+
+const ruleText = (rule, supplierPrice) => {
+  if (rule.kind === "fixed") return "фіксована ціна";
+  const parts = [supplierPrice ? `постачальник ${amount(supplierPrice)} грн` : null];
+  if (rule.markupPercent !== null && rule.markupPercent !== undefined) parts.push(`${signed(rule.markupPercent)}%`);
+  if (rule.markupAmount !== null && rule.markupAmount !== undefined) parts.push(`${signed(rule.markupAmount)} грн`);
+  if (ROUNDING_TEXT[rule.rounding]) parts.push(ROUNDING_TEXT[rule.rounding]);
+  return parts.filter(Boolean).join(", ");
+};
+
 const changeText = (change) => {
   const name = withOption(change.productName ?? change.itemName, change.option);
+  if (change.field === "price" && change.priceRule) {
+    return `${name}: ${amount(change.from)} → ${amount(change.to)} грн (${ruleText(change.priceRule, change.supplierPrice)})${sourceText(change)}`;
+  }
   if (change.field === "price") return `${name}: ${amount(change.from)} → ${amount(change.to)} грн${sourceText(change)}`;
   const why = STOCK_REASON_TEXT[change.reason] ?? change.reason;
   return `${name}: ${amount(change.from)} → ${amount(change.to)} шт., ${why}${sourceText(change)}`;
 };
 
-const changeLines = (changes, field) => changes.filter((change) => change.field === field).map((change) => `• ${changeText(change)}`);
+const changeLines = (changes, field, filter = () => true) =>
+  changes.filter((change) => change.field === field && filter(change)).map((change) => `• ${changeText(change)}`);
+
+const isRuleChange = (change) => change.reason === "price-rule";
 
 const unwrittenLines = (changes) =>
   changes.map((change) => {
@@ -194,6 +214,8 @@ const WARNING_TEXT = {
     "одна з прив'язок товару вказує на товар постачальника чи постачальника, якого вже немає в базі, тож наявність не обнулюється; видаліть цю прив'язку (Supplier link в адмінці)",
   "price-missing": (warning) =>
     `${warning.supplierName ? `у ${warning.supplierName} ` : ""}товар є в наявності, але без ціни, тож ціну не змінено`,
+  "price-rule-invalid": (warning) =>
+    `правило ціни (${warning.priceRule ? ruleText(warning.priceRule, warning.supplierPrice) : "?"}) дає ціну не більшу за нуль або завелику, тож ціну не змінено; виправте правило`,
   "other-supplier-stale": (warning) => {
     const what = [warning.held?.stock ? "наявність" : null, warning.held?.price ? "ціну" : null].filter(Boolean).join(" і ");
     const who = (warning.staleSources ?? [])
@@ -280,6 +302,11 @@ const ownStockLines = (result) => {
   return count > 0 ? [`${count} товарів на нашому складі — не перевіряються`] : [];
 };
 
+const ruleLines = (result) => {
+  const count = Number(result.apply?.ruleProducts) || 0;
+  return count > 0 ? [`${count} товарів з власним правилом ціни`] : [];
+};
+
 const isQuiet = (result, sections) =>
   result.status === "ok" && result.crawl?.missesCounted !== false && sections.every((lines) => lines.length === 0);
 
@@ -288,7 +315,8 @@ const formatRunReport = (result) => {
   const changes = result.apply?.changes ?? [];
   const wouldChange = result.mode !== "apply" || result.status === "blocked";
   const shown = wouldChange ? changes : changes.filter((change) => change.status === "applied");
-  const prices = changeLines(shown, "price");
+  const prices = changeLines(shown, "price", (change) => !isRuleChange(change));
+  const rulePrices = changeLines(shown, "price", isRuleChange);
   const stocks = changeLines(shown, "numberOf");
   const unwritten = wouldChange ? [] : unwrittenLines(changes.filter((change) => change.status !== "applied"));
   const fresh = collect(result, "newItems").map((item) => itemLine(item, { price: true }));
@@ -298,17 +326,19 @@ const formatRunReport = (result) => {
   const errors = errorLines(result);
   const migration = migrationLines(result);
 
-  if (isQuiet(result, [prices, stocks, unwritten, fresh, gone, returned, warnings, errors, migration])) {
+  if (isQuiet(result, [prices, rulePrices, stocks, unwritten, fresh, gone, returned, warnings, errors, migration])) {
     const listed = watchesOf(result).reduce((sum, watch) => sum + watch.counts.listed, 0);
-    return [`${name}: змін немає, переглянуто ${listed} товарів постачальника.`, ...ownStockLines(result)];
+    return [`${name}: змін немає, переглянуто ${listed} товарів постачальника.`, ...ownStockLines(result), ...ruleLines(result)];
   }
   return [
     `Моніторинг постачальника: ${name}`,
     `Режим: ${result.mode === "apply" ? "застосування змін" : "лише звіт, у каталозі нічого не змінено"}`,
     ...statusLines(result),
     ...ownStockLines(result),
+    ...ruleLines(result),
     ...section("Правила", watchLines(result)),
     ...section(wouldChange ? "Ціни, які було б змінено" : "Змінено ціни", prices),
+    ...section(wouldChange ? "Ціни за правилами, які було б змінено" : "Змінено ціни за правилами", rulePrices),
     ...section(wouldChange ? "Наявність, яку було б змінено" : "Змінено наявність", stocks),
     ...section("Не змінено", unwritten),
     ...section("Нові товари", fresh),

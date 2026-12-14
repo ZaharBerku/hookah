@@ -478,7 +478,9 @@ test("a legacy line without a matching product is removed without a stock move",
   );
 });
 
-const legacyOrderFixedWhileCancelled = async () => {
+const legacyOrderFixedWhileCancelled = async ({
+  setCompositeId = true,
+} = {}) => {
   const fixed = await f.createProduct({
     name: "Fixed bowl",
     ruName: "Виправлена чаша",
@@ -510,7 +512,7 @@ const legacyOrderFixedWhileCancelled = async () => {
   const items = await f.storedItems(order);
   items[0] = {
     ...items[0],
-    compositeId: fixed.compositeId,
+    ...(setCompositeId && { compositeId: fixed.compositeId }),
     odId: fixed.odId,
     name: fixed.name,
   };
@@ -553,6 +555,27 @@ test("a line rebuilt after an id fix carries the fixed ids and reserves on that 
   assert.equal(rebuilt.quantity, 3);
   assert.equal(rebuilt.compositeId, fixed.compositeId);
   assert.equal(rebuilt.odId, fixed.odId);
+  assert.equal(rebuilt.name, fixed.name);
+  assert.equal(result.applied[0].name, fixed.name);
+  const changes = await changesOf(order);
+  assert.match(changes.at(-1).summary, / ➕ 1\. Fixed bowl × 1$/);
+});
+
+test("a legacy line fixed by odId and name alone is rebuilt with that name and reserves again", async () => {
+  const { order, fixed } = await legacyOrderFixedWhileCancelled({
+    setCompositeId: false,
+  });
+  const removed = await remove(order, REASON.clientRefused, [line(1)]);
+  assert.equal(removed.applied[0].stockEffect, "returned");
+  assert.deepEqual(await f.stock(fixed), [5, 5, 5, 5]);
+  const result = await restore(order, [line(1)]);
+  assert.equal(result.outcome, "changed");
+  assert.equal(result.applied[0].stockEffect, "reserved");
+  assert.deepEqual(await f.stock(fixed), [3, 3, 3, 3]);
+  const [rebuilt] = await f.storedItems(order);
+  assert.equal("compositeId" in rebuilt, false);
+  assert.equal(rebuilt.odId, fixed.odId);
+  assert.equal(rebuilt.name, fixed.name);
 });
 
 test("an unknown change kind or removal reason is refused", async () => {

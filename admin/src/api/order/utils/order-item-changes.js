@@ -106,14 +106,17 @@ const readPositions = (row, orders) => {
 const lineAt = (lines, position) =>
   lines.find((line) => toInteger(line?.position) === position);
 
-// A line rebuilt after a full removal keeps the product ids it had when removed,
-// which may differ from the snapshot after an admin fixed them.
+// A line rebuilt after a full removal keeps the product ids and name it had when
+// removed, which may differ from the snapshot after an admin fixed them.
 const rebuildLine = (source, removal) => {
-  const { compositeId, ...rest } = source;
+  const { compositeId, odId, ...rest } = source;
   return {
     ...rest,
     ...(removal.compositeId && { compositeId: removal.compositeId }),
-    odId: removal.odId,
+    ...(removal.odId !== null
+      ? { odId: removal.odId }
+      : "odId" in source && { odId: null }),
+    ...(removal.name !== null && { name: removal.name }),
   };
 };
 

@@ -70,6 +70,7 @@ const readChanges = async (db, changes, orderId) => {
       c.stockEffect,
       c.compositeId,
       c.odId,
+      c.name,
       c.commentMessageId
     );
   return rows.map((row) => ({
@@ -80,6 +81,7 @@ const readChanges = async (db, changes, orderId) => {
     stockEffect: row[c.stockEffect],
     compositeId: row[c.compositeId] ?? null,
     odId: toInteger(row[c.odId]),
+    name: row[c.name] ?? null,
     commentMessageId: row[c.commentMessageId],
   }));
 };
@@ -98,6 +100,7 @@ const outstandingRemovals = (changes) => {
         quantity: change.quantity,
         compositeId: change.compositeId,
         odId: change.odId,
+        name: change.name,
       });
       continue;
     }

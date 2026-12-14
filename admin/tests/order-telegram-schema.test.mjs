@@ -157,6 +157,15 @@ test("an order change links to its order and records one item change", () => {
   assert.equal(changeSchema.config.settings.defaultSortBy, "changedAt");
 });
 
+test("the change log is read-only in the Content Manager", () => {
+  assert.equal(changeSchema.config.settings.bulkable, false);
+  const names = Object.keys(changeSchema.attributes).sort();
+  assert.deepEqual(Object.keys(changeSchema.config.metadatas).sort(), names);
+  for (const name of names) {
+    assert.equal(changeSchema.config.metadatas[name].edit.editable, false, name);
+  }
+});
+
 test("the restock hold stamp on a product is not localized and stays hidden", () => {
   const attribute = productSchema.attributes.restockHeldUntil;
   assert.equal(attribute.type, "datetime");

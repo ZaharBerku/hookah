@@ -13,13 +13,95 @@
   "pluginOptions": {},
   "config": {
     "settings": {
-      "bulkable": true,
+      "bulkable": false,
       "filterable": true,
       "searchable": true,
       "pageSize": 20,
       "mainField": "summary",
       "defaultSortBy": "changedAt",
       "defaultSortOrder": "DESC"
+    },
+    "metadatas": {
+      "order": {
+        "edit": {
+          "editable": false
+        }
+      },
+      "position": {
+        "edit": {
+          "editable": false
+        }
+      },
+      "action": {
+        "edit": {
+          "editable": false
+        }
+      },
+      "reason": {
+        "edit": {
+          "editable": false
+        }
+      },
+      "quantity": {
+        "edit": {
+          "editable": false
+        }
+      },
+      "compositeId": {
+        "edit": {
+          "editable": false
+        }
+      },
+      "odId": {
+        "edit": {
+          "editable": false
+        }
+      },
+      "name": {
+        "edit": {
+          "editable": false
+        }
+      },
+      "price": {
+        "edit": {
+          "editable": false
+        }
+      },
+      "discount": {
+        "edit": {
+          "editable": false
+        }
+      },
+      "stockEffect": {
+        "edit": {
+          "editable": false
+        }
+      },
+      "authorName": {
+        "edit": {
+          "editable": false
+        }
+      },
+      "authorId": {
+        "edit": {
+          "editable": false
+        }
+      },
+      "commentMessageId": {
+        "edit": {
+          "editable": false
+        }
+      },
+      "changedAt": {
+        "edit": {
+          "editable": false
+        }
+      },
+      "summary": {
+        "edit": {
+          "editable": false
+        }
+      }
     }
   },
   "attributes": {

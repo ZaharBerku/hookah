@@ -11,6 +11,20 @@
     "draftAndPublish": false
   },
   "pluginOptions": {},
+  "config": {
+    "metadatas": {
+      "originalItems": {
+        "edit": {
+          "editable": false
+        }
+      },
+      "changes": {
+        "edit": {
+          "editable": false
+        }
+      }
+    }
+  },
   "attributes": {
     "name": {
       "type": "string"

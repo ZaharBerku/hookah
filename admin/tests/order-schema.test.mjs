@@ -81,6 +81,12 @@ test("the order keeps the cancel reason, the original items and its change log",
   });
 });
 
+test("the original items snapshot and the change log are read-only on the order form", () => {
+  for (const name of ["originalItems", "changes"]) {
+    assert.equal(orderSchema.config.metadatas[name].edit.editable, false, name);
+  }
+});
+
 test("the delivery type and courier address are optional fields, so older orders stay valid", () => {
   assert.deepEqual(orderSchema.attributes.deliveryType, {
     type: "enumeration",

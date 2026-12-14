@@ -7,6 +7,7 @@ const ORDER_UID = "api::order.order";
 
 const getPostTables = (strapi) => {
   const meta = strapi.db.metadata.get(ORDER_POST_UID);
+  const orderMeta = strapi.db.metadata.get(ORDER_UID);
   const link = meta.attributes.order.joinTable;
   const schema = strapi.db.getSchemaName?.();
   const open = (db, name) => (schema ? db(name).withSchema(schema) : db(name));
@@ -20,15 +21,19 @@ const getPostTables = (strapi) => {
         "header",
         "createdAt",
         "updatedAt",
+        "publishedAt",
       ].map((attribute) => [attribute, meta.attributes[attribute].columnName])
     ),
     documentId: meta.attributes.documentId.columnName,
     link: {
       post: link.joinColumn.name,
       order: link.inverseJoinColumn.name,
+      position: link.inverseOrderColumnName,
     },
+    postedAt: orderMeta.attributes.postedAt.columnName,
     posts: (db) => open(db, meta.tableName),
     links: (db) => open(db, link.name),
+    orders: (db) => open(db, orderMeta.tableName),
   };
 };
 
@@ -51,6 +56,7 @@ const registerOrderPosts = async (strapi, orderId, posts) => {
           [t.columns.header]: part === 1 ? firstLine(post.text) : null,
           [t.columns.createdAt]: now,
           [t.columns.updatedAt]: now,
+          [t.columns.publishedAt]: now,
         })
         .onConflict(t.columns.channelMessageId)
         .merge([
@@ -62,14 +68,19 @@ const registerOrderPosts = async (strapi, orderId, posts) => {
         .returning("id");
       await t
         .links(trx)
-        .insert({ [t.link.post]: id, [t.link.order]: orderId })
+        .insert({
+          [t.link.post]: id,
+          [t.link.order]: orderId,
+          [t.link.position]: part,
+        })
         .onConflict([t.link.post, t.link.order])
         .ignore();
     }
-  });
-  await strapi.db.query(ORDER_UID).updateMany({
-    where: { id: orderId, postedAt: { $null: true } },
-    data: { postedAt: now },
+    await t
+      .orders(trx)
+      .where("id", orderId)
+      .whereNull(t.postedAt)
+      .update({ [t.postedAt]: now });
   });
   return posts.length;
 };
@@ -85,6 +96,7 @@ const recordThread = async (strapi, { channelMessageId, threadMessageId }) => {
       [t.columns.threadMessageId]: threadMessageId,
       [t.columns.createdAt]: now,
       [t.columns.updatedAt]: now,
+      [t.columns.publishedAt]: now,
     })
     .onConflict(t.columns.channelMessageId)
     .merge([t.columns.threadMessageId, t.columns.updatedAt]);
@@ -106,7 +118,7 @@ const findPostByThread = async (strapi, threadMessageId) => {
 const firstPostOf = async (strapi, orderId) => {
   const post = await strapi.db.query(ORDER_POST_UID).findOne({
     where: { order: { id: orderId } },
-    orderBy: { part: "asc" },
+    orderBy: [{ part: "asc" }, { channelMessageId: "asc" }],
   });
   if (!post) return null;
   return {

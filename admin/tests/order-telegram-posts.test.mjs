@@ -103,13 +103,12 @@ test("two concurrent upserts of one post leave one row", async () => {
     assert.equal(rows.length, 1);
     assert.equal(rows[0].order.id, order.id);
     assert.equal(Number(rows[0].threadMessageId), threadMessageId);
-    const linked = await strapi.db.connection(
-      strapi.db.metadata.get(ORDER_POST_UID).attributes.order.joinTable.name
-    );
-    assert.equal(
-      linked.filter((link) => link.order_post_id === rows[0].id).length,
-      1
-    );
+    const { name, joinColumn } =
+      strapi.db.metadata.get(ORDER_POST_UID).attributes.order.joinTable;
+    const linked = await strapi.db
+      .connection(name)
+      .where(joinColumn.name, rows[0].id);
+    assert.equal(linked.length, 1);
   }
 });
 
@@ -182,4 +181,56 @@ test("postedAt is set once", async () => {
     new Date((await read()).postedAt).getTime(),
     new Date(postedAt).getTime()
   );
+});
+
+test("the database enforces one row per channel post", async () => {
+  const { tableName, attributes } = strapi.db.metadata.get(ORDER_POST_UID);
+  const { rows } = await strapi.db.connection.raw(
+    "select indexdef from pg_indexes where tablename = ?",
+    [tableName]
+  );
+  assert.ok(
+    rows.some(
+      ({ indexdef }) =>
+        /UNIQUE/i.test(indexdef) &&
+        indexdef.includes(`(${attributes.channelMessageId.columnName})`)
+    ),
+    "channelMessageId needs a unique index for the upserts"
+  );
+});
+
+test("a resent order keeps its earliest post as the first one", async () => {
+  const order = await newOrder();
+  const first = messageId();
+  const resent = messageId();
+  await registerOrderPosts(strapi, order.id, [
+    { messageId: resent, text: textOf(" resent") },
+  ]);
+  await registerOrderPosts(strapi, order.id, [
+    { messageId: first, text: textOf(" first") },
+  ]);
+  assert.equal(
+    (await firstPostOf(strapi, order.id)).channelMessageId,
+    first
+  );
+});
+
+test("posts read through the order relation come back in part order", async () => {
+  const order = await newOrder();
+  const ids = [messageId(), messageId(), messageId()];
+  await registerOrderPosts(
+    strapi,
+    order.id,
+    ids.map((id, index) => ({ messageId: id, text: textOf(` ${index}`) }))
+  );
+  const stored = await strapi.db.query(ORDER_UID).findOne({
+    where: { id: order.id },
+    populate: { posts: true },
+  });
+  assert.deepEqual(
+    stored.posts.map((post) => Number(post.channelMessageId)),
+    ids
+  );
+  assert.ok(stored.posts.every((post) => post.publishedAt));
+  assert.ok(stored.postedAt);
 });

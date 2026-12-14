@@ -734,18 +734,19 @@ const postTextOf = (items) => {
 
 let itemSequence = 0;
 const itemOrder = async (quantities = [1, 3, 2], text = null) => {
-  const products = [];
-  for (const [index, quantity] of quantities.entries()) {
+  const created = [];
+  for (const _ of quantities) {
     itemSequence += 1;
-    products.push({
-      ...(await f.createProduct({
-        name: `Handler item ${itemSequence}`,
-        ruName: `Товар ${itemSequence}`,
-        price: 100 + index * 10,
-        stock: 5,
-      })),
-      ordered: quantity,
-    });
+    created.push(
+      await f.createProduct({ name: `Handler item ${itemSequence}`, ruName: `Товар ${itemSequence}`, stock: 5 }),
+    );
+  }
+  // Orders store their items sorted by compositeId, so prices and quantities follow that order.
+  created.sort((a, b) => (a.compositeId < b.compositeId ? -1 : 1));
+  const products = [];
+  for (const [index, product] of created.entries()) {
+    await f.products().where("document_id", product.documentId).update({ price: 100 + index * 10 });
+    products.push({ ...product, ordered: quantities[index] });
   }
   const order = await f.createOrder(
     products.map((product) => ({ compositeId: product.compositeId, quantity: product.ordered })),
@@ -932,6 +933,8 @@ test("a command without a position asks for one", async () => {
     const update = say(order, text);
     assert.equal(await handle(update), "rejected", text);
     assertReply(messageOf(update).message_id, REPLIES.noPositions);
+    assert.deepEqual(callsOf("setMessageReaction"), [], text);
+    assert.deepEqual(postEdits(), [], text);
   }
   assert.equal(
     REPLIES.noPositions,
@@ -1284,4 +1287,63 @@ test("a status change whose post bodies cannot be patched says so", async () => 
   assert.equal(REPLIES.bodyFailed, "Статус змінено, але склад у пості не оновлено.");
   assertReply(messageOf(update).message_id, REPLIES.bodyFailed);
   assert.match(logs.logged.map((args) => args.map(String).join(" ")).join("\n"), /post bodies were not refreshed/);
+});
+
+const commitCancelWithoutTelegram = async (order, messageId, cancelReason) => {
+  const saved = strapi.orderTelegramClient;
+  strapi.orderTelegramClient = {
+    call: async () => {
+      throw new Error("the process died");
+    },
+  };
+  const logs = captureErrorLogs(strapi);
+  try {
+    await f.updateOrder(order, {
+      orderStatus: CANCELLED,
+      cancelReason,
+      statusChangedBy: "Олег",
+      statusChangedAt: new Date(NOW.getTime() + 1),
+      statusCommentId: messageId,
+    });
+    await settle();
+  } finally {
+    logs.restore();
+    strapi.orderTelegramClient = saved;
+  }
+  client.calls.length = 0;
+  orderUpdates.length = 0;
+};
+
+test("a redelivered emptying command after a crash refreshes the post silently", async () => {
+  const order = await itemOrder([1, 2]);
+  const update = say(order, "➖ 1 2");
+  const message = messageOf(update);
+  await saveComment(strapi, order.id, describeMessage(message, GROUP_ID, CHANNEL_ID));
+  await commitCancelWithoutTelegram(order, message.message_id, REASON.clientRefused);
+  assert.equal((await commentRow(message.message_id)).statusSet, null);
+
+  assert.equal(await handle(update), "rejected");
+
+  assert.deepEqual(headerEdits(), [`❌ ${CANCELLED} · клієнт відмовився · Олег · 14.12 15:30`]);
+  assert.deepEqual(replies(), []);
+  assert.deepEqual(callsOf("setMessageReaction"), []);
+  assert.deepEqual(orderUpdates, []);
+  assert.deepEqual(await f.stock(order.at(1)), [5, 5, 5, 5]);
+  assert.equal((await changesOf(order)).length, 0);
+});
+
+test("a redelivered cancel comment after a crash refreshes the header", async () => {
+  const order = await itemOrder();
+  const update = say(order, "🚫");
+  const message = messageOf(update);
+  await saveComment(strapi, order.id, describeMessage(message, GROUP_ID, CHANNEL_ID));
+  await commitCancelWithoutTelegram(order, message.message_id, REASON.supplierOut);
+
+  assert.equal(await handle(update), "same");
+
+  assert.deepEqual(headerEdits(), [`❌ ${CANCELLED} · немає у постачальника · Олег · 14.12 15:30`]);
+  assertThumbsUp(message.message_id);
+  assert.deepEqual(replies(), []);
+  assert.deepEqual(orderUpdates, []);
+  assert.equal((await commentRow(message.message_id)).statusSet, CANCELLED);
 });

@@ -103,6 +103,7 @@ const createUpdateHandler = (strapi, { client, config, now = () => new Date(), a
     if (status === order.orderStatus && !reasonChanged) {
       await thumbsUp(messageId);
       await markStatusSet(comment.id, status);
+      if (redelivered) await refreshPosts(order.id);
       return "same";
     }
 
@@ -181,14 +182,19 @@ const createUpdateHandler = (strapi, { client, config, now = () => new Date(), a
         if (await refreshPosts(order.id)) await reply(messageId, REPLIES.postFailed);
         return "items";
       case "cancelled":
+        if (redelivered) await refreshPosts(order.id);
         await answer(REPLIES.orderCancelled);
         return "rejected";
       case "edited":
         await answer(REPLIES.itemsEdited);
         return "rejected";
-      default:
+      case "rejected":
         await answer(result.problems?.length ? describeProblems(result.problems) : REPLIES.noPositions);
         return "rejected";
+      default:
+        strapi.log.error(`Order ${order.id} items change by comment ${messageId} ended as "${result.outcome}"`);
+        await answer(REPLIES.itemsFailed);
+        return "failed";
     }
   };
 

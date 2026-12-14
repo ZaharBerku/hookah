@@ -35,6 +35,57 @@ const REPLIES = {
   outOfStock: "Статус не змінено: бракує товару на складі.",
   failed: "Статус не змінено: помилка на сервері, деталі в логах.",
   headerFailed: "Статус змінено, але шапку поста не оновлено.",
+  bodyFailed: "Статус змінено, але склад у пості не оновлено.",
+  noPositions:
+    "Не зрозумів номер позиції. Прибрати позицію: ➖ 3 або 🚫 2 х1. Скасувати все замовлення: 🚫 без цифр у коментарі.",
+  orderCancelled: "Замовлення скасоване. Спершу поверни статус (🔄), потім міняй склад.",
+  itemsEdited: "Склад цього замовлення міняли в адмінці, команди для нього не працюють.",
+  itemsFailed: "Склад не змінено: помилка на сервері, деталі в логах.",
+  restoreShortage: "Не повернуто: бракує товару на складі.",
+  postFailed: "Склад змінено, але пост не оновлено.",
+};
+
+const PROBLEM = {
+  unknown: (n) => `позиції ${n} немає в замовленні`,
+  gone: (n) => `позицію ${n} вже прибрано`,
+  "too-many": (n) => `у позиції ${n} лишилось менше`,
+  "nothing-removed": (n) => `з позиції ${n} стільки не прибирали`,
+  duplicate: (n) => `позиція ${n} вказана двічі`,
+};
+
+const describeProblems = (problems) =>
+  `Нічого не змінено: ${problems.map(({ position, code }) => PROBLEM[code](position)).join("; ")}.`;
+
+const describeUnmatched = (names) => `Залишок не змінено, поправ вручну: ${names.join(", ")}`;
+
+const positionsOf = (applied) => {
+  const byPosition = new Map();
+  for (const entry of applied) {
+    const known = byPosition.get(entry.position);
+    if (known) {
+      known.quantity += entry.quantity;
+      known.unmatched ||= entry.stockEffect === "unmatched";
+    } else {
+      byPosition.set(entry.position, { ...entry, unmatched: entry.stockEffect === "unmatched" });
+    }
+  }
+  return [...byPosition.values()].sort((a, b) => a.position - b.position);
+};
+
+const describeChange = ({ kind, reason, applied, totals }) => {
+  const positions = positionsOf(applied);
+  const label = (entry) => `${entry.position}. ${entry.name ?? "без назви"}`;
+  const lines = [
+    kind === "remove" ? `Прибрано (${REASON_LABEL[reason]}):` : "Повернено:",
+    ...positions.map((entry) => {
+      const left = kind === "remove" && entry.left > 0 ? `, лишилось ${entry.left}` : "";
+      return `${label(entry)} × ${entry.quantity}${left}`;
+    }),
+    `Нова сума: ${totals.amountWithDiscount} грн`,
+  ];
+  const unmatched = positions.filter((entry) => entry.unmatched).map(label);
+  if (unmatched.length) lines.push(describeUnmatched(unmatched));
+  return lines.join("\n");
 };
 
 const ANONYMOUS_ADMIN = "анонімний адмін";
@@ -48,6 +99,10 @@ module.exports = {
   REASON_LABEL,
   REASON_HEADER,
   REPLIES,
+  PROBLEM,
+  describeProblems,
+  describeUnmatched,
+  describeChange,
   ANONYMOUS_ADMIN,
   ADMIN_PANEL,
 };

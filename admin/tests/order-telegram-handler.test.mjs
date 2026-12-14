@@ -695,3 +695,593 @@ test("the database enforces one row per comment message", async () => {
     "messageId needs a unique index for the upsert"
   );
 });
+
+const { ORDER_CHANGE_UID } = require("../src/order-telegram/content-types.js");
+const { REASON, describeChange, describeProblems, describeUnmatched } = require("../src/order-telegram/texts.js");
+const { changeOrderItems, loadOrderView } = require("../src/api/order/utils/order-item-changes.js");
+const { patchPostTexts } = require("../src/order-telegram/post-body.js");
+const { replaceHeader } = require("../src/order-telegram/status.js");
+
+const HEAD = `🔄 ${PROCESSING}`;
+const CLIENT = "    👤 <b>Ім'я:</b> Client\n    ----------------------\n    🛒 <b>Замовлення:</b>";
+const ITEM_SEPARATOR = "\n                ---------------------- ----------------------\n";
+
+const keycap = (number) =>
+  String(number)
+    .split("")
+    .map((digit) => `${digit}️⃣`)
+    .join("");
+
+const itemBlock = (item, position) =>
+  [
+    `            ${keycap(position)} <b>Назва:</b> ${item.name}`,
+    `                 <b>Кількість:</b> ${item.quantity}`,
+    `                 <b>Ціна:</b>  ${item.price}грн`,
+    `                 <b>Знижка:</b> ${Number(item.discount) || 0}%`,
+  ].join("\n");
+
+const postTextOf = (items) => {
+  const amounts = () => items.reduce((sum, item) => sum + Math.floor(Number(item.price) * Number(item.quantity)), 0);
+  return [
+    HEAD,
+    CLIENT,
+    items.map((item, index) => itemBlock(item, index + 1)).join(ITEM_SEPARATOR),
+    "      ----------------------",
+    `      💵 <b>Загальна сума:</b> ${amounts()} грн`,
+    `      💵 <b>Загальна сума зі знижкою:</b> ${amounts()} грн`,
+  ].join("\n");
+};
+
+let itemSequence = 0;
+const itemOrder = async (quantities = [1, 3, 2], text = null) => {
+  const products = [];
+  for (const [index, quantity] of quantities.entries()) {
+    itemSequence += 1;
+    products.push({
+      ...(await f.createProduct({
+        name: `Handler item ${itemSequence}`,
+        ruName: `Товар ${itemSequence}`,
+        price: 100 + index * 10,
+        stock: 5,
+      })),
+      ordered: quantity,
+    });
+  }
+  const order = await f.createOrder(
+    products.map((product) => ({ compositeId: product.compositeId, quantity: product.ordered })),
+  );
+  const items = await f.storedItems(order);
+  const byPosition = items.map((item) => products.find((product) => product.compositeId === item.compositeId));
+  assert.deepEqual(
+    items.map((item) => Number(item.price)),
+    quantities.map((_, index) => 100 + index * 10),
+  );
+  const base = text ?? postTextOf(items);
+  const channelMessageId = newId();
+  await registerOrderPosts(strapi, order.id, [{ messageId: channelMessageId, text: base }]);
+  const thread = newId();
+  assert.equal(await handler.handle(automaticCopy("automatic-copy", { thread, channelMessageId })), "thread");
+  await settle();
+  client.calls.length = 0;
+  orderUpdates.length = 0;
+  return { ...order, items, base, thread, channelMessageId, at: (position) => byPosition[position - 1] };
+};
+
+const say = (order, text, name = "admin-comment") => commentOn(order, name, { text });
+
+const changesOf = (order) =>
+  strapi.db.query(ORDER_CHANGE_UID).findMany({ where: { order: { id: order.id } }, orderBy: { id: "asc" } });
+
+const heldUntil = async (product) =>
+  (await f.products().where("document_id", product.documentId).select("restock_held_until")).map((row) =>
+    row.restock_held_until === null ? null : new Date(row.restock_held_until).getTime(),
+  );
+
+const expectedPost = async (order, header = HEAD) => {
+  const patched = patchPostTexts([order.base], await loadOrderView(strapi, order.id));
+  assert.ok(patched, "the test post must line up with the order");
+  return replaceHeader(patched[0], header);
+};
+
+const postEdits = () => callsOf("editMessageText").map((call) => call.params);
+
+const assertPostEdited = async (order, header) => {
+  assert.deepEqual(postEdits(), [
+    {
+      chat_id: CHANNEL_ID,
+      message_id: order.channelMessageId,
+      text: await expectedPost(order, header),
+      parse_mode: "HTML",
+      link_preview_options: { is_disabled: true },
+    },
+  ]);
+};
+
+const assertUntouched = async (order, snapshot) => {
+  assert.deepEqual(await snapshotOf(order), snapshot);
+  assert.deepEqual(callsOf("setMessageReaction"), []);
+  assert.deepEqual(postEdits(), []);
+  assert.deepEqual(orderUpdates, []);
+};
+
+const snapshotOf = async (order) => ({
+  row: await f.orderRow(order),
+  stock: await Promise.all([1, 2, 3].map((position) => (order.at(position) ? f.stock(order.at(position)) : null))),
+  changes: (await changesOf(order)).length,
+});
+
+test("🚫 2 zeroes the product, answers with the change and patches the post", async () => {
+  const order = await itemOrder();
+  const update = say(order, "🚫 2");
+  const messageId = messageOf(update).message_id;
+
+  assert.equal(await handle(update), "items");
+
+  assert.ok((await f.stock(order.at(2))).every((count) => count === 0));
+  assert.ok((await heldUntil(order.at(2))).every((until) => until > NOW.getTime()));
+  assert.deepEqual(await f.stock(order.at(1)), [4, 4, 4, 4]);
+  assert.equal(await f.statusOf(order), PROCESSING);
+  const name = order.items[1].name;
+  const totals = { amount: 100 * 1 + 120 * 2, amountWithDiscount: 100 * 1 + 120 * 2 };
+  const text = describeChange({
+    kind: "remove",
+    reason: REASON.supplierOut,
+    applied: [{ position: 2, name, quantity: 3, left: 0, stockEffect: "consumed" }],
+    totals,
+  });
+  assert.equal(text, `Прибрано (🚫 немає у постачальника):\n2. ${name} × 3\nНова сума: 340 грн`);
+  assertThumbsUp(messageId);
+  assertReply(messageId, text);
+  await assertPostEdited(order);
+  assert.ok(postEdits()[0].text.includes(`<s><b>Назва:</b> ${name}</s>`));
+  const changes = await changesOf(order);
+  assert.deepEqual(
+    changes.map((change) => [change.position, change.action, change.reason, change.quantity, change.stockEffect]),
+    [[2, "removed", REASON.supplierOut, 3, "consumed"]],
+  );
+  assert.equal(Number(changes[0].commentMessageId), messageId);
+  assert.equal(changes[0].authorName, "Олег");
+  assert.equal((await commentRow(messageId)).statusSet, null);
+});
+
+test("➖ 3 х1 returns one unit and ➕ 3 takes it back", async () => {
+  const order = await itemOrder();
+  const name = order.items[2].name;
+  const removal = say(order, "➖ 3 х1");
+  const removalId = messageOf(removal).message_id;
+
+  assert.equal(await handle(removal), "items");
+  assert.deepEqual(await f.stock(order.at(3)), [4, 4, 4, 4]);
+  assertThumbsUp(removalId);
+  assertReply(removalId, `Прибрано (➖ клієнт відмовився):\n3. ${name} × 1, лишилось 1\nНова сума: 550 грн`);
+  await assertPostEdited(order);
+
+  client.calls.length = 0;
+  const restore = say(order, "➕ 3");
+  const restoreId = messageOf(restore).message_id;
+  assert.equal(await handle(restore), "items");
+  assert.deepEqual(await f.stock(order.at(3)), [3, 3, 3, 3]);
+  assertThumbsUp(restoreId);
+  assertReply(restoreId, `Повернено:\n3. ${name} × 1\nНова сума: 670 грн`);
+  assert.equal(postEdits().length, 1);
+  assert.equal(postEdits()[0].text, order.base);
+  assert.deepEqual(
+    (await changesOf(order)).map((change) => [change.position, change.action, change.quantity, change.stockEffect]),
+    [
+      [3, "removed", 1, "returned"],
+      [3, "restored", 1, "reserved"],
+    ],
+  );
+});
+
+test("🚫 2 with a note names position 2 and its product", async () => {
+  const order = await itemOrder();
+  const update = say(order, "🚫 2 банки нема");
+  assert.equal(await handle(update), "items");
+  const [{ text }] = replies();
+  assert.ok(text.includes(`2. ${order.items[1].name} × 3`), text);
+  assert.ok((await f.stock(order.at(2))).every((count) => count === 0));
+});
+
+test("a command with a wrong position lists the problems and changes nothing", async () => {
+  const order = await itemOrder();
+  const before = await snapshotOf(order);
+  const update = say(order, "🚫 2 9");
+  const messageId = messageOf(update).message_id;
+
+  assert.equal(await handle(update), "rejected");
+
+  const text = describeProblems([{ position: 9, code: "unknown" }]);
+  assert.equal(text, "Нічого не змінено: позиції 9 немає в замовленні.");
+  assertReply(messageId, text);
+  await assertUntouched(order, before);
+});
+
+test("every problem code has its own wording", () => {
+  assert.equal(
+    describeProblems([
+      { position: 1, code: "gone" },
+      { position: 2, code: "too-many" },
+      { position: 3, code: "nothing-removed" },
+      { position: 4, code: "duplicate" },
+    ]),
+    "Нічого не змінено: позицію 1 вже прибрано; у позиції 2 лишилось менше; з позиції 3 стільки не прибирали; позиція 4 вказана двічі.",
+  );
+  assert.equal(describeUnmatched(["1. A", "2. B"]), "Залишок не змінено, поправ вручну: 1. A, 2. B");
+});
+
+test("describeChange sums the entries of one position and lists positions in order", () => {
+  const text = describeChange({
+    kind: "restore",
+    reason: null,
+    applied: [
+      { position: 3, name: "C", quantity: 1, left: 2, stockEffect: "reserved" },
+      { position: 1, name: "A", quantity: 1, left: 2, stockEffect: "reserved" },
+      { position: 1, name: "A", quantity: 1, left: 2, stockEffect: "none" },
+    ],
+    totals: { amount: 10, amountWithDiscount: 9 },
+  });
+  assert.equal(text, "Повернено:\n1. A × 2\n3. C × 1\nНова сума: 9 грн");
+});
+
+test("a command without a position asks for one", async () => {
+  const order = await itemOrder();
+  const before = await snapshotOf(order);
+  for (const text of ["➖", "🚫 х5", "➕ позицію"]) {
+    client.calls.length = 0;
+    const update = say(order, text);
+    assert.equal(await handle(update), "rejected", text);
+    assertReply(messageOf(update).message_id, REPLIES.noPositions);
+  }
+  assert.equal(
+    REPLIES.noPositions,
+    "Не зрозумів номер позиції. Прибрати позицію: ➖ 3 або 🚫 2 х1. Скасувати все замовлення: 🚫 без цифр у коментарі.",
+  );
+  client.calls.length = 0;
+  await assertUntouched(order, before);
+});
+
+test("a non-admin item command is denied and changes nothing", async () => {
+  const order = await itemOrder();
+  const before = await snapshotOf(order);
+  const update = say(order, "🚫 1", "member-comment");
+  assert.equal(await handle(update), "denied");
+  assertReply(messageOf(update).message_id, REPLIES.notAdmin);
+  await assertUntouched(order, before);
+});
+
+test("an edit that turns a comment into an item command changes nothing", async () => {
+  const order = await itemOrder();
+  const note = say(order, "дзвонили клієнту");
+  const status = say(order, "📦 ТТН 1");
+  assert.equal(await handle(note), "note");
+  assert.equal(await handle(status), "changed");
+  client.calls.length = 0;
+  orderUpdates.length = 0;
+  const before = await snapshotOf(order);
+
+  for (const original of [note, status]) {
+    const edit = withMessage("comment-edit", {
+      message_id: messageOf(original).message_id,
+      message_thread_id: order.thread,
+      text: "🚫 1",
+    });
+    assert.equal(await handle(edit), "note");
+    assert.equal((await commentRow(messageOf(original).message_id)).text, "🚫 1");
+  }
+  assert.deepEqual(replies(), []);
+  await assertUntouched(order, before);
+});
+
+test("a redelivered item command is applied once", async () => {
+  const order = await itemOrder();
+  const update = say(order, "➖ 2 х1");
+  assert.equal(await handle(update), "items");
+  assert.equal(await handle(update, makeHandler()), "duplicate");
+
+  assert.deepEqual(await f.stock(order.at(2)), [3, 3, 3, 3]);
+  assert.equal((await changesOf(order)).length, 1);
+  assert.equal(replies().length, 1);
+  assertThumbsUp(messageOf(update).message_id);
+  assert.equal(postEdits().length, 1);
+});
+
+test("a redelivery after a crash before the answer refreshes the post silently", async () => {
+  const order = await itemOrder();
+  const update = say(order, "➖ 2 х1");
+  const message = messageOf(update);
+  const described = describeMessage(message, GROUP_ID, CHANNEL_ID);
+  await saveComment(strapi, order.id, described);
+  await changeOrderItems(
+    strapi,
+    order.id,
+    { kind: "remove", reason: REASON.clientRefused, lines: [{ position: 2, quantity: 1 }] },
+    { authorName: "Олег", authorId: 501, commentMessageId: message.message_id, at: NOW },
+  );
+  await settle();
+  client.calls.length = 0;
+
+  assert.equal(await handle(update), "duplicate");
+
+  assert.deepEqual(await f.stock(order.at(2)), [3, 3, 3, 3]);
+  assert.equal((await changesOf(order)).length, 1);
+  await assertPostEdited(order);
+  assert.deepEqual(replies(), []);
+  assert.deepEqual(callsOf("setMessageReaction"), []);
+});
+
+test("a redelivered item command that was never applied is applied and answered", async () => {
+  const order = await itemOrder();
+  const update = say(order, "➖ 2 х1");
+  const message = messageOf(update);
+  await saveComment(strapi, order.id, describeMessage(message, GROUP_ID, CHANNEL_ID));
+
+  assert.equal(await handle(update), "items");
+
+  assert.deepEqual(await f.stock(order.at(2)), [3, 3, 3, 3]);
+  assertThumbsUp(message.message_id);
+  assert.equal(replies().length, 1);
+  await assertPostEdited(order);
+});
+
+test("➖ of everything that is left cancels the order as a client refusal", async () => {
+  const order = await itemOrder([1, 2]);
+  const update = say(order, "➖ 1 2");
+  const messageId = messageOf(update).message_id;
+
+  assert.equal(await handle(update), "changed");
+
+  const row = await orderRow(order);
+  assert.equal(row.orderStatus, CANCELLED);
+  assert.equal(row.cancelReason, REASON.clientRefused);
+  assert.equal(Number(row.statusCommentId), messageId);
+  assert.equal(row.statusChangedBy, "Олег");
+  assert.deepEqual(await f.stock(order.at(1)), [5, 5, 5, 5]);
+  assert.deepEqual(await f.stock(order.at(2)), [5, 5, 5, 5]);
+  assert.deepEqual(await f.storedItems(order), order.items);
+  assert.equal((await changesOf(order)).length, 0);
+  assert.equal((await commentRow(messageId)).statusSet, CANCELLED);
+  assertThumbsUp(messageId);
+  assert.deepEqual(replies(), []);
+  assert.deepEqual(headerEdits(), [`❌ ${CANCELLED} · клієнт відмовився · Олег · 14.12 15:30`]);
+  assert.equal(await handle(update, makeHandler()), "duplicate");
+  assert.equal(replies().length, 0);
+});
+
+test("🚫 of everything that is left cancels the order as a supplier shortage", async () => {
+  const order = await itemOrder([1, 2]);
+  const update = say(order, "🚫 1 2");
+  assert.equal(await handle(update), "changed");
+  const row = await orderRow(order);
+  assert.equal(row.orderStatus, CANCELLED);
+  assert.equal(row.cancelReason, REASON.supplierOut);
+  assert.ok((await f.stock(order.at(1))).every((count) => count === 0));
+  assert.ok((await f.stock(order.at(2))).every((count) => count === 0));
+  assert.deepEqual(headerEdits(), [`❌ ${CANCELLED} · немає у постачальника · Олег · 14.12 15:30`]);
+});
+
+test("🚫 without positions cancels the order and zeroes every product", async () => {
+  const order = await itemOrder();
+  const update = say(order, "🚫 постачальник підвів");
+  const messageId = messageOf(update).message_id;
+
+  assert.equal(await handle(update), "changed");
+
+  const row = await orderRow(order);
+  assert.equal(row.orderStatus, CANCELLED);
+  assert.equal(row.cancelReason, REASON.supplierOut);
+  assert.equal(row.stockReserved, false);
+  assert.equal(Number(row.statusCommentId), messageId);
+  for (const position of [1, 2, 3]) {
+    assert.ok((await f.stock(order.at(position))).every((count) => count === 0));
+    assert.ok((await heldUntil(order.at(position))).every((until) => until > NOW.getTime()));
+  }
+  assert.equal(orderUpdates.length, 1);
+  assert.equal((await commentRow(messageId)).statusSet, CANCELLED);
+  assertThumbsUp(messageId);
+  assert.deepEqual(replies(), []);
+  assert.deepEqual(headerEdits(), [`❌ ${CANCELLED} · немає у постачальника · Олег · 14.12 15:30`]);
+});
+
+test("🚫 without positions names the lines whose product is gone", async () => {
+  const order = await itemOrder([1, 2]);
+  await f.products().where("document_id", order.at(2).documentId).delete();
+  const update = say(order, "🚫");
+  assert.equal(await handle(update), "changed");
+  assert.equal(await f.statusOf(order), CANCELLED);
+  assert.ok((await f.stock(order.at(1))).every((count) => count === 0));
+  assertReply(messageOf(update).message_id, describeUnmatched([order.items[1].name]));
+});
+
+test("a failed cancel update rolls back the zeroed stock", async () => {
+  const order = await itemOrder();
+  const update = say(order, "🚫");
+  failUpdate = new Error("database went away");
+  const logs = captureErrorLogs(strapi);
+  let outcome;
+  try {
+    outcome = await handle(update);
+  } finally {
+    logs.restore();
+  }
+  assert.equal(outcome, "failed");
+  const row = await orderRow(order);
+  assert.equal(row.orderStatus, PROCESSING);
+  assert.equal(row.stockReserved, true);
+  assert.equal(row.cancelReason, null);
+  assert.deepEqual(await f.stock(order.at(1)), [4, 4, 4, 4]);
+  assert.deepEqual(await f.stock(order.at(2)), [2, 2, 2, 2]);
+  assert.ok((await heldUntil(order.at(1))).every((until) => until === null));
+  assertReply(messageOf(update).message_id, REPLIES.failed);
+  assert.deepEqual(callsOf("setMessageReaction"), []);
+  assert.equal(logs.logged.length, 1);
+});
+
+test("❌ cancels as a client refusal and 🔄 clears the reason", async () => {
+  const order = await itemOrder();
+  assert.equal(await handle(say(order, "❌ відмова")), "changed");
+  let row = await orderRow(order);
+  assert.equal(row.orderStatus, CANCELLED);
+  assert.equal(row.cancelReason, REASON.clientRefused);
+  assert.deepEqual(await f.stock(order.at(2)), [5, 5, 5, 5]);
+
+  assert.equal(await handle(say(order, "🔄 передумав")), "changed");
+  row = await orderRow(order);
+  assert.equal(row.orderStatus, PROCESSING);
+  assert.equal(row.cancelReason, null);
+  assert.deepEqual(await f.stock(order.at(2)), [2, 2, 2, 2]);
+});
+
+test("🚫 on a cancelled order only changes the reason", async () => {
+  const order = await itemOrder();
+  assert.equal(await handle(say(order, "❌")), "changed");
+  const before = await f.orderRow(order);
+  client.calls.length = 0;
+  orderUpdates.length = 0;
+  const update = say(order, "🚫");
+  const messageId = messageOf(update).message_id;
+
+  assert.equal(await handle(update), "changed");
+
+  const row = await orderRow(order);
+  assert.equal(row.orderStatus, CANCELLED);
+  assert.equal(row.cancelReason, REASON.supplierOut);
+  assert.equal(row.statusChangedBy, "Олег");
+  assert.equal(String(new Date(row.statusChangedAt).getTime()), String(new Date(before.status_changed_at).getTime()));
+  for (const position of [1, 2, 3]) {
+    assert.deepEqual(await f.stock(order.at(position)), [5, 5, 5, 5]);
+    assert.ok((await heldUntil(order.at(position))).every((until) => until === null));
+  }
+  assert.equal((await commentRow(messageId)).statusSet, CANCELLED);
+  assertThumbsUp(messageId);
+  assert.deepEqual(replies(), []);
+  assert.deepEqual(headerEdits(), [`❌ ${CANCELLED} · немає у постачальника · Олег · 14.12 15:30`]);
+
+  client.calls.length = 0;
+  assert.equal(await handle(say(order, "🚫 знову")), "same");
+  assert.deepEqual(headerEdits(), []);
+});
+
+test("an item command on a cancelled order is refused", async () => {
+  const order = await itemOrder();
+  assert.equal(await handle(say(order, "❌")), "changed");
+  client.calls.length = 0;
+  const before = await snapshotOf(order);
+  orderUpdates.length = 0;
+  const update = say(order, "➖ 1");
+  assert.equal(await handle(update), "rejected");
+  assertReply(messageOf(update).message_id, REPLIES.orderCancelled);
+  await assertUntouched(order, before);
+});
+
+test("an item command on an order edited in the admin panel is refused", async () => {
+  const order = await itemOrder();
+  assert.equal(await handle(say(order, "➖ 2 х1")), "items");
+  const edited = (await f.storedItems(order)).map((item) => ({ ...item, quantity: item.quantity + 1 }));
+  await f
+    .orders()
+    .where("id", order.id)
+    .update({ order: JSON.stringify(edited) });
+  client.calls.length = 0;
+  const before = await snapshotOf(order);
+  const update = say(order, "➖ 1");
+  assert.equal(await handle(update), "rejected");
+  assertReply(messageOf(update).message_id, REPLIES.itemsEdited);
+  await assertUntouched(order, before);
+});
+
+test("a restore without stock is refused with a shortage reply", async () => {
+  const order = await itemOrder();
+  assert.equal(await handle(say(order, "➖ 2")), "items");
+  await f.setStock(order.at(2), 0);
+  client.calls.length = 0;
+  const update = say(order, "➕ 2");
+  assert.equal(await handle(update), "failed");
+  assertReply(messageOf(update).message_id, REPLIES.restoreShortage);
+  assert.equal((await changesOf(order)).length, 1);
+  assert.deepEqual(callsOf("setMessageReaction"), []);
+});
+
+test("an unexpected item change error is logged and answered once", async () => {
+  const order = await itemOrder();
+  const meta = strapi.db.metadata.get(ORDER_CHANGE_UID);
+  const tableName = meta.tableName;
+  const update = say(order, "➖ 2 test-token");
+  const logs = captureErrorLogs(strapi);
+  meta.tableName = "missing_order_changes";
+  let outcomes;
+  try {
+    outcomes = [await handle(update), await handle(update)];
+  } finally {
+    meta.tableName = tableName;
+    logs.restore();
+  }
+  assert.deepEqual(outcomes, ["failed", "failed"]);
+  assertReply(messageOf(update).message_id, REPLIES.itemsFailed);
+  assert.deepEqual(await f.stock(order.at(2)), [2, 2, 2, 2]);
+  assert.equal(logs.logged.length, 2);
+  assert.match(logs.logged[0].map(String).join(" "), new RegExp(`Order ${order.id} items were not changed`));
+});
+
+test("a line whose product is gone is named for a manual stock fix", async () => {
+  const order = await itemOrder();
+  await f.products().where("document_id", order.at(2).documentId).delete();
+  const update = say(order, "🚫 2 1");
+  assert.equal(await handle(update), "items");
+  const [first, second] = order.items.map((item) => item.name);
+  assertReply(
+    messageOf(update).message_id,
+    `Прибрано (🚫 немає у постачальника):\n1. ${first} × 1\n2. ${second} × 3\nНова сума: 240 грн\n` +
+      `Залишок не змінено, поправ вручну: 2. ${second}`,
+  );
+  assert.ok((await f.stock(order.at(1))).every((count) => count === 0));
+});
+
+test("a failed post refresh after an item change is reported and the change stays", async () => {
+  const order = await itemOrder();
+  client.fail("editMessageText", new Error("Bad Request: message to edit not found"));
+  const update = say(order, "➖ 2");
+  const messageId = messageOf(update).message_id;
+  const logs = captureErrorLogs(strapi);
+  let outcome;
+  try {
+    outcome = await handle(update);
+  } finally {
+    logs.restore();
+  }
+  assert.equal(outcome, "items");
+  assert.deepEqual(await f.stock(order.at(2)), [5, 5, 5, 5]);
+  assert.equal((await changesOf(order)).length, 1);
+  assertThumbsUp(messageId);
+  const texts = replies().map((params) => params.text);
+  assert.equal(texts.length, 2);
+  assert.match(texts[0], /^Прибрано/);
+  assert.equal(texts[1], REPLIES.postFailed);
+  assert.match(logs.logged.map((args) => args.map(String).join(" ")).join("\n"), /message to edit not found/);
+});
+
+test("a status change whose post bodies cannot be patched says so", async () => {
+  const order = await itemOrder([1, 2], `${HEAD}${BODY}`);
+  await changeOrderItems(
+    strapi,
+    order.id,
+    { kind: "remove", reason: REASON.clientRefused, lines: [{ position: 2, quantity: 1 }] },
+    { authorName: "Олег", authorId: 501, commentMessageId: newId(), at: NOW },
+  );
+  await settle();
+  client.calls.length = 0;
+  const update = commentOn(order, "admin-comment");
+  const logs = captureErrorLogs(strapi);
+  let outcome;
+  try {
+    outcome = await handle(update);
+  } finally {
+    logs.restore();
+  }
+  assert.equal(outcome, "changed");
+  assert.equal(await f.statusOf(order), DONE);
+  assert.deepEqual(headerEdits(), [`✅ ${DONE} · Олег · 14.12 15:30`]);
+  assert.equal(REPLIES.bodyFailed, "Статус змінено, але склад у пості не оновлено.");
+  assertReply(messageOf(update).message_id, REPLIES.bodyFailed);
+  assert.match(logs.logged.map((args) => args.map(String).join(" ")).join("\n"), /post bodies were not refreshed/);
+});

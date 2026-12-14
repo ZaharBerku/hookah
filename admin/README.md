@@ -505,6 +505,30 @@ Setup:
 Message ids are stored as unique: the feature assumes one channel and one discussion group.
 Comments and header edits of one order are serialized in memory, which assumes a single Strapi instance.
 
+### Commands in the order comments
+
+Only group administrators can run commands; anyone else gets a reply and nothing changes. A command is the emoji at the start of a new comment. Positions are the 1-based item numbers of the order's first posts (`1️⃣`, `2️⃣`, …); `№` or `#` before a number is accepted, and `х2` (Latin or Cyrillic `x`, `×` or `*`) after a position limits the quantity. Text after the positions is a free note.
+
+| Comment | What it does | Stock |
+| --- | --- | --- |
+| `🔄`, `📦`, `✅` | Sets `В обробці`, `Відправлено` or `Виконано` and clears the cancel reason. | Leaving `Скасовано` reserves the items again; without enough stock the status stays. |
+| `❌` | Cancels the order with the reason "клієнт відмовився". | Returns the reserved stock. |
+| `🚫` with no digits | Cancels the order with the reason "немає у постачальника". | Sets every product of the order to 0 and holds it (see below). |
+| `➖ 3`, `➖ 3 х1` | Removes position 3, or one unit of it, as a client refusal. | Returns the removed units. |
+| `🚫 2`, `🚫 2 х1` | Removes position 2, or one unit of it, because the supplier is out. | Sets the product to 0 and holds it. |
+| `➕ 3`, `➕ 3 х1` | Restores what was removed from position 3, latest removal first. | Reserves the restored units again when they had been returned; nothing is restored without enough stock. |
+
+Several positions fit in one comment (`➖ 1 3 х2`). A command is all or nothing: if any position is unknown, already removed or asks for more than is left, nothing changes and the reply lists the problems. A removal of everything that is left cancels the order instead, as `❌` for `➖` and as `🚫` for `🚫`. `❌` or `🚫` on an order that is already cancelled only changes its reason. Item commands need an order that is not cancelled. A successful item command gets 👍 and a reply with the changed positions and the new total; the order posts strike out removed positions, show reduced quantities and the new totals. Every change is stored as an `order-change` record (position, quantity, reason, author, comment and stock effect), and the original items are kept in `originalItems`. When no product matches a line, its stock is not changed and the reply names the line so stock can be fixed by hand. Edits of a comment never run an item command, and a redelivered comment is applied once.
+
+A product set to 0 by `🚫` keeps a restock hold for seven days in `restockHeldUntil`: supplier watch does not bring its stock back while the hold lasts and shows the hold in its report. Any stock change made by hand in the admin panel ends the hold.
+
+Known limits:
+
+- Only the earliest post of each part of an order is patched; a duplicate post of the same order keeps its old text.
+- An order whose items were edited in the admin panel while it was cancelled stops accepting item commands.
+- The hold ends after seven days even when the supplier site still lists the product wrongly.
+- Analytics outside Strapi (Google Analytics) keep the original purchase.
+
 ### Storefront settings
 
 The storefront posts the orders and needs `ORDER_TELEGRAM_BOT_TOKEN` and `ORDER_TELEGRAM_CHANNEL_ID` with the same values. Without them orders are still accepted and are sent once the variables are set.

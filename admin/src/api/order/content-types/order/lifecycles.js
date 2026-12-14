@@ -1,4 +1,5 @@
 const {
+  CANCELLED_STATUS,
   ORDER_UID,
   prepareOrderData,
   reserveStockForOrder,
@@ -54,7 +55,9 @@ module.exports = {
     delete data.originalItems;
     delete data.notifyClaimedAt;
     if (data.notifiedAt === null) delete data.notifiedAt;
+    const nextStatus = data.orderStatus;
     const { statusChanged } = await syncOrderUpdate(strapi, where, data);
+    if (statusChanged && nextStatus !== CANCELLED_STATUS) data.cancelReason = null;
     if (statusChanged && !(await carriesFreshStamp(where, data))) {
       data.statusChangedBy = ADMIN_PANEL;
       data.statusChangedAt = new Date();

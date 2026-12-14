@@ -32,6 +32,7 @@ const {
 const { registerOwnStockRoutes } = require("./supplier-watch/own-stock-routes");
 const { registerPriceRuleRoutes } = require("./supplier-watch/price-rule-routes");
 const { SUPPLIER_WATCH_UIDS } = require("./supplier-watch/content-types");
+const { ORDER_TELEGRAM_UIDS } = require("./order-telegram/content-types");
 const { bootSupplierLinks } = require("./supplier-watch/migrate-links");
 const { resolveChangeLikes } = require("./api/product/utils/likes");
 const { fillMissingStockBase } = require("./api/product/utils/stock");
@@ -110,6 +111,7 @@ module.exports = {
     extensionService.shadowCRUD(SET).disable();
     extensionService.shadowCRUD(COMPANIONS).disable();
     for (const uid of SUPPLIER_WATCH_UIDS) extensionService.shadowCRUD(uid).disable();
+    for (const uid of ORDER_TELEGRAM_UIDS) extensionService.shadowCRUD(uid).disable();
     extensionService.use(require("./compatibility/graphql")(strapi));
     extensionService.use(require("./companions/graphql")(strapi));
     extensionService.use(require("./facets/graphql")(strapi));

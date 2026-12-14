@@ -1318,6 +1318,81 @@ export interface ApiMouthpieceMouthpiece extends Struct.CollectionTypeSchema {
   };
 }
 
+export interface ApiOrderCommentOrderComment
+  extends Struct.CollectionTypeSchema {
+  collectionName: 'order_comments';
+  info: {
+    description: 'A staff comment under an order post in the Telegram discussion';
+    displayName: 'Order comment';
+    pluralName: 'order-comments';
+    singularName: 'order-comment';
+  };
+  options: {
+    draftAndPublish: false;
+  };
+  attributes: {
+    anonymous: Schema.Attribute.Boolean & Schema.Attribute.DefaultTo<false>;
+    authorId: Schema.Attribute.BigInteger;
+    authorName: Schema.Attribute.String;
+    createdAt: Schema.Attribute.DateTime;
+    createdBy: Schema.Attribute.Relation<'oneToOne', 'admin::user'> &
+      Schema.Attribute.Private;
+    editedAt: Schema.Attribute.DateTime;
+    link: Schema.Attribute.String;
+    locale: Schema.Attribute.String & Schema.Attribute.Private;
+    localizations: Schema.Attribute.Relation<
+      'oneToMany',
+      'api::order-comment.order-comment'
+    > &
+      Schema.Attribute.Private;
+    media: Schema.Attribute.String;
+    messageId: Schema.Attribute.BigInteger & Schema.Attribute.Unique;
+    order: Schema.Attribute.Relation<'manyToOne', 'api::order.order'>;
+    publishedAt: Schema.Attribute.DateTime;
+    sentAt: Schema.Attribute.DateTime;
+    statusSet: Schema.Attribute.String;
+    summary: Schema.Attribute.String;
+    text: Schema.Attribute.Text;
+    updatedAt: Schema.Attribute.DateTime;
+    updatedBy: Schema.Attribute.Relation<'oneToOne', 'admin::user'> &
+      Schema.Attribute.Private;
+  };
+}
+
+export interface ApiOrderPostOrderPost extends Struct.CollectionTypeSchema {
+  collectionName: 'order_posts';
+  info: {
+    description: 'A Telegram channel post that carries an order, one per post when the order text is split';
+    displayName: 'Order post';
+    pluralName: 'order-posts';
+    singularName: 'order-post';
+  };
+  options: {
+    draftAndPublish: false;
+  };
+  attributes: {
+    channelMessageId: Schema.Attribute.BigInteger & Schema.Attribute.Unique;
+    createdAt: Schema.Attribute.DateTime;
+    createdBy: Schema.Attribute.Relation<'oneToOne', 'admin::user'> &
+      Schema.Attribute.Private;
+    header: Schema.Attribute.String;
+    locale: Schema.Attribute.String & Schema.Attribute.Private;
+    localizations: Schema.Attribute.Relation<
+      'oneToMany',
+      'api::order-post.order-post'
+    > &
+      Schema.Attribute.Private;
+    order: Schema.Attribute.Relation<'manyToOne', 'api::order.order'>;
+    part: Schema.Attribute.Integer;
+    publishedAt: Schema.Attribute.DateTime;
+    text: Schema.Attribute.Text;
+    threadMessageId: Schema.Attribute.BigInteger;
+    updatedAt: Schema.Attribute.DateTime;
+    updatedBy: Schema.Attribute.Relation<'oneToOne', 'admin::user'> &
+      Schema.Attribute.Private;
+  };
+}
+
 export interface ApiOrderOrder extends Struct.CollectionTypeSchema {
   collectionName: 'orders';
   info: {
@@ -1332,6 +1407,10 @@ export interface ApiOrderOrder extends Struct.CollectionTypeSchema {
   attributes: {
     address: Schema.Attribute.Text;
     apartment: Schema.Attribute.String;
+    comments: Schema.Attribute.Relation<
+      'oneToMany',
+      'api::order-comment.order-comment'
+    >;
     createdAt: Schema.Attribute.DateTime;
     createdBy: Schema.Attribute.Relation<'oneToOne', 'admin::user'> &
       Schema.Attribute.Private;
@@ -1352,14 +1431,20 @@ export interface ApiOrderOrder extends Struct.CollectionTypeSchema {
         '\u0412\u0438\u043A\u043E\u043D\u0430\u043D\u043E',
         '\u0421\u043A\u0430\u0441\u043E\u0432\u0430\u043D\u043E',
         '\u0412 \u043E\u0431\u0440\u043E\u0431\u0446\u0456',
+        '\u0412\u0456\u0434\u043F\u0440\u0430\u0432\u043B\u0435\u043D\u043E',
       ]
     > &
       Schema.Attribute.DefaultTo<'\u0412 \u043E\u0431\u0440\u043E\u0431\u0446\u0456'>;
     phoneNumber: Schema.Attribute.String;
+    postedAt: Schema.Attribute.DateTime;
+    posts: Schema.Attribute.Relation<'oneToMany', 'api::order-post.order-post'>;
     promocode: Schema.Attribute.String;
     promocodeDiscount: Schema.Attribute.Integer & Schema.Attribute.DefaultTo<0>;
     publishedAt: Schema.Attribute.DateTime;
     requestHash: Schema.Attribute.String;
+    statusChangedAt: Schema.Attribute.DateTime;
+    statusChangedBy: Schema.Attribute.String;
+    statusCommentId: Schema.Attribute.BigInteger;
     stockReserved: Schema.Attribute.Boolean;
     street: Schema.Attribute.String;
     updatedAt: Schema.Attribute.DateTime;
@@ -3112,6 +3197,8 @@ declare module '@strapi/strapi' {
       'api::hookah.hookah': ApiHookahHookah;
       'api::hose.hose': ApiHoseHose;
       'api::mouthpiece.mouthpiece': ApiMouthpieceMouthpiece;
+      'api::order-comment.order-comment': ApiOrderCommentOrderComment;
+      'api::order-post.order-post': ApiOrderPostOrderPost;
       'api::order.order': ApiOrderOrder;
       'api::personal-mouthpiece.personal-mouthpiece': ApiPersonalMouthpiecePersonalMouthpiece;
       'api::pod.pod': ApiPodPod;

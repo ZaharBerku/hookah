@@ -42,7 +42,28 @@ test("the order schema stores the last name and the notification timestamps", ()
     "Виконано",
     "Скасовано",
     "В обробці",
+    "Відправлено",
   ]);
+});
+
+test("the order stores who changed the status and when it was posted", () => {
+  const { attributes } = orderSchema;
+  assert.equal(attributes.statusChangedBy.type, "string");
+  assert.equal(attributes.statusChangedAt.type, "datetime");
+  assert.equal(attributes.statusCommentId.type, "biginteger");
+  assert.equal(attributes.postedAt.type, "datetime");
+  assert.deepEqual(attributes.posts, {
+    type: "relation",
+    relation: "oneToMany",
+    target: "api::order-post.order-post",
+    mappedBy: "order",
+  });
+  assert.deepEqual(attributes.comments, {
+    type: "relation",
+    relation: "oneToMany",
+    target: "api::order-comment.order-comment",
+    mappedBy: "order",
+  });
 });
 
 test("the delivery type and courier address are optional fields, so older orders stay valid", () => {

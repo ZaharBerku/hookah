@@ -1,0 +1,68 @@
+{
+  "kind": "collectionType",
+  "collectionName": "order_comments",
+  "info": {
+    "singularName": "order-comment",
+    "pluralName": "order-comments",
+    "displayName": "Order comment",
+    "description": "A staff comment under an order post in the Telegram discussion"
+  },
+  "options": {
+    "draftAndPublish": false
+  },
+  "pluginOptions": {},
+  "config": {
+    "settings": {
+      "bulkable": true,
+      "filterable": true,
+      "searchable": true,
+      "pageSize": 20,
+      "mainField": "summary",
+      "defaultSortBy": "sentAt",
+      "defaultSortOrder": "DESC"
+    }
+  },
+  "attributes": {
+    "order": {
+      "type": "relation",
+      "relation": "manyToOne",
+      "target": "api::order.order",
+      "inversedBy": "comments"
+    },
+    "messageId": {
+      "type": "biginteger",
+      "unique": true
+    },
+    "authorId": {
+      "type": "biginteger"
+    },
+    "authorName": {
+      "type": "string"
+    },
+    "anonymous": {
+      "type": "boolean",
+      "default": false
+    },
+    "text": {
+      "type": "text"
+    },
+    "media": {
+      "type": "string"
+    },
+    "link": {
+      "type": "string"
+    },
+    "sentAt": {
+      "type": "datetime"
+    },
+    "editedAt": {
+      "type": "datetime"
+    },
+    "statusSet": {
+      "type": "string"
+    },
+    "summary": {
+      "type": "string"
+    }
+  }
+}

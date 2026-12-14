@@ -1,9 +1,8 @@
 "use strict";
 
 const { randomBytes } = require("node:crypto");
+const { ORDER_UID } = require("../api/order/utils/order-stock");
 const { ORDER_POST_UID } = require("./content-types");
-
-const ORDER_UID = "api::order.order";
 
 const getPostTables = (strapi) => {
   const meta = strapi.db.metadata.get(ORDER_POST_UID);

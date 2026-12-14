@@ -1,5 +1,6 @@
 "use strict";
 
+const { ORDER_UID } = require("../api/order/utils/order-stock");
 const { scrub } = require("../supplier-watch/telegram");
 const { ORDER_POST_UID } = require("./content-types");
 const { firstPostOf } = require("./posts");
@@ -7,7 +8,6 @@ const { orderTelegramClient, readOrderTelegramConfig } = require("./settings");
 const { formatHeader, replaceHeader } = require("./status");
 const { EMOJI_BY_STATUS } = require("./texts");
 
-const ORDER_UID = "api::order.order";
 const chains = new WeakMap();
 
 const serializePerOrder = (strapi, orderId, work) => {

@@ -1,6 +1,6 @@
 "use strict";
 
-const { ERROR_CODES } = require("../api/order/utils/order-stock");
+const { ERROR_CODES, ORDER_UID } = require("../api/order/utils/order-stock");
 const { scrub } = require("../supplier-watch/telegram");
 const { describeMessage, saveComment } = require("./comments");
 const { ORDER_COMMENT_UID } = require("./content-types");
@@ -9,7 +9,6 @@ const { findPostByThread, recordThread } = require("./posts");
 const { parseStatusComment } = require("./status");
 const { REPLIES } = require("./texts");
 
-const ORDER_UID = "api::order.order";
 const ADMIN_STATUSES = new Set(["creator", "administrator"]);
 const THUMBS_UP = [{ type: "emoji", emoji: "👍" }];
 

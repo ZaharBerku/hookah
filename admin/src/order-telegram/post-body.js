@@ -1,0 +1,101 @@
+"use strict";
+
+const { REASON_LABEL } = require("./texts");
+
+const REASON_ORDER = ["client_refused", "supplier_out"];
+
+const keycap = (number) =>
+  String(number)
+    .split("")
+    .map((digit) => `${digit}️⃣`)
+    .join("");
+
+const ITEM_BLOCK = new RegExp(
+  "^( *)((?:\\d\\uFE0F\\u20E3)+) <b>Назва:</b> ([^\\n]*)\\n" +
+    "( *)<b>Кількість:</b> (\\d+)\\n" +
+    " *<b>Ціна:</b>[^\\n]*\\n" +
+    " *<b>Знижка:</b>[^\\n]*",
+  "gm",
+);
+
+const AMOUNT_LINE = /💵 <b>Загальна сума:<\/b> (\d+) грн/g;
+const DISCOUNTED_AMOUNT_LINE =
+  /💵 <b>Загальна сума зі знижкою:<\/b> (\d+) грн/g;
+
+const reasonLabels = (removed) =>
+  REASON_ORDER.filter((reason) => removed?.[reason] > 0).map(
+    (reason) => REASON_LABEL[reason],
+  );
+
+const patchBlock = (match, position, state) => {
+  const [, indent, emoji, name, quantityIndent, quantity] = match;
+  if (
+    emoji !== keycap(state.index) ||
+    Number(quantity) !== position.originalQuantity
+  ) {
+    state.failed = true;
+    return match[0];
+  }
+  const labels = reasonLabels(position.removed);
+  if (position.quantity === 0) {
+    const title = `${indent}${emoji} <s><b>Назва:</b> ${name}</s>`;
+    return labels.length
+      ? `${title}\n${quantityIndent}${labels.join(`\n${quantityIndent}`)}`
+      : title;
+  }
+  if (position.quantity < position.originalQuantity) {
+    const note = [`було ${position.originalQuantity}`, ...labels].join(", ");
+    const lines = match[0].split("\n");
+    lines[1] = `${quantityIndent}<b>Кількість:</b> ${position.quantity} (${note})`;
+    return lines.join("\n");
+  }
+  return match[0];
+};
+
+const patchAmount = (texts, pattern, label, current, original) => {
+  let found = 0;
+  const patched = texts.map((text) =>
+    text.replace(pattern, (line) => {
+      found += 1;
+      const was = current === original ? "" : ` (було ${original})`;
+      return `💵 <b>${label}</b> ${current} грн${was}`;
+    }),
+  );
+  return found === 1 ? patched : null;
+};
+
+const patchPostTexts = (baseTexts, view) => {
+  if (!view.changed) return baseTexts;
+
+  const state = { index: 0, failed: false };
+  let texts = baseTexts.map((text) =>
+    text.replace(ITEM_BLOCK, (...args) => {
+      state.index += 1;
+      const position = view.positions[state.index - 1];
+      if (!position) {
+        state.failed = true;
+        return args[0];
+      }
+      return patchBlock(args.slice(0, 6), position, state);
+    }),
+  );
+  if (state.failed || state.index !== view.positions.length) return null;
+
+  texts = patchAmount(
+    texts,
+    AMOUNT_LINE,
+    "Загальна сума:",
+    view.totals.amount,
+    view.originalTotals.amount,
+  );
+  if (!texts) return null;
+  return patchAmount(
+    texts,
+    DISCOUNTED_AMOUNT_LINE,
+    "Загальна сума зі знижкою:",
+    view.totals.amountWithDiscount,
+    view.originalTotals.amountWithDiscount,
+  );
+};
+
+module.exports = { patchPostTexts };

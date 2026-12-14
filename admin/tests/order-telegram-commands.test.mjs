@@ -48,11 +48,11 @@ test("parseComment ignores leading whitespace and a variation selector", () => {
   assert.deepEqual(parseComment("\n📦️ ок"), { type: "status", status: "Відправлено", cancelReason: null });
 });
 
-test("parseComment stops at a zero position or quantity", () => {
+test("parseComment stops at a zero position and rejects a zero quantity", () => {
   assert.deepEqual(parseComment("➖ 0"), remove("client_refused", []));
   assert.deepEqual(parseComment("➖ 2 0 3"), remove("client_refused", [line(2)]));
   assert.deepEqual(parseComment("➖ 2 х0 3"), remove("client_refused", []));
-  assert.deepEqual(parseComment("➖ 1 2 х0"), remove("client_refused", [line(1)]));
+  assert.deepEqual(parseComment("➖ 1 2 х0"), remove("client_refused", []));
   assert.deepEqual(parseComment("➖"), remove("client_refused", []));
 });
 
@@ -71,10 +71,37 @@ test("parseComment accepts a number sign before a position", () => {
   assert.deepEqual(parseComment("🚫 3 Х2"), remove("supplier_out", [line(3, 2)]));
 });
 
-test("parseComment drops a position with an invalid quantity", () => {
+test("parseComment rejects the whole command when any quantity is invalid", () => {
   assert.deepEqual(parseComment("🚫 2 x 100"), remove("supplier_out", []));
   assert.deepEqual(parseComment("🚫 2 x 007"), remove("supplier_out", []));
-  assert.deepEqual(parseComment("🚫 1 2 x 100"), remove("supplier_out", [line(1)]));
+  assert.deepEqual(parseComment("🚫 1 2 x 100"), remove("supplier_out", []));
+  assert.deepEqual(parseComment("🚫 2, 3 х0"), remove("supplier_out", []));
+  assert.deepEqual(parseComment("🚫 2 3 x 007"), remove("supplier_out", []));
+  assert.deepEqual(parseComment("➕ 1 2 х0"), { type: "items", kind: "restore", reason: null, lines: [] });
+});
+
+test("parseComment rejects more than 20 positions in one command", () => {
+  const twenty = Array.from({ length: 20 }, (_, index) => index + 1);
+  assert.deepEqual(parseComment(`➖ ${twenty.join(" ")}`), remove("client_refused", twenty.map((n) => line(n))));
+  assert.deepEqual(parseComment(`➖ ${twenty.join(" ")} 1`), remove("client_refused", []));
+});
+
+test("parseComment reads keycap and other Unicode digits", () => {
+  assert.deepEqual(parseComment("🚫 1️⃣0️⃣"), remove("supplier_out", [line(10)]));
+  assert.deepEqual(parseComment("➖ 3️⃣ х1"), remove("client_refused", [line(3, 1)]));
+  assert.deepEqual(parseComment("🚫 2️⃣ 5️⃣"), remove("supplier_out", [line(2), line(5)]));
+  assert.deepEqual(parseComment("🚫 🔟"), remove("supplier_out", [line(10)]));
+  assert.deepEqual(parseComment("🚫 ３"), remove("supplier_out", [line(3)]));
+  assert.deepEqual(parseComment("🚫 ٣"), remove("supplier_out", [line(3)]));
+  assert.deepEqual(parseComment("🚫 2️⃣х1️⃣"), remove("supplier_out", [line(2, 1)]));
+  assert.deepEqual(parseComment("🚫 3\u20E3"), remove("supplier_out", [line(3)]));
+  assert.deepEqual(parseComment("➕ ２ x ２"), { type: "items", kind: "restore", reason: null, lines: [line(2, 2)] });
+});
+
+test("parseComment never cancels the whole order on a 🚫 with any kind of digit", () => {
+  assert.deepEqual(parseComment("🚫 ０"), remove("supplier_out", []));
+  assert.deepEqual(parseComment("🚫 нема 𝟘"), remove("supplier_out", []));
+  assert.deepEqual(parseComment("🚫 поз 0️⃣"), remove("supplier_out", []));
 });
 
 test("parseComment does not cancel the order when a 🚫 command has digits but no position", () => {

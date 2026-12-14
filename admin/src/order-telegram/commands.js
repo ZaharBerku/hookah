@@ -6,9 +6,29 @@ const REMOVE_CLIENT = "➖";
 const RESTORE = "➕";
 const REMOVE_SUPPLIER = "🚫";
 const VARIATION_SELECTOR = "\uFE0F";
+const MAX_POSITIONS = 20;
 
+const KEYCAP = /([0-9])\uFE0F?\u20E3/g;
+const KEYCAP_TEN = /\u{1F51F}/gu;
+const UNICODE_DIGIT = /\p{Nd}/gu;
+const SINGLE_DIGIT = /^\p{Nd}$/u;
 const POSITION = /^[\s,]*[№#]?(\d{1,2})(?!\d)/;
 const QUANTITY = /^\s*[xXхХ×*]\s*(\d+)/;
+
+// Unicode keeps every decimal digit set as a run of ten code points from 0 to 9,
+// so a digit's value is its distance from the start of its run.
+const asciiDigit = (char) => {
+  let code = char.codePointAt(0);
+  let offset = 0;
+  while (SINGLE_DIGIT.test(String.fromCodePoint(code - 1))) {
+    code -= 1;
+    offset += 1;
+  }
+  return String(offset % 10);
+};
+
+const normalizeDigits = (text) =>
+  text.replace(KEYCAP, "$1").replace(KEYCAP_TEN, "10").replace(UNICODE_DIGIT, asciiDigit);
 
 function parseLines(rest) {
   const lines = [];
@@ -23,13 +43,12 @@ function parseLines(rest) {
     const quantityMatch = QUANTITY.exec(remaining);
     if (quantityMatch) {
       remaining = remaining.slice(quantityMatch[0].length);
-      if (quantityMatch[1].length > 2) break;
       quantity = Number(quantityMatch[1]);
-      if (quantity === 0) break;
+      if (quantityMatch[1].length > 2 || quantity === 0) return [];
     }
     lines.push({ position, quantity });
   }
-  return lines;
+  return lines.length > MAX_POSITIONS ? [] : lines;
 }
 
 function parseComment(text) {
@@ -48,8 +67,9 @@ function parseComment(text) {
     return { type: "status", status, cancelReason };
   }
 
-  const lines = parseLines(rest);
-  if (emoji === REMOVE_SUPPLIER && !/[0-9]/.test(rest)) {
+  const digits = normalizeDigits(rest);
+  const lines = parseLines(digits);
+  if (emoji === REMOVE_SUPPLIER && !/[0-9]/.test(digits)) {
     return { type: "status", status: STATUS.cancelled, cancelReason: REASON.supplierOut };
   }
   if (emoji === RESTORE) return { type: "items", kind: "restore", reason: null, lines };

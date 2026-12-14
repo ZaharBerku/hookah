@@ -71,6 +71,7 @@ test("a part goes to sendMessage with the channel, HTML and no link preview", as
     `https://api.telegram.org/bot${TOKEN}/sendMessage`
   );
   assert.equal(calls[0].init.method, "POST");
+  assert.equal(calls[0].init.cache, "no-store");
   assert.deepEqual(calls[0].body, {
     chat_id: CHANNEL,
     text: "<b>hi</b>",

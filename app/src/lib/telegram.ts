@@ -24,6 +24,7 @@ const sendPart = async (
     `https://api.telegram.org/bot${token}/sendMessage`,
     {
       method: "POST",
+      cache: "no-store",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
         chat_id: channelId,

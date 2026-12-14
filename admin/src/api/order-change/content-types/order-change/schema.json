@@ -1,0 +1,93 @@
+{
+  "kind": "collectionType",
+  "collectionName": "order_changes",
+  "info": {
+    "singularName": "order-change",
+    "pluralName": "order-changes",
+    "displayName": "Order change",
+    "description": "One removal or restoration of an order item made from a Telegram comment"
+  },
+  "options": {
+    "draftAndPublish": false
+  },
+  "pluginOptions": {},
+  "config": {
+    "settings": {
+      "bulkable": true,
+      "filterable": true,
+      "searchable": true,
+      "pageSize": 20,
+      "mainField": "summary",
+      "defaultSortBy": "changedAt",
+      "defaultSortOrder": "DESC"
+    }
+  },
+  "attributes": {
+    "order": {
+      "type": "relation",
+      "relation": "manyToOne",
+      "target": "api::order.order",
+      "inversedBy": "changes"
+    },
+    "position": {
+      "type": "integer"
+    },
+    "action": {
+      "type": "enumeration",
+      "enum": [
+        "removed",
+        "restored"
+      ]
+    },
+    "reason": {
+      "type": "enumeration",
+      "enum": [
+        "client_refused",
+        "supplier_out"
+      ]
+    },
+    "quantity": {
+      "type": "integer"
+    },
+    "compositeId": {
+      "type": "string"
+    },
+    "odId": {
+      "type": "integer"
+    },
+    "name": {
+      "type": "string"
+    },
+    "price": {
+      "type": "decimal"
+    },
+    "discount": {
+      "type": "integer"
+    },
+    "stockEffect": {
+      "type": "enumeration",
+      "enum": [
+        "returned",
+        "consumed",
+        "reserved",
+        "none",
+        "unmatched"
+      ]
+    },
+    "authorName": {
+      "type": "string"
+    },
+    "authorId": {
+      "type": "biginteger"
+    },
+    "commentMessageId": {
+      "type": "biginteger"
+    },
+    "changedAt": {
+      "type": "datetime"
+    },
+    "summary": {
+      "type": "string"
+    }
+  }
+}

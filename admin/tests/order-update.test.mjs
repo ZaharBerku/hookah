@@ -570,6 +570,25 @@ test("the reserved flag cannot be written by clients and follows cancel and rest
   assert.deepEqual(await f.stock(coal), [1, 1, 1, 1]);
 });
 
+test("original items cannot be written by clients", async () => {
+  const coal = await f.catalog.coal();
+  const original = [{ compositeId: coal.compositeId, quantity: 1 }];
+  const order = await f.insertOrder({
+    status: PROCESSING,
+    stock_reserved: true,
+    order: original,
+    original_items: JSON.stringify(original),
+  });
+  await f.updateOrder(order, { originalItems: [], name: "Renamed" });
+  const row = await f.orderRow(order);
+  const stored =
+    typeof row.original_items === "string"
+      ? JSON.parse(row.original_items)
+      : row.original_items;
+  assert.deepEqual(stored, original);
+  assert.equal(row.name, "Renamed");
+});
+
 test("cancelling an order that never reserved stock does not restock it", async () => {
   const coal = await f.catalog.coal();
   const order = await f.insertOrder({

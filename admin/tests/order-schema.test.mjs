@@ -66,6 +66,21 @@ test("the order stores who changed the status and when it was posted", () => {
   });
 });
 
+test("the order keeps the cancel reason, the original items and its change log", () => {
+  const { attributes } = orderSchema;
+  assert.deepEqual(attributes.cancelReason, {
+    type: "enumeration",
+    enum: ["client_refused", "supplier_out"],
+  });
+  assert.deepEqual(attributes.originalItems, { type: "json" });
+  assert.deepEqual(attributes.changes, {
+    type: "relation",
+    relation: "oneToMany",
+    target: "api::order-change.order-change",
+    mappedBy: "order",
+  });
+});
+
 test("the delivery type and courier address are optional fields, so older orders stay valid", () => {
   assert.deepEqual(orderSchema.attributes.deliveryType, {
     type: "enumeration",

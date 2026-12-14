@@ -36,6 +36,9 @@
     },
     "header": {
       "type": "string"
+    },
+    "baseText": {
+      "type": "text"
     }
   }
 }

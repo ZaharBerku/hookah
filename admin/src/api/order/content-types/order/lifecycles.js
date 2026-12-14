@@ -49,6 +49,7 @@ module.exports = {
     const { where, data } = event.params;
     if (!data) return;
     delete data.stockReserved;
+    delete data.originalItems;
     delete data.notifyClaimedAt;
     if (data.notifiedAt === null) delete data.notifiedAt;
     const { statusChanged } = await syncOrderUpdate(strapi, where, data);

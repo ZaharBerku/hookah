@@ -21,7 +21,11 @@ import type {
 const PAGE_SIZE = 250;
 const PAGE_TIMEOUT_MS = 10_000;
 
-export type ArticleListOptions = { category?: ArticleCategory; limit?: number };
+export type ArticleListOptions = {
+  category?: ArticleCategory;
+  slugs?: readonly string[];
+  limit?: number;
+};
 
 type ArticlePage<T> = {
   data: { attributes: T }[];
@@ -116,11 +120,19 @@ const safeList = async <T>(load: () => Promise<T[]>): Promise<T[]> => {
 
 export const listArticles = (
   locale: ArticleLocale,
-  { category, limit }: ArticleListOptions = {}
+  { category, slugs, limit }: ArticleListOptions = {}
 ): Promise<ArticleCard[]> =>
   list<ArticleCard>(
     GET_ARTICLES_QUERY,
-    { locale, ...(category && { filters: { category: { eq: category } } }) },
+    {
+      locale,
+      ...((category || slugs) && {
+        filters: {
+          ...(category && { category: { eq: category } }),
+          ...(slugs && { slug: { in: slugs } })
+        }
+      })
+    },
     limit
   );
 

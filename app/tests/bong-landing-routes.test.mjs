@@ -384,10 +384,11 @@ for (const locale of LOCALES) {
     );
     assert.deepEqual(metadata.alternates, alternates(locale, "sklyani"));
     assert.equal(metadata.title, entry.Metadata.title);
+    assert.deepEqual(metadata.robots, NOINDEX);
     await route.default(request(locale, { ...query }));
 
     const lists = listFilters(calls);
-    assert.ok(lists.length >= 2);
+    assert.ok(lists.length >= 1);
     for (const filters of lists) {
       assert.deepEqual(filters.currentProduct.bong.material, { eq: "glass" });
     }
@@ -450,7 +451,7 @@ for (const locale of LOCALES) {
       assert.deepEqual(metadata.robots, NOINDEX);
     }
 
-    assert.equal(warn.mock.callCount(), 4);
+    assert.equal(warn.mock.callCount(), 3);
     for (const { arguments: args } of warn.mock.calls) {
       assert.match(
         args.join(" "),

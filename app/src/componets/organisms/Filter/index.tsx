@@ -44,6 +44,7 @@ import {
   filterToggles,
   pageFilterGroups
 } from "@/utils/catalog/filterFacets";
+import { filterLandingPath } from "@/utils/catalog/filterLanding";
 import { decodeFilterPage } from "@/utils/catalog/filterPageKey";
 import {
   ListFilters,
@@ -51,7 +52,8 @@ import {
   sameFilters,
   withFilterParams
 } from "@/utils/catalog/filters";
-import { usePathname } from "@/utils/navigation";
+import { SORT_PARAM } from "@/utils/catalog/sort";
+import { usePathname, useRouter } from "@/utils/navigation";
 
 import { FilterSkeleton } from "./FilterSkeleton";
 
@@ -272,6 +274,7 @@ const Filter: FC<FilterProps> = ({
   const t = useTranslations("Filter");
   const tUnbranded = useTranslations("Unbranded");
   const pathname = usePathname();
+  const router = useRouter();
   const initialValues = useGetAllSearchParams();
   const { localization } = useStores();
   const titleId = useId();
@@ -321,7 +324,22 @@ const Filter: FC<FilterProps> = ({
     window.scrollTo(0, 0);
   };
 
+  const openLanding = (values: FormikValues) => {
+    const landing = filterLandingPath(pathname, appliedValues(values));
+    if (!landing) return false;
+    debouncedFetch.clear();
+    onClose && onClose();
+    const sort = new URLSearchParams(window.location.search).get(SORT_PARAM);
+    router.push(
+      sort
+        ? `${landing}?${new URLSearchParams({ [SORT_PARAM]: sort })}`
+        : landing
+    );
+    return true;
+  };
+
   const handleSubmit = async (values: FormikValues) => {
+    if (openLanding(values)) return;
     if (isMobile) applyInUrl(values);
     else await debouncedFetch(values);
   };

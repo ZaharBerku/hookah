@@ -7,16 +7,16 @@ import type {
   ArticleLocale
 } from "@/utils/types/query/article";
 
-interface SectionArticlesProps {
-  locale: ArticleLocale;
-  category: Extract<ArticleCategory, "hookah" | "coal" | "accessory">;
-}
+type SectionArticlesProps = { locale: ArticleLocale } & (
+  | { category: Extract<ArticleCategory, "hookah" | "coal" | "accessory"> }
+  | { slugs: readonly string[] }
+);
 
 export async function SectionArticles({
   locale,
-  category
+  ...selection
 }: SectionArticlesProps) {
-  const articles = await listArticlesSafe(locale, { category, limit: 3 });
+  const articles = await listArticlesSafe(locale, { ...selection, limit: 3 });
   if (!articles.length) return null;
 
   const t = await getTranslations({ locale, namespace: "Blog" });

@@ -7,6 +7,7 @@ interface PriceTableProps {
   caption: string;
   productLabel: string;
   priceLabel: string;
+  roleLabel?: string;
   rows: PriceRow[];
   formatPrice: (price: number) => string;
 }
@@ -15,6 +16,7 @@ const PriceTable: FC<PriceTableProps> = ({
   caption,
   productLabel,
   priceLabel,
+  roleLabel,
   rows,
   formatPrice
 }) => {
@@ -27,6 +29,11 @@ const PriceTable: FC<PriceTableProps> = ({
         </caption>
         <thead>
           <tr className="border-b border-light text-black">
+            {roleLabel && (
+              <th scope="col" className="py-2 pr-4 font-bold">
+                {roleLabel}
+              </th>
+            )}
             <th scope="col" className="py-2 pr-4 font-bold">
               {productLabel}
             </th>
@@ -36,8 +43,9 @@ const PriceTable: FC<PriceTableProps> = ({
           </tr>
         </thead>
         <tbody>
-          {rows.map(({ name, href, price }) => (
+          {rows.map(({ name, href, price, role }) => (
             <tr key={href} className="border-b border-light">
+              {roleLabel && <td className="py-2 pr-4">{role}</td>}
               <td className="py-2 pr-4">
                 <Link href={href} className="underline">
                   {name}

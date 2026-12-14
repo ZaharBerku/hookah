@@ -1,13 +1,17 @@
 import { Breadcrumb } from "@/componets/molecules/Breadcrumb";
 import { Head } from "@/componets/molecules/Head";
 import { CityMenu } from "@/componets/organisms/CityMenu";
+import { PriceTable } from "@/componets/organisms/PriceTable";
+import { SectionArticles } from "@/componets/organisms/SectionArticles";
 import { SectionFAQ } from "@/componets/organisms/SectionFAQ";
 import { SectionText } from "@/componets/organisms/SectionText";
 import { ProductsPage } from "@/componets/pages/ProductsPage";
 import { GET_BRANDS_BY_TYPE_SLUG_QUERY } from "@/query/brand";
 import { GET_TYPES_BY_SLUG_QUERY } from "@/query/type";
 import { getTranslations } from "next-intl/server";
+import { redirect } from "next/navigation";
 
+import { bongPriceRows } from "@/lib/bongPriceTable";
 import { categoryMetadataText } from "@/lib/categoryPrice";
 import { listingCityMenu } from "@/lib/landingCityLinks";
 import {
@@ -25,8 +29,15 @@ import {
 import { requireListingType } from "@/lib/requireListingType";
 import { cachedQuery, getCachedQuery } from "@/lib/server";
 import { listingTypeSections } from "@/lib/typeTextSections";
+import { typeArticleSlugs } from "@/utils/catalog/bong";
+import { filterLandingRedirect } from "@/utils/catalog/filterLanding";
 import { encodeFilterPage } from "@/utils/catalog/filterPageKey";
-import { hasTypePriceTitle, typeFaqTitle } from "@/utils/catalog/listingType";
+import {
+  hasTypePriceTable,
+  hasTypePriceTitle,
+  typeFaqTitle
+} from "@/utils/catalog/listingType";
+import { priceTableMonth } from "@/utils/catalog/priceTable";
 import { checkImageFormat, getLocale } from "@/utils/helpers";
 import { buildAlternates } from "@/utils/seo/alternates";
 import { getBreadcrumbProps } from "@/utils/seo/breadcrumbs";
@@ -53,6 +64,8 @@ export default async function BongType({
   });
 
   const page = `/bong/${params.type}`;
+  const landingRedirect = filterLandingRedirect(locale, page, searchParams);
+  if (landingRedirect) redirect(landingRedirect);
   const [{ data, loading }, initialList, filterMissing] = await Promise.all([
     getCachedQuery({
       params,
@@ -71,14 +84,20 @@ export default async function BongType({
     listingFilterMissing({ locale, page, type: params.type, searchParams })
   ]);
   const brands = data.brands.data;
-  const [ownSections, cityMenu] = await Promise.all([
+  const laterPage = isLaterListPage(searchParams);
+  const [ownSections, cityMenu, priceRows] = await Promise.all([
     listingTypeSections(entry, Category.BONG, params.type),
     listingCityMenu(locale, {
       category: Category.BONG,
       type: params.type
-    })
+    }),
+    !laterPage && hasTypePriceTable(entry)
+      ? bongPriceRows(locale, params.type, (role) =>
+          t(`priceTable.roles.${role}`)
+        )
+      : []
   ]);
-  const laterPage = isLaterListPage(searchParams);
+  const articleSlugs = laterPage ? [] : typeArticleSlugs(params.type);
 
   return (
     <>
@@ -104,11 +123,28 @@ export default async function BongType({
         defaultPageFilter={encodeFilterPage(page)}
         filterMissing={filterMissing}
       />
+      {articleSlugs.length ? (
+        <SectionArticles locale={locale} slugs={articleSlugs} />
+      ) : null}
       {laterPage ? null : (
         <SectionText
           sections={[...ownSections, ...(cityMenu?.sections ?? [])]}
           locale={locale}
         >
+          {priceRows.length ? (
+            <PriceTable
+              caption={t("priceTable.caption", {
+                month: priceTableMonth(locale)
+              })}
+              roleLabel={t("priceTable.role")}
+              productLabel={t("priceTable.product")}
+              priceLabel={t("priceTable.price")}
+              rows={priceRows}
+              formatPrice={(price) =>
+                t("priceTable.priceValue", { price: String(price) })
+              }
+            />
+          ) : null}
           {cityMenu && (
             <CityMenu summary={cityMenu.summary} links={cityMenu.links} />
           )}

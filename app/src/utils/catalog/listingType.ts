@@ -59,6 +59,9 @@ export const hasTypePriceTitle = (entry: MessageObject | undefined) => {
   );
 };
 
+export const hasTypePriceTable = (entry: MessageObject | undefined) =>
+  messageObject(entry?.priceTable) !== undefined;
+
 export const typeFaqTitle = (entry: MessageObject | undefined) =>
   typeof entry?.faqTitle === "string" ? entry.faqTitle : undefined;
 

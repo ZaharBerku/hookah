@@ -182,6 +182,38 @@ describe("diffProduct with one link", () => {
     assert.deepEqual(inStock.warnings.map((warning) => warning.code), ["stock-rows-differ"]);
   });
 
+  describe("restock hold", () => {
+    const NOW = new Date("2026-12-15T10:00:00.000Z");
+    const heldRows = (until, fields = {}) => [row({ numberOf: 0, restockHeldUntil: until, ...fields }), row({ numberOf: 0, restockHeldUntil: until })];
+    const run = (item, rows) => diffProduct({ documentId: "product-1", rows }, [link(item)], { now: NOW });
+
+    test("an active hold keeps an in-stock supplier from restocking and warns once", () => {
+      const result = run(supplierItem(), heldRows("2026-12-20T10:00:00.000Z"));
+      assert.deepEqual(result.changes, []);
+      assert.deepEqual(result.warnings.map((warning) => [warning.code, warning.until]), [["restock-held", "2026-12-20T10:00:00.000Z"]]);
+      assert.match(result.warnings[0].message, /taken off sale by an order comment/);
+    });
+
+    test("the latest hold of the rows counts", () => {
+      const rows = [row({ numberOf: 0, restockHeldUntil: "2026-12-10T10:00:00.000Z" }), row({ numberOf: 0, restockHeldUntil: new Date("2026-12-20T10:00:00.000Z") })];
+      assert.deepEqual(run(supplierItem(), rows).warnings.map((warning) => warning.until), ["2026-12-20T10:00:00.000Z"]);
+    });
+
+    test("a hold in the past restocks as usual", () => {
+      const result = run(supplierItem(), heldRows("2026-12-14T10:00:00.000Z"));
+      assert.deepEqual(result.changes.map(brief), [change({ field: "numberOf", from: 0, to: RESTOCK_QUANTITY, reason: "supplier-in-stock" })]);
+      assert.deepEqual(result.warnings, []);
+    });
+
+    test("a hold does not stop the price or zeroing", () => {
+      const priced = run(supplierItem({ price: 1800 }), heldRows("2026-12-20T10:00:00.000Z"));
+      assert.deepEqual(priced.changes.map((entry) => entry.field), ["price"]);
+      const zeroed = run(supplierItem({ inStock: false }), [row({ numberOf: 5, restockHeldUntil: "2026-12-20T10:00:00.000Z" })]);
+      assert.deepEqual(zeroed.changes.map(brief), [change({ field: "numberOf", from: 5, to: 0, reason: "supplier-out-of-stock" })]);
+      assert.deepEqual(zeroed.warnings, []);
+    });
+  });
+
   test("option names compare in Unicode normal form", () => {
     const decomposed = "Сірий".normalize("NFD");
     assert.notEqual(decomposed, "Сірий");

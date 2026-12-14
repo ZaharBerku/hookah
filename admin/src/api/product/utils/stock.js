@@ -110,6 +110,18 @@ const applyStock = (strapi, trx, documentId, stock) => {
     .update({ [table.numberOf]: stock, [table.stockBase]: stock });
 };
 
+/** A hand-made stock change ends the hold; supplier watching and orders write stock without calling this. */
+const clearRestockHold = (strapi, trx, documentId) => {
+  const table = columnsOf(strapi);
+  const held = strapi.db.metadata.get(PRODUCT_UID).attributes.restockHeldUntil.columnName;
+  return strapi.db
+    .connection(table.tableName)
+    .transacting(trx)
+    .where(table.documentId, documentId)
+    .whereNotNull(held)
+    .update({ [held]: null });
+};
+
 const fillMissingStockBase = (strapi) => {
   const table = columnsOf(strapi);
   return strapi.db
@@ -143,6 +155,7 @@ module.exports = {
   decideStock,
   setStockData,
   applyStock,
+  clearRestockHold,
   patchStock,
   busyError,
   isBusyError,

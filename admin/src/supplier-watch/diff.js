@@ -33,6 +33,12 @@ const optionNames = (options) =>
       .filter(Boolean)
   );
 
+const latestDate = (values) => {
+  const times = values.filter((value) => value !== null && value !== undefined).map((value) => new Date(value));
+  const valid = times.filter((date) => !Number.isNaN(date.getTime()));
+  return valid.length === 0 ? null : new Date(Math.max(...valid)).toISOString();
+};
+
 // Zeroing is due while any row has stock; a restock only when every row is empty.
 const summarizeRows = (rows) => {
   const stocks = rows.map((row) => toNumber(row.numberOf) ?? 0);
@@ -40,6 +46,7 @@ const summarizeRows = (rows) => {
     prices: rows.map((row) => toNumber(row.price)),
     lowestStock: Math.min(...stocks),
     highestStock: Math.max(...stocks),
+    heldUntil: latestDate(rows.map((row) => row.restockHeldUntil)),
   };
 };
 
@@ -86,6 +93,7 @@ const WARNING_MESSAGES = {
   "stock-rows-differ": "some rows of the product are out of stock and some are not, so the stock is left unchanged",
   "broken-link": "a link of the product points to a supplier item or supplier that no longer exists, so the product is never zeroed; delete that link",
   "other-supplier-stale": "a linked item of another supplier has no fresh data, so the product is left unchanged where that item could decide",
+  "restock-held": "the product was taken off sale by an order comment, so its stock is not restored until the hold ends",
   "price-missing": "the best-ranked supplier that has the product in stock shows no price, so the price is left unchanged",
   "price-rule-invalid": "the price rule of the product gives no valid price (zero or below, or too large) for the supplier price, so the price is left unchanged",
 };
@@ -120,7 +128,7 @@ const priceSource = (ranked) => {
  * 0 only when every link is fresh and out. Price: see `priceSource`, held back while a better-ranked link
  * is stale, then passed through the product's `priceRule`; a fixed price ignores the suppliers.
  */
-const diffProduct = ({ documentId, rows, priceRule = null }, links) => {
+const diffProduct = ({ documentId, rows, priceRule = null }, links, { now = new Date() } = {}) => {
   const product = summarizeRows(rows);
   const ranked = rankLinks(links).map((link) => ({ link, verdict: linkVerdict(link) }));
   const changes = [];
@@ -175,7 +183,9 @@ const diffProduct = ({ documentId, rows, priceRule = null }, links) => {
   let stockHeldBy = [];
   const inStock = ranked.find((entry) => entry.verdict.state === "in");
   if (inStock) {
-    if (product.highestStock <= 0) {
+    if (product.highestStock <= 0 && product.heldUntil !== null && new Date(product.heldUntil) > now) {
+      warn(inStock, "restock-held", { option: null, until: product.heldUntil });
+    } else if (product.highestStock <= 0) {
       changes.push({ ...base(inStock), field: "numberOf", from: product.highestStock, to: RESTOCK_QUANTITY, reason: inStock.verdict.reason, sources: [sourceOf(inStock)] });
     } else if (product.lowestStock <= 0) warn(inStock, "stock-rows-differ");
   } else if (ranked.every((entry) => entry.verdict.state === "out")) {

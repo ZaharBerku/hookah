@@ -10,6 +10,7 @@ const {
   decideStock,
   setStockData,
   applyStock,
+  clearRestockHold,
   patchStock,
   busyError,
   isBusyError,
@@ -318,6 +319,7 @@ const onUpdate = (strapi) => async (context, next) =>
     if (stock !== undefined) {
       await applyStock(strapi, trx, documentId, stock);
       patchStock(result, stock);
+      if (locked.length > 0 && stock !== currentStock(locked)) await clearRestockHold(strapi, trx, documentId);
     }
     return result;
   });

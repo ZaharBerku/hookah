@@ -41,7 +41,7 @@ const allowedChanges = ({ linkedProducts, maxChangeShare, minChangeFloor }) =>
 const planEntry = (entry, context, okWatches) => {
   const classified = entry.links.map((link) => classifyLink(link, context, okWatches));
   const links = classified.filter((link) => !link.unused);
-  const diff = diffProduct(entry, links);
+  const diff = diffProduct(entry, links, context?.now === undefined ? {} : { now: new Date(context.now) });
   return {
     links,
     unused: classified.filter((link) => link.unused),

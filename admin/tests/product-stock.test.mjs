@@ -247,6 +247,38 @@ describe("one stock figure per product", { skip: SKIP_REASON }, () => {
     assert.deepEqual(await stockOf(coal), [2, 2, 2, 2]);
   });
 
+  const holdOf = async (product) => [
+    ...new Set((await f.products().where("document_id", product.documentId).select("restock_held_until")).map((row) => row.restock_held_until && new Date(row.restock_held_until).toISOString())),
+  ];
+  const holdProduct = (product, until) =>
+    strapi.db
+      .connection(strapi.db.metadata.get(PRODUCT_UID).tableName)
+      .where("document_id", product.documentId)
+      .update({ restock_held_until: new Date(until) });
+  const UNTIL = "2027-01-01T00:00:00.000Z";
+
+  test("a stock change by hand ends the restock hold on every row, a save that keeps the stock does not", async () => {
+    const coal = await f.catalog.coal();
+    await holdProduct(coal, UNTIL);
+    const kept = await saveForm(coal, (await openForm(coal))({ descriptions: "same stock" }));
+    assert.equal(kept.status, 200, JSON.stringify(kept.body));
+    assert.deepEqual(await holdOf(coal), [UNTIL]);
+    const typedSame = await saveForm(coal, (await openForm(coal))({ numberOf: 2 }));
+    assert.equal(typedSame.status, 200, JSON.stringify(typedSame.body));
+    assert.deepEqual(await holdOf(coal), [UNTIL]);
+    const changed = await saveForm(coal, (await openForm(coal))({ numberOf: 7 }));
+    assert.equal(changed.status, 200, JSON.stringify(changed.body));
+    assert.deepEqual(await stockOf(coal), [7, 7, 7, 7]);
+    assert.deepEqual(await holdOf(coal), [null]);
+  });
+
+  test("an order stock move does not end the restock hold", async () => {
+    const coal = await f.catalog.coal();
+    await holdProduct(coal, UNTIL);
+    await order(coal);
+    assert.deepEqual(await holdOf(coal), [UNTIL]);
+  });
+
   test("a stock change from a form opened before an order is refused and saves nothing", async () => {
     const coal = await f.catalog.coal();
     const form = await openForm(coal);

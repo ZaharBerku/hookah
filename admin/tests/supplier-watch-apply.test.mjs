@@ -294,6 +294,39 @@ describe("supplier watch apply on Strapi", { skip: SKIP_REASON }, () => {
     assert.deepEqual((await stocks(product)).map(([numberOf]) => numberOf), [0, 0, 0, 0]);
   });
 
+  test("a restock hold keeps an empty product empty while the supplier has it, and survives zeroing and price writes", async () => {
+    const { supplier, path } = await setup();
+    const site = createSite();
+    site.product("361", { price: 100 });
+    site.product("362", { price: 100 });
+    site.listing(path(), ["361", "362"]);
+    await run(supplier, site, { mode: "report" });
+    const empty = await createLinked(supplier, "361", { stock: 0 });
+    const stocked = await createLinked(supplier, "362");
+    const until = new Date(clock + 3 * 24 * 60 * 60 * 1000);
+    const hold = (product) => fixtures.products().where("document_id", product.documentId).update({ restock_held_until: until });
+    await hold(empty);
+    await hold(stocked);
+    const heldOf = async (product) => [...new Set((await rows(product).select("restock_held_until")).map((row) => new Date(row.restock_held_until).getTime()))];
+    site.product("361", { price: 150 });
+    site.product("362", { inStock: false });
+
+    const held = await run(supplier, site);
+
+    assert.deepEqual(held.apply.changes.map((change) => [change.productName, change.field, change.to]).sort(), [
+      [empty.name, "price", 150],
+      [stocked.name, "numberOf", 0],
+    ].sort());
+    assert.deepEqual(held.apply.warnings.map((warning) => [warning.productName, warning.code]), [[empty.name, "restock-held"]]);
+    assert.deepEqual((await stocks(empty)).map(([numberOf]) => numberOf), [0, 0, 0, 0]);
+    assert.deepEqual(await heldOf(empty), [until.getTime()]);
+    assert.deepEqual(await heldOf(stocked), [until.getTime()]);
+
+    clock += 4 * 24 * 60 * 60 * 1000;
+    const released = await run(supplier, site);
+    assert.deepEqual(released.apply.changes.map((change) => [change.productName, change.field, change.to]), [[empty.name, "numberOf", 10]]);
+  });
+
   test("the safety valve blocks a run that would change too many linked products", async () => {
     const { supplier, path } = await setup({ maxChangeShare: 0.3, minChangeFloor: 1 });
     const site = createSite();

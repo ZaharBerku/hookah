@@ -13,12 +13,13 @@ const instantOf = (value) => {
   return Number.isFinite(time) ? time : null;
 };
 
-// The admin form echoes the stored stamp; only a new time marks a stamp set by the caller.
+// The admin form echoes the stamp it loaded; only a time later than the stored one is set by the caller.
 const carriesFreshStamp = async (where, data) => {
   const sent = instantOf(data.statusChangedAt);
   if (sent === null) return false;
   const stored = await strapi.db.query(ORDER_UID).findOne({ where, select: ["statusChangedAt"] });
-  return sent !== instantOf(stored?.statusChangedAt);
+  const storedAt = instantOf(stored?.statusChangedAt);
+  return storedAt === null || sent > storedAt;
 };
 
 module.exports = {

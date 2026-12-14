@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { createRequire } from "node:module";
 import { after, afterEach, before, beforeEach, test } from "node:test";
 import {
+  CANCELLED,
   DONE,
   ORDER_UID,
   PROCESSING,
@@ -181,6 +182,39 @@ test("a refused edit does not fail the update", async () => {
   assert.equal((await storedPost(order)).header, `🔄 ${PROCESSING}`);
 });
 
+test("a Telegram edit that never answers does not hold up the update", async () => {
+  const order = await postedOrder();
+  let edited;
+  let answer;
+  const asked = new Promise((resolve) => (edited = resolve));
+  const pending = new Promise((resolve) => (answer = resolve));
+  strapi.orderTelegramClient = {
+    call(method) {
+      if (method === "editMessageText") edited();
+      return pending;
+    },
+  };
+  let timer;
+  const timeout = new Promise((_, reject) => {
+    timer = setTimeout(() => reject(new Error("the update waited for Telegram")), 2000);
+  });
+  try {
+    await Promise.race([
+      strapi.documents(ORDER_UID).update({
+        documentId: order.documentId,
+        data: { orderStatus: SHIPPED },
+      }),
+      timeout,
+    ]);
+    await Promise.race([asked, timeout]);
+  } finally {
+    clearTimeout(timer);
+    answer(true);
+    await settle();
+  }
+  assert.equal(await f.statusOf(order), SHIPPED);
+});
+
 test("message is not modified is treated as done", async () => {
   const order = await postedOrder();
   client.failWith(
@@ -264,6 +298,35 @@ test("a form echo of the previous stamp is restamped as the admin panel", async 
   const header = edits()[0].params.text.split("\n", 1)[0];
   assert.ok(header.includes(" · адмінка · "), header);
   assert.ok(!header.includes("Назар"), header);
+});
+
+test("a stale form saved after a newer comment is restamped as the admin panel", async () => {
+  const order = await postedOrder();
+  const t0 = new Date(Date.now() - 120000);
+  const t1 = new Date(Date.now() - 60000);
+  await f.updateOrder(order, {
+    orderStatus: SHIPPED,
+    statusChangedBy: "Назар",
+    statusChangedAt: t0.toISOString(),
+    statusCommentId: 42,
+  });
+  const staleForm = { statusChangedBy: "Назар", statusChangedAt: t0.toISOString(), statusCommentId: 42 };
+  await f.updateOrder(order, {
+    orderStatus: DONE,
+    statusChangedBy: "Олег",
+    statusChangedAt: t1.toISOString(),
+    statusCommentId: 99,
+  });
+  assert.deepEqual(await stampOf(order), { by: "Олег", at: t1.getTime(), commentId: 99 });
+  await settle();
+  client.calls.length = 0;
+
+  const startedAt = Date.now();
+  await f.updateOrder(order, { orderStatus: CANCELLED, ...staleForm });
+  await settle();
+  await assertFreshAdminStamp(order, startedAt);
+  const header = edits()[0].params.text.split("\n", 1)[0];
+  assert.ok(header.startsWith(`❌ ${CANCELLED} · адмінка · `), header);
 });
 
 test("an author without a time is not an explicit stamp", async () => {

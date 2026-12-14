@@ -51,7 +51,8 @@ test("parseComment ignores leading whitespace and a variation selector", () => {
 test("parseComment stops at a zero position or quantity", () => {
   assert.deepEqual(parseComment("➖ 0"), remove("client_refused", []));
   assert.deepEqual(parseComment("➖ 2 0 3"), remove("client_refused", [line(2)]));
-  assert.deepEqual(parseComment("➖ 2 х0 3"), remove("client_refused", [line(2)]));
+  assert.deepEqual(parseComment("➖ 2 х0 3"), remove("client_refused", []));
+  assert.deepEqual(parseComment("➖ 1 2 х0"), remove("client_refused", [line(1)]));
   assert.deepEqual(parseComment("➖"), remove("client_refused", []));
 });
 

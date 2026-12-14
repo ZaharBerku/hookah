@@ -24,10 +24,7 @@ function parseLines(rest) {
     if (quantityMatch) {
       remaining = remaining.slice(quantityMatch[0].length);
       quantity = Number(quantityMatch[1]);
-      if (quantity === 0) {
-        lines.push({ position, quantity: null });
-        break;
-      }
+      if (quantity === 0) break;
     }
     lines.push({ position, quantity });
   }

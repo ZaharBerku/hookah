@@ -2080,6 +2080,54 @@ export interface ApiSupplierOwnStockSupplierOwnStock
   };
 }
 
+export interface ApiSupplierPriceRuleSupplierPriceRule
+  extends Struct.CollectionTypeSchema {
+  collectionName: 'supplier_price_rules';
+  info: {
+    description: 'Our price for a product, a brand or a type while the supplier watch keeps syncing stock: a markup on the supplier price or a fixed price. A product rule beats a brand rule, which beats a type rule; own stock beats them all';
+    displayName: 'Supplier price rule';
+    pluralName: 'supplier-price-rules';
+    singularName: 'supplier-price-rule';
+  };
+  options: {
+    draftAndPublish: false;
+  };
+  pluginOptions: {
+    i18n: {
+      localized: false;
+    };
+  };
+  attributes: {
+    createdAt: Schema.Attribute.DateTime;
+    createdBy: Schema.Attribute.Relation<'oneToOne', 'admin::user'> &
+      Schema.Attribute.Private;
+    fixedPrice: Schema.Attribute.Decimal;
+    kind: Schema.Attribute.Enumeration<['markup', 'fixed']> &
+      Schema.Attribute.Required &
+      Schema.Attribute.DefaultTo<'markup'>;
+    locale: Schema.Attribute.String & Schema.Attribute.Private;
+    localizations: Schema.Attribute.Relation<
+      'oneToMany',
+      'api::supplier-price-rule.supplier-price-rule'
+    > &
+      Schema.Attribute.Private;
+    markupAmount: Schema.Attribute.Decimal;
+    markupPercent: Schema.Attribute.Decimal;
+    note: Schema.Attribute.Text;
+    publishedAt: Schema.Attribute.DateTime;
+    rounding: Schema.Attribute.Enumeration<['none', 'whole', 'up5', 'up10']> &
+      Schema.Attribute.DefaultTo<'whole'>;
+    target: Schema.Attribute.Enumeration<['product', 'brand', 'type']> &
+      Schema.Attribute.Required &
+      Schema.Attribute.DefaultTo<'product'>;
+    targetDocumentId: Schema.Attribute.String & Schema.Attribute.Required;
+    targetName: Schema.Attribute.String;
+    updatedAt: Schema.Attribute.DateTime;
+    updatedBy: Schema.Attribute.Relation<'oneToOne', 'admin::user'> &
+      Schema.Attribute.Private;
+  };
+}
+
 export interface ApiSupplierWatchSettingsSupplierWatchSettings
   extends Struct.SingleTypeSchema {
   collectionName: 'supplier_watch_settings';
@@ -3073,6 +3121,7 @@ declare module '@strapi/strapi' {
       'api::supplier-item.supplier-item': ApiSupplierItemSupplierItem;
       'api::supplier-link.supplier-link': ApiSupplierLinkSupplierLink;
       'api::supplier-own-stock.supplier-own-stock': ApiSupplierOwnStockSupplierOwnStock;
+      'api::supplier-price-rule.supplier-price-rule': ApiSupplierPriceRuleSupplierPriceRule;
       'api::supplier-watch-settings.supplier-watch-settings': ApiSupplierWatchSettingsSupplierWatchSettings;
       'api::supplier-watch.supplier-watch': ApiSupplierWatchSupplierWatch;
       'api::supplier.supplier': ApiSupplierSupplier;

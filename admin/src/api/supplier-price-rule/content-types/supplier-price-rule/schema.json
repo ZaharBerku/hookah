@@ -1,0 +1,86 @@
+{
+  "kind": "collectionType",
+  "collectionName": "supplier_price_rules",
+  "info": {
+    "singularName": "supplier-price-rule",
+    "pluralName": "supplier-price-rules",
+    "displayName": "Supplier price rule",
+    "description": "Our price for a product, a brand or a type while the supplier watch keeps syncing stock: a markup on the supplier price or a fixed price. A product rule beats a brand rule, which beats a type rule; own stock beats them all"
+  },
+  "options": {
+    "draftAndPublish": false
+  },
+  "pluginOptions": {
+    "i18n": {
+      "localized": false
+    }
+  },
+  "config": {
+    "settings": {
+      "bulkable": true,
+      "filterable": true,
+      "searchable": true,
+      "pageSize": 20,
+      "mainField": "targetName",
+      "defaultSortBy": "targetName",
+      "defaultSortOrder": "ASC"
+    },
+    "metadatas": {
+      "targetName": {
+        "edit": {
+          "visible": true,
+          "editable": false
+        },
+        "list": {
+          "searchable": true,
+          "sortable": true
+        }
+      }
+    }
+  },
+  "attributes": {
+    "target": {
+      "type": "enumeration",
+      "enum": ["product", "brand", "type"],
+      "default": "product",
+      "required": true
+    },
+    "targetDocumentId": {
+      "type": "string",
+      "required": true
+    },
+    "targetName": {
+      "type": "string"
+    },
+    "kind": {
+      "type": "enumeration",
+      "enum": ["markup", "fixed"],
+      "default": "markup",
+      "required": true
+    },
+    "markupPercent": {
+      "type": "decimal"
+    },
+    "markupAmount": {
+      "type": "decimal"
+    },
+    "fixedPrice": {
+      "type": "decimal"
+    },
+    "rounding": {
+      "type": "enumeration",
+      "enum": ["none", "whole", "up5", "up10"],
+      "default": "whole"
+    },
+    "note": {
+      "type": "text"
+    }
+  },
+  "indexes": [
+    {
+      "name": "supplier_price_rules_target_unique",
+      "type": "unique",
+      "columns": ["target_document_id", "target"]
+    }
+  ]
+}

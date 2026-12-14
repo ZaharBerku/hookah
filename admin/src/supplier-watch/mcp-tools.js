@@ -1,9 +1,11 @@
 "use strict";
 
-const { SUPPLIER_ITEM_UID, SUPPLIER_UID } = require("./content-types");
+const { SUPPLIER_ITEM_UID, SUPPLIER_PRICE_RULE_UID, SUPPLIER_UID } = require("./content-types");
 const { LinkRefusal, linkProductToSupplierItem, unlinkProductFromSupplierItem } = require("./link");
 const { OwnStockRefusal, setOwnStock } = require("./own-stock");
 const { PRODUCT_UID, UPDATE, canUpdateProductDocument } = require("./permissions");
+const { KINDS, PriceRuleRefusal, ROUNDINGS, TARGETS } = require("./price-rules");
+const { listPriceRules, priceRuleStatus, setPriceRule } = require("./price-rule-store");
 const { formatRunReport } = require("./report");
 const { runAndReport } = require("./run");
 const { registerMcpTool } = require("../storefront/mcp-tool");
@@ -12,6 +14,9 @@ const RUN_TOOL = "supplier_watch_run";
 const LINK_TOOL = "supplier_watch_link";
 const UNLINK_TOOL = "supplier_watch_unlink";
 const OWN_STOCK_TOOL = "supplier_watch_own_stock";
+const PRICE_RULE_TOOL = "supplier_watch_price_rule";
+const PRICE_RULES_TOOL = "supplier_watch_price_rules";
+const READ = "plugin::content-manager.explorer.read";
 
 const MCP_LIST_CAP = 50;
 
@@ -45,7 +50,7 @@ const buildRunTool = (z, deps = {}) => ({
   name: RUN_TOOL,
   title: "Run supplier watch",
   description:
-    "Crawls one supplier now: records its listed items (new, changed, gone) and, when the supplier's mode is apply, writes the price and stock changes of every product linked to it, deciding with the fresh data of all the suppliers each product is linked to, and refreshes the storefront once; products marked as our own stock (supplier_watch_own_stock) are never changed and only counted. Sends the Telegram report and returns the run result; every list in it holds at most 50 entries and \"truncated\" counts what was left out. mode \"report\" only reports; a run can never be raised from report to apply. watchDocumentIds limits the run to some watches (gone items are not counted then). A manual run never moves the supplier's night schedule. May take minutes on a large supplier. Needs the update permission on suppliers, and on products unless mode is \"report\".",
+    "Crawls one supplier now: records its listed items (new, changed, gone) and, when the supplier's mode is apply, writes the price and stock changes of every product linked to it, deciding with the fresh data of all the suppliers each product is linked to, and refreshes the storefront once; a product with a price rule (supplier_watch_price_rule) gets the rule's price instead of the supplier price, and products marked as our own stock (supplier_watch_own_stock) are never changed and only counted. Sends the Telegram report and returns the run result; every list in it holds at most 50 entries and \"truncated\" counts what was left out. mode \"report\" only reports; a run can never be raised from report to apply. watchDocumentIds limits the run to some watches (gone items are not counted then). A manual run never moves the supplier's night schedule. May take minutes on a large supplier. Needs the update permission on suppliers, and on products unless mode is \"report\".",
   auth: { policies: [{ action: UPDATE, subject: SUPPLIER_UID }] },
   resolveInputSchema: () =>
     z.object({
@@ -123,7 +128,7 @@ const buildLinkTool = (z) => ({
   name: LINK_TOOL,
   title: "Link product to supplier item",
   description:
-    "Adds a link from a product (every locale, draft and published, nothing is published) to one supplier item, or updates the colour of that link, so the supplier watch keeps its price and stock in sync. A product may be linked to items of several suppliers; links to other items are kept. Only suppliers that are enabled and in apply mode decide, and an item ignored by a person never does: stock is 10 while any of their linked items with fresh data is in stock and 0 only when every one has fresh data and none is; the price is the RRP of the in-stock item of the supplier with the lowest priority number, or, while none is in stock, of the best-ranked item that is not gone. supplierOption names the supplier's colour of this variant (as that supplier writes it); leave it out for products without colours and for suppliers that list every colour as a separate item (refused there). A colour the item does not list right now is still linked, with a warning naming the colours it lists. A supplier item in state new becomes linked. To remove a link use supplier_watch_unlink. Needs the update permission on supplier items and on this product in every locale it has.",
+    "Adds a link from a product (every locale, draft and published, nothing is published) to one supplier item, or updates the colour of that link, so the supplier watch keeps its price and stock in sync. A product may be linked to items of several suppliers; links to other items are kept. Only suppliers that are enabled and in apply mode decide, and an item ignored by a person never does: stock is 10 while any of their linked items with fresh data is in stock and 0 only when every one has fresh data and none is; the price is the RRP of the in-stock item of the supplier with the lowest priority number, or, while none is in stock, of the best-ranked item that is not gone, passed through the product's price rule if it has one (supplier_watch_price_rule). supplierOption names the supplier's colour of this variant (as that supplier writes it); leave it out for products without colours and for suppliers that list every colour as a separate item (refused there). A colour the item does not list right now is still linked, with a warning naming the colours it lists. A supplier item in state new becomes linked. To remove a link use supplier_watch_unlink. Needs the update permission on supplier items and on this product in every locale it has.",
   auth: { policies: [{ action: UPDATE, subject: PRODUCT_UID }] },
   resolveInputSchema: () =>
     z.object({
@@ -229,21 +234,162 @@ const buildOwnStockTool = (z) => ({
     }),
 });
 
+const ruleSchema = (z) =>
+  z.object({
+    documentId: z.string(),
+    target: z.string(),
+    targetDocumentId: z.string(),
+    targetName: z.string().nullable(),
+    kind: z.string(),
+    markupPercent: z.number().nullable(),
+    markupAmount: z.number().nullable(),
+    fixedPrice: z.number().nullable(),
+    rounding: z.string().nullable(),
+    note: z.string().nullable(),
+    updatedAt: z.string().nullable(),
+  });
+
+const ROUNDING_WORDS = { none: "kept to kopecks", whole: "rounded to whole hryvnias", up5: "rounded up to 5 UAH", up10: "rounded up to 10 UAH" };
+
+const describeRule = (rule) => {
+  if (rule.kind === "fixed") return `fixed price ${rule.fixedPrice} UAH`;
+  const parts = [];
+  if (rule.markupPercent !== null) parts.push(`${rule.markupPercent}%`);
+  if (rule.markupAmount !== null) parts.push(`${rule.markupAmount} UAH`);
+  return `supplier price + ${parts.join(" + ")}, ${ROUNDING_WORDS[rule.rounding] ?? rule.rounding}`;
+};
+
+const priceRuleText = (result) => {
+  const what = `${result.target} ${result.documentId}${result.targetName ? ` (${result.targetName})` : ""}`;
+  const own = result.rule
+    ? `${what} ${result.changed ? "now has" : "already had"} the price rule: ${describeRule(result.rule)}.`
+    : `${what} ${result.changed ? "no longer has" : "had no"} price rule.`;
+  const inherited = result.target === "product" && !result.rule
+    ? result.inherited
+      ? ` It inherits the ${result.inherited.target} rule of ${result.inherited.targetName ?? result.inherited.targetDocumentId}: ${describeRule(result.inherited)}.`
+      : " Without a rule the watch sets the supplier price."
+    : "";
+  return `${own}${inherited} Nothing is written now; the next run of a linked supplier applies it, stock keeps following the supplier.`;
+};
+
+// A product rule needs what supplier_watch_own_stock needs; a brand or type rule reprices many products,
+// so it needs the update permission on products instead of on one product.
+const buildPriceRuleTool = (z) => ({
+  name: PRICE_RULE_TOOL,
+  title: "Set or clear a price rule",
+  description:
+    "Sets our own price for a product, a brand or a type while the supplier watch keeps syncing stock from the supplier, or clears it (rule null). kind \"markup\": supplier price × (1 + markupPercent/100) + markupAmount (either or both, percent above -100 and at most 1000, amount in UAH may be negative), then rounded: \"whole\" (default, to whole hryvnias), \"up5\" or \"up10\" (up to the next multiple), \"none\" (kopecks). kind \"fixed\": fixedPrice in UAH, the supplier price is ignored and the watch keeps the product at it (a hand-edited price is set back). The winning rule of a product: own stock (supplier_watch_own_stock, freezes price and stock) beats the product's rule, which beats its brand's, which beats its type's; with none the watch sets the supplier price as before. One rule per target; setting it again replaces its values. Nothing is written now: the next run of a linked supplier applies it, and a rule changed since that supplier's last full run does not count toward its safety valve (a fixed price never does). note is kept when left out and cleared with null. Read rules with supplier_watch_price_rules. Needs the update permission on supplier items, and on the product in every locale (product rule) or on products (brand or type rule).",
+  auth: { policies: [{ action: UPDATE, subject: PRODUCT_UID }] },
+  resolveInputSchema: () =>
+    z.object({
+      target: z.enum(TARGETS).optional().describe('"product" (default), "brand" or "type".'),
+      documentId: z.string().min(1).describe("documentId of the product, brand or type."),
+      rule: z
+        .object({
+          kind: z.enum(KINDS),
+          markupPercent: z.number().nullable().optional(),
+          markupAmount: z.number().nullable().optional(),
+          fixedPrice: z.number().nullable().optional(),
+          rounding: z.enum(ROUNDINGS).nullable().optional(),
+        })
+        .nullable()
+        .describe("The rule, or null to clear it."),
+      note: z.string().nullable().optional().describe("Why we set this price; null clears it."),
+    }),
+  resolveOutputSchema: () =>
+    z.object({
+      ok: z.boolean(),
+      message: z.string().optional(),
+      target: z.string().optional(),
+      documentId: z.string().optional(),
+      targetName: z.string().nullable().optional(),
+      rule: ruleSchema(z).nullable().optional(),
+      note: z.string().nullable().optional(),
+      inherited: ruleSchema(z).nullable().optional(),
+      effective: ruleSchema(z).nullable().optional(),
+      changed: z.boolean().optional(),
+    }),
+  createHandler: (strapi, context) => async ({ args }) => {
+    const target = args.target ?? "product";
+    if (!allows(context, SUPPLIER_ITEM_UID)) return failure("Nothing was changed: this needs the update permission on supplier items.");
+    try {
+      if (target === "product" && !(await canUpdateProductDocument(strapi, context?.userAbility, args.documentId))) {
+        return failure(`Nothing was changed: this token cannot update product ${args.documentId} in every locale.`);
+      }
+      const result = await setPriceRule(strapi, { target, documentId: args.documentId, rule: args.rule, note: args.note });
+      return { content: [{ type: "text", text: priceRuleText(result) }], structuredContent: result };
+    } catch (error) {
+      if (error instanceof PriceRuleRefusal) return failure(error.message);
+      return failure(`Nothing was changed: ${error?.message ?? error}`);
+    }
+  },
+});
+
+const PRICE_RULES_CAP = 200;
+
+const buildPriceRulesTool = (z) => ({
+  name: PRICE_RULES_TOOL,
+  title: "List price rules",
+  description:
+    "Lists the price rules the supplier watch applies (see supplier_watch_price_rule), by target and name, at most 200 (\"truncated\" counts the rest): all of them, those of one target kind, or those of the given documentIds. With product, also returns that product's own rule, the brand or type rule it inherits and the rule that wins (own stock, which beats every rule, is read with list_supplier-own-stock). Changes nothing.",
+  auth: { policies: [{ action: READ, subject: SUPPLIER_PRICE_RULE_UID }] },
+  resolveInputSchema: () =>
+    z.object({
+      target: z.enum(TARGETS).optional().describe("Only rules of this target kind."),
+      documentIds: z.array(z.string().min(1)).min(1).optional().describe("Only the rules of these products, brands or types."),
+      product: z.string().min(1).optional().describe("documentId of a product whose winning rule to resolve."),
+    }),
+  resolveOutputSchema: () =>
+    z.object({
+      ok: z.boolean(),
+      message: z.string().optional(),
+      rules: z.array(ruleSchema(z)).optional(),
+      truncated: z.number().int().optional(),
+      product: z
+        .object({ documentId: z.string(), targetName: z.string().nullable(), rule: ruleSchema(z).nullable(), inherited: ruleSchema(z).nullable(), effective: ruleSchema(z).nullable() })
+        .optional(),
+    }),
+  createHandler: (strapi) => async ({ args }) => {
+    try {
+      const rules = await listPriceRules(strapi, { target: args.target, documentIds: args.documentIds });
+      const result = { ok: true, rules: rules.slice(0, PRICE_RULES_CAP), truncated: Math.max(rules.length - PRICE_RULES_CAP, 0) };
+      const lines = [`${rules.length} price rules${args.target ? ` of ${args.target}s` : ""}.`];
+      for (const rule of result.rules) lines.push(`${rule.target} ${rule.targetDocumentId} (${rule.targetName ?? "?"}): ${describeRule(rule)}`);
+      if (args.product) {
+        const status = await priceRuleStatus(strapi, { target: "product", documentId: args.product });
+        result.product = { documentId: status.documentId, targetName: status.targetName, rule: status.rule, inherited: status.inherited, effective: status.effective };
+        const effective = status.effective ? `${status.effective.target} rule, ${describeRule(status.effective)}` : "no rule, the supplier price";
+        lines.push(`Product ${args.product}${status.targetName ? ` (${status.targetName})` : ""} is priced by: ${effective}.`);
+      }
+      return { content: [{ type: "text", text: lines.join("\n") }], structuredContent: result };
+    } catch (error) {
+      if (error instanceof PriceRuleRefusal) return failure(error.message);
+      return failure(`The price rules were not read: ${error?.message ?? error}`);
+    }
+  },
+});
+
 const registerSupplierWatchMcpTools = (strapi, { zod, deps } = {}) => [
   registerMcpTool(strapi, RUN_TOOL, (z) => buildRunTool(z, deps), zod),
   registerMcpTool(strapi, LINK_TOOL, buildLinkTool, zod),
   registerMcpTool(strapi, UNLINK_TOOL, buildUnlinkTool, zod),
   registerMcpTool(strapi, OWN_STOCK_TOOL, buildOwnStockTool, zod),
+  registerMcpTool(strapi, PRICE_RULE_TOOL, buildPriceRuleTool, zod),
+  registerMcpTool(strapi, PRICE_RULES_TOOL, buildPriceRulesTool, zod),
 ];
 
 module.exports = {
   LINK_TOOL,
   MCP_LIST_CAP,
   OWN_STOCK_TOOL,
+  PRICE_RULES_TOOL,
+  PRICE_RULE_TOOL,
   RUN_TOOL,
   UNLINK_TOOL,
   buildLinkTool,
   buildOwnStockTool,
+  buildPriceRuleTool,
+  buildPriceRulesTool,
   buildRunTool,
   buildUnlinkTool,
   capLists,

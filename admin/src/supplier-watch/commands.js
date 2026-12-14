@@ -104,6 +104,7 @@ const countsText = (summary) => {
   ];
   if (Number(summary.warnings) > 0) parts.push(`попереджень ${summary.warnings}`);
   if (Number(summary.ownStockProducts) > 0) parts.push(`на нашому складі ${summary.ownStockProducts}, не перевіряються`);
+  if (Number(summary.ruleProducts) > 0) parts.push(`з власним правилом ціни ${summary.ruleProducts}`);
   return parts.join(", ");
 };
 

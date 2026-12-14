@@ -22,7 +22,7 @@ const {
 const apiDir = (name) => join(APP_DIR, "src/api", name);
 const schemaOf = (name) =>
   JSON.parse(readFileSync(join(apiDir(name), "content-types", name, "schema.json"), "utf8"));
-const NAMES = ["supplier", "supplier-watch", "supplier-item", "supplier-watch-settings", "supplier-link", "supplier-own-stock"];
+const NAMES = ["supplier", "supplier-watch", "supplier-item", "supplier-watch-settings", "supplier-link", "supplier-own-stock", "supplier-price-rule"];
 
 describe("supplier watch content types", () => {
   test("are private, unlocalised and without draft and publish", () => {
@@ -160,6 +160,18 @@ describe("supplier watch content types", () => {
     assert.deepEqual(schema.config.metadatas.productName.edit, { visible: true, editable: false });
     assert.equal(schema.config.settings.mainField, "productName");
     assert.deepEqual(schema.indexes, [{ name: "supplier_own_stocks_product_unique", type: "unique", columns: ["product"] }]);
+  });
+
+  test("a price rule is unique per target, names it by documentId and shows its name read-only", () => {
+    const schema = schemaOf("supplier-price-rule");
+    assert.deepEqual(Object.keys(schema.attributes), ["target", "targetDocumentId", "targetName", "kind", "markupPercent", "markupAmount", "fixedPrice", "rounding", "note"]);
+    assert.deepEqual(schema.attributes.target, { type: "enumeration", enum: ["product", "brand", "type"], default: "product", required: true });
+    assert.deepEqual(schema.attributes.kind, { type: "enumeration", enum: ["markup", "fixed"], default: "markup", required: true });
+    assert.deepEqual(schema.attributes.rounding, { type: "enumeration", enum: ["none", "whole", "up5", "up10"], default: "whole" });
+    assert.deepEqual(schema.config.metadatas.targetName.edit, { visible: true, editable: false });
+    assert.equal(schema.config.settings.mainField, "targetName");
+    assert.equal(schema.config.settings.bulkable, true);
+    assert.deepEqual(schema.indexes, [{ name: "supplier_price_rules_target_unique", type: "unique", columns: ["target_document_id", "target"] }]);
   });
 
   test("the Telegram update offset is private and hidden in the Content Manager", () => {
@@ -388,7 +400,7 @@ describe("supplier watch types on Strapi", { skip: SKIP_REASON }, () => {
   });
 
   test("the new types have no content API, even for a full-access token", async () => {
-    for (const path of ["/api/suppliers", "/api/supplier-watches", "/api/supplier-items", "/api/supplier-watch-settings", "/api/supplier-links", "/api/supplier-own-stocks"]) {
+    for (const path of ["/api/suppliers", "/api/supplier-watches", "/api/supplier-items", "/api/supplier-watch-settings", "/api/supplier-links", "/api/supplier-own-stocks", "/api/supplier-price-rules"]) {
       assert.equal((await call(path)).status, 404, path);
       assert.equal((await call(path, { token: apiToken })).status, 404, path);
     }
@@ -399,6 +411,7 @@ describe("supplier watch types on Strapi", { skip: SKIP_REASON }, () => {
       "{ supplierWatchSetting { data { id } } }",
       "{ supplierLinks { data { id } } }",
       "{ supplierOwnStocks { data { id } } }",
+      "{ supplierPriceRules { data { id } } }",
     ]) {
       const { body } = await call("/graphql", { token: apiToken, method: "POST", body: { query } });
       assert.match(body.errors[0].message, /Cannot query field/, query);
@@ -504,6 +517,8 @@ describe("supplier watch types on Strapi", { skip: SKIP_REASON }, () => {
       "get_supplier-link",
       "list_supplier-own-stock",
       "create_supplier-own-stock",
+      "list_supplier-price-rule",
+      "create_supplier-price-rule",
     ]) {
       assert.ok(names.includes(name), `${name} in ${names.filter((n) => n.includes("supplier")).join(", ")}`);
     }

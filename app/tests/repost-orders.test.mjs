@@ -22,7 +22,7 @@ let markFailures;
 mocks.set("@/lib/strapi", {
   strapiGraphql: async (query, variables, timeoutMs) => {
     graphqlCalls.push({ text: print(query), variables, timeoutMs });
-    const found = orders.get(String(variables.id));
+    const found = orders.get(variables.documentId);
     return { data: { orders: { data: found ? [found] : [] } } };
   },
   markOrderNotified: async (orderId, posts, timeoutMs) => {
@@ -47,6 +47,7 @@ mocks.set("@/lib/telegram", {
 const route = load(resolve(src, "app/api/cron/repost-orders/route.ts"));
 const { repostOrders } = load(resolve(src, "lib/repostOrders.ts"));
 
+const docId = (id) => `doc${id}`;
 const order = (id, overrides = {}) => ({
   id: String(id),
   attributes: {
@@ -118,7 +119,7 @@ test("the route is never cached and has room for a full batch", () => {
 test("without CRON_SECRET every request is refused before any work", async () => {
   delete process.env.CRON_SECRET;
   for (const header of [undefined, "Bearer ", "Bearer undefined"]) {
-    const response = await call(header, { ids: [1] });
+    const response = await call(header, { ids: [docId(1)] });
     assert.equal(response.status, 503);
     assert.deepEqual(await response.json(), { error: "NOT_CONFIGURED" });
   }
@@ -127,7 +128,7 @@ test("without CRON_SECRET every request is refused before any work", async () =>
 
 test("a missing or wrong bearer token is unauthorized", async () => {
   for (const header of [undefined, "", SECRET, `Bearer ${SECRET}x`]) {
-    const response = await call(header, { ids: [1] });
+    const response = await call(header, { ids: [docId(1)] });
     assert.equal(response.status, 401, String(header));
     assert.deepEqual(await response.json(), { error: "UNAUTHORIZED" });
   }
@@ -136,8 +137,8 @@ test("a missing or wrong bearer token is unauthorized", async () => {
 
 test("without Telegram settings the route answers 503", async () => {
   telegramReady = false;
-  orders.set("1", order(1));
-  const response = await authorized({ ids: [1] });
+  orders.set(docId(1), order(1));
+  const response = await authorized({ ids: [docId(1)] });
   assert.equal(response.status, 503);
   assert.deepEqual(await response.json(), { error: "TELEGRAM_NOT_CONFIGURED" });
   assert.equal(outsideCalls(), 0);
@@ -145,26 +146,27 @@ test("without Telegram settings the route answers 503", async () => {
 
 test("a paused shop does not stop an operator repost", async () => {
   process.env.ORDERS_PAUSED = "true";
-  orders.set("1", order(1));
-  const response = await authorized({ ids: [1] });
+  orders.set(docId(1), order(1));
+  const response = await authorized({ ids: [docId(1)] });
   delete process.env.ORDERS_PAUSED;
   assert.equal(response.status, 200);
   assert.equal(telegramBatches.length, 1);
 });
 
-test("a body that is not 1..10 distinct positive integers is a bad request", async () => {
+test("a body that is not 1..10 distinct lowercase alphanumeric document ids is a bad request", async () => {
   const bodies = [
     "not json",
     null,
     {},
     { ids: [] },
-    { ids: "1" },
-    { ids: [0] },
-    { ids: [-3] },
-    { ids: [1.5] },
-    { ids: ["7"] },
-    { ids: [1, 1] },
-    { ids: Array.from({ length: 11 }, (_, index) => index + 1) }
+    { ids: "doc1" },
+    { ids: [7] },
+    { ids: [""] },
+    { ids: ["DocUpper1"] },
+    { ids: ["doc-1"] },
+    { ids: ["a".repeat(65)] },
+    { ids: ["doc1", "doc1"] },
+    { ids: Array.from({ length: 11 }, (_, index) => docId(index + 1)) }
   ];
   for (const body of bodies) {
     const response = await authorized(body);
@@ -175,16 +177,17 @@ test("a body that is not 1..10 distinct positive integers is a bad request", asy
 });
 
 test("an open order is sent with its date and admin link, then registered", async () => {
-  orders.set("5", order(5));
-  const response = await authorized({ ids: [5] });
+  orders.set(docId(5), order(5));
+  const response = await authorized({ ids: [docId(5)] });
   assert.equal(response.status, 200);
   assert.deepEqual(await response.json(), {
-    results: [{ id: 5, outcome: "sent" }]
+    results: [{ id: docId(5), orderId: "5", outcome: "sent" }]
   });
   assert.equal(graphqlCalls.length, 1);
   assert.match(graphqlCalls[0].text, /orders_connection/);
   assert.match(graphqlCalls[0].text, /postedAt/);
-  assert.deepEqual(graphqlCalls[0].variables, { id: "5" });
+  assert.match(graphqlCalls[0].text, /documentId/);
+  assert.deepEqual(graphqlCalls[0].variables, { documentId: docId(5) });
   assert.equal(telegramBatches.length, 1);
   const [text] = telegramBatches[0];
   assert.match(text, /№ 5/);
@@ -198,11 +201,24 @@ test("an open order is sent with its date and admin link, then registered", asyn
   assert.deepEqual(markCalls[0].posts, [{ messageId: 710, text }]);
 });
 
-test("a legacy order without a last name, discount or reservation is reposted", async () => {
-  orders.set("2", legacyOrder(2));
-  const response = await authorized({ ids: [2] });
+test("the numeric id from the lookup, not the document id, reaches the mark call and the admin link", async () => {
+  orders.set("abc123def", { ...order(42), id: "42" });
+  const response = await authorized({ ids: ["abc123def"] });
   assert.deepEqual(await response.json(), {
-    results: [{ id: 2, outcome: "sent" }]
+    results: [{ id: "abc123def", orderId: "42", outcome: "sent" }]
+  });
+  const [text] = telegramBatches[0];
+  assert.match(text, /№ 42/);
+  assert.match(text, /\/api\/order-telegram\/orders\/42"/);
+  assert.doesNotMatch(text, /abc123def/);
+  assert.equal(markCalls[0].orderId, "42");
+});
+
+test("a legacy order without a last name, discount or reservation is reposted", async () => {
+  orders.set(docId(2), legacyOrder(2));
+  const response = await authorized({ ids: [docId(2)] });
+  assert.deepEqual(await response.json(), {
+    results: [{ id: docId(2), orderId: "2", outcome: "sent" }]
   });
   const [text] = telegramBatches[0];
   assert.match(text, /Old bowl/);
@@ -212,26 +228,31 @@ test("a legacy order without a last name, discount or reservation is reposted", 
 });
 
 test("the generated enum name of the open status counts as open", async () => {
-  orders.set("3", order(3, { status: "V_obrobczi" }));
-  const response = await authorized({ ids: [3] });
+  orders.set(docId(3), order(3, { status: "V_obrobczi" }));
+  const response = await authorized({ ids: [docId(3)] });
   assert.deepEqual(await response.json(), {
-    results: [{ id: 3, outcome: "sent" }]
+    results: [{ id: docId(3), orderId: "3", outcome: "sent" }]
   });
 });
 
 test("missing, posted and closed orders are skipped without a Telegram call", async () => {
-  orders.set("2", order(2, { postedAt: "2026-12-11T10:00:00.000Z" }));
-  orders.set("3", order(3, { status: "Виконано" }));
-  orders.set("4", order(4, { status: "Скасовано" }));
-  orders.set("5", order(5, { status: "Відправлено" }));
-  const response = await authorized({ ids: [1, 2, 3, 4, 5] });
+  orders.set(docId(2), order(2, { postedAt: "2026-12-11T10:00:00.000Z" }));
+  orders.set(docId(3), order(3, { status: "Виконано" }));
+  orders.set(docId(4), order(4, { status: "Скасовано" }));
+  orders.set(docId(5), order(5, { status: "Відправлено" }));
+  const response = await authorized({ ids: [1, 2, 3, 4, 5].map(docId) });
   assert.deepEqual(await response.json(), {
     results: [
-      { id: 1, outcome: "skipped", reason: "NOT_FOUND" },
-      { id: 2, outcome: "skipped", reason: "ALREADY_POSTED" },
-      { id: 3, outcome: "skipped", reason: "NOT_OPEN" },
-      { id: 4, outcome: "skipped", reason: "NOT_OPEN" },
-      { id: 5, outcome: "skipped", reason: "NOT_OPEN" }
+      { id: docId(1), outcome: "skipped", reason: "NOT_FOUND" },
+      {
+        id: docId(2),
+        orderId: "2",
+        outcome: "skipped",
+        reason: "ALREADY_POSTED"
+      },
+      { id: docId(3), orderId: "3", outcome: "skipped", reason: "NOT_OPEN" },
+      { id: docId(4), orderId: "4", outcome: "skipped", reason: "NOT_OPEN" },
+      { id: docId(5), orderId: "5", outcome: "skipped", reason: "NOT_OPEN" }
     ]
   });
   assert.equal(telegramBatches.length, 0);
@@ -239,15 +260,15 @@ test("missing, posted and closed orders are skipped without a Telegram call", as
 });
 
 test("a failed send does not stop the next orders", async () => {
-  for (const id of [1, 2, 3]) orders.set(String(id), order(id));
+  for (const id of [1, 2, 3]) orders.set(docId(id), order(id));
   sendFailures.add(2);
-  const response = await authorized({ ids: [1, 2, 3] });
+  const response = await authorized({ ids: [1, 2, 3].map(docId) });
   assert.equal(response.status, 200);
   assert.deepEqual(await response.json(), {
     results: [
-      { id: 1, outcome: "sent" },
-      { id: 2, outcome: "failed", reason: "SEND" },
-      { id: 3, outcome: "sent" }
+      { id: docId(1), orderId: "1", outcome: "sent" },
+      { id: docId(2), orderId: "2", outcome: "failed", reason: "SEND" },
+      { id: docId(3), orderId: "3", outcome: "sent" }
     ]
   });
   assert.deepEqual(
@@ -257,22 +278,22 @@ test("a failed send does not stop the next orders", async () => {
 });
 
 test("a failed lookup is reported and does not stop the next orders", async () => {
-  orders.set("2", order(2));
+  orders.set(docId(2), order(2));
   const original = mocks.get("@/lib/strapi").strapiGraphql;
   mocks.get("@/lib/strapi").strapiGraphql = async (
     query,
     variables,
     timeout
   ) => {
-    if (variables.id === "1") throw new Error("Strapi is down");
+    if (variables.documentId === docId(1)) throw new Error("Strapi is down");
     return original(query, variables, timeout);
   };
   try {
-    const response = await authorized({ ids: [1, 2] });
+    const response = await authorized({ ids: [1, 2].map(docId) });
     assert.deepEqual(await response.json(), {
       results: [
-        { id: 1, outcome: "failed", reason: "LOOKUP" },
-        { id: 2, outcome: "sent" }
+        { id: docId(1), outcome: "failed", reason: "LOOKUP" },
+        { id: docId(2), orderId: "2", outcome: "sent" }
       ]
     });
   } finally {
@@ -281,23 +302,29 @@ test("a failed lookup is reported and does not stop the next orders", async () =
 });
 
 test("a mark failure after a send reports the message ids", async () => {
-  orders.set("1", order(1));
-  orders.set("2", order(2));
+  orders.set(docId(1), order(1));
+  orders.set(docId(2), order(2));
   markFailures.add("1");
-  const response = await authorized({ ids: [1, 2] });
+  const response = await authorized({ ids: [1, 2].map(docId) });
   assert.deepEqual(await response.json(), {
     results: [
-      { id: 1, outcome: "failed", reason: "MARK", messageIds: [710] },
-      { id: 2, outcome: "sent" }
+      {
+        id: docId(1),
+        orderId: "1",
+        outcome: "failed",
+        reason: "MARK",
+        messageIds: [710]
+      },
+      { id: docId(2), orderId: "2", outcome: "sent" }
     ]
   });
   assert.equal(telegramBatches.length, 2);
 });
 
 test("the response carries no personal data", async () => {
-  orders.set("1", order(1));
-  orders.set("2", order(2, { postedAt: "2026-12-11T10:00:00.000Z" }));
-  const response = await authorized({ ids: [1, 2] });
+  orders.set(docId(1), order(1));
+  orders.set(docId(2), order(2, { postedAt: "2026-12-11T10:00:00.000Z" }));
+  const response = await authorized({ ids: [1, 2].map(docId) });
   assert.doesNotMatch(
     JSON.stringify(await response.json()),
     /Ivan|Petrenko|\+380|Kyiv/
@@ -305,7 +332,7 @@ test("the response carries no personal data", async () => {
 });
 
 const deps = (overrides = {}) => ({
-  loadOrder: async (id) => order(id),
+  loadOrder: async (id) => order(Number(id.slice(3))),
   send: async (messages) =>
     messages.map((text, index) => ({ messageId: 100 + index, text })),
   markPosted: async () => {},
@@ -318,7 +345,7 @@ const deps = (overrides = {}) => ({
 test("orders are separated by a pause and the last one is not followed by one", async () => {
   const pauses = [];
   const results = await repostOrders(
-    [1, 2, 3],
+    [1, 2, 3].map(docId),
     deps({ sleep: async (ms) => pauses.push(ms) })
   );
   assert.equal(results.length, 3);
@@ -328,7 +355,7 @@ test("orders are separated by a pause and the last one is not followed by one", 
 test("no pause follows an order that was not sent", async () => {
   const pauses = [];
   await repostOrders(
-    [1, 2],
+    [1, 2].map(docId),
     deps({
       loadOrder: async () => null,
       sleep: async (ms) => pauses.push(ms)
@@ -341,7 +368,7 @@ test("new sends stop when less than ten seconds of the minute remain", async () 
   let clock = 0;
   const sent = [];
   const results = await repostOrders(
-    [1, 2, 3, 4],
+    [1, 2, 3, 4].map(docId),
     deps({
       send: async (messages) => {
         sent.push(messages);
@@ -354,10 +381,10 @@ test("new sends stop when less than ten seconds of the minute remain", async () 
     })
   );
   assert.deepEqual(results, [
-    { id: 1, outcome: "sent" },
-    { id: 2, outcome: "sent" },
-    { id: 3, outcome: "skipped", reason: "TIME" },
-    { id: 4, outcome: "skipped", reason: "TIME" }
+    { id: docId(1), orderId: "1", outcome: "sent" },
+    { id: docId(2), orderId: "2", outcome: "sent" },
+    { id: docId(3), outcome: "skipped", reason: "TIME" },
+    { id: docId(4), outcome: "skipped", reason: "TIME" }
   ]);
   assert.equal(sent.length, 2);
 });

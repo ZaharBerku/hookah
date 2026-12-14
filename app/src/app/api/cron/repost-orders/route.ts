@@ -1,4 +1,4 @@
-import { GET_ORDER_BY_ID_QUERY } from "@/query/order";
+import { GET_ORDER_BY_DOCUMENT_ID_QUERY } from "@/query/order";
 import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
 
@@ -16,7 +16,7 @@ const DEFAULT_PAUSE_MS = 3200;
 
 const BodySchema = z.object({
   ids: z
-    .array(z.number().int().positive())
+    .array(z.string().regex(/^[a-z0-9]{1,64}$/))
     .min(1)
     .max(10)
     .refine((ids) => new Set(ids).size === ids.length)
@@ -29,10 +29,10 @@ const pauseMs = () => {
     : DEFAULT_PAUSE_MS;
 };
 
-const loadOrder = async (id: number) => {
+const loadOrder = async (documentId: string) => {
   const response = await strapiGraphql(
-    GET_ORDER_BY_ID_QUERY,
-    { id: String(id) },
+    GET_ORDER_BY_DOCUMENT_ID_QUERY,
+    { documentId },
     STRAPI_TIMEOUT_MS
   );
   const found = response.data?.orders?.data;
@@ -67,8 +67,8 @@ export async function POST(request: NextRequest) {
   const results = await repostOrders(body.data.ids, {
     loadOrder,
     send: sendTelegramMessages,
-    markPosted: (id, posts) =>
-      markOrderNotified(String(id), posts, STRAPI_MARK_TIMEOUT_MS),
+    markPosted: (orderId, posts) =>
+      markOrderNotified(orderId, posts, STRAPI_MARK_TIMEOUT_MS),
     pauseMs: pauseMs(),
     sleep: (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
     now: Date.now

@@ -114,10 +114,10 @@ export const GET_UNNOTIFIED_ORDERS_QUERY = gql`
   }
 `;
 
-export const GET_ORDER_BY_ID_QUERY = gql`
-  query GetOrderById($id: ID!) {
+export const GET_ORDER_BY_DOCUMENT_ID_QUERY = gql`
+  query GetOrderByDocumentId($documentId: ID!) {
     orders: orders_connection(
-      filters: { id: { eq: $id } }
+      filters: { documentId: { eq: $documentId } }
       pagination: { limit: 1 }
     ) {
       data {

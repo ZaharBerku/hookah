@@ -6,28 +6,36 @@ const BUDGET_MS = 60_000;
 const MIN_TIME_TO_START_MS = 10_000;
 
 export type RepostResult =
-  | { id: number; outcome: "sent" }
-  | { id: number; outcome: "skipped"; reason: string }
-  | { id: number; outcome: "failed"; reason: string; messageIds?: number[] };
+  | { id: string; orderId?: string; outcome: "sent" }
+  | { id: string; orderId?: string; outcome: "skipped"; reason: string }
+  | {
+      id: string;
+      orderId?: string;
+      outcome: "failed";
+      reason: string;
+      messageIds?: number[];
+    };
 
 export type RepostDeps = {
-  loadOrder: (id: number) => Promise<{ id: unknown; attributes: any } | null>;
+  loadOrder: (
+    documentId: string
+  ) => Promise<{ id: unknown; attributes: any } | null>;
   send: (messages: string[]) => Promise<SentPost[]>;
-  markPosted: (id: number, posts: SentPost[]) => Promise<void>;
+  markPosted: (orderId: string, posts: SentPost[]) => Promise<void>;
   pauseMs: number;
   sleep: (ms: number) => Promise<void>;
   now: () => number;
 };
 
 export const repostOrders = async (
-  ids: number[],
+  documentIds: string[],
   deps: RepostDeps
 ): Promise<RepostResult[]> => {
   const startedAt = deps.now();
   const results: RepostResult[] = [];
   let pauseBeforeNext = false;
 
-  for (const id of ids) {
+  for (const id of documentIds) {
     if (pauseBeforeNext) {
       await deps.sleep(deps.pauseMs);
       pauseBeforeNext = false;
@@ -49,12 +57,18 @@ export const repostOrders = async (
       results.push({ id, outcome: "skipped", reason: "NOT_FOUND" });
       continue;
     }
+    const orderId = String(stored.id);
     if (!OPEN_STATUSES.has(stored.attributes.status)) {
-      results.push({ id, outcome: "skipped", reason: "NOT_OPEN" });
+      results.push({ id, orderId, outcome: "skipped", reason: "NOT_OPEN" });
       continue;
     }
     if (stored.attributes.postedAt) {
-      results.push({ id, outcome: "skipped", reason: "ALREADY_POSTED" });
+      results.push({
+        id,
+        orderId,
+        outcome: "skipped",
+        reason: "ALREADY_POSTED"
+      });
       continue;
     }
 
@@ -64,31 +78,35 @@ export const repostOrders = async (
       posts = await deps.send(
         buildStoredOrderMessages(
           stored.attributes,
-          id,
+          orderId,
           stored.attributes.createdAt
         )
       );
     } catch (error) {
-      console.error(`Order ${id} not reposted: Telegram send failed`, error);
-      results.push({ id, outcome: "failed", reason: "SEND" });
+      console.error(
+        `Order ${orderId} not reposted: Telegram send failed`,
+        error
+      );
+      results.push({ id, orderId, outcome: "failed", reason: "SEND" });
       continue;
     }
     try {
-      await deps.markPosted(id, posts);
+      await deps.markPosted(orderId, posts);
     } catch (error) {
       console.error(
-        `Order ${id} was reposted to Telegram but the posts were not registered`,
+        `Order ${orderId} was reposted to Telegram but the posts were not registered`,
         error
       );
       results.push({
         id,
+        orderId,
         outcome: "failed",
         reason: "MARK",
         messageIds: posts.map((post) => post.messageId)
       });
       continue;
     }
-    results.push({ id, outcome: "sent" });
+    results.push({ id, orderId, outcome: "sent" });
   }
   return results;
 };

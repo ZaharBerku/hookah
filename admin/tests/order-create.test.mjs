@@ -930,3 +930,12 @@ test("an original items snapshot sent by a client is not stored on create", asyn
   );
   assert.equal((await f.orderRow(order)).original_items, null);
 });
+
+test("a cancel reason sent by a client is not stored on create", async () => {
+  const coal = await f.catalog.coal();
+  const order = await f.createOrder(
+    [{ compositeId: coal.compositeId, quantity: 1 }],
+    { cancelReason: "supplier_out" }
+  );
+  assert.equal((await f.orderRow(order)).cancel_reason, null);
+});

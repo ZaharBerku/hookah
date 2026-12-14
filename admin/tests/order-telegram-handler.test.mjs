@@ -697,7 +697,13 @@ test("the database enforces one row per comment message", async () => {
 });
 
 const { ORDER_CHANGE_UID } = require("../src/order-telegram/content-types.js");
-const { REASON, describeChange, describeProblems, describeUnmatched } = require("../src/order-telegram/texts.js");
+const {
+  REASON,
+  describeChange,
+  describeProblems,
+  describeUnmatched,
+  describeZeroed,
+} = require("../src/order-telegram/texts.js");
 const { changeOrderItems, loadOrderView } = require("../src/api/order/utils/order-item-changes.js");
 const { patchPostTexts } = require("../src/order-telegram/post-body.js");
 const { replaceHeader } = require("../src/order-telegram/status.js");
@@ -827,10 +833,10 @@ test("🚫 2 zeroes the product, answers with the change and patches the post", 
   const text = describeChange({
     kind: "remove",
     reason: REASON.supplierOut,
-    applied: [{ position: 2, name, quantity: 3, left: 0, stockEffect: "consumed" }],
+    applied: [{ position: 2, name, quantity: 3, left: 0, stockEffect: "consumed", stockBefore: 2 }],
     totals,
   });
-  assert.equal(text, `Прибрано (🚫 немає у постачальника):\n2. ${name} × 3\nНова сума: 340 грн`);
+  assert.equal(text, `Прибрано (🚫 немає у постачальника):\n2. ${name} × 3 (на сайті було 2)\nНова сума: 340 грн`);
   assertThumbsUp(messageId);
   assertReply(messageId, text);
   await assertPostEdited(order);
@@ -840,6 +846,7 @@ test("🚫 2 zeroes the product, answers with the change and patches the post", 
     changes.map((change) => [change.position, change.action, change.reason, change.quantity, change.stockEffect]),
     [[2, "removed", REASON.supplierOut, 3, "consumed"]],
   );
+  assert.equal(changes[0].stockBefore, 2);
   assert.equal(Number(changes[0].commentMessageId), messageId);
   assert.equal(changes[0].authorName, "Олег");
   assert.equal((await commentRow(messageId)).statusSet, null);
@@ -923,6 +930,44 @@ test("describeChange sums the entries of one position and lists positions in ord
     totals: { amount: 10, amountWithDiscount: 9 },
   });
   assert.equal(text, "Повернено:\n1. A × 2\n3. C × 1\nНова сума: 9 грн");
+});
+
+test("describeChange notes the stock a zeroed product had only when it had some", () => {
+  const totals = { amount: 10, amountWithDiscount: 9 };
+  const text = describeChange({
+    kind: "remove",
+    reason: REASON.supplierOut,
+    applied: [
+      { position: 1, name: "A", quantity: 1, left: 1, stockEffect: "consumed", stockBefore: 0 },
+      { position: 2, name: "B", quantity: 2, left: 0, stockEffect: "consumed", stockBefore: 7 },
+      { position: 3, name: "C", quantity: 1, left: 0, stockEffect: "unmatched", stockBefore: null },
+    ],
+    totals,
+  });
+  assert.equal(
+    text,
+    [
+      "Прибрано (🚫 немає у постачальника):",
+      "1. A × 1, лишилось 1",
+      "2. B × 2 (на сайті було 7)",
+      "3. C × 1",
+      "Нова сума: 9 грн",
+      "Залишок не змінено, поправ вручну: 3. C",
+    ].join("\n"),
+  );
+});
+
+test("describeZeroed lists only the products that had stock", () => {
+  assert.equal(
+    describeZeroed([
+      { name: "A", stockBefore: 2 },
+      { name: "B", stockBefore: 0 },
+      { name: "C", stockBefore: 5 },
+    ]),
+    "Залишок на сайті обнулено: A (було 2), C (було 5)",
+  );
+  assert.equal(describeZeroed([{ name: "B", stockBefore: 0 }]), null);
+  assert.equal(describeZeroed([]), null);
 });
 
 test("a command without a position asks for one", async () => {
@@ -1045,8 +1090,10 @@ test("➖ of everything that is left cancels the order as a client refusal", asy
   assert.equal((await changesOf(order)).length, 0);
   assert.equal((await commentRow(messageId)).statusSet, CANCELLED);
   assertThumbsUp(messageId);
-  assert.deepEqual(replies(), []);
+  assert.equal(REPLIES.emptied, "Прибрано все, що лишалось: замовлення скасовано.");
+  assertReply(messageId, REPLIES.emptied);
   assert.deepEqual(headerEdits(), [`❌ ${CANCELLED} · клієнт відмовився · Олег · 14.12 15:30`]);
+  client.calls.length = 0;
   assert.equal(await handle(update, makeHandler()), "duplicate");
   assert.equal(replies().length, 0);
 });
@@ -1061,6 +1108,25 @@ test("🚫 of everything that is left cancels the order as a supplier shortage",
   assert.ok((await f.stock(order.at(1))).every((count) => count === 0));
   assert.ok((await f.stock(order.at(2))).every((count) => count === 0));
   assert.deepEqual(headerEdits(), [`❌ ${CANCELLED} · немає у постачальника · Олег · 14.12 15:30`]);
+  assertReply(
+    messageOf(update).message_id,
+    `${REPLIES.emptied}\nЗалишок на сайті обнулено: ${order.items[0].name} (було 4), ${order.items[1].name} (було 3)`,
+  );
+});
+
+test("🚫 2 on the last line left cancels the order and says so", async () => {
+  const order = await itemOrder([1, 3]);
+  assert.equal(await handle(say(order, "➖ 1")), "items");
+  client.calls.length = 0;
+  const update = say(order, "🚫 2 банки нема");
+  assert.equal(await handle(update), "changed");
+  assert.equal(await f.statusOf(order), CANCELLED);
+  assert.deepEqual(await f.stock(order.at(1)), [5, 5, 5, 5]);
+  assert.ok((await f.stock(order.at(2))).every((count) => count === 0));
+  assertReply(
+    messageOf(update).message_id,
+    `${REPLIES.emptied}\nЗалишок на сайті обнулено: ${order.items[1].name} (було 2)`,
+  );
 });
 
 test("🚫 without positions cancels the order and zeroes every product", async () => {
@@ -1082,7 +1148,11 @@ test("🚫 without positions cancels the order and zeroes every product", async 
   assert.equal(orderUpdates.length, 1);
   assert.equal((await commentRow(messageId)).statusSet, CANCELLED);
   assertThumbsUp(messageId);
-  assert.deepEqual(replies(), []);
+  assertReply(
+    messageId,
+    describeZeroed(order.items.map((item, index) => ({ name: item.name, stockBefore: 5 - [1, 3, 2][index] }))),
+  );
+  assert.ok(replies()[0].text.startsWith(`Залишок на сайті обнулено: ${order.items[0].name} (було 4), `));
   assert.deepEqual(headerEdits(), [`❌ ${CANCELLED} · немає у постачальника · Олег · 14.12 15:30`]);
 });
 
@@ -1093,7 +1163,10 @@ test("🚫 without positions names the lines whose product is gone", async () =>
   assert.equal(await handle(update), "changed");
   assert.equal(await f.statusOf(order), CANCELLED);
   assert.ok((await f.stock(order.at(1))).every((count) => count === 0));
-  assertReply(messageOf(update).message_id, describeUnmatched([order.items[1].name]));
+  assert.deepEqual(
+    replies().map((sent) => sent.text),
+    [describeZeroed([{ name: order.items[0].name, stockBefore: 4 }]), describeUnmatched([order.items[1].name])],
+  );
 });
 
 test("a failed cancel update rolls back the zeroed stock", async () => {
@@ -1157,12 +1230,22 @@ test("🚫 on a cancelled order only changes the reason", async () => {
   }
   assert.equal((await commentRow(messageId)).statusSet, CANCELLED);
   assertThumbsUp(messageId);
-  assert.deepEqual(replies(), []);
+  assert.equal(REPLIES.reasonOnly, "Причину скасування змінено. Залишки не змінювались.");
+  assertReply(messageId, REPLIES.reasonOnly);
   assert.deepEqual(headerEdits(), [`❌ ${CANCELLED} · немає у постачальника · Олег · 14.12 15:30`]);
 
   client.calls.length = 0;
   assert.equal(await handle(say(order, "🚫 знову")), "same");
   assert.deepEqual(headerEdits(), []);
+  assert.deepEqual(replies(), []);
+
+  const back = say(order, "❌ переплутали");
+  assert.equal(await handle(back), "changed");
+  assert.equal((await orderRow(order)).cancelReason, REASON.clientRefused);
+  assertReply(messageOf(back).message_id, REPLIES.reasonOnly);
+  for (const position of [1, 2, 3]) {
+    assert.deepEqual(await f.stock(order.at(position)), [5, 5, 5, 5]);
+  }
 });
 
 test("an item command on a cancelled order is refused", async () => {
@@ -1234,7 +1317,7 @@ test("a line whose product is gone is named for a manual stock fix", async () =>
   const [first, second] = order.items.map((item) => item.name);
   assertReply(
     messageOf(update).message_id,
-    `Прибрано (🚫 немає у постачальника):\n1. ${first} × 1\n2. ${second} × 3\nНова сума: 240 грн\n` +
+    `Прибрано (🚫 немає у постачальника):\n1. ${first} × 1 (на сайті було 4)\n2. ${second} × 3\nНова сума: 240 грн\n` +
       `Залишок не змінено, поправ вручну: 2. ${second}`,
   );
   assert.ok((await f.stock(order.at(1))).every((count) => count === 0));

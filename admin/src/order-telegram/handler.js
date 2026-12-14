@@ -8,7 +8,15 @@ const { ORDER_COMMENT_UID } = require("./content-types");
 const { parseComment } = require("./commands");
 const { PostBodyError, refreshOrderHeader } = require("./header");
 const { findPostByThread, recordThread } = require("./posts");
-const { REASON, REPLIES, STATUS, describeChange, describeProblems, describeUnmatched } = require("./texts");
+const {
+  REASON,
+  REPLIES,
+  STATUS,
+  describeChange,
+  describeProblems,
+  describeUnmatched,
+  describeZeroed,
+} = require("./texts");
 
 const ADMIN_STATUSES = new Set(["creator", "administrator"]);
 const THUMBS_UP = [{ type: "emoji", emoji: "👍" }];
@@ -86,16 +94,16 @@ const createUpdateHandler = (strapi, { client, config, now = () => new Date(), a
     const update = () => strapi.documents(ORDER_UID).update({ documentId: order.documentId, data });
     if (!consumesStock) {
       await update();
-      return [];
+      return { unmatched: [], zeroed: [] };
     }
     return strapi.db.transaction(async () => {
-      const { unmatched } = await consumeOrderStock(strapi, order.id, { at: data.statusChangedAt });
+      const consumed = await consumeOrderStock(strapi, order.id, { at: data.statusChangedAt });
       await update();
-      return unmatched;
+      return consumed;
     });
   };
 
-  const handleStatus = async (order, comment, described, command, redelivered) => {
+  const handleStatus = async (order, comment, described, command, redelivered, { emptied = false } = {}) => {
     const { messageId } = described;
     const { status, cancelReason } = command;
     if (redelivered && (await statusSetOf(comment.id))) return "duplicate";
@@ -117,10 +125,12 @@ const createUpdateHandler = (strapi, { client, config, now = () => new Date(), a
             statusChangedAt: now(),
             statusCommentId: messageId,
           };
-    const consumesStock = status !== order.orderStatus && cancelReason === REASON.supplierOut;
+    const reasonOnly = status === order.orderStatus;
+    const consumesStock = !reasonOnly && cancelReason === REASON.supplierOut;
     let unmatched;
+    let zeroed;
     try {
-      unmatched = await updateStatus(order, data, consumesStock);
+      ({ unmatched, zeroed } = await updateStatus(order, data, consumesStock));
     } catch (error) {
       const outOfStock = error?.details?.code === ERROR_CODES.outOfStock;
       if (!outOfStock) {
@@ -132,6 +142,13 @@ const createUpdateHandler = (strapi, { client, config, now = () => new Date(), a
 
     await thumbsUp(messageId);
     await markStatusSet(comment.id, status);
+    const zeroedText = describeZeroed(zeroed);
+    const summary = emptied
+      ? [REPLIES.emptied, zeroedText].filter(Boolean).join("\n")
+      : reasonOnly
+        ? REPLIES.reasonOnly
+        : zeroedText;
+    if (summary) await reply(messageId, summary);
     if (unmatched.length) await reply(messageId, describeUnmatched(unmatched));
     const failure = await refreshPosts(order.id);
     if (failure) await reply(messageId, failure instanceof PostBodyError ? REPLIES.bodyFailed : REPLIES.headerFailed);
@@ -175,6 +192,7 @@ const createUpdateHandler = (strapi, { client, config, now = () => new Date(), a
           described,
           { status: STATUS.cancelled, cancelReason: command.reason },
           redelivered,
+          { emptied: true },
         );
       case "changed":
         await thumbsUp(messageId);

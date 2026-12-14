@@ -43,6 +43,8 @@ const REPLIES = {
   itemsFailed: "Склад не змінено: помилка на сервері, деталі в логах.",
   restoreShortage: "Не повернуто: бракує товару на складі.",
   postFailed: "Склад змінено, але пост не оновлено.",
+  emptied: "Прибрано все, що лишалось: замовлення скасовано.",
+  reasonOnly: "Причину скасування змінено. Залишки не змінювались.",
 };
 
 const PROBLEM = {
@@ -57,6 +59,12 @@ const describeProblems = (problems) =>
   `Нічого не змінено: ${problems.map(({ position, code }) => PROBLEM[code](position)).join("; ")}.`;
 
 const describeUnmatched = (names) => `Залишок не змінено, поправ вручну: ${names.join(", ")}`;
+
+const describeZeroed = (zeroed) => {
+  const listed = zeroed.filter((entry) => entry.stockBefore > 0);
+  if (listed.length === 0) return null;
+  return `Залишок на сайті обнулено: ${listed.map((entry) => `${entry.name} (було ${entry.stockBefore})`).join(", ")}`;
+};
 
 const positionsOf = (applied) => {
   const byPosition = new Map();
@@ -79,7 +87,11 @@ const describeChange = ({ kind, reason, applied, totals }) => {
     kind === "remove" ? `Прибрано (${REASON_LABEL[reason]}):` : "Повернено:",
     ...positions.map((entry) => {
       const left = kind === "remove" && entry.left > 0 ? `, лишилось ${entry.left}` : "";
-      return `${label(entry)} × ${entry.quantity}${left}`;
+      const wiped =
+        kind === "remove" && entry.stockEffect === "consumed" && entry.stockBefore > 0
+          ? ` (на сайті було ${entry.stockBefore})`
+          : "";
+      return `${label(entry)} × ${entry.quantity}${left}${wiped}`;
     }),
     `Нова сума: ${totals.amountWithDiscount} грн`,
   ];
@@ -102,6 +114,7 @@ module.exports = {
   PROBLEM,
   describeProblems,
   describeUnmatched,
+  describeZeroed,
   describeChange,
   ANONYMOUS_ADMIN,
   ADMIN_PANEL,

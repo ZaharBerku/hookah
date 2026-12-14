@@ -5,6 +5,7 @@ import {
   CANCELLED,
   PROCESSING,
   assertRejected,
+  captureErrorLogs,
   createOrderFixtures,
 } from "./order-fixtures.mjs";
 import { startStrapi } from "./support/strapi.mjs";
@@ -209,10 +210,16 @@ test("restoring a refused position reserves it again in its original place", asy
 
 test("restoring a supplier shortage brings the line back without stock or clearing the hold", async () => {
   const { order, at } = await setup();
-  await remove(order, REASON.supplierOut, [line(1)]);
+  const when = new Date("2026-12-15T09:00:00.000Z");
+  await remove(order, REASON.supplierOut, [line(1)], author(when));
   const result = await restore(order, [line(1)]);
   assert.equal(result.outcome, "changed");
   assert.equal(result.applied[0].stockEffect, "none");
+  const [, restored] = await changesOf(order);
+  assert.equal(restored.action, "restored");
+  assert.equal(restored.reason, REASON.supplierOut);
+  assert.equal(restored.stockEffect, "none");
+  assert.equal(restored.quantity, 1);
   const stored = await f.storedItems(order);
   assert.deepEqual(
     stored.map((item) => [item.position, item.quantity]),
@@ -224,7 +231,11 @@ test("restoring a supplier shortage brings the line back without stock or cleari
   );
   for (const row of await productRows(at(1))) {
     assert.equal(Number(row.number_of), 0);
-    assert.notEqual(row.restock_held_until, null);
+    assert.equal(Number(row.stock_base), 0);
+    assert.equal(
+      new Date(row.restock_held_until).getTime(),
+      when.getTime() + HOLD_MS
+    );
   }
 });
 
@@ -454,6 +465,109 @@ test("a legacy line without a matching product is removed without a stock move",
     stored.map((item) => item.position),
     [2]
   );
+  assert.deepEqual(
+    (await changesOf(order)).map((change) => [
+      change.position,
+      change.stockEffect,
+      change.odId,
+    ]),
+    [
+      [1, "unmatched", 987654321],
+      [3, "unmatched", null],
+    ]
+  );
+});
+
+const legacyOrderFixedWhileCancelled = async () => {
+  const fixed = await f.createProduct({
+    name: "Fixed bowl",
+    ruName: "Виправлена чаша",
+    stock: 5,
+  });
+  const other = await f.createProduct({ name: "Other bowl", stock: 5 });
+  const order = await f.insertOrder({
+    status: PROCESSING,
+    order: [
+      { id: 1, odId: 987654330, name: "Old bowl", price: 80, quantity: 3 },
+      {
+        id: 2,
+        compositeId: other.compositeId,
+        odId: other.odId,
+        name: other.name,
+        price: 90,
+        quantity: 1,
+      },
+    ],
+  });
+  const partial = await remove(order, REASON.clientRefused, [line(1, 1)]);
+  assert.equal(partial.applied[0].stockEffect, "unmatched");
+  const logs = captureErrorLogs(strapi);
+  try {
+    await f.updateOrder(order, { orderStatus: CANCELLED });
+  } finally {
+    logs.restore();
+  }
+  const items = await f.storedItems(order);
+  items[0] = {
+    ...items[0],
+    compositeId: fixed.compositeId,
+    odId: fixed.odId,
+    name: fixed.name,
+  };
+  await f.updateOrder(order, { order: items });
+  await f.updateOrder(order, { orderStatus: PROCESSING });
+  assert.deepEqual(await f.stock(fixed), [3, 3, 3, 3]);
+  return { order, fixed };
+};
+
+test("a removal after an id fix returns the units to the product they were reserved on", async () => {
+  const { order, fixed } = await legacyOrderFixedWhileCancelled();
+  const result = await remove(order, REASON.clientRefused, [line(1)]);
+  assert.deepEqual(
+    result.applied.map((entry) => [entry.quantity, entry.stockEffect]),
+    [[2, "returned"]]
+  );
+  assert.deepEqual(await f.stock(fixed), [5, 5, 5, 5]);
+  const changes = await changesOf(order);
+  assert.equal(changes.at(-1).compositeId, fixed.compositeId);
+});
+
+test("a line rebuilt after an id fix carries the fixed ids and reserves on that product", async () => {
+  const { order, fixed } = await legacyOrderFixedWhileCancelled();
+  await remove(order, REASON.clientRefused, [line(1)]);
+  const result = await restore(order, [line(1)]);
+  assert.deepEqual(
+    result.applied.map((entry) => [
+      entry.quantity,
+      entry.left,
+      entry.stockEffect,
+    ]),
+    [
+      [2, 3, "reserved"],
+      [1, 3, "none"],
+    ]
+  );
+  assert.deepEqual(await f.stock(fixed), [3, 3, 3, 3]);
+  const [rebuilt] = await f.storedItems(order);
+  assert.equal(rebuilt.position, 1);
+  assert.equal(rebuilt.quantity, 3);
+  assert.equal(rebuilt.compositeId, fixed.compositeId);
+  assert.equal(rebuilt.odId, fixed.odId);
+});
+
+test("an unknown change kind or removal reason is refused", async () => {
+  const { order } = await setup();
+  await assert.rejects(
+    changeOrderItems(
+      strapi,
+      order.id,
+      { kind: "swap", reason: null, lines: [line(1)] },
+      author()
+    ),
+    TypeError
+  );
+  await assert.rejects(remove(order, null, [line(1)]), TypeError);
+  assert.equal((await changesOf(order)).length, 0);
 });
 
 test("consuming the order stock zeroes every product, holds the restock and leaves nothing to return", async () => {

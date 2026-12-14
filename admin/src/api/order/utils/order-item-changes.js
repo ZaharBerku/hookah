@@ -1,12 +1,12 @@
 "use strict";
 
-const { randomBytes } = require("node:crypto");
 const {
   ORDER_UID,
   CANCELLED_STATUS,
   StockRowsChanged,
   getTable,
   tableOf,
+  toInteger,
   parseOrderItems,
   isStockReserved,
   lockAllStockRows,
@@ -16,25 +16,22 @@ const {
   runLockedOrder,
   publishStockMove,
 } = require("./order-stock");
-const { ORDER_CHANGE_UID } = require("../../../order-telegram/content-types");
-const { formatTime } = require("../../../order-telegram/status");
 const { REASON } = require("../../../order-telegram/texts");
+const {
+  getChangeTables,
+  readChanges,
+  outstandingRemovals,
+  removedTotal,
+  takeLatest,
+  insertRecords,
+} = require("./order-change-log");
 
 const PRODUCT_UID = "api::product.product";
 const HOLD_MS = 7 * 24 * 60 * 60 * 1000;
-const STRING_LIMIT = 255;
 const PUBLICATION_REASON = "an order item change";
 const SHORTAGE_MESSAGE = "Cannot restore the order items, not enough stock";
-const EMOJI = {
-  [REASON.clientRefused]: "➖",
-  [REASON.supplierOut]: "🚫",
-  restored: "➕",
-};
-
-const toInteger = (value) => {
-  const number = typeof value === "string" ? Number(value) : value;
-  return Number.isInteger(number) ? number : null;
-};
+const KINDS = new Set(["remove", "restore"]);
+const REASONS = new Set(Object.values(REASON));
 
 const quantityOf = (line) => Math.max(toInteger(line?.quantity) ?? 0, 0);
 
@@ -42,11 +39,6 @@ const listOf = (value) => {
   const parsed = parseOrderItems(value);
   return Array.isArray(parsed) ? parsed : null;
 };
-
-const clip = (value) =>
-  typeof value === "string"
-    ? Array.from(value).slice(0, STRING_LIMIT).join("")
-    : null;
 
 const orderAmounts = (items) => {
   let amount = 0;
@@ -88,109 +80,6 @@ const byStockKey = (a, b) =>
       ? 1
       : 0;
 
-const getChangeTables = (strapi) => {
-  const meta = strapi.db.metadata.get(ORDER_CHANGE_UID);
-  const join = meta.attributes.order.joinTable;
-  const table = getTable(strapi, ORDER_CHANGE_UID, [
-    "documentId",
-    "position",
-    "action",
-    "reason",
-    "quantity",
-    "compositeId",
-    "odId",
-    "name",
-    "price",
-    "discount",
-    "stockEffect",
-    "authorName",
-    "authorId",
-    "commentMessageId",
-    "changedAt",
-    "summary",
-    "createdAt",
-    "updatedAt",
-    "publishedAt",
-  ]);
-  return {
-    ...table,
-    link: {
-      name: join.name,
-      schema: table.schema,
-      change: join.joinColumn.name,
-      order: join.inverseJoinColumn.name,
-      position: join.inverseOrderColumnName,
-    },
-  };
-};
-
-const readChanges = async (db, changes, orderId) => {
-  const c = changes.columns;
-  const ids = tableOf(db, changes.link)
-    .where(changes.link.order, orderId)
-    .select(changes.link.change);
-  const rows = await tableOf(db, changes)
-    .whereIn("id", ids)
-    .orderBy("id")
-    .select(
-      c.position,
-      c.action,
-      c.reason,
-      c.quantity,
-      c.stockEffect,
-      c.commentMessageId
-    );
-  return rows.map((row) => ({
-    position: toInteger(row[c.position]),
-    action: row[c.action],
-    reason: row[c.reason],
-    quantity: quantityOf({ quantity: row[c.quantity] }),
-    stockEffect: row[c.stockEffect],
-    commentMessageId: row[c.commentMessageId],
-  }));
-};
-
-// Restores always undo the latest removals first, so replaying the log in order
-// rebuilds which removed units are still outstanding.
-const outstandingRemovals = (changes) => {
-  const stacks = new Map();
-  for (const change of changes) {
-    if (!stacks.has(change.position)) stacks.set(change.position, []);
-    const stack = stacks.get(change.position);
-    if (change.action === "removed") {
-      stack.push({
-        reason: change.reason,
-        stockEffect: change.stockEffect,
-        quantity: change.quantity,
-      });
-      continue;
-    }
-    let left = change.quantity;
-    while (left > 0 && stack.length) {
-      const top = stack[stack.length - 1];
-      const taken = Math.min(top.quantity, left);
-      top.quantity -= taken;
-      left -= taken;
-      if (top.quantity === 0) stack.pop();
-    }
-  }
-  return stacks;
-};
-
-const removedTotal = (stack = []) =>
-  stack.reduce((sum, entry) => sum + entry.quantity, 0);
-
-const takeLatest = (stack, quantity) => {
-  const taken = [];
-  let left = quantity;
-  for (let index = stack.length - 1; index >= 0 && left > 0; index -= 1) {
-    const amount = Math.min(stack[index].quantity, left);
-    taken.push({ ...stack[index], quantity: amount });
-    left -= amount;
-  }
-  return taken;
-};
-
 const readPositions = (row, orders) => {
   const current = listOf(row[orders.columns.order]);
   const original = listOf(row[orders.columns.originalItems]);
@@ -217,6 +106,17 @@ const readPositions = (row, orders) => {
 const lineAt = (lines, position) =>
   lines.find((line) => toInteger(line?.position) === position);
 
+// A line rebuilt after a full removal keeps the product ids it had when removed,
+// which may differ from the snapshot after an admin fixed them.
+const rebuildLine = (source, removal) => {
+  const { compositeId, ...rest } = source;
+  return {
+    ...rest,
+    ...(removal.compositeId && { compositeId: removal.compositeId }),
+    odId: removal.odId,
+  };
+};
+
 const checkLines = (state, stacks, kind, lines) => {
   const problems = [];
   const steps = [];
@@ -238,34 +138,43 @@ const checkLines = (state, stacks, kind, lines) => {
       fail("unknown");
       continue;
     }
-    const left = quantityOf(lineAt(state.lines, position));
+    const current = lineAt(state.lines, position);
+    const left = quantityOf(current);
     if (kind === "remove") {
       if (left === 0) fail("gone");
       else if ((quantity ?? left) > left) fail("too-many");
-      else steps.push({ position, source, quantity: quantity ?? left });
+      else steps.push({ position, line: current, quantity: quantity ?? left });
       continue;
     }
-    const removed = removedTotal(stacks.get(position));
+    const stack = stacks.get(position);
+    const removed = removedTotal(stack);
     const wanted = quantity ?? removed;
     if (removed === 0) fail("nothing-removed");
     else if (wanted > removed || left + wanted > quantityOf(source)) {
       fail("too-many");
-    } else steps.push({ position, source, quantity: wanted });
+    } else {
+      const line = current ?? rebuildLine(source, stack[stack.length - 1]);
+      steps.push({ position, line, quantity: wanted });
+    }
   }
   return { problems, steps };
 };
 
 const nextLinesOf = (lines, kind, steps) => {
   let next = lines.map((line) => ({ ...line }));
-  for (const { position, source, quantity } of steps) {
-    const line = lineAt(next, position);
+  for (const step of steps) {
+    const line = lineAt(next, step.position);
     if (kind === "remove") {
-      line.quantity = quantityOf(line) - quantity;
+      line.quantity = quantityOf(line) - step.quantity;
       if (line.quantity === 0) next = next.filter((item) => item !== line);
     } else if (line) {
-      line.quantity = quantityOf(line) + quantity;
+      line.quantity = quantityOf(line) + step.quantity;
     } else {
-      next.push({ ...source, quantity, position });
+      next.push({
+        ...step.line,
+        quantity: step.quantity,
+        position: step.position,
+      });
     }
   }
   return next.sort((a, b) => toInteger(a.position) - toInteger(b.position));
@@ -321,9 +230,9 @@ const zeroProduct = async (trx, products, hold, item, limitLockWait) => {
 };
 
 const removalRecords = (steps, reason, reserved) =>
-  steps.map(({ position, source, quantity }) => ({
+  steps.map(({ position, line, quantity }) => ({
     position,
-    source,
+    line,
     quantity,
     action: "removed",
     reason,
@@ -332,7 +241,7 @@ const removalRecords = (steps, reason, reserved) =>
   }));
 
 const restoreRecords = (steps, stacks, reserved) =>
-  steps.flatMap(({ position, source, quantity }) => {
+  steps.flatMap(({ position, line, quantity }) => {
     const groups = [];
     for (const entry of takeLatest(stacks.get(position), quantity)) {
       const reserves = reserved && entry.stockEffect === "returned";
@@ -345,7 +254,7 @@ const restoreRecords = (steps, stacks, reserved) =>
       else {
         groups.push({
           position,
-          source,
+          line,
           quantity: entry.quantity,
           action: "restored",
           reason: entry.reason,
@@ -365,7 +274,7 @@ const moveRecordStock = async (records, context, hold) => {
     .filter((record) => record.move)
     .map((record) => ({
       record,
-      item: stockItemOf(record.source, record.quantity),
+      item: stockItemOf(record.line, record.quantity),
     }))
     .sort(byStockKey);
   for (const { record, item } of moves) {
@@ -404,55 +313,6 @@ const moveRecordStock = async (records, context, hold) => {
   return { moved, shortages };
 };
 
-const summaryOf = (record, author) => {
-  const emoji =
-    record.action === "restored" ? EMOJI.restored : EMOJI[record.reason];
-  return clip(
-    `${formatTime(author.at)} ${author.authorName ?? ""}: ${emoji} ${record.position}. ${record.source.name ?? ""} × ${record.quantity}`
-  );
-};
-
-const insertRecords = async (trx, changes, orderId, records, author) => {
-  const c = changes.columns;
-  const now = new Date();
-  const [{ last }] = await tableOf(trx, changes.link)
-    .where(changes.link.order, orderId)
-    .max({ last: changes.link.position });
-  let linkPosition = Number(last) || 0;
-  for (const record of records) {
-    const price = Number(record.source.price);
-    const [inserted] = await tableOf(trx, changes)
-      .insert({
-        [c.documentId]: randomBytes(12).toString("hex"),
-        [c.position]: record.position,
-        [c.action]: record.action,
-        [c.reason]: record.reason ?? null,
-        [c.quantity]: record.quantity,
-        [c.compositeId]: clip(record.source.compositeId),
-        [c.odId]: toInteger(record.source.odId),
-        [c.name]: clip(record.source.name),
-        [c.price]: Number.isFinite(price) ? price : null,
-        [c.discount]: toInteger(Number(record.source.discount)),
-        [c.stockEffect]: record.stockEffect,
-        [c.authorName]: clip(author.authorName),
-        [c.authorId]: author.authorId ?? null,
-        [c.commentMessageId]: author.commentMessageId ?? null,
-        [c.changedAt]: author.at,
-        [c.summary]: summaryOf(record, author),
-        [c.createdAt]: now,
-        [c.updatedAt]: now,
-        [c.publishedAt]: now,
-      })
-      .returning("id");
-    linkPosition += 1;
-    await tableOf(trx, changes.link).insert({
-      [changes.link.change]: inserted.id ?? inserted,
-      [changes.link.order]: orderId,
-      [changes.link.position]: linkPosition,
-    });
-  }
-};
-
 const sameMessage = (stored, wanted) =>
   stored !== null && stored !== undefined && String(stored) === String(wanted);
 
@@ -462,6 +322,10 @@ const changeOrderItems = async (
   { kind, reason, lines },
   { authorName = null, authorId = null, commentMessageId = null, at } = {}
 ) => {
+  if (!KINDS.has(kind)) throw new TypeError(`Unknown item change "${kind}"`);
+  if (kind === "remove" && !REASONS.has(reason)) {
+    throw new TypeError(`Unknown removal reason "${reason}"`);
+  }
   const author = {
     authorName,
     authorId,
@@ -533,7 +397,7 @@ const changeOrderItems = async (
         outcome: "changed",
         applied: records.map((record) => ({
           position: record.position,
-          name: record.source.name ?? null,
+          name: record.line.name ?? null,
           quantity: record.quantity,
           left: quantityOf(lineAt(nextLines, record.position)),
           stockEffect: record.stockEffect,

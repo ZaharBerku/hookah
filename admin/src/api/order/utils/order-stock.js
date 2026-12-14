@@ -830,6 +830,7 @@ module.exports = {
   MAX_ORDER_ITEMS,
   MAX_ITEM_QUANTITY,
   StockRowsChanged,
+  toInteger,
   normalizeItems,
   getStockItems,
   getTable,

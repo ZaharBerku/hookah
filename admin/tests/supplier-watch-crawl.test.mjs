@@ -1199,7 +1199,7 @@ describe("supplier crawl on Strapi", { skip: SKIP_REASON }, () => {
     const [first] = workList.products;
     assert.equal(first.links[0].item.price, 1000);
     assert.equal(first.links[0].supplier.documentId, supplier.documentId);
-    assert.deepEqual(Object.keys(first.rows[0]).sort(), ["documentId", "id", "locale", "numberOf", "price", "publishedAt"]);
+    assert.deepEqual(Object.keys(first.rows[0]).sort(), ["documentId", "id", "locale", "numberOf", "price", "publishedAt", "restockHeldUntil"]);
     assert.equal(first.documentId, linked.documentId);
     assert.ok(first.rows.every((row) => row.documentId === linked.documentId));
     assert.deepEqual(new Set(first.rows.map((row) => `${row.locale}:${row.publishedAt ? "published" : "draft"}`)), new Set(["uk:published", "uk:draft", "ru:published", "ru:draft"]));

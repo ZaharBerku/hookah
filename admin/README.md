@@ -503,3 +503,10 @@ Setup:
 3. A bot has one webhook, so staging needs its own bot, channel and group.
 
 Message ids are stored as unique: the feature assumes one channel and one discussion group.
+Comments and header edits of one order are serialized in memory, which assumes a single Strapi instance.
+
+### Storefront settings
+
+The storefront posts the orders and needs `ORDER_TELEGRAM_BOT_TOKEN` and `ORDER_TELEGRAM_CHANNEL_ID` with the same values. Without them orders are still accepted and are sent once the variables are set.
+
+To repost orders that never got a bot post, call `POST /api/cron/repost-orders` on the storefront with `Authorization: Bearer <CRON_SECRET>` and the body `{ "ids": ["<documentId>", ...] }` (at most 10 ids). Only orders that are still open and have no bot post are reposted. After a `failed` result with the reason `MARK`, delete the posts listed in its `messageIds` from the channel before retrying.

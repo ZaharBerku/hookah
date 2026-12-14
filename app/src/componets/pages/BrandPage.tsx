@@ -36,6 +36,7 @@ import { CategoryType } from "@/utils/types";
 
 interface BrandPageProps {
   label: string;
+  intro?: string;
   slugBrand: string;
   loading: boolean;
   category: CategoryType;
@@ -64,6 +65,7 @@ const SwipeWeightList: FC = () => {
 
 const BrandPage: FC<BrandPageProps> = ({
   label,
+  intro,
   slugBrand,
   loading,
   category,
@@ -209,6 +211,11 @@ const BrandPage: FC<BrandPageProps> = ({
   return (
     <section className="relative flex flex-col gap-4 w-full">
       <Typography tag="h1" text={label} />
+      {intro ? (
+        <p className="text-black text-opacity-70 text-sm font-normal">
+          {intro}
+        </p>
+      ) : null}
       {slugBrand === "swipe" && <SwipeWeightList />}
       <WrapperProductWithFilter
         fetchFilterProduct={handleFetchFilterProduct}

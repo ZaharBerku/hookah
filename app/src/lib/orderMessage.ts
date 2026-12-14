@@ -22,6 +22,8 @@ export type OrderMessageInput = {
   items: StoredOrderItem[];
   promocode?: string | null;
   promocodeDiscount?: number | null;
+  adminUrl?: string;
+  createdAt?: string;
 };
 
 const generateNumberEmoji = (number: number) => {
@@ -42,11 +44,37 @@ const generateNumberEmoji = (number: number) => {
   return digits.map((digit) => numberMap[digit]).join("");
 };
 
+const HTML_ESCAPES: Record<string, string> = {
+  "&": "&amp;",
+  "<": "&lt;",
+  ">": "&gt;"
+};
+
 export const escapeMessageText = (value: string | number) =>
-  String(value).replace(
-    /[&<>*_~`|\-[\]()!]/g,
-    (char) => `&#${char.charCodeAt(0)};`
-  );
+  String(value).replace(/[&<>]/g, (char) => HTML_ESCAPES[char]);
+
+const escapeAttribute = (value: string) =>
+  value.replace(/&/g, "&amp;").replace(/"/g, "&quot;");
+
+const STATUS_HEADER = "🔄 В обробці";
+const HEADER_RESERVE = 120;
+const ADMIN_LINK_LABEL = "Відкрити в адмінці";
+const ORDER_DATE_LABEL = "📅 Замовлення від";
+
+const kyivDate = (value?: string) => {
+  if (!value) return "";
+  const date = new Date(value);
+  if (Number.isNaN(date.getTime())) return "";
+  const parts = new Intl.DateTimeFormat("en-GB", {
+    timeZone: "Europe/Kyiv",
+    day: "2-digit",
+    month: "2-digit",
+    year: "numeric"
+  }).formatToParts(date);
+  const part = (type: string) =>
+    parts.find((item) => item.type === type)?.value ?? "";
+  return `${part("day")}.${part("month")}.${part("year")}`;
+};
 
 export const calculateOrderAmounts = (items: StoredOrderItem[]) =>
   items.reduce(
@@ -63,7 +91,7 @@ export const TELEGRAM_MESSAGE_LIMIT = 4096;
 
 const deliveryLines = (input: OrderMessageInput) => {
   if (input.deliveryType !== "courier") {
-    return `🏢 *Відділення:* ${escapeMessageText(input.warehouse ?? "")}`;
+    return `🏢 <b>Відділення:</b> ${escapeMessageText(input.warehouse ?? "")}`;
   }
   const address = [
     input.street,
@@ -72,8 +100,8 @@ const deliveryLines = (input: OrderMessageInput) => {
   ]
     .filter(Boolean)
     .join(", ");
-  return `🚚 *Доставка:* кур'єр Нової пошти
-    🏠 *Адреса:* ${escapeMessageText(address)}`;
+  return `🚚 <b>Доставка:</b> кур'єр Нової пошти
+    🏠 <b>Адреса:</b> ${escapeMessageText(address)}`;
 };
 
 export const buildOrderMessages = (input: OrderMessageInput) => {
@@ -81,10 +109,10 @@ export const buildOrderMessages = (input: OrderMessageInput) => {
   const blocks = input.items.map((product, index) => {
     const nubmerProduct = generateNumberEmoji(index + 1);
     return `----------------------
-            ${nubmerProduct} *Назва:* ${escapeMessageText(product.name)}
-                 *Кількість:* ${product.quantity}
-                 *Ціна:*  ${product.price}грн
-                 *Знижка:* ${product.discount}%
+            ${nubmerProduct} <b>Назва:</b> ${escapeMessageText(product.name)}
+                 <b>Кількість:</b> ${product.quantity}
+                 <b>Ціна:</b>  ${product.price}грн
+                 <b>Знижка:</b> ${product.discount || 0}%
                 ----------------------`;
   });
 
@@ -98,46 +126,54 @@ export const buildOrderMessages = (input: OrderMessageInput) => {
   const partMark = (part: number, total: number) =>
     total > 1 ? escapeMessageText(`(${part}/${total})`) : "";
 
-  const head = (part: number, total: number) => `
-${orderNumber(partMark(part, total))}    🔔 *Нове замовлення*
+  const createdDate = kyivDate(input.createdAt);
+  const dateLine = createdDate
+    ? `    ${ORDER_DATE_LABEL} ${createdDate}\n`
+    : "";
+  const adminLink = input.adminUrl
+    ? `<a href="${escapeAttribute(input.adminUrl)}">${ADMIN_LINK_LABEL}</a>`
+    : "";
 
-    👤 *Ім'я:* ${escapeMessageText(input.firstName)} ${escapeMessageText(input.lastName)}
-    🏙️ *Місто:* ${escapeMessageText(input.city)}
-    📞 *Телефон:* ${escapeMessageText(input.phone)}
+  const head = (part: number, total: number) => `${STATUS_HEADER}
+${orderNumber(partMark(part, total))}${dateLine}    🔔 <b>Нове замовлення</b>
+
+    👤 <b>Ім'я:</b> ${escapeMessageText(input.firstName)} ${escapeMessageText(input.lastName)}
+    🏙️ <b>Місто:</b> ${escapeMessageText(input.city)}
+    📞 <b>Телефон:</b> ${escapeMessageText(input.phone)}
     ${deliveryLines(input)}
     ----------------------
-    🛒 *Замовлення:*
+    🛒 <b>Замовлення:</b>
         `;
   const continuation = (part: number, total: number) => `
-${orderNumber(partMark(part, total))}    🛒 *Замовлення:*
+${orderNumber(partMark(part, total))}    🛒 <b>Замовлення:</b>
         `;
   const summary = `      ----------------------
-      *Промокод:* ${input.promocode ? escapeMessageText(input.promocode) : "Відсутній"}
-      *Знижка промокода:* ${input.promocodeDiscount || 0}%
-      💵 *Загальна сума:* ${amount} грн
-      💵 *Загальна сума зі знижкою:* ${amountWithDiscount} грн
-    `;
+      <b>Промокод:</b> ${input.promocode ? escapeMessageText(input.promocode) : "Відсутній"}
+      <b>Знижка промокода:</b> ${input.promocodeDiscount || 0}%
+      💵 <b>Загальна сума:</b> ${amount} грн
+      💵 <b>Загальна сума зі знижкою:</b> ${amountWithDiscount} грн${adminLink ? `\n${adminLink}` : "\n    "}`;
   const tail = `\n${summary}`;
 
+  const headerExtra = HEADER_RESERVE - STATUS_HEADER.length;
   const whole = `${head(1, 1)}${blocks.join(" ")}${tail}`;
-  if (whole.length <= TELEGRAM_MESSAGE_LIMIT) return [whole];
+  if (whole.length + headerExtra <= TELEGRAM_MESSAGE_LIMIT) return [whole];
 
   const lead = (index: number, part: number, total: number) =>
     index === 0 ? head(part, total) : continuation(part, total);
+  const leadSize = (index: number) =>
+    lead(index, 99, 99).length + (index === 0 ? headerExtra : 0);
   const groups: string[][] = [[]];
   for (const block of blocks) {
     const group = groups[groups.length - 1];
     const size =
-      lead(groups.length - 1, 99, 99).length +
-      [...group, block].join(" ").length;
-    if (group.length && size > TELEGRAM_MESSAGE_LIMIT) groups.push([block]);
+      leadSize(groups.length - 1) + [...group, block].join(" ").length;
+    const mayStartPart = group.length > 0 || groups.length === 1;
+    if (mayStartPart && size > TELEGRAM_MESSAGE_LIMIT) groups.push([block]);
     else group.push(block);
   }
   const lastIndex = groups.length - 1;
   const summaryAlone =
-    lead(lastIndex, 99, 99).length +
-      groups[lastIndex].join(" ").length +
-      tail.length >
+    leadSize(lastIndex) + groups[lastIndex].join(" ").length + tail.length >
     TELEGRAM_MESSAGE_LIMIT;
   const total = groups.length + (summaryAlone ? 1 : 0);
 

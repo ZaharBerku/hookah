@@ -29,13 +29,17 @@ mocks.set("@/lib/strapi", {
     claimCalls.push({ orderId, timeoutMs });
     return { claimed: true, notified: false };
   },
-  markOrderNotified: async (orderId, timeoutMs) => {
-    markCalls.push({ orderId, timeoutMs });
+  markOrderNotified: async (orderId, posts, timeoutMs) => {
+    markCalls.push({ orderId, posts, timeoutMs });
   }
 });
 mocks.set("@/lib/telegram", {
   sendTelegramMessages: async (messages) => {
     telegramBatches.push(messages);
+    return messages.map((text, index) => ({
+      messageId: 700 + telegramBatches.length * 10 + index,
+      text
+    }));
   },
   telegramConfigured: () => telegramReady
 });
@@ -173,6 +177,17 @@ test("an authorized call sends every unnotified order and answers without person
   );
   assert.equal(telegramBatches.length, 2);
   assert.match(telegramBatches[0][0], /№ 3/);
+  assert.deepEqual(
+    markCalls.map(({ posts }) => posts),
+    [
+      [{ messageId: 710, text: telegramBatches[0][0] }],
+      [{ messageId: 720, text: telegramBatches[1][0] }]
+    ]
+  );
+  assert.deepEqual(
+    markCalls.map(({ timeoutMs }) => timeoutMs),
+    [5000, 5000]
+  );
 });
 
 test("a swept courier order is announced with its address and the query reads it", async () => {
@@ -192,7 +207,7 @@ test("a swept courier order is announced with its address and the query reads it
   }
   assert.match(
     telegramBatches[0][0],
-    /\*Адреса:\* Khreshchatyk, буд\. 22, кв\. 5/
+    /<b>Адреса:<\/b> Khreshchatyk, буд\. 22, кв\. 5/
   );
 });
 

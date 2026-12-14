@@ -1,6 +1,8 @@
 import type { DocumentNode } from "graphql";
 import { print } from "graphql";
 
+import type { SentPost } from "@/lib/telegram";
+
 export type StrapiGraphqlError = {
   message: string;
   extensions?: { code?: string; error?: { details?: unknown } };
@@ -45,10 +47,14 @@ export const strapiGraphql = async <T = any>(
   return response.json();
 };
 
-export const markOrderNotified = async (orderId: string, timeoutMs = 2000) => {
+export const markOrderNotified = async (
+  orderId: string,
+  posts: SentPost[],
+  timeoutMs = 2000
+) => {
   const response = await strapiFetch(
     `/api/orders/${encodeURIComponent(orderId)}/mark-notified`,
-    { method: "POST" },
+    { method: "POST", body: JSON.stringify({ posts }) },
     timeoutMs
   );
   if (!response.ok) {

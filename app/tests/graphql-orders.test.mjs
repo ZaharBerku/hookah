@@ -8,7 +8,12 @@ import { load, src } from "./helpers/load-ts.mjs";
 const { isAllowedGraphqlRequest } = load(
   resolve(src, "lib/graphqlAllowlist.ts")
 );
-const { CREATE_ORDER_MUTATION } = load(resolve(src, "query/order.ts"));
+const {
+  CREATE_ORDER_MUTATION,
+  GET_ORDER_BY_DOCUMENT_ID_QUERY,
+  GET_ORDER_BY_KEY_QUERY,
+  GET_UNNOTIFIED_ORDERS_QUERY
+} = load(resolve(src, "query/order.ts"));
 const query = print(CREATE_ORDER_MUTATION);
 
 test("the public proxy does not expose order creation", () => {
@@ -20,4 +25,15 @@ test("the public proxy does not expose order creation", () => {
     ),
     false
   );
+});
+
+test("every order selection that feeds a post asks for the document id", () => {
+  for (const document of [
+    CREATE_ORDER_MUTATION,
+    GET_ORDER_BY_KEY_QUERY,
+    GET_UNNOTIFIED_ORDERS_QUERY,
+    GET_ORDER_BY_DOCUMENT_ID_QUERY
+  ]) {
+    assert.match(print(document), /attributes\s*\{\s*documentId\b/);
+  }
 });

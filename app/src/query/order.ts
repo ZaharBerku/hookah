@@ -6,6 +6,7 @@ export const CREATE_ORDER_MUTATION = gql`
       data {
         id
         attributes {
+          documentId
           name
           lastName
           phoneNumber
@@ -56,6 +57,7 @@ export const GET_ORDER_BY_KEY_QUERY = gql`
       data {
         id
         attributes {
+          documentId
           name
           lastName
           phoneNumber
@@ -94,6 +96,7 @@ export const GET_UNNOTIFIED_ORDERS_QUERY = gql`
       data {
         id
         attributes {
+          documentId
           name
           lastName
           phoneNumber
@@ -108,6 +111,40 @@ export const GET_UNNOTIFIED_ORDERS_QUERY = gql`
           promocodeDiscount
           notifiedAt
           notifyClaimedAt
+        }
+      }
+    }
+  }
+`;
+
+export const GET_ORDER_BY_DOCUMENT_ID_QUERY = gql`
+  query GetOrderByDocumentId($documentId: ID!) {
+    orders: orders_connection(
+      filters: { documentId: { eq: $documentId } }
+      pagination: { limit: 1 }
+    ) {
+      data {
+        id
+        attributes {
+          documentId
+          name
+          lastName
+          phoneNumber
+          address
+          department
+          deliveryType
+          street
+          house
+          apartment
+          order
+          promocode
+          promocodeDiscount
+          stockReserved
+          notifiedAt
+          notifyClaimedAt
+          postedAt
+          status: orderStatus
+          createdAt
         }
       }
     }

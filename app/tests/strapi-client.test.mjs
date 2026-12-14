@@ -29,21 +29,22 @@ test("marking an order notified posts to its own action with the server token", 
     requests.push({ url, init });
     return { ok: true, status: 200 };
   };
-  await markOrderNotified("12/../x", 1500);
+  const posts = [{ messageId: 31, text: "post text" }];
+  await markOrderNotified("12/../x", posts, 1500);
   assert.equal(requests.length, 1);
   assert.equal(
     requests[0].url,
     "http://strapi.test/api/orders/12%2F..%2Fx/mark-notified"
   );
   assert.equal(requests[0].init.method, "POST");
-  assert.equal(requests[0].init.body, undefined);
+  assert.deepEqual(JSON.parse(requests[0].init.body), { posts });
   assert.equal(requests[0].init.headers.Authorization, "Bearer test-token");
   assert.ok(requests[0].init.signal instanceof AbortSignal);
 });
 
 test("a refused mark is reported as an error", async () => {
   globalThis.fetch = async () => ({ ok: false, status: 403 });
-  await assert.rejects(markOrderNotified("7"), /403/);
+  await assert.rejects(markOrderNotified("7", []), /403/);
 });
 
 test("claiming a notification posts to its own action and reads the claim", async () => {

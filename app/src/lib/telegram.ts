@@ -35,9 +35,12 @@ const sendPart = async (
     }
   );
   const payload = await response.json().catch(() => null);
+  signal.throwIfAborted();
   const messageId = payload?.result?.message_id;
   if (!response.ok || payload?.ok !== true || typeof messageId !== "number") {
-    const detail = payload?.description ?? "no message_id in the answer";
+    const detail =
+      payload?.description ??
+      (response.ok ? "no message_id in the answer" : "no description");
     throw new Error(
       `Telegram sendMessage failed (${response.status}): ${detail}`
     );

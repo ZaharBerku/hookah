@@ -46,7 +46,7 @@ afterEach(() => {
   }
 });
 
-test("the send allowance leaves room for a cold connection", () => {
+test("the send budget is 8 seconds", () => {
   assert.equal(telegram.NOTIFY_TIMEOUT_MS, 8000);
 });
 
@@ -136,7 +136,28 @@ test("an answer without a message id is a failure", async () => {
 test("a non-JSON answer is a failure that names the status", async () => {
   responder = async () =>
     new Response("<html>bad gateway</html>", { status: 502 });
-  await assert.rejects(telegram.sendTelegramMessages(["x"]), /502/);
+  await assert.rejects(
+    telegram.sendTelegramMessages(["x"]),
+    /\(502\): no description/
+  );
+});
+
+test("a deadline that fires while the answer is read is reported as a timeout", async () => {
+  responder = (count, init) =>
+    new Response(
+      new ReadableStream({
+        start(controller) {
+          init.signal.addEventListener("abort", () =>
+            controller.error(init.signal.reason)
+          );
+        }
+      }),
+      { status: 200 }
+    );
+  await assert.rejects(
+    telegram.sendTelegramMessages(["x"], 30),
+    /timed out/
+  );
 });
 
 test("the budget covers all parts together and aborts the request in flight", async () => {

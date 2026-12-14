@@ -482,3 +482,31 @@ Cloudflare blocks part of the requests, so its categories are not walked.
 To add it in the admin: create a `supplier` with name `Kalyanchik retail`, `baseUrl`
 `https://kalyanchik.ua/`, `adapter: kalyanchik-retail`, `enabled: true` and `mode: report`; then one
 `supplier-watch` per product with the product's `/uk/` URL. Then follow "First run" above.
+
+## Order notifications in Telegram
+
+New orders are posted to a Telegram channel; staff change an order's status by commenting on its post in the linked discussion group (`В обробці`, `Відправлено`, `Виконано`, `Скасовано`). Telegram delivers the comments to `POST /api/order-telegram/webhook`, which Strapi registers on every start. Code lives in `src/order-telegram/`.
+
+Environment variables (the feature is off until the first five are set):
+
+- `ORDER_TELEGRAM_BOT_TOKEN`: the bot token.
+- `ORDER_TELEGRAM_WEBHOOK_SECRET`: a random string; Telegram sends it back in `X-Telegram-Bot-Api-Secret-Token` and the webhook rejects any other value.
+- `ORDER_TELEGRAM_CHANNEL_ID`: the numeric id of the channel (`-100…`).
+- `ORDER_TELEGRAM_GROUP_ID`: the numeric id of the channel's linked discussion group (`-100…`).
+- `ORDER_TELEGRAM_PUBLIC_URL`: the public base URL of this Strapi, for example `https://admin.example.com`.
+- `ORDER_TELEGRAM_TIMEOUT_MS`: optional Bot API timeout, 10000 by default.
+
+Setup:
+
+1. Create a bot and make it an administrator of the channel (with the rights to post and edit messages) and of the discussion group.
+2. Group administrators who change statuses must turn off "Remain Anonymous"; otherwise the change is recorded as "анонімний адмін" instead of their name.
+3. A bot has one webhook, so staging needs its own bot, channel and group.
+
+Message ids are stored as unique: the feature assumes one channel and one discussion group.
+Comments and header edits of one order are serialized in memory, which assumes a single Strapi instance.
+
+### Storefront settings
+
+The storefront posts the orders and needs `ORDER_TELEGRAM_BOT_TOKEN` and `ORDER_TELEGRAM_CHANNEL_ID` with the same values. Without them orders are still accepted and are sent once the variables are set.
+
+To repost orders that never got a bot post, call `POST /api/cron/repost-orders` on the storefront with `Authorization: Bearer <CRON_SECRET>` and the body `{ "ids": ["<documentId>", ...] }` (at most 10 ids). Only orders that are still open and have no bot post are reposted; an order whose stock was never reserved is skipped as `NOT_RESERVED`, and one the normal flow is sending at that moment as `CLAIMED`. After a `failed` result with the reason `MARK`, delete the posts listed in its `messageIds` from the channel before retrying.

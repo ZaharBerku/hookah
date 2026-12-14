@@ -1,0 +1,18 @@
+{
+  "update_id": 100001,
+  "message": {
+    "message_id": 10,
+    "from": { "id": 777000, "is_bot": false, "first_name": "Telegram" },
+    "sender_chat": { "id": -1001000000001, "type": "channel" },
+    "chat": { "id": -1001000000002, "type": "supergroup" },
+    "date": 1797254700,
+    "is_automatic_forward": true,
+    "forward_origin": {
+      "type": "channel",
+      "chat": { "id": -1001000000001, "type": "channel" },
+      "message_id": 20,
+      "date": 1797254698
+    },
+    "text": "🔄 В обробці\n\n№ 1 🔔 Нове замовлення"
+  }
+}

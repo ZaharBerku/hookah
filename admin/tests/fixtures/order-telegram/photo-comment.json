@@ -1,0 +1,12 @@
+{
+  "update_id": 100006,
+  "message": {
+    "message_id": 14,
+    "from": { "id": 501, "is_bot": false, "first_name": "Олег" },
+    "chat": { "id": -1001000000002, "type": "supergroup" },
+    "date": 1797255180,
+    "message_thread_id": 10,
+    "photo": [{ "file_id": "photo-small", "file_unique_id": "p1", "width": 90, "height": 90 }],
+    "caption": "❌ відмова"
+  }
+}

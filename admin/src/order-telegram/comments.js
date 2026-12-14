@@ -1,0 +1,143 @@
+"use strict";
+
+const { randomBytes } = require("node:crypto");
+const { ORDER_COMMENT_UID } = require("./content-types");
+const { formatTime } = require("./status");
+const { ANONYMOUS_ADMIN } = require("./texts");
+
+const MEDIA_KINDS = [
+  "photo",
+  "document",
+  "video",
+  "voice",
+  "audio",
+  "sticker",
+  "animation",
+  "video_note",
+  "contact",
+  "location",
+  "poll",
+];
+const SUMMARY_TEXT_LENGTH = 80;
+
+const dateOf = (seconds) => (seconds ? new Date(seconds * 1000) : null);
+
+const linkOf = (message, groupId) => {
+  const chat = String(groupId).replace(/^-100/, "");
+  const thread = message.message_thread_id ? `?thread=${message.message_thread_id}` : "";
+  return `https://t.me/c/${chat}/${message.message_id}${thread}`;
+};
+
+const describeMessage = (message, groupId, channelId = null) => {
+  const senderChat = message.sender_chat?.id;
+  const anonymous = senderChat != null && (senderChat === groupId || senderChat === channelId);
+  return {
+    messageId: message.message_id,
+    authorId: anonymous ? null : (message.from?.id ?? null),
+    authorName: anonymous ? ANONYMOUS_ADMIN : (message.from?.first_name ?? null),
+    anonymous,
+    text: message.text ?? message.caption ?? "",
+    media: MEDIA_KINDS.find((kind) => message[kind] != null) ?? null,
+    link: linkOf(message, groupId),
+    sentAt: dateOf(message.date),
+    editedAt: dateOf(message.edit_date),
+  };
+};
+
+const summaryOf = ({ sentAt, authorName, text, media }) => {
+  const snippet = [...(text || (media ? `[${media}]` : ""))].slice(0, SUMMARY_TEXT_LENGTH).join("");
+  return `${formatTime(sentAt)} ${authorName ?? ""}: ${snippet.replace(/\s+/g, " ")}`.trim();
+};
+
+const getCommentTables = (strapi) => {
+  const meta = strapi.db.metadata.get(ORDER_COMMENT_UID);
+  const link = meta.attributes.order.joinTable;
+  const schema = strapi.db.getSchemaName?.();
+  const open = (db, name) => (schema ? db(name).withSchema(schema) : db(name));
+  return {
+    columns: Object.fromEntries(
+      [
+        "messageId",
+        "authorId",
+        "authorName",
+        "anonymous",
+        "text",
+        "media",
+        "link",
+        "sentAt",
+        "editedAt",
+        "summary",
+        "createdAt",
+        "updatedAt",
+        "publishedAt",
+      ].map((attribute) => [attribute, meta.attributes[attribute].columnName])
+    ),
+    documentId: meta.attributes.documentId.columnName,
+    link: {
+      comment: link.joinColumn.name,
+      order: link.inverseJoinColumn.name,
+      position: link.inverseOrderColumnName,
+    },
+    comments: (db) => open(db, meta.tableName),
+    links: (db) => open(db, link.name),
+  };
+};
+
+const isOlderThanStored = (described, storedEditedAt) =>
+  storedEditedAt != null &&
+  (described.editedAt == null || new Date(described.editedAt) < new Date(storedEditedAt));
+
+const saveComment = async (strapi, orderId, described) => {
+  const t = getCommentTables(strapi);
+  const c = t.columns;
+  const now = new Date();
+  const changes = {
+    [c.text]: described.text,
+    [c.media]: described.media,
+    [c.editedAt]: described.editedAt,
+    [c.summary]: summaryOf(described),
+    [c.updatedAt]: now,
+  };
+  return strapi.db.connection.transaction(async (trx) => {
+    const lockRow = () =>
+      t.comments(trx).where(c.messageId, described.messageId).forUpdate().first("id", c.text, c.editedAt);
+    let row = await lockRow();
+    if (!row) {
+      const [inserted] = await t
+        .comments(trx)
+        .insert({
+          ...changes,
+          [t.documentId]: randomBytes(12).toString("hex"),
+          [c.messageId]: described.messageId,
+          [c.authorId]: described.authorId,
+          [c.authorName]: described.authorName,
+          [c.anonymous]: described.anonymous,
+          [c.link]: described.link,
+          [c.sentAt]: described.sentAt,
+          [c.createdAt]: now,
+          [c.publishedAt]: now,
+        })
+        .onConflict(c.messageId)
+        .ignore()
+        .returning("id");
+      if (inserted) {
+        const [{ last }] = await t.links(trx).where(t.link.order, orderId).max({ last: t.link.position });
+        await t.links(trx).insert({
+          [t.link.comment]: inserted.id,
+          [t.link.order]: orderId,
+          [t.link.position]: (Number(last) || 0) + 1,
+        });
+        return { id: inserted.id, created: true, previousText: null, text: described.text };
+      }
+      row = await lockRow();
+    }
+    const previousText = row[c.text] ?? null;
+    if (isOlderThanStored(described, row[c.editedAt])) {
+      return { id: row.id, created: false, previousText, text: previousText ?? "" };
+    }
+    await t.comments(trx).where("id", row.id).update(changes);
+    return { id: row.id, created: false, previousText, text: described.text };
+  });
+};
+
+module.exports = { describeMessage, saveComment };

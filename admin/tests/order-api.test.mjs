@@ -7,6 +7,7 @@ import {
   DONE,
   ORDER_UID,
   PROCESSING,
+  SHIPPED,
   assertRejected,
   captureErrorLogs,
   createOrderFixtures,
@@ -27,6 +28,7 @@ const CREATE_ORDER_MUTATION = `
       data {
         id
         attributes {
+          documentId
           name
           lastName
           phoneNumber
@@ -78,6 +80,7 @@ const GET_ORDER_BY_KEY_QUERY = `
       data {
         id
         attributes {
+          documentId
           name
           lastName
           phoneNumber
@@ -101,6 +104,40 @@ const GET_ORDER_BY_KEY_QUERY = `
   }
 `;
 
+const GET_ORDER_BY_DOCUMENT_ID_QUERY = `
+  query GetOrderByDocumentId($documentId: ID!) {
+    orders: orders_connection(
+      filters: { documentId: { eq: $documentId } }
+      pagination: { limit: 1 }
+    ) {
+      data {
+        id
+        attributes {
+          documentId
+          name
+          lastName
+          phoneNumber
+          address
+          department
+          deliveryType
+          street
+          house
+          apartment
+          order
+          promocode
+          promocodeDiscount
+          stockReserved
+          notifiedAt
+          notifyClaimedAt
+          postedAt
+          status: orderStatus
+          createdAt
+        }
+      }
+    }
+  }
+`;
+
 const GET_UNNOTIFIED_ORDERS_QUERY = `
   query GetUnnotifiedOrders($limit: Int!) {
     orders: orders_connection(
@@ -116,6 +153,7 @@ const GET_UNNOTIFIED_ORDERS_QUERY = `
       data {
         id
         attributes {
+          documentId
           name
           lastName
           phoneNumber
@@ -267,6 +305,9 @@ describe("storefront GraphQL with the API token", () => {
     assert.equal(created.errors, undefined, JSON.stringify(created.errors));
     const order = created.data.createOrder.data;
     assert.match(String(order.id), /^\d+$/);
+    const row = await strapi.db.query("api::order.order").findOne({ where: { id: order.id }, select: ["documentId"] });
+    assert.ok(row.documentId);
+    assert.equal(order.attributes.documentId, row.documentId);
     assert.equal(order.attributes.status, "V_obrobczi");
     assert.equal(order.attributes.promocodeDiscount, 0);
     assert.equal(order.attributes.deliveryType, null);
@@ -291,6 +332,7 @@ describe("storefront GraphQL with the API token", () => {
     assert.equal(lookup.errors, undefined, JSON.stringify(lookup.errors));
     const [stored] = lookup.data.orders.data;
     assert.equal(String(stored.id), String(order.id));
+    assert.equal(stored.attributes.documentId, row.documentId);
     assert.equal(stored.attributes.stockReserved, true);
     assert.equal(stored.attributes.status, "V_obrobczi");
     assert.equal(stored.attributes.requestHash, "hash");
@@ -324,6 +366,7 @@ describe("storefront GraphQL with the API token", () => {
       (row) => String(row.id) === String(order.id)
     );
     assert.ok(Number.isFinite(Date.parse(claimed.attributes.notifyClaimedAt)));
+    assert.equal(claimed.attributes.documentId, row.documentId);
 
     const mark = await request(`/api/orders/${order.id}/mark-notified`, {
       token: storefrontToken,
@@ -332,6 +375,38 @@ describe("storefront GraphQL with the API token", () => {
       data: { id: Number(order.id), marked: true },
     });
     assert.equal((await unnotified()).includes(String(order.id)), false);
+  });
+
+  test("the storefront reads one order by document id with its post time and status", async () => {
+    const coal = await f.catalog.coal();
+    const order = await f.createOrder([{ compositeId: coal.compositeId, quantity: 1 }]);
+    const read = async () => {
+      const lookup = await graphql(GET_ORDER_BY_DOCUMENT_ID_QUERY, { documentId: order.documentId });
+      assert.equal(lookup.errors, undefined, JSON.stringify(lookup.errors));
+      return lookup.data.orders.data;
+    };
+
+    const [fresh] = await read();
+    assert.equal(String(fresh.id), String(order.id));
+    assert.equal(fresh.attributes.documentId, order.documentId);
+    assert.equal(fresh.attributes.status, "V_obrobczi");
+    assert.equal(fresh.attributes.postedAt, null);
+    assert.equal(fresh.attributes.stockReserved, true);
+
+    const mark = await request(`/api/orders/${order.id}/mark-notified`, {
+      token: storefrontToken,
+      body: { posts: [{ messageId: 987001, text: "🔄 В обробці\nrepost" }] },
+    });
+    assert.equal(mark.status, 200, JSON.stringify(mark.body));
+    await f.updateOrder(order, { orderStatus: SHIPPED });
+
+    const [posted] = await read();
+    assert.ok(Number.isFinite(Date.parse(posted.attributes.postedAt)));
+    assert.equal(posted.attributes.status, "Vidpravleno");
+
+    const unknown = await graphql(GET_ORDER_BY_DOCUMENT_ID_QUERY, { documentId: "nosuchdocument" });
+    assert.equal(unknown.errors, undefined, JSON.stringify(unknown.errors));
+    assert.deepEqual(unknown.data.orders.data, []);
   });
 
   test("a courier order keeps its delivery type and address", async () => {
@@ -711,6 +786,145 @@ describe("notification routes by numeric order id", () => {
         data: { id: order.id, claimed: false, notified: true },
       }
     );
+  });
+
+  test("mark-notified stores the posts of the order", async () => {
+    const coal = await f.catalog.coal();
+    const order = await f.createOrder([
+      { compositeId: coal.compositeId, quantity: 1 },
+    ]);
+    const path = `/api/orders/${order.id}/mark-notified`;
+    const posts = [{ messageId: 4101, text: "🔄 В обробці\nКлієнт" }];
+    const first = await request(path, {
+      token: storefrontToken,
+      body: { posts },
+    });
+    assert.equal(first.status, 200, first.text);
+    assert.deepEqual(first.body, {
+      data: { id: order.id, marked: true, posts: 1 },
+    });
+    const stored = await strapi.db
+      .query("api::order-post.order-post")
+      .findMany({ where: { channelMessageId: 4101 }, populate: { order: true } });
+    assert.equal(stored.length, 1);
+    assert.equal(stored[0].order.id, order.id);
+    assert.equal(stored[0].header, "🔄 В обробці");
+
+    const second = await request(path, {
+      token: storefrontToken,
+      body: { posts },
+    });
+    assert.deepEqual(second.body, {
+      data: { id: order.id, marked: false, posts: 1 },
+    });
+  });
+
+  test("mark-notified marks the order but refuses malformed posts", async () => {
+    const valid = { messageId: 4201, text: "text" };
+    const bad = [
+      Array.from({ length: 11 }, (_, i) => ({ messageId: 4300 + i, text: "t" })),
+      [{ messageId: -5, text: "t" }],
+      [{ messageId: 0, text: "t" }],
+      [{ messageId: 1.5, text: "t" }],
+      [{ messageId: "7", text: "t" }],
+      [{ messageId: 4202, text: "" }],
+      [{ messageId: 4203, text: "x".repeat(16385) }],
+      [{ messageId: 4204, text: 5 }],
+      [valid, null],
+      "nope",
+    ];
+    for (const posts of bad) {
+      const coal = await f.catalog.coal();
+      const order = await f.createOrder([
+        { compositeId: coal.compositeId, quantity: 1 },
+      ]);
+      const response = await request(`/api/orders/${order.id}/mark-notified`, {
+        token: storefrontToken,
+        body: { posts },
+      });
+      const label = JSON.stringify(posts).slice(0, 80);
+      assert.equal(response.status, 400, label);
+      assert.equal(response.body.error.message, "Posts are invalid", label);
+      assert.ok((await f.orderRow(order)).notified_at, label);
+    }
+    assert.equal(
+      await strapi.db
+        .query("api::order-post.order-post")
+        .count({ where: { channelMessageId: { $in: [4201, 4202, 4203, 4204, 4300] } } }),
+      0
+    );
+
+    const unknown = await request("/api/orders/999999/mark-notified", {
+      token: storefrontToken,
+      body: { posts: "nope" },
+    });
+    assert.equal(unknown.status, 404);
+  });
+
+  test("mark-notified accepts a post source longer than the Telegram text limit", async () => {
+    const coal = await f.catalog.coal();
+    const order = await f.createOrder([
+      { compositeId: coal.compositeId, quantity: 1 },
+    ]);
+    const text = `🔄 В обробці\n${"&amp;".repeat(1000)}`.slice(0, 5000);
+    const response = await request(`/api/orders/${order.id}/mark-notified`, {
+      token: storefrontToken,
+      body: { posts: [{ messageId: 4401, text }] },
+    });
+    assert.equal(response.status, 200, response.text);
+    assert.deepEqual(response.body, {
+      data: { id: order.id, marked: true, posts: 1 },
+    });
+    const stored = await strapi.db
+      .query("api::order-post.order-post")
+      .findOne({ where: { channelMessageId: 4401 } });
+    assert.equal(stored.text.length, 5000);
+    assert.equal(stored.text, text);
+  });
+
+  test("mark-notified with posts refreshes the header of an order whose status already changed", async () => {
+    const edits = [];
+    const config = strapi.config.get("order-telegram");
+    strapi.config.set("order-telegram", {
+      ...config,
+      botToken: "test-token",
+      channelId: "-1001234567890",
+    });
+    strapi.orderTelegramClient = {
+      async call(method, params) {
+        if (method === "editMessageText") edits.push(params);
+        return true;
+      },
+    };
+    try {
+      const coal = await f.catalog.coal();
+      const changed = await f.createOrder([
+        { compositeId: coal.compositeId, quantity: 1 },
+      ]);
+      await f.updateOrder(changed, { orderStatus: SHIPPED });
+      const fresh = await f.createOrder([
+        { compositeId: coal.compositeId, quantity: 1 },
+      ]);
+      const settle = () => strapi.db.settleTransactionHooks();
+      await settle();
+      edits.length = 0;
+
+      for (const [order, messageId] of [[changed, 4501], [fresh, 4502]]) {
+        const response = await request(`/api/orders/${order.id}/mark-notified`, {
+          token: storefrontToken,
+          body: { posts: [{ messageId, text: `🔄 ${PROCESSING}\nКлієнт` }] },
+        });
+        assert.equal(response.status, 200, response.text);
+      }
+      await settle();
+
+      assert.equal(edits.length, 1);
+      assert.equal(edits[0].message_id, 4501);
+      assert.ok(edits[0].text.startsWith(`📦 ${SHIPPED} · адмінка · `), edits[0].text);
+    } finally {
+      delete strapi.orderTelegramClient;
+      strapi.config.set("order-telegram", config);
+    }
   });
 
   test("a token without the notification permissions is refused", async () => {

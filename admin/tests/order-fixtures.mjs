@@ -9,6 +9,7 @@ export const PROMOCODE_UID = "api::promocode.promocode";
 export const CANCELLED = "Скасовано";
 export const PROCESSING = "В обробці";
 export const DONE = "Виконано";
+export const SHIPPED = "Відправлено";
 
 let sequence = 0;
 const nextSlug = (name) =>

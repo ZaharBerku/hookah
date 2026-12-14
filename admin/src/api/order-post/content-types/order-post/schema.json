@@ -1,0 +1,41 @@
+{
+  "kind": "collectionType",
+  "collectionName": "order_posts",
+  "info": {
+    "singularName": "order-post",
+    "pluralName": "order-posts",
+    "displayName": "Order post",
+    "description": "A Telegram channel post that carries an order, one per post when the order text is split"
+  },
+  "options": {
+    "draftAndPublish": false
+  },
+  "pluginOptions": {},
+  "attributes": {
+    "order": {
+      "type": "relation",
+      "relation": "manyToOne",
+      "target": "api::order.order",
+      "inversedBy": "posts"
+    },
+    "channelMessageId": {
+      "type": "biginteger",
+      "unique": true,
+      "column": {
+        "unique": true
+      }
+    },
+    "threadMessageId": {
+      "type": "biginteger"
+    },
+    "part": {
+      "type": "integer"
+    },
+    "text": {
+      "type": "text"
+    },
+    "header": {
+      "type": "string"
+    }
+  }
+}

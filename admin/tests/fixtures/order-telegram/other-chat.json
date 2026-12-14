@@ -1,0 +1,11 @@
+{
+  "update_id": 100010,
+  "message": {
+    "message_id": 17,
+    "from": { "id": 501, "is_bot": false, "first_name": "Олег" },
+    "chat": { "id": -1001000000003, "type": "supergroup" },
+    "date": 1797255420,
+    "message_thread_id": 10,
+    "text": "✅ ТТН 123"
+  }
+}

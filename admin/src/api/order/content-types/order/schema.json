@@ -48,7 +48,8 @@
       "enum": [
         "Виконано",
         "Скасовано",
-        "В обробці"
+        "В обробці",
+        "Відправлено"
       ],
       "default": "В обробці",
       "columnName": "status"
@@ -81,6 +82,30 @@
     },
     "notifyClaimedAt": {
       "type": "datetime"
+    },
+    "statusChangedBy": {
+      "type": "string"
+    },
+    "statusChangedAt": {
+      "type": "datetime"
+    },
+    "statusCommentId": {
+      "type": "biginteger"
+    },
+    "postedAt": {
+      "type": "datetime"
+    },
+    "posts": {
+      "type": "relation",
+      "relation": "oneToMany",
+      "target": "api::order-post.order-post",
+      "mappedBy": "order"
+    },
+    "comments": {
+      "type": "relation",
+      "relation": "oneToMany",
+      "target": "api::order-comment.order-comment",
+      "mappedBy": "order"
     }
   }
 }

@@ -1,0 +1,19 @@
+{
+  "update_id": 100002,
+  "edited_message": {
+    "message_id": 10,
+    "from": { "id": 777000, "is_bot": false, "first_name": "Telegram" },
+    "sender_chat": { "id": -1001000000001, "type": "channel" },
+    "chat": { "id": -1001000000002, "type": "supergroup" },
+    "date": 1797254700,
+    "edit_date": 1797255100,
+    "is_automatic_forward": true,
+    "forward_origin": {
+      "type": "channel",
+      "chat": { "id": -1001000000001, "type": "channel" },
+      "message_id": 20,
+      "date": 1797254698
+    },
+    "text": "✅ Виконано · Олег · 14.12 15:30\n\n№ 1 🔔 Нове замовлення"
+  }
+}

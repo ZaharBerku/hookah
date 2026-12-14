@@ -1,0 +1,11 @@
+{
+  "update_id": 100005,
+  "message": {
+    "message_id": 13,
+    "from": { "id": 501, "is_bot": false, "first_name": "Олег" },
+    "chat": { "id": -1001000000002, "type": "supergroup" },
+    "date": 1797255120,
+    "message_thread_id": 10,
+    "text": "Клієнт просить передзвонити після 18:00"
+  }
+}

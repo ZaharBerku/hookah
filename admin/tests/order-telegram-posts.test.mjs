@@ -1,0 +1,273 @@
+import assert from "node:assert/strict";
+import { createRequire } from "node:module";
+import { after, before, test } from "node:test";
+import { ORDER_UID, createOrderFixtures } from "./order-fixtures.mjs";
+import { startStrapi } from "./support/strapi.mjs";
+
+const require = createRequire(import.meta.url);
+const { ORDER_POST_UID } = require("../src/order-telegram/content-types.js");
+const {
+  findPostByThread,
+  firstPostOf,
+  recordThread,
+  registerOrderPosts,
+} = require("../src/order-telegram/posts.js");
+
+let app;
+let strapi;
+let f;
+let nextMessageId = 1000;
+
+before(async () => {
+  app = await startStrapi({ name: "order_telegram_posts" });
+  strapi = app.strapi;
+  f = createOrderFixtures(strapi);
+});
+after(() => app?.stop());
+
+const messageId = () => (nextMessageId += 1);
+
+const newOrder = async () => {
+  const coal = await f.catalog.coal();
+  return f.createOrder([{ compositeId: coal.compositeId, quantity: 1 }]);
+};
+
+const postRows = (channelMessageId) =>
+  strapi.db.query(ORDER_POST_UID).findMany({
+    where: { channelMessageId },
+    populate: { order: true },
+  });
+
+const HEADER = "🔄 В обробці";
+const textOf = (suffix = "") => `${HEADER}\nКлієнт${suffix}`;
+
+test("registers posts then the thread", async () => {
+  const order = await newOrder();
+  const channelMessageId = messageId();
+  const written = await registerOrderPosts(strapi, order.id, [
+    { messageId: channelMessageId, text: textOf() },
+  ]);
+  assert.equal(written, 1);
+  await recordThread(strapi, { channelMessageId, threadMessageId: 77 });
+
+  const rows = await postRows(channelMessageId);
+  assert.equal(rows.length, 1);
+  assert.equal(rows[0].order.id, order.id);
+  assert.equal(rows[0].part, 1);
+  assert.equal(rows[0].text, textOf());
+  assert.equal(rows[0].header, HEADER);
+  assert.equal(Number(rows[0].threadMessageId), 77);
+  assert.deepEqual(await findPostByThread(strapi, 77), {
+    id: rows[0].id,
+    orderId: order.id,
+    part: 1,
+  });
+});
+
+test("records the thread then the posts", async () => {
+  const order = await newOrder();
+  const channelMessageId = messageId();
+  await recordThread(strapi, { channelMessageId, threadMessageId: 78 });
+  assert.equal(
+    await registerOrderPosts(strapi, order.id, [
+      { messageId: channelMessageId, text: textOf() },
+    ]),
+    1
+  );
+
+  const rows = await postRows(channelMessageId);
+  assert.equal(rows.length, 1);
+  assert.equal(rows[0].order.id, order.id);
+  assert.equal(Number(rows[0].threadMessageId), 78);
+  assert.equal(rows[0].part, 1);
+  assert.deepEqual(await findPostByThread(strapi, 78), {
+    id: rows[0].id,
+    orderId: order.id,
+    part: 1,
+  });
+});
+
+test("two concurrent upserts of one post leave one row", async () => {
+  for (let attempt = 0; attempt < 5; attempt += 1) {
+    const order = await newOrder();
+    const channelMessageId = messageId();
+    const threadMessageId = 2000 + attempt;
+    await Promise.all([
+      registerOrderPosts(strapi, order.id, [
+        { messageId: channelMessageId, text: textOf() },
+      ]),
+      recordThread(strapi, { channelMessageId, threadMessageId }),
+    ]);
+
+    const rows = await postRows(channelMessageId);
+    assert.equal(rows.length, 1);
+    assert.equal(rows[0].order.id, order.id);
+    assert.equal(Number(rows[0].threadMessageId), threadMessageId);
+    const { name, joinColumn } =
+      strapi.db.metadata.get(ORDER_POST_UID).attributes.order.joinTable;
+    const linked = await strapi.db
+      .connection(name)
+      .where(joinColumn.name, rows[0].id);
+    assert.equal(linked.length, 1);
+  }
+});
+
+test("a thread of an unknown post has no order", async () => {
+  const channelMessageId = messageId();
+  await recordThread(strapi, { channelMessageId, threadMessageId: 79 });
+  const found = await findPostByThread(strapi, 79);
+  assert.equal(found.orderId, null);
+  assert.equal(found.part, null);
+  assert.equal(await findPostByThread(strapi, 987654), null);
+});
+
+test("a multi-part order stores parts in order", async () => {
+  const order = await newOrder();
+  const first = messageId();
+  const second = messageId();
+  assert.equal(
+    await registerOrderPosts(strapi, order.id, [
+      { messageId: first, text: textOf(" 1") },
+      { messageId: second, text: "continued" },
+    ]),
+    2
+  );
+  await recordThread(strapi, { channelMessageId: first, threadMessageId: 80 });
+  await recordThread(strapi, { channelMessageId: second, threadMessageId: 81 });
+
+  const one = await findPostByThread(strapi, 80);
+  const two = await findPostByThread(strapi, 81);
+  assert.deepEqual([one.orderId, one.part], [order.id, 1]);
+  assert.deepEqual([two.orderId, two.part], [order.id, 2]);
+  assert.deepEqual(await firstPostOf(strapi, order.id), {
+    id: one.id,
+    channelMessageId: first,
+    text: textOf(" 1"),
+    header: HEADER,
+  });
+  assert.equal(await firstPostOf(strapi, 999999), null);
+});
+
+test("registering the same posts again rewrites them in place", async () => {
+  const order = await newOrder();
+  const channelMessageId = messageId();
+  const posts = [{ messageId: channelMessageId, text: textOf() }];
+  await registerOrderPosts(strapi, order.id, posts);
+  await recordThread(strapi, { channelMessageId, threadMessageId: 82 });
+  await registerOrderPosts(strapi, order.id, posts);
+
+  const rows = await postRows(channelMessageId);
+  assert.equal(rows.length, 1);
+  assert.equal(Number(rows[0].threadMessageId), 82);
+});
+
+test("postedAt is set once", async () => {
+  const order = await newOrder();
+  assert.equal(await registerOrderPosts(strapi, order.id, []), 0);
+  const read = () =>
+    strapi.db.query(ORDER_UID).findOne({ where: { id: order.id } });
+  assert.equal((await read()).postedAt, null);
+
+  await registerOrderPosts(strapi, order.id, [
+    { messageId: messageId(), text: textOf() },
+  ]);
+  const postedAt = (await read()).postedAt;
+  assert.notEqual(postedAt, null);
+
+  await registerOrderPosts(strapi, order.id, [
+    { messageId: messageId(), text: textOf() },
+  ]);
+  assert.equal(
+    new Date((await read()).postedAt).getTime(),
+    new Date(postedAt).getTime()
+  );
+});
+
+test("the database enforces one row per channel post", async () => {
+  const { tableName, attributes } = strapi.db.metadata.get(ORDER_POST_UID);
+  const { rows } = await strapi.db.connection.raw(
+    "select indexdef from pg_indexes where tablename = ?",
+    [tableName]
+  );
+  assert.ok(
+    rows.some(
+      ({ indexdef }) =>
+        /UNIQUE/i.test(indexdef) &&
+        indexdef.includes(`(${attributes.channelMessageId.columnName})`)
+    ),
+    "channelMessageId needs a unique index for the upserts"
+  );
+});
+
+test("a resent order keeps its earliest post as the first one", async () => {
+  const order = await newOrder();
+  const first = messageId();
+  const resent = messageId();
+  await registerOrderPosts(strapi, order.id, [
+    { messageId: resent, text: textOf(" resent") },
+  ]);
+  await registerOrderPosts(strapi, order.id, [
+    { messageId: first, text: textOf(" first") },
+  ]);
+  assert.equal(
+    (await firstPostOf(strapi, order.id)).channelMessageId,
+    first
+  );
+});
+
+test("posts read through the order relation come back in part order", async () => {
+  const order = await newOrder();
+  const ids = [messageId(), messageId(), messageId()];
+  await registerOrderPosts(
+    strapi,
+    order.id,
+    ids.map((id, index) => ({ messageId: id, text: textOf(` ${index}`) }))
+  );
+  const stored = await strapi.db.query(ORDER_UID).findOne({
+    where: { id: order.id },
+    populate: { posts: true },
+  });
+  assert.deepEqual(
+    stored.posts.map((post) => Number(post.channelMessageId)),
+    ids
+  );
+  assert.ok(stored.posts.every((post) => post.publishedAt));
+  assert.ok(stored.postedAt);
+});
+
+test("a post already linked to another order is not taken over", async () => {
+  const owner = await newOrder();
+  const other = await newOrder();
+  const shared = messageId();
+  const own = messageId();
+  await registerOrderPosts(strapi, owner.id, [{ messageId: shared, text: textOf(" owner") }]);
+  await recordThread(strapi, { channelMessageId: shared, threadMessageId: 83 });
+
+  assert.equal(
+    await registerOrderPosts(strapi, other.id, [
+      { messageId: shared, text: "🔄 В обробці (other)\nchanged" },
+      { messageId: own, text: textOf(" other") },
+    ]),
+    1
+  );
+
+  const [row] = await postRows(shared);
+  assert.equal(row.order.id, owner.id);
+  assert.equal(row.part, 1);
+  assert.equal(row.text, textOf(" owner"));
+  assert.equal(row.header, HEADER);
+  const { name, joinColumn } = strapi.db.metadata.get(ORDER_POST_UID).attributes.order.joinTable;
+  assert.equal((await strapi.db.connection(name).where(joinColumn.name, row.id)).length, 1);
+  assert.equal((await findPostByThread(strapi, 83)).orderId, owner.id);
+  assert.equal((await firstPostOf(strapi, other.id)).channelMessageId, own);
+
+  const lone = await newOrder();
+  assert.equal(
+    await registerOrderPosts(strapi, lone.id, [{ messageId: shared, text: textOf(" lone") }]),
+    0
+  );
+  assert.equal(
+    (await strapi.db.query(ORDER_UID).findOne({ where: { id: lone.id } })).postedAt,
+    null
+  );
+});

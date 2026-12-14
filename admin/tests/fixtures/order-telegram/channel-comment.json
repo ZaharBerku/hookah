@@ -1,0 +1,12 @@
+{
+  "update_id": 100014,
+  "message": {
+    "message_id": 21,
+    "from": { "id": 136817688, "is_bot": true, "first_name": "Channel", "username": "Channel_Bot" },
+    "sender_chat": { "id": -1001000000001, "type": "channel", "title": "Orders" },
+    "chat": { "id": -1001000000002, "type": "supergroup" },
+    "date": 1797255660,
+    "message_thread_id": 10,
+    "text": "📦 відправили"
+  }
+}

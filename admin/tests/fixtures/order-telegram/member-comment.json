@@ -1,0 +1,11 @@
+{
+  "update_id": 100008,
+  "message": {
+    "message_id": 16,
+    "from": { "id": 502, "is_bot": false, "first_name": "Ірина" },
+    "chat": { "id": -1001000000002, "type": "supergroup" },
+    "date": 1797255300,
+    "message_thread_id": 10,
+    "text": "✅ готово"
+  }
+}

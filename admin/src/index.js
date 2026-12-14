@@ -32,6 +32,7 @@ const {
 const { registerOwnStockRoutes } = require("./supplier-watch/own-stock-routes");
 const { registerPriceRuleRoutes } = require("./supplier-watch/price-rule-routes");
 const { SUPPLIER_WATCH_UIDS } = require("./supplier-watch/content-types");
+const { ORDER_TELEGRAM_UIDS } = require("./order-telegram/content-types");
 const { bootSupplierLinks } = require("./supplier-watch/migrate-links");
 const { resolveChangeLikes } = require("./api/product/utils/likes");
 const { fillMissingStockBase } = require("./api/product/utils/stock");
@@ -42,6 +43,10 @@ const { useLongCacheControl } = require("./media/replace-key");
 const { routeRefreshMiddleware } = require("./storefront/route-refresh");
 const { registerStorefrontRefreshRoute } = require("./storefront/admin-route");
 const { registerStorefrontCatalogRoutes } = require("./storefront/catalog-routes");
+const {
+  bootOrderTelegramWhenListening,
+  registerOrderTelegramRoutes,
+} = require("./order-telegram/webhook");
 const { registerStorefrontOrderRoutes } = require("./storefront/order-routes");
 const { ensureCatalogState } = require("./storefront/catalog-state");
 const { ensureStorefrontDelivery } = require("./storefront/delivery");
@@ -110,6 +115,7 @@ module.exports = {
     extensionService.shadowCRUD(SET).disable();
     extensionService.shadowCRUD(COMPANIONS).disable();
     for (const uid of SUPPLIER_WATCH_UIDS) extensionService.shadowCRUD(uid).disable();
+    for (const uid of ORDER_TELEGRAM_UIDS) extensionService.shadowCRUD(uid).disable();
     extensionService.use(require("./compatibility/graphql")(strapi));
     extensionService.use(require("./companions/graphql")(strapi));
     extensionService.use(require("./facets/graphql")(strapi));
@@ -152,6 +158,7 @@ module.exports = {
     await configureCompanionEditor(strapi);
     registerStorefrontCatalogRoutes(strapi);
     registerStorefrontOrderRoutes(strapi);
+    registerOrderTelegramRoutes(strapi);
     await ensureCatalogState(strapi);
     await ensureStorefrontDelivery(strapi);
     await fillMissingStockBase(strapi);
@@ -159,6 +166,7 @@ module.exports = {
     resumeStorefrontDelivery(strapi);
     await bootSupplierLinks(strapi);
     bootSupplierWatchWhenListening(strapi);
+    bootOrderTelegramWhenListening(strapi);
   },
   async destroy({ strapi }) {
     await stopSupplierWatchScheduler(strapi);

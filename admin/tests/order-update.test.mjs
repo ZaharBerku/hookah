@@ -6,6 +6,7 @@ import {
   DONE,
   ORDER_UID,
   PROCESSING,
+  SHIPPED,
   assertRejected,
   captureErrorLogs,
   createOrderFixtures,
@@ -103,6 +104,17 @@ test("other status changes and partial updates do not touch stock", async () => 
   await f.updateOrder(order, { orderStatus: PROCESSING });
   assert.deepEqual(await f.stock(bamboo), [3, 3, 3, 3]);
   assert.equal((await f.orderRow(order)).name, "Renamed");
+});
+
+test("shipping an order keeps its stock reserved", async () => {
+  const bamboo = await f.catalog.bamboo();
+  const order = await orderOf(bamboo, 2);
+  await f.updateOrder(order, { orderStatus: SHIPPED });
+  assert.deepEqual(await f.stock(bamboo), [3, 3, 3, 3]);
+  assert.equal(await f.isReserved(order), true);
+  await f.updateOrder(order, { orderStatus: DONE });
+  assert.deepEqual(await f.stock(bamboo), [3, 3, 3, 3]);
+  assert.equal(await f.isReserved(order), true);
 });
 
 test("a status change and the other edited fields are saved together", async () => {

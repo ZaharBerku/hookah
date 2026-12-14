@@ -24,7 +24,9 @@ const carriesFreshStamp = async (where, data) => {
 
 module.exports = {
   async beforeCreate(event) {
-    await prepareOrderData(strapi, event.params.data);
+    const { data } = event.params;
+    if (data) delete data.originalItems;
+    await prepareOrderData(strapi, data);
   },
   async afterCreate(event) {
     const { result } = event;

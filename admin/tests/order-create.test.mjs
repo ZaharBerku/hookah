@@ -921,3 +921,12 @@ test("published_at of Strapi 4 orders is filled before Strapi deletes unpublishe
   );
   assert.notEqual((await row(f.db)).published_at, null);
 });
+
+test("an original items snapshot sent by a client is not stored on create", async () => {
+  const coal = await f.catalog.coal();
+  const order = await f.createOrder(
+    [{ compositeId: coal.compositeId, quantity: 1 }],
+    { originalItems: [{ name: "x" }] }
+  );
+  assert.equal((await f.orderRow(order)).original_items, null);
+});

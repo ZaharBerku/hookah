@@ -70,6 +70,10 @@ const getCommentTables = (strapi) => {
   };
 };
 
+const isOlderThanStored = (described, storedEditedAt) =>
+  storedEditedAt != null &&
+  (described.editedAt == null || new Date(described.editedAt) < new Date(storedEditedAt));
+
 const saveComment = async (strapi, orderId, described) => {
   const t = getCommentTables(strapi);
   const c = t.columns;
@@ -83,7 +87,7 @@ const saveComment = async (strapi, orderId, described) => {
   };
   return strapi.db.connection.transaction(async (trx) => {
     const lockRow = () =>
-      t.comments(trx).where(c.messageId, described.messageId).forUpdate().first("id", c.text);
+      t.comments(trx).where(c.messageId, described.messageId).forUpdate().first("id", c.text, c.editedAt);
     let row = await lockRow();
     if (!row) {
       const [inserted] = await t
@@ -110,12 +114,16 @@ const saveComment = async (strapi, orderId, described) => {
           [t.link.order]: orderId,
           [t.link.position]: (Number(last) || 0) + 1,
         });
-        return { id: inserted.id, created: true, previousText: null };
+        return { id: inserted.id, created: true, previousText: null, text: described.text };
       }
       row = await lockRow();
     }
+    const previousText = row[c.text] ?? null;
+    if (isOlderThanStored(described, row[c.editedAt])) {
+      return { id: row.id, created: false, previousText, text: previousText ?? "" };
+    }
     await t.comments(trx).where("id", row.id).update(changes);
-    return { id: row.id, created: false, previousText: row[c.text] ?? null };
+    return { id: row.id, created: false, previousText, text: described.text };
   });
 };
 

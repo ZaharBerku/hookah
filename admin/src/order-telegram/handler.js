@@ -80,7 +80,7 @@ const createUpdateHandler = (strapi, { client, config, now = () => new Date(), a
     const comment = await saveComment(strapi, order.id, described);
     const { messageId } = described;
     if (isEdit && Number(order.statusCommentId) !== messageId) return "note";
-    const status = parseStatusComment(described.text);
+    const status = parseStatusComment(comment.text);
     if (!status) return "note";
 
     const redelivered = !comment.created && !isEdit;

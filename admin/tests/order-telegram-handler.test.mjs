@@ -345,6 +345,7 @@ test("the same failed update twice replies once", async () => {
   await f.setStock(order.coal, 0);
   await settle();
   client.calls.length = 0;
+  orderUpdates.length = 0;
   const update = commentOn(order, "admin-comment", { text: "🔄 повертаємо" });
   const messageId = messageOf(update).message_id;
 
@@ -353,8 +354,24 @@ test("the same failed update twice replies once", async () => {
 
   await commentRow(messageId);
   assert.equal(await f.statusOf(order), CANCELLED);
+  assert.equal(orderUpdates.length, 2);
   assert.deepEqual(callsOf("setMessageReaction"), []);
   assertReply(messageId, REPLIES.outOfStock);
+});
+
+test("a late original after its edit keeps the edited text and follows it", async () => {
+  const order = await postedOrder();
+  const messageId = newId();
+  const edit = withMessage("comment-edit", { message_id: messageId, message_thread_id: order.thread });
+  const original = withMessage("admin-comment", { message_id: messageId, message_thread_id: order.thread });
+
+  assert.equal(await handle(edit), "note");
+  assert.equal(await handle(original), "changed");
+
+  const comment = await commentRow(messageId);
+  assert.equal(comment.text, messageOf(edit).text);
+  assert.ok(comment.editedAt);
+  assert.equal(await f.statusOf(order), SHIPPED);
 });
 
 test("a redelivery after an attempt that broke off is processed again", async () => {

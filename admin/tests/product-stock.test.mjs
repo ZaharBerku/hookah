@@ -290,6 +290,33 @@ describe("one stock figure per product", { skip: SKIP_REASON }, () => {
     assert.deepEqual(await holdOf(coal), [UNTIL]);
   });
 
+  test("a new product ignores a restock hold sent by the client", async () => {
+    const coal = await f.catalog.coal();
+    const source = await strapi.db
+      .query(PRODUCT_UID)
+      .findOne({ where: { documentId: coal.documentId, locale: "uk", publishedAt: null }, populate: ["category", "previewImage"] });
+    const name = `Held on create ${randomUUID()}`;
+    await strapi.documents(PRODUCT_UID).create({
+      locale: "uk",
+      status: "draft",
+      data: {
+        name,
+        slug: `held-${randomUUID()}`,
+        price: 100,
+        discount: "0",
+        numberOf: 1,
+        likes: 0,
+        category: source.category.documentId,
+        previewImage: source.previewImage.id,
+        product: [{ __component: "products.coal" }],
+        restockHeldUntil: new Date(UNTIL),
+      },
+    });
+    const rows = await f.products().where("name", name).select("restock_held_until");
+    assert.ok(rows.length > 0);
+    assert.ok(rows.every((row) => row.restock_held_until === null));
+  });
+
   test("an order stock move does not end the restock hold", async () => {
     const coal = await f.catalog.coal();
     await holdProduct(coal, UNTIL);

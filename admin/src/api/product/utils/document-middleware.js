@@ -187,6 +187,7 @@ const keepStockEqual = async (strapi, trx, documentId, requested, entries) => {
 const onCreate = (strapi) => async (context, next) =>
   strapi.db.transaction(async ({ trx }) => {
     const data = context.params.data ?? (context.params.data = {});
+    delete data.restockHeldUntil;
     const locale = context.params.locale ?? (await defaultLocale(strapi));
     await takeLock(strapi, trx);
     await fillSlugFromName(strapi, data, locale);

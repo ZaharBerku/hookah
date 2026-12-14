@@ -14,9 +14,19 @@ const EMOJI_BY_STATUS = {
   [STATUS.cancelled]: "❌",
 };
 
-const STATUS_BY_EMOJI = Object.fromEntries(
-  Object.entries(EMOJI_BY_STATUS).map(([status, emoji]) => [emoji, status])
-);
+const STATUS_BY_EMOJI = Object.fromEntries(Object.entries(EMOJI_BY_STATUS).map(([status, emoji]) => [emoji, status]));
+
+const REASON = { clientRefused: "client_refused", supplierOut: "supplier_out" };
+
+const REASON_LABEL = {
+  [REASON.clientRefused]: "➖ клієнт відмовився",
+  [REASON.supplierOut]: "🚫 немає у постачальника",
+};
+
+const REASON_HEADER = {
+  [REASON.clientRefused]: "клієнт відмовився",
+  [REASON.supplierOut]: "немає у постачальника",
+};
 
 const REPLIES = {
   notAdmin: "Статус можуть міняти лише адміни групи.",
@@ -28,4 +38,14 @@ const REPLIES = {
 const ANONYMOUS_ADMIN = "анонімний адмін";
 const ADMIN_PANEL = "адмінка";
 
-module.exports = { STATUS, EMOJI_BY_STATUS, STATUS_BY_EMOJI, REPLIES, ANONYMOUS_ADMIN, ADMIN_PANEL };
+module.exports = {
+  STATUS,
+  EMOJI_BY_STATUS,
+  STATUS_BY_EMOJI,
+  REASON,
+  REASON_LABEL,
+  REASON_HEADER,
+  REPLIES,
+  ANONYMOUS_ADMIN,
+  ADMIN_PANEL,
+};

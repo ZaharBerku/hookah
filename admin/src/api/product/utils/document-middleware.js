@@ -260,6 +260,10 @@ const onClone = (strapi) => async (context, next) =>
       }
     }
     await keepStockEqual(strapi, trx, result.documentId, requested, result.entries ?? []);
+    await clearRestockHold(strapi, trx, result.documentId);
+    for (const entry of result.entries ?? []) {
+      patch(entry, { restockHeldUntil: null });
+    }
     return result;
   });
 

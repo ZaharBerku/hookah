@@ -317,6 +317,17 @@ describe("one stock figure per product", { skip: SKIP_REASON }, () => {
     assert.ok(rows.every((row) => row.restock_held_until === null));
   });
 
+  test("a clone does not inherit the restock hold of its source", async () => {
+    const coal = await f.catalog.coal();
+    await holdProduct(coal, UNTIL);
+    const form = (await openForm(coal))({ name: "Held copy", slug: `held-copy-${randomUUID()}` });
+    const cloned = await admin("POST", `${CONTENT_MANAGER}/clone/${coal.documentId}?locale=uk`, form);
+    assert.equal(cloned.status, 200, JSON.stringify(cloned.body));
+    assert.deepEqual(await holdOf({ documentId: cloned.body.data.documentId }), [null]);
+    assert.equal(cloned.body.data.restockHeldUntil ?? null, null);
+    assert.deepEqual(await holdOf(coal), [UNTIL]);
+  });
+
   test("an order stock move does not end the restock hold", async () => {
     const coal = await f.catalog.coal();
     await holdProduct(coal, UNTIL);

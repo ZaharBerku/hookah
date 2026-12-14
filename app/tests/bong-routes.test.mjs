@@ -143,6 +143,9 @@ const loadRoute = (route, answer = strapi(), calls = []) => {
     "next/navigation": {
       notFound: () => {
         throw NOT_FOUND;
+      },
+      redirect: (url) => {
+        throw Object.assign(new Error("NEXT_REDIRECT"), { url });
       }
     },
     "@/lib/server": {
@@ -604,7 +607,7 @@ for (const locale of LOCALES) {
     withBase(t);
     const warn = t.mock.method(console, "warn", () => {});
     const error = t.mock.method(console, "error", () => {});
-    const filter = { "currentProduct.bong.material.in": "glass" };
+    const filter = { "currentProduct.bong.material.in": "glass,acrylic" };
     for (const [path, params, searchParams] of [
       [HUB, {}, {}],
       [HUB, {}, filter],
@@ -628,7 +631,13 @@ for (const locale of LOCALES) {
       (thrown) => thrown === NOT_FOUND
     );
 
-    assert.equal(warn.mock.callCount(), 0);
+    // Only the bongs price table reads lists by bong fields: two per bongs page render.
+    assert.equal(warn.mock.callCount(), 4);
+    for (const { arguments: args } of warn.mock.calls)
+      assert.match(
+        args.join(" "),
+        /rejected the landing filter currentProduct\.bong\.(percolator|iceNotches)=true/
+      );
     assert.equal(error.mock.callCount(), 0);
   });
 }

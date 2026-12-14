@@ -52,3 +52,11 @@ export const landingsOf = (type: string): readonly Landing[] =>
 
 export const landingOf = (type: string, slug: string): Landing | undefined =>
   landingsOf(type).find((landing) => landing.slug === slug);
+
+// Blog articles shown on a type page once they are published; unpublished slugs are skipped.
+const TYPE_ARTICLES: Partial<Record<BongType, readonly string[]>> = {
+  bonhy: ["yak-vybraty-bonh", "yak-chystyty-bonh", "perkolyator-u-bonhu"]
+};
+
+export const typeArticleSlugs = (type: string): readonly string[] =>
+  TYPE_ARTICLES[type as BongType] ?? [];

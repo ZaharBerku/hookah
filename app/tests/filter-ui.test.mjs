@@ -276,7 +276,10 @@ const renderFilter = ({
         return { facets, stale };
       }
     },
-    "@/utils/navigation": { usePathname: () => "/accessory/*" },
+    "@/utils/navigation": {
+      usePathname: () => "/accessory/*",
+      useRouter: () => ({ push: () => {} })
+    },
     "./FilterSkeleton": { FilterSkeleton: () => null }
   })(resolve(src, "componets/organisms/Filter/index.tsx"));
   const html = renderToStaticMarkup(
@@ -669,7 +672,10 @@ const mountMobileFilter = (t, barProps = {}) => {
     "@/hooks/useFilterUrlSync": {
       FilterUrlSyncContext: { Provider: () => null }
     },
-    "@/utils/navigation": { usePathname: () => "/bong/bonhy" },
+    "@/utils/navigation": {
+      usePathname: () => "/bong/bonhy",
+      useRouter: () => ({ push: () => {} })
+    },
     "./FilterSkeleton": { FilterSkeleton: () => null }
   })(resolve(src, "componets/organisms/Filter/index.tsx"));
 
@@ -762,4 +768,110 @@ test("without the server flag the bar starts with the button and the sheet", (t)
     assert.ok(portal);
     assert.equal(open, false);
   }
+});
+
+const mountListingFilter = (t, { pathname, search = "", isMobile = true }) => {
+  const previousWindow = globalThis.window;
+  const previousDocument = globalThis.document;
+  const pushed = [];
+  globalThis.window = { location: { search, pathname } };
+  globalThis.document = { body: { style: {} } };
+  t.after(() => {
+    globalThis.window = previousWindow;
+    globalThis.document = previousDocument;
+  });
+  const fetched = [];
+  const closed = [];
+  const hooks = createHooks();
+  const { Filter } = createLoader({
+    react: hooks.react,
+    "@apollo/client": {
+      useQuery: () => ({
+        loading: false,
+        data: { filters: { data: [{ attributes: { filter: storedFilter } }] } }
+      })
+    },
+    "@/query/filter": { GET_FILTER_QUERY: {} },
+    "next-intl": { useTranslations: translator },
+    "react-hot-toast": { success() {}, error() {} },
+    debounce: (callback) =>
+      Object.assign((...args) => callback(...args), { clear() {} }),
+    "@/componets/atoms/Button": { Button: () => null },
+    "@/componets/atoms/Icon": { Icon: () => null },
+    "@/componets/atoms/Typography": { Typography: () => null },
+    "@/componets/molecules/CloseButton": { CloseButton: () => null },
+    "@/componets/organisms/ComponentsFilter": { ComponentsFilter: {} },
+    "@/hooks": {
+      useGetAllSearchParams: () => ({}),
+      useStores: () => ({ localization: { locale: "uk" } })
+    },
+    "@/hooks/useDialogFocus": { useDialogFocus() {} },
+    "@/hooks/useSheetDrag": { useSheetDrag() {} },
+    "@/hooks/useMediaQuery": { useMediaQuery: () => !isMobile },
+    "@/hooks/useFilterFacets": {
+      useFilterFacets: () => ({ facets: null, stale: false })
+    },
+    "@/hooks/useFilterUrlSync": {
+      FilterUrlSyncContext: { Provider: (props) => props.children }
+    },
+    "@/utils/navigation": {
+      usePathname: () => pathname,
+      useRouter: () => ({ push: (href) => pushed.push(href) })
+    },
+    "./FilterSkeleton": { FilterSkeleton: () => null }
+  })(resolve(src, "componets/organisms/Filter/index.tsx"));
+  const tree = hooks.render(Filter, {
+    fetchFilterProduct: (values) => fetched.push(values),
+    isMobile,
+    open: true,
+    onClose: () => closed.push(true)
+  });
+  const form = findElement(tree, ({ props }) => "onSubmit" in props);
+  assert.ok(form, "the filter form is rendered");
+  return {
+    submit: (values) => form.props.onSubmit(values),
+    pushed,
+    fetched,
+    closed
+  };
+};
+
+const bong = (field, value) => ({
+  currentProduct: { bong: { [field]: { in: [value] } } }
+});
+
+test("a bong filter that matches a landing opens the landing instead of a filtered URL", async (t) => {
+  for (const isMobile of [true, false]) {
+    const { submit, pushed, fetched, closed } = mountListingFilter(t, {
+      pathname: "/bong/bonhy",
+      search: "?sort=cheap&currentProduct.bong.material.in=glass",
+      isMobile
+    });
+    await submit(bong("material", "glass"));
+    await submit(bong("height", "to20"));
+    await submit(bong("percolator", true));
+    assert.deepEqual(pushed, [
+      "/bong/bonhy/sklyani?sort=cheap",
+      "/bong/bonhy/do-20-sm?sort=cheap",
+      "/bong/bonhy/z-perkolyatorom?sort=cheap"
+    ]);
+    assert.deepEqual(fetched, []);
+    assert.equal(closed.length, 3);
+  }
+});
+
+test("a bong filter wider than one landing stays on the listing with URL parameters", async (t) => {
+  const { submit, pushed, fetched } = mountListingFilter(t, {
+    pathname: "/bong/bonhy",
+    isMobile: false
+  });
+  const values = [
+    { currentProduct: { bong: { material: { in: ["glass", "acrylic"] } } } },
+    { ...bong("material", "glass"), price: { between: [0, 900] } },
+    bong("iceNotches", true),
+    bong("jointSize", "j18")
+  ];
+  for (const value of values) await submit(value);
+  assert.deepEqual(pushed, []);
+  assert.deepEqual(fetched, values);
 });

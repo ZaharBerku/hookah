@@ -49,6 +49,19 @@ const STATIC_PAGES = new Set([
   "bong"
 ]);
 
+// Product pages the bong texts link to, each checked to answer 200 and be indexable when added.
+const LINKED_BONG_PRODUCTS = new Set([
+  "bong/bonhy/boost/2041-bong-sklyanij-boost-pro-straight-black-55-sm-50-mm-shlif-29-2-mm",
+  "bong/bonhy/boost/2048-bong-sklyanij-boost-beaker-44-sm-50-mm-shlif-18-8-mm",
+  "bong/bonhy/leaf/2055-bong-sklyanij-leaf-beaker-35-sm-40-mm-shlif-14-5-mm",
+  "bong/bonhy/grace-glass/2043-bong-sklyanij-grace-glass-saxo-green-bubbler-18-sm",
+  "bong/bonhy/amsterdam/2029-bong-sklyanij-amsterdam-limited-edition-mixed-bubbler-16-sm-50-mm-shlif-14-5-mm",
+  "bong/bonhy/boost/2033-bong-sklyanij-boost-cane-ice-49-sm-50-mm-shlif-18-8-mm",
+  "bong/bonhy/amsterdam/2032-bong-sklyanij-amsterdam-green-ice-29-sm-40-mm-shlif-18-8-mm",
+  "bong/shlify/boost/1911-prekuler-dlya-bonga-boost-10-sm-shlif-18-8-mm",
+  "bong/shlify/amsterdam/1919-prekuler-dlya-bonga-amsterdam-20-sm-50-mm-shlif-18-8-mm"
+]);
+
 // Live brand pages whose listing has no FAQ texts of its own.
 const TEXTLESS_TYPE_BRANDS = new Set([
   "accessory/kolbi/2x2-hookah",
@@ -103,6 +116,8 @@ const isLiveCatalogLanding = (m, segments) =>
 const isLiveListing = (m, segments) => {
   if (isLiveCatalogLanding(m, segments)) return true;
   const [category, type, brand, ...rest] = segments;
+  if (category === "bong" && rest.length === 1)
+    return LINKED_BONG_PRODUCTS.has(segments.join("/"));
   if (category === "accessory" && brand && isSubtypeOf(type, brand))
     return isLiveSubtypeListing(m, segments);
   if (rest.length) return false;

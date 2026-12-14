@@ -163,6 +163,16 @@ export const parseFilterParams = (
   return result;
 };
 
+export type SearchParams = Record<string, string | string[] | undefined>;
+
+export const searchParamFilters = (searchParams: SearchParams = {}) =>
+  parseFilterParams(
+    Object.entries(searchParams).flatMap(([key, value]) => {
+      const last = Array.isArray(value) ? value.at(-1) : value;
+      return typeof last === "string" ? [[key, last] as [string, string]] : [];
+    })
+  );
+
 const flattenFilters = (value: unknown, prefix: string): [string, string][] => {
   if (Array.isArray(value)) {
     return value.length ? [[prefix, value.join(",")]] : [];

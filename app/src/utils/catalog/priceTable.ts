@@ -9,6 +9,7 @@ export interface PriceRow {
   name: string;
   href: string;
   price: number;
+  role?: string;
 }
 
 export const PRICE_TABLE_ROWS = 5;
@@ -46,6 +47,30 @@ export const priceTableRows = (
     .map((product) => priceRow(locale, product))
     .filter((row): row is PriceRow => row !== null)
     .slice(0, PRICE_TABLE_ROWS);
+  return rows.length >= PRICE_TABLE_MIN_ROWS ? rows : [];
+};
+
+export interface PriceRole {
+  role: string;
+  products: readonly unknown[] | null | undefined;
+}
+
+// One row per role from the first in-stock product no earlier role took; a role without one is skipped.
+export const rolePriceRows = (
+  locale: string,
+  roles: readonly PriceRole[]
+): PriceRow[] => {
+  const taken = new Set<string>();
+  const rows: PriceRow[] = [];
+  for (const { role, products } of roles) {
+    for (const product of products ?? []) {
+      const row = priceRow(locale, product);
+      if (!row || taken.has(row.href)) continue;
+      taken.add(row.href);
+      rows.push({ ...row, role });
+      break;
+    }
+  }
   return rows.length >= PRICE_TABLE_MIN_ROWS ? rows : [];
 };
 

@@ -234,3 +234,40 @@ test("posts read through the order relation come back in part order", async () =
   assert.ok(stored.posts.every((post) => post.publishedAt));
   assert.ok(stored.postedAt);
 });
+
+test("a post already linked to another order is not taken over", async () => {
+  const owner = await newOrder();
+  const other = await newOrder();
+  const shared = messageId();
+  const own = messageId();
+  await registerOrderPosts(strapi, owner.id, [{ messageId: shared, text: textOf(" owner") }]);
+  await recordThread(strapi, { channelMessageId: shared, threadMessageId: 83 });
+
+  assert.equal(
+    await registerOrderPosts(strapi, other.id, [
+      { messageId: shared, text: "🔄 В обробці (other)\nchanged" },
+      { messageId: own, text: textOf(" other") },
+    ]),
+    1
+  );
+
+  const [row] = await postRows(shared);
+  assert.equal(row.order.id, owner.id);
+  assert.equal(row.part, 1);
+  assert.equal(row.text, textOf(" owner"));
+  assert.equal(row.header, HEADER);
+  const { name, joinColumn } = strapi.db.metadata.get(ORDER_POST_UID).attributes.order.joinTable;
+  assert.equal((await strapi.db.connection(name).where(joinColumn.name, row.id)).length, 1);
+  assert.equal((await findPostByThread(strapi, 83)).orderId, owner.id);
+  assert.equal((await firstPostOf(strapi, other.id)).channelMessageId, own);
+
+  const lone = await newOrder();
+  assert.equal(
+    await registerOrderPosts(strapi, lone.id, [{ messageId: shared, text: textOf(" lone") }]),
+    0
+  );
+  assert.equal(
+    (await strapi.db.query(ORDER_UID).findOne({ where: { id: lone.id } })).postedAt,
+    null
+  );
+});

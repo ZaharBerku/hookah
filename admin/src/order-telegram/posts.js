@@ -43,29 +43,41 @@ const registerOrderPosts = async (strapi, orderId, posts) => {
   if (posts.length === 0) return 0;
   const t = getPostTables(strapi);
   const now = new Date();
-  await strapi.db.connection.transaction(async (trx) => {
+  return strapi.db.connection.transaction(async (trx) => {
+    let registered = 0;
     for (const [index, post] of posts.entries()) {
       const part = index + 1;
-      const [{ id }] = await t
+      await t
         .posts(trx)
         .insert({
           [t.documentId]: randomBytes(12).toString("hex"),
           [t.columns.channelMessageId]: post.messageId,
-          [t.columns.part]: part,
-          [t.columns.text]: post.text,
-          [t.columns.header]: part === 1 ? firstLine(post.text) : null,
           [t.columns.createdAt]: now,
           [t.columns.updatedAt]: now,
           [t.columns.publishedAt]: now,
         })
         .onConflict(t.columns.channelMessageId)
-        .merge([
-          t.columns.part,
-          t.columns.text,
-          t.columns.header,
-          t.columns.updatedAt,
-        ])
-        .returning("id");
+        .ignore();
+      const { id } = await t
+        .posts(trx)
+        .where(t.columns.channelMessageId, post.messageId)
+        .forUpdate()
+        .first("id");
+      const linkedElsewhere = await t
+        .links(trx)
+        .where(t.link.post, id)
+        .whereNot(t.link.order, orderId)
+        .first(t.link.post);
+      if (linkedElsewhere) continue;
+      await t
+        .posts(trx)
+        .where("id", id)
+        .update({
+          [t.columns.part]: part,
+          [t.columns.text]: post.text,
+          [t.columns.header]: part === 1 ? firstLine(post.text) : null,
+          [t.columns.updatedAt]: now,
+        });
       await t
         .links(trx)
         .insert({
@@ -75,14 +87,17 @@ const registerOrderPosts = async (strapi, orderId, posts) => {
         })
         .onConflict([t.link.post, t.link.order])
         .ignore();
+      registered += 1;
     }
-    await t
-      .orders(trx)
-      .where("id", orderId)
-      .whereNull(t.postedAt)
-      .update({ [t.postedAt]: now });
+    if (registered > 0) {
+      await t
+        .orders(trx)
+        .where("id", orderId)
+        .whereNull(t.postedAt)
+        .update({ [t.postedAt]: now });
+    }
+    return registered;
   });
-  return posts.length;
 };
 
 const recordThread = async (strapi, { channelMessageId, threadMessageId }) => {

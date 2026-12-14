@@ -48,8 +48,8 @@ export async function GET(request: NextRequest) {
       notify: sendTelegramMessages,
       claimNotification: (orderId) =>
         claimOrderNotification(orderId, STRAPI_NOTIFICATION_TIMEOUT_MS),
-      markNotified: (orderId) =>
-        markOrderNotified(orderId, STRAPI_NOTIFICATION_TIMEOUT_MS),
+      markNotified: (orderId, posts) =>
+        markOrderNotified(orderId, posts, STRAPI_NOTIFICATION_TIMEOUT_MS),
       canSweep: () => Date.now() - startedAt < SWEEP_START_LIMIT_MS
     },
     { limit: SWEEP_LIMIT, candidates: SWEEP_CANDIDATES }

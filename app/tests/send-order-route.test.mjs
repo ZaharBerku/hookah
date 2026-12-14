@@ -19,8 +19,8 @@ mocks.set("@/lib/strapi", {
     graphqlCalls += 1;
     return { errors: [{ message: "offline" }] };
   },
-  markOrderNotified: async (orderId, timeoutMs) => {
-    markCalls.push({ orderId, timeoutMs });
+  markOrderNotified: async (orderId, posts, timeoutMs) => {
+    markCalls.push({ orderId, posts, timeoutMs });
   },
   claimOrderNotification: async (orderId, timeoutMs) => {
     claimCalls.push({ orderId, timeoutMs });
@@ -30,6 +30,7 @@ mocks.set("@/lib/strapi", {
 mocks.set("@/lib/telegram", {
   sendTelegramMessages: async (messages) => {
     telegramBatches.push(messages);
+    return messages.map((text, index) => ({ messageId: 800 + index, text }));
   }
 });
 const catalogPublications = [];
@@ -287,7 +288,15 @@ test("accepted orders are claimed and marked notified with a short Strapi allowa
     assert.equal(typeof product.compositeId, "string");
   }
   assert.deepEqual(claimCalls, [{ orderId: "7", timeoutMs: 2000 }]);
-  assert.deepEqual(markCalls, [{ orderId: "7", timeoutMs: 2000 }]);
+  assert.equal(markCalls.length, 1);
+  assert.equal(markCalls[0].orderId, "7");
+  assert.equal(markCalls[0].timeoutMs, 2000);
+  assert.deepEqual(
+    markCalls[0].posts,
+    telegramBatches
+      .at(-1)
+      .map((text, index) => ({ messageId: 800 + index, text }))
+  );
   assert.equal(sweepLookups, 1);
 });
 

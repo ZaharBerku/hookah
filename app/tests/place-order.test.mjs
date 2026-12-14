@@ -147,6 +147,7 @@ let calls;
 let messages;
 let notifications;
 let marked;
+let markedPosts;
 let claims;
 let claimResponse;
 let unnotifiedResponse;
@@ -187,6 +188,10 @@ const deps = (extra = {}) => ({
   notify: async (parts) => {
     notifications.push(parts);
     messages.push(...parts);
+    return parts.map((text, index) => ({
+      messageId: 500 + messages.length - parts.length + index,
+      text
+    }));
   },
   claimNotification: async (orderId) => {
     claims.push(orderId);
@@ -194,8 +199,9 @@ const deps = (extra = {}) => ({
       ? claimResponse(orderId)
       : claimResponse;
   },
-  markNotified: async (orderId) => {
+  markNotified: async (orderId, posts) => {
     marked.push(orderId);
+    markedPosts.push(posts);
   },
   now: () => new Date("2026-01-02T03:04:05.000Z"),
   ...extra
@@ -209,6 +215,7 @@ beforeEach(() => {
   messages = [];
   notifications = [];
   marked = [];
+  markedPosts = [];
   claims = [];
   claimResponse = { claimed: true, notified: false };
   unnotifiedResponse = { data: { orders: { data: [] } } };
@@ -959,7 +966,7 @@ test("orders that are still reserving give their slot back and conflicts keep it
 });
 
 test("a replay of a completed order asks for a new order instead of confirming the old one", async () => {
-  for (const status of ["Виконано", "Vikonano"]) {
+  for (const status of ["Виконано", "Vikonano", "Відправлено", "Vidpravleno"]) {
     calls = [];
     lookupResponse = {
       data: {
@@ -1305,6 +1312,67 @@ test("a failed notification stays unmarked and is retried once its claim expires
   assert.equal(messages.length, 1);
   assert.deepEqual(marked, ["7"]);
   assert.deepEqual(claims, ["7", "7", "7"]);
+});
+
+test("the posts notify returned are handed to markNotified unchanged", async () => {
+  const sent = [
+    { messageId: 901, text: "first post" },
+    { messageId: 902, text: "second post" }
+  ];
+  const result = await placeOrder(
+    request(),
+    deps({
+      notify: async () => sent
+    })
+  );
+  assert.deepEqual(result, { status: 200, body: accepted(true) });
+  assert.deepEqual(marked, ["7"]);
+  assert.deepEqual(markedPosts, [sent]);
+});
+
+test("an empty list of posts still marks the order notified", async () => {
+  const result = await placeOrder(request(), deps({ notify: async () => [] }));
+  assert.deepEqual(result, { status: 200, body: accepted(true) });
+  assert.deepEqual(marked, ["7"]);
+  assert.deepEqual(markedPosts, [[]]);
+});
+
+test("a notify that throws leaves the order unmarked", async (t) => {
+  t.mock.method(console, "error", () => {});
+  const result = await placeOrder(
+    request(),
+    deps({
+      notify: async () => {
+        throw new Error("telegram down");
+      }
+    })
+  );
+  assert.deepEqual(result.body, accepted(false));
+  assert.deepEqual(marked, []);
+  assert.deepEqual(markedPosts, []);
+});
+
+test("the posts carry a link to the Strapi redirect for the order", async () => {
+  const original = process.env.STRAPI_URL;
+  try {
+    for (const url of ["https://cms.example.com", "https://cms.example.com/"]) {
+      process.env.STRAPI_URL = url;
+      messages = [];
+      await placeOrder(request(), deps());
+      assert.match(
+        messages[0],
+        /<a href="https:\/\/cms\.example\.com\/api\/order-telegram\/orders\/7">Відкрити в адмінці<\/a>/
+      );
+    }
+    delete process.env.STRAPI_URL;
+    messages = [];
+    await placeOrder(request(), deps());
+    assert.doesNotMatch(messages[0], /Відкрити в адмінці|<a /);
+    assert.doesNotMatch(messages[0], /127\.0\.0\.1/);
+  } finally {
+    if (original === undefined) delete process.env.STRAPI_URL;
+    else process.env.STRAPI_URL = original;
+  }
 });
 
 test("a failed mark does not fail the order and is logged with the order id", async (t) => {
@@ -2270,6 +2338,8 @@ test("conflicting, stale and unfinished retries return no receipt", async () => 
     [existingOrder({ requestHash: hashOf([["10-bamboo", 3]]) }), 409],
     [existingOrder({ createdAt: "2025-12-31T00:00:00.000Z" }), 409],
     [existingOrder({ status: "Vikonano" }), 409],
+    [existingOrder({ status: "Відправлено" }), 409],
+    [existingOrder({ status: "Vidpravleno" }), 409],
     [existingOrder({ status: "Skasovano" }), 409],
     [existingOrder({ stockReserved: false }), 409]
   ];

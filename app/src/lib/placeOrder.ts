@@ -30,7 +30,12 @@ const SWEEP_LIMIT = 2;
 const SWEEP_CANDIDATES = 10;
 // Strapi GraphQL answers with the transliterated enum name, the database keeps the label.
 const CANCELLED_STATUSES = new Set(["Скасовано", "Skasovano"]);
-const COMPLETED_STATUSES = new Set(["Виконано", "Vikonano"]);
+const COMPLETED_STATUSES = new Set([
+  "Виконано",
+  "Vikonano",
+  "Відправлено",
+  "Vidpravleno"
+]);
 const CLAIM_UNAVAILABLE_STATUSES = new Set([403, 404, 405]);
 const RESERVATION_WINDOW_MS = 2 * 60 * 1000;
 const REPLAY_WINDOW_MS = 24 * 60 * 60 * 1000;
@@ -104,7 +109,7 @@ export type OrderDeps = {
   ) => Promise<StrapiGraphqlResponse>;
   notify: (messages: string[]) => Promise<SentPost[]>;
   claimNotification: (orderId: string) => Promise<NotificationClaim>;
-  markNotified: (orderId: string) => Promise<void>;
+  markNotified: (orderId: string, posts: SentPost[]) => Promise<void>;
   rateLimit?: () => RateLimitResult;
   attemptLimit?: () => RateLimitResult;
   canSweep?: () => boolean;
@@ -207,6 +212,13 @@ export type SweepSummary = {
   failed: number;
 };
 
+const adminOrderUrl = (orderId: unknown) => {
+  const base = process.env.STRAPI_URL?.replace(/\/+$/, "");
+  return base
+    ? `${base}/api/order-telegram/orders/${encodeURIComponent(String(orderId))}`
+    : undefined;
+};
+
 const createOrderNotifier = (deps: NotifierDeps) => {
   const handledOrders = new Set<string>();
   const state = { delivered: false, markFailed: false };
@@ -245,8 +257,9 @@ const createOrderNotifier = (deps: NotifierDeps) => {
     const claim = await takeNotificationClaim(String(orderId));
     if (!claim) return "failed";
     if (!claim.claimed) return claim.notified ? "notified" : "busy";
+    let posts: SentPost[];
     try {
-      await deps.notify(
+      posts = await deps.notify(
         buildOrderMessages({
           orderId: String(orderId),
           firstName: stored.name,
@@ -260,7 +273,8 @@ const createOrderNotifier = (deps: NotifierDeps) => {
           apartment: stored.apartment,
           items: parseStoredItems(stored.order),
           promocode: stored.promocode,
-          promocodeDiscount: stored.promocodeDiscount
+          promocodeDiscount: stored.promocodeDiscount,
+          adminUrl: adminOrderUrl(orderId)
         })
       );
     } catch (error) {
@@ -272,7 +286,7 @@ const createOrderNotifier = (deps: NotifierDeps) => {
     }
     state.delivered = true;
     try {
-      await deps.markNotified(String(orderId));
+      await deps.markNotified(String(orderId), posts);
     } catch (error) {
       state.markFailed = true;
       console.error(

@@ -154,10 +154,7 @@ test("a deadline that fires while the answer is read is reported as a timeout", 
       }),
       { status: 200 }
     );
-  await assert.rejects(
-    telegram.sendTelegramMessages(["x"], 30),
-    /timed out/
-  );
+  await assert.rejects(telegram.sendTelegramMessages(["x"], 30), /timed out/);
 });
 
 test("the budget covers all parts together and aborts the request in flight", async () => {

@@ -219,6 +219,29 @@ const adminOrderUrl = (orderId: unknown) => {
     : undefined;
 };
 
+export const buildStoredOrderMessages = (
+  stored: any,
+  orderId: unknown,
+  createdAt?: string
+) =>
+  buildOrderMessages({
+    orderId: String(orderId),
+    firstName: stored.name,
+    lastName: stored.lastName ?? "",
+    city: stored.address,
+    phone: stored.phoneNumber,
+    warehouse: stored.department,
+    deliveryType: stored.deliveryType,
+    street: stored.street,
+    house: stored.house,
+    apartment: stored.apartment,
+    items: parseStoredItems(stored.order),
+    promocode: stored.promocode,
+    promocodeDiscount: stored.promocodeDiscount,
+    adminUrl: adminOrderUrl(orderId),
+    createdAt
+  });
+
 const createOrderNotifier = (deps: NotifierDeps) => {
   const handledOrders = new Set<string>();
   const state = { delivered: false, markFailed: false };
@@ -259,24 +282,7 @@ const createOrderNotifier = (deps: NotifierDeps) => {
     if (!claim.claimed) return claim.notified ? "notified" : "busy";
     let posts: SentPost[];
     try {
-      posts = await deps.notify(
-        buildOrderMessages({
-          orderId: String(orderId),
-          firstName: stored.name,
-          lastName: stored.lastName ?? "",
-          city: stored.address,
-          phone: stored.phoneNumber,
-          warehouse: stored.department,
-          deliveryType: stored.deliveryType,
-          street: stored.street,
-          house: stored.house,
-          apartment: stored.apartment,
-          items: parseStoredItems(stored.order),
-          promocode: stored.promocode,
-          promocodeDiscount: stored.promocodeDiscount,
-          adminUrl: adminOrderUrl(orderId)
-        })
-      );
+      posts = await deps.notify(buildStoredOrderMessages(stored, orderId));
     } catch (error) {
       console.error(
         `Order ${orderId} not notified: the Telegram message was not delivered`,

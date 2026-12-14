@@ -113,3 +113,35 @@ export const GET_UNNOTIFIED_ORDERS_QUERY = gql`
     }
   }
 `;
+
+export const GET_ORDER_BY_ID_QUERY = gql`
+  query GetOrderById($id: ID!) {
+    orders: orders_connection(
+      filters: { id: { eq: $id } }
+      pagination: { limit: 1 }
+    ) {
+      data {
+        id
+        attributes {
+          name
+          lastName
+          phoneNumber
+          address
+          department
+          deliveryType
+          street
+          house
+          apartment
+          order
+          promocode
+          promocodeDiscount
+          notifiedAt
+          notifyClaimedAt
+          postedAt
+          status: orderStatus
+          createdAt
+        }
+      }
+    }
+  }
+`;

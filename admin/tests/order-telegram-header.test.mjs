@@ -48,12 +48,15 @@ let nextMessageId = 5000;
 const fakeClient = () => {
   const calls = [];
   let failure = null;
+  const failures = new Map();
   return {
     calls,
     failWith: (error) => (failure = error),
+    failFor: (messageId, error) => failures.set(messageId, error),
     async call(method, params) {
       calls.push({ method, params });
       if (failure) throw failure;
+      if (failures.has(params?.message_id)) throw failures.get(params.message_id);
       return true;
     },
   };
@@ -773,4 +776,129 @@ test("an unchanged two-post order edits only the header of the first post", asyn
   client.calls.length = 0;
   assert.equal(await refreshOrderHeader(strapi, order.id), "unchanged");
   assert.deepEqual(client.calls, []);
+});
+
+test("a failure on a later part keeps the earlier part updated", async () => {
+  const order = await itemOrder();
+  const bases = splitPosts(order.items);
+  const [first, second] = await postTexts(order, bases);
+  await removeLines(order, REASON.clientRefused, [{ position: 1, quantity: null }]);
+  const expected = await patchedTexts(order, bases, HEAD);
+  assert.notEqual(expected[0], bases[0]);
+  assert.notEqual(expected[1], bases[1]);
+
+  const refused = new Error("Telegram answered HTTP 400: Bad Request: message to edit not found");
+  client.failFor(second, refused);
+  await assert.rejects(refreshOrderHeader(strapi, order.id), (error) => error === refused);
+  assert.deepEqual(
+    edits().map((call) => call.params),
+    [editOf(first, expected[0]), editOf(second, expected[1])]
+  );
+  assert.deepEqual(
+    (await storedPosts(order)).map((row) => [row.part, row.text, row.baseText, row.header]),
+    [
+      [1, expected[0], bases[0], HEAD],
+      [2, bases[1], null, null],
+    ]
+  );
+});
+
+test("a legacy first post with a newer header is patched from its stored text", async () => {
+  const order = await itemOrder();
+  const base = singlePost(order.items);
+  const [messageId] = await postTexts(order, [base]);
+  await stampStatus(order, SHIPPED);
+  assert.equal(await refreshOrderHeader(strapi, order.id), "updated");
+  const legacy = replaceHeader(base, SHIPPED_HEADER);
+  const [stored] = await storedPosts(order);
+  assert.deepEqual([stored.text, stored.baseText], [legacy, null]);
+  client.calls.length = 0;
+
+  await removeLines(order, REASON.supplierOut, [{ position: 2, quantity: 1 }]);
+  assert.equal(await refreshOrderHeader(strapi, order.id), "updated");
+  const [expected] = await patchedTexts(order, [legacy], SHIPPED_HEADER);
+  assert.ok(expected.startsWith(`${SHIPPED_HEADER}\n`));
+  assert.deepEqual(
+    edits().map((call) => call.params),
+    [editOf(messageId, expected)]
+  );
+  const [row] = await storedPosts(order);
+  assert.deepEqual([row.text, row.baseText, row.header], [expected, legacy, SHIPPED_HEADER]);
+});
+
+const orderWithoutFirstPart = async (bodyOf) => {
+  const owner = await newOrder();
+  const order = await itemOrder();
+  const shared = (nextMessageId += 1);
+  const own = (nextMessageId += 1);
+  await registerOrderPosts(strapi, owner.id, [{ messageId: shared, text: `${HEAD}${BODY}` }]);
+  const body = bodyOf(order.items);
+  await registerOrderPosts(strapi, order.id, [
+    { messageId: shared, text: `${HEAD}\nshared` },
+    { messageId: own, text: body },
+  ]);
+  await settle();
+  client.calls.length = 0;
+  const rows = await storedPosts(order);
+  assert.deepEqual(
+    rows.map((row) => [row.part, Number(row.channelMessageId)]),
+    [[2, own]]
+  );
+  return { order, own, body };
+};
+
+test("an order without a first part gets no header but its bodies are patched", async () => {
+  const { order, own, body } = await orderWithoutFirstPart((items) =>
+    [blocksOf(items, 0), totalsOf(items)].join("\n")
+  );
+  await stampStatus(order, SHIPPED);
+  assert.equal(await refreshOrderHeader(strapi, order.id), "unchanged");
+  assert.deepEqual(client.calls, []);
+
+  await removeLines(order, REASON.clientRefused, [{ position: 2, quantity: null }]);
+  assert.equal(await refreshOrderHeader(strapi, order.id), "updated");
+  const [expected] = patchPostTexts([body], await loadOrderView(strapi, order.id));
+  assert.notEqual(expected, body);
+  assert.ok(expected.startsWith(blocksOf(order.items, 0, 1)), expected);
+  assert.deepEqual(
+    edits().map((call) => call.params),
+    [editOf(own, expected)]
+  );
+  const [row] = await storedPosts(order);
+  assert.deepEqual([row.text, row.baseText, row.header], [expected, body, null]);
+});
+
+test("an order without a first part whose body does not line up fails without edits", async () => {
+  const { order } = await orderWithoutFirstPart((items) =>
+    [blocksOf(items.map((item) => ({ ...item, quantity: item.quantity + 4 })), 0), totalsOf(items)].join("\n")
+  );
+  await removeLines(order, REASON.clientRefused, [{ position: 2, quantity: null }]);
+  await stampStatus(order, SHIPPED);
+  await assert.rejects(
+    refreshOrderHeader(strapi, order.id),
+    (error) => error instanceof PostBodyError && /line up/i.test(error.message)
+  );
+  assert.deepEqual(client.calls, []);
+});
+
+test("a queued refresh logs a post body failure as it is", async () => {
+  const order = await itemOrder();
+  const base = singlePost(order.items.map((item) => ({ ...item, quantity: item.quantity + 4 })));
+  const [messageId] = await postTexts(order, [base]);
+  await removeLines(order, REASON.clientRefused, [{ position: 2, quantity: 1 }]);
+  const logs = captureErrorLogs(strapi);
+  try {
+    await f.updateOrder(order, { orderStatus: SHIPPED });
+    await settle();
+  } finally {
+    logs.restore();
+  }
+  assert.deepEqual(
+    edits().map((call) => call.params.message_id),
+    [messageId]
+  );
+  assert.equal(logs.logged.length, 1);
+  const logged = logs.logged[0].map(String).join(" ");
+  assert.match(logged, new RegExp(`^Order ${order.id} post bodies were not refreshed: .*line up`));
+  assert.doesNotMatch(logged, /header was not refreshed/);
 });

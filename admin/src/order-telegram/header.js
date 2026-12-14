@@ -36,11 +36,13 @@ const serializePerOrder = (strapi, orderId, work) => {
 
 const isNotModified = (error) => /message is not modified/i.test(String(error?.message ?? ""));
 
+const withHeader = (post, text, header) => (post.part === 1 ? replaceHeader(text, header) : text);
+
 const planTexts = (posts, view, header) => {
   const bases = posts.map((post) => post.baseText ?? post.text ?? "");
   const patched = view ? patchPostTexts(bases, view) : bases;
   if (!patched) return { failure: "the post texts do not line up with the order items" };
-  const targets = patched.map((text, index) => (index === 0 ? replaceHeader(text, header) : text));
+  const targets = patched.map((text, index) => withHeader(posts[index], text, header));
   if (targets.some((text) => text.length > TEXT_MAX)) {
     return { failure: `a post text would be too long (over ${TEXT_MAX} characters)` };
   }
@@ -66,8 +68,7 @@ const refreshNow = async (strapi, orderId) => {
     reason: order.cancelReason,
   });
   const plan = planTexts(posts, await loadOrderView(strapi, order.id), header);
-  const targets =
-    plan.targets ?? posts.map((post, index) => (index === 0 ? replaceHeader(post.text ?? "", header) : post.text));
+  const targets = plan.targets ?? posts.map((post) => withHeader(post, post.text ?? "", header));
 
   let updated = false;
   for (const [index, post] of posts.entries()) {
@@ -85,7 +86,7 @@ const refreshNow = async (strapi, orderId) => {
       if (!isNotModified(error)) throw error;
     }
     const data = { text };
-    if (index === 0) data.header = header;
+    if (post.part === 1) data.header = header;
     if (plan.targets && post.baseText === null && plan.patched[index] !== plan.bases[index]) {
       data.baseText = plan.bases[index];
     }
@@ -101,7 +102,8 @@ const refreshOrderHeader = (strapi, orderId) => serializePerOrder(strapi, orderI
 const queueHeaderRefresh = (strapi, orderId) => {
   const failed = (error) => {
     const message = scrub(error?.message ?? error, readOrderTelegramConfig(strapi).botToken);
-    strapi.log.error(`Order ${orderId} header was not refreshed in Telegram: ${message}`);
+    if (error instanceof PostBodyError) strapi.log.error(message);
+    else strapi.log.error(`Order ${orderId} header was not refreshed in Telegram: ${message}`);
   };
   const run = () => refreshOrderHeader(strapi, orderId).catch(failed);
   try {

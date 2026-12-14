@@ -35,6 +35,12 @@
           "searchable": true,
           "sortable": true
         }
+      },
+      "valuesChangedAt": {
+        "edit": {
+          "visible": true,
+          "editable": false
+        }
       }
     }
   },
@@ -74,6 +80,9 @@
     },
     "note": {
       "type": "text"
+    },
+    "valuesChangedAt": {
+      "type": "datetime"
     }
   },
   "indexes": [

@@ -215,7 +215,7 @@ const WARNING_TEXT = {
   "price-missing": (warning) =>
     `${warning.supplierName ? `у ${warning.supplierName} ` : ""}товар є в наявності, але без ціни, тож ціну не змінено`,
   "price-rule-invalid": (warning) =>
-    `правило ціни (${warning.priceRule ? ruleText(warning.priceRule, warning.supplierPrice) : "?"}) не дає додатної ціни, тож ціну не змінено; виправте правило`,
+    `правило ціни (${warning.priceRule ? ruleText(warning.priceRule, warning.supplierPrice) : "?"}) дає ціну не більшу за нуль або завелику, тож ціну не змінено; виправте правило`,
   "other-supplier-stale": (warning) => {
     const what = [warning.held?.stock ? "наявність" : null, warning.held?.price ? "ціну" : null].filter(Boolean).join(" і ");
     const who = (warning.staleSources ?? [])

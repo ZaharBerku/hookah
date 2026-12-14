@@ -246,7 +246,7 @@ const ruleSchema = (z) =>
     fixedPrice: z.number().nullable(),
     rounding: z.string().nullable(),
     note: z.string().nullable(),
-    updatedAt: z.string().nullable(),
+    valuesChangedAt: z.string().nullable(),
   });
 
 const ROUNDING_WORDS = { none: "kept to kopecks", whole: "rounded to whole hryvnias", up5: "rounded up to 5 UAH", up10: "rounded up to 10 UAH" };

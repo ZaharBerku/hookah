@@ -20,7 +20,7 @@ const RULE_FIELDS = [
   "fixedPrice",
   "rounding",
   "note",
-  "updatedAt",
+  "valuesChangedAt",
 ];
 const VALUE_FIELDS = ["kind", "markupPercent", "markupAmount", "fixedPrice", "rounding"];
 
@@ -47,15 +47,14 @@ const toRule = (row) => ({
   fixedPrice: decimal(row.fixedPrice),
   rounding: row.rounding ?? null,
   note: row.note ?? null,
-  updatedAt: row.updatedAt ? new Date(row.updatedAt).toISOString() : null,
+  valuesChangedAt: row.valuesChangedAt ? new Date(row.valuesChangedAt).toISOString() : null,
 });
 
 const rankOf = (row) => (row.locale === "uk" ? 2 : 0) + (row.publishedAt ? 1 : 0);
 
-/** The rows of documents of a content type, best first: Ukrainian and published first, then the older row. */
 const rankedRows = (rows) => [...rows].sort((a, b) => rankOf(b) - rankOf(a) || a.id - b.id);
 
-/** The name of a product, brand or type, Ukrainian and published first; undefined when it does not exist. */
+// undefined when the target does not exist, null when it has no name.
 const targetName = async (strapi, target, documentId) => {
   const uid = TARGET_UIDS[target];
   const rows = await strapi.db.query(uid).findMany({ select: ["id", "name", "publishedAt", ...(target === "brand" ? [] : ["locale"])], where: { documentId } });
@@ -76,7 +75,6 @@ const findRule = async (strapi, target, documentId) => {
   return row ? toRule(row) : null;
 };
 
-/** The brand and type documentIds of each product, read from its best-ranked row that has them. */
 const productKeys = async (strapi, productDocumentIds) => {
   const keys = new Map();
   for (const ids of chunks([...new Set(productDocumentIds)].filter(Boolean))) {
@@ -108,18 +106,14 @@ const rulesFor = async (strapi, documentIds) => {
   return rules;
 };
 
-/** The winning price rule of each existing product (its own, else its brand's, else its type's), or null. */
 const loadPriceRules = async (strapi, productDocumentIds) => {
   const keys = await productKeys(strapi, productDocumentIds);
   const rules = await rulesFor(strapi, [...keys.values()].flatMap(({ product, brand, type }) => [product, brand, type]));
   return new Map([...keys.entries()].map(([documentId, key]) => [documentId, winningRule(rules, key)]));
 };
 
-/** What decides a rule's effect, so a change of it between planning and writing is noticed. */
-const ruleFingerprint = (rule) =>
-  rule ? JSON.stringify([rule.documentId, rule.updatedAt, ...VALUE_FIELDS.map((field) => rule[field] ?? null)]) : null;
+const ruleFingerprint = (rule) => (rule ? JSON.stringify([rule.documentId, ...VALUE_FIELDS.map((field) => rule[field] ?? null)]) : null);
 
-/** A target's own rule and, for a product, the brand or type rule it would inherit and the rule that wins. */
 const priceRuleStatus = async (strapi, { target = "product", documentId }) => {
   requireTarget(target);
   requireDocumentId(documentId);
@@ -168,7 +162,6 @@ const setPriceRule = (strapi, { target = "product", documentId, rule, note }) =>
     return { ...(await priceRuleStatus(strapi, { target, documentId })), changed };
   });
 
-/** Every rule, or those of one target kind or of the given documentIds, by target and name. */
 const listPriceRules = async (strapi, { target, documentIds } = {}) => {
   if (target !== undefined && target !== null) requireTarget(target);
   const where = {

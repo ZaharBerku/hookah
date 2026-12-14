@@ -164,11 +164,12 @@ describe("supplier watch content types", () => {
 
   test("a price rule is unique per target, names it by documentId and shows its name read-only", () => {
     const schema = schemaOf("supplier-price-rule");
-    assert.deepEqual(Object.keys(schema.attributes), ["target", "targetDocumentId", "targetName", "kind", "markupPercent", "markupAmount", "fixedPrice", "rounding", "note"]);
+    assert.deepEqual(Object.keys(schema.attributes), ["target", "targetDocumentId", "targetName", "kind", "markupPercent", "markupAmount", "fixedPrice", "rounding", "note", "valuesChangedAt"]);
     assert.deepEqual(schema.attributes.target, { type: "enumeration", enum: ["product", "brand", "type"], default: "product", required: true });
     assert.deepEqual(schema.attributes.kind, { type: "enumeration", enum: ["markup", "fixed"], default: "markup", required: true });
     assert.deepEqual(schema.attributes.rounding, { type: "enumeration", enum: ["none", "whole", "up5", "up10"], default: "whole" });
     assert.deepEqual(schema.config.metadatas.targetName.edit, { visible: true, editable: false });
+    assert.deepEqual(schema.config.metadatas.valuesChangedAt.edit, { visible: true, editable: false });
     assert.equal(schema.config.settings.mainField, "targetName");
     assert.equal(schema.config.settings.bulkable, true);
     assert.deepEqual(schema.indexes, [{ name: "supplier_price_rules_target_unique", type: "unique", columns: ["target_document_id", "target"] }]);

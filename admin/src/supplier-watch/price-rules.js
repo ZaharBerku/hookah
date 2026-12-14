@@ -6,6 +6,9 @@ const ROUNDINGS = ["none", "whole", "up5", "up10"];
 const DEFAULT_ROUNDING = "whole";
 const MIN_PERCENT = -100;
 const MAX_PERCENT = 1000;
+const MAX_AMOUNT = 1_000_000;
+// The largest value of the product's decimal(10,2) price column.
+const MAX_PRICE = 99_999_999.99;
 
 class PriceRuleRefusal extends Error {}
 
@@ -15,7 +18,12 @@ const toNumber = (value) => {
   return Number.isFinite(number) ? number : null;
 };
 
-const cents = (value) => Math.round(value * 100) / 100;
+// Rounds half away from zero on the decimal digits, as Postgres stores a decimal(10,2).
+const cents = (value) => {
+  const digits = String(Math.abs(value));
+  if (digits.includes("e")) return Math.round(value * 100) / 100;
+  return Math.sign(value) * (Math.round(Number(`${digits}e2`)) / 100);
+};
 
 const STEPS = { up5: 5, up10: 10 };
 
@@ -26,23 +34,22 @@ const rounded = (value, rounding) => {
   return step ? Math.ceil(exact / step - 1e-9) * step : Math.round(exact);
 };
 
-/** The price a rule gives for a supplier price; null when it gives none (no supplier price for a markup, or not positive). */
+// null when the rule gives no price: no supplier price for a markup, or not a valid product price.
 const rulePrice = (rule, supplierPrice) => {
   if (rule.kind === "fixed") {
     const price = toNumber(rule.fixedPrice);
-    return price !== null && price > 0 ? cents(price) : null;
+    return price !== null && price > 0 && price <= MAX_PRICE ? cents(price) : null;
   }
   const base = toNumber(supplierPrice);
   if (base === null || base <= 0) return null;
   const percent = toNumber(rule.markupPercent) ?? 0;
   const amount = toNumber(rule.markupAmount) ?? 0;
   const price = rounded(base * (1 + percent / 100) + amount, rule.rounding ?? DEFAULT_ROUNDING);
-  return price > 0 ? price : null;
+  return price > 0 && price <= MAX_PRICE ? price : null;
 };
 
 const ruleKey = (target, documentId) => `${target}:${documentId}`;
 
-/** The product's own rule, else its brand's, else its type's, else null. */
 const winningRule = (rules, { product, brand, type }) => {
   for (const [target, documentId] of [["product", product], ["brand", brand], ["type", type]]) {
     const rule = documentId ? rules.get(ruleKey(target, documentId)) : undefined;
@@ -68,16 +75,19 @@ const cleanRule = (input, refuse) => {
   if (!ROUNDINGS.includes(rounding)) refuse(`rounding must be one of ${ROUNDINGS.join(", ")}`);
   if (kind === "fixed") {
     const fixedPrice = numberField(input, "fixedPrice", refuse);
-    if (fixedPrice === null || fixedPrice <= 0) refuse("fixedPrice must be a positive number of hryvnias");
+    if (fixedPrice === null || fixedPrice <= 0 || fixedPrice > MAX_AMOUNT) refuse(`fixedPrice must be a positive number of hryvnias up to ${MAX_AMOUNT}`);
     return { kind, markupPercent: null, markupAmount: null, fixedPrice: cents(fixedPrice), rounding };
   }
-  const markupPercent = numberField(input, "markupPercent", refuse);
-  const markupAmount = numberField(input, "markupAmount", refuse);
+  const percent = numberField(input, "markupPercent", refuse);
+  const amount = numberField(input, "markupAmount", refuse);
+  const markupPercent = percent === null ? null : cents(percent);
+  const markupAmount = amount === null ? null : cents(amount);
   if (markupPercent === null && markupAmount === null) refuse("A markup needs markupPercent, markupAmount or both");
   if (markupPercent !== null && (markupPercent <= MIN_PERCENT || markupPercent > MAX_PERCENT)) {
     refuse(`markupPercent must be a number above ${MIN_PERCENT} and at most ${MAX_PERCENT}`);
   }
-  return { kind, markupPercent, markupAmount: markupAmount === null ? null : cents(markupAmount), fixedPrice: null, rounding };
+  if (markupAmount !== null && Math.abs(markupAmount) > MAX_AMOUNT) refuse(`markupAmount must be between -${MAX_AMOUNT} and ${MAX_AMOUNT}`);
+  return { kind, markupPercent, markupAmount, fixedPrice: null, rounding };
 };
 
 module.exports = { DEFAULT_ROUNDING, KINDS, PriceRuleRefusal, ROUNDINGS, TARGETS, cleanRule, rulePrice, ruleKey, toNumber, winningRule };

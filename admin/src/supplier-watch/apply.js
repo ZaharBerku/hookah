@@ -249,29 +249,16 @@ const applyChanges = async (strapi, plan, warnings = []) => {
   return { written, warnings };
 };
 
-const SETTLED_RUNS = new Set(["ok", "partial"]);
-
-/**
- * Products whose only changes are price changes a price rule made without new supplier data, which the
- * safety valve does not count: a fixed price never depends on supplier data, and a markup counts as such
- * when its rule changed after the supplier's last full run, the supplier price it uses did not change in
- * this run, and the supplier's last run and last full run ended ok or partial (after a blocked or failed
- * run nothing is exempt, so a held-back supplier price cannot slip through with a rule edit).
- */
-const valveExemptProducts = (changes, { supplier, crawl }) => {
-  const settled = SETTLED_RUNS.has(supplier?.lastRunStatus) && SETTLED_RUNS.has(supplier?.lastFullRunStatus);
-  const since = toTime(supplier?.lastFullRunAt);
-  const repriced = new Set(
-    (crawl?.watches ?? [])
-      .flatMap((watch) => watch.changedItems ?? [])
-      .filter((item) => item.changes && Object.hasOwn(item.changes, "price"))
-      .map((item) => item.documentId)
-  );
+// Products whose only changes are rule price changes without new supplier data; README «Price rules».
+const valveExemptProducts = (changes, { supplier }) => {
+  const since = supplier?.lastFullRunStatus === "ok" ? toTime(supplier.lastFullRunAt) : null;
   const exempt = (change) => {
     if (change.field !== "price" || change.reason !== "price-rule" || !change.priceRule) return false;
     if (change.priceRule.kind === "fixed") return true;
-    const changedAt = toTime(change.priceRule.updatedAt);
-    return settled && since !== null && changedAt !== null && changedAt > since && !repriced.has(change.supplierItemDocumentId);
+    if (since === null || change.sources?.[0]?.supplierDocumentId !== supplier.documentId) return false;
+    const ruleChangedAt = toTime(change.priceRule.valuesChangedAt);
+    const sourceChangedAt = toTime(change.sourceChangedAt);
+    return ruleChangedAt !== null && ruleChangedAt > since && sourceChangedAt !== null && sourceChangedAt <= since;
   };
   const products = new Set();
   for (const [documentId, productChanges] of groupByProduct(changes)) if (productChanges.every(exempt)) products.add(documentId);

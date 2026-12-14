@@ -21,6 +21,7 @@ const ITEM_FIELDS = [
   "lastSeenAt",
   "lastPageAt",
   "lastPageError",
+  "lastChange",
 ];
 const SUPPLIER_FIELDS = [
   "id",
@@ -64,6 +65,7 @@ const itemFields = (row) => ({
   lastSeenAt: row.lastSeenAt ?? null,
   lastPageAt: row.lastPageAt ?? null,
   lastPageError: row.lastPageError ?? null,
+  lastChangeAt: row.lastChange?.at ?? null,
 });
 
 const supplierFields = (row) => ({

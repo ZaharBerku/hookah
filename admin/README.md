@@ -118,8 +118,11 @@ admin or through MCP (`list_supplier`, `update_supplier-item`, `list_supplier-li
 - `supplier-price-rule`: our own price for one product, brand or type: `target` (`product`, `brand` or
   `type`), `targetDocumentId` (unique together with `target`), `targetName` (filled from the target,
   Ukrainian and published first, and kept up to date when it is renamed; read-only, the title in the admin
-  list), `kind` (`markup` or `fixed`), `markupPercent`, `markupAmount`, `fixedPrice`, `rounding` (`whole`
-  by default, `up5`, `up10`, `none`) and an optional `note`. See «Price rules» below.
+  list), `kind` (`markup` or `fixed`), `markupPercent`, `markupAmount`, `fixedPrice` (all kept to two
+  decimals; the amount and the fixed price at most 1 000 000), `rounding` (`whole` by default, `up5`,
+  `up10`, `none`), an optional `note` and `valuesChangedAt` (read-only, set when `kind`, a value or
+  `rounding` changes or the rule moves to another target; a rename or a note edit leaves it). See «Price
+  rules» below.
 - `product.supplierItem` and `product.supplierOption` are the links of the previous release: private,
   read-only in the admin and ignored by the watch. Every link change copies the product's best-ranked link
   (lowest supplier `priority`, then the older supplier, then the older item) into them on every row, and
@@ -163,8 +166,8 @@ A price rule sets our own price on a supplier-linked product while its stock kee
   above -100 and at most 1000, the amount in UAH may be negative), then rounded: `whole` (half up, the
   default), `up5`/`up10` (up to the next multiple of 5 or 10 UAH) or `none` (kopecks). The supplier price is
   the one the watch would set without a rule (best-ranked in-stock supplier, held while a better-ranked link
-  is stale, `price-missing` when it has none). A rule that leaves no positive price keeps the price and
-  warns `price-rule-invalid`.
+  is stale, `price-missing` when it has none). A rule that leaves no positive price, or one too large for
+  the price column, keeps the price and warns `price-rule-invalid`.
 - `fixed`: `fixedPrice` in UAH; the supplier price is ignored, so the watch keeps the product at that
   price (a price edited by hand is set back on the next run) and never warns about a missing supplier price.
 - The winning rule of a product: our own stock (freezes price and stock, see above) beats the product's
@@ -179,14 +182,17 @@ A price rule sets our own price on a supplier-linked product while its stock kee
   a product, the rule that wins. A rule goes with its target's last row.
 - Setting, changing or clearing a rule writes nothing at once; the next run of a linked supplier applies
   it. Writing a product rule locks the product's rows, and a run writes a product only after checking under
-  those locks that its winning rule is the one it planned with; if it changed, the product is re-read and
-  retried once with the new rule.
+  those locks that its winning rule (its target and values) is the one it planned with; if it changed, the
+  product is re-read and retried once with the new rule. A brand or type rule does not lock the products
+  under it, so an edit committed between that check and the run's commit can be written by the old rule
+  once; the next run corrects it.
 - Safety valve: a price change made by a rule without new supplier data does not count. That is every
-  `fixed` price change, and a `markup` change when its rule changed after the supplier's last full run
-  (`lastFullRunAt`), the supplier price it uses did not change in this run, and the supplier's last run and
-  last full run ended `ok` or `partial`. So adding a brand rule over many products does not block the night
-  run, while a supplier price that changed in the same run still counts, and after a blocked or failed run
-  nothing is exempt (a held-back price cannot slip through with a rule edit). The run result has
+  `fixed` price change (it never depends on supplier data), and a `markup` change when all of these hold:
+  the supplier's last full run (`lastFullRunAt`) ended `ok`; the rule's `valuesChangedAt` is after it; the
+  supplier price comes from an item of the supplier being run; and that item has not changed since that
+  full run (its `lastChange.at` is not later). So adding a brand rule over many products does not block the
+  night run, while a supplier price read later by a targeted or report run, one read in this run, one held
+  back by a blocked run, or one taken from another supplier still counts. The run result has
   `apply.valveExemptProducts`; `changedProducts` still counts every product.
 - The report adds «N товарів з власним правилом ціни» (also in a quiet report) and lists the price changes
   made by rules in their own section «Змінено ціни за правилами» with the supplier price and the rule.

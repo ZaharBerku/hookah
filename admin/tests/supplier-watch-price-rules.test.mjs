@@ -59,6 +59,7 @@ describe("rulePrice", () => {
     ["a fixed price ignores the supplier", fixed(450), 402, 450],
     ["a fixed price needs no supplier price", fixed(450), null, 450],
     ["a fixed price is never rounded", fixed(449.99, { rounding: "up10" }), 402, 449.99],
+    ["a price too large for the price column gives none", markup({ markupPercent: 1000 }), 50_000_000, null],
   ];
   for (const [title, rule, supplierPrice, expected] of cases) {
     test(title, () => assert.equal(rulePrice(rule, supplierPrice), expected));
@@ -115,6 +116,15 @@ describe("cleanRule", () => {
       rounding: "whole",
     });
   });
+  test("a percent and an amount are kept to two decimals like the database keeps them", () => {
+    assert.deepEqual(clean({ kind: "markup", markupPercent: 12.345, markupAmount: 0.005 }), {
+      kind: "markup",
+      markupPercent: 12.35,
+      markupAmount: 0.01,
+      fixedPrice: null,
+      rounding: "whole",
+    });
+  });
   test("a fixed price drops the markup fields", () => {
     assert.deepEqual(clean({ kind: "fixed", fixedPrice: 450, markupPercent: 10 }), {
       kind: "fixed",
@@ -134,6 +144,9 @@ describe("cleanRule", () => {
     [{ kind: "fixed" }, /fixedPrice must be a positive number/],
     [{ kind: "fixed", fixedPrice: 0 }, /fixedPrice must be a positive number/],
     [{ kind: "markup", markupPercent: 1, rounding: "up3" }, /rounding must be one of none, whole, up5, up10/],
+    [{ kind: "markup", markupAmount: 1_000_001 }, /markupAmount must be between -1000000 and 1000000/],
+    [{ kind: "markup", markupAmount: -1_000_001 }, /markupAmount must be between -1000000 and 1000000/],
+    [{ kind: "fixed", fixedPrice: 1_000_001 }, /fixedPrice must be a positive number of hryvnias up to 1000000/],
   ];
   for (const [input, pattern] of refusals) {
     test(`refuses ${JSON.stringify(input)}`, () => assert.throws(() => clean(input), pattern));
@@ -170,7 +183,7 @@ describe("diffProduct with a price rule", () => {
       markupAmount: null,
       fixedPrice: null,
       rounding: "whole",
-      updatedAt: null,
+      valuesChangedAt: null,
     });
     assert.deepEqual(warnings, []);
   });
@@ -309,7 +322,7 @@ describe("the run report with price rules", () => {
   test("a rule that leaves no positive price is warned about", () => {
     const warning = { productDocumentId: "p1", productName: "Powder", code: "price-rule-invalid", supplierPrice: 402, priceRule: markup({ markupAmount: -500 }) };
     const text = formatRunReport(result({ warnings: [warning] })).join("\n");
-    assert.match(text, /• Powder: правило ціни \(постачальник 402 грн, -500 грн\) не дає додатної ціни, тож ціну не змінено; виправте правило/);
+    assert.match(text, /• Powder: правило ціни \(постачальник 402 грн, -500 грн\) дає ціну не більшу за нуль або завелику, тож ціну не змінено; виправте правило/);
   });
 
   test("a blocked run says how many rule-only changes it left out", () => {
@@ -382,7 +395,11 @@ describe("price rules on Strapi", { skip: SKIP_REASON }, () => {
     }
     return product;
   };
-  const backdate = (status) => strapi.db.connection("supplier_price_rules").where("document_id", status.rule.documentId).update({ updated_at: new Date("2000-01-01T00:00:00Z") });
+  const backdate = (status) =>
+    strapi.db
+      .connection("supplier_price_rules")
+      .where("document_id", status.rule.documentId)
+      .update({ updated_at: new Date("2000-01-01T00:00:00Z"), values_changed_at: new Date("2000-01-01T00:00:00Z") });
 
   test("a product rule marks up the supplier price while its twin without a rule follows the supplier", async () => {
     const { supplier, ids } = await createWatchedSupplier(["a"]);
@@ -527,6 +544,106 @@ describe("price rules on Strapi", { skip: SKIP_REASON }, () => {
     assert.equal(fixedRun.status, "ok", "a fixed price never depends on supplier data, so it never counts");
     assert.deepEqual([fixedRun.apply.changedProducts, fixedRun.apply.valveExemptProducts], [1, 1]);
     assert.deepEqual(await prices(products[2]), [500, 500]);
+  });
+
+  test("another supplier's held-back price does not slip through the valve with a rule edit", async () => {
+    const brand = await createBrand(`Multi brand ${sequence}`);
+    const a = await createWatchedSupplier(["a"], { priority: 1, maxChangeShare: 0, minChangeFloor: 0 });
+    const b = await createWatchedSupplier(["b"], { priority: 2, maxChangeShare: 0, minChangeFloor: 0 });
+    const product = await productOf({ name: "Multi ruled", brand });
+    await linkTo(product, a.supplier, a.ids[0]);
+    await linkTo(product, b.supplier, b.ids[0]);
+    assert.equal((await run(a.supplier)).status, "ok");
+    assert.equal((await run(b.supplier)).status, "ok");
+
+    site.product(a.ids[0], { price: 20000, inStock: true });
+    const watchA = await strapi.db.query(SUPPLIER_WATCH_UID).findOne({ where: { supplier: { documentId: a.supplier.documentId } } });
+    assert.equal((await run(a.supplier, { watchDocumentIds: [watchA.documentId] })).status, "blocked");
+    await setPriceRule(strapi, { target: "brand", documentId: brand.documentId, rule: { kind: "markup", markupPercent: 10 } });
+
+    const ruled = await run(b.supplier);
+
+    assert.equal(ruled.status, "blocked", "the price comes from supplier A, so supplier B's run cannot vouch for it");
+    assert.deepEqual([ruled.apply.changedProducts, ruled.apply.valveExemptProducts], [1, 0]);
+    assert.deepEqual(await prices(product), [2000, 2000]);
+  });
+
+  test("a rule price taken from another supplier always counts, even when that item looks settled", async () => {
+    const brand = await createBrand(`Other brand ${sequence}`);
+    const a = await createWatchedSupplier(["a"], { priority: 1, maxChangeShare: 0, minChangeFloor: 0 });
+    const b = await createWatchedSupplier(["b"], { priority: 2, maxChangeShare: 0, minChangeFloor: 0 });
+    const product = await productOf({ name: "Other ruled", brand });
+    await linkTo(product, a.supplier, a.ids[0]);
+    assert.equal((await run(a.supplier)).status, "ok");
+    site.product(a.ids[0], { price: 20000, inStock: true });
+    const watchA = await strapi.db.query(SUPPLIER_WATCH_UID).findOne({ where: { supplier: { documentId: a.supplier.documentId } } });
+    assert.equal((await run(a.supplier, { watchDocumentIds: [watchA.documentId] })).status, "blocked");
+    assert.equal((await run(b.supplier)).status, "ok", "B's full run ends ok after A's item changed");
+    await linkTo(product, b.supplier, b.ids[0]);
+    await setPriceRule(strapi, { target: "brand", documentId: brand.documentId, rule: { kind: "markup", markupPercent: 10 } });
+
+    const ruled = await run(b.supplier);
+
+    assert.equal(ruled.status, "blocked");
+    assert.deepEqual([ruled.apply.changedProducts, ruled.apply.valveExemptProducts], [1, 0]);
+    assert.deepEqual(await prices(product), [2000, 2000]);
+  });
+
+  test("a supplier price read after the last full run is not exempt even when that run ended ok", async () => {
+    const brand = await createBrand(`Report brand ${sequence}`);
+    const { supplier, ids } = await createWatchedSupplier(["a", "b"], { maxChangeShare: 1, minChangeFloor: 0 });
+    const product = await productOf({ name: "Report ruled", brand });
+    const twin = await productOf({ name: "Report twin", brand });
+    await linkTo(product, supplier, ids[0]);
+    await linkTo(twin, supplier, ids[1]);
+    assert.equal((await run(supplier)).status, "ok");
+
+    site.product(ids[0], { price: 20000, inStock: true });
+    const watch = await strapi.db.query(SUPPLIER_WATCH_UID).findOne({ where: { supplier: { documentId: supplier.documentId } } });
+    assert.equal((await run(supplier, { watchDocumentIds: [watch.documentId], mode: "report" })).status, "ok");
+    await strapi.documents(SUPPLIER_UID).update({ documentId: supplier.documentId, data: { maxChangeShare: 0 } });
+    await setPriceRule(strapi, { target: "brand", documentId: brand.documentId, rule: { kind: "markup", markupPercent: 10 } });
+
+    const ruled = await run(supplier);
+
+    assert.equal(ruled.status, "blocked", "the 20000 was only seen by a report run, so no valve ever passed it");
+    assert.deepEqual([ruled.apply.changedProducts, ruled.apply.valveExemptProducts], [2, 1]);
+    assert.deepEqual(await prices(product), [2000, 2000]);
+  });
+
+  test("renaming the target of a rule neither exempts its changes nor retries its products", async () => {
+    const { supplier, ids } = await createWatchedSupplier(["a"], { maxChangeShare: 0, minChangeFloor: 0 });
+    const brand = await createBrand(`Renamed rule brand ${sequence}`);
+    const product = await productOf({ name: "Rename ruled", brand, price: 2200 });
+    await linkTo(product, supplier, ids[0]);
+    const rule = await setPriceRule(strapi, { target: "brand", documentId: brand.documentId, rule: { kind: "markup", markupPercent: 10 } });
+    await backdate(rule);
+    assert.deepEqual((await run(supplier)).apply.changes, []);
+
+    await fixtures.products().where("document_id", product.documentId).update({ price: 1000 });
+    await strapi.documents(BRAND_UID).update({ documentId: brand.documentId, data: { name: `${brand.name} new` }, status: "published" });
+    const handEdited = await run(supplier);
+    assert.equal(handEdited.status, "blocked", "a rename is not a rule change");
+    assert.equal(handEdited.apply.valveExemptProducts, 0);
+
+    const runAt = new Date(clock);
+    const workList = await loadSupplierWorkList({ strapi, supplier: supplier.documentId, runAt: new Date(runAt.getTime() - DAY), now: runAt });
+    const watches = new Set((await strapi.db.query(SUPPLIER_WATCH_UID).findMany({ where: { supplier: { documentId: supplier.documentId } } })).map((watch) => watch.documentId));
+    const plan = planChanges({ workList, watchDocumentIds: watches });
+    const [planned] = plan.changes;
+    assert.deepEqual([planned.field, planned.to], ["price", 2200]);
+    await strapi.documents(BRAND_UID).update({ documentId: brand.documentId, data: { name: `${brand.name} again` }, status: "published" });
+    const outcome = await applyChanges(strapi, plan, []);
+    assert.equal(outcome.written, 1);
+    assert.equal(planned.status, "applied", "the planned change itself was written, not a retry after product-changed");
+  });
+
+  test("setting the same percent twice changes nothing the second time", async () => {
+    const brand = await createBrand(`Percent brand ${sequence}`);
+    const first = await setPriceRule(strapi, { target: "brand", documentId: brand.documentId, rule: { kind: "markup", markupPercent: 12.345 } });
+    const second = await setPriceRule(strapi, { target: "brand", documentId: brand.documentId, rule: { kind: "markup", markupPercent: 12.345 } });
+    assert.deepEqual([first.rule.markupPercent, first.changed, second.changed], [12.35, true, false]);
+    assert.equal(second.rule.valuesChangedAt, first.rule.valuesChangedAt);
   });
 
   test("a rule set while the run plans is used at write time", async () => {

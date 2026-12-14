@@ -20,6 +20,10 @@ const rejectDuplicate = (target, documentId) =>
     code: DUPLICATE_CODE,
   });
 
+const NUMBER_FIELDS = new Set(["markupPercent", "markupAmount", "fixedPrice"]);
+const valueOf = (field, value) => (value === null || value === undefined ? null : NUMBER_FIELDS.has(field) ? Number(value) : value);
+const sameValues = (a, b) => VALUE_FIELDS.every((field) => valueOf(field, a[field]) === valueOf(field, b[field]));
+
 const fieldOf = (message) => VALUE_FIELDS.find((field) => message.startsWith(field)) ?? "kind";
 
 // A product rule needs the update permission on that product in every locale; a brand or type rule
@@ -79,7 +83,10 @@ const writeRule = async (strapi, trx, context, next) => {
   const merged = Object.fromEntries(VALUE_FIELDS.map((field) => [field, data[field] !== undefined ? data[field] : existing?.[field]]));
   const values = cleanRule(merged, (message) => reject(fieldOf(message), message));
   const note = data.note !== undefined ? { note: cleanNote(data.note, (message) => reject("note", message)) } : {};
-  context.params.data = { ...data, ...rule, targetName: name, ...values, ...note };
+  const moved = !existing || context.action === "clone" || existing.target !== target || existing.targetDocumentId !== targetDocumentId;
+  const { valuesChangedAt, ...rest } = data;
+  const stamp = moved || !sameValues(existing, values) ? { valuesChangedAt: new Date() } : {};
+  context.params.data = { ...rest, ...rule, targetName: name, ...values, ...note, ...stamp };
   try {
     return await next();
   } catch (error) {

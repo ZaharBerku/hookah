@@ -87,7 +87,7 @@ const WARNING_MESSAGES = {
   "broken-link": "a link of the product points to a supplier item or supplier that no longer exists, so the product is never zeroed; delete that link",
   "other-supplier-stale": "a linked item of another supplier has no fresh data, so the product is left unchanged where that item could decide",
   "price-missing": "the best-ranked supplier that has the product in stock shows no price, so the price is left unchanged",
-  "price-rule-invalid": "the price rule of the product leaves no positive price for the supplier price, so the price is left unchanged",
+  "price-rule-invalid": "the price rule of the product gives no valid price (zero or below, or too large) for the supplier price, so the price is left unchanged",
 };
 
 const ruleSnapshot = (rule) => ({
@@ -100,7 +100,7 @@ const ruleSnapshot = (rule) => ({
   markupAmount: rule.markupAmount ?? null,
   fixedPrice: rule.fixedPrice ?? null,
   rounding: rule.rounding ?? DEFAULT_ROUNDING,
-  updatedAt: rule.updatedAt ?? null,
+  valuesChangedAt: rule.valuesChangedAt ?? null,
 });
 
 const hasPrice = (entry) => positivePrice(entry.link.item?.price) !== null;
@@ -162,7 +162,9 @@ const diffProduct = ({ documentId, rows, priceRule = null }, links) => {
       if (current !== undefined) {
         priceHeldBy = ranked.slice(0, ranked.indexOf(winner)).filter((entry) => entry.verdict.state === "stale");
         if (priceHeldBy.length === 0) {
-          const ruled = rule ? { reason: "price-rule", supplierPrice, priceRule: rule } : { reason: "price-changed" };
+          const ruled = rule
+            ? { reason: "price-rule", supplierPrice, priceRule: rule, sourceChangedAt: winner.link.item.lastChangeAt ?? null }
+            : { reason: "price-changed" };
           changes.push({ ...base(winner), option: null, field: "price", from: current, to, ...ruled, sources: [sourceOf(winner)] });
         }
       }

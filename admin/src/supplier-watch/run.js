@@ -109,7 +109,7 @@ const evaluate = async ({ strapi, supplier, mode, crawl, refresh, now }) => {
     (entry) => new Set(entry.links.map((link) => link.supplier?.documentId ?? null)).size > 1
   ).length;
   apply.changedProducts = new Set(plan.changes.map((change) => change.productDocumentId)).size;
-  apply.valveExemptProducts = valveExemptProducts(plan.changes, { supplier, crawl }).size;
+  apply.valveExemptProducts = valveExemptProducts(plan.changes, { supplier }).size;
   apply.blocked = safetyBlock({
     crawl,
     changedProducts: apply.changedProducts - apply.valveExemptProducts,

@@ -4,6 +4,8 @@ const {
   reserveStockForOrder,
   syncOrderUpdate,
 } = require("../../utils/order-stock");
+const { queueHeaderRefresh } = require("../../../../order-telegram/header");
+const { ADMIN_PANEL } = require("../../../../order-telegram/texts");
 
 module.exports = {
   async beforeCreate(event) {
@@ -34,6 +36,14 @@ module.exports = {
     delete data.stockReserved;
     delete data.notifyClaimedAt;
     if (data.notifiedAt === null) delete data.notifiedAt;
-    await syncOrderUpdate(strapi, where, data);
+    const { statusChanged } = await syncOrderUpdate(strapi, where, data);
+    if (statusChanged && data.statusChangedBy === undefined) {
+      data.statusChangedBy = ADMIN_PANEL;
+      data.statusChangedAt = new Date();
+      data.statusCommentId = null;
+    }
+  },
+  afterUpdate(event) {
+    if (event.result?.id != null) queueHeaderRefresh(strapi, event.result.id);
   },
 };

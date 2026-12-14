@@ -728,10 +728,12 @@ const syncOrderUpdate = async (strapi, where, data) => {
     typeof data.orderStatus === "string" ? data.orderStatus : undefined;
   const clearsStatus = data.orderStatus === null;
   const hasItems = data.order !== undefined;
-  if (nextStatus === undefined && !clearsStatus && !hasItems) return;
+  if (nextStatus === undefined && !clearsStatus && !hasItems)
+    return { statusChanged: false };
   validateColumnLimits(data);
   const orderId = await resolveOrderId(strapi, where);
-  if (orderId === undefined || orderId === null) return;
+  if (orderId === undefined || orderId === null)
+    return { statusChanged: false };
   const nextItems = hasItems ? parseOrderItems(data.order) : undefined;
   const result = await runLockedOrder(
     strapi,
@@ -791,11 +793,16 @@ const syncOrderUpdate = async (strapi, where, data) => {
         limitLockWait,
         orderId,
       });
-      return { shortages: [], unreleased };
+      return {
+        shortages: [],
+        unreleased,
+        statusChanged:
+          nextStatus !== undefined && nextStatus !== currentStatus,
+      };
     },
     "Cannot restore the order, not enough stock"
   );
-  if (result === null) return;
+  if (result === null) return { statusChanged: false };
   if (result.unreleased.length) {
     strapi.log.error(
       `Order ${orderId} was cancelled, but no product matches these lines, so their stock was not returned: ${describeItems(result.unreleased)}`
@@ -803,6 +810,7 @@ const syncOrderUpdate = async (strapi, where, data) => {
   }
   if (hasItems) delete data.order;
   if (nextStatus !== undefined) delete data.orderStatus;
+  return { statusChanged: result.statusChanged };
 };
 
 module.exports = {

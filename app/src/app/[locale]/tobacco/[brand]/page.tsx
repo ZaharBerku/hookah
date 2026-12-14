@@ -10,6 +10,7 @@ import { getTranslations } from "next-intl/server";
 import { notFound } from "next/navigation";
 
 import { getBrandTexts } from "@/lib/brandTexts";
+import { getCategoryPriceRange } from "@/lib/categoryPrice";
 import { listingCityMenu } from "@/lib/landingCityLinks";
 import {
   isLaterListPage,
@@ -23,6 +24,7 @@ import {
   getInitialProductList
 } from "@/lib/productList";
 import { cachedQuery } from "@/lib/server";
+import { fillSectionPrices, hasPriceSlots } from "@/utils/catalog/textPrices";
 import { faqPlainText } from "@/utils/faqText";
 import { getLocale } from "@/utils/helpers";
 import { replaceS3WithCDN } from "@/utils/helpers/replaceS3WithCDN";
@@ -34,6 +36,18 @@ import { Category } from "@/utils/types";
 
 export const dynamic = "force-dynamic";
 export const maxDuration = 45;
+
+const brandIntro = async (intro: string[] | undefined, brandSlug: string) => {
+  if (!intro?.length) return undefined;
+  const sections = [{ paragraphs: intro }];
+  const range = hasPriceSlots(sections)
+    ? await getCategoryPriceRange(Category.TOBACCO, brandSlug)
+    : null;
+  const text = fillSectionPrices(sections, range)
+    .flatMap(({ paragraphs }) => paragraphs)
+    .join(" ");
+  return text || undefined;
+};
 
 export default async function Brand({
   params,
@@ -66,10 +80,14 @@ export default async function Brand({
     `Tobacco.Brands.${params.brand}`,
     brandName
   );
-  const cityMenu = await listingCityMenu(locale, {
-    category: Category.TOBACCO,
-    brandSlug: params.brand
-  });
+  const laterPage = isLaterListPage(searchParams);
+  const [cityMenu, intro] = await Promise.all([
+    listingCityMenu(locale, {
+      category: Category.TOBACCO,
+      brandSlug: params.brand
+    }),
+    laterPage ? undefined : brandIntro(brandTexts.intro, params.brand)
+  ]);
   const sections = [
     ...(brandTexts.sections ?? []),
     ...(cityMenu?.sections ?? [])
@@ -90,7 +108,6 @@ export default async function Brand({
     mainEntity
   };
 
-  const laterPage = isLaterListPage(searchParams);
   const showFaq = brandTexts.hasFaq && !laterPage;
 
   return (
@@ -111,6 +128,7 @@ export default async function Brand({
           searchParams,
           brandTexts.heading ?? brandName
         )}
+        intro={intro}
         slugBrand={params.brand}
         category={Category.TOBACCO}
         defaultPageFilter="tobacco:*"

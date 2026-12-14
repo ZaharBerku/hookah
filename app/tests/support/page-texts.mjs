@@ -373,6 +373,12 @@ async function pagesOf(locale) {
       context: all.Breadcrumb.tobacco,
       fallbackDescription: t("Tobacco.Brands")("description", { name }),
       extra: [
+        ...sectionTexts(
+          fillSectionPrices(
+            [{ paragraphs: all.Tobacco.Brands[slug]?.intro ?? [] }],
+            PRICE_RANGE
+          )
+        ),
         ...sectionTexts(all.Tobacco.Brands[slug]?.sections),
         ...sectionTexts(citySections)
       ]

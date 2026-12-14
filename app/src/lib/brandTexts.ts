@@ -5,6 +5,7 @@ export type BrandFaqItem = { title: string; subtitle: string };
 export type BrandTexts = {
   title: string;
   heading?: string;
+  intro?: string[];
   sections?: { title?: string; paragraphs: string[]; items?: string[] }[];
   faq: BrandFaqItem[];
   description?: string;
@@ -40,10 +41,12 @@ export function pickBrandTexts(
   if (typeof title !== "string" && !Array.isArray(faq)) return null;
   const description = lookup(messages, `${namespace}.Metadata.description`);
   const heading = lookup(messages, `${namespace}.heading`);
+  const intro = lookup(messages, `${namespace}.intro`);
   const sections = lookup(messages, `${namespace}.sections`);
   return {
     ...(typeof title === "string" && { title }),
     ...(typeof heading === "string" && { heading }),
+    ...(Array.isArray(intro) && { intro: intro as string[] }),
     ...(Array.isArray(sections) && {
       sections: sections as NonNullable<BrandTexts["sections"]>
     }),

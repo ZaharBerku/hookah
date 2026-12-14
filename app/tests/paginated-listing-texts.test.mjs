@@ -318,4 +318,13 @@ for (const locale of LOCALES) {
     assert.equal(all(first, CityDelivery).length, 1);
     assert.equal(all(later, CityDelivery).length, 0);
   });
+
+  test(`${locale} the Swipe intro sits above the list on page 1 only`, async () => {
+    const file = "app/[locale]/tobacco/[brand]/page.tsx";
+    const first = await render(file, locale, { brand: "swipe" }, {});
+    const later = await render(file, locale, { brand: "swipe" }, { page: "2" });
+    const [opening, packs] = messages[locale].Tobacco.Brands.swipe.intro;
+    assert.equal(list(first).props.intro, `${opening} ${packs}`);
+    assert.equal(list(later).props.intro, undefined);
+  });
 }

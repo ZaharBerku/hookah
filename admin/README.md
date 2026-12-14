@@ -482,3 +482,24 @@ Cloudflare blocks part of the requests, so its categories are not walked.
 To add it in the admin: create a `supplier` with name `Kalyanchik retail`, `baseUrl`
 `https://kalyanchik.ua/`, `adapter: kalyanchik-retail`, `enabled: true` and `mode: report`; then one
 `supplier-watch` per product with the product's `/uk/` URL. Then follow "First run" above.
+
+## Order notifications in Telegram
+
+New orders are posted to a Telegram channel; staff change an order's status by commenting on its post in the linked discussion group (`В обробці`, `Відправлено`, `Виконано`, `Скасовано`). Telegram delivers the comments to `POST /api/order-telegram/webhook`, which Strapi registers on every start. Code lives in `src/order-telegram/`.
+
+Environment variables (the feature is off until the first five are set):
+
+- `ORDER_TELEGRAM_BOT_TOKEN`: the bot token.
+- `ORDER_TELEGRAM_WEBHOOK_SECRET`: a random string; Telegram sends it back in `X-Telegram-Bot-Api-Secret-Token` and the webhook rejects any other value.
+- `ORDER_TELEGRAM_CHANNEL_ID`: the numeric id of the channel (`-100…`).
+- `ORDER_TELEGRAM_GROUP_ID`: the numeric id of the channel's linked discussion group (`-100…`).
+- `ORDER_TELEGRAM_PUBLIC_URL`: the public base URL of this Strapi, for example `https://admin.example.com`.
+- `ORDER_TELEGRAM_TIMEOUT_MS`: optional Bot API timeout, 10000 by default.
+
+Setup:
+
+1. Create a bot and make it an administrator of the channel (with the rights to post and edit messages) and of the discussion group.
+2. Group administrators who change statuses must turn off "Remain Anonymous"; otherwise the change is recorded as "анонімний адмін" instead of their name.
+3. A bot has one webhook, so staging needs its own bot, channel and group.
+
+Message ids are stored as unique: the feature assumes one channel and one discussion group.

@@ -9,10 +9,11 @@ const {
   claimOrderNotification,
   markOrderNotified,
 } = require('../utils/order-notification');
+const { queueHeaderRefresh } = require('../../../order-telegram/header');
 const { registerOrderPosts } = require('../../../order-telegram/posts');
 
 const MAX_POSTS = 10;
-const MAX_POST_TEXT_LENGTH = 4096;
+const MAX_POST_TEXT_LENGTH = 16384;
 
 const parsePosts = (body) => {
   const posts = body?.posts;
@@ -46,12 +47,13 @@ module.exports = createCoreController('api::order.order', ({ strapi }) => ({
   async markNotified(ctx) {
     const orderId = parseOrderId(ctx);
     if (orderId === null) return ctx.badRequest('Order id is invalid');
-    const { posts, invalid } = parsePosts(ctx.request.body);
-    if (invalid) return ctx.badRequest('Posts are invalid');
     const { found, marked } = await markOrderNotified(strapi, orderId);
     if (!found) return ctx.notFound('Order not found');
+    const { posts, invalid } = parsePosts(ctx.request.body);
+    if (invalid) return ctx.badRequest('Posts are invalid');
     if (posts === undefined) return { data: { id: orderId, marked } };
     const count = await registerOrderPosts(strapi, orderId, posts);
+    if (count > 0) queueHeaderRefresh(strapi, orderId);
     return { data: { id: orderId, marked, posts: count } };
   },
   async claimNotification(ctx) {

@@ -364,7 +364,63 @@ test("no pause follows an order that was not sent", async () => {
   assert.deepEqual(pauses, []);
 });
 
-test("new sends stop when less than ten seconds of the minute remain", async () => {
+test("an order whose lookup used up the time is skipped without a send", async () => {
+  let clock = 0;
+  const sent = [];
+  const results = await repostOrders(
+    [1, 2].map(docId),
+    deps({
+      loadOrder: async (id) => {
+        clock += 23_000;
+        return order(Number(id.slice(3)));
+      },
+      send: async (messages) => {
+        sent.push(messages);
+        return [{ messageId: 1, text: messages[0] }];
+      },
+      now: () => clock
+    })
+  );
+  assert.deepEqual(results, [
+    { id: docId(1), orderId: "1", outcome: "sent" },
+    { id: docId(2), orderId: "2", outcome: "skipped", reason: "TIME" }
+  ]);
+  assert.equal(sent.length, 1);
+});
+
+test("an order the normal flow is sending right now is left to it", async () => {
+  const now = Date.parse("2026-12-14T10:00:00.000Z");
+  const sent = [];
+  const claimedAt = (secondsAgo) =>
+    new Date(now - secondsAgo * 1000).toISOString();
+  const stored = {
+    1: order(1, { notifiedAt: null, notifyClaimedAt: claimedAt(30) }),
+    2: order(2, { notifiedAt: null, notifyClaimedAt: claimedAt(300) }),
+    3: order(3, {
+      notifiedAt: claimedAt(20),
+      notifyClaimedAt: claimedAt(30)
+    })
+  };
+  const results = await repostOrders(
+    [1, 2, 3].map(docId),
+    deps({
+      loadOrder: async (id) => stored[Number(id.slice(3))],
+      send: async (messages) => {
+        sent.push(messages);
+        return [{ messageId: 1, text: messages[0] }];
+      },
+      now: () => now
+    })
+  );
+  assert.deepEqual(results, [
+    { id: docId(1), orderId: "1", outcome: "skipped", reason: "CLAIMED" },
+    { id: docId(2), orderId: "2", outcome: "sent" },
+    { id: docId(3), orderId: "3", outcome: "sent" }
+  ]);
+  assert.equal(sent.length, 2);
+});
+
+test("new sends stop when less than twenty seconds of the minute remain", async () => {
   let clock = 0;
   const sent = [];
   const results = await repostOrders(

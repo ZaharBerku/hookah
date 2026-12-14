@@ -3,7 +3,9 @@ import type { SentPost } from "@/lib/telegram";
 
 const OPEN_STATUSES = new Set(["В обробці", "V_obrobczi"]);
 const BUDGET_MS = 60_000;
-const MIN_TIME_TO_START_MS = 10_000;
+const MIN_TIME_TO_START_MS = 20_000;
+const MIN_TIME_TO_SEND_MS = 15_000;
+const CLAIM_TTL_MS = 2 * 60 * 1000;
 
 export type RepostResult =
   | { id: string; orderId?: string; outcome: "sent" }
@@ -32,6 +34,15 @@ export const repostOrders = async (
   deps: RepostDeps
 ): Promise<RepostResult[]> => {
   const startedAt = deps.now();
+  const timeLeft = () => BUDGET_MS - (deps.now() - startedAt);
+  const claimedByNormalFlow = (attributes: any) => {
+    const claimedAt = Date.parse(attributes.notifyClaimedAt ?? "");
+    return (
+      !attributes.notifiedAt &&
+      Number.isFinite(claimedAt) &&
+      deps.now() - claimedAt < CLAIM_TTL_MS
+    );
+  };
   const results: RepostResult[] = [];
   let pauseBeforeNext = false;
 
@@ -40,7 +51,7 @@ export const repostOrders = async (
       await deps.sleep(deps.pauseMs);
       pauseBeforeNext = false;
     }
-    if (BUDGET_MS - (deps.now() - startedAt) < MIN_TIME_TO_START_MS) {
+    if (timeLeft() < MIN_TIME_TO_START_MS) {
       results.push({ id, outcome: "skipped", reason: "TIME" });
       continue;
     }
@@ -69,6 +80,14 @@ export const repostOrders = async (
         outcome: "skipped",
         reason: "ALREADY_POSTED"
       });
+      continue;
+    }
+    if (claimedByNormalFlow(stored.attributes)) {
+      results.push({ id, orderId, outcome: "skipped", reason: "CLAIMED" });
+      continue;
+    }
+    if (timeLeft() < MIN_TIME_TO_SEND_MS) {
+      results.push({ id, orderId, outcome: "skipped", reason: "TIME" });
       continue;
     }
 

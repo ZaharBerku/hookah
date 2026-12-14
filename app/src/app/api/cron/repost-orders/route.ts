@@ -10,7 +10,7 @@ import { sendTelegramMessages, telegramConfigured } from "@/lib/telegram";
 export const dynamic = "force-dynamic";
 export const maxDuration = 60;
 
-const STRAPI_TIMEOUT_MS = 10_000;
+const STRAPI_TIMEOUT_MS = 5000;
 const STRAPI_MARK_TIMEOUT_MS = 5000;
 const DEFAULT_PAUSE_MS = 3200;
 

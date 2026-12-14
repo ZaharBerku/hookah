@@ -136,8 +136,8 @@ for (const locale of LOCALES) {
     assert.equal(
       seen.hookah.title,
       {
-        uk: "Кальяни — купити кальян у Києві та Україні, від 599 грн",
-        ru: "Кальяны — купить кальян в Киеве и Украине, от 599 грн"
+        uk: "Купити кальян з доставкою по Україні — ціни від 599 грн",
+        ru: "Купить кальян с доставкой по Украине — цены от 599 грн"
       }[locale]
     );
     assert.ok(seen.hookah.heading.endsWith(KYIV[locale]));

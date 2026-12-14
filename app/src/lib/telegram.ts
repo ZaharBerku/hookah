@@ -1,93 +1,80 @@
-import { TelegramClient } from "telegram";
-import { StringSession } from "telegram/sessions";
-
-import { withTimeout } from "@/lib/withTimeout";
-import { env } from "@/utils/config";
-
 export const NOTIFY_TIMEOUT_MS = 8000;
 
+export type SentPost = { messageId: number; text: string };
+
+const TIMEOUT_MESSAGE = "Telegram request timed out";
+
 export const telegramConfigured = () =>
-  Boolean(env.SESSION_TOKEN && env.API_ID && env.API_HASH && env.CHANNEL_ID);
+  Boolean(
+    process.env.ORDER_TELEGRAM_BOT_TOKEN &&
+      process.env.ORDER_TELEGRAM_CHANNEL_ID
+  );
 
-type SharedClient = {
-  client: TelegramClient;
-  inFlight: number;
-  retired: boolean;
-};
+const describeError = (error: unknown) =>
+  error instanceof Error ? error.message : String(error);
 
-let current: SharedClient | null = null;
-
-const acquireClient = () => {
-  current ??= {
-    client: new TelegramClient(
-      new StringSession(env.SESSION_TOKEN),
-      +(env.API_ID as string),
-      env.API_HASH as string,
-      { connectionRetries: 5 }
-    ),
-    inFlight: 0,
-    retired: false
-  };
-  current.inFlight += 1;
-  return current;
-};
-
-const destroyIfIdle = (shared: SharedClient) => {
-  if (shared.retired && shared.inFlight === 0) {
-    shared.client.destroy().catch(() => {});
-  }
-};
-
-const deliver = async (
-  shared: SharedClient,
-  dialogId: any,
-  messages: string[],
+const sendPart = async (
+  token: string,
+  channelId: string,
+  text: string,
   signal: AbortSignal
-) => {
-  if (!shared.client.connected) {
-    await shared.client.connect();
-    if (signal.aborted) destroyIfIdle(shared);
+): Promise<SentPost> => {
+  signal.throwIfAborted();
+  const response = await fetch(
+    `https://api.telegram.org/bot${token}/sendMessage`,
+    {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        chat_id: channelId,
+        text,
+        parse_mode: "HTML",
+        link_preview_options: { is_disabled: true }
+      }),
+      signal
+    }
+  );
+  const payload = await response.json().catch(() => null);
+  const messageId = payload?.result?.message_id;
+  if (!response.ok || payload?.ok !== true || typeof messageId !== "number") {
+    const detail = payload?.description ?? "no message_id in the answer";
+    throw new Error(
+      `Telegram sendMessage failed (${response.status}): ${detail}`
+    );
   }
-  for (const message of messages) {
-    signal.throwIfAborted();
-    await shared.client.sendMessage(dialogId, { message, parseMode: "md2" });
-  }
+  return { messageId, text };
 };
 
 export const sendTelegramMessages = async (
   messages: string[],
   timeoutMs = NOTIFY_TIMEOUT_MS
-) => {
-  if (!env.CHANNEL_ID) {
+): Promise<SentPost[]> => {
+  const token = process.env.ORDER_TELEGRAM_BOT_TOKEN;
+  const channelId = process.env.ORDER_TELEGRAM_CHANNEL_ID;
+  if (!token) {
     throw new Error(
-      "CHANNEL_ID is not configured, order messages cannot be sent"
+      "ORDER_TELEGRAM_BOT_TOKEN is not configured, order messages cannot be sent"
     );
   }
-  const dialogId = BigInt(env.CHANNEL_ID.replace("n", ""));
-  const shared = acquireClient();
-  const controller = new AbortController();
-  let released = false;
-  const release = () => {
-    if (released) return;
-    released = true;
-    shared.inFlight -= 1;
-    destroyIfIdle(shared);
-  };
-  try {
-    return await withTimeout(
-      deliver(shared, dialogId, messages, controller.signal),
-      timeoutMs,
-      "Telegram request timed out",
-      () => {
-        controller.abort();
-        // GramJS resends unanswered requests after a reconnect, so a timed-out client
-        // takes no new deliveries and is destroyed once the ones still on it finish.
-        shared.retired = true;
-        if (current === shared) current = null;
-        release();
-      }
+  if (!channelId) {
+    throw new Error(
+      "ORDER_TELEGRAM_CHANNEL_ID is not configured, order messages cannot be sent"
     );
+  }
+  const controller = new AbortController();
+  const timer = setTimeout(
+    () => controller.abort(new Error(TIMEOUT_MESSAGE)),
+    timeoutMs
+  );
+  const posts: SentPost[] = [];
+  try {
+    for (const message of messages) {
+      posts.push(await sendPart(token, channelId, message, controller.signal));
+    }
+    return posts;
+  } catch (error) {
+    throw new Error(describeError(error).replaceAll(token, "<token>"));
   } finally {
-    release();
+    clearTimeout(timer);
   }
 };

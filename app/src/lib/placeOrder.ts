@@ -18,6 +18,7 @@ import type {
   StrapiGraphqlError,
   StrapiGraphqlResponse
 } from "@/lib/strapi";
+import type { SentPost } from "@/lib/telegram";
 import {
   getAvailableQuantity,
   MAX_ITEM_QUANTITY,
@@ -101,7 +102,7 @@ export type OrderDeps = {
     variables: Record<string, unknown>,
     options?: GraphqlOptions
   ) => Promise<StrapiGraphqlResponse>;
-  notify: (messages: string[]) => Promise<void>;
+  notify: (messages: string[]) => Promise<SentPost[]>;
   claimNotification: (orderId: string) => Promise<NotificationClaim>;
   markNotified: (orderId: string) => Promise<void>;
   rateLimit?: () => RateLimitResult;

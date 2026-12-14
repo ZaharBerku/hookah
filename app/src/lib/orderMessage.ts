@@ -167,7 +167,8 @@ ${orderNumber(partMark(part, total))}    🛒 <b>Замовлення:</b>
     const group = groups[groups.length - 1];
     const size =
       leadSize(groups.length - 1) + [...group, block].join(" ").length;
-    if (group.length && size > TELEGRAM_MESSAGE_LIMIT) groups.push([block]);
+    const mayStartPart = group.length > 0 || groups.length === 1;
+    if (mayStartPart && size > TELEGRAM_MESSAGE_LIMIT) groups.push([block]);
     else group.push(block);
   }
   const lastIndex = groups.length - 1;

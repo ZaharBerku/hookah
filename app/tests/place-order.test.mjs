@@ -1876,6 +1876,55 @@ test("hostile text survives splitting without breaking the formatting", () => {
   assert.equal(occurrences, items.length);
 });
 
+test("every part fits when every field is at its limit and full of characters that escaping lengthens", () => {
+  const hostile = (prefix, length) =>
+    `${prefix}${"&<>".repeat(length)}`.slice(0, length);
+  const items = Array.from({ length: 20 }, (_, index) => ({
+    name: hostile(`ITEM${String(index).padStart(2, "0")}&`, 255),
+    price: 999999,
+    discount: 99,
+    quantity: 20
+  }));
+  const customer = {
+    orderId: "9999999999",
+    firstName: hostile("", 100),
+    lastName: hostile("", 100),
+    city: hostile("", 200),
+    phone: "+380 67 123 45 67",
+    items,
+    promocode: hostile("", 255),
+    promocodeDiscount: 100,
+    adminUrl: `https://admin.example.test/admin/content-manager/collection-types/api::order.order/${"a".repeat(24)}`,
+    createdAt: "2026-02-15T05:54:02.002Z"
+  };
+  for (const delivery of [
+    { deliveryType: "warehouse", warehouse: hostile("", 300) },
+    {
+      deliveryType: "courier",
+      street: hostile("", 200),
+      house: hostile("", 50),
+      apartment: hostile("", 50)
+    }
+  ]) {
+    const parts = buildOrderMessages({ ...customer, ...delivery });
+    assert.ok(parts.length > 1, delivery.deliveryType);
+    parts.forEach((part, index) => {
+      const limit = index === 0 ? 4096 - 120 + HEADER.length : 4096;
+      assert.ok(
+        part.length <= limit,
+        `${delivery.deliveryType} part ${index + 1}: ${part.length}`
+      );
+      parseTelegramHtml(part);
+    });
+    assert.ok(!parts[0].includes("<b>Назва:</b>"), delivery.deliveryType);
+    const joined = parts.join("\n");
+    items.forEach((_, index) => {
+      const token = `ITEM${String(index).padStart(2, "0")}&amp;`;
+      assert.equal(joined.split(token).length, 2, token);
+    });
+  }
+});
+
 test("a scheduled sweep sends unnotified orders without placing one first", async () => {
   unnotifiedResponse = unnotified("3", "4", "5");
   const summary = await sweepUnnotifiedOrders(deps({ canSweep: () => true }), {

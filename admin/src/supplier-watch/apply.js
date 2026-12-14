@@ -41,7 +41,7 @@ const allowedChanges = ({ linkedProducts, maxChangeShare, minChangeFloor }) =>
 const planEntry = (entry, context, okWatches) => {
   const classified = entry.links.map((link) => classifyLink(link, context, okWatches));
   const links = classified.filter((link) => !link.unused);
-  const diff = diffProduct(entry, links, context?.now === undefined ? {} : { now: new Date(context.now) });
+  const diff = diffProduct(entry, links, context?.now == null ? {} : { now: new Date(context.now) });
   return {
     links,
     unused: classified.filter((link) => link.unused),
@@ -102,6 +102,8 @@ const safetyBlock = ({ crawl, changedProducts, linkedProducts, maxChangeShare, m
   return null;
 };
 
+const timeOf = (value) => (value === null || value === undefined ? null : new Date(value).getTime());
+
 const unchangedSince = (expected, locked, prices) => {
   if (locked.length !== expected.length) return false;
   const known = new Map(expected.map((row) => [row.id, row]));
@@ -109,6 +111,7 @@ const unchangedSince = (expected, locked, prices) => {
     const before = known.get(row.id);
     if (!before) return false;
     if ((toNumber(before.numberOf) ?? 0) !== row.numberOf) return false;
+    if (timeOf(before.restockHeldUntil) !== timeOf(row.restockHeldUntil)) return false;
     if (!samePrice(before.price, prices.get(row.id))) return false;
   }
   return true;

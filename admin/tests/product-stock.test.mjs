@@ -272,6 +272,24 @@ describe("one stock figure per product", { skip: SKIP_REASON }, () => {
     assert.deepEqual(await holdOf(coal), [null]);
   });
 
+  test("a save cannot write the hold: null or a date in the data leaves it as it is", async () => {
+    const coal = await f.catalog.coal();
+    await holdProduct(coal, UNTIL);
+    for (const restockHeldUntil of [null, "2030-01-01T00:00:00.000Z"]) {
+      const form = await openForm(coal);
+      const body = { ...form({ descriptions: "stale form" }), restockHeldUntil };
+      const saved = await saveForm(coal, body);
+      assert.equal(saved.status, 200, JSON.stringify(saved.body));
+      assert.deepEqual(await holdOf(coal), [UNTIL], String(restockHeldUntil));
+    }
+    await strapi.documents(PRODUCT_UID).update({
+      documentId: coal.documentId,
+      locale: "uk",
+      data: { descriptions: "api", restockHeldUntil: null },
+    });
+    assert.deepEqual(await holdOf(coal), [UNTIL]);
+  });
+
   test("an order stock move does not end the restock hold", async () => {
     const coal = await f.catalog.coal();
     await holdProduct(coal, UNTIL);

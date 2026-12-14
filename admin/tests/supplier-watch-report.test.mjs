@@ -171,6 +171,15 @@ describe("supplier watch report", () => {
     );
   });
 
+  test("a restock hold without a valid date still renders", () => {
+    for (const until of [undefined, null, "not a date"]) {
+      const report = result({
+        apply: { ...result().apply, warnings: [{ productDocumentId: "p5", productName: "Вугілля Cocoyaya", code: "restock-held", option: null, until }] },
+      });
+      assert.match(formatRunReport(report).join("\n"), /наявність не повертається до \?/);
+    }
+  });
+
   test("items left out of the work list are reported by why they were left out", () => {
     const report = result({
       status: "partial",

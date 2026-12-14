@@ -270,6 +270,7 @@ const onUpdate = (strapi) => async (context, next) =>
     if (isEmpty(documentId)) {
       return next();
     }
+    if (data) delete data.restockHeldUntil;
     const locked = await lockDocumentRows(strapi, trx, documentId);
     const stock = locked.length > 0 ? decideStock(locked, data) : undefined;
     if (data && stock !== undefined) {
@@ -319,7 +320,7 @@ const onUpdate = (strapi) => async (context, next) =>
     if (stock !== undefined) {
       await applyStock(strapi, trx, documentId, stock);
       patchStock(result, stock);
-      if (locked.length > 0 && stock !== currentStock(locked)) await clearRestockHold(strapi, trx, documentId);
+      if (stock !== currentStock(locked)) await clearRestockHold(strapi, trx, documentId);
     }
     return result;
   });

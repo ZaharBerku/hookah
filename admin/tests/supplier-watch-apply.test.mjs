@@ -494,6 +494,32 @@ describe("supplier watch apply on Strapi", { skip: SKIP_REASON }, () => {
     ]);
   });
 
+  test("a hold set after the work list was read stops the planned restock", async () => {
+    const { supplier, watches, path } = await setup();
+    const site = createSite();
+    site.product("711", { inStock: false, price: 100 });
+    site.listing(path(), ["711"]);
+    await run(supplier, site, { mode: "report" });
+    const product = await createLinked(supplier, "711", { stock: 0 });
+    site.product("711", { inStock: true, price: 100 });
+    const crawled = await run(supplier, site, { mode: "report" });
+
+    const workList = await loadSupplierWorkList({ strapi, supplier: supplier.documentId, runAt: crawled.crawl.startedAt });
+    const plan = planChanges({ workList, watchDocumentIds: new Set([watches[0].documentId]) });
+    assert.deepEqual(plan.changes.map((change) => [change.field, change.from, change.to]), [["numberOf", 0, 10]]);
+    const until = new Date(clock + 3 * 24 * 60 * 60 * 1000);
+    await fixtures.products().where("document_id", product.documentId).update({ restock_held_until: until });
+
+    const outcome = await applyChanges(strapi, plan);
+
+    assert.equal(outcome.written, 0);
+    assert.deepEqual(plan.changes, []);
+    assert.deepEqual(outcome.warnings.map((warning) => warning.code), ["restock-held"]);
+    assert.deepEqual((await stocks(product)).map(([numberOf]) => numberOf), [0, 0, 0, 0]);
+    const held = await fixtures.products().where("document_id", product.documentId).select("restock_held_until");
+    assert.deepEqual([...new Set(held.map((row) => new Date(row.restock_held_until).getTime()))], [until.getTime()]);
+  });
+
   test("an item missing from this run's listing keeps its product stock instead of restocking from old data", async () => {
     const { supplier, path } = await setup();
     const site = createSite();

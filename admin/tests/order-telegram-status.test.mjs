@@ -51,3 +51,57 @@ test("replaceHeader swaps only the first line", () => {
   );
   assert.equal(replaceHeader("🔄 В обробці", "✅ Виконано"), "✅ Виконано");
 });
+
+test("formatHeader puts the cancel reason right after the status", () => {
+  const at = new Date("2026-12-15T08:20:00Z");
+  assert.equal(
+    formatHeader({ status: "Скасовано", by: "Назар", at, reason: "client_refused" }),
+    "❌ Скасовано · клієнт відмовився · Назар · 15.12 10:20"
+  );
+  assert.equal(
+    formatHeader({ status: "Скасовано", by: "Назар", at, reason: "supplier_out" }),
+    "❌ Скасовано · немає у постачальника · Назар · 15.12 10:20"
+  );
+  assert.equal(
+    formatHeader({ status: "Скасовано", reason: "client_refused" }),
+    "❌ Скасовано · клієнт відмовився"
+  );
+  assert.equal(
+    formatHeader({ status: "Скасовано", at, reason: "supplier_out" }),
+    "❌ Скасовано · немає у постачальника · 15.12 10:20"
+  );
+});
+
+test("formatHeader without a reason keeps the cancelled header as before", () => {
+  const at = new Date("2026-12-15T08:20:00Z");
+  for (const reason of [null, undefined]) {
+    assert.equal(
+      formatHeader({ status: "Скасовано", by: "Назар", at, reason }),
+      "❌ Скасовано · Назар · 15.12 10:20"
+    );
+  }
+});
+
+test("formatHeader ignores the reason for other statuses", () => {
+  const at = new Date("2026-12-15T08:20:00Z");
+  assert.equal(
+    formatHeader({ status: "Виконано", by: "Назар", at, reason: "client_refused" }),
+    "✅ Виконано · Назар · 15.12 10:20"
+  );
+});
+
+test("formatHeader shortens a long author, not the reason, within HEADER_MAX", () => {
+  const at = new Date("2026-12-15T08:20:00Z");
+  const name = "Н".repeat(60);
+  for (const [reason, label] of [
+    ["client_refused", "клієнт відмовився"],
+    ["supplier_out", "немає у постачальника"],
+  ]) {
+    for (const by of [name, "&".repeat(60), "x".repeat(200)]) {
+      const header = formatHeader({ status: "Скасовано", by, at, reason });
+      assert.ok(header.length <= HEADER_MAX, `${header.length}: ${header}`);
+      assert.ok(header.startsWith(`❌ Скасовано · ${label} · `), header);
+      assert.ok(header.endsWith(" · 15.12 10:20"), header);
+    }
+  }
+});

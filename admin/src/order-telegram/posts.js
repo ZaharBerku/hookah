@@ -143,9 +143,29 @@ const firstPostOf = async (strapi, orderId) => {
   };
 };
 
+const postsOf = async (strapi, orderId) => {
+  const rows = await strapi.db.query(ORDER_POST_UID).findMany({
+    where: { order: { id: orderId }, part: { $notNull: true } },
+    orderBy: [{ part: "asc" }, { channelMessageId: "asc" }],
+  });
+  const earliest = new Map();
+  for (const row of rows) {
+    if (!earliest.has(row.part)) earliest.set(row.part, row);
+  }
+  return [...earliest.values()].map((post) => ({
+    id: post.id,
+    part: post.part,
+    channelMessageId: Number(post.channelMessageId),
+    text: post.text,
+    baseText: post.baseText ?? null,
+    header: post.header,
+  }));
+};
+
 module.exports = {
   findPostByThread,
   firstPostOf,
+  postsOf,
   recordThread,
   registerOrderPosts,
 };

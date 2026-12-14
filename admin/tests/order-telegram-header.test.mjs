@@ -15,7 +15,15 @@ import { startStrapi } from "./support/strapi.mjs";
 const require = createRequire(import.meta.url);
 const { ORDER_POST_UID } = require("../src/order-telegram/content-types.js");
 const { registerOrderPosts } = require("../src/order-telegram/posts.js");
-const { refreshOrderHeader } = require("../src/order-telegram/header.js");
+const { PostBodyError, refreshOrderHeader } = require("../src/order-telegram/header.js");
+const {
+  changeOrderItems,
+  loadOrderView,
+  orderAmounts,
+} = require("../src/api/order/utils/order-item-changes.js");
+const { patchPostTexts } = require("../src/order-telegram/post-body.js");
+const { replaceHeader } = require("../src/order-telegram/status.js");
+const { REASON } = require("../src/order-telegram/texts.js");
 const {
   orderTelegramClient,
   readOrderTelegramConfig,
@@ -410,4 +418,359 @@ test("the config reads ids as numbers and is ready only when complete", () => {
   }
   strapi.config.set("order-telegram", { ...CONFIG, channelId: "not-a-number" });
   assert.equal(readOrderTelegramConfig(strapi).channelId, null);
+});
+
+const AT = new Date("2026-12-15T08:20:00.000Z");
+const HEAD = `🔄 ${PROCESSING}`;
+const SHIPPED_HEADER = `📦 ${SHIPPED} · Назар · 15.12 10:20`;
+const CLIENT = "    👤 <b>Ім'я:</b> Client\n    ----------------------\n    🛒 <b>Замовлення:</b>";
+const SEPARATOR = "\n                ---------------------- ----------------------\n";
+
+const keycap = (number) =>
+  String(number)
+    .split("")
+    .map((digit) => `${digit}️⃣`)
+    .join("");
+
+const itemBlock = (item, position) =>
+  [
+    `            ${keycap(position)} <b>Назва:</b> ${item.name}`,
+    `                 <b>Кількість:</b> ${item.quantity}`,
+    `                 <b>Ціна:</b>  ${item.price}грн`,
+    `                 <b>Знижка:</b> ${Number(item.discount) || 0}%`,
+  ].join("\n");
+
+const blocksOf = (items, from, to) =>
+  items
+    .slice(from, to)
+    .map((item, index) => itemBlock(item, from + index + 1))
+    .join(SEPARATOR);
+
+const totalsOf = (items) => {
+  const { amount, amountWithDiscount } = orderAmounts(items);
+  return [
+    "      ----------------------",
+    `      💵 <b>Загальна сума:</b> ${amount} грн`,
+    `      💵 <b>Загальна сума зі знижкою:</b> ${amountWithDiscount} грн`,
+  ].join("\n");
+};
+
+const singlePost = (items, extra = []) =>
+  [HEAD, CLIENT, ...extra, blocksOf(items, 0), totalsOf(items)].join("\n");
+
+const splitPosts = (items) => [
+  [HEAD, CLIENT, blocksOf(items, 0, 2)].join("\n"),
+  [blocksOf(items, 2), totalsOf(items)].join("\n"),
+];
+
+let itemSequence = 0;
+const itemOrder = async (quantities = [1, 3, 2]) => {
+  const lines = [];
+  for (const [index, quantity] of quantities.entries()) {
+    itemSequence += 1;
+    const product = await f.createProduct({
+      name: `Header item ${itemSequence}`,
+      ruName: `Товар ${itemSequence}`,
+      price: 100 + index * 10,
+      stock: 5,
+    });
+    lines.push({ compositeId: product.compositeId, quantity });
+  }
+  const order = await f.createOrder(lines);
+  return { ...order, items: await f.storedItems(order) };
+};
+
+const postTexts = async (order, texts) => {
+  const ids = texts.map(() => (nextMessageId += 1));
+  await registerOrderPosts(
+    strapi,
+    order.id,
+    texts.map((text, index) => ({ messageId: ids[index], text }))
+  );
+  await settle();
+  client.calls.length = 0;
+  return ids;
+};
+
+let commentId = 9000;
+const changeBy = () => ({
+  authorName: "Nazar",
+  authorId: 42,
+  commentMessageId: (commentId += 1),
+  at: AT,
+});
+const removeLines = (order, reason, lines) =>
+  changeOrderItems(strapi, order.id, { kind: "remove", reason, lines }, changeBy());
+const restoreLines = (order, lines) =>
+  changeOrderItems(strapi, order.id, { kind: "restore", reason: null, lines }, changeBy());
+
+const orderColumn = (attribute) =>
+  strapi.db.metadata.get(ORDER_UID).attributes[attribute].columnName;
+
+const stampStatus = (order, status, cancelReason = null) =>
+  f
+    .orders()
+    .where("id", order.id)
+    .update({
+      [orderColumn("orderStatus")]: status,
+      [orderColumn("statusChangedBy")]: "Назар",
+      [orderColumn("statusChangedAt")]: AT,
+      [orderColumn("cancelReason")]: cancelReason,
+    });
+
+const storedPosts = (order) =>
+  strapi.db.query(ORDER_POST_UID).findMany({
+    where: { order: { id: order.id } },
+    orderBy: [{ part: "asc" }],
+  });
+
+const patchedTexts = async (order, bases, header) => {
+  const patched = patchPostTexts(bases, await loadOrderView(strapi, order.id));
+  assert.ok(patched, "the test post texts must line up with the order");
+  return patched.map((text, index) => (index === 0 ? replaceHeader(text, header) : text));
+};
+
+const editOf = (messageId, text) => ({
+  chat_id: CHANNEL_ID,
+  message_id: messageId,
+  text,
+  parse_mode: "HTML",
+  link_preview_options: { is_disabled: true },
+});
+
+test("a cancelled order shows the cancel reason in the header", async () => {
+  const order = await postedOrder();
+  await stampStatus(order, CANCELLED, REASON.supplierOut);
+  assert.equal(await refreshOrderHeader(strapi, order.id), "updated");
+  const header = `❌ ${CANCELLED} · немає у постачальника · Назар · 15.12 10:20`;
+  assert.deepEqual(
+    edits().map((call) => call.params),
+    [editOf(order.messageId, `${header}${BODY}`)]
+  );
+  const post = await storedPost(order);
+  assert.equal(post.header, header);
+  assert.equal(post.text, `${header}${BODY}`);
+
+  client.calls.length = 0;
+  await stampStatus(order, CANCELLED, null);
+  assert.equal(await refreshOrderHeader(strapi, order.id), "updated");
+  assert.equal(edits()[0].params.text, `❌ ${CANCELLED} · Назар · 15.12 10:20${BODY}`);
+});
+
+test("a removal rewrites the post body under the current header and stores the base text", async () => {
+  const order = await itemOrder();
+  const base = singlePost(order.items);
+  const [messageId] = await postTexts(order, [base]);
+  await removeLines(order, REASON.clientRefused, [{ position: 2, quantity: 1 }]);
+  await removeLines(order, REASON.supplierOut, [{ position: 1, quantity: null }]);
+
+  assert.equal(await refreshOrderHeader(strapi, order.id), "updated");
+  const [expected] = await patchedTexts(order, [base], HEAD);
+  assert.ok(expected.startsWith(`${HEAD}\n`));
+  assert.ok(expected.includes(`<s><b>Назва:</b> ${order.items[0].name}</s>`), expected);
+  assert.ok(expected.includes("<b>Кількість:</b> 2 (було 3, ➖ клієнт відмовився)"), expected);
+  assert.deepEqual(
+    client.calls.map((call) => call.method),
+    ["editMessageText"]
+  );
+  assert.deepEqual(edits()[0].params, editOf(messageId, expected));
+  const [row] = await storedPosts(order);
+  assert.equal(row.text, expected);
+  assert.equal(row.baseText, base);
+  assert.equal(row.header, HEAD);
+});
+
+test("a second refresh of a patched post makes no Telegram call", async () => {
+  const order = await itemOrder();
+  const base = singlePost(order.items);
+  await postTexts(order, [base]);
+  await removeLines(order, REASON.clientRefused, [{ position: 3, quantity: null }]);
+  assert.equal(await refreshOrderHeader(strapi, order.id), "updated");
+  const [before] = await storedPosts(order);
+  client.calls.length = 0;
+
+  assert.equal(await refreshOrderHeader(strapi, order.id), "unchanged");
+  assert.deepEqual(client.calls, []);
+  const [after] = await storedPosts(order);
+  assert.equal(after.text, before.text);
+  assert.equal(after.baseText, base);
+});
+
+test("a restore brings the post back to its base text under the current header", async () => {
+  const order = await itemOrder();
+  const base = singlePost(order.items);
+  const [messageId] = await postTexts(order, [base]);
+  await removeLines(order, REASON.clientRefused, [{ position: 2, quantity: null }]);
+  assert.equal(await refreshOrderHeader(strapi, order.id), "updated");
+  assert.notEqual((await storedPosts(order))[0].text, base);
+  client.calls.length = 0;
+
+  await restoreLines(order, [{ position: 2, quantity: null }]);
+  await stampStatus(order, SHIPPED);
+  assert.equal(await refreshOrderHeader(strapi, order.id), "updated");
+  const expected = replaceHeader(base, SHIPPED_HEADER);
+  assert.deepEqual(
+    edits().map((call) => call.params),
+    [editOf(messageId, expected)]
+  );
+  const [row] = await storedPosts(order);
+  assert.equal(row.text, expected);
+  assert.equal(row.baseText, base);
+  assert.equal(row.header, SHIPPED_HEADER);
+});
+
+test("a two-post order edits only the posts whose text changed", async () => {
+  const order = await itemOrder();
+  const bases = splitPosts(order.items);
+  const [first, second] = await postTexts(order, bases);
+  await removeLines(order, REASON.supplierOut, [{ position: 3, quantity: null }]);
+
+  assert.equal(await refreshOrderHeader(strapi, order.id), "updated");
+  const expected = await patchedTexts(order, bases, HEAD);
+  assert.equal(expected[0], bases[0]);
+  assert.notEqual(expected[1], bases[1]);
+  assert.deepEqual(
+    edits().map((call) => call.params),
+    [editOf(second, expected[1])]
+  );
+  let rows = await storedPosts(order);
+  assert.deepEqual(
+    rows.map((row) => [row.part, row.text, row.baseText]),
+    [
+      [1, bases[0], null],
+      [2, expected[1], bases[1]],
+    ]
+  );
+
+  client.calls.length = 0;
+  await stampStatus(order, SHIPPED);
+  assert.equal(await refreshOrderHeader(strapi, order.id), "updated");
+  const withHeader = replaceHeader(bases[0], SHIPPED_HEADER);
+  assert.deepEqual(
+    edits().map((call) => call.params),
+    [editOf(first, withHeader)]
+  );
+  rows = await storedPosts(order);
+  assert.deepEqual(
+    rows.map((row) => [row.part, row.text, row.header]),
+    [
+      [1, withHeader, SHIPPED_HEADER],
+      [2, expected[1], null],
+    ]
+  );
+});
+
+test("posts are edited in part order and a Telegram failure stops the refresh", async () => {
+  const order = await itemOrder();
+  const bases = splitPosts(order.items);
+  const [first, second] = await postTexts(order, bases);
+  await removeLines(order, REASON.clientRefused, [{ position: 1, quantity: null }]);
+
+  const refused = new Error("Telegram answered HTTP 400: Bad Request: message to edit not found");
+  client.failWith(refused);
+  await assert.rejects(refreshOrderHeader(strapi, order.id), (error) => error === refused);
+  assert.deepEqual(
+    edits().map((call) => call.params.message_id),
+    [first]
+  );
+  assert.deepEqual(
+    (await storedPosts(order)).map((row) => [row.text, row.baseText]),
+    [
+      [bases[0], null],
+      [bases[1], null],
+    ]
+  );
+
+  client.failWith(null);
+  client.calls.length = 0;
+  assert.equal(await refreshOrderHeader(strapi, order.id), "updated");
+  const expected = await patchedTexts(order, bases, HEAD);
+  assert.deepEqual(
+    edits().map((call) => call.params),
+    [editOf(first, expected[0]), editOf(second, expected[1])]
+  );
+});
+
+test("a body edit answered with message is not modified is stored", async () => {
+  const order = await itemOrder();
+  const base = singlePost(order.items);
+  await postTexts(order, [base]);
+  await removeLines(order, REASON.clientRefused, [{ position: 2, quantity: 1 }]);
+  client.failWith(new Error("Telegram answered HTTP 400: Bad Request: message is not modified"));
+  assert.equal(await refreshOrderHeader(strapi, order.id), "updated");
+  const [expected] = await patchedTexts(order, [base], HEAD);
+  const [row] = await storedPosts(order);
+  assert.equal(row.text, expected);
+  assert.equal(row.baseText, base);
+});
+
+test("an over-long target keeps the bodies, refreshes the header and fails", async () => {
+  const order = await itemOrder();
+  const padding = "    📝 <b>Коментар:</b> ";
+  const unpadded = singlePost(order.items, [padding]);
+  const room = 4090 - replaceHeader(unpadded, SHIPPED_HEADER).length;
+  const base = singlePost(order.items, [padding + "x".repeat(room)]);
+  const headerOnly = replaceHeader(base, SHIPPED_HEADER);
+  assert.equal(headerOnly.length, 4090);
+  const [messageId] = await postTexts(order, [base]);
+  await removeLines(order, REASON.clientRefused, [{ position: 2, quantity: 1 }]);
+  await stampStatus(order, SHIPPED);
+  const [patched] = await patchedTexts(order, [base], SHIPPED_HEADER);
+  assert.ok(patched.length > 4096, String(patched.length));
+
+  await assert.rejects(
+    refreshOrderHeader(strapi, order.id),
+    (error) => error instanceof PostBodyError && /too long/i.test(error.message)
+  );
+  assert.deepEqual(
+    edits().map((call) => call.params),
+    [editOf(messageId, headerOnly)]
+  );
+  const [row] = await storedPosts(order);
+  assert.equal(row.text, headerOnly);
+  assert.equal(row.header, SHIPPED_HEADER);
+  assert.equal(row.baseText, null);
+});
+
+test("texts that do not line up keep the bodies, refresh the header and fail", async () => {
+  const order = await itemOrder();
+  const base = singlePost(order.items.map((item) => ({ ...item, quantity: item.quantity + 4 })));
+  const [messageId] = await postTexts(order, [base]);
+  await removeLines(order, REASON.clientRefused, [{ position: 2, quantity: 1 }]);
+  await stampStatus(order, SHIPPED);
+
+  await assert.rejects(
+    refreshOrderHeader(strapi, order.id),
+    (error) => error instanceof PostBodyError && /line up/i.test(error.message)
+  );
+  const headerOnly = replaceHeader(base, SHIPPED_HEADER);
+  assert.deepEqual(
+    edits().map((call) => call.params),
+    [editOf(messageId, headerOnly)]
+  );
+  const [row] = await storedPosts(order);
+  assert.equal(row.text, headerOnly);
+  assert.equal(row.baseText, null);
+});
+
+test("an unchanged two-post order edits only the header of the first post", async () => {
+  const order = await itemOrder();
+  const bases = splitPosts(order.items);
+  const [first] = await postTexts(order, bases);
+  await stampStatus(order, SHIPPED);
+  assert.equal(await refreshOrderHeader(strapi, order.id), "updated");
+  assert.deepEqual(
+    edits().map((call) => call.params),
+    [editOf(first, replaceHeader(bases[0], SHIPPED_HEADER))]
+  );
+  assert.deepEqual(
+    (await storedPosts(order)).map((row) => [row.text, row.baseText, row.header]),
+    [
+      [replaceHeader(bases[0], SHIPPED_HEADER), null, SHIPPED_HEADER],
+      [bases[1], null, null],
+    ]
+  );
+  client.calls.length = 0;
+  assert.equal(await refreshOrderHeader(strapi, order.id), "unchanged");
+  assert.deepEqual(client.calls, []);
 });

@@ -1,6 +1,6 @@
 "use strict";
 
-const { EMOJI_BY_STATUS, STATUS_BY_EMOJI } = require("./texts");
+const { EMOJI_BY_STATUS, REASON_HEADER, STATUS, STATUS_BY_EMOJI } = require("./texts");
 
 const HEADER_MAX = 120;
 const SEPARATOR = " · ";
@@ -39,8 +39,14 @@ function escapeWithin(text, limit) {
   return result;
 }
 
-function formatHeader({ status, by = null, at = null }) {
-  const head = `${EMOJI_BY_STATUS[status]} ${status}`;
+function reasonLabel(status, reason) {
+  if (status !== STATUS.cancelled || !Object.hasOwn(REASON_HEADER, reason ?? "")) return null;
+  return REASON_HEADER[reason];
+}
+
+function formatHeader({ status, by = null, at = null, reason = null }) {
+  const label = reasonLabel(status, reason);
+  const head = `${EMOJI_BY_STATUS[status]} ${status}${label ? SEPARATOR + label : ""}`;
   if (!by && !at) return head;
   const time = at ? `${SEPARATOR}${formatTime(at)}` : "";
   if (!by) return head + time;

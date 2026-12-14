@@ -636,7 +636,17 @@ for (const locale of LOCALES) {
       "@/componets/pages/ProductsPage": { ProductsPage },
       "next-intl/server": translations,
       "@/lib/server": {
-        cachedQuery: async (request) => strapi({ total: 5 })(request),
+        cachedQuery: async (request) =>
+          operationOf(request) === "GetCategoryMinPrice"
+            ? {
+                data: {
+                  cheapest: { data: [{ attributes: { price: 450 } }] },
+                  discounted: { data: [] },
+                  priciest: { data: [{ attributes: { price: 13000 } }] },
+                  priciestDiscounted: { data: [] }
+                }
+              }
+            : strapi({ total: 5 })(request),
         getCachedQuery: async () => ({
           data: { brands: { data: [] } },
           loading: false
@@ -646,7 +656,20 @@ for (const locale of LOCALES) {
     const tree = await page.default(request(locale));
     const { sections, ...textProps } = find(tree, SectionText).props;
     assert.deepEqual(textProps, { locale });
-    assert.deepEqual(sections, Hookah.Main.sections);
+    const filled = (text) =>
+      text.replaceAll("{min}", "450").replaceAll("{max}", "13000");
+    assert.deepEqual(
+      sections,
+      Hookah.Main.sections.map((section) => ({
+        ...section,
+        paragraphs: section.paragraphs.map(filled)
+      }))
+    );
+    assert.ok(
+      sections
+        .flatMap(({ paragraphs }) => paragraphs)
+        .some((text) => text.includes("450") && text.includes("13000"))
+    );
     const [paragraph] = sections.at(-1).paragraphs;
     const cityLinks = [...paragraph.matchAll(/\]\(([^)]+)\)/g)]
       .map(([, href]) => href)

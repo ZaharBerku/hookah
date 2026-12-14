@@ -153,7 +153,10 @@ const renderCategory = (locale, { list = null, cached = false } = {}) =>
   loadPage(listingPath("hookah/page.tsx", cached), locale, {
     ...withList(list),
     ...cachedStubs,
-    "@/lib/categoryPrice": { categoryMetadataText: async () => ({}) },
+    "@/lib/categoryPrice": {
+      categoryMetadataText: async () => ({}),
+      getCategoryPriceRange: async () => null
+    },
     "@/lib/server": {
       getCachedQuery: async () => ({
         loading: false,

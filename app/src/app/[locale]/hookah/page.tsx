@@ -10,7 +10,10 @@ import { ProductsPage } from "@/componets/pages/ProductsPage";
 import { GET_ALL_BRANDS_QUERY } from "@/query/brand";
 import { getTranslations } from "next-intl/server";
 
-import { categoryMetadataText } from "@/lib/categoryPrice";
+import {
+  categoryMetadataText,
+  getCategoryPriceRange
+} from "@/lib/categoryPrice";
 import {
   isLaterListPage,
   listPageHeading,
@@ -22,6 +25,7 @@ import {
   getInitialProductList
 } from "@/lib/productList";
 import { getCachedQuery } from "@/lib/server";
+import { fillSectionPrices } from "@/utils/catalog/textPrices";
 import { faqPlainText } from "@/utils/faqText";
 import { getLocale } from "@/utils/helpers";
 import { buildAlternates } from "@/utils/seo/alternates";
@@ -47,7 +51,9 @@ export default async function Hookah({
   const locale = getLocale(params);
   const tFAQ = await getTranslations({ locale, namespace: "Hookah.Main" });
 
-  const [{ data, loading }, initialList] = await Promise.all([
+  const laterPage = isLaterListPage(searchParams);
+
+  const [{ data, loading }, initialList, priceRange] = await Promise.all([
     getCachedQuery({
       params,
       query: GET_ALL_BRANDS_QUERY,
@@ -59,7 +65,8 @@ export default async function Hookah({
       locale: params.locale,
       searchParams,
       category: Category.HOOKAH
-    })
+    }),
+    laterPage ? null : getCategoryPriceRange(Category.HOOKAH)
   ]);
 
   const mainEntity = tFAQ
@@ -78,8 +85,6 @@ export default async function Hookah({
     mainEntity
   };
 
-  const laterPage = isLaterListPage(searchParams);
-
   return (
     <>
       <Head structuredData={laterPage ? undefined : faqSchema} />
@@ -97,7 +102,10 @@ export default async function Hookah({
       <SectionArticles locale={locale} category={Category.HOOKAH} />
       {laterPage ? null : (
         <SectionText
-          sections={tFAQ.raw("sections") as TextSection[]}
+          sections={fillSectionPrices(
+            tFAQ.raw("sections") as TextSection[],
+            priceRange
+          )}
           locale={locale}
         />
       )}

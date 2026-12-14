@@ -20,7 +20,10 @@
     },
     "channelMessageId": {
       "type": "biginteger",
-      "unique": true
+      "unique": true,
+      "column": {
+        "unique": true
+      }
     },
     "threadMessageId": {
       "type": "biginteger"

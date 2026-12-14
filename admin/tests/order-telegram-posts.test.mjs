@@ -1,0 +1,185 @@
+import assert from "node:assert/strict";
+import { createRequire } from "node:module";
+import { after, before, test } from "node:test";
+import { ORDER_UID, createOrderFixtures } from "./order-fixtures.mjs";
+import { startStrapi } from "./support/strapi.mjs";
+
+const require = createRequire(import.meta.url);
+const { ORDER_POST_UID } = require("../src/order-telegram/content-types.js");
+const {
+  findPostByThread,
+  firstPostOf,
+  recordThread,
+  registerOrderPosts,
+} = require("../src/order-telegram/posts.js");
+
+let app;
+let strapi;
+let f;
+let nextMessageId = 1000;
+
+before(async () => {
+  app = await startStrapi({ name: "order_telegram_posts" });
+  strapi = app.strapi;
+  f = createOrderFixtures(strapi);
+});
+after(() => app?.stop());
+
+const messageId = () => (nextMessageId += 1);
+
+const newOrder = async () => {
+  const coal = await f.catalog.coal();
+  return f.createOrder([{ compositeId: coal.compositeId, quantity: 1 }]);
+};
+
+const postRows = (channelMessageId) =>
+  strapi.db.query(ORDER_POST_UID).findMany({
+    where: { channelMessageId },
+    populate: { order: true },
+  });
+
+const HEADER = "🔄 В обробці";
+const textOf = (suffix = "") => `${HEADER}\nКлієнт${suffix}`;
+
+test("registers posts then the thread", async () => {
+  const order = await newOrder();
+  const channelMessageId = messageId();
+  const written = await registerOrderPosts(strapi, order.id, [
+    { messageId: channelMessageId, text: textOf() },
+  ]);
+  assert.equal(written, 1);
+  await recordThread(strapi, { channelMessageId, threadMessageId: 77 });
+
+  const rows = await postRows(channelMessageId);
+  assert.equal(rows.length, 1);
+  assert.equal(rows[0].order.id, order.id);
+  assert.equal(rows[0].part, 1);
+  assert.equal(rows[0].text, textOf());
+  assert.equal(rows[0].header, HEADER);
+  assert.equal(Number(rows[0].threadMessageId), 77);
+  assert.deepEqual(await findPostByThread(strapi, 77), {
+    id: rows[0].id,
+    orderId: order.id,
+    part: 1,
+  });
+});
+
+test("records the thread then the posts", async () => {
+  const order = await newOrder();
+  const channelMessageId = messageId();
+  await recordThread(strapi, { channelMessageId, threadMessageId: 78 });
+  assert.equal(
+    await registerOrderPosts(strapi, order.id, [
+      { messageId: channelMessageId, text: textOf() },
+    ]),
+    1
+  );
+
+  const rows = await postRows(channelMessageId);
+  assert.equal(rows.length, 1);
+  assert.equal(rows[0].order.id, order.id);
+  assert.equal(Number(rows[0].threadMessageId), 78);
+  assert.equal(rows[0].part, 1);
+  assert.deepEqual(await findPostByThread(strapi, 78), {
+    id: rows[0].id,
+    orderId: order.id,
+    part: 1,
+  });
+});
+
+test("two concurrent upserts of one post leave one row", async () => {
+  for (let attempt = 0; attempt < 5; attempt += 1) {
+    const order = await newOrder();
+    const channelMessageId = messageId();
+    const threadMessageId = 2000 + attempt;
+    await Promise.all([
+      registerOrderPosts(strapi, order.id, [
+        { messageId: channelMessageId, text: textOf() },
+      ]),
+      recordThread(strapi, { channelMessageId, threadMessageId }),
+    ]);
+
+    const rows = await postRows(channelMessageId);
+    assert.equal(rows.length, 1);
+    assert.equal(rows[0].order.id, order.id);
+    assert.equal(Number(rows[0].threadMessageId), threadMessageId);
+    const linked = await strapi.db.connection(
+      strapi.db.metadata.get(ORDER_POST_UID).attributes.order.joinTable.name
+    );
+    assert.equal(
+      linked.filter((link) => link.order_post_id === rows[0].id).length,
+      1
+    );
+  }
+});
+
+test("a thread of an unknown post has no order", async () => {
+  const channelMessageId = messageId();
+  await recordThread(strapi, { channelMessageId, threadMessageId: 79 });
+  const found = await findPostByThread(strapi, 79);
+  assert.equal(found.orderId, null);
+  assert.equal(found.part, null);
+  assert.equal(await findPostByThread(strapi, 987654), null);
+});
+
+test("a multi-part order stores parts in order", async () => {
+  const order = await newOrder();
+  const first = messageId();
+  const second = messageId();
+  assert.equal(
+    await registerOrderPosts(strapi, order.id, [
+      { messageId: first, text: textOf(" 1") },
+      { messageId: second, text: "continued" },
+    ]),
+    2
+  );
+  await recordThread(strapi, { channelMessageId: first, threadMessageId: 80 });
+  await recordThread(strapi, { channelMessageId: second, threadMessageId: 81 });
+
+  const one = await findPostByThread(strapi, 80);
+  const two = await findPostByThread(strapi, 81);
+  assert.deepEqual([one.orderId, one.part], [order.id, 1]);
+  assert.deepEqual([two.orderId, two.part], [order.id, 2]);
+  assert.deepEqual(await firstPostOf(strapi, order.id), {
+    id: one.id,
+    channelMessageId: first,
+    text: textOf(" 1"),
+    header: HEADER,
+  });
+  assert.equal(await firstPostOf(strapi, 999999), null);
+});
+
+test("registering the same posts again rewrites them in place", async () => {
+  const order = await newOrder();
+  const channelMessageId = messageId();
+  const posts = [{ messageId: channelMessageId, text: textOf() }];
+  await registerOrderPosts(strapi, order.id, posts);
+  await recordThread(strapi, { channelMessageId, threadMessageId: 82 });
+  await registerOrderPosts(strapi, order.id, posts);
+
+  const rows = await postRows(channelMessageId);
+  assert.equal(rows.length, 1);
+  assert.equal(Number(rows[0].threadMessageId), 82);
+});
+
+test("postedAt is set once", async () => {
+  const order = await newOrder();
+  assert.equal(await registerOrderPosts(strapi, order.id, []), 0);
+  const read = () =>
+    strapi.db.query(ORDER_UID).findOne({ where: { id: order.id } });
+  assert.equal((await read()).postedAt, null);
+
+  await registerOrderPosts(strapi, order.id, [
+    { messageId: messageId(), text: textOf() },
+  ]);
+  const postedAt = (await read()).postedAt;
+  assert.notEqual(postedAt, null);
+
+  await registerOrderPosts(strapi, order.id, [
+    { messageId: messageId(), text: textOf() },
+  ]);
+  assert.equal(
+    new Date((await read()).postedAt).getTime(),
+    new Date(postedAt).getTime()
+  );
+});

@@ -713,6 +713,78 @@ describe("notification routes by numeric order id", () => {
     );
   });
 
+  test("mark-notified stores the posts of the order", async () => {
+    const coal = await f.catalog.coal();
+    const order = await f.createOrder([
+      { compositeId: coal.compositeId, quantity: 1 },
+    ]);
+    const path = `/api/orders/${order.id}/mark-notified`;
+    const posts = [{ messageId: 4101, text: "🔄 В обробці\nКлієнт" }];
+    const first = await request(path, {
+      token: storefrontToken,
+      body: { posts },
+    });
+    assert.equal(first.status, 200, first.text);
+    assert.deepEqual(first.body, {
+      data: { id: order.id, marked: true, posts: 1 },
+    });
+    const stored = await strapi.db
+      .query("api::order-post.order-post")
+      .findMany({ where: { channelMessageId: 4101 }, populate: { order: true } });
+    assert.equal(stored.length, 1);
+    assert.equal(stored[0].order.id, order.id);
+    assert.equal(stored[0].header, "🔄 В обробці");
+
+    const second = await request(path, {
+      token: storefrontToken,
+      body: { posts },
+    });
+    assert.deepEqual(second.body, {
+      data: { id: order.id, marked: false, posts: 1 },
+    });
+  });
+
+  test("mark-notified refuses malformed posts and marks nothing", async () => {
+    const coal = await f.catalog.coal();
+    const order = await f.createOrder([
+      { compositeId: coal.compositeId, quantity: 1 },
+    ]);
+    const path = `/api/orders/${order.id}/mark-notified`;
+    const valid = { messageId: 4201, text: "text" };
+    const bad = [
+      Array.from({ length: 11 }, (_, i) => ({ messageId: 4300 + i, text: "t" })),
+      [{ messageId: -5, text: "t" }],
+      [{ messageId: 0, text: "t" }],
+      [{ messageId: 1.5, text: "t" }],
+      [{ messageId: "7", text: "t" }],
+      [{ messageId: 4202, text: "" }],
+      [{ messageId: 4203, text: "x".repeat(4097) }],
+      [{ messageId: 4204, text: 5 }],
+      [valid, null],
+      "nope",
+    ];
+    for (const posts of bad) {
+      const response = await request(path, {
+        token: storefrontToken,
+        body: { posts },
+      });
+      assert.equal(response.status, 400, JSON.stringify(posts).slice(0, 80));
+    }
+    assert.equal((await f.orderRow(order)).notified_at, null);
+    assert.equal(
+      await strapi.db
+        .query("api::order-post.order-post")
+        .count({ where: { channelMessageId: { $in: [4201, 4202, 4203, 4204] } } }),
+      0
+    );
+
+    const unknown = await request("/api/orders/999999/mark-notified", {
+      token: storefrontToken,
+      body: { posts: [valid] },
+    });
+    assert.equal(unknown.status, 404);
+  });
+
   test("a token without the notification permissions is refused", async () => {
     const coal = await f.catalog.coal();
     const order = await f.createOrder([

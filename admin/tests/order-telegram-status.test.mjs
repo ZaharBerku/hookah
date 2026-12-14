@@ -3,22 +3,7 @@ import { createRequire } from "node:module";
 import { test } from "node:test";
 
 const require = createRequire(import.meta.url);
-const { HEADER_MAX, formatHeader, parseStatusComment, replaceHeader } = require("../src/order-telegram/status.js");
-
-test("parseStatusComment maps a leading status emoji to a status", () => {
-  assert.equal(parseStatusComment("✅ ТТН 123"), "Виконано");
-  assert.equal(parseStatusComment("  📦️ відправив"), "Відправлено");
-  assert.equal(parseStatusComment("❌"), "Скасовано");
-  assert.equal(parseStatusComment("🔄 повернули"), "В обробці");
-});
-
-test("parseStatusComment ignores other comments", () => {
-  assert.equal(parseStatusComment("клієнт сказав ✅"), null);
-  assert.equal(parseStatusComment("👍 ок"), null);
-  assert.equal(parseStatusComment(null), null);
-  assert.equal(parseStatusComment(undefined), null);
-  assert.equal(parseStatusComment(""), null);
-});
+const { HEADER_MAX, formatHeader, replaceHeader } = require("../src/order-telegram/status.js");
 
 test("formatHeader renders the status, author and Kyiv time", () => {
   assert.equal(formatHeader({ status: "В обробці" }), "🔄 В обробці");

@@ -58,6 +58,7 @@ test("parseComment stops at a zero position and rejects a zero quantity", () => 
 
 test("parseComment ignores other comments", () => {
   assert.equal(parseComment("привіт ➖ 1"), null);
+  assert.equal(parseComment("клієнт сказав ✅"), null);
   assert.equal(parseComment("👍 ок"), null);
   assert.equal(parseComment(""), null);
   assert.equal(parseComment(null), null);

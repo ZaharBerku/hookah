@@ -129,20 +129,6 @@ const findPostByThread = async (strapi, threadMessageId) => {
   };
 };
 
-const firstPostOf = async (strapi, orderId) => {
-  const post = await strapi.db.query(ORDER_POST_UID).findOne({
-    where: { order: { id: orderId } },
-    orderBy: [{ part: "asc" }, { channelMessageId: "asc" }],
-  });
-  if (!post) return null;
-  return {
-    id: post.id,
-    channelMessageId: Number(post.channelMessageId),
-    text: post.text,
-    header: post.header,
-  };
-};
-
 const postsOf = async (strapi, orderId) => {
   const rows = await strapi.db.query(ORDER_POST_UID).findMany({
     where: { order: { id: orderId }, part: { $notNull: true } },
@@ -164,7 +150,6 @@ const postsOf = async (strapi, orderId) => {
 
 module.exports = {
   findPostByThread,
-  firstPostOf,
   postsOf,
   recordThread,
   registerOrderPosts,

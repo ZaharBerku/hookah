@@ -64,3 +64,28 @@ test("parseComment ignores other comments", () => {
   assert.equal(parseComment(undefined), null);
   assert.equal(parseComment(42), null);
 });
+
+test("parseComment accepts a number sign before a position", () => {
+  assert.deepEqual(parseComment("🚫 №2"), remove("supplier_out", [line(2)]));
+  assert.deepEqual(parseComment("🚫 #2 №5х1"), remove("supplier_out", [line(2), line(5, 1)]));
+  assert.deepEqual(parseComment("🚫 3 Х2"), remove("supplier_out", [line(3, 2)]));
+});
+
+test("parseComment drops a position with an invalid quantity", () => {
+  assert.deepEqual(parseComment("🚫 2 x 100"), remove("supplier_out", []));
+  assert.deepEqual(parseComment("🚫 1 2 x 100"), remove("supplier_out", [line(1)]));
+});
+
+test("parseComment does not cancel the order when a 🚫 command has digits but no position", () => {
+  assert.deepEqual(parseComment("🚫 3 х0"), remove("supplier_out", []));
+  assert.deepEqual(parseComment("🚫 3 х 0"), remove("supplier_out", []));
+  assert.deepEqual(parseComment("🚫 0"), remove("supplier_out", []));
+  assert.deepEqual(parseComment("🚫 поз 2"), remove("supplier_out", []));
+  assert.deepEqual(parseComment("🚫 п.2"), remove("supplier_out", []));
+  assert.deepEqual(parseComment("🚫 нема до 20 грудня"), remove("supplier_out", []));
+});
+
+test("parseComment reads digits glued to text as a position", () => {
+  assert.deepEqual(parseComment("🚫 2шт"), remove("supplier_out", [line(2)]));
+  assert.deepEqual(parseComment("🚫 10-12"), remove("supplier_out", [line(10)]));
+});

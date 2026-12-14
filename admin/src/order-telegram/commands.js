@@ -5,10 +5,10 @@ const { REASON, STATUS, STATUS_BY_EMOJI } = require("./texts");
 const REMOVE_CLIENT = "➖";
 const RESTORE = "➕";
 const REMOVE_SUPPLIER = "🚫";
-const VARIATION_SELECTOR = "️";
+const VARIATION_SELECTOR = "\uFE0F";
 
-const POSITION = /^[\s,]*(\d{1,2})(?!\d)/;
-const QUANTITY = /^\s*[xXхХ×*]\s*(\d{1,2})(?!\d)/;
+const POSITION = /^[\s,]*[№#]?(\d{1,2})(?!\d)/;
+const QUANTITY = /^\s*[xXхХ×*]\s*(\d+)/;
 
 function parseLines(rest) {
   const lines = [];
@@ -24,7 +24,7 @@ function parseLines(rest) {
     if (quantityMatch) {
       remaining = remaining.slice(quantityMatch[0].length);
       quantity = Number(quantityMatch[1]);
-      if (quantity === 0) break;
+      if (quantity === 0 || quantity > 99) break;
     }
     lines.push({ position, quantity });
   }
@@ -35,7 +35,7 @@ function parseComment(text) {
   if (typeof text !== "string") return null;
   const trimmed = text.trimStart();
   const emoji = [REMOVE_CLIENT, RESTORE, REMOVE_SUPPLIER, ...Object.keys(STATUS_BY_EMOJI)].find((candidate) =>
-    trimmed.startsWith(candidate),
+    trimmed.startsWith(candidate)
   );
   if (!emoji) return null;
   let rest = trimmed.slice(emoji.length);
@@ -48,7 +48,7 @@ function parseComment(text) {
   }
 
   const lines = parseLines(rest);
-  if (emoji === REMOVE_SUPPLIER && lines.length === 0) {
+  if (emoji === REMOVE_SUPPLIER && !/[0-9]/.test(rest)) {
     return { type: "status", status: STATUS.cancelled, cancelReason: REASON.supplierOut };
   }
   if (emoji === RESTORE) return { type: "items", kind: "restore", reason: null, lines };

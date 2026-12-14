@@ -14,7 +14,9 @@ const EMOJI_BY_STATUS = {
   [STATUS.cancelled]: "❌",
 };
 
-const STATUS_BY_EMOJI = Object.fromEntries(Object.entries(EMOJI_BY_STATUS).map(([status, emoji]) => [emoji, status]));
+const STATUS_BY_EMOJI = Object.fromEntries(
+  Object.entries(EMOJI_BY_STATUS).map(([status, emoji]) => [emoji, status])
+);
 
 const REASON = { clientRefused: "client_refused", supplierOut: "supplier_out" };
 

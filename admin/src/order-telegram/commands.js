@@ -23,8 +23,9 @@ function parseLines(rest) {
     const quantityMatch = QUANTITY.exec(remaining);
     if (quantityMatch) {
       remaining = remaining.slice(quantityMatch[0].length);
+      if (quantityMatch[1].length > 2) break;
       quantity = Number(quantityMatch[1]);
-      if (quantity === 0 || quantity > 99) break;
+      if (quantity === 0) break;
     }
     lines.push({ position, quantity });
   }

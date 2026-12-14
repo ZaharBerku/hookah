@@ -73,6 +73,7 @@ test("parseComment accepts a number sign before a position", () => {
 
 test("parseComment drops a position with an invalid quantity", () => {
   assert.deepEqual(parseComment("🚫 2 x 100"), remove("supplier_out", []));
+  assert.deepEqual(parseComment("🚫 2 x 007"), remove("supplier_out", []));
   assert.deepEqual(parseComment("🚫 1 2 x 100"), remove("supplier_out", [line(1)]));
 });
 

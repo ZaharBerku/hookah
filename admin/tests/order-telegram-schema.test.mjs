@@ -87,10 +87,11 @@ test("an order comment links to its order and holds one discussion message", () 
   assert.equal(commentSchema.config.settings.defaultSortBy, "sentAt");
 });
 
-test("both collections ship the core controller, router and service", () => {
+test("both collections ship a core controller and service and no REST routes", () => {
   for (const name of ["order-post", "order-comment"]) {
-    for (const dir of ["controllers", "routes", "services"]) {
+    for (const dir of ["controllers", "services"]) {
       assert.ok(existsSync(join(APP_DIR, "src/api", name, dir, `${name}.js`)), `${name} ${dir}`);
     }
+    assert.equal(existsSync(join(APP_DIR, "src/api", name, "routes")), false, `${name} must not expose REST routes`);
   }
 });

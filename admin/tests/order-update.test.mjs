@@ -114,6 +114,7 @@ test("shipping an order keeps its stock reserved", async () => {
   assert.equal(await f.isReserved(order), true);
   await f.updateOrder(order, { orderStatus: DONE });
   assert.deepEqual(await f.stock(bamboo), [3, 3, 3, 3]);
+  assert.equal(await f.isReserved(order), true);
 });
 
 test("a status change and the other edited fields are saved together", async () => {

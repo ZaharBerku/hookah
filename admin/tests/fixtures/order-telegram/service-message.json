@@ -1,0 +1,11 @@
+{
+  "update_id": 100011,
+  "message": {
+    "message_id": 18,
+    "from": { "id": 501, "is_bot": false, "first_name": "Олег" },
+    "chat": { "id": -1001000000002, "type": "supergroup" },
+    "date": 1797255480,
+    "message_thread_id": 10,
+    "pinned_message": { "message_id": 11, "chat": { "id": -1001000000002, "type": "supergroup" }, "date": 1797255000 }
+  }
+}

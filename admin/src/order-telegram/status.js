@@ -53,4 +53,4 @@ function replaceHeader(text, header) {
   return newline === -1 ? header : header + text.slice(newline);
 }
 
-module.exports = { HEADER_MAX, parseStatusComment, formatHeader, replaceHeader };
+module.exports = { HEADER_MAX, parseStatusComment, formatHeader, formatTime, replaceHeader };

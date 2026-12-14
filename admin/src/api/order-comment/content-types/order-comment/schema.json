@@ -31,7 +31,10 @@
     },
     "messageId": {
       "type": "biginteger",
-      "unique": true
+      "unique": true,
+      "column": {
+        "unique": true
+      }
     },
     "authorId": {
       "type": "biginteger"

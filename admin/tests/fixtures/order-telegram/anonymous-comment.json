@@ -1,0 +1,12 @@
+{
+  "update_id": 100007,
+  "message": {
+    "message_id": 15,
+    "from": { "id": 1087968824, "is_bot": true, "first_name": "Group", "username": "GroupAnonymousBot" },
+    "sender_chat": { "id": -1001000000002, "type": "supergroup" },
+    "chat": { "id": -1001000000002, "type": "supergroup" },
+    "date": 1797255240,
+    "message_thread_id": 10,
+    "text": "📦 відправили"
+  }
+}

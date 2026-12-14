@@ -93,6 +93,7 @@ const storedOrder = (overrides = {}) => ({
       data: {
         id: "7",
         attributes: {
+          documentId: "doc7",
           name: "Ivan",
           lastName: "Petrenko",
           phoneNumber: "+380 67 123 45 67",
@@ -1352,7 +1353,7 @@ test("a notify that throws leaves the order unmarked", async (t) => {
   assert.deepEqual(markedPosts, []);
 });
 
-test("the posts carry a link to the Strapi redirect for the order", async () => {
+test("the posts link to the admin page by document id", async () => {
   const original = process.env.STRAPI_URL;
   try {
     for (const url of ["https://cms.example.com", "https://cms.example.com/"]) {
@@ -1361,14 +1362,31 @@ test("the posts carry a link to the Strapi redirect for the order", async () => 
       await placeOrder(request(), deps());
       assert.match(
         messages[0],
-        /<a href="https:\/\/cms\.example\.com\/api\/order-telegram\/orders\/7">Відкрити в адмінці<\/a>/
+        /<a href="https:\/\/cms\.example\.com\/admin\/content-manager\/collection-types\/api::order\.order\/doc7">Відкрити в адмінці<\/a>/
       );
+      assert.doesNotMatch(messages[0], /cms\.example\.com\/\//);
+      assert.match(messages[0], /№ 7/);
     }
     delete process.env.STRAPI_URL;
     messages = [];
     await placeOrder(request(), deps());
     assert.doesNotMatch(messages[0], /Відкрити в адмінці|<a /);
     assert.doesNotMatch(messages[0], /127\.0\.0\.1/);
+  } finally {
+    if (original === undefined) delete process.env.STRAPI_URL;
+    else process.env.STRAPI_URL = original;
+  }
+});
+
+test("a stored order without a document id gets no admin link", async () => {
+  const original = process.env.STRAPI_URL;
+  process.env.STRAPI_URL = "https://cms.example.com";
+  try {
+    lookupReturns(existingOrder({ documentId: undefined }));
+    await placeOrder(request(), deps());
+    assert.equal(messages.length, 1);
+    assert.doesNotMatch(messages[0], /Відкрити в адмінці|<a /);
+    assert.match(messages[0], /№ 7/);
   } finally {
     if (original === undefined) delete process.env.STRAPI_URL;
     else process.env.STRAPI_URL = original;

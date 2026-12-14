@@ -212,10 +212,10 @@ export type SweepSummary = {
   failed: number;
 };
 
-const adminOrderUrl = (orderId: unknown) => {
+const adminOrderUrl = (documentId: unknown) => {
   const base = process.env.STRAPI_URL?.replace(/\/+$/, "");
-  return base
-    ? `${base}/api/order-telegram/orders/${encodeURIComponent(String(orderId))}`
+  return base && typeof documentId === "string" && documentId
+    ? `${base}/admin/content-manager/collection-types/api::order.order/${encodeURIComponent(documentId)}`
     : undefined;
 };
 
@@ -238,7 +238,7 @@ export const buildStoredOrderMessages = (
     items: parseStoredItems(stored.order),
     promocode: stored.promocode,
     promocodeDiscount: stored.promocodeDiscount,
-    adminUrl: adminOrderUrl(orderId),
+    adminUrl: adminOrderUrl(stored.documentId),
     createdAt
   });
 

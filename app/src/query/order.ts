@@ -6,6 +6,7 @@ export const CREATE_ORDER_MUTATION = gql`
       data {
         id
         attributes {
+          documentId
           name
           lastName
           phoneNumber
@@ -56,6 +57,7 @@ export const GET_ORDER_BY_KEY_QUERY = gql`
       data {
         id
         attributes {
+          documentId
           name
           lastName
           phoneNumber
@@ -94,6 +96,7 @@ export const GET_UNNOTIFIED_ORDERS_QUERY = gql`
       data {
         id
         attributes {
+          documentId
           name
           lastName
           phoneNumber
@@ -123,6 +126,7 @@ export const GET_ORDER_BY_DOCUMENT_ID_QUERY = gql`
       data {
         id
         attributes {
+          documentId
           name
           lastName
           phoneNumber

@@ -51,6 +51,7 @@ const docId = (id) => `doc${id}`;
 const order = (id, overrides = {}) => ({
   id: String(id),
   attributes: {
+    documentId: docId(id),
     name: "Ivan",
     lastName: "Petrenko",
     phoneNumber: "+380 67 123 45 67",
@@ -194,24 +195,44 @@ test("an open order is sent with its date and admin link, then registered", asyn
   assert.match(text, /📅 Замовлення від 10\.12\.2026/);
   assert.match(
     text,
-    /href="https:\/\/cms\.example\.com\/api\/order-telegram\/orders\/5"/
+    /href="https:\/\/cms\.example\.com\/admin\/content-manager\/collection-types\/api::order\.order\/doc5"/
   );
+  assert.doesNotMatch(text, /cms\.example\.com\/\//);
   assert.equal(markCalls.length, 1);
   assert.equal(markCalls[0].orderId, "5");
   assert.deepEqual(markCalls[0].posts, [{ messageId: 710, text }]);
 });
 
-test("the numeric id from the lookup, not the document id, reaches the mark call and the admin link", async () => {
-  orders.set("abc123def", { ...order(42), id: "42" });
+test("the numeric id reaches the mark call and the document id the admin link", async () => {
+  orders.set("abc123def", {
+    ...order(42),
+    id: "42",
+    attributes: { ...order(42).attributes, documentId: "abc123def" }
+  });
   const response = await authorized({ ids: ["abc123def"] });
   assert.deepEqual(await response.json(), {
     results: [{ id: "abc123def", orderId: "42", outcome: "sent" }]
   });
   const [text] = telegramBatches[0];
   assert.match(text, /№ 42/);
-  assert.match(text, /\/api\/order-telegram\/orders\/42"/);
-  assert.doesNotMatch(text, /abc123def/);
+  assert.match(text, /\/collection-types\/api::order\.order\/abc123def"/);
+  assert.doesNotMatch(text, /order-telegram/);
   assert.equal(markCalls[0].orderId, "42");
+});
+
+test("without STRAPI_URL or a document id the post has no admin link", async () => {
+  orders.set(docId(6), order(6));
+  orders.set(docId(7), order(7, { documentId: undefined }));
+  delete process.env.STRAPI_URL;
+  await authorized({ ids: [docId(6)] });
+  process.env.STRAPI_URL = "https://cms.example.com";
+  await authorized({ ids: [docId(7)] });
+  assert.equal(telegramBatches.length, 2);
+  for (const [text] of telegramBatches) {
+    assert.doesNotMatch(text, /Відкрити в адмінці|<a /);
+    assert.match(text, /№ [67]/);
+  }
+  assert.equal(markCalls.length, 2);
 });
 
 test("a legacy order without a last name, discount or reservation is reposted", async () => {

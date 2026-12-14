@@ -1,7 +1,6 @@
 import { print } from "graphql";
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
-import { createRequire } from "node:module";
 import { resolve } from "node:path";
 import { beforeEach, test } from "node:test";
 
@@ -11,15 +10,27 @@ const { placeOrder, sweepUnnotifiedOrders } = load(
   resolve(src, "lib/placeOrder.ts")
 );
 const { buildOrderMessages } = load(resolve(src, "lib/orderMessage.ts"));
+const HEADER = "🔄 В обробці";
 
 const buildOrderMessage = (input) => {
   const [message, ...rest] = buildOrderMessages(input);
   assert.deepEqual(rest, []);
   return message;
 };
-const { MarkdownV2Parser } = createRequire(import.meta.url)(
-  "telegram/extensions/markdownv2"
-);
+
+const decodeEntities = (value) =>
+  value
+    .replaceAll("&lt;", "<")
+    .replaceAll("&gt;", ">")
+    .replaceAll("&amp;", "&");
+
+const parseTelegramHtml = (html) => {
+  const tags = html.match(/<[^>]*>/g) ?? [];
+  for (const tag of tags) {
+    assert.match(tag, /^<(\/?b|a href="[^"<>]*")>$|^<\/a>$/, tag);
+  }
+  return { tags, text: decodeEntities(html.replace(/<[^>]*>/g, "")) };
+};
 
 const request = (overrides = {}) => ({
   name: "Ivan",
@@ -237,12 +248,15 @@ test("creates the order from database ids and notifies from the stored order", a
   });
   assert.equal(messages.length, 1);
   assert.deepEqual(marked, ["7"]);
-  assert.match(messages[0], /^\n\s+№ 7\n\s+🔔 \*Нове замовлення\*/);
-  assert.match(messages[0], /\*Назва:\* Bamboo/);
-  assert.match(messages[0], /\*Ціна:\*  300грн/);
-  assert.match(messages[0], /\*Знижка:\* 10%/);
-  assert.match(messages[0], /Загальна сума:\* 600 грн/);
-  assert.match(messages[0], /Загальна сума зі знижкою:\* 540 грн/);
+  assert.match(
+    messages[0],
+    /^🔄 В обробці\n\s+№ 7\n\s+🔔 <b>Нове замовлення<\/b>/
+  );
+  assert.match(messages[0], /<b>Назва:<\/b> Bamboo/);
+  assert.match(messages[0], /<b>Ціна:<\/b>  300грн/);
+  assert.match(messages[0], /<b>Знижка:<\/b> 10%/);
+  assert.match(messages[0], /Загальна сума:<\/b> 600 грн/);
+  assert.match(messages[0], /Загальна сума зі знижкою:<\/b> 540 грн/);
   assert.doesNotMatch(messages[0], /Fake/);
 });
 
@@ -265,8 +279,8 @@ test("the promocode name is forwarded and its stored discount is reported", asyn
   createResponse = storedOrder({ promocode: "SALE", promocodeDiscount: 20 });
   await placeOrder(request({ promocode: "SALE" }), deps());
   assert.equal(created()[0].variables.data.promocode, "SALE");
-  assert.match(messages[0], /\*Промокод:\* SALE/);
-  assert.match(messages[0], /\*Знижка промокода:\* 20%/);
+  assert.match(messages[0], /<b>Промокод:<\/b> SALE/);
+  assert.match(messages[0], /<b>Знижка промокода:<\/b> 20%/);
 });
 
 test("insufficient stock reports the products and sends nothing", async () => {
@@ -514,26 +528,26 @@ test("the message keeps the layout the owner receives", () => {
   });
   assert.equal(
     message,
-    `
-    🔔 *Нове замовлення*
+    `🔄 В обробці
+    🔔 <b>Нове замовлення</b>
 
-    👤 *Ім'я:* Ivan Petrenko
-    🏙️ *Місто:* Kyiv
-    📞 *Телефон:* +380 67 123 45 67
-    🏢 *Відділення:* Branch 1
+    👤 <b>Ім'я:</b> Ivan Petrenko
+    🏙️ <b>Місто:</b> Kyiv
+    📞 <b>Телефон:</b> +380 67 123 45 67
+    🏢 <b>Відділення:</b> Branch 1
     ----------------------
-    🛒 *Замовлення:*
+    🛒 <b>Замовлення:</b>
         ----------------------
-            1️⃣ *Назва:* Bamboo
-                 *Кількість:* 2
-                 *Ціна:*  300грн
-                 *Знижка:* 10%
+            1️⃣ <b>Назва:</b> Bamboo
+                 <b>Кількість:</b> 2
+                 <b>Ціна:</b>  300грн
+                 <b>Знижка:</b> 10%
                 ----------------------
       ----------------------
-      *Промокод:* Відсутній
-      *Знижка промокода:* 0%
-      💵 *Загальна сума:* 600 грн
-      💵 *Загальна сума зі знижкою:* 540 грн
+      <b>Промокод:</b> Відсутній
+      <b>Знижка промокода:</b> 0%
+      💵 <b>Загальна сума:</b> 600 грн
+      💵 <b>Загальна сума зі знижкою:</b> 540 грн
     `
   );
 });
@@ -550,7 +564,122 @@ test("the order number is the only addition to the owner message", () => {
   const plain = buildOrderMessage(input);
   const numbered = buildOrderMessage({ ...input, orderId: "123" });
   assert.equal(numbered, plain.replace("\n    🔔", "\n    № 123\n    🔔"));
-  assert.ok(numbered.startsWith("\n    № 123\n    🔔"));
+  assert.ok(numbered.startsWith("🔄 В обробці\n    № 123\n    🔔"));
+});
+
+test("part 1 starts with the status header and nothing before it", () => {
+  const parts = buildOrderMessages(orderInput(manyItems(20, 120)));
+  assert.ok(parts.length > 1);
+  assert.equal(parts[0].split("\n")[0], HEADER);
+  assert.ok(parts[0].startsWith(`${HEADER}\n`));
+  for (const part of parts.slice(1)) assert.ok(!part.includes(HEADER));
+});
+
+test("customer text is escaped with HTML entities only for ampersand and angle brackets", () => {
+  const message = buildOrderMessage({
+    firstName: '<b>Tom & "Jerry"</b>',
+    lastName: "O'Neil-(x)_*~",
+    city: "Kyiv",
+    phone: "+380 67 123 45 67",
+    warehouse: "Branch 1",
+    items: [{ name: "Bamboo", price: 300, discount: 10, quantity: 2 }]
+  });
+  assert.ok(
+    message.includes('&lt;b&gt;Tom &amp; "Jerry"&lt;/b&gt; O\'Neil-(x)_*~')
+  );
+  assert.doesNotMatch(message, /&#/);
+  assert.doesNotMatch(message.replace(/<\/?b>/g, ""), /<|>/);
+});
+
+test("the post has no Markdown markup", () => {
+  const message = buildOrderMessage(orderInput(manyItems(2, 10)));
+  assert.doesNotMatch(message, /\*/);
+  assert.doesNotMatch(message, /&#/);
+});
+
+test("the admin link ends the last part only", () => {
+  const url = "https://admin.example.test/order?id=7&tab=a";
+  const link = `<a href="https://admin.example.test/order?id=7&amp;tab=a">Відкрити в адмінці</a>`;
+  const parts = buildOrderMessages({
+    ...orderInput(manyItems(20, 120)),
+    adminUrl: url
+  });
+  assert.ok(parts.length > 1);
+  parts.forEach((part, index) => {
+    const lines = part.split("\n");
+    if (index === parts.length - 1) {
+      assert.equal(lines[lines.length - 1], link);
+      assert.equal(part.split("<a ").length, 2);
+    } else {
+      assert.ok(!part.includes("<a "));
+    }
+  });
+  const single = buildOrderMessages({
+    ...orderInput(manyItems(1, 10)),
+    adminUrl: url
+  });
+  assert.equal(single.length, 1);
+  assert.ok(single[0].endsWith(`\n${link}`));
+});
+
+test("the admin link escapes quotes and ampersands of the address", () => {
+  const [message] = buildOrderMessages({
+    ...orderInput(manyItems(1, 10)),
+    adminUrl: 'https://a.test/x?a=1&b="2"'
+  });
+  assert.ok(
+    message.endsWith(
+      '<a href="https://a.test/x?a=1&amp;b=&quot;2&quot;">Відкрити в адмінці</a>'
+    )
+  );
+});
+
+test("the admin link and the date line are reserved in the part size", () => {
+  const url = `https://admin.example.test/${"a".repeat(200)}`;
+  for (let count = 1; count <= 20; count += 1) {
+    for (let nameLength = 10; nameLength <= 255; nameLength += 15) {
+      const parts = buildOrderMessages({
+        ...orderInput(manyItems(count, nameLength)),
+        adminUrl: url,
+        createdAt: "2026-02-15T05:54:02.002Z"
+      });
+      parts.forEach((part, index) => {
+        const limit = index === 0 ? 4096 - 120 + HEADER.length : 4096;
+        assert.ok(part.length <= limit, `${count}x${nameLength} part ${index}`);
+      });
+    }
+  }
+});
+
+test("the date line follows the order number and uses the Kyiv date", () => {
+  const input = orderInput(manyItems(1, 10));
+  const withDate = buildOrderMessage({
+    ...input,
+    createdAt: "2026-02-15T05:54:02.002Z"
+  });
+  assert.ok(
+    withDate.includes("№ 123\n    📅 Замовлення від 15.02.2026\n    🔔"),
+    withDate
+  );
+  assert.doesNotMatch(buildOrderMessage(input), /📅/);
+  const lateUtc = buildOrderMessage({
+    ...input,
+    createdAt: "2026-02-14T22:30:00.000Z"
+  });
+  assert.ok(lateUtc.includes("📅 Замовлення від 15.02.2026"));
+  const summer = buildOrderMessage({
+    ...input,
+    createdAt: "2026-07-01T21:30:00.000Z"
+  });
+  assert.ok(summer.includes("📅 Замовлення від 02.07.2026"));
+});
+
+test("an item without a discount shows 0%", () => {
+  const message = buildOrderMessage({
+    ...orderInput([{ name: "Bamboo", price: 300, quantity: 1 }])
+  });
+  assert.ok(message.includes("<b>Знижка:</b> 0%"));
+  assert.doesNotMatch(message, /undefined|NaN/);
 });
 
 test("products without an odId are ordered by compositeId", async () => {
@@ -1082,20 +1211,14 @@ test("customer text cannot inject links or formatting into the owner message", (
     items: [{ name: hostile[0], price: 10, discount: 0, quantity: 1 }],
     promocode: hostile[1]
   });
-  const [text, entities] = MarkdownV2Parser.parse(message);
-  const visible = entities.filter(({ length }) => length > 0);
-  assert.ok(
-    visible.every(({ className }) => className === "MessageEntityBold")
-  );
-  for (const entity of visible) {
-    const label = text.slice(entity.offset, entity.offset + entity.length);
-    assert.match(label, /:$|^Нове замовлення$/);
-  }
+  const { tags, text } = parseTelegramHtml(message);
+  assert.ok(tags.every((tag) => tag === "<b>" || tag === "</b>"));
+  assert.ok(!message.includes("<a "));
   for (const value of hostile) assert.ok(text.includes(value), value);
 });
 
-test("an unremarkable name keeps its entities and text", () => {
-  const [text, entities] = MarkdownV2Parser.parse(
+test("an unremarkable name keeps its markup and text", () => {
+  const { tags, text } = parseTelegramHtml(
     buildOrderMessage({
       firstName: "Ivan",
       lastName: "Petrenko",
@@ -1106,11 +1229,7 @@ test("an unremarkable name keeps its entities and text", () => {
     })
   );
   assert.ok(text.includes("Ivan Petrenko"));
-  assert.ok(
-    entities
-      .filter(({ length }) => length > 0)
-      .every(({ className }) => className === "MessageEntityBold")
-  );
+  assert.ok(tags.every((tag) => tag === "<b>" || tag === "</b>"));
 });
 
 const existingOrder = (overrides = {}) =>
@@ -1388,7 +1507,7 @@ test("a delivered order also sends up to two older orders that were never notifi
   assert.deepEqual(claims, ["7", "3", "4"]);
   assert.deepEqual(marked, ["7", "3", "4"]);
   assert.equal(notifications.length, 3);
-  assert.match(notifications[1][0], /\*Ім'я:\* Client 3 Petrenko/);
+  assert.match(notifications[1][0], /<b>Ім'я:<\/b> Client 3 Petrenko/);
   assert.equal(created().length, 1);
 });
 
@@ -1476,8 +1595,8 @@ test("the owner message is built only from the stored order", async () => {
   );
   await placeOrder(request(), deps());
   assert.match(messages[0], /Stored Person/);
-  assert.match(messages[0], /\*Місто:\* Odesa/);
-  assert.match(messages[0], /\*Відділення:\* Branch 9/);
+  assert.match(messages[0], /<b>Місто:<\/b> Odesa/);
+  assert.match(messages[0], /<b>Відділення:<\/b> Branch 9/);
   assert.doesNotMatch(messages[0], /Petrenko|Ivan|Kyiv/);
 });
 
@@ -1615,14 +1734,11 @@ test("a long order is split into parts that fit Telegram and keep every item onc
       assert.ok(parts.length >= 1);
       if (parts.length > 1) sawSplit = true;
       parts.forEach((part, index) => {
-        assert.ok(part.length <= 4096, `${count}x${nameLength} part ${index}`);
-        const [text, entities] = MarkdownV2Parser.parse(part);
+        const limit = index === 0 ? 4096 - 120 + HEADER.length : 4096;
+        assert.ok(part.length <= limit, `${count}x${nameLength} part ${index}`);
+        const { tags, text } = parseTelegramHtml(part);
         assert.ok(text.length <= 4096);
-        assert.ok(
-          entities
-            .filter(({ length }) => length > 0)
-            .every(({ className }) => className === "MessageEntityBold")
-        );
+        assert.ok(tags.every((tag) => tag === "<b>" || tag === "</b>"));
         assert.match(text, /№ 123/);
         if (parts.length > 1) {
           assert.ok(text.includes(`(${index + 1}/${parts.length})`));
@@ -1643,7 +1759,10 @@ test("a long order is split into parts that fit Telegram and keep every item onc
         1
       );
       assert.ok(parts[0].includes("Нове замовлення"));
-      if (parts.length > 1 && !parts[parts.length - 1].includes("*Назва:*")) {
+      if (
+        parts.length > 1 &&
+        !parts[parts.length - 1].includes("<b>Назва:</b>")
+      ) {
         sawSummaryAlone = true;
       }
     }
@@ -1664,12 +1783,8 @@ test("hostile text survives splitting without breaking the formatting", () => {
   assert.ok(parts.length > 1);
   let occurrences = 0;
   for (const part of parts) {
-    const [text, entities] = MarkdownV2Parser.parse(part);
-    assert.ok(
-      entities
-        .filter(({ length }) => length > 0)
-        .every(({ className }) => className === "MessageEntityBold")
-    );
+    const { tags, text } = parseTelegramHtml(part);
+    assert.ok(tags.every((tag) => tag === "<b>" || tag === "</b>"));
     occurrences += text.split(hostile).length - 1;
   }
   assert.equal(occurrences, items.length);
@@ -1925,7 +2040,7 @@ test("an accepted order returns a receipt of its recorded discounted lines", asy
   const result = await placeOrder(basketRequest(), deps());
   assert.equal(result.status, 200);
   assert.deepEqual(result.body, accepted(true, basketReceipt));
-  assert.match(messages[0], /Загальна сума зі знижкою:\* 982 грн/);
+  assert.match(messages[0], /Загальна сума зі знижкою:<\/b> 982 грн/);
 });
 
 test("the receipt comes from the recorded order, not the submitted cart", async () => {
@@ -2236,8 +2351,11 @@ test("a courier order stores the address instead of a branch and announces it", 
     ["courier", "Khreshchatyk St", "22", "5", null]
   );
   assert.equal(data.requestHash, courierHash());
-  assert.match(messages[0], /🚚 \*Доставка:\* кур'єр Нової пошти/);
-  assert.match(messages[0], /🏠 \*Адреса:\* Khreshchatyk St, буд\. 22, кв\. 5/);
+  assert.match(messages[0], /🚚 <b>Доставка:<\/b> кур'єр Нової пошти/);
+  assert.match(
+    messages[0],
+    /🏠 <b>Адреса:<\/b> Khreshchatyk St, буд\. 22, кв\. 5/
+  );
   assert.doesNotMatch(messages[0], /Відділення/);
 });
 
@@ -2309,9 +2427,9 @@ test("the courier message keeps the owner layout without an apartment", () => {
   });
   assert.ok(
     message.includes(`
-    📞 *Телефон:* +380 67 123 45 67
-    🚚 *Доставка:* кур'єр Нової пошти
-    🏠 *Адреса:* Khreshchatyk St, буд. 22&#45;A
+    📞 <b>Телефон:</b> +380 67 123 45 67
+    🚚 <b>Доставка:</b> кур'єр Нової пошти
+    🏠 <b>Адреса:</b> Khreshchatyk St, буд. 22-A
     ----------------------`),
     message
   );

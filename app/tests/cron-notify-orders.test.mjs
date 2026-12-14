@@ -192,7 +192,7 @@ test("a swept courier order is announced with its address and the query reads it
   }
   assert.match(
     telegramBatches[0][0],
-    /\*Адреса:\* Khreshchatyk, буд\. 22, кв\. 5/
+    /<b>Адреса:<\/b> Khreshchatyk, буд\. 22, кв\. 5/
   );
 });
 

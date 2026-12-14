@@ -73,6 +73,10 @@ export const repostOrders = async (
       results.push({ id, orderId, outcome: "skipped", reason: "NOT_OPEN" });
       continue;
     }
+    if (stored.attributes.stockReserved === false) {
+      results.push({ id, orderId, outcome: "skipped", reason: "NOT_RESERVED" });
+      continue;
+    }
     if (stored.attributes.postedAt) {
       results.push({
         id,

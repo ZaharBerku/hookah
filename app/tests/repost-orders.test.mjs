@@ -64,6 +64,7 @@ const order = (id, overrides = {}) => ({
     promocode: null,
     promocodeDiscount: 0,
     postedAt: null,
+    stockReserved: true,
     status: OPEN,
     createdAt: "2026-12-10T10:00:00.000Z",
     order: [{ name: "Bamboo", price: 300, discount: 0, quantity: 1 }],
@@ -278,6 +279,29 @@ test("missing, posted and closed orders are skipped without a Telegram call", as
   });
   assert.equal(telegramBatches.length, 0);
   assert.equal(markCalls.length, 0);
+});
+
+test("an order whose stock was never reserved is skipped without a Telegram call", async () => {
+  orders.set(docId(6), order(6, { stockReserved: false }));
+  orders.set(docId(7), order(7));
+  const response = await authorized({ ids: [docId(6), docId(7)] });
+  assert.deepEqual(await response.json(), {
+    results: [
+      {
+        id: docId(6),
+        orderId: "6",
+        outcome: "skipped",
+        reason: "NOT_RESERVED"
+      },
+      { id: docId(7), orderId: "7", outcome: "sent" }
+    ]
+  });
+  assert.equal(telegramBatches.length, 1);
+  assert.deepEqual(
+    markCalls.map((mark) => mark.orderId),
+    ["7"]
+  );
+  assert.match(graphqlCalls[0].text, /\bstockReserved\b/);
 });
 
 test("a failed send does not stop the next orders", async () => {

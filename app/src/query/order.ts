@@ -139,6 +139,7 @@ export const GET_ORDER_BY_DOCUMENT_ID_QUERY = gql`
           order
           promocode
           promocodeDiscount
+          stockReserved
           notifiedAt
           notifyClaimedAt
           postedAt

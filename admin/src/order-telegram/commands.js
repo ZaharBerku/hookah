@@ -69,7 +69,7 @@ function parseComment(text) {
 
   const digits = normalizeDigits(rest);
   const lines = parseLines(digits);
-  if (emoji === REMOVE_SUPPLIER && !/[0-9]/.test(digits)) {
+  if (emoji === REMOVE_SUPPLIER && !/\p{N}/u.test(digits)) {
     return { type: "status", status: STATUS.cancelled, cancelReason: REASON.supplierOut };
   }
   if (emoji === RESTORE) return { type: "items", kind: "restore", reason: null, lines };

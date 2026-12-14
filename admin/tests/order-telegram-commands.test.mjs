@@ -94,6 +94,8 @@ test("parseComment reads keycap and other Unicode digits", () => {
   assert.deepEqual(parseComment("🚫 🔟"), remove("supplier_out", [line(10)]));
   assert.deepEqual(parseComment("🚫 ３"), remove("supplier_out", [line(3)]));
   assert.deepEqual(parseComment("🚫 ٣"), remove("supplier_out", [line(3)]));
+  assert.deepEqual(parseComment("🚫 ¹"), remove("supplier_out", []));
+  assert.deepEqual(parseComment("🚫 ① нема"), remove("supplier_out", []));
   assert.deepEqual(parseComment("🚫 2️⃣х1️⃣"), remove("supplier_out", [line(2, 1)]));
   assert.deepEqual(parseComment("🚫 3\u20E3"), remove("supplier_out", [line(3)]));
   assert.deepEqual(parseComment("➕ ２ x ２"), { type: "items", kind: "restore", reason: null, lines: [line(2, 2)] });

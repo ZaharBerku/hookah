@@ -7,6 +7,20 @@ const {
 const { queueHeaderRefresh } = require("../../../../order-telegram/header");
 const { ADMIN_PANEL } = require("../../../../order-telegram/texts");
 
+const instantOf = (value) => {
+  if (value === undefined || value === null || value === "") return null;
+  const time = new Date(value).getTime();
+  return Number.isFinite(time) ? time : null;
+};
+
+// The admin form echoes the stored stamp; only a new time marks a stamp set by the caller.
+const carriesFreshStamp = async (where, data) => {
+  const sent = instantOf(data.statusChangedAt);
+  if (sent === null) return false;
+  const stored = await strapi.db.query(ORDER_UID).findOne({ where, select: ["statusChangedAt"] });
+  return sent !== instantOf(stored?.statusChangedAt);
+};
+
 module.exports = {
   async beforeCreate(event) {
     await prepareOrderData(strapi, event.params.data);
@@ -37,7 +51,7 @@ module.exports = {
     delete data.notifyClaimedAt;
     if (data.notifiedAt === null) delete data.notifiedAt;
     const { statusChanged } = await syncOrderUpdate(strapi, where, data);
-    if (statusChanged && data.statusChangedBy === undefined) {
+    if (statusChanged && !(await carriesFreshStamp(where, data))) {
       data.statusChangedBy = ADMIN_PANEL;
       data.statusChangedAt = new Date();
       data.statusCommentId = null;

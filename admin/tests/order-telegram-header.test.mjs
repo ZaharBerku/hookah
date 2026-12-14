@@ -200,13 +200,111 @@ test("message is not modified is treated as done", async () => {
 
 test("explicit author is kept", async () => {
   const order = await postedOrder();
-  await f.updateOrder(order, { orderStatus: DONE, statusChangedBy: "Назар" });
+  const at = new Date();
+  await f.updateOrder(order, {
+    orderStatus: DONE,
+    statusChangedBy: "Назар",
+    statusChangedAt: at.toISOString(),
+    statusCommentId: 77,
+  });
   await settle();
+  const row = await strapi.db.query(ORDER_UID).findOne({ where: { id: order.id } });
+  assert.equal(row.statusChangedBy, "Назар");
+  assert.equal(new Date(row.statusChangedAt).getTime(), at.getTime());
+  assert.equal(Number(row.statusCommentId), 77);
   assert.equal(edits().length, 1);
   const header = edits()[0].params.text.split("\n", 1)[0];
   assert.ok(header.startsWith(`✅ ${DONE} · Назар`), header);
   assert.ok(!header.includes("адмінка"));
   assert.equal((await storedPost(order)).header, header);
+});
+
+const OLD_STAMP = new Date("2026-01-02T03:04:00.000Z");
+
+const stampedOrder = async () => {
+  const order = await postedOrder();
+  await f.orders().where("id", order.id).update({
+    status_changed_by: "Назар",
+    status_changed_at: OLD_STAMP,
+    status_comment_id: 4242,
+  });
+  assert.equal(await refreshOrderHeader(strapi, order.id), "updated");
+  client.calls.length = 0;
+  return order;
+};
+
+const stampOf = async (order) => {
+  const row = await strapi.db.query(ORDER_UID).findOne({ where: { id: order.id } });
+  return {
+    by: row.statusChangedBy,
+    at: row.statusChangedAt ? new Date(row.statusChangedAt).getTime() : null,
+    commentId: row.statusCommentId === null ? null : Number(row.statusCommentId),
+  };
+};
+
+const assertFreshAdminStamp = async (order, startedAt) => {
+  const stamp = await stampOf(order);
+  assert.equal(stamp.by, "адмінка");
+  assert.ok(stamp.at >= startedAt - 1000, `stale time ${new Date(stamp.at).toISOString()}`);
+  assert.equal(stamp.commentId, null);
+};
+
+test("a form echo of the previous stamp is restamped as the admin panel", async () => {
+  const order = await stampedOrder();
+  const startedAt = Date.now();
+  await f.updateOrder(order, {
+    orderStatus: SHIPPED,
+    statusChangedBy: "Назар",
+    statusChangedAt: OLD_STAMP.toISOString(),
+    statusCommentId: 4242,
+  });
+  await settle();
+  await assertFreshAdminStamp(order, startedAt);
+  assert.equal(edits().length, 1);
+  const header = edits()[0].params.text.split("\n", 1)[0];
+  assert.ok(header.includes(" · адмінка · "), header);
+  assert.ok(!header.includes("Назар"), header);
+});
+
+test("an author without a time is not an explicit stamp", async () => {
+  const order = await stampedOrder();
+  const startedAt = Date.now();
+  await f.updateOrder(order, { orderStatus: SHIPPED, statusChangedBy: "Олена" });
+  await settle();
+  await assertFreshAdminStamp(order, startedAt);
+});
+
+test("a form echo that keeps the status leaves the stamp alone", async () => {
+  const order = await stampedOrder();
+  await f.updateOrder(order, {
+    orderStatus: PROCESSING,
+    name: "Renamed",
+    statusChangedBy: "Назар",
+    statusChangedAt: OLD_STAMP.toISOString(),
+    statusCommentId: 4242,
+  });
+  await settle();
+  assert.deepEqual(await stampOf(order), {
+    by: "Назар",
+    at: OLD_STAMP.getTime(),
+    commentId: 4242,
+  });
+  assert.deepEqual(client.calls, []);
+});
+
+test("a rolled-back status change sends no edit", async () => {
+  const order = await postedOrder();
+  const rollback = new Error("roll back");
+  await assert.rejects(
+    strapi.db.transaction(async () => {
+      await f.updateOrder(order, { orderStatus: DONE });
+      throw rollback;
+    }),
+    (error) => error === rollback
+  );
+  await settle();
+  assert.deepEqual(client.calls, []);
+  assert.equal(await f.statusOf(order), PROCESSING);
 });
 
 test("refreshes of one order run one at a time", async () => {
@@ -227,6 +325,13 @@ test("refreshes of one order run one at a time", async () => {
 test("an order with an unknown status is never refreshed", async () => {
   const order = await postedOrder();
   await f.orders().where("id", order.id).update({ status: null });
+  assert.equal(await refreshOrderHeader(strapi, order.id), "unchanged");
+  assert.deepEqual(client.calls, []);
+});
+
+test("an order with a status outside the list is never refreshed", async () => {
+  const order = await postedOrder();
+  await f.orders().where("id", order.id).update({ status: "Архів" });
   assert.equal(await refreshOrderHeader(strapi, order.id), "unchanged");
   assert.deepEqual(client.calls, []);
 });

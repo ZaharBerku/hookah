@@ -62,13 +62,13 @@ const refreshNow = async (strapi, orderId) => {
 const refreshOrderHeader = (strapi, orderId) => serializePerOrder(strapi, orderId, () => refreshNow(strapi, orderId));
 
 const queueHeaderRefresh = (strapi, orderId) => {
-  if (!orderTelegramClient(strapi)) return;
   const failed = (error) => {
     const message = scrub(error?.message ?? error, readOrderTelegramConfig(strapi).botToken);
     strapi.log.error(`Order ${orderId} header was not refreshed in Telegram: ${message}`);
   };
   const run = () => refreshOrderHeader(strapi, orderId).catch(failed);
   try {
+    if (!orderTelegramClient(strapi)) return;
     strapi.db.transaction(({ onCommit }) => onCommit(run)).catch(failed);
   } catch (error) {
     failed(error);

@@ -72,6 +72,11 @@
           "editable": false
         }
       },
+      "stockBefore": {
+        "edit": {
+          "editable": false
+        }
+      },
       "stockEffect": {
         "edit": {
           "editable": false
@@ -144,6 +149,9 @@
       "type": "decimal"
     },
     "discount": {
+      "type": "integer"
+    },
+    "stockBefore": {
       "type": "integer"
     },
     "stockEffect": {

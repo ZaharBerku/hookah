@@ -1355,6 +1355,7 @@ export interface ApiOrderChangeOrderChange
     publishedAt: Schema.Attribute.DateTime;
     quantity: Schema.Attribute.Integer;
     reason: Schema.Attribute.Enumeration<['client_refused', 'supplier_out']>;
+    stockBefore: Schema.Attribute.Integer;
     stockEffect: Schema.Attribute.Enumeration<
       ['returned', 'consumed', 'reserved', 'none', 'unmatched']
     >;

@@ -113,6 +113,7 @@ test("removing a whole position for a client refusal returns its stock", async (
       quantity: target.ordered,
       left: 0,
       stockEffect: "returned",
+      stockBefore: null,
     },
   ]);
   const stored = await f.storedItems(order);
@@ -162,6 +163,7 @@ test("a supplier shortage of one unit zeroes the product and holds the restock",
   assert.equal(result.outcome, "changed");
   assert.equal(result.applied[0].left, 2);
   assert.equal(result.applied[0].stockEffect, "consumed");
+  assert.equal(result.applied[0].stockBefore, 2);
   const stored = await f.storedItems(order);
   assert.equal(stored.find((item) => item.position === 2).quantity, 2);
   const rows = await productRows(target);
@@ -177,8 +179,30 @@ test("a supplier shortage of one unit zeroes the product and holds the restock",
   const [change] = await changesOf(order);
   assert.equal(change.stockEffect, "consumed");
   assert.equal(change.reason, REASON.supplierOut);
+  assert.equal(change.stockBefore, 2);
   assert.equal(change.quantity, 1);
   assert.match(change.summary, / 🚫 2\. .+ × 1$/);
+});
+
+test("a zeroing records the lowest stock the product had and a return records none", async () => {
+  const { order, at } = await setup();
+  const [first] = await f
+    .products()
+    .where("document_id", at(2).documentId)
+    .orderBy("id")
+    .select("id");
+  await f.products().where("id", first.id).update({ number_of: 1 });
+  const zeroed = await remove(order, REASON.supplierOut, [line(2, 1)]);
+  assert.equal(zeroed.applied[0].stockBefore, 1);
+  const returned = await remove(order, REASON.clientRefused, [line(3)]);
+  assert.equal(returned.applied[0].stockBefore, null);
+  assert.deepEqual(
+    (await changesOf(order)).map((change) => [change.position, change.stockBefore]),
+    [
+      [2, 1],
+      [3, null],
+    ]
+  );
 });
 
 test("restoring a refused position reserves it again in its original place", async () => {
@@ -194,6 +218,7 @@ test("restoring a refused position reserves it again in its original place", asy
       quantity: 3,
       left: 3,
       stockEffect: "reserved",
+      stockBefore: null,
     },
   ]);
   assert.deepEqual(await f.stock(at(2)), [2, 2, 2, 2]);
@@ -594,11 +619,17 @@ test("an unknown change kind or removal reason is refused", async () => {
 });
 
 test("consuming the order stock zeroes every product, holds the restock and leaves nothing to return", async () => {
-  const { order, at } = await setup();
+  const { order, items, at } = await setup();
   const when = new Date("2026-12-15T12:00:00.000Z");
   await strapi.db.transaction(async () => {
     const result = await consumeOrderStock(strapi, order.id, { at: when });
-    assert.deepEqual(result, { unmatched: [] });
+    assert.deepEqual(result, {
+      unmatched: [],
+      zeroed: items.map((item, index) => ({
+        name: item.name,
+        stockBefore: 5 - at(index + 1).ordered,
+      })),
+    });
     await f.updateOrder(order, { orderStatus: CANCELLED });
   });
   assert.equal(await f.isReserved(order), false);
@@ -627,7 +658,7 @@ test("consuming the stock of a cancelled order does nothing", async () => {
   const result = await consumeOrderStock(strapi, order.id, {
     at: new Date(),
   });
-  assert.deepEqual(result, { unmatched: [] });
+  assert.deepEqual(result, { unmatched: [], zeroed: [] });
   assert.deepEqual(await f.stock(at(1)), [5, 5, 5, 5]);
   assert.equal((await productRows(at(1)))[0].restock_held_until, null);
 });
@@ -645,7 +676,10 @@ test("consuming the stock names the legacy lines it cannot match", async () => {
   const result = await consumeOrderStock(strapi, order.id, {
     at: new Date(),
   });
-  assert.deepEqual(result, { unmatched: ["Gone product", "No ids"] });
+  assert.deepEqual(result, {
+    unmatched: ["Gone product", "No ids"],
+    zeroed: [{ name: coal.name, stockBefore: 4 }],
+  });
   assert.deepEqual(await f.stock(coal), [0, 0]);
   assert.equal(await f.isReserved(order), false);
 });

@@ -124,6 +124,7 @@ test("an order change links to its order and records one item change", () => {
     "price",
     "quantity",
     "reason",
+    "stockBefore",
     "stockEffect",
     "summary",
   ]);
@@ -142,7 +143,7 @@ test("an order change links to its order and records one item change", () => {
     "none",
     "unmatched",
   ]);
-  for (const name of ["position", "quantity", "odId", "discount"]) {
+  for (const name of ["position", "quantity", "odId", "discount", "stockBefore"]) {
     assert.equal(attributes[name].type, "integer", name);
   }
   for (const name of ["compositeId", "name", "authorName", "summary"]) {

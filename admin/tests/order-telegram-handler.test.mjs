@@ -292,6 +292,37 @@ test("an anonymous admin changes the status", async () => {
   assert.deepEqual(headerEdits(), [`📦 ${SHIPPED} · анонімний адмін · 14.12 15:30`]);
 });
 
+test("a comment sent as the channel changes the status as the anonymous admin", async () => {
+  const order = await postedOrder();
+  const update = commentOn(order, "channel-comment");
+
+  assert.equal(await handle(update), "changed");
+
+  assert.equal(await f.statusOf(order), SHIPPED);
+  assert.equal((await orderRow(order)).statusChangedBy, "анонімний адмін");
+  const comment = await commentRow(messageOf(update).message_id);
+  assert.equal(comment.anonymous, true);
+  assert.equal(comment.authorId, null);
+  assert.equal(comment.authorName, "анонімний адмін");
+  assert.deepEqual(callsOf("getChatMember"), []);
+  assertThumbsUp(messageOf(update).message_id);
+  assert.deepEqual(headerEdits(), [`📦 ${SHIPPED} · анонімний адмін · 14.12 15:30`]);
+});
+
+test("a location without text is stored as a note", async () => {
+  const order = await postedOrder();
+  const update = commentOn(order, "plain-comment", {
+    text: undefined,
+    location: { latitude: 50.45, longitude: 30.52 },
+  });
+  assert.equal(await handle(update), "note");
+  const comment = await commentRow(messageOf(update).message_id);
+  assert.equal(comment.order.id, order.id);
+  assert.equal(comment.media, "location");
+  assert.equal(comment.text, "");
+  assert.deepEqual(client.calls, []);
+});
+
 test("a non-admin with ✅ is told off and the status stays", async () => {
   const order = await postedOrder();
   const update = commentOn(order, "member-comment");
@@ -624,6 +655,12 @@ test("describeMessage reads the author, media and link", () => {
   assert.equal(described.authorId, 501);
   assert.equal(describeMessage({ ...photo, photo: undefined, caption: undefined, voice: {} }, GROUP_ID).text, "");
   assert.equal(describeMessage({ ...photo, photo: undefined, voice: {} }, GROUP_ID).media, "voice");
+
+  for (const kind of ["contact", "location", "poll"]) {
+    const only = { ...photo, photo: undefined, caption: undefined, [kind]: {} };
+    assert.equal(describeMessage(only, GROUP_ID, CHANNEL_ID).media, kind);
+  }
+  assert.equal(describeMessage(photo, GROUP_ID, CHANNEL_ID).anonymous, false);
 
   const edit = messageOf(fixture("comment-edit"));
   assert.deepEqual(describeMessage(edit, GROUP_ID).editedAt, new Date(edit.edit_date * 1000));

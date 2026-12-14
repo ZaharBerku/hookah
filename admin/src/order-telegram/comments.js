@@ -5,7 +5,19 @@ const { ORDER_COMMENT_UID } = require("./content-types");
 const { formatTime } = require("./status");
 const { ANONYMOUS_ADMIN } = require("./texts");
 
-const MEDIA_KINDS = ["photo", "document", "video", "voice", "audio", "sticker", "animation", "video_note"];
+const MEDIA_KINDS = [
+  "photo",
+  "document",
+  "video",
+  "voice",
+  "audio",
+  "sticker",
+  "animation",
+  "video_note",
+  "contact",
+  "location",
+  "poll",
+];
 const SUMMARY_TEXT_LENGTH = 80;
 
 const dateOf = (seconds) => (seconds ? new Date(seconds * 1000) : null);
@@ -16,8 +28,9 @@ const linkOf = (message, groupId) => {
   return `https://t.me/c/${chat}/${message.message_id}${thread}`;
 };
 
-const describeMessage = (message, groupId) => {
-  const anonymous = message.sender_chat?.id === groupId;
+const describeMessage = (message, groupId, channelId = null) => {
+  const senderChat = message.sender_chat?.id;
+  const anonymous = senderChat != null && (senderChat === groupId || senderChat === channelId);
   return {
     messageId: message.message_id,
     authorId: anonymous ? null : (message.from?.id ?? null),

@@ -137,7 +137,7 @@ const createUpdateHandler = (strapi, { client, config, now = () => new Date(), a
       return "thread";
     }
 
-    const described = describeMessage(message, config.groupId);
+    const described = describeMessage(message, config.groupId, config.channelId);
     const botAuthor = message.from?.is_bot && !described.anonymous;
     if (!message.message_thread_id || botAuthor || (!described.text && !described.media)) return "ignored";
 

@@ -507,25 +507,26 @@ Comments and header edits of one order are serialized in memory, which assumes a
 
 ### Commands in the order comments
 
-Only group administrators can run commands; anyone else gets a reply and nothing changes. A command is the emoji at the start of a new comment. Positions are the 1-based item numbers of the order's first posts (`1️⃣`, `2️⃣`, …); `№` or `#` before a number is accepted, and `х2` (Latin or Cyrillic `x`, `×` or `*`) after a position limits the quantity. Text after the positions is a free note.
+Only group administrators can run commands; anyone else gets a reply and nothing changes. A command is the emoji at the start of a new comment. Positions are the 1-based item numbers of the order's first posts (`1️⃣`, `2️⃣`, …); `№` or `#` before a number is accepted, and `х2` (Latin or Cyrillic `x`, `×` or `*`) after a position limits the quantity. Numbers can also be typed as the keycap emoji the post uses (`1️⃣0️⃣` or `🔟` is position 10) or in other Unicode digits. Text after the positions is a free note. A quantity of 0 or of three or more digits rejects the whole command, and so do more than 20 positions.
 
 | Comment | What it does | Stock |
 | --- | --- | --- |
 | `🔄`, `📦`, `✅` | Sets `В обробці`, `Відправлено` or `Виконано` and clears the cancel reason. | Leaving `Скасовано` reserves the items again; without enough stock the status stays. |
 | `❌` | Cancels the order with the reason "клієнт відмовився". | Returns the reserved stock. |
-| `🚫` with no digits | Cancels the order with the reason "немає у постачальника". | Sets every product of the order to 0 and holds it (see below). |
+| `🚫` with no digits at all | Cancels the order with the reason "немає у постачальника". Any digit after `🚫`, even in a note, makes it an item command instead. | Sets every product of the order to 0 and holds it (see below); the reply lists the products that had stock on the site and how much. |
 | `➖ 3`, `➖ 3 х1` | Removes position 3, or one unit of it, as a client refusal. | Returns the removed units. |
 | `🚫 2`, `🚫 2 х1` | Removes position 2, or one unit of it, because the supplier is out. | Sets the product to 0 and holds it. |
 | `➕ 3`, `➕ 3 х1` | Restores what was removed from position 3, latest removal first. | Reserves the restored units again when they had been returned; nothing is restored without enough stock. |
 
-Several positions fit in one comment (`➖ 1 3 х2`). A command is all or nothing: if any position is unknown, already removed or asks for more than is left, nothing changes and the reply lists the problems. A removal of everything that is left cancels the order instead, as `❌` for `➖` and as `🚫` for `🚫`. `❌` or `🚫` on an order that is already cancelled only changes its reason. Item commands need an order that is not cancelled. A successful item command gets 👍 and a reply with the changed positions and the new total; the order posts strike out removed positions, show reduced quantities and the new totals. Every item change is stored as an `order-change` record with the position, quantity, reason, author, comment and stock effect (a removal that empties the order becomes a cancel and writes none), and the original items are kept in `originalItems`. When no product matches a line, its stock is not changed and the reply names the line so stock can be fixed by hand. Edits of a comment never run an item command, and a redelivered comment is applied once.
+Several positions fit in one comment (`➖ 1 3 х2`). A command is all or nothing: if any position is unknown, already removed or asks for more than is left, nothing changes and the reply lists the problems. A removal of everything that is left cancels the order instead, as `❌` for `➖` and as `🚫` for `🚫`, and the reply says so. `❌` or `🚫` on an order that is already cancelled only changes its reason; stock does not move, and the reply says so. Item commands need an order that is not cancelled. A successful item command gets 👍 and a reply with the changed positions and the new total; the order posts strike out removed positions, show reduced quantities and the new totals. Every item change is stored as an `order-change` record with the position, quantity, reason, author, comment and stock effect (a removal that empties the order becomes a cancel and writes none), and the original items are kept in `originalItems`. When `🚫` sets a product to 0, its line in the reply ends with "(на сайті було N)" when the product had N > 0 on the site, and the `order-change` record keeps that number in `stockBefore`, so the stock can be put back by hand if the command was a mistake. When no product matches a line, its stock is not changed and the reply names the line so stock can be fixed by hand. Edits of a comment never run an item command, and a redelivered comment is applied once.
 
 A product set to 0 by `🚫` keeps a restock hold for seven days in `restockHeldUntil`: supplier watch does not bring its stock back while the hold lasts and shows the hold in its report. Any stock change made by hand in the admin panel ends the hold.
 
 Known limits:
 
 - Only the earliest post of each part of an order is patched; a duplicate post of the same order keeps its old text.
-- An order whose items were edited in the admin panel while it was cancelled stops accepting item commands.
+- An order whose items were edited in the admin panel while it was cancelled never accepts item commands again: before the first item change the lines must still match the post, and after it they must match the stored `originalItems`.
+- An order form opened in the admin panel before a Telegram item change and saved afterwards is refused with "Items of an order that is not cancelled cannot be edited" unless the order is cancelled. On a cancelled order such a stale save overwrites the items and the order stops accepting item commands. Reload the form before saving.
 - The hold ends after seven days even when the supplier site still lists the product wrongly.
 - Analytics outside Strapi (Google Analytics) keep the original purchase.
 

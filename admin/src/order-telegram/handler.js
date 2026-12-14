@@ -1,13 +1,14 @@
 "use strict";
 
-const { ERROR_CODES, ORDER_UID } = require("../api/order/utils/order-stock");
+const { ERROR_CODES, ORDER_UID, parseOrderItems } = require("../api/order/utils/order-stock");
 const { changeOrderItems, consumeOrderStock } = require("../api/order/utils/order-item-changes");
 const { scrub } = require("../supplier-watch/telegram");
 const { describeMessage, saveComment } = require("./comments");
 const { ORDER_COMMENT_UID } = require("./content-types");
 const { parseComment } = require("./commands");
 const { PostBodyError, refreshOrderHeader } = require("./header");
-const { findPostByThread, recordThread } = require("./posts");
+const { postMatchesItems } = require("./post-body");
+const { findPostByThread, postsOf, recordThread } = require("./posts");
 const {
   REASON,
   REPLIES,
@@ -155,12 +156,27 @@ const createUpdateHandler = (strapi, { client, config, now = () => new Date(), a
     return "changed";
   };
 
+  // Before the first item change the post is the only record of which line each position number means.
+  const linesMatchPost = async (order) => {
+    if (order.orderStatus === STATUS.cancelled || parseOrderItems(order.originalItems) != null) return true;
+    const items = parseOrderItems(order.order);
+    const posts = await postsOf(strapi, order.id);
+    return postMatchesItems(
+      posts.map((post) => post.baseText ?? post.text ?? ""),
+      Array.isArray(items) ? items : [],
+    );
+  };
+
   const handleItems = async (order, comment, described, command, redelivered) => {
     const { messageId } = described;
     const answer = (text) => (redelivered ? undefined : reply(messageId, text));
     if (redelivered && (await statusSetOf(comment.id))) return "duplicate";
     if (command.lines.length === 0) {
       await answer(REPLIES.noPositions);
+      return "rejected";
+    }
+    if (!(await linesMatchPost(order))) {
+      await answer(REPLIES.itemsEdited);
       return "rejected";
     }
 
@@ -219,7 +235,7 @@ const createUpdateHandler = (strapi, { client, config, now = () => new Date(), a
   const handleComment = async (orderId, described, isEdit) => {
     const order = await strapi.db.query(ORDER_UID).findOne({
       where: { id: orderId },
-      select: ["id", "documentId", "orderStatus", "statusCommentId", "cancelReason"],
+      select: ["id", "documentId", "orderStatus", "statusCommentId", "cancelReason", "order", "originalItems"],
     });
     if (!order) return "ignored";
     const comment = await saveComment(strapi, order.id, described);

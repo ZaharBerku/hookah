@@ -18,6 +18,11 @@ const ITEM_BLOCK = new RegExp(
   "gm",
 );
 
+const HTML_ESCAPES = { "&": "&amp;", "<": "&lt;", ">": "&gt;" };
+
+const escapeName = (name) =>
+  String(name ?? "").replace(/[&<>]/g, (char) => HTML_ESCAPES[char]);
+
 const AMOUNT_LINE = /💵 <b>Загальна сума:<\/b> (\d+) грн/g;
 const DISCOUNTED_AMOUNT_LINE =
   /💵 <b>Загальна сума зі знижкою:<\/b> (\d+) грн/g;
@@ -105,4 +110,19 @@ const patchPostTexts = (baseTexts, view) => {
   );
 };
 
-module.exports = { patchPostTexts };
+const postMatchesItems = (baseTexts, items) => {
+  const blocks = baseTexts.flatMap((text) => [...text.matchAll(ITEM_BLOCK)]);
+  return (
+    blocks.length === items.length &&
+    blocks.every(([, , emoji, name, , quantity], index) => {
+      const item = items[index];
+      return (
+        emoji === keycap(index + 1) &&
+        name === escapeName(item?.name) &&
+        Number(quantity) === Number(item?.quantity)
+      );
+    })
+  );
+};
+
+module.exports = { patchPostTexts, postMatchesItems };

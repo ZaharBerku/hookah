@@ -4,7 +4,7 @@ import { createRequire } from "node:module";
 import { test } from "node:test";
 
 const require = createRequire(import.meta.url);
-const { patchPostTexts } = require("../src/order-telegram/post-body");
+const { patchPostTexts, postMatchesItems } = require("../src/order-telegram/post-body");
 
 const fixtures = Object.fromEntries(
   JSON.parse(
@@ -348,4 +348,36 @@ test("returns null when the posted quantity differs from the original", () => {
     },
   });
   assert.equal(patchPostTexts(fixtures["three-items"].messages, view), null);
+});
+
+test("postMatchesItems accepts the items a post was built from", () => {
+  for (const name of ["three-items", "twelve-items", "two-posts", "special-names"]) {
+    const { input, messages } = fixtures[name];
+    assert.equal(postMatchesItems(messages, input.items), true, name);
+  }
+});
+
+test("postMatchesItems rejects items edited after the post was built", () => {
+  const { input, messages } = fixtures["three-items"];
+  const [first, second, third] = input.items;
+  assert.equal(postMatchesItems(messages, [first, third]), false, "line removed");
+  assert.equal(postMatchesItems(messages, [first, third, second]), false, "lines swapped");
+  assert.equal(
+    postMatchesItems(messages, [first, { ...second, name: "Other coal" }, third]),
+    false,
+    "line replaced",
+  );
+  assert.equal(postMatchesItems(messages, [first, { ...second, quantity: 2 }, third]), false, "quantity changed");
+  assert.equal(postMatchesItems(messages, [...input.items, first]), false, "line added");
+  assert.equal(postMatchesItems([], input.items), false, "no post text");
+});
+
+test("postMatchesItems compares names with the post's HTML escaping", () => {
+  const { input, messages } = fixtures["special-names"];
+  const index = input.items.findIndex((item) => /[&<>]/.test(item.name));
+  assert.ok(index >= 0);
+  const items = input.items.map((item, at) =>
+    at === index ? { ...item, name: item.name.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;") } : item,
+  );
+  assert.equal(postMatchesItems(messages, items), false);
 });

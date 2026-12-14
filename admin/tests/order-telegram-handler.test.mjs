@@ -1276,6 +1276,44 @@ test("an item command on an order edited in the admin panel is refused", async (
   await assertUntouched(order, before);
 });
 
+test("an item command is refused when the order lines no longer match the post", async () => {
+  const other = await f.createProduct({ name: `Handler replacement ${newId()}`, ruName: "Заміна", stock: 5 });
+  const edits = {
+    "line removed": (items) => [items[0], items[2]],
+    "lines swapped": (items) => [items[1], items[0], items[2]],
+    "line replaced": (items) => [
+      items[0],
+      { ...items[1], compositeId: other.compositeId, odId: other.odId, name: other.name },
+      items[2],
+    ],
+  };
+  for (const [label, edit] of Object.entries(edits)) {
+    const order = await itemOrder();
+    await f
+      .orders()
+      .where("id", order.id)
+      .update({ order: JSON.stringify(edit(order.items)) });
+    const before = await snapshotOf(order);
+    const otherStock = await f.stock(other);
+    for (const text of ["➖ 2", "🚫 2"]) {
+      client.calls.length = 0;
+      const update = say(order, text);
+      assert.equal(await handle(update), "rejected", `${label}: ${text}`);
+      assertReply(messageOf(update).message_id, REPLIES.itemsEdited);
+      await assertUntouched(order, before);
+      assert.deepEqual(await f.stock(other), otherStock, `${label}: ${text}`);
+    }
+  }
+});
+
+test("an item command on an order with untouched lines is applied", async () => {
+  const order = await itemOrder();
+  assert.equal(await handle(say(order, "➖ 2 х1")), "items");
+  assert.equal(await handle(say(order, "🚫 3")), "items");
+  assert.deepEqual(await f.stock(order.at(2)), [3, 3, 3, 3]);
+  assert.ok((await f.stock(order.at(3))).every((count) => count === 0));
+});
+
 test("a restore without stock is refused with a shortage reply", async () => {
   const order = await itemOrder();
   assert.equal(await handle(say(order, "➖ 2")), "items");

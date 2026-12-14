@@ -7,6 +7,7 @@ import {
   DONE,
   ORDER_UID,
   PROCESSING,
+  SHIPPED,
   assertRejected,
   captureErrorLogs,
   createOrderFixtures,
@@ -93,6 +94,38 @@ const GET_ORDER_BY_KEY_QUERY = `
           requestHash
           stockReserved
           notifiedAt
+          status: orderStatus
+          createdAt
+        }
+      }
+    }
+  }
+`;
+
+const GET_ORDER_BY_DOCUMENT_ID_QUERY = `
+  query GetOrderByDocumentId($documentId: ID!) {
+    orders: orders_connection(
+      filters: { documentId: { eq: $documentId } }
+      pagination: { limit: 1 }
+    ) {
+      data {
+        id
+        attributes {
+          name
+          lastName
+          phoneNumber
+          address
+          department
+          deliveryType
+          street
+          house
+          apartment
+          order
+          promocode
+          promocodeDiscount
+          notifiedAt
+          notifyClaimedAt
+          postedAt
           status: orderStatus
           createdAt
         }
@@ -332,6 +365,36 @@ describe("storefront GraphQL with the API token", () => {
       data: { id: Number(order.id), marked: true },
     });
     assert.equal((await unnotified()).includes(String(order.id)), false);
+  });
+
+  test("the storefront reads one order by document id with its post time and status", async () => {
+    const coal = await f.catalog.coal();
+    const order = await f.createOrder([{ compositeId: coal.compositeId, quantity: 1 }]);
+    const read = async () => {
+      const lookup = await graphql(GET_ORDER_BY_DOCUMENT_ID_QUERY, { documentId: order.documentId });
+      assert.equal(lookup.errors, undefined, JSON.stringify(lookup.errors));
+      return lookup.data.orders.data;
+    };
+
+    const [fresh] = await read();
+    assert.equal(String(fresh.id), String(order.id));
+    assert.equal(fresh.attributes.status, "V_obrobczi");
+    assert.equal(fresh.attributes.postedAt, null);
+
+    const mark = await request(`/api/orders/${order.id}/mark-notified`, {
+      token: storefrontToken,
+      body: { posts: [{ messageId: 987001, text: "🔄 В обробці\nrepost" }] },
+    });
+    assert.equal(mark.status, 200, JSON.stringify(mark.body));
+    await f.updateOrder(order, { orderStatus: SHIPPED });
+
+    const [posted] = await read();
+    assert.ok(Number.isFinite(Date.parse(posted.attributes.postedAt)));
+    assert.equal(posted.attributes.status, "Vidpravleno");
+
+    const unknown = await graphql(GET_ORDER_BY_DOCUMENT_ID_QUERY, { documentId: "nosuchdocument" });
+    assert.equal(unknown.errors, undefined, JSON.stringify(unknown.errors));
+    assert.deepEqual(unknown.data.orders.data, []);
   });
 
   test("a courier order keeps its delivery type and address", async () => {

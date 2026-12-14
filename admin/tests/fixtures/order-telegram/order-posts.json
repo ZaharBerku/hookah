@@ -275,5 +275,98 @@
     "messages": [
       "🔄 В обробці\n    № TEST-1001\n    📅 Замовлення від 15.01.2026\n    🔔 <b>Нове замовлення</b>\n\n    👤 <b>Ім'я:</b> Test Buyer\n    🏙️ <b>Місто:</b> Київ\n    📞 <b>Телефон:</b> +380000000000\n    🏢 <b>Відділення:</b> Відділення №1\n    ----------------------\n    🛒 <b>Замовлення:</b>\n        ----------------------\n            1️⃣ <b>Назва:</b> Tom &amp; \"Jerry\" &lt;b&gt;\n                 <b>Кількість:</b> 2\n                 <b>Ціна:</b>  250грн\n                 <b>Знижка:</b> 0%\n                ---------------------- ----------------------\n            2️⃣ <b>Назва:</b> Кількість: 5\n                 <b>Кількість:</b> 5\n                 <b>Ціна:</b>  500грн\n                 <b>Знижка:</b> 10%\n                ---------------------- ----------------------\n            3️⃣ <b>Назва:</b> Plain\n                 <b>Кількість:</b> 1\n                 <b>Ціна:</b>  100грн\n                 <b>Знижка:</b> 0%\n                ----------------------\n      ----------------------\n      <b>Промокод:</b> Відсутній\n      <b>Знижка промокода:</b> 0%\n      💵 <b>Загальна сума:</b> 3100 грн\n      💵 <b>Загальна сума зі знижкою:</b> 2850 грн\n<a href=\"https://admin.example.test/orders/1\">Відкрити в адмінці</a>"
     ]
+  },
+  {
+    "name": "summary-alone",
+    "input": {
+      "orderId": "TEST-1001",
+      "firstName": "Test",
+      "lastName": "Buyer",
+      "city": "Київ",
+      "phone": "+380000000000",
+      "warehouse": "Відділення №1",
+      "deliveryType": "warehouse",
+      "promocode": null,
+      "promocodeDiscount": 0,
+      "adminUrl": "https://admin.example.test/orders/1",
+      "createdAt": "2026-01-15T10:00:00Z",
+      "items": [
+        {
+          "name": "Long item 1 wwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwww",
+          "price": 100,
+          "discount": 0,
+          "quantity": 1
+        },
+        {
+          "name": "Long item 2 wwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwww",
+          "price": 100,
+          "discount": 0,
+          "quantity": 1
+        },
+        {
+          "name": "Long item 3 wwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwww",
+          "price": 100,
+          "discount": 0,
+          "quantity": 1
+        },
+        {
+          "name": "Long item 4 wwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwww",
+          "price": 100,
+          "discount": 0,
+          "quantity": 1
+        },
+        {
+          "name": "Long item 5 wwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwww",
+          "price": 100,
+          "discount": 0,
+          "quantity": 1
+        },
+        {
+          "name": "Long item 6 wwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwww",
+          "price": 100,
+          "discount": 0,
+          "quantity": 1
+        }
+      ]
+    },
+    "messages": [
+      "🔄 В обробці\n    № TEST-1001 (1/2)\n    📅 Замовлення від 15.01.2026\n    🔔 <b>Нове замовлення</b>\n\n    👤 <b>Ім'я:</b> Test Buyer\n    🏙️ <b>Місто:</b> Київ\n    📞 <b>Телефон:</b> +380000000000\n    🏢 <b>Відділення:</b> Відділення №1\n    ----------------------\n    🛒 <b>Замовлення:</b>\n        ----------------------\n            1️⃣ <b>Назва:</b> Long item 1 wwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwww\n                 <b>Кількість:</b> 1\n                 <b>Ціна:</b>  100грн\n                 <b>Знижка:</b> 0%\n                ---------------------- ----------------------\n            2️⃣ <b>Назва:</b> Long item 2 wwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwww\n                 <b>Кількість:</b> 1\n                 <b>Ціна:</b>  100грн\n                 <b>Знижка:</b> 0%\n                ---------------------- ----------------------\n            3️⃣ <b>Назва:</b> Long item 3 wwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwww\n                 <b>Кількість:</b> 1\n                 <b>Ціна:</b>  100грн\n                 <b>Знижка:</b> 0%\n                ---------------------- ----------------------\n            4️⃣ <b>Назва:</b> Long item 4 wwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwww\n                 <b>Кількість:</b> 1\n                 <b>Ціна:</b>  100грн\n                 <b>Знижка:</b> 0%\n                ---------------------- ----------------------\n            5️⃣ <b>Назва:</b> Long item 5 wwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwww\n                 <b>Кількість:</b> 1\n                 <b>Ціна:</b>  100грн\n                 <b>Знижка:</b> 0%\n                ---------------------- ----------------------\n            6️⃣ <b>Назва:</b> Long item 6 wwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwww\n                 <b>Кількість:</b> 1\n                 <b>Ціна:</b>  100грн\n                 <b>Знижка:</b> 0%\n                ----------------------",
+      "\n    № TEST-1001 (2/2)\n      ----------------------\n      <b>Промокод:</b> Відсутній\n      <b>Знижка промокода:</b> 0%\n      💵 <b>Загальна сума:</b> 600 грн\n      💵 <b>Загальна сума зі знижкою:</b> 600 грн\n<a href=\"https://admin.example.test/orders/1\">Відкрити в адмінці</a>"
+    ]
+  },
+  {
+    "name": "courier-no-admin-link",
+    "input": {
+      "orderId": "TEST-1001",
+      "firstName": "Test",
+      "lastName": "Buyer",
+      "city": "Київ",
+      "phone": "+380000000000",
+      "warehouse": "Відділення №1",
+      "deliveryType": "courier",
+      "promocode": null,
+      "promocodeDiscount": 0,
+      "createdAt": "2026-01-15T10:00:00Z",
+      "street": "Test street",
+      "house": "1",
+      "apartment": "2",
+      "items": [
+        {
+          "name": "Tobacco Alpha",
+          "price": 450,
+          "discount": 10,
+          "quantity": 3
+        },
+        {
+          "name": "Coal Beta",
+          "price": 300,
+          "discount": 0,
+          "quantity": 2
+        }
+      ]
+    },
+    "messages": [
+      "🔄 В обробці\n    № TEST-1001\n    📅 Замовлення від 15.01.2026\n    🔔 <b>Нове замовлення</b>\n\n    👤 <b>Ім'я:</b> Test Buyer\n    🏙️ <b>Місто:</b> Київ\n    📞 <b>Телефон:</b> +380000000000\n    🚚 <b>Доставка:</b> кур'єр Нової пошти\n    🏠 <b>Адреса:</b> Test street, буд. 1, кв. 2\n    ----------------------\n    🛒 <b>Замовлення:</b>\n        ----------------------\n            1️⃣ <b>Назва:</b> Tobacco Alpha\n                 <b>Кількість:</b> 3\n                 <b>Ціна:</b>  450грн\n                 <b>Знижка:</b> 10%\n                ---------------------- ----------------------\n            2️⃣ <b>Назва:</b> Coal Beta\n                 <b>Кількість:</b> 2\n                 <b>Ціна:</b>  300грн\n                 <b>Знижка:</b> 0%\n                ----------------------\n      ----------------------\n      <b>Промокод:</b> Відсутній\n      <b>Знижка промокода:</b> 0%\n      💵 <b>Загальна сума:</b> 1950 грн\n      💵 <b>Загальна сума зі знижкою:</b> 1815 грн\n    "
+    ]
   }
 ]

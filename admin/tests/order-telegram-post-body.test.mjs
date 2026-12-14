@@ -17,6 +17,16 @@ const fixtures = Object.fromEntries(
 
 const NONE = { client_refused: 0, supplier_out: 0 };
 
+const postedTotals = (name) => {
+  const text = fixtures[name].messages.join("\n");
+  const read = (label) =>
+    Number(text.match(new RegExp(`${label}:</b> (\\d+) грн`))[1]);
+  return {
+    amount: read("Загальна сума"),
+    amountWithDiscount: read("Загальна сума зі знижкою"),
+  };
+};
+
 const viewFor = (name, changes = {}, totals = {}) => {
   const { input } = fixtures[name];
   const positions = input.items.map((item, index) => ({
@@ -44,10 +54,7 @@ const viewFor = (name, changes = {}, totals = {}) => {
       amountWithDiscount: sum((p) => p.quantity, net),
       ...totals,
     },
-    originalTotals: {
-      amount: sum((p) => p.originalQuantity, gross),
-      amountWithDiscount: sum((p) => p.originalQuantity, net),
-    },
+    originalTotals: postedTotals(name),
   };
 };
 
@@ -82,7 +89,6 @@ test("removing position 2 strikes it out and shows the new sums", () => {
   assert.equal(view.originalTotals.amount, 3600);
   assert.equal(view.originalTotals.amountWithDiscount, 3390);
   assert.equal(text, expected);
-  assert.ok(text.length <= base.length);
 });
 
 test("both reasons are listed on a removed position, client first", () => {
@@ -155,10 +161,24 @@ test("only the changed blocks of twelve items differ", () => {
   assert.ok(!text.includes("1️⃣0️⃣ <s>"));
 });
 
-test("a change in the second post is patched there and sums land in the last", () => {
-  const { messages, input } = fixtures["two-posts"];
+test("removing position 1 of two posts shortens post 1 and grows the last post by the sum suffixes", () => {
+  const { messages } = fixtures["two-posts"];
   assert.equal(messages.length, 2);
-  const firstOfSecond = messages[0].match(/(?:\d️⃣)+ <b>Назва/g).length + 1;
+  const view = viewFor("two-posts", {
+    1: { quantity: 0, removed: { client_refused: 1, supplier_out: 0 } },
+  });
+  const patched = patchPostTexts(messages, view);
+  const suffixes =
+    ` (було ${view.originalTotals.amount})`.length +
+    ` (було ${view.originalTotals.amountWithDiscount})`.length;
+  assert.ok(patched[0].length < messages[0].length);
+  assert.equal(patched[1].length, messages[1].length + suffixes);
+});
+
+test("a change in the second post is patched there and sums land in the last", () => {
+  const { messages } = fixtures["two-posts"];
+  const firstOfSecond =
+    messages[0].match(/(?:\d\uFE0F\u20E3)+ <b>Назва/g).length + 1;
   const view = viewFor("two-posts", {
     [firstOfSecond]: {
       quantity: 0,
@@ -166,13 +186,84 @@ test("a change in the second post is patched there and sums land in the last", (
     },
   });
   const patched = patchPostTexts(messages, view);
-  assert.equal(patched.length, 2);
+  const block = new RegExp(
+    `${String(firstOfSecond)
+      .split("")
+      .map((d) => `${d}\uFE0F\u20E3`)
+      .join("")} <b>Назва:</b> (.*)\\n( *)<b>Кількість:.*\\n.*\\n.*`,
+  );
+  const [whole, name, indent] = messages[1].match(block);
+  const expected = messages[1]
+    .replace(
+      whole,
+      whole.replace(
+        / <b>Назва:<\/b> .*\n.*\n.*\n.*/,
+        ` <s><b>Назва:</b> ${name}</s>\n${indent}${CLIENT}`,
+      ),
+    )
+    .replace(
+      `Загальна сума:</b> ${view.originalTotals.amount} грн`,
+      `Загальна сума:</b> ${view.totals.amount} грн (було ${view.originalTotals.amount})`,
+    )
+    .replace(
+      `зі знижкою:</b> ${view.originalTotals.amountWithDiscount} грн`,
+      `зі знижкою:</b> ${view.totals.amountWithDiscount} грн (було ${view.originalTotals.amountWithDiscount})`,
+    );
   assert.equal(patched[0], messages[0]);
-  assert.ok(patched[1].includes("<s><b>Назва:</b> Long item"));
-  assert.ok(patched[1].includes(`${CLIENT}`));
-  assert.ok(/Загальна сума:<\/b> \d+ грн \(було \d+\)/.test(patched[1]));
-  assert.ok(patched[1].length <= messages[1].length);
-  assert.equal(input.items.length, view.positions.length);
+  assert.equal(patched[1], expected);
+});
+
+test("a removal in the item post and the summary-only post patches both", () => {
+  const { messages } = fixtures["summary-alone"];
+  assert.equal(messages.length, 2);
+  const view = viewFor("summary-alone", {
+    6: { quantity: 0, removed: { client_refused: 1, supplier_out: 0 } },
+  });
+  const patched = patchPostTexts(messages, view);
+  assert.ok(patched[0].includes(`6️⃣ <s><b>Назва:</b> Long item 6 `));
+  assert.ok(patched[0].includes(CLIENT));
+  assert.equal(
+    patched[1],
+    messages[1]
+      .replace(
+        "Загальна сума:</b> 600 грн",
+        "Загальна сума:</b> 500 грн (було 600)",
+      )
+      .replace("зі знижкою:</b> 600 грн", "зі знижкою:</b> 500 грн (було 600)"),
+  );
+});
+
+test("a reduction in the courier order without an admin link is patched", () => {
+  const { messages } = fixtures["courier-no-admin-link"];
+  const view = viewFor(
+    "courier-no-admin-link",
+    { 1: { quantity: 1, removed: { client_refused: 2, supplier_out: 0 } } },
+    { amount: 1050, amountWithDiscount: 1005 },
+  );
+  const [text] = patchPostTexts(messages, view);
+  assert.ok(
+    text.includes(
+      `<b>Кількість:</b> 1 (було 3, ${CLIENT})\n                 <b>Ціна:</b>  450грн`,
+    ),
+  );
+  assert.ok(text.includes("Загальна сума:</b> 1050 грн (було 1950)"));
+  assert.ok(text.includes("зі знижкою:</b> 1005 грн (було 1815)"));
+});
+
+test("returns null when a position number does not match its block", () => {
+  const view = viewFor("three-items", {
+    1: { quantity: 0, removed: { client_refused: 1, supplier_out: 0 } },
+  });
+  view.positions[1].position = 5;
+  assert.equal(patchPostTexts(fixtures["three-items"].messages, view), null);
+});
+
+test("returns null when a sum is not an integer", () => {
+  const view = viewFor("three-items", {
+    1: { quantity: 0, removed: { client_refused: 1, supplier_out: 0 } },
+  });
+  view.totals.amountWithDiscount = 1234.5;
+  assert.equal(patchPostTexts(fixtures["three-items"].messages, view), null);
 });
 
 test("special names keep their escaping and a name like a quantity line does not shift the patch", () => {

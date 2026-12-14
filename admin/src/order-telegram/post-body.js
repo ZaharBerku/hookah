@@ -1,8 +1,8 @@
 "use strict";
 
-const { REASON_LABEL } = require("./texts");
+const { REASON, REASON_LABEL } = require("./texts");
 
-const REASON_ORDER = ["client_refused", "supplier_out"];
+const REASON_ORDER = [REASON.clientRefused, REASON.supplierOut];
 
 const keycap = (number) =>
   String(number)
@@ -66,13 +66,20 @@ const patchAmount = (texts, pattern, label, current, original) => {
 
 const patchPostTexts = (baseTexts, view) => {
   if (!view.changed) return baseTexts;
+  const sums = [
+    view.totals.amount,
+    view.totals.amountWithDiscount,
+    view.originalTotals.amount,
+    view.originalTotals.amountWithDiscount,
+  ];
+  if (!sums.every(Number.isInteger)) return null;
 
   const state = { index: 0, failed: false };
   let texts = baseTexts.map((text) =>
     text.replace(ITEM_BLOCK, (...args) => {
       state.index += 1;
       const position = view.positions[state.index - 1];
-      if (!position) {
+      if (!position || position.position !== state.index) {
         state.failed = true;
         return args[0];
       }

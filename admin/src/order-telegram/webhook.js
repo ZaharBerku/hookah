@@ -5,11 +5,9 @@ const { scrub } = require("../supplier-watch/telegram");
 const { createUpdateHandler } = require("./handler");
 const { orderTelegramClient, readOrderTelegramConfig } = require("./settings");
 
-const ORDER_UID = "api::order.order";
 const SECRET_HEADER = "x-telegram-bot-api-secret-token";
 const WEBHOOK_PATH = "/api/order-telegram/webhook";
 const ALLOWED_UPDATES = ["message", "edited_message"];
-const MAX_ORDER_ID = 2 ** 31 - 1;
 
 const handlers = new WeakMap();
 
@@ -70,31 +68,10 @@ const registerOrderTelegramRoutes = (strapi) => {
         },
         config: { auth: false },
       },
-      {
-        method: "GET",
-        path: "/order-telegram/orders/:id",
-        handler: async (ctx) => {
-          ctx.set("Cache-Control", "no-store");
-          const raw = String(ctx.params.id ?? "");
-          const id = /^[1-9]\d{0,9}$/.test(raw) ? Number(raw) : 0;
-          const order =
-            id > 0 && id <= MAX_ORDER_ID
-              ? await strapi.db.query(ORDER_UID).findOne({ where: { id }, select: ["documentId"] })
-              : null;
-          if (!order) {
-            ctx.status = 404;
-            ctx.body = { error: "NOT_FOUND" };
-            return;
-          }
-          ctx.redirect(`/admin/content-manager/collection-types/${ORDER_UID}/${order.documentId}`);
-        },
-        config: { auth: false },
-      },
     ],
   });
 };
 
-// Never throws: a failed registration only logs.
 const bootOrderTelegram = async (strapi) => {
   const config = readOrderTelegramConfig(strapi);
   if (!config.ready) return false;

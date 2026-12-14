@@ -28,6 +28,7 @@ const CREATE_ORDER_MUTATION = `
       data {
         id
         attributes {
+          documentId
           name
           lastName
           phoneNumber
@@ -79,6 +80,7 @@ const GET_ORDER_BY_KEY_QUERY = `
       data {
         id
         attributes {
+          documentId
           name
           lastName
           phoneNumber
@@ -111,6 +113,7 @@ const GET_ORDER_BY_DOCUMENT_ID_QUERY = `
       data {
         id
         attributes {
+          documentId
           name
           lastName
           phoneNumber
@@ -149,6 +152,7 @@ const GET_UNNOTIFIED_ORDERS_QUERY = `
       data {
         id
         attributes {
+          documentId
           name
           lastName
           phoneNumber
@@ -300,6 +304,9 @@ describe("storefront GraphQL with the API token", () => {
     assert.equal(created.errors, undefined, JSON.stringify(created.errors));
     const order = created.data.createOrder.data;
     assert.match(String(order.id), /^\d+$/);
+    const row = await strapi.db.query("api::order.order").findOne({ where: { id: order.id }, select: ["documentId"] });
+    assert.ok(row.documentId);
+    assert.equal(order.attributes.documentId, row.documentId);
     assert.equal(order.attributes.status, "V_obrobczi");
     assert.equal(order.attributes.promocodeDiscount, 0);
     assert.equal(order.attributes.deliveryType, null);
@@ -324,6 +331,7 @@ describe("storefront GraphQL with the API token", () => {
     assert.equal(lookup.errors, undefined, JSON.stringify(lookup.errors));
     const [stored] = lookup.data.orders.data;
     assert.equal(String(stored.id), String(order.id));
+    assert.equal(stored.attributes.documentId, row.documentId);
     assert.equal(stored.attributes.stockReserved, true);
     assert.equal(stored.attributes.status, "V_obrobczi");
     assert.equal(stored.attributes.requestHash, "hash");
@@ -357,6 +365,7 @@ describe("storefront GraphQL with the API token", () => {
       (row) => String(row.id) === String(order.id)
     );
     assert.ok(Number.isFinite(Date.parse(claimed.attributes.notifyClaimedAt)));
+    assert.equal(claimed.attributes.documentId, row.documentId);
 
     const mark = await request(`/api/orders/${order.id}/mark-notified`, {
       token: storefrontToken,
@@ -378,6 +387,7 @@ describe("storefront GraphQL with the API token", () => {
 
     const [fresh] = await read();
     assert.equal(String(fresh.id), String(order.id));
+    assert.equal(fresh.attributes.documentId, order.documentId);
     assert.equal(fresh.attributes.status, "V_obrobczi");
     assert.equal(fresh.attributes.postedAt, null);
 

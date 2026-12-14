@@ -3,7 +3,7 @@ import { EventEmitter } from "node:events";
 import { readFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { after, afterEach, before, beforeEach, test } from "node:test";
-import { ORDER_UID, PROCESSING, createOrderFixtures } from "./order-fixtures.mjs";
+import { PROCESSING, createOrderFixtures } from "./order-fixtures.mjs";
 import { startStrapi } from "./support/strapi.mjs";
 
 const require = createRequire(import.meta.url);
@@ -95,15 +95,21 @@ const postedOrder = async () => {
 
 test("the webhook answers 503 while the bot is not configured", async () => {
   strapi.config.set("order-telegram", { ...CONFIG, botToken: "" });
+  const handled = [];
+  strapi.orderTelegramHandler = { handle: async (update) => void handled.push(update) };
   const response = await post(fixture("plain-comment"));
   assert.equal(response.status, 503);
+  assert.deepEqual(handled, []);
 });
 
 test("the webhook answers 401 to a wrong, missing or differently sized secret", async () => {
+  const handled = [];
+  strapi.orderTelegramHandler = { handle: async (update) => void handled.push(update) };
   for (const headers of [{ [HEADER]: "wrong-secret" }, {}, { [HEADER]: "x" }, { [HEADER]: `${SECRET}-longer` }]) {
     const response = await post(fixture("plain-comment"), headers);
     assert.equal(response.status, 401, JSON.stringify(headers));
   }
+  assert.deepEqual(handled, []);
   assert.equal(client.calls.length, 0);
 });
 
@@ -151,26 +157,6 @@ test("a handler that throws gives 500 and no token in the log", async () => {
   assert.equal(errors.length, 1);
   assert.ok(errors[0].includes("boom"));
   assert.ok(!errors[0].includes(TOKEN));
-});
-
-test("the admin link redirects to the order in the Content Manager", async () => {
-  const coal = await f.catalog.coal();
-  const order = await f.createOrder([{ compositeId: coal.compositeId, quantity: 1 }]);
-  const row = await strapi.db.query(ORDER_UID).findOne({ where: { id: order.id }, select: ["documentId"] });
-  const response = await fetch(`${app.url}/api/order-telegram/orders/${order.id}`, { redirect: "manual" });
-  assert.equal(response.status, 302);
-  assert.equal(
-    response.headers.get("location"),
-    `/admin/content-manager/collection-types/api::order.order/${row.documentId}`
-  );
-});
-
-test("the admin link answers 404 for an unknown or invalid id", async () => {
-  for (const id of ["999999999", "0", "-1", "abc", "1.5", "99999999999999999999"]) {
-    const response = await fetch(`${app.url}/api/order-telegram/orders/${id}`, { redirect: "manual" });
-    assert.equal(response.status, 404, id);
-    assert.equal(response.headers.get("location"), null, id);
-  }
 });
 
 test("boot registers the webhook once with the three parameters", async () => {

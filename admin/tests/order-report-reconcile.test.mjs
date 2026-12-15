@@ -1,0 +1,357 @@
+import assert from "node:assert/strict";
+import { createRequire } from "node:module";
+import { after, before, beforeEach, test } from "node:test";
+import { createOrderFixtures } from "./order-fixtures.mjs";
+import { createFakeSheet } from "./support/fake-sheet.mjs";
+import { startStrapi } from "./support/strapi.mjs";
+
+const require = createRequire(import.meta.url);
+const {
+  bootOrderReportWhenListening,
+  createReconcileScheduler,
+  kyivClock,
+  reconcileOrders,
+  startOrderReportReconcile,
+  stopOrderReportReconcile,
+} = require("../src/order-report/reconcile.js");
+const { resetLayoutCache } = require("../src/order-report/layout.js");
+
+const INCOME = "Доходи";
+const DAY_MS = 24 * 60 * 60 * 1000;
+const NOW = new Date("2026-12-15T10:00:00.000Z");
+
+let app;
+let strapi;
+let f;
+let productSequence = 0;
+
+before(async () => {
+  app = await startStrapi({ name: "order_report_reconcile" });
+  strapi = app.strapi;
+  f = createOrderFixtures(strapi);
+});
+after(() => app?.stop());
+beforeEach(async () => {
+  resetLayoutCache();
+  const old = new Date("2000-01-01T00:00:00.000Z");
+  await f.orders().update({ created_at: old, updated_at: old });
+});
+
+const daysAgo = (days) => new Date(NOW.getTime() - days * DAY_MS);
+
+const createOrder = async ({ created, updated = created }) => {
+  productSequence += 1;
+  const product = await f.createProduct({ name: `Reconcile item ${productSequence}`, price: 120, stock: 10 });
+  const order = await f.createOrder([{ compositeId: product.compositeId, quantity: 1 }]);
+  await f.orders().where("id", order.id).update({ created_at: created, updated_at: updated });
+  return order;
+};
+
+const captureLog = (level) => {
+  const lines = [];
+  const original = strapi.log[level];
+  strapi.log[level] = (message) => lines.push(String(message));
+  return { lines, restore: () => (strapi.log[level] = original) };
+};
+
+const withConfig = async (values, work) => {
+  const previous = Object.fromEntries(
+    Object.keys(values).map((key) => [key, strapi.config.get(`order-report.${key}`)])
+  );
+  for (const [key, value] of Object.entries(values)) strapi.config.set(`order-report.${key}`, value);
+  try {
+    return await work();
+  } finally {
+    for (const [key, value] of Object.entries(previous)) strapi.config.set(`order-report.${key}`, value);
+  }
+};
+
+const fakeTimers = () => {
+  const pending = new Set();
+  return {
+    setTimer: (callback, ms) => {
+      const handle = { callback, ms };
+      pending.add(handle);
+      return handle;
+    },
+    clearTimer: (handle) => pending.delete(handle),
+    pending,
+    fire() {
+      const [handle] = pending;
+      assert.ok(handle, "no timer is pending");
+      pending.delete(handle);
+      handle.callback();
+    },
+  };
+};
+
+const deferred = () => {
+  let resolve;
+  const promise = new Promise((done) => (resolve = done));
+  return { promise, resolve };
+};
+
+const SUMMARY = { total: 0, synced: 0, unchanged: 0, failed: 0, stopped: false };
+
+test("syncs orders created or updated within the window, oldest first, and pauses between them", async () => {
+  const updatedLately = await createOrder({ created: daysAgo(10), updated: daysAgo(1) });
+  const recent = await createOrder({ created: daysAgo(2) });
+  const tooOld = await createOrder({ created: daysAgo(20), updated: daysAgo(9) });
+  const middle = await createOrder({ created: daysAgo(6) });
+  const fake = createFakeSheet();
+  const pauses = [];
+
+  const result = await reconcileOrders(strapi, {
+    now: NOW,
+    client: fake.client,
+    pauseMs: 1500,
+    sleep: async (ms) => pauses.push(ms),
+  });
+
+  assert.deepEqual(result, { ...SUMMARY, total: 3, synced: 3 });
+  assert.deepEqual(pauses, [1500, 1500]);
+  assert.equal(fake.findRow(INCOME, "B", updatedLately.id), 2);
+  assert.equal(fake.findRow(INCOME, "B", middle.id), 3);
+  assert.equal(fake.findRow(INCOME, "B", recent.id), 4);
+  assert.equal(fake.findRow(INCOME, "B", tooOld.id), 0);
+});
+
+test("a second run finds nothing to write", async () => {
+  await createOrder({ created: daysAgo(1) });
+  await createOrder({ created: daysAgo(3) });
+  const fake = createFakeSheet();
+  await reconcileOrders(strapi, { now: NOW, client: fake.client, pauseMs: 0 });
+  const writes = fake.writes().length;
+
+  const result = await reconcileOrders(strapi, { now: NOW, client: fake.client, pauseMs: 0 });
+
+  assert.deepEqual(result, { ...SUMMARY, total: 2, unchanged: 2 });
+  assert.equal(fake.writes().length, writes);
+});
+
+test("one failing order is logged and the others are still synced", async () => {
+  const first = await createOrder({ created: daysAgo(3) });
+  const second = await createOrder({ created: daysAgo(2) });
+  const third = await createOrder({ created: daysAgo(1) });
+  const fake = createFakeSheet();
+  fake.failNext("batchUpdate", new Error("Google said no"));
+  const errors = captureLog("error");
+  const infos = captureLog("info");
+
+  let result;
+  try {
+    result = await reconcileOrders(strapi, { now: NOW, client: fake.client, pauseMs: 0 });
+  } finally {
+    errors.restore();
+    infos.restore();
+  }
+
+  assert.deepEqual(result, { ...SUMMARY, total: 3, synced: 2, failed: 1 });
+  assert.deepEqual(errors.lines, [`Order report reconcile: order ${first.id} failed: Google said no`]);
+  assert.deepEqual(infos.lines, ["Order report reconcile: 3 orders, 2 synced, 0 unchanged, 1 failed"]);
+  assert.equal(fake.findRow(INCOME, "B", first.id), 0);
+  assert.ok(fake.findRow(INCOME, "B", second.id) > 0);
+  assert.ok(fake.findRow(INCOME, "B", third.id) > 0);
+});
+
+test("three failures in a row stop the run", async () => {
+  for (let day = 5; day >= 1; day -= 1) await createOrder({ created: daysAgo(day) });
+  const fake = createFakeSheet();
+  const broken = Object.fromEntries(
+    Object.keys(fake.client).map((method) => [
+      method,
+      async () => {
+        throw new Error("The headers of the sheet do not match");
+      },
+    ])
+  );
+  const errors = captureLog("error");
+
+  let result;
+  try {
+    result = await reconcileOrders(strapi, { now: NOW, client: broken, pauseMs: 0 });
+  } finally {
+    errors.restore();
+  }
+
+  assert.deepEqual(result, { ...SUMMARY, total: 5, failed: 3, stopped: true });
+  assert.equal(errors.lines.length, 4);
+  assert.match(errors.lines[3], /stopped after 3 failed orders in a row/);
+});
+
+test("does nothing when Google Sheets is not configured", async () => {
+  await createOrder({ created: daysAgo(1) });
+
+  assert.deepEqual(await reconcileOrders(strapi, { now: NOW, client: null }), SUMMARY);
+  assert.equal(startOrderReportReconcile(strapi), null);
+  assert.equal(bootOrderReportWhenListening(strapi), false);
+  assert.equal(await stopOrderReportReconcile(strapi), true);
+});
+
+test("starts only when the credentials are present and stops cleanly", async () => {
+  const timers = fakeTimers();
+  await withConfig({ sheetId: "sheet", clientEmail: "robot@example.com", privateKey: "key" }, async () => {
+    const scheduler = startOrderReportReconcile(strapi, timers);
+    assert.ok(scheduler);
+    assert.equal(scheduler.running, true);
+    assert.equal(timers.pending.size, 1);
+
+    assert.equal(await stopOrderReportReconcile(strapi), true);
+    assert.equal(scheduler.running, false);
+    assert.equal(timers.pending.size, 0);
+  });
+});
+
+test("Kyiv dates follow the Kyiv calendar day, not UTC", () => {
+  assert.deepEqual(kyivClock(new Date("2026-12-15T21:30:00.000Z")), { day: "2026-12-15", hour: 23 });
+  assert.deepEqual(kyivClock(new Date("2026-12-15T22:30:00.000Z")), { day: "2026-12-16", hour: 0 });
+  assert.deepEqual(kyivClock(new Date("2026-07-15T21:30:00.000Z")), { day: "2026-07-16", hour: 0 });
+});
+
+test("runs once per Kyiv day at or after the reconcile hour", async () => {
+  const clock = { now: new Date("2026-12-15T01:30:00.000Z") };
+  const runs = [];
+  const timers = fakeTimers();
+  const scheduler = createReconcileScheduler({
+    strapi,
+    now: () => clock.now,
+    reconcile: async (_strapi, options) => {
+      runs.push(options.now.toISOString());
+      return SUMMARY;
+    },
+    ...timers,
+  });
+  scheduler.start();
+  try {
+    const at = async (iso) => {
+      clock.now = new Date(iso);
+      timers.fire();
+      await scheduler.tick();
+    };
+    await at("2026-12-15T01:30:00.000Z");
+    assert.deepEqual(runs, []);
+    await at("2026-12-15T02:05:00.000Z");
+    assert.deepEqual(runs, ["2026-12-15T02:05:00.000Z"]);
+    await at("2026-12-15T09:00:00.000Z");
+    assert.equal(runs.length, 1);
+    await at("2026-12-16T01:59:00.000Z");
+    assert.equal(runs.length, 1);
+    await at("2026-12-16T02:00:00.000Z");
+    assert.deepEqual(runs.slice(1), ["2026-12-16T02:00:00.000Z"]);
+    assert.equal(timers.pending.size, 1);
+  } finally {
+    await scheduler.stop();
+  }
+});
+
+test("the day turns at Kyiv midnight", async () => {
+  await withConfig({ reconcileHour: 0 }, async () => {
+    const clock = { now: new Date("2026-12-15T21:30:00.000Z") };
+    let runs = 0;
+    const scheduler = createReconcileScheduler({
+      strapi,
+      now: () => clock.now,
+      reconcile: async () => {
+        runs += 1;
+        return SUMMARY;
+      },
+      ...fakeTimers(),
+    });
+    scheduler.start();
+    try {
+      await scheduler.tick();
+      assert.equal(runs, 1);
+      clock.now = new Date("2026-12-15T21:59:00.000Z");
+      await scheduler.tick();
+      assert.equal(runs, 1);
+      clock.now = new Date("2026-12-15T22:30:00.000Z");
+      await scheduler.tick();
+      assert.equal(runs, 2);
+    } finally {
+      await scheduler.stop();
+    }
+  });
+});
+
+test("a tick during a run does not start a second run", async () => {
+  const clock = { now: new Date("2026-12-15T05:00:00.000Z") };
+  const gate = deferred();
+  let runs = 0;
+  const timers = fakeTimers();
+  const scheduler = createReconcileScheduler({
+    strapi,
+    now: () => clock.now,
+    reconcile: async () => {
+      runs += 1;
+      await gate.promise;
+      return SUMMARY;
+    },
+    ...timers,
+  });
+  scheduler.start();
+  try {
+    timers.fire();
+    assert.equal(scheduler.busy, true);
+    clock.now = new Date("2026-12-16T05:00:00.000Z");
+    timers.fire();
+    timers.fire();
+    await new Promise((resolve) => setImmediate(resolve));
+    assert.equal(runs, 1);
+
+    gate.resolve();
+    await scheduler.tick();
+    assert.equal(scheduler.busy, false);
+    timers.fire();
+    await scheduler.tick();
+    assert.equal(runs, 2);
+  } finally {
+    await scheduler.stop();
+  }
+});
+
+test("stopping during a run halts it before the next order and waits for it", async () => {
+  const orders = [];
+  for (let day = 3; day >= 1; day -= 1) orders.push(await createOrder({ created: daysAgo(day) }));
+  const fake = createFakeSheet();
+  let scheduler;
+  let stopping;
+  const client = {
+    ...fake.client,
+    batchUpdate: async (data) => {
+      await fake.client.batchUpdate(data);
+      stopping ??= scheduler.stop();
+    },
+  };
+  scheduler = createReconcileScheduler({
+    strapi,
+    now: () => new Date("2026-12-15T05:00:00.000Z"),
+    reconcile: (target, options) => reconcileOrders(target, { ...options, now: NOW, client, pauseMs: 0 }),
+    ...fakeTimers(),
+  });
+  scheduler.start();
+
+  const result = await scheduler.tick();
+
+  assert.equal(await stopping, true);
+  assert.deepEqual(result, { ...SUMMARY, total: 3, synced: 1, stopped: true });
+  assert.ok(fake.findRow(INCOME, "B", orders[0].id) > 0);
+  assert.equal(fake.findRow(INCOME, "B", orders[1].id), 0);
+  assert.equal(scheduler.running, false);
+  assert.equal(scheduler.tick(), null);
+});
+
+test("stop gives up waiting after the timeout", async () => {
+  const gate = deferred();
+  const scheduler = createReconcileScheduler({
+    strapi,
+    now: () => new Date("2026-12-15T05:00:00.000Z"),
+    reconcile: () => gate.promise,
+    ...fakeTimers(),
+  });
+  scheduler.start();
+  const run = scheduler.tick();
+
+  assert.equal(await scheduler.stop({ waitMs: 10 }), false);
+  gate.resolve(SUMMARY);
+  await run;
+});

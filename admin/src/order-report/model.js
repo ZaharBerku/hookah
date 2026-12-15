@@ -1,0 +1,172 @@
+"use strict";
+
+const { parseOrderItems, toInteger } = require("../api/order/utils/order-stock");
+const { orderAmounts } = require("../api/order/utils/order-item-changes");
+const { STATUS, REASON_HEADER } = require("../order-telegram/texts");
+
+const TIME_ZONE = "Europe/Kyiv";
+const DAY_MS = 24 * 60 * 60 * 1000;
+const SERIAL_EPOCH_MS = Date.UTC(1899, 11, 30);
+
+const CATEGORY_LABELS = {
+  hookah: "Кальяни",
+  tobacco: "Тютюн",
+  coal: "Вугілля",
+  accessory: "Аксесуари",
+  bong: "Бонги",
+  pod: "Под-системи",
+};
+
+const ACTION_LABELS = { removed: "прибрано", restored: "повернено" };
+
+const PAID = { yes: "Так", no: "Ні", check: "Перевірити" };
+
+const kyivParts = new Intl.DateTimeFormat("en-GB", {
+  timeZone: TIME_ZONE,
+  year: "numeric",
+  month: "2-digit",
+  day: "2-digit",
+  hour: "2-digit",
+  minute: "2-digit",
+  second: "2-digit",
+  hourCycle: "h23",
+});
+
+const toDate = (value) => {
+  if (value === null || value === undefined || value === "") return null;
+  const date = value instanceof Date ? value : new Date(value);
+  return Number.isNaN(date.getTime()) ? null : date;
+};
+
+const kyivWallClockMs = (date) => {
+  const parts = Object.fromEntries(
+    kyivParts.formatToParts(date).map(({ type, value }) => [type, Number(value)])
+  );
+  return Date.UTC(
+    parts.year,
+    parts.month - 1,
+    parts.day,
+    parts.hour,
+    parts.minute,
+    parts.second
+  );
+};
+
+const dateTimeSerial = (value) => {
+  const date = toDate(value);
+  if (!date) return "";
+  return (kyivWallClockMs(date) - SERIAL_EPOCH_MS) / DAY_MS;
+};
+
+const dateSerial = (value) => {
+  const serial = dateTimeSerial(value);
+  return serial === "" ? "" : Math.floor(serial);
+};
+
+const linesOf = (value) => {
+  const parsed = parseOrderItems(value);
+  return Array.isArray(parsed) ? parsed : [];
+};
+
+const quantityOf = (line) => Math.max(toInteger(line?.quantity) ?? 0, 0);
+
+const textOf = (value) =>
+  value === null || value === undefined ? "" : String(value);
+
+const clientName = (order) =>
+  [order?.name, order?.lastName]
+    .map((part) => textOf(part).trim())
+    .filter(Boolean)
+    .join(" ");
+
+const categoryLabel = (name) => {
+  const value = textOf(name);
+  return Object.hasOwn(CATEGORY_LABELS, value) ? CATEGORY_LABELS[value] : value;
+};
+
+const incomeCells = (order) => {
+  const lines = linesOf(order?.order).filter((line) => quantityOf(line) > 0);
+  const status = textOf(order?.orderStatus);
+  const cancelReason =
+    status === STATUS.cancelled && Object.hasOwn(REASON_HEADER, order?.cancelReason ?? "")
+      ? REASON_HEADER[order.cancelReason]
+      : "";
+  return {
+    date: dateSerial(order?.createdAt),
+    id: order?.id,
+    client: clientName(order),
+    items: lines.map((line) => `${textOf(line.name)} ×${quantityOf(line)}`).join("; "),
+    units: lines.reduce((sum, line) => sum + quantityOf(line), 0),
+    total: orderAmounts(lines).amountWithDiscount,
+    status,
+    documentId: textOf(order?.documentId),
+    cancelReason,
+  };
+};
+
+const positionRows = (order, view) => {
+  const original = parseOrderItems(order?.originalItems);
+  const base = Array.isArray(original) ? original : linesOf(order?.order);
+  const current = linesOf(order?.order);
+  const date = dateSerial(order?.createdAt);
+  return (view?.positions ?? []).map((entry) => {
+    const baseLine = base[entry.position - 1];
+    const now = Array.isArray(original)
+      ? current.find((line) => toInteger(line?.position) === entry.position)
+      : baseLine;
+    const odId = toInteger((now ?? baseLine)?.odId);
+    return {
+      key: `${textOf(order?.documentId)}:${entry.position}`,
+      date,
+      id: order?.id,
+      name: textOf(entry.name),
+      productId: odId ?? "",
+      category: categoryLabel(baseLine?.category),
+      quantity: entry.quantity,
+      price: entry.price,
+      discount: entry.discount,
+    };
+  });
+};
+
+const changeRows = (order, changes) =>
+  [...(changes ?? [])]
+    .sort((a, b) => Number(a.id) - Number(b.id))
+    .map((change) => ({
+      id: change.id,
+      at: dateTimeSerial(change.changedAt),
+      orderId: order?.id,
+      position: change.position,
+      name: textOf(change.name),
+      productId: toInteger(change.odId) ?? "",
+      action: ACTION_LABELS[change.action] ?? textOf(change.action),
+      reason: Object.hasOwn(REASON_HEADER, change.reason ?? "")
+        ? REASON_HEADER[change.reason]
+        : "",
+      quantity: quantityOf(change),
+      author: textOf(change.authorName),
+      stockBefore: toInteger(change.stockBefore) ?? "",
+    }));
+
+const desiredPaid = (status) => {
+  if (status === STATUS.done) return PAID.yes;
+  if (status === STATUS.cancelled) return PAID.no;
+  return PAID.check;
+};
+
+const paidDecision = ({ status, cell, lastWritten }) => {
+  const value = desiredPaid(status);
+  const current = textOf(cell).trim();
+  const owned = current === "" || current === textOf(lastWritten).trim();
+  return { write: owned && current !== value, value };
+};
+
+module.exports = {
+  CATEGORY_LABELS,
+  dateSerial,
+  dateTimeSerial,
+  incomeCells,
+  positionRows,
+  changeRows,
+  paidDecision,
+};

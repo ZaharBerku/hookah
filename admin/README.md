@@ -535,3 +535,62 @@ Known limits:
 The storefront posts the orders and needs `ORDER_TELEGRAM_BOT_TOKEN` and `ORDER_TELEGRAM_CHANNEL_ID` with the same values. Without them orders are still accepted and are sent once the variables are set.
 
 To repost orders that never got a bot post, call `POST /api/cron/repost-orders` on the storefront with `Authorization: Bearer <CRON_SECRET>` and the body `{ "ids": ["<documentId>", ...] }` (at most 10 ids). Only orders that are still open and have no bot post are reposted; an order whose stock was never reserved is skipped as `NOT_RESERVED`, and one the normal flow is sending at that moment as `CLAIMED`. After a `failed` result with the reason `MARK`, delete the posts listed in its `messageIds` from the channel before retrying.
+
+## Order report in Google Sheets
+
+Every order is mirrored into the shop's report spreadsheet. Strapi writes only its own cells; everything else in the spreadsheet belongs to people and formulas. Code lives in `src/order-report/`.
+
+What is written where:
+
+- `Доходи`, one row per order: A order date (a date serial), B order number (the numeric `id`), D client, E items as `Name ×Q; Name ×Q`, F units, G total, H status, I paid (see below), P `documentId`, S cancel reason (`клієнт відмовився`, `немає у постачальника` or empty), T the paid value Strapi last wrote. E, F and G show the current items and total after Telegram commands, the same numbers as the order post.
+- `Позиції`, one row per position of the order: A order date, B order number, C product name, D product id (`odId`), E category in Ukrainian, F quantity, G price, H discount %, M row key `<documentId>:<position>`. Positions follow the original items when the order has `originalItems`, so their numbers never shift.
+- `Зміни складу`, one row per item change made in Telegram: A date and time, B order number, C position, D product, E product id, F action (`прибрано` / `повернено`), G reason, H quantity, I author, J stock on the site before `🚫` set it to 0, K the `order-change` id. Rows are only appended.
+
+Strapi never writes `Доходи` C, J–O, Q, R or `Позиції` I–L (array formulas and the columns people fill), never writes a whole row and never deletes or moves rows. It reads the names and sizes of all sheets, but cell values only of these three, and never writes any other sheet. Values are sent as raw values, so text is never parsed as a formula.
+
+How a row is found: `Доходи` by `documentId` in P (a row with an empty P by the order number in B and the order date in A), `Позиції` by the key in M, `Зміни складу` by the change id in K. Row numbers are never stored, so rows can be sorted, filtered and inserted by hand. A missing row is written to the first empty row under the data, and the sheet grows when it is full.
+
+Paid rule: the wanted value of I is `Так` for `Виконано`, `Ні` for `Скасовано` and `Перевірити` otherwise. Strapi writes it only when I is empty or still holds the value in T, and then updates T too. A value a person typed (for example `Так` for a prepayment, `Повернення` or `Тест`) is left alone until the person sets I back to the value in T. Rows of the old import have an empty T, so a filled I there is never touched.
+
+Removed positions: a position removed with `➖` or `🚫` keeps its row in `Позиції` with quantity 0, a partly removed one shows what is left, and `➕` brings the quantity back. The removal itself is a row in `Зміни складу`.
+
+When it runs:
+
+- After every committed change of an order: creation, an admin edit, a status command or an item command in Telegram. The write runs after the commit, so a Sheets failure never blocks or rolls back the order, the admin save or the bot reply; it is only logged, without secrets.
+- Once a night: from `ORDER_REPORT_RECONCILE_HOUR` (Kyiv time) a check that runs every 15 minutes syncs every order created or updated in the last `ORDER_REPORT_RECONCILE_DAYS` days, oldest first, one at a time with a 1.5 s pause between orders (a service account may make about 60 reads a minute). It runs once per Kyiv day; the day is kept in memory, so a restart after the hour runs it again about a minute after the start. That is harmless because a sync only writes what differs. It stops early on shutdown and after three failed orders in a row (usually wrong sheet headers), and logs one line with the counts at the end. Only the process that serves HTTP runs it.
+- By hand: a restart after the reconcile hour runs it once. Or open `npm run strapi -- console` on the server and run `await require("./src/order-report/reconcile").reconcileOrders(strapi)`; it prints `{ total, synced, unchanged, failed, stopped }`.
+
+Environment variables (the feature is off until the first three are set):
+
+- `ORDER_REPORT_SHEET_ID`: the spreadsheet id from its URL (`/spreadsheets/d/<id>/edit`).
+- `ORDER_REPORT_CLIENT_EMAIL`: the service account's e-mail.
+- `ORDER_REPORT_PRIVATE_KEY`: the service account's private key (`private_key` from its JSON key file).
+- `ORDER_REPORT_TIMEOUT_MS`: optional Google API timeout in milliseconds, 1000–120000, 10000 by default.
+- `ORDER_REPORT_RECONCILE_HOUR`: optional hour (0–23, Kyiv time) from which the nightly reconcile runs, 4 by default.
+- `ORDER_REPORT_RECONCILE_DAYS`: optional window of the nightly reconcile in days, 1–365, 7 by default.
+
+A numeric value outside its range falls back to the default.
+
+Setup:
+
+1. In Google Cloud, create a project (or use an existing one), enable the Google Sheets API and create a service account. Create a JSON key for it. A Google Workspace organisation policy can forbid creating service-account keys; personal Google accounts are not affected.
+2. Share the spreadsheet with the service account's e-mail (`client_email` in the JSON file) as an editor.
+3. Put `ORDER_REPORT_SHEET_ID`, `ORDER_REPORT_CLIENT_EMAIL` and `ORDER_REPORT_PRIVATE_KEY` into the environment. For the key, paste the `private_key` value from the JSON file without the surrounding quotes, keeping its `\n` sequences; Strapi turns them into line breaks. A key pasted with its quotes, with real line breaks or with Windows line endings (`\r\n`) works too. Changing an environment variable on the host restarts the service.
+
+The first sync checks the headers of `Доходи` and `Позиції` and adds `Причина скасування` in `Доходи` S, `Оплачено від Strapi` in `Доходи` T, `Ключ Strapi` in `Позиції` M and the sheet `Зміни складу` with its headers when they are missing. Rows of the old import are adopted, not duplicated:
+
+- A `Доходи` row is found by `documentId` in P; a row with an empty P is adopted when its order number in B and its date in A match the order, and the sync fills P.
+- Rows in `Позиції` have no key: the first sync of an order adopts them by the order number and the product (product id, or the name when the id is empty) and writes the key, without touching `Наш %`. Positions without a matching row are appended. Rows of the order that match no position are left as they are and named in a warning in the log, for a person to remove.
+- Totals of imported rows may change by a hryvnia where the import rounded a discounted price differently: the sync rounds each line down, like the storefront.
+
+Known limits:
+
+- Do not delete or move columns P, M, T or S, and do not rename `Доходи`, `Позиції` or `Зміни складу`. The sync checks the headers and stops when they are wrong, but a lost key column can also make it add the column again and append duplicate rows, and a renamed or deleted `Зміни складу` is created again, empty.
+- A person who sorts or inserts rows in the second between the sync's read and its write can make one update land in the wrong row.
+- A position removed completely keeps the product id of the original line.
+- Orders older than the reconcile window are not revisited; a missed write for them stays missing until the order changes again.
+- Failures never block orders and are only logged; nobody is notified.
+- Test orders are not detected; mark them `Тест` in I by hand.
+- Customer and product text is stored as plain text and is safe inside the spreadsheet, but a CSV export opened in a spreadsheet program can treat text starting with `=`, `+`, `-` or `@` as a formula.
+- New rows get no number or date format of their own, so format the date and money columns as whole columns once.
+- The first change of an order is reported at once; changes that arrive while that report is running are covered together by one report right after it, so the sheet can lag the order for a moment.

@@ -1,0 +1,302 @@
+"use strict";
+
+const { getTable, tableOf, toInteger } = require("../api/order/utils/order-stock");
+const { getChangeTables } = require("../api/order/utils/order-change-log");
+const { loadOrderView } = require("../api/order/utils/order-item-changes");
+const { dateSerial, incomeCells, positionRows, changeRows, paidDecision } = require("./model");
+const { SHEET, columnIndex, ensureLayout, ensureRows, forgetLayout, quoteSheet, writeRange } = require("./layout");
+
+const ORDER_UID = "api::order.order";
+const LOCK_KEY = 815_200_517;
+const ORDER_FIELDS = [
+  "documentId",
+  "createdAt",
+  "name",
+  "lastName",
+  "order",
+  "originalItems",
+  "orderStatus",
+  "cancelReason",
+  "promocode",
+  "promocodeDiscount",
+];
+
+const cellText = (value) => (value === undefined || value === null ? "" : String(value).trim());
+const cellValue = (value) => (typeof value === "string" ? value.trim() : value ?? "");
+const sameCells = (current = [], desired) =>
+  desired.every((value, index) => cellValue(current[index]) === cellValue(value));
+
+let queue = Promise.resolve();
+
+// One sync per process waits for the database lock, and all its reads run on the lock transaction,
+// so a sync holds a single pool connection and never asks for another while Google calls are pending.
+const withSheetLock = (strapi, work) => {
+  const locked = () => {
+    if (strapi.db.dialect.client !== "postgres") return work(strapi.db.connection);
+    return strapi.db.connection.transaction(async (trx) => {
+      await trx.raw("select pg_advisory_xact_lock(?)", [LOCK_KEY]);
+      return work(trx);
+    });
+  };
+  const run = queue.then(locked);
+  queue = run.catch(() => {});
+  return run;
+};
+
+const loadOrder = async (strapi, db, orderId) => {
+  const orders = getTable(strapi, ORDER_UID, ORDER_FIELDS);
+  const row = await tableOf(db, orders)
+    .where("id", orderId)
+    .first("id", ...Object.values(orders.columns));
+  if (!row) return null;
+  return Object.fromEntries([
+    ["id", row.id],
+    ...ORDER_FIELDS.map((field) => [field, row[orders.columns[field]]]),
+  ]);
+};
+
+const loadChanges = async (strapi, db, orderId) => {
+  const changes = getChangeTables(strapi);
+  const c = changes.columns;
+  const ids = tableOf(db, changes.link)
+    .where(changes.link.order, orderId)
+    .select(changes.link.change);
+  const rows = await tableOf(db, changes)
+    .whereIn("id", ids)
+    .orderBy("id")
+    .select("id", c.position, c.action, c.reason, c.quantity, c.odId, c.name, c.authorName, c.stockBefore, c.changedAt);
+  return rows.map((row) => ({
+    id: row.id,
+    position: toInteger(row[c.position]),
+    action: row[c.action],
+    reason: row[c.reason],
+    quantity: row[c.quantity],
+    odId: row[c.odId],
+    name: row[c.name],
+    authorName: row[c.authorName],
+    stockBefore: row[c.stockBefore],
+    changedAt: row[c.changedAt],
+  }));
+};
+
+const blockWrites = (sheet, row, current, blocks) =>
+  blocks
+    .filter(({ offset, values }) => !sameCells(current.slice(offset), values))
+    .map(({ column, values }) => ({ range: writeRange(sheet, column, row, values.length), values: [values] }));
+
+const incomeBlocks = (cells) => [
+  { column: "A", offset: 0, values: [cells.date, cells.id] },
+  { column: "D", offset: 3, values: [cells.client, cells.items, cells.units, cells.total, cells.status] },
+  { column: "P", offset: 15, values: [cells.documentId] },
+  { column: "S", offset: 18, values: [cells.cancelReason] },
+];
+
+const positionBlocks = (entry) => [
+  {
+    column: "A",
+    offset: 0,
+    values: [entry.date, entry.id, entry.name, entry.productId, entry.category, entry.quantity, entry.price, entry.discount],
+  },
+  { column: "M", offset: 12, values: [entry.key] },
+];
+
+const changeValues = (entry) => [
+  entry.at,
+  entry.orderId,
+  entry.position,
+  entry.name,
+  entry.productId,
+  entry.action,
+  entry.reason,
+  entry.quantity,
+  entry.author,
+  entry.stockBefore,
+  entry.id,
+];
+
+const SCANNED_BLOCKS = {
+  [SHEET.income]: [["A", "B"], ["D", "M"], ["P", "P"], ["S", "T"]],
+  [SHEET.positions]: [["A", "H"], ["J", "J"], ["M", "M"]],
+  [SHEET.changes]: [["A", "K"]],
+};
+
+// Reads every column people or the sync fill (never the array-formula ones) and rebuilds rows from row 2 on.
+const readSheets = async (client, grids) => {
+  const requests = [];
+  for (const [sheet, blocks] of Object.entries(SCANNED_BLOCKS)) {
+    if (grids.get(sheet).rowCount < 2) continue;
+    for (const [start, end] of blocks) {
+      requests.push({ sheet, start: columnIndex(start), range: `${quoteSheet(sheet)}!${start}2:${end}` });
+    }
+  }
+  const results = requests.length ? await client.batchGet(requests.map(({ range }) => range)) : [];
+  const sheets = Object.fromEntries(Object.keys(SCANNED_BLOCKS).map((sheet) => [sheet, []]));
+  requests.forEach(({ sheet, start }, index) => {
+    const rows = sheets[sheet];
+    (results[index] ?? []).forEach((cells, offset) => {
+      rows[offset] ??= [];
+      (cells ?? []).forEach((value, column) => {
+        rows[offset][start + column] = value;
+      });
+    });
+  });
+  for (const rows of Object.values(sheets)) {
+    for (let index = 0; index < rows.length; index += 1) rows[index] ??= [];
+  }
+  return sheets;
+};
+
+const INCOME = { date: columnIndex("A"), orderId: columnIndex("B"), paid: columnIndex("I"), documentId: columnIndex("P"), lastPaid: columnIndex("T") };
+const POSITION = {
+  orderId: columnIndex("B"),
+  name: columnIndex("C"),
+  productId: columnIndex("D"),
+  quantity: columnIndex("F"),
+  key: columnIndex("M"),
+};
+
+const sameOrderId = (value, order) => cellText(value) !== "" && Number(cellText(value)) === Number(order.id);
+
+const locateIncome = (order, rows) => {
+  let index = rows.findIndex((row) => cellText(row[INCOME.documentId]) === cellText(order.documentId));
+  if (index < 0) {
+    const date = dateSerial(order.createdAt);
+    index = rows.findIndex(
+      (row) =>
+        sameOrderId(row[INCOME.orderId], order) &&
+        !cellText(row[INCOME.documentId]) &&
+        Number(cellText(row[INCOME.date])) === date
+    );
+  }
+  if (index < 0) return { row: rows.length + 2, created: true, current: [], paid: "", lastPaid: "" };
+  const current = rows[index];
+  return {
+    row: index + 2,
+    created: false,
+    current,
+    paid: cellText(current[INCOME.paid]),
+    lastPaid: cellText(current[INCOME.lastPaid]),
+  };
+};
+
+const sameProduct = (cells, entry) => {
+  const productId = cellText(cells[POSITION.productId]);
+  if (productId !== "") return cellText(entry.productId) !== "" && Number(productId) === Number(entry.productId);
+  return cellText(cells[POSITION.name]) === cellText(entry.name);
+};
+
+const sameQuantity = (cells, entry) => Number(cellText(cells[POSITION.quantity])) === Number(entry.quantity);
+
+const matchLegacy = (positions, legacy) => {
+  const used = new Set();
+  const matched = positions.map(() => undefined);
+  const take = (fits) =>
+    positions.forEach((entry, index) => {
+      if (matched[index] !== undefined) return;
+      const found = legacy.find(
+        (candidate) => !used.has(candidate.row) && sameProduct(candidate.cells, entry) && fits(candidate.cells, entry)
+      );
+      if (!found) return;
+      used.add(found.row);
+      matched[index] = found.row;
+    });
+  take(sameQuantity);
+  take(() => true);
+  return { matched, unmatched: legacy.filter(({ row }) => !used.has(row)).map(({ row }) => row) };
+};
+
+const locatePositions = (strapi, order, positions, rows) => {
+  const keyRows = new Map();
+  rows.forEach((cells, index) => {
+    const key = cellText(cells[POSITION.key]);
+    if (key && !keyRows.has(key)) keyRows.set(key, index + 2);
+  });
+  const prefix = `${cellText(order.documentId)}:`;
+  const hasKeys = [...keyRows.keys()].some((key) => key.startsWith(prefix));
+  let adopted = [];
+  if (!hasKeys) {
+    const legacy = rows
+      .map((cells, index) => ({ cells, row: index + 2 }))
+      .filter(({ cells }) => sameOrderId(cells[POSITION.orderId], order) && !cellText(cells[POSITION.key]));
+    const { matched, unmatched } = matchLegacy(positions, legacy);
+    adopted = matched;
+    if (unmatched.length) {
+      strapi.log.warn(
+        `Order report: order ${order.id} has unkeyed rows in "${SHEET.positions}" that match none of its positions: rows ${unmatched.join(", ")}`
+      );
+    }
+  }
+  let next = rows.length + 2;
+  return positions.map((entry, index) => {
+    const row = keyRows.get(entry.key) ?? adopted[index];
+    return row
+      ? { entry, row, created: false, current: rows[row - 2] }
+      : { entry, row: next++, created: true, current: [] };
+  });
+};
+
+const syncLocked = async (strapi, client, { order, view, changes }) => {
+  const grids = await ensureLayout(client);
+  const sheets = await readSheets(client, grids);
+
+  const cells = incomeCells(order);
+  const income = locateIncome(order, sheets[SHEET.income]);
+  const positions = locatePositions(strapi, order, positionRows(order, view), sheets[SHEET.positions]);
+
+  const incomeWrites = blockWrites(SHEET.income, income.row, income.current, incomeBlocks(cells));
+  const paid = paidDecision({ status: cells.status, cell: income.paid, lastWritten: income.lastPaid });
+  if (paid.write) {
+    incomeWrites.push({ range: writeRange(SHEET.income, "I", income.row, 1), values: [[paid.value]] });
+    if (income.lastPaid !== paid.value) {
+      incomeWrites.push({ range: writeRange(SHEET.income, "T", income.row, 1), values: [[paid.value]] });
+    }
+  }
+
+  let positionCount = 0;
+  const positionWrites = positions.flatMap((place) => {
+    const writes = blockWrites(SHEET.positions, place.row, place.current, positionBlocks(place.entry));
+    if (writes.length) positionCount += 1;
+    return writes;
+  });
+
+  const changeSheet = sheets[SHEET.changes];
+  const known = new Set(changeSheet.map((row) => cellText(row[columnIndex("K")])).filter(Boolean));
+  const fresh = changeRows(order, changes).filter((entry) => !known.has(cellText(entry.id)));
+  const firstChangeRow = changeSheet.length + 2;
+  const changeWrites = fresh.map((entry, index) => {
+    const values = changeValues(entry);
+    return { range: writeRange(SHEET.changes, "A", firstChangeRow + index, values.length), values: [values] };
+  });
+
+  const data = [...incomeWrites, ...positionWrites, ...changeWrites];
+  if (data.length) {
+    const lastRows = {
+      [SHEET.income]: incomeWrites.length ? income.row : 0,
+      [SHEET.positions]: Math.max(0, ...positions.map((place) => place.row)),
+      [SHEET.changes]: fresh.length ? firstChangeRow + fresh.length - 1 : 0,
+    };
+    for (const [sheet, lastRow] of Object.entries(lastRows)) await ensureRows(client, grids, sheet, lastRow);
+    await client.batchUpdate(data);
+  }
+  return {
+    income: income.created ? "created" : incomeWrites.length ? "updated" : "unchanged",
+    positions: positionCount,
+    changes: fresh.length,
+  };
+};
+
+const syncOrderToSheet = (strapi, client, orderId) =>
+  withSheetLock(strapi, async (db) => {
+    const order = await loadOrder(strapi, db, orderId);
+    if (!order) return { income: "missing" };
+    const view = await loadOrderView(strapi, order.id, db);
+    const changes = await loadChanges(strapi, db, order.id);
+    try {
+      return await syncLocked(strapi, client, { order, view, changes });
+    } catch (error) {
+      forgetLayout(client);
+      throw error;
+    }
+  });
+
+module.exports = { SHEET_LOCK_KEY: LOCK_KEY, syncOrderToSheet, ensureLayout };

@@ -6,6 +6,7 @@ const {
   syncOrderUpdate,
 } = require("../../utils/order-stock");
 const { queueHeaderRefresh } = require("../../../../order-telegram/header");
+const { queueOrderReport } = require("../../../../order-report/events");
 const { ADMIN_PANEL } = require("../../../../order-telegram/texts");
 
 const instantOf = (value) => {
@@ -50,6 +51,7 @@ module.exports = {
       }
       throw error;
     }
+    queueOrderReport(strapi, result.id);
   },
   async beforeUpdate(event) {
     const { where, data } = event.params;
@@ -68,6 +70,8 @@ module.exports = {
     }
   },
   afterUpdate(event) {
-    if (event.result?.id != null) queueHeaderRefresh(strapi, event.result.id);
+    if (event.result?.id == null) return;
+    queueHeaderRefresh(strapi, event.result.id);
+    queueOrderReport(strapi, event.result.id);
   },
 };

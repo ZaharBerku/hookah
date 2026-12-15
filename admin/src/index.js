@@ -47,6 +47,10 @@ const {
   bootOrderTelegramWhenListening,
   registerOrderTelegramRoutes,
 } = require("./order-telegram/webhook");
+const {
+  bootOrderReportWhenListening,
+  stopOrderReportReconcile,
+} = require("./order-report/reconcile");
 const { registerStorefrontOrderRoutes } = require("./storefront/order-routes");
 const { ensureCatalogState } = require("./storefront/catalog-state");
 const { ensureStorefrontDelivery } = require("./storefront/delivery");
@@ -167,9 +171,11 @@ module.exports = {
     await bootSupplierLinks(strapi);
     bootSupplierWatchWhenListening(strapi);
     bootOrderTelegramWhenListening(strapi);
+    bootOrderReportWhenListening(strapi);
   },
   async destroy({ strapi }) {
     await stopSupplierWatchScheduler(strapi);
+    await stopOrderReportReconcile(strapi);
     stopStorefrontNotifier(strapi);
     stopProductRoutes(strapi);
   },

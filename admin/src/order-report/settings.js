@@ -17,7 +17,7 @@ const readOrderReportConfig = (strapi) => {
   const sheetId = textOf(strapi, "sheetId");
   const clientEmail = textOf(strapi, "clientEmail");
   const privateKey = textOf(strapi, "privateKey").replace(/\\n/g, "\n");
-  const timeoutMs = Number(strapi.config.get("order-report.timeoutMs", DEFAULT_TIMEOUT_MS)) || DEFAULT_TIMEOUT_MS;
+  const timeoutMs = integerOf(strapi, "timeoutMs", DEFAULT_TIMEOUT_MS, { min: 1000, max: 120_000 });
   return {
     sheetId,
     clientEmail,
@@ -29,11 +29,18 @@ const readOrderReportConfig = (strapi) => {
   };
 };
 
+const clients = new WeakMap();
+
 const orderReportClient = (strapi) => {
   if (strapi.orderReportClient) return strapi.orderReportClient;
   const config = readOrderReportConfig(strapi);
   if (!config.ready) return null;
-  return createSheetsClient(config);
+  const signature = JSON.stringify([config.sheetId, config.clientEmail, config.privateKey, config.timeoutMs]);
+  const cached = clients.get(strapi);
+  if (cached?.signature === signature) return cached.client;
+  const client = createSheetsClient(config);
+  clients.set(strapi, { signature, client });
+  return client;
 };
 
 module.exports = { orderReportClient, readOrderReportConfig };

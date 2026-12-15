@@ -34,11 +34,12 @@ const createSheetsClient = ({
 }) => {
   if (!sheetId || !clientEmail || !privateKey) throw new SheetsError("Order report credentials are not configured");
 
-  const secrets = new Set([privateKey]);
-  const scrub = (text) => scrubWith([...secrets])(text);
-
   let token = null;
   let tokenExpiresAt = 0;
+  let pendingToken = null;
+  let currentJwt = null;
+
+  const scrub = (text, ...extra) => scrubWith([privateKey, currentJwt, token, ...extra])(text);
 
   const signJwt = () => {
     const issuedAt = Math.floor(now() / 1000);
@@ -50,9 +51,8 @@ const createSheetsClient = ({
     } catch {
       throw new SheetsError("Order report private key is invalid");
     }
-    const jwt = `${unsigned}.${b64url(signature)}`;
-    secrets.add(jwt);
-    return jwt;
+    currentJwt = `${unsigned}.${b64url(signature)}`;
+    return currentJwt;
   };
 
   const send = async (url, init) => {
@@ -66,14 +66,14 @@ const createSheetsClient = ({
     try {
       body = await response.json();
     } catch {
-      body = null;
+      if (response.ok) throw new SheetsError(`Google answered HTTP ${response.status} with an unreadable body`, response.status);
     }
     return { response, body };
   };
 
-  const failure = (what, response, body) => {
+  const failure = (what, response, body, ...extra) => {
     const detail = body?.error?.message ?? body?.error_description ?? body?.error;
-    const text = typeof detail === "string" ? `: ${scrub(detail).slice(0, 300)}` : "";
+    const text = typeof detail === "string" ? `: ${scrub(detail, ...extra).slice(0, 300)}` : "";
     return new SheetsError(`${what} answered HTTP ${response.status}${text}`, response.status);
   };
 
@@ -88,17 +88,22 @@ const createSheetsClient = ({
       throw failure("Google token endpoint", response, body);
     }
     token = body.access_token;
-    secrets.add(token);
     const lifetimeS = Number(body.expires_in) || JWT_LIFETIME_S;
     tokenExpiresAt = now() + lifetimeS * 1000 - TOKEN_MARGIN_MS;
     return token;
   };
 
-  const accessToken = async () => (token && now() < tokenExpiresAt ? token : fetchToken());
+  const accessToken = async () => {
+    if (token && now() < tokenExpiresAt) return token;
+    pendingToken ??= fetchToken().finally(() => {
+      pendingToken = null;
+    });
+    return pendingToken;
+  };
 
   const api = async (method, path, { query, body } = {}) => {
     const url = `${SHEETS_URL}/${encodeURIComponent(sheetId)}${path}${query ? `?${query}` : ""}`;
-    for (let attempt = 0; attempt < 2; attempt += 1) {
+    for (let attempt = 0; ; attempt += 1) {
       const bearer = await accessToken();
       const { response, body: payload } = await send(url, {
         method,
@@ -109,13 +114,12 @@ const createSheetsClient = ({
         ...(body !== undefined && { body: JSON.stringify(body) }),
       });
       if (response.status === 401 && attempt === 0) {
-        token = null;
+        if (token === bearer) token = null;
         continue;
       }
-      if (!response.ok) throw failure("Google Sheets", response, payload);
+      if (!response.ok) throw failure("Google Sheets", response, payload, bearer);
       return payload ?? {};
     }
-    throw new SheetsError("Google Sheets rejected the access token", 401);
   };
 
   const renderQuery = (render) => `valueRenderOption=${encodeURIComponent(render)}`;
@@ -128,7 +132,11 @@ const createSheetsClient = ({
     },
     batchGet: async (ranges, { render = "UNFORMATTED_VALUE" } = {}) => {
       const result = await api("GET", "/values:batchGet", { query: `${rangeParams(ranges)}&${renderQuery(render)}` });
-      return (result.valueRanges ?? []).map((entry) => entry.values ?? []);
+      const returned = result.valueRanges;
+      if (!Array.isArray(returned) || returned.length !== ranges.length) {
+        throw new SheetsError("Google Sheets returned a different number of ranges than requested");
+      }
+      return returned.map((entry) => entry?.values ?? []);
     },
     batchUpdate: async (data) => {
       await api("POST", "/values:batchUpdate", { body: { valueInputOption: "RAW", data } });

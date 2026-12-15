@@ -99,13 +99,59 @@ test("getValues builds the URL and defaults to unformatted values", async () => 
   const [call] = sheetCalls(fetch);
   assert.equal(
     call.url,
-    `https://sheets.googleapis.com/v4/spreadsheets/${SHEET}/values/${encodeURIComponent("Доходи!B2:B")}?valueRenderOption=UNFORMATTED_VALUE`,
+    `https://sheets.googleapis.com/v4/spreadsheets/${SHEET}/values/%D0%94%D0%BE%D1%85%D0%BE%D0%B4%D0%B8!B2%3AB?valueRenderOption=UNFORMATTED_VALUE`,
   );
   assert.equal(call.init.method, "GET");
   assert.equal(call.init.headers.authorization, "Bearer tok-1");
   assert.equal(call.init.redirect, "error");
   await clientWith(fetch).getValues("A1", { render: "FORMATTED_VALUE" });
   assert.match(sheetCalls(fetch)[1].url, /valueRenderOption=FORMATTED_VALUE$/);
+});
+
+test("a quoted Cyrillic sheet name is encoded in the path", async () => {
+  const fetch = fakeFetch(okHandler({ values: [] }));
+  await clientWith(fetch).getValues("'Зміни складу'!K2:K");
+  assert.equal(
+    sheetCalls(fetch)[0].url,
+    `https://sheets.googleapis.com/v4/spreadsheets/${SHEET}/values/%27%D0%97%D0%BC%D1%96%D0%BD%D0%B8%20%D1%81%D0%BA%D0%BB%D0%B0%D0%B4%D1%83%27!K2%3AK?valueRenderOption=UNFORMATTED_VALUE`,
+  );
+});
+
+test("a 200 whose body cannot be read is an error, not an empty range", async () => {
+  const broken = (read) => fakeFetch((url) => (isToken(url) ? tokenReply() : { ok: true, status: 200, json: read }));
+  for (const read of [
+    async () => {
+      throw new Error("socket reset");
+    },
+    async () => JSON.parse("<html>"),
+  ]) {
+    await assert.rejects(clientWith(broken(read)).getValues("A1"), (e) => e.status === 200 && /unreadable body/.test(e.message));
+    await assert.rejects(clientWith(broken(read)).batchGet(["A1"]), /unreadable body/);
+  }
+});
+
+test("batchGet fails when Google returns fewer ranges than requested", async () => {
+  const fetch = fakeFetch(okHandler({ valueRanges: [{ values: [[1]] }] }));
+  await assert.rejects(clientWith(fetch).batchGet(["A1", "B1"]), /different number of ranges/);
+  await assert.rejects(clientWith(fakeFetch(okHandler({}))).batchGet(["A1"]), /different number of ranges/);
+});
+
+test("concurrent calls on a cold client share one token request", async () => {
+  const fetch = fakeFetch(okHandler({ values: [] }));
+  const client = clientWith(fetch);
+  await Promise.all([client.getValues("A1"), client.getValues("B1"), client.batchGet(["C1"]).catch(() => null)]);
+  assert.equal(tokenCalls(fetch).length, 1);
+});
+
+test("a 401 does not drop a token another call has just refreshed", async () => {
+  let tokens = 0;
+  const fetch = fakeFetch((url, init) => {
+    if (isToken(url)) return tokenReply(`tok-${(tokens += 1)}`);
+    return init.headers.authorization === "Bearer tok-1" ? json(401, {}) : json(200, { values: [] });
+  });
+  const client = clientWith(fetch);
+  await Promise.all([client.getValues("A1"), client.getValues("B1"), client.getValues("C1")]);
+  assert.equal(tokenCalls(fetch).length, 2);
 });
 
 test("getValues returns an empty list for an empty range", async () => {
@@ -251,6 +297,9 @@ test("numeric settings fall back to defaults when out of range", () => {
     strapiWith({ "order-report.timeoutMs": "abc", "order-report.reconcileHour": 30, "order-report.reconcileDays": 0 }),
   );
   assert.equal(config.timeoutMs, 10000);
+  for (const bad of [999, 120_001, 1500.5, "x"]) {
+    assert.equal(readOrderReportConfig(strapiWith({ "order-report.timeoutMs": bad })).timeoutMs, 10000, String(bad));
+  }
   assert.equal(config.reconcileHour, 4);
   assert.equal(config.reconcileDays, 7);
   const custom = readOrderReportConfig(
@@ -267,4 +316,16 @@ test("orderReportClient prefers the injected client and is null when not ready",
     strapiWith({ "order-report.sheetId": "s", "order-report.clientEmail": "e@x", "order-report.privateKey": privateKey }),
   );
   assert.equal(typeof ready.batchUpdate, "function");
+});
+
+test("orderReportClient reuses the client until the config changes", () => {
+  const values = { "order-report.sheetId": "s", "order-report.clientEmail": "e@x", "order-report.privateKey": privateKey };
+  const strapi = strapiWith(values);
+  const first = orderReportClient(strapi);
+  assert.equal(orderReportClient(strapi), first);
+  values["order-report.sheetId"] = "other";
+  const second = orderReportClient(strapi);
+  assert.notEqual(second, first);
+  assert.equal(orderReportClient(strapi), second);
+  assert.notEqual(orderReportClient(strapiWith(values)), second);
 });

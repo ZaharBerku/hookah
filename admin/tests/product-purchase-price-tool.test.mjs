@@ -75,8 +75,11 @@ describe("set_product_purchase_prices", { skip: SKIP_REASON }, () => {
     const good = { odId: first.odId, purchasePrice: 70 };
     const cases = [
       [[good, { odId: 987654321, purchasePrice: 1 }], /no product has odId 987654321/],
-      [[good, { odId: second.odId, purchasePrice: -1 }], /must be a number of 0 or more/],
-      [[good, { odId: second.odId, purchasePrice: "120" }], /must be a number of 0 or more/],
+      [[good, { odId: second.odId, purchasePrice: -1 }], /at most two decimals/],
+      [[good, { odId: second.odId, purchasePrice: "120" }], /at most two decimals/],
+      [[good, { odId: second.odId, purchasePrice: 120.555 }], /at most two decimals/],
+      [[good, { odId: second.odId, purchasePrice: 1e9 }], /at most two decimals/],
+      [[good, { odId: second.odId, purchasePrice: Number.NaN }], /at most two decimals/],
       [[good, { odId: 0, purchasePrice: 1 }], /is not a product odId/],
       [[good, good], /listed twice/],
       [[], /between 1 and/],
@@ -84,6 +87,32 @@ describe("set_product_purchase_prices", { skip: SKIP_REASON }, () => {
     ];
     for (const [items, message] of cases) {
       await assert.rejects(setPurchasePrices(strapi, items), (error) => error instanceof Refusal && message.test(error.message));
+    }
+    assert.deepEqual(new Set(await pricesOf(first)), new Set([null]));
+  });
+
+  test("an odId shared by two products is refused and a held row lock reports busy", async () => {
+    const [row] = await rowsOf(second);
+    await strapi.db.connection("products").where("id", row.id).update({ od_id: first.odId });
+    try {
+      await assert.rejects(
+        setPurchasePrices(strapi, [{ odId: first.odId, purchasePrice: 1 }]),
+        (error) => error instanceof Refusal && /matches several products/.test(error.message)
+      );
+    } finally {
+      await strapi.db.connection("products").where("id", row.id).update({ od_id: second.odId });
+    }
+
+    const tool = buildTool(z);
+    const all = { userAbility: { can: () => true } };
+    const holder = await strapi.db.connection.transaction();
+    try {
+      await holder("products").where("od_id", first.odId).forUpdate().select("id");
+      const busy = await tool.createHandler(strapi, all)({ args: { items: [{ odId: first.odId, purchasePrice: 5 }] } });
+      assert.equal(busy.isError, true);
+      assert.match(busy.structuredContent.message, /^Busy/);
+    } finally {
+      await holder.rollback();
     }
     assert.deepEqual(new Set(await pricesOf(first)), new Set([null]));
   });
@@ -101,10 +130,26 @@ describe("set_product_purchase_prices", { skip: SKIP_REASON }, () => {
     const anonymous = await tool.createHandler(strapi, undefined)({ args });
     assert.equal(anonymous.isError, true);
 
-    const allowed = { userAbility: { can: (action, subject) => action.endsWith("explorer.update") && subject === "api::product.product" } };
+    const ability = (rules) => ({
+      userAbility: {
+        can: (action, subject, field) =>
+          subject === "api::product.product" && rules.some(([name, fields]) => action.endsWith(name) && fields.includes(field)),
+      },
+    });
+    const otherFieldsOnly = ability([["explorer.update", ["name", undefined]], ["explorer.read", ["purchasePrice"]]]);
+    const limited = await tool.createHandler(strapi, otherFieldsOnly)({ args });
+    assert.equal(limited.isError, true);
+    assert.deepEqual(new Set(await pricesOf(first)), new Set([null]));
+
+    const writeOnly = ability([["explorer.update", ["purchasePrice"]]]);
+    const blind = await tool.createHandler(strapi, writeOnly)({ args: { items: [{ odId: first.odId, purchasePrice: 65 }] } });
+    assert.equal(blind.isError, undefined);
+    assert.deepEqual(blind.structuredContent.products, [{ odId: first.odId, after: 65, changed: true }]);
+
+    const allowed = ability([["explorer.update", ["purchasePrice"]], ["explorer.read", ["purchasePrice"]]]);
     const done = await tool.createHandler(strapi, allowed)({ args });
     assert.equal(done.isError, undefined);
-    assert.equal(done.structuredContent.changed, true);
+    assert.deepEqual(done.structuredContent.products, [{ odId: first.odId, before: [65], after: 70, changed: true }]);
     assert.deepEqual(new Set(await pricesOf(first)), new Set([70]));
 
     const unknown = await tool.createHandler(strapi, allowed)({ args: { items: [{ odId: 987654321, purchasePrice: 1 }] } });

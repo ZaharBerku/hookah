@@ -13,10 +13,21 @@ const integerOf = (strapi, key, fallback, { min, max }) => {
   return Number.isInteger(value) && value >= min && value <= max ? value : fallback;
 };
 
+const unquote = (text) => {
+  const quote = text[0];
+  return text.length >= 2 && (quote === '"' || quote === "'") && text.at(-1) === quote ? text.slice(1, -1) : text;
+};
+
+const parsePrivateKey = (raw) =>
+  unquote(raw)
+    .replace(/\\r\\n|\\n/g, "\n")
+    .replace(/\\r|\r/g, "")
+    .trim();
+
 const readOrderReportConfig = (strapi) => {
   const sheetId = textOf(strapi, "sheetId");
   const clientEmail = textOf(strapi, "clientEmail");
-  const privateKey = textOf(strapi, "privateKey").replace(/\\n/g, "\n");
+  const privateKey = parsePrivateKey(textOf(strapi, "privateKey"));
   const timeoutMs = integerOf(strapi, "timeoutMs", DEFAULT_TIMEOUT_MS, { min: 1000, max: 120_000 });
   return {
     sheetId,

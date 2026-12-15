@@ -546,9 +546,9 @@ What is written where:
 - `Позиції`, one row per position of the order: A order date, B order number, C product name, D product id (`odId`), E category in Ukrainian, F quantity, G price, H discount %, M row key `<documentId>:<position>`. Positions follow the original items when the order has `originalItems`, so their numbers never shift.
 - `Зміни складу`, one row per item change made in Telegram: A date and time, B order number, C position, D product, E product id, F action (`прибрано` / `повернено`), G reason, H quantity, I author, J stock on the site before `🚫` set it to 0, K the `order-change` id. Rows are only appended.
 
-Strapi never writes `Доходи` C, J–O, Q, R or `Позиції` I–L (array formulas and the columns people fill), never writes a whole row, never deletes or moves rows, and never reads or writes any other sheet.
+Strapi never writes `Доходи` C, J–O, Q, R or `Позиції` I–L (array formulas and the columns people fill), never writes a whole row and never deletes or moves rows. It reads the names and sizes of all sheets, but cell values only of these three, and never writes any other sheet. Values are sent as raw values, so text is never parsed as a formula.
 
-How a row is found: `Доходи` by `documentId` in P, `Позиції` by the key in M, `Зміни складу` by the change id in K. Row numbers are never stored, so rows can be sorted, filtered and inserted by hand. A missing row is written to the first empty row under the data, and the sheet grows when it is full.
+How a row is found: `Доходи` by `documentId` in P (a row with an empty P by the order number in B), `Позиції` by the key in M, `Зміни складу` by the change id in K. Row numbers are never stored, so rows can be sorted, filtered and inserted by hand. A missing row is written to the first empty row under the data, and the sheet grows when it is full.
 
 Paid rule: the wanted value of I is `Так` for `Виконано`, `Ні` for `Скасовано` and `Перевірити` otherwise. Strapi writes it only when I is empty or still holds the value in T, and then updates T too. A value a person typed (for example `Так` for a prepayment, `Повернення` or `Тест`) is left alone until the person sets I back to the value in T. Rows of the old import have an empty T, so a filled I there is never touched.
 
@@ -565,17 +565,23 @@ Environment variables (the feature is off until the first three are set):
 - `ORDER_REPORT_SHEET_ID`: the spreadsheet id from its URL (`/spreadsheets/d/<id>/edit`).
 - `ORDER_REPORT_CLIENT_EMAIL`: the service account's e-mail.
 - `ORDER_REPORT_PRIVATE_KEY`: the service account's private key (`private_key` from its JSON key file).
-- `ORDER_REPORT_TIMEOUT_MS`: optional Google API timeout, 10000 by default.
+- `ORDER_REPORT_TIMEOUT_MS`: optional Google API timeout in milliseconds, 1000–120000, 10000 by default.
 - `ORDER_REPORT_RECONCILE_HOUR`: optional hour (0–23, Kyiv time) from which the nightly reconcile runs, 4 by default.
-- `ORDER_REPORT_RECONCILE_DAYS`: optional window of the nightly reconcile in days, 7 by default.
+- `ORDER_REPORT_RECONCILE_DAYS`: optional window of the nightly reconcile in days, 1–365, 7 by default.
+
+A numeric value that is not a whole number in its range falls back to the default.
 
 Setup:
 
-1. In Google Cloud, create a project (or use an existing one), enable the Google Sheets API and create a service account. Create a JSON key for it.
-2. Share the spreadsheet with the service account's e-mail as an editor.
-3. Put `ORDER_REPORT_SHEET_ID`, `ORDER_REPORT_CLIENT_EMAIL` and `ORDER_REPORT_PRIVATE_KEY` into the environment. Paste the private key as it is in the JSON file, with its `\n` sequences; Strapi turns them into line breaks.
+1. In Google Cloud, create a project (or use an existing one), enable the Google Sheets API and create a service account. Create a JSON key for it. A Google Workspace organisation policy can forbid creating service-account keys; personal Google accounts are not affected.
+2. Share the spreadsheet with the service account's e-mail (`client_email` in the JSON file) as an editor.
+3. Put `ORDER_REPORT_SHEET_ID`, `ORDER_REPORT_CLIENT_EMAIL` and `ORDER_REPORT_PRIVATE_KEY` into the environment. For the key, paste the `private_key` value from the JSON file without the surrounding quotes, keeping its `\n` sequences; Strapi turns them into line breaks. A key pasted with its quotes, with real line breaks or with Windows line endings (`\r\n`) works too. Changing an environment variable on the host restarts the service.
 
-The first sync checks the headers of `Доходи` and `Позиції` and adds `Причина скасування` in `Доходи` S, `Оплачено від Strapi` in `Доходи` T, `Ключ Strapi` in `Позиції` M and the sheet `Зміни складу` with its headers when they are missing. Rows of the old import in `Позиції` have no key: the first sync of an order adopts them by matching the order number and the product (product id, or the name when the id is empty) and writes the key, without touching `Наш %`. When they do not match the order's positions, it appends new rows and logs a warning.
+The first sync checks the headers of `Доходи` and `Позиції` and adds `Причина скасування` in `Доходи` S, `Оплачено від Strapi` in `Доходи` T, `Ключ Strapi` in `Позиції` M and the sheet `Зміни складу` with its headers when they are missing. Rows of the old import are adopted, not duplicated:
+
+- A `Доходи` row is found by `documentId` in P; a row with an empty P is adopted by its order number in B, and the sync fills P.
+- Rows in `Позиції` have no key: the first sync of an order adopts them by the order number and the product (product id, or the name when the id is empty) and writes the key, without touching `Наш %`. Positions without a matching row are appended. Rows of the order that match no position are left as they are and named in a warning in the log, for a person to remove.
+- Totals of imported rows may change by a hryvnia where the import rounded a discounted price differently: the sync rounds each line down, like the storefront.
 
 Known limits:
 
@@ -585,3 +591,6 @@ Known limits:
 - Orders older than the reconcile window are not revisited; a missed write for them stays missing until the order changes again.
 - Failures never block orders and are only logged; nobody is notified.
 - Test orders are not detected; mark them `Тест` in I by hand.
+- Customer and product text is stored as plain text and is safe inside the spreadsheet, but a CSV export opened in a spreadsheet program can treat text starting with `=`, `+`, `-` or `@` as a formula.
+- New rows get no number or date format of their own, so format the date and money columns as whole columns once.
+- A burst of changes to one order is reported once the burst settles, so the sheet can lag the order for a moment.

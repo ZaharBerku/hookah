@@ -331,6 +331,40 @@ test("the private key turns literal backslash-n into newlines", () => {
   assert.equal(config.privateKey, "-----BEGIN-----\nabc\n-----END-----");
 });
 
+const signsWith = async (rawKey) => {
+  const config = readOrderReportConfig(
+    strapiWith({ "order-report.sheetId": SHEET, "order-report.clientEmail": EMAIL, "order-report.privateKey": rawKey }),
+  );
+  const fetch = fakeFetch(okHandler({ values: [] }));
+  await createSheetsClient({ ...config, fetch }).getValues("Доходи!A1");
+  const [header, claims, signature] = new URLSearchParams(tokenCalls(fetch)[0].init.body).get("assertion").split(".");
+  return crypto.verify("RSA-SHA256", Buffer.from(`${header}.${claims}`), publicKey, Buffer.from(signature, "base64url"));
+};
+
+test("a pasted private key signs in every common form", async () => {
+  const escaped = privateKey.replace(/\n/g, "\\n");
+  const forms = {
+    "double-quoted JSON value": `"${escaped}"`,
+    "single-quoted JSON value": `'${escaped}'`,
+    "literal backslash-n": escaped,
+    "literal backslash-r backslash-n": privateKey.replace(/\n/g, "\\r\\n"),
+    "CRLF line breaks": privateKey.replace(/\n/g, "\r\n"),
+    "plain PEM": privateKey,
+  };
+  for (const [name, raw] of Object.entries(forms)) {
+    assert.equal(await signsWith(raw), true, name);
+  }
+});
+
+test("the private key loses one pair of quotes and every carriage return", () => {
+  const parse = (value) => readOrderReportConfig(strapiWith({ "order-report.privateKey": value })).privateKey;
+  assert.equal(parse('"a\\nb"'), "a\nb");
+  assert.equal(parse("'a\\r\\nb'"), "a\nb");
+  assert.equal(parse("a\r\nb\r"), "a\nb");
+  assert.equal(parse('""a""'), '"a"');
+  assert.equal(parse("\"a"), "\"a");
+});
+
 test("numeric settings fall back to defaults when out of range", () => {
   const config = readOrderReportConfig(
     strapiWith({ "order-report.timeoutMs": "abc", "order-report.reconcileHour": 30, "order-report.reconcileDays": 0 }),

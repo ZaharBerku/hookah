@@ -1896,6 +1896,19 @@ export interface ApiProductProduct extends Struct.CollectionTypeSchema {
         };
       }>;
     publishedAt: Schema.Attribute.DateTime;
+    purchasePrice: Schema.Attribute.Decimal &
+      Schema.Attribute.Private &
+      Schema.Attribute.SetPluginOptions<{
+        i18n: {
+          localized: false;
+        };
+      }> &
+      Schema.Attribute.SetMinMax<
+        {
+          min: 0;
+        },
+        number
+      >;
     restockHeldUntil: Schema.Attribute.DateTime &
       Schema.Attribute.SetPluginOptions<{
         i18n: {

@@ -3,10 +3,11 @@
 const { getTable, tableOf, toInteger } = require("../api/order/utils/order-stock");
 const { getChangeTables } = require("../api/order/utils/order-change-log");
 const { loadOrderView } = require("../api/order/utils/order-item-changes");
-const { dateSerial, incomeCells, positionRows, changeRows, paidDecision } = require("./model");
+const { dateSerial, incomeCells, marginPercent, positionRows, changeRows, paidDecision } = require("./model");
 const { SHEET, columnIndex, ensureLayout, ensureRows, forgetLayout, quoteSheet, writeRange } = require("./layout");
 
 const ORDER_UID = "api::order.order";
+const PRODUCT_UID = "api::product.product";
 const LOCK_KEY = 815_200_517;
 const ORDER_FIELDS = [
   "documentId",
@@ -53,6 +54,22 @@ const loadOrder = async (strapi, db, orderId) => {
     ["id", row.id],
     ...ORDER_FIELDS.map((field) => [field, row[orders.columns[field]]]),
   ]);
+};
+
+// Draft rows hold the value the admin panel shows, so they win over published ones.
+const loadPurchasePrices = async (strapi, db, productIds) => {
+  const ids = [...new Set(productIds.filter((id) => Number.isInteger(id) && id > 0))];
+  const prices = new Map();
+  if (ids.length === 0) return prices;
+  const products = getTable(strapi, PRODUCT_UID, ["odId", "purchasePrice", "publishedAt"]);
+  const { odId, purchasePrice, publishedAt } = products.columns;
+  const rows = await tableOf(db, products)
+    .whereIn(odId, ids)
+    .whereNotNull(purchasePrice)
+    .orderByRaw("?? is null, id", [publishedAt])
+    .select(odId, purchasePrice);
+  for (const row of rows) prices.set(Number(row[odId]), Number(row[purchasePrice]));
+  return prices;
 };
 
 const loadChanges = async (strapi, db, orderId) => {
@@ -152,6 +169,7 @@ const POSITION = {
   name: columnIndex("C"),
   productId: columnIndex("D"),
   quantity: columnIndex("F"),
+  share: columnIndex("J"),
   key: columnIndex("M"),
 };
 
@@ -235,7 +253,7 @@ const locatePositions = (strapi, order, positions, rows) => {
   });
 };
 
-const syncLocked = async (strapi, client, { order, view, changes }) => {
+const syncLocked = async (strapi, client, { order, view, changes, purchasePrices }) => {
   const grids = await ensureLayout(client);
   const sheets = await readSheets(client, grids);
 
@@ -255,6 +273,10 @@ const syncLocked = async (strapi, client, { order, view, changes }) => {
   let positionCount = 0;
   const positionWrites = positions.flatMap((place) => {
     const writes = blockWrites(SHEET.positions, place.row, place.current, positionBlocks(place.entry));
+    const margin = marginPercent({ ...place.entry, purchasePrice: purchasePrices.get(Number(place.entry.productId)) });
+    if (margin !== null && cellText(place.current[POSITION.share]) === "") {
+      writes.push({ range: writeRange(SHEET.positions, "J", place.row, 1), values: [[margin]] });
+    }
     if (writes.length) positionCount += 1;
     return writes;
   });
@@ -291,8 +313,10 @@ const syncOrderToSheet = (strapi, client, orderId) =>
     if (!order) return { income: "missing" };
     const view = await loadOrderView(strapi, order.id, db);
     const changes = await loadChanges(strapi, db, order.id);
+    const productIds = positionRows(order, view).map((entry) => Number(entry.productId));
+    const purchasePrices = await loadPurchasePrices(strapi, db, productIds);
     try {
-      return await syncLocked(strapi, client, { order, view, changes });
+      return await syncLocked(strapi, client, { order, view, changes, purchasePrices });
     } catch (error) {
       forgetLayout(client);
       throw error;

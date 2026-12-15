@@ -2,6 +2,7 @@
 
 const { ERROR_CODES, ORDER_UID, parseOrderItems } = require("../api/order/utils/order-stock");
 const { changeOrderItems, consumeOrderStock } = require("../api/order/utils/order-item-changes");
+const { queueOrderReport } = require("../order-report/events");
 const { scrub } = require("../supplier-watch/telegram");
 const { describeMessage, saveComment } = require("./comments");
 const { ORDER_COMMENT_UID } = require("./content-types");
@@ -211,6 +212,7 @@ const createUpdateHandler = (strapi, { client, config, now = () => new Date(), a
           { emptied: true },
         );
       case "changed":
+        queueOrderReport(strapi, order.id);
         await thumbsUp(messageId);
         await reply(messageId, describeChange({ ...result, kind: command.kind, reason: command.reason }));
         if (await refreshPosts(order.id)) await reply(messageId, REPLIES.postFailed);

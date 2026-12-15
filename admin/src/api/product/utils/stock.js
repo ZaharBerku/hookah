@@ -12,6 +12,7 @@ const columnsOf = (strapi) => {
     documentId: attributes.documentId.columnName,
     numberOf: attributes.numberOf.columnName,
     stockBase: attributes.stockBase.columnName,
+    restockHeldUntil: attributes.restockHeldUntil.columnName,
   };
 };
 
@@ -29,7 +30,7 @@ const lockDocumentRows = async (strapi, trx, documentId) => {
     .where(table.documentId, documentId)
     .orderBy("id")
     .forNoKeyUpdate()
-    .select("id", table.numberOf, table.stockBase)
+    .select("id", table.numberOf, table.stockBase, table.restockHeldUntil)
     .catch((error) => {
       throw isBusyError(error) ? busyError() : error;
     });
@@ -37,6 +38,7 @@ const lockDocumentRows = async (strapi, trx, documentId) => {
     id: row.id,
     numberOf: Number(row[table.numberOf]) || 0,
     stockBase: asInteger(row[table.stockBase]),
+    restockHeldUntil: row[table.restockHeldUntil] ?? null,
   }));
 };
 
@@ -110,6 +112,18 @@ const applyStock = (strapi, trx, documentId, stock) => {
     .update({ [table.numberOf]: stock, [table.stockBase]: stock });
 };
 
+/** A hand-made stock change ends the hold; supplier watching and orders write stock without calling this. */
+const clearRestockHold = (strapi, trx, documentId) => {
+  const table = columnsOf(strapi);
+  const held = table.restockHeldUntil;
+  return strapi.db
+    .connection(table.tableName)
+    .transacting(trx)
+    .where(table.documentId, documentId)
+    .whereNotNull(held)
+    .update({ [held]: null });
+};
+
 const fillMissingStockBase = (strapi) => {
   const table = columnsOf(strapi);
   return strapi.db
@@ -143,6 +157,7 @@ module.exports = {
   decideStock,
   setStockData,
   applyStock,
+  clearRestockHold,
   patchStock,
   busyError,
   isBusyError,

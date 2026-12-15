@@ -5,7 +5,7 @@ const { PRODUCT_UID, SUPPLIER_LINK_UID, SUPPLIER_OWN_STOCK_UID } = require("./co
 const { loadPriceRules } = require("./price-rule-store");
 
 const ID_CHUNK = 500;
-const PRODUCT_FIELDS = ["id", "documentId", "locale", "publishedAt", "price", "numberOf"];
+const PRODUCT_FIELDS = ["id", "documentId", "locale", "publishedAt", "price", "numberOf", "restockHeldUntil"];
 const ITEM_FIELDS = [
   "id",
   "documentId",

@@ -8,7 +8,7 @@ const require = createRequire(import.meta.url);
 const { ORDER_POST_UID } = require("../src/order-telegram/content-types.js");
 const {
   findPostByThread,
-  firstPostOf,
+  postsOf,
   recordThread,
   registerOrderPosts,
 } = require("../src/order-telegram/posts.js");
@@ -139,13 +139,11 @@ test("a multi-part order stores parts in order", async () => {
   const two = await findPostByThread(strapi, 81);
   assert.deepEqual([one.orderId, one.part], [order.id, 1]);
   assert.deepEqual([two.orderId, two.part], [order.id, 2]);
-  assert.deepEqual(await firstPostOf(strapi, order.id), {
-    id: one.id,
-    channelMessageId: first,
-    text: textOf(" 1"),
-    header: HEADER,
-  });
-  assert.equal(await firstPostOf(strapi, 999999), null);
+  const [firstPost] = await postsOf(strapi, order.id);
+  assert.deepEqual(
+    { id: firstPost.id, channelMessageId: firstPost.channelMessageId, text: firstPost.text, header: firstPost.header },
+    { id: one.id, channelMessageId: first, text: textOf(" 1"), header: HEADER }
+  );
 });
 
 test("registering the same posts again rewrites them in place", async () => {
@@ -209,10 +207,7 @@ test("a resent order keeps its earliest post as the first one", async () => {
   await registerOrderPosts(strapi, order.id, [
     { messageId: first, text: textOf(" first") },
   ]);
-  assert.equal(
-    (await firstPostOf(strapi, order.id)).channelMessageId,
-    first
-  );
+  assert.equal((await postsOf(strapi, order.id))[0].channelMessageId, first);
 });
 
 test("posts read through the order relation come back in part order", async () => {
@@ -259,7 +254,7 @@ test("a post already linked to another order is not taken over", async () => {
   const { name, joinColumn } = strapi.db.metadata.get(ORDER_POST_UID).attributes.order.joinTable;
   assert.equal((await strapi.db.connection(name).where(joinColumn.name, row.id)).length, 1);
   assert.equal((await findPostByThread(strapi, 83)).orderId, owner.id);
-  assert.equal((await firstPostOf(strapi, other.id)).channelMessageId, own);
+  assert.equal((await postsOf(strapi, other.id))[0].channelMessageId, own);
 
   const lone = await newOrder();
   assert.equal(
@@ -270,4 +265,44 @@ test("a post already linked to another order is not taken over", async () => {
     (await strapi.db.query(ORDER_UID).findOne({ where: { id: lone.id } })).postedAt,
     null
   );
+});
+
+test("postsOf returns the earliest post of each part in part order", async () => {
+  const order = await newOrder();
+  const one = messageId();
+  const two = messageId();
+  const resentOne = messageId();
+  const resentTwo = messageId();
+  await registerOrderPosts(strapi, order.id, [
+    { messageId: resentOne, text: textOf(" resent") },
+    { messageId: resentTwo, text: "resent continued" },
+  ]);
+  await registerOrderPosts(strapi, order.id, [
+    { messageId: one, text: textOf(" first") },
+    { messageId: two, text: "continued" },
+  ]);
+  const rowOf = async (channelMessageId) => (await postRows(channelMessageId))[0];
+  await strapi.db
+    .query(ORDER_POST_UID)
+    .update({ where: { id: (await rowOf(two)).id }, data: { baseText: "base two" } });
+
+  assert.deepEqual(await postsOf(strapi, order.id), [
+    {
+      id: (await rowOf(one)).id,
+      part: 1,
+      channelMessageId: one,
+      text: textOf(" first"),
+      baseText: null,
+      header: HEADER,
+    },
+    {
+      id: (await rowOf(two)).id,
+      part: 2,
+      channelMessageId: two,
+      text: "continued",
+      baseText: "base two",
+      header: null,
+    },
+  ]);
+  assert.deepEqual(await postsOf(strapi, 999999), []);
 });

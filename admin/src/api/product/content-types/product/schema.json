@@ -26,6 +26,16 @@
           "searchable": false,
           "sortable": false
         }
+      },
+      "restockHeldUntil": {
+        "edit": {
+          "visible": false,
+          "editable": false
+        },
+        "list": {
+          "searchable": false,
+          "sortable": false
+        }
       }
     }
   },
@@ -95,6 +105,14 @@
         }
       },
       "type": "integer"
+    },
+    "restockHeldUntil": {
+      "pluginOptions": {
+        "i18n": {
+          "localized": false
+        }
+      },
+      "type": "datetime"
     },
     "category": {
       "type": "relation",

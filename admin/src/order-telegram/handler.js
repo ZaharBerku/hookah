@@ -1,13 +1,23 @@
 "use strict";
 
-const { ERROR_CODES, ORDER_UID } = require("../api/order/utils/order-stock");
+const { ERROR_CODES, ORDER_UID, parseOrderItems } = require("../api/order/utils/order-stock");
+const { changeOrderItems, consumeOrderStock } = require("../api/order/utils/order-item-changes");
 const { scrub } = require("../supplier-watch/telegram");
 const { describeMessage, saveComment } = require("./comments");
 const { ORDER_COMMENT_UID } = require("./content-types");
-const { refreshOrderHeader } = require("./header");
-const { findPostByThread, recordThread } = require("./posts");
-const { parseStatusComment } = require("./status");
-const { REPLIES } = require("./texts");
+const { parseComment } = require("./commands");
+const { PostBodyError, refreshOrderHeader } = require("./header");
+const { postMatchesItems } = require("./post-body");
+const { findPostByThread, postsOf, recordThread } = require("./posts");
+const {
+  REASON,
+  REPLIES,
+  STATUS,
+  describeChange,
+  describeProblems,
+  describeUnmatched,
+  describeZeroed,
+} = require("./texts");
 
 const ADMIN_STATUSES = new Set(["creator", "administrator"]);
 const THUMBS_UP = [{ type: "emoji", emoji: "👍" }];
@@ -70,40 +80,58 @@ const createUpdateHandler = (strapi, { client, config, now = () => new Date(), a
     (await strapi.db.query(ORDER_COMMENT_UID).findOne({ where: { id: commentId }, select: ["statusSet"] }))
       ?.statusSet ?? null;
 
-  const handleComment = async (orderId, described, isEdit) => {
-    const order = await strapi.db.query(ORDER_UID).findOne({
-      where: { id: orderId },
-      select: ["id", "documentId", "orderStatus", "statusCommentId"],
-    });
-    if (!order) return "ignored";
-    const comment = await saveComment(strapi, order.id, described);
-    const { messageId } = described;
-    if (isEdit && Number(order.statusCommentId) !== messageId) return "note";
-    const status = parseStatusComment(comment.text);
-    if (!status) return "note";
-
-    const redelivered = !comment.created && !isEdit;
-    if (!(await isAdmin(described))) {
-      if (!redelivered) await reply(messageId, REPLIES.notAdmin);
-      return "denied";
+  const refreshPosts = async (orderId) => {
+    try {
+      await refreshOrderHeader(strapi, orderId);
+      return null;
+    } catch (error) {
+      strapi.log.error(`Order ${orderId} posts were not refreshed in Telegram: ${errorText(error)}`);
+      return error;
     }
+  };
+
+  // A supplier cancel zeroes the stock instead of returning it, so the status update must find nothing reserved.
+  const updateStatus = async (order, data, consumesStock) => {
+    const update = () => strapi.documents(ORDER_UID).update({ documentId: order.documentId, data });
+    if (!consumesStock) {
+      await update();
+      return { unmatched: [], zeroed: [] };
+    }
+    return strapi.db.transaction(async () => {
+      const consumed = await consumeOrderStock(strapi, order.id, { at: data.statusChangedAt });
+      await update();
+      return consumed;
+    });
+  };
+
+  const handleStatus = async (order, comment, described, command, redelivered, { emptied = false } = {}) => {
+    const { messageId } = described;
+    const { status, cancelReason } = command;
     if (redelivered && (await statusSetOf(comment.id))) return "duplicate";
-    if (status === order.orderStatus) {
+    const reasonChanged = status === STATUS.cancelled && order.cancelReason !== cancelReason;
+    if (status === order.orderStatus && !reasonChanged) {
       await thumbsUp(messageId);
       await markStatusSet(comment.id, status);
+      if (redelivered) await refreshPosts(order.id);
       return "same";
     }
 
+    const data =
+      status === order.orderStatus
+        ? { cancelReason }
+        : {
+            orderStatus: status,
+            cancelReason,
+            statusChangedBy: described.authorName,
+            statusChangedAt: now(),
+            statusCommentId: messageId,
+          };
+    const reasonOnly = status === order.orderStatus;
+    const consumesStock = !reasonOnly && cancelReason === REASON.supplierOut;
+    let unmatched;
+    let zeroed;
     try {
-      await strapi.documents(ORDER_UID).update({
-        documentId: order.documentId,
-        data: {
-          orderStatus: status,
-          statusChangedBy: described.authorName,
-          statusChangedAt: now(),
-          statusCommentId: messageId,
-        },
-      });
+      ({ unmatched, zeroed } = await updateStatus(order, data, consumesStock));
     } catch (error) {
       const outOfStock = error?.details?.code === ERROR_CODES.outOfStock;
       if (!outOfStock) {
@@ -115,13 +143,115 @@ const createUpdateHandler = (strapi, { client, config, now = () => new Date(), a
 
     await thumbsUp(messageId);
     await markStatusSet(comment.id, status);
-    try {
-      await refreshOrderHeader(strapi, order.id);
-    } catch (error) {
-      strapi.log.error(`Order ${order.id} header was not refreshed in Telegram: ${errorText(error)}`);
-      await reply(messageId, REPLIES.headerFailed);
-    }
+    const zeroedText = describeZeroed(zeroed);
+    const summary = emptied
+      ? [REPLIES.emptied, zeroedText].filter(Boolean).join("\n")
+      : reasonOnly
+        ? REPLIES.reasonOnly
+        : zeroedText;
+    if (summary) await reply(messageId, summary);
+    if (unmatched.length) await reply(messageId, describeUnmatched(unmatched));
+    const failure = await refreshPosts(order.id);
+    if (failure) await reply(messageId, failure instanceof PostBodyError ? REPLIES.bodyFailed : REPLIES.headerFailed);
     return "changed";
+  };
+
+  // Before the first item change the post is the only record of which line each position number means.
+  const linesMatchPost = async (order) => {
+    if (order.orderStatus === STATUS.cancelled || parseOrderItems(order.originalItems) != null) return true;
+    const items = parseOrderItems(order.order);
+    const posts = await postsOf(strapi, order.id);
+    return postMatchesItems(
+      posts.map((post) => post.baseText ?? post.text ?? ""),
+      Array.isArray(items) ? items : [],
+    );
+  };
+
+  const handleItems = async (order, comment, described, command, redelivered) => {
+    const { messageId } = described;
+    const answer = (text) => (redelivered ? undefined : reply(messageId, text));
+    if (redelivered && (await statusSetOf(comment.id))) return "duplicate";
+    if (command.lines.length === 0) {
+      await answer(REPLIES.noPositions);
+      return "rejected";
+    }
+    if (!(await linesMatchPost(order))) {
+      await answer(REPLIES.itemsEdited);
+      return "rejected";
+    }
+
+    let result;
+    try {
+      result = await changeOrderItems(
+        strapi,
+        order.id,
+        { kind: command.kind, reason: command.reason, lines: command.lines },
+        { authorName: described.authorName, authorId: described.authorId, commentMessageId: messageId, at: now() },
+      );
+    } catch (error) {
+      const outOfStock = error?.details?.code === ERROR_CODES.outOfStock;
+      if (!outOfStock) {
+        strapi.log.error(`Order ${order.id} items were not changed by comment ${messageId}: ${errorText(error)}`);
+      }
+      await answer(outOfStock ? REPLIES.restoreShortage : REPLIES.itemsFailed);
+      return "failed";
+    }
+
+    switch (result.outcome) {
+      case "done-before":
+        await refreshPosts(order.id);
+        return "duplicate";
+      case "empties":
+        return handleStatus(
+          order,
+          comment,
+          described,
+          { status: STATUS.cancelled, cancelReason: command.reason },
+          redelivered,
+          { emptied: true },
+        );
+      case "changed":
+        await thumbsUp(messageId);
+        await reply(messageId, describeChange({ ...result, kind: command.kind, reason: command.reason }));
+        if (await refreshPosts(order.id)) await reply(messageId, REPLIES.postFailed);
+        return "items";
+      case "cancelled":
+        if (redelivered) await refreshPosts(order.id);
+        await answer(REPLIES.orderCancelled);
+        return "rejected";
+      case "edited":
+        await answer(REPLIES.itemsEdited);
+        return "rejected";
+      case "rejected":
+        await answer(result.problems?.length ? describeProblems(result.problems) : REPLIES.noPositions);
+        return "rejected";
+      default:
+        strapi.log.error(`Order ${order.id} items change by comment ${messageId} ended as "${result.outcome}"`);
+        await answer(REPLIES.itemsFailed);
+        return "failed";
+    }
+  };
+
+  const handleComment = async (orderId, described, isEdit) => {
+    const order = await strapi.db.query(ORDER_UID).findOne({
+      where: { id: orderId },
+      select: ["id", "documentId", "orderStatus", "statusCommentId", "cancelReason", "order", "originalItems"],
+    });
+    if (!order) return "ignored";
+    const comment = await saveComment(strapi, order.id, described);
+    const { messageId } = described;
+    if (isEdit && Number(order.statusCommentId) !== messageId) return "note";
+    const command = parseComment(comment.text);
+    if (!command || (isEdit && command.type === "items")) return "note";
+
+    const redelivered = !comment.created && !isEdit;
+    if (!(await isAdmin(described))) {
+      if (!redelivered) await reply(messageId, REPLIES.notAdmin);
+      return "denied";
+    }
+    return command.type === "items"
+      ? handleItems(order, comment, described, command, redelivered)
+      : handleStatus(order, comment, described, command, redelivered);
   };
 
   const handle = async (update) => {

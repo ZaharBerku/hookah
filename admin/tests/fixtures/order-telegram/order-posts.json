@@ -1,0 +1,372 @@
+[
+  {
+    "name": "three-items",
+    "input": {
+      "orderId": "TEST-1001",
+      "firstName": "Test",
+      "lastName": "Buyer",
+      "city": "Київ",
+      "phone": "+380000000000",
+      "warehouse": "Відділення №1",
+      "deliveryType": "warehouse",
+      "promocode": null,
+      "promocodeDiscount": 0,
+      "adminUrl": "https://admin.example.test/orders/1",
+      "createdAt": "2026-01-15T10:00:00Z",
+      "items": [
+        {
+          "name": "Tobacco Alpha",
+          "price": 450,
+          "discount": 10,
+          "quantity": 2
+        },
+        {
+          "name": "Coal Beta",
+          "price": 300,
+          "discount": 0,
+          "quantity": 1
+        },
+        {
+          "name": "Hose Gamma",
+          "price": 800,
+          "discount": 5,
+          "quantity": 3
+        }
+      ]
+    },
+    "messages": [
+      "🔄 В обробці\n    № TEST-1001\n    📅 Замовлення від 15.01.2026\n    🔔 <b>Нове замовлення</b>\n\n    👤 <b>Ім'я:</b> Test Buyer\n    🏙️ <b>Місто:</b> Київ\n    📞 <b>Телефон:</b> +380000000000\n    🏢 <b>Відділення:</b> Відділення №1\n    ----------------------\n    🛒 <b>Замовлення:</b>\n        ----------------------\n            1️⃣ <b>Назва:</b> Tobacco Alpha\n                 <b>Кількість:</b> 2\n                 <b>Ціна:</b>  450грн\n                 <b>Знижка:</b> 10%\n                ---------------------- ----------------------\n            2️⃣ <b>Назва:</b> Coal Beta\n                 <b>Кількість:</b> 1\n                 <b>Ціна:</b>  300грн\n                 <b>Знижка:</b> 0%\n                ---------------------- ----------------------\n            3️⃣ <b>Назва:</b> Hose Gamma\n                 <b>Кількість:</b> 3\n                 <b>Ціна:</b>  800грн\n                 <b>Знижка:</b> 5%\n                ----------------------\n      ----------------------\n      <b>Промокод:</b> Відсутній\n      <b>Знижка промокода:</b> 0%\n      💵 <b>Загальна сума:</b> 3600 грн\n      💵 <b>Загальна сума зі знижкою:</b> 3390 грн\n<a href=\"https://admin.example.test/orders/1\">Відкрити в адмінці</a>"
+    ]
+  },
+  {
+    "name": "twelve-items",
+    "input": {
+      "orderId": "TEST-1001",
+      "firstName": "Test",
+      "lastName": "Buyer",
+      "city": "Київ",
+      "phone": "+380000000000",
+      "warehouse": "Відділення №1",
+      "deliveryType": "warehouse",
+      "promocode": null,
+      "promocodeDiscount": 0,
+      "adminUrl": "https://admin.example.test/orders/1",
+      "createdAt": "2026-01-15T10:00:00Z",
+      "items": [
+        {
+          "name": "Item 1",
+          "price": 100,
+          "discount": 10,
+          "quantity": 1
+        },
+        {
+          "name": "Item 2",
+          "price": 110,
+          "discount": 0,
+          "quantity": 2
+        },
+        {
+          "name": "Item 3",
+          "price": 120,
+          "discount": 0,
+          "quantity": 3
+        },
+        {
+          "name": "Item 4",
+          "price": 130,
+          "discount": 10,
+          "quantity": 4
+        },
+        {
+          "name": "Item 5",
+          "price": 140,
+          "discount": 0,
+          "quantity": 1
+        },
+        {
+          "name": "Item 6",
+          "price": 150,
+          "discount": 0,
+          "quantity": 2
+        },
+        {
+          "name": "Item 7",
+          "price": 160,
+          "discount": 10,
+          "quantity": 3
+        },
+        {
+          "name": "Item 8",
+          "price": 170,
+          "discount": 0,
+          "quantity": 4
+        },
+        {
+          "name": "Item 9",
+          "price": 180,
+          "discount": 0,
+          "quantity": 1
+        },
+        {
+          "name": "Item 10",
+          "price": 190,
+          "discount": 10,
+          "quantity": 2
+        },
+        {
+          "name": "Item 11",
+          "price": 200,
+          "discount": 0,
+          "quantity": 3
+        },
+        {
+          "name": "Item 12",
+          "price": 210,
+          "discount": 0,
+          "quantity": 4
+        }
+      ]
+    },
+    "messages": [
+      "🔄 В обробці\n    № TEST-1001\n    📅 Замовлення від 15.01.2026\n    🔔 <b>Нове замовлення</b>\n\n    👤 <b>Ім'я:</b> Test Buyer\n    🏙️ <b>Місто:</b> Київ\n    📞 <b>Телефон:</b> +380000000000\n    🏢 <b>Відділення:</b> Відділення №1\n    ----------------------\n    🛒 <b>Замовлення:</b>\n        ----------------------\n            1️⃣ <b>Назва:</b> Item 1\n                 <b>Кількість:</b> 1\n                 <b>Ціна:</b>  100грн\n                 <b>Знижка:</b> 10%\n                ---------------------- ----------------------\n            2️⃣ <b>Назва:</b> Item 2\n                 <b>Кількість:</b> 2\n                 <b>Ціна:</b>  110грн\n                 <b>Знижка:</b> 0%\n                ---------------------- ----------------------\n            3️⃣ <b>Назва:</b> Item 3\n                 <b>Кількість:</b> 3\n                 <b>Ціна:</b>  120грн\n                 <b>Знижка:</b> 0%\n                ---------------------- ----------------------\n            4️⃣ <b>Назва:</b> Item 4\n                 <b>Кількість:</b> 4\n                 <b>Ціна:</b>  130грн\n                 <b>Знижка:</b> 10%\n                ---------------------- ----------------------\n            5️⃣ <b>Назва:</b> Item 5\n                 <b>Кількість:</b> 1\n                 <b>Ціна:</b>  140грн\n                 <b>Знижка:</b> 0%\n                ---------------------- ----------------------\n            6️⃣ <b>Назва:</b> Item 6\n                 <b>Кількість:</b> 2\n                 <b>Ціна:</b>  150грн\n                 <b>Знижка:</b> 0%\n                ---------------------- ----------------------\n            7️⃣ <b>Назва:</b> Item 7\n                 <b>Кількість:</b> 3\n                 <b>Ціна:</b>  160грн\n                 <b>Знижка:</b> 10%\n                ---------------------- ----------------------\n            8️⃣ <b>Назва:</b> Item 8\n                 <b>Кількість:</b> 4\n                 <b>Ціна:</b>  170грн\n                 <b>Знижка:</b> 0%\n                ---------------------- ----------------------\n            9️⃣ <b>Назва:</b> Item 9\n                 <b>Кількість:</b> 1\n                 <b>Ціна:</b>  180грн\n                 <b>Знижка:</b> 0%\n                ---------------------- ----------------------\n            1️⃣0️⃣ <b>Назва:</b> Item 10\n                 <b>Кількість:</b> 2\n                 <b>Ціна:</b>  190грн\n                 <b>Знижка:</b> 10%\n                ---------------------- ----------------------\n            1️⃣1️⃣ <b>Назва:</b> Item 11\n                 <b>Кількість:</b> 3\n                 <b>Ціна:</b>  200грн\n                 <b>Знижка:</b> 0%\n                ---------------------- ----------------------\n            1️⃣2️⃣ <b>Назва:</b> Item 12\n                 <b>Кількість:</b> 4\n                 <b>Ціна:</b>  210грн\n                 <b>Знижка:</b> 0%\n                ----------------------\n      ----------------------\n      <b>Промокод:</b> Відсутній\n      <b>Знижка промокода:</b> 0%\n      💵 <b>Загальна сума:</b> 4800 грн\n      💵 <b>Загальна сума зі знижкою:</b> 4652 грн\n<a href=\"https://admin.example.test/orders/1\">Відкрити в адмінці</a>"
+    ]
+  },
+  {
+    "name": "two-posts",
+    "input": {
+      "orderId": "TEST-1001",
+      "firstName": "Test",
+      "lastName": "Buyer",
+      "city": "Київ",
+      "phone": "+380000000000",
+      "warehouse": "Відділення №1",
+      "deliveryType": "warehouse",
+      "promocode": null,
+      "promocodeDiscount": 0,
+      "adminUrl": "https://admin.example.test/orders/1",
+      "createdAt": "2026-01-15T10:00:00Z",
+      "items": [
+        {
+          "name": "Long item 1 word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word",
+          "price": 120,
+          "discount": 0,
+          "quantity": 1
+        },
+        {
+          "name": "Long item 2 word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word",
+          "price": 121,
+          "discount": 10,
+          "quantity": 2
+        },
+        {
+          "name": "Long item 3 word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word",
+          "price": 122,
+          "discount": 0,
+          "quantity": 3
+        },
+        {
+          "name": "Long item 4 word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word",
+          "price": 123,
+          "discount": 10,
+          "quantity": 1
+        },
+        {
+          "name": "Long item 5 word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word",
+          "price": 124,
+          "discount": 0,
+          "quantity": 2
+        },
+        {
+          "name": "Long item 6 word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word",
+          "price": 125,
+          "discount": 10,
+          "quantity": 3
+        },
+        {
+          "name": "Long item 7 word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word",
+          "price": 126,
+          "discount": 0,
+          "quantity": 1
+        },
+        {
+          "name": "Long item 8 word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word",
+          "price": 127,
+          "discount": 10,
+          "quantity": 2
+        },
+        {
+          "name": "Long item 9 word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word",
+          "price": 128,
+          "discount": 0,
+          "quantity": 3
+        },
+        {
+          "name": "Long item 10 word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word",
+          "price": 129,
+          "discount": 10,
+          "quantity": 1
+        },
+        {
+          "name": "Long item 11 word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word",
+          "price": 130,
+          "discount": 0,
+          "quantity": 2
+        },
+        {
+          "name": "Long item 12 word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word",
+          "price": 131,
+          "discount": 10,
+          "quantity": 3
+        },
+        {
+          "name": "Long item 13 word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word",
+          "price": 132,
+          "discount": 0,
+          "quantity": 1
+        },
+        {
+          "name": "Long item 14 word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word",
+          "price": 133,
+          "discount": 10,
+          "quantity": 2
+        }
+      ]
+    },
+    "messages": [
+      "🔄 В обробці\n    № TEST-1001 (1/2)\n    📅 Замовлення від 15.01.2026\n    🔔 <b>Нове замовлення</b>\n\n    👤 <b>Ім'я:</b> Test Buyer\n    🏙️ <b>Місто:</b> Київ\n    📞 <b>Телефон:</b> +380000000000\n    🏢 <b>Відділення:</b> Відділення №1\n    ----------------------\n    🛒 <b>Замовлення:</b>\n        ----------------------\n            1️⃣ <b>Назва:</b> Long item 1 word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word\n                 <b>Кількість:</b> 1\n                 <b>Ціна:</b>  120грн\n                 <b>Знижка:</b> 0%\n                ---------------------- ----------------------\n            2️⃣ <b>Назва:</b> Long item 2 word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word\n                 <b>Кількість:</b> 2\n                 <b>Ціна:</b>  121грн\n                 <b>Знижка:</b> 10%\n                ---------------------- ----------------------\n            3️⃣ <b>Назва:</b> Long item 3 word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word\n                 <b>Кількість:</b> 3\n                 <b>Ціна:</b>  122грн\n                 <b>Знижка:</b> 0%\n                ---------------------- ----------------------\n            4️⃣ <b>Назва:</b> Long item 4 word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word\n                 <b>Кількість:</b> 1\n                 <b>Ціна:</b>  123грн\n                 <b>Знижка:</b> 10%\n                ---------------------- ----------------------\n            5️⃣ <b>Назва:</b> Long item 5 word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word\n                 <b>Кількість:</b> 2\n                 <b>Ціна:</b>  124грн\n                 <b>Знижка:</b> 0%\n                ---------------------- ----------------------\n            6️⃣ <b>Назва:</b> Long item 6 word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word\n                 <b>Кількість:</b> 3\n                 <b>Ціна:</b>  125грн\n                 <b>Знижка:</b> 10%\n                ---------------------- ----------------------\n            7️⃣ <b>Назва:</b> Long item 7 word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word\n                 <b>Кількість:</b> 1\n                 <b>Ціна:</b>  126грн\n                 <b>Знижка:</b> 0%\n                ---------------------- ----------------------\n            8️⃣ <b>Назва:</b> Long item 8 word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word\n                 <b>Кількість:</b> 2\n                 <b>Ціна:</b>  127грн\n                 <b>Знижка:</b> 10%\n                ----------------------",
+      "\n    № TEST-1001 (2/2)\n    🛒 <b>Замовлення:</b>\n        ----------------------\n            9️⃣ <b>Назва:</b> Long item 9 word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word\n                 <b>Кількість:</b> 3\n                 <b>Ціна:</b>  128грн\n                 <b>Знижка:</b> 0%\n                ---------------------- ----------------------\n            1️⃣0️⃣ <b>Назва:</b> Long item 10 word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word\n                 <b>Кількість:</b> 1\n                 <b>Ціна:</b>  129грн\n                 <b>Знижка:</b> 10%\n                ---------------------- ----------------------\n            1️⃣1️⃣ <b>Назва:</b> Long item 11 word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word\n                 <b>Кількість:</b> 2\n                 <b>Ціна:</b>  130грн\n                 <b>Знижка:</b> 0%\n                ---------------------- ----------------------\n            1️⃣2️⃣ <b>Назва:</b> Long item 12 word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word\n                 <b>Кількість:</b> 3\n                 <b>Ціна:</b>  131грн\n                 <b>Знижка:</b> 10%\n                ---------------------- ----------------------\n            1️⃣3️⃣ <b>Назва:</b> Long item 13 word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word\n                 <b>Кількість:</b> 1\n                 <b>Ціна:</b>  132грн\n                 <b>Знижка:</b> 0%\n                ---------------------- ----------------------\n            1️⃣4️⃣ <b>Назва:</b> Long item 14 word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word\n                 <b>Кількість:</b> 2\n                 <b>Ціна:</b>  133грн\n                 <b>Знижка:</b> 10%\n                ----------------------\n      ----------------------\n      <b>Промокод:</b> Відсутній\n      <b>Знижка промокода:</b> 0%\n      💵 <b>Загальна сума:</b> 3418 грн\n      💵 <b>Загальна сума зі знижкою:</b> 3231 грн\n<a href=\"https://admin.example.test/orders/1\">Відкрити в адмінці</a>"
+    ]
+  },
+  {
+    "name": "special-names",
+    "input": {
+      "orderId": "TEST-1001",
+      "firstName": "Test",
+      "lastName": "Buyer",
+      "city": "Київ",
+      "phone": "+380000000000",
+      "warehouse": "Відділення №1",
+      "deliveryType": "warehouse",
+      "promocode": null,
+      "promocodeDiscount": 0,
+      "adminUrl": "https://admin.example.test/orders/1",
+      "createdAt": "2026-01-15T10:00:00Z",
+      "items": [
+        {
+          "name": "Tom & \"Jerry\" <b>",
+          "price": 250,
+          "discount": 0,
+          "quantity": 2
+        },
+        {
+          "name": "Кількість: 5",
+          "price": 500,
+          "discount": 10,
+          "quantity": 5
+        },
+        {
+          "name": "Plain",
+          "price": 100,
+          "discount": 0,
+          "quantity": 1
+        }
+      ]
+    },
+    "messages": [
+      "🔄 В обробці\n    № TEST-1001\n    📅 Замовлення від 15.01.2026\n    🔔 <b>Нове замовлення</b>\n\n    👤 <b>Ім'я:</b> Test Buyer\n    🏙️ <b>Місто:</b> Київ\n    📞 <b>Телефон:</b> +380000000000\n    🏢 <b>Відділення:</b> Відділення №1\n    ----------------------\n    🛒 <b>Замовлення:</b>\n        ----------------------\n            1️⃣ <b>Назва:</b> Tom &amp; \"Jerry\" &lt;b&gt;\n                 <b>Кількість:</b> 2\n                 <b>Ціна:</b>  250грн\n                 <b>Знижка:</b> 0%\n                ---------------------- ----------------------\n            2️⃣ <b>Назва:</b> Кількість: 5\n                 <b>Кількість:</b> 5\n                 <b>Ціна:</b>  500грн\n                 <b>Знижка:</b> 10%\n                ---------------------- ----------------------\n            3️⃣ <b>Назва:</b> Plain\n                 <b>Кількість:</b> 1\n                 <b>Ціна:</b>  100грн\n                 <b>Знижка:</b> 0%\n                ----------------------\n      ----------------------\n      <b>Промокод:</b> Відсутній\n      <b>Знижка промокода:</b> 0%\n      💵 <b>Загальна сума:</b> 3100 грн\n      💵 <b>Загальна сума зі знижкою:</b> 2850 грн\n<a href=\"https://admin.example.test/orders/1\">Відкрити в адмінці</a>"
+    ]
+  },
+  {
+    "name": "summary-alone",
+    "input": {
+      "orderId": "TEST-1001",
+      "firstName": "Test",
+      "lastName": "Buyer",
+      "city": "Київ",
+      "phone": "+380000000000",
+      "warehouse": "Відділення №1",
+      "deliveryType": "warehouse",
+      "promocode": null,
+      "promocodeDiscount": 0,
+      "adminUrl": "https://admin.example.test/orders/1",
+      "createdAt": "2026-01-15T10:00:00Z",
+      "items": [
+        {
+          "name": "Long item 1 wwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwww",
+          "price": 100,
+          "discount": 0,
+          "quantity": 1
+        },
+        {
+          "name": "Long item 2 wwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwww",
+          "price": 100,
+          "discount": 0,
+          "quantity": 1
+        },
+        {
+          "name": "Long item 3 wwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwww",
+          "price": 100,
+          "discount": 0,
+          "quantity": 1
+        },
+        {
+          "name": "Long item 4 wwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwww",
+          "price": 100,
+          "discount": 0,
+          "quantity": 1
+        },
+        {
+          "name": "Long item 5 wwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwww",
+          "price": 100,
+          "discount": 0,
+          "quantity": 1
+        },
+        {
+          "name": "Long item 6 wwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwww",
+          "price": 100,
+          "discount": 0,
+          "quantity": 1
+        }
+      ]
+    },
+    "messages": [
+      "🔄 В обробці\n    № TEST-1001 (1/2)\n    📅 Замовлення від 15.01.2026\n    🔔 <b>Нове замовлення</b>\n\n    👤 <b>Ім'я:</b> Test Buyer\n    🏙️ <b>Місто:</b> Київ\n    📞 <b>Телефон:</b> +380000000000\n    🏢 <b>Відділення:</b> Відділення №1\n    ----------------------\n    🛒 <b>Замовлення:</b>\n        ----------------------\n            1️⃣ <b>Назва:</b> Long item 1 wwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwww\n                 <b>Кількість:</b> 1\n                 <b>Ціна:</b>  100грн\n                 <b>Знижка:</b> 0%\n                ---------------------- ----------------------\n            2️⃣ <b>Назва:</b> Long item 2 wwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwww\n                 <b>Кількість:</b> 1\n                 <b>Ціна:</b>  100грн\n                 <b>Знижка:</b> 0%\n                ---------------------- ----------------------\n            3️⃣ <b>Назва:</b> Long item 3 wwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwww\n                 <b>Кількість:</b> 1\n                 <b>Ціна:</b>  100грн\n                 <b>Знижка:</b> 0%\n                ---------------------- ----------------------\n            4️⃣ <b>Назва:</b> Long item 4 wwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwww\n                 <b>Кількість:</b> 1\n                 <b>Ціна:</b>  100грн\n                 <b>Знижка:</b> 0%\n                ---------------------- ----------------------\n            5️⃣ <b>Назва:</b> Long item 5 wwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwww\n                 <b>Кількість:</b> 1\n                 <b>Ціна:</b>  100грн\n                 <b>Знижка:</b> 0%\n                ---------------------- ----------------------\n            6️⃣ <b>Назва:</b> Long item 6 wwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwww\n                 <b>Кількість:</b> 1\n                 <b>Ціна:</b>  100грн\n                 <b>Знижка:</b> 0%\n                ----------------------",
+      "\n    № TEST-1001 (2/2)\n      ----------------------\n      <b>Промокод:</b> Відсутній\n      <b>Знижка промокода:</b> 0%\n      💵 <b>Загальна сума:</b> 600 грн\n      💵 <b>Загальна сума зі знижкою:</b> 600 грн\n<a href=\"https://admin.example.test/orders/1\">Відкрити в адмінці</a>"
+    ]
+  },
+  {
+    "name": "courier-no-admin-link",
+    "input": {
+      "orderId": "TEST-1001",
+      "firstName": "Test",
+      "lastName": "Buyer",
+      "city": "Київ",
+      "phone": "+380000000000",
+      "warehouse": "Відділення №1",
+      "deliveryType": "courier",
+      "promocode": null,
+      "promocodeDiscount": 0,
+      "createdAt": "2026-01-15T10:00:00Z",
+      "street": "Test street",
+      "house": "1",
+      "apartment": "2",
+      "items": [
+        {
+          "name": "Tobacco Alpha",
+          "price": 450,
+          "discount": 10,
+          "quantity": 3
+        },
+        {
+          "name": "Coal Beta",
+          "price": 300,
+          "discount": 0,
+          "quantity": 2
+        }
+      ]
+    },
+    "messages": [
+      "🔄 В обробці\n    № TEST-1001\n    📅 Замовлення від 15.01.2026\n    🔔 <b>Нове замовлення</b>\n\n    👤 <b>Ім'я:</b> Test Buyer\n    🏙️ <b>Місто:</b> Київ\n    📞 <b>Телефон:</b> +380000000000\n    🚚 <b>Доставка:</b> кур'єр Нової пошти\n    🏠 <b>Адреса:</b> Test street, буд. 1, кв. 2\n    ----------------------\n    🛒 <b>Замовлення:</b>\n        ----------------------\n            1️⃣ <b>Назва:</b> Tobacco Alpha\n                 <b>Кількість:</b> 3\n                 <b>Ціна:</b>  450грн\n                 <b>Знижка:</b> 10%\n                ---------------------- ----------------------\n            2️⃣ <b>Назва:</b> Coal Beta\n                 <b>Кількість:</b> 2\n                 <b>Ціна:</b>  300грн\n                 <b>Знижка:</b> 0%\n                ----------------------\n      ----------------------\n      <b>Промокод:</b> Відсутній\n      <b>Знижка промокода:</b> 0%\n      💵 <b>Загальна сума:</b> 1950 грн\n      💵 <b>Загальна сума зі знижкою:</b> 1815 грн\n    "
+    ]
+  }
+]

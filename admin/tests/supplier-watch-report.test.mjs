@@ -158,6 +158,28 @@ describe("supplier watch report", () => {
     assert.match(formatRunReport(blocked).join("\n"), /змінилось би 7 з 8 прив'язаних товарів, ліміт 5 \(30%, але не менше 5\)/);
   });
 
+  test("a restock hold is reported with the Kyiv date it ends", () => {
+    const report = result({
+      apply: {
+        ...result().apply,
+        warnings: [{ productDocumentId: "p5", productName: "Вугілля Cocoyaya", code: "restock-held", option: null, until: "2026-12-22T22:30:00.000Z" }],
+      },
+    });
+    assert.match(
+      formatRunReport(report).join("\n"),
+      /• Вугілля Cocoyaya: товар знято з продажу командою 🚫 у замовленні, наявність не повертається до 23\.12/
+    );
+  });
+
+  test("a restock hold without a valid date still renders", () => {
+    for (const until of [undefined, null, "not a date"]) {
+      const report = result({
+        apply: { ...result().apply, warnings: [{ productDocumentId: "p5", productName: "Вугілля Cocoyaya", code: "restock-held", option: null, until }] },
+      });
+      assert.match(formatRunReport(report).join("\n"), /наявність не повертається до \?/);
+    }
+  });
+
   test("items left out of the work list are reported by why they were left out", () => {
     const report = result({
       status: "partial",

@@ -1,0 +1,122 @@
+import assert from "node:assert/strict";
+import { createRequire } from "node:module";
+import { test } from "node:test";
+
+const require = createRequire(import.meta.url);
+const { parseComment } = require("../src/order-telegram/commands.js");
+
+const remove = (reason, lines) => ({ type: "items", kind: "remove", reason, lines });
+const line = (position, quantity = null) => ({ position, quantity });
+
+test("parseComment maps status emojis to status results", () => {
+  assert.deepEqual(parseComment("🔄 повернули"), { type: "status", status: "В обробці", cancelReason: null });
+  assert.deepEqual(parseComment("📦 ТТН 1"), { type: "status", status: "Відправлено", cancelReason: null });
+  assert.deepEqual(parseComment("✅"), { type: "status", status: "Виконано", cancelReason: null });
+  assert.deepEqual(parseComment("❌"), { type: "status", status: "Скасовано", cancelReason: "client_refused" });
+  assert.deepEqual(parseComment("❌ 3 дні не бере трубку"), {
+    type: "status",
+    status: "Скасовано",
+    cancelReason: "client_refused",
+  });
+});
+
+test("parseComment treats a bare or note-only 🚫 as a supplier cancellation", () => {
+  const expected = { type: "status", status: "Скасовано", cancelReason: "supplier_out" };
+  assert.deepEqual(parseComment("🚫"), expected);
+  assert.deepEqual(parseComment("🚫 нема нічого"), expected);
+});
+
+test("parseComment reads positions and quantities", () => {
+  assert.deepEqual(parseComment("➖ 3"), remove("client_refused", [line(3)]));
+  assert.deepEqual(parseComment("🚫 2 5"), remove("supplier_out", [line(2), line(5)]));
+  assert.deepEqual(parseComment("🚫 3 х2"), remove("supplier_out", [line(3, 2)]));
+  assert.deepEqual(parseComment("🚫 3x2"), remove("supplier_out", [line(3, 2)]));
+  assert.deepEqual(parseComment("🚫 3 × 2"), remove("supplier_out", [line(3, 2)]));
+  assert.deepEqual(parseComment("🚫 3 X 2"), remove("supplier_out", [line(3, 2)]));
+  assert.deepEqual(parseComment("🚫 3*2"), remove("supplier_out", [line(3, 2)]));
+  assert.deepEqual(parseComment("🚫 2, 5х1 нема"), remove("supplier_out", [line(2), line(5, 1)]));
+  assert.deepEqual(parseComment("🚫 2 банки нема"), remove("supplier_out", [line(2)]));
+});
+
+test("parseComment parses restore commands", () => {
+  assert.deepEqual(parseComment("➕"), { type: "items", kind: "restore", reason: null, lines: [] });
+  assert.deepEqual(parseComment("➕ 2 х1"), { type: "items", kind: "restore", reason: null, lines: [line(2, 1)] });
+});
+
+test("parseComment ignores leading whitespace and a variation selector", () => {
+  assert.deepEqual(parseComment("  ➖️ 1"), remove("client_refused", [line(1)]));
+  assert.deepEqual(parseComment("\n📦️ ок"), { type: "status", status: "Відправлено", cancelReason: null });
+});
+
+test("parseComment stops at a zero position and rejects a zero quantity", () => {
+  assert.deepEqual(parseComment("➖ 0"), remove("client_refused", []));
+  assert.deepEqual(parseComment("➖ 2 0 3"), remove("client_refused", [line(2)]));
+  assert.deepEqual(parseComment("➖ 2 х0 3"), remove("client_refused", []));
+  assert.deepEqual(parseComment("➖ 1 2 х0"), remove("client_refused", []));
+  assert.deepEqual(parseComment("➖"), remove("client_refused", []));
+});
+
+test("parseComment ignores other comments", () => {
+  assert.equal(parseComment("привіт ➖ 1"), null);
+  assert.equal(parseComment("клієнт сказав ✅"), null);
+  assert.equal(parseComment("👍 ок"), null);
+  assert.equal(parseComment(""), null);
+  assert.equal(parseComment(null), null);
+  assert.equal(parseComment(undefined), null);
+  assert.equal(parseComment(42), null);
+});
+
+test("parseComment accepts a number sign before a position", () => {
+  assert.deepEqual(parseComment("🚫 №2"), remove("supplier_out", [line(2)]));
+  assert.deepEqual(parseComment("🚫 #2 №5х1"), remove("supplier_out", [line(2), line(5, 1)]));
+  assert.deepEqual(parseComment("🚫 3 Х2"), remove("supplier_out", [line(3, 2)]));
+});
+
+test("parseComment rejects the whole command when any quantity is invalid", () => {
+  assert.deepEqual(parseComment("🚫 2 x 100"), remove("supplier_out", []));
+  assert.deepEqual(parseComment("🚫 2 x 007"), remove("supplier_out", []));
+  assert.deepEqual(parseComment("🚫 1 2 x 100"), remove("supplier_out", []));
+  assert.deepEqual(parseComment("🚫 2, 3 х0"), remove("supplier_out", []));
+  assert.deepEqual(parseComment("🚫 2 3 x 007"), remove("supplier_out", []));
+  assert.deepEqual(parseComment("➕ 1 2 х0"), { type: "items", kind: "restore", reason: null, lines: [] });
+});
+
+test("parseComment rejects more than 20 positions in one command", () => {
+  const twenty = Array.from({ length: 20 }, (_, index) => index + 1);
+  assert.deepEqual(parseComment(`➖ ${twenty.join(" ")}`), remove("client_refused", twenty.map((n) => line(n))));
+  assert.deepEqual(parseComment(`➖ ${twenty.join(" ")} 1`), remove("client_refused", []));
+});
+
+test("parseComment reads keycap and other Unicode digits", () => {
+  assert.deepEqual(parseComment("🚫 1️⃣0️⃣"), remove("supplier_out", [line(10)]));
+  assert.deepEqual(parseComment("➖ 3️⃣ х1"), remove("client_refused", [line(3, 1)]));
+  assert.deepEqual(parseComment("🚫 2️⃣ 5️⃣"), remove("supplier_out", [line(2), line(5)]));
+  assert.deepEqual(parseComment("🚫 🔟"), remove("supplier_out", [line(10)]));
+  assert.deepEqual(parseComment("🚫 ３"), remove("supplier_out", [line(3)]));
+  assert.deepEqual(parseComment("🚫 ٣"), remove("supplier_out", [line(3)]));
+  assert.deepEqual(parseComment("🚫 ¹"), remove("supplier_out", []));
+  assert.deepEqual(parseComment("🚫 ① нема"), remove("supplier_out", []));
+  assert.deepEqual(parseComment("🚫 2️⃣х1️⃣"), remove("supplier_out", [line(2, 1)]));
+  assert.deepEqual(parseComment("🚫 3\u20E3"), remove("supplier_out", [line(3)]));
+  assert.deepEqual(parseComment("➕ ２ x ２"), { type: "items", kind: "restore", reason: null, lines: [line(2, 2)] });
+});
+
+test("parseComment never cancels the whole order on a 🚫 with any kind of digit", () => {
+  assert.deepEqual(parseComment("🚫 ０"), remove("supplier_out", []));
+  assert.deepEqual(parseComment("🚫 нема 𝟘"), remove("supplier_out", []));
+  assert.deepEqual(parseComment("🚫 поз 0️⃣"), remove("supplier_out", []));
+});
+
+test("parseComment does not cancel the order when a 🚫 command has digits but no position", () => {
+  assert.deepEqual(parseComment("🚫 3 х0"), remove("supplier_out", []));
+  assert.deepEqual(parseComment("🚫 3 х 0"), remove("supplier_out", []));
+  assert.deepEqual(parseComment("🚫 0"), remove("supplier_out", []));
+  assert.deepEqual(parseComment("🚫 поз 2"), remove("supplier_out", []));
+  assert.deepEqual(parseComment("🚫 п.2"), remove("supplier_out", []));
+  assert.deepEqual(parseComment("🚫 нема до 20 грудня"), remove("supplier_out", []));
+});
+
+test("parseComment reads digits glued to text as a position", () => {
+  assert.deepEqual(parseComment("🚫 2шт"), remove("supplier_out", [line(2)]));
+  assert.deepEqual(parseComment("🚫 10-12"), remove("supplier_out", [line(10)]));
+});

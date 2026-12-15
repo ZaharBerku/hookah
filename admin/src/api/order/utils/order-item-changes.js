@@ -1,0 +1,526 @@
+"use strict";
+
+const {
+  ORDER_UID,
+  CANCELLED_STATUS,
+  StockRowsChanged,
+  getTable,
+  tableOf,
+  toInteger,
+  parseOrderItems,
+  isStockReserved,
+  lockAllStockRows,
+  matchProductByOdId,
+  releaseInTransaction,
+  reserveInTransaction,
+  runLockedOrder,
+  publishStockMove,
+} = require("./order-stock");
+const { REASON } = require("../../../order-telegram/texts");
+const {
+  getChangeTables,
+  readChanges,
+  outstandingRemovals,
+  removedTotal,
+  takeLatest,
+  insertRecords,
+} = require("./order-change-log");
+
+const PRODUCT_UID = "api::product.product";
+const HOLD_MS = 7 * 24 * 60 * 60 * 1000;
+const PUBLICATION_REASON = "an order item change";
+const SHORTAGE_MESSAGE = "Cannot restore the order items, not enough stock";
+const KINDS = new Set(["remove", "restore"]);
+const REASONS = new Set(Object.values(REASON));
+
+const quantityOf = (line) => Math.max(toInteger(line?.quantity) ?? 0, 0);
+
+const listOf = (value) => {
+  const parsed = parseOrderItems(value);
+  return Array.isArray(parsed) ? parsed : null;
+};
+
+const orderAmounts = (items) => {
+  let amount = 0;
+  let amountWithDiscount = 0;
+  for (const item of items ?? []) {
+    const price = Number(item?.price) || 0;
+    const discount = Number(item?.discount) || 0;
+    const quantity = Number(item?.quantity) || 0;
+    amount += Math.floor(price * quantity);
+    amountWithDiscount += Math.floor(
+      (discount ? Math.floor(price - price * (discount / 100)) : price) *
+        quantity
+    );
+  }
+  return { amount, amountWithDiscount };
+};
+
+const stockItemOf = (line, quantity) => {
+  const odId = toInteger(line?.odId);
+  const hasCompositeId =
+    typeof line?.compositeId === "string" && line.compositeId.length > 0;
+  return {
+    ...(hasCompositeId && { compositeId: line.compositeId }),
+    ...(odId !== null && { odId }),
+    name: line?.name ?? null,
+    quantity,
+  };
+};
+
+const stockKey = (item) => {
+  if (item.compositeId !== undefined) return `c:${item.compositeId}`;
+  return item.odId !== undefined ? `o:${item.odId}` : "";
+};
+
+const byStockKey = (a, b) =>
+  stockKey(a.item) < stockKey(b.item)
+    ? -1
+    : stockKey(a.item) > stockKey(b.item)
+      ? 1
+      : 0;
+
+const readPositions = (row, orders) => {
+  const current = listOf(row[orders.columns.order]);
+  const original = listOf(row[orders.columns.originalItems]);
+  if (!original) {
+    const base = current ?? [];
+    return {
+      original: null,
+      base,
+      lines: base.map((line, index) => ({ ...line, position: index + 1 })),
+    };
+  }
+  if (!current) return { edited: true };
+  const seen = new Set();
+  const edited = current.some((line) => {
+    const position = toInteger(line?.position);
+    const source = position > 0 ? original[position - 1] : undefined;
+    if (!source || seen.has(position)) return true;
+    seen.add(position);
+    return quantityOf(line) > quantityOf(source);
+  });
+  return { edited, original, base: original, lines: current };
+};
+
+const lineAt = (lines, position) =>
+  lines.find((line) => toInteger(line?.position) === position);
+
+// A line rebuilt after a full removal keeps the product ids and name it had when
+// removed, which may differ from the snapshot after an admin fixed them.
+const rebuildLine = (source, removal) => {
+  const { compositeId, odId, ...rest } = source;
+  return {
+    ...rest,
+    ...(removal.compositeId && { compositeId: removal.compositeId }),
+    ...(removal.odId !== null
+      ? { odId: removal.odId }
+      : "odId" in source && { odId: null }),
+    ...(removal.name !== null && { name: removal.name }),
+  };
+};
+
+const checkLines = (state, stacks, kind, lines) => {
+  const problems = [];
+  const steps = [];
+  const seen = new Set();
+  for (const { position, quantity } of lines) {
+    if (quantity !== null && !(Number.isInteger(quantity) && quantity > 0)) {
+      throw new TypeError(`Invalid quantity for position ${position}`);
+    }
+    const fail = (code) => problems.push({ position, code });
+    if (seen.has(position)) {
+      fail("duplicate");
+      continue;
+    }
+    seen.add(position);
+    const source = Number.isInteger(position)
+      ? state.base[position - 1]
+      : undefined;
+    if (position < 1 || !source) {
+      fail("unknown");
+      continue;
+    }
+    const current = lineAt(state.lines, position);
+    const left = quantityOf(current);
+    if (kind === "remove") {
+      if (left === 0) fail("gone");
+      else if ((quantity ?? left) > left) fail("too-many");
+      else steps.push({ position, line: current, quantity: quantity ?? left });
+      continue;
+    }
+    const stack = stacks.get(position);
+    const removed = removedTotal(stack);
+    const wanted = quantity ?? removed;
+    if (removed === 0) fail("nothing-removed");
+    else if (wanted > removed || left + wanted > quantityOf(source)) {
+      fail("too-many");
+    } else {
+      const line = current ?? rebuildLine(source, stack[stack.length - 1]);
+      steps.push({ position, line, quantity: wanted });
+    }
+  }
+  return { problems, steps };
+};
+
+const nextLinesOf = (lines, kind, steps) => {
+  let next = lines.map((line) => ({ ...line }));
+  for (const step of steps) {
+    const line = lineAt(next, step.position);
+    if (kind === "remove") {
+      line.quantity = quantityOf(line) - step.quantity;
+      if (line.quantity === 0) next = next.filter((item) => item !== line);
+    } else if (line) {
+      line.quantity = quantityOf(line) + step.quantity;
+    } else {
+      next.push({
+        ...step.line,
+        quantity: step.quantity,
+        position: step.position,
+      });
+    }
+  }
+  return next.sort((a, b) => toInteger(a.position) - toInteger(b.position));
+};
+
+const holdColumnOf = (strapi) =>
+  strapi.db.metadata.get(PRODUCT_UID).attributes.restockHeldUntil.columnName;
+
+const zeroProduct = async (trx, products, hold, item, limitLockWait) => {
+  await limitLockWait();
+  let column = products.columns.compositeId;
+  let value = item.compositeId;
+  let rows =
+    value === undefined
+      ? []
+      : await lockAllStockRows(trx, products, column, value, limitLockWait);
+  if (rows.length === 0 && item.odId !== undefined) {
+    await limitLockWait();
+    if ((await matchProductByOdId(trx, products, item)) === "matched") {
+      column = products.columns.odId;
+      value = item.odId;
+      rows = await lockAllStockRows(
+        trx,
+        products,
+        column,
+        value,
+        limitLockWait
+      );
+    }
+  }
+  if (rows.length === 0) return null;
+  const updated = await tableOf(trx, products)
+    .where(column, value)
+    .whereIn(
+      "id",
+      rows.map((row) => row.id)
+    )
+    .update({
+      [products.columns.numberOf]: 0,
+      [products.columns.stockBase]: 0,
+      [hold.column]: hold.until,
+    });
+  const [{ count }] = await tableOf(trx, products)
+    .where(column, value)
+    .count({ count: "*" });
+  if (updated !== rows.length || Number(count) !== rows.length) {
+    throw new StockRowsChanged();
+  }
+  return {
+    stockBefore: Math.min(
+      ...rows.map((row) => Number(row[products.columns.numberOf]))
+    ),
+    moved: rows.map((row) => ({
+      compositeId: row[products.columns.compositeId] ?? undefined,
+      odId: row[products.columns.odId] ?? undefined,
+    })),
+  };
+};
+
+const removalRecords = (steps, reason, reserved) =>
+  steps.map(({ position, line, quantity }) => ({
+    position,
+    line,
+    quantity,
+    action: "removed",
+    reason,
+    stockEffect: reason === REASON.supplierOut || reserved ? null : "none",
+    move: reason === REASON.supplierOut ? "zero" : reserved ? "release" : null,
+  }));
+
+const restoreRecords = (steps, stacks, reserved) =>
+  steps.flatMap(({ position, line, quantity }) => {
+    const groups = [];
+    for (const entry of takeLatest(stacks.get(position), quantity)) {
+      const reserves = reserved && entry.stockEffect === "returned";
+      const stockEffect = reserves ? "reserved" : "none";
+      const group = groups.find(
+        (known) =>
+          known.stockEffect === stockEffect && known.reason === entry.reason
+      );
+      if (group) group.quantity += entry.quantity;
+      else {
+        groups.push({
+          position,
+          line,
+          quantity: entry.quantity,
+          action: "restored",
+          reason: entry.reason,
+          stockEffect,
+          move: reserves ? "reserve" : null,
+        });
+      }
+    }
+    return groups;
+  });
+
+const moveRecordStock = async (records, context, hold) => {
+  const { trx, products, limitLockWait } = context;
+  const moved = [];
+  const shortages = [];
+  const moves = records
+    .filter((record) => record.move)
+    .map((record) => ({
+      record,
+      item: stockItemOf(record.line, record.quantity),
+    }))
+    .sort(byStockKey);
+  for (const { record, item } of moves) {
+    if (record.move === "release") {
+      const released = await releaseInTransaction(
+        trx,
+        products,
+        [item],
+        limitLockWait
+      );
+      record.stockEffect = released.unreleased.length
+        ? "unmatched"
+        : "returned";
+      moved.push(...released.moved);
+    } else if (record.move === "zero") {
+      const zeroed = await zeroProduct(
+        trx,
+        products,
+        hold,
+        item,
+        limitLockWait
+      );
+      record.stockEffect = zeroed ? "consumed" : "unmatched";
+      record.stockBefore = zeroed?.stockBefore ?? null;
+      moved.push(...(zeroed?.moved ?? []));
+    } else {
+      const reservedNow = await reserveInTransaction(
+        trx,
+        products,
+        [item],
+        limitLockWait
+      );
+      shortages.push(...reservedNow.shortages);
+      moved.push(...reservedNow.moved);
+    }
+  }
+  return { moved, shortages };
+};
+
+const sameMessage = (stored, wanted) =>
+  stored !== null && stored !== undefined && String(stored) === String(wanted);
+
+const changeOrderItems = async (
+  strapi,
+  orderId,
+  { kind, reason, lines },
+  { authorName = null, authorId = null, commentMessageId = null, at } = {}
+) => {
+  if (!KINDS.has(kind)) throw new TypeError(`Unknown item change "${kind}"`);
+  if (kind === "remove" && !REASONS.has(reason)) {
+    throw new TypeError(`Unknown removal reason "${reason}"`);
+  }
+  const author = {
+    authorName,
+    authorId,
+    commentMessageId,
+    at: at ?? new Date(),
+  };
+  const changes = getChangeTables(strapi);
+  const hold = {
+    column: holdColumnOf(strapi),
+    until: new Date(author.at.getTime() + HOLD_MS),
+  };
+  const result = await runLockedOrder(
+    strapi,
+    orderId,
+    async (context) => {
+      const { trx, row, orders, products, limitLockWait, onCommit } = context;
+      const done = (response) => ({ shortages: [], response });
+      const log = await readChanges(trx, changes, orderId);
+      if (
+        commentMessageId !== null &&
+        log.some((entry) =>
+          sameMessage(entry.commentMessageId, commentMessageId)
+        )
+      ) {
+        return done({ outcome: "done-before" });
+      }
+      if (row[orders.columns.orderStatus] === CANCELLED_STATUS) {
+        return done({ outcome: "cancelled" });
+      }
+      const state = readPositions(row, orders);
+      if (state.edited) return done({ outcome: "edited" });
+      const stacks = outstandingRemovals(log);
+      const { problems, steps } = checkLines(state, stacks, kind, lines ?? []);
+      if (problems.length || steps.length === 0) {
+        return done({ outcome: "rejected", problems });
+      }
+      const nextLines = nextLinesOf(state.lines, kind, steps);
+      if (!nextLines.some((line) => quantityOf(line) > 0)) {
+        return done({ outcome: "empties" });
+      }
+      const reserved = isStockReserved(row, orders);
+      const records =
+        kind === "remove"
+          ? removalRecords(steps, reason, reserved)
+          : restoreRecords(steps, stacks, reserved);
+      const { moved, shortages } = await moveRecordStock(
+        records,
+        context,
+        hold
+      );
+      if (shortages.length) return { shortages };
+      await tableOf(trx, orders)
+        .where("id", orderId)
+        .update({
+          [orders.columns.order]: JSON.stringify(nextLines),
+          ...(state.original === null && {
+            [orders.columns.originalItems]: JSON.stringify(state.base),
+          }),
+        });
+      await insertRecords(trx, changes, orderId, records, author);
+      await publishStockMove(strapi, {
+        onCommit,
+        reason: PUBLICATION_REASON,
+        products: moved,
+        limitLockWait,
+        orderId,
+      });
+      return done({
+        outcome: "changed",
+        applied: records.map((record) => ({
+          position: record.position,
+          name: record.line.name ?? null,
+          quantity: record.quantity,
+          left: quantityOf(lineAt(nextLines, record.position)),
+          stockEffect: record.stockEffect,
+          stockBefore: record.stockBefore ?? null,
+        })),
+        totals: orderAmounts(nextLines),
+      });
+    },
+    SHORTAGE_MESSAGE
+  );
+  if (result === null) throw new Error(`Order ${orderId} was not found`);
+  return result.response;
+};
+
+const consumeOrderStock = async (strapi, orderId, { at } = {}) => {
+  const hold = {
+    column: holdColumnOf(strapi),
+    until: new Date((at ?? new Date()).getTime() + HOLD_MS),
+  };
+  const result = await runLockedOrder(strapi, orderId, async (context) => {
+    const { trx, row, orders, products, limitLockWait, onCommit } = context;
+    if (row[orders.columns.orderStatus] === CANCELLED_STATUS) {
+      return { unmatched: [], zeroed: [] };
+    }
+    const lines = listOf(row[orders.columns.order]) ?? [];
+    const outcomes = new Map();
+    const items = lines
+      .map((line) => ({ item: stockItemOf(line, quantityOf(line)) }))
+      .sort(byStockKey);
+    const moved = [];
+    for (const { item } of items) {
+      const key = stockKey(item);
+      if (key === "" || outcomes.has(key)) continue;
+      const zeroed = await zeroProduct(
+        trx,
+        products,
+        hold,
+        item,
+        limitLockWait
+      );
+      outcomes.set(key, zeroed?.stockBefore ?? null);
+      moved.push(...(zeroed?.moved ?? []));
+    }
+    await tableOf(trx, orders)
+      .where("id", orderId)
+      .update({ [orders.columns.stockReserved]: false });
+    await publishStockMove(strapi, {
+      onCommit,
+      reason: PUBLICATION_REASON,
+      products: moved,
+      limitLockWait,
+      orderId,
+    });
+    const unmatched = [];
+    const zeroed = [];
+    const listed = new Set();
+    for (const line of lines) {
+      const item = stockItemOf(line, 0);
+      const key = stockKey(item);
+      const label = item.name ?? item.compositeId ?? `#${item.odId ?? "?"}`;
+      const stockBefore = outcomes.get(key) ?? null;
+      if (stockBefore === null) unmatched.push(label);
+      else if (!listed.has(key)) {
+        listed.add(key);
+        zeroed.push({ name: label, stockBefore });
+      }
+    }
+    return { unmatched, zeroed };
+  });
+  if (result === null) throw new Error(`Order ${orderId} was not found`);
+  return { unmatched: result.unmatched, zeroed: result.zeroed };
+};
+
+const loadOrderView = async (strapi, orderId) => {
+  const db = strapi.db.connection;
+  const orders = getTable(strapi, ORDER_UID, ["order", "originalItems"]);
+  const row = await tableOf(db, orders)
+    .where("id", orderId)
+    .first(orders.columns.order, orders.columns.originalItems);
+  if (!row) return null;
+  const current = listOf(row[orders.columns.order]) ?? [];
+  const original = listOf(row[orders.columns.originalItems]);
+  const base = original ?? current;
+  const stacks = outstandingRemovals(
+    await readChanges(db, getChangeTables(strapi), orderId)
+  );
+  const positions = base.map((line, index) => {
+    const position = index + 1;
+    const now = original ? lineAt(current, position) : line;
+    const removed = { [REASON.clientRefused]: 0, [REASON.supplierOut]: 0 };
+    for (const entry of stacks.get(position) ?? []) {
+      if (entry.reason in removed) removed[entry.reason] += entry.quantity;
+    }
+    return {
+      position,
+      name: line?.name ?? null,
+      price: Number(line?.price) || 0,
+      discount: Number(line?.discount) || 0,
+      originalQuantity: quantityOf(line),
+      quantity: quantityOf(now),
+      removed,
+    };
+  });
+  return {
+    changed: original !== null,
+    positions,
+    totals: orderAmounts(current),
+    originalTotals: orderAmounts(base),
+  };
+};
+
+module.exports = {
+  orderAmounts,
+  changeOrderItems,
+  consumeOrderStock,
+  loadOrderView,
+};

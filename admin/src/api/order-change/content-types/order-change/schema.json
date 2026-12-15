@@ -1,0 +1,183 @@
+{
+  "kind": "collectionType",
+  "collectionName": "order_changes",
+  "info": {
+    "singularName": "order-change",
+    "pluralName": "order-changes",
+    "displayName": "Order change",
+    "description": "One removal or restoration of an order item made from a Telegram comment"
+  },
+  "options": {
+    "draftAndPublish": false
+  },
+  "pluginOptions": {},
+  "config": {
+    "settings": {
+      "bulkable": false,
+      "filterable": true,
+      "searchable": true,
+      "pageSize": 20,
+      "mainField": "summary",
+      "defaultSortBy": "changedAt",
+      "defaultSortOrder": "DESC"
+    },
+    "metadatas": {
+      "order": {
+        "edit": {
+          "editable": false
+        }
+      },
+      "position": {
+        "edit": {
+          "editable": false
+        }
+      },
+      "action": {
+        "edit": {
+          "editable": false
+        }
+      },
+      "reason": {
+        "edit": {
+          "editable": false
+        }
+      },
+      "quantity": {
+        "edit": {
+          "editable": false
+        }
+      },
+      "compositeId": {
+        "edit": {
+          "editable": false
+        }
+      },
+      "odId": {
+        "edit": {
+          "editable": false
+        }
+      },
+      "name": {
+        "edit": {
+          "editable": false
+        }
+      },
+      "price": {
+        "edit": {
+          "editable": false
+        }
+      },
+      "discount": {
+        "edit": {
+          "editable": false
+        }
+      },
+      "stockBefore": {
+        "edit": {
+          "editable": false
+        }
+      },
+      "stockEffect": {
+        "edit": {
+          "editable": false
+        }
+      },
+      "authorName": {
+        "edit": {
+          "editable": false
+        }
+      },
+      "authorId": {
+        "edit": {
+          "editable": false
+        }
+      },
+      "commentMessageId": {
+        "edit": {
+          "editable": false
+        }
+      },
+      "changedAt": {
+        "edit": {
+          "editable": false
+        }
+      },
+      "summary": {
+        "edit": {
+          "editable": false
+        }
+      }
+    }
+  },
+  "attributes": {
+    "order": {
+      "type": "relation",
+      "relation": "manyToOne",
+      "target": "api::order.order",
+      "inversedBy": "changes"
+    },
+    "position": {
+      "type": "integer"
+    },
+    "action": {
+      "type": "enumeration",
+      "enum": [
+        "removed",
+        "restored"
+      ]
+    },
+    "reason": {
+      "type": "enumeration",
+      "enum": [
+        "client_refused",
+        "supplier_out"
+      ]
+    },
+    "quantity": {
+      "type": "integer"
+    },
+    "compositeId": {
+      "type": "string"
+    },
+    "odId": {
+      "type": "integer"
+    },
+    "name": {
+      "type": "string"
+    },
+    "price": {
+      "type": "decimal"
+    },
+    "discount": {
+      "type": "integer"
+    },
+    "stockBefore": {
+      "type": "integer"
+    },
+    "stockEffect": {
+      "type": "enumeration",
+      "enum": [
+        "returned",
+        "consumed",
+        "reserved",
+        "none",
+        "unmatched"
+      ]
+    },
+    "authorName": {
+      "type": "string"
+    },
+    "authorId": {
+      "type": "biginteger"
+    },
+    "commentMessageId": {
+      "type": "biginteger"
+    },
+    "changedAt": {
+      "type": "datetime"
+    },
+    "summary": {
+      "type": "string"
+    }
+  }
+}

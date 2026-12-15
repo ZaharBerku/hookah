@@ -136,7 +136,12 @@ const getProductTable = (strapi) =>
   ]);
 
 const getOrderTable = (strapi) =>
-  getTable(strapi, ORDER_UID, ["orderStatus", "order", "stockReserved"]);
+  getTable(strapi, ORDER_UID, [
+    "orderStatus",
+    "order",
+    "stockReserved",
+    "originalItems",
+  ]);
 
 const tableOf = (db, table) =>
   table.schema ? db(table.name).withSchema(table.schema) : db(table.name);
@@ -565,7 +570,8 @@ const lockOrder = (trx, orders, orderId) =>
     .first(
       orders.columns.orderStatus,
       orders.columns.order,
-      orders.columns.stockReserved
+      orders.columns.stockReserved,
+      orders.columns.originalItems
     );
 
 const isStockReserved = (row, orders) => {
@@ -823,8 +829,21 @@ module.exports = {
   ERROR_CODES,
   MAX_ORDER_ITEMS,
   MAX_ITEM_QUANTITY,
+  StockRowsChanged,
+  toInteger,
   normalizeItems,
   getStockItems,
+  getTable,
+  getProductTable,
+  tableOf,
+  parseOrderItems,
+  isStockReserved,
+  lockAllStockRows,
+  matchProductByOdId,
+  releaseInTransaction,
+  reserveInTransaction,
+  runLockedOrder,
+  publishStockMove,
   prepareOrderData,
   reserveStockForOrder,
   syncOrderUpdate,

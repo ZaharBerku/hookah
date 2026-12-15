@@ -10,6 +10,7 @@ const {
   decideStock,
   setStockData,
   applyStock,
+  clearRestockHold,
   patchStock,
   busyError,
   isBusyError,
@@ -186,6 +187,7 @@ const keepStockEqual = async (strapi, trx, documentId, requested, entries) => {
 const onCreate = (strapi) => async (context, next) =>
   strapi.db.transaction(async ({ trx }) => {
     const data = context.params.data ?? (context.params.data = {});
+    delete data.restockHeldUntil;
     const locale = context.params.locale ?? (await defaultLocale(strapi));
     await takeLock(strapi, trx);
     await fillSlugFromName(strapi, data, locale);
@@ -258,6 +260,10 @@ const onClone = (strapi) => async (context, next) =>
       }
     }
     await keepStockEqual(strapi, trx, result.documentId, requested, result.entries ?? []);
+    await clearRestockHold(strapi, trx, result.documentId);
+    for (const entry of result.entries ?? []) {
+      patch(entry, { restockHeldUntil: null });
+    }
     return result;
   });
 
@@ -269,6 +275,7 @@ const onUpdate = (strapi) => async (context, next) =>
     if (isEmpty(documentId)) {
       return next();
     }
+    if (data) delete data.restockHeldUntil;
     const locked = await lockDocumentRows(strapi, trx, documentId);
     const stock = locked.length > 0 ? decideStock(locked, data) : undefined;
     if (data && stock !== undefined) {
@@ -318,6 +325,7 @@ const onUpdate = (strapi) => async (context, next) =>
     if (stock !== undefined) {
       await applyStock(strapi, trx, documentId, stock);
       patchStock(result, stock);
+      if (stock !== currentStock(locked)) await clearRestockHold(strapi, trx, documentId);
     }
     return result;
   });

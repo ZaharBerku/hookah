@@ -1,6 +1,6 @@
 "use strict";
 
-const { EMOJI_BY_STATUS, STATUS_BY_EMOJI } = require("./texts");
+const { EMOJI_BY_STATUS, REASON_HEADER, STATUS } = require("./texts");
 
 const HEADER_MAX = 120;
 const SEPARATOR = " · ";
@@ -14,15 +14,6 @@ const timeFormat = new Intl.DateTimeFormat("en-GB", {
   minute: "2-digit",
   hourCycle: "h23",
 });
-
-function parseStatusComment(text) {
-  if (typeof text !== "string") return null;
-  const trimmed = text.trim();
-  for (const emoji of Object.keys(STATUS_BY_EMOJI)) {
-    if (trimmed.startsWith(emoji)) return STATUS_BY_EMOJI[emoji];
-  }
-  return null;
-}
 
 function formatTime(at) {
   const parts = Object.fromEntries(timeFormat.formatToParts(at).map((part) => [part.type, part.value]));
@@ -39,8 +30,14 @@ function escapeWithin(text, limit) {
   return result;
 }
 
-function formatHeader({ status, by = null, at = null }) {
-  const head = `${EMOJI_BY_STATUS[status]} ${status}`;
+function reasonLabel(status, reason) {
+  if (status !== STATUS.cancelled || !Object.hasOwn(REASON_HEADER, reason ?? "")) return null;
+  return REASON_HEADER[reason];
+}
+
+function formatHeader({ status, by = null, at = null, reason = null }) {
+  const label = reasonLabel(status, reason);
+  const head = `${EMOJI_BY_STATUS[status]} ${status}${label ? SEPARATOR + label : ""}`;
   if (!by && !at) return head;
   const time = at ? `${SEPARATOR}${formatTime(at)}` : "";
   if (!by) return head + time;
@@ -53,4 +50,4 @@ function replaceHeader(text, header) {
   return newline === -1 ? header : header + text.slice(newline);
 }
 
-module.exports = { HEADER_MAX, parseStatusComment, formatHeader, formatTime, replaceHeader };
+module.exports = { HEADER_MAX, formatHeader, formatTime, replaceHeader };

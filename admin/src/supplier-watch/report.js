@@ -207,6 +207,12 @@ const itemLine = (item, { price = false } = {}) => {
   return `• ${parts.join(" — ")}`;
 };
 
+const heldUntilText = (until) => {
+  const date = new Date(until ?? NaN);
+  if (Number.isNaN(date.getTime())) return "?";
+  return new Intl.DateTimeFormat("uk-UA", { timeZone: "Europe/Kyiv", day: "2-digit", month: "2-digit" }).format(date);
+};
+
 const WARNING_TEXT = {
   "options-missing": (warning) =>
     `постачальник не показав жодного кольору, наявність кольору «${warning.option ?? ""}» не змінено`,
@@ -226,6 +232,8 @@ const WARNING_TEXT = {
   "product-changed": () => "товар змінився під час обходу (замовлення чи редагування), перевірю наступного разу",
   "product-busy": () => "товар був зайнятий замовленням, перевірю наступного разу",
   "product-missing": () => "товару вже немає в каталозі",
+  "restock-held": (warning) =>
+    `товар знято з продажу командою 🚫 у замовленні, наявність не повертається до ${heldUntilText(warning.until)}`,
   "stock-rows-differ": () => "версії товару (мови, чернетка й опублікований) мають різну наявність, наявність не змінено",
 };
 

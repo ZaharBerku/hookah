@@ -570,6 +570,25 @@ test("the reserved flag cannot be written by clients and follows cancel and rest
   assert.deepEqual(await f.stock(coal), [1, 1, 1, 1]);
 });
 
+test("original items cannot be written by clients", async () => {
+  const coal = await f.catalog.coal();
+  const original = [{ compositeId: coal.compositeId, quantity: 1 }];
+  const order = await f.insertOrder({
+    status: PROCESSING,
+    stock_reserved: true,
+    order: original,
+    original_items: JSON.stringify(original),
+  });
+  await f.updateOrder(order, { originalItems: [], name: "Renamed" });
+  const row = await f.orderRow(order);
+  const stored =
+    typeof row.original_items === "string"
+      ? JSON.parse(row.original_items)
+      : row.original_items;
+  assert.deepEqual(stored, original);
+  assert.equal(row.name, "Renamed");
+});
+
 test("cancelling an order that never reserved stock does not restock it", async () => {
   const coal = await f.catalog.coal();
   const order = await f.insertOrder({
@@ -628,4 +647,34 @@ test("nothing depends on the order's publishedAt, which Strapi rewrites on every
   assert.deepEqual(await f.stock(coal), [2, 2, 2, 2]);
   await f.updateOrder(order, { orderStatus: PROCESSING });
   assert.deepEqual(await f.stock(coal), [1, 1, 1, 1]);
+});
+
+const cancelReasonOf = async (order) => (await f.orderRow(order)).cancel_reason;
+
+test("an admin cancel with a reason returns stock like any cancel and keeps the reason", async () => {
+  const bamboo = await f.catalog.bamboo();
+  const order = await orderOf(bamboo, 2);
+  await f.updateOrder(order, { orderStatus: CANCELLED, cancelReason: "supplier_out" });
+  assert.equal(await f.statusOf(order), CANCELLED);
+  assert.equal(await cancelReasonOf(order), "supplier_out");
+  assert.deepEqual(await f.stock(bamboo), [5, 5, 5, 5]);
+  assert.equal(await f.isReserved(order), false);
+
+  await f.updateOrder(order, { orderStatus: CANCELLED, address: "Kyiv" });
+  assert.equal(await cancelReasonOf(order), "supplier_out");
+  await f.updateOrder(order, { address: "Lviv" });
+  assert.equal(await cancelReasonOf(order), "supplier_out");
+});
+
+test("leaving the cancelled status clears the cancel reason", async () => {
+  const bamboo = await f.catalog.bamboo();
+  const order = await orderOf(bamboo, 2);
+  await f.updateOrder(order, { orderStatus: CANCELLED, cancelReason: "client_refused" });
+  await f.updateOrder(order, { orderStatus: PROCESSING, cancelReason: "client_refused" });
+  assert.equal(await f.statusOf(order), PROCESSING);
+  assert.equal(await cancelReasonOf(order), null);
+  assert.deepEqual(await f.stock(bamboo), [3, 3, 3, 3]);
+
+  await f.updateOrder(order, { orderStatus: SHIPPED, cancelReason: "supplier_out" });
+  assert.equal(await cancelReasonOf(order), null);
 });

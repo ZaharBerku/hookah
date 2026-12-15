@@ -1318,6 +1318,54 @@ export interface ApiMouthpieceMouthpiece extends Struct.CollectionTypeSchema {
   };
 }
 
+export interface ApiOrderChangeOrderChange
+  extends Struct.CollectionTypeSchema {
+  collectionName: 'order_changes';
+  info: {
+    description: 'One removal or restoration of an order item made from a Telegram comment';
+    displayName: 'Order change';
+    pluralName: 'order-changes';
+    singularName: 'order-change';
+  };
+  options: {
+    draftAndPublish: false;
+  };
+  attributes: {
+    action: Schema.Attribute.Enumeration<['removed', 'restored']>;
+    authorId: Schema.Attribute.BigInteger;
+    authorName: Schema.Attribute.String;
+    changedAt: Schema.Attribute.DateTime;
+    commentMessageId: Schema.Attribute.BigInteger;
+    compositeId: Schema.Attribute.String;
+    createdAt: Schema.Attribute.DateTime;
+    createdBy: Schema.Attribute.Relation<'oneToOne', 'admin::user'> &
+      Schema.Attribute.Private;
+    discount: Schema.Attribute.Integer;
+    locale: Schema.Attribute.String & Schema.Attribute.Private;
+    localizations: Schema.Attribute.Relation<
+      'oneToMany',
+      'api::order-change.order-change'
+    > &
+      Schema.Attribute.Private;
+    name: Schema.Attribute.String;
+    odId: Schema.Attribute.Integer;
+    order: Schema.Attribute.Relation<'manyToOne', 'api::order.order'>;
+    position: Schema.Attribute.Integer;
+    price: Schema.Attribute.Decimal;
+    publishedAt: Schema.Attribute.DateTime;
+    quantity: Schema.Attribute.Integer;
+    reason: Schema.Attribute.Enumeration<['client_refused', 'supplier_out']>;
+    stockBefore: Schema.Attribute.Integer;
+    stockEffect: Schema.Attribute.Enumeration<
+      ['returned', 'consumed', 'reserved', 'none', 'unmatched']
+    >;
+    summary: Schema.Attribute.String;
+    updatedAt: Schema.Attribute.DateTime;
+    updatedBy: Schema.Attribute.Relation<'oneToOne', 'admin::user'> &
+      Schema.Attribute.Private;
+  };
+}
+
 export interface ApiOrderCommentOrderComment
   extends Struct.CollectionTypeSchema {
   collectionName: 'order_comments';
@@ -1371,6 +1419,7 @@ export interface ApiOrderPostOrderPost extends Struct.CollectionTypeSchema {
     draftAndPublish: false;
   };
   attributes: {
+    baseText: Schema.Attribute.Text;
     channelMessageId: Schema.Attribute.BigInteger & Schema.Attribute.Unique;
     createdAt: Schema.Attribute.DateTime;
     createdBy: Schema.Attribute.Relation<'oneToOne', 'admin::user'> &
@@ -1407,6 +1456,13 @@ export interface ApiOrderOrder extends Struct.CollectionTypeSchema {
   attributes: {
     address: Schema.Attribute.Text;
     apartment: Schema.Attribute.String;
+    cancelReason: Schema.Attribute.Enumeration<
+      ['client_refused', 'supplier_out']
+    >;
+    changes: Schema.Attribute.Relation<
+      'oneToMany',
+      'api::order-change.order-change'
+    >;
     comments: Schema.Attribute.Relation<
       'oneToMany',
       'api::order-comment.order-comment'
@@ -1435,6 +1491,7 @@ export interface ApiOrderOrder extends Struct.CollectionTypeSchema {
       ]
     > &
       Schema.Attribute.DefaultTo<'\u0412 \u043E\u0431\u0440\u043E\u0431\u0446\u0456'>;
+    originalItems: Schema.Attribute.JSON;
     phoneNumber: Schema.Attribute.String;
     postedAt: Schema.Attribute.DateTime;
     posts: Schema.Attribute.Relation<'oneToMany', 'api::order-post.order-post'>;
@@ -1839,6 +1896,12 @@ export interface ApiProductProduct extends Struct.CollectionTypeSchema {
         };
       }>;
     publishedAt: Schema.Attribute.DateTime;
+    restockHeldUntil: Schema.Attribute.DateTime &
+      Schema.Attribute.SetPluginOptions<{
+        i18n: {
+          localized: false;
+        };
+      }>;
     slug: Schema.Attribute.UID<'name'> &
       Schema.Attribute.Required &
       Schema.Attribute.SetPluginOptions<{
@@ -3197,6 +3260,7 @@ declare module '@strapi/strapi' {
       'api::hookah.hookah': ApiHookahHookah;
       'api::hose.hose': ApiHoseHose;
       'api::mouthpiece.mouthpiece': ApiMouthpieceMouthpiece;
+      'api::order-change.order-change': ApiOrderChangeOrderChange;
       'api::order-comment.order-comment': ApiOrderCommentOrderComment;
       'api::order-post.order-post': ApiOrderPostOrderPost;
       'api::order.order': ApiOrderOrder;

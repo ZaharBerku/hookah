@@ -480,8 +480,7 @@ const consumeOrderStock = async (strapi, orderId, { at } = {}) => {
   return { unmatched: result.unmatched, zeroed: result.zeroed };
 };
 
-const loadOrderView = async (strapi, orderId) => {
-  const db = strapi.db.connection;
+const loadOrderView = async (strapi, orderId, db = strapi.db.connection) => {
   const orders = getTable(strapi, ORDER_UID, ["order", "originalItems"]);
   const row = await tableOf(db, orders)
     .where("id", orderId)

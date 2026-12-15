@@ -28,13 +28,14 @@ const sameCells = (current = [], desired) =>
 
 let queue = Promise.resolve();
 
-// One sync per process waits for the database lock, so waiting syncs never drain the connection pool.
+// One sync per process waits for the database lock, and all its reads run on the lock transaction,
+// so a sync holds a single pool connection and never asks for another while Google calls are pending.
 const withSheetLock = (strapi, work) => {
   const locked = () => {
-    if (strapi.db.dialect.client !== "postgres") return work();
+    if (strapi.db.dialect.client !== "postgres") return work(strapi.db.connection);
     return strapi.db.connection.transaction(async (trx) => {
       await trx.raw("select pg_advisory_xact_lock(?)", [LOCK_KEY]);
-      return work();
+      return work(trx);
     });
   };
   const run = queue.then(locked);
@@ -42,9 +43,9 @@ const withSheetLock = (strapi, work) => {
   return run;
 };
 
-const loadOrder = async (strapi, orderId) => {
+const loadOrder = async (strapi, db, orderId) => {
   const orders = getTable(strapi, ORDER_UID, ORDER_FIELDS);
-  const row = await tableOf(strapi.db.connection, orders)
+  const row = await tableOf(db, orders)
     .where("id", orderId)
     .first("id", ...Object.values(orders.columns));
   if (!row) return null;
@@ -54,8 +55,7 @@ const loadOrder = async (strapi, orderId) => {
   ]);
 };
 
-const loadChanges = async (strapi, orderId) => {
-  const db = strapi.db.connection;
+const loadChanges = async (strapi, db, orderId) => {
   const changes = getChangeTables(strapi);
   const c = changes.columns;
   const ids = tableOf(db, changes.link)
@@ -146,11 +146,16 @@ const readSheets = async (client, grids) => {
   return sheets;
 };
 
-const INCOME = { paid: columnIndex("I"), documentId: columnIndex("P"), lastPaid: columnIndex("T") };
+const INCOME = { orderId: columnIndex("B"), paid: columnIndex("I"), documentId: columnIndex("P"), lastPaid: columnIndex("T") };
 const POSITION = { orderId: columnIndex("B"), name: columnIndex("C"), productId: columnIndex("D"), key: columnIndex("M") };
 
+const sameOrderId = (value, order) => cellText(value) !== "" && Number(cellText(value)) === Number(order.id);
+
 const locateIncome = (order, rows) => {
-  const index = rows.findIndex((row) => cellText(row[INCOME.documentId]) === cellText(order.documentId));
+  let index = rows.findIndex((row) => cellText(row[INCOME.documentId]) === cellText(order.documentId));
+  if (index < 0) {
+    index = rows.findIndex((row) => sameOrderId(row[INCOME.orderId], order) && !cellText(row[INCOME.documentId]));
+  }
   if (index < 0) return { row: rows.length + 2, created: true, current: [], paid: "", lastPaid: "" };
   const current = rows[index];
   return {
@@ -170,14 +175,13 @@ const sameProduct = (cells, entry) => {
 
 const matchLegacy = (positions, legacy) => {
   const used = new Set();
-  const matched = [];
-  for (const entry of positions) {
+  const matched = positions.map((entry) => {
     const found = legacy.find((candidate) => !used.has(candidate.row) && sameProduct(candidate.cells, entry));
-    if (!found) return null;
+    if (!found) return undefined;
     used.add(found.row);
-    matched.push(found.row);
-  }
-  return used.size === legacy.length ? matched : null;
+    return found.row;
+  });
+  return { matched, unmatched: legacy.filter(({ row }) => !used.has(row)).map(({ row }) => row) };
 };
 
 const locatePositions = (strapi, order, positions, rows) => {
@@ -192,17 +196,13 @@ const locatePositions = (strapi, order, positions, rows) => {
   if (!hasKeys) {
     const legacy = rows
       .map((cells, index) => ({ cells, row: index + 2 }))
-      .filter(({ cells }) => {
-        const id = cellText(cells[POSITION.orderId]);
-        return id !== "" && Number(id) === Number(order.id) && !cellText(cells[POSITION.key]);
-      });
-    if (legacy.length) {
-      adopted = matchLegacy(positions, legacy) ?? [];
-      if (!adopted.length) {
-        strapi.log.warn(
-          `Order report: order ${order.id} has ${legacy.length} unkeyed rows in "${SHEET.positions}" that do not match its ${positions.length} positions; appending new rows instead`
-        );
-      }
+      .filter(({ cells }) => sameOrderId(cells[POSITION.orderId], order) && !cellText(cells[POSITION.key]));
+    const { matched, unmatched } = matchLegacy(positions, legacy);
+    adopted = matched;
+    if (unmatched.length) {
+      strapi.log.warn(
+        `Order report: order ${order.id} has unkeyed rows in "${SHEET.positions}" that match none of its positions: rows ${unmatched.join(", ")}`
+      );
     }
   }
   let next = rows.length + 2;
@@ -214,10 +214,8 @@ const locatePositions = (strapi, order, positions, rows) => {
   });
 };
 
-const syncLocked = async (strapi, client, order) => {
+const syncLocked = async (strapi, client, { order, view, changes }) => {
   const grids = await ensureLayout(client);
-  const view = await loadOrderView(strapi, order.id);
-  const changes = await loadChanges(strapi, order.id);
   const sheets = await readSheets(client, grids);
 
   const cells = incomeCells(order);
@@ -267,11 +265,13 @@ const syncLocked = async (strapi, client, order) => {
 };
 
 const syncOrderToSheet = (strapi, client, orderId) =>
-  withSheetLock(strapi, async () => {
-    const order = await loadOrder(strapi, orderId);
+  withSheetLock(strapi, async (db) => {
+    const order = await loadOrder(strapi, db, orderId);
     if (!order) return { income: "missing" };
+    const view = await loadOrderView(strapi, order.id, db);
+    const changes = await loadChanges(strapi, db, order.id);
     try {
-      return await syncLocked(strapi, client, order);
+      return await syncLocked(strapi, client, { order, view, changes });
     } catch (error) {
       forgetLayout(client);
       throw error;

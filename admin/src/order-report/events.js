@@ -13,20 +13,35 @@ const orderReportSinks = (strapi) => {
   return [...(client ? [sheetSink(client)] : []), ...(strapi.orderReportSinks ?? [])];
 };
 
-const chains = new WeakMap();
+const queues = new WeakMap();
 
-const serializePerOrder = (strapi, orderId, work) => {
-  let byOrder = chains.get(strapi);
-  if (!byOrder) chains.set(strapi, (byOrder = new Map()));
-  const key = String(orderId);
-  const run = (byOrder.get(key) ?? Promise.resolve()).then(work);
-  const tail = run.catch(() => {});
-  byOrder.set(key, tail);
-  tail.then(() => {
-    if (byOrder.get(key) === tail) byOrder.delete(key);
-  });
-  return run;
+const queueOf = (strapi) => {
+  let byOrder = queues.get(strapi);
+  if (!byOrder) queues.set(strapi, (byOrder = new Map()));
+  return byOrder;
 };
+
+// A run that has not started yet reads the order when it starts, so it also covers later changes.
+const scheduleRun = (strapi, orderId, work) => {
+  const byOrder = queueOf(strapi);
+  const key = String(orderId);
+  const entry = byOrder.get(key) ?? { waiting: false, tail: Promise.resolve() };
+  if (entry.waiting) return;
+  entry.waiting = true;
+  byOrder.set(key, entry);
+  const tail = entry.tail
+    .then(() => {
+      entry.waiting = false;
+      return work();
+    })
+    .catch(() => {});
+  entry.tail = tail;
+  tail.then(() => {
+    if (entry.tail === tail) byOrder.delete(key);
+  });
+};
+
+const queuedOrderReports = (strapi) => [...queueOf(strapi).keys()];
 
 const messageOf = (error) => String(error?.message ?? error);
 
@@ -54,11 +69,17 @@ const queueOrderReport = (strapi, orderId) => {
   const failed = (error) => strapi.log.error(`Order ${orderId} report was not queued: ${messageOf(error)}`);
   try {
     if (orderId == null || orderReportSinks(strapi).length === 0) return;
-    const run = () => serializePerOrder(strapi, orderId, () => runSinks(strapi, orderId)).catch(failed);
+    const run = () => {
+      try {
+        scheduleRun(strapi, orderId, () => runSinks(strapi, orderId).catch(failed));
+      } catch (error) {
+        failed(error);
+      }
+    };
     strapi.db.transaction(({ onCommit }) => onCommit(run)).catch(failed);
   } catch (error) {
     failed(error);
   }
 };
 
-module.exports = { orderReportSinks, queueOrderReport };
+module.exports = { orderReportSinks, queueOrderReport, queuedOrderReports };

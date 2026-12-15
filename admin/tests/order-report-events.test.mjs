@@ -16,7 +16,7 @@ import { createFakeSheet } from "./support/fake-sheet.mjs";
 import { startStrapi } from "./support/strapi.mjs";
 
 const require = createRequire(import.meta.url);
-const { orderReportSinks, queueOrderReport } = require("../src/order-report/events.js");
+const { orderReportSinks, queueOrderReport, queuedOrderReports } = require("../src/order-report/events.js");
 const { resetLayoutCache } = require("../src/order-report/layout.js");
 const { registerOrderPosts } = require("../src/order-telegram/posts.js");
 const { readOrderTelegramConfig } = require("../src/order-telegram/settings.js");
@@ -145,7 +145,9 @@ const createOrder = async (quantities = [1, 2]) => {
 };
 
 const postedOrder = async (quantities = [1, 3, 2]) => {
+  const reported = recorded.length;
   const order = await createOrder(quantities);
+  await reportsReached(reported + 1);
   const items = await f.storedItems(order);
   const channelMessageId = newId();
   await registerOrderPosts(strapi, order.id, [{ messageId: channelMessageId, text: postTextOf(items) }]);
@@ -505,4 +507,73 @@ test("a created and changed order lands in the fake sheet end to end", async () 
   assert.equal(fake.findRow("Доходи", "B", order.id), row);
   assert.equal(fake.cell("Доходи", `F${row}`), 2);
   assert.equal(fake.rowsOf("Зміни складу").length, 2);
+});
+
+test("changes made while a run is waiting share that run", async () => {
+  const order = await createOrder();
+  await reportsReached(1);
+  const key = String(order.id);
+  let release;
+  const gate = new Promise((resolve) => (release = resolve));
+  const names = [];
+  strapi.orderReportSinks = [
+    {
+      name: "gated",
+      run: async (_strapi, orderId) => {
+        names.push((await f.orders().where("id", orderId).first("name")).name);
+        if (names.length === 1) await gate;
+      },
+    },
+  ];
+
+  await f.updateOrder(order, { name: "Client 0" });
+  await waitUntil(() => names.length === 1, "the first run");
+  for (let index = 1; index <= 5; index += 1) await f.updateOrder(order, { name: `Client ${index}` });
+  await settle();
+  assert.deepEqual(names, ["Client 0"]);
+  assert.ok(queuedOrderReports(strapi).includes(key));
+
+  release();
+  await waitUntil(() => names.length >= 2, "the waiting run");
+  await waitUntil(() => !queuedOrderReports(strapi).includes(key), "an idle queue");
+  assert.deepEqual(names, ["Client 0", "Client 5"]);
+
+  await f.updateOrder(order, { name: "Client 6" });
+  await waitUntil(() => names.length >= 3, "a run after the queue went idle");
+  await waitUntil(() => !queuedOrderReports(strapi).includes(key), "an idle queue");
+  assert.deepEqual(names, ["Client 0", "Client 5", "Client 6"]);
+});
+
+const withinTime = async (promise, what, ms = 3000) => {
+  let timer;
+  const timeout = new Promise((_, reject) => {
+    timer = setTimeout(() => reject(new Error(`${what} waited for the report`)), ms);
+  });
+  try {
+    return await Promise.race([promise, timeout]);
+  } finally {
+    clearTimeout(timer);
+  }
+};
+
+test("a sink that never settles holds up neither an order update nor a bot reply", async () => {
+  const order = await postedOrder();
+  let calls = 0;
+  strapi.orderReportSinks = [
+    {
+      name: "stuck",
+      run: () => {
+        calls += 1;
+        return new Promise(() => {});
+      },
+    },
+  ];
+
+  await withinTime(f.updateOrder(order, { name: "Stuck client" }), "the order update");
+  await waitUntil(() => calls === 1, "the stuck run");
+  assert.equal(await withinTime(say(order, "➖ 3 х1"), "the item command"), "items");
+
+  assert.equal((await f.orderRow(order)).name, "Stuck client");
+  assert.equal(replies().length, 1);
+  assert.equal(calls, 1);
 });

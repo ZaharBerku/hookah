@@ -114,6 +114,16 @@
       },
       "type": "datetime"
     },
+    "purchasePrice": {
+      "pluginOptions": {
+        "i18n": {
+          "localized": false
+        }
+      },
+      "type": "decimal",
+      "min": 0,
+      "private": true
+    },
     "category": {
       "type": "relation",
       "relation": "manyToOne",

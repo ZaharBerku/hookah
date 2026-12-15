@@ -498,3 +498,26 @@ test("paidDecision writes only cells the sync owns", async (t) => {
     await t.test(name, () => assert.deepEqual(paidDecision(input), { write, value }));
   }
 });
+
+test("marginPercent is the share of the sale price left after the purchase price", () => {
+  const { marginPercent } = require("../src/order-report/model");
+  const cases = [
+    [{ price: 350, discount: 0, purchasePrice: 230 }, 34.2857],
+    [{ price: 190, discount: 0, purchasePrice: 120 }, 36.8421],
+    [{ price: 120, discount: 0, purchasePrice: 70 }, 41.6667],
+    [{ price: 295, discount: 15, purchasePrice: 200 }, 20],
+    [{ price: "350", discount: "0", purchasePrice: "230.00" }, 34.2857],
+    [{ price: 100, discount: 0, purchasePrice: 130 }, -30],
+    [{ price: 100, discount: 0, purchasePrice: 0 }, 100],
+    [{ price: 100, discount: 0, purchasePrice: null }, null],
+    [{ price: 100, discount: 0, purchasePrice: undefined }, null],
+    [{ price: 100, discount: 0, purchasePrice: "" }, null],
+    [{ price: 100, discount: 0, purchasePrice: -1 }, null],
+    [{ price: 100, discount: 0, purchasePrice: "x" }, null],
+    [{ price: 0, discount: 0, purchasePrice: 10 }, null],
+    [{ price: 100, discount: 100, purchasePrice: 10 }, null],
+  ];
+  for (const [input, expected] of cases) {
+    assert.equal(marginPercent(input), expected, JSON.stringify(input));
+  }
+});

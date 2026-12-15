@@ -40,7 +40,7 @@ export const POSITIONS_HEADER = [
 
 const FORBIDDEN = {
   [INCOME]: new Set(["C", "J", "K", "L", "M", "N", "O", "Q", "R"]),
-  [POSITIONS]: new Set(["I", "J", "K", "L"]),
+  [POSITIONS]: new Set(["I", "K", "L"]),
 };
 const LAST_COLUMN = { [CHANGES]: "K" };
 

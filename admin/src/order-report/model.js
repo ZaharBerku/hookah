@@ -129,6 +129,16 @@ const positionRows = (order, view) => {
   });
 };
 
+const marginPercent = ({ price, discount, purchasePrice }) => {
+  if (purchasePrice === null || purchasePrice === undefined || purchasePrice === "") return null;
+  const cost = Number(purchasePrice);
+  const listed = Number(price) || 0;
+  const cut = Number(discount) || 0;
+  const sold = cut ? Math.floor(listed - listed * (cut / 100)) : listed;
+  if (!Number.isFinite(cost) || cost < 0 || sold <= 0) return null;
+  return Math.round(((sold - cost) / sold) * 1_000_000) / 10_000;
+};
+
 const changeRows = (order, changes) =>
   [...(changes ?? [])]
     .sort((a, b) => Number(a.id) - Number(b.id))
@@ -162,6 +172,7 @@ const paidDecision = ({ status, cell, lastWritten }) => {
 };
 
 module.exports = {
+  marginPercent,
   CATEGORY_LABELS,
   dateSerial,
   dateTimeSerial,

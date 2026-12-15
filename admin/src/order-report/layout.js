@@ -8,7 +8,7 @@ const SHEET = {
 
 const OWNED_COLUMNS = {
   [SHEET.income]: new Set(["A", "B", "D", "E", "F", "G", "H", "I", "P", "S", "T"]),
-  [SHEET.positions]: new Set(["A", "B", "C", "D", "E", "F", "G", "H", "M"]),
+  [SHEET.positions]: new Set(["A", "B", "C", "D", "E", "F", "G", "H", "J", "M"]),
   [SHEET.changes]: new Set(["A", "B", "C", "D", "E", "F", "G", "H", "I", "J", "K"]),
 };
 

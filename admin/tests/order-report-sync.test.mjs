@@ -516,7 +516,7 @@ test("writes never touch formula or human columns", async () => {
     fake.client.batchUpdate([{ range: "'Зведення'!A2:A2", values: [["x"]] }]),
     /outside the report sheets/
   );
-  for (const [sheet, column] of [[INCOME, "C"], [INCOME, "J"], [INCOME, "N"], [INCOME, "Q"], [POSITIONS, "I"], [POSITIONS, "J"], [POSITIONS, "L"]]) {
+  for (const [sheet, column] of [[INCOME, "C"], [INCOME, "J"], [INCOME, "N"], [INCOME, "Q"], [POSITIONS, "I"], [POSITIONS, "K"], [POSITIONS, "L"]]) {
     assert.throws(() => writeRange(sheet, column, 2, 1), /never writes column/);
   }
   assert.throws(() => writeRange(INCOME, "D", 2, 7), /never writes column J/);
@@ -527,7 +527,7 @@ test("writes never touch formula or human columns", async () => {
   await sync(sheet, order);
   await f.updateOrder(order, { orderStatus: DONE });
   await sync(sheet, order);
-  const columns = { [INCOME]: /^[ABDEFGHIPST]$/, [POSITIONS]: /^[A-HM]$/, [CHANGES]: /^[A-K]$/ };
+  const columns = { [INCOME]: /^[ABDEFGHIPST]$/, [POSITIONS]: /^[A-HJM]$/, [CHANGES]: /^[A-K]$/ };
   for (const call of sheet.writes()) {
     for (const { range } of call.data) {
       const [, sheet, start, end] = /^'(.+)'!([A-Z]+)\d+:([A-Z]+)\d+$/.exec(range);
@@ -671,4 +671,32 @@ test("a missing order is reported without touching the sheet", async () => {
 
   assert.deepEqual(await syncOrderToSheet(strapi, fake.client, 987654), { income: "missing" });
   assert.equal(fake.calls.length, 0);
+});
+
+const setPurchasePrice = (item, purchasePrice) =>
+  strapi.db.connection("products").where("od_id", item.odId).update({ purchase_price: purchasePrice });
+
+test("a position of a product with a purchase price gets its share once and a human value is kept", async () => {
+  const fake = createFakeSheet();
+  const order = await createOrder([1, 2]);
+  const [first, second] = order.items;
+  await setPurchasePrice(first, 60);
+
+  await sync(fake, order);
+
+  const firstRow = keyedRow(fake, `${order.documentId}:1`);
+  const secondRow = keyedRow(fake, `${order.documentId}:2`);
+  assert.equal(fake.cell(POSITIONS, `J${firstRow}`), 40);
+  assert.equal(fake.cell(POSITIONS, `J${secondRow}`) ?? "", "");
+
+  const writesBefore = fake.writes().length;
+  await sync(fake, order);
+  assert.equal(fake.writes().length, writesBefore);
+
+  await setPurchasePrice(first, 80);
+  await setPurchasePrice(second, 55);
+  fake.setCell(POSITIONS, `J${secondRow}`, 12);
+  await sync(fake, order);
+  assert.equal(fake.cell(POSITIONS, `J${firstRow}`), 40);
+  assert.equal(fake.cell(POSITIONS, `J${secondRow}`), 12);
 });

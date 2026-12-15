@@ -30,12 +30,22 @@ const serializePerOrder = (strapi, orderId, work) => {
 
 const messageOf = (error) => String(error?.message ?? error);
 
+const scrubbedMessage = (sink, error) => {
+  const text = messageOf(error);
+  if (typeof sink.scrub !== "function") return text;
+  try {
+    return String(sink.scrub(text));
+  } catch {
+    return "the error message could not be scrubbed";
+  }
+};
+
 const runSinks = async (strapi, orderId) => {
   for (const sink of orderReportSinks(strapi)) {
     try {
       await sink.run(strapi, orderId);
     } catch (error) {
-      strapi.log.error(`Order ${orderId} was not reported to ${sink.name}: ${messageOf(error)}`);
+      strapi.log.error(`Order ${orderId} was not reported to ${sink.name}: ${scrubbedMessage(sink, error)}`);
     }
   }
 };

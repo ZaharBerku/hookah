@@ -58,6 +58,40 @@ const viewOf = (base, quantities) => ({
   })),
 });
 
+const parsed = (value) => (typeof value === "string" ? JSON.parse(value) : value);
+
+const viewFrom = (order) => {
+  const current = parsed(order.order) ?? [];
+  const original = parsed(order.originalItems) ?? null;
+  const base = original ?? current;
+  return {
+    positions: base.map((item, index) => {
+      const position = index + 1;
+      const now = original
+        ? current.find((entry) => Number(entry.position) === position)
+        : item;
+      return {
+        position,
+        name: item.name,
+        price: Number(item.price) || 0,
+        discount: Number(item.discount) || 0,
+        originalQuantity: item.quantity,
+        quantity: now ? now.quantity : 0,
+        removed: NONE,
+      };
+    }),
+  };
+};
+
+const storefrontTotal = (items) =>
+  items.reduce((sum, { price, discount, quantity }) => {
+    const unit = discount ? Math.floor(price - price * (discount / 100)) : price;
+    return sum + Math.floor(unit * quantity);
+  }, 0);
+
+const DAY = 24 * 60 * 60 * 1000;
+const serialOf = (year, month, day) => Date.UTC(year, month - 1, day) / DAY + 25569;
+
 const JAN_15 = 46037;
 
 test("dateSerial gives the Kyiv calendar date as a Sheets serial", async (t) => {
@@ -67,6 +101,14 @@ test("dateSerial gives the Kyiv calendar date as a Sheets serial", async (t) => 
     ["Kyiv midnight in winter", "2026-01-14T22:00:00Z", JAN_15],
     ["last second before Kyiv midnight in summer", "2026-07-01T20:59:59Z", JAN_15 + 167],
     ["Kyiv midnight in summer", "2026-07-01T21:00:00Z", JAN_15 + 168],
+    ["spring DST day, before Kyiv midnight", "2026-03-28T21:59:59Z", serialOf(2026, 3, 28)],
+    ["spring DST day, Kyiv midnight", "2026-03-28T22:00:00Z", serialOf(2026, 3, 29)],
+    ["day after spring DST, before Kyiv midnight", "2026-03-29T20:59:59Z", serialOf(2026, 3, 29)],
+    ["day after spring DST, Kyiv midnight", "2026-03-29T21:00:00Z", serialOf(2026, 3, 30)],
+    ["autumn DST day, before Kyiv midnight", "2026-10-24T20:59:59Z", serialOf(2026, 10, 24)],
+    ["autumn DST day, Kyiv midnight", "2026-10-24T21:00:00Z", serialOf(2026, 10, 25)],
+    ["day after autumn DST, before Kyiv midnight", "2026-10-25T21:59:59Z", serialOf(2026, 10, 25)],
+    ["day after autumn DST, Kyiv midnight", "2026-10-25T22:00:00Z", serialOf(2026, 10, 26)],
     ["a Date instance", new Date("2026-01-15T23:30:00Z"), JAN_15 + 1],
     ["the serial epoch", "1899-12-30T12:00:00Z", 0],
     ["null", null, ""],
@@ -104,6 +146,20 @@ test("incomeCells total matches the total in the storefront Telegram post", asyn
       assert.equal(cells.total, posted);
     });
   }
+});
+
+test("incomeCells total for a promo order stored by the backend matches the storefront formula", () => {
+  const promo = 15;
+  const items = [
+    line(1, { price: 999, discount: promo, quantity: 3, category: "tobacco" }),
+    line(2, { price: 1234, discount: promo, quantity: 1, category: "hookah" }),
+    line(3, { price: 450, discount: 0, quantity: 2, category: "pod" }),
+  ];
+  const cells = incomeCells(
+    baseOrder({ promocode: "SALE15", promocodeDiscount: promo, order: items }),
+  );
+  assert.equal(storefrontTotal(items), 849 * 3 + 1048 + 900);
+  assert.equal(cells.total, storefrontTotal(items));
 });
 
 test("incomeCells describes the current lines of the order", async (t) => {
@@ -211,11 +267,22 @@ test("positionRows gives one row per base position", async (t) => {
     line(2, { category: "coal" }),
     line(3, { category: "accessory", odId: null }),
   ];
+  const row = (position, quantity, productId) => ({
+    key: `doc194:${position}`,
+    date: JAN_15,
+    id: 194,
+    name: `Item ${position}`,
+    productId,
+    category: ["Тютюн", "Вугілля", "Аксесуари"][position - 1],
+    quantity,
+    price: 100 * position,
+    discount: position === 1 ? 10 : 0,
+  });
   const cases = [
     {
       name: "a legacy order without original items",
       order: baseOrder({ order: original }),
-      quantities: [3, 1, 1],
+      expected: [row(1, 3, 5001), row(2, 1, 5002), row(3, 1, "")],
     },
     {
       name: "a removed and a partly removed position",
@@ -223,59 +290,84 @@ test("positionRows gives one row per base position", async (t) => {
         order: [line(1, { quantity: 1, position: 1 }), line(3, { position: 3, odId: null })],
         originalItems: original,
       }),
-      quantities: [1, 0, 1],
+      expected: [row(1, 1, 5001), row(2, 0, 5002), row(3, 1, "")],
     },
     {
-      name: "a restored position",
+      name: "lines out of order are matched by their position field",
+      order: baseOrder({
+        order: [line(3, { position: 3, odId: null }), line(2, { quantity: 1, position: 2 })],
+        originalItems: [original[0], line(2, { quantity: 4, category: "coal" }), original[2]],
+      }),
+      expected: [row(1, 0, 5001), row(2, 1, 5002), row(3, 1, "")],
+    },
+    {
+      name: "a restored position takes the product id of the rebuilt line",
       order: baseOrder({
         order: [
           line(1, { quantity: 3, position: 1 }),
-          line(2, { position: 2 }),
+          line(2, { position: 2, odId: 6002 }),
           line(3, { position: 3, odId: null }),
         ],
         originalItems: original,
       }),
-      quantities: [3, 1, 1],
+      expected: [row(1, 3, 5001), row(2, 1, 6002), row(3, 1, "")],
+    },
+    {
+      name: "lines stored as JSON strings",
+      order: baseOrder({
+        order: JSON.stringify([line(2, { position: 2, quantity: 1 })]),
+        originalItems: JSON.stringify(original),
+      }),
+      expected: [row(1, 0, 5001), row(2, 1, 5002), row(3, 0, "")],
     },
   ];
-  for (const { name, order, quantities } of cases) {
+  for (const { name, order, expected } of cases) {
+    await t.test(name, () => assert.deepEqual(positionRows(order, viewFrom(order)), expected));
+  }
+});
+
+test("positionRows keeps product ids per position", async (t) => {
+  const cases = [
+    {
+      name: "one product on two lines with a different odId each",
+      order: baseOrder({
+        order: [
+          line(1, { name: "Same", compositeId: "same", odId: 7001 }),
+          line(2, { name: "Same", compositeId: "same", odId: 7002 }),
+        ],
+      }),
+      expected: [
+        ["doc194:1", "Same", 7001],
+        ["doc194:2", "Same", 7002],
+      ],
+    },
+    {
+      name: "the same product after a change, current lines differ from the snapshot",
+      order: baseOrder({
+        order: [line(2, { name: "Same", odId: 8002, position: 2 })],
+        originalItems: [
+          line(1, { name: "Same", odId: 7001 }),
+          line(2, { name: "Same", odId: 7002 }),
+        ],
+      }),
+      expected: [
+        ["doc194:1", "Same", 7001],
+        ["doc194:2", "Same", 8002],
+      ],
+    },
+    {
+      name: "odId stored as a string",
+      order: baseOrder({ order: [line(1, { odId: "5001" })] }),
+      expected: [["doc194:1", "Item 1", 5001]],
+    },
+  ];
+  for (const { name, order, expected } of cases) {
     await t.test(name, () => {
-      const rows = positionRows(order, viewOf(original, quantities));
-      assert.deepEqual(rows, [
-        {
-          key: "doc194:1",
-          date: JAN_15,
-          id: 194,
-          name: "Item 1",
-          productId: 5001,
-          category: "Тютюн",
-          quantity: quantities[0],
-          price: 100,
-          discount: 10,
-        },
-        {
-          key: "doc194:2",
-          date: JAN_15,
-          id: 194,
-          name: "Item 2",
-          productId: 5002,
-          category: "Вугілля",
-          quantity: quantities[1],
-          price: 200,
-          discount: 0,
-        },
-        {
-          key: "doc194:3",
-          date: JAN_15,
-          id: 194,
-          name: "Item 3",
-          productId: "",
-          category: "Аксесуари",
-          quantity: quantities[2],
-          price: 300,
-          discount: 0,
-        },
-      ]);
+      const rows = positionRows(order, viewFrom(order));
+      assert.deepEqual(
+        rows.map((entry) => [entry.key, entry.name, entry.productId]),
+        expected,
+      );
     });
   }
 });
@@ -398,6 +490,8 @@ test("paidDecision writes only cells the sync owns", async (t) => {
     ["human value differs from last written", { status: "В обробці", cell: "Так", lastWritten: "Перевірити" }, false, "Перевірити"],
     ["human refund is kept", { status: "Скасовано", cell: "Повернення", lastWritten: "Ні" }, false, "Ні"],
     ["legacy row with a filled cell and empty T", { status: "Виконано", cell: "Перевірити", lastWritten: "" }, false, "Так"],
+    ["whitespace around a cell owned by the sync", { status: "Виконано", cell: " Перевірити ", lastWritten: "Перевірити" }, true, "Так"],
+    ["empty cell while last written is set", { status: "Виконано", cell: "", lastWritten: "Так" }, true, "Так"],
     ["legacy row matching the desired value", { status: "Виконано", cell: "Так", lastWritten: "" }, false, "Так"],
   ];
   for (const [name, input, write, value] of cases) {

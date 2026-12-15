@@ -113,7 +113,7 @@ test("a quoted Cyrillic sheet name is encoded in the path", async () => {
   await clientWith(fetch).getValues("'Зміни складу'!K2:K");
   assert.equal(
     sheetCalls(fetch)[0].url,
-    `https://sheets.googleapis.com/v4/spreadsheets/${SHEET}/values/%27%D0%97%D0%BC%D1%96%D0%BD%D0%B8%20%D1%81%D0%BA%D0%BB%D0%B0%D0%B4%D1%83%27!K2%3AK?valueRenderOption=UNFORMATTED_VALUE`,
+    `https://sheets.googleapis.com/v4/spreadsheets/${SHEET}/values/'%D0%97%D0%BC%D1%96%D0%BD%D0%B8%20%D1%81%D0%BA%D0%BB%D0%B0%D0%B4%D1%83'!K2%3AK?valueRenderOption=UNFORMATTED_VALUE`,
   );
 });
 

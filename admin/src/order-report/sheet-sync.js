@@ -56,13 +56,18 @@ const loadOrder = async (strapi, db, orderId) => {
   ]);
 };
 
+// Draft rows hold the value the admin panel shows, so they win over published ones.
 const loadPurchasePrices = async (strapi, db, productIds) => {
-  const ids = [...new Set(productIds.filter((id) => Number.isInteger(id)))];
+  const ids = [...new Set(productIds.filter((id) => Number.isInteger(id) && id > 0))];
   const prices = new Map();
   if (ids.length === 0) return prices;
-  const products = getTable(strapi, PRODUCT_UID, ["odId", "purchasePrice"]);
-  const { odId, purchasePrice } = products.columns;
-  const rows = await tableOf(db, products).whereIn(odId, ids).whereNotNull(purchasePrice).select(odId, purchasePrice);
+  const products = getTable(strapi, PRODUCT_UID, ["odId", "purchasePrice", "publishedAt"]);
+  const { odId, purchasePrice, publishedAt } = products.columns;
+  const rows = await tableOf(db, products)
+    .whereIn(odId, ids)
+    .whereNotNull(purchasePrice)
+    .orderByRaw("?? is null, id", [publishedAt])
+    .select(odId, purchasePrice);
   for (const row of rows) prices.set(Number(row[odId]), Number(row[purchasePrice]));
   return prices;
 };

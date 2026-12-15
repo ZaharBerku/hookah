@@ -518,6 +518,7 @@ test("marginPercent is the share of the sale price left after the purchase price
     [{ price: 100, discount: 100, purchasePrice: 10 }, null],
   ];
   for (const [input, expected] of cases) {
-    assert.equal(marginPercent(input), expected, JSON.stringify(input));
+    const actual = marginPercent(input);
+    assert.equal(actual === null ? null : Math.round(actual * 10_000) / 10_000, expected, JSON.stringify(input));
   }
 });

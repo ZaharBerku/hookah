@@ -700,3 +700,18 @@ test("a position of a product with a purchase price gets its share once and a hu
   assert.equal(fake.cell(POSITIONS, `J${firstRow}`), 40);
   assert.equal(fake.cell(POSITIONS, `J${secondRow}`), 12);
 });
+
+test("the purchase price saved last in the admin panel wins over the published one, and a discount lowers the share", async () => {
+  const fake = createFakeSheet();
+  const order = await createOrder([1]);
+  const [item] = order.items;
+  const products = () => strapi.db.connection("products").where("od_id", item.odId);
+  await products().whereNotNull("published_at").update({ purchase_price: 50 });
+  await products().whereNull("published_at").update({ purchase_price: 60 });
+  await f.orders().where("id", order.id).update({ order: JSON.stringify([{ ...item, discount: 20 }]) });
+
+  await sync(fake, order);
+
+  const row = keyedRow(fake, `${order.documentId}:1`);
+  assert.equal(fake.cell(POSITIONS, `J${row}`), 25);
+});

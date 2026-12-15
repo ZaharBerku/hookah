@@ -136,7 +136,7 @@ const marginPercent = ({ price, discount, purchasePrice }) => {
   const cut = Number(discount) || 0;
   const sold = cut ? Math.floor(listed - listed * (cut / 100)) : listed;
   if (!Number.isFinite(cost) || cost < 0 || sold <= 0) return null;
-  return Math.round(((sold - cost) / sold) * 1_000_000) / 10_000;
+  return ((sold - cost) / sold) * 100;
 };
 
 const changeRows = (order, changes) =>

@@ -65,6 +65,7 @@ const {
 } = require("./storefront/product-routes");
 const { registerStorefrontMcpTool } = require("./storefront/mcp-tool");
 const { registerSetProductTobaccoTool } = require("./api/product/mcp/set-product-tobacco");
+const { registerSetPurchasePricesTool } = require("./api/product/mcp/set-purchase-prices");
 const { registerMediaUploadMcpTool } = require("./media/mcp-upload-tool");
 const { registerSupplierWatchMcpTools } = require("./supplier-watch/mcp-tools");
 const {
@@ -93,6 +94,7 @@ module.exports = {
     keepUnpublishedOrders(strapi);
     registerStorefrontMcpTool(strapi);
     registerSetProductTobaccoTool(strapi);
+    registerSetPurchasePricesTool(strapi);
     registerMediaUploadMcpTool(strapi);
     registerSupplierWatchMcpTools(strapi);
     strapi.documents.use(productDocumentMiddleware(strapi));

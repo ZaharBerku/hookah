@@ -50,8 +50,6 @@ const columnLetter = (index) => {
 const quoteSheet = (title) =>
   /^[A-Za-z0-9_]+$/.test(title) ? title : `'${title.replace(/'/g, "''")}'`;
 
-const columnRange = (sheet, column) => `${quoteSheet(sheet)}!${column}2:${column}`;
-
 // Every range the sync writes goes through here, so a write can never land outside the owned columns.
 const writeRange = (sheet, startColumn, row, width) => {
   const owned = OWNED_COLUMNS[sheet];
@@ -68,22 +66,41 @@ const writeRange = (sheet, startColumn, row, width) => {
 
 const cellText = (value) => (value === undefined || value === null ? "" : String(value).trim());
 
-let ready = new WeakSet();
+const REQUIRED_COLUMNS = {
+  [SHEET.income]: columnIndex("T") + 1,
+  [SHEET.positions]: columnIndex("M") + 1,
+  [SHEET.changes]: CHANGE_HEADERS.length,
+};
+const ROW_MARGIN = 200;
+
+let layouts = new WeakMap();
 
 const resetLayoutCache = () => {
-  ready = new WeakSet();
+  layouts = new WeakMap();
 };
 
-const checkLayout = async (client) => {
-  const titles = await client.sheetTitles();
+const forgetLayout = (client) => {
+  layouts.delete(client);
+};
+
+const readGrids = async (client) =>
+  new Map((await client.sheetGrids()).map((grid) => [grid.title, { ...grid }]));
+
+const headerRange = (sheet, grid) =>
+  `${quoteSheet(sheet)}!A1:${columnLetter(Math.min(REQUIRED_COLUMNS[sheet], grid.columnCount) - 1)}1`;
+
+const checkLayout = async (client, grids) => {
   for (const sheet of [SHEET.income, SHEET.positions]) {
-    if (!titles.includes(sheet)) throw new Error(`The order report sheet "${sheet}" is missing`);
+    if (!grids.has(sheet)) {
+      throw new Error(`The order report sheet "${sheet}" is missing`);
+    }
   }
-  const hasChanges = titles.includes(SHEET.changes);
+  const changesGrid = grids.get(SHEET.changes);
+  const hasChanges = Boolean(changesGrid);
   const [income, positions, changes] = await client.batchGet([
-    `${quoteSheet(SHEET.income)}!A1:T1`,
-    `${quoteSheet(SHEET.positions)}!A1:M1`,
-    ...(hasChanges ? [`${quoteSheet(SHEET.changes)}!A1:K1`] : []),
+    headerRange(SHEET.income, grids.get(SHEET.income)),
+    headerRange(SHEET.positions, grids.get(SHEET.positions)),
+    ...(hasChanges ? [headerRange(SHEET.changes, changesGrid)] : []),
   ]);
   const rows = { [SHEET.income]: income?.[0] ?? [], [SHEET.positions]: positions?.[0] ?? [] };
   const writes = [];
@@ -115,12 +132,44 @@ const checkLayout = async (client) => {
   return { hasChanges, writes };
 };
 
+const growColumns = async (client, grids) => {
+  for (const [sheet, required] of Object.entries(REQUIRED_COLUMNS)) {
+    const grid = grids.get(sheet);
+    if (grid.columnCount >= required) continue;
+    await client.appendDimension(grid.sheetId, "COLUMNS", required - grid.columnCount);
+    grid.columnCount = required;
+  }
+};
+
+// Returns the grid size of the report sheets; the result is kept per client until forgetLayout.
 const ensureLayout = async (client) => {
-  if (ready.has(client)) return;
-  const { hasChanges, writes } = await checkLayout(client);
-  if (!hasChanges) await client.addSheet(SHEET.changes);
+  const known = layouts.get(client);
+  if (known) return known;
+  let grids = await readGrids(client);
+  const { hasChanges, writes } = await checkLayout(client, grids);
+  if (!hasChanges) {
+    await client.addSheet(SHEET.changes);
+    grids = await readGrids(client);
+    if (!grids.get(SHEET.changes)) throw new Error(`The order report could not create "${SHEET.changes}"`);
+  }
+  await growColumns(client, grids);
   if (writes.length) await client.batchUpdate(writes);
-  ready.add(client);
+  layouts.set(client, grids);
+  return grids;
+};
+
+const ensureRows = async (client, grids, sheet, lastRow) => {
+  let grid = grids.get(sheet);
+  if (lastRow <= grid.rowCount) return;
+  const fresh = await readGrids(client);
+  for (const [title, value] of fresh) {
+    if (grids.has(title)) Object.assign(grids.get(title), value);
+  }
+  grid = grids.get(sheet);
+  if (lastRow <= grid.rowCount) return;
+  const length = lastRow - grid.rowCount + ROW_MARGIN;
+  await client.appendDimension(grid.sheetId, "ROWS", length);
+  grid.rowCount += length;
 };
 
 module.exports = {
@@ -130,8 +179,9 @@ module.exports = {
   columnIndex,
   columnLetter,
   quoteSheet,
-  columnRange,
   writeRange,
   ensureLayout,
+  ensureRows,
+  forgetLayout,
   resetLayoutCache,
 };

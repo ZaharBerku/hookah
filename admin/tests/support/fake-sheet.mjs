@@ -80,13 +80,27 @@ const trimEnd = (list, empty) => {
 
 const tick = () => new Promise((resolve) => setImmediate(resolve));
 
-export const createFakeSheet = ({ income = [], positions = [], changes = null } = {}) => {
-  const sheets = new Map([
-    [INCOME, [INCOME_HEADER.slice(), ...income.map((row) => row.slice())]],
-    [POSITIONS, [POSITIONS_HEADER.slice(), ...positions.map((row) => row.slice())]],
-    ["Зведення", [["Не чіпати"]]],
-  ]);
-  if (changes) sheets.set(CHANGES, changes.map((row) => row.slice()));
+const DEFAULT_ROWS = 1000;
+const DEFAULT_COLUMNS = 26;
+const REAL_COLUMNS = { [INCOME]: INCOME_HEADER.length, [POSITIONS]: POSITIONS_HEADER.length };
+
+export const createFakeSheet = ({ income = [], positions = [], changes = null, grids = {} } = {}) => {
+  const sheets = new Map();
+  let nextSheetId = 0;
+  const addGrid = (title, rows) => {
+    const size = grids[title] ?? {};
+    sheets.set(title, {
+      sheetId: nextSheetId,
+      rows,
+      rowCount: size.rowCount ?? Math.max(DEFAULT_ROWS, rows.length),
+      columnCount: size.columnCount ?? REAL_COLUMNS[title] ?? DEFAULT_COLUMNS,
+    });
+    nextSheetId += 7;
+  };
+  addGrid(INCOME, [INCOME_HEADER.slice(), ...income.map((row) => row.slice())]);
+  addGrid(POSITIONS, [POSITIONS_HEADER.slice(), ...positions.map((row) => row.slice())]);
+  addGrid("Зведення", [["Не чіпати"]]);
+  if (changes) addGrid(CHANGES, changes.map((row) => row.slice()));
   const calls = [];
   const failures = new Map();
 
@@ -98,20 +112,34 @@ export const createFakeSheet = ({ income = [], positions = [], changes = null } 
     }
   };
 
-  const sheetOf = (title) => {
-    const rows = sheets.get(title);
-    if (!rows) throw new Error(`Unable to parse range: no sheet ${title}`);
-    return rows;
+  const gridOf = (title) => {
+    const grid = sheets.get(title);
+    if (!grid) throw new Error(`Unable to parse range: no sheet ${title}`);
+    return grid;
+  };
+
+  const bounded = (range) => {
+    const parsed = parseRange(range);
+    const grid = gridOf(parsed.sheet);
+    const outside =
+      parsed.startRow > grid.rowCount ||
+      (parsed.endRow !== Infinity && parsed.endRow > grid.rowCount) ||
+      parsed.endColumn >= grid.columnCount;
+    if (outside) {
+      throw new Error(
+        `Range (${range}) exceeds grid limits. Max rows: ${grid.rowCount}, max columns: ${grid.columnCount}`
+      );
+    }
+    return { ...parsed, grid, endRow: Math.min(parsed.endRow, grid.rowCount) };
   };
 
   const read = (range) => {
-    const { sheet, startColumn, endColumn, startRow, endRow } = parseRange(range);
-    const rows = sheetOf(sheet);
+    const { grid, startColumn, endColumn, startRow, endRow } = bounded(range);
     const out = [];
-    for (let row = startRow; row <= Math.min(endRow, rows.length); row += 1) {
+    for (let row = startRow; row <= Math.min(endRow, grid.rows.length); row += 1) {
       const cells = [];
       for (let column = startColumn; column <= endColumn; column += 1) {
-        const value = rows[row - 1]?.[column];
+        const value = grid.rows[row - 1]?.[column];
         cells.push(isEmpty(value) ? "" : value);
       }
       out.push(trimEnd(cells, isEmpty));
@@ -122,8 +150,8 @@ export const createFakeSheet = ({ income = [], positions = [], changes = null } 
   const checkWrite = ({ range, values }) => {
     const { sheet, startColumn, endColumn, startRow, endRow } = parseRange(range);
     if (![INCOME, POSITIONS, CHANGES].includes(sheet)) throw new Error(`Write outside the report sheets: ${range}`);
-    sheetOf(sheet);
     if (endRow === Infinity) throw new Error(`Open-ended write range: ${range}`);
+    bounded(range);
     for (let column = startColumn; column <= endColumn; column += 1) {
       const letter = columnLetter(column);
       if (FORBIDDEN[sheet]?.has(letter)) throw new Error(`Write into protected column ${letter}: ${range}`);
@@ -140,7 +168,7 @@ export const createFakeSheet = ({ income = [], positions = [], changes = null } 
 
   const write = ({ range, values }) => {
     const { sheet, startColumn, startRow } = parseRange(range);
-    const rows = sheetOf(sheet);
+    const { rows } = gridOf(sheet);
     values.forEach((rowValues, rowOffset) => {
       const index = startRow - 1 + rowOffset;
       while (rows.length <= index) rows.push([]);
@@ -176,39 +204,59 @@ export const createFakeSheet = ({ income = [], positions = [], changes = null } 
       take("sheetTitles");
       return [...sheets.keys()];
     },
+    sheetGrids: async () => {
+      calls.push({ method: "sheetGrids" });
+      await tick();
+      take("sheetGrids");
+      return [...sheets].map(([title, { sheetId, rowCount, columnCount }]) => ({ title, sheetId, rowCount, columnCount }));
+    },
     addSheet: async (title) => {
       calls.push({ method: "addSheet", title });
       await tick();
       take("addSheet");
       if (sheets.has(title)) throw new Error(`A sheet with the name "${title}" already exists`);
-      sheets.set(title, []);
+      addGrid(title, []);
+    },
+    appendDimension: async (sheetId, dimension, length) => {
+      calls.push({ method: "appendDimension", sheetId, dimension, length });
+      await tick();
+      take("appendDimension");
+      const grid = [...sheets.values()].find((entry) => entry.sheetId === sheetId);
+      if (!grid) throw new Error(`No grid with id ${sheetId}`);
+      if (!Number.isInteger(length) || length < 1) throw new Error(`Invalid length ${length}`);
+      if (dimension === "ROWS") grid.rowCount += length;
+      else if (dimension === "COLUMNS") grid.columnCount += length;
+      else throw new Error(`Invalid dimension ${dimension}`);
     },
   };
 
-  const rowsOf = (title) => sheetOf(title);
+  const rowsOf = (title) => gridOf(title).rows;
+  const gridSize = (title) => {
+    const { rowCount, columnCount } = gridOf(title);
+    return { rowCount, columnCount };
+  };
   const cell = (title, a1) => {
     const { startColumn, startRow } = parseRange(`'${title}'!${a1}`);
-    return sheetOf(title)[startRow - 1]?.[startColumn];
+    return gridOf(title).rows[startRow - 1]?.[startColumn];
   };
   const setCell = (title, a1, value) => {
-    const { startColumn, startRow } = parseRange(`'${title}'!${a1}`);
-    const rows = sheetOf(title);
-    while (rows.length < startRow) rows.push([]);
-    rows[startRow - 1][startColumn] = value;
+    const { grid, startColumn, startRow } = bounded(`'${title}'!${a1}`);
+    while (grid.rows.length < startRow) grid.rows.push([]);
+    grid.rows[startRow - 1][startColumn] = value;
   };
   const rowValues = (title, row) => {
-    const cells = sheetOf(title)[row - 1] ?? [];
+    const cells = gridOf(title).rows[row - 1] ?? [];
     return Array.from({ length: cells.length }, (_, index) => cells[index]);
   };
   const findRow = (title, column, value) =>
-    sheetOf(title).findIndex((row, index) => index > 0 && row[columnIndex(column)] === value) + 1;
+    gridOf(title).rows.findIndex((row, index) => index > 0 && row[columnIndex(column)] === value) + 1;
   const sortRows = (title, compare) => {
-    const rows = sheetOf(title);
+    const { rows } = gridOf(title);
     const body = rows.slice(1).sort(compare);
     rows.splice(1, body.length, ...body);
   };
   const writes = () => calls.filter((call) => call.method === "batchUpdate");
   const failNext = (method, error = new Error(`Google failed on ${method}`)) => failures.set(method, error);
 
-  return { client, sheets, calls, writes, failNext, rowsOf, cell, setCell, rowValues, findRow, sortRows };
+  return { client, sheets, calls, writes, failNext, rowsOf, gridSize, cell, setCell, rowValues, findRow, sortRows };
 };

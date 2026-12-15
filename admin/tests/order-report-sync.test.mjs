@@ -218,45 +218,173 @@ test("removing and restoring a position updates quantities, totals and appends e
   assert.equal(new Set(ids).size, 3);
 });
 
-test("legacy position rows are adopted in sheet order without touching the human column", async () => {
+const captureWarnings = async (work) => {
+  const warnings = [];
+  const original = strapi.log.warn;
+  strapi.log.warn = (message) => warnings.push(String(message));
+  try {
+    await work();
+  } finally {
+    strapi.log.warn = original;
+  }
+  return warnings.filter((message) => message.startsWith("Order report"));
+};
+
+const legacyFor = (order, item, extra = {}) =>
+  legacyPosition(order.id, item.name, { D: item.odId, F: item.quantity, ...extra });
+
+const keyedRow = (fake, key) => fake.findRow(POSITIONS, "M", key);
+
+test("legacy position rows are matched by product, so a sorted sheet keeps each human share with its product", async () => {
   const order = await createOrder([1, 2]);
+  const [first, second] = order.items;
   const fake = createFakeSheet({
-    positions: [legacyPosition(order.id, "Old A"), legacyPosition(9105, "Other"), legacyPosition(order.id, "Old B")],
+    positions: [
+      legacyFor(order, second, { J: "20%" }),
+      legacyPosition(9105, "Other"),
+      legacyFor(order, first, { D: undefined, C: ` ${first.name} `, J: "10%" }),
+    ],
   });
 
   const result = await sync(fake, order);
 
   assert.equal(result.positions, 2);
   assert.equal(fake.rowsOf(POSITIONS).length, 4);
-  for (const [row, position] of [[2, 1], [4, 2]]) {
-    const values = fake.rowValues(POSITIONS, row);
-    assert.equal(values[2], order.items[position - 1].name);
-    assert.equal(values[5], order.items[position - 1].quantity);
-    assert.equal(values[9], "10%");
-    assert.equal(values[8], 2591);
-    assert.equal(values[12], `${order.documentId}:${position}`);
-  }
+  assert.equal(keyedRow(fake, `${order.documentId}:1`), 4);
+  assert.equal(keyedRow(fake, `${order.documentId}:2`), 2);
+  assert.equal(fake.cell(POSITIONS, "J4"), "10%");
+  assert.equal(fake.cell(POSITIONS, "J2"), "20%");
+  assert.equal(fake.cell(POSITIONS, "D4"), first.odId);
+  assert.equal(fake.cell(POSITIONS, "C4"), first.name);
+  assert.equal(fake.cell(POSITIONS, "I4"), 2591);
   assert.deepEqual(fake.rowValues(POSITIONS, 3), legacyPosition(9105, "Other"));
+});
+
+test("the same product on two lines is matched in sheet order", async () => {
+  const product = await f.createProduct({ name: `Sheet twin ${++productSequence}`, price: 150, stock: 10 });
+  const line = (quantity) => ({
+    compositeId: product.compositeId,
+    odId: product.odId,
+    name: product.name,
+    price: 150,
+    discount: 0,
+    quantity,
+    category: "coal",
+  });
+  const order = await f.insertOrder({ name: "Client", status: "В обробці", order: [line(1), line(2)] });
+  const fake = createFakeSheet({
+    positions: [
+      legacyPosition(order.id, product.name, { D: product.odId, F: 1, J: "first" }),
+      legacyPosition(9105, "Other"),
+      legacyPosition(order.id, product.name, { D: product.odId, F: 2, J: "second" }),
+    ],
+  });
+
+  assert.deepEqual(await captureWarnings(() => sync(fake, order)), []);
+
+  assert.equal(keyedRow(fake, `${order.documentId}:1`), 2);
+  assert.equal(keyedRow(fake, `${order.documentId}:2`), 4);
+  assert.equal(fake.cell(POSITIONS, "F4"), 2);
+  assert.equal(fake.cell(POSITIONS, "J4"), "second");
+});
+
+test("legacy position rows are not adopted when one of them is a different product", async () => {
+  const order = await createOrder([1, 2]);
+  const [first] = order.items;
+  const stranger = legacyPosition(order.id, "Something else", { D: 999999 });
+  const fake = createFakeSheet({ positions: [legacyFor(order, first), stranger] });
+
+  const warnings = await captureWarnings(() => sync(fake, order));
+
+  assert.equal(warnings.length, 1);
+  assert.match(warnings[0], new RegExp(`order ${order.id} has 2 unkeyed rows`));
+  assert.deepEqual(fake.rowValues(POSITIONS, 2), legacyFor(order, first));
+  assert.deepEqual(fake.rowValues(POSITIONS, 3), stranger);
+  assert.equal(fake.cell(POSITIONS, "M4"), `${order.documentId}:1`);
+  assert.equal(fake.cell(POSITIONS, "M5"), `${order.documentId}:2`);
 });
 
 test("legacy position rows are not adopted when their count differs from the positions", async () => {
   const order = await createOrder([1, 2]);
-  const fake = createFakeSheet({ positions: [legacyPosition(order.id, "Old A")] });
-  const warnings = [];
-  const original = strapi.log.warn;
-  strapi.log.warn = (message) => warnings.push(message);
-  try {
-    await sync(fake, order);
-  } finally {
-    strapi.log.warn = original;
-  }
+  const fake = createFakeSheet({ positions: [legacyFor(order, order.items[0])] });
 
-  const reportWarnings = warnings.filter((message) => String(message).startsWith("Order report"));
-  assert.equal(reportWarnings.length, 1);
-  assert.match(reportWarnings[0], new RegExp(`order ${order.id} has 1 unkeyed rows`));
-  assert.deepEqual(fake.rowValues(POSITIONS, 2), legacyPosition(order.id, "Old A"));
+  const warnings = await captureWarnings(() => sync(fake, order));
+
+  assert.equal(warnings.length, 1);
+  assert.match(warnings[0], new RegExp(`order ${order.id} has 1 unkeyed rows`));
+  assert.deepEqual(fake.rowValues(POSITIONS, 2), legacyFor(order, order.items[0]));
   assert.equal(fake.cell(POSITIONS, "M3"), `${order.documentId}:1`);
   assert.equal(fake.cell(POSITIONS, "M4"), `${order.documentId}:2`);
+});
+
+test("an order id stored as text is still found and converges to a number", async () => {
+  const order = await createOrder([1]);
+  const fake = createFakeSheet({
+    income: [legacyIncome(String(order.id), order.documentId)],
+    positions: [legacyFor(order, order.items[0], { B: String(order.id), J: "15%" })],
+  });
+
+  const first = await sync(fake, order);
+
+  assert.equal(first.income, "updated");
+  assert.equal(fake.cell(INCOME, "B2"), order.id);
+  assert.equal(fake.cell(POSITIONS, "B2"), order.id);
+  assert.equal(fake.cell(POSITIONS, "M2"), `${order.documentId}:1`);
+  assert.equal(fake.cell(POSITIONS, "J2"), "15%");
+  assert.equal(fake.rowsOf(INCOME).length, 2);
+  assert.equal(fake.rowsOf(POSITIONS).length, 2);
+  const writes = fake.writes().length;
+  assert.deepEqual(await sync(fake, order), { income: "unchanged", positions: 0, changes: 0 });
+  assert.equal(fake.writes().length, writes);
+});
+
+test("a paid cell cleared by a person is written again", async () => {
+  const fake = createFakeSheet();
+  const order = await createOrder([1]);
+  await sync(fake, order);
+  fake.setCell(INCOME, "I2", undefined);
+
+  const result = await sync(fake, order);
+
+  assert.equal(result.income, "updated");
+  assert.equal(fake.cell(INCOME, "I2"), "Перевірити");
+  assert.deepEqual(fake.writes().at(-1).data.map(({ range }) => range), ["'Доходи'!I2:I2"]);
+});
+
+test("the sheets grow by columns and rows before anything lands outside the grid", async () => {
+  const fake = createFakeSheet({
+    income: [legacyIncome(9105, "legacydoc1")],
+    positions: [legacyPosition(9105, "Old")],
+    grids: { [INCOME]: { rowCount: 2 }, [POSITIONS]: { rowCount: 3 } },
+  });
+  const order = await createOrder([1, 2]);
+
+  await sync(fake, order);
+
+  assert.deepEqual(fake.gridSize(INCOME), { rowCount: 203, columnCount: 20 });
+  assert.deepEqual(fake.gridSize(POSITIONS), { rowCount: 204, columnCount: 13 });
+  assert.equal(fake.cell(INCOME, "P3"), order.documentId);
+  assert.equal(fake.cell(POSITIONS, "M4"), `${order.documentId}:2`);
+  const grown = fake.calls.filter(({ method }) => method === "appendDimension").length;
+  assert.equal(grown, 4);
+
+  await f.updateOrder(order, { orderStatus: DONE });
+  await sync(fake, order);
+  assert.equal(fake.calls.filter(({ method }) => method === "appendDimension").length, grown);
+  assert.equal(fake.cell(INCOME, "I3"), "Так");
+});
+
+test("a row holding only human data is not taken as empty", async () => {
+  const humanOnly = [];
+  Object.assign(humanOnly, { 9: 500, 10: "Готівка", 11: 46070, 12: "прийшло пізніше" });
+  const fake = createFakeSheet({ income: [legacyIncome(9105, "legacydoc1"), humanOnly] });
+  const order = await createOrder([1]);
+
+  await sync(fake, order);
+
+  assert.equal(fake.cell(INCOME, "P4"), order.documentId);
+  assert.equal(fake.cell(INCOME, "B3"), undefined);
+  assert.equal(fake.cell(INCOME, "M3"), "прийшло пізніше");
 });
 
 test("rows are found again after a manual sort", async () => {
@@ -319,7 +447,27 @@ test("a missing header fails before anything is written", async () => {
 
   await assert.rejects(sync(fake, order), /expects "ID в адмінці" in Доходи!P1/);
 
-  assert.equal(fake.calls.filter(({ method }) => method === "batchUpdate" || method === "addSheet").length, 0);
+  assert.deepEqual(fake.calls.filter(({ method }) => ["batchUpdate", "addSheet", "appendDimension"].includes(method)), []);
+});
+
+const layoutChanges = (fake) =>
+  fake.calls.filter(({ method }) => ["batchUpdate", "addSheet", "appendDimension"].includes(method));
+
+test("a different header already in S1 fails without writing", async () => {
+  const fake = createFakeSheet({ grids: { [INCOME]: { columnCount: 20 } } });
+  fake.setCell(INCOME, "S1", "Коментар");
+
+  await assert.rejects(ensureLayout(fake.client), /Доходи!S1 for "Причина скасування", found "Коментар"/);
+
+  assert.deepEqual(layoutChanges(fake), []);
+});
+
+test("an existing change sheet with a different header row fails without writing", async () => {
+  const fake = createFakeSheet({ changes: [["Дата", "Замовлення"]] });
+
+  await assert.rejects(ensureLayout(fake.client), /"Зміни складу" has an unexpected header row/);
+
+  assert.deepEqual(layoutChanges(fake), []);
 });
 
 test("the layout is cached after success and checked again after a failure", async () => {

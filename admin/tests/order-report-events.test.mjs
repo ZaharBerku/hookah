@@ -202,6 +202,7 @@ test("an order whose stock reservation fails queues nothing", async () => {
 
   await assert.rejects(f.createOrder([{ compositeId: product.compositeId, quantity: 3 }]));
   await settle();
+  assert.deepEqual(queuedOrderReports(strapi), []);
   await pause(20);
 
   assert.equal(await f.orderCount(), before);
@@ -232,6 +233,7 @@ test("an update inside a rolled-back transaction queues nothing", async () => {
     /roll back/,
   );
   await settle();
+  assert.deepEqual(queuedOrderReports(strapi), []);
   await pause(20);
 
   assert.equal(await f.statusOf(order), PROCESSING);

@@ -3,7 +3,7 @@
 const { getTable, tableOf, toInteger } = require("../api/order/utils/order-stock");
 const { getChangeTables } = require("../api/order/utils/order-change-log");
 const { loadOrderView } = require("../api/order/utils/order-item-changes");
-const { incomeCells, positionRows, changeRows, paidDecision } = require("./model");
+const { dateSerial, incomeCells, positionRows, changeRows, paidDecision } = require("./model");
 const { SHEET, columnIndex, ensureLayout, ensureRows, forgetLayout, quoteSheet, writeRange } = require("./layout");
 
 const ORDER_UID = "api::order.order";
@@ -146,15 +146,27 @@ const readSheets = async (client, grids) => {
   return sheets;
 };
 
-const INCOME = { orderId: columnIndex("B"), paid: columnIndex("I"), documentId: columnIndex("P"), lastPaid: columnIndex("T") };
-const POSITION = { orderId: columnIndex("B"), name: columnIndex("C"), productId: columnIndex("D"), key: columnIndex("M") };
+const INCOME = { date: columnIndex("A"), orderId: columnIndex("B"), paid: columnIndex("I"), documentId: columnIndex("P"), lastPaid: columnIndex("T") };
+const POSITION = {
+  orderId: columnIndex("B"),
+  name: columnIndex("C"),
+  productId: columnIndex("D"),
+  quantity: columnIndex("F"),
+  key: columnIndex("M"),
+};
 
 const sameOrderId = (value, order) => cellText(value) !== "" && Number(cellText(value)) === Number(order.id);
 
 const locateIncome = (order, rows) => {
   let index = rows.findIndex((row) => cellText(row[INCOME.documentId]) === cellText(order.documentId));
   if (index < 0) {
-    index = rows.findIndex((row) => sameOrderId(row[INCOME.orderId], order) && !cellText(row[INCOME.documentId]));
+    const date = dateSerial(order.createdAt);
+    index = rows.findIndex(
+      (row) =>
+        sameOrderId(row[INCOME.orderId], order) &&
+        !cellText(row[INCOME.documentId]) &&
+        Number(cellText(row[INCOME.date])) === date
+    );
   }
   if (index < 0) return { row: rows.length + 2, created: true, current: [], paid: "", lastPaid: "" };
   const current = rows[index];
@@ -173,14 +185,23 @@ const sameProduct = (cells, entry) => {
   return cellText(cells[POSITION.name]) === cellText(entry.name);
 };
 
+const sameQuantity = (cells, entry) => Number(cellText(cells[POSITION.quantity])) === Number(entry.quantity);
+
 const matchLegacy = (positions, legacy) => {
   const used = new Set();
-  const matched = positions.map((entry) => {
-    const found = legacy.find((candidate) => !used.has(candidate.row) && sameProduct(candidate.cells, entry));
-    if (!found) return undefined;
-    used.add(found.row);
-    return found.row;
-  });
+  const matched = positions.map(() => undefined);
+  const take = (fits) =>
+    positions.forEach((entry, index) => {
+      if (matched[index] !== undefined) return;
+      const found = legacy.find(
+        (candidate) => !used.has(candidate.row) && sameProduct(candidate.cells, entry) && fits(candidate.cells, entry)
+      );
+      if (!found) return;
+      used.add(found.row);
+      matched[index] = found.row;
+    });
+  take(sameQuantity);
+  take(() => true);
   return { matched, unmatched: legacy.filter(({ row }) => !used.has(row)).map(({ row }) => row) };
 };
 

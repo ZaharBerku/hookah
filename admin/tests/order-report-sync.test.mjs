@@ -324,7 +324,10 @@ test("with fewer legacy rows than positions only the missing position is appende
 test("an income row without a document id is adopted by its order number", async () => {
   const order = await createOrder([1]);
   const fake = createFakeSheet({
-    income: [legacyIncome(9105, "legacydoc1"), legacyIncome(order.id, "", { I: "Так", J: 777 })],
+    income: [
+      legacyIncome(9105, "legacydoc1"),
+      legacyIncome(order.id, "", { A: dateSerial(order.createdAt), I: "Так", J: 777 }),
+    ],
   });
 
   const result = await sync(fake, order);
@@ -335,6 +338,17 @@ test("an income row without a document id is adopted by its order number", async
   assert.equal(fake.cell(INCOME, "I3"), "Так");
   assert.equal(fake.cell(INCOME, "J3"), 777);
   assert.equal(fake.cell(INCOME, "E3"), expectedItems(order.items));
+});
+
+test("an income row with the same number but another date is not adopted", async () => {
+  const order = await createOrder([1]);
+  const other = legacyIncome(order.id, "", { A: dateSerial(order.createdAt) - 30 });
+  const fake = createFakeSheet({ income: [other] });
+
+  assert.equal((await sync(fake, order)).income, "created");
+
+  assert.deepEqual(fake.rowValues(INCOME, 2), other);
+  assert.equal(fake.cell(INCOME, "P3"), order.documentId);
 });
 
 test("an income row with the same number but another document id is not adopted", async () => {

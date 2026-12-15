@@ -8,6 +8,7 @@ const SCOPE = "https://www.googleapis.com/auth/spreadsheets";
 const DEFAULT_TIMEOUT_MS = 10_000;
 const JWT_LIFETIME_S = 3600;
 const TOKEN_MARGIN_MS = 60_000;
+const GRID_FIELDS = "sheets.properties(sheetId,title,gridProperties(rowCount,columnCount))";
 
 class SheetsError extends Error {
   constructor(message, status = null) {
@@ -145,8 +146,22 @@ const createSheetsClient = ({
       const result = await api("GET", "", { query: "fields=sheets.properties.title" });
       return (result.sheets ?? []).map((sheet) => sheet.properties?.title).filter(Boolean);
     },
+    sheetGrids: async () => {
+      const result = await api("GET", "", { query: `fields=${encodeURIComponent(GRID_FIELDS)}` });
+      return (result.sheets ?? [])
+        .map(({ properties = {} }) => ({
+          title: properties.title,
+          sheetId: properties.sheetId ?? 0,
+          rowCount: Number(properties.gridProperties?.rowCount) || 0,
+          columnCount: Number(properties.gridProperties?.columnCount) || 0,
+        }))
+        .filter((grid) => grid.title);
+    },
     addSheet: async (title) => {
       await api("POST", ":batchUpdate", { body: { requests: [{ addSheet: { properties: { title } } }] } });
+    },
+    appendDimension: async (sheetId, dimension, length) => {
+      await api("POST", ":batchUpdate", { body: { requests: [{ appendDimension: { sheetId, dimension, length } }] } });
     },
   };
 };

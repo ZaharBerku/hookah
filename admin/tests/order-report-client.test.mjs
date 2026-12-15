@@ -192,6 +192,45 @@ test("sheetTitles lists titles and addSheet creates one", async () => {
   assert.deepEqual(JSON.parse(add.init.body), { requests: [{ addSheet: { properties: { title: "Зміни складу" } } }] });
 });
 
+test("sheetGrids reads each sheet's id and grid size", async () => {
+  const fetch = fakeFetch(
+    okHandler({
+      sheets: [
+        { properties: { sheetId: 0, title: "Доходи", gridProperties: { rowCount: 250, columnCount: 18 } } },
+        { properties: { sheetId: 731, title: "Позиції", gridProperties: { rowCount: 900, columnCount: 12 } } },
+      ],
+    })
+  );
+  assert.deepEqual(await clientWith(fetch).sheetGrids(), [
+    { title: "Доходи", sheetId: 0, rowCount: 250, columnCount: 18 },
+    { title: "Позиції", sheetId: 731, rowCount: 900, columnCount: 12 },
+  ]);
+  const [call] = sheetCalls(fetch);
+  assert.equal(call.init.method, "GET");
+  assert.equal(
+    call.url,
+    `https://sheets.googleapis.com/v4/spreadsheets/${SHEET}?fields=${encodeURIComponent(
+      "sheets.properties(sheetId,title,gridProperties(rowCount,columnCount))"
+    )}`
+  );
+});
+
+test("appendDimension grows a sheet by rows or columns", async () => {
+  const fetch = fakeFetch(okHandler({}));
+  const client = clientWith(fetch);
+  await client.appendDimension(731, "ROWS", 200);
+  await client.appendDimension(0, "COLUMNS", 2);
+  const [rows, columns] = sheetCalls(fetch);
+  assert.equal(rows.url, `https://sheets.googleapis.com/v4/spreadsheets/${SHEET}:batchUpdate`);
+  assert.equal(rows.init.method, "POST");
+  assert.deepEqual(JSON.parse(rows.init.body), {
+    requests: [{ appendDimension: { sheetId: 731, dimension: "ROWS", length: 200 } }],
+  });
+  assert.deepEqual(JSON.parse(columns.init.body), {
+    requests: [{ appendDimension: { sheetId: 0, dimension: "COLUMNS", length: 2 } }],
+  });
+});
+
 test("every request carries an abort signal", async () => {
   const fetch = fakeFetch(okHandler({ values: [] }));
   await clientWith(fetch).getValues("A1");

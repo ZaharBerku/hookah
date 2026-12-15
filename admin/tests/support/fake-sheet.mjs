@@ -104,6 +104,21 @@ export const createFakeSheet = ({ income = [], positions = [], changes = null, g
   const calls = [];
   const failures = new Map();
 
+  const holds = new Map();
+  const wait = async (method) => {
+    const hold = holds.get(method);
+    if (!hold) return;
+    holds.delete(method);
+    await hold;
+  };
+  const holdNext = (method) => {
+    let release;
+    holds.set(method, new Promise((resolve) => {
+      release = resolve;
+    }));
+    return () => release();
+  };
+
   const take = (method) => {
     const error = failures.get(method);
     if (error) {
@@ -182,18 +197,21 @@ export const createFakeSheet = ({ income = [], positions = [], changes = null, g
     getValues: async (range) => {
       calls.push({ method: "getValues", range });
       await tick();
+      await wait("getValues");
       take("getValues");
       return read(range);
     },
     batchGet: async (ranges) => {
       calls.push({ method: "batchGet", ranges });
       await tick();
+      await wait("batchGet");
       take("batchGet");
       return ranges.map(read);
     },
     batchUpdate: async (data) => {
       calls.push({ method: "batchUpdate", data });
       await tick();
+      await wait("batchUpdate");
       take("batchUpdate");
       data.forEach(checkWrite);
       data.forEach(write);
@@ -201,18 +219,21 @@ export const createFakeSheet = ({ income = [], positions = [], changes = null, g
     sheetTitles: async () => {
       calls.push({ method: "sheetTitles" });
       await tick();
+      await wait("sheetTitles");
       take("sheetTitles");
       return [...sheets.keys()];
     },
     sheetGrids: async () => {
       calls.push({ method: "sheetGrids" });
       await tick();
+      await wait("sheetGrids");
       take("sheetGrids");
       return [...sheets].map(([title, { sheetId, rowCount, columnCount }]) => ({ title, sheetId, rowCount, columnCount }));
     },
     addSheet: async (title) => {
       calls.push({ method: "addSheet", title });
       await tick();
+      await wait("addSheet");
       take("addSheet");
       if (sheets.has(title)) throw new Error(`A sheet with the name "${title}" already exists`);
       addGrid(title, []);
@@ -220,6 +241,7 @@ export const createFakeSheet = ({ income = [], positions = [], changes = null, g
     appendDimension: async (sheetId, dimension, length) => {
       calls.push({ method: "appendDimension", sheetId, dimension, length });
       await tick();
+      await wait("appendDimension");
       take("appendDimension");
       const grid = [...sheets.values()].find((entry) => entry.sheetId === sheetId);
       if (!grid) throw new Error(`No grid with id ${sheetId}`);
@@ -258,5 +280,5 @@ export const createFakeSheet = ({ income = [], positions = [], changes = null, g
   const writes = () => calls.filter((call) => call.method === "batchUpdate");
   const failNext = (method, error = new Error(`Google failed on ${method}`)) => failures.set(method, error);
 
-  return { client, sheets, calls, writes, failNext, rowsOf, gridSize, cell, setCell, rowValues, findRow, sortRows };
+  return { client, sheets, calls, writes, failNext, holdNext, rowsOf, gridSize, cell, setCell, rowValues, findRow, sortRows };
 };

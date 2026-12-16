@@ -4,18 +4,44 @@ import { isAnalyticsHost } from "@/lib/googleTag";
 
 const posthogKey = process.env.NEXT_PUBLIC_POSTHOG_KEY?.trim() || "";
 const MAX_PENDING = 50;
+const CAMPAIGN_PARAM = /^(utm_[a-z_]+|gclid|gbraid|wbraid|fbclid|ttclid)$/;
 
 let client: PostHog | undefined;
 let loading = false;
-let pending: [string, Record<string, unknown>][] = [];
+let failed = false;
+let landing: { href: string; at: Date } | undefined;
+let pending: [string, Record<string, unknown>, Date][] = [];
 
 export const isPostHogEnabled = () =>
   process.env.NEXT_PUBLIC_NODE_ENV !== "dev" &&
   Boolean(posthogKey) &&
   isAnalyticsHost();
 
+export function rememberLanding() {
+  if (!landing && isPostHogEnabled()) {
+    landing = { href: window.location.href, at: new Date() };
+  }
+}
+
+function captureLanding(posthog: PostHog) {
+  if (!landing || landing.href === window.location.href) return;
+  const url = new URL(landing.href);
+  const campaign = Array.from(url.searchParams).filter(([key]) =>
+    CAMPAIGN_PARAM.test(key)
+  );
+  posthog.capture(
+    "$pageview",
+    {
+      $current_url: landing.href,
+      $pathname: url.pathname,
+      ...Object.fromEntries(campaign)
+    },
+    { timestamp: landing.at }
+  );
+}
+
 export function loadPostHog() {
-  if (loading || !isPostHogEnabled()) return;
+  if (loading || client || !isPostHogEnabled()) return;
   loading = true;
   import("posthog-js")
     .then(({ default: posthog }) => {
@@ -26,13 +52,16 @@ export function loadPostHog() {
         person_profiles: "identified_only"
       });
       client = posthog;
-      for (const [event, properties] of pending.splice(0)) {
-        posthog.capture(event, properties);
+      captureLanding(posthog);
+      for (const [event, properties, timestamp] of pending.splice(0)) {
+        posthog.capture(event, properties, { timestamp });
       }
     })
     .catch(() => {
+      failed = !client;
+    })
+    .finally(() => {
       loading = false;
-      pending = [];
     });
 }
 
@@ -42,8 +71,17 @@ export function capturePostHog(
 ) {
   if (!isPostHogEnabled()) return;
   try {
-    if (client) client.capture(event, properties);
-    else if (pending.length < MAX_PENDING) pending.push([event, properties]);
+    if (client) {
+      client.capture(event, properties);
+      return;
+    }
+    if (pending.length < MAX_PENDING) {
+      pending.push([event, properties, new Date()]);
+    }
+    if (failed) {
+      failed = false;
+      loadPostHog();
+    }
   } catch {
     // Tracking can be blocked independently of navigation and checkout.
   }

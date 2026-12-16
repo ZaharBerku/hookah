@@ -35,7 +35,8 @@ const openTab = ({
   env = {},
   blockedStorage = false,
   ssr = false,
-  host = "hookahstore.com.ua"
+  host = "hookahstore.com.ua",
+  posthogFailCount = 0
 } = {}) => {
   const win = Object.assign(new EventTarget(), {
     location: new URL(`https://${host}/uk`),
@@ -71,9 +72,11 @@ const openTab = ({
   });
   shared.tabs.push(win);
   const posthog = { inits: [], captured: [] };
+  const posthogFailures = { count: posthogFailCount };
   const context = createContext({
     ...(ssr ? {} : { window: win, document: { readyState: "complete" } }),
     Date,
+    URL,
     setTimeout,
     clearTimeout,
     process: { env: { NEXT_PUBLIC_MEASUREMENT_ID: id, ...env } }
@@ -91,9 +94,19 @@ const openTab = ({
       "posthog-js": {
         __esModule: true,
         default: {
-          init: (key, config) => posthog.inits.push({ key, config }),
-          capture: (event, properties) =>
-            posthog.captured.push([event, structuredClone(properties)])
+          init: (key, config) => {
+            posthog.inits.push({ key, config });
+            if (posthogFailures.count > 0) {
+              posthogFailures.count--;
+              throw new Error("chunk failed");
+            }
+          },
+          capture: (event, properties, options) =>
+            posthog.captured.push([
+              event,
+              structuredClone(properties),
+              options?.timestamp
+            ])
         }
       }
     },
@@ -127,6 +140,7 @@ const openTab = ({
       for (const effect of effects.splice(0)) effect();
     },
     posthog,
+    posthogApi: () => load(resolve(src, "lib/posthog.ts")),
     async mountPostHog() {
       const { PostHogAnalytics } = load(
         resolve(src, "componets/molecules/PostHogAnalytics/index.tsx")
@@ -549,6 +563,7 @@ test("PostHog loads only on the production storefront host with a key", async ()
       env: { NEXT_PUBLIC_POSTHOG_KEY: "phc_test" }
     },
     { env: { ...posthogEnv, NEXT_PUBLIC_VERCEL_ENV: "preview" } },
+    { host: "hookah-abc123-team.vercel.app", env: posthogEnv },
     { env: { ...posthogEnv, NEXT_PUBLIC_NODE_ENV: "dev" } },
     { env: { NEXT_PUBLIC_VERCEL_ENV: "production" } },
     { ssr: true, env: posthogEnv }
@@ -587,6 +602,73 @@ test("PostHog receives commerce events sent before and after it loads", async ()
   assert.equal(purchase.currency, "UAH");
   assert.deepEqual(purchase.items, basket.items);
   assert.deepEqual(tab.posthog.captured[2][1], { search_term: "mint" });
+});
+
+test("queued PostHog events keep the time they happened", async () => {
+  const tab = openTab({ env: posthogEnv });
+  tab.trackCommerceEvent("view_item", basket);
+  const queuedAt = Date.now();
+  await new Promise((done) => setTimeout(done, 20));
+  await tab.mountPostHog();
+  const [[, , timestamp]] = tab.posthog.captured;
+  assert.ok(timestamp instanceof Date);
+  assert.ok(Math.abs(timestamp.getTime() - queuedAt) < 15);
+});
+
+test("a failed PostHog load is retried by the next event", async () => {
+  const tab = openTab({ env: posthogEnv, posthogFailCount: 1 });
+  await tab.mountPostHog();
+  assert.equal(tab.posthog.inits.length, 1);
+  tab.trackSearch("grape");
+  await setImmediate();
+  assert.equal(tab.posthog.inits.length, 2);
+  assert.deepEqual(
+    tab.posthog.captured.map(([event]) => event),
+    ["search"]
+  );
+});
+
+test("PostHog records the landing page with its campaign when the route changed before it loaded", async () => {
+  const tab = openTab({ env: posthogEnv });
+  tab.win.location = new URL(
+    "https://hookahstore.com.ua/uk/kalyany?utm_source=google&gclid=abc&q=x"
+  );
+  const { rememberLanding, loadPostHog } = tab.posthogApi();
+  rememberLanding();
+  tab.win.location = new URL("https://hookahstore.com.ua/uk/kalyany/alpha");
+  loadPostHog();
+  await setImmediate();
+  const [[event, properties, timestamp]] = tab.posthog.captured;
+  assert.equal(event, "$pageview");
+  assert.deepEqual(properties, {
+    $current_url:
+      "https://hookahstore.com.ua/uk/kalyany?utm_source=google&gclid=abc&q=x",
+    $pathname: "/uk/kalyany",
+    utm_source: "google",
+    gclid: "abc"
+  });
+  assert.ok(timestamp instanceof Date);
+});
+
+test("PostHog adds no landing page view when the route did not change", async () => {
+  const tab = openTab({ env: posthogEnv });
+  await tab.mountPostHog();
+  assert.deepEqual(tab.posthog.captured, []);
+});
+
+test("PostHog receives banner clicks", async () => {
+  const tab = openTab({ env: posthogEnv });
+  await tab.mountPostHog();
+  tab.trackPromotionClick("home_unltd");
+  assert.deepEqual(tab.posthog.captured[0].slice(0, 2), [
+    "select_promotion",
+    {
+      banner_id: "home_unltd",
+      promotion_id: "home_unltd",
+      promotion_name: "UNLTD bowls",
+      creative_slot: "hero_1"
+    }
+  ]);
 });
 
 test("PostHog events do not depend on the Google tag", async () => {

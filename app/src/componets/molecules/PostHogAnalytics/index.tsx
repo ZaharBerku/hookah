@@ -1,10 +1,11 @@
 import { useEffect } from "react";
 
-import { isPostHogEnabled, loadPostHog } from "@/lib/posthog";
+import { isPostHogEnabled, loadPostHog, rememberLanding } from "@/lib/posthog";
 
 const PostHogAnalytics = () => {
   useEffect(() => {
     if (!isPostHogEnabled()) return;
+    rememberLanding();
     const start = () => {
       if (typeof window.requestIdleCallback === "function") {
         window.requestIdleCallback(loadPostHog, { timeout: 3000 });

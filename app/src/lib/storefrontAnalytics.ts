@@ -101,6 +101,11 @@ export function trackSearch(searchTerm: string) {
 }
 
 export function trackPromotionClick(bannerId: BannerId): void {
+  capturePostHog("select_promotion", {
+    banner_id: bannerId,
+    promotion_id: bannerId,
+    ...banners[bannerId]
+  });
   const tag = getGoogleTag();
   if (!tag) return;
   const token = `${bannerId}:${Date.now().toString(36)}:${Math.random().toString(36).slice(2)}`;

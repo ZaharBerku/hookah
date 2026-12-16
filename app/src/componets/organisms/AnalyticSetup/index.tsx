@@ -1,6 +1,6 @@
 "use client";
 
-import { GoogleAnalytics, ClarityAnalytics } from "@/componets/molecules";
+import { GoogleAnalytics, PostHogAnalytics } from "@/componets/molecules";
 import { FC, useEffect } from "react";
 
 import { useStores } from "@/hooks";
@@ -23,7 +23,7 @@ const AnalyticSetup: FC<AnalyticSetupProps> = ({ locale }) => {
   return (
     <>
       <GoogleAnalytics />
-      <ClarityAnalytics />
+      <PostHogAnalytics />
     </>
   );
 };

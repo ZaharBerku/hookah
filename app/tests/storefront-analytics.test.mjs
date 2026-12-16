@@ -40,7 +40,8 @@ const openTab = ({
   const win = Object.assign(new EventTarget(), {
     location: new URL(`https://${host}/uk`),
     setTimeout,
-    clearTimeout
+    clearTimeout,
+    requestIdleCallback: (callback) => callback()
   });
   const change = (key, value) => {
     const oldValue = shared.data.get(key) ?? null;
@@ -69,8 +70,9 @@ const openTab = ({
     }
   });
   shared.tabs.push(win);
+  const posthog = { inits: [], captured: [] };
   const context = createContext({
-    ...(ssr ? {} : { window: win }),
+    ...(ssr ? {} : { window: win, document: { readyState: "complete" } }),
     Date,
     setTimeout,
     clearTimeout,
@@ -85,6 +87,14 @@ const openTab = ({
       "next/script": (props) => {
         scripts.push(props);
         return null;
+      },
+      "posthog-js": {
+        __esModule: true,
+        default: {
+          init: (key, config) => posthog.inits.push({ key, config }),
+          capture: (event, properties) =>
+            posthog.captured.push([event, structuredClone(properties)])
+        }
       }
     },
     (source, options) => runInContext(source, context, options)
@@ -116,13 +126,16 @@ const openTab = ({
       );
       for (const effect of effects.splice(0)) effect();
     },
-    mountClarity() {
-      const { ClarityAnalytics } = load(
-        resolve(src, "componets/molecules/ClarityAnalytics/index.tsx")
+    posthog,
+    async mountPostHog() {
+      const { PostHogAnalytics } = load(
+        resolve(src, "componets/molecules/PostHogAnalytics/index.tsx")
       );
       appRequire("react-dom/server").renderToStaticMarkup(
-        react.createElement(ClarityAnalytics)
+        react.createElement(PostHogAnalytics)
       );
+      for (const effect of effects.splice(0)) effect();
+      await setImmediate();
     }
   };
 };
@@ -523,31 +536,70 @@ test("previews, localhost and deployment URLs never load the tag or queue events
   assert.equal(live.events("purchase").length, 1);
 });
 
-test("Clarity loads only on the production storefront host", () => {
+const posthogEnv = {
+  NEXT_PUBLIC_VERCEL_ENV: "production",
+  NEXT_PUBLIC_POSTHOG_KEY: "phc_test"
+};
+
+test("PostHog loads only on the production storefront host with a key", async () => {
   for (const options of [
-    { host: "localhost" },
-    { host: "hookah-git-feature-team.vercel.app" },
-    { host: "hookah-abc123-team.vercel.app" },
-    { env: { NEXT_PUBLIC_VERCEL_ENV: "preview" } },
-    { ssr: true }
+    { host: "localhost", env: { NEXT_PUBLIC_POSTHOG_KEY: "phc_test" } },
+    {
+      host: "hookah-git-feature-team.vercel.app",
+      env: { NEXT_PUBLIC_POSTHOG_KEY: "phc_test" }
+    },
+    { env: { ...posthogEnv, NEXT_PUBLIC_VERCEL_ENV: "preview" } },
+    { env: { ...posthogEnv, NEXT_PUBLIC_NODE_ENV: "dev" } },
+    { env: { NEXT_PUBLIC_VERCEL_ENV: "production" } },
+    { ssr: true, env: posthogEnv }
   ]) {
     const tab = openTab(options);
-    tab.mountClarity();
-    assert.deepEqual(tab.scripts, [], JSON.stringify(options));
+    await tab.mountPostHog();
+    tab.trackSearch("blueberry");
+    assert.deepEqual(
+      tab.posthog,
+      { inits: [], captured: [] },
+      JSON.stringify(options)
+    );
   }
-  const live = openTab({
-    host: "www.hookahstore.com.ua",
-    env: {
-      NEXT_PUBLIC_VERCEL_ENV: "production",
-      NEXT_PUBLIC_CLARITY_ID: "clarity-test"
-    }
-  });
-  live.mountClarity();
+  const live = openTab({ host: "www.hookahstore.com.ua", env: posthogEnv });
+  await live.mountPostHog();
+  await live.mountPostHog();
+  assert.equal(live.posthog.inits.length, 1);
+  assert.equal(live.posthog.inits[0].key, "phc_test");
+  assert.equal(live.posthog.inits[0].config.api_host, "/ingest");
+});
+
+test("PostHog receives commerce events sent before and after it loads", async () => {
+  const tab = openTab({ env: posthogEnv });
+  tab.trackCommerceEvent("view_item", basket);
+  assert.deepEqual(tab.posthog.captured, []);
+  await tab.mountPostHog();
+  tab.trackCommerceEvent("purchase", receipt);
+  tab.trackSearch("mint");
   assert.deepEqual(
-    live.scripts.map(({ id }) => id),
-    ["clarity-script"]
+    tab.posthog.captured.map(([event]) => event),
+    ["view_item", "purchase", "search"]
   );
-  assert.match(live.scripts[0].children, /"clarity-test"/);
+  const [, purchase] = tab.posthog.captured[1];
+  assert.equal(purchase.transaction_id, "74");
+  assert.equal(purchase.value, 640);
+  assert.equal(purchase.currency, "UAH");
+  assert.deepEqual(purchase.items, basket.items);
+  assert.deepEqual(tab.posthog.captured[2][1], { search_term: "mint" });
+});
+
+test("PostHog events do not depend on the Google tag", async () => {
+  const tab = openTab({
+    env: { ...posthogEnv, NEXT_PUBLIC_MEASUREMENT_ID: "" }
+  });
+  await tab.mountPostHog();
+  tab.trackCommerceEvent("begin_checkout", {
+    ...basket,
+    checkout_entry: "mini_cart"
+  });
+  assert.deepEqual(tab.calls(), []);
+  assert.equal(tab.posthog.captured[0][1].checkout_entry, "mini_cart");
 });
 
 test("view_item keeps brand, category and variant and drops unknown fields", () => {

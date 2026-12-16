@@ -49,6 +49,7 @@
     "nextjs-toploader": "^1.6.12",
     "node-fetch": "^3.3.2",
     "photoswipe": "^5.4.3",
+    "posthog-js": "1.456.5",
     "ra-data-graphql": "^4.16.9",
     "rc-slider": "^10.0.1",
     "react": "^18",

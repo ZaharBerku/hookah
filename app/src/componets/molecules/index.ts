@@ -24,7 +24,7 @@ export { ColorsSkeleton } from "./Colors/ColorsSkeleton";
 export { Price } from "./Price";
 export { Slider } from "./Slider";
 export { GoogleAnalytics } from "./GoogleAnalytics";
-export { ClarityAnalytics } from "./ClarityAnalytics";
+export { PostHogAnalytics } from "./PostHogAnalytics";
 export { BuyButton } from "./BuyButton";
 export { PaginationButton } from "./PaginationButton";
 export { SliderBar } from "./SliderBar";

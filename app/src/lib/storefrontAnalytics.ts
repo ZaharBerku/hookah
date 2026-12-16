@@ -1,5 +1,6 @@
 import { getGoogleTag, measurementId, type GoogleTag } from "@/lib/googleTag";
 import type { OrderReceipt, OrderReceiptItem } from "@/lib/orderReceipt";
+import { capturePostHog } from "@/lib/posthog";
 
 const banners = {
   home_unltd: { promotion_name: "UNLTD bowls", creative_slot: "hero_1" },
@@ -94,11 +95,17 @@ export function trackPartList(
 }
 
 export function trackSearch(searchTerm: string) {
+  capturePostHog("search", { search_term: searchTerm });
   const tag = getGoogleTag();
   if (tag) send(tag, "search", { search_term: searchTerm });
 }
 
 export function trackPromotionClick(bannerId: BannerId): void {
+  capturePostHog("select_promotion", {
+    banner_id: bannerId,
+    promotion_id: bannerId,
+    ...banners[bannerId]
+  });
   const tag = getGoogleTag();
   if (!tag) return;
   const token = `${bannerId}:${Date.now().toString(36)}:${Math.random().toString(36).slice(2)}`;
@@ -167,8 +174,6 @@ function withPrecedingBanner(tag: GoogleTag, deliver: (id?: BannerId) => void) {
 }
 
 export function trackCommerceEvent(...[event, data]: CommerceEvent): void {
-  const tag = getGoogleTag();
-  if (!tag) return;
   const items = (data.items as ListedItem[]).map(
     ({
       item_id,
@@ -200,6 +205,9 @@ export function trackCommerceEvent(...[event, data]: CommerceEvent): void {
       ...(data.item_list_id && { item_list_id: data.item_list_id })
     })
   };
+  capturePostHog(event, { ...params, items });
+  const tag = getGoogleTag();
+  if (!tag) return;
   withPrecedingBanner(tag, (id) => {
     const promotion = id && { promotion_id: id, ...banners[id] };
     send(tag, event, {

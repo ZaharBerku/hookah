@@ -35,12 +35,14 @@ const openTab = ({
   env = {},
   blockedStorage = false,
   ssr = false,
-  host = "hookahstore.com.ua"
+  host = "hookahstore.com.ua",
+  posthogFailCount = 0
 } = {}) => {
   const win = Object.assign(new EventTarget(), {
     location: new URL(`https://${host}/uk`),
     setTimeout,
-    clearTimeout
+    clearTimeout,
+    requestIdleCallback: (callback) => callback()
   });
   const change = (key, value) => {
     const oldValue = shared.data.get(key) ?? null;
@@ -69,9 +71,12 @@ const openTab = ({
     }
   });
   shared.tabs.push(win);
+  const posthog = { inits: [], captured: [] };
+  const posthogFailures = { count: posthogFailCount };
   const context = createContext({
-    ...(ssr ? {} : { window: win }),
+    ...(ssr ? {} : { window: win, document: { readyState: "complete" } }),
     Date,
+    URL,
     setTimeout,
     clearTimeout,
     process: { env: { NEXT_PUBLIC_MEASUREMENT_ID: id, ...env } }
@@ -85,6 +90,24 @@ const openTab = ({
       "next/script": (props) => {
         scripts.push(props);
         return null;
+      },
+      "posthog-js": {
+        __esModule: true,
+        default: {
+          init: (key, config) => {
+            posthog.inits.push({ key, config });
+            if (posthogFailures.count > 0) {
+              posthogFailures.count--;
+              throw new Error("chunk failed");
+            }
+          },
+          capture: (event, properties, options) =>
+            posthog.captured.push([
+              event,
+              structuredClone(properties),
+              options?.timestamp
+            ])
+        }
       }
     },
     (source, options) => runInContext(source, context, options)
@@ -116,13 +139,17 @@ const openTab = ({
       );
       for (const effect of effects.splice(0)) effect();
     },
-    mountClarity() {
-      const { ClarityAnalytics } = load(
-        resolve(src, "componets/molecules/ClarityAnalytics/index.tsx")
+    posthog,
+    posthogApi: () => load(resolve(src, "lib/posthog.ts")),
+    async mountPostHog() {
+      const { PostHogAnalytics } = load(
+        resolve(src, "componets/molecules/PostHogAnalytics/index.tsx")
       );
       appRequire("react-dom/server").renderToStaticMarkup(
-        react.createElement(ClarityAnalytics)
+        react.createElement(PostHogAnalytics)
       );
+      for (const effect of effects.splice(0)) effect();
+      await setImmediate();
     }
   };
 };
@@ -523,31 +550,138 @@ test("previews, localhost and deployment URLs never load the tag or queue events
   assert.equal(live.events("purchase").length, 1);
 });
 
-test("Clarity loads only on the production storefront host", () => {
+const posthogEnv = {
+  NEXT_PUBLIC_VERCEL_ENV: "production",
+  NEXT_PUBLIC_POSTHOG_KEY: "phc_test"
+};
+
+test("PostHog loads only on the production storefront host with a key", async () => {
   for (const options of [
-    { host: "localhost" },
-    { host: "hookah-git-feature-team.vercel.app" },
-    { host: "hookah-abc123-team.vercel.app" },
-    { env: { NEXT_PUBLIC_VERCEL_ENV: "preview" } },
-    { ssr: true }
+    { host: "localhost", env: { NEXT_PUBLIC_POSTHOG_KEY: "phc_test" } },
+    {
+      host: "hookah-git-feature-team.vercel.app",
+      env: { NEXT_PUBLIC_POSTHOG_KEY: "phc_test" }
+    },
+    { env: { ...posthogEnv, NEXT_PUBLIC_VERCEL_ENV: "preview" } },
+    { host: "hookah-abc123-team.vercel.app", env: posthogEnv },
+    { env: { ...posthogEnv, NEXT_PUBLIC_NODE_ENV: "dev" } },
+    { env: { NEXT_PUBLIC_VERCEL_ENV: "production" } },
+    { ssr: true, env: posthogEnv }
   ]) {
     const tab = openTab(options);
-    tab.mountClarity();
-    assert.deepEqual(tab.scripts, [], JSON.stringify(options));
+    await tab.mountPostHog();
+    tab.trackSearch("blueberry");
+    assert.deepEqual(
+      tab.posthog,
+      { inits: [], captured: [] },
+      JSON.stringify(options)
+    );
   }
-  const live = openTab({
-    host: "www.hookahstore.com.ua",
-    env: {
-      NEXT_PUBLIC_VERCEL_ENV: "production",
-      NEXT_PUBLIC_CLARITY_ID: "clarity-test"
-    }
-  });
-  live.mountClarity();
+  const live = openTab({ host: "www.hookahstore.com.ua", env: posthogEnv });
+  await live.mountPostHog();
+  await live.mountPostHog();
+  assert.equal(live.posthog.inits.length, 1);
+  assert.equal(live.posthog.inits[0].key, "phc_test");
+  assert.equal(live.posthog.inits[0].config.api_host, "/ingest");
+});
+
+test("PostHog receives commerce events sent before and after it loads", async () => {
+  const tab = openTab({ env: posthogEnv });
+  tab.trackCommerceEvent("view_item", basket);
+  assert.deepEqual(tab.posthog.captured, []);
+  await tab.mountPostHog();
+  tab.trackCommerceEvent("purchase", receipt);
+  tab.trackSearch("mint");
   assert.deepEqual(
-    live.scripts.map(({ id }) => id),
-    ["clarity-script"]
+    tab.posthog.captured.map(([event]) => event),
+    ["view_item", "purchase", "search"]
   );
-  assert.match(live.scripts[0].children, /"clarity-test"/);
+  const [, purchase] = tab.posthog.captured[1];
+  assert.equal(purchase.transaction_id, "74");
+  assert.equal(purchase.value, 640);
+  assert.equal(purchase.currency, "UAH");
+  assert.deepEqual(purchase.items, basket.items);
+  assert.deepEqual(tab.posthog.captured[2][1], { search_term: "mint" });
+});
+
+test("queued PostHog events keep the time they happened", async () => {
+  const tab = openTab({ env: posthogEnv });
+  tab.trackCommerceEvent("view_item", basket);
+  const queuedAt = Date.now();
+  await new Promise((done) => setTimeout(done, 20));
+  await tab.mountPostHog();
+  const [[, , timestamp]] = tab.posthog.captured;
+  assert.ok(timestamp instanceof Date);
+  assert.ok(Math.abs(timestamp.getTime() - queuedAt) < 15);
+});
+
+test("a failed PostHog load is retried by the next event", async () => {
+  const tab = openTab({ env: posthogEnv, posthogFailCount: 1 });
+  await tab.mountPostHog();
+  assert.equal(tab.posthog.inits.length, 1);
+  tab.trackSearch("grape");
+  await setImmediate();
+  assert.equal(tab.posthog.inits.length, 2);
+  assert.deepEqual(
+    tab.posthog.captured.map(([event]) => event),
+    ["search"]
+  );
+});
+
+test("PostHog records the landing page with its campaign when the route changed before it loaded", async () => {
+  const tab = openTab({ env: posthogEnv });
+  tab.win.location = new URL(
+    "https://hookahstore.com.ua/uk/kalyany?utm_source=google&gclid=abc&q=x"
+  );
+  const { rememberLanding, loadPostHog } = tab.posthogApi();
+  rememberLanding();
+  tab.win.location = new URL("https://hookahstore.com.ua/uk/kalyany/alpha");
+  loadPostHog();
+  await setImmediate();
+  const [[event, properties, timestamp]] = tab.posthog.captured;
+  assert.equal(event, "$pageview");
+  assert.deepEqual(properties, {
+    $current_url:
+      "https://hookahstore.com.ua/uk/kalyany?utm_source=google&gclid=abc&q=x",
+    $pathname: "/uk/kalyany",
+    utm_source: "google",
+    gclid: "abc"
+  });
+  assert.ok(timestamp instanceof Date);
+});
+
+test("PostHog adds no landing page view when the route did not change", async () => {
+  const tab = openTab({ env: posthogEnv });
+  await tab.mountPostHog();
+  assert.deepEqual(tab.posthog.captured, []);
+});
+
+test("PostHog receives banner clicks", async () => {
+  const tab = openTab({ env: posthogEnv });
+  await tab.mountPostHog();
+  tab.trackPromotionClick("home_unltd");
+  assert.deepEqual(tab.posthog.captured[0].slice(0, 2), [
+    "select_promotion",
+    {
+      banner_id: "home_unltd",
+      promotion_id: "home_unltd",
+      promotion_name: "UNLTD bowls",
+      creative_slot: "hero_1"
+    }
+  ]);
+});
+
+test("PostHog events do not depend on the Google tag", async () => {
+  const tab = openTab({
+    env: { ...posthogEnv, NEXT_PUBLIC_MEASUREMENT_ID: "" }
+  });
+  await tab.mountPostHog();
+  tab.trackCommerceEvent("begin_checkout", {
+    ...basket,
+    checkout_entry: "mini_cart"
+  });
+  assert.deepEqual(tab.calls(), []);
+  assert.equal(tab.posthog.captured[0][1].checkout_entry, "mini_cart");
 });
 
 test("view_item keeps brand, category and variant and drops unknown fields", () => {

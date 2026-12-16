@@ -17,10 +17,6 @@ const messages = JSON.parse(
 ).Home.Main.Hero;
 
 const carousels = [];
-const slide = (name) => ({
-  __esModule: true,
-  default: () => React.createElement("i", { "data-slide": name })
-});
 const MainSlider = createLoader({
   "embla-carousel-react": {
     __esModule: true,
@@ -38,19 +34,34 @@ const MainSlider = createLoader({
       messages[key].replace("{slide}", values?.slide)
   },
   "@/componets/molecules": { Menu: () => null },
-  "./FirstSlide": slide("first"),
-  "./SecondSlide": slide("second"),
-  "./ThirdSlide": slide("third")
+  "./HeroSlide": {
+    __esModule: true,
+    default: ({ bannerId, priority, deferred }) =>
+      React.createElement("i", {
+        "data-slide": bannerId,
+        "data-priority": String(priority),
+        "data-deferred": String(deferred)
+      })
+  }
 })(resolve(src, "componets/organisms/MainSlider/index.tsx")).default;
 
-test("the hero renders three slides and labelled dots without Swiper markup", () => {
+test("the hero renders the UNLTD slide first, then the category slides, with labelled dots", () => {
   const html = renderToStaticMarkup(React.createElement(MainSlider));
   assert.deepEqual(
-    [...html.matchAll(/data-slide="(\w+)"/g)].map((match) => match[1]),
-    ["first", "second", "third"]
+    [
+      ...html.matchAll(
+        /data-slide="(\w+)" data-priority="(\w+)" data-deferred="(\w+)"/g
+      )
+    ].map((match) => match.slice(1)),
+    [
+      ["home_unltd", "true", "false"],
+      ["home_hookah", "false", "true"],
+      ["home_tobacco", "false", "true"],
+      ["home_accessory", "false", "true"]
+    ]
   );
   const dots = html.match(/<button\b[^>]*>/g);
-  assert.equal(dots.length, 3);
+  assert.equal(dots.length, 4);
   dots.forEach((dot, index) => {
     assert.match(dot, /type="button"/);
     assert.ok(dot.includes(`aria-label="Перейти до слайда ${index + 1}"`));
@@ -106,18 +117,23 @@ for (const locale of ["uk", "ru"]) {
         React.createElement(Slider)
       )
     );
-    const categories = ["hookah", "tobacco", "accessory"];
+    const hrefs = [
+      "/accessory/chasha/hlyniani/unltd",
+      "/hookah",
+      "/tobacco",
+      "/accessory"
+    ];
     assert.deepEqual(
       [...html.matchAll(/<a\b[^>]*\bhref="([^"]+)"/g)].map((match) => match[1]),
-      categories.map((category) => `/${locale}/${category}`)
+      hrefs.map((href) => `/${locale}${href}`)
     );
     assert.deepEqual(
       [...html.matchAll(/\/images\/(slide-\d)/g)].map((match) => match[1]),
-      ["slide-1", "slide-1", "slide-1", "slide-1"],
+      ["slide-4", "slide-4", "slide-4", "slide-4"],
       "the server HTML carries only the first slide's images"
     );
     const hero = appRequire(`./messages/${locale}.json`).Home.Main.Hero;
-    for (const name of [hero.tobacco, hero.accessories]) {
+    for (const name of [hero.hookahs, hero.tobacco, hero.accessories]) {
       assert.ok(
         html.includes(
           `<span class="sr-only" role="img" aria-label="${name}"></span>`
@@ -141,10 +157,14 @@ for (const locale of ["uk", "ru"]) {
     links.get("/hookah").onClick?.({ button: 0, detail: 0 });
     links.get("/tobacco").onClick?.({ button: 0, metaKey: true });
     links.get("/accessory").onAuxClick?.({ button: 1 });
+    links
+      .get("/accessory/chasha/hlyniani/unltd")
+      .onClick?.({ button: 0, detail: 0 });
     const expected = [
-      ["home_hookah", "Hookahs", "hero_1"],
-      ["home_tobacco", "Tobacco", "hero_2"],
-      ["home_accessory", "Accessories", "hero_3"]
+      ["home_hookah", "Hookahs", "hero_2"],
+      ["home_tobacco", "Tobacco", "hero_3"],
+      ["home_accessory", "Accessories", "hero_4"],
+      ["home_unltd", "UNLTD bowls", "hero_1"]
     ];
     const selections = events();
     assert.equal(selections.length, expected.length);

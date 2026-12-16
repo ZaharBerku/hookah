@@ -6,12 +6,42 @@ import useEmblaCarousel from "embla-carousel-react";
 import { useTranslations } from "next-intl";
 import { useEffect, useState } from "react";
 
-import FirstSlide from "./FirstSlide";
-import SecondSlide from "./SecondSlide";
-import ThirdSlide from "./ThirdSlide";
+import type { BannerId } from "@/lib/storefrontAnalytics";
+
+import HeroSlide from "./HeroSlide";
 import { whenPageLoaded } from "./whenPageLoaded";
 
-const SLIDES = [FirstSlide, SecondSlide, ThirdSlide];
+const SLIDES: {
+  bannerId: BannerId;
+  href: string;
+  image: string;
+  alt: "unltd" | "hookahs" | "tobacco" | "accessories";
+}[] = [
+  {
+    bannerId: "home_unltd",
+    href: "/accessory/chasha/hlyniani/unltd",
+    image: "slide-4",
+    alt: "unltd"
+  },
+  {
+    bannerId: "home_hookah",
+    href: "/hookah",
+    image: "slide-1",
+    alt: "hookahs"
+  },
+  {
+    bannerId: "home_tobacco",
+    href: "/tobacco",
+    image: "slide-2",
+    alt: "tobacco"
+  },
+  {
+    bannerId: "home_accessory",
+    href: "/accessory",
+    image: "slide-3",
+    alt: "accessories"
+  }
+];
 
 const MainSlider = () => {
   const t = useTranslations("Home.Main.Hero");
@@ -47,18 +77,26 @@ const MainSlider = () => {
 
       <div ref={viewportRef} className="hero-slider">
         <div className="hero-slider__track">
-          {SLIDES.map((Slide, index) => (
-            <div key={index} className="hero-slider__slide">
+          {SLIDES.map((slide, index) => (
+            <div key={slide.bannerId} className="hero-slider__slide">
               <div className="hero-slider__frame aspect-[2/1]">
-                <Slide deferred={index > 0 && !restShown} />
+                <HeroSlide
+                  bannerId={slide.bannerId}
+                  href={slide.href}
+                  desktopSrc={`/images/${slide.image}.webp`}
+                  mobileSrc={`/images/${slide.image}-mobile.webp`}
+                  alt={t(slide.alt)}
+                  priority={index === 0}
+                  deferred={index > 0 && !restShown}
+                />
               </div>
             </div>
           ))}
         </div>
         <div className="hero-slider__dots">
-          {SLIDES.map((_, index) => (
+          {SLIDES.map((slide, index) => (
             <button
-              key={index}
+              key={slide.bannerId}
               type="button"
               className="hero-slider__dot"
               aria-label={t("goToSlide", { slide: index + 1 })}

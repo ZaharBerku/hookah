@@ -212,7 +212,7 @@ test("commerce snapshots its payload and preceding click before differently orde
   const promo = {
     promotion_id: "home_tobacco",
     promotion_name: "Tobacco",
-    creative_slot: "hero_2"
+    creative_slot: "hero_3"
   };
   assert.deepEqual(tab.events("purchase"), [
     {

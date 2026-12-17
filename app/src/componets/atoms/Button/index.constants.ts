@@ -2,7 +2,7 @@ import type { Color, Position, Roundness } from "./index.types";
 
 const colorClasses: Record<Color, string> = {
   default:
-    "text-white bg-primary border border-primary md:hover:bg-primary-hover md:hover:border-primary-hover active:bg-primary-hover active:border-primary-hover disabled:!bg-gradient-primary-disabled disabled:hover:!bg-gradient-primary-disabled disabled:text-white disabled:active:!bg-gradient-primary-disabled disabled:!border-primary-base",
+    "text-black bg-primary border border-primary md:hover:bg-primary-hover md:hover:border-primary-hover active:bg-primary-hover active:border-primary-hover disabled:!bg-gradient-primary-disabled disabled:hover:!bg-gradient-primary-disabled disabled:text-white disabled:active:!bg-gradient-primary-disabled disabled:!border-primary-base",
   second:
     "text-black bg-white border border-primary-base md:hover:bg-black hover:border-black md:hover:text-white active:bg-primary-base active:border-primary-base",
   accent:

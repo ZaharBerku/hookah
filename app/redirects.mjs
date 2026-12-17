@@ -49,6 +49,12 @@ export const legacyRedirects = [
     destination: "/uk/:section/:path*",
     permanent: true
   },
+  {
+    source: "/:locale(uk|ru)/accessory/:type/:brand/:product(1013(?:-[^/]*)?)",
+    destination:
+      "/:locale/accessory/inshi-aksesuary-dlia-kalianu/hornet/957-pruzhina-dlya-shlanga-kalyanu-hornet-black",
+    permanent: true
+  },
   { source: "/hook2", destination: "/uk/hookah", permanent: true },
   { source: "/home-v4", destination: "/uk", permanent: true }
 ];

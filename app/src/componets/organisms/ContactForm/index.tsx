@@ -17,6 +17,8 @@ import {
 import { UA_PHONE_FORMAT, normalizeUaPhoneDigits } from "@/lib/phone";
 import type { OptionsType } from "@/utils/types";
 
+import { type WarehouseQuery, useWarehouses } from "./useWarehouses";
+
 interface ContactFormProps {
   formik: FormikValues;
 }
@@ -31,7 +33,7 @@ const ContactForm: FC<ContactFormProps> = ({ formik }) => {
   const currentLocation = useLocale();
   const t = useTranslations("ContactForm");
   // const localeUser = useGetLocaleUser()
-  const [selectCityRef, setSlectCityRef] = useState<Key | null>("");
+  const [selectCityRef, setSlectCityRef] = useState<Key | null>(null);
   const courierNoteId = useId();
 
   const fetchNovaPoshta = async (query: any) => {
@@ -42,19 +44,23 @@ const ContactForm: FC<ContactFormProps> = ({ formik }) => {
     return data;
   };
 
-  const listWarehouses = useAsyncList<any>({
-    initialQuery: {
-      location: currentLocation,
-      method: "getWarehouses"
-    },
-    asyncFunction: async (query) => {
-      const { data } = await fetchNovaPoshta(query);
-      const options = data.map((item: any) => {
-        return { label: item.Description, value: item.Ref };
+  const warehouses = useWarehouses(
+    async ({ settlementRef, search }: WarehouseQuery) => {
+      const response = await fetchNovaPoshta({
+        location: currentLocation,
+        method: "getWarehouses",
+        settlementRef,
+        findByString: search
       });
-      return options;
+      if (!response?.success || !Array.isArray(response.data)) {
+        throw new Error("Nova Poshta warehouses request failed");
+      }
+      return response.data.map((item: any) => ({
+        label: item.Description,
+        value: item.Ref
+      }));
     }
-  });
+  );
 
   const list = useAsyncList<any>({
     initialQuery: {
@@ -70,6 +76,12 @@ const ContactForm: FC<ContactFormProps> = ({ formik }) => {
     }
   });
 
+  const forgetCity = () => {
+    setSlectCityRef(null);
+    warehouses.reset();
+    formik.setFieldValue("warehouses", "");
+  };
+
   const handleChangeCity = async (event: ChangeEvent<HTMLInputElement>) => {
     const value = event.target.value;
     list.fetch({
@@ -77,17 +89,24 @@ const ContactForm: FC<ContactFormProps> = ({ formik }) => {
       location: currentLocation
     });
     formik.setFieldValue("city", value);
+    if (selectCityRef) forgetCity();
+  };
+
+  const handleSelectCity = (option: OptionsType) => {
+    formik.setFieldValue("city", option.label);
+    if (option.value === selectCityRef) return;
+    forgetCity();
+    setSlectCityRef(option.value);
+    if (formik.values.deliveryType !== "courier") {
+      warehouses.load(String(option.value));
+    }
   };
 
   const handleChangeWarehouses = async (
     event: ChangeEvent<HTMLInputElement>
   ) => {
     const value = event.target.value;
-    listWarehouses.fetch({
-      settlementRef: selectCityRef,
-      findByString: value,
-      location: currentLocation
-    });
+    if (selectCityRef) warehouses.load(String(selectCityRef), value);
     formik.setFieldValue("warehouses", value);
   };
 
@@ -127,14 +146,33 @@ const ContactForm: FC<ContactFormProps> = ({ formik }) => {
   };
 
   const handleOpenWarehouse = () => {
-    if (selectCityRef && !formik.values.warehouses) {
-      listWarehouses.fetch({
-        settlementRef: selectCityRef,
-        findByString: "",
-        location: currentLocation
-      });
+    if (!selectCityRef) return;
+    const settlementRef = String(selectCityRef);
+    if (
+      warehouses.status === "error" ||
+      warehouses.query?.settlementRef !== settlementRef ||
+      (warehouses.query.search && !formik.values.warehouses)
+    ) {
+      warehouses.load(settlementRef);
     }
   };
+
+  const warehouseEmptyContent = !selectCityRef ? (
+    t("warehouseStatus.chooseCity")
+  ) : warehouses.status === "error" ? (
+    <span className="flex flex-col items-start gap-2">
+      {t("warehouseStatus.error")}
+      <button
+        type="button"
+        className="underline font-medium text-primary-text"
+        onClick={warehouses.retry}
+      >
+        {t("warehouseStatus.retry")}
+      </button>
+    </span>
+  ) : warehouses.status === "ready" && !warehouses.query?.search ? (
+    t("warehouseStatus.noBranches")
+  ) : undefined;
 
   return (
     <div className="flex flex-col justify-start w-full flex-[60%] gap-6">
@@ -235,10 +273,7 @@ const ContactForm: FC<ContactFormProps> = ({ formik }) => {
               handleOpenCity();
             }
           }}
-          handleOptionClick={(option: OptionsType) => {
-            formik.setFieldValue("city", option.label);
-            setSlectCityRef(option.value);
-          }}
+          handleOptionClick={handleSelectCity}
         />
         {isCourier ? (
           <>
@@ -257,10 +292,16 @@ const ContactForm: FC<ContactFormProps> = ({ formik }) => {
             autoComplete="off"
             placeholder={t("placeholders.warehouses")}
             label={t("labels.warehouses")}
-            isLoading={listWarehouses.isLoading}
+            isLoading={warehouses.status === "loading"}
+            loadingText={t("warehouseStatus.loading")}
             full
-            options={listWarehouses.data}
+            options={warehouses.options}
+            currentValue={formik.values.warehouses}
+            setCurrentValue={(value) =>
+              formik.setFieldValue("warehouses", value)
+            }
             emptyText={t("nothingFound")}
+            emptyContent={warehouseEmptyContent}
             isRequred
             setOpen={(open) => {
               if (open) {

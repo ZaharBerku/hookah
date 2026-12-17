@@ -30,6 +30,8 @@ const Autocomplete = forwardRef<HTMLInputElement, AutocompleteProps>(
       sideElements = {},
       options,
       emptyText,
+      emptyContent,
+      loadingText,
       handleOptionClick,
       onChange,
       isLoading,
@@ -38,6 +40,7 @@ const Autocomplete = forwardRef<HTMLInputElement, AutocompleteProps>(
       open,
       setOpen,
       onKeyDown,
+      onClick,
       ...props
     },
     ref
@@ -234,6 +237,10 @@ const Autocomplete = forwardRef<HTMLInputElement, AutocompleteProps>(
                 onChange={handleChange}
                 onKeyDown={handleKeyDown}
                 onFocus={handleOpenList}
+                onClick={(event) => {
+                  onClick?.(event);
+                  if (!isOpen) handleOpenList();
+                }}
                 className={cx(
                   "text-black outline-none h-full w-full placeholder:text-base placeholder:font-light",
                   props?.className
@@ -258,13 +265,14 @@ const Autocomplete = forwardRef<HTMLInputElement, AutocompleteProps>(
                       role="option"
                       aria-selected={false}
                       aria-disabled="true"
-                      aria-label={t("loading")}
-                      className="px-4 py-2 hover:bg-gray-100 cursor-pointer"
+                      aria-label={loadingText ?? t("loading")}
+                      className="px-4 py-2 flex items-center gap-2 text-sm md:text-base text-black"
                     >
                       <Icon
                         type="SpinnerIcon"
-                        className="w-5 h-5 animate-spin"
+                        className="w-5 h-5 shrink-0 animate-spin"
                       />
+                      {loadingText}
                     </li>
                   ) : options?.length ? (
                     options?.map((option, index) => {
@@ -312,7 +320,7 @@ const Autocomplete = forwardRef<HTMLInputElement, AutocompleteProps>(
                       aria-disabled="true"
                       className="px-4 py-2 hover:bg-gray-100 cursor-pointer"
                     >
-                      {emptyText}
+                      {emptyContent ?? emptyText}
                     </li>
                   )}
                 </ul>

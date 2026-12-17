@@ -139,6 +139,12 @@ const marginPercent = ({ price, discount, purchasePrice }) => {
   return ((sold - cost) / sold) * 100;
 };
 
+const shippedProductIds = (order) =>
+  linesOf(order?.order)
+    .filter((line) => quantityOf(line) > 0)
+    .map((line) => toInteger(line?.odId))
+    .filter((id) => id !== null);
+
 const changeRows = (order, changes) =>
   [...(changes ?? [])]
     .sort((a, b) => Number(a.id) - Number(b.id))
@@ -171,6 +177,14 @@ const paidDecision = ({ status, cell, lastWritten }) => {
   return { write: owned && current !== value, value };
 };
 
+const packingDecision = ({ status, fee, cell, lastWritten }) => {
+  const value = fee > 0 && status !== STATUS.cancelled ? fee : "";
+  const current = textOf(cell).trim();
+  const last = textOf(lastWritten).trim();
+  const owned = current === "" || current === last;
+  return { write: owned && (current !== textOf(value) || last !== textOf(value)), value };
+};
+
 module.exports = {
   marginPercent,
   CATEGORY_LABELS,
@@ -178,6 +192,8 @@ module.exports = {
   dateTimeSerial,
   incomeCells,
   positionRows,
+  shippedProductIds,
   changeRows,
   paidDecision,
+  packingDecision,
 };

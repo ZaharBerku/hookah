@@ -306,6 +306,7 @@ test("config defaults and env names", () => {
     timeoutMs: 10000,
     reconcileHour: 4,
     reconcileDays: 7,
+    packingFee: 20,
   });
   assert.deepEqual(seen, [
     "ORDER_REPORT_SHEET_ID",
@@ -314,6 +315,7 @@ test("config defaults and env names", () => {
     "ORDER_REPORT_TIMEOUT_MS",
     "ORDER_REPORT_RECONCILE_HOUR",
     "ORDER_REPORT_RECONCILE_DAYS",
+    "ORDER_REPORT_PACKING_FEE",
   ]);
 });
 

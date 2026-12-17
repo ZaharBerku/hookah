@@ -3,7 +3,9 @@
 const { getTable, tableOf, toInteger } = require("../api/order/utils/order-stock");
 const { getChangeTables } = require("../api/order/utils/order-change-log");
 const { loadOrderView } = require("../api/order/utils/order-item-changes");
-const { dateSerial, incomeCells, marginPercent, positionRows, changeRows, paidDecision } = require("./model");
+const { dateSerial, incomeCells, marginPercent, positionRows, shippedProductIds, changeRows, paidDecision } = require("./model");
+const { readOrderReportConfig } = require("./settings");
+const { shipsFromKalyanchik } = require("./suppliers");
 const { SHEET, columnIndex, ensureLayout, ensureRows, forgetLayout, quoteSheet, writeRange } = require("./layout");
 
 const ORDER_UID = "api::order.order";
@@ -132,7 +134,7 @@ const changeValues = (entry) => [
 ];
 
 const SCANNED_BLOCKS = {
-  [SHEET.income]: [["A", "B"], ["D", "M"], ["P", "P"], ["S", "T"]],
+  [SHEET.income]: [["A", "B"], ["D", "M"], ["P", "P"], ["S", "U"]],
   [SHEET.positions]: [["A", "H"], ["J", "J"], ["M", "M"]],
   [SHEET.changes]: [["A", "K"]],
 };
@@ -163,7 +165,7 @@ const readSheets = async (client, grids) => {
   return sheets;
 };
 
-const INCOME = { date: columnIndex("A"), orderId: columnIndex("B"), paid: columnIndex("I"), documentId: columnIndex("P"), lastPaid: columnIndex("T") };
+const INCOME = { date: columnIndex("A"), orderId: columnIndex("B"), paid: columnIndex("I"), documentId: columnIndex("P"), lastPaid: columnIndex("T"), packing: columnIndex("U") };
 const POSITION = {
   orderId: columnIndex("B"),
   name: columnIndex("C"),
@@ -186,7 +188,7 @@ const locateIncome = (order, rows) => {
         Number(cellText(row[INCOME.date])) === date
     );
   }
-  if (index < 0) return { row: rows.length + 2, created: true, current: [], paid: "", lastPaid: "" };
+  if (index < 0) return { row: rows.length + 2, created: true, current: [], paid: "", lastPaid: "", packing: "" };
   const current = rows[index];
   return {
     row: index + 2,
@@ -194,6 +196,7 @@ const locateIncome = (order, rows) => {
     current,
     paid: cellText(current[INCOME.paid]),
     lastPaid: cellText(current[INCOME.lastPaid]),
+    packing: cellText(current[INCOME.packing]),
   };
 };
 
@@ -253,7 +256,7 @@ const locatePositions = (strapi, order, positions, rows) => {
   });
 };
 
-const syncLocked = async (strapi, client, { order, view, changes, purchasePrices }) => {
+const syncLocked = async (strapi, client, { order, view, changes, purchasePrices, packingFee }) => {
   const grids = await ensureLayout(client);
   const sheets = await readSheets(client, grids);
 
@@ -268,6 +271,10 @@ const syncLocked = async (strapi, client, { order, view, changes, purchasePrices
     if (income.lastPaid !== paid.value) {
       incomeWrites.push({ range: writeRange(SHEET.income, "T", income.row, 1), values: [[paid.value]] });
     }
+  }
+
+  if (packingFee > 0 && income.packing === "") {
+    incomeWrites.push({ range: writeRange(SHEET.income, "U", income.row, 1), values: [[packingFee]] });
   }
 
   let positionCount = 0;
@@ -315,8 +322,10 @@ const syncOrderToSheet = (strapi, client, orderId) =>
     const changes = await loadChanges(strapi, db, order.id);
     const productIds = positionRows(order, view).map((entry) => Number(entry.productId));
     const purchasePrices = await loadPurchasePrices(strapi, db, productIds);
+    const { packingFee: fee } = readOrderReportConfig(strapi);
+    const packingFee = fee > 0 && (await shipsFromKalyanchik(strapi, db, shippedProductIds(order))) ? fee : 0;
     try {
-      return await syncLocked(strapi, client, { order, view, changes, purchasePrices });
+      return await syncLocked(strapi, client, { order, view, changes, purchasePrices, packingFee });
     } catch (error) {
       forgetLayout(client);
       throw error;

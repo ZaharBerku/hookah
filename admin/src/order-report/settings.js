@@ -5,6 +5,7 @@ const { createSheetsClient } = require("./sheets-client");
 const DEFAULT_TIMEOUT_MS = 10_000;
 const DEFAULT_RECONCILE_HOUR = 4;
 const DEFAULT_RECONCILE_DAYS = 7;
+const DEFAULT_PACKING_FEE = 20;
 
 const textOf = (strapi, key) => String(strapi.config.get(`order-report.${key}`, "") ?? "").trim();
 
@@ -36,6 +37,7 @@ const readOrderReportConfig = (strapi) => {
     timeoutMs,
     reconcileHour: integerOf(strapi, "reconcileHour", DEFAULT_RECONCILE_HOUR, { min: 0, max: 23 }),
     reconcileDays: integerOf(strapi, "reconcileDays", DEFAULT_RECONCILE_DAYS, { min: 1, max: 365 }),
+    packingFee: integerOf(strapi, "packingFee", DEFAULT_PACKING_FEE, { min: 0, max: 10_000 }),
     ready: Boolean(sheetId && clientEmail && privateKey),
   };
 };

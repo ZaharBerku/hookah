@@ -139,6 +139,12 @@ const marginPercent = ({ price, discount, purchasePrice }) => {
   return ((sold - cost) / sold) * 100;
 };
 
+const shippedProductIds = (order) =>
+  linesOf(order?.order)
+    .filter((line) => quantityOf(line) > 0)
+    .map((line) => toInteger(line?.odId))
+    .filter((id) => id !== null);
+
 const changeRows = (order, changes) =>
   [...(changes ?? [])]
     .sort((a, b) => Number(a.id) - Number(b.id))
@@ -178,6 +184,7 @@ module.exports = {
   dateTimeSerial,
   incomeCells,
   positionRows,
+  shippedProductIds,
   changeRows,
   paidDecision,
 };

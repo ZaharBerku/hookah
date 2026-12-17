@@ -78,6 +78,7 @@ test("a new order is appended after the existing rows with its positions and the
   assert.deepEqual(result, { income: "created", positions: 2, changes: 0 });
   assert.equal(fake.cell(INCOME, "S1"), "Причина скасування");
   assert.equal(fake.cell(INCOME, "T1"), "Оплачено від Strapi");
+  assert.equal(fake.cell(INCOME, "U1"), "Пакування Кальянчика, грн");
   assert.equal(fake.cell(POSITIONS, "M1"), "Ключ Strapi");
   assert.equal(fake.cell(CHANGES, "K1"), "ID запису");
   const row = fake.rowValues(INCOME, 4);
@@ -459,7 +460,7 @@ test("the sheets grow by columns and rows before anything lands outside the grid
 
   await sync(fake, order);
 
-  assert.deepEqual(fake.gridSize(INCOME), { rowCount: 203, columnCount: 20 });
+  assert.deepEqual(fake.gridSize(INCOME), { rowCount: 203, columnCount: 21 });
   assert.deepEqual(fake.gridSize(POSITIONS), { rowCount: 204, columnCount: 13 });
   assert.equal(fake.cell(INCOME, "P3"), order.documentId);
   assert.equal(fake.cell(POSITIONS, "M4"), `${order.documentId}:2`);
@@ -527,7 +528,7 @@ test("writes never touch formula or human columns", async () => {
   await sync(sheet, order);
   await f.updateOrder(order, { orderStatus: DONE });
   await sync(sheet, order);
-  const columns = { [INCOME]: /^[ABDEFGHIPST]$/, [POSITIONS]: /^[A-HJM]$/, [CHANGES]: /^[A-K]$/ };
+  const columns = { [INCOME]: /^[ABDEFGHIPSTU]$/, [POSITIONS]: /^[A-HJM]$/, [CHANGES]: /^[A-K]$/ };
   for (const call of sheet.writes()) {
     for (const { range } of call.data) {
       const [, sheet, start, end] = /^'(.+)'!([A-Z]+)\d+:([A-Z]+)\d+$/.exec(range);
@@ -714,4 +715,80 @@ test("the purchase price saved last in the admin panel wins over the published o
 
   const row = keyedRow(fake, `${order.documentId}:1`);
   assert.equal(fake.cell(POSITIONS, `J${row}`), 25);
+});
+
+let supplierSequence = 0;
+
+const createSupplier = (adapter, priority = 100) => {
+  supplierSequence += 1;
+  return strapi.documents("api::supplier.supplier").create({
+    data: { name: `Packing ${adapter} ${supplierSequence}`, baseUrl: `https://${adapter}.example`, adapter, priority },
+  });
+};
+
+const linkProduct = async (item, supplier) => {
+  const [product] = await strapi.db.connection("products").where("od_id", item.odId).select("document_id");
+  const supplierItem = await strapi.documents("api::supplier-item.supplier-item").create({
+    data: { supplier: supplier.documentId, externalId: `packing-${item.odId}-${supplier.documentId}`, name: item.name },
+  });
+  await strapi.documents("api::supplier-link.supplier-link").create({
+    data: { product: product.document_id, supplierItem: supplierItem.documentId },
+  });
+  return product.document_id;
+};
+
+const packingOf = (fake, order) => fake.cell(INCOME, `U${fake.findRow(INCOME, "P", order.documentId)}`) ?? "";
+
+test("an order with a Kalyanchik product gets the packing fee once and a human value is kept", async () => {
+  const fake = createFakeSheet();
+  const kalyanchik = await createSupplier("kalyanchik-retail");
+  const order = await createOrder([1, 2]);
+  await linkProduct(order.items[1], kalyanchik);
+
+  await sync(fake, order);
+  assert.equal(packingOf(fake, order), 20);
+
+  const writesBefore = fake.writes().length;
+  await sync(fake, order);
+  assert.equal(fake.writes().length, writesBefore);
+
+  fake.setCell(INCOME, `U${fake.findRow(INCOME, "P", order.documentId)}`, 0);
+  await sync(fake, order);
+  assert.equal(packingOf(fake, order), 0);
+});
+
+test("no packing fee without a Kalyanchik product, for our own stock, or when another supplier ranks first", async () => {
+  const fake = createFakeSheet();
+  const kalyanchik = await createSupplier("kalyanchik-opt", 5);
+  const storm = await createSupplier("stormhookah", 1);
+
+  const plain = await createOrder([1]);
+  const own = await createOrder([1]);
+  const ownProduct = await linkProduct(own.items[0], kalyanchik);
+  await strapi.documents("api::supplier-own-stock.supplier-own-stock").create({ data: { product: ownProduct } });
+  const ranked = await createOrder([1]);
+  await linkProduct(ranked.items[0], kalyanchik);
+  await linkProduct(ranked.items[0], storm);
+  const removed = await createOrder([1, 1]);
+  await linkProduct(removed.items[0], kalyanchik);
+  await f.orders().where("id", removed.id).update({ order: JSON.stringify([{ ...removed.items[0], quantity: 0 }, removed.items[1]]) });
+
+  for (const order of [plain, own, ranked, removed]) await sync(fake, order);
+
+  for (const order of [plain, own, ranked, removed]) assert.equal(packingOf(fake, order), "");
+});
+
+test("a packing fee of 0 in the settings turns the column off", async () => {
+  const fake = createFakeSheet();
+  const kalyanchik = await createSupplier("kalyanchik-opt");
+  const order = await createOrder([1]);
+  await linkProduct(order.items[0], kalyanchik);
+  const previous = strapi.config.get("order-report.packingFee");
+  strapi.config.set("order-report.packingFee", 0);
+  try {
+    await sync(fake, order);
+  } finally {
+    strapi.config.set("order-report.packingFee", previous);
+  }
+  assert.equal(packingOf(fake, order), "");
 });

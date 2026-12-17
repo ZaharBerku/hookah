@@ -177,6 +177,14 @@ const paidDecision = ({ status, cell, lastWritten }) => {
   return { write: owned && current !== value, value };
 };
 
+const packingDecision = ({ status, fee, cell, lastWritten }) => {
+  const value = fee > 0 && status !== STATUS.cancelled ? fee : "";
+  const current = textOf(cell).trim();
+  const last = textOf(lastWritten).trim();
+  const owned = current === "" || current === last;
+  return { write: owned && (current !== textOf(value) || last !== textOf(value)), value };
+};
+
 module.exports = {
   marginPercent,
   CATEGORY_LABELS,
@@ -187,4 +195,5 @@ module.exports = {
   shippedProductIds,
   changeRows,
   paidDecision,
+  packingDecision,
 };

@@ -84,6 +84,30 @@ test("old site pages point at their nearest current page", () => {
   assert.equal(resolveRedirect("/home-v4").location, "/uk");
 });
 
+test("the retired Yahya hose spring points at the same Hornet spring", () => {
+  const hornet =
+    "accessory/inshi-aksesuary-dlia-kalianu/hornet/957-pruzhina-dlya-shlanga-kalyanu-hornet-black";
+  for (const locale of ["uk", "ru"]) {
+    for (const product of [
+      "1013-pruzhina-dlya-shlanga-kalyanu-yahya-chorna",
+      "1013"
+    ]) {
+      assert.deepEqual(
+        resolveRedirect(
+          `/${locale}/accessory/inshi-aksesuary-dlia-kalianu/yahya/${product}`
+        ),
+        { location: `/${locale}/${hornet}`, permanent: true }
+      );
+    }
+  }
+  assert.equal(
+    resolveRedirect(
+      "/uk/accessory/inshi-aksesuary-dlia-kalianu/hornet/10130-other-product"
+    ),
+    null
+  );
+});
+
 test("the root redirects permanently unless the visitor chose Russian", () => {
   assert.deepEqual(resolveRedirect("/"), { location: "/uk", permanent: true });
   assert.deepEqual(resolveRedirect("/", { NEXT_LOCALE: "uk" }), {

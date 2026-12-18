@@ -12,6 +12,7 @@ import {
   createOrderFixtures,
 } from "./order-fixtures.mjs";
 import { startStrapi } from "./support/strapi.mjs";
+import { fakeClient } from "./support/telegram-client.mjs";
 
 const require = createRequire(import.meta.url);
 const { ORDER_COMMENT_UID } = require("../src/order-telegram/content-types.js");
@@ -20,6 +21,7 @@ const { readOrderTelegramConfig } = require("../src/order-telegram/settings.js")
 const { REPLIES } = require("../src/order-telegram/texts.js");
 const { describeMessage, saveComment } = require("../src/order-telegram/comments.js");
 const { createUpdateHandler } = require("../src/order-telegram/handler.js");
+const { REVIEW_UID } = require("../src/reviews/content-types.js");
 
 const CHANNEL_ID = -1001000000001;
 const GROUP_ID = -1001000000002;
@@ -44,24 +46,6 @@ let failUpdate = null;
 const orderUpdates = [];
 
 const newId = () => (nextId += 1);
-
-const fakeClient = (members = { 501: "administrator", 502: "member" }) => {
-  const calls = [];
-  const failures = new Map();
-  return {
-    calls,
-    fail: (method, error) => failures.set(method, error),
-    async call(method, params) {
-      calls.push({ method, params });
-      const failure = failures.get(method);
-      if (failure) throw failure;
-      if (method === "getChatMember") {
-        return { status: members[params.user_id] ?? "left", user: { id: params.user_id } };
-      }
-      return true;
-    },
-  };
-};
 
 const tickingClock = (start = NOW.getTime()) => {
   let time = start;
@@ -612,6 +596,33 @@ test("comments outside order threads, other chats, service messages and bots are
   assert.equal(await f.statusOf(order), PROCESSING);
   assert.deepEqual(client.calls, []);
   assert.deepEqual(orderUpdates, []);
+});
+
+test("a 🙈 reply in the orders group is not a review command", async () => {
+  const order = await postedOrder();
+  const groupMessageId = newId();
+  const review = await strapi.db.query(REVIEW_UID).create({
+    data: {
+      productOdId: order.coal.odId,
+      rating: 4,
+      firstName: "Іван",
+      lastName: "Петренко",
+      phone: "380960001385",
+      dedupeKey: `${order.coal.odId}:${groupMessageId}`,
+      hidden: false,
+      groupMessageId,
+      messageText: "⭐ Новий відгук: 4 з 5",
+    },
+  });
+  const outside = withMessage("admin-comment", { message_id: newId(), text: "🙈", reply_to_message: { message_id: groupMessageId } });
+  delete messageOf(outside).message_thread_id;
+  const inThread = commentOn(order, "admin-comment", { text: "🙈", reply_to_message: { message_id: groupMessageId } });
+
+  assert.equal(await handle(outside), "ignored");
+  assert.equal(await handle(inThread), "note");
+  assert.equal((await commentRow(messageOf(inThread).message_id)).text, "🙈");
+  assert.deepEqual(client.calls, []);
+  assert.equal((await strapi.db.query(REVIEW_UID).findOne({ where: { id: review.id } })).hidden, false);
 });
 
 test("getChatMember is asked once for two comments of one user", async () => {

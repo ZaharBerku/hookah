@@ -44,6 +44,8 @@ export const FILTER_FIELDS = new Set([
   "updatedAt",
   "publishedAt",
   "likes",
+  "ratingAverage",
+  "ratingCount",
   "price",
   "discount",
   "previewImage",
@@ -74,6 +76,8 @@ const hasOwn = (target: object, key: string) =>
 
 const NUMERIC_FIELDS = new Set([
   "likes",
+  "ratingAverage",
+  "ratingCount",
   "price",
   "discount",
   "numberOf",

@@ -33,6 +33,9 @@ const { registerOwnStockRoutes } = require("./supplier-watch/own-stock-routes");
 const { registerPriceRuleRoutes } = require("./supplier-watch/price-rule-routes");
 const { SUPPLIER_WATCH_UIDS } = require("./supplier-watch/content-types");
 const { ORDER_TELEGRAM_UIDS } = require("./order-telegram/content-types");
+const { REVIEW_UID } = require("./reviews/content-types");
+const { reviewDocumentMiddleware } = require("./reviews/document-middleware");
+const { reconcileProductRatings } = require("./reviews/rating");
 const { bootSupplierLinks } = require("./supplier-watch/migrate-links");
 const { resolveChangeLikes } = require("./api/product/utils/likes");
 const { fillMissingStockBase } = require("./api/product/utils/stock");
@@ -52,6 +55,7 @@ const {
   stopOrderReportReconcile,
 } = require("./order-report/reconcile");
 const { registerStorefrontOrderRoutes } = require("./storefront/order-routes");
+const { registerReviewRoutes } = require("./reviews/routes");
 const { ensureCatalogState } = require("./storefront/catalog-state");
 const { ensureStorefrontDelivery } = require("./storefront/delivery");
 const {
@@ -82,6 +86,7 @@ const { COMPANIONS } = require("./companions/kind");
 const { configureCompanionEditor, registerCompanionRoutes } = require("./companions/editor");
 
 const PRODUCT_UPDATE_AUTH = { scope: ["api::product.product.update"] };
+const ratingChecks = new WeakMap();
 
 module.exports = {
   register({ strapi }) {
@@ -114,6 +119,7 @@ module.exports = {
     strapi.documents.use(productOwnStockNameMiddleware(strapi));
     strapi.documents.use(supplierPriceRuleMiddleware(strapi));
     strapi.documents.use(priceRuleTargetMiddleware(strapi));
+    strapi.documents.use(reviewDocumentMiddleware(strapi));
     registerProductRouteQuery(strapi);
 
     const extensionService = strapi.plugin("graphql").service("extension");
@@ -122,9 +128,11 @@ module.exports = {
     extensionService.shadowCRUD(COMPANIONS).disable();
     for (const uid of SUPPLIER_WATCH_UIDS) extensionService.shadowCRUD(uid).disable();
     for (const uid of ORDER_TELEGRAM_UIDS) extensionService.shadowCRUD(uid).disable();
+    extensionService.shadowCRUD(REVIEW_UID).disable();
     extensionService.use(require("./compatibility/graphql")(strapi));
     extensionService.use(require("./companions/graphql")(strapi));
     extensionService.use(require("./facets/graphql")(strapi));
+    extensionService.use(require("./reviews/graphql")(strapi));
     extensionService.use(({ nexus }) => ({
       types: [
         nexus.objectType({
@@ -164,6 +172,7 @@ module.exports = {
     await configureCompanionEditor(strapi);
     registerStorefrontCatalogRoutes(strapi);
     registerStorefrontOrderRoutes(strapi);
+    registerReviewRoutes(strapi);
     registerOrderTelegramRoutes(strapi);
     await ensureCatalogState(strapi);
     await ensureStorefrontDelivery(strapi);
@@ -174,8 +183,10 @@ module.exports = {
     bootSupplierWatchWhenListening(strapi);
     bootOrderTelegramWhenListening(strapi);
     bootOrderReportWhenListening(strapi);
+    ratingChecks.set(strapi, reconcileProductRatings(strapi));
   },
   async destroy({ strapi }) {
+    await ratingChecks.get(strapi);
     await stopSupplierWatchScheduler(strapi);
     await stopOrderReportReconcile(strapi);
     stopStorefrontNotifier(strapi);

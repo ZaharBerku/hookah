@@ -9,6 +9,7 @@ const assignmentVersion = (strapi, documentId, ref) => signVersion(strapi, JSON.
 
 const ignored = new Set([
   "createdAt", "updatedAt", "publishedAt", "createdBy", "updatedBy", "localizations", "numberOf", "stockBase",
+  "ratingAverage", "ratingCount",
 ]);
 
 function contentProjection(strapi, uid) {

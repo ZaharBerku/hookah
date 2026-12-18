@@ -1,0 +1,182 @@
+import assert from "node:assert/strict";
+import { resolve } from "node:path";
+import { test } from "node:test";
+
+import { load, src } from "./helpers/load-ts.mjs";
+
+const { submitReview } = load(resolve(src, "lib/submitReview.ts"));
+const { createRateLimiter } = load(resolve(src, "lib/rateLimit.ts"));
+
+const PHONE = "+380 96 000 13 85";
+
+const form = (overrides = {}) => ({
+  odId: 1385,
+  firstName: "Ivan",
+  lastName: "Petrenko",
+  phone: PHONE,
+  rating: 5,
+  text: "Good one",
+  website: "",
+  ...overrides
+});
+
+const storedReview = {
+  id: "7",
+  rating: 5,
+  text: "Good one",
+  firstName: "Ivan",
+  lastName: "Petrenko",
+  createdAt: "2026-12-18T10:00:00.000Z"
+};
+
+const allow = () => ({
+  allowed: true,
+  retryAfterSeconds: 0,
+  release: () => {}
+});
+
+const created = async () => ({
+  status: 201,
+  body: { review: { ...storedReview, phone: PHONE, hidden: false } }
+});
+
+const deps = (overrides = {}) => {
+  const calls = [];
+  return {
+    calls,
+    deps: {
+      send: async (input) => {
+        calls.push(input);
+        return (overrides.send ?? created)(input);
+      },
+      rateLimit: overrides.rateLimit ?? allow
+    }
+  };
+};
+
+test("a valid review reaches the CMS and comes back without the phone", async () => {
+  const { calls, deps: injected } = deps();
+  const result = await submitReview(JSON.stringify(form()), injected);
+
+  assert.deepEqual(calls, [
+    {
+      odId: 1385,
+      firstName: "Ivan",
+      lastName: "Petrenko",
+      phone: PHONE,
+      rating: 5,
+      text: "Good one"
+    }
+  ]);
+  assert.equal(result.status, 200);
+  assert.deepEqual(result.body, { ok: true, review: storedReview });
+  const json = JSON.stringify(result);
+  assert.doesNotMatch(json, /phone/);
+  assert.doesNotMatch(json, /000 13 85/);
+});
+
+test("a filled trap field looks like success and sends nothing", async () => {
+  const { calls, deps: injected } = deps();
+  const result = await submitReview(
+    JSON.stringify(form({ website: "https://spam.example" })),
+    injected
+  );
+
+  assert.equal(result.status, 200);
+  assert.deepEqual(result.body, { ok: true });
+  assert.deepEqual(calls, []);
+});
+
+test("the CMS answers map to the form errors", async () => {
+  const cases = [
+    [403, 403, "NO_ORDER"],
+    [409, 409, "DUPLICATE"],
+    [429, 429, "TOO_MANY"],
+    [400, 400, "INVALID"],
+    [404, 404, "PRODUCT_NOT_FOUND"],
+    [500, 502, "FAILED"],
+    [401, 502, "FAILED"],
+    [503, 502, "FAILED"]
+  ];
+  for (const [cmsStatus, status, error] of cases) {
+    const { deps: injected } = deps({
+      send: async () => ({ status: cmsStatus, body: { error: "X" } })
+    });
+    const result = await submitReview(JSON.stringify(form()), injected);
+    assert.equal(result.status, status, `CMS ${cmsStatus}`);
+    assert.equal(result.body.error, error, `CMS ${cmsStatus}`);
+  }
+
+  const { deps: rejecting } = deps({
+    send: async () => {
+      throw new Error("The operation was aborted due to timeout");
+    }
+  });
+  const failed = await submitReview(JSON.stringify(form()), rejecting);
+  assert.equal(failed.status, 502);
+  assert.deepEqual(failed.body, { error: "FAILED" });
+});
+
+test("the sixth attempt in an hour from one address is refused", async () => {
+  const limiter = createRateLimiter({ limit: 5, windowMs: 60 * 60 * 1000 });
+  let now = Date.parse("2026-12-18T10:00:00.000Z");
+  const { calls, deps: injected } = deps({
+    rateLimit: () => limiter.check("203.0.113.7", now)
+  });
+
+  for (let attempt = 0; attempt < 5; attempt += 1) {
+    const result = await submitReview(JSON.stringify(form()), injected);
+    assert.equal(result.status, 200);
+    now += 60 * 1000;
+  }
+  const refused = await submitReview(JSON.stringify(form()), injected);
+
+  assert.equal(refused.status, 429);
+  assert.deepEqual(refused.body, { error: "TOO_MANY" });
+  assert.equal(refused.headers?.["Retry-After"], String(55 * 60));
+  assert.equal(calls.length, 5);
+});
+
+test("a mistyped form does not use up an attempt", async () => {
+  const limiter = createRateLimiter({ limit: 5, windowMs: 60 * 60 * 1000 });
+  const now = Date.parse("2026-12-18T10:00:00.000Z");
+  const { calls, deps: injected } = deps({
+    rateLimit: () => limiter.check("203.0.113.7", now)
+  });
+
+  const mistakes = [
+    { phone: "0960001385" },
+    { rating: 6 },
+    { rating: 4.5 },
+    { firstName: "" },
+    { text: "x".repeat(1001) }
+  ];
+  for (const mistake of mistakes) {
+    const result = await submitReview(JSON.stringify(form(mistake)), injected);
+    assert.equal(result.status, 400);
+    assert.equal(result.body.error, "INVALID");
+    assert.deepEqual(result.body.fields, Object.keys(mistake));
+  }
+  const result = await submitReview(JSON.stringify(form()), injected);
+
+  assert.equal(result.status, 200);
+  assert.equal(calls.length, 1);
+});
+
+test("review text is passed on as typed", async () => {
+  const text = "<b>x</b> https://a.b </script>\nsecond line\r\n\n  third";
+  const { calls, deps: injected } = deps();
+  await submitReview(JSON.stringify(form({ text })), injected);
+
+  assert.equal(calls[0].text, text);
+});
+
+test("a body that is too large or not JSON is invalid and sends nothing", async () => {
+  for (const rawBody of [null, "", "{", "[]", "42"]) {
+    const { calls, deps: injected } = deps();
+    const result = await submitReview(rawBody, injected);
+    assert.equal(result.status, 400);
+    assert.deepEqual(result.body, { error: "INVALID", fields: [] });
+    assert.deepEqual(calls, []);
+  }
+});

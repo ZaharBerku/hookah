@@ -49,25 +49,40 @@ const setUp = () => {
     return Response.json({ data: next });
   });
   const load = createLoader({});
-  const render = (callback) =>
-    runInRender(
-      {
-        incrementalCache,
-        urlPathname: "/uk/hookah/amy/amy-1",
-        isStaticGeneration: false,
-        nextFetchId: 1
-      },
-      callback
-    );
+  const state = load(join(src, "lib/catalogState.ts"));
+  const render = (callback, { isr = false } = {}) => {
+    const store = {
+      incrementalCache,
+      urlPathname: "/uk/hookah/amy/amy-1",
+      isStaticGeneration: isr,
+      nextFetchId: 1
+    };
+    render.last = store;
+    return runInRender(store, callback);
+  };
   return {
     ...load(join(src, "lib/reviews.ts")),
     calls,
+    incrementalCache,
     render,
     answer: (next) => {
       answer = next;
+    },
+    publish: (change) => {
+      catalog.publish(change);
+      state.resetCatalogStateForTests();
     }
   };
 };
+
+const storedReviewReads = (incrementalCache) =>
+  [...incrementalCache.entries.keys()]
+    .map((key) => JSON.parse(key))
+    .filter(
+      (key) =>
+        key[0] === "catalog-v4" &&
+        key.some((part) => /query GetProductReviews/.test(String(part)))
+    );
 
 const settle = () => new Promise((resolve) => setTimeout(resolve, 20));
 
@@ -130,14 +145,21 @@ test("a product without reviews is stored like any other answer", async () => {
 test("a failed read is not stored as a product without reviews", async (t) => {
   t.mock.method(console, "error", () => {});
   t.mock.method(console, "warn", () => {});
-  const { loadProductReviews, calls, render, answer } = setUp();
+  const { loadProductReviews, calls, render, answer, incrementalCache } =
+    setUp();
   answer(() => new Error("Strapi is down"));
-  const read = () => render(() => loadProductReviews("uk", "amy-3", 103));
-  await assert.rejects(read());
+  const read = (options) =>
+    render(() => loadProductReviews("uk", "amy-3", 103), options);
+  assert.equal(await read({ isr: true }), null);
+  assert.equal(render.last.revalidate, 60);
   await settle();
+  assert.deepEqual(storedReviewReads(incrementalCache), []);
   answer(() => ({ productReviews: REVIEWS }));
-  assert.deepEqual(await read(), REVIEWS);
+  assert.deepEqual(await read({ isr: true }), REVIEWS);
+  assert.equal(render.last.revalidate, undefined);
   assert.ok(calls.length >= 2);
+  await settle();
+  assert.equal(storedReviewReads(incrementalCache).length, 1);
 });
 
 test("the reviews read is refreshed with its product page", async () => {

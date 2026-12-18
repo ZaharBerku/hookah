@@ -501,6 +501,66 @@ const UNCACHED_PAGES = [
   "app/[locale]/search/page.tsx"
 ];
 
+const reviewedAnswer = (category, ratingCount = 2) => {
+  const answer = productAnswer(category);
+  Object.assign(answer.data.products.data[0].attributes, {
+    odId: 1,
+    ratingCount,
+    ratingAverage: ratingCount ? "4.5" : null
+  });
+  return answer;
+};
+const SOME_REVIEWS = {
+  data: {
+    productReviews: {
+      total: 2,
+      average: 4.5,
+      reviews: [
+        {
+          id: "1",
+          rating: 4,
+          text: "Тягне добре",
+          firstName: "Іван",
+          lastName: "Петренко",
+          createdAt: "2026-12-17T10:00:00.000Z"
+        }
+      ]
+    }
+  }
+};
+
+test("a failed reviews read leaves the product page up without reviews, for a minute in a cached page", async () => {
+  console.error = () => {};
+  const { renders, answerWith, calls, incrementalCache, render } =
+    setUpProductPage("hookah");
+  let reviewsUp = false;
+  answerWith(() => {
+    if (calls.at(-1).body.operationName !== "GetProductReviews") {
+      return reviewedAnswer("hookah");
+    }
+    return reviewsUp ? SOME_REVIEWS : new TypeError("fetch failed");
+  });
+  const down = await renderTobacco(renders("uk", { isr: true }));
+  assert.equal(render.last.revalidate, 60);
+  assert.equal(down.page.data.attributes.reviews, null);
+  assert.equal("aggregateRating" in down.jsonLd, false);
+  assert.equal("review" in down.jsonLd, false);
+  await settle();
+  assert.equal(
+    storedOperations(incrementalCache).includes("GetProductReviews"),
+    false
+  );
+
+  reviewsUp = true;
+  const up = await renderTobacco(renders("uk", { isr: true }));
+  assert.equal(render.last.revalidate, undefined);
+  assert.deepEqual(
+    up.page.data.attributes.reviews,
+    SOME_REVIEWS.data.productReviews
+  );
+  assert.equal(up.jsonLd.aggregateRating.ratingValue, 4.5);
+});
+
 test("home, catalog, brand and product pages read Strapi through the data cache", () => {
   const catalogPages = localePages.filter((page) =>
     /^app\/\[locale\]\/(tobacco|hookah|coal|accessory|bong|pod)\//.test(page)

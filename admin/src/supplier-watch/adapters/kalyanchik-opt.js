@@ -10,7 +10,6 @@ const STOCK_LABELS = { Купить: true, Продано: false };
 const MANUFACTURER_LABEL = "Производитель";
 const BRAND_MENU_LABEL = "По брендам";
 const PRICE_LABEL = "Цена РРЦ:";
-const RETAIL_CARD_LABEL = /^\s*РРЦ/;
 const MODEL_LABEL = "Модель:";
 const TITLE_SUFFIX = /\s+оптом(?:\s*-\s*\S*)?$/i;
 const GENERIC_BRAND_SUFFIX = /\s(hookah|bowls)$/;
@@ -131,16 +130,12 @@ const parseCard = (card, pageUrl) => {
   const nameMatch = /<span\b[^>]*class="prod-name"[^>]*>([\s\S]*?)<\/span>/.exec(card);
   const name = nameMatch ? textOf(nameMatch[1]) : "";
   if (!name) throw new ParseError("product card without a name", url);
-  const priceText = (/class="prod-price__opt"[^>]*>([\s\S]*?)<\//.exec(card) ?? [])[1];
-  const price = priceText === undefined ? null : parsePrice(textOf(priceText));
-  // A guest sees the retail price labelled "РРЦ" here; only an unlabelled (logged-in) price is our cost.
-  const costPrice = priceText === undefined || RETAIL_CARD_LABEL.test(textOf(priceText)) ? null : price;
+  const priceMatch = /class="prod-price__opt"[^>]*>([\s\S]*?)<\//.exec(card);
   return {
     externalId: externalIdFromUrl(url),
     url,
     name,
-    price,
-    costPrice,
+    price: priceMatch ? parsePrice(textOf(priceMatch[1])) : null,
     inStock: stockFromCard(card, url),
   };
 };

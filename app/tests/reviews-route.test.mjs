@@ -19,7 +19,7 @@ const form = {
   phone: "+380 96 000 13 85",
   rating: 5,
   text: "Good one",
-  website: ""
+  topic: ""
 };
 
 const post = (body) =>

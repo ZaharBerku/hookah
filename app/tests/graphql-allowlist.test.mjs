@@ -258,7 +258,8 @@ test("the reviews query takes only a product number and a page", () => {
   for (const variables of [
     { odId: 101, start: 0, limit: 5 },
     { odId: 0, start: 10000, limit: 1 },
-    { odId: 7, start: 5, limit: 20 }
+    { odId: 7, start: 5, limit: 20 },
+    { odId: 2147483647, start: 0, limit: 5 }
   ]) {
     assert.equal(allowed(variables), true, JSON.stringify(variables));
   }
@@ -271,6 +272,7 @@ test("the reviews query takes only a product number and a page", () => {
     { odId: "1", start: 0, limit: 5 },
     { odId: -1, start: 0, limit: 5 },
     { odId: 1.5, start: 0, limit: 5 },
+    { odId: 2147483648, start: 0, limit: 5 },
     { start: 0, limit: 5 },
     { odId: 101, limit: 5 },
     { odId: 101, start: 0 },

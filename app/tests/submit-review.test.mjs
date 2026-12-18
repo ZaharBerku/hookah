@@ -16,9 +16,21 @@ beforeEach(() => {
   mock.method(console, "error", (...args) => logged.push(args));
 });
 
+const serializeLogged = (value) =>
+  JSON.stringify(value, (_key, item) =>
+    item instanceof Error
+      ? {
+          name: item.name,
+          message: item.message,
+          stack: item.stack,
+          cause: item.cause
+        }
+      : item
+  );
+
 afterEach(() => {
   mock.restoreAll();
-  const text = JSON.stringify(logged);
+  const text = serializeLogged(logged);
   assert.doesNotMatch(text, /000\s*13\s*85/);
   assert.ok(!text.replace(/\D/g, "").includes("960001385"), text);
 });
@@ -30,7 +42,7 @@ const form = (overrides = {}) => ({
   phone: PHONE,
   rating: 5,
   text: "Good one",
-  website: "",
+  topic: "",
   ...overrides
 });
 
@@ -92,13 +104,24 @@ test("a valid review reaches the CMS and comes back without the phone", async ()
 test("a filled trap field looks like success and sends nothing", async () => {
   const { calls, deps: injected } = deps();
   const result = await submitReview(
-    JSON.stringify(form({ website: "https://spam.example" })),
+    JSON.stringify(form({ topic: "https://spam.example" })),
     injected
   );
 
   assert.equal(result.status, 200);
   assert.deepEqual(result.body, { ok: true });
   assert.deepEqual(calls, []);
+});
+
+test("a website filled in by the browser's autofill does not drop the review", async () => {
+  const { calls, deps: injected } = deps();
+  const result = await submitReview(
+    JSON.stringify(form({ website: "https://shop.example" })),
+    injected
+  );
+
+  assert.equal(result.status, 200);
+  assert.equal(calls.length, 1);
 });
 
 test("the CMS answers map to the form errors", async () => {
@@ -254,33 +277,35 @@ test("a created review without text comes back with empty text", async () => {
 });
 
 test("any filled trap value sends nothing", async () => {
-  for (const website of [true, 1, ["x"], {}, "x"]) {
+  for (const topic of [true, 1, ["x"], {}, "x"]) {
     const { calls, deps: injected } = deps();
     const result = await submitReview(
-      JSON.stringify(form({ website })),
+      JSON.stringify(form({ topic })),
       injected
     );
-    assert.equal(result.status, 200, JSON.stringify(website));
+    assert.equal(result.status, 200, JSON.stringify(topic));
     assert.deepEqual(result.body, { ok: true });
-    assert.deepEqual(calls, [], JSON.stringify(website));
+    assert.deepEqual(calls, [], JSON.stringify(topic));
   }
-  for (const website of [undefined, null, ""]) {
+  for (const topic of [undefined, null, ""]) {
     const { calls, deps: injected } = deps();
-    await submitReview(JSON.stringify(form({ website })), injected);
-    assert.equal(calls.length, 1, JSON.stringify(website));
+    await submitReview(JSON.stringify(form({ topic })), injected);
+    assert.equal(calls.length, 1, JSON.stringify(topic));
   }
 });
 
-test("a product id beyond the safe integer range is invalid", async () => {
-  const { calls, deps: injected } = deps();
-  const result = await submitReview(
-    JSON.stringify(form({ odId: 1e308 })),
-    injected
-  );
+test("a product id beyond the CMS integer range is invalid", async () => {
+  for (const odId of [1e308, 2147483648]) {
+    const { calls, deps: injected } = deps();
+    const result = await submitReview(JSON.stringify(form({ odId })), injected);
 
-  assert.equal(result.status, 400);
-  assert.deepEqual(result.body, { error: "INVALID", fields: ["odId"] });
-  assert.deepEqual(calls, []);
+    assert.equal(result.status, 400, String(odId));
+    assert.deepEqual(result.body, { error: "INVALID", fields: ["odId"] });
+    assert.deepEqual(calls, []);
+  }
+  const { calls, deps: injected } = deps();
+  await submitReview(JSON.stringify(form({ odId: 2147483647 })), injected);
+  assert.equal(calls.length, 1);
 });
 
 test("the CMS invalid fields are passed on without values", async () => {

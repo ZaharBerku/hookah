@@ -24,8 +24,10 @@ export const isReviewOdId = (odId: unknown): odId is number =>
 
 export const REVIEWS_OFF_CATEGORIES: readonly string[] = [];
 
-export const reviewsEnabled = (category?: string | null) =>
-  !category || !REVIEWS_OFF_CATEGORIES.includes(category);
+export const reviewsEnabled = (
+  category?: string | null,
+  off: readonly string[] = REVIEWS_OFF_CATEGORIES
+) => !category || !off.includes(category);
 
 type RatedProduct = {
   ratingAverage?: number | string | null;
@@ -34,11 +36,14 @@ type RatedProduct = {
 };
 
 export const cardRating = (
-  product?: RatedProduct | null
+  product?: RatedProduct | null,
+  off: readonly string[] = REVIEWS_OFF_CATEGORIES
 ): { average: number; count: number } | null => {
   const count = Number(product?.ratingCount ?? 0);
   if (!Number.isInteger(count) || count <= 0) return null;
-  if (!reviewsEnabled(product?.category?.data?.attributes?.name)) return null;
+  if (!reviewsEnabled(product?.category?.data?.attributes?.name, off)) {
+    return null;
+  }
   const average = parseFloat(String(product?.ratingAverage));
   return Number.isFinite(average) ? { average, count } : null;
 };

@@ -2,7 +2,7 @@ import { z } from "zod";
 
 import { UA_PHONE_REGEX } from "@/lib/phone";
 import type { RateLimitResult } from "@/lib/rateLimit";
-import type { ProductReview } from "@/utils/catalog/reviews";
+import { MAX_REVIEW_OD_ID, type ProductReview } from "@/utils/catalog/reviews";
 
 export const REVIEW_TEXT_MAX = 1000;
 export const REVIEW_NAME_MAX = 50;
@@ -10,7 +10,7 @@ export const REVIEW_NAME_MAX = 50;
 const name = z.string().trim().min(1).max(REVIEW_NAME_MAX);
 
 const ReviewRequestSchema = z.object({
-  odId: z.number().int().positive().max(Number.MAX_SAFE_INTEGER),
+  odId: z.number().int().positive().max(MAX_REVIEW_OD_ID),
   firstName: name,
   lastName: name,
   phone: z.string().regex(UA_PHONE_REGEX),
@@ -96,8 +96,8 @@ export const submitReview = async (
     return invalid();
   }
 
-  const { website } = body as { website?: unknown };
-  if (website !== undefined && website !== null && website !== "") {
+  const { topic } = body as { topic?: unknown };
+  if (topic !== undefined && topic !== null && topic !== "") {
     return { status: 200, body: { ok: true } };
   }
 

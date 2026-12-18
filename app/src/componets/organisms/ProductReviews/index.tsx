@@ -1,13 +1,12 @@
 "use client";
 
-import { Button } from "@/componets/atoms/Button";
 import { Stars, formatRating } from "@/componets/atoms/Stars";
 import { WrapperInfoProduct } from "@/componets/organisms/WrapperInfoProduct";
 import { GET_PRODUCT_REVIEWS_QUERY } from "@/query/reviews";
 import { useLazyQuery } from "@apollo/client";
 import { useTranslations } from "next-intl";
 import dynamic from "next/dynamic";
-import { FC, useState } from "react";
+import { Dispatch, FC, useEffect, useRef, useState } from "react";
 
 import {
   type ProductReview,
@@ -17,12 +16,15 @@ import {
 } from "@/utils/catalog/reviews";
 
 import { ReviewItem } from "./ReviewItem";
+import { ShowMoreReviews } from "./ShowMoreReviews";
+import { appendPage, readReviewsPage } from "./paging";
+import { whenNear } from "./whenNear";
+
+const PLACEHOLDER_CLASS =
+  "h-[49rem] rounded-lg border border-light-dark-secondary md:h-[36rem]";
 
 const ReviewFormPlaceholder = () => (
-  <div
-    aria-hidden="true"
-    className="h-[49rem] rounded-lg border border-light-dark-secondary md:h-[36rem]"
-  />
+  <div aria-hidden="true" className={PLACEHOLDER_CLASS} />
 );
 
 const ReviewForm = dynamic(
@@ -30,39 +32,48 @@ const ReviewForm = dynamic(
   { ssr: false, loading: ReviewFormPlaceholder }
 );
 
+const LazyReviewForm: FC<{
+  odId: number;
+  onSubmitted: Dispatch<ProductReview | undefined>;
+}> = (props) => {
+  const placeholder = useRef<HTMLDivElement>(null);
+  const [near, setNear] = useState(false);
+  useEffect(() => {
+    const element = placeholder.current;
+    return element ? whenNear(element, () => setNear(true)) : undefined;
+  }, []);
+  if (near) return <ReviewForm {...props} />;
+  return (
+    <div ref={placeholder} aria-hidden="true" className={PLACEHOLDER_CLASS} />
+  );
+};
+
 interface ProductReviewsProps {
   odId: number;
   initial: ProductReviewsData;
 }
 
-const appendNew = (list: ProductReview[], page: ProductReview[]) => {
-  const seen = new Set(list.map(({ id }) => id));
-  return [...list, ...page.filter(({ id }) => !seen.has(id))];
-};
-
 const ProductReviews: FC<ProductReviewsProps> = ({ odId, initial }) => {
   const t = useTranslations("Reviews");
   const [data, setData] = useState<ProductReviewsData>(initial);
+  const [loadFailed, setLoadFailed] = useState(false);
   const [fetchPage, { loading }] = useLazyQuery(GET_PRODUCT_REVIEWS_QUERY, {
     fetchPolicy: "no-cache"
   });
   const shown = data.reviews.length;
 
   const loadMore = async () => {
-    const result = await fetchPage({
-      variables: { odId, start: shown, limit: REVIEWS_PAGE_SIZE }
-    }).catch(() => null);
-    const page: ProductReviewsData | undefined = result?.data?.productReviews;
-    if (!page || !Array.isArray(page.reviews)) return;
-    setData((current) => {
-      const reviews = appendNew(current.reviews, page.reviews);
-      const grew = reviews.length > current.reviews.length;
-      return {
-        total: grew ? Math.max(page.total, reviews.length) : reviews.length,
-        average: page.average ?? current.average,
-        reviews
-      };
-    });
+    setLoadFailed(false);
+    const page = readReviewsPage(
+      await fetchPage({
+        variables: { odId, start: shown, limit: REVIEWS_PAGE_SIZE }
+      }).catch(() => null)
+    );
+    if (!page) {
+      setLoadFailed(true);
+      return;
+    }
+    setData((current) => appendPage(current, page));
   };
 
   const handleSubmitted = (review?: ProductReview) => {
@@ -109,22 +120,17 @@ const ProductReviews: FC<ProductReviewsProps> = ({ odId, initial }) => {
               ))}
             </ul>
             {shown < data.total && (
-              <Button
-                type="button"
-                color="second"
+              <ShowMoreReviews
+                loading={loading}
+                failed={loadFailed}
                 onClick={loadMore}
-                disabled={loading}
-                aria-busy={loading}
-                className="px-6 transition-transform duration-150 active:scale-[0.97] self-center"
-              >
-                {t("more")}
-              </Button>
+              />
             )}
           </div>
         ) : (
           <p className="text-sm text-secondary-base">{t("empty")}</p>
         )}
-        <ReviewForm odId={odId} onSubmitted={handleSubmitted} />
+        <LazyReviewForm odId={odId} onSubmitted={handleSubmitted} />
       </div>
     </WrapperInfoProduct>
   );

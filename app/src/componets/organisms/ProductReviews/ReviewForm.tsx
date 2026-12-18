@@ -39,7 +39,7 @@ type Values = {
   phone: string;
   rating: number;
   text: string;
-  website: string;
+  topic: string;
 };
 
 type FieldName = keyof Values;
@@ -50,7 +50,7 @@ const EMPTY: Values = {
   phone: "",
   rating: 0,
   text: "",
-  website: ""
+  topic: ""
 };
 
 const CHECKED_FIELDS: FieldName[] = [
@@ -75,6 +75,27 @@ const isReview = (value: any): value is ProductReview =>
   typeof value.firstName === "string" &&
   typeof value.lastName === "string" &&
   typeof value.createdAt === "string";
+
+export const RatingStar: FC<{ filled: boolean; invalid: boolean }> = ({
+  filled,
+  invalid
+}) => (
+  <StarIcon
+    size={32}
+    fill={filled ? "currentColor" : "none"}
+    stroke="currentColor"
+    strokeWidth={1.5}
+    strokeLinejoin="round"
+    className={clsx(
+      "rounded transition-[color,transform] duration-150 ease-out active:scale-90 peer-focus-visible:outline peer-focus-visible:outline-2 peer-focus-visible:outline-offset-1 peer-focus-visible:outline-primary-text",
+      filled
+        ? "text-primary stroke-primary-text"
+        : invalid
+          ? "text-accent-content"
+          : "text-muted"
+    )}
+  />
+);
 
 interface ReviewFormProps {
   odId: number;
@@ -147,7 +168,7 @@ const ReviewForm: FC<ReviewFormProps> = ({ odId, onSubmitted }) => {
           phone: values.phone,
           rating: values.rating,
           text: values.text.trim() || null,
-          website: values.website
+          topic: values.topic
         })
       });
       const body = await response.json().catch(() => null);
@@ -297,16 +318,9 @@ const ReviewForm: FC<ReviewFormProps> = ({ odId, onSubmitted }) => {
                   className="peer sr-only"
                 />
                 <span className="sr-only">{rating}</span>
-                <StarIcon
-                  size={32}
-                  className={clsx(
-                    "rounded transition-[color,transform] duration-150 ease-out active:scale-90 peer-focus-visible:outline peer-focus-visible:outline-2 peer-focus-visible:outline-offset-1 peer-focus-visible:outline-primary-text",
-                    rating <= shownRating
-                      ? "text-primary"
-                      : isInvalid("rating")
-                        ? "text-accent-content"
-                        : "text-primary-base"
-                  )}
+                <RatingStar
+                  filled={rating <= shownRating}
+                  invalid={isInvalid("rating")}
                 />
               </label>
             ))}
@@ -327,12 +341,12 @@ const ReviewForm: FC<ReviewFormProps> = ({ odId, onSubmitted }) => {
         <div aria-hidden="true" className="absolute -left-[9999px] h-px w-px">
           <input
             type="text"
-            name="website"
+            name="topic"
             tabIndex={-1}
             autoComplete="off"
             aria-hidden="true"
-            value={values.website}
-            onChange={(event) => update("website", event.target.value)}
+            value={values.topic}
+            onChange={(event) => update("topic", event.target.value)}
           />
         </div>
       </div>

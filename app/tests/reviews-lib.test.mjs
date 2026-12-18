@@ -121,8 +121,27 @@ test("a card shows a rating only when someone reviewed the product", () => {
   assert.equal(cardRating({ ratingCount: 2, ratingAverage: null }), null);
 });
 
+test("a card of a category with reviews turned off shows no rating", () => {
+  const { cardRating, reviewsEnabled } = createLoader({})(
+    join(src, "utils/catalog/reviews.ts")
+  );
+  const rated = (name) => ({
+    ratingCount: 3,
+    ratingAverage: "4.3",
+    category: { data: { attributes: { name } } }
+  });
+  assert.equal(cardRating(rated("pod"), ["pod"]), null);
+  assert.deepEqual(cardRating(rated("hookah"), ["pod"]), {
+    average: 4.3,
+    count: 3
+  });
+  assert.deepEqual(cardRating(rated("pod")), { average: 4.3, count: 3 });
+  assert.equal(reviewsEnabled("pod", ["pod"]), false);
+  assert.equal(reviewsEnabled("pod"), true);
+});
+
 test("a product's reviews are read once per publication of that product", async () => {
-  const { loadProductReviews, calls, render } = setUp();
+  const { loadProductReviews, calls, render, answer, publish } = setUp();
   const read = () => render(() => loadProductReviews("amy-1", 101));
   assert.deepEqual(await read(), REVIEWS);
   await settle();
@@ -131,6 +150,20 @@ test("a product's reviews are read once per publication of that product", async 
   assert.deepEqual(calls[0].variables, { odId: 101, start: 0, limit: 5 });
   assert.equal(calls[0].operationName, "GetProductReviews");
   assert.doesNotMatch(calls[0].query, /phone/i);
+
+  publish({ products: [{ odId: 909, compositeId: "909-other" }] });
+  assert.deepEqual(await read(), REVIEWS);
+  await settle();
+  assert.equal(calls.length, 1);
+
+  const updated = { ...REVIEWS, total: 3, average: 4.3 };
+  answer(() => ({ productReviews: updated }));
+  publish({ products: [{ odId: 101, compositeId: "amy-1" }] });
+  // A dynamic request gets the last answer while the new one loads.
+  await read();
+  await settle();
+  assert.deepEqual(await read(), updated);
+  assert.equal(calls.length, 2);
 });
 
 test("a product without reviews is stored like any other answer", async () => {

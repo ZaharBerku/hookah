@@ -738,3 +738,17 @@ test("the review form posts and never sends the phone through the URL", () => {
   const html = render(ReviewForm, { odId: 101, onSubmitted: () => {} });
   assert.match(html, /<form[^>]*method="post"/);
 });
+
+test("the reviews block comes after the companion products and before the description", () => {
+  const page = readFileSync(
+    resolve(src, "componets/organisms/WrapperProduct/index.tsx"),
+    "utf8"
+  );
+  const at = (text) => {
+    const index = page.lastIndexOf(text);
+    assert.notEqual(index, -1, text);
+    return index;
+  };
+  assert.ok(at("{compatibleParts}") < at("<ProductReviews"));
+  assert.ok(at("<ProductReviews") < at('label={t("description")}'));
+});

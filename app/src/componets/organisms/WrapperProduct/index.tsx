@@ -44,12 +44,6 @@ const WrapperProduct: FC<WrapperProductProps> = ({
           </WrapperInfoProduct>
         )}
         {compatibleParts}
-        <WrapperInfoProduct label={t("description")}>
-          <DescriptionProduct
-            descriptions={attributes.descriptions}
-            descriptionHtml={attributes.descriptionHtml}
-          />
-        </WrapperInfoProduct>
         {attributes?.reviews && (
           <ProductReviews
             key={attributes.compositeId}
@@ -57,6 +51,12 @@ const WrapperProduct: FC<WrapperProductProps> = ({
             initial={attributes.reviews}
           />
         )}
+        <WrapperInfoProduct label={t("description")}>
+          <DescriptionProduct
+            descriptions={attributes.descriptions}
+            descriptionHtml={attributes.descriptionHtml}
+          />
+        </WrapperInfoProduct>
       </div>
       <ProductActionsStickyBar
         id={id}

@@ -62,6 +62,36 @@
         "edit": {
           "editable": false
         }
+      },
+      "groupMessageId": {
+        "edit": {
+          "visible": false,
+          "editable": false
+        },
+        "list": {
+          "searchable": false,
+          "sortable": false
+        }
+      },
+      "groupChatId": {
+        "edit": {
+          "visible": false,
+          "editable": false
+        },
+        "list": {
+          "searchable": false,
+          "sortable": false
+        }
+      },
+      "messageText": {
+        "edit": {
+          "visible": false,
+          "editable": false
+        },
+        "list": {
+          "searchable": false,
+          "sortable": false
+        }
       }
     }
   },

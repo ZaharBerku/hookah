@@ -74,9 +74,15 @@ test("an admin cannot edit what a buyer wrote or who hid it", () => {
     "hiddenBy",
     "hiddenAt",
   ];
-  assert.deepEqual(Object.keys(reviewSchema.config.metadatas).sort(), [...locked].sort());
-  for (const name of locked) {
+  const service = ["groupMessageId", "groupChatId", "messageText"];
+  assert.deepEqual(Object.keys(reviewSchema.config.metadatas).sort(), [...locked, ...service].sort());
+  for (const name of [...locked, ...service]) {
     assert.equal(reviewSchema.config.metadatas[name].edit.editable, false, name);
+  }
+  for (const name of service) {
+    assert.equal(reviewSchema.config.metadatas[name].edit.visible, false, name);
+    assert.equal(reviewSchema.config.metadatas[name].list.searchable, false, name);
+    assert.equal(reviewSchema.config.metadatas[name].list.sortable, false, name);
   }
 });
 

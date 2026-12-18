@@ -164,7 +164,8 @@ const VARIABLES = {
   GetProductsRange: { locale: "uk", start: 0, limit: 24 },
   ChangeProductLikes: { odId: 1, delta: 1 },
   CheckPromocode: { name: "WELCOME" },
-  SearchProductsQuery: { locale: "uk", name: "Cola", limit: 10 }
+  SearchProductsQuery: { locale: "uk", name: "Cola", limit: 10 },
+  GetProductReviews: { odId: 1, start: 0, limit: 5 }
 };
 const rejectedOf = (documents) =>
   Object.entries(documents)

@@ -309,30 +309,42 @@ test("each answer of the review route maps to its message", () => {
   }
 });
 
-const loadReviewsBlock = (stubs = {}) =>
-  createLoader({
-    "next-intl": {
-      useTranslations: (namespace) =>
-        createTranslator({ locale: "uk", messages: messages.uk, namespace }),
-      useLocale: () => "uk"
-    },
-    "@apollo/client": {
-      useLazyQuery: () => [async () => ({}), { loading: false }]
-    },
-    "@/query/reviews": { GET_PRODUCT_REVIEWS_QUERY: {} },
-    "@/utils/navigation": {
-      Link: (props) => React.createElement("a", props)
-    },
-    ...stubs
-  })(resolve(src, "componets/organisms/ProductReviews/index.tsx"));
+const reviewsBlockStubs = (locale = "uk") => ({
+  "next-intl": {
+    useTranslations: (namespace) =>
+      createTranslator({ locale, messages: messages[locale], namespace }),
+    useLocale: () => locale
+  },
+  "@apollo/client": {
+    useLazyQuery: () => [async () => ({}), { loading: false }]
+  },
+  "@/query/reviews": { GET_PRODUCT_REVIEWS_QUERY: {} },
+  "@/utils/navigation": {
+    Link: (props) => React.createElement("a", props)
+  }
+});
+
+const loadReviewsBlock = (stubs = {}, locale = "uk") =>
+  createLoader({ ...reviewsBlockStubs(locale), ...stubs })(
+    resolve(src, "componets/organisms/ProductReviews/index.tsx")
+  );
+
+const renderReviews = (
+  ProductReviews,
+  props,
+  place = ({ list, form }) =>
+    React.createElement(React.Fragment, null, list, form)
+) => renderToStaticMarkup(React.createElement(ProductReviews, props, place));
+
+const noReviews = { total: 0, average: null, reviews: [] };
 
 const FORM_PLACEHOLDER = /<div[^>]*class="h-\[49rem\][^"]*"[^>]*><\/div>/;
 
 test("a product nobody reviewed shows the empty line and still offers the form", () => {
   const { ProductReviews } = loadReviewsBlock();
-  const html = render(ProductReviews, {
+  const html = renderReviews(ProductReviews, {
     odId: 101,
-    initial: { total: 0, average: null, reviews: [] }
+    initial: noReviews
   });
   assert.match(html, /id="reviews"/);
   assert.ok(html.includes(messages.uk.Reviews.empty));
@@ -342,9 +354,9 @@ test("a product nobody reviewed shows the empty line and still offers the form",
 
 test("the review form is not mounted until it is wanted, and its place is a named focus stop", () => {
   const { ProductReviews } = loadReviewsBlock();
-  const html = render(ProductReviews, {
+  const html = renderReviews(ProductReviews, {
     odId: 101,
-    initial: { total: 0, average: null, reviews: [] }
+    initial: noReviews
   });
   assert.doesNotMatch(html, /<form/);
   const [placeholder] = html.match(FORM_PLACEHOLDER) ?? [];
@@ -671,7 +683,7 @@ test("a failed page of reviews keeps the button and says so", () => {
 
 test("the server HTML of the reviews block holds the first reviews and the rating", () => {
   const { ProductReviews } = loadReviewsBlock();
-  const html = render(ProductReviews, {
+  const html = renderReviews(ProductReviews, {
     odId: 101,
     initial: {
       total: 7,
@@ -737,4 +749,160 @@ test("the review form posts and never sends the phone through the URL", () => {
   );
   const html = render(ReviewForm, { odId: 101, onSubmitted: () => {} });
   assert.match(html, /<form[^>]*method="post"/);
+});
+
+const reviewed = {
+  total: 7,
+  average: 4.5,
+  reviews: [reviewOf({ id: "1", text: "Тягне легко" })]
+};
+
+const toForm = (html) => [
+  ...html.matchAll(/<a\b[^>]*href="#review-form"[^>]*>([^<]*)<\/a>/g)
+];
+
+test("the reviews block links to the review form in both languages, with reviews and without", () => {
+  for (const locale of ["uk", "ru"]) {
+    const { ProductReviews } = loadReviewsBlock({}, locale);
+    const title = messages[locale].Reviews.formTitle;
+    const listOnly = ({ list }) => list;
+
+    const empty = renderReviews(
+      ProductReviews,
+      { odId: 101, initial: noReviews },
+      listOnly
+    );
+    const [emptyLink, ...extra] = toForm(empty);
+    assert.ok(emptyLink, `${locale}: ${empty}`);
+    assert.equal(extra.length, 0);
+    assert.equal(emptyLink[1], title);
+    assert.ok(
+      empty.indexOf(messages[locale].Reviews.empty) < emptyLink.index,
+      `${locale}: link under the empty line`
+    );
+    assert.doesNotMatch(emptyLink[0], /target=/i);
+    assert.match(emptyLink[0], /border-primary-base/);
+
+    const full = renderReviews(
+      ProductReviews,
+      { odId: 101, initial: reviewed },
+      listOnly
+    );
+    const [fullLink, ...more] = toForm(full);
+    assert.ok(fullLink, `${locale}: ${full}`);
+    assert.equal(more.length, 0);
+    assert.equal(fullLink[1], title);
+    const heading = full.indexOf(messages[locale].Reviews.title);
+    assert.ok(heading !== -1 && heading < fullLink.index, locale);
+    assert.ok(
+      fullLink.index < full.indexOf("<ul"),
+      `${locale}: above the list`
+    );
+  }
+});
+
+test("the review form has its own place outside the reviews block", () => {
+  const { ProductReviews } = loadReviewsBlock();
+  for (const initial of [noReviews, reviewed]) {
+    const list = renderReviews(
+      ProductReviews,
+      { odId: 101, initial },
+      ({ list }) => list
+    );
+    assert.match(list, /id="reviews"/);
+    assert.doesNotMatch(list, FORM_PLACEHOLDER);
+    assert.doesNotMatch(list, /id="review-form"/);
+
+    const form = renderReviews(
+      ProductReviews,
+      { odId: 101, initial },
+      ({ form }) => form
+    );
+    const [section] = form.match(/<section[^>]*>/) ?? [];
+    assert.match(section ?? "", /id="review-form"/, form);
+    for (const name of [
+      "scroll-mt-[5.5rem]",
+      "select-text",
+      "py-2",
+      "md:py-10"
+    ])
+      assert.ok(section.split(/["\s]/).includes(name), name);
+    assert.match(form, FORM_PLACEHOLDER);
+    assert.doesNotMatch(form, /id="reviews"|<ul|before:bg-primary/);
+    assert.ok(!form.includes(messages.uk.Reviews.title), form);
+  }
+});
+
+const loadProductPage = () => {
+  const { ProductReviews } = loadReviewsBlock();
+  const { WrapperInfoProduct } = createLoader({})(
+    resolve(src, "componets/organisms/WrapperInfoProduct/index.tsx")
+  );
+  const marker = (name) =>
+    function Marker() {
+      return React.createElement("i", { "data-part": name });
+    };
+  return createLoader({
+    ...reviewsBlockStubs(),
+    "@/componets/atoms": { DescriptionProduct: marker("description") },
+    "@/componets/organisms": {
+      ProductActionsStickyBar: marker("actions"),
+      ProductDetailsSection: marker("details"),
+      ProductReviews,
+      WrapperInfoProduct
+    },
+    "@/lib/cartAnalytics": { trackProductView: () => {} }
+  })(resolve(src, "componets/organisms/WrapperProduct/index.tsx"));
+};
+
+test("a product page shows details and companions, then reviews, then the description, then the form", () => {
+  const { WrapperProduct } = loadProductPage();
+  const page = (attributes) =>
+    renderToStaticMarkup(
+      React.createElement(WrapperProduct, {
+        data: {
+          id: "1",
+          attributes: {
+            compositeId: "101-blend",
+            odId: "101",
+            name: "Тютюн",
+            details: [{ id: "1" }],
+            ...attributes
+          }
+        },
+        compatibleParts: React.createElement("i", { "data-part": "companions" })
+      })
+    );
+
+  for (const reviews of [noReviews, reviewed]) {
+    const html = page({ reviews });
+    const at = (text) => {
+      const index = html.indexOf(text);
+      assert.notEqual(index, -1, text);
+      return index;
+    };
+    const order = [
+      at('data-part="details"'),
+      at('data-part="companions"'),
+      at('id="reviews"'),
+      at('href="#review-form"'),
+      at('data-part="description"'),
+      at('id="review-form"')
+    ];
+    assert.deepEqual(
+      order,
+      [...order].sort((a, b) => a - b)
+    );
+    const reviewsEnd = html.indexOf("</section>", at('id="reviews"'));
+    assert.ok(reviewsEnd < at('data-part="description"'));
+    assert.ok(reviewsEnd < at('id="review-form"'));
+    assert.match(
+      html.slice(at('id="review-form"')),
+      /^id="review-form"[^>]*>(?:(?!<\/section>)[\s\S])*h-\[49rem\]/
+    );
+  }
+
+  const plain = page({ reviews: null });
+  assert.match(plain, /data-part="description"/);
+  assert.doesNotMatch(plain, /id="reviews"|review-form|h-\[49rem\]/);
 });

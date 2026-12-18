@@ -35,6 +35,7 @@ const { SUPPLIER_WATCH_UIDS } = require("./supplier-watch/content-types");
 const { ORDER_TELEGRAM_UIDS } = require("./order-telegram/content-types");
 const { REVIEW_UID } = require("./reviews/content-types");
 const { reviewDocumentMiddleware } = require("./reviews/document-middleware");
+const { reconcileProductRatings } = require("./reviews/rating");
 const { bootSupplierLinks } = require("./supplier-watch/migrate-links");
 const { resolveChangeLikes } = require("./api/product/utils/likes");
 const { fillMissingStockBase } = require("./api/product/utils/stock");
@@ -85,6 +86,7 @@ const { COMPANIONS } = require("./companions/kind");
 const { configureCompanionEditor, registerCompanionRoutes } = require("./companions/editor");
 
 const PRODUCT_UPDATE_AUTH = { scope: ["api::product.product.update"] };
+const ratingChecks = new WeakMap();
 
 module.exports = {
   register({ strapi }) {
@@ -181,8 +183,10 @@ module.exports = {
     bootSupplierWatchWhenListening(strapi);
     bootOrderTelegramWhenListening(strapi);
     bootOrderReportWhenListening(strapi);
+    ratingChecks.set(strapi, reconcileProductRatings(strapi));
   },
   async destroy({ strapi }) {
+    await ratingChecks.get(strapi);
     await stopSupplierWatchScheduler(strapi);
     await stopOrderReportReconcile(strapi);
     stopStorefrontNotifier(strapi);

@@ -8,8 +8,14 @@ import { SKIP_REASON, startStrapi } from "./support/strapi.mjs";
 
 const require = createRequire(import.meta.url);
 const { REVIEW_UID } = require("../src/reviews/content-types.js");
-const { recalculateProductRating } = require("../src/reviews/rating.js");
+const {
+  reconcileProductRatings,
+  recalculateProductRating,
+  refreshReviewedProduct,
+} = require("../src/reviews/rating.js");
 const { changeLikesByOdId } = require("../src/api/product/utils/likes.js");
+const { readCatalogState } = require("../src/storefront/catalog-state.js");
+const { storefrontNotifierIdle } = require("../src/storefront/refresh.js");
 
 describe("product rating from reviews on Strapi 5", { skip: SKIP_REASON }, () => {
   let app;
@@ -101,5 +107,158 @@ describe("product rating from reviews on Strapi 5", { skip: SKIP_REASON }, () =>
       (await f.products().where("document_id", coal.documentId).select("likes")).map((row) => Number(row.likes)),
       [1, 1, 1, 1]
     );
+  });
+
+  describe("repairs of a stale rating", () => {
+    const reviewTable = () => f.db(strapi.db.metadata.get(REVIEW_UID).tableName);
+
+    const settle = async () => {
+      await strapi.db.settleTransactionHooks();
+      await storefrontNotifierIdle(strapi);
+    };
+
+    const refreshedSince = (state, product) => (state.scopes[`c:${product.compositeId}`]?.[0] ?? 0);
+
+    const captureErrors = () => {
+      const original = strapi.log.error;
+      const messages = [];
+      strapi.log.error = (message) => messages.push(String(message));
+      return { messages, restore: () => (strapi.log.error = original) };
+    };
+
+    const failTransactions = (times) => {
+      const original = strapi.db.transaction;
+      let left = times;
+      strapi.db.transaction = (...args) => {
+        if (left === 0) return original.apply(strapi.db, args);
+        left -= 1;
+        if (left === 0) strapi.db.transaction = original;
+        return Promise.reject(new Error("connection reset"));
+      };
+      return () => (strapi.db.transaction = original);
+    };
+
+    test("a second attempt repairs a failed recalculation", async () => {
+      const coal = await f.catalog.coal();
+      await review(coal, 5);
+      await settle();
+      const before = await readCatalogState(strapi);
+      const errors = captureErrors();
+      const restore = failTransactions(1);
+      try {
+        await refreshReviewedProduct(strapi, coal.odId, { reviewId: 1, reason: "a new review" });
+      } finally {
+        restore();
+        errors.restore();
+      }
+      await settle();
+      assert.deepEqual(await ratingsOf(coal), Array.from({ length: 4 }, () => [5, 1]));
+      assert.deepEqual(errors.messages, []);
+      assert.ok(refreshedSince(await readCatalogState(strapi), coal) > before.revision);
+    });
+
+    test("two failed attempts are logged once and the storefront is still refreshed", async () => {
+      const coal = await f.catalog.coal();
+      await review(coal, 4);
+      await settle();
+      const before = await readCatalogState(strapi);
+      const errors = captureErrors();
+      const restore = failTransactions(2);
+      try {
+        await refreshReviewedProduct(strapi, coal.odId, { reviewId: 7, reason: "a new review" });
+      } finally {
+        restore();
+        errors.restore();
+      }
+      await settle();
+      assert.equal(errors.messages.length, 1);
+      assert.match(errors.messages[0], /Review 7: the rating recalculation failed: connection reset/);
+      assert.deepEqual(await ratingsOf(coal), Array.from({ length: 4 }, () => [null, 0]));
+      assert.ok(refreshedSince(await readCatalogState(strapi), coal) > before.revision);
+
+      assert.deepEqual(await reconcileProductRatings(strapi), [coal.odId]);
+      await settle();
+      assert.deepEqual(await ratingsOf(coal), Array.from({ length: 4 }, () => [4, 1]));
+    });
+
+    test("a startup check repairs only the products whose stored rating differs", async () => {
+      const unrated = await f.catalog.coal();
+      await review(unrated, 4);
+
+      const allHidden = await f.catalog.coal();
+      await review(allHidden, 5);
+      await review(allHidden, 3);
+      await recalculateProductRating(strapi, allHidden.odId);
+      await reviewTable().where("product_od_id", allHidden.odId).update({ hidden: true });
+
+      const correct = await f.catalog.coal();
+      await review(correct, 5);
+      await review(correct, 4);
+      await review(correct, 4);
+      await recalculateProductRating(strapi, correct.odId);
+
+      const withoutOdId = await f.catalog.coal();
+      await f.products().where("document_id", withoutOdId.documentId).update({ od_id: null, rating_count: 3 });
+
+      assert.deepEqual(await ratingsOf(unrated), Array.from({ length: 4 }, () => [null, 0]));
+      assert.deepEqual(await ratingsOf(allHidden), Array.from({ length: 4 }, () => [4, 2]));
+      await settle();
+      const before = await readCatalogState(strapi);
+
+      const repaired = await reconcileProductRatings(strapi);
+      await settle();
+      const after = await readCatalogState(strapi);
+
+      assert.deepEqual([...repaired].sort((a, b) => a - b), [unrated.odId, allHidden.odId].sort((a, b) => a - b));
+      assert.deepEqual(await ratingsOf(unrated), Array.from({ length: 4 }, () => [4, 1]));
+      assert.deepEqual(await ratingsOf(allHidden), Array.from({ length: 4 }, () => [null, 0]));
+      assert.deepEqual(await ratingsOf(correct), Array.from({ length: 4 }, () => [4.3, 3]));
+      assert.ok(refreshedSince(after, unrated) > before.revision);
+      assert.ok(refreshedSince(after, allHidden) > before.revision);
+      assert.equal(refreshedSince(after, correct), refreshedSince(before, correct));
+      assert.deepEqual(
+        (await f.products().where("document_id", withoutOdId.documentId).select("rating_count")).map((row) =>
+          Number(row.rating_count)
+        ),
+        [3, 3, 3, 3]
+      );
+    });
+
+    test("a startup check on matching ratings writes nothing and refreshes nothing", async () => {
+      await reconcileProductRatings(strapi);
+      await settle();
+      const before = await readCatalogState(strapi);
+      assert.deepEqual(await reconcileProductRatings(strapi), []);
+      await settle();
+      assert.equal((await readCatalogState(strapi)).revision, before.revision);
+    });
+
+    test("a stored count that disagrees between rows of one product is repaired", async () => {
+      const coal = await f.catalog.coal();
+      await review(coal, 5);
+      await recalculateProductRating(strapi, coal.odId);
+      const [first] = await f.products().where("od_id", coal.odId).orderBy("id").select("id");
+      await f.products().where("id", first.id).update({ rating_count: 0, rating_average: null });
+      assert.deepEqual(await reconcileProductRatings(strapi), [coal.odId]);
+      await settle();
+      assert.deepEqual(await ratingsOf(coal), Array.from({ length: 4 }, () => [5, 1]));
+    });
+
+    test("a failed startup check is logged and never rejects", async () => {
+      const messages = [];
+      const broken = {
+        db: {
+          metadata: {
+            get: () => {
+              throw new Error("pool is closed");
+            },
+          },
+        },
+        log: { error: (message) => messages.push(String(message)) },
+      };
+      assert.deepEqual(await reconcileProductRatings(broken), []);
+      assert.equal(messages.length, 1);
+      assert.match(messages[0], /pool is closed/);
+    });
   });
 });

@@ -88,6 +88,7 @@ describe("supplier watch content types", () => {
       "brand",
       "model",
       "price",
+      "costPrice",
       "inStock",
       "options",
       "state",
@@ -129,6 +130,7 @@ describe("supplier watch content types", () => {
     assert.deepEqual(schemaOf("supplier-item").attributes.ignoredBy.enum, ["rule", "person"]);
     assert.deepEqual(schemaOf("supplier-item").attributes.state.enum, ["new", "linked", "drafted", "ignored", "gone"]);
     assert.equal(schemaOf("supplier-item").attributes.state.default, "new");
+    assert.deepEqual(schemaOf("supplier-item").attributes.costPrice, { type: "decimal", min: 0 });
   });
 
   test("supplier items are indexed by supplier product id and unique per supplier", () => {

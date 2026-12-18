@@ -97,12 +97,34 @@ export const RatingStar: FC<{ filled: boolean; invalid: boolean }> = ({
   />
 );
 
+export const SubmitButton: FC<{ sending: boolean }> = ({ sending }) => {
+  const t = useTranslations("Reviews");
+  return (
+    <Button
+      type="submit"
+      aria-disabled={sending || undefined}
+      className={clsx(
+        "px-6 font-bold transition-transform duration-150 md:w-fit",
+        sending ? "cursor-wait" : "active:scale-[0.97]"
+      )}
+      full
+    >
+      {t(sending ? "sending" : "submit")}
+    </Button>
+  );
+};
+
 interface ReviewFormProps {
   odId: number;
   onSubmitted: Dispatch<ProductReview | undefined>;
+  autoFocus?: boolean;
 }
 
-const ReviewForm: FC<ReviewFormProps> = ({ odId, onSubmitted }) => {
+const ReviewForm: FC<ReviewFormProps> = ({
+  odId,
+  onSubmitted,
+  autoFocus = false
+}) => {
   const t = useTranslations("Reviews");
   const baseId = useId();
   const [values, setValues] = useState<Values>(EMPTY);
@@ -116,6 +138,7 @@ const ReviewForm: FC<ReviewFormProps> = ({ odId, onSubmitted }) => {
   const errorRef = useRef<HTMLParagraphElement>(null);
   const thanksRef = useRef<HTMLParagraphElement>(null);
   const focusField = useRef<FieldName | null>(null);
+  const sendingNow = useRef(false);
 
   useEffect(() => {
     if (sent) thanksRef.current?.focus();
@@ -141,19 +164,21 @@ const ReviewForm: FC<ReviewFormProps> = ({ odId, onSubmitted }) => {
   };
 
   const update = (field: FieldName, value: string | number) => {
+    if (sendingNow.current) return;
     setValues((current) => ({ ...current, [field]: value }));
     setInvalid((current) => current.filter((item) => item !== field));
   };
 
   const handleSubmit = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
-    if (sending) return;
+    if (sendingNow.current) return;
     setError(null);
     const wrong = invalidFields(values);
     if (wrong.length) {
       showError("errorInvalid", wrong);
       return;
     }
+    sendingNow.current = true;
     setSending(true);
     let result: { ok: boolean; review?: ProductReview } | ReviewErrorKey;
     let rejected: FieldName[] = [];
@@ -189,6 +214,7 @@ const ReviewForm: FC<ReviewFormProps> = ({ odId, onSubmitted }) => {
     } catch {
       result = "errorFailed";
     }
+    sendingNow.current = false;
     setSending(false);
     if (typeof result === "string") {
       showError(result, rejected);
@@ -229,6 +255,7 @@ const ReviewForm: FC<ReviewFormProps> = ({ odId, onSubmitted }) => {
       onSubmit={handleSubmit}
       aria-labelledby={titleId}
       aria-describedby={noteId}
+      aria-busy={sending || undefined}
       className="relative flex flex-col gap-5 rounded-lg border border-light-dark-secondary p-4 md:p-6"
     >
       <div className="flex flex-col gap-2">
@@ -248,6 +275,8 @@ const ReviewForm: FC<ReviewFormProps> = ({ odId, onSubmitted }) => {
           name="firstName"
           label={t("firstName")}
           autoComplete="given-name"
+          autoFocus={autoFocus}
+          readOnly={sending}
           maxLength={NAME_MAX}
           value={values.firstName}
           onChange={(event) => update("firstName", event.target.value)}
@@ -261,6 +290,7 @@ const ReviewForm: FC<ReviewFormProps> = ({ odId, onSubmitted }) => {
           name="lastName"
           label={t("lastName")}
           autoComplete="family-name"
+          readOnly={sending}
           maxLength={NAME_MAX}
           value={values.lastName}
           onChange={(event) => update("lastName", event.target.value)}
@@ -275,6 +305,7 @@ const ReviewForm: FC<ReviewFormProps> = ({ odId, onSubmitted }) => {
           type="tel"
           label={t("phone")}
           autoComplete="tel"
+          readOnly={sending}
           allowEmptyFormatting
           format={UA_PHONE_FORMAT}
           normalizeDigits={normalizeUaPhoneDigits}
@@ -333,6 +364,7 @@ const ReviewForm: FC<ReviewFormProps> = ({ odId, onSubmitted }) => {
             name="text"
             rows={4}
             maxLength={TEXT_MAX}
+            readOnly={sending}
             value={values.text}
             onChange={(event) => update("text", event.target.value)}
             className="w-full resize-y rounded-md border border-secondary bg-white px-4 py-3 text-black outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-primary-text"
@@ -366,14 +398,7 @@ const ReviewForm: FC<ReviewFormProps> = ({ odId, onSubmitted }) => {
 
       <div className="flex flex-col gap-3">
         <p className="text-xs text-muted">{t("consent")}</p>
-        <Button
-          type="submit"
-          disabled={sending}
-          className="px-6 font-bold transition-transform duration-150 active:scale-[0.97] md:w-fit"
-          full
-        >
-          {t("submit")}
-        </Button>
+        <SubmitButton sending={sending} />
       </div>
     </form>
   );

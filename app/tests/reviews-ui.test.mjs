@@ -46,7 +46,8 @@ const REVIEW_KEYS = [
   "errorTooMany",
   "errorFailed",
   "errorTimeout",
-  "errorLoad"
+  "errorLoad",
+  "sending"
 ];
 
 test("both languages have every review text", () => {
@@ -83,6 +84,8 @@ test("both languages have every review text", () => {
     messages.ru.Reviews.errorTimeout,
     "Ответ задерживается. Возможно, отзыв уже опубликован: обновите страницу через минуту и проверьте, прежде чем отправлять ещё раз."
   );
+  assert.equal(messages.uk.Reviews.sending, "Надсилаємо…");
+  assert.equal(messages.ru.Reviews.sending, "Отправляем…");
 });
 
 test("a product page shows its rating next to the availability and links to the reviews", () => {
@@ -317,15 +320,13 @@ const loadReviewsBlock = (stubs = {}) =>
       useLazyQuery: () => [async () => ({}), { loading: false }]
     },
     "@/query/reviews": { GET_PRODUCT_REVIEWS_QUERY: {} },
-    "next/dynamic": (_load, { loading: Loading }) => Loading,
     "@/utils/navigation": {
       Link: (props) => React.createElement("a", props)
     },
     ...stubs
   })(resolve(src, "componets/organisms/ProductReviews/index.tsx"));
 
-const FORM_PLACEHOLDER =
-  /<div aria-hidden="true" class="h-\[49rem\][^"]*md:h-\[36rem\]"><\/div>/;
+const FORM_PLACEHOLDER = /<div[^>]*class="h-\[49rem\][^"]*"[^>]*><\/div>/;
 
 test("a product nobody reviewed shows the empty line and still offers the form", () => {
   const { ProductReviews } = loadReviewsBlock();
@@ -339,16 +340,140 @@ test("a product nobody reviewed shows the empty line and still offers the form",
   assert.match(html, FORM_PLACEHOLDER);
 });
 
-test("the review form is not mounted until its place nears the screen", () => {
-  const { ProductReviews } = loadReviewsBlock({
-    "next/dynamic": () => () => React.createElement("form", { id: "loaded" })
-  });
+test("the review form is not mounted until it is wanted, and its place is a named focus stop", () => {
+  const { ProductReviews } = loadReviewsBlock();
   const html = render(ProductReviews, {
     odId: 101,
     initial: { total: 0, average: null, reviews: [] }
   });
-  assert.doesNotMatch(html, /id="loaded"/);
-  assert.match(html, FORM_PLACEHOLDER);
+  assert.doesNotMatch(html, /<form/);
+  const [placeholder] = html.match(FORM_PLACEHOLDER) ?? [];
+  assert.ok(placeholder, html);
+  assert.match(placeholder, /tabindex="0"/);
+  assert.match(placeholder, /role="group"/);
+  assert.ok(
+    placeholder.includes(`aria-label="${messages.uk.Reviews.formTitle}"`),
+    placeholder
+  );
+  assert.match(placeholder, /aria-busy="true"/);
+  assert.doesNotMatch(placeholder, /aria-hidden/);
+  assert.match(placeholder, /focus-visible:outline-2/);
+  assert.match(placeholder, /focus-visible:outline-primary-text/);
+});
+
+test("the form loads on the first Tab, on focus of its place or near the screen, and only once", () => {
+  const { whenWanted } = createLoader({})(
+    resolve(src, "componets/organisms/ProductReviews/whenWanted.ts")
+  );
+  class Target {
+    listeners = new Map();
+    addEventListener(type, listener) {
+      this.listeners.set(type, [...(this.listeners.get(type) ?? []), listener]);
+    }
+    removeEventListener(type, listener) {
+      this.listeners.set(
+        type,
+        (this.listeners.get(type) ?? []).filter((item) => item !== listener)
+      );
+    }
+    emit(type, event = {}) {
+      for (const listener of this.listeners.get(type) ?? []) listener(event);
+    }
+    count() {
+      return [...this.listeners.values()].flat().length;
+    }
+  }
+  const observers = [];
+  class FakeObserver {
+    constructor(callback) {
+      this.callback = callback;
+      this.disconnected = false;
+      observers.push(this);
+    }
+    observe() {}
+    disconnect() {
+      this.disconnected = true;
+    }
+  }
+  const start = () => {
+    const element = new Target();
+    const keys = new Target();
+    const state = { wanted: 0, element, keys };
+    state.stop = whenWanted(element, () => (state.wanted += 1), {
+      Observer: FakeObserver,
+      keys
+    });
+    state.observer = observers.at(-1);
+    return state;
+  };
+
+  const idle = start();
+  assert.equal(idle.wanted, 0);
+  idle.keys.emit("keydown", { key: "Enter" });
+  idle.keys.emit("keydown", { key: "ArrowDown" });
+  assert.equal(idle.wanted, 0);
+  idle.stop();
+  assert.equal(idle.keys.count() + idle.element.count(), 0);
+  assert.equal(idle.observer.disconnected, true);
+
+  const tabbed = start();
+  tabbed.keys.emit("keydown", { key: "Tab" });
+  tabbed.keys.emit("keydown", { key: "Tab", shiftKey: true });
+  tabbed.element.emit("focus");
+  tabbed.observer.callback([{ isIntersecting: true }]);
+  assert.equal(tabbed.wanted, 1);
+  assert.equal(tabbed.keys.count() + tabbed.element.count(), 0);
+  assert.equal(tabbed.observer.disconnected, true);
+
+  const focused = start();
+  focused.element.emit("focus");
+  assert.equal(focused.wanted, 1);
+  assert.equal(focused.keys.count() + focused.element.count(), 0);
+
+  const near = start();
+  near.observer.callback([{ isIntersecting: true }]);
+  near.keys.emit("keydown", { key: "Tab" });
+  assert.equal(near.wanted, 1);
+  assert.equal(near.keys.count() + near.element.count(), 0);
+
+  const element = new Target();
+  const keys = new Target();
+  let wanted = 0;
+  whenWanted(element, () => (wanted += 1), { Observer: undefined, keys });
+  assert.equal(wanted, 1);
+  assert.equal(keys.count() + element.count(), 0);
+});
+
+test("a review form opened from its focused place starts on the first field", () => {
+  const { ReviewForm } = loadFor()(
+    resolve(src, "componets/organisms/ProductReviews/ReviewForm.tsx")
+  );
+  const firstName = (html) =>
+    html.match(/<input[^>]*name="firstName"[^>]*>/)?.[0];
+  const focused = render(ReviewForm, {
+    odId: 101,
+    onSubmitted: () => {},
+    autoFocus: true
+  });
+  assert.match(firstName(focused) ?? "", /autofocus/);
+  assert.equal((focused.match(/autofocus/g) ?? []).length, 1);
+  const plain = render(ReviewForm, { odId: 101, onSubmitted: () => {} });
+  assert.doesNotMatch(plain, /autofocus/);
+  assert.doesNotMatch(plain, /aria-busy/);
+});
+
+test("the submit button keeps focus while sending and says so", () => {
+  const { SubmitButton } = loadFor()(
+    resolve(src, "componets/organisms/ProductReviews/ReviewForm.tsx")
+  );
+  const sending = render(SubmitButton, { sending: true });
+  assert.match(sending, /<button[^>]*type="submit"/);
+  assert.match(sending, /aria-disabled="true"/);
+  assert.doesNotMatch(sending, /\sdisabled=/);
+  assert.ok(sending.includes(messages.uk.Reviews.sending), sending);
+  const idle = render(SubmitButton, { sending: false });
+  assert.doesNotMatch(idle, /aria-disabled|\sdisabled=/);
+  assert.ok(idle.includes(messages.uk.Reviews.submit), idle);
 });
 
 test("the form mounts once its place comes within the margin, or at once without an observer", () => {

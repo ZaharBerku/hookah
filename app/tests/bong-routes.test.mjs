@@ -71,6 +71,10 @@ const strapi =
     ).name.value;
     const answers = {
       GetProductsQuery: () => ({ products: connection(total) }),
+      GetProductsRange: () => ({
+        products: connection(0),
+        counted: connection(total)
+      }),
       GetCategoryMinPrice: () => ({
         cheapest: { data: [] },
         discounted: { data: [] }

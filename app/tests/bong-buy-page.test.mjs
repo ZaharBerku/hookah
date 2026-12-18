@@ -247,6 +247,7 @@ const SectionArticles = stub("SectionArticles");
 const ProductsPage = stub("ProductsPage");
 
 const listName = (variables) => {
+  if (variables.limit === 1 && variables.countFilters) return null;
   const filters = JSON.stringify(variables.filters ?? {});
   if (filters.includes("iceNotches")) return "iceNotches";
   if (filters.includes("percolator")) return "percolator";
@@ -296,7 +297,9 @@ const loadTypePage = (requests) =>
             counted: {
               data: [],
               meta: {
-                pagination: { page: 1, pageSize: 24, pageCount: 0, total: 0 }
+                pagination: variables.countFilters
+                  ? { page: 1, pageSize: 24, pageCount: 3, total: 60 }
+                  : { page: 1, pageSize: 24, pageCount: 0, total: 0 }
               }
             },
             filters: { data: [] },

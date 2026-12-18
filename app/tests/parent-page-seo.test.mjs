@@ -200,19 +200,19 @@ const typePageStubs = {
 
 const typeTitles = {
   uk: {
-    coal: "Вугілля для кальяну — купити в Києві та Україні, від 45 грн",
+    coal: "Вугілля для кальяну — купити з доставкою по Україні, від 45 грн",
     bonhy: "Бонги — купити бонг у Києві та Україні, від 1450 грн",
     chasha: "Чаші для кальяну — купити в Києві та Україні, від 250 грн"
   },
   ru: {
-    coal: "Уголь для кальяна — купить в Киеве и Украине, от 45 грн",
+    coal: "Уголь для кальяна — купить с доставкой по Украине, от 45 грн",
     bonhy: "Бонги — купить бонг в Киеве и Украине, от 1450 грн",
     chasha: "Чаши для кальяна — купить в Киеве и Украине, от 250 грн"
   }
 };
 
 for (const locale of LOCALES) {
-  test(`coal, bong and bowl pages name Kyiv delivery and their own price in the title in ${locale}`, async () => {
+  test(`bong and bowl titles name Kyiv, the coal title names Ukraine, and each carries its own price in ${locale}`, async () => {
     const pages = {
       coal: { path: "coal", price: 45, params: {} },
       bonhy: { path: "bong/[type]", price: 1450, params: { type: "bonhy" } },
@@ -232,11 +232,11 @@ for (const locale of LOCALES) {
       });
       assert.equal(title, typeTitles[locale][key]);
       assert.ok(title.length <= 65, `${key}: ${title.length}`);
-      assert.ok(
+      const namesKyiv =
         title.includes(KYIV[locale]) ||
-          title.includes(KYIV_AFTER_VOWEL[locale]),
-        key
-      );
+        title.includes(KYIV_AFTER_VOWEL[locale]);
+      // The coal hub leaves Kyiv to /coal/kyiv so the two pages stop competing.
+      assert.equal(namesKyiv, key !== "coal", key);
       assert.equal(buyingWords(title), 1, title);
       assert.ok(description.length >= 120, `${key}: ${description}`);
       assert.ok(description.length <= 160, `${key}: ${description}`);

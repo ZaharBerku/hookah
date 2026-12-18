@@ -22,6 +22,7 @@ import {
   PAGE_SIZE,
   type ProductPage,
   fetchProductPage,
+  leadsCheapest,
   listSplit,
   mixesBrands
 } from "@/utils/catalog/productPage";
@@ -122,7 +123,8 @@ export const getInitialProductList = async ({
         query,
         split: listSplit(route.category, sort),
         sort,
-        mixBrands: !query && mixesBrands(route.category, sort, filters)
+        mixBrands: !query && mixesBrands(route.category, sort, filters),
+        leadCheapest: leadsCheapest(route.category, sort)
       }),
       timeoutMs ?? budget.timeoutMs,
       "Strapi product listing timed out"

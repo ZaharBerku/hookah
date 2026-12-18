@@ -198,6 +198,27 @@ A price rule sets our own price on a supplier-linked product while its stock kee
   made by rules in their own section «Змінено ціни за правилами» with the supplier price and the rule.
   `lastRunSummary` has `ruleProducts`, `rulePriceChanges` and `valveExemptProducts`, and `/status` shows the
   count. Each such change in the run result has `reason: "price-rule"`, `supplierPrice` and `priceRule`.
+
+### Minimum margin
+
+- Cost: the deciding supplier item's `costPrice` (Storm dealer price, promo included; Kalyanchik items have
+  none), else the product's `purchasePrice`. Every run that decides a product's price writes a known
+  `costPrice` to `purchasePrice` on all rows (`field: "purchasePrice"`, `reason: "supplier-cost"`); a
+  missing cost never clears it. Our own stock is never touched.
+- `minMarginPercent` in the supplier watch settings (above 0 and below 100; empty or 0 turns it off; set it
+  in the admin or with MCP `write_supplier-watch-settings({ data: { minMarginPercent: 20 } })`). Margin is
+  `(sold − cost) / sold`, sold being the price after the product `discount`, floored like the order report.
+  When the supplier or `markup` price is below the margin, the watch sets the lowest price that meets it,
+  rounded up to 10 UAH (5 UAH when the sold price it needs is under 100): `reason: "min-margin"` with
+  `targetPrice`, `cost`, `minMarginPercent` and `marginPercent`. Nothing is stored, so the price falls back
+  when the cost falls or the supplier price rises. A `fixed` price is never raised; it warns
+  `min-margin-fixed` with the floor price.
+- Safety valve: purchase price writes never count. A floor raise does not count when
+  `minMarginChangedAt` (stamped on every change of the setting) or its rule's `valuesChangedAt` is after the
+  supplier's last `ok` full run and the item has not changed since, like a rule change.
+- The report lists raises in «Піднято до мінімальної маржі» and counts purchase price updates, also in a
+  quiet report. `lastRunSummary` has `minMarginPriceChanges` and `purchasePriceChanges`. MCP
+  `supplier_watch_price_rules` with `product` shows the floor to a token that may read purchase prices.
 - To move an own stock product with a hand-set price to a rule: set a `fixed` rule with that price first,
   then unmark own stock; the next run keeps the price and syncs the stock again.
 

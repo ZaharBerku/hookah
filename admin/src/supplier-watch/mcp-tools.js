@@ -1,10 +1,11 @@
 "use strict";
 
-const { SUPPLIER_ITEM_UID, SUPPLIER_PRICE_RULE_UID, SUPPLIER_UID } = require("./content-types");
+const { SUPPLIER_ITEM_UID, SUPPLIER_PRICE_RULE_UID, SUPPLIER_UID, SUPPLIER_WATCH_SETTINGS_UID } = require("./content-types");
 const { LinkRefusal, linkProductToSupplierItem, unlinkProductFromSupplierItem } = require("./link");
 const { OwnStockRefusal, setOwnStock } = require("./own-stock");
 const { PRODUCT_UID, UPDATE, canUpdateProductDocument } = require("./permissions");
 const { KINDS, PriceRuleRefusal, ROUNDINGS, TARGETS } = require("./price-rules");
+const { floorPrice, minMarginOf } = require("./margin");
 const { listPriceRules, priceRuleStatus, setPriceRule } = require("./price-rule-store");
 const { formatRunReport } = require("./report");
 const { runAndReport } = require("./run");
@@ -50,7 +51,7 @@ const buildRunTool = (z, deps = {}) => ({
   name: RUN_TOOL,
   title: "Run supplier watch",
   description:
-    "Crawls one supplier now: records its listed items (new, changed, gone) and, when the supplier's mode is apply, writes the price and stock changes of every product linked to it, deciding with the fresh data of all the suppliers each product is linked to, and refreshes the storefront once; a product with a price rule (supplier_watch_price_rule) gets the rule's price instead of the supplier price, and products marked as our own stock (supplier_watch_own_stock) are never changed and only counted. Sends the Telegram report and returns the run result; every list in it holds at most 50 entries and \"truncated\" counts what was left out. mode \"report\" only reports; a run can never be raised from report to apply. watchDocumentIds limits the run to some watches (gone items are not counted then). A manual run never moves the supplier's night schedule. May take minutes on a large supplier. Needs the update permission on suppliers, and on products unless mode is \"report\".",
+    "Crawls one supplier now: records its listed items (new, changed, gone) and, when the supplier's mode is apply, writes the price and stock changes of every product linked to it, deciding with the fresh data of all the suppliers each product is linked to, and refreshes the storefront once; a product with a price rule (supplier_watch_price_rule) gets the rule's price instead of the supplier price, and products marked as our own stock (supplier_watch_own_stock) are never changed and only counted. The deciding supplier's cost (dealer price) becomes the product's purchase price, and with minMarginPercent set in the supplier watch settings (write_supplier-watch-settings, null turns it off) a price below that margin over the cost, after our product discount, is raised to the lowest price that meets it (rounded up to 10 UAH, to 5 UAH under 100); a fixed price is never raised, only warned about. Sends the Telegram report and returns the run result; every list in it holds at most 50 entries and \"truncated\" counts what was left out. mode \"report\" only reports; a run can never be raised from report to apply. watchDocumentIds limits the run to some watches (gone items are not counted then). A manual run never moves the supplier's night schedule. May take minutes on a large supplier. Needs the update permission on suppliers, and on products unless mode is \"report\".",
   auth: { policies: [{ action: UPDATE, subject: SUPPLIER_UID }] },
   resolveInputSchema: () =>
     z.object({
@@ -327,11 +328,33 @@ const buildPriceRuleTool = (z) => ({
 
 const PRICE_RULES_CAP = 200;
 
+const canReadCost = (context) =>
+  typeof context?.userAbility?.can === "function" && context.userAbility.can(READ, PRODUCT_UID, "purchasePrice") === true;
+
+// null while the floor is off. The cost here is the product's purchase price, which every apply run sets
+// from the deciding supplier's cost.
+const minMarginStatus = async (strapi, documentId) => {
+  const minMarginPercent = minMarginOf(await strapi.db.query(SUPPLIER_WATCH_SETTINGS_UID).findOne({ select: ["minMarginPercent"] }));
+  if (minMarginPercent === null) return null;
+  const rows = await strapi.db.query(PRODUCT_UID).findMany({ select: ["price", "discount", "purchasePrice"], where: { documentId } });
+  const costs = rows.map((row) => Number(row.purchasePrice)).filter((cost) => cost > 0);
+  const cost = costs.length === 0 ? null : Math.max(...costs);
+  const discount = Math.max(0, ...rows.map((row) => Number(row.discount) || 0));
+  const price = rows.length === 0 ? null : Number(rows[0].price);
+  return { minMarginPercent, cost, discount, price, floorPrice: floorPrice({ cost, discount, minMargin: minMarginPercent }) };
+};
+
+const minMarginText = (floor) => {
+  if (floor.cost === null) return `The minimum margin floor (${floor.minMarginPercent}%) is on, but the product has no purchase price yet, so it does not apply.`;
+  const discount = floor.discount ? `, our discount ${floor.discount}%` : "";
+  return `The minimum margin floor (${floor.minMarginPercent}%) keeps its price at or above ${floor.floorPrice ?? "?"} UAH (cost ${floor.cost} UAH${discount}): a supplier or markup price below that is raised to it, a fixed price is only warned about. Its price now: ${floor.price ?? "?"} UAH.`;
+};
+
 const buildPriceRulesTool = (z) => ({
   name: PRICE_RULES_TOOL,
   title: "List price rules",
   description:
-    "Lists the price rules the supplier watch applies (see supplier_watch_price_rule), by target and name, at most 200 (\"truncated\" counts the rest): all of them, those of one target kind, or those of the given documentIds. With product, also returns that product's own rule, the brand or type rule it inherits and the rule that wins (own stock, which beats every rule, is read with list_supplier-own-stock). Changes nothing.",
+    "Lists the price rules the supplier watch applies (see supplier_watch_price_rule), by target and name, at most 200 (\"truncated\" counts the rest): all of them, those of one target kind, or those of the given documentIds. With product, also returns that product's own rule, the brand or type rule it inherits and the rule that wins (own stock, which beats every rule, is read with list_supplier-own-stock), and, to a token that may read purchase prices, the minimum margin floor (minMarginPercent in the supplier watch settings): the lowest price the watch lets a supplier or markup price fall to over the product's purchase price. Changes nothing.",
   auth: { policies: [{ action: READ, subject: SUPPLIER_PRICE_RULE_UID }] },
   resolveInputSchema: () =>
     z.object({
@@ -346,10 +369,20 @@ const buildPriceRulesTool = (z) => ({
       rules: z.array(ruleSchema(z)).optional(),
       truncated: z.number().int().optional(),
       product: z
-        .object({ documentId: z.string(), targetName: z.string().nullable(), rule: ruleSchema(z).nullable(), inherited: ruleSchema(z).nullable(), effective: ruleSchema(z).nullable() })
+        .object({
+          documentId: z.string(),
+          targetName: z.string().nullable(),
+          rule: ruleSchema(z).nullable(),
+          inherited: ruleSchema(z).nullable(),
+          effective: ruleSchema(z).nullable(),
+          minMargin: z
+            .object({ minMarginPercent: z.number(), cost: z.number().nullable(), discount: z.number(), price: z.number().nullable(), floorPrice: z.number().nullable() })
+            .nullable()
+            .optional(),
+        })
         .optional(),
     }),
-  createHandler: (strapi) => async ({ args }) => {
+  createHandler: (strapi, context) => async ({ args }) => {
     try {
       const rules = await listPriceRules(strapi, { target: args.target, documentIds: args.documentIds });
       const result = { ok: true, rules: rules.slice(0, PRICE_RULES_CAP), truncated: Math.max(rules.length - PRICE_RULES_CAP, 0) };
@@ -360,6 +393,11 @@ const buildPriceRulesTool = (z) => ({
         result.product = { documentId: status.documentId, targetName: status.targetName, rule: status.rule, inherited: status.inherited, effective: status.effective };
         const effective = status.effective ? `${status.effective.target} rule, ${describeRule(status.effective)}` : "no rule, the supplier price";
         lines.push(`Product ${args.product}${status.targetName ? ` (${status.targetName})` : ""} is priced by: ${effective}.`);
+        if (canReadCost(context)) {
+          const floor = await minMarginStatus(strapi, args.product);
+          result.product.minMargin = floor;
+          if (floor) lines.push(minMarginText(floor));
+        }
       }
       return { content: [{ type: "text", text: lines.join("\n") }], structuredContent: result };
     } catch (error) {

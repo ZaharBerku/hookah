@@ -87,3 +87,10 @@ test("a pending order can be retried without presenting a missing total as zero"
   assert.match(html, /<button>Order<\/button>/);
   assert.doesNotMatch(html, /₴/);
 });
+
+test("a submitted order shows a busy, disabled button until the answer comes", () => {
+  cart = cartWith(false);
+  const html = render({ isSubmitting: true, pendingText: "Placing" });
+  assert.match(html, /<button disabled="">.*Placing.*<\/button>/);
+  assert.doesNotMatch(html, />Order</);
+});

@@ -30,6 +30,7 @@ export class Cart {
   store: RootStore;
   private startedRefetch = 0;
   private appliedRefetch = 0;
+  private lastRefresh: { at: number; ids: string } | null = null;
 
   constructor(store: RootStore) {
     this.store = store;
@@ -100,6 +101,7 @@ export class Cart {
         this.appliedRefetch = request;
         this.cart = data.products.data;
         this.refreshFailed = false;
+        this.lastRefresh = { at: Date.now(), ids: this.selectedIdsKey() };
         return true;
       });
     } catch (error) {
@@ -110,6 +112,15 @@ export class Cart {
       return false;
     }
   };
+
+  private selectedIdsKey = () =>
+    Object.keys(this.selectedProducts).sort().join();
+
+  refreshedWithin = (maxAgeMs: number) =>
+    !this.refreshFailed &&
+    this.lastRefresh !== null &&
+    Date.now() - this.lastRefresh.at < maxAgeMs &&
+    this.lastRefresh.ids === this.selectedIdsKey();
 
   clearCart = () => {
     this.selectedProducts = {};

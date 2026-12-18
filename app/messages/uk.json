@@ -8399,7 +8399,8 @@
       "label": "Ваш промокод"
     },
     "Order": {
-      "text": "Замовити"
+      "text": "Замовити",
+      "pending": "Оформлюємо…"
     },
     "DeleteAll": {
       "text": "Видалити всі товари"
@@ -8718,8 +8719,8 @@
   },
   "ModalProductAddToCart": {
     "product-add-to-cart": "Товар доданий у кошик",
-    "product-in-cart": "Товарів у кошику",
     "go-to-cart": "Перейти до кошика",
+    "product-in-cart": "Товарів у кошику",
     "common-sum": "Загальна сума",
     "delete-title": "Ви впевнені, що хочете очистити корзину?"
   },

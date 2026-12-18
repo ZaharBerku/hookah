@@ -1,4 +1,5 @@
 import { CREATE_ORDER_MUTATION } from "@/query/order";
+import { waitUntil } from "@vercel/functions";
 import { NextRequest, NextResponse } from "next/server";
 
 import { publishAfterOrder } from "@/lib/catalogPublish";
@@ -100,6 +101,7 @@ export async function POST(request: NextRequest) {
     rateLimit: () => orderRateLimiter.check(clientIp),
     attemptLimit: () => orderAttemptLimiter.check(clientIp),
     canSweep: () => Date.now() - startedAt < SWEEP_START_LIMIT_MS,
+    defer: waitUntil,
     onOrderAccepted: (products, orderId) => {
       if (createAttempted) publishAfterOrder(products, orderId);
     }

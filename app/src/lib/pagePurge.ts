@@ -1,5 +1,4 @@
 import { invalidateByTag } from "@vercel/functions";
-import { revalidateTag } from "next/cache";
 import { staticGenerationAsyncStorage } from "next/dist/client/components/static-generation-async-storage.external";
 
 import { previewDeployment } from "@/lib/catalogState";
@@ -34,22 +33,14 @@ const storage = () =>
   ((fetch as any).__nextGetStaticStore?.() ??
     staticGenerationAsyncStorage) as typeof staticGenerationAsyncStorage;
 
-// Next deletes tagged pages only from a request scope; a finished page render lends its cache.
+// Tags passed to `revalidateTag` are deleted only when the request ends, which renders and work
+// after the response never reach, so pages are deleted through the data cache directly.
 const deleteTags = async (tags: string[]) => {
-  const current = storage().getStore() as any;
-  if (!current?.isStaticGeneration) {
-    for (const tag of tags) revalidateTag(tag);
-    return;
-  }
-  const scope: any = {
-    incrementalCache: current.incrementalCache,
-    isStaticGeneration: false,
-    urlPathname: "/"
-  };
-  storage().run(scope, () => {
-    for (const tag of tags) revalidateTag(tag);
-  });
-  await Promise.all(Object.values(scope.pendingRevalidates ?? {}));
+  const cache =
+    (storage().getStore() as any)?.incrementalCache ??
+    (global as any).__incrementalCache;
+  if (!cache) throw new Error("The data cache is unavailable");
+  await cache.revalidateTag(tags);
 };
 
 // On Vercel pages are served while they are rebuilt; without the platform API a Vercel deployment

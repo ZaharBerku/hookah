@@ -11,7 +11,7 @@ const clamp = (value, min, max) => Math.min(max, Math.max(min, Number.isFinite(v
 
 async function productReviews(strapi, { odId, start = 0, limit = 5 }) {
   const product = await strapi.db.query(PRODUCT_UID).findOne({
-    where: { odId },
+    where: { odId, publishedAt: { $notNull: true } },
     select: ["ratingAverage", "ratingCount"],
     orderBy: { id: "asc" },
   });
@@ -19,6 +19,7 @@ async function productReviews(strapi, { odId, start = 0, limit = 5 }) {
 
   const rows = await strapi.db.query(REVIEW_UID).findMany({
     where: { productOdId: odId, $or: [{ hidden: false }, { hidden: { $null: true } }] },
+    select: ["id", "rating", "text", "firstName", "lastName", "createdAt"],
     orderBy: [{ createdAt: "desc" }, { id: "desc" }],
     offset: clamp(start, 0, MAX_START),
     limit: clamp(limit, 1, MAX_LIMIT),

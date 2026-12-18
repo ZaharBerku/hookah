@@ -146,6 +146,51 @@ describe("product reviews over GraphQL on Strapi 5", { skip: SKIP_REASON }, () =
     assert.deepEqual(await reviewsOf({ odId: 987654321 }), { total: 0, average: null, reviews: [] });
   });
 
+  test("a product that is not published returns an empty payload", async () => {
+    const draft = await f.createProduct({ name: "Draft with reviews", publish: false });
+    await addReview(draft, "2026-12-16T10:00:00.000Z");
+    await recalculateProductRating(strapi, draft.odId);
+    assert.deepEqual(await reviewsOf({ odId: draft.odId }), { total: 0, average: null, reviews: [] });
+
+    const withdrawn = await f.catalog.coal();
+    await addReview(withdrawn, "2026-12-16T10:00:00.000Z");
+    await recalculateProductRating(strapi, withdrawn.odId);
+    assert.equal((await reviewsOf({ odId: withdrawn.odId })).total, 1);
+    await strapi.documents("api::product.product").unpublish({ documentId: withdrawn.documentId, locale: "*" });
+    assert.deepEqual(await reviewsOf({ odId: withdrawn.odId }), { total: 0, average: null, reviews: [] });
+  });
+
+  test("the reviews query never reads the phone or the bot message", async () => {
+    const coal = await f.catalog.coal();
+    await addReview(coal, "2026-12-16T10:00:00.000Z", { messageText: "Телефон: +380 50 123 45 67" });
+    await recalculateProductRating(strapi, coal.odId);
+    const query = strapi.db.query;
+    const selects = [];
+    strapi.db.query = function (uid) {
+      const repository = query.call(this, uid);
+      if (uid !== REVIEW_UID) return repository;
+      return {
+        ...repository,
+        findMany: (params) => {
+          selects.push(params?.select);
+          return repository.findMany(params);
+        },
+      };
+    };
+    let payload;
+    try {
+      payload = await reviewsOf({ odId: coal.odId });
+    } finally {
+      strapi.db.query = query;
+    }
+    assert.equal(payload.reviews.length, 1);
+    assert.equal(selects.length, 1);
+    assert.ok(Array.isArray(selects[0]), "the query selects its columns");
+    for (const column of ["phone", "messageText", "dedupeKey", "groupMessageId"]) {
+      assert.equal(selects[0].includes(column), false, column);
+    }
+  });
+
   test("reviews of another product do not leak in", async () => {
     const coal = await f.catalog.coal();
     const other = await f.catalog.coal();

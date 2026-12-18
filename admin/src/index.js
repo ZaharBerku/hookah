@@ -53,6 +53,7 @@ const {
   stopOrderReportReconcile,
 } = require("./order-report/reconcile");
 const { registerStorefrontOrderRoutes } = require("./storefront/order-routes");
+const { registerReviewRoutes } = require("./reviews/routes");
 const { ensureCatalogState } = require("./storefront/catalog-state");
 const { ensureStorefrontDelivery } = require("./storefront/delivery");
 const {
@@ -166,6 +167,7 @@ module.exports = {
     await configureCompanionEditor(strapi);
     registerStorefrontCatalogRoutes(strapi);
     registerStorefrontOrderRoutes(strapi);
+    registerReviewRoutes(strapi);
     registerOrderTelegramRoutes(strapi);
     await ensureCatalogState(strapi);
     await ensureStorefrontDelivery(strapi);

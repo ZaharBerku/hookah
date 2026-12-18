@@ -23,4 +23,4 @@ jobs:
         with:
           node-version-file: app/package.json
       - name: Request every page of the sitemap
-        run: node app/scripts/warm-cache.mjs
+        run: node app/scripts/warm-cache.mjs --concurrency 8

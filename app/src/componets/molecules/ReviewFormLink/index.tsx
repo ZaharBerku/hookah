@@ -16,7 +16,7 @@ const ReviewFormLink: FC = () => {
       <a
         href={`#${REVIEW_FORM_ID}`}
         onClick={jumpSmoothly}
-        className="inline-flex min-h-[24px] items-center rounded text-sm text-primary-text underline underline-offset-2 transition-colors hover:text-primary-hover focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary-text"
+        className="inline-flex min-h-[24px] items-center rounded text-sm text-primary-text underline underline-offset-2 transition-colors md:hover:text-black focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary-text"
       >
         {t("formTitle")}
       </a>

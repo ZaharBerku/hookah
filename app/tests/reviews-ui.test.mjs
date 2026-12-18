@@ -1104,7 +1104,7 @@ test("a smooth jump happens only on a plain click without reduced motion and kee
   assert.equal(scrolled.click(), false);
   assert.deepEqual(scrolled.view.queries, ["(prefers-reduced-motion: reduce)"]);
   assert.equal(scrolled.style.scrollBehavior, "smooth");
-  assert.equal(scrolled.view.count(), 1);
+  assert.equal(scrolled.view.count(), 3);
   scrolled.view.emit("scrollend");
   assert.equal(scrolled.style.scrollBehavior, "");
   assert.equal(scrolled.view.count(), 0);
@@ -1117,6 +1117,24 @@ test("a smooth jump happens only on a plain click without reduced motion and kee
   stalled.view.timers[0].callback();
   assert.equal(stalled.style.scrollBehavior, "");
   assert.equal(stalled.view.count(), 0);
+
+  const interrupted = page();
+  interrupted.click();
+  interrupted.view.emit("pointerdown");
+  assert.equal(interrupted.style.scrollBehavior, "");
+  assert.equal(interrupted.view.count(), 0);
+
+  const first = page();
+  const second = page();
+  first.click();
+  second.click();
+  assert.equal(first.style.scrollBehavior, "");
+  assert.equal(first.view.count(), 0);
+  assert.equal(second.style.scrollBehavior, "smooth");
+  first.view.emit("scrollend");
+  assert.equal(second.style.scrollBehavior, "smooth");
+  second.view.emit("scrollend");
+  assert.equal(second.style.scrollBehavior, "");
 
   const reduced = page({ reduced: true });
   assert.equal(reduced.click(), false);

@@ -45,7 +45,7 @@ const MainSlider = createLoader({
   }
 })(resolve(src, "componets/organisms/MainSlider/index.tsx")).default;
 
-test("the hero renders the Ginger Lemonade slide first, then UNLTD and the category slides, with labelled dots", () => {
+test("the hero renders the 2x2 Pixel gift slide first, then Ginger Lemonade, UNLTD and hookahs, with labelled dots", () => {
   const html = renderToStaticMarkup(React.createElement(MainSlider));
   assert.deepEqual(
     [
@@ -54,10 +54,10 @@ test("the hero renders the Ginger Lemonade slide first, then UNLTD and the categ
       )
     ].map((match) => match.slice(1)),
     [
-      ["home_ginger_lemonade", "true", "false"],
+      ["home_pixel_gift", "true", "false"],
+      ["home_ginger_lemonade", "false", "true"],
       ["home_unltd", "false", "true"],
-      ["home_hookah", "false", "true"],
-      ["home_tobacco", "false", "true"]
+      ["home_hookah", "false", "true"]
     ]
   );
   const dots = html.match(/<button\b[^>]*>/g);
@@ -119,11 +119,12 @@ for (const locale of ["uk", "ru"]) {
     );
     const ginger =
       "/tobacco/swipe/2303-beznikotinova-sumish-swipe-ginger-lemonade-imbirnij-limonad-100-gr";
+    const pixel = "/hookah/2x2-hookah/598-kalyan-2x2hookah-pixel-black";
     const hrefs = [
+      pixel,
       ginger,
       "/accessory/chasha/hlyniani/unltd",
-      "/hookah",
-      "/tobacco"
+      "/hookah"
     ];
     assert.deepEqual(
       [...html.matchAll(/<a\b[^>]*\bhref="([^"]+)"/g)].map((match) => match[1]),
@@ -131,11 +132,11 @@ for (const locale of ["uk", "ru"]) {
     );
     assert.deepEqual(
       [...html.matchAll(/\/images\/(slide-\d)/g)].map((match) => match[1]),
-      ["slide-5", "slide-5", "slide-5", "slide-5"],
+      ["slide-6", "slide-6", "slide-6", "slide-6"],
       "the server HTML carries only the first slide's images"
     );
     const hero = appRequire(`./messages/${locale}.json`).Home.Main.Hero;
-    for (const name of [hero.unltd, hero.hookahs, hero.tobacco]) {
+    for (const name of [hero.gingerLemonade, hero.unltd, hero.hookahs]) {
       assert.ok(
         html.includes(
           `<span class="sr-only" role="img" aria-label="${name}"></span>`
@@ -157,16 +158,16 @@ for (const locale of ["uk", "ru"]) {
     }
     assert.deepEqual(events(), []);
     links.get("/hookah").onClick?.({ button: 0, detail: 0 });
-    links.get("/tobacco").onClick?.({ button: 0, metaKey: true });
+    links.get(pixel).onClick?.({ button: 0, metaKey: true });
     links.get(ginger).onAuxClick?.({ button: 1 });
     links
       .get("/accessory/chasha/hlyniani/unltd")
       .onClick?.({ button: 0, detail: 0 });
     const expected = [
-      ["home_hookah", "Hookahs", "hero_3"],
-      ["home_tobacco", "Tobacco", "hero_4"],
-      ["home_ginger_lemonade", "Swipe Ginger Lemonade", "hero_1"],
-      ["home_unltd", "UNLTD bowls", "hero_2"]
+      ["home_hookah", "Hookahs", "hero_4"],
+      ["home_pixel_gift", "2x2 Pixel gift box", "hero_1"],
+      ["home_ginger_lemonade", "Swipe Ginger Lemonade", "hero_2"],
+      ["home_unltd", "UNLTD bowls", "hero_3"]
     ];
     const selections = events();
     assert.equal(selections.length, expected.length);

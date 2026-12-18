@@ -28,6 +28,11 @@ const COUNTERS = { type: "api", name: "product" };
 
 const isEmpty = (value) => value === undefined || value === null || value === "";
 
+const dropReviewFields = (data) => {
+  delete data.ratingAverage;
+  delete data.ratingCount;
+};
+
 const takeLock = async (strapi, trx) => {
   if (strapi.db.dialect.client === "postgres") {
     await strapi.db.connection.raw("select pg_advisory_xact_lock(?)", [LOCK_KEY]).transacting(trx);
@@ -188,6 +193,7 @@ const onCreate = (strapi) => async (context, next) =>
   strapi.db.transaction(async ({ trx }) => {
     const data = context.params.data ?? (context.params.data = {});
     delete data.restockHeldUntil;
+    dropReviewFields(data);
     const locale = context.params.locale ?? (await defaultLocale(strapi));
     await takeLock(strapi, trx);
     await fillSlugFromName(strapi, data, locale);
@@ -261,8 +267,12 @@ const onClone = (strapi) => async (context, next) =>
     }
     await keepStockEqual(strapi, trx, result.documentId, requested, result.entries ?? []);
     await clearRestockHold(strapi, trx, result.documentId);
+    await strapi.db.query(PRODUCT_UID).updateMany({
+      where: { documentId: result.documentId },
+      data: { ratingAverage: null, ratingCount: 0 },
+    });
     for (const entry of result.entries ?? []) {
-      patch(entry, { restockHeldUntil: null });
+      patch(entry, { restockHeldUntil: null, ratingAverage: null, ratingCount: 0 });
     }
     return result;
   });
@@ -275,7 +285,10 @@ const onUpdate = (strapi) => async (context, next) =>
     if (isEmpty(documentId)) {
       return next();
     }
-    if (data) delete data.restockHeldUntil;
+    if (data) {
+      delete data.restockHeldUntil;
+      dropReviewFields(data);
+    }
     const locked = await lockDocumentRows(strapi, trx, documentId);
     const stock = locked.length > 0 ? decideStock(locked, data) : undefined;
     if (data && stock !== undefined) {

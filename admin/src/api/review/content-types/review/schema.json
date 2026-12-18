@@ -52,6 +52,16 @@
         "edit": {
           "editable": false
         }
+      },
+      "hiddenBy": {
+        "edit": {
+          "editable": false
+        }
+      },
+      "hiddenAt": {
+        "edit": {
+          "editable": false
+        }
       }
     }
   },

@@ -36,6 +36,16 @@
           "searchable": false,
           "sortable": false
         }
+      },
+      "ratingAverage": {
+        "edit": {
+          "editable": false
+        }
+      },
+      "ratingCount": {
+        "edit": {
+          "editable": false
+        }
       }
     }
   },

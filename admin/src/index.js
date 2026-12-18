@@ -34,6 +34,7 @@ const { registerPriceRuleRoutes } = require("./supplier-watch/price-rule-routes"
 const { SUPPLIER_WATCH_UIDS } = require("./supplier-watch/content-types");
 const { ORDER_TELEGRAM_UIDS } = require("./order-telegram/content-types");
 const { REVIEW_UID } = require("./reviews/content-types");
+const { reviewDocumentMiddleware } = require("./reviews/document-middleware");
 const { bootSupplierLinks } = require("./supplier-watch/migrate-links");
 const { resolveChangeLikes } = require("./api/product/utils/likes");
 const { fillMissingStockBase } = require("./api/product/utils/stock");
@@ -116,6 +117,7 @@ module.exports = {
     strapi.documents.use(productOwnStockNameMiddleware(strapi));
     strapi.documents.use(supplierPriceRuleMiddleware(strapi));
     strapi.documents.use(priceRuleTargetMiddleware(strapi));
+    strapi.documents.use(reviewDocumentMiddleware(strapi));
     registerProductRouteQuery(strapi);
 
     const extensionService = strapi.plugin("graphql").service("extension");

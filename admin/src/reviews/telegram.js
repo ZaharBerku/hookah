@@ -1,13 +1,11 @@
 "use strict";
 
 const { orderTelegramClient, readOrderTelegramConfig } = require("../order-telegram/settings");
-const { notifyStorefront } = require("../storefront/refresh");
 const { findProductRoute } = require("../storefront/product-routes");
 const { scrub } = require("../supplier-watch/telegram");
 const { REVIEW_UID } = require("./content-types");
-const { recalculateProductRating } = require("./rating");
+const { refreshReviewedProduct } = require("./rating");
 
-const PRODUCT_UID = "api::product.product";
 const NO_TEXT = "(без тексту)";
 const FOOTER = "Приховати: 🙈 у відповідь на це повідомлення. Повернути: 👁";
 const NO_PREVIEW = { is_disabled: true };
@@ -123,28 +121,11 @@ const setReviewHidden = async (strapi, review, hidden, { by, at }) => {
       ? { hidden: true, hiddenBy: by, hiddenAt: at }
       : { hidden: false, hiddenBy: null, hiddenAt: null },
   });
-  if (count === 0) return "same";
-
-  const { productOdId } = review;
-  try {
-    await recalculateProductRating(strapi, productOdId);
-  } catch (error) {
-    strapi.log.error(`Review ${review.id}: the rating recalculation failed: ${error?.message ?? error}`);
-  }
-  try {
-    const rows = await strapi.db.query(PRODUCT_UID).findMany({
-      where: { odId: productOdId },
-      select: ["odId", "compositeId"],
-    });
-    const products = new Map(rows.map(({ odId, compositeId }) => [compositeId, { odId, compositeId }]));
-    notifyStorefront(strapi, {
-      products: [...products.values()],
-      reason: hidden ? "a hidden review" : "a restored review",
-    });
-  } catch (error) {
-    strapi.log.error(`Review ${review.id}: the storefront refresh failed: ${error?.message ?? error}`);
-  }
-  return "changed";
+  await refreshReviewedProduct(strapi, review.productOdId, {
+    reviewId: review.id,
+    reason: hidden ? "a hidden review" : "a restored review",
+  });
+  return count === 0 ? "same" : "changed";
 };
 
 module.exports = {

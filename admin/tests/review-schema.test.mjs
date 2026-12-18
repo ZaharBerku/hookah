@@ -60,8 +60,19 @@ test("a review holds one rated opinion about one product", () => {
   });
 });
 
-test("an admin cannot edit what a buyer wrote", () => {
-  const locked = ["rating", "text", "firstName", "lastName", "phone", "productOdId", "dedupeKey", "order"];
+test("an admin cannot edit what a buyer wrote or who hid it", () => {
+  const locked = [
+    "rating",
+    "text",
+    "firstName",
+    "lastName",
+    "phone",
+    "productOdId",
+    "dedupeKey",
+    "order",
+    "hiddenBy",
+    "hiddenAt",
+  ];
   assert.deepEqual(Object.keys(reviewSchema.config.metadatas).sort(), [...locked].sort());
   for (const name of locked) {
     assert.equal(reviewSchema.config.metadatas[name].edit.editable, false, name);

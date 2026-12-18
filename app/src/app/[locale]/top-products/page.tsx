@@ -16,13 +16,12 @@ import { getBreadcrumbProps } from "@/utils/seo/breadcrumbs";
 export const dynamic = "force-dynamic";
 export const maxDuration = 45;
 
-export default async function TopProducts({
-  params,
-  searchParams
-}: {
-  params: { locale: "uk" | "ru" };
-  searchParams: ListSearchParams;
+export default async function TopProducts(props: {
+  params: Promise<{ locale: "uk" | "ru" }>;
+  searchParams: Promise<ListSearchParams>;
 }) {
+  const searchParams = await props.searchParams;
+  const params = await props.params;
   const t = await getTranslations({
     locale: getLocale(params),
     namespace: "TopProducts"
@@ -58,13 +57,12 @@ export default async function TopProducts({
   );
 }
 
-export async function generateMetadata({
-  params,
-  searchParams
-}: {
-  params: { locale: "uk" | "ru" };
-  searchParams: ListSearchParams;
+export async function generateMetadata(props: {
+  params: Promise<{ locale: "uk" | "ru" }>;
+  searchParams: Promise<ListSearchParams>;
 }) {
+  const searchParams = await props.searchParams;
+  const params = await props.params;
   return {
     ...(await plainListMetadata({
       locale: getLocale(params),

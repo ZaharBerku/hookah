@@ -87,11 +87,10 @@ export const revalidate = false;
 export const maxDuration = 45;
 export const generateStaticParams = () => [];
 
-export default async function AccessoryProduct({
-  params
-}: {
-  params: ProductParams;
+export default async function AccessoryProduct(props: {
+  params: Promise<ProductParams>;
 }) {
+  const params = await props.params;
   const { entry, loading, path } = await getAccessoryProduct(params);
   const locale = getLocale(params);
   const product = entry.attributes;
@@ -141,7 +140,10 @@ export default async function AccessoryProduct({
   );
 }
 
-export async function generateMetadata({ params }: { params: ProductParams }) {
+export async function generateMetadata(props: {
+  params: Promise<ProductParams>;
+}) {
+  const params = await props.params;
   const locale = getLocale(params);
   const { entry, path } = await getAccessoryProduct(params);
   const product = entry.attributes;

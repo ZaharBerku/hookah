@@ -28,7 +28,7 @@ const otherModalOpen = (panel: HTMLElement) =>
   );
 
 export const useSwipeMenu = (
-  panel: RefObject<HTMLElement>,
+  panel: RefObject<HTMLElement | null>,
   open: boolean,
   setOpen: (open: boolean) => void
 ) => {

@@ -5,6 +5,7 @@ import { test } from "node:test";
 
 import { legacyRedirects } from "../redirects.mjs";
 import { appRequire, createLoader, src } from "./support/load-tsx.mjs";
+import { isNotFound } from "./support/next-store.mjs";
 
 const React = appRequire("react");
 const { createTranslator } = appRequire("next-intl");
@@ -235,8 +236,11 @@ test("unsupported locale URLs, including /en/returns, reject rendering and metad
     const page = load(resolve(src, `app/[locale]/${path}/page.tsx`));
     for (const locale of ["en", "de"]) {
       const args = { params: { locale } };
-      const isNotFound = (error) => error.digest === "NEXT_NOT_FOUND";
-      assert.throws(() => page.default(args), isNotFound, `/${locale}/${path}`);
+      await assert.rejects(
+        page.default(args),
+        isNotFound,
+        `/${locale}/${path}`
+      );
       await assert.rejects(page.generateMetadata(args), isNotFound);
     }
   }

@@ -21,7 +21,7 @@ const parseBody = (raw: string) => {
 };
 
 export async function POST(request: Request) {
-  const limit = rateLimiter.check(getClientIp());
+  const limit = rateLimiter.check(await getClientIp());
   if (!limit.allowed) {
     return NextResponse.json(
       { error: "Too many requests" },

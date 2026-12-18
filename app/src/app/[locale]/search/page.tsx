@@ -8,13 +8,12 @@ export const dynamic = "force-dynamic";
 
 export const metadata = { robots: { index: false, follow: true } };
 
-export default async function Search({
-  searchParams,
-  params
-}: {
-  searchParams: { search?: string; seach?: string };
-  params: { locale: "uk" | "ru" };
+export default async function Search(props: {
+  searchParams: Promise<{ search?: string; seach?: string }>;
+  params: Promise<{ locale: "uk" | "ru" }>;
 }) {
+  const params = await props.params;
+  const searchParams = await props.searchParams;
   const t = await getTranslations({
     locale: params.locale,
     namespace: "SearchPage"

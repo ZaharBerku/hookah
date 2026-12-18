@@ -32,13 +32,12 @@ import { Category } from "@/utils/types";
 export const dynamic = "force-dynamic";
 export const maxDuration = 45;
 
-export default async function Accessory({
-  params,
-  searchParams
-}: {
-  params: { locale: "uk" | "ru" };
-  searchParams: ListSearchParams;
+export default async function Accessory(props: {
+  params: Promise<{ locale: "uk" | "ru" }>;
+  searchParams: Promise<ListSearchParams>;
 }) {
+  const searchParams = await props.searchParams;
+  const params = await props.params;
   const t = await getTranslations({
     locale: getLocale(params),
     namespace: "Accessory"
@@ -91,13 +90,12 @@ export default async function Accessory({
   );
 }
 
-export async function generateMetadata({
-  params,
-  searchParams
-}: {
-  params: { locale: "uk" | "ru" };
-  searchParams: ListSearchParams;
+export async function generateMetadata(props: {
+  params: Promise<{ locale: "uk" | "ru" }>;
+  searchParams: Promise<ListSearchParams>;
 }) {
+  const searchParams = await props.searchParams;
+  const params = await props.params;
   const locale = locales.includes(params.locale) ? params.locale : "uk";
   const t = await getTranslations({ locale, namespace: "Accessory.Metadata" });
   const { title, description } = await listPageText(

@@ -35,8 +35,8 @@ import { SITE_NAME } from "@/utils/seo/openGraph";
 import { Category } from "@/utils/types";
 
 export type SubtypePageProps = {
-  params: { locale: "uk" | "ru"; type: string; brand?: string };
-  searchParams: ListSearchParams;
+  params: Promise<{ locale: "uk" | "ru"; type: string; brand?: string }>;
+  searchParams: Promise<ListSearchParams>;
 };
 
 export async function requireSubtype(
@@ -59,8 +59,10 @@ export async function requireSubtype(
 
 export async function subtypeListingPage(
   subtype: string,
-  { params, searchParams }: SubtypePageProps
+  props: SubtypePageProps
 ) {
+  const params = await props.params;
+  const searchParams = await props.searchParams;
   const locale = getLocale(params);
   const { type } = params;
   const { entry, current } = await requireSubtype(locale, type, subtype);
@@ -123,8 +125,10 @@ export async function subtypeListingPage(
 
 export async function subtypeListingMetadata(
   subtype: string,
-  { params, searchParams }: SubtypePageProps
+  props: SubtypePageProps
 ) {
+  const params = await props.params;
+  const searchParams = await props.searchParams;
   const locale = getLocale(params);
   const { type } = params;
   await requireSubtype(locale, type, subtype);

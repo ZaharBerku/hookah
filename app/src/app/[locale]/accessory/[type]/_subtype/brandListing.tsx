@@ -45,8 +45,10 @@ async function requireSubtypeBrand(
 
 export async function subtypeBrandPage(
   subtype: string,
-  { params, searchParams }: SubtypePageProps
+  props: SubtypePageProps
 ) {
+  const params = await props.params;
+  const searchParams = await props.searchParams;
   const locale = getLocale(params);
   const { type } = params;
   const { current, brand, name } = await requireSubtypeBrand(
@@ -98,8 +100,10 @@ export async function subtypeBrandPage(
 
 export async function subtypeBrandMetadata(
   subtype: string,
-  { params, searchParams }: SubtypePageProps
+  props: SubtypePageProps
 ) {
+  const params = await props.params;
+  const searchParams = await props.searchParams;
   const locale = getLocale(params);
   const { type } = params;
   const { entry, brand, brandRow, name } = await requireSubtypeBrand(

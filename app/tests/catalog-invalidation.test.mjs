@@ -9,7 +9,7 @@ import {
   createIncrementalCache,
   withCatalogState
 } from "./support/catalog-state.mjs";
-import { appRequire, createLoader, src } from "./support/load-tsx.mjs";
+import { createLoader, src } from "./support/load-tsx.mjs";
 import { runInRender } from "./support/next-store.mjs";
 
 globalThis.AsyncLocalStorage ??= AsyncLocalStorage;

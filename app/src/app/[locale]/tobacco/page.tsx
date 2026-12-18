@@ -36,13 +36,12 @@ export async function generateStaticParams() {
   return [{ locale: "uk" }, { locale: "ru" }];
 }
 
-export async function generateMetadata({
-  params,
-  searchParams
-}: {
-  params: { locale: "uk" | "ru" };
-  searchParams: ListSearchParams;
+export async function generateMetadata(props: {
+  params: Promise<{ locale: "uk" | "ru" }>;
+  searchParams: Promise<ListSearchParams>;
 }) {
+  const searchParams = await props.searchParams;
+  const params = await props.params;
   const locale = getLocale(params);
   const t = await getTranslations({ locale, namespace: "Tobacco.Metadata" });
   const { title, description } = await listPageText(
@@ -70,13 +69,12 @@ export async function generateMetadata({
   };
 }
 
-export default async function TobaccoPage({
-  params,
-  searchParams
-}: {
-  params: { locale: "uk" | "ru" };
-  searchParams: ListSearchParams;
+export default async function TobaccoPage(props: {
+  params: Promise<{ locale: "uk" | "ru" }>;
+  searchParams: Promise<ListSearchParams>;
 }) {
+  const searchParams = await props.searchParams;
+  const params = await props.params;
   const locale = getLocale(params);
   const tFAQ = await getTranslations({ locale, namespace: "Tobacco.Main" });
   const t = await getTranslations({

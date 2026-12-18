@@ -14,14 +14,15 @@ const rateLimiter = createRateLimiter({ limit: 60, windowMs: 10 * 60 * 1000 });
 
 export async function GET(
   _request: Request,
-  { params }: { params: { locale: string; compositeId: string } }
+  props: { params: Promise<{ locale: string; compositeId: string }> }
 ) {
+  const params = await props.params;
   const { locale, compositeId } = params;
   const sourceOdId = parseOdId(compositeId);
   if (!isSupportedLocale(locale) || sourceOdId === undefined) {
     return NextResponse.json({ items: [] }, { status: 400 });
   }
-  const limit = rateLimiter.check(getClientIp());
+  const limit = rateLimiter.check(await getClientIp());
   if (!limit.allowed) {
     return NextResponse.json(
       { error: "Too many requests" },

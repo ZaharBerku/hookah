@@ -83,13 +83,12 @@ async function brandLinkGroups(
   }
 }
 
-export default async function Coal({
-  params,
-  searchParams
-}: {
-  params: { locale: "uk" | "ru" };
-  searchParams: ListSearchParams;
+export default async function Coal(props: {
+  params: Promise<{ locale: "uk" | "ru" }>;
+  searchParams: Promise<ListSearchParams>;
 }) {
+  const searchParams = await props.searchParams;
+  const params = await props.params;
   const locale = getLocale(params);
   const t = await getTranslations({
     locale,
@@ -177,13 +176,12 @@ export default async function Coal({
   );
 }
 
-export async function generateMetadata({
-  params,
-  searchParams
-}: {
-  params: { locale: "uk" | "ru" };
-  searchParams: ListSearchParams;
+export async function generateMetadata(props: {
+  params: Promise<{ locale: "uk" | "ru" }>;
+  searchParams: Promise<ListSearchParams>;
 }) {
+  const searchParams = await props.searchParams;
+  const params = await props.params;
   const locale = getLocale(params);
   const t = await getTranslations({ locale, namespace: "Coal.Metadata" });
   const { title, description } = await listPageText(

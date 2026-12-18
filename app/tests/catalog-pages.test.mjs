@@ -3,6 +3,7 @@ import { resolve } from "node:path";
 import { test } from "node:test";
 
 import { appRequire, createLoader, src } from "./support/load-tsx.mjs";
+import { isNotFound } from "./support/next-store.mjs";
 
 const BASE = "https://hookahstore.com.ua";
 const withBase = (t) => {
@@ -129,7 +130,7 @@ test("a page past the last one is not found", async () => {
       category: "tobacco",
       searchParams: { page: "4" }
     }),
-    (error) => error.digest === "NEXT_NOT_FOUND"
+    isNotFound
   );
   const empty = productList(() => ({
     products: {

@@ -10,7 +10,7 @@ const INITIAL_IMAGE_COUNT = 4;
 
 interface ProductRowProps {
   data: any[];
-  rowRef: RefObject<HTMLUListElement>;
+  rowRef: RefObject<HTMLUListElement | null>;
   priority?: boolean;
 }
 

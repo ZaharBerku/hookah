@@ -32,8 +32,8 @@ import { SITE_NAME, SITE_OPEN_GRAPH_IMAGES } from "@/utils/seo/openGraph";
 import { Category } from "@/utils/types";
 
 export type LandingPageProps = {
-  params: { locale: "uk" | "ru"; type: string };
-  searchParams: ListSearchParams;
+  params: Promise<{ locale: "uk" | "ru"; type: string }>;
+  searchParams: Promise<ListSearchParams>;
 };
 
 type LandingTexts = {
@@ -61,8 +61,10 @@ export async function requireLanding(
 
 export async function landingListingPage(
   slug: string,
-  { params, searchParams }: LandingPageProps
+  props: LandingPageProps
 ) {
+  const params = await props.params;
+  const searchParams = await props.searchParams;
   const locale = getLocale(params);
   const { type } = params;
   const { landing, entry } = await requireLanding(locale, type, slug);
@@ -118,8 +120,10 @@ export async function landingListingPage(
 
 export async function landingListingMetadata(
   slug: string,
-  { params, searchParams }: LandingPageProps
+  props: LandingPageProps
 ) {
+  const params = await props.params;
+  const searchParams = await props.searchParams;
   const locale = getLocale(params);
   const { type } = params;
   const { landing, entry } = await requireLanding(locale, type, slug);

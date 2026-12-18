@@ -52,8 +52,8 @@ import { productItemListJsonLd } from "@/utils/seo/itemListJsonLd";
 import { SITE_NAME, SITE_OPEN_GRAPH_IMAGES } from "@/utils/seo/openGraph";
 
 export type CatalogLandingPageProps = {
-  params: { locale: "uk" | "ru" };
-  searchParams: ListSearchParams;
+  params: Promise<{ locale: "uk" | "ru" }>;
+  searchParams: Promise<ListSearchParams>;
 };
 
 type LandingTexts = {
@@ -200,8 +200,10 @@ const cityDelivery = (
 export async function catalogLandingPage(
   sectionKey: LandingSectionKey,
   slug: string,
-  { params, searchParams }: CatalogLandingPageProps
+  props: CatalogLandingPageProps
 ) {
+  const params = await props.params;
+  const searchParams = await props.searchParams;
   const locale = getLocale(params);
   const found = await requireLanding(locale, sectionKey, slug);
   const { landing, entry, section, crumbName } = found;
@@ -258,8 +260,10 @@ const selectionRobots = async (
 export async function catalogLandingMetadata(
   sectionKey: LandingSectionKey,
   slug: string,
-  { params, searchParams }: CatalogLandingPageProps
+  props: CatalogLandingPageProps
 ) {
+  const params = await props.params;
+  const searchParams = await props.searchParams;
   const locale = getLocale(params);
   const { landing, entry, section } = await requireLanding(
     locale,

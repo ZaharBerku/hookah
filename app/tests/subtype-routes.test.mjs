@@ -4,6 +4,7 @@ import { resolve } from "node:path";
 import { test } from "node:test";
 
 import { appRequire, createLoader, src } from "./support/load-tsx.mjs";
+import { isNotFound as notFound } from "./support/next-store.mjs";
 
 const { createTranslator } = appRequire("next-intl");
 const messages = Object.fromEntries(
@@ -98,8 +99,6 @@ const loadRoute = (
     )
   );
 };
-
-const notFound = (error) => error.digest === "NEXT_NOT_FOUND";
 
 for (const [category, type] of [
   ["coal", "kokosove"],

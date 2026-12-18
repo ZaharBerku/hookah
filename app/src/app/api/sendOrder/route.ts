@@ -73,6 +73,7 @@ export async function POST(request: NextRequest) {
   const strapiDeadline = startedAt + STRAPI_BUDGET_MS;
   // A replay of an order accepted by an earlier request moved no stock, so it refreshes nothing.
   let createAttempted = false;
+  const clientIp = await getClientIp();
   const {
     status,
     body: result,
@@ -96,8 +97,8 @@ export async function POST(request: NextRequest) {
       claimOrderNotification(orderId, STRAPI_NOTIFICATION_TIMEOUT_MS),
     markNotified: (orderId, posts) =>
       markOrderNotified(orderId, posts, STRAPI_NOTIFICATION_TIMEOUT_MS),
-    rateLimit: () => orderRateLimiter.check(getClientIp()),
-    attemptLimit: () => orderAttemptLimiter.check(getClientIp()),
+    rateLimit: () => orderRateLimiter.check(clientIp),
+    attemptLimit: () => orderAttemptLimiter.check(clientIp),
     canSweep: () => Date.now() - startedAt < SWEEP_START_LIMIT_MS,
     onOrderAccepted: (products, orderId) => {
       if (createAttempted) publishAfterOrder(products, orderId);

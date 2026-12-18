@@ -9,7 +9,7 @@ const focusableIn = (container: HTMLElement) =>
   );
 
 export const useDialogFocus = (
-  ref: RefObject<HTMLElement>,
+  ref: RefObject<HTMLElement | null>,
   open: boolean,
   onClose?: () => void
 ) => {

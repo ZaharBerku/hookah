@@ -7,8 +7,9 @@ export const maxDuration = 30;
 
 export async function GET(
   request: Request,
-  { params }: { params: { locale: string; compositeId: string } }
+  props: { params: Promise<{ locale: string; compositeId: string }> }
 ) {
+  const params = await props.params;
   const { locale, compositeId } = params;
   if (locale !== "uk" && locale !== "ru") {
     return NextResponse.json({ path: null }, { status: 404 });

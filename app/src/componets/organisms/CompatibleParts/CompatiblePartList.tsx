@@ -69,7 +69,7 @@ export function CompatiblePartList({
 }) {
   const list = useRef<HTMLUListElement>(null);
   const seen = useRef(false);
-  const focusScroll = useRef<AbortController>();
+  const focusScroll = useRef<AbortController | undefined>(undefined);
 
   useEffect(() => () => focusScroll.current?.abort(), []);
 

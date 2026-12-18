@@ -22,7 +22,7 @@ const startsOnControl = (target: EventTarget | null) =>
   target instanceof Element && Boolean(target.closest(INTERACTIVE));
 
 export const useSheetDrag = (
-  ref: RefObject<HTMLElement>,
+  ref: RefObject<HTMLElement | null>,
   open: boolean,
   enabled: boolean,
   onClose?: () => void

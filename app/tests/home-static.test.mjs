@@ -5,6 +5,7 @@ import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 
 import { appRequire, createLoader, src } from "./support/load-tsx.mjs";
+import { isNotFound } from "./support/next-store.mjs";
 
 const appRoot = fileURLToPath(new URL("..", import.meta.url));
 
@@ -93,6 +94,20 @@ test("product, info and blog pages are generated on first request and kept until
     assert.equal(page.revalidate, false, file);
     assert.equal(page.dynamicParams, undefined, file);
     assert.deepEqual(await page.generateStaticParams(), [], file);
+  }
+});
+
+test("no layout gives static params, so a page's empty list prerenders nothing at build", () => {
+  const layouts = walk(join(src, "app"))
+    .filter((path) => /\/layout\.tsx?$/.test(path))
+    .map(rel);
+  assert.ok(layouts.includes("app/[locale]/layout.tsx"));
+  for (const layout of layouts) {
+    assert.doesNotMatch(
+      readFileSync(join(src, layout), "utf8"),
+      /generateStaticParams/,
+      layout
+    );
   }
 });
 
@@ -476,7 +491,5 @@ test("home renders each localized heading and returns 404 for other locales", as
       [heading]
     );
   }
-  await assert.rejects(page.default({ params: { locale: "zz" } }), {
-    digest: "NEXT_NOT_FOUND"
-  });
+  await assert.rejects(page.default({ params: { locale: "zz" } }), isNotFound);
 });

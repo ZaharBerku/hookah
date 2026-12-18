@@ -43,13 +43,12 @@ const brandDisplayName = async (
   return t("name");
 };
 
-export default async function Brand({
-  params,
-  searchParams
-}: {
-  params: { locale: "uk" | "ru"; brand: string; type: string };
-  searchParams: ListSearchParams;
+export default async function Brand(props: {
+  params: Promise<{ locale: "uk" | "ru"; brand: string; type: string }>;
+  searchParams: Promise<ListSearchParams>;
 }) {
+  const searchParams = await props.searchParams;
+  const params = await props.params;
   const locale = getLocale(params);
   await requireListingType(locale, "Accessory", params.type);
   const [{ loading, data }, initialList] = await Promise.all([
@@ -121,13 +120,12 @@ export default async function Brand({
   );
 }
 
-export async function generateMetadata({
-  params,
-  searchParams
-}: {
-  params: { locale: "uk" | "ru"; brand: string; type: string };
-  searchParams: ListSearchParams;
+export async function generateMetadata(props: {
+  params: Promise<{ locale: "uk" | "ru"; brand: string; type: string }>;
+  searchParams: Promise<ListSearchParams>;
 }) {
+  const searchParams = await props.searchParams;
+  const params = await props.params;
   const locale = getLocale(params);
   await requireListingType(locale, "Accessory", params.type);
   const { data } = await cachedQuery({

@@ -1,5 +1,3 @@
-"use server";
-
 import { Header } from "@/componets/atoms/Header";
 import { Wrapper } from "@/componets/atoms/Wrapper";
 import { Banner } from "@/componets/molecules/Banner";

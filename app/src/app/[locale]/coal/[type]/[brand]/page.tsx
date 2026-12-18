@@ -33,13 +33,12 @@ import { Category } from "@/utils/types";
 export const dynamic = "force-dynamic";
 export const maxDuration = 45;
 
-export default async function Brand({
-  params,
-  searchParams
-}: {
-  params: { locale: "uk" | "ru"; brand: string; type: string };
-  searchParams: ListSearchParams;
+export default async function Brand(props: {
+  params: Promise<{ locale: "uk" | "ru"; brand: string; type: string }>;
+  searchParams: Promise<ListSearchParams>;
 }) {
+  const searchParams = await props.searchParams;
+  const params = await props.params;
   const locale = getLocale(params);
   await requireListingType(locale, "Coal", params.type);
 
@@ -127,13 +126,12 @@ export default async function Brand({
   );
 }
 
-export async function generateMetadata({
-  params,
-  searchParams
-}: {
-  params: { locale: "uk" | "ru"; brand: string; type: string };
-  searchParams: ListSearchParams;
+export async function generateMetadata(props: {
+  params: Promise<{ locale: "uk" | "ru"; brand: string; type: string }>;
+  searchParams: Promise<ListSearchParams>;
 }) {
+  const searchParams = await props.searchParams;
+  const params = await props.params;
   const locale = getLocale(params);
   await requireListingType(locale, "Coal", params.type);
   const { data } = await cachedQuery({

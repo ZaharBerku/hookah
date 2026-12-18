@@ -68,7 +68,11 @@ const setUp = () => {
   const calls = [];
   const answers = {
     GetFilterQuery: () => filterAnswer(),
-    GetProductsQuery: () => listAnswer([])
+    GetProductsQuery: () => listAnswer([]),
+    GetProductsRange: () => ({
+      ...listAnswer([]),
+      counted: listAnswer([]).products
+    })
   };
   globalThis.fetch = withCatalogState(catalog, async (url, init) => {
     const body = JSON.parse(init.body);
@@ -153,6 +157,10 @@ test("a catalog refresh replaces the landing list and filter record answers", as
     answers.GetFilterQuery = () =>
       filterAnswer(version % 2 ? [{ generalName: "price" }] : undefined);
     answers.GetProductsQuery = () => listAnswer([bong(`${version}-bong`)]);
+    answers.GetProductsRange = ({ limit }) => {
+      const rows = limit === 1 ? [bong(`${version}-bong`)] : [];
+      return { ...listAnswer(rows), counted: listAnswer(rows).products };
+    };
   };
   const read = async () => {
     const [missing, list] = await render(() =>
@@ -187,7 +195,9 @@ test("a catalog refresh replaces the landing list and filter record answers", as
     await read();
     await settle();
     assert.deepEqual(await read(), expected(version), label);
-    assert.equal(calls.length, total + 2, label);
+    // Filter record, cheapest-bong lead and the rest of the page reload; the rest
+    // is read once more because the new lead changes its filter.
+    assert.equal(calls.length, total + 4, label);
   }
 });
 

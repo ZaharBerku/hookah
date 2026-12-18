@@ -28,7 +28,11 @@ import {
   buildListFilters,
   listKey
 } from "@/utils/catalog/filters";
-import { fetchProductPage, listSplit } from "@/utils/catalog/productPage";
+import {
+  fetchProductPage,
+  leadsCheapest,
+  listSplit
+} from "@/utils/catalog/productPage";
 import { SORT_PARAM, currentSort, parseSort } from "@/utils/catalog/sort";
 import { SWIPE_WEIGHTS } from "@/utils/catalog/tobaccoWeight";
 import { getLocale } from "@/utils/helpers";
@@ -125,6 +129,7 @@ const BrandPage: FC<BrandPageProps> = ({
     const next = await fetchProductPage({
       run: runQuery,
       split: listSplit(category, sort),
+      leadCheapest: leadsCheapest(category, sort),
       sort,
       locale: currentLocale,
       filters: buildListFilters({
@@ -156,6 +161,7 @@ const BrandPage: FC<BrandPageProps> = ({
         const next = await fetchProductPage({
           run: runQuery,
           split: listSplit(category, sort),
+          leadCheapest: leadsCheapest(category, sort),
           sort,
           locale: currentLocale,
           filters: buildListFilters({

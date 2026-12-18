@@ -14,7 +14,7 @@ import {
   buildListFilters,
   sameFilters
 } from "./filters";
-import { DEFAULT_SORT, type SortOption, sortOrder } from "./sort";
+import { DEFAULT_SORT, type SortOption, sortFields, sortOrder } from "./sort";
 
 export const PAGE_SIZE = 24;
 
@@ -46,6 +46,16 @@ export const listSplit = (
   if (category === Category.HOOKAH) return SHAFTS_OR_SOLD_OUT;
   return sort === DEFAULT_SORT ? undefined : SOLD_OUT;
 };
+
+const CHEAPEST_LEAD_CATEGORIES: readonly string[] = [Category.BONG];
+
+export const leadsCheapest = (
+  category?: string | null,
+  sort: SortOption = DEFAULT_SORT
+) =>
+  sort === DEFAULT_SORT &&
+  !!category &&
+  CHEAPEST_LEAD_CATEGORIES.includes(category);
 
 export const splitFilters = (filters: ListFilters, split: ListSplit) => ({
   head: { and: [filters, { not: split }] },
@@ -204,9 +214,50 @@ interface ProductPageInput {
   split?: ListSplit;
   sort?: SortOption;
   mixBrands?: boolean;
+  leadCheapest?: boolean;
 }
 
 export type ProductPage = Omit<InitialProductList, "key">;
+
+const IN_STOCK: ListFilters = { numberOf: { gt: 0 } };
+
+// The cheapest in-stock product opens page 1 and every later page starts one position earlier.
+const fetchCheapestLed = async (
+  run: RunQuery,
+  locale: string,
+  filters: ListFilters,
+  page: number
+): Promise<ProductPage | null> => {
+  const { products: cheapest, counted } = await run(GET_PRODUCTS_RANGE_QUERY, {
+    locale,
+    filters: { and: [filters, IN_STOCK] },
+    countFilters: filters,
+    start: 0,
+    limit: 1,
+    sort: sortFields("cheap")
+  });
+  const lead = cheapest.data[0];
+  const leadId = lead?.attributes?.compositeId;
+  if (!leadId) return null;
+  const total = counted.meta.pagination.total;
+  const rest = { and: [filters, { not: { compositeId: { eq: leadId } } }] };
+  const { products } = await run(GET_PRODUCTS_RANGE_QUERY, {
+    locale,
+    filters: rest,
+    countFilters: rest,
+    start: page === 1 ? 0 : (page - 1) * PAGE_SIZE - 1,
+    limit: page === 1 ? PAGE_SIZE - 1 : PAGE_SIZE
+  });
+  return {
+    products: page === 1 ? [lead, ...products.data] : products.data,
+    pagination: {
+      page,
+      pageSize: PAGE_SIZE,
+      pageCount: Math.ceil(total / PAGE_SIZE),
+      total
+    }
+  };
+};
 
 export const fetchProductPage = async ({
   run,
@@ -216,10 +267,15 @@ export const fetchProductPage = async ({
   query = GET_PRODUCTS_QUERY,
   split,
   sort = DEFAULT_SORT,
-  mixBrands = false
+  mixBrands = false,
+  leadCheapest = false
 }: ProductPageInput): Promise<ProductPage> => {
   const order = sortOrder(sort);
   const sortVariables = order ? { sort: order } : {};
+  if (!split && leadCheapest && !order && query === GET_PRODUCTS_QUERY) {
+    const led = await fetchCheapestLed(run, locale, filters, page);
+    if (led) return led;
+  }
   if (!split) {
     const { products } = await run(query, {
       locale,

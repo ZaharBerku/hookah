@@ -53,6 +53,10 @@ const strapi =
     ).name.value;
     const answers = {
       GetProductsQuery: () => ({ products: connection(total) }),
+      GetProductsRange: () => ({
+        products: connection(0),
+        counted: connection(total)
+      }),
       GetTypes: () => ({
         types: {
           data: logo
@@ -136,7 +140,7 @@ const find = (tree, type) =>
 
 const listFilters = (calls) =>
   calls.flatMap(({ variables }) =>
-    variables.filters ? [variables.filters] : []
+    variables.filters ? [variables.filters.and?.[0] ?? variables.filters] : []
   );
 
 const NOINDEX = { index: false, follow: true };

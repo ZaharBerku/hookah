@@ -463,9 +463,11 @@ test("every list request of a landing page keeps the landing filter", async (t) 
   assert.deepEqual(wrapper.props.scope.landing, GLASS);
   await wrapper.props.children.props.fetchPaginationProduct();
   await wrapper.props.fetchFilterProduct({});
-  assert.equal(page.calls.length, 2);
+  // Each fetch looks for the cheapest in-stock bong before it reads the page.
+  assert.equal(page.calls.length, 4);
   for (const call of page.calls) {
-    assert.deepEqual(call.filters.currentProduct.bong.material, {
+    const filters = call.filters.and?.[0] ?? call.filters;
+    assert.deepEqual(filters.currentProduct.bong.material, {
       eq: "glass"
     });
   }

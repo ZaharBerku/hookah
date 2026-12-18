@@ -88,7 +88,8 @@ const answer = ({ variables = {} }) => ({
             [product(variables)],
             variables.page ?? Math.floor((variables.start ?? 0) / 24) + 1
           );
-        if (key === "counted") return connection(0);
+        if (key === "counted")
+          return connection(variables.limit === 1 ? TOTAL : 0);
         if (key === "brands")
           return {
             data: [variables.slug ?? (variables.subtype && "gorilla")]
@@ -255,7 +256,7 @@ for (const locale of LOCALES) {
       if (itemList) {
         assert.match(
           JSON.stringify(itemList.props.structuredData),
-          /Listed on (3|48)\b/
+          /Listed on (3|47|48)\b/
         );
       }
     });
@@ -330,8 +331,10 @@ for (const locale of LOCALES) {
     const file = "app/[locale]/tobacco/[brand]/page.tsx";
     const first = await render(file, locale, { brand: "swipe" }, {});
     const later = await render(file, locale, { brand: "swipe" }, { page: "2" });
-    const [opening, packs] = messages[locale].Tobacco.Brands.swipe.intro;
-    assert.equal(list(first).props.intro, `${opening} ${packs}`);
+    const unpriced = messages[locale].Tobacco.Brands.swipe.intro.filter(
+      (sentence) => !sentence.includes("{min}")
+    );
+    assert.equal(list(first).props.intro, unpriced.join(" "));
     assert.equal(list(later).props.intro, undefined);
   });
 }

@@ -73,6 +73,9 @@ const load = createLoader({
   "@/componets/molecules/Breadcrumb": { Breadcrumb: () => null },
   "@/componets/atoms/Icon": { Icon: () => null },
   "@/componets/organisms/ProductList": { ProductList: () => null },
+  "@/lib/articleBrandHomes": {
+    articleBrandHomes: async (_locale, links) => links
+  },
   micromark: { micromark }
 });
 const { ArticlePage } = load(resolve(src, "componets/pages/ArticlePage.tsx"));

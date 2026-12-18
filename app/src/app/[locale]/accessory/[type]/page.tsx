@@ -7,13 +7,17 @@ import { GET_BRANDS_BY_TYPE_SLUG_QUERY } from "@/query/brand";
 import { GET_TYPES_BY_SLUG_QUERY } from "@/query/type";
 import { getTranslations } from "next-intl/server";
 
-import { categoryMetadataText } from "@/lib/categoryPrice";
+import {
+  categoryMetadataText,
+  getCategoryPriceRange
+} from "@/lib/categoryPrice";
 import {
   isLaterListPage,
   listPageHeading,
   listPageText
 } from "@/lib/listPageText";
 import { listingFilterPage } from "@/lib/listingFilter";
+import { listingIntro } from "@/lib/listingIntro";
 import { getListingRobots } from "@/lib/listingRobots";
 import {
   type ListSearchParams,
@@ -81,6 +85,11 @@ export default async function CoalType(props: {
     listingTypeSections(entry, Category.ACCESSORY, params.type)
   ]);
   const laterPage = isLaterListPage(searchParams);
+  const intro = laterPage
+    ? undefined
+    : await listingIntro(entry.intro, () =>
+        getCategoryPriceRange(Category.ACCESSORY, undefined, params.type)
+      );
   const list = brands
     ? brands.data.brands.data
     : subtypes.map(({ slug, name, logo }) => ({
@@ -110,6 +119,7 @@ export default async function CoalType(props: {
         initialList={initialList}
         loading={brands?.loading ?? false}
         label={await listPageHeading(locale, searchParams, t("title"))}
+        intro={intro}
         list={list}
         category={Category.ACCESSORY}
         type={params.type}

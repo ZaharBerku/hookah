@@ -112,12 +112,12 @@ for (const [route, params] of [
         third.title,
         new RegExp(` ${SUFFIX[locale]}${branded ? " \\| Hookah Store" : ""}$`)
       );
+      const head = (
+        branded ? first.title.replace(" | Hookah Store", "") : first.title
+      ).replace(/ [—–] \p{Ll}+$/u, "");
       const fullTitle = branded
-        ? first.title.replace(
-            " | Hookah Store",
-            ` ${SUFFIX[locale]} | Hookah Store`
-          )
-        : `${first.title} ${SUFFIX[locale]}`;
+        ? `${head} ${SUFFIX[locale]} | Hookah Store`
+        : `${head} ${SUFFIX[locale]}`;
       if (fullTitle.length <= 65) {
         assert.equal(third.title, fullTitle);
       } else {

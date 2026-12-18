@@ -15,13 +15,17 @@ import { ProductsPage } from "@/componets/pages/ProductsPage";
 import { GET_BRANDS_BY_TYPE_SLUG_QUERY } from "@/query/brand";
 import { getTranslations } from "next-intl/server";
 
-import { categoryMetadataText } from "@/lib/categoryPrice";
+import {
+  categoryMetadataText,
+  getCategoryPriceRange
+} from "@/lib/categoryPrice";
 import { getPopulatedCategoryTypes } from "@/lib/categoryTypes";
 import {
   isLaterListPage,
   listPageHeading,
   listPageText
 } from "@/lib/listPageText";
+import { listingIntro } from "@/lib/listingIntro";
 import {
   type ListSearchParams,
   canonicalListPage,
@@ -115,6 +119,11 @@ export default async function Coal(props: {
         })
   ]);
   const priceRows = priceTableRows(locale, popularList?.products);
+  const intro = laterPage
+    ? undefined
+    : await listingIntro(tFAQ.raw("intro"), () =>
+        getCategoryPriceRange(Category.COAL)
+      );
 
   const brandGroups = await brandLinkGroups(locale, data?.types?.data ?? []);
 
@@ -145,6 +154,7 @@ export default async function Coal(props: {
         initialList={initialList}
         loading={loading}
         label={await listPageHeading(locale, searchParams, t("title"))}
+        intro={intro}
         list={data.types.data}
         category={Category.COAL}
       />

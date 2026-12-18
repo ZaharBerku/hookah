@@ -17,6 +17,7 @@ import {
   listPageHeading,
   listPageText
 } from "@/lib/listPageText";
+import { listingIntro } from "@/lib/listingIntro";
 import { getListingRobots } from "@/lib/listingRobots";
 import {
   type ListSearchParams,
@@ -24,7 +25,6 @@ import {
   getInitialProductList
 } from "@/lib/productList";
 import { cachedQuery } from "@/lib/server";
-import { fillSectionPrices, hasPriceSlots } from "@/utils/catalog/textPrices";
 import { faqPlainText } from "@/utils/faqText";
 import { getLocale } from "@/utils/helpers";
 import { replaceS3WithCDN } from "@/utils/helpers/replaceS3WithCDN";
@@ -36,18 +36,6 @@ import { Category } from "@/utils/types";
 
 export const dynamic = "force-dynamic";
 export const maxDuration = 45;
-
-const brandIntro = async (intro: string[] | undefined, brandSlug: string) => {
-  if (!intro?.length) return undefined;
-  const sections = [{ paragraphs: intro }];
-  const range = hasPriceSlots(sections)
-    ? await getCategoryPriceRange(Category.TOBACCO, brandSlug)
-    : null;
-  const text = fillSectionPrices(sections, range)
-    .flatMap(({ paragraphs }) => paragraphs)
-    .join(" ");
-  return text || undefined;
-};
 
 export default async function Brand(props: {
   params: Promise<{ locale: "uk" | "ru"; brand: string }>;
@@ -85,7 +73,11 @@ export default async function Brand(props: {
       category: Category.TOBACCO,
       brandSlug: params.brand
     }),
-    laterPage ? undefined : brandIntro(brandTexts.intro, params.brand)
+    laterPage
+      ? undefined
+      : listingIntro(brandTexts.intro, () =>
+          getCategoryPriceRange(Category.TOBACCO, params.brand)
+        )
   ]);
   const sections = [
     ...(brandTexts.sections ?? []),

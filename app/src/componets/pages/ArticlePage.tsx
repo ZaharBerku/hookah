@@ -5,6 +5,7 @@ import { Breadcrumb } from "@/componets/molecules/Breadcrumb";
 import { ProductList } from "@/componets/organisms/ProductList";
 import { getTranslations } from "next-intl/server";
 
+import { articleBrandHomes } from "@/lib/articleBrandHomes";
 import { cmsImageSources } from "@/utils/helpers/cmsImage";
 import { formatArticleDate } from "@/utils/helpers/formatArticleDate";
 import { IMAGE_SIZES } from "@/utils/imageSizes";
@@ -35,10 +36,13 @@ export async function ArticlePage({
   const t = await getTranslations({ locale, namespace: "Blog" });
   const cover = article.cover?.data?.attributes;
   const coverSources = cover ? cmsImageSources(cover) : null;
-  const brands = articleBrandLinks(
+  const brands = await articleBrandHomes(
     locale,
-    article.category,
-    article.brands.data.map(({ attributes }) => attributes)
+    articleBrandLinks(
+      locale,
+      article.category,
+      article.brands.data.map(({ attributes }) => attributes)
+    )
   );
   const products = article.products.data;
   const seeAlso = articleSeeAlso(article.slug, article.category);

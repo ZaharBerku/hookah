@@ -109,7 +109,9 @@ const loadHookahBrandPage = (
       getCategoryMinPrice: async (...args) => {
         priceReads.push(args);
         return price;
-      }
+      },
+      getCategoryPriceRange: async () =>
+        price === null ? null : { min: price, max: null }
     },
     ...overrides
   });
@@ -135,6 +137,8 @@ const loadAccessoryBrandPage = (name, slug) =>
     },
     "@/lib/listingRobots": { getListingRobots: async () => undefined },
     "@/lib/brandSubtypeHome": { brandSubtypeHome: async () => undefined },
+    "@/lib/categoryPrice": { getCategoryPriceRange: async () => null },
+    "@/lib/listingIntro": { listingIntro: async () => undefined },
     "@/lib/productList": {
       canonicalListPage: () => undefined,
       getInitialProductList: async () => ({ products: [] })
@@ -208,6 +212,22 @@ const HOOKAH_BRAND = {
 };
 
 const kindOf = (locale, slug) => messages[locale].Hookah.Brands[slug]?.kind;
+const aliasOf = (locale, slug) => messages[locale].Hookah.Brands[slug]?.alias;
+
+const NAMED_BRAND = {
+  uk: { buy: "купити", from: "від", kind: "Кальяни" },
+  ru: { buy: "купить", from: "от", kind: "Кальяны" }
+};
+const namedTitle = (locale, slug, brand, price) => {
+  const { buy, from, kind } = NAMED_BRAND[locale];
+  const head = `${brand} (${aliasOf(locale, slug)}): ${(
+    kindOf(locale, slug) ?? kind
+  ).toLocaleLowerCase(locale)} — ${buy}`;
+  const priced = `${head} ${from} ${price} грн | Hookah Store`;
+  return price !== undefined && priced.length <= 65
+    ? priced
+    : `${head} | Hookah Store`;
+};
 
 test("a hookah brand without written texts or an in-stock price gets the plain template title and no FAQ", async () => {
   const priceReads = [];
@@ -226,8 +246,8 @@ test("a hookah brand without written texts or an in-stock price gets the plain t
     );
   }
   assert.deepEqual(priceReads, [
-    ["hookah", "new-brand"],
-    ["hookah", "new-brand"]
+    ["hookah", "new-brand", undefined, { withShafts: false }],
+    ["hookah", "new-brand", undefined, { withShafts: false }]
   ]);
 });
 
@@ -244,14 +264,77 @@ test("a hookah brand title quotes the lowest in-stock price in whole hryvnias", 
         searchParams: {}
       });
       const kind = kindOf(locale, slug);
+      const alias = aliasOf(locale, slug);
       assert.equal(
         metadata.title,
-        HOOKAH_BRAND[locale].priced(name, quoted, kind)
+        alias
+          ? namedTitle(locale, slug, name, quoted)
+          : HOOKAH_BRAND[locale].priced(name, quoted, kind)
       );
       assert.equal(metadata.description, hookahDescription(locale, slug, name));
       const tree = await page.default({ params, searchParams: {} });
-      assert.equal(labelOf(tree), HOOKAH_BRAND[locale].heading(name, kind));
+      assert.equal(
+        labelOf(tree),
+        HOOKAH_BRAND[locale].heading(alias ? `${name} (${alias})` : name, kind)
+      );
     }
+  }
+});
+
+const introOf = (node) => {
+  if (node === null || typeof node !== "object") return undefined;
+  if (node.type === BrandPage) return node.props.intro;
+  for (const child of [node.props?.children].flat()) {
+    const intro = introOf(child);
+    if (intro !== undefined) return intro;
+  }
+  return undefined;
+};
+
+test("a hookah brand that sells shafts counts them in its price and shows its intro on page 1 only", async () => {
+  const priceReads = [];
+  const page = loadHookahBrandPage("Karma", "karma", {
+    price: 6040,
+    priceReads,
+    overrides: {
+      "@/lib/listPageText": {
+        isLaterListPage: (searchParams) => Number(searchParams?.page) > 1,
+        listPageHeading: async (_l, _s, heading) => heading,
+        listPageText: async (_l, _s, texts) => texts
+      }
+    }
+  });
+  for (const locale of ["uk", "ru"]) {
+    const params = { locale, brand: "karma" };
+    const metadata = await page.generateMetadata({ params, searchParams: {} });
+    assert.ok(metadata.title.startsWith("Karma ("), metadata.title);
+    const first = await page.default({ params, searchParams: {} });
+    assert.match(introOf(first), / 6040 грн\.$/);
+    assert.doesNotMatch(introOf(first), /\{min\}/);
+    const second = await page.default({ params, searchParams: { page: "2" } });
+    assert.equal(introOf(second), undefined);
+  }
+  assert.ok(priceReads.length > 0);
+  for (const read of priceReads) {
+    assert.deepEqual(read, [
+      "hookah",
+      "karma",
+      undefined,
+      { withShafts: true }
+    ]);
+  }
+});
+
+test("a hookah brand intro drops its price sentence when no price can be read", async () => {
+  const page = loadHookahBrandPage("YAHYA", "yahya");
+  for (const locale of ["uk", "ru"]) {
+    const intro = introOf(
+      await page.default({
+        params: { locale, brand: "yahya" },
+        searchParams: {}
+      })
+    );
+    assert.equal(intro, messages[locale].Hookah.Brands.yahya.intro[0]);
   }
 });
 
@@ -306,8 +389,8 @@ test("page 2 of a hookah brand keeps the template title with the page suffix", a
       params: { locale, brand: "karma" },
       searchParams: { page: "2" }
     };
-    const kind = kindOf(locale, "karma");
-    const paged = `${kind} Karma ${suffix} | Hookah Store`;
+    const kind = kindOf(locale, "karma").toLocaleLowerCase(locale);
+    const paged = `Karma (${aliasOf(locale, "karma")}): ${kind} ${suffix} | Hookah Store`;
     assert.equal((await priced.generateMetadata(request)).title, paged);
     assert.equal((await unpriced.generateMetadata(request)).title, paged);
   }
@@ -782,5 +865,53 @@ test("coal brand titles take the same form in both languages", () => {
       `${ukTitle} / ${ruTitle}`
     );
     assert.equal(ukTitle.includes(" — купити"), ruTitle.includes(" — купить"));
+  }
+});
+
+test("a named hookah brand title keeps its alias and drops a price that would push it past 65 characters", async () => {
+  const cases = [
+    [
+      "YAHYA",
+      "yahya",
+      2900,
+      "uk",
+      "YAHYA (Яха): кальяни — купити від 2900 грн | Hookah Store"
+    ],
+    [
+      "YAHYA",
+      "yahya",
+      2900,
+      "ru",
+      "YAHYA (Яха): кальяны — купить от 2900 грн | Hookah Store"
+    ],
+    [
+      "Karma",
+      "karma",
+      6040,
+      "uk",
+      "Karma (Карма): шахти та кальяни — купити | Hookah Store"
+    ],
+    [
+      "Karma",
+      "karma",
+      6040,
+      "ru",
+      "Karma (Карма): шахты и кальяны — купить | Hookah Store"
+    ],
+    [
+      "Totem",
+      "totem",
+      4750,
+      "uk",
+      "Totem (Тотем): шахти та кальяни — купити | Hookah Store"
+    ]
+  ];
+  for (const [name, slug, price, locale, expected] of cases) {
+    const page = loadHookahBrandPage(name, slug, { price });
+    const metadata = await page.generateMetadata({
+      params: { locale, brand: slug },
+      searchParams: {}
+    });
+    assert.equal(metadata.title, expected);
   }
 });

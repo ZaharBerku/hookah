@@ -32,18 +32,22 @@ const pricesOf = (
     .map((product) => effectivePrice(product, category))
     .filter((price): price is number => price !== undefined);
 
+type PriceScope = { subtype?: string; withShafts?: boolean };
+
 // Awaited without a deadline: on Vercel a request abandoned by a timeout race
 // may never finish writing the data cache, so the price would never appear.
 export const getCategoryPriceRange = async (
   category: string,
   brandSlug?: string,
-  type?: string
+  type?: string,
+  { subtype, withShafts = false }: PriceScope = {}
 ): Promise<PriceRange | null> => {
-  const split = listSplit(category);
+  const split = withShafts ? undefined : listSplit(category);
   const filters = {
     category: { name: { eq: category } },
     ...(brandSlug ? { brand: { slug: { eq: brandSlug } } } : {}),
     ...(type ? { type: { slugType: { eq: type } } } : {}),
+    ...(subtype ? { subtype: { slug: { eq: subtype } } } : {}),
     numberOf: { gt: 0 },
     price: { gt: 0 },
     ...(split ? { not: split } : {})
@@ -86,9 +90,10 @@ export const getCategoryPriceRange = async (
 export const getCategoryMinPrice = async (
   category: string,
   brandSlug?: string,
-  type?: string
+  type?: string,
+  scope?: PriceScope
 ): Promise<number | null> =>
-  (await getCategoryPriceRange(category, brandSlug, type))?.min ?? null;
+  (await getCategoryPriceRange(category, brandSlug, type, scope))?.min ?? null;
 
 export const categoryMetadataText = async (
   category: string,

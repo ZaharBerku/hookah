@@ -9,11 +9,13 @@ import { notFound } from "next/navigation";
 
 import { brandSubtypeHome } from "@/lib/brandSubtypeHome";
 import { getBrandTexts } from "@/lib/brandTexts";
+import { getCategoryPriceRange } from "@/lib/categoryPrice";
 import {
   isLaterListPage,
   listPageHeading,
   listPageText
 } from "@/lib/listPageText";
+import { listingIntro } from "@/lib/listingIntro";
 import { getListingRobots } from "@/lib/listingRobots";
 import {
   type ListSearchParams,
@@ -81,6 +83,12 @@ export default async function Brand(props: {
     brandName
   );
 
+  const intro = isLaterListPage(searchParams)
+    ? undefined
+    : await listingIntro(brandTexts.intro, () =>
+        getCategoryPriceRange(Category.ACCESSORY, params.brand, params.type)
+      );
+
   return (
     <>
       <Breadcrumb
@@ -99,6 +107,7 @@ export default async function Brand(props: {
           searchParams,
           brandTexts.heading ?? brandName
         )}
+        intro={intro}
         slugBrand={params.brand}
         category={Category.ACCESSORY}
         type={params.type}

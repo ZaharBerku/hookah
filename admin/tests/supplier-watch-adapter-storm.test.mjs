@@ -419,6 +419,93 @@ describe("stormhookah broken pages", () => {
   });
 });
 
+describe("stormhookah dealer prices", () => {
+  const DEALER_URL = `${LISTING_URL}?limit=1000`;
+  const LOGIN_URL = `${SITE}/index.php?route=account/login`;
+  const ACCOUNT_URL = `${SITE}/index.php?route=account/account`;
+  const ENV = { STORM_DEALER_EMAIL: "dealer@example.com", STORM_DEALER_PASSWORD: "secret-pass" };
+
+  const dealerSite = ({ account = { url: ACCOUNT_URL, text: fixture("dealer-account.html") }, pages = {} } = {}) => {
+    const requests = [];
+    const site = new Map([
+      [DEALER_URL, fixture("dealer-listing-first-page.html")],
+      [`${DEALER_URL}&page=2`, fixture("dealer-listing-last-page.html")],
+      ...Object.entries(pages),
+    ]);
+    const fetchText = async (url, options = {}) => {
+      requests.push({ url, form: options.form ?? null });
+      if (url === LOGIN_URL) {
+        if (account instanceof Error) throw account;
+        return { status: 200, ...account };
+      }
+      if (!site.has(url)) throw new HttpError("HTTP 404", { url, status: 404 });
+      return { url, status: 200, text: site.get(url) };
+    };
+    return { fetchText, requests };
+  };
+
+  test("a logged-in card gives the dealer price, the promo price while a promo runs", () => {
+    const { costs, nextUrl } = adapter.parseDealerListing(fixture("dealer-listing-first-page.html"), DEALER_URL);
+    assert.deepEqual(costs, [
+      { externalId: "1296", costPrice: 910 },
+      { externalId: "1299", costPrice: 378 },
+    ]);
+    assert.equal(nextUrl, `${DEALER_URL}&page=2`);
+  });
+
+  test("a listing without the logout link is not trusted as a dealer listing", () => {
+    assert.throws(() => adapter.parseDealerListing(fixture("listing-first-page.html"), LISTING_URL), isParseError(/not logged in/));
+  });
+
+  test("logs in with the env credentials and reads every page of each listing with the large limit", async () => {
+    const { fetchText, requests } = dealerSite();
+    const { costs, warning } = await adapter.loadCosts({ fetchText, listingUrls: [LISTING_URL, `${LISTING_URL}?limit=100`], env: ENV });
+    assert.equal(warning, null);
+    assert.deepEqual([...costs], [["1296", 910], ["1299", 378], ["1641", 4830]]);
+    assert.deepEqual(requests, [
+      { url: LOGIN_URL, form: { email: "dealer@example.com", password: "secret-pass" } },
+      { url: DEALER_URL, form: null },
+      { url: `${DEALER_URL}&page=2`, form: null },
+    ]);
+  });
+
+  test("missing credentials skip the dealer prices without a request", async () => {
+    for (const env of [{}, { STORM_DEALER_EMAIL: "dealer@example.com" }, { STORM_DEALER_PASSWORD: "secret-pass" }]) {
+      const { fetchText, requests } = dealerSite();
+      const { costs, warning } = await adapter.loadCosts({ fetchText, listingUrls: [LISTING_URL], env });
+      assert.equal(costs, null);
+      assert.equal(warning.code, "dealer-credentials-missing");
+      assert.equal(requests.length, 0);
+    }
+  });
+
+  test("a refused or failed login gives no costs and a warning without the credentials", async () => {
+    const outcomes = [
+      { url: LOGIN_URL, text: "<p>Неправильна адреса або пароль</p>" },
+      { url: ACCOUNT_URL, text: "<p>no logout link</p>" },
+      new HttpError("HTTP 503", { url: LOGIN_URL, status: 503 }),
+    ];
+    for (const account of outcomes) {
+      const { fetchText, requests } = dealerSite({ account });
+      const { costs, warning } = await adapter.loadCosts({ fetchText, listingUrls: [LISTING_URL], env: ENV });
+      assert.equal(costs, null);
+      assert.equal(warning.code, "dealer-login-failed");
+      assert.doesNotMatch(JSON.stringify(warning), /dealer@example\.com|secret-pass/);
+      assert.equal(requests.length, 1);
+    }
+  });
+
+  test("a listing that fails or loses the session keeps the costs read elsewhere and warns", async () => {
+    const other = `${SITE}/chashi-uk`;
+    const { fetchText } = dealerSite({ pages: { [`${other}?limit=1000`]: fixture("listing-first-page.html") } });
+    const { costs, warning } = await adapter.loadCosts({ fetchText, listingUrls: [LISTING_URL, other, `${SITE}/missing`], env: ENV });
+    assert.deepEqual([...costs.keys()], ["1296", "1299", "1641"]);
+    assert.equal(warning.code, "dealer-listing-failed");
+    assert.match(warning.message, /chashi-uk\?limit=1000: the dealer listing is not logged in/);
+    assert.match(warning.message, /missing\?limit=1000: HTTP 404/);
+  });
+});
+
 describe("stormhookah crawl on Strapi", { skip: SKIP_REASON }, () => {
   let app;
   let strapi;

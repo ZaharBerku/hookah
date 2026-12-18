@@ -9,7 +9,7 @@ const PRODUCT_UID = "api::product.product";
 const DEFAULT_LOCALE = "uk";
 
 const publicReview = (row) => ({
-  id: row.id,
+  id: String(row.id),
   rating: row.rating,
   text: row.text ?? null,
   firstName: row.firstName,
@@ -91,6 +91,7 @@ const createReview = async (strapi, value, { limiter, notify = async () => {}, n
     throw error;
   }
 
+  limiter.refund(value.phone);
   await runAfterCreate(strapi, row, product, notify);
   return { outcome: "created", review: publicReview(row) };
 };

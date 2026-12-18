@@ -18,6 +18,8 @@ const { parseReviewInput } = require("../src/reviews/input.js");
 const { STATUS_TRACKED_FROM } = require("../src/reviews/eligibility.js");
 const { createAttemptLimiter } = require("../src/reviews/attempts.js");
 const { createReview } = require("../src/reviews/create.js");
+const { readCatalogState } = require("../src/storefront/catalog-state.js");
+const { storefrontNotifierIdle } = require("../src/storefront/refresh.js");
 
 const PHONE = "380960001385";
 const DAY_MS = 24 * 60 * 60 * 1000;
@@ -37,6 +39,19 @@ test("the attempt limiter counts per key in a sliding window and stays bounded",
   assert.equal(limiter.check("c"), true);
   assert.equal(limiter.check("c"), true);
   assert.equal(limiter.check("c"), false);
+});
+
+test("a refunded attempt does not count toward the limit", () => {
+  const limiter = createAttemptLimiter({ limit: 2, windowMs: 1000, now: () => 0 });
+  for (let index = 0; index < 5; index++) {
+    assert.equal(limiter.check("a"), true);
+    limiter.refund("a");
+  }
+  assert.equal(limiter.check("a"), true);
+  assert.equal(limiter.check("a"), true);
+  assert.equal(limiter.check("a"), false);
+  limiter.refund("unknown");
+  assert.equal(limiter.check("unknown"), true);
 });
 
 describe("buyer reviews on Strapi 5", { skip: SKIP_REASON }, () => {
@@ -124,6 +139,34 @@ describe("buyer reviews on Strapi 5", { skip: SKIP_REASON }, () => {
       assert.equal(input.ok, true);
       const result = await createReview(strapi, input.value, { limiter: createAttemptLimiter() });
       assert.equal(result.outcome, "created", `${stored} / ${typed}`);
+    }
+  });
+
+  test("a phone stored with trailing characters still matches", async () => {
+    for (const stored of ["+380 96 000 13 85 ", "096 000 13 85 (Viber)", "+38(096)000-13-85"]) {
+      const coal = await f.catalog.coal();
+      await placeOrder(coal, { phone: stored });
+      assert.equal((await submit(coal)).outcome, "created", JSON.stringify(stored));
+    }
+    const coal = await f.catalog.coal();
+    await placeOrder(coal, { phone: "+380 96 000 13 85 (Viber)" });
+    assert.deepEqual(await submit(coal, { phone: "380960001386" }), { outcome: "no-order" });
+  });
+
+  test("a new review republishes the pages of its product", async () => {
+    const coal = await f.catalog.coal();
+    await placeOrder(coal);
+    await storefrontNotifierIdle(strapi);
+    const before = await readCatalogState(strapi);
+
+    assert.equal((await submit(coal)).outcome, "created");
+    await storefrontNotifierIdle(strapi);
+    const after = await readCatalogState(strapi);
+
+    assert.ok(after.revision > before.revision);
+    assert.deepEqual(after.all, before.all);
+    for (const key of [`c:${coal.compositeId}`, `n:${coal.odId}`]) {
+      assert.ok(after.scopes[key]?.[0] > before.revision, key);
     }
   });
 
@@ -256,6 +299,19 @@ describe("buyer reviews on Strapi 5", { skip: SKIP_REASON }, () => {
     assert.deepEqual(await attempt(), { outcome: "no-order" });
   });
 
+  test("successful reviews do not use up the attempts of a phone", async () => {
+    const limiter = createAttemptLimiter({ now: () => Date.parse("2027-01-02T00:00:00.000Z") });
+    const phone = "380671112299";
+    for (let index = 0; index < 6; index++) {
+      const coal = await f.catalog.coal();
+      await placeOrder(coal, { phone });
+      assert.equal((await submit(coal, { phone }, { limiter })).outcome, "created", `review ${index + 1}`);
+    }
+    const stranger = await f.catalog.coal();
+    for (let index = 0; index < 5; index++) assert.deepEqual(await submit(stranger, { phone }, { limiter }), { outcome: "no-order" });
+    assert.deepEqual(await submit(stranger, { phone }, { limiter }), { outcome: "too-many" });
+  });
+
   test("a failed notification keeps the review", async () => {
     const coal = await f.catalog.coal();
     await placeOrder(coal);
@@ -307,6 +363,8 @@ describe("buyer reviews on Strapi 5", { skip: SKIP_REASON }, () => {
       assert.equal(created.cacheControl, "no-store");
       const { review } = JSON.parse(created.text);
       assert.deepEqual(Object.keys(review).sort(), ["createdAt", "firstName", "id", "lastName", "rating", "text"]);
+      assert.equal(typeof review.id, "string");
+      assert.match(review.id, /^\d+$/);
       for (const secret of ["phone", "dedupeKey", "order", PHONE, "96 000 13 85"]) {
         assert.equal(created.text.includes(secret), false, secret);
       }
@@ -314,7 +372,9 @@ describe("buyer reviews on Strapi 5", { skip: SKIP_REASON }, () => {
       const invalid = await post({ ...body, rating: 0, firstName: "" });
       assert.equal(invalid.status, 400);
       assert.deepEqual(JSON.parse(invalid.text), { error: "INVALID", fields: ["firstName", "rating"] });
-      assert.equal((await post("not an object")).status, 400);
+      const notAnObject = await post([1]);
+      assert.equal(notAnObject.status, 400);
+      assert.equal(JSON.parse(notAnObject.text).error, "INVALID");
     });
 
     test("the route posts the review to the orders group without waiting for Telegram", async () => {

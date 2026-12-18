@@ -15,6 +15,9 @@ const createAttemptLimiter = ({ limit = 5, windowMs = 86_400_000, now = Date.now
       attempts.set(key, times);
       return allowed;
     },
+    refund(key) {
+      attempts.get(key)?.pop();
+    },
   };
 };
 

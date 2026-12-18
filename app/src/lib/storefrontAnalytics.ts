@@ -3,10 +3,13 @@ import type { OrderReceipt, OrderReceiptItem } from "@/lib/orderReceipt";
 import { capturePostHog } from "@/lib/posthog";
 
 const banners = {
-  home_unltd: { promotion_name: "UNLTD bowls", creative_slot: "hero_1" },
-  home_hookah: { promotion_name: "Hookahs", creative_slot: "hero_2" },
-  home_tobacco: { promotion_name: "Tobacco", creative_slot: "hero_3" },
-  home_accessory: { promotion_name: "Accessories", creative_slot: "hero_4" }
+  home_ginger_lemonade: {
+    promotion_name: "Swipe Ginger Lemonade",
+    creative_slot: "hero_1"
+  },
+  home_unltd: { promotion_name: "UNLTD bowls", creative_slot: "hero_2" },
+  home_hookah: { promotion_name: "Hookahs", creative_slot: "hero_3" },
+  home_tobacco: { promotion_name: "Tobacco", creative_slot: "hero_4" }
 };
 
 export type BannerId = keyof typeof banners;

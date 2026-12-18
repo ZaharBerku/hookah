@@ -15,8 +15,14 @@ const SLIDES: {
   bannerId: BannerId;
   href: string;
   image: string;
-  alt: "unltd" | "hookahs" | "tobacco" | "accessories";
+  alt: "gingerLemonade" | "unltd" | "hookahs" | "tobacco";
 }[] = [
+  {
+    bannerId: "home_ginger_lemonade",
+    href: "/tobacco/swipe/2303-beznikotinova-sumish-swipe-ginger-lemonade-imbirnij-limonad-100-gr",
+    image: "slide-5",
+    alt: "gingerLemonade"
+  },
   {
     bannerId: "home_unltd",
     href: "/accessory/chasha/hlyniani/unltd",
@@ -34,12 +40,6 @@ const SLIDES: {
     href: "/tobacco",
     image: "slide-2",
     alt: "tobacco"
-  },
-  {
-    bannerId: "home_accessory",
-    href: "/accessory",
-    image: "slide-3",
-    alt: "accessories"
   }
 ];
 

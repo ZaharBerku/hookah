@@ -85,7 +85,7 @@ const saveReviewMessage = async (strapi, review, data) => {
       return;
     } catch (error) {
       if (attempt < SAVE_ATTEMPTS) continue;
-      // Database errors quote the bound values, and the message text holds the buyer's phone.
+      // Some database clients quote the bound values in the error message, and the message text holds the buyer's phone.
       strapi.log.error(
         `Review ${review.id} was posted to Telegram as message ${data.groupMessageId}, but the link to it was not saved ` +
           `(${error?.code ?? error?.name ?? "unknown error"}), so replies to it cannot hide it: hide it in the admin panel`

@@ -1,14 +1,18 @@
 "use strict";
 
-const { orderTelegramClient, readOrderTelegramConfig } = require("../order-telegram/settings");
+const { describeMessage } = require("../order-telegram/comments");
 const { findProductRoute } = require("../storefront/product-routes");
-const { scrub } = require("../supplier-watch/telegram");
+const { SUPPLIER_WATCH_SETTINGS_UID } = require("../supplier-watch/content-types");
+const { botTokenOf, createTelegramClient, scrub, timeoutMsOf } = require("../supplier-watch/telegram");
 const { REVIEW_UID } = require("./content-types");
 const { refreshReviewedProduct } = require("./rating");
 
 const NO_TEXT = "(без тексту)";
 const FOOTER = "Приховати: 🙈 у відповідь на це повідомлення. Повернути: 👁";
+const NOT_ADMIN = "Приховувати відгуки можуть лише адміністратори групи.";
+const FAILED = "Відгук не змінено: помилка на сервері, деталі в логах.";
 const NO_PREVIEW = { is_disabled: true };
+const THUMBS_UP = [{ type: "emoji", emoji: "👍" }];
 
 const timeFormat = new Intl.DateTimeFormat("en-GB", {
   timeZone: "Europe/Kyiv",
@@ -66,28 +70,32 @@ const productLink = async (strapi, compositeId) => {
   return Array.isArray(path) && path.length > 0 ? `${origin}/uk/${path.join("/")}` : null;
 };
 
+const readReviewTarget = async (strapi) => {
+  const row = await strapi.db.query(SUPPLIER_WATCH_SETTINGS_UID).findOne({ select: ["telegramChatId", "reviewsThreadId"] });
+  const chatId = typeof row?.telegramChatId === "string" ? row.telegramChatId.trim() : "";
+  return { chatId: chatId || null, threadId: Number.isInteger(row?.reviewsThreadId) ? row.reviewsThreadId : null };
+};
+
 // Never rejects: a review is kept whether or not the group hears about it.
-const sendReviewMessage = async (strapi, review, product) => {
-  const config = readOrderTelegramConfig(strapi);
+const sendReviewMessage = async (strapi, review, product, { fetchImpl = globalThis.fetch } = {}) => {
+  const token = botTokenOf(strapi);
   try {
-    if (!config.ready) return;
-    const client = orderTelegramClient(strapi);
-    if (!client) return;
+    const { chatId, threadId } = await readReviewTarget(strapi);
+    if (!token || !chatId) {
+      const missing = [!token && "TELEGRAM_BOT_TOKEN", !chatId && "the telegramChatId setting"].filter(Boolean).join(" and ");
+      strapi.log.info(`Review ${review.id} was not posted to Telegram: ${missing} is not set`);
+      return;
+    }
+    const client = createTelegramClient({ token, fetchImpl, timeoutMs: timeoutMsOf(strapi) });
     const link = await productLink(strapi, product.compositeId);
     const text = reviewMessageText({ review, product, link });
-    const sent = await client.call("sendMessage", {
-      chat_id: config.groupId,
-      text,
-      link_preview_options: NO_PREVIEW,
-    });
+    const sent = await client.sendMessage(chatId, text, { threadId });
     await strapi.db.query(REVIEW_UID).update({
       where: { id: review.id },
       data: { groupMessageId: sent?.message_id ?? null, messageText: text },
     });
   } catch (error) {
-    strapi.log.error(
-      `Review ${review.id} was not posted to Telegram: ${scrub(error?.message ?? error, config.botToken)}`
-    );
+    strapi.log.error(`Review ${review.id} was not posted to Telegram: ${scrub(error?.message ?? error, token)}`);
   }
 };
 
@@ -128,8 +136,53 @@ const setReviewHidden = async (strapi, review, hidden, { by, at }) => {
   return count === 0 ? "same" : "changed";
 };
 
+const editReviewMessage = async (strapi, { client, chatId, review, line, token }) => {
+  if (!review.messageText) return;
+  try {
+    await client.call("editMessageText", {
+      chat_id: chatId,
+      message_id: Number(review.groupMessageId),
+      text: `${review.messageText}\n\n${line}`,
+      link_preview_options: NO_PREVIEW,
+    });
+  } catch (error) {
+    strapi.log.warn(`Review ${review.id} message was not edited in Telegram: ${scrub(error?.message ?? error, token)}`);
+  }
+};
+
+// Resolves false when the message is not a hide or show reply to a review message.
+const handleReviewCommand = async (strapi, message, { client, chatId, isAdmin, reply, refuse, now = () => new Date() }) => {
+  const command = parseReviewCommand(message?.text);
+  if (!command) return false;
+  const review = await findReviewByMessage(strapi, message.reply_to_message?.message_id);
+  if (!review) return false;
+  const token = botTokenOf(strapi);
+  if (!(await isAdmin(message))) {
+    await refuse(message, NOT_ADMIN);
+    return true;
+  }
+  const hidden = command === "hide";
+  const change = { by: describeMessage(message, message.chat.id).authorName, at: now() };
+  let outcome;
+  try {
+    outcome = await setReviewHidden(strapi, review, hidden, change);
+  } catch (error) {
+    strapi.log.error(`Review ${review.id} was not changed by message ${message.message_id}: ${scrub(error?.message ?? error, token)}`);
+    await reply(message, FAILED);
+    return true;
+  }
+  try {
+    await client.call("setMessageReaction", { chat_id: message.chat.id, message_id: message.message_id, reaction: THUMBS_UP });
+  } catch (error) {
+    strapi.log.warn(`Review command ${message.message_id} got no reaction in Telegram: ${scrub(error?.message ?? error, token)}`);
+  }
+  if (outcome === "changed") await editReviewMessage(strapi, { client, chatId, review, line: visibilityLine(hidden, change), token });
+  return true;
+};
+
 module.exports = {
   findReviewByMessage,
+  handleReviewCommand,
   parseReviewCommand,
   reviewMessageText,
   sendReviewMessage,

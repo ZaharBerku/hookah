@@ -1,5 +1,6 @@
 "use strict";
 
+const { handleReviewCommand } = require("../reviews/telegram");
 const { SUPPLIER_UID, SUPPLIER_WATCH_SETTINGS_UID } = require("./content-types");
 const { isSupplierRunning } = require("./crawl");
 const itemCommands = require("./item-commands");
@@ -23,6 +24,7 @@ const COMMANDS = [
   { command: "unignore", description: "Зняти ігнор з товару: /unignore посилання" },
   { command: "ban", description: "Заборонити бренд для всіх постачальників: /ban бренд" },
   { command: "unban", description: "Прибрати бренд із заборонених: /unban бренд" },
+  { command: "reviews", description: "Надсилати нові відгуки в цю тему" },
   { command: "help", description: "Список команд" },
 ];
 
@@ -35,6 +37,7 @@ const HELP_TEXT = [
   "/unignore посилання — зняти ручний ігнор з товару",
   "/ban бренд — заборонити бренд (кілька — через кому) для всіх постачальників з наступної перевірки",
   "/unban бренд — прибрати бренд із заборонених",
+  "/reviews — надсилати нові відгуки покупців у тему, де написано команду",
   "/help — цей список",
   "",
   "Ручна перевірка не зсуває нічний розклад. Звіт приходить у тему звітів.",
@@ -139,7 +142,7 @@ const topicLink = (chatId, threadId) => {
 
 const readSettings = async (strapi) => {
   const row = await strapi.db.query(SUPPLIER_WATCH_SETTINGS_UID).findOne({
-    select: ["id", "telegramChatId", "telegramThreadId", "telegramUpdateOffset"],
+    select: ["id", "telegramChatId", "telegramThreadId", "reviewsThreadId", "telegramUpdateOffset"],
   });
   const chatId = typeof row?.telegramChatId === "string" ? row.telegramChatId.trim() : "";
   const offset = Number(row?.telegramUpdateOffset);
@@ -147,6 +150,7 @@ const readSettings = async (strapi) => {
     id: row?.id ?? null,
     chatId: chatId || null,
     threadId: Number.isInteger(row?.telegramThreadId) ? row.telegramThreadId : null,
+    reviewsThreadId: Number.isInteger(row?.reviewsThreadId) ? row.reviewsThreadId : null,
     offset: Number.isSafeInteger(offset) && offset > 0 ? offset : null,
   };
 };
@@ -310,20 +314,33 @@ const createCommandPoller = ({
     for (const text of splitMessages(lines)) await reply(message, text);
   };
 
+  const refuse = async (message, text) => {
+    const senderKey = `${message.chat.id}:${message.from?.id ?? message.sender_chat?.id}`;
+    const last = refusedAt.get(senderKey);
+    if (last !== undefined && now().getTime() - last < ADMIN_CACHE_MS) return;
+    refusedAt.set(senderKey, now().getTime());
+    await reply(message, text);
+  };
+
+  const bindReviews = async (message, settings) => {
+    const threadId = message.is_topic_message === true ? message.message_thread_id ?? null : null;
+    await strapi.db.query(SUPPLIER_WATCH_SETTINGS_UID).update({ where: { id: settings.id }, data: { reviewsThreadId: threadId } });
+    await reply(message, `Готово: нові відгуки приходитимуть у ${threadId === null ? "загальну тему" : "цю тему"}.`);
+  };
+
   const handle = async (message, settings) => {
     if (!message || String(message.chat?.id) !== settings.chatId) return;
+    if (Number.isFinite(message.date) && now().getTime() - message.date * 1000 > MAX_COMMAND_AGE_MS) return;
+    const review = { client, chatId: settings.chatId, isAdmin, reply, refuse, now };
+    if (await handleReviewCommand(strapi, message, review)) return;
     const command = parseCommand(message.text, botUsername);
     if (!command || !COMMANDS.some((entry) => entry.command === command.name)) return;
-    if (Number.isFinite(message.date) && now().getTime() - message.date * 1000 > MAX_COMMAND_AGE_MS) return;
     if (!(await isAdmin(message))) {
-      const senderKey = `${message.chat.id}:${message.from?.id ?? message.sender_chat?.id}`;
-      const last = refusedAt.get(senderKey);
-      if (last !== undefined && now().getTime() - last < ADMIN_CACHE_MS) return;
-      refusedAt.set(senderKey, now().getTime());
-      await reply(message, REFUSAL_TEXT);
+      await refuse(message, REFUSAL_TEXT);
       return;
     }
     if (command.name === "help") await reply(message, HELP_TEXT);
+    else if (command.name === "reviews") await bindReviews(message, settings);
     else if (command.name === "status") await status(message);
     else if (command.name === "check") await check(message, command.args, settings);
     else await runItemCommand(message, command);

@@ -8,7 +8,7 @@ const { refreshReviewedProduct } = require("./rating");
 const findReview = (strapi, documentId) =>
   strapi.db.query(REVIEW_UID).findOne({ where: { documentId }, select: ["id", "productOdId", "hidden"] });
 
-const carriesVisibility = (data) => Boolean(data) && Object.hasOwn(data, "hidden");
+const carriesVisibility = (data) => typeof data?.hidden === "boolean";
 
 const visibilityData = (data, current) => {
   if (!carriesVisibility(data)) return {};

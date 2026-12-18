@@ -14,6 +14,7 @@ import { SKIP_REASON, startStrapi } from "./support/strapi.mjs";
 
 const require = createRequire(import.meta.url);
 const { REVIEW_UID } = require("../src/reviews/content-types.js");
+const { SUPPLIER_WATCH_SETTINGS_UID } = require("../src/supplier-watch/content-types.js");
 const { parseReviewInput } = require("../src/reviews/input.js");
 const { STATUS_TRACKED_FROM } = require("../src/reviews/eligibility.js");
 const { createAttemptLimiter } = require("../src/reviews/attempts.js");
@@ -377,23 +378,20 @@ describe("buyer reviews on Strapi 5", { skip: SKIP_REASON }, () => {
       assert.equal(JSON.parse(notAnObject.text).error, "INVALID");
     });
 
-    test("the route posts the review to the orders group without waiting for Telegram", async () => {
+    test("the route posts the review to the reviews topic without waiting for Telegram", async () => {
       const coal = await f.catalog.coal();
       await placeOrder(coal, { phone: "+380 67 123 45 67" });
       const calls = [];
       let deliver;
-      strapi.config.set("order-telegram", {
-        botToken: "test-token",
-        webhookSecret: "test-secret",
-        channelId: "-1001000000001",
-        groupId: "-1001000000002",
-        publicUrl: "https://admin.example.test",
+      const settings = await strapi.documents(SUPPLIER_WATCH_SETTINGS_UID).create({
+        data: { telegramChatId: "-1001000000003", reviewsThreadId: 31 },
       });
-      strapi.orderTelegramClient = {
-        call: (method, params) => {
-          calls.push({ method, params });
-          return new Promise((resolve) => (deliver = resolve));
-        },
+      strapi.config.set("supplier-watch.telegramBotToken", "123:review-token");
+      const realFetch = globalThis.fetch;
+      globalThis.fetch = (url, init) => {
+        if (!String(url).startsWith("https://api.telegram.org/")) return realFetch(url, init);
+        calls.push({ method: String(url).split("/").at(-1), params: JSON.parse(init.body) });
+        return new Promise((resolve) => (deliver = resolve));
       };
       try {
         const created = await post(form(coal, { phone: "+380 67 123 45 67" }));
@@ -401,9 +399,11 @@ describe("buyer reviews on Strapi 5", { skip: SKIP_REASON }, () => {
         const { review } = JSON.parse(created.text);
         for (let tries = 0; calls.length === 0 && tries < 100; tries++) await new Promise((done) => setTimeout(done, 10));
         assert.deepEqual(calls.map((call) => call.method), ["sendMessage"]);
+        assert.equal(calls[0].params.chat_id, "-1001000000003");
+        assert.equal(calls[0].params.message_thread_id, 31);
         assert.match(calls[0].params.text, /Телефон: \+380 67 123 45 67/);
 
-        deliver({ message_id: 4242 });
+        deliver({ ok: true, status: 200, json: async () => ({ ok: true, result: { message_id: 4242 } }) });
         let stored;
         for (let tries = 0; tries < 100; tries++) {
           stored = await strapi.db.query(REVIEW_UID).findOne({ where: { id: review.id } });
@@ -412,8 +412,9 @@ describe("buyer reviews on Strapi 5", { skip: SKIP_REASON }, () => {
         }
         assert.equal(Number(stored.groupMessageId), 4242);
       } finally {
-        delete strapi.orderTelegramClient;
-        strapi.config.set("order-telegram", {});
+        globalThis.fetch = realFetch;
+        strapi.config.set("supplier-watch.telegramBotToken", "");
+        await strapi.documents(SUPPLIER_WATCH_SETTINGS_UID).delete({ documentId: settings.documentId });
       }
     });
 

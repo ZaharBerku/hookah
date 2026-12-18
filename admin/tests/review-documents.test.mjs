@@ -257,6 +257,20 @@ describe("reviews and product writes through the document service", { skip: SKIP
       assertProductPublished(show, coal);
     });
 
+    test("an update with a hidden value that is not a boolean changes nothing", async () => {
+      const coal = await f.catalog.coal();
+      const target = await addReview(coal, { rating: 2, hidden: true, hiddenBy: "Олег", hiddenAt: new Date("2026-12-18T10:00:00Z") });
+
+      for (const value of ["true", 1, null, undefined]) {
+        await strapi.documents(REVIEW_UID).update({ documentId: target.documentId, data: { hidden: value } });
+        const row = await strapi.db.query(REVIEW_UID).findOne({ where: { id: target.id } });
+        assert.equal(row.hidden, true, String(value));
+        assert.equal(row.hiddenBy, "Олег", String(value));
+        assert.equal(new Date(row.hiddenAt).toISOString(), "2026-12-18T10:00:00.000Z", String(value));
+      }
+      assert.deepEqual((await productReviews(strapi, { odId: coal.odId })).reviews, []);
+    });
+
     test("a delete recalculates the rating from the remaining visible reviews", async () => {
       const coal = await f.catalog.coal();
       await addReview(coal, { rating: 5 });

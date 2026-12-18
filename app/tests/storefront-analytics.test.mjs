@@ -239,7 +239,7 @@ test("commerce snapshots its payload and preceding click before differently orde
   const promo = {
     promotion_id: "home_tobacco",
     promotion_name: "Tobacco",
-    creative_slot: "hero_3"
+    creative_slot: "hero_4"
   };
   assert.deepEqual(tab.events("purchase"), [
     {
@@ -257,7 +257,7 @@ test("new pages and existing tabs use the latest origin-wide click only in its G
   const first = openTab({ shared });
   const second = openTab({ shared });
   first.trackPromotionClick("home_hookah");
-  second.trackPromotionClick("home_accessory");
+  second.trackPromotionClick("home_ginger_lemonade");
   second.session(0, "400");
   first.session(0, 400);
   await setImmediate();
@@ -267,7 +267,7 @@ test("new pages and existing tabs use the latest origin-wide click only in its G
   first.session(1, 400);
   reloaded.session(0, 401);
   await setImmediate();
-  assert.equal(first.events("purchase")[0].banner_id, "home_accessory");
+  assert.equal(first.events("purchase")[0].banner_id, "home_ginger_lemonade");
   assert.deepEqual(reloaded.events("purchase"), [{ ...receipt, send_to: id }]);
 });
 
@@ -281,7 +281,7 @@ test("a pending click from another tab survives a later click during an earlier 
     checkout_entry: "direct"
   });
   checkout.session(0, 44);
-  source.trackPromotionClick("home_accessory");
+  source.trackPromotionClick("home_ginger_lemonade");
   source.session(1, 44);
   source.session(0, 44);
   await setImmediate();
@@ -358,19 +358,19 @@ test("missing session IDs cannot match and throwing SDK calls leave commerce usa
     throw new Error("Tag blocked");
   };
   assert.doesNotThrow(() => {
-    tab.trackPromotionClick("home_accessory");
+    tab.trackPromotionClick("home_ginger_lemonade");
     tab.trackCommerceEvent("purchase", receipt);
   });
 });
 
 test("blocked storage still permits confirmed attribution in the current document", async () => {
   const tab = openTab({ blockedStorage: true });
-  tab.trackPromotionClick("home_accessory");
+  tab.trackPromotionClick("home_ginger_lemonade");
   tab.trackCommerceEvent("purchase", receipt);
   tab.session(0, "42");
   tab.session(1, 42);
   await setImmediate();
-  assert.equal(tab.events("purchase")[0].banner_id, "home_accessory");
+  assert.equal(tab.events("purchase")[0].banner_id, "home_ginger_lemonade");
 });
 
 test("SSR, the development gate and a missing measurement ID safely skip tracking", () => {
@@ -666,7 +666,7 @@ test("PostHog receives banner clicks", async () => {
       banner_id: "home_unltd",
       promotion_id: "home_unltd",
       promotion_name: "UNLTD bowls",
-      creative_slot: "hero_1"
+      creative_slot: "hero_2"
     }
   ]);
 });

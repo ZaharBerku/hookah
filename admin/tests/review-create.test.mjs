@@ -317,6 +317,46 @@ describe("buyer reviews on Strapi 5", { skip: SKIP_REASON }, () => {
       assert.equal((await post("not an object")).status, 400);
     });
 
+    test("the route posts the review to the orders group without waiting for Telegram", async () => {
+      const coal = await f.catalog.coal();
+      await placeOrder(coal, { phone: "+380 67 123 45 67" });
+      const calls = [];
+      let deliver;
+      strapi.config.set("order-telegram", {
+        botToken: "test-token",
+        webhookSecret: "test-secret",
+        channelId: "-1001000000001",
+        groupId: "-1001000000002",
+        publicUrl: "https://admin.example.test",
+      });
+      strapi.orderTelegramClient = {
+        call: (method, params) => {
+          calls.push({ method, params });
+          return new Promise((resolve) => (deliver = resolve));
+        },
+      };
+      try {
+        const created = await post(form(coal, { phone: "+380 67 123 45 67" }));
+        assert.equal(created.status, 201, created.text);
+        const { review } = JSON.parse(created.text);
+        for (let tries = 0; calls.length === 0 && tries < 100; tries++) await new Promise((done) => setTimeout(done, 10));
+        assert.deepEqual(calls.map((call) => call.method), ["sendMessage"]);
+        assert.match(calls[0].params.text, /Телефон: \+380 67 123 45 67/);
+
+        deliver({ message_id: 4242 });
+        let stored;
+        for (let tries = 0; tries < 100; tries++) {
+          stored = await strapi.db.query(REVIEW_UID).findOne({ where: { id: review.id } });
+          if (stored.groupMessageId !== null) break;
+          await new Promise((done) => setTimeout(done, 10));
+        }
+        assert.equal(Number(stored.groupMessageId), 4242);
+      } finally {
+        delete strapi.orderTelegramClient;
+        strapi.config.set("order-telegram", {});
+      }
+    });
+
     test("each outcome has its own answer", async () => {
       const coal = await f.catalog.coal();
       await placeOrder(coal, { phone: "+380 63 444 55 66" });

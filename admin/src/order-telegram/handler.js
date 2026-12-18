@@ -3,6 +3,12 @@
 const { ERROR_CODES, ORDER_UID, parseOrderItems } = require("../api/order/utils/order-stock");
 const { changeOrderItems, consumeOrderStock } = require("../api/order/utils/order-item-changes");
 const { queueOrderReport } = require("../order-report/events");
+const {
+  findReviewByMessage,
+  parseReviewCommand,
+  setReviewHidden,
+  visibilityLine,
+} = require("../reviews/telegram");
 const { scrub } = require("../supplier-watch/telegram");
 const { describeMessage, saveComment } = require("./comments");
 const { ORDER_COMMENT_UID } = require("./content-types");
@@ -256,6 +262,43 @@ const createUpdateHandler = (strapi, { client, config, now = () => new Date(), a
       : handleStatus(order, comment, described, command, redelivered);
   };
 
+  const editReviewMessage = async (review, line) => {
+    if (!review.messageText) return;
+    try {
+      await client.call("editMessageText", {
+        chat_id: config.groupId,
+        message_id: Number(review.groupMessageId),
+        text: `${review.messageText}\n\n${line}`,
+        link_preview_options: { is_disabled: true },
+      });
+    } catch (error) {
+      strapi.log.warn(`Review ${review.id} message was not edited in Telegram: ${errorText(error)}`);
+    }
+  };
+
+  const handleReviewReply = async (review, described) => {
+    const { messageId } = described;
+    const command = parseReviewCommand(described.text);
+    if (!command) return "note";
+    if (!(await isAdmin(described))) {
+      await reply(messageId, REPLIES.reviewNotAdmin);
+      return "denied";
+    }
+    const hidden = command === "hide";
+    const change = { by: described.authorName, at: now() };
+    let outcome;
+    try {
+      outcome = await setReviewHidden(strapi, review, hidden, change);
+    } catch (error) {
+      strapi.log.error(`Review ${review.id} was not changed by comment ${messageId}: ${errorText(error)}`);
+      await reply(messageId, REPLIES.reviewFailed);
+      return "failed";
+    }
+    await thumbsUp(messageId);
+    if (outcome === "changed") await editReviewMessage(review, visibilityLine(hidden, change));
+    return outcome;
+  };
+
   const handle = async (update) => {
     const message = update?.message ?? update?.edited_message;
     if (!message || message.chat?.id !== config.groupId) return "ignored";
@@ -270,7 +313,17 @@ const createUpdateHandler = (strapi, { client, config, now = () => new Date(), a
 
     const described = describeMessage(message, config.groupId, config.channelId);
     const botAuthor = message.from?.is_bot && !described.anonymous;
-    if (!message.message_thread_id || botAuthor || (!described.text && !described.media)) return "ignored";
+    if (botAuthor) return "ignored";
+
+    if (update.message) {
+      const review = await findReviewByMessage(
+        strapi,
+        message.reply_to_message?.message_id ?? message.message_thread_id
+      );
+      if (review) return serialize(`review:${review.id}`, () => handleReviewReply(review, described));
+    }
+
+    if (!message.message_thread_id || (!described.text && !described.media)) return "ignored";
 
     const post = await findPostByThread(strapi, message.message_thread_id);
     if (!post?.orderId) return "ignored";

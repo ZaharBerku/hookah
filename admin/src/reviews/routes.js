@@ -4,6 +4,7 @@ const { hasBearerSecret } = require("../storefront/catalog-routes");
 const { createAttemptLimiter } = require("./attempts");
 const { createReview } = require("./create");
 const { parseReviewInput } = require("./input");
+const { sendReviewMessage } = require("./telegram");
 
 const ANSWERS = {
   "product-not-found": [404, "PRODUCT_NOT_FOUND"],
@@ -17,6 +18,11 @@ const readSecret = (strapi) =>
 
 const registerReviewRoutes = (strapi) => {
   const limiter = createAttemptLimiter();
+  const notify = (review, product) => {
+    sendReviewMessage(strapi, review, product).catch((error) =>
+      strapi.log.error(`Review ${review.id} was not posted to Telegram: ${error?.message ?? error}`)
+    );
+  };
   strapi.server.routes({
     type: "content-api",
     routes: [
@@ -42,7 +48,7 @@ const registerReviewRoutes = (strapi) => {
             ctx.body = { error: "INVALID", fields: input.fields };
             return;
           }
-          const result = await createReview(strapi, input.value, { limiter });
+          const result = await createReview(strapi, input.value, { limiter, notify });
           if (result.outcome === "created") {
             ctx.status = 201;
             ctx.body = { review: result.review };

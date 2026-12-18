@@ -12,6 +12,7 @@ import {
   createOrderFixtures,
 } from "./order-fixtures.mjs";
 import { startStrapi } from "./support/strapi.mjs";
+import { fakeClient } from "./support/telegram-client.mjs";
 
 const require = createRequire(import.meta.url);
 const { ORDER_COMMENT_UID } = require("../src/order-telegram/content-types.js");
@@ -44,24 +45,6 @@ let failUpdate = null;
 const orderUpdates = [];
 
 const newId = () => (nextId += 1);
-
-const fakeClient = (members = { 501: "administrator", 502: "member" }) => {
-  const calls = [];
-  const failures = new Map();
-  return {
-    calls,
-    fail: (method, error) => failures.set(method, error),
-    async call(method, params) {
-      calls.push({ method, params });
-      const failure = failures.get(method);
-      if (failure) throw failure;
-      if (method === "getChatMember") {
-        return { status: members[params.user_id] ?? "left", user: { id: params.user_id } };
-      }
-      return true;
-    },
-  };
-};
 
 const tickingClock = (start = NOW.getTime()) => {
   let time = start;

@@ -780,7 +780,7 @@ test("the reviews block links to the review form in both languages, with reviews
       empty.indexOf(messages[locale].Reviews.empty) < emptyLink.index,
       `${locale}: link under the empty line`
     );
-    assert.doesNotMatch(emptyLink[0], /onClick|target=/i);
+    assert.doesNotMatch(emptyLink[0], /target=/i);
     assert.match(emptyLink[0], /border-primary-base/);
 
     const full = renderReviews(

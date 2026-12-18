@@ -343,3 +343,133 @@ test("every product page passes its brand slug to the product JSON-LD", () => {
     assert.match(call, /\bbrandSlug: /, page);
   }
 });
+
+const reviewOf = (overrides = {}) => ({
+  id: "1",
+  rating: 5,
+  text: "Great hookah",
+  firstName: "Іван",
+  lastName: "Петренко",
+  createdAt: "2026-12-20T10:00:00.000Z",
+  ...overrides
+});
+
+test("a reviewed product carries its rating and the reviews on the page", () => {
+  const jsonLd = build({
+    reviews: {
+      total: 2,
+      average: 4.5,
+      reviews: [
+        reviewOf(),
+        reviewOf({
+          id: "2",
+          rating: 4,
+          text: "Good",
+          firstName: "Олена",
+          lastName: "Коваль",
+          createdAt: "2026-12-19T09:00:00.000Z"
+        })
+      ]
+    }
+  });
+  assert.deepEqual(jsonLd.aggregateRating, {
+    "@type": "AggregateRating",
+    ratingValue: 4.5,
+    reviewCount: 2,
+    bestRating: 5,
+    worstRating: 1
+  });
+  assert.deepEqual(jsonLd.review, [
+    {
+      "@type": "Review",
+      author: { "@type": "Person", name: "Іван Петренко" },
+      datePublished: "2026-12-20",
+      reviewRating: {
+        "@type": "Rating",
+        ratingValue: 5,
+        bestRating: 5,
+        worstRating: 1
+      },
+      reviewBody: "Great hookah"
+    },
+    {
+      "@type": "Review",
+      author: { "@type": "Person", name: "Олена Коваль" },
+      datePublished: "2026-12-19",
+      reviewRating: {
+        "@type": "Rating",
+        ratingValue: 4,
+        bestRating: 5,
+        worstRating: 1
+      },
+      reviewBody: "Good"
+    }
+  ]);
+});
+
+test("the review count is the product total, not the reviews on the page", () => {
+  const jsonLd = build({
+    reviews: { total: 12, average: 4.8, reviews: [reviewOf()] }
+  });
+  assert.equal(jsonLd.aggregateRating.reviewCount, 12);
+  assert.equal(jsonLd.review.length, 1);
+});
+
+test("a product without reviews has no rating markup", () => {
+  const empty = [
+    undefined,
+    null,
+    { total: 0, average: null, reviews: [] },
+    { total: 2, average: 4.5, reviews: [] },
+    { total: 1, average: null, reviews: [reviewOf()] }
+  ];
+  for (const reviews of empty) {
+    const jsonLd = build({ reviews });
+    assert.equal("aggregateRating" in jsonLd, false);
+    assert.equal("review" in jsonLd, false);
+  }
+  assert.equal(
+    JSON.stringify(build({ reviews: null })),
+    JSON.stringify(build())
+  );
+});
+
+test("a review without text has no body", () => {
+  for (const text of [null, "", "   "]) {
+    const jsonLd = build({
+      reviews: { total: 1, average: 5, reviews: [reviewOf({ text })] }
+    });
+    assert.equal("reviewBody" in jsonLd.review[0], false);
+  }
+});
+
+test("a review is dated by the calendar day in Kyiv", () => {
+  const dated = (createdAt) =>
+    build({
+      reviews: { total: 1, average: 5, reviews: [reviewOf({ createdAt })] }
+    }).review[0].datePublished;
+  assert.equal(dated("2026-12-20T22:30:00.000Z"), "2026-12-21");
+  assert.equal(dated("2026-12-20T21:59:59.000Z"), "2026-12-20");
+  assert.equal(dated("2026-07-20T21:30:00.000Z"), "2026-07-21");
+  assert.equal(dated("2026-07-20T20:59:59.000Z"), "2026-07-20");
+});
+
+test("markup never carries a phone", () => {
+  const withPhone = reviewOf({ phone: "+380501234567" });
+  const text = JSON.stringify(
+    build({ reviews: { total: 1, average: 5, reviews: [withPhone] } })
+  );
+  assert.doesNotMatch(text, /phone|380501234567/i);
+});
+
+test("review text cannot close the script tag", () => {
+  const { serializeJsonLd } = load(resolve(src, "utils/seo/jsonLd.tsx"));
+  const jsonLd = build({
+    reviews: {
+      total: 1,
+      average: 5,
+      reviews: [reviewOf({ text: "</script><b>x</b>" })]
+    }
+  });
+  assert.doesNotMatch(serializeJsonLd(jsonLd), /<\/script/i);
+});

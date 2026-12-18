@@ -1,4 +1,8 @@
-import type { ProductReview, ProductReviews } from "@/utils/catalog/reviews";
+import {
+  type ProductReview,
+  type ProductReviews,
+  hasRating
+} from "@/utils/catalog/reviews";
 import { isUnbranded } from "@/utils/catalog/unbranded";
 import {
   calculeteAmountWithDiscount,
@@ -63,10 +67,7 @@ const reviewJsonLd = (review: ProductReview) => ({
 });
 
 const reviewsJsonLd = (reviews?: ProductReviews | null) =>
-  reviews &&
-  reviews.total > 0 &&
-  typeof reviews.average === "number" &&
-  reviews.reviews.length > 0
+  hasRating(reviews)
     ? {
         aggregateRating: {
           "@type": "AggregateRating",

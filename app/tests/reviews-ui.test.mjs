@@ -90,7 +90,7 @@ test("a product page shows its rating next to the availability and links to the 
     resolve(src, "componets/molecules/RatingSummary/index.tsx")
   );
   const html = render(RatingSummary, {
-    reviews: { total: 2, average: 4.5, reviews: [] }
+    reviews: { total: 2, average: 4.5, reviews: [reviewOf()] }
   });
   assert.match(html, /4\.5/);
   assert.match(html, /2 відгуки/);
@@ -102,6 +102,10 @@ test("a product page shows its rating next to the availability and links to the 
     ""
   );
   assert.equal(render(RatingSummary, { reviews: null }), "");
+  assert.equal(
+    render(RatingSummary, { reviews: { total: 2, average: 4.5, reviews: [] } }),
+    ""
+  );
 });
 
 test("review text is shown as plain text", () => {
@@ -255,7 +259,10 @@ test("the rating check lives with the pure review helpers", () => {
   const { hasRating } = createLoader({})(
     resolve(src, "utils/catalog/reviews.ts")
   );
-  assert.equal(hasRating({ total: 2, average: 4.5, reviews: [] }), true);
+  const shown = [{ id: "1", rating: 5 }];
+  assert.equal(hasRating({ total: 2, average: 4.5, reviews: shown }), true);
+  assert.equal(hasRating({ total: 2, average: 4.5, reviews: [] }), false);
+  assert.equal(hasRating({ total: 0, average: null, reviews: shown }), false);
   assert.equal(hasRating({ total: 0, average: null, reviews: [] }), false);
   assert.equal(hasRating({ total: 1, average: null, reviews: [] }), false);
   assert.equal(hasRating(null), false);
@@ -268,6 +275,11 @@ test("the rating check lives with the pure review helpers", () => {
     assert.doesNotMatch(source, /export const hasRating/, file);
     assert.doesNotMatch(source, /hasRating[^\n]*from "@\/componets/, file);
   }
+  const jsonLd = readFileSync(
+    resolve(src, "utils/seo/productJsonLd.ts"),
+    "utf8"
+  );
+  assert.match(jsonLd, /hasRating\(reviews\)/);
 });
 
 test("each answer of the review route maps to its message", () => {

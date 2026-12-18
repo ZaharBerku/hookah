@@ -2,6 +2,7 @@ import { GET_PRODUCT_REVIEWS_QUERY } from "@/query/reviews";
 
 import { markCatalogDegraded, productPageTag } from "@/lib/catalogRead";
 import { cachedQuery } from "@/lib/server";
+import { withTimeout } from "@/lib/withTimeout";
 import {
   type ProductReviews,
   REVIEWS_PAGE_SIZE,
@@ -14,13 +15,17 @@ export const loadProductReviews = async (
   odId: number
 ): Promise<ProductReviews | null> => {
   try {
-    const { data } = await cachedQuery({
-      query: GET_PRODUCT_REVIEWS_QUERY,
-      variables: { odId, start: 0, limit: REVIEWS_PAGE_SIZE },
-      scopes: [{ c: compositeId }],
-      pageTags: [productPageTag(compositeId)],
-      storeWhen: () => "store"
-    });
+    const { data } = await withTimeout(
+      cachedQuery({
+        query: GET_PRODUCT_REVIEWS_QUERY,
+        variables: { odId, start: 0, limit: REVIEWS_PAGE_SIZE },
+        scopes: [{ c: compositeId }],
+        pageTags: [productPageTag(compositeId)],
+        storeWhen: () => "store"
+      }),
+      4000,
+      "Product reviews timed out"
+    );
     return data.productReviews;
   } catch (error) {
     console.error("Product reviews could not be loaded", error);

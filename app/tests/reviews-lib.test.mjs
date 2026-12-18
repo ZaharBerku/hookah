@@ -233,6 +233,36 @@ test("a page reads reviews only for a product with a rating count and a valid nu
   assert.deepEqual(calls[0].variables, { odId: 105, start: 0, limit: 5 });
 });
 
+test("a reviews read that hangs gives up after four seconds like a failed one", async (t) => {
+  t.mock.method(console, "error", () => {});
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  let degraded = 0;
+  const { loadPageReviews } = createLoader({
+    "@/lib/server": { cachedQuery: () => new Promise(() => {}) },
+    "@/lib/catalogRead": {
+      markCatalogDegraded: () => (degraded += 1),
+      productPageTag: (compositeId) => `catalog:c:${compositeId}`
+    }
+  })(join(src, "lib/reviews.ts"));
+  const flush = () => new Promise((resolve) => setImmediate(resolve));
+  let result;
+  loadPageReviews({
+    compositeId: "amy-6",
+    odId: 106,
+    ratingCount: 2,
+    category: { data: { attributes: { name: "hookah" } } }
+  }).then((value) => (result = value));
+  await flush();
+  t.mock.timers.tick(3999);
+  await flush();
+  assert.equal(result, undefined);
+  assert.equal(degraded, 0);
+  t.mock.timers.tick(1);
+  await flush();
+  assert.equal(result, null);
+  assert.equal(degraded, 1);
+});
+
 test("the reviews read is refreshed with its product page", async () => {
   const seen = [];
   const { loadProductReviews } = createLoader({

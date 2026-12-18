@@ -61,7 +61,12 @@ export const withReviews = <
 export const hasRating = (
   reviews?: ProductReviews | null
 ): reviews is ProductReviews & { average: number } =>
-  Boolean(reviews && reviews.total > 0 && typeof reviews.average === "number");
+  Boolean(
+    reviews &&
+      reviews.total > 0 &&
+      typeof reviews.average === "number" &&
+      reviews.reviews.length > 0
+  );
 
 const REVIEW_ERROR_KEYS = {
   INVALID: "errorInvalid",

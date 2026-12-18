@@ -8,15 +8,17 @@ export const revalidate = false;
 export const maxDuration = 45;
 export const generateStaticParams = () => [];
 
-type PageProps = { params: { locale: string } };
+type PageProps = { params: Promise<{ locale: string }> };
 
-export default function Blog({ params }: PageProps) {
+export default async function Blog(props: PageProps) {
+  const params = await props.params;
   const locale = requireLocale(params.locale);
   unstable_setRequestLocale(locale);
 
   return <BlogPage locale={locale} />;
 }
 
-export async function generateMetadata({ params }: PageProps) {
+export async function generateMetadata(props: PageProps) {
+  const params = await props.params;
   return getBlogPageMetadata(requireLocale(params.locale));
 }

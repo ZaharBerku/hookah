@@ -65,7 +65,7 @@ export async function POST(request: NextRequest) {
   }
 
   if (operation.rateLimited) {
-    const limit = mutationRateLimiter.check(getClientIp());
+    const limit = mutationRateLimiter.check(await getClientIp());
     if (!limit.allowed) {
       return NextResponse.json(
         { error: "Too many requests" },

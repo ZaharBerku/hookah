@@ -5,6 +5,7 @@ import { dirname, join, relative, sep } from "node:path";
 import { test } from "node:test";
 
 import { appRequire, createLoader, src } from "./support/load-tsx.mjs";
+import { isNotFound, runInRender } from "./support/next-store.mjs";
 
 globalThis.AsyncLocalStorage ??= AsyncLocalStorage;
 const { NextRequest } = appRequire("next/server");
@@ -13,9 +14,6 @@ const { getSortedRoutes } = appRequire(
 );
 const { getRouteRegex } = appRequire(
   "next/dist/shared/lib/router/utils/route-regex"
-);
-const { staticGenerationAsyncStorage } = appRequire(
-  "next/dist/client/components/static-generation-async-storage.external"
 );
 
 const {
@@ -391,8 +389,6 @@ test("middleware answers 404 to direct requests for a cached copy under any loca
   }
 });
 
-const isNotFound = (error) => error?.digest === "NEXT_NOT_FOUND";
-
 const loadRoute = () => {
   const events = [];
   const route = createLoader({
@@ -415,11 +411,14 @@ const loadRoute = () => {
 test("a static copy renders the clean URL and confirms its catalog reads before it is stored", async () => {
   const { events, cachedListingPage, cachedListingMetadata } = loadRoute();
   const props = {
-    params: { locale: "ru", brand: "amy" },
-    searchParams: { page: "2", sort: "cheap" }
+    params: Promise.resolve({ locale: "ru", brand: "amy" }),
+    searchParams: Promise.resolve({ page: "2", sort: "cheap" })
   };
   const page = cachedListingPage(async (received) => {
-    events.push(["render", received]);
+    events.push([
+      "render",
+      { params: received.params, searchParams: await received.searchParams }
+    ]);
     return "element";
   });
   assert.equal(await page(props), "element");
@@ -430,8 +429,8 @@ test("a static copy renders the clean URL and confirms its catalog reads before 
   ]);
 
   events.length = 0;
-  const metadata = cachedListingMetadata((received) => {
-    events.push(["metadata", received.searchParams]);
+  const metadata = cachedListingMetadata(async (received) => {
+    events.push(["metadata", await received.searchParams]);
     return { title: "Amy" };
   });
   assert.deepEqual(await metadata(props), { title: "Amy" });
@@ -441,19 +440,21 @@ test("a static copy renders the clean URL and confirms its catalog reads before 
 test("page and metadata of one request share one clean URL, so they share its read budget", async () => {
   const { cachedListingPage, cachedListingMetadata } = loadRoute();
   const received = [];
-  const page = cachedListingPage((props) => received.push(props.searchParams));
-  const metadata = cachedListingMetadata((props) =>
-    received.push(props.searchParams)
+  const page = cachedListingPage(async (props) =>
+    received.push(await props.searchParams)
   );
-  const params = { locale: "uk" };
-  const request = { page: "2" };
+  const metadata = cachedListingMetadata(async (props) =>
+    received.push(await props.searchParams)
+  );
+  const params = Promise.resolve({ locale: "uk" });
+  const request = Promise.resolve({ page: "2" });
   await page({ params, searchParams: request });
   await metadata({ params, searchParams: request });
-  await metadata({ params, searchParams: { page: "2" } });
+  await metadata({ params, searchParams: Promise.resolve({ page: "2" }) });
   assert.deepEqual(received, [{}, {}, {}]);
   assert.equal(received[0], received[1]);
   assert.notEqual(received[2], received[0]);
-  assert.notEqual(received[0], request);
+  assert.notEqual(received[0], await request);
 });
 
 test("a static copy for an unsupported locale is not found before anything renders", async () => {
@@ -464,7 +465,10 @@ test("a static copy for an unsupported locale is not found before anything rende
       await assert.rejects(
         route[wrap](() => {
           rendered = true;
-        })({ params: { locale }, searchParams: {} }),
+        })({
+          params: Promise.resolve({ locale }),
+          searchParams: Promise.resolve({})
+        }),
         isNotFound,
         `${wrap} ${locale}`
       );
@@ -477,7 +481,10 @@ test("a static copy for an unsupported locale is not found before anything rende
 test("a static copy keeps a missing listing's 404 only briefly and passes other failures on", async () => {
   const { notFound } = appRequire("next/navigation");
   const { events, cachedListingPage, cachedListingMetadata } = loadRoute();
-  const props = { params: { locale: "uk", brand: "gone" }, searchParams: {} };
+  const props = {
+    params: Promise.resolve({ locale: "uk", brand: "gone" }),
+    searchParams: Promise.resolve({})
+  };
   for (const wrap of [cachedListingPage, cachedListingMetadata]) {
     events.length = 0;
     await assert.rejects(wrap(() => notFound())(props), isNotFound);
@@ -497,7 +504,7 @@ test("a static copy keeps a missing listing's 404 only briefly and passes other 
 
 const inStaticRender = async (render) => {
   const store = { isStaticGeneration: true, revalidate: false, tags: [] };
-  const value = await staticGenerationAsyncStorage.run(store, render);
+  const value = await runInRender(store, render);
   return { value, store };
 };
 

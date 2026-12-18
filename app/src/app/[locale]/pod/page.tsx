@@ -33,13 +33,12 @@ import { Category } from "@/utils/types";
 export const dynamic = "force-dynamic";
 export const maxDuration = 45;
 
-export default async function Pod({
-  params,
-  searchParams
-}: {
-  params: { locale: "uk" | "ru" };
-  searchParams: ListSearchParams;
+export default async function Pod(props: {
+  params: Promise<{ locale: "uk" | "ru" }>;
+  searchParams: Promise<ListSearchParams>;
 }) {
+  const searchParams = await props.searchParams;
+  const params = await props.params;
   const locale = getLocale(params);
   const t = await getTranslations({ locale, namespace: "Pod" });
 
@@ -85,13 +84,12 @@ export default async function Pod({
   );
 }
 
-export async function generateMetadata({
-  params,
-  searchParams
-}: {
-  params: { locale: "uk" | "ru" };
-  searchParams: ListSearchParams;
+export async function generateMetadata(props: {
+  params: Promise<{ locale: "uk" | "ru" }>;
+  searchParams: Promise<ListSearchParams>;
 }) {
+  const searchParams = await props.searchParams;
+  const params = await props.params;
   const locale = getLocale(params);
   const t = await getTranslations({ locale, namespace: "Pod.Metadata" });
   const { title, description } = await listPageText(

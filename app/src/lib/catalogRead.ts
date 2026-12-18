@@ -1,6 +1,5 @@
 import { waitUntil } from "@vercel/functions";
 import { randomUUID } from "crypto";
-import { staticGenerationAsyncStorage } from "next/dist/client/components/static-generation-async-storage.external";
 import { notFound } from "next/navigation";
 
 import {
@@ -14,6 +13,13 @@ import {
   currentCatalogState,
   snapshotOf
 } from "@/lib/catalogState";
+import {
+  type RenderStore,
+  cacheKey,
+  currentWork,
+  renderStore,
+  runOutsidePrerender
+} from "@/lib/nextStore";
 import { deploymentPageTag, purgePageTags } from "@/lib/pagePurge";
 import { describeRejection, isCatalogBusy } from "@/lib/rejectedQuery";
 import { waitForRead, withTimeout } from "@/lib/withTimeout";
@@ -65,14 +71,6 @@ type Load = {
   controller: AbortController;
 };
 
-type RenderStore = {
-  incrementalCache?: CatalogCache;
-  isStaticGeneration?: boolean;
-  isPrerendering?: boolean;
-  revalidate?: number | false;
-  tags?: string[];
-};
-
 type RenderRead = {
   scopes: CatalogScope[];
   latest: Publication;
@@ -120,7 +118,7 @@ export class CatalogRenderStaleError extends Error {
 
 /** The publication a catalog fill belongs to; the transport sends it so the source can share identical fills. */
 export const currentFillRevision = (): string | undefined =>
-  (storage().getStore() as any)?.catalogRevision;
+  currentWork()?.catalogRevision;
 
 const tagValue = (value: string) => {
   const encoded = encodeURIComponent(value);
@@ -139,13 +137,6 @@ export const groupPageTag = (group: string) => {
 };
 
 export const LISTS_PAGE_TAG = "catalog:lists";
-
-const storage = () =>
-  ((fetch as any).__nextGetStaticStore?.() ??
-    staticGenerationAsyncStorage) as typeof staticGenerationAsyncStorage;
-
-const renderStore = () =>
-  storage().getStore() as unknown as RenderStore | undefined;
 
 const cacheOf = (store?: RenderStore) => {
   const cache = store?.incrementalCache ?? (global as any).__incrementalCache;
@@ -176,9 +167,7 @@ const outdatedBy = (
 ) => identities.some((id) => (state.visibility[id]?.[0] ?? 0) > publication[1]);
 
 const entryKey = (cache: CatalogCache, key: string[]) =>
-  cache.fetchCacheKey(
-    JSON.stringify([KEY_VERSION, ...catalogKeyPrefix(), ...key])
-  );
+  cacheKey(cache, JSON.stringify([KEY_VERSION, ...catalogKeyPrefix(), ...key]));
 
 const partKey = (
   cache: CatalogCache,
@@ -186,7 +175,8 @@ const partKey = (
   gen: number,
   index: number
 ) =>
-  cache.fetchCacheKey(
+  cacheKey(
+    cache,
     JSON.stringify([
       `${KEY_VERSION}-part`,
       ...catalogKeyPrefix(),
@@ -197,13 +187,15 @@ const partKey = (
   );
 
 const outdatedKey = (cache: CatalogCache, key: string[]) =>
-  cache.fetchCacheKey(
+  cacheKey(
+    cache,
     JSON.stringify([`${KEY_VERSION}-outdated`, ...catalogKeyPrefix(), ...key])
   );
 
 // The key unstable_cache gives the same read.
 const legacyKey = (cache: CatalogCache, key: string[]) =>
-  cache.fetchCacheKey(
+  cacheKey(
+    cache,
     `strapi-catalog-${JSON.stringify([
       LEGACY_VERSION,
       ...catalogKeyPrefix(),
@@ -223,7 +215,7 @@ const readBody = async (
       Promise.race([
         cache
           .get(hashed, {
-            kindHint: "fetch",
+            kind: "FETCH",
             revalidate: false,
             tags: [],
             softTags: []
@@ -501,17 +493,10 @@ const inLoadContext = <R>(
   revision: string,
   run: () => Promise<R>
 ) => {
-  if (!store) {
-    return storage().run({ catalogRevision: revision } as any, run);
-  }
+  if (!store) return runOutsidePrerender({ catalogRevision: revision }, run);
   // As in unstable_cache: fetches inside the load bypass the fetch cache and keep the page's settings.
-  return storage().run(
-    {
-      ...(store as any),
-      fetchCache: "force-no-store",
-      isUnstableCacheCallback: true,
-      catalogRevision: revision
-    },
+  return runOutsidePrerender(
+    { fetchCache: "force-no-store", catalogRevision: revision },
     run
   );
 };

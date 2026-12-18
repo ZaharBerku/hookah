@@ -7,11 +7,10 @@ export const dynamic = "force-dynamic";
 
 export const metadata = { robots: { index: false, follow: true } };
 
-export default async function Cart({
-  params
-}: {
-  params: { locale: "uk" | "ru" };
+export default async function Cart(props: {
+  params: Promise<{ locale: "uk" | "ru" }>;
 }) {
+  const params = await props.params;
   return (
     <>
       <Breadcrumb

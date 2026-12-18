@@ -19,19 +19,17 @@ export async function generateStaticParams() {
   return [{ locale: "uk" }, { locale: "ru" }];
 }
 
-export async function generateMetadata({
-  params
-}: {
-  params: { locale: "uk" | "ru" };
+export async function generateMetadata(props: {
+  params: Promise<{ locale: "uk" | "ru" }>;
 }) {
+  const params = await props.params;
   return { alternates: buildAlternates(getLocale(params), "") };
 }
 
-export default async function HomePageSSG({
-  params
-}: {
-  params: { locale: "uk" | "ru" };
+export default async function HomePageSSG(props: {
+  params: Promise<{ locale: "uk" | "ru" }>;
 }) {
+  const params = await props.params;
   const { locale } = params;
   if (!locales.includes(locale)) notFound();
   unstable_setRequestLocale(locale);

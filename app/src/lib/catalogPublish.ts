@@ -1,5 +1,4 @@
 import { waitUntil } from "@vercel/functions";
-import { staticGenerationAsyncStorage } from "next/dist/client/components/static-generation-async-storage.external";
 
 import {
   LISTS_PAGE_TAG,
@@ -14,6 +13,7 @@ import {
   publishPreviewOverlay
 } from "@/lib/catalogState";
 import { fetchCatalog } from "@/lib/catalogTransport";
+import { incrementalCacheOf } from "@/lib/nextStore";
 import {
   PublishError,
   type PurgeMode,
@@ -146,14 +146,11 @@ const requestPublication = async (change: CatalogChange) => {
 };
 
 const currentCache = () => {
-  const store =
-    (fetch as any).__nextGetStaticStore?.()?.getStore() ??
-    staticGenerationAsyncStorage.getStore();
-  const cache = store?.incrementalCache ?? (global as any).__incrementalCache;
+  const cache = incrementalCacheOf();
   if (!cache) {
     throw new PublishError("STATE_UNAVAILABLE", "The data cache is missing");
   }
-  return cache as CatalogCache;
+  return cache as unknown as CatalogCache;
 };
 
 const confirm = async (

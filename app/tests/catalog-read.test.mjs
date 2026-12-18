@@ -9,11 +9,9 @@ import {
   stateResponse
 } from "./support/catalog-state.mjs";
 import { appRequire, createLoader, src } from "./support/load-tsx.mjs";
+import { isNotFound, runInRender } from "./support/next-store.mjs";
 
 globalThis.AsyncLocalStorage ??= AsyncLocalStorage;
-const { staticGenerationAsyncStorage } = appRequire(
-  "next/dist/client/components/static-generation-async-storage.external"
-);
 const { IncrementalCache } = appRequire(
   "next/dist/server/lib/incremental-cache"
 );
@@ -52,6 +50,62 @@ afterEach(() => {
 after(() => {
   globalThis.fetch = originalFetch;
 });
+
+// The Vercel data cache client that Next 14 shipped and Next 16 leaves to the platform: one memory
+// per process, cleared for each request, in front of the remote cache the world serves.
+class SuspenseCache {
+  static memory = new Map();
+
+  resetRequestCache() {
+    SuspenseCache.memory.clear();
+  }
+
+  async revalidateTag() {}
+
+  async get(key, ctx) {
+    if (ctx?.kind !== "FETCH") return null;
+    const remembered = SuspenseCache.memory.get(key);
+    if (remembered) return remembered;
+    try {
+      const response = await fetch(
+        `https://suspense.test/v1/suspense-cache/${key}`,
+        {
+          method: "GET",
+          headers: { "x-vercel-cache-tags": ctx.tags?.join(",") || "" }
+        }
+      );
+      if (!response.ok) return null;
+      const value = await response.json();
+      if (value?.kind !== "FETCH") return null;
+      const fresh = response.headers.get("x-vercel-cache-state") === "fresh";
+      const age = Number(response.headers.get("age") || 0);
+      const entry = {
+        value,
+        lastModified: fresh
+          ? Date.now() - age * 1000
+          : Date.now() - 31_536_000_000
+      };
+      SuspenseCache.memory.set(key, entry);
+      return entry;
+    } catch {
+      return null;
+    }
+  }
+
+  async set(key, data, ctx) {
+    if (!ctx.fetchCache) return;
+    SuspenseCache.memory.set(key, { value: data, lastModified: Date.now() });
+    try {
+      await fetch(`https://suspense.test/v1/suspense-cache/${key}`, {
+        method: "POST",
+        headers: { "x-vercel-cache-tags": ctx.tags?.join(",") || "" },
+        body: JSON.stringify({ ...data, tags: undefined })
+      });
+    } catch {
+      return;
+    }
+  }
+}
 
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 const until = async (condition) => {
@@ -170,24 +224,21 @@ const createWorld = () => {
   const newCache = () => {
     const cache = new IncrementalCache({
       dev: false,
-      appDir: true,
-      pagesDir: false,
       minimalMode: true,
-      fetchCache: true,
-      requestHeaders: { "x-vercel-sc-host": "suspense.test" },
-      requestProtocol: "https",
+      requestHeaders: {},
       maxMemoryCacheSize: 50 * 1024 * 1024,
       flushToDisk: false,
-      getPrerenderManifest: () => ({
+      previewProps: { previewModeId: "preview" },
+      prerenderManifest: {
         version: 4,
         routes: {},
         dynamicRoutes: {},
         notFoundRoutes: [],
         preview: { previewModeId: "preview" }
-      }),
+      },
       fetchCacheKeyPrefix: "",
       allowedRevalidateHeaderKeys: [],
-      experimental: {}
+      CurCacheHandler: SuspenseCache
     });
     cache.resetRequestCache();
     return cache;
@@ -211,7 +262,7 @@ const createWorld = () => {
         isStaticGeneration: isr,
         nextFetchId: 1
       };
-      const value = await staticGenerationAsyncStorage.run(store, fn);
+      const value = await runInRender(store, fn);
       return { value, store };
     };
     // A render that ends in an error still shows what it set on its store.
@@ -225,7 +276,7 @@ const createWorld = () => {
       };
       try {
         return {
-          value: await staticGenerationAsyncStorage.run(store, fn),
+          value: await runInRender(store, fn),
           store
         };
       } catch (error) {
@@ -1202,7 +1253,7 @@ test("a brand with only shafts or sold-out products is stored; an empty list or 
       { isr: false }
     );
     await short.settled();
-    assert.match(String(past.error?.digest ?? past.error), /NEXT_NOT_FOUND/);
+    assert.ok(isNotFound(past.error), String(past.error));
     assert.equal(short.entries().length, 0, page);
     assert.equal(short.strapi.calls.length, 1, page);
   }
@@ -1349,7 +1400,7 @@ test("an answer stored before publications existed stays current until a publica
   const variables = { locale: "uk", slug: "molfar" };
   const legacyKey = await world
     .newCache()
-    .fetchCacheKey(
+    .generateCacheKey(
       `strapi-catalog-${JSON.stringify([
         "catalog-v2",
         "http://127.0.0.1:1337",
@@ -1412,7 +1463,7 @@ test("a CMS without publication state keeps serving the catalog stored before pu
   const { print } = appRequire("graphql");
   const legacyKey = await world
     .newCache()
-    .fetchCacheKey(
+    .generateCacheKey(
       `strapi-catalog-${JSON.stringify([
         "catalog-v2",
         "http://127.0.0.1:1337",
@@ -1673,7 +1724,7 @@ test("a missing product is stored as such for minutes unless the CMS withdrew it
     });
   world.strapi.answer = () => undefined;
   const unknown = await notFound("443-never");
-  assert.equal(unknown.error?.digest, "NEXT_NOT_FOUND");
+  assert.ok(isNotFound(unknown.error));
   assert.equal(unknown.store.revalidate, 300);
 
   await world.publish(
@@ -1684,11 +1735,11 @@ test("a missing product is stored as such for minutes unless the CMS withdrew it
     a
   );
   const withdrawn = await notFound("444-gone");
-  assert.equal(withdrawn.error?.digest, "NEXT_NOT_FOUND");
+  assert.ok(isNotFound(withdrawn.error));
   assert.equal(withdrawn.store.revalidate, undefined);
 
   const stillMissing = await notFound("445-new", { all: true });
-  assert.equal(stillMissing.error?.digest, "NEXT_NOT_FOUND");
+  assert.ok(isNotFound(stillMissing.error));
   assert.equal(stillMissing.store.revalidate, 300);
   const appeared = await a.attempt(async () => {
     await a.server.getCachedQuery({
@@ -1931,7 +1982,7 @@ test("a worker reads the shared state copy once to learn that another worker alr
   const slots = new Set();
   for (let slot = 0; slot < 4; slot++) {
     slots.add(
-      await cache.fetchCacheKey(
+      await cache.generateCacheKey(
         JSON.stringify(["catalog-state-v2", "http://127.0.0.1:1337", slot])
       )
     );

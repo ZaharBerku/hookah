@@ -1,6 +1,7 @@
 import { waitUntil } from "@vercel/functions";
 
 import { fetchCatalogRead } from "@/lib/catalogTransport";
+import { cacheKey } from "@/lib/nextStore";
 import { waitForRead, withTimeout } from "@/lib/withTimeout";
 
 /** A publication: its revision and the CMS time it was recorded at, strictly increasing per state row. */
@@ -21,7 +22,7 @@ export type CatalogState = {
 };
 
 export type CatalogCache = {
-  fetchCacheKey(key: string): Promise<string>;
+  generateCacheKey(url: string, init?: RequestInit): Promise<string>;
   get(key: string, ctx: Record<string, unknown>): Promise<any>;
   set(key: string, data: unknown, ctx: Record<string, unknown>): Promise<void>;
   resetRequestCache?(): void;
@@ -250,14 +251,15 @@ const fetchState = ({
 };
 
 const sharedKey = (cache: CatalogCache, slot: number) =>
-  cache.fetchCacheKey(
+  cacheKey(
+    cache,
     JSON.stringify(["catalog-state-v2", ...catalogKeyPrefix(), slot])
   );
 
 const readSharedSlot = async (cache: CatalogCache, slot: number) => {
   try {
     const entry = await cache.get(await sharedKey(cache, slot), {
-      kindHint: "fetch",
+      kind: "FETCH",
       revalidate: false,
       tags: [],
       softTags: []
@@ -347,7 +349,8 @@ const refreshInBackground = (cache: CatalogCache) => {
 };
 
 const overlayKey = (cache: CatalogCache) =>
-  cache.fetchCacheKey(
+  cacheKey(
+    cache,
     JSON.stringify(["catalog-preview-overlay-v1", ...catalogKeyPrefix()])
   );
 
@@ -359,7 +362,7 @@ const readOverlay = async (cache: CatalogCache) => {
     overlayKey(cache)
       .then((key) =>
         cache.get(key, {
-          kindHint: "fetch",
+          kind: "FETCH",
           revalidate: false,
           tags: [],
           softTags: []

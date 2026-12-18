@@ -5,16 +5,19 @@ import { join, relative, sep } from "node:path";
 import { test } from "node:test";
 
 import {
+  STATE_PATH,
   createCatalogState,
   createIncrementalCache,
   withCatalogState
 } from "./support/catalog-state.mjs";
 import { appRequire, createLoader, src } from "./support/load-tsx.mjs";
+import {
+  isNotFound,
+  runInRender,
+  workUnitAsyncStorage
+} from "./support/next-store.mjs";
 
 globalThis.AsyncLocalStorage ??= AsyncLocalStorage;
-const { staticGenerationAsyncStorage } = appRequire(
-  "next/dist/client/components/static-generation-async-storage.external"
-);
 const { gql } = appRequire("@apollo/client");
 const { print } = appRequire("graphql");
 
@@ -64,7 +67,7 @@ const setUp = () => {
       isStaticGeneration: isr,
       nextFetchId: 1
     };
-    return staticGenerationAsyncStorage.run(store, async () => {
+    return runInRender(store, async () => {
       const result = await callback();
       render.last = store;
       return result;
@@ -264,7 +267,6 @@ const productAnswer = (category) => ({
   }
 });
 const NO_PRODUCTS = { data: { products: { data: [] } } };
-const isNotFound = (error) => error?.digest === "NEXT_NOT_FOUND";
 
 const setUpProductPage = (category) => {
   const context = setUp();
@@ -590,6 +592,34 @@ test("lists for filters taken from the URL share a bounded set of slots and neve
   assert.equal(calls.length, repeat);
 });
 
+test("a listing read outside a prerender is served from the data cache on the second read", async () => {
+  const { cachedQuery, calls, incrementalCache, render } = setUp();
+  const answer = globalThis.fetch;
+  const stateReads = [];
+  globalThis.fetch = (url, init) => {
+    if (String(url).includes(STATE_PATH)) stateReads.push(url);
+    return answer(url, init);
+  };
+  const views = [];
+  const view = () =>
+    render(() => {
+      views.push(workUnitAsyncStorage.getStore());
+      return cachedQuery({
+        query: QUERY,
+        variables: { locale: "uk", slug: "listing" },
+        projection: true
+      });
+    });
+  assert.deepEqual((await view()).data, GOOD.data);
+  await settle();
+  assert.equal(dataKeys(incrementalCache).length, 1);
+  assert.deepEqual((await view()).data, GOOD.data);
+  assert.deepEqual(views, [undefined, undefined]);
+  assert.equal(calls.length, 1);
+  assert.equal(stateReads.length, 1);
+  assert.equal(render.last.revalidate, undefined);
+});
+
 test("facet counts are stored in the bounded list slots, not only in worker memory", async () => {
   const { load, calls, incrementalCache, render, answerWith } = setUp();
   answerWith(() => ({
@@ -705,6 +735,7 @@ test("catalog data is stored without a time limit and only by the catalog reader
       "lib/catalogPublish.ts",
       "lib/catalogRead.ts",
       "lib/catalogState.ts",
+      "lib/nextStore.ts",
       "lib/pagePurge.ts"
     ]
   );

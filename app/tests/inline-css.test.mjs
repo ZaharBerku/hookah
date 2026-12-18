@@ -83,8 +83,9 @@ test("stylesheets are imported only through the inline sheet", () => {
 test("pages carry one inline style in <head> and no stylesheet link", (t) => {
   const buildDir = freshBuildDir(t);
   if (!buildDir) return;
-  const pages = walk(join(buildDir, "server/app")).filter((file) =>
-    file.endsWith(".html")
+  // Next renders its default global error page without the app's root layout.
+  const pages = walk(join(buildDir, "server/app")).filter(
+    (file) => file.endsWith(".html") && !file.endsWith("/_global-error.html")
   );
   assert.ok(pages.length >= 4, `only ${pages.length} prerendered pages`);
   for (const file of pages) {

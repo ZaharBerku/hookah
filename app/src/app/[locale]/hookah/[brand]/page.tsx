@@ -92,13 +92,12 @@ const hookahBrandHeading = async (
   return t("brandHeading", { brand, kind: kind ?? t("brandKind") });
 };
 
-export default async function Brand({
-  params,
-  searchParams
-}: {
-  params: { locale: "uk" | "ru"; brand: string };
-  searchParams: ListSearchParams;
+export default async function Brand(props: {
+  params: Promise<{ locale: "uk" | "ru"; brand: string }>;
+  searchParams: Promise<ListSearchParams>;
 }) {
+  const searchParams = await props.searchParams;
+  const params = await props.params;
   const locale = getLocale(params);
   const [{ loading, data }, initialList] = await Promise.all([
     cachedQuery({
@@ -189,13 +188,12 @@ export default async function Brand({
   );
 }
 
-export async function generateMetadata({
-  params,
-  searchParams
-}: {
-  params: { locale: "uk" | "ru"; brand: string };
-  searchParams: ListSearchParams;
+export async function generateMetadata(props: {
+  params: Promise<{ locale: "uk" | "ru"; brand: string }>;
+  searchParams: Promise<ListSearchParams>;
 }) {
+  const searchParams = await props.searchParams;
+  const params = await props.params;
   const locale = getLocale(params);
   const { data } = await cachedQuery({
     query: GET_BRAND_BY_SLUG_QUERY,

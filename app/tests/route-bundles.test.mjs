@@ -1,7 +1,8 @@
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
+import { runInNewContext } from "node:vm";
 
 import { freshBuildDir } from "./support/build.mjs";
 
@@ -12,7 +13,6 @@ const MARKERS = {
   zod: "ZodError",
   "rc-slider": "rc-slider"
 };
-const LAYOUTS = ["/layout", "/[locale]/layout"];
 const ROUTES = {
   "/[locale]/page": {
     without: ["swiper", "photoswipe", "markdown", "zod", "rc-slider"]
@@ -58,17 +58,51 @@ const ROUTES = {
   }
 };
 
+// Next 16 lists other routes' client modules in a page's manifest too, so only the modules whose
+// entry chunk is the page or a layout or boundary above it count.
+const ownEntry = (route) => {
+  const routeDir = route.slice(0, -"/page".length);
+  return (chunk) => {
+    const match = /^static\/chunks\/app(\/.*)?\/([^/]+)-[0-9a-f]+\.js$/.exec(
+      chunk
+    );
+    if (!match) return false;
+    const [, dir = "", name] = match;
+    return name === "page"
+      ? dir === routeDir
+      : dir === routeDir || routeDir.startsWith(`${dir}/`);
+  };
+};
+
+const clientChunks = (buildDir, route) => {
+  const file = join(
+    buildDir,
+    `server/app${route}_client-reference-manifest.js`
+  );
+  assert.ok(existsSync(file), `${route} is in the build`);
+  const scope = {};
+  runInNewContext(readFileSync(file, "utf8"), scope);
+  const { clientModules } = scope.__RSC_MANIFEST[route];
+  const own = ownEntry(route);
+  const files = new Set();
+  for (const { chunks } of Object.values(clientModules)) {
+    const js = chunks
+      .filter((chunk) => chunk.endsWith(".js"))
+      .map(decodeURIComponent);
+    const entries = js.filter((chunk) =>
+      chunk.startsWith("static/chunks/app/")
+    );
+    if (entries.length && !entries.some(own)) continue;
+    for (const chunk of js) files.add(chunk);
+  }
+  return files;
+};
+
 test("each route loads only the heavy libraries it renders", (t) => {
   const buildDir = freshBuildDir(t);
   if (!buildDir) return;
-  const { pages } = JSON.parse(
-    readFileSync(join(buildDir, "app-build-manifest.json"), "utf8")
-  );
   for (const [route, expected] of Object.entries(ROUTES)) {
-    const files = new Set(
-      [...LAYOUTS, route].flatMap((entry) => pages[entry] ?? [])
-    );
-    assert.ok(pages[route], `${route} is in the build`);
+    const files = clientChunks(buildDir, route);
     const code = [...files]
       .filter((file) => file.endsWith(".js"))
       .map((file) => readFileSync(join(buildDir, file), "utf8"))

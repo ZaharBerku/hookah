@@ -9,16 +9,18 @@ export const dynamic = "force-static";
 export const revalidate = false;
 export const generateStaticParams = () => [];
 
-type PageProps = { params: { locale: string } };
+type PageProps = { params: Promise<{ locale: string }> };
 
-export default function About({ params }: PageProps) {
+export default async function About(props: PageProps) {
+  const params = await props.params;
   const locale = requireInfoLocale(params.locale);
   unstable_setRequestLocale(locale);
 
   return <InfoPage locale={locale} path="about" />;
 }
 
-export async function generateMetadata({ params }: PageProps) {
+export async function generateMetadata(props: PageProps) {
+  const params = await props.params;
   return getInfoPageMetadata({
     locale: requireInfoLocale(params.locale),
     path: "about"

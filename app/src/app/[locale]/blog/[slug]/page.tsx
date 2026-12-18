@@ -20,13 +20,14 @@ export const revalidate = false;
 export const maxDuration = 45;
 export const generateStaticParams = () => [];
 
-type PageProps = { params: { locale: string; slug: string } };
+type PageProps = { params: Promise<{ locale: string; slug: string }> };
 
 async function resolveArticle(locale: Locale, slug: string) {
   return (await getArticle(locale, slug)) ?? notFound();
 }
 
-export default async function BlogArticle({ params }: PageProps) {
+export default async function BlogArticle(props: PageProps) {
+  const params = await props.params;
   const locale = requireLocale(params.locale);
   unstable_setRequestLocale(locale);
   const article = await resolveArticle(locale, params.slug);
@@ -46,7 +47,8 @@ export default async function BlogArticle({ params }: PageProps) {
   );
 }
 
-export async function generateMetadata({ params }: PageProps) {
+export async function generateMetadata(props: PageProps) {
+  const params = await props.params;
   const locale = requireLocale(params.locale);
   const article = await resolveArticle(locale, params.slug);
   const title = article.metaTitle ?? article.title;

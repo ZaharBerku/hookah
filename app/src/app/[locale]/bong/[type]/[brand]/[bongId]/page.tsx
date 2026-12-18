@@ -49,11 +49,10 @@ export const revalidate = false;
 export const maxDuration = 45;
 export const generateStaticParams = () => [];
 
-export default async function BongProduct({
-  params
-}: {
-  params: ProductParams;
+export default async function BongProduct(props: {
+  params: Promise<ProductParams>;
 }) {
+  const params = await props.params;
   const { entry, loading, path } = await getBongProduct(params);
   const locale = getLocale(params);
   const [, type, brand, id] = path;
@@ -118,7 +117,10 @@ export default async function BongProduct({
   );
 }
 
-export async function generateMetadata({ params }: { params: ProductParams }) {
+export async function generateMetadata(props: {
+  params: Promise<ProductParams>;
+}) {
+  const params = await props.params;
   const locale = getLocale(params);
   const { entry, path } = await getBongProduct(params);
   const product = entry.attributes;

@@ -38,13 +38,12 @@ import { Category } from "@/utils/types";
 export const dynamic = "force-dynamic";
 export const maxDuration = 45;
 
-export default async function CoalType({
-  params,
-  searchParams
-}: {
-  params: { locale: "uk" | "ru"; type: string };
-  searchParams: ListSearchParams;
+export default async function CoalType(props: {
+  params: Promise<{ locale: "uk" | "ru"; type: string }>;
+  searchParams: Promise<ListSearchParams>;
 }) {
+  const searchParams = await props.searchParams;
+  const params = await props.params;
   const locale = getLocale(params);
   const entry = await requireListingType(locale, "Accessory", params.type);
   const t = await getTranslations({
@@ -128,13 +127,12 @@ export default async function CoalType({
   );
 }
 
-export async function generateMetadata({
-  params,
-  searchParams
-}: {
-  params: { locale: "uk" | "ru"; type: string };
-  searchParams: ListSearchParams;
+export async function generateMetadata(props: {
+  params: Promise<{ locale: "uk" | "ru"; type: string }>;
+  searchParams: Promise<ListSearchParams>;
 }) {
+  const searchParams = await props.searchParams;
+  const params = await props.params;
   const locale = getLocale(params);
   const entry = await requireListingType(locale, "Accessory", params.type);
   const t = await getTranslations({

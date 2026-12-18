@@ -8,8 +8,9 @@ export const maxDuration = 30;
 
 export async function GET(
   request: Request,
-  { params }: { params: { locale: string; slug: string } }
+  props: { params: Promise<{ locale: string; slug: string }> }
 ) {
+  const params = await props.params;
   const { locale, slug } = params;
   if ((locale !== "uk" && locale !== "ru") || !isArticleSlug(slug)) {
     return NextResponse.json({ path: null }, { status: 404 });

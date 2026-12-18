@@ -24,7 +24,7 @@ const WrapperProduct: FC<WrapperProductProps> = ({
 }) => {
   const { attributes, id } = data || {};
   const t = useTranslations("Product");
-  const viewed = useRef<string>();
+  const viewed = useRef<string | undefined>(undefined);
   useEffect(() => {
     if (viewed.current === attributes?.compositeId) return;
     viewed.current = attributes?.compositeId;

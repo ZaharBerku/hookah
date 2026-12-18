@@ -49,11 +49,10 @@ export const revalidate = false;
 export const maxDuration = 45;
 export const generateStaticParams = () => [];
 
-export default async function PodProduct({
-  params
-}: {
-  params: ProductParams;
+export default async function PodProduct(props: {
+  params: Promise<ProductParams>;
 }) {
+  const params = await props.params;
   const { entry, loading, path } = await getPodProduct(params);
   const locale = getLocale(params);
   const [, type, brand, id] = path;
@@ -107,7 +106,10 @@ export default async function PodProduct({
   );
 }
 
-export async function generateMetadata({ params }: { params: ProductParams }) {
+export async function generateMetadata(props: {
+  params: Promise<ProductParams>;
+}) {
+  const params = await props.params;
   const locale = getLocale(params);
   const { entry, path } = await getPodProduct(params);
   const product = entry.attributes;

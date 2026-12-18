@@ -4,6 +4,7 @@ import { resolve } from "node:path";
 import { test } from "node:test";
 
 import { appRequire, createLoader, src } from "./support/load-tsx.mjs";
+import { isNotFound as notFound } from "./support/next-store.mjs";
 
 const { createTranslator } = appRequire("next-intl");
 const messages = Object.fromEntries(
@@ -96,7 +97,6 @@ const loadRoute = (
   })(resolve(routeDir(subtype), `${brandPage ? "[brand]/" : ""}page.tsx`));
 };
 
-const notFound = (error) => error.digest === "NEXT_NOT_FOUND";
 const BASE = "https://hookahstore.com.ua";
 
 const withBaseUrl = (t) => {

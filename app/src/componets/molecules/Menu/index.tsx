@@ -303,7 +303,7 @@ const Menu: FC<MenuProps> = ({ classes, closed, handleClose, onEscape }) => {
   const pathname = usePathname();
   const baseId = useId();
   const navRef = useRef<HTMLElement>(null);
-  const timer = useRef<ReturnType<typeof setTimeout>>();
+  const timer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   const tap = useRef<{ link: string; wasOpen: boolean } | null>(null);
   const backTab = useRef(false);
   const [active, setActive] = useState<string | null>(null);

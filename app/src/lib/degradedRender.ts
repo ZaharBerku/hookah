@@ -1,8 +1,10 @@
+import { renderStore } from "@/lib/nextStore";
+
 export const DEGRADED_RENDER_SECONDS = 60;
 
 export function markDegradedRender(seconds = DEGRADED_RENDER_SECONDS) {
   try {
-    const store = (fetch as any).__nextGetStaticStore?.()?.getStore();
+    const store = renderStore();
     if (!store) return;
     const current = store.revalidate;
     if (

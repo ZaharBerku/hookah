@@ -8,11 +8,10 @@ export const dynamic = "force-dynamic";
 
 export const metadata = { robots: { index: false, follow: true } };
 
-export default async function Favorites({
-  params
-}: {
-  params: { locale: "uk" | "ru" };
+export default async function Favorites(props: {
+  params: Promise<{ locale: "uk" | "ru" }>;
 }) {
+  const params = await props.params;
   const t = await getTranslations({
     locale: params.locale,
     namespace: "FavoritesPage"

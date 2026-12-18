@@ -4,6 +4,7 @@ import { resolve } from "node:path";
 import { test } from "node:test";
 
 import { appRequire, createLoader, src } from "./support/load-tsx.mjs";
+import { isNotFound } from "./support/next-store.mjs";
 
 const React = appRequire("react");
 const { createTranslator } = appRequire("next-intl");
@@ -249,7 +250,6 @@ const jsonLd = (html) =>
       /<script type="application\/ld\+json">([\s\S]*?)<\/script>/g
     )
   ].map((match) => JSON.parse(match[1]));
-const isNotFound = (error) => error.digest === "NEXT_NOT_FOUND";
 
 test("blog routes are static and have no params to prerender at build", () => {
   const { index, detail, calls } = setup();
@@ -502,7 +502,7 @@ test("a Strapi error on the article page is not turned into a 404", async () => 
 test("unknown locales 404 on the index and the article", async () => {
   const { index, detail, calls } = setup();
   for (const locale of ["en", "de"]) {
-    assert.throws(() => index.default({ params: { locale } }), isNotFound);
+    await assert.rejects(index.default({ params: { locale } }), isNotFound);
     await assert.rejects(
       index.generateMetadata({ params: { locale } }),
       isNotFound

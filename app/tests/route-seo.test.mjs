@@ -8,6 +8,7 @@ import { runInThisContext } from "node:vm";
 import ts from "typescript";
 
 import { createLoader } from "./support/load-tsx.mjs";
+import { isNotFound } from "./support/next-store.mjs";
 
 const src = fileURLToPath(new URL("../src/", import.meta.url));
 const require = createRequire(import.meta.url);
@@ -281,7 +282,6 @@ for (const [category, type] of [
   });
 
   test(`${category} rejects unavailable IDs and incomplete product paths`, async () => {
-    const isNotFound = (error) => error.digest === "NEXT_NOT_FOUND";
     const product = fixture(category, type);
     const cases = [
       [[product], "unknown"],
@@ -341,10 +341,7 @@ for (const category of ["hookah", "tobacco"]) {
     for (const products of [[], [fixture("coal", "kokosove")]]) {
       const page = loadProduct(category, products);
       for (const render of [page.default, page.generateMetadata]) {
-        await assert.rejects(
-          render(input),
-          (error) => error.digest === "NEXT_NOT_FOUND"
-        );
+        await assert.rejects(render(input), isNotFound);
       }
     }
   });

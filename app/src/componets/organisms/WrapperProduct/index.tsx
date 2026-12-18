@@ -31,6 +31,14 @@ const WrapperProduct: FC<WrapperProductProps> = ({
     viewed.current = attributes?.compositeId;
     trackProductView(attributes);
   }, [attributes]);
+  const description = (
+    <WrapperInfoProduct label={t("description")}>
+      <DescriptionProduct
+        descriptions={attributes.descriptions}
+        descriptionHtml={attributes.descriptionHtml}
+      />
+    </WrapperInfoProduct>
+  );
   return (
     <div className="flex flex-col gap-16">
       {children}
@@ -44,19 +52,23 @@ const WrapperProduct: FC<WrapperProductProps> = ({
           </WrapperInfoProduct>
         )}
         {compatibleParts}
-        {attributes?.reviews && (
+        {attributes?.reviews ? (
           <ProductReviews
             key={attributes.compositeId}
             odId={Number(attributes.odId)}
             initial={attributes.reviews}
-          />
+          >
+            {({ list, form }) => (
+              <>
+                {list}
+                {description}
+                {form}
+              </>
+            )}
+          </ProductReviews>
+        ) : (
+          description
         )}
-        <WrapperInfoProduct label={t("description")}>
-          <DescriptionProduct
-            descriptions={attributes.descriptions}
-            descriptionHtml={attributes.descriptionHtml}
-          />
-        </WrapperInfoProduct>
       </div>
       <ProductActionsStickyBar
         id={id}

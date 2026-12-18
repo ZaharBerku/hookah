@@ -1,12 +1,21 @@
 "use client";
 
+import { Button } from "@/componets/atoms/Button";
 import { Stars, formatRating } from "@/componets/atoms/Stars";
 import { WrapperInfoProduct } from "@/componets/organisms/WrapperInfoProduct";
 import { GET_PRODUCT_REVIEWS_QUERY } from "@/query/reviews";
 import { useLazyQuery } from "@apollo/client";
 import clsx from "clsx";
 import { useTranslations } from "next-intl";
-import { Dispatch, FC, forwardRef, useEffect, useRef, useState } from "react";
+import {
+  Dispatch,
+  FC,
+  ReactNode,
+  forwardRef,
+  useEffect,
+  useRef,
+  useState
+} from "react";
 
 import {
   type ProductReview,
@@ -75,12 +84,28 @@ const LazyReviewForm: FC<{
   return <FormPlaceholder ref={placeholder} failed={failed} />;
 };
 
+const REVIEW_FORM_ID = "review-form";
+
+const ToReviewForm: FC = () => {
+  const t = useTranslations("Reviews");
+  return (
+    <Button as="a" href={`#${REVIEW_FORM_ID}`} color="second" className="px-6">
+      {t("formTitle")}
+    </Button>
+  );
+};
+
 interface ProductReviewsProps {
   odId: number;
   initial: ProductReviewsData;
+  children: (parts: { list: ReactNode; form: ReactNode }) => ReactNode;
 }
 
-const ProductReviews: FC<ProductReviewsProps> = ({ odId, initial }) => {
+const ProductReviews: FC<ProductReviewsProps> = ({
+  odId,
+  initial,
+  children
+}) => {
   const t = useTranslations("Reviews");
   const [data, setData] = useState<ProductReviewsData>(initial);
   const [loadFailed, setLoadFailed] = useState(false);
@@ -131,36 +156,52 @@ const ProductReviews: FC<ProductReviewsProps> = ({ odId, initial }) => {
     </span>
   ) : undefined;
 
-  return (
+  const list = (
     <WrapperInfoProduct id="reviews" label={t("title")} aside={summary}>
       <div className="flex flex-col gap-8 select-text">
         {shown > 0 ? (
-          <div className="flex flex-col gap-4">
-            <ul className="flex flex-col">
-              {data.reviews.map((review) => (
-                <li
-                  key={review.id}
-                  className="border-t border-light-dark-secondary py-4 first:border-t-0 first:pt-0"
-                >
-                  <ReviewItem review={review} />
-                </li>
-              ))}
-            </ul>
-            {shown < data.total && (
-              <ShowMoreReviews
-                loading={loading}
-                failed={loadFailed}
-                onClick={loadMore}
-              />
-            )}
-          </div>
+          <>
+            <ToReviewForm />
+            <div className="flex flex-col gap-4">
+              <ul className="flex flex-col">
+                {data.reviews.map((review) => (
+                  <li
+                    key={review.id}
+                    className="border-t border-light-dark-secondary py-4 first:border-t-0 first:pt-0"
+                  >
+                    <ReviewItem review={review} />
+                  </li>
+                ))}
+              </ul>
+              {shown < data.total && (
+                <ShowMoreReviews
+                  loading={loading}
+                  failed={loadFailed}
+                  onClick={loadMore}
+                />
+              )}
+            </div>
+          </>
         ) : (
-          <p className="text-sm text-secondary-base">{t("empty")}</p>
+          <>
+            <p className="text-sm text-secondary-base">{t("empty")}</p>
+            <ToReviewForm />
+          </>
         )}
-        <LazyReviewForm odId={odId} onSubmitted={handleSubmitted} />
       </div>
     </WrapperInfoProduct>
   );
+
+  const form = (
+    <section
+      id={REVIEW_FORM_ID}
+      className="w-full scroll-mt-[5.5rem] py-2 select-text md:py-10"
+    >
+      <LazyReviewForm odId={odId} onSubmitted={handleSubmitted} />
+    </section>
+  );
+
+  return <>{children({ list, form })}</>;
 };
 
 export { ProductReviews };

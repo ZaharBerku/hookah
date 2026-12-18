@@ -413,6 +413,15 @@ const WEIGHT_GROUP = {
 const NO_REVIEWS = {
   data: { productReviews: { total: 0, average: null, reviews: [] } }
 };
+const storedOperations = (incrementalCache) =>
+  dataKeys(incrementalCache)
+    .map(
+      (key) =>
+        key
+          .find((part) => typeof part === "string" && /\bquery \w+/.test(part))
+          ?.match(/\bquery (\w+)/)[1]
+    )
+    .sort();
 const renderTobacco = async (render) => {
   const [, page] = render;
   const element = await page();
@@ -436,8 +445,10 @@ test("a rejected weight variant query leaves the tobacco page as it was", async 
   assert.equal(after.page.data.attributes.compositeId, "1-product");
   assert.equal("itemVariant" in after.page.data.attributes, false);
   assert.deepEqual(after.page.weightOptions, []);
-  // The product and its reviews are stored, the rejected variant query is not.
-  assert.equal(dataKeys(incrementalCache).length, 2);
+  assert.deepEqual(storedOperations(incrementalCache), [
+    "GetProductByCompositeId",
+    "GetProductReviews"
+  ]);
   assert.ok(
     calls.some(({ body }) => body.operationName === WEIGHT_VARIANTS),
     "the variant query was never sent"
@@ -467,7 +478,11 @@ test("a rejected weight variant query leaves the tobacco page as it was", async 
     unitCode: "GRM"
   });
   await settle();
-  assert.equal(dataKeys(incrementalCache).length, 3);
+  assert.deepEqual(storedOperations(incrementalCache), [
+    "GetProductByCompositeId",
+    "GetProductReviews",
+    WEIGHT_VARIANTS
+  ]);
 });
 
 const walk = (dir) =>

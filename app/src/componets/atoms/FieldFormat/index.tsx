@@ -35,6 +35,8 @@ const FieldFormat: FC<FieldFormatProps> = ({
   const baseId = useId();
   const inputId = id ?? `${baseId}input`;
   const helperId = `${baseId}helper`;
+  const describedBy =
+    cx(props["aria-describedby"], helperText && helperId) || undefined;
   return (
     <div className={cx(classes?.wrapper, full ? "w-full" : "w-fit")}>
       <div
@@ -70,7 +72,7 @@ const FieldFormat: FC<FieldFormatProps> = ({
             id={inputId}
             aria-required={label && isRequred ? true : undefined}
             aria-invalid={isError ? true : undefined}
-            aria-describedby={helperText ? helperId : undefined}
+            aria-describedby={describedBy}
             className={cx(
               "text-black outline-none h-full w-full placeholder:text-base placeholder:font-light",
               props?.className

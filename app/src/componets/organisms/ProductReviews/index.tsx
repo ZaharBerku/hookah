@@ -2,7 +2,6 @@
 
 import { Button } from "@/componets/atoms/Button";
 import { Stars, formatRating } from "@/componets/atoms/Stars";
-import { hasRating } from "@/componets/molecules/RatingSummary";
 import { WrapperInfoProduct } from "@/componets/organisms/WrapperInfoProduct";
 import { GET_PRODUCT_REVIEWS_QUERY } from "@/query/reviews";
 import { useLazyQuery } from "@apollo/client";
@@ -13,14 +12,22 @@ import { FC, useState } from "react";
 import {
   type ProductReview,
   type ProductReviews as ProductReviewsData,
-  REVIEWS_PAGE_SIZE
+  REVIEWS_PAGE_SIZE,
+  hasRating
 } from "@/utils/catalog/reviews";
 
 import { ReviewItem } from "./ReviewItem";
 
+const ReviewFormPlaceholder = () => (
+  <div
+    aria-hidden="true"
+    className="h-[49rem] rounded-lg border border-light-dark-secondary md:h-[36rem]"
+  />
+);
+
 const ReviewForm = dynamic(
   () => import("./ReviewForm").then((module) => module.ReviewForm),
-  { ssr: false }
+  { ssr: false, loading: ReviewFormPlaceholder }
 );
 
 interface ProductReviewsProps {

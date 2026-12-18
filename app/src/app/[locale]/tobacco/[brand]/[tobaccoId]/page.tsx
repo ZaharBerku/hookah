@@ -60,18 +60,20 @@ export default async function TobaccoProduct(props: {
   const brandName = product.brand?.data?.attributes?.name;
   const [, slugBrand, id] = path;
   const productUrl = buildAlternates(locale, path).canonical;
-  const { weight, options: weightOptions } = await loadTobaccoWeights({
-    brand: slugBrand,
-    compositeId: product.compositeId,
-    fetchVariants: (brand, signal) =>
-      loadTobaccoBrandProducts(locale, brand, signal),
-    onUnavailable: markCatalogDegraded
-  });
+  const [{ weight, options: weightOptions }, reviews] = await Promise.all([
+    loadTobaccoWeights({
+      brand: slugBrand,
+      compositeId: product.compositeId,
+      fetchVariants: (brand, signal) =>
+        loadTobaccoBrandProducts(locale, brand, signal),
+      onUnavailable: markCatalogDegraded
+    }),
+    reviewsEnabled(product.category?.data?.attributes?.name)
+      ? loadProductReviews(locale, product.compositeId, product.odId)
+      : null
+  ]);
   // The weight options come from the brand's tobacco products, so their publications replace this page.
   addPageTags([groupPageTag(`tobacco:${slugBrand}`)]);
-  const reviews = reviewsEnabled(product.category?.data?.attributes?.name)
-    ? await loadProductReviews(locale, product.compositeId, product.odId)
-    : null;
   const jsonLd = buildProductJsonLd({
     product,
     locale,

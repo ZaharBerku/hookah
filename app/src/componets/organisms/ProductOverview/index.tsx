@@ -3,13 +3,14 @@ import { Colors } from "@/componets/molecules/Colors";
 import { DeliveryInfo } from "@/componets/molecules/DeliveryInfo";
 import { Price } from "@/componets/molecules/Price";
 import { ProductAvailability } from "@/componets/molecules/ProductAvailability";
-import { RatingSummary, hasRating } from "@/componets/molecules/RatingSummary";
+import { RatingSummary } from "@/componets/molecules/RatingSummary";
 import { Weights } from "@/componets/molecules/Weights";
 import { ProductActions } from "@/componets/organisms/ProductActions";
 import { RangesTaste } from "@/componets/organisms/RangesTaste";
 import { DocumentNode } from "@apollo/client";
 import { FC, ReactNode } from "react";
 
+import { hasRating } from "@/utils/catalog/reviews";
 import type { WeightOption } from "@/utils/catalog/tobaccoWeight";
 import { isInStock } from "@/utils/helpers";
 import { effectiveDiscount } from "@/utils/helpers/calculeteAmountWithDiscount";

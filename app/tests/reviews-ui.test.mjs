@@ -145,3 +145,174 @@ test("the review form carries the consent line and the trap field", () => {
   assert.equal((html.match(/type="radio"/g) ?? []).length, 5);
   assert.match(html, /maxLength="1000"|maxlength="1000"/);
 });
+
+const reviewOf = (overrides) => ({
+  id: "1",
+  rating: 5,
+  text: null,
+  firstName: "Олена",
+  lastName: "Коваль",
+  createdAt: "2026-12-20T22:30:00.000Z",
+  ...overrides
+});
+
+test("a review date is the Kyiv day and survives an engine without the time zone", () => {
+  const path = resolve(
+    src,
+    "componets/organisms/ProductReviews/ReviewItem.tsx"
+  );
+  const { ReviewItem } = loadFor()(path);
+  assert.match(render(ReviewItem, { review: reviewOf() }), /21\.12\.2026/);
+
+  const { DateTimeFormat } = Intl;
+  Intl.DateTimeFormat = function () {
+    throw new RangeError("Invalid time zone specified");
+  };
+  try {
+    const { ReviewItem: Fallback } = loadFor()(path);
+    const html = render(Fallback, { review: reviewOf() });
+    assert.match(html, /20\.12\.2026/);
+    assert.match(html, /Олена Коваль/);
+  } finally {
+    Intl.DateTimeFormat = DateTimeFormat;
+  }
+});
+
+test("long runs of empty lines in a review are collapsed when shown", () => {
+  const { ReviewItem } = loadFor()(
+    resolve(src, "componets/organisms/ProductReviews/ReviewItem.tsx")
+  );
+  const html = render(ReviewItem, {
+    review: reviewOf({
+      text: "Добрий\n\n\n\n\n\n\nтовар\r\n \r\n\r\n\r\nдякую\n\nок"
+    })
+  });
+  assert.ok(html.includes("Добрий\n\nтовар\n\nдякую\n\nок"), html);
+});
+
+test("the rating check lives with the pure review helpers", () => {
+  const { hasRating } = createLoader({})(
+    resolve(src, "utils/catalog/reviews.ts")
+  );
+  assert.equal(hasRating({ total: 2, average: 4.5, reviews: [] }), true);
+  assert.equal(hasRating({ total: 0, average: null, reviews: [] }), false);
+  assert.equal(hasRating({ total: 1, average: null, reviews: [] }), false);
+  assert.equal(hasRating(null), false);
+  for (const file of [
+    "componets/molecules/RatingSummary/index.tsx",
+    "componets/organisms/ProductOverview/index.tsx",
+    "componets/organisms/ProductReviews/index.tsx"
+  ]) {
+    const source = readFileSync(resolve(src, file), "utf8");
+    assert.doesNotMatch(source, /export const hasRating/, file);
+    assert.doesNotMatch(source, /hasRating[^\n]*from "@\/componets/, file);
+  }
+});
+
+test("each answer of the review route maps to its message", () => {
+  const { reviewErrorKey } = createLoader({})(
+    resolve(src, "utils/catalog/reviews.ts")
+  );
+  assert.equal(reviewErrorKey("INVALID"), "errorInvalid");
+  assert.equal(reviewErrorKey("NO_ORDER"), "errorNoOrder");
+  assert.equal(reviewErrorKey("DUPLICATE"), "errorDuplicate");
+  assert.equal(reviewErrorKey("TOO_MANY"), "errorTooMany");
+  for (const other of [
+    "PRODUCT_NOT_FOUND",
+    "FAILED",
+    "constructor",
+    "toString",
+    undefined,
+    null,
+    42
+  ]) {
+    assert.equal(reviewErrorKey(other), "errorFailed", String(other));
+  }
+});
+
+test("the server HTML of the reviews block holds the first reviews and the rating", () => {
+  const { ProductReviews } = createLoader({
+    "next-intl": {
+      useTranslations: (namespace) =>
+        createTranslator({ locale: "uk", messages: messages.uk, namespace }),
+      useLocale: () => "uk"
+    },
+    "@apollo/client": {
+      useLazyQuery: () => [async () => ({}), { loading: false }]
+    },
+    "@/query/reviews": { GET_PRODUCT_REVIEWS_QUERY: {} },
+    "next/dynamic": (_load, { loading: Loading }) => Loading,
+    "@/utils/navigation": {
+      Link: (props) => React.createElement("a", props)
+    }
+  })(resolve(src, "componets/organisms/ProductReviews/index.tsx"));
+  const html = render(ProductReviews, {
+    odId: 101,
+    initial: {
+      total: 7,
+      average: 4.5,
+      reviews: [
+        reviewOf({
+          id: "1",
+          text: "Тягне легко",
+          phone: "+380501234567"
+        }),
+        reviewOf({
+          id: "2",
+          rating: 4,
+          firstName: "Іван",
+          lastName: "Мельник",
+          text: "Дим густий",
+          phone: "0671112233"
+        })
+      ]
+    }
+  });
+  assert.match(html, /id="reviews"/);
+  assert.match(html, /Олена Коваль/);
+  assert.match(html, /Іван Мельник/);
+  assert.match(html, /Тягне легко/);
+  assert.match(html, /Дим густий/);
+  assert.match(html, /4\.5/);
+  assert.match(html, /7 відгуків/);
+  assert.match(html, /Показати ще/);
+  assert.doesNotMatch(html, /\+?3?8?0\d{9}|\d{3}[ -]\d{3}[ -]\d{2}[ -]\d{2}/);
+  assert.match(
+    html,
+    /<div aria-hidden="true" class="h-\[49rem\][^"]*md:h-\[36rem\]"><\/div>/
+  );
+});
+
+test("a phone field keeps the described-by ids it is given", () => {
+  const { FieldFormat } = createLoader({})(
+    resolve(src, "componets/atoms/FieldFormat/index.tsx")
+  );
+  const base = { name: "phone", format: "+38 (###) ### ## ##", value: "" };
+  const describedBy = (html) =>
+    html.match(/<input[^>]*aria-describedby="([^"]*)"/)?.[1] ?? null;
+  assert.equal(describedBy(render(FieldFormat, base)), null);
+  assert.equal(
+    describedBy(render(FieldFormat, { ...base, "aria-describedby": "err" })),
+    "err"
+  );
+  const both = describedBy(
+    render(FieldFormat, {
+      ...base,
+      "aria-describedby": "err",
+      helperText: "Wrong"
+    })
+  );
+  assert.match(both ?? "", /^err \S+helper$/);
+  const helperOnly = describedBy(
+    render(FieldFormat, { ...base, helperText: "Wrong" })
+  );
+  assert.match(helperOnly ?? "", /^\S+helper$/);
+});
+
+test("the review form posts and never sends the phone through the URL", () => {
+  const { ReviewForm } = loadFor()(
+    resolve(src, "componets/organisms/ProductReviews/ReviewForm.tsx")
+  );
+  const html = render(ReviewForm, { odId: 101, onSubmitted: () => {} });
+  assert.match(html, /<form[^>]*method="post"/);
+});

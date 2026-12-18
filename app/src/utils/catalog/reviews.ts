@@ -45,3 +45,25 @@ export const withReviews = <
   entry?.attributes
     ? { ...entry, attributes: { ...entry.attributes, reviews } }
     : entry;
+
+export const hasRating = (
+  reviews?: ProductReviews | null
+): reviews is ProductReviews & { average: number } =>
+  Boolean(reviews && reviews.total > 0 && typeof reviews.average === "number");
+
+const REVIEW_ERROR_KEYS = {
+  INVALID: "errorInvalid",
+  NO_ORDER: "errorNoOrder",
+  DUPLICATE: "errorDuplicate",
+  TOO_MANY: "errorTooMany"
+} as const;
+
+export type ReviewErrorKey =
+  | (typeof REVIEW_ERROR_KEYS)[keyof typeof REVIEW_ERROR_KEYS]
+  | "errorFailed";
+
+export const reviewErrorKey = (code: unknown): ReviewErrorKey =>
+  typeof code === "string" &&
+  Object.prototype.hasOwnProperty.call(REVIEW_ERROR_KEYS, code)
+    ? REVIEW_ERROR_KEYS[code as keyof typeof REVIEW_ERROR_KEYS]
+    : "errorFailed";

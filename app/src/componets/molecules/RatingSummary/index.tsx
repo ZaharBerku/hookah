@@ -4,16 +4,11 @@ import { StarIcon, formatRating } from "@/componets/atoms/Stars";
 import { useTranslations } from "next-intl";
 import { FC } from "react";
 
-import type { ProductReviews } from "@/utils/catalog/reviews";
+import { type ProductReviews, hasRating } from "@/utils/catalog/reviews";
 
 interface RatingSummaryProps {
   reviews?: ProductReviews | null;
 }
-
-export const hasRating = (
-  reviews?: ProductReviews | null
-): reviews is ProductReviews & { average: number } =>
-  Boolean(reviews && reviews.total > 0 && typeof reviews.average === "number");
 
 const RatingSummary: FC<RatingSummaryProps> = ({ reviews }) => {
   const t = useTranslations("Reviews");

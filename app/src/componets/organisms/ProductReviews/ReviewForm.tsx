@@ -8,14 +8,26 @@ import { StarIcon } from "@/componets/atoms/Stars";
 import { Typography } from "@/componets/atoms/Typography";
 import clsx from "clsx";
 import { useTranslations } from "next-intl";
-import { type FC, type FormEvent, useId, useRef, useState } from "react";
+import {
+  type Dispatch,
+  type FC,
+  type FormEvent,
+  useEffect,
+  useId,
+  useRef,
+  useState
+} from "react";
 
 import {
   UA_PHONE_FORMAT,
   UA_PHONE_REGEX,
   normalizeUaPhoneDigits
 } from "@/lib/phone";
-import type { ProductReview } from "@/utils/catalog/reviews";
+import {
+  type ProductReview,
+  type ReviewErrorKey,
+  reviewErrorKey
+} from "@/utils/catalog/reviews";
 
 const TEXT_MAX = 1000;
 const NAME_MAX = 50;
@@ -41,14 +53,12 @@ const EMPTY: Values = {
   website: ""
 };
 
-const ERROR_KEYS = {
-  INVALID: "errorInvalid",
-  NO_ORDER: "errorNoOrder",
-  DUPLICATE: "errorDuplicate",
-  TOO_MANY: "errorTooMany"
-} as const;
-
-type ErrorKey = (typeof ERROR_KEYS)[keyof typeof ERROR_KEYS] | "errorFailed";
+const CHECKED_FIELDS: FieldName[] = [
+  "firstName",
+  "lastName",
+  "phone",
+  "rating"
+];
 
 const invalidFields = (values: Values): FieldName[] => {
   const fields: FieldName[] = [];
@@ -68,7 +78,7 @@ const isReview = (value: any): value is ProductReview =>
 
 interface ReviewFormProps {
   odId: number;
-  onSubmitted: (review?: ProductReview) => void;
+  onSubmitted: Dispatch<ProductReview | undefined>;
 }
 
 const ReviewForm: FC<ReviewFormProps> = ({ odId, onSubmitted }) => {
@@ -77,10 +87,37 @@ const ReviewForm: FC<ReviewFormProps> = ({ odId, onSubmitted }) => {
   const [values, setValues] = useState<Values>(EMPTY);
   const [hoverRating, setHoverRating] = useState(0);
   const [sending, setSending] = useState(false);
-  const [error, setError] = useState<ErrorKey | null>(null);
+  const [error, setError] = useState<ReviewErrorKey | null>(null);
+  const [errorShown, setErrorShown] = useState(0);
   const [invalid, setInvalid] = useState<FieldName[]>([]);
   const [sent, setSent] = useState(false);
+  const formRef = useRef<HTMLFormElement>(null);
+  const errorRef = useRef<HTMLParagraphElement>(null);
   const thanksRef = useRef<HTMLParagraphElement>(null);
+  const focusField = useRef<FieldName | null>(null);
+
+  useEffect(() => {
+    if (sent) thanksRef.current?.focus();
+  }, [sent]);
+
+  useEffect(() => {
+    if (!errorShown) return;
+    const name = focusField.current;
+    const control = name ? formRef.current?.elements.namedItem(name) : null;
+    const target =
+      control instanceof RadioNodeList
+        ? (control[0] as HTMLElement | undefined)
+        : (control as HTMLElement | null | undefined);
+    (target ?? errorRef.current)?.focus();
+  }, [errorShown]);
+
+  const showError = (key: ReviewErrorKey, fields: FieldName[] = []) => {
+    setInvalid(fields);
+    focusField.current =
+      CHECKED_FIELDS.find((field) => fields.includes(field)) ?? null;
+    setError(key);
+    setErrorShown((count) => count + 1);
+  };
 
   const update = (field: FieldName, value: string | number) => {
     setValues((current) => ({ ...current, [field]: value }));
@@ -93,12 +130,12 @@ const ReviewForm: FC<ReviewFormProps> = ({ odId, onSubmitted }) => {
     setError(null);
     const wrong = invalidFields(values);
     if (wrong.length) {
-      setInvalid(wrong);
-      setError("errorInvalid");
+      showError("errorInvalid", wrong);
       return;
     }
     setSending(true);
-    let result: { ok: boolean; review?: ProductReview } | ErrorKey;
+    let result: { ok: boolean; review?: ProductReview } | ReviewErrorKey;
+    let rejected: FieldName[] = [];
     try {
       const response = await fetch("/api/reviews", {
         method: "POST",
@@ -121,14 +158,10 @@ const ReviewForm: FC<ReviewFormProps> = ({ odId, onSubmitted }) => {
         };
       } else {
         const code = body?.error;
-        result = Object.prototype.hasOwnProperty.call(ERROR_KEYS, code)
-          ? ERROR_KEYS[code as keyof typeof ERROR_KEYS]
-          : "errorFailed";
+        result = reviewErrorKey(code);
         if (code === "INVALID" && Array.isArray(body?.fields)) {
-          setInvalid(
-            body.fields.filter((field: unknown): field is FieldName =>
-              Object.prototype.hasOwnProperty.call(EMPTY, String(field))
-            )
+          rejected = body.fields.filter((field: unknown): field is FieldName =>
+            Object.prototype.hasOwnProperty.call(EMPTY, String(field))
           );
         }
       }
@@ -137,13 +170,12 @@ const ReviewForm: FC<ReviewFormProps> = ({ odId, onSubmitted }) => {
     }
     setSending(false);
     if (typeof result === "string") {
-      setError(result);
+      showError(result, rejected);
       return;
     }
     setValues(EMPTY);
     setSent(true);
     onSubmitted(result.review);
-    requestAnimationFrame(() => thanksRef.current?.focus());
   };
 
   if (sent) {
@@ -170,6 +202,8 @@ const ReviewForm: FC<ReviewFormProps> = ({ odId, onSubmitted }) => {
 
   return (
     <form
+      ref={formRef}
+      method="post"
       noValidate
       onSubmit={handleSubmit}
       aria-labelledby={titleId}
@@ -270,8 +304,8 @@ const ReviewForm: FC<ReviewFormProps> = ({ odId, onSubmitted }) => {
                     rating <= shownRating
                       ? "text-primary"
                       : isInvalid("rating")
-                        ? "text-accent-content/40"
-                        : "text-light-dark-accent"
+                        ? "text-accent-content"
+                        : "text-primary-base"
                   )}
                 />
               </label>
@@ -305,9 +339,12 @@ const ReviewForm: FC<ReviewFormProps> = ({ odId, onSubmitted }) => {
 
       {error && (
         <p
+          key={errorShown}
+          ref={errorRef}
           id={errorId}
           role="alert"
-          className="rounded-lg bg-secondary-content px-4 py-3 text-sm text-accent-content"
+          tabIndex={-1}
+          className="rounded-lg bg-secondary-content px-4 py-3 text-sm text-accent-content outline-none"
         >
           {t(error)}
         </p>

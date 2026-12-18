@@ -70,7 +70,7 @@ export const allowlistedDocumentsAt = (ref) => {
         .map((ext) => resolve(root, `${module.slice(2)}.${ext}`))
         .find(existsSync);
       const document = load(file)[name];
-      if (typeof document === "function") continue;
+      if (typeof document !== "object") continue;
       if (document?.kind !== "Document") {
         throw new Error(
           `${module} ${name} at ${ref} is not a GraphQL document`

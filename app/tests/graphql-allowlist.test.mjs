@@ -141,7 +141,25 @@ test("the proxy accepts the pod variants document and no edited copy of it", () 
 // City pages list whole sections now; this automation-only read had no browser caller.
 const RETIRED = new Set(["GetLandingCandidates"]);
 
+const { buildListFilters } = load(resolve(src, "utils/catalog/filters.ts"));
+const { listSplit, splitFilters } = load(
+  resolve(src, "utils/catalog/productPage.ts")
+);
+// The browser sends the filters as JSON.
+const hookahOrder = JSON.parse(
+  JSON.stringify(
+    splitFilters(buildListFilters({ category: "hookah" }), listSplit("hookah"))
+  )
+);
+
 const VARIABLES = {
+  GetProductsOrder: {
+    locale: "uk",
+    filters: hookahOrder.head,
+    countFilters: hookahOrder.tail,
+    start: 0,
+    limit: schema.PRODUCTS_ORDER_LIMIT
+  },
   GetProductsByOdId: { locale: "uk", odIds: [1], limit: 1 },
   GetProductsRange: { locale: "uk", start: 0, limit: 24 },
   ChangeProductLikes: { odId: 1, delta: 1 },

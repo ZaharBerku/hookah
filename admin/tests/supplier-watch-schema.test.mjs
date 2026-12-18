@@ -111,6 +111,8 @@ describe("supplier watch content types", () => {
       "bannedBrands",
       "bannedCategoryUrls",
       "inStockOnlyBrands",
+      "minMarginPercent",
+      "minMarginChangedAt",
       "telegramUpdateOffset",
     ]);
   });
@@ -588,6 +590,16 @@ describe("supplier watch types on Strapi", { skip: SKIP_REASON }, () => {
     assert.equal(settings.telegramChatId, "-100123");
     assert.equal(settings.telegramThreadId, 7);
     assert.deepEqual(settings.bannedBrands, ["Banned"]);
+
+    const margin = await callTool("write_supplier-watch-settings", { data: { minMarginPercent: 20 } });
+    assert.equal(margin.isError, undefined, JSON.stringify(margin));
+    const stamped = await documents(SUPPLIER_WATCH_SETTINGS_UID).findFirst();
+    assert.deepEqual([Number(stamped.minMarginPercent), Boolean(stamped.minMarginChangedAt), stamped.telegramChatId], [20, true, "-100123"]);
+    const refused = await callTool("write_supplier-watch-settings", { data: { minMarginPercent: 100 } });
+    assert.equal(refused.isError, true, JSON.stringify(refused));
+    const off = await callTool("write_supplier-watch-settings", { data: { minMarginPercent: 0 } });
+    assert.equal(off.isError, undefined, JSON.stringify(off));
+    assert.equal((await documents(SUPPLIER_WATCH_SETTINGS_UID).findFirst()).minMarginPercent, null);
 
     const watch = await documents(SUPPLIER_WATCH_UID).create({
       data: { title: "Hornet hookahs", listingUrl: "https://opt.kalyanchik.ua/kaljany/kalny-hornet/" },

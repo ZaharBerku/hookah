@@ -12,6 +12,18 @@ export const maxDuration = 30;
 
 const MAX_BODY_BYTES = 64_000;
 
+const causesOf = (error: unknown) => {
+  const causes: string[] = [];
+  for (
+    let cause = (error as { cause?: unknown })?.cause;
+    cause && causes.length < 4;
+    cause = (cause as { cause?: unknown }).cause
+  ) {
+    causes.push(cause instanceof Error ? cause.message : String(cause));
+  }
+  return causes;
+};
+
 // An empty, unreadable or unknown body keeps the original meaning: refresh everything.
 const readRequest = async (request: NextRequest): Promise<PublishRequest> => {
   let text = "";
@@ -70,7 +82,11 @@ export async function POST(request: NextRequest) {
     });
   } catch (error) {
     const code = publishErrorCode(error) ?? "REFRESH_FAILED";
-    console.error("Storefront refresh failed", { code });
+    console.error("Storefront refresh failed", {
+      code,
+      message: (error as Error)?.message,
+      causes: causesOf(error)
+    });
     // 503 means a missing secret to the CMS, so every other failure is a 502 it retries.
     return NextResponse.json({ error: code }, { status: 502 });
   }

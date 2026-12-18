@@ -87,8 +87,6 @@ interface PlainListInput {
   namespace: string;
 }
 
-// Lists without their own metadata inherit the site title; a later page gets a
-// title and description of its own.
 export const plainListMetadata = async ({
   locale,
   searchParams,
@@ -100,7 +98,14 @@ export const plainListMetadata = async ({
     path,
     canonicalListPage(searchParams)
   );
-  if (canonicalListPage(searchParams) <= 1) return { alternates };
+  if (canonicalListPage(searchParams) <= 1) {
+    const t = await getTranslations({ locale, namespace });
+    return {
+      title: t("Metadata.title"),
+      description: t("Metadata.description"),
+      alternates
+    };
+  }
   const [t, tSite] = await Promise.all([
     getTranslations({ locale, namespace }),
     getTranslations({ locale, namespace: "Metadata" })

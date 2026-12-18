@@ -7,6 +7,7 @@ import { GET_BRAND_BY_SLUG_QUERY } from "@/query/brand";
 import { getTranslations } from "next-intl/server";
 import { notFound } from "next/navigation";
 
+import { brandSubtypeHome } from "@/lib/brandSubtypeHome";
 import { getBrandTexts } from "@/lib/brandTexts";
 import {
   isLaterListPage,
@@ -161,6 +162,10 @@ export async function generateMetadata(props: {
         slug: params.brand.replace(/-/g, "_")
       })
   });
+  const subtype = await brandSubtypeHome(locale, params.type, params.brand);
+  const canonicalPath = subtype
+    ? `accessory/${params.type}/${subtype}/${params.brand}`
+    : `accessory/${params.type}/${params.brand}`;
   return {
     title,
     description,
@@ -173,7 +178,7 @@ export async function generateMetadata(props: {
     }),
     alternates: buildAlternates(
       locale,
-      `accessory/${params.type}/${params.brand}`,
+      canonicalPath,
       canonicalListPage(searchParams)
     ),
     openGraph: {
@@ -190,7 +195,7 @@ export async function generateMetadata(props: {
         }
       ],
       type: "website",
-      url: `${process.env.NEXT_PUBLIC_BASE_URL}/${locale}/accessory/${params.type}/${params.brand}`,
+      url: `${process.env.NEXT_PUBLIC_BASE_URL}/${locale}/${canonicalPath}`,
       locale: locale === "uk" ? "uk_UA" : "ru_UA"
     }
   };

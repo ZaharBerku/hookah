@@ -134,6 +134,7 @@ const loadAccessoryBrandPage = (name, slug) =>
       listPageText: async (_l, _s, texts) => texts
     },
     "@/lib/listingRobots": { getListingRobots: async () => undefined },
+    "@/lib/brandSubtypeHome": { brandSubtypeHome: async () => undefined },
     "@/lib/productList": {
       canonicalListPage: () => undefined,
       getInitialProductList: async () => ({ products: [] })

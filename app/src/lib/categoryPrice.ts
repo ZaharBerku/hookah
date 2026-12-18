@@ -32,10 +32,10 @@ const pricesOf = (
     .map((product) => effectivePrice(product, category))
     .filter((price): price is number => price !== undefined);
 
-// Awaited without a deadline: on Vercel a request abandoned by a timeout race
-// may never finish writing the data cache, so the price would never appear.
 type PriceScope = { subtype?: string; withShafts?: boolean };
 
+// Awaited without a deadline: on Vercel a request abandoned by a timeout race
+// may never finish writing the data cache, so the price would never appear.
 export const getCategoryPriceRange = async (
   category: string,
   brandSlug?: string,

@@ -867,3 +867,51 @@ test("coal brand titles take the same form in both languages", () => {
     assert.equal(ukTitle.includes(" — купити"), ruTitle.includes(" — купить"));
   }
 });
+
+test("a named hookah brand title keeps its alias and drops a price that would push it past 65 characters", async () => {
+  const cases = [
+    [
+      "YAHYA",
+      "yahya",
+      2900,
+      "uk",
+      "YAHYA (Яха): кальяни — купити від 2900 грн | Hookah Store"
+    ],
+    [
+      "YAHYA",
+      "yahya",
+      2900,
+      "ru",
+      "YAHYA (Яха): кальяны — купить от 2900 грн | Hookah Store"
+    ],
+    [
+      "Karma",
+      "karma",
+      6040,
+      "uk",
+      "Karma (Карма): шахти та кальяни — купити | Hookah Store"
+    ],
+    [
+      "Karma",
+      "karma",
+      6040,
+      "ru",
+      "Karma (Карма): шахты и кальяны — купить | Hookah Store"
+    ],
+    [
+      "Totem",
+      "totem",
+      4750,
+      "uk",
+      "Totem (Тотем): шахти та кальяни — купити | Hookah Store"
+    ]
+  ];
+  for (const [name, slug, price, locale, expected] of cases) {
+    const page = loadHookahBrandPage(name, slug, { price });
+    const metadata = await page.generateMetadata({
+      params: { locale, brand: slug },
+      searchParams: {}
+    });
+    assert.equal(metadata.title, expected);
+  }
+});

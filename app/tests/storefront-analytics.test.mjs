@@ -156,7 +156,7 @@ const openTab = ({
 
 test("a click before lazy initialization queues one configured page view and a real category selection", () => {
   const tab = openTab();
-  tab.trackPromotionClick("home_tobacco");
+  tab.trackPromotionClick("home_hookah");
   tab.win.location.pathname = "/uk/tobacco";
   tab.mountTag();
   tab.mountTag();
@@ -216,7 +216,7 @@ test("commerce snapshots its payload and preceding click before differently orde
     add_surface: "product_page"
   });
   input.items[0].quantity++;
-  tab.trackPromotionClick("home_tobacco");
+  tab.trackPromotionClick("home_hookah");
   tab.trackCommerceEvent("begin_checkout", {
     ...basket,
     checkout_entry: "mini_cart"
@@ -234,18 +234,18 @@ test("commerce snapshots its payload and preceding click before differently orde
   assert.equal(add.add_surface, "product_page");
   assert.deepEqual(add.items, basket.items);
   const [begin] = tab.events("begin_checkout");
-  assert.equal(begin.banner_id, "home_tobacco");
+  assert.equal(begin.banner_id, "home_hookah");
   assert.equal(begin.checkout_entry, "mini_cart");
   const promo = {
-    promotion_id: "home_tobacco",
-    promotion_name: "Tobacco",
+    promotion_id: "home_hookah",
+    promotion_name: "Hookahs",
     creative_slot: "hero_4"
   };
   assert.deepEqual(tab.events("purchase"), [
     {
       ...receipt,
       send_to: id,
-      banner_id: "home_tobacco",
+      banner_id: "home_hookah",
       ...promo,
       items: basket.items.map((item) => ({ ...item, ...promo }))
     }
@@ -275,7 +275,7 @@ test("a pending click from another tab survives a later click during an earlier 
   const shared = origin();
   const source = openTab({ shared });
   const checkout = openTab({ shared });
-  source.trackPromotionClick("home_tobacco");
+  source.trackPromotionClick("home_hookah");
   checkout.trackCommerceEvent("begin_checkout", {
     ...basket,
     checkout_entry: "direct"
@@ -285,7 +285,7 @@ test("a pending click from another tab survives a later click during an earlier 
   source.session(1, 44);
   source.session(0, 44);
   await setImmediate();
-  assert.equal(checkout.events("begin_checkout")[0]?.banner_id, "home_tobacco");
+  assert.equal(checkout.events("begin_checkout")[0]?.banner_id, "home_hookah");
 });
 
 test("replacing a confirmed click in another tab while checkout reads it preserves the preceding promotion", async () => {
@@ -300,7 +300,7 @@ test("replacing a confirmed click in another tab while checkout reads it preserv
   storage.getItem = (key) => {
     const value = read(key);
     storage.getItem = read;
-    source.trackPromotionClick("home_tobacco");
+    source.trackPromotionClick("home_hookah");
     return value;
   };
   checkout.trackCommerceEvent("purchase", receipt);
@@ -380,7 +380,7 @@ test("SSR, the development gate and a missing measurement ID safely skip trackin
     { env: { NEXT_PUBLIC_MEASUREMENT_ID: "" } }
   ]) {
     const tab = openTab(options);
-    tab.trackPromotionClick("home_tobacco");
+    tab.trackPromotionClick("home_hookah");
     tab.trackCommerceEvent("purchase", receipt);
     if (!options.ssr) {
       tab.mountTag();
@@ -534,7 +534,7 @@ test("previews, localhost and deployment URLs never load the tag or queue events
   ]) {
     const tab = openTab(options);
     tab.mountTag();
-    tab.trackPromotionClick("home_tobacco");
+    tab.trackPromotionClick("home_hookah");
     tab.trackSearch("blueberry");
     tab.trackCommerceEvent("purchase", receipt);
     assert.deepEqual(tab.scripts, [], JSON.stringify(options));
@@ -666,7 +666,7 @@ test("PostHog receives banner clicks", async () => {
       banner_id: "home_unltd",
       promotion_id: "home_unltd",
       promotion_name: "UNLTD bowls",
-      creative_slot: "hero_2"
+      creative_slot: "hero_3"
     }
   ]);
 });

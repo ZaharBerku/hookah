@@ -94,7 +94,8 @@ admin or through MCP (`list_supplier`, `update_supplier-item`, `list_supplier-li
   `lastPageAt` the last run that read its product page.
 - `supplier-watch-settings` (single type): `telegramChatId`, `telegramThreadId`, `bannedBrands`,
   `bannedCategoryUrls`, `inStockOnlyBrands`. `telegramThreadId` (optional) sends the report to that forum topic
-  of the chat instead of General. `telegramUpdateOffset` is private and hidden in the Content Manager: the
+  of the chat instead of General. `reviewsThreadId` (optional) is the forum topic new buyer reviews are posted
+  to by the same bot; `/reviews` sets it, and without it reviews go to General. `telegramUpdateOffset` is private and hidden in the Content Manager: the
   command poller keeps its Bot API update offset there.
 - `supplier-link`: one link of our product to one supplier item: `product` (the product's `documentId`, so
   one link covers both locales, draft and published), `supplierItem` and `supplierOption` (that supplier's
@@ -330,6 +331,10 @@ registered with `setMyCommands` for that chat on the first poll.
 - `/status` sends one message per supplier: enabled, mode, the last run (Kyiv time), its status and
   counts (with the products of our own stock it left alone), and the next scheduled night run.
 - `/help` lists the commands.
+- `/reviews`, sent by an administrator inside a forum topic, makes that topic receive new buyer reviews
+  (`reviewsThreadId`). Sent outside a topic (General, or a plain reply thread), it clears the binding and
+  reviews go to General. When the bound topic is deleted or closed, review messages fail to send (logged,
+  the review itself is kept) until `/reviews` is sent again in an open topic.
 - `/ignore <URL>` ignores a supplier item as a person's decision (`state: ignored`, `ignoredBy: person`),
   so it never comes back as a new item to draft. Before the lookup, trailing punctuation, the fragment and
   the whole query string are dropped, and so is a leading `/uk/` or `/ru/`; the rest is normalised by the
@@ -357,6 +362,15 @@ command twice (a command lost in a crash has to be sent again). The backend must
 the bot's updates: a webhook on the same bot makes `getUpdates` fail with 409 (logged once), and a second
 process polling the same bot silently takes some of the commands. Members who are not administrators get
 one refusal per 5 minutes, then are ignored; the command menu is shown to administrators only. Set `SUPPLIER_WATCH_COMMAND_POLL_MS=0` to turn the commands off.
+
+The same poller hides and restores buyer reviews. Each review message ends with how to do it: an
+administrator replies to that message with 🙈 to hide the review or 👁 to show it again (the emoji starts the
+text; anything after it is ignored). A reply counts only in the chat the review was posted to; a 🙈 that
+replies to nothing, or to another message, is not a review command. The change takes effect on the next
+poll (up to one poll interval), and a reply older than 10 minutes is ignored like any other command. The
+bot puts 👍 on the reply, appends who hid or restored the review and when to the review message, and
+recalculates the product rating. Members who are not administrators get a refusal and the review stays as
+it is. Text and rating of a review cannot be changed, only whether it is hidden.
 
 ### Environment
 

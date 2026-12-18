@@ -551,13 +551,19 @@ const sameReasons = (a, b) => reasonsKey(a) === reasonsKey(b);
 // Costs come from the card or page itself, else from the adapter's dealer session. A missing cost keeps the
 // last known one, so a failed dealer login never clears costs.
 const loadCosts = async (ctx, runs) => {
-  if (typeof ctx.adapter.loadCosts !== "function") return;
+  if (typeof ctx.adapter.loadCosts !== "function" || !ctx.sessionFetchText) return;
   const listingUrls = runs.filter((run) => run.status === "ok").map((run) => run.watch.listingUrl);
   if (listingUrls.length === 0) return;
   try {
     const { costs, warning } = await ctx.adapter.loadCosts({ fetchText: ctx.sessionFetchText, listingUrls, env: ctx.env });
     ctx.costs = costs ?? null;
-    if (warning) ctx.warnings.push({ code: warning.code, message: scrubCredentials(warning.message) });
+    if (warning) {
+      ctx.warnings.push({
+        code: warning.code,
+        message: scrubCredentials(warning.message),
+        ...(warning.detail ? { detail: scrubCredentials(warning.detail) } : {}),
+      });
+    }
   } catch (error) {
     ctx.warnings.push({ code: "dealer-costs-failed", message: scrubCredentials(error?.message ?? error) });
   }
@@ -875,7 +881,7 @@ const runCrawl = async (options) => {
     ctx = await createCrawlContext({
       ...options,
       fetchText: options.fetchText ?? createHttpClient(http).fetchText,
-      sessionFetchText: options.sessionFetchText ?? createHttpClient({ ...http, cookies: true }).fetchText,
+      sessionFetchText: options.sessionFetchText ?? (options.fetchText ? null : createHttpClient({ ...http, cookies: true }).fetchText),
       env: options.env ?? process.env,
       adapter,
     });

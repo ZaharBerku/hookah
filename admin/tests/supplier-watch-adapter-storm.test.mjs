@@ -490,6 +490,7 @@ describe("stormhookah dealer prices", () => {
       const { costs, warning } = await adapter.loadCosts({ fetchText, listingUrls: [LISTING_URL], env: ENV });
       assert.equal(costs, null);
       assert.equal(warning.code, "dealer-login-failed");
+      assert.equal(warning.detail, account instanceof HttpError ? "HTTP 503" : null);
       assert.doesNotMatch(JSON.stringify(warning), /dealer@example\.com|secret-pass/);
       assert.equal(requests.length, 1);
     }
@@ -503,6 +504,7 @@ describe("stormhookah dealer prices", () => {
     assert.equal(warning.code, "dealer-listing-failed");
     assert.match(warning.message, /chashi-uk\?limit=1000: the dealer listing is not logged in/);
     assert.match(warning.message, /missing\?limit=1000: HTTP 404/);
+    assert.equal(warning.detail, `${other}?limit=1000, ${SITE}/missing?limit=1000`);
   });
 });
 

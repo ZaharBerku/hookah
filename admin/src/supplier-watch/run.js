@@ -239,6 +239,8 @@ const runSupplier = async ({
         supplier: documentId,
         watchDocumentIds,
         fetchText: deps.fetchText ?? null,
+        sessionFetchText: deps.sessionFetchText ?? null,
+        env: deps.env ?? null,
         adapter: deps.adapter ?? null,
         now,
         lock: false,

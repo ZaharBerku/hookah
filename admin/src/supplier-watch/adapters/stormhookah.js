@@ -179,7 +179,8 @@ const isLoggedIn = (response) => {
   return route === ACCOUNT_ROUTE && LOGOUT_LINK.test(String(response.text ?? ""));
 };
 
-const failure = (code, message) => ({ costs: null, warning: { code, message } });
+const failure = (code, message, detail = null) => ({ costs: null, warning: { code, message, detail } });
+const errorDetail = (error) => (error?.status ? `HTTP ${error.status}` : error?.code ?? null);
 
 /**
  * Logs into the dealer account with STORM_DEALER_EMAIL / STORM_DEALER_PASSWORD and reads the dealer price
@@ -196,12 +197,14 @@ const loadCosts = async ({ fetchText, listingUrls, env = process.env }) => {
   try {
     response = await fetchText(LOGIN_URL, { form: { email, password } });
   } catch (error) {
-    return failure("dealer-login-failed", `the dealer login request failed: ${error?.status ? `HTTP ${error.status}` : error?.code ?? "network error"}`);
+    const detail = errorDetail(error);
+    return failure("dealer-login-failed", `the dealer login request failed: ${detail ?? "network error"}`, detail ?? "network error");
   }
   if (!isLoggedIn(response)) return failure("dealer-login-failed", "the dealer account did not accept the login");
 
   const costs = new Map();
   const warnings = [];
+  const failedUrls = [];
   for (const listingUrl of [...new Set(listingUrls.map(dealerListingUrl))]) {
     const visited = new Set();
     let url = listingUrl;
@@ -215,12 +218,16 @@ const loadCosts = async ({ fetchText, listingUrls, env = process.env }) => {
         url = listing.nextUrl;
       }
     } catch (error) {
-      const why = error instanceof ParseError ? error.message : error?.status ? `HTTP ${error.status}` : error?.code ?? "network error";
+      const why = error instanceof ParseError ? error.message : errorDetail(error) ?? "network error";
       warnings.push(`${listingUrl}: ${why}`);
+      failedUrls.push(listingUrl);
     }
   }
   if (warnings.length === 0) return { costs, warning: null };
-  return { costs, warning: { code: "dealer-listing-failed", message: `dealer prices were not read from ${warnings.join("; ")}` } };
+  return {
+    costs,
+    warning: { code: "dealer-listing-failed", message: `dealer prices were not read from ${warnings.join("; ")}`, detail: failedUrls.join(", ") },
+  };
 };
 
 const structuredData = (html, pageUrl) => {

@@ -241,8 +241,9 @@ const CRAWL_WARNING_TEXT = {
   "dealer-credentials-missing": () =>
     "ціни закупки не прочитано: не задано STORM_DEALER_EMAIL або STORM_DEALER_PASSWORD, закупка лишається попередня",
   "dealer-login-failed": (warning) =>
-    `не вдалося увійти в дилерський кабінет постачальника (${warning.message}), закупка лишається попередня`,
-  "dealer-listing-failed": (warning) => `ціни закупки прочитано не з усіх лістингів (${warning.message}), для решти закупка лишається попередня`,
+    `не вдалося увійти в дилерський кабінет постачальника (${warning.detail ?? "кабінет не прийняв вхід"}), закупка лишається попередня`,
+  "dealer-listing-failed": (warning) =>
+    `ціни закупки прочитано не з усіх лістингів (${warning.detail ?? warning.message}), для решти закупка лишається попередня`,
   "dealer-costs-failed": (warning) => `ціни закупки не прочитано через помилку (${warning.message}), закупка лишається попередня`,
 };
 

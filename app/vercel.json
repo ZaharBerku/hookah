@@ -1,5 +1,6 @@
 {
   "$schema": "https://openapi.vercel.sh/vercel.json",
+  "ignoreCommand": "sh scripts/skip-unchanged-build.sh",
   "crons": [
     {
       "path": "/api/cron/notify-orders",

@@ -1,0 +1,28 @@
+name: Warm cache
+
+on:
+  repository_dispatch:
+    types:
+      - vercel.deployment.success
+      - vercel.deployment.promoted
+  workflow_dispatch:
+
+concurrency:
+  group: warm-cache-${{ github.event.client_payload.environment || 'manual' }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  warm:
+    if: github.event_name == 'workflow_dispatch' || github.event.client_payload.environment == 'production'
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with:
+          node-version-file: app/package.json
+      - name: Request every page of the sitemap
+        run: node app/scripts/warm-cache.mjs

@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 
 import { createRateLimiter } from "@/lib/rateLimit";
+import { readLimitedBody } from "@/lib/readLimitedBody";
 import { type ReviewInput, submitReview } from "@/lib/submitReview";
 import { getClientIp } from "@/utils/helpers/getClientIp";
 
@@ -13,29 +14,13 @@ const reviewRateLimiter = createRateLimiter({
   windowMs: 60 * 60 * 1000
 });
 
-const readLimitedBody = async (request: NextRequest, maxBytes: number) => {
-  if (!request.body) return "";
-  const reader = request.body.getReader();
-  const decoder = new TextDecoder();
-  let size = 0;
-  let text = "";
-  for (;;) {
-    const { done, value } = await reader.read();
-    if (done) return text + decoder.decode();
-    size += value.byteLength;
-    if (size > maxBytes) {
-      await reader.cancel().catch(() => {});
-      return null;
-    }
-    text += decoder.decode(value, { stream: true });
-  }
-};
-
 const sendToCms = async (input: ReviewInput) => {
+  const secret = process.env.REVALIDATE_SECRET;
+  if (!secret) throw new Error("REVALIDATE_SECRET is not set");
   const response = await fetch(`${STRAPI_URL}${REVIEWS_PATH}`, {
     method: "POST",
     headers: {
-      authorization: `Bearer ${process.env.REVALIDATE_SECRET ?? ""}`,
+      authorization: `Bearer ${secret}`,
       "content-type": "application/json"
     },
     body: JSON.stringify(input),

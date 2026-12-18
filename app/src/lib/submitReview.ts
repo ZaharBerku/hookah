@@ -10,7 +10,7 @@ export const REVIEW_NAME_MAX = 50;
 const name = z.string().trim().min(1).max(REVIEW_NAME_MAX);
 
 const ReviewRequestSchema = z.object({
-  odId: z.number().int().positive(),
+  odId: z.number().int().positive().max(Number.MAX_SAFE_INTEGER),
   firstName: name,
   lastName: name,
   phone: z.string().regex(UA_PHONE_REGEX),
@@ -67,7 +67,7 @@ const CMS_ERRORS: Record<number, [number, string]> = {
 
 const publicReview = (review: any): ProductReview | undefined => {
   if (!review || typeof review !== "object") return;
-  const { id, rating, text, firstName, lastName, createdAt } = review;
+  const { id, rating, text = null, firstName, lastName, createdAt } = review;
   if (
     (typeof id !== "string" && typeof id !== "number") ||
     typeof rating !== "number" ||
@@ -97,7 +97,7 @@ export const submitReview = async (
   }
 
   const { website } = body as { website?: unknown };
-  if (typeof website === "string" && website.length > 0) {
+  if (website !== undefined && website !== null && website !== "") {
     return { status: 200, body: { ok: true } };
   }
 
@@ -120,7 +120,6 @@ export const submitReview = async (
   try {
     answer = await deps.send({ ...fields, ...(text != null && { text }) });
   } catch (error) {
-    slot.release();
     console.error("Review submission failed", {
       reason: error instanceof Error ? error.name : "UNKNOWN"
     });
@@ -129,6 +128,7 @@ export const submitReview = async (
 
   if (answer.status === 201) {
     const review = publicReview(answer.body?.review);
+    if (!review) console.error("Review created with an unexpected answer");
     return { status: 200, body: { ok: true, ...(review && { review }) } };
   }
   if (answer.status === 400) {
@@ -138,7 +138,6 @@ export const submitReview = async (
   const mapped = CMS_ERRORS[answer.status];
   if (mapped) return fail(...mapped);
 
-  slot.release();
   console.error("Review submission failed", { status: answer.status });
   return fail(502, "FAILED");
 };

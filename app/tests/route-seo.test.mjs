@@ -9,6 +9,7 @@ import ts from "typescript";
 
 import { createLoader } from "./support/load-tsx.mjs";
 import { isNotFound } from "./support/next-store.mjs";
+import { reviewsStub } from "./support/reviews-stub.mjs";
 
 const src = fileURLToPath(new URL("../src/", import.meta.url));
 const require = createRequire(import.meta.url);
@@ -97,6 +98,7 @@ const loadProduct = (category, products) =>
     `app/[locale]/${category}/${["accessory", "coal", "bong", "pod"].includes(category) ? "[type]/" : ""}[brand]/[${category}Id]/page.tsx`,
     {
       "@/lib/server": requests(products),
+      "@/lib/reviews": reviewsStub(),
       "@/componets/organisms/CompatibleParts": { CompatibleParts: () => null },
       "@/componets/organisms/CompanionProducts": {
         CompanionProducts: () => null

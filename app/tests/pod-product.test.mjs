@@ -4,6 +4,7 @@ import { resolve } from "node:path";
 import { test } from "node:test";
 
 import { appRequire, createLoader, src } from "./support/load-tsx.mjs";
+import { reviewsStub } from "./support/reviews-stub.mjs";
 
 const React = appRequire("react");
 const { renderToStaticMarkup } = appRequire("react-dom/server");
@@ -47,6 +48,7 @@ const translations = ({ locale, namespace }) =>
 
 const loadPage = (products, extra = {}) =>
   createLoader({
+    "@/lib/reviews": reviewsStub(),
     "@/lib/server": {
       productReadSettings: () => ({}),
       getCachedQuery: async ({ variables }) => ({

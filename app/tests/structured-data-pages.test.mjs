@@ -5,6 +5,7 @@ import { resolve } from "node:path";
 import { test } from "node:test";
 
 import { appRequire, createLoader, src } from "./support/load-tsx.mjs";
+import { reviewsStub } from "./support/reviews-stub.mjs";
 
 const React = appRequire("react");
 const { renderToStaticMarkup } = appRequire("react-dom/server");
@@ -55,6 +56,7 @@ const pageStubs = (locale, stubs) => ({
   "next/link": ({ children }) => children,
   "next/navigation": notFound,
   "next-intl/server": intl(locale),
+  "@/lib/reviews": reviewsStub(),
   ...stubs
 });
 

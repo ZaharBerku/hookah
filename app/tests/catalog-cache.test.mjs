@@ -410,6 +410,9 @@ const WEIGHT_GROUP = {
     }
   }
 };
+const NO_REVIEWS = {
+  data: { productReviews: { total: 0, average: null, reviews: [] } }
+};
 const renderTobacco = async (render) => {
   const [, page] = render;
   const element = await page();
@@ -421,28 +424,31 @@ test("a rejected weight variant query leaves the tobacco page as it was", async 
   console.error = () => {};
   const { renders, answerWith, calls, incrementalCache } =
     setUpProductPage("tobacco");
-  answerWith(() =>
-    calls.at(-1).body.operationName === WEIGHT_VARIANTS
-      ? UNKNOWN_WEIGHT_FIELD
-      : productAnswer("tobacco")
-  );
+  answerWith(() => {
+    const { operationName } = calls.at(-1).body;
+    if (operationName === WEIGHT_VARIANTS) return UNKNOWN_WEIGHT_FIELD;
+    if (operationName === "GetProductReviews") return NO_REVIEWS;
+    return productAnswer("tobacco");
+  });
   const after = await renderTobacco(renders("uk"));
   await settle();
   assert.equal("weight" in after.jsonLd, false);
   assert.equal(after.page.data.attributes.compositeId, "1-product");
   assert.equal("itemVariant" in after.page.data.attributes, false);
   assert.deepEqual(after.page.weightOptions, []);
-  assert.equal(dataKeys(incrementalCache).length, 1);
+  // The product and its reviews are stored, the rejected variant query is not.
+  assert.equal(dataKeys(incrementalCache).length, 2);
   assert.ok(
     calls.some(({ body }) => body.operationName === WEIGHT_VARIANTS),
     "the variant query was never sent"
   );
 
-  answerWith(() =>
-    calls.at(-1).body.operationName === WEIGHT_VARIANTS
-      ? WEIGHT_GROUP
-      : productAnswer("tobacco")
-  );
+  answerWith(() => {
+    const { operationName } = calls.at(-1).body;
+    if (operationName === WEIGHT_VARIANTS) return WEIGHT_GROUP;
+    if (operationName === "GetProductReviews") return NO_REVIEWS;
+    return productAnswer("tobacco");
+  });
   const recovered = await renderTobacco(renders("uk"));
   assert.deepEqual(
     recovered.page.weightOptions.map(({ size, isCurrent }) => [
@@ -461,7 +467,7 @@ test("a rejected weight variant query leaves the tobacco page as it was", async 
     unitCode: "GRM"
   });
   await settle();
-  assert.equal(dataKeys(incrementalCache).length, 2);
+  assert.equal(dataKeys(incrementalCache).length, 3);
 });
 
 const walk = (dir) =>

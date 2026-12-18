@@ -4,6 +4,7 @@ import { resolve } from "node:path";
 import { test } from "node:test";
 
 import { appRequire, createLoader, src } from "./support/load-tsx.mjs";
+import { reviewsStub } from "./support/reviews-stub.mjs";
 
 const React = appRequire("react");
 const { renderToStaticMarkup } = appRequire("react-dom/server");
@@ -194,6 +195,7 @@ const renderProductTrail = async (locale, subtype) => {
     },
     "@/lib/jointFit": { loadJointSource: async () => null },
     "@/lib/compatibleParts": { loadCompatibleParts: async () => [] },
+    "@/lib/reviews": reviewsStub(),
     "@/lib/server": {
       getCachedQuery: async () => bowl(subtype),
       productReadSettings: () => ({})

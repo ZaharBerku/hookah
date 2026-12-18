@@ -4,6 +4,7 @@ import { useTranslations } from "next-intl";
 import { memo } from "react";
 
 import { hasCardPodLine, podCardLine } from "@/utils/catalog/podSpecs";
+import { cardRating } from "@/utils/catalog/reviews";
 import { getCardPackWeight } from "@/utils/catalog/tobaccoWeight";
 import { isInStock, saveScrollTarget } from "@/utils/helpers";
 import { effectiveDiscount } from "@/utils/helpers/calculeteAmountWithDiscount";
@@ -90,6 +91,7 @@ const Card = memo<CardProps>(
           name={name}
           discount={discount}
           weight={getCardPackWeight(attributes)}
+          rating={cardRating(attributes)}
           line={
             hasCardPodLine(attributes) ? (
               <PodLine attributes={attributes} />

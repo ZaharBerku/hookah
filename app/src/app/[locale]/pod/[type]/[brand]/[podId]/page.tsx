@@ -6,6 +6,7 @@ import { GET_POD_PRODUCT_BY_COMPOSITE_ID_QUERY } from "@/query/podProduct";
 import { getTranslations, unstable_setRequestLocale } from "next-intl/server";
 
 import { catalogNotFound, confirmCatalogRender } from "@/lib/catalogRead";
+import { loadProductReviews, reviewsEnabled, withReviews } from "@/lib/reviews";
 import { getCachedQuery, productReadSettings } from "@/lib/server";
 import { podSpecRows, withSpecRows } from "@/utils/catalog/podSpecs";
 import { checkImageFormat, getLocale } from "@/utils/helpers";
@@ -71,6 +72,9 @@ export default async function PodProduct(props: {
   );
   const brandName = product.brand?.data?.attributes?.name;
   const productUrl = buildAlternates(locale, path).canonical;
+  const reviews = reviewsEnabled(product.category?.data?.attributes?.name)
+    ? await loadProductReviews(locale, product.compositeId, product.odId)
+    : null;
   const jsonLd = buildProductJsonLd({
     product,
     locale,
@@ -79,7 +83,8 @@ export default async function PodProduct(props: {
     image: imageUrl,
     brandName,
     brandSlug: brand,
-    url: productUrl
+    url: productUrl,
+    reviews
   });
 
   await confirmCatalogRender();
@@ -99,7 +104,10 @@ export default async function PodProduct(props: {
           <CompatibleParts compositeId={product.compositeId} locale={locale} />
         }
         loading={loading}
-        data={withDescriptionHtml({ ...entry, attributes: product }, locale)}
+        data={withReviews(
+          withDescriptionHtml({ ...entry, attributes: product }, locale),
+          reviews
+        )}
         category="pod"
       />
     </>

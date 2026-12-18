@@ -17,6 +17,7 @@ export { Modals } from "./Modals";
 export { Autocomplete } from "./Autocomplete";
 export { DynamicLinkListList } from "./DynamicLinkListList";
 export { ProductAvailability } from "./ProductAvailability";
+export { RatingSummary } from "./RatingSummary";
 export { Color } from "./Color";
 export { ColorSkeleton } from "./Color/ColorSkeleton";
 export { Colors } from "./Colors";

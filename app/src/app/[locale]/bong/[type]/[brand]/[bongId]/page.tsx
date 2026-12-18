@@ -11,6 +11,7 @@ import { catalogNotFound, confirmCatalogRender } from "@/lib/catalogRead";
 import { loadCompatibleParts } from "@/lib/compatibleParts";
 import { loadJointSource } from "@/lib/jointFit";
 import { getProductMetaText } from "@/lib/productMeta";
+import { loadProductReviews, reviewsEnabled, withReviews } from "@/lib/reviews";
 import { getCachedQuery, productReadSettings } from "@/lib/server";
 import { checkImageFormat, getLocale } from "@/utils/helpers";
 import { replaceS3WithCDN } from "@/utils/helpers/replaceS3WithCDN";
@@ -62,6 +63,9 @@ export default async function BongProduct(props: {
   );
   const brandName = product.brand?.data?.attributes?.name;
   const productUrl = buildAlternates(locale, path).canonical;
+  const reviews = reviewsEnabled(product.category?.data?.attributes?.name)
+    ? await loadProductReviews(locale, product.compositeId, product.odId)
+    : null;
   const jsonLd = buildProductJsonLd({
     product,
     locale,
@@ -70,7 +74,8 @@ export default async function BongProduct(props: {
     image: imageUrl,
     brandName,
     brandSlug: brand,
-    url: productUrl
+    url: productUrl,
+    reviews
   });
 
   const compatibleIds = loadCompatibleParts(product.compositeId, locale, {
@@ -110,7 +115,7 @@ export default async function BongProduct(props: {
           </>
         }
         loading={loading}
-        data={withDescriptionHtml(entry, locale)}
+        data={withReviews(withDescriptionHtml(entry, locale), reviews)}
         category="bong"
       />
     </>

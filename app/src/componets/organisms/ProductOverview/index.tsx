@@ -3,6 +3,7 @@ import { Colors } from "@/componets/molecules/Colors";
 import { DeliveryInfo } from "@/componets/molecules/DeliveryInfo";
 import { Price } from "@/componets/molecules/Price";
 import { ProductAvailability } from "@/componets/molecules/ProductAvailability";
+import { RatingSummary, hasRating } from "@/componets/molecules/RatingSummary";
 import { Weights } from "@/componets/molecules/Weights";
 import { ProductActions } from "@/componets/organisms/ProductActions";
 import { RangesTaste } from "@/componets/organisms/RangesTaste";
@@ -49,7 +50,14 @@ const ProductOverview: FC<ProductOverviewProps> = ({
           className="!text-base-xl select-none"
           text={name}
         />
-        <ProductAvailability available={isInStock(numberOf)} />
+        {hasRating(data.reviews) ? (
+          <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
+            <ProductAvailability available={isInStock(numberOf)} />
+            <RatingSummary reviews={data.reviews} />
+          </div>
+        ) : (
+          <ProductAvailability available={isInStock(numberOf)} />
+        )}
         {productOdId && additionalInfo && query && (
           <Colors
             productOdId={productOdId}

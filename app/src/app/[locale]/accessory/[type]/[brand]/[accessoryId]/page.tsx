@@ -9,6 +9,7 @@ import { getMessages, unstable_setRequestLocale } from "next-intl/server";
 import { catalogNotFound, confirmCatalogRender } from "@/lib/catalogRead";
 import { loadCompatibleParts } from "@/lib/compatibleParts";
 import { getProductMetaText } from "@/lib/productMeta";
+import { loadProductReviews, reviewsEnabled, withReviews } from "@/lib/reviews";
 import { getCachedQuery, productReadSettings } from "@/lib/server";
 import { getListingSubtypeMessages } from "@/utils/catalog/listingType";
 import { checkImageFormat, getLocale } from "@/utils/helpers";
@@ -99,6 +100,9 @@ export default async function AccessoryProduct(props: {
   );
   const brandName = product.brand?.data?.attributes?.name;
   const productUrl = buildAlternates(locale, path).canonical;
+  const reviews = reviewsEnabled(product.category?.data?.attributes?.name)
+    ? await loadProductReviews(locale, product.compositeId, product.odId)
+    : null;
   const jsonLd = buildProductJsonLd({
     product,
     locale,
@@ -108,7 +112,8 @@ export default async function AccessoryProduct(props: {
     brandName,
     brandSlug: path[2],
     url: productUrl,
-    returnable: !NON_RETURNABLE_ACCESSORY_TYPES.has(path[1])
+    returnable: !NON_RETURNABLE_ACCESSORY_TYPES.has(path[1]),
+    reviews
   });
 
   const compatibleIds = loadCompatibleParts(product.compositeId, locale, {
@@ -134,7 +139,7 @@ export default async function AccessoryProduct(props: {
           </>
         }
         loading={loading}
-        data={withDescriptionHtml(entry, locale)}
+        data={withReviews(withDescriptionHtml(entry, locale), reviews)}
       />
     </>
   );

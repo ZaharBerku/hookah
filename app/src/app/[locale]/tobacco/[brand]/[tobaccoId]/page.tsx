@@ -14,6 +14,7 @@ import {
   markCatalogDegraded
 } from "@/lib/catalogRead";
 import { getProductMetaText } from "@/lib/productMeta";
+import { loadProductReviews, reviewsEnabled, withReviews } from "@/lib/reviews";
 import { getCachedQuery, productReadSettings } from "@/lib/server";
 import { withPackWeightVariant } from "@/utils/catalog/packWeightVariant";
 import { loadTobaccoWeights } from "@/utils/catalog/tobaccoWeight";
@@ -68,6 +69,9 @@ export default async function TobaccoProduct(props: {
   });
   // The weight options come from the brand's tobacco products, so their publications replace this page.
   addPageTags([groupPageTag(`tobacco:${slugBrand}`)]);
+  const reviews = reviewsEnabled(product.category?.data?.attributes?.name)
+    ? await loadProductReviews(locale, product.compositeId, product.odId)
+    : null;
   const jsonLd = buildProductJsonLd({
     product,
     locale,
@@ -77,7 +81,8 @@ export default async function TobaccoProduct(props: {
     brandName,
     brandSlug: slugBrand,
     url: productUrl,
-    weight
+    weight,
+    reviews
   });
 
   await confirmCatalogRender();
@@ -100,7 +105,10 @@ export default async function TobaccoProduct(props: {
         }
         loading={loading}
         data={withPackWeightVariant(
-          withDescriptionHtml(data.products.data?.at(0), locale),
+          withReviews(
+            withDescriptionHtml(data.products.data?.at(0), locale),
+            reviews
+          ),
           weight
         )}
         weightOptions={weightOptions}

@@ -223,6 +223,9 @@ const renderAccessoryJsonLd = async (type) => {
           }
         }
       }),
+      cachedQuery: async () => ({
+        data: { productReviews: { total: 0, average: null, reviews: [] } }
+      }),
       productReadSettings: () => ({})
     }
   })(

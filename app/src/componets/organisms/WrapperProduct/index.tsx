@@ -4,6 +4,7 @@ import { DescriptionProduct } from "@/componets/atoms";
 import {
   ProductActionsStickyBar,
   ProductDetailsSection,
+  ProductReviews,
   WrapperInfoProduct
 } from "@/componets/organisms";
 import { useTranslations } from "next-intl";
@@ -49,6 +50,13 @@ const WrapperProduct: FC<WrapperProductProps> = ({
             descriptionHtml={attributes.descriptionHtml}
           />
         </WrapperInfoProduct>
+        {attributes?.reviews && (
+          <ProductReviews
+            key={attributes.compositeId}
+            odId={Number(attributes.odId)}
+            initial={attributes.reviews}
+          />
+        )}
       </div>
       <ProductActionsStickyBar
         id={id}

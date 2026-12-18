@@ -94,15 +94,16 @@ const setUp = ({ purge, strapi, sitemapFails = false } = {}) => {
   });
   const publish = load(join(src, "lib/catalogPublish.ts"));
   const { catalogRead } = load(join(src, "lib/catalogRead.ts"));
-  const run = (callback, isStaticGeneration = false) =>
-    staticGenerationAsyncStorage.run(
-      {
-        incrementalCache,
-        urlPathname: "/api/revalidate",
-        isStaticGeneration
-      },
-      callback
-    );
+  const stores = [];
+  const run = (callback, isStaticGeneration = false) => {
+    const store = {
+      incrementalCache,
+      urlPathname: "/api/revalidate",
+      isStaticGeneration
+    };
+    stores.push(store);
+    return staticGenerationAsyncStorage.run(store, callback);
+  };
   return {
     ...publish,
     catalogRead,
@@ -114,6 +115,7 @@ const setUp = ({ purge, strapi, sitemapFails = false } = {}) => {
     incrementalCache,
     revalidatedTags,
     sitemap,
+    stores,
     run
   };
 };
@@ -345,20 +347,33 @@ test("outside Vercel pages are deleted by tag and the result says so", async () 
   assert.deepEqual(world.revalidatedTags, ["catalog:lists", "catalog:c:4-x"]);
 });
 
-test("pages are also deleted by tag from a render and from work that outlives its request", async () => {
+test("pages are deleted before the call returns, from a render too, and never left for the end of the request", async () => {
   const world = setUp();
-  const rendering = await world.run(
+  const handled = await world.run(() =>
+    world.publishCatalogChange({ all: true })
+  );
+  assert.equal(handled.mode, "delete");
+  assert.deepEqual(world.revalidatedTags, ["catalog"]);
+  const rendered = await world.run(
     () => world.publishCatalogChange({ all: true }),
     true
   );
-  assert.equal(rendering.mode, "delete");
-  assert.deepEqual(world.revalidatedTags, ["catalog"]);
-  const settled = await world.run(async () => {
-    await new Promise((resolve) => setTimeout(resolve, 5));
-    return world.publishCatalogChange({ all: true });
-  });
-  assert.equal(settled.mode, "delete");
+  assert.equal(rendered.mode, "delete");
   assert.deepEqual(world.revalidatedTags, ["catalog", "catalog"]);
+  for (const store of world.stores) {
+    assert.equal(store.revalidatedTags, undefined);
+    assert.equal(store.pendingRevalidates, undefined);
+  }
+});
+
+test("a failing data cache fails the deletion instead of reporting it done", async () => {
+  const world = setUp();
+  world.incrementalCache.revalidateTag = async () => {
+    throw new Error("disk full");
+  };
+  await assert.rejects(
+    world.run(() => world.publishCatalogChange({ all: true }))
+  );
 });
 
 test("on Vercel a missing or failing purge API fails the refresh instead of deleting warm pages", async () => {

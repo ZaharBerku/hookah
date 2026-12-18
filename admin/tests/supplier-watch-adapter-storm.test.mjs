@@ -3,6 +3,7 @@ import { readFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { after, before, describe, test } from "node:test";
 
+import { createOrderFixtures } from "./order-fixtures.mjs";
 import { SKIP_REASON, startStrapi } from "./support/strapi.mjs";
 
 const require = createRequire(import.meta.url);
@@ -10,6 +11,7 @@ const { getAdapter } = require("../src/supplier-watch/adapters/index.js");
 const adapter = require("../src/supplier-watch/adapters/stormhookah.js");
 const { HttpError } = require("../src/supplier-watch/http.js");
 const { crawlSupplier } = require("../src/supplier-watch/crawl.js");
+const { linkProductToSupplierItem } = require("../src/supplier-watch/link.js");
 const { SUPPLIER_ITEM_UID, SUPPLIER_UID, SUPPLIER_WATCH_UID } = require("../src/supplier-watch/content-types.js");
 
 const fixture = (name) => readFileSync(new URL(`./fixtures/supplier-watch/storm/${name}`, import.meta.url), "utf8");
@@ -622,10 +624,10 @@ describe("stormhookah crawl on Strapi", { skip: SKIP_REASON }, () => {
       return { url, status: 200, text: dealerPages.get(url) };
     };
     const env = { STORM_DEALER_EMAIL: "dealer@example.com", STORM_DEALER_PASSWORD: "secret-pass" };
-    const costs = async () => {
-      const rows = await strapi.db.query(SUPPLIER_ITEM_UID).findMany({ where: { supplier: { documentId: supplier.documentId } } });
-      return Object.fromEntries(rows.filter((row) => row.costPrice !== null).map((row) => [row.externalId, Number(row.costPrice)]));
-    };
+    const itemRows = () => strapi.db.query(SUPPLIER_ITEM_UID).findMany({ where: { supplier: { documentId: supplier.documentId } } });
+    const costs = async () => Object.fromEntries((await itemRows()).filter((row) => row.costPrice !== null).map((row) => [row.externalId, Number(row.costPrice)]));
+    const costTimes = async () =>
+      Object.fromEntries((await itemRows()).filter((row) => row.costPrice !== null).map((row) => [row.externalId, new Date(row.costChangedAt).toISOString()]));
     const crawl = () => crawlSupplier({ strapi, supplier: supplier.documentId, fetchText, sessionFetchText, env, now });
 
     clock += 24 * 60 * 60 * 1000;
@@ -633,6 +635,7 @@ describe("stormhookah crawl on Strapi", { skip: SKIP_REASON }, () => {
     assert.equal(created.watches[0].status, "ok");
     assert.deepEqual(created.warnings, []);
     assert.deepEqual(await costs(), { 1296: 910, 1299: 378, 1641: 4830 });
+    assert.deepEqual(await costTimes(), { 1296: created.startedAt, 1299: created.startedAt, 1641: created.startedAt });
 
     loginAccepted = false;
     clock += 24 * 60 * 60 * 1000;
@@ -656,6 +659,16 @@ describe("stormhookah crawl on Strapi", { skip: SKIP_REASON }, () => {
     assert.deepEqual(await costs(), { 1296: 910, 1299: 420, 1641: 4830 });
     assert.deepEqual(run.changedItems, [], "a cost change alone is not reported as an item change");
     assert.deepEqual(sessionRequests, [`${SITE}/index.php?route=account/login`, `${LISTING_URL}?limit=1000`, `${LISTING_URL}?limit=1000&page=2`]);
+    assert.deepEqual(await costTimes(), { 1296: created.startedAt, 1299: promoOver.startedAt, 1641: created.startedAt }, "only a changed cost is stamped");
+
+    const product = await createOrderFixtures(strapi).createProduct({ name: "Storm linked", price: 1200, stock: 5 });
+    const linked = (await itemRows()).find((row) => row.externalId === "1296");
+    await linkProductToSupplierItem(strapi, { product: product.documentId, supplierItem: linked.documentId });
+    dealerPages.set(`${LISTING_URL}?limit=1000`, dealerPages.get(`${LISTING_URL}?limit=1000`).replace(/<div class="product-layout[^"]*" data-pid="1296">[\s\S]*?(?=<div class="product-layout[^"]*" data-pid="1299">)/, ""));
+    clock += 24 * 60 * 60 * 1000;
+    const missing = await crawl();
+    assert.deepEqual(missing.warnings.map((warning) => [warning.code, warning.count]), [["dealer-cost-missing", 1]]);
+    assert.deepEqual(await costs(), { 1296: 910, 1299: 420, 1641: 4830 }, "the last cost is kept");
   });
 
   test("without dealer credentials the crawl warns once and makes no dealer request", async () => {

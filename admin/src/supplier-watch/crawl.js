@@ -240,6 +240,7 @@ const createCrawlContext = async ({
     listedGone: new Set(),
     written: new Set(),
     costs: null,
+    keptCosts: 0,
     warnings: [],
   };
   for (const item of items) index(ctx, item);
@@ -582,7 +583,7 @@ const observedCost = (ctx, obs) => {
 
 const createItem = async (ctx, run, owner, obs) => {
   const cost = observedCost(ctx, obs);
-  const fields = { ...fieldsFromPage(obs.page, obs.card.url), ...(cost === null ? {} : { costPrice: cost }) };
+  const fields = { ...fieldsFromPage(obs.page, obs.card.url), ...(cost === null ? {} : { costPrice: cost, costChangedAt: ctx.runAt }) };
   const reasons = reasonsFor(ctx, fields, owner, obs);
   const state = reasons.length > 0 ? "ignored" : "new";
   const lastChange = {
@@ -647,9 +648,10 @@ const updateItem = async (ctx, run, owner, obs) => {
   }
 
   const cost = observedCost(ctx, obs);
-  if (cost !== null && !sameValue("price", item.costPrice, cost)) data.costPrice = cost;
+  if (cost !== null && !sameValue("price", item.costPrice, cost)) Object.assign(data, { costPrice: cost, costChangedAt: ctx.runAt });
 
   const candidate = { ...item, ...data };
+  if (ctx.costs && cost === null && item.costPrice !== null && candidate.inStock === true && isLinked(ctx, item)) ctx.keptCosts += 1;
   const previousState = item.state;
   const fromState = previousState === "gone" ? restoredState(item) : previousState;
   const { state, reasons } = nextStateFor(ctx, owner, obs, fromState, candidate);
@@ -684,7 +686,7 @@ const updateItem = async (ctx, run, owner, obs) => {
     });
     if (data.url && data.url !== item.url && ctx.byUrl.get(item.url) === item) ctx.byUrl.delete(item.url);
     for (const field of DATA_FIELDS) if (Object.hasOwn(data, field)) item[field] = data[field];
-    for (const field of ["costPrice", "lastChange", "lastPageError", "reportedNewAt", "stateBeforeGone", "ignoredBy"]) {
+    for (const field of ["costPrice", "costChangedAt", "lastChange", "lastPageError", "reportedNewAt", "stateBeforeGone", "ignoredBy"]) {
       if (Object.hasOwn(data, field)) item[field] = data[field];
     }
     if (data.watch) Object.assign(item, { watchId: owner.id, watchDocumentId: owner.documentId });
@@ -891,6 +893,9 @@ const runCrawl = async (options) => {
     for (const run of runs) if (run.status === "ok") await observeWatch(ctx, run);
     await loadCosts(ctx, runs);
     await writeObservations(ctx);
+    if (ctx.keptCosts > 0) {
+      ctx.warnings.push({ code: "dealer-cost-missing", count: ctx.keptCosts, message: `${ctx.keptCosts} linked items in stock have no dealer price this run; their last cost is kept` });
+    }
     await markSeen(ctx);
     // Each product-page watch owns its one item, so a failed watch holds back only its own misses.
     if (productPages) await recordMisses(ctx, { okRunsOnly: true });

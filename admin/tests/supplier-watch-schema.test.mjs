@@ -89,6 +89,7 @@ describe("supplier watch content types", () => {
       "model",
       "price",
       "costPrice",
+      "costChangedAt",
       "inStock",
       "options",
       "state",

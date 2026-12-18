@@ -198,6 +198,8 @@ A price rule sets our own price on a supplier-linked product while its stock kee
   made by rules in their own section «Змінено ціни за правилами» with the supplier price and the rule.
   `lastRunSummary` has `ruleProducts`, `rulePriceChanges` and `valveExemptProducts`, and `/status` shows the
   count. Each such change in the run result has `reason: "price-rule"`, `supplierPrice` and `priceRule`.
+- To move an own stock product with a hand-set price to a rule: set a `fixed` rule with that price first,
+  then unmark own stock; the next run keeps the price and syncs the stock again.
 
 ### Minimum margin
 
@@ -213,14 +215,23 @@ A price rule sets our own price on a supplier-linked product while its stock kee
   `targetPrice`, `cost`, `minMarginPercent` and `marginPercent`. Nothing is stored, so the price falls back
   when the cost falls or the supplier price rises. A `fixed` price is never raised; it warns
   `min-margin-fixed` with the floor price.
+- A cost at or above the deciding item's retail price is never used: no purchase price write, no floor from
+  it, and a `cost-implausible` warning. The same holds for a `purchasePrice` at or above that retail price.
 - Safety valve: purchase price writes never count. A floor raise does not count when
   `minMarginChangedAt` (stamped on every change of the setting) or its rule's `valuesChangedAt` is after the
-  supplier's last `ok` full run and the item has not changed since, like a rule change.
-- The report lists raises in «Піднято до мінімальної маржі» and counts purchase price updates, also in a
-  quiet report. `lastRunSummary` has `minMarginPriceChanges` and `purchasePriceChanges`. MCP
-  `supplier_watch_price_rules` with `product` shows the floor to a token that may read purchase prices.
-- To move an own stock product with a hand-set price to a rule: set a `fixed` rule with that price first,
-  then unmark own stock; the next run keeps the price and syncs the stock again.
+  supplier's last `ok` full run and the item, its price and its cost (`costChangedAt`), has not changed
+  since, like a rule change. Limits: a raise decided by another supplier's item always counts; when the
+  last full run was not `ok`, every raise counts; and turning the floor off or lowering it drops prices
+  with `price-changed`/`price-rule`, which count. In those cases raise the supplier's `maxChangeShare` for
+  one run.
+- Enable order: deploy with `STORM_DEALER_EMAIL` and `STORM_DEALER_PASSWORD` set, let one full Storm run
+  store the dealer costs, check a few `costPrice` and `purchasePrice` values, then set `minMarginPercent`.
+- The report lists every raise in «Піднято до мінімальної маржі», counts purchase price updates (also in a
+  quiet report) and lists purchase prices that moved by more than 30%. A `fixed` price under the floor
+  warns on every run until it is changed. In the MCP run result purchase price changes come after the
+  other changes, and costs and margins are left out for a token that may not read purchase prices.
+  `lastRunSummary` has `minMarginPriceChanges` and `purchasePriceChanges`. MCP `supplier_watch_price_rules`
+  with `product` shows the floor to a token that may read purchase prices.
 
 ### Runs, modes and safety
 

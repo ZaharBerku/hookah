@@ -158,7 +158,11 @@ const ruleText = (rule, supplierPrice) => {
 const percent = (value) => (value === null || value === undefined || !Number.isFinite(Number(value)) ? "—" : String(Number(value)));
 
 const marginText = (change) => {
-  const parts = [`закупка ${amount(change.cost)} грн`, `маржа ${percent(change.marginPercent)}%`, `мінімум ${percent(change.minMarginPercent)}%`];
+  const parts = [
+    change.cost === undefined ? null : `закупка ${amount(change.cost)} грн`,
+    change.marginPercent === undefined ? null : `маржа ${percent(change.marginPercent)}%`,
+    `мінімум ${percent(change.minMarginPercent)}%`,
+  ].filter(Boolean);
   if (change.targetPrice) parts.push(`${change.priceRule ? "за правилом" : "за постачальником"} було б ${amount(change.targetPrice)} грн`);
   return parts.join(", ");
 };
@@ -251,6 +255,8 @@ const WARNING_TEXT = {
     `товар знято з продажу командою 🚫 у замовленні, наявність не повертається до ${heldUntilText(warning.until)}`,
   "min-margin-fixed": (warning) =>
     `фіксована ціна ${amount(warning.fixedPrice)} грн дає маржу ${percent(warning.marginPercent)}% при закупці ${amount(warning.cost)} грн, менше за мінімум ${percent(warning.minMarginPercent)}%; фіксовану ціну не змінюю${warning.floorPrice ? `, мінімальна ціна ${amount(warning.floorPrice)} грн` : ""}`,
+  "cost-implausible": (warning) =>
+    `${warning.costSource === "purchase-price" ? "наша закупка" : "закупка постачальника"} ${amount(warning.cost)} грн не нижча за його роздрібну ціну ${amount(warning.supplierPrice)} грн, тож її не враховано ні для закупки, ні для мінімальної маржі; перевірте`,
   "stock-rows-differ": () => "версії товару (мови, чернетка й опублікований) мають різну наявність, наявність не змінено",
 };
 
@@ -261,6 +267,8 @@ const CRAWL_WARNING_TEXT = {
     `не вдалося увійти в дилерський кабінет постачальника (${warning.detail ?? "кабінет не прийняв вхід"}), закупка лишається попередня`,
   "dealer-listing-failed": (warning) =>
     `ціни закупки прочитано не з усіх лістингів (${warning.detail ?? warning.message}), для решти закупка лишається попередня`,
+  "dealer-cost-missing": (warning) =>
+    `${warning.count} прив'язаних товарів у наявності цього разу без дилерської ціни, для них лишається попередня закупка`,
   "dealer-costs-failed": (warning) => `ціни закупки не прочитано через помилку (${warning.message}), закупка лишається попередня`,
 };
 
@@ -346,6 +354,14 @@ const purchaseLines = (changes, wouldChange) => {
   return [wouldChange ? `Закупку з цін постачальника було б оновлено в ${count} товарів` : `Закупку з цін постачальника оновлено в ${count} товарів`];
 };
 
+const BIG_COST_MOVE = 0.3;
+
+const bigCostMoves = (changes) =>
+  changes.filter((change) => {
+    const from = Number(change.from);
+    return change.field === "purchasePrice" && from > 0 && Math.abs(Number(change.to) - from) / from > BIG_COST_MOVE;
+  });
+
 const ruleLines = (result) => {
   const count = Number(result.apply?.ruleProducts) || 0;
   return count > 0 ? [`${count} товарів з власним правилом ціни`] : [];
@@ -362,6 +378,7 @@ const formatRunReport = (result) => {
   const prices = changeLines(shown, "price", (change) => !isRuleChange(change) && !isMarginChange(change));
   const rulePrices = changeLines(shown, "price", isRuleChange);
   const marginPrices = changeLines(shown, "price", isMarginChange);
+  const costMoves = bigCostMoves(shown).map((change) => `• ${changeText(change)}`);
   const stocks = changeLines(shown, "numberOf");
   const unwritten = wouldChange ? [] : unwrittenLines(changes.filter((change) => change.status !== "applied"));
   const fresh = collect(result, "newItems").map((item) => itemLine(item, { price: true }));
@@ -371,7 +388,7 @@ const formatRunReport = (result) => {
   const errors = errorLines(result);
   const migration = migrationLines(result);
 
-  if (isQuiet(result, [prices, rulePrices, marginPrices, stocks, unwritten, fresh, gone, returned, warnings, errors, migration])) {
+  if (isQuiet(result, [prices, rulePrices, marginPrices, costMoves, stocks, unwritten, fresh, gone, returned, warnings, errors, migration])) {
     const listed = watchesOf(result).reduce((sum, watch) => sum + watch.counts.listed, 0);
     return [`${name}: змін немає, переглянуто ${listed} товарів постачальника.`, ...ownStockLines(result), ...ruleLines(result), ...purchaseLines(shown, wouldChange)];
   }
@@ -385,7 +402,8 @@ const formatRunReport = (result) => {
     ...section("Правила", watchLines(result)),
     ...section(wouldChange ? "Ціни, які було б змінено" : "Змінено ціни", prices),
     ...section(wouldChange ? "Ціни за правилами, які було б змінено" : "Змінено ціни за правилами", rulePrices),
-    ...section(wouldChange ? "Ціни, які було б піднято до мінімальної маржі" : "Піднято до мінімальної маржі", marginPrices),
+    ...fullSection(wouldChange ? "Ціни, які було б піднято до мінімальної маржі" : "Піднято до мінімальної маржі", marginPrices),
+    ...section(wouldChange ? "Закупка, яка змінилася б більш ніж на 30%" : "Закупка змінилася більш ніж на 30%", costMoves),
     ...section(wouldChange ? "Наявність, яку було б змінено" : "Змінено наявність", stocks),
     ...section("Не змінено", unwritten),
     ...section("Нові товари", fresh),

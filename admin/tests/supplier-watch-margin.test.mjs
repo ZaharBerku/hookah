@@ -11,7 +11,9 @@ const { floorPrice, marginAt, minMarginOf, soldPrice } = require("../src/supplie
 const { marginPercent } = require("../src/order-report/model.js");
 const { diffProduct } = require("../src/supplier-watch/diff.js");
 const { valveExemptProducts, visibleProducts } = require("../src/supplier-watch/apply.js");
-const { formatRunReport } = require("../src/supplier-watch/report.js");
+const { LIST_CAP, formatRunReport } = require("../src/supplier-watch/report.js");
+const { withoutCosts } = require("../src/supplier-watch/mcp-tools.js");
+const { cleanMinMargin } = require("../src/api/supplier-watch-settings/utils/document-middleware.js");
 const { runSupplier } = require("../src/supplier-watch/run.js");
 const { linkProductToSupplierItem } = require("../src/supplier-watch/link.js");
 const { setOwnStock } = require("../src/supplier-watch/own-stock.js");
@@ -58,6 +60,17 @@ describe("minimum margin math", () => {
       assert.ok(marginAt(price - step, input.discount, input.cost) < input.minMargin, "one step lower misses the margin");
     });
   }
+
+  test("a floor above the largest storable price is refused", () => {
+    assert.equal(floorPrice({ cost: 90_000_000, discount: 0, minMargin: 20 }), null);
+  });
+
+  test("the setting is rounded before its bounds are checked", () => {
+    assert.throws(() => cleanMinMargin(99.996), /minMarginPercent/);
+    assert.equal(cleanMinMargin(0.004), null, "rounds to 0, which is off");
+    assert.equal(cleanMinMargin("20.555"), 20.56);
+    assert.equal(cleanMinMargin(0), null);
+  });
 
   test("the setting is off unless it is above 0 and below 100", () => {
     assert.deepEqual(
@@ -131,6 +144,32 @@ describe("diffProduct with a minimum margin", () => {
     assert.deepEqual(diff({ links: [link({ price: 600 })], rows: [row({ price: 600, purchasePrice: "378.00" })] }).changes, []);
   });
 
+  test("a supplier cost at or above its retail price is never used and warns", () => {
+    for (const costPrice of [450, 600]) {
+      const { changes, warnings } = diff({ links: [link({ costPrice })], rows: [row({ purchasePrice: 300 })] });
+      assert.deepEqual(changes, [], "no purchase price write and no raise from it; 300 meets the margin at 450");
+      assert.deepEqual(warnings.map((warning) => [warning.code, warning.cost, warning.costSource, warning.supplierPrice]), [["cost-implausible", costPrice, "supplier", 450]]);
+    }
+    const kept = diff({ links: [link({ costPrice: 450 })], rows: [row({ purchasePrice: 400 })] });
+    assert.deepEqual(kept.changes.map(brief), [["price", 450, 500, "min-margin"]], "the purchase price is the cost instead");
+    const off = diff({ links: [link({ costPrice: 450 })], minMargin: null });
+    assert.deepEqual([off.changes, off.warnings.map((warning) => warning.code)], [[], ["cost-implausible"]], "warned with the floor off too");
+  });
+
+  test("a purchase price at or above the supplier's retail price is not used for the floor", () => {
+    const { changes, warnings } = diff({ links: [link({ costPrice: null })], rows: [row({ purchasePrice: 4000 })] });
+    assert.deepEqual(changes, []);
+    assert.deepEqual(warnings.map((warning) => [warning.code, warning.cost, warning.costSource]), [["cost-implausible", 4000, "purchase-price"]]);
+    assert.deepEqual(diff({ links: [link({ costPrice: null })], rows: [row({ purchasePrice: 4000 })], minMargin: null }).warnings, [], "silent with the floor off");
+  });
+
+  test("a floor raise carries the later of the item change and the cost change", () => {
+    const at = (fields) => diff({ links: [link(fields)] }).changes[0].sourceChangedAt;
+    assert.equal(at({ lastChangeAt: "2026-12-01T00:00:00.000Z", costChangedAt: "2026-12-12T03:00:00.000Z" }), "2026-12-12T03:00:00.000Z");
+    assert.equal(at({ lastChangeAt: "2026-12-05T00:00:00.000Z", costChangedAt: "2026-12-01T00:00:00.000Z" }), "2026-12-05T00:00:00.000Z");
+    assert.equal(at({ lastChangeAt: "2026-12-05T00:00:00.000Z", costChangedAt: null }), "2026-12-05T00:00:00.000Z");
+  });
+
   test("a stale better-ranked supplier holds both the floor and the cost back", () => {
     const stale = { ...link({ documentId: "item-0", id: 0, price: 300, costPrice: 100 }, { own: false, fresh: false, staleReason: "full-run-too-old" }), supplier: { documentId: "other", name: "Other", priority: 0, id: 2 } };
     const { changes } = diff({ links: [stale, link({ costPrice: 420 })] });
@@ -159,6 +198,22 @@ describe("the safety valve with a minimum margin", () => {
     assert.deepEqual(exempt([change({ sourceChangedAt: "2026-12-10T05:00:00.000Z" })], "2026-12-11T00:00:00.000Z"), [], "new supplier data counts");
     assert.deepEqual(exempt([change({ sources: [{ supplierDocumentId: "other" }] })], "2026-12-11T00:00:00.000Z"), []);
     assert.deepEqual(exempt([change({ priceRule: { kind: "markup", valuesChangedAt: "2026-12-11T00:00:00.000Z" } })], null), ["p1"], "a new rule exempts like before");
+  });
+
+  test("a cost changed after the last full run is new supplier data under a new setting", () => {
+    const [raise] = diffProduct(
+      { documentId: "p1", rows: [row()], priceRule: null },
+      [link({ lastChangeAt: "2026-12-01T00:00:00.000Z", costChangedAt: "2026-12-12T03:00:00.000Z" })],
+      { minMargin: 20 }
+    ).changes;
+    assert.equal(raise.reason, "min-margin");
+    assert.deepEqual(exempt([raise], "2026-12-11T00:00:00.000Z"), []);
+    const [settled] = diffProduct(
+      { documentId: "p1", rows: [row()], priceRule: null },
+      [link({ lastChangeAt: "2026-12-01T00:00:00.000Z", costChangedAt: "2026-12-10T03:00:00.000Z" })],
+      { minMargin: 20 }
+    ).changes;
+    assert.deepEqual(exempt([settled], "2026-12-11T00:00:00.000Z"), ["p1"], "a cost stored by the last full run is settled");
   });
 
   test("a purchase price alone is not a visible change and does not stop an exemption", () => {
@@ -212,6 +267,40 @@ describe("the run report with a minimum margin", () => {
   test("an unwritten purchase price is named as such", () => {
     const text = formatRunReport(result({ changes: [{ ...cost("p1", "skipped"), productName: "Hornet" }] })).join("\n");
     assert.match(text, /• закупка, Hornet: 400 → 378 грн — пропущено/);
+  });
+
+  test("every raise is listed, without the usual cap", () => {
+    const many = Array.from({ length: LIST_CAP + 5 }, (_, index) => ({ ...raised, productDocumentId: `p${index}`, productName: `Hornet ${index}` }));
+    const text = formatRunReport(result({ changes: many })).join("\n");
+    assert.match(text, new RegExp(`Піднято до мінімальної маржі \\(${many.length}\\)`));
+    assert.match(text, new RegExp(`• Hornet ${many.length - 1}: 450 → 480`));
+    assert.doesNotMatch(text, /і ще/);
+  });
+
+  test("purchase prices that move by more than 30% are listed", () => {
+    const big = { ...cost("p1"), productName: "Hornet", from: 400, to: 200 };
+    const text = formatRunReport(result({ changes: [big, cost("p2")] })).join("\n");
+    assert.match(text, /Закупка змінилася більш ніж на 30% \(1\):\n• Hornet: 400 → 200 грн/);
+    assert.deepEqual(formatRunReport(result({ changes: [{ ...big, from: null }] })).length, 2, "a first cost is only counted");
+  });
+
+  test("an implausible cost and kept dealer costs are warnings", () => {
+    const warning = { productDocumentId: "p1", productName: "Hornet", code: "cost-implausible", cost: 450, costSource: "supplier", supplierPrice: 450 };
+    const text = formatRunReport(result({ warnings: [warning] }, { crawl: { status: "ok", missesCounted: true, watches: [], warnings: [{ code: "dealer-cost-missing", count: 3 }] } })).join("\n");
+    assert.match(text, /• Hornet: закупка постачальника 450 грн не нижча за його роздрібну ціну 450 грн/);
+    assert.match(text, /• 3 прив'язаних товарів у наявності цього разу без дилерської ціни/);
+  });
+
+  test("the MCP run result loses costs for a token that may not read purchase prices", () => {
+    const warning = { productDocumentId: "p1", code: "cost-implausible", cost: 450 };
+    const fixed = { productDocumentId: "p2", code: "min-margin-fixed", fixedPrice: 450, floorPrice: 480, cost: 378, minMarginPercent: 20, marginPercent: 16 };
+    const shown = withoutCosts(result({ changes: [raised, cost("p1")], warnings: [warning, fixed] }, { crawl: { watches: [{ newItems: [{ name: "x", price: 500, costPrice: 400 }] }] } }));
+    assert.deepEqual(shown.apply.changes.map((change) => [change.field, change.to, change.cost, change.marginPercent]), [["price", 480, undefined, undefined]]);
+    assert.deepEqual(shown.apply.warnings.map((entry) => [entry.code, entry.cost, entry.floorPrice]), [["min-margin-fixed", undefined, undefined]]);
+    assert.deepEqual(shown.crawl.watches[0].newItems[0], { name: "x", price: 500 });
+    const text = formatRunReport(withoutCosts(result({ changes: [raised, cost("p1")], warnings: [warning] }))).join("\n");
+    assert.match(text, /• Hornet: 450 → 480 грн \(мінімум 20%, за постачальником було б 450 грн\)/);
+    assert.doesNotMatch(text, /закупка|378/i);
   });
 
   test("a fixed price under the margin is a warning", () => {
@@ -355,6 +444,16 @@ describe("the minimum margin on Strapi", { skip: SKIP_REASON }, () => {
     const back = await run(supplier);
     assert.deepEqual(changesOf(back, plain), [["price", 450, "price-changed", "applied"], ["purchasePrice", 300, "supplier-cost", "applied"]]);
     assert.deepEqual(await prices(plain), [450, 450], "the price falls back once the cost allows it");
+
+    await strapi.documents(SUPPLIER_UID).update({ documentId: supplier.documentId, data: { maxChangeShare: 0 } });
+    await writeSettings({ minMarginPercent: 25 });
+    site.product(ids[0], { costPrice: 420 });
+    const newCost = await run(supplier);
+    assert.equal(newCost.status, "blocked", "a cost read in the same run as a new setting is new supplier data");
+    assert.equal(newCost.apply.valveExemptProducts, 0);
+    assert.deepEqual(await prices(plain), [450, 450]);
+    const item = await itemOf(supplier, ids[0]);
+    assert.deepEqual([Number(item.costPrice), new Date(item.costChangedAt).getTime()], [420, Date.parse(newCost.startedAt)]);
 
     await writeSettings({ minMarginPercent: null });
   });

@@ -8,12 +8,11 @@ const ACTIONS = new Set(["create", "update"]);
 // 0 turns the floor off like null, since the MCP write tool cannot send null for a number.
 const cleanMinMargin = (value) => {
   if (value === null || value === undefined || value === "") return null;
-  const number = Number(value);
+  const number = Math.round(Number(value) * 100) / 100;
   if (typeof value === "boolean" || !Number.isFinite(number) || number < 0 || number >= 100) {
     reject("minMarginPercent", "minMarginPercent must be a number above 0 and below 100, or 0 or empty to turn the floor off");
   }
-  if (number === 0) return null;
-  return Math.round(number * 100) / 100;
+  return number === 0 ? null : number;
 };
 
 const sameMargin = (a, b) => (a === null || a === undefined ? null : Number(a)) === (b === null || b === undefined ? null : Number(b));

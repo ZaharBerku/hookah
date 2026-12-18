@@ -38,6 +38,18 @@ const capLists = (result, cap = MCP_LIST_CAP) => {
   return { ...capped, listCap: cap, truncated };
 };
 
+const COST_KEYS = new Set(["cost", "costPrice", "costChangedAt", "marginPercent", "floorPrice"]);
+const isCostEntry = (value) => value?.field === "purchasePrice" || value?.code === "cost-implausible";
+
+// purchasePrice is private, so a token that may not read it gets the run result without costs.
+const withoutCosts = (value) => {
+  if (Array.isArray(value)) return value.filter((entry) => !isCostEntry(entry)).map(withoutCosts);
+  if (value && typeof value === "object" && !(value instanceof Date)) {
+    return Object.fromEntries(Object.entries(value).filter(([key]) => !COST_KEYS.has(key)).map(([key, entry]) => [key, withoutCosts(entry)]));
+  }
+  return value;
+};
+
 const allows = (context, subject) =>
   typeof context?.userAbility?.can === "function" && context.userAbility.can(UPDATE, subject) === true;
 
@@ -51,7 +63,7 @@ const buildRunTool = (z, deps = {}) => ({
   name: RUN_TOOL,
   title: "Run supplier watch",
   description:
-    "Crawls one supplier now: records its listed items (new, changed, gone) and, when the supplier's mode is apply, writes the price and stock changes of every product linked to it, deciding with the fresh data of all the suppliers each product is linked to, and refreshes the storefront once; a product with a price rule (supplier_watch_price_rule) gets the rule's price instead of the supplier price, and products marked as our own stock (supplier_watch_own_stock) are never changed and only counted. The deciding supplier's cost (dealer price) becomes the product's purchase price, and with minMarginPercent set in the supplier watch settings (write_supplier-watch-settings, null turns it off) a price below that margin over the cost, after our product discount, is raised to the lowest price that meets it (rounded up to 10 UAH, to 5 UAH under 100); a fixed price is never raised, only warned about. Sends the Telegram report and returns the run result; every list in it holds at most 50 entries and \"truncated\" counts what was left out. mode \"report\" only reports; a run can never be raised from report to apply. watchDocumentIds limits the run to some watches (gone items are not counted then). A manual run never moves the supplier's night schedule. May take minutes on a large supplier. Needs the update permission on suppliers, and on products unless mode is \"report\".",
+    "Crawls one supplier now: records its listed items (new, changed, gone) and, when the supplier's mode is apply, writes the price and stock changes of every product linked to it, deciding with the fresh data of all the suppliers each product is linked to, and refreshes the storefront once; a product with a price rule (supplier_watch_price_rule) gets the rule's price instead of the supplier price, and products marked as our own stock (supplier_watch_own_stock) are never changed and only counted. The deciding supplier's cost (dealer price) becomes the product's purchase price, and with minMarginPercent set in the supplier watch settings (write_supplier-watch-settings, 0 turns it off) a price below that margin over the cost, after our product discount, is raised to the lowest price that meets it (rounded up to 10 UAH, to 5 UAH under 100); a fixed price is never raised, only warned about. A cost at or above the supplier's retail price is ignored and warned about. Sends the Telegram report and returns the run result (costs, purchase prices and margins only to a token that may read product purchase prices); every list in it holds at most 50 entries and \"truncated\" counts what was left out. mode \"report\" only reports; a run can never be raised from report to apply. watchDocumentIds limits the run to some watches (gone items are not counted then). A manual run never moves the supplier's night schedule. May take minutes on a large supplier. Needs the update permission on suppliers, and on products unless mode is \"report\".",
   auth: { policies: [{ action: UPDATE, subject: SUPPLIER_UID }] },
   resolveInputSchema: () =>
     z.object({
@@ -79,9 +91,10 @@ const buildRunTool = (z, deps = {}) => ({
         watchDocumentIds: args.watchDocumentIds ?? null,
         deps,
       });
+      const shown = canReadCost(context) ? result : withoutCosts(result);
       return {
-        content: [{ type: "text", text: formatRunReport(result).join("\n") }],
-        structuredContent: capLists({ ...result, telegram }),
+        content: [{ type: "text", text: formatRunReport(shown).join("\n") }],
+        structuredContent: capLists({ ...shown, telegram }),
         ...(result.status === "failed" ? { isError: true } : {}),
       };
     } catch (error) {
@@ -432,4 +445,5 @@ module.exports = {
   buildUnlinkTool,
   capLists,
   registerSupplierWatchMcpTools,
+  withoutCosts,
 };

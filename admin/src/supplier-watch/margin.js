@@ -1,5 +1,7 @@
 "use strict";
 
+const { MAX_PRICE } = require("./price-rules");
+
 const MAX_FLOOR_STEPS = 1000;
 const TOLERANCE = 1e-9;
 
@@ -44,7 +46,7 @@ const floorPrice = ({ cost, discount, minMargin }) => {
   const start = cut ? Math.ceil(neededSold - TOLERANCE) / (1 - cut / 100) : neededSold;
   let price = Math.ceil(start / step - TOLERANCE) * step;
   for (let index = 0; index < MAX_FLOOR_STEPS && !meetsMargin(price, cut, cost, minMargin); index += 1) price += step;
-  return meetsMargin(price, cut, cost, minMargin) ? price : null;
+  return price <= MAX_PRICE && meetsMargin(price, cut, cost, minMargin) ? price : null;
 };
 
 const roundedMargin = (margin) => (margin === null ? null : Math.round(margin * 10) / 10);

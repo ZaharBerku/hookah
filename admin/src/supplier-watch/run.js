@@ -150,7 +150,8 @@ const evaluate = async ({ strapi, supplier, mode, crawl, refresh, now }) => {
     ...plan.warnings.map((warning) => warning.productDocumentId),
     ...skipWarnings.map((warning) => warning.productDocumentId),
   ]);
-  apply.changes = plan.changes.map((change) => describeChange(change, names));
+  const costOnly = (change) => change.field === "purchasePrice";
+  apply.changes = [...plan.changes.filter((change) => !costOnly(change)), ...plan.changes.filter(costOnly)].map((change) => describeChange(change, names));
   apply.warnings = [...plan.warnings, ...skipWarnings].map((warning) => withProductName(warning, names));
   return { apply, refreshResult, applyError };
 };

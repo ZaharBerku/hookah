@@ -6,11 +6,13 @@ import { getTranslations } from "next-intl/server";
 import { notFound } from "next/navigation";
 
 import { getBrandTexts } from "@/lib/brandTexts";
+import { getCategoryPriceRange } from "@/lib/categoryPrice";
 import {
   isLaterListPage,
   listPageHeading,
   listPageText
 } from "@/lib/listPageText";
+import { listingIntro } from "@/lib/listingIntro";
 import { getListingRobots } from "@/lib/listingRobots";
 import { canonicalListPage, getInitialProductList } from "@/lib/productList";
 import { loadSubtypeBrands } from "@/lib/subtypes";
@@ -70,6 +72,12 @@ export async function subtypeBrandPage(
     getBrandTexts(locale, namespace, name)
   ]);
 
+  const intro = isLaterListPage(searchParams)
+    ? undefined
+    : await listingIntro(brandTexts.intro, () =>
+        getCategoryPriceRange(Category.ACCESSORY, brand, type, { subtype })
+      );
+
   return (
     <>
       <Breadcrumb
@@ -89,6 +97,7 @@ export async function subtypeBrandPage(
           searchParams,
           brandTexts.heading ?? name
         )}
+        intro={intro}
         slugBrand={brand}
         category={Category.ACCESSORY}
         type={type}

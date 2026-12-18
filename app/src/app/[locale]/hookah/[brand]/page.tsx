@@ -8,12 +8,16 @@ import { getMessages, getTranslations } from "next-intl/server";
 import { notFound } from "next/navigation";
 
 import { getBrandTexts } from "@/lib/brandTexts";
-import { getCategoryMinPrice } from "@/lib/categoryPrice";
+import {
+  getCategoryMinPrice,
+  getCategoryPriceRange
+} from "@/lib/categoryPrice";
 import {
   isLaterListPage,
   listPageHeading,
   listPageText
 } from "@/lib/listPageText";
+import { listingIntro } from "@/lib/listingIntro";
 import { getListingRobots } from "@/lib/listingRobots";
 import {
   type ListSearchParams,
@@ -46,30 +50,53 @@ const brandDisplayName = async (
   return t("name");
 };
 
-const hookahBrandKind = async (locale: "uk" | "ru", slug: string) => {
+type HookahBrandEntry = { kind?: string; alias?: string; intro?: unknown };
+
+const hookahBrandEntry = async (
+  locale: "uk" | "ru",
+  slug: string
+): Promise<HookahBrandEntry> => {
   const messages = (await getMessages({ locale })) as {
-    Hookah?: { Brands?: Record<string, { kind?: unknown } | undefined> };
+    Hookah?: { Brands?: Record<string, Record<string, unknown> | undefined> };
   };
-  const kind = messages.Hookah?.Brands?.[slug]?.kind;
-  return typeof kind === "string" ? kind : undefined;
+  const entry = messages.Hookah?.Brands?.[slug];
+  const text = (key: string) =>
+    typeof entry?.[key] === "string" ? (entry[key] as string) : undefined;
+  return { kind: text("kind"), alias: text("alias"), intro: entry?.intro };
 };
+
+// Brands that sell shafts name them in the title, so shafts count toward the price.
+const hookahBrandPriceScope = (entry: HookahBrandEntry) => ({
+  withShafts: entry.kind !== undefined
+});
 
 const hookahBrandTitle = async (
   locale: "uk" | "ru",
   slug: string,
   brand: string
 ) => {
-  const [t, kind, price] = await Promise.all([
+  const [t, entry] = await Promise.all([
     getTranslations({ locale, namespace: "Hookah.Metadata" }),
-    hookahBrandKind(locale, slug),
-    isUnbranded(slug) ? null : getCategoryMinPrice(Category.HOOKAH, slug)
+    hookahBrandEntry(locale, slug)
   ]);
-  const values = { brand, kind: kind ?? t("brandKind") };
-  const shortTitle = t("brandTitle", values);
+  const price = isUnbranded(slug)
+    ? null
+    : await getCategoryMinPrice(
+        Category.HOOKAH,
+        slug,
+        undefined,
+        hookahBrandPriceScope(entry)
+      );
+  const kind = entry.kind ?? t("brandKind");
+  const values = entry.alias
+    ? { brand, alias: entry.alias, kind: kind.toLocaleLowerCase(locale) }
+    : { brand, kind };
+  const named = entry.alias ? "Named" : "";
+  const shortTitle = t(`brandTitle${named}`, values);
   const title =
     price === null
       ? shortTitle
-      : t("brandTitleWithPrice", {
+      : t(`brandTitle${named}WithPrice`, {
           ...values,
           price: String(Math.floor(price))
         });
@@ -82,14 +109,15 @@ const hookahBrandTitle = async (
 const hookahBrandHeading = async (
   locale: "uk" | "ru",
   slug: string,
-  brand: string
+  brand: string,
+  entry: HookahBrandEntry
 ) => {
   if (isUnbranded(slug)) return brand;
-  const [t, kind] = await Promise.all([
-    getTranslations({ locale, namespace: "Hookah.Metadata" }),
-    hookahBrandKind(locale, slug)
-  ]);
-  return t("brandHeading", { brand, kind: kind ?? t("brandKind") });
+  const t = await getTranslations({ locale, namespace: "Hookah.Metadata" });
+  return t("brandHeading", {
+    brand: entry.alias ? `${brand} (${entry.alias})` : brand,
+    kind: entry.kind ?? t("brandKind")
+  });
 };
 
 export default async function Brand(props: {
@@ -142,7 +170,20 @@ export default async function Brand(props: {
     mainEntity
   };
 
-  const showFaq = brandTexts.hasFaq && !isLaterListPage(searchParams);
+  const laterPage = isLaterListPage(searchParams);
+  const showFaq = brandTexts.hasFaq && !laterPage;
+  const entry = await hookahBrandEntry(locale, params.brand);
+  const intro =
+    laterPage || isUnbranded(params.brand)
+      ? undefined
+      : await listingIntro(entry.intro, () =>
+          getCategoryPriceRange(
+            Category.HOOKAH,
+            params.brand,
+            undefined,
+            hookahBrandPriceScope(entry)
+          )
+        );
 
   return (
     <>
@@ -166,8 +207,9 @@ export default async function Brand(props: {
         label={await listPageHeading(
           locale,
           searchParams,
-          await hookahBrandHeading(locale, params.brand, brandName)
+          await hookahBrandHeading(locale, params.brand, brandName, entry)
         )}
+        intro={intro}
         slugBrand={params.brand}
         category={Category.HOOKAH}
         defaultPageFilter="hookah:*"

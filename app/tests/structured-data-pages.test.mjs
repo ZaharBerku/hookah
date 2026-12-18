@@ -171,7 +171,7 @@ const renderAccessoryType = (locale, { list = null, cached = false } = {}) =>
     ...cachedStubs,
     "@/lib/listingFilter": { listingFilterPage: async () => "/accessory/*" },
     "@/lib/listingRobots": { getListingRobots: async () => ({}) },
-    "@/lib/requireListingType": { requireListingType: async () => {} },
+    "@/lib/requireListingType": { requireListingType: async () => ({}) },
     "@/lib/subtypes": { subtypeChips: async () => [] },
     "@/lib/server": {
       getCachedQuery: async () => ({

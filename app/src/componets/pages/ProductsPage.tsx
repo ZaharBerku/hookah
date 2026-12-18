@@ -47,6 +47,7 @@ import { CategoryType } from "@/utils/types";
 
 interface ProductsPageProps {
   label: string;
+  intro?: string;
   category?: CategoryType;
   defaultFilter?: any;
   defaultPageFilter?: string;
@@ -62,6 +63,7 @@ interface ProductsPageProps {
 
 const ProductsPage: FC<ProductsPageProps> = ({
   label,
+  intro,
   loading,
   list,
   category,
@@ -224,6 +226,11 @@ const ProductsPage: FC<ProductsPageProps> = ({
   return (
     <section className="relative flex flex-col gap-4 w-full">
       <Typography className="select-none" tag="h1" text={label} />
+      {intro ? (
+        <p className="text-black text-opacity-70 text-sm font-normal">
+          {intro}
+        </p>
+      ) : null}
 
       {category && list !== null && (
         <DynamicLinkListList

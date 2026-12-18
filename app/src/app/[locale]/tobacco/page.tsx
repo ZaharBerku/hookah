@@ -9,12 +9,16 @@ import { ProductsPage } from "@/componets/pages/ProductsPage";
 import { GET_ALL_BRANDS_QUERY } from "@/query/brand";
 import { getTranslations } from "next-intl/server";
 
-import { categoryMetadataText } from "@/lib/categoryPrice";
+import {
+  categoryMetadataText,
+  getCategoryPriceRange
+} from "@/lib/categoryPrice";
 import {
   isLaterListPage,
   listPageHeading,
   listPageText
 } from "@/lib/listPageText";
+import { listingIntro } from "@/lib/listingIntro";
 import {
   type ListSearchParams,
   canonicalListPage,
@@ -115,6 +119,11 @@ export default async function TobaccoPage(props: {
   };
 
   const laterPage = isLaterListPage(searchParams);
+  const intro = laterPage
+    ? undefined
+    : await listingIntro(tFAQ.raw("intro"), () =>
+        getCategoryPriceRange(Category.TOBACCO)
+      );
 
   return (
     <>
@@ -127,6 +136,7 @@ export default async function TobaccoPage(props: {
         initialList={initialList}
         loading={false}
         label={await listPageHeading(locale, searchParams, t("title"))}
+        intro={intro}
         list={data.brands.data}
         category={Category.TOBACCO}
       />

@@ -360,26 +360,69 @@ test("a failed send keeps the review and the log never shows the token", async (
   assert.equal(stored.groupChatId, null);
   assert.equal(stored.messageText, null);
   assert.deepEqual(logs.about(review).map(([level]) => level), ["error"]);
+  assert.match(logs.about(review)[0][1], /was not posted to Telegram/);
   assert.ok(logs.logged.every(([, text]) => !text.includes(TOKEN)));
+});
 
-  const saved = await addReview(coal, { phone: "380960001386" });
-  const query = strapi.db.query;
-  strapi.db.query = function (uid) {
-    const repository = query.call(this, uid);
-    if (uid !== REVIEW_UID) return repository;
-    return { ...repository, update: async () => Promise.reject(new Error(`write failed near bot${TOKEN}`)) };
+test("a posted review whose link is not saved says so, and one failed save is retried", async () => {
+  const failReviewUpdates = (times) => {
+    const query = strapi.db.query;
+    let left = times;
+    strapi.db.query = function (uid) {
+      const repository = query.call(this, uid);
+      if (uid !== REVIEW_UID) return repository;
+      return {
+        ...repository,
+        update: async (params) => {
+          if (left === 0) return repository.update(params);
+          left -= 1;
+          throw new Error(`update "reviews" set "message_text" = 'Іван Петренко +380 96 000 13 85' near bot${TOKEN}`);
+        },
+      };
+    };
+    return () => (strapi.db.query = query);
   };
+  const quiet = (text) => ![TOKEN, PHONE, "000 13 85", "Петренко", "Іван"].some((secret) => text.includes(secret));
+
+  const coal = await f.catalog.coal();
+  const lost = await addReview(coal);
+  let restore = failReviewUpdates(2);
+  const logs = captureLogs();
+  try {
+    await post(lost, coal);
+  } finally {
+    logs.restore();
+    restore();
+  }
+  const sent = bot.of("sendMessage");
+  assert.equal(sent.length, 1);
+  const unlinked = await reviewRow(lost);
+  assert.equal(unlinked.groupMessageId, null);
+  assert.equal(unlinked.messageText, null);
+  const lines = logs.about(lost);
+  assert.deepEqual(lines.map(([level]) => level), ["error"]);
+  assert.match(lines[0][1], new RegExp(`posted to Telegram as message ${sent[0].result.message_id}\\b`));
+  assert.match(lines[0][1], /admin panel/);
+  assert.doesNotMatch(lines[0][1], /was not posted/);
+  assert.ok(logs.logged.every(([, text]) => quiet(text)), JSON.stringify(logs.logged));
+
+  bot.calls.length = 0;
+  const linked = await addReview(coal, { phone: "380960001386" });
+  restore = failReviewUpdates(1);
   const second = captureLogs();
   try {
-    await sendReviewMessage(strapi, saved, coal, { fetchImpl: createBot().fetchImpl });
+    await post(linked, coal);
   } finally {
     second.restore();
-    strapi.db.query = query;
+    restore();
   }
-  assert.ok(await reviewRow(saved));
-  assert.deepEqual(second.about(saved).map(([level]) => level), ["error"]);
-  assert.match(second.about(saved)[0][1], /write failed/);
-  assert.ok(second.logged.every(([, text]) => !text.includes(TOKEN)));
+  const [retried] = bot.of("sendMessage");
+  assert.equal(bot.of("sendMessage").length, 1);
+  const stored = await reviewRow(linked);
+  assert.equal(Number(stored.groupMessageId), retried.result.message_id);
+  assert.equal(stored.groupChatId, String(CHAT));
+  assert.equal(stored.messageText, retried.body.text);
+  assert.deepEqual(second.logged, []);
 });
 
 test("an admin hides a review by replying 🙈 in the forum group", async () => {

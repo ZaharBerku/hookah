@@ -76,11 +76,33 @@ const readReviewTarget = async (strapi) => {
   return { chatId: chatId || null, threadId: Number.isInteger(row?.reviewsThreadId) ? row.reviewsThreadId : null };
 };
 
+const SAVE_ATTEMPTS = 2;
+
+const saveReviewMessage = async (strapi, review, data) => {
+  for (let attempt = 1; attempt <= SAVE_ATTEMPTS; attempt += 1) {
+    try {
+      await strapi.db.query(REVIEW_UID).update({ where: { id: review.id }, data });
+      return;
+    } catch (error) {
+      if (attempt < SAVE_ATTEMPTS) continue;
+      // Database errors quote the bound values, and the message text holds the buyer's phone.
+      strapi.log.error(
+        `Review ${review.id} was posted to Telegram as message ${data.groupMessageId}, but the link to it was not saved ` +
+          `(${error?.code ?? error?.name ?? "unknown error"}), so replies to it cannot hide it: hide it in the admin panel`
+      );
+    }
+  }
+};
+
 // Never rejects: a review is kept whether or not the group hears about it.
 const sendReviewMessage = async (strapi, review, product, { fetchImpl = globalThis.fetch } = {}) => {
   const token = botTokenOf(strapi);
+  let chatId;
+  let text;
+  let sent;
   try {
-    const { chatId, threadId } = await readReviewTarget(strapi);
+    let threadId;
+    ({ chatId, threadId } = await readReviewTarget(strapi));
     if (!token || !chatId) {
       const missing = [!token && "TELEGRAM_BOT_TOKEN", !chatId && "the telegramChatId setting"].filter(Boolean).join(" and ");
       strapi.log.info(`Review ${review.id} was not posted to Telegram: ${missing} is not set`);
@@ -88,15 +110,13 @@ const sendReviewMessage = async (strapi, review, product, { fetchImpl = globalTh
     }
     const client = createTelegramClient({ token, fetchImpl, timeoutMs: timeoutMsOf(strapi) });
     const link = await productLink(strapi, product.compositeId);
-    const text = reviewMessageText({ review, product, link });
-    const sent = await client.sendMessage(chatId, text, { threadId });
-    await strapi.db.query(REVIEW_UID).update({
-      where: { id: review.id },
-      data: { groupMessageId: sent?.message_id ?? null, groupChatId: chatId, messageText: text },
-    });
+    text = reviewMessageText({ review, product, link });
+    sent = await client.sendMessage(chatId, text, { threadId });
   } catch (error) {
     strapi.log.error(`Review ${review.id} was not posted to Telegram: ${scrub(error?.message ?? error, token)}`);
+    return;
   }
+  await saveReviewMessage(strapi, review, { groupMessageId: sent?.message_id ?? null, groupChatId: chatId, messageText: text });
 };
 
 const parseReviewCommand = (text) => {

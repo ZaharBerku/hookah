@@ -1,6 +1,12 @@
 import assert from "node:assert/strict";
 import { execFileSync, spawnSync } from "node:child_process";
-import { mkdtempSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import {
+  mkdtempSync,
+  mkdirSync,
+  readFileSync,
+  rmSync,
+  writeFileSync
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
@@ -22,7 +28,9 @@ const clock = () => {
   return {
     now: () => time,
     wait: async (ms) => {
-      time += ms;
+      const until = time + ms;
+      await new Promise(setImmediate);
+      time = Math.max(time, until);
     },
     spend: (ms) => {
       time += ms;
@@ -110,19 +118,41 @@ test("a slow answer pauses the other requests", async () => {
   const { now, wait, spend } = clock();
   const result = await warm({
     origin: "",
-    paths: ["/slow", "/next"],
-    concurrency: 1,
+    paths: ["/slow", "/quick", "/next", "/last"],
+    concurrency: 2,
     now,
     wait,
     load: async (path) => {
       startedAt[path] = now();
-      spend(path === "/slow" ? 9000 : 100);
+      if (path === "/slow") spend(9000);
       return { status: 200, cache: "MISS" };
     }
   });
   assert.equal(startedAt["/next"], 9000 + 15_000);
+  assert.equal(startedAt["/last"], 9000 + 15_000);
   assert.equal(result.pauses, 1);
   assert.equal(result.slowest[0].path, "/slow");
+});
+
+test("a refused request counts as failed and pauses the run", async () => {
+  const { now, wait } = clock();
+  const result = await warm({
+    origin: "",
+    paths: Array.from({ length: 30 }, (_, index) => `/p${index}`),
+    concurrency: 1,
+    now,
+    wait,
+    load: async (path) => ({
+      status: path === "/p0" ? 429 : path === "/p1" ? 403 : 308,
+      cache: "none"
+    })
+  });
+  assert.deepEqual(result.failed, [
+    { path: "/p0", status: 429 },
+    { path: "/p1", status: 403 }
+  ]);
+  assert.equal(result.pauses, 4);
+  assert.equal(result.ok, false);
 });
 
 test("a site that keeps failing stops the run", async () => {
@@ -185,7 +215,11 @@ test("the run stops starting requests when the time is up", async () => {
 const repository = () => {
   const root = mkdtempSync(join(tmpdir(), "skip-build-"));
   const git = (...args) =>
-    execFileSync("git", args, { cwd: root, encoding: "utf8" }).trim();
+    execFileSync("git", args, {
+      cwd: root,
+      encoding: "utf8",
+      env: { PATH: process.env.PATH }
+    }).trim();
   const commit = (file) => {
     mkdirSync(join(root, file, ".."), { recursive: true });
     writeFileSync(join(root, file), String(Math.random()));
@@ -195,6 +229,8 @@ const repository = () => {
       "user.name=test",
       "-c",
       "user.email=test@example.com",
+      "-c",
+      "commit.gpgsign=false",
       "commit",
       "-qm",
       file
@@ -206,18 +242,19 @@ const repository = () => {
     spawnSync("sh", [SKIP_SCRIPT], {
       cwd: join(root, "app"),
       env: {
-        ...process.env,
+        PATH: process.env.PATH,
         VERCEL_GIT_PREVIOUS_SHA: previous,
         VERCEL_GIT_COMMIT_SHA: current
       }
     }).status === 0
       ? "skip"
       : "build";
-  return { commit, decide };
+  return { commit, decide, remove: () => rmSync(root, { recursive: true }) };
 };
 
-test("a build is skipped only when the storefront is unchanged since the last deployment", () => {
-  const { commit, decide } = repository();
+test("a build is skipped only when the storefront is unchanged since the last deployment", (t) => {
+  const { commit, decide, remove } = repository();
+  t.after(remove);
   const first = commit("app/page.tsx");
   assert.equal(decide(""), "build");
   assert.equal(decide(first), "build");

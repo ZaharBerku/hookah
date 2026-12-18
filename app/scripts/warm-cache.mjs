@@ -17,7 +17,8 @@ Options:
   --help
 
 Exits with 1 when the sitemap cannot be read, when the site stops answering,
-or when more than 2% of the pages fail.
+or when more than 2% of the pages fail. A page fails when its answer is not
+2xx, 3xx or 404.
 `;
 
 const USER_AGENT = "hookahstore-cache-warmer";
@@ -42,6 +43,8 @@ export const warmOrder = (paths) =>
     .map((path, index) => ({ path, index }))
     .sort((a, b) => depth(a.path) - depth(b.path) || a.index - b.index)
     .map(({ path }) => path);
+
+const served = (status) => (status >= 200 && status < 400) || status === 404;
 
 const request = async (url) => {
   const response = await fetch(url, {
@@ -104,7 +107,7 @@ export const warm = async ({
         answer = { status: 0, cache: "none", error: String(error) };
       }
       const ms = now() - requestedAt;
-      const failed = answer.status === 0 || answer.status >= 500;
+      const failed = !served(answer.status);
       if (failed && !retried.has(path)) {
         retried.add(path);
         queue.push(path);
@@ -180,6 +183,16 @@ const main = async () => {
     return;
   }
   const origin = values.origin.replace(/\/$/, "");
+  const count = (name) => {
+    const value = Number(values[name]);
+    if (!Number.isInteger(value) || value < 1) {
+      throw new Error(`--${name} must be a whole number above zero`);
+    }
+    return value;
+  };
+  const concurrency = count("concurrency");
+  const budget = count("budget");
+  const limit = values.limit === undefined ? undefined : count("limit");
   const sitemap = await fetch(`${origin}/sitemap.xml`, {
     headers: { "user-agent": USER_AGENT },
     signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS)
@@ -187,12 +200,12 @@ const main = async () => {
   if (!sitemap.ok) throw new Error(`Sitemap answered ${sitemap.status}`);
   const ordered = warmOrder(sitemapPaths(await sitemap.text()));
   if (!ordered.length) throw new Error("The sitemap has no pages");
-  const paths = values.limit ? ordered.slice(0, Number(values.limit)) : ordered;
+  const paths = ordered.slice(0, limit);
   const result = await warm({
     origin,
     paths,
-    concurrency: Number(values.concurrency),
-    budgetMs: Number(values.budget) * 60_000,
+    concurrency,
+    budgetMs: budget * 60_000,
     log: console.log
   });
   console.log(report(result));

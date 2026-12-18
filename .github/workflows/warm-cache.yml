@@ -3,12 +3,11 @@ name: Warm cache
 on:
   repository_dispatch:
     types:
-      - vercel.deployment.success
       - vercel.deployment.promoted
   workflow_dispatch:
 
 concurrency:
-  group: warm-cache-${{ github.event.client_payload.environment || 'manual' }}
+  group: warm-cache
   cancel-in-progress: true
 
 permissions:
@@ -16,7 +15,6 @@ permissions:
 
 jobs:
   warm:
-    if: github.event_name == 'workflow_dispatch' || github.event.client_payload.environment == 'production'
     runs-on: ubuntu-latest
     timeout-minutes: 40
     steps:

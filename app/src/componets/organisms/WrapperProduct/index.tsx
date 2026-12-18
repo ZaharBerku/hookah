@@ -11,6 +11,7 @@ import { useTranslations } from "next-intl";
 import { FC, PropsWithChildren, ReactNode, useEffect, useRef } from "react";
 
 import { trackProductView } from "@/lib/cartAnalytics";
+import { hasReviewForm } from "@/utils/catalog/reviews";
 
 interface WrapperProductProps extends PropsWithChildren {
   compatibleParts?: ReactNode;
@@ -52,7 +53,7 @@ const WrapperProduct: FC<WrapperProductProps> = ({
           </WrapperInfoProduct>
         )}
         {compatibleParts}
-        {attributes?.reviews ? (
+        {hasReviewForm(attributes) ? (
           <ProductReviews
             key={attributes.compositeId}
             odId={Number(attributes.odId)}

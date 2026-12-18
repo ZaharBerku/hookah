@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
+import { readFileSync, readdirSync } from "node:fs";
 import { resolve } from "node:path";
 import { test } from "node:test";
 
@@ -761,10 +761,9 @@ const toForm = (html) => [
   ...html.matchAll(/<a\b[^>]*href="#review-form"[^>]*>([^<]*)<\/a>/g)
 ];
 
-test("the reviews block links to the review form in both languages, with reviews and without", () => {
+test("the reviews block holds no link to the review form, with reviews and without", () => {
   for (const locale of ["uk", "ru"]) {
     const { ProductReviews } = loadReviewsBlock({}, locale);
-    const title = messages[locale].Reviews.formTitle;
     const listOnly = ({ list }) => list;
 
     const empty = renderReviews(
@@ -772,32 +771,20 @@ test("the reviews block links to the review form in both languages, with reviews
       { odId: 101, initial: noReviews },
       listOnly
     );
-    const [emptyLink, ...extra] = toForm(empty);
-    assert.ok(emptyLink, `${locale}: ${empty}`);
-    assert.equal(extra.length, 0);
-    assert.equal(emptyLink[1], title);
-    assert.ok(
-      empty.indexOf(messages[locale].Reviews.empty) < emptyLink.index,
-      `${locale}: link under the empty line`
-    );
-    assert.doesNotMatch(emptyLink[0], /target=/i);
-    assert.match(emptyLink[0], /border-primary-base/);
+    assert.match(empty, /id="reviews"/);
+    assert.ok(empty.includes(messages[locale].Reviews.empty), locale);
+    assert.equal(toForm(empty).length, 0, `${locale}: ${empty}`);
+    assert.doesNotMatch(empty, /review-form|<a\b/);
 
     const full = renderReviews(
       ProductReviews,
       { odId: 101, initial: reviewed },
       listOnly
     );
-    const [fullLink, ...more] = toForm(full);
-    assert.ok(fullLink, `${locale}: ${full}`);
-    assert.equal(more.length, 0);
-    assert.equal(fullLink[1], title);
-    const heading = full.indexOf(messages[locale].Reviews.title);
-    assert.ok(heading !== -1 && heading < fullLink.index, locale);
-    assert.ok(
-      fullLink.index < full.indexOf("<ul"),
-      `${locale}: above the list`
-    );
+    assert.match(full, /id="reviews"/);
+    assert.match(full, /<ul/);
+    assert.equal(toForm(full).length, 0, `${locale}: ${full}`);
+    assert.doesNotMatch(full, /review-form|<a\b/);
   }
 });
 
@@ -885,7 +872,6 @@ test("a product page shows details and companions, then reviews, then the descri
       at('data-part="details"'),
       at('data-part="companions"'),
       at('id="reviews"'),
-      at('href="#review-form"'),
       at('data-part="description"'),
       at('id="review-form"')
     ];
@@ -900,9 +886,245 @@ test("a product page shows details and companions, then reviews, then the descri
       html.slice(at('id="review-form"')),
       /^id="review-form"[^>]*>(?:(?!<\/section>)[\s\S])*h-\[49rem\]/
     );
+    assert.equal(toForm(html).length, 0, html);
   }
 
   const plain = page({ reviews: null });
   assert.match(plain, /data-part="description"/);
   assert.doesNotMatch(plain, /id="reviews"|review-form|h-\[49rem\]/);
+});
+
+const loadOverview = (locale = "uk") => {
+  const load = loadFor(locale);
+  const real = (file) => load(resolve(src, file));
+  const marker = (name) =>
+    function Marker() {
+      return React.createElement("i", { "data-part": name });
+    };
+  const overview = createLoader({
+    ...reviewsBlockStubs(locale),
+    "@/componets/atoms": {
+      Typography: ({ text }) => React.createElement("h1", null, text)
+    },
+    "@/componets/molecules": {
+      ...real("componets/molecules/ProductAvailability/index.tsx"),
+      ...real("componets/molecules/RatingSummary/index.tsx"),
+      ...real("componets/molecules/ReviewFormLink/index.tsx"),
+      Colors: marker("colors"),
+      DeliveryInfo: marker("delivery"),
+      Price: marker("price"),
+      Weights: marker("weights")
+    },
+    "@/componets/organisms": {
+      ProductActions: marker("actions"),
+      RangesTaste: marker("tastes")
+    },
+    "@/utils/helpers": { isInStock: () => true },
+    "@/utils/helpers/calculeteAmountWithDiscount": {
+      effectiveDiscount: () => 0
+    }
+  })(resolve(src, "componets/organisms/ProductOverview/index.tsx"));
+  const render = (attributes) =>
+    renderToStaticMarkup(
+      React.createElement(overview.ProductOverview, {
+        id: "1",
+        data: { name: "Тютюн", numberOf: 10, odId: "101", ...attributes }
+      })
+    );
+  return { render, load };
+};
+
+test("the product header links to the review form next to the rating, in both languages", () => {
+  for (const locale of ["uk", "ru"]) {
+    const { render } = loadOverview(locale);
+    const title = messages[locale].Reviews.formTitle;
+    const available = messages[locale].Availability.isHave;
+
+    const rated = render({ reviews: reviewed });
+    const [link, ...extra] = toForm(rated);
+    assert.ok(link, `${locale}: ${rated}`);
+    assert.equal(extra.length, 0);
+    assert.equal(link[1], title);
+    const rating = rated.indexOf('href="#reviews"');
+    assert.ok(rated.indexOf(available) < rating, locale);
+    assert.ok(rating !== -1 && rating < link.index, `${locale}: after rating`);
+    assert.match(rated.slice(rating, link.index), /·/);
+    const classes = link[0].match(/class="([^"]*)"/)?.[1].split(" ") ?? [];
+    for (const name of [
+      "text-sm",
+      "underline",
+      "min-h-[24px]",
+      "focus-visible:outline-2",
+      "focus-visible:outline-primary-text"
+    ])
+      assert.ok(classes.includes(name), `${locale}: ${name}`);
+    assert.doesNotMatch(link[0], /target=/i);
+
+    const unrated = render({ reviews: noReviews });
+    const [plainLink, ...more] = toForm(unrated);
+    assert.ok(plainLink, `${locale}: ${unrated}`);
+    assert.equal(more.length, 0);
+    assert.equal(plainLink[1], title);
+    assert.doesNotMatch(unrated, /href="#reviews"/);
+    assert.ok(unrated.indexOf(available) < plainLink.index, locale);
+    assert.match(
+      unrated.slice(unrated.indexOf(available), plainLink.index),
+      /·/
+    );
+
+    for (const reviews of [null, undefined]) {
+      const none = render({ reviews });
+      assert.ok(none.includes(available), locale);
+      assert.doesNotMatch(none, /review-form|href="#reviews"/);
+    }
+  }
+});
+
+test("the header link is shown exactly when the page has the review form", () => {
+  const { render } = loadOverview();
+  const { WrapperProduct } = loadProductPage();
+  for (const reviews of [reviewed, noReviews, null, undefined]) {
+    const page = renderToStaticMarkup(
+      React.createElement(WrapperProduct, {
+        data: {
+          id: "1",
+          attributes: { compositeId: "101-blend", odId: "101", reviews }
+        }
+      })
+    );
+    const hasForm = page.includes('id="review-form"');
+    const hasLink = toForm(render({ reviews })).length === 1;
+    assert.equal(hasLink, hasForm, JSON.stringify(reviews));
+  }
+});
+
+test("the review form id has one definition shared by the link and the section", () => {
+  const { REVIEW_FORM_ID } = createLoader({})(
+    resolve(src, "utils/catalog/reviews.ts")
+  );
+  assert.equal(REVIEW_FORM_ID, "review-form");
+  const sourceFiles = (dir) =>
+    readdirSync(dir, { withFileTypes: true }).flatMap((entry) => {
+      const path = resolve(dir, entry.name);
+      if (entry.isDirectory()) return sourceFiles(path);
+      return /\.tsx?$/.test(entry.name) ? [path] : [];
+    });
+  const defining = sourceFiles(src).filter((file) =>
+    readFileSync(file, "utf8").includes('"review-form"')
+  );
+  assert.deepEqual(defining, [resolve(src, "utils/catalog/reviews.ts")]);
+});
+
+const findAnchor = (node) => {
+  if (!node || typeof node !== "object") return null;
+  if (Array.isArray(node)) {
+    for (const child of node) {
+      const found = findAnchor(child);
+      if (found) return found;
+    }
+    return null;
+  }
+  if (node.type === "a") return node;
+  return findAnchor(node.props?.children);
+};
+
+test("both header links jump with the same smooth-scroll helper", () => {
+  const { load } = loadOverview();
+  const { jumpSmoothly } = load(resolve(src, "utils/smoothJump.ts"));
+  const { RatingSummary } = load(
+    resolve(src, "componets/molecules/RatingSummary/index.tsx")
+  );
+  const { ReviewFormLink } = load(
+    resolve(src, "componets/molecules/ReviewFormLink/index.tsx")
+  );
+  const rating = findAnchor(RatingSummary({ reviews: reviewed }));
+  const form = findAnchor(ReviewFormLink({}));
+  assert.equal(rating.props.href, "#reviews");
+  assert.equal(form.props.href, "#review-form");
+  assert.equal(rating.props.onClick, jumpSmoothly);
+  assert.equal(form.props.onClick, jumpSmoothly);
+});
+
+test("a smooth jump happens only on a plain click without reduced motion and keeps the native anchor jump", () => {
+  const { wantsSmoothJump, jumpSmoothly } = createLoader({})(
+    resolve(src, "utils/smoothJump.ts")
+  );
+  const plain = {
+    button: 0,
+    altKey: false,
+    ctrlKey: false,
+    metaKey: false,
+    shiftKey: false,
+    defaultPrevented: false
+  };
+  assert.equal(wantsSmoothJump(plain, false), true);
+  assert.equal(wantsSmoothJump(plain, true), false);
+  assert.equal(wantsSmoothJump({ ...plain, button: 1 }, false), false);
+  for (const key of [
+    "altKey",
+    "ctrlKey",
+    "metaKey",
+    "shiftKey",
+    "defaultPrevented"
+  ])
+    assert.equal(wantsSmoothJump({ ...plain, [key]: true }, false), false, key);
+
+  const page = ({ reduced = false } = {}) => {
+    const view = new Target();
+    view.timers = [];
+    view.queries = [];
+    view.matchMedia = (query) => {
+      view.queries.push(query);
+      return { matches: reduced };
+    };
+    view.setTimeout = (callback, delay) => {
+      view.timers.push({ callback, delay, cleared: false });
+      return view.timers.length;
+    };
+    view.clearTimeout = (id) => {
+      if (view.timers[id - 1]) view.timers[id - 1].cleared = true;
+    };
+    const style = { scrollBehavior: "" };
+    const click = (overrides = {}) => {
+      let prevented = false;
+      jumpSmoothly({
+        ...plain,
+        ...overrides,
+        currentTarget: {
+          ownerDocument: { defaultView: view, documentElement: { style } }
+        },
+        preventDefault: () => (prevented = true)
+      });
+      return prevented;
+    };
+    return { view, style, click };
+  };
+
+  const scrolled = page();
+  assert.equal(scrolled.click(), false);
+  assert.deepEqual(scrolled.view.queries, ["(prefers-reduced-motion: reduce)"]);
+  assert.equal(scrolled.style.scrollBehavior, "smooth");
+  assert.equal(scrolled.view.count(), 1);
+  scrolled.view.emit("scrollend");
+  assert.equal(scrolled.style.scrollBehavior, "");
+  assert.equal(scrolled.view.count(), 0);
+  assert.equal(scrolled.view.timers[0].cleared, true);
+
+  const stalled = page();
+  stalled.click();
+  assert.equal(stalled.style.scrollBehavior, "smooth");
+  assert.ok(stalled.view.timers[0].delay > 0);
+  stalled.view.timers[0].callback();
+  assert.equal(stalled.style.scrollBehavior, "");
+  assert.equal(stalled.view.count(), 0);
+
+  const reduced = page({ reduced: true });
+  assert.equal(reduced.click(), false);
+  assert.equal(reduced.style.scrollBehavior, "");
+  assert.equal(reduced.view.count() + reduced.view.timers.length, 0);
+
+  const modified = page();
+  assert.equal(modified.click({ metaKey: true }), false);
+  assert.equal(modified.style.scrollBehavior, "");
+  assert.equal(modified.view.count() + modified.view.timers.length, 0);
 });

@@ -5,6 +5,7 @@ import { useTranslations } from "next-intl";
 import { FC } from "react";
 
 import { type ProductReviews, hasRating } from "@/utils/catalog/reviews";
+import { jumpSmoothly } from "@/utils/smoothJump";
 
 interface RatingSummaryProps {
   reviews?: ProductReviews | null;
@@ -20,6 +21,7 @@ const RatingSummary: FC<RatingSummaryProps> = ({ reviews }) => {
       </span>
       <a
         href="#reviews"
+        onClick={jumpSmoothly}
         className="inline-flex items-center gap-1 rounded text-sm text-secondary-base no-underline transition-colors md:hover:text-black focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary-text"
       >
         <StarIcon size={16} className="shrink-0 text-primary" />

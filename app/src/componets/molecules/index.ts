@@ -18,6 +18,7 @@ export { Autocomplete } from "./Autocomplete";
 export { DynamicLinkListList } from "./DynamicLinkListList";
 export { ProductAvailability } from "./ProductAvailability";
 export { RatingSummary } from "./RatingSummary";
+export { ReviewFormLink } from "./ReviewFormLink";
 export { Color } from "./Color";
 export { ColorSkeleton } from "./Color/ColorSkeleton";
 export { Colors } from "./Colors";

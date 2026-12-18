@@ -105,7 +105,9 @@ export const SubmitButton: FC<{ sending: boolean }> = ({ sending }) => {
       aria-disabled={sending || undefined}
       className={clsx(
         "px-6 font-bold transition-transform duration-150 md:w-fit",
-        sending ? "cursor-wait" : "active:scale-[0.97]"
+        sending
+          ? "cursor-wait !border-primary-base !bg-primary-base !bg-gradient-primary-disabled !text-white"
+          : "active:scale-[0.97]"
       )}
       full
     >
@@ -245,7 +247,7 @@ const ReviewForm: FC<ReviewFormProps> = ({
   const noteId = `${baseId}note`;
   const errorId = `${baseId}error`;
   const textId = `${baseId}text`;
-  const shownRating = hoverRating || values.rating;
+  const shownRating = (!sending && hoverRating) || values.rating;
 
   return (
     <form
@@ -270,7 +272,12 @@ const ReviewForm: FC<ReviewFormProps> = ({
         </p>
       </div>
 
-      <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
+      <div
+        className={clsx(
+          "grid grid-cols-1 gap-4 transition-opacity duration-150 md:grid-cols-2",
+          { "opacity-60": sending }
+        )}
+      >
         <Field
           name="firstName"
           label={t("firstName")}
@@ -336,8 +343,10 @@ const ReviewForm: FC<ReviewFormProps> = ({
             {RATINGS.map((rating) => (
               <label
                 key={rating}
-                className="cursor-pointer p-1"
-                onMouseEnter={() => setHoverRating(rating)}
+                className={clsx("p-1", { "cursor-pointer": !sending })}
+                onMouseEnter={
+                  sending ? undefined : () => setHoverRating(rating)
+                }
               >
                 <input
                   type="radio"

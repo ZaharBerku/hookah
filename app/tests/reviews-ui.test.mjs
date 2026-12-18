@@ -361,29 +361,36 @@ test("the review form is not mounted until it is wanted, and its place is a name
   assert.match(placeholder, /focus-visible:outline-primary-text/);
 });
 
-test("the form loads on the first Tab, on focus of its place or near the screen, and only once", () => {
-  const { whenWanted } = createLoader({})(
-    resolve(src, "componets/organisms/ProductReviews/whenWanted.ts")
-  );
-  class Target {
-    listeners = new Map();
-    addEventListener(type, listener) {
-      this.listeners.set(type, [...(this.listeners.get(type) ?? []), listener]);
-    }
-    removeEventListener(type, listener) {
-      this.listeners.set(
-        type,
-        (this.listeners.get(type) ?? []).filter((item) => item !== listener)
-      );
-    }
-    emit(type, event = {}) {
-      for (const listener of this.listeners.get(type) ?? []) listener(event);
-    }
-    count() {
-      return [...this.listeners.values()].flat().length;
+class Target {
+  listeners = new Map();
+  static key(type, options) {
+    const capture =
+      typeof options === "boolean" ? options : Boolean(options?.capture);
+    return `${type}:${capture}`;
+  }
+  addEventListener(type, listener, options) {
+    const key = Target.key(type, options);
+    this.listeners.set(key, [...(this.listeners.get(key) ?? []), listener]);
+  }
+  removeEventListener(type, listener, options) {
+    const key = Target.key(type, options);
+    this.listeners.set(
+      key,
+      (this.listeners.get(key) ?? []).filter((item) => item !== listener)
+    );
+  }
+  emit(type, event = {}) {
+    for (const capture of [true, false]) {
+      for (const listener of this.listeners.get(`${type}:${capture}`) ?? [])
+        listener(event);
     }
   }
-  const observers = [];
+  count() {
+    return [...this.listeners.values()].flat().length;
+  }
+}
+
+const fakeObserverClass = (observers) =>
   class FakeObserver {
     constructor(callback) {
       this.callback = callback;
@@ -394,7 +401,25 @@ test("the form loads on the first Tab, on focus of its place or near the screen,
     disconnect() {
       this.disconnected = true;
     }
-  }
+  };
+
+test("the form loads on the first Tab, on focus of its place or near the screen, and only once", () => {
+  const { loadWhenWanted } = createLoader({})(
+    resolve(src, "componets/organisms/ProductReviews/whenWanted.ts")
+  );
+  const quiet = { onLoaded: () => {}, onGaveUp: () => {} };
+  const whenWanted = (element, onWanted, options) =>
+    loadWhenWanted(
+      element,
+      () => {
+        onWanted();
+        return Promise.resolve();
+      },
+      quiet,
+      options
+    );
+  const observers = [];
+  const FakeObserver = fakeObserverClass(observers);
   const start = () => {
     const element = new Target();
     const keys = new Target();
@@ -444,6 +469,96 @@ test("the form loads on the first Tab, on focus of its place or near the screen,
   assert.equal(keys.count() + element.count(), 0);
 });
 
+test("a failed form load is tried again on focus, click or Tab, at most twice, never from the observer", async () => {
+  const { loadWhenWanted, LOAD_ATTEMPTS } = createLoader({})(
+    resolve(src, "componets/organisms/ProductReviews/whenWanted.ts")
+  );
+  assert.equal(LOAD_ATTEMPTS, 3);
+  const settle = () => new Promise((done) => setImmediate(done));
+  const observers = [];
+  const FakeObserver = fakeObserverClass(observers);
+  const start = (outcomes) => {
+    const element = new Target();
+    const keys = new Target();
+    const state = { element, keys, attempts: 0, loaded: [], gaveUp: [] };
+    state.stop = loadWhenWanted(
+      element,
+      () => {
+        const outcome = outcomes[state.attempts];
+        state.attempts += 1;
+        return outcome === "ok"
+          ? Promise.resolve("form")
+          : Promise.reject(new Error(`load ${state.attempts}`));
+      },
+      {
+        onLoaded: (value) => state.loaded.push(value),
+        onGaveUp: (error) => state.gaveUp.push(error.message)
+      },
+      { Observer: FakeObserver, keys }
+    );
+    state.observer = observers.at(-1);
+    return state;
+  };
+  const listening = (state) => state.keys.count() + state.element.count();
+
+  const flaky = start(["fail", "ok"]);
+  flaky.observer.callback([{ isIntersecting: true }]);
+  assert.equal(flaky.attempts, 1);
+  assert.equal(listening(flaky), 0);
+  await settle();
+  assert.equal(observers.length, 1);
+  assert.ok(listening(flaky) > 0);
+  flaky.element.emit("click");
+  flaky.element.emit("focus");
+  assert.equal(flaky.attempts, 2);
+  await settle();
+  assert.deepEqual(flaky.loaded, ["form"]);
+  assert.deepEqual(flaky.gaveUp, []);
+  assert.equal(listening(flaky), 0);
+
+  const broken = start(["fail", "fail", "fail", "ok"]);
+  broken.keys.emit("keydown", { key: "Tab" });
+  await settle();
+  broken.keys.emit("keydown", { key: "Enter" });
+  assert.equal(broken.attempts, 1);
+  broken.keys.emit("keydown", { key: "Tab" });
+  await settle();
+  broken.element.emit("focus");
+  assert.equal(broken.attempts, 3);
+  await settle();
+  assert.deepEqual(broken.gaveUp, ["load 3"]);
+  assert.equal(listening(broken), 0);
+  broken.element.emit("click");
+  broken.element.emit("focus");
+  broken.keys.emit("keydown", { key: "Tab" });
+  await settle();
+  assert.equal(broken.attempts, LOAD_ATTEMPTS);
+  assert.deepEqual(broken.loaded, []);
+
+  const left = start(["fail", "ok"]);
+  left.element.emit("focus");
+  left.stop();
+  await settle();
+  assert.equal(listening(left), 0);
+  left.element.emit("click");
+  assert.equal(left.attempts, 1);
+  assert.deepEqual(left.gaveUp, []);
+});
+
+test("a form place that gave up loading is neither busy nor a focus stop", () => {
+  const { FormPlaceholder } = loadReviewsBlock();
+  const waiting = render(FormPlaceholder, {});
+  assert.match(waiting, /tabindex="0"/);
+  assert.match(waiting, /aria-busy="true"/);
+  const failed = render(FormPlaceholder, { failed: true });
+  assert.match(failed, FORM_PLACEHOLDER);
+  assert.doesNotMatch(failed, /tabindex|aria-busy|role=|aria-label/);
+  assert.equal(
+    failed.match(/class="[^"]*"/)?.[0],
+    waiting.match(/class="[^"]*"/)?.[0]
+  );
+});
+
 test("a review form opened from its focused place starts on the first field", () => {
   const { ReviewForm } = loadFor()(
     resolve(src, "componets/organisms/ProductReviews/ReviewForm.tsx")
@@ -471,8 +586,11 @@ test("the submit button keeps focus while sending and says so", () => {
   assert.match(sending, /aria-disabled="true"/);
   assert.doesNotMatch(sending, /\sdisabled=/);
   assert.ok(sending.includes(messages.uk.Reviews.sending), sending);
+  assert.match(sending, /\s!bg-gradient-primary-disabled/);
+  assert.match(sending, /\s!text-white/);
   const idle = render(SubmitButton, { sending: false });
   assert.doesNotMatch(idle, /aria-disabled|\sdisabled=/);
+  assert.doesNotMatch(idle, /\s!bg-gradient-primary-disabled|\s!text-white/);
   assert.ok(idle.includes(messages.uk.Reviews.submit), idle);
 });
 

@@ -6,7 +6,7 @@ import { GET_PRODUCT_REVIEWS_QUERY } from "@/query/reviews";
 import { useLazyQuery } from "@apollo/client";
 import clsx from "clsx";
 import { useTranslations } from "next-intl";
-import { Dispatch, FC, useEffect, useRef, useState } from "react";
+import { Dispatch, FC, forwardRef, useEffect, useRef, useState } from "react";
 
 import {
   type ProductReview,
@@ -19,53 +19,60 @@ import type { ReviewForm as ReviewFormComponent } from "./ReviewForm";
 import { ReviewItem } from "./ReviewItem";
 import { ShowMoreReviews } from "./ShowMoreReviews";
 import { appendPage, readReviewsPage } from "./paging";
-import { whenWanted } from "./whenWanted";
+import { loadWhenWanted } from "./whenWanted";
 
 type LoadedForm = { Form: typeof ReviewFormComponent; focus: boolean };
+
+export const FormPlaceholder = forwardRef<HTMLDivElement, { failed?: boolean }>(
+  ({ failed = false }, ref) => {
+    const t = useTranslations("Reviews");
+    // Keeps focus here until the form replaces it, so a fast Tab cannot pass the form.
+    const waiting = failed
+      ? {}
+      : {
+          tabIndex: 0,
+          role: "group",
+          "aria-label": t("formTitle"),
+          "aria-busy": true
+        };
+    return (
+      <div
+        ref={ref}
+        {...waiting}
+        className={clsx(
+          "h-[49rem] rounded-lg border border-light-dark-secondary md:h-[36rem]",
+          "outline-none focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary-text"
+        )}
+      />
+    );
+  }
+);
+FormPlaceholder.displayName = "FormPlaceholder";
 
 const LazyReviewForm: FC<{
   odId: number;
   onSubmitted: Dispatch<ProductReview | undefined>;
 }> = (props) => {
-  const t = useTranslations("Reviews");
   const placeholder = useRef<HTMLDivElement>(null);
   const [loaded, setLoaded] = useState<LoadedForm | null>(null);
+  const [failed, setFailed] = useState(false);
   useEffect(() => {
     const element = placeholder.current;
     if (!element) return;
-    let active = true;
-    const stop = whenWanted(element, () => {
-      import("./ReviewForm").then(
-        ({ ReviewForm }) => {
-          if (!active) return;
-          setLoaded({
-            Form: ReviewForm,
-            focus: element.ownerDocument.activeElement === element
-          });
-        },
-        (error) => console.error("Review form could not be loaded", error)
-      );
+    return loadWhenWanted(element, () => import("./ReviewForm"), {
+      onLoaded: ({ ReviewForm }) =>
+        setLoaded({
+          Form: ReviewForm,
+          focus: element.ownerDocument.activeElement === element
+        }),
+      onGaveUp: (error) => {
+        console.error("Review form could not be loaded", error);
+        setFailed(true);
+      }
     });
-    return () => {
-      active = false;
-      stop();
-    };
   }, []);
   if (loaded) return <loaded.Form {...props} autoFocus={loaded.focus} />;
-  // Keeps focus here until the form replaces it, so a fast Tab cannot pass the form.
-  return (
-    <div
-      ref={placeholder}
-      tabIndex={0}
-      role="group"
-      aria-label={t("formTitle")}
-      aria-busy="true"
-      className={clsx(
-        "h-[49rem] rounded-lg border border-light-dark-secondary md:h-[36rem]",
-        "outline-none focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary-text"
-      )}
-    />
-  );
+  return <FormPlaceholder ref={placeholder} failed={failed} />;
 };
 
 interface ProductReviewsProps {

@@ -501,6 +501,17 @@ To add it in the admin: create a `supplier` with name `Kalyanchik retail`, `base
 `https://kalyanchik.ua/`, `adapter: kalyanchik-retail`, `enabled: true` and `mode: report`; then one
 `supplier-watch` per product with the product's `/uk/` URL. Then follow "First run" above.
 
+## Reviews
+
+Buyers review products on the storefront; Strapi stores the reviews and keeps the product rating. Code lives in `src/reviews/`.
+
+- `review` (Content Manager «Review»): one review per product (`productOdId`) and phone, with the rating 1–5, an optional text, the buyer's first and last name and phone, and the order that gave the right to review. In the admin panel a review can only be hidden or shown again (`hidden`; `hiddenBy` and `hiddenAt` are filled in) or deleted; it cannot be created there, and its text, rating and the other fields cannot be changed. Hiding, showing or deleting recalculates the product rating and refreshes the product on the storefront.
+- `POST /api/storefront/reviews`: called only by the storefront's `/api/reviews` route, with `Authorization: Bearer <STOREFRONT_REVALIDATE_SECRET>`. The body is `{ odId, rating, text?, firstName, lastName, phone }`. Answers: 201 `{ review }` (the public fields, never the phone), 400 `INVALID` with the bad `fields`, 401 `UNAUTHORIZED`, 403 `NO_ORDER` (no order for this phone with this product that is `Виконано`, or created before statuses were tracked and not `Скасовано`), 404 `PRODUCT_NOT_FOUND` (unknown or unpublished product), 409 `DUPLICATE` (this phone already reviewed this product, hidden or not), 429 `TOO_MANY` (5 attempts per phone a day; a created review does not count) and 503 `NOT_CONFIGURED` without the secret. A new review is posted to the reviews topic of the supplier watch group after the answer (see «Commands in the Telegram group»).
+- GraphQL `productReviews(odId, start = 0, limit = 5)` returns `{ total, average, reviews }` with the visible reviews of a published product, newest first, at most 20 per page; it needs the same permission as reading products.
+- Product fields `ratingAverage` and `ratingCount` (the average of the visible reviews rounded to 0.1, and their number) are written only by the rating recalculation: edits from the admin panel, the API or MCP drop them. At every start the backend checks them against the visible reviews and repairs the products where they differ.
+
+Hiding and showing a review from Telegram are described in «Commands in the Telegram group». Never grant the MCP token permissions on Review: the review tools it would get return the buyer's phone.
+
 ## Order notifications in Telegram
 
 New orders are posted to a Telegram channel; staff change an order's status by commenting on its post in the linked discussion group (`В обробці`, `Відправлено`, `Виконано`, `Скасовано`). Telegram delivers the comments to `POST /api/order-telegram/webhook`, which Strapi registers on every start. Code lives in `src/order-telegram/`.

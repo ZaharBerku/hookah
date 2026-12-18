@@ -7,9 +7,12 @@ const PRODUCT_UID = "api::product.product";
 const MAX_LIMIT = 20;
 const MAX_START = 10000;
 
+const DEFAULT_START = 0;
+const DEFAULT_LIMIT = 5;
+
 const clamp = (value, min, max) => Math.min(max, Math.max(min, Number.isFinite(value) ? Math.trunc(value) : min));
 
-async function productReviews(strapi, { odId, start = 0, limit = 5 }) {
+async function productReviews(strapi, { odId, start, limit }) {
   const product = await strapi.db.query(PRODUCT_UID).findOne({
     where: { odId, publishedAt: { $notNull: true } },
     select: ["ratingAverage", "ratingCount"],
@@ -21,8 +24,8 @@ async function productReviews(strapi, { odId, start = 0, limit = 5 }) {
     where: { productOdId: odId, $or: [{ hidden: false }, { hidden: { $null: true } }] },
     select: ["id", "rating", "text", "firstName", "lastName", "createdAt"],
     orderBy: [{ createdAt: "desc" }, { id: "desc" }],
-    offset: clamp(start, 0, MAX_START),
-    limit: clamp(limit, 1, MAX_LIMIT),
+    offset: clamp(start ?? DEFAULT_START, 0, MAX_START),
+    limit: clamp(limit ?? DEFAULT_LIMIT, 1, MAX_LIMIT),
   });
   const average = product.ratingAverage === null || product.ratingAverage === undefined ? null : Number(product.ratingAverage);
 
@@ -61,8 +64,8 @@ module.exports = (strapi) => ({ nexus }) => ({
           type: "ProductReviewsPayload",
           args: {
             odId: nexus.nonNull(nexus.intArg()),
-            start: nexus.intArg({ default: 0 }),
-            limit: nexus.intArg({ default: 5 }),
+            start: nexus.intArg({ default: DEFAULT_START }),
+            limit: nexus.intArg({ default: DEFAULT_LIMIT }),
           },
           resolve: (_, args) => productReviews(strapi, args),
         });

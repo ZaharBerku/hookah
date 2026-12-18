@@ -67,10 +67,12 @@ const createReview = async (strapi, value, { limiter, notify = async () => {}, n
   if (await reviewExists(strapi, dedupeKey)) return { outcome: "duplicate" };
 
   const createdAt = new Date(now());
+  const documentId = strapi.db.metadata.get(REVIEW_UID).attributes.documentId.default();
   let row;
   try {
     row = await strapi.db.query(REVIEW_UID).create({
       data: {
+        documentId,
         productOdId: value.odId,
         rating: value.rating,
         text: value.text,
@@ -85,9 +87,12 @@ const createReview = async (strapi, value, { limiter, notify = async () => {}, n
       },
     });
   } catch (error) {
-    // SQLite reports the unique violation as a not-null error without its code, so the row decides.
-    if (await reviewExists(strapi, dedupeKey)) return { outcome: "duplicate" };
-    throw error;
+    // SQLite reports the unique violation as a not-null error without its code, so the row decides:
+    // another request's row is a duplicate, this call's own row means only the read after the insert failed.
+    const existing = await strapi.db.query(REVIEW_UID).findOne({ where: { dedupeKey } });
+    if (!existing) throw error;
+    if (existing.documentId !== documentId) return { outcome: "duplicate" };
+    row = existing;
   }
 
   limiter.refund(value.phone);

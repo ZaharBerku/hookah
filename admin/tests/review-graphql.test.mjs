@@ -138,6 +138,7 @@ describe("product reviews over GraphQL on Strapi 5", { skip: SKIP_REASON }, () =
     assert.equal((await reviewsOf({ odId: coal.odId, limit: 0 })).reviews.length, 1);
     assert.equal((await reviewsOf({ odId: coal.odId, start: -3, limit: 2 })).reviews.length, 2);
     assert.equal((await reviewsOf({ odId: coal.odId, start: 99999 })).reviews.length, 0);
+    assert.equal((await reviewsOf({ odId: coal.odId, start: null, limit: null })).reviews.length, 5);
   });
 
   test("a product without reviews and an unknown product return an empty payload", async () => {

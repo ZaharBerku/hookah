@@ -391,6 +391,41 @@ describe("buyer reviews on Strapi 5", { skip: SKIP_REASON }, () => {
     assert.deepEqual(rows.map((row) => row.first_name), ["Інший"]);
   });
 
+  test("a review whose read-back fails after the insert is still created", async () => {
+    const coal = await f.catalog.coal();
+    await placeOrder(coal);
+    const query = strapi.db.query;
+    let failed = false;
+    strapi.db.query = function (uid) {
+      const repository = query.call(this, uid);
+      if (uid !== REVIEW_UID || failed) return repository;
+      return {
+        ...repository,
+        create: async (params) => {
+          failed = true;
+          await repository.create(params);
+          throw new Error("connection reset after the insert");
+        },
+      };
+    };
+    const notified = [];
+    let result;
+    try {
+      result = await submit(coal, {}, { notify: async (review) => notified.push(review) });
+    } finally {
+      strapi.db.query = query;
+    }
+    assert.equal(failed, true);
+    assert.equal(result.outcome, "created");
+    const rows = await reviews().where("product_od_id", coal.odId).select("id");
+    assert.deepEqual(rows.map((row) => String(row.id)), [result.review.id]);
+    assert.equal(result.review.rating, 5);
+    assert.deepEqual(await ratingCounts(coal), [1, 1, 1, 1]);
+    await result.notification;
+    assert.equal(notified.length, 1);
+    assert.equal(String(notified[0].id), result.review.id);
+  });
+
   test("an unknown or unpublished product is refused before anything is counted", async () => {
     const draft = await f.createProduct({ name: "Draft", publish: false });
     await placeOrder(draft);

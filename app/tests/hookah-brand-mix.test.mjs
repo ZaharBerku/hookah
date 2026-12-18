@@ -478,3 +478,28 @@ test("a product read twice across order chunks appears once", async () => {
   const seen = names(products);
   assert.equal(new Set(seen).size, seen.length);
 });
+
+test("an order chunk of only repeated rows ends the order read", async () => {
+  const items = [...many("hornet", 5), ...many("yahya", 5)];
+  const strapi = fakeStrapi(items, { maxLimit: 4 });
+  let orderCalls = 0;
+  const run = async (query, variables) => {
+    if (query === ORDER) {
+      orderCalls++;
+      if (orderCalls > 20) throw new Error("The order read did not end");
+      return strapi.run(query, { ...variables, start: 0 });
+    }
+    return strapi.run(query, variables);
+  };
+  const { products } = await fetchProductPage({
+    run,
+    locale: "uk",
+    filters: plainFilters,
+    page: 1,
+    split: listSplit("hookah"),
+    mixBrands: true
+  });
+  assert.equal(orderCalls, 2);
+  const seen = names(products);
+  assert.equal(new Set(seen).size, seen.length);
+});

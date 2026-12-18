@@ -105,7 +105,7 @@ const fetchHeadOrder = async (
     });
     headTotal = products.meta.pagination.total;
     tailTotal = counted.meta.pagination.total;
-    if (!products.data.length) break;
+    const before = entries.length;
     for (const { attributes } of products.data) {
       if (seen.has(attributes.compositeId)) continue;
       seen.add(attributes.compositeId);
@@ -114,6 +114,7 @@ const fetchHeadOrder = async (
         brand: attributes.brand?.data?.attributes?.slug ?? ""
       });
     }
+    if (entries.length === before) break;
   }
   return {
     order: roundRobinByBrand(entries, ({ brand }) => brand),

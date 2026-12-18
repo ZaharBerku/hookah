@@ -58,7 +58,7 @@ const product = (variables) => ({
   id: "1",
   attributes: {
     name: `Listed on ${variables.page ?? variables.start}`,
-    compositeId: "7-listed",
+    compositeId: `${variables.start ?? variables.page ?? 0}-listed`,
     price: 1000,
     discount: 0,
     numberOf: 1,
@@ -75,6 +75,13 @@ const answer = ({ variables = {} }) => ({
     {
       get: (_, key) => {
         if (key === "then" || typeof key === "symbol") return undefined;
+        const ids = variables.filters?.and?.find((part) => part.compositeId?.in)
+          ?.compositeId.in;
+        if (key === "products" && ids)
+          return connection(
+            ids.length,
+            ids.map((id) => product({ start: Number.parseInt(id, 10) }))
+          );
         if (key === "products")
           return connection(
             TOTAL,

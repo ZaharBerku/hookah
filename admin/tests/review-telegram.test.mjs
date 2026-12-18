@@ -12,6 +12,8 @@ const { parseReviewCommand, sendReviewMessage } = require("../src/reviews/telegr
 const { readOrderTelegramConfig } = require("../src/order-telegram/settings.js");
 const { REPLIES } = require("../src/order-telegram/texts.js");
 const { createUpdateHandler } = require("../src/order-telegram/handler.js");
+const { readCatalogState } = require("../src/storefront/catalog-state.js");
+const { storefrontNotifierIdle } = require("../src/storefront/refresh.js");
 
 const CHANNEL_ID = -1001000000001;
 const GROUP_ID = -1001000000002;
@@ -149,6 +151,24 @@ const handle = async (update) => {
   const outcome = await handler.handle(update);
   await strapi.db.settleTransactionHooks();
   return outcome;
+};
+
+const publicationOf = async (action) => {
+  await strapi.db.settleTransactionHooks();
+  await storefrontNotifierIdle(strapi);
+  const before = await readCatalogState(strapi);
+  const result = await action();
+  await strapi.db.settleTransactionHooks();
+  await storefrontNotifierIdle(strapi);
+  return { result, before, after: await readCatalogState(strapi) };
+};
+
+const assertProductPublished = ({ before, after }, product) => {
+  assert.ok(after.revision > before.revision, "a publication was recorded");
+  assert.deepEqual(after.all, before.all, "no full refresh");
+  for (const key of [`c:${product.compositeId}`, `n:${product.odId}`]) {
+    assert.ok(after.scopes[key]?.[0] > before.revision, key);
+  }
 };
 
 const assertThumbsUp = (update) => {
@@ -402,4 +422,57 @@ test("a failed change answers that the review was not changed", async () => {
   assert.deepEqual(callsOf("editMessageText"), []);
   assert.match(String(errors.logged[0]?.[0]), /database is down/);
   assert.equal((await reviewRow(stored)).hidden, false);
+});
+
+test("hiding and showing a review republishes the pages of its product", async () => {
+  const coal = await f.catalog.coal();
+  const stored = await postedReview(coal);
+
+  const hide = await publicationOf(() => handle(answer(stored, "🙈")));
+  assert.equal(hide.result, "changed");
+  assertProductPublished(hide, coal);
+
+  const show = await publicationOf(() => handle(answer(stored, "👁")));
+  assert.equal(show.result, "changed");
+  assertProductPublished(show, coal);
+});
+
+test("🙈 sent as a reply to another comment under the review hides it", async () => {
+  const coal = await f.catalog.coal();
+  const stored = await postedReview(coal);
+  const update = answer(stored, "🙈", { thread: true });
+  update.message.reply_to_message = { message_id: newId() };
+
+  assert.equal(await handle(update), "changed");
+  assert.equal((await reviewRow(stored)).hidden, true);
+  assert.deepEqual(await ratingOf(coal), { count: 0, average: null });
+  assertThumbsUp(update);
+});
+
+test("repeating a command repairs a rating that was not recalculated", async () => {
+  const coal = await f.catalog.coal();
+  await addReview(coal, { phone: "380960001386", rating: 5 });
+  const stored = await postedReview(coal, { rating: 1 });
+  assert.equal(await handle(answer(stored, "🙈")), "changed");
+  assert.deepEqual(await ratingOf(coal), { count: 1, average: 5 });
+
+  await f.products().where("od_id", coal.odId).update({ rating_count: 2, rating_average: 3 });
+  const repeated = await publicationOf(() => handle(answer(stored, "🙈")));
+
+  assert.equal(repeated.result, "same");
+  assert.deepEqual(await ratingOf(coal), { count: 1, average: 5 });
+  assertProductPublished(repeated, coal);
+});
+
+test("a review of a product without rows does not refresh the whole storefront", async () => {
+  const gone = { odId: 999_999_000 + Math.floor(Math.random() * 900), compositeId: "gone" };
+  const groupMessageId = newId();
+  const stored = await addReview(gone, { groupMessageId, messageText: "⭐ Новий відгук: 4 з 5" });
+
+  const hide = await publicationOf(() => handle(answer({ ...stored, groupMessageId }, "🙈")));
+
+  assert.equal(hide.result, "changed");
+  assert.equal((await reviewRow(stored)).hidden, true);
+  assert.equal(hide.after.revision, hide.before.revision);
+  assert.deepEqual(hide.after.all, hide.before.all);
 });

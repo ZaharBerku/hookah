@@ -316,10 +316,9 @@ const createUpdateHandler = (strapi, { client, config, now = () => new Date(), a
     if (botAuthor) return "ignored";
 
     if (update.message) {
-      const review = await findReviewByMessage(
-        strapi,
-        message.reply_to_message?.message_id ?? message.message_thread_id
-      );
+      const review =
+        (await findReviewByMessage(strapi, message.reply_to_message?.message_id)) ??
+        (await findReviewByMessage(strapi, message.message_thread_id));
       if (review) return serialize(`review:${review.id}`, () => handleReviewReply(review, described));
     }
 

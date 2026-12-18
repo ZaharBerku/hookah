@@ -3,13 +3,13 @@
 import { Button } from "@/componets/atoms";
 import { useTranslations } from "next-intl";
 import { FC, MouseEvent } from "react";
-import toast from "react-hot-toast";
 
 import { useStores } from "@/hooks";
 import { changeCartQuantity, itemVariantOf } from "@/lib/cartAnalytics";
 import type { AddSurface } from "@/lib/storefrontAnalytics";
 import { isInStock } from "@/utils/helpers";
-import { modalNames } from "@/utils/variables";
+
+import { showAddedToCartToast } from "./AddedToCartToast";
 
 interface BuyButtonProps {
   data: any;
@@ -29,12 +29,12 @@ const BuyButton: FC<BuyButtonProps> = ({
   full = true,
   addSurface
 }) => {
-  const { cart, modal } = useStores();
+  const { cart } = useStores();
 
   const t = useTranslations("Button.Buy");
+  const tAdded = useTranslations("ModalProductAddToCart");
   const handleClickBuy = (event: MouseEvent<HTMLButtonElement>) => {
     event.preventDefault();
-    toast.success("Продукт був успішно доданий до корзини");
     changeCartQuantity(
       cart,
       data.compositeId,
@@ -54,11 +54,10 @@ const BuyButton: FC<BuyButtonProps> = ({
       addSurface ?? listSurface(),
       data
     );
-    modal.data = {
-      ...modal.data,
-      [modalNames.ModalProductAddToCart]: { compositeId: data.compositeId }
-    };
-    modal.openModal(modalNames.ModalProductAddToCart);
+    showAddedToCartToast({
+      added: tAdded("product-add-to-cart"),
+      goToCart: tAdded("go-to-cart")
+    });
   };
   return (
     <Button

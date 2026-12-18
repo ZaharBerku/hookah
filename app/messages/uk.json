@@ -8719,6 +8719,7 @@
   "ModalProductAddToCart": {
     "product-add-to-cart": "Товар доданий у кошик",
     "product-in-cart": "Товарів у кошику",
+    "go-to-cart": "Перейти до кошика",
     "common-sum": "Загальна сума",
     "delete-title": "Ви впевнені, що хочете очистити корзину?"
   },

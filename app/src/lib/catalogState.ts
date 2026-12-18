@@ -32,8 +32,8 @@ export type CurrentState = { state: CatalogState; confirmed: boolean };
 
 export class CatalogStateError extends Error {
   code: string;
-  constructor(code: string, message: string) {
-    super(message);
+  constructor(code: string, message: string, cause?: unknown) {
+    super(message, { cause });
     this.name = "CatalogStateError";
     this.code = code;
   }
@@ -256,7 +256,11 @@ const sharedKey = (cache: CatalogCache, slot: number) =>
     JSON.stringify(["catalog-state-v2", ...catalogKeyPrefix(), slot])
   );
 
-const readSharedSlot = async (cache: CatalogCache, slot: number) => {
+const readSharedSlot = async (
+  cache: CatalogCache,
+  slot: number,
+  rethrow = false
+) => {
   try {
     const entry = await cache.get(await sharedKey(cache, slot), {
       kind: "FETCH",
@@ -267,7 +271,8 @@ const readSharedSlot = async (cache: CatalogCache, slot: number) => {
     const body = entry?.value?.data?.body;
     const state = typeof body === "string" ? JSON.parse(body) : undefined;
     return isCatalogState(state) ? state : undefined;
-  } catch {
+  } catch (error) {
+    if (rethrow) throw error;
     return undefined;
   }
 };
@@ -517,10 +522,11 @@ export const confirmPublishedState = async (
       timeoutMs: CONFIRM_TIMEOUT_MS,
       minimum: revision || undefined
     });
-  } catch {
+  } catch (error) {
     throw new CatalogStateError(
       "STATE_UNAVAILABLE",
-      "The CMS publication state could not be read"
+      "The CMS publication state could not be read",
+      error
     );
   }
   if (
@@ -537,12 +543,22 @@ export const confirmPublishedState = async (
     await writeSharedState(cache, state);
     // The data cache keeps a per-request memory copy; the check must read the shared store.
     cache.resetRequestCache?.();
-    const stored = await readSharedSlot(cache, state.revision % SHARED_SLOTS);
-    if (!stored || isNewer(state, stored)) throw new Error("not stored");
-  } catch {
+    const stored = await readSharedSlot(
+      cache,
+      state.revision % SHARED_SLOTS,
+      true
+    );
+    if (!stored) throw new Error("Nothing was read back");
+    if (isNewer(state, stored)) {
+      throw new Error(
+        `Revision ${stored.revision} was read back instead of ${state.revision}`
+      );
+    }
+  } catch (error) {
     throw new CatalogStateError(
       "STATE_UNAVAILABLE",
-      "The publication state could not be stored for other workers"
+      "The publication state could not be stored for other workers",
+      error
     );
   }
   return state;

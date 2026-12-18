@@ -125,8 +125,12 @@ const requestPublication = async (change: CatalogChange) => {
       redirect: "manual",
       signal: AbortSignal.timeout(PUBLICATION_TIMEOUT_MS)
     });
-  } catch {
-    throw new PublishError("PUBLICATION_FAILED", "The CMS did not answer");
+  } catch (error) {
+    throw new PublishError(
+      "PUBLICATION_FAILED",
+      "The CMS did not answer",
+      error
+    );
   }
   if (response.status !== 200) {
     await response.body?.cancel().catch(() => {});
@@ -162,7 +166,8 @@ const confirm = async (
   } catch (error) {
     throw new PublishError(
       (error as { code?: string })?.code ?? "STATE_UNAVAILABLE",
-      "The publication state could not be confirmed"
+      "The publication state could not be confirmed",
+      error
     );
   }
 };
@@ -170,10 +175,11 @@ const confirm = async (
 const markSitemapStale = async () => {
   try {
     await invalidateSitemap();
-  } catch {
+  } catch (error) {
     throw new PublishError(
       "SITEMAP_FAILED",
-      "The sitemap was not marked stale"
+      "The sitemap was not marked stale",
+      error
     );
   }
 };

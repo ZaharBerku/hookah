@@ -10,8 +10,8 @@ export const deploymentPageTag = (tag: string) =>
 
 export class PublishError extends Error {
   code: string;
-  constructor(code: string, message: string) {
-    super(message);
+  constructor(code: string, message: string, cause?: unknown) {
+    super(message, { cause });
     this.name = "PublishError";
     this.code = code;
   }

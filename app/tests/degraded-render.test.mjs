@@ -2,17 +2,7 @@ import assert from "node:assert/strict";
 import { mock, test } from "node:test";
 
 import { createLoader, src } from "./support/load-tsx.mjs";
-
-const withStore = (store, run) => {
-  const previous = globalThis.fetch.__nextGetStaticStore;
-  globalThis.fetch.__nextGetStaticStore = () => ({ getStore: () => store });
-  try {
-    return run();
-  } finally {
-    if (previous) globalThis.fetch.__nextGetStaticStore = previous;
-    else delete globalThis.fetch.__nextGetStaticStore;
-  }
-};
+import { runInRender } from "./support/next-store.mjs";
 
 const { markDegradedRender, DEGRADED_RENDER_SECONDS } = createLoader({})(
   `${src}lib/degradedRender.ts`
@@ -26,21 +16,17 @@ test("a degraded render caps the page cache lifetime", () => {
     [30, 30],
     [0, 0]
   ]) {
-    const store = { revalidate: initial };
-    withStore(store, () => markDegradedRender());
+    const store = { revalidate: initial, isStaticGeneration: true };
+    runInRender(store, () => markDegradedRender());
     assert.equal(store.revalidate, expected, String(initial));
   }
 });
 
 test("outside a static render nothing happens", () => {
-  assert.doesNotThrow(() => withStore(undefined, () => markDegradedRender()));
-  const previous = globalThis.fetch.__nextGetStaticStore;
-  delete globalThis.fetch.__nextGetStaticStore;
-  try {
-    assert.doesNotThrow(() => markDegradedRender());
-  } finally {
-    if (previous) globalThis.fetch.__nextGetStaticStore = previous;
-  }
+  assert.doesNotThrow(() => markDegradedRender());
+  const store = { revalidate: 3600 };
+  runInRender(store, () => markDegradedRender());
+  assert.equal(store.revalidate, 3600);
 });
 
 for (const [file, exported] of [

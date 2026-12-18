@@ -1,14 +1,14 @@
 import { unstable_setRequestLocale } from "next-intl/server";
-import { isNotFoundError } from "next/dist/client/components/not-found";
 import { notFound } from "next/navigation";
 
 import { catalogNotFound, confirmCatalogRender } from "@/lib/catalogRead";
+import { isNotFound } from "@/lib/nextStore";
 import { getLocale } from "@/utils/helpers";
 import { locales } from "@/utils/navigation";
 
 type ListingProps = {
-  params: { locale: "uk" | "ru" };
-  searchParams?: unknown;
+  params: Promise<{ locale: "uk" | "ru" }>;
+  searchParams?: Promise<unknown>;
 };
 
 // eslint-disable-next-line no-unused-vars
@@ -16,16 +16,17 @@ type ListingRender<P, R> = (props: P) => R;
 
 // A missing brand may be published later, so its stored 404 is replaced within minutes.
 const renderStatic = async <T>(
-  { params }: ListingProps,
+  props: ListingProps,
   render: () => T | Promise<T>
 ) => {
+  const params = await props.params;
   if (!(locales as readonly string[]).includes(params.locale)) notFound();
   unstable_setRequestLocale(getLocale(params));
   let result: T;
   try {
     result = await render();
   } catch (error) {
-    if (isNotFoundError(error)) await catalogNotFound();
+    if (isNotFound(error)) await catalogNotFound();
     throw error;
   }
   await confirmCatalogRender();
@@ -38,11 +39,11 @@ const cleanSearchParams = new WeakMap<object, object>();
 const cleanUrl = <P extends ListingProps>(props: P) => {
   const incoming = props.searchParams;
   if (typeof incoming !== "object" || incoming === null) {
-    return { ...props, searchParams: {} } as P;
+    return { ...props, searchParams: Promise.resolve({}) } as P;
   }
   const searchParams = cleanSearchParams.get(incoming) ?? {};
   cleanSearchParams.set(incoming, searchParams);
-  return { ...props, searchParams } as P;
+  return { ...props, searchParams: Promise.resolve(searchParams) } as P;
 };
 
 export const cachedListingPage =

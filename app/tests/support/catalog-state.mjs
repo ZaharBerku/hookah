@@ -117,7 +117,7 @@ export const createIncrementalCache = () => {
     entries,
     isOnDemandRevalidate: false,
     resets: 0,
-    fetchCacheKey: async (key) => key,
+    generateCacheKey: async (key) => key,
     get: async (key) => {
       const entry = entries.get(key);
       return entry ? { value: entry.value, isStale: false } : null;

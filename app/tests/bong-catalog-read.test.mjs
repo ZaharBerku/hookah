@@ -9,11 +9,9 @@ import {
   withCatalogState
 } from "./support/catalog-state.mjs";
 import { appRequire, createLoader, src } from "./support/load-tsx.mjs";
+import { runInRender } from "./support/next-store.mjs";
 
 globalThis.AsyncLocalStorage ??= AsyncLocalStorage;
-const { staticGenerationAsyncStorage } = appRequire(
-  "next/dist/client/components/static-generation-async-storage.external"
-);
 
 const GLASS = {
   field: "currentProduct.bong.material",
@@ -86,7 +84,7 @@ const setUp = () => {
   });
   const state = load(join(src, "lib/catalogState.ts"));
   const render = (callback) =>
-    staticGenerationAsyncStorage.run(
+    runInRender(
       {
         incrementalCache,
         urlPathname: "/uk/bong",

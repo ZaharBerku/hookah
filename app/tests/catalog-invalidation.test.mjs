@@ -10,11 +10,9 @@ import {
   withCatalogState
 } from "./support/catalog-state.mjs";
 import { appRequire, createLoader, src } from "./support/load-tsx.mjs";
+import { runInRender } from "./support/next-store.mjs";
 
 globalThis.AsyncLocalStorage ??= AsyncLocalStorage;
-const { staticGenerationAsyncStorage } = appRequire(
-  "next/dist/client/components/static-generation-async-storage.external"
-);
 
 const REQUEST_CONTEXT = Symbol.for("@vercel/request-context");
 const SECRET = "test-refresh-secret";
@@ -61,7 +59,6 @@ const setUp = ({ purge, strapi, sitemapFails = false } = {}) => {
       return wrapped(input, init);
     };
   }
-  globalThis.fetch.__nextGetStaticStore = () => staticGenerationAsyncStorage;
   const purged = [];
   const waited = [];
   if (purge !== undefined) {
@@ -94,6 +91,7 @@ const setUp = ({ purge, strapi, sitemapFails = false } = {}) => {
   });
   const publish = load(join(src, "lib/catalogPublish.ts"));
   const { catalogRead } = load(join(src, "lib/catalogRead.ts"));
+  const { renderStore } = load(join(src, "lib/nextStore.ts"));
   const stores = [];
   const run = (callback, isStaticGeneration = false) => {
     const store = {
@@ -102,11 +100,12 @@ const setUp = ({ purge, strapi, sitemapFails = false } = {}) => {
       isStaticGeneration
     };
     stores.push(store);
-    return staticGenerationAsyncStorage.run(store, callback);
+    return runInRender(store, callback);
   };
   return {
     ...publish,
     catalogRead,
+    renderStore,
     catalog,
     publications,
     requests,
@@ -295,7 +294,7 @@ test("page refreshes match tags from the same preview deployment and stay shared
         pageTags: ["catalog:c:12-x", "catalog:lists"],
         load: async () => "available"
       });
-      return staticGenerationAsyncStorage.getStore().tags;
+      return world.renderStore().tags;
     });
     await world.run(() =>
       world.publishCatalogChange({ revision: 1, all: true })

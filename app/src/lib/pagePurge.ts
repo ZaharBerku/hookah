@@ -1,7 +1,7 @@
 import { invalidateByTag } from "@vercel/functions";
-import { staticGenerationAsyncStorage } from "next/dist/client/components/static-generation-async-storage.external";
 
 import { previewDeployment } from "@/lib/catalogState";
+import { incrementalCacheOf } from "@/lib/nextStore";
 
 export type PurgeMode = "invalidate" | "delete";
 
@@ -29,16 +29,10 @@ const hostedPurge = () =>
   typeof (global as any)[REQUEST_CONTEXT]?.get?.()?.purge?.invalidateByTag ===
   "function";
 
-const storage = () =>
-  ((fetch as any).__nextGetStaticStore?.() ??
-    staticGenerationAsyncStorage) as typeof staticGenerationAsyncStorage;
-
 // Tags passed to `revalidateTag` are deleted only when the request ends, which renders and work
 // after the response never reach, so pages are deleted through the data cache directly.
 const deleteTags = async (tags: string[]) => {
-  const cache =
-    (storage().getStore() as any)?.incrementalCache ??
-    (global as any).__incrementalCache;
+  const cache = incrementalCacheOf();
   if (!cache) throw new Error("The data cache is unavailable");
   await cache.revalidateTag(tags);
 };

@@ -128,6 +128,7 @@ module.exports = {
     extensionService.use(require("./compatibility/graphql")(strapi));
     extensionService.use(require("./companions/graphql")(strapi));
     extensionService.use(require("./facets/graphql")(strapi));
+    extensionService.use(require("./reviews/graphql")(strapi));
     extensionService.use(({ nexus }) => ({
       types: [
         nexus.objectType({

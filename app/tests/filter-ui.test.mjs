@@ -569,6 +569,8 @@ test("messages have both locales", () => {
   }
 });
 
+let barSearch = new URLSearchParams();
+
 const createHooks = () => {
   const slots = [];
   let cursor = 0;
@@ -645,6 +647,7 @@ const mountMobileFilter = (t, barProps = {}) => {
     "@/componets/atoms": { Icon: () => null, Portal: PortalSlot },
     "@/componets/molecules/ListViewSheet": { ListViewButton: () => null },
     "@/componets/molecules/SortControl": { SortSheetButton: SortSlot },
+    "next/navigation": { useSearchParams: () => barSearch },
     "../Filter": { Filter: SheetSlot }
   })(resolve(src, "componets/organisms/StickyFilterBar/index.tsx"));
   const filterHooks = createHooks();
@@ -760,6 +763,20 @@ test("a listing the server knows has no filter record never shows the button", (
   assert.notEqual(style.overflow, "hidden");
 });
 
+test("the filter button shows how many options the URL applies", (t) => {
+  barSearch = new URLSearchParams(
+    "currentProduct.tobacco.weight.in=100,250&sort=cheap"
+  );
+  t.after(() => {
+    barSearch = new URLSearchParams();
+  });
+  const { button } = mountMobileFilter(t).render();
+  assert.ok(
+    findElement(button, ({ props }) => props.children === 2),
+    "the badge shows 2"
+  );
+});
+
 test("without the server flag the bar starts with the button and the sheet", (t) => {
   for (const barProps of [{}, { filterMissing: false }]) {
     const { render } = mountMobileFilter(t, barProps);
@@ -770,7 +787,16 @@ test("without the server flag the bar starts with the button and the sheet", (t)
   }
 });
 
-const mountListingFilter = (t, { pathname, search = "", isMobile = true }) => {
+const mountListingFilter = (
+  t,
+  {
+    pathname,
+    search = "",
+    isMobile = true,
+    isDesktopFilter = false,
+    isDesktop = !isMobile
+  }
+) => {
   const previousWindow = globalThis.window;
   const previousDocument = globalThis.document;
   const pushed = [];
@@ -782,6 +808,7 @@ const mountListingFilter = (t, { pathname, search = "", isMobile = true }) => {
   });
   const fetched = [];
   const closed = [];
+  const debounced = [];
   const hooks = createHooks();
   const { Filter } = createLoader({
     react: hooks.react,
@@ -795,7 +822,13 @@ const mountListingFilter = (t, { pathname, search = "", isMobile = true }) => {
     "next-intl": { useTranslations: translator },
     "react-hot-toast": { success() {}, error() {} },
     debounce: (callback) =>
-      Object.assign((...args) => callback(...args), { clear() {} }),
+      Object.assign(
+        (...args) => {
+          debounced.push(args[0]);
+          return callback(...args);
+        },
+        { clear() {} }
+      ),
     "@/componets/atoms/Button": { Button: () => null },
     "@/componets/atoms/Icon": { Icon: () => null },
     "@/componets/atoms/Typography": { Typography: () => null },
@@ -807,7 +840,7 @@ const mountListingFilter = (t, { pathname, search = "", isMobile = true }) => {
     },
     "@/hooks/useDialogFocus": { useDialogFocus() {} },
     "@/hooks/useSheetDrag": { useSheetDrag() {} },
-    "@/hooks/useMediaQuery": { useMediaQuery: () => !isMobile },
+    "@/hooks/useMediaQuery": { useMediaQuery: () => isDesktop },
     "@/hooks/useFilterFacets": {
       useFilterFacets: () => ({ facets: null, stale: false })
     },
@@ -820,21 +853,55 @@ const mountListingFilter = (t, { pathname, search = "", isMobile = true }) => {
     },
     "./FilterSkeleton": { FilterSkeleton: () => null }
   })(resolve(src, "componets/organisms/Filter/index.tsx"));
-  const tree = hooks.render(Filter, {
-    fetchFilterProduct: (values) => fetched.push(values),
-    isMobile,
-    open: true,
-    onClose: () => closed.push(true)
-  });
+  const tree = hooks.render(
+    Filter,
+    isDesktopFilter
+      ? {
+          fetchFilterProduct: (values) => fetched.push(values),
+          isDesktopFilter
+        }
+      : {
+          fetchFilterProduct: (values) => fetched.push(values),
+          isMobile,
+          open: true,
+          onClose: () => closed.push(true)
+        }
+  );
   const form = findElement(tree, ({ props }) => "onSubmit" in props);
   assert.ok(form, "the filter form is rendered");
   return {
     submit: (values) => form.props.onSubmit(values),
     pushed,
     fetched,
-    closed
+    closed,
+    debounced
   };
 };
+
+test("the sidebar hidden on a phone fetches the sheet's filters at once, a visible one batches clicks", async (t) => {
+  const values = {
+    currentProduct: { tobacco: { weight: { in: [100, 250] } } }
+  };
+  const hidden = mountListingFilter(t, {
+    pathname: "/tobacco",
+    isMobile: false,
+    isDesktopFilter: true,
+    isDesktop: false
+  });
+  await hidden.submit(values);
+  assert.deepEqual(hidden.fetched, [values]);
+  assert.deepEqual(hidden.debounced, []);
+
+  const visible = mountListingFilter(t, {
+    pathname: "/tobacco",
+    isMobile: false,
+    isDesktopFilter: true,
+    isDesktop: true
+  });
+  await visible.submit(values);
+  assert.deepEqual(visible.fetched, [values]);
+  assert.deepEqual(visible.debounced, [values]);
+});
 
 const bong = (field, value) => ({
   currentProduct: { bong: { [field]: { in: [value] } } }

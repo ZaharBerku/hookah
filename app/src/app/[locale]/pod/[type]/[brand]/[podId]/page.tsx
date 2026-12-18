@@ -6,8 +6,10 @@ import { GET_POD_PRODUCT_BY_COMPOSITE_ID_QUERY } from "@/query/podProduct";
 import { getTranslations, unstable_setRequestLocale } from "next-intl/server";
 
 import { catalogNotFound, confirmCatalogRender } from "@/lib/catalogRead";
+import { loadPageReviews } from "@/lib/reviews";
 import { getCachedQuery, productReadSettings } from "@/lib/server";
 import { podSpecRows, withSpecRows } from "@/utils/catalog/podSpecs";
+import { withReviews } from "@/utils/catalog/reviews";
 import { checkImageFormat, getLocale } from "@/utils/helpers";
 import { replaceS3WithCDN } from "@/utils/helpers/replaceS3WithCDN";
 import { withDescriptionHtml } from "@/utils/markdown";
@@ -56,8 +58,11 @@ export default async function PodProduct(props: {
   const { entry, loading, path } = await getPodProduct(params);
   const locale = getLocale(params);
   const [, type, brand, id] = path;
-  const tPod = await getTranslations({ locale, namespace: "Pod" });
-  const tProduct = await getTranslations({ locale, namespace: "Product" });
+  const [reviews, tPod, tProduct] = await Promise.all([
+    loadPageReviews(entry.attributes),
+    getTranslations({ locale, namespace: "Pod" }),
+    getTranslations({ locale, namespace: "Product" })
+  ]);
   const product = withSpecRows(
     entry.attributes,
     podSpecRows(
@@ -79,7 +84,8 @@ export default async function PodProduct(props: {
     image: imageUrl,
     brandName,
     brandSlug: brand,
-    url: productUrl
+    url: productUrl,
+    reviews
   });
 
   await confirmCatalogRender();
@@ -99,7 +105,10 @@ export default async function PodProduct(props: {
           <CompatibleParts compositeId={product.compositeId} locale={locale} />
         }
         loading={loading}
-        data={withDescriptionHtml({ ...entry, attributes: product }, locale)}
+        data={withReviews(
+          withDescriptionHtml({ ...entry, attributes: product }, locale),
+          reviews
+        )}
         category="pod"
       />
     </>

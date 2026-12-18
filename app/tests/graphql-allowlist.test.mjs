@@ -249,3 +249,43 @@ test("header search may ask for at most one catalogue page of products", () => {
     }
   }
 });
+
+test("the reviews query takes only a product number and a page", () => {
+  const { GET_PRODUCT_REVIEWS_QUERY } = load(resolve(src, "query/reviews.ts"));
+  const query = print(GET_PRODUCT_REVIEWS_QUERY);
+  assert.doesNotMatch(query, /phone/i);
+  const allowed = (variables) => isAllowedGraphqlRequest(query, variables);
+  for (const variables of [
+    { odId: 101, start: 0, limit: 5 },
+    { odId: 0, start: 10000, limit: 1 },
+    { odId: 7, start: 5, limit: 20 },
+    { odId: 2147483647, start: 0, limit: 5 }
+  ]) {
+    assert.equal(allowed(variables), true, JSON.stringify(variables));
+  }
+  for (const variables of [
+    { odId: 101, start: 0, limit: 5, locale: "uk" },
+    { odId: 101, start: 0, limit: 21 },
+    { odId: 101, start: 0, limit: 0 },
+    { odId: 101, start: -1, limit: 5 },
+    { odId: 101, start: 10001, limit: 5 },
+    { odId: "1", start: 0, limit: 5 },
+    { odId: -1, start: 0, limit: 5 },
+    { odId: 1.5, start: 0, limit: 5 },
+    { odId: 2147483648, start: 0, limit: 5 },
+    { start: 0, limit: 5 },
+    { odId: 101, limit: 5 },
+    { odId: 101, start: 0 },
+    {}
+  ]) {
+    assert.equal(allowed(variables), false, JSON.stringify(variables));
+  }
+  assert.equal(
+    isAllowedGraphqlRequest(query.replace("lastName", "lastName\n phone"), {
+      odId: 101,
+      start: 0,
+      limit: 5
+    }),
+    false
+  );
+});

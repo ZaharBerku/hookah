@@ -27,6 +27,7 @@ export const CLIENT_MESSAGE_PATHS = [
   "OrderAmount",
   "Pagination",
   "Product",
+  "Reviews",
   "SearchSheet",
   "Sort",
   "Taste",

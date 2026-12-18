@@ -410,6 +410,18 @@ const WEIGHT_GROUP = {
     }
   }
 };
+const NO_REVIEWS = {
+  data: { productReviews: { total: 0, average: null, reviews: [] } }
+};
+const storedOperations = (incrementalCache) =>
+  dataKeys(incrementalCache)
+    .map(
+      (key) =>
+        key
+          .find((part) => typeof part === "string" && /\bquery \w+/.test(part))
+          ?.match(/\bquery (\w+)/)[1]
+    )
+    .sort();
 const renderTobacco = async (render) => {
   const [, page] = render;
   const element = await page();
@@ -421,28 +433,32 @@ test("a rejected weight variant query leaves the tobacco page as it was", async 
   console.error = () => {};
   const { renders, answerWith, calls, incrementalCache } =
     setUpProductPage("tobacco");
-  answerWith(() =>
-    calls.at(-1).body.operationName === WEIGHT_VARIANTS
-      ? UNKNOWN_WEIGHT_FIELD
-      : productAnswer("tobacco")
-  );
+  answerWith(() => {
+    const { operationName } = calls.at(-1).body;
+    if (operationName === WEIGHT_VARIANTS) return UNKNOWN_WEIGHT_FIELD;
+    if (operationName === "GetProductReviews") return NO_REVIEWS;
+    return productAnswer("tobacco");
+  });
   const after = await renderTobacco(renders("uk"));
   await settle();
   assert.equal("weight" in after.jsonLd, false);
   assert.equal(after.page.data.attributes.compositeId, "1-product");
   assert.equal("itemVariant" in after.page.data.attributes, false);
   assert.deepEqual(after.page.weightOptions, []);
-  assert.equal(dataKeys(incrementalCache).length, 1);
+  assert.deepEqual(storedOperations(incrementalCache), [
+    "GetProductByCompositeId"
+  ]);
   assert.ok(
     calls.some(({ body }) => body.operationName === WEIGHT_VARIANTS),
     "the variant query was never sent"
   );
 
-  answerWith(() =>
-    calls.at(-1).body.operationName === WEIGHT_VARIANTS
-      ? WEIGHT_GROUP
-      : productAnswer("tobacco")
-  );
+  answerWith(() => {
+    const { operationName } = calls.at(-1).body;
+    if (operationName === WEIGHT_VARIANTS) return WEIGHT_GROUP;
+    if (operationName === "GetProductReviews") return NO_REVIEWS;
+    return productAnswer("tobacco");
+  });
   const recovered = await renderTobacco(renders("uk"));
   assert.deepEqual(
     recovered.page.weightOptions.map(({ size, isCurrent }) => [
@@ -461,7 +477,10 @@ test("a rejected weight variant query leaves the tobacco page as it was", async 
     unitCode: "GRM"
   });
   await settle();
-  assert.equal(dataKeys(incrementalCache).length, 2);
+  assert.deepEqual(storedOperations(incrementalCache), [
+    "GetProductByCompositeId",
+    WEIGHT_VARIANTS
+  ]);
 });
 
 const walk = (dir) =>
@@ -479,6 +498,102 @@ const UNCACHED_PAGES = [
   "app/[locale]/cart/checkout/page.tsx",
   "app/[locale]/search/page.tsx"
 ];
+
+const reviewedAnswer = (category, ratingCount = 2) => {
+  const answer = productAnswer(category);
+  Object.assign(answer.data.products.data[0].attributes, {
+    odId: 1,
+    ratingCount,
+    ratingAverage: ratingCount ? "4.5" : null
+  });
+  return answer;
+};
+const NO_PARTS = { data: { compatibleParts: [] } };
+const SOME_REVIEWS = {
+  data: {
+    productReviews: {
+      total: 2,
+      average: 4.5,
+      reviews: [
+        {
+          id: "1",
+          rating: 4,
+          text: "Тягне добре",
+          firstName: "Іван",
+          lastName: "Петренко",
+          createdAt: "2026-12-17T10:00:00.000Z"
+        }
+      ]
+    }
+  }
+};
+
+test("a failed reviews read leaves the product page up without reviews, for a minute in a cached page", async () => {
+  console.error = () => {};
+  const { renders, answerWith, calls, incrementalCache, render } =
+    setUpProductPage("hookah");
+  let reviewsUp = false;
+  answerWith(() => {
+    const { operationName } = calls.at(-1).body;
+    if (operationName === "GetCompatibleParts") return NO_PARTS;
+    if (operationName !== "GetProductReviews") return reviewedAnswer("hookah");
+    return reviewsUp ? SOME_REVIEWS : new TypeError("fetch failed");
+  });
+  const down = await renderTobacco(renders("uk", { isr: true }));
+  assert.equal(render.last.revalidate, 60);
+  assert.equal(down.page.data.attributes.reviews, null);
+  assert.equal("aggregateRating" in down.jsonLd, false);
+  assert.equal("review" in down.jsonLd, false);
+  await settle();
+  assert.equal(
+    storedOperations(incrementalCache).includes("GetProductReviews"),
+    false
+  );
+
+  reviewsUp = true;
+  const up = await renderTobacco(renders("uk", { isr: true }));
+  assert.equal(render.last.revalidate, undefined);
+  assert.deepEqual(
+    up.page.data.attributes.reviews,
+    SOME_REVIEWS.data.productReviews
+  );
+  assert.equal(up.jsonLd.aggregateRating.ratingValue, 4.5);
+});
+
+test("a product nobody reviewed skips the reviews read and still offers the form, a reviewed one reads them once", async () => {
+  for (const category of Object.keys(PRODUCT_PAGES)) {
+    const { renders, answerWith, calls } = setUpProductPage(category);
+    let ratingCount = 0;
+    answerWith(() => {
+      const { operationName } = calls.at(-1).body;
+      if (operationName === "GetProductReviews") return SOME_REVIEWS;
+      if (operationName === WEIGHT_VARIANTS) return WEIGHT_GROUP;
+      if (operationName === "GetCompatibleParts") return NO_PARTS;
+      return reviewedAnswer(category, ratingCount);
+    });
+    const reviewReads = () =>
+      calls.filter(({ body }) => body.operationName === "GetProductReviews")
+        .length;
+
+    const empty = await renderTobacco(renders("uk"));
+    assert.equal(reviewReads(), 0, category);
+    assert.deepEqual(
+      empty.page.data.attributes.reviews,
+      { total: 0, average: null, reviews: [] },
+      category
+    );
+    assert.equal("aggregateRating" in empty.jsonLd, false, category);
+
+    ratingCount = 2;
+    const reviewed = await renderTobacco(renders("ru"));
+    assert.equal(reviewReads(), 1, category);
+    assert.deepEqual(
+      reviewed.page.data.attributes.reviews,
+      SOME_REVIEWS.data.productReviews,
+      category
+    );
+  }
+});
 
 test("home, catalog, brand and product pages read Strapi through the data cache", () => {
   const catalogPages = localePages.filter((page) =>

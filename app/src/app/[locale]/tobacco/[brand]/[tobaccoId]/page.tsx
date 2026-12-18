@@ -14,8 +14,10 @@ import {
   markCatalogDegraded
 } from "@/lib/catalogRead";
 import { getProductMetaText } from "@/lib/productMeta";
+import { loadPageReviews } from "@/lib/reviews";
 import { getCachedQuery, productReadSettings } from "@/lib/server";
 import { withPackWeightVariant } from "@/utils/catalog/packWeightVariant";
+import { withReviews } from "@/utils/catalog/reviews";
 import { loadTobaccoWeights } from "@/utils/catalog/tobaccoWeight";
 import { getLocale } from "@/utils/helpers";
 import { replaceS3WithCDN } from "@/utils/helpers/replaceS3WithCDN";
@@ -59,13 +61,16 @@ export default async function TobaccoProduct(props: {
   const brandName = product.brand?.data?.attributes?.name;
   const [, slugBrand, id] = path;
   const productUrl = buildAlternates(locale, path).canonical;
-  const { weight, options: weightOptions } = await loadTobaccoWeights({
-    brand: slugBrand,
-    compositeId: product.compositeId,
-    fetchVariants: (brand, signal) =>
-      loadTobaccoBrandProducts(locale, brand, signal),
-    onUnavailable: markCatalogDegraded
-  });
+  const [{ weight, options: weightOptions }, reviews] = await Promise.all([
+    loadTobaccoWeights({
+      brand: slugBrand,
+      compositeId: product.compositeId,
+      fetchVariants: (brand, signal) =>
+        loadTobaccoBrandProducts(locale, brand, signal),
+      onUnavailable: markCatalogDegraded
+    }),
+    loadPageReviews(product)
+  ]);
   // The weight options come from the brand's tobacco products, so their publications replace this page.
   addPageTags([groupPageTag(`tobacco:${slugBrand}`)]);
   const jsonLd = buildProductJsonLd({
@@ -77,7 +82,8 @@ export default async function TobaccoProduct(props: {
     brandName,
     brandSlug: slugBrand,
     url: productUrl,
-    weight
+    weight,
+    reviews
   });
 
   await confirmCatalogRender();
@@ -100,7 +106,10 @@ export default async function TobaccoProduct(props: {
         }
         loading={loading}
         data={withPackWeightVariant(
-          withDescriptionHtml(data.products.data?.at(0), locale),
+          withReviews(
+            withDescriptionHtml(data.products.data?.at(0), locale),
+            reviews
+          ),
           weight
         )}
         weightOptions={weightOptions}

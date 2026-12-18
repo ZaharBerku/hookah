@@ -4,6 +4,7 @@ import { GET_FILTER_QUERY } from "@/query/filter";
 import { GET_HOOKAHS_BY_PRODUCT_OD_ID_QUERY } from "@/query/hookah";
 import { GET_POD_BY_PRODUCT_OD_ID_QUERY } from "@/query/podProduct";
 import { CHECK_PROMOCODE } from "@/query/promocode";
+import { GET_PRODUCT_REVIEWS_QUERY } from "@/query/reviews";
 import {
   GET_ALL_PRODUCTS_BY_NAME_QUERY,
   GET_DISCOUNT_PRODUCTS_QUERY,
@@ -24,6 +25,7 @@ import { MAX_FAVORITES } from "@/lib/likes";
 import previousDocuments from "@/lib/previousGraphqlDocuments.json";
 import { buildListFilters, sameFilters } from "@/utils/catalog/filters";
 import { listSplit, splitFilters } from "@/utils/catalog/productPage";
+import { MAX_REVIEW_OD_ID } from "@/utils/catalog/reviews";
 import { isAllowedSortOrder } from "@/utils/catalog/sort";
 import { MAX_ORDER_ITEMS } from "@/utils/helpers/stock";
 import { Category } from "@/utils/types/enum";
@@ -103,6 +105,12 @@ const validateOrder = (variables: Variables) =>
   isIntegerBetween(variables.start, 0, Number.MAX_SAFE_INTEGER) &&
   isIntegerBetween(variables.limit, 1, PRODUCTS_ORDER_LIMIT);
 
+const validateReviews = (variables: Variables) =>
+  hasOnlyKeys(variables, ["odId", "start", "limit"]) &&
+  isIntegerBetween(variables.odId, 0, MAX_REVIEW_OD_ID) &&
+  isIntegerBetween(variables.start, 0, 10000) &&
+  isIntegerBetween(variables.limit, 1, 20);
+
 const validateSearch = (variables: Variables) =>
   isIntegerBetween(variables.limit, 1, MAX_RANGE_LIMIT);
 
@@ -140,6 +148,7 @@ const ALLOWED_OPERATIONS: AllowedOperation[] = [
   { document: GET_BONG_BY_PRODUCT_OD_ID_QUERY },
   { document: GET_POD_BY_PRODUCT_OD_ID_QUERY },
   { document: GET_HOOKAHS_BY_PRODUCT_OD_ID_QUERY },
+  { document: GET_PRODUCT_REVIEWS_QUERY, validate: validateReviews },
   {
     document: CHECK_PROMOCODE,
     checkoutRead: (variables) =>

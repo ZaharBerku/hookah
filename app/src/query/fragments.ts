@@ -5,6 +5,8 @@ export const PRODUCT_ATTRIBUTES_FRAGMENT = gql`
     id
     attributes {
       likes
+      ratingAverage
+      ratingCount
       name
       numberOf
       price

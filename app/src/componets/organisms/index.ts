@@ -21,6 +21,7 @@ export { WrapperProductWithFilter } from "./WrapperProductWithFilter";
 export { ComponentsFilter } from "./ComponentsFilter";
 export { StickyFilterBar } from "./StickyFilterBar";
 export { WrapperInfoProduct } from "./WrapperInfoProduct";
+export { ProductReviews } from "./ProductReviews";
 export { PromocodeField } from "./PromocodeField";
 export { Cards } from "./CardSkeleton/Cards";
 //COMPONENTS TYPES

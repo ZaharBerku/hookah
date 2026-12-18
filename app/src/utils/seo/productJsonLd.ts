@@ -1,3 +1,8 @@
+import {
+  type ProductReview,
+  type ProductReviews,
+  hasRating
+} from "@/utils/catalog/reviews";
 import { isUnbranded } from "@/utils/catalog/unbranded";
 import {
   calculeteAmountWithDiscount,
@@ -29,7 +34,50 @@ interface ProductJsonLdInput {
   url: string;
   weight?: number;
   returnable?: boolean;
+  reviews?: ProductReviews | null;
 }
+
+const RATING_SCALE = { bestRating: 5, worstRating: 1 };
+
+const kyivDateFormat = new Intl.DateTimeFormat("en-CA", {
+  timeZone: "Europe/Kyiv",
+  year: "numeric",
+  month: "2-digit",
+  day: "2-digit"
+});
+
+const kyivDate = (iso: string) => {
+  const time = new Date(iso);
+  return Number.isNaN(time.getTime()) ? undefined : kyivDateFormat.format(time);
+};
+
+const reviewJsonLd = (review: ProductReview) => ({
+  "@type": "Review",
+  author: {
+    "@type": "Person",
+    name: `${review.firstName} ${review.lastName}`
+  },
+  datePublished: kyivDate(review.createdAt),
+  reviewRating: {
+    "@type": "Rating",
+    ratingValue: review.rating,
+    ...RATING_SCALE
+  },
+  ...(review.text?.trim() && { reviewBody: review.text })
+});
+
+const reviewsJsonLd = (reviews?: ProductReviews | null) =>
+  hasRating(reviews)
+    ? {
+        aggregateRating: {
+          "@type": "AggregateRating",
+          ratingValue: reviews.average,
+          reviewCount: reviews.total,
+          ...RATING_SCALE
+        },
+        review: reviews.reviews.map(reviewJsonLd)
+      }
+    : {};
 
 export function buildProductJsonLd({
   product,
@@ -41,7 +89,8 @@ export function buildProductJsonLd({
   brandSlug,
   url,
   weight,
-  returnable = true
+  returnable = true,
+  reviews
 }: ProductJsonLdInput) {
   const odId = parseOdId(product.compositeId);
 
@@ -86,6 +135,7 @@ export function buildProductJsonLd({
       "@type": "PropertyValue",
       name: key,
       value
-    }))
+    })),
+    ...reviewsJsonLd(reviews)
   };
 }

@@ -9,7 +9,9 @@ import { unstable_setRequestLocale } from "next-intl/server";
 import { catalogNotFound, confirmCatalogRender } from "@/lib/catalogRead";
 import { loadCompatibleParts } from "@/lib/compatibleParts";
 import { getProductMetaText } from "@/lib/productMeta";
+import { loadPageReviews } from "@/lib/reviews";
 import { getCachedQuery, productReadSettings } from "@/lib/server";
+import { withReviews } from "@/utils/catalog/reviews";
 import { getLocale } from "@/utils/helpers";
 import { replaceS3WithCDN } from "@/utils/helpers/replaceS3WithCDN";
 import { withDescriptionHtml } from "@/utils/markdown";
@@ -52,6 +54,10 @@ export default async function HookahProduct(props: {
   const brandName = product.brand?.data?.attributes?.name;
   const [, slugBrand, id] = path;
   const productUrl = buildAlternates(locale, path).canonical;
+  const compatibleIds = loadCompatibleParts(product.compositeId, locale, {
+    onPage: true
+  }).then((parts) => parts.map((part) => part.compositeId));
+  const reviews = await loadPageReviews(product);
   const jsonLd = buildProductJsonLd({
     product,
     locale,
@@ -60,12 +66,9 @@ export default async function HookahProduct(props: {
     image: imageUrl,
     brandName,
     brandSlug: slugBrand,
-    url: productUrl
+    url: productUrl,
+    reviews
   });
-
-  const compatibleIds = loadCompatibleParts(product.compositeId, locale, {
-    onPage: true
-  }).then((parts) => parts.map((part) => part.compositeId));
   await confirmCatalogRender();
   return (
     <>
@@ -91,7 +94,10 @@ export default async function HookahProduct(props: {
             />
           </>
         }
-        data={withDescriptionHtml(data.products.data?.at(0), locale)}
+        data={withReviews(
+          withDescriptionHtml(data.products.data?.at(0), locale),
+          reviews
+        )}
         loading={loading}
       />
     </>

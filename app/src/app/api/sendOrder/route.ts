@@ -5,6 +5,7 @@ import { publishAfterOrder } from "@/lib/catalogPublish";
 import { ordersPaused } from "@/lib/ordersPaused";
 import { placeOrder } from "@/lib/placeOrder";
 import { createRateLimiter } from "@/lib/rateLimit";
+import { readLimitedBody } from "@/lib/readLimitedBody";
 import {
   claimOrderNotification,
   markOrderNotified,
@@ -29,24 +30,6 @@ const orderAttemptLimiter = createRateLimiter({
   limit: 30,
   windowMs: 10 * 60 * 1000
 });
-
-const readLimitedBody = async (request: NextRequest, maxBytes: number) => {
-  if (!request.body) return "";
-  const reader = request.body.getReader();
-  const decoder = new TextDecoder();
-  let size = 0;
-  let text = "";
-  for (;;) {
-    const { done, value } = await reader.read();
-    if (done) return text + decoder.decode();
-    size += value.byteLength;
-    if (size > maxBytes) {
-      await reader.cancel().catch(() => {});
-      return null;
-    }
-    text += decoder.decode(value, { stream: true });
-  }
-};
 
 export async function POST(request: NextRequest) {
   if (ordersPaused()) {

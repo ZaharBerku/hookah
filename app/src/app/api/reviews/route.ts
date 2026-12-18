@@ -5,10 +5,12 @@ import { readLimitedBody } from "@/lib/readLimitedBody";
 import { type ReviewInput, submitReview } from "@/lib/submitReview";
 import { getClientIp } from "@/utils/helpers/getClientIp";
 
+export const maxDuration = 15;
+
 const STRAPI_URL = process.env.STRAPI_URL || "http://127.0.0.1:1337";
 const REVIEWS_PATH = "/api/storefront/reviews";
 const MAX_BODY_BYTES = 5000;
-const CMS_TIMEOUT_MS = 5000;
+const CMS_TIMEOUT_MS = 10_000;
 const reviewRateLimiter = createRateLimiter({
   limit: 5,
   windowMs: 60 * 60 * 1000

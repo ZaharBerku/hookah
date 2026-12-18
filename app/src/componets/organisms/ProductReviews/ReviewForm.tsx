@@ -179,7 +179,7 @@ const ReviewForm: FC<ReviewFormProps> = ({ odId, onSubmitted }) => {
         };
       } else {
         const code = body?.error;
-        result = reviewErrorKey(code);
+        result = reviewErrorKey(code, response.status);
         if (code === "INVALID" && Array.isArray(body?.fields)) {
           rejected = body.fields.filter((field: unknown): field is FieldName =>
             Object.prototype.hasOwnProperty.call(EMPTY, String(field))

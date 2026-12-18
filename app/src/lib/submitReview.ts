@@ -120,10 +120,11 @@ export const submitReview = async (
   try {
     answer = await deps.send({ ...fields, ...(text != null && { text }) });
   } catch (error) {
-    console.error("Review submission failed", {
-      reason: error instanceof Error ? error.name : "UNKNOWN"
-    });
-    return fail(502, "FAILED");
+    const reason = error instanceof Error ? error.name : "UNKNOWN";
+    console.error("Review submission failed", { reason });
+    return reason === "TimeoutError"
+      ? fail(504, "TIMEOUT")
+      : fail(502, "FAILED");
   }
 
   if (answer.status === 201) {

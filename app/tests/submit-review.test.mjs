@@ -154,6 +154,25 @@ test("the CMS answers map to the form errors", async () => {
   assert.deepEqual(failed.body, { error: "FAILED" });
 });
 
+test("a CMS that does not answer in time is reported as late, not failed", async () => {
+  let released = 0;
+  const { calls, deps: injected } = deps({
+    send: async () => {
+      throw new DOMException("The operation timed out.", "TimeoutError");
+    },
+    rateLimit: () => ({
+      allowed: true,
+      retryAfterSeconds: 0,
+      release: () => (released += 1)
+    })
+  });
+  const result = await submitReview(JSON.stringify(form()), injected);
+  assert.equal(result.status, 504);
+  assert.deepEqual(result.body, { error: "TIMEOUT" });
+  assert.equal(calls.length, 1);
+  assert.equal(released, 0);
+});
+
 test("the sixth attempt in an hour from one address is refused", async () => {
   const limiter = createRateLimiter({ limit: 5, windowMs: 60 * 60 * 1000 });
   let now = Date.parse("2026-12-18T10:00:00.000Z");

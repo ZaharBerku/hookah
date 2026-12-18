@@ -67,15 +67,24 @@ const REVIEW_ERROR_KEYS = {
   INVALID: "errorInvalid",
   NO_ORDER: "errorNoOrder",
   DUPLICATE: "errorDuplicate",
-  TOO_MANY: "errorTooMany"
+  TOO_MANY: "errorTooMany",
+  TIMEOUT: "errorTimeout"
 } as const;
 
 export type ReviewErrorKey =
   | (typeof REVIEW_ERROR_KEYS)[keyof typeof REVIEW_ERROR_KEYS]
   | "errorFailed";
 
-export const reviewErrorKey = (code: unknown): ReviewErrorKey =>
-  typeof code === "string" &&
-  Object.prototype.hasOwnProperty.call(REVIEW_ERROR_KEYS, code)
-    ? REVIEW_ERROR_KEYS[code as keyof typeof REVIEW_ERROR_KEYS]
-    : "errorFailed";
+// A gateway 504 without a body means the route itself ran out of time, so the review may exist.
+export const reviewErrorKey = (
+  code: unknown,
+  status?: number
+): ReviewErrorKey => {
+  if (
+    typeof code === "string" &&
+    Object.prototype.hasOwnProperty.call(REVIEW_ERROR_KEYS, code)
+  ) {
+    return REVIEW_ERROR_KEYS[code as keyof typeof REVIEW_ERROR_KEYS];
+  }
+  return status === 504 ? "errorTimeout" : "errorFailed";
+};

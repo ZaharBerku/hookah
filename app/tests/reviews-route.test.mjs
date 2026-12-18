@@ -10,7 +10,8 @@ const { NextRequest } = require("next/server");
 
 mocks.set("@/utils/helpers/getClientIp", { getClientIp: () => "1.2.3.4" });
 
-const { POST } = load(resolve(src, "app/api/reviews/route.ts"));
+const route = load(resolve(src, "app/api/reviews/route.ts"));
+const { POST } = route;
 
 const form = {
   odId: 1385,
@@ -63,4 +64,34 @@ test("an oversized body is invalid and does not reach the CMS", async () => {
   assert.equal(response.status, 400);
   assert.deepEqual(await response.json(), { error: "INVALID", fields: [] });
   assert.equal(fetchCalls.length, 0);
+});
+
+test("a CMS call that runs out of time answers 504 and any other failure 502", async () => {
+  process.env.REVALIDATE_SECRET = "secret";
+  mock.method(globalThis, "fetch", async (...args) => {
+    fetchCalls.push(args);
+    throw new DOMException(
+      "The operation was aborted due to timeout",
+      "TimeoutError"
+    );
+  });
+  const late = await post(JSON.stringify(form));
+  assert.equal(late.status, 504);
+  assert.deepEqual(await late.json(), { error: "TIMEOUT" });
+  assert.ok(fetchCalls.at(-1)[1].signal instanceof AbortSignal);
+
+  mock.method(globalThis, "fetch", async () => {
+    throw new TypeError("fetch failed");
+  });
+  const failed = await post(JSON.stringify(form));
+  assert.equal(failed.status, 502);
+  assert.deepEqual(await failed.json(), { error: "FAILED" });
+});
+
+test("the route may run longer than its wait for the CMS", () => {
+  assert.equal(typeof route.maxDuration, "number");
+  assert.ok(
+    route.maxDuration > 10 && route.maxDuration <= 15,
+    String(route.maxDuration)
+  );
 });

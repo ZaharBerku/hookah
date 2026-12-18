@@ -45,6 +45,7 @@ const REVIEW_KEYS = [
   "errorDuplicate",
   "errorTooMany",
   "errorFailed",
+  "errorTimeout",
   "errorLoad"
 ];
 
@@ -74,6 +75,14 @@ test("both languages have every review text", () => {
   assert.equal(count("uk", 2), "2 відгуки");
   assert.equal(count("uk", 5), "5 відгуків");
   assert.equal(count("ru", 2), "2 отзыва");
+  assert.equal(
+    messages.uk.Reviews.errorTimeout,
+    "Відповідь затримується. Можливо, відгук уже опубліковано: оновіть сторінку за хвилину й перевірте, перш ніж надсилати ще раз."
+  );
+  assert.equal(
+    messages.ru.Reviews.errorTimeout,
+    "Ответ задерживается. Возможно, отзыв уже опубликован: обновите страницу через минуту и проверьте, прежде чем отправлять ещё раз."
+  );
 });
 
 test("a product page shows its rating next to the availability and links to the reviews", () => {
@@ -269,6 +278,9 @@ test("each answer of the review route maps to its message", () => {
   assert.equal(reviewErrorKey("NO_ORDER"), "errorNoOrder");
   assert.equal(reviewErrorKey("DUPLICATE"), "errorDuplicate");
   assert.equal(reviewErrorKey("TOO_MANY"), "errorTooMany");
+  assert.equal(reviewErrorKey("TIMEOUT"), "errorTimeout");
+  assert.equal(reviewErrorKey(undefined, 504), "errorTimeout");
+  assert.equal(reviewErrorKey("FAILED", 502), "errorFailed");
   for (const other of [
     "PRODUCT_NOT_FOUND",
     "FAILED",

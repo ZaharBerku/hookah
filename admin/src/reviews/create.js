@@ -3,7 +3,7 @@
 const { notifyStorefront } = require("../storefront/refresh");
 const { REVIEW_UID } = require("./content-types");
 const { findEligibleOrder } = require("./eligibility");
-const { recalculateProductRating } = require("./rating");
+const { recalculateWithRetry } = require("./rating");
 
 const PRODUCT_UID = "api::product.product";
 const DEFAULT_LOCALE = "uk";
@@ -35,15 +35,13 @@ const reportFailure = (strapi, what, odId, error) =>
 
 const runAfterCreate = async (strapi, row, product, notify) => {
   try {
-    await recalculateProductRating(strapi, product.odId);
+    await recalculateWithRetry(strapi, product.odId);
   } catch (error) {
     reportFailure(strapi, "the rating recalculation", product.odId, error);
   }
-  try {
-    await notify(row, product);
-  } catch (error) {
-    reportFailure(strapi, "the notification", product.odId, error);
-  }
+  const notification = new Promise((resolve) => resolve(notify(row, product))).catch((error) =>
+    reportFailure(strapi, "the notification", product.odId, error)
+  );
   try {
     Promise.resolve(
       notifyStorefront(strapi, {
@@ -54,6 +52,7 @@ const runAfterCreate = async (strapi, row, product, notify) => {
   } catch (error) {
     reportFailure(strapi, "the storefront refresh", product.odId, error);
   }
+  return { notification };
 };
 
 const createReview = async (strapi, value, { limiter, notify = async () => {}, now = Date.now } = {}) => {
@@ -92,8 +91,8 @@ const createReview = async (strapi, value, { limiter, notify = async () => {}, n
   }
 
   limiter.refund(value.phone);
-  await runAfterCreate(strapi, row, product, notify);
-  return { outcome: "created", review: publicReview(row) };
+  const { notification } = await runAfterCreate(strapi, row, product, notify);
+  return { outcome: "created", review: publicReview(row), notification };
 };
 
 module.exports = { createReview, publicReview };

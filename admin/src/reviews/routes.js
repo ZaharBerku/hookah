@@ -18,11 +18,10 @@ const readSecret = (strapi) =>
 
 const registerReviewRoutes = (strapi) => {
   const limiter = createAttemptLimiter();
-  const notify = (review, product) => {
+  const notify = (review, product) =>
     sendReviewMessage(strapi, review, product).catch((error) =>
       strapi.log.error(`Review ${review.id} was not posted to Telegram: ${error?.message ?? error}`)
     );
-  };
   strapi.server.routes({
     type: "content-api",
     routes: [

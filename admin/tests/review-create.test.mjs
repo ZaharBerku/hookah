@@ -104,6 +104,28 @@ describe("buyer reviews on Strapi 5", { skip: SKIP_REASON }, () => {
       Number(row.rating_count)
     );
 
+  const answerWithin = (promise, ms = 3000) => {
+    let timer;
+    const late = new Promise((_, reject) => {
+      timer = setTimeout(() => reject(new Error(`no answer within ${ms} ms`)), ms);
+    });
+    return Promise.race([promise, late]).finally(() => clearTimeout(timer));
+  };
+
+  const failRatingTransactions = (times) => {
+    const original = strapi.db.transaction;
+    let left = times;
+    strapi.db.transaction = (...args) => {
+      if (left === 0 || !new Error().stack.includes("recalculateProductRating")) return original.apply(strapi.db, args);
+      left -= 1;
+      return Promise.reject(new Error("connection reset"));
+    };
+    return () => (strapi.db.transaction = original);
+  };
+
+  const ratingErrors = (logs) =>
+    logs.logged.map((args) => String(args[0])).filter((text) => text.includes("rating recalculation"));
+
   test("a buyer with a completed order reviews the product", async () => {
     const coal = await f.catalog.coal();
     const order = await placeOrder(coal);
@@ -125,6 +147,99 @@ describe("buyer reviews on Strapi 5", { skip: SKIP_REASON }, () => {
     assert.equal(notified[0].review.id, stored.id);
     assert.equal(notified[0].review.phone, PHONE);
     assert.deepEqual(notified[0].product, { odId: coal.odId, compositeId: coal.compositeId, name: coal.name });
+  });
+
+  test("the review is answered with its rating counted while the notification is still pending", async () => {
+    const coal = await f.catalog.coal();
+    await placeOrder(coal);
+    const notified = [];
+    let release;
+    const pending = submit(coal, {}, {
+      notify: (review, product) => {
+        notified.push({ review, product });
+        return new Promise((resolve) => (release = resolve));
+      },
+    });
+    let result;
+    try {
+      result = await answerWithin(pending);
+      assert.equal(result.outcome, "created");
+      assert.deepEqual(await ratingCounts(coal), [1, 1, 1, 1]);
+      assert.equal(notified.length, 1);
+      assert.equal(String(notified[0].review.id), result.review.id);
+      assert.equal(notified[0].review.phone, PHONE);
+      assert.deepEqual(notified[0].product, { odId: coal.odId, compositeId: coal.compositeId, name: coal.name });
+
+      let finished = false;
+      result.notification.then(() => (finished = true));
+      await new Promise((done) => setImmediate(done));
+      assert.equal(finished, false);
+    } finally {
+      release?.();
+    }
+    await result.notification;
+    assert.equal(notified.length, 1);
+  });
+
+  test("a notification that fails after the answer is logged once and rejects nothing", async () => {
+    const coal = await f.catalog.coal();
+    await placeOrder(coal);
+    const logs = captureErrorLogs(strapi);
+    let fail;
+    try {
+      const result = await answerWithin(
+        submit(coal, {}, { notify: () => new Promise((_, reject) => (fail = reject)) })
+      );
+      assert.equal(result.outcome, "created");
+      assert.deepEqual(logs.logged, []);
+      fail(new Error("telegram timed out"));
+      assert.equal(await result.notification, undefined);
+    } finally {
+      fail?.(new Error("telegram timed out"));
+      logs.restore();
+    }
+    const failures = logs.logged.map((args) => String(args[0])).filter((text) => text.includes("telegram timed out"));
+    assert.equal(failures.length, 1, JSON.stringify(logs.logged));
+    assert.match(failures[0], /notification failed/);
+    assert.ok(logs.logged.every((args) => !String(args[0]).includes(PHONE)));
+  });
+
+  test("a rating recalculation that fails once is retried before the answer", async () => {
+    const coal = await f.catalog.coal();
+    await placeOrder(coal);
+    const logs = captureErrorLogs(strapi);
+    const restore = failRatingTransactions(1);
+    let result;
+    try {
+      result = await submit(coal);
+    } finally {
+      restore();
+      logs.restore();
+    }
+    assert.equal(result.outcome, "created");
+    assert.deepEqual(await ratingCounts(coal), [1, 1, 1, 1]);
+    assert.deepEqual(ratingErrors(logs), []);
+  });
+
+  test("a rating recalculation that fails twice is logged once and the review is still created", async () => {
+    const coal = await f.catalog.coal();
+    await placeOrder(coal);
+    const logs = captureErrorLogs(strapi);
+    const restore = failRatingTransactions(2);
+    let result;
+    try {
+      result = await submit(coal);
+    } finally {
+      restore();
+      logs.restore();
+    }
+    assert.equal(result.outcome, "created");
+    assert.equal(Number((await reviews().where("id", result.review.id).count({ count: "*" }))[0].count), 1);
+    assert.deepEqual(await ratingCounts(coal), [0, 0, 0, 0]);
+    const errors = ratingErrors(logs);
+    assert.equal(errors.length, 1, JSON.stringify(logs.logged));
+    assert.match(errors[0], /connection reset/);
+    assert.ok(logs.logged.every((args) => !String(args[0]).includes(PHONE)));
   });
 
   test("the phone is matched by digits, however the order stored it", async () => {
@@ -324,6 +439,7 @@ describe("buyer reviews on Strapi 5", { skip: SKIP_REASON }, () => {
           throw new Error("telegram is down");
         },
       });
+      await result.notification;
     } finally {
       logs.restore();
     }
@@ -362,6 +478,7 @@ describe("buyer reviews on Strapi 5", { skip: SKIP_REASON }, () => {
       const created = await post(body);
       assert.equal(created.status, 201, created.text);
       assert.equal(created.cacheControl, "no-store");
+      assert.deepEqual(Object.keys(JSON.parse(created.text)), ["review"]);
       const { review } = JSON.parse(created.text);
       assert.deepEqual(Object.keys(review).sort(), ["createdAt", "firstName", "id", "lastName", "rating", "text"]);
       assert.equal(typeof review.id, "string");

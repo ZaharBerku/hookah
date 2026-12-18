@@ -124,4 +124,4 @@ const reconcileProductRatings = async (strapi) => {
   return repaired;
 };
 
-module.exports = { reconcileProductRatings, recalculateProductRating, refreshReviewedProduct };
+module.exports = { reconcileProductRatings, recalculateProductRating, recalculateWithRetry, refreshReviewedProduct };

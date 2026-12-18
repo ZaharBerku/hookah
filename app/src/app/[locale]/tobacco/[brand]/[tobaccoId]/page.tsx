@@ -14,9 +14,10 @@ import {
   markCatalogDegraded
 } from "@/lib/catalogRead";
 import { getProductMetaText } from "@/lib/productMeta";
-import { loadProductReviews, reviewsEnabled, withReviews } from "@/lib/reviews";
+import { loadPageReviews } from "@/lib/reviews";
 import { getCachedQuery, productReadSettings } from "@/lib/server";
 import { withPackWeightVariant } from "@/utils/catalog/packWeightVariant";
+import { withReviews } from "@/utils/catalog/reviews";
 import { loadTobaccoWeights } from "@/utils/catalog/tobaccoWeight";
 import { getLocale } from "@/utils/helpers";
 import { replaceS3WithCDN } from "@/utils/helpers/replaceS3WithCDN";
@@ -68,9 +69,7 @@ export default async function TobaccoProduct(props: {
         loadTobaccoBrandProducts(locale, brand, signal),
       onUnavailable: markCatalogDegraded
     }),
-    reviewsEnabled(product.category?.data?.attributes?.name)
-      ? loadProductReviews(locale, product.compositeId, product.odId)
-      : null
+    loadPageReviews(product)
   ]);
   // The weight options come from the brand's tobacco products, so their publications replace this page.
   addPageTags([groupPageTag(`tobacco:${slugBrand}`)]);

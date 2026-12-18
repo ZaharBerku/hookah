@@ -15,6 +15,13 @@ export type ProductReviews = {
 
 export const REVIEWS_PAGE_SIZE = 5;
 
+export const MAX_REVIEW_OD_ID = 2147483647;
+
+export const isReviewOdId = (odId: unknown): odId is number =>
+  Number.isInteger(odId) &&
+  (odId as number) >= 1 &&
+  (odId as number) <= MAX_REVIEW_OD_ID;
+
 export const REVIEWS_OFF_CATEGORIES: readonly string[] = [];
 
 export const reviewsEnabled = (category?: string | null) =>

@@ -4,13 +4,12 @@ import { markCatalogDegraded, productPageTag } from "@/lib/catalogRead";
 import { cachedQuery } from "@/lib/server";
 import {
   type ProductReviews,
-  REVIEWS_PAGE_SIZE
+  REVIEWS_PAGE_SIZE,
+  isReviewOdId,
+  reviewsEnabled
 } from "@/utils/catalog/reviews";
 
-export * from "@/utils/catalog/reviews";
-
 export const loadProductReviews = async (
-  locale: "uk" | "ru",
   compositeId: string,
   odId: number
 ): Promise<ProductReviews | null> => {
@@ -28,4 +27,27 @@ export const loadProductReviews = async (
     markCatalogDegraded();
     return null;
   }
+};
+
+type ReviewedProduct = {
+  compositeId: string;
+  odId?: unknown;
+  ratingCount?: unknown;
+  category?: { data?: { attributes?: { name?: string | null } | null } | null };
+};
+
+// The rating count is published with the product, so a product nobody reviewed needs no read.
+export const loadPageReviews = async (
+  product: ReviewedProduct
+): Promise<ProductReviews | null> => {
+  if (!reviewsEnabled(product.category?.data?.attributes?.name)) return null;
+  const { odId, ratingCount } = product;
+  if (
+    !isReviewOdId(odId) ||
+    !Number.isInteger(ratingCount) ||
+    (ratingCount as number) <= 0
+  ) {
+    return { total: 0, average: null, reviews: [] };
+  }
+  return loadProductReviews(product.compositeId, odId);
 };

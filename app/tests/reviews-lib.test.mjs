@@ -93,7 +93,7 @@ test.afterEach(() => {
 
 test("reviews are on for every category until one is listed", () => {
   const { REVIEWS_OFF_CATEGORIES, reviewsEnabled } = createLoader({})(
-    join(src, "lib/reviews.ts")
+    join(src, "utils/catalog/reviews.ts")
   );
   assert.deepEqual(REVIEWS_OFF_CATEGORIES, []);
   for (const category of ["pod", "hookah", "tobacco", null, undefined]) {
@@ -102,7 +102,9 @@ test("reviews are on for every category until one is listed", () => {
 });
 
 test("a card shows a rating only when someone reviewed the product", () => {
-  const { cardRating } = createLoader({})(join(src, "lib/reviews.ts"));
+  const { cardRating } = createLoader({})(
+    join(src, "utils/catalog/reviews.ts")
+  );
   const category = { data: { attributes: { name: "hookah" } } };
   assert.equal(cardRating({ ratingCount: 0, ratingAverage: null }), null);
   assert.equal(cardRating({ ratingCount: 0, ratingAverage: "4.3" }), null);
@@ -121,7 +123,7 @@ test("a card shows a rating only when someone reviewed the product", () => {
 
 test("a product's reviews are read once per publication of that product", async () => {
   const { loadProductReviews, calls, render } = setUp();
-  const read = () => render(() => loadProductReviews("uk", "amy-1", 101));
+  const read = () => render(() => loadProductReviews("amy-1", 101));
   assert.deepEqual(await read(), REVIEWS);
   await settle();
   assert.deepEqual(await read(), REVIEWS);
@@ -135,7 +137,7 @@ test("a product without reviews is stored like any other answer", async () => {
   const { loadProductReviews, calls, render, answer } = setUp();
   const empty = { total: 0, average: null, reviews: [] };
   answer(() => ({ productReviews: empty }));
-  const read = () => render(() => loadProductReviews("uk", "amy-2", 102));
+  const read = () => render(() => loadProductReviews("amy-2", 102));
   assert.deepEqual(await read(), empty);
   await settle();
   assert.deepEqual(await read(), empty);
@@ -149,7 +151,7 @@ test("a failed read is not stored as a product without reviews", async (t) => {
     setUp();
   answer(() => new Error("Strapi is down"));
   const read = (options) =>
-    render(() => loadProductReviews("uk", "amy-3", 103), options);
+    render(() => loadProductReviews("amy-3", 103), options);
   assert.equal(await read({ isr: true }), null);
   assert.equal(render.last.revalidate, 60);
   await settle();
@@ -162,6 +164,42 @@ test("a failed read is not stored as a product without reviews", async (t) => {
   assert.equal(storedReviewReads(incrementalCache).length, 1);
 });
 
+test("a page reads reviews only for a product with a rating count and a valid number", async () => {
+  const { loadPageReviews, calls, render } = setUp();
+  const product = (fields) => ({
+    compositeId: "amy-5",
+    odId: 105,
+    ratingCount: 2,
+    category: { data: { attributes: { name: "hookah" } } },
+    ...fields
+  });
+  const empty = { total: 0, average: null, reviews: [] };
+  for (const fields of [
+    { ratingCount: 0 },
+    { ratingCount: null },
+    { ratingCount: undefined },
+    { ratingCount: "2" },
+    { ratingCount: -1 },
+    { ratingCount: 1.5 },
+    { odId: "105" },
+    { odId: null },
+    { odId: 1.5 },
+    { odId: 0 },
+    { odId: 2147483648 }
+  ]) {
+    const label = JSON.stringify(fields);
+    assert.deepEqual(
+      await render(() => loadPageReviews(product(fields))),
+      empty,
+      label
+    );
+  }
+  assert.equal(calls.length, 0);
+  assert.deepEqual(await render(() => loadPageReviews(product({}))), REVIEWS);
+  assert.equal(calls.length, 1);
+  assert.deepEqual(calls[0].variables, { odId: 105, start: 0, limit: 5 });
+});
+
 test("the reviews read is refreshed with its product page", async () => {
   const seen = [];
   const { loadProductReviews } = createLoader({
@@ -172,7 +210,7 @@ test("the reviews read is refreshed with its product page", async () => {
       }
     }
   })(join(src, "lib/reviews.ts"));
-  assert.deepEqual(await loadProductReviews("ru", "amy-4", 104), REVIEWS);
+  assert.deepEqual(await loadProductReviews("amy-4", 104), REVIEWS);
   const [options] = seen;
   assert.deepEqual(options.scopes, [{ c: "amy-4" }]);
   assert.deepEqual(options.pageTags, ["catalog:c:amy-4"]);
@@ -181,7 +219,9 @@ test("the reviews read is refreshed with its product page", async () => {
 });
 
 test("reviews ride along with the product entry", () => {
-  const { withReviews } = createLoader({})(join(src, "lib/reviews.ts"));
+  const { withReviews } = createLoader({})(
+    join(src, "utils/catalog/reviews.ts")
+  );
   const entry = {
     id: "7",
     attributes: { name: "Amy", descriptionHtml: "<p>Amy</p>", odId: 101 }
@@ -208,4 +248,12 @@ test("card and list helpers load without the server catalog reader", () => {
   assert.equal(typeof reviews.cardRating, "function");
   assert.equal(typeof reviews.withReviews, "function");
   assert.equal(reviews.loadProductReviews, undefined);
+});
+
+test("the server reviews module exports only its readers", () => {
+  const server = createLoader({})(join(src, "lib/reviews.ts"));
+  assert.deepEqual(Object.keys(server).sort(), [
+    "loadPageReviews",
+    "loadProductReviews"
+  ]);
 });

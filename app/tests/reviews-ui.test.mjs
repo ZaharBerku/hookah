@@ -230,8 +230,8 @@ test("each answer of the review route maps to its message", () => {
   }
 });
 
-test("the server HTML of the reviews block holds the first reviews and the rating", () => {
-  const { ProductReviews } = createLoader({
+const loadReviewsBlock = (stubs = {}) =>
+  createLoader({
     "next-intl": {
       useTranslations: (namespace) =>
         createTranslator({ locale: "uk", messages: messages.uk, namespace }),
@@ -244,8 +244,27 @@ test("the server HTML of the reviews block holds the first reviews and the ratin
     "next/dynamic": (_load, { loading: Loading }) => Loading,
     "@/utils/navigation": {
       Link: (props) => React.createElement("a", props)
-    }
+    },
+    ...stubs
   })(resolve(src, "componets/organisms/ProductReviews/index.tsx"));
+
+const FORM_PLACEHOLDER =
+  /<div aria-hidden="true" class="h-\[49rem\][^"]*md:h-\[36rem\]"><\/div>/;
+
+test("a product nobody reviewed shows the empty line and still offers the form", () => {
+  const { ProductReviews } = loadReviewsBlock();
+  const html = render(ProductReviews, {
+    odId: 101,
+    initial: { total: 0, average: null, reviews: [] }
+  });
+  assert.match(html, /id="reviews"/);
+  assert.ok(html.includes(messages.uk.Reviews.empty));
+  assert.doesNotMatch(html, /Показати ще/);
+  assert.match(html, FORM_PLACEHOLDER);
+});
+
+test("the server HTML of the reviews block holds the first reviews and the rating", () => {
+  const { ProductReviews } = loadReviewsBlock();
   const html = render(ProductReviews, {
     odId: 101,
     initial: {
@@ -277,10 +296,7 @@ test("the server HTML of the reviews block holds the first reviews and the ratin
   assert.match(html, /7 відгуків/);
   assert.match(html, /Показати ще/);
   assert.doesNotMatch(html, /\+?3?8?0\d{9}|\d{3}[ -]\d{3}[ -]\d{2}[ -]\d{2}/);
-  assert.match(
-    html,
-    /<div aria-hidden="true" class="h-\[49rem\][^"]*md:h-\[36rem\]"><\/div>/
-  );
+  assert.match(html, FORM_PLACEHOLDER);
 });
 
 test("a phone field keeps the described-by ids it is given", () => {

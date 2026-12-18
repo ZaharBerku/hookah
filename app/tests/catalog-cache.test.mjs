@@ -446,8 +446,7 @@ test("a rejected weight variant query leaves the tobacco page as it was", async 
   assert.equal("itemVariant" in after.page.data.attributes, false);
   assert.deepEqual(after.page.weightOptions, []);
   assert.deepEqual(storedOperations(incrementalCache), [
-    "GetProductByCompositeId",
-    "GetProductReviews"
+    "GetProductByCompositeId"
   ]);
   assert.ok(
     calls.some(({ body }) => body.operationName === WEIGHT_VARIANTS),
@@ -480,7 +479,6 @@ test("a rejected weight variant query leaves the tobacco page as it was", async 
   await settle();
   assert.deepEqual(storedOperations(incrementalCache), [
     "GetProductByCompositeId",
-    "GetProductReviews",
     WEIGHT_VARIANTS
   ]);
 });
@@ -510,6 +508,7 @@ const reviewedAnswer = (category, ratingCount = 2) => {
   });
   return answer;
 };
+const NO_PARTS = { data: { compatibleParts: [] } };
 const SOME_REVIEWS = {
   data: {
     productReviews: {
@@ -535,9 +534,9 @@ test("a failed reviews read leaves the product page up without reviews, for a mi
     setUpProductPage("hookah");
   let reviewsUp = false;
   answerWith(() => {
-    if (calls.at(-1).body.operationName !== "GetProductReviews") {
-      return reviewedAnswer("hookah");
-    }
+    const { operationName } = calls.at(-1).body;
+    if (operationName === "GetCompatibleParts") return NO_PARTS;
+    if (operationName !== "GetProductReviews") return reviewedAnswer("hookah");
     return reviewsUp ? SOME_REVIEWS : new TypeError("fetch failed");
   });
   const down = await renderTobacco(renders("uk", { isr: true }));
@@ -559,6 +558,41 @@ test("a failed reviews read leaves the product page up without reviews, for a mi
     SOME_REVIEWS.data.productReviews
   );
   assert.equal(up.jsonLd.aggregateRating.ratingValue, 4.5);
+});
+
+test("a product nobody reviewed skips the reviews read and still offers the form, a reviewed one reads them once", async () => {
+  for (const category of Object.keys(PRODUCT_PAGES)) {
+    const { renders, answerWith, calls } = setUpProductPage(category);
+    let ratingCount = 0;
+    answerWith(() => {
+      const { operationName } = calls.at(-1).body;
+      if (operationName === "GetProductReviews") return SOME_REVIEWS;
+      if (operationName === WEIGHT_VARIANTS) return WEIGHT_GROUP;
+      if (operationName === "GetCompatibleParts") return NO_PARTS;
+      return reviewedAnswer(category, ratingCount);
+    });
+    const reviewReads = () =>
+      calls.filter(({ body }) => body.operationName === "GetProductReviews")
+        .length;
+
+    const empty = await renderTobacco(renders("uk"));
+    assert.equal(reviewReads(), 0, category);
+    assert.deepEqual(
+      empty.page.data.attributes.reviews,
+      { total: 0, average: null, reviews: [] },
+      category
+    );
+    assert.equal("aggregateRating" in empty.jsonLd, false, category);
+
+    ratingCount = 2;
+    const reviewed = await renderTobacco(renders("ru"));
+    assert.equal(reviewReads(), 1, category);
+    assert.deepEqual(
+      reviewed.page.data.attributes.reviews,
+      SOME_REVIEWS.data.productReviews,
+      category
+    );
+  }
 });
 
 test("home, catalog, brand and product pages read Strapi through the data cache", () => {

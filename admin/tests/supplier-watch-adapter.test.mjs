@@ -79,6 +79,7 @@ describe("kalyanchik-opt listing pages", () => {
       url: `${SITE}/10238_kalyan_hornet_eco_01/`,
       name: "Кальян Hornet ECO 01",
       price: 1500,
+      costPrice: null,
       inStock: true,
     });
     for (const item of items) {
@@ -118,8 +119,19 @@ describe("kalyanchik-opt listing pages", () => {
       url: `${SITE}/8157_shahta_yahya_full_box_sky/`,
       name: "Шахта Yahya Full Box Sky",
       price: 3127,
+      costPrice: null,
       inStock: false,
     });
+  });
+
+  test("a guest card shows the retail price, so only an unlabelled logged-in price becomes the cost", () => {
+    const listing = fixture("listing-first-page.html");
+    assert.ok(adapter.parseListing(listing, `${SITE}/kaljany/`).items.every((item) => item.costPrice === null));
+    const loggedIn = listing.replace('<span class="prod-price__opt">РРЦ: 1500 грн', '<span class="prod-price__opt">1 125 грн');
+    assert.notEqual(loggedIn, listing);
+    const [card, next] = adapter.parseListing(loggedIn, `${SITE}/kaljany/`).items;
+    assert.deepEqual([card.price, card.costPrice], [1125, 1125]);
+    assert.equal(next.costPrice, null);
   });
 
   test("a brand category on a single page has no next page", () => {

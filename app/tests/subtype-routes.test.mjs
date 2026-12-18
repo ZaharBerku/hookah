@@ -19,7 +19,14 @@ const messages = Object.fromEntries(
 const loadRoute = (
   category,
   type,
-  { brandPage = false, total = 1, failList = false, productType } = {}
+  {
+    brandPage = false,
+    total = 1,
+    failList = false,
+    productType,
+    subtypeBrands = {},
+    subtypeTotal
+  } = {}
 ) => {
   const brand = { attributes: { name: "YAHYA", logo: null } };
   const knownTypes = {
@@ -48,16 +55,31 @@ const loadRoute = (
           }
         }
       };
+    if (name === "GetSubtypeBrands") {
+      return {
+        data: {
+          brands: {
+            data: (subtypeBrands[variables.subtype] ?? []).map((slug) => ({
+              attributes: { slug }
+            }))
+          }
+        }
+      };
+    }
     if (name === "GetBrandBySlug" || name === "GetBrandsBySlugType") {
       return { data: brands(variables), loading: false };
     }
     if (failList) throw new Error("Strapi unavailable");
     const selectedType = variables.filters?.type?.slugType?.eq;
+    const listTotal =
+      variables.filters?.subtype && subtypeTotal !== undefined
+        ? subtypeTotal
+        : total;
     const filteredTotal =
       variables.filters?.price ||
       (selectedType && productType && selectedType !== productType)
         ? 0
-        : total;
+        : listTotal;
     return {
       data: {
         products: {
@@ -199,4 +221,41 @@ test("coal brand indexability and rendered products both respect the route subty
   );
   assert.equal(grid.props.type, "kokosove");
   assert.equal(grid.props.initialList.pagination.total, 0);
+});
+
+test("a bowl brand page points its canonical at the one material page holding all its bowls", async () => {
+  const input = () => ({
+    params: { locale: "uk", type: "chasha", brand: "yahya" },
+    searchParams: {}
+  });
+  const canonical = async (options) =>
+    (
+      await loadRoute("accessory", "chasha", {
+        brandPage: true,
+        ...options
+      }).generateMetadata(input())
+    ).alternates.canonical;
+  const own = "https://hookahstore.com.ua/uk/accessory/chasha/yahya";
+  const material =
+    "https://hookahstore.com.ua/uk/accessory/chasha/hlyniani/yahya";
+
+  assert.equal(
+    await canonical({ subtypeBrands: { hlyniani: ["yahya"] } }),
+    material
+  );
+  assert.equal(
+    await canonical({
+      subtypeBrands: { hlyniani: ["yahya"], sylikonovi: ["yahya"] }
+    }),
+    own
+  );
+  assert.equal(
+    await canonical({
+      subtypeBrands: { hlyniani: ["yahya"] },
+      total: 3,
+      subtypeTotal: 2
+    }),
+    own
+  );
+  assert.equal(await canonical({}), own);
 });

@@ -84,7 +84,11 @@ export async function subtypeBrandPage(
       <BrandPage
         initialList={initialList}
         loading={false}
-        label={await listPageHeading(locale, searchParams, name)}
+        label={await listPageHeading(
+          locale,
+          searchParams,
+          brandTexts.heading ?? name
+        )}
         slugBrand={brand}
         category={Category.ACCESSORY}
         type={type}

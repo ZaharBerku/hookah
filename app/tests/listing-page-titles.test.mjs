@@ -15,6 +15,26 @@ const messages = Object.fromEntries(
   ])
 );
 
+const NAMESPACES = {
+  "new-products": "NewProducts",
+  "top-products": "TopProducts",
+  "discount-products": "DiscountProducts"
+};
+const own = Object.fromEntries(
+  ["uk", "ru"].map((locale) => [
+    locale,
+    Object.fromEntries(
+      Object.entries(NAMESPACES).map(([route, namespace]) => [
+        route,
+        messages[locale][namespace].Metadata
+      ])
+    )
+  ])
+);
+const siteTitle = Object.fromEntries(
+  ["uk", "ru"].map((locale) => [locale, messages[locale].Metadata.title])
+);
+
 const getTranslations = async ({ locale, namespace }) => {
   const lookup = (path) =>
     path.split(".").reduce((node, part) => node?.[part], messages[locale]);
@@ -149,7 +169,7 @@ for (const [route, label] of [
   ["discount-products", { uk: "Акції", ru: "Акции" }]
 ]) {
   for (const locale of ["uk", "ru"]) {
-    test(`${route} page 3 gets a title and description, page 1 and filters do not, in ${locale}`, async (t) => {
+    test(`${route} page 3 gets a numbered title, page 1 and filters get the list's own texts, in ${locale}`, async (t) => {
       withBase(t);
       const third = await metadataFor(route, locale, { page: "3" });
       assert.equal(
@@ -168,8 +188,9 @@ for (const [route, label] of [
         { page: "3", "price.gt": "5" }
       ]) {
         const metadata = await metadataFor(route, locale, searchParams);
-        assert.equal("title" in metadata, false, JSON.stringify(searchParams));
-        assert.equal("description" in metadata, false);
+        assert.equal(metadata.title, own[locale][route].title);
+        assert.equal(metadata.description, own[locale][route].description);
+        assert.notEqual(metadata.title, siteTitle[locale]);
       }
     });
   }

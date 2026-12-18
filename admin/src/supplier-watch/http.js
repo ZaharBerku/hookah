@@ -13,7 +13,6 @@ const DEFAULTS = {
   maxRedirects: 3,
 };
 const REDIRECT_STATUSES = new Set([301, 302, 303, 307, 308]);
-const BODY_KEEPING_REDIRECTS = new Set([307, 308]);
 const RETRY_AFTER_STATUSES = new Set([429, 503]);
 const PERMANENT_DNS_CODES = new Set(["ENOTFOUND", "EAI_FAIL", "EAI_NODATA", "ENODATA", "EAI_NONAME"]);
 const CREDENTIALS_MESSAGE = "URLs with credentials are not accepted";
@@ -75,8 +74,8 @@ const transportError = (error, url) => {
   });
 };
 
-// Keeps name=value pairs per host only; cookie attributes other than an expiring Max-Age are ignored.
-const createCookieJar = () => {
+// Keeps name=value pairs per host only; cookie attributes other than an expiring Max-Age or Expires are ignored.
+const createCookieJar = (now) => {
   const hosts = new Map();
   return {
     store(host, setCookie) {
@@ -87,7 +86,11 @@ const createCookieJar = () => {
         if (separator <= 0) continue;
         const name = pair.slice(0, separator).trim();
         const value = pair.slice(separator + 1).trim();
-        const expired = attributes.some((attribute) => /^\s*max-age\s*=\s*(0|-\d+)\s*$/i.test(attribute));
+        const expired = attributes.some((attribute) => {
+          if (/^\s*max-age\s*=\s*(0|-\d+)\s*$/i.test(attribute)) return true;
+          const expires = /^\s*expires\s*=(.*)$/i.exec(attribute);
+          return expires !== null && Date.parse(expires[1]) <= now();
+        });
         if (expired || value === "" || value === "deleted") cookies.delete(name);
         else cookies.set(name, value);
       }
@@ -104,11 +107,11 @@ const createCookieJar = () => {
 const formBody = (form) => new URLSearchParams(Object.entries(form).map(([key, value]) => [key, String(value)])).toString();
 
 // `cookies: true` keeps the session cookies of every response, redirects included, for later requests.
-// `form` in the per-call options sends a POST with a urlencoded body.
+// `form` in the per-call options sends a POST with a urlencoded body; any redirect after it is followed as a GET.
 const createHttpClient = ({ request = httpsGet, lookup, sleep = defaultSleep, now = Date.now, cookies = false, ...options } = {}) => {
   const settings = { ...DEFAULTS, ...definedOnly(options) };
   const connectLookup = createPublicLookup(lookup);
-  const jar = cookies ? createCookieJar() : null;
+  const jar = cookies ? createCookieJar(now) : null;
   let queue = Promise.resolve();
   let lastFinishedAt = null;
 
@@ -146,7 +149,7 @@ const createHttpClient = ({ request = httpsGet, lookup, sleep = defaultSleep, no
           } catch (error) {
             throw new HttpError(`redirect refused: ${error.message}`, { url: url.href });
           }
-          if (!BODY_KEEPING_REDIRECTS.has(status)) body = null;
+          body = null;
           continue;
         }
         if (status < 200 || status >= 300) {

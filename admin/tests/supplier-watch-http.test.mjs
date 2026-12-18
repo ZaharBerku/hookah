@@ -332,6 +332,41 @@ describe("supplier watch HTTP client with a cookie session", () => {
     assert.equal(calls[3].init.headers.Cookie, undefined, "cookies stay with their host");
   });
 
+  test("a 307 or 308 after a form post never re-sends the form, on the same host or another one", async () => {
+    for (const [status, location] of [
+      [307, "/account"],
+      [308, "https://elsewhere.example/collect"],
+    ]) {
+      const { client, calls } = setup({
+        cookies: true,
+        delayMs: 0,
+        responses: [(url) => (url.pathname === "/login" ? html("", { status, headers: { location } }) : html("<p>done</p>"))],
+      });
+      await client.fetchText("https://shop.example/login", { form: { email: "dealer@example.com", password: "secret-pass" } });
+      assert.equal(calls.length, 2);
+      assert.equal(calls[1].url, new URL(location, "https://shop.example/login").href);
+      assert.equal(calls[1].init.method, undefined);
+      assert.equal(calls[1].init.body, undefined);
+      assert.equal(calls[1].init.headers["Content-Type"], undefined);
+      assert.doesNotMatch(JSON.stringify(calls[1].init), /dealer@example\.com|secret-pass/);
+    }
+  });
+
+  test("a cookie with an Expires date in the past is dropped", async () => {
+    const { client, calls } = setup({
+      cookies: true,
+      delayMs: 0,
+      responses: [
+        html("", { headers: { "set-cookie": ["session=abc; Expires=Wed, 01 Jan 2200 00:00:00 GMT", "lang=uk"] } }),
+        html("", { headers: { "set-cookie": "lang=uk; Expires=Thu, 01 Jan 1970 00:00:00 GMT" } }),
+        html(),
+      ],
+    });
+    for (const path of ["a", "b", "c"]) await client.fetchText(`https://shop.example/${path}`);
+    assert.equal(calls[1].init.headers.Cookie, "session=abc; lang=uk");
+    assert.equal(calls[2].init.headers.Cookie, "session=abc");
+  });
+
   test("an expired cookie is dropped and a client without a session sends no cookies", async () => {
     const { client, calls } = setup({
       cookies: true,
@@ -450,7 +485,7 @@ describe("HTTPS GET transport", () => {
       req.on("data", (chunk) => chunks.push(chunk));
       req.on("end", () => res.writeHead(200).end(`${req.method} ${Buffer.concat(chunks).toString("utf8")}`));
     });
-    const { status, body } = await get("/post", { send: http.request, body: "email=a%40b.c" });
+    const { status, body } = await get("/post", { send: http.request, method: "POST", body: "email=a%40b.c" });
     assert.equal(status, 200);
     assert.equal(body.toString("utf8"), "POST email=a%40b.c");
   });

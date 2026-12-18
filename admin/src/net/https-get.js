@@ -27,7 +27,7 @@ const decodedBody = (response) => {
 };
 
 // Does not follow redirects; `body` is null unless 2xx. `maxBytes` caps the declared length and the bytes
-// read (after decoding when `decompress` is set). A request `body` is sent with `method` (POST by default).
+// read (after decoding when `decompress` is set). A request `body` is sent with the given `method`.
 const httpsGet = async (
   url,
   {
@@ -38,7 +38,7 @@ const httpsGet = async (
     tooLarge,
     decompress = false,
     get = https.get,
-    method = "POST",
+    method,
     body = null,
     send = https.request,
   }

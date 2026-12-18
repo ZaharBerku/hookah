@@ -1,6 +1,5 @@
 "use client";
 
-import { Button } from "@/componets/atoms/Button";
 import { Stars, formatRating } from "@/componets/atoms/Stars";
 import { WrapperInfoProduct } from "@/componets/organisms/WrapperInfoProduct";
 import { GET_PRODUCT_REVIEWS_QUERY } from "@/query/reviews";
@@ -21,6 +20,7 @@ import {
   type ProductReview,
   type ProductReviews as ProductReviewsData,
   REVIEWS_PAGE_SIZE,
+  REVIEW_FORM_ID,
   hasRating
 } from "@/utils/catalog/reviews";
 
@@ -82,17 +82,6 @@ const LazyReviewForm: FC<{
   }, []);
   if (loaded) return <loaded.Form {...props} autoFocus={loaded.focus} />;
   return <FormPlaceholder ref={placeholder} failed={failed} />;
-};
-
-const REVIEW_FORM_ID = "review-form";
-
-const ToReviewForm: FC = () => {
-  const t = useTranslations("Reviews");
-  return (
-    <Button as="a" href={`#${REVIEW_FORM_ID}`} color="second" className="px-6">
-      {t("formTitle")}
-    </Button>
-  );
 };
 
 interface ProductReviewsProps {
@@ -160,33 +149,27 @@ const ProductReviews: FC<ProductReviewsProps> = ({
     <WrapperInfoProduct id="reviews" label={t("title")} aside={summary}>
       <div className="flex flex-col gap-8 select-text">
         {shown > 0 ? (
-          <>
-            <ToReviewForm />
-            <div className="flex flex-col gap-4">
-              <ul className="flex flex-col">
-                {data.reviews.map((review) => (
-                  <li
-                    key={review.id}
-                    className="border-t border-light-dark-secondary py-4 first:border-t-0 first:pt-0"
-                  >
-                    <ReviewItem review={review} />
-                  </li>
-                ))}
-              </ul>
-              {shown < data.total && (
-                <ShowMoreReviews
-                  loading={loading}
-                  failed={loadFailed}
-                  onClick={loadMore}
-                />
-              )}
-            </div>
-          </>
+          <div className="flex flex-col gap-4">
+            <ul className="flex flex-col">
+              {data.reviews.map((review) => (
+                <li
+                  key={review.id}
+                  className="border-t border-light-dark-secondary py-4 first:border-t-0 first:pt-0"
+                >
+                  <ReviewItem review={review} />
+                </li>
+              ))}
+            </ul>
+            {shown < data.total && (
+              <ShowMoreReviews
+                loading={loading}
+                failed={loadFailed}
+                onClick={loadMore}
+              />
+            )}
+          </div>
         ) : (
-          <>
-            <p className="text-sm text-secondary-base">{t("empty")}</p>
-            <ToReviewForm />
-          </>
+          <p className="text-sm text-secondary-base">{t("empty")}</p>
         )}
       </div>
     </WrapperInfoProduct>

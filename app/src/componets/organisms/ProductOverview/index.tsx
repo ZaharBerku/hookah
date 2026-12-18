@@ -4,13 +4,14 @@ import { DeliveryInfo } from "@/componets/molecules/DeliveryInfo";
 import { Price } from "@/componets/molecules/Price";
 import { ProductAvailability } from "@/componets/molecules/ProductAvailability";
 import { RatingSummary } from "@/componets/molecules/RatingSummary";
+import { ReviewFormLink } from "@/componets/molecules/ReviewFormLink";
 import { Weights } from "@/componets/molecules/Weights";
 import { ProductActions } from "@/componets/organisms/ProductActions";
 import { RangesTaste } from "@/componets/organisms/RangesTaste";
 import { DocumentNode } from "@apollo/client";
 import { FC, ReactNode } from "react";
 
-import { hasRating } from "@/utils/catalog/reviews";
+import { hasReviewForm } from "@/utils/catalog/reviews";
 import type { WeightOption } from "@/utils/catalog/tobaccoWeight";
 import { isInStock } from "@/utils/helpers";
 import { effectiveDiscount } from "@/utils/helpers/calculeteAmountWithDiscount";
@@ -51,10 +52,11 @@ const ProductOverview: FC<ProductOverviewProps> = ({
           className="!text-base-xl select-none"
           text={name}
         />
-        {hasRating(data.reviews) ? (
+        {hasReviewForm(data) ? (
           <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
             <ProductAvailability available={isInStock(numberOf)} />
             <RatingSummary reviews={data.reviews} />
+            <ReviewFormLink />
           </div>
         ) : (
           <ProductAvailability available={isInStock(numberOf)} />

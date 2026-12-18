@@ -15,6 +15,12 @@ export type ProductReviews = {
 
 export const REVIEWS_PAGE_SIZE = 5;
 
+export const REVIEW_FORM_ID = "review-form";
+
+export const hasReviewForm = (
+  product?: { reviews?: ProductReviews | null } | null
+) => Boolean(product?.reviews);
+
 export const MAX_REVIEW_OD_ID = 2147483647;
 
 export const isReviewOdId = (odId: unknown): odId is number =>

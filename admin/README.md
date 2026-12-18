@@ -333,8 +333,9 @@ registered with `setMyCommands` for that chat on the first poll.
 - `/help` lists the commands.
 - `/reviews`, sent by an administrator inside a forum topic, makes that topic receive new buyer reviews
   (`reviewsThreadId`). Sent outside a topic (General, or a plain reply thread), it clears the binding and
-  reviews go to General. When the bound topic is deleted or closed, review messages fail to send (logged,
-  the review itself is kept) until `/reviews` is sent again in an open topic.
+  reviews go to General. When the bound topic is deleted, review messages fail to send (logged, the review
+  itself is kept) until `/reviews` is sent again in an open topic. A closed topic fails the same way unless
+  the bot is an administrator with the right to manage topics, which lets it post in closed topics.
 - `/ignore <URL>` ignores a supplier item as a person's decision (`state: ignored`, `ignoredBy: person`),
   so it never comes back as a new item to draft. Before the lookup, trailing punctuation, the fragment and
   the whole query string are dropped, and so is a leading `/uk/` or `/ru/`; the rest is normalised by the
@@ -369,8 +370,11 @@ text; anything after it is ignored). A reply counts only in the chat the review 
 replies to nothing, or to another message, is not a review command. The change takes effect on the next
 poll (up to one poll interval), and a reply older than 10 minutes is ignored like any other command. The
 bot puts 👍 on the reply, appends who hid or restored the review and when to the review message, and
-recalculates the product rating. Members who are not administrators get a refusal and the review stays as
-it is. Text and rating of a review cannot be changed, only whether it is hidden.
+recalculates the product rating (a failed recalculation is tried once more). At every start the backend
+compares the stored rating of each product with its visible reviews and recalculates and refreshes on the
+storefront the products where they differ. Members who are not administrators get a refusal, at most one
+per 5 minutes per member counted together with the command refusals, and the review stays as it is. Text
+and rating of a review cannot be changed, only whether it is hidden.
 
 ### Environment
 

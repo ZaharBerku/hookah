@@ -40,6 +40,23 @@
     }
   },
   "attributes": {
+    "ratingAverage": {
+      "pluginOptions": {
+        "i18n": {
+          "localized": false
+        }
+      },
+      "type": "decimal"
+    },
+    "ratingCount": {
+      "pluginOptions": {
+        "i18n": {
+          "localized": false
+        }
+      },
+      "type": "integer",
+      "default": 0
+    },
     "likes": {
       "pluginOptions": {
         "i18n": {

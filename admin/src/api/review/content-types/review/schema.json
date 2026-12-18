@@ -1,0 +1,121 @@
+{
+  "kind": "collectionType",
+  "collectionName": "reviews",
+  "info": {
+    "singularName": "review",
+    "pluralName": "reviews",
+    "displayName": "Review",
+    "description": "A buyer review of a product, written by a customer with a matching order"
+  },
+  "options": {
+    "draftAndPublish": false
+  },
+  "pluginOptions": {},
+  "config": {
+    "metadatas": {
+      "productOdId": {
+        "edit": {
+          "editable": false
+        }
+      },
+      "rating": {
+        "edit": {
+          "editable": false
+        }
+      },
+      "text": {
+        "edit": {
+          "editable": false
+        }
+      },
+      "firstName": {
+        "edit": {
+          "editable": false
+        }
+      },
+      "lastName": {
+        "edit": {
+          "editable": false
+        }
+      },
+      "phone": {
+        "edit": {
+          "editable": false
+        }
+      },
+      "dedupeKey": {
+        "edit": {
+          "editable": false
+        }
+      },
+      "order": {
+        "edit": {
+          "editable": false
+        }
+      }
+    }
+  },
+  "attributes": {
+    "productOdId": {
+      "type": "integer",
+      "required": true
+    },
+    "rating": {
+      "type": "integer",
+      "required": true,
+      "min": 1,
+      "max": 5
+    },
+    "text": {
+      "type": "text"
+    },
+    "firstName": {
+      "type": "string",
+      "required": true,
+      "maxLength": 50
+    },
+    "lastName": {
+      "type": "string",
+      "required": true,
+      "maxLength": 50
+    },
+    "phone": {
+      "type": "string",
+      "required": true,
+      "private": true
+    },
+    "dedupeKey": {
+      "type": "string",
+      "required": true,
+      "private": true,
+      "unique": true,
+      "column": {
+        "unique": true
+      }
+    },
+    "hidden": {
+      "type": "boolean",
+      "default": false
+    },
+    "hiddenBy": {
+      "type": "string"
+    },
+    "hiddenAt": {
+      "type": "datetime"
+    },
+    "order": {
+      "type": "relation",
+      "relation": "manyToOne",
+      "target": "api::order.order",
+      "private": true
+    },
+    "groupMessageId": {
+      "type": "biginteger",
+      "private": true
+    },
+    "messageText": {
+      "type": "text",
+      "private": true
+    }
+  }
+}

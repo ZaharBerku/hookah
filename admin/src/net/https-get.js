@@ -12,10 +12,11 @@ const DECODERS = {
   br: () => zlib.createBrotliDecompress(),
 };
 
-const openResponse = (get, url, options) =>
+const openResponse = (send, url, options, body) =>
   new Promise((resolve, reject) => {
-    const request = get(url, options, resolve);
+    const request = send(url, options, resolve);
     request.on("error", reject);
+    if (body !== null) request.end(body);
   });
 
 const decodedBody = (response) => {
@@ -26,12 +27,25 @@ const decodedBody = (response) => {
 };
 
 // Does not follow redirects; `body` is null unless 2xx. `maxBytes` caps the declared length and the bytes
-// read (after decoding when `decompress` is set).
+// read (after decoding when `decompress` is set). A request `body` is sent with the given `method`.
 const httpsGet = async (
   url,
-  { headers = {}, lookup = publicLookup, signal, maxBytes, tooLarge, decompress = false, get = https.get }
+  {
+    headers = {},
+    lookup = publicLookup,
+    signal,
+    maxBytes,
+    tooLarge,
+    decompress = false,
+    get = https.get,
+    method,
+    body = null,
+    send = https.request,
+  }
 ) => {
-  const response = await openResponse(get, url, { agent: false, headers, lookup, signal });
+  const response = await (body === null
+    ? openResponse(get, url, { agent: false, headers, lookup, signal }, null)
+    : openResponse(send, url, { agent: false, method, headers, lookup, signal }, body));
   const status = response.statusCode ?? 0;
   if (status < 200 || status >= 300) {
     response.destroy();

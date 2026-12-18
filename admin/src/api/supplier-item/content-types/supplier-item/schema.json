@@ -54,6 +54,13 @@
       "type": "decimal",
       "min": 0
     },
+    "costPrice": {
+      "type": "decimal",
+      "min": 0
+    },
+    "costChangedAt": {
+      "type": "datetime"
+    },
     "inStock": {
       "type": "boolean"
     },

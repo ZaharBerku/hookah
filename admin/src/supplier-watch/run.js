@@ -3,7 +3,7 @@
 const { SUPPLIER_UID } = require("./content-types");
 const { crawlSupplier, withSupplierLock } = require("./crawl");
 const { loadSupplierWorkList } = require("./work-list");
-const { applyChanges, maxChangeShareOf, minChangeFloorOf, planChanges, safetyBlock, valveExemptProducts } = require("./apply");
+const { applyChanges, maxChangeShareOf, minChangeFloorOf, planChanges, safetyBlock, valveExemptProducts, visibleProducts } = require("./apply");
 const { productNames } = require("./links");
 const { clearLinkProblems, pendingLinkProblems } = require("./migrate-links");
 const { refreshStorefrontCoalesced } = require("../storefront/refresh");
@@ -55,13 +55,14 @@ const skippedRun = ({ supplier, documentId, mode, requestedMode, startedAt, now,
   refresh: null,
 });
 
-const crawlPart = ({ startedAt, status, reason, partialRun, missesCounted, bannedListings, watches }) => ({
+const crawlPart = ({ startedAt, status, reason, partialRun, missesCounted, bannedListings, warnings = [], watches }) => ({
   startedAt,
   status,
   reason,
   partialRun,
   missesCounted,
   bannedListings,
+  warnings,
   watches,
 });
 
@@ -79,6 +80,16 @@ const describeChange = (change, names) => {
     to: change.to,
     reason: change.reason,
     ...(change.priceRule ? { supplierPrice: change.supplierPrice ?? null, priceRule: change.priceRule } : {}),
+    ...(change.reason === "min-margin"
+      ? {
+          supplierPrice: change.supplierPrice ?? null,
+          priceRule: change.priceRule ?? null,
+          targetPrice: change.targetPrice ?? null,
+          cost: change.cost,
+          minMarginPercent: change.minMarginPercent,
+          marginPercent: change.marginPercent,
+        }
+      : {}),
     option: change.option ?? null,
     linkCount: change.linkCount ?? 1,
     sources: change.sources ?? [],
@@ -108,8 +119,8 @@ const evaluate = async ({ strapi, supplier, mode, crawl, refresh, now }) => {
   apply.multiSupplierProducts = workList.products.filter(
     (entry) => new Set(entry.links.map((link) => link.supplier?.documentId ?? null)).size > 1
   ).length;
-  apply.changedProducts = new Set(plan.changes.map((change) => change.productDocumentId)).size;
-  apply.valveExemptProducts = valveExemptProducts(plan.changes, { supplier }).size;
+  apply.changedProducts = visibleProducts(plan.changes).size;
+  apply.valveExemptProducts = valveExemptProducts(plan.changes, { supplier, minMarginChangedAt: workList.context.minMarginChangedAt }).size;
   apply.blocked = safetyBlock({
     crawl,
     changedProducts: apply.changedProducts - apply.valveExemptProducts,
@@ -130,7 +141,8 @@ const evaluate = async ({ strapi, supplier, mode, crawl, refresh, now }) => {
       for (const change of plan.changes) if (change.status === "planned") change.status = "not-applied";
     }
     apply.written = new Set(plan.changes.filter((change) => change.status === "applied").map((change) => change.productDocumentId)).size;
-    if (apply.written > 0) refreshResult = await refresh(strapi, { reason: "a supplier watch run" });
+    const shown = visibleProducts(plan.changes.filter((change) => change.status === "applied")).size;
+    if (shown > 0) refreshResult = await refresh(strapi, { reason: "a supplier watch run" });
   }
 
   const names = await productNames(strapi, [
@@ -138,7 +150,8 @@ const evaluate = async ({ strapi, supplier, mode, crawl, refresh, now }) => {
     ...plan.warnings.map((warning) => warning.productDocumentId),
     ...skipWarnings.map((warning) => warning.productDocumentId),
   ]);
-  apply.changes = plan.changes.map((change) => describeChange(change, names));
+  const costOnly = (change) => change.field === "purchasePrice";
+  apply.changes = [...plan.changes.filter((change) => !costOnly(change)), ...plan.changes.filter(costOnly)].map((change) => describeChange(change, names));
   apply.warnings = [...plan.warnings, ...skipWarnings].map((warning) => withProductName(warning, names));
   return { apply, refreshResult, applyError };
 };
@@ -169,6 +182,8 @@ const compactSummary = (result) => ({
   written: result.apply.written,
   priceChanges: result.apply.changes.filter((change) => change.field === "price").length,
   rulePriceChanges: result.apply.changes.filter((change) => change.field === "price" && change.reason === "price-rule").length,
+  minMarginPriceChanges: result.apply.changes.filter((change) => change.field === "price" && change.reason === "min-margin").length,
+  purchasePriceChanges: result.apply.changes.filter((change) => change.field === "purchasePrice").length,
   valveExemptProducts: result.apply.valveExemptProducts ?? 0,
   stockChanges: result.apply.changes.filter((change) => change.field === "numberOf").length,
   skippedChanges: result.apply.changes.filter((change) => change.status === "skipped").length,
@@ -238,6 +253,8 @@ const runSupplier = async ({
         supplier: documentId,
         watchDocumentIds,
         fetchText: deps.fetchText ?? null,
+        sessionFetchText: deps.sessionFetchText ?? null,
+        env: deps.env ?? null,
         adapter: deps.adapter ?? null,
         now,
         lock: false,

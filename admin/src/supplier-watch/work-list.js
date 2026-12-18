@@ -1,7 +1,9 @@
 "use strict";
 
 const { exclusionOf, isPersonIgnored, toTime } = require("./freshness");
+const { SUPPLIER_WATCH_SETTINGS_UID } = require("./content-types");
 const { loadProductEntries, productsLinkedToSupplier } = require("./links");
+const { minMarginOf } = require("./margin");
 
 const publicItem = (item) => ({
   documentId: item.documentId,
@@ -20,13 +22,15 @@ const publicItem = (item) => ({
  * Every existing product with at least one link to the supplier, with all its links, except our own stock:
  * those are only counted in `ownStockProducts`. `excluded` lists the supplier's items linked to the other
  * products, other than those a person ignored, whose data this run (started at `runAt`) did not refresh;
- * they are stale links in the diff. `now` dates the data of the other suppliers.
+ * they are stale links in the diff. `now` dates the data of the other suppliers. The context carries the
+ * minimum margin setting.
  */
 const loadSupplierWorkList = async ({ strapi, supplier, runAt, now = new Date() }) => {
   const documentId = typeof supplier === "string" ? supplier : supplier?.documentId;
   if (!documentId) throw new Error("loadSupplierWorkList needs a supplier documentId");
   const runTime = toTime(runAt);
   if (runTime === null) throw new Error("loadSupplierWorkList needs the start time of the crawl");
+  const settings = (await strapi.db.query(SUPPLIER_WATCH_SETTINGS_UID).findOne({ select: ["minMarginPercent", "minMarginChangedAt"] })) ?? {};
   const linked = await loadProductEntries(strapi, await productsLinkedToSupplier(strapi, documentId));
   const products = linked.filter((entry) => !entry.ownStock);
   const excluded = new Map();
@@ -39,7 +43,13 @@ const loadSupplierWorkList = async ({ strapi, supplier, runAt, now = new Date() 
   }
   return {
     supplier: { documentId },
-    context: { supplierDocumentId: documentId, runTime, now: toTime(now) ?? Date.now() },
+    context: {
+      supplierDocumentId: documentId,
+      runTime,
+      now: toTime(now) ?? Date.now(),
+      minMargin: minMarginOf(settings),
+      minMarginChangedAt: settings.minMarginChangedAt ?? null,
+    },
     products,
     linkedProducts: products.length,
     ownStockProducts: linked.length - products.length,

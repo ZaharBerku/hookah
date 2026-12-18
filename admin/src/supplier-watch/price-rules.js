@@ -90,4 +90,4 @@ const cleanRule = (input, refuse) => {
   return { kind, markupPercent, markupAmount, fixedPrice: null, rounding };
 };
 
-module.exports = { DEFAULT_ROUNDING, KINDS, PriceRuleRefusal, ROUNDINGS, TARGETS, cleanRule, rulePrice, ruleKey, toNumber, winningRule };
+module.exports = { DEFAULT_ROUNDING, KINDS, MAX_PRICE, PriceRuleRefusal, ROUNDINGS, TARGETS, cleanRule, rulePrice, ruleKey, toNumber, winningRule };

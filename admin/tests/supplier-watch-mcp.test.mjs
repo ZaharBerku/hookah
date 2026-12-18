@@ -13,6 +13,7 @@ const {
   SUPPLIER_OWN_STOCK_UID,
   SUPPLIER_PRICE_RULE_UID,
   SUPPLIER_UID,
+  SUPPLIER_WATCH_SETTINGS_UID,
   SUPPLIER_WATCH_UIDS,
   BRAND_UID,
 } = require("../src/supplier-watch/content-types.js");
@@ -528,6 +529,19 @@ describe("supplier watch MCP tools", { skip: SKIP_REASON }, () => {
     assert.ok(listed.structuredContent.rules.every((entry) => entry.target === "brand"));
     assert.equal(listed.structuredContent.product.effective.target, "product");
     assert.match(listed.content[0].text, /is priced by: product rule, supplier price \+ 10%/);
+    assert.equal(listed.structuredContent.product.minMargin, undefined, "a token that cannot read purchase prices sees no floor");
+
+    const settings = await strapi.db.query(SUPPLIER_WATCH_SETTINGS_UID).findOne({ select: ["documentId"] });
+    if (settings) await strapi.documents(SUPPLIER_WATCH_SETTINGS_UID).update({ documentId: settings.documentId, data: { minMarginPercent: 20 } });
+    else await strapi.documents(SUPPLIER_WATCH_SETTINGS_UID).create({ data: { minMarginPercent: 20 } });
+    const noCost = await callTool("supplier_watch_price_rules", { product: both.documentId });
+    assert.match(noCost.content[0].text, /minimum margin floor \(20%\) is on, but the product has no purchase price yet/);
+    await fixtures.products().where("document_id", both.documentId).update({ purchase_price: 378 });
+    const floored = await callTool("supplier_watch_price_rules", { product: both.documentId });
+    assert.equal(floored.isError, undefined, JSON.stringify(floored));
+    assert.deepEqual(floored.structuredContent.product.minMargin, { minMarginPercent: 20, cost: 378, discount: 0, price: 100, floorPrice: 480 });
+    assert.match(floored.content[0].text, /keeps its price at or above 480 UAH \(cost 378 UAH\): a supplier or markup price below that is raised to it, a fixed price is only warned about\. Its price now: 100 UAH\./);
+    await strapi.documents(SUPPLIER_WATCH_SETTINGS_UID).update({ documentId: (await strapi.db.query(SUPPLIER_WATCH_SETTINGS_UID).findOne({ select: ["documentId"] })).documentId, data: { minMarginPercent: null } });
 
     const cleared = await callTool("supplier_watch_price_rule", { documentId: both.documentId, rule: null });
     assert.deepEqual([cleared.structuredContent.changed, cleared.structuredContent.rule], [true, null]);

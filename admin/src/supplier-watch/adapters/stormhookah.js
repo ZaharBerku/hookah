@@ -6,6 +6,11 @@ const NAME = "stormhookah";
 const HOST = "www.stormhookah.com.ua";
 const HOSTS = new Set([HOST, "stormhookah.com.ua"]);
 const BASE_URL = `https://${HOST}/`;
+const LOGIN_URL = `${BASE_URL}index.php?route=account/login`;
+const ACCOUNT_ROUTE = "account/account";
+const LOGOUT_LINK = /href="[^"]*route=account\/logout/;
+const DEALER_LISTING_LIMIT = "1000";
+const MAX_DEALER_PAGES = 50;
 const RUSSIAN_PATH = /^\/ru(?:\/|$)/i;
 const PAGE_LANGUAGE = /^uk(?:-|$)/i;
 const CURRENCY = "UAH";
@@ -116,7 +121,7 @@ const withListingParams = (nextUrl, currentUrl) => {
   return normalizeUrl(next.toString());
 };
 
-const parseListing = (html, pageUrl) => {
+const readListing = (html, pageUrl) => {
   if (typeof html !== "string" || html.trim() === "") throw new ParseError("empty listing page", pageUrl);
   const page = stripNonContent(html);
   assertUkrainian(page, pageUrl);
@@ -125,12 +130,104 @@ const parseListing = (html, pageUrl) => {
   const region = sectionBetween(page, /<div class="row us-category-products">/, CARD_REGION_END) ?? "";
   const starts = openingTags(region, "div").filter(([tag]) => hasClass(tag, "product-layout"));
   if (starts.length === 0) throw new ParseError("listing page has no product cards", pageUrl);
-  const items = starts.map((start, index) =>
-    parseCard(start[0], region.slice(start.index, starts[index + 1]?.index ?? region.length), current)
-  );
+  const cards = starts.map((start, index) => ({
+    startTag: start[0],
+    card: region.slice(start.index, starts[index + 1]?.index ?? region.length),
+  }));
   const nextHref = linkHref(page, "next");
   const nextUrl = nextHref ? withListingParams(normalizeUrl(nextHref, current), current) : null;
-  return { items, nextUrl: nextUrl === current ? null : nextUrl };
+  return { page, current, cards, nextUrl: nextUrl === current ? null : nextUrl };
+};
+
+const parseListing = (html, pageUrl) => {
+  const { current, cards, nextUrl } = readListing(html, pageUrl);
+  return { items: cards.map(({ startTag, card }) => parseCard(startTag, card, current)), nextUrl };
+};
+
+const spanPrice = (card, name) => {
+  const span = new RegExp(`<span class="${name}">([\\s\\S]*?)<\\/span>`).exec(card);
+  return span ? parsePrice(textOf(span[1])) : null;
+};
+
+// A logged-in listing shows the dealer price: the promo price while a promo runs, else the regular one.
+const parseDealerListing = (html, pageUrl) => {
+  const { page, current, cards, nextUrl } = readListing(html, pageUrl);
+  if (!LOGOUT_LINK.test(page)) throw new ParseError("the dealer listing is not logged in", current);
+  const costs = [];
+  for (const { startTag, card } of cards) {
+    const pid = attribute(startTag, "data-pid");
+    if (!pid || !/^\d+$/.test(pid)) continue;
+    const costPrice = spanPrice(card, "us-module-price-new") ?? spanPrice(card, "us-module-price-actual");
+    if (costPrice !== null) costs.push({ externalId: pid, costPrice });
+  }
+  return { costs, nextUrl };
+};
+
+const dealerListingUrl = (raw) => {
+  const url = new URL(normalizeUrl(raw));
+  url.searchParams.set("limit", DEALER_LISTING_LIMIT);
+  return normalizeUrl(url.href);
+};
+
+const isLoggedIn = (response) => {
+  let route = null;
+  try {
+    route = new URL(response.url).searchParams.get("route");
+  } catch {
+    route = null;
+  }
+  return route === ACCOUNT_ROUTE && LOGOUT_LINK.test(String(response.text ?? ""));
+};
+
+const failure = (code, message, detail = null) => ({ costs: null, warning: { code, message, detail } });
+const errorDetail = (error) => (error?.status ? `HTTP ${error.status}` : error?.code ?? null);
+
+/**
+ * Logs into the dealer account with STORM_DEALER_EMAIL / STORM_DEALER_PASSWORD and reads the dealer price
+ * of every card in the given listings. `fetchText` must keep a cookie session. Returns the costs by product
+ * id, or null with a warning when the account cannot be used; a listing that fails adds a warning only.
+ */
+const loadCosts = async ({ fetchText, listingUrls, env = process.env }) => {
+  const email = env.STORM_DEALER_EMAIL;
+  const password = env.STORM_DEALER_PASSWORD;
+  if (!email || !password) {
+    return failure("dealer-credentials-missing", "STORM_DEALER_EMAIL or STORM_DEALER_PASSWORD is not set, dealer prices were not read");
+  }
+  let response;
+  try {
+    response = await fetchText(LOGIN_URL, { form: { email, password } });
+  } catch (error) {
+    const detail = errorDetail(error);
+    return failure("dealer-login-failed", `the dealer login request failed: ${detail ?? "network error"}`, detail ?? "network error");
+  }
+  if (!isLoggedIn(response)) return failure("dealer-login-failed", "the dealer account did not accept the login");
+
+  const costs = new Map();
+  const warnings = [];
+  const failedUrls = [];
+  for (const listingUrl of [...new Set(listingUrls.map(dealerListingUrl))]) {
+    const visited = new Set();
+    let url = listingUrl;
+    try {
+      while (url) {
+        if (visited.has(url) || visited.size >= MAX_DEALER_PAGES) throw new ParseError("the dealer listing does not end", url);
+        visited.add(url);
+        const page = await fetchText(url);
+        const listing = parseDealerListing(page.text, page.url ?? url);
+        for (const { externalId, costPrice } of listing.costs) costs.set(externalId, costPrice);
+        url = listing.nextUrl;
+      }
+    } catch (error) {
+      const why = error instanceof ParseError ? error.message : errorDetail(error) ?? "network error";
+      warnings.push(`${listingUrl}: ${why}`);
+      failedUrls.push(listingUrl);
+    }
+  }
+  if (warnings.length === 0) return { costs, warning: null };
+  return {
+    costs,
+    warning: { code: "dealer-listing-failed", message: `dealer prices were not read from ${warnings.join("; ")}`, detail: failedUrls.join(", ") },
+  };
 };
 
 const structuredData = (html, pageUrl) => {
@@ -278,5 +375,7 @@ module.exports = {
   hasOptions: false,
   normalizeUrl,
   parseListing,
+  parseDealerListing,
   parseProduct,
+  loadCosts,
 };

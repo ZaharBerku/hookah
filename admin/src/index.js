@@ -29,6 +29,7 @@ const {
   priceRuleTargetMiddleware,
   supplierPriceRuleMiddleware,
 } = require("./api/supplier-price-rule/utils/document-middleware");
+const { supplierWatchSettingsMiddleware } = require("./api/supplier-watch-settings/utils/document-middleware");
 const { registerOwnStockRoutes } = require("./supplier-watch/own-stock-routes");
 const { registerPriceRuleRoutes } = require("./supplier-watch/price-rule-routes");
 const { SUPPLIER_WATCH_UIDS } = require("./supplier-watch/content-types");
@@ -119,6 +120,7 @@ module.exports = {
     strapi.documents.use(productOwnStockNameMiddleware(strapi));
     strapi.documents.use(supplierPriceRuleMiddleware(strapi));
     strapi.documents.use(priceRuleTargetMiddleware(strapi));
+    strapi.documents.use(supplierWatchSettingsMiddleware(strapi));
     strapi.documents.use(reviewDocumentMiddleware(strapi));
     registerProductRouteQuery(strapi);
 

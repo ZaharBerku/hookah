@@ -202,6 +202,38 @@ A price rule sets our own price on a supplier-linked product while its stock kee
 - To move an own stock product with a hand-set price to a rule: set a `fixed` rule with that price first,
   then unmark own stock; the next run keeps the price and syncs the stock again.
 
+### Minimum margin
+
+- Cost: the deciding supplier item's `costPrice` (Storm dealer price, promo included; Kalyanchik items have
+  none), else the product's `purchasePrice`. Every run that decides a product's price writes a known
+  `costPrice` to `purchasePrice` on all rows (`field: "purchasePrice"`, `reason: "supplier-cost"`); a
+  missing cost never clears it. Our own stock is never touched.
+- `minMarginPercent` in the supplier watch settings (above 0 and below 100; empty or 0 turns it off; set it
+  in the admin or with MCP `write_supplier-watch-settings({ data: { minMarginPercent: 20 } })`). Margin is
+  `(sold − cost) / sold`, sold being the price after the product `discount`, floored like the order report.
+  When the supplier or `markup` price is below the margin, the watch sets the lowest price that meets it,
+  rounded up to 10 UAH (5 UAH when the sold price it needs is under 100): `reason: "min-margin"` with
+  `targetPrice`, `cost`, `minMarginPercent` and `marginPercent`. Nothing is stored, so the price falls back
+  when the cost falls or the supplier price rises. A `fixed` price is never raised; it warns
+  `min-margin-fixed` with the floor price.
+- A cost at or above the deciding item's retail price is never used: no purchase price write, no floor from
+  it, and a `cost-implausible` warning. The same holds for a `purchasePrice` at or above that retail price.
+- Safety valve: purchase price writes never count. A floor raise does not count when
+  `minMarginChangedAt` (stamped on every change of the setting) or its rule's `valuesChangedAt` is after the
+  supplier's last `ok` full run and the item, its price and its cost (`costChangedAt`), has not changed
+  since, like a rule change. Limits: a raise decided by another supplier's item always counts; when the
+  last full run was not `ok`, every raise counts; and turning the floor off or lowering it drops prices
+  with `price-changed`/`price-rule`, which count. In those cases raise the supplier's `maxChangeShare` for
+  one run.
+- Enable order: deploy with `STORM_DEALER_EMAIL` and `STORM_DEALER_PASSWORD` set, let one full Storm run
+  store the dealer costs, check a few `costPrice` and `purchasePrice` values, then set `minMarginPercent`.
+- The report lists every raise in «Піднято до мінімальної маржі», counts purchase price updates (also in a
+  quiet report) and lists purchase prices that moved by more than 30%. A `fixed` price under the floor
+  warns on every run until it is changed. In the MCP run result purchase price changes come after the
+  other changes, and costs and margins are left out for a token that may not read purchase prices.
+  `lastRunSummary` has `minMarginPriceChanges` and `purchasePriceChanges`. MCP `supplier_watch_price_rules`
+  with `product` shows the floor to a token that may read purchase prices.
+
 ### Runs, modes and safety
 
 - Scheduled runs happen only at night: a supplier is due when the current hour in Kyiv (`Europe/Kyiv`, so

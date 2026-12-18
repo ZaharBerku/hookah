@@ -5,7 +5,7 @@ const { PRODUCT_UID, SUPPLIER_LINK_UID, SUPPLIER_OWN_STOCK_UID } = require("./co
 const { loadPriceRules } = require("./price-rule-store");
 
 const ID_CHUNK = 500;
-const PRODUCT_FIELDS = ["id", "documentId", "locale", "publishedAt", "price", "numberOf", "restockHeldUntil"];
+const PRODUCT_FIELDS = ["id", "documentId", "locale", "publishedAt", "price", "discount", "purchasePrice", "numberOf", "restockHeldUntil"];
 const ITEM_FIELDS = [
   "id",
   "documentId",
@@ -13,6 +13,8 @@ const ITEM_FIELDS = [
   "url",
   "name",
   "price",
+  "costPrice",
+  "costChangedAt",
   "inStock",
   "options",
   "state",
@@ -56,6 +58,8 @@ const itemFields = (row) => ({
   url: row.url ?? null,
   name: row.name ?? null,
   price: Number(row.price) > 0 ? Number(row.price) : null,
+  costPrice: Number(row.costPrice) > 0 ? Number(row.costPrice) : null,
+  costChangedAt: row.costChangedAt ?? null,
   inStock: typeof row.inStock === "boolean" ? row.inStock : null,
   options: Array.isArray(row.options) ? row.options : [],
   state: row.state ?? null,

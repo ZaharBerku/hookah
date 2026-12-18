@@ -328,7 +328,7 @@ describe("the run report with price rules", () => {
   test("a blocked run says how many rule-only changes it left out", () => {
     const blocked = { code: "max-change-share", changedProducts: 4, linkedProducts: 10, maxChangeShare: 0.3, allowedChanges: 3, minChangeFloor: 0, valveExemptProducts: 6 };
     const text = formatRunReport({ ...result({ blocked }), mode: "apply", status: "blocked", reason: { code: "max-change-share" } }).join("\n");
-    assert.match(text, /змінилось би 4 з 10 прив'язаних товарів, ліміт 3 \(30%, але не менше 0\); ще 6 змінюються лише через нові правила ціни, їх не враховано/);
+    assert.match(text, /змінилось би 4 з 10 прив'язаних товарів, ліміт 3 \(30%, але не менше 0\); ще 6 змінюються лише через нові правила ціни чи мінімальну маржу, їх не враховано/);
   });
 });
 

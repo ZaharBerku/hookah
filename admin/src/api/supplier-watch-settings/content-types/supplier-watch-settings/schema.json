@@ -5,7 +5,7 @@
     "singularName": "supplier-watch-settings",
     "pluralName": "supplier-watch-settings-list",
     "displayName": "Supplier watch settings",
-    "description": "Report chat and catalog exclusions shared by every supplier"
+    "description": "Report chat, catalog exclusions and the minimum margin shared by every supplier"
   },
   "options": {
     "draftAndPublish": false
@@ -25,6 +25,12 @@
         "list": {
           "searchable": false,
           "sortable": false
+        }
+      },
+      "minMarginChangedAt": {
+        "edit": {
+          "visible": true,
+          "editable": false
         }
       }
     }
@@ -47,6 +53,14 @@
     },
     "inStockOnlyBrands": {
       "type": "json"
+    },
+    "minMarginPercent": {
+      "type": "decimal",
+      "min": 0,
+      "max": 99.99
+    },
+    "minMarginChangedAt": {
+      "type": "datetime"
     },
     "telegramUpdateOffset": {
       "type": "biginteger",

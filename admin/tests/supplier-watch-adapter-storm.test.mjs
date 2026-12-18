@@ -581,4 +581,101 @@ describe("stormhookah crawl on Strapi", { skip: SKIP_REASON }, () => {
     assert.equal(again.counts.productPages, 0);
     assert.deepEqual(requests, [LISTING_URL, `${LISTING_URL}?page=2`]);
   });
+
+  test("stores the dealer price as the item cost, keeps it when the login fails and updates it quietly", async () => {
+    const supplier = await strapi.documents(SUPPLIER_UID).create({
+      data: { name: "Storm Hookah dealer", baseUrl: `${SITE}/`, adapter: "stormhookah", enabled: true },
+    });
+    await strapi.documents(SUPPLIER_WATCH_UID).create({
+      data: { supplier: supplier.documentId, title: "Кальяни", listingUrl: LISTING_URL },
+    });
+    const first = fixture("listing-first-page.html");
+    const second = fixture("listing-last-page.html");
+    const cards = [
+      ...adapter.parseListing(first, LISTING_URL).items,
+      ...adapter.parseListing(second, `${LISTING_URL}?page=2`).items,
+    ];
+    const pages = new Map([
+      [LISTING_URL, first],
+      [`${LISTING_URL}?page=2`, second],
+      ...cards.map((card) => [card.url, productPage(card)]),
+    ]);
+    const fetchText = async (url) => {
+      if (!pages.has(url)) throw new HttpError("HTTP 404", { url, status: 404 });
+      return { url, status: 200, text: pages.get(url) };
+    };
+    const dealerPages = new Map([
+      [`${LISTING_URL}?limit=1000`, fixture("dealer-listing-first-page.html")],
+      [`${LISTING_URL}?limit=1000&page=2`, fixture("dealer-listing-last-page.html")],
+    ]);
+    let loginAccepted = true;
+    const sessionRequests = [];
+    const sessionFetchText = async (url, options = {}) => {
+      sessionRequests.push(url);
+      if (options.form) {
+        const url = `${SITE}/index.php?route=account/${loginAccepted ? "account" : "login"}`;
+        return { url, status: 200, text: loginAccepted ? fixture("dealer-account.html") : "<p>login</p>" };
+      }
+      if (!dealerPages.has(url)) throw new HttpError("HTTP 404", { url, status: 404 });
+      return { url, status: 200, text: dealerPages.get(url) };
+    };
+    const env = { STORM_DEALER_EMAIL: "dealer@example.com", STORM_DEALER_PASSWORD: "secret-pass" };
+    const costs = async () => {
+      const rows = await strapi.db.query(SUPPLIER_ITEM_UID).findMany({ where: { supplier: { documentId: supplier.documentId } } });
+      return Object.fromEntries(rows.filter((row) => row.costPrice !== null).map((row) => [row.externalId, Number(row.costPrice)]));
+    };
+    const crawl = () => crawlSupplier({ strapi, supplier: supplier.documentId, fetchText, sessionFetchText, env, now });
+
+    clock += 24 * 60 * 60 * 1000;
+    const created = await crawl();
+    assert.equal(created.watches[0].status, "ok");
+    assert.deepEqual(created.warnings, []);
+    assert.deepEqual(await costs(), { 1296: 910, 1299: 378, 1641: 4830 });
+
+    loginAccepted = false;
+    clock += 24 * 60 * 60 * 1000;
+    const refused = await crawl();
+    assert.deepEqual(refused.warnings.map((warning) => warning.code), ["dealer-login-failed"]);
+    assert.doesNotMatch(JSON.stringify(refused), /dealer@example\.com|secret-pass/);
+    assert.deepEqual(await costs(), { 1296: 910, 1299: 378, 1641: 4830 });
+
+    loginAccepted = true;
+    dealerPages.set(
+      `${LISTING_URL}?limit=1000`,
+      replaceOnce(fixture("dealer-listing-first-page.html"), '<span class="us-module-price-new">₴378</span>', "")
+        .replace('<span class="us-module-price-old">₴420</span>', '<span class="us-module-price-actual">₴420</span>')
+    );
+    sessionRequests.length = 0;
+    clock += 24 * 60 * 60 * 1000;
+    const promoOver = await crawl();
+    const run = promoOver.watches[0];
+    assert.equal(run.status, "ok");
+    assert.deepEqual(promoOver.warnings, []);
+    assert.deepEqual(await costs(), { 1296: 910, 1299: 420, 1641: 4830 });
+    assert.deepEqual(run.changedItems, [], "a cost change alone is not reported as an item change");
+    assert.deepEqual(sessionRequests, [`${SITE}/index.php?route=account/login`, `${LISTING_URL}?limit=1000`, `${LISTING_URL}?limit=1000&page=2`]);
+  });
+
+  test("without dealer credentials the crawl warns once and makes no dealer request", async () => {
+    const supplier = await strapi.documents(SUPPLIER_UID).create({
+      data: { name: "Storm Hookah guest", baseUrl: `${SITE}/`, adapter: "stormhookah", enabled: true },
+    });
+    await strapi.documents(SUPPLIER_WATCH_UID).create({
+      data: { supplier: supplier.documentId, title: "Кальяни", listingUrl: `${LISTING_URL}?page=2` },
+    });
+    const second = fixture("listing-last-page.html");
+    const cards = adapter.parseListing(second, `${LISTING_URL}?page=2`).items;
+    const pages = new Map([[`${LISTING_URL}?page=2`, second], ...cards.map((card) => [card.url, productPage(card)])]);
+    const fetchText = async (url) => {
+      if (!pages.has(url)) throw new HttpError("HTTP 404", { url, status: 404 });
+      return { url, status: 200, text: pages.get(url) };
+    };
+    const sessionFetchText = async () => assert.fail("no dealer request without credentials");
+    clock += 24 * 60 * 60 * 1000;
+    const result = await crawlSupplier({ strapi, supplier: supplier.documentId, fetchText, sessionFetchText, env: {}, now });
+    assert.equal(result.watches[0].status, "ok");
+    assert.deepEqual(result.warnings.map((warning) => warning.code), ["dealer-credentials-missing"]);
+    const rows = await strapi.db.query(SUPPLIER_ITEM_UID).findMany({ where: { supplier: { documentId: supplier.documentId } } });
+    assert.ok(rows.length > 0 && rows.every((row) => row.costPrice === null));
+  });
 });

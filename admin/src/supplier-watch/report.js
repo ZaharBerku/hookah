@@ -237,6 +237,15 @@ const WARNING_TEXT = {
   "stock-rows-differ": () => "версії товару (мови, чернетка й опублікований) мають різну наявність, наявність не змінено",
 };
 
+const CRAWL_WARNING_TEXT = {
+  "dealer-credentials-missing": () =>
+    "ціни закупки не прочитано: не задано STORM_DEALER_EMAIL або STORM_DEALER_PASSWORD, закупка лишається попередня",
+  "dealer-login-failed": (warning) =>
+    `не вдалося увійти в дилерський кабінет постачальника (${warning.message}), закупка лишається попередня`,
+  "dealer-listing-failed": (warning) => `ціни закупки прочитано не з усіх лістингів (${warning.message}), для решти закупка лишається попередня`,
+  "dealer-costs-failed": (warning) => `ціни закупки не прочитано через помилку (${warning.message}), закупка лишається попередня`,
+};
+
 const warningLines = (result) => {
   const lines = [];
   for (const warning of result.apply?.warnings ?? []) {
@@ -257,6 +266,9 @@ const warningLines = (result) => {
   const unseen = excluded.filter((item) => item.reason === "not-seen-this-run");
   for (const item of unseen.filter((entry) => okWatches.has(entry.watchDocumentId))) {
     lines.push(`• ${item.name || item.externalId}: цього разу немає в лістингу постачальника, ціну й наявність не змінено${item.url ? ` — ${item.url}` : ""}`);
+  }
+  for (const warning of result.crawl?.warnings ?? []) {
+    lines.push(`• ${CRAWL_WARNING_TEXT[warning.code]?.(warning) ?? warning.message ?? warning.code}`);
   }
   for (const listing of result.crawl?.bannedListings ?? []) {
     if (listing.status !== "failed") continue;

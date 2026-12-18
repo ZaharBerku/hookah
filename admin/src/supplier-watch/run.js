@@ -55,13 +55,14 @@ const skippedRun = ({ supplier, documentId, mode, requestedMode, startedAt, now,
   refresh: null,
 });
 
-const crawlPart = ({ startedAt, status, reason, partialRun, missesCounted, bannedListings, watches }) => ({
+const crawlPart = ({ startedAt, status, reason, partialRun, missesCounted, bannedListings, warnings = [], watches }) => ({
   startedAt,
   status,
   reason,
   partialRun,
   missesCounted,
   bannedListings,
+  warnings,
   watches,
 });
 

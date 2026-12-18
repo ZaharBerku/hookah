@@ -308,6 +308,16 @@ describe("supplier watch report", () => {
     );
   });
 
+  test("a dealer price problem of the crawl is one warning line, so the report is not quiet", () => {
+    const warned = (warnings) => formatRunReport(result({ crawl: { ...result().crawl, warnings } })).join("\n");
+    const missing = warned([{ code: "dealer-credentials-missing", message: "not set" }]);
+    assert.match(missing, /Попередження \(1\):\n• ціни закупки не прочитано: не задано STORM_DEALER_EMAIL або STORM_DEALER_PASSWORD, закупка лишається попередня/);
+    assert.match(warned([{ code: "dealer-login-failed", message: "the dealer account did not accept the login" }]), /не вдалося увійти в дилерський кабінет постачальника \(the dealer account did not accept the login\)/);
+    assert.match(warned([{ code: "dealer-listing-failed", message: "x: HTTP 404" }]), /прочитано не з усіх лістингів \(x: HTTP 404\)/);
+    assert.match(warned([{ code: "something-new", message: "plain message" }]), /• plain message/);
+    assert.deepEqual(formatRunReport(result({ crawl: { ...result().crawl, warnings: [] } })), formatRunReport(result()));
+  });
+
   test("own stock products are only counted, in one line", () => {
     const own = (fields = {}) => result({ ...fields, apply: { ...result().apply, ownStockProducts: 3, ...fields.apply } });
     assert.deepEqual(formatRunReport(own()), [

@@ -86,6 +86,7 @@ const toRecord = (row) => ({
   brand: row.brand ?? null,
   model: row.model ?? null,
   price: positivePrice(row.price),
+  costPrice: positivePrice(row.costPrice),
   inStock: typeof row.inStock === "boolean" ? row.inStock : null,
   options: normalizeOptions(row.options),
   state: row.state ?? "new",
@@ -175,7 +176,7 @@ const readProductWatch = async (ctx, run) => {
   }
   try {
     const page = await loadProductPage(ctx, url, []);
-    const card = { externalId: page.externalId, url, name: page.name, price: page.price, inStock: page.inStock, page };
+    const card = { externalId: page.externalId, url, name: page.name, price: page.price, costPrice: page.costPrice, inStock: page.inStock, page };
     return { cards: [card], brands: [], pages: 0 };
   } catch (error) {
     const known = ctx.byUrl.has(url);
@@ -189,7 +190,19 @@ const index = (ctx, item) => {
   if (item.url) ctx.byUrl.set(item.url, item);
 };
 
-const createCrawlContext = async ({ strapi, supplier, runAt, fetchText, adapter, minListingShare, maxListingPages, allWatches, enabled }) => {
+const createCrawlContext = async ({
+  strapi,
+  supplier,
+  runAt,
+  fetchText,
+  sessionFetchText,
+  env,
+  adapter,
+  minListingShare,
+  maxListingPages,
+  allWatches,
+  enabled,
+}) => {
   const rows = await strapi.db.query(SUPPLIER_ITEM_UID).findMany({
     where: { supplier: { id: supplier.id } },
     populate: { watch: { select: ["id", "documentId"] } },
@@ -202,6 +215,8 @@ const createCrawlContext = async ({ strapi, supplier, runAt, fetchText, adapter,
     supplier,
     adapter,
     fetchText,
+    sessionFetchText,
+    env,
     runAt,
     minListingShare,
     maxListingPages,
@@ -224,6 +239,8 @@ const createCrawlContext = async ({ strapi, supplier, runAt, fetchText, adapter,
     pageRead: new Set(),
     listedGone: new Set(),
     written: new Set(),
+    costs: null,
+    warnings: [],
   };
   for (const item of items) index(ctx, item);
   return ctx;
@@ -243,6 +260,7 @@ const summarize = (ctx, item, previousState = item.state) => ({
   brand: item.brand,
   model: item.model,
   price: item.price,
+  costPrice: item.costPrice,
   inStock: item.inStock,
   options: item.options,
   state: item.state,
@@ -530,8 +548,35 @@ const reasonsKey = (reasons) =>
   (Array.isArray(reasons) ? reasons : []).map((reason) => `${reason?.code}:${reason?.value ?? ""}`).join("|");
 const sameReasons = (a, b) => reasonsKey(a) === reasonsKey(b);
 
+// Costs come from the card or page itself, else from the adapter's dealer session. A missing cost keeps the
+// last known one, so a failed dealer login never clears costs.
+const loadCosts = async (ctx, runs) => {
+  if (typeof ctx.adapter.loadCosts !== "function") return;
+  const listingUrls = runs.filter((run) => run.status === "ok").map((run) => run.watch.listingUrl);
+  if (listingUrls.length === 0) return;
+  try {
+    const { costs, warning } = await ctx.adapter.loadCosts({ fetchText: ctx.sessionFetchText, listingUrls, env: ctx.env });
+    ctx.costs = costs ?? null;
+    if (warning) ctx.warnings.push({ code: warning.code, message: scrubCredentials(warning.message) });
+  } catch (error) {
+    ctx.warnings.push({ code: "dealer-costs-failed", message: scrubCredentials(error?.message ?? error) });
+  }
+};
+
+const observedCost = (ctx, obs) => {
+  const own = positivePrice(obs.page?.costPrice) ?? positivePrice(obs.card.costPrice);
+  if (own !== null || !ctx.costs) return own;
+  const ids = [obs.externalId, obs.page?.externalId, obs.card.externalId].filter((id) => id !== null && id !== undefined);
+  for (const id of ids) {
+    const cost = positivePrice(ctx.costs.get(String(id)));
+    if (cost !== null) return cost;
+  }
+  return null;
+};
+
 const createItem = async (ctx, run, owner, obs) => {
-  const fields = fieldsFromPage(obs.page, obs.card.url);
+  const cost = observedCost(ctx, obs);
+  const fields = { ...fieldsFromPage(obs.page, obs.card.url), ...(cost === null ? {} : { costPrice: cost }) };
   const reasons = reasonsFor(ctx, fields, owner, obs);
   const state = reasons.length > 0 ? "ignored" : "new";
   const lastChange = {
@@ -595,6 +640,9 @@ const updateItem = async (ctx, run, owner, obs) => {
     data[field] = next[field];
   }
 
+  const cost = observedCost(ctx, obs);
+  if (cost !== null && !sameValue("price", item.costPrice, cost)) data.costPrice = cost;
+
   const candidate = { ...item, ...data };
   const previousState = item.state;
   const fromState = previousState === "gone" ? restoredState(item) : previousState;
@@ -630,7 +678,7 @@ const updateItem = async (ctx, run, owner, obs) => {
     });
     if (data.url && data.url !== item.url && ctx.byUrl.get(item.url) === item) ctx.byUrl.delete(item.url);
     for (const field of DATA_FIELDS) if (Object.hasOwn(data, field)) item[field] = data[field];
-    for (const field of ["lastChange", "lastPageError", "reportedNewAt", "stateBeforeGone", "ignoredBy"]) {
+    for (const field of ["costPrice", "lastChange", "lastPageError", "reportedNewAt", "stateBeforeGone", "ignoredBy"]) {
       if (Object.hasOwn(data, field)) item[field] = data[field];
     }
     if (data.watch) Object.assign(item, { watchId: owner.id, watchDocumentId: owner.documentId });
@@ -807,6 +855,7 @@ const skippedResult = (supplier, startedAt, now, code) => ({
   partialRun: false,
   missesCounted: false,
   bannedListings: [],
+  warnings: [],
   watches: [],
 });
 
@@ -823,11 +872,18 @@ const runCrawl = async (options) => {
       ...(Number.isInteger(supplier.requestDelayMs) ? { delayMs: supplier.requestDelayMs } : {}),
       ...(Number.isInteger(adapter.requestTimeoutMs) ? { timeoutMs: adapter.requestTimeoutMs } : {}),
     };
-    ctx = await createCrawlContext({ ...options, fetchText: options.fetchText ?? createHttpClient(http).fetchText, adapter });
+    ctx = await createCrawlContext({
+      ...options,
+      fetchText: options.fetchText ?? createHttpClient(http).fetchText,
+      sessionFetchText: options.sessionFetchText ?? createHttpClient({ ...http, cookies: true }).fetchText,
+      env: options.env ?? process.env,
+      adapter,
+    });
     for (const run of runs) ctx.runsByWatchId.set(run.watch.id, run);
     for (const run of runs) await walkWatch(ctx, run);
     if (!productPages) await walkBannedListings(ctx, runs);
     for (const run of runs) if (run.status === "ok") await observeWatch(ctx, run);
+    await loadCosts(ctx, runs);
     await writeObservations(ctx);
     await markSeen(ctx);
     // Each product-page watch owns its one item, so a failed watch holds back only its own misses.
@@ -846,6 +902,7 @@ const runCrawl = async (options) => {
     partialRun,
     missesCounted: !reason && (productPages || (!partialRun && runs.every((run) => run.status === "ok"))),
     bannedListings: ctx?.bannedListings ?? [],
+    warnings: ctx?.warnings ?? [],
     watches: runs.map(publicRun),
   };
 };
@@ -963,6 +1020,8 @@ const crawlSupplier = async ({
   supplier: supplierRef,
   watchDocumentIds = null,
   fetchText = null,
+  sessionFetchText = null,
+  env = null,
   adapter = null,
   now = () => new Date(),
   minListingShare = MIN_LISTING_SHARE,
@@ -993,6 +1052,8 @@ const crawlSupplier = async ({
       enabled,
       partialRun: watches.length < enabled.length,
       fetchText,
+      sessionFetchText,
+      env,
       adapter,
       minListingShare,
       maxListingPages,

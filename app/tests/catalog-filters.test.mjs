@@ -139,6 +139,9 @@ test("a key nested under an existing value replaces it instead of failing", () =
   );
 });
 
+// Stock bookkeeping the CMS keeps on the product but never lists by.
+const INTERNAL_FIELDS = new Set(["stockBase", "restockHeldUntil"]);
+
 test("catalog filters accept public product fields and exclude editorial fields", (t) => {
   if (!existsSync(productSchema)) {
     t.skip("the admin schema is not part of this checkout");
@@ -146,7 +149,7 @@ test("catalog filters accept public product fields and exclude editorial fields"
   }
   const { attributes } = JSON.parse(readFileSync(productSchema, "utf8"));
   for (const [field, attribute] of Object.entries(attributes)) {
-    const isPublicFilter = !attribute.private && field !== "stockBase";
+    const isPublicFilter = !attribute.private && !INTERNAL_FIELDS.has(field);
     assert.equal(FILTER_FIELDS.has(field), isPublicFilter, field);
     if (!isPublicFilter) {
       assert.deepEqual(parseFilterParams([[field, "1"]]), {}, field);

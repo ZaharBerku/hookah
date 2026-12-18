@@ -94,7 +94,8 @@ admin or through MCP (`list_supplier`, `update_supplier-item`, `list_supplier-li
   `lastPageAt` the last run that read its product page.
 - `supplier-watch-settings` (single type): `telegramChatId`, `telegramThreadId`, `bannedBrands`,
   `bannedCategoryUrls`, `inStockOnlyBrands`. `telegramThreadId` (optional) sends the report to that forum topic
-  of the chat instead of General. `telegramUpdateOffset` is private and hidden in the Content Manager: the
+  of the chat instead of General. `reviewsThreadId` (optional) is the forum topic new buyer reviews are posted
+  to by the same bot; `/reviews` sets it, and without it reviews go to General. `telegramUpdateOffset` is private and hidden in the Content Manager: the
   command poller keeps its Bot API update offset there.
 - `supplier-link`: one link of our product to one supplier item: `product` (the product's `documentId`, so
   one link covers both locales, draft and published), `supplierItem` and `supplierOption` (that supplier's
@@ -362,6 +363,11 @@ registered with `setMyCommands` for that chat on the first poll.
 - `/status` sends one message per supplier: enabled, mode, the last run (Kyiv time), its status and
   counts (with the products of our own stock it left alone), and the next scheduled night run.
 - `/help` lists the commands.
+- `/reviews`, sent by an administrator inside a forum topic, makes that topic receive new buyer reviews
+  (`reviewsThreadId`). Sent outside a topic (General, or a plain reply thread), it clears the binding and
+  reviews go to General. When the bound topic is deleted, review messages fail to send (logged, the review
+  itself is kept) until `/reviews` is sent again in an open topic. A closed topic fails the same way unless
+  the bot is an administrator with the right to manage topics, which lets it post in closed topics.
 - `/ignore <URL>` ignores a supplier item as a person's decision (`state: ignored`, `ignoredBy: person`),
   so it never comes back as a new item to draft. Before the lookup, trailing punctuation, the fragment and
   the whole query string are dropped, and so is a leading `/uk/` or `/ru/`; the rest is normalised by the
@@ -389,6 +395,18 @@ command twice (a command lost in a crash has to be sent again). The backend must
 the bot's updates: a webhook on the same bot makes `getUpdates` fail with 409 (logged once), and a second
 process polling the same bot silently takes some of the commands. Members who are not administrators get
 one refusal per 5 minutes, then are ignored; the command menu is shown to administrators only. Set `SUPPLIER_WATCH_COMMAND_POLL_MS=0` to turn the commands off.
+
+The same poller hides and restores buyer reviews. Each review message ends with how to do it: an
+administrator replies to that message with 🙈 to hide the review or 👁 to show it again (the emoji starts the
+text; anything after it is ignored). A reply counts only in the chat the review was posted to; a 🙈 that
+replies to nothing, or to another message, is not a review command. The change takes effect on the next
+poll (up to one poll interval), and a reply older than 10 minutes is ignored like any other command. The
+bot puts 👍 on the reply, appends who hid or restored the review and when to the review message, and
+recalculates the product rating (a failed recalculation is tried once more). At every start the backend
+compares the stored rating of each product with its visible reviews and recalculates and refreshes on the
+storefront the products where they differ. Members who are not administrators get a refusal, at most one
+per 5 minutes per member counted together with the command refusals, and the review stays as it is. Text
+and rating of a review cannot be changed, only whether it is hidden.
 
 ### Environment
 
@@ -514,6 +532,17 @@ Cloudflare blocks part of the requests, so its categories are not walked.
 To add it in the admin: create a `supplier` with name `Kalyanchik retail`, `baseUrl`
 `https://kalyanchik.ua/`, `adapter: kalyanchik-retail`, `enabled: true` and `mode: report`; then one
 `supplier-watch` per product with the product's `/uk/` URL. Then follow "First run" above.
+
+## Reviews
+
+Buyers review products on the storefront; Strapi stores the reviews and keeps the product rating. Code lives in `src/reviews/`.
+
+- `review` (Content Manager «Review»): one review per product (`productOdId`) and phone, with the rating 1–5, an optional text, the buyer's first and last name and phone, and the order that gave the right to review. In the admin panel a review can only be hidden or shown again (`hidden`; `hiddenBy` and `hiddenAt` are filled in on hiding and cleared on showing) or deleted; it cannot be created there, and its text, rating and the other fields cannot be changed. Hiding, showing or deleting recalculates the product rating and refreshes the product on the storefront.
+- `POST /api/storefront/reviews`: called only by the storefront's `/api/reviews` route, with `Authorization: Bearer <STOREFRONT_REVALIDATE_SECRET>`. The body is `{ odId, rating, text?, firstName, lastName, phone }`. Answers: 201 `{ review }` (the public fields, never the phone), 400 `INVALID` with the bad `fields`, 401 `UNAUTHORIZED`, 403 `NO_ORDER` (no order for this phone with this product that is `Виконано`, or created before statuses were tracked and not `Скасовано`), 404 `PRODUCT_NOT_FOUND` (unknown or unpublished product), 409 `DUPLICATE` (this phone already reviewed this product, hidden or not), 429 `TOO_MANY` (5 attempts per phone a day; a created review does not count) and 503 `NOT_CONFIGURED` without the secret. A new review is posted to the reviews topic of the supplier watch group after the answer (see «Commands in the Telegram group»).
+- GraphQL `productReviews(odId, start = 0, limit = 5)` returns `{ total, average, reviews }` with the visible reviews of a published product, newest first, at most 20 per page; it needs the same permission as reading products.
+- Product fields `ratingAverage` and `ratingCount` (the average of the visible reviews rounded to 0.1, and their number) are written only by the rating recalculation: edits from the admin panel, the API or MCP drop them. At every start the backend checks them against the visible reviews and repairs the products where they differ.
+
+Hiding and showing a review from Telegram are described in «Commands in the Telegram group». Never grant the MCP token permissions on Review: the review tools it would get return the buyer's phone.
 
 ## Order notifications in Telegram
 

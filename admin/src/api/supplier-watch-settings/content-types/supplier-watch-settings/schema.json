@@ -42,6 +42,9 @@
     "telegramThreadId": {
       "type": "integer"
     },
+    "reviewsThreadId": {
+      "type": "integer"
+    },
     "bannedBrands": {
       "type": "json"
     },

@@ -1,0 +1,650 @@
+import assert from "node:assert/strict";
+import { createRequire } from "node:module";
+import { after, before, beforeEach, test } from "node:test";
+import { PRODUCT_UID, createOrderFixtures } from "./order-fixtures.mjs";
+import { startStrapi } from "./support/strapi.mjs";
+
+const require = createRequire(import.meta.url);
+const { REVIEW_UID } = require("../src/reviews/content-types.js");
+const { recalculateProductRating } = require("../src/reviews/rating.js");
+const { parseReviewCommand, sendReviewMessage } = require("../src/reviews/telegram.js");
+const { MAX_COMMAND_AGE_MS, createCommandPoller } = require("../src/supplier-watch/commands.js");
+const { SUPPLIER_WATCH_SETTINGS_UID } = require("../src/supplier-watch/content-types.js");
+const { createTelegramClient } = require("../src/supplier-watch/telegram.js");
+const { readCatalogState } = require("../src/storefront/catalog-state.js");
+const { storefrontNotifierIdle } = require("../src/storefront/refresh.js");
+
+const TOKEN = "777000:review-bot-token";
+const CHAT = -1001000000003;
+const TOPIC = 31;
+const SHOP = "https://shop.example.test";
+const NOW = new Date("2026-12-18T13:30:00Z");
+const NOW_IN_KYIV = "18.12.2026 15:30";
+const PHONE = "380960001385";
+const ADMIN = { id: 501, is_bot: false, first_name: "Олег" };
+const MEMBER = { id: 502, is_bot: false, first_name: "Ірина" };
+const FOOTER = "Приховати: 🙈 у відповідь на це повідомлення. Повернути: 👁";
+const NOT_ADMIN = "Приховувати відгуки можуть лише адміністратори групи.";
+const FAILED = "Відгук не змінено: помилка на сервері, деталі в логах.";
+const POLLER_METHODS = new Set(["getMe", "setMyCommands", "getUpdates"]);
+
+let app;
+let strapi;
+let f;
+let bot;
+let poller;
+let settingsId;
+let brand;
+let serial = 0;
+let nextId = 5000;
+let lastMessageId = 700000;
+
+const newId = () => (nextId += 1);
+
+const createBot = (statuses = { [ADMIN.id]: "administrator", [MEMBER.id]: "member" }) => {
+  const calls = [];
+  const batches = [];
+  const failures = new Map();
+  const ok = (result) => ({ ok: true, status: 200, json: async () => ({ ok: true, result }) });
+  const fetchImpl = async (url, init) => {
+    const method = url.split("/").at(-1);
+    const call = { method, body: JSON.parse(init.body) };
+    calls.push(call);
+    if (failures.has(method)) {
+      return { ok: false, status: 500, json: async () => ({ ok: false, description: failures.get(method) }) };
+    }
+    if (method === "getMe") return ok({ id: 99, is_bot: true, username: "HookahWatchBot" });
+    if (method === "getUpdates") return ok(batches.shift() ?? []);
+    if (method === "getChatMember") return ok({ status: statuses[call.body.user_id] ?? "left" });
+    if (method === "sendMessage") {
+      call.result = { message_id: (lastMessageId += 1) };
+      return ok(call.result);
+    }
+    return ok(true);
+  };
+  return {
+    calls,
+    fetchImpl,
+    client: createTelegramClient({ token: TOKEN, fetchImpl }),
+    queue: (...updates) => batches.push(updates),
+    fail: (method, description) => failures.set(method, description),
+    of: (method) => calls.filter((call) => call.method === method),
+    own: () => calls.filter((call) => !POLLER_METHODS.has(call.method)),
+  };
+};
+
+const captureLogs = () => {
+  const logged = [];
+  const originals = {};
+  for (const level of ["info", "warn", "error"]) {
+    originals[level] = strapi.log[level];
+    strapi.log[level] = (...args) => logged.push([level, args.map(String).join(" ")]);
+  }
+  return {
+    logged,
+    about: (review) => logged.filter(([, text]) => text.includes(`Review ${review.id} `)),
+    restore: () => Object.assign(strapi.log, originals),
+  };
+};
+
+const setSettings = (data) => strapi.db.query(SUPPLIER_WATCH_SETTINGS_UID).update({ where: { id: settingsId }, data });
+
+before(async () => {
+  app = await startStrapi({ name: "review_telegram" });
+  strapi = app.strapi;
+  f = createOrderFixtures(strapi);
+  const settings = await strapi.documents(SUPPLIER_WATCH_SETTINGS_UID).create({ data: { telegramChatId: String(CHAT) } });
+  settingsId = settings.id;
+});
+after(() => app?.stop());
+
+beforeEach(async () => {
+  strapi.config.set("supplier-watch.telegramBotToken", TOKEN);
+  strapi.config.set("storefront.revalidateUrl", `${SHOP}/api/revalidate`);
+  strapi.config.set("storefront.revalidateSecret", "");
+  await setSettings({ telegramChatId: String(CHAT), reviewsThreadId: TOPIC });
+  bot = createBot();
+  poller = createCommandPoller({ strapi, client: bot.client, token: TOKEN, now: () => NOW });
+});
+
+const routedProduct = async () => {
+  const { tobacco, image } = await f.sharedRecords();
+  brand ??= await strapi
+    .documents("api::brand.brand")
+    .create({ data: { name: "Ember", slug: "ember" }, status: "published" });
+  const name = `Кальян Ember ${++serial}`;
+  const created = await strapi.documents(PRODUCT_UID).create({
+    locale: "uk",
+    status: "published",
+    data: {
+      name,
+      slug: `review-telegram-${process.pid}-${serial}`,
+      price: 100,
+      discount: "0",
+      numberOf: 2,
+      likes: 0,
+      category: tobacco.documentId,
+      brand: brand.documentId,
+      previewImage: image.id,
+      product: [{ __component: "products.coal" }],
+    },
+  });
+  const [row] = await f.rowsOf(created.documentId);
+  return { documentId: created.documentId, odId: row.od_id, compositeId: row.composite_id, name };
+};
+
+const addReview = async (product, overrides = {}) => {
+  const phone = overrides.phone ?? PHONE;
+  const row = await strapi.db.query(REVIEW_UID).create({
+    data: {
+      productOdId: product.odId,
+      rating: 4,
+      text: "Смак тримає довго",
+      firstName: "Іван",
+      lastName: "Петренко",
+      phone,
+      dedupeKey: `${product.odId}:${phone}`,
+      hidden: false,
+      ...overrides,
+    },
+  });
+  await recalculateProductRating(strapi, product.odId);
+  return row;
+};
+
+const reviewRow = (review) => strapi.db.query(REVIEW_UID).findOne({ where: { id: review.id } });
+
+const ratingOf = async (product) => {
+  const rows = await f
+    .products()
+    .where("document_id", product.documentId)
+    .select("rating_count", "rating_average");
+  const ratings = new Set(rows.map((row) => `${row.rating_count}/${row.rating_average === null ? null : Number(row.rating_average)}`));
+  assert.equal(ratings.size, 1, `every row of product ${product.odId} has one rating`);
+  const [count, average] = [...ratings][0].split("/");
+  return { count: Number(count), average: average === "null" ? null : Number(average) };
+};
+
+const post = (review, product) => sendReviewMessage(strapi, review, product, { fetchImpl: bot.fetchImpl });
+
+const postedReview = async (product, overrides) => {
+  const review = await addReview(product, overrides);
+  await post(review, product);
+  const stored = await reviewRow(review);
+  bot.calls.length = 0;
+  return stored;
+};
+
+const answer = (stored, text, { from = ADMIN, chat = CHAT, date, replyTo = Number(stored.groupMessageId), senderChat } = {}) => ({
+  update_id: newId(),
+  message: {
+    message_id: newId(),
+    ...(from && { from }),
+    ...(senderChat && { sender_chat: senderChat }),
+    chat: { id: chat, type: "supergroup", is_forum: true },
+    message_thread_id: TOPIC,
+    is_topic_message: true,
+    date: Math.floor((date ?? new Date(NOW.getTime() - 60_000)).getTime() / 1000),
+    ...(replyTo != null && { reply_to_message: { message_id: replyTo } }),
+    text,
+  },
+});
+
+const send = async (...updates) => {
+  bot.queue(...updates);
+  await poller.poll();
+  await strapi.db.settleTransactionHooks();
+};
+
+const publicationOf = async (action) => {
+  await strapi.db.settleTransactionHooks();
+  await storefrontNotifierIdle(strapi);
+  const before = await readCatalogState(strapi);
+  await action();
+  await strapi.db.settleTransactionHooks();
+  await storefrontNotifierIdle(strapi);
+  return { before, after: await readCatalogState(strapi) };
+};
+
+const assertProductPublished = ({ before, after }, product) => {
+  assert.ok(after.revision > before.revision, "a publication was recorded");
+  assert.deepEqual(after.all, before.all, "no full refresh");
+  for (const key of [`c:${product.compositeId}`, `n:${product.odId}`]) {
+    assert.ok(after.scopes[key]?.[0] > before.revision, key);
+  }
+};
+
+const assertThumbsUp = (update) => {
+  assert.deepEqual(
+    bot.of("setMessageReaction").map((call) => call.body),
+    [{ chat_id: CHAT, message_id: update.message.message_id, reaction: [{ type: "emoji", emoji: "👍" }] }]
+  );
+};
+
+const assertEdited = (stored, line) => {
+  assert.deepEqual(
+    bot.of("editMessageText").map((call) => call.body),
+    [
+      {
+        chat_id: String(CHAT),
+        message_id: Number(stored.groupMessageId),
+        text: `${stored.messageText}\n\n${line}`,
+        link_preview_options: { is_disabled: true },
+      },
+    ]
+  );
+};
+
+test("a review command is 🙈 or 👁 at the start of the text", () => {
+  assert.equal(parseReviewCommand("🙈"), "hide");
+  assert.equal(parseReviewCommand("  🙈 спам"), "hide");
+  assert.equal(parseReviewCommand("👁"), "show");
+  assert.equal(parseReviewCommand("👁️"), "show");
+  assert.equal(parseReviewCommand("\n👁️ повернути"), "show");
+  assert.equal(parseReviewCommand("ховаємо 🙈"), null);
+  assert.equal(parseReviewCommand(""), null);
+  assert.equal(parseReviewCommand(undefined), null);
+});
+
+test("a new review is posted to the reviews topic by the supplier watch bot", async () => {
+  const product = await routedProduct();
+  const review = await addReview(product);
+  await post(review, product);
+
+  const sent = bot.of("sendMessage");
+  assert.equal(sent.length, 1);
+  assert.equal(bot.calls.length, 1);
+  const text = [
+    "⭐ Новий відгук: 4 з 5",
+    `Товар: ${product.name}`,
+    `${SHOP}/uk/tobacco/ember/${product.compositeId}`,
+    "Покупець: Іван Петренко",
+    "Телефон: +380 96 000 13 85",
+    "",
+    "Смак тримає довго",
+    "",
+    FOOTER,
+  ].join("\n");
+  assert.deepEqual(sent[0].body, {
+    chat_id: String(CHAT),
+    message_thread_id: TOPIC,
+    text,
+    link_preview_options: { is_disabled: true },
+  });
+  const stored = await reviewRow(review);
+  assert.equal(Number(stored.groupMessageId), sent[0].result.message_id);
+  assert.equal(stored.groupChatId, String(CHAT));
+  assert.equal(stored.messageText, text);
+});
+
+test("without a bound topic the review goes to the general topic", async () => {
+  await setSettings({ reviewsThreadId: null });
+  const coal = await f.catalog.coal();
+  const review = await addReview(coal);
+  await post(review, coal);
+
+  const [sent] = bot.of("sendMessage");
+  assert.equal(sent.body.chat_id, String(CHAT));
+  assert.equal(Object.hasOwn(sent.body, "message_thread_id"), false);
+  assert.equal(Number((await reviewRow(review)).groupMessageId), sent.result.message_id);
+});
+
+test("a review without text says so", async () => {
+  strapi.config.set("storefront.revalidateUrl", "");
+  const coal = await f.catalog.coal();
+  const review = await addReview(coal, { text: null, rating: 2, firstName: "Ольга", lastName: "Коваль" });
+  await post(review, coal);
+
+  assert.equal(
+    bot.of("sendMessage")[0].body.text,
+    [
+      "⭐ Новий відгук: 2 з 5",
+      `Товар: ${coal.name}`,
+      "Покупець: Ольга Коваль",
+      "Телефон: +380 96 000 13 85",
+      "",
+      "(без тексту)",
+      "",
+      FOOTER,
+    ].join("\n")
+  );
+});
+
+test("a product without a route is posted without the link line", async () => {
+  const coal = await f.catalog.coal();
+  const review = await addReview(coal);
+  await post(review, coal);
+
+  const lines = bot.of("sendMessage")[0].body.text.split("\n");
+  assert.deepEqual(lines.slice(0, 3), ["⭐ Новий відгук: 4 з 5", `Товар: ${coal.name}`, "Покупець: Іван Петренко"]);
+});
+
+test("without a bot token or a chat nothing is sent and the review stays", async () => {
+  for (const [label, prepare] of [
+    ["no token", () => strapi.config.set("supplier-watch.telegramBotToken", "")],
+    ["no chat", () => setSettings({ telegramChatId: null })],
+  ]) {
+    await prepare();
+    const coal = await f.catalog.coal();
+    const review = await addReview(coal);
+    const logs = captureLogs();
+    try {
+      await post(review, coal);
+    } finally {
+      logs.restore();
+    }
+
+    assert.deepEqual(bot.calls, [], label);
+    const stored = await reviewRow(review);
+    assert.ok(stored, label);
+    assert.equal(stored.groupMessageId, null, label);
+    assert.deepEqual(logs.about(review).map(([level]) => level), ["info"], label);
+    strapi.config.set("supplier-watch.telegramBotToken", TOKEN);
+    await setSettings({ telegramChatId: String(CHAT) });
+  }
+});
+
+test("a failed send keeps the review and the log never shows the token", async () => {
+  const coal = await f.catalog.coal();
+  const review = await addReview(coal);
+  bot.fail("sendMessage", `Bad Request: chat not found for bot${TOKEN}`);
+  const logs = captureLogs();
+  try {
+    await post(review, coal);
+  } finally {
+    logs.restore();
+  }
+  const stored = await reviewRow(review);
+  assert.ok(stored);
+  assert.equal(stored.groupMessageId, null);
+  assert.equal(stored.groupChatId, null);
+  assert.equal(stored.messageText, null);
+  assert.deepEqual(logs.about(review).map(([level]) => level), ["error"]);
+  assert.match(logs.about(review)[0][1], /was not posted to Telegram/);
+  assert.ok(logs.logged.every(([, text]) => !text.includes(TOKEN)));
+});
+
+test("a posted review whose link is not saved says so, and one failed save is retried", async () => {
+  const failReviewUpdates = (times) => {
+    const query = strapi.db.query;
+    let left = times;
+    strapi.db.query = function (uid) {
+      const repository = query.call(this, uid);
+      if (uid !== REVIEW_UID) return repository;
+      return {
+        ...repository,
+        update: async (params) => {
+          if (left === 0) return repository.update(params);
+          left -= 1;
+          throw new Error(`update "reviews" set "message_text" = 'Іван Петренко +380 96 000 13 85' near bot${TOKEN}`);
+        },
+      };
+    };
+    return () => (strapi.db.query = query);
+  };
+  const quiet = (text) => ![TOKEN, PHONE, "000 13 85", "Петренко", "Іван"].some((secret) => text.includes(secret));
+
+  const coal = await f.catalog.coal();
+  const lost = await addReview(coal);
+  let restore = failReviewUpdates(2);
+  const logs = captureLogs();
+  try {
+    await post(lost, coal);
+  } finally {
+    logs.restore();
+    restore();
+  }
+  const sent = bot.of("sendMessage");
+  assert.equal(sent.length, 1);
+  const unlinked = await reviewRow(lost);
+  assert.equal(unlinked.groupMessageId, null);
+  assert.equal(unlinked.messageText, null);
+  const lines = logs.about(lost);
+  assert.deepEqual(lines.map(([level]) => level), ["error"]);
+  assert.match(lines[0][1], new RegExp(`posted to Telegram as message ${sent[0].result.message_id}\\b`));
+  assert.match(lines[0][1], /admin panel/);
+  assert.doesNotMatch(lines[0][1], /was not posted/);
+  assert.ok(logs.logged.every(([, text]) => quiet(text)), JSON.stringify(logs.logged));
+
+  bot.calls.length = 0;
+  const linked = await addReview(coal, { phone: "380960001386" });
+  restore = failReviewUpdates(1);
+  const second = captureLogs();
+  try {
+    await post(linked, coal);
+  } finally {
+    second.restore();
+    restore();
+  }
+  const [retried] = bot.of("sendMessage");
+  assert.equal(bot.of("sendMessage").length, 1);
+  const stored = await reviewRow(linked);
+  assert.equal(Number(stored.groupMessageId), retried.result.message_id);
+  assert.equal(stored.groupChatId, String(CHAT));
+  assert.equal(stored.messageText, retried.body.text);
+  assert.deepEqual(second.logged, []);
+});
+
+test("an admin hides a review by replying 🙈 in the forum group", async () => {
+  const product = await routedProduct();
+  await addReview(product, { phone: "380960001386", rating: 5 });
+  const stored = await postedReview(product, { rating: 2 });
+  assert.deepEqual(await ratingOf(product), { count: 2, average: 3.5 });
+
+  const update = answer(stored, "🙈 спам");
+  await send(update);
+
+  const hidden = await reviewRow(stored);
+  assert.equal(hidden.hidden, true);
+  assert.equal(hidden.hiddenBy, "Олег");
+  assert.equal(new Date(hidden.hiddenAt).toISOString(), NOW.toISOString());
+  assert.deepEqual(await ratingOf(product), { count: 1, average: 5 });
+  assertThumbsUp(update);
+  assertEdited(stored, `🙈 Приховано: Олег, ${NOW_IN_KYIV}`);
+  assert.deepEqual(bot.of("sendMessage"), []);
+});
+
+test("an anonymous admin hides a review under the anonymous admin name", async () => {
+  const coal = await f.catalog.coal();
+  const stored = await postedReview(coal);
+
+  await send(answer(stored, "🙈", { from: { id: 1087968824, is_bot: true, first_name: "Group" }, senderChat: { id: CHAT, type: "supergroup" } }));
+
+  const hidden = await reviewRow(stored);
+  assert.equal(hidden.hidden, true);
+  assert.equal(hidden.hiddenBy, "анонімний адмін");
+  assert.deepEqual(bot.of("getChatMember"), []);
+});
+
+test("an admin restores a review by replying 👁", async () => {
+  const product = await routedProduct();
+  await addReview(product, { phone: "380960001386", rating: 5 });
+  const stored = await postedReview(product, { rating: 2 });
+
+  for (const eye of ["👁", "👁️ повертаємо"]) {
+    await send(answer(stored, "🙈"));
+    assert.deepEqual(await ratingOf(product), { count: 1, average: 5 });
+    bot.calls.length = 0;
+
+    const update = answer(stored, eye);
+    await send(update);
+    const shown = await reviewRow(stored);
+    assert.equal(shown.hidden, false, eye);
+    assert.equal(shown.hiddenBy, null);
+    assert.equal(shown.hiddenAt, null);
+    assert.deepEqual(await ratingOf(product), { count: 2, average: 3.5 });
+    assertThumbsUp(update);
+    assertEdited(stored, `👁 Повернуто: Олег, ${NOW_IN_KYIV}`);
+  }
+});
+
+test("a member who is not an admin cannot hide a review", async () => {
+  const coal = await f.catalog.coal();
+  const stored = await postedReview(coal);
+  const update = answer(stored, "🙈", { from: MEMBER });
+
+  await send(update, answer(stored, "🙈", { from: MEMBER }));
+
+  assert.deepEqual(
+    bot.of("sendMessage").map((call) => call.body),
+    [
+      {
+        chat_id: CHAT,
+        message_thread_id: TOPIC,
+        text: NOT_ADMIN,
+        reply_parameters: { message_id: update.message.message_id, allow_sending_without_reply: true },
+        link_preview_options: { is_disabled: true },
+      },
+    ],
+    "the refusal is sent once"
+  );
+  assert.deepEqual(bot.of("editMessageText"), []);
+  assert.deepEqual(bot.of("setMessageReaction"), []);
+  assert.equal((await reviewRow(stored)).hidden, false);
+  assert.deepEqual(await ratingOf(coal), { count: 1, average: 4 });
+});
+
+test("🙈 in reply to another message is ignored", async () => {
+  const coal = await f.catalog.coal();
+  const stored = await postedReview(coal);
+
+  await send(
+    answer(stored, "🙈", { replyTo: newId() }),
+    answer(stored, "🙈", { replyTo: null }),
+    answer(stored, "Дякую, передам постачальнику")
+  );
+
+  assert.deepEqual(bot.own(), []);
+  assert.equal((await reviewRow(stored)).hidden, false);
+});
+
+test("🙈 from another chat is ignored", async () => {
+  const coal = await f.catalog.coal();
+  const stored = await postedReview(coal);
+
+  await send(answer(stored, "🙈", { chat: -1001000000999 }));
+
+  assert.deepEqual(bot.own(), []);
+  assert.equal((await reviewRow(stored)).hidden, false);
+});
+
+test("🙈 to a message with the id of a review posted to another chat is ignored", async () => {
+  const coal = await f.catalog.coal();
+  await setSettings({ telegramChatId: "-1001000000999" });
+  const elsewhere = await postedReview(coal);
+  await setSettings({ telegramChatId: String(CHAT) });
+  assert.equal(elsewhere.groupChatId, "-1001000000999");
+  const unbound = await addReview(coal, {
+    phone: "380960001386",
+    groupMessageId: (lastMessageId += 1),
+    messageText: "⭐ Новий відгук: 4 з 5",
+  });
+
+  await send(answer(elsewhere, "🙈"), answer(unbound, "🙈"));
+
+  assert.deepEqual(bot.own(), []);
+  assert.equal((await reviewRow(elsewhere)).hidden, false);
+  assert.equal((await reviewRow(unbound)).hidden, false);
+});
+
+test("🙈 typed in the reviews topic without a reply is ignored", async () => {
+  const coal = await f.catalog.coal();
+  const stored = await postedReview(coal);
+  const typed = answer(stored, "🙈", { replyTo: null });
+  typed.message.reply_to_message = { message_id: TOPIC, forum_topic_created: {} };
+
+  await send(typed);
+
+  assert.equal(typed.message.message_thread_id, TOPIC);
+  assert.deepEqual(bot.own(), []);
+  assert.equal((await reviewRow(stored)).hidden, false);
+});
+
+test("a 🙈 older than ten minutes is ignored", async () => {
+  const coal = await f.catalog.coal();
+  const stored = await postedReview(coal);
+
+  await send(answer(stored, "🙈", { date: new Date(NOW.getTime() - MAX_COMMAND_AGE_MS - 1000) }));
+
+  assert.deepEqual(bot.own(), []);
+  assert.equal((await reviewRow(stored)).hidden, false);
+});
+
+test("a failed change answers with the failure text", async () => {
+  const coal = await f.catalog.coal();
+  const stored = await postedReview(coal);
+  const update = answer(stored, "🙈");
+  const query = strapi.db.query;
+  strapi.db.query = function (uid) {
+    const repository = query.call(this, uid);
+    if (uid !== REVIEW_UID) return repository;
+    return {
+      ...repository,
+      updateMany: async () => {
+        throw new Error("database is down");
+      },
+    };
+  };
+  const logs = captureLogs();
+  try {
+    await send(update);
+  } finally {
+    logs.restore();
+    strapi.db.query = query;
+  }
+
+  assert.deepEqual(
+    bot.of("sendMessage").map((call) => [call.body.text, call.body.reply_parameters.message_id]),
+    [[FAILED, update.message.message_id]]
+  );
+  assert.deepEqual(bot.of("setMessageReaction"), []);
+  assert.deepEqual(bot.of("editMessageText"), []);
+  assert.deepEqual(
+    logs.logged.filter(([level]) => level === "error").map(([, text]) => /database is down/.test(text)),
+    [true]
+  );
+  assert.equal((await reviewRow(stored)).hidden, false);
+});
+
+test("hiding and showing a review republishes the pages of its product", async () => {
+  const coal = await f.catalog.coal();
+  const stored = await postedReview(coal);
+
+  const hide = await publicationOf(() => send(answer(stored, "🙈")));
+  assert.equal((await reviewRow(stored)).hidden, true);
+  assertProductPublished(hide, coal);
+
+  const show = await publicationOf(() => send(answer(stored, "👁")));
+  assert.equal((await reviewRow(stored)).hidden, false);
+  assertProductPublished(show, coal);
+});
+
+test("repeating a command repairs a rating that was not recalculated", async () => {
+  const coal = await f.catalog.coal();
+  await addReview(coal, { phone: "380960001386", rating: 5 });
+  const stored = await postedReview(coal, { rating: 1 });
+  await send(answer(stored, "🙈"));
+  assert.deepEqual(await ratingOf(coal), { count: 1, average: 5 });
+
+  await f.products().where("od_id", coal.odId).update({ rating_count: 2, rating_average: 3 });
+  bot.calls.length = 0;
+  const update = answer(stored, "🙈");
+  const repeated = await publicationOf(() => send(update));
+
+  assert.deepEqual(await ratingOf(coal), { count: 1, average: 5 });
+  assertProductPublished(repeated, coal);
+  assertThumbsUp(update);
+  assert.deepEqual(bot.of("editMessageText"), [], "an unchanged review keeps its message");
+});
+
+test("a review of a product without rows does not refresh the whole storefront", async () => {
+  const gone = { odId: 999_999_000 + Math.floor(Math.random() * 900), compositeId: "gone" };
+  const groupMessageId = (lastMessageId += 1);
+  const stored = await addReview(gone, { groupMessageId, groupChatId: String(CHAT), messageText: "⭐ Новий відгук: 4 з 5" });
+
+  const hide = await publicationOf(() => send(answer({ ...stored, groupMessageId }, "🙈")));
+
+  assert.equal((await reviewRow(stored)).hidden, true);
+  assert.equal(hide.after.revision, hide.before.revision);
+  assert.deepEqual(hide.after.all, hide.before.all);
+});

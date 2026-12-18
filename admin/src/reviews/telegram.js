@@ -92,7 +92,7 @@ const sendReviewMessage = async (strapi, review, product, { fetchImpl = globalTh
     const sent = await client.sendMessage(chatId, text, { threadId });
     await strapi.db.query(REVIEW_UID).update({
       where: { id: review.id },
-      data: { groupMessageId: sent?.message_id ?? null, messageText: text },
+      data: { groupMessageId: sent?.message_id ?? null, groupChatId: chatId, messageText: text },
     });
   } catch (error) {
     strapi.log.error(`Review ${review.id} was not posted to Telegram: ${scrub(error?.message ?? error, token)}`);
@@ -106,12 +106,12 @@ const parseReviewCommand = (text) => {
   return null;
 };
 
-const findReviewByMessage = async (strapi, messageId) => {
-  if (!Number.isSafeInteger(messageId) || messageId <= 0) return null;
+const findReviewByMessage = async (strapi, chatId, messageId) => {
+  if (chatId == null || !Number.isSafeInteger(messageId) || messageId <= 0) return null;
   return (
     (await strapi.db.query(REVIEW_UID).findOne({
-      where: { groupMessageId: messageId },
-      select: ["id", "productOdId", "hidden", "groupMessageId", "messageText"],
+      where: { groupChatId: String(chatId), groupMessageId: messageId },
+      select: ["id", "productOdId", "hidden", "groupChatId", "groupMessageId", "messageText"],
     })) ?? null
   );
 };
@@ -136,11 +136,11 @@ const setReviewHidden = async (strapi, review, hidden, { by, at }) => {
   return count === 0 ? "same" : "changed";
 };
 
-const editReviewMessage = async (strapi, { client, chatId, review, line, token }) => {
+const editReviewMessage = async (strapi, { client, review, line, token }) => {
   if (!review.messageText) return;
   try {
     await client.call("editMessageText", {
-      chat_id: chatId,
+      chat_id: review.groupChatId,
       message_id: Number(review.groupMessageId),
       text: `${review.messageText}\n\n${line}`,
       link_preview_options: NO_PREVIEW,
@@ -151,10 +151,10 @@ const editReviewMessage = async (strapi, { client, chatId, review, line, token }
 };
 
 // Resolves false when the message is not a hide or show reply to a review message.
-const handleReviewCommand = async (strapi, message, { client, chatId, isAdmin, reply, refuse, now = () => new Date() }) => {
+const handleReviewCommand = async (strapi, message, { client, isAdmin, reply, refuse, now = () => new Date() }) => {
   const command = parseReviewCommand(message?.text);
   if (!command) return false;
-  const review = await findReviewByMessage(strapi, message.reply_to_message?.message_id);
+  const review = await findReviewByMessage(strapi, message.chat?.id, message.reply_to_message?.message_id);
   if (!review) return false;
   const token = botTokenOf(strapi);
   if (!(await isAdmin(message))) {
@@ -176,7 +176,7 @@ const handleReviewCommand = async (strapi, message, { client, chatId, isAdmin, r
   } catch (error) {
     strapi.log.warn(`Review command ${message.message_id} got no reaction in Telegram: ${scrub(error?.message ?? error, token)}`);
   }
-  if (outcome === "changed") await editReviewMessage(strapi, { client, chatId, review, line: visibilityLine(hidden, change), token });
+  if (outcome === "changed") await editReviewMessage(strapi, { client, review, line: visibilityLine(hidden, change), token });
   return true;
 };
 

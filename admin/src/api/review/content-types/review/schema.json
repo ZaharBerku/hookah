@@ -123,6 +123,10 @@
       "type": "biginteger",
       "private": true
     },
+    "groupChatId": {
+      "type": "string",
+      "private": true
+    },
     "messageText": {
       "type": "text",
       "private": true

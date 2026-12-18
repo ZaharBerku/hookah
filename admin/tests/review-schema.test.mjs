@@ -21,7 +21,7 @@ test("the review type has a stable UID and ships no REST routes", () => {
 
 test("the review type keeps the phone, the order and the bot message private", () => {
   const { attributes } = reviewSchema;
-  for (const name of ["phone", "dedupeKey", "order", "groupMessageId", "messageText"]) {
+  for (const name of ["phone", "dedupeKey", "order", "groupMessageId", "groupChatId", "messageText"]) {
     assert.equal(attributes[name].private, true, name);
   }
   assert.equal(reviewSchema.options.draftAndPublish, false);
@@ -51,6 +51,7 @@ test("a review holds one rated opinion about one product", () => {
   assert.equal(attributes.hiddenBy.type, "string");
   assert.equal(attributes.hiddenAt.type, "datetime");
   assert.equal(attributes.groupMessageId.type, "biginteger");
+  assert.equal(attributes.groupChatId.type, "string");
   assert.equal(attributes.messageText.type, "text");
   assert.deepEqual(attributes.order, {
     type: "relation",

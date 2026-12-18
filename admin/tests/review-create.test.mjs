@@ -366,7 +366,7 @@ describe("buyer reviews on Strapi 5", { skip: SKIP_REASON }, () => {
       assert.deepEqual(Object.keys(review).sort(), ["createdAt", "firstName", "id", "lastName", "rating", "text"]);
       assert.equal(typeof review.id, "string");
       assert.match(review.id, /^\d+$/);
-      for (const secret of ["phone", "dedupeKey", "order", PHONE, "96 000 13 85"]) {
+      for (const secret of ["phone", "dedupeKey", "order", "groupMessageId", "groupChatId", "messageText", PHONE, "96 000 13 85"]) {
         assert.equal(created.text.includes(secret), false, secret);
       }
 
@@ -411,6 +411,7 @@ describe("buyer reviews on Strapi 5", { skip: SKIP_REASON }, () => {
           await new Promise((done) => setTimeout(done, 10));
         }
         assert.equal(Number(stored.groupMessageId), 4242);
+        assert.equal(stored.groupChatId, "-1001000000003");
       } finally {
         globalThis.fetch = realFetch;
         strapi.config.set("supplier-watch.telegramBotToken", "");

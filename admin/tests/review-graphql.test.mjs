@@ -186,7 +186,7 @@ describe("product reviews over GraphQL on Strapi 5", { skip: SKIP_REASON }, () =
     assert.equal(payload.reviews.length, 1);
     assert.equal(selects.length, 1);
     assert.ok(Array.isArray(selects[0]), "the query selects its columns");
-    for (const column of ["phone", "messageText", "dedupeKey", "groupMessageId"]) {
+    for (const column of ["phone", "messageText", "dedupeKey", "groupMessageId", "groupChatId"]) {
       assert.equal(selects[0].includes(column), false, column);
     }
   });

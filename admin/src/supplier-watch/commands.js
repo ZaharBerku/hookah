@@ -331,7 +331,7 @@ const createCommandPoller = ({
   const handle = async (message, settings) => {
     if (!message || String(message.chat?.id) !== settings.chatId) return;
     if (Number.isFinite(message.date) && now().getTime() - message.date * 1000 > MAX_COMMAND_AGE_MS) return;
-    const review = { client, chatId: settings.chatId, isAdmin, reply, refuse, now };
+    const review = { client, isAdmin, reply, refuse, now };
     if (await handleReviewCommand(strapi, message, review)) return;
     const command = parseCommand(message.text, botUsername);
     if (!command || !COMMANDS.some((entry) => entry.command === command.name)) return;

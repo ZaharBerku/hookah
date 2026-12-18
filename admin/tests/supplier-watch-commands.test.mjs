@@ -295,6 +295,18 @@ describe("supplier watch Telegram commands", () => {
     assert.equal(Object.hasOwn(bot.sent()[0], "message_thread_id"), false);
   });
 
+  test("/reviews in a reply thread outside a topic clears the binding", async () => {
+    const { strapi, bot, poller } = setup({ settings: { reviewsThreadId: 31 } });
+    const reply = update({ text: "/reviews", messageId: 45 });
+    reply.message.message_thread_id = 40;
+    reply.message.reply_to_message = { message_id: 40 };
+    bot.queue(reply);
+    await poller.poll();
+    assert.equal(strapi.row.reviewsThreadId, null);
+    assert.deepEqual(bot.sent().map((message) => message.text), ["Готово: нові відгуки приходитимуть у загальну тему."]);
+    assert.equal(Object.hasOwn(bot.sent()[0], "message_thread_id"), false);
+  });
+
   test("/reviews from a member who is not an admin is refused", async () => {
     const { strapi, bot, poller } = setup({ settings: { reviewsThreadId: 31 } });
     bot.queue(update({ text: "/reviews", thread: 40, from: MEMBER }));

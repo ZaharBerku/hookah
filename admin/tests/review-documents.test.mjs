@@ -215,6 +215,7 @@ describe("reviews and product writes through the document service", { skip: SKIP
             lastName: "Змінено",
             productOdId: coal.odId + 1,
             hiddenBy: "someone",
+            groupChatId: "-1001000000999",
             hidden: true,
           },
         })
@@ -227,6 +228,7 @@ describe("reviews and product writes through the document service", { skip: SKIP
       assert.equal(hidden.firstName, "Іван");
       assert.equal(hidden.lastName, "Петренко");
       assert.equal(hidden.productOdId, coal.odId);
+      assert.equal(hidden.groupChatId, null);
       assert.equal(hidden.hidden, true);
       assert.equal(hidden.hiddenBy, "адмінка");
       assert.ok(new Date(hidden.hiddenAt).getTime() >= startedAt - 1000);

@@ -273,6 +273,7 @@ test("a new review is posted to the reviews topic by the supplier watch bot", as
   });
   const stored = await reviewRow(review);
   assert.equal(Number(stored.groupMessageId), sent[0].result.message_id);
+  assert.equal(stored.groupChatId, String(CHAT));
   assert.equal(stored.messageText, text);
 });
 
@@ -356,6 +357,7 @@ test("a failed send keeps the review and the log never shows the token", async (
   const stored = await reviewRow(review);
   assert.ok(stored);
   assert.equal(stored.groupMessageId, null);
+  assert.equal(stored.groupChatId, null);
   assert.equal(stored.messageText, null);
   assert.deepEqual(logs.about(review).map(([level]) => level), ["error"]);
   assert.ok(logs.logged.every(([, text]) => !text.includes(TOKEN)));
@@ -483,6 +485,38 @@ test("🙈 from another chat is ignored", async () => {
   assert.equal((await reviewRow(stored)).hidden, false);
 });
 
+test("🙈 to a message with the id of a review posted to another chat is ignored", async () => {
+  const coal = await f.catalog.coal();
+  await setSettings({ telegramChatId: "-1001000000999" });
+  const elsewhere = await postedReview(coal);
+  await setSettings({ telegramChatId: String(CHAT) });
+  assert.equal(elsewhere.groupChatId, "-1001000000999");
+  const unbound = await addReview(coal, {
+    phone: "380960001386",
+    groupMessageId: (lastMessageId += 1),
+    messageText: "⭐ Новий відгук: 4 з 5",
+  });
+
+  await send(answer(elsewhere, "🙈"), answer(unbound, "🙈"));
+
+  assert.deepEqual(bot.own(), []);
+  assert.equal((await reviewRow(elsewhere)).hidden, false);
+  assert.equal((await reviewRow(unbound)).hidden, false);
+});
+
+test("🙈 typed in the reviews topic without a reply is ignored", async () => {
+  const coal = await f.catalog.coal();
+  const stored = await postedReview(coal);
+  const typed = answer(stored, "🙈", { replyTo: null });
+  typed.message.reply_to_message = { message_id: TOPIC, forum_topic_created: {} };
+
+  await send(typed);
+
+  assert.equal(typed.message.message_thread_id, TOPIC);
+  assert.deepEqual(bot.own(), []);
+  assert.equal((await reviewRow(stored)).hidden, false);
+});
+
 test("a 🙈 older than ten minutes is ignored", async () => {
   const coal = await f.catalog.coal();
   const stored = await postedReview(coal);
@@ -563,7 +597,7 @@ test("repeating a command repairs a rating that was not recalculated", async () 
 test("a review of a product without rows does not refresh the whole storefront", async () => {
   const gone = { odId: 999_999_000 + Math.floor(Math.random() * 900), compositeId: "gone" };
   const groupMessageId = (lastMessageId += 1);
-  const stored = await addReview(gone, { groupMessageId, messageText: "⭐ Новий відгук: 4 з 5" });
+  const stored = await addReview(gone, { groupMessageId, groupChatId: String(CHAT), messageText: "⭐ Новий відгук: 4 з 5" });
 
   const hide = await publicationOf(() => send(answer({ ...stored, groupMessageId }, "🙈")));
 

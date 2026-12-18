@@ -304,6 +304,64 @@ describe("supplier watch HTTP client", () => {
   });
 });
 
+describe("supplier watch HTTP client with a cookie session", () => {
+  test("posts a form, follows the redirect as a GET and sends the session cookies on later requests", async () => {
+    const { client, calls } = setup({
+      cookies: true,
+      delayMs: 0,
+      responses: [
+        (url) =>
+          url.pathname === "/login"
+            ? html("", { status: 302, headers: { location: "/account", "set-cookie": ["session=abc; Path=/; HttpOnly", "lang=uk"] } })
+            : html("<p>account</p>"),
+      ],
+    });
+    const login = await client.fetchText("https://shop.example/login", { form: { email: "dealer@example.com", password: "p&ss" } });
+    assert.deepEqual([login.url, login.text], ["https://shop.example/account", "<p>account</p>"]);
+    await client.fetchText("https://shop.example/list");
+    await client.fetchText("https://other.example/list");
+
+    assert.equal(calls[0].init.method, "POST");
+    assert.equal(calls[0].init.body, "email=dealer%40example.com&password=p%26ss");
+    assert.equal(calls[0].init.headers["Content-Type"], "application/x-www-form-urlencoded");
+    assert.equal(calls[0].init.headers.Cookie, undefined);
+    assert.equal(calls[1].init.method, undefined);
+    assert.equal(calls[1].init.body, undefined);
+    assert.equal(calls[1].init.headers.Cookie, "session=abc; lang=uk");
+    assert.equal(calls[2].init.headers.Cookie, "session=abc; lang=uk");
+    assert.equal(calls[3].init.headers.Cookie, undefined, "cookies stay with their host");
+  });
+
+  test("an expired cookie is dropped and a client without a session sends no cookies", async () => {
+    const { client, calls } = setup({
+      cookies: true,
+      delayMs: 0,
+      responses: [
+        html("", { headers: { "set-cookie": ["session=abc", "lang=uk"] } }),
+        html("", { headers: { "set-cookie": "session=; Max-Age=0" } }),
+        html(),
+      ],
+    });
+    for (const path of ["a", "b", "c"]) await client.fetchText(`https://shop.example/${path}`);
+    assert.equal(calls[2].init.headers.Cookie, "lang=uk");
+
+    const plain = setup({ delayMs: 0, responses: [html("", { headers: { "set-cookie": "session=abc" } })] });
+    await plain.client.fetchText("https://shop.example/a");
+    await plain.client.fetchText("https://shop.example/b");
+    assert.equal(plain.calls[1].init.headers.Cookie, undefined);
+  });
+
+  test("a failed login names the URL but never the form values", async () => {
+    const { client } = setup({ cookies: true, delayMs: 0, retries: 0, responses: [html("", { status: 500 })] });
+    await assert.rejects(client.fetchText("https://shop.example/login", { form: { email: "dealer@example.com", password: "secret-pass" } }), (error) => {
+      assert.ok(error instanceof HttpError);
+      assert.doesNotMatch(error.message, /dealer@example\.com|secret-pass/);
+      assert.match(error.message, /HTTP 500 \(https:\/\/shop\.example\/login\)/);
+      return true;
+    });
+  });
+});
+
 describe("supplier watch HTTP client on the real transport", () => {
   const client = (lookup, options = {}) => {
     const sleeps = [];
@@ -384,6 +442,17 @@ describe("HTTPS GET transport", () => {
     }
     const raw = await get("/gzip");
     assert.notEqual(raw.body.toString("utf8"), text);
+  });
+
+  test("sends a request body with POST", async () => {
+    routes.set("/post", (req, res) => {
+      const chunks = [];
+      req.on("data", (chunk) => chunks.push(chunk));
+      req.on("end", () => res.writeHead(200).end(`${req.method} ${Buffer.concat(chunks).toString("utf8")}`));
+    });
+    const { status, body } = await get("/post", { send: http.request, body: "email=a%40b.c" });
+    assert.equal(status, 200);
+    assert.equal(body.toString("utf8"), "POST email=a%40b.c");
   });
 
   test("returns the headers of a redirect or an error without reading the body", async () => {

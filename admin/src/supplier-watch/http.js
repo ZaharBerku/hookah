@@ -13,6 +13,7 @@ const DEFAULTS = {
   maxRedirects: 3,
 };
 const REDIRECT_STATUSES = new Set([301, 302, 303, 307, 308]);
+const BODY_KEEPING_REDIRECTS = new Set([307, 308]);
 const RETRY_AFTER_STATUSES = new Set([429, 503]);
 const PERMANENT_DNS_CODES = new Set(["ENOTFOUND", "EAI_FAIL", "EAI_NODATA", "ENODATA", "EAI_NONAME"]);
 const CREDENTIALS_MESSAGE = "URLs with credentials are not accepted";
@@ -74,27 +75,70 @@ const transportError = (error, url) => {
   });
 };
 
-const createHttpClient = ({ request = httpsGet, lookup, sleep = defaultSleep, now = Date.now, ...options } = {}) => {
+// Keeps name=value pairs per host only; cookie attributes other than an expiring Max-Age are ignored.
+const createCookieJar = () => {
+  const hosts = new Map();
+  return {
+    store(host, setCookie) {
+      const cookies = hosts.get(host) ?? new Map();
+      for (const line of [].concat(setCookie ?? [])) {
+        const [pair, ...attributes] = String(line).split(";");
+        const separator = pair.indexOf("=");
+        if (separator <= 0) continue;
+        const name = pair.slice(0, separator).trim();
+        const value = pair.slice(separator + 1).trim();
+        const expired = attributes.some((attribute) => /^\s*max-age\s*=\s*(0|-\d+)\s*$/i.test(attribute));
+        if (expired || value === "" || value === "deleted") cookies.delete(name);
+        else cookies.set(name, value);
+      }
+      hosts.set(host, cookies);
+    },
+    header(host) {
+      const cookies = hosts.get(host);
+      if (!cookies || cookies.size === 0) return null;
+      return [...cookies].map(([name, value]) => `${name}=${value}`).join("; ");
+    },
+  };
+};
+
+const formBody = (form) => new URLSearchParams(Object.entries(form).map(([key, value]) => [key, String(value)])).toString();
+
+// `cookies: true` keeps the session cookies of every response, redirects included, for later requests.
+// `form` in the per-call options sends a POST with a urlencoded body.
+const createHttpClient = ({ request = httpsGet, lookup, sleep = defaultSleep, now = Date.now, cookies = false, ...options } = {}) => {
   const settings = { ...DEFAULTS, ...definedOnly(options) };
   const connectLookup = createPublicLookup(lookup);
+  const jar = cookies ? createCookieJar() : null;
   let queue = Promise.resolve();
   let lastFinishedAt = null;
+
+  const requestHeaders = (url, body) => {
+    const cookie = jar?.header(url.hostname);
+    return {
+      ...REQUEST_HEADERS,
+      ...(cookie ? { Cookie: cookie } : {}),
+      ...(body === null ? {} : { "Content-Type": "application/x-www-form-urlencoded", "Content-Length": String(Buffer.byteLength(body)) }),
+    };
+  };
 
   const attempt = async (startUrl, options) => {
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), options.timeoutMs);
     let url = startUrl;
+    let body = options.form ? formBody(options.form) : null;
     try {
       for (let hop = 0; ; hop += 1) {
         const response = await request(url, {
-          headers: REQUEST_HEADERS,
+          headers: requestHeaders(url, body),
           lookup: connectLookup,
           signal: controller.signal,
           maxBytes: options.maxBytes,
           tooLarge: () => new HttpError(`response is larger than ${options.maxBytes} bytes`, { url: url.href }),
           decompress: true,
+          ...(body === null ? {} : { method: "POST", body }),
         });
         const { status, headers = {} } = response;
+        jar?.store(url.hostname, headers["set-cookie"]);
         if (REDIRECT_STATUSES.has(status) && headers.location) {
           if (hop >= options.maxRedirects) throw new HttpError("too many redirects", { url: url.href });
           try {
@@ -102,6 +146,7 @@ const createHttpClient = ({ request = httpsGet, lookup, sleep = defaultSleep, no
           } catch (error) {
             throw new HttpError(`redirect refused: ${error.message}`, { url: url.href });
           }
+          if (!BODY_KEEPING_REDIRECTS.has(status)) body = null;
           continue;
         }
         if (status < 200 || status >= 300) {

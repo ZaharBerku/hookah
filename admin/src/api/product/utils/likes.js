@@ -30,7 +30,7 @@ const withLockedProductRows = (strapi, odId, work) =>
     };
     const rowsOfProduct = () => table().where(columns.odId, odId);
     const rows = await rowsOfProduct().orderBy("id").forNoKeyUpdate().select("id");
-    return rows.length === 0 ? null : work({ rowsOfProduct, columns, trx });
+    return rows.length === 0 ? null : work({ rowsOfProduct, columns, meta, trx });
   });
 
 const changeLikesByOdId = (strapi, odId, delta) =>
@@ -61,4 +61,5 @@ module.exports = {
   parseLikesDelta,
   parseOdId,
   resolveChangeLikes,
+  withLockedProductRows,
 };

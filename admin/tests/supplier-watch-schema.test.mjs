@@ -107,6 +107,7 @@ describe("supplier watch content types", () => {
     assert.deepEqual(Object.keys(schemaOf("supplier-watch-settings").attributes), [
       "telegramChatId",
       "telegramThreadId",
+      "reviewsThreadId",
       "bannedBrands",
       "bannedCategoryUrls",
       "inStockOnlyBrands",
@@ -580,11 +581,12 @@ describe("supplier watch types on Strapi", { skip: SKIP_REASON }, () => {
 
   test("the settings single type can be written and read", async () => {
     await documents(SUPPLIER_WATCH_SETTINGS_UID).create({
-      data: { telegramChatId: "-100123", telegramThreadId: 7, bannedBrands: ["Banned"], bannedCategoryUrls: ["https://opt.kalyanchik.ua/accessories/nakladki-dlja-kaljana/"] },
+      data: { telegramChatId: "-100123", telegramThreadId: 7, reviewsThreadId: 9, bannedBrands: ["Banned"], bannedCategoryUrls: ["https://opt.kalyanchik.ua/accessories/nakladki-dlja-kaljana/"] },
     });
     const settings = await documents(SUPPLIER_WATCH_SETTINGS_UID).findFirst();
     assert.equal(settings.telegramChatId, "-100123");
     assert.equal(settings.telegramThreadId, 7);
+    assert.equal(settings.reviewsThreadId, 9);
     assert.deepEqual(settings.bannedBrands, ["Banned"]);
 
     const watch = await documents(SUPPLIER_WATCH_UID).create({

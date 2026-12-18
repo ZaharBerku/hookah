@@ -36,10 +36,37 @@
           "searchable": false,
           "sortable": false
         }
+      },
+      "ratingAverage": {
+        "edit": {
+          "editable": false
+        }
+      },
+      "ratingCount": {
+        "edit": {
+          "editable": false
+        }
       }
     }
   },
   "attributes": {
+    "ratingAverage": {
+      "pluginOptions": {
+        "i18n": {
+          "localized": false
+        }
+      },
+      "type": "decimal"
+    },
+    "ratingCount": {
+      "pluginOptions": {
+        "i18n": {
+          "localized": false
+        }
+      },
+      "type": "integer",
+      "default": 0
+    },
     "likes": {
       "pluginOptions": {
         "i18n": {

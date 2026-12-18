@@ -170,7 +170,7 @@ describe("supplier watch Telegram commands", () => {
     const registered = bot.of("setMyCommands");
     assert.equal(registered.length, 1);
     assert.deepEqual(registered[0].body.scope, { type: "chat_administrators", chat_id: String(CHAT) });
-    assert.deepEqual(registered[0].body.commands.map((entry) => entry.command), ["check", "status", "ignore", "unignore", "ban", "unban", "help"]);
+    assert.deepEqual(registered[0].body.commands.map((entry) => entry.command), ["check", "status", "ignore", "unignore", "ban", "unban", "reviews", "help"]);
     assert.ok(registered[0].body.commands.every((entry) => entry.description.length <= 256));
   });
 
@@ -264,9 +264,55 @@ describe("supplier watch Telegram commands", () => {
     bot.queue(update({ text: "/help" }));
     await poller.poll();
     const text = bot.sent().at(-1).text;
-    for (const command of ["/check", "/status", "/ignore посилання", "/unignore посилання", "/ban бренд", "/unban бренд", "/help"]) {
+    for (const command of ["/check", "/status", "/ignore посилання", "/unignore посилання", "/ban бренд", "/unban бренд", "/reviews", "/help"]) {
       assert.ok(text.includes(`\n${command} — `), `help lists ${command}`);
     }
+  });
+
+  test("/reviews in a topic binds new reviews to that topic", async () => {
+    const { strapi, bot, poller } = setup();
+    bot.queue(update({ text: "/reviews", thread: 31, messageId: 44 }));
+    await poller.poll();
+    assert.equal(strapi.row.reviewsThreadId, 31);
+    assert.deepEqual(bot.sent(), [
+      {
+        chat_id: CHAT,
+        message_thread_id: 31,
+        text: "Готово: нові відгуки приходитимуть у цю тему.",
+        reply_parameters: { message_id: 44, allow_sending_without_reply: true },
+        link_preview_options: { is_disabled: true },
+      },
+    ]);
+    assert.equal(strapi.row.telegramThreadId, 5, "the report topic stays");
+  });
+
+  test("/reviews in the general topic clears the binding", async () => {
+    const { strapi, bot, poller } = setup({ settings: { reviewsThreadId: 31 } });
+    bot.queue(update({ text: "/reviews@HookahWatchBot" }));
+    await poller.poll();
+    assert.equal(strapi.row.reviewsThreadId, null);
+    assert.deepEqual(bot.sent().map((message) => message.text), ["Готово: нові відгуки приходитимуть у загальну тему."]);
+    assert.equal(Object.hasOwn(bot.sent()[0], "message_thread_id"), false);
+  });
+
+  test("/reviews in a reply thread outside a topic clears the binding", async () => {
+    const { strapi, bot, poller } = setup({ settings: { reviewsThreadId: 31 } });
+    const reply = update({ text: "/reviews", messageId: 45 });
+    reply.message.message_thread_id = 40;
+    reply.message.reply_to_message = { message_id: 40 };
+    bot.queue(reply);
+    await poller.poll();
+    assert.equal(strapi.row.reviewsThreadId, null);
+    assert.deepEqual(bot.sent().map((message) => message.text), ["Готово: нові відгуки приходитимуть у загальну тему."]);
+    assert.equal(Object.hasOwn(bot.sent()[0], "message_thread_id"), false);
+  });
+
+  test("/reviews from a member who is not an admin is refused", async () => {
+    const { strapi, bot, poller } = setup({ settings: { reviewsThreadId: 31 } });
+    bot.queue(update({ text: "/reviews", thread: 40, from: MEMBER }));
+    await poller.poll();
+    assert.equal(strapi.row.reviewsThreadId, 31);
+    assert.deepEqual(bot.sent().map((message) => message.text), ["Ця команда лише для адміністраторів групи."]);
   });
 
   test("members who are not administrators cannot ignore items or ban brands", async () => {
@@ -597,6 +643,10 @@ describe("supplier watch commands on Strapi", { skip: SKIP_REASON }, () => {
     await strapi.documents(SUPPLIER_WATCH_SETTINGS_UID).update({ documentId: settings.documentId, data: { telegramThreadId: 6 } });
     const edited = await strapi.db.query(SUPPLIER_WATCH_SETTINGS_UID).findOne({ where: { id: settings.id } });
     assert.equal(Number(edited.telegramUpdateOffset), nextUpdateId + 1, "editing the settings keeps the offset");
+
+    bot.queue(update({ text: "/reviews", thread: 31 }));
+    await poller.poll();
+    assert.equal((await strapi.db.query(SUPPLIER_WATCH_SETTINGS_UID).findOne({ where: { id: settings.id } })).reviewsThreadId, 31);
 
     await strapi.documents(SUPPLIER_UID).create({ data: { name: "Bad hour", runHour: 24 } }).then(
       () => assert.fail("runHour 24 must be refused"),

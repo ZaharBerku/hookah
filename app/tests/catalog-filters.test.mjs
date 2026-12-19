@@ -9,6 +9,7 @@ import { createLoader, src } from "./support/load-tsx.mjs";
 const {
   FILTER_FIELDS,
   buildListFilters,
+  dropRenamedParams,
   isListField,
   isOptionChecked,
   toggleOption,
@@ -164,15 +165,46 @@ test("only numeric fields turn URL values into numbers", () => {
   assert.deepEqual(
     parseFilterParams([
       ["brand.slug.in", "gipsy,2x2-hookah,420"],
-      ["currentProduct.tobacco.weights.size.in", "50,100"],
+      ["packWeight.in", "50,100"],
       ["price.between", "100,1e3"]
     ]),
     {
       brand: { slug: { in: ["gipsy", "2x2-hookah", "420"] } },
-      currentProduct: { tobacco: { weights: { size: { in: [50, 100] } } } },
+      packWeight: { in: [50, 100] },
       price: { between: [100, "1e3"] }
     }
   );
+});
+
+test("the old tobacco weight param filters by the pack weight", () => {
+  assert.deepEqual(
+    parseFilterParams([["currentProduct.tobacco.weights.size.in", "50,250"]]),
+    { packWeight: { in: [50, 250] } }
+  );
+  assert.deepEqual(
+    parseFilterParams([
+      ["currentProduct.tobacco.weights.size.in", "50"],
+      ["packWeight.in", "100"]
+    ]),
+    { packWeight: { in: [100] } }
+  );
+  assert.equal(
+    withFilterParams(
+      "currentProduct.tobacco.weights.size.in=50",
+      parseFilterParams([["currentProduct.tobacco.weights.size.in", "50"]])
+    ).toString(),
+    "packWeight.in=50"
+  );
+});
+
+test("changing the pack weight drops the old weight param", () => {
+  const params = new URLSearchParams(
+    "currentProduct.tobacco.weights.size.in=50&brand.slug.in=swipe"
+  );
+  dropRenamedParams(params, "brand.slug.in");
+  assert.equal(params.has("currentProduct.tobacco.weights.size.in"), true);
+  dropRenamedParams(params, "packWeight.in");
+  assert.equal(params.toString(), "brand.slug.in=swipe");
 });
 
 test("applying filters rewrites only the filter params of the URL", () => {

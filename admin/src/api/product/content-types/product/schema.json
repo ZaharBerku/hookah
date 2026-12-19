@@ -27,6 +27,16 @@
           "sortable": false
         }
       },
+      "packWeight": {
+        "edit": {
+          "visible": false,
+          "editable": false
+        },
+        "list": {
+          "searchable": false,
+          "sortable": false
+        }
+      },
       "restockHeldUntil": {
         "edit": {
           "visible": false,
@@ -131,6 +141,9 @@
           "localized": false
         }
       },
+      "type": "integer"
+    },
+    "packWeight": {
       "type": "integer"
     },
     "restockHeldUntil": {

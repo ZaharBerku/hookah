@@ -517,27 +517,33 @@ follow "First run" above.
 
 With both Kalyanchik dealer environment variables set, `kalyanchik-opt` opens a separate cookie session
 through `https://opt.kalyanchik.ua/login/` and reads wholesale prices from authenticated listing cards.
-The guest crawl supplies retail prices, stock and product details. Guest and dealer cards need a single
-price after old and struck-through elements are excluded. A price cannot span multiple HTML elements.
-Any retail label on a dealer card disqualifies its price. The parser rejects ambiguous groupings
-such as `120 800` and prices above 200,000 UAH. After collecting all guest and dealer cards, including
-repeats, and the product pages it read, the crawl uses numeric product IDs to compare prices. A
-listing, canonical or redirect URL can identify a dealer card only when it points to a single ID
-in that crawl. The crawl ignores unsupported redirect URLs and checks each listed product page it
-needs by the URL requested.
+The guest crawl supplies retail prices, stock and product details. Both sessions share the request
+delay for the supplier. Guest cards, dealer cards and product pages need a single price after old and
+struck-through elements are excluded. A price cannot span multiple HTML elements. Any retail label
+on a dealer card disqualifies its price. The parser rejects ambiguous groupings such as `120 800`
+and prices above 200,000 UAH.
+
+The crawl reads dealer listings before requesting guest product details. Normal product refreshes
+still run, including linked items. Extra reads resolve priced dealer aliases and supply missing
+retail for a priced numeric item. Numeric card URLs identify their own IDs even when variants
+share a canonical URL. A page that redirects to a different ID blocks the original card URL
+for dealer pricing. URLs without an ID need a single confirmed match in the current crawl.
 
 The dealer observations for an ID must agree. The cost can be at most 1.5 times the lowest retail
 price observed for the ID on a card or product page. A card with no price can use retail from a
-product page or another card. An ambiguous or unparseable retail value makes that item's retail
-unconfirmed and leaves the stored price out of the sale-price calculation for that crawl. Failed
-dealer reads keep the previous cost, and the incomplete-listing warning names affected listings.
-Each confirmation applies only to the supplier-item document and external ID observed together.
+product page or another card. Ambiguous or invalid retail keeps the stored price and prevents its
+use in that run's sale-price calculation. Failed dealer reads keep the previous cost. The
+incomplete-listing warning names affected listings, including those with unresolved priced aliases.
+Guest listing errors preserve readable cards and suspend miss counting. An item write error is
+reported and the item counts as present for miss detection.
 
 The retail-match guard counts every ID with a dealer value and confirmed retail, including IDs
 that fail individual cost checks and IDs with confirmed card retail whose product page failed.
 If any dealer value equals any retail value for more than half of a sample of at least three IDs,
-the run reports both counts and discards all dealer prices from that crawl. With either credential
-missing, only the guest crawl runs.
+the run reports both counts and discards all dealer prices from that crawl. If the supplier-item
+document or external ID changes between the crawl, planning or writing, the affected product's
+changes are skipped and the report explains why. With either credential missing, the guest crawl
+runs on its own and batches last-seen updates for unchanged items.
 
 To verify the dealer prices after deploy, run `supplier_watch_run` with `mode: "report"` and one
 `watchDocumentIds` entry. Each watch has a `crawl.watches[].counts.costPricesRead` count of items

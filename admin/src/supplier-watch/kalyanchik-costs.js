@@ -8,16 +8,14 @@ const append = (map, key, value) => {
 
 const collectRetail = (observations, externalIdFromUrl) => {
   const urlIds = new Map();
+  const redirected = new Set();
   const bind = (url, id) => {
-    if (!url || !id) return;
-    append(urlIds, url, id);
-    const urlId = externalIdFromUrl(url);
-    if (urlId && urlId !== id) append(urlIds, url, urlId);
+    if (url && id && !externalIdFromUrl(url)) append(urlIds, url, id);
   };
 
   for (const { card, page } of observations) {
-    bind(card.url, card.externalId);
     if (!page) continue;
+    if (card.externalId && card.externalId !== page.externalId) redirected.add(card.url);
     for (const url of [card.url, page.url, page.responseUrl]) bind(url, page.externalId);
   }
   const idsByUrl = new Map([...urlIds].map(([url, ids]) => [url, [...new Set(ids)]]));
@@ -39,22 +37,19 @@ const collectRetail = (observations, externalIdFromUrl) => {
       });
     }
   }
-  return { idsByUrl, retail };
+  return { idsByUrl, redirected, retail };
 };
 
 const hasInvalidRetail = (entries) => entries?.some(({ invalid }) => invalid) ?? false;
 
-const verifyCosts = ({ idsByUrl, retail }, costs, incomplete, listingUrlOf) => {
+const verifyCosts = ({ idsByUrl, redirected, retail }, costs, incomplete, listingUrlOf) => {
   const byId = new Map();
   for (const card of costs) {
     if (card.price === null) continue;
     const ids = idsByUrl.get(card.url) ?? [];
-    if (ids.length > 1) {
-      incomplete.add(card.listingUrl);
-      continue;
-    }
-    const id = card.externalId ?? ids[0];
-    if (id) append(byId, id, card);
+    const id = card.externalId ?? (ids.length === 1 ? ids[0] : null);
+    if (id && !redirected.has(card.url)) append(byId, id, card);
+    else incomplete.add(card.listingUrl);
   }
 
   const verified = new Map();

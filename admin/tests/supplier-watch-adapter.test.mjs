@@ -220,6 +220,14 @@ describe("kalyanchik-opt dealer prices", () => {
     ]);
   });
 
+  test("keeps dealer observations when the next link is invalid", async () => {
+    const page = dealer.replace("</main>", '<a class="next-pagination" href="https://example.test/">Next</a></main>');
+    const fetchText = async (url, options) => ({ url, text: options?.form ? "Account" : url === loginUrl ? login : page });
+    const result = await adapter.loadCosts({ fetchText, listingUrls: [listingUrl], env });
+    assert.deepEqual([...result.incompleteUrls], [listingUrl]);
+    assert.deepEqual(validCosts(result), [["10238", 1500], [`${SITE}/kalyan-hornet-flash/`, 1200]]);
+  });
+
   test("returns a single warning when the credentials are rejected or the session stays a guest", async () => {
     for (const post of [login, "Account"]) {
       const fetchText = async (url, options) => ({
@@ -378,6 +386,17 @@ describe("kalyanchik-opt product pages", () => {
     assert.equal(product.images.length, 4);
   });
 
+  test("checks the whole retail field for a single price and ignores struck values", () => {
+    const url = `${SITE}/10238_kalyan_hornet_eco_01/`;
+    const page = fixture("product-no-options.html");
+    const parse = (markup) => adapter.parseProduct(page.replace("<span>1500 грн </span>", markup), url, { requestUrl: url });
+    assert.equal(parse("<span>4800 грн</span><span>1500 грн</span>").price, null);
+    assert.equal(parse("<span>1</span><span>500 грн</span>").price, null);
+    assert.equal(parse('<span class="old-price">4800 грн</span><span>1&nbsp;500 грн</span>').price, 1500);
+    assert.throws(() => parse("<span>Unavailable</span>"), isParseError(/recommended retail price/));
+    assert.throws(() => parse("<div>2000 грн</div>"), isParseError(/recommended retail price/));
+  });
+
   test("an out of stock product keeps its price and has no options", () => {
     const product = adapter.parseProduct(fixture("product-out-of-stock.html"), `${SITE}/8157_shahta_yahya_full_box_sky/`);
     assert.equal(product.externalId, "8157");
@@ -451,22 +470,24 @@ describe("kalyanchik-opt broken pages", () => {
     assert.throws(() => adapter.parseListing(cut, LISTING_URL), isParseError(/no product cards/));
   });
 
-  test("a card with an unknown stock label raises an error", () => {
-    assert.throws(
-      () => adapter.parseListing(listing.replace(">Купить</a>", ">Под заказ</a>"), LISTING_URL),
-      isParseError(/unknown stock label "Под заказ"/)
-    );
+  test("skips malformed cards and keeps the rest of an incomplete listing", () => {
+    for (const [before, after, message] of [
+      [">Купить</a>", ">Под заказ</a>", /unknown stock label/],
+      ['class="prod-name"', 'class="title"', /without a name/],
+      ["btn-buy", "btn-other", /without a buy button/],
+    ]) {
+      const parsed = adapter.parseListing(listing.replace(before, after), LISTING_URL);
+      assert.equal(parsed.items.length, 23);
+      assert.equal(parsed.errors.length, 1);
+      assert.match(parsed.errors[0].message, message);
+    }
   });
 
-  test("a card without a name or a buy button raises an error", () => {
-    assert.throws(
-      () => adapter.parseListing(listing.replace('class="prod-name"', 'class="title"'), LISTING_URL),
-      isParseError(/without a name/)
-    );
-    assert.throws(
-      () => adapter.parseListing(listing.replace("btn-buy", "btn-other"), LISTING_URL),
-      isParseError(/without a buy button/)
-    );
+  test("keeps parsed cards when pagination points outside the supplier", () => {
+    const parsed = adapter.parseListing(listing.replace(/(class="next-pagination"[^>]*href=")[^"]+/, "$1https://example.test/"), LISTING_URL);
+    assert.equal(parsed.items.length, 24);
+    assert.equal(parsed.nextUrl, null);
+    assert.equal(parsed.errors.length, 1);
   });
 
   test("a product page without id, price or stock status raises an error", () => {

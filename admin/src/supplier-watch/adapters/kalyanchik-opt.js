@@ -172,13 +172,27 @@ const readListing = (html, pageUrl) => {
   const cards = starts.map((start, index) => region.slice(start.index, starts[index + 1]?.index ?? region.length));
   const next = openingTags(page, "a").find(([tag]) => hasClass(tag, "next-pagination"));
   const nextHref = next ? attribute(next[0], "href") : null;
-  const nextUrl = nextHref ? normalizeUrl(nextHref, current) : null;
-  return { page, current, cards, nextUrl: nextUrl === current ? null : nextUrl };
+  const nextUrl = nextHref ? supportedUrl(nextHref, current) : null;
+  const paginationError = next && (!nextUrl || nextUrl === current)
+    ? new ParseError("invalid next listing page", current)
+    : null;
+  return { page, current, cards, nextUrl: paginationError ? null : nextUrl, paginationError };
 };
 
 const parseListing = (html, pageUrl) => {
-  const { page, current, cards, nextUrl } = readListing(html, pageUrl);
-  return { items: cards.map((card) => parseCard(card, current)), nextUrl, brands: manufacturerBrands(page) };
+  const { page, current, cards, nextUrl, paginationError } = readListing(html, pageUrl);
+  const items = [];
+  const errors = [];
+  for (const card of cards) {
+    try {
+      items.push(parseCard(card, current));
+    } catch (error) {
+      if (!(error instanceof ParseError)) throw error;
+      errors.push(error);
+    }
+  }
+  if (paginationError) errors.push(paginationError);
+  return { items, nextUrl, brands: manufacturerBrands(page), errors };
 };
 
 const dealerUrl = (raw, base = BASE_URL) => {
@@ -278,9 +292,9 @@ const cardPrice = (card, { dealer = false } = {}) => {
 const readDealerListing = (html, pageUrl, listingUrl) => {
   const page = stripNonContent(html, "\n");
   if (!hasDealerSession(page, pageUrl)) return null;
-  const { cards, current, nextUrl } = readListing(page, pageUrl);
+  const { cards, current, nextUrl, paginationError } = readListing(page, pageUrl);
   const costs = [];
-  let incomplete = false;
+  let incomplete = Boolean(paginationError);
   for (const card of cards) {
     const { price } = cardPrice(card, { dealer: true });
     const href = productLink(card);
@@ -361,9 +375,12 @@ const parseProduct = (html, pageUrl, { brands, requestUrl } = {}) => {
   if (!name) throw new ParseError("product page without a name", pageUrl);
 
   const label = DomUtils.findOne((node) => node.name === "span" && DomUtils.textContent(node).trim() === PRICE_LABEL, parseDOM(info));
-  const priceNode = label && DomUtils.nextElementSibling(label);
-  const priceText = priceNode?.name === "span" ? priceTextOf(priceNode) : "";
-  if (!requestUrl && !/\d/.test(priceText)) throw new ParseError("product page without a recommended retail price", pageUrl);
+  const siblings = label?.parent.children ?? [];
+  const values = label ? siblings.slice(siblings.indexOf(label) + 1) : [];
+  const priceText = values.map(priceTextOf).join("\n");
+  if (!values.some((node) => node.name === "span" && !isStruck(node)) || !/\d/.test(priceText)) {
+    throw new ParseError("product page without a recommended retail price", pageUrl);
+  }
   const price = singlePrice(priceText);
 
   const available = openingTags(info, "span").map(([tag]) => tag);

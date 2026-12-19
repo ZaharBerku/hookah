@@ -112,6 +112,7 @@ const evaluate = async ({ strapi, supplier, mode, crawl, refresh, now }) => {
     supplier: supplier.documentId,
     runAt: crawl.startedAt,
     confirmedCosts: crawl.confirmedCosts,
+    itemIdentities: crawl.itemIdentities,
     now: now(),
   });
   const okWatches = new Set(crawl.watches.filter((watch) => watch.status === "ok").map((watch) => watch.watch.documentId));

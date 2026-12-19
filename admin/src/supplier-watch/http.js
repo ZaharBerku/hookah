@@ -108,12 +108,13 @@ const formBody = (form) => new URLSearchParams(Object.entries(form).map(([key, v
 
 // `cookies: true` keeps the session cookies of every response, redirects included, for later requests.
 // `form` in the per-call options sends a POST with a urlencoded body; any redirect after it is followed as a GET.
-const createHttpClient = ({ request = httpsGet, lookup, sleep = defaultSleep, now = Date.now, cookies = false, ...options } = {}) => {
+const createHttpClient = ({
+  request = httpsGet, lookup, sleep = defaultSleep, now = Date.now, cookies = false,
+  rateLimit = { queue: Promise.resolve(), lastFinishedAt: null }, ...options
+} = {}) => {
   const settings = { ...DEFAULTS, ...definedOnly(options) };
   const connectLookup = createPublicLookup(lookup);
   const jar = cookies ? createCookieJar(now) : null;
-  let queue = Promise.resolve();
-  let lastFinishedAt = null;
 
   const requestHeaders = (url, body) => {
     const cookie = jar?.header(url.hostname);
@@ -181,8 +182,8 @@ const createHttpClient = ({ request = httpsGet, lookup, sleep = defaultSleep, no
   };
 
   const run = async (url, options) => {
-    if (lastFinishedAt !== null) {
-      const wait = options.delayMs - (now() - lastFinishedAt);
+    if (rateLimit.lastFinishedAt !== null) {
+      const wait = options.delayMs - (now() - rateLimit.lastFinishedAt);
       if (wait > 0) await sleep(wait);
     }
     try {
@@ -195,7 +196,7 @@ const createHttpClient = ({ request = httpsGet, lookup, sleep = defaultSleep, no
         }
       }
     } finally {
-      lastFinishedAt = now();
+      rateLimit.lastFinishedAt = now();
     }
   };
 
@@ -207,8 +208,8 @@ const createHttpClient = ({ request = httpsGet, lookup, sleep = defaultSleep, no
       return Promise.reject(error);
     }
     const options = { ...settings, ...definedOnly(overrides) };
-    const result = queue.then(() => run(url, options));
-    queue = result.catch(() => {});
+    const result = rateLimit.queue.then(() => run(url, options));
+    rateLimit.queue = result.catch(() => {});
     return result;
   };
 

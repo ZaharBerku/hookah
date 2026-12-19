@@ -76,6 +76,35 @@ describe("supplier watch HTTP client", () => {
     assert.deepEqual(results[0], { url: "https://shop.example/a", status: 200, text: "<html>ok</html>" });
   });
 
+  test("shares the request delay between guest and dealer sessions without sharing cookies", async () => {
+    const rateLimit = { queue: Promise.resolve(), lastFinishedAt: null };
+    let clock = 0;
+    const calls = [];
+    const options = {
+      rateLimit,
+      delayMs: 1000,
+      now: () => clock,
+      sleep: async (ms) => { clock += ms; },
+      request: async (url, { headers }) => {
+        calls.push([url.pathname, clock, headers.Cookie]);
+        return html("ok", { headers: { "set-cookie": ["session=dealer; Path=/"] } });
+      },
+    };
+    const guest = createHttpClient(options);
+    const dealer = createHttpClient({ ...options, cookies: true });
+    await guest.fetchText("https://shop.example/listing/");
+    await dealer.fetchText("https://shop.example/login/");
+    await guest.fetchText("https://shop.example/item/");
+    await dealer.fetchText("https://shop.example/listing/");
+
+    assert.deepEqual(calls, [
+      ["/listing/", 0, undefined],
+      ["/login/", 1000, undefined],
+      ["/item/", 2000, undefined],
+      ["/listing/", 3000, "session=dealer"],
+    ]);
+  });
+
   test("counts the delay from the end of the previous request and accepts a per-call delay", async () => {
     const { client, sleeps, advance } = setup({ delayMs: 1000 });
     await client.fetchText("https://shop.example/a");

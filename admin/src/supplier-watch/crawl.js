@@ -218,6 +218,8 @@ const createCrawlContext = async ({
     fetchText,
     sessionFetchText,
     env,
+    checkDealerRetail: adapter.name === "kalyanchik-opt" &&
+      Boolean(sessionFetchText && env.KALYANCHIK_DEALER_LOGIN && env.KALYANCHIK_DEALER_PASSWORD),
     runAt,
     minListingShare,
     maxListingPages,
@@ -241,6 +243,7 @@ const createCrawlContext = async ({
     listedGone: new Set(),
     written: new Set(),
     costs: null,
+    confirmedCosts: new Map(),
     keptCosts: 0,
     warnings: [],
   };
@@ -431,6 +434,7 @@ const needsProductPage = (ctx, item, card) => {
   const cardPrice = positivePrice(card.price);
   return (
     isLinked(ctx, item) ||
+    (ctx.checkDealerRetail && cardPrice === null) ||
     item.state === "gone" ||
     item.price === null ||
     item.inStock === null ||
@@ -550,19 +554,30 @@ const reasonsKey = (reasons) =>
   (Array.isArray(reasons) ? reasons : []).map((reason) => `${reason?.code}:${reason?.value ?? ""}`).join("|");
 const sameReasons = (a, b) => reasonsKey(a) === reasonsKey(b);
 
-const dealerCostKey = (costs, card, obs) =>
-  [obs?.externalId, obs?.page?.externalId, card.externalId, card.url]
+const differentProductId = (cardId, confirmedId) => cardId != null && confirmedId != null && String(cardId) !== String(confirmedId);
+
+const dealerCostKey = (costs, card, obs) => {
+  const confirmedId = obs?.page?.externalId ?? obs?.externalId;
+  const id = confirmedId ?? card.externalId;
+  const sameCard = card.externalId == null
+    ? !obs?.page?.url || obs.page.url === card.url
+    : !differentProductId(card.externalId, confirmedId);
+  return [id, sameCard ? card.url : null]
+    .filter((key) => key != null)
     .map(String)
     .find((key) => positivePrice(costs.get(key)) !== null);
+};
 
 const retailDealerWarning = (costs, runs, observationsByUrl) => {
   const matched = new Set();
   let equalCount = 0;
   for (const run of runs) {
     for (const card of run.cards) {
-      const retail = positivePrice(card.price);
+      const obs = observationsByUrl.get(card.url);
+      const cardPrice = differentProductId(card.externalId, obs?.externalId) ? null : positivePrice(card.price);
+      const retail = cardPrice ?? positivePrice(obs?.page?.price);
       if (retail === null) continue;
-      const key = dealerCostKey(costs, card, observationsByUrl.get(card.url));
+      const key = dealerCostKey(costs, card, obs);
       if (key === undefined || matched.has(key)) continue;
       matched.add(key);
       if (sameValue("price", retail, costs.get(key))) equalCount += 1;
@@ -600,9 +615,22 @@ const loadCosts = async (ctx, runs) => {
         message: scrubCredentials(warning.message),
         ...(warning.detail ? { detail: scrubCredentials(warning.detail) } : {}),
       });
+    } else if (ctx.adapter.name === "kalyanchik-opt" && costs) {
+      const incomplete = new Set();
+      for (const obs of ctx.observations) {
+        if (!(obs.page?.inStock ?? obs.card.inStock) || dealerCostKey(costs, obs.card, obs) !== undefined) continue;
+        for (const run of obs.listers) if (run.status === "ok") incomplete.add(withoutCredentials(run.watch.listingUrl));
+      }
+      if (incomplete.size > 0) {
+        ctx.warnings.push({
+          code: "kalyanchik-dealer-listing-incomplete",
+          message: "dealer prices were unavailable on one or more Kalyanchik listing pages",
+          detail: [...incomplete].join(", "),
+        });
+      }
     }
   } catch (error) {
-    ctx.warnings.push({ code: "dealer-costs-failed", message: scrubCredentials(error?.message ?? error) });
+    ctx.warnings.push({ code: "dealer-costs-failed", message: Number.isInteger(error?.status) ? `HTTP ${error.status}` : "network or listing error" });
   }
 };
 
@@ -657,6 +685,7 @@ const createItem = async (ctx, run, owner, obs, cost) => {
   run.counts.created += 1;
   if (state === "new") run.newItems.push(summarize(ctx, item, null));
   else run.ignoredItems.push({ ...summarize(ctx, item, null), reasons });
+  return item;
 };
 
 const keepGone = async (ctx, run, item, obs) => {
@@ -755,7 +784,7 @@ const writeObservations = async (ctx) => {
     if (listers.length === 0) continue;
     const owner = settleOwner(ctx, obs.item, listers);
     const run = listers.find((candidate) => candidate.watch.id === owner.id) ?? listers[0];
-    const { item } = obs;
+    let { item } = obs;
     try {
       if (item && !(await rereadState(ctx, item))) continue;
       if (item?.state === "gone" && !obs.page) {
@@ -763,12 +792,15 @@ const writeObservations = async (ctx) => {
         continue;
       }
       const cost = observedCost(ctx, obs);
-      if (!item) await createItem(ctx, run, owner, obs, cost);
+      if (!item) item = await createItem(ctx, run, owner, obs, cost);
       else {
         ctx.seen.add(item.id);
         await updateItem(ctx, run, owner, obs, cost);
       }
-      if (cost !== null) for (const lister of listers) lister.counts.costPricesRead += 1;
+      if (cost !== null) {
+        ctx.confirmedCosts.set(item.documentId, { price: cost, changedAt: item.costChangedAt });
+        for (const lister of listers) lister.counts.costPricesRead += 1;
+      }
     } catch (error) {
       run.counts.writeErrors += 1;
       run.errors.push({
@@ -949,6 +981,7 @@ const runCrawl = async (options) => {
     missesCounted: !reason && (productPages || (!partialRun && runs.every((run) => run.status === "ok"))),
     bannedListings: ctx?.bannedListings ?? [],
     warnings: ctx?.warnings ?? [],
+    confirmedCosts: ctx?.confirmedCosts ?? new Map(),
     watches: runs.map(publicRun),
   };
 };

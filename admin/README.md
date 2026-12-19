@@ -204,10 +204,14 @@ A price rule sets our own price on a supplier-linked product while its stock kee
 
 ### Minimum margin
 
-- Cost comes from the deciding supplier item's `costPrice` (the dealer price, including Storm promos)
-  or falls back to the product's `purchasePrice`. Every run that decides a product's price writes a known
-  `costPrice` to `purchasePrice` on all rows (`field: "purchasePrice"`, `reason: "supplier-cost"`); a
-  missing cost never clears it. Our own stock is never touched.
+- The deciding supplier's cost becomes `purchasePrice` on all product rows
+  (`field: "purchasePrice"`, `reason: "supplier-cost"`). For Storm and Kalyanchik wholesale the run can
+  use only dealer prices confirmed during that crawl, including unchanged dealer prices. If the crawl
+  cannot confirm the cost, or another supplier's dealer price would decide, the floor uses the product's
+  existing `purchasePrice`. Our own stock is never touched.
+- Storm and Kalyanchik dealer prices are stored as supplier observations in report and apply modes.
+  Standard MCP supplier-item responses include `costPrice` and `costChangedAt` only for tokens allowed to
+  read product `purchasePrice`, the same permission required for costs in `supplier_watch_run`.
 - `minMarginPercent` in the supplier watch settings (above 0 and below 100; empty or 0 turns it off; set it
   in the admin or with MCP `write_supplier-watch-settings({ data: { minMarginPercent: 20 } })`). Margin is
   `(sold − cost) / sold`, sold being the price after the product `discount`, floored like the order report.
@@ -312,7 +316,9 @@ A price rule sets our own price on a supplier-linked product while its stock kee
   decided by another supplier's data counts like any other; price changes a rule made without new supplier
   data do not (see «Price rules»). The floor lets a small catalogue through: with
   3 linked products and the defaults, up to 5 may change. A partial run applies only items of the watches
-  that succeeded; the items of the others are stale links.
+  that succeeded; the items of the others are stale links. Before writing a retry, the watch checks the
+  recomputed changes together with writes already completed in the run. If they exceed the limit, the
+  watch blocks the entire retry batch and reports any changes it already wrote.
 - When rows of one product (locales, draft and published) disagree on stock, a zeroing sets all of them to
   0; a restock happens only when every row is at 0, otherwise the report warns.
 - A watch whose listing has less than half of `lastListedCount` fails with `listing-shrank`. When two
@@ -508,12 +514,14 @@ follow "First run" above.
 
 With both Kalyanchik dealer environment variables set, `kalyanchik-opt` opens a separate cookie session
 through `https://opt.kalyanchik.ua/login/` and reads wholesale prices from authenticated listing cards.
-The guest crawl still supplies the retail price, stock and product details. If login or the dealer
-listings fail, the run reports one dealer warning and keeps previous costs for items whose price it
-could not read. The incomplete-listing warning names the affected listing URLs. If at least three
-dealer prices can be matched to guest retail prices and more than half are equal, the run warns
-with both counts and discards every dealer price it read. Previous costs are kept. With either
-credential missing, only the guest crawl runs.
+The guest crawl supplies retail prices, stock and product details. A dealer card needs a single price
+after struck-through elements are excluded. Cards with a retail price label or ambiguous numbers are
+skipped. If login or any dealer price read fails, the report puts one dealer warning first and keeps the
+affected items' previous costs. The incomplete-listing warning names the affected listing URLs.
+The retail check uses the guest listing price and reads the product page when the listing has none.
+If at least three dealer prices can be compared with retail and more than half are equal, the run
+reports both counts and discards all dealer prices from that crawl. With either credential missing,
+only the guest crawl runs.
 
 To verify the dealer prices after deploy, run `supplier_watch_run` with `mode: "report"` and one
 `watchDocumentIds` entry. Each watch has a `crawl.watches[].counts.costPricesRead` count of items

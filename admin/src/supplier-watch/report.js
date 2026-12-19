@@ -70,7 +70,10 @@ const capped = (lines, cap = LIST_CAP) =>
 
 const fullSection = (title, lines) => (lines.length === 0 ? [] : ["", `${title} (${lines.length}):`, ...lines]);
 
-const section = (title, lines) => (lines.length === 0 ? [] : ["", `${title} (${lines.length}):`, ...capped(lines)]);
+const section = (title, lines, first = []) => {
+  const total = lines.length + first.length;
+  return total === 0 ? [] : ["", `${title} (${total}):`, ...first, ...capped(lines, Math.max(0, LIST_CAP - first.length))];
+};
 
 const watchesOf = (result) => result.crawl?.watches ?? [];
 const collect = (result, list) => watchesOf(result).flatMap((watch) => watch[list] ?? []);
@@ -89,7 +92,9 @@ const statusLines = (result) => {
     }
   } else if (result.status === "skipped") lines.push(`Обхід пропущено: ${reasonText(result.reason, result)}`);
   else if (result.status === "blocked") {
-    lines.push(`Зміни не застосовано, спрацював запобіжник: ${reasonText(result.reason, result)}`);
+    const written = result.apply?.written ?? 0;
+    const what = written > 0 ? `Записано зміни ${written} товарів, решту зупинив запобіжник` : "Зміни не застосовано, спрацював запобіжник";
+    lines.push(`${what}: ${reasonText(result.reason, result)}`);
   }
   if (result.refresh && result.refresh.ok === false) {
     lines.push("Сайт не оновлено: вітрина показує старі ціни й наявність, доки її не оновити (кнопка в адмінці або refresh_storefront)");
@@ -192,7 +197,8 @@ const FIELD_TEXT = { price: "ціна", numberOf: "наявність", purchase
 const unwrittenLines = (changes) =>
   changes.map((change) => {
     const what = FIELD_TEXT[change.field] ?? change.field;
-    return `• ${what}, ${changeText(change)} — ${UNWRITTEN_TEXT[change.status] ?? "не записано"}`;
+    const why = change.skipCode === "max-change-share" ? "не записано через запобіжник" : UNWRITTEN_TEXT[change.status] ?? "не записано";
+    return `• ${what}, ${changeText(change)} — ${why}`;
   });
 
 const GONE_STOCK_TEXT = {
@@ -274,6 +280,11 @@ const CRAWL_WARNING_TEXT = {
   "dealer-costs-failed": (warning) => `ціни закупки не прочитано через помилку (${warning.message}), закупка лишається попередня`,
 };
 
+const crawlWarningLines = (result) =>
+  (result.crawl?.warnings ?? []).map((warning) =>
+    `• ${CRAWL_WARNING_TEXT[warning.code]?.(warning) ?? warning.message ?? warning.code}`
+  );
+
 const warningLines = (result) => {
   const lines = [];
   for (const warning of result.apply?.warnings ?? []) {
@@ -294,9 +305,6 @@ const warningLines = (result) => {
   const unseen = excluded.filter((item) => item.reason === "not-seen-this-run");
   for (const item of unseen.filter((entry) => okWatches.has(entry.watchDocumentId))) {
     lines.push(`• ${item.name || item.externalId}: цього разу немає в лістингу постачальника, ціну й наявність не змінено${item.url ? ` — ${item.url}` : ""}`);
-  }
-  for (const warning of result.crawl?.warnings ?? []) {
-    lines.push(`• ${CRAWL_WARNING_TEXT[warning.code]?.(warning) ?? warning.message ?? warning.code}`);
   }
   for (const listing of result.crawl?.bannedListings ?? []) {
     if (listing.status !== "failed") continue;
@@ -375,7 +383,7 @@ const isQuiet = (result, sections) =>
 const formatRunReport = (result) => {
   const name = result.supplier?.name || result.supplier?.documentId || "постачальник";
   const changes = result.apply?.changes ?? [];
-  const wouldChange = result.mode !== "apply" || result.status === "blocked";
+  const wouldChange = result.mode !== "apply" || (result.status === "blocked" && !result.apply?.written);
   const shown = wouldChange ? changes : changes.filter((change) => change.status === "applied");
   const prices = changeLines(shown, "price", (change) => !isRuleChange(change) && !isMarginChange(change));
   const rulePrices = changeLines(shown, "price", isRuleChange);
@@ -387,10 +395,11 @@ const formatRunReport = (result) => {
   const gone = collect(result, "goneItems").map((item) => `${itemLine(item)} — ${goneMarker(item, result, wouldChange)}`);
   const returned = collect(result, "returnedItems").map((item) => itemLine(item));
   const warnings = warningLines(result);
+  const crawlWarnings = crawlWarningLines(result);
   const errors = errorLines(result);
   const migration = migrationLines(result);
 
-  if (isQuiet(result, [prices, rulePrices, marginPrices, costMoves, stocks, unwritten, fresh, gone, returned, warnings, errors, migration])) {
+  if (isQuiet(result, [prices, rulePrices, marginPrices, costMoves, stocks, unwritten, fresh, gone, returned, warnings, crawlWarnings, errors, migration])) {
     const listed = watchesOf(result).reduce((sum, watch) => sum + watch.counts.listed, 0);
     return [`${name}: змін немає, переглянуто ${listed} товарів постачальника.`, ...ownStockLines(result), ...ruleLines(result), ...purchaseLines(shown, wouldChange)];
   }
@@ -411,7 +420,7 @@ const formatRunReport = (result) => {
     ...section("Нові товари", fresh),
     ...section("Зникли в постачальника", gone),
     ...section("Знову з'явились у постачальника", returned),
-    ...section("Попередження", warnings),
+    ...section("Попередження", warnings, crawlWarnings),
     ...section("Помилки", errors),
     ...section("Не враховано", unusedLines(result)),
     ...fullSection("Прив'язки, які не вдалося перенести", migration),

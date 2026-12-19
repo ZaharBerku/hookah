@@ -463,6 +463,31 @@ describe("the minimum margin on Strapi", { skip: SKIP_REASON }, () => {
     await writeSettings({ minMarginPercent: null });
   });
 
+  test("a Storm run that could not confirm a stored dealer price uses our own purchase price", async () => {
+    await writeSettings({ minMarginPercent: 20 });
+    const { supplier, ids } = await createWatchedSupplier({ a: { price: 450, costPrice: 400 } }, { adapter: "stormhookah" });
+    const product = await fixtures.createProduct({ name: "Storm missing dealer price", price: 450, stock: 10 });
+    await fixtures.products().where("document_id", product.documentId).update({ purchase_price: 300 });
+    await linkTo(product, supplier, ids[0]);
+    site.product(ids[0], { costPrice: null });
+    const adapter = {
+      ...fakeAdapter,
+      loadCosts: async () => ({ costs: null, warning: { code: "dealer-login-failed", message: "Dealer login failed" } }),
+    };
+    const result = await run(supplier, {
+      deps: { fetchText: site.fetchText, sessionFetchText: site.fetchText, adapter, refresh },
+    });
+
+    assert.equal(result.status, "ok");
+    assert.equal(result.crawl.watches[0].counts.costPricesRead, 0);
+    assert.deepEqual(result.crawl.warnings.map((warning) => warning.code), ["dealer-login-failed"]);
+    assert.equal(Number((await itemOf(supplier, ids[0])).costPrice), 400);
+    assert.deepEqual(changesOf(result, product), []);
+    assert.deepEqual(await costs(product), [300, 300]);
+    assert.deepEqual(await prices(product), [450, 450]);
+    await writeSettings({ minMarginPercent: null });
+  });
+
   test("a supplier without a cost keeps the purchase price and the floor uses it", async () => {
     await writeSettings({ minMarginPercent: 20 });
     const { supplier, ids } = await createWatchedSupplier({ a: { price: 450 } });

@@ -114,6 +114,8 @@ describe("supplier watch report", () => {
     const blocked = sampleResult();
     blocked.status = "blocked";
     blocked.reason = { code: "max-change-share", message: "x" };
+    blocked.apply.written = 0;
+    for (const item of blocked.apply.changes) item.status = "planned";
     blocked.apply.blocked = { code: "max-change-share", changedProducts: 30, linkedProducts: 40, maxChangeShare: 0.3 };
     const blockedText = formatRunReport(blocked).join("\n");
     assert.match(blockedText, /Зміни не застосовано, спрацював запобіжник: змінилось би 30 з 40 прив'язаних товарів, ліміт 30%/);
@@ -320,6 +322,19 @@ describe("supplier watch report", () => {
     assert.match(listing, /прочитано не з усіх лістингів \(https:\/\/x\/a\), для решти/);
     assert.match(warned([{ code: "something-new", message: "plain message" }]), /• plain message/);
     assert.deepEqual(formatRunReport(result({ crawl: { ...result().crawl, warnings: [] } })), formatRunReport(result()));
+  });
+
+  test("dealer warnings appear first even when fixed-price warnings fill the section", () => {
+    const warnings = Array.from({ length: 15 }, (_, index) => ({
+      code: "min-margin-fixed", productName: `Fixed ${index}`, fixedPrice: 900, floorPrice: 1000,
+    }));
+    const text = formatRunReport(result({
+      crawl: { ...result().crawl, warnings: [{ code: "kalyanchik-dealer-cost-equals-retail", equalCount: 3, matchedCount: 3 }] },
+      apply: { ...result().apply, warnings },
+    })).join("\n");
+    assert.match(text, /Попередження \(16\):\n• у Kalyanchik для 3 із 3 товарів[^\n]+\n• Fixed 0:/);
+    assert.match(text, /… і ще 1/);
+    assert.doesNotMatch(text, /Fixed 14:/);
   });
 
   test("own stock products are only counted, in one line", () => {

@@ -183,7 +183,7 @@ describe("kalyanchik-opt dealer prices", () => {
 
     const result = await adapter.loadCosts({ fetchText, listingUrls: [listingUrl], env });
 
-    assert.equal(result.warning, null);
+    assert.equal(result.warning.code, "kalyanchik-dealer-listing-incomplete");
     assert.deepEqual([...result.costs], [["10238", 1500], [`${SITE}/kalyan-hornet-flash/`, 1250]]);
     assert.deepEqual(calls, [
       ["GET", loginUrl, undefined, undefined],
@@ -234,6 +234,41 @@ describe("kalyanchik-opt dealer prices", () => {
       const result = await adapter.loadCosts({ fetchText, listingUrls: [listingUrl], env });
 
       assert.equal(result.costs.get(`${SITE}/kalyan-hornet-flash/`), 1200, tag);
+    }
+  });
+
+  test("reads the current price after an old price struck through by CSS", async () => {
+    for (const className of ["old-price", "price--through", "price_strike", "line-through"]) {
+      const listing = dealer.replace(
+        '<span class="prod-price__opt">1 200 грн</span>',
+        `<p class="prod-price__opt"><span class="${className}"><b>1 500</b></span>1&thinsp;200 грн</p>`
+      );
+      const fetchText = async (url, options) => ({ url, text: options?.form ? "Account" : url === loginUrl ? login : listing });
+      const result = await adapter.loadCosts({ fetchText, listingUrls: [listingUrl], env });
+      assert.equal(result.costs.get(`${SITE}/kalyan-hornet-flash/`), 1200, className);
+    }
+  });
+
+  test("rejects ambiguous, retail-labelled and struck dealer prices and warns about the incomplete listing", async () => {
+    const cases = [
+      '<del><span class="prod-price__opt">900 грн</span></del>',
+      '<span class="old-price"><span class="prod-price__opt">900 грн</span></span>',
+      '<span>РРЦ:</span><span class="prod-price__opt">900 грн</span>',
+      '<span class="prod-price__opt"><span>-10%</span> 900 грн</span>',
+      '<span class="prod-price__opt"><span>1</span> 200 грн</span>',
+      '<span class="prod-price__opt">1  200 грн</span>',
+      '<span class="prod-price__opt">1<!-- separator -->200 грн</span>',
+      '<span class="prod-price__opt">900 1200 грн</span>',
+      '<span class="prod-price__opt">1 500 грн 1 200 грн</span>',
+      '<span class="prod-price__opt">Уточнюйте</span>',
+    ];
+    for (const markup of cases) {
+      const listing = dealer.replace('<span class="prod-price__opt">1 200 грн</span>', markup);
+      const fetchText = async (url, options) => ({ url, text: options?.form ? "Account" : url === loginUrl ? login : listing });
+      const result = await adapter.loadCosts({ fetchText, listingUrls: [listingUrl], env });
+      assert.deepEqual([...result.costs], [["10238", 1500]], markup);
+      assert.equal(result.warning.code, "kalyanchik-dealer-listing-incomplete", markup);
+      assert.equal(result.warning.detail, listingUrl);
     }
   });
 

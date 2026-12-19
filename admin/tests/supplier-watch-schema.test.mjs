@@ -134,7 +134,7 @@ describe("supplier watch content types", () => {
     assert.deepEqual(schemaOf("supplier-item").attributes.ignoredBy.enum, ["rule", "person"]);
     assert.deepEqual(schemaOf("supplier-item").attributes.state.enum, ["new", "linked", "drafted", "ignored", "gone"]);
     assert.equal(schemaOf("supplier-item").attributes.state.default, "new");
-    assert.deepEqual(schemaOf("supplier-item").attributes.costPrice, { type: "decimal", min: 0 });
+    assert.deepEqual(schemaOf("supplier-item").attributes.costPrice, { type: "decimal", min: 0, private: true });
   });
 
   test("supplier items are indexed by supplier product id and unique per supplier", () => {
@@ -210,6 +210,7 @@ describe("supplier watch types on Strapi", { skip: SKIP_REASON }, () => {
   let admin;
   let apiToken;
   let mcpToken;
+  let costBlindToken;
   let fixtures;
 
   const documents = (uid) => strapi.documents(uid);
@@ -254,9 +255,9 @@ describe("supplier watch types on Strapi", { skip: SKIP_REASON }, () => {
     return { status: response.status, body: payload ? JSON.parse(payload) : null };
   };
 
-  const callTool = async (name, args) => {
-    await mcp("initialize", { protocolVersion: "2025-06-18", capabilities: {}, clientInfo: { name: "supplier", version: "0" } });
-    const { body } = await mcp("tools/call", { name, arguments: args });
+  const callTool = async (name, args, token = mcpToken) => {
+    await mcp("initialize", { protocolVersion: "2025-06-18", capabilities: {}, clientInfo: { name: "supplier", version: "0" } }, token);
+    const { body } = await mcp("tools/call", { name, arguments: args }, token);
     return body.result;
   };
 
@@ -280,6 +281,17 @@ describe("supplier watch types on Strapi", { skip: SKIP_REASON }, () => {
         lifespan: null,
         adminPermissions: granted
           .filter(({ action }) => /explorer\.(read|create|update)$/.test(action))
+          .map(({ action, subject, properties }) => ({ action, subject, properties, conditions: [] })),
+      },
+      owner
+    ));
+    ({ accessKey: costBlindToken } = await strapi.service("admin::api-token-admin").create(
+      {
+        name: `mcp ${randomUUID()}`,
+        description: "",
+        lifespan: null,
+        adminPermissions: granted
+          .filter(({ subject, action }) => subject === SUPPLIER_ITEM_UID && action.endsWith(".read"))
           .map(({ action, subject, properties }) => ({ action, subject, properties, conditions: [] })),
       },
       owner
@@ -556,6 +568,27 @@ describe("supplier watch types on Strapi", { skip: SKIP_REASON }, () => {
     });
     assert.equal(clash.isError, true);
     assert.match(JSON.stringify(clash.content), /already has an item/);
+  });
+
+  test("standard MCP item reads protect cost fields with product purchase price permission", async () => {
+    const supplier = await documents(SUPPLIER_UID).create({ data: { name: "Cost visibility", baseUrl: "https://supplier.example/" } });
+    const item = await documents(SUPPLIER_ITEM_UID).create({
+      data: { supplier: supplier.documentId, externalId: "cost-visibility", costPrice: 825, costChangedAt: new Date("2026-12-10T00:00:00.000Z") },
+    });
+    const calls = [
+      ["get_supplier-item", { documentId: item.documentId }, (body) => body.data],
+      ["list_supplier-item", { filters: { externalId: "cost-visibility" } }, (body) => body.results[0]],
+    ];
+    for (const [name, args, rowOf] of calls) {
+      const allowed = await callTool(name, args);
+      const denied = await callTool(name, args, costBlindToken);
+      assert.equal(allowed.isError, undefined, JSON.stringify(allowed));
+      assert.equal(denied.isError, undefined, JSON.stringify(denied));
+      assert.equal(Number(rowOf(allowed.structuredContent).costPrice), 825);
+      assert.ok(rowOf(allowed.structuredContent).costChangedAt);
+      assert.equal(rowOf(denied.structuredContent).documentId, item.documentId);
+      assert.doesNotMatch(JSON.stringify(denied), /costPrice|costChangedAt/);
+    }
   });
 
   test("MCP returns the private product fields but cannot write them", async () => {

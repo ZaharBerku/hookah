@@ -25,7 +25,7 @@ const publicItem = (item) => ({
  * they are stale links in the diff. `now` dates the data of the other suppliers. The context carries the
  * minimum margin setting.
  */
-const loadSupplierWorkList = async ({ strapi, supplier, runAt, now = new Date() }) => {
+const loadSupplierWorkList = async ({ strapi, supplier, runAt, confirmedCosts = null, now = new Date() }) => {
   const documentId = typeof supplier === "string" ? supplier : supplier?.documentId;
   if (!documentId) throw new Error("loadSupplierWorkList needs a supplier documentId");
   const runTime = toTime(runAt);
@@ -46,6 +46,7 @@ const loadSupplierWorkList = async ({ strapi, supplier, runAt, now = new Date() 
     context: {
       supplierDocumentId: documentId,
       runTime,
+      confirmedCosts,
       now: toTime(now) ?? Date.now(),
       minMargin: minMarginOf(settings),
       minMarginChangedAt: settings.minMarginChangedAt ?? null,

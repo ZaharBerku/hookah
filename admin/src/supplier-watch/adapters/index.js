@@ -20,4 +20,6 @@ const getAdapter = (name) => {
 // A name not registered in this build keeps colour links, which then leave the stock alone.
 const adapterHasOptions = (name) => !Object.hasOwn(ADAPTERS, name) || ADAPTERS[name].hasOptions !== false;
 
-module.exports = { ADAPTER_NAMES, adapterHasOptions, getAdapter };
+const adapterHasDealerCosts = (name) => Object.hasOwn(ADAPTERS, name) && typeof ADAPTERS[name].loadCosts === "function";
+
+module.exports = { ADAPTER_NAMES, adapterHasDealerCosts, adapterHasOptions, getAdapter };

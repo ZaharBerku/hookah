@@ -72,7 +72,7 @@ const { registerStorefrontMcpTool } = require("./storefront/mcp-tool");
 const { registerSetProductTobaccoTool } = require("./api/product/mcp/set-product-tobacco");
 const { registerSetPurchasePricesTool } = require("./api/product/mcp/set-purchase-prices");
 const { registerMediaUploadMcpTool } = require("./media/mcp-upload-tool");
-const { registerSupplierWatchMcpTools } = require("./supplier-watch/mcp-tools");
+const { registerSupplierWatchMcpTools, restrictSupplierItemMcpCosts } = require("./supplier-watch/mcp-tools");
 const {
   bootSupplierWatchWhenListening,
   stopSupplierWatchScheduler,
@@ -102,6 +102,7 @@ module.exports = {
     registerSetProductTobaccoTool(strapi);
     registerSetPurchasePricesTool(strapi);
     registerMediaUploadMcpTool(strapi);
+    restrictSupplierItemMcpCosts(strapi);
     registerSupplierWatchMcpTools(strapi);
     strapi.documents.use(productDocumentMiddleware(strapi));
     strapi.documents.use(typeDocumentMiddleware(strapi));

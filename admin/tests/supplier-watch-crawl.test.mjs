@@ -712,7 +712,7 @@ describe("supplier crawl on Strapi", { skip: SKIP_REASON }, () => {
     const success = await report(signedIn(dealer));
     assert.equal(success.status, "ok");
     assert.equal(success.crawl.watches[0].counts.costPricesRead, 2);
-    assert.deepEqual(success.crawl.warnings, []);
+    assert.deepEqual(success.crawl.warnings.map((warning) => warning.code), ["kalyanchik-dealer-listing-incomplete"]);
     const dealerEco = await itemOf(supplier, "10238");
     const dealerFlash = await itemOf(supplier, "10243");
     assert.deepEqual([Number(dealerEco.costPrice), Number(dealerEco.price)], [1500, 1500]);
@@ -738,61 +738,121 @@ describe("supplier crawl on Strapi", { skip: SKIP_REASON }, () => {
     assert.equal(await itemOf(supplier, "10243"), undefined);
   });
 
-  test("discards a dealer run with mostly retail prices and accepts a minority of matches", async () => {
+  test("rejects retail-only dealer prices using product-page RRPs and never applies stale report costs", async () => {
     const base = "https://opt.kalyanchik.ua/";
-    const listingUrl = `${base}kaljany/`;
-    const { supplier } = await setup({ watches: [{ listingUrl }] });
+    const listingUrl = (index) => `${base}listing-${index}/`;
+    const { supplier, watches } = await setup({ watches: [{ listingUrl: listingUrl(0) }, { listingUrl: listingUrl(1) }] });
+    await strapi.documents(SUPPLIER_UID).update({ documentId: supplier.documentId, data: { mode: "apply" } });
     const externalIds = ["10238", "10239", "10240", "10241"];
-    const productUrl = (externalId) => `${base}${externalId}_kalyan_hornet_eco_01/`;
-    const listing = (prices, session = "") => `
+    const productUrl = (id) => `${base}${id}_kalyan_hornet_eco_01/`;
+    const login = fixture("kalyanchik-dealer-login.html");
+    const listing = (index, prices, session = "") => `
       ${session}
       <main class="catalog-block__right"><div id="catalog-list">
-        ${externalIds.map((id, index) => `
+        ${externalIds.slice(index * 2, index * 2 + 2).map((id, offset) => `
           <div class="productions-slider__card">
-            <a href="${productUrl(id)}"><span class="prod-name">Hornet ECO ${id}</span></a>
-            <span class="prod-price__opt">${prices[index]} грн</span>
+            <a href="${productUrl(id)}"><span class="prod-name">Кальян Hornet ECO 01</span></a>
+            ${prices ? `<span class="prod-price__opt">${prices[index * 2 + offset]} грн</span>` : ""}
             <a class="btn-buy">Купить</a>
           </div>
         `).join("")}
       </div></main>`;
-    const product = fixture("product-no-options.html");
-    const guest = listing([1500, 1500, 1500, 1500]);
+    const indexOf = (url) => [listingUrl(0), listingUrl(1)].indexOf(url);
     const fetchText = async (url) => {
-      if (url === listingUrl) return { url, text: guest };
+      const index = indexOf(url);
+      if (index !== -1) return { url, text: listing(index, null) };
       const id = externalIds.find((externalId) => productUrl(externalId) === url);
       assert.ok(id, "expected a guest product request");
-      return { url, text: product.replaceAll("10238", id) };
+      return { url, text: fixture("product-no-options.html").replaceAll("10238", id) };
     };
-    const report = (prices) => {
+    const monitor = (prices, options = {}) => {
       nextDay();
-      const dealer = listing(prices, '<a href="/logout/">Logout</a>');
-      const sessionFetchText = async (url, options) => ({
+      const sessionFetchText = async (url, request) => ({
         url,
-        text: options?.form ? "Account" : url === `${base}login/` ? fixture("kalyanchik-dealer-login.html") : dealer,
+        text: url === `${base}login/` || !prices
+          ? login
+          : request?.form ? "Account" : listing(indexOf(url), prices, '<a href="/logout/">Logout</a>'),
       });
       const env = { KALYANCHIK_DEALER_LOGIN: "example@example.test", KALYANCHIK_DEALER_PASSWORD: "test-password" };
-      return runSupplier({ strapi, supplier: supplier.documentId, mode: "report", now, deps: { fetchText, sessionFetchText, env } });
+      const refresh = async () => ({ ok: true });
+      return runSupplier({ strapi, supplier: supplier.documentId, now, deps: { fetchText, sessionFetchText, env, refresh }, ...options });
     };
     const costs = async () => (await itemRows(supplier)).map((item) => item.costPrice === null ? null : Number(item.costPrice));
+    const readCounts = (result) => result.crawl.watches.map((watch) => watch.counts.costPricesRead);
 
-    const accepted = await report([1500, 1200, 1250, 1300]);
-    assert.equal(accepted.status, "ok");
-    assert.deepEqual(accepted.crawl.warnings, []);
-    assert.equal(accepted.crawl.watches[0].counts.costPricesRead, 4);
-    assert.deepEqual(await costs(), [1500, 1200, 1250, 1300]);
+    const partial = await monitor([1500, 1500], { mode: "report", watchDocumentIds: [watches[0].documentId] });
+    assert.equal(partial.status, "ok");
+    assert.equal(partial.crawl.partialRun, true);
+    assert.deepEqual(readCounts(partial), [2]);
+    assert.deepEqual(await costs(), [1500, 1500]);
+    const product = await linkProduct(supplier, "10238");
+    const productRows = () => fixtures.products().where("document_id", product.documentId);
+    await productRows().update({ purchase_price: 1000, price: 1500, number_of: 10, stock_base: 10 });
+    const productPrices = async () => (await productRows().select("purchase_price", "price"))
+      .map(({ purchase_price, price }) => [Number(purchase_price), Number(price)]);
 
-    const last = await itemOf(supplier, "10241");
-    await strapi.documents(SUPPLIER_ITEM_UID).update({ documentId: last.documentId, data: { costPrice: null } });
-    await linkProduct(supplier, "10241");
-    const rejected = await report([1500, 1500, 1500, 1400]);
-    assert.equal(rejected.status, "ok");
-    assert.equal(rejected.crawl.watches[0].counts.costPricesRead, 0);
-    assert.deepEqual(await costs(), [1500, 1200, 1250, null]);
-    assert.deepEqual(rejected.crawl.warnings.map(({ code, equalCount, matchedCount }) => ({ code, equalCount, matchedCount })), [
-      { code: "kalyanchik-dealer-cost-equals-retail", equalCount: 3, matchedCount: 4 },
-    ]);
-    assert.match(formatRunReport(rejected).join("\n"), /Попередження \(1\):\n• у Kalyanchik для 3 із 4 товарів дилерська ціна збігається з роздрібною/);
-    assert.ok(rejected.apply.changes.every((change) => change.field !== "purchasePrice"));
+    await withSettings({ minMarginPercent: 20 }, async () => {
+      const rejected = await monitor([1500, 1500, 1500, 1400]);
+      assert.equal(rejected.status, "ok");
+      assert.deepEqual(readCounts(rejected), [0, 0]);
+      assert.deepEqual(await costs(), [1500, 1500, null, null]);
+      assert.deepEqual(rejected.crawl.warnings.map(({ code, equalCount, matchedCount }) => ({ code, equalCount, matchedCount })), [
+        { code: "kalyanchik-dealer-cost-equals-retail", equalCount: 3, matchedCount: 4 },
+      ]);
+      assert.match(formatRunReport(rejected).join("\n"), /Попередження \(1\):\n• у Kalyanchik для 3 із 4 товарів дилерська ціна збігається з роздрібною/);
+      assert.deepEqual(rejected.apply.changes, []);
+      assert.ok((await productPrices()).every(([cost, price]) => cost === 1000 && price === 1500));
+
+      const failed = await monitor(null);
+      assert.deepEqual(failed.crawl.warnings.map((warning) => warning.code), ["dealer-login-failed"]);
+      assert.deepEqual(readCounts(failed), [0, 0]);
+      assert.deepEqual(failed.apply.changes, []);
+      assert.ok((await productPrices()).every(([cost, price]) => cost === 1000 && price === 1500));
+
+      const accepted = await monitor([1500, 1200, 1250, 1300]);
+      assert.equal(accepted.status, "ok");
+      assert.deepEqual(accepted.crawl.warnings, []);
+      assert.deepEqual(readCounts(accepted), [2, 2]);
+      assert.deepEqual(await costs(), [1500, 1200, 1250, 1300]);
+      assert.deepEqual(accepted.apply.changes.map(({ field, to, status }) => [field, to, status]), [
+        ["price", 1880, "applied"],
+        ["purchasePrice", 1500, "applied"],
+      ]);
+      assert.ok((await productPrices()).every(([cost, price]) => cost === 1500 && price === 1880));
+    });
+  });
+
+  test("does not use a dealer price from a listing card that redirects to a different product", async () => {
+    const base = "https://opt.kalyanchik.ua/";
+    const listingUrl = `${base}redirected-listing/`;
+    const { supplier } = await setup({ watches: [{ listingUrl }] });
+    const original = `${base}10239_kalyan_hornet_eco_01/`;
+    const target = `${base}10238_kalyan_hornet_eco_01/`;
+    const guest = `
+      <main class="catalog-block__right"><div id="catalog-list">
+        <div class="productions-slider__card">
+          <a href="${original}"><span class="prod-name">Hornet ECO 01</span></a>
+          <span class="prod-price__opt">1500 грн</span>
+          <a class="btn-buy">Купить</a>
+        </div>
+      </div></main>`;
+    const dealer = guest.replace("1500 грн", "1200 грн").replace("<main", '<a href="/logout/">Logout</a><main');
+    const fetchText = async (url) => url === listingUrl
+      ? { url, text: guest }
+      : { url: target, text: fixture("product-no-options.html") };
+    const env = { KALYANCHIK_DEALER_LOGIN: "example@example.test", KALYANCHIK_DEALER_PASSWORD: "test-password" };
+    const sessionFetchText = async (url, options) => ({
+      url,
+      text: options?.form ? "Account" : url === `${base}login/` ? fixture("kalyanchik-dealer-login.html") : dealer,
+    });
+
+    nextDay();
+    const result = await runSupplier({ strapi, supplier: supplier.documentId, now, deps: { fetchText, sessionFetchText, env } });
+
+    assert.equal(result.status, "ok");
+    assert.equal(result.crawl.watches[0].counts.costPricesRead, 0);
+    assert.deepEqual(result.crawl.warnings.map((warning) => warning.code), ["kalyanchik-dealer-listing-incomplete"]);
+    assert.equal((await itemOf(supplier, "10238")).costPrice, null);
   });
 
   const unlinkProduct = (product) => strapi.db.query(SUPPLIER_LINK_UID).deleteMany({ where: { product: product.documentId } });

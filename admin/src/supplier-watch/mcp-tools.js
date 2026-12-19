@@ -420,6 +420,29 @@ const buildPriceRulesTool = (z) => ({
   },
 });
 
+const restrictSupplierItemMcpCosts = (strapi) => {
+  const mcp = strapi.ai?.mcp;
+  if (!mcp?.isEnabled()) return;
+  const register = mcp.registerTool.bind(mcp);
+  const itemTools = new Set(["list_supplier-item", "get_supplier-item", "create_supplier-item", "update_supplier-item"]);
+  mcp.registerTool = (tool) => {
+    if (!itemTools.has(tool.name)) return register(tool);
+    return register({
+      ...tool,
+      createHandler(instance, context) {
+        const handle = tool.createHandler(instance, context);
+        if (canReadCost(context)) return handle;
+        return async (request) => {
+          const result = await handle(request);
+          if (!result.structuredContent) return result;
+          const body = withoutCosts(result.structuredContent);
+          return { ...result, structuredContent: body, content: [{ type: "text", text: JSON.stringify(body) }] };
+        };
+      },
+    });
+  };
+};
+
 const registerSupplierWatchMcpTools = (strapi, { zod, deps } = {}) => [
   registerMcpTool(strapi, RUN_TOOL, (z) => buildRunTool(z, deps), zod),
   registerMcpTool(strapi, LINK_TOOL, buildLinkTool, zod),
@@ -445,5 +468,6 @@ module.exports = {
   buildUnlinkTool,
   capLists,
   registerSupplierWatchMcpTools,
+  restrictSupplierItemMcpCosts,
   withoutCosts,
 };

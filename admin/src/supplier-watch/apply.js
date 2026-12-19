@@ -44,6 +44,7 @@ const planEntry = (entry, context, okWatches) => {
   const diff = diffProduct(entry, links, {
     ...(context?.now == null ? {} : { now: new Date(context.now) }),
     minMargin: context?.minMargin ?? null,
+    confirmedCosts: context?.confirmedCosts ?? null,
   });
   return {
     links,
@@ -215,7 +216,7 @@ const replaceChanges = (changes, documentId, fresh) => {
 // A product skipped as busy or changed is re-read and retried once after the others; one marked as our own
 // stock during the run loses its changes. Skip warnings go to `warnings` as they happen, so they survive a
 // later throw.
-const applyChanges = async (strapi, plan, warnings = []) => {
+const applyChanges = async (strapi, plan, warnings = [], checkChanges = null) => {
   const { changes, snapshots } = plan;
   const canRetry = Boolean(plan.context);
   const retry = [];
@@ -237,6 +238,7 @@ const applyChanges = async (strapi, plan, warnings = []) => {
     markOutcome(productChanges, outcome);
     if (outcome.status !== "applied") warnings.push(skipWarning(documentId, productChanges, outcome.code));
   }
+  const retryPlans = [];
   for (const { documentId, code } of retry) {
     const fresh = await freshPlan(strapi, documentId, plan);
     if (!fresh) {
@@ -249,7 +251,16 @@ const applyChanges = async (strapi, plan, warnings = []) => {
     const staleWarnings = plan.diffWarningsByProduct?.get(documentId);
     if (staleWarnings) plan.warnings = plan.warnings.filter((warning) => !staleWarnings.has(warning));
     warnings.push(...fresh.warnings);
-    if (fresh.changes.length === 0) continue;
+    if (fresh.changes.length > 0) retryPlans.push({ documentId, fresh });
+  }
+  const blocked = retryPlans.length > 0
+    ? checkChanges?.(changes.filter((change) => change.status === "applied" || change.status === "planned")) ?? null
+    : null;
+  for (const { documentId, fresh } of retryPlans) {
+    if (blocked) {
+      markOutcome(fresh.changes, { status: "skipped", code: blocked.code });
+      continue;
+    }
     const outcome = await applyProductChanges(strapi, { documentId, expected: fresh.rows, expectedRule: fresh.rule, changes: fresh.changes });
     if (outcome.code === "own-stock") {
       replaceChanges(changes, documentId, []);
@@ -259,7 +270,7 @@ const applyChanges = async (strapi, plan, warnings = []) => {
     if (outcome.status !== "applied") warnings.push(skipWarning(documentId, fresh.changes, outcome.code));
   }
   const written = new Set(changes.filter((change) => change.status === "applied").map((change) => change.productDocumentId)).size;
-  return { written, warnings };
+  return { written, warnings, blocked };
 };
 
 const isCostOnly = (change) => change.field === "purchasePrice";

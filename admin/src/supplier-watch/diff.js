@@ -120,7 +120,13 @@ const ruleSnapshot = (rule) => ({
 
 const hasPrice = (entry) => positivePrice(entry.link.item?.price) !== null;
 
-const costOf = (entry) => (entry ? positivePrice(entry.link.item?.costPrice) : null);
+const costOf = (entry, confirmedCosts) => {
+  const item = entry?.link.item;
+  if (!item) return {};
+  const confirmed = confirmedCosts?.get(item.documentId);
+  if (confirmed || entry.link.supplier?.hasDealerCosts) return confirmed ?? {};
+  return { price: positivePrice(item.costPrice), changedAt: item.costChangedAt };
+};
 
 // The in-stock link of the best-ranked supplier sets the price; while nobody has the product, the
 // best-ranked fresh link that is not gone and has a price does. An in-stock link without a price keeps it.
@@ -136,10 +142,10 @@ const priceSource = (ranked) => {
  * used now) and `own` (it belongs to the supplier being run). Stock: 10 when any fresh link is in stock;
  * 0 only when every link is fresh and out. Price: see `priceSource`, held back while a better-ranked link
  * is stale, then passed through the product's `priceRule`; a fixed price ignores the suppliers. With
- * `minMargin`, a price below that margin over the cost (the winner's costPrice, else our purchasePrice) is
+ * `minMargin`, a price below that margin over the cost (the winner's confirmed dealer cost or known non-dealer cost, else our purchasePrice) is
  * raised to the floor; a fixed price only warns. The winner's cost becomes our purchasePrice.
  */
-const diffProduct = ({ documentId, rows, priceRule = null }, links, { now = new Date(), minMargin = null } = {}) => {
+const diffProduct = ({ documentId, rows, priceRule = null }, links, { now = new Date(), minMargin = null, confirmedCosts = null } = {}) => {
   const product = summarizeRows(rows);
   const ranked = rankLinks(links).map((link) => ({ link, verdict: linkVerdict(link) }));
   const changes = [];
@@ -164,7 +170,7 @@ const diffProduct = ({ documentId, rows, priceRule = null }, links, { now = new 
   const differing = (to) => product.prices.find((price) => price === null || !samePrice(price, to));
   const staleAbove = (entry) => ranked.slice(0, ranked.indexOf(entry)).filter((other) => other.verdict.state === "stale");
   const rule = priceRule ? ruleSnapshot(priceRule) : null;
-  const winnerCost = costOf(winner);
+  const { price: winnerCost = null, changedAt: costChangedAt = null } = costOf(winner, confirmedCosts);
   const cost = winnerCost ?? product.purchasePrice;
   const marginFields = (price) => ({ cost, minMarginPercent: minMargin, marginPercent: roundedMargin(marginAt(price, product.discount, cost)) });
   if (rule?.kind === "fixed") {
@@ -194,7 +200,7 @@ const diffProduct = ({ documentId, rows, priceRule = null }, links, { now = new 
         if (priceHeldBy.length === 0) {
           const sourceChangedAt = winner.link.item.lastChangeAt ?? null;
           const ruled = rule ? { reason: "price-rule", supplierPrice, priceRule: rule, sourceChangedAt } : { reason: "price-changed" };
-          const floorSourceChangedAt = latestDate([sourceChangedAt, winner.link.item.costChangedAt]);
+          const floorSourceChangedAt = latestDate([sourceChangedAt, costChangedAt]);
           const floored = floor === null ? {} : { reason: "min-margin", supplierPrice, priceRule: rule, sourceChangedAt: floorSourceChangedAt, targetPrice: target, ...marginFields(floor) };
           changes.push({ ...base(winner), option: null, field: "price", from: current, to, ...ruled, ...floored, sources: [sourceOf(winner)] });
         }

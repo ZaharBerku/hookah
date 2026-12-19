@@ -10,6 +10,7 @@ import { BASE, createSite, fakeAdapter } from "./support/supplier-site.mjs";
 const require = createRequire(import.meta.url);
 const { PriceRuleRefusal, cleanRule, rulePrice, ruleKey, winningRule } = require("../src/supplier-watch/price-rules.js");
 const { RESTOCK_QUANTITY, diffProduct } = require("../src/supplier-watch/diff.js");
+const { crawlSupplier } = require("../src/supplier-watch/crawl.js");
 const { runSupplier } = require("../src/supplier-watch/run.js");
 const { applyChanges, planChanges } = require("../src/supplier-watch/apply.js");
 const { loadSupplierWorkList } = require("../src/supplier-watch/work-list.js");
@@ -667,6 +668,40 @@ describe("price rules on Strapi", { skip: SKIP_REASON }, () => {
     assert.deepEqual(await stocks(product), [10, 10]);
   });
 
+  test("the retry batch counts against the valve together with prices already written", async (t) => {
+    const { supplier, ids } = await createWatchedSupplier(["a"], { maxChangeShare: 0, minChangeFloor: 5 });
+    const products = [];
+    for (let index = 0; index < 6; index += 1) {
+      const product = await productOf({ name: `Retry valve ${index}`, price: 1500 });
+      await linkTo(product, supplier, ids[0]);
+      products.push(product);
+      if (index > 0) await setPriceRule(strapi, { documentId: product.documentId, rule: { kind: "fixed", fixedPrice: 1777 } });
+    }
+    const rules = strapi.db.query(SUPPLIER_PRICE_RULE_UID);
+    const findMany = rules.findMany.bind(rules);
+    let removed = 0;
+    t.mock.method(rules, "findMany", async (...args) => {
+      const found = await findMany(...args);
+      if (removed === 0 && found.length === 5) {
+        ({ count: removed } = await rules.deleteMany({ where: { id: { $in: found.map((rule) => rule.id) } } }));
+      }
+      return found;
+    });
+
+    const result = await run(supplier);
+
+    assert.equal(removed, 5);
+    assert.equal(result.status, "blocked");
+    assert.equal(result.apply.blocked.code, "max-change-share");
+    assert.deepEqual([result.apply.blocked.changedProducts, result.apply.blocked.allowedChanges, result.apply.written], [6, 5, 1]);
+    assert.deepEqual(await prices(products[0]), [2000, 2000]);
+    for (const product of products.slice(1)) {
+      assert.deepEqual(changesOf(result, product), [["price", 2000, "skipped"]]);
+      assert.deepEqual(await prices(product), [1500, 1500]);
+    }
+    assert.match(formatRunReport(result).join("\n"), /Записано зміни 1 товарів, решту зупинив запобіжник/);
+  });
+
   test("retrying after a fixed price meets the margin drops only its old warning", async () => {
     const settings = await strapi.documents(SUPPLIER_WATCH_SETTINGS_UID).create({ data: { minMarginPercent: 20 } });
     const { supplier, ids } = await createWatchedSupplier(["a"]);
@@ -677,10 +712,12 @@ describe("price rules on Strapi", { skip: SKIP_REASON }, () => {
       await setPriceRule(strapi, { target: "product", documentId: entry.documentId, rule: { kind: "fixed", fixedPrice: 2100 } });
     }
     const item = await itemOf(supplier, ids[0]);
-    await strapi.db.query(SUPPLIER_ITEM_UID).update({ where: { id: item.id }, data: { costPrice: 2000 } });
-
+    site.product(ids[0], { costPrice: 2000 });
+    const crawled = await crawlSupplier({ strapi, supplier: supplier.documentId, now, fetchText: site.fetchText, adapter: fakeAdapter });
+    const confirmedCosts = crawled.confirmedCosts;
+    assert.equal(confirmedCosts.get(item.documentId)?.price, 2000);
     const runAt = new Date(clock);
-    const workList = await loadSupplierWorkList({ strapi, supplier: supplier.documentId, runAt, now: runAt });
+    const workList = await loadSupplierWorkList({ strapi, supplier: supplier.documentId, runAt, now: runAt, confirmedCosts });
     const workListWarning = { productDocumentId: product.documentId, code: "work-list-warning" };
     workList.warnings.push(workListWarning);
     const watch = await strapi.db.query(SUPPLIER_WATCH_UID).findOne({ where: { supplier: { documentId: supplier.documentId } } });

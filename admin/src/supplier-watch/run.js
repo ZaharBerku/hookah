@@ -107,7 +107,13 @@ const evaluate = async ({ strapi, supplier, mode, crawl, refresh, now }) => {
   const apply = emptyApply(maxChangeShareOf(supplier), minChangeFloorOf(supplier));
   if (crawl.status !== "ok" && crawl.status !== "partial") return { apply, refreshResult: null };
 
-  const workList = await loadSupplierWorkList({ strapi, supplier: supplier.documentId, runAt: crawl.startedAt, now: now() });
+  const workList = await loadSupplierWorkList({
+    strapi,
+    supplier: supplier.documentId,
+    runAt: crawl.startedAt,
+    confirmedCosts: crawl.confirmedCosts,
+    now: now(),
+  });
   const okWatches = new Set(crawl.watches.filter((watch) => watch.status === "ok").map((watch) => watch.watch.documentId));
   const plan = planChanges({ workList, watchDocumentIds: okWatches });
   apply.heldBack = plan.heldBack;
@@ -119,23 +125,27 @@ const evaluate = async ({ strapi, supplier, mode, crawl, refresh, now }) => {
   apply.multiSupplierProducts = workList.products.filter(
     (entry) => new Set(entry.links.map((link) => link.supplier?.documentId ?? null)).size > 1
   ).length;
-  apply.changedProducts = visibleProducts(plan.changes).size;
-  apply.valveExemptProducts = valveExemptProducts(plan.changes, { supplier, minMarginChangedAt: workList.context.minMarginChangedAt }).size;
-  apply.blocked = safetyBlock({
-    crawl,
-    changedProducts: apply.changedProducts - apply.valveExemptProducts,
-    valveExemptProducts: apply.valveExemptProducts,
-    linkedProducts: apply.linkedProducts,
-    maxChangeShare: apply.maxChangeShare,
-    minChangeFloor: apply.minChangeFloor,
-  });
+  const checkChanges = (changes) => {
+    apply.changedProducts = visibleProducts(changes).size;
+    apply.valveExemptProducts = valveExemptProducts(changes, { supplier, minMarginChangedAt: workList.context.minMarginChangedAt }).size;
+    return safetyBlock({
+      crawl,
+      changedProducts: apply.changedProducts - apply.valveExemptProducts,
+      valveExemptProducts: apply.valveExemptProducts,
+      linkedProducts: apply.linkedProducts,
+      maxChangeShare: apply.maxChangeShare,
+      minChangeFloor: apply.minChangeFloor,
+    });
+  };
+  apply.blocked = checkChanges(plan.changes);
 
   const skipWarnings = [];
   let refreshResult = null;
   let applyError = null;
   if (mode === "apply" && !apply.blocked && plan.changes.length > 0) {
     try {
-      await applyChanges(strapi, plan, skipWarnings);
+      const outcome = await applyChanges(strapi, plan, skipWarnings, checkChanges);
+      apply.blocked = outcome.blocked;
     } catch (error) {
       applyError = { code: "apply-error", message: errorMessage(error) };
       for (const change of plan.changes) if (change.status === "planned") change.status = "not-applied";

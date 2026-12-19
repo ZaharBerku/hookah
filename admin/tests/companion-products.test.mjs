@@ -7,7 +7,7 @@ import { SKIP_REASON, adminClient, createTestImage, startStrapi } from "./suppor
 
 const require = createRequire(import.meta.url);
 const { productKind } = require("../src/companions/kind.js");
-const { marginShare, byMargin } = require("../src/companions/graphql.js");
+const { marginShare } = require("../src/companions/graphql.js");
 const { transformDocument, handleInvisibleAttributes } = loadNativeFormTransforms();
 
 const PRODUCT = "api::product.product";
@@ -39,20 +39,6 @@ test("marginShare is the share of the discounted price left after the purchase p
   assert.equal(marginShare({ price: 100 }), null);
   assert.equal(marginShare({ price: 0, purchasePrice: 10 }), null);
   assert.equal(marginShare(undefined), null);
-});
-
-test("byMargin puts the highest margin first and keeps the editor's order for the rest", () => {
-  const targets = [
-    { documentId: "low", price: 100, purchasePrice: 80 },
-    { documentId: "unknown-a", price: 100 },
-    { documentId: "high", price: 100, purchasePrice: 30 },
-    { documentId: "loss", price: 100, purchasePrice: 120 },
-    { documentId: "unknown-b", price: 100, purchasePrice: null },
-    { documentId: "tie", price: 200, purchasePrice: 160 },
-  ];
-  assert.deepEqual(byMargin(["low", "unknown-a", "missing", "high", "loss", "unknown-b", "tie"], targets), [
-    "high", "low", "tie", "loss", "unknown-a", "missing", "unknown-b",
-  ]);
 });
 
 describe("companion products on PostgreSQL", { skip: SKIP_REASON }, () => {
@@ -200,25 +186,6 @@ describe("companion products on PostgreSQL", { skip: SKIP_REASON }, () => {
     assert.deepEqual(await names(source), ["Swipe C", "Tongs A"], "a draft does not change the storefront");
     await companions.unpublish({});
     assert.deepEqual(await names(source), []);
-  });
-
-  test("orders companions by margin share, keeping the purchase price private", async () => {
-    const source = await createProduct("Кальян Margin", "hookah");
-    const thin = await createProduct("Coal Thin", "coal", 2, { price: 90, purchasePrice: 71 });
-    const unknown = await createProduct("Tongs Unknown");
-    const discounted = await createProduct("Swipe Discounted", "tobacco", 2, { price: 200, discount: 50, purchasePrice: 70 });
-    const fat = await createProduct("Calaud Fat", "accessory", 2, { price: 135, purchasePrice: 47 });
-    await publishRules([["hookah-full", [thin, unknown, discounted, fat]]]);
-    assert.deepEqual(await names(source), ["Calaud Fat", "Swipe Discounted", "Coal Thin", "Tongs Unknown"]);
-    await translate(source, "hookah");
-    for (const product of [thin, unknown, fat]) await translate(product, product === thin ? "coal" : "accessory");
-    await translate(discounted, "tobacco");
-    assert.deepEqual(await names(source, "ru"), [
-      "Calaud Fat RU", "Swipe Discounted RU", "Coal Thin RU", "Tongs Unknown RU",
-    ]);
-    for (const row of (await query(source, "uk")).data.companionProducts) {
-      assert.equal(JSON.stringify(row).includes("purchasePrice"), false);
-    }
   });
 
   test("offers sold-out companions, marked out of stock, only to a caller that asks for them", async () => {
@@ -480,5 +447,39 @@ describe("companion products on PostgreSQL", { skip: SKIP_REASON }, () => {
     await expectRefresh(1, () => companions.update({ status: "published", data: { rules } }));
     await expectRefresh(1, () => companions.unpublish({}));
     await expectRefresh(0, () => companions.unpublish({}));
+  });
+  test("each pick is replaced by the most profitable product of its kind in stock", async () => {
+    const source = await createProduct("Кальян Margin", "hookah");
+    const thin = await createProduct("Coal Thin", "coal", 2, { price: 90, purchasePrice: 71 });
+    const plain = await createProduct("Coal Plain", "coal");
+    const tongs = await createProduct("Tongs Plain");
+    const swipe = await createProduct("Swipe Plain", "tobacco");
+    const best = await createProduct("Coal Best", "coal", 2, { price: 200, discount: 50, purchasePrice: 40 });
+    const second = await createProduct("Coal Second", "coal", 2, { price: 100, purchasePrice: 50 });
+    const gone = await createProduct("Coal Gone", "coal", 0, { price: 100, purchasePrice: 10 });
+    const fat = await createProduct("Calaud Fat", "accessory", 2, { price: 135, purchasePrice: 47 });
+    const priced = [thin, best, second, gone, fat];
+    try {
+      await publishRules([["hookah-full", [thin, plain, tongs, swipe]]]);
+      assert.deepEqual(await names(source), ["Coal Best", "Coal Second", "Calaud Fat", "Swipe Plain"]);
+      for (const row of (await query(source, "uk")).data.companionProducts) {
+        assert.equal(JSON.stringify(row).includes("purchasePrice"), false);
+      }
+
+      await translate(source, "hookah");
+      for (const product of [thin, best]) await translate(product, "coal");
+      await translate(fat);
+      await translate(swipe, "tobacco");
+      assert.deepEqual(
+        await names(source, "ru"),
+        ["Coal Best RU", "Coal Thin RU", "Calaud Fat RU", "Swipe Plain RU"],
+        "a product without the page's locale gives its place to the next best"
+      );
+
+      await publishRules([["coal", [plain, tongs]]]);
+      assert.deepEqual(await names(best), ["Coal Second", "Calaud Fat"], "the source is never its own companion");
+    } finally {
+      for (const { documentId } of priced) await products().delete({ documentId, locale: "*" });
+    }
   });
 });

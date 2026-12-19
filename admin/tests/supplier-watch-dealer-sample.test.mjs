@@ -15,6 +15,11 @@ const PRICE_LABEL = "Ваша ціна";
 const NORMALIZED_PRICE_LABEL = "ваша ціна";
 const CURRENCY = "грн";
 const DEBT_LABEL = "Борг";
+const WHOLESALE_PRICE = "Оптова ціна: 1 150 грн";
+const NORMALIZED_WHOLESALE_PRICE = "оптова ціна: 1 150 грн";
+const PRIVATE_DEBT = "Ваш борг 12 500 грн";
+const PRIVATE_ORDER = "Ваше замовлення № 12";
+const STOCK_AND_CART_LABELS = ["В наявності", "Під замовлення", "Под заказ", "В кошик", "В корзину", "Купити"];
 const { SUPPLIER_UID, SUPPLIER_WATCH_UID } = require("../src/supplier-watch/content-types.js");
 const { PRODUCT_UID } = require("../src/supplier-watch/permissions.js");
 const { registerSupplierWatchMcpTools } = require("../src/supplier-watch/mcp-tools.js");
@@ -178,7 +183,7 @@ test("withholds account details when the page has no catalog container", async (
   const sample = result.structuredContent;
   assert.equal(sample.loginVerified, true);
   assert.deepEqual(sample.cards, []);
-  assert.equal(sample.catalogHtml, "<main>\n  <p>\n  <p>\n  <p>\n  <p>");
+  assert.equal(sample.catalogHtml, "<main>\n  [omitted .account]\n  [omitted .phone]\n  [omitted .address]\n  [omitted .balance]");
   assert.deepEqual(sample.priceBlocks, []);
   assert.equal(sample.parseError, "not a listing page");
   assert.equal(sample.costsCount, 0);
@@ -415,8 +420,9 @@ test("serializes allowed labels as UTF-8 and replaces other text", async () => {
     listing: fixture("kalyanchik-dealer-sample.html").replace("Dealer price markup", `${PRICE_LABEL}: 1250 ${CURRENCY} Private words &lt;img&gt;`),
   });
   const { structuredContent: sample } = await call();
-  assert.ok(sample.cards[0].html.includes(`${NORMALIZED_PRICE_LABEL}: # ${CURRENCY} [text]`));
-  assert.equal(sample.cards[0].priceBlocks.length, 1);
+  const price = `${NORMALIZED_PRICE_LABEL}: 1250 ${CURRENCY} [text]`;
+  assert.ok(sample.cards[0].html.includes(price));
+  assert.ok(sample.cards[0].priceBlocks.includes(`<div class="wholesale-price">${price}</div>`));
   assert.doesNotMatch(sample.cards[0].html, /Private words|img/);
 });
 
@@ -613,6 +619,96 @@ test("uses the adapter's identified links for every card in the dealer fixture",
   assert.deepEqual(sample.cards.map(({ html }) => /href="([^"]+)"/.exec(html)?.[1]), [
     "/10238_kalyan_hornet_eco_#/", "/kalyan-hornet-flash/", "/10277_kalyan_hornet_wing/",
   ]);
+});
+
+const realisticListing = ({
+  heading = "", stock = "", price = WHOLESALE_PRICE, extra = "", beforeDealerPrice = "",
+} = {}) => '<a href="/logout/">Sign out</a>' + fixture("listing-first-page.html")
+  .replace(/https?:\/\/(?:www\.)?kalyanchik\.ua\//g, SITE + "/")
+  .replace('<div class="catalog-block__right production-opt">', '<div class="catalog-block__right production-opt">' + heading)
+  .replace('<div class="prod-opt--padding" >', '<div class="prod-opt--padding">' + stock + extra)
+  .replace('<div class="prod-opt__link">', beforeDealerPrice + '<div class="prod-opt__link">' +
+    '<span class="prod-price__opt">' + price + '</span>');
+
+test("returns the entire adapter card including the sibling dealer price block", async () => {
+  const { structuredContent: sample } = await setup({ listing: realisticListing() }).call();
+  assert.equal(sample.cards.length, 3);
+  assert.equal(sample.catalogHtml, null);
+  const { html, priceBlocks } = sample.cards[0];
+  assert.match(html, /^<div class="productions-slider__card">/);
+  assert.match(html, /class="prod-opt--padding"/);
+  assert.match(html, /class="prod-opt__link"/);
+  assert.ok(html.includes(NORMALIZED_WHOLESALE_PRICE));
+  assert.ok(priceBlocks.some((block) => block.includes(NORMALIZED_WHOLESALE_PRICE)));
+});
+
+test("keeps known cards with stock and cart labels", async () => {
+  const stock = STOCK_AND_CART_LABELS.map((label) => '<span class="stock">' + label + '</span>').join("") +
+    '<button class="btn add-to-cart">Add to cart</button>';
+  const { structuredContent: sample } = await setup({ listing: realisticListing({ stock }) }).call();
+  assert.equal(sample.cards.length, 3);
+  assert.ok(sample.cards[0].html.includes(NORMALIZED_WHOLESALE_PRICE));
+  assert.equal(sample.cards[0].html.match(/class="stock"/g)?.length, STOCK_AND_CART_LABELS.length);
+  assert.match(sample.cards[0].html, /class="btn add-to-cart"/);
+});
+
+test("keeps known cards when the catalog wrapper contains a heading", async () => {
+  const listing = realisticListing({ heading: "<h2>Product catalog</h2>" });
+  const { structuredContent: sample } = await setup({ listing }).call();
+  assert.equal(sample.cards.length, 3);
+  assert.ok(sample.cards[0].html.includes(NORMALIZED_WHOLESALE_PRICE));
+});
+
+test("keeps a discount and its explicit currency while omitting private card text", async () => {
+  const extra = '<ul><li>' + PRIVATE_DEBT + '</li></ul><p>' + PRIVATE_ORDER + '</p>' +
+    '<span class="price">' + PRIVATE_DEBT + '</span>' +
+    '<table><tr><td>' + PRIVATE_DEBT + '</td></tr></table><dl><dd>' + PRIVATE_DEBT + '</dd></dl>';
+  const price = '<span>-10%</span> 900 ' + CURRENCY + ' <span>4312</span> Internal reference';
+  const { structuredContent: sample } = await setup({ listing: realisticListing({ price, extra }) }).call();
+  assert.equal(sample.cards.length, 3);
+  const { html, priceBlocks } = sample.cards[0];
+  assert.ok(html.includes('<span>-10%</span> 900 ' + CURRENCY));
+  assert.ok(priceBlocks.some((block) => block.includes('900 ' + CURRENCY)));
+  assert.equal(html.match(/\[omitted\]/g)?.length, 5);
+  assert.doesNotMatch(JSON.stringify(sample), /12 500|4312|Internal reference/);
+});
+
+test("keeps the adapter card when its only price evidence is masked", async () => {
+  const listing = realisticListing({ price: 'Internal reference <span>4321</span>' })
+    .replace(/<span class="prod-price__opt">[^<]*<\/p>/, '<span class="prod-price__rrp">Unpriced</span>');
+  const { structuredContent: sample } = await setup({ listing }).call({ maxCards: 1 });
+  assert.equal(sample.cards.length, 1);
+  assert.match(sample.cards[0].html, /^<div class="productions-slider__card">/);
+  assert.match(sample.cards[0].html, /class="prod-opt__link"/);
+  assert.deepEqual(sample.cards[0].priceBlocks, []);
+  assert.doesNotMatch(sample.cards[0].html, /4321/);
+});
+
+test("preserves bare RRP in a price block and masks bare amounts in layout wrappers", async () => {
+  const listing = realisticListing({ extra: "48211", beforeDealerPrice: '<span class="prod-price__rrp">1200</span>' });
+  const { structuredContent: sample } = await setup({ listing }).call({ maxCards: 1 });
+  assert.ok(sample.cards[0].priceBlocks.includes('<span class="prod-price__rrp">1200</span>'));
+  assert.doesNotMatch(sample.cards[0].html, /48211/);
+});
+
+test("uses the known-card byte limit for the adapter's complete card", async () => {
+  const beforeDealerPrice = '<div class="product-detail"></div>'.repeat(500);
+  const { structuredContent: sample } = await setup({ listing: realisticListing({ beforeDealerPrice }) }).call({ maxCards: 1 });
+  assert.equal(Buffer.byteLength(sample.cards[0].html), 15 * 1024);
+  assert.match(sample.cards[0].html, /^<div class="productions-slider__card">/);
+});
+
+test("recognizes OpenCart product IDs in fallback and drops every other query parameter", async () => {
+  const listing = '<a href="/logout/">Sign out</a><main><article>' +
+    '<a href="/index.php?route=product/product&amp;product_id=123&amp;sid=hidden-query">Product title</a>' +
+    '<span class="price--old">1500</span></article><article>' +
+    '<a href="/index.php?route=account/order&amp;product_id=456">Account order</a>' +
+    '<span class="price">9900 UAH</span></article></main>';
+  const { structuredContent: sample } = await setup({ listing }).call();
+  assert.equal(sample.cards.length, 1);
+  assert.ok(sample.cards[0].html.includes('href="/index.php?route=product/product&amp;product_id=123">Product title'));
+  assert.deepEqual(sample.priceBlocks, ['<span class="price--old">1500</span>']);
+  assert.doesNotMatch(JSON.stringify(sample), /hidden-query|9900/);
 });
 
 test("drops non-product hrefs and titles, even below the listing path", async () => {

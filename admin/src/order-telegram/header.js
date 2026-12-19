@@ -2,12 +2,12 @@
 
 const { ORDER_UID } = require("../api/order/utils/order-stock");
 const { loadOrderView } = require("../api/order/utils/order-item-changes");
-const { scrub } = require("../supplier-watch/telegram");
+const { scrub, TelegramError } = require("../supplier-watch/telegram");
 const { ORDER_POST_UID } = require("./content-types");
 const { patchPostTexts } = require("./post-body");
-const { postsOf, registerOrderPosts } = require("./posts");
+const { claimContinuation, continuationTitle, finishContinuation, postsOf, releaseContinuation } = require("./posts");
 const { orderTelegramClient, readOrderTelegramConfig } = require("./settings");
-const { HEADER_MAX, formatHeader, replaceHeader } = require("./status");
+const { formatHeader, replaceHeader } = require("./status");
 const { EMOJI_BY_STATUS, TEXT_MAX } = require("./texts");
 
 class PostBodyError extends Error {
@@ -36,21 +36,52 @@ const isNotModified = (error) => /message is not modified/i.test(String(error?.m
 
 const withHeader = (post, text, header) => (post.part === 1 ? replaceHeader(text, header) : text);
 
+const partAt = (posts, index) => posts[index]?.part ?? posts.at(-1).part + index - posts.length + 1;
+
 const planTexts = (posts, view, header, orderId) => {
   const bases = posts.map((post) => post.baseText ?? post.text ?? "");
+  let overflow = false;
   const patched = view ? patchPostTexts(bases, view, {
-    continuation: `🛒 <b>Замовлення № ${orderId}</b>`,
-    fits: (length, index) => {
-      const reserve = posts[index]?.part === 1 ? Math.max(0, HEADER_MAX - bases[index].split("\n", 1)[0].length) : 0;
-      return length + reserve <= TEXT_MAX;
+    continuation: (index) => continuationTitle(orderId, partAt(posts, index)),
+    fits: (text, index, reserve = 0) => {
+      const length = posts[index] ? withHeader(posts[index], text, header).length : text.length;
+      if (length + reserve <= TEXT_MAX) return true;
+      overflow = true;
+      return false;
     },
   }) : bases;
-  if (!patched) return { failure: "the post texts do not line up with the order items" };
-  const targets = patched.map((text, index) => posts[index] ? withHeader(posts[index], text, header) : text);
-  if (targets.some((text) => text.length > TEXT_MAX)) {
+  const targets = patched?.map((text, index) => posts[index] ? withHeader(posts[index], text, header) : text);
+  if ((!patched && overflow) || targets?.some((text) => text.length > TEXT_MAX)) {
     return { failure: `a post text would be too long (over ${TEXT_MAX} characters)` };
   }
+  if (!patched) return { failure: "the post texts do not line up with the order items" };
   return { bases, patched, targets };
+};
+
+const sendContinuation = async (strapi, client, channelId, orderId, part, text) => {
+  // A timeout can mean Telegram accepted the message. Its automatic forward can finish the claim.
+  if (!(await claimContinuation(strapi, orderId, part, text))) {
+    throw new PostBodyError(`Order ${orderId} continuation ${part} already has a delivery claim`);
+  }
+  let sent;
+  try {
+    sent = await client.call("sendMessage", {
+      chat_id: channelId,
+      text,
+      parse_mode: "HTML",
+      link_preview_options: { is_disabled: true },
+    });
+  } catch (error) {
+    if (error instanceof TelegramError && error.status >= 400 && error.status < 500) {
+      await releaseContinuation(strapi, orderId, part);
+    }
+    throw error;
+  }
+  const messageId = sent?.message_id;
+  if (!Number.isSafeInteger(messageId) || messageId < 1 ||
+    !(await finishContinuation(strapi, orderId, part, messageId))) {
+    throw new PostBodyError(`Order ${orderId} continuation ${part} could not be recorded`);
+  }
 };
 
 const refreshNow = async (strapi, orderId) => {
@@ -75,6 +106,10 @@ const refreshNow = async (strapi, orderId) => {
   const targets = plan.targets ?? posts.map((post) => withHeader(post, post.text ?? "", header));
 
   let updated = false;
+  for (const [offset, text] of targets.slice(posts.length).entries()) {
+    await sendContinuation(strapi, client, channelId, order.id, partAt(posts, posts.length + offset), text);
+    updated = true;
+  }
   for (const [index, post] of posts.entries()) {
     const text = targets[index];
     if (text === (post.text ?? "")) continue;
@@ -98,22 +133,6 @@ const refreshNow = async (strapi, orderId) => {
     updated = true;
   }
   if (plan.failure) throw new PostBodyError(`Order ${order.id} post bodies were not refreshed: ${plan.failure}`);
-  let part = posts.at(-1).part;
-  for (const text of targets.slice(posts.length)) {
-    const sent = await client.call("sendMessage", {
-      chat_id: channelId,
-      text,
-      parse_mode: "HTML",
-      link_preview_options: { is_disabled: true },
-    });
-    const messageId = sent?.message_id;
-    if (!Number.isSafeInteger(messageId) || messageId < 1) {
-      throw new PostBodyError(`Telegram did not return a message ID for order ${order.id}`);
-    }
-    part += 1;
-    await registerOrderPosts(strapi, order.id, [{ messageId, text, baseText: "" }], { firstPart: part });
-    updated = true;
-  }
   return updated ? "updated" : "unchanged";
 };
 

@@ -272,7 +272,12 @@ const createUpdateHandler = (strapi, { client, config, now = () => new Date(), a
     if (message.is_automatic_forward) {
       const origin = message.forward_origin;
       if (update.message && origin?.chat?.id === config.channelId) {
-        await recordThread(strapi, { channelMessageId: origin.message_id, threadMessageId: message.message_id });
+        const post = await recordThread(strapi, {
+          channelMessageId: origin.message_id,
+          threadMessageId: message.message_id,
+          text: message.text,
+        });
+        if (post?.recovered) await refreshPosts(post.orderId);
       }
       return "thread";
     }

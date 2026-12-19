@@ -750,7 +750,7 @@ const postTextOf = (items) => {
 };
 
 let itemSequence = 0;
-const itemOrder = async (quantities = [1, 3, 2], text = null) => {
+const itemOrder = async (quantities = [1, 3, 2], text = null, data) => {
   const created = [];
   for (const _ of quantities) {
     itemSequence += 1;
@@ -767,6 +767,7 @@ const itemOrder = async (quantities = [1, 3, 2], text = null) => {
   }
   const order = await f.createOrder(
     products.map((product) => ({ compositeId: product.compositeId, quantity: product.ordered })),
+    data,
   );
   const items = await f.storedItems(order);
   const byPosition = items.map((item) => products.find((product) => product.compositeId === item.compositeId));
@@ -1480,7 +1481,7 @@ test("a redelivered cancel comment after a crash refreshes the header", async ()
   assert.equal((await commentRow(message.message_id)).statusSet, CANCELLED);
 });
 
-const linkTo = (product) => `https://hookahstore.com.ua/uk/accessory/${product.compositeId}`;
+const linkTo = (product) => `https://hookahstore.com.ua/uk/coal/coconut/brand/${product.compositeId}`;
 
 test("an admin can add a product by URL and a later position command can remove it", async () => {
   const order = await itemOrder([1, 2]);
@@ -1511,7 +1512,7 @@ test("adding products uses the admin guard and replies to missing products and s
   assertReply(messageOf(denied).message_id, REPLIES.notAdmin);
   client.calls.length = 0;
 
-  const missing = say(order, `➕ ${linkTo(order.at(1))} https://hookahstore.com.ua/999999-unknown`);
+  const missing = say(order, `➕ ${linkTo(order.at(1))} ${linkTo({ compositeId: "999999-unknown" })}`);
   assert.equal(await handle(missing), "rejected");
   assertReply(messageOf(missing).message_id, "Нічого не змінено: не знайдено товар за посиланням (999999-unknown).");
   client.calls.length = 0;
@@ -1529,5 +1530,92 @@ test("an addition is refused when the original order no longer matches the post"
   const update = say(order, `➕ ${linkTo(order.at(1))}`);
   assert.equal(await handle(update), "rejected");
   assertReply(messageOf(update).message_id, REPLIES.itemsEdited);
+  await assertUntouched(order, before);
+});
+
+test("product URLs with a wrong route, foreign host, or glued quantity move no stock", async () => {
+  const order = await itemOrder([1, 1]);
+  const product = order.at(1);
+  const before = await snapshotOf(order);
+  for (const url of [
+    `https://hookahstore.com.ua/uk/blog/${product.odId}-guide`,
+    `${linkTo(product)},https://example.org/uk/coal/coconut/brand/${product.compositeId}`,
+    `${linkTo(product)}×2`,
+  ]) {
+    const update = say(order, `➕ ${url}`);
+    assert.equal(await handle(update), "rejected");
+    assertReply(messageOf(update).message_id, REPLIES.noPositions);
+    await assertUntouched(order, before);
+    client.calls.length = 0;
+  }
+});
+
+test("ambiguous and unpublished product URLs produce distinct replies without moving stock", async () => {
+  const order = await itemOrder([1, 1]);
+  const product = order.at(1);
+  const duplicate = await f.createProduct({ name: "Duplicate coal" });
+  const draft = await f.createProduct({ name: "Draft coal", publish: false });
+  await f.products().whereIn("document_id", [duplicate.documentId, draft.documentId]).update({ od_id: product.odId });
+  const before = await snapshotOf(order);
+  const ambiguous = `${product.odId}-old-slug`;
+  for (const [compositeId, reply] of [
+    [ambiguous, `посилання вказує на кілька товарів (${ambiguous}), дай повне посилання на товар`],
+    [draft.compositeId, `товар не опубліковано (${draft.compositeId})`],
+  ]) {
+    const update = say(order, `➕ ${linkTo(order.at(2))} ${linkTo({ compositeId })}`);
+    assert.equal(await handle(update), "rejected");
+    assertReply(messageOf(update).message_id, `Нічого не змінено: ${reply}.`);
+    await assertUntouched(order, before);
+    client.calls.length = 0;
+  }
+});
+
+test("an addition after the promo was deleted uses the product price and explains the missing promo", async () => {
+  const { coal } = await f.sharedRecords();
+  const promo = await f.createPromocode({ categories: [coal.documentId] });
+  const order = await itemOrder([1, 1], null, { promocode: promo.name });
+  await strapi.documents("api::promocode.promocode").delete({ documentId: promo.documentId });
+  const product = order.at(1);
+  const update = say(order, `➕ ${linkTo(product)}`);
+  assert.equal(await handle(update), "items");
+  assertReply(messageOf(update).message_id,
+    `Додано:\n3. ${product.name} × 1 — 100 грн\nНова сума: 268 грн\n` +
+    `Промокод ${promo.name} не знайдено, знижку промокоду не застосовано.`);
+  assert.equal((await f.storedItems(order))[2].discount, 0);
+});
+
+test("an addition detects a price changed in admin before the first item command", async () => {
+  const order = await itemOrder([1, 1]);
+  await f.updateOrder(order, { orderStatus: CANCELLED });
+  const items = await f.storedItems(order);
+  items[1].price += 50;
+  await f.updateOrder(order, { order: items });
+  await f.updateOrder(order, { orderStatus: PROCESSING });
+  await settle();
+  client.calls.length = 0;
+  orderUpdates.length = 0;
+  const before = await snapshotOf(order);
+  const update = say(order, `➕ ${linkTo(order.at(1))}`);
+  assert.equal(await handle(update), "rejected");
+  assertReply(messageOf(update).message_id, REPLIES.itemsEdited);
+  await assertUntouched(order, before);
+});
+
+test("a long product rejection is sent as bounded replies to the same comment", async () => {
+  const order = await itemOrder([1]);
+  const { odId } = order.at(1);
+  const duplicate = await f.createProduct({ name: "Second coal" });
+  await f.products().where("document_id", duplicate.documentId).update({ od_id: odId });
+  const before = await snapshotOf(order);
+  const absent = Array.from({ length: 19 }, (_, index) => `${900000 + index}-${"x".repeat(193)}`);
+  const ambiguous = (odId + "-").padEnd(200, "x");
+  const update = say(order, `➕ ${[...absent, ambiguous].map((compositeId) => linkTo({ compositeId })).join(" ")}`);
+  assert.equal(await handle(update), "rejected");
+  assert.equal(replies().length, 2);
+  assert.ok(replies().every(({ text, reply_parameters }) =>
+    text.length <= 4096 && reply_parameters.message_id === messageOf(update).message_id));
+  assert.equal(replies().map(({ text }) => text).join(""),
+    `Нічого не змінено: не знайдено товар за посиланням (${absent.join(", ")}); ` +
+    `посилання вказує на кілька товарів (${ambiguous}), дай повне посилання на товар.`);
   await assertUntouched(order, before);
 });

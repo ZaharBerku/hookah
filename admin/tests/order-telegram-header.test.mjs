@@ -14,7 +14,8 @@ import { startStrapi } from "./support/strapi.mjs";
 
 const require = createRequire(import.meta.url);
 const { ORDER_POST_UID } = require("../src/order-telegram/content-types.js");
-const { registerOrderPosts } = require("../src/order-telegram/posts.js");
+const { findPostByThread, registerOrderPosts } = require("../src/order-telegram/posts.js");
+const { createUpdateHandler } = require("../src/order-telegram/handler.js");
 const { PostBodyError, refreshOrderHeader } = require("../src/order-telegram/header.js");
 const {
   changeOrderItems,
@@ -48,11 +49,13 @@ let nextMessageId = 5000;
 const fakeClient = () => {
   const calls = [];
   let failure = null;
+  let sendFailure = null;
   const failures = new Map();
   return {
     calls,
     failWith: (error) => (failure = error),
     failFor: (messageId, error) => failures.set(messageId, error),
+    failAfterSending: (error) => (sendFailure = error),
     async call(method, params) {
       const call = { method, params };
       calls.push(call);
@@ -60,6 +63,7 @@ const fakeClient = () => {
       if (failures.has(params?.message_id)) throw failures.get(params.message_id);
       if (method === "sendMessage") {
         call.result = { message_id: (nextMessageId += 1) };
+        if (sendFailure) throw sendFailure;
         return call.result;
       }
       return true;
@@ -712,7 +716,7 @@ test("a body edit answered with message is not modified is stored", async () => 
   assert.equal(row.baseText, base);
 });
 
-test("an over-long target keeps the bodies, refreshes the header and fails", async () => {
+test("an over-long edit drops original values and moves totals when the body still does not fit", async () => {
   const order = await itemOrder();
   const padding = "    📝 <b>Коментар:</b> ";
   const unpadded = singlePost(order.items, [padding]);
@@ -726,18 +730,16 @@ test("an over-long target keeps the bodies, refreshes the header and fails", asy
   const [patched] = await patchedTexts(order, [base], SHIPPED_HEADER);
   assert.ok(patched.length > 4096, String(patched.length));
 
-  await assert.rejects(
-    refreshOrderHeader(strapi, order.id),
-    (error) => error instanceof PostBodyError && /too long/i.test(error.message)
-  );
-  assert.deepEqual(
-    edits().map((call) => call.params),
-    [editOf(messageId, headerOnly)]
-  );
-  const [row] = await storedPosts(order);
-  assert.equal(row.text, headerOnly);
+  assert.equal(await refreshOrderHeader(strapi, order.id), "updated");
+  const [{ params }] = edits();
+  assert.equal(params.message_id, messageId);
+  assert.ok(params.text.length <= 4096);
+  assert.match(params.text, /Кількість:<\/b> 2 \(➖ клієнт відмовився\)/);
+  assert.doesNotMatch(params.text, /було|Загальна сума/);
+  const [row, continuation] = await storedPosts(order);
   assert.equal(row.header, SHIPPED_HEADER);
-  assert.equal(row.baseText, null);
+  assert.equal(row.baseText, base);
+  assert.match(continuation.text, /Загальна сума:<\/b> 560 грн/);
 });
 
 test("texts that do not line up keep the bodies, refresh the header and fail", async () => {
@@ -908,21 +910,30 @@ test("a queued refresh logs a post body failure as it is", async () => {
   assert.doesNotMatch(logged, /header was not refreshed/);
 });
 
-test("added lines that do not fit get a registered continuation and later edits reuse it", async () => {
+const addItem = (order, item, quantity = 1) => changeOrderItems(strapi, order.id, {
+  kind: "add",
+  lines: [{ compositeId: item.compositeId, odId: item.odId, quantity }],
+}, changeBy());
+
+test("added lines move from inline to a registered continuation and later edits reuse it", async () => {
   const order = await itemOrder([1]);
-  const base = singlePost(order.items, ["x".repeat(3950 - singlePost(order.items).length)]);
+  const base = singlePost(order.items, ["x".repeat(3930 - singlePost(order.items).length)]);
   await postTexts(order, [base]);
   const [item] = order.items;
-  const added = await changeOrderItems(strapi, order.id, {
-    kind: "add",
-    lines: [{ compositeId: item.compositeId, odId: item.odId, quantity: 2 }],
-  }, changeBy());
-  assert.equal(added.outcome, "changed");
+  assert.equal((await addItem(order, item)).outcome, "changed");
+  assert.equal(await refreshOrderHeader(strapi, order.id), "updated");
+  assert.equal(client.calls.filter((call) => call.method === "sendMessage").length, 0);
+  assert.match(edits()[0].params.text, /2️⃣ .*➕ додано/);
+  client.calls.length = 0;
+
+  assert.equal((await addItem(order, item, 2)).outcome, "changed");
   assert.equal(await refreshOrderHeader(strapi, order.id), "updated");
   const [continuation] = client.calls.filter((call) => call.method === "sendMessage");
   assert.equal(continuation.params.chat_id, CHANNEL_ID);
   assert.match(continuation.params.text, /2️⃣ .*➕ додано/);
-  assert.match(edits()[0].params.text, /300 грн \(було 100\)/);
+  assert.match(continuation.params.text, /3️⃣ .*➕ додано/);
+  assert.doesNotMatch(edits()[0].params.text, /➕ додано/);
+  assert.match(edits()[0].params.text, /400 грн \(було 100\)/);
   const posts = await storedPosts(order);
   assert.equal(posts.length, 2);
   assert.equal(posts[1].part, 2);
@@ -939,3 +950,87 @@ test("added lines that do not fit get a registered continuation and later edits 
   assert.match(edit.params.text, /2️⃣ <s>.*<\/s>.*➕ додано/);
   assert.equal((await storedPosts(order)).length, 2);
 });
+
+test("a full original totals part moves the added block and new totals together", async () => {
+  const order = await itemOrder([1]);
+  const [first, summary] = [[HEAD, CLIENT, blocksOf(order.items, 0)].join("\n"), totalsOf(order.items)];
+  const totalsPart = "x".repeat(4095 - summary.length) + "\n" + summary;
+  const [, totalsId] = await postTexts(order, [first, totalsPart]);
+  const product = await f.createProduct({ name: "Additional item", price: 900 });
+  assert.equal((await addItem(order, product)).outcome, "changed");
+
+  assert.equal(await refreshOrderHeader(strapi, order.id), "updated");
+  const sent = client.calls.find((call) => call.method === "sendMessage");
+  assert.match(sent.params.text, /2️⃣ .*➕ додано/);
+  assert.match(sent.params.text, /Загальна сума:<\/b> 1000 грн/);
+  assert.match(sent.params.text, /Загальна сума зі знижкою:<\/b> 1000 грн/);
+  assert.doesNotMatch(sent.params.text, /було/);
+  assert.deepEqual(edits().map((call) => call.params.message_id), [totalsId]);
+  assert.doesNotMatch(edits()[0].params.text, /Загальна сума/);
+  assert.ok(client.calls.every(({ params }) => params.text.length <= 4096));
+});
+
+test("a separate original totals part keeps both totals when the addition fits there", async () => {
+  const order = await itemOrder([1]);
+  const [, totalsId] = await postTexts(order, [
+    [HEAD, CLIENT, blocksOf(order.items, 0)].join("\n"),
+    totalsOf(order.items),
+  ]);
+  assert.equal((await addItem(order, order.items[0])).outcome, "changed");
+  assert.equal(await refreshOrderHeader(strapi, order.id), "updated");
+  assert.equal(client.calls.length, 1);
+  assert.equal(edits()[0].params.message_id, totalsId);
+  assert.match(edits()[0].params.text, /2️⃣ .*➕ додано/);
+  assert.match(edits()[0].params.text, /Загальна сума:<\/b> 200 грн/);
+  assert.match(edits()[0].params.text, /Загальна сума зі знижкою:<\/b> 200 грн/);
+});
+
+for (const failure of ["Telegram timeout", "database write failure"]) {
+  test(`a continuation survives a ${failure} and recovers from its automatic forward`, async () => {
+    const order = await itemOrder([1]);
+    const base = singlePost(order.items, ["x".repeat(4060 - singlePost(order.items).length)]);
+    await postTexts(order, [base]);
+    await addItem(order, order.items[0]);
+    const failedWrite = failure === "database write failure";
+    const db = strapi.db.connection;
+    if (failedWrite) {
+      await db.raw(`alter table order_posts add constraint test_continuation_write
+        check (part <> 2 or channel_message_id is null) not valid`);
+    } else {
+      client.failAfterSending(new Error("Telegram request timed out"));
+    }
+    try {
+      await assert.rejects(refreshOrderHeader(strapi, order.id),
+        failedWrite ? /test_continuation_write/ : /request timed out/);
+    } finally {
+      if (failedWrite) await db.raw("alter table order_posts drop constraint test_continuation_write");
+      client.failAfterSending(null);
+    }
+    const [first, claim] = await storedPosts(order);
+    assert.equal(first.text, base);
+    assert.equal(claim.channelMessageId, null);
+    await assert.rejects(refreshOrderHeader(strapi, order.id), /already has a delivery claim/);
+    const sends = () => client.calls.filter(({ method }) => method === "sendMessage");
+    assert.equal(sends().length, 1);
+
+    const config = readOrderTelegramConfig(strapi);
+    const handler = createUpdateHandler(strapi, { client, config });
+    const sent = sends()[0];
+    const channelMessageId = sent.result.message_id;
+    const threadMessageId = 7200;
+    assert.equal(await handler.handle({ message: {
+      chat: { id: config.groupId },
+      message_id: threadMessageId,
+      text: sent.params.text.replace(/<\/?b>/g, ""),
+      is_automatic_forward: true,
+      forward_origin: { chat: { id: CHANNEL_ID }, message_id: channelMessageId },
+    } }), "thread");
+
+    assert.equal(sends().length, 1);
+    assert.deepEqual(await findPostByThread(strapi, threadMessageId), { id: claim.id, orderId: order.id, part: 2 });
+    const [updated, finished] = await storedPosts(order);
+    assert.match(updated.text, /Загальна сума:<\/b> 200 грн/);
+    assert.equal(Number(finished.channelMessageId), channelMessageId);
+    assert.equal(await refreshOrderHeader(strapi, order.id), "unchanged");
+  });
+}

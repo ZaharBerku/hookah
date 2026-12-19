@@ -706,13 +706,16 @@ const loadCosts = async (ctx, runs) => {
 
 const verifyWholesaleCosts = (ctx, evidence, { costs, incompleteUrls }) => {
   const incomplete = new Set(incompleteUrls);
-  const { verified, rejectedRetailCosts } = verifyCosts(evidence, costs, incomplete, (run) => withoutCredentials(run.watch.listingUrl));
+  const { verified, rejectedRetailCosts, dealerRrpRejected } = verifyCosts(evidence, costs, incomplete, (run) => withoutCredentials(run.watch.listingUrl));
   if (rejectedRetailCosts.size > 0) {
     ctx.warnings.push({
       code: "kalyanchik-retail-price-rejected",
       count: rejectedRetailCosts.size,
       names: [...rejectedRetailCosts.values()].sort().slice(0, 3).map((name) => scrubCredentials(name)),
-      message: "dealer prices equal to confirmed retail were rejected; previous costs are kept",
+      ...(dealerRrpRejected ? { dealerRrpRejected } : {}),
+      message: dealerRrpRejected
+        ? "Dealer costs matched confirmed retail or were at or above the dealer card's RRP. Previous costs are kept."
+        : "dealer prices equal to confirmed retail were rejected; previous costs are kept",
     });
   }
   if (incomplete.size > 0) {

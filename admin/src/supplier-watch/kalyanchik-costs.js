@@ -53,6 +53,7 @@ const verifyCosts = ({ idsByUrl, redirected, retail }, costs, incomplete, listin
 
   const verified = new Map();
   const rejectedRetailCosts = new Map();
+  let dealerRrpRejected = false;
   for (const id of new Set([...retail.keys(), ...byId.keys()])) {
     const entries = retail.get(id) ?? [];
     const cards = byId.get(id) ?? [];
@@ -60,23 +61,24 @@ const verifyCosts = ({ idsByUrl, redirected, retail }, costs, incomplete, listin
     const costs = new Set(cards.map(({ price }) => price));
     const [cost] = costs;
     const confirmed = Number.isFinite(retailPrice) && !entries.some(({ invalid }) => invalid);
-    if (confirmed && costs.size === 1) {
-      if (entries.some(({ price }) => price === cost)) {
-        const [name] = entries.map(({ name }) => name).filter(Boolean).sort();
-        rejectedRetailCosts.set(id, name ?? id);
-        continue;
-      }
-      if (cost <= 1.5 * retailPrice) {
-        verified.set(id, cost);
-        continue;
-      }
+    const atOrAboveRrp = cards.some(({ price, rrp }) => rrp != null && price >= rrp);
+    const matchesRetail = confirmed && costs.size === 1 && entries.some(({ price }) => price === cost);
+    if (atOrAboveRrp || matchesRetail) {
+      const [name] = entries.map(({ name }) => name).filter(Boolean).sort();
+      rejectedRetailCosts.set(id, name ?? id);
+      dealerRrpRejected ||= atOrAboveRrp;
+      continue;
+    }
+    if (confirmed && costs.size === 1 && cost <= 1.5 * retailPrice) {
+      verified.set(id, cost);
+      continue;
     }
     if (costs.size > 1 || (entries.length > 0 && (costs.size > 0 || entries.some(({ inStock }) => inStock)))) {
       for (const card of cards) incomplete.add(card.listingUrl);
       for (const { run } of entries) if (run?.status === "ok") incomplete.add(listingUrlOf(run));
     }
   }
-  return { verified, rejectedRetailCosts };
+  return { verified, rejectedRetailCosts, dealerRrpRejected };
 };
 
 module.exports = { append, collectRetail, verifyCosts };

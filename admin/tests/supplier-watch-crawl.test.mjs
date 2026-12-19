@@ -723,7 +723,7 @@ describe("supplier crawl on Strapi", { skip: SKIP_REASON }, () => {
     assert.equal(new Date((await itemOf(supplier, "10238")).costChangedAt).getTime(), Date.parse(success.startedAt));
 
     await linkProduct(supplier, "10238");
-    const missing = await report(signedIn(dealer.replaceAll(/(1 [24]00 грн)/g, "РРЦ: $1")));
+    const missing = await report(signedIn(dealer.replaceAll(/<span class="opt-price--close">Ваша цена: (.*?)<\/span>/g, "РРЦ: $1")));
     assert.equal(missing.crawl.watches[0].counts.costPricesRead, 0);
     assert.equal(Number((await itemOf(supplier, "10238")).costPrice), 1400);
     assert.deepEqual(missing.crawl.warnings.map((warning) => warning.code), ["kalyanchik-dealer-listing-incomplete"]);
@@ -737,6 +737,12 @@ describe("supplier crawl on Strapi", { skip: SKIP_REASON }, () => {
     assert.equal(afterDeletion.crawl.watches[0].counts.costPricesRead, 1);
     assert.equal(await itemOf(supplier, "10243"), undefined);
   });
+
+  const listingPrice = (price, signedIn) => {
+    if (price == null) return "";
+    const text = `${price} грн`;
+    return `<span class="prod-price__opt">${signedIn ? `<span class="opt-price--close">Ваша цена: ${text}</span>` : text}</span>`;
+  };
 
   test("rejects retail matches per product and applies unrelated dealer costs", async () => {
     const base = "https://opt.kalyanchik.ua/";
@@ -752,7 +758,7 @@ describe("supplier crawl on Strapi", { skip: SKIP_REASON }, () => {
         ${externalIds.slice(index * 2, index * 2 + 2).map((id, offset) => `
           <div class="productions-slider__card">
             <a href="${productUrl(id)}"><span class="prod-name">Кальян Hornet ECO 01</span></a>
-            ${prices?.[index * 2 + offset] == null ? "" : `<span class="prod-price__opt">${prices[index * 2 + offset]} грн</span>`}
+            ${listingPrice(prices?.[index * 2 + offset], Boolean(session))}
             <a class="btn-buy">Купить</a>
           </div>
         `).join("")}
@@ -857,7 +863,7 @@ describe("supplier crawl on Strapi", { skip: SKIP_REASON }, () => {
       ${cards.map(([url, price, buyLabel = "Купить"]) => `
         <div class="productions-slider__card">
           <a href="${url}"><span class="prod-name">Кальян Hornet ECO 01</span></a>
-          ${price == null ? "" : `<span class="prod-price__opt">${price} грн</span>`}
+          ${listingPrice(price, signedIn)}
           <a class="btn-buy">${buyLabel}</a>
         </div>
       `).join("")}
@@ -884,6 +890,37 @@ describe("supplier crawl on Strapi", { skip: SKIP_REASON }, () => {
     };
     return { supplier, guest, dealer, run };
   };
+
+  test("rejects dealer costs at or above the same card's RRP and keeps previous costs", async () => {
+    const listingUrl = `${dealerBase}component/shlangi-dlja-kaljana/`;
+    const cards = [
+      [`${dealerBase}10252_pruzhina_hornet_dlya_shlanga_black/`, 55],
+      [`${dealerBase}10253_shlang_hornet_silikon/`, 250],
+      [`${dealerBase}10254_shlang_hornet_soft_touch/`, 350],
+    ];
+    const { supplier, guest, dealer, run } = await setupDealerRun([listingUrl], async (url) => {
+      const [, retail] = cards.find(([cardUrl]) => url === cardUrl);
+      const id = new URL(url).pathname.slice(1).split("_")[0];
+      return { url, text: dealerPage(id, url, retail) };
+    });
+    guest.set(listingUrl, dealerListing(cards));
+    const live = fixture("kalyanchik-dealer-listing-live.html");
+    dealer.set(listingUrl, live);
+    const confirmed = (crawl) => [...crawl.confirmedCosts.values()].map(({ externalId, price }) => [externalId, price]).sort();
+    const first = await run({ crawlOnly: true });
+    assert.deepEqual(confirmed(first), [["10252", 15], ["10253", 130], ["10254", 171]]);
+
+    dealer.set(listingUrl, live
+      .replace("Ваша цена: 15 грн", "Ваша цена: 39 грн")
+      .replace("ВАША ЦІНА: 130 грн", "ВАША ЦІНА: 200 грн"));
+    const result = await run();
+
+    assert.equal(result.crawl.watches[0].counts.costPricesRead, 1);
+    assert.deepEqual(result.crawl.warnings.map(({ code, count }) => [code, count]), [["kalyanchik-retail-price-rejected", 2]]);
+    assert.match(formatRunReport(result).join("\n"), /at or above the dealer card's RRP/);
+    assert.equal(Number((await itemOf(supplier, "10252")).costPrice), 15);
+    assert.equal(Number((await itemOf(supplier, "10253")).costPrice), 130);
+  });
 
   for (const paginate of [false, true]) {
     for (const prices of [[1100, 1800], [1800, 1100]]) {
@@ -1556,7 +1593,9 @@ describe("supplier crawl on Strapi", { skip: SKIP_REASON }, () => {
           <a class="btn-buy">Купить</a>
         </div>
       </div></main>`;
-    const dealer = guest.replace("1500 грн", "1200 грн").replace("<main", '<a href="/logout/">Logout</a><main');
+    const dealer = guest
+      .replace('<span class="prod-price__opt">1500 грн</span>', listingPrice(1200, true))
+      .replace("<main", '<a href="/logout/">Logout</a><main');
     const fetchText = async (url) => url === listingUrl
       ? { url, text: guest }
       : { url: target, text: fixture("product-no-options.html") };

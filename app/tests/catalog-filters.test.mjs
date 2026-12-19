@@ -480,3 +480,10 @@ test("an open price range survives the URL round trip", () => {
   );
   assert.deepEqual(filters, { price: { gte: 500 } });
 });
+
+test("a price slider moved back to its full range applies no filter", () => {
+  const applied = parseFilterParams(
+    withFilterParams("", { price: { between: undefined, gte: undefined } })
+  );
+  assert.deepEqual(applied, {});
+});

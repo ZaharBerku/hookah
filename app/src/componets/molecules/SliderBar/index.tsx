@@ -49,6 +49,9 @@ const SliderBar: FC<SliderBarProps> = ({
   const { setFieldValue, values }: any = useFormikContext();
   const currentValue = priceRangeValue(values?.price, max) ?? value;
   const isPrice = name === PRICE_BETWEEN;
+  const openTop = (price: number) => isPrice && price >= max;
+  const topLabel = (price: number) =>
+    openTop(price) ? `${formatPrice(price)}+` : formatPrice(price);
   const handleChange = (data: number | number[]) => {
     if (!name) return;
     if (!isPrice || !Array.isArray(data)) return setFieldValue(name, data);
@@ -68,6 +71,10 @@ const SliderBar: FC<SliderBarProps> = ({
       <Slider
         range
         ariaLabelForHandle={[t("priceFrom"), t("priceTo")]}
+        ariaValueTextFormatterForHandle={[
+          String,
+          (price) => (openTop(price) ? `${price}+` : String(price))
+        ]}
         tabIndex={tabIndex}
         onChange={handleChange}
         onChangeComplete={handleChangeComplete}
@@ -90,8 +97,8 @@ const SliderBar: FC<SliderBarProps> = ({
         }}
         handleStyle={
           {
-            ["--before-text-1"]: `"${formatPrice(currentValue?.at(0))}"`,
-            ["--before-text-2"]: `"${formatPrice(currentValue?.at(1))}"`
+            ["--before-text-1"]: `"${formatPrice(currentValue?.at(0) ?? min)}"`,
+            ["--before-text-2"]: `"${topLabel(currentValue?.at(1) ?? max)}"`
           } as any
         }
         dotStyle={{ border: "none", backgroundColor: "transparent" }}

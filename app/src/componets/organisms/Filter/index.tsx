@@ -341,7 +341,7 @@ const Filter: FC<FilterProps> = ({
   const handleSubmit = async (values: FormikValues) => {
     if (openLanding(values)) return;
     if (isMobile) applyInUrl(values);
-    else await debouncedFetch(values);
+    else await debouncedFetch(appliedValues(values));
   };
 
   const missing = !loading && !storedFilter;

@@ -344,14 +344,15 @@ const Filter: FC<FilterProps> = ({
       applyInUrl(values);
       return;
     }
+    const applied = appliedValues(values);
     // A hidden sidebar only follows the URL the phone sheet wrote, so there are no clicks to batch.
     if (isDesktopFilter && !isDesktop) {
       debouncedFetch.clear();
       toast.success(t("alert"));
-      await fetchFilterProduct(values);
+      await fetchFilterProduct(applied);
       return;
     }
-    await debouncedFetch(values);
+    await debouncedFetch(applied);
   };
 
   const missing = !loading && !storedFilter;

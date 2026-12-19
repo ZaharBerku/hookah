@@ -882,6 +882,9 @@ test("the sidebar hidden on a phone fetches the sheet's filters at once, a visib
   const values = {
     currentProduct: { tobacco: { weight: { in: [100, 250] } } }
   };
+  const applied = {
+    currentProduct: { tobacco: { weight: { in: ["100", "250"] } } }
+  };
   const hidden = mountListingFilter(t, {
     pathname: "/tobacco",
     isMobile: false,
@@ -889,7 +892,7 @@ test("the sidebar hidden on a phone fetches the sheet's filters at once, a visib
     isDesktop: false
   });
   await hidden.submit(values);
-  assert.deepEqual(hidden.fetched, [values]);
+  assert.deepEqual(hidden.fetched, [applied]);
   assert.deepEqual(hidden.debounced, []);
 
   const visible = mountListingFilter(t, {
@@ -899,8 +902,8 @@ test("the sidebar hidden on a phone fetches the sheet's filters at once, a visib
     isDesktop: true
   });
   await visible.submit(values);
-  assert.deepEqual(visible.fetched, [values]);
-  assert.deepEqual(visible.debounced, [values]);
+  assert.deepEqual(visible.fetched, [applied]);
+  assert.deepEqual(visible.debounced, [applied]);
 });
 
 const bong = (field, value) => ({

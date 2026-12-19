@@ -7,6 +7,12 @@ import React, { FC } from "react";
 
 import { useURLParams } from "@/hooks";
 import { useFilterUrlSync } from "@/hooks/useFilterUrlSync";
+import {
+  PRICE_BETWEEN,
+  PRICE_FROM,
+  priceRangeFilter,
+  priceRangeValue
+} from "@/utils/catalog/filters";
 
 type SliderBarProps = {
   min: number;
@@ -38,15 +44,26 @@ const SliderBar: FC<SliderBarProps> = ({
   name
 }) => {
   const t = useTranslations("A11y");
-  const { updateURLParams } = useURLParams();
+  const { updateURLParams, updateURLParamsMany } = useURLParams();
   const syncUrl = useFilterUrlSync();
   const { setFieldValue, values }: any = useFormikContext();
-  const currentValue = values?.price?.between ? values?.price?.between : value;
+  const currentValue = priceRangeValue(values?.price, max) ?? value;
+  const isPrice = name === PRICE_BETWEEN;
+  const openTop = (price: number) => isPrice && price >= max;
+  const topLabel = (price: number) =>
+    openTop(price) ? `${formatPrice(price)}+` : formatPrice(price);
   const handleChange = (data: number | number[]) => {
-    if (name) setFieldValue(name, data);
+    if (!name) return;
+    if (!isPrice || !Array.isArray(data)) return setFieldValue(name, data);
+    const { between, gte } = priceRangeFilter(data, min, max);
+    setFieldValue(PRICE_BETWEEN, between);
+    setFieldValue(PRICE_FROM, gte);
   };
   const handleChangeComplete = (data: number | number[]) => {
-    if (name && syncUrl) updateURLParams(name, data);
+    if (!name || !syncUrl) return;
+    if (!isPrice || !Array.isArray(data)) return updateURLParams(name, data);
+    const { between, gte } = priceRangeFilter(data, min, max);
+    updateURLParamsMany({ [PRICE_BETWEEN]: between, [PRICE_FROM]: gte });
   };
 
   return (
@@ -54,6 +71,10 @@ const SliderBar: FC<SliderBarProps> = ({
       <Slider
         range
         ariaLabelForHandle={[t("priceFrom"), t("priceTo")]}
+        ariaValueTextFormatterForHandle={[
+          String,
+          (price) => (openTop(price) ? `${price}+` : String(price))
+        ]}
         tabIndex={tabIndex}
         onChange={handleChange}
         onChangeComplete={handleChangeComplete}
@@ -76,8 +97,8 @@ const SliderBar: FC<SliderBarProps> = ({
         }}
         handleStyle={
           {
-            ["--before-text-1"]: `"${formatPrice(currentValue?.at(0))}"`,
-            ["--before-text-2"]: `"${formatPrice(currentValue?.at(1))}"`
+            ["--before-text-1"]: `"${formatPrice(currentValue?.at(0) ?? min)}"`,
+            ["--before-text-2"]: `"${topLabel(currentValue?.at(1) ?? max)}"`
           } as any
         }
         dotStyle={{ border: "none", backgroundColor: "transparent" }}

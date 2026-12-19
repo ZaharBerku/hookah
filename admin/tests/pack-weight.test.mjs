@@ -197,6 +197,33 @@ describe("product pack weight", { skip: SKIP_REASON }, () => {
     ]);
   });
 
+  test("a weight entry edited as a draft, published and unpublished moves its packs along", async () => {
+    const entry = await strapi.documents(WEIGHT).create({ data: { size: 30 }, status: "published" });
+    weights[30] = entry;
+    const product = await createProduct("Pack draft weight", 30);
+    await strapi.documents(WEIGHT).update({ documentId: entry.documentId, data: { size: 35 } });
+    assert.deepEqual(await packWeightsOf(product.documentId), [
+      "ru/draft=35",
+      "ru/published=30",
+      "uk/draft=35",
+      "uk/published=30",
+    ]);
+    await strapi.documents(WEIGHT).publish({ documentId: entry.documentId });
+    assert.deepEqual(await packWeightsOf(product.documentId), [
+      "ru/draft=35",
+      "ru/published=35",
+      "uk/draft=35",
+      "uk/published=35",
+    ]);
+    await strapi.documents(WEIGHT).unpublish({ documentId: entry.documentId });
+    assert.deepEqual(await packWeightsOf(product.documentId), [
+      "ru/draft=35",
+      "ru/published=null",
+      "uk/draft=35",
+      "uk/published=null",
+    ]);
+  });
+
   test("the boot backfill fills missing and stale values", async () => {
     const product = await createProduct("Pack backfill", 100);
     await db("products").where("document_id", product.documentId).update({ pack_weight: null });

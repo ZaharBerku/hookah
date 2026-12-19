@@ -20,55 +20,69 @@ const tablesOf = (strapi) => {
   };
 };
 
+const CHUNK = 1000;
+
+const chunksOf = (list) => {
+  const chunks = [];
+  for (let index = 0; index < list.length; index += CHUNK) chunks.push(list.slice(index, index + CHUNK));
+  return chunks;
+};
+
+const run = (builder, trx) => (trx ? builder.transacting(trx) : builder);
+
 /**
- * One statement, so a concurrent save cannot interleave between reading and writing.
+ * Must run in a transaction. The rows are locked in id order first, as product saves and
+ * orders lock them, so the sizes are read after any concurrent save has committed.
  * The first tobacco component wins, as on the product card.
  */
 const updatePackWeights = async (knex, t, { trx, documentId, productIds } = {}) => {
-  const filters = [];
-  const bindings = [
-    t.zone,
-    t.link,
-    t.linkComponent,
-    t.weights,
-    t.linkWeight,
-    DYNAMIC_ZONE,
-    TOBACCO_COMPONENT,
-    t.products,
-    t.packWeight,
-    t.products,
-    t.packWeight,
-  ];
-  if (documentId) {
-    filters.push("and p.?? = ?");
-    bindings.push(t.documentId, documentId);
+  const lockedIds = [];
+  for (const ids of productIds ? chunksOf(productIds) : [null]) {
+    const query = knex(t.products).orderBy("id").forNoKeyUpdate().pluck("id");
+    if (documentId) query.where(t.documentId, documentId);
+    if (ids) query.whereIn("id", ids);
+    lockedIds.push(...(await run(query, trx)));
   }
-  if (productIds) {
-    if (productIds.length === 0) return 0;
-    filters.push(`and p.id in (${productIds.map(() => "?").join(", ")})`);
-    bindings.push(...productIds);
+  let changed = 0;
+  for (const ids of chunksOf(lockedIds)) {
+    const result = await run(
+      knex.raw(
+        `with sizes as (
+           select distinct on (z.entity_id) z.entity_id, w.size
+           from ?? as z
+           left join ?? as l on l.?? = z.cmp_id
+           left join ?? as w on w.id = l.??
+           where z.field = ? and z.component_type = ?
+           order by z.entity_id, z."order", z.id
+         )
+         update ?? as p set ?? = s.size
+         from ?? as q left join sizes as s on s.entity_id = q.id
+         where q.id = p.id and p.?? is distinct from s.size and p.id in (${ids.map(() => "?").join(", ")})`,
+        [
+          t.zone,
+          t.link,
+          t.linkComponent,
+          t.weights,
+          t.linkWeight,
+          DYNAMIC_ZONE,
+          TOBACCO_COMPONENT,
+          t.products,
+          t.packWeight,
+          t.products,
+          t.packWeight,
+          ...ids,
+        ]
+      ),
+      trx
+    );
+    changed += result.rowCount ?? 0;
   }
-  const query = knex.raw(
-    `with sizes as (
-       select distinct on (z.entity_id) z.entity_id, w.size
-       from ?? as z
-       left join ?? as l on l.?? = z.cmp_id
-       left join ?? as w on w.id = l.??
-       where z.field = ? and z.component_type = ?
-       order by z.entity_id, z."order", z.id
-     )
-     update ?? as p set ?? = s.size
-     from ?? as q left join sizes as s on s.entity_id = q.id
-     where q.id = p.id and p.?? is distinct from s.size ${filters.join(" ")}`,
-    bindings
-  );
-  if (trx) query.transacting(trx);
-  const result = await query;
-  return result.rowCount ?? 0;
+  return changed;
 };
 
 /** Copies each product row's tobacco pack weight (grams) into packWeight, which the catalog filters on. */
-const syncPackWeights = (strapi, options) => updatePackWeights(strapi.db.connection, tablesOf(strapi), options);
+const syncPackWeights = (strapi, { documentId } = {}) =>
+  strapi.db.transaction(({ trx }) => updatePackWeights(strapi.db.connection, tablesOf(strapi), { trx, documentId }));
 
 /** Puts the stored packWeight on Document Service results, which were read before the sync. */
 const patchPackWeights = async (strapi, { trx, documentId }, entries) => {
@@ -91,9 +105,11 @@ const WEIGHT_ACTIONS = new Set(["update", "publish", "unpublish", "discardDraft"
 /** A changed weight entry changes the pack weight of every product that uses it. */
 const weightDocumentMiddleware = (strapi) => async (context, next) => {
   if (context.uid !== WEIGHT_UID || !WEIGHT_ACTIONS.has(context.action)) return next();
-  const result = await next();
-  await syncPackWeights(strapi);
-  return result;
+  return strapi.db.transaction(async () => {
+    const result = await next();
+    await syncPackWeights(strapi);
+    return result;
+  });
 };
 
 module.exports = { syncPackWeights, updatePackWeights, patchPackWeights, weightDocumentMiddleware };

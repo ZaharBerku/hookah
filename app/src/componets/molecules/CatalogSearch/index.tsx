@@ -3,7 +3,7 @@
 import { Icon } from "@/componets/atoms/Icon";
 import clsx from "clsx";
 import { useLocale, useTranslations } from "next-intl";
-import { type FC, useEffect } from "react";
+import { type FC, useCallback, useEffect, useRef } from "react";
 
 import { type NavBlock, type NavMatch } from "@/lib/catalogNav";
 import {
@@ -15,15 +15,22 @@ import { Link } from "@/utils/navigation";
 const SEARCH_REPORT_DELAY = 800;
 
 export const useSearchReport = (query: string, results: number) => {
+  const pending = useRef<(() => void) | null>(null);
   useEffect(() => {
     const length = query.trim().length;
     if (!length) return;
-    const timer = setTimeout(
-      () => trackCatalogMenuSearch(length, results),
-      SEARCH_REPORT_DELAY
-    );
-    return () => clearTimeout(timer);
+    const report = () => {
+      pending.current = null;
+      trackCatalogMenuSearch(length, results);
+    };
+    pending.current = report;
+    const timer = setTimeout(report, SEARCH_REPORT_DELAY);
+    return () => {
+      clearTimeout(timer);
+      pending.current = null;
+    };
   }, [query, results]);
+  return useCallback(() => pending.current?.(), []);
 };
 
 interface FieldProps {

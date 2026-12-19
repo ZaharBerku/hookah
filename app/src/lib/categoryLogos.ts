@@ -5,15 +5,16 @@ import { fetchCatalogData } from "@/lib/server";
 import { withTimeout } from "@/lib/withTimeout";
 import { replaceS3WithCDN } from "@/utils/helpers/replaceS3WithCDN";
 
-const LOGO_TIMEOUT_MS = 3000;
+const LOGO_TIMEOUT_MS = 1500;
 const REFRESH_AFTER_MS = 10 * 60 * 1000;
 
 type Logos = Record<string, string>;
 
-let loaded: { at: number; logos: Promise<Logos> } | undefined;
+let known: Logos = {};
+let checkedAt: number | undefined;
+let loading: Promise<Logos> | undefined;
 
 async function load(): Promise<Logos> {
-  const logos: Logos = {};
   const controller = new AbortController();
   try {
     const data = await withTimeout(
@@ -22,22 +23,28 @@ async function load(): Promise<Logos> {
       "Category logos timed out",
       () => controller.abort()
     );
+    const logos: Logos = {};
     for (const row of data?.categories?.data ?? []) {
       const name = row?.attributes?.name;
       const url = row?.attributes?.logo?.data?.attributes?.url;
       if (typeof name !== "string" || typeof url !== "string" || !url) continue;
       if (!isTextOnly(`/${name}`)) logos[name] = replaceS3WithCDN(url);
     }
+    known = logos;
   } catch {
-    return logos;
+    return known;
   }
-  return logos;
+  return known;
 }
 
-// The bundled icons stand in whenever the CMS has no logo or does not answer.
+// Only the first read of a worker waits; later ones get the last good answer while it refreshes.
 export function categoryLogos(now = Date.now()): Promise<Logos> {
-  if (!loaded || now - loaded.at >= REFRESH_AFTER_MS) {
-    loaded = { at: now, logos: load() };
+  const first = checkedAt === undefined;
+  if (!loading && (first || now - checkedAt! >= REFRESH_AFTER_MS)) {
+    checkedAt = now;
+    loading = load().finally(() => {
+      loading = undefined;
+    });
   }
-  return loaded.logos;
+  return first && loading ? loading : Promise.resolve(known);
 }

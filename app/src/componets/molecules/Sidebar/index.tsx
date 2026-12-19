@@ -1,6 +1,6 @@
 "use client";
 
-import { Icon, Wrapper } from "@/componets/atoms";
+import { Icon } from "@/componets/atoms";
 import { SwitchLanguage } from "@/componets/molecules";
 import cx from "clsx";
 import { observer } from "mobx-react";
@@ -24,6 +24,7 @@ import {
   trackCatalogMenuOpen,
   trackCategoryNavClick
 } from "@/lib/storefrontAnalytics";
+import { DESKTOP_MEDIA } from "@/utils/breakpoints";
 import { Link } from "@/utils/navigation";
 import { NavListType } from "@/utils/types";
 
@@ -141,6 +142,9 @@ const SubView: FC<ViewProps> = ({
   </div>
 );
 
+const displayed = (section: NavListType) =>
+  navGroups(section).flatMap((group) => group.items);
+
 const Sidebar: FC<SidebarProps> = observer(({ isCloseBanner }) => {
   const t = useTranslations();
   const tA11y = useTranslations("A11y");
@@ -148,20 +152,24 @@ const Sidebar: FC<SidebarProps> = observer(({ isCloseBanner }) => {
   const locale = useLocale();
   const menu: NavListType[] = t.raw("Nav.menu");
   const [open, setOpen] = useState(false);
-  const [sectionLink, setSectionLink] = useState<string | null>(null);
-  const [typeLink, setTypeLink] = useState<string | null>(null);
+  const [path, setPath] = useState<string[]>([]);
   const [query, setQuery] = useState("");
   const { banner } = useStores();
   const menuId = useId();
   const dialogRef = useRef<HTMLDivElement>(null);
   const scrollRef = useRef<HTMLElement>(null);
 
-  const section = menu.find((item) => item.link === sectionLink) ?? null;
-  const type =
-    section?.list?.find((item) => item.link === typeLink && item.list) ?? null;
+  const trail = path.reduce<NavListType[]>((items, link) => {
+    const list = items.length ? items[items.length - 1].list : menu;
+    const next = list?.find((item) => item.link === link && item.list);
+    return next ? [...items, next] : items;
+  }, []);
+  const section = trail[0] ?? null;
+  const deeper = trail.length > 1 ? trail[trail.length - 1] : null;
+  const back = trail.length > 1 ? trail[trail.length - 2] : null;
   const searching = query.trim().length > 0;
   const matches = searching ? searchNav(menu, query) : [];
-  useSearchReport(query, matches.length);
+  const flushSearch = useSearchReport(query, matches.length);
 
   const handleClose = () => setOpen(false);
 
@@ -175,9 +183,8 @@ const Sidebar: FC<SidebarProps> = observer(({ isCloseBanner }) => {
     handleClose();
   };
 
-  const show = (nextSection: string | null, nextType: string | null = null) => {
-    setSectionLink(nextSection);
-    setTypeLink(nextType);
+  const show = (next: string[]) => {
+    setPath(next);
     scrollRef.current?.scrollTo(0, 0);
   };
 
@@ -194,20 +201,23 @@ const Sidebar: FC<SidebarProps> = observer(({ isCloseBanner }) => {
   }, []);
 
   useEffect(() => {
-    if (open) {
-      document.body.style.overflow = "hidden";
-    } else {
-      document.body.style.overflow = "visible";
-      setSectionLink(null);
-      setTypeLink(null);
+    if (!open) return;
+    const previous = document.body.style.overflow;
+    document.body.style.overflow = "hidden";
+    const desktop = window.matchMedia(DESKTOP_MEDIA);
+    const handleChange = () => desktop.matches && setOpen(false);
+    desktop.addEventListener("change", handleChange);
+    return () => {
+      desktop.removeEventListener("change", handleChange);
+      document.body.style.overflow = previous;
+      setPath([]);
       setQuery("");
-    }
+    };
   }, [open]);
 
   const openLabel = (item: NavListType) =>
     tA11y("openSubmenu", { name: item.name });
   const allLabel = tCatalog("whole");
-  const back = type ? section : null;
 
   return (
     <>
@@ -238,12 +248,12 @@ const Sidebar: FC<SidebarProps> = observer(({ isCloseBanner }) => {
           }
         )}
       >
-        <Wrapper className="py-4 relative flex flex-col w-full h-full max-h-full gap-3">
+        <div className="max-w-screen-xl m-auto px-4 py-4 relative flex flex-col w-full h-full max-h-full gap-3">
           <div className="flex shrink-0 items-center min-h-[44px] justify-between gap-2">
             {section && !searching ? (
               <button
                 type="button"
-                onClick={() => show(back ? back.link : null)}
+                onClick={() => show(path.slice(0, -1))}
                 className={cx(
                   "flex min-h-[44px] items-center gap-2 rounded-sm text-base font-medium text-black",
                   focusRing
@@ -285,7 +295,10 @@ const Sidebar: FC<SidebarProps> = observer(({ isCloseBanner }) => {
               <CatalogSearchResults
                 matches={matches}
                 block="menu_list"
-                onSelect={handleClose}
+                onSelect={() => {
+                  flushSearch();
+                  handleClose();
+                }}
                 linkClassName={cx(
                   "flex min-h-[52px] flex-col justify-center border-b border-black border-opacity-10 text-base font-medium",
                   focusRing
@@ -334,7 +347,7 @@ const Sidebar: FC<SidebarProps> = observer(({ isCloseBanner }) => {
                     position={index + 1}
                     icon
                     onNavigate={handleNavigate}
-                    onOpen={(next) => show(next.link)}
+                    onOpen={(next) => show([next.link])}
                     openLabel={openLabel(item)}
                   />
                 ))}
@@ -371,7 +384,7 @@ const Sidebar: FC<SidebarProps> = observer(({ isCloseBanner }) => {
                   <SubView
                     key={item.link}
                     parent={item}
-                    hidden={searching || section !== item || Boolean(type)}
+                    hidden={searching || section !== item || Boolean(deeper)}
                     allLabel={allLabel}
                     onNavigate={handleNavigate}
                   >
@@ -388,9 +401,9 @@ const Sidebar: FC<SidebarProps> = observer(({ isCloseBanner }) => {
                               key={child.link}
                               item={child}
                               block="menu_sub"
-                              position={(item.list ?? []).indexOf(child) + 1}
+                              position={displayed(item).indexOf(child) + 1}
                               onNavigate={handleNavigate}
-                              onOpen={(next) => show(item.link, next.link)}
+                              onOpen={(next) => show([item.link, next.link])}
                               openLabel={openLabel(child)}
                             />
                           ))}
@@ -401,28 +414,29 @@ const Sidebar: FC<SidebarProps> = observer(({ isCloseBanner }) => {
                 )
             )}
 
-            {type && !searching && (
+            {deeper && !searching && (
               <SubView
-                parent={type}
+                parent={deeper}
                 allLabel={allLabel}
                 onNavigate={handleNavigate}
               >
                 <ul>
-                  {(type.list ?? []).map((child, index) => (
+                  {(deeper.list ?? []).map((child, index) => (
                     <Row
                       key={child.link}
                       item={child}
                       block="menu_sub"
                       position={index + 1}
                       onNavigate={handleNavigate}
-                      openLabel=""
+                      onOpen={(next) => show([...path, next.link])}
+                      openLabel={openLabel(child)}
                     />
                   ))}
                 </ul>
               </SubView>
             )}
           </nav>
-        </Wrapper>
+        </div>
       </div>
     </>
   );

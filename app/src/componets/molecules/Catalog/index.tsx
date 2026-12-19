@@ -48,7 +48,13 @@ const Catalog = () => {
           onClick={handleToggle}
         ></div>
       )}
-      <div className="max-w-36 w-full hidden md:block">
+      <div
+        className="max-w-36 w-full hidden md:block"
+        onKeyDown={(event) => {
+          if (event.key !== "Escape" || event.defaultPrevented || !open) return;
+          handleEscape();
+        }}
+      >
         <Button
           ref={buttonRef}
           onClick={handleToggle}

@@ -27,7 +27,7 @@ const passThrough =
 const List = passThrough("ul");
 List.Item = passThrough("li");
 
-const loadFor = (locale, captured = []) =>
+const loadFor = (locale, captured = [], clicks = []) =>
   createLoader({
     "@/componets/atoms": {
       List,
@@ -43,8 +43,11 @@ const loadFor = (locale, captured = []) =>
       capturePostHog: (event, properties) => captured.push([event, properties])
     },
     "@/utils/navigation": {
-      Link: ({ children, onClick, ...props }) =>
-        React.createElement("a", props, children)
+      Link: ({ children, onClick, ...props }) => {
+        clicks.push({ href: props.href, onClick });
+        return React.createElement("a", props, children);
+      },
+      usePathname: () => "/"
     },
     "mobx-react": { observer: (component) => component },
     "next-intl": {
@@ -295,4 +298,117 @@ test("the category logo field mirrors the type logo and stays optional", () => {
   const { pluginOptions, ...typeLogo } = schema("type");
   assert.deepEqual(schema("category"), typeLogo);
   assert.equal(schema("category").required, false);
+});
+
+test("clicks report the position a link has on screen, also inside accessory groups", () => {
+  globalThis.window = { matchMedia: () => ({ matches: false }) };
+  try {
+    for (const name of ["Sidebar", "Menu"]) {
+      const captured = [];
+      const clicks = [];
+      const Component = molecule(loadFor("uk", captured, clicks), name);
+      const html = renderToStaticMarkup(React.createElement(Component, {}));
+      const shown = [
+        ...new Set(
+          anchors(html)
+            .map(({ href }) => href)
+            .filter((href) => /^\/accessory\/[^/]+$/.test(href))
+            .slice(name === "Sidebar" ? 4 : 0)
+        )
+      ];
+      assert.equal(shown[0], "/accessory/chasha", name);
+      const seen = new Set();
+      for (const { href, onClick } of clicks) {
+        if (!shown.includes(href) || !onClick) continue;
+        captured.length = 0;
+        try {
+          onClick({ preventDefault() {} });
+        } catch {
+          continue;
+        }
+        const [, event] =
+          captured.find(
+            ([type, { block }]) =>
+              type === "category_nav_click" &&
+              (block === "menu_sub" || block === "mega_menu")
+          ) ?? [];
+        if (!event || seen.has(href)) continue;
+        seen.add(href);
+        assert.equal(
+          event.position,
+          shown.indexOf(href) + 1,
+          `${name} ${href}`
+        );
+      }
+      assert.equal(seen.size, shown.length, name);
+    }
+  } finally {
+    delete globalThis.window;
+  }
+});
+
+test("the page wrapper keeps one component, so its children survive a rerender", () => {
+  const { Wrapper } = createLoader({})(
+    resolve(src, "componets/atoms/Wrapper/index.tsx")
+  );
+  assert.equal(Wrapper({}).type, Wrapper({}).type);
+});
+
+test("the last of an odd number of tiles is full width below the desktop breakpoint", () => {
+  const CategoryTiles = molecule(loadFor("uk"), "CategoryTiles");
+  const html = renderToStaticMarkup(React.createElement(CategoryTiles));
+  const items = [...html.matchAll(/<li class="([^"]*)"/g)].map(
+    ([, name]) => name
+  );
+  assert.equal(items.length, 7);
+  assert.deepEqual(
+    items.map((name) => name.includes("max-md:col-span-2")),
+    [false, false, false, false, false, false, true]
+  );
+  assert.match(
+    html,
+    /<ul class="grid grid-cols-2 [^"]*md:grid-cols-4[^"]*xl:grid-cols-7"/
+  );
+});
+
+test("category logos keep the last good answer and only the first read waits", async () => {
+  const row = (name, url) => ({
+    attributes: { name, logo: { data: { attributes: { url } } } }
+  });
+  let answer = async () => ({
+    categories: {
+      data: [
+        row("hookah", "https://cdn.example/h.svg"),
+        row("pod", "https://cdn.example/p.svg")
+      ]
+    }
+  });
+  let calls = 0;
+  const { categoryLogos } = createLoader({
+    "@/query/category": { GET_CATEGORY_LOGOS_QUERY: {} },
+    "@/lib/server": {
+      fetchCatalogData: () => {
+        calls++;
+        return answer();
+      }
+    }
+  })(resolve(src, "lib/categoryLogos.ts"));
+  const minute = 60_000;
+  assert.deepEqual(await categoryLogos(minute), {
+    hookah: "https://cdn.example/h.svg"
+  });
+  await categoryLogos(5 * minute);
+  assert.equal(calls, 1);
+  answer = async () => {
+    throw new Error("down");
+  };
+  assert.deepEqual(await categoryLogos(12 * minute), {
+    hookah: "https://cdn.example/h.svg"
+  });
+  await new Promise((done) => setTimeout(done, 0));
+  assert.equal(calls, 2);
+  assert.deepEqual(await categoryLogos(13 * minute), {
+    hookah: "https://cdn.example/h.svg"
+  });
+  assert.equal(calls, 2);
 });

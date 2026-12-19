@@ -55,14 +55,14 @@ const CategoryTiles: FC<CategoryTilesProps> = ({ className }) => {
           />
         </button>
       </div>
-      <ul className="grid grid-cols-2 gap-2 sm:grid-cols-3 md:gap-4 lg:grid-cols-4 xl:grid-cols-7">
+      <ul className="grid grid-cols-2 gap-2 md:grid-cols-4 md:gap-4 xl:grid-cols-7">
         {tiles.map(({ link, name }, index) => (
           <li
             key={link}
             className={clsx(
               index === tiles.length - 1 &&
                 tiles.length % 2 === 1 &&
-                "max-sm:col-span-2"
+                "max-md:col-span-2"
             )}
           >
             <Link

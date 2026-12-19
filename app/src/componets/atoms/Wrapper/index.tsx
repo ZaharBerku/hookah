@@ -7,13 +7,14 @@ interface WrapperProps extends HTMLAttributes<HTMLElement> {
   tag?: "div" | "section";
 }
 
+const Component = createComponent<HTMLElement>();
+
 const Wrapper: FC<WrapperProps> = ({
   children,
   className,
   tag = "section",
   ...props
 }) => {
-  const Component = createComponent<HTMLElement>();
   return (
     <Component
       tag={tag}

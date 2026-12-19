@@ -217,6 +217,7 @@ const Panel: FC<PanelProps> = ({
 }) => {
   const types = panelTypes(category);
   const groups = navGroups({ ...category, list: types });
+  const shown = groups.flatMap((group) => group.items);
   const grouped = types.some((type) => type.list?.length);
   const layout = panelLayout(category, room);
   const ref = useRef<HTMLDivElement>(null);
@@ -261,7 +262,7 @@ const Panel: FC<PanelProps> = ({
           <List style={layout.list}>
             {group.items.map((type) => {
               const children = type.list ?? [];
-              const position = types.indexOf(type) + 1;
+              const position = shown.indexOf(type) + 1;
               return (
                 <List.Item
                   key={type.link}
@@ -385,7 +386,7 @@ const Menu: FC<MenuProps> = ({
   const [query, setQuery] = useState("");
   const searching = query.trim().length > 0;
   const matches = searching ? searchNav(menu, query) : [];
-  useSearchReport(query, matches.length);
+  const flushSearch = useSearchReport(query, matches.length);
   const pathname = usePathname();
   const baseId = useId();
   const navRef = useRef<HTMLElement>(null);
@@ -628,14 +629,21 @@ const Menu: FC<MenuProps> = ({
       )}
     >
       <div
-        className={cx("flex w-full flex-col gap-3 py-2 px-4", classes?.list)}
+        className={cx(
+          "flex w-full flex-col gap-3 py-2 px-4",
+          !compact && "max-h-[calc(100dvh-7rem)] overflow-y-auto",
+          classes?.list
+        )}
       >
         {!compact && <CatalogSearchField value={query} onChange={setQuery} />}
         {searching && (
           <CatalogSearchResults
             matches={matches}
             block="mega_menu"
-            onSelect={finish}
+            onSelect={() => {
+              flushSearch();
+              finish();
+            }}
             className="flex max-h-[60vh] flex-col overflow-y-auto"
             linkClassName={cx(
               "block py-2 text-base leading-5 hover:text-primary",

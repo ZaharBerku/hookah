@@ -139,6 +139,33 @@ describe("supplier watch Telegram client", () => {
     }
   });
 
+  test("splits a long change list without dropping purchase updates", async () => {
+    const result = runResult();
+    result.apply.changes = Array.from({ length: 90 }, (_, index) => ({
+      productName: `Шланг Hornet ${index} ${"x".repeat(35)}`,
+      field: "purchasePrice",
+      from: 125,
+      to: 130,
+      status: "applied",
+    }));
+    const sent = [];
+    const outcome = await sendRunReport({
+      strapi: fakeStrapi(),
+      result,
+      fetchImpl: async (_url, init) => {
+        sent.push(JSON.parse(init.body).text);
+        return json(200, { ok: true });
+      },
+    });
+    assert.equal(outcome.sent, true);
+    assert.ok(sent.length > 1);
+    assert.ok(sent.every((message) => message.length <= MESSAGE_LIMIT));
+    assert.deepEqual(sent.join("\n").split("\n"), [
+      "Kalyanchik: 90 змін",
+      ...result.apply.changes.map(({ productName }) => `• ${productName}: закупка 125 → 130 грн`),
+    ]);
+  });
+
   test("a thread id sends every report message to that forum topic", async () => {
     const sent = [];
     const outcome = await sendRunReport({

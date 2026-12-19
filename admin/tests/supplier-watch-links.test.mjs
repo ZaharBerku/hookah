@@ -19,6 +19,7 @@ const {
 const { runAndReport } = require("../src/supplier-watch/run.js");
 const kalyanchikAdapter = require("../src/supplier-watch/adapters/kalyanchik-opt.js");
 const { formatRunReport } = require("../src/supplier-watch/report.js");
+const { formatMcpRunReport } = require("../src/supplier-watch/mcp-report.js");
 const { SUPPLIER_ITEM_UID, SUPPLIER_LINK_UID, SUPPLIER_UID, SUPPLIER_WATCH_UID } = require("../src/supplier-watch/content-types.js");
 
 const DAY = 24 * 60 * 60 * 1000;
@@ -251,7 +252,7 @@ describe("supplier links on Strapi", { skip: SKIP_REASON }, () => {
         refresh,
       };
       await runAndReport({ strapi, supplier: supplier.documentId, mode: "report", deps });
-      assert.match(sent[0], /Legacy failing: не вдалося перенести прив'язку до постачальника \(помилка: injected failure\) — прив'яжіть вручну/);
+      assert.match(sent[0], /Legacy failing: помилка запису — прив'яжіть вручну/);
       assert.deepEqual(await pendingLinkProblems(strapi), [], "named once, then cleared");
       await runAndReport({ strapi, supplier: supplier.documentId, mode: "report", deps });
       assert.doesNotMatch(sent[1], /не вдалося перенести/);
@@ -318,7 +319,7 @@ describe("supplier links on Strapi", { skip: SKIP_REASON }, () => {
       assert.equal(kalRun.apply.multiSupplierProducts, 1);
       assert.deepEqual(await stocks(both), [10, 10, 10, 10]);
       assert.deepEqual(await prices(both), [2100, 2100, 2100, 2100]);
-      const text = formatRunReport(kalRun).join("\n");
+      const text = formatMcpRunReport(kalRun).join("\n");
       assert.match(text, /• Aroma both: 1000 → 2100 грн, за даними Storm Hookah/);
       assert.match(text, /• Aroma both: 0 → 10 шт\., є в постачальника, за даними Storm Hookah/);
       const stored = await strapi.db.query(SUPPLIER_UID).findOne({ where: { documentId: kalyanchik.documentId } });
@@ -346,7 +347,7 @@ describe("supplier links on Strapi", { skip: SKIP_REASON }, () => {
         ["Aroma both", "price", 2100, 2000, "price-changed", ["Kalyanchik"], "applied"],
         ["Aroma both", "numberOf", 10, 0, "all-suppliers-out", ["Kalyanchik", "Storm Hookah"], "applied"],
       ]);
-      assert.match(formatRunReport(out).join("\n"), /• Aroma both: 10 → 0 шт\., немає в жодного прив'язаного постачальника \(Kalyanchik: немає; Storm Hookah: немає\)/);
+      assert.match(formatMcpRunReport(out).join("\n"), /• Aroma both: 10 → 0 шт\., немає в жодного прив'язаного постачальника \(Kalyanchik: немає; Storm Hookah: немає\)/);
       assert.deepEqual(await stocks(both), [0, 0, 0, 0]);
       assert.deepEqual(await prices(both), [2000, 2000, 2000, 2000], "nobody has it: the main supplier's price");
       assert.deepEqual(await stocks(kalOnly), [2, 2, 2, 2]);
@@ -367,7 +368,7 @@ describe("supplier links on Strapi", { skip: SKIP_REASON }, () => {
       const warning = result.apply.warnings.find((entry) => entry.productDocumentId === product.documentId);
       assert.equal(warning.code, "other-supplier-stale");
       assert.deepEqual(warning.staleSources.map((source) => [source.supplierName, source.reason]), [["Storm Hookah", "no-successful-full-run"]]);
-      assert.match(formatRunReport(result).join("\n"), /• Stale storm: немає свіжих даних іншого прив'язаного постачальника \(Storm Hookah — останній повний обхід не вдався\), тож наявність не змінено/);
+      assert.match(formatMcpRunReport(result).join("\n"), /• Stale storm: немає свіжих даних іншого прив'язаного постачальника \(Storm Hookah — останній повний обхід не вдався\), тож наявність не змінено/);
       assert.equal((await strapi.db.query(SUPPLIER_UID).findOne({ where: { documentId: kalyanchik.documentId } })).lastRunSummary.otherSupplierStale, 1);
       assert.deepEqual(await stocks(product), [5, 5, 5, 5]);
 
@@ -409,7 +410,7 @@ describe("supplier links on Strapi", { skip: SKIP_REASON }, () => {
         assert.deepEqual(kalRun.apply.warnings.filter((entry) => entry.productDocumentId === product.documentId), []);
         const unused = kalRun.apply.unusedSuppliers.find((entry) => entry.supplierDocumentId === storm.documentId);
         assert.deepEqual([unused.reason, unused.products], ["supplier-report-mode", kalRun.apply.multiSupplierProducts]);
-        assert.match(formatRunReport(kalRun).join("\n"), /Не враховано \(1\):\n• Storm Hookah: постачальник у режимі звіту, його дані не враховано для \d+ прив'язаних товарів/);
+        assert.match(formatMcpRunReport(kalRun).join("\n"), /Не враховано \(1\):\n• Storm Hookah: постачальник у режимі звіту, його дані не враховано для \d+ прив'язаних товарів/);
         assert.deepEqual(await stocks(product), [0, 0, 0, 0]);
 
         const stormRun = await run(storm);

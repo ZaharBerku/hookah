@@ -14,7 +14,7 @@ const { linkProductToSupplierItem } = require("../src/supplier-watch/link.js");
 const { isDue } = require("../src/supplier-watch/scheduler.js");
 const { kyivHour } = require("../src/supplier-watch/schedule.js");
 const { SUPPLIER_ITEM_UID, SUPPLIER_LINK_UID, SUPPLIER_UID, SUPPLIER_WATCH_UID } = require("../src/supplier-watch/content-types.js");
-const { formatRunReport } = require("../src/supplier-watch/report.js");
+const { formatMcpRunReport } = require("../src/supplier-watch/mcp-report.js");
 
 describe("supplier watch safety valve", () => {
   const crawl = (...statuses) => ({ watches: statuses.map((status) => ({ status })) });
@@ -603,7 +603,7 @@ describe("supplier watch apply on Strapi", { skip: SKIP_REASON }, () => {
     assert.equal(refreshCalls.length, 0);
     assert.equal((await supplierRow(supplier)).lastRunSummary.notSeenItems, 1);
     assert.ok(
-      formatRunReport(result).some((line) => line.includes("Кальян Hornet 901") && line.includes("немає в лістингу")),
+      formatMcpRunReport(result).some((line) => line.includes("Кальян Hornet 901") && line.includes("немає в лістингу")),
       "the report names the item that was not checked"
     );
   });
@@ -685,7 +685,7 @@ describe("supplier watch apply on Strapi", { skip: SKIP_REASON }, () => {
     ]);
     assert.equal(refreshCalls.length, 0);
     assert.equal((await supplierRow(supplier)).lastRunSummary.pageNotReadItems, 1);
-    assert.ok(formatRunReport(result).some((line) => line.includes("Кальян Hornet 1001") && line.includes("дані постачальника цього разу не оновлено")));
+    assert.ok(formatMcpRunReport(result).some((line) => line.includes("Кальян Hornet 1001") && line.includes("дані постачальника цього разу не оновлено")));
 
     const next = await run(supplier, site);
     assert.deepEqual(next.apply.excluded, []);
@@ -720,7 +720,7 @@ describe("supplier watch apply on Strapi", { skip: SKIP_REASON }, () => {
       result.apply.warnings.map((warning) => [warning.code, warning.productDocumentId, warning.productName]),
       [["broken-link", product.documentId, product.name]]
     );
-    assert.match(formatRunReport(result).join("\n"), new RegExp(`• ${product.name}: одна з прив'язок товару вказує на товар постачальника чи постачальника, якого вже немає в базі`));
+    assert.match(formatMcpRunReport(result).join("\n"), new RegExp(`• ${product.name}: одна з прив'язок товару вказує на товар постачальника чи постачальника, якого вже немає в базі`));
     assert.deepEqual(await stocks(product), [
       [2, 2],
       [2, 2],
@@ -823,7 +823,7 @@ describe("supplier watch apply on Strapi", { skip: SKIP_REASON }, () => {
     assert.equal(refreshCalls.length, 1, "what was written still reaches the storefront");
     assert.equal((await supplierRow(supplier)).lastRunSummary.notAppliedChanges, 2);
 
-    const text = formatRunReport(result).join("\n");
+    const text = formatMcpRunReport(result).join("\n");
     assert.match(text, /Обхід: помилка — помилка під час запису змін: .*injected write failure/);
     assert.match(text, /До помилки записано зміни 1 товарів/);
     assert.match(text, new RegExp(`Змінено ціни \\(1\\):\\n• ${written.name}: 100 → 200 грн`));
@@ -859,7 +859,7 @@ describe("supplier watch apply on Strapi", { skip: SKIP_REASON }, () => {
     assert.deepEqual(result.apply.warnings.map((warning) => warning.code), ["product-busy"]);
     assert.deepEqual(await prices(busy), [100, 100, 100, 100]);
     assert.deepEqual(await prices(free), [1000, 1000, 1000, 1000]);
-    const text = formatRunReport(result).join("\n");
+    const text = formatMcpRunReport(result).join("\n");
     assert.match(text, /Змінено ціни \(1\)/);
     assert.match(text, new RegExp(`Не змінено \\(1\\):\\n• ціна, ${busy.name}: 100 → 1000 грн — пропущено, див\\. попередження`));
   });
@@ -919,7 +919,7 @@ describe("supplier watch apply on Strapi", { skip: SKIP_REASON }, () => {
       [0, 0],
     ]);
     for (const product of [red, blue, green]) assert.deepEqual(await prices(product), [3400, 3400, 3400, 3400]);
-    assert.match(formatRunReport(result).join("\n"), new RegExp(`${blue.name} \\(Синій\\): 3 → 0 шт\\., кольору немає в постачальника`));
+    assert.match(formatMcpRunReport(result).join("\n"), new RegExp(`${blue.name} \\(Синій\\): 3 → 0 шт\\., кольору немає в постачальника`));
   });
 
   test("the gone section tells zeroed linked products from items we never sold", async () => {
@@ -940,7 +940,7 @@ describe("supplier watch apply on Strapi", { skip: SKIP_REASON }, () => {
       result.apply.changes.map((change) => [change.productDocumentId, change.reason, change.status]),
       [[product.documentId, "supplier-gone", "applied"]]
     );
-    const text = formatRunReport(result).join("\n");
+    const text = formatMcpRunReport(result).join("\n");
     assert.match(
       text,
       /Зникли в постачальника \(2\):\n• Кальян Hornet 1601 — https:\/\/supplier\.test\/1601_item\/ — наявність наших товарів обнулено\n• Кальян Hornet 1602 — https:\/\/supplier\.test\/1602_item\/ — не прив'язаний до наших товарів/

@@ -11,7 +11,7 @@ const { HttpError } = require("../src/supplier-watch/http.js");
 const { readDealerListing } = require("../src/supplier-watch/adapters/kalyanchik-opt.js");
 const { STALE_RUN_MS, acquireDealerSampleLock, crawlSupplier, resetInterruptedRuns, withSupplierLock } = require("../src/supplier-watch/crawl.js");
 const { verifyCosts } = require("../src/supplier-watch/kalyanchik-costs.js");
-const { formatRunReport } = require("../src/supplier-watch/report.js");
+const { formatMcpRunReport } = require("../src/supplier-watch/mcp-report.js");
 const { loadSupplierWorkList } = require("../src/supplier-watch/work-list.js");
 const { applyChanges, planChanges } = require("../src/supplier-watch/apply.js");
 const { runSupplier } = require("../src/supplier-watch/run.js");
@@ -770,7 +770,7 @@ describe("supplier crawl on Strapi", { skip: SKIP_REASON }, () => {
     assert.equal(failed.crawl.watches[0].counts.costPricesRead, 0);
     assert.equal((await itemOf(supplier, "10238")).costPrice, null);
     assert.deepEqual(failed.crawl.warnings.map((warning) => warning.code), ["dealer-login-failed"]);
-    assert.match(formatRunReport(failed).join("\n"), /не вдалося увійти в дилерський кабінет/);
+    assert.match(formatMcpRunReport(failed).join("\n"), /не вдалося увійти в дилерський кабінет/);
 
     const signedIn = (listing) => async (url, options) => ({
       url,
@@ -794,7 +794,7 @@ describe("supplier crawl on Strapi", { skip: SKIP_REASON }, () => {
     assert.equal(missing.crawl.watches[0].counts.costPricesRead, 0);
     assert.equal(Number((await itemOf(supplier, "10238")).costPrice), 1400);
     assert.deepEqual(missing.crawl.warnings.map((warning) => warning.code), ["kalyanchik-dealer-listing-incomplete"]);
-    assert.ok(formatRunReport(missing).join("\n").includes(listingUrl));
+    assert.ok(formatMcpRunReport(missing).join("\n").includes(listingUrl));
 
     const signedInDealer = signedIn(dealer);
     const afterDeletion = await report(async (url, options) => {
@@ -871,7 +871,7 @@ describe("supplier crawl on Strapi", { skip: SKIP_REASON }, () => {
       assert.deepEqual(readCounts(rejected), [0, 1]);
       assert.deepEqual(await costs(), [1300, 1300, null, 1400]);
       assert.deepEqual(rejected.crawl.warnings.map(({ code, count }) => [code, count]), [["kalyanchik-retail-price-rejected", 3]]);
-      assert.match(formatRunReport(rejected).join("\n"), /Попередження \(1\):\n• у Kalyanchik дилерська ціна збігається з РРЦ для 3 товарів \(Кальян Hornet ECO 01/);
+      assert.match(formatMcpRunReport(rejected).join("\n"), /Попередження \(1\):\n• у Kalyanchik дилерська ціна збігається з РРЦ для 3 товарів \(Кальян Hornet ECO 01/);
       assert.deepEqual(rejected.apply.changes, []);
       assert.ok((await productPrices()).every(([cost, price]) => cost === 1100 && price === 1500));
 
@@ -992,7 +992,7 @@ describe("supplier crawl on Strapi", { skip: SKIP_REASON }, () => {
 
     assert.equal(result.crawl.watches[0].counts.costPricesRead, 1);
     assert.deepEqual(result.crawl.warnings.map(({ code, count }) => [code, count]), [["kalyanchik-retail-price-rejected", 2]]);
-    assert.match(formatRunReport(result).join("\n"), /дорівнювали РРЦ чи перевищили її.*За потреби задайте її вручну/);
+    assert.match(formatMcpRunReport(result).join("\n"), /дорівнювали РРЦ чи перевищили її.*За потреби задайте її вручну/);
     assert.match(result.crawl.warnings[0].message, /дорівнювали РРЦ чи перевищили її/);
     assert.equal(Number((await itemOf(supplier, "10252")).costPrice), 15);
     assert.equal(Number((await itemOf(supplier, "10253")).costPrice), 130);
@@ -1456,7 +1456,7 @@ describe("supplier crawl on Strapi", { skip: SKIP_REASON }, () => {
       assert.ok((await productRows().select("price", "number_of")).every(({ price, number_of }) =>
         Number(price) === 1650 && Number(number_of) === 0));
       assert.deepEqual(result.apply.warnings, []);
-      assert.doesNotMatch(formatRunReport(result).join("\n"), /роздрібну ціну \(РРЦ\) не підтверджено/);
+      assert.doesNotMatch(formatMcpRunReport(result).join("\n"), /роздрібну ціну \(РРЦ\) не підтверджено/);
       const expectedWarnings = loginFailed ? ["dealer-login-failed"] : useDealer ? ["kalyanchik-dealer-listing-incomplete"] : [];
       assert.deepEqual(result.crawl.warnings.map(({ code }) => code), expectedWarnings);
     });
@@ -1530,7 +1530,7 @@ describe("supplier crawl on Strapi", { skip: SKIP_REASON }, () => {
     const item = await itemOf(supplier, id);
     assert.equal(Number(item.price), 4800);
     assert.equal(item.lastPageAt, null);
-    const report = formatRunReport(result).join("\n");
+    const report = formatMcpRunReport(result).join("\n");
     assert.equal(report.match(/роздрібну ціну \(РРЦ\) не підтверджено/g)?.length, 1);
     assert.doesNotMatch(report, /картку постачальника не вдалося відкрити|дані постачальника цього разу не оновлено/);
   });
@@ -2424,7 +2424,7 @@ describe("supplier crawl on Strapi", { skip: SKIP_REASON }, () => {
         [unknownPlace, "failed", "banned-url-invalid", [watches[0].documentId, watches[1].documentId]]
       );
       assert.equal((await itemRows(supplier)).length, 0, "nothing is recorded while the ban cannot be applied");
-      const report = formatRunReport({ supplier: result.supplier, mode: "report", status: result.status, reason: result.reason, crawl: result, apply: { changes: [], warnings: [], excluded: [], heldBack: [] } });
+      const report = formatMcpRunReport({ supplier: result.supplier, mode: "report", status: result.status, reason: result.reason, crawl: result, apply: { changes: [], warnings: [], excluded: [], heldBack: [] } });
       assert.ok(report.some((line) => line.includes(unknownPlace) && line.includes("не вдалося розібрати")));
     });
 
@@ -2474,7 +2474,7 @@ describe("supplier crawl on Strapi", { skip: SKIP_REASON }, () => {
     assert.equal(accepted.missesCounted, true, "gone detection works again");
     assert.deepEqual(ids(watchResult(accepted).missedItems), ["2403", "2404", "2405", "2406"]);
     assert.deepEqual(await watchRow().then((row) => [row.lastListedCount, row.shrinkCount, row.shrinkStreak]), [2, null, null]);
-    const report = formatRunReport({ supplier: accepted.supplier, mode: "report", status: "ok", crawl: accepted, apply: { changes: [], warnings: [], excluded: [], heldBack: [] } });
+    const report = formatMcpRunReport({ supplier: accepted.supplier, mode: "report", status: "ok", crawl: accepted, apply: { changes: [], warnings: [], excluded: [], heldBack: [] } });
     assert.ok(report.some((line) => line.includes("прийнято як нову базу")));
 
     site.listing(path(), all);
@@ -2507,7 +2507,7 @@ describe("supplier crawl on Strapi", { skip: SKIP_REASON }, () => {
       const run = watchResult(await crawl(supplier, site, options));
       assert.equal(run.status, "failed");
       assert.deepEqual([run.reason.code, run.reason.listed, run.reason.runsLeft], ["listing-shrank", 0, runsLeft]);
-      const report = formatRunReport({ supplier: { name: "S" }, mode: "report", status: "failed", crawl: { status: "failed", watches: [run] }, apply: {} });
+      const report = formatMcpRunReport({ supplier: { name: "S" }, mode: "report", status: "failed", crawl: { status: "failed", watches: [run] }, apply: {} });
       assert.ok(report.some((line) => line.includes("лістинг порожній")));
     }
     const accepted = await crawl(supplier, site, options);

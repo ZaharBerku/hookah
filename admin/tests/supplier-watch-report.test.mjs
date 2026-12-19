@@ -4,6 +4,7 @@ import { describe, test } from "node:test";
 
 const require = createRequire(import.meta.url);
 const { LIST_CAP, MESSAGE_LIMIT, formatRunReport, splitMessages } = require("../src/supplier-watch/report.js");
+const { formatMcpRunReport } = require("../src/supplier-watch/mcp-report.js");
 
 const counts = (listed) => ({ listed, listingPages: 1, productPages: 0, productPageErrors: 0, created: 0, updated: 0, unchanged: listed, missed: 0, gone: 0, writeErrors: 0 });
 
@@ -83,13 +84,163 @@ const sampleResult = () =>
     },
   });
 
-describe("supplier watch report", () => {
+describe("supplier watch Telegram report", () => {
   test("a run without changes is one short line", () => {
-    assert.deepEqual(formatRunReport(result()), ["Kalyanchik: змін немає, переглянуто 24 товарів постачальника."]);
+    assert.deepEqual(formatRunReport(result()), ["Kalyanchik: без змін"]);
+    assert.deepEqual(formatRunReport(result({ mode: "report" })), ["Kalyanchik: без змін"]);
+  });
+
+  test("the header uses Ukrainian plurals and includes every change", () => {
+    for (const [count, word] of [[1, "зміна"], [2, "зміни"], [4, "зміни"], [5, "змін"], [11, "змін"], [12, "змін"], [14, "змін"], [21, "зміна"], [22, "зміни"], [25, "змін"]]) {
+      const changes = Array.from({ length: count }, (_, index) =>
+        change({ productName: `Product ${index}`, field: "price", from: 1, to: 2 })
+      );
+      const lines = formatRunReport(result({ apply: { changes } }));
+      assert.equal(lines[0], `Kalyanchik: ${count} ${word}`);
+      assert.equal(lines.length, count + 1);
+      assert.equal(lines.at(-1), `• Product ${count - 1}: 1 → 2 грн`);
+    }
+  });
+
+  test("prints every kind of change as a plain arrow line", () => {
+    const changes = [
+      change({ productName: "Шланг Hornet Carbon", field: "purchasePrice", from: 125, to: 130 }),
+      change({ productName: "Чаша Oblako M", field: "price", from: 540, to: 570, reason: "min-margin", priceRule: { kind: "fixed" } }),
+      change({ productName: "Колба Craft", option: "Червона", field: "numberOf", from: 3, to: 0, reason: "all-suppliers-out", linkCount: 2, sources: [{ supplierName: "Storm", reason: "supplier-gone" }] }),
+      change({ productName: "Кальян Hornet", field: "price", from: 900, to: 950, reason: "price-rule", priceRule: { kind: "fixed" } }),
+      change({ productName: "Чаша", field: "purchasePrice", from: null, to: 36.5 }),
+    ];
+    assert.deepEqual(formatRunReport(result({ apply: { changes } })), [
+      "Kalyanchik: 5 змін",
+      "• Шланг Hornet Carbon: закупка 125 → 130 грн",
+      "• Чаша Oblako M: 540 → 570 грн",
+      "• Колба Craft (Червона): 3 → 0 шт.",
+      "• Кальян Hornet: 900 → 950 грн",
+      "• Чаша: закупка — → 36.50 грн",
+    ]);
+  });
+
+  test("keeps the short new, gone, returned and errors sections", () => {
+    const report = sampleResult();
+    report.crawl.watches[0].returnedItems = [{ name: "Кальян Hornet Back" }];
+    assert.deepEqual(formatRunReport(report), [
+      "Kalyanchik: 3 зміни",
+      "• Кальян Hornet Wing: 3200 → 3450 грн",
+      "• Кальян Hornet Flash: 4 → 0 шт.",
+      "• Кальян Hornet Wing (Червоний): 0 → 10 шт.",
+      "",
+      "Нові товари (1):",
+      "• Кальян Hornet Nova — https://opt.example/10301_kalyan_hornet_nova/",
+      "",
+      "Зникли в постачальника (1):",
+      "• Кальян Hornet Old — https://opt.example/10100_kalyan_hornet_old/",
+      "",
+      "Знову з'явились у постачальника (1):",
+      "• Кальян Hornet Back",
+      "",
+      "Помилки (1):",
+      "• Кальяни Hornet: HTTP 500 — https://opt.example/10200/",
+    ]);
+    report.crawl.watches[0].newItems = Array.from({ length: LIST_CAP + 5 }, (_, index) => ({ name: `Item ${index}` }));
+    const capped = formatRunReport(report);
+    assert.ok(capped.includes(`Нові товари (${LIST_CAP + 5}):`));
+    assert.equal(capped.filter((line) => line.startsWith("• Item ")).length, LIST_CAP);
+    assert.ok(capped.includes("… і ще 5"));
+  });
+
+  test("warnings, counters and missed listings alone stay quiet", () => {
+    const report = result({
+      apply: {
+        warnings: [{ productName: "Aroma", code: "price-missing" }],
+        unusedSuppliers: [{ supplierName: "Storm", reason: "supplier-report-mode", products: 2 }],
+        ownStockProducts: 3,
+        ruleProducts: 15,
+      },
+      crawl: {
+        missesCounted: false,
+        warnings: [
+          { code: "kalyanchik-retail-price-rejected", count: 242, names: ["Hornet A"], dealerRrpRejected: true },
+          { code: "kalyanchik-dealer-listing-incomplete", detail: "https://opt.example/unread/" },
+        ],
+        watches: [watch({ linkedItems: [{ name: "Kaya Groove", stale: true, retailInvalid: true }] })],
+      },
+    });
+    assert.deepEqual(formatRunReport(report), ["Kalyanchik: без змін"]);
+    assert.match(formatMcpRunReport(report).join("\n"), /Попередження.*\n• у Kalyanchik дилерські ціни для 242 товарів/);
+  });
+
+  test("report-only and fully blocked changes are labelled as unapplied", () => {
+    const planned = change({ field: "price", from: 1, to: 2, status: "planned" });
+    const blocked = { changedProducts: 1, linkedProducts: 2, maxChangeShare: 0.3 };
+    assert.deepEqual(formatRunReport(result({ mode: "report", apply: { changes: [planned] } })), [
+      "Kalyanchik: 1 зміна (лише звіт, не застосовано)",
+      "• Кальян Hornet Wing: 1 → 2 грн",
+    ]);
+    assert.deepEqual(formatRunReport(result({ status: "blocked", reason: { code: "max-change-share" }, apply: { changes: [planned], written: 0, blocked } })), [
+      "Kalyanchik: 1 зміна (лише звіт, не застосовано)",
+      "Спрацював запобіжник: змінилось би 1 з 2 прив'язаних товарів, ліміт 30%",
+      "• Кальян Hornet Wing: 1 → 2 грн",
+    ]);
+  });
+
+  test("a failed write lists applied and unwritten changes and a failed refresh", () => {
+    const changes = [
+      change({ field: "price", from: 1, to: 2 }),
+      change({ productName: "Чаша", field: "numberOf", from: 1, to: 0, status: "not-applied" }),
+    ];
+    assert.deepEqual(formatRunReport(result({
+      status: "failed",
+      reason: { code: "apply-error", message: "write\nfailed" },
+      apply: { changes, written: 1 },
+      refresh: { ok: false },
+    })), [
+      "Kalyanchik: 1 зміна",
+      "Обхід: помилка — помилка під час запису змін: write failed",
+      "Сайт не оновлено: оновіть вітрину в адмінці",
+      "• Кальян Hornet Wing: 1 → 2 грн",
+      "",
+      "Не змінено (1):",
+      "• Чаша: 1 → 0 шт. — помилка запису",
+    ]);
+    assert.deepEqual(formatRunReport(result({ refresh: { ok: false } })), [
+      "Kalyanchik: без змін",
+      "Сайт не оновлено: оновіть вітрину в адмінці",
+    ]);
+  });
+
+  test("failed, partial and skipped runs have one status line", () => {
+    const failedWatch = watch({ status: "failed", reason: { code: "listing-error", message: "HTTP 503" } });
+    assert.deepEqual(formatRunReport(result({ status: "failed", crawl: { watches: [failedWatch] } })), [
+      "Kalyanchik: без змін",
+      "Обхід: помилка — HTTP 503",
+    ]);
+    assert.deepEqual(formatRunReport(result({ status: "partial", crawl: { watches: [watch(), failedWatch] } })), [
+      "Kalyanchik: без змін",
+      "Обхід: частково, не вдалося обійти 1 з 2 правил",
+    ]);
+    assert.deepEqual(formatRunReport(result({ status: "skipped", reason: { code: "no-watches" } })), [
+      "Kalyanchik: без змін",
+      "Обхід пропущено: немає увімкнених правил",
+    ]);
+  });
+
+  test("all failed migrations list the product to link manually", () => {
+    const linkMigrationProblems = Array.from({ length: LIST_CAP + 1 }, (_, index) => ({
+      product: `p${index}`, code: "different-items",
+    }));
+    const lines = formatRunReport(result({ linkMigrationProblems }));
+    assert.ok(lines.includes(`Прив'язки, які не вдалося перенести (${LIST_CAP + 1}):`));
+    assert.equal(lines.at(-1), `• p${LIST_CAP}: різні товари постачальника у версіях товару — прив'яжіть вручну`);
+  });
+});
+
+describe("supplier watch MCP report", () => {
+  test("a run without changes is one short line", () => {
+    assert.deepEqual(formatMcpRunReport(result()), ["Kalyanchik: змін немає, переглянуто 24 товарів постачальника."]);
   });
 
   test("lists applied prices and stock, new and gone items, warnings and errors", () => {
-    const text = formatRunReport(sampleResult()).join("\n");
+    const text = formatMcpRunReport(sampleResult()).join("\n");
     assert.match(text, /^Моніторинг постачальника: Kalyanchik\nРежим: застосування змін\nОбхід: успішно/);
     assert.match(text, /Змінено ціни \(1\):\n• Кальян Hornet Wing: 3200 → 3450 грн/);
     assert.match(text, /Змінено наявність \(2\):\n• Кальян Hornet Flash: 4 → 0 шт\., немає в постачальника\n• Кальян Hornet Wing \(Червоний\): 0 → 10 шт\., колір є в постачальника/);
@@ -105,7 +256,7 @@ describe("supplier watch report", () => {
     const report = sampleResult();
     report.mode = "report";
     for (const item of report.apply.changes) item.status = "planned";
-    const text = formatRunReport(report).join("\n");
+    const text = formatMcpRunReport(report).join("\n");
     assert.match(text, /Режим: лише звіт, у каталозі нічого не змінено/);
     assert.match(text, /Ціни, які було б змінено \(1\)/);
     assert.match(text, /Наявність, яку було б змінено \(2\)/);
@@ -117,18 +268,18 @@ describe("supplier watch report", () => {
     blocked.apply.written = 0;
     for (const item of blocked.apply.changes) item.status = "planned";
     blocked.apply.blocked = { code: "max-change-share", changedProducts: 30, linkedProducts: 40, maxChangeShare: 0.3 };
-    const blockedText = formatRunReport(blocked).join("\n");
+    const blockedText = formatMcpRunReport(blocked).join("\n");
     assert.match(blockedText, /Зміни не застосовано, спрацював запобіжник: змінилось би 30 з 40 прив'язаних товарів, ліміт 30%/);
     assert.match(blockedText, /Ціни, які було б змінено/);
   });
 
   test("explains skipped, failed and partial runs and uncounted misses", () => {
     assert.match(
-      formatRunReport(result({ status: "skipped", reason: { code: "already-running" }, crawl: null })).join("\n"),
+      formatMcpRunReport(result({ status: "skipped", reason: { code: "already-running" }, crawl: null })).join("\n"),
       /Обхід пропущено: інший обхід цього постачальника ще триває/
     );
     assert.match(
-      formatRunReport(result({ status: "failed", reason: { code: "unexpected-error", message: "boom" } })).join("\n"),
+      formatMcpRunReport(result({ status: "failed", reason: { code: "unexpected-error", message: "boom" } })).join("\n"),
       /Обхід: помилка — неочікувана помилка: boom/
     );
     const partial = result({
@@ -142,14 +293,14 @@ describe("supplier watch report", () => {
         watches: [watch(), watch({ watch: { documentId: "w2", title: "Чаші" }, status: "failed", reason: { code: "listing-error", message: "HTTP 503" } })],
       },
     });
-    const text = formatRunReport(partial).join("\n");
+    const text = formatMcpRunReport(partial).join("\n");
     assert.match(text, /Обхід: частково, не вдалося обійти 1 з 2 правил/);
     assert.match(text, /Зниклі товари цього разу не рахувались: не всі правила обійдено успішно/);
     assert.match(text, /• Чаші: не вдалося обійти — HTTP 503/);
     assert.match(text, /заборонену категорію https:\/\/opt\.example\/nakladki\/ не вдалося прочитати/);
 
     const subset = result({ crawl: { ...result().crawl, partialRun: true, missesCounted: false } });
-    assert.match(formatRunReport(subset).join("\n"), /обійдено лише частину правил/);
+    assert.match(formatMcpRunReport(subset).join("\n"), /обійдено лише частину правил/);
   });
 
   test("the safety valve message names the limit with its floor", () => {
@@ -157,7 +308,7 @@ describe("supplier watch report", () => {
     blocked.status = "blocked";
     blocked.reason = { code: "max-change-share", message: "x" };
     blocked.apply.blocked = { code: "max-change-share", changedProducts: 7, linkedProducts: 8, maxChangeShare: 0.3, minChangeFloor: 5, allowedChanges: 5 };
-    assert.match(formatRunReport(blocked).join("\n"), /змінилось би 7 з 8 прив'язаних товарів, ліміт 5 \(30%, але не менше 5\)/);
+    assert.match(formatMcpRunReport(blocked).join("\n"), /змінилось би 7 з 8 прив'язаних товарів, ліміт 5 \(30%, але не менше 5\)/);
   });
 
   test("a changed supplier link is reported with the same apostrophe as other warnings", () => {
@@ -167,7 +318,7 @@ describe("supplier watch report", () => {
         warnings: [{ productDocumentId: "p1", productName: "Кальян Hornet Wing", code: "supplier-item-changed" }],
       },
     });
-    assert.match(formatRunReport(report).join("\n"), /Кальян Hornet Wing: прив'язка або ідентифікатор позиції постачальника змінилися/);
+    assert.match(formatMcpRunReport(report).join("\n"), /Кальян Hornet Wing: прив'язка або ідентифікатор позиції постачальника змінилися/);
   });
 
   test("a restock hold is reported with the Kyiv date it ends", () => {
@@ -178,7 +329,7 @@ describe("supplier watch report", () => {
       },
     });
     assert.match(
-      formatRunReport(report).join("\n"),
+      formatMcpRunReport(report).join("\n"),
       /• Вугілля Cocoyaya: товар знято з продажу командою 🚫 у замовленні, наявність не повертається до 23\.12/
     );
   });
@@ -188,7 +339,7 @@ describe("supplier watch report", () => {
       const report = result({
         apply: { ...result().apply, warnings: [{ productDocumentId: "p5", productName: "Вугілля Cocoyaya", code: "restock-held", option: null, until }] },
       });
-      assert.match(formatRunReport(report).join("\n"), /наявність не повертається до \?/);
+      assert.match(formatMcpRunReport(report).join("\n"), /наявність не повертається до \?/);
     }
   });
 
@@ -213,7 +364,7 @@ describe("supplier watch report", () => {
         watches: [watch(), watch({ watch: { documentId: "w2", title: "Чаші" }, status: "failed", reason: { code: "banned-url-invalid", url: "https://opt.example/uk/nakladki/" } })],
       },
     });
-    const text = formatRunReport(report).join("\n");
+    const text = formatMcpRunReport(report).join("\n");
     assert.match(text, /• Кальян Hornet Missed: цього разу немає в лістингу постачальника, ціну й наявність не змінено — https:\/\/opt\.example\/1\//);
     assert.match(text, /• Кальян Hornet Broken: картку постачальника не вдалося відкрити/);
     assert.match(text, /• 2 прив'язаних товарів постачальника не перевірено: їхні правила не обійдено/);
@@ -239,7 +390,7 @@ describe("supplier watch report", () => {
       },
       refresh: { ok: false, status: null, error: "UNREACHABLE" },
     });
-    const text = formatRunReport(report).join("\n");
+    const text = formatMcpRunReport(report).join("\n");
     assert.match(text, /Обхід: помилка — помилка під час запису змін: connection terminated/);
     assert.match(text, /До помилки записано зміни 1 товарів; решту не записано/);
     assert.match(text, /Сайт не оновлено: вітрина показує старі ціни й наявність/);
@@ -255,9 +406,9 @@ describe("supplier watch report", () => {
   test("a failed storefront refresh is reported even when every change was written", () => {
     const report = sampleResult();
     report.refresh = { ok: false, status: 500 };
-    assert.match(formatRunReport(report).join("\n"), /Обхід: успішно\nСайт не оновлено/);
+    assert.match(formatMcpRunReport(report).join("\n"), /Обхід: успішно\nСайт не оновлено/);
     report.refresh = { ok: true, status: 200 };
-    assert.doesNotMatch(formatRunReport(report).join("\n"), /Сайт не оновлено/);
+    assert.doesNotMatch(formatMcpRunReport(report).join("\n"), /Сайт не оновлено/);
   });
 
   test("gone items say whether our products were zeroed", () => {
@@ -294,13 +445,13 @@ describe("supplier watch report", () => {
           ],
         },
       });
-    const applied = formatRunReport(report("apply", "applied")).join("\n");
+    const applied = formatMcpRunReport(report("apply", "applied")).join("\n");
     assert.match(applied, /• Zeroed — наявність наших товарів обнулено/);
     assert.match(applied, /• Already empty — прив'язаний до наших товарів, наявність не змінено/);
     assert.match(applied, /• Ignored — був у проігнорованих, наших товарів не стосується/);
     assert.match(applied, /• Unlinked — не прив'язаний до наших товарів/);
-    assert.match(formatRunReport(report("report", "planned")).join("\n"), /• Zeroed — наявність наших товарів було б обнулено/);
-    assert.match(formatRunReport(report("apply", "skipped")).join("\n"), /• Zeroed — наявність наших товарів не обнулено, див\. попередження/);
+    assert.match(formatMcpRunReport(report("report", "planned")).join("\n"), /• Zeroed — наявність наших товарів було б обнулено/);
+    assert.match(formatMcpRunReport(report("apply", "skipped")).join("\n"), /• Zeroed — наявність наших товарів не обнулено, див\. попередження/);
   });
 
   test("a supplier left out of the decision is listed once without breaking a quiet report", () => {
@@ -309,8 +460,8 @@ describe("supplier watch report", () => {
       { supplierDocumentId: "s3", supplierName: "Old", reason: "supplier-disabled", products: 1 },
       { supplierDocumentId: "s1", supplierName: "Kalyanchik", reason: "item-ignored", products: 2 },
     ];
-    assert.deepEqual(formatRunReport(result({ apply: { ...result().apply, unusedSuppliers } })), ["Kalyanchik: змін немає, переглянуто 24 товарів постачальника."]);
-    const text = formatRunReport(
+    assert.deepEqual(formatMcpRunReport(result({ apply: { ...result().apply, unusedSuppliers } })), ["Kalyanchik: змін немає, переглянуто 24 товарів постачальника."]);
+    const text = formatMcpRunReport(
       result({ apply: { ...result().apply, unusedSuppliers, warnings: [{ productName: "Aroma", code: "price-missing", supplierName: "Kalyanchik" }] } })
     ).join("\n");
     assert.match(text, /• Aroma: у Kalyanchik товар є в наявності, але без ціни, тож ціну не змінено/);
@@ -321,7 +472,7 @@ describe("supplier watch report", () => {
   });
 
   test("a dealer price problem of the crawl is one warning line, so the report is not quiet", () => {
-    const warned = (warnings) => formatRunReport(result({ crawl: { ...result().crawl, warnings } })).join("\n");
+    const warned = (warnings) => formatMcpRunReport(result({ crawl: { ...result().crawl, warnings } })).join("\n");
     const missing = warned([{ code: "dealer-credentials-missing", message: "not set" }]);
     assert.match(missing, /Попередження \(1\):\n• ціни закупки не прочитано: не задано STORM_DEALER_EMAIL або STORM_DEALER_PASSWORD, закупка лишається попередня/);
     const refused = warned([{ code: "dealer-login-failed", message: "the dealer account did not accept the login" }]);
@@ -331,14 +482,14 @@ describe("supplier watch report", () => {
     const listing = warned([{ code: "dealer-listing-failed", message: "dealer prices were not read from https://x/a: HTTP 404", detail: "https://x/a" }]);
     assert.match(listing, /прочитано не з усіх лістингів \(https:\/\/x\/a\), для решти/);
     assert.match(warned([{ code: "something-new", message: "plain message" }]), /• plain message/);
-    assert.deepEqual(formatRunReport(result({ crawl: { ...result().crawl, warnings: [] } })), formatRunReport(result()));
+    assert.deepEqual(formatMcpRunReport(result({ crawl: { ...result().crawl, warnings: [] } })), formatMcpRunReport(result()));
   });
 
   test("dealer warnings appear first even when product warnings fill the section", () => {
     const warnings = Array.from({ length: 15 }, (_, index) => ({
       code: "price-missing", productName: `Product ${index}`,
     }));
-    const text = formatRunReport(result({
+    const text = formatMcpRunReport(result({
       crawl: { ...result().crawl, warnings: [{ code: "kalyanchik-retail-price-rejected", count: 5, names: ["Hornet A", "Hornet B", "Hornet C"] }] },
       apply: { ...result().apply, warnings },
     })).join("\n");
@@ -349,24 +500,24 @@ describe("supplier watch report", () => {
 
   test("own stock products are only counted, in one line", () => {
     const own = (fields = {}) => result({ ...fields, apply: { ...result().apply, ownStockProducts: 3, ...fields.apply } });
-    assert.deepEqual(formatRunReport(own()), [
+    assert.deepEqual(formatMcpRunReport(own()), [
       "Kalyanchik: змін немає, переглянуто 24 товарів постачальника.",
       "3 товарів на нашому складі — не перевіряються",
     ]);
-    const lines = formatRunReport(own({ apply: { changedProducts: 1, written: 1, changes: [change({ field: "price", from: 1, to: 2, reason: "price-changed" })] } }));
+    const lines = formatMcpRunReport(own({ apply: { changedProducts: 1, written: 1, changes: [change({ field: "price", from: 1, to: 2, reason: "price-changed" })] } }));
     assert.equal(lines.filter((line) => line.includes("на нашому складі")).length, 1);
     assert.equal(lines[3], "3 товарів на нашому складі — не перевіряються");
-    assert.deepEqual(formatRunReport(result({ apply: { ...result().apply, ownStockProducts: 0 } })), formatRunReport(result()));
+    assert.deepEqual(formatMcpRunReport(result({ apply: { ...result().apply, ownStockProducts: 0 } })), formatMcpRunReport(result()));
   });
 
   test("a gone item linked only to our own stock says it is not checked", () => {
     const goneItems = [{ documentId: "g5", externalId: "g5", name: "Own", url: null, linkedProducts: ["p9"], ownStockOnly: true, previousState: "linked" }];
-    const text = formatRunReport(result({ crawl: { ...result().crawl, watches: [watch({ goneItems })] } })).join("\n");
+    const text = formatMcpRunReport(result({ crawl: { ...result().crawl, watches: [watch({ goneItems })] } })).join("\n");
     assert.match(text, /• Own — прив'язаний лише до товарів нашого складу, їх не перевіряємо/);
   });
 
   test("products the links migration could not link are named", () => {
-    const text = formatRunReport(
+    const text = formatMcpRunReport(
       result({
         linkMigrationProblems: [
           { product: "p1", productName: "Aroma", code: "different-items" },
@@ -380,7 +531,7 @@ describe("supplier watch report", () => {
   });
 
   test("broken links and items whose page this run did not read are explained", () => {
-    const text = formatRunReport(
+    const text = formatMcpRunReport(
       result({
         apply: {
           ...result().apply,
@@ -396,7 +547,7 @@ describe("supplier watch report", () => {
   test("a product linked to several suppliers names the supplier that decided, and stale data of another supplier is explained", () => {
     const kalyanchik = { supplierDocumentId: "s1", supplierName: "Kalyanchik", supplierItemDocumentId: "i1" };
     const storm = { supplierDocumentId: "s2", supplierName: "Storm Hookah", supplierItemDocumentId: "i9" };
-    const text = formatRunReport(
+    const text = formatMcpRunReport(
       result({
         apply: {
           ...result().apply,
@@ -438,7 +589,7 @@ describe("supplier watch report", () => {
 
   test("a shrunk listing explains how its new count becomes the baseline", () => {
     const shrunk = (listed, runsLeft) =>
-      formatRunReport(
+      formatMcpRunReport(
         result({
           status: "failed",
           crawl: {
@@ -455,7 +606,7 @@ describe("supplier watch report", () => {
   test("long lists are capped", () => {
     const report = result();
     report.crawl.watches[0].newItems = Array.from({ length: LIST_CAP + 5 }, (_, index) => ({ name: `Item ${index}`, price: 100, url: `https://x/${index}` }));
-    const lines = formatRunReport(report);
+    const lines = formatMcpRunReport(report);
     assert.equal(lines.filter((line) => line.startsWith("• Item ")).length, LIST_CAP);
     assert.ok(lines.includes("… і ще 5"));
     assert.ok(lines.includes(`Нові товари (${LIST_CAP + 5}):`));

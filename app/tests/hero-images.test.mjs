@@ -14,7 +14,7 @@ const size = (name) => statSync(join(images, name)).size;
 test("desktop hero slides stay under 200 KB", () => {
   for (const name of [
     "slide-1.webp",
-    "slide-6.webp",
+    "slide-7.webp",
     "slide-4.webp",
     "slide-5.webp"
   ]) {
@@ -25,7 +25,7 @@ test("desktop hero slides stay under 200 KB", () => {
 test("mobile hero slides exist and stay under 60 KB", () => {
   for (const name of [
     "slide-1-mobile.webp",
-    "slide-6-mobile.webp",
+    "slide-7-mobile.webp",
     "slide-4-mobile.webp",
     "slide-5-mobile.webp"
   ]) {

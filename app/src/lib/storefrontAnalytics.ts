@@ -3,8 +3,8 @@ import type { OrderReceipt, OrderReceiptItem } from "@/lib/orderReceipt";
 import { capturePostHog } from "@/lib/posthog";
 
 const banners = {
-  home_pixel_gift: {
-    promotion_name: "2x2 Pixel gift box",
+  home_hookah_gift: {
+    promotion_name: "HOOKAH gift",
     creative_slot: "hero_1"
   },
   home_ginger_lemonade: {

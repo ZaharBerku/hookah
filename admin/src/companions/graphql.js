@@ -9,6 +9,22 @@ const { thumbnailUrl } = require("../media/thumbnail-url");
 const routeCategories = new Set(["accessory", "hookah", "coal", "tobacco", "bong"]);
 const routable = (product) => routeCategories.has(product?.category?.name);
 
+function marginShare(product) {
+  if (product?.purchasePrice == null) return null;
+  const discount = Number(product.discount) || 0;
+  const price = Number(product.price);
+  const sale = Math.floor(price - price * (discount / 100));
+  const cost = Number(product.purchasePrice);
+  return sale > 0 && Number.isFinite(cost) ? (sale - cost) / sale : null;
+}
+
+// Stable: products without a purchase price keep the editor's order after the ones that have it.
+function byMargin(ids, targets) {
+  const share = new Map(targets.map((product) => [product.documentId, marginShare(product) ?? -Infinity]));
+  const rank = (id) => share.get(id) ?? -Infinity;
+  return [...ids].sort((a, b) => (rank(a) === rank(b) ? 0 : rank(b) - rank(a)));
+}
+
 async function sourceKind(strapi, compositeId, locale) {
   const source = await strapi.documents(PRODUCT).findFirst({
     filters: { compositeId },
@@ -50,7 +66,7 @@ async function companionProducts(strapi, { compositeId, locale, includeSoldOut =
     status: "published",
     filters: { documentId: { $in: ids } },
     limit: ids.length,
-    fields: ["name", "odId", "compositeId", "numberOf", "price", "discount"],
+    fields: ["name", "odId", "compositeId", "numberOf", "price", "discount", "purchasePrice"],
     populate: {
       ...routePopulate,
       previewImage: { fields: ["url", "alternativeText", "formats"] },
@@ -61,7 +77,7 @@ async function companionProducts(strapi, { compositeId, locale, includeSoldOut =
   const seen = new Set(source.odId == null ? [] : [source.odId]);
   const result = [];
   let shown = 0;
-  for (const id of ids) {
+  for (const id of byMargin(ids, targets)) {
     if (shown === MAX_COMPANIONS) break;
     const target = targets.find((product) => product.documentId === id);
     const route = canonical.find((row) => row.documentId === id);
@@ -126,3 +142,5 @@ module.exports = (strapi) => ({
 
 module.exports.companionProducts = companionProducts;
 module.exports.routable = routable;
+module.exports.marginShare = marginShare;
+module.exports.byMargin = byMargin;

@@ -124,7 +124,7 @@ describe("supplier watch Telegram report", () => {
     const report = sampleResult();
     report.crawl.watches[0].returnedItems = [{ name: "Кальян Hornet Back" }];
     assert.deepEqual(formatRunReport(report), [
-      "Kalyanchik: 3 зміни",
+      "Kalyanchik: 3 зміни, помилок обходу: 1",
       "• Кальян Hornet Wing: 3200 → 3450 грн",
       "• Кальян Hornet Flash: 4 → 0 шт.",
       "• Кальян Hornet Wing (Червоний): 0 → 10 шт.",
@@ -169,6 +169,36 @@ describe("supplier watch Telegram report", () => {
     assert.match(formatMcpRunReport(report).join("\n"), /Попередження.*\n• у Kalyanchik дилерські ціни для 242 товарів/);
   });
 
+  test("a failed dealer login is visible in an otherwise successful run", () => {
+    const report = result({
+      crawl: { ...result().crawl, warnings: [{ code: "dealer-login-failed", message: "the dealer account did not accept the login" }] },
+    });
+    assert.deepEqual(formatRunReport(report), [
+      "Kalyanchik: 0 змін, збоїв читання закупки: 1",
+      "Закупку не прочитано: не вдалося увійти в дилерський кабінет",
+    ]);
+  });
+
+  test("dealer step failures each use one short line and unread listing URLs are counted", () => {
+    const report = result({
+      crawl: {
+        ...result().crawl,
+        warnings: [
+          { code: "dealer-credentials-missing", message: "credentials missing" },
+          { code: "dealer-costs-failed", message: "network or listing error" },
+          { code: "dealer-listing-failed", detail: "https://opt.example/a/, https://opt.example/b/" },
+          { code: "kalyanchik-dealer-listing-incomplete", detail: "https://opt.example/unread/" },
+        ],
+      },
+    });
+    assert.deepEqual(formatRunReport(report), [
+      "Kalyanchik: 0 змін, збоїв читання закупки: 3",
+      "Закупку не прочитано: не задано дані для входу в дилерський кабінет",
+      "Закупку не прочитано: помилка під час читання дилерських цін",
+      "Закупку не прочитано: збій у лістингах (2)",
+    ]);
+  });
+
   test("report-only and fully blocked changes are labelled as unapplied", () => {
     const planned = change({ field: "price", from: 1, to: 2, status: "planned" });
     const blocked = { changedProducts: 1, linkedProducts: 2, maxChangeShare: 0.3 };
@@ -177,9 +207,37 @@ describe("supplier watch Telegram report", () => {
       "• Кальян Hornet Wing: 1 → 2 грн",
     ]);
     assert.deepEqual(formatRunReport(result({ status: "blocked", reason: { code: "max-change-share" }, apply: { changes: [planned], written: 0, blocked } })), [
-      "Kalyanchik: 1 зміна (лише звіт, не застосовано)",
+      "Kalyanchik: 1 зміну не застосовано (запобіжник)",
       "Спрацював запобіжник: змінилось би 1 з 2 прив'язаних товарів, ліміт 30%",
       "• Кальян Hornet Wing: 1 → 2 грн",
+    ]);
+  });
+
+  test("a block after some writes shows how many changes applied and how many stopped", () => {
+    const changes = [
+      change({ field: "price", from: 1, to: 2 }),
+      change({ productName: "Чаша", field: "numberOf", from: 1, to: 0, status: "skipped", skipCode: "max-change-share" }),
+    ];
+    const blocked = { changedProducts: 2, linkedProducts: 3, maxChangeShare: 0.3 };
+    assert.deepEqual(formatRunReport(result({
+      status: "blocked", reason: { code: "max-change-share" }, apply: { changes, written: 1, blocked },
+    })), [
+      "Kalyanchik: 1 зміна, 1 не застосовано (запобіжник)",
+      "Спрацював запобіжник: змінилось би 2 з 3 прив'язаних товарів, ліміт 30%",
+      "• Кальян Hornet Wing: 1 → 2 грн",
+      "",
+      "Не змінено (1):",
+      "• Чаша: 1 → 0 шт. — спрацював запобіжник",
+    ]);
+  });
+
+  test("a successful run with every write skipped identifies unwritten changes in its header", () => {
+    const changes = [change({ field: "price", from: 1, to: 2, status: "skipped", skipCode: "product-busy" })];
+    assert.deepEqual(formatRunReport(result({ apply: { changes, written: 0 } })), [
+      "Kalyanchik: 0 змін, 1 не записано",
+      "",
+      "Не змінено (1):",
+      "• Кальян Hornet Wing: 1 → 2 грн — товар зайнятий",
     ]);
   });
 
@@ -194,7 +252,7 @@ describe("supplier watch Telegram report", () => {
       apply: { changes, written: 1 },
       refresh: { ok: false },
     })), [
-      "Kalyanchik: 1 зміна",
+      "Kalyanchik: обхід не вдався",
       "Обхід: помилка — помилка під час запису змін: write failed",
       "Сайт не оновлено: оновіть вітрину в адмінці",
       "• Кальян Hornet Wing: 1 → 2 грн",
@@ -203,25 +261,33 @@ describe("supplier watch Telegram report", () => {
       "• Чаша: 1 → 0 шт. — помилка запису",
     ]);
     assert.deepEqual(formatRunReport(result({ refresh: { ok: false } })), [
-      "Kalyanchik: без змін",
+      "Kalyanchik: 0 змін, сайт не оновлено",
       "Сайт не оновлено: оновіть вітрину в адмінці",
     ]);
   });
 
   test("failed, partial and skipped runs have one status line", () => {
-    const failedWatch = watch({ status: "failed", reason: { code: "listing-error", message: "HTTP 503" } });
+    const failedWatch = watch({ status: "failed", reason: { code: "listing-error", status: 503, message: "the category could not be read" } });
     assert.deepEqual(formatRunReport(result({ status: "failed", crawl: { watches: [failedWatch] } })), [
-      "Kalyanchik: без змін",
-      "Обхід: помилка — HTTP 503",
+      "Kalyanchik: обхід не вдався",
+      "Обхід: помилка — не вдалося прочитати лістинг (HTTP 503)",
     ]);
     assert.deepEqual(formatRunReport(result({ status: "partial", crawl: { watches: [watch(), failedWatch] } })), [
-      "Kalyanchik: без змін",
+      "Kalyanchik: 0 змін, обхід частковий",
       "Обхід: частково, не вдалося обійти 1 з 2 правил",
     ]);
     assert.deepEqual(formatRunReport(result({ status: "skipped", reason: { code: "no-watches" } })), [
-      "Kalyanchik: без змін",
+      "Kalyanchik: обхід пропущено",
       "Обхід пропущено: немає увімкнених правил",
     ]);
+  });
+
+  test("shows a failed watch's listing shrink in Ukrainian", () => {
+    const reason = { code: "listing-shrank", listed: 12, previous: 40, runsLeft: 2, message: "listing has 12 items" };
+    const report = result({ status: "failed", crawl: { watches: [watch({ status: "failed", reason })] } });
+    const [header, failure] = formatRunReport(report);
+    assert.equal(header, "Kalyanchik: обхід не вдався");
+    assert.match(failure, /у лістингу 12 товарів, минулого разу було 40/);
   });
 
   test("all failed migrations list the product to link manually", () => {
@@ -229,6 +295,7 @@ describe("supplier watch Telegram report", () => {
       product: `p${index}`, code: "different-items",
     }));
     const lines = formatRunReport(result({ linkMigrationProblems }));
+    assert.equal(lines[0], `Kalyanchik: 0 змін, не перенесено прив'язок: ${LIST_CAP + 1}`);
     assert.ok(lines.includes(`Прив'язки, які не вдалося перенести (${LIST_CAP + 1}):`));
     assert.equal(lines.at(-1), `• p${LIST_CAP}: різні товари постачальника у версіях товару — прив'яжіть вручну`);
   });

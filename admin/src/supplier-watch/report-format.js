@@ -55,4 +55,19 @@ const itemLine = (item, { price = false } = {}) => {
 
 const isReportOnly = (result) => result.mode !== "apply" || (result.status === "blocked" && !result.apply?.written);
 
-module.exports = { LIST_CAP, MAX_ECHO_LENGTH, amount, capped, collect, isReportOnly, itemLine, reasonText, shorten, watchesOf, withOption };
+const shrinkText = (reason) => {
+  if (!Number.isInteger(reason.listed) || !Number.isInteger(reason.previous)) return null;
+  const now = reason.listed === 0 ? "лістинг порожній" : `у лістингу ${reason.listed} товарів`;
+  if (reason.incomplete) return `${now}, минулого разу було ${reason.previous}. Не вдалося прочитати весь лістинг`;
+  const when = reason.runsLeft === 1 ? "на наступному обході" : `у ${reason.runsLeft} наступних обходах поспіль`;
+  return `${now}, минулого разу було ${reason.previous}. Якщо стільки ж буде ${when}, це число стане новою базою; щоб прийняти його одразу, очистіть lastListedCount у правилі`;
+};
+
+const WATCH_REASON_TEXT = {
+  "listing-shrank": shrinkText,
+  "banned-url-invalid": (reason) => `заборонену категорію ${reason.url ?? ""} не вдалося розібрати, тож її товари неможливо відсіяти`,
+};
+
+const knownWatchReasonText = (reason) => WATCH_REASON_TEXT[reason?.code]?.(reason);
+
+module.exports = { LIST_CAP, amount, capped, collect, isReportOnly, itemLine, knownWatchReasonText, reasonText, shorten, watchesOf, withOption };

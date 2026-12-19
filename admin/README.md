@@ -333,7 +333,9 @@ A price rule sets our own price on a supplier-linked product while its stock kee
   a watch that the adapter refuses (for Kalyanchik, a `/uk/` URL; for Storm Hookah, a `/ru` URL) fails the watches it lies under, or every
   watch of the run when that cannot be told, until the URL is fixed in the settings.
 - After each run a plain-text report goes to the Telegram chat in the settings. It lists every price,
-  purchase price and stock change, new, gone and returned supplier items, and failures. It splits long
+  purchase price and stock change, new, gone and returned supplier items, and failures. The first line
+  flags failed or partial runs, skipped writes, and errors. Dealer cost failures appear in short lines,
+  with the number of unread dealer listings when available. Telegram splits long
   reports into messages of at most 4096 characters and caps the item, unwritten-change and error sections
   at 15 entries each. Without a token or chat the report is skipped and logged, and the run still counts.
   The MCP tool includes diagnostic warnings and caps every list in the run result at 50 entries

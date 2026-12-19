@@ -12,6 +12,7 @@ const { readDealerListing } = require("../src/supplier-watch/adapters/kalyanchik
 const { STALE_RUN_MS, acquireDealerSampleLock, crawlSupplier, resetInterruptedRuns, withSupplierLock } = require("../src/supplier-watch/crawl.js");
 const { verifyCosts } = require("../src/supplier-watch/kalyanchik-costs.js");
 const { formatMcpRunReport } = require("../src/supplier-watch/mcp-report.js");
+const { formatRunReport } = require("../src/supplier-watch/report.js");
 const { loadSupplierWorkList } = require("../src/supplier-watch/work-list.js");
 const { applyChanges, planChanges } = require("../src/supplier-watch/apply.js");
 const { runSupplier } = require("../src/supplier-watch/run.js");
@@ -771,6 +772,9 @@ describe("supplier crawl on Strapi", { skip: SKIP_REASON }, () => {
     assert.equal((await itemOf(supplier, "10238")).costPrice, null);
     assert.deepEqual(failed.crawl.warnings.map((warning) => warning.code), ["dealer-login-failed"]);
     assert.match(formatMcpRunReport(failed).join("\n"), /не вдалося увійти в дилерський кабінет/);
+    const [header, failure] = formatRunReport(failed);
+    assert.match(header, /збоїв читання закупки: 1(?:,|$)/);
+    assert.equal(failure, "Закупку не прочитано: не вдалося увійти в дилерський кабінет");
 
     const signedIn = (listing) => async (url, options) => ({
       url,

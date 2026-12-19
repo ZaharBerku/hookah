@@ -1,6 +1,6 @@
 "use strict";
 
-const { LIST_CAP, MAX_ECHO_LENGTH, amount, capped, collect, isReportOnly, itemLine, reasonText, shorten, watchesOf, withOption } = require("./report-format");
+const { LIST_CAP, amount, capped, collect, isReportOnly, itemLine, knownWatchReasonText, reasonText, shorten, watchesOf, withOption } = require("./report-format");
 
 const MESSAGE_LIMIT = 4096;
 
@@ -10,6 +10,20 @@ const CHANGE_WORD = { one: "зміна", few: "зміни", many: "змін" };
 const section = (title, lines) => lines.length > 0 ? ["", `${title} (${lines.length}):`, ...capped(lines)] : [];
 const shortDetail = (text) => shorten(String(text).replace(/\s+/g, " ").trim(), 160);
 
+const WATCH_FAILURE_TEXT = {
+  "invalid-listing-url": "некоректна адреса правила",
+  "pagination-loop": "сторінка лістингу повторюється",
+  "too-many-pages": "у лістингу забагато сторінок",
+  "listing-error": "не вдалося прочитати лістинг",
+  "product-page-error": "не вдалося відкрити картку товару",
+  "banned-listing-error": "не вдалося прочитати заборонену категорію",
+};
+
+const failedWatchText = (reason) => {
+  const why = knownWatchReasonText(reason) ?? WATCH_FAILURE_TEXT[reason?.code] ?? "не вдалося обійти правила";
+  return Number.isInteger(reason?.status) ? `${why} (HTTP ${reason.status})` : why;
+};
+
 const statusLines = (result) => {
   const lines = [];
   if (result.status === "partial") {
@@ -17,8 +31,8 @@ const statusLines = (result) => {
     const failed = watches.filter((watch) => watch.status === "failed").length;
     lines.push(`Обхід: частково, не вдалося обійти ${failed} з ${watches.length} правил`);
   } else if (result.status === "failed") {
-    const reason = result.reason ?? watchesOf(result).find((watch) => watch.status === "failed" && watch.reason)?.reason;
-    const why = reason ? reasonText(reason, result) : "не вдалося обійти правила";
+    const watchReason = watchesOf(result).find((watch) => watch.status === "failed" && watch.reason)?.reason;
+    const why = result.reason ? reasonText(result.reason, result) : failedWatchText(watchReason);
     lines.push(`Обхід: помилка — ${shortDetail(why)}`);
   } else if (result.status === "skipped") {
     lines.push(`Обхід пропущено: ${shortDetail(reasonText(result.reason, result))}`);
@@ -56,6 +70,22 @@ const errorLines = (result) =>
     return `• ${name}: ${shortDetail(error.message ?? error.code)}${where}`;
   }));
 
+const DEALER_FAILURE_TEXT = {
+  "dealer-credentials-missing": () => "не задано дані для входу в дилерський кабінет",
+  "dealer-login-failed": () => "не вдалося увійти в дилерський кабінет",
+  "dealer-costs-failed": () => "помилка під час читання дилерських цін",
+  "dealer-listing-failed": (warning) => {
+    const count = warning.detail?.split(", ").filter(Boolean).length;
+    return count ? `збій у лістингах (${count})` : "не вдалося прочитати дилерські лістинги";
+  },
+};
+
+const dealerFailureLines = (result) =>
+  (result.crawl?.warnings ?? []).flatMap((warning) => {
+    const format = DEALER_FAILURE_TEXT[warning.code];
+    return format ? [`Закупку не прочитано: ${format(warning)}`] : [];
+  });
+
 const MIGRATION_PROBLEM_TEXT = {
   "different-items": "різні товари постачальника у версіях товару",
   "different-options": "різні кольори постачальника у версіях товару",
@@ -75,24 +105,50 @@ const migrationSection = (result) => {
   ];
 };
 
+const headerText = (result, { count, unwritten, errors, dealerFailures }) => {
+  const form = plurals.select(count);
+  const changes = `${count} ${CHANGE_WORD[form]}`;
+  if (result.status === "failed") return "обхід не вдався";
+  if (result.status === "skipped") return "обхід пропущено";
+  if (result.status === "blocked") {
+    return result.apply?.written
+      ? `${changes}, ${unwritten} не застосовано (запобіжник)`
+      : `${count} ${form === "one" ? "зміну" : CHANGE_WORD[form]} не застосовано (запобіжник)`;
+  }
+
+  const details = [];
+  if (result.status === "partial") details.push("обхід частковий");
+  if (unwritten > 0) details.push(`${unwritten} не записано`);
+  if (result.refresh?.ok === false) details.push("сайт не оновлено");
+  if (dealerFailures > 0) details.push(`збоїв читання закупки: ${dealerFailures}`);
+  if (errors > 0) details.push(`помилок обходу: ${errors}`);
+  const migrations = result.linkMigrationProblems?.length ?? 0;
+  if (migrations > 0) details.push(`не перенесено прив'язок: ${migrations}`);
+
+  if (result.status === "ok" && !result.apply?.written && count === 0 && details.length === 0) return "без змін";
+  const modeText = count > 0 && result.mode !== "apply" ? " (лише звіт, не застосовано)" : "";
+  return [`${changes}${modeText}`, ...details].join(", ");
+};
+
 const formatRunReport = (result) => {
   const name = result.supplier?.name || result.supplier?.documentId || "постачальник";
   const changes = result.apply?.changes ?? [];
   const reportOnly = isReportOnly(result);
   const shown = reportOnly ? changes : changes.filter((change) => change.status === "applied");
   const unwritten = reportOnly ? [] : changes.filter((change) => change.status !== "applied");
-  const count = shown.length;
-  const countText = count > 0 ? `${count} ${CHANGE_WORD[plurals.select(count)]}` : "без змін";
-  const modeText = count > 0 && reportOnly ? " (лише звіт, не застосовано)" : "";
+  const errors = errorLines(result);
+  const dealerFailures = dealerFailureLines(result);
+  const header = headerText(result, { count: shown.length, unwritten: unwritten.length, errors: errors.length, dealerFailures: dealerFailures.length });
   return [
-    `${name}: ${countText}${modeText}`,
+    `${name}: ${header}`,
     ...statusLines(result),
+    ...dealerFailures,
     ...shown.map(changeLine),
     ...section("Не змінено", unwritten.map(unwrittenLine)),
     ...section("Нові товари", collect(result, "newItems").map((item) => itemLine(item))),
     ...section("Зникли в постачальника", collect(result, "goneItems").map((item) => itemLine(item))),
     ...section("Знову з'явились у постачальника", collect(result, "returnedItems").map((item) => itemLine(item))),
-    ...section("Помилки", errorLines(result)),
+    ...section("Помилки", errors),
     ...migrationSection(result),
   ];
 };
@@ -121,4 +177,4 @@ const splitMessages = (lines, limit = MESSAGE_LIMIT) => {
   return messages;
 };
 
-module.exports = { LIST_CAP, MAX_ECHO_LENGTH, MESSAGE_LIMIT, capped, formatRunReport, shorten, splitMessages };
+module.exports = { LIST_CAP, MESSAGE_LIMIT, capped, formatRunReport, shorten, splitMessages };

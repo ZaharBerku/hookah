@@ -51,7 +51,7 @@ interface BrandPageProps {
   filterMissing?: boolean;
 }
 
-const WEIGHT_FILTER = "currentProduct.tobacco.weights.size.in";
+const WEIGHT_FILTER = "packWeight.in";
 
 const SWIPE_LOGO =
   "https://d2l5za98n7intq.cloudfront.net/swipe_1_240x240_bd659be297.webp";

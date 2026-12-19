@@ -20,6 +20,7 @@ const { assertPublishedPreview } = require("./preview-image");
 const { assertBongFields } = require("./bong-fields");
 const { assertPodFields } = require("./pod-fields");
 const { NON_GROUP_TARGETS } = require("./group-key");
+const { sharePackLock, syncPackWeights, patchPackWeights } = require("./pack-weight");
 
 const PRODUCT_UID = "api::product.product";
 const DYNAMIC_ZONE = "product";
@@ -27,6 +28,16 @@ const LOCK_KEY = 815_200_401;
 const COUNTERS = { type: "api", name: "product" };
 
 const isEmpty = (value) => value === undefined || value === null || value === "";
+
+const dropDerivedFields = (data) => {
+  delete data.restockHeldUntil;
+  delete data.packWeight;
+};
+
+const refreshPackWeights = async (strapi, trx, documentId, entries) => {
+  await syncPackWeights(strapi, { trx, documentId });
+  await patchPackWeights(strapi, { trx, documentId }, entries);
+};
 
 const dropReviewFields = (data) => {
   delete data.ratingAverage;
@@ -192,7 +203,7 @@ const keepStockEqual = async (strapi, trx, documentId, requested, entries) => {
 const onCreate = (strapi) => async (context, next) =>
   strapi.db.transaction(async ({ trx }) => {
     const data = context.params.data ?? (context.params.data = {});
-    delete data.restockHeldUntil;
+    dropDerivedFields(data);
     dropReviewFields(data);
     const locale = context.params.locale ?? (await defaultLocale(strapi));
     await takeLock(strapi, trx);
@@ -219,6 +230,7 @@ const onCreate = (strapi) => async (context, next) =>
       });
       patch(result, { productOdId });
       await keepStockEqual(strapi, trx, result.documentId, stock, [result]);
+      await refreshPackWeights(strapi, trx, result.documentId, [result]);
     }
     return result;
   });
@@ -230,6 +242,7 @@ const sourceStock = async (strapi, documentId) => {
 
 const onClone = (strapi) => async (context, next) =>
   strapi.db.transaction(async ({ trx }) => {
+    if (context.params.data) dropDerivedFields(context.params.data);
     const requested = asInteger(context.params.data?.numberOf);
     if (requested !== undefined && requested < 0) {
       assertStockAllowed(requested, await sourceStock(strapi, context.params.documentId));
@@ -274,6 +287,7 @@ const onClone = (strapi) => async (context, next) =>
     for (const entry of result.entries ?? []) {
       patch(entry, { restockHeldUntil: null, ratingAverage: null, ratingCount: 0 });
     }
+    await refreshPackWeights(strapi, trx, result.documentId, result.entries ?? []);
     return result;
   });
 
@@ -286,7 +300,7 @@ const onUpdate = (strapi) => async (context, next) =>
       return next();
     }
     if (data) {
-      delete data.restockHeldUntil;
+      dropDerivedFields(data);
       dropReviewFields(data);
     }
     const locked = await lockDocumentRows(strapi, trx, documentId);
@@ -340,6 +354,7 @@ const onUpdate = (strapi) => async (context, next) =>
       patchStock(result, stock);
       if (stock !== currentStock(locked)) await clearRestockHold(strapi, trx, documentId);
     }
+    if (result) await refreshPackWeights(strapi, trx, documentId, [result]);
     return result;
   });
 
@@ -363,6 +378,7 @@ const onRowsChange = (strapi) => async (context, next) =>
       for (const entry of result?.entries ?? []) {
         patchStock(entry, stock);
       }
+      await refreshPackWeights(strapi, trx, documentId, result?.entries ?? []);
     }
     return result;
   });
@@ -383,7 +399,10 @@ const productDocumentMiddleware = (strapi) => {
       return next();
     }
     try {
-      return await handler(context, next);
+      return await strapi.db.transaction(async ({ trx }) => {
+        await sharePackLock(strapi, trx);
+        return handler(context, next);
+      });
     } catch (error) {
       throw isBusyError(error) ? busyError() : error;
     }

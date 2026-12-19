@@ -5,7 +5,7 @@
     "singularName": "order-change",
     "pluralName": "order-changes",
     "displayName": "Order change",
-    "description": "One removal or restoration of an order item made from a Telegram comment"
+    "description": "One addition, removal, or restoration of an order item made from a Telegram comment"
   },
   "options": {
     "draftAndPublish": false
@@ -123,7 +123,8 @@
       "type": "enumeration",
       "enum": [
         "removed",
-        "restored"
+        "restored",
+        "added"
       ]
     },
     "reason": {

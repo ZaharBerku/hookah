@@ -2,7 +2,7 @@
 
 const { parseOrderItems, toInteger } = require("../api/order/utils/order-stock");
 const { orderAmounts } = require("../api/order/utils/order-item-changes");
-const { STATUS, REASON_HEADER } = require("../order-telegram/texts");
+const { STATUS, REASON_HEADER, ACTION_LABELS } = require("../order-telegram/texts");
 
 const TIME_ZONE = "Europe/Kyiv";
 const DAY_MS = 24 * 60 * 60 * 1000;
@@ -16,8 +16,6 @@ const CATEGORY_LABELS = {
   bong: "Бонги",
   pod: "Под-системи",
 };
-
-const ACTION_LABELS = { removed: "прибрано", restored: "повернено" };
 
 const PAID = { yes: "Так", no: "Ні", check: "Перевірити" };
 

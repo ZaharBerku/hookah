@@ -1322,7 +1322,7 @@ export interface ApiOrderChangeOrderChange
   extends Struct.CollectionTypeSchema {
   collectionName: 'order_changes';
   info: {
-    description: 'One removal or restoration of an order item made from a Telegram comment';
+    description: 'One addition, removal, or restoration of an order item made from a Telegram comment';
     displayName: 'Order change';
     pluralName: 'order-changes';
     singularName: 'order-change';
@@ -1331,7 +1331,7 @@ export interface ApiOrderChangeOrderChange
     draftAndPublish: false;
   };
   attributes: {
-    action: Schema.Attribute.Enumeration<['removed', 'restored']>;
+    action: Schema.Attribute.Enumeration<['removed', 'restored', 'added']>;
     authorId: Schema.Attribute.BigInteger;
     authorName: Schema.Attribute.String;
     changedAt: Schema.Attribute.DateTime;

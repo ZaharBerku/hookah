@@ -11,6 +11,7 @@ const EMOJI = {
   [REASON.clientRefused]: "➖",
   [REASON.supplierOut]: "🚫",
   restored: "➕",
+  added: "➕",
 };
 
 const clip = (value) =>
@@ -72,6 +73,8 @@ const readChanges = async (db, changes, orderId) => {
       c.compositeId,
       c.odId,
       c.name,
+      c.price,
+      c.discount,
       c.commentMessageId
     );
   return rows.map((row) => ({
@@ -83,6 +86,8 @@ const readChanges = async (db, changes, orderId) => {
     compositeId: row[c.compositeId] ?? null,
     odId: toInteger(row[c.odId]),
     name: row[c.name] ?? null,
+    price: row[c.price],
+    discount: row[c.discount],
     commentMessageId: row[c.commentMessageId],
   }));
 };
@@ -92,6 +97,7 @@ const readChanges = async (db, changes, orderId) => {
 const outstandingRemovals = (changes) => {
   const stacks = new Map();
   for (const change of changes) {
+    if (change.action !== "removed" && change.action !== "restored") continue;
     if (!stacks.has(change.position)) stacks.set(change.position, []);
     const stack = stacks.get(change.position);
     if (change.action === "removed") {
@@ -132,8 +138,7 @@ const takeLatest = (stack = [], quantity) => {
 };
 
 const summaryOf = (record, author) => {
-  const emoji =
-    record.action === "restored" ? EMOJI.restored : EMOJI[record.reason];
+  const emoji = EMOJI[record.action] ?? EMOJI[record.reason];
   return clip(
     `${formatTime(author.at)} ${author.authorName ?? ""}: ${emoji} ${record.position}. ${record.line.name ?? ""} × ${record.quantity}`
   );

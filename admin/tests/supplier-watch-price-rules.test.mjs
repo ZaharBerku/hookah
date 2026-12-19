@@ -666,6 +666,35 @@ describe("price rules on Strapi", { skip: SKIP_REASON }, () => {
     assert.deepEqual(await stocks(product), [10, 10]);
   });
 
+  test("retrying with a fixed rule drops only the old cost warning for that product", async () => {
+    const { supplier, ids } = await createWatchedSupplier(["a"]);
+    const product = await productOf({ name: "Switched to fixed" });
+    const twin = await productOf({ name: "Kept markup", price: 2200 });
+    for (const entry of [product, twin]) {
+      await linkTo(entry, supplier, ids[0]);
+      await setPriceRule(strapi, { target: "product", documentId: entry.documentId, rule: { kind: "markup", markupPercent: 10 } });
+    }
+    const item = await itemOf(supplier, ids[0]);
+    await strapi.db.query(SUPPLIER_ITEM_UID).update({ where: { id: item.id }, data: { costPrice: 2000 } });
+
+    const runAt = new Date(clock);
+    const workList = await loadSupplierWorkList({ strapi, supplier: supplier.documentId, runAt, now: runAt });
+    const workListWarning = { productDocumentId: product.documentId, code: "work-list-warning" };
+    workList.warnings.push(workListWarning);
+    const watch = await strapi.db.query(SUPPLIER_WATCH_UID).findOne({ where: { supplier: { documentId: supplier.documentId } } });
+    const plan = planChanges({ workList, watchDocumentIds: new Set([watch.documentId]) });
+    const costWarnings = plan.warnings.filter((warning) => warning.code === "cost-implausible");
+    assert.deepEqual(new Set(costWarnings.map((warning) => warning.productDocumentId)), new Set([product.documentId, twin.documentId]));
+    assert.deepEqual(plan.changes.map((change) => [change.productDocumentId, change.field, change.to]), [[product.documentId, "price", 2200]]);
+
+    await setPriceRule(strapi, { target: "product", documentId: product.documentId, rule: { kind: "fixed", fixedPrice: 1777 } });
+    const { written, warnings } = await applyChanges(strapi, plan);
+
+    assert.equal(written, 1);
+    assert.deepEqual(await prices(product), [1777, 1777]);
+    assert.deepEqual([...plan.warnings, ...warnings], [workListWarning, costWarnings.find((warning) => warning.productDocumentId === twin.documentId)]);
+  });
+
   test("a rule is one entry per target, names it, follows its renames and goes with it", async () => {
     const product = await productOf({ name: "Rule entry" });
     const brand = await createBrand(`Entry brand ${randomUUID().slice(0, 4)}`);

@@ -171,11 +171,6 @@ const diffProduct = ({ documentId, rows, priceRule = null }, links, { now = new 
   const offeredCost = costOf(winner);
   const winnerCost = belowRetail(offeredCost) ? offeredCost : null;
   const cost = winnerCost ?? (belowRetail(product.purchasePrice) ? product.purchasePrice : null);
-  if (offeredCost !== null && winnerCost === null) {
-    warn(winner, "cost-implausible", { option: null, cost: offeredCost, costSource: "supplier", supplierPrice: retail });
-  } else if (winnerCost === null && minMargin !== null && product.purchasePrice !== null && cost === null) {
-    warn(winner, "cost-implausible", { option: null, cost: product.purchasePrice, costSource: "purchase-price", supplierPrice: retail });
-  }
   const marginFields = (price) => ({ cost, minMarginPercent: minMargin, marginPercent: roundedMargin(marginAt(price, product.discount, cost)) });
   if (rule?.kind === "fixed") {
     const to = rulePrice(rule, null);
@@ -190,6 +185,11 @@ const diffProduct = ({ documentId, rows, priceRule = null }, links, { now = new 
       warn(winner ?? main, "min-margin-fixed", { option: null, fixedPrice: to, floorPrice: floor, ...marginFields(to) });
     }
   } else {
+    if (offeredCost !== null && winnerCost === null) {
+      warn(winner, "cost-implausible", { option: null, cost: offeredCost, costSource: "supplier", supplierPrice: retail });
+    } else if (winnerCost === null && minMargin !== null && product.purchasePrice !== null && cost === null) {
+      warn(winner, "cost-implausible", { option: null, cost: product.purchasePrice, costSource: "purchase-price", supplierPrice: retail });
+    }
     if (missing) warn(missing, "price-missing", { option: null, supplierName: missing.link.supplier?.name ?? null });
     if (winner) {
       const supplierPrice = positivePrice(winner.link.item.price);

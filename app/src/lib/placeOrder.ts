@@ -113,6 +113,8 @@ export type OrderDeps = {
   rateLimit?: () => RateLimitResult;
   attemptLimit?: () => RateLimitResult;
   canSweep?: () => boolean;
+  // Keeps the sweep of older unnotified orders running after the answer is sent.
+  defer?: (work: Promise<unknown>) => void;
   onOrderAccepted?: (products: AcceptedProduct[], orderId: string) => void;
   now?: () => Date;
 };
@@ -633,9 +635,11 @@ export const placeOrder = async (
     if (result.status !== 200 && result.body.error !== "IDEMPOTENCY_CONFLICT") {
       slot?.release();
     }
-    await sweepAfterOrder().catch((error) =>
+    const sweeping = sweepAfterOrder().catch((error) =>
       console.error("Sweep of unnotified orders failed", error)
     );
+    if (deps.defer) deps.defer(sweeping);
+    else await sweeping;
     return result;
   } catch (error) {
     slot?.release();

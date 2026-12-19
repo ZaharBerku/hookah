@@ -914,7 +914,7 @@ export interface ApiCoalCoal extends Struct.CollectionTypeSchema {
       }>;
     publishedAt: Schema.Attribute.DateTime;
     quantity: Schema.Attribute.Enumeration<
-      ['q3', 'q10', 'q18', 'q32', 'q33', 'q36', 'q72', 'q144']
+      ['q3', 'q6', 'q10', 'q18', 'q24', 'q32', 'q33', 'q36', 'q64', 'q72', 'q144']
     > &
       Schema.Attribute.SetPluginOptions<{
         i18n: {
@@ -922,7 +922,7 @@ export interface ApiCoalCoal extends Struct.CollectionTypeSchema {
         };
       }>;
     size: Schema.Attribute.Enumeration<
-      ['m25_25', 'm26_26', 'm27_25', 'm33_33', 'sectors']
+      ['m25_25', 'm26_26', 'm27_25', 'm27_27', 'm33_33', 'sectors']
     > &
       Schema.Attribute.SetPluginOptions<{
         i18n: {

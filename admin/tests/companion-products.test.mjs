@@ -7,6 +7,7 @@ import { SKIP_REASON, adminClient, createTestImage, startStrapi } from "./suppor
 
 const require = createRequire(import.meta.url);
 const { productKind } = require("../src/companions/kind.js");
+const { marginShare } = require("../src/companions/graphql.js");
 const { transformDocument, handleInvisibleAttributes } = loadNativeFormTransforms();
 
 const PRODUCT = "api::product.product";
@@ -26,6 +27,18 @@ test("productKind classifies every kind", () => {
   assert.equal(productKind({ category: { name: "accessory" }, name: "Flask" }), null);
   assert.equal(productKind({ category: { name: "accessory" }, name: "Flask", type: null }), null);
   assert.equal(productKind({ name: "No category" }), null);
+});
+
+test("marginShare is the share of the discounted price left after the purchase price", () => {
+  assert.equal(marginShare({ price: 100, purchasePrice: 40 }), 0.6);
+  assert.equal(marginShare({ price: "200", discount: "10", purchasePrice: "90" }), 0.5);
+  assert.equal(marginShare({ price: 100, purchasePrice: 130 }), -0.3);
+  assert.equal(marginShare({ price: 99.5, purchasePrice: 49.75 }), 0.5);
+  assert.equal(marginShare({ price: 100, purchasePrice: 0 }), 1);
+  assert.equal(marginShare({ price: 100, purchasePrice: null }), null);
+  assert.equal(marginShare({ price: 100 }), null);
+  assert.equal(marginShare({ price: 0, purchasePrice: 10 }), null);
+  assert.equal(marginShare(undefined), null);
 });
 
 describe("companion products on PostgreSQL", { skip: SKIP_REASON }, () => {
@@ -434,5 +447,90 @@ describe("companion products on PostgreSQL", { skip: SKIP_REASON }, () => {
     await expectRefresh(1, () => companions.update({ status: "published", data: { rules } }));
     await expectRefresh(1, () => companions.unpublish({}));
     await expectRefresh(0, () => companions.unpublish({}));
+  });
+
+  test("each pick is replaced by the most profitable product of its kind in stock", async () => {
+    const source = await createProduct("Кальян Margin", "hookah");
+    const thin = await createProduct("Coal Thin", "coal", 2, { price: 90, purchasePrice: 71 });
+    const plain = await createProduct("Coal Plain", "coal");
+    const tongs = await createProduct("Tongs Plain");
+    const swipe = await createProduct("Swipe Plain", "tobacco");
+    const best = await createProduct("Coal Best", "coal", 2, { price: 200, discount: 50, purchasePrice: 40 });
+    const second = await createProduct("Coal Second", "coal", 2, { price: 100, purchasePrice: 50 });
+    const gone = await createProduct("Coal Gone", "coal", 0, { price: 100, purchasePrice: 10 });
+    const fat = await createProduct("Calaud Fat", "accessory", 2, { price: 135, purchasePrice: 47 });
+    const third = await createProduct("Coal Third", "coal", 2, { price: 100, purchasePrice: 55 });
+    const fourth = await createProduct("Coal Fourth", "coal", 2, { price: 100, purchasePrice: 60 });
+    const unroutable = [];
+    for (let index = 0; index < 9; index++) {
+      unroutable.push(await createProduct("Coal Unroutable " + index, "coal", 2, { price: 100, purchasePrice: 5, brand: null }));
+    }
+    const priced = [thin, best, second, third, fourth, gone, fat, ...unroutable];
+    try {
+      await publishRules([["hookah-full", [thin, plain, tongs, swipe]]]);
+      assert.deepEqual(await names(source), ["Coal Best", "Coal Second", "Calaud Fat", "Swipe Plain"]);
+      for (const row of (await query(source, "uk")).data.companionProducts) {
+        assert.equal(JSON.stringify(row).includes("purchasePrice"), false);
+      }
+      const leaked = await fetch(url + "/graphql", {
+        method: "POST",
+        headers: { "content-type": "application/json", authorization: "Bearer " + token.accessKey },
+        body: JSON.stringify({
+          query: `query($id: String!) { companionProducts(compositeId: $id, locale: "uk") { purchasePrice } }`,
+          variables: { id: source.compositeId },
+        }),
+      });
+      assert.ok((await leaked.json()).errors?.length, "the purchase price is not a queryable field");
+
+      await translate(source, "hookah");
+      await translate(thin, "coal");
+      await translate(fat);
+      await translate(swipe, "tobacco");
+      assert.deepEqual(
+        await names(source, "ru"),
+        ["Coal Thin RU", "Calaud Fat RU", "Swipe Plain RU"],
+        "products without the page's locale give their place to the next best, however many there are"
+      );
+
+      await products().unpublish({ documentId: plain.documentId, locale: "*" });
+      assert.deepEqual(
+        await names(source),
+        ["Coal Best", "Coal Second", "Calaud Fat", "Swipe Plain"],
+        "an unpublished pick still names its kind"
+      );
+
+      await publishRules([["coal", [best, tongs]]]);
+      assert.deepEqual(
+        await names(best),
+        ["Coal Second", "Calaud Fat"],
+        "a pick that is the page's own product still offers its kind"
+      );
+      await publishRules([["hookah-full", [gone, tongs]]]);
+      const withSoldOut = await query(source, "uk", token.accessKey, (_method, _path, body) =>
+        fetch(url + "/graphql", {
+          method: "POST",
+          headers: { "content-type": "application/json", authorization: "Bearer " + token.accessKey },
+          body: JSON.stringify({
+            ...body,
+            query: `query($id: String!, $locale: I18NLocaleCode!) {
+              companionProducts(compositeId: $id, locale: $locale, includeSoldOut: true) { name inStock }
+            }`,
+          }),
+        }).then((response) => response.json())
+      );
+      assert.deepEqual(
+        withSoldOut.data.companionProducts,
+        [
+          { name: "Coal Gone", inStock: false },
+          { name: "Coal Best", inStock: true },
+          { name: "Calaud Fat", inStock: true },
+        ],
+        "a replaced sold-out pick is still reported so that its restock refreshes the page"
+      );
+      await publishRules([["coal", [plain, tongs]]]);
+      assert.deepEqual(await names(best), ["Coal Second", "Calaud Fat"], "the source is never its own companion");
+    } finally {
+      for (const { documentId } of priced) await products().delete({ documentId, locale: "*" });
+    }
   });
 });

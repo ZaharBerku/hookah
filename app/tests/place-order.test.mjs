@@ -1597,6 +1597,24 @@ test("a delivered order also sends up to two older orders that were never notifi
   assert.equal(created().length, 1);
 });
 
+test("a deferred sweep lets the order answer before older orders are sent", async () => {
+  let openLookup;
+  const lookup = new Promise((resolve) => (openLookup = resolve));
+  unnotifiedResponse = () => lookup.then(() => unnotified("3", "4"));
+  const deferred = [];
+  const result = await placeOrder(
+    request(),
+    deps({ canSweep: () => true, defer: (work) => deferred.push(work) })
+  );
+  assert.deepEqual(result, { status: 200, body: accepted(true) });
+  assert.equal(deferred.length, 1);
+  assert.deepEqual(claims, ["7"]);
+  openLookup();
+  await Promise.all(deferred);
+  assert.deepEqual(claims, ["7", "3", "4"]);
+  assert.deepEqual(marked, ["7", "3", "4"]);
+});
+
 test("the sweep tries orders never claimed first, then the least recently claimed", async () => {
   const response = unnotified("3", "4", "5", "6");
   const claimedAt = {

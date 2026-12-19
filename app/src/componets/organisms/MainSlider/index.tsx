@@ -15,13 +15,13 @@ const SLIDES: {
   bannerId: BannerId;
   href: string;
   image: string;
-  alt: "pixelGift" | "gingerLemonade" | "unltd" | "hookahs";
+  alt: "hookahGift" | "gingerLemonade" | "unltd" | "hookahs";
 }[] = [
   {
-    bannerId: "home_pixel_gift",
-    href: "/hookah/2x2-hookah/598-kalyan-2x2hookah-pixel-black",
-    image: "slide-6",
-    alt: "pixelGift"
+    bannerId: "home_hookah_gift",
+    href: "/hookah/hookah/1461-hookah-x-reverse-black-4583349471",
+    image: "slide-7",
+    alt: "hookahGift"
   },
   {
     bannerId: "home_ginger_lemonade",

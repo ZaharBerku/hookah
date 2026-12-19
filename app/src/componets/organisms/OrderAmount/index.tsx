@@ -13,6 +13,7 @@ interface OrderAmountProps extends PropsWithChildren {
   title: string;
   handleCheckout: () => void;
   textButton: string;
+  pendingText?: string;
   isSubmitting?: boolean;
   hasPendingOrder?: boolean;
 }
@@ -23,6 +24,7 @@ const OrderAmount: FC<OrderAmountProps> = observer(
     title,
     handleCheckout,
     textButton,
+    pendingText,
     isSubmitting,
     hasPendingOrder
   }) => {
@@ -92,9 +94,20 @@ const OrderAmount: FC<OrderAmountProps> = observer(
           type="button"
           onClick={handleCheckout}
           disabled={isBlocked || isSubmitting}
+          aria-busy={isSubmitting || undefined}
           full
         >
-          {textButton}
+          {isSubmitting && pendingText ? (
+            <span className="flex items-center justify-center gap-2">
+              <span
+                aria-hidden="true"
+                className="w-4 h-4 rounded-full border-2 border-current border-t-transparent animate-spin motion-reduce:animate-none"
+              />
+              {pendingText}
+            </span>
+          ) : (
+            textButton
+          )}
         </Button>
       </div>
     );

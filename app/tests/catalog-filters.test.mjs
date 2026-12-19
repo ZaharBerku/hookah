@@ -8,6 +8,7 @@ import { createLoader, src } from "./support/load-tsx.mjs";
 
 const {
   FILTER_FIELDS,
+  appliedFilterCount,
   buildListFilters,
   dropRenamedParams,
   isListField,
@@ -15,6 +16,8 @@ const {
   toggleOption,
   listKey,
   parseFilterParams,
+  priceRangeFilter,
+  priceRangeValue,
   sameFilters,
   withFilterParams
 } = createLoader({})(resolve(src, "utils/catalog/filters.ts"));
@@ -38,6 +41,19 @@ test("dotted keys nest and comma separated values become typed lists", () => {
     ]),
     { price: { between: [100, 500] }, numberOf: { gt: true }, name: "x" }
   );
+});
+
+test("the applied filter count counts each picked option once and ignores other params", () => {
+  assert.equal(
+    appliedFilterCount(
+      new URLSearchParams(
+        "currentProduct.tobacco.weight.in=100,250&price.between=100,500&numberOf.gt=0&sort=cheap&page=2&utm_source=x"
+      )
+    ),
+    4
+  );
+  assert.equal(appliedFilterCount(new URLSearchParams("sort=cheap")), 0);
+  assert.equal(appliedFilterCount(new URLSearchParams("brand.slug.in=")), 0);
 });
 
 test("the last duplicate key wins and empty input gives no filters", () => {
@@ -448,4 +464,40 @@ test("a sub-category URL filter parses as a multi-select string filter", () => {
     }).subtype,
     { slug: { eq: "elektronni" } }
   );
+});
+
+test("price slider top end leaves the price open above", () => {
+  assert.deepEqual(priceRangeFilter([500, 10000], 0, 10000), {
+    between: undefined,
+    gte: 500
+  });
+  assert.deepEqual(priceRangeFilter([0, 10000], 0, 10000), {
+    between: undefined,
+    gte: undefined
+  });
+  assert.deepEqual(priceRangeFilter([500, 4000], 0, 10000), {
+    between: [500, 4000],
+    gte: undefined
+  });
+});
+
+test("price slider shows an open range at its top end", () => {
+  assert.deepEqual(priceRangeValue({ between: [100, 400] }, 1000), [100, 400]);
+  assert.deepEqual(priceRangeValue({ gte: 300 }, 1000), [300, 1000]);
+  assert.equal(priceRangeValue({}, 1000), undefined);
+  assert.equal(priceRangeValue(undefined, 1000), undefined);
+});
+
+test("an open price range survives the URL round trip", () => {
+  const filters = parseFilterParams(
+    withFilterParams("", { price: { gte: 500 } }).entries()
+  );
+  assert.deepEqual(filters, { price: { gte: 500 } });
+});
+
+test("a price slider moved back to its full range applies no filter", () => {
+  const applied = parseFilterParams(
+    withFilterParams("", { price: { between: undefined, gte: undefined } })
+  );
+  assert.deepEqual(applied, {});
 });

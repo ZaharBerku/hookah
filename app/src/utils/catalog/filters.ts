@@ -183,6 +183,20 @@ export const parseFilterParams = (
   return result;
 };
 
+const COUNTED_LIST_OPERATORS = new Set(["in", "notIn"]);
+
+export const appliedFilterCount = (entries: Iterable<[string, string]>) => {
+  let count = 0;
+  for (const [key, value] of Array.from(new Map(entries))) {
+    const path = key.split(".");
+    if (!FILTER_FIELDS.has(path[0]) || !value.trim()) continue;
+    count += COUNTED_LIST_OPERATORS.has(path[path.length - 1])
+      ? value.split(",").filter((part) => part.trim()).length
+      : 1;
+  }
+  return count;
+};
+
 export type SearchParams = Record<string, string | string[] | undefined>;
 
 export const searchParamFilters = (searchParams: SearchParams = {}) =>
@@ -218,6 +232,30 @@ const canonical = (value: unknown): unknown =>
 
 export const sameFilters = (a: ListFilters, b: ListFilters) =>
   JSON.stringify(canonical(a)) === JSON.stringify(canonical(b));
+
+export const PRICE_BETWEEN = "price.between";
+export const PRICE_FROM = "price.gte";
+
+// The slider's top end means "no upper limit": stored slider maximums go
+// stale as prices change, and a hard cap would hide the dearest products.
+export const priceRangeFilter = (
+  [from, to]: number[],
+  min: number,
+  max: number
+) => {
+  if (to < max) return { between: [from, to], gte: undefined };
+  return { between: undefined, gte: from > min ? from : undefined };
+};
+
+export const priceRangeValue = (
+  price: { between?: unknown; gte?: unknown } | undefined,
+  max: number
+) => {
+  const between = asList(price?.between).map(Number);
+  if (between.length === 2 && between.every(Number.isFinite)) return between;
+  const from = Number(price?.gte);
+  return price?.gte != null && Number.isFinite(from) ? [from, max] : undefined;
+};
 
 export const withFilterParams = (search: string, filters: ListFilters) => {
   const params = new URLSearchParams(search);

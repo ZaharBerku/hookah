@@ -77,6 +77,7 @@ function openDocument({
   const sent = [];
   const effects = [];
   const toasts = [];
+  const addedToasts = [];
   const pushes = [];
   const requests = [];
   const answers = [];
@@ -196,7 +197,7 @@ function openDocument({
     },
     "next/dynamic": () => stubComponent(),
     "react-hot-toast": {
-      success: () => {},
+      success: () => addedToasts.push("added"),
       toast: { error: (message) => toasts.push(message) }
     }
   });
@@ -221,6 +222,7 @@ function openDocument({
     cart,
     sent,
     toasts,
+    addedToasts,
     pushes,
     requests,
     answers,
@@ -256,14 +258,14 @@ function openDocument({
         }
       };
     },
-    miniCart() {
+    miniCart(onClose = () => {}) {
       const { ModalProductAddToCart } = load(
         resolve(
           src,
           "componets/molecules/Modals/ModalProductAddToCart/index.tsx"
         )
       );
-      return ModalProductAddToCart({ open: true, onClose: () => {}, data: {} });
+      return ModalProductAddToCart({ open: true, onClose, data: {} });
     },
     cartPage() {
       const { CartPage } = load(resolve(src, "componets/pages/CartPage.tsx"));
@@ -321,6 +323,29 @@ function openDocument({
 }
 
 const plainClick = { button: 0 };
+
+test("the mini-cart opens on Buy until the shopper closes it, then a toast confirms", () => {
+  const doc = openDocument();
+  doc.buy(tobacco.attributes);
+  doc.buy(coal.attributes);
+  assert.deepEqual(doc.modal.opened, ["added", "added"]);
+  assert.deepEqual(doc.addedToasts, []);
+  assert.deepEqual(doc.modal.data.added, { compositeId: "202-coco" });
+
+  let closed = 0;
+  find(
+    doc.miniCart(() => closed++),
+    (props) => props.labelledBy === "id"
+  ).onClose();
+  assert.equal(closed, 1);
+  doc.buy(tobacco.attributes);
+  assert.deepEqual(doc.modal.opened, ["added", "added"]);
+  assert.deepEqual(doc.addedToasts, ["added"]);
+  assert.equal(
+    globalThis.window.sessionStorage.getItem("mini-cart-dismissed"),
+    "1"
+  );
+});
 
 const addMixedBasket = (doc) => {
   doc.buy(tobacco.attributes);
@@ -817,7 +842,7 @@ test("through the real sender, a mixed basket after two banners carries the late
 
   analytics.trackPromotionClick("home_hookah");
   answerSessions();
-  analytics.trackPromotionClick("home_pixel_gift");
+  analytics.trackPromotionClick("home_hookah_gift");
   answerSessions();
   await setImmediate();
 
@@ -853,12 +878,12 @@ test("through the real sender, a mixed basket after two banners carries the late
     events.map(([name, data]) => [name, data.banner_id]),
     [
       ["select_promotion", "home_hookah"],
-      ["select_promotion", "home_pixel_gift"],
-      ["add_to_cart", "home_pixel_gift"],
-      ["add_to_cart", "home_pixel_gift"],
-      ["add_to_cart", "home_pixel_gift"],
-      ["begin_checkout", "home_pixel_gift"],
-      ["purchase", "home_pixel_gift"]
+      ["select_promotion", "home_hookah_gift"],
+      ["add_to_cart", "home_hookah_gift"],
+      ["add_to_cart", "home_hookah_gift"],
+      ["add_to_cart", "home_hookah_gift"],
+      ["begin_checkout", "home_hookah_gift"],
+      ["purchase", "home_hookah_gift"]
     ]
   );
   const [, purchase] = events.at(-1);
@@ -872,8 +897,8 @@ test("through the real sender, a mixed basket after two banners carries the late
       promotion_id
     ]),
     [
-      ["101-blend", "tobacco", 2, "home_pixel_gift"],
-      ["202-coco", "coal", 1, "home_pixel_gift"]
+      ["101-blend", "tobacco", 2, "home_hookah_gift"],
+      ["202-coco", "coal", 1, "home_hookah_gift"]
     ]
   );
   assert.equal(events[5][1].checkout_entry, "mini_cart");

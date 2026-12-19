@@ -12,7 +12,7 @@
       "Hero": {
         "goToSlide": "Перейти до слайда {slide}",
         "hookahs": "Кальяни в Hookah Store — новорічна добірка",
-        "pixelGift": "Кальян 2x2 Pixel у подарунковій коробці за 4 100 грн (18+)",
+        "hookahGift": "Подаруй кальян: HOOKAH Orbit і HOOKAH X Reverse від 3 550 грн (18+)",
         "gingerLemonade": "Безнікотинова суміш Swipe Ginger Lemonade — імбирний лимонад, 50, 100 і 250 г (18+)",
         "unltd": "Чаші для кальяну UNLTD Phunnel — 7 кольорів у Hookah Store"
       },
@@ -8425,7 +8425,8 @@
       "label": "Ваш промокод"
     },
     "Order": {
-      "text": "Замовити"
+      "text": "Замовити",
+      "pending": "Оформлюємо…"
     },
     "DeleteAll": {
       "text": "Видалити всі товари"
@@ -8744,6 +8745,7 @@
   },
   "ModalProductAddToCart": {
     "product-add-to-cart": "Товар доданий у кошик",
+    "go-to-cart": "Перейти до кошика",
     "product-in-cart": "Товарів у кошику",
     "common-sum": "Загальна сума",
     "delete-title": "Ви впевнені, що хочете очистити корзину?"

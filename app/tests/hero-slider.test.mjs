@@ -45,7 +45,7 @@ const MainSlider = createLoader({
   }
 })(resolve(src, "componets/organisms/MainSlider/index.tsx")).default;
 
-test("the hero renders the 2x2 Pixel gift slide first, then Ginger Lemonade, UNLTD and hookahs, with labelled dots", () => {
+test("the hero renders the HOOKAH gift slide first, then Ginger Lemonade, UNLTD and hookahs, with labelled dots", () => {
   const html = renderToStaticMarkup(React.createElement(MainSlider));
   assert.deepEqual(
     [
@@ -54,7 +54,7 @@ test("the hero renders the 2x2 Pixel gift slide first, then Ginger Lemonade, UNL
       )
     ].map((match) => match.slice(1)),
     [
-      ["home_pixel_gift", "true", "false"],
+      ["home_hookah_gift", "true", "false"],
       ["home_ginger_lemonade", "false", "true"],
       ["home_unltd", "false", "true"],
       ["home_hookah", "false", "true"]
@@ -119,9 +119,9 @@ for (const locale of ["uk", "ru"]) {
     );
     const ginger =
       "/tobacco/swipe/2303-beznikotinova-sumish-swipe-ginger-lemonade-imbirnij-limonad-100-gr";
-    const pixel = "/hookah/2x2-hookah/598-kalyan-2x2hookah-pixel-black";
+    const gift = "/hookah/hookah/1461-hookah-x-reverse-black-4583349471";
     const hrefs = [
-      pixel,
+      gift,
       ginger,
       "/accessory/chasha/hlyniani/unltd",
       "/hookah"
@@ -132,7 +132,7 @@ for (const locale of ["uk", "ru"]) {
     );
     assert.deepEqual(
       [...html.matchAll(/\/images\/(slide-\d)/g)].map((match) => match[1]),
-      ["slide-6", "slide-6", "slide-6", "slide-6"],
+      ["slide-7", "slide-7", "slide-7", "slide-7"],
       "the server HTML carries only the first slide's images"
     );
     const hero = appRequire(`./messages/${locale}.json`).Home.Main.Hero;
@@ -158,14 +158,14 @@ for (const locale of ["uk", "ru"]) {
     }
     assert.deepEqual(events(), []);
     links.get("/hookah").onClick?.({ button: 0, detail: 0 });
-    links.get(pixel).onClick?.({ button: 0, metaKey: true });
+    links.get(gift).onClick?.({ button: 0, metaKey: true });
     links.get(ginger).onAuxClick?.({ button: 1 });
     links
       .get("/accessory/chasha/hlyniani/unltd")
       .onClick?.({ button: 0, detail: 0 });
     const expected = [
       ["home_hookah", "Hookahs", "hero_4"],
-      ["home_pixel_gift", "2x2 Pixel gift box", "hero_1"],
+      ["home_hookah_gift", "HOOKAH gift", "hero_1"],
       ["home_ginger_lemonade", "Swipe Ginger Lemonade", "hero_2"],
       ["home_unltd", "UNLTD bowls", "hero_3"]
     ];

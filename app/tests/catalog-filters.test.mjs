@@ -15,6 +15,8 @@ const {
   toggleOption,
   listKey,
   parseFilterParams,
+  priceRangeFilter,
+  priceRangeValue,
   sameFilters,
   withFilterParams
 } = createLoader({})(resolve(src, "utils/catalog/filters.ts"));
@@ -448,4 +450,33 @@ test("a sub-category URL filter parses as a multi-select string filter", () => {
     }).subtype,
     { slug: { eq: "elektronni" } }
   );
+});
+
+test("price slider top end leaves the price open above", () => {
+  assert.deepEqual(priceRangeFilter([500, 10000], 0, 10000), {
+    between: undefined,
+    gte: 500
+  });
+  assert.deepEqual(priceRangeFilter([0, 10000], 0, 10000), {
+    between: undefined,
+    gte: undefined
+  });
+  assert.deepEqual(priceRangeFilter([500, 4000], 0, 10000), {
+    between: [500, 4000],
+    gte: undefined
+  });
+});
+
+test("price slider shows an open range at its top end", () => {
+  assert.deepEqual(priceRangeValue({ between: [100, 400] }, 1000), [100, 400]);
+  assert.deepEqual(priceRangeValue({ gte: 300 }, 1000), [300, 1000]);
+  assert.equal(priceRangeValue({}, 1000), undefined);
+  assert.equal(priceRangeValue(undefined, 1000), undefined);
+});
+
+test("an open price range survives the URL round trip", () => {
+  const filters = parseFilterParams(
+    withFilterParams("", { price: { gte: 500 } }).entries()
+  );
+  assert.deepEqual(filters, { price: { gte: 500 } });
 });

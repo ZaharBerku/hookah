@@ -40,16 +40,22 @@ const packLock = (knex, trx, fn) =>
 /** Product saves hold this shared and weight edits exclusive, so a weight check sees every committed pack. */
 const sharePackLock = (strapi, trx) => packLock(strapi.db.connection, trx, "pg_advisory_xact_lock_shared");
 
-const sizesSql = `with sizes as (
-  select distinct on (z.entity_id) z.entity_id, w.size
-  from ?? as z
-  left join ?? as l on l.?? = z.cmp_id
-  left join ?? as w on w.id = l.??
-  where z.field = ? and z.component_type = ?
-  order by z.entity_id, z."order", z.id
-)`;
+const sizeOfRow = (t) => ({
+  sql: `(select w.size from ?? as z
+    left join ?? as l on l.?? = z.cmp_id
+    left join ?? as w on w.id = l.??
+    where z.entity_id = p.id and z.field = ? and z.component_type = ?
+    order by z."order", z.id limit 1)`,
+  bindings: [t.zone, t.link, t.linkComponent, t.weights, t.linkWeight, DYNAMIC_ZONE, TOBACCO_COMPONENT],
+});
 
-const sizesBindings = (t) => [t.zone, t.link, t.linkComponent, t.weights, t.linkWeight, DYNAMIC_ZONE, TOBACCO_COMPONENT];
+const differs = (t) => {
+  const size = sizeOfRow(t);
+  return {
+    sql: `((p.?? is null) <> (${size.sql} is null) or p.?? <> ${size.sql})`,
+    bindings: [t.packWeight, ...size.bindings, t.packWeight, ...size.bindings],
+  };
+};
 
 /**
  * Copies the size of each product row's first tobacco weight into packWeight. Takes no row locks
@@ -71,30 +77,24 @@ const updatePackWeights = async (knex, t, { trx, documentId, productIds } = {}) 
       filters.push(`p.id in (${ids.map(() => "?").join(", ")})`);
       bindings.push(...ids);
     }
+    const size = sizeOfRow(t);
+    const stale = differs(t);
     const result = await run(
       knex.raw(
-        `${sizesSql}
-         update ?? as p set ?? = s.size
-         from ?? as q left join sizes as s on s.entity_id = q.id
-         where q.id = p.id and p.?? is distinct from s.size${filters.map((filter) => ` and ${filter}`).join("")}`,
-        [...sizesBindings(t), t.products, t.packWeight, t.products, t.packWeight, ...bindings]
+        `update ?? as p set ?? = ${size.sql} where ${stale.sql}${filters.map((filter) => ` and ${filter}`).join("")}`,
+        [t.products, t.packWeight, ...size.bindings, ...stale.bindings, ...bindings]
       ),
       trx
     );
-    changed += result.rowCount ?? 0;
+    changed += result.rowCount ?? result.changes ?? (typeof result === "number" ? result : 0);
   }
   return changed;
 };
 
-const staleIds = async (knex, t) =>
-  (
-    await knex.raw(
-      `${sizesSql}
-       select p.id from ?? as p left join sizes as s on s.entity_id = p.id
-       where p.?? is distinct from s.size order by p.id`,
-      [...sizesBindings(t), t.products, t.packWeight]
-    )
-  ).rows.map((row) => row.id);
+const staleIds = async (knex, t) => {
+  const stale = differs(t);
+  return knex(`${t.products} as p`).whereRaw(stale.sql, stale.bindings).orderBy("p.id").pluck("p.id");
+};
 
 /**
  * Whole-catalog catch-up. Rows another transaction holds are skipped and retried, never waited
@@ -154,14 +154,12 @@ const productsUsingWeight = async (knex, t, trx, documentId) =>
 
 const sizesOf = async (knex, t, trx, productIds) => {
   const sizes = new Map();
+  const size = sizeOfRow(t);
   for (const ids of chunksOf(productIds)) {
-    const { rows } = await run(
-      knex.raw(
-        `${sizesSql}
-         select p.id, s.size from ?? as p left join sizes as s on s.entity_id = p.id
-         where p.id in (${ids.map(() => "?").join(", ")})`,
-        [...sizesBindings(t), t.products, ...ids]
-      ),
+    const rows = await run(
+      knex(`${t.products} as p`)
+        .whereIn("p.id", ids)
+        .select("p.id", knex.raw(`${size.sql} as size`, size.bindings)),
       trx
     );
     for (const row of rows) sizes.set(row.id, row.size);

@@ -520,8 +520,8 @@ through `https://opt.kalyanchik.ua/login/` and reads wholesale prices from authe
 The guest crawl supplies retail prices, stock and product details. Both sessions share the request
 delay for the supplier. Guest cards, dealer cards and product pages need a single price after old and
 struck-through elements are excluded. A price cannot span multiple HTML elements. Dealer cards
-must have one `opt-price--close` span with a Russian or Ukrainian "Your price" label. The retail
-price comes from the direct text in `prod-price__opt`. Prices in colour option tables are ignored.
+must have one `opt-price--close` span with a Russian or Ukrainian "Your price" label and a valid
+RRP in the rest of `prod-price__opt`. Prices in colour option tables are ignored.
 The parser rejects ambiguous groupings such as `120 800` and prices above 200,000 UAH.
 
 The crawl reads dealer listings before requesting guest product details. Normal product refreshes
@@ -535,7 +535,7 @@ crawl confirms retail for that ID. A card with no price can use retail from a pr
 another card. Retail from a card with an unknown stock label still counts as evidence. An ambiguous
 or invalid retail observation prevents dealer cost confirmation. The dealer cost must differ from
 every confirmed retail price, can be at most 1.5 times the lowest one, and must be below the dealer
-card's RRP when it is present. The report lists the count and examples of retail-price rejections.
+card's RRP. The report lists the count and examples of retail-price rejections.
 Rejected costs and failed dealer reads keep the previous cost. A guest product page with a valid price and stock status can
 still update both fields when the listing card price is invalid or the dealer login fails.
 

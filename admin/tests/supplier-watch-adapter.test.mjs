@@ -186,12 +186,14 @@ describe("kalyanchik-opt dealer prices", () => {
     .filter(({ price }) => price !== null)
     .map(({ externalId, url, price }) => [externalId ?? url, price]);
 
-  test("reads labelled dealer costs and direct retail prices from the live card markup", () => {
-    const listing = adapter.readDealerListing(liveDealer, liveListingUrl, liveListingUrl);
+  for (const name of ["kalyanchik-dealer-listing-live.html", "kalyanchik-dealer-listing-live-raw.html"]) {
+    test(`reads labelled dealer costs and RRP from ${name}`, () => {
+      const listing = adapter.readDealerListing(fixture(name), liveListingUrl, liveListingUrl);
 
-    assert.deepEqual(listing.costs.map(({ price, rrp }) => [price, rrp]), [[15, 39], [130, 199], [171, 299]]);
-    assert.equal(listing.incomplete, false);
-  });
+      assert.deepEqual(listing.costs.map(({ price, rrp }) => [price, rrp]), [[15, 39], [130, 199], [171, 299]]);
+      assert.equal(listing.incomplete, false);
+    });
+  }
 
   test("requires one labelled, unambiguous dealer price per card", () => {
     const span = '<span class="opt-price--close">Ваша цена: 15 грн </span>';
@@ -228,7 +230,7 @@ describe("kalyanchik-opt dealer prices", () => {
     for (const markup of [
       "РРЦ: <b>199 грн</b>",
       "Р\u200bР\u200bЦ\u200b <b>199</b> грн.",
-      "РРЦ: <del>299 грн</del> 199 грн <button>Купить</button><a>Докладніше</a>",
+      'РРЦ: <del>299 грн</del> 199 грн <button>Купить</button><a class="btn--wrap">Докладніше</a>',
     ]) {
       const listing = readWithRrp(markup);
       assert.equal(listing.costs[1].price, 199, markup);
@@ -243,6 +245,7 @@ describe("kalyanchik-opt dealer prices", () => {
       "РРЦ:",
       "РРЦ: 199",
       "РРЦ: 199 грн <b>299 грн</b>",
+      "РРЦ: 199 грн <a>Роздрібна ціна: 189 грн</a>",
       "РРЦ: РРЦ: 199 грн",
       "Р\u200bР\u200bЦ\u200b: <b></b>",
       "<del>РРЦ: 199 грн</del>",

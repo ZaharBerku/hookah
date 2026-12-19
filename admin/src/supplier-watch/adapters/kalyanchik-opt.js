@@ -320,8 +320,8 @@ const dealerCardPrice = (root) => {
   if (spans.length > 1) return invalid;
   const [span] = spans;
   const isControl = (node) =>
-    node.name === "a" || node.name === "button" || nodeHasClass(node, "btn-buy") ||
-    (node.name === "p" && !DomUtils.textContent(node).trim());
+    node.name === "button" ||
+    ["btn-buy", "btn-opt", "btn--wrap", GUEST_BUY_CLASS].some((className) => nodeHasClass(node, className));
   const controlsInSpan = new Set(DomUtils.findAll(isControl, span?.children ?? []));
   for (const node of DomUtils.findAll(isControl, block.children ?? [])) {
     if (!controlsInSpan.has(node)) DomUtils.removeElement(node);
@@ -346,9 +346,10 @@ const dealerCardPrice = (root) => {
 };
 
 const cardPrice = (card, { dealer = false } = {}) => {
-  // Guest listings sometimes terminate a plain-text price span with </p>.
-  const markup = card.replace(/(<span\b[^>]*>)([^<]*)<\/p\s*>/gi, (match, tag, value) =>
-    hasClass(tag, CARD_PRICE_CLASS) ? `${tag}${value}</span>` : match
+  // Rewriting </p> closes the guest price span but would cut off the nested dealer price.
+  const markup = dealer ? card : card.replace(
+    /(<span\b[^>]*>)([^<]*)<\/p\s*>/gi,
+    (match, tag, value) => hasClass(tag, CARD_PRICE_CLASS) ? `${tag}${value}</span>` : match
   );
   const [root] = parseDOM(markup);
   if (!root) return { price: null, ...(dealer ? { rrp: null } : {}) };

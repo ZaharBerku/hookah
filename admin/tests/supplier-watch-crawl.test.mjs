@@ -972,10 +972,18 @@ describe("supplier crawl on Strapi", { skip: SKIP_REASON }, () => {
     });
     guest.set(listingUrl, dealerListing(cards));
     const live = fixture("kalyanchik-dealer-listing-live.html");
-    dealer.set(listingUrl, live);
     const confirmed = (crawl) => [...crawl.confirmedCosts.values()].map(({ externalId, price }) => [externalId, price]).sort();
-    const first = await run({ crawlOnly: true });
-    assert.deepEqual(confirmed(first), [["10252", 15], ["10253", 130], ["10254", 171]]);
+    for (const html of [live, fixture("kalyanchik-dealer-listing-live-raw.html")]) {
+      const listing = readDealerListing(html, listingUrl, listingUrl);
+      assert.deepEqual(listing.costs.map(({ price, rrp }) => [price, rrp]), [[15, 39], [130, 199], [171, 299]]);
+      assert.equal(listing.incomplete, false);
+
+      dealer.set(listingUrl, html);
+      const crawl = await run({ crawlOnly: true });
+      assert.deepEqual(confirmed(crawl), [["10252", 15], ["10253", 130], ["10254", 171]]);
+      assert.equal(crawl.watches[0].counts.costPricesRead, 3);
+      assert.deepEqual(crawl.warnings, []);
+    }
 
     dealer.set(listingUrl, live
       .replace("Ваша цена: 15 грн", "Ваша цена: 39 грн")

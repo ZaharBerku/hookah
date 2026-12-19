@@ -356,8 +356,7 @@ const isCostOnly = (change) => change.field === "purchasePrice";
 /** Products with a change the storefront shows; a purchase price alone is private and does not count. */
 const visibleProducts = (changes) => new Set(changes.filter((change) => !isCostOnly(change)).map((change) => change.productDocumentId));
 
-// Products whose only visible changes are rule or minimum margin price changes without new supplier data;
-// README «Price rules» and «Minimum margin».
+// Direct fixed-rule changes are exempt. Other rule and margin changes need settled supplier data.
 const valveExemptProducts = (changes, { supplier, minMarginChangedAt = null }) => {
   const since = supplier?.lastFullRunStatus === "ok" ? toTime(supplier.lastFullRunAt) : null;
   const newerThanRun = (value) => {

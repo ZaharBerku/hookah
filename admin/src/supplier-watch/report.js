@@ -161,25 +161,12 @@ const ruleText = (rule, supplierPrice) => {
   return parts.filter(Boolean).join(", ");
 };
 
-const percent = (value) => (value === null || value === undefined || !Number.isFinite(Number(value)) ? "—" : String(Number(value)));
-
-const marginText = (change) => {
-  const parts = [
-    change.cost === undefined ? null : `закупка ${amount(change.cost)} грн`,
-    change.marginPercent === undefined ? null : `маржа ${percent(change.marginPercent)}%`,
-    `мінімум ${percent(change.minMarginPercent)}%`,
-  ].filter(Boolean);
-  if (change.targetPrice) parts.push(`${change.priceRule ? "за правилом" : "за постачальником"} було б ${amount(change.targetPrice)} грн`);
-  return parts.join(", ");
-};
+const isMarginChange = (change) => change.reason === "min-margin";
 
 const changeText = (change) => {
   const name = withOption(change.productName ?? change.itemName, change.option);
-  if (change.field === "price" && change.reason === "min-margin") {
-    return `${name}: ${amount(change.from)} → ${amount(change.to)} грн (${marginText(change)})${sourceText(change)}`;
-  }
   if (change.field === "purchasePrice") return `${name}: ${amount(change.from)} → ${amount(change.to)} грн${sourceText(change)}`;
-  if (change.field === "price" && change.priceRule) {
+  if (change.field === "price" && change.priceRule && !isMarginChange(change)) {
     return `${name}: ${amount(change.from)} → ${amount(change.to)} грн (${ruleText(change.priceRule, change.supplierPrice)})${sourceText(change)}`;
   }
   if (change.field === "price") return `${name}: ${amount(change.from)} → ${amount(change.to)} грн${sourceText(change)}`;
@@ -191,7 +178,6 @@ const changeLines = (changes, field, filter = () => true) =>
   changes.filter((change) => change.field === field && filter(change)).map((change) => `• ${changeText(change)}`);
 
 const isRuleChange = (change) => change.reason === "price-rule";
-const isMarginChange = (change) => change.reason === "min-margin";
 
 const FIELD_TEXT = { price: "ціна", numberOf: "наявність", purchasePrice: "закупка" };
 
@@ -248,6 +234,7 @@ const WARNING_TEXT = {
     `${warning.supplierName ? `у ${warning.supplierName} ` : ""}товар є в наявності, але без ціни, тож ціну не змінено`,
   "price-rule-invalid": (warning) =>
     `правило ціни (${warning.priceRule ? ruleText(warning.priceRule, warning.supplierPrice) : "?"}) дає ціну не більшу за нуль або завелику, тож ціну не змінено; виправте правило`,
+  "min-margin-unreachable": () => "не вдалося підняти ціну до мінімальної маржі — ціну не змінено, перевірте закупку",
   "other-supplier-stale": (warning) => {
     const what = [warning.held?.stock ? "наявність" : null, warning.held?.price ? "ціну" : null].filter(Boolean).join(" і ");
     const who = (warning.staleSources ?? [])
@@ -261,8 +248,6 @@ const WARNING_TEXT = {
   "product-missing": () => "товару вже немає в каталозі",
   "restock-held": (warning) =>
     `товар знято з продажу командою 🚫 у замовленні, наявність не повертається до ${heldUntilText(warning.until)}`,
-  "min-margin-fixed": (warning) =>
-    `фіксована ціна ${amount(warning.fixedPrice)} грн дає маржу ${percent(warning.marginPercent)}% при закупці ${amount(warning.cost)} грн, менше за мінімум ${percent(warning.minMarginPercent)}%; фіксовану ціну не змінюю${warning.floorPrice ? `, мінімальна ціна ${amount(warning.floorPrice)} грн` : ""}`,
   "stock-rows-differ": () => "версії товару (мови, чернетка й опублікований) мають різну наявність, наявність не змінено",
 };
 

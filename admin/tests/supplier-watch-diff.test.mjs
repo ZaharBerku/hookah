@@ -5,7 +5,7 @@ import { describe, test } from "node:test";
 const require = createRequire(import.meta.url);
 const { RESTOCK_QUANTITY, diffProduct, rankLinks } = require("../src/supplier-watch/diff.js");
 const { classifyLink, freshnessWindowMs, otherSupplierStaleReason } = require("../src/supplier-watch/freshness.js");
-const { planChanges } = require("../src/supplier-watch/apply.js");
+const { planChanges, valveExemptProducts } = require("../src/supplier-watch/apply.js");
 const { ADAPTER_NAMES, adapterHasOptions, getAdapter } = require("../src/supplier-watch/adapters/index.js");
 
 const supplierItem = (fields = {}) => ({
@@ -37,6 +37,86 @@ const COLOURS = [
   { name: "Червоний", id: "8081" },
   { name: "Чорний", id: "8032" },
 ];
+
+describe("fixed prices with a minimum margin", () => {
+  const costChangedAt = "2026-12-12T03:00:00.000Z";
+  const fixed = ({ fixedPrice = 450, price = 440, cost = 384, discount = 0, stale = false } = {}) => {
+    const priceRule = { kind: "fixed", fixedPrice };
+    const item = supplierItem({ price: 600, costPrice: cost, costChangedAt, lastChangeAt: "2026-12-13T03:00:00.000Z" });
+    const links = [link(item)];
+    if (stale) {
+      links.push(link(supplierItem({ id: 2, documentId: "item-2" }), null, {
+        supplier: { id: 2, priority: 0 }, fresh: false, own: false, staleReason: "full-run-too-old",
+      }));
+    }
+    return diffProduct({ documentId: "product-1", rows: [row({ price, purchasePrice: cost, discount })], priceRule }, links, { minMargin: 20 });
+  };
+
+  test("raises a fixed target to the floor even with a stale better-ranked supplier", () => {
+    const { changes: [raised, ...rest], warnings } = fixed({ discount: 20, stale: true });
+    assert.deepEqual(brief(raised), change({ field: "price", from: 440, to: 600, reason: "min-margin" }));
+    assert.deepEqual(
+      [raised.targetPrice, raised.supplierPrice, raised.priceRule.fixedPrice, raised.cost, raised.minMarginPercent, raised.marginPercent, raised.sourceChangedAt],
+      [450, 600, 450, 384, 20, 20, null]
+    );
+    assert.deepEqual(rest, []);
+    assert.deepEqual(warnings, []);
+    assert.equal(fixed().changes[0].sourceChangedAt, costChangedAt);
+    assert.deepEqual(fixed({ price: 480 }), { changes: [], warnings: [] });
+  });
+
+  test("uses the fixed target at or above the floor or when no cost is known", () => {
+    for (const options of [{ fixedPrice: 480 }, { fixedPrice: 500 }, { fixedPrice: 565, cost: 450 }, { fixedPrice: 450, cost: null }]) {
+      const { changes, warnings } = fixed(options);
+      assert.deepEqual(changes.map(brief), [change({ field: "price", from: 440, to: options.fixedPrice, reason: "price-rule" })]);
+      assert.deepEqual(warnings, []);
+    }
+  });
+
+  test("keeps the current price when no valid price can meet the floor", () => {
+    for (const fields of [{ discount: 100 }, { cost: 90_000_000 }]) {
+      const { changes, warnings } = fixed(fields);
+      assert.deepEqual(changes, []);
+      assert.deepEqual(warnings.map(({ code }) => code), ["min-margin-unreachable"]);
+    }
+  });
+
+  test("uses the stored purchase price while a better-ranked stale supplier holds back the observed cost", () => {
+    const primary = link(supplierItem(), null, {
+      supplier: { id: 1, priority: 0 }, fresh: false, own: false, staleReason: "full-run-too-old",
+    });
+    const supplier = { id: 2, documentId: "secondary", name: "Secondary", priority: 1, hasDealerCosts: true };
+    const secondary = link(supplierItem({ id: 2, documentId: "item-2", externalId: "2", price: 540 }), null, { supplier });
+    const confirmedCosts = new Map([["item-2", { externalId: "2", price: 378, changedAt: costChangedAt }]]);
+    const product = { documentId: "product-1", rows: [row({ price: 570, purchasePrice: 450 })], priceRule: { kind: "fixed", fixedPrice: 540 } };
+    assert.deepEqual(diffProduct(product, [primary, secondary], { minMargin: 20, confirmedCosts }), { changes: [], warnings: [] });
+
+    product.rows = [row({ price: 540, purchasePrice: 450 })];
+    const { changes: [raised, ...rest], warnings } = diffProduct(product, [primary, secondary], { minMargin: 20, confirmedCosts });
+    assert.deepEqual([raised.field, raised.to, raised.cost, raised.sourceChangedAt], ["price", 570, 450, null]);
+    assert.deepEqual(raised.sources, []);
+    assert.equal(valveExemptProducts([raised], {
+      supplier: { ...supplier, lastFullRunStatus: "ok", lastFullRunAt: costChangedAt },
+      minMarginChangedAt: "2026-12-13T03:00:00.000Z",
+    }).size, 0);
+    assert.deepEqual(rest, []);
+    assert.deepEqual(warnings, []);
+  });
+
+  test("uses and stores a confirmed dealer cost when a fixed rule's supplier has no retail price", () => {
+    const product = { documentId: "product-1", rows: [row({ price: 540, purchasePrice: 378 })], priceRule: { kind: "fixed", fixedPrice: 540 } };
+    const supplier = { id: 1, priority: 0, hasDealerCosts: true };
+    const item = supplierItem({ externalId: "1", price: null });
+    const confirmedCosts = new Map([[item.documentId, { externalId: "1", price: 450, changedAt: costChangedAt }]]);
+    const { changes, warnings } = diffProduct(product, [link(item, null, { supplier })], { minMargin: 20, confirmedCosts });
+    assert.deepEqual(changes.map(({ field, from, to, reason }) => [field, from, to, reason]), [
+      ["price", 540, 570, "min-margin"],
+      ["purchasePrice", 378, 450, "supplier-cost"],
+    ]);
+    assert.deepEqual([changes[0].supplierPrice, changes[0].cost, changes[0].sourceChangedAt], [null, 450, costChangedAt]);
+    assert.deepEqual(warnings, []);
+  });
+});
 
 describe("diffProduct with one link", () => {
   const cases = [

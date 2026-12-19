@@ -8,6 +8,7 @@ import { SKIP_REASON, startStrapi } from "./support/strapi.mjs";
 
 const require = createRequire(import.meta.url);
 const { HttpError } = require("../src/supplier-watch/http.js");
+const { readDealerListing } = require("../src/supplier-watch/adapters/kalyanchik-opt.js");
 const { STALE_RUN_MS, acquireDealerSampleLock, crawlSupplier, resetInterruptedRuns, withSupplierLock } = require("../src/supplier-watch/crawl.js");
 const { verifyCosts } = require("../src/supplier-watch/kalyanchik-costs.js");
 const { formatRunReport } = require("../src/supplier-watch/report.js");
@@ -147,6 +148,32 @@ describe("verifyCosts with dealer RRP", () => {
 
   test("rejects a cost when a duplicate card has an unreadable RRP", () => {
     const result = verify([{ ...card(null, null), rrpInvalid: true }, card(30, 39)]);
+    assert.equal(result.verified.size, 0);
+  });
+
+  test("rejects duplicate dealer costs when one card has RRP inside the dealer span", () => {
+    const dealerCard = (price) => `
+      <div class="productions-slider__card">
+        <a href="${url}">Item</a>
+        <span class="prod-price__opt">${price}</span>
+        <a class="btn-buy">Купить</a>
+      </div>`;
+    const html = `
+      <a href="/logout/">Logout</a>
+      <main class="catalog-block__right"><div id="catalog-list">
+        ${dealerCard('<span class="opt-price--close"><del>130 грн</del><span>РРЦ: 189 грн</span></span>')}
+        ${dealerCard('РРЦ: 199 грн <span class="opt-price--close">Ваша цена: 189 грн</span>')}
+      </div></main>`;
+    const listing = readDealerListing(html, listingUrl, listingUrl);
+    const result = verifyCosts({
+      idsByUrl: new Map(),
+      redirected: new Set(),
+      retail: new Map([[externalId, [{ price: 220, name: "Item" }]]]),
+    }, listing.costs, new Set(), () => listingUrl);
+
+    assert.deepEqual(listing.costs.map(({ price }) => price), [null, 189]);
+    assert.equal(listing.costs[0].rrpInvalid, true);
+    assert.equal(listing.incomplete, true);
     assert.equal(result.verified.size, 0);
   });
 });
@@ -973,6 +1000,7 @@ describe("supplier crawl on Strapi", { skip: SKIP_REASON }, () => {
     assert.equal(nested.crawl.watches[0].counts.costPricesRead, 2);
     assert.deepEqual(nested.crawl.warnings.map(({ code, count }) => [code, count]), [["kalyanchik-retail-price-rejected", 1]]);
     assert.equal(Number((await itemOf(supplier, "10253")).costPrice), 130);
+    assert.deepEqual(nested.apply.changes, []);
     const rows = await productRows().select("purchase_price", "price");
     assert.ok(rows.length > 0 && rows.every(({ purchase_price, price }) => Number(purchase_price) === 130 && Number(price) === 220));
   });

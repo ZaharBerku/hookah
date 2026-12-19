@@ -25,13 +25,12 @@ const CARD_CLASS = "productions-slider__card";
 const CARD_PRICE_CLASS = "prod-price__opt";
 const DEALER_PRICE_CLASS = "opt-price--close";
 const CARD_OPTIONS_CLASS = "options-category";
-const DEALER_PRICE_LABEL = /^Ваша\s+ц[еі]на(?=\s|:|$)/i;
 const CARD_RRP_LABEL = /(?<!\p{L})Р[\s\u200b]*Р[\s\u200b]*Ц(?!\p{L})/iu;
-const DEALER_RETAIL_LABEL = /роздріб|розничн/i;
 const DEALER_EMAIL_FIELD = /^(email|login|username)$/i;
 const GUEST_BUY_CLASS = "modal-login";
 const STRUCK_CLASS = /(?:^|[\s_-])(?:old|strike|strikethrough|through|line-through|crossed)(?=$|[\s_-])/i;
 const PRICE_NUMBER = /[+−-]?(?:\d{1,2}(?:[ \u00a0\u2009\u202f]\d{3}(?!\d))+|\d+)(?:[.,]\d+)?/g;
+const DEALER_PRICE = new RegExp(`^Ваша\\s+ц[еі]на(?:\\s*:\\s*|\\s+)${PRICE_NUMBER.source}\\s*грн\\.?$`, "iu");
 const CARD_RRP_PRICE = new RegExp(`^${CARD_RRP_LABEL.source}[\\s\\u200b]*:\\s*(${PRICE_NUMBER.source})(?:\\s*грн\\.?)?$`, "iu");
 const MAX_PRICE = 200000;
 const MAX_DEALER_PAGES = 500;
@@ -292,10 +291,10 @@ const priceBlocks = (nodes) => nodes.flatMap((node) => {
   return priceBlocks(node.children ?? []);
 });
 
-const priceTextOf = (node) => {
-  if (isStruck(node)) return "";
+const priceTextOf = (node, options = {}) => {
+  if ((!options.includeStruck && isStruck(node)) || (options.excludeOptions && nodeHasClass(node, CARD_OPTIONS_CLASS))) return "";
   if (node.type === "text") return node.data;
-  return (node.children ?? []).map(priceTextOf).join("\n");
+  return (node.children ?? []).map((child) => priceTextOf(child, options)).join("\n");
 };
 
 const singlePrice = (priceText) => {
@@ -308,27 +307,36 @@ const singlePrice = (priceText) => {
   return value > 0 && value <= MAX_PRICE ? value : null;
 };
 
+const dealerPriceSpans = (node) => {
+  if (nodeHasClass(node, CARD_OPTIONS_CLASS)) return [];
+  const children = (node.children ?? []).flatMap(dealerPriceSpans);
+  return node.name === "span" && nodeHasClass(node, DEALER_PRICE_CLASS) ? [node, ...children] : children;
+};
+
 const dealerCardPrice = (root) => {
-  if (isStruck(root)) return { price: null, rrp: null };
-  for (const node of DomUtils.findAll((node) => isStruck(node) || nodeHasClass(node, CARD_OPTIONS_CLASS), root.children ?? [])) {
+  const rawTextOptions = { includeStruck: true, excludeOptions: true };
+  const rawSpans = dealerPriceSpans(root);
+  const hasRrpLabel = CARD_RRP_LABEL.test(priceTextOf(root, rawTextOptions));
+  const hasNestedRrp = rawSpans.some((span) => CARD_RRP_LABEL.test(priceTextOf(span, rawTextOptions)));
+  if (isStruck(root)) return { price: null, rrp: null, ...(hasRrpLabel || rawSpans.length ? { rrpInvalid: true } : {}) };
+
+  for (const node of DomUtils.findAll(isStruck, root.children ?? [])) {
     DomUtils.removeElement(node);
   }
 
-  const spans = DomUtils.findAll((node) => node.name === "span" && nodeHasClass(node, DEALER_PRICE_CLASS), [root]);
-  const dealerText = spans.length === 1 ? priceTextOf(spans[0]).trim() : "";
-  const price = DEALER_PRICE_LABEL.test(dealerText) && !CARD_RRP_LABEL.test(dealerText) &&
-    !DEALER_RETAIL_LABEL.test(DomUtils.textContent(spans[0]))
-    ? singlePrice(dealerText)
+  const spans = dealerPriceSpans(root);
+  const price = spans.length === 1 && DEALER_PRICE.test(DomUtils.textContent(spans[0]).trim())
+    ? singlePrice(priceTextOf(spans[0]))
     : null;
 
-  for (const node of [...spans, ...DomUtils.findAll((node) => nodeHasClass(node, "btn-buy"), [root])]) {
+  for (const node of [...spans, ...DomUtils.findAll((node) => nodeHasClass(node, "btn-buy") || nodeHasClass(node, CARD_OPTIONS_CLASS), root.children ?? [])]) {
     DomUtils.removeElement(node);
   }
   const blocks = priceBlocks([root]);
   const rrpLabels = priceTextOf(root).match(new RegExp(CARD_RRP_LABEL, "giu"));
   const amount = blocks.length === 1 ? CARD_RRP_PRICE.exec(priceTextOf(blocks[0]).trim())?.[1] : null;
   const rrp = rrpLabels?.length === 1 && amount ? singlePrice(amount) : null;
-  if (rrp === null && rrpLabels) {
+  if (hasNestedRrp || (price === null && rawSpans.length > 0) || (rrp === null && (hasRrpLabel || rrpLabels))) {
     return { price: null, rrp, rrpInvalid: true };
   }
   return { price, rrp };

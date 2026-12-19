@@ -59,6 +59,10 @@ const PRICE_CLASS = /(?:^|[-_])(?:price|cost)(?:$|[-_])|^opt(?:(?:__|--)[a-z0-9]
 const ALLOWED_IDS = new Set(["content", "main", "product-list", "products", "catalog"]);
 const SECTION_TAGS = new Set(["article", "aside", "details", "section", "summary"]);
 const LABEL_TAGS = new Set(["b", "em", "i", "label", "p", "small", "span", "strong", "h1", "h2", "h3", "h4", "h5", "h6"]);
+const BLOCK_TAGS = new Set((
+  "address article aside blockquote caption dd details dialog div dl dt fieldset figcaption figure footer form " +
+  "h1 h2 h3 h4 h5 h6 header hgroup hr li main menu nav ol p pre section summary table tbody td tfoot th thead tr ul"
+).split(" "));
 const PRIVATE_ROLE = /^(?:banner|complementary|contentinfo|navigation)$/i;
 const LAYOUT_TAGS = new Set(["header", "footer", "aside", "nav", "menu"]);
 const CONTAINER_TAGS = new Set(["div", "article", "section", "ul", "ol", "table", "tbody"]);
@@ -145,7 +149,7 @@ const ownedPrivateText = (node, inKnownCard, keepPrivateValues, depth = MAX_SAMP
       // Let nested labels with their own values be masked independently.
       if (!keepPrivateValues && LOCAL_PRIVATE_TEXT_TAGS.has(child.name) && nested.hasDigits && nested.tokens.length) continue;
       tokens.push(...nested.tokens);
-      sources.push(...nested.sources);
+      if (nested.tokens.length) sources.push(child);
       hasDigits ||= nested.hasDigits;
     }
   }
@@ -219,24 +223,33 @@ const privateTableValues = (rows, labels, values) => {
   const columns = [];
   let group;
   let occupiedUntil = [];
+  let privateRowUntil = 0;
+  let rowTokens;
   rows.forEach((row, rowIndex) => {
     if (group !== row.parent) {
       group = row.parent;
       occupiedUntil = [];
+      privateRowUntil = rowIndex;
     }
     const cells = row.children.filter((node) => node.name === "th" || node.name === "td");
     const headerRow = group.name === "thead" || cells.every((node) => node.name === "th");
     const isColumnHeader = (cell) => /^(?:col|colgroup)$/i.test(cell.attribs.scope ?? "") ||
       (headerRow && !/^(?:row|rowgroup)$/i.test(cell.attribs.scope ?? ""));
-    const rowTokens = cells.find((cell) => labels.has(cell) && !isColumnHeader(cell));
+    for (const cell of cells) {
+      if (!labels.has(cell) || isColumnHeader(cell)) continue;
+      const end = rowIndex + rowSpan(cell, rows.length);
+      if (end <= privateRowUntil) continue;
+      privateRowUntil = end;
+      rowTokens = labels.get(cell);
+    }
     let column = 0;
     for (const cell of cells) {
       while (occupiedUntil[column] > rowIndex) column += 1;
       const width = Math.max(1, Math.min(1000, Number.parseInt(cell.attribs.colspan, 10) || 1));
-      const height = cell.attribs.rowspan === "0" ? rows.length : Number.parseInt(cell.attribs.rowspan, 10) || 1;
+      const height = rowSpan(cell, rows.length);
       const tokens = isColumnHeader(cell) ? labels.get(cell) : null;
       if (cell.name === "td") {
-        const paired = labels.get(rowTokens) ??
+        const paired = (rowIndex < privateRowUntil ? rowTokens : null) ??
           columns.slice(column, column + width).find((header) => header && header.rowIndex < rowIndex)?.tokens;
         if (paired) values.set(cell, paired);
       }
@@ -247,6 +260,9 @@ const privateTableValues = (rows, labels, values) => {
     }
   });
 };
+
+const rowSpan = (cell, rowCount) => cell.attribs.rowspan === "0"
+  ? rowCount : Math.max(1, Number.parseInt(cell.attribs.rowspan, 10) || 1);
 
 const tableRows = (table) => table.children.flatMap((node) => TABLE_GROUP_TAGS.has(node.name) ? node.children : [node])
   .filter((node) => node.name === "tr");
@@ -264,14 +280,31 @@ const privateLabelValues = (node, inKnownCard, values) => {
     if (labels.size) privateTableValues(rows, labels, values);
   } else if (node.name === "dl") {
     let tokens;
+    let hasValues = false;
     const entries = node.children.flatMap((child) => child.name === "div" ? child.children : [child]);
     for (const entry of entries) {
       if (entry.name === "dt") {
+        if (hasValues) tokens = null;
+        hasValues = false;
         const label = privateTokens(entry, null, inKnownCard);
-        tokens = label.strong ? label.tokens : null;
-      } else if (entry.name === "dd" && tokens) {
-        values.set(entry, tokens);
+        if (label.strong) tokens = label.tokens;
+      } else if (entry.name === "dd") {
+        hasValues = true;
+        if (tokens) values.set(entry, tokens);
       }
+    }
+  }
+};
+
+const omitPrivateLabelSiblings = (node, sources, tokens, index) => {
+  const labels = new Set(sources);
+  let omitSiblings = false;
+  for (const child of node.children) {
+    const isTag = DomUtils.isTag(child);
+    if (labels.has(child)) omitSiblings = true;
+    else if (isTag && (BLOCK_TAGS.has(child.name) || isPriceBlock(child))) omitSiblings = false;
+    if (omitSiblings && (isTag || child.type === "text" && child.data.trim())) {
+      index.set(child, { omitted: tokens });
     }
   }
 };
@@ -288,7 +321,7 @@ const indexMarkup = (nodes, html, pageUrl, secrets) => {
   const index = new Map();
   const pairedValues = new Map();
   const indexNode = (node, depth, inKnownCard = false) => {
-    if (depth < 0 || !DomUtils.isTag(node) || !HTML_TAGS.has(node.name)) return null;
+    if (depth < 0 || index.get(node)?.omitted || !DomUtils.isTag(node) || !HTML_TAGS.has(node.name)) return null;
     const knownCard = cardOffsets.has(node.startIndex);
     const confirmed = inKnownCard || knownCard;
     let product = linksByOffset.get(node.startIndex) ?? null;
@@ -313,6 +346,7 @@ const indexMarkup = (nodes, html, pageUrl, secrets) => {
       return { privateSection: SECTION_TAGS.has(node.name) || CONTAINER_TAGS.has(node.name) && !isPriceBlock(node) };
     }
     privateLabelValues(node, confirmed, pairedValues);
+    if (textOnly) omitPrivateLabelSiblings(node, sources, tokens, index);
     let links = Number(Boolean(product));
     let catalog = knownCard || isCatalogRoot(node);
     let scope = catalog || Boolean(product) || isPriceBlock(node);
@@ -329,7 +363,6 @@ const indexMarkup = (nodes, html, pageUrl, secrets) => {
     if (!strong && tokens.length && !scope && node.name !== "body") return null;
     index.set(node, info);
     if (textOnly) {
-      for (const source of sources) index.set(source, { omitted: tokens });
       if (!catalog && links < 2 && !(links === 1 && findCards(node, index, 1, secrets).length)) {
         if (LOCAL_PRIVATE_TEXT_TAGS.has(node.name)) return omit(tokens);
         index.delete(node);

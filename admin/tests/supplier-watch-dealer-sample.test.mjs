@@ -674,6 +674,29 @@ test("masks cart totals and paired cart values while retaining add-to-cart contr
   assert.doesNotMatch(JSON.stringify(sample), /1250|2460|3570|4680/);
 });
 
+test("masks inline siblings of private card labels up to the next block or price", async () => {
+  for (const privateValue of [
+    "Борг: <b>12 500 грн</b>",
+    "Ваш кошик: <strong>1250 грн</strong>",
+    "<span>Борг:</span> <b>12 500 грн</b>",
+  ]) {
+    const listing = realisticListing({ price: "1 150 грн" }).replace(
+      /<div class="productions-slider__card\s*"[^>]*>/,
+      '<div class="productions-slider__card">' + privateValue +
+        '<span class="prod-price__rrp">1 500 грн</span>' +
+        "Борг: <b>1250 грн</b><div><span>1600 грн</span></div>",
+    );
+    const { structuredContent: sample } = await setup({ listing }).call({ maxCards: 1 });
+    const { html, priceBlocks } = sample.cards[0];
+    const price = '<span class="prod-price__opt">1 150 грн</span>';
+    assert.ok(html.includes(price));
+    assert.ok(priceBlocks.includes(price));
+    assert.ok(html.includes('<span class="prod-price__rrp">1 500 грн</span>'));
+    assert.ok(html.includes("<div><span>1600 грн</span></div>"));
+    assert.doesNotMatch(JSON.stringify(sample), /12 500|1250/);
+  }
+});
+
 test("keeps all cards with a cart-related category heading and private text beside the catalog", async () => {
   const { structuredContent: baseline } = await setup({ listing: realisticListing() }).call();
   assert.equal(baseline.cards.length, 3);
@@ -715,6 +738,23 @@ test("masks every value paired with private table and definition labels", async 
   const { html } = sample.cards[0];
   for (const amount of [7010, 7020, 7080, 7090, 7130]) assert.ok(html.includes(`${amount} грн`));
   assert.doesNotMatch(JSON.stringify(sample), /7030|7040|7050|7060|7070|7100|7110|7120/);
+});
+
+test("masks row spans and shared definition values for private labels", async () => {
+  const extra = `<table><tbody>
+    <tr><th rowspan="2" scope="row">Борг</th><td>7140 грн</td></tr>
+    <tr><td>7150 грн</td></tr>
+    <tr><th>Retail</th><td>7160 грн</td></tr>
+    <tr><th rowspan="0" scope="rowgroup">Ваш кошик:</th><td>7170 грн</td></tr>
+    <tr><td>7180 грн</td></tr>
+    </tbody><tbody><tr><th>Retail</th><td>7190 грн</td></tr></tbody></table>
+    <dl><dt>Борг:</dt><dt>Subtotal</dt><dd>7200 грн</dd><dd>7210 грн</dd>
+    <dt>Subtotal</dt><dt>Ваш кошик:</dt><dd>7220 грн</dd>
+    <dt>Retail</dt><dd>7230 грн</dd></dl>`;
+  const { structuredContent: sample } = await setup({ listing: realisticListing({ extra }) }).call({ maxCards: 1 });
+  const { html } = sample.cards[0];
+  for (const amount of [7160, 7190, 7230]) assert.ok(html.includes(`${amount} грн`));
+  assert.doesNotMatch(JSON.stringify(sample), /7140|7150|7170|7180|7200|7210|7220/);
 });
 
 test("keeps a discount and its explicit currency while omitting private card text", async () => {

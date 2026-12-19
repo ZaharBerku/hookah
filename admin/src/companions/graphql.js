@@ -18,7 +18,7 @@ function marginShare(product) {
   return sale > 0 && Number.isFinite(cost) ? (sale - cost) / sale : null;
 }
 
-const SPARE_CANDIDATES = 2;
+const CANDIDATE_BATCH = 8;
 const sku = (product) => product.odId ?? product.documentId;
 
 function kindFilters(kind) {
@@ -29,7 +29,7 @@ function kindFilters(kind) {
 }
 
 // Most profitable in-stock products of a kind, one per SKU, best first.
-async function bestOfKind(strapi, kind, count, excludedSku) {
+async function bestOfKind(strapi, kind, excludedSku) {
   const filters = kindFilters(kind);
   if (!filters) return [];
   const rows = await strapi.documents(PRODUCT).findMany({
@@ -47,7 +47,6 @@ async function bestOfKind(strapi, kind, count, excludedSku) {
   const seen = new Set(excludedSku == null ? [] : [excludedSku]);
   const best = [];
   for (const row of ranked) {
-    if (best.length === count) break;
     if (seen.has(sku(row))) continue;
     seen.add(sku(row));
     best.push(row.documentId);
@@ -56,27 +55,25 @@ async function bestOfKind(strapi, kind, count, excludedSku) {
 }
 
 // Each pick names a kind; its slot offers the best products of that kind, then the pick itself.
-async function slotOptions(strapi, picks, source) {
+async function slotsOf(strapi, picks, source) {
   const samples = await strapi.documents(PRODUCT).findMany({
     locale: "uk",
-    status: "published",
+    status: "draft",
     filters: { documentId: { $in: picks } },
     limit: picks.length,
     fields: ["name"],
     populate: { category: { fields: ["name"] }, type: { fields: ["slugType"] } },
   });
   const kinds = picks.map((id) => productKind(samples.find((row) => row.documentId === id)));
-  const wanted = new Map();
-  for (const kind of kinds) if (kind) wanted.set(kind, (wanted.get(kind) ?? 0) + 1);
   const best = new Map(
     await Promise.all(
-      [...wanted].map(async ([kind, count]) => [
-        kind,
-        await bestOfKind(strapi, kind, count + SPARE_CANDIDATES, source.odId),
-      ])
+      [...new Set(kinds.filter(Boolean))].map(async (kind) => [kind, await bestOfKind(strapi, kind, source.odId)])
     )
   );
-  return picks.map((id, index) => [...new Set([...(best.get(kinds[index]) ?? []), id])]);
+  return picks.map((pick, index) => ({
+    pick,
+    candidates: (best.get(kinds[index]) ?? []).filter((id) => id !== source.documentId),
+  }));
 }
 
 async function sourceKind(strapi, compositeId, locale) {
@@ -114,36 +111,50 @@ async function companionProducts(strapi, { compositeId, locale, includeSoldOut =
   const { source, kind } = found;
   const picks = (await companionIds(strapi, kind)).filter((id) => id !== source.documentId);
   if (!picks.length) return [];
-  const slots = await slotOptions(strapi, picks, source);
-  const ids = [...new Set(slots.flat())].filter((id) => id !== source.documentId);
+  const slots = await slotsOf(strapi, picks, source);
 
-  const targets = await strapi.documents(PRODUCT).findMany({
-    locale,
-    status: "published",
-    filters: { documentId: { $in: ids } },
-    limit: ids.length,
-    fields: ["name", "odId", "compositeId", "numberOf", "price", "discount"],
-    populate: {
-      ...routePopulate,
-      previewImage: { fields: ["url", "alternativeText", "formats"] },
-    },
-  });
-  const canonical = locale === "uk" ? targets : await readCanonicalRoutes(strapi, ids);
-  const usable = (id) => {
-    const target = targets.find((product) => product.documentId === id);
-    const route = canonical.find((row) => row.documentId === id);
-    if (!target || target.price == null || canonicalRouteProblem(target, route, routable)) return null;
-    return { target, route };
+  const loaded = new Map();
+  const load = async (wanted) => {
+    const ids = wanted.filter((id) => !loaded.has(id));
+    if (!ids.length) return;
+    const targets = await strapi.documents(PRODUCT).findMany({
+      locale,
+      status: "published",
+      filters: { documentId: { $in: ids } },
+      limit: ids.length,
+      fields: ["name", "odId", "compositeId", "numberOf", "price", "discount"],
+      populate: {
+        ...routePopulate,
+        previewImage: { fields: ["url", "alternativeText", "formats"] },
+      },
+    });
+    const canonical = locale === "uk" ? targets : await readCanonicalRoutes(strapi, ids);
+    for (const id of ids) {
+      const target = targets.find((product) => product.documentId === id);
+      const route = canonical.find((row) => row.documentId === id);
+      const valid = target && target.price != null && !canonicalRouteProblem(target, route, routable);
+      loaded.set(id, valid ? { target, route } : null);
+    }
   };
 
   const seen = new Set(source.odId == null ? [] : [source.odId]);
+  const offer = async (ids) => {
+    for (let start = 0; start < ids.length; start += CANDIDATE_BATCH) {
+      const batch = ids.slice(start, start + CANDIDATE_BATCH);
+      await load(batch);
+      const found = batch
+        .map((id) => loaded.get(id))
+        .find((option) => option && option.target.numberOf > 0 && !seen.has(sku(option.target)));
+      if (found) return found;
+    }
+    return null;
+  };
+
   const result = [];
-  for (const options of slots.slice(0, MAX_COMPANIONS)) {
-    const offered = options
-      .map(usable)
-      .find((option) => option && option.target.numberOf > 0 && !seen.has(sku(option.target)));
+  for (const { pick, candidates } of slots.slice(0, MAX_COMPANIONS)) {
+    const offered = await offer([...candidates, pick]);
     // A sold-out pick takes no place among the ones shown.
-    const chosen = offered ?? (includeSoldOut ? usable(options.at(-1)) : null);
+    const chosen = offered ?? (includeSoldOut ? loaded.get(pick) : null);
     if (!chosen || (!offered && chosen.target.numberOf > 0)) continue;
     const { target, route } = chosen;
     const inStock = Boolean(offered);

@@ -448,6 +448,7 @@ describe("companion products on PostgreSQL", { skip: SKIP_REASON }, () => {
     await expectRefresh(1, () => companions.unpublish({}));
     await expectRefresh(0, () => companions.unpublish({}));
   });
+
   test("each pick is replaced by the most profitable product of its kind in stock", async () => {
     const source = await createProduct("Кальян Margin", "hookah");
     const thin = await createProduct("Coal Thin", "coal", 2, { price: 90, purchasePrice: 71 });
@@ -458,7 +459,9 @@ describe("companion products on PostgreSQL", { skip: SKIP_REASON }, () => {
     const second = await createProduct("Coal Second", "coal", 2, { price: 100, purchasePrice: 50 });
     const gone = await createProduct("Coal Gone", "coal", 0, { price: 100, purchasePrice: 10 });
     const fat = await createProduct("Calaud Fat", "accessory", 2, { price: 135, purchasePrice: 47 });
-    const priced = [thin, best, second, gone, fat];
+    const third = await createProduct("Coal Third", "coal", 2, { price: 100, purchasePrice: 55 });
+    const fourth = await createProduct("Coal Fourth", "coal", 2, { price: 100, purchasePrice: 60 });
+    const priced = [thin, best, second, third, fourth, gone, fat];
     try {
       await publishRules([["hookah-full", [thin, plain, tongs, swipe]]]);
       assert.deepEqual(await names(source), ["Coal Best", "Coal Second", "Calaud Fat", "Swipe Plain"]);
@@ -467,13 +470,20 @@ describe("companion products on PostgreSQL", { skip: SKIP_REASON }, () => {
       }
 
       await translate(source, "hookah");
-      for (const product of [thin, best]) await translate(product, "coal");
+      await translate(thin, "coal");
       await translate(fat);
       await translate(swipe, "tobacco");
       assert.deepEqual(
         await names(source, "ru"),
-        ["Coal Best RU", "Coal Thin RU", "Calaud Fat RU", "Swipe Plain RU"],
-        "a product without the page's locale gives its place to the next best"
+        ["Coal Thin RU", "Calaud Fat RU", "Swipe Plain RU"],
+        "products without the page's locale give their place to the next best, however many there are"
+      );
+
+      await products().unpublish({ documentId: plain.documentId, locale: "*" });
+      assert.deepEqual(
+        await names(source),
+        ["Coal Best", "Coal Second", "Calaud Fat", "Swipe Plain"],
+        "an unpublished pick still names its kind"
       );
 
       await publishRules([["coal", [plain, tongs]]]);

@@ -17,7 +17,7 @@ const { loadSupplierWorkList } = require("../src/supplier-watch/work-list.js");
 const { linkProductToSupplierItem } = require("../src/supplier-watch/link.js");
 const { setOwnStock } = require("../src/supplier-watch/own-stock.js");
 const { listPriceRules, priceRuleStatus, setPriceRule } = require("../src/supplier-watch/price-rule-store.js");
-const { formatRunReport } = require("../src/supplier-watch/report.js");
+const { formatMcpRunReport } = require("../src/supplier-watch/mcp-report.js");
 const {
   BRAND_UID,
   SUPPLIER_ITEM_UID,
@@ -308,7 +308,7 @@ describe("the run report with price rules", () => {
   });
 
   test("a report run lists rule prices it would set, with the rule", () => {
-    const text = formatRunReport(
+    const text = formatMcpRunReport(
       result({
         changes: [
           ruleChange({}),
@@ -323,13 +323,13 @@ describe("the run report with price rules", () => {
 
   test("a rule that leaves no positive price is warned about", () => {
     const warning = { productDocumentId: "p1", productName: "Powder", code: "price-rule-invalid", supplierPrice: 402, priceRule: markup({ markupAmount: -500 }) };
-    const text = formatRunReport(result({ warnings: [warning] })).join("\n");
+    const text = formatMcpRunReport(result({ warnings: [warning] })).join("\n");
     assert.match(text, /• Powder: правило ціни \(постачальник 402 грн, -500 грн\) дає ціну не більшу за нуль або завелику, тож ціну не змінено; виправте правило/);
   });
 
   test("a blocked run says how many rule-only changes it left out", () => {
     const blocked = { code: "max-change-share", changedProducts: 4, linkedProducts: 10, maxChangeShare: 0.3, allowedChanges: 3, minChangeFloor: 0, valveExemptProducts: 6 };
-    const text = formatRunReport({ ...result({ blocked }), mode: "apply", status: "blocked", reason: { code: "max-change-share" } }).join("\n");
+    const text = formatMcpRunReport({ ...result({ blocked }), mode: "apply", status: "blocked", reason: { code: "max-change-share" } }).join("\n");
     assert.match(text, /змінилось би 4 з 10 прив'язаних товарів, ліміт 3 \(30%, але не менше 0\); ще 6 змінюються лише через нові правила ціни чи мінімальну маржу, їх не враховано/);
   });
 });
@@ -423,7 +423,7 @@ describe("price rules on Strapi", { skip: SKIP_REASON }, () => {
     const ruleChange = result.apply.changes.find((change) => change.productDocumentId === ruled.documentId && change.field === "price");
     assert.deepEqual([ruleChange.reason, ruleChange.supplierPrice, ruleChange.priceRule.target], ["price-rule", 2000, "product"]);
     assert.equal(result.apply.ruleProducts, 1);
-    const text = formatRunReport(result).join("\n");
+    const text = formatMcpRunReport(result).join("\n");
     assert.match(text, /\n1 товарів з власним правилом ціни\n/);
     assert.match(text, /Змінено ціни за правилами \(1\):\n• Ruled: 1500 → 2200 грн \(постачальник 2000 грн, \+10%, вгору до 10 грн\)/);
     assert.match(text, /Змінено ціни \(1\):\n• Ruled twin: 1500 → 2000 грн/);
@@ -432,7 +432,7 @@ describe("price rules on Strapi", { skip: SKIP_REASON }, () => {
 
     const quiet = await run(supplier);
     assert.deepEqual(quiet.apply.changes, []);
-    assert.deepEqual(formatRunReport(quiet), [`${supplier.name}: змін немає, переглянуто 1 товарів постачальника.`, "1 товарів з власним правилом ціни"]);
+    assert.deepEqual(formatMcpRunReport(quiet), [`${supplier.name}: змін немає, переглянуто 1 товарів постачальника.`, "1 товарів з власним правилом ціни"]);
 
     const cleared = await setPriceRule(strapi, { target: "product", documentId: ruled.documentId, rule: null });
     assert.deepEqual([cleared.changed, cleared.rule], [true, null]);
@@ -517,7 +517,7 @@ describe("price rules on Strapi", { skip: SKIP_REASON }, () => {
     const moved = await run(supplier);
     assert.equal(moved.status, "blocked", "a supplier price that changed in this run counts, rule or not");
     assert.deepEqual([moved.apply.changedProducts, moved.apply.valveExemptProducts], [1, 0]);
-    assert.match(formatRunReport(moved).join("\n"), /змінилось би 1 з 3 прив'язаних товарів, ліміт 0/);
+    assert.match(formatMcpRunReport(moved).join("\n"), /змінилось би 1 з 3 прив'язаних товарів, ліміт 0/);
 
     await setPriceRule(strapi, { target: "brand", documentId: brand.documentId, rule: { kind: "markup", markupPercent: 20 } });
     const afterBlock = await run(supplier);
@@ -699,7 +699,7 @@ describe("price rules on Strapi", { skip: SKIP_REASON }, () => {
       assert.deepEqual(changesOf(result, product), [["price", 2000, "skipped"]]);
       assert.deepEqual(await prices(product), [1500, 1500]);
     }
-    assert.match(formatRunReport(result).join("\n"), /Записано зміни 1 товарів, решту зупинив запобіжник/);
+    assert.match(formatMcpRunReport(result).join("\n"), /Записано зміни 1 товарів, решту зупинив запобіжник/);
   });
 
   test("counters follow the final changes after a concurrent rule removal makes the retry unnecessary", async (t) => {

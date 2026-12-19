@@ -8,7 +8,7 @@ const { PRODUCT_UID, UPDATE, canUpdateProductDocument } = require("./permissions
 const { KINDS, PriceRuleRefusal, ROUNDINGS, TARGETS } = require("./price-rules");
 const { floorPrice, minMarginOf } = require("./margin");
 const { listPriceRules, priceRuleStatus, setPriceRule } = require("./price-rule-store");
-const { formatRunReport } = require("./report");
+const { formatMcpRunReport } = require("./mcp-report");
 const { runAndReport } = require("./run");
 const { registerMcpTool } = require("../storefront/mcp-tool");
 
@@ -95,7 +95,7 @@ const buildRunTool = (z, deps = {}) => ({
       });
       const shown = canReadCost(context) ? result : withoutCosts(result);
       return {
-        content: [{ type: "text", text: formatRunReport(shown).join("\n") }],
+        content: [{ type: "text", text: formatMcpRunReport(shown).join("\n") }],
         structuredContent: capLists({ ...shown, telegram }),
         ...(result.status === "failed" ? { isError: true } : {}),
       };

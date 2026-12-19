@@ -144,18 +144,15 @@ update their price and stock by hand, so no supplier decides them.
   `list_supplier-own-stock`; the mark goes with the product's last row.
 - No run changes the price or stock of a marked product, whatever its links say. Its links stay (so
   unmarking needs no relinking) but are ignored: the product is not in any work list, does not count
-  toward the safety valve's linked products, and is never named under the changes or warnings of the
-  report. Marking or unmarking locks the product's rows (in the order the order code locks them) until the
+  toward the safety valve's linked products, and is never named under the product changes or MCP
+  warnings. Marking or unmarking locks the product's rows (in the order the order code locks them) until the
   mark is committed, and a run writes a product only under the same locks after checking the mark again,
   so a product marked while a run is planning or writing is left alone.
 - A supplier item linked only to products of our own stock is `linked` like any linked item, so it is
-  never offered as `new`. The warnings leave it out (a page that failed to load is still listed under the
-  crawl errors), and when it is gone the report says it is linked only to our own stock. The mark alone
-  does not do that: an unlinked supplier item of a model we keep as our own stock stays `new` until the
-  catalog agent links it to the marked product.
-- The report adds one line «N товарів на нашому складі — не перевіряються» when the supplier is linked to
-  marked products, also in a quiet report; the run result has `apply.ownStockProducts`, `lastRunSummary`
-  `ownStockProducts`, and `/status` shows the count.
+  never offered as `new`. Crawl errors still list failed pages for these items. An unlinked supplier item
+  of a model we keep as our own stock stays `new` until the catalog agent links it to the marked product.
+- The run result has `apply.ownStockProducts` and `lastRunSummary` has `ownStockProducts`. The MCP report
+  and `/status` show the count.
 - Unmarking writes nothing at once; the next run of a linked supplier decides the product's price and
   stock again, within the safety valve.
 
@@ -196,8 +193,8 @@ A price rule sets our own price on a supplier-linked product while its stock kee
   back by a blocked run, or one taken from another supplier still counts. The run result has
   `apply.valveExemptProducts` and `changedProducts` count visible changes in the final change list, including
   any changes recomputed during a retry.
-- The report adds «N товарів з власним правилом ціни» (also in a quiet report) and lists the price changes
-  made by rules in their own section «Змінено ціни за правилами» with the supplier price and the rule.
+- The MCP report counts products with price rules and lists their price changes under «Змінено ціни за
+  правилами» with the supplier price and the rule.
   `lastRunSummary` has `ruleProducts`, `rulePriceChanges` and `valveExemptProducts`, and `/status` shows the
   count. Each such change in the run result has `reason: "price-rule"`, `supplierPrice` and `priceRule`.
 - To move an own stock product with a hand-set price to a rule, set a `fixed` rule with that price first,
@@ -236,10 +233,9 @@ A price rule sets our own price on a supplier-linked product while its stock kee
 - Set `STORM_DEALER_EMAIL` and `STORM_DEALER_PASSWORD` for Storm or `KALYANCHIK_DEALER_LOGIN` (email) and
   `KALYANCHIK_DEALER_PASSWORD` for Kalyanchik wholesale. Let one full run for the supplier store the dealer
   costs, check a few `costPrice` and `purchasePrice` values, then set `minMarginPercent`.
-- The report lists every raise in «Піднято до мінімальної маржі», counts purchase price updates (also in a
-  quiet report) and lists purchase prices that moved by more than 30%. In the MCP run result purchase price
-  changes come after the other changes, and costs and margins are left out for a token that may not read
-  purchase prices.
+- The Telegram report shows every margin raise and purchase price update in the main change list.
+  In the MCP run result, purchase price changes come after the other changes. Costs and margins require
+  read access to purchase prices.
   `lastRunSummary` has `minMarginPriceChanges` and `purchasePriceChanges`. MCP `supplier_watch_price_rules`
   with `product` shows the floor to a token that may read purchase prices.
 
@@ -272,41 +268,41 @@ A price rule sets our own price on a supplier-linked product while its stock kee
   whose price or stock moved during the run, or whose rows were locked by an order for 5 seconds, is
   re-read and retried once after the others; if it is still busy it waits for the next run.
 - Every change in the result has a status: `planned` (report mode or blocked), `applied`, `skipped` (see
-  its warning) or `not-applied` (the apply step failed before reaching it). The report lists only
-  `applied` changes as changed and the rest under «Не змінено», names the apply error, and says when the
-  storefront refresh failed, so the site still shows the old values until it is refreshed.
+  its warning) or `not-applied` (the apply step failed before reaching it). The Telegram report shows
+  applied changes in the main list and puts unwritten ones under «Не змінено». In report mode, or when
+  the safety valve blocks every write, the header labels the list as unapplied. The report also shows
+  apply and storefront refresh failures. The storefront can show old values until refreshed.
 - A run of one supplier evaluates every product with at least one link to that supplier, with all its
   links to suppliers that are `enabled` and in `apply` mode, plus its own. A link to another supplier that
   is disabled or in `report` mode is left out as if it did not exist: it gives no stock, no price and no
   `other-supplier-stale` warning, so a new supplier can be tried in `report` mode without touching the
-  catalogue; the report lists such a supplier once under «Не враховано» (not in a quiet report). A link to
-  an item ignored by a person (`state: ignored` not by a rule, or `gone` with `stateBeforeGone: ignored`),
-  of any supplier, is left out the same way and listed in the report under «Не враховано» (code `item-ignored` in the run result); a product
-  left without a usable link is not changed at all (never zeroed). An item ignored by a rule still counts.
+  catalogue. The MCP report lists such a supplier once under «Не враховано» when it has details to show.
+  A link to an item ignored by a person (`state: ignored` not by a rule, or `gone` with
+  `stateBeforeGone: ignored`) is left out the same way (code `item-ignored` in the run result).
+  A product left without a usable link is not changed at all (never zeroed). An item ignored by a rule still counts.
   The remaining links either have fresh data or are stale:
   - an item of the supplier being run is fresh when this run listed it and read its page in a watch that
     succeeded (`lastSeenAt` and `lastPageAt` at or after the run's start, no `lastPageError`). Otherwise
-    the report names it (missed once, its watch failed, was disabled, deleted or left out of a partial run,
-    its page failed, or this run did not read its page, `page-not-read-this-run`, for example a product
-    linked while the run was going);
+    the MCP report explains why the item was left out. For example, an item linked during the run can
+    have `page-not-read-this-run` because the crawl did not read its page;
   - an item of another supplier is fresh when its last full run (`lastFullRunAt`) ended `ok` or `partial`
     no more than `2 × intervalDays + 1` days ago, and that run listed the item and read its page by the
     same test. A `blocked` run is not fresh: its safety valve fired, so its data may be wrong;
   - a `gone` item is always fresh and out of stock, as long as its supplier passes the test above.
 - Stock: 10 (when every row is at 0) as soon as one fresh link is in stock (with a colour, that colour is
   listed). 0 only when every link is fresh and out of stock, gone or without its colour. Otherwise the
-  stock stays; when a stale link of another supplier is what stops the zeroing, the report warns
+  stock stays. When a stale link of another supplier stops the zeroing, the MCP report warns
   `other-supplier-stale` and says why that supplier's data is stale. A fresh link with unknown stock or
   without any colours (`options-missing`) also keeps the stock.
 - Price: the RRP of the fresh, in-stock link whose supplier has the lowest `priority` (then the older
   supplier, then the older item). While no fresh link has the product in stock, the RRP of the best-ranked
   fresh link that is not gone and has a positive price, so every colour of a model follows the model price
   even when one colour is sold out, and a colour without options (`options-missing`) follows its item. When
-  the best-ranked in-stock link has no price, the price stays and the report warns `price-missing` instead
+  the best-ranked in-stock link has no price, the price stays and the MCP report warns `price-missing` instead
   of taking another supplier's price. Gone everywhere or no fresh price: the price stays. While a
   better-ranked link is stale the price stays too (warned as `other-supplier-stale` when the stale link
   belongs to another supplier), so a failed page does not flip the price to the second supplier and back.
-- For a product linked to several items the report names the supplier that decided each change, and for
+- For a product linked to several items the MCP report names the supplier that decided each change, and for
   a zeroing every supplier's verdict.
 - A link whose supplier item or supplier was removed from the database leaves the product unzeroed with
   the warning `broken-link`; delete that link in the admin.
@@ -336,10 +332,15 @@ A price rule sets our own price on a supplier-linked product while its stock kee
 - Banned category URLs are shared by all suppliers. A URL on another host is skipped; one on the host of
   a watch that the adapter refuses (for Kalyanchik, a `/uk/` URL; for Storm Hookah, a `/ru` URL) fails the watches it lies under, or every
   watch of the run when that cannot be told, until the URL is fixed in the settings.
-- After each run a plain-text report goes to the Telegram chat in the settings. Without a token or chat the
-  report is skipped and logged; the run still counts. The MCP tool returns the run result with every list
-  cut to 50 entries (`truncated` counts the rest); every change carries `sources` (the supplier, item and
-  verdict that decided it) and `linkCount`. `lastRunSummary` keeps the counts, including
+- After each run a plain-text report goes to the Telegram chat in the settings. It lists every price,
+  purchase price and stock change, new, gone and returned supplier items, and failures. The first line
+  flags failed or partial runs, skipped writes, and errors. Dealer cost failures appear in short lines,
+  with the number of unread dealer listings when available. Telegram splits long
+  reports into messages of at most 4096 characters and caps the item, unwritten-change and error sections
+  at 15 entries each. Without a token or chat the report is skipped and logged, and the run still counts.
+  The MCP tool includes diagnostic warnings and caps every list in the run result at 50 entries
+  (`truncated` counts the rest). Every change carries `sources` (the supplier, item and verdict that
+  decided it) and `linkCount`. `lastRunSummary` keeps the counts, including
   `multiSupplierProducts`, `decidedByOtherSupplier`, `otherSupplierStale` and `ownStockProducts`.
 - A `failed` scheduled run is retried after `SUPPLIER_WATCH_FAILED_RETRY_MS` (a day) when that is sooner
   than `intervalDays`, still only in the supplier's night hour, so by default on the next night;
@@ -537,7 +538,7 @@ crawl confirms retail for that ID. A card with no price can use retail from a pr
 another card. Retail from a card with an unknown stock label still counts as evidence. An ambiguous
 or invalid retail observation prevents dealer cost confirmation. The dealer cost must differ from
 every confirmed retail price, can be at most 1.5 times the lowest one, and must be below the dealer
-card's RRP. The report lists the count and examples of retail-price rejections.
+card's RRP. The MCP report lists the count and examples of retail-price rejections.
 Rejected costs and failed dealer reads keep the previous cost. A guest product page with a valid price and stock status can
 still update both fields when the listing card price is invalid or the dealer login fails.
 
@@ -545,8 +546,9 @@ The incomplete-listing warning names affected listings, including those with unr
 aliases. Guest listing errors suspend miss counting. Readable cards are used when the listing
 passes the shrink check. An item write error is reported and the item counts as present for miss
 detection. If the product's set of supplier links, a link's option, the linked item, or its external
-ID changes after planning, the affected product changes are skipped and the report explains why. With either credential
-missing, the guest crawl runs on its own and batches last-seen updates for unchanged items.
+ID changes after planning, the affected product changes are skipped and listed under «Не змінено».
+With either credential missing, the guest crawl runs on its own and batches last-seen updates for
+unchanged items.
 
 To verify the dealer prices after deploy, run `supplier_watch_run` with `mode: "report"` and one
 `watchDocumentIds` entry. Each watch has a `crawl.watches[].counts.costPricesRead` count of items
@@ -643,7 +645,7 @@ Only group administrators can run commands; anyone else gets a reply and nothing
 
 Several positions fit in one comment (`➖ 1 3 х2`). A command is all or nothing: if any position is unknown, already removed or asks for more than is left, nothing changes and the reply lists the problems. A removal of everything that is left cancels the order instead, as `❌` for `➖` and as `🚫` for `🚫`, and the reply says so. `❌` or `🚫` on an order that is already cancelled only changes its reason; stock does not move, and the reply says so. Item commands need an order that is not cancelled. A successful item command gets 👍 and a reply with the changed positions and the new total; the order posts strike out removed positions, show reduced quantities and the new totals. Every item change is stored as an `order-change` record with the position, quantity, reason, author, comment and stock effect (a removal that empties the order becomes a cancel and writes none), and the original items are kept in `originalItems`. When `🚫` sets a product to 0, its line in the reply ends with "(на сайті було N)" when the product had N > 0 on the site, and the `order-change` record keeps that number in `stockBefore`, so the stock can be put back by hand if the command was a mistake. When no product matches a line, its stock is not changed and the reply names the line so stock can be fixed by hand. Edits of a comment never run an item command, and a redelivered comment is applied once.
 
-A product set to 0 by `🚫` keeps a restock hold for seven days in `restockHeldUntil`: supplier watch does not bring its stock back while the hold lasts and shows the hold in its report. Any stock change made by hand in the admin panel ends the hold.
+A product set to 0 by `🚫` keeps a restock hold for seven days in `restockHeldUntil`. Supplier watch keeps its stock at zero during the hold and shows the hold in the MCP report. Any stock change made by hand in the admin panel ends the hold.
 
 Known limits:
 

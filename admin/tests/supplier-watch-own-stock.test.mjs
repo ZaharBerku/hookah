@@ -12,7 +12,7 @@ const { applyChanges, planChanges } = require("../src/supplier-watch/apply.js");
 const { loadSupplierWorkList } = require("../src/supplier-watch/work-list.js");
 const { linkProductToSupplierItem } = require("../src/supplier-watch/link.js");
 const { ownStockStatus, setOwnStock } = require("../src/supplier-watch/own-stock.js");
-const { formatRunReport } = require("../src/supplier-watch/report.js");
+const { formatMcpRunReport } = require("../src/supplier-watch/mcp-report.js");
 const { lockDocumentRows } = require("../src/api/product/utils/stock.js");
 const {
   SUPPLIER_ITEM_UID,
@@ -96,7 +96,7 @@ describe("own stock products on Strapi", { skip: SKIP_REASON }, () => {
     assert.deepEqual(await stocks(twin), [10, 10, 10, 10]);
     assert.deepEqual(await prices(twin), [2000, 2000, 2000, 2000]);
     assert.deepEqual([result.apply.linkedProducts, result.apply.ownStockProducts], [1, 1]);
-    const text = formatRunReport(result).join("\n");
+    const text = formatMcpRunReport(result).join("\n");
     assert.match(text, /\n1 товарів на нашому складі — не перевіряються\n/);
     assert.doesNotMatch(text, /Own marked/);
     const stored = await strapi.db.query(SUPPLIER_UID).findOne({ where: { documentId: supplier.documentId } });
@@ -110,7 +110,7 @@ describe("own stock products on Strapi", { skip: SKIP_REASON }, () => {
     await fixtures.products().where("document_id", marked.documentId).update({ number_of: 7, stock_base: 7 });
     const quiet = await run(supplier);
     assert.deepEqual(quiet.apply.changes, []);
-    assert.deepEqual(formatRunReport(quiet), [`${supplier.name}: змін немає, переглянуто 2 товарів постачальника.`, "1 товарів на нашому складі — не перевіряються"]);
+    assert.deepEqual(formatMcpRunReport(quiet), [`${supplier.name}: змін немає, переглянуто 2 товарів постачальника.`, "1 товарів на нашому складі — не перевіряються"]);
     assert.deepEqual(await stocks(marked), [7, 7, 7, 7]);
 
     const unmarked = await setOwnStock(strapi, { product: marked.documentId, ownStock: false });
@@ -126,7 +126,7 @@ describe("own stock products on Strapi", { skip: SKIP_REASON }, () => {
       "the next run controls it again"
     );
     assert.deepEqual([back.apply.linkedProducts, back.apply.ownStockProducts], [2, 0]);
-    assert.doesNotMatch(formatRunReport(back).join("\n"), /на нашому складі/);
+    assert.doesNotMatch(formatMcpRunReport(back).join("\n"), /на нашому складі/);
   });
 
   test("the safety valve counts only the products the supplier controls", async () => {
@@ -193,7 +193,7 @@ describe("own stock products on Strapi", { skip: SKIP_REASON }, () => {
     assert.deepEqual(offered.map((entry) => entry.externalId), [other]);
     assert.deepEqual(result.crawl.watches[0].newItems.map((entry) => entry.externalId), [other]);
     assert.deepEqual(result.crawl.watches[0].linkedItems, []);
-    const text = formatRunReport(result).join("\n");
+    const text = formatMcpRunReport(result).join("\n");
     assert.doesNotMatch(text, /Own model|Кальян Hornet \d+-ours/, "neither the product nor its item is warned about");
     assert.deepEqual(await stocks(product), [3, 3]);
     site.heal(`${BASE}${ours}_item/`);

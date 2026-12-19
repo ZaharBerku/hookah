@@ -1133,13 +1133,13 @@ const runCrawl = async (options) => {
   };
 };
 
-const acquireSupplierLock = async (strapi, supplier, startedAt) => {
+const acquireSupplierLock = async (strapi, supplier, startedAt, sample, signal) => {
   if (runningSuppliers.has(supplier.documentId)) return false;
   runningSuppliers.set(supplier.documentId, supplier.adapter);
   let acquired = false;
   try {
-    if (supplier.adapter === KALYANCHIK_ADAPTER && dealerSampleFinished &&
-      !(await waitWithTimeout(dealerSampleFinished, DEALER_SAMPLE_WAIT_MS))) return false;
+    if (sample && !(await waitWithTimeout(sample, DEALER_SAMPLE_WAIT_MS, signal))) return false;
+    if (signal?.aborted) return false;
 
     const { count } = await strapi.db.query(SUPPLIER_UID).updateMany({
       where: {
@@ -1182,6 +1182,13 @@ const releaseSupplierLock = async (strapi, supplier, startedAt, status, { full, 
 };
 
 const inFlight = new Set();
+const waitingForSample = new Map();
+
+const cancelDealerSampleWaits = (strapi) => {
+  for (const [controller, owner] of waitingForSample) {
+    if (owner === strapi) controller.abort();
+  }
+};
 
 const taskStatus = (strapi, supplier, value) => {
   if (FINISHED_STATUSES.has(value?.status)) return value.status;
@@ -1192,35 +1199,49 @@ const taskStatus = (strapi, supplier, value) => {
 // `full` marks a run of all watches in the supplier's own mode; only a full run started by the scheduler
 // (`scheduled`) moves the night schedule.
 const withSupplierLock = async ({ strapi, supplier, startedAt = new Date(), full = false, scheduled = false }, task) => {
-  if (!(await acquireSupplierLock(strapi, supplier, startedAt))) return { locked: false, value: null };
+  const sample = supplier.adapter === KALYANCHIK_ADAPTER ? dealerSampleFinished : null;
+  const controller = sample ? new AbortController() : null;
+  if (controller) waitingForSample.set(controller, strapi);
   const work = (async () => {
+    const locked = await acquireSupplierLock(strapi, supplier, startedAt, sample, controller?.signal);
+    if (!locked) return { locked: false, value: null };
     let status = "failed";
     try {
+      if (controller?.signal.aborted) {
+        status = "skipped";
+        return { locked: false, value: null };
+      }
+      waitingForSample.delete(controller);
       const value = await task();
       status = taskStatus(strapi, supplier, value);
       return { locked: true, value };
     } finally {
-      await releaseSupplierLock(strapi, supplier, startedAt, status, { full, scheduled });
+      await releaseSupplierLock(strapi, supplier, startedAt, status, { full: full && !controller?.signal.aborted, scheduled });
     }
   })();
   inFlight.add(work);
   try {
     return await work;
   } finally {
+    waitingForSample.delete(controller);
     inFlight.delete(work);
   }
 };
 
-const waitWithTimeout = async (work, timeoutMs) => {
+const waitWithTimeout = async (work, timeoutMs, signal) => {
   let timer;
+  let cancel;
   const timeout = new Promise((resolve) => {
-    timer = setTimeout(() => resolve(false), timeoutMs);
+    cancel = () => resolve(false);
+    signal?.addEventListener("abort", cancel, { once: true });
+    timer = setTimeout(cancel, timeoutMs);
     timer.unref?.();
   });
   try {
     return await Promise.race([work, timeout]);
   } finally {
     clearTimeout(timer);
+    signal?.removeEventListener("abort", cancel);
   }
 };
 
@@ -1299,6 +1320,7 @@ module.exports = {
   STALE_RUN_MS,
   WatchFailure,
   acquireDealerSampleLock,
+  cancelDealerSampleWaits,
   crawlSupplier,
   isSupplierRunning,
   resetInterruptedRuns,

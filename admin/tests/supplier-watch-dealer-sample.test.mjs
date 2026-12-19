@@ -6,7 +6,10 @@ import { test } from "node:test";
 const require = createRequire(import.meta.url);
 const { z } = require("@strapi/utils");
 const { Ability } = require("@casl/ability");
-const { STALE_RUN_MS, withSupplierLock } = require("../src/supplier-watch/crawl.js");
+const { STALE_RUN_MS, acquireDealerSampleLock, waitForSupplierRuns, withSupplierLock } = require("../src/supplier-watch/crawl.js");
+
+const { readDealerListing } = require("../src/supplier-watch/adapters/kalyanchik-opt.js");
+const { stopSupplierWatchScheduler } = require("../src/supplier-watch/scheduler.js");
 
 const PRICE_LABEL = "Ваша ціна";
 const NORMALIZED_PRICE_LABEL = "ваша ціна";
@@ -209,13 +212,12 @@ test("samples other card classes, article cards and other catalog containers", a
     await t.test(`${catalog} / ${tag}.${card}`, async () => {
       const tile = (href, price, currency = " " + CURRENCY) => `<${tag} class="${card}" title="Sample Owner"><a href="${href}">Product title</a>
         <span class="wholesale-opt" data-price="77777" title="Private title">Price: ${price}${currency}</span>
-        <div class="phone"><span class="price">8500 UAH</span></div>
-        <div class="address">Example Avenue</div>
       </${tag}>`;
       const listing = `<a href="/logout/">Sign out</a><main class="${catalog}" title="Private main title">
-        ${PRIVATE_MARKUP}<div id="${list}">
+        ${PRIVATE_MARKUP}<div class="phone"><span class="price">8500 UAH</span></div>
+        <div class="address">Example Avenue</div><div id="${list}" class="listing-grid">
           ${tile("/123_product/", "1 499,50")}
-          ${tile("https://opt.kalyanchik.ua/index.php?route=product/product&product_id=456", "2222", " UAH")}
+          ${tile("https://opt.kalyanchik.ua/456_product/", "2222", " UAH")}
           ${tile("https://other.example/555_other/", "3333")}
         </div><span class="unit-cost">412</span>
         <p class="wholesale-price">Price unavailable.</p>
@@ -233,7 +235,7 @@ test("samples other card classes, article cards and other catalog containers", a
       assert.deepEqual(sample.cards[0].priceBlocks, [`<span class="wholesale-opt">price: 1 499,50 ${CURRENCY}</span>`]);
       assert.deepEqual(sample.priceBlocks, sample.cards.flatMap(({ priceBlocks }) => priceBlocks));
       assert.ok(sample.catalogHtml.startsWith(`<main class="${catalog}">`));
-      assert.ok(sample.catalogHtml.includes(`<div id="${list}">`));
+      assert.ok(sample.catalogHtml.includes('<div class="listing-grid">'));
       assert.ok(!sample.catalogHtml.includes(CURRENCY));
       assert.doesNotMatch(sample.catalogHtml, /\d{3}|Product title|\bhref=|\btitle=|\bdata-price=/);
       assert.match(sample.catalogHtml, /\[omitted \.account\]/);
@@ -271,7 +273,7 @@ test("preserves price tags and classes while dropping styles and deduplicating n
   assert.match(sample.cards[0].html, /<span class="old-price">1750 UAH<\/span>/);
   assert.equal(sample.cards[0].priceBlocks.length, 1);
   assert.match(sample.cards[0].priceBlocks[0], /^<div class="opt">/);
-  assert.match(sample.cards[0].priceBlocks[0], /<span>1700<\/span>/);
+  assert.doesNotMatch(sample.cards[0].priceBlocks[0], /1700/);
   assert.doesNotMatch(sample.cards[0].priceBlocks[0], /style=/);
 });
 
@@ -297,14 +299,14 @@ test("keeps only permitted card text and attributes through private-looking wrap
   assert.doesNotMatch(html, /9867|4312|hidden-query|csrf|aria-label|content=|title=|alt=|value=|Hidden|Internal Notes|8321|<address|Private Owner|380501234567/);
 });
 
-test("uses OpenCart content and finds a plain cell price for a slug product", async () => {
-  const productHref = "/component/shlangi-dlja-kaljana/kalyan-hornet-flash/";
+test("uses OpenCart content and finds a plain cell price for a product with an adapter ID", async () => {
+  const productHref = "/123_kalyan-hornet-flash/";
   const listing = `<a href="/logout/">Sign out</a><div class="page customer-logged"><div id="content">
     <div class="mini-cart"><a href="/123_cart-item/">Cart product</a><span class="price">7866 UAH</span></div>
     <div id="order-4312" class="order-price">7211 UAH</div>
     <div id="dealer-account-5566"><span class="cost">8655 UAH</span></div>
     <div class="product-layout"><div class="product-thumb" data-product='{"price":1250}' data-cost="10">
-      <h3><a href="${productHref}">Product by slug</a></h3><table><tr><td>1250 UAH</td></tr></table>
+      <h3><a href="${productHref}">Product by ID</a></h3><table><tr><td>1250 UAH</td></tr></table>
       <script>window.item = {"cost": 99899};</script><script>window.other = {"secret": "private value"};</script>
       <div data-name='{"display_price":1}'>Other text</div>
     </div></div></div></div>`;
@@ -313,7 +315,7 @@ test("uses OpenCart content and finds a plain cell price for a slug product", as
   assert.equal(sample.cards.length, 1);
   assert.match(sample.catalogHtml, /^<div id="content">/);
   assert.match(sample.catalogHtml, /\[omitted \.account\]/);
-  assert.match(sample.cards[0].html, /Product by slug/);
+  assert.match(sample.cards[0].html, /Product by ID/);
   assert.deepEqual(sample.cards[0].priceBlocks, ["<td>1250 UAH</td>"]);
   assert.deepEqual(sample.priceBlocks, ["<td>1250 UAH</td>"]);
   assert.deepEqual(sample.priceHints, { scripts: 1, dataAttributes: 2 });
@@ -340,12 +342,12 @@ test("keeps only a product title and masks phones, emails and non-product IDs", 
   const listing = `<a href="/logout/">Sign out</a><div class="layout has-sidebar"><main><article>
     <a href="/12345_product-67890/?sid=hidden-query"><span class="prod-name">Product +380 (50) 123-45-67 067 123 45 67 123.456.789 sample@other.example</span><span>Private owner name</span></a>
     <a href="/delivery-details-1234567/">Alex, Example Street 12</a>
-    <span class="prod-price__opt"><span>1 500</span></span>
+    <span class="prod-price__opt">1 500</span>
     <a href="/manager-contacts">Widget owner 067 123 45 67 ${DEBT_LABEL}: 12 500 ${CURRENCY}</a>
-    <div class="manager-widget cost" data-price="12500"><a href="/manager-contacts">Widget owner +380501234567</a>
+    </article><div class="manager-widget cost" data-price="12500"><a href="/manager-contacts">Widget owner +380501234567</a>
       <span>${DEBT_LABEL}: 12 500 ${CURRENCY}</span><script>const price = 12500</script></div>
     <div class="mini-cart" data-price="12500"><script>const price = 12500</script></div>
-    </article><div id="account-jane-doe"><span class="price">6200 UAH</span></div>
+    <div id="account-jane-doe"><span class="price">6200 UAH</span></div>
     <dealer@example.com></dealer@example.com>
     <div class="row"><a href="/22222_recommended/">Recommended product</a><span class="balance-price">7200 UAH</span></div>
     </main></div>`;
@@ -353,9 +355,9 @@ test("keeps only a product title and masks phones, emails and non-product IDs", 
   const { structuredContent: sample } = await call();
   assert.equal(sample.cards.length, 1);
   assert.match(sample.cards[0].html, /href="\/12345_product-#\/">/);
-  assert.match(sample.cards[0].html, /href="\/delivery-details-#\/">\[text\]/);
+  assert.match(sample.cards[0].html, /<a>\[text\]<\/a>/);
   assert.match(sample.cards[0].html, /Product \[redacted\]/);
-  assert.deepEqual(sample.priceBlocks, ['<span class="prod-price__opt"><span>1 500</span></span>']);
+  assert.deepEqual(sample.priceBlocks, ['<span class="prod-price__opt">1 500</span>']);
   assert.match(sample.catalogHtml, /^<main>/);
   assert.match(sample.catalogHtml, /\[omitted \.account\]/);
   assert.match(sample.catalogHtml, /\[tag\]/);
@@ -413,7 +415,8 @@ test("serializes allowed labels as UTF-8 and replaces other text", async () => {
     listing: fixture("kalyanchik-dealer-sample.html").replace("Dealer price markup", `${PRICE_LABEL}: 1250 ${CURRENCY} Private words &lt;img&gt;`),
   });
   const { structuredContent: sample } = await call();
-  assert.ok(sample.cards[0].priceBlocks[1].includes(`${NORMALIZED_PRICE_LABEL}: 1250 ${CURRENCY} [text]`));
+  assert.ok(sample.cards[0].html.includes(`${NORMALIZED_PRICE_LABEL}: # ${CURRENCY} [text]`));
+  assert.equal(sample.cards[0].priceBlocks.length, 1);
   assert.doesNotMatch(sample.cards[0].html, /Private words|img/);
 });
 
@@ -597,4 +600,95 @@ test("retains neighboring currency units and takes fallback cards in listing ord
   assert.equal(sample.cards.length, 1);
   assert.match(sample.cards[0].html, /item unavailable.*First product/);
   assert.deepEqual(sample.cards[0].priceBlocks, ['<div class="price"><b>1 250</b> <span>UAH</span></div>']);
+});
+
+
+test("uses the adapter's identified links for every card in the dealer fixture", async () => {
+  const listing = fixture("kalyanchik-dealer-listing.html");
+  const { costs } = readDealerListing(listing, LISTING, LISTING);
+  const { structuredContent: sample } = await setup({ listing }).call();
+  assert.equal(sample.cards.length, 3);
+  assert.equal(sample.cards.length, costs.length);
+  assert.equal(sample.costsCount, costs.length);
+  assert.deepEqual(sample.cards.map(({ html }) => /href="([^"]+)"/.exec(html)?.[1]), [
+    "/10238_kalyan_hornet_eco_#/", "/kalyan-hornet-flash/", "/10277_kalyan_hornet_wing/",
+  ]);
+});
+
+test("drops non-product hrefs and titles, even below the listing path", async () => {
+  const listing = `<a href="/logout/">Sign out</a><main><article>
+    <a href="/123_product/">Product</a><span class="price">1500 UAH</span>
+    <a href="delivery-details-1234567/">Private Street 12</a><a href="/call/380-50-123-45-67/">Call</a>
+    </article><article><a href="delivery-details-1234567/">Private Street 12</a><span class="price">3200 UAH</span></article></main>`;
+  const { structuredContent: sample } = await setup({ listing }).call();
+  assert.equal(sample.cards.length, 1);
+  assert.deepEqual([...sample.cards[0].html.matchAll(/href="([^"]+)"/g)].map((match) => match[1]), ["/123_product/"]);
+  assert.doesNotMatch(JSON.stringify(sample), /Private Street|1234567|380-50|3200/);
+});
+
+test("keeps recommendations separate from summaries with private visible text", async () => {
+  for (const wrapper of ["main", "div"]) {
+    const listing = `<a href="/logout/">Sign out</a><${wrapper} class="page"><div class="layout">
+      <section class="recommendations"><a href="/123_product/">Product</a></section>
+      <section class="summary"><h2>${DEBT_LABEL}</h2><span class="price">12 500 ${CURRENCY}</span></section>
+      </div></${wrapper}>`;
+    const { structuredContent: sample } = await setup({ listing }).call();
+    assert.deepEqual(sample.cards, []);
+    assert.doesNotMatch(JSON.stringify(sample), /12 500/);
+  }
+});
+
+test("does not emit a card that contains a private section alongside a valid price", async () => {
+  const listing = `<a href="/logout/">Sign out</a><main><article>
+    <a href="/123_product/">Product</a><span class="price">1500 UAH</span>
+    <section><h2>${DEBT_LABEL}</h2><span class="price">12 500 ${CURRENCY}</span></section>
+    </article></main>`;
+  const { structuredContent: sample } = await setup({ listing }).call();
+  assert.deepEqual(sample.cards, []);
+});
+
+test("requires an independent product card below the page wrapper", async () => {
+  const listing = '<a href="/logout/">Sign out</a><div class="page">' +
+    '<section><a href="/123_product/">Product</a></section><section><span class="price">1500 UAH</span></section></div>';
+  const { structuredContent: sample } = await setup({ listing }).call();
+  assert.deepEqual(sample.cards, []);
+});
+
+test("drops arbitrary IDs and keeps prices below weak wrappers while masking other numbers", async () => {
+  const listing = `<a href="/logout/">Sign out</a><main id="customer-jane-doe"><article>
+    <a href="/123_product/">Product</a><div class="customer"><span class="price">1 500</span></div>
+    <div class="prod-opt--padding">Order number: <span>4312</span></div>
+    <span class="price-customer-id">48211</span>
+    <span class="price">73900 <span>Internal reference</span></span></article></main>`;
+  const { structuredContent: sample } = await setup({ listing }).call();
+  assert.equal(sample.cards.length, 1);
+  assert.deepEqual(sample.priceBlocks, ['<span class="price">1 500</span>']);
+  assert.doesNotMatch(JSON.stringify(sample), /4312|48211|73900|jane|doe/);
+});
+
+test("stops a supplier crawl queued behind a dealer sample before it can start", async () => {
+  const { strapi } = setup();
+  const supplier = { id: 1, documentId: "supplier-doc", adapter: "kalyanchik-opt" };
+  const release = acquireDealerSampleLock(supplier);
+  assert.equal(typeof release, "function");
+  let started = false;
+  const crawl = withSupplierLock({ strapi, supplier }, async () => {
+    started = true;
+    return { status: "ok" };
+  });
+  try {
+    const keepAlive = setTimeout(() => {}, 100);
+    try {
+      assert.equal(await waitForSupplierRuns(0), false);
+    } finally {
+      clearTimeout(keepAlive);
+    }
+    assert.equal(await stopSupplierWatchScheduler(strapi, { timeoutMs: 0 }), true);
+    assert.equal(started, false);
+  } finally {
+    release();
+    await crawl;
+  }
+  assert.equal(started, false);
+  assert.equal((await crawl).locked, false);
 });

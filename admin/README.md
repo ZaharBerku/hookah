@@ -552,15 +552,16 @@ whose newly read cost was used in that run, including costs that matched their p
 Use the read-only MCP tool `supplier_watch_dealer_sample({ supplier, listingUrl?, maxCards? })` to inspect
 one dealer listing page from an enabled watch for the supplier. It defaults to the first enabled
 watch and three cards, with a limit of five. The sample returns login verification, HTTP status,
-and the dealer parser's counts. Card markup keeps structure, redacted product titles, and price text,
-including bare amounts inside price blocks.
+and the dealer parser's counts. Card markup keeps sanitized classes, fixed structural IDs, and
+path-only links and redacted titles for products recognized by the adapter. Bare amounts need a price,
+cost, or opt marker on their own element. Private sections and page-level wrappers cannot supply cards.
 For unfamiliar listings, it returns a bounded outline with markers for omitted private blocks and
 price fragments from confirmed product containers. `priceHints` counts scripts and data attributes
 with price keys outside private blocks. When the final URL has a different listing path or route, `pathMismatch` is true
 and the URL leaves out the path. The token needs unconditional read access to suppliers and product
 purchase prices across all configured locales. Each sample opens a fresh dealer session, is refused
 during a Kalyanchik dealer crawl, and has a 60-second cooldown. Kalyanchik dealer crawls wait up to
-90 seconds for a sample to finish.
+90 seconds for a sample to finish, and shutdown cancels crawls still waiting for it.
 
 ### Kalyanchik retail adapter
 

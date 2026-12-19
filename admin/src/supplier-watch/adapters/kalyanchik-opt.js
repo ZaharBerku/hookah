@@ -131,10 +131,19 @@ const menuBrands = (page) => {
   return [...block.matchAll(/<a\b[^>]*>([^<]*)<\/a>/g)].map(([, name]) => ({ name: textOf(name), url: null }));
 };
 
-const productLink = (card) =>
-  openingTags(card, "a")
-    .map(([tag]) => attribute(tag, "href"))
-    .find((href) => href && !/^javascript:/i.test(href));
+const productLink = (card) => {
+  for (const tag of openingTags(card, "a")) {
+    const href = attribute(tag[0], "href");
+    if (href && !/^javascript:/i.test(href)) return { href, offset: tag.index };
+  }
+  return null;
+};
+
+const readProductLink = (markup, pageUrl) => {
+  const link = productLink(markup);
+  const url = link && supportedUrl(link.href, pageUrl);
+  return url ? { url, externalId: externalIdFromUrl(url), offset: link.offset } : null;
+};
 
 const stockFromCard = (card, url) => {
   const button = openingTags(card, "a").find(([tag]) => hasClass(tag, "btn-buy"));
@@ -146,7 +155,7 @@ const stockFromCard = (card, url) => {
 };
 
 const parseCard = (card, pageUrl) => {
-  const href = productLink(card);
+  const href = productLink(card)?.href;
   if (!href) throw new ParseError("product card without a link", pageUrl);
   const url = normalizeUrl(href, pageUrl);
   const nameMatch = /<span\b[^>]*class="prod-name"[^>]*>([\s\S]*?)<\/span>/.exec(card);
@@ -162,9 +171,9 @@ const parseCard = (card, pageUrl) => {
   };
 };
 
-const readListing = (html, pageUrl) => {
+const readListing = (html, pageUrl, stripReplacement = "\n") => {
   if (typeof html !== "string" || html.trim() === "") throw new ParseError("empty listing page", pageUrl);
-  const page = stripNonContent(html, "\n");
+  const page = stripNonContent(html, stripReplacement);
   if (!/class="catalog-block__right\b/.test(page)) throw new ParseError("not a listing page", pageUrl);
   const current = normalizeUrl(pageUrl);
   const region = sectionBetween(page, new RegExp(`<div\\b[^>]*id="${CATALOG_LIST_ID}"`), ['id="pagination"', 'class="pagination--wrap"', "</main>"]) ?? "";
@@ -177,7 +186,18 @@ const readListing = (html, pageUrl) => {
   const paginationError = next && (!nextUrl || nextUrl === current)
     ? new ParseError("invalid next listing page", current)
     : null;
-  return { page, current, cards, nextUrl: paginationError ? null : nextUrl, paginationError };
+  return { page, current, cards, region, starts, nextUrl: paginationError ? null : nextUrl, paginationError };
+};
+
+const listingProductLinks = (html, pageUrl) => {
+  // Preserve offsets so the diagnostic can identify the original anchors.
+  const { page, current, cards, region, starts } = readListing(html, pageUrl, (match) => " ".repeat(match.length));
+  const regionOffset = page.indexOf(region);
+  return cards.flatMap((card, index) => {
+    const link = readProductLink(card, current);
+    const cardOffset = regionOffset + starts[index].index;
+    return link ? [{ ...link, cardOffset, offset: cardOffset + link.offset }] : [];
+  });
 };
 
 const parseListing = (html, pageUrl) => {
@@ -302,12 +322,11 @@ const readDealerListing = (html, pageUrl, listingUrl) => {
   let incomplete = Boolean(paginationError);
   for (const card of cards) {
     const { price } = cardPrice(card, { dealer: true });
-    const href = productLink(card);
-    const url = href && supportedUrl(href, current);
+    const product = readProductLink(card, current);
     const guestCard = openingTags(card, "a").some(([tag]) => hasClass(tag, GUEST_BUY_CLASS));
     const cost = guestCard ? null : price;
-    if (!url || cost === null) incomplete = true;
-    if (url) costs.push({ externalId: externalIdFromUrl(url), url, price: cost, listingUrl });
+    if (!product || cost === null) incomplete = true;
+    if (product) costs.push({ externalId: product.externalId, url: product.url, price: cost, listingUrl });
   }
   return { costs, nextUrl, incomplete };
 };
@@ -431,6 +450,8 @@ module.exports = {
   externalIdFromUrl,
   detectBrand,
   parseListing,
+  listingProductLinks,
+  readProductLink,
   parseProduct,
   dealerUrl,
   hasDealerSession,

@@ -217,7 +217,8 @@ A price rule sets our own price on a supplier-linked product while its stock kee
   when the cost falls or the supplier price rises. A `fixed` price is never raised; it warns
   `min-margin-fixed` with the floor price.
 - A cost at or above the deciding item's retail price is never used: no purchase price write, no floor from
-  it, and a `cost-implausible` warning. The same holds for a `purchasePrice` at or above that retail price.
+  it, and a `cost-implausible` warning unless the product's winning rule is `fixed`. The same holds for a
+  `purchasePrice` at or above that retail price.
 - Safety valve: purchase price writes never count. A floor raise does not count when
   `minMarginChangedAt` (stamped on every change of the setting) or its rule's `valuesChangedAt` is after the
   supplier's last `ok` full run and the item, its price and its cost (`costChangedAt`), has not changed

@@ -3,6 +3,7 @@
 const {
   ORDER_UID,
   CANCELLED_STATUS,
+  MAX_ORDER_ITEMS,
   StockRowsChanged,
   getTable,
   tableOf,
@@ -15,6 +16,7 @@ const {
   reserveInTransaction,
   runLockedOrder,
   publishStockMove,
+  priceAddedItems,
 } = require("./order-stock");
 const { REASON } = require("../../../order-telegram/texts");
 const {
@@ -29,8 +31,7 @@ const {
 const PRODUCT_UID = "api::product.product";
 const HOLD_MS = 7 * 24 * 60 * 60 * 1000;
 const PUBLICATION_REASON = "an order item change";
-const SHORTAGE_MESSAGE = "Cannot restore the order items, not enough stock";
-const KINDS = new Set(["remove", "restore"]);
+const KINDS = new Set(["remove", "restore", "add"]);
 const REASONS = new Set(Object.values(REASON));
 
 const quantityOf = (line) => Math.max(toInteger(line?.quantity) ?? 0, 0);
@@ -109,7 +110,7 @@ const lineAt = (lines, position) =>
 // A line rebuilt after a full removal keeps the product ids and name it had when
 // removed, which may differ from the snapshot after an admin fixed them.
 const rebuildLine = (source, removal) => {
-  const { compositeId, odId, ...rest } = source;
+  const { compositeId, odId, added, ...rest } = source;
   return {
     ...rest,
     ...(removal.compositeId && { compositeId: removal.compositeId }),
@@ -274,6 +275,19 @@ const restoreRecords = (steps, stacks, reserved) =>
     return groups;
   });
 
+const addRecords = (items, baseLength, reserved) =>
+  items.map((line, index) => {
+    const position = baseLength + index + 1;
+    return {
+      position,
+      line: { ...line, position },
+      quantity: line.quantity,
+      action: "added",
+      stockEffect: reserved ? "reserved" : "none",
+      move: reserved ? "reserve" : null,
+    };
+  });
+
 const moveRecordStock = async (records, context, hold) => {
   const { trx, products, limitLockWait } = context;
   const moved = [];
@@ -350,7 +364,7 @@ const changeOrderItems = async (
     strapi,
     orderId,
     async (context) => {
-      const { trx, row, orders, products, limitLockWait, onCommit } = context;
+      const { trx, row, orders, limitLockWait, onCommit } = context;
       const done = (response) => ({ shortages: [], response });
       const log = await readChanges(trx, changes, orderId);
       if (
@@ -366,20 +380,40 @@ const changeOrderItems = async (
       }
       const state = readPositions(row, orders);
       if (state.edited) return done({ outcome: "edited" });
-      const stacks = outstandingRemovals(log);
-      const { problems, steps } = checkLines(state, stacks, kind, lines ?? []);
-      if (problems.length || steps.length === 0) {
-        return done({ outcome: "rejected", problems });
-      }
-      const nextLines = nextLinesOf(state.lines, kind, steps);
-      if (!nextLines.some((line) => quantityOf(line) > 0)) {
-        return done({ outcome: "empties" });
-      }
       const reserved = isStockReserved(row, orders);
-      const records =
-        kind === "remove"
+      let records;
+      let nextLines;
+      let nextBase = state.original === null ? state.base : null;
+      if (kind === "add") {
+        if (!lines?.length || lines.length > MAX_ORDER_ITEMS) {
+          return done({ outcome: "rejected" });
+        }
+        if (lines.some(({ compositeId, odId, quantity }) =>
+          typeof compositeId !== "string" || !compositeId ||
+          !Number.isInteger(odId) || odId < 1 || odId > 2147483647 ||
+          !Number.isInteger(quantity) || quantity < 1 || quantity > 99
+        )) {
+          throw new TypeError("Invalid product or quantity for an order addition");
+        }
+        const { items, missing } = await priceAddedItems(strapi, lines, row, orders);
+        if (missing) return done({ outcome: "rejected", missing });
+        records = addRecords(items, state.base.length, reserved);
+        nextLines = [...state.lines, ...records.map(({ line }) => line)];
+        nextBase = [...state.base, ...records.map(({ line }) => ({ ...line, added: true }))];
+      } else {
+        const stacks = outstandingRemovals(log);
+        const { problems, steps } = checkLines(state, stacks, kind, lines ?? []);
+        if (problems.length || steps.length === 0) {
+          return done({ outcome: "rejected", problems });
+        }
+        nextLines = nextLinesOf(state.lines, kind, steps);
+        if (!nextLines.some((line) => quantityOf(line) > 0)) {
+          return done({ outcome: "empties" });
+        }
+        records = kind === "remove"
           ? removalRecords(steps, reason, reserved)
           : restoreRecords(steps, stacks, reserved);
+      }
       const { moved, shortages } = await moveRecordStock(
         records,
         context,
@@ -390,8 +424,8 @@ const changeOrderItems = async (
         .where("id", orderId)
         .update({
           [orders.columns.order]: JSON.stringify(nextLines),
-          ...(state.original === null && {
-            [orders.columns.originalItems]: JSON.stringify(state.base),
+          ...(nextBase !== null && {
+            [orders.columns.originalItems]: JSON.stringify(nextBase),
           }),
         });
       await insertRecords(trx, changes, orderId, records, author);
@@ -411,11 +445,14 @@ const changeOrderItems = async (
           left: quantityOf(lineAt(nextLines, record.position)),
           stockEffect: record.stockEffect,
           stockBefore: record.stockBefore ?? null,
+          ...(kind === "add" && { amount: orderAmounts([record.line]).amountWithDiscount }),
         })),
         totals: orderAmounts(nextLines),
       });
     },
-    SHORTAGE_MESSAGE
+    kind === "add"
+      ? "Cannot add the order items, not enough stock"
+      : "Cannot restore the order items, not enough stock"
   );
   if (result === null) throw new Error(`Order ${orderId} was not found`);
   return result.response;
@@ -507,13 +544,14 @@ const loadOrderView = async (strapi, orderId, db = strapi.db.connection) => {
       originalQuantity: quantityOf(line),
       quantity: quantityOf(now),
       removed,
+      ...(original && line?.added === true && { added: true }),
     };
   });
   return {
     changed: original !== null,
     positions,
     totals: orderAmounts(current),
-    originalTotals: orderAmounts(base),
+    originalTotals: orderAmounts(original ? base.filter((line) => line?.added !== true) : base),
   };
 };
 

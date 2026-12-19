@@ -11,6 +11,7 @@ const EMOJI = {
   [REASON.clientRefused]: "➖",
   [REASON.supplierOut]: "🚫",
   restored: "➕",
+  added: "➕",
 };
 
 const clip = (value) =>
@@ -92,6 +93,7 @@ const readChanges = async (db, changes, orderId) => {
 const outstandingRemovals = (changes) => {
   const stacks = new Map();
   for (const change of changes) {
+    if (change.action !== "removed" && change.action !== "restored") continue;
     if (!stacks.has(change.position)) stacks.set(change.position, []);
     const stack = stacks.get(change.position);
     if (change.action === "removed") {
@@ -132,8 +134,7 @@ const takeLatest = (stack = [], quantity) => {
 };
 
 const summaryOf = (record, author) => {
-  const emoji =
-    record.action === "restored" ? EMOJI.restored : EMOJI[record.reason];
+  const emoji = EMOJI[record.action] ?? EMOJI[record.reason];
   return clip(
     `${formatTime(author.at)} ${author.authorName ?? ""}: ${emoji} ${record.position}. ${record.line.name ?? ""} × ${record.quantity}`
   );

@@ -141,6 +141,8 @@ const getOrderTable = (strapi) =>
     "order",
     "stockReserved",
     "originalItems",
+    "promocode",
+    "promocodeDiscount",
   ]);
 
 const tableOf = (db, table) =>
@@ -174,8 +176,7 @@ const loadProductRows = async (strapi, items) => {
   });
 };
 
-const resolveItems = async (strapi, rawItems) => {
-  const requested = normalizeItems(rawItems);
+const matchItems = async (strapi, requested) => {
   const rows = await loadProductRows(strapi, requested);
   const byCompositeId = pickCanonicalRows(rows);
   const byOdId = new Map();
@@ -189,18 +190,25 @@ const resolveItems = async (strapi, rawItems) => {
     byOdId.set(row.odId, byCompositeId.get(row.compositeId));
   }
 
+  const matches = requested.map((item) => {
+    const exact = byCompositeId.get(item.compositeId);
+    const ambiguous = !exact && ambiguousOdIds.has(item.odId);
+    const product = exact ?? (ambiguous ? undefined : byOdId.get(item.odId));
+    return { item, product, ambiguous };
+  });
+  return { rows, matches };
+};
+
+const resolveItems = async (strapi, rawItems) => {
+  const { rows, matches } = await matchItems(strapi, normalizeItems(rawItems));
   const merged = new Map();
   const missing = [];
-  for (const item of requested) {
-    if (ambiguousOdIds.has(item.odId)) {
+  for (const { item, product, ambiguous } of matches) {
+    if (ambiguous) {
       throw invalidOrder(
         `odId ${item.odId} matches several products, use compositeId`
       );
     }
-    const product =
-      item.compositeId !== undefined
-        ? byCompositeId.get(item.compositeId)
-        : byOdId.get(item.odId);
     if (!product) {
       missing.push(item);
       continue;
@@ -276,6 +284,15 @@ const outOfStockError = (items, message = "Not enough stock for") =>
     items,
   });
 
+const findPromocode = (strapi, name) =>
+  strapi.db.query(PROMOCODE_UID).findOne({
+    where: { name, publishedAt: { $notNull: true } },
+    populate: { categories: true },
+  });
+
+const promocodeCategories = (promocode) =>
+  new Set((promocode.categories || []).map((item) => item.name));
+
 const resolvePromocode = async (strapi, name, amount) => {
   if (name === undefined || name === null || name === "") return null;
   const fail = () => {
@@ -284,10 +301,7 @@ const resolvePromocode = async (strapi, name, amount) => {
     });
   };
   if (typeof name !== "string") fail();
-  const promocode = await strapi.db.query(PROMOCODE_UID).findOne({
-    where: { name, publishedAt: { $notNull: true } },
-    populate: { categories: true },
-  });
+  const promocode = await findPromocode(strapi, name);
   const now = Date.now();
   const isActive =
     promocode &&
@@ -299,7 +313,7 @@ const resolvePromocode = async (strapi, name, amount) => {
   return {
     name: promocode.name,
     discount: Number(promocode.discount) || 0,
-    categories: new Set((promocode.categories || []).map((item) => item.name)),
+    categories: promocodeCategories(promocode),
   };
 };
 
@@ -320,6 +334,23 @@ const buildOrderItems = (items, promocode) =>
       category: product.category?.name ?? null,
     };
   });
+
+const priceAddedItems = async (strapi, requested, row, orders) => {
+  const { matches } = await matchItems(strapi, requested);
+  const missing = matches
+    .filter(({ product }) => !product)
+    .map(({ item }) => item.compositeId);
+  if (missing.length) return { missing };
+
+  const name = row[orders.columns.promocode];
+  const discount = Number(row[orders.columns.promocodeDiscount]) || 0;
+  const promo = name ? await findPromocode(strapi, name) : null;
+  const items = buildOrderItems(
+    matches.map(({ product, item }) => ({ product, quantity: item.quantity })),
+    promo && { discount, categories: promocodeCategories(promo) }
+  );
+  return { items };
+};
 
 const parseOrderItems = (order) => {
   if (typeof order !== "string") return order;
@@ -571,7 +602,9 @@ const lockOrder = (trx, orders, orderId) =>
       orders.columns.orderStatus,
       orders.columns.order,
       orders.columns.stockReserved,
-      orders.columns.originalItems
+      orders.columns.originalItems,
+      orders.columns.promocode,
+      orders.columns.promocodeDiscount
     );
 
 const isStockReserved = (row, orders) => {
@@ -844,6 +877,7 @@ module.exports = {
   reserveInTransaction,
   runLockedOrder,
   publishStockMove,
+  priceAddedItems,
   prepareOrderData,
   reserveStockForOrder,
   syncOrderUpdate,

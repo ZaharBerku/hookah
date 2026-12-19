@@ -17,7 +17,7 @@ const CATEGORY_LABELS = {
   pod: "Под-системи",
 };
 
-const ACTION_LABELS = { removed: "прибрано", restored: "повернено" };
+const ACTION_LABELS = { removed: "прибрано", restored: "повернено", added: "додано" };
 
 const PAID = { yes: "Так", no: "Ні", check: "Перевірити" };
 

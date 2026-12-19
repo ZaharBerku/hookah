@@ -11,7 +11,8 @@ const { HttpError } = require("../src/supplier-watch/http.js");
 const { STALE_RUN_MS, crawlSupplier, resetInterruptedRuns, withSupplierLock } = require("../src/supplier-watch/crawl.js");
 const { formatRunReport } = require("../src/supplier-watch/report.js");
 const { loadSupplierWorkList } = require("../src/supplier-watch/work-list.js");
-const { planChanges } = require("../src/supplier-watch/apply.js");
+const { applyChanges, planChanges } = require("../src/supplier-watch/apply.js");
+const { runSupplier } = require("../src/supplier-watch/run.js");
 const {
   SUPPLIER_ITEM_UID,
   SUPPLIER_LINK_UID,
@@ -204,6 +205,7 @@ describe("supplier crawl on Strapi", { skip: SKIP_REASON }, () => {
       listingPages: 2,
       productPages: 5,
       productPageErrors: 0,
+      costPricesRead: 0,
       created: 5,
       updated: 0,
       unchanged: 0,
@@ -675,6 +677,902 @@ describe("supplier crawl on Strapi", { skip: SKIP_REASON }, () => {
     assert.ok(!requests.includes(flashUrl), "a known card without an id is matched by its URL");
     assert.ok(!requests.includes(ecoUrl));
     assert.equal(requests.filter((url) => url !== listingUrl).length, 17, "only the unresolved cards are retried");
+
+    const loginUrl = "https://opt.kalyanchik.ua/login/";
+    const login = fixture("kalyanchik-dealer-login.html");
+    const dealer = fixture("kalyanchik-dealer-listing.html").replace("1 500 грн", "1 400 грн");
+    const env = { KALYANCHIK_DEALER_LOGIN: "dealer@example.com", KALYANCHIK_DEALER_PASSWORD: "test-password" };
+    const report = (sessionFetchText, credentials = env) => {
+      nextDay();
+      return runSupplier({
+        strapi,
+        supplier: supplier.documentId,
+        mode: "report",
+        watchDocumentIds: [run.watch.documentId],
+        now,
+        deps: { fetchText, sessionFetchText, env: credentials },
+      });
+    };
+    const guest = await report(async () => assert.fail("no dealer requests without credentials"), {});
+    assert.equal(guest.crawl.watches[0].counts.costPricesRead, 0);
+    assert.equal((await itemOf(supplier, "10238")).costPrice, null);
+    assert.deepEqual(guest.crawl.warnings, []);
+
+    const failed = await report(async (url) => ({ url, text: login }));
+    assert.equal(failed.status, "ok");
+    assert.equal(failed.crawl.watches[0].counts.costPricesRead, 0);
+    assert.equal((await itemOf(supplier, "10238")).costPrice, null);
+    assert.deepEqual(failed.crawl.warnings.map((warning) => warning.code), ["dealer-login-failed"]);
+    assert.match(formatRunReport(failed).join("\n"), /не вдалося увійти в дилерський кабінет/);
+
+    const signedIn = (listing) => async (url, options) => ({
+      url,
+      text: options?.form ? "Account" : url === loginUrl ? login : listing,
+    });
+    const success = await report(signedIn(dealer));
+    assert.equal(success.status, "ok");
+    assert.equal(success.crawl.watches[0].counts.costPricesRead, 2);
+    assert.deepEqual(success.crawl.warnings.map((warning) => warning.code), ["kalyanchik-dealer-listing-incomplete"]);
+    const dealerEco = await itemOf(supplier, "10238");
+    const dealerFlash = await itemOf(supplier, "10243");
+    assert.deepEqual([Number(dealerEco.costPrice), Number(dealerEco.price)], [1400, 1500]);
+    assert.deepEqual([Number(dealerFlash.costPrice), Number(dealerFlash.price)], [1200, 2100]);
+
+    const steady = await report(signedIn(dealer));
+    assert.equal(steady.crawl.watches[0].counts.costPricesRead, 2);
+    assert.equal(new Date((await itemOf(supplier, "10238")).costChangedAt).getTime(), Date.parse(success.startedAt));
+
+    await linkProduct(supplier, "10238");
+    const missing = await report(signedIn(dealer.replaceAll(/(1 [24]00 грн)/g, "РРЦ: $1")));
+    assert.equal(missing.crawl.watches[0].counts.costPricesRead, 0);
+    assert.equal(Number((await itemOf(supplier, "10238")).costPrice), 1400);
+    assert.deepEqual(missing.crawl.warnings.map((warning) => warning.code), ["kalyanchik-dealer-listing-incomplete"]);
+    assert.ok(formatRunReport(missing).join("\n").includes(listingUrl));
+
+    const signedInDealer = signedIn(dealer);
+    const afterDeletion = await report(async (url, options) => {
+      if (url === listingUrl) await strapi.documents(SUPPLIER_ITEM_UID).delete({ documentId: dealerFlash.documentId });
+      return signedInDealer(url, options);
+    });
+    assert.equal(afterDeletion.crawl.watches[0].counts.costPricesRead, 1);
+    assert.equal(await itemOf(supplier, "10243"), undefined);
+  });
+
+  test("rejects retail matches per product and applies unrelated dealer costs", async () => {
+    const base = "https://opt.kalyanchik.ua/";
+    const listingUrl = (index) => `${base}listing-${index}/`;
+    const { supplier, watches } = await setup({ watches: [{ listingUrl: listingUrl(0) }, { listingUrl: listingUrl(1) }] });
+    await strapi.documents(SUPPLIER_UID).update({ documentId: supplier.documentId, data: { mode: "apply" } });
+    const externalIds = ["10238", "10239", "10240", "10241"];
+    const productUrl = (id) => `${base}${id}_kalyan_hornet_eco_01/`;
+    const login = fixture("kalyanchik-dealer-login.html");
+    const listing = (index, prices, session = "") => `
+      ${session}
+      <main class="catalog-block__right"><div id="catalog-list">
+        ${externalIds.slice(index * 2, index * 2 + 2).map((id, offset) => `
+          <div class="productions-slider__card">
+            <a href="${productUrl(id)}"><span class="prod-name">Кальян Hornet ECO 01</span></a>
+            ${prices?.[index * 2 + offset] == null ? "" : `<span class="prod-price__opt">${prices[index * 2 + offset]} грн</span>`}
+            <a class="btn-buy">Купить</a>
+          </div>
+        `).join("")}
+      </div></main>`;
+    const indexOf = (url) => [listingUrl(0), listingUrl(1)].indexOf(url);
+    let guestPrices = null;
+    const fetchText = async (url) => {
+      const index = indexOf(url);
+      if (index !== -1) return { url, text: listing(index, guestPrices) };
+      const id = externalIds.find((externalId) => productUrl(externalId) === url);
+      assert.ok(id, "expected a guest product request");
+      return { url, text: fixture("product-no-options.html").replaceAll("10238", id) };
+    };
+    const monitor = (prices, options = {}) => {
+      nextDay();
+      const sessionFetchText = async (url, request) => ({
+        url,
+        text: url === `${base}login/` || !prices
+          ? login
+          : request?.form ? "Account" : listing(indexOf(url), prices, '<a href="/logout/">Logout</a>'),
+      });
+      const env = { KALYANCHIK_DEALER_LOGIN: "example@example.test", KALYANCHIK_DEALER_PASSWORD: "test-password" };
+      const refresh = async () => ({ ok: true });
+      return runSupplier({ strapi, supplier: supplier.documentId, now, deps: { fetchText, sessionFetchText, env, refresh }, ...options });
+    };
+    const costs = async () => (await itemRows(supplier)).map((item) => item.costPrice === null ? null : Number(item.costPrice));
+    const readCounts = (result) => result.crawl.watches.map((watch) => watch.counts.costPricesRead);
+
+    const partial = await monitor([1300, 1300], { mode: "report", watchDocumentIds: [watches[0].documentId] });
+    assert.equal(partial.status, "ok");
+    assert.equal(partial.crawl.partialRun, true);
+    assert.deepEqual(readCounts(partial), [2]);
+    assert.deepEqual(await costs(), [1300, 1300]);
+    const product = await linkProduct(supplier, "10238");
+    const productRows = () => fixtures.products().where("document_id", product.documentId);
+    await productRows().update({ purchase_price: 1100, price: 1500, number_of: 10, stock_base: 10 });
+    const productPrices = async () => (await productRows().select("purchase_price", "price"))
+      .map(({ purchase_price, price }) => [Number(purchase_price), Number(price)]);
+
+    await withSettings({ minMarginPercent: 20 }, async () => {
+      const rejected = await monitor([1500, 1500, 1500, 1400]);
+      assert.equal(rejected.status, "ok");
+      assert.deepEqual(readCounts(rejected), [0, 1]);
+      assert.deepEqual(await costs(), [1300, 1300, null, 1400]);
+      assert.deepEqual(rejected.crawl.warnings.map(({ code, count }) => [code, count]), [["kalyanchik-retail-price-rejected", 3]]);
+      assert.match(formatRunReport(rejected).join("\n"), /Попередження \(1\):\n• у Kalyanchik дилерська ціна збігається з РРЦ для 3 товарів \(Кальян Hornet ECO 01/);
+      assert.deepEqual(rejected.apply.changes, []);
+      assert.ok((await productPrices()).every(([cost, price]) => cost === 1100 && price === 1500));
+
+      guestPrices = Array(4).fill('<span class="old-price">1 800</span>1 500');
+      const withOldPrice = await monitor([1500, 1500, 1500, 1400]);
+      assert.deepEqual(withOldPrice.crawl.warnings.map(({ code, count }) => [code, count]), [
+        ["kalyanchik-retail-price-rejected", 3],
+      ]);
+      assert.deepEqual(readCounts(withOldPrice), [0, 1]);
+      assert.deepEqual(withOldPrice.apply.changes, []);
+      assert.ok((await productPrices()).every(([cost, price]) => cost === 1100 && price === 1500));
+
+      const ambiguous = await monitor(["900 800", 1200, 1200, 1200], { mode: "report" });
+      assert.deepEqual(readCounts(ambiguous), [1, 2]);
+      assert.equal(ambiguous.crawl.warnings[0].detail, listingUrl(0));
+      assert.equal((await costs())[0], 1300);
+
+      guestPrices = ["1500", "1500", "1500", null];
+      const anomalous = await monitor(["900 800", 2251, 2251, 2251]);
+      assert.deepEqual(readCounts(anomalous), [0, 0]);
+      assert.deepEqual(anomalous.crawl.warnings.map(({ code, detail }) => [code, detail]), [
+        ["kalyanchik-dealer-listing-incomplete", `${listingUrl(0)}, ${listingUrl(1)}`],
+      ]);
+      assert.deepEqual(await costs(), [1300, 1200, 1200, 1200]);
+      assert.deepEqual(anomalous.apply.changes, []);
+      assert.ok((await productPrices()).every(([cost, price]) => cost === 1100 && price === 1500));
+
+      const failed = await monitor(null);
+      assert.deepEqual(failed.crawl.warnings.map((warning) => warning.code), ["dealer-login-failed"]);
+      assert.deepEqual(readCounts(failed), [0, 0]);
+      assert.deepEqual(failed.apply.changes, []);
+      assert.ok((await productPrices()).every(([cost, price]) => cost === 1100 && price === 1500));
+
+      const accepted = await monitor([1496, 1200, 1250, 2250]);
+      assert.equal(accepted.status, "ok");
+      assert.deepEqual(accepted.crawl.warnings, []);
+      assert.deepEqual(readCounts(accepted), [2, 2]);
+      assert.deepEqual(await costs(), [1496, 1200, 1250, 2250]);
+      assert.deepEqual(accepted.apply.changes.map(({ field, to, status }) => [field, to, status]), [
+        ["price", 1870, "applied"],
+        ["purchasePrice", 1496, "applied"],
+      ]);
+      assert.ok((await productPrices()).every(([cost, price]) => cost === 1496 && price === 1870));
+    });
+  });
+
+  const dealerBase = "https://opt.kalyanchik.ua/";
+  const dealerProductUrl = (id) => `${dealerBase}${id}_kalyan_hornet_eco_01/`;
+  const dealerPage = (id, canonical = dealerProductUrl(id), retail = 1500) => fixture("product-no-options.html")
+    .replace(`href="${dealerProductUrl("10238")}" rel="canonical"`, `href="${canonical}" rel="canonical"`)
+    .replace('name="product_id" value="10238"', `name="product_id" value="${id}"`)
+    .replace("<span>1500 грн </span>", `<span>${retail} грн </span>`);
+  const dealerListing = (cards, { signedIn = false, next = "" } = {}) => `
+    ${signedIn ? '<a href="/logout/">Logout</a>' : ""}
+    <main class="catalog-block__right"><div id="catalog-list">
+      ${cards.map(([url, price, buyLabel = "Купить"]) => `
+        <div class="productions-slider__card">
+          <a href="${url}"><span class="prod-name">Кальян Hornet ECO 01</span></a>
+          ${price == null ? "" : `<span class="prod-price__opt">${price} грн</span>`}
+          <a class="btn-buy">${buyLabel}</a>
+        </div>
+      `).join("")}
+    </div>${next ? `<a class="next-pagination" href="${next}">Next</a>` : ""}</main>`;
+
+  const setupDealerRun = async (urls, productPage, beforeDealerListing = async () => {}) => {
+    const { supplier } = await setup({ watches: urls.map((listingUrl) => ({ listingUrl })) });
+    const guest = new Map();
+    const dealer = new Map();
+    const fetchText = async (url) => guest.has(url) ? { url, text: guest.get(url) } : productPage(url);
+    const env = { KALYANCHIK_DEALER_LOGIN: "test-user", KALYANCHIK_DEALER_PASSWORD: "test-password" };
+    const run = ({ useDealer = true, crawlOnly = false, loginFailed = false } = {}) => {
+      const sessionFetchText = async (url, options) => {
+        if (options?.form && !loginFailed) return { url, text: "Account" };
+        if (options?.form || url === `${dealerBase}login/`) return { url, text: fixture("kalyanchik-dealer-login.html") };
+        await beforeDealerListing(url);
+        return { url, text: dealer.get(url) };
+      };
+      nextDay();
+      const refresh = async () => ({ ok: true });
+      const deps = { fetchText, refresh, ...(useDealer ? { sessionFetchText, env } : {}) };
+      if (crawlOnly) return crawlSupplier({ strapi, supplier: supplier.documentId, now, ...deps });
+      return runSupplier({ strapi, supplier: supplier.documentId, now, deps });
+    };
+    return { supplier, guest, dealer, run };
+  };
+
+  for (const paginate of [false, true]) {
+    for (const prices of [[1100, 1800], [1800, 1100]]) {
+      test(`rejects conflicting dealer cards ${prices.join(" then ")} on ${paginate ? "two pages" : "one page"}`, async () => {
+        const id = "10238";
+        const productUrl = dealerProductUrl(id);
+        const listingUrl = `${dealerBase}dealer-conflict/`;
+        const next = paginate ? `${listingUrl}?page=2` : "";
+        const { supplier, guest, dealer, run } = await setupDealerRun([listingUrl], async (url) => ({ url, text: dealerPage(id) }));
+        guest.set(listingUrl, dealerListing([[productUrl, 1500]]));
+        await run({ useDealer: false });
+        const item = await itemOf(supplier, id);
+        await strapi.documents(SUPPLIER_ITEM_UID).update({ documentId: item.documentId, data: { costPrice: 1000 } });
+        const cards = prices.map((price) => [productUrl, price]);
+        dealer.set(listingUrl, dealerListing(paginate ? cards.slice(0, 1) : cards, { signedIn: true, next }));
+        if (next) dealer.set(next, dealerListing(cards.slice(1), { signedIn: true }));
+
+        const result = await run({ crawlOnly: true });
+
+        assert.deepEqual([...result.confirmedCosts], []);
+        assert.equal(Number((await itemOf(supplier, id)).costPrice), 1000);
+        assert.ok(result.warnings.some(({ code }) => code === "kalyanchik-dealer-listing-incomplete"));
+      });
+    }
+  }
+
+  test("confirmed listing retail rejects a matching dealer price even when the product page fails", async () => {
+    const productIds = ["10238", "10239", "10240"];
+    const listingUrl = `${dealerBase}confirmed-listing-retail/`;
+    const { supplier, guest, dealer, run } = await setupDealerRun([listingUrl], async (url) => {
+      const id = productIds.find((candidate) => dealerProductUrl(candidate) === url);
+      if (id === "10240") throw new HttpError("HTTP 500", { url, status: 500 });
+      return { url, text: dealerPage(id, dealerProductUrl(id === productIds[1] ? productIds[0] : id)) };
+    });
+    const cards = productIds.map((id) => [dealerProductUrl(id), 1500]);
+    guest.set(listingUrl, dealerListing(cards));
+    dealer.set(listingUrl, dealerListing(cards, { signedIn: true }));
+
+    const result = await run({ crawlOnly: true });
+
+    assert.equal(result.watches[0].counts.productPageErrors, 1);
+    assert.deepEqual(result.warnings.map(({ code, count }) => [code, count]), [
+      ["kalyanchik-retail-price-rejected", 3],
+    ]);
+    assert.deepEqual([...result.confirmedCosts], []);
+    assert.deepEqual((await itemRows(supplier)).map((item) => item.costPrice), [null, null]);
+  });
+
+  for (const pagePrice of [1400, 1500]) {
+    test(`rejects a lone dealer cost matching the card retail when the page says ${pagePrice}`, async () => {
+      const id = "10238";
+      const url = dealerProductUrl(id);
+      const listingUrl = `${dealerBase}single-retail-match/`;
+      const { supplier, guest, dealer, run } = await setupDealerRun([listingUrl],
+        async () => ({ url, text: dealerPage(id, url, pagePrice) })
+      );
+      guest.set(listingUrl, dealerListing([[url, 1500]]));
+      dealer.set(listingUrl, dealerListing([[url, 1500]], { signedIn: true }));
+
+      const result = await run({ crawlOnly: true });
+
+      assert.deepEqual([...result.confirmedCosts], []);
+      assert.equal((await itemOf(supplier, id)).costPrice, null);
+      assert.deepEqual(result.warnings.map(({ code, count }) => [code, count]), [["kalyanchik-retail-price-rejected", 1]]);
+    });
+  }
+
+  for (const unknownFirst of [false, true]) {
+    for (const cost of [1500, 1700]) {
+      test(`rejects dealer cost ${cost} with an unknown stock label on the ${unknownFirst ? "first" : "second"} guest card`, async () => {
+        const id = "10238";
+        const url = dealerProductUrl(id);
+        const listingUrl = `${dealerBase}unknown-stock-label/`;
+        const { supplier, guest, dealer, run } = await setupDealerRun([listingUrl],
+          async () => ({ url, text: dealerPage(id, url, 1400) })
+        );
+        const cards = [[url, 1500], [url, 1700, "Unknown"]];
+        guest.set(listingUrl, dealerListing(unknownFirst ? cards.reverse() : cards));
+        dealer.set(listingUrl, dealerListing([[url, cost]], { signedIn: true }));
+
+        const result = await run({ crawlOnly: true });
+
+        assert.deepEqual([...result.confirmedCosts], []);
+        assert.equal((await itemOf(supplier, id)).costPrice, null);
+        assert.deepEqual(result.warnings.map(({ code, count }) => [code, count]), [["kalyanchik-retail-price-rejected", 1]]);
+        assert.equal(result.watches[0].counts.listed, 1);
+        assert.equal(result.watches[0].errors[0]?.code, "listing-error");
+        assert.equal(result.missesCounted, false);
+      });
+    }
+  }
+
+  test("compares both costs for a numeric ID whose URL is also another variant's canonical", async () => {
+    const [id, variantId] = ["10238", "10239"];
+    const [first, variant] = [id, variantId].map(dealerProductUrl);
+    const second = `${dealerBase}${id}_alternate/`;
+    const listingUrl = `${dealerBase}numeric-cost-conflict/`;
+    const { supplier, guest, dealer, run } = await setupDealerRun([listingUrl], async (url) => ({
+      url, text: dealerPage(url === variant ? variantId : id, url === variant ? first : url),
+    }));
+    guest.set(listingUrl, dealerListing([[first, 1500], [second, 1500], [variant, 1500]]));
+    dealer.set(listingUrl, dealerListing([[first, 1100], [second, 1800]], { signedIn: true }));
+
+    const result = await run({ crawlOnly: true });
+
+    assert.equal((await itemOf(supplier, id)).costPrice, null);
+    assert.equal(result.watches[0].counts.costPricesRead, 0);
+  });
+
+  test("a stored URL that redirects to another ID cannot give its cost to the old ID in either order", async () => {
+    const originalId = "10238";
+    const targetId = "10239";
+    const original = dealerProductUrl(originalId);
+    const target = dealerProductUrl(targetId);
+    const oldUrl = `${dealerBase}old-hornet/`;
+    const listingUrl = `${dealerBase}redirected-alias/`;
+    const results = [];
+    for (const reverse of [false, true]) {
+      let redirect = false;
+      const requests = [];
+      const { supplier, guest, dealer, run } = await setupDealerRun([listingUrl], async (url) => {
+        requests.push(url);
+        if (url === oldUrl && redirect) return { url: target, text: dealerPage(targetId) };
+        return { url, text: dealerPage(originalId, url) };
+      });
+      guest.set(listingUrl, dealerListing([[oldUrl, 1500]]));
+      await run({ useDealer: false });
+      redirect = true;
+      const cards = [[original, 1500], [oldUrl, 1500]];
+      guest.set(listingUrl, dealerListing(reverse ? cards.reverse() : cards));
+      dealer.set(listingUrl, dealerListing([[oldUrl, 1200]], { signedIn: true }));
+      requests.length = 0;
+
+      await run({ crawlOnly: true });
+
+      results.push([requests.includes(oldUrl), (await itemRows(supplier)).map((item) => [
+        item.externalId, item.costPrice === null ? null : Number(item.costPrice),
+      ])]);
+    }
+    const expected = [true, [[originalId, null], [targetId, 1200]]];
+    assert.deepEqual(results, [expected, expected]);
+  });
+
+  test("a shared canonical cannot hide the lowest retail card or identify a dealer URL", async () => {
+    const listingUrl = `${dealerBase}shared-canonical-listing/`;
+    const productIds = ["10238", "10239", "10240"];
+    const shared = `${dealerBase}shared-canonical/`;
+    const [first, second, third] = [shared, ...productIds.slice(1).map(dealerProductUrl)];
+    const { supplier, guest, dealer, run } = await setupDealerRun([listingUrl], async (url) => {
+      const id = productIds[[first, second, third].indexOf(url)];
+      return { url: url === third ? url : shared, text: dealerPage(id, url === third ? url : shared) };
+    });
+    guest.set(listingUrl, dealerListing([[first, 1300], [first, 900], [second, 1500], [third, 1500]]));
+    dealer.set(listingUrl, dealerListing([[dealerProductUrl(productIds[0]), 1800], [shared, 1200], [third, 1100]], { signedIn: true }));
+
+    const result = await run({ crawlOnly: true });
+
+    assert.deepEqual((await itemRows(supplier)).map((item) => item.costPrice === null ? null : Number(item.costPrice)), [null, null, 1100]);
+    assert.equal(result.watches[0].counts.productPages, 3);
+    assert.ok(result.warnings.some(({ code }) => code === "kalyanchik-dealer-listing-incomplete"));
+  });
+
+  test("ignores unsupported redirect URLs when parsing an otherwise valid product page", async () => {
+    for (const redirect of ["https://example.test/hornet/", `${dealerBase}uk/hornet/`]) {
+      const id = "10238";
+      const productUrl = dealerProductUrl(id);
+      const listingUrl = `${dealerBase}unsupported-redirect-listing/`;
+      const { supplier, guest, dealer, run } = await setupDealerRun([listingUrl], async () => ({
+        url: redirect, text: dealerPage(id, redirect),
+      }));
+      guest.set(listingUrl, dealerListing([[productUrl, 1500]]));
+      dealer.set(listingUrl, dealerListing([[productUrl, 1100]], { signedIn: true }));
+
+      const result = await run({ crawlOnly: true });
+
+      assert.equal(result.watches[0].counts.productPageErrors, 0);
+      assert.equal(Number((await itemOf(supplier, id)).costPrice), 1100);
+    }
+  });
+
+  test("does not save a dealer cost when the supplier item changed external ID during the crawl", async () => {
+    const id = "10238";
+    const productUrl = dealerProductUrl(id);
+    const listingUrl = `${dealerBase}changed-id-listing/`;
+    let documentId;
+    const { supplier, guest, dealer, run } = await setupDealerRun([listingUrl],
+      async (url) => ({ url, text: dealerPage(id) }),
+      async () => strapi.documents(SUPPLIER_ITEM_UID).update({ documentId, data: { externalId: "10239" } })
+    );
+    guest.set(listingUrl, dealerListing([[productUrl, 1500]]));
+    await run({ useDealer: false });
+    ({ documentId } = await itemOf(supplier, id));
+    dealer.set(listingUrl, dealerListing([[productUrl, 1200]], { signedIn: true }));
+
+    const result = await run({ crawlOnly: true });
+
+    assert.deepEqual([...result.confirmedCosts], []);
+    assert.equal((await itemOf(supplier, "10239")).costPrice, null);
+  });
+
+  test("holds both sale and cost when the item changes external ID before the work list read", async () => {
+    const id = "10238";
+    const productUrl = dealerProductUrl(id);
+    const listingUrl = `${dealerBase}reread-id-listing/`;
+    let retail = 1500;
+    const { supplier, guest, dealer, run } = await setupDealerRun([listingUrl], async (url) => ({ url, text: dealerPage(id, url, retail) }));
+    guest.set(listingUrl, dealerListing([[productUrl, 1500]]));
+    await run({ useDealer: false });
+    const { documentId } = await itemOf(supplier, id);
+    const product = await linkProduct(supplier, id);
+    await fixtures.products().where("document_id", product.documentId).update({ purchase_price: 1000, price: 1500, number_of: 10 });
+    retail = 2000;
+    guest.set(listingUrl, dealerListing([[productUrl, retail]]));
+    dealer.set(listingUrl, dealerListing([[productUrl, 1400]], { signedIn: true }));
+    const result = await run({ crawlOnly: true });
+    assert.equal(result.confirmedCosts.get(documentId)?.price, 1400);
+    await strapi.documents(SUPPLIER_ITEM_UID).update({ documentId, data: { externalId: "10239" } });
+
+    const plan = await withSettings({ minMarginPercent: 20 }, async () => {
+      const workList = await loadSupplierWorkList({
+        strapi, supplier: supplier.documentId, runAt: result.startedAt, confirmedCosts: result.confirmedCosts, itemIdentities: result.itemIdentities,
+      });
+      return planChanges({ workList, watchDocumentIds: null });
+    });
+
+    assert.deepEqual(plan.changes, []);
+    assert.ok(plan.warnings.some(({ code }) => code === "supplier-item-changed"));
+  });
+
+  for (const { timing, productChanged } of [
+    { timing: "before the first write", productChanged: false },
+    { timing: "before a stale product is retried", productChanged: true },
+  ]) {
+    test(`holds the whole plan when an item changes external ID ${timing}`, async (t) => {
+      const id = "10238";
+      const url = dealerProductUrl(id);
+      const listingUrl = `${dealerBase}write-id-listing/`;
+      let retail = 1500;
+      const { supplier, guest, dealer, run } = await setupDealerRun([listingUrl], async (url) => ({ url, text: dealerPage(id, url, retail) }));
+      guest.set(listingUrl, dealerListing([[url, retail]]));
+      await run({ useDealer: false });
+      const { documentId } = await itemOf(supplier, id);
+      const product = await linkProduct(supplier, id);
+      const rows = () => fixtures.products().where("document_id", product.documentId);
+      await rows().update({ purchase_price: 1000, price: 1500, number_of: 10, stock_base: 10 });
+      retail = 2000;
+      guest.set(listingUrl, dealerListing([[url, retail]]));
+      dealer.set(listingUrl, dealerListing([[url, 1800]], { signedIn: true }));
+      const crawl = await run({ crawlOnly: true });
+      const workList = await loadSupplierWorkList({
+        strapi, supplier: supplier.documentId, runAt: crawl.startedAt, confirmedCosts: crawl.confirmedCosts,
+      });
+      const plan = planChanges({ workList, watchDocumentIds: null });
+      assert.deepEqual(plan.changes.map(({ field }) => field).sort(), ["price", "purchasePrice"]);
+
+      const changeId = () => strapi.documents(SUPPLIER_ITEM_UID).update({ documentId, data: { externalId: "10239" } });
+      if (productChanged) {
+        await rows().update({ price: 1600 });
+        const transaction = strapi.db.transaction.bind(strapi.db);
+        t.mock.method(strapi.db, "transaction", async (...args) => {
+          const outcome = await transaction(...args);
+          if (outcome?.code === "product-changed") await changeId();
+          return outcome;
+        });
+      } else await changeId();
+      const applied = await applyChanges(strapi, plan);
+
+      assert.ok((await rows().select("purchase_price", "price")).every(({ purchase_price, price }) =>
+        Number(purchase_price) === 1000 && Number(price) === (productChanged ? 1600 : 1500)));
+      assert.deepEqual(applied.warnings.map(({ code }) => code), ["supplier-item-changed"]);
+    });
+  }
+
+  for (const useDealer of [false, true]) {
+    test(`keeps stored retail when an unlinked card is invalid (dealer: ${useDealer})`, async () => {
+      const id = "10238";
+      const url = dealerProductUrl(id);
+      const listingUrl = `${dealerBase}invalid-card-retail/`;
+      let fail = false;
+      const { supplier, guest, dealer, run } = await setupDealerRun([listingUrl], async (url) => {
+        if (fail) throw new HttpError("HTTP 500", { url, status: 500 });
+        return { url, text: dealerPage(id) };
+      });
+      guest.set(listingUrl, dealerListing([[url, 1500]]));
+      await run({ useDealer: false });
+      const before = await itemOf(supplier, id);
+      fail = true;
+      guest.set(listingUrl, dealerListing([[url, useDealer ? "120 800" : 0]]));
+      dealer.set(listingUrl, dealerListing([[url, 1200]], { signedIn: true }));
+
+      await run({ useDealer });
+
+      const after = await itemOf(supplier, id);
+      assert.equal(Number(after.price), 1500);
+      assert.ok(after.lastPageAt === null || +new Date(after.lastPageAt) === +new Date(before.lastPageAt));
+    });
+  }
+
+  test("reports item write errors without counting misses or changing stock", async () => {
+    const id = "10238";
+    const url = dealerProductUrl(id);
+    const listingUrl = `${dealerBase}write-error-listing/`;
+    let longName = false;
+    const { supplier, guest, dealer, run } = await setupDealerRun([listingUrl], async (url) => ({
+      url,
+      text: longName ? dealerPage(id).replace(/(<h1[^>]*>)[^<]+/, `$1${"N".repeat(256)}`) : dealerPage(id),
+    }));
+    guest.set(listingUrl, dealerListing([[url, 1500]]));
+    await run({ useDealer: false });
+    const product = await linkProduct(supplier, id);
+    const before = await itemOf(supplier, id);
+    await strapi.documents(SUPPLIER_ITEM_UID).update({ documentId: before.documentId, data: { missedRuns: 1 } });
+    const rows = () => fixtures.products().where("document_id", product.documentId);
+    await rows().update({ number_of: 10, stock_base: 10 });
+    await strapi.documents(SUPPLIER_UID).update({ documentId: supplier.documentId, data: { mode: "apply" } });
+    dealer.set(listingUrl, dealerListing([[url, 1100]], { signedIn: true }));
+    longName = true;
+
+    for (let i = 0; i < 2; i += 1) {
+      const { crawl } = await run();
+      assert.deepEqual(crawl.watches[0].errors.map(({ code }) => code), ["write"]);
+      assert.equal(crawl.watches[0].counts.missed, 0);
+    }
+    const item = await itemOf(supplier, id);
+    assert.equal(item.state, before.state);
+    assert.equal(item.missedRuns, 0);
+    assert.equal(+new Date(item.lastSeenAt), +new Date(before.lastSeenAt));
+    assert.ok((await rows().select("number_of")).every(({ number_of }) => number_of === 10));
+  });
+
+  test("batches last-seen updates for unchanged guest-only items", async (t) => {
+    const ids = ["10238", "10239"];
+    const listingUrl = `${dealerBase}guest-only-listing/`;
+    const cards = ids.map((id) => [dealerProductUrl(id), 1500]);
+    const { supplier, guest, run } = await setupDealerRun([listingUrl], async (url) => ({
+      url, text: dealerPage(ids.find((id) => dealerProductUrl(id) === url), url),
+    }));
+    guest.set(listingUrl, dealerListing(cards));
+    await run({ useDealer: false });
+    const items = await itemRows(supplier);
+    const dbQuery = strapi.db.query.bind(strapi.db);
+    const batches = [];
+    t.mock.method(strapi.db, "query", (uid) => {
+      const query = dbQuery(uid);
+      if (uid !== SUPPLIER_ITEM_UID) return query;
+      const updateMany = query.updateMany.bind(query);
+      return {
+        ...query,
+        updateMany: (args) => {
+          if (args.data.lastSeenAt) batches.push(args.where.id.$in);
+          return updateMany(args);
+        },
+      };
+    });
+
+    const result = await run({ useDealer: false, crawlOnly: true });
+
+    assert.equal(result.watches[0].counts.unchanged, 2);
+    assert.deepEqual(batches, [items.map(({ id }) => id)]);
+  });
+
+  test("incomplete pagination cannot bypass the listing shrink guard", async () => {
+    const ids = ["10238", "10239"];
+    const listingUrl = `${dealerBase}shrunk-pagination/`;
+    const next = `${listingUrl}?page=2`;
+    let retail = 1500;
+    const { supplier, guest, run } = await setupDealerRun([listingUrl], async (url) => {
+      if (url === next) throw new HttpError("forbidden", { url, status: 403 });
+      return { url, text: dealerPage(ids.find((id) => dealerProductUrl(id) === url), url, retail) };
+    });
+    const cards = () => ids.map((id) => [dealerProductUrl(id), retail]);
+    guest.set(listingUrl, dealerListing(cards()));
+    await run({ useDealer: false, crawlOnly: true });
+    await strapi.db.query(SUPPLIER_WATCH_UID).update({
+      where: { supplier: { documentId: supplier.documentId } },
+      data: { lastListedCount: 21, shrinkCount: 2, shrinkStreak: 2 },
+    });
+
+    retail = 1650;
+    guest.set(listingUrl, dealerListing(cards(), { next }));
+    const result = watchResult(await run({ useDealer: false, crawlOnly: true }));
+    assert.equal(result.status, "failed");
+    assert.equal(result.reason.code, "listing-shrank");
+    assert.equal(result.errors[0].status, 403);
+    assert.deepEqual((await itemRows(supplier)).map(({ price }) => Number(price)), [1500, 1500]);
+  });
+
+  for (const [mode, useDealer, loginFailed] of [
+    ["guest", false, false],
+    ["dealer", true, false],
+    ["failed dealer login", true, true],
+  ]) {
+    test(`a zero guest card price cannot block page-confirmed price and stock in ${mode} mode`, async () => {
+      const id = "10238";
+      const listingUrl = `${dealerBase}guest-card-without-price/`;
+      const url = dealerProductUrl(id);
+      let page = dealerPage(id);
+      const { supplier, guest, dealer, run } = await setupDealerRun([listingUrl], async () => ({ url, text: page }));
+      guest.set(listingUrl, dealerListing([[url, 1500]]));
+      await run({ useDealer: false, crawlOnly: true });
+      const product = await linkProduct(supplier, id);
+      const productRows = () => fixtures.products().where("document_id", product.documentId);
+      await productRows().update({ price: 1500, number_of: 10, stock_base: 10 });
+      await strapi.documents(SUPPLIER_UID).update({ documentId: supplier.documentId, data: { mode: "apply" } });
+
+      guest.set(listingUrl, dealerListing([[url, 0]]));
+      dealer.set(listingUrl, dealerListing([[url, 1200]], { signedIn: true }));
+      page = dealerPage(id, url, 1650).replace("one-card__available", "one-card__not-available");
+
+      const result = await run({ useDealer, loginFailed });
+
+      assert.equal(result.status, "ok");
+      const item = await itemOf(supplier, id);
+      assert.equal(item.inStock, false);
+      assert.equal(Number(item.price), 1650);
+      assert.equal(item.costPrice, null);
+      assert.ok((await productRows().select("price", "number_of")).every(({ price, number_of }) =>
+        Number(price) === 1650 && Number(number_of) === 0));
+      assert.deepEqual(result.apply.warnings, []);
+      assert.doesNotMatch(formatRunReport(result).join("\n"), /роздрібну ціну \(РРЦ\) не підтверджено/);
+      const expectedWarnings = loginFailed ? ["dealer-login-failed"] : useDealer ? ["kalyanchik-dealer-listing-incomplete"] : [];
+      assert.deepEqual(result.crawl.warnings.map(({ code }) => code), expectedWarnings);
+    });
+  }
+
+  test("uses valid listing cards without counting missing cards when the page is incomplete", async () => {
+    const ids = ["10238", "10239"];
+    const [first, second] = ids.map(dealerProductUrl);
+    const listingUrl = `${dealerBase}partial-listing/`;
+    const { supplier, guest, run } = await setupDealerRun([listingUrl], async (url) => ({
+      url, text: dealerPage(ids[url === first ? 0 : 1], url),
+    }));
+    const listing = dealerListing([[first, 1500], [second, 1500]], { next: "https://example.test/" });
+    guest.set(listingUrl, listing.replace(">Купить</a>", ">Unknown</a>"));
+
+    const result = await run({ useDealer: false, crawlOnly: true });
+
+    assert.equal(result.watches[0].counts.listed, 1);
+    assert.equal(result.watches[0].errors.length, 2);
+    assert.equal(result.missesCounted, false);
+    assert.ok(await itemOf(supplier, ids[1]));
+  });
+
+  test("reports unresolved priced aliases and skips extra reads for aliases without a dealer price", async () => {
+    const ids = ["10238", "10239"];
+    const first = `${dealerBase}priced-alias/`;
+    const second = `${dealerBase}unpriced-alias/`;
+    const listingUrl = `${dealerBase}alias-request-listing/`;
+    const requests = [];
+    let fail = false;
+    const { supplier, guest, dealer, run } = await setupDealerRun([listingUrl], async (url) => {
+      requests.push(url);
+      if (url === first && fail) throw new HttpError("HTTP 500", { url, status: 500 });
+      return { url, text: dealerPage(ids[url === first ? 0 : 1], url) };
+    }, async () => requests.push("dealer-listing"));
+    guest.set(listingUrl, dealerListing([[first, 1500], [second, 1500]]));
+    await run({ useDealer: false });
+    requests.length = 0;
+    fail = true;
+    dealer.set(listingUrl, dealerListing([[first, 1100]], { signedIn: true }));
+
+    const result = await run({ crawlOnly: true });
+
+    assert.deepEqual(requests, ["dealer-listing", first]);
+    assert.equal((await itemOf(supplier, ids[0])).costPrice, null);
+    assert.ok(result.warnings.some(({ code, detail }) => code === "kalyanchik-dealer-listing-incomplete" && detail === listingUrl));
+  });
+
+  test("ambiguous retail keeps a stored supplier price out of the sale price calculation", async () => {
+    const id = "10238";
+    const productUrl = dealerProductUrl(id);
+    const listingUrl = `${dealerBase}ambiguous-retail-listing/`;
+    let retail = 4800;
+    const { supplier, guest, dealer, run } = await setupDealerRun([listingUrl],
+      async (url) => ({ url, text: dealerPage(id, url, retail) })
+    );
+    guest.set(listingUrl, dealerListing([[productUrl, retail]]));
+    await run({ useDealer: false });
+    const product = await linkProduct(supplier, id);
+    const productRows = () => fixtures.products().where("document_id", product.documentId);
+    await productRows().update({ purchase_price: 1000, price: 4500, number_of: 10, stock_base: 10 });
+    await strapi.documents(SUPPLIER_UID).update({ documentId: supplier.documentId, data: { mode: "apply" } });
+    retail = "120 800";
+    guest.set(listingUrl, dealerListing([[productUrl, retail]]));
+    dealer.set(listingUrl, dealerListing([[productUrl, 1200]], { signedIn: true }));
+
+    const result = await run();
+
+    assert.deepEqual(result.apply.changes, []);
+    assert.ok((await productRows().select("price")).every(({ price }) => Number(price) === 4500));
+    const item = await itemOf(supplier, id);
+    assert.equal(Number(item.price), 4800);
+    assert.equal(item.lastPageAt, null);
+    const report = formatRunReport(result).join("\n");
+    assert.equal(report.match(/роздрібну ціну \(РРЦ\) не підтверджено/g)?.length, 1);
+    assert.doesNotMatch(report, /картку постачальника не вдалося відкрити|дані постачальника цього разу не оновлено/);
+  });
+
+  test("dealer confirmations are identical across listing and card order permutations", async () => {
+    const productIds = ["10238", "10239", "10240", "10241", "10242", "10243"];
+    const [lowRetail, conflict, accepted, failed, ambiguous, variant] = productIds.map(dealerProductUrl);
+    const urls = [`${dealerBase}mixed-one/`, `${dealerBase}mixed-two/`];
+    const shared = `${dealerBase}mixed-canonical/`;
+    const guestCards = [
+      [[lowRetail, 1400], [conflict, 1500], [accepted, 1500], [failed, 1500]],
+      [[lowRetail, 900], [conflict, 1500], [ambiguous, "120 800"], [variant, 1500]],
+    ];
+    const dealerCards = [
+      [[lowRetail, 1800], [conflict, 1100], [accepted, 1200], [failed, 1500]],
+      [[conflict, 1800], [shared, 1000], [ambiguous, 1200], [variant, 1300]],
+    ];
+    const outcomes = [];
+    for (const [listingOrder, cardOrder] of [[[0, 1], false], [[1, 0], true], [[0, 1], true], [[1, 0], false]]) {
+      const { supplier, guest, dealer, run } = await setupDealerRun(listingOrder.map((index) => urls[index]), async (url) => {
+        if (url === failed) throw new HttpError("HTTP 500", { url, status: 500 });
+        const id = productIds.find((candidate) => dealerProductUrl(candidate) === url);
+        return { url, text: dealerPage(id, url === variant ? accepted : url === lowRetail || url === conflict ? shared : url) };
+      });
+      const ordered = (cards) => cardOrder ? [...cards].reverse() : cards;
+      for (const [index, url] of urls.entries()) {
+        guest.set(url, dealerListing(ordered(guestCards[index])));
+        dealer.set(url, dealerListing(ordered(dealerCards[index]), { signedIn: true }));
+      }
+      const result = await run({ crawlOnly: true });
+      assert.ok(result.watches.every((watch) => !Object.hasOwn(watch, "repeatedCards")));
+      const items = await itemRows(supplier);
+      outcomes.push(items.filter((item) => result.confirmedCosts.has(item.documentId)).map((item) => [
+        item.externalId, result.confirmedCosts.get(item.documentId).price,
+      ]).sort());
+    }
+    assert.deepEqual(outcomes, Array.from({ length: 4 }, () => [[productIds[2], 1200], [productIds[5], 1300]]));
+  });
+
+  for (const retail of [1500, null]) {
+    test(`rejects both dealer keys of one product with ${retail === null ? "unconfirmed" : "lower"} retail`, async () => {
+      const id = "10238";
+      const alias = `${dealerBase}hornet-eco/`;
+      const idUrl = dealerProductUrl(id);
+      const urls = [`${dealerBase}alias-listing/`, `${dealerBase}id-listing/`];
+      let pageAvailable = true;
+      const { supplier, guest, dealer, run } = await setupDealerRun(urls, async (url) => {
+        if (!pageAvailable) throw new HttpError("HTTP 500", { url, status: 500 });
+        return { url, text: dealerPage(id, alias) };
+      });
+      guest.set(urls[0], dealerListing([[alias, 1500]]));
+      guest.set(urls[1], dealerListing([[idUrl, 1500]]));
+      await run({ useDealer: false });
+
+      const product = await linkProduct(supplier, id);
+      const productRows = () => fixtures.products().where("document_id", product.documentId);
+      await productRows().update({ purchase_price: 1100, price: 1500, number_of: 10, stock_base: 10 });
+      await strapi.documents(SUPPLIER_UID).update({ documentId: supplier.documentId, data: { mode: "apply" } });
+      pageAvailable = retail !== null;
+      for (const [index, url] of urls.entries()) {
+        const cardUrl = index === 0 ? alias : idUrl;
+        guest.set(url, dealerListing([[cardUrl, retail]]));
+        dealer.set(url, dealerListing([[cardUrl, 4800]], { signedIn: true }));
+      }
+
+      const result = await withSettings({ minMarginPercent: 20 }, () => run());
+
+      const rows = await productRows().select("purchase_price", "price");
+      assert.deepEqual(rows.map((row) => [Number(row.purchase_price), Number(row.price)]), rows.map(() => [1100, 1500]));
+      assert.equal((await itemOf(supplier, id)).costPrice, null);
+      assert.deepEqual(result.crawl.watches.map((watch) => watch.counts.costPricesRead), [0, 0]);
+    });
+  }
+
+  for (const [description, retailFirst, paginate] of [
+    ["priced listing first", true, false],
+    ["unpriced listing first", false, false],
+    ["priced card on a later page", false, true],
+  ]) {
+    test(`reports each rejected product once with ${description}`, async () => {
+      const ids = ["10238", "10239", "10240"];
+      const productUrls = ids.map(dealerProductUrl);
+      const urls = [`${dealerBase}listing-first/`, `${dealerBase}listing-second/`];
+      const missing = paginate ? urls[0] : urls[retailFirst ? 1 : 0];
+      const priced = paginate ? `${urls[0]}?page=2` : urls[retailFirst ? 0 : 1];
+      let pageAvailable = true;
+      const { supplier, guest, dealer, run } = await setupDealerRun(paginate ? [urls[0]] : urls, async (url) => {
+        if (!pageAvailable && url === productUrls[0]) throw new HttpError("HTTP 500", { url, status: 500 });
+        return { url, text: dealerPage(ids[productUrls.indexOf(url)]) };
+      });
+      const pricedCards = productUrls.map((url) => [url, 1500]);
+      const next = paginate ? priced : "";
+      guest.set(missing, dealerListing([[productUrls[0], 1500]], { next }));
+      guest.set(priced, dealerListing(pricedCards));
+      await run({ useDealer: false });
+      const product = await linkProduct(supplier, ids[1]);
+      const productRows = () => fixtures.products().where("document_id", product.documentId);
+      await productRows().update({ purchase_price: 1100, price: 1500, number_of: 10, stock_base: 10 });
+      await strapi.documents(SUPPLIER_UID).update({ documentId: supplier.documentId, data: { mode: "apply" } });
+      pageAvailable = false;
+      guest.set(missing, dealerListing([[productUrls[0], null]], { next }));
+      dealer.set(missing, dealerListing([[productUrls[0], 1500]], { signedIn: true, next }));
+      dealer.set(priced, dealerListing(pricedCards, { signedIn: true }));
+
+      const result = await withSettings({ minMarginPercent: 20 }, () => run());
+
+      const rows = await productRows().select("purchase_price", "price");
+      assert.deepEqual(rows.map((row) => [Number(row.purchase_price), Number(row.price)]), rows.map(() => [1100, 1500]));
+      assert.deepEqual(result.crawl.warnings.map(({ code, count }) => [code, count]), [
+        ["kalyanchik-retail-price-rejected", 3],
+      ]);
+      assert.deepEqual((await itemRows(supplier)).map((item) => item.costPrice), [null, null, null]);
+    });
+  }
+
+  test("does not use a lone dealer cost when the card has no retail price and the product page fails", async () => {
+    const id = "10238";
+    const itemUrl = dealerProductUrl(id);
+    const listingUrl = `${dealerBase}missing-retail/`;
+    let pageAvailable = true;
+    const { supplier, guest, dealer, run } = await setupDealerRun([listingUrl], async (url) => {
+      if (!pageAvailable) throw new HttpError("HTTP 500", { url, status: 500 });
+      return { url, text: dealerPage(id) };
+    });
+    guest.set(listingUrl, dealerListing([[itemUrl, 1500]]));
+    await run({ useDealer: false });
+    pageAvailable = false;
+    guest.set(listingUrl, dealerListing([[itemUrl, null]]));
+    dealer.set(listingUrl, dealerListing([[itemUrl, 1200]], { signedIn: true }));
+
+    const result = await run();
+
+    assert.equal(result.crawl.watches[0].counts.productPageErrors, 1);
+    assert.equal(result.crawl.watches[0].counts.costPricesRead, 0);
+    assert.equal((await itemOf(supplier, id)).costPrice, null);
+  });
+
+  test("resolves canonical and redirect target costs and rejects conflicting aliases", async () => {
+    const id = "10238";
+    const listed = dealerProductUrl(id);
+    const canonical = `${dealerBase}hornet-eco-canonical/`;
+    const target = `${dealerBase}hornet-eco-target/`;
+    const listingUrl = `${dealerBase}alias-targets/`;
+    const { supplier, guest, dealer, run } = await setupDealerRun([listingUrl], async () => ({
+      url: target,
+      text: dealerPage(id, canonical),
+    }));
+    guest.set(listingUrl, dealerListing([[listed, 1500]]));
+    await run({ useDealer: false });
+    await linkProduct(supplier, id);
+
+    for (const [alias, cost] of [[canonical, 1100], [target, 1200]]) {
+      dealer.set(listingUrl, dealerListing([[alias, cost]], { signedIn: true }));
+      const result = await run();
+      assert.equal(result.crawl.watches[0].counts.costPricesRead, 1);
+      assert.equal(Number((await itemOf(supplier, id)).costPrice), cost);
+    }
+
+    dealer.set(listingUrl, dealerListing([[listed, 1000], [canonical, 1100], [target, 1200]], { signedIn: true }));
+    const result = await run();
+    assert.equal(result.crawl.watches[0].counts.costPricesRead, 0);
+    assert.equal(Number((await itemOf(supplier, id)).costPrice), 1200);
+  });
+
+  test("does not use a dealer price from a listing card that redirects to a different product", async () => {
+    const base = "https://opt.kalyanchik.ua/";
+    const listingUrl = `${base}redirected-listing/`;
+    const { supplier } = await setup({ watches: [{ listingUrl }] });
+    const original = `${base}10239_kalyan_hornet_eco_01/`;
+    const target = `${base}10238_kalyan_hornet_eco_01/`;
+    const guest = `
+      <main class="catalog-block__right"><div id="catalog-list">
+        <div class="productions-slider__card">
+          <a href="${original}"><span class="prod-name">Hornet ECO 01</span></a>
+          <span class="prod-price__opt">1500 грн</span>
+          <a class="btn-buy">Купить</a>
+        </div>
+      </div></main>`;
+    const dealer = guest.replace("1500 грн", "1200 грн").replace("<main", '<a href="/logout/">Logout</a><main');
+    const fetchText = async (url) => url === listingUrl
+      ? { url, text: guest }
+      : { url: target, text: fixture("product-no-options.html") };
+    const env = { KALYANCHIK_DEALER_LOGIN: "example@example.test", KALYANCHIK_DEALER_PASSWORD: "test-password" };
+    const sessionFetchText = async (url, options) => ({
+      url,
+      text: options?.form ? "Account" : url === `${base}login/` ? fixture("kalyanchik-dealer-login.html") : dealer,
+    });
+
+    nextDay();
+    const result = await runSupplier({ strapi, supplier: supplier.documentId, now, deps: { fetchText, sessionFetchText, env } });
+
+    assert.equal(result.status, "ok");
+    assert.equal(result.crawl.watches[0].counts.costPricesRead, 0);
+    assert.deepEqual(result.crawl.warnings.map((warning) => warning.code), ["kalyanchik-dealer-listing-incomplete"]);
+    assert.equal((await itemOf(supplier, "10238")).costPrice, null);
   });
 
   const unlinkProduct = (product) => strapi.db.query(SUPPLIER_LINK_UID).deleteMany({ where: { product: product.documentId } });
@@ -871,6 +1769,7 @@ describe("supplier crawl on Strapi", { skip: SKIP_REASON }, () => {
     );
     let stored = await itemOf(supplier, "1252");
     assert.equal(stored.state, "gone");
+    assert.equal(stored.missedRuns, 2);
     assert.equal(stored.lastPageError.status, 500);
 
     site.heal(`${BASE}1252_item/`);

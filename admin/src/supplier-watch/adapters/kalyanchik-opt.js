@@ -1,6 +1,7 @@
 "use strict";
 
-const { ParseError, attribute, hasClass, openingTags, parsePrice, stripNonContent, textOf } = require("../html");
+const { DomUtils, parseDOM } = require("htmlparser2");
+const { ParseError, attribute, hasClass, openingTags, stripNonContent, textOf } = require("../html");
 const { fieldValue, productImages, sectionBetween, variantOptions } = require("./kalyanchik-page");
 
 const NAME = "kalyanchik-opt";
@@ -15,6 +16,17 @@ const TITLE_SUFFIX = /\s+оптом(?:\s*-\s*\S*)?$/i;
 const GENERIC_BRAND_SUFFIX = /\s(hookah|bowls)$/;
 const MIN_ALIAS_LENGTH = 4;
 const UKRAINIAN_PATH = /^\/uk(?:\/|$)/i;
+const DEALER_LOGIN_URL = new URL("login/", BASE_URL).href;
+const DEALER_LOGIN_PATH = /^\/(?:simple)?login\/?$/i;
+const DEALER_LOGIN_ROUTE = /^account\/(?:simple)?login$/i;
+const DEALER_LOGOUT_PATH = /^\/logout\/?$/i;
+const CARD_PRICE_CLASS = "prod-price__opt";
+const DEALER_EMAIL_FIELD = /^(email|login|username)$/i;
+const GUEST_BUY_CLASS = "modal-login";
+const STRUCK_CLASS = /(?:^|[\s_-])(?:old|strike|strikethrough|through|line-through|crossed)(?=$|[\s_-])/i;
+const PRICE_NUMBER = /[+−-]?(?:\d{1,2}(?:[ \u00a0\u2009\u202f]\d{3}(?!\d))+|\d+)(?:[.,]\d+)?/g;
+const MAX_PRICE = 200000;
+const MAX_DEALER_PAGES = 500;
 
 const withoutCredentials = (raw) => String(raw).replace(/\/\/[^/?#\s]*@/, "//");
 
@@ -40,6 +52,14 @@ const normalizeUrl = (raw, base = BASE_URL) => {
   if (["", "1"].includes(url.searchParams.get("page"))) url.searchParams.delete("page");
   url.searchParams.sort();
   return url.href;
+};
+
+const supportedUrl = (raw, base) => {
+  try {
+    return normalizeUrl(raw, base);
+  } catch {
+    return null;
+  }
 };
 
 const externalIdFromUrl = (raw) => {
@@ -130,36 +150,222 @@ const parseCard = (card, pageUrl) => {
   const nameMatch = /<span\b[^>]*class="prod-name"[^>]*>([\s\S]*?)<\/span>/.exec(card);
   const name = nameMatch ? textOf(nameMatch[1]) : "";
   if (!name) throw new ParseError("product card without a name", url);
-  const priceMatch = /class="prod-price__opt"[^>]*>([\s\S]*?)<\//.exec(card);
+  const { price, invalid } = cardPrice(card);
   return {
     externalId: externalIdFromUrl(url),
     url,
     name,
-    price: priceMatch ? parsePrice(textOf(priceMatch[1])) : null,
-    inStock: stockFromCard(card, url),
+    price,
+    ...(invalid ? { priceInvalid: true } : {}),
   };
 };
 
-const parseListing = (html, pageUrl) => {
+const readListing = (html, pageUrl) => {
   if (typeof html !== "string" || html.trim() === "") throw new ParseError("empty listing page", pageUrl);
-  const page = stripNonContent(html);
+  const page = stripNonContent(html, "\n");
   if (!/class="catalog-block__right\b/.test(page)) throw new ParseError("not a listing page", pageUrl);
   const current = normalizeUrl(pageUrl);
   const region = sectionBetween(page, /<div\b[^>]*id="catalog-list"/, ['id="pagination"', 'class="pagination--wrap"', "</main>"]) ?? "";
   const starts = openingTags(region, "div").filter(([tag]) => hasClass(tag, "productions-slider__card"));
   if (starts.length === 0) throw new ParseError("listing page has no product cards", pageUrl);
-  const items = starts.map((start, index) =>
-    parseCard(region.slice(start.index, starts[index + 1]?.index ?? region.length), current)
-  );
+  const cards = starts.map((start, index) => region.slice(start.index, starts[index + 1]?.index ?? region.length));
   const next = openingTags(page, "a").find(([tag]) => hasClass(tag, "next-pagination"));
   const nextHref = next ? attribute(next[0], "href") : null;
-  const nextUrl = nextHref ? normalizeUrl(nextHref, current) : null;
-  return { items, nextUrl: nextUrl === current ? null : nextUrl, brands: manufacturerBrands(page) };
+  const nextUrl = nextHref ? supportedUrl(nextHref, current) : null;
+  const paginationError = next && (!nextUrl || nextUrl === current)
+    ? new ParseError("invalid next listing page", current)
+    : null;
+  return { page, current, cards, nextUrl: paginationError ? null : nextUrl, paginationError };
 };
 
-const parseProduct = (html, pageUrl, { brands } = {}) => {
+const parseListing = (html, pageUrl) => {
+  const { page, current, cards, nextUrl, paginationError } = readListing(html, pageUrl);
+  const items = [];
+  const errors = [];
+  const retailOnly = [];
+  for (const card of cards) {
+    let parsed;
+    try {
+      parsed = parseCard(card, current);
+      items.push({ ...parsed, inStock: stockFromCard(card, parsed.url) });
+    } catch (error) {
+      if (!(error instanceof ParseError)) throw error;
+      if (parsed) retailOnly.push(parsed);
+      errors.push(error);
+    }
+  }
+  if (paginationError) errors.push(paginationError);
+  return { items, nextUrl, brands: manufacturerBrands(page), errors, retailOnly };
+};
+
+const dealerUrl = (raw, base = BASE_URL) => {
+  try {
+    const url = new URL(raw, base);
+    return url.origin === `https://${HOST}` && !url.username && !url.password ? url : null;
+  } catch {
+    return null;
+  }
+};
+
+const findLoginForm = (page) => {
+  for (const [, tag, body] of page.matchAll(/(<form\b[^>]*>)([\s\S]*?)<\/form\s*>/gi)) {
+    const inputs = openingTags(body, "input")
+      .map(([input]) => ({
+        type: (attribute(input, "type") ?? "text").toLowerCase(),
+        name: attribute(input, "name"),
+        value: attribute(input, "value") ?? "",
+      }))
+      .filter((input) => input.name);
+    const password = inputs.find((input) => input.type === "password");
+    const email = inputs.find((input) => input.type === "email" || (input.type === "text" && DEALER_EMAIL_FIELD.test(input.name)));
+    if (password && email) return { tag, inputs, email: email.name, password: password.name };
+  }
+  return null;
+};
+
+const dealerWarning = (code, message, detail) => ({ code, message, ...(detail ? { detail } : {}) });
+
+const loginDealer = async (fetchText, email, password) => {
+  const login = await fetchText(DEALER_LOGIN_URL);
+  const page = stripNonContent(login.text);
+  const form = findLoginForm(page);
+  const pageUrl = dealerUrl(login.url ?? DEALER_LOGIN_URL);
+  if (!form || !pageUrl || attribute(form.tag, "method")?.toLowerCase() !== "post") return false;
+  const baseTag = openingTags(page, "base")[0]?.[0];
+  const baseHref = baseTag ? attribute(baseTag, "href") : null;
+  const base = new URL(baseHref || pageUrl, pageUrl);
+  const action = attribute(form.tag, "action")?.trim();
+  const target = action ? dealerUrl(action, base) : pageUrl;
+  if (!target) return false;
+  const loginRoute = ["/", "/index.php"].includes(target.pathname) && DEALER_LOGIN_ROUTE.test(target.searchParams.get("route") ?? "");
+  if (!loginRoute && !DEALER_LOGIN_PATH.test(target.pathname)) return false;
+  const hidden = Object.fromEntries(form.inputs.filter((input) => input.type === "hidden").map(({ name, value }) => [name, value]));
+  const response = await fetchText(target.href, { form: { ...hidden, [form.email]: email, [form.password]: password }, retries: 0 });
+  return Boolean(dealerUrl(response.url ?? target.href) && !findLoginForm(stripNonContent(response.text)));
+};
+
+const hasDealerSession = (page, current) =>
+  openingTags(page, "a").some(([tag]) => {
+    const href = attribute(tag, "href");
+    const url = href && dealerUrl(href, current);
+    return url && (DEALER_LOGOUT_PATH.test(url.pathname) || url.searchParams.get("route") === "account/logout");
+  });
+
+const isStruck = (node) =>
+  ["s", "del", "strike"].includes(node.name) ||
+  STRUCK_CLASS.test(node.attribs?.class ?? "") ||
+  /text-decoration(?:-line)?\s*:[^;]*\bline-through\b/i.test(node.attribs?.style ?? "");
+
+const priceBlocks = (nodes) => nodes.flatMap((node) => {
+  if (isStruck(node)) return [];
+  if (node.attribs?.class?.split(/\s+/).includes(CARD_PRICE_CLASS)) return [node];
+  return priceBlocks(node.children ?? []);
+});
+
+const priceTextOf = (node) => {
+  if (isStruck(node)) return "";
+  if (node.type === "text") return node.data;
+  return (node.children ?? []).map(priceTextOf).join("\n");
+};
+
+const singlePrice = (priceText) => {
+  const [number, extra] = priceText.matchAll(PRICE_NUMBER);
+  if (!number || extra) return null;
+  const prefix = priceText.slice(0, number.index).trimEnd();
+  const suffix = priceText.slice(number.index + number[0].length).trimStart();
+  if (/[+−-]$/.test(prefix) || suffix.startsWith("%")) return null;
+  const value = Number(number[0].replace(/\s/g, "").replace(",", "."));
+  return value > 0 && value <= MAX_PRICE ? value : null;
+};
+
+const cardPrice = (card, { dealer = false } = {}) => {
+  // Guest listings sometimes terminate a plain-text price span with </p>.
+  const markup = card.replace(/(<span\b[^>]*>)([^<]*)<\/p\s*>/gi, (match, tag, value) =>
+    hasClass(tag, CARD_PRICE_CLASS) ? `${tag}${value}</span>` : match
+  );
+  const nodes = parseDOM(markup);
+  const [root] = nodes;
+  if (!root || (dealer && /Р[\s\u200b]*Р[\s\u200b]*Ц/i.test(DomUtils.textContent(nodes)))) return { price: null };
+  const blocks = priceBlocks([root]);
+  const price = blocks.length === 1 ? singlePrice(priceTextOf(blocks[0])) : null;
+  const hasPrice = DomUtils.findOne((node) => node.attribs?.class?.split(/\s+/).includes(CARD_PRICE_CLASS), [root]);
+  return { price, invalid: price === null && Boolean(hasPrice) };
+};
+
+const readDealerListing = (html, pageUrl, listingUrl) => {
+  const page = stripNonContent(html, "\n");
+  if (!hasDealerSession(page, pageUrl)) return null;
+  const { cards, current, nextUrl, paginationError } = readListing(page, pageUrl);
+  const costs = [];
+  let incomplete = Boolean(paginationError);
+  for (const card of cards) {
+    const { price } = cardPrice(card, { dealer: true });
+    const href = productLink(card);
+    const url = href && supportedUrl(href, current);
+    const guestCard = openingTags(card, "a").some(([tag]) => hasClass(tag, GUEST_BUY_CLASS));
+    const cost = guestCard ? null : price;
+    if (!url || cost === null) incomplete = true;
+    if (url) costs.push({ externalId: externalIdFromUrl(url), url, price: cost, listingUrl });
+  }
+  return { costs, nextUrl, incomplete };
+};
+
+const loadCosts = async ({ fetchText, listingUrls, env = process.env }) => {
+  const email = env.KALYANCHIK_DEALER_LOGIN;
+  const password = env.KALYANCHIK_DEALER_PASSWORD;
+  if (!email || !password) return { costs: null, warning: null };
+
+  const loginFailed = (detail) => ({
+    costs: null,
+    warning: dealerWarning("dealer-login-failed", "the Kalyanchik dealer login could not be verified", detail),
+  });
+  try {
+    if (!(await loginDealer(fetchText, email, password))) return loginFailed();
+  } catch (error) {
+    return loginFailed(Number.isInteger(error?.status) ? `HTTP ${error.status}` : null);
+  }
+
+  const costs = [];
+  const incompleteUrls = new Set();
+  let authenticated = false;
+  let sessionMissing = false;
+  for (const listingUrl of new Set(listingUrls)) {
+    const visited = new Set();
+    try {
+      let url = normalizeUrl(listingUrl);
+      while (url) {
+        if (visited.has(url) || visited.size >= MAX_DEALER_PAGES) {
+          incompleteUrls.add(withoutCredentials(listingUrl));
+          break;
+        }
+        visited.add(url);
+        const response = await fetchText(url);
+        const listing = readDealerListing(response.text, response.url ?? url, withoutCredentials(listingUrl));
+        if (!listing) {
+          sessionMissing = true;
+          incompleteUrls.add(withoutCredentials(listingUrl));
+          break;
+        }
+        authenticated = true;
+        if (listing.incomplete) incompleteUrls.add(withoutCredentials(listingUrl));
+        for (const cost of listing.costs) costs.push(cost);
+        url = listing.nextUrl;
+      }
+    } catch {
+      incompleteUrls.add(withoutCredentials(listingUrl));
+    }
+  }
+  if (sessionMissing && !authenticated) return loginFailed();
+  return {
+    costs,
+    warning: null,
+    incompleteUrls,
+  };
+};
+
+const parseProduct = (html, pageUrl, { brands, requestUrl } = {}) => {
   if (typeof html !== "string" || html.trim() === "") throw new ParseError("empty product page", pageUrl);
-  const page = stripNonContent(html);
+  const page = stripNonContent(html, "\n");
   const info = sectionBetween(page, /<div class="one-card__info"/, ['class="one-card__tabs', "</main>"]);
   if (!info) throw new ParseError("not a product page", pageUrl);
 
@@ -171,9 +377,19 @@ const parseProduct = (html, pageUrl, { brands } = {}) => {
   const name = title ? textOf(title[1]).replace(TITLE_SUFFIX, "") : "";
   if (!name) throw new ParseError("product page without a name", pageUrl);
 
-  const priceText = fieldValue(info, PRICE_LABEL);
-  if (!priceText || !/\d/.test(priceText)) throw new ParseError("product page without a recommended retail price", pageUrl);
-  const price = parsePrice(priceText);
+  const nodes = parseDOM(info);
+  const isRetailLabel = (node) => node.name === "span" && DomUtils.textContent(node).trim() === PRICE_LABEL;
+  if (!DomUtils.findOne(isRetailLabel, nodes)) throw new ParseError("product page without a recommended retail price", pageUrl);
+  for (const struck of DomUtils.findAll(isStruck, nodes)) DomUtils.removeElement(struck);
+
+  const labels = DomUtils.findAll(isRetailLabel, nodes);
+  let price = null;
+  if (labels.length === 1) {
+    const [label] = labels;
+    const siblings = label.parent.children;
+    const values = siblings.slice(siblings.indexOf(label) + 1);
+    if (values.some((node) => node.name === "span")) price = singlePrice(values.map(priceTextOf).join("\n"));
+  }
 
   const available = openingTags(info, "span").map(([tag]) => tag);
   let inStock;
@@ -183,12 +399,16 @@ const parseProduct = (html, pageUrl, { brands } = {}) => {
 
   const canonicalTag = openingTags(page, "link").find(([tag]) => attribute(tag, "rel") === "canonical");
   const canonical = canonicalTag ? attribute(canonicalTag[0], "href") : null;
-  const url = normalizeUrl(canonical || pageUrl, pageUrl);
+  const responseUrl = requestUrl ? supportedUrl(pageUrl) : null;
+  const url = requestUrl
+    ? (canonical && supportedUrl(canonical, pageUrl)) || responseUrl || requestUrl
+    : normalizeUrl(canonical || pageUrl, pageUrl);
   const knownBrands = Array.isArray(brands) && brands.length > 0 ? brands : menuBrands(page);
 
   return {
     externalId,
     url,
+    ...(requestUrl ? { responseUrl } : {}),
     name,
     brand: detectBrand(name, knownBrands),
     model: fieldValue(info, MODEL_LABEL) || null,
@@ -208,4 +428,5 @@ module.exports = {
   detectBrand,
   parseListing,
   parseProduct,
+  loadCosts,
 };

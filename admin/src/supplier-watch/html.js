@@ -37,10 +37,10 @@ const decodeEntities = (value) =>
     return NAMED_ENTITIES[code.toLowerCase()] ?? entity;
   });
 
-const stripNonContent = (html) =>
+const stripNonContent = (html, replacement = "") =>
   html
-    .replace(/<!--[\s\S]*?-->/g, "")
-    .replace(/<(script|style|svg|noscript)\b[\s\S]*?<\/\1>/gi, "");
+    .replace(/<!--[\s\S]*?-->/g, replacement)
+    .replace(/<(script|style|svg|noscript)\b[\s\S]*?<\/\1>/gi, replacement);
 
 const textOf = (fragment) =>
   decodeEntities(fragment.replace(/<[^>]*>/g, " "))

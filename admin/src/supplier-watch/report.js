@@ -70,7 +70,10 @@ const capped = (lines, cap = LIST_CAP) =>
 
 const fullSection = (title, lines) => (lines.length === 0 ? [] : ["", `${title} (${lines.length}):`, ...lines]);
 
-const section = (title, lines) => (lines.length === 0 ? [] : ["", `${title} (${lines.length}):`, ...capped(lines)]);
+const section = (title, lines, first = []) => {
+  const total = lines.length + first.length;
+  return total === 0 ? [] : ["", `${title} (${total}):`, ...first, ...capped(lines, Math.max(0, LIST_CAP - first.length))];
+};
 
 const watchesOf = (result) => result.crawl?.watches ?? [];
 const collect = (result, list) => watchesOf(result).flatMap((watch) => watch[list] ?? []);
@@ -89,7 +92,9 @@ const statusLines = (result) => {
     }
   } else if (result.status === "skipped") lines.push(`Обхід пропущено: ${reasonText(result.reason, result)}`);
   else if (result.status === "blocked") {
-    lines.push(`Зміни не застосовано, спрацював запобіжник: ${reasonText(result.reason, result)}`);
+    const written = result.apply?.written ?? 0;
+    const what = written > 0 ? `Записано зміни ${written} товарів, решту зупинив запобіжник` : "Зміни не застосовано, спрацював запобіжник";
+    lines.push(`${what}: ${reasonText(result.reason, result)}`);
   }
   if (result.refresh && result.refresh.ok === false) {
     lines.push("Сайт не оновлено: вітрина показує старі ціни й наявність, доки її не оновити (кнопка в адмінці або refresh_storefront)");
@@ -104,6 +109,7 @@ const statusLines = (result) => {
 const shrinkText = (reason) => {
   if (!Number.isInteger(reason.listed) || !Number.isInteger(reason.previous)) return null;
   const now = reason.listed === 0 ? "лістинг порожній" : `у лістингу ${reason.listed} товарів`;
+  if (reason.incomplete) return `${now}, минулого разу було ${reason.previous}. Не вдалося прочитати весь лістинг`;
   const when = reason.runsLeft === 1 ? "на наступному обході" : `у ${reason.runsLeft} наступних обходах поспіль`;
   return `${now}, минулого разу було ${reason.previous}. Якщо стільки ж буде ${when}, це число стане новою базою; щоб прийняти його одразу, очистіть lastListedCount у правилі`;
 };
@@ -192,7 +198,8 @@ const FIELD_TEXT = { price: "ціна", numberOf: "наявність", purchase
 const unwrittenLines = (changes) =>
   changes.map((change) => {
     const what = FIELD_TEXT[change.field] ?? change.field;
-    return `• ${what}, ${changeText(change)} — ${UNWRITTEN_TEXT[change.status] ?? "не записано"}`;
+    const why = change.skipCode === "max-change-share" ? "не записано через запобіжник" : UNWRITTEN_TEXT[change.status] ?? "не записано";
+    return `• ${what}, ${changeText(change)} — ${why}`;
   });
 
 const GONE_STOCK_TEXT = {
@@ -248,6 +255,7 @@ const WARNING_TEXT = {
       .join("; ");
     return `немає свіжих даних іншого прив'язаного постачальника (${who}), тож ${what || "товар"} не змінено`;
   },
+  "supplier-item-changed": () => "прив'язка або ідентифікатор позиції постачальника змінилися під час обходу, товар залишено без змін",
   "product-changed": () => "товар змінився під час обходу (замовлення чи редагування), перевірю наступного разу",
   "product-busy": () => "товар був зайнятий замовленням, перевірю наступного разу",
   "product-missing": () => "товару вже немає в каталозі",
@@ -255,8 +263,6 @@ const WARNING_TEXT = {
     `товар знято з продажу командою 🚫 у замовленні, наявність не повертається до ${heldUntilText(warning.until)}`,
   "min-margin-fixed": (warning) =>
     `фіксована ціна ${amount(warning.fixedPrice)} грн дає маржу ${percent(warning.marginPercent)}% при закупці ${amount(warning.cost)} грн, менше за мінімум ${percent(warning.minMarginPercent)}%; фіксовану ціну не змінюю${warning.floorPrice ? `, мінімальна ціна ${amount(warning.floorPrice)} грн` : ""}`,
-  "cost-implausible": (warning) =>
-    `${warning.costSource === "purchase-price" ? "наша закупка" : "закупка постачальника"} ${amount(warning.cost)} грн не нижча за його роздрібну ціну ${amount(warning.supplierPrice)} грн, тож її не враховано ні для закупки, ні для мінімальної маржі; перевірте`,
   "stock-rows-differ": () => "версії товару (мови, чернетка й опублікований) мають різну наявність, наявність не змінено",
 };
 
@@ -267,10 +273,19 @@ const CRAWL_WARNING_TEXT = {
     `не вдалося увійти в дилерський кабінет постачальника (${warning.detail ?? "кабінет не прийняв вхід"}), закупка лишається попередня`,
   "dealer-listing-failed": (warning) =>
     `ціни закупки прочитано не з усіх лістингів (${warning.detail ?? warning.message}), для решти закупка лишається попередня`,
+  "kalyanchik-dealer-listing-incomplete": (warning) =>
+    `не вдалося прочитати всі дилерські ціни Kalyanchik${warning.detail ? ` (${warning.detail})` : ""}, для цих товарів лишається попередня закупка`,
+  "kalyanchik-retail-price-rejected": (warning) =>
+    `у Kalyanchik дилерська ціна збігається з РРЦ для ${warning.count} товарів (${warning.names.map((name) => shorten(name)).join(", ")}). Закупка лишається попередня. За потреби задайте її вручну`,
   "dealer-cost-missing": (warning) =>
     `${warning.count} прив'язаних товарів у наявності цього разу без дилерської ціни, для них лишається попередня закупка`,
   "dealer-costs-failed": (warning) => `ціни закупки не прочитано через помилку (${warning.message}), закупка лишається попередня`,
 };
+
+const crawlWarningLines = (result) =>
+  (result.crawl?.warnings ?? []).map((warning) =>
+    `• ${CRAWL_WARNING_TEXT[warning.code]?.(warning) ?? warning.message ?? warning.code}`
+  );
 
 const warningLines = (result) => {
   const lines = [];
@@ -283,18 +298,18 @@ const warningLines = (result) => {
   for (const item of collect(result, "linkedItems")) if (item.stale) stale.set(item.documentId, item);
   for (const item of excluded) if (item.reason === "page-error" && !stale.has(item.documentId)) stale.set(item.documentId, item);
   for (const item of stale.values()) {
-    lines.push(`• ${item.name || item.externalId}: картку постачальника не вдалося відкрити, ціну й наявність не перевірено${item.url ? ` — ${item.url}` : ""}`);
+    const reason = item.retailInvalid
+      ? "роздрібну ціну (РРЦ) не підтверджено, ціну й наявність не змінено"
+      : "картку постачальника не вдалося відкрити, ціну й наявність не перевірено";
+    lines.push(`• ${item.name || item.externalId}: ${reason}${item.url ? ` — ${item.url}` : ""}`);
   }
-  for (const item of excluded.filter((entry) => entry.reason === "page-not-read-this-run")) {
+  for (const item of excluded.filter((entry) => entry.reason === "page-not-read-this-run" && !stale.has(entry.documentId))) {
     lines.push(`• ${item.name || item.externalId}: дані постачальника цього разу не оновлено (наприклад, товар прив'язали під час обходу), ціну й наявність не змінено, перевірю наступного обходу${item.url ? ` — ${item.url}` : ""}`);
   }
   const okWatches = new Set(watchesOf(result).filter((watch) => watch.status === "ok").map((watch) => watch.watch.documentId));
   const unseen = excluded.filter((item) => item.reason === "not-seen-this-run");
   for (const item of unseen.filter((entry) => okWatches.has(entry.watchDocumentId))) {
     lines.push(`• ${item.name || item.externalId}: цього разу немає в лістингу постачальника, ціну й наявність не змінено${item.url ? ` — ${item.url}` : ""}`);
-  }
-  for (const warning of result.crawl?.warnings ?? []) {
-    lines.push(`• ${CRAWL_WARNING_TEXT[warning.code]?.(warning) ?? warning.message ?? warning.code}`);
   }
   for (const listing of result.crawl?.bannedListings ?? []) {
     if (listing.status !== "failed") continue;
@@ -373,7 +388,7 @@ const isQuiet = (result, sections) =>
 const formatRunReport = (result) => {
   const name = result.supplier?.name || result.supplier?.documentId || "постачальник";
   const changes = result.apply?.changes ?? [];
-  const wouldChange = result.mode !== "apply" || result.status === "blocked";
+  const wouldChange = result.mode !== "apply" || (result.status === "blocked" && !result.apply?.written);
   const shown = wouldChange ? changes : changes.filter((change) => change.status === "applied");
   const prices = changeLines(shown, "price", (change) => !isRuleChange(change) && !isMarginChange(change));
   const rulePrices = changeLines(shown, "price", isRuleChange);
@@ -385,10 +400,11 @@ const formatRunReport = (result) => {
   const gone = collect(result, "goneItems").map((item) => `${itemLine(item)} — ${goneMarker(item, result, wouldChange)}`);
   const returned = collect(result, "returnedItems").map((item) => itemLine(item));
   const warnings = warningLines(result);
+  const crawlWarnings = crawlWarningLines(result);
   const errors = errorLines(result);
   const migration = migrationLines(result);
 
-  if (isQuiet(result, [prices, rulePrices, marginPrices, costMoves, stocks, unwritten, fresh, gone, returned, warnings, errors, migration])) {
+  if (isQuiet(result, [prices, rulePrices, marginPrices, costMoves, stocks, unwritten, fresh, gone, returned, warnings, crawlWarnings, errors, migration])) {
     const listed = watchesOf(result).reduce((sum, watch) => sum + watch.counts.listed, 0);
     return [`${name}: змін немає, переглянуто ${listed} товарів постачальника.`, ...ownStockLines(result), ...ruleLines(result), ...purchaseLines(shown, wouldChange)];
   }
@@ -409,7 +425,7 @@ const formatRunReport = (result) => {
     ...section("Нові товари", fresh),
     ...section("Зникли в постачальника", gone),
     ...section("Знову з'явились у постачальника", returned),
-    ...section("Попередження", warnings),
+    ...section("Попередження", warnings, crawlWarnings),
     ...section("Помилки", errors),
     ...section("Не враховано", unusedLines(result)),
     ...fullSection("Прив'язки, які не вдалося перенести", migration),

@@ -107,7 +107,14 @@ const evaluate = async ({ strapi, supplier, mode, crawl, refresh, now }) => {
   const apply = emptyApply(maxChangeShareOf(supplier), minChangeFloorOf(supplier));
   if (crawl.status !== "ok" && crawl.status !== "partial") return { apply, refreshResult: null };
 
-  const workList = await loadSupplierWorkList({ strapi, supplier: supplier.documentId, runAt: crawl.startedAt, now: now() });
+  const workList = await loadSupplierWorkList({
+    strapi,
+    supplier: supplier.documentId,
+    runAt: crawl.startedAt,
+    confirmedCosts: crawl.confirmedCosts,
+    itemIdentities: crawl.itemIdentities,
+    now: now(),
+  });
   const okWatches = new Set(crawl.watches.filter((watch) => watch.status === "ok").map((watch) => watch.watch.documentId));
   const plan = planChanges({ workList, watchDocumentIds: okWatches });
   apply.heldBack = plan.heldBack;
@@ -115,27 +122,34 @@ const evaluate = async ({ strapi, supplier, mode, crawl, refresh, now }) => {
   apply.excluded = workList.excluded;
   apply.linkedProducts = workList.linkedProducts;
   apply.ownStockProducts = workList.ownStockProducts;
-  apply.ruleProducts = workList.products.filter((entry) => entry.priceRule).length;
   apply.multiSupplierProducts = workList.products.filter(
     (entry) => new Set(entry.links.map((link) => link.supplier?.documentId ?? null)).size > 1
   ).length;
-  apply.changedProducts = visibleProducts(plan.changes).size;
-  apply.valveExemptProducts = valveExemptProducts(plan.changes, { supplier, minMarginChangedAt: workList.context.minMarginChangedAt }).size;
-  apply.blocked = safetyBlock({
-    crawl,
-    changedProducts: apply.changedProducts - apply.valveExemptProducts,
-    valveExemptProducts: apply.valveExemptProducts,
-    linkedProducts: apply.linkedProducts,
-    maxChangeShare: apply.maxChangeShare,
-    minChangeFloor: apply.minChangeFloor,
+  const valveContext = { supplier, minMarginChangedAt: workList.context.minMarginChangedAt };
+  const changeCounts = (changes) => ({
+    changedProducts: visibleProducts(changes).size,
+    valveExemptProducts: valveExemptProducts(changes, valveContext).size,
   });
+  const checkChanges = (changes) => {
+    const { changedProducts, valveExemptProducts } = changeCounts(changes);
+    return safetyBlock({
+      crawl,
+      changedProducts: changedProducts - valveExemptProducts,
+      valveExemptProducts,
+      linkedProducts: apply.linkedProducts,
+      maxChangeShare: apply.maxChangeShare,
+      minChangeFloor: apply.minChangeFloor,
+    });
+  };
+  apply.blocked = checkChanges(plan.changes);
 
   const skipWarnings = [];
   let refreshResult = null;
   let applyError = null;
   if (mode === "apply" && !apply.blocked && plan.changes.length > 0) {
     try {
-      await applyChanges(strapi, plan, skipWarnings);
+      const outcome = await applyChanges(strapi, plan, skipWarnings, checkChanges);
+      apply.blocked = outcome.blocked;
     } catch (error) {
       applyError = { code: "apply-error", message: errorMessage(error) };
       for (const change of plan.changes) if (change.status === "planned") change.status = "not-applied";
@@ -150,6 +164,8 @@ const evaluate = async ({ strapi, supplier, mode, crawl, refresh, now }) => {
     ...plan.warnings.map((warning) => warning.productDocumentId),
     ...skipWarnings.map((warning) => warning.productDocumentId),
   ]);
+  Object.assign(apply, changeCounts(plan.changes));
+  apply.ruleProducts = [...plan.rules.values()].filter((rule) => rule !== null).length;
   const costOnly = (change) => change.field === "purchasePrice";
   apply.changes = [...plan.changes.filter((change) => !costOnly(change)), ...plan.changes.filter(costOnly)].map((change) => describeChange(change, names));
   apply.warnings = [...plan.warnings, ...skipWarnings].map((warning) => withProductName(warning, names));
@@ -170,6 +186,7 @@ const compactSummary = (result) => ({
     status: watch.status,
     reason: watch.reason?.code ?? null,
     listed: watch.counts.listed,
+    costPricesRead: watch.counts.costPricesRead,
     new: watch.newItems.length,
     gone: watch.goneItems.length,
     errors: watch.errors.length,

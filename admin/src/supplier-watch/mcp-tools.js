@@ -39,7 +39,7 @@ const capLists = (result, cap = MCP_LIST_CAP) => {
 };
 
 const COST_KEYS = new Set(["cost", "costPrice", "costChangedAt", "marginPercent", "floorPrice"]);
-const isCostEntry = (value) => value?.field === "purchasePrice" || value?.code === "cost-implausible";
+const isCostEntry = (value) => value?.field === "purchasePrice";
 
 // purchasePrice is private, so a token that may not read it gets the run result without costs.
 const withoutCosts = (value) => {
@@ -63,7 +63,7 @@ const buildRunTool = (z, deps = {}) => ({
   name: RUN_TOOL,
   title: "Run supplier watch",
   description:
-    "Crawls one supplier now: records its listed items (new, changed, gone) and, when the supplier's mode is apply, writes the price and stock changes of every product linked to it, deciding with the fresh data of all the suppliers each product is linked to, and refreshes the storefront once; a product with a price rule (supplier_watch_price_rule) gets the rule's price instead of the supplier price, and products marked as our own stock (supplier_watch_own_stock) are never changed and only counted. The deciding supplier's cost (dealer price) becomes the product's purchase price, and with minMarginPercent set in the supplier watch settings (write_supplier-watch-settings, 0 turns it off) a price below that margin over the cost, after our product discount, is raised to the lowest price that meets it (rounded up to 10 UAH, to 5 UAH under 100); a fixed price is never raised, only warned about. A cost at or above the supplier's retail price is ignored. It triggers a warning unless the product has a fixed price rule. Sends the Telegram report and returns the run result (costs, purchase prices and margins only to a token that may read product purchase prices); every list in it holds at most 50 entries and \"truncated\" counts what was left out. mode \"report\" only reports; a run can never be raised from report to apply. watchDocumentIds limits the run to some watches (gone items are not counted then). A manual run never moves the supplier's night schedule. May take minutes on a large supplier. Needs the update permission on suppliers, and on products unless mode is \"report\".",
+    "Crawls one supplier now: records its listed items (new, changed, gone) and, when the supplier's mode is apply, writes the price and stock changes of every product linked to it, deciding with the fresh data of all the suppliers each product is linked to, and refreshes the storefront once; a product with a price rule (supplier_watch_price_rule) gets the rule's price instead of the supplier price, and products marked as our own stock (supplier_watch_own_stock) are never changed and only counted. The deciding supplier's cost (dealer price) becomes the product's purchase price, and with minMarginPercent set in the supplier watch settings (write_supplier-watch-settings, 0 turns it off) a price below that margin over the cost, after our product discount, is raised to the lowest price that meets it (rounded up to 10 UAH, to 5 UAH under 100); a fixed price is never raised, only warned about. Sends the Telegram report and returns the run result (costs, purchase prices and margins only to a token that may read product purchase prices); every list in it holds at most 50 entries and \"truncated\" counts what was left out. mode \"report\" only reports; a run can never be raised from report to apply. watchDocumentIds limits the run to some watches (gone items are not counted then). A manual run never moves the supplier's night schedule. May take minutes on a large supplier. Needs the update permission on suppliers, and on products unless mode is \"report\".",
   auth: { policies: [{ action: UPDATE, subject: SUPPLIER_UID }] },
   resolveInputSchema: () =>
     z.object({
@@ -420,6 +420,45 @@ const buildPriceRulesTool = (z) => ({
   },
 });
 
+const isItemCostField = (field) => field === "costPrice" || field === "costChangedAt";
+
+const hasItemCostFilter = (filter) =>
+  filter && typeof filter === "object" &&
+  Object.entries(filter).some(([field, value]) => isItemCostField(field) || hasItemCostFilter(value));
+
+const hasItemCostSort = (sort) => [sort].flat().some((entry) =>
+  typeof entry === "string"
+    ? entry.split(",").some((clause) => isItemCostField(clause.split(":")[0].trim()))
+    : hasItemCostFilter(entry)
+);
+
+const restrictSupplierItemMcpCosts = (strapi) => {
+  const mcp = strapi.ai?.mcp;
+  if (!mcp?.isEnabled()) return;
+  const register = mcp.registerTool.bind(mcp);
+  const itemTools = new Set(["list_supplier-item", "get_supplier-item", "create_supplier-item", "update_supplier-item", "delete_supplier-item"]);
+  mcp.registerTool = (tool) => {
+    if (!itemTools.has(tool.name)) return register(tool);
+    return register({
+      ...tool,
+      createHandler(instance, context) {
+        const handle = tool.createHandler(instance, context);
+        if (canReadCost(context)) return handle;
+        return async (request) => {
+          const { filters, sort } = request.args ?? {};
+          if (hasItemCostFilter(filters) || hasItemCostSort(sort)) {
+            return failure("Filtering or sorting by supplier item costs requires read access to product purchase prices.");
+          }
+          const result = await handle(request);
+          if (!result.structuredContent) return result;
+          const body = withoutCosts(result.structuredContent);
+          return { ...result, structuredContent: body, content: [{ type: "text", text: JSON.stringify(body) }] };
+        };
+      },
+    });
+  };
+};
+
 const registerSupplierWatchMcpTools = (strapi, { zod, deps } = {}) => [
   registerMcpTool(strapi, RUN_TOOL, (z) => buildRunTool(z, deps), zod),
   registerMcpTool(strapi, LINK_TOOL, buildLinkTool, zod),
@@ -445,5 +484,6 @@ module.exports = {
   buildUnlinkTool,
   capLists,
   registerSupplierWatchMcpTools,
+  restrictSupplierItemMcpCosts,
   withoutCosts,
 };

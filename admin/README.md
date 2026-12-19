@@ -194,7 +194,8 @@ A price rule sets our own price on a supplier-linked product while its stock kee
   full run (its `lastChange.at` is not later). So adding a brand rule over many products does not block the
   night run, while a supplier price read later by a targeted or report run, one read in this run, one held
   back by a blocked run, or one taken from another supplier still counts. The run result has
-  `apply.valveExemptProducts`; `changedProducts` still counts every product.
+  `apply.valveExemptProducts` and `changedProducts` count visible changes in the final change list, including
+  any changes recomputed during a retry.
 - The report adds «N товарів з власним правилом ціни» (also in a quiet report) and lists the price changes
   made by rules in their own section «Змінено ціни за правилами» with the supplier price and the rule.
   `lastRunSummary` has `ruleProducts`, `rulePriceChanges` and `valveExemptProducts`, and `/status` shows the
@@ -204,10 +205,16 @@ A price rule sets our own price on a supplier-linked product while its stock kee
 
 ### Minimum margin
 
-- Cost: the deciding supplier item's `costPrice` (Storm dealer price, promo included; Kalyanchik items have
-  none), else the product's `purchasePrice`. Every run that decides a product's price writes a known
-  `costPrice` to `purchasePrice` on all rows (`field: "purchasePrice"`, `reason: "supplier-cost"`); a
-  missing cost never clears it. Our own stock is never touched.
+- The deciding supplier's cost becomes `purchasePrice` on all product rows
+  (`field: "purchasePrice"`, `reason: "supplier-cost"`). For Storm and Kalyanchik wholesale the run can
+  use only dealer prices confirmed during that crawl, including unchanged dealer prices. If the crawl
+  cannot confirm the cost, or another supplier's dealer price would decide, the floor uses the product's
+  existing `purchasePrice`. Our own stock is never touched.
+- Storm and Kalyanchik dealer prices are stored as supplier observations in report and apply modes.
+  Standard MCP supplier-item responses include `costPrice` and `costChangedAt` only for tokens allowed to
+  read product `purchasePrice`, including delete responses. The same permission is required to filter
+  or sort supplier items by either cost field and to see costs in `supplier_watch_run`. Supplier-item
+  create and update permissions govern writes to those fields.
 - `minMarginPercent` in the supplier watch settings (above 0 and below 100; empty or 0 turns it off; set it
   in the admin or with MCP `write_supplier-watch-settings({ data: { minMarginPercent: 20 } })`). Margin is
   `(sold − cost) / sold`, sold being the price after the product `discount`, floored like the order report.
@@ -216,9 +223,7 @@ A price rule sets our own price on a supplier-linked product while its stock kee
   `targetPrice`, `cost`, `minMarginPercent` and `marginPercent`. Nothing is stored, so the price falls back
   when the cost falls or the supplier price rises. A `fixed` price is never raised; it warns
   `min-margin-fixed` with the floor price.
-- A cost at or above the deciding item's retail price is never used: no purchase price write, no floor from
-  it, and a `cost-implausible` warning unless the product's winning rule is `fixed`. The same holds for a
-  `purchasePrice` at or above that retail price.
+- The same margin calculation applies when the cost equals or exceeds the supplier's retail price.
 - Safety valve: purchase price writes never count. A floor raise does not count when
   `minMarginChangedAt` (stamped on every change of the setting) or its rule's `valuesChangedAt` is after the
   supplier's last `ok` full run and the item, its price and its cost (`costChangedAt`), has not changed
@@ -226,8 +231,9 @@ A price rule sets our own price on a supplier-linked product while its stock kee
   last full run was not `ok`, every raise counts; and turning the floor off or lowering it drops prices
   with `price-changed`/`price-rule`, which count. In those cases raise the supplier's `maxChangeShare` for
   one run.
-- Enable order: deploy with `STORM_DEALER_EMAIL` and `STORM_DEALER_PASSWORD` set, let one full Storm run
-  store the dealer costs, check a few `costPrice` and `purchasePrice` values, then set `minMarginPercent`.
+- Set `STORM_DEALER_EMAIL` and `STORM_DEALER_PASSWORD` for Storm or `KALYANCHIK_DEALER_LOGIN` (email) and
+  `KALYANCHIK_DEALER_PASSWORD` for Kalyanchik wholesale. Let one full run for the supplier store the dealer
+  costs, check a few `costPrice` and `purchasePrice` values, then set `minMarginPercent`.
 - The report lists every raise in «Піднято до мінімальної маржі», counts purchase price updates (also in a
   quiet report) and lists purchase prices that moved by more than 30%. A `fixed` price under the floor
   warns on every run until it is changed. In the MCP run result purchase price changes come after the
@@ -313,7 +319,9 @@ A price rule sets our own price on a supplier-linked product while its stock kee
   decided by another supplier's data counts like any other; price changes a rule made without new supplier
   data do not (see «Price rules»). The floor lets a small catalogue through: with
   3 linked products and the defaults, up to 5 may change. A partial run applies only items of the watches
-  that succeeded; the items of the others are stale links.
+  that succeeded; the items of the others are stale links. Before writing a retry, the watch checks the
+  recomputed changes together with writes already completed in the run. If they exceed the limit, the
+  watch blocks the entire retry batch and reports any changes it already wrote.
 - When rows of one product (locales, draft and published) disagree on stock, a zeroing sets all of them to
   0; a restock happens only when every row is at 0, otherwise the report warns.
 - A watch whose listing has less than half of `lastListedCount` fails with `listing-shrank`. When two
@@ -504,6 +512,42 @@ To add it in the admin: create a `supplier` with name `Storm Hookah`, `baseUrl`
 `supplier-watch` for it with `listingUrl` `https://www.stormhookah.com.ua/kaliany-uk` (about 15 pages; it also
 holds a few mouthpieces, mats and shafts, which arrive as supplier items too) or a brand inside it such as `https://www.stormhookah.com.ua/kaliany-uk/kaliany-storm-uk`. Then
 follow "First run" above.
+
+### Kalyanchik wholesale dealer prices
+
+With both Kalyanchik dealer environment variables set, `kalyanchik-opt` opens a separate cookie session
+through `https://opt.kalyanchik.ua/login/` and reads wholesale prices from authenticated listing cards.
+The guest crawl supplies retail prices, stock and product details. Both sessions share the request
+delay for the supplier. Guest cards, dealer cards and product pages need a single price after old and
+struck-through elements are excluded. A price cannot span multiple HTML elements. Any retail label
+on a dealer card disqualifies its price. The parser rejects ambiguous groupings such as `120 800`
+and prices above 200,000 UAH.
+
+The crawl reads dealer listings before requesting guest product details. Normal product refreshes
+still run, including linked items. Extra reads resolve priced dealer aliases and supply missing
+retail for a priced numeric item. Numeric card URLs identify their own IDs even when variants
+share a canonical URL. A page that redirects to a different ID blocks the original card URL
+for dealer pricing. URLs without an ID need a single confirmed match in the current crawl.
+
+A dealer cost is accepted for a numeric product ID when its dealer observations agree and this
+crawl confirms retail for that ID. A card with no price can use retail from a product page or
+another card. Retail from a card with an unknown stock label still counts as evidence. An ambiguous
+or invalid retail observation prevents dealer cost confirmation. The dealer cost must differ from
+every confirmed retail price and can be at most 1.5 times the lowest one. The report lists the count
+and examples of exact retail matches so an admin can set costs manually. Rejected costs and failed
+dealer reads keep the previous cost. A guest product page with a valid price and stock status can
+still update both fields when the listing card price is invalid or the dealer login fails.
+
+The incomplete-listing warning names affected listings, including those with unresolved priced
+aliases. Guest listing errors suspend miss counting. Readable cards are used when the listing
+passes the shrink check. An item write error is reported and the item counts as present for miss
+detection. If the product's set of supplier links, a link's option, the linked item, or its external
+ID changes after planning, the affected product changes are skipped and the report explains why. With either credential
+missing, the guest crawl runs on its own and batches last-seen updates for unchanged items.
+
+To verify the dealer prices after deploy, run `supplier_watch_run` with `mode: "report"` and one
+`watchDocumentIds` entry. Each watch has a `crawl.watches[].counts.costPricesRead` count of items
+whose newly read cost was used in that run, including costs that matched their previous value.
 
 ### Kalyanchik retail adapter
 

@@ -1,6 +1,6 @@
 "use strict";
 
-const { adapterHasOptions } = require("./adapters");
+const { adapterHasDealerCosts, adapterHasOptions } = require("./adapters");
 const { PRODUCT_UID, SUPPLIER_LINK_UID, SUPPLIER_OWN_STOCK_UID } = require("./content-types");
 const { loadPriceRules } = require("./price-rule-store");
 
@@ -80,6 +80,7 @@ const supplierFields = (row) => ({
   enabled: row.enabled === true,
   mode: row.mode ?? null,
   hasOptions: adapterHasOptions(row.adapter),
+  hasDealerCosts: adapterHasDealerCosts(row.adapter),
   intervalDays: row.intervalDays ?? null,
   lastFullRunAt: row.lastFullRunAt ?? null,
   lastFullRunStatus: row.lastFullRunStatus ?? null,
@@ -91,6 +92,7 @@ const toLink = (row) => {
   return {
     documentId: row.documentId,
     productDocumentId: row.product,
+    supplierOption: row.supplierOption ?? null,
     option: supplier?.hasOptions === false ? null : cleanOption(row.supplierOption),
     item: row.supplierItem ? itemFields(row.supplierItem) : null,
     supplier,

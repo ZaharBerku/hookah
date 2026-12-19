@@ -494,6 +494,58 @@ describe("supplier watch apply on Strapi", { skip: SKIP_REASON }, () => {
     ]);
   });
 
+  test("a link moved to another existing supplier item invalidates planned changes", async () => {
+    const { supplier, watches, path } = await setup();
+    const site = createSite();
+    site.product("703", { price: 1200 });
+    site.product("704", { price: 100 });
+    site.listing(path(), ["703", "704"]);
+    const crawled = await run(supplier, site, { mode: "report" });
+    const product = await createLinked(supplier, "703", { price: 100 });
+    const first = await itemOf(supplier, "703");
+    const second = await itemOf(supplier, "704");
+    const link = await strapi.db.query(SUPPLIER_LINK_UID).findOne({ where: { product: product.documentId } });
+    const workList = await loadSupplierWorkList({ strapi, supplier: supplier.documentId, runAt: crawled.crawl.startedAt });
+    const plan = planChanges({ workList, watchDocumentIds: new Set([watches[0].documentId]) });
+    assert.deepEqual(plan.changes.map(({ field, to }) => [field, to]), [["price", 1200]]);
+
+    await strapi.documents(SUPPLIER_LINK_UID).update({
+      documentId: link.documentId,
+      data: { supplierItem: second.documentId },
+    });
+
+    const outcome = await applyChanges(strapi, plan);
+    assert.equal(outcome.written, 0);
+    assert.deepEqual(outcome.warnings.map(({ code }) => code), ["supplier-item-changed"]);
+    assert.equal((await itemOf(supplier, "703")).documentId, first.documentId);
+    assert.deepEqual(await prices(product), [100, 100, 100, 100]);
+  });
+
+  for (const edit of ["changes the supplier option", "adds a supplier link"]) {
+    test(`a product edit that ${edit} after planning stops the planned restock`, async () => {
+      const { supplier, watches, path } = await setup();
+      const site = createSite();
+      site.product("705", { price: 100, options: [{ name: "Blue", id: "1" }] });
+      site.product("706", { price: 100, inStock: false });
+      site.listing(path(), ["705", "706"]);
+      const crawled = await run(supplier, site, { mode: "report" });
+      const product = await createLinked(supplier, "705", { stock: 0, supplierOption: "Blue" });
+      const workList = await loadSupplierWorkList({ strapi, supplier: supplier.documentId, runAt: crawled.crawl.startedAt });
+      const plan = planChanges({ workList, watchDocumentIds: new Set([watches[0].documentId]) });
+      assert.deepEqual(plan.changes.map(({ field, from, to }) => [field, from, to]), [["numberOf", 0, 10]]);
+
+      if (edit === "changes the supplier option") await link(supplier, "705", product, { supplierOption: "Red" });
+      else await link(supplier, "706", product);
+
+      const outcome = await applyChanges(strapi, plan);
+
+      assert.equal(outcome.written, 0);
+      assert.deepEqual(outcome.warnings.map(({ code }) => code), ["supplier-item-changed"]);
+      assert.equal(plan.changes[0].skipCode, "supplier-item-changed");
+      assert.ok((await stocks(product)).every(([numberOf, stockBase]) => numberOf === 0 && stockBase === 0));
+    });
+  }
+
   test("a hold set after the work list was read stops the planned restock", async () => {
     const { supplier, watches, path } = await setup();
     const site = createSite();

@@ -1,7 +1,7 @@
 "use strict";
 
 const { diffProduct } = require("./diff");
-const { PRODUCT_UID } = require("./content-types");
+const { PRODUCT_UID, SUPPLIER_ITEM_UID, SUPPLIER_LINK_UID } = require("./content-types");
 const { classifyLink, toTime } = require("./freshness");
 const { loadProductEntries, ownStockProducts } = require("./links");
 const { loadPriceRules, ruleFingerprint } = require("./price-rule-store");
@@ -10,6 +10,8 @@ const { applyStock, isBusyError, lockDocumentRows } = require("../api/product/ut
 const DEFAULT_MAX_CHANGE_SHARE = 0.3;
 const DEFAULT_MIN_CHANGE_FLOOR = 5;
 const LOCK_TIMEOUT = "5s";
+const SOURCE_CHANGED = "supplier-item-changed";
+const SOURCE_CHANGED_MESSAGE = "a supplier link or item identity changed during the run; the product is left unchanged";
 
 const toNumber = (value) => {
   if (value === null || value === undefined || value === "") return null;
@@ -36,18 +38,53 @@ const minChangeFloorOf = (supplier) => {
 const allowedChanges = ({ linkedProducts, maxChangeShare, minChangeFloor }) =>
   Math.max(Math.ceil(maxChangeShare * linkedProducts - 1e-9), minChangeFloor);
 
+const sameIdentity = (left, right) =>
+  left?.documentId === right.documentId && left?.externalId === right.externalId;
+
+const sourceIdentitiesOf = (links) => new Map(links.map(({ documentId, item, supplierOption }) => [
+  documentId, { documentId: item?.documentId ?? null, externalId: item?.externalId ?? null, supplierOption },
+]));
+
+const sameSources = (current, expected) => current.size === expected.size && [...expected].every(([id, source]) => {
+  const link = current.get(id);
+  return link && sameIdentity(link, source) && link.supplierOption === source.supplierOption;
+});
+
+const changedSinceCrawl = ({ own, item }, context) => {
+  if (!own || !item) return false;
+  const previous = context?.itemIdentities?.get(item.id);
+  if (previous && !sameIdentity(item, previous)) return true;
+  const cost = context?.confirmedCosts?.get(item.documentId);
+  return Boolean(cost && cost.externalId !== item.externalId);
+};
+
 // A link of another supplier that is disabled or only reports, and a link to an item a person ignored, are
 // left out of the decision, as if absent.
 const planEntry = (entry, context, okWatches) => {
   const classified = entry.links.map((link) => classifyLink(link, context, okWatches));
   const links = classified.filter((link) => !link.unused);
+  const unused = classified.filter((link) => link.unused);
+  const stale = links.find((link) => changedSinceCrawl(link, context));
+  if (stale) {
+    const { documentId, name, url } = stale.item;
+    return {
+      links,
+      unused,
+      changes: [],
+      warnings: [{
+        productDocumentId: entry.documentId, supplierItemDocumentId: documentId, itemName: name, itemUrl: url,
+        option: stale.option, linkCount: links.length, code: SOURCE_CHANGED, message: SOURCE_CHANGED_MESSAGE,
+      }],
+    };
+  }
   const diff = diffProduct(entry, links, {
     ...(context?.now == null ? {} : { now: new Date(context.now) }),
     minMargin: context?.minMargin ?? null,
+    confirmedCosts: context?.confirmedCosts ?? null,
   });
   return {
     links,
-    unused: classified.filter((link) => link.unused),
+    unused,
     changes: diff.changes.map((change) => ({ ...change, status: "planned" })),
     warnings: diff.warnings,
   };
@@ -71,6 +108,7 @@ const planChanges = ({ workList, watchDocumentIds }) => {
   const heldBack = new Map();
   const unused = new Map();
   const snapshots = new Map();
+  const sources = new Map();
   const rules = new Map();
   for (const entry of workList.products) {
     const planned = planEntry(entry, workList.context, watchDocumentIds);
@@ -83,10 +121,11 @@ const planChanges = ({ workList, watchDocumentIds }) => {
     if (planned.warnings.length > 0) diffWarningsByProduct.set(entry.documentId, new Set(planned.warnings));
     changes.push(...planned.changes);
     snapshots.set(entry.documentId, entry.rows);
+    if (planned.changes.length > 0) sources.set(entry.documentId, sourceIdentitiesOf(entry.links));
     rules.set(entry.documentId, ruleFingerprint(entry.priceRule));
   }
   const unusedSuppliers = [...unused.values()].map(({ products, ...supplier }) => ({ ...supplier, products: products.size }));
-  return { changes, warnings, diffWarningsByProduct, heldBack: [...heldBack.values()], unusedSuppliers, snapshots, rules, context: workList.context, watchDocumentIds };
+  return { changes, warnings, diffWarningsByProduct, heldBack: [...heldBack.values()], unusedSuppliers, snapshots, sources, rules, context: workList.context, watchDocumentIds };
 };
 
 const safetyBlock = ({ crawl, changedProducts, linkedProducts, maxChangeShare, minChangeFloor = DEFAULT_MIN_CHANGE_FLOOR, valveExemptProducts = 0 }) => {
@@ -125,9 +164,39 @@ const unchangedSince = (expected, locked, current) => {
   return true;
 };
 
-// Locks every row of the document like the order code does, and writes only if no row moved and the price
-// rule did not change since `expected` and `expectedRule` were read.
-const applyProductChanges = async (strapi, { documentId, expected, expectedRule, changes }) => {
+const sourcesStillMatch = async (strapi, trx, productDocumentId, expected) => {
+  if (!expected) return true;
+  const link = strapi.db.metadata.get(SUPPLIER_LINK_UID);
+  const item = strapi.db.metadata.get(SUPPLIER_ITEM_UID);
+  const relation = link.attributes.supplierItem.joinTable;
+  const postgres = strapi.db.dialect.client === "postgres";
+  const links = strapi.db.getConnection(`${link.tableName} as link`).transacting(trx)
+    .where(`link.${link.attributes.product.columnName}`, productDocumentId);
+  const itemQuery = links.clone()
+    .join(`${relation.name} as relation`, `relation.${relation.joinColumn.name}`, "link.id")
+    .join(`${item.tableName} as item`, "item.id", `relation.${relation.inverseJoinColumn.name}`)
+    .orderBy("link.id").select({
+      linkId: "link.id",
+      documentId: `item.${item.attributes.documentId.columnName}`,
+      externalId: `item.${item.attributes.externalId.columnName}`,
+    });
+  if (postgres) itemQuery.forShare();
+
+  const query = links.leftJoin(itemQuery.as("source"), "source.linkId", "link.id")
+    .orderBy("link.id").select({
+      linkDocumentId: `link.${link.attributes.documentId.columnName}`,
+      supplierOption: `link.${link.attributes.supplierOption.columnName}`,
+      documentId: "source.documentId",
+      externalId: "source.externalId",
+    });
+  if (postgres) query.forShare("link");
+  const rows = await query;
+  const current = new Map(rows.map(({ linkDocumentId, ...source }) => [linkDocumentId, source]));
+  return rows.length === expected.size && sameSources(current, expected);
+};
+
+// Keep the source identities and product rows stable through the write.
+const applyProductChanges = async (strapi, { documentId, expected, expectedRule, expectedSources, changes }) => {
   try {
     return await strapi.db.transaction(async ({ trx }) => {
       if (strapi.db.dialect.client === "postgres") {
@@ -136,6 +205,7 @@ const applyProductChanges = async (strapi, { documentId, expected, expectedRule,
       const locked = await lockDocumentRows(strapi, trx, documentId);
       if (locked.length === 0) return { status: "skipped", code: "product-missing" };
       if ((await ownStockProducts(strapi, [documentId])).has(documentId)) return { status: "skipped", code: "own-stock" };
+      if (!(await sourcesStillMatch(strapi, trx, documentId, expectedSources))) return { status: "skipped", code: SOURCE_CHANGED };
       const rows = await strapi.db.query(PRODUCT_UID).findMany({ select: ["id", "price", "discount", "purchasePrice"], where: { documentId } });
       if (!unchangedSince(expected, locked, new Map(rows.map((row) => [row.id, row])))) return { status: "skipped", code: "product-changed" };
       if (expectedRule !== undefined && ruleFingerprint((await loadPriceRules(strapi, [documentId])).get(documentId)) !== expectedRule) {
@@ -169,6 +239,7 @@ const groupByProduct = (changes) => {
 };
 
 const SKIP_MESSAGES = {
+  [SOURCE_CHANGED]: SOURCE_CHANGED_MESSAGE,
   "product-missing": "the product no longer exists",
   "product-changed": "the product price, stock or price rule changed while the supplier was read; it is checked again next run",
   "product-busy": "the product was locked by an order or another save; it is checked again next run",
@@ -200,10 +271,13 @@ const skipWarning = (documentId, [first], code) => ({
 const freshPlan = async (strapi, documentId, plan) => {
   const [entry] = await loadProductEntries(strapi, [documentId]);
   if (!entry) return null;
-  if (entry.ownStock) return { rows: entry.rows, changes: [], warnings: [] };
+  if (entry.ownStock) return { rows: entry.rows, rule: null, changes: [], warnings: [] };
+  const originalSources = plan.sources?.get(documentId);
+  const sources = sourceIdentitiesOf(entry.links);
+  if (originalSources && !sameSources(sources, originalSources)) return { sourceChanged: true };
   const planned = planEntry(entry, plan.context, plan.watchDocumentIds);
   if (!planned.links.some((link) => link.own)) return null;
-  return { rows: entry.rows, rule: ruleFingerprint(entry.priceRule), changes: planned.changes, warnings: planned.warnings };
+  return { rows: entry.rows, sources, rule: ruleFingerprint(entry.priceRule), changes: planned.changes, warnings: planned.warnings };
 };
 
 const replaceChanges = (changes, documentId, fresh) => {
@@ -215,7 +289,7 @@ const replaceChanges = (changes, documentId, fresh) => {
 // A product skipped as busy or changed is re-read and retried once after the others; one marked as our own
 // stock during the run loses its changes. Skip warnings go to `warnings` as they happen, so they survive a
 // later throw.
-const applyChanges = async (strapi, plan, warnings = []) => {
+const applyChanges = async (strapi, plan, warnings = [], checkChanges = null) => {
   const { changes, snapshots } = plan;
   const canRetry = Boolean(plan.context);
   const retry = [];
@@ -224,6 +298,7 @@ const applyChanges = async (strapi, plan, warnings = []) => {
       documentId,
       expected: snapshots.get(documentId) ?? [],
       expectedRule: plan.rules?.has(documentId) ? plan.rules.get(documentId) : undefined,
+      expectedSources: plan.sources?.get(documentId),
       changes: productChanges,
     });
     if (outcome.code === "own-stock") {
@@ -237,20 +312,34 @@ const applyChanges = async (strapi, plan, warnings = []) => {
     markOutcome(productChanges, outcome);
     if (outcome.status !== "applied") warnings.push(skipWarning(documentId, productChanges, outcome.code));
   }
+  const retryPlans = [];
   for (const { documentId, code } of retry) {
     const fresh = await freshPlan(strapi, documentId, plan);
-    if (!fresh) {
+    if (!fresh || fresh.sourceChanged) {
+      const skipCode = fresh?.sourceChanged ? SOURCE_CHANGED : code;
       const productChanges = changes.filter((change) => change.productDocumentId === documentId);
-      markOutcome(productChanges, { status: "skipped", code });
-      warnings.push(skipWarning(documentId, productChanges, code));
+      markOutcome(productChanges, { status: "skipped", code: skipCode });
+      warnings.push(skipWarning(documentId, productChanges, skipCode));
       continue;
     }
+    plan.rules?.set(documentId, fresh.rule);
     replaceChanges(changes, documentId, fresh.changes);
     const staleWarnings = plan.diffWarningsByProduct?.get(documentId);
     if (staleWarnings) plan.warnings = plan.warnings.filter((warning) => !staleWarnings.has(warning));
     warnings.push(...fresh.warnings);
-    if (fresh.changes.length === 0) continue;
-    const outcome = await applyProductChanges(strapi, { documentId, expected: fresh.rows, expectedRule: fresh.rule, changes: fresh.changes });
+    if (fresh.changes.length > 0) retryPlans.push({ documentId, fresh });
+  }
+  const blocked = retryPlans.length > 0
+    ? checkChanges?.(changes.filter((change) => change.status === "applied" || change.status === "planned")) ?? null
+    : null;
+  for (const { documentId, fresh } of retryPlans) {
+    if (blocked) {
+      markOutcome(fresh.changes, { status: "skipped", code: blocked.code });
+      continue;
+    }
+    const outcome = await applyProductChanges(strapi, {
+      documentId, expected: fresh.rows, expectedRule: fresh.rule, expectedSources: fresh.sources, changes: fresh.changes,
+    });
     if (outcome.code === "own-stock") {
       replaceChanges(changes, documentId, []);
       continue;
@@ -259,7 +348,7 @@ const applyChanges = async (strapi, plan, warnings = []) => {
     if (outcome.status !== "applied") warnings.push(skipWarning(documentId, fresh.changes, outcome.code));
   }
   const written = new Set(changes.filter((change) => change.status === "applied").map((change) => change.productDocumentId)).size;
-  return { written, warnings };
+  return { written, warnings, blocked };
 };
 
 const isCostOnly = (change) => change.field === "purchasePrice";

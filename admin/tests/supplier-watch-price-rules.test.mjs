@@ -10,6 +10,7 @@ import { BASE, createSite, fakeAdapter } from "./support/supplier-site.mjs";
 const require = createRequire(import.meta.url);
 const { PriceRuleRefusal, cleanRule, rulePrice, ruleKey, winningRule } = require("../src/supplier-watch/price-rules.js");
 const { RESTOCK_QUANTITY, diffProduct } = require("../src/supplier-watch/diff.js");
+const { crawlSupplier } = require("../src/supplier-watch/crawl.js");
 const { runSupplier } = require("../src/supplier-watch/run.js");
 const { applyChanges, planChanges } = require("../src/supplier-watch/apply.js");
 const { loadSupplierWorkList } = require("../src/supplier-watch/work-list.js");
@@ -22,6 +23,7 @@ const {
   SUPPLIER_ITEM_UID,
   SUPPLIER_PRICE_RULE_UID,
   SUPPLIER_UID,
+  SUPPLIER_WATCH_SETTINGS_UID,
   SUPPLIER_WATCH_UID,
   TYPE_UID,
 } = require("../src/supplier-watch/content-types.js");
@@ -666,33 +668,97 @@ describe("price rules on Strapi", { skip: SKIP_REASON }, () => {
     assert.deepEqual(await stocks(product), [10, 10]);
   });
 
-  test("retrying with a fixed rule drops only the old cost warning for that product", async () => {
+  test("the retry batch counts against the valve together with prices already written", async (t) => {
+    const { supplier, ids } = await createWatchedSupplier(["a"], { maxChangeShare: 0, minChangeFloor: 5 });
+    const products = [];
+    for (let index = 0; index < 6; index += 1) {
+      const product = await productOf({ name: `Retry valve ${index}`, price: 1500 });
+      await linkTo(product, supplier, ids[0]);
+      products.push(product);
+      if (index > 0) await setPriceRule(strapi, { documentId: product.documentId, rule: { kind: "fixed", fixedPrice: 1777 } });
+    }
+    const rules = strapi.db.query(SUPPLIER_PRICE_RULE_UID);
+    const findMany = rules.findMany.bind(rules);
+    let removed = 0;
+    t.mock.method(rules, "findMany", async (...args) => {
+      const found = await findMany(...args);
+      if (removed === 0 && found.length === 5) {
+        ({ count: removed } = await rules.deleteMany({ where: { id: { $in: found.map((rule) => rule.id) } } }));
+      }
+      return found;
+    });
+
+    const result = await run(supplier);
+
+    assert.equal(removed, 5);
+    assert.equal(result.status, "blocked");
+    assert.equal(result.apply.blocked.code, "max-change-share");
+    assert.deepEqual([result.apply.blocked.changedProducts, result.apply.blocked.allowedChanges, result.apply.written], [6, 5, 1]);
+    assert.deepEqual(await prices(products[0]), [2000, 2000]);
+    for (const product of products.slice(1)) {
+      assert.deepEqual(changesOf(result, product), [["price", 2000, "skipped"]]);
+      assert.deepEqual(await prices(product), [1500, 1500]);
+    }
+    assert.match(formatRunReport(result).join("\n"), /Записано зміни 1 товарів, решту зупинив запобіжник/);
+  });
+
+  test("counters follow the final changes after a concurrent rule removal makes the retry unnecessary", async (t) => {
+    const { supplier, ids } = await createWatchedSupplier(["a"], { maxChangeShare: 0, minChangeFloor: 0 });
+    const product = await productOf({ name: "Retry already settled", price: 2000 });
+    await linkTo(product, supplier, ids[0]);
+    await setPriceRule(strapi, { documentId: product.documentId, rule: { kind: "fixed", fixedPrice: 1777 } });
+    const rules = strapi.db.query(SUPPLIER_PRICE_RULE_UID);
+    const findMany = rules.findMany.bind(rules);
+    let removed = 0;
+    t.mock.method(rules, "findMany", async (...args) => {
+      const found = await findMany(...args);
+      if (removed === 0 && found.length === 1) {
+        ({ count: removed } = await rules.deleteMany({ where: { id: found[0].id } }));
+      }
+      return found;
+    });
+
+    const result = await run(supplier);
+
+    assert.equal(removed, 1);
+    assert.equal(result.status, "ok");
+    assert.deepEqual(result.apply.changes, []);
+    assert.deepEqual([result.apply.changedProducts, result.apply.valveExemptProducts, result.apply.written, result.apply.ruleProducts], [0, 0, 0, 0]);
+    const stored = await strapi.documents(SUPPLIER_UID).findOne({ documentId: supplier.documentId });
+    assert.deepEqual([stored.lastRunSummary.changedProducts, stored.lastRunSummary.valveExemptProducts, stored.lastRunSummary.written, stored.lastRunSummary.ruleProducts], [0, 0, 0, 0]);
+  });
+
+  test("retrying after a fixed price meets the margin drops only its old warning", async () => {
+    const settings = await strapi.documents(SUPPLIER_WATCH_SETTINGS_UID).create({ data: { minMarginPercent: 20 } });
     const { supplier, ids } = await createWatchedSupplier(["a"]);
-    const product = await productOf({ name: "Switched to fixed" });
-    const twin = await productOf({ name: "Kept markup", price: 2200 });
+    const product = await productOf({ name: "Fixed price increased" });
+    const twin = await productOf({ name: "Fixed price kept", price: 2100 });
     for (const entry of [product, twin]) {
       await linkTo(entry, supplier, ids[0]);
-      await setPriceRule(strapi, { target: "product", documentId: entry.documentId, rule: { kind: "markup", markupPercent: 10 } });
+      await setPriceRule(strapi, { target: "product", documentId: entry.documentId, rule: { kind: "fixed", fixedPrice: 2100 } });
     }
     const item = await itemOf(supplier, ids[0]);
-    await strapi.db.query(SUPPLIER_ITEM_UID).update({ where: { id: item.id }, data: { costPrice: 2000 } });
-
+    site.product(ids[0], { costPrice: 2000 });
+    const crawled = await crawlSupplier({ strapi, supplier: supplier.documentId, now, fetchText: site.fetchText, adapter: fakeAdapter });
+    const confirmedCosts = crawled.confirmedCosts;
+    assert.equal(confirmedCosts.get(item.documentId)?.price, 2000);
     const runAt = new Date(clock);
-    const workList = await loadSupplierWorkList({ strapi, supplier: supplier.documentId, runAt, now: runAt });
+    const workList = await loadSupplierWorkList({ strapi, supplier: supplier.documentId, runAt, now: runAt, confirmedCosts });
     const workListWarning = { productDocumentId: product.documentId, code: "work-list-warning" };
     workList.warnings.push(workListWarning);
     const watch = await strapi.db.query(SUPPLIER_WATCH_UID).findOne({ where: { supplier: { documentId: supplier.documentId } } });
     const plan = planChanges({ workList, watchDocumentIds: new Set([watch.documentId]) });
-    const costWarnings = plan.warnings.filter((warning) => warning.code === "cost-implausible");
-    assert.deepEqual(new Set(costWarnings.map((warning) => warning.productDocumentId)), new Set([product.documentId, twin.documentId]));
-    assert.deepEqual(plan.changes.map((change) => [change.productDocumentId, change.field, change.to]), [[product.documentId, "price", 2200]]);
+    const marginWarnings = plan.warnings.filter((warning) => warning.code === "min-margin-fixed");
+    assert.deepEqual(new Set(marginWarnings.map((warning) => warning.productDocumentId)), new Set([product.documentId, twin.documentId]));
+    assert.deepEqual(plan.changes.filter((change) => change.field === "price").map((change) => [change.productDocumentId, change.to]), [[product.documentId, 2100]]);
 
-    await setPriceRule(strapi, { target: "product", documentId: product.documentId, rule: { kind: "fixed", fixedPrice: 1777 } });
+    await setPriceRule(strapi, { target: "product", documentId: product.documentId, rule: { kind: "fixed", fixedPrice: 2600 } });
     const { written, warnings } = await applyChanges(strapi, plan);
 
-    assert.equal(written, 1);
-    assert.deepEqual(await prices(product), [1777, 1777]);
-    assert.deepEqual([...plan.warnings, ...warnings], [workListWarning, costWarnings.find((warning) => warning.productDocumentId === twin.documentId)]);
+    assert.equal(written, 2);
+    assert.deepEqual(await prices(product), [2600, 2600]);
+    assert.deepEqual([...plan.warnings, ...warnings], [workListWarning, marginWarnings.find((warning) => warning.productDocumentId === twin.documentId)]);
+    await strapi.documents(SUPPLIER_WATCH_SETTINGS_UID).delete({ documentId: settings.documentId });
   });
 
   test("a rule is one entry per target, names it, follows its renames and goes with it", async () => {

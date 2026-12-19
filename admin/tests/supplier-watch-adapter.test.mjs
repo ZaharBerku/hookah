@@ -6,6 +6,7 @@ import { describe, test } from "node:test";
 const require = createRequire(import.meta.url);
 const { ADAPTER_NAMES, getAdapter } = require("../src/supplier-watch/adapters/index.js");
 const adapter = require("../src/supplier-watch/adapters/kalyanchik-opt.js");
+const { createHttpClient } = require("../src/supplier-watch/http.js");
 
 const fixture = (name) => readFileSync(new URL(`./fixtures/supplier-watch/${name}`, import.meta.url), "utf8");
 const SITE = "https://opt.kalyanchik.ua";
@@ -112,7 +113,7 @@ describe("kalyanchik-opt listing pages", () => {
     const { items, nextUrl } = adapter.parseListing(fixture("listing-last-page.html"), `${SITE}/kaljany/?page=47`);
     assert.equal(nextUrl, null);
     assert.equal(items.length, 11);
-    assert.ok(items.every((item) => item.inStock === false));
+    assert.ok(items.every((item) => item.inStock === false && typeof item.price === "number"));
     assert.deepEqual(items[0], {
       externalId: "8157",
       url: `${SITE}/8157_shahta_yahya_full_box_sky/`,
@@ -129,9 +130,29 @@ describe("kalyanchik-opt listing pages", () => {
     );
     assert.equal(nextUrl, null);
     assert.equal(items.length, 19);
-    assert.ok(items.every((item) => item.name.includes("Hornet")));
+    assert.ok(items.every((item) => item.name.includes("Hornet") && typeof item.price === "number"));
     assert.equal(items.filter((item) => item.externalId === null).length, 5);
     assert.deepEqual(brands, [{ name: "Hornet", url: `${SITE}/kaljany/kalny-hornet/proizvoditel:hornet/` }]);
+  });
+
+  test("guest cards drop old prices and reject split, duplicate or abnormally large prices", () => {
+    const listing = fixture("listing-first-page.html");
+    const price = (markup) => adapter.parseListing(listing.replace("РРЦ: 1500 грн   </p>", markup), `${SITE}/kaljany/`).items[0].price;
+    for (const struck of [
+      '<span class="old-price">1 800</span>',
+      '<span class="crossed">1 800</span>',
+      '<span style="text-decoration-line: line-through">1 800</span>',
+      "<s>1 800</s>",
+      "<del>1 800</del>",
+      "<strike>1 800</strike>",
+    ]) {
+      assert.equal(price(`${struck}1 500 грн</span>`), 1500, struck);
+    }
+    for (const ambiguous of ["<span>1</span> 500 грн", "1 800 грн 1 500 грн", "900 800 грн", "120 800 грн", "1 200 000 грн", "200001 грн"]) {
+      assert.equal(price(`${ambiguous}</span>`), null, ambiguous);
+    }
+    assert.equal(price("12&nbsp;500 грн</span>"), 12500);
+    assert.equal(price("200000 грн</span>"), 200000);
   });
 
   test("a page past the end raises an error instead of returning an empty list", () => {
@@ -147,6 +168,186 @@ describe("kalyanchik-opt listing pages", () => {
       () => adapter.parseListing(fixture("product-colours.html"), `${SITE}/10226_kalyan_tiaga_bita_shahta/`),
       isParseError(/not a listing page/)
     );
+  });
+});
+
+describe("kalyanchik-opt dealer prices", () => {
+  const loginUrl = `${SITE}/login/`;
+  const action = `${SITE}/index.php?route=account/login`;
+  const listingUrl = `${SITE}/kaljany/kalny-hornet/`;
+  const env = { KALYANCHIK_DEALER_LOGIN: "dealer@example.com", KALYANCHIK_DEALER_PASSWORD: "test-password" };
+  const login = fixture("kalyanchik-dealer-login.html");
+  const dealer = fixture("kalyanchik-dealer-listing.html");
+  const guest = fixture("listing-brand-single-page.html");
+  const validCosts = (result) => result.costs
+    .filter(({ price }) => price !== null)
+    .map(({ externalId, url, price }) => [externalId ?? url, price]);
+
+  test("opens a cookie session, submits only to the login action and follows dealer pagination", async () => {
+    const calls = [];
+    const nextUrl = `${listingUrl}?page=2`;
+    const accountUrl = `${SITE}/index.php?route=account/account`;
+    const { fetchText } = createHttpClient({
+      cookies: true,
+      delayMs: 0,
+      request: async (url, { method = "GET", body, headers }) => {
+        calls.push([method, url.href, headers.Cookie, body]);
+        if (url.href === loginUrl) return { status: 200, headers: { "set-cookie": ["session=guest; Path=/"] }, body: Buffer.from(login) };
+        if (url.href === action) return { status: 302, headers: { location: accountUrl, "set-cookie": ["session=dealer; Path=/"] } };
+        if (url.href === accountUrl) return { status: 200, body: Buffer.from("Account") };
+        if (url.href === listingUrl) {
+          const page = dealer.replace("</main>", '<a class="next-pagination" href="?page=2">Next</a></main>');
+          return { status: 200, body: Buffer.from(page) };
+        }
+        const page = dealer.replace("1 200 грн", "1 250 грн");
+        return { status: 200, body: Buffer.from(page) };
+      },
+    });
+
+    const result = await adapter.loadCosts({ fetchText, listingUrls: [listingUrl], env });
+
+    assert.deepEqual([...result.incompleteUrls], [listingUrl]);
+    assert.deepEqual(validCosts(result), [
+      ["10238", 1500], [`${SITE}/kalyan-hornet-flash/`, 1200],
+      ["10238", 1500], [`${SITE}/kalyan-hornet-flash/`, 1250],
+    ]);
+    assert.deepEqual(calls, [
+      ["GET", loginUrl, undefined, undefined],
+      ["POST", action, "session=guest", "token=test-token&email=dealer%40example.com&password=test-password"],
+      ["GET", accountUrl, "session=dealer", undefined],
+      ["GET", listingUrl, "session=dealer", undefined],
+      ["GET", nextUrl, "session=dealer", undefined],
+    ]);
+  });
+
+  test("keeps dealer observations when the next link is invalid", async () => {
+    const page = dealer.replace("</main>", '<a class="next-pagination" href="https://example.test/">Next</a></main>');
+    const fetchText = async (url, options) => ({ url, text: options?.form ? "Account" : url === loginUrl ? login : page });
+    const result = await adapter.loadCosts({ fetchText, listingUrls: [listingUrl], env });
+    assert.deepEqual([...result.incompleteUrls], [listingUrl]);
+    assert.deepEqual(validCosts(result), [["10238", 1500], [`${SITE}/kalyan-hornet-flash/`, 1200]]);
+  });
+
+  test("returns a single warning when the credentials are rejected or the session stays a guest", async () => {
+    for (const post of [login, "Account"]) {
+      const fetchText = async (url, options) => ({
+        url,
+        text: options?.form ? post : url === loginUrl ? login : guest,
+      });
+      const result = await adapter.loadCosts({ fetchText, listingUrls: [listingUrl, `${listingUrl}?page=2`], env });
+      assert.equal(result.costs, null);
+      assert.equal(result.warning.code, "dealer-login-failed");
+      assert.doesNotMatch(JSON.stringify(result), /dealer@example\.com|test-password/);
+    }
+  });
+
+  test("a transport error cannot leak the submitted credentials in the warning", async () => {
+    const fetchText = async (url, options) => {
+      if (options?.form) throw Object.assign(new Error(JSON.stringify(options.form)), { status: 403 });
+      return { url, text: login };
+    };
+    const result = await adapter.loadCosts({ fetchText, listingUrls: [listingUrl], env });
+    assert.equal(result.warning.detail, "HTTP 403");
+    assert.doesNotMatch(JSON.stringify(result), /dealer@example\.com|test-password/);
+  });
+
+  test("reads a dealer price after a nested label", async () => {
+    const listing = dealer.replace('<span class="prod-price__opt">1 200 грн</span>', '<p class="prod-price__opt"><span>Ваша цена</span> 1 200</p>');
+    const fetchText = async (url, options) => ({ url, text: options?.form ? "Account" : url === loginUrl ? login : listing });
+
+    const result = await adapter.loadCosts({ fetchText, listingUrls: [listingUrl], env });
+
+    assert.ok(validCosts(result).some(([key, price]) => key === `${SITE}/kalyan-hornet-flash/` && price === 1200));
+  });
+
+  test("reads the current dealer price after a struck-through price", async () => {
+    for (const tag of ["s", "del", "strike"]) {
+      const listing = dealer.replace('<span class="prod-price__opt">1 200 грн</span>', `<p class="prod-price__opt"><${tag}>1 500</${tag}> 1 200</p>`);
+      const fetchText = async (url, options) => ({ url, text: options?.form ? "Account" : url === loginUrl ? login : listing });
+
+      const result = await adapter.loadCosts({ fetchText, listingUrls: [listingUrl], env });
+
+      assert.ok(validCosts(result).some(([key, price]) => key === `${SITE}/kalyan-hornet-flash/` && price === 1200), tag);
+    }
+  });
+
+  test("reads the current price after an old price struck through by CSS", async () => {
+    for (const className of ["old-price", "price--through", "price_strike", "line-through"]) {
+      const listing = dealer.replace(
+        '<span class="prod-price__opt">1 200 грн</span>',
+        `<p class="prod-price__opt"><span class="${className}"><b>1 500</b></span>1&thinsp;200 грн</p>`
+      );
+      const fetchText = async (url, options) => ({ url, text: options?.form ? "Account" : url === loginUrl ? login : listing });
+      const result = await adapter.loadCosts({ fetchText, listingUrls: [listingUrl], env });
+      assert.ok(validCosts(result).some(([key, price]) => key === `${SITE}/kalyan-hornet-flash/` && price === 1200), className);
+    }
+  });
+
+  test("rejects ambiguous, retail-labelled and struck dealer prices and warns about the incomplete listing", async () => {
+    const cases = [
+      '<del><span class="prod-price__opt">900 грн</span></del>',
+      '<span class="old-price"><span class="prod-price__opt">900 грн</span></span>',
+      '<span>РРЦ:</span><span class="prod-price__opt">900 грн</span>',
+      '<span class="prod-price__opt"><span>-10%</span> 900 грн</span>',
+      '<span class="prod-price__opt"><span>1</span> 200 грн</span>',
+      '<span class="prod-price__opt">1  200 грн</span>',
+      '<span class="prod-price__opt">1<!-- separator -->200 грн</span>',
+      '<span class="prod-price__opt">900 1200 грн</span>',
+      '<span class="prod-price__opt">1 500 грн 1 200 грн</span>',
+      '<span class="prod-price__opt">900 800 грн</span>',
+      '<span class="prod-price__opt">120 800 грн</span>',
+      '<span class="prod-price__opt">200001 грн</span>',
+      '<span class="prod-price__opt">1 200 000 грн</span>',
+      '<span class="prod-price__opt">Уточнюйте</span>',
+    ];
+    for (const markup of cases) {
+      const listing = dealer.replace('<span class="prod-price__opt">1 200 грн</span>', markup);
+      const fetchText = async (url, options) => ({ url, text: options?.form ? "Account" : url === loginUrl ? login : listing });
+      const result = await adapter.loadCosts({ fetchText, listingUrls: [listingUrl], env });
+      assert.deepEqual(validCosts(result), [["10238", 1500]], markup);
+      assert.deepEqual([...result.incompleteUrls], [listingUrl], markup);
+    }
+  });
+
+  test("keeps guest and retail-only cards out of dealer costs", async () => {
+    const retailOnly = dealer.replaceAll(/(1 [25]00 грн)/g, "<span>РРЦ:</span> $1");
+    const fetchText = async (url, options) => ({ url, text: options?.form ? "Account" : url === loginUrl ? login : retailOnly });
+    const result = await adapter.loadCosts({ fetchText, listingUrls: [listingUrl, `${listingUrl}?page=2`], env });
+    assert.deepEqual(validCosts(result), []);
+    assert.deepEqual([...result.incompleteUrls], [listingUrl, `${listingUrl}?page=2`]);
+    assert.ok(adapter.parseListing(guest, listingUrl).items.every((item) => !Object.hasOwn(item, "costPrice")));
+  });
+
+  test("rejects a dealer card with a retail label followed by two price spans", async () => {
+    for (const label of ["РРЦ", "Р&#8203;РЦ"]) {
+      const listing = dealer.replace(
+        '<span class="prod-price__opt">1 200 грн</span>',
+        `<span>${label}:</span><span class="prod-price__opt">4800 грн</span><span>1500 грн</span>`
+      );
+      const fetchText = async (url, options) => ({ url, text: options?.form ? "Account" : url === loginUrl ? login : listing });
+      const result = await adapter.loadCosts({ fetchText, listingUrls: [listingUrl], env });
+      assert.deepEqual(validCosts(result), [["10238", 1500]]);
+    }
+  });
+
+  test("never posts credentials to an external action or a same-site non-login endpoint", async () => {
+    for (const target of ["https://example.com/login/", `${SITE}/contact-us/`]) {
+      const calls = [];
+      const fetchText = async (url) => {
+        calls.push(url);
+        return { url, text: login.replace('action="index.php?route=account/login"', `action="${target}"`) };
+      };
+      const result = await adapter.loadCosts({ fetchText, listingUrls: [listingUrl], env });
+      assert.equal(result.warning.code, "dealer-login-failed");
+      assert.deepEqual(calls, [loginUrl]);
+    }
+  });
+
+  test("leaves the dealer crawl disabled when either credential is missing", async () => {
+    for (const env of [{}, { KALYANCHIK_DEALER_LOGIN: "dealer@example.com" }, { KALYANCHIK_DEALER_PASSWORD: "test-password" }]) {
+      const fetchText = async () => assert.fail("unexpected dealer request");
+      assert.deepEqual(await adapter.loadCosts({ fetchText, listingUrls: [listingUrl], env }), { costs: null, warning: null });
+    }
   });
 });
 
@@ -183,6 +384,31 @@ describe("kalyanchik-opt product pages", () => {
     assert.equal(product.inStock, true);
     assert.deepEqual(product.options, []);
     assert.equal(product.images.length, 4);
+  });
+
+  test("checks the whole retail field for a single price and ignores struck values", () => {
+    const url = `${SITE}/10238_kalyan_hornet_eco_01/`;
+    const page = fixture("product-no-options.html");
+    const parse = (markup) => adapter.parseProduct(page.replace("<span>1500 грн </span>", markup), url, { requestUrl: url });
+    assert.equal(parse("<span>4800 грн</span><span>1500 грн</span>").price, null);
+    assert.equal(parse("<span>1</span><span>500 грн</span>").price, null);
+    assert.equal(parse('<span class="old-price">4800 грн</span><span>1&nbsp;500 грн</span>').price, 1500);
+    assert.equal(parse("<span>Unavailable</span>").price, null);
+    assert.equal(parse("<div>2000 грн</div>").price, null);
+  });
+
+  test("skips whole struck retail rows and rejects multiple active rows", () => {
+    const url = `${SITE}/10238_kalyan_hornet_eco_01/`;
+    const page = fixture("product-no-options.html");
+    const activeRow = '<div class="one-card__model"><span>Цена РРЦ: </span><span>1500 грн </span></div>';
+    const oldRow = activeRow.replace("1500", "4800");
+    const parse = (markup) => adapter.parseProduct(page.replace(activeRow, markup), url, { requestUrl: url });
+    for (const tag of ["del", "s", "strike"]) {
+      assert.equal(parse(`<${tag}>${oldRow}</${tag}>${activeRow}`).price, 1500, tag);
+    }
+    assert.equal(parse(oldRow.replace("one-card__model", "one-card__model old-price") + activeRow).price, 1500);
+    assert.equal(parse(oldRow + activeRow).price, null);
+    assert.equal(parse(`<del>${oldRow}</del>`).price, null);
   });
 
   test("an out of stock product keeps its price and has no options", () => {
@@ -258,22 +484,24 @@ describe("kalyanchik-opt broken pages", () => {
     assert.throws(() => adapter.parseListing(cut, LISTING_URL), isParseError(/no product cards/));
   });
 
-  test("a card with an unknown stock label raises an error", () => {
-    assert.throws(
-      () => adapter.parseListing(listing.replace(">Купить</a>", ">Под заказ</a>"), LISTING_URL),
-      isParseError(/unknown stock label "Под заказ"/)
-    );
+  test("skips malformed cards and keeps the rest of an incomplete listing", () => {
+    for (const [before, after, message] of [
+      [">Купить</a>", ">Под заказ</a>", /unknown stock label/],
+      ['class="prod-name"', 'class="title"', /without a name/],
+      ["btn-buy", "btn-other", /without a buy button/],
+    ]) {
+      const parsed = adapter.parseListing(listing.replace(before, after), LISTING_URL);
+      assert.equal(parsed.items.length, 23);
+      assert.equal(parsed.errors.length, 1);
+      assert.match(parsed.errors[0].message, message);
+    }
   });
 
-  test("a card without a name or a buy button raises an error", () => {
-    assert.throws(
-      () => adapter.parseListing(listing.replace('class="prod-name"', 'class="title"'), LISTING_URL),
-      isParseError(/without a name/)
-    );
-    assert.throws(
-      () => adapter.parseListing(listing.replace("btn-buy", "btn-other"), LISTING_URL),
-      isParseError(/without a buy button/)
-    );
+  test("keeps parsed cards when pagination points outside the supplier", () => {
+    const parsed = adapter.parseListing(listing.replace(/(class="next-pagination"[^>]*href=")[^"]+/, "$1https://example.test/"), LISTING_URL);
+    assert.equal(parsed.items.length, 24);
+    assert.equal(parsed.nextUrl, null);
+    assert.equal(parsed.errors.length, 1);
   });
 
   test("a product page without id, price or stock status raises an error", () => {

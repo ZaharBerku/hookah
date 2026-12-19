@@ -9,6 +9,7 @@ import { PRODUCT_UID, createOrderFixtures } from "./order-fixtures.mjs";
 import { APP_DIR, SKIP_REASON, adminClient, startStrapi } from "./support/strapi.mjs";
 
 const require = createRequire(import.meta.url);
+const { restrictSupplierItemMcpCosts } = require("../src/supplier-watch/mcp-tools.js");
 const { ADAPTER_NAMES } = require("../src/supplier-watch/adapters/index.js");
 const {
   SUPPLIER_ITEM_UID,
@@ -135,6 +136,7 @@ describe("supplier watch content types", () => {
     assert.deepEqual(schemaOf("supplier-item").attributes.state.enum, ["new", "linked", "drafted", "ignored", "gone"]);
     assert.equal(schemaOf("supplier-item").attributes.state.default, "new");
     assert.deepEqual(schemaOf("supplier-item").attributes.costPrice, { type: "decimal", min: 0 });
+    assert.deepEqual(schemaOf("supplier-item").attributes.costChangedAt, { type: "datetime" });
   });
 
   test("supplier items are indexed by supplier product id and unique per supplier", () => {
@@ -204,12 +206,27 @@ describe("supplier watch content types", () => {
   });
 });
 
+test("the MCP delete wrapper redacts deleted rows even if the underlying handler returns them", async () => {
+  const mcp = { isEnabled: () => true, registerTool: (tool) => tool };
+  restrictSupplierItemMcpCosts({ ai: { mcp } });
+  const data = { documentId: "deleted-item", costPrice: 850, costChangedAt: "2026-12-10T00:00:00.000Z" };
+  const result = { structuredContent: { data }, content: [{ type: "text", text: JSON.stringify({ data }) }] };
+  const tool = mcp.registerTool({ name: "delete_supplier-item", createHandler: () => async () => result });
+
+  const allowed = await tool.createHandler(null, { userAbility: { can: () => true } })({ args: {} });
+  assert.deepEqual(allowed, result);
+  const denied = await tool.createHandler(null, { userAbility: { can: () => false } })({ args: {} });
+  assert.deepEqual(denied.structuredContent.data, { documentId: data.documentId });
+  assert.doesNotMatch(JSON.stringify(denied), /costPrice|costChangedAt/);
+});
+
 describe("supplier watch types on Strapi", { skip: SKIP_REASON }, () => {
   let app;
   let strapi;
   let admin;
   let apiToken;
   let mcpToken;
+  let costBlindToken;
   let fixtures;
 
   const documents = (uid) => strapi.documents(uid);
@@ -254,9 +271,9 @@ describe("supplier watch types on Strapi", { skip: SKIP_REASON }, () => {
     return { status: response.status, body: payload ? JSON.parse(payload) : null };
   };
 
-  const callTool = async (name, args) => {
-    await mcp("initialize", { protocolVersion: "2025-06-18", capabilities: {}, clientInfo: { name: "supplier", version: "0" } });
-    const { body } = await mcp("tools/call", { name, arguments: args });
+  const callTool = async (name, args, token = mcpToken) => {
+    await mcp("initialize", { protocolVersion: "2025-06-18", capabilities: {}, clientInfo: { name: "supplier", version: "0" } }, token);
+    const { body } = await mcp("tools/call", { name, arguments: args }, token);
     return body.result;
   };
 
@@ -279,7 +296,19 @@ describe("supplier watch types on Strapi", { skip: SKIP_REASON }, () => {
         description: "",
         lifespan: null,
         adminPermissions: granted
-          .filter(({ action }) => /explorer\.(read|create|update)$/.test(action))
+          .filter(({ action, subject }) => /explorer\.(read|create|update)$/.test(action) ||
+            (subject === SUPPLIER_ITEM_UID && action.endsWith(".delete")))
+          .map(({ action, subject, properties }) => ({ action, subject, properties, conditions: [] })),
+      },
+      owner
+    ));
+    ({ accessKey: costBlindToken } = await strapi.service("admin::api-token-admin").create(
+      {
+        name: `mcp ${randomUUID()}`,
+        description: "",
+        lifespan: null,
+        adminPermissions: granted
+          .filter(({ subject, action }) => subject === SUPPLIER_ITEM_UID && /explorer\.(read|delete)$/.test(action))
           .map(({ action, subject, properties }) => ({ action, subject, properties, conditions: [] })),
       },
       owner
@@ -556,6 +585,70 @@ describe("supplier watch types on Strapi", { skip: SKIP_REASON }, () => {
     });
     assert.equal(clash.isError, true);
     assert.match(JSON.stringify(clash.content), /already has an item/);
+  });
+
+  test("supplier item cost writes, queries and delete responses respect MCP permissions", async () => {
+    const supplier = await documents(SUPPLIER_UID).create({ data: { name: "Cost visibility", baseUrl: "https://supplier.example/" } });
+    const createItem = async (externalId, costPrice, costChangedAt) => {
+      const response = await callTool("create_supplier-item", {
+        data: { supplier: supplier.documentId, externalId, costPrice, costChangedAt },
+      });
+      assert.equal(response.isError, undefined, JSON.stringify(response));
+      assert.equal(Number(response.structuredContent.data.costPrice), costPrice);
+      assert.equal(response.structuredContent.data.costChangedAt, costChangedAt);
+      return response.structuredContent.data.documentId;
+    };
+    const stamp = "2026-12-10T00:00:00.000Z";
+    const item = await createItem("cost-visibility-1", 825, stamp);
+    const secondItem = await createItem("cost-visibility-2", 1000, stamp);
+    const changedAt = "2026-12-11T00:00:00.000Z";
+    const updated = await callTool("update_supplier-item", { documentId: item, data: { costPrice: 850, costChangedAt: changedAt } });
+    assert.equal(updated.isError, undefined, JSON.stringify(updated));
+    assert.equal(Number(updated.structuredContent.data.costPrice), 850);
+    assert.equal(updated.structuredContent.data.costChangedAt, changedAt);
+
+    const calls = [
+      ["get_supplier-item", { documentId: item }, (body) => body.data],
+      ["list_supplier-item", { filters: { externalId: "cost-visibility-1" } }, (body) => body.results[0]],
+    ];
+    for (const [name, args, rowOf] of calls) {
+      const allowed = await callTool(name, args);
+      const denied = await callTool(name, args, costBlindToken);
+      assert.equal(allowed.isError, undefined, JSON.stringify(allowed));
+      assert.equal(denied.isError, undefined, JSON.stringify(denied));
+      assert.equal(Number(rowOf(allowed.structuredContent).costPrice), 850);
+      assert.equal(rowOf(allowed.structuredContent).costChangedAt, changedAt);
+      assert.equal(rowOf(denied.structuredContent).documentId, item);
+      assert.doesNotMatch(JSON.stringify(denied), /costPrice|costChangedAt/);
+    }
+
+    const filtered = await callTool("list_supplier-item", { filters: { $and: [{ costPrice: { $lt: 1000 } }, { costChangedAt: changedAt }] } });
+    assert.equal(filtered.isError, undefined, JSON.stringify(filtered));
+    assert.deepEqual(filtered.structuredContent.results.map(({ documentId }) => documentId), [item]);
+    const byExternalId = { externalId: { $startsWith: "cost-visibility-" } };
+    for (const sort of ["costPrice:desc", ["costPrice:desc"], { costPrice: "desc" }, [{ costPrice: "desc" }]]) {
+      const args = { filters: byExternalId, sort };
+      const allowed = await callTool("list_supplier-item", args);
+      assert.equal(allowed.isError, undefined, JSON.stringify(allowed));
+      assert.deepEqual(allowed.structuredContent.results.map(({ documentId }) => documentId), [secondItem, item]);
+      const denied = await callTool("list_supplier-item", args, costBlindToken);
+      assert.equal(denied.isError, true);
+    }
+    for (const query of [
+      { filters: { costPrice: 850 } },
+      { filters: { $or: [byExternalId, { $not: { costChangedAt: changedAt } }] } },
+      { sort: "costChangedAt:desc" },
+    ]) {
+      const denied = await callTool("list_supplier-item", query, costBlindToken);
+      assert.equal(denied.isError, true);
+    }
+    const allowedDelete = await callTool("delete_supplier-item", { documentId: secondItem });
+    assert.equal(allowedDelete.isError, undefined, JSON.stringify(allowedDelete));
+    assert.equal(await documents(SUPPLIER_ITEM_UID).findOne({ documentId: secondItem }), null);
+    const deniedDelete = await callTool("delete_supplier-item", { documentId: item }, costBlindToken);
+    assert.equal(deniedDelete.isError, undefined, JSON.stringify(deniedDelete));
+    assert.equal(await documents(SUPPLIER_ITEM_UID).findOne({ documentId: item }), null);
+    assert.doesNotMatch(JSON.stringify(deniedDelete), /costPrice|costChangedAt/);
   });
 
   test("MCP returns the private product fields but cannot write them", async () => {

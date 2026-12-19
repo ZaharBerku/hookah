@@ -7,6 +7,7 @@ import { SKIP_REASON, adminClient, createTestImage, startStrapi } from "./suppor
 
 const require = createRequire(import.meta.url);
 const { productKind } = require("../src/companions/kind.js");
+const { marginShare, byMargin } = require("../src/companions/graphql.js");
 const { transformDocument, handleInvisibleAttributes } = loadNativeFormTransforms();
 
 const PRODUCT = "api::product.product";
@@ -26,6 +27,31 @@ test("productKind classifies every kind", () => {
   assert.equal(productKind({ category: { name: "accessory" }, name: "Flask" }), null);
   assert.equal(productKind({ category: { name: "accessory" }, name: "Flask", type: null }), null);
   assert.equal(productKind({ name: "No category" }), null);
+});
+
+test("marginShare is the share of the discounted price left after the purchase price", () => {
+  assert.equal(marginShare({ price: 100, purchasePrice: 40 }), 0.6);
+  assert.equal(marginShare({ price: "200", discount: "10", purchasePrice: "90" }), 0.5);
+  assert.equal(marginShare({ price: 100, purchasePrice: 130 }), -0.3);
+  assert.equal(marginShare({ price: 100, purchasePrice: 0 }), 1);
+  assert.equal(marginShare({ price: 100, purchasePrice: null }), null);
+  assert.equal(marginShare({ price: 100 }), null);
+  assert.equal(marginShare({ price: 0, purchasePrice: 10 }), null);
+  assert.equal(marginShare(undefined), null);
+});
+
+test("byMargin puts the highest margin first and keeps the editor's order for the rest", () => {
+  const targets = [
+    { documentId: "low", price: 100, purchasePrice: 80 },
+    { documentId: "unknown-a", price: 100 },
+    { documentId: "high", price: 100, purchasePrice: 30 },
+    { documentId: "loss", price: 100, purchasePrice: 120 },
+    { documentId: "unknown-b", price: 100, purchasePrice: null },
+    { documentId: "tie", price: 200, purchasePrice: 160 },
+  ];
+  assert.deepEqual(byMargin(["low", "unknown-a", "missing", "high", "loss", "unknown-b", "tie"], targets), [
+    "high", "low", "tie", "loss", "unknown-a", "missing", "unknown-b",
+  ]);
 });
 
 describe("companion products on PostgreSQL", { skip: SKIP_REASON }, () => {
@@ -173,6 +199,31 @@ describe("companion products on PostgreSQL", { skip: SKIP_REASON }, () => {
     assert.deepEqual(await names(source), ["Swipe C", "Tongs A"], "a draft does not change the storefront");
     await companions.unpublish({});
     assert.deepEqual(await names(source), []);
+  });
+
+  test("orders companions by margin share, keeping the purchase price private", async () => {
+    const source = await createProduct("Кальян Margin", "hookah");
+    const thin = await createProduct("Coal Thin", "coal", 2, { price: 90, purchasePrice: 71 });
+    const unknown = await createProduct("Tongs Unknown");
+    const discounted = await createProduct("Swipe Discounted", "tobacco", 2, { price: 200, discount: 50, purchasePrice: 70 });
+    const fat = await createProduct("Calaud Fat", "accessory", 2, { price: 135, purchasePrice: 47 });
+    await publishRules([["hookah-full", [thin, unknown, discounted, fat]]]);
+    assert.deepEqual(await names(source), ["Calaud Fat", "Swipe Discounted", "Coal Thin", "Tongs Unknown"]);
+    await translate(source, "hookah");
+    for (const product of [thin, unknown, fat]) await translate(product, product === thin ? "coal" : "accessory");
+    await translate(discounted, "tobacco");
+    assert.deepEqual(await names(source, "ru"), [
+      "Calaud Fat RU", "Swipe Discounted RU", "Coal Thin RU", "Tongs Unknown RU",
+    ]);
+    const leaked = await fetch(url + "/graphql", {
+      method: "POST",
+      headers: { "content-type": "application/json", authorization: "Bearer " + token.accessKey },
+      body: JSON.stringify({
+        query: `query($id: String!) { companionProducts(compositeId: $id, locale: "uk") { purchasePrice } }`,
+        variables: { id: source.compositeId },
+      }),
+    });
+    assert.ok((await leaked.json()).errors?.length);
   });
 
   test("offers sold-out companions, marked out of stock, only to a caller that asks for them", async () => {

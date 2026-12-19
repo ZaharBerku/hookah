@@ -193,6 +193,10 @@ describe("supplier watch MCP tools", { skip: SKIP_REASON }, () => {
     assert.ok(names.includes("supplier_watch_own_stock"));
     assert.ok(names.includes("supplier_watch_price_rule"));
     assert.ok(names.includes("supplier_watch_price_rules"));
+    assert.ok(names.includes("supplier_watch_dealer_sample"));
+
+    const dealerSample = await callTool("supplier_watch_dealer_sample", { supplier: "x" }, supplierOnlyToken);
+    assert.match(dealerSample.message, /supplier_watch_dealer_sample disabled/);
 
     await initialize(productOnlyToken);
     const productNames = (await mcp("tools/list", {}, productOnlyToken)).body.result.tools.map((tool) => tool.name);

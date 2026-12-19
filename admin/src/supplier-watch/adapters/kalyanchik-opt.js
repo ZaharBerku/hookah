@@ -20,6 +20,8 @@ const DEALER_LOGIN_URL = new URL("login/", BASE_URL).href;
 const DEALER_LOGIN_PATH = /^\/(?:simple)?login\/?$/i;
 const DEALER_LOGIN_ROUTE = /^account\/(?:simple)?login$/i;
 const DEALER_LOGOUT_PATH = /^\/logout\/?$/i;
+const CATALOG_LIST_ID = "catalog-list";
+const CARD_CLASS = "productions-slider__card";
 const CARD_PRICE_CLASS = "prod-price__opt";
 const DEALER_EMAIL_FIELD = /^(email|login|username)$/i;
 const GUEST_BUY_CLASS = "modal-login";
@@ -165,8 +167,8 @@ const readListing = (html, pageUrl) => {
   const page = stripNonContent(html, "\n");
   if (!/class="catalog-block__right\b/.test(page)) throw new ParseError("not a listing page", pageUrl);
   const current = normalizeUrl(pageUrl);
-  const region = sectionBetween(page, /<div\b[^>]*id="catalog-list"/, ['id="pagination"', 'class="pagination--wrap"', "</main>"]) ?? "";
-  const starts = openingTags(region, "div").filter(([tag]) => hasClass(tag, "productions-slider__card"));
+  const region = sectionBetween(page, new RegExp(`<div\\b[^>]*id="${CATALOG_LIST_ID}"`), ['id="pagination"', 'class="pagination--wrap"', "</main>"]) ?? "";
+  const starts = openingTags(region, "div").filter(([tag]) => hasClass(tag, CARD_CLASS));
   if (starts.length === 0) throw new ParseError("listing page has no product cards", pageUrl);
   const cards = starts.map((start, index) => region.slice(start.index, starts[index + 1]?.index ?? region.length));
   const next = openingTags(page, "a").find(([tag]) => hasClass(tag, "next-pagination"));
@@ -420,6 +422,8 @@ const parseProduct = (html, pageUrl, { brands, requestUrl } = {}) => {
 };
 
 module.exports = {
+  CARD_CLASS,
+  CATALOG_LIST_ID,
   name: NAME,
   hasOptions: true,
   baseUrl: BASE_URL,
@@ -428,5 +432,9 @@ module.exports = {
   detectBrand,
   parseListing,
   parseProduct,
+  dealerUrl,
+  hasDealerSession,
+  loginDealer,
+  readDealerListing,
   loadCosts,
 };

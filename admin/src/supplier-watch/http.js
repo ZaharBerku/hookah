@@ -143,6 +143,9 @@ const createHttpClient = ({
         });
         const { status, headers = {} } = response;
         jar?.store(url.hostname, headers["set-cookie"]);
+        if (REDIRECT_STATUSES.has(status) && options.followRedirects === false) {
+          return { url: url.href, status, text: "" };
+        }
         if (REDIRECT_STATUSES.has(status) && headers.location) {
           if (hop >= options.maxRedirects) throw new HttpError("too many redirects", { url: url.href });
           try {

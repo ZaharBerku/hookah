@@ -2,6 +2,7 @@
 
 const { getAdapter } = require("./adapters");
 const { createHttpClient } = require("./http");
+const { scrubCredentials } = require("./html");
 const { SUPPLIER_ITEM_UID, SUPPLIER_UID, SUPPLIER_WATCH_SETTINGS_UID, SUPPLIER_WATCH_UID } = require("./content-types");
 const { append, collectRetail, verifyCosts } = require("./kalyanchik-costs");
 const { findBannedCategory, ineligibilityReasons, toList } = require("./rules");
@@ -43,8 +44,6 @@ const withoutCredentials = (raw) => {
     return String(raw).replace(/\/\/[^/?#\s]*@/, "//");
   }
 };
-
-const scrubCredentials = (text) => String(text).replace(/\/\/[^/?#\s@]*@/g, "//");
 
 const toNumber = (value) => {
   if (value === null || value === undefined || value === "") return null;
@@ -696,7 +695,7 @@ const verifyWholesaleCosts = (ctx, evidence, { costs, incompleteUrls }) => {
     ctx.warnings.push({
       code: "kalyanchik-retail-price-rejected",
       count: rejectedRetailCosts.size,
-      names: [...rejectedRetailCosts.values()].sort().slice(0, 3).map(scrubCredentials),
+      names: [...rejectedRetailCosts.values()].sort().slice(0, 3).map((name) => scrubCredentials(name)),
       message: "dealer prices equal to confirmed retail were rejected; previous costs are kept",
     });
   }

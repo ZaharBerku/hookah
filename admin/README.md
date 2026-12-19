@@ -549,6 +549,11 @@ To verify the dealer prices after deploy, run `supplier_watch_run` with `mode: "
 `watchDocumentIds` entry. Each watch has a `crawl.watches[].counts.costPricesRead` count of items
 whose newly read cost was used in that run, including costs that matched their previous value.
 
+Use the read-only MCP tool `supplier_watch_dealer_sample({ supplier, listingUrl?, maxCards? })` to inspect
+one dealer listing page. It defaults to the first enabled watch and three cards, with a limit of
+five. It returns login verification, the HTTP status, sanitized markup and the dealer parser's
+counts. The token needs read access to product purchase prices.
+
 ### Kalyanchik retail adapter
 
 `adapter: kalyanchik-retail` reads single product pages of the retail site https://kalyanchik.ua, for the

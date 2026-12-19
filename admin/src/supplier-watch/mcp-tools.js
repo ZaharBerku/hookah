@@ -1,6 +1,7 @@
 "use strict";
 
 const { SUPPLIER_ITEM_UID, SUPPLIER_PRICE_RULE_UID, SUPPLIER_UID, SUPPLIER_WATCH_SETTINGS_UID } = require("./content-types");
+const { DealerSampleRefusal, sampleDealerListing } = require("./dealer-sample");
 const { LinkRefusal, linkProductToSupplierItem, unlinkProductFromSupplierItem } = require("./link");
 const { OwnStockRefusal, setOwnStock } = require("./own-stock");
 const { PRODUCT_UID, UPDATE, canUpdateProductDocument } = require("./permissions");
@@ -17,6 +18,7 @@ const UNLINK_TOOL = "supplier_watch_unlink";
 const OWN_STOCK_TOOL = "supplier_watch_own_stock";
 const PRICE_RULE_TOOL = "supplier_watch_price_rule";
 const PRICE_RULES_TOOL = "supplier_watch_price_rules";
+const DEALER_SAMPLE_TOOL = "supplier_watch_dealer_sample";
 const READ = "plugin::content-manager.explorer.read";
 
 const MCP_LIST_CAP = 50;
@@ -344,6 +346,42 @@ const PRICE_RULES_CAP = 200;
 const canReadCost = (context) =>
   typeof context?.userAbility?.can === "function" && context.userAbility.can(READ, PRODUCT_UID, "purchasePrice") === true;
 
+const buildDealerSampleTool = (z, deps) => ({
+  name: DEALER_SAMPLE_TOOL,
+  title: "Sample Kalyanchik dealer listing",
+  description:
+    "Read-only diagnostic that opens a fresh Kalyanchik dealer session and samples one listing page. Returns sanitized card and price markup and the current parser result. Requires read access to product purchase prices.",
+  auth: { policies: [{ action: READ, subject: PRODUCT_UID }] },
+  resolveInputSchema: () =>
+    z.object({
+      supplier: z.string().min(1).describe("documentId of the kalyanchik-opt supplier."),
+      listingUrl: z.string().min(1).optional().describe("HTTPS listing URL on opt.kalyanchik.ua. Defaults to the first enabled watch."),
+      maxCards: z.number().int().min(1).max(5).default(3),
+    }),
+  resolveOutputSchema: () =>
+    z.object({
+      ok: z.boolean(),
+      message: z.string().optional(),
+      loginVerified: z.boolean().optional(),
+      finalUrl: z.string().nullable().optional(),
+      status: z.number().int().nullable().optional(),
+      costsCount: z.number().int().optional(),
+      pricedCount: z.number().int().optional(),
+      incomplete: z.boolean().optional(),
+      cards: z.array(z.object({ html: z.string(), priceBlocks: z.array(z.string()) })).optional(),
+      catalogHtml: z.string().nullable().optional(),
+    }),
+  createHandler: (strapi, context) => async ({ args }) => {
+    if (!canReadCost(context)) return failure("Sampling dealer markup requires read access to product purchase prices.");
+    try {
+      const result = { ok: true, ...await sampleDealerListing(strapi, args, deps) };
+      return { content: [{ type: "text", text: JSON.stringify(result) }], structuredContent: result };
+    } catch (error) {
+      return failure(error instanceof DealerSampleRefusal ? error.message : "The dealer sample could not be read.");
+    }
+  },
+});
+
 // null while the floor is off. The cost here is the product's purchase price, which every apply run sets
 // from the deciding supplier's cost.
 const minMarginStatus = async (strapi, documentId) => {
@@ -466,6 +504,7 @@ const registerSupplierWatchMcpTools = (strapi, { zod, deps } = {}) => [
   registerMcpTool(strapi, OWN_STOCK_TOOL, buildOwnStockTool, zod),
   registerMcpTool(strapi, PRICE_RULE_TOOL, buildPriceRuleTool, zod),
   registerMcpTool(strapi, PRICE_RULES_TOOL, buildPriceRulesTool, zod),
+  registerMcpTool(strapi, DEALER_SAMPLE_TOOL, (z) => buildDealerSampleTool(z, deps?.dealerSample), zod),
 ];
 
 module.exports = {

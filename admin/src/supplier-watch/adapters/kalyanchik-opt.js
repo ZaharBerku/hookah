@@ -157,7 +157,6 @@ const parseCard = (card, pageUrl) => {
     name,
     price,
     ...(invalid ? { priceInvalid: true } : {}),
-    inStock: stockFromCard(card, url),
   };
 };
 
@@ -183,16 +182,20 @@ const parseListing = (html, pageUrl) => {
   const { page, current, cards, nextUrl, paginationError } = readListing(html, pageUrl);
   const items = [];
   const errors = [];
+  const retailOnly = [];
   for (const card of cards) {
+    let parsed;
     try {
-      items.push(parseCard(card, current));
+      parsed = parseCard(card, current);
+      items.push({ ...parsed, inStock: stockFromCard(card, parsed.url) });
     } catch (error) {
       if (!(error instanceof ParseError)) throw error;
+      if (parsed) retailOnly.push(parsed);
       errors.push(error);
     }
   }
   if (paginationError) errors.push(paginationError);
-  return { items, nextUrl, brands: manufacturerBrands(page), errors };
+  return { items, nextUrl, brands: manufacturerBrands(page), errors, retailOnly };
 };
 
 const dealerUrl = (raw, base = BASE_URL) => {

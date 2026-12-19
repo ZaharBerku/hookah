@@ -41,8 +41,6 @@ const collectRetail = (observations, externalIdFromUrl) => {
   return { idsByUrl, redirected, retail };
 };
 
-const hasInvalidRetail = (entries) => entries?.some(({ invalid }) => invalid) ?? false;
-
 const verifyCosts = ({ idsByUrl, redirected, retail }, costs, incomplete, listingUrlOf) => {
   const byId = new Map();
   for (const card of costs) {
@@ -61,9 +59,9 @@ const verifyCosts = ({ idsByUrl, redirected, retail }, costs, incomplete, listin
     const retailPrice = entries.reduce((lowest, { price }) => price === null ? lowest : Math.min(lowest, price), Infinity);
     const costs = new Set(cards.map(({ price }) => price));
     const [cost] = costs;
-    const confirmed = Number.isFinite(retailPrice) && !hasInvalidRetail(entries);
+    const confirmed = Number.isFinite(retailPrice) && !entries.some(({ invalid }) => invalid);
     if (confirmed && costs.size === 1) {
-      if (cost === retailPrice) {
+      if (entries.some(({ price }) => price === cost)) {
         const [name] = entries.map(({ name }) => name).filter(Boolean).sort();
         rejectedRetailCosts.set(id, name ?? id);
         continue;
@@ -81,4 +79,4 @@ const verifyCosts = ({ idsByUrl, redirected, retail }, costs, incomplete, listin
   return { verified, rejectedRetailCosts };
 };
 
-module.exports = { append, collectRetail, hasInvalidRetail, verifyCosts };
+module.exports = { append, collectRetail, verifyCosts };

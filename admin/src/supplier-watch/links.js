@@ -92,6 +92,7 @@ const toLink = (row) => {
   return {
     documentId: row.documentId,
     productDocumentId: row.product,
+    supplierOption: row.supplierOption ?? null,
     option: supplier?.hasOptions === false ? null : cleanOption(row.supplierOption),
     item: row.supplierItem ? itemFields(row.supplierItem) : null,
     supplier,

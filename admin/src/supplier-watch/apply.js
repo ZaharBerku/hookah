@@ -41,9 +41,14 @@ const allowedChanges = ({ linkedProducts, maxChangeShare, minChangeFloor }) =>
 const sameIdentity = (left, right) =>
   left?.documentId === right.documentId && left?.externalId === right.externalId;
 
-const sourceIdentitiesOf = (links) => new Map(links.flatMap(({ documentId, item }) =>
-  item ? [[documentId, { documentId: item.documentId, externalId: item.externalId }]] : []
-));
+const sourceIdentitiesOf = (links) => new Map(links.map(({ documentId, item, supplierOption }) => [
+  documentId, { documentId: item?.documentId ?? null, externalId: item?.externalId ?? null, supplierOption },
+]));
+
+const sameSources = (current, expected) => current.size === expected.size && [...expected].every(([id, source]) => {
+  const link = current.get(id);
+  return link && sameIdentity(link, source) && link.supplierOption === source.supplierOption;
+});
 
 const changedSinceCrawl = ({ own, item }, context) => {
   if (!own || !item) return false;
@@ -116,7 +121,7 @@ const planChanges = ({ workList, watchDocumentIds }) => {
     if (planned.warnings.length > 0) diffWarningsByProduct.set(entry.documentId, new Set(planned.warnings));
     changes.push(...planned.changes);
     snapshots.set(entry.documentId, entry.rows);
-    if (planned.changes.length > 0) sources.set(entry.documentId, sourceIdentitiesOf(planned.links));
+    if (planned.changes.length > 0) sources.set(entry.documentId, sourceIdentitiesOf(entry.links));
     rules.set(entry.documentId, ruleFingerprint(entry.priceRule));
   }
   const unusedSuppliers = [...unused.values()].map(({ products, ...supplier }) => ({ ...supplier, products: products.size }));
@@ -160,23 +165,34 @@ const unchangedSince = (expected, locked, current) => {
 };
 
 const sourcesStillMatch = async (strapi, trx, productDocumentId, expected) => {
-  if (!expected?.size) return true;
+  if (!expected) return true;
   const link = strapi.db.metadata.get(SUPPLIER_LINK_UID);
   const item = strapi.db.metadata.get(SUPPLIER_ITEM_UID);
   const relation = link.attributes.supplierItem.joinTable;
-  const linkDocumentId = `link.${link.attributes.documentId.columnName}`;
-  const query = strapi.db.getConnection(`${link.tableName} as link`).transacting(trx)
+  const postgres = strapi.db.dialect.client === "postgres";
+  const links = strapi.db.getConnection(`${link.tableName} as link`).transacting(trx)
+    .where(`link.${link.attributes.product.columnName}`, productDocumentId);
+  const itemQuery = links.clone()
     .join(`${relation.name} as relation`, `relation.${relation.joinColumn.name}`, "link.id")
     .join(`${item.tableName} as item`, "item.id", `relation.${relation.inverseJoinColumn.name}`)
-    .where(`link.${link.attributes.product.columnName}`, productDocumentId)
-    .whereIn(linkDocumentId, [...expected.keys()]).orderBy("link.id").select({
-      linkDocumentId,
+    .orderBy("link.id").select({
+      linkId: "link.id",
       documentId: `item.${item.attributes.documentId.columnName}`,
       externalId: `item.${item.attributes.externalId.columnName}`,
     });
-  if (strapi.db.dialect.client === "postgres") query.forShare();
+  if (postgres) itemQuery.forShare();
+
+  const query = links.leftJoin(itemQuery.as("source"), "source.linkId", "link.id")
+    .orderBy("link.id").select({
+      linkDocumentId: `link.${link.attributes.documentId.columnName}`,
+      supplierOption: `link.${link.attributes.supplierOption.columnName}`,
+      documentId: "source.documentId",
+      externalId: "source.externalId",
+    });
+  if (postgres) query.forShare("link");
   const rows = await query;
-  return rows.length === expected.size && rows.every((row) => sameIdentity(row, expected.get(row.linkDocumentId)));
+  const current = new Map(rows.map(({ linkDocumentId, ...source }) => [linkDocumentId, source]));
+  return rows.length === expected.size && sameSources(current, expected);
 };
 
 // Keep the source identities and product rows stable through the write.
@@ -256,14 +272,11 @@ const freshPlan = async (strapi, documentId, plan) => {
   const [entry] = await loadProductEntries(strapi, [documentId]);
   if (!entry) return null;
   if (entry.ownStock) return { rows: entry.rows, rule: null, changes: [], warnings: [] };
-  const originalSources = plan.sources?.get(documentId) ?? new Map();
-  const currentSources = sourceIdentitiesOf(entry.links);
-  for (const [id, original] of originalSources) {
-    if (!sameIdentity(currentSources.get(id), original)) return { sourceChanged: true };
-  }
+  const originalSources = plan.sources?.get(documentId);
+  const sources = sourceIdentitiesOf(entry.links);
+  if (originalSources && !sameSources(sources, originalSources)) return { sourceChanged: true };
   const planned = planEntry(entry, plan.context, plan.watchDocumentIds);
   if (!planned.links.some((link) => link.own)) return null;
-  const sources = new Map([...sourceIdentitiesOf(planned.links), ...originalSources]);
   return { rows: entry.rows, sources, rule: ruleFingerprint(entry.priceRule), changes: planned.changes, warnings: planned.warnings };
 };
 

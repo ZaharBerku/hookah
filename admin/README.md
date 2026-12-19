@@ -530,17 +530,19 @@ share a canonical URL. A page that redirects to a different ID blocks the origin
 for dealer pricing. URLs without an ID need a single confirmed match in the current crawl.
 
 A dealer cost is accepted for a numeric product ID when its dealer observations agree and this
-crawl confirms retail for that ID. Retail is the lowest price from its cards or product pages.
-A card with no price can use retail from a product page or another card. An ambiguous or invalid
-retail observation prevents confirmation. The dealer cost must differ from retail and can be at
-most 1.5 times retail. The report lists the count and examples of exact retail matches so an admin
-can set costs manually. Rejected costs and failed dealer reads keep the previous cost.
+crawl confirms retail for that ID. A card with no price can use retail from a product page or
+another card. Retail from a card with an unknown stock label still counts as evidence. An ambiguous
+or invalid retail observation prevents dealer cost confirmation. The dealer cost must differ from
+every confirmed retail price and can be at most 1.5 times the lowest one. The report lists the count
+and examples of exact retail matches so an admin can set costs manually. Rejected costs and failed
+dealer reads keep the previous cost. A guest product page with a valid price and stock status can
+still update both fields when the listing card price is invalid or the dealer login fails.
 
 The incomplete-listing warning names affected listings, including those with unresolved priced
 aliases. Guest listing errors suspend miss counting. Readable cards are used when the listing
 passes the shrink check. An item write error is reported and the item counts as present for miss
-detection. If a supplier link, supplier-item document, or its external ID changes after planning,
-the affected product changes are skipped and the report explains why. With either credential
+detection. If the product's set of supplier links, a link's option, the linked item, or its external
+ID changes after planning, the affected product changes are skipped and the report explains why. With either credential
 missing, the guest crawl runs on its own and batches last-seen updates for unchanged items.
 
 To verify the dealer prices after deploy, run `supplier_watch_run` with `mode: "report"` and one

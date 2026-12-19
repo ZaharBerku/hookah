@@ -3,7 +3,7 @@
 const { getAdapter } = require("./adapters");
 const { createHttpClient } = require("./http");
 const { SUPPLIER_ITEM_UID, SUPPLIER_UID, SUPPLIER_WATCH_SETTINGS_UID, SUPPLIER_WATCH_UID } = require("./content-types");
-const { append, collectRetail, hasInvalidRetail, verifyCosts } = require("./kalyanchik-costs");
+const { append, collectRetail, verifyCosts } = require("./kalyanchik-costs");
 const { findBannedCategory, ineligibilityReasons, toList } = require("./rules");
 const { ownStockProducts, productsByItem } = require("./links");
 
@@ -168,6 +168,9 @@ const walkListing = async (ctx, rawUrl, run = null) => {
     for (const card of listing.items) {
       if (ctx.wholesaleCards) ctx.wholesaleCards.push({ card, run });
       if (!cards.has(card.url)) cards.set(card.url, card);
+    }
+    if (ctx.wholesaleCards) {
+      for (const card of listing.retailOnly ?? []) ctx.wholesaleCards.push({ card, run, retailOnly: true });
     }
     for (const brand of listing.brands ?? []) if (brand?.name && !brands.has(brand.name)) brands.set(brand.name, brand);
     url = listing.nextUrl;
@@ -567,7 +570,7 @@ const readWholesalePages = async (ctx, retailCards, dealerCards = []) => {
   }
   for (const observations of byUrl.values()) {
     const request = observations.find(({ run, card }) => {
-      if (!run) return false;
+      if (run?.status !== "ok") return false;
       const item = card.externalId ? ctx.byExternalId.get(card.externalId) : ctx.byUrl.get(card.url);
       return !item || needsProductPage(ctx, item, card) || dealerIdsWithoutRetail.has(card.externalId) || pricedDealerUrls.has(card.url);
     });
@@ -579,10 +582,10 @@ const readWholesalePages = async (ctx, retailCards, dealerCards = []) => {
   }
 };
 
-const observeWholesale = (ctx, retail) => {
+const observeWholesale = (ctx) => {
   const byId = new Map();
   for (const obs of ctx.wholesaleCards) {
-    if (obs.run?.status !== "ok") continue;
+    if (obs.retailOnly || obs.run?.status !== "ok") continue;
     const { card, page } = obs;
     const externalId = page?.externalId ?? card.externalId ?? ctx.byUrl.get(card.url)?.externalId;
     if (externalId) append(byId, externalId, obs);
@@ -598,7 +601,7 @@ const observeWholesale = (ctx, retail) => {
       page: primary.page ?? null,
       pageError: primary.pageError ?? null,
       externalId,
-      retailInvalid: hasInvalidRetail(retail.get(externalId)),
+      retailInvalid: Boolean(primary.page ? primary.page.price === null : primary.card.priceInvalid),
       listers: [...new Set(entries.map(({ run }) => run))],
     });
   }
@@ -1079,11 +1082,10 @@ const runCrawl = async (options) => {
     if (!productPages) await walkBannedListings(ctx, runs);
     if (ctx.wholesaleCards) {
       const dealer = await loadCosts(ctx, runs);
-      const retailCards = ctx.wholesaleCards.filter(({ run }) => !run || run.status === "ok");
+      const retailCards = ctx.wholesaleCards.filter(({ run, retailOnly }) => !run || run.status === "ok" || retailOnly);
       await readWholesalePages(ctx, retailCards, dealer?.costs);
-      const evidence = collectRetail(retailCards, ctx.adapter.externalIdFromUrl);
-      observeWholesale(ctx, evidence.retail);
-      if (dealer) verifyWholesaleCosts(ctx, evidence, dealer);
+      observeWholesale(ctx);
+      if (dealer) verifyWholesaleCosts(ctx, collectRetail(retailCards, ctx.adapter.externalIdFromUrl), dealer);
     } else {
       for (const run of runs) if (run.status === "ok") await observeWatch(ctx, run);
       await loadCosts(ctx, runs);

@@ -160,6 +160,16 @@ describe("supplier watch report", () => {
     assert.match(formatRunReport(blocked).join("\n"), /змінилось би 7 з 8 прив'язаних товарів, ліміт 5 \(30%, але не менше 5\)/);
   });
 
+  test("a changed supplier link is reported with the same apostrophe as other warnings", () => {
+    const report = result({
+      apply: {
+        ...result().apply,
+        warnings: [{ productDocumentId: "p1", productName: "Кальян Hornet Wing", code: "supplier-item-changed" }],
+      },
+    });
+    assert.match(formatRunReport(report).join("\n"), /Кальян Hornet Wing: прив'язка або ідентифікатор позиції постачальника змінилися/);
+  });
+
   test("a restock hold is reported with the Kyiv date it ends", () => {
     const report = result({
       apply: {

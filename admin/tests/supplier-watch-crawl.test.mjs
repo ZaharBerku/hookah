@@ -727,7 +727,72 @@ describe("supplier crawl on Strapi", { skip: SKIP_REASON }, () => {
     assert.equal(missing.crawl.watches[0].counts.costPricesRead, 0);
     assert.equal(Number((await itemOf(supplier, "10238")).costPrice), 1500);
     assert.deepEqual(missing.crawl.warnings.map((warning) => warning.code), ["kalyanchik-dealer-listing-incomplete"]);
-    assert.match(formatRunReport(missing).join("\n"), /не вдалося прочитати дилерські ціни/);
+    assert.ok(formatRunReport(missing).join("\n").includes(listingUrl));
+
+    const signedInDealer = signedIn(dealer);
+    const afterDeletion = await report(async (url, options) => {
+      if (url === listingUrl) await strapi.documents(SUPPLIER_ITEM_UID).delete({ documentId: dealerFlash.documentId });
+      return signedInDealer(url, options);
+    });
+    assert.equal(afterDeletion.crawl.watches[0].counts.costPricesRead, 1);
+    assert.equal(await itemOf(supplier, "10243"), undefined);
+  });
+
+  test("discards a dealer run with mostly retail prices and accepts a minority of matches", async () => {
+    const base = "https://opt.kalyanchik.ua/";
+    const listingUrl = `${base}kaljany/`;
+    const { supplier } = await setup({ watches: [{ listingUrl }] });
+    const externalIds = ["10238", "10239", "10240", "10241"];
+    const productUrl = (externalId) => `${base}${externalId}_kalyan_hornet_eco_01/`;
+    const listing = (prices, session = "") => `
+      ${session}
+      <main class="catalog-block__right"><div id="catalog-list">
+        ${externalIds.map((id, index) => `
+          <div class="productions-slider__card">
+            <a href="${productUrl(id)}"><span class="prod-name">Hornet ECO ${id}</span></a>
+            <span class="prod-price__opt">${prices[index]} грн</span>
+            <a class="btn-buy">Купить</a>
+          </div>
+        `).join("")}
+      </div></main>`;
+    const product = fixture("product-no-options.html");
+    const guest = listing([1500, 1500, 1500, 1500]);
+    const fetchText = async (url) => {
+      if (url === listingUrl) return { url, text: guest };
+      const id = externalIds.find((externalId) => productUrl(externalId) === url);
+      assert.ok(id, "expected a guest product request");
+      return { url, text: product.replaceAll("10238", id) };
+    };
+    const report = (prices) => {
+      nextDay();
+      const dealer = listing(prices, '<a href="/logout/">Logout</a>');
+      const sessionFetchText = async (url, options) => ({
+        url,
+        text: options?.form ? "Account" : url === `${base}login/` ? fixture("kalyanchik-dealer-login.html") : dealer,
+      });
+      const env = { KALYANCHIK_DEALER_LOGIN: "example@example.test", KALYANCHIK_DEALER_PASSWORD: "test-password" };
+      return runSupplier({ strapi, supplier: supplier.documentId, mode: "report", now, deps: { fetchText, sessionFetchText, env } });
+    };
+    const costs = async () => (await itemRows(supplier)).map((item) => item.costPrice === null ? null : Number(item.costPrice));
+
+    const accepted = await report([1500, 1200, 1250, 1300]);
+    assert.equal(accepted.status, "ok");
+    assert.deepEqual(accepted.crawl.warnings, []);
+    assert.equal(accepted.crawl.watches[0].counts.costPricesRead, 4);
+    assert.deepEqual(await costs(), [1500, 1200, 1250, 1300]);
+
+    const last = await itemOf(supplier, "10241");
+    await strapi.documents(SUPPLIER_ITEM_UID).update({ documentId: last.documentId, data: { costPrice: null } });
+    await linkProduct(supplier, "10241");
+    const rejected = await report([1500, 1500, 1500, 1400]);
+    assert.equal(rejected.status, "ok");
+    assert.equal(rejected.crawl.watches[0].counts.costPricesRead, 0);
+    assert.deepEqual(await costs(), [1500, 1200, 1250, null]);
+    assert.deepEqual(rejected.crawl.warnings.map(({ code, equalCount, matchedCount }) => ({ code, equalCount, matchedCount })), [
+      { code: "kalyanchik-dealer-cost-equals-retail", equalCount: 3, matchedCount: 4 },
+    ]);
+    assert.match(formatRunReport(rejected).join("\n"), /Попередження \(1\):\n• у Kalyanchik для 3 із 4 товарів дилерська ціна збігається з роздрібною/);
+    assert.ok(rejected.apply.changes.every((change) => change.field !== "purchasePrice"));
   });
 
   const unlinkProduct = (product) => strapi.db.query(SUPPLIER_LINK_UID).deleteMany({ where: { product: product.documentId } });

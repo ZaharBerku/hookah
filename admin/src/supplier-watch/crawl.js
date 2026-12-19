@@ -550,14 +550,49 @@ const reasonsKey = (reasons) =>
   (Array.isArray(reasons) ? reasons : []).map((reason) => `${reason?.code}:${reason?.value ?? ""}`).join("|");
 const sameReasons = (a, b) => reasonsKey(a) === reasonsKey(b);
 
+const dealerCostKey = (costs, card, obs) =>
+  [obs?.externalId, obs?.page?.externalId, card.externalId, card.url]
+    .map(String)
+    .find((key) => positivePrice(costs.get(key)) !== null);
+
+const retailDealerWarning = (costs, runs, observationsByUrl) => {
+  const matched = new Set();
+  let equalCount = 0;
+  for (const run of runs) {
+    for (const card of run.cards) {
+      const retail = positivePrice(card.price);
+      if (retail === null) continue;
+      const key = dealerCostKey(costs, card, observationsByUrl.get(card.url));
+      if (key === undefined || matched.has(key)) continue;
+      matched.add(key);
+      if (sameValue("price", retail, costs.get(key))) equalCount += 1;
+    }
+  }
+  if (matched.size < 3 || equalCount * 2 <= matched.size) return null;
+  return {
+    code: "kalyanchik-dealer-cost-equals-retail",
+    equalCount,
+    matchedCount: matched.size,
+    message: `Kalyanchik dealer prices matched retail for ${equalCount} of ${matched.size} items; previous costs are kept`,
+  };
+};
+
 // Costs come from the card or page itself, else from the adapter's dealer session. A missing cost keeps the
 // last known one, so a failed dealer login never clears costs.
 const loadCosts = async (ctx, runs) => {
   if (typeof ctx.adapter.loadCosts !== "function" || !ctx.sessionFetchText) return;
-  const listingUrls = runs.filter((run) => run.status === "ok").map((run) => run.watch.listingUrl);
-  if (listingUrls.length === 0) return;
+  const active = runs.filter((run) => run.status === "ok");
+  if (active.length === 0) return;
+  const listingUrls = active.map((run) => run.watch.listingUrl);
   try {
     const { costs, warning } = await ctx.adapter.loadCosts({ fetchText: ctx.sessionFetchText, listingUrls, env: ctx.env });
+    if (ctx.adapter.name === "kalyanchik-opt" && costs?.size) {
+      const retailWarning = retailDealerWarning(costs, active, ctx.obsByUrl);
+      if (retailWarning) {
+        ctx.warnings.push(retailWarning);
+        return;
+      }
+    }
     ctx.costs = costs ?? null;
     if (warning) {
       ctx.warnings.push({
@@ -574,12 +609,8 @@ const loadCosts = async (ctx, runs) => {
 const observedCost = (ctx, obs) => {
   const own = positivePrice(obs.page?.costPrice) ?? positivePrice(obs.card.costPrice);
   if (own !== null || !ctx.costs) return own;
-  const keys = [obs.externalId, obs.page?.externalId, obs.card.externalId, obs.card.url];
-  for (const key of keys) {
-    const cost = positivePrice(ctx.costs.get(String(key)));
-    if (cost !== null) return cost;
-  }
-  return null;
+  const key = dealerCostKey(ctx.costs, obs.card, obs);
+  return key === undefined ? null : positivePrice(ctx.costs.get(key));
 };
 
 const createItem = async (ctx, run, owner, obs, cost) => {
@@ -725,16 +756,19 @@ const writeObservations = async (ctx) => {
     const owner = settleOwner(ctx, obs.item, listers);
     const run = listers.find((candidate) => candidate.watch.id === owner.id) ?? listers[0];
     const { item } = obs;
-    const cost = observedCost(ctx, obs);
-    if (cost !== null) for (const lister of listers) lister.counts.costPricesRead += 1;
     try {
       if (item && !(await rereadState(ctx, item))) continue;
+      if (item?.state === "gone" && !obs.page) {
+        await keepGone(ctx, run, item, obs);
+        continue;
+      }
+      const cost = observedCost(ctx, obs);
       if (!item) await createItem(ctx, run, owner, obs, cost);
-      else if (item.state === "gone" && !obs.page) await keepGone(ctx, run, item, obs);
       else {
         ctx.seen.add(item.id);
         await updateItem(ctx, run, owner, obs, cost);
       }
+      if (cost !== null) for (const lister of listers) lister.counts.costPricesRead += 1;
     } catch (error) {
       run.counts.writeErrors += 1;
       run.errors.push({

@@ -510,11 +510,14 @@ With both Kalyanchik dealer environment variables set, `kalyanchik-opt` opens a 
 through `https://opt.kalyanchik.ua/login/` and reads wholesale prices from authenticated listing cards.
 The guest crawl still supplies the retail price, stock and product details. If login or the dealer
 listings fail, the run reports one dealer warning and keeps previous costs for items whose price it
-could not read. With either credential missing, only the guest crawl runs.
+could not read. The incomplete-listing warning names the affected listing URLs. If at least three
+dealer prices can be matched to guest retail prices and more than half are equal, the run warns
+with both counts and discards every dealer price it read. Previous costs are kept. With either
+credential missing, only the guest crawl runs.
 
 To verify the dealer prices after deploy, run `supplier_watch_run` with `mode: "report"` and one
 `watchDocumentIds` entry. Each watch has a `crawl.watches[].counts.costPricesRead` count of items
-whose cost was read in that run, including costs that matched their previous value.
+whose newly read cost was used in that run, including costs that matched their previous value.
 
 ### Kalyanchik retail adapter
 

@@ -123,9 +123,21 @@ const productLink = (card) =>
     .find((href) => href && !/^javascript:/i.test(href));
 
 const cardPriceText = (card) => {
-  const price = [...card.matchAll(/<[a-z][\w-]*\b[^>]*>/gi)].find(([tag]) => hasClass(tag, CARD_PRICE_CLASS));
+  const price = [...card.matchAll(/<([a-z][\w-]*)\b[^>]*>/gi)].find(([tag]) => hasClass(tag, CARD_PRICE_CLASS));
   if (!price) return "";
-  return textOf(card.slice(price.index + price[0].length).split(/<\//, 1)[0]);
+  const name = price[1].toLowerCase();
+  const rest = card.slice(price.index + price[0].length);
+  // Guest listings also end the price span with a mismatched </p>.
+  const endTags = name === "span" ? "|</p\\s*>" : "";
+  const tags = new RegExp(`</?${name}(?=[\\s/>])[^>]*>${endTags}`, "gi");
+  let depth = 1;
+  for (const tag of rest.matchAll(tags)) {
+    depth += tag[0].startsWith("</") ? -1 : 1;
+    if (depth === 0) {
+      return textOf(rest.slice(0, tag.index).replace(/<(s|del|strike)\b[^>]*>[\s\S]*?<\/\1\s*>/gi, " "));
+    }
+  }
+  return "";
 };
 
 const stockFromCard = (card, url) => {
@@ -233,7 +245,7 @@ const readDealerListing = (html, pageUrl) => {
   const costs = new Map();
   for (const card of cards) {
     const priceText = cardPriceText(card);
-    if (!/^\d/.test(priceText) || openingTags(card, "a").some(([tag]) => hasClass(tag, GUEST_BUY_CLASS))) continue;
+    if (/РРЦ/i.test(priceText) || openingTags(card, "a").some(([tag]) => hasClass(tag, GUEST_BUY_CLASS))) continue;
     const cost = parsePrice(priceText);
     const href = productLink(card);
     if (cost !== null && href) {
@@ -260,7 +272,7 @@ const loadCosts = async ({ fetchText, listingUrls, env = process.env }) => {
   }
 
   const costs = new Map();
-  let incomplete = false;
+  const incompleteUrls = new Set();
   let authenticated = false;
   let sessionMissing = false;
   for (const listingUrl of new Set(listingUrls)) {
@@ -269,7 +281,7 @@ const loadCosts = async ({ fetchText, listingUrls, env = process.env }) => {
       let url = normalizeUrl(listingUrl);
       while (url) {
         if (visited.has(url) || visited.size >= MAX_DEALER_PAGES) {
-          incomplete = true;
+          incompleteUrls.add(withoutCredentials(listingUrl));
           break;
         }
         visited.add(url);
@@ -277,22 +289,24 @@ const loadCosts = async ({ fetchText, listingUrls, env = process.env }) => {
         const listing = readDealerListing(response.text, response.url ?? url);
         if (!listing) {
           sessionMissing = true;
-          incomplete = true;
+          incompleteUrls.add(withoutCredentials(listingUrl));
           break;
         }
         authenticated = true;
-        if (listing.costs.size === 0) incomplete = true;
+        if (listing.costs.size === 0) incompleteUrls.add(withoutCredentials(listingUrl));
         for (const [key, cost] of listing.costs) costs.set(key, cost);
         url = listing.nextUrl;
       }
     } catch {
-      incomplete = true;
+      incompleteUrls.add(withoutCredentials(listingUrl));
     }
   }
   if (sessionMissing && !authenticated) return loginFailed();
   return {
     costs,
-    warning: incomplete ? dealerWarning("kalyanchik-dealer-listing-incomplete", "dealer prices were unavailable on one or more Kalyanchik listing pages") : null,
+    warning: incompleteUrls.size > 0
+      ? dealerWarning("kalyanchik-dealer-listing-incomplete", "dealer prices were unavailable on one or more Kalyanchik listing pages", [...incompleteUrls].join(", "))
+      : null,
   };
 };
 

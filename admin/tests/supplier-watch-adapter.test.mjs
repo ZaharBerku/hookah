@@ -217,12 +217,33 @@ describe("kalyanchik-opt dealer prices", () => {
     assert.doesNotMatch(JSON.stringify(result), /dealer@example\.com|test-password/);
   });
 
+  test("reads a dealer price after a nested label", async () => {
+    const listing = dealer.replace('<span class="prod-price__opt">1 200 грн</span>', '<p class="prod-price__opt"><span>Ваша цена</span> 1 200</p>');
+    const fetchText = async (url, options) => ({ url, text: options?.form ? "Account" : url === loginUrl ? login : listing });
+
+    const result = await adapter.loadCosts({ fetchText, listingUrls: [listingUrl], env });
+
+    assert.equal(result.costs.get(`${SITE}/kalyan-hornet-flash/`), 1200);
+  });
+
+  test("reads the current dealer price after a struck-through price", async () => {
+    for (const tag of ["s", "del", "strike"]) {
+      const listing = dealer.replace('<span class="prod-price__opt">1 200 грн</span>', `<p class="prod-price__opt"><${tag}>1 500</${tag}> 1 200</p>`);
+      const fetchText = async (url, options) => ({ url, text: options?.form ? "Account" : url === loginUrl ? login : listing });
+
+      const result = await adapter.loadCosts({ fetchText, listingUrls: [listingUrl], env });
+
+      assert.equal(result.costs.get(`${SITE}/kalyan-hornet-flash/`), 1200, tag);
+    }
+  });
+
   test("keeps guest and retail-only cards out of dealer costs", async () => {
-    const retailOnly = dealer.replaceAll(/(1 [25]00 грн)/g, "РРЦ: $1");
+    const retailOnly = dealer.replaceAll(/(1 [25]00 грн)/g, "<span>РРЦ:</span> $1");
     const fetchText = async (url, options) => ({ url, text: options?.form ? "Account" : url === loginUrl ? login : retailOnly });
     const result = await adapter.loadCosts({ fetchText, listingUrls: [listingUrl, `${listingUrl}?page=2`], env });
     assert.equal(result.costs.size, 0);
     assert.equal(result.warning.code, "kalyanchik-dealer-listing-incomplete");
+    assert.equal(result.warning.detail, `${listingUrl}, ${listingUrl}?page=2`);
     assert.ok(adapter.parseListing(guest, listingUrl).items.every((item) => !Object.hasOwn(item, "costPrice")));
   });
 

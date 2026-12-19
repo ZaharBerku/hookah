@@ -265,8 +265,10 @@ const CRAWL_WARNING_TEXT = {
     `не вдалося увійти в дилерський кабінет постачальника (${warning.detail ?? "кабінет не прийняв вхід"}), закупка лишається попередня`,
   "dealer-listing-failed": (warning) =>
     `ціни закупки прочитано не з усіх лістингів (${warning.detail ?? warning.message}), для решти закупка лишається попередня`,
-  "kalyanchik-dealer-listing-incomplete": () =>
-    "на деяких сторінках Kalyanchik не вдалося прочитати дилерські ціни, для цих товарів лишається попередня закупка",
+  "kalyanchik-dealer-listing-incomplete": (warning) =>
+    `не вдалося прочитати всі дилерські ціни Kalyanchik${warning.detail ? ` (${warning.detail})` : ""}, для цих товарів лишається попередня закупка`,
+  "kalyanchik-dealer-cost-equals-retail": (warning) =>
+    `у Kalyanchik для ${warning.equalCount} із ${warning.matchedCount} товарів дилерська ціна збігається з роздрібною, усі дилерські ціни цього прогону відкинуто, закупка лишається попередня`,
   "dealer-cost-missing": (warning) =>
     `${warning.count} прив'язаних товарів у наявності цього разу без дилерської ціни, для них лишається попередня закупка`,
   "dealer-costs-failed": (warning) => `ціни закупки не прочитано через помилку (${warning.message}), закупка лишається попередня`,

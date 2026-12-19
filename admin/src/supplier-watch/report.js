@@ -275,8 +275,11 @@ const CRAWL_WARNING_TEXT = {
     `ціни закупки прочитано не з усіх лістингів (${warning.detail ?? warning.message}), для решти закупка лишається попередня`,
   "kalyanchik-dealer-listing-incomplete": (warning) =>
     `не вдалося прочитати всі дилерські ціни Kalyanchik${warning.detail ? ` (${warning.detail})` : ""}, для цих товарів лишається попередня закупка`,
-  "kalyanchik-retail-price-rejected": (warning) =>
-    `у Kalyanchik дилерська ціна збігається з РРЦ для ${warning.count} товарів (${warning.names.map((name) => shorten(name)).join(", ")}). Закупка лишається попередня. За потреби задайте її вручну`,
+  "kalyanchik-retail-price-rejected": (warning) => {
+    const names = warning.names.map((name) => shorten(name)).join(", ");
+    if (warning.dealerRrpRejected) return `у Kalyanchik дилерські ціни для ${warning.count} товарів (${names}) збіглися з роздрібними або дорівнювали РРЦ чи перевищили її. Закупка лишається попередня. За потреби задайте її вручну`;
+    return `у Kalyanchik дилерська ціна збігається з РРЦ для ${warning.count} товарів (${names}). Закупка лишається попередня. За потреби задайте її вручну`;
+  },
   "dealer-cost-missing": (warning) =>
     `${warning.count} прив'язаних товарів у наявності цього разу без дилерської ціни, для них лишається попередня закупка`,
   "dealer-costs-failed": (warning) => `ціни закупки не прочитано через помилку (${warning.message}), закупка лишається попередня`,

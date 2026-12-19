@@ -519,9 +519,10 @@ With both Kalyanchik dealer environment variables set, `kalyanchik-opt` opens a 
 through `https://opt.kalyanchik.ua/login/` and reads wholesale prices from authenticated listing cards.
 The guest crawl supplies retail prices, stock and product details. Both sessions share the request
 delay for the supplier. Guest cards, dealer cards and product pages need a single price after old and
-struck-through elements are excluded. A price cannot span multiple HTML elements. Any retail label
-on a dealer card disqualifies its price. The parser rejects ambiguous groupings such as `120 800`
-and prices above 200,000 UAH.
+struck-through elements are excluded. A price cannot span multiple HTML elements. Dealer cards
+must have one `opt-price--close` span with a Russian or Ukrainian "Your price" label and a valid
+RRP in the rest of `prod-price__opt`. Prices in colour option tables are ignored.
+The parser rejects ambiguous groupings such as `120 800` and prices above 200,000 UAH.
 
 The crawl reads dealer listings before requesting guest product details. Normal product refreshes
 still run, including linked items. Extra reads resolve priced dealer aliases and supply missing
@@ -533,9 +534,9 @@ A dealer cost is accepted for a numeric product ID when its dealer observations 
 crawl confirms retail for that ID. A card with no price can use retail from a product page or
 another card. Retail from a card with an unknown stock label still counts as evidence. An ambiguous
 or invalid retail observation prevents dealer cost confirmation. The dealer cost must differ from
-every confirmed retail price and can be at most 1.5 times the lowest one. The report lists the count
-and examples of exact retail matches so an admin can set costs manually. Rejected costs and failed
-dealer reads keep the previous cost. A guest product page with a valid price and stock status can
+every confirmed retail price, can be at most 1.5 times the lowest one, and must be below the dealer
+card's RRP. The report lists the count and examples of retail-price rejections.
+Rejected costs and failed dealer reads keep the previous cost. A guest product page with a valid price and stock status can
 still update both fields when the listing card price is invalid or the dealer login fails.
 
 The incomplete-listing warning names affected listings, including those with unresolved priced

@@ -44,7 +44,7 @@ const collectRetail = (observations, externalIdFromUrl) => {
 const verifyCosts = ({ idsByUrl, redirected, retail }, costs, incomplete, listingUrlOf) => {
   const byId = new Map();
   for (const card of costs) {
-    if (card.price === null) continue;
+    if (card.price === null && card.rrp == null && !card.rrpInvalid) continue;
     const ids = idsByUrl.get(card.url) ?? [];
     const id = card.externalId ?? (ids.length === 1 ? ids[0] : null);
     if (/^\d+$/.test(id ?? "") && !redirected.has(card.url)) append(byId, id, card);
@@ -53,30 +53,35 @@ const verifyCosts = ({ idsByUrl, redirected, retail }, costs, incomplete, listin
 
   const verified = new Map();
   const rejectedRetailCosts = new Map();
+  let dealerRrpRejected = false;
   for (const id of new Set([...retail.keys(), ...byId.keys()])) {
     const entries = retail.get(id) ?? [];
     const cards = byId.get(id) ?? [];
     const retailPrice = entries.reduce((lowest, { price }) => price === null ? lowest : Math.min(lowest, price), Infinity);
-    const costs = new Set(cards.map(({ price }) => price));
+    const costs = new Set(cards.map(({ price }) => price).filter((price) => price !== null));
     const [cost] = costs;
     const confirmed = Number.isFinite(retailPrice) && !entries.some(({ invalid }) => invalid);
-    if (confirmed && costs.size === 1) {
-      if (entries.some(({ price }) => price === cost)) {
-        const [name] = entries.map(({ name }) => name).filter(Boolean).sort();
-        rejectedRetailCosts.set(id, name ?? id);
-        continue;
-      }
-      if (cost <= 1.5 * retailPrice) {
-        verified.set(id, cost);
-        continue;
-      }
+    const rrps = new Set(cards.map(({ rrp }) => rrp).filter((rrp) => rrp != null));
+    const minimumRrp = Math.min(...rrps);
+    const atOrAboveRrp = [...costs].some((price) => price >= minimumRrp);
+    const ambiguousRrp = rrps.size > 1 || cards.some(({ rrpInvalid }) => rrpInvalid);
+    const matchesRetail = confirmed && costs.size === 1 && entries.some(({ price }) => price === cost);
+    if (atOrAboveRrp || matchesRetail) {
+      const [name] = entries.map(({ name }) => name).filter(Boolean).sort();
+      rejectedRetailCosts.set(id, name ?? id);
+      dealerRrpRejected ||= atOrAboveRrp;
+      continue;
+    }
+    if (confirmed && !ambiguousRrp && costs.size === 1 && cost <= 1.5 * retailPrice) {
+      verified.set(id, cost);
+      continue;
     }
     if (costs.size > 1 || (entries.length > 0 && (costs.size > 0 || entries.some(({ inStock }) => inStock)))) {
       for (const card of cards) incomplete.add(card.listingUrl);
       for (const { run } of entries) if (run?.status === "ok") incomplete.add(listingUrlOf(run));
     }
   }
-  return { verified, rejectedRetailCosts };
+  return { verified, rejectedRetailCosts, dealerRrpRejected };
 };
 
 module.exports = { append, collectRetail, verifyCosts };

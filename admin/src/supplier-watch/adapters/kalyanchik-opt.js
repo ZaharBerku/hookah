@@ -23,10 +23,15 @@ const DEALER_LOGOUT_PATH = /^\/logout\/?$/i;
 const CATALOG_LIST_ID = "catalog-list";
 const CARD_CLASS = "productions-slider__card";
 const CARD_PRICE_CLASS = "prod-price__opt";
+const DEALER_PRICE_CLASS = "opt-price--close";
+const CARD_OPTIONS_CLASS = "options-category";
 const DEALER_EMAIL_FIELD = /^(email|login|username)$/i;
 const GUEST_BUY_CLASS = "modal-login";
 const STRUCK_CLASS = /(?:^|[\s_-])(?:old|strike|strikethrough|through|line-through|crossed)(?=$|[\s_-])/i;
 const PRICE_NUMBER = /[+−-]?(?:\d{1,2}(?:[ \u00a0\u2009\u202f]\d{3}(?!\d))+|\d+)(?:[.,]\d+)?/g;
+const DEALER_PRICE = new RegExp(`^Ваша\\s+ц[еі]на(?:\\s*:\\s*|\\s+)${PRICE_NUMBER.source}\\s*грн\\.?$`, "iu");
+const CARD_RRP_PRICE = new RegExp(`^Р[\\s\\u200b]*Р[\\s\\u200b]*Ц[\\s\\u200b]*:?[\\s\\u200b]*(${PRICE_NUMBER.source})\\s*грн\\.?$`, "iu");
+const STRUCK_PRICE = new RegExp(`^${PRICE_NUMBER.source}(?:\\s*грн\\.?)?$`, "iu");
 const MAX_PRICE = 200000;
 const MAX_DEALER_PAGES = 500;
 
@@ -278,16 +283,18 @@ const isStruck = (node) =>
   STRUCK_CLASS.test(node.attribs?.class ?? "") ||
   /text-decoration(?:-line)?\s*:[^;]*\bline-through\b/i.test(node.attribs?.style ?? "");
 
+const nodeHasClass = (node, className) => node.attribs?.class?.split(/\s+/).includes(className);
+
 const priceBlocks = (nodes) => nodes.flatMap((node) => {
   if (isStruck(node)) return [];
-  if (node.attribs?.class?.split(/\s+/).includes(CARD_PRICE_CLASS)) return [node];
+  if (nodeHasClass(node, CARD_PRICE_CLASS)) return [node];
   return priceBlocks(node.children ?? []);
 });
 
-const priceTextOf = (node) => {
-  if (isStruck(node)) return "";
+const priceTextOf = (node, options = {}) => {
+  if (!options.includeStruck && isStruck(node)) return "";
   if (node.type === "text") return node.data;
-  return (node.children ?? []).map(priceTextOf).join("\n");
+  return (node.children ?? []).map((child) => priceTextOf(child, options)).join("\n");
 };
 
 const singlePrice = (priceText) => {
@@ -300,17 +307,56 @@ const singlePrice = (priceText) => {
   return value > 0 && value <= MAX_PRICE ? value : null;
 };
 
+const dealerCardPrice = (root) => {
+  const invalid = { price: null, rrp: null, rrpInvalid: true };
+  const options = DomUtils.findAll((node) => nodeHasClass(node, CARD_OPTIONS_CLASS), root.children ?? []);
+  for (const node of options) DomUtils.removeElement(node);
+
+  const blocks = priceBlocks([root]);
+  if (blocks.length !== 1) return invalid;
+  const [block] = blocks;
+
+  const spans = DomUtils.findAll((node) => node.name === "span" && nodeHasClass(node, DEALER_PRICE_CLASS), block.children ?? []);
+  if (spans.length > 1) return invalid;
+  const [span] = spans;
+  const isControl = (node) =>
+    node.name === "button" ||
+    ["btn-buy", "btn-opt", "btn--wrap", GUEST_BUY_CLASS].some((className) => nodeHasClass(node, className));
+  const controlsInSpan = new Set(DomUtils.findAll(isControl, span?.children ?? []));
+  for (const node of DomUtils.findAll(isControl, block.children ?? [])) {
+    if (!controlsInSpan.has(node)) DomUtils.removeElement(node);
+  }
+
+  const struck = DomUtils.findAll(isStruck, block.children ?? []);
+  if (struck.some((node) => !STRUCK_PRICE.test(priceTextOf(node, { includeStruck: true }).trim()))) return invalid;
+  for (const node of struck) DomUtils.removeElement(node);
+
+  let price = null;
+  if (span) {
+    if (!DomUtils.findOne((node) => node === span, block.children ?? [])) return invalid;
+    if (!DEALER_PRICE.test(DomUtils.textContent(span).trim())) return invalid;
+    price = singlePrice(priceTextOf(span));
+    if (price === null) return invalid;
+    DomUtils.removeElement(span);
+  }
+  const amount = CARD_RRP_PRICE.exec(priceTextOf(block).trim())?.[1];
+  const rrp = amount ? singlePrice(amount) : null;
+  if (rrp === null) return invalid;
+  return { price, rrp };
+};
+
 const cardPrice = (card, { dealer = false } = {}) => {
-  // Guest listings sometimes terminate a plain-text price span with </p>.
-  const markup = card.replace(/(<span\b[^>]*>)([^<]*)<\/p\s*>/gi, (match, tag, value) =>
-    hasClass(tag, CARD_PRICE_CLASS) ? `${tag}${value}</span>` : match
+  // Rewriting </p> closes the guest price span but would cut off the nested dealer price.
+  const markup = dealer ? card : card.replace(
+    /(<span\b[^>]*>)([^<]*)<\/p\s*>/gi,
+    (match, tag, value) => hasClass(tag, CARD_PRICE_CLASS) ? `${tag}${value}</span>` : match
   );
-  const nodes = parseDOM(markup);
-  const [root] = nodes;
-  if (!root || (dealer && /Р[\s\u200b]*Р[\s\u200b]*Ц/i.test(DomUtils.textContent(nodes)))) return { price: null };
+  const [root] = parseDOM(markup);
+  if (!root) return { price: null, ...(dealer ? { rrp: null } : {}) };
+  if (dealer) return dealerCardPrice(root);
   const blocks = priceBlocks([root]);
   const price = blocks.length === 1 ? singlePrice(priceTextOf(blocks[0])) : null;
-  const hasPrice = DomUtils.findOne((node) => node.attribs?.class?.split(/\s+/).includes(CARD_PRICE_CLASS), [root]);
+  const hasPrice = DomUtils.findOne((node) => nodeHasClass(node, CARD_PRICE_CLASS), [root]);
   return { price, invalid: price === null && Boolean(hasPrice) };
 };
 
@@ -321,12 +367,19 @@ const readDealerListing = (html, pageUrl, listingUrl) => {
   const costs = [];
   let incomplete = Boolean(paginationError);
   for (const card of cards) {
-    const { price } = cardPrice(card, { dealer: true });
+    const { price, rrp, rrpInvalid } = cardPrice(card, { dealer: true });
     const product = readProductLink(card, current);
     const guestCard = openingTags(card, "a").some(([tag]) => hasClass(tag, GUEST_BUY_CLASS));
     const cost = guestCard ? null : price;
     if (!product || cost === null) incomplete = true;
-    if (product) costs.push({ externalId: product.externalId, url: product.url, price: cost, listingUrl });
+    if (product) costs.push({
+      externalId: product.externalId,
+      url: product.url,
+      price: cost,
+      rrp,
+      listingUrl,
+      ...(rrpInvalid ? { rrpInvalid } : {}),
+    });
   }
   return { costs, nextUrl, incomplete };
 };

@@ -706,13 +706,16 @@ const loadCosts = async (ctx, runs) => {
 
 const verifyWholesaleCosts = (ctx, evidence, { costs, incompleteUrls }) => {
   const incomplete = new Set(incompleteUrls);
-  const { verified, rejectedRetailCosts } = verifyCosts(evidence, costs, incomplete, (run) => withoutCredentials(run.watch.listingUrl));
+  const { verified, rejectedRetailCosts, dealerRrpRejected } = verifyCosts(evidence, costs, incomplete, (run) => withoutCredentials(run.watch.listingUrl));
   if (rejectedRetailCosts.size > 0) {
     ctx.warnings.push({
       code: "kalyanchik-retail-price-rejected",
       count: rejectedRetailCosts.size,
       names: [...rejectedRetailCosts.values()].sort().slice(0, 3).map((name) => scrubCredentials(name)),
-      message: "dealer prices equal to confirmed retail were rejected; previous costs are kept",
+      ...(dealerRrpRejected ? { dealerRrpRejected } : {}),
+      message: dealerRrpRejected
+        ? "Дилерські ціни збіглися з підтвердженими роздрібними цінами або дорівнювали РРЦ чи перевищили її. Закупка лишається попередня. За потреби задайте її вручну."
+        : "Дилерські ціни збіглися з підтвердженими роздрібними цінами. Закупка лишається попередня. За потреби задайте її вручну.",
     });
   }
   if (incomplete.size > 0) {

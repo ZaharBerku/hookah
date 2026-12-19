@@ -157,7 +157,7 @@ test("samples one listing using a new cookie session and strips secrets from bot
   assert.equal(sample.parseError, null);
   assert.equal(sample.redirectError, null);
   assert.equal(sample.costsCount, 2);
-  assert.equal(sample.pricedCount, 1);
+  assert.equal(sample.pricedCount, 0);
   assert.equal(sample.incomplete, true);
   assert.equal(sample.catalogHtml, null);
   assert.equal(sample.cards.length, 1);
@@ -618,6 +618,7 @@ test("uses the adapter's identified links for every card in the dealer fixture",
   assert.equal(sample.cards.length, 3);
   assert.equal(sample.cards.length, costs.length);
   assert.equal(sample.costsCount, costs.length);
+  assert.equal(sample.pricedCount, 2);
   assert.deepEqual(sample.cards.map(({ html }) => /href="([^"]+)"/.exec(html)?.[1]), [
     "/10238_kalyan_hornet_eco_#/", "/kalyan-hornet-flash/", "/10277_kalyan_hornet_wing/",
   ]);

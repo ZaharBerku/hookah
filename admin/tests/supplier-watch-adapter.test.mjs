@@ -178,10 +178,124 @@ describe("kalyanchik-opt dealer prices", () => {
   const env = { KALYANCHIK_DEALER_LOGIN: "dealer@example.com", KALYANCHIK_DEALER_PASSWORD: "test-password" };
   const login = fixture("kalyanchik-dealer-login.html");
   const dealer = fixture("kalyanchik-dealer-listing.html");
+  const liveDealer = fixture("kalyanchik-dealer-listing-live.html");
+  const liveListingUrl = `${SITE}/component/shlangi-dlja-kaljana/`;
   const guest = fixture("listing-brand-single-page.html");
+  const flashPrice = '<span class="opt-price--close">Ваша цена: 1 200 грн</span>';
   const validCosts = (result) => result.costs
     .filter(({ price }) => price !== null)
     .map(({ externalId, url, price }) => [externalId ?? url, price]);
+
+  for (const name of ["kalyanchik-dealer-listing-live.html", "kalyanchik-dealer-listing-live-raw.html"]) {
+    test(`reads labelled dealer costs and RRP from ${name}`, () => {
+      const listing = adapter.readDealerListing(fixture(name), liveListingUrl, liveListingUrl);
+
+      assert.deepEqual(listing.costs.map(({ price, rrp }) => [price, rrp]), [[15, 39], [130, 199], [171, 299]]);
+      assert.equal(listing.incomplete, false);
+    });
+  }
+
+  test("requires one labelled, unambiguous dealer price per card", () => {
+    const span = '<span class="opt-price--close">Ваша цена: 15 грн </span>';
+    for (const replacement of [
+      "",
+      `${span}${span}`,
+      '<span class="opt-price--close">Цена: 15 грн</span>',
+      '<span class="opt-price--close">Скидка. Ваша цена: 15 грн</span>',
+      '<span class="opt-price--close">Ваша цена: 15 грн 20 грн</span>',
+      '<span class="opt-price--close">Ваша цена (розница): 15 грн</span>',
+      '<span class="opt-price--close">Ваша цена: 15 грн в розницу</span>',
+      '<span class="opt-price--close">Ваша цена: 15 грн <b>акция</b></span>',
+      '<span class="opt-price--close">Ваша цена: 15 грн <a>в розницу</a></span>',
+      '<del><span class="opt-price--close">15 грн</span></del>',
+      '<span class="opt-price--close">Ваша цена: 15</span>',
+      '<span class="opt-price--close">Ваша ціна: <del>130 грн</del> <span>РРЦ: 199 грн</span></span>',
+      '<span class="opt-price--close">Ваша цена: 39 грн РРЦ</span>',
+      '<span class="opt-price--close">Ваша ціна: <span>роздріб: 199 грн</span></span>',
+      '<span class="opt-price--close">Ваша ціна: роз<span>дріб</span> 199 грн</span>',
+      '<span class="opt-price--close">Ваша цена: розничная 199 грн</span>',
+      `<div class="options-category">${span}</div>`,
+    ]) {
+      const html = liveDealer.replace(span, replacement);
+      const listing = adapter.readDealerListing(html, liveListingUrl, liveListingUrl);
+
+      assert.deepEqual(listing.costs.map(({ price }) => price), [null, 130, 171], replacement);
+      assert.equal(listing.incomplete, true, replacement);
+    }
+  });
+
+  test("reads a single nested RRP amount and marks unclear RRP incomplete", () => {
+    const html = liveDealer.replace("ВАША ЦІНА: 130 грн", "ВАША ЦІНА: 199 грн");
+    const readWithRrp = (markup) => adapter.readDealerListing(html.replace("РРЦ: 199 грн", markup), liveListingUrl, liveListingUrl);
+    for (const markup of [
+      "РРЦ: <b>199 грн</b>",
+      "Р\u200bР\u200bЦ\u200b <b>199</b> грн.",
+      'РРЦ: <del>299 грн</del> 199 грн <button>Купить</button><a class="btn--wrap">Докладніше</a>',
+    ]) {
+      const listing = readWithRrp(markup);
+      assert.equal(listing.costs[1].price, 199, markup);
+      assert.equal(listing.costs[1].rrp, 199, markup);
+      assert.equal(listing.incomplete, false, markup);
+    }
+
+    for (const markup of [
+      "",
+      "Роздрібна ціна: 199 грн",
+      "Рекомендованная розничная цена 199 грн",
+      "РРЦ:",
+      "РРЦ: 199",
+      "РРЦ: 199 грн <b>299 грн</b>",
+      "РРЦ: 199 грн <a>Роздрібна ціна: 189 грн</a>",
+      "РРЦ: РРЦ: 199 грн",
+      "Р\u200bР\u200bЦ\u200b: <b></b>",
+      "<del>РРЦ: 199 грн</del>",
+      "РРЦ: <del>299 грн 399 грн</del> 199 грн",
+    ]) {
+      const incomplete = readWithRrp(markup);
+      assert.equal(incomplete.costs[1].price, null, markup);
+      assert.equal(incomplete.costs[1].rrp, null, markup);
+      assert.equal(incomplete.costs[1].rrpInvalid, true, markup);
+      assert.equal(incomplete.incomplete, true, markup);
+    }
+  });
+
+  test("rejects a dealer span with struck text other than a single old amount", () => {
+    for (const markup of [
+      "ВАША ЦІНА: 130 грн <del>РРЦ: 199 грн</del>",
+      "Ваша цена <del>(розница)</del>: 189 грн",
+      "Ваша цена: <del>150 грн 199 грн</del> 130 грн",
+    ]) {
+      const html = liveDealer.replace("ВАША ЦІНА: 130 грн", markup);
+      const listing = adapter.readDealerListing(html, liveListingUrl, liveListingUrl);
+
+      assert.equal(listing.costs[1].price, null, markup);
+      assert.equal(listing.costs[1].rrpInvalid, true, markup);
+      assert.equal(listing.incomplete, true, markup);
+    }
+  });
+
+  test("does not read the amount from an options table inside the dealer span", () => {
+    const options = '<div class="options-category"><table><tr><td>130 грн</td></tr></table></div>';
+    const html = liveDealer.replace("ВАША ЦІНА: 130 грн", `ВАША ЦІНА: ${options}`);
+    const listing = adapter.readDealerListing(html, liveListingUrl, liveListingUrl);
+
+    assert.equal(listing.costs[1].price, null);
+    assert.equal(listing.costs[1].rrpInvalid, true);
+    assert.equal(listing.incomplete, true);
+
+    const withAmount = html.replace(`ВАША ЦІНА: ${options}`, `ВАША ЦІНА: 130 грн ${options}`);
+    const complete = adapter.readDealerListing(withAmount, liveListingUrl, liveListingUrl);
+    assert.equal(complete.costs[1].price, 130);
+    assert.equal(complete.incomplete, false);
+  });
+
+  test("keeps guest buy controls out of dealer costs even with a labelled price", () => {
+    const html = liveDealer.replace("btn-buy btn-opt", "btn-buy btn-opt modal-login");
+    const listing = adapter.readDealerListing(html, liveListingUrl, liveListingUrl);
+
+    assert.deepEqual(listing.costs.map(({ price }) => price), [null, 130, 171]);
+    assert.equal(listing.incomplete, true);
+  });
 
   test("opens a cookie session, submits only to the login action and follows dealer pagination", async () => {
     const calls = [];
@@ -252,7 +366,7 @@ describe("kalyanchik-opt dealer prices", () => {
   });
 
   test("reads a dealer price after a nested label", async () => {
-    const listing = dealer.replace('<span class="prod-price__opt">1 200 грн</span>', '<p class="prod-price__opt"><span>Ваша цена</span> 1 200</p>');
+    const listing = dealer.replace(flashPrice, '<span class="opt-price--close"><span>Ваша&nbsp; цена</span> <b>1 200</b> грн.</span>');
     const fetchText = async (url, options) => ({ url, text: options?.form ? "Account" : url === loginUrl ? login : listing });
 
     const result = await adapter.loadCosts({ fetchText, listingUrls: [listingUrl], env });
@@ -262,7 +376,7 @@ describe("kalyanchik-opt dealer prices", () => {
 
   test("reads the current dealer price after a struck-through price", async () => {
     for (const tag of ["s", "del", "strike"]) {
-      const listing = dealer.replace('<span class="prod-price__opt">1 200 грн</span>', `<p class="prod-price__opt"><${tag}>1 500</${tag}> 1 200</p>`);
+      const listing = dealer.replace(flashPrice, `<span class="opt-price--close">Ваша цена: <${tag}>1 500</${tag}> 1 200 грн</span>`);
       const fetchText = async (url, options) => ({ url, text: options?.form ? "Account" : url === loginUrl ? login : listing });
 
       const result = await adapter.loadCosts({ fetchText, listingUrls: [listingUrl], env });
@@ -274,8 +388,8 @@ describe("kalyanchik-opt dealer prices", () => {
   test("reads the current price after an old price struck through by CSS", async () => {
     for (const className of ["old-price", "price--through", "price_strike", "line-through"]) {
       const listing = dealer.replace(
-        '<span class="prod-price__opt">1 200 грн</span>',
-        `<p class="prod-price__opt"><span class="${className}"><b>1 500</b></span>1&thinsp;200 грн</p>`
+        flashPrice,
+        `<span class="opt-price--close">Ваша цена: <span class="${className}"><b>1 500</b></span>1&thinsp;200 грн</span>`
       );
       const fetchText = async (url, options) => ({ url, text: options?.form ? "Account" : url === loginUrl ? login : listing });
       const result = await adapter.loadCosts({ fetchText, listingUrls: [listingUrl], env });
@@ -285,23 +399,25 @@ describe("kalyanchik-opt dealer prices", () => {
 
   test("rejects ambiguous, retail-labelled and struck dealer prices and warns about the incomplete listing", async () => {
     const cases = [
-      '<del><span class="prod-price__opt">900 грн</span></del>',
-      '<span class="old-price"><span class="prod-price__opt">900 грн</span></span>',
+      '<del><span class="opt-price--close">Ваша цена: 900 грн</span></del>',
+      '<span class="old-price"><span class="opt-price--close">Ваша цена: 900 грн</span></span>',
       '<span>РРЦ:</span><span class="prod-price__opt">900 грн</span>',
-      '<span class="prod-price__opt"><span>-10%</span> 900 грн</span>',
-      '<span class="prod-price__opt"><span>1</span> 200 грн</span>',
-      '<span class="prod-price__opt">1  200 грн</span>',
-      '<span class="prod-price__opt">1<!-- separator -->200 грн</span>',
-      '<span class="prod-price__opt">900 1200 грн</span>',
-      '<span class="prod-price__opt">1 500 грн 1 200 грн</span>',
-      '<span class="prod-price__opt">900 800 грн</span>',
-      '<span class="prod-price__opt">120 800 грн</span>',
-      '<span class="prod-price__opt">200001 грн</span>',
-      '<span class="prod-price__opt">1 200 000 грн</span>',
-      '<span class="prod-price__opt">Уточнюйте</span>',
+      ...[
+        "<span>-10%</span> 900 грн",
+        "<span>1</span> 200 грн",
+        "1  200 грн",
+        "1<!-- separator -->200 грн",
+        "900 1200 грн",
+        "1 500 грн 1 200 грн",
+        "900 800 грн",
+        "120 800 грн",
+        "200001 грн",
+        "1 200 000 грн",
+        "Уточнюйте",
+      ].map((price) => `<span class="opt-price--close">Ваша цена: ${price}</span>`),
     ];
     for (const markup of cases) {
-      const listing = dealer.replace('<span class="prod-price__opt">1 200 грн</span>', markup);
+      const listing = dealer.replace(flashPrice, markup);
       const fetchText = async (url, options) => ({ url, text: options?.form ? "Account" : url === loginUrl ? login : listing });
       const result = await adapter.loadCosts({ fetchText, listingUrls: [listingUrl], env });
       assert.deepEqual(validCosts(result), [["10238", 1500]], markup);
@@ -310,7 +426,7 @@ describe("kalyanchik-opt dealer prices", () => {
   });
 
   test("keeps guest and retail-only cards out of dealer costs", async () => {
-    const retailOnly = dealer.replaceAll(/(1 [25]00 грн)/g, "<span>РРЦ:</span> $1");
+    const retailOnly = dealer.replaceAll(/<span class="opt-price--close">Ваша цена: (.*?)<\/span>/g, "РРЦ: $1");
     const fetchText = async (url, options) => ({ url, text: options?.form ? "Account" : url === loginUrl ? login : retailOnly });
     const result = await adapter.loadCosts({ fetchText, listingUrls: [listingUrl, `${listingUrl}?page=2`], env });
     assert.deepEqual(validCosts(result), []);
@@ -321,7 +437,7 @@ describe("kalyanchik-opt dealer prices", () => {
   test("rejects a dealer card with a retail label followed by two price spans", async () => {
     for (const label of ["РРЦ", "Р&#8203;РЦ"]) {
       const listing = dealer.replace(
-        '<span class="prod-price__opt">1 200 грн</span>',
+        flashPrice,
         `<span>${label}:</span><span class="prod-price__opt">4800 грн</span><span>1500 грн</span>`
       );
       const fetchText = async (url, options) => ({ url, text: options?.form ? "Account" : url === loginUrl ? login : listing });

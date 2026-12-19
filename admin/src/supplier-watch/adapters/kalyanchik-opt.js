@@ -25,13 +25,13 @@ const CARD_CLASS = "productions-slider__card";
 const CARD_PRICE_CLASS = "prod-price__opt";
 const DEALER_PRICE_CLASS = "opt-price--close";
 const CARD_OPTIONS_CLASS = "options-category";
-const CARD_RRP_LABEL = /(?<!\p{L})Р[\s\u200b]*Р[\s\u200b]*Ц(?!\p{L})/iu;
 const DEALER_EMAIL_FIELD = /^(email|login|username)$/i;
 const GUEST_BUY_CLASS = "modal-login";
 const STRUCK_CLASS = /(?:^|[\s_-])(?:old|strike|strikethrough|through|line-through|crossed)(?=$|[\s_-])/i;
 const PRICE_NUMBER = /[+−-]?(?:\d{1,2}(?:[ \u00a0\u2009\u202f]\d{3}(?!\d))+|\d+)(?:[.,]\d+)?/g;
 const DEALER_PRICE = new RegExp(`^Ваша\\s+ц[еі]на(?:\\s*:\\s*|\\s+)${PRICE_NUMBER.source}\\s*грн\\.?$`, "iu");
-const CARD_RRP_PRICE = new RegExp(`^${CARD_RRP_LABEL.source}[\\s\\u200b]*:\\s*(${PRICE_NUMBER.source})(?:\\s*грн\\.?)?$`, "iu");
+const CARD_RRP_PRICE = new RegExp(`^Р[\\s\\u200b]*Р[\\s\\u200b]*Ц[\\s\\u200b]*:?[\\s\\u200b]*(${PRICE_NUMBER.source})\\s*грн\\.?$`, "iu");
+const STRUCK_PRICE = new RegExp(`^${PRICE_NUMBER.source}(?:\\s*грн\\.?)?$`, "iu");
 const MAX_PRICE = 200000;
 const MAX_DEALER_PAGES = 500;
 
@@ -292,7 +292,7 @@ const priceBlocks = (nodes) => nodes.flatMap((node) => {
 });
 
 const priceTextOf = (node, options = {}) => {
-  if ((!options.includeStruck && isStruck(node)) || (options.excludeOptions && nodeHasClass(node, CARD_OPTIONS_CLASS))) return "";
+  if (!options.includeStruck && isStruck(node)) return "";
   if (node.type === "text") return node.data;
   return (node.children ?? []).map((child) => priceTextOf(child, options)).join("\n");
 };
@@ -307,38 +307,41 @@ const singlePrice = (priceText) => {
   return value > 0 && value <= MAX_PRICE ? value : null;
 };
 
-const dealerPriceSpans = (node) => {
-  if (nodeHasClass(node, CARD_OPTIONS_CLASS)) return [];
-  const children = (node.children ?? []).flatMap(dealerPriceSpans);
-  return node.name === "span" && nodeHasClass(node, DEALER_PRICE_CLASS) ? [node, ...children] : children;
-};
-
 const dealerCardPrice = (root) => {
-  const rawTextOptions = { includeStruck: true, excludeOptions: true };
-  const rawSpans = dealerPriceSpans(root);
-  const hasRrpLabel = CARD_RRP_LABEL.test(priceTextOf(root, rawTextOptions));
-  const hasNestedRrp = rawSpans.some((span) => CARD_RRP_LABEL.test(priceTextOf(span, rawTextOptions)));
-  if (isStruck(root)) return { price: null, rrp: null, ...(hasRrpLabel || rawSpans.length ? { rrpInvalid: true } : {}) };
+  const invalid = { price: null, rrp: null, rrpInvalid: true };
+  const options = DomUtils.findAll((node) => nodeHasClass(node, CARD_OPTIONS_CLASS), root.children ?? []);
+  for (const node of options) DomUtils.removeElement(node);
 
-  for (const node of DomUtils.findAll(isStruck, root.children ?? [])) {
-    DomUtils.removeElement(node);
-  }
-
-  const spans = dealerPriceSpans(root);
-  const price = spans.length === 1 && DEALER_PRICE.test(DomUtils.textContent(spans[0]).trim())
-    ? singlePrice(priceTextOf(spans[0]))
-    : null;
-
-  for (const node of [...spans, ...DomUtils.findAll((node) => nodeHasClass(node, "btn-buy") || nodeHasClass(node, CARD_OPTIONS_CLASS), root.children ?? [])]) {
-    DomUtils.removeElement(node);
-  }
   const blocks = priceBlocks([root]);
-  const rrpLabels = priceTextOf(root).match(new RegExp(CARD_RRP_LABEL, "giu"));
-  const amount = blocks.length === 1 ? CARD_RRP_PRICE.exec(priceTextOf(blocks[0]).trim())?.[1] : null;
-  const rrp = rrpLabels?.length === 1 && amount ? singlePrice(amount) : null;
-  if (hasNestedRrp || (price === null && rawSpans.length > 0) || (rrp === null && (hasRrpLabel || rrpLabels))) {
-    return { price: null, rrp, rrpInvalid: true };
+  if (blocks.length !== 1) return invalid;
+  const [block] = blocks;
+
+  const spans = DomUtils.findAll((node) => node.name === "span" && nodeHasClass(node, DEALER_PRICE_CLASS), block.children ?? []);
+  if (spans.length > 1) return invalid;
+  const [span] = spans;
+  const isControl = (node) =>
+    node.name === "a" || node.name === "button" || nodeHasClass(node, "btn-buy") ||
+    (node.name === "p" && !DomUtils.textContent(node).trim());
+  const controlsInSpan = new Set(DomUtils.findAll(isControl, span?.children ?? []));
+  for (const node of DomUtils.findAll(isControl, block.children ?? [])) {
+    if (!controlsInSpan.has(node)) DomUtils.removeElement(node);
   }
+
+  const struck = DomUtils.findAll(isStruck, block.children ?? []);
+  if (struck.some((node) => !STRUCK_PRICE.test(priceTextOf(node, { includeStruck: true }).trim()))) return invalid;
+  for (const node of struck) DomUtils.removeElement(node);
+
+  let price = null;
+  if (span) {
+    if (!DomUtils.findOne((node) => node === span, block.children ?? [])) return invalid;
+    if (!DEALER_PRICE.test(DomUtils.textContent(span).trim())) return invalid;
+    price = singlePrice(priceTextOf(span));
+    if (price === null) return invalid;
+    DomUtils.removeElement(span);
+  }
+  const amount = CARD_RRP_PRICE.exec(priceTextOf(block).trim())?.[1];
+  const rrp = amount ? singlePrice(amount) : null;
+  if (rrp === null) return invalid;
   return { price, rrp };
 };
 

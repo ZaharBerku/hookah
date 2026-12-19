@@ -808,7 +808,7 @@ describe("supplier crawl on Strapi", { skip: SKIP_REASON }, () => {
   const listingPrice = (price, signedIn) => {
     if (price == null) return "";
     const text = `${price} грн`;
-    return `<span class="prod-price__opt">${signedIn ? `<span class="opt-price--close">Ваша цена: ${text}</span>` : text}</span>`;
+    return `<span class="prod-price__opt">${signedIn ? `РРЦ: 10 000 грн <span class="opt-price--close">Ваша цена: ${text}</span>` : text}</span>`;
   };
 
   test("rejects retail matches per product and applies unrelated dealer costs", async () => {
@@ -1003,6 +1003,31 @@ describe("supplier crawl on Strapi", { skip: SKIP_REASON }, () => {
     assert.deepEqual(nested.apply.changes, []);
     const rows = await productRows().select("purchase_price", "price");
     assert.ok(rows.length > 0 && rows.every(({ purchase_price, price }) => Number(purchase_price) === 130 && Number(price) === 220));
+  });
+
+  test("keeps the apply plan empty when a labelled dealer cost has no valid card RRP", async () => {
+    const id = "10253";
+    const productUrl = dealerProductUrl(id);
+    const listingUrl = `${dealerBase}invalid-card-rrp/`;
+    const { supplier, guest, dealer, run } = await setupDealerRun([listingUrl], async (url) => ({
+      url, text: dealerPage(id, url, 220),
+    }));
+    guest.set(listingUrl, dealerListing([[productUrl, 220]]));
+    await run({ useDealer: false });
+    await strapi.documents(SUPPLIER_UID).update({ documentId: supplier.documentId, data: { mode: "apply" } });
+    const product = await linkProduct(supplier, id);
+    await fixtures.products().where("document_id", product.documentId)
+      .update({ purchase_price: 130, price: 220, number_of: 10, stock_base: 10 });
+    const signedIn = dealerListing([[productUrl, 189]], { signedIn: true });
+
+    for (const label of ["Роздрібна ціна: 199 грн", "Рекомендованная розничная цена 199 грн", ""]) {
+      dealer.set(listingUrl, signedIn.replace(/(<span class="prod-price__opt">)[^<]*/, `$1${label}`));
+      const result = await withSettings({ minMarginPercent: 20 }, () => run());
+
+      assert.equal(result.crawl.watches[0].counts.costPricesRead, 0, label);
+      assert.deepEqual(result.apply.changes, [], label);
+      assert.equal((await itemOf(supplier, id)).costPrice, null, label);
+    }
   });
 
   for (const paginate of [false, true]) {

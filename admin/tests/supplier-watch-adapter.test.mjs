@@ -204,6 +204,8 @@ describe("kalyanchik-opt dealer prices", () => {
       '<span class="opt-price--close">Ваша цена (розница): 15 грн</span>',
       '<span class="opt-price--close">Ваша цена: 15 грн в розницу</span>',
       '<span class="opt-price--close">Ваша цена: 15 грн <b>акция</b></span>',
+      '<span class="opt-price--close">Ваша цена: 15 грн <a>в розницу</a></span>',
+      '<del><span class="opt-price--close">15 грн</span></del>',
       '<span class="opt-price--close">Ваша цена: 15</span>',
       '<span class="opt-price--close">Ваша ціна: <del>130 грн</del> <span>РРЦ: 199 грн</span></span>',
       '<span class="opt-price--close">Ваша цена: 39 грн РРЦ</span>',
@@ -223,12 +225,29 @@ describe("kalyanchik-opt dealer prices", () => {
   test("reads a single nested RRP amount and marks unclear RRP incomplete", () => {
     const html = liveDealer.replace("ВАША ЦІНА: 130 грн", "ВАША ЦІНА: 199 грн");
     const readWithRrp = (markup) => adapter.readDealerListing(html.replace("РРЦ: 199 грн", markup), liveListingUrl, liveListingUrl);
-    const listing = readWithRrp("РРЦ: <b>199 грн</b>");
-    assert.equal(listing.costs[1].price, 199);
-    assert.equal(listing.costs[1].rrp, 199);
-    assert.equal(listing.incomplete, false);
+    for (const markup of [
+      "РРЦ: <b>199 грн</b>",
+      "Р\u200bР\u200bЦ\u200b <b>199</b> грн.",
+      "РРЦ: <del>299 грн</del> 199 грн <button>Купить</button><a>Докладніше</a>",
+    ]) {
+      const listing = readWithRrp(markup);
+      assert.equal(listing.costs[1].price, 199, markup);
+      assert.equal(listing.costs[1].rrp, 199, markup);
+      assert.equal(listing.incomplete, false, markup);
+    }
 
-    for (const markup of ["РРЦ:", "РРЦ: 199 грн <b>299 грн</b>", "РРЦ: РРЦ: 199 грн", "Р\u200bР\u200bЦ\u200b: <b></b>", "<del>РРЦ: 199 грн</del>"]) {
+    for (const markup of [
+      "",
+      "Роздрібна ціна: 199 грн",
+      "Рекомендованная розничная цена 199 грн",
+      "РРЦ:",
+      "РРЦ: 199",
+      "РРЦ: 199 грн <b>299 грн</b>",
+      "РРЦ: РРЦ: 199 грн",
+      "Р\u200bР\u200bЦ\u200b: <b></b>",
+      "<del>РРЦ: 199 грн</del>",
+      "РРЦ: <del>299 грн 399 грн</del> 199 грн",
+    ]) {
       const incomplete = readWithRrp(markup);
       assert.equal(incomplete.costs[1].price, null, markup);
       assert.equal(incomplete.costs[1].rrp, null, markup);
@@ -237,13 +256,34 @@ describe("kalyanchik-opt dealer prices", () => {
     }
   });
 
-  test("marks a dealer span with a struck RRP label invalid even when the remaining price matches", () => {
-    const html = liveDealer.replace("ВАША ЦІНА: 130 грн", "ВАША ЦІНА: 130 грн <del>РРЦ: 199 грн</del>");
+  test("rejects a dealer span with struck text other than a single old amount", () => {
+    for (const markup of [
+      "ВАША ЦІНА: 130 грн <del>РРЦ: 199 грн</del>",
+      "Ваша цена <del>(розница)</del>: 189 грн",
+      "Ваша цена: <del>150 грн 199 грн</del> 130 грн",
+    ]) {
+      const html = liveDealer.replace("ВАША ЦІНА: 130 грн", markup);
+      const listing = adapter.readDealerListing(html, liveListingUrl, liveListingUrl);
+
+      assert.equal(listing.costs[1].price, null, markup);
+      assert.equal(listing.costs[1].rrpInvalid, true, markup);
+      assert.equal(listing.incomplete, true, markup);
+    }
+  });
+
+  test("does not read the amount from an options table inside the dealer span", () => {
+    const options = '<div class="options-category"><table><tr><td>130 грн</td></tr></table></div>';
+    const html = liveDealer.replace("ВАША ЦІНА: 130 грн", `ВАША ЦІНА: ${options}`);
     const listing = adapter.readDealerListing(html, liveListingUrl, liveListingUrl);
 
     assert.equal(listing.costs[1].price, null);
     assert.equal(listing.costs[1].rrpInvalid, true);
     assert.equal(listing.incomplete, true);
+
+    const withAmount = html.replace(`ВАША ЦІНА: ${options}`, `ВАША ЦІНА: 130 грн ${options}`);
+    const complete = adapter.readDealerListing(withAmount, liveListingUrl, liveListingUrl);
+    assert.equal(complete.costs[1].price, 130);
+    assert.equal(complete.incomplete, false);
   });
 
   test("keeps guest buy controls out of dealer costs even with a labelled price", () => {

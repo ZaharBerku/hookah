@@ -201,7 +201,7 @@ const skipWarning = (documentId, [first], code) => ({
 const freshPlan = async (strapi, documentId, plan) => {
   const [entry] = await loadProductEntries(strapi, [documentId]);
   if (!entry) return null;
-  if (entry.ownStock) return { rows: entry.rows, changes: [], warnings: [] };
+  if (entry.ownStock) return { rows: entry.rows, rule: null, changes: [], warnings: [] };
   const planned = planEntry(entry, plan.context, plan.watchDocumentIds);
   if (!planned.links.some((link) => link.own)) return null;
   return { rows: entry.rows, rule: ruleFingerprint(entry.priceRule), changes: planned.changes, warnings: planned.warnings };
@@ -247,6 +247,7 @@ const applyChanges = async (strapi, plan, warnings = [], checkChanges = null) =>
       warnings.push(skipWarning(documentId, productChanges, code));
       continue;
     }
+    plan.rules?.set(documentId, fresh.rule);
     replaceChanges(changes, documentId, fresh.changes);
     const staleWarnings = plan.diffWarningsByProduct?.get(documentId);
     if (staleWarnings) plan.warnings = plan.warnings.filter((warning) => !staleWarnings.has(warning));

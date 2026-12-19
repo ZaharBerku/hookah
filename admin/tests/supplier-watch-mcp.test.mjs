@@ -17,7 +17,7 @@ const {
   SUPPLIER_WATCH_UIDS,
   BRAND_UID,
 } = require("../src/supplier-watch/content-types.js");
-const { MCP_LIST_CAP, capLists } = require("../src/supplier-watch/mcp-tools.js");
+const { MCP_LIST_CAP, capLists, restrictSupplierItemMcpCosts } = require("../src/supplier-watch/mcp-tools.js");
 
 describe("supplier watch MCP run output", () => {
   test("every list is cut to the cap and the cut is counted", () => {
@@ -45,6 +45,34 @@ describe("supplier watch MCP run output", () => {
     assert.deepEqual(capped.telegram, { sent: true });
     assert.equal(result.crawl.watches[0].newItems.length, 320, "the run result itself is not changed");
     assert.ok(JSON.stringify(capped).length < 20_000);
+  });
+});
+
+describe("supplier item cost sort permissions", () => {
+  test("checks every field in string, array and object sorts", async () => {
+    let registered;
+    const strapi = {
+      ai: { mcp: { isEnabled: () => true, registerTool: (tool) => { registered = tool; } } },
+    };
+    restrictSupplierItemMcpCosts(strapi);
+    const accepted = { structuredContent: { ok: true } };
+    strapi.ai.mcp.registerTool({ name: "list_supplier-item", createHandler: () => async () => accepted });
+    const limited = registered.createHandler(strapi, { userAbility: { can: () => false } });
+    const allowed = registered.createHandler(strapi, { userAbility: { can: () => true } });
+
+    for (const sort of [
+      "name:asc,costPrice:desc",
+      "name:asc, costChangedAt :asc",
+      ["name:asc", "price:asc, costPrice:desc"],
+      ["name:asc", "costChangedAt:asc"],
+      { name: "asc", costPrice: "desc" },
+      [{ name: "asc" }, { costChangedAt: "asc" }],
+    ]) {
+      const args = { sort };
+      assert.equal((await limited({ args })).isError, true, JSON.stringify(sort));
+      assert.equal(await allowed({ args }), accepted);
+    }
+    assert.deepEqual((await limited({ args: { sort: "name:asc,price:desc" } })).structuredContent, { ok: true });
   });
 });
 

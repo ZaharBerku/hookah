@@ -519,11 +519,14 @@ With both Kalyanchik dealer environment variables set, `kalyanchik-opt` opens a 
 through `https://opt.kalyanchik.ua/login/` and reads wholesale prices from authenticated listing cards.
 The guest crawl supplies retail prices, stock and product details. Guest and dealer cards need a single
 price after old and struck-through elements are excluded. A price cannot span multiple HTML elements.
-Dealer cards with a retail label are skipped. The parser rejects ambiguous groupings such as `900 800`
-and prices above 200,000 UAH. A dealer cost needs a retail price confirmed for the same item and can be
-at most 1.5 times each available retail price from the guest card or product page. The crawl reads
-the product page when the card has no usable retail price. Failed dealer reads keep the affected items'
-previous costs. The incomplete-listing warning names all affected listing URLs.
+Dealer cards with a retail label are skipped. The parser rejects ambiguous groupings such as `120 800`
+and prices above 200,000 UAH. The crawl groups dealer prices by product ID and URLs confirmed in
+the guest crawl, including canonical and redirect URLs. Conflicting dealer prices for the same
+product are skipped. A dealer cost needs at least one current retail price for that product and
+can be at most 1.5 times each of its current retail prices. The comparison uses prices from all the
+listing pages and any fetched product pages. A missing card price prompts a product page read
+unless the product was already observed. Failed dealer reads keep the affected items' previous
+costs. The incomplete-listing warning names affected listing URLs.
 If at least three dealer prices can be compared with retail and more than half are equal, the run
 reports both counts and discards all dealer prices from that crawl. With either credential missing,
 only the guest crawl runs.

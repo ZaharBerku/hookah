@@ -427,7 +427,9 @@ const hasItemCostFilter = (filter) =>
   Object.entries(filter).some(([field, value]) => isItemCostField(field) || hasItemCostFilter(value));
 
 const hasItemCostSort = (sort) => [sort].flat().some((entry) =>
-  typeof entry === "string" ? isItemCostField(entry.split(":")[0]) : hasItemCostFilter(entry)
+  typeof entry === "string"
+    ? entry.split(",").some((clause) => isItemCostField(clause.split(":")[0].trim()))
+    : hasItemCostFilter(entry)
 );
 
 const restrictSupplierItemMcpCosts = (strapi) => {

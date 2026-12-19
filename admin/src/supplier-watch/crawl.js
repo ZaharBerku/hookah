@@ -143,6 +143,7 @@ const walkListing = async (ctx, rawUrl) => {
   }
   const visited = new Set();
   const cards = new Map();
+  const repeatedCards = [];
   const brands = new Map();
   let pages = 0;
   while (url) {
@@ -159,11 +160,14 @@ const walkListing = async (ctx, rawUrl) => {
       throw new WatchFailure("listing-error", error.message, { url, status: error.status ?? null });
     }
     pages += 1;
-    for (const card of listing.items) if (!cards.has(card.url)) cards.set(card.url, card);
+    for (const card of listing.items) {
+      if (!cards.has(card.url)) cards.set(card.url, card);
+      else if (ctx.checkDealerRetail) repeatedCards.push(card);
+    }
     for (const brand of listing.brands ?? []) if (brand?.name && !brands.has(brand.name)) brands.set(brand.name, brand);
     url = listing.nextUrl;
   }
-  return { cards: [...cards.values()], brands: [...brands.values()], pages };
+  return { cards: [...cards.values()], brands: [...brands.values()], pages, repeatedCards };
 };
 
 // A product-page watch lists its one product. A gone page lists nothing, so the item is missed as usual,
@@ -243,7 +247,8 @@ const createCrawlContext = async ({
     pageRead: new Set(),
     listedGone: new Set(),
     written: new Set(),
-    costs: null,
+    dealerCostsRead: false,
+    verifiedDealerCosts: new Map(),
     confirmedCosts: new Map(),
     keptCosts: 0,
     warnings: [],
@@ -339,6 +344,7 @@ const walkWatch = async (ctx, run) => {
     const productPage = ctx.adapter.productPageWatches === true;
     const listing = productPage ? await readProductWatch(ctx, run) : await walkListing(ctx, run.watch.listingUrl);
     run.cards = listing.cards;
+    run.repeatedCards = listing.repeatedCards ?? [];
     run.brands = listing.brands;
     run.counts.listed = listing.cards.length;
     run.counts.listingPages = listing.pages;
@@ -447,12 +453,16 @@ const needsProductPage = (ctx, item, card) => {
 
 const loadProductPage = async (ctx, url, brands) => {
   const response = await ctx.fetchText(url);
-  return ctx.adapter.parseProduct(response.text, response.url ?? url, { brands });
+  const responseUrl = response.url ?? url;
+  const page = ctx.adapter.parseProduct(response.text, responseUrl, { brands });
+  if (ctx.checkDealerRetail) page.responseUrl = ctx.adapter.normalizeUrl(responseUrl);
+  return page;
 };
 
-const addLister = (ctx, obs, run, url) => {
+const addLister = (ctx, obs, run, url, page) => {
   if (!obs.listers.includes(run)) obs.listers.push(run);
   if (url) ctx.obsByUrl.set(url, obs);
+  if (ctx.checkDealerRetail && page) obs.retailPages.push(page);
 };
 
 const observeCard = async (ctx, run, card) => {
@@ -485,14 +495,15 @@ const observeCard = async (ctx, run, card) => {
     const externalId = String(page.externalId);
     if (!item || item.externalId !== externalId) {
       const same = ctx.obsByExternalId.get(externalId);
-      if (same) return addLister(ctx, same, run, card.url);
+      if (same) return addLister(ctx, same, run, card.url, page);
       item = ctx.byExternalId.get(externalId) ?? null;
-      if (item && ctx.obsByItemId.has(item.id)) return addLister(ctx, ctx.obsByItemId.get(item.id), run, card.url);
+      if (item && ctx.obsByItemId.has(item.id)) return addLister(ctx, ctx.obsByItemId.get(item.id), run, card.url, page);
     }
   }
   if (!item && !page) return;
 
   const obs = { item, card, page, pageError, externalId: item?.externalId ?? String(page.externalId), listers: [run] };
+  if (ctx.checkDealerRetail) obs.retailPages = page ? [page] : [];
   ctx.observations.push(obs);
   ctx.obsByUrl.set(card.url, obs);
   ctx.obsByExternalId.set(obs.externalId, obs);
@@ -569,44 +580,72 @@ const dealerCostKey = (costs, card, obs) => {
     .find((key) => positivePrice(costs.get(key)) !== null);
 };
 
-const checkKalyanchikCosts = (costs, runs, observationsByUrl, incomplete) => {
-  const retailByKey = new Map();
-  const rejected = new Set();
-  for (const run of runs) {
-    for (const card of run.cards) {
-      const obs = observationsByUrl.get(card.url);
-      const key = dealerCostKey(costs, card, obs);
-      if (key === undefined) continue;
-      const cost = costs.get(key);
-      const cardPrice = differentProductId(card.externalId, obs?.externalId) ? null : positivePrice(card.price);
-      const pagePrice = positivePrice(obs?.page?.price);
-      const retail = cardPrice ?? pagePrice;
-      if (retail === null || cost > 1.5 * Math.min(cardPrice ?? Infinity, pagePrice ?? Infinity)) {
-        rejected.add(key);
-        incomplete.add(withoutCredentials(run.watch.listingUrl));
-      } else if (!retailByKey.has(key)) {
-        retailByKey.set(key, retail);
+const verifyKalyanchikCosts = (ctx, runs, costs, incomplete) => {
+  const evidence = new Map();
+  for (const obs of ctx.observations) {
+    if (!obs.listers.some((run) => run.status === "ok")) continue;
+    const keys = new Set([obs.externalId]);
+    const prices = new Set();
+    for (const page of obs.retailPages ?? []) {
+      for (const url of [page.url, page.responseUrl]) {
+        if (url && !differentProductId(ctx.adapter.externalIdFromUrl(url), obs.externalId)) keys.add(url);
       }
+      const price = positivePrice(page.price);
+      if (price !== null) prices.add(price);
     }
-  }
-  for (const key of rejected) {
-    costs.delete(key);
-    retailByKey.delete(key);
+    evidence.set(obs, { keys, prices });
   }
 
-  const matchedCount = retailByKey.size;
-  const equalCount = [...retailByKey].filter(([key, retail]) => sameValue("price", retail, costs.get(key))).length;
-  if (matchedCount < 3 || equalCount * 2 <= matchedCount) return null;
+  const cards = runs.flatMap((run) => [...run.cards, ...run.repeatedCards]);
+  const cardId = (card) => card.externalId ?? ctx.byUrl.get(card.url)?.externalId;
+  for (const card of cards) {
+    const obs = ctx.obsByUrl.get(card.url);
+    if (evidence.has(obs) && !differentProductId(cardId(card), obs.externalId)) evidence.get(obs).keys.add(card.url);
+  }
+
+  const owners = new Map();
+  for (const [obs, { keys }] of evidence) {
+    for (const key of keys) owners.set(key, owners.has(key) ? null : obs);
+  }
+  for (const card of cards) {
+    const obs = owners.get(card.url);
+    const price = positivePrice(card.price);
+    if (obs && price !== null && !differentProductId(cardId(card), obs.externalId)) evidence.get(obs).prices.add(price);
+  }
+
+  const verified = new Map();
+  let equalCount = 0;
+  for (const [obs, { keys, prices }] of evidence) {
+    const candidates = [...keys]
+      .filter((key) => owners.get(key) === obs)
+      .map((key) => positivePrice(costs.get(key)))
+      .filter((cost) => cost !== null);
+    const [cost] = candidates;
+    if (cost !== undefined && prices.size > 0 &&
+        [...prices].every((retail) => cost <= 1.5 * retail) &&
+        candidates.every((candidate) => candidate === cost)) {
+      verified.set(obs, cost);
+      if ([...prices].some((retail) => sameValue("price", retail, cost))) equalCount += 1;
+      continue;
+    }
+    if (candidates.length > 0 || (obs.page?.inStock ?? obs.card.inStock)) {
+      for (const run of obs.listers) if (run.status === "ok") incomplete.add(withoutCredentials(run.watch.listingUrl));
+    }
+  }
+
+  const matchedCount = verified.size;
+  if (matchedCount < 3 || equalCount * 2 <= matchedCount) return { verified };
   return {
-    code: "kalyanchik-dealer-cost-equals-retail",
-    equalCount,
-    matchedCount,
-    message: `Kalyanchik dealer prices matched retail for ${equalCount} of ${matchedCount} items; previous costs are kept`,
+    verified: new Map(),
+    warning: {
+      code: "kalyanchik-dealer-cost-equals-retail",
+      equalCount,
+      matchedCount,
+      message: `Kalyanchik dealer prices matched retail for ${equalCount} of ${matchedCount} items; previous costs are kept`,
+    },
   };
 };
 
-// Costs come from the card or page itself, else from the adapter's dealer session. A missing cost keeps the
-// last known one, so a failed dealer login never clears costs.
 const loadCosts = async (ctx, runs) => {
   if (typeof ctx.adapter.loadCosts !== "function" || !ctx.sessionFetchText) return;
   const active = runs.filter((run) => run.status === "ok");
@@ -621,13 +660,10 @@ const loadCosts = async (ctx, runs) => {
         ...(warning.detail ? { detail: scrubCredentials(warning.detail) } : {}),
       });
     }
-    if (ctx.adapter.name === "kalyanchik-opt" && costs) {
+    if (!costs) return;
+    if (ctx.adapter.name === "kalyanchik-opt") {
       const incomplete = new Set(incompleteUrls);
-      const retailWarning = checkKalyanchikCosts(costs, active, ctx.obsByUrl, incomplete);
-      for (const obs of ctx.observations) {
-        if (!(obs.page?.inStock ?? obs.card.inStock) || dealerCostKey(costs, obs.card, obs) !== undefined) continue;
-        for (const run of obs.listers) if (run.status === "ok") incomplete.add(withoutCredentials(run.watch.listingUrl));
-      }
+      const { verified, warning: retailWarning } = verifyKalyanchikCosts(ctx, active, costs, incomplete);
       if (retailWarning) ctx.warnings.push(retailWarning);
       if (incomplete.size > 0) {
         ctx.warnings.push({
@@ -636,20 +672,22 @@ const loadCosts = async (ctx, runs) => {
           detail: scrubCredentials([...incomplete].join(", ")),
         });
       }
-      if (retailWarning) return;
+      ctx.verifiedDealerCosts = verified;
+      ctx.dealerCostsRead = !retailWarning;
+    } else {
+      for (const obs of ctx.observations) {
+        const key = dealerCostKey(costs, obs.card, obs);
+        if (key !== undefined) ctx.verifiedDealerCosts.set(obs, positivePrice(costs.get(key)));
+      }
+      ctx.dealerCostsRead = true;
     }
-    ctx.costs = costs ?? null;
   } catch (error) {
     ctx.warnings.push({ code: "dealer-costs-failed", message: Number.isInteger(error?.status) ? `HTTP ${error.status}` : "network or listing error" });
   }
 };
 
-const observedCost = (ctx, obs) => {
-  const own = positivePrice(obs.page?.costPrice) ?? positivePrice(obs.card.costPrice);
-  if (own !== null || !ctx.costs) return own;
-  const key = dealerCostKey(ctx.costs, obs.card, obs);
-  return key === undefined ? null : positivePrice(ctx.costs.get(key));
-};
+const observedCost = (ctx, obs) =>
+  positivePrice(obs.page?.costPrice) ?? positivePrice(obs.card.costPrice) ?? ctx.verifiedDealerCosts.get(obs) ?? null;
 
 const createItem = async (ctx, run, owner, obs, cost) => {
   const fields = { ...fieldsFromPage(obs.page, obs.card.url), ...(cost === null ? {} : { costPrice: cost, costChangedAt: ctx.runAt }) };
@@ -720,7 +758,7 @@ const updateItem = async (ctx, run, owner, obs, cost) => {
   if (cost !== null && !sameValue("price", item.costPrice, cost)) Object.assign(data, { costPrice: cost, costChangedAt: ctx.runAt });
 
   const candidate = { ...item, ...data };
-  if (ctx.costs && cost === null && item.costPrice !== null && candidate.inStock === true && isLinked(ctx, item)) ctx.keptCosts += 1;
+  if (ctx.dealerCostsRead && cost === null && item.costPrice !== null && candidate.inStock === true && isLinked(ctx, item)) ctx.keptCosts += 1;
   const previousState = item.state;
   const fromState = previousState === "gone" ? restoredState(item) : previousState;
   const { state, reasons } = nextStateFor(ctx, owner, obs, fromState, candidate);

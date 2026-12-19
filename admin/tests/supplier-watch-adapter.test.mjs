@@ -148,7 +148,7 @@ describe("kalyanchik-opt listing pages", () => {
     ]) {
       assert.equal(price(`${struck}1 500 грн</span>`), 1500, struck);
     }
-    for (const ambiguous of ["<span>1</span> 500 грн", "1 800 грн 1 500 грн", "900 800 грн", "1 200 000 грн", "200001 грн"]) {
+    for (const ambiguous of ["<span>1</span> 500 грн", "1 800 грн 1 500 грн", "900 800 грн", "120 800 грн", "1 200 000 грн", "200001 грн"]) {
       assert.equal(price(`${ambiguous}</span>`), null, ambiguous);
     }
     assert.equal(price("12&nbsp;500 грн</span>"), 12500);
@@ -281,6 +281,7 @@ describe("kalyanchik-opt dealer prices", () => {
       '<span class="prod-price__opt">900 1200 грн</span>',
       '<span class="prod-price__opt">1 500 грн 1 200 грн</span>',
       '<span class="prod-price__opt">900 800 грн</span>',
+      '<span class="prod-price__opt">120 800 грн</span>',
       '<span class="prod-price__opt">200001 грн</span>',
       '<span class="prod-price__opt">1 200 000 грн</span>',
       '<span class="prod-price__opt">Уточнюйте</span>',

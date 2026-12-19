@@ -723,9 +723,9 @@ describe("price rules on Strapi", { skip: SKIP_REASON }, () => {
     assert.equal(removed, 1);
     assert.equal(result.status, "ok");
     assert.deepEqual(result.apply.changes, []);
-    assert.deepEqual([result.apply.changedProducts, result.apply.valveExemptProducts, result.apply.written], [0, 0, 0]);
+    assert.deepEqual([result.apply.changedProducts, result.apply.valveExemptProducts, result.apply.written, result.apply.ruleProducts], [0, 0, 0, 0]);
     const stored = await strapi.documents(SUPPLIER_UID).findOne({ documentId: supplier.documentId });
-    assert.deepEqual([stored.lastRunSummary.changedProducts, stored.lastRunSummary.valveExemptProducts, stored.lastRunSummary.written], [0, 0, 0]);
+    assert.deepEqual([stored.lastRunSummary.changedProducts, stored.lastRunSummary.valveExemptProducts, stored.lastRunSummary.written, stored.lastRunSummary.ruleProducts], [0, 0, 0, 0]);
   });
 
   test("retrying after a fixed price meets the margin drops only its old warning", async () => {

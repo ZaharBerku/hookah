@@ -121,7 +121,6 @@ const evaluate = async ({ strapi, supplier, mode, crawl, refresh, now }) => {
   apply.excluded = workList.excluded;
   apply.linkedProducts = workList.linkedProducts;
   apply.ownStockProducts = workList.ownStockProducts;
-  apply.ruleProducts = workList.products.filter((entry) => entry.priceRule).length;
   apply.multiSupplierProducts = workList.products.filter(
     (entry) => new Set(entry.links.map((link) => link.supplier?.documentId ?? null)).size > 1
   ).length;
@@ -165,6 +164,7 @@ const evaluate = async ({ strapi, supplier, mode, crawl, refresh, now }) => {
     ...skipWarnings.map((warning) => warning.productDocumentId),
   ]);
   Object.assign(apply, changeCounts(plan.changes));
+  apply.ruleProducts = [...plan.rules.values()].filter((rule) => rule !== null).length;
   const costOnly = (change) => change.field === "purchasePrice";
   apply.changes = [...plan.changes.filter((change) => !costOnly(change)), ...plan.changes.filter(costOnly)].map((change) => describeChange(change, names));
   apply.warnings = [...plan.warnings, ...skipWarnings].map((warning) => withProductName(warning, names));

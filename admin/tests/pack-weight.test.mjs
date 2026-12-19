@@ -184,44 +184,30 @@ describe("product pack weight", { skip: SKIP_REASON }, () => {
     assert.deepEqual(rows.filter((row) => row.startsWith("uk/")), ["uk/draft=100", "uk/published=100"]);
   });
 
-  test("changing a weight entry updates the packs that use it", async () => {
-    const odd = await strapi.documents(WEIGHT).create({ data: { size: 60 }, status: "published" });
-    weights[60] = odd;
+  const inUse = { name: "ValidationError", message: /used by tobacco packs/ };
+
+  test("a weight entry that packs use keeps its size", async () => {
+    const entry = await strapi.documents(WEIGHT).create({ data: { size: 60 }, status: "published" });
+    weights[60] = entry;
     const product = await createProduct("Pack odd", 60);
-    await strapi.documents(WEIGHT).update({ documentId: odd.documentId, data: { size: 75 }, status: "published" });
-    assert.deepEqual(await packWeightsOf(product.documentId), [
-      "ru/draft=75",
-      "ru/published=75",
-      "uk/draft=75",
-      "uk/published=75",
-    ]);
+    const before = await packWeightsOf(product.documentId);
+    await assert.rejects(
+      strapi.documents(WEIGHT).update({ documentId: entry.documentId, data: { size: 75 }, status: "published" }),
+      inUse
+    );
+    await assert.rejects(strapi.documents(WEIGHT).update({ documentId: entry.documentId, data: { size: 75 } }), inUse);
+    await assert.rejects(strapi.documents(WEIGHT).unpublish({ documentId: entry.documentId }), inUse);
+    await assert.rejects(strapi.documents(WEIGHT).delete({ documentId: entry.documentId }), inUse);
+    const sizes = await db("weights").where("document_id", entry.documentId).pluck("size");
+    assert.deepEqual([...new Set(sizes)], [60]);
+    assert.deepEqual(await packWeightsOf(product.documentId), before);
   });
 
-  test("a weight entry edited as a draft, published and unpublished moves its packs along", async () => {
+  test("a weight entry no pack uses can still change", async () => {
     const entry = await strapi.documents(WEIGHT).create({ data: { size: 30 }, status: "published" });
-    weights[30] = entry;
-    const product = await createProduct("Pack draft weight", 30);
-    await strapi.documents(WEIGHT).update({ documentId: entry.documentId, data: { size: 35 } });
-    assert.deepEqual(await packWeightsOf(product.documentId), [
-      "ru/draft=35",
-      "ru/published=30",
-      "uk/draft=35",
-      "uk/published=30",
-    ]);
-    await strapi.documents(WEIGHT).publish({ documentId: entry.documentId });
-    assert.deepEqual(await packWeightsOf(product.documentId), [
-      "ru/draft=35",
-      "ru/published=35",
-      "uk/draft=35",
-      "uk/published=35",
-    ]);
+    await strapi.documents(WEIGHT).update({ documentId: entry.documentId, data: { size: 35 }, status: "published" });
     await strapi.documents(WEIGHT).unpublish({ documentId: entry.documentId });
-    assert.deepEqual(await packWeightsOf(product.documentId), [
-      "ru/draft=35",
-      "ru/published=null",
-      "uk/draft=35",
-      "uk/published=null",
-    ]);
+    await strapi.documents(WEIGHT).delete({ documentId: entry.documentId });
   });
 
   test("a weight change waits for a product still being saved with it", async () => {
@@ -245,13 +231,40 @@ describe("product pack weight", { skip: SKIP_REASON }, () => {
     });
     await new Promise((resolve) => setTimeout(resolve, 200));
     release();
-    await Promise.all([saving, changing]);
+    await saving;
+    await assert.rejects(changing, inUse);
     assert.deepEqual(await packWeightsOf(product.documentId), [
-      "ru/draft=85",
-      "ru/published=85",
-      "uk/draft=85",
-      "uk/published=85",
+      "ru/draft=80",
+      "ru/published=80",
+      "uk/draft=80",
+      "uk/published=80",
     ]);
+  });
+
+  test("a weight edit does not wait on product rows locked by an order", async () => {
+    const entry = await strapi.documents(WEIGHT).create({ data: { size: 90 }, status: "published" });
+    weights[90] = entry;
+    await createProduct("Pack order lock", 90);
+    let release;
+    let ready;
+    const gate = new Promise((resolve) => (release = resolve));
+    const started = new Promise((resolve) => (ready = resolve));
+    const holding = db.transaction(async (trx) => {
+      await trx("products").orderBy("id", "desc").forNoKeyUpdate().pluck("id");
+      ready();
+      await gate;
+    });
+    await started;
+    const outcome = await Promise.race([
+      strapi.documents(WEIGHT).unpublish({ documentId: entry.documentId }).then(
+        () => "done",
+        (error) => error.name
+      ),
+      new Promise((resolve) => setTimeout(() => resolve("blocked"), 2000)),
+    ]);
+    release();
+    await holding;
+    assert.equal(outcome, "ValidationError");
   });
 
   test("the boot backfill fills missing and stale values", async () => {

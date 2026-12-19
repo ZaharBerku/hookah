@@ -181,7 +181,7 @@ module.exports = {
     await ensureCatalogState(strapi);
     await ensureStorefrontDelivery(strapi);
     await fillMissingStockBase(strapi);
-    await syncPackWeights(strapi);
+    await syncPackWeights(strapi).catch((error) => strapi.log.warn(`Pack weight sync failed: ${error.message}`));
     await startProductRoutes(strapi);
     resumeStorefrontDelivery(strapi);
     await bootSupplierLinks(strapi);

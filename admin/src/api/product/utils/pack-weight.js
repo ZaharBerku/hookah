@@ -1,5 +1,7 @@
 "use strict";
 
+const { errors } = require("@strapi/utils");
+
 const PRODUCT_UID = "api::product.product";
 const TOBACCO_COMPONENT = "products.tobacco";
 const WEIGHT_UID = "api::weight.weight";
@@ -33,56 +35,49 @@ const run = (builder, trx) => (trx ? builder.transacting(trx) : builder);
 const PACK_LOCK = 815_200_402;
 
 const packLock = (knex, trx, fn) =>
-  knex.client.dialect === "postgresql"
-    ? run(knex.raw(`select ${fn}(?)`, [PACK_LOCK]), trx)
-    : undefined;
+  knex.client.dialect === "postgresql" ? run(knex.raw(`select ${fn}(?)`, [PACK_LOCK]), trx) : undefined;
 
-/** Product saves hold this shared, so a whole-catalog sync waits for them and they wait for it. */
+/** Product saves hold this shared and weight edits exclusive, so a weight check sees every committed pack. */
 const sharePackLock = (strapi, trx) => packLock(strapi.db.connection, trx, "pg_advisory_xact_lock_shared");
 
+const sizesSql = `with sizes as (
+  select distinct on (z.entity_id) z.entity_id, w.size
+  from ?? as z
+  left join ?? as l on l.?? = z.cmp_id
+  left join ?? as w on w.id = l.??
+  where z.field = ? and z.component_type = ?
+  order by z.entity_id, z."order", z.id
+)`;
+
+const sizesBindings = (t) => [t.zone, t.link, t.linkComponent, t.weights, t.linkWeight, DYNAMIC_ZONE, TOBACCO_COMPONENT];
+
 /**
- * Must run in a transaction. The rows are locked in id order first, as product saves and
- * orders lock them, so the sizes are read after any concurrent save has committed.
- * The first tobacco component wins, as on the product card.
+ * Copies the size of each product row's first tobacco weight into packWeight. Takes no row locks
+ * of its own: product saves have locked their rows already, and a whole-catalog run only writes
+ * rows that differ.
  */
 const updatePackWeights = async (knex, t, { trx, documentId, productIds } = {}) => {
-  if (!documentId) await packLock(knex, trx, "pg_advisory_xact_lock");
-  const lockedIds = [];
-  for (const ids of productIds ? chunksOf(productIds) : [null]) {
-    const query = knex(t.products).orderBy("id").forNoKeyUpdate().pluck("id");
-    if (documentId) query.where(t.documentId, documentId);
-    if (ids) query.whereIn("id", ids);
-    for (const id of await run(query, trx)) lockedIds.push(id);
-  }
+  const scopes = productIds ? chunksOf(productIds) : [null];
   let changed = 0;
-  for (const ids of chunksOf(lockedIds)) {
+  for (const ids of scopes) {
+    if (ids && ids.length === 0) continue;
+    const filters = [];
+    const bindings = [];
+    if (documentId) {
+      filters.push("p.?? = ?");
+      bindings.push(t.documentId, documentId);
+    }
+    if (ids) {
+      filters.push(`p.id in (${ids.map(() => "?").join(", ")})`);
+      bindings.push(...ids);
+    }
     const result = await run(
       knex.raw(
-        `with sizes as (
-           select distinct on (z.entity_id) z.entity_id, w.size
-           from ?? as z
-           left join ?? as l on l.?? = z.cmp_id
-           left join ?? as w on w.id = l.??
-           where z.field = ? and z.component_type = ?
-           order by z.entity_id, z."order", z.id
-         )
+        `${sizesSql}
          update ?? as p set ?? = s.size
          from ?? as q left join sizes as s on s.entity_id = q.id
-         where q.id = p.id and p.?? is distinct from s.size and p.id in (${ids.map(() => "?").join(", ")})`,
-        [
-          t.zone,
-          t.link,
-          t.linkComponent,
-          t.weights,
-          t.linkWeight,
-          DYNAMIC_ZONE,
-          TOBACCO_COMPONENT,
-          t.products,
-          t.packWeight,
-          t.products,
-          t.packWeight,
-          ...ids,
-        ]
+         where q.id = p.id and p.?? is distinct from s.size${filters.map((filter) => ` and ${filter}`).join("")}`,
+        [...sizesBindings(t), t.products, t.packWeight, t.products, t.packWeight, ...bindings]
       ),
       trx
     );
@@ -92,8 +87,8 @@ const updatePackWeights = async (knex, t, { trx, documentId, productIds } = {}) 
 };
 
 /** Copies each product row's tobacco pack weight (grams) into packWeight, which the catalog filters on. */
-const syncPackWeights = (strapi, { documentId } = {}) =>
-  strapi.db.transaction(({ trx }) => updatePackWeights(strapi.db.connection, tablesOf(strapi), { trx, documentId }));
+const syncPackWeights = (strapi, { trx, documentId } = {}) =>
+  updatePackWeights(strapi.db.connection, tablesOf(strapi), { trx, documentId });
 
 /** Puts the stored packWeight on Document Service results, which were read before the sync. */
 const patchPackWeights = async (strapi, { trx, documentId }, entries) => {
@@ -111,15 +106,58 @@ const patchPackWeights = async (strapi, { trx, documentId }, entries) => {
   }
 };
 
+const productsUsingWeight = async (knex, t, trx, documentId) =>
+  run(
+    knex(`${t.zone} as z`)
+      .join(`${t.link} as l`, `l.${t.linkComponent}`, "z.cmp_id")
+      .join(`${t.weights} as w`, "w.id", `l.${t.linkWeight}`)
+      .where({ "z.field": DYNAMIC_ZONE, "z.component_type": TOBACCO_COMPONENT, "w.document_id": documentId })
+      .distinct("z.entity_id")
+      .pluck("z.entity_id"),
+    trx
+  );
+
+const countStale = async (knex, t, trx, productIds) => {
+  let stale = 0;
+  for (const ids of chunksOf(productIds)) {
+    const { rows } = await run(
+      knex.raw(
+        `${sizesSql}
+         select count(*)::int as stale from ?? as p left join sizes as s on s.entity_id = p.id
+         where p.?? is distinct from s.size and p.id in (${ids.map(() => "?").join(", ")})`,
+        [...sizesBindings(t), t.products, t.packWeight, ...ids]
+      ),
+      trx
+    );
+    stale += rows[0].stale;
+  }
+  return stale;
+};
+
 const WEIGHT_ACTIONS = new Set(["update", "publish", "unpublish", "discardDraft", "delete"]);
 
-/** A changed weight entry changes the pack weight of every product that uses it. */
+const WEIGHT_IN_USE =
+  "This weight is used by tobacco packs. Move the packs to another weight first, then change or remove this one.";
+
+/**
+ * Pack weights are copied onto products, so a weight entry that packs use keeps its size.
+ * Rewriting those products from here would lock product rows in a different order than saves and orders do.
+ */
 const weightDocumentMiddleware = (strapi) => async (context, next) => {
   if (context.uid !== WEIGHT_UID || !WEIGHT_ACTIONS.has(context.action)) return next();
+  const { documentId } = context.params;
+  if (!documentId) return next();
   return strapi.db.transaction(async ({ trx }) => {
-    await packLock(strapi.db.connection, trx, "pg_advisory_xact_lock");
+    const knex = strapi.db.connection;
+    const t = tablesOf(strapi);
+    await packLock(knex, trx, "pg_advisory_xact_lock");
+    const used = await productsUsingWeight(knex, t, trx, documentId);
     const result = await next();
-    await syncPackWeights(strapi);
+    if (used.length > 0 && (await countStale(knex, t, trx, used)) > 0) {
+      throw new errors.ValidationError(WEIGHT_IN_USE, {
+        errors: [{ path: ["size"], message: WEIGHT_IN_USE, name: "ValidationError" }],
+      });
+    }
     return result;
   });
 };

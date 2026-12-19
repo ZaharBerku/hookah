@@ -346,11 +346,18 @@ const PRICE_RULES_CAP = 200;
 const canReadCost = (context) =>
   typeof context?.userAbility?.can === "function" && context.userAbility.can(READ, PRODUCT_UID, "purchasePrice") === true;
 
+const canReadUnconditionally = (context, subject, field) => {
+  const ability = context?.userAbility;
+  if (ability?.can?.(READ, subject, ...(field ? [field] : [])) !== true) return false;
+  const rules = ability.rulesFor?.(READ, subject, field);
+  return Boolean(rules?.length && !rules[0].conditions && !rules[0].inverted);
+};
+
 const buildDealerSampleTool = (z, deps) => ({
   name: DEALER_SAMPLE_TOOL,
   title: "Sample Kalyanchik dealer listing",
   description:
-    "Read-only diagnostic that opens a fresh Kalyanchik dealer session and samples one listing page. Returns sanitized card and price markup and the current parser result. When no known cards match, returns a structural outline and price fragments. Requires read access to suppliers and product purchase prices.",
+    "Read-only diagnostic that opens a fresh Kalyanchik dealer session and samples one listing page. Returns sanitized card and price markup and the current parser result. When no known cards match, returns an outline and price fragments from product containers. Requires unconditional read access to suppliers and product purchase prices.",
   auth: { policies: [{ action: READ, subject: SUPPLIER_UID }] },
   resolveInputSchema: () =>
     z.object({
@@ -364,6 +371,7 @@ const buildDealerSampleTool = (z, deps) => ({
       message: z.string().optional(),
       loginVerified: z.boolean().optional(),
       finalUrl: z.string().nullable().optional(),
+      pathMismatch: z.boolean().optional(),
       status: z.number().int().nullable().optional(),
       costsCount: z.number().int().optional(),
       pricedCount: z.number().int().optional(),
@@ -371,12 +379,17 @@ const buildDealerSampleTool = (z, deps) => ({
       cards: z.array(z.object({ html: z.string(), priceBlocks: z.array(z.string()) })).optional(),
       catalogHtml: z.string().nullable().optional(),
       priceBlocks: z.array(z.string()).optional(),
+      priceHints: z.object({ scripts: z.number().int(), dataAttributes: z.number().int() }).optional(),
       parseError: z.string().nullable().optional(),
       redirectError: z.string().nullable().optional(),
     }),
   createHandler: (strapi, context) => async ({ args }) => {
-    if (!canReadCost(context)) return failure("Sampling dealer markup requires read access to product purchase prices.");
-    if (context.userAbility.can(READ, SUPPLIER_UID) !== true) return failure("Sampling dealer markup requires read access to suppliers.");
+    if (!canReadUnconditionally(context, PRODUCT_UID, "purchasePrice")) {
+      return failure("Sampling dealer markup requires unconditional read access to product purchase prices.");
+    }
+    if (!canReadUnconditionally(context, SUPPLIER_UID)) {
+      return failure("Sampling dealer markup requires unconditional read access to suppliers.");
+    }
     try {
       const result = { ok: true, ...await sampleDealerListing(strapi, args, deps) };
       return { content: [{ type: "text", text: JSON.stringify(result) }], structuredContent: result };

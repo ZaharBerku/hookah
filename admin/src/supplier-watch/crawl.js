@@ -21,6 +21,13 @@ const RESTORABLE_STATES = new Set(["new", "linked", "drafted", "ignored"]);
 const FINISHED_STATUSES = new Set(["ok", "partial", "failed", "blocked", "skipped"]);
 
 const runningSuppliers = new Set();
+let dealerSampleRunning = false;
+
+const acquireDealerSampleLock = (supplier) => {
+  if (dealerSampleRunning || runningSuppliers.size || supplier.lastRunStatus === "running") return null;
+  dealerSampleRunning = true;
+  return () => { dealerSampleRunning = false; };
+};
 
 class WatchFailure extends Error {
   constructor(code, message, { url = null, status = null, details = null } = {}) {
@@ -1118,7 +1125,7 @@ const runCrawl = async (options) => {
 };
 
 const acquireSupplierLock = async (strapi, supplier, startedAt) => {
-  if (runningSuppliers.has(supplier.documentId)) return false;
+  if (dealerSampleRunning || runningSuppliers.has(supplier.documentId)) return false;
   runningSuppliers.add(supplier.documentId);
   try {
     const { count } = await strapi.db.query(SUPPLIER_UID).updateMany({
@@ -1278,6 +1285,7 @@ module.exports = {
   MIN_LISTING_SHARE,
   STALE_RUN_MS,
   WatchFailure,
+  acquireDealerSampleLock,
   crawlSupplier,
   isSupplierRunning,
   resetInterruptedRuns,

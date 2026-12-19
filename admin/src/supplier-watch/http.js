@@ -145,12 +145,12 @@ const createHttpClient = ({
         const { status, headers = {} } = response;
         jar?.store(url.hostname, headers["set-cookie"]);
         if (REDIRECT_STATUSES.has(status) && headers.location) {
-          if (hop >= options.maxRedirects) throw new HttpError("too many redirects", { url: url.href, code: "REDIRECT_LIMIT" });
+          if (hop >= options.maxRedirects) throw new HttpError("too many redirects", { url: url.href, status, code: "REDIRECT_LIMIT" });
           let nextUrl;
           try {
             nextUrl = parseTarget(headers.location, url);
           } catch (error) {
-            throw new HttpError(`redirect refused: ${error.message}`, { url: url.href, code: "REDIRECT_REFUSED" });
+            throw new HttpError(`redirect refused: ${error.message}`, { url: url.href, status, code: "REDIRECT_REFUSED" });
           }
           if (options.allowRedirect && !options.allowRedirect(nextUrl)) {
             throw new HttpError("redirect refused", { url: url.href, status, code: "REDIRECT_REFUSED" });

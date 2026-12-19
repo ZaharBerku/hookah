@@ -817,7 +817,7 @@ test("through the real sender, a mixed basket after two banners carries the late
 
   analytics.trackPromotionClick("home_hookah");
   answerSessions();
-  analytics.trackPromotionClick("home_pixel_gift");
+  analytics.trackPromotionClick("home_hookah_gift");
   answerSessions();
   await setImmediate();
 
@@ -853,12 +853,12 @@ test("through the real sender, a mixed basket after two banners carries the late
     events.map(([name, data]) => [name, data.banner_id]),
     [
       ["select_promotion", "home_hookah"],
-      ["select_promotion", "home_pixel_gift"],
-      ["add_to_cart", "home_pixel_gift"],
-      ["add_to_cart", "home_pixel_gift"],
-      ["add_to_cart", "home_pixel_gift"],
-      ["begin_checkout", "home_pixel_gift"],
-      ["purchase", "home_pixel_gift"]
+      ["select_promotion", "home_hookah_gift"],
+      ["add_to_cart", "home_hookah_gift"],
+      ["add_to_cart", "home_hookah_gift"],
+      ["add_to_cart", "home_hookah_gift"],
+      ["begin_checkout", "home_hookah_gift"],
+      ["purchase", "home_hookah_gift"]
     ]
   );
   const [, purchase] = events.at(-1);
@@ -872,8 +872,8 @@ test("through the real sender, a mixed basket after two banners carries the late
       promotion_id
     ]),
     [
-      ["101-blend", "tobacco", 2, "home_pixel_gift"],
-      ["202-coco", "coal", 1, "home_pixel_gift"]
+      ["101-blend", "tobacco", 2, "home_hookah_gift"],
+      ["202-coco", "coal", 1, "home_hookah_gift"]
     ]
   );
   assert.equal(events[5][1].checkout_entry, "mini_cart");

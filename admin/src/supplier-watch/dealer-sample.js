@@ -41,9 +41,17 @@ const ORDER_NOUN = new RegExp(
 );
 const STOCK_ORDER = /(?<![\p{L}\p{N}])(?:під\s+замовлення|под\s+заказ)(?![\p{L}\p{N}])/giu;
 const CART_TEXT_TOKEN = /^(?:cart|basket|(?:кошик|корзин)\p{L}*)$/u;
+const CART_WORD = String.raw`(?:cart|basket|(?:кошик|корзин)\p{L}*)(?![\p{L}\p{N}])`;
+const CART_CONTEXT = new RegExp(
+  String.raw`(?<![\p{L}\p{N}])(?:` +
+  String.raw`(?:your|my|our|in|ваш[аеиі]?|наш[аеиі]?|мій|моя|моє|мой|мои|[ув]|во)\s+${CART_WORD}|` +
+  String.raw`${CART_WORD}\s*(?:[:#№]|\p{Nd})` +
+  ")", "iu"
+);
 const CART_ACTION = /^(?:add\s+to\s+(?:cart|basket)|(?:додати\s+)?[ву]\s+кошик|(?:добавить\s+)?в\s+корзину)$/iu;
 const LOCAL_PRIVATE_TEXT_TAGS = new Set(["li", "td", "th", "dd", "dt", "p", "span"]);
-const VALUE_LABELS = { td: "th", dd: "dt" };
+const VALUE_LABEL_TAGS = new Set(["th", "dt"]);
+const TABLE_GROUP_TAGS = new Set(["thead", "tbody", "tfoot"]);
 const WEAK_PRIVATE_TOKENS = new Set(["customer", "user", "client", "logged"]);
 const LAYOUT_PRIVATE_TOKENS = new Set(["header", "footer", "aside", "menu", "nav", "sidebar"]);
 const PRICE_TOKENS = new Set(["price", "cost", "opt"]);
@@ -100,11 +108,21 @@ const isPriceBlock = (node) => node.attribs.itemprop === "price" ||
   classesOf(node).some((token) => PRICE_CLASS.test(token));
 const isPageWrapper = (node) => ["html", "body", "main"].includes(node.name) ||
   ALLOWED_IDS.has(node.attribs.id) || hasClass(node, "page");
+const isCatalogRoot = (node) => isPageWrapper(node) ||
+  hasClass(node, "catalog-block__right") || node.attribs.id === adapter.CATALOG_LIST_ID;
 
-const privateTextTokens = (value, inKnownCard) => {
+const allowsCartText = (node) => {
+  for (let parent = node; DomUtils.isTag(parent); parent = parent.parent) {
+    if (/^h[1-6]$/.test(parent.name) || parent.name === "a" ||
+      classesOf(parent).some((name) => /(?:^|[-_])breadcrumbs?(?:$|[-_])|^(?:prod-name|product-title)$/.test(name))) return false;
+  }
+  return true;
+};
+
+const privateTextTokens = (value, inKnownCard, allowCart) => {
   const text = value.replace(STOCK_ORDER, " ");
   return splitTokens(text).filter((token) => {
-    if (CART_TEXT_TOKEN.test(token)) return !CART_ACTION.test(text.trim());
+    if (CART_TEXT_TOKEN.test(token)) return allowCart && CART_CONTEXT.test(text) && !CART_ACTION.test(text.trim());
     return STRONG_PRIVATE_TOKENS.has(token) &&
       (!inKnownCard || !ORDER_TOKENS.has(token) || ORDER_NOUN.test(text));
   });
@@ -112,20 +130,26 @@ const privateTextTokens = (value, inKnownCard) => {
 
 const ownedPrivateText = (node, inKnownCard, keepPrivateValues, depth = MAX_SAMPLE_DEPTH) => {
   const tokens = [];
+  const sources = [];
   let hasDigits = false;
   for (const child of node.children) {
     if (child.type === "text") {
-      tokens.push(...privateTextTokens(child.data, inKnownCard));
+      const matches = privateTextTokens(child.data, inKnownCard, allowsCartText(node));
+      if (matches.length) {
+        tokens.push(...matches);
+        sources.push(child);
+      }
       hasDigits ||= /\p{Nd}/u.test(child.data);
     } else if (depth && LABEL_TAGS.has(child.name)) {
       const nested = ownedPrivateText(child, inKnownCard, keepPrivateValues, depth - 1);
       // Let nested labels with their own values be masked independently.
       if (!keepPrivateValues && LOCAL_PRIVATE_TEXT_TAGS.has(child.name) && nested.hasDigits && nested.tokens.length) continue;
       tokens.push(...nested.tokens);
+      sources.push(...nested.sources);
       hasDigits ||= nested.hasDigits;
     }
   }
-  return { tokens, hasDigits };
+  return { tokens, sources, hasDigits };
 };
 
 const linkUrl = (node, pageUrl) =>
@@ -148,10 +172,12 @@ const privateTokens = (node, url = null, inKnownCard = false) => {
   const structural = [...tokens, ...hrefTokens].filter((token) => STRONG_PRIVATE_TOKENS.has(token));
   if (structural.length) return { strong: true, tokens: structural };
 
-  const textTokens = !isPageWrapper(node) &&
+  const privateText = !isPageWrapper(node) &&
     (CONTAINER_TAGS.has(node.name) || SECTION_TAGS.has(node.name) || LOCAL_PRIVATE_TEXT_TAGS.has(node.name) || isPriceBlock(node))
-    ? ownedPrivateText(node, inKnownCard, node.name === "th" || node.name === "dt").tokens : [];
-  if (textTokens.length) return { strong: true, textOnly: true, tokens: textTokens };
+    ? ownedPrivateText(node, inKnownCard, VALUE_LABEL_TAGS.has(node.name)) : null;
+  if (privateText?.tokens.length) {
+    return { strong: true, textOnly: true, tokens: privateText.tokens, sources: privateText.sources };
+  }
 
   const cardHeader = hasClass(node, "card-header");
   if (LAYOUT_TAGS.has(node.name)) tokens.push(node.name);
@@ -189,7 +215,68 @@ const safeHref = (product, secrets) => {
   return prefix + maskDigits(path.slice(prefix.length));
 };
 
-const indexMarkup = (nodes, html, pageUrl) => {
+const privateTableValues = (rows, labels, values) => {
+  const columns = [];
+  let group;
+  let occupiedUntil = [];
+  rows.forEach((row, rowIndex) => {
+    if (group !== row.parent) {
+      group = row.parent;
+      occupiedUntil = [];
+    }
+    const cells = row.children.filter((node) => node.name === "th" || node.name === "td");
+    const headerRow = group.name === "thead" || cells.every((node) => node.name === "th");
+    const isColumnHeader = (cell) => /^(?:col|colgroup)$/i.test(cell.attribs.scope ?? "") ||
+      (headerRow && !/^(?:row|rowgroup)$/i.test(cell.attribs.scope ?? ""));
+    const rowTokens = cells.find((cell) => labels.has(cell) && !isColumnHeader(cell));
+    let column = 0;
+    for (const cell of cells) {
+      while (occupiedUntil[column] > rowIndex) column += 1;
+      const width = Math.max(1, Math.min(1000, Number.parseInt(cell.attribs.colspan, 10) || 1));
+      const height = cell.attribs.rowspan === "0" ? rows.length : Number.parseInt(cell.attribs.rowspan, 10) || 1;
+      const tokens = isColumnHeader(cell) ? labels.get(cell) : null;
+      if (cell.name === "td") {
+        const paired = labels.get(rowTokens) ??
+          columns.slice(column, column + width).find((header) => header && header.rowIndex < rowIndex)?.tokens;
+        if (paired) values.set(cell, paired);
+      }
+      for (const end = column + width; column < end; column += 1) {
+        occupiedUntil[column] = rowIndex + height;
+        if (tokens) columns[column] = { tokens, rowIndex };
+      }
+    }
+  });
+};
+
+const tableRows = (table) => table.children.flatMap((node) => TABLE_GROUP_TAGS.has(node.name) ? node.children : [node])
+  .filter((node) => node.name === "tr");
+
+const privateLabelValues = (node, inKnownCard, values) => {
+  if (node.name === "table") {
+    const labels = new Map();
+    const rows = tableRows(node);
+    for (const row of rows) {
+      for (const label of row.children.filter((cell) => cell.name === "th")) {
+        const { strong, tokens } = privateTokens(label, null, inKnownCard);
+        if (strong) labels.set(label, tokens);
+      }
+    }
+    if (labels.size) privateTableValues(rows, labels, values);
+  } else if (node.name === "dl") {
+    let tokens;
+    const entries = node.children.flatMap((child) => child.name === "div" ? child.children : [child]);
+    for (const entry of entries) {
+      if (entry.name === "dt") {
+        const label = privateTokens(entry, null, inKnownCard);
+        tokens = label.strong ? label.tokens : null;
+      } else if (entry.name === "dd" && tokens) {
+        values.set(entry, tokens);
+      }
+    }
+  }
+};
+
+const indexMarkup = (nodes, html, pageUrl, secrets) => {
   let listingLinks = [];
   try {
     listingLinks = adapter.listingProductLinks(html, pageUrl);
@@ -199,6 +286,7 @@ const indexMarkup = (nodes, html, pageUrl) => {
   const linksByOffset = new Map(listingLinks.map((link) => [link.offset, link]));
   const cardOffsets = new Set(listingLinks.map(({ cardOffset }) => cardOffset));
   const index = new Map();
+  const pairedValues = new Map();
   const indexNode = (node, depth, inKnownCard = false) => {
     if (depth < 0 || !DomUtils.isTag(node) || !HTML_TAGS.has(node.name)) return null;
     const knownCard = cardOffsets.has(node.startIndex);
@@ -212,37 +300,45 @@ const indexMarkup = (nodes, html, pageUrl) => {
       const id = openCartProductId(url);
       if (id) product = { url: new URL(openCartProductPath(id), url).href, externalId: id };
     }
-    const labelName = VALUE_LABELS[node.name];
-    const label = labelName && DomUtils.prevElementSibling(node);
-    const pairedTokens = label && label.name === labelName ? index.get(label)?.omitted : null;
-    const { strong, textOnly, tokens } = pairedTokens
-      ? { strong: true, textOnly: true, tokens: pairedTokens }
-      : privateTokens(node, url, confirmed);
-    if (strong && !(knownCard && textOnly)) {
-      if (textOnly && LOCAL_PRIVATE_TEXT_TAGS.has(node.name)) {
-        const info = { omitted: tokens };
-        index.set(node, info);
-        return info;
-      }
-      const privateSection = SECTION_TAGS.has(node.name) ||
-        CONTAINER_TAGS.has(node.name) && !isPriceBlock(node) &&
-          (!textOnly || node.children.some((child) => DomUtils.isTag(child) && !LABEL_TAGS.has(child.name)));
-      return { privateSection };
+    const pairedTokens = pairedValues.get(node);
+    const { strong, textOnly, tokens, sources } = privateTokens(node, url, confirmed);
+    const omit = (omitted) => {
+      const info = { omitted };
+      index.set(node, info);
+      return info;
+    };
+    if (pairedTokens) return omit(pairedTokens);
+    if (strong && !textOnly) {
+      if (VALUE_LABEL_TAGS.has(node.name)) return omit(tokens);
+      return { privateSection: SECTION_TAGS.has(node.name) || CONTAINER_TAGS.has(node.name) && !isPriceBlock(node) };
     }
+    privateLabelValues(node, confirmed, pairedValues);
     let links = Number(Boolean(product));
-    let scope = knownCard || Boolean(product) || isPriceBlock(node) || isPageWrapper(node) ||
-      hasClass(node, "catalog-block__right") || node.attribs.id === adapter.CATALOG_LIST_ID;
+    let catalog = knownCard || isCatalogRoot(node);
+    let scope = catalog || Boolean(product) || isPriceBlock(node);
     let privateSection = false;
     for (const child of node.children) {
       const info = indexNode(child, depth - 1, confirmed);
       if (!info) continue;
       links += info.links ?? 0;
+      catalog ||= info.catalog;
       scope ||= info.scope;
       privateSection ||= info.privateSection;
     }
+    const info = { product, links, scope, catalog, knownCard, privateSection, wrapper: !strong && tokens.length > 0 };
     if (!strong && tokens.length && !scope && node.name !== "body") return null;
-    const info = { product, links, scope, knownCard, privateSection, maskPrices: strong, wrapper: !strong && tokens.length > 0 };
     index.set(node, info);
+    if (textOnly) {
+      for (const source of sources) index.set(source, { omitted: tokens });
+      if (!catalog && links < 2 && !(links === 1 && findCards(node, index, 1, secrets).length)) {
+        if (LOCAL_PRIVATE_TEXT_TAGS.has(node.name)) return omit(tokens);
+        index.delete(node);
+        return {
+          privateSection: SECTION_TAGS.has(node.name) || CONTAINER_TAGS.has(node.name) && !isPriceBlock(node) &&
+            node.children.some((child) => DomUtils.isTag(child) && !LABEL_TAGS.has(child.name)),
+        };
+      }
+    }
     return info;
   };
   for (const node of nodes) indexNode(node, MAX_SAMPLE_DEPTH);
@@ -257,7 +353,7 @@ const markupChildren = (node, index) => {
 
 function* elements(nodes, index) {
   for (const node of nodes) {
-    if (!index.has(node)) continue;
+    if (!DomUtils.isTag(node) || !index.has(node)) continue;
     yield node;
     yield* elements(markupChildren(node, index), index);
   }
@@ -309,14 +405,16 @@ const boundedHtml = (node, secrets, limit = HTML_BYTES) => {
 
 const splitPrice = (children, index, secrets, markup) => {
   const node = children[index];
+  if (markup.get(node)?.omitted) return false;
   const amount = node.type === "text" ? node : markup.has(node) && node.children.length === 1 && node.children[0];
-  if (amount?.type !== "text" || !BARE_AMOUNT.test(scrubText(amount.data, secrets).trim())) return false;
+  if (amount?.type !== "text" || markup.get(amount)?.omitted || !BARE_AMOUNT.test(scrubText(amount.data, secrets).trim())) return false;
   for (let next = index + 1; next < children.length; next += 1) {
     const sibling = children[next];
     if (sibling.type === "comment" || sibling.type === "text" && !sibling.data.trim()) continue;
+    if (markup.get(sibling)?.omitted) return false;
     const unit = sibling.type === "text" ? sibling :
       markup.has(sibling) && !sibling.attribs.href && sibling.children.length === 1 && sibling.children[0];
-    return unit?.type === "text" && UNIT_TEXT.test(scrubText(unit.data, secrets).trim());
+    return unit?.type === "text" && !markup.get(unit)?.omitted && UNIT_TEXT.test(scrubText(unit.data, secrets).trim());
   }
   return false;
 };
@@ -330,22 +428,26 @@ const hasOtherText = (node, secrets, depth = MAX_SAMPLE_DEPTH) => node.children.
 });
 
 const priceContext = (node, secrets, context) => {
-  const priceBlock = context.priceBlock || isPriceBlock(node);
+  const ownPriceBlock = isPriceBlock(node);
+  const priceBlock = context.priceBlock || ownPriceBlock;
   const mixed = context.mixed || priceBlock && hasOtherText(node, secrets);
+  const tokens = tokensOf(node);
+  const weakPrice = context.weakPrice || ownPriceBlock && tokens.some((token) => WEAK_PRIVATE_TOKENS.has(token));
   return {
     priceBlock,
     mixed,
-    bare: isPriceBlock(node) && !tokensOf(node).includes("id"),
-    allowPrice: context.allowPrice && !context.maskPrices && (node.name !== "a" || Boolean(context.product)),
+    weakPrice,
+    bare: ownPriceBlock && !tokens.includes("id"),
+    allowPrice: context.allowPrice && (node.name !== "a" || Boolean(context.product)),
   };
 };
 
-const safePriceText = (value, secrets, { mixed, bare, allowPrice, priceBlock }, hasUnit) => {
+const safePriceText = (value, secrets, { mixed, bare, allowPrice, priceBlock, weakPrice }, hasUnit) => {
   const safe = scrubText(value, secrets);
   const amount = BARE_AMOUNT.test(safe.trim());
   const barePrice = amount && (bare || hasUnit);
   const text = barePrice ? normalizeLabel(safe) : sanitizeText(safe, priceBlock);
-  const maskBare = amount && mixed && !hasUnit;
+  const maskBare = amount && (mixed || weakPrice) && !hasUnit;
   if (!allowPrice || maskBare) {
     return { data: maskBare ? "#" : maskDigits(text), price: false };
   }
@@ -356,21 +458,21 @@ const INITIAL_PRICE_CONTEXT = { priceBlock: false, mixed: false, allowPrice: tru
 
 const sampleCard = (card, markup, secrets, limit) => {
   const sanitize = (node, title = null, context = INITIAL_PRICE_CONTEXT, hasUnit = false) => {
+    const info = markup.get(node);
+    if (info?.omitted) return { node: { type: "text", data: "[omitted]" }, price: false, blocks: [] };
     if (node.type === "text") {
       const { data, price } = node === title
         ? { data: scrubText(node.data, secrets).replace(/\s+/g, " ").slice(0, 240), price: false }
         : safePriceText(node.data, secrets, context, hasUnit);
       return { node: { ...node, data }, price, blocks: [] };
     }
-    const info = markup.get(node);
     if (!info) return null;
-    if (info.omitted) return { node: { type: "text", data: "[omitted]" }, price: false, blocks: [] };
     const attribs = structureAttributes(node, secrets);
     const href = safeHref(info.product, secrets);
     if (href) attribs.href = href;
     if (info.product) title = titleTextNode(node, markup);
     const priceContainer = isPriceBlock(node);
-    const localContext = priceContext(node, secrets, { ...context, product: info.product, maskPrices: info.maskPrices });
+    const localContext = priceContext(node, secrets, { ...context, product: info.product });
     const source = markupChildren(node, markup);
     const children = [];
     const blocks = [];
@@ -428,11 +530,12 @@ const catalogOutline = (root, markup, pageUrl, secrets) => {
 const findCards = (root, markup, maxCards, secrets) => {
   const cards = [];
   const inspect = (node, title = null, context = INITIAL_PRICE_CONTEXT, hasUnit = false) => {
+    const info = markup.get(node);
+    if (info?.omitted) return {};
     if (node.type === "text") {
       return { price: node !== title && safePriceText(node.data, secrets, context, hasUnit).price };
     }
-    const info = markup.get(node);
-    if (!info || info.omitted || cards.length >= maxCards) return {};
+    if (!info || cards.length >= maxCards) return {};
     if (info.knownCard) {
       cards.push(node);
       return { matched: true };
@@ -443,7 +546,7 @@ const findCards = (root, markup, maxCards, secrets) => {
     let price = false;
     let matched = false;
     const children = markupChildren(node, markup);
-    const localContext = priceContext(node, secrets, { ...context, product: info.product, maskPrices: info.maskPrices });
+    const localContext = priceContext(node, secrets, { ...context, product: info.product });
     for (let index = 0; index < children.length; index += 1) {
       const paired = !info.wrapper && splitPrice(children, index, secrets, markup);
       const evidence = inspect(children[index], title, localContext, hasUnit || paired);
@@ -489,7 +592,7 @@ const hintCounts = (nodes, markup) => {
 
 const sampleMarkup = (html, pageUrl, maxCards, secrets) => {
   const nodes = parseDOM(html, { withStartIndices: true });
-  const markup = indexMarkup(nodes, html, pageUrl);
+  const markup = indexMarkup(nodes, html, pageUrl, secrets);
   const roots = [...elements(nodes, markup)];
   let container;
   for (const node of roots) {

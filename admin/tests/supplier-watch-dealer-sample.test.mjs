@@ -666,7 +666,7 @@ test("keeps the dealer price immediately after a stock status in the listing fix
 test("masks cart totals and paired cart values while retaining add-to-cart controls", async () => {
   const extra = `<p>Ваш кошик: 1250 грн</p>
     <table><tr><th><span>У кошику: 3</span></th><td>2460 грн</td></tr></table>
-    <dl><dt>В корзине</dt><dd>3570 грн</dd><dt>Basket</dt><dd>4680 грн</dd></dl>
+    <dl><dt>В корзине</dt><dd>3570 грн</dd><dt>Basket:</dt><dd>4680 грн</dd></dl>
     <button class="btn add-to-cart"><span class="button-label">Додати в кошик</span></button>`;
   const { structuredContent: sample } = await setup({ listing: realisticListing({ extra }) }).call({ maxCards: 1 });
   assert.match(sample.cards[0].html, /<button class="btn add-to-cart"><span class="button-label">\[text\]<\/span><\/button>/);
@@ -674,11 +674,47 @@ test("masks cart totals and paired cart values while retaining add-to-cart contr
   assert.doesNotMatch(JSON.stringify(sample), /1250|2460|3570|4680/);
 });
 
-test("keeps known cards when the catalog wrapper contains a heading", async () => {
-  const listing = realisticListing({ heading: "<h2>Product catalog</h2>" });
-  const { structuredContent: sample } = await setup({ listing }).call();
-  assert.equal(sample.cards.length, 3);
-  assert.ok(sample.cards[0].html.includes(NORMALIZED_WHOLESALE_PRICE));
+test("keeps all cards with a cart-related category heading and private text beside the catalog", async () => {
+  const { structuredContent: baseline } = await setup({ listing: realisticListing() }).call();
+  assert.equal(baseline.cards.length, 3);
+  for (const listing of [
+    realisticListing().replace("Кальяны оптом</h1>", "Кошики для вугілля</h1>"),
+    realisticListing({ heading: "<p>Оформляйте замовлення через менеджера</p>" }),
+  ]) {
+    const { structuredContent: sample } = await setup({ listing }).call();
+    assert.deepEqual(sample.cards, baseline.cards);
+    assert.doesNotMatch(JSON.stringify(sample), /Оформляйте|менеджера/);
+  }
+});
+
+test("keeps fallback cards when their container has private text", async () => {
+  const cards = [
+    '<article><a href="/123_product/">First</a><span class="price">1500 UAH</span></article>',
+    '<article><a href="/456_product/">Second</a><span class="price">1600 UAH</span></article>',
+  ];
+  for (const count of [1, 2]) {
+    const listing = '<a href="/logout/">Sign out</a><main><div>Ваш кошик: 1250 грн' +
+      cards.slice(0, count).join("") + "</div></main>";
+    const { structuredContent: sample } = await setup({ listing }).call();
+    assert.equal(sample.cards.length, count);
+    assert.doesNotMatch(JSON.stringify(sample), /1250/);
+  }
+});
+
+test("masks every value paired with private table and definition labels", async () => {
+  const extra = `<table>
+    <thead><tr><th colspan="2">Public</th><th>Ваш кошик:</th></tr></thead>
+    <tbody><tr><td>7010 грн</td><td>7020 грн</td><td>7030 грн</td></tr>
+    <tr><td>7040 грн</td><th class="cart-total" scope="row">Subtotal</th><td>7050 грн</td></tr>
+    <tr><th>Борг</th><td>7060 грн</td><td>7070 грн</td></tr>
+    <tr><td>7080 грн</td><td>7090 грн</td><td>7100 грн</td></tr></tbody>
+    </table>
+    <dl><dt>В корзине</dt><dd>7110 грн</dd><dd>7120 грн</dd>
+    <dt>Retail</dt><dd>7130 грн</dd></dl>`;
+  const { structuredContent: sample } = await setup({ listing: realisticListing({ extra }) }).call({ maxCards: 1 });
+  const { html } = sample.cards[0];
+  for (const amount of [7010, 7020, 7080, 7090, 7130]) assert.ok(html.includes(`${amount} грн`));
+  assert.doesNotMatch(JSON.stringify(sample), /7030|7040|7050|7060|7070|7100|7110|7120/);
 });
 
 test("keeps a discount and its explicit currency while omitting private card text", async () => {
@@ -785,7 +821,7 @@ test("drops arbitrary IDs and keeps prices below weak wrappers while masking oth
 });
 
 test("recognizes hyphenated price and cost classes in fallback cards", async () => {
-  const blocks = ["price-new", "product-price", "wholesale-price", "price-customer", "product__cost--old"]
+  const blocks = ["price-new", "product-price", "wholesale-price", "product__cost--old"]
     .map((name, index) => `<span class="${name}">${1500 + index}</span>`);
   const listing = `<a href="/logout/">Sign out</a><main><article>
     <a href="/123_product/">Product</a>${blocks.join("")}
@@ -794,6 +830,20 @@ test("recognizes hyphenated price and cost classes in fallback cards", async () 
   assert.equal(sample.cards.length, 1);
   assert.deepEqual(sample.cards[0].priceBlocks, blocks);
   assert.doesNotMatch(sample.cards[0].html, /6120|7230/);
+});
+
+test("masks bare numbers in price blocks with weak private tokens", async () => {
+  const extra = '<span class="price-customer-number">48211</span>' +
+    '<span class="price-client"><b class="price">48212</b></span>' +
+    '<span class="price-customer">1 250 грн</span>' +
+    '<span class="price-user"><b>1 350</b><span>грн</span></span>';
+  const { structuredContent: sample } = await setup({ listing: realisticListing({ extra }) }).call({ maxCards: 1 });
+  const { html, priceBlocks } = sample.cards[0];
+  assert.match(html, /<span class="price-customer-number">#<\/span>/);
+  assert.match(html, /<b class="price">#<\/b>/);
+  assert.ok(priceBlocks.includes('<span class="price-customer">1 250 грн</span>'));
+  assert.ok(priceBlocks.includes('<span class="price-user"><b>1 350</b><span>грн</span></span>'));
+  assert.doesNotMatch(JSON.stringify(sample), /48211|48212/);
 });
 
 test("stops a supplier crawl queued behind a dealer sample before it can start", async () => {

@@ -34,6 +34,8 @@ import {
 import { modalNames, cookiesKeys } from "@/utils/variables";
 
 const ALREADY_ACCEPTED_TOAST_MS = 10_000;
+// The server checks stock again when it places the order.
+const FRESH_STOCK_MS = 5 * 60_000;
 
 const OrderAmount = dynamic(() => import("../organisms/OrderAmount"), {
   ssr: false,
@@ -63,12 +65,13 @@ const CheckoutPage = observer(({ ordersPaused = false }: CheckoutPageProps) => {
   const handleSubmit = async (values: CheckoutFormValues) => {
     if (isSubmitting.current) return;
     isSubmitting.current = true;
-    modal.showSpinner();
     try {
       const key = await prepareOrderAttempt({
         current: idempotencyKey.current,
         checkStock: async () => {
-          await refetchProductsInTheCart();
+          if (!cart.refreshedWithin(FRESH_STOCK_MS)) {
+            await refetchProductsInTheCart();
+          }
           if (!cart.hasUnavailableItems) return true;
           notifyUnavailable(cart.unavailableItems.map(({ name }) => name));
           return false;
@@ -173,7 +176,6 @@ const CheckoutPage = observer(({ ordersPaused = false }: CheckoutPageProps) => {
     } finally {
       isSubmitting.current = false;
       setHasPendingOrder(idempotencyKey.current !== null);
-      modal.hideSpinner();
     }
   };
 
@@ -224,6 +226,7 @@ const CheckoutPage = observer(({ ordersPaused = false }: CheckoutPageProps) => {
           handleCheckout={formik.submitForm}
           title={t("CheckOut.your-order")}
           textButton={t("Button.Order.text")}
+          pendingText={t("Button.Order.pending")}
           isSubmitting={formik.isSubmitting}
           hasPendingOrder={hasPendingOrder}
         />

@@ -5,9 +5,11 @@ import { ListViewButton } from "@/componets/molecules/ListViewSheet";
 import { SortSheetButton } from "@/componets/molecules/SortControl";
 import clsx from "clsx";
 import { useTranslations } from "next-intl";
+import { useSearchParams } from "next/navigation";
 import { FC, useState, useEffect, useRef } from "react";
 
 import type { FilterScope } from "@/utils/catalog/filterFacets";
+import { appliedFilterCount } from "@/utils/catalog/filters";
 
 import { Filter } from "../Filter";
 
@@ -31,6 +33,7 @@ const StickyFilterBar: FC<StickyFilterBarProps> = ({
   const [isSticky, setIsSticky] = useState(false);
   const [filterMissing, setFilterMissing] = useState(Boolean(knownMissing));
   const sentinelRef = useRef<HTMLDivElement>(null);
+  const appliedCount = appliedFilterCount(useSearchParams().entries());
 
   const handleOpen = () => {
     setOpen(true);
@@ -92,6 +95,11 @@ const StickyFilterBar: FC<StickyFilterBarProps> = ({
               onClick={handleOpen}
             >
               {t("title")} <Icon type="SettingIcon" className="w-4 h-4" />
+              {appliedCount > 0 && (
+                <span className="min-w-5 h-5 px-1 rounded-full bg-primary text-black text-xs font-semibold flex items-center justify-center">
+                  {appliedCount}
+                </span>
+              )}
             </button>
           )}
           <div className="flex gap-1 xxs:gap-2">

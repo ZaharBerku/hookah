@@ -8,6 +8,7 @@ import { createLoader, src } from "./support/load-tsx.mjs";
 
 const {
   FILTER_FIELDS,
+  appliedFilterCount,
   buildListFilters,
   dropRenamedParams,
   isListField,
@@ -40,6 +41,19 @@ test("dotted keys nest and comma separated values become typed lists", () => {
     ]),
     { price: { between: [100, 500] }, numberOf: { gt: true }, name: "x" }
   );
+});
+
+test("the applied filter count counts each picked option once and ignores other params", () => {
+  assert.equal(
+    appliedFilterCount(
+      new URLSearchParams(
+        "currentProduct.tobacco.weight.in=100,250&price.between=100,500&numberOf.gt=0&sort=cheap&page=2&utm_source=x"
+      )
+    ),
+    4
+  );
+  assert.equal(appliedFilterCount(new URLSearchParams("sort=cheap")), 0);
+  assert.equal(appliedFilterCount(new URLSearchParams("brand.slug.in=")), 0);
 });
 
 test("the last duplicate key wins and empty input gives no filters", () => {

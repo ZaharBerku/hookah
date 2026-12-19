@@ -105,6 +105,7 @@ beforeEach(() => {
       "10-bamboo": { quantity: 2, attributes: { compositeId: "10-bamboo" } }
     },
     refetchProductsInTheCart: async () => {},
+    refreshedWithin: () => false,
     clearCart() {
       this.cleared += 1;
       this.selectedProducts = {};
@@ -192,4 +193,23 @@ test("the checkout sends the courier address instead of a branch", async () => {
     ["Khreshchatyk", "22", null, undefined]
   );
   assert.equal(formik.initialValues.deliveryType, "warehouse");
+});
+
+test("a cart refreshed moments ago goes straight to the order without another stock read", async () => {
+  let reads = 0;
+  cart.refetchProductsInTheCart = async () => {
+    reads += 1;
+  };
+  render({});
+  const mountReads = reads;
+  cart.refreshedWithin = () => true;
+  answers.push({ status: 200, body: {} });
+  await formik.onSubmit(values);
+  assert.equal(reads, mountReads);
+  assert.equal(requests.length, 1);
+
+  cart.refreshedWithin = () => false;
+  answers.push({ status: 200, body: {} });
+  await formik.onSubmit(values);
+  assert.equal(reads, mountReads + 1);
 });

@@ -183,6 +183,20 @@ export const parseFilterParams = (
   return result;
 };
 
+const COUNTED_LIST_OPERATORS = new Set(["in", "notIn"]);
+
+export const appliedFilterCount = (entries: Iterable<[string, string]>) => {
+  let count = 0;
+  for (const [key, value] of Array.from(new Map(entries))) {
+    const path = key.split(".");
+    if (!FILTER_FIELDS.has(path[0]) || !value.trim()) continue;
+    count += COUNTED_LIST_OPERATORS.has(path[path.length - 1])
+      ? value.split(",").filter((part) => part.trim()).length
+      : 1;
+  }
+  return count;
+};
+
 export type SearchParams = Record<string, string | string[] | undefined>;
 
 export const searchParamFilters = (searchParams: SearchParams = {}) =>

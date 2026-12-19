@@ -340,8 +340,19 @@ const Filter: FC<FilterProps> = ({
 
   const handleSubmit = async (values: FormikValues) => {
     if (openLanding(values)) return;
-    if (isMobile) applyInUrl(values);
-    else await debouncedFetch(appliedValues(values));
+    if (isMobile) {
+      applyInUrl(values);
+      return;
+    }
+    const applied = appliedValues(values);
+    // A hidden sidebar only follows the URL the phone sheet wrote, so there are no clicks to batch.
+    if (isDesktopFilter && !isDesktop) {
+      debouncedFetch.clear();
+      toast.success(t("alert"));
+      await fetchFilterProduct(applied);
+      return;
+    }
+    await debouncedFetch(applied);
   };
 
   const missing = !loading && !storedFilter;

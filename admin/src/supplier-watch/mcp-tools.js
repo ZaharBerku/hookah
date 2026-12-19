@@ -420,11 +420,21 @@ const buildPriceRulesTool = (z) => ({
   },
 });
 
+const isItemCostField = (field) => field === "costPrice" || field === "costChangedAt";
+
+const hasItemCostFilter = (filter) =>
+  filter && typeof filter === "object" &&
+  Object.entries(filter).some(([field, value]) => isItemCostField(field) || hasItemCostFilter(value));
+
+const hasItemCostSort = (sort) => [sort].flat().some((entry) =>
+  typeof entry === "string" ? isItemCostField(entry.split(":")[0]) : hasItemCostFilter(entry)
+);
+
 const restrictSupplierItemMcpCosts = (strapi) => {
   const mcp = strapi.ai?.mcp;
   if (!mcp?.isEnabled()) return;
   const register = mcp.registerTool.bind(mcp);
-  const itemTools = new Set(["list_supplier-item", "get_supplier-item", "create_supplier-item", "update_supplier-item"]);
+  const itemTools = new Set(["list_supplier-item", "get_supplier-item", "create_supplier-item", "update_supplier-item", "delete_supplier-item"]);
   mcp.registerTool = (tool) => {
     if (!itemTools.has(tool.name)) return register(tool);
     return register({
@@ -433,6 +443,10 @@ const restrictSupplierItemMcpCosts = (strapi) => {
         const handle = tool.createHandler(instance, context);
         if (canReadCost(context)) return handle;
         return async (request) => {
+          const { filters, sort } = request.args ?? {};
+          if (hasItemCostFilter(filters) || hasItemCostSort(sort)) {
+            return failure("Filtering or sorting by supplier item costs requires read access to product purchase prices.");
+          }
           const result = await handle(request);
           if (!result.structuredContent) return result;
           const body = withoutCosts(result.structuredContent);

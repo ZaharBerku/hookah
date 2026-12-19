@@ -113,7 +113,7 @@ describe("kalyanchik-opt listing pages", () => {
     const { items, nextUrl } = adapter.parseListing(fixture("listing-last-page.html"), `${SITE}/kaljany/?page=47`);
     assert.equal(nextUrl, null);
     assert.equal(items.length, 11);
-    assert.ok(items.every((item) => item.inStock === false));
+    assert.ok(items.every((item) => item.inStock === false && typeof item.price === "number"));
     assert.deepEqual(items[0], {
       externalId: "8157",
       url: `${SITE}/8157_shahta_yahya_full_box_sky/`,
@@ -130,9 +130,29 @@ describe("kalyanchik-opt listing pages", () => {
     );
     assert.equal(nextUrl, null);
     assert.equal(items.length, 19);
-    assert.ok(items.every((item) => item.name.includes("Hornet")));
+    assert.ok(items.every((item) => item.name.includes("Hornet") && typeof item.price === "number"));
     assert.equal(items.filter((item) => item.externalId === null).length, 5);
     assert.deepEqual(brands, [{ name: "Hornet", url: `${SITE}/kaljany/kalny-hornet/proizvoditel:hornet/` }]);
+  });
+
+  test("guest cards drop old prices and reject split, duplicate or abnormally large prices", () => {
+    const listing = fixture("listing-first-page.html");
+    const price = (markup) => adapter.parseListing(listing.replace("РРЦ: 1500 грн   </p>", markup), `${SITE}/kaljany/`).items[0].price;
+    for (const struck of [
+      '<span class="old-price">1 800</span>',
+      '<span class="crossed">1 800</span>',
+      '<span style="text-decoration-line: line-through">1 800</span>',
+      "<s>1 800</s>",
+      "<del>1 800</del>",
+      "<strike>1 800</strike>",
+    ]) {
+      assert.equal(price(`${struck}1 500 грн</span>`), 1500, struck);
+    }
+    for (const ambiguous of ["<span>1</span> 500 грн", "1 800 грн 1 500 грн", "900 800 грн", "1 200 000 грн", "200001 грн"]) {
+      assert.equal(price(`${ambiguous}</span>`), null, ambiguous);
+    }
+    assert.equal(price("12&nbsp;500 грн</span>"), 12500);
+    assert.equal(price("200000 грн</span>"), 200000);
   });
 
   test("a page past the end raises an error instead of returning an empty list", () => {
@@ -183,7 +203,7 @@ describe("kalyanchik-opt dealer prices", () => {
 
     const result = await adapter.loadCosts({ fetchText, listingUrls: [listingUrl], env });
 
-    assert.equal(result.warning.code, "kalyanchik-dealer-listing-incomplete");
+    assert.deepEqual([...result.incompleteUrls], [listingUrl]);
     assert.deepEqual([...result.costs], [["10238", 1500], [`${SITE}/kalyan-hornet-flash/`, 1250]]);
     assert.deepEqual(calls, [
       ["GET", loginUrl, undefined, undefined],
@@ -260,6 +280,9 @@ describe("kalyanchik-opt dealer prices", () => {
       '<span class="prod-price__opt">1<!-- separator -->200 грн</span>',
       '<span class="prod-price__opt">900 1200 грн</span>',
       '<span class="prod-price__opt">1 500 грн 1 200 грн</span>',
+      '<span class="prod-price__opt">900 800 грн</span>',
+      '<span class="prod-price__opt">200001 грн</span>',
+      '<span class="prod-price__opt">1 200 000 грн</span>',
       '<span class="prod-price__opt">Уточнюйте</span>',
     ];
     for (const markup of cases) {
@@ -267,8 +290,7 @@ describe("kalyanchik-opt dealer prices", () => {
       const fetchText = async (url, options) => ({ url, text: options?.form ? "Account" : url === loginUrl ? login : listing });
       const result = await adapter.loadCosts({ fetchText, listingUrls: [listingUrl], env });
       assert.deepEqual([...result.costs], [["10238", 1500]], markup);
-      assert.equal(result.warning.code, "kalyanchik-dealer-listing-incomplete", markup);
-      assert.equal(result.warning.detail, listingUrl);
+      assert.deepEqual([...result.incompleteUrls], [listingUrl], markup);
     }
   });
 
@@ -277,8 +299,7 @@ describe("kalyanchik-opt dealer prices", () => {
     const fetchText = async (url, options) => ({ url, text: options?.form ? "Account" : url === loginUrl ? login : retailOnly });
     const result = await adapter.loadCosts({ fetchText, listingUrls: [listingUrl, `${listingUrl}?page=2`], env });
     assert.equal(result.costs.size, 0);
-    assert.equal(result.warning.code, "kalyanchik-dealer-listing-incomplete");
-    assert.equal(result.warning.detail, `${listingUrl}, ${listingUrl}?page=2`);
+    assert.deepEqual([...result.incompleteUrls], [listingUrl, `${listingUrl}?page=2`]);
     assert.ok(adapter.parseListing(guest, listingUrl).items.every((item) => !Object.hasOwn(item, "costPrice")));
   });
 

@@ -125,13 +125,17 @@ const evaluate = async ({ strapi, supplier, mode, crawl, refresh, now }) => {
   apply.multiSupplierProducts = workList.products.filter(
     (entry) => new Set(entry.links.map((link) => link.supplier?.documentId ?? null)).size > 1
   ).length;
+  const valveContext = { supplier, minMarginChangedAt: workList.context.minMarginChangedAt };
+  const changeCounts = (changes) => ({
+    changedProducts: visibleProducts(changes).size,
+    valveExemptProducts: valveExemptProducts(changes, valveContext).size,
+  });
   const checkChanges = (changes) => {
-    apply.changedProducts = visibleProducts(changes).size;
-    apply.valveExemptProducts = valveExemptProducts(changes, { supplier, minMarginChangedAt: workList.context.minMarginChangedAt }).size;
+    const { changedProducts, valveExemptProducts } = changeCounts(changes);
     return safetyBlock({
       crawl,
-      changedProducts: apply.changedProducts - apply.valveExemptProducts,
-      valveExemptProducts: apply.valveExemptProducts,
+      changedProducts: changedProducts - valveExemptProducts,
+      valveExemptProducts,
       linkedProducts: apply.linkedProducts,
       maxChangeShare: apply.maxChangeShare,
       minChangeFloor: apply.minChangeFloor,
@@ -160,6 +164,7 @@ const evaluate = async ({ strapi, supplier, mode, crawl, refresh, now }) => {
     ...plan.warnings.map((warning) => warning.productDocumentId),
     ...skipWarnings.map((warning) => warning.productDocumentId),
   ]);
+  Object.assign(apply, changeCounts(plan.changes));
   const costOnly = (change) => change.field === "purchasePrice";
   apply.changes = [...plan.changes.filter((change) => !costOnly(change)), ...plan.changes.filter(costOnly)].map((change) => describeChange(change, names));
   apply.warnings = [...plan.warnings, ...skipWarnings].map((warning) => withProductName(warning, names));

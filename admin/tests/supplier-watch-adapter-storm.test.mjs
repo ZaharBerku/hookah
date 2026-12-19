@@ -10,9 +10,10 @@ const require = createRequire(import.meta.url);
 const { getAdapter } = require("../src/supplier-watch/adapters/index.js");
 const adapter = require("../src/supplier-watch/adapters/stormhookah.js");
 const { HttpError } = require("../src/supplier-watch/http.js");
+const { runSupplier } = require("../src/supplier-watch/run.js");
 const { crawlSupplier } = require("../src/supplier-watch/crawl.js");
 const { linkProductToSupplierItem } = require("../src/supplier-watch/link.js");
-const { SUPPLIER_ITEM_UID, SUPPLIER_UID, SUPPLIER_WATCH_UID } = require("../src/supplier-watch/content-types.js");
+const { SUPPLIER_ITEM_UID, SUPPLIER_UID, SUPPLIER_WATCH_SETTINGS_UID, SUPPLIER_WATCH_UID } = require("../src/supplier-watch/content-types.js");
 
 const fixture = (name) => readFileSync(new URL(`./fixtures/supplier-watch/storm/${name}`, import.meta.url), "utf8");
 const SITE = "https://www.stormhookah.com.ua";
@@ -661,7 +662,8 @@ describe("stormhookah crawl on Strapi", { skip: SKIP_REASON }, () => {
     assert.deepEqual(sessionRequests, [`${SITE}/index.php?route=account/login`, `${LISTING_URL}?limit=1000`, `${LISTING_URL}?limit=1000&page=2`]);
     assert.deepEqual(await costTimes(), { 1296: created.startedAt, 1299: promoOver.startedAt, 1641: created.startedAt }, "only a changed cost is stamped");
 
-    const product = await createOrderFixtures(strapi).createProduct({ name: "Storm linked", price: 1200, stock: 5 });
+    const fixtures = createOrderFixtures(strapi);
+    const product = await fixtures.createProduct({ name: "Storm linked", price: 1300, stock: 5 });
     const linked = (await itemRows()).find((row) => row.externalId === "1296");
     await linkProductToSupplierItem(strapi, { product: product.documentId, supplierItem: linked.documentId });
     dealerPages.set(`${LISTING_URL}?limit=1000`, dealerPages.get(`${LISTING_URL}?limit=1000`).replace(/<div class="product-layout[^"]*" data-pid="1296">[\s\S]*?(?=<div class="product-layout[^"]*" data-pid="1299">)/, ""));
@@ -669,6 +671,36 @@ describe("stormhookah crawl on Strapi", { skip: SKIP_REASON }, () => {
     const missing = await crawl();
     assert.deepEqual(missing.warnings.map((warning) => [warning.code, warning.count]), [["dealer-cost-missing", 1]]);
     assert.deepEqual(await costs(), { 1296: 910, 1299: 420, 1641: 4830 }, "the last cost is kept");
+
+    const dealerUrl = `${LISTING_URL}?limit=1000`;
+    dealerPages.set(dealerUrl, fixture("dealer-listing-first-page.html"));
+    await strapi.documents(SUPPLIER_UID).update({
+      documentId: supplier.documentId, data: { mode: "apply", minChangeFloor: 0, maxChangeShare: 0 },
+    });
+    const monitor = (mode = null) => {
+      clock += 24 * 60 * 60 * 1000;
+      return runSupplier({
+        strapi, supplier: supplier.documentId, mode, now,
+        deps: { fetchText, sessionFetchText, env, refresh: async () => ({ ok: true }) },
+      });
+    };
+    const settled = await monitor();
+    assert.equal(settled.status, "ok");
+    dealerPages.set(dealerUrl, replaceOnce(fixture("dealer-listing-first-page.html"), "₴910</span>", "₴1200</span>"));
+    const reportedCost = await monitor("report");
+    assert.equal(reportedCost.status, "ok");
+    assert.equal((await costTimes())[1296], reportedCost.startedAt);
+    await strapi.documents(SUPPLIER_WATCH_SETTINGS_UID).create({ data: { minMarginPercent: 20 } });
+
+    const blocked = await monitor();
+    assert.equal(blocked.status, "blocked");
+    assert.equal(blocked.apply.blocked.code, "max-change-share");
+    assert.equal(blocked.apply.valveExemptProducts, 0);
+    assert.deepEqual(blocked.apply.changes.map(({ field, to }) => [field, to]), [["price", 1500], ["purchasePrice", 1200]]);
+    const storedPrices = await fixtures.products().where("document_id", product.documentId).select("price", "purchase_price");
+    assert.ok(storedPrices.length > 0);
+    assert.ok(storedPrices.every(({ price, purchase_price }) => Number(price) === 1300 && Number(purchase_price) === 910));
+
   });
 
   test("without dealer credentials the crawl warns once and makes no dealer request", async () => {

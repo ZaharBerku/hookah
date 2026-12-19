@@ -1,7 +1,7 @@
 "use strict";
 
 const { DomUtils, parseDOM } = require("htmlparser2");
-const { ParseError, attribute, hasClass, openingTags, parsePrice, stripNonContent, textOf } = require("../html");
+const { ParseError, attribute, hasClass, openingTags, stripNonContent, textOf } = require("../html");
 const { fieldValue, productImages, sectionBetween, variantOptions } = require("./kalyanchik-page");
 
 const NAME = "kalyanchik-opt";
@@ -23,8 +23,9 @@ const DEALER_LOGOUT_PATH = /^\/logout\/?$/i;
 const CARD_PRICE_CLASS = "prod-price__opt";
 const DEALER_EMAIL_FIELD = /^(email|login|username)$/i;
 const GUEST_BUY_CLASS = "modal-login";
-const STRUCK_CLASS = /(?:^|[\s_-])(?:old|strike|strikethrough|through|line-through)(?=$|[\s_-])/i;
-const PRICE_NUMBER = /[+−-]?(?:\d{1,3}(?:[ \u00a0\u2009\u202f]\d{3}(?!\d))+|\d+)(?:[.,]\d+)?/g;
+const STRUCK_CLASS = /(?:^|[\s_-])(?:old|strike|strikethrough|through|line-through|crossed)(?=$|[\s_-])/i;
+const PRICE_NUMBER = /[+−-]?(?:\d{1,2}(?:[ \u00a0\u2009\u202f]\d{3}(?!\d))+|\d+)(?:[.,]\d+)?/g;
+const MAX_PRICE = 200000;
 const MAX_DEALER_PAGES = 500;
 
 const withoutCredentials = (raw) => String(raw).replace(/\/\/[^/?#\s]*@/, "//");
@@ -125,24 +126,6 @@ const productLink = (card) =>
     .map(([tag]) => attribute(tag, "href"))
     .find((href) => href && !/^javascript:/i.test(href));
 
-const cardPriceText = (card) => {
-  const price = [...card.matchAll(/<([a-z][\w-]*)\b[^>]*>/gi)].find(([tag]) => hasClass(tag, CARD_PRICE_CLASS));
-  if (!price) return "";
-  const name = price[1].toLowerCase();
-  const rest = card.slice(price.index + price[0].length);
-  // Guest listings also end the price span with a mismatched </p>.
-  const endTags = name === "span" ? "|</p\\s*>" : "";
-  const tags = new RegExp(`</?${name}(?=[\\s/>])[^>]*>${endTags}`, "gi");
-  let depth = 1;
-  for (const tag of rest.matchAll(tags)) {
-    depth += tag[0].startsWith("</") ? -1 : 1;
-    if (depth === 0) {
-      return textOf(rest.slice(0, tag.index).replace(/<(s|del|strike)\b[^>]*>[\s\S]*?<\/\1\s*>/gi, " "));
-    }
-  }
-  return "";
-};
-
 const stockFromCard = (card, url) => {
   const button = openingTags(card, "a").find(([tag]) => hasClass(tag, "btn-buy"));
   if (!button) throw new ParseError(`product card without a buy button`, url);
@@ -163,14 +146,14 @@ const parseCard = (card, pageUrl) => {
     externalId: externalIdFromUrl(url),
     url,
     name,
-    price: parsePrice(cardPriceText(card)),
+    price: cardPrice(card),
     inStock: stockFromCard(card, url),
   };
 };
 
 const readListing = (html, pageUrl) => {
   if (typeof html !== "string" || html.trim() === "") throw new ParseError("empty listing page", pageUrl);
-  const page = stripNonContent(html);
+  const page = stripNonContent(html, "\n");
   if (!/class="catalog-block__right\b/.test(page)) throw new ParseError("not a listing page", pageUrl);
   const current = normalizeUrl(pageUrl);
   const region = sectionBetween(page, /<div\b[^>]*id="catalog-list"/, ['id="pagination"', 'class="pagination--wrap"', "</main>"]) ?? "";
@@ -246,31 +229,37 @@ const isStruck = (node) =>
   STRUCK_CLASS.test(node.attribs?.class ?? "") ||
   /text-decoration(?:-line)?\s*:[^;]*\bline-through\b/i.test(node.attribs?.style ?? "");
 
-const dealerPriceBlocks = (nodes) => nodes.flatMap((node) => {
+const priceBlocks = (nodes) => nodes.flatMap((node) => {
   if (isStruck(node)) return [];
   if (node.attribs?.class?.split(/\s+/).includes(CARD_PRICE_CLASS)) return [node];
-  return dealerPriceBlocks(node.children ?? []);
+  return priceBlocks(node.children ?? []);
 });
 
-const dealerPriceText = (node) => {
+const priceTextOf = (node) => {
   if (isStruck(node)) return "";
   if (node.type === "text") return node.data;
-  return (node.children ?? []).map(dealerPriceText).join("\n");
+  return (node.children ?? []).map(priceTextOf).join("\n");
 };
 
-const dealerPrice = (card) => {
-  const [root] = parseDOM(card);
-  if (!root || /РРЦ/i.test(DomUtils.textContent(root))) return null;
-  const blocks = dealerPriceBlocks([root]);
-  if (blocks.length !== 1) return null;
-  const priceText = dealerPriceText(blocks[0]);
+const singlePrice = (priceText) => {
   const [number, extra] = priceText.matchAll(PRICE_NUMBER);
   if (!number || extra) return null;
   const prefix = priceText.slice(0, number.index).trimEnd();
   const suffix = priceText.slice(number.index + number[0].length).trimStart();
   if (/[+−-]$/.test(prefix) || suffix.startsWith("%")) return null;
   const value = Number(number[0].replace(/\s/g, "").replace(",", "."));
-  return Number.isFinite(value) && value > 0 ? value : null;
+  return value > 0 && value <= MAX_PRICE ? value : null;
+};
+
+const cardPrice = (card, { dealer = false } = {}) => {
+  // Guest listings sometimes terminate a plain-text price span with </p>.
+  const markup = card.replace(/(<span\b[^>]*>)([^<]*)<\/p\s*>/gi, (match, tag, value) =>
+    hasClass(tag, CARD_PRICE_CLASS) ? `${tag}${value}</span>` : match
+  );
+  const [root] = parseDOM(markup);
+  if (!root || (dealer && /РРЦ/i.test(DomUtils.textContent(root)))) return null;
+  const blocks = priceBlocks([root]);
+  return blocks.length === 1 ? singlePrice(priceTextOf(blocks[0])) : null;
 };
 
 const readDealerListing = (html, pageUrl) => {
@@ -280,7 +269,7 @@ const readDealerListing = (html, pageUrl) => {
   const costs = new Map();
   let incomplete = false;
   for (const card of cards) {
-    const cost = dealerPrice(card);
+    const cost = cardPrice(card, { dealer: true });
     const href = productLink(card);
     if (cost === null || !href || openingTags(card, "a").some(([tag]) => hasClass(tag, GUEST_BUY_CLASS))) {
       incomplete = true;
@@ -340,15 +329,14 @@ const loadCosts = async ({ fetchText, listingUrls, env = process.env }) => {
   if (sessionMissing && !authenticated) return loginFailed();
   return {
     costs,
-    warning: incompleteUrls.size > 0
-      ? dealerWarning("kalyanchik-dealer-listing-incomplete", "dealer prices were unavailable on one or more Kalyanchik listing pages", [...incompleteUrls].join(", "))
-      : null,
+    warning: null,
+    incompleteUrls,
   };
 };
 
 const parseProduct = (html, pageUrl, { brands } = {}) => {
   if (typeof html !== "string" || html.trim() === "") throw new ParseError("empty product page", pageUrl);
-  const page = stripNonContent(html);
+  const page = stripNonContent(html, "\n");
   const info = sectionBetween(page, /<div class="one-card__info"/, ['class="one-card__tabs', "</main>"]);
   if (!info) throw new ParseError("not a product page", pageUrl);
 
@@ -360,9 +348,11 @@ const parseProduct = (html, pageUrl, { brands } = {}) => {
   const name = title ? textOf(title[1]).replace(TITLE_SUFFIX, "") : "";
   if (!name) throw new ParseError("product page without a name", pageUrl);
 
-  const priceText = fieldValue(info, PRICE_LABEL);
+  const label = DomUtils.findOne((node) => node.name === "span" && DomUtils.textContent(node).trim() === PRICE_LABEL, parseDOM(info));
+  const priceNode = label && DomUtils.nextElementSibling(label);
+  const priceText = priceNode?.name === "span" ? priceTextOf(priceNode) : "";
   if (!priceText || !/\d/.test(priceText)) throw new ParseError("product page without a recommended retail price", pageUrl);
-  const price = parsePrice(priceText);
+  const price = singlePrice(priceText);
 
   const available = openingTags(info, "span").map(([tag]) => tag);
   let inStock;

@@ -194,7 +194,8 @@ A price rule sets our own price on a supplier-linked product while its stock kee
   full run (its `lastChange.at` is not later). So adding a brand rule over many products does not block the
   night run, while a supplier price read later by a targeted or report run, one read in this run, one held
   back by a blocked run, or one taken from another supplier still counts. The run result has
-  `apply.valveExemptProducts`; `changedProducts` still counts every product.
+  `apply.valveExemptProducts` and `changedProducts` count visible changes in the final change list, including
+  any changes recomputed during a retry.
 - The report adds «N товарів з власним правилом ціни» (also in a quiet report) and lists the price changes
   made by rules in their own section «Змінено ціни за правилами» with the supplier price and the rule.
   `lastRunSummary` has `ruleProducts`, `rulePriceChanges` and `valveExemptProducts`, and `/status` shows the
@@ -211,7 +212,9 @@ A price rule sets our own price on a supplier-linked product while its stock kee
   existing `purchasePrice`. Our own stock is never touched.
 - Storm and Kalyanchik dealer prices are stored as supplier observations in report and apply modes.
   Standard MCP supplier-item responses include `costPrice` and `costChangedAt` only for tokens allowed to
-  read product `purchasePrice`, the same permission required for costs in `supplier_watch_run`.
+  read product `purchasePrice`, including delete responses. The same permission is required to filter
+  or sort supplier items by either cost field and to see costs in `supplier_watch_run`. Supplier-item
+  create and update permissions govern writes to those fields.
 - `minMarginPercent` in the supplier watch settings (above 0 and below 100; empty or 0 turns it off; set it
   in the admin or with MCP `write_supplier-watch-settings({ data: { minMarginPercent: 20 } })`). Margin is
   `(sold − cost) / sold`, sold being the price after the product `discount`, floored like the order report.
@@ -514,11 +517,13 @@ follow "First run" above.
 
 With both Kalyanchik dealer environment variables set, `kalyanchik-opt` opens a separate cookie session
 through `https://opt.kalyanchik.ua/login/` and reads wholesale prices from authenticated listing cards.
-The guest crawl supplies retail prices, stock and product details. A dealer card needs a single price
-after struck-through elements are excluded. Cards with a retail price label or ambiguous numbers are
-skipped. If login or any dealer price read fails, the report puts one dealer warning first and keeps the
-affected items' previous costs. The incomplete-listing warning names the affected listing URLs.
-The retail check uses the guest listing price and reads the product page when the listing has none.
+The guest crawl supplies retail prices, stock and product details. Guest and dealer cards need a single
+price after old and struck-through elements are excluded. A price cannot span multiple HTML elements.
+Dealer cards with a retail label are skipped. The parser rejects ambiguous groupings such as `900 800`
+and prices above 200,000 UAH. A dealer cost needs a retail price confirmed for the same item and can be
+at most 1.5 times each available retail price from the guest card or product page. The crawl reads
+the product page when the card has no usable retail price. Failed dealer reads keep the affected items'
+previous costs. The incomplete-listing warning names all affected listing URLs.
 If at least three dealer prices can be compared with retail and more than half are equal, the run
 reports both counts and discards all dealer prices from that crawl. With either credential missing,
 only the guest crawl runs.

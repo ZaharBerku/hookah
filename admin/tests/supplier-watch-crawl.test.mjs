@@ -738,7 +738,7 @@ describe("supplier crawl on Strapi", { skip: SKIP_REASON }, () => {
     assert.equal(await itemOf(supplier, "10243"), undefined);
   });
 
-  test("rejects retail-only dealer prices using product-page RRPs and never applies stale report costs", async () => {
+  test("rejects retail-only and anomalous dealer prices and leaves product prices at their previous values", async () => {
     const base = "https://opt.kalyanchik.ua/";
     const listingUrl = (index) => `${base}listing-${index}/`;
     const { supplier, watches } = await setup({ watches: [{ listingUrl: listingUrl(0) }, { listingUrl: listingUrl(1) }] });
@@ -752,15 +752,16 @@ describe("supplier crawl on Strapi", { skip: SKIP_REASON }, () => {
         ${externalIds.slice(index * 2, index * 2 + 2).map((id, offset) => `
           <div class="productions-slider__card">
             <a href="${productUrl(id)}"><span class="prod-name">Кальян Hornet ECO 01</span></a>
-            ${prices ? `<span class="prod-price__opt">${prices[index * 2 + offset]} грн</span>` : ""}
+            ${prices?.[index * 2 + offset] == null ? "" : `<span class="prod-price__opt">${prices[index * 2 + offset]} грн</span>`}
             <a class="btn-buy">Купить</a>
           </div>
         `).join("")}
       </div></main>`;
     const indexOf = (url) => [listingUrl(0), listingUrl(1)].indexOf(url);
+    let guestPrices = null;
     const fetchText = async (url) => {
       const index = indexOf(url);
-      if (index !== -1) return { url, text: listing(index, null) };
+      if (index !== -1) return { url, text: listing(index, guestPrices) };
       const id = externalIds.find((externalId) => productUrl(externalId) === url);
       assert.ok(id, "expected a guest product request");
       return { url, text: fixture("product-no-options.html").replaceAll("10238", id) };
@@ -787,7 +788,7 @@ describe("supplier crawl on Strapi", { skip: SKIP_REASON }, () => {
     assert.deepEqual(await costs(), [1500, 1500]);
     const product = await linkProduct(supplier, "10238");
     const productRows = () => fixtures.products().where("document_id", product.documentId);
-    await productRows().update({ purchase_price: 1000, price: 1500, number_of: 10, stock_base: 10 });
+    await productRows().update({ purchase_price: 1100, price: 1500, number_of: 10, stock_base: 10 });
     const productPrices = async () => (await productRows().select("purchase_price", "price"))
       .map(({ purchase_price, price }) => [Number(purchase_price), Number(price)]);
 
@@ -801,19 +802,43 @@ describe("supplier crawl on Strapi", { skip: SKIP_REASON }, () => {
       ]);
       assert.match(formatRunReport(rejected).join("\n"), /Попередження \(1\):\n• у Kalyanchik для 3 із 4 товарів дилерська ціна збігається з роздрібною/);
       assert.deepEqual(rejected.apply.changes, []);
-      assert.ok((await productPrices()).every(([cost, price]) => cost === 1000 && price === 1500));
+      assert.ok((await productPrices()).every(([cost, price]) => cost === 1100 && price === 1500));
+
+      guestPrices = Array(4).fill('<span class="old-price">1 800</span>1 500');
+      const withOldPrice = await monitor([1500, 1500, 1500, 1400]);
+      assert.deepEqual(withOldPrice.crawl.warnings.map(({ code, equalCount }) => [code, equalCount]), [
+        ["kalyanchik-dealer-cost-equals-retail", 3],
+      ]);
+      assert.deepEqual(readCounts(withOldPrice), [0, 0]);
+      assert.deepEqual(withOldPrice.apply.changes, []);
+      assert.ok((await productPrices()).every(([cost, price]) => cost === 1100 && price === 1500));
+
+      const ambiguous = await monitor(["900 800", 1200, 1200, 1200], { mode: "report" });
+      assert.deepEqual(readCounts(ambiguous), [1, 2]);
+      assert.equal(ambiguous.crawl.warnings[0].detail, listingUrl(0));
+      assert.equal((await costs())[0], 1500);
+
+      guestPrices = ["1500", "1500", "1500", null];
+      const anomalous = await monitor(["900 800", 2251, 2251, 2251]);
+      assert.deepEqual(readCounts(anomalous), [0, 0]);
+      assert.deepEqual(anomalous.crawl.warnings.map(({ code, detail }) => [code, detail]), [
+        ["kalyanchik-dealer-listing-incomplete", `${listingUrl(0)}, ${listingUrl(1)}`],
+      ]);
+      assert.deepEqual(await costs(), [1500, 1200, 1200, 1200]);
+      assert.deepEqual(anomalous.apply.changes, []);
+      assert.ok((await productPrices()).every(([cost, price]) => cost === 1100 && price === 1500));
 
       const failed = await monitor(null);
       assert.deepEqual(failed.crawl.warnings.map((warning) => warning.code), ["dealer-login-failed"]);
       assert.deepEqual(readCounts(failed), [0, 0]);
       assert.deepEqual(failed.apply.changes, []);
-      assert.ok((await productPrices()).every(([cost, price]) => cost === 1000 && price === 1500));
+      assert.ok((await productPrices()).every(([cost, price]) => cost === 1100 && price === 1500));
 
-      const accepted = await monitor([1500, 1200, 1250, 1300]);
+      const accepted = await monitor([1500, 1200, 1250, 2250]);
       assert.equal(accepted.status, "ok");
       assert.deepEqual(accepted.crawl.warnings, []);
       assert.deepEqual(readCounts(accepted), [2, 2]);
-      assert.deepEqual(await costs(), [1500, 1200, 1250, 1300]);
+      assert.deepEqual(await costs(), [1500, 1200, 1250, 2250]);
       assert.deepEqual(accepted.apply.changes.map(({ field, to, status }) => [field, to, status]), [
         ["price", 1880, "applied"],
         ["purchasePrice", 1500, "applied"],

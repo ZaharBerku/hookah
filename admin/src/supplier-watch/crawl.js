@@ -87,6 +87,7 @@ const toRecord = (row) => ({
   model: row.model ?? null,
   price: positivePrice(row.price),
   costPrice: positivePrice(row.costPrice),
+  costChangedAt: row.costChangedAt ?? null,
   inStock: typeof row.inStock === "boolean" ? row.inStock : null,
   options: normalizeOptions(row.options),
   state: row.state ?? "new",
@@ -568,27 +569,39 @@ const dealerCostKey = (costs, card, obs) => {
     .find((key) => positivePrice(costs.get(key)) !== null);
 };
 
-const retailDealerWarning = (costs, runs, observationsByUrl) => {
-  const matched = new Set();
-  let equalCount = 0;
+const checkKalyanchikCosts = (costs, runs, observationsByUrl, incomplete) => {
+  const retailByKey = new Map();
+  const rejected = new Set();
   for (const run of runs) {
     for (const card of run.cards) {
       const obs = observationsByUrl.get(card.url);
-      const cardPrice = differentProductId(card.externalId, obs?.externalId) ? null : positivePrice(card.price);
-      const retail = cardPrice ?? positivePrice(obs?.page?.price);
-      if (retail === null) continue;
       const key = dealerCostKey(costs, card, obs);
-      if (key === undefined || matched.has(key)) continue;
-      matched.add(key);
-      if (sameValue("price", retail, costs.get(key))) equalCount += 1;
+      if (key === undefined) continue;
+      const cost = costs.get(key);
+      const cardPrice = differentProductId(card.externalId, obs?.externalId) ? null : positivePrice(card.price);
+      const pagePrice = positivePrice(obs?.page?.price);
+      const retail = cardPrice ?? pagePrice;
+      if (retail === null || cost > 1.5 * Math.min(cardPrice ?? Infinity, pagePrice ?? Infinity)) {
+        rejected.add(key);
+        incomplete.add(withoutCredentials(run.watch.listingUrl));
+      } else if (!retailByKey.has(key)) {
+        retailByKey.set(key, retail);
+      }
     }
   }
-  if (matched.size < 3 || equalCount * 2 <= matched.size) return null;
+  for (const key of rejected) {
+    costs.delete(key);
+    retailByKey.delete(key);
+  }
+
+  const matchedCount = retailByKey.size;
+  const equalCount = [...retailByKey].filter(([key, retail]) => sameValue("price", retail, costs.get(key))).length;
+  if (matchedCount < 3 || equalCount * 2 <= matchedCount) return null;
   return {
     code: "kalyanchik-dealer-cost-equals-retail",
     equalCount,
-    matchedCount: matched.size,
-    message: `Kalyanchik dealer prices matched retail for ${equalCount} of ${matched.size} items; previous costs are kept`,
+    matchedCount,
+    message: `Kalyanchik dealer prices matched retail for ${equalCount} of ${matchedCount} items; previous costs are kept`,
   };
 };
 
@@ -600,35 +613,32 @@ const loadCosts = async (ctx, runs) => {
   if (active.length === 0) return;
   const listingUrls = active.map((run) => run.watch.listingUrl);
   try {
-    const { costs, warning } = await ctx.adapter.loadCosts({ fetchText: ctx.sessionFetchText, listingUrls, env: ctx.env });
-    if (ctx.adapter.name === "kalyanchik-opt" && costs?.size) {
-      const retailWarning = retailDealerWarning(costs, active, ctx.obsByUrl);
-      if (retailWarning) {
-        ctx.warnings.push(retailWarning);
-        return;
-      }
-    }
-    ctx.costs = costs ?? null;
+    const { costs, warning, incompleteUrls } = await ctx.adapter.loadCosts({ fetchText: ctx.sessionFetchText, listingUrls, env: ctx.env });
     if (warning) {
       ctx.warnings.push({
         code: warning.code,
         message: scrubCredentials(warning.message),
         ...(warning.detail ? { detail: scrubCredentials(warning.detail) } : {}),
       });
-    } else if (ctx.adapter.name === "kalyanchik-opt" && costs) {
-      const incomplete = new Set();
+    }
+    if (ctx.adapter.name === "kalyanchik-opt" && costs) {
+      const incomplete = new Set(incompleteUrls);
+      const retailWarning = checkKalyanchikCosts(costs, active, ctx.obsByUrl, incomplete);
       for (const obs of ctx.observations) {
         if (!(obs.page?.inStock ?? obs.card.inStock) || dealerCostKey(costs, obs.card, obs) !== undefined) continue;
         for (const run of obs.listers) if (run.status === "ok") incomplete.add(withoutCredentials(run.watch.listingUrl));
       }
+      if (retailWarning) ctx.warnings.push(retailWarning);
       if (incomplete.size > 0) {
         ctx.warnings.push({
           code: "kalyanchik-dealer-listing-incomplete",
           message: "dealer prices were unavailable on one or more Kalyanchik listing pages",
-          detail: [...incomplete].join(", "),
+          detail: scrubCredentials([...incomplete].join(", ")),
         });
       }
+      if (retailWarning) return;
     }
+    ctx.costs = costs ?? null;
   } catch (error) {
     ctx.warnings.push({ code: "dealer-costs-failed", message: Number.isInteger(error?.status) ? `HTTP ${error.status}` : "network or listing error" });
   }

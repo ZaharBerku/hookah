@@ -5,6 +5,7 @@ const { createHttpClient } = require("./http");
 const { scrubCredentials } = require("./html");
 const { SUPPLIER_ITEM_UID, SUPPLIER_UID, SUPPLIER_WATCH_SETTINGS_UID, SUPPLIER_WATCH_UID } = require("./content-types");
 const { append, collectRetail, verifyCosts } = require("./kalyanchik-costs");
+const { cents } = require("./price-rules");
 const { findBannedCategory, ineligibilityReasons, toList } = require("./rules");
 const { ownStockProducts, productsByItem } = require("./links");
 
@@ -730,9 +731,11 @@ const verifyWholesaleCosts = (ctx, evidence, { costs, incompleteUrls }) => {
   ctx.dealerCostsRead = true;
 };
 
-const observedCost = (ctx, obs) =>
-  positivePrice(obs.page?.costPrice) ?? positivePrice(obs.card.costPrice) ??
+const observedCost = (ctx, obs) => {
+  const cost = positivePrice(obs.page?.costPrice) ?? positivePrice(obs.card.costPrice) ??
     ctx.verifiedDealerCosts.get(ctx.wholesaleCards ? obs.externalId : obs) ?? null;
+  return cost === null ? null : positivePrice(cents(cost));
+};
 
 const createItem = async (ctx, run, owner, obs, cost) => {
   const fields = { ...fieldsFromPage(obs.page, obs.card.url), ...(cost === null ? {} : { costPrice: cost, costChangedAt: ctx.runAt }) };

@@ -528,6 +528,49 @@ describe("the minimum margin on Strapi", { skip: SKIP_REASON }, () => {
     await writeSettings({ minMarginPercent: null });
   });
 
+  test("a dealer cost crossing a half-cent is fresh data for the safety valve", async () => {
+    await writeSettings({ minMarginPercent: null });
+    const { supplier, ids: [id] } = await createWatchedSupplier({ a: { price: 540.01, costPrice: 432 } }, { adapter: "stormhookah", maxChangeShare: 0.3 });
+    for (let index = 0; index < 16; index += 1) {
+      const product = await fixtures.createProduct({ name: `Half-cent fixed ${index}`, price: 540.01, stock: 10 });
+      await setPriceRule(strapi, { target: "product", documentId: product.documentId, rule: { kind: "fixed", fixedPrice: 540.01 } });
+      await linkTo(product, supplier, id);
+    }
+    assert.equal((await run(supplier)).status, "ok");
+
+    await writeSettings({ minMarginPercent: 20 });
+    site.product(id, { costPrice: 432.005 });
+    const result = await run(supplier);
+
+    assert.equal(result.status, "blocked");
+    assert.deepEqual([result.apply.blocked.changedProducts, result.apply.valveExemptProducts, result.apply.written], [16, 0, 0]);
+    const item = await itemOf(supplier, id);
+    assert.deepEqual([Number(item.costPrice), Date.parse(item.costChangedAt)], [432.01, Date.parse(result.startedAt)]);
+    await writeSettings({ minMarginPercent: null });
+  });
+
+  test("a dealer cost rounding to zero does not replace the known cost when retail is missing", async () => {
+    await writeSettings({ minMarginPercent: 20 });
+    const { supplier, ids: [id] } = await createWatchedSupplier({ a: { price: null, costPrice: 450 } }, { adapter: "stormhookah" });
+    const product = await fixtures.createProduct({ name: "Sub-cent dealer cost", price: 570, stock: 10 });
+    await fixtures.products().where("document_id", product.documentId).update({ purchase_price: 450 });
+    await setPriceRule(strapi, { target: "product", documentId: product.documentId, rule: { kind: "fixed", fixedPrice: 540 } });
+    await linkTo(product, supplier, id);
+    const before = await itemOf(supplier, id);
+    site.product(id, { costPrice: 0.004 });
+
+    const result = await run(supplier);
+
+    assert.equal(result.status, "ok");
+    assert.deepEqual(changesOf(result, product), []);
+    assert.deepEqual(await costs(product), [450, 450]);
+    assert.deepEqual(await prices(product), [570, 570]);
+    assert.equal(result.crawl.watches[0].counts.costPricesRead, 0);
+    const item = await itemOf(supplier, id);
+    assert.deepEqual([item.price, Number(item.costPrice), item.costChangedAt], [null, 450, before.costChangedAt]);
+    await writeSettings({ minMarginPercent: null });
+  });
+
   test("a supplier without a cost keeps the purchase price and the floor uses it", async () => {
     await writeSettings({ minMarginPercent: 20 });
     const { supplier, ids } = await createWatchedSupplier({ a: { price: 450 } });

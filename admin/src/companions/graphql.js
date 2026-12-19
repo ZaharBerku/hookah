@@ -28,46 +28,55 @@ function kindFilters(kind) {
   return slug ? { category: { name: "accessory" }, type: { slugType: slug } } : null;
 }
 
-// Most profitable in-stock products of a kind, one per SKU, best first.
-async function bestOfKind(strapi, kind, excludedSku) {
+// Most profitable in-stock products of a kind that are published in the locale, best first.
+async function bestOfKind(strapi, kind, locale) {
   const filters = kindFilters(kind);
   if (!filters) return [];
-  const rows = await strapi.documents(PRODUCT).findMany({
-    locale: "uk",
+  const query = {
     status: "published",
     filters: { ...filters, numberOf: { $gt: 0 }, purchasePrice: { $notNull: true } },
-    fields: ["name", "odId", "price", "discount", "purchasePrice"],
-    populate: { category: { fields: ["name"] }, type: { fields: ["slugType"] } },
     sort: ["odId:asc", "documentId:asc"],
     limit: 10000,
-  });
-  const ranked = rows
+  };
+  const [rows, localized] = await Promise.all([
+    strapi.documents(PRODUCT).findMany({
+      ...query,
+      locale: "uk",
+      fields: ["name", "odId", "price", "discount", "purchasePrice"],
+      populate: { category: { fields: ["name"] }, type: { fields: ["slugType"] } },
+    }),
+    locale === "uk" ? null : strapi.documents(PRODUCT).findMany({ ...query, locale, fields: ["odId"] }),
+  ]);
+  const inLocale = localized && new Set(localized.map((row) => row.documentId));
+  return rows
     .filter((row) => productKind(row) === kind && marginShare(row) != null)
-    .sort((a, b) => marginShare(b) - marginShare(a));
-  const seen = new Set(excludedSku == null ? [] : [excludedSku]);
-  const best = [];
-  for (const row of ranked) {
-    if (seen.has(sku(row))) continue;
-    seen.add(sku(row));
-    best.push(row.documentId);
-  }
-  return best;
+    .filter((row) => !inLocale || inLocale.has(row.documentId))
+    .sort((a, b) => marginShare(b) - marginShare(a))
+    .map((row) => row.documentId);
 }
 
-// Each pick names a kind; its slot offers the best products of that kind, then the pick itself.
-async function slotsOf(strapi, picks, source) {
-  const samples = await strapi.documents(PRODUCT).findMany({
+function readKindSamples(strapi, ids, status) {
+  if (!ids.length) return [];
+  return strapi.documents(PRODUCT).findMany({
     locale: "uk",
-    status: "draft",
-    filters: { documentId: { $in: picks } },
-    limit: picks.length,
+    status,
+    filters: { documentId: { $in: ids } },
+    limit: ids.length,
     fields: ["name"],
     populate: { category: { fields: ["name"] }, type: { fields: ["slugType"] } },
   });
+}
+
+// Each pick names a kind; its slot offers the best products of that kind, then the pick itself.
+async function slotsOf(strapi, picks, source, locale) {
+  const published = await readKindSamples(strapi, picks, "published");
+  const known = new Set(published.map((row) => row.documentId));
+  const drafts = await readKindSamples(strapi, picks.filter((id) => !known.has(id)), "draft");
+  const samples = [...published, ...drafts];
   const kinds = picks.map((id) => productKind(samples.find((row) => row.documentId === id)));
   const best = new Map(
     await Promise.all(
-      [...new Set(kinds.filter(Boolean))].map(async (kind) => [kind, await bestOfKind(strapi, kind, source.odId)])
+      [...new Set(kinds.filter(Boolean))].map(async (kind) => [kind, await bestOfKind(strapi, kind, locale)])
     )
   );
   return picks.map((pick, index) => ({
@@ -109,9 +118,9 @@ async function companionProducts(strapi, { compositeId, locale, includeSoldOut =
   const found = await sourceKind(strapi, compositeId, locale);
   if (!found?.kind) return [];
   const { source, kind } = found;
-  const picks = (await companionIds(strapi, kind)).filter((id) => id !== source.documentId);
+  const picks = await companionIds(strapi, kind);
   if (!picks.length) return [];
-  const slots = await slotsOf(strapi, picks, source);
+  const slots = await slotsOf(strapi, picks, source, locale);
 
   const loaded = new Map();
   const load = async (wanted) => {
@@ -150,27 +159,28 @@ async function companionProducts(strapi, { compositeId, locale, includeSoldOut =
     return null;
   };
 
+  const row = ({ target, route }, inStock) => ({
+    name: target.name,
+    inStock,
+    imageUrl: thumbnailUrl(target.previewImage),
+    compositeId: route.compositeId,
+    category: route.category.name,
+    brandSlug: route.brand.slug,
+    typeSlug: route.type?.slugType,
+    price: Number(target.price),
+    discount: target.discount == null ? null : Number(target.discount),
+  });
+
+  await load(picks);
   const result = [];
   for (const { pick, candidates } of slots.slice(0, MAX_COMPANIONS)) {
-    const offered = await offer([...candidates, pick]);
+    const sample = pick === source.documentId ? null : loaded.get(pick);
+    const offered = await offer(sample ? [...candidates, pick] : candidates);
     // A sold-out pick takes no place among the ones shown.
-    const chosen = offered ?? (includeSoldOut ? loaded.get(pick) : null);
-    if (!chosen || (!offered && chosen.target.numberOf > 0)) continue;
-    const { target, route } = chosen;
-    const inStock = Boolean(offered);
-    if (inStock) seen.add(sku(target));
-    const image = target.previewImage;
-    result.push({
-      name: target.name,
-      inStock,
-      imageUrl: thumbnailUrl(image),
-      compositeId: route.compositeId,
-      category: route.category.name,
-      brandSlug: route.brand.slug,
-      typeSlug: route.type?.slugType,
-      price: Number(target.price),
-      discount: target.discount == null ? null : Number(target.discount),
-    });
+    if (includeSoldOut && sample && !(sample.target.numberOf > 0)) result.push(row(sample, false));
+    if (!offered) continue;
+    seen.add(sku(offered.target));
+    result.push(row(offered, true));
   }
   return result;
 }

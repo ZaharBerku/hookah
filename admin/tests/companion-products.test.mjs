@@ -461,13 +461,26 @@ describe("companion products on PostgreSQL", { skip: SKIP_REASON }, () => {
     const fat = await createProduct("Calaud Fat", "accessory", 2, { price: 135, purchasePrice: 47 });
     const third = await createProduct("Coal Third", "coal", 2, { price: 100, purchasePrice: 55 });
     const fourth = await createProduct("Coal Fourth", "coal", 2, { price: 100, purchasePrice: 60 });
-    const priced = [thin, best, second, third, fourth, gone, fat];
+    const unroutable = [];
+    for (let index = 0; index < 9; index++) {
+      unroutable.push(await createProduct("Coal Unroutable " + index, "coal", 2, { price: 100, purchasePrice: 5, brand: null }));
+    }
+    const priced = [thin, best, second, third, fourth, gone, fat, ...unroutable];
     try {
       await publishRules([["hookah-full", [thin, plain, tongs, swipe]]]);
       assert.deepEqual(await names(source), ["Coal Best", "Coal Second", "Calaud Fat", "Swipe Plain"]);
       for (const row of (await query(source, "uk")).data.companionProducts) {
         assert.equal(JSON.stringify(row).includes("purchasePrice"), false);
       }
+      const leaked = await fetch(url + "/graphql", {
+        method: "POST",
+        headers: { "content-type": "application/json", authorization: "Bearer " + token.accessKey },
+        body: JSON.stringify({
+          query: `query($id: String!) { companionProducts(compositeId: $id, locale: "uk") { purchasePrice } }`,
+          variables: { id: source.compositeId },
+        }),
+      });
+      assert.ok((await leaked.json()).errors?.length, "the purchase price is not a queryable field");
 
       await translate(source, "hookah");
       await translate(thin, "coal");
@@ -486,6 +499,34 @@ describe("companion products on PostgreSQL", { skip: SKIP_REASON }, () => {
         "an unpublished pick still names its kind"
       );
 
+      await publishRules([["coal", [best, tongs]]]);
+      assert.deepEqual(
+        await names(best),
+        ["Coal Second", "Calaud Fat"],
+        "a pick that is the page's own product still offers its kind"
+      );
+      await publishRules([["hookah-full", [gone, tongs]]]);
+      const withSoldOut = await query(source, "uk", token.accessKey, (_method, _path, body) =>
+        fetch(url + "/graphql", {
+          method: "POST",
+          headers: { "content-type": "application/json", authorization: "Bearer " + token.accessKey },
+          body: JSON.stringify({
+            ...body,
+            query: `query($id: String!, $locale: I18NLocaleCode!) {
+              companionProducts(compositeId: $id, locale: $locale, includeSoldOut: true) { name inStock }
+            }`,
+          }),
+        }).then((response) => response.json())
+      );
+      assert.deepEqual(
+        withSoldOut.data.companionProducts,
+        [
+          { name: "Coal Gone", inStock: false },
+          { name: "Coal Best", inStock: true },
+          { name: "Calaud Fat", inStock: true },
+        ],
+        "a replaced sold-out pick is still reported so that its restock refreshes the page"
+      );
       await publishRules([["coal", [plain, tongs]]]);
       assert.deepEqual(await names(best), ["Coal Second", "Calaud Fat"], "the source is never its own companion");
     } finally {

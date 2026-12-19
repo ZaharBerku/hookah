@@ -170,6 +170,7 @@ const compactSummary = (result) => ({
     status: watch.status,
     reason: watch.reason?.code ?? null,
     listed: watch.counts.listed,
+    costPricesRead: watch.counts.costPricesRead,
     new: watch.newItems.length,
     gone: watch.goneItems.length,
     errors: watch.errors.length,

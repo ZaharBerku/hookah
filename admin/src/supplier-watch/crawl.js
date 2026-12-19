@@ -124,6 +124,7 @@ const emptyCounts = () => ({
   listingPages: 0,
   productPages: 0,
   productPageErrors: 0,
+  costPricesRead: 0,
   created: 0,
   updated: 0,
   unchanged: 0,
@@ -573,16 +574,15 @@ const loadCosts = async (ctx, runs) => {
 const observedCost = (ctx, obs) => {
   const own = positivePrice(obs.page?.costPrice) ?? positivePrice(obs.card.costPrice);
   if (own !== null || !ctx.costs) return own;
-  const ids = [obs.externalId, obs.page?.externalId, obs.card.externalId].filter((id) => id !== null && id !== undefined);
-  for (const id of ids) {
-    const cost = positivePrice(ctx.costs.get(String(id)));
+  const keys = [obs.externalId, obs.page?.externalId, obs.card.externalId, obs.card.url];
+  for (const key of keys) {
+    const cost = positivePrice(ctx.costs.get(String(key)));
     if (cost !== null) return cost;
   }
   return null;
 };
 
-const createItem = async (ctx, run, owner, obs) => {
-  const cost = observedCost(ctx, obs);
+const createItem = async (ctx, run, owner, obs, cost) => {
   const fields = { ...fieldsFromPage(obs.page, obs.card.url), ...(cost === null ? {} : { costPrice: cost, costChangedAt: ctx.runAt }) };
   const reasons = reasonsFor(ctx, fields, owner, obs);
   const state = reasons.length > 0 ? "ignored" : "new";
@@ -635,7 +635,7 @@ const keepGone = async (ctx, run, item, obs) => {
   run.counts.unchanged += 1;
 };
 
-const updateItem = async (ctx, run, owner, obs) => {
+const updateItem = async (ctx, run, owner, obs, cost) => {
   const { item, card, page } = obs;
   const data = {};
   const fieldChanges = {};
@@ -647,7 +647,6 @@ const updateItem = async (ctx, run, owner, obs) => {
     data[field] = next[field];
   }
 
-  const cost = observedCost(ctx, obs);
   if (cost !== null && !sameValue("price", item.costPrice, cost)) Object.assign(data, { costPrice: cost, costChangedAt: ctx.runAt });
 
   const candidate = { ...item, ...data };
@@ -726,13 +725,15 @@ const writeObservations = async (ctx) => {
     const owner = settleOwner(ctx, obs.item, listers);
     const run = listers.find((candidate) => candidate.watch.id === owner.id) ?? listers[0];
     const { item } = obs;
+    const cost = observedCost(ctx, obs);
+    if (cost !== null) for (const lister of listers) lister.counts.costPricesRead += 1;
     try {
       if (item && !(await rereadState(ctx, item))) continue;
-      if (!item) await createItem(ctx, run, owner, obs);
+      if (!item) await createItem(ctx, run, owner, obs, cost);
       else if (item.state === "gone" && !obs.page) await keepGone(ctx, run, item, obs);
       else {
         ctx.seen.add(item.id);
-        await updateItem(ctx, run, owner, obs);
+        await updateItem(ctx, run, owner, obs, cost);
       }
     } catch (error) {
       run.counts.writeErrors += 1;
@@ -893,7 +894,7 @@ const runCrawl = async (options) => {
     for (const run of runs) if (run.status === "ok") await observeWatch(ctx, run);
     await loadCosts(ctx, runs);
     await writeObservations(ctx);
-    if (ctx.keptCosts > 0) {
+    if (ctx.keptCosts > 0 && !ctx.warnings.some((warning) => warning.code === "kalyanchik-dealer-listing-incomplete")) {
       ctx.warnings.push({ code: "dealer-cost-missing", count: ctx.keptCosts, message: `${ctx.keptCosts} linked items in stock have no dealer price this run; their last cost is kept` });
     }
     await markSeen(ctx);

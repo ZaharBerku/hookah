@@ -6,6 +6,7 @@ import { describe, test } from "node:test";
 const require = createRequire(import.meta.url);
 const { ADAPTER_NAMES, getAdapter } = require("../src/supplier-watch/adapters/index.js");
 const adapter = require("../src/supplier-watch/adapters/kalyanchik-opt.js");
+const { createHttpClient } = require("../src/supplier-watch/http.js");
 
 const fixture = (name) => readFileSync(new URL(`./fixtures/supplier-watch/${name}`, import.meta.url), "utf8");
 const SITE = "https://opt.kalyanchik.ua";
@@ -147,6 +148,102 @@ describe("kalyanchik-opt listing pages", () => {
       () => adapter.parseListing(fixture("product-colours.html"), `${SITE}/10226_kalyan_tiaga_bita_shahta/`),
       isParseError(/not a listing page/)
     );
+  });
+});
+
+describe("kalyanchik-opt dealer prices", () => {
+  const loginUrl = `${SITE}/login/`;
+  const action = `${SITE}/index.php?route=account/login`;
+  const listingUrl = `${SITE}/kaljany/kalny-hornet/`;
+  const env = { KALYANCHIK_DEALER_LOGIN: "dealer@example.com", KALYANCHIK_DEALER_PASSWORD: "test-password" };
+  const login = fixture("kalyanchik-dealer-login.html");
+  const dealer = fixture("kalyanchik-dealer-listing.html");
+  const guest = fixture("listing-brand-single-page.html");
+
+  test("opens a cookie session, submits only to the login action and follows dealer pagination", async () => {
+    const calls = [];
+    const nextUrl = `${listingUrl}?page=2`;
+    const accountUrl = `${SITE}/index.php?route=account/account`;
+    const { fetchText } = createHttpClient({
+      cookies: true,
+      delayMs: 0,
+      request: async (url, { method = "GET", body, headers }) => {
+        calls.push([method, url.href, headers.Cookie, body]);
+        if (url.href === loginUrl) return { status: 200, headers: { "set-cookie": ["session=guest; Path=/"] }, body: Buffer.from(login) };
+        if (url.href === action) return { status: 302, headers: { location: accountUrl, "set-cookie": ["session=dealer; Path=/"] } };
+        if (url.href === accountUrl) return { status: 200, body: Buffer.from("Account") };
+        if (url.href === listingUrl) {
+          const page = dealer.replace("</main>", '<a class="next-pagination" href="?page=2">Next</a></main>');
+          return { status: 200, body: Buffer.from(page) };
+        }
+        const page = dealer.replace("1 200 грн", "1 250 грн");
+        return { status: 200, body: Buffer.from(page) };
+      },
+    });
+
+    const result = await adapter.loadCosts({ fetchText, listingUrls: [listingUrl], env });
+
+    assert.equal(result.warning, null);
+    assert.deepEqual([...result.costs], [["10238", 1500], [`${SITE}/kalyan-hornet-flash/`, 1250]]);
+    assert.deepEqual(calls, [
+      ["GET", loginUrl, undefined, undefined],
+      ["POST", action, "session=guest", "token=test-token&email=dealer%40example.com&password=test-password"],
+      ["GET", accountUrl, "session=dealer", undefined],
+      ["GET", listingUrl, "session=dealer", undefined],
+      ["GET", nextUrl, "session=dealer", undefined],
+    ]);
+  });
+
+  test("returns a single warning when the credentials are rejected or the session stays a guest", async () => {
+    for (const post of [login, "Account"]) {
+      const fetchText = async (url, options) => ({
+        url,
+        text: options?.form ? post : url === loginUrl ? login : guest,
+      });
+      const result = await adapter.loadCosts({ fetchText, listingUrls: [listingUrl, `${listingUrl}?page=2`], env });
+      assert.equal(result.costs, null);
+      assert.equal(result.warning.code, "dealer-login-failed");
+      assert.doesNotMatch(JSON.stringify(result), /dealer@example\.com|test-password/);
+    }
+  });
+
+  test("a transport error cannot leak the submitted credentials in the warning", async () => {
+    const fetchText = async (url, options) => {
+      if (options?.form) throw Object.assign(new Error(JSON.stringify(options.form)), { status: 403 });
+      return { url, text: login };
+    };
+    const result = await adapter.loadCosts({ fetchText, listingUrls: [listingUrl], env });
+    assert.equal(result.warning.detail, "HTTP 403");
+    assert.doesNotMatch(JSON.stringify(result), /dealer@example\.com|test-password/);
+  });
+
+  test("keeps guest and retail-only cards out of dealer costs", async () => {
+    const retailOnly = dealer.replaceAll(/(1 [25]00 грн)/g, "РРЦ: $1");
+    const fetchText = async (url, options) => ({ url, text: options?.form ? "Account" : url === loginUrl ? login : retailOnly });
+    const result = await adapter.loadCosts({ fetchText, listingUrls: [listingUrl, `${listingUrl}?page=2`], env });
+    assert.equal(result.costs.size, 0);
+    assert.equal(result.warning.code, "kalyanchik-dealer-listing-incomplete");
+    assert.ok(adapter.parseListing(guest, listingUrl).items.every((item) => !Object.hasOwn(item, "costPrice")));
+  });
+
+  test("never posts credentials to an external action or a same-site non-login endpoint", async () => {
+    for (const target of ["https://example.com/login/", `${SITE}/contact-us/`]) {
+      const calls = [];
+      const fetchText = async (url) => {
+        calls.push(url);
+        return { url, text: login.replace('action="index.php?route=account/login"', `action="${target}"`) };
+      };
+      const result = await adapter.loadCosts({ fetchText, listingUrls: [listingUrl], env });
+      assert.equal(result.warning.code, "dealer-login-failed");
+      assert.deepEqual(calls, [loginUrl]);
+    }
+  });
+
+  test("leaves the dealer crawl disabled when either credential is missing", async () => {
+    for (const env of [{}, { KALYANCHIK_DEALER_LOGIN: "dealer@example.com" }, { KALYANCHIK_DEALER_PASSWORD: "test-password" }]) {
+      const fetchText = async () => assert.fail("unexpected dealer request");
+      assert.deepEqual(await adapter.loadCosts({ fetchText, listingUrls: [listingUrl], env }), { costs: null, warning: null });
+    }
   });
 });
 

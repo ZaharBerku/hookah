@@ -15,6 +15,14 @@ const TITLE_SUFFIX = /\s+оптом(?:\s*-\s*\S*)?$/i;
 const GENERIC_BRAND_SUFFIX = /\s(hookah|bowls)$/;
 const MIN_ALIAS_LENGTH = 4;
 const UKRAINIAN_PATH = /^\/uk(?:\/|$)/i;
+const DEALER_LOGIN_URL = new URL("login/", BASE_URL).href;
+const DEALER_LOGIN_PATH = /^\/(?:simple)?login\/?$/i;
+const DEALER_LOGIN_ROUTE = /^account\/(?:simple)?login$/i;
+const DEALER_LOGOUT_PATH = /^\/logout\/?$/i;
+const CARD_PRICE_CLASS = "prod-price__opt";
+const DEALER_EMAIL_FIELD = /^(email|login|username)$/i;
+const GUEST_BUY_CLASS = "modal-login";
+const MAX_DEALER_PAGES = 500;
 
 const withoutCredentials = (raw) => String(raw).replace(/\/\/[^/?#\s]*@/, "//");
 
@@ -114,6 +122,12 @@ const productLink = (card) =>
     .map(([tag]) => attribute(tag, "href"))
     .find((href) => href && !/^javascript:/i.test(href));
 
+const cardPriceText = (card) => {
+  const price = [...card.matchAll(/<[a-z][\w-]*\b[^>]*>/gi)].find(([tag]) => hasClass(tag, CARD_PRICE_CLASS));
+  if (!price) return "";
+  return textOf(card.slice(price.index + price[0].length).split(/<\//, 1)[0]);
+};
+
 const stockFromCard = (card, url) => {
   const button = openingTags(card, "a").find(([tag]) => hasClass(tag, "btn-buy"));
   if (!button) throw new ParseError(`product card without a buy button`, url);
@@ -130,17 +144,16 @@ const parseCard = (card, pageUrl) => {
   const nameMatch = /<span\b[^>]*class="prod-name"[^>]*>([\s\S]*?)<\/span>/.exec(card);
   const name = nameMatch ? textOf(nameMatch[1]) : "";
   if (!name) throw new ParseError("product card without a name", url);
-  const priceMatch = /class="prod-price__opt"[^>]*>([\s\S]*?)<\//.exec(card);
   return {
     externalId: externalIdFromUrl(url),
     url,
     name,
-    price: priceMatch ? parsePrice(textOf(priceMatch[1])) : null,
+    price: parsePrice(cardPriceText(card)),
     inStock: stockFromCard(card, url),
   };
 };
 
-const parseListing = (html, pageUrl) => {
+const readListing = (html, pageUrl) => {
   if (typeof html !== "string" || html.trim() === "") throw new ParseError("empty listing page", pageUrl);
   const page = stripNonContent(html);
   if (!/class="catalog-block__right\b/.test(page)) throw new ParseError("not a listing page", pageUrl);
@@ -148,13 +161,139 @@ const parseListing = (html, pageUrl) => {
   const region = sectionBetween(page, /<div\b[^>]*id="catalog-list"/, ['id="pagination"', 'class="pagination--wrap"', "</main>"]) ?? "";
   const starts = openingTags(region, "div").filter(([tag]) => hasClass(tag, "productions-slider__card"));
   if (starts.length === 0) throw new ParseError("listing page has no product cards", pageUrl);
-  const items = starts.map((start, index) =>
-    parseCard(region.slice(start.index, starts[index + 1]?.index ?? region.length), current)
-  );
+  const cards = starts.map((start, index) => region.slice(start.index, starts[index + 1]?.index ?? region.length));
   const next = openingTags(page, "a").find(([tag]) => hasClass(tag, "next-pagination"));
   const nextHref = next ? attribute(next[0], "href") : null;
   const nextUrl = nextHref ? normalizeUrl(nextHref, current) : null;
-  return { items, nextUrl: nextUrl === current ? null : nextUrl, brands: manufacturerBrands(page) };
+  return { page, current, cards, nextUrl: nextUrl === current ? null : nextUrl };
+};
+
+const parseListing = (html, pageUrl) => {
+  const { page, current, cards, nextUrl } = readListing(html, pageUrl);
+  return { items: cards.map((card) => parseCard(card, current)), nextUrl, brands: manufacturerBrands(page) };
+};
+
+const dealerUrl = (raw, base = BASE_URL) => {
+  try {
+    const url = new URL(raw, base);
+    return url.origin === `https://${HOST}` && !url.username && !url.password ? url : null;
+  } catch {
+    return null;
+  }
+};
+
+const findLoginForm = (page) => {
+  for (const [, tag, body] of page.matchAll(/(<form\b[^>]*>)([\s\S]*?)<\/form\s*>/gi)) {
+    const inputs = openingTags(body, "input")
+      .map(([input]) => ({
+        type: (attribute(input, "type") ?? "text").toLowerCase(),
+        name: attribute(input, "name"),
+        value: attribute(input, "value") ?? "",
+      }))
+      .filter((input) => input.name);
+    const password = inputs.find((input) => input.type === "password");
+    const email = inputs.find((input) => input.type === "email" || (input.type === "text" && DEALER_EMAIL_FIELD.test(input.name)));
+    if (password && email) return { tag, inputs, email: email.name, password: password.name };
+  }
+  return null;
+};
+
+const dealerWarning = (code, message, detail) => ({ code, message, ...(detail ? { detail } : {}) });
+
+const loginDealer = async (fetchText, email, password) => {
+  const login = await fetchText(DEALER_LOGIN_URL);
+  const page = stripNonContent(login.text);
+  const form = findLoginForm(page);
+  const pageUrl = dealerUrl(login.url ?? DEALER_LOGIN_URL);
+  if (!form || !pageUrl || attribute(form.tag, "method")?.toLowerCase() !== "post") return false;
+  const baseTag = openingTags(page, "base")[0]?.[0];
+  const baseHref = baseTag ? attribute(baseTag, "href") : null;
+  const base = new URL(baseHref || pageUrl, pageUrl);
+  const action = attribute(form.tag, "action")?.trim();
+  const target = action ? dealerUrl(action, base) : pageUrl;
+  if (!target) return false;
+  const loginRoute = ["/", "/index.php"].includes(target.pathname) && DEALER_LOGIN_ROUTE.test(target.searchParams.get("route") ?? "");
+  if (!loginRoute && !DEALER_LOGIN_PATH.test(target.pathname)) return false;
+  const hidden = Object.fromEntries(form.inputs.filter((input) => input.type === "hidden").map(({ name, value }) => [name, value]));
+  const response = await fetchText(target.href, { form: { ...hidden, [form.email]: email, [form.password]: password }, retries: 0 });
+  return Boolean(dealerUrl(response.url ?? target.href) && !findLoginForm(stripNonContent(response.text)));
+};
+
+const hasDealerSession = (page, current) =>
+  openingTags(page, "a").some(([tag]) => {
+    const href = attribute(tag, "href");
+    const url = href && dealerUrl(href, current);
+    return url && (DEALER_LOGOUT_PATH.test(url.pathname) || url.searchParams.get("route") === "account/logout");
+  });
+
+const readDealerListing = (html, pageUrl) => {
+  const page = stripNonContent(html);
+  if (!hasDealerSession(page, pageUrl)) return null;
+  const { cards, current, nextUrl } = readListing(page, pageUrl);
+  const costs = new Map();
+  for (const card of cards) {
+    const priceText = cardPriceText(card);
+    if (!/^\d/.test(priceText) || openingTags(card, "a").some(([tag]) => hasClass(tag, GUEST_BUY_CLASS))) continue;
+    const cost = parsePrice(priceText);
+    const href = productLink(card);
+    if (cost !== null && href) {
+      const url = normalizeUrl(href, current);
+      costs.set(externalIdFromUrl(url) ?? url, cost);
+    }
+  }
+  return { costs, nextUrl };
+};
+
+const loadCosts = async ({ fetchText, listingUrls, env = process.env }) => {
+  const email = env.KALYANCHIK_DEALER_LOGIN;
+  const password = env.KALYANCHIK_DEALER_PASSWORD;
+  if (!email || !password) return { costs: null, warning: null };
+
+  const loginFailed = (detail) => ({
+    costs: null,
+    warning: dealerWarning("dealer-login-failed", "the Kalyanchik dealer login could not be verified", detail),
+  });
+  try {
+    if (!(await loginDealer(fetchText, email, password))) return loginFailed();
+  } catch (error) {
+    return loginFailed(Number.isInteger(error?.status) ? `HTTP ${error.status}` : null);
+  }
+
+  const costs = new Map();
+  let incomplete = false;
+  let authenticated = false;
+  let sessionMissing = false;
+  for (const listingUrl of new Set(listingUrls)) {
+    const visited = new Set();
+    try {
+      let url = normalizeUrl(listingUrl);
+      while (url) {
+        if (visited.has(url) || visited.size >= MAX_DEALER_PAGES) {
+          incomplete = true;
+          break;
+        }
+        visited.add(url);
+        const response = await fetchText(url);
+        const listing = readDealerListing(response.text, response.url ?? url);
+        if (!listing) {
+          sessionMissing = true;
+          incomplete = true;
+          break;
+        }
+        authenticated = true;
+        if (listing.costs.size === 0) incomplete = true;
+        for (const [key, cost] of listing.costs) costs.set(key, cost);
+        url = listing.nextUrl;
+      }
+    } catch {
+      incomplete = true;
+    }
+  }
+  if (sessionMissing && !authenticated) return loginFailed();
+  return {
+    costs,
+    warning: incomplete ? dealerWarning("kalyanchik-dealer-listing-incomplete", "dealer prices were unavailable on one or more Kalyanchik listing pages") : null,
+  };
 };
 
 const parseProduct = (html, pageUrl, { brands } = {}) => {
@@ -208,4 +347,5 @@ module.exports = {
   detectBrand,
   parseListing,
   parseProduct,
+  loadCosts,
 };

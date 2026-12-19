@@ -12,6 +12,7 @@ const { STALE_RUN_MS, crawlSupplier, resetInterruptedRuns, withSupplierLock } = 
 const { formatRunReport } = require("../src/supplier-watch/report.js");
 const { loadSupplierWorkList } = require("../src/supplier-watch/work-list.js");
 const { planChanges } = require("../src/supplier-watch/apply.js");
+const { runSupplier } = require("../src/supplier-watch/run.js");
 const {
   SUPPLIER_ITEM_UID,
   SUPPLIER_LINK_UID,
@@ -204,6 +205,7 @@ describe("supplier crawl on Strapi", { skip: SKIP_REASON }, () => {
       listingPages: 2,
       productPages: 5,
       productPageErrors: 0,
+      costPricesRead: 0,
       created: 5,
       updated: 0,
       unchanged: 0,
@@ -675,6 +677,57 @@ describe("supplier crawl on Strapi", { skip: SKIP_REASON }, () => {
     assert.ok(!requests.includes(flashUrl), "a known card without an id is matched by its URL");
     assert.ok(!requests.includes(ecoUrl));
     assert.equal(requests.filter((url) => url !== listingUrl).length, 17, "only the unresolved cards are retried");
+
+    const loginUrl = "https://opt.kalyanchik.ua/login/";
+    const login = fixture("kalyanchik-dealer-login.html");
+    const dealer = fixture("kalyanchik-dealer-listing.html");
+    const env = { KALYANCHIK_DEALER_LOGIN: "dealer@example.com", KALYANCHIK_DEALER_PASSWORD: "test-password" };
+    const report = (sessionFetchText, credentials = env) => {
+      nextDay();
+      return runSupplier({
+        strapi,
+        supplier: supplier.documentId,
+        mode: "report",
+        watchDocumentIds: [run.watch.documentId],
+        now,
+        deps: { fetchText, sessionFetchText, env: credentials },
+      });
+    };
+    const guest = await report(async () => assert.fail("no dealer requests without credentials"), {});
+    assert.equal(guest.crawl.watches[0].counts.costPricesRead, 0);
+    assert.equal((await itemOf(supplier, "10238")).costPrice, null);
+    assert.deepEqual(guest.crawl.warnings, []);
+
+    const failed = await report(async (url) => ({ url, text: login }));
+    assert.equal(failed.status, "ok");
+    assert.equal(failed.crawl.watches[0].counts.costPricesRead, 0);
+    assert.equal((await itemOf(supplier, "10238")).costPrice, null);
+    assert.deepEqual(failed.crawl.warnings.map((warning) => warning.code), ["dealer-login-failed"]);
+    assert.match(formatRunReport(failed).join("\n"), /не вдалося увійти в дилерський кабінет/);
+
+    const signedIn = (listing) => async (url, options) => ({
+      url,
+      text: options?.form ? "Account" : url === loginUrl ? login : listing,
+    });
+    const success = await report(signedIn(dealer));
+    assert.equal(success.status, "ok");
+    assert.equal(success.crawl.watches[0].counts.costPricesRead, 2);
+    assert.deepEqual(success.crawl.warnings, []);
+    const dealerEco = await itemOf(supplier, "10238");
+    const dealerFlash = await itemOf(supplier, "10243");
+    assert.deepEqual([Number(dealerEco.costPrice), Number(dealerEco.price)], [1500, 1500]);
+    assert.deepEqual([Number(dealerFlash.costPrice), Number(dealerFlash.price)], [1200, 2100]);
+
+    const steady = await report(signedIn(dealer));
+    assert.equal(steady.crawl.watches[0].counts.costPricesRead, 2);
+    assert.equal(new Date((await itemOf(supplier, "10238")).costChangedAt).getTime(), Date.parse(success.startedAt));
+
+    await linkProduct(supplier, "10238");
+    const missing = await report(signedIn(dealer.replaceAll(/(1 [25]00 грн)/g, "РРЦ: $1")));
+    assert.equal(missing.crawl.watches[0].counts.costPricesRead, 0);
+    assert.equal(Number((await itemOf(supplier, "10238")).costPrice), 1500);
+    assert.deepEqual(missing.crawl.warnings.map((warning) => warning.code), ["kalyanchik-dealer-listing-incomplete"]);
+    assert.match(formatRunReport(missing).join("\n"), /не вдалося прочитати дилерські ціни/);
   });
 
   const unlinkProduct = (product) => strapi.db.query(SUPPLIER_LINK_UID).deleteMany({ where: { product: product.documentId } });

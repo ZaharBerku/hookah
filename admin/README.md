@@ -204,8 +204,8 @@ A price rule sets our own price on a supplier-linked product while its stock kee
 
 ### Minimum margin
 
-- Cost: the deciding supplier item's `costPrice` (Storm dealer price, promo included; Kalyanchik items have
-  none), else the product's `purchasePrice`. Every run that decides a product's price writes a known
+- Cost comes from the deciding supplier item's `costPrice` (the dealer price, including Storm promos)
+  or falls back to the product's `purchasePrice`. Every run that decides a product's price writes a known
   `costPrice` to `purchasePrice` on all rows (`field: "purchasePrice"`, `reason: "supplier-cost"`); a
   missing cost never clears it. Our own stock is never touched.
 - `minMarginPercent` in the supplier watch settings (above 0 and below 100; empty or 0 turns it off; set it
@@ -224,8 +224,9 @@ A price rule sets our own price on a supplier-linked product while its stock kee
   last full run was not `ok`, every raise counts; and turning the floor off or lowering it drops prices
   with `price-changed`/`price-rule`, which count. In those cases raise the supplier's `maxChangeShare` for
   one run.
-- Enable order: deploy with `STORM_DEALER_EMAIL` and `STORM_DEALER_PASSWORD` set, let one full Storm run
-  store the dealer costs, check a few `costPrice` and `purchasePrice` values, then set `minMarginPercent`.
+- Set `STORM_DEALER_EMAIL` and `STORM_DEALER_PASSWORD` for Storm or `KALYANCHIK_DEALER_LOGIN` (email) and
+  `KALYANCHIK_DEALER_PASSWORD` for Kalyanchik wholesale. Let one full run for the supplier store the dealer
+  costs, check a few `costPrice` and `purchasePrice` values, then set `minMarginPercent`.
 - The report lists every raise in «Піднято до мінімальної маржі», counts purchase price updates (also in a
   quiet report) and lists purchase prices that moved by more than 30%. A `fixed` price under the floor
   warns on every run until it is changed. In the MCP run result purchase price changes come after the
@@ -502,6 +503,18 @@ To add it in the admin: create a `supplier` with name `Storm Hookah`, `baseUrl`
 `supplier-watch` for it with `listingUrl` `https://www.stormhookah.com.ua/kaliany-uk` (about 15 pages; it also
 holds a few mouthpieces, mats and shafts, which arrive as supplier items too) or a brand inside it such as `https://www.stormhookah.com.ua/kaliany-uk/kaliany-storm-uk`. Then
 follow "First run" above.
+
+### Kalyanchik wholesale dealer prices
+
+With both Kalyanchik dealer environment variables set, `kalyanchik-opt` opens a separate cookie session
+through `https://opt.kalyanchik.ua/login/` and reads wholesale prices from authenticated listing cards.
+The guest crawl still supplies the retail price, stock and product details. If login or the dealer
+listings fail, the run reports one dealer warning and keeps previous costs for items whose price it
+could not read. With either credential missing, only the guest crawl runs.
+
+To verify the dealer prices after deploy, run `supplier_watch_run` with `mode: "report"` and one
+`watchDocumentIds` entry. Each watch has a `crawl.watches[].counts.costPricesRead` count of items
+whose cost was read in that run, including costs that matched their previous value.
 
 ### Kalyanchik retail adapter
 

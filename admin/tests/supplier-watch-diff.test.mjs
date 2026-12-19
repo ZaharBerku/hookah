@@ -38,6 +38,45 @@ const COLOURS = [
   { name: "Чорний", id: "8032" },
 ];
 
+describe("fixed prices with a minimum margin", () => {
+  const costChangedAt = "2026-12-12T03:00:00.000Z";
+  const fixed = ({ fixedPrice = 450, price = 440, cost = 384, discount = 0, stale = false } = {}) => {
+    const priceRule = { kind: "fixed", fixedPrice };
+    const item = supplierItem({ price: 600, costPrice: cost, costChangedAt, lastChangeAt: "2026-12-13T03:00:00.000Z" });
+    const links = [link(item)];
+    if (stale) {
+      links.push(link(supplierItem({ id: 2, documentId: "item-2" }), null, {
+        supplier: { id: 2, priority: 0 }, fresh: false, own: false, staleReason: "full-run-too-old",
+      }));
+    }
+    return diffProduct({ documentId: "product-1", rows: [row({ price, purchasePrice: cost, discount })], priceRule }, links, { minMargin: 20 });
+  };
+
+  test("raises a fixed target to the floor even with a stale better-ranked supplier", () => {
+    const { changes: [raised, ...rest], warnings } = fixed({ discount: 20, stale: true });
+    assert.deepEqual(brief(raised), change({ field: "price", from: 440, to: 600, reason: "min-margin" }));
+    assert.deepEqual(
+      [raised.targetPrice, raised.supplierPrice, raised.priceRule.fixedPrice, raised.cost, raised.minMarginPercent, raised.marginPercent, raised.sourceChangedAt],
+      [450, 600, 450, 384, 20, 20, costChangedAt]
+    );
+    assert.deepEqual(rest, []);
+    assert.deepEqual(warnings, []);
+    assert.deepEqual(fixed({ price: 480 }), { changes: [], warnings: [] });
+  });
+
+  test("uses the fixed target at or above the floor or when no cost is known", () => {
+    for (const options of [{ fixedPrice: 480 }, { fixedPrice: 500 }, { fixedPrice: 450, cost: null }]) {
+      const { changes, warnings } = fixed(options);
+      assert.deepEqual(changes.map(brief), [change({ field: "price", from: 440, to: options.fixedPrice, reason: "price-rule" })]);
+      assert.deepEqual(warnings, []);
+    }
+  });
+
+  test("keeps the current price when no valid price can meet the floor", () => {
+    assert.deepEqual(fixed({ discount: 100 }), { changes: [], warnings: [] });
+  });
+});
+
 describe("diffProduct with one link", () => {
   const cases = [
     { title: "nothing differs", item: supplierItem(), rows: [row()], expected: [] },

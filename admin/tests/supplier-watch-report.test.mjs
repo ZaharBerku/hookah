@@ -334,17 +334,17 @@ describe("supplier watch report", () => {
     assert.deepEqual(formatRunReport(result({ crawl: { ...result().crawl, warnings: [] } })), formatRunReport(result()));
   });
 
-  test("dealer warnings appear first even when fixed-price warnings fill the section", () => {
+  test("dealer warnings appear first even when product warnings fill the section", () => {
     const warnings = Array.from({ length: 15 }, (_, index) => ({
-      code: "min-margin-fixed", productName: `Fixed ${index}`, fixedPrice: 900, floorPrice: 1000,
+      code: "price-missing", productName: `Product ${index}`,
     }));
     const text = formatRunReport(result({
       crawl: { ...result().crawl, warnings: [{ code: "kalyanchik-retail-price-rejected", count: 5, names: ["Hornet A", "Hornet B", "Hornet C"] }] },
       apply: { ...result().apply, warnings },
     })).join("\n");
-    assert.match(text, /Попередження \(16\):\n• у Kalyanchik дилерська ціна збігається з РРЦ для 5 товарів \(Hornet A, Hornet B, Hornet C\)[^\n]+\n• Fixed 0:/);
+    assert.match(text, /Попередження \(16\):\n• у Kalyanchik дилерська ціна збігається з РРЦ для 5 товарів \(Hornet A, Hornet B, Hornet C\)[^\n]+\n• Product 0:/);
     assert.match(text, /… і ще 1/);
-    assert.doesNotMatch(text, /Fixed 14:/);
+    assert.doesNotMatch(text, /Product 14:/);
   });
 
   test("own stock products are only counted, in one line", () => {

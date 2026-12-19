@@ -169,8 +169,8 @@ A price rule sets our own price on a supplier-linked product while its stock kee
   the one the watch would set without a rule (best-ranked in-stock supplier, held while a better-ranked link
   is stale, `price-missing` when it has none). A rule that leaves no positive price, or one too large for
   the price column, keeps the price and warns `price-rule-invalid`.
-- `fixed`: `fixedPrice` in UAH; the supplier price is ignored, so the watch keeps the product at that
-  price (a price edited by hand is set back on the next run) and never warns about a missing supplier price.
+- `fixed`: `fixedPrice` in UAH sets the target independently of the supplier price. The next run applies
+  that target or the minimum margin floor if the target is too low.
 - The winning rule of a product: our own stock (freezes price and stock, see above) beats the product's
   rule, which beats its brand's rule, which beats its type's rule. Brand and type come from the product's
   best row (Ukrainian and published first). A product without any rule gets the supplier price as before.
@@ -187,8 +187,8 @@ A price rule sets our own price on a supplier-linked product while its stock kee
   product is re-read and retried once with the new rule. A brand or type rule does not lock the products
   under it, so an edit committed between that check and the run's commit can be written by the old rule
   once; the next run corrects it.
-- Safety valve: a price change made by a rule without new supplier data does not count. That is every
-  `fixed` price change (it never depends on supplier data), and a `markup` change when all of these hold:
+- Safety valve: every `fixed` price change is exempt, including a minimum margin raise. A `markup`
+  change is exempt when all of these hold:
   the supplier's last full run (`lastFullRunAt`) ended `ok`; the rule's `valuesChangedAt` is after it; the
   supplier price comes from an item of the supplier being run; and that item has not changed since that
   full run (its `lastChange.at` is not later). So adding a brand rule over many products does not block the
@@ -200,8 +200,8 @@ A price rule sets our own price on a supplier-linked product while its stock kee
   made by rules in their own section «Змінено ціни за правилами» with the supplier price and the rule.
   `lastRunSummary` has `ruleProducts`, `rulePriceChanges` and `valveExemptProducts`, and `/status` shows the
   count. Each such change in the run result has `reason: "price-rule"`, `supplierPrice` and `priceRule`.
-- To move an own stock product with a hand-set price to a rule: set a `fixed` rule with that price first,
-  then unmark own stock; the next run keeps the price and syncs the stock again.
+- To move an own stock product with a hand-set price to a rule, set a `fixed` rule with that price first,
+  then unmark own stock. The next run applies the rule with the margin floor and syncs the stock again.
 
 ### Minimum margin
 
@@ -218,26 +218,25 @@ A price rule sets our own price on a supplier-linked product while its stock kee
 - `minMarginPercent` in the supplier watch settings (above 0 and below 100; empty or 0 turns it off; set it
   in the admin or with MCP `write_supplier-watch-settings({ data: { minMarginPercent: 20 } })`). Margin is
   `(sold − cost) / sold`, sold being the price after the product `discount`, floored like the order report.
-  When the supplier or `markup` price is below the margin, the watch sets the lowest price that meets it,
+  When the supplier, `markup` or `fixed` price is below the margin, the watch sets the lowest price that meets it,
   rounded up to 10 UAH (5 UAH when the sold price it needs is under 100): `reason: "min-margin"` with
-  `targetPrice`, `cost`, `minMarginPercent` and `marginPercent`. Nothing is stored, so the price falls back
-  when the cost falls or the supplier price rises. A `fixed` price is never raised; it warns
-  `min-margin-fixed` with the floor price.
+  `targetPrice`, `cost`, `minMarginPercent` and `marginPercent`. The watch updates the product price and
+  keeps the saved rule. It uses the regular target again once the target meets the margin.
 - The same margin calculation applies when the cost equals or exceeds the supplier's retail price.
-- Safety valve: purchase price writes never count. A floor raise does not count when
+- Safety valve: purchase price writes and floor raises for fixed rules are exempt. Other floor raises are exempt when
   `minMarginChangedAt` (stamped on every change of the setting) or its rule's `valuesChangedAt` is after the
   supplier's last `ok` full run and the item, its price and its cost (`costChangedAt`), has not changed
-  since, like a rule change. Limits: a raise decided by another supplier's item always counts; when the
-  last full run was not `ok`, every raise counts; and turning the floor off or lowering it drops prices
-  with `price-changed`/`price-rule`, which count. In those cases raise the supplier's `maxChangeShare` for
-  one run.
+  since, like a rule change. For supplier prices and markup rules, a raise counts when another supplier's
+  item decides it or the last full run was unsuccessful. Price drops after turning the floor off or
+  lowering it also count when they use `price-changed` or `price-rule` for a supplier price or markup rule.
+  In those cases raise the supplier's `maxChangeShare` for one run.
 - Set `STORM_DEALER_EMAIL` and `STORM_DEALER_PASSWORD` for Storm or `KALYANCHIK_DEALER_LOGIN` (email) and
   `KALYANCHIK_DEALER_PASSWORD` for Kalyanchik wholesale. Let one full run for the supplier store the dealer
   costs, check a few `costPrice` and `purchasePrice` values, then set `minMarginPercent`.
 - The report lists every raise in «Піднято до мінімальної маржі», counts purchase price updates (also in a
-  quiet report) and lists purchase prices that moved by more than 30%. A `fixed` price under the floor
-  warns on every run until it is changed. In the MCP run result purchase price changes come after the
-  other changes, and costs and margins are left out for a token that may not read purchase prices.
+  quiet report) and lists purchase prices that moved by more than 30%. In the MCP run result purchase price
+  changes come after the other changes, and costs and margins are left out for a token that may not read
+  purchase prices.
   `lastRunSummary` has `minMarginPriceChanges` and `purchasePriceChanges`. MCP `supplier_watch_price_rules`
   with `product` shows the floor to a token that may read purchase prices.
 

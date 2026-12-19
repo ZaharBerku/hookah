@@ -261,8 +261,6 @@ const WARNING_TEXT = {
   "product-missing": () => "товару вже немає в каталозі",
   "restock-held": (warning) =>
     `товар знято з продажу командою 🚫 у замовленні, наявність не повертається до ${heldUntilText(warning.until)}`,
-  "min-margin-fixed": (warning) =>
-    `фіксована ціна ${amount(warning.fixedPrice)} грн дає маржу ${percent(warning.marginPercent)}% при закупці ${amount(warning.cost)} грн, менше за мінімум ${percent(warning.minMarginPercent)}%; фіксовану ціну не змінюю${warning.floorPrice ? `, мінімальна ціна ${amount(warning.floorPrice)} грн` : ""}`,
   "stock-rows-differ": () => "версії товару (мови, чернетка й опублікований) мають різну наявність, наявність не змінено",
 };
 

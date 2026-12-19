@@ -601,7 +601,7 @@ describe("supplier watch MCP tools", { skip: SKIP_REASON }, () => {
     const floored = await callTool("supplier_watch_price_rules", { product: both.documentId });
     assert.equal(floored.isError, undefined, JSON.stringify(floored));
     assert.deepEqual(floored.structuredContent.product.minMargin, { minMarginPercent: 20, cost: 378, discount: 0, price: 100, floorPrice: 480 });
-    assert.match(floored.content[0].text, /keeps its price at or above 480 UAH \(cost 378 UAH\): a supplier or markup price below that is raised to it, a fixed price is only warned about\. Its price now: 100 UAH\./);
+    assert.match(floored.content[0].text, /keeps its price at or above 480 UAH \(cost 378 UAH\): a supplier, markup or fixed price below that is raised to it\. Its price now: 100 UAH\./);
     await strapi.documents(SUPPLIER_WATCH_SETTINGS_UID).update({ documentId: (await strapi.db.query(SUPPLIER_WATCH_SETTINGS_UID).findOne({ select: ["documentId"] })).documentId, data: { minMarginPercent: null } });
 
     const cleared = await callTool("supplier_watch_price_rule", { documentId: both.documentId, rule: null });

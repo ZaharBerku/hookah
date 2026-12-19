@@ -187,7 +187,7 @@ A price rule sets our own price on a supplier-linked product while its stock kee
   product is re-read and retried once with the new rule. A brand or type rule does not lock the products
   under it, so an edit committed between that check and the run's commit can be written by the old rule
   once; the next run corrects it.
-- Safety valve: every `fixed` price change is exempt, including a minimum margin raise. A `markup`
+- Safety valve: applying the `fixed` target directly is exempt. A `markup`
   change is exempt when all of these hold:
   the supplier's last full run (`lastFullRunAt`) ended `ok`; the rule's `valuesChangedAt` is after it; the
   supplier price comes from an item of the supplier being run; and that item has not changed since that
@@ -208,8 +208,9 @@ A price rule sets our own price on a supplier-linked product while its stock kee
 - The deciding supplier's cost becomes `purchasePrice` on all product rows
   (`field: "purchasePrice"`, `reason: "supplier-cost"`). For Storm and Kalyanchik wholesale the run can
   use only dealer prices confirmed during that crawl, including unchanged dealer prices. If the crawl
-  cannot confirm the cost, or another supplier's dealer price would decide, the floor uses the product's
-  existing `purchasePrice`. Our own stock is never touched.
+  cannot confirm the cost, or a higher-ranked stale supplier holds back the cost update, the floor uses
+  the product's existing `purchasePrice`. A fixed rule can use the deciding in-stock supplier's cost even
+  when that supplier shows no retail price. Our own stock is never touched.
 - Storm and Kalyanchik dealer prices are stored as supplier observations in report and apply modes.
   Standard MCP supplier-item responses include `costPrice` and `costChangedAt` only for tokens allowed to
   read product `purchasePrice`, including delete responses. The same permission is required to filter
@@ -221,13 +222,15 @@ A price rule sets our own price on a supplier-linked product while its stock kee
   When the supplier, `markup` or `fixed` price is below the margin, the watch sets the lowest price that meets it,
   rounded up to 10 UAH (5 UAH when the sold price it needs is under 100): `reason: "min-margin"` with
   `targetPrice`, `cost`, `minMarginPercent` and `marginPercent`. The watch updates the product price and
-  keeps the saved rule. It uses the regular target again once the target meets the margin.
+  keeps the saved rule. A target that already meets the percentage can be used as is, even below the
+  rounded adjustment price. If no supported price can meet the margin, the watch keeps the current
+  price and reports `min-margin-unreachable`.
 - The same margin calculation applies when the cost equals or exceeds the supplier's retail price.
-- Safety valve: purchase price writes and floor raises for fixed rules are exempt. Other floor raises are exempt when
+- Safety valve: purchase price writes are exempt. Every floor raise, including one for a fixed rule, is exempt when
   `minMarginChangedAt` (stamped on every change of the setting) or its rule's `valuesChangedAt` is after the
-  supplier's last `ok` full run and the item, its price and its cost (`costChangedAt`), has not changed
-  since, like a rule change. For supplier prices and markup rules, a raise counts when another supplier's
-  item decides it or the last full run was unsuccessful. Price drops after turning the floor off or
+  supplier's last `ok` full run and the source belongs to that supplier and has settled since that run.
+  A fixed target depends on the cost timestamp (`costChangedAt`). Other targets use the later of the
+  supplier price and cost timestamps. Price drops after turning the floor off or
   lowering it also count when they use `price-changed` or `price-rule` for a supplier price or markup rule.
   In those cases raise the supplier's `maxChangeShare` for one run.
 - Set `STORM_DEALER_EMAIL` and `STORM_DEALER_PASSWORD` for Storm or `KALYANCHIK_DEALER_LOGIN` (email) and

@@ -211,7 +211,9 @@ describe("supplier watch MCP tools", { skip: SKIP_REASON }, () => {
     assert.equal((await mcp("tools/list", {}, null)).status, 401);
 
     await initialize(fullToken);
-    const names = (await mcp("tools/list", {}, fullToken)).body.result.tools.map((tool) => tool.name);
+    const tools = (await mcp("tools/list", {}, fullToken)).body.result.tools;
+    const names = tools.map((tool) => tool.name);
+    assert.match(tools.find((tool) => tool.name === "supplier_watch_price_rules").description, /supplier, markup and fixed prices/);
     assert.ok(names.includes("supplier_watch_run"));
     assert.ok(names.includes("supplier_watch_link"));
     assert.ok(names.includes("supplier_watch_unlink"));
@@ -601,7 +603,12 @@ describe("supplier watch MCP tools", { skip: SKIP_REASON }, () => {
     const floored = await callTool("supplier_watch_price_rules", { product: both.documentId });
     assert.equal(floored.isError, undefined, JSON.stringify(floored));
     assert.deepEqual(floored.structuredContent.product.minMargin, { minMarginPercent: 20, cost: 378, discount: 0, price: 100, floorPrice: 480 });
-    assert.match(floored.content[0].text, /keeps its price at or above 480 UAH \(cost 378 UAH\): a supplier, markup or fixed price below that is raised to it\. Its price now: 100 UAH\./);
+    assert.match(floored.content[0].text, /at least a 20% margin \(cost 378 UAH\)\. It raises supplier, markup and fixed prices that miss the margin to 480 UAH\. Its price now: 100 UAH\./);
+    await callTool("supplier_watch_price_rule", { documentId: both.documentId, rule: { kind: "fixed", fixedPrice: 565 } });
+    await fixtures.products().where("document_id", both.documentId).update({ price: 565, purchase_price: 450 });
+    const aboveMargin = await callTool("supplier_watch_price_rules", { product: both.documentId });
+    assert.deepEqual(aboveMargin.structuredContent.product.minMargin, { minMarginPercent: 20, cost: 450, discount: 0, price: 565, floorPrice: 570 });
+    assert.match(aboveMargin.content[0].text, /at least a 20% margin \(cost 450 UAH\)\. It raises supplier, markup and fixed prices that miss the margin to 570 UAH\. Its price now: 565 UAH\./);
     await strapi.documents(SUPPLIER_WATCH_SETTINGS_UID).update({ documentId: (await strapi.db.query(SUPPLIER_WATCH_SETTINGS_UID).findOne({ select: ["documentId"] })).documentId, data: { minMarginPercent: null } });
 
     const cleared = await callTool("supplier_watch_price_rule", { documentId: both.documentId, rule: null });

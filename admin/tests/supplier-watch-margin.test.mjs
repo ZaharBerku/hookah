@@ -121,6 +121,12 @@ describe("diffProduct with a minimum margin", () => {
     assert.deepEqual(changes.map(brief), [["price", 480, 530, "min-margin"]]);
   });
 
+  test("an unreachable floor warns and leaves the supplier price unapplied", () => {
+    const { changes, warnings } = diff({ rows: [row({ price: 480, discount: "100" })] });
+    assert.deepEqual(changes, []);
+    assert.deepEqual(warnings.map(({ code }) => code), ["min-margin-unreachable"]);
+  });
+
   test("without a supplier cost the product's purchase price is the cost, and it is kept", () => {
     const { changes } = diff({ links: [link({ costPrice: null })], rows: [row({ purchasePrice: "400.00" })] });
     assert.deepEqual(changes.map(brief), [["price", 450, 500, "min-margin"]]);
@@ -218,10 +224,15 @@ describe("the safety valve with a minimum margin", () => {
     assert.deepEqual(exempt([cost, change(), { ...cost, productDocumentId: "p1" }], "2026-12-11T00:00:00.000Z"), ["p1"]);
   });
 
-  test("a fixed price floor is exempt even when the cost changes, but stock still counts", () => {
-    const fixed = change({ priceRule: { kind: "fixed" }, sourceChangedAt: "2026-12-12T03:00:00.000Z" });
-    assert.deepEqual(exempt([fixed], null), ["p1"]);
-    assert.deepEqual(exempt([fixed, { productDocumentId: "p1", field: "numberOf" }], null), []);
+  test("a fixed-rule floor raise uses the same safety valve as other floor raises", () => {
+    const changedAt = "2026-12-11T03:00:00.000Z";
+    const fixed = change({ priceRule: { kind: "fixed" } });
+    const newCost = { ...fixed, sourceChangedAt: "2026-12-12T03:00:00.000Z" };
+    assert.deepEqual(exempt([newCost], changedAt), [], "new supplier cost counts even after a setting change");
+    assert.deepEqual(exempt([fixed], null), [], "settled cost alone does not exempt a raise");
+    assert.deepEqual(exempt([fixed], changedAt), ["p1"]);
+    assert.deepEqual(exempt([{ ...fixed, priceRule: { kind: "fixed", valuesChangedAt: changedAt } }], null), ["p1"]);
+    assert.deepEqual(exempt([{ ...newCost, reason: "price-rule" }], null), ["p1"], "plain fixed rule changes stay exempt");
   });
 });
 
@@ -293,6 +304,12 @@ describe("the run report with a minimum margin", () => {
   test("kept dealer costs are reported", () => {
     const text = formatRunReport(result({}, { crawl: { status: "ok", missesCounted: true, watches: [], warnings: [{ code: "dealer-cost-missing", count: 3 }] } })).join("\n");
     assert.match(text, /• 3 прив'язаних товарів у наявності цього разу без дилерської ціни/);
+  });
+
+  test("an unreachable floor has a Ukrainian warning in Telegram", () => {
+    const { changes, warnings } = diff({ rows: [row({ discount: "100" })], priceRule: markup({ kind: "fixed", fixedPrice: 450, markupPercent: null }) });
+    const text = formatRunReport(result({ changes, warnings })).join("\n");
+    assert.match(text, /^• Hornet: не вдалося підняти ціну до мінімальної маржі$/m);
   });
 
   test("the MCP run result loses costs for a token that may not read purchase prices", () => {
@@ -448,7 +465,7 @@ describe("the minimum margin on Strapi", { skip: SKIP_REASON }, () => {
     site.product(ids[0], { costPrice: 420 });
     const newCost = await run(supplier);
     assert.equal(newCost.status, "blocked", "a cost read in the same run as a new setting is new supplier data");
-    assert.equal(newCost.apply.valveExemptProducts, 1);
+    assert.equal(newCost.apply.valveExemptProducts, 0);
     assert.deepEqual(await prices(plain), [450, 450]);
     const item = await itemOf(supplier, ids[0]);
     assert.deepEqual([Number(item.costPrice), new Date(item.costChangedAt).getTime()], [420, Date.parse(newCost.startedAt)]);

@@ -102,6 +102,7 @@ const WARNING_MESSAGES = {
   "restock-held": "the product was taken off sale by an order comment, so its stock is not restored until the hold ends",
   "price-missing": "the best-ranked supplier that has the product in stock shows no price, so the price is left unchanged",
   "price-rule-invalid": "the price rule of the product gives no valid price (zero or below, or too large) for the supplier price, so the price is left unchanged",
+  "min-margin-unreachable": "no supported price meets the minimum margin, so the price is left unchanged",
 };
 
 const ruleSnapshot = (rule) => ({
@@ -141,9 +142,8 @@ const priceSource = (ranked) => {
  * Price and stock changes of one product from all its links. Each link carries `fresh` (its data may be
  * used now) and `own` (it belongs to the supplier being run). Stock: 10 when any fresh link is in stock;
  * 0 only when every link is fresh and out. Price: see `priceSource`, held back while a better-ranked link
- * is stale, then passed through the product's `priceRule`; a fixed rule sets the target independently. With
- * `minMargin`, a price below that margin over the cost (the winner's confirmed dealer cost or known non-dealer cost, else our purchasePrice) is
- * raised to the floor, including a fixed target. The winner's cost becomes our purchasePrice.
+ * is stale, then passed through the product's `priceRule`; a fixed rule sets the target independently.
+ * The minimum margin uses the purchase price that will remain on the product after the run.
  */
 const diffProduct = ({ documentId, rows, priceRule = null }, links, { now = new Date(), minMargin = null, confirmedCosts = null } = {}) => {
   const product = summarizeRows(rows);
@@ -170,20 +170,32 @@ const diffProduct = ({ documentId, rows, priceRule = null }, links, { now = new 
   const differing = (to) => product.prices.find((price) => price === null || !samePrice(price, to));
   const staleAbove = (entry) => ranked.slice(0, ranked.indexOf(entry)).filter((other) => other.verdict.state === "stale");
   const rule = priceRule ? ruleSnapshot(priceRule) : null;
-  const { price: winnerCost = null, changedAt: costChangedAt = null } = costOf(winner, confirmedCosts);
-  const cost = winnerCost ?? product.purchasePrice;
+  const fixed = rule?.kind === "fixed";
+  const priceEntry = winner ?? (fixed ? missing : null);
+  const costEntry = priceEntry && staleAbove(priceEntry).length === 0 ? priceEntry : null;
+  const { price: observedCost = null, changedAt: costChangedAt = null } = costOf(costEntry, confirmedCosts);
+  const purchasePriceFrom = observedCost === null ? undefined : product.purchasePrices.find((price) => price === null || !samePrice(price, observedCost));
+  const cost = purchasePriceFrom === undefined ? product.purchasePrice : observedCost;
   const marginFields = (price) => ({ cost, minMarginPercent: minMargin, marginPercent: roundedMargin(marginAt(price, product.discount, cost)) });
-  if (rule?.kind === "fixed") {
+  const priceWithMargin = (entry, target) => {
+    if (target === null || minMargin === null || cost === null || meetsMargin(target, product.discount, cost, minMargin)) {
+      return { to: target, raised: false };
+    }
+    const to = floorPrice({ cost, discount: product.discount, minMargin });
+    if (to === null) warn(entry, "min-margin-unreachable", { option: null });
+    return { to, raised: true };
+  };
+  if (fixed) {
+    const source = priceEntry ?? main;
     const target = rulePrice(rule, null);
-    const raise = target !== null && minMargin !== null && cost !== null && !meetsMargin(target, product.discount, cost, minMargin);
-    const to = raise ? floorPrice({ cost, discount: product.discount, minMargin }) : target;
+    const { to, raised } = priceWithMargin(source, target);
     const current = to === null ? undefined : differing(to);
     if (current !== undefined) {
       const supplierPrice = winner ? positivePrice(winner.link.item.price) : null;
-      const pricing = raise
+      const pricing = raised
         ? { reason: "min-margin", sourceChangedAt: costChangedAt, targetPrice: target, ...marginFields(to) }
         : { reason: "price-rule" };
-      changes.push({ ...base(winner ?? main), option: null, field: "price", from: current, to, supplierPrice, priceRule: rule, ...pricing, sources: winner ? [sourceOf(winner)] : [] });
+      changes.push({ ...base(source), option: null, field: "price", from: current, to, supplierPrice, priceRule: rule, ...pricing, sources: priceEntry ? [sourceOf(priceEntry)] : [] });
     }
   } else {
     if (missing) warn(missing, "price-missing", { option: null, supplierName: missing.link.supplier?.name ?? null });
@@ -191,9 +203,7 @@ const diffProduct = ({ documentId, rows, priceRule = null }, links, { now = new 
       const supplierPrice = positivePrice(winner.link.item.price);
       const target = rule ? rulePrice(rule, supplierPrice) : supplierPrice;
       if (target === null) warn(winner, "price-rule-invalid", { option: null, supplierPrice, priceRule: rule });
-      const raise = target !== null && minMargin !== null && cost !== null && !meetsMargin(target, product.discount, cost, minMargin);
-      const floor = raise ? floorPrice({ cost, discount: product.discount, minMargin }) : null;
-      const to = floor ?? target;
+      const { to, raised } = priceWithMargin(winner, target);
       const current = to === null ? undefined : differing(to);
       if (current !== undefined) {
         priceHeldBy = staleAbove(winner);
@@ -201,17 +211,14 @@ const diffProduct = ({ documentId, rows, priceRule = null }, links, { now = new 
           const sourceChangedAt = winner.link.item.lastChangeAt ?? null;
           const ruled = rule ? { reason: "price-rule", supplierPrice, priceRule: rule, sourceChangedAt } : { reason: "price-changed" };
           const floorSourceChangedAt = latestDate([sourceChangedAt, costChangedAt]);
-          const floored = floor === null ? {} : { reason: "min-margin", supplierPrice, priceRule: rule, sourceChangedAt: floorSourceChangedAt, targetPrice: target, ...marginFields(floor) };
+          const floored = raised ? { reason: "min-margin", supplierPrice, priceRule: rule, sourceChangedAt: floorSourceChangedAt, targetPrice: target, ...marginFields(to) } : {};
           changes.push({ ...base(winner), option: null, field: "price", from: current, to, ...ruled, ...floored, sources: [sourceOf(winner)] });
         }
       }
     }
   }
-  if (winnerCost !== null && staleAbove(winner).length === 0) {
-    const from = product.purchasePrices.find((price) => price === null || !samePrice(price, winnerCost));
-    if (from !== undefined) {
-      changes.push({ ...base(winner), option: null, field: "purchasePrice", from, to: winnerCost, reason: "supplier-cost", sources: [sourceOf(winner)] });
-    }
+  if (purchasePriceFrom !== undefined) {
+    changes.push({ ...base(costEntry), option: null, field: "purchasePrice", from: purchasePriceFrom, to: observedCost, reason: "supplier-cost", sources: [sourceOf(costEntry)] });
   }
 
   const hasStock = product.highestStock !== 0 || product.lowestStock !== 0;

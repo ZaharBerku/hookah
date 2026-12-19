@@ -356,7 +356,7 @@ const isCostOnly = (change) => change.field === "purchasePrice";
 /** Products with a change the storefront shows; a purchase price alone is private and does not count. */
 const visibleProducts = (changes) => new Set(changes.filter((change) => !isCostOnly(change)).map((change) => change.productDocumentId));
 
-// Fixed-rule price changes are exempt. Other rule and margin changes need settled supplier data.
+// Direct fixed-rule changes are exempt. Other rule and margin changes need settled supplier data.
 const valveExemptProducts = (changes, { supplier, minMarginChangedAt = null }) => {
   const since = supplier?.lastFullRunStatus === "ok" ? toTime(supplier.lastFullRunAt) : null;
   const newerThanRun = (value) => {
@@ -371,8 +371,7 @@ const valveExemptProducts = (changes, { supplier, minMarginChangedAt = null }) =
   const exempt = (change) => {
     if (change.field !== "price") return false;
     if (change.reason === "min-margin") {
-      return change.priceRule?.kind === "fixed" ||
-        (settled(change) && (newerThanRun(minMarginChangedAt) || newerThanRun(change.priceRule?.valuesChangedAt)));
+      return settled(change) && (newerThanRun(minMarginChangedAt) || newerThanRun(change.priceRule?.valuesChangedAt));
     }
     if (change.reason !== "price-rule" || !change.priceRule) return false;
     if (change.priceRule.kind === "fixed") return true;

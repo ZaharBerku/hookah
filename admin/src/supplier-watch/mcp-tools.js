@@ -294,7 +294,7 @@ const buildPriceRuleTool = (z) => ({
   name: PRICE_RULE_TOOL,
   title: "Set or clear a price rule",
   description:
-    "Sets our own price for a product, a brand or a type while the supplier watch keeps syncing stock from the supplier, or clears it (rule null). kind \"markup\": supplier price × (1 + markupPercent/100) + markupAmount (either or both, percent above -100 and at most 1000, amount in UAH may be negative), then rounded: \"whole\" (default, to whole hryvnias), \"up5\" or \"up10\" (up to the next multiple), \"none\" (kopecks). kind \"fixed\": fixedPrice in UAH, the watch uses it as the target and applies the minimum margin floor when needed. The winning rule of a product: own stock (supplier_watch_own_stock, freezes price and stock) beats the product's rule, which beats its brand's, which beats its type's; with none the watch sets the supplier price as before. One rule per target; setting it again replaces its values. Nothing is written now: the next run of a linked supplier applies it, and a rule changed since that supplier's last full run does not count toward its safety valve (a fixed price never does). note is kept when left out and cleared with null. Read rules with supplier_watch_price_rules. Needs the update permission on supplier items, and on the product in every locale (product rule) or on products (brand or type rule).",
+    "Sets our own price for a product, a brand or a type while the supplier watch keeps syncing stock from the supplier, or clears it (rule null). kind \"markup\": supplier price × (1 + markupPercent/100) + markupAmount (either or both, percent above -100 and at most 1000, amount in UAH may be negative), then rounded: \"whole\" (default, to whole hryvnias), \"up5\" or \"up10\" (up to the next multiple), \"none\" (kopecks). kind \"fixed\": fixedPrice in UAH, the watch uses it as the target and applies the minimum margin floor when needed. The winning rule of a product: own stock (supplier_watch_own_stock, freezes price and stock) beats the product's rule, which beats its brand's, which beats its type's; with none the watch sets the supplier price as before. One rule per target; setting it again replaces its values. Nothing is written now: the next run of a linked supplier applies it, and a direct fixed price change is exempt from the safety valve. A minimum margin adjustment follows the same valve rules for every target. note is kept when left out and cleared with null. Read rules with supplier_watch_price_rules. Needs the update permission on supplier items, and on the product in every locale (product rule) or on products (brand or type rule).",
   auth: { policies: [{ action: UPDATE, subject: PRODUCT_UID }] },
   resolveInputSchema: () =>
     z.object({
@@ -426,14 +426,17 @@ const minMarginStatus = async (strapi, documentId) => {
 const minMarginText = (floor) => {
   if (floor.cost === null) return `The minimum margin floor (${floor.minMarginPercent}%) is on, but the product has no purchase price yet, so it does not apply.`;
   const discount = floor.discount ? `, our discount ${floor.discount}%` : "";
-  return `The minimum margin floor (${floor.minMarginPercent}%) keeps its price at or above ${floor.floorPrice ?? "?"} UAH (cost ${floor.cost} UAH${discount}): a supplier, markup or fixed price below that is raised to it. Its price now: ${floor.price ?? "?"} UAH.`;
+  const adjustment = floor.floorPrice === null
+    ? "No supported price meets the margin."
+    : `It raises supplier, markup and fixed prices that miss the margin to ${floor.floorPrice} UAH.`;
+  return `The watch targets at least a ${floor.minMarginPercent}% margin (cost ${floor.cost} UAH${discount}). ${adjustment} Its price now: ${floor.price ?? "?"} UAH.`;
 };
 
 const buildPriceRulesTool = (z) => ({
   name: PRICE_RULES_TOOL,
   title: "List price rules",
   description:
-    "Lists the price rules the supplier watch applies (see supplier_watch_price_rule), by target and name, at most 200 (\"truncated\" counts the rest): all of them, those of one target kind, or those of the given documentIds. With product, also returns that product's own rule, the brand or type rule it inherits and the rule that wins (own stock, which beats every rule, is read with list_supplier-own-stock), and, to a token that may read purchase prices, the minimum margin floor (minMarginPercent in the supplier watch settings): the lowest price the watch lets a supplier or markup price fall to over the product's purchase price. Changes nothing.",
+    "Lists the price rules the supplier watch applies (see supplier_watch_price_rule), by target and name, at most 200 (\"truncated\" counts the rest): all of them, those of one target kind, or those of the given documentIds. With product, also returns that product's own rule, the brand or type rule it inherits and the rule that wins (own stock, which beats every rule, is read with list_supplier-own-stock). Tokens that may read purchase prices see the minimum margin (minMarginPercent in the supplier watch settings) and the rounded price the watch uses when supplier, markup and fixed prices miss it. Changes nothing.",
   auth: { policies: [{ action: READ, subject: SUPPLIER_PRICE_RULE_UID }] },
   resolveInputSchema: () =>
     z.object({

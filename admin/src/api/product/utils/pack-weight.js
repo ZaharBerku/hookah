@@ -20,37 +20,80 @@ const tablesOf = (strapi) => {
   };
 };
 
-/** Copies each product row's tobacco pack weight (grams) into packWeight, which the catalog filters on. */
-const syncPackWeights = async (strapi, { trx, documentId } = {}) => {
-  const t = tablesOf(strapi);
-  const knex = strapi.db.connection;
-  const sizes = knex(`${t.zone} as z`)
-    .join(`${t.link} as l`, `l.${t.linkComponent}`, "z.cmp_id")
-    .join(`${t.weights} as w`, "w.id", `l.${t.linkWeight}`)
-    .where("z.field", DYNAMIC_ZONE)
-    .where("z.component_type", TOBACCO_COMPONENT)
-    .groupBy("z.entity_id")
-    .select({ entityId: "z.entity_id" })
-    .min({ size: "w.size" });
-  const query = knex
-    .with("sizes", sizes)
-    .from(`${t.products} as p`)
-    .leftJoin("sizes as s", "s.entityId", "p.id")
-    .whereRaw(`p.?? is distinct from s.size`, [t.packWeight])
-    .modify((builder) => {
-      if (documentId) builder.where(`p.${t.documentId}`, documentId);
-    })
-    .select({ id: "p.id", size: "s.size" });
-  if (trx) query.transacting(trx);
-  const changes = await query;
-  for (const { id, size } of changes) {
-    const update = knex(t.products)
-      .where("id", id)
-      .update({ [t.packWeight]: size === null ? null : Number(size) });
-    if (trx) update.transacting(trx);
-    await update;
+/**
+ * One statement, so a concurrent save cannot interleave between reading and writing.
+ * The first tobacco component wins, as on the product card.
+ */
+const updatePackWeights = async (knex, t, { trx, documentId, productIds } = {}) => {
+  const filters = [];
+  const bindings = [
+    t.zone,
+    t.link,
+    t.linkComponent,
+    t.weights,
+    t.linkWeight,
+    DYNAMIC_ZONE,
+    TOBACCO_COMPONENT,
+    t.products,
+    t.packWeight,
+    t.products,
+    t.packWeight,
+  ];
+  if (documentId) {
+    filters.push("and p.?? = ?");
+    bindings.push(t.documentId, documentId);
   }
-  return changes.length;
+  if (productIds) {
+    if (productIds.length === 0) return 0;
+    filters.push(`and p.id in (${productIds.map(() => "?").join(", ")})`);
+    bindings.push(...productIds);
+  }
+  const query = knex.raw(
+    `with sizes as (
+       select distinct on (z.entity_id) z.entity_id, w.size
+       from ?? as z
+       left join ?? as l on l.?? = z.cmp_id
+       left join ?? as w on w.id = l.??
+       where z.field = ? and z.component_type = ?
+       order by z.entity_id, z."order", z.id
+     )
+     update ?? as p set ?? = s.size
+     from ?? as q left join sizes as s on s.entity_id = q.id
+     where q.id = p.id and p.?? is distinct from s.size ${filters.join(" ")}`,
+    bindings
+  );
+  if (trx) query.transacting(trx);
+  const result = await query;
+  return result.rowCount ?? 0;
 };
 
-module.exports = { syncPackWeights };
+/** Copies each product row's tobacco pack weight (grams) into packWeight, which the catalog filters on. */
+const syncPackWeights = (strapi, options) => updatePackWeights(strapi.db.connection, tablesOf(strapi), options);
+
+/** Puts the stored packWeight on Document Service results, which were read before the sync. */
+const patchPackWeights = async (strapi, { trx, documentId }, entries) => {
+  const list = entries.filter((entry) => entry && typeof entry === "object" && "id" in entry);
+  if (list.length === 0) return;
+  const t = tablesOf(strapi);
+  const query = strapi.db
+    .connection(t.products)
+    .where(t.documentId, documentId)
+    .select("id", { packWeight: t.packWeight });
+  if (trx) query.transacting(trx);
+  const stored = new Map((await query).map((row) => [row.id, row.packWeight]));
+  for (const entry of list) {
+    if (stored.has(entry.id)) entry.packWeight = stored.get(entry.id);
+  }
+};
+
+const WEIGHT_ACTIONS = new Set(["update", "publish", "unpublish", "discardDraft", "delete"]);
+
+/** A changed weight entry changes the pack weight of every product that uses it. */
+const weightDocumentMiddleware = (strapi) => async (context, next) => {
+  if (context.uid !== WEIGHT_UID || !WEIGHT_ACTIONS.has(context.action)) return next();
+  const result = await next();
+  await syncPackWeights(strapi);
+  return result;
+};
+
+module.exports = { syncPackWeights, updatePackWeights, patchPackWeights, weightDocumentMiddleware };

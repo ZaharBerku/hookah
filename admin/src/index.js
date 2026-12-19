@@ -40,7 +40,7 @@ const { reconcileProductRatings } = require("./reviews/rating");
 const { bootSupplierLinks } = require("./supplier-watch/migrate-links");
 const { resolveChangeLikes } = require("./api/product/utils/likes");
 const { fillMissingStockBase } = require("./api/product/utils/stock");
-const { syncPackWeights } = require("./api/product/utils/pack-weight");
+const { syncPackWeights, weightDocumentMiddleware } = require("./api/product/utils/pack-weight");
 const { keepUnpublishedOrders } = require("./api/order/utils/unpublished-orders");
 const { registerMediaRefresh } = require("./storefront/media-refresh");
 const { registerDeferredAvif } = require("./media/webp-conversion");
@@ -105,6 +105,7 @@ module.exports = {
     registerMediaUploadMcpTool(strapi);
     registerSupplierWatchMcpTools(strapi);
     strapi.documents.use(productDocumentMiddleware(strapi));
+    strapi.documents.use(weightDocumentMiddleware(strapi));
     strapi.documents.use(typeDocumentMiddleware(strapi));
     strapi.documents.use(subtypeSlugMiddleware(strapi));
     strapi.documents.use(bongHeightMiddleware(strapi));

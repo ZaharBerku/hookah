@@ -9,6 +9,7 @@ import { createLoader, src } from "./support/load-tsx.mjs";
 const {
   FILTER_FIELDS,
   buildListFilters,
+  dropRenamedParams,
   isListField,
   isOptionChecked,
   toggleOption,
@@ -194,6 +195,16 @@ test("the old tobacco weight param filters by the pack weight", () => {
     ).toString(),
     "packWeight.in=50"
   );
+});
+
+test("changing the pack weight drops the old weight param", () => {
+  const params = new URLSearchParams(
+    "currentProduct.tobacco.weights.size.in=50&brand.slug.in=swipe"
+  );
+  dropRenamedParams(params, "brand.slug.in");
+  assert.equal(params.has("currentProduct.tobacco.weights.size.in"), true);
+  dropRenamedParams(params, "packWeight.in");
+  assert.equal(params.toString(), "brand.slug.in=swipe");
 });
 
 test("applying filters rewrites only the filter params of the URL", () => {

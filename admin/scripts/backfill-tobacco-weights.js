@@ -15,6 +15,7 @@ const {
   lockProductDocuments,
   runCli,
 } = require("./lib/catalog-db");
+const { updatePackWeights } = require("../src/api/product/utils/pack-weight");
 
 const USAGE = "node scripts/backfill-tobacco-weights.js [--apply]";
 const LOCK_TIMEOUT = "5s";
@@ -97,6 +98,23 @@ const backfillWeights = async ({ db, schema, apply = false, log = console.log })
       for (let index = 0; index < sets.length; index += 1000) {
         await trx(t.components_products_tobaccos_weight_lnk).insert(
           sets.slice(index, index + 1000).map(({ row, weightId }) => ({ tobacco_id: row.cmpId, weight_id: weightId }))
+        );
+      }
+      const builder = schema ? trx.schema.withSchema(schema) : trx.schema;
+      if (await builder.hasColumn("products", "pack_weight")) {
+        await updatePackWeights(
+          trx,
+          {
+            products: t.products,
+            documentId: "document_id",
+            packWeight: "pack_weight",
+            zone: t.products_cmps,
+            link: t.components_products_tobaccos_weight_lnk,
+            linkComponent: "tobacco_id",
+            linkWeight: "weight_id",
+            weights: t.weights,
+          },
+          { productIds: [...new Set(sets.map(({ row }) => row.id))] }
         );
       }
       for (const { row, size } of sets) {

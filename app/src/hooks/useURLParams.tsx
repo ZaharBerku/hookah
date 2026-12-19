@@ -1,6 +1,7 @@
 import { useSearchParams } from "next/navigation";
 
 import { usePublicPathname } from "@/hooks/usePublicPathname";
+import { dropRenamedParams } from "@/utils/catalog/filters";
 
 const useURLParams = () => {
   const pathname = usePublicPathname();
@@ -12,6 +13,7 @@ const useURLParams = () => {
   ) => {
     const current = new URLSearchParams(Array.from(searchParams.entries()));
     current.delete("page");
+    dropRenamedParams(current, paramName);
 
     if (Array.isArray(paramValue)) {
       if (paramValue.length > 0) {

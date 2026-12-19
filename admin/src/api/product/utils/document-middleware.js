@@ -20,7 +20,7 @@ const { assertPublishedPreview } = require("./preview-image");
 const { assertBongFields } = require("./bong-fields");
 const { assertPodFields } = require("./pod-fields");
 const { NON_GROUP_TARGETS } = require("./group-key");
-const { syncPackWeights } = require("./pack-weight");
+const { syncPackWeights, patchPackWeights } = require("./pack-weight");
 
 const PRODUCT_UID = "api::product.product";
 const DYNAMIC_ZONE = "product";
@@ -32,6 +32,11 @@ const isEmpty = (value) => value === undefined || value === null || value === ""
 const dropDerivedFields = (data) => {
   delete data.restockHeldUntil;
   delete data.packWeight;
+};
+
+const refreshPackWeights = async (strapi, trx, documentId, entries) => {
+  await syncPackWeights(strapi, { trx, documentId });
+  await patchPackWeights(strapi, { trx, documentId }, entries);
 };
 
 const dropReviewFields = (data) => {
@@ -225,7 +230,7 @@ const onCreate = (strapi) => async (context, next) =>
       });
       patch(result, { productOdId });
       await keepStockEqual(strapi, trx, result.documentId, stock, [result]);
-      await syncPackWeights(strapi, { trx, documentId: result.documentId });
+      await refreshPackWeights(strapi, trx, result.documentId, [result]);
     }
     return result;
   });
@@ -237,6 +242,7 @@ const sourceStock = async (strapi, documentId) => {
 
 const onClone = (strapi) => async (context, next) =>
   strapi.db.transaction(async ({ trx }) => {
+    if (context.params.data) dropDerivedFields(context.params.data);
     const requested = asInteger(context.params.data?.numberOf);
     if (requested !== undefined && requested < 0) {
       assertStockAllowed(requested, await sourceStock(strapi, context.params.documentId));
@@ -281,7 +287,7 @@ const onClone = (strapi) => async (context, next) =>
     for (const entry of result.entries ?? []) {
       patch(entry, { restockHeldUntil: null, ratingAverage: null, ratingCount: 0 });
     }
-    await syncPackWeights(strapi, { trx, documentId: result.documentId });
+    await refreshPackWeights(strapi, trx, result.documentId, result.entries ?? []);
     return result;
   });
 
@@ -348,7 +354,7 @@ const onUpdate = (strapi) => async (context, next) =>
       patchStock(result, stock);
       if (stock !== currentStock(locked)) await clearRestockHold(strapi, trx, documentId);
     }
-    if (result) await syncPackWeights(strapi, { trx, documentId });
+    if (result) await refreshPackWeights(strapi, trx, documentId, [result]);
     return result;
   });
 
@@ -372,7 +378,7 @@ const onRowsChange = (strapi) => async (context, next) =>
       for (const entry of result?.entries ?? []) {
         patchStock(entry, stock);
       }
-      await syncPackWeights(strapi, { trx, documentId });
+      await refreshPackWeights(strapi, trx, documentId, result?.entries ?? []);
     }
     return result;
   });

@@ -140,6 +140,63 @@ describe("product pack weight", { skip: SKIP_REASON }, () => {
     );
   });
 
+  test("returns the stored value from create, update and clone", async () => {
+    const created = await products().create({
+      locale: "uk",
+      data: {
+        name: "Pack result",
+        slug: slugOf("Pack result"),
+        price: 100,
+        numberOf: 3,
+        previewImage: image.id,
+        category: category.documentId,
+        product: zone(50),
+        packWeight: 999,
+      },
+    });
+    assert.equal(created.packWeight, 50);
+    const updated = await products().update({
+      documentId: created.documentId,
+      locale: "uk",
+      data: { product: zone(100) },
+    });
+    assert.equal(updated.packWeight, 100);
+    const cloned = await products().clone({
+      documentId: created.documentId,
+      locale: "uk",
+      data: { packWeight: 999 },
+    });
+    assert.deepEqual(
+      cloned.entries.map((entry) => entry.packWeight),
+      cloned.entries.map(() => 100)
+    );
+  });
+
+  test("the first tobacco component gives the weight", async () => {
+    const product = await createProduct("Pack two parts", 100);
+    await products().update({
+      documentId: product.documentId,
+      locale: "uk",
+      data: { product: [...zone(100), ...zone(50)] },
+      status: "published",
+    });
+    const rows = await packWeightsOf(product.documentId);
+    assert.deepEqual(rows.filter((row) => row.startsWith("uk/")), ["uk/draft=100", "uk/published=100"]);
+  });
+
+  test("changing a weight entry updates the packs that use it", async () => {
+    const odd = await strapi.documents(WEIGHT).create({ data: { size: 60 }, status: "published" });
+    weights[60] = odd;
+    const product = await createProduct("Pack odd", 60);
+    await strapi.documents(WEIGHT).update({ documentId: odd.documentId, data: { size: 75 }, status: "published" });
+    assert.deepEqual(await packWeightsOf(product.documentId), [
+      "ru/draft=75",
+      "ru/published=75",
+      "uk/draft=75",
+      "uk/published=75",
+    ]);
+  });
+
   test("the boot backfill fills missing and stale values", async () => {
     const product = await createProduct("Pack backfill", 100);
     await db("products").where("document_id", product.documentId).update({ pack_weight: null });

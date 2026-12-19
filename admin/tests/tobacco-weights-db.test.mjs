@@ -844,6 +844,10 @@ describe("tobacco weights on Strapi 5", { skip: SKIP_REASON }, () => {
         })),
         expected.map(({ id, publishedAt, updatedAt }) => ({ id, weight: 50, publishedAt, updatedAt, sameStatus: true }))
       );
+      assert.deepEqual(
+        await db("products").where("document_id", product.documentId).pluck("pack_weight"),
+        afterRows.map(() => 50)
+      );
       for (const doc of [sharedA, sharedB, misnamed, twoWeights, splitProduct]) {
         assert.ok((await rowsOf(doc.documentId)).every((row) => row.weight === null), doc.documentId);
       }

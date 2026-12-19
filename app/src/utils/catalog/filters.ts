@@ -144,6 +144,12 @@ const RENAMED_PARAMS = new Map([
   ["currentProduct.tobacco.weights.size.in", "packWeight.in"]
 ]);
 
+export const dropRenamedParams = (params: URLSearchParams, name: string) => {
+  RENAMED_PARAMS.forEach((current, old) => {
+    if (current === name) params.delete(old);
+  });
+};
+
 export const parseFilterParams = (
   entries: Iterable<[string, string]>
 ): ListFilters => {

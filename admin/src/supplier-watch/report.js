@@ -161,25 +161,12 @@ const ruleText = (rule, supplierPrice) => {
   return parts.filter(Boolean).join(", ");
 };
 
-const percent = (value) => (value === null || value === undefined || !Number.isFinite(Number(value)) ? "—" : String(Number(value)));
-
-const marginText = (change) => {
-  const parts = [
-    change.cost === undefined ? null : `закупка ${amount(change.cost)} грн`,
-    change.marginPercent === undefined ? null : `маржа ${percent(change.marginPercent)}%`,
-    `мінімум ${percent(change.minMarginPercent)}%`,
-  ].filter(Boolean);
-  if (change.targetPrice) parts.push(`${change.priceRule ? "за правилом" : "за постачальником"} було б ${amount(change.targetPrice)} грн`);
-  return parts.join(", ");
-};
+const isMarginChange = (change) => change.reason === "min-margin";
 
 const changeText = (change) => {
   const name = withOption(change.productName ?? change.itemName, change.option);
-  if (change.field === "price" && change.reason === "min-margin") {
-    return `${name}: ${amount(change.from)} → ${amount(change.to)} грн (${marginText(change)})${sourceText(change)}`;
-  }
   if (change.field === "purchasePrice") return `${name}: ${amount(change.from)} → ${amount(change.to)} грн${sourceText(change)}`;
-  if (change.field === "price" && change.priceRule) {
+  if (change.field === "price" && change.priceRule && !isMarginChange(change)) {
     return `${name}: ${amount(change.from)} → ${amount(change.to)} грн (${ruleText(change.priceRule, change.supplierPrice)})${sourceText(change)}`;
   }
   if (change.field === "price") return `${name}: ${amount(change.from)} → ${amount(change.to)} грн${sourceText(change)}`;
@@ -191,7 +178,6 @@ const changeLines = (changes, field, filter = () => true) =>
   changes.filter((change) => change.field === field && filter(change)).map((change) => `• ${changeText(change)}`);
 
 const isRuleChange = (change) => change.reason === "price-rule";
-const isMarginChange = (change) => change.reason === "min-margin";
 
 const FIELD_TEXT = { price: "ціна", numberOf: "наявність", purchasePrice: "закупка" };
 

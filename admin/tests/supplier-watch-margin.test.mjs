@@ -253,13 +253,17 @@ describe("the run report with a minimum margin", () => {
   };
   const cost = (productDocumentId, status = "applied") => ({ productDocumentId, field: "purchasePrice", from: 400, to: 378, reason: "supplier-cost", status, sources: [], linkCount: 1 });
 
-  test("raised prices get their own section with the cost and margin", () => {
+  test("raised prices get their own section with plain price lines and the deciding supplier when needed", () => {
     const text = formatRunReport(result({ changes: [raised, cost("p1"), cost("p2")] })).join("\n");
     assert.match(text, /\nЗакупку з цін постачальника оновлено в 2 товарів\n/);
-    assert.match(text, /Піднято до мінімальної маржі \(1\):\n• Hornet: 450 → 480 грн \(закупка 378 грн, маржа 21\.3%, мінімум 20%, за постачальником було б 450 грн\)/);
+    assert.match(text, /Піднято до мінімальної маржі \(1\):\n• Hornet: 450 → 480 грн$/m);
     assert.doesNotMatch(text, /Змінено ціни/);
-    const planned = formatRunReport(result({ changes: [{ ...raised, status: "planned", priceRule: { kind: "markup" }, targetPrice: 420 }] }, { mode: "report" })).join("\n");
-    assert.match(planned, /Ціни, які було б піднято до мінімальної маржі \(1\):\n• Hornet: 450 → 480 грн \(.*за правилом було б 420 грн\)/);
+    const markupRaise = {
+      ...raised, status: "planned", priceRule: { kind: "markup" }, targetPrice: 420,
+      linkCount: 2, sources: [{ supplierName: "Storm" }],
+    };
+    const planned = formatRunReport(result({ changes: [markupRaise] }, { mode: "report" })).join("\n");
+    assert.match(planned, /Ціни, які було б піднято до мінімальної маржі \(1\):\n• Hornet: 450 → 480 грн, за даними Storm$/m);
   });
 
   test("a purchase price update alone keeps the report quiet but counted", () => {
@@ -296,8 +300,8 @@ describe("the run report with a minimum margin", () => {
     const shown = withoutCosts(result({ changes: [fixed, cost("p1")] }, { crawl: { watches: [{ newItems: [{ name: "x", price: 500, costPrice: 400 }] }] } }));
     assert.deepEqual(shown.apply.changes.map((change) => [change.field, change.to, change.cost, change.marginPercent]), [["price", 480, undefined, undefined]]);
     assert.deepEqual(shown.crawl.watches[0].newItems[0], { name: "x", price: 500 });
-    const text = formatRunReport(withoutCosts(result({ changes: [raised, cost("p1")] }))).join("\n");
-    assert.match(text, /• Hornet: 450 → 480 грн \(мінімум 20%, за постачальником було б 450 грн\)/);
+    const text = formatRunReport(withoutCosts(result({ changes: [fixed, cost("p1")] }))).join("\n");
+    assert.match(text, /^• Hornet: 450 → 480 грн$/m);
     assert.doesNotMatch(text, /закупка|378/i);
   });
 });
@@ -415,8 +419,8 @@ describe("the minimum margin on Strapi", { skip: SKIP_REASON }, () => {
     const rule = await strapi.db.query(SUPPLIER_PRICE_RULE_UID).findOne({ where: { target: "product", targetDocumentId: fixed.documentId } });
     assert.equal(Number(rule.fixedPrice), 450);
     const text = formatRunReport(raised).join("\n");
-    assert.match(text, /Піднято до мінімальної маржі \(3\):\n• Margin plain: 450 → 480 грн \(закупка 378 грн, маржа 21\.3%, мінімум 20%, за постачальником було б 450 грн\)/);
-    assert.match(text, /• Margin fixed: 450 → 480 грн \(закупка 378 грн, маржа 21\.3%, мінімум 20%, за правилом було б 450 грн\)/);
+    assert.match(text, /Піднято до мінімальної маржі \(3\):\n• Margin plain: 450 → 480 грн$/m);
+    assert.match(text, /^• Margin fixed: 450 → 480 грн$/m);
     const stored = await strapi.db.query(SUPPLIER_UID).findOne({ where: { documentId: supplier.documentId } });
     assert.deepEqual([stored.lastRunSummary.minMarginPriceChanges, stored.lastRunSummary.purchasePriceChanges], [3, 0]);
 

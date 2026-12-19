@@ -284,6 +284,7 @@ describe("supplier watch HTTP client", () => {
     assert.equal(calls.length, 0);
     await assert.rejects(client.fetchText("https://shop.example/a"), (error) => {
       assert.ok(error instanceof HttpError);
+      assert.equal(error.status, 302);
       assert.match(error.message, /redirect refused: URLs with credentials are not accepted \(https:\/\/shop\.example\/a\)/);
       assert.doesNotMatch(`${error.message} ${error.url}`, /admin|hunter2/);
       return true;
@@ -311,7 +312,7 @@ describe("supplier watch HTTP client", () => {
       maxRedirects: 2,
       responses: [html("", { status: 302, headers: { location: "/again" } })],
     });
-    await assert.rejects(client.fetchText("https://shop.example/a"), /too many redirects/);
+    await assert.rejects(client.fetchText("https://shop.example/a"), { code: "REDIRECT_LIMIT", status: 302 });
     assert.equal(calls.length, 3);
   });
 

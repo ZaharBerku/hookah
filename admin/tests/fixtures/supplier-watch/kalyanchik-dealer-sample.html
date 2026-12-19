@@ -1,0 +1,24 @@
+<a href="/logout/">Sign out</a>
+<main class="catalog-block__right">
+  <div id="catalog-list">
+    <div class="productions-slider__card" onclick="eventSecret()" data-csrf="attribute-csrf-secret">
+      <a href="/123_product/" title="dealer&#64;example.com">Sample product</a>
+      <span class="prod-price__opt" itemprop="price" content="1500">1500 UAH</span>
+      <div class="wholesale-price">Dealer price markup</div>
+      <div title="password=other-secret">dealer&#64;example.com / pass&amp;word / pass%26word</div>
+      <div aria-label="sample-cookie-value">sample-cookie-value dealer-form-token-value</div>
+      <div aria-label="cookie: named-cookie-value">csrf=inline-csrf-secret</div>
+      <script>scriptSecret()</script>
+      <style>.styleSecret { display: none; }</style>
+      <form><span>formSecret</span></form>
+      <input value="inputSecret">
+      <noscript>noscriptSecret</noscript>
+      <!-- commentSecret -->
+    </div>
+    <div class="productions-slider__card">
+      <a href="/456_other/">Second product</a>
+      <span class="retail-price">3200 UAH</span>
+    </div>
+  </div>
+  <a class="next-pagination" href="?page=2">Next</a>
+</main>

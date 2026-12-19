@@ -1,6 +1,7 @@
 "use strict";
 
 const { SUPPLIER_ITEM_UID, SUPPLIER_PRICE_RULE_UID, SUPPLIER_UID, SUPPLIER_WATCH_SETTINGS_UID } = require("./content-types");
+const { DealerSampleRefusal, sampleDealerListing } = require("./dealer-sample");
 const { LinkRefusal, linkProductToSupplierItem, unlinkProductFromSupplierItem } = require("./link");
 const { OwnStockRefusal, setOwnStock } = require("./own-stock");
 const { PRODUCT_UID, UPDATE, canUpdateProductDocument } = require("./permissions");
@@ -17,6 +18,7 @@ const UNLINK_TOOL = "supplier_watch_unlink";
 const OWN_STOCK_TOOL = "supplier_watch_own_stock";
 const PRICE_RULE_TOOL = "supplier_watch_price_rule";
 const PRICE_RULES_TOOL = "supplier_watch_price_rules";
+const DEALER_SAMPLE_TOOL = "supplier_watch_dealer_sample";
 const READ = "plugin::content-manager.explorer.read";
 
 const MCP_LIST_CAP = 50;
@@ -344,6 +346,70 @@ const PRICE_RULES_CAP = 200;
 const canReadCost = (context) =>
   typeof context?.userAbility?.can === "function" && context.userAbility.can(READ, PRODUCT_UID, "purchasePrice") === true;
 
+const hasOnlyKey = (value, key) => value && typeof value === "object" &&
+  Object.keys(value).length === 1 && Object.hasOwn(value, key);
+
+const canReadUnconditionally = async (strapi, context, subject, field) => {
+  const ability = context?.userAbility;
+  if (ability?.can?.(READ, subject, ...(field ? [field] : [])) !== true) return false;
+  const [rule] = ability.rulesFor?.(READ, subject, field) ?? [];
+  if (!rule || rule.inverted) return false;
+  const { conditions } = rule;
+  if (!conditions) return true;
+  if (!hasOnlyKey(conditions, "$and") || !Array.isArray(conditions.$and) || conditions.$and.length !== 1) return false;
+  const [clause] = conditions.$and;
+  if (!hasOnlyKey(clause, "locale") || !hasOnlyKey(clause.locale, "$in") || !Array.isArray(clause.locale.$in)) return false;
+
+  const locales = await strapi.plugin("i18n").service("locales").find();
+  return locales.length > 0 && locales.every(({ code }) => clause.locale.$in.includes(code));
+};
+
+const buildDealerSampleTool = (z, deps) => ({
+  name: DEALER_SAMPLE_TOOL,
+  title: "Sample Kalyanchik dealer listing",
+  description:
+    "Read-only diagnostic that opens a fresh Kalyanchik dealer session and samples one listing page. Returns sanitized card and price markup and the current parser result. When no known cards match, returns an outline and price fragments from product containers. Requires unconditional read access to suppliers and product purchase prices.",
+  auth: { policies: [{ action: READ, subject: SUPPLIER_UID }] },
+  resolveInputSchema: () =>
+    z.object({
+      supplier: z.string().min(1).describe("documentId of the kalyanchik-opt supplier."),
+      listingUrl: z.string().min(1).optional().describe("HTTPS listing URL of an enabled watch for this supplier. Defaults to the first enabled watch."),
+      maxCards: z.number().int().min(1).max(5).default(3),
+    }),
+  resolveOutputSchema: () =>
+    z.object({
+      ok: z.boolean(),
+      message: z.string().optional(),
+      loginVerified: z.boolean().optional(),
+      finalUrl: z.string().nullable().optional(),
+      pathMismatch: z.boolean().optional(),
+      status: z.number().int().nullable().optional(),
+      costsCount: z.number().int().optional(),
+      pricedCount: z.number().int().optional(),
+      incomplete: z.boolean().optional(),
+      cards: z.array(z.object({ html: z.string(), priceBlocks: z.array(z.string()) })).optional(),
+      catalogHtml: z.string().nullable().optional(),
+      priceBlocks: z.array(z.string()).optional(),
+      priceHints: z.object({ scripts: z.number().int(), dataAttributes: z.number().int() }).optional(),
+      parseError: z.string().nullable().optional(),
+      redirectError: z.string().nullable().optional(),
+    }),
+  createHandler: (strapi, context) => async ({ args }) => {
+    try {
+      if (!(await canReadUnconditionally(strapi, context, PRODUCT_UID, "purchasePrice"))) {
+        return failure("Sampling dealer markup requires unconditional read access to product purchase prices.");
+      }
+      if (!(await canReadUnconditionally(strapi, context, SUPPLIER_UID))) {
+        return failure("Sampling dealer markup requires unconditional read access to suppliers.");
+      }
+      const result = { ok: true, ...await sampleDealerListing(strapi, args, deps) };
+      return { content: [{ type: "text", text: JSON.stringify(result) }], structuredContent: result };
+    } catch (error) {
+      return failure(error instanceof DealerSampleRefusal ? error.message : "The dealer sample could not be read.");
+    }
+  },
+});
+
 // null while the floor is off. The cost here is the product's purchase price, which every apply run sets
 // from the deciding supplier's cost.
 const minMarginStatus = async (strapi, documentId) => {
@@ -466,6 +532,7 @@ const registerSupplierWatchMcpTools = (strapi, { zod, deps } = {}) => [
   registerMcpTool(strapi, OWN_STOCK_TOOL, buildOwnStockTool, zod),
   registerMcpTool(strapi, PRICE_RULE_TOOL, buildPriceRuleTool, zod),
   registerMcpTool(strapi, PRICE_RULES_TOOL, buildPriceRulesTool, zod),
+  registerMcpTool(strapi, DEALER_SAMPLE_TOOL, (z) => buildDealerSampleTool(z, deps?.dealerSample), zod),
 ];
 
 module.exports = {

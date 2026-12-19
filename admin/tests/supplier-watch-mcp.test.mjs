@@ -84,6 +84,7 @@ describe("supplier watch MCP tools", { skip: SKIP_REASON }, () => {
   let supplierOnlyToken;
   let productOnlyToken;
   let ukOnlyToken;
+  let restrictedSampleTokens;
   let linkOnlyToken;
   let ownStockOnlyToken;
   let priceRuleOnlyToken;
@@ -161,6 +162,18 @@ describe("supplier watch MCP tools", { skip: SKIP_REASON }, () => {
         ? { ...permission, properties: { ...permission.properties, locales: ["uk"] } }
         : permission
     );
+    restrictedSampleTokens = await Promise.all([
+      tokenFor([SUPPLIER_UID, PRODUCT_UID], owner, (permission) =>
+        permission.subject === PRODUCT_UID && permission.action.endsWith(".read")
+          ? { ...permission, properties: { ...permission.properties, locales: ["uk"] } }
+          : permission
+      ),
+      tokenFor([SUPPLIER_UID, PRODUCT_UID], owner, (permission) =>
+        permission.subject === PRODUCT_UID && permission.action.endsWith(".read")
+          ? { ...permission, conditions: ["admin::is-creator"] }
+          : permission
+      ),
+    ]);
   });
 
   after(() => app?.stop());
@@ -182,6 +195,18 @@ describe("supplier watch MCP tools", { skip: SKIP_REASON }, () => {
     return found.map((row) => [row.supplierItem?.documentId ?? null, row.supplierOption ?? null]);
   };
 
+  test("the dealer sample accepts full locale access and refuses restricted read permissions", async () => {
+    const args = { supplier: "nonexistent-supplier" };
+    const full = await callTool("supplier_watch_dealer_sample", args);
+    assert.match(full.structuredContent.message, /Select a kalyanchik-opt supplier/);
+
+    for (const token of restrictedSampleTokens) {
+      const restricted = await callTool("supplier_watch_dealer_sample", args, token);
+      assert.equal(restricted.isError, true);
+      assert.match(restricted.structuredContent.message, /unconditional read access to product purchase prices/);
+    }
+  });
+
   test("the tools need a token with the right permissions", async () => {
     assert.equal((await mcp("tools/list", {}, null)).status, 401);
 
@@ -193,10 +218,18 @@ describe("supplier watch MCP tools", { skip: SKIP_REASON }, () => {
     assert.ok(names.includes("supplier_watch_own_stock"));
     assert.ok(names.includes("supplier_watch_price_rule"));
     assert.ok(names.includes("supplier_watch_price_rules"));
+    assert.ok(names.includes("supplier_watch_dealer_sample"));
+
+    const dealerSample = await callTool("supplier_watch_dealer_sample", { supplier: "x" }, supplierOnlyToken);
+    assert.equal(dealerSample.isError, true);
+    assert.match(dealerSample.structuredContent.message, /read access to product purchase prices/);
 
     await initialize(productOnlyToken);
     const productNames = (await mcp("tools/list", {}, productOnlyToken)).body.result.tools.map((tool) => tool.name);
     assert.equal(productNames.includes("supplier_watch_run"), false, "running needs the supplier permission");
+    assert.equal(productNames.includes("supplier_watch_dealer_sample"), false);
+    const productOnlySample = await callTool("supplier_watch_dealer_sample", { supplier: "x" }, productOnlyToken);
+    assert.match(productOnlySample.message, /supplier_watch_dealer_sample disabled/);
     const refused = await callTool("supplier_watch_run", { supplier: "x", mode: "report" }, productOnlyToken);
     assert.match(refused.message, /supplier_watch_run disabled/);
 

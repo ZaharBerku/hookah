@@ -41,6 +41,38 @@ test("parseComment reads positions and quantities", () => {
 test("parseComment parses restore commands", () => {
   assert.deepEqual(parseComment("➕"), { type: "items", kind: "restore", reason: null, lines: [] });
   assert.deepEqual(parseComment("➕ 2 х1"), { type: "items", kind: "restore", reason: null, lines: [line(2, 1)] });
+  assert.deepEqual(parseComment("➕ 3"), { type: "items", kind: "restore", reason: null, lines: [line(3)] });
+  assert.deepEqual(parseComment("➕ 101"), { type: "items", kind: "restore", reason: null, lines: [line(101)] });
+});
+
+test("parseComment accepts storefront URLs in any locale and reads each quantity", () => {
+  const uk = "https://hookahstore.com.ua/uk/accessory/313-lotus?view=1#details";
+  const ru = "https://www.hookahstore.com.ua/ru/accessory/77-coal";
+  const plain = "https://hookahstore.com.ua/accessory/85-tongs/";
+  const urlLine = (compositeId, odId, quantity) => ({ compositeId, odId, quantity });
+  assert.deepEqual(parseComment(`➕ ${uk} x2\n${ru} х3 ${plain} × 4`), {
+    type: "items", kind: "add", lines: [urlLine("313-lotus", 313, 2), urlLine("77-coal", 77, 3), urlLine("85-tongs", 85, 4)],
+  });
+  assert.deepEqual(parseComment(`➕ ${plain}`), {
+    type: "items", kind: "add", lines: [urlLine("85-tongs", 85, 1)],
+  });
+});
+
+test("parseComment rejects malformed additions as a whole", () => {
+  const url = "https://hookahstore.com.ua/accessory/85-tongs";
+  const rejected = { type: "items", kind: "add", lines: [] };
+  for (const rest of [
+    "https://hookahstore.com.ua.example/85-tongs",
+    "https://hookahstore.com.ua/accessory/tongs",
+    `${url} https://example.com/12-coal`,
+    `${url} junk`,
+    `${url} x0`,
+    `${url} х100`,
+    Array(21).fill(url).join(" "),
+  ]) {
+    assert.deepEqual(parseComment(`➕ ${rest}`), rejected);
+  }
+  assert.equal(parseComment(`➕ ${Array(20).fill(url).join(" ")}`).lines.length, 20);
 });
 
 test("parseComment ignores leading whitespace and a variation selector", () => {

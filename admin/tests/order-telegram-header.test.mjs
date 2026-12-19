@@ -54,9 +54,14 @@ const fakeClient = () => {
     failWith: (error) => (failure = error),
     failFor: (messageId, error) => failures.set(messageId, error),
     async call(method, params) {
-      calls.push({ method, params });
+      const call = { method, params };
+      calls.push(call);
       if (failure) throw failure;
       if (failures.has(params?.message_id)) throw failures.get(params.message_id);
+      if (method === "sendMessage") {
+        call.result = { message_id: (nextMessageId += 1) };
+        return call.result;
+      }
       return true;
     },
   };
@@ -901,4 +906,36 @@ test("a queued refresh logs a post body failure as it is", async () => {
   const logged = logs.logged[0].map(String).join(" ");
   assert.match(logged, new RegExp(`^Order ${order.id} post bodies were not refreshed: .*line up`));
   assert.doesNotMatch(logged, /header was not refreshed/);
+});
+
+test("added lines that do not fit get a registered continuation and later edits reuse it", async () => {
+  const order = await itemOrder([1]);
+  const base = singlePost(order.items, ["x".repeat(3950 - singlePost(order.items).length)]);
+  await postTexts(order, [base]);
+  const [item] = order.items;
+  const added = await changeOrderItems(strapi, order.id, {
+    kind: "add",
+    lines: [{ compositeId: item.compositeId, odId: item.odId, quantity: 2 }],
+  }, changeBy());
+  assert.equal(added.outcome, "changed");
+  assert.equal(await refreshOrderHeader(strapi, order.id), "updated");
+  const [continuation] = client.calls.filter((call) => call.method === "sendMessage");
+  assert.equal(continuation.params.chat_id, CHANNEL_ID);
+  assert.match(continuation.params.text, /2️⃣ .*➕ додано/);
+  assert.match(edits()[0].params.text, /300 грн \(було 100\)/);
+  const posts = await storedPosts(order);
+  assert.equal(posts.length, 2);
+  assert.equal(posts[1].part, 2);
+  assert.equal(posts[1].baseText, "");
+  assert.equal(Number(posts[1].channelMessageId), continuation.result.message_id);
+
+  client.calls.length = 0;
+  assert.equal(await refreshOrderHeader(strapi, order.id), "unchanged");
+  assert.deepEqual(client.calls, []);
+
+  await removeLines(order, REASON.clientRefused, [{ position: 2, quantity: null }]);
+  assert.equal(await refreshOrderHeader(strapi, order.id), "updated");
+  const edit = edits().find((call) => call.params.message_id === continuation.result.message_id);
+  assert.match(edit.params.text, /2️⃣ <s>.*<\/s>.*➕ додано/);
+  assert.equal((await storedPosts(order)).length, 2);
 });

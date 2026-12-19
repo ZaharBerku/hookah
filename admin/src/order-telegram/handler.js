@@ -15,9 +15,11 @@ const {
   REPLIES,
   STATUS,
   describeChange,
+  describeMissingProducts,
   describeProblems,
   describeUnmatched,
   describeZeroed,
+  splitReply,
 } = require("./texts");
 
 const ADMIN_STATUSES = new Set(["creator", "administrator"]);
@@ -194,7 +196,8 @@ const createUpdateHandler = (strapi, { client, config, now = () => new Date(), a
       if (!outOfStock) {
         strapi.log.error(`Order ${order.id} items were not changed by comment ${messageId}: ${errorText(error)}`);
       }
-      await answer(outOfStock ? REPLIES.restoreShortage : REPLIES.itemsFailed);
+      const shortage = command.kind === "add" ? REPLIES.addShortage : REPLIES.restoreShortage;
+      await answer(outOfStock ? shortage : REPLIES.itemsFailed);
       return "failed";
     }
 
@@ -211,12 +214,14 @@ const createUpdateHandler = (strapi, { client, config, now = () => new Date(), a
           redelivered,
           { emptied: true },
         );
-      case "changed":
+      case "changed": {
         queueOrderReport(strapi, order.id);
         await thumbsUp(messageId);
-        await reply(messageId, describeChange({ ...result, kind: command.kind, reason: command.reason }));
+        const summary = describeChange({ ...result, kind: command.kind, reason: command.reason });
+        for (const text of splitReply(summary)) await reply(messageId, text);
         if (await refreshPosts(order.id)) await reply(messageId, REPLIES.postFailed);
         return "items";
+      }
       case "cancelled":
         if (redelivered) await refreshPosts(order.id);
         await answer(REPLIES.orderCancelled);
@@ -225,7 +230,9 @@ const createUpdateHandler = (strapi, { client, config, now = () => new Date(), a
         await answer(REPLIES.itemsEdited);
         return "rejected";
       case "rejected":
-        await answer(result.problems?.length ? describeProblems(result.problems) : REPLIES.noPositions);
+        await answer(result.missing
+          ? describeMissingProducts(result.missing)
+          : result.problems?.length ? describeProblems(result.problems) : REPLIES.noPositions);
         return "rejected";
       default:
         strapi.log.error(`Order ${order.id} items change by comment ${messageId} ended as "${result.outcome}"`);

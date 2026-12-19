@@ -994,7 +994,7 @@ test("a command without a position asks for one", async () => {
   }
   assert.equal(
     REPLIES.noPositions,
-    "Не зрозумів номер позиції. Прибрати позицію: ➖ 3 або 🚫 2 х1. Скасувати все замовлення: 🚫 без цифр у коментарі.",
+    "Не зрозумів команду. Додати товар: ➕ посилання на товар. Прибрати позицію: ➖ 3 або 🚫 2 х1. Скасувати все замовлення: 🚫 без цифр у коментарі.",
   );
   client.calls.length = 0;
   await assertUntouched(order, before);
@@ -1478,4 +1478,56 @@ test("a redelivered cancel comment after a crash refreshes the header", async ()
   assert.deepEqual(replies(), []);
   assert.deepEqual(orderUpdates, []);
   assert.equal((await commentRow(message.message_id)).statusSet, CANCELLED);
+});
+
+const linkTo = (product) => `https://hookahstore.com.ua/uk/accessory/${product.compositeId}`;
+
+test("an admin can add a product by URL and a later position command can remove it", async () => {
+  const order = await itemOrder([1, 2]);
+  const product = order.at(1);
+  const update = say(order, `➕ ${linkTo(product)} х2`);
+  assert.equal(await handle(update), "items");
+  assertReply(messageOf(update).message_id, `Додано:\n3. ${product.name} × 2 — 200 грн\nНова сума: 520 грн`);
+  assert.equal(callsOf("setMessageReaction").length, 1);
+  assert.match(postEdits()[0].text, /3️⃣ .*➕ додано/);
+  assert.match(postEdits()[0].text, /520 грн \(було 320\)/);
+
+  client.calls.length = 0;
+  assert.equal(await handle(update), "duplicate");
+  assert.equal((await changesOf(order)).length, 1);
+  assert.deepEqual(postEdits(), []);
+  assert.equal(await handle(say(order, "➖ 3")), "items");
+  assert.match(postEdits()[0].text, /3️⃣ <s>.*<\/s>.*➕ додано/);
+  assert.match(postEdits()[0].text, /320 грн\n/);
+  assert.equal(await handle(say(order, "➕ 3")), "items");
+  assert.deepEqual(await f.stock(product), [2, 2, 2, 2]);
+});
+
+test("adding products uses the admin guard and replies to missing products and shortages", async () => {
+  const order = await itemOrder([1, 1]);
+  const before = await snapshotOf(order);
+  const denied = say(order, `➕ ${linkTo(order.at(1))}`, "member-comment");
+  assert.equal(await handle(denied), "denied");
+  assertReply(messageOf(denied).message_id, REPLIES.notAdmin);
+  client.calls.length = 0;
+
+  const missing = say(order, `➕ ${linkTo(order.at(1))} https://hookahstore.com.ua/999999-unknown`);
+  assert.equal(await handle(missing), "rejected");
+  assertReply(messageOf(missing).message_id, "Нічого не змінено: не знайдено товар за посиланням (999999-unknown).");
+  client.calls.length = 0;
+
+  const short = say(order, `➕ ${linkTo(order.at(1))} x5`);
+  assert.equal(await handle(short), "failed");
+  assertReply(messageOf(short).message_id, REPLIES.addShortage);
+  await assertUntouched(order, before);
+});
+
+test("an addition is refused when the original order no longer matches the post", async () => {
+  const order = await itemOrder([1, 1]);
+  await f.orders().where("id", order.id).update({ order: JSON.stringify(order.items.slice(1)) });
+  const before = await snapshotOf(order);
+  const update = say(order, `➕ ${linkTo(order.at(1))}`);
+  assert.equal(await handle(update), "rejected");
+  assertReply(messageOf(update).message_id, REPLIES.itemsEdited);
+  await assertUntouched(order, before);
 });

@@ -17,6 +17,7 @@ const getPostTables = (strapi) => {
         "threadMessageId",
         "part",
         "text",
+        "baseText",
         "header",
         "createdAt",
         "updatedAt",
@@ -38,14 +39,14 @@ const getPostTables = (strapi) => {
 
 const firstLine = (text) => text.split("\n", 1)[0];
 
-const registerOrderPosts = async (strapi, orderId, posts) => {
+const registerOrderPosts = async (strapi, orderId, posts, { firstPart = 1 } = {}) => {
   if (posts.length === 0) return 0;
   const t = getPostTables(strapi);
   const now = new Date();
   return strapi.db.connection.transaction(async (trx) => {
     let registered = 0;
     for (const [index, post] of posts.entries()) {
-      const part = index + 1;
+      const part = firstPart + index;
       await t
         .posts(trx)
         .insert({
@@ -75,6 +76,7 @@ const registerOrderPosts = async (strapi, orderId, posts) => {
           [t.columns.part]: part,
           [t.columns.text]: post.text,
           [t.columns.header]: part === 1 ? firstLine(post.text) : null,
+          ...(post.baseText !== undefined && { [t.columns.baseText]: post.baseText }),
           [t.columns.updatedAt]: now,
         });
       await t

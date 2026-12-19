@@ -5,12 +5,10 @@ const { loadOrderView } = require("../api/order/utils/order-item-changes");
 const { scrub } = require("../supplier-watch/telegram");
 const { ORDER_POST_UID } = require("./content-types");
 const { patchPostTexts } = require("./post-body");
-const { postsOf } = require("./posts");
+const { postsOf, registerOrderPosts } = require("./posts");
 const { orderTelegramClient, readOrderTelegramConfig } = require("./settings");
-const { formatHeader, replaceHeader } = require("./status");
-const { EMOJI_BY_STATUS } = require("./texts");
-
-const TEXT_MAX = 4096;
+const { HEADER_MAX, formatHeader, replaceHeader } = require("./status");
+const { EMOJI_BY_STATUS, TEXT_MAX } = require("./texts");
 
 class PostBodyError extends Error {
   constructor(message) {
@@ -38,11 +36,17 @@ const isNotModified = (error) => /message is not modified/i.test(String(error?.m
 
 const withHeader = (post, text, header) => (post.part === 1 ? replaceHeader(text, header) : text);
 
-const planTexts = (posts, view, header) => {
+const planTexts = (posts, view, header, orderId) => {
   const bases = posts.map((post) => post.baseText ?? post.text ?? "");
-  const patched = view ? patchPostTexts(bases, view) : bases;
+  const patched = view ? patchPostTexts(bases, view, {
+    continuation: `🛒 <b>Замовлення № ${orderId}</b>`,
+    fits: (length, index) => {
+      const reserve = posts[index]?.part === 1 ? Math.max(0, HEADER_MAX - bases[index].split("\n", 1)[0].length) : 0;
+      return length + reserve <= TEXT_MAX;
+    },
+  }) : bases;
   if (!patched) return { failure: "the post texts do not line up with the order items" };
-  const targets = patched.map((text, index) => withHeader(posts[index], text, header));
+  const targets = patched.map((text, index) => posts[index] ? withHeader(posts[index], text, header) : text);
   if (targets.some((text) => text.length > TEXT_MAX)) {
     return { failure: `a post text would be too long (over ${TEXT_MAX} characters)` };
   }
@@ -67,7 +71,7 @@ const refreshNow = async (strapi, orderId) => {
     at: order.statusChangedAt ? new Date(order.statusChangedAt) : null,
     reason: order.cancelReason,
   });
-  const plan = planTexts(posts, await loadOrderView(strapi, order.id), header);
+  const plan = planTexts(posts, await loadOrderView(strapi, order.id), header, order.id);
   const targets = plan.targets ?? posts.map((post) => withHeader(post, post.text ?? "", header));
 
   let updated = false;
@@ -94,6 +98,22 @@ const refreshNow = async (strapi, orderId) => {
     updated = true;
   }
   if (plan.failure) throw new PostBodyError(`Order ${order.id} post bodies were not refreshed: ${plan.failure}`);
+  let part = posts.at(-1).part;
+  for (const text of targets.slice(posts.length)) {
+    const sent = await client.call("sendMessage", {
+      chat_id: channelId,
+      text,
+      parse_mode: "HTML",
+      link_preview_options: { is_disabled: true },
+    });
+    const messageId = sent?.message_id;
+    if (!Number.isSafeInteger(messageId) || messageId < 1) {
+      throw new PostBodyError(`Telegram did not return a message ID for order ${order.id}`);
+    }
+    part += 1;
+    await registerOrderPosts(strapi, order.id, [{ messageId, text, baseText: "" }], { firstPart: part });
+    updated = true;
+  }
   return updated ? "updated" : "unchanged";
 };
 

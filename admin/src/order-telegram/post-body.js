@@ -26,6 +26,8 @@ const escapeName = (name) =>
 const AMOUNT_LINE = /💵 <b>Загальна сума:<\/b> (\d+) грн/g;
 const DISCOUNTED_AMOUNT_LINE =
   /💵 <b>Загальна сума зі знижкою:<\/b> (\d+) грн/g;
+const SUMMARY_START = /^ *<b>Промокод:<\/b>|^ *💵 <b>Загальна сума:<\/b>/m;
+const ADDED_LABEL = "➕ додано";
 
 const reasonLabels = (removed) =>
   REASON_ORDER.filter((reason) => removed?.[reason] > 0).map(
@@ -69,7 +71,58 @@ const patchAmount = (texts, pattern, label, current, original) => {
   return found === 1 ? patched : null;
 };
 
-const patchPostTexts = (baseTexts, view) => {
+const addedBlock = (position) => {
+  const { originalQuantity, quantity, price, discount, removed } = position;
+  const name = "<b>Назва:</b> " + escapeName(position.name).replace(/[\r\n]+/g, " ");
+  const title = keycap(position.position) + " ";
+  const labels = reasonLabels(removed);
+  const quantityLine = (count) => "<b>Кількість:</b> " + count;
+  const priceLines = "\n<b>Ціна:</b> " + price + " грн\n<b>Знижка:</b> " + discount + "%";
+  const note = quantity < originalQuantity
+    ? " (" + ["було " + originalQuantity, ...labels].join(", ") + ")"
+    : "";
+  const text = quantity === 0
+    ? [title + "<s>" + name + "</s> · " + ADDED_LABEL, ...labels].join("\n")
+    : title + name + " · " + ADDED_LABEL + "\n" + quantityLine(quantity) + note + priceLines;
+  const longestNote = ["було " + originalQuantity, ...REASON_ORDER.map((reason) => REASON_LABEL[reason])].join(", ");
+  // Keep the same continuation boundaries when added positions are removed or restored.
+  const capacity = title.length + name.length + ADDED_LABEL.length +
+    quantityLine(originalQuantity).length + longestNote.length + priceLines.length + 7;
+  return { text, capacity };
+};
+
+const includeAdditions = (texts, additions, { continuation, fits }) => {
+  if (!additions.length) return texts;
+  const blocks = additions.map(addedBlock);
+  const index = texts.findIndex((text) => SUMMARY_START.test(text));
+  if (index === -1) return null;
+  const split = texts[index].search(SUMMARY_START);
+  const inline = texts[index].slice(0, split) +
+    blocks.map(({ text }) => "\n" + text).join("\n") + "\n\n" + texts[index].slice(split);
+  const firstContinuation = texts.indexOf("");
+  if (firstContinuation === -1 && fits(inline.length, index)) {
+    texts[index] = inline;
+    return texts;
+  }
+
+  const parts = firstContinuation === -1 ? texts : texts.slice(0, firstContinuation);
+  let text = continuation;
+  let length = continuation.length;
+  for (const block of blocks) {
+    const size = block.capacity + 2;
+    if (length > continuation.length && !fits(length + size, parts.length)) {
+      parts.push(text);
+      text = continuation;
+      length = continuation.length;
+    }
+    text += "\n\n" + block.text;
+    length += size;
+  }
+  parts.push(text);
+  return parts;
+};
+
+const patchPostTexts = (baseTexts, view, options = {}) => {
   if (!view.changed) return baseTexts;
   const sums = [
     view.totals.amount,
@@ -78,12 +131,14 @@ const patchPostTexts = (baseTexts, view) => {
     view.originalTotals.amountWithDiscount,
   ];
   if (!sums.every(Number.isInteger)) return null;
+  const originals = view.positions.filter((position) => !position.added);
+  const additions = view.positions.filter((position) => position.added);
 
   const state = { index: 0, failed: false };
   let texts = baseTexts.map((text) =>
     text.replace(ITEM_BLOCK, (...args) => {
       state.index += 1;
-      const position = view.positions[state.index - 1];
+      const position = originals[state.index - 1];
       if (!position || position.position !== state.index) {
         state.failed = true;
         return args[0];
@@ -91,7 +146,7 @@ const patchPostTexts = (baseTexts, view) => {
       return patchBlock(args.slice(0, 6), position, state);
     }),
   );
-  if (state.failed || state.index !== view.positions.length) return null;
+  if (state.failed || state.index !== originals.length) return null;
 
   texts = patchAmount(
     texts,
@@ -101,21 +156,26 @@ const patchPostTexts = (baseTexts, view) => {
     view.originalTotals.amount,
   );
   if (!texts) return null;
-  return patchAmount(
+  texts = patchAmount(
     texts,
     DISCOUNTED_AMOUNT_LINE,
     "Загальна сума зі знижкою:",
     view.totals.amountWithDiscount,
     view.originalTotals.amountWithDiscount,
   );
+  return texts && includeAdditions(texts, additions, {
+    continuation: options.continuation ?? "",
+    fits: options.fits ?? (() => true),
+  });
 };
 
 const postMatchesItems = (baseTexts, items) => {
   const blocks = baseTexts.flatMap((text) => [...text.matchAll(ITEM_BLOCK)]);
+  const originals = items.filter((item) => item?.added !== true);
   return (
-    blocks.length === items.length &&
+    blocks.length === originals.length &&
     blocks.every(([, , emoji, name, , quantity], index) => {
-      const item = items[index];
+      const item = originals[index];
       return (
         emoji === keycap(index + 1) &&
         name === escapeName(item?.name) &&

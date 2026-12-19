@@ -122,12 +122,15 @@ describe("diffProduct with a minimum margin", () => {
   });
 
   test("a fixed price is never raised, it warns with the floor", () => {
-    const { changes, warnings } = diff({ priceRule: markup({ kind: "fixed", fixedPrice: 450, markupPercent: null }) });
-    assert.deepEqual(changes, []);
-    assert.deepEqual(
-      warnings.map((warning) => [warning.code, warning.fixedPrice, warning.floorPrice, warning.cost, warning.marginPercent]),
-      [["min-margin-fixed", 450, 480, 378, 16]]
-    );
+    const priceRule = markup({ kind: "fixed", fixedPrice: 450, markupPercent: null });
+    for (const costPrice of [378, 600]) {
+      const { changes, warnings } = diff({ links: [link({ costPrice })], priceRule });
+      assert.deepEqual(changes, []);
+      assert.deepEqual(
+        warnings.map((warning) => [warning.code, warning.fixedPrice, warning.floorPrice, warning.cost, warning.marginPercent]),
+        [["min-margin-fixed", 450, 480, 378, 16]]
+      );
+    }
     assert.deepEqual(diff({ priceRule: markup({ kind: "fixed", fixedPrice: 500, markupPercent: null }) }).warnings, []);
   });
 
@@ -161,6 +164,18 @@ describe("diffProduct with a minimum margin", () => {
     assert.deepEqual(changes, []);
     assert.deepEqual(warnings.map((warning) => [warning.code, warning.cost, warning.costSource]), [["cost-implausible", 4000, "purchase-price"]]);
     assert.deepEqual(diff({ links: [link({ costPrice: null })], rows: [row({ purchasePrice: 4000 })], minMargin: null }).warnings, [], "silent with the floor off");
+  });
+
+  test("implausible costs warn with a markup rule but are silent with a fixed rule", () => {
+    const rows = [row({ price: 495, purchasePrice: 600 })];
+    const fixedRule = markup({ kind: "fixed", fixedPrice: 495, markupPercent: null });
+    for (const [costPrice, costSource] of [[450, "supplier"], [null, "purchase-price"]]) {
+      const links = [link({ costPrice })];
+      const markedUp = diff({ rows, links, priceRule: markup({ rounding: "whole" }) });
+      assert.deepEqual(markedUp.changes, []);
+      assert.deepEqual(markedUp.warnings.map((warning) => [warning.code, warning.costSource]), [["cost-implausible", costSource]]);
+      assert.deepEqual(diff({ rows, links, priceRule: fixedRule }), { changes: [], warnings: [] });
+    }
   });
 
   test("a floor raise carries the later of the item change and the cost change", () => {

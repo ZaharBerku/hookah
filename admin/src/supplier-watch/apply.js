@@ -67,6 +67,7 @@ const noteUnused = (unused, documentId, links) => {
 const planChanges = ({ workList, watchDocumentIds }) => {
   const changes = [];
   const warnings = [...(workList.warnings ?? [])];
+  const diffWarningsByProduct = new Map();
   const heldBack = new Map();
   const unused = new Map();
   const snapshots = new Map();
@@ -79,12 +80,13 @@ const planChanges = ({ workList, watchDocumentIds }) => {
       heldBack.set(link.item.documentId, { supplierItemDocumentId: link.item.documentId, name: link.item.name, watchDocumentId: link.item.watchDocumentId });
     }
     warnings.push(...planned.warnings);
+    if (planned.warnings.length > 0) diffWarningsByProduct.set(entry.documentId, new Set(planned.warnings));
     changes.push(...planned.changes);
     snapshots.set(entry.documentId, entry.rows);
     rules.set(entry.documentId, ruleFingerprint(entry.priceRule));
   }
   const unusedSuppliers = [...unused.values()].map(({ products, ...supplier }) => ({ ...supplier, products: products.size }));
-  return { changes, warnings, heldBack: [...heldBack.values()], unusedSuppliers, snapshots, rules, context: workList.context, watchDocumentIds };
+  return { changes, warnings, diffWarningsByProduct, heldBack: [...heldBack.values()], unusedSuppliers, snapshots, rules, context: workList.context, watchDocumentIds };
 };
 
 const safetyBlock = ({ crawl, changedProducts, linkedProducts, maxChangeShare, minChangeFloor = DEFAULT_MIN_CHANGE_FLOOR, valveExemptProducts = 0 }) => {
@@ -244,8 +246,9 @@ const applyChanges = async (strapi, plan, warnings = []) => {
       continue;
     }
     replaceChanges(changes, documentId, fresh.changes);
-    const known = new Set((plan.warnings ?? []).map((warning) => `${warning.productDocumentId}:${warning.code}`));
-    warnings.push(...fresh.warnings.filter((warning) => !known.has(`${warning.productDocumentId}:${warning.code}`)));
+    const staleWarnings = plan.diffWarningsByProduct?.get(documentId);
+    if (staleWarnings) plan.warnings = plan.warnings.filter((warning) => !staleWarnings.has(warning));
+    warnings.push(...fresh.warnings);
     if (fresh.changes.length === 0) continue;
     const outcome = await applyProductChanges(strapi, { documentId, expected: fresh.rows, expectedRule: fresh.rule, changes: fresh.changes });
     if (outcome.code === "own-stock") {

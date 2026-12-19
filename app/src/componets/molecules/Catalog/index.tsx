@@ -3,9 +3,11 @@
 import { Button, Icon } from "@/componets/atoms";
 import { Menu } from "@/componets/molecules";
 import cx from "clsx";
-import { useId, useRef, useState } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 
 import { useMediaQuery } from "@/hooks";
+import { OPEN_CATALOG_EVENT, menuSourceOf } from "@/lib/mobileUi";
+import { trackCatalogMenuOpen } from "@/lib/storefrontAnalytics";
 import { MOBILE_MEDIA } from "@/utils/breakpoints";
 
 const Catalog = () => {
@@ -15,8 +17,19 @@ const Catalog = () => {
   const buttonRef = useRef<HTMLButtonElement>(null);
 
   const handleToggle = () => {
-    setOpen((currentValue) => !currentValue);
+    if (!open) trackCatalogMenuOpen("header_button");
+    setOpen(!open);
   };
+
+  useEffect(() => {
+    const handleOpen = (event: Event) => {
+      trackCatalogMenuOpen(menuSourceOf(event));
+      setOpen(true);
+      buttonRef.current?.focus();
+    };
+    window.addEventListener(OPEN_CATALOG_EVENT, handleOpen);
+    return () => window.removeEventListener(OPEN_CATALOG_EVENT, handleOpen);
+  }, []);
 
   const handleClose = () => {
     setOpen(false);
@@ -35,7 +48,13 @@ const Catalog = () => {
           onClick={handleToggle}
         ></div>
       )}
-      <div className="max-w-36 w-full hidden md:block">
+      <div
+        className="max-w-36 w-full hidden md:block"
+        onKeyDown={(event) => {
+          if (event.key !== "Escape" || event.defaultPrevented || !open) return;
+          handleEscape();
+        }}
+      >
         <Button
           ref={buttonRef}
           onClick={handleToggle}

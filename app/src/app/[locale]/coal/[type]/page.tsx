@@ -100,6 +100,7 @@ export default async function CoalType(props: {
         list={data.brands.data}
         category={Category.COAL}
         type={params.type}
+        sibling={params.type}
         defaultPageFilter="coal:*"
       />
       {laterPage ? null : <SectionText sections={sections} locale={locale} />}

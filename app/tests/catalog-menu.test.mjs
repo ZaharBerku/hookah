@@ -24,7 +24,19 @@ const walk = (list) =>
 walk(nav);
 
 const MENU_CHILD_LIMIT = 4;
-const menuLinks = new Set();
+const COLLECTION_LINKS = [
+  "/new-products",
+  "/top-products",
+  "/discount-products"
+];
+const QUICK_LINKS = [
+  "/accessory/chasha",
+  "/accessory/kalaudi",
+  "/accessory/kolbi",
+  "/accessory/shlangi"
+];
+const TEXT_ONLY = ["/tobacco", "/pod"];
+const menuLinks = new Set(COLLECTION_LINKS);
 for (const category of nav) {
   menuLinks.add(category.link);
   for (const type of category.list ?? []) {
@@ -49,6 +61,7 @@ const stubs = {
       React.createElement("button", props, children)
   },
   "next-intl": {
+    useLocale: () => "uk",
     useTranslations: () =>
       Object.assign((key) => (key === "Nav.menuAll" ? "Усі товари" : key), {
         raw: () => nav
@@ -67,7 +80,8 @@ const {
   panelRoom,
   panelTypes,
   firstTapOpens,
-  childClassName
+  childClassName,
+  popularFor
 } = load(resolve(src, "componets/molecules/Menu/index.tsx"));
 stubs["@/componets/molecules"] = { Menu };
 const { Catalog } = load(resolve(src, "componets/molecules/Catalog/index.tsx"));
@@ -80,7 +94,7 @@ const sorted = (links) => [...new Set(links)].sort();
 test("the menu links every category, type and subtype and the first children of each type", () => {
   const html = renderToStaticMarkup(React.createElement(Menu, {}));
   assert.equal(allLinks.length, 210);
-  assert.equal(menuLinks.size, 129);
+  assert.equal(menuLinks.size, 132);
   assert.deepEqual(sorted(hrefs(html)), sorted(menuLinks));
   for (const link of [
     "/accessory/kolbi/pid-ushchilnyuvach",
@@ -427,4 +441,91 @@ test("short types come before the long blocks and keep their order", () => {
     names("/hookah"),
     nav[0].list.map(({ link }) => link.split("/").pop())
   );
+});
+
+test("the menu lists hookahs, coal, accessories and bongs first and the text-only sections last", () => {
+  for (const locale of ["uk", "ru"]) {
+    const menu = JSON.parse(
+      readFileSync(new URL(`../messages/${locale}.json`, import.meta.url))
+    ).Nav.menu;
+    assert.deepEqual(
+      menu.map(({ link }) => link),
+      ["/hookah", "/coal", "/accessory", "/bong", ...TEXT_ONLY]
+    );
+  }
+});
+
+test("only the first four sections carry an icon and the popular row", () => {
+  const html = renderToStaticMarkup(React.createElement(Menu, {}));
+  const triggers = [
+    ...html.matchAll(/<a id="[^"]+-trigger" href="([^"]+)"[^>]*>(.*?)<\/a>/g)
+  ];
+  assert.equal(triggers.length, nav.length);
+  for (const [, link, content] of triggers) {
+    assert.equal(content.includes("<img"), !TEXT_ONLY.includes(link), link);
+  }
+  assert.doesNotMatch(html, /<ul aria-label="quick"/);
+  const popular = QUICK_LINKS.map((link) => ({ link, name: link }));
+  for (const category of nav) {
+    assert.deepEqual(
+      popularFor(category, popular),
+      TEXT_ONLY.includes(category.link) ? [] : popular
+    );
+  }
+});
+
+test("the search field and the collections stay out of the compact menu", () => {
+  const full = renderToStaticMarkup(React.createElement(Menu, {}));
+  const compact = renderToStaticMarkup(
+    React.createElement(Menu, { compact: true })
+  );
+  assert.match(full, /<input type="search"/);
+  assert.doesNotMatch(compact, /<input type="search"/);
+  for (const link of COLLECTION_LINKS) {
+    assert.ok(hrefs(full).includes(link), link);
+    assert.ok(!hrefs(compact).includes(link), link);
+  }
+});
+
+test("accessories are grouped by use and every type keeps one group", () => {
+  const { navGroups, searchNav, siblingRow } = load(
+    resolve(src, "lib/catalogNav.ts")
+  );
+  const groups = navGroups(accessoryMenu);
+  assert.deepEqual(
+    groups.map(({ key }) => key),
+    ["hookah", "coal", "care"]
+  );
+  assert.deepEqual(
+    groups[0].items.map(({ link }) => link.split("/").pop()),
+    [
+      "chasha",
+      "kolbi",
+      "kalaudi",
+      "shlangi",
+      "mundshtuki",
+      "personalni-mundshtuki",
+      "ushhilnyuvachi",
+      "tarilki"
+    ]
+  );
+  assert.deepEqual(
+    groups[1].items.map(({ link }) => link.split("/").pop()),
+    ["shhipczi", "koshyky-dlia-vuhillia", "rozpaliuvachi-dlia-vuhillia"]
+  );
+  assert.deepEqual(
+    sorted(groups.flatMap(({ items }) => items.map(({ link }) => link))),
+    sorted(accessoryMenu.list.map(({ link }) => link))
+  );
+  assert.deepEqual(navGroups(nav[0]), [{ key: null, items: nav[0].list }]);
+
+  assert.deepEqual(
+    searchNav(nav, " КОЛБ ").map(({ item }) => item.link),
+    ["/accessory/kolbi"]
+  );
+  assert.deepEqual(searchNav(nav, "  "), []);
+  assert.deepEqual(searchNav(nav, "qwerty"), []);
+
+  assert.equal(siblingRow(nav, "accessory", "missing"), null);
+  assert.equal(siblingRow(nav, "accessory", "kolbi").items, accessoryMenu.list);
 });

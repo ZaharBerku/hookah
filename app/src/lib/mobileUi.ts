@@ -1,15 +1,29 @@
+import type { CatalogMenuSource } from "@/lib/storefrontAnalytics";
+import { DESKTOP_MEDIA } from "@/utils/breakpoints";
 import { parseProductUrl } from "@/utils/seo/productRoute";
 
 export const OPEN_SEARCH_EVENT = "store:open-search";
 export const OPEN_MENU_EVENT = "store:open-menu";
+export const OPEN_CATALOG_EVENT = "store:open-catalog";
 export const RECENT_SEARCHES_KEY = "hookah.recentSearches";
 export const MAX_RECENT_SEARCHES = 5;
 
 export const openSearchSheet = () =>
   window.dispatchEvent(new Event(OPEN_SEARCH_EVENT));
 
-export const openCatalogMenu = () =>
-  window.dispatchEvent(new Event(OPEN_MENU_EVENT));
+export const openCatalogMenu = (source: CatalogMenuSource = "bottom_nav") =>
+  window.dispatchEvent(new CustomEvent(OPEN_MENU_EVENT, { detail: source }));
+
+export const openDesktopCatalog = (source: CatalogMenuSource) =>
+  window.dispatchEvent(new CustomEvent(OPEN_CATALOG_EVENT, { detail: source }));
+
+export const openCatalog = (source: CatalogMenuSource) =>
+  window.matchMedia(DESKTOP_MEDIA).matches
+    ? openDesktopCatalog(source)
+    : openCatalogMenu(source);
+
+export const menuSourceOf = (event: Event): CatalogMenuSource =>
+  (event as CustomEvent<CatalogMenuSource>).detail ?? "header_button";
 
 export const pushRecentSearch = (
   list: string[],

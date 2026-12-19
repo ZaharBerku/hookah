@@ -77,7 +77,7 @@ const BottomNav = observer(() => {
         </Link>
         <button
           type="button"
-          onClick={openCatalogMenu}
+          onClick={() => openCatalogMenu("bottom_nav")}
           aria-haspopup="dialog"
           className={itemClass(inCatalog)}
         >

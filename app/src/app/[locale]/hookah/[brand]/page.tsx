@@ -212,6 +212,7 @@ export default async function Brand(props: {
         intro={intro}
         slugBrand={params.brand}
         category={Category.HOOKAH}
+        sibling={params.brand}
         defaultPageFilter="hookah:*"
       />
       <SiblingBrands

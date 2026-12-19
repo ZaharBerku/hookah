@@ -10,12 +10,14 @@ interface SwitchLanguageProps {
   className?: string;
   textClassName?: string;
   activeClassName?: string;
+  variant?: "inline" | "segmented";
 }
 
 const SwitchLanguage: FC<SwitchLanguageProps> = ({
   className,
   textClassName = "text-dark",
-  activeClassName = "text-primary-text"
+  activeClassName = "text-primary-text",
+  variant = "inline"
 }) => {
   const pathname = usePathname();
   const router = useRouter();
@@ -43,6 +45,37 @@ const SwitchLanguage: FC<SwitchLanguageProps> = ({
     }
     router.replace(pathname, { locale: lang });
   };
+  if (variant === "segmented") {
+    return (
+      <div
+        role="group"
+        aria-label={t("language")}
+        className={cx(
+          "grid grid-cols-2 gap-1 rounded-xl bg-custom-accent-base p-1",
+          className
+        )}
+      >
+        {locales.map((local) => {
+          const isCurrent = currentLocation === local;
+          return (
+            <button
+              type="button"
+              lang={local}
+              aria-pressed={isCurrent}
+              onClick={() => handleChangeLanguage(local)}
+              key={local}
+              className={cx(
+                "min-h-[44px] rounded-lg text-base font-bold uppercase focus-visible:outline focus-visible:outline-2 focus-visible:outline-primary-text",
+                isCurrent ? "bg-black text-white" : "text-black"
+              )}
+            >
+              {local}
+            </button>
+          );
+        })}
+      </div>
+    );
+  }
   return (
     <div className={cx(className, "w-fit")}>
       <div className="flex flex-col w-auto gap-2 relative w-fit">

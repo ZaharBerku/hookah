@@ -79,7 +79,7 @@ function productOf(url) {
     if (path[0] === "accessory" && ACCESSORY_SUBTYPES.get(path[1])?.includes(path[2])) return null;
     const compositeId = path.at(-1);
     if (compositeId.length > MAX_COMPOSITE_ID_LENGTH ||
-      /[xXхХ×*]\d+$/.test(normalizeDigits(compositeId))) return null;
+      /[хХ×*]\d+$/.test(normalizeDigits(compositeId))) return null;
     const match = /^(\d{1,10})(?:-.+)?$/.exec(compositeId);
     const odId = Number(match?.[1]);
     return Number.isSafeInteger(odId) && odId > 0 && odId <= 2147483647

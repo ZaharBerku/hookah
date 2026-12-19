@@ -603,6 +603,50 @@ test("a legacy line fixed by odId and name alone is rebuilt with that name and r
   assert.equal(rebuilt.name, fixed.name);
 });
 
+for (const oldCompositeId of [undefined, "999999-old-slug"]) {
+  test(`correcting a ${oldCompositeId ? "stale" : "missing"} compositeId keeps the same legacy product`, async () => {
+    const { order, items, at } = await setup({ quantities: [2, 1] });
+    const [target, other] = items;
+    const legacy = { ...target, compositeId: oldCompositeId };
+    await f.orders().where("id", order.id).update({ order: JSON.stringify([legacy, other]) });
+    const partial = await remove(order, REASON.clientRefused, [line(1, 1)]);
+    assert.equal(partial.applied[0].stockEffect, "returned");
+
+    await f.updateOrder(order, { orderStatus: CANCELLED });
+    const [current, remaining] = await f.storedItems(order);
+    await f.updateOrder(order, { order: [{ ...current, compositeId: target.compositeId }, remaining] });
+    await f.updateOrder(order, { orderStatus: PROCESSING });
+
+    const removed = await remove(order, REASON.clientRefused, [line(1)]);
+    assert.equal(removed.outcome, "changed");
+    assert.equal(removed.applied[0].stockEffect, "returned");
+    assert.deepEqual(await f.stock(at(1)), [5, 5, 5, 5]);
+    assert.equal((await restore(order, [line(1)])).outcome, "changed");
+    const [rebuilt] = await f.storedItems(order);
+    assert.equal(rebuilt.compositeId, target.compositeId);
+    assert.equal(rebuilt.quantity, target.quantity);
+    assert.deepEqual(await f.stock(at(1)), [3, 3, 3, 3]);
+  });
+}
+
+test("replacing a resolvable legacy product with a different product is reported as edited", async () => {
+  const { order, items, at } = await setup({ quantities: [2, 1] });
+  const [target, other] = items;
+  const legacy = { ...target, compositeId: undefined };
+  await f.orders().where("id", order.id).update({ order: JSON.stringify([legacy, other]) });
+  assert.equal((await remove(order, REASON.clientRefused, [line(1, 1)])).outcome, "changed");
+
+  await f.updateOrder(order, { orderStatus: CANCELLED });
+  const [current, remaining] = await f.storedItems(order);
+  await f.updateOrder(order, { order: [{ ...current, compositeId: other.compositeId }, remaining] });
+  await f.updateOrder(order, { orderStatus: PROCESSING });
+
+  const result = await assertUnchanged(order, [at(1), at(2)], () =>
+    remove(order, REASON.clientRefused, [line(1)])
+  );
+  assert.deepEqual(result, { outcome: "edited" });
+});
+
 test("an unknown change kind or removal reason is refused", async () => {
   const { order } = await setup();
   await assert.rejects(

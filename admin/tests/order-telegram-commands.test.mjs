@@ -77,7 +77,8 @@ test("parseComment rejects malformed additions as a whole", () => {
     `${url} х100`,
     `${url} x21`,
     `${url}×2`,
-    `${url}x2`,
+    `${url}Х2`,
+    `${url}*2`,
     `${url}%D1%852?view=1`,
     Array(21).fill(url).join(" "),
   ]) {

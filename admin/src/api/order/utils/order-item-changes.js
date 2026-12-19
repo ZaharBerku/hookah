@@ -14,6 +14,7 @@ const {
   isStockReserved,
   lockAllStockRows,
   matchProductByOdId,
+  resolveStockProduct,
   releaseInTransaction,
   reserveInTransaction,
   runLockedOrder,
@@ -91,12 +92,11 @@ const sameProduct = (line, source) =>
   (line.compositeId || null) === (source.compositeId || null) &&
   toInteger(line.odId) === toInteger(source.odId);
 
-const keepsLegacyProductFix = async (source, { trx, products, limitLockWait }) => {
-  if (source.compositeId) return false;
-  const previous = stockItemOf(source, 0);
-  if (previous.odId === undefined) return true;
-  await limitLockWait();
-  return (await matchProductByOdId(trx, products, previous)) !== "matched";
+const keepsLegacyProductFix = async (line, source, { trx, products, limitLockWait }) => {
+  const previous = await resolveStockProduct(trx, products, stockItemOf(source, 0), limitLockWait);
+  if (!previous) return !source.compositeId;
+  const current = await resolveStockProduct(trx, products, stockItemOf(line, 0), limitLockWait);
+  return current !== null && stockKey(current) === stockKey(previous);
 };
 
 const readPositions = async (context, stacks, log) => {
@@ -131,7 +131,7 @@ const readPositions = async (context, stacks, log) => {
     if (!line) continue;
     if (!samePricing(line, source)) return { edited: true };
     const sameIdentity = sameProduct(line, source) && toInteger(line.id) === toInteger(source.id);
-    if (!sameIdentity && (addition || !(await keepsLegacyProductFix(source, context)))) {
+    if (!sameIdentity && (addition || !(await keepsLegacyProductFix(line, source, context)))) {
       return { edited: true };
     }
   }

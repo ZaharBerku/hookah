@@ -1550,6 +1550,38 @@ test("product URLs with a wrong route, foreign host, or glued quantity move no s
   }
 });
 
+test("an addition accepts exact product slugs that end in a Latin x and digits", async () => {
+  const order = await itemOrder([1]);
+  const hookah = await f.createProduct({ name: "Yahya hookah", category: null });
+  const seal = await f.createProduct({ name: "Yahya seal", category: null });
+  const hookahId = "595-kalyan-yahya-x225";
+  const sealId = "1024-silikonove-kilcze-ushhilnyuvach-yahya-0-2x5";
+  await f.products().where("document_id", hookah.documentId).update({ composite_id: hookahId, od_id: 595 });
+  await f.products().where("document_id", seal.documentId).update({ composite_id: sealId, od_id: 1024 });
+  const update = say(order,
+    `➕ https://hookahstore.com.ua/uk/hookah/yahya/${hookahId} ` +
+    `https://hookahstore.com.ua/uk/accessory/seals/yahya/${sealId}`);
+
+  assert.equal(await handle(update), "items");
+  const added = (await f.storedItems(order)).slice(1);
+  assert.deepEqual(added.map(({ compositeId, quantity }) => [compositeId, quantity]), [[hookahId, 1], [sealId, 1]]);
+  assert.deepEqual(await f.stock(hookah), [1, 1]);
+  assert.deepEqual(await f.stock(seal), [1, 1]);
+});
+
+test("a missing Latin x suffix match cannot add the product by odId", async () => {
+  const order = await itemOrder([1]);
+  const lotus = await f.createProduct({ name: "Lotus", category: null });
+  await f.products().where("document_id", lotus.documentId).update({ composite_id: "313-lotus", od_id: 313 });
+  const before = await snapshotOf(order);
+  const update = say(order, "➕ https://hookahstore.com.ua/uk/accessory/kalaudi/kaloud/313-lotusx2");
+
+  assert.equal(await handle(update), "rejected");
+  assertReply(messageOf(update).message_id, "Нічого не змінено: не знайдено товар за посиланням (313-lotusx2).");
+  await assertUntouched(order, before);
+  assert.deepEqual(await f.stock(lotus), [2, 2]);
+});
+
 test("ambiguous and unpublished product URLs produce distinct replies without moving stock", async () => {
   const order = await itemOrder([1, 1]);
   const product = order.at(1);

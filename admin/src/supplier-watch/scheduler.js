@@ -1,7 +1,7 @@
 "use strict";
 
 const { SUPPLIER_UID } = require("./content-types");
-const { resetInterruptedRuns, waitForSupplierRuns } = require("./crawl");
+const { cancelDealerSampleWaits, resetInterruptedRuns, waitForSupplierRuns } = require("./crawl");
 const { runAndReport } = require("./run");
 const { DAY_MS, DEFAULT_FAILED_RETRY_MS, failedRetryMsOf, isDue } = require("./schedule");
 const { startCommandPoller, stopCommandPoller } = require("./commands");
@@ -86,7 +86,9 @@ const startSupplierWatchScheduler = (strapi) => {
 const stopSupplierWatchScheduler = async (strapi, { timeoutMs } = {}) => {
   schedulers.get(strapi)?.stop();
   schedulers.delete(strapi);
+  cancelDealerSampleWaits(strapi);
   await stopCommandPoller(strapi);
+  cancelDealerSampleWaits(strapi);
   const configured = Number(strapi.config?.get?.("supplier-watch.shutdownWaitMs", DEFAULT_SHUTDOWN_WAIT_MS));
   const wait = timeoutMs ?? (Number.isFinite(configured) && configured >= 0 ? configured : DEFAULT_SHUTDOWN_WAIT_MS);
   const ended = await waitForSupplierRuns(wait);

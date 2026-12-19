@@ -2,6 +2,7 @@
 
 const { getAdapter } = require("./adapters");
 const { createHttpClient } = require("./http");
+const { scrubCredentials } = require("./html");
 const { SUPPLIER_ITEM_UID, SUPPLIER_UID, SUPPLIER_WATCH_SETTINGS_UID, SUPPLIER_WATCH_UID } = require("./content-types");
 const { append, collectRetail, verifyCosts } = require("./kalyanchik-costs");
 const { findBannedCategory, ineligibilityReasons, toList } = require("./rules");
@@ -13,13 +14,29 @@ const MIN_LISTING_SHARE = 0.5;
 const SHRINK_RUNS_BEFORE_ACCEPT = 2;
 const MAX_LISTING_PAGES = 500;
 const STALE_RUN_MS = 6 * 60 * 60 * 1000;
+const DEALER_SAMPLE_WAIT_MS = 90_000;
+const KALYANCHIK_ADAPTER = "kalyanchik-opt";
 const ID_CHUNK = 500;
 const DATA_FIELDS = ["url", "name", "brand", "model", "price", "inStock", "options"];
 const KEPT_WHEN_MISSING = ["brand", "model", "price"];
 const RESTORABLE_STATES = new Set(["new", "linked", "drafted", "ignored"]);
 const FINISHED_STATUSES = new Set(["ok", "partial", "failed", "blocked", "skipped"]);
 
-const runningSuppliers = new Set();
+const runningSuppliers = new Map();
+let dealerSampleFinished = null;
+
+const acquireDealerSampleLock = (supplier, now = Date.now()) => {
+  const lastRunAt = new Date(supplier.lastRunAt).getTime();
+  const running = supplier.lastRunStatus === "running" && supplier.lastRunAt != null &&
+    (!Number.isFinite(lastRunAt) || lastRunAt >= now - STALE_RUN_MS);
+  if (dealerSampleFinished || running || [...runningSuppliers.values()].includes(KALYANCHIK_ADAPTER)) return null;
+  let finish;
+  dealerSampleFinished = new Promise((resolve) => { finish = resolve; });
+  return () => {
+    dealerSampleFinished = null;
+    finish(true);
+  };
+};
 
 class WatchFailure extends Error {
   constructor(code, message, { url = null, status = null, details = null } = {}) {
@@ -43,8 +60,6 @@ const withoutCredentials = (raw) => {
     return String(raw).replace(/\/\/[^/?#\s]*@/, "//");
   }
 };
-
-const scrubCredentials = (text) => String(text).replace(/\/\/[^/?#\s@]*@/g, "//");
 
 const toNumber = (value) => {
   if (value === null || value === undefined || value === "") return null;
@@ -696,7 +711,7 @@ const verifyWholesaleCosts = (ctx, evidence, { costs, incompleteUrls }) => {
     ctx.warnings.push({
       code: "kalyanchik-retail-price-rejected",
       count: rejectedRetailCosts.size,
-      names: [...rejectedRetailCosts.values()].sort().slice(0, 3).map(scrubCredentials),
+      names: [...rejectedRetailCosts.values()].sort().slice(0, 3).map((name) => scrubCredentials(name)),
       message: "dealer prices equal to confirmed retail were rejected; previous costs are kept",
     });
   }
@@ -1118,10 +1133,14 @@ const runCrawl = async (options) => {
   };
 };
 
-const acquireSupplierLock = async (strapi, supplier, startedAt) => {
+const acquireSupplierLock = async (strapi, supplier, startedAt, sample, signal) => {
   if (runningSuppliers.has(supplier.documentId)) return false;
-  runningSuppliers.add(supplier.documentId);
+  runningSuppliers.set(supplier.documentId, supplier.adapter);
+  let acquired = false;
   try {
+    if (sample && !(await waitWithTimeout(sample, DEALER_SAMPLE_WAIT_MS, signal))) return false;
+    if (signal?.aborted) return false;
+
     const { count } = await strapi.db.query(SUPPLIER_UID).updateMany({
       where: {
         id: supplier.id,
@@ -1134,13 +1153,11 @@ const acquireSupplierLock = async (strapi, supplier, startedAt) => {
       },
       data: { lastRunStatus: "running", lastRunAt: startedAt },
     });
-    if (count === 1) return true;
-  } catch (error) {
-    runningSuppliers.delete(supplier.documentId);
-    throw error;
+    acquired = count === 1;
+    return acquired;
+  } finally {
+    if (!acquired) runningSuppliers.delete(supplier.documentId);
   }
-  runningSuppliers.delete(supplier.documentId);
-  return false;
 };
 
 const errorText = (error) => scrubCredentials(error?.message ?? error);
@@ -1165,6 +1182,13 @@ const releaseSupplierLock = async (strapi, supplier, startedAt, status, { full, 
 };
 
 const inFlight = new Set();
+const waitingForSample = new Map();
+
+const cancelDealerSampleWaits = (strapi) => {
+  for (const [controller, owner] of waitingForSample) {
+    if (owner === strapi) controller.abort();
+  }
+};
 
 const taskStatus = (strapi, supplier, value) => {
   if (FINISHED_STATUSES.has(value?.status)) return value.status;
@@ -1175,39 +1199,55 @@ const taskStatus = (strapi, supplier, value) => {
 // `full` marks a run of all watches in the supplier's own mode; only a full run started by the scheduler
 // (`scheduled`) moves the night schedule.
 const withSupplierLock = async ({ strapi, supplier, startedAt = new Date(), full = false, scheduled = false }, task) => {
-  if (!(await acquireSupplierLock(strapi, supplier, startedAt))) return { locked: false, value: null };
+  const sample = supplier.adapter === KALYANCHIK_ADAPTER ? dealerSampleFinished : null;
+  const controller = sample ? new AbortController() : null;
+  if (controller) waitingForSample.set(controller, strapi);
   const work = (async () => {
+    const locked = await acquireSupplierLock(strapi, supplier, startedAt, sample, controller?.signal);
+    if (!locked) return { locked: false, value: null };
     let status = "failed";
     try {
+      if (controller?.signal.aborted) {
+        status = "skipped";
+        return { locked: false, value: null };
+      }
+      waitingForSample.delete(controller);
       const value = await task();
       status = taskStatus(strapi, supplier, value);
       return { locked: true, value };
     } finally {
-      await releaseSupplierLock(strapi, supplier, startedAt, status, { full, scheduled });
+      await releaseSupplierLock(strapi, supplier, startedAt, status, { full: full && !controller?.signal.aborted, scheduled });
     }
   })();
   inFlight.add(work);
   try {
     return await work;
   } finally {
+    waitingForSample.delete(controller);
     inFlight.delete(work);
   }
 };
 
-const waitForSupplierRuns = async (timeoutMs) => {
-  if (inFlight.size === 0) return true;
+const waitWithTimeout = async (work, timeoutMs, signal) => {
   let timer;
+  let cancel;
   const timeout = new Promise((resolve) => {
-    timer = setTimeout(() => resolve(false), timeoutMs);
+    cancel = () => resolve(false);
+    signal?.addEventListener("abort", cancel, { once: true });
+    timer = setTimeout(cancel, timeoutMs);
     timer.unref?.();
   });
-  const settled = Promise.allSettled([...inFlight]).then(() => true);
   try {
-    return await Promise.race([settled, timeout]);
+    return await Promise.race([work, timeout]);
   } finally {
     clearTimeout(timer);
+    signal?.removeEventListener("abort", cancel);
   }
 };
+
+const waitForSupplierRuns = (timeoutMs) => inFlight.size === 0
+  ? Promise.resolve(true)
+  : waitWithTimeout(Promise.allSettled([...inFlight]).then(() => true), timeoutMs);
 
 const isSupplierRunning = (documentId) => runningSuppliers.has(documentId);
 
@@ -1279,6 +1319,8 @@ module.exports = {
   MIN_LISTING_SHARE,
   STALE_RUN_MS,
   WatchFailure,
+  acquireDealerSampleLock,
+  cancelDealerSampleWaits,
   crawlSupplier,
   isSupplierRunning,
   resetInterruptedRuns,

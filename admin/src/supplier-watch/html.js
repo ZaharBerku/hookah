@@ -9,6 +9,12 @@ class ParseError extends Error {
   }
 }
 
+const scrubCredentials = (text, secrets = []) => {
+  let safe = String(text).replace(/\/\/[^/?#\s@]*@/g, "//");
+  for (const secret of secrets) safe = safe.replaceAll(secret, "[redacted]");
+  return safe;
+};
+
 const NAMED_ENTITIES = {
   amp: "&",
   lt: "<",
@@ -64,4 +70,4 @@ const parsePrice = (text) => {
   return Number.isFinite(value) && value > 0 ? value : null;
 };
 
-module.exports = { ParseError, attribute, decodeEntities, hasClass, openingTags, parsePrice, stripNonContent, textOf };
+module.exports = { ParseError, attribute, decodeEntities, hasClass, openingTags, parsePrice, scrubCredentials, stripNonContent, textOf };

@@ -25,11 +25,12 @@ const REQUEST_HEADERS = {
 };
 
 class HttpError extends Error {
-  constructor(message, { url, status = null, retryable = false, retryAfterMs = null } = {}) {
+  constructor(message, { url, status = null, retryable = false, retryAfterMs = null, code } = {}) {
     super(url ? `${message} (${url})` : message);
     this.name = "HttpError";
     this.url = url ?? null;
     this.status = status;
+    this.code = code;
     this.retryable = retryable;
     this.retryAfterMs = retryAfterMs;
   }
@@ -144,12 +145,17 @@ const createHttpClient = ({
         const { status, headers = {} } = response;
         jar?.store(url.hostname, headers["set-cookie"]);
         if (REDIRECT_STATUSES.has(status) && headers.location) {
-          if (hop >= options.maxRedirects) throw new HttpError("too many redirects", { url: url.href });
+          if (hop >= options.maxRedirects) throw new HttpError("too many redirects", { url: url.href, status, code: "REDIRECT_LIMIT" });
+          let nextUrl;
           try {
-            url = parseTarget(headers.location, url);
+            nextUrl = parseTarget(headers.location, url);
           } catch (error) {
-            throw new HttpError(`redirect refused: ${error.message}`, { url: url.href });
+            throw new HttpError(`redirect refused: ${error.message}`, { url: url.href, status, code: "REDIRECT_REFUSED" });
           }
+          if (options.allowRedirect && !options.allowRedirect(nextUrl)) {
+            throw new HttpError("redirect refused", { url: url.href, status, code: "REDIRECT_REFUSED" });
+          }
+          url = nextUrl;
           body = null;
           continue;
         }

@@ -22,7 +22,7 @@ const collectRetail = (observations, externalIdFromUrl) => {
   const retail = new Map();
   for (const { card, page, run } of observations) {
     if (page) {
-      append(retail, page.externalId, { price: page.price, invalid: page.price === null, inStock: page.inStock, run });
+      append(retail, page.externalId, { price: page.price, invalid: page.price === null, inStock: page.inStock, name: page.name, run });
     }
     // A card's ID or its own page can identify retail even when that URL is shared as an alias.
     const directId = card.externalId ?? page?.externalId;
@@ -33,6 +33,7 @@ const collectRetail = (observations, externalIdFromUrl) => {
         price: ambiguous ? null : card.price,
         invalid: card.priceInvalid || (ambiguous && card.price !== null),
         inStock: card.inStock,
+        name: card.name,
         run,
       });
     }
@@ -48,42 +49,36 @@ const verifyCosts = ({ idsByUrl, redirected, retail }, costs, incomplete, listin
     if (card.price === null) continue;
     const ids = idsByUrl.get(card.url) ?? [];
     const id = card.externalId ?? (ids.length === 1 ? ids[0] : null);
-    if (id && !redirected.has(card.url)) append(byId, id, card);
+    if (/^\d+$/.test(id ?? "") && !redirected.has(card.url)) append(byId, id, card);
     else incomplete.add(card.listingUrl);
   }
 
   const verified = new Map();
-  let matchedCount = 0;
-  let equalCount = 0;
+  const rejectedRetailCosts = new Map();
   for (const id of new Set([...retail.keys(), ...byId.keys()])) {
     const entries = retail.get(id) ?? [];
     const cards = byId.get(id) ?? [];
-    const prices = entries.map(({ price }) => price).filter((price) => price !== null);
+    const retailPrice = entries.reduce((lowest, { price }) => price === null ? lowest : Math.min(lowest, price), Infinity);
     const costs = new Set(cards.map(({ price }) => price));
     const [cost] = costs;
-    const confirmed = prices.length > 0 && !hasInvalidRetail(entries);
-    if (confirmed && costs.size > 0) {
-      matchedCount += 1;
-      if (cards.some((card) => prices.some((price) => Math.abs(price - card.price) < 0.005))) equalCount += 1;
+    const confirmed = Number.isFinite(retailPrice) && !hasInvalidRetail(entries);
+    if (confirmed && costs.size === 1) {
+      if (cost === retailPrice) {
+        const [name] = entries.map(({ name }) => name).filter(Boolean).sort();
+        rejectedRetailCosts.set(id, name ?? id);
+        continue;
+      }
+      if (cost <= 1.5 * retailPrice) {
+        verified.set(id, cost);
+        continue;
+      }
     }
-    if (confirmed && costs.size === 1 && prices.every((price) => cost <= 1.5 * price)) {
-      verified.set(id, cost);
-    } else if (costs.size > 1 || (entries.length > 0 && (costs.size > 0 || entries.some(({ inStock }) => inStock)))) {
+    if (costs.size > 1 || (entries.length > 0 && (costs.size > 0 || entries.some(({ inStock }) => inStock)))) {
       for (const card of cards) incomplete.add(card.listingUrl);
       for (const { run } of entries) if (run?.status === "ok") incomplete.add(listingUrlOf(run));
     }
   }
-
-  if (matchedCount < 3 || equalCount * 2 <= matchedCount) return { verified };
-  return {
-    verified: new Map(),
-    warning: {
-      code: "kalyanchik-dealer-cost-equals-retail",
-      equalCount,
-      matchedCount,
-      message: `Kalyanchik dealer prices matched retail for ${equalCount} of ${matchedCount} items; previous costs are kept`,
-    },
-  };
+  return { verified, rejectedRetailCosts };
 };
 
 module.exports = { append, collectRetail, hasInvalidRetail, verifyCosts };

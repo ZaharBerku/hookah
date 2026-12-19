@@ -393,8 +393,22 @@ describe("kalyanchik-opt product pages", () => {
     assert.equal(parse("<span>4800 грн</span><span>1500 грн</span>").price, null);
     assert.equal(parse("<span>1</span><span>500 грн</span>").price, null);
     assert.equal(parse('<span class="old-price">4800 грн</span><span>1&nbsp;500 грн</span>').price, 1500);
-    assert.throws(() => parse("<span>Unavailable</span>"), isParseError(/recommended retail price/));
-    assert.throws(() => parse("<div>2000 грн</div>"), isParseError(/recommended retail price/));
+    assert.equal(parse("<span>Unavailable</span>").price, null);
+    assert.equal(parse("<div>2000 грн</div>").price, null);
+  });
+
+  test("skips whole struck retail rows and rejects multiple active rows", () => {
+    const url = `${SITE}/10238_kalyan_hornet_eco_01/`;
+    const page = fixture("product-no-options.html");
+    const activeRow = '<div class="one-card__model"><span>Цена РРЦ: </span><span>1500 грн </span></div>';
+    const oldRow = activeRow.replace("1500", "4800");
+    const parse = (markup) => adapter.parseProduct(page.replace(activeRow, markup), url, { requestUrl: url });
+    for (const tag of ["del", "s", "strike"]) {
+      assert.equal(parse(`<${tag}>${oldRow}</${tag}>${activeRow}`).price, 1500, tag);
+    }
+    assert.equal(parse(oldRow.replace("one-card__model", "one-card__model old-price") + activeRow).price, 1500);
+    assert.equal(parse(oldRow + activeRow).price, null);
+    assert.equal(parse(`<del>${oldRow}</del>`).price, null);
   });
 
   test("an out of stock product keeps its price and has no options", () => {

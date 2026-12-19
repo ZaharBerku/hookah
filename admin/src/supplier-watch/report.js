@@ -109,6 +109,7 @@ const statusLines = (result) => {
 const shrinkText = (reason) => {
   if (!Number.isInteger(reason.listed) || !Number.isInteger(reason.previous)) return null;
   const now = reason.listed === 0 ? "лістинг порожній" : `у лістингу ${reason.listed} товарів`;
+  if (reason.incomplete) return `${now}, минулого разу було ${reason.previous}. Не вдалося прочитати весь лістинг`;
   const when = reason.runsLeft === 1 ? "на наступному обході" : `у ${reason.runsLeft} наступних обходах поспіль`;
   return `${now}, минулого разу було ${reason.previous}. Якщо стільки ж буде ${when}, це число стане новою базою; щоб прийняти його одразу, очистіть lastListedCount у правилі`;
 };
@@ -254,7 +255,7 @@ const WARNING_TEXT = {
       .join("; ");
     return `немає свіжих даних іншого прив'язаного постачальника (${who}), тож ${what || "товар"} не змінено`;
   },
-  "supplier-item-changed": () => "ідентифікатор позиції постачальника змінився під час обходу, товар залишено без змін",
+  "supplier-item-changed": () => "прив’язка або ідентифікатор позиції постачальника змінилися під час обходу, товар залишено без змін",
   "product-changed": () => "товар змінився під час обходу (замовлення чи редагування), перевірю наступного разу",
   "product-busy": () => "товар був зайнятий замовленням, перевірю наступного разу",
   "product-missing": () => "товару вже немає в каталозі",
@@ -274,8 +275,8 @@ const CRAWL_WARNING_TEXT = {
     `ціни закупки прочитано не з усіх лістингів (${warning.detail ?? warning.message}), для решти закупка лишається попередня`,
   "kalyanchik-dealer-listing-incomplete": (warning) =>
     `не вдалося прочитати всі дилерські ціни Kalyanchik${warning.detail ? ` (${warning.detail})` : ""}, для цих товарів лишається попередня закупка`,
-  "kalyanchik-dealer-cost-equals-retail": (warning) =>
-    `у Kalyanchik для ${warning.equalCount} із ${warning.matchedCount} товарів дилерська ціна збігається з роздрібною, усі дилерські ціни цього прогону відкинуто, закупка лишається попередня`,
+  "kalyanchik-retail-price-rejected": (warning) =>
+    `у Kalyanchik дилерська ціна збігається з РРЦ для ${warning.count} товарів (${warning.names.map((name) => shorten(name)).join(", ")}). Закупка лишається попередня. За потреби задайте її вручну`,
   "dealer-cost-missing": (warning) =>
     `${warning.count} прив'язаних товарів у наявності цього разу без дилерської ціни, для них лишається попередня закупка`,
   "dealer-costs-failed": (warning) => `ціни закупки не прочитано через помилку (${warning.message}), закупка лишається попередня`,
@@ -297,9 +298,12 @@ const warningLines = (result) => {
   for (const item of collect(result, "linkedItems")) if (item.stale) stale.set(item.documentId, item);
   for (const item of excluded) if (item.reason === "page-error" && !stale.has(item.documentId)) stale.set(item.documentId, item);
   for (const item of stale.values()) {
-    lines.push(`• ${item.name || item.externalId}: картку постачальника не вдалося відкрити, ціну й наявність не перевірено${item.url ? ` — ${item.url}` : ""}`);
+    const reason = item.retailInvalid
+      ? "роздрібну ціну (РРЦ) не підтверджено, ціну й наявність не змінено"
+      : "картку постачальника не вдалося відкрити, ціну й наявність не перевірено";
+    lines.push(`• ${item.name || item.externalId}: ${reason}${item.url ? ` — ${item.url}` : ""}`);
   }
-  for (const item of excluded.filter((entry) => entry.reason === "page-not-read-this-run")) {
+  for (const item of excluded.filter((entry) => entry.reason === "page-not-read-this-run" && !stale.has(entry.documentId))) {
     lines.push(`• ${item.name || item.externalId}: дані постачальника цього разу не оновлено (наприклад, товар прив'язали під час обходу), ціну й наявність не змінено, перевірю наступного обходу${item.url ? ` — ${item.url}` : ""}`);
   }
   const okWatches = new Set(watchesOf(result).filter((watch) => watch.status === "ok").map((watch) => watch.watch.documentId));

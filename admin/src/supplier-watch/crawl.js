@@ -260,6 +260,7 @@ const createCrawlContext = async ({
     written: new Set(),
     dealerCostsRead: false,
     verifiedDealerCosts: new Map(),
+    rejectedRetailCosts: new Map(),
     confirmedCosts: new Map(),
     keptCosts: 0,
     warnings: [],
@@ -335,6 +336,13 @@ const shrinkOf = (watch) => ({
 const checkShrink = (ctx, run, listed) => {
   const previous = Number(run.watch.lastListedCount) || 0;
   if (previous === 0 || listed >= previous * ctx.minListingShare) return;
+  if (run.listingIncomplete) {
+    throw new WatchFailure(
+      "listing-shrank",
+      `incomplete listing has ${listed} readable items, the previous successful run saw ${previous}`,
+      { url: run.watch.listingUrl, details: { listed, previous, incomplete: true } }
+    );
+  }
   const shrink = shrinkOf(run.watch);
   const streak = shrink.count === listed ? shrink.streak : 0;
   if (streak >= SHRINK_RUNS_BEFORE_ACCEPT) {
@@ -363,7 +371,8 @@ const walkWatch = async (ctx, run) => {
       for (const error of listing.errors) {
         run.errors.push({ code: "listing-error", url: withoutCredentials(error.url ?? run.watch.listingUrl), ...errorDetails(error) });
       }
-    } else if (!productPage) checkShrink(ctx, run, listing.cards.length);
+    }
+    if (!productPage) checkShrink(ctx, run, listing.cards.length);
   } catch (error) {
     failRun(run, error);
   }
@@ -520,7 +529,7 @@ const observeCard = async (ctx, run, card) => {
   }
   if (!item && !page) return;
 
-  const retailInvalid = ctx.adapter.name === "kalyanchik-opt" && Boolean(card.priceInvalid || (page && page.price === null));
+  const retailInvalid = ctx.adapter.name === "kalyanchik-opt" && Boolean(page ? page.price === null : card.priceInvalid);
   const obs = { item, card, page, pageError, externalId: item?.externalId ?? String(page.externalId), retailInvalid, listers: [run] };
   ctx.observations.push(obs);
   ctx.obsByUrl.set(card.url, obs);
@@ -542,23 +551,25 @@ const observeWatch = async (ctx, run) => {
   }
 };
 
-const readWholesalePages = async (ctx, dealerCards = []) => {
+const readWholesalePages = async (ctx, retailCards, dealerCards = []) => {
   const byUrl = new Map();
   const retailIds = new Set();
-  for (const obs of ctx.wholesaleCards) {
+  for (const obs of retailCards) {
     append(byUrl, obs.card.url, obs);
     if (obs.card.externalId && positivePrice(obs.card.price) !== null) retailIds.add(obs.card.externalId);
   }
+  const dealerIdsWithoutRetail = new Set();
   const pricedDealerUrls = new Set();
-  for (const card of dealerCards) {
-    if (card.price === null || retailIds.has(card.externalId)) continue;
-    pricedDealerUrls.add(card.url);
+  for (const { externalId, price, url } of dealerCards) {
+    if (price === null || retailIds.has(externalId)) continue;
+    if (externalId) dealerIdsWithoutRetail.add(externalId);
+    pricedDealerUrls.add(url);
   }
   for (const observations of byUrl.values()) {
     const request = observations.find(({ run, card }) => {
-      if (run?.status !== "ok") return false;
+      if (!run) return false;
       const item = card.externalId ? ctx.byExternalId.get(card.externalId) : ctx.byUrl.get(card.url);
-      return !item || needsProductPage(ctx, item, card) || pricedDealerUrls.has(card.url);
+      return !item || needsProductPage(ctx, item, card) || dealerIdsWithoutRetail.has(card.externalId) || pricedDealerUrls.has(card.url);
     });
     if (!request) continue;
     const { run, card } = request;
@@ -677,8 +688,15 @@ const loadCosts = async (ctx, runs) => {
 
 const verifyWholesaleCosts = (ctx, evidence, { costs, incompleteUrls }) => {
   const incomplete = new Set(incompleteUrls);
-  const { verified, warning } = verifyCosts(evidence, costs, incomplete, (run) => withoutCredentials(run.watch.listingUrl));
-  if (warning) ctx.warnings.push(warning);
+  const { verified, rejectedRetailCosts } = verifyCosts(evidence, costs, incomplete, (run) => withoutCredentials(run.watch.listingUrl));
+  if (rejectedRetailCosts.size > 0) {
+    ctx.warnings.push({
+      code: "kalyanchik-retail-price-rejected",
+      count: rejectedRetailCosts.size,
+      names: [...rejectedRetailCosts.values()].sort().slice(0, 3).map(scrubCredentials),
+      message: "dealer prices equal to confirmed retail were rejected; previous costs are kept",
+    });
+  }
   if (incomplete.size > 0) {
     ctx.warnings.push({
       code: "kalyanchik-dealer-listing-incomplete",
@@ -687,7 +705,8 @@ const verifyWholesaleCosts = (ctx, evidence, { costs, incompleteUrls }) => {
     });
   }
   ctx.verifiedDealerCosts = verified;
-  ctx.dealerCostsRead = !warning;
+  ctx.rejectedRetailCosts = rejectedRetailCosts;
+  ctx.dealerCostsRead = true;
 };
 
 const observedCost = (ctx, obs) =>
@@ -767,7 +786,8 @@ const updateItem = async (ctx, run, owner, obs, cost) => {
   if (cost !== null && !sameValue("price", item.costPrice, cost)) Object.assign(data, { costPrice: cost, costChangedAt: ctx.runAt });
 
   const candidate = { ...item, ...data };
-  if (ctx.dealerCostsRead && cost === null && item.costPrice !== null && candidate.inStock === true && isLinked(ctx, item)) ctx.keptCosts += 1;
+  if (ctx.dealerCostsRead && cost === null && !ctx.rejectedRetailCosts.has(obs.externalId) &&
+      item.costPrice !== null && candidate.inStock === true && isLinked(ctx, item)) ctx.keptCosts += 1;
   const previousState = item.state;
   const fromState = previousState === "gone" ? restoredState(item) : previousState;
   const { state, reasons } = nextStateFor(ctx, owner, obs, fromState, candidate);
@@ -824,7 +844,13 @@ const updateItem = async (ctx, run, owner, obs, cost) => {
   if (returned) run.returnedItems.push(state === "ignored" ? { ...summary, reasons: reasons ?? [] } : summary);
   else if (reportNew) run.newItems.push(summary);
   else if (stateChanged && state === "ignored") run.ignoredItems.push({ ...summary, reasons: reasons ?? [] });
-  if (isLinked(ctx, item) && !summary.ownStockOnly) run.linkedItems.push({ ...summary, stale: obs.pageError !== null || obs.retailInvalid === true });
+  if (isLinked(ctx, item) && !summary.ownStockOnly) {
+    run.linkedItems.push({
+      ...summary,
+      stale: obs.pageError !== null || obs.retailInvalid === true,
+      ...(obs.retailInvalid && !obs.pageError ? { retailInvalid: true } : {}),
+    });
+  }
   if (page && !ctx.wholesaleCards && !obs.retailInvalid) ctx.pageRead.add(item.id);
 };
 
@@ -906,7 +932,7 @@ const markSeen = async (ctx) => {
     });
   }
   const presentWithMisses = ctx.items
-    .filter((item) => item.missedRuns > 0 && ctx.listedItems.has(item.id) && !ctx.seen.has(item.id) && !ctx.identityChanged.has(item.id));
+    .filter((item) => item.missedRuns > 0 && item.state !== "gone" && ctx.listedItems.has(item.id) && !ctx.seen.has(item.id) && !ctx.identityChanged.has(item.id));
   for (const chunk of chunks(presentWithMisses.map(({ id }) => id))) {
     await ctx.strapi.db.query(SUPPLIER_ITEM_UID).updateMany({
       where: { id: { $in: chunk } },
@@ -1053,8 +1079,9 @@ const runCrawl = async (options) => {
     if (!productPages) await walkBannedListings(ctx, runs);
     if (ctx.wholesaleCards) {
       const dealer = await loadCosts(ctx, runs);
-      await readWholesalePages(ctx, dealer?.costs);
-      const evidence = collectRetail(ctx.wholesaleCards, ctx.adapter.externalIdFromUrl);
+      const retailCards = ctx.wholesaleCards.filter(({ run }) => !run || run.status === "ok");
+      await readWholesalePages(ctx, retailCards, dealer?.costs);
+      const evidence = collectRetail(retailCards, ctx.adapter.externalIdFromUrl);
       observeWholesale(ctx, evidence.retail);
       if (dealer) verifyWholesaleCosts(ctx, evidence, dealer);
     } else {

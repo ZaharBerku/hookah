@@ -329,10 +329,10 @@ describe("supplier watch report", () => {
       code: "min-margin-fixed", productName: `Fixed ${index}`, fixedPrice: 900, floorPrice: 1000,
     }));
     const text = formatRunReport(result({
-      crawl: { ...result().crawl, warnings: [{ code: "kalyanchik-dealer-cost-equals-retail", equalCount: 3, matchedCount: 3 }] },
+      crawl: { ...result().crawl, warnings: [{ code: "kalyanchik-retail-price-rejected", count: 5, names: ["Hornet A", "Hornet B", "Hornet C"] }] },
       apply: { ...result().apply, warnings },
     })).join("\n");
-    assert.match(text, /Попередження \(16\):\n• у Kalyanchik для 3 із 3 товарів[^\n]+\n• Fixed 0:/);
+    assert.match(text, /Попередження \(16\):\n• у Kalyanchik дилерська ціна збігається з РРЦ для 5 товарів \(Hornet A, Hornet B, Hornet C\)[^\n]+\n• Fixed 0:/);
     assert.match(text, /… і ще 1/);
     assert.doesNotMatch(text, /Fixed 14:/);
   });

@@ -529,21 +529,19 @@ retail for a priced numeric item. Numeric card URLs identify their own IDs even 
 share a canonical URL. A page that redirects to a different ID blocks the original card URL
 for dealer pricing. URLs without an ID need a single confirmed match in the current crawl.
 
-The dealer observations for an ID must agree. The cost can be at most 1.5 times the lowest retail
-price observed for the ID on a card or product page. A card with no price can use retail from a
-product page or another card. Ambiguous or invalid retail keeps the stored price and prevents its
-use in that run's sale-price calculation. Failed dealer reads keep the previous cost. The
-incomplete-listing warning names affected listings, including those with unresolved priced aliases.
-Guest listing errors preserve readable cards and suspend miss counting. An item write error is
-reported and the item counts as present for miss detection.
+A dealer cost is accepted for a numeric product ID when its dealer observations agree and this
+crawl confirms retail for that ID. Retail is the lowest price from its cards or product pages.
+A card with no price can use retail from a product page or another card. An ambiguous or invalid
+retail observation prevents confirmation. The dealer cost must differ from retail and can be at
+most 1.5 times retail. The report lists the count and examples of exact retail matches so an admin
+can set costs manually. Rejected costs and failed dealer reads keep the previous cost.
 
-The retail-match guard counts every ID with a dealer value and confirmed retail, including IDs
-that fail individual cost checks and IDs with confirmed card retail whose product page failed.
-If any dealer value equals any retail value for more than half of a sample of at least three IDs,
-the run reports both counts and discards all dealer prices from that crawl. If the supplier-item
-document or external ID changes between the crawl, planning or writing, the affected product's
-changes are skipped and the report explains why. With either credential missing, the guest crawl
-runs on its own and batches last-seen updates for unchanged items.
+The incomplete-listing warning names affected listings, including those with unresolved priced
+aliases. Guest listing errors suspend miss counting. Readable cards are used when the listing
+passes the shrink check. An item write error is reported and the item counts as present for miss
+detection. If a supplier link, supplier-item document, or its external ID changes after planning,
+the affected product changes are skipped and the report explains why. With either credential
+missing, the guest crawl runs on its own and batches last-seen updates for unchanged items.
 
 To verify the dealer prices after deploy, run `supplier_watch_run` with `mode: "report"` and one
 `watchDocumentIds` entry. Each watch has a `crawl.watches[].counts.costPricesRead` count of items

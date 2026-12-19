@@ -374,14 +374,19 @@ const parseProduct = (html, pageUrl, { brands, requestUrl } = {}) => {
   const name = title ? textOf(title[1]).replace(TITLE_SUFFIX, "") : "";
   if (!name) throw new ParseError("product page without a name", pageUrl);
 
-  const label = DomUtils.findOne((node) => node.name === "span" && DomUtils.textContent(node).trim() === PRICE_LABEL, parseDOM(info));
-  const siblings = label?.parent.children ?? [];
-  const values = label ? siblings.slice(siblings.indexOf(label) + 1) : [];
-  const priceText = values.map(priceTextOf).join("\n");
-  if (!values.some((node) => node.name === "span" && !isStruck(node)) || !/\d/.test(priceText)) {
-    throw new ParseError("product page without a recommended retail price", pageUrl);
+  const nodes = parseDOM(info);
+  const isRetailLabel = (node) => node.name === "span" && DomUtils.textContent(node).trim() === PRICE_LABEL;
+  if (!DomUtils.findOne(isRetailLabel, nodes)) throw new ParseError("product page without a recommended retail price", pageUrl);
+  for (const struck of DomUtils.findAll(isStruck, nodes)) DomUtils.removeElement(struck);
+
+  const labels = DomUtils.findAll(isRetailLabel, nodes);
+  let price = null;
+  if (labels.length === 1) {
+    const [label] = labels;
+    const siblings = label.parent.children;
+    const values = siblings.slice(siblings.indexOf(label) + 1);
+    if (values.some((node) => node.name === "span")) price = singlePrice(values.map(priceTextOf).join("\n"));
   }
-  const price = singlePrice(priceText);
 
   const available = openingTags(info, "span").map(([tag]) => tag);
   let inStock;

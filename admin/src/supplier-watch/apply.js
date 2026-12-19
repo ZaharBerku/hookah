@@ -1,7 +1,7 @@
 "use strict";
 
 const { diffProduct } = require("./diff");
-const { PRODUCT_UID, SUPPLIER_ITEM_UID } = require("./content-types");
+const { PRODUCT_UID, SUPPLIER_ITEM_UID, SUPPLIER_LINK_UID } = require("./content-types");
 const { classifyLink, toTime } = require("./freshness");
 const { loadProductEntries, ownStockProducts } = require("./links");
 const { loadPriceRules, ruleFingerprint } = require("./price-rule-store");
@@ -11,7 +11,7 @@ const DEFAULT_MAX_CHANGE_SHARE = 0.3;
 const DEFAULT_MIN_CHANGE_FLOOR = 5;
 const LOCK_TIMEOUT = "5s";
 const SOURCE_CHANGED = "supplier-item-changed";
-const SOURCE_CHANGED_MESSAGE = "a linked supplier item's identity changed during the run; the product is left unchanged";
+const SOURCE_CHANGED_MESSAGE = "a supplier link or item identity changed during the run; the product is left unchanged";
 
 const toNumber = (value) => {
   if (value === null || value === undefined || value === "") return null;
@@ -41,8 +41,8 @@ const allowedChanges = ({ linkedProducts, maxChangeShare, minChangeFloor }) =>
 const sameIdentity = (left, right) =>
   left?.documentId === right.documentId && left?.externalId === right.externalId;
 
-const itemIdentitiesOf = (links) => new Map(links.flatMap(({ item }) =>
-  item ? [[item.id, { documentId: item.documentId, externalId: item.externalId }]] : []
+const sourceIdentitiesOf = (links) => new Map(links.flatMap(({ documentId, item }) =>
+  item ? [[documentId, { documentId: item.documentId, externalId: item.externalId }]] : []
 ));
 
 const changedSinceCrawl = ({ own, item }, context) => {
@@ -116,7 +116,7 @@ const planChanges = ({ workList, watchDocumentIds }) => {
     if (planned.warnings.length > 0) diffWarningsByProduct.set(entry.documentId, new Set(planned.warnings));
     changes.push(...planned.changes);
     snapshots.set(entry.documentId, entry.rows);
-    if (planned.changes.length > 0) sources.set(entry.documentId, itemIdentitiesOf(planned.links));
+    if (planned.changes.length > 0) sources.set(entry.documentId, sourceIdentitiesOf(planned.links));
     rules.set(entry.documentId, ruleFingerprint(entry.priceRule));
   }
   const unusedSuppliers = [...unused.values()].map(({ products, ...supplier }) => ({ ...supplier, products: products.size }));
@@ -159,19 +159,24 @@ const unchangedSince = (expected, locked, current) => {
   return true;
 };
 
-const sourcesStillMatch = async (strapi, trx, expected) => {
+const sourcesStillMatch = async (strapi, trx, productDocumentId, expected) => {
   if (!expected?.size) return true;
-  const { tableName, attributes } = strapi.db.metadata.get(SUPPLIER_ITEM_UID);
-  const documentColumn = attributes.documentId.columnName;
-  const externalColumn = attributes.externalId.columnName;
-  const query = strapi.db.getConnection(tableName).transacting(trx)
-    .whereIn("id", [...expected.keys()]).orderBy("id").select("id", {
-      documentId: documentColumn,
-      externalId: externalColumn,
+  const link = strapi.db.metadata.get(SUPPLIER_LINK_UID);
+  const item = strapi.db.metadata.get(SUPPLIER_ITEM_UID);
+  const relation = link.attributes.supplierItem.joinTable;
+  const linkDocumentId = `link.${link.attributes.documentId.columnName}`;
+  const query = strapi.db.getConnection(`${link.tableName} as link`).transacting(trx)
+    .join(`${relation.name} as relation`, `relation.${relation.joinColumn.name}`, "link.id")
+    .join(`${item.tableName} as item`, "item.id", `relation.${relation.inverseJoinColumn.name}`)
+    .where(`link.${link.attributes.product.columnName}`, productDocumentId)
+    .whereIn(linkDocumentId, [...expected.keys()]).orderBy("link.id").select({
+      linkDocumentId,
+      documentId: `item.${item.attributes.documentId.columnName}`,
+      externalId: `item.${item.attributes.externalId.columnName}`,
     });
   if (strapi.db.dialect.client === "postgres") query.forShare();
   const rows = await query;
-  return rows.length === expected.size && rows.every((row) => sameIdentity(row, expected.get(row.id)));
+  return rows.length === expected.size && rows.every((row) => sameIdentity(row, expected.get(row.linkDocumentId)));
 };
 
 // Keep the source identities and product rows stable through the write.
@@ -184,7 +189,7 @@ const applyProductChanges = async (strapi, { documentId, expected, expectedRule,
       const locked = await lockDocumentRows(strapi, trx, documentId);
       if (locked.length === 0) return { status: "skipped", code: "product-missing" };
       if ((await ownStockProducts(strapi, [documentId])).has(documentId)) return { status: "skipped", code: "own-stock" };
-      if (!(await sourcesStillMatch(strapi, trx, expectedSources))) return { status: "skipped", code: SOURCE_CHANGED };
+      if (!(await sourcesStillMatch(strapi, trx, documentId, expectedSources))) return { status: "skipped", code: SOURCE_CHANGED };
       const rows = await strapi.db.query(PRODUCT_UID).findMany({ select: ["id", "price", "discount", "purchasePrice"], where: { documentId } });
       if (!unchangedSince(expected, locked, new Map(rows.map((row) => [row.id, row])))) return { status: "skipped", code: "product-changed" };
       if (expectedRule !== undefined && ruleFingerprint((await loadPriceRules(strapi, [documentId])).get(documentId)) !== expectedRule) {
@@ -252,13 +257,13 @@ const freshPlan = async (strapi, documentId, plan) => {
   if (!entry) return null;
   if (entry.ownStock) return { rows: entry.rows, rule: null, changes: [], warnings: [] };
   const originalSources = plan.sources?.get(documentId) ?? new Map();
-  const currentItems = itemIdentitiesOf(entry.links);
+  const currentSources = sourceIdentitiesOf(entry.links);
   for (const [id, original] of originalSources) {
-    if (!sameIdentity(currentItems.get(id), original)) return { sourceChanged: true };
+    if (!sameIdentity(currentSources.get(id), original)) return { sourceChanged: true };
   }
   const planned = planEntry(entry, plan.context, plan.watchDocumentIds);
   if (!planned.links.some((link) => link.own)) return null;
-  const sources = new Map([...itemIdentitiesOf(planned.links), ...originalSources]);
+  const sources = new Map([...sourceIdentitiesOf(planned.links), ...originalSources]);
   return { rows: entry.rows, sources, rule: ruleFingerprint(entry.priceRule), changes: planned.changes, warnings: planned.warnings };
 };
 

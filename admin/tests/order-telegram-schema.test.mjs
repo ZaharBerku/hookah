@@ -134,7 +134,7 @@ test("an order change links to its order and records one item change", () => {
     target: "api::order.order",
     inversedBy: "changes",
   });
-  assert.deepEqual(attributes.action.enum, ["removed", "restored"]);
+  assert.deepEqual(attributes.action.enum, ["removed", "restored", "added"]);
   assert.deepEqual(attributes.reason.enum, ["client_refused", "supplier_out"]);
   assert.deepEqual(attributes.stockEffect.enum, [
     "returned",

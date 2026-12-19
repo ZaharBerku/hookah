@@ -833,3 +833,24 @@ test("a packing fee of 0 in the settings turns the column off", async () => {
   }
   assert.equal(packingOf(fake, order), "");
 });
+
+test("an added line gets a stable position row and increases the income total once", async () => {
+  const fake = createFakeSheet();
+  const order = await createOrder([1]);
+  await sync(fake, order);
+  const [item] = order.items;
+  await change(order, "add", null, [{ compositeId: item.compositeId, odId: item.odId, quantity: 2 }]);
+
+  assert.deepEqual(await sync(fake, order), { income: "updated", positions: 1, changes: 1 });
+  assert.equal(fake.cell(POSITIONS, "M3"), `${order.documentId}:2`);
+  assert.equal(fake.cell(POSITIONS, "D3"), item.odId);
+  assert.equal(fake.cell(POSITIONS, "E3"), "Вугілля");
+  assert.equal(fake.cell(POSITIONS, "F3"), 2);
+  assert.equal(fake.cell(INCOME, "E2"), `${item.name} ×1; ${item.name} ×2`);
+  assert.equal(fake.cell(INCOME, "G2"), 300);
+  assert.deepEqual(fake.rowValues(CHANGES, 2).slice(1, 9), [
+    order.id, 2, item.name, item.odId, "додано", undefined, 2, "Nazar",
+  ]);
+
+  assert.deepEqual(await sync(fake, order), { income: "unchanged", positions: 0, changes: 0 });
+});

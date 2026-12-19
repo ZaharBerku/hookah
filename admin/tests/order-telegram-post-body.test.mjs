@@ -381,3 +381,18 @@ test("postMatchesItems compares names with the post's HTML escaping", () => {
   );
   assert.equal(postMatchesItems(messages, items), false);
 });
+
+test("an added line after the original positions escapes its name and preserves the base match", () => {
+  const { messages, input } = fixtures["three-items"];
+  const added = {
+    position: 4, name: "Coal & <Tongs>", price: 100, discount: 10, quantity: 1,
+    originalQuantity: 2, removed: { client_refused: 1, supplier_out: 0 }, added: true,
+  };
+  const view = viewFor("three-items", {}, { amount: 3700, amountWithDiscount: 3480 });
+  view.positions.push(added);
+  const [text] = patchPostTexts(messages, view);
+  assert.match(text, /4️⃣ <b>Назва:<\/b> Coal &amp; &lt;Tongs&gt; · ➕ додано/);
+  assert.match(text, /Кількість:<\/b> 1 \(було 2, ➖ клієнт відмовився\)/);
+  assert.match(text, /3480 грн \(було 3390\)/);
+  assert.equal(postMatchesItems(messages, [...input.items, added]), true);
+});

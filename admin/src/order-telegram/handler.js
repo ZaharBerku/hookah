@@ -15,9 +15,11 @@ const {
   REPLIES,
   STATUS,
   describeChange,
+  describeProductProblems,
   describeProblems,
   describeUnmatched,
   describeZeroed,
+  splitReply,
 } = require("./texts");
 
 const ADMIN_STATUSES = new Set(["creator", "administrator"]);
@@ -40,14 +42,16 @@ const createUpdateHandler = (strapi, { client, config, now = () => new Date(), a
   };
 
   const reply = async (messageId, text) => {
-    try {
-      await client.call("sendMessage", {
-        chat_id: config.groupId,
-        text,
-        reply_parameters: { message_id: messageId },
-      });
-    } catch (error) {
-      strapi.log.error(`Order comment ${messageId} got no reply in Telegram: ${errorText(error)}`);
+    for (const part of splitReply(text)) {
+      try {
+        await client.call("sendMessage", {
+          chat_id: config.groupId,
+          text: part,
+          reply_parameters: { message_id: messageId },
+        });
+      } catch (error) {
+        strapi.log.error(`Order comment ${messageId} got no reply in Telegram: ${errorText(error)}`);
+      }
     }
   };
 
@@ -194,7 +198,8 @@ const createUpdateHandler = (strapi, { client, config, now = () => new Date(), a
       if (!outOfStock) {
         strapi.log.error(`Order ${order.id} items were not changed by comment ${messageId}: ${errorText(error)}`);
       }
-      await answer(outOfStock ? REPLIES.restoreShortage : REPLIES.itemsFailed);
+      const shortage = command.kind === "add" ? REPLIES.addShortage : REPLIES.restoreShortage;
+      await answer(outOfStock ? shortage : REPLIES.itemsFailed);
       return "failed";
     }
 
@@ -211,12 +216,14 @@ const createUpdateHandler = (strapi, { client, config, now = () => new Date(), a
           redelivered,
           { emptied: true },
         );
-      case "changed":
+      case "changed": {
         queueOrderReport(strapi, order.id);
         await thumbsUp(messageId);
-        await reply(messageId, describeChange({ ...result, kind: command.kind, reason: command.reason }));
+        const summary = describeChange({ ...result, kind: command.kind, reason: command.reason });
+        await reply(messageId, summary);
         if (await refreshPosts(order.id)) await reply(messageId, REPLIES.postFailed);
         return "items";
+      }
       case "cancelled":
         if (redelivered) await refreshPosts(order.id);
         await answer(REPLIES.orderCancelled);
@@ -225,7 +232,9 @@ const createUpdateHandler = (strapi, { client, config, now = () => new Date(), a
         await answer(REPLIES.itemsEdited);
         return "rejected";
       case "rejected":
-        await answer(result.problems?.length ? describeProblems(result.problems) : REPLIES.noPositions);
+        await answer(result.productProblems
+          ? describeProductProblems(result.productProblems)
+          : result.problems?.length ? describeProblems(result.problems) : REPLIES.noPositions);
         return "rejected";
       default:
         strapi.log.error(`Order ${order.id} items change by comment ${messageId} ended as "${result.outcome}"`);
@@ -263,7 +272,12 @@ const createUpdateHandler = (strapi, { client, config, now = () => new Date(), a
     if (message.is_automatic_forward) {
       const origin = message.forward_origin;
       if (update.message && origin?.chat?.id === config.channelId) {
-        await recordThread(strapi, { channelMessageId: origin.message_id, threadMessageId: message.message_id });
+        const post = await recordThread(strapi, {
+          channelMessageId: origin.message_id,
+          threadMessageId: message.message_id,
+          text: message.text,
+        });
+        if (post?.recovered) await refreshPosts(post.orderId);
       }
       return "thread";
     }

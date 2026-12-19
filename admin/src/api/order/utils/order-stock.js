@@ -141,6 +141,9 @@ const getOrderTable = (strapi) =>
     "order",
     "stockReserved",
     "originalItems",
+    "promocode",
+    "promocodeDiscount",
+    "updatedAt",
   ]);
 
 const tableOf = (db, table) =>
@@ -174,10 +177,10 @@ const loadProductRows = async (strapi, items) => {
   });
 };
 
-const resolveItems = async (strapi, rawItems) => {
-  const requested = normalizeItems(rawItems);
+const matchItems = async (strapi, requested, canUseOdId = () => true) => {
   const rows = await loadProductRows(strapi, requested);
   const byCompositeId = pickCanonicalRows(rows);
+  const knownCompositeIds = new Set(rows.map(({ compositeId }) => compositeId));
   const byOdId = new Map();
   const ambiguousOdIds = new Set();
   for (const row of rows) {
@@ -189,18 +192,27 @@ const resolveItems = async (strapi, rawItems) => {
     byOdId.set(row.odId, byCompositeId.get(row.compositeId));
   }
 
+  const matches = requested.map((item) => {
+    const exact = byCompositeId.get(item.compositeId);
+    const unpublished = !exact && knownCompositeIds.has(item.compositeId);
+    const useOdId = !exact && !unpublished && canUseOdId(item);
+    const ambiguous = useOdId && ambiguousOdIds.has(item.odId);
+    const product = exact ?? (useOdId && !ambiguous ? byOdId.get(item.odId) : undefined);
+    return { item, product, ambiguous, unpublished };
+  });
+  return { rows, matches };
+};
+
+const resolveItems = async (strapi, rawItems) => {
+  const { rows, matches } = await matchItems(strapi, normalizeItems(rawItems));
   const merged = new Map();
   const missing = [];
-  for (const item of requested) {
-    if (ambiguousOdIds.has(item.odId)) {
+  for (const { item, product, ambiguous } of matches) {
+    if (ambiguous) {
       throw invalidOrder(
         `odId ${item.odId} matches several products, use compositeId`
       );
     }
-    const product =
-      item.compositeId !== undefined
-        ? byCompositeId.get(item.compositeId)
-        : byOdId.get(item.odId);
     if (!product) {
       missing.push(item);
       continue;
@@ -276,6 +288,15 @@ const outOfStockError = (items, message = "Not enough stock for") =>
     items,
   });
 
+const findPromocode = (strapi, name) =>
+  strapi.db.query(PROMOCODE_UID).findOne({
+    where: { name, publishedAt: { $notNull: true } },
+    populate: { categories: true },
+  });
+
+const promocodeCategories = (promocode) =>
+  new Set((promocode.categories || []).map((item) => item.name));
+
 const resolvePromocode = async (strapi, name, amount) => {
   if (name === undefined || name === null || name === "") return null;
   const fail = () => {
@@ -284,10 +305,7 @@ const resolvePromocode = async (strapi, name, amount) => {
     });
   };
   if (typeof name !== "string") fail();
-  const promocode = await strapi.db.query(PROMOCODE_UID).findOne({
-    where: { name, publishedAt: { $notNull: true } },
-    populate: { categories: true },
-  });
+  const promocode = await findPromocode(strapi, name);
   const now = Date.now();
   const isActive =
     promocode &&
@@ -299,7 +317,7 @@ const resolvePromocode = async (strapi, name, amount) => {
   return {
     name: promocode.name,
     discount: Number(promocode.discount) || 0,
-    categories: new Set((promocode.categories || []).map((item) => item.name)),
+    categories: promocodeCategories(promocode),
   };
 };
 
@@ -320,6 +338,31 @@ const buildOrderItems = (items, promocode) =>
       category: product.category?.name ?? null,
     };
   });
+
+const priceAddedItems = async (strapi, requested, row, orders) => {
+  const { matches } = await matchItems(strapi, requested, ({ compositeId }) => !/x\d+$/i.test(compositeId));
+  const productProblems = matches
+    .filter(({ product }) => !product)
+    .map(({ item, unpublished, ambiguous }) => ({
+      compositeId: item.compositeId,
+      code: unpublished ? "unpublished" : ambiguous ? "ambiguous" : "missing",
+    }));
+  if (productProblems.length) return { productProblems };
+
+  const name = row[orders.columns.promocode];
+  const discount = Number(row[orders.columns.promocodeDiscount]) || 0;
+  const promos = name ? await strapi.db.query(PROMOCODE_UID).findMany({
+    where: { name },
+    populate: { categories: true },
+    orderBy: { id: "asc" },
+  }) : [];
+  const promo = promos.find(({ publishedAt }) => publishedAt) ?? promos[0];
+  const items = buildOrderItems(
+    matches.map(({ product, item }) => ({ product, quantity: item.quantity })),
+    promo && { discount, categories: promocodeCategories(promo) }
+  );
+  return { items, missingPromocode: name && !promo ? name : null };
+};
 
 const parseOrderItems = (order) => {
   if (typeof order !== "string") return order;
@@ -421,7 +464,7 @@ const addToLockedRows = async (trx, table, column, value, rows, quantity) => {
   }
 };
 
-const matchProductByOdId = async (trx, table, item) => {
+const lookupStockProductByOdId = async (trx, table, item) => {
   const rows = await stockRows(
     trx,
     table,
@@ -429,12 +472,27 @@ const matchProductByOdId = async (trx, table, item) => {
     item.odId
   ).distinct(table.columns.compositeId, table.columns.name);
   const products = new Set(rows.map((row) => row[table.columns.compositeId]));
-  if (products.size === 0) return "missing";
-  if (products.size > 1) return "ambiguous";
+  if (products.size === 0) return { outcome: "missing" };
+  if (products.size > 1) return { outcome: "ambiguous" };
   const named = typeof item.name === "string" && item.name.length > 0;
   return named && rows.some((row) => row[table.columns.name] === item.name)
-    ? "matched"
-    : "otherProduct";
+    ? { outcome: "matched", compositeId: rows[0][table.columns.compositeId] }
+    : { outcome: "otherProduct" };
+};
+
+const matchProductByOdId = async (trx, table, item) =>
+  (await lookupStockProductByOdId(trx, table, item)).outcome;
+
+const resolveStockProduct = async (trx, table, item, limitLockWait) => {
+  if (item.compositeId !== undefined) {
+    await limitLockWait();
+    const exact = await stockRows(trx, table, table.columns.compositeId, item.compositeId).first("id");
+    if (exact) return { compositeId: item.compositeId };
+  }
+  if (item.odId === undefined) return null;
+  await limitLockWait();
+  const { outcome, compositeId } = await lookupStockProductByOdId(trx, table, item);
+  return outcome === "matched" ? (compositeId ? { compositeId } : { odId: item.odId }) : null;
 };
 
 const createLockWaitLimit = async (trx) => {
@@ -571,7 +629,9 @@ const lockOrder = (trx, orders, orderId) =>
       orders.columns.orderStatus,
       orders.columns.order,
       orders.columns.stockReserved,
-      orders.columns.originalItems
+      orders.columns.originalItems,
+      orders.columns.promocode,
+      orders.columns.promocodeDiscount
     );
 
 const isStockReserved = (row, orders) => {
@@ -829,6 +889,7 @@ module.exports = {
   ERROR_CODES,
   MAX_ORDER_ITEMS,
   MAX_ITEM_QUANTITY,
+  MAX_COMPOSITE_ID_LENGTH,
   StockRowsChanged,
   toInteger,
   normalizeItems,
@@ -840,10 +901,12 @@ module.exports = {
   isStockReserved,
   lockAllStockRows,
   matchProductByOdId,
+  resolveStockProduct,
   releaseInTransaction,
   reserveInTransaction,
   runLockedOrder,
   publishStockMove,
+  priceAddedItems,
   prepareOrderData,
   reserveStockForOrder,
   syncOrderUpdate,

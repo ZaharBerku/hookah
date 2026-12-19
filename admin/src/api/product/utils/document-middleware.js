@@ -20,7 +20,7 @@ const { assertPublishedPreview } = require("./preview-image");
 const { assertBongFields } = require("./bong-fields");
 const { assertPodFields } = require("./pod-fields");
 const { NON_GROUP_TARGETS } = require("./group-key");
-const { syncPackWeights, patchPackWeights } = require("./pack-weight");
+const { sharePackLock, syncPackWeights, patchPackWeights } = require("./pack-weight");
 
 const PRODUCT_UID = "api::product.product";
 const DYNAMIC_ZONE = "product";
@@ -399,7 +399,10 @@ const productDocumentMiddleware = (strapi) => {
       return next();
     }
     try {
-      return await handler(context, next);
+      return await strapi.db.transaction(async ({ trx }) => {
+        await sharePackLock(strapi, trx);
+        return handler(context, next);
+      });
     } catch (error) {
       throw isBusyError(error) ? busyError() : error;
     }

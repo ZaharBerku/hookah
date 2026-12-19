@@ -224,6 +224,36 @@ describe("product pack weight", { skip: SKIP_REASON }, () => {
     ]);
   });
 
+  test("a weight change waits for a product still being saved with it", async () => {
+    const entry = await strapi.documents(WEIGHT).create({ data: { size: 80 }, status: "published" });
+    weights[80] = entry;
+    let release;
+    let ready;
+    const gate = new Promise((resolve) => (release = resolve));
+    const started = new Promise((resolve) => (ready = resolve));
+    let product;
+    const saving = strapi.db.transaction(async () => {
+      product = await createProduct("Pack racing", 80);
+      ready();
+      await gate;
+    });
+    await started;
+    const changing = strapi.documents(WEIGHT).update({
+      documentId: entry.documentId,
+      data: { size: 85 },
+      status: "published",
+    });
+    await new Promise((resolve) => setTimeout(resolve, 200));
+    release();
+    await Promise.all([saving, changing]);
+    assert.deepEqual(await packWeightsOf(product.documentId), [
+      "ru/draft=85",
+      "ru/published=85",
+      "uk/draft=85",
+      "uk/published=85",
+    ]);
+  });
+
   test("the boot backfill fills missing and stale values", async () => {
     const product = await createProduct("Pack backfill", 100);
     await db("products").where("document_id", product.documentId).update({ pack_weight: null });

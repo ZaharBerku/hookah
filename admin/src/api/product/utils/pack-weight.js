@@ -30,18 +30,29 @@ const chunksOf = (list) => {
 
 const run = (builder, trx) => (trx ? builder.transacting(trx) : builder);
 
+const PACK_LOCK = 815_200_402;
+
+const packLock = (knex, trx, fn) =>
+  knex.client.dialect === "postgresql"
+    ? run(knex.raw(`select ${fn}(?)`, [PACK_LOCK]), trx)
+    : undefined;
+
+/** Product saves hold this shared, so a whole-catalog sync waits for them and they wait for it. */
+const sharePackLock = (strapi, trx) => packLock(strapi.db.connection, trx, "pg_advisory_xact_lock_shared");
+
 /**
  * Must run in a transaction. The rows are locked in id order first, as product saves and
  * orders lock them, so the sizes are read after any concurrent save has committed.
  * The first tobacco component wins, as on the product card.
  */
 const updatePackWeights = async (knex, t, { trx, documentId, productIds } = {}) => {
+  if (!documentId) await packLock(knex, trx, "pg_advisory_xact_lock");
   const lockedIds = [];
   for (const ids of productIds ? chunksOf(productIds) : [null]) {
     const query = knex(t.products).orderBy("id").forNoKeyUpdate().pluck("id");
     if (documentId) query.where(t.documentId, documentId);
     if (ids) query.whereIn("id", ids);
-    lockedIds.push(...(await run(query, trx)));
+    for (const id of await run(query, trx)) lockedIds.push(id);
   }
   let changed = 0;
   for (const ids of chunksOf(lockedIds)) {
@@ -105,11 +116,12 @@ const WEIGHT_ACTIONS = new Set(["update", "publish", "unpublish", "discardDraft"
 /** A changed weight entry changes the pack weight of every product that uses it. */
 const weightDocumentMiddleware = (strapi) => async (context, next) => {
   if (context.uid !== WEIGHT_UID || !WEIGHT_ACTIONS.has(context.action)) return next();
-  return strapi.db.transaction(async () => {
+  return strapi.db.transaction(async ({ trx }) => {
+    await packLock(strapi.db.connection, trx, "pg_advisory_xact_lock");
     const result = await next();
     await syncPackWeights(strapi);
     return result;
   });
 };
 
-module.exports = { syncPackWeights, updatePackWeights, patchPackWeights, weightDocumentMiddleware };
+module.exports = { sharePackLock, syncPackWeights, updatePackWeights, patchPackWeights, weightDocumentMiddleware };

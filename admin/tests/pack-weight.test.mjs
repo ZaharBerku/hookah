@@ -206,6 +206,15 @@ describe("product pack weight", { skip: SKIP_REASON }, () => {
     await syncPackWeights(strapi);
   });
 
+  test("a weight only a product draft uses cannot be unpublished", async () => {
+    const entry = await strapi.documents(WEIGHT).create({ data: { size: 110 }, status: "published" });
+    weights[110] = entry;
+    const product = await createProduct("Pack draft only", 100);
+    await products().update({ documentId: product.documentId, locale: "uk", data: { product: zone(110) } });
+    await assert.rejects(strapi.documents(WEIGHT).unpublish({ documentId: entry.documentId }), inUse);
+    await assert.rejects(strapi.documents(WEIGHT).delete({ documentId: entry.documentId }), inUse);
+  });
+
   test("a weight entry no pack uses can still change", async () => {
     const entry = await strapi.documents(WEIGHT).create({ data: { size: 30 }, status: "published" });
     await strapi.documents(WEIGHT).update({ documentId: entry.documentId, data: { size: 35 }, status: "published" });

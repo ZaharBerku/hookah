@@ -174,6 +174,13 @@ const WEIGHT_ACTIONS = new Set(["update", "publish", "unpublish", "discardDraft"
 const WEIGHT_IN_USE =
   "This weight is used by tobacco packs. Move the packs to another weight first, then change or remove this one.";
 
+const REMOVING = new Set(["unpublish", "delete"]);
+
+const inUse = () =>
+  new errors.ValidationError(WEIGHT_IN_USE, {
+    errors: [{ path: ["size"], message: WEIGHT_IN_USE, name: "ValidationError" }],
+  });
+
 /**
  * Pack weights are copied onto products, so a weight entry that packs use keeps its size.
  * Rewriting those products from here would lock product rows in a different order than saves and orders do.
@@ -187,14 +194,11 @@ const weightDocumentMiddleware = (strapi) => async (context, next) => {
     const t = tablesOf(strapi);
     await packLock(knex, trx, "pg_advisory_xact_lock");
     const used = await productsUsingWeight(knex, t, trx, documentId);
+    if (used.length > 0 && REMOVING.has(context.action)) throw inUse();
     const before = await sizesOf(knex, t, trx, used);
     const result = await next();
     const after = await sizesOf(knex, t, trx, used);
-    if ([...before].some(([id, size]) => after.get(id) !== size)) {
-      throw new errors.ValidationError(WEIGHT_IN_USE, {
-        errors: [{ path: ["size"], message: WEIGHT_IN_USE, name: "ValidationError" }],
-      });
-    }
+    if ([...before].some(([id, size]) => after.get(id) !== size)) throw inUse();
     return result;
   });
 };

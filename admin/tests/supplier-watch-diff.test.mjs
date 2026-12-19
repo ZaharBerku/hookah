@@ -5,7 +5,7 @@ import { describe, test } from "node:test";
 const require = createRequire(import.meta.url);
 const { RESTOCK_QUANTITY, diffProduct, rankLinks } = require("../src/supplier-watch/diff.js");
 const { classifyLink, freshnessWindowMs, otherSupplierStaleReason } = require("../src/supplier-watch/freshness.js");
-const { planChanges } = require("../src/supplier-watch/apply.js");
+const { planChanges, valveExemptProducts } = require("../src/supplier-watch/apply.js");
 const { ADAPTER_NAMES, adapterHasOptions, getAdapter } = require("../src/supplier-watch/adapters/index.js");
 
 const supplierItem = (fields = {}) => ({
@@ -85,9 +85,8 @@ describe("fixed prices with a minimum margin", () => {
     const primary = link(supplierItem(), null, {
       supplier: { id: 1, priority: 0 }, fresh: false, own: false, staleReason: "full-run-too-old",
     });
-    const secondary = link(supplierItem({ id: 2, documentId: "item-2", externalId: "2", price: 540 }), null, {
-      supplier: { id: 2, priority: 1, hasDealerCosts: true },
-    });
+    const supplier = { id: 2, documentId: "secondary", name: "Secondary", priority: 1, hasDealerCosts: true };
+    const secondary = link(supplierItem({ id: 2, documentId: "item-2", externalId: "2", price: 540 }), null, { supplier });
     const confirmedCosts = new Map([["item-2", { externalId: "2", price: 378, changedAt: costChangedAt }]]);
     const product = { documentId: "product-1", rows: [row({ price: 570, purchasePrice: 450 })], priceRule: { kind: "fixed", fixedPrice: 540 } };
     assert.deepEqual(diffProduct(product, [primary, secondary], { minMargin: 20, confirmedCosts }), { changes: [], warnings: [] });
@@ -95,6 +94,11 @@ describe("fixed prices with a minimum margin", () => {
     product.rows = [row({ price: 540, purchasePrice: 450 })];
     const { changes: [raised, ...rest], warnings } = diffProduct(product, [primary, secondary], { minMargin: 20, confirmedCosts });
     assert.deepEqual([raised.field, raised.to, raised.cost, raised.sourceChangedAt], ["price", 570, 450, null]);
+    assert.deepEqual(raised.sources, []);
+    assert.equal(valveExemptProducts([raised], {
+      supplier: { ...supplier, lastFullRunStatus: "ok", lastFullRunAt: costChangedAt },
+      minMarginChangedAt: "2026-12-13T03:00:00.000Z",
+    }).size, 0);
     assert.deepEqual(rest, []);
     assert.deepEqual(warnings, []);
   });

@@ -234,7 +234,7 @@ const WARNING_TEXT = {
     `${warning.supplierName ? `у ${warning.supplierName} ` : ""}товар є в наявності, але без ціни, тож ціну не змінено`,
   "price-rule-invalid": (warning) =>
     `правило ціни (${warning.priceRule ? ruleText(warning.priceRule, warning.supplierPrice) : "?"}) дає ціну не більшу за нуль або завелику, тож ціну не змінено; виправте правило`,
-  "min-margin-unreachable": () => "не вдалося підняти ціну до мінімальної маржі",
+  "min-margin-unreachable": () => "не вдалося підняти ціну до мінімальної маржі — ціну не змінено, перевірте закупку",
   "other-supplier-stale": (warning) => {
     const what = [warning.held?.stock ? "наявність" : null, warning.held?.price ? "ціну" : null].filter(Boolean).join(" і ");
     const who = (warning.staleSources ?? [])

@@ -177,6 +177,15 @@ describe("diffProduct with a minimum margin", () => {
     const { changes } = diff({ links: [stale, link({ costPrice: 420 })] });
     assert.deepEqual(changes, []);
   });
+
+  test("an unreachable target held by a stale supplier reports only the stale price source", () => {
+    const stale = link({ documentId: "item-0" }, {
+      own: false, fresh: false, staleReason: "full-run-too-old", supplier: { documentId: "other", name: "Other", priority: 0, id: 2 },
+    });
+    const { changes, warnings } = diff({ rows: [row({ price: 480, discount: "100" })], links: [stale, link()] });
+    assert.deepEqual(changes, []);
+    assert.deepEqual(warnings.map(({ code, held }) => [code, held]), [["other-supplier-stale", { stock: false, price: true }]]);
+  });
 });
 
 describe("the safety valve with a minimum margin", () => {
@@ -309,7 +318,7 @@ describe("the run report with a minimum margin", () => {
   test("an unreachable floor has a Ukrainian warning in Telegram", () => {
     const { changes, warnings } = diff({ rows: [row({ discount: "100" })], priceRule: markup({ kind: "fixed", fixedPrice: 450, markupPercent: null }) });
     const text = formatRunReport(result({ changes, warnings })).join("\n");
-    assert.match(text, /^• Hornet: не вдалося підняти ціну до мінімальної маржі$/m);
+    assert.match(text, /^• Hornet: не вдалося підняти ціну до мінімальної маржі — ціну не змінено, перевірте закупку$/m);
   });
 
   test("the MCP run result loses costs for a token that may not read purchase prices", () => {
@@ -495,6 +504,27 @@ describe("the minimum margin on Strapi", { skip: SKIP_REASON }, () => {
     assert.deepEqual(changesOf(result, product), []);
     assert.deepEqual(await costs(product), [300, 300]);
     assert.deepEqual(await prices(product), [450, 450]);
+    await writeSettings({ minMarginPercent: null });
+  });
+
+  test("the first run applies the floor from the dealer cost as PostgreSQL stores it", async () => {
+    await writeSettings({ minMarginPercent: 20 });
+    const { supplier, ids } = await createWatchedSupplier({ a: { price: 540.01, costPrice: 432.006 } }, { adapter: "stormhookah" });
+    const plain = await fixtures.createProduct({ name: "Cents supplier price", price: 540.01, stock: 10 });
+    const fixed = await fixtures.createProduct({ name: "Cents fixed price", price: 540.01, stock: 10 });
+    await setPriceRule(strapi, { target: "product", documentId: fixed.documentId, rule: { kind: "fixed", fixedPrice: 540.01 } });
+    for (const product of [plain, fixed]) await linkTo(product, supplier, ids[0]);
+
+    const result = await run(supplier);
+    assert.equal(result.status, "ok");
+    for (const product of [plain, fixed]) {
+      assert.deepEqual(await costs(product), [432.01, 432.01]);
+      assert.deepEqual(await prices(product), [550, 550]);
+      assert.deepEqual(changesOf(result, product), [["price", 550, "min-margin", "applied"], ["purchasePrice", 432.01, "supplier-cost", "applied"]]);
+      const priceChange = result.apply.changes.find((change) => change.productDocumentId === product.documentId && change.field === "price");
+      assert.equal(priceChange.cost, 432.01);
+    }
+    assert.deepEqual((await run(supplier)).apply.changes, []);
     await writeSettings({ minMarginPercent: null });
   });
 

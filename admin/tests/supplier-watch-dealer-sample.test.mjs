@@ -6,11 +6,12 @@ import { test } from "node:test";
 const require = createRequire(import.meta.url);
 const { z } = require("@strapi/utils");
 const { Ability } = require("@casl/ability");
-const { withSupplierLock } = require("../src/supplier-watch/crawl.js");
+const { STALE_RUN_MS, withSupplierLock } = require("../src/supplier-watch/crawl.js");
 
 const PRICE_LABEL = "Ваша ціна";
 const NORMALIZED_PRICE_LABEL = "ваша ціна";
 const CURRENCY = "грн";
+const DEBT_LABEL = "Борг";
 const { SUPPLIER_UID, SUPPLIER_WATCH_UID } = require("../src/supplier-watch/content-types.js");
 const { PRODUCT_UID } = require("../src/supplier-watch/permissions.js");
 const { registerSupplierWatchMcpTools } = require("../src/supplier-watch/mcp-tools.js");
@@ -35,6 +36,7 @@ const setup = ({
   cookies = [],
   extraLoginFields = "",
   conditionalSubject,
+  lastRunAt,
 } = {}) => {
   const requests = [];
   const queries = [];
@@ -50,7 +52,7 @@ const setup = ({
       if (uid === SUPPLIER_UID) {
         return { findOne: async (query) => {
           queries.push(query);
-          return { adapter, requestDelayMs: 750 };
+          return { adapter, requestDelayMs: 750, ...(lastRunAt && { lastRunAt, lastRunStatus: "running" }) };
         } };
       }
       assert.equal(uid, SUPPLIER_WATCH_UID);
@@ -234,7 +236,7 @@ test("samples other card classes, article cards and other catalog containers", a
       assert.ok(sample.catalogHtml.includes(`<div id="${list}">`));
       assert.ok(!sample.catalogHtml.includes(CURRENCY));
       assert.doesNotMatch(sample.catalogHtml, /\d{3}|Product title|\bhref=|\btitle=|\bdata-price=/);
-      assert.match(sample.catalogHtml, /\[omitted \.dealer\.account\]/);
+      assert.match(sample.catalogHtml, /\[omitted \.account\]/);
       assert.doesNotMatch(JSON.stringify(result), /Sample Owner|380501234567|[78][1-5]00 UAH|7200 UAH|Example Avenue|Private title|Private main title|Price unavailable|Unrelated main text/);
       assert.doesNotMatch(sample.cards.map(({ html }) => html).join(""), /3333|dealer-grid|catalog-list/);
     });
@@ -269,7 +271,8 @@ test("preserves price tags and classes while dropping styles and deduplicating n
   assert.match(sample.cards[0].html, /<span class="old-price">1750 UAH<\/span>/);
   assert.equal(sample.cards[0].priceBlocks.length, 1);
   assert.match(sample.cards[0].priceBlocks[0], /^<div class="opt">/);
-  assert.doesNotMatch(sample.cards[0].priceBlocks[0], /style=|1700/);
+  assert.match(sample.cards[0].priceBlocks[0], /<span>1700<\/span>/);
+  assert.doesNotMatch(sample.cards[0].priceBlocks[0], /style=/);
 });
 
 test("keeps only permitted card text and attributes through private-looking wrappers", async () => {
@@ -295,7 +298,7 @@ test("keeps only permitted card text and attributes through private-looking wrap
 });
 
 test("uses OpenCart content and finds a plain cell price for a slug product", async () => {
-  const productHref = fixture("kalyanchik-dealer-listing.html").match(/href="(\/kalyan-hornet-flash\/)"/)[1];
+  const productHref = "/component/shlangi-dlja-kaljana/kalyan-hornet-flash/";
   const listing = `<a href="/logout/">Sign out</a><div class="page customer-logged"><div id="content">
     <div class="mini-cart"><a href="/123_cart-item/">Cart product</a><span class="price">7866 UAH</span></div>
     <div id="order-4312" class="order-price">7211 UAH</div>
@@ -309,7 +312,7 @@ test("uses OpenCart content and finds a plain cell price for a slug product", as
   const { structuredContent: sample } = await call();
   assert.equal(sample.cards.length, 1);
   assert.match(sample.catalogHtml, /^<div id="content">/);
-  assert.match(sample.catalogHtml, /\[omitted \.dealer\.account\]/);
+  assert.match(sample.catalogHtml, /\[omitted \.account\]/);
   assert.match(sample.cards[0].html, /Product by slug/);
   assert.deepEqual(sample.cards[0].priceBlocks, ["<td>1250 UAH</td>"]);
   assert.deepEqual(sample.priceBlocks, ["<td>1250 UAH</td>"]);
@@ -317,16 +320,70 @@ test("uses OpenCart content and finds a plain cell price for a slug product", as
   assert.doesNotMatch(JSON.stringify(sample), /4312|order-price|7866|7211|8655|Cart product|99899|private value|data-product|Other text/);
 });
 
-test("uses a container or body outline when main and content are missing", async () => {
-  for (const [markup, root] of [
-    ['<div class="container"><div class="dealer-account"></div></div>', '<div class="container">'],
-    ['<div class="dealer-account"></div>', '<body>'],
+test("chooses a populated container, then falls back to the body", async () => {
+  const card = '<article><a href="/123_product/">Product</a><div class="opt">1500 UAH</div></article>';
+  for (const [bodyClass, markup, root, cards] of [
+    ["", '<div class="container"></div><div class="products container">' + card + card + "</div>", '<div class="products container">', 2],
+    ["", '<div class="container"><div class="dealer-account"></div></div>', "<body>", 0],
+    ["customer-logged", '<a href="/123_product/"><h3>Product</h3><span class="opt">1500 UAH</span></a>' +
+      '<span class="customer">7200 UAH</span>', '<body class="customer-logged">', 1],
   ]) {
-    const { call } = setup({ listing: `<body><a href="/logout/">Sign out</a>${markup}</body>` });
+    const { call } = setup({ listing: `<body class="${bodyClass}"><a href="/logout/">Sign out</a>${markup}</body>` });
     const { structuredContent: sample } = await call();
     assert.equal(sample.catalogHtml.split("\n")[0], root);
-    assert.match(sample.catalogHtml, /\[omitted \.dealer\.account\]/);
+    assert.equal(sample.cards.length, cards);
+    assert.doesNotMatch(JSON.stringify(sample), /7200 UAH/);
   }
+});
+
+test("keeps only a product title and masks phones, emails and non-product IDs", async () => {
+  const listing = `<a href="/logout/">Sign out</a><div class="layout has-sidebar"><main><article>
+    <a href="/12345_product-67890/?sid=hidden-query"><span class="prod-name">Product +380 (50) 123-45-67 067 123 45 67 123.456.789 sample@other.example</span><span>Private owner name</span></a>
+    <a href="/delivery-details-1234567/">Alex, Example Street 12</a>
+    <span class="prod-price__opt"><span>1 500</span></span>
+    <a href="/manager-contacts">Widget owner 067 123 45 67 ${DEBT_LABEL}: 12 500 ${CURRENCY}</a>
+    <div class="manager-widget cost" data-price="12500"><a href="/manager-contacts">Widget owner +380501234567</a>
+      <span>${DEBT_LABEL}: 12 500 ${CURRENCY}</span><script>const price = 12500</script></div>
+    <div class="mini-cart" data-price="12500"><script>const price = 12500</script></div>
+    </article><div id="account-jane-doe"><span class="price">6200 UAH</span></div>
+    <dealer@example.com></dealer@example.com>
+    <div class="row"><a href="/22222_recommended/">Recommended product</a><span class="balance-price">7200 UAH</span></div>
+    </main></div>`;
+  const { call } = setup({ listing });
+  const { structuredContent: sample } = await call();
+  assert.equal(sample.cards.length, 1);
+  assert.match(sample.cards[0].html, /href="\/12345_product-#\/">/);
+  assert.match(sample.cards[0].html, /href="\/delivery-details-#\/">\[text\]/);
+  assert.match(sample.cards[0].html, /Product \[redacted\]/);
+  assert.deepEqual(sample.priceBlocks, ['<span class="prod-price__opt"><span>1 500</span></span>']);
+  assert.match(sample.catalogHtml, /^<main>/);
+  assert.match(sample.catalogHtml, /\[omitted \.account\]/);
+  assert.match(sample.catalogHtml, /\[tag\]/);
+  assert.deepEqual(sample.priceHints, { scripts: 0, dataAttributes: 0 });
+  assert.doesNotMatch(JSON.stringify(sample), /Private owner|Widget owner|Street|manager-contacts|jane|dealer@example|hidden-query|1234567|380|067|123\.456\.789|other\.example|12 500|6200|7200/);
+});
+
+test("finds a price and title inside a link-wrapped card", async () => {
+  const listing = '<a href="/logout/">Sign out</a><main><a href="/123_product/" class="tile">' +
+    '<h3>Wrapped product</h3><span class="cost">1 500</span><span>Internal name</span></a></main>';
+  const { call } = setup({ listing });
+  const { structuredContent: sample } = await call();
+  assert.equal(sample.cards.length, 1);
+  assert.match(sample.cards[0].html, /^<a class="tile" href="\/123_product\/">/);
+  assert.match(sample.cards[0].html, /<h3>Wrapped product<\/h3>/);
+  assert.doesNotMatch(sample.cards[0].html, /Internal name/);
+  assert.deepEqual(sample.priceBlocks, ['<span class="cost">1 500</span>']);
+});
+
+test("ignores product evidence below a strong private ancestor even when it has price tokens", async () => {
+  const listing = '<a href="/logout/">Sign out</a><div class="account-price"><main>' +
+    '<article><a href="/123_product/">Private product</a><span class="opt">1 500</span></article>' +
+    '</main></div><body><main class="catalog"><p>Visible catalog</p></main></body>';
+  const { call } = setup({ listing });
+  const { structuredContent: sample } = await call();
+  assert.equal(sample.catalogHtml.split("\n")[0], '<main class="catalog">');
+  assert.deepEqual(sample.cards, []);
+  assert.deepEqual(sample.priceBlocks, []);
 });
 
 test("rejects account and unconfigured catalog URLs before opening a dealer session", async () => {
@@ -500,7 +557,7 @@ test("rejects creator-conditional supplier and product read permissions", async 
 
 test("refuses samples during a supplier watch run and for 60 seconds after a sample", async () => {
   const { call, requests, strapi, advance } = setup();
-  await withSupplierLock({ strapi, supplier: { id: 1, documentId: "supplier-doc" } }, async () => {
+  await withSupplierLock({ strapi, supplier: { id: 1, documentId: "supplier-doc", adapter: "kalyanchik-opt" } }, async () => {
     const result = await call();
     assert.equal(result.isError, true);
     assert.match(result.structuredContent.message, /supplier watch run/);
@@ -517,6 +574,16 @@ test("refuses samples during a supplier watch run and for 60 seconds after a sam
   advance(1);
   assert.equal((await call()).structuredContent.ok, true);
   assert.equal(requests.length, 6);
+});
+
+test("a persisted running status blocks samples only for six hours", async () => {
+  for (const [age, allowed] of [[STALE_RUN_MS, false], [STALE_RUN_MS + 1, true]]) {
+    const { call, advance, requests } = setup({ lastRunAt: new Date(0).toISOString() });
+    advance(age);
+    const result = await call();
+    assert.equal(result.structuredContent.ok, allowed);
+    assert.equal(requests.length, allowed ? 3 : 0);
+  }
 });
 
 test("retains neighboring currency units and takes fallback cards in listing order", async () => {

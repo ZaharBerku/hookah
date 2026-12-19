@@ -8,7 +8,7 @@ import { SKIP_REASON, startStrapi } from "./support/strapi.mjs";
 
 const require = createRequire(import.meta.url);
 const { HttpError } = require("../src/supplier-watch/http.js");
-const { STALE_RUN_MS, crawlSupplier, resetInterruptedRuns, withSupplierLock } = require("../src/supplier-watch/crawl.js");
+const { STALE_RUN_MS, acquireDealerSampleLock, crawlSupplier, resetInterruptedRuns, withSupplierLock } = require("../src/supplier-watch/crawl.js");
 const { formatRunReport } = require("../src/supplier-watch/report.js");
 const { loadSupplierWorkList } = require("../src/supplier-watch/work-list.js");
 const { applyChanges, planChanges } = require("../src/supplier-watch/apply.js");
@@ -2063,6 +2063,35 @@ describe("supplier crawl on Strapi", { skip: SKIP_REASON }, () => {
     const staleRun = await crawlSupplier({ ...options, now: at(STALE_RUN_MS + 1000) });
     assert.equal(staleRun.status, "ok", "a stale running mark is taken over");
     clock = markedAt + STALE_RUN_MS + 1000;
+  });
+
+  test("a dealer sample holds Kalyanchik crawls until release while Storm crawls run", async () => {
+    const dealer = await setup();
+    const dealerSite = createSite();
+    dealerSite.product("1602");
+    dealerSite.listing(dealer.path(), ["1602"]);
+
+    const storm = await setup({ adapter: "stormhookah" });
+    const stormSite = createSite();
+    stormSite.product("1603");
+    stormSite.listing(storm.path(), ["1603"]);
+
+    const release = acquireDealerSampleLock(dealer.supplier);
+    assert.equal(typeof release, "function");
+    let dealerFinished = false;
+    const dealerRun = crawl(dealer.supplier, dealerSite).finally(() => { dealerFinished = true; });
+    let stormRun;
+    try {
+      stormRun = await crawl(storm.supplier, stormSite);
+      assert.equal(dealerFinished, false);
+      assert.deepEqual(dealerSite.requests, []);
+    } finally {
+      release();
+      await dealerRun;
+    }
+    assert.equal(stormRun.status, "ok");
+    const dealerResult = await dealerRun;
+    assert.equal(dealerResult.status, "ok", JSON.stringify(dealerResult));
   });
 
   test("the work list holds linked, drafted and gone items with product rows, minus failed page loads", async () => {

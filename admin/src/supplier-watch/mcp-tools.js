@@ -346,11 +346,22 @@ const PRICE_RULES_CAP = 200;
 const canReadCost = (context) =>
   typeof context?.userAbility?.can === "function" && context.userAbility.can(READ, PRODUCT_UID, "purchasePrice") === true;
 
-const canReadUnconditionally = (context, subject, field) => {
+const hasOnlyKey = (value, key) => value && typeof value === "object" &&
+  Object.keys(value).length === 1 && Object.hasOwn(value, key);
+
+const canReadUnconditionally = async (strapi, context, subject, field) => {
   const ability = context?.userAbility;
   if (ability?.can?.(READ, subject, ...(field ? [field] : [])) !== true) return false;
-  const rules = ability.rulesFor?.(READ, subject, field);
-  return Boolean(rules?.length && !rules[0].conditions && !rules[0].inverted);
+  const [rule] = ability.rulesFor?.(READ, subject, field) ?? [];
+  if (!rule || rule.inverted) return false;
+  const { conditions } = rule;
+  if (!conditions) return true;
+  if (!hasOnlyKey(conditions, "$and") || !Array.isArray(conditions.$and) || conditions.$and.length !== 1) return false;
+  const [clause] = conditions.$and;
+  if (!hasOnlyKey(clause, "locale") || !hasOnlyKey(clause.locale, "$in") || !Array.isArray(clause.locale.$in)) return false;
+
+  const locales = await strapi.plugin("i18n").service("locales").find();
+  return locales.length > 0 && locales.every(({ code }) => clause.locale.$in.includes(code));
 };
 
 const buildDealerSampleTool = (z, deps) => ({
@@ -384,13 +395,13 @@ const buildDealerSampleTool = (z, deps) => ({
       redirectError: z.string().nullable().optional(),
     }),
   createHandler: (strapi, context) => async ({ args }) => {
-    if (!canReadUnconditionally(context, PRODUCT_UID, "purchasePrice")) {
-      return failure("Sampling dealer markup requires unconditional read access to product purchase prices.");
-    }
-    if (!canReadUnconditionally(context, SUPPLIER_UID)) {
-      return failure("Sampling dealer markup requires unconditional read access to suppliers.");
-    }
     try {
+      if (!(await canReadUnconditionally(strapi, context, PRODUCT_UID, "purchasePrice"))) {
+        return failure("Sampling dealer markup requires unconditional read access to product purchase prices.");
+      }
+      if (!(await canReadUnconditionally(strapi, context, SUPPLIER_UID))) {
+        return failure("Sampling dealer markup requires unconditional read access to suppliers.");
+      }
       const result = { ok: true, ...await sampleDealerListing(strapi, args, deps) };
       return { content: [{ type: "text", text: JSON.stringify(result) }], structuredContent: result };
     } catch (error) {

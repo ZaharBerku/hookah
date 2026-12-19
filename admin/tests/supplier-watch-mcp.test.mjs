@@ -84,6 +84,7 @@ describe("supplier watch MCP tools", { skip: SKIP_REASON }, () => {
   let supplierOnlyToken;
   let productOnlyToken;
   let ukOnlyToken;
+  let restrictedSampleTokens;
   let linkOnlyToken;
   let ownStockOnlyToken;
   let priceRuleOnlyToken;
@@ -161,6 +162,18 @@ describe("supplier watch MCP tools", { skip: SKIP_REASON }, () => {
         ? { ...permission, properties: { ...permission.properties, locales: ["uk"] } }
         : permission
     );
+    restrictedSampleTokens = await Promise.all([
+      tokenFor([SUPPLIER_UID, PRODUCT_UID], owner, (permission) =>
+        permission.subject === PRODUCT_UID && permission.action.endsWith(".read")
+          ? { ...permission, properties: { ...permission.properties, locales: ["uk"] } }
+          : permission
+      ),
+      tokenFor([SUPPLIER_UID, PRODUCT_UID], owner, (permission) =>
+        permission.subject === PRODUCT_UID && permission.action.endsWith(".read")
+          ? { ...permission, conditions: ["admin::is-creator"] }
+          : permission
+      ),
+    ]);
   });
 
   after(() => app?.stop());
@@ -181,6 +194,18 @@ describe("supplier watch MCP tools", { skip: SKIP_REASON }, () => {
     });
     return found.map((row) => [row.supplierItem?.documentId ?? null, row.supplierOption ?? null]);
   };
+
+  test("the dealer sample accepts full locale access and refuses restricted read permissions", async () => {
+    const args = { supplier: "nonexistent-supplier" };
+    const full = await callTool("supplier_watch_dealer_sample", args);
+    assert.match(full.structuredContent.message, /Select a kalyanchik-opt supplier/);
+
+    for (const token of restrictedSampleTokens) {
+      const restricted = await callTool("supplier_watch_dealer_sample", args, token);
+      assert.equal(restricted.isError, true);
+      assert.match(restricted.structuredContent.message, /unconditional read access to product purchase prices/);
+    }
+  });
 
   test("the tools need a token with the right permissions", async () => {
     assert.equal((await mcp("tools/list", {}, null)).status, 401);

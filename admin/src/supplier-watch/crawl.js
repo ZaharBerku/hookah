@@ -14,19 +14,28 @@ const MIN_LISTING_SHARE = 0.5;
 const SHRINK_RUNS_BEFORE_ACCEPT = 2;
 const MAX_LISTING_PAGES = 500;
 const STALE_RUN_MS = 6 * 60 * 60 * 1000;
+const DEALER_SAMPLE_WAIT_MS = 90_000;
+const KALYANCHIK_ADAPTER = "kalyanchik-opt";
 const ID_CHUNK = 500;
 const DATA_FIELDS = ["url", "name", "brand", "model", "price", "inStock", "options"];
 const KEPT_WHEN_MISSING = ["brand", "model", "price"];
 const RESTORABLE_STATES = new Set(["new", "linked", "drafted", "ignored"]);
 const FINISHED_STATUSES = new Set(["ok", "partial", "failed", "blocked", "skipped"]);
 
-const runningSuppliers = new Set();
-let dealerSampleRunning = false;
+const runningSuppliers = new Map();
+let dealerSampleFinished = null;
 
-const acquireDealerSampleLock = (supplier) => {
-  if (dealerSampleRunning || runningSuppliers.size || supplier.lastRunStatus === "running") return null;
-  dealerSampleRunning = true;
-  return () => { dealerSampleRunning = false; };
+const acquireDealerSampleLock = (supplier, now = Date.now()) => {
+  const lastRunAt = new Date(supplier.lastRunAt).getTime();
+  const running = supplier.lastRunStatus === "running" && supplier.lastRunAt != null &&
+    (!Number.isFinite(lastRunAt) || lastRunAt >= now - STALE_RUN_MS);
+  if (dealerSampleFinished || running || [...runningSuppliers.values()].includes(KALYANCHIK_ADAPTER)) return null;
+  let finish;
+  dealerSampleFinished = new Promise((resolve) => { finish = resolve; });
+  return () => {
+    dealerSampleFinished = null;
+    finish(true);
+  };
 };
 
 class WatchFailure extends Error {
@@ -1125,9 +1134,13 @@ const runCrawl = async (options) => {
 };
 
 const acquireSupplierLock = async (strapi, supplier, startedAt) => {
-  if (dealerSampleRunning || runningSuppliers.has(supplier.documentId)) return false;
-  runningSuppliers.add(supplier.documentId);
+  if (runningSuppliers.has(supplier.documentId)) return false;
+  runningSuppliers.set(supplier.documentId, supplier.adapter);
+  let acquired = false;
   try {
+    if (supplier.adapter === KALYANCHIK_ADAPTER && dealerSampleFinished &&
+      !(await waitWithTimeout(dealerSampleFinished, DEALER_SAMPLE_WAIT_MS))) return false;
+
     const { count } = await strapi.db.query(SUPPLIER_UID).updateMany({
       where: {
         id: supplier.id,
@@ -1140,13 +1153,11 @@ const acquireSupplierLock = async (strapi, supplier, startedAt) => {
       },
       data: { lastRunStatus: "running", lastRunAt: startedAt },
     });
-    if (count === 1) return true;
-  } catch (error) {
-    runningSuppliers.delete(supplier.documentId);
-    throw error;
+    acquired = count === 1;
+    return acquired;
+  } finally {
+    if (!acquired) runningSuppliers.delete(supplier.documentId);
   }
-  runningSuppliers.delete(supplier.documentId);
-  return false;
 };
 
 const errorText = (error) => scrubCredentials(error?.message ?? error);
@@ -1200,20 +1211,22 @@ const withSupplierLock = async ({ strapi, supplier, startedAt = new Date(), full
   }
 };
 
-const waitForSupplierRuns = async (timeoutMs) => {
-  if (inFlight.size === 0) return true;
+const waitWithTimeout = async (work, timeoutMs) => {
   let timer;
   const timeout = new Promise((resolve) => {
     timer = setTimeout(() => resolve(false), timeoutMs);
     timer.unref?.();
   });
-  const settled = Promise.allSettled([...inFlight]).then(() => true);
   try {
-    return await Promise.race([settled, timeout]);
+    return await Promise.race([work, timeout]);
   } finally {
     clearTimeout(timer);
   }
 };
+
+const waitForSupplierRuns = (timeoutMs) => inFlight.size === 0
+  ? Promise.resolve(true)
+  : waitWithTimeout(Promise.allSettled([...inFlight]).then(() => true), timeoutMs);
 
 const isSupplierRunning = (documentId) => runningSuppliers.has(documentId);
 

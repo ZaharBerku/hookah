@@ -86,9 +86,44 @@ const updatePackWeights = async (knex, t, { trx, documentId, productIds } = {}) 
   return changed;
 };
 
+const staleIds = async (knex, t) =>
+  (
+    await knex.raw(
+      `${sizesSql}
+       select p.id from ?? as p left join sizes as s on s.entity_id = p.id
+       where p.?? is distinct from s.size order by p.id`,
+      [...sizesBindings(t), t.products, t.packWeight]
+    )
+  ).rows.map((row) => row.id);
+
+/**
+ * Whole-catalog catch-up. Rows another transaction holds are skipped and retried, never waited
+ * on, so it cannot deadlock with orders; each row is recomputed after it is locked.
+ */
+const catchUpPackWeights = async (strapi, { rounds = 5, pause = 1000 } = {}) => {
+  const knex = strapi.db.connection;
+  const t = tablesOf(strapi);
+  let changed = 0;
+  let ids = await staleIds(knex, t);
+  for (let round = 0; ids.length > 0 && round < rounds; round += 1) {
+    if (round > 0) await new Promise((resolve) => setTimeout(resolve, pause));
+    for (const chunk of chunksOf(ids)) {
+      changed += await knex.transaction(async (trx) => {
+        const locked = await trx(t.products).whereIn("id", chunk).forNoKeyUpdate().skipLocked().pluck("id");
+        return locked.length > 0 ? updatePackWeights(knex, t, { trx, productIds: locked }) : 0;
+      });
+    }
+    ids = await staleIds(knex, t);
+  }
+  if (ids.length > 0) strapi.log.warn(`Pack weight left stale on ${ids.length} product rows that stayed locked`);
+  return changed;
+};
+
 /** Copies each product row's tobacco pack weight (grams) into packWeight, which the catalog filters on. */
 const syncPackWeights = (strapi, { trx, documentId } = {}) =>
-  updatePackWeights(strapi.db.connection, tablesOf(strapi), { trx, documentId });
+  documentId
+    ? updatePackWeights(strapi.db.connection, tablesOf(strapi), { trx, documentId })
+    : catchUpPackWeights(strapi);
 
 /** Puts the stored packWeight on Document Service results, which were read before the sync. */
 const patchPackWeights = async (strapi, { trx, documentId }, entries) => {
@@ -117,21 +152,21 @@ const productsUsingWeight = async (knex, t, trx, documentId) =>
     trx
   );
 
-const countStale = async (knex, t, trx, productIds) => {
-  let stale = 0;
+const sizesOf = async (knex, t, trx, productIds) => {
+  const sizes = new Map();
   for (const ids of chunksOf(productIds)) {
     const { rows } = await run(
       knex.raw(
         `${sizesSql}
-         select count(*)::int as stale from ?? as p left join sizes as s on s.entity_id = p.id
-         where p.?? is distinct from s.size and p.id in (${ids.map(() => "?").join(", ")})`,
-        [...sizesBindings(t), t.products, t.packWeight, ...ids]
+         select p.id, s.size from ?? as p left join sizes as s on s.entity_id = p.id
+         where p.id in (${ids.map(() => "?").join(", ")})`,
+        [...sizesBindings(t), t.products, ...ids]
       ),
       trx
     );
-    stale += rows[0].stale;
+    for (const row of rows) sizes.set(row.id, row.size);
   }
-  return stale;
+  return sizes;
 };
 
 const WEIGHT_ACTIONS = new Set(["update", "publish", "unpublish", "discardDraft", "delete"]);
@@ -152,8 +187,10 @@ const weightDocumentMiddleware = (strapi) => async (context, next) => {
     const t = tablesOf(strapi);
     await packLock(knex, trx, "pg_advisory_xact_lock");
     const used = await productsUsingWeight(knex, t, trx, documentId);
+    const before = await sizesOf(knex, t, trx, used);
     const result = await next();
-    if (used.length > 0 && (await countStale(knex, t, trx, used)) > 0) {
+    const after = await sizesOf(knex, t, trx, used);
+    if ([...before].some(([id, size]) => after.get(id) !== size)) {
       throw new errors.ValidationError(WEIGHT_IN_USE, {
         errors: [{ path: ["size"], message: WEIGHT_IN_USE, name: "ValidationError" }],
       });
@@ -162,4 +199,4 @@ const weightDocumentMiddleware = (strapi) => async (context, next) => {
   });
 };
 
-module.exports = { sharePackLock, syncPackWeights, updatePackWeights, patchPackWeights, weightDocumentMiddleware };
+module.exports = { PACK_LOCK, sharePackLock, syncPackWeights, updatePackWeights, patchPackWeights, weightDocumentMiddleware };

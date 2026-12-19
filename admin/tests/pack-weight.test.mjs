@@ -201,6 +201,9 @@ describe("product pack weight", { skip: SKIP_REASON }, () => {
     const sizes = await db("weights").where("document_id", entry.documentId).pluck("size");
     assert.deepEqual([...new Set(sizes)], [60]);
     assert.deepEqual(await packWeightsOf(product.documentId), before);
+    await db("products").where("document_id", product.documentId).update({ pack_weight: null });
+    await assert.rejects(strapi.documents(WEIGHT).delete({ documentId: entry.documentId }), inUse);
+    await syncPackWeights(strapi);
   });
 
   test("a weight entry no pack uses can still change", async () => {
@@ -265,6 +268,30 @@ describe("product pack weight", { skip: SKIP_REASON }, () => {
     release();
     await holding;
     assert.equal(outcome, "ValidationError");
+  });
+
+  test("the boot backfill retries rows another transaction holds instead of waiting", async () => {
+    const product = await createProduct("Pack held", 100);
+    await db("products").where("document_id", product.documentId).update({ pack_weight: null });
+    let release;
+    let ready;
+    const gate = new Promise((resolve) => (release = resolve));
+    const started = new Promise((resolve) => (ready = resolve));
+    const holding = db.transaction(async (trx) => {
+      await trx("products").where("document_id", product.documentId).forNoKeyUpdate().pluck("id");
+      ready();
+      await gate;
+    });
+    await started;
+    setTimeout(release, 300);
+    await syncPackWeights(strapi);
+    await holding;
+    assert.deepEqual(await packWeightsOf(product.documentId), [
+      "ru/draft=100",
+      "ru/published=100",
+      "uk/draft=100",
+      "uk/published=100",
+    ]);
   });
 
   test("the boot backfill fills missing and stale values", async () => {

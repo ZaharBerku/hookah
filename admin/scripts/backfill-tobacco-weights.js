@@ -15,7 +15,7 @@ const {
   lockProductDocuments,
   runCli,
 } = require("./lib/catalog-db");
-const { updatePackWeights } = require("../src/api/product/utils/pack-weight");
+const { PACK_LOCK, updatePackWeights } = require("../src/api/product/utils/pack-weight");
 
 const USAGE = "node scripts/backfill-tobacco-weights.js [--apply]";
 const LOCK_TIMEOUT = "5s";
@@ -62,6 +62,7 @@ const lockedDocuments = async (trx, schema) => {
 const backfillWeights = async ({ db, schema, apply = false, log = console.log }) =>
   db.transaction(
     async (trx) => {
+      if (apply) await trx.raw("select pg_advisory_xact_lock_shared(?)", [PACK_LOCK]);
       const documentIds = apply ? await lockedDocuments(trx, schema) : undefined;
       const rows = await loadProductRows(trx, schema, { documentIds });
       const users = tobaccoUsers(await loadTobaccoLinks(trx, schema));

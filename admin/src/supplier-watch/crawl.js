@@ -527,7 +527,7 @@ const observeWatch = async (ctx, run) => {
   }
 };
 
-const observeWholesale = async (ctx) => {
+const readWholesalePages = async (ctx) => {
   const byUrl = new Map();
   for (const obs of ctx.wholesaleCards) append(byUrl, obs.card.url, obs);
   for (const observations of byUrl.values()) {
@@ -542,8 +542,9 @@ const observeWholesale = async (ctx) => {
     const result = await readCardPage(ctx, run, card, item);
     for (const obs of observations) Object.assign(obs, result);
   }
+};
 
-  ctx.wholesaleRetail = collectRetail(ctx.wholesaleCards, ctx.adapter.externalIdFromUrl);
+const observeWholesale = (ctx, retail) => {
   const byId = new Map();
   for (const obs of ctx.wholesaleCards) {
     if (obs.run?.status !== "ok") continue;
@@ -562,7 +563,7 @@ const observeWholesale = async (ctx) => {
       page: primary.page ?? null,
       pageError: primary.pageError ?? null,
       externalId,
-      retailInvalid: hasInvalidRetail(ctx.wholesaleRetail.retail.get(externalId)),
+      retailInvalid: hasInvalidRetail(retail.get(externalId)),
       listers: [...new Set(entries.map(({ run }) => run))],
     });
   }
@@ -639,29 +640,30 @@ const loadCosts = async (ctx, runs) => {
       });
     }
     if (!costs) return;
-    if (ctx.wholesaleCards) {
-      const incomplete = new Set(incompleteUrls);
-      const { verified, warning: retailWarning } = verifyCosts(ctx.wholesaleRetail, costs, incomplete, (run) => withoutCredentials(run.watch.listingUrl));
-      if (retailWarning) ctx.warnings.push(retailWarning);
-      if (incomplete.size > 0) {
-        ctx.warnings.push({
-          code: "kalyanchik-dealer-listing-incomplete",
-          message: "dealer prices were unavailable on one or more Kalyanchik listing pages",
-          detail: scrubCredentials([...incomplete].sort().join(", ")),
-        });
-      }
-      ctx.verifiedDealerCosts = verified;
-      ctx.dealerCostsRead = !retailWarning;
-    } else {
-      for (const obs of ctx.observations) {
-        const key = dealerCostKey(costs, obs.card, obs);
-        if (key !== undefined) ctx.verifiedDealerCosts.set(obs, positivePrice(costs.get(key)));
-      }
-      ctx.dealerCostsRead = true;
+    if (ctx.wholesaleCards) return { costs, incompleteUrls };
+    for (const obs of ctx.observations) {
+      const key = dealerCostKey(costs, obs.card, obs);
+      if (key !== undefined) ctx.verifiedDealerCosts.set(obs, positivePrice(costs.get(key)));
     }
+    ctx.dealerCostsRead = true;
   } catch (error) {
     ctx.warnings.push({ code: "dealer-costs-failed", message: Number.isInteger(error?.status) ? `HTTP ${error.status}` : "network or listing error" });
   }
+};
+
+const verifyWholesaleCosts = (ctx, evidence, { costs, incompleteUrls }) => {
+  const incomplete = new Set(incompleteUrls);
+  const { verified, warning } = verifyCosts(evidence, costs, incomplete, (run) => withoutCredentials(run.watch.listingUrl));
+  if (warning) ctx.warnings.push(warning);
+  if (incomplete.size > 0) {
+    ctx.warnings.push({
+      code: "kalyanchik-dealer-listing-incomplete",
+      message: "dealer prices were unavailable on one or more Kalyanchik listing pages",
+      detail: scrubCredentials([...incomplete].sort().join(", ")),
+    });
+  }
+  ctx.verifiedDealerCosts = verified;
+  ctx.dealerCostsRead = !warning;
 };
 
 const observedCost = (ctx, obs) =>
@@ -1012,9 +1014,16 @@ const runCrawl = async (options) => {
     for (const run of runs) ctx.runsByWatchId.set(run.watch.id, run);
     for (const run of runs) await walkWatch(ctx, run);
     if (!productPages) await walkBannedListings(ctx, runs);
-    if (ctx.wholesaleCards) await observeWholesale(ctx);
-    else for (const run of runs) if (run.status === "ok") await observeWatch(ctx, run);
-    await loadCosts(ctx, runs);
+    if (ctx.wholesaleCards) {
+      await readWholesalePages(ctx);
+      const dealer = await loadCosts(ctx, runs);
+      const evidence = collectRetail(ctx.wholesaleCards, ctx.adapter.externalIdFromUrl);
+      observeWholesale(ctx, evidence.retail);
+      if (dealer) verifyWholesaleCosts(ctx, evidence, dealer);
+    } else {
+      for (const run of runs) if (run.status === "ok") await observeWatch(ctx, run);
+      await loadCosts(ctx, runs);
+    }
     await writeObservations(ctx);
     if (ctx.keptCosts > 0 && !ctx.warnings.some((warning) => warning.code === "kalyanchik-dealer-listing-incomplete")) {
       ctx.warnings.push({ code: "dealer-cost-missing", count: ctx.keptCosts, message: `${ctx.keptCosts} linked items in stock have no dealer price this run; their last cost is kept` });

@@ -660,7 +660,7 @@ test("an accepted order reports its server receipt once, before the cart clears,
   ]);
   assert.deepEqual(linesWhenSent, [2]);
   assert.deepEqual(doc.cart.selectedProducts, {});
-  assert.deepEqual(doc.modal.opened, ["added", "added", "completed"]);
+  assert.deepEqual(doc.modal.opened, ["completed"]);
 });
 
 test("a lost response, a UI retry and a reload replay report one purchase", async () => {

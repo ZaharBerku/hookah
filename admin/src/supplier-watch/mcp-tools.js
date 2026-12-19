@@ -350,8 +350,8 @@ const buildDealerSampleTool = (z, deps) => ({
   name: DEALER_SAMPLE_TOOL,
   title: "Sample Kalyanchik dealer listing",
   description:
-    "Read-only diagnostic that opens a fresh Kalyanchik dealer session and samples one listing page. Returns sanitized card and price markup and the current parser result. Requires read access to suppliers and product purchase prices.",
-  auth: { policies: [{ action: READ, subject: PRODUCT_UID }] },
+    "Read-only diagnostic that opens a fresh Kalyanchik dealer session and samples one listing page. Returns sanitized card and price markup and the current parser result. When no known cards match, returns a structural outline and price fragments. Requires read access to suppliers and product purchase prices.",
+  auth: { policies: [{ action: READ, subject: SUPPLIER_UID }] },
   resolveInputSchema: () =>
     z.object({
       supplier: z.string().min(1).describe("documentId of the kalyanchik-opt supplier."),
@@ -370,6 +370,9 @@ const buildDealerSampleTool = (z, deps) => ({
       incomplete: z.boolean().optional(),
       cards: z.array(z.object({ html: z.string(), priceBlocks: z.array(z.string()) })).optional(),
       catalogHtml: z.string().nullable().optional(),
+      priceBlocks: z.array(z.string()).optional(),
+      parseError: z.string().nullable().optional(),
+      redirectError: z.string().nullable().optional(),
     }),
   createHandler: (strapi, context) => async ({ args }) => {
     if (!canReadCost(context)) return failure("Sampling dealer markup requires read access to product purchase prices.");

@@ -12,7 +12,7 @@ const { registerSupplierWatchMcpTools } = require("../src/supplier-watch/mcp-too
 const READ = "plugin::content-manager.explorer.read";
 const TOOL = "supplier_watch_dealer_sample";
 const SITE = "https://opt.kalyanchik.ua";
-const LISTING = SITE + "/component/shlangi-dlja-kaljana/?page=1&session_id=listed-secret&sid=opaque-id";
+const LISTING = SITE + "/component/shlangi-dlja-kaljana/?route=product/category&page=1&session_id=listed-secret&sid=opaque-id";
 const ENV = { KALYANCHIK_DEALER_LOGIN: "dealer@example.com", KALYANCHIK_DEALER_PASSWORD: "pass&word" };
 const fixture = (name) => readFileSync(new URL("./fixtures/supplier-watch/" + name, import.meta.url), "utf8");
 
@@ -121,8 +121,10 @@ test("samples one listing using a new cookie session and strips secrets from bot
     token: "dealer-form-token-value", email: ENV.KALYANCHIK_DEALER_LOGIN, password: ENV.KALYANCHIK_DEALER_PASSWORD,
   });
   assert.equal(sample.loginVerified, true);
-  assert.equal(sample.finalUrl, SITE + "/component/shlangi-dlja-kaljana/?page=1");
+  assert.equal(sample.finalUrl, SITE + "/component/shlangi-dlja-kaljana/?page=1&route=product%2Fcategory");
   assert.equal(sample.status, 200);
+  assert.equal(sample.parseError, null);
+  assert.equal(sample.redirectError, null);
   assert.equal(sample.costsCount, 2);
   assert.equal(sample.pricedCount, 1);
   assert.equal(sample.incomplete, true);
@@ -152,7 +154,9 @@ test("withholds account details when the page has no catalog container", async (
   const sample = result.structuredContent;
   assert.equal(sample.loginVerified, true);
   assert.deepEqual(sample.cards, []);
-  assert.equal(sample.catalogHtml, null);
+  assert.equal(sample.catalogHtml, "<main>\n  <p>\n  <p>\n  <p>\n  <p>");
+  assert.deepEqual(sample.priceBlocks, []);
+  assert.equal(sample.parseError, "not a listing page");
   assert.equal(sample.costsCount, 0);
   assert.equal(sample.incomplete, true);
   assert.doesNotMatch(JSON.stringify(result), /Sample Owner|380501234567|Example Avenue|7200 UAH/);
@@ -163,7 +167,85 @@ test("skips product cards that are outside the catalog container", async () => {
   const { call } = setup({ listing });
   const { structuredContent: sample } = await call();
   assert.deepEqual(sample.cards, []);
-  assert.equal(sample.catalogHtml, null);
+  assert.match(sample.catalogHtml, /productions-slider__card/);
+  assert.doesNotMatch(sample.catalogHtml, /Unrelated carousel/);
+});
+
+const PRIVATE_MARKUP = '<header class="dealer-masthead"><p>Sample Owner +380501234567</p>' +
+  '<p class="price">7200 UAH</p></header>' +
+  '<div class="dealer-account"><a href="/789_account/">Account owner</a><span class="cost">8100 UAH</span></div>' +
+  '<aside><span class="opt">8200 UAH</span></aside>' +
+  '<div id="dealer-sidebar"><span class="cost">8300 UAH</span></div>' +
+  '<footer><span class="cost">8400 UAH</span></footer>';
+
+test("samples other card classes, article cards and other catalog containers", async (t) => {
+  const variants = [
+    { catalog: "catalog-block__right", list: "catalog-list", tag: "div", card: "dealer-tile", reason: "listing page has no product cards" },
+    { catalog: "catalog-block__right", list: "catalog-list", tag: "article", card: "productions-slider__card", reason: "listing page has no product cards" },
+    { catalog: "new-catalog", list: "dealer-grid", tag: "div", card: "productions-slider__card", reason: "not a listing page" },
+  ];
+  for (const { catalog, list, tag, card, reason } of variants) {
+    await t.test(`${catalog} / ${tag}.${card}`, async () => {
+      const tile = (href, price, currency = " грн") => `<${tag} class="${card}" title="Sample Owner"><a href="${href}">Product title</a>
+        <span class="wholesale-opt" data-price="77777" title="Private title">Price: ${price}${currency}</span>
+        <div class="phone"><span class="price">8500 UAH</span></div>
+        <div class="address">Example Avenue</div>
+      </${tag}>`;
+      const listing = `<a href="/logout/">Sign out</a><main class="${catalog}" title="Private main title">
+        ${PRIVATE_MARKUP}<div id="${list}">
+          ${tile("/123_product/", "1 499,50")}
+          ${tile("https://opt.kalyanchik.ua/index.php?route=product/product&product_id=456", "2222", "")}
+          ${tile("https://other.example/555_other/", "3333")}
+        </div><span class="unit-cost">412</span>
+        <p class="wholesale-price">Price unavailable.</p>
+        <p>Unrelated main text</p></main>`;
+      const { call } = setup({ listing });
+      const result = await call({ maxCards: 2 });
+      const sample = result.structuredContent;
+      assert.equal(sample.parseError, reason);
+      assert.equal(sample.costsCount, 0);
+      assert.equal(sample.pricedCount, 0);
+      assert.equal(sample.cards.length, 2);
+      assert.match(sample.cards[0].html, new RegExp(`^<${tag} class="${card}">`));
+      assert.match(sample.cards[0].html, /1 499,50 грн/);
+      assert.match(sample.cards[1].html, />2222<\/span>/);
+      assert.deepEqual(sample.cards[0].priceBlocks, ['<span class="wholesale-opt">1 499,50 грн</span>']);
+      assert.ok(sample.priceBlocks.includes('<span class="unit-cost">412</span>'));
+      assert.match(sample.catalogHtml, new RegExp(`<main class="${catalog}">\n.*<div id="${list}">`));
+      assert.doesNotMatch(sample.catalogHtml, /\d{3}|Product title|грн|\bhref=|\btitle=|\bdata-price=/);
+      assert.doesNotMatch(JSON.stringify(result), /dealer-masthead|dealer-account|dealer-sidebar|Sample Owner|380501234567|[78][1-5]00 UAH|7200 UAH|Example Avenue|Private title|Private main title|Price unavailable|Unrelated main text/);
+      assert.doesNotMatch(sample.cards.map(({ html }) => html).join(""), /3333|dealer-grid|catalog-list|Product title/);
+    });
+  }
+});
+
+test("bounds the outline and the price fragments", async () => {
+  const nested = "<div>".repeat(7) + '<span class="too-deep"></span>' + "</div>".repeat(7);
+  const filler = '<div class="layout-section"><span class="layout-slot"></span></div>'.repeat(500);
+  const listing = `<a href="/logout/">Sign out</a><main><article><a href="/123_product/">Product</a>
+    <span class="opt">1500 грн</span>${nested}${filler}</article></main>`;
+  const { call } = setup({ listing });
+  const { structuredContent: sample } = await call({ maxCards: 1 });
+  assert.equal(sample.cards.length, 1);
+  assert.match(sample.cards[0].html, /1500 грн/);
+  assert.ok(Buffer.byteLength(sample.cards[0].html) <= 3 * 1024);
+  assert.ok(Buffer.byteLength(sample.catalogHtml) <= 8 * 1024);
+  assert.match(sample.catalogHtml, /layout-slot/);
+  assert.doesNotMatch(sample.catalogHtml, /too-deep|1500 грн/);
+});
+
+test("preserves strikethrough tags, classes and a normalized style", async () => {
+  const listing = `<a href="/logout/">Sign out</a><main><article><a href="/123_product/">Product</a>
+    <div class="opt"><s>2000</s><del>1900</del><strike>1800</strike>
+    <span class="old-price">1750</span>
+    <span style="background: url(https://example.com); text-decoration-line: underline line-through; color: red">1700</span>
+    <span style="color: red">1500 грн</span></div></article></main>`;
+  const { call } = setup({ listing });
+  const { structuredContent: sample } = await call();
+  assert.match(sample.cards[0].html, /<s>2000<\/s><del>1900<\/del><strike>1800<\/strike>/);
+  assert.match(sample.cards[0].html, /<span class="old-price">1750<\/span>/);
+  assert.match(sample.priceBlocks[0], /<span style="text-decoration: line-through">1700<\/span>/);
+  assert.doesNotMatch(sample.priceBlocks[0], /background|color|example.com|underline/);
 });
 
 test("rejects account and unconfigured catalog URLs before opening a dealer session", async () => {
@@ -200,12 +282,12 @@ test("follows dealer redirects within one session and reports the final catalog 
   const { call, requests, sleeps } = setup({
     loginRedirect: "/simplelogin/",
     postRedirect: "/account/",
-    listingRedirect: "/component/shlangi-dlja-kaljana?page=2&sid=redirect-id",
+    listingRedirect: "/component/shlangi-dlja-kaljana?route=product/category&page=2&sid=redirect-id",
   });
   const { structuredContent: sample } = await call();
   assert.equal(sample.loginVerified, true);
   assert.equal(sample.status, 200);
-  assert.equal(sample.finalUrl, SITE + "/component/shlangi-dlja-kaljana?page=2");
+  assert.equal(sample.finalUrl, SITE + "/component/shlangi-dlja-kaljana?page=2&route=product%2Fcategory");
   assert.deepEqual(requests.map(({ method }) => method), [undefined, undefined, "POST", undefined, undefined, undefined]);
   assert.equal(requests[3].cookie, "session=sample-cookie-value");
   assert.equal(requests[5].cookie, "session=sample-cookie-value");
@@ -217,32 +299,50 @@ test("refuses a redirect outside the dealer origin before sending a request", as
   const { structuredContent: sample } = await call();
   assert.equal(sample.loginVerified, false);
   assert.equal(sample.status, 302);
-  assert.equal(sample.finalUrl, SITE + "/index.php");
+  assert.equal(sample.finalUrl, SITE + "/index.php?route=account%2Flogin");
+  assert.match(sample.redirectError, /redirect was refused/);
   assert.deepEqual(requests.map(({ url }) => url), [SITE + "/login/", SITE + "/index.php?route=account/login"]);
 });
 
-test("withholds catalog markup if a configured watch redirects to the account", async () => {
-  const { call } = setup({ listingRedirect: "/account/?sid=redirect-id" });
-  const { structuredContent: sample } = await call();
-  assert.equal(sample.status, 200);
-  assert.equal(sample.finalUrl, SITE + "/account/");
-  assert.deepEqual(sample.cards, []);
-  assert.equal(sample.catalogHtml, null);
-  assert.equal(sample.costsCount, 0);
+test("withholds catalog markup after a redirect to a different path or route", async () => {
+  for (const [listingRedirect, finalUrl] of [
+    ["/account/?sid=redirect-id", SITE + "/account/"],
+    ["/component/shlangi-dlja-kaljana?route=account/account", SITE + "/component/shlangi-dlja-kaljana?route=account%2Faccount"],
+  ]) {
+    const { call } = setup({ listingRedirect });
+    const { structuredContent: sample } = await call();
+    assert.equal(sample.status, 200);
+    assert.equal(sample.finalUrl, finalUrl);
+    assert.deepEqual(sample.cards, []);
+    assert.equal(sample.catalogHtml, null);
+    assert.deepEqual(sample.priceBlocks, []);
+    assert.equal(sample.parseError, null);
+    assert.equal(sample.costsCount, 0);
+  }
 });
 
-test("limits the total number of redirects across dealer requests", async () => {
+test("counts redirects per request across the dealer session", async () => {
   const { call, requests } = setup({
     loginRedirect: "/simplelogin/",
     postRedirect: "/account/",
     accountRedirect: "/account/welcome/",
-    listingRedirect: "/component/shlangi-dlja-kaljana?page=2",
+    listingRedirect: "/component/shlangi-dlja-kaljana?route=product/category&page=2",
   });
   const { structuredContent: sample } = await call();
-  assert.equal(sample.status, 302);
+  assert.equal(sample.status, 200);
+  assert.equal(sample.loginVerified, true);
+  assert.equal(sample.cards.length, 2);
+  assert.equal(sample.redirectError, null);
+  assert.equal(requests.length, 7);
+});
+
+test("reports a redirect limit on a single request", async () => {
+  const { call, requests } = setup({ loginRedirect: "/login/" });
+  const { structuredContent: sample } = await call();
   assert.equal(sample.loginVerified, false);
-  assert.equal(requests.length, 6);
-  assert.equal(requests.at(-1).url, LISTING);
+  assert.match(sample.redirectError, /exceeded the redirect limit/);
+  assert.equal(requests.length, 4);
+  assert.deepEqual(sample.cards, []);
 });
 
 test("requires read access to product purchase prices before any supplier lookup", async () => {

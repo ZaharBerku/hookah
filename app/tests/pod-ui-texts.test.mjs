@@ -68,8 +68,7 @@ for (const locale of ["uk", "ru"]) {
       { name: messages.Breadcrumb["pod-systemy"], link: "/pod/pod-systemy" },
       { name: messages.Breadcrumb.kartrydzhi, link: "/pod/kartrydzhi" }
     ]);
-    const index = messages.Nav.menu.findIndex((item) => item.link === "/bong");
-    assert.equal(messages.Nav.menu[index + 1], entry);
+    assert.equal(messages.Nav.menu.at(-1), entry);
   });
 
   test(`${locale}: the adults-only line renders only when asked`, () => {

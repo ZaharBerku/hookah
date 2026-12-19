@@ -1,5 +1,6 @@
 "use client";
 
+import { CategoryTiles } from "@/componets/molecules/CategoryTiles";
 import { TrustPoints } from "@/componets/molecules/TrustPoints";
 import { ProductSliderSection } from "@/componets/organisms";
 import { useTranslations } from "next-intl";
@@ -18,6 +19,8 @@ const HomePage: FC<HomePagePorps> = ({ data }) => {
   return (
     <div className="flex flex-col gap-12 relative">
       <MainSlider />
+
+      <CategoryTiles className="-mt-6 md:-mt-4" />
 
       <TrustPoints className="-mt-6 md:-mt-4" />
 

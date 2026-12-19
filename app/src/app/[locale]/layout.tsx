@@ -15,6 +15,8 @@ import NextTopLoader from "nextjs-toploader";
 import { ReactNode } from "react";
 import { Toaster } from "react-hot-toast";
 
+import { categoryLogos } from "@/lib/categoryLogos";
+import { CategoryLogosProvider } from "@/lib/categoryLogosContext";
 import { ApolloWrapper } from "@/lib/client";
 import { pickClientMessages } from "@/lib/clientMessages";
 import { LIST_VIEW_SCRIPT } from "@/lib/listView";
@@ -32,7 +34,7 @@ export default async function RootLayout(
   const { children } = props;
   const locale = getLocale(params);
   unstable_setRequestLocale(locale);
-  const messages = await getMessages();
+  const [messages, logos] = await Promise.all([getMessages(), categoryLogos()]);
   const isCloseBanner = true;
 
   return (
@@ -49,8 +51,10 @@ export default async function RootLayout(
         <NextIntlClientProvider messages={pickClientMessages(messages)}>
           <ApolloWrapper>
             <NextUIProvider className="w-full flex flex-col relative min-h-[100dvh]">
-              <RootHeader isCloseBanner={isCloseBanner} />
-              <RootMain>{children}</RootMain>
+              <CategoryLogosProvider logos={logos}>
+                <RootHeader isCloseBanner={isCloseBanner} />
+                <RootMain>{children}</RootMain>
+              </CategoryLogosProvider>
               <RootFooter params={params} />
               <BottomNav />
               <SearchSheet />

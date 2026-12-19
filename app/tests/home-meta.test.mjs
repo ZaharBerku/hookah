@@ -38,6 +38,7 @@ const layout = createLoader({
   "nextjs-toploader": stub,
   "react-hot-toast": stub,
   "@/lib/client": stub,
+  "@/lib/categoryLogos": { categoryLogos: async () => ({}) },
   "@/lib/clientMessages": stub,
   "@/lib/listView": { LIST_VIEW_SCRIPT: "" }
 })(resolve(src, "app/[locale]/layout.tsx"));

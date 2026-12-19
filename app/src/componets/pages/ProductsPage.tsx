@@ -2,6 +2,7 @@
 
 import { Typography } from "@/componets/atoms";
 import { DynamicLinkListList } from "@/componets/molecules";
+import { SiblingNav } from "@/componets/molecules/SiblingNav";
 import {
   ProductSection,
   WrapperProductWithFilter,
@@ -60,6 +61,7 @@ interface ProductsPageProps {
   landing?: LandingFilter;
   initialList?: InitialProductList | null;
   filterMissing?: boolean;
+  sibling?: string;
 }
 
 const ProductsPage: FC<ProductsPageProps> = ({
@@ -75,7 +77,8 @@ const ProductsPage: FC<ProductsPageProps> = ({
   defaultFilter,
   defaultPageFilter,
   initialList,
-  filterMissing
+  filterMissing,
+  sibling
 }) => {
   const initialVariables = useGetAllSearchParams();
   const locale = useLocale();
@@ -235,6 +238,9 @@ const ProductsPage: FC<ProductsPageProps> = ({
         </p>
       ) : null}
 
+      {category && sibling ? (
+        <SiblingNav category={category} current={sibling} />
+      ) : null}
       {category && list !== null && (
         <DynamicLinkListList
           list={list}

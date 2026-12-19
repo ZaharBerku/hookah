@@ -2,6 +2,7 @@
 
 import { Typography } from "@/componets/atoms";
 import { FilterTabs } from "@/componets/molecules/FilterTabs";
+import { SiblingNav } from "@/componets/molecules/SiblingNav";
 import {
   Cards,
   ProductSection,
@@ -49,6 +50,7 @@ interface BrandPageProps {
   subtype?: string;
   initialList?: InitialProductList | null;
   filterMissing?: boolean;
+  sibling?: string;
 }
 
 const WEIGHT_FILTER = "packWeight.in";
@@ -77,7 +79,8 @@ const BrandPage: FC<BrandPageProps> = ({
   subtype,
   defaultPageFilter,
   initialList,
-  filterMissing
+  filterMissing,
+  sibling
 }) => {
   const initialVariables = useGetAllSearchParams();
   const locale = useLocale();
@@ -221,6 +224,9 @@ const BrandPage: FC<BrandPageProps> = ({
         <p className="text-black text-opacity-70 text-sm font-normal">
           {intro}
         </p>
+      ) : null}
+      {category && sibling ? (
+        <SiblingNav category={category} current={sibling} />
       ) : null}
       {slugBrand === "swipe" && <SwipeWeightList />}
       <WrapperProductWithFilter

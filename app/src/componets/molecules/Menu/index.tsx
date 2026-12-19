@@ -2,7 +2,7 @@
 
 import { List, Icon } from "@/componets/atoms";
 import cx from "clsx";
-import { useTranslations } from "next-intl";
+import { useLocale, useTranslations } from "next-intl";
 import {
   CSSProperties,
   FC,
@@ -18,8 +18,25 @@ import {
   useState
 } from "react";
 
+import {
+  COLLECTION_LINKS,
+  type NavBlock,
+  QUICK_LINKS,
+  findNavItem,
+  isTextOnly,
+  navGroups,
+  searchNav
+} from "@/lib/catalogNav";
+import { trackCategoryNavClick } from "@/lib/storefrontAnalytics";
 import { Link, usePathname } from "@/utils/navigation";
 import { NavListType } from "@/utils/types";
+
+import {
+  CatalogSearchField,
+  CatalogSearchResults,
+  useSearchReport
+} from "../CatalogSearch";
+import { CategoryIcon } from "../CategoryIcon";
 
 const MENU_CHILD_LIMIT = 4;
 
@@ -41,6 +58,7 @@ const useIsomorphicLayoutEffect =
 
 interface MenuProps {
   closed?: boolean;
+  compact?: boolean;
   handleClose?: () => void;
   onEscape?: () => void;
   classes?: {
@@ -108,6 +126,9 @@ const focusRing =
 
 const hasChildren = (type: NavListType) => Boolean(type.list?.length);
 
+export const popularFor = (category: NavListType, popular: NavListType[]) =>
+  isTextOnly(category.link) ? [] : popular;
+
 export const panelTypes = (category: NavListType) => {
   const types = category.list ?? [];
   return [
@@ -173,7 +194,10 @@ interface PanelProps {
   hidden: boolean;
   room: Room | null;
   allLabel: string;
-  handleClose: () => void;
+  groupLabel: (key: string) => string;
+  popular: NavListType[];
+  popularLabel: string;
+  onNavigate: (block: NavBlock, link: string, position: number) => void;
   onMouseEnter: () => void;
   onKeyDown: KeyboardEventHandler<HTMLDivElement>;
 }
@@ -184,11 +208,16 @@ const Panel: FC<PanelProps> = ({
   hidden,
   room,
   allLabel,
-  handleClose,
+  groupLabel,
+  popular,
+  popularLabel,
+  onNavigate,
   onMouseEnter,
   onKeyDown
 }) => {
   const types = panelTypes(category);
+  const groups = navGroups({ ...category, list: types });
+  const shown = groups.flatMap((group) => group.items);
   const grouped = types.some((type) => type.list?.length);
   const layout = panelLayout(category, room);
   const ref = useRef<HTMLDivElement>(null);
@@ -223,69 +252,114 @@ const Panel: FC<PanelProps> = ({
         "py-4 px-5"
       )}
     >
-      <List style={layout.list}>
-        {types.map((type) => {
-          const children = type.list ?? [];
-          return (
-            <List.Item
-              key={type.link}
-              className={cx("break-inside-avoid", grouped ? "pb-4" : "pb-1")}
-            >
+      {groups.map((group) => (
+        <div key={group.key ?? category.link}>
+          {group.key && (
+            <p className="pb-2 text-xs font-bold uppercase tracking-wide text-secondary-base">
+              {groupLabel(group.key)}
+            </p>
+          )}
+          <List style={layout.list}>
+            {group.items.map((type) => {
+              const children = type.list ?? [];
+              const position = shown.indexOf(type) + 1;
+              return (
+                <List.Item
+                  key={type.link}
+                  className={cx(
+                    "break-inside-avoid",
+                    grouped ? "pb-4" : "pb-1"
+                  )}
+                >
+                  <Link
+                    href={type.link}
+                    onClick={() => onNavigate("mega_menu", type.link, position)}
+                    className={cx(
+                      "block w-fit text-black hover:text-primary",
+                      grouped
+                        ? "text-[15px] leading-5 font-semibold"
+                        : "text-[15px] leading-5 py-0.5",
+                      focusRing
+                    )}
+                  >
+                    {type.name}
+                  </Link>
+                  {children.length > 0 && (
+                    <List className="mt-1 ml-px pl-3 border-l border-black border-opacity-10">
+                      {children
+                        .slice(0, MENU_CHILD_LIMIT)
+                        .map((child, index) => (
+                          <List.Item
+                            key={child.link}
+                            className={childClassName(index)}
+                          >
+                            <Link
+                              href={child.link}
+                              onClick={() =>
+                                onNavigate("mega_menu", child.link, index + 1)
+                              }
+                              className={cx(
+                                "block w-fit text-sm leading-5 py-0.5 text-secondary-base hover:text-primary",
+                                focusRing
+                              )}
+                            >
+                              {child.name}
+                            </Link>
+                          </List.Item>
+                        ))}
+                      <List.Item>
+                        <Link
+                          href={type.link}
+                          onClick={() =>
+                            onNavigate("mega_menu", type.link, position)
+                          }
+                          className={cx(
+                            "group flex w-fit items-center gap-1 text-sm leading-5 py-0.5 text-primary-text hover:text-primary",
+                            focusRing
+                          )}
+                        >
+                          {allLabel}
+                          <span className="sr-only">: {type.name}</span>
+                          <Icon
+                            type="ChevronRightIcon"
+                            className="w-4 h-4 stroke-2 stroke-primary-text group-hover:stroke-primary"
+                          />
+                        </Link>
+                      </List.Item>
+                    </List>
+                  )}
+                </List.Item>
+              );
+            })}
+          </List>
+        </div>
+      ))}
+      {!hidden && popular.length > 0 && (
+        <ul
+          aria-label={popularLabel}
+          className="mt-2 flex flex-wrap gap-2 border-t border-black border-opacity-10 pt-4"
+        >
+          {popular.map((item, index) => (
+            <li key={item.link}>
               <Link
-                href={type.link}
-                onClick={handleClose}
+                href={item.link}
+                onClick={() => onNavigate("mega_popular", item.link, index + 1)}
                 className={cx(
-                  "block w-fit text-black hover:text-primary",
-                  grouped
-                    ? "text-[15px] leading-5 font-semibold"
-                    : "text-[15px] leading-5 py-0.5",
+                  "flex items-center gap-2 rounded-xl bg-custom-accent-base py-1.5 pl-2 pr-3 text-sm leading-5 text-black hover:text-primary",
                   focusRing
                 )}
               >
-                {type.name}
+                <CategoryIcon
+                  link={item.link}
+                  size={36}
+                  className="h-9 w-9 object-contain"
+                />
+                {item.name}
               </Link>
-              {children.length > 0 && (
-                <List className="mt-1 ml-px pl-3 border-l border-black border-opacity-10">
-                  {children.slice(0, MENU_CHILD_LIMIT).map((child, index) => (
-                    <List.Item
-                      key={child.link}
-                      className={childClassName(index)}
-                    >
-                      <Link
-                        href={child.link}
-                        onClick={handleClose}
-                        className={cx(
-                          "block w-fit text-sm leading-5 py-0.5 text-secondary-base hover:text-primary",
-                          focusRing
-                        )}
-                      >
-                        {child.name}
-                      </Link>
-                    </List.Item>
-                  ))}
-                  <List.Item>
-                    <Link
-                      href={type.link}
-                      onClick={handleClose}
-                      className={cx(
-                        "group flex w-fit items-center gap-1 text-sm leading-5 py-0.5 text-primary-text hover:text-primary",
-                        focusRing
-                      )}
-                    >
-                      {allLabel}
-                      <span className="sr-only">: {type.name}</span>
-                      <Icon
-                        type="ChevronRightIcon"
-                        className="w-4 h-4 stroke-2 stroke-primary-text group-hover:stroke-primary"
-                      />
-                    </Link>
-                  </List.Item>
-                </List>
-              )}
-            </List.Item>
-          );
-        })}
-      </List>
+            </li>
+          ))}
+        </ul>
+      )}
       {hasMore && (
         <div
           aria-hidden="true"
@@ -296,10 +370,23 @@ const Panel: FC<PanelProps> = ({
   );
 };
 
-const Menu: FC<MenuProps> = ({ classes, closed, handleClose, onEscape }) => {
+const Menu: FC<MenuProps> = ({
+  classes,
+  closed,
+  compact,
+  handleClose,
+  onEscape
+}) => {
   const t = useTranslations();
+  const tCatalog = useTranslations("Nav.catalog");
+  const locale = useLocale();
   const menu: NavListType[] = t.raw("Nav.menu");
   const allLabel = t("Nav.menuAll");
+  const popular = QUICK_LINKS.flatMap((link) => findNavItem(menu, link) ?? []);
+  const [query, setQuery] = useState("");
+  const searching = query.trim().length > 0;
+  const matches = searching ? searchNav(menu, query) : [];
+  const flushSearch = useSearchReport(query, matches.length);
   const pathname = usePathname();
   const baseId = useId();
   const navRef = useRef<HTMLElement>(null);
@@ -337,11 +424,19 @@ const Menu: FC<MenuProps> = ({ classes, closed, handleClose, onEscape }) => {
 
   const finish = () => {
     close();
+    setQuery("");
     handleClose?.();
   };
 
+  const navigate = (block: NavBlock, link: string, position: number) => {
+    trackCategoryNavClick(block, link, position, locale);
+    finish();
+  };
+
   useEffect(() => {
-    if (closed) close();
+    if (!closed) return;
+    close();
+    setQuery("");
   }, [closed, close]);
 
   useEffect(() => {
@@ -445,7 +540,7 @@ const Menu: FC<MenuProps> = ({ classes, closed, handleClose, onEscape }) => {
         open(item.link);
         return;
       }
-      finish();
+      navigate("mega_menu", item.link, menu.indexOf(item) + 1);
     };
 
   const categoryLinks = () =>
@@ -533,62 +628,121 @@ const Menu: FC<MenuProps> = ({ classes, closed, handleClose, onEscape }) => {
         classes?.wrapper
       )}
     >
-      <List className={cx("w-full py-4 px-6", classes?.list)}>
-        {menu.map((item, index) => {
-          const isActive = active === item.link;
-          const panelId = `${baseId}-${index}`;
-          const triggerId = `${panelId}-trigger`;
-          return (
-            <List.Item
-              key={item.link}
-              className="flex flex-col border-b border-black border-opacity-5 last:border-none py-4 first:pt-0 last:pb-0"
-            >
-              <Link
-                id={triggerId}
-                href={item.link}
-                data-category=""
-                onPointerDown={handleCategoryPointerDown(item)}
-                onClick={handleCategoryClick(item)}
-                onMouseEnter={() => item.list && openWithIntent(item.link)}
-                onFocus={handleCategoryFocus(item, panelId)}
-                onKeyDown={handleCategoryKeyDown(item, panelId)}
-                aria-expanded={item.list ? isActive : undefined}
-                aria-controls={item.list ? panelId : undefined}
-                className={cx(
-                  "text-black text-base leading-5 group whitespace-nowrap w-full flex gap-3 justify-between items-center hover:text-primary",
-                  focusRing,
-                  { "text-primary": isActive }
-                )}
+      <div
+        className={cx(
+          "flex w-full flex-col gap-3 py-2 px-4",
+          !compact && "max-h-[calc(100dvh-7rem)] overflow-y-auto",
+          classes?.list
+        )}
+      >
+        {!compact && <CatalogSearchField value={query} onChange={setQuery} />}
+        {searching && (
+          <CatalogSearchResults
+            matches={matches}
+            block="mega_menu"
+            onSelect={() => {
+              flushSearch();
+              finish();
+            }}
+            className="flex max-h-[60vh] flex-col overflow-y-auto"
+            linkClassName={cx(
+              "block py-2 text-base leading-5 hover:text-primary",
+              focusRing
+            )}
+          />
+        )}
+        <List className={cx("w-full", searching && "hidden")}>
+          {menu.map((item, index) => {
+            const isActive = active === item.link;
+            const panelId = `${baseId}-${index}`;
+            const triggerId = `${panelId}-trigger`;
+            return (
+              <List.Item
+                key={item.link}
+                className="flex flex-col border-b border-black border-opacity-5 last:border-none py-2 first:pt-0 last:pb-0"
               >
-                {item.name}
+                <Link
+                  id={triggerId}
+                  href={item.link}
+                  data-category=""
+                  onPointerDown={handleCategoryPointerDown(item)}
+                  onClick={handleCategoryClick(item)}
+                  onMouseEnter={() => item.list && openWithIntent(item.link)}
+                  onFocus={handleCategoryFocus(item, panelId)}
+                  onKeyDown={handleCategoryKeyDown(item, panelId)}
+                  aria-expanded={item.list ? isActive : undefined}
+                  aria-controls={item.list ? panelId : undefined}
+                  className={cx(
+                    "text-black text-base leading-5 group whitespace-nowrap w-full flex gap-3 justify-between items-center hover:text-primary",
+                    focusRing,
+                    { "text-primary": isActive }
+                  )}
+                >
+                  <span className="flex min-h-9 items-center gap-2.5">
+                    {!isTextOnly(item.link) && (
+                      <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-custom-accent-base">
+                        <CategoryIcon
+                          link={item.link}
+                          size={36}
+                          className="h-7 w-7 object-contain"
+                        />
+                      </span>
+                    )}
+                    {item.name}
+                  </span>
+                  {item.list && (
+                    <Icon
+                      type="ChevronRightIcon"
+                      className={cx(
+                        "w-5 h-5 stroke-black group-hover:stroke-primary stroke-2",
+                        { "stroke-primary": isActive }
+                      )}
+                    />
+                  )}
+                </Link>
                 {item.list && (
-                  <Icon
-                    type="ChevronRightIcon"
-                    className={cx(
-                      "w-5 h-5 stroke-black group-hover:stroke-primary stroke-2",
-                      { "stroke-primary": isActive }
+                  <Panel
+                    id={panelId}
+                    category={item}
+                    hidden={!isActive}
+                    room={room}
+                    allLabel={allLabel}
+                    groupLabel={(key) => tCatalog(`groups.${key}`)}
+                    popular={popularFor(item, popular)}
+                    popularLabel={tCatalog("quick")}
+                    onNavigate={navigate}
+                    onMouseEnter={clearTimer}
+                    onKeyDown={handlePanelKeyDown(() =>
+                      document.getElementById(triggerId)
                     )}
                   />
                 )}
-              </Link>
-              {item.list && (
-                <Panel
-                  id={panelId}
-                  category={item}
-                  hidden={!isActive}
-                  room={room}
-                  allLabel={allLabel}
-                  handleClose={finish}
-                  onMouseEnter={clearTimer}
-                  onKeyDown={handlePanelKeyDown(() =>
-                    document.getElementById(triggerId)
+              </List.Item>
+            );
+          })}
+        </List>
+        {!compact && !searching && (
+          <ul
+            aria-label={tCatalog("links")}
+            className="flex flex-wrap gap-x-3 gap-y-1 border-t border-black border-opacity-5 pt-3"
+          >
+            {COLLECTION_LINKS.map(({ key, link }, index) => (
+              <li key={link}>
+                <Link
+                  href={link}
+                  onClick={() => navigate("mega_menu", link, index + 1)}
+                  className={cx(
+                    "block text-[13px] leading-5 text-primary-text hover:text-primary",
+                    focusRing
                   )}
-                />
-              )}
-            </List.Item>
-          );
-        })}
-      </List>
+                >
+                  {tCatalog(key)}
+                </Link>
+              </li>
+            ))}
+          </ul>
+        )}
+      </div>
     </nav>
   );
 };

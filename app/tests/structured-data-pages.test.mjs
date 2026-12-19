@@ -75,6 +75,7 @@ const renderDocument = async (locale, page) => {
     "nextjs-toploader": Null,
     "react-hot-toast": { Toaster: Null },
     "@/lib/client": { ApolloWrapper: Pass },
+    "@/lib/categoryLogos": { categoryLogos: async () => ({}) },
     "@/lib/clientMessages": { pickClientMessages: () => ({}) }
   })(resolve(src, "app/[locale]/layout.tsx"));
   const html = renderToStaticMarkup(

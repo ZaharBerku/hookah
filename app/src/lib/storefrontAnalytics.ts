@@ -1,3 +1,4 @@
+import { type NavBlock, navClickTarget } from "@/lib/catalogNav";
 import { getGoogleTag, measurementId, type GoogleTag } from "@/lib/googleTag";
 import type { OrderReceipt, OrderReceiptItem } from "@/lib/orderReceipt";
 import { capturePostHog } from "@/lib/posthog";
@@ -224,5 +225,38 @@ export function trackCommerceEvent(...[event, data]: CommerceEvent): void {
           ? items.map((item) => ({ ...item, ...promotion }))
           : items
     });
+  });
+}
+
+export type CatalogMenuSource =
+  | "header_button"
+  | "bottom_nav"
+  | "home_all_catalog";
+
+const device = () =>
+  window.matchMedia("(min-width: 768px)").matches ? "desktop" : "mobile";
+
+export function trackCatalogMenuOpen(source: CatalogMenuSource) {
+  capturePostHog("catalog_menu_open", { source, device: device() });
+}
+
+export function trackCategoryNavClick(
+  block: NavBlock,
+  link: string,
+  position: number,
+  locale: string
+) {
+  capturePostHog("category_nav_click", {
+    block,
+    ...navClickTarget(link),
+    position,
+    locale
+  });
+}
+
+export function trackCatalogMenuSearch(queryLength: number, results: number) {
+  capturePostHog("catalog_menu_search", {
+    query_length: queryLength,
+    results_count: results
   });
 }

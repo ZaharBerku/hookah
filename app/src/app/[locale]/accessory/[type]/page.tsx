@@ -123,6 +123,7 @@ export default async function CoalType(props: {
         list={list}
         category={Category.ACCESSORY}
         type={params.type}
+        sibling={params.type}
         defaultPageFilter={encodeFilterPage(filterPage)}
       />
       {laterPage ? null : <SectionText sections={sections} locale={locale} />}

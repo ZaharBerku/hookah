@@ -97,6 +97,7 @@ export default async function PodType(props: {
         list={brands.length ? brands : null}
         category={Category.POD}
         type={params.type}
+        sibling={params.type}
         defaultPageFilter={encodeFilterPage(page)}
         filterMissing={filterMissing}
       />

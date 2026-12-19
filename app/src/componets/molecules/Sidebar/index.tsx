@@ -1,166 +1,196 @@
 "use client";
 
-import { List, Icon, Wrapper } from "@/componets/atoms";
-import { SwitchLanguage, Logo } from "@/componets/molecules";
+import { Icon, Wrapper } from "@/componets/atoms";
+import { SwitchLanguage } from "@/componets/molecules";
 import cx from "clsx";
 import { observer } from "mobx-react";
-import { useTranslations } from "next-intl";
-import {
-  FC,
-  useState,
-  Dispatch,
-  SetStateAction,
-  useEffect,
-  useId,
-  useRef,
-  MouseEvent
-} from "react";
+import { useLocale, useTranslations } from "next-intl";
+import { FC, ReactNode, useEffect, useId, useRef, useState } from "react";
 
 import { useStores } from "@/hooks";
 import { useDialogFocus } from "@/hooks/useDialogFocus";
 import { useSwipeMenu } from "@/hooks/useSwipeMenu";
-import { OPEN_MENU_EVENT } from "@/lib/mobileUi";
-import { getSelectObject } from "@/utils/helpers";
-import { useRouter } from "@/utils/navigation";
+import {
+  COLLECTION_LINKS,
+  type NavBlock,
+  QUICK_LINKS,
+  findNavItem,
+  isTextOnly,
+  navGroups,
+  searchNav
+} from "@/lib/catalogNav";
+import { OPEN_MENU_EVENT, menuSourceOf } from "@/lib/mobileUi";
+import {
+  trackCatalogMenuOpen,
+  trackCategoryNavClick
+} from "@/lib/storefrontAnalytics";
+import { Link } from "@/utils/navigation";
 import { NavListType } from "@/utils/types";
+
+import {
+  CatalogSearchField,
+  CatalogSearchResults,
+  useSearchReport
+} from "../CatalogSearch";
+import { CategoryIcon } from "../CategoryIcon";
 
 interface SidebarProps {
   isCloseBanner?: boolean;
 }
 
-interface NavListProps extends Omit<SidebarProps, "open" | "isBannerOpen"> {
-  list: NavListType[];
-  selectItem: NavListType | null;
-  setSelectItem: Dispatch<SetStateAction<NavListType | null>>;
-  handleClose: () => void;
+const focusRing =
+  "focus-visible:outline focus-visible:outline-2 focus-visible:outline-primary-text";
+
+const rowClass =
+  "flex min-h-[52px] items-center gap-3 border-b border-black border-opacity-10 last:border-none";
+
+const Chevron: FC<{ className?: string }> = ({ className }) => (
+  <Icon
+    type="ChevronRightIcon"
+    className={cx("h-5 w-5 stroke-black stroke-2", className)}
+  />
+);
+
+interface RowProps {
+  item: NavListType;
+  block: NavBlock;
+  position: number;
+  icon?: boolean;
+  onNavigate: (block: NavBlock, link: string, position: number) => void;
+  onOpen?: (item: NavListType) => void;
+  openLabel: string;
 }
 
-const BackItem = ({
-  name,
-  handleBack
-}: {
-  name: string;
-  handleBack: () => void;
-}) => {
-  return (
-    <button
-      type="button"
-      onClick={handleBack}
-      className="flex items-center gap-2 text-black text-xl font-bold"
+const Row: FC<RowProps> = ({
+  item,
+  block,
+  position,
+  icon,
+  onNavigate,
+  onOpen,
+  openLabel
+}) => (
+  <li className={rowClass}>
+    <Link
+      href={item.link}
+      onClick={() => onNavigate(block, item.link, position)}
+      className={cx(
+        "flex min-h-[52px] flex-1 items-center gap-3 rounded-sm text-base text-black",
+        icon ? "font-bold" : "font-medium",
+        focusRing
+      )}
     >
-      <Icon
-        type="ChevronRightIcon"
+      {icon && !isTextOnly(item.link) && (
+        <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-custom-accent-base">
+          <CategoryIcon
+            link={item.link}
+            size={40}
+            className="h-8 w-8 object-contain"
+          />
+        </span>
+      )}
+      {item.name}
+    </Link>
+    {item.list && onOpen && (
+      <button
+        type="button"
+        aria-label={openLabel}
+        onClick={() => onOpen(item)}
         className={cx(
-          "w-5 h-5 stroke-gray-400 group-hover:stroke-primary rotate-180",
-          "stroke-2"
+          "flex h-11 w-11 shrink-0 items-center justify-center rounded-sm",
+          focusRing
         )}
-      />
-      <span className="">{name}</span>
-    </button>
-  );
-};
+      >
+        <Chevron />
+      </button>
+    )}
+  </li>
+);
 
-const NavList: FC<NavListProps> = ({
-  list,
-  selectItem,
-  setSelectItem,
-  handleClose
-}) => {
-  const router = useRouter();
-  const t = useTranslations("A11y");
-  const handleClickLink = (
-    event: MouseEvent<HTMLButtonElement>,
-    href: string
-  ) => {
-    event.stopPropagation();
-    router.push(href);
-    handleClose();
-  };
+interface ViewProps {
+  parent: NavListType;
+  children: ReactNode;
+  hidden?: boolean;
+  allLabel: string;
+  onNavigate: (block: NavBlock, link: string, position: number) => void;
+}
 
-  return (
-    <>
-      <List className="w-full">
-        {(selectItem?.list || list).map((item: NavListType, index: number) => {
-          return (
-            <List.Item
-              onClick={item.list ? () => setSelectItem(item) : undefined}
-              className={cx(
-                "flex flex-col justify-center items-start w-full",
-                "gap-3 py-4 border-b-2 last:border-none"
-              )}
-              key={index}
-            >
-              <div className="flex w-full justify-between items-center gap-2">
-                <button
-                  onClick={(event: MouseEvent<HTMLButtonElement>) =>
-                    handleClickLink(event, item.link)
-                  }
-                  type="button"
-                  className={cx("text-black text-xl font-bold", {
-                    "!font-normal pl-8": selectItem
-                  })}
-                >
-                  {item.name}
-                </button>
-                {item.list && (
-                  <button
-                    type="button"
-                    aria-label={t("openSubmenu", { name: item.name })}
-                    onClick={() => setSelectItem(item)}
-                  >
-                    <Icon
-                      type="ChevronRightIcon"
-                      className={
-                        "w-5 h-5 stroke-black group-hover:stroke-primary stroke-2"
-                      }
-                    />
-                  </button>
-                )}
-              </div>
-            </List.Item>
-          );
-        })}
-      </List>
-    </>
-  );
-};
+const SubView: FC<ViewProps> = ({
+  parent,
+  children,
+  hidden,
+  allLabel,
+  onNavigate
+}) => (
+  <div className={hidden ? "hidden" : "flex flex-col gap-2"}>
+    <Link
+      href={parent.link}
+      onClick={() => onNavigate("menu_sub", parent.link, 1)}
+      className={cx(
+        "flex min-h-[44px] items-center justify-between gap-3 rounded-sm text-xl font-bold text-black",
+        focusRing
+      )}
+    >
+      {parent.name}
+      <span className="flex shrink-0 items-center gap-1 text-sm font-medium text-primary-text">
+        {allLabel}
+        <Chevron className="h-4 w-4 !stroke-primary-text" />
+      </span>
+    </Link>
+    {children}
+  </div>
+);
 
 const Sidebar: FC<SidebarProps> = observer(({ isCloseBanner }) => {
-  const [selectItem, setSelectItem] = useState<NavListType | null>(null);
   const t = useTranslations();
   const tA11y = useTranslations("A11y");
-  const navList = t.raw("Nav.menu");
-  const [open, setOpen] = useState<boolean>(false);
+  const tCatalog = useTranslations("Nav.catalog");
+  const locale = useLocale();
+  const menu: NavListType[] = t.raw("Nav.menu");
+  const [open, setOpen] = useState(false);
+  const [sectionLink, setSectionLink] = useState<string | null>(null);
+  const [typeLink, setTypeLink] = useState<string | null>(null);
+  const [query, setQuery] = useState("");
   const { banner } = useStores();
   const menuId = useId();
   const dialogRef = useRef<HTMLDivElement>(null);
+  const scrollRef = useRef<HTMLElement>(null);
 
-  const handleClose = () => {
-    setOpen(false);
-  };
+  const section = menu.find((item) => item.link === sectionLink) ?? null;
+  const type =
+    section?.list?.find((item) => item.link === typeLink && item.list) ?? null;
+  const searching = query.trim().length > 0;
+  const matches = searching ? searchNav(menu, query) : [];
+  useSearchReport(query, matches.length);
+
+  const handleClose = () => setOpen(false);
 
   const handleToggle = () => {
-    setOpen((currentValue) => !currentValue);
+    if (!open) trackCatalogMenuOpen("header_button");
+    setOpen(!open);
   };
 
-  const handleBack = () => {
-    setSelectItem((currentSelectItem) => {
-      if (currentSelectItem) {
-        const previewItem = getSelectObject(navList, currentSelectItem?.link);
-        return previewItem;
-      } else {
-        return currentSelectItem;
-      }
-    });
+  const handleNavigate = (block: NavBlock, link: string, position: number) => {
+    trackCategoryNavClick(block, link, position, locale);
+    handleClose();
+  };
+
+  const show = (nextSection: string | null, nextType: string | null = null) => {
+    setSectionLink(nextSection);
+    setTypeLink(nextType);
+    scrollRef.current?.scrollTo(0, 0);
   };
 
   useDialogFocus(dialogRef, open, handleClose);
   useSwipeMenu(dialogRef, open, setOpen);
 
   useEffect(() => {
-    const show = () => setOpen(true);
-    window.addEventListener(OPEN_MENU_EVENT, show);
-    return () => window.removeEventListener(OPEN_MENU_EVENT, show);
+    const handleOpen = (event: Event) => {
+      trackCatalogMenuOpen(menuSourceOf(event));
+      setOpen(true);
+    };
+    window.addEventListener(OPEN_MENU_EVENT, handleOpen);
+    return () => window.removeEventListener(OPEN_MENU_EVENT, handleOpen);
   }, []);
 
   useEffect(() => {
@@ -168,9 +198,16 @@ const Sidebar: FC<SidebarProps> = observer(({ isCloseBanner }) => {
       document.body.style.overflow = "hidden";
     } else {
       document.body.style.overflow = "visible";
-      setSelectItem(null);
+      setSectionLink(null);
+      setTypeLink(null);
+      setQuery("");
     }
   }, [open]);
+
+  const openLabel = (item: NavListType) =>
+    tA11y("openSubmenu", { name: item.name });
+  const allLabel = tCatalog("whole");
+  const back = type ? section : null;
 
   return (
     <>
@@ -189,48 +226,203 @@ const Sidebar: FC<SidebarProps> = observer(({ isCloseBanner }) => {
         id={menuId}
         ref={dialogRef}
         tabIndex={-1}
+        inert={!open}
         role={open ? "dialog" : undefined}
         aria-modal={open ? true : undefined}
         aria-label={open ? tA11y("menu") : undefined}
         className={cx(
-          "fixed -translate-x-full block md:hidden transition-all duration-500 inset-0 bg-light-dark z-50 outline-none",
+          "fixed -translate-x-full block md:hidden transition-all duration-500 inset-0 bg-white z-50 outline-none",
           banner.isCloseBanner || isCloseBanner ? "top-0" : "top-15",
           {
             "translate-x-0": open
           }
         )}
       >
-        {open && (
-          <Wrapper className="py-5 relative flex flex-col w-full max-h-full gap-3">
-            <div className="flex shrink-0 items-center h-8 justify-between">
-              {selectItem ? (
-                <BackItem name={selectItem?.name} handleBack={handleBack} />
-              ) : (
-                <Logo type="LogoWithNameBlackIcon" />
-              )}
+        <Wrapper className="py-4 relative flex flex-col w-full h-full max-h-full gap-3">
+          <div className="flex shrink-0 items-center min-h-[44px] justify-between gap-2">
+            {section && !searching ? (
               <button
                 type="button"
-                onClick={handleToggle}
-                aria-label={tA11y("closeMenu")}
+                onClick={() => show(back ? back.link : null)}
+                className={cx(
+                  "flex min-h-[44px] items-center gap-2 rounded-sm text-base font-medium text-black",
+                  focusRing
+                )}
               >
-                <Icon type="CloseIcon" className="fill-black w-6 h-6" />
+                <Chevron className="rotate-180" />
+                {back ? back.name : tCatalog("back")}
               </button>
+            ) : (
+              <p className="text-xl font-bold text-black">
+                {tCatalog("title")}
+              </p>
+            )}
+            <button
+              type="button"
+              onClick={handleClose}
+              aria-label={tA11y("closeMenu")}
+              className={cx(
+                "flex h-11 w-11 items-center justify-center rounded-sm",
+                focusRing
+              )}
+            >
+              <Icon type="CloseIcon" className="fill-black w-6 h-6" />
+            </button>
+          </div>
+
+          <CatalogSearchField
+            value={query}
+            onChange={setQuery}
+            className="shrink-0"
+          />
+
+          <nav
+            ref={scrollRef}
+            aria-label={tA11y("menu")}
+            className="min-h-0 flex-1 overflow-y-auto overscroll-contain pb-4"
+          >
+            {searching && (
+              <CatalogSearchResults
+                matches={matches}
+                block="menu_list"
+                onSelect={handleClose}
+                linkClassName={cx(
+                  "flex min-h-[52px] flex-col justify-center border-b border-black border-opacity-10 text-base font-medium",
+                  focusRing
+                )}
+              />
+            )}
+
+            <div
+              className={
+                searching || section ? "hidden" : "flex flex-col gap-4"
+              }
+            >
+              <ul
+                aria-label={tCatalog("quick")}
+                className="grid grid-cols-4 gap-2"
+              >
+                {QUICK_LINKS.map((link, index) => (
+                  <li key={link}>
+                    <Link
+                      href={link}
+                      onClick={() =>
+                        handleNavigate("menu_quick", link, index + 1)
+                      }
+                      className={cx(
+                        "flex h-full flex-col items-center gap-1 rounded-xl bg-custom-accent-base px-1 py-2 text-center text-xs font-medium text-black",
+                        focusRing
+                      )}
+                    >
+                      <CategoryIcon
+                        link={link}
+                        size={40}
+                        className="h-10 w-10 object-contain"
+                      />
+                      {findNavItem(menu, link)?.name}
+                    </Link>
+                  </li>
+                ))}
+              </ul>
+
+              <ul>
+                {menu.map((item, index) => (
+                  <Row
+                    key={item.link}
+                    item={item}
+                    block="menu_list"
+                    position={index + 1}
+                    icon
+                    onNavigate={handleNavigate}
+                    onOpen={(next) => show(next.link)}
+                    openLabel={openLabel(item)}
+                  />
+                ))}
+              </ul>
+
+              <ul
+                aria-label={tCatalog("links")}
+                className="flex flex-wrap gap-2"
+              >
+                {COLLECTION_LINKS.map(({ key, link }, index) => (
+                  <li key={link}>
+                    <Link
+                      href={link}
+                      onClick={() =>
+                        handleNavigate("menu_list", link, index + 1)
+                      }
+                      className={cx(
+                        "flex h-11 items-center rounded-full border border-secondary px-4 text-sm font-medium text-black",
+                        focusRing
+                      )}
+                    >
+                      {tCatalog(key)}
+                    </Link>
+                  </li>
+                ))}
+              </ul>
+
+              <SwitchLanguage variant="segmented" />
             </div>
 
-            <nav
-              aria-label={tA11y("menu")}
-              className="min-h-0 overflow-y-auto overscroll-contain"
-            >
-              <NavList
-                list={navList}
-                selectItem={selectItem}
-                setSelectItem={setSelectItem}
-                handleClose={handleClose}
-              />
-            </nav>
-            {!selectItem && <SwitchLanguage />}
-          </Wrapper>
-        )}
+            {menu.map(
+              (item) =>
+                item.list && (
+                  <SubView
+                    key={item.link}
+                    parent={item}
+                    hidden={searching || section !== item || Boolean(type)}
+                    allLabel={allLabel}
+                    onNavigate={handleNavigate}
+                  >
+                    {navGroups(item).map((group) => (
+                      <div key={group.key ?? item.link}>
+                        {group.key && (
+                          <p className="pt-3 text-xs font-bold uppercase tracking-wide text-secondary-base">
+                            {tCatalog(`groups.${group.key}`)}
+                          </p>
+                        )}
+                        <ul>
+                          {group.items.map((child) => (
+                            <Row
+                              key={child.link}
+                              item={child}
+                              block="menu_sub"
+                              position={(item.list ?? []).indexOf(child) + 1}
+                              onNavigate={handleNavigate}
+                              onOpen={(next) => show(item.link, next.link)}
+                              openLabel={openLabel(child)}
+                            />
+                          ))}
+                        </ul>
+                      </div>
+                    ))}
+                  </SubView>
+                )
+            )}
+
+            {type && !searching && (
+              <SubView
+                parent={type}
+                allLabel={allLabel}
+                onNavigate={handleNavigate}
+              >
+                <ul>
+                  {(type.list ?? []).map((child, index) => (
+                    <Row
+                      key={child.link}
+                      item={child}
+                      block="menu_sub"
+                      position={index + 1}
+                      onNavigate={handleNavigate}
+                      openLabel=""
+                    />
+                  ))}
+                </ul>
+              </SubView>
+            )}
+          </nav>
+        </Wrapper>
       </div>
     </>
   );

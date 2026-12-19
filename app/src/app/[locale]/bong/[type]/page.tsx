@@ -119,6 +119,7 @@ export default async function BongType(props: {
         list={brands.length ? brands : null}
         category={Category.BONG}
         type={params.type}
+        sibling={params.type}
         defaultPageFilter={encodeFilterPage(page)}
         filterMissing={filterMissing}
       />

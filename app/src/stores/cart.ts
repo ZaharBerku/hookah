@@ -234,6 +234,16 @@ export class Cart {
     });
   };
 
+  openAddedModal = (compositeId: string) => {
+    runInAction(() => {
+      this.store.modal.data = {
+        ...this.store.modal.data,
+        [modalNames.ModalProductAddToCart]: { compositeId }
+      };
+      this.store.modal.openModal(modalNames.ModalProductAddToCart);
+    });
+  };
+
   decrementNumberOfProductInCart = (compositeId: string) => {
     const foundProduct =
       this.getProductByCompositeIdFromLocalStorage(compositeId);

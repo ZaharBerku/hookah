@@ -77,6 +77,7 @@ function openDocument({
   const sent = [];
   const effects = [];
   const toasts = [];
+  const addedToasts = [];
   const pushes = [];
   const requests = [];
   const answers = [];
@@ -196,7 +197,7 @@ function openDocument({
     },
     "next/dynamic": () => stubComponent(),
     "react-hot-toast": {
-      success: () => {},
+      success: () => addedToasts.push("added"),
       toast: { error: (message) => toasts.push(message) }
     }
   });
@@ -221,6 +222,7 @@ function openDocument({
     cart,
     sent,
     toasts,
+    addedToasts,
     pushes,
     requests,
     answers,
@@ -256,14 +258,14 @@ function openDocument({
         }
       };
     },
-    miniCart() {
+    miniCart(onClose = () => {}) {
       const { ModalProductAddToCart } = load(
         resolve(
           src,
           "componets/molecules/Modals/ModalProductAddToCart/index.tsx"
         )
       );
-      return ModalProductAddToCart({ open: true, onClose: () => {}, data: {} });
+      return ModalProductAddToCart({ open: true, onClose, data: {} });
     },
     cartPage() {
       const { CartPage } = load(resolve(src, "componets/pages/CartPage.tsx"));
@@ -321,6 +323,29 @@ function openDocument({
 }
 
 const plainClick = { button: 0 };
+
+test("the mini-cart opens on Buy until the shopper closes it, then a toast confirms", () => {
+  const doc = openDocument();
+  doc.buy(tobacco.attributes);
+  doc.buy(coal.attributes);
+  assert.deepEqual(doc.modal.opened, ["added", "added"]);
+  assert.deepEqual(doc.addedToasts, []);
+  assert.deepEqual(doc.modal.data.added, { compositeId: "202-coco" });
+
+  let closed = 0;
+  find(
+    doc.miniCart(() => closed++),
+    (props) => props.labelledBy === "id"
+  ).onClose();
+  assert.equal(closed, 1);
+  doc.buy(tobacco.attributes);
+  assert.deepEqual(doc.modal.opened, ["added", "added"]);
+  assert.deepEqual(doc.addedToasts, ["added"]);
+  assert.equal(
+    globalThis.window.sessionStorage.getItem("mini-cart-dismissed"),
+    "1"
+  );
+});
 
 const addMixedBasket = (doc) => {
   doc.buy(tobacco.attributes);
@@ -660,7 +685,7 @@ test("an accepted order reports its server receipt once, before the cart clears,
   ]);
   assert.deepEqual(linesWhenSent, [2]);
   assert.deepEqual(doc.cart.selectedProducts, {});
-  assert.deepEqual(doc.modal.opened, ["completed"]);
+  assert.deepEqual(doc.modal.opened, ["added", "added", "completed"]);
 });
 
 test("a lost response, a UI retry and a reload replay report one purchase", async () => {

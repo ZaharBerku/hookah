@@ -6,6 +6,7 @@ import { FC, MouseEvent } from "react";
 
 import { useStores } from "@/hooks";
 import { changeCartQuantity, itemVariantOf } from "@/lib/cartAnalytics";
+import { isMiniCartDismissed } from "@/lib/miniCartPrompt";
 import type { AddSurface } from "@/lib/storefrontAnalytics";
 import { isInStock } from "@/utils/helpers";
 
@@ -54,10 +55,14 @@ const BuyButton: FC<BuyButtonProps> = ({
       addSurface ?? listSurface(),
       data
     );
-    showAddedToCartToast({
-      added: tAdded("product-add-to-cart"),
-      goToCart: tAdded("go-to-cart")
-    });
+    if (isMiniCartDismissed()) {
+      showAddedToCartToast({
+        added: tAdded("product-add-to-cart"),
+        goToCart: tAdded("go-to-cart")
+      });
+      return;
+    }
+    cart.openAddedModal(data.compositeId);
   };
   return (
     <Button

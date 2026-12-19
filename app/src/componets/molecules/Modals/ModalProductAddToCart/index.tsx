@@ -12,6 +12,7 @@ import { FC, MouseEvent, useEffect, useId } from "react";
 
 import { useStores } from "@/hooks";
 import { markCheckoutEntry } from "@/lib/cartAnalytics";
+import { dismissMiniCart } from "@/lib/miniCartPrompt";
 import { modalNames } from "@/utils/variables";
 
 const ListCartCard = dynamic(() => import("../../../organisms/ListCartCard"), {
@@ -26,12 +27,16 @@ export interface ModalProductAddToCartProps {
 }
 
 const ModalProductAddToCart: FC<ModalProductAddToCartProps> = observer(
-  ({ open, onClose, data }) => {
+  ({ open, onClose: closeModal, data }) => {
     const titleId = useId();
     const t = useTranslations();
     const { cart, modal } = useStores();
     const { loading, refetchProductsInTheCart } = cart;
     const numberOfProductsInCart = cart.calculeteTotalProductQuantity();
+    const onClose = () => {
+      dismissMiniCart();
+      closeModal();
+    };
 
     useEffect(() => {
       refetchProductsInTheCart();

@@ -109,7 +109,8 @@ const catchUpPackWeights = async (strapi, { rounds = 5, pause = 1000 } = {}) => 
     if (round > 0) await new Promise((resolve) => setTimeout(resolve, pause));
     for (const chunk of chunksOf(ids)) {
       changed += await knex.transaction(async (trx) => {
-        const locked = await trx(t.products).whereIn("id", chunk).forNoKeyUpdate().skipLocked().pluck("id");
+        const query = trx(t.products).whereIn("id", chunk).pluck("id");
+        const locked = await (knex.client.dialect === "postgresql" ? query.forNoKeyUpdate().skipLocked() : query);
         return locked.length > 0 ? updatePackWeights(knex, t, { trx, productIds: locked }) : 0;
       });
     }

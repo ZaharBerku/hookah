@@ -7,10 +7,13 @@ import { startStrapi } from "./support/strapi.mjs";
 const require = createRequire(import.meta.url);
 const { ORDER_POST_UID } = require("../src/order-telegram/content-types.js");
 const {
+  claimContinuation,
   findPostByThread,
+  finishContinuation,
   postsOf,
   recordThread,
   registerOrderPosts,
+  releaseContinuation,
 } = require("../src/order-telegram/posts.js");
 
 let app;
@@ -40,6 +43,34 @@ const postRows = (channelMessageId) =>
 
 const HEADER = "🔄 В обробці";
 const textOf = (suffix = "") => `${HEADER}\nКлієнт${suffix}`;
+
+test("a retried continuation can recover from a late forward without trusting the old text", async () => {
+  const order = await newOrder();
+  const part = 2;
+  const title = `🛒 Замовлення № ${order.id} · частина ${part}`;
+  const claimedAt = await claimContinuation(strapi, order.id, part, `${title}\nOld total`);
+  const claim = await strapi.db.query(ORDER_POST_UID).findOne({ where: { order: { id: order.id }, part } });
+  const staleAt = new Date(claimedAt.getTime() - 3 * 60 * 1000);
+  await strapi.db.connection("order_posts").where("id", claim.id).update({
+    created_at: staleAt,
+    updated_at: staleAt,
+  });
+  const retriedAt = await claimContinuation(strapi, order.id, part, `${title}\nNew total`);
+  assert.ok(retriedAt);
+
+  await releaseContinuation(strapi, order.id, part, staleAt);
+  const channelMessageId = messageId();
+  assert.equal(await finishContinuation(strapi, order.id, part, channelMessageId, { claimedAt: staleAt }), null);
+  assert.deepEqual(await recordThread(strapi, {
+    channelMessageId,
+    threadMessageId: 76,
+    text: `${title}\nOld total`,
+  }), { orderId: order.id, recovered: true });
+  const [post] = await postsOf(strapi, order.id);
+  assert.equal(post.id, claim.id);
+  assert.equal(post.channelMessageId, channelMessageId);
+  assert.equal(post.text, null);
+});
 
 test("registers posts then the thread", async () => {
   const order = await newOrder();

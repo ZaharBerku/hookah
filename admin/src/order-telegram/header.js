@@ -5,10 +5,10 @@ const { loadOrderView } = require("../api/order/utils/order-item-changes");
 const { scrub, TelegramError } = require("../supplier-watch/telegram");
 const { ORDER_POST_UID } = require("./content-types");
 const { patchPostTexts } = require("./post-body");
-const { claimContinuation, continuationTitle, finishContinuation, postsOf, releaseContinuation } = require("./posts");
+const { claimContinuation, finishContinuation, postsOf, releaseContinuation } = require("./posts");
 const { orderTelegramClient, readOrderTelegramConfig } = require("./settings");
 const { formatHeader, replaceHeader } = require("./status");
-const { EMOJI_BY_STATUS, TEXT_MAX } = require("./texts");
+const { EMOJI_BY_STATUS, TEXT_MAX, continuationTitle } = require("./texts");
 
 class PostBodyError extends Error {
   constructor(message) {
@@ -60,7 +60,8 @@ const planTexts = (posts, view, header, orderId) => {
 
 const sendContinuation = async (strapi, client, channelId, orderId, part, text) => {
   // A timeout can mean Telegram accepted the message. Its automatic forward can finish the claim.
-  if (!(await claimContinuation(strapi, orderId, part, text))) {
+  const claimedAt = await claimContinuation(strapi, orderId, part, text);
+  if (!claimedAt) {
     throw new PostBodyError(`Order ${orderId} continuation ${part} already has a delivery claim`);
   }
   let sent;
@@ -73,13 +74,13 @@ const sendContinuation = async (strapi, client, channelId, orderId, part, text) 
     });
   } catch (error) {
     if (error instanceof TelegramError && error.status >= 400 && error.status < 500) {
-      await releaseContinuation(strapi, orderId, part);
+      await releaseContinuation(strapi, orderId, part, claimedAt);
     }
     throw error;
   }
   const messageId = sent?.message_id;
   if (!Number.isSafeInteger(messageId) || messageId < 1 ||
-    !(await finishContinuation(strapi, orderId, part, messageId))) {
+    !(await finishContinuation(strapi, orderId, part, messageId, { claimedAt }))) {
     throw new PostBodyError(`Order ${orderId} continuation ${part} could not be recorded`);
   }
 };

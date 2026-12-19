@@ -985,6 +985,53 @@ test("a separate original totals part keeps both totals when the addition fits t
   assert.match(edits()[0].params.text, /Загальна сума зі знижкою:<\/b> 200 грн/);
 });
 
+test("a stale continuation without a delivery or forward is sent again and the original parts are refreshed", async () => {
+  const order = await itemOrder([1]);
+  const first = [HEAD, CLIENT, blocksOf(order.items, 0)].join("\n");
+  const summary = totalsOf(order.items);
+  const totalsPart = "x".repeat(4095 - summary.length) + "\n" + summary;
+  const [firstId, totalsId] = await postTexts(order, [first, totalsPart]);
+  const product = await f.createProduct({ name: "Additional item", price: 900 });
+  assert.equal((await addItem(order, product)).outcome, "changed");
+
+  client.failWith(new Error("Telegram connection failed"));
+  await assert.rejects(refreshOrderHeader(strapi, order.id), /connection failed/);
+  client.failWith(null);
+  const sends = () => client.calls.filter(({ method }) => method === "sendMessage");
+  const [, , claim] = await storedPosts(order);
+  assert.equal(claim.channelMessageId, null);
+  assert.match(claim.text, /Загальна сума:<\/b> 1000 грн/);
+  assert.equal(sends()[0].result, undefined);
+  await assert.rejects(refreshOrderHeader(strapi, order.id), /already has a delivery claim/);
+  assert.equal(sends().length, 1);
+
+  const staleAt = new Date(Date.now() - 3 * 60 * 1000);
+  await strapi.db.connection("order_posts").where("id", claim.id).update({
+    created_at: staleAt,
+    updated_at: staleAt,
+  });
+  assert.equal((await addItem(order, product)).outcome, "changed");
+  await stampStatus(order, SHIPPED);
+  assert.equal(await refreshOrderHeader(strapi, order.id), "updated");
+
+  assert.equal(sends().length, 2);
+  const [, sent] = sends();
+  assert.equal(sent.params.text.split("\n")[0], `🛒 <b>Замовлення № ${order.id} · частина 3</b>`);
+  assert.match(sent.params.text, /Загальна сума:<\/b> 1900 грн/);
+  assert.deepEqual(edits().map(({ params }) => params.message_id), [firstId, totalsId]);
+  assert.ok(edits()[0].params.text.startsWith(SHIPPED_HEADER));
+  assert.doesNotMatch(edits()[1].params.text, /Загальна сума/);
+  const posts = await storedPosts(order);
+  assert.equal(posts.length, 3);
+  const finished = posts[2];
+  assert.equal(finished.id, claim.id);
+  assert.equal(new Date(finished.createdAt).getTime(), staleAt.getTime());
+  assert.ok(new Date(finished.updatedAt) > staleAt);
+  assert.equal(Number(finished.channelMessageId), sent.result.message_id);
+  assert.equal(finished.text, sent.params.text);
+  assert.equal(await refreshOrderHeader(strapi, order.id), "unchanged");
+});
+
 for (const failure of ["Telegram timeout", "database write failure"]) {
   test(`a continuation survives a ${failure} and recovers from its automatic forward`, async () => {
     const order = await itemOrder([1]);
@@ -1017,7 +1064,7 @@ for (const failure of ["Telegram timeout", "database write failure"]) {
     const handler = createUpdateHandler(strapi, { client, config });
     const sent = sends()[0];
     const channelMessageId = sent.result.message_id;
-    const threadMessageId = 7200;
+    const threadMessageId = (nextMessageId += 1);
     assert.equal(await handler.handle({ message: {
       chat: { id: config.groupId },
       message_id: threadMessageId,

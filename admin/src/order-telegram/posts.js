@@ -3,6 +3,9 @@
 const { randomBytes } = require("node:crypto");
 const { ORDER_UID } = require("../api/order/utils/order-stock");
 const { ORDER_POST_UID } = require("./content-types");
+const { FORWARDED_CONTINUATION } = require("./texts");
+
+const CONTINUATION_CLAIM_MS = 2 * 60 * 1000;
 
 const getPostTables = (strapi) => {
   const meta = strapi.db.metadata.get(ORDER_POST_UID);
@@ -39,9 +42,6 @@ const getPostTables = (strapi) => {
 
 const firstLine = (text) => text.split("\n", 1)[0];
 
-const continuationTitle = (orderId, part) => `🛒 <b>Замовлення № ${orderId} · частина ${part}</b>`;
-const FORWARDED_CONTINUATION = /^🛒 Замовлення № (\d+) · частина (\d+)$/u;
-
 const withContinuation = (strapi, orderId, part, work) => {
   const t = getPostTables(strapi);
   return strapi.db.connection.transaction(async (trx) => {
@@ -56,8 +56,17 @@ const withContinuation = (strapi, orderId, part, work) => {
 
 const claimContinuation = (strapi, orderId, part, text) =>
   withContinuation(strapi, orderId, part, async (trx, t, post) => {
-    if (post) return false;
     const now = new Date();
+    if (post) {
+      if (post[t.columns.channelMessageId] !== null || post[t.columns.baseText] !== "") return null;
+      const lastAttempt = new Date(post[t.columns.updatedAt] ?? post[t.columns.createdAt]);
+      if (now - lastAttempt < CONTINUATION_CLAIM_MS) return null;
+      await t.posts(trx).where("id", post.id).update({
+        [t.columns.text]: text,
+        [t.columns.updatedAt]: now,
+      });
+      return now;
+    }
     const [{ id }] = await t.posts(trx).insert({
       [t.documentId]: randomBytes(12).toString("hex"),
       [t.columns.part]: part,
@@ -72,25 +81,33 @@ const claimContinuation = (strapi, orderId, part, text) =>
       [t.link.order]: orderId,
       [t.link.position]: part,
     });
-    return true;
+    return now;
   });
 
-const finishContinuation = (strapi, orderId, part, channelMessageId, threadMessageId) =>
+const finishContinuation = (strapi, orderId, part, channelMessageId, { claimedAt, threadMessageId } = {}) =>
   withContinuation(strapi, orderId, part, async (trx, t, post) => {
     if (!post || post[t.columns.baseText] !== "") return null;
     const currentMessageId = post[t.columns.channelMessageId];
     if (currentMessageId !== null && Number(currentMessageId) !== channelMessageId) return null;
+    const pending = currentMessageId === null;
+    const updatedAt = new Date(post[t.columns.updatedAt]).getTime();
+    if (pending && claimedAt && updatedAt !== claimedAt.getTime()) return null;
+    // A forward after a retry can carry the earlier text. Refresh it from the order.
+    const retriedForward = pending && threadMessageId !== undefined &&
+      updatedAt !== new Date(post[t.columns.createdAt]).getTime();
     await t.posts(trx).where("id", post.id).update({
       [t.columns.channelMessageId]: channelMessageId,
       ...(threadMessageId !== undefined && { [t.columns.threadMessageId]: threadMessageId }),
+      ...(retriedForward && { [t.columns.text]: null }),
       [t.columns.updatedAt]: new Date(),
     });
-    return { recovered: currentMessageId === null };
+    return { recovered: pending };
   });
 
-const releaseContinuation = (strapi, orderId, part) =>
+const releaseContinuation = (strapi, orderId, part, claimedAt) =>
   withContinuation(strapi, orderId, part, async (trx, t, post) => {
     if (post?.[t.columns.channelMessageId] !== null || post[t.columns.baseText] !== "") return;
+    if (new Date(post[t.columns.updatedAt]).getTime() !== claimedAt.getTime()) return;
     await t.links(trx).where(t.link.post, post.id).delete();
     await t.posts(trx).where("id", post.id).delete();
   });
@@ -163,7 +180,7 @@ const recordThread = async (strapi, { channelMessageId, threadMessageId, text })
     const [, order, part] = continuation;
     const orderId = Number(order);
     if (Number.isSafeInteger(orderId) && Number.isSafeInteger(Number(part))) {
-      const finished = await finishContinuation(strapi, orderId, Number(part), channelMessageId, threadMessageId);
+      const finished = await finishContinuation(strapi, orderId, Number(part), channelMessageId, { threadMessageId });
       if (finished) return { orderId, recovered: finished.recovered };
     }
   }
@@ -217,7 +234,6 @@ const postsOf = async (strapi, orderId) => {
 
 module.exports = {
   claimContinuation,
-  continuationTitle,
   findPostByThread,
   finishContinuation,
   postsOf,

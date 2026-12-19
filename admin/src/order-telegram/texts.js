@@ -2,6 +2,9 @@
 
 const TEXT_MAX = 4096;
 
+const continuationTitle = (orderId, part) => `🛒 <b>Замовлення № ${orderId} · частина ${part}</b>`;
+const FORWARDED_CONTINUATION = /^🛒 Замовлення № (\d+) · частина (\d+)$/u;
+
 const STATUS = {
   processing: "В обробці",
   shipped: "Відправлено",
@@ -145,6 +148,8 @@ const ADMIN_PANEL = "адмінка";
 
 module.exports = {
   TEXT_MAX,
+  continuationTitle,
+  FORWARDED_CONTINUATION,
   STATUS,
   EMOJI_BY_STATUS,
   STATUS_BY_EMOJI,

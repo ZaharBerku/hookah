@@ -66,7 +66,8 @@ export const FILTER_FIELDS = new Set([
   "type",
   "subtype",
   "country",
-  "descriptionMarkdown"
+  "descriptionMarkdown",
+  "packWeight"
 ]);
 
 const isOwnObject = (value: unknown): value is Record<string, any> =>
@@ -83,6 +84,7 @@ const NUMERIC_FIELDS = new Set([
   "numberOf",
   "odId",
   "productOdId",
+  "packWeight",
   "size",
   "cartridgeMl",
   "resistanceOhm"
@@ -138,11 +140,19 @@ const parseValue = (raw: string, numeric: boolean) => {
 
 // The keys come straight from the URL: anything that is not a product field,
 // or that names a member of Object.prototype, is dropped.
+const RENAMED_PARAMS = new Map([
+  ["currentProduct.tobacco.weights.size.in", "packWeight.in"]
+]);
+
 export const parseFilterParams = (
   entries: Iterable<[string, string]>
 ): ListFilters => {
   const result: Record<string, any> = {};
-  for (const [key, value] of Array.from(new Map(entries))) {
+  const renamed = Array.from(entries, ([key, value]): [string, string] => [
+    RENAMED_PARAMS.get(key) ?? key,
+    value
+  ]);
+  for (const [key, value] of Array.from(new Map(renamed))) {
     const path = key.split(".");
     if (
       !FILTER_FIELDS.has(path[0]) ||

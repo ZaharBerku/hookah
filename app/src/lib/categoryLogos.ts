@@ -2,7 +2,6 @@ import { GET_CATEGORY_LOGOS_QUERY } from "@/query/category";
 
 import { isTextOnly } from "@/lib/catalogNav";
 import { fetchCatalogData } from "@/lib/server";
-import { withTimeout } from "@/lib/withTimeout";
 import { replaceS3WithCDN } from "@/utils/helpers/replaceS3WithCDN";
 
 const LOGO_TIMEOUT_MS = 1500;
@@ -14,15 +13,21 @@ let known: Logos = {};
 let checkedAt: number | undefined;
 let loading: Promise<Logos> | undefined;
 
-async function load(): Promise<Logos> {
+async function load(background: boolean): Promise<Logos> {
   const controller = new AbortController();
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const expired = new Promise<never>((_, reject) => {
+    timer = setTimeout(() => {
+      controller.abort();
+      reject(new Error("Category logos timed out"));
+    }, LOGO_TIMEOUT_MS);
+    if (background) timer.unref?.();
+  });
   try {
-    const data = await withTimeout(
+    const data = await Promise.race([
       fetchCatalogData(GET_CATEGORY_LOGOS_QUERY, {}, controller.signal),
-      LOGO_TIMEOUT_MS,
-      "Category logos timed out",
-      () => controller.abort()
-    );
+      expired
+    ]);
     const logos: Logos = {};
     for (const row of data?.categories?.data ?? []) {
       const name = row?.attributes?.name;
@@ -33,6 +38,8 @@ async function load(): Promise<Logos> {
     known = logos;
   } catch {
     return known;
+  } finally {
+    clearTimeout(timer);
   }
   return known;
 }
@@ -42,7 +49,7 @@ export function categoryLogos(now = Date.now()): Promise<Logos> {
   const first = checkedAt === undefined;
   if (!loading && (first || now - checkedAt! >= REFRESH_AFTER_MS)) {
     checkedAt = now;
-    loading = load().finally(() => {
+    loading = load(!first).finally(() => {
       loading = undefined;
     });
   }

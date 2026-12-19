@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
-import { test } from "node:test";
+import { mock, test } from "node:test";
 
 import { appRequire, createLoader, src } from "./support/load-tsx.mjs";
 
@@ -411,4 +411,66 @@ test("category logos keep the last good answer and only the first read waits", a
     hookah: "https://cdn.example/h.svg"
   });
   assert.equal(calls, 2);
+});
+
+test("a search picked before the delay is reported once", () => {
+  mock.timers.enable({ apis: ["setTimeout"] });
+  try {
+    const captured = [];
+    const { scheduleSearchReport } = loadFor("uk", captured)(
+      resolve(src, "componets/molecules/CatalogSearch/index.tsx")
+    );
+    const searches = () =>
+      captured.filter(([event]) => event === "catalog_menu_search");
+    const picked = scheduleSearchReport(4, 3);
+    mock.timers.tick(799);
+    picked.flush();
+    mock.timers.tick(10);
+    assert.equal(searches().length, 1);
+    assert.equal(JSON.stringify(searches()).includes("query\""), false);
+
+    scheduleSearchReport(2, 0).cancel();
+    mock.timers.tick(1000);
+    assert.equal(searches().length, 1);
+
+    scheduleSearchReport(1, 22);
+    mock.timers.tick(800);
+    assert.equal(searches().length, 2);
+  } finally {
+    mock.timers.reset();
+  }
+});
+
+test("a hung logo refresh neither blocks the page nor outlives its timeout", async () => {
+  let answer = async () => ({ categories: { data: [] } });
+  const signals = [];
+  const { categoryLogos } = createLoader({
+    "@/query/category": { GET_CATEGORY_LOGOS_QUERY: {} },
+    "@/lib/server": {
+      fetchCatalogData: (_query, _variables, signal) => {
+        signals.push(signal);
+        return answer();
+      }
+    }
+  })(resolve(src, "lib/categoryLogos.ts"));
+  await categoryLogos(0);
+  answer = () => new Promise(() => {});
+  const timers = [];
+  const realSetTimeout = globalThis.setTimeout;
+  globalThis.setTimeout = (...args) => {
+    const timer = realSetTimeout(...args);
+    timers.push(timer);
+    return timer;
+  };
+  try {
+    const started = Date.now();
+    assert.deepEqual(await categoryLogos(11 * 60_000), {});
+    assert.ok(Date.now() - started < 500);
+    assert.equal(signals.length, 2);
+    assert.equal(timers.length, 1);
+    assert.equal(timers[0].hasRef(), false);
+  } finally {
+    globalThis.setTimeout = realSetTimeout;
+    timers.forEach(clearTimeout);
+  }
 });

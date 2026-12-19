@@ -202,9 +202,13 @@ const Sidebar: FC<SidebarProps> = observer(({ isCloseBanner }) => {
 
   useEffect(() => {
     if (!open) return;
+    const desktop = window.matchMedia(DESKTOP_MEDIA);
+    if (desktop.matches) {
+      setOpen(false);
+      return;
+    }
     const previous = document.body.style.overflow;
     document.body.style.overflow = "hidden";
-    const desktop = window.matchMedia(DESKTOP_MEDIA);
     const handleChange = () => desktop.matches && setOpen(false);
     desktop.addEventListener("change", handleChange);
     return () => {
@@ -214,6 +218,10 @@ const Sidebar: FC<SidebarProps> = observer(({ isCloseBanner }) => {
       setQuery("");
     };
   }, [open]);
+
+  useEffect(() => {
+    scrollRef.current?.scrollTo(0, 0);
+  }, [open, query]);
 
   const openLabel = (item: NavListType) =>
     tA11y("openSubmenu", { name: item.name });

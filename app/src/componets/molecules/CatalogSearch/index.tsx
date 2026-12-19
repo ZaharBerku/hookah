@@ -14,19 +14,31 @@ import { Link } from "@/utils/navigation";
 
 const SEARCH_REPORT_DELAY = 800;
 
+export const scheduleSearchReport = (length: number, results: number) => {
+  let sent = false;
+  const flush = () => {
+    if (sent) return;
+    sent = true;
+    clearTimeout(timer);
+    trackCatalogMenuSearch(length, results);
+  };
+  const timer = setTimeout(flush, SEARCH_REPORT_DELAY);
+  const cancel = () => {
+    sent = true;
+    clearTimeout(timer);
+  };
+  return { flush, cancel };
+};
+
 export const useSearchReport = (query: string, results: number) => {
   const pending = useRef<(() => void) | null>(null);
   useEffect(() => {
     const length = query.trim().length;
     if (!length) return;
-    const report = () => {
-      pending.current = null;
-      trackCatalogMenuSearch(length, results);
-    };
-    pending.current = report;
-    const timer = setTimeout(report, SEARCH_REPORT_DELAY);
+    const report = scheduleSearchReport(length, results);
+    pending.current = report.flush;
     return () => {
-      clearTimeout(timer);
+      report.cancel();
       pending.current = null;
     };
   }, [query, results]);

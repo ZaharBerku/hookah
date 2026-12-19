@@ -32,6 +32,8 @@ const REASON_HEADER = {
   [REASON.supplierOut]: "немає у постачальника",
 };
 
+const ACTION_LABELS = { removed: "прибрано", restored: "повернено", added: "додано" };
+
 const REPLIES = {
   notAdmin: "Статус можуть міняти лише адміни групи.",
   outOfStock: "Статус не змінено: бракує товару на складі.",
@@ -61,8 +63,19 @@ const PROBLEM = {
 const describeProblems = (problems) =>
   `Нічого не змінено: ${problems.map(({ position, code }) => PROBLEM[code](position)).join("; ")}.`;
 
-const describeMissingProducts = (ids) =>
-  `Нічого не змінено: не знайдено товар за посиланням (${ids.join(", ")}).`;
+const PRODUCT_PROBLEM = {
+  missing: (ids) => `не знайдено товар за посиланням (${ids})`,
+  unpublished: (ids) => `товар не опубліковано (${ids})`,
+  ambiguous: (ids) => `посилання вказує на кілька товарів (${ids}), дай повне посилання на товар`,
+};
+
+const describeProductProblems = (problems) => {
+  const descriptions = Object.entries(PRODUCT_PROBLEM).flatMap(([code, describe]) => {
+    const ids = problems.filter((problem) => problem.code === code).map(({ compositeId }) => compositeId);
+    return ids.length ? [describe(ids.join(", "))] : [];
+  });
+  return `Нічого не змінено: ${descriptions.join("; ")}.`;
+};
 
 const describeUnmatched = (names) => `Залишок не змінено, поправ вручну: ${names.join(", ")}`;
 
@@ -86,7 +99,7 @@ const positionsOf = (applied) => {
   return [...byPosition.values()].sort((a, b) => a.position - b.position);
 };
 
-const describeChange = ({ kind, reason, applied, totals }) => {
+const describeChange = ({ kind, reason, applied, totals, missingPromocode }) => {
   const positions = positionsOf(applied);
   const label = (entry) => `${entry.position}. ${entry.name ?? "без назви"}`;
   const lines = [
@@ -104,16 +117,22 @@ const describeChange = ({ kind, reason, applied, totals }) => {
   ];
   const unmatched = positions.filter((entry) => entry.unmatched).map(label);
   if (unmatched.length) lines.push(describeUnmatched(unmatched));
+  if (missingPromocode) lines.push(`Промокод ${missingPromocode} не знайдено, знижку промокоду не застосовано.`);
   return lines.join("\n");
 };
 
 const splitReply = (text) => {
   const messages = [];
   let current = "";
-  for (const line of text.split("\n")) {
+  for (let line of text.split("\n")) {
     if (current && current.length + line.length + 1 > TEXT_MAX) {
       messages.push(current);
       current = "";
+    }
+    while (line.length > TEXT_MAX) {
+      const end = line.codePointAt(TEXT_MAX - 1) > 0xffff ? TEXT_MAX - 1 : TEXT_MAX;
+      messages.push(line.slice(0, end));
+      line = line.slice(end);
     }
     current = current ? current + "\n" + line : line;
   }
@@ -132,10 +151,11 @@ module.exports = {
   REASON,
   REASON_LABEL,
   REASON_HEADER,
+  ACTION_LABELS,
   REPLIES,
   PROBLEM,
   describeProblems,
-  describeMissingProducts,
+  describeProductProblems,
   describeUnmatched,
   describeZeroed,
   describeChange,

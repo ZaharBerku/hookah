@@ -180,6 +180,7 @@ const loadProductRows = async (strapi, items) => {
 const matchItems = async (strapi, requested) => {
   const rows = await loadProductRows(strapi, requested);
   const byCompositeId = pickCanonicalRows(rows);
+  const knownCompositeIds = new Set(rows.map(({ compositeId }) => compositeId));
   const byOdId = new Map();
   const ambiguousOdIds = new Set();
   for (const row of rows) {
@@ -193,9 +194,10 @@ const matchItems = async (strapi, requested) => {
 
   const matches = requested.map((item) => {
     const exact = byCompositeId.get(item.compositeId);
-    const ambiguous = !exact && ambiguousOdIds.has(item.odId);
-    const product = exact ?? (ambiguous ? undefined : byOdId.get(item.odId));
-    return { item, product, ambiguous };
+    const unpublished = !exact && knownCompositeIds.has(item.compositeId);
+    const ambiguous = !exact && !unpublished && ambiguousOdIds.has(item.odId);
+    const product = exact ?? (unpublished || ambiguous ? undefined : byOdId.get(item.odId));
+    return { item, product, ambiguous, unpublished };
   });
   return { rows, matches };
 };
@@ -338,19 +340,27 @@ const buildOrderItems = (items, promocode) =>
 
 const priceAddedItems = async (strapi, requested, row, orders) => {
   const { matches } = await matchItems(strapi, requested);
-  const missing = matches
+  const productProblems = matches
     .filter(({ product }) => !product)
-    .map(({ item }) => item.compositeId);
-  if (missing.length) return { missing };
+    .map(({ item, unpublished, ambiguous }) => ({
+      compositeId: item.compositeId,
+      code: unpublished ? "unpublished" : ambiguous ? "ambiguous" : "missing",
+    }));
+  if (productProblems.length) return { productProblems };
 
   const name = row[orders.columns.promocode];
   const discount = Number(row[orders.columns.promocodeDiscount]) || 0;
-  const promo = name ? await findPromocode(strapi, name) : null;
+  const promos = name ? await strapi.db.query(PROMOCODE_UID).findMany({
+    where: { name },
+    populate: { categories: true },
+    orderBy: { id: "asc" },
+  }) : [];
+  const promo = promos.find(({ publishedAt }) => publishedAt) ?? promos[0];
   const items = buildOrderItems(
     matches.map(({ product, item }) => ({ product, quantity: item.quantity })),
     promo && { discount, categories: promocodeCategories(promo) }
   );
-  return { items };
+  return { items, missingPromocode: name && !promo ? name : null };
 };
 
 const parseOrderItems = (order) => {
@@ -863,6 +873,7 @@ module.exports = {
   ERROR_CODES,
   MAX_ORDER_ITEMS,
   MAX_ITEM_QUANTITY,
+  MAX_COMPOSITE_ID_LENGTH,
   StockRowsChanged,
   toInteger,
   normalizeItems,

@@ -827,7 +827,10 @@ test("one unresolved URL or one shortage rolls back the entire addition", async 
   const products = [at(1), at(2)];
   const missing = { compositeId: "999999-missing", odId: 999999, quantity: 1 };
   const result = await assertUnchanged(order, products, () => add(order, [addLine(at(1)), missing]));
-  assert.deepEqual(result, { outcome: "rejected", missing: ["999999-missing"] });
+  assert.deepEqual(result, {
+    outcome: "rejected",
+    productProblems: [{ code: "missing", compositeId: "999999-missing" }],
+  });
   await assertUnchanged(order, products, () =>
     assertRejected(add(order, [addLine(at(1)), addLine(at(2), 5)]), "OUT_OF_STOCK")
   );
@@ -848,4 +851,85 @@ test("cancel, restore and stock consumption include an added position", async ()
   assert.deepEqual(await f.stock(product), [0, 0, 0, 0]);
   assert.equal((await add(order, [addLine(product)])).applied[0].stockEffect, "none");
   assert.deepEqual(await f.stock(product), [0, 0, 0, 0]);
+});
+
+test("addition preserves a removed position and uses the next snapshot number", async () => {
+  const { order, at } = await setup({ quantities: [1, 1] });
+  assert.equal((await remove(order, REASON.clientRefused, [line(1)])).outcome, "changed");
+  assert.equal((await add(order, [addLine(at(2))])).applied[0].position, 3);
+  assert.deepEqual((await f.storedItems(order)).map(({ position }) => position), [2, 3]);
+  assert.equal((await restore(order, [line(1)])).outcome, "changed");
+  assert.deepEqual((await f.storedItems(order)).map(({ position }) => position), [1, 2, 3]);
+});
+
+test("all item commands reject a price changed in admin after taking the snapshot", async () => {
+  const { order, at } = await setup();
+  await remove(order, REASON.clientRefused, [line(2, 1)]);
+  await f.updateOrder(order, { orderStatus: CANCELLED });
+  const items = await f.storedItems(order);
+  items[1].price += 600;
+  await f.updateOrder(order, { order: items });
+  await f.updateOrder(order, { orderStatus: PROCESSING });
+  for (const command of [
+    () => add(order, [addLine(at(1))]),
+    () => remove(order, REASON.clientRefused, [line(2)]),
+    () => restore(order, [line(2)]),
+  ]) {
+    const result = await assertUnchanged(order, [at(1), at(2), at(3)], command);
+    assert.deepEqual(result, { outcome: "edited" });
+  }
+});
+
+test("the addition log detects edits to an added line and its snapshot", async () => {
+  const { order, at } = await setup({ quantities: [1, 1] });
+  await add(order, [addLine(at(1))]);
+  const row = await f.orderRow(order);
+  const current = await f.storedItems(order);
+  const original = typeof row.original_items === "string" ? JSON.parse(row.original_items) : row.original_items;
+  for (const patch of [
+    { discount: 10 },
+    { compositeId: at(2).compositeId, odId: at(2).odId },
+  ]) {
+    await f.orders().where("id", order.id).update({
+      order: JSON.stringify([...current.slice(0, 2), { ...current[2], ...patch }]),
+      original_items: JSON.stringify([...original.slice(0, 2), { ...original[2], ...patch }]),
+    });
+    const result = await assertUnchanged(order, [at(1), at(2)], () =>
+      remove(order, REASON.clientRefused, [line(3)])
+    );
+    assert.deepEqual(result, { outcome: "edited" });
+  }
+});
+
+test("a draft exact match cannot fall back to a published product with the same odId", async () => {
+  const { order, at } = await setup({ quantities: [1, 1] });
+  const draft = await f.createProduct({ name: "Draft coal", publish: false });
+  await f.products().where("document_id", draft.documentId).update({ od_id: at(1).odId });
+  const result = await assertUnchanged(order, [at(1), at(2), draft], () =>
+    add(order, [addLine(at(2)), addLine({ ...draft, odId: at(1).odId })])
+  );
+  assert.deepEqual(result, {
+    outcome: "rejected",
+    productProblems: [{ code: "unpublished", compositeId: draft.compositeId }],
+  });
+});
+
+test("an unpublished promo still supplies eligibility for the original rate", async () => {
+  const bamboo = await f.catalog.bamboo();
+  const { tobacco } = await f.sharedRecords();
+  const promo = await f.createPromocode({ categories: [tobacco.documentId] });
+  const order = await f.createOrder([addLine(bamboo)], { promocode: promo.name });
+  await strapi.documents("api::promocode.promocode").unpublish({ documentId: promo.documentId });
+  const result = await add(order, [addLine(bamboo)]);
+  assert.deepEqual(result.totals, { amount: 600, amountWithDiscount: 480 });
+  assert.equal((await f.storedItems(order))[1].discount, 20);
+  assert.equal(result.missingPromocode, undefined);
+});
+
+test("the addition rejects a quantity above the order limit before moving stock", async () => {
+  const { order, at } = await setup({ quantities: [1], stock: 50 });
+  await assertUnchanged(order, [at(1)], () =>
+    assert.rejects(add(order, [addLine(at(1), 21)]), /Invalid product or quantity/)
+  );
+  assert.equal((await add(order, [addLine(at(1), 20)])).applied[0].quantity, 20);
 });

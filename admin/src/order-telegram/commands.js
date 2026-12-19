@@ -1,6 +1,7 @@
 "use strict";
 
 const { REASON, STATUS, STATUS_BY_EMOJI } = require("./texts");
+const { MAX_COMPOSITE_ID_LENGTH, MAX_ITEM_QUANTITY } = require("../api/order/utils/order-stock");
 
 const REMOVE_CLIENT = "➖";
 const RESTORE = "➕";
@@ -14,9 +15,19 @@ const UNICODE_DIGIT = /\p{Nd}/gu;
 const SINGLE_DIGIT = /^\p{Nd}$/u;
 const POSITION = /^[\s,]*[№#]?(\d+)/;
 const QUANTITY = /^\s*[xXхХ×*]\s*(\d+)/;
-const URL_TOKEN = /^https?:\/\/\S+/i;
-const LINK_QUANTITY = /^\s+[xXхХ×*]\s*(\S+)/;
+const URL_TOKEN = /^https?:\/\/[^\s,;]+/i;
+const LINK_QUANTITY = /^\s+[xXхХ×*]\s*([^\s,;]+)/;
+const TRAILING_PUNCTUATION = /[.!?…\])}]+$/u;
 const STOREFRONT_HOSTS = new Set(["hookahstore.com.ua", "www.hookahstore.com.ua"]);
+const PRODUCT_DEPTH = new Map([
+  ["tobacco", 3], ["hookah", 3], ["coal", 4], ["accessory", 4], ["bong", 4], ["pod", 4],
+]);
+const ACCESSORY_SUBTYPES = new Map([
+  ["chasha", ["hlyniani", "elektronni", "sylikonovi"]],
+  ["kolbi", ["pid-ushchilnyuvach", "pid-rizbu-ta-klik"]],
+  ["mundshtuki", ["z-oholodzhuvachem"]],
+  ["shlangi", ["z-oholodzhuvachem"]],
+]);
 
 // Unicode keeps every decimal digit set as a run of ten code points from 0 to 9,
 // so a digit's value is its distance from the start of its run.
@@ -57,10 +68,19 @@ function parseLines(rest) {
 
 function productOf(url) {
   try {
+    if (/\\|:\/\//.test(url.slice(url.indexOf("://") + 3))) return null;
     const link = new URL(url);
-    if (!STOREFRONT_HOSTS.has(link.hostname) || link.port || link.username || link.password) return null;
-    const compositeId = decodeURIComponent(link.pathname.replace(/\/+$/, "").split("/").at(-1));
-    const match = /^(\d+)(?:-[^/\s]+)?$/.exec(compositeId);
+    if (!["http:", "https:"].includes(link.protocol) ||
+      !STOREFRONT_HOSTS.has(link.hostname) || link.port || link.username || link.password) return null;
+    const path = link.pathname.replace(/\/$/, "").slice(1).split("/").map(decodeURIComponent);
+    if (path[0] === "uk" || path[0] === "ru") path.shift();
+    if (PRODUCT_DEPTH.get(path[0]) !== path.length ||
+      path.some((segment) => !segment || /[/\\:\s,;\x00-\x1f\x7f]/.test(segment))) return null;
+    if (path[0] === "accessory" && ACCESSORY_SUBTYPES.get(path[1])?.includes(path[2])) return null;
+    const compositeId = path.at(-1);
+    if (compositeId.length > MAX_COMPOSITE_ID_LENGTH ||
+      /[xXхХ×*]\d+$/.test(normalizeDigits(compositeId))) return null;
+    const match = /^(\d{1,10})(?:-.+)?$/.exec(compositeId);
     const odId = Number(match?.[1]);
     return Number.isSafeInteger(odId) && odId > 0 && odId <= 2147483647
       ? { compositeId, odId }
@@ -75,19 +95,19 @@ function parseProductLinks(rest) {
   let remaining = rest.trim();
   while (remaining) {
     const urlMatch = URL_TOKEN.exec(remaining);
-    const product = urlMatch && productOf(urlMatch[0]);
+    const product = urlMatch && productOf(urlMatch[0].replace(TRAILING_PUNCTUATION, ""));
     if (!product || lines.length === MAX_POSITIONS) return [];
     remaining = remaining.slice(urlMatch[0].length);
     const quantityMatch = LINK_QUANTITY.exec(remaining);
     let quantity = 1;
     if (quantityMatch) {
-      const digits = normalizeDigits(quantityMatch[1]);
-      if (!/^\d{1,2}$/.test(digits) || Number(digits) === 0) return [];
+      const digits = normalizeDigits(quantityMatch[1].replace(TRAILING_PUNCTUATION, ""));
+      if (!/^\d{1,2}$/.test(digits) || Number(digits) === 0 || Number(digits) > MAX_ITEM_QUANTITY) return [];
       quantity = Number(digits);
       remaining = remaining.slice(quantityMatch[0].length);
     }
     lines.push({ ...product, quantity });
-    remaining = remaining.trimStart();
+    remaining = remaining.replace(/^[\s,;]+/, "");
   }
   return lines;
 }
@@ -108,7 +128,7 @@ function parseComment(text) {
     return { type: "status", status, cancelReason };
   }
 
-  if (emoji === RESTORE && /https?:\/\//i.test(rest)) {
+  if (emoji === RESTORE && /[a-z][a-z\d+.-]*:\/\//i.test(rest)) {
     return { type: "items", kind: "add", lines: parseProductLinks(rest) };
   }
   const digits = normalizeDigits(rest);

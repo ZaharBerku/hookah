@@ -4,6 +4,8 @@ const {
   ORDER_UID,
   CANCELLED_STATUS,
   MAX_ORDER_ITEMS,
+  MAX_ITEM_QUANTITY,
+  MAX_COMPOSITE_ID_LENGTH,
   StockRowsChanged,
   getTable,
   tableOf,
@@ -81,7 +83,24 @@ const byStockKey = (a, b) =>
       ? 1
       : 0;
 
-const readPositions = (row, orders) => {
+const samePricing = (line, source) =>
+  (Number(line.price) || 0) === (Number(source.price) || 0) &&
+  (Number(line.discount) || 0) === (Number(source.discount) || 0);
+
+const sameProduct = (line, source) =>
+  (line.compositeId || null) === (source.compositeId || null) &&
+  toInteger(line.odId) === toInteger(source.odId);
+
+const keepsLegacyProductFix = async (source, { trx, products, limitLockWait }) => {
+  if (source.compositeId) return false;
+  const previous = stockItemOf(source, 0);
+  if (previous.odId === undefined) return true;
+  await limitLockWait();
+  return (await matchProductByOdId(trx, products, previous)) !== "matched";
+};
+
+const readPositions = async (context, stacks, log) => {
+  const { row, orders } = context;
   const current = listOf(row[orders.columns.order]);
   const original = listOf(row[orders.columns.originalItems]);
   if (!original) {
@@ -93,15 +112,30 @@ const readPositions = (row, orders) => {
     };
   }
   if (!current) return { edited: true };
-  const seen = new Set();
-  const edited = current.some((line) => {
+  const added = new Map(log.filter(({ action }) => action === "added").map((entry) => [entry.position, entry]));
+  const byPosition = new Map();
+  for (const line of current) {
     const position = toInteger(line?.position);
-    const source = position > 0 ? original[position - 1] : undefined;
-    if (!source || seen.has(position)) return true;
-    seen.add(position);
-    return quantityOf(line) > quantityOf(source);
-  });
-  return { edited, original, base: original, lines: current };
+    if (!original[position - 1] || byPosition.has(position)) return { edited: true };
+    byPosition.set(position, line);
+  }
+  for (const [index, source] of original.entries()) {
+    const position = index + 1;
+    const line = byPosition.get(position);
+    const addition = added.get(position);
+    if (!source || Boolean(addition) !== (source.added === true) ||
+      (addition && (!samePricing(source, addition) || !sameProduct(source, addition) ||
+        quantityOf(source) !== addition.quantity))) return { edited: true };
+    const expected = quantityOf(source) - removedTotal(stacks.get(position));
+    if (quantityOf(line) !== expected) return { edited: true };
+    if (!line) continue;
+    if (!samePricing(line, source)) return { edited: true };
+    const sameIdentity = sameProduct(line, source) && toInteger(line.id) === toInteger(source.id);
+    if (!sameIdentity && (addition || !(await keepsLegacyProductFix(source, context)))) {
+      return { edited: true };
+    }
+  }
+  return { original, base: original, lines: current };
 };
 
 const lineAt = (lines, position) =>
@@ -378,30 +412,33 @@ const changeOrderItems = async (
       if (row[orders.columns.orderStatus] === CANCELLED_STATUS) {
         return done({ outcome: "cancelled" });
       }
-      const state = readPositions(row, orders);
+      const stacks = outstandingRemovals(log);
+      const state = await readPositions(context, stacks, log);
       if (state.edited) return done({ outcome: "edited" });
       const reserved = isStockReserved(row, orders);
       let records;
       let nextLines;
+      let missingPromocode;
       let nextBase = state.original === null ? state.base : null;
       if (kind === "add") {
         if (!lines?.length || lines.length > MAX_ORDER_ITEMS) {
           return done({ outcome: "rejected" });
         }
         if (lines.some(({ compositeId, odId, quantity }) =>
-          typeof compositeId !== "string" || !compositeId ||
+          typeof compositeId !== "string" || !compositeId || compositeId.length > MAX_COMPOSITE_ID_LENGTH ||
           !Number.isInteger(odId) || odId < 1 || odId > 2147483647 ||
-          !Number.isInteger(quantity) || quantity < 1 || quantity > 99
+          !Number.isInteger(quantity) || quantity < 1 || quantity > MAX_ITEM_QUANTITY
         )) {
           throw new TypeError("Invalid product or quantity for an order addition");
         }
-        const { items, missing } = await priceAddedItems(strapi, lines, row, orders);
-        if (missing) return done({ outcome: "rejected", missing });
+        const priced = await priceAddedItems(strapi, lines, row, orders);
+        if (priced.productProblems) return done({ outcome: "rejected", productProblems: priced.productProblems });
+        const { items } = priced;
+        missingPromocode = priced.missingPromocode;
         records = addRecords(items, state.base.length, reserved);
         nextLines = [...state.lines, ...records.map(({ line }) => line)];
         nextBase = [...state.base, ...records.map(({ line }) => ({ ...line, added: true }))];
       } else {
-        const stacks = outstandingRemovals(log);
         const { problems, steps } = checkLines(state, stacks, kind, lines ?? []);
         if (problems.length || steps.length === 0) {
           return done({ outcome: "rejected", problems });
@@ -424,7 +461,7 @@ const changeOrderItems = async (
         .where("id", orderId)
         .update({
           [orders.columns.order]: JSON.stringify(nextLines),
-          ...(kind === "add" && { [orders.columns.updatedAt]: new Date() }),
+          [orders.columns.updatedAt]: new Date(),
           ...(nextBase !== null && {
             [orders.columns.originalItems]: JSON.stringify(nextBase),
           }),
@@ -449,6 +486,7 @@ const changeOrderItems = async (
           ...(kind === "add" && { amount: orderAmounts([record.line]).amountWithDiscount }),
         })),
         totals: orderAmounts(nextLines),
+        ...(missingPromocode && { missingPromocode }),
       });
     },
     kind === "add"

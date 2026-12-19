@@ -73,6 +73,8 @@ const readChanges = async (db, changes, orderId) => {
       c.compositeId,
       c.odId,
       c.name,
+      c.price,
+      c.discount,
       c.commentMessageId
     );
   return rows.map((row) => ({
@@ -84,6 +86,8 @@ const readChanges = async (db, changes, orderId) => {
     compositeId: row[c.compositeId] ?? null,
     odId: toInteger(row[c.odId]),
     name: row[c.name] ?? null,
+    price: row[c.price],
+    discount: row[c.discount],
     commentMessageId: row[c.commentMessageId],
   }));
 };

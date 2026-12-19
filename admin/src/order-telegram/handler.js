@@ -15,7 +15,7 @@ const {
   REPLIES,
   STATUS,
   describeChange,
-  describeMissingProducts,
+  describeProductProblems,
   describeProblems,
   describeUnmatched,
   describeZeroed,
@@ -42,14 +42,16 @@ const createUpdateHandler = (strapi, { client, config, now = () => new Date(), a
   };
 
   const reply = async (messageId, text) => {
-    try {
-      await client.call("sendMessage", {
-        chat_id: config.groupId,
-        text,
-        reply_parameters: { message_id: messageId },
-      });
-    } catch (error) {
-      strapi.log.error(`Order comment ${messageId} got no reply in Telegram: ${errorText(error)}`);
+    for (const part of splitReply(text)) {
+      try {
+        await client.call("sendMessage", {
+          chat_id: config.groupId,
+          text: part,
+          reply_parameters: { message_id: messageId },
+        });
+      } catch (error) {
+        strapi.log.error(`Order comment ${messageId} got no reply in Telegram: ${errorText(error)}`);
+      }
     }
   };
 
@@ -218,7 +220,7 @@ const createUpdateHandler = (strapi, { client, config, now = () => new Date(), a
         queueOrderReport(strapi, order.id);
         await thumbsUp(messageId);
         const summary = describeChange({ ...result, kind: command.kind, reason: command.reason });
-        for (const text of splitReply(summary)) await reply(messageId, text);
+        await reply(messageId, summary);
         if (await refreshPosts(order.id)) await reply(messageId, REPLIES.postFailed);
         return "items";
       }
@@ -230,8 +232,8 @@ const createUpdateHandler = (strapi, { client, config, now = () => new Date(), a
         await answer(REPLIES.itemsEdited);
         return "rejected";
       case "rejected":
-        await answer(result.missing
-          ? describeMissingProducts(result.missing)
+        await answer(result.productProblems
+          ? describeProductProblems(result.productProblems)
           : result.problems?.length ? describeProblems(result.problems) : REPLIES.noPositions);
         return "rejected";
       default:

@@ -183,6 +183,35 @@ I["coal-coconut"]=(cube(13,20)+cube(21,29)
   +P("M24 38a19 19 0 0 0 38 0z",O)+E(43,38,19,6.5,W)+E(43,38,12.5,4,L)
   +line("M30 47c3 3.5 6 5.5 10 6.5",2.2,"#fff"))
 def svg(body): return f'<svg xmlns="http://www.w3.org/2000/svg" width="64" height="64" viewBox="0 0 64 64" fill="none">{body}</svg>\n'
+# ---------- v3 redraw (19.12, Nazar feedback): clearer bowl, kaloud, bong, accessory and new tiles ----------
+import math
+N={}
+def cup(y): return P(f"M9 {y}c0 9 7 16 15 18v2h16v-2c8-2 15-9 15-18z",O)
+N["chasha"]=(cup(14)+E(32,14,23,4.5,L)
+  +line("M20 14h0M26 15.8h0M32 12.4h0M38 15.8h0M44 14h0",3.2)
+  +R(27,34,10,22,O)+R(25.5,44,13,5,K,2)+HL("M14 20c1 4 3 7 6 9")+HL("M30.5 37v5"))
+N["kalaudi"]=(heat([25,32,39],10)
+  +cup(37)+R(27,57,10,4,O)
+  +P("M13 20h38v13c0 2.5-8.5 4-19 4s-19-1.5-19-4z",L)+E(32,20,19,4,G)
+  +R(17,24,5,8,O,1.5)+R(29.5,25,5,8,O,1.5)+R(42,24,5,8,O,1.5)
+  +R(28,12,8,4.5,K,2)+HL("M14 42c1 3 3 5 6 6"))
+_t="M23 48L29 10c1-4 5-4 6 0l6 38"
+N["cat-accessory"]=(line(_t,6)+line(_t,2.4,G)
+  +f'<polygon points="20,44 32,38 44,44 32,50" {f(O)}/>'
+  +f'<polygon points="20,44 32,50 32,60 20,54" {f(O2)}/>'
+  +f'<polygon points="32,50 44,44 44,54 32,60" {f(O3)}/>'
+  +HL("M30 8.5c1-1 2.5-1 3.5 0"))
+N["bonhy"]=(P("M26 6h12v26l12 18c2.5 4 0 8-5 8H19c-5 0-7.5-4-5-8l12-18z",L)
+  +P("M17.5 45h29L50 50c2.5 4 0 8-5 8H19c-5 0-7.5-4-5-8z",O)
+  +R(24,3,16,5,O,1.5)+line("M26 22h12",1.6,G)
+  +tube("M10 30l13 17",L,6)+P("M4 25h12l-3 7H8z",O)
+  +HL("M30 11v16M21 44l3-5"))
+_pts=" ".join(f"{32+(28 if i%2==0 else 22.5)*math.cos(math.pi*2*i/24-math.pi/2):.1f},{32+(28 if i%2==0 else 22.5)*math.sin(math.pi*2*i/24-math.pi/2):.1f}" for i in range(24))
+N["cat-new"]=(f'<polygon points="{_pts}" {f(O)}/>'
+  +f'<circle cx="32" cy="32" r="17" fill="{W}" stroke="{D}" stroke-width="2"/>'
+  +line("M19.5 37.5v-11l7 11v-11M35 26.5h-6v11h6M29 32h5M37.5 26.5l2.3 11 2.7-8 2.7 8 2.3-11",2.6))
+I.update(N)
+
 if __name__=="__main__":
     import os,sys
     out=sys.argv[1] if len(sys.argv)>1 else "design/category-icons/svg"; os.makedirs(out,exist_ok=True)

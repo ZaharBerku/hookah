@@ -13,7 +13,7 @@ function marginShare(product) {
   if (product?.purchasePrice == null) return null;
   const discount = Number(product.discount) || 0;
   const price = Number(product.price);
-  const sale = Math.floor(price - price * (discount / 100));
+  const sale = discount ? Math.floor(price - price * (discount / 100)) : price;
   const cost = Number(product.purchasePrice);
   return sale > 0 && Number.isFinite(cost) ? (sale - cost) / sale : null;
 }

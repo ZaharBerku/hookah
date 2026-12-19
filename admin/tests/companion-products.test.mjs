@@ -33,6 +33,7 @@ test("marginShare is the share of the discounted price left after the purchase p
   assert.equal(marginShare({ price: 100, purchasePrice: 40 }), 0.6);
   assert.equal(marginShare({ price: "200", discount: "10", purchasePrice: "90" }), 0.5);
   assert.equal(marginShare({ price: 100, purchasePrice: 130 }), -0.3);
+  assert.equal(marginShare({ price: 99.5, purchasePrice: 49.75 }), 0.5);
   assert.equal(marginShare({ price: 100, purchasePrice: 0 }), 1);
   assert.equal(marginShare({ price: 100, purchasePrice: null }), null);
   assert.equal(marginShare({ price: 100 }), null);
@@ -215,15 +216,9 @@ describe("companion products on PostgreSQL", { skip: SKIP_REASON }, () => {
     assert.deepEqual(await names(source, "ru"), [
       "Calaud Fat RU", "Swipe Discounted RU", "Coal Thin RU", "Tongs Unknown RU",
     ]);
-    const leaked = await fetch(url + "/graphql", {
-      method: "POST",
-      headers: { "content-type": "application/json", authorization: "Bearer " + token.accessKey },
-      body: JSON.stringify({
-        query: `query($id: String!) { companionProducts(compositeId: $id, locale: "uk") { purchasePrice } }`,
-        variables: { id: source.compositeId },
-      }),
-    });
-    assert.ok((await leaked.json()).errors?.length);
+    for (const row of (await query(source, "uk")).data.companionProducts) {
+      assert.equal(JSON.stringify(row).includes("purchasePrice"), false);
+    }
   });
 
   test("offers sold-out companions, marked out of stock, only to a caller that asks for them", async () => {

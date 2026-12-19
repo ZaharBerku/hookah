@@ -148,11 +148,16 @@ const createHttpClient = ({
         }
         if (REDIRECT_STATUSES.has(status) && headers.location) {
           if (hop >= options.maxRedirects) throw new HttpError("too many redirects", { url: url.href });
+          let nextUrl;
           try {
-            url = parseTarget(headers.location, url);
+            nextUrl = parseTarget(headers.location, url);
           } catch (error) {
             throw new HttpError(`redirect refused: ${error.message}`, { url: url.href });
           }
+          if (options.allowRedirect && !options.allowRedirect(nextUrl)) {
+            throw new HttpError("redirect refused", { url: url.href, status });
+          }
+          url = nextUrl;
           body = null;
           continue;
         }

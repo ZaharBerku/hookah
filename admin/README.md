@@ -550,9 +550,11 @@ To verify the dealer prices after deploy, run `supplier_watch_run` with `mode: "
 whose newly read cost was used in that run, including costs that matched their previous value.
 
 Use the read-only MCP tool `supplier_watch_dealer_sample({ supplier, listingUrl?, maxCards? })` to inspect
-one dealer listing page. It defaults to the first enabled watch and three cards, with a limit of
-five. It returns login verification, the HTTP status, sanitized markup and the dealer parser's
-counts. The token needs read access to product purchase prices.
+one dealer listing page from an enabled watch for the supplier. It defaults to the first enabled
+watch and three cards, with a limit of five. It returns login verification, the HTTP status,
+sanitized card markup and the dealer parser's counts. The token needs read access to suppliers and
+product purchase prices. Each call logs in to the real dealer account. Run it outside the nightly
+crawl.
 
 ### Kalyanchik retail adapter
 

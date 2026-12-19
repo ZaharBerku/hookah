@@ -350,12 +350,12 @@ const buildDealerSampleTool = (z, deps) => ({
   name: DEALER_SAMPLE_TOOL,
   title: "Sample Kalyanchik dealer listing",
   description:
-    "Read-only diagnostic that opens a fresh Kalyanchik dealer session and samples one listing page. Returns sanitized card and price markup and the current parser result. Requires read access to product purchase prices.",
+    "Read-only diagnostic that opens a fresh Kalyanchik dealer session and samples one listing page. Returns sanitized card and price markup and the current parser result. Requires read access to suppliers and product purchase prices.",
   auth: { policies: [{ action: READ, subject: PRODUCT_UID }] },
   resolveInputSchema: () =>
     z.object({
       supplier: z.string().min(1).describe("documentId of the kalyanchik-opt supplier."),
-      listingUrl: z.string().min(1).optional().describe("HTTPS listing URL on opt.kalyanchik.ua. Defaults to the first enabled watch."),
+      listingUrl: z.string().min(1).optional().describe("HTTPS listing URL of an enabled watch for this supplier. Defaults to the first enabled watch."),
       maxCards: z.number().int().min(1).max(5).default(3),
     }),
   resolveOutputSchema: () =>
@@ -373,6 +373,7 @@ const buildDealerSampleTool = (z, deps) => ({
     }),
   createHandler: (strapi, context) => async ({ args }) => {
     if (!canReadCost(context)) return failure("Sampling dealer markup requires read access to product purchase prices.");
+    if (context.userAbility.can(READ, SUPPLIER_UID) !== true) return failure("Sampling dealer markup requires read access to suppliers.");
     try {
       const result = { ok: true, ...await sampleDealerListing(strapi, args, deps) };
       return { content: [{ type: "text", text: JSON.stringify(result) }], structuredContent: result };

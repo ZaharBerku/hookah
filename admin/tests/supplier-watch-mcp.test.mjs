@@ -201,6 +201,9 @@ describe("supplier watch MCP tools", { skip: SKIP_REASON }, () => {
     await initialize(productOnlyToken);
     const productNames = (await mcp("tools/list", {}, productOnlyToken)).body.result.tools.map((tool) => tool.name);
     assert.equal(productNames.includes("supplier_watch_run"), false, "running needs the supplier permission");
+    const productOnlySample = await callTool("supplier_watch_dealer_sample", { supplier: "x" }, productOnlyToken);
+    assert.equal(productOnlySample.isError, true);
+    assert.match(productOnlySample.structuredContent.message, /read access to suppliers/);
     const refused = await callTool("supplier_watch_run", { supplier: "x", mode: "report" }, productOnlyToken);
     assert.match(refused.message, /supplier_watch_run disabled/);
 

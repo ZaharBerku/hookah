@@ -179,6 +179,9 @@ describe("kalyanchik-opt dealer prices", () => {
   const login = fixture("kalyanchik-dealer-login.html");
   const dealer = fixture("kalyanchik-dealer-listing.html");
   const guest = fixture("listing-brand-single-page.html");
+  const validCosts = (result) => result.costs
+    .filter(({ price }) => price !== null)
+    .map(({ externalId, url, price }) => [externalId ?? url, price]);
 
   test("opens a cookie session, submits only to the login action and follows dealer pagination", async () => {
     const calls = [];
@@ -204,7 +207,10 @@ describe("kalyanchik-opt dealer prices", () => {
     const result = await adapter.loadCosts({ fetchText, listingUrls: [listingUrl], env });
 
     assert.deepEqual([...result.incompleteUrls], [listingUrl]);
-    assert.deepEqual([...result.costs], [["10238", 1500], [`${SITE}/kalyan-hornet-flash/`, 1250]]);
+    assert.deepEqual(validCosts(result), [
+      ["10238", 1500], [`${SITE}/kalyan-hornet-flash/`, 1200],
+      ["10238", 1500], [`${SITE}/kalyan-hornet-flash/`, 1250],
+    ]);
     assert.deepEqual(calls, [
       ["GET", loginUrl, undefined, undefined],
       ["POST", action, "session=guest", "token=test-token&email=dealer%40example.com&password=test-password"],
@@ -243,7 +249,7 @@ describe("kalyanchik-opt dealer prices", () => {
 
     const result = await adapter.loadCosts({ fetchText, listingUrls: [listingUrl], env });
 
-    assert.equal(result.costs.get(`${SITE}/kalyan-hornet-flash/`), 1200);
+    assert.ok(validCosts(result).some(([key, price]) => key === `${SITE}/kalyan-hornet-flash/` && price === 1200));
   });
 
   test("reads the current dealer price after a struck-through price", async () => {
@@ -253,7 +259,7 @@ describe("kalyanchik-opt dealer prices", () => {
 
       const result = await adapter.loadCosts({ fetchText, listingUrls: [listingUrl], env });
 
-      assert.equal(result.costs.get(`${SITE}/kalyan-hornet-flash/`), 1200, tag);
+      assert.ok(validCosts(result).some(([key, price]) => key === `${SITE}/kalyan-hornet-flash/` && price === 1200), tag);
     }
   });
 
@@ -265,7 +271,7 @@ describe("kalyanchik-opt dealer prices", () => {
       );
       const fetchText = async (url, options) => ({ url, text: options?.form ? "Account" : url === loginUrl ? login : listing });
       const result = await adapter.loadCosts({ fetchText, listingUrls: [listingUrl], env });
-      assert.equal(result.costs.get(`${SITE}/kalyan-hornet-flash/`), 1200, className);
+      assert.ok(validCosts(result).some(([key, price]) => key === `${SITE}/kalyan-hornet-flash/` && price === 1200), className);
     }
   });
 
@@ -290,7 +296,7 @@ describe("kalyanchik-opt dealer prices", () => {
       const listing = dealer.replace('<span class="prod-price__opt">1 200 грн</span>', markup);
       const fetchText = async (url, options) => ({ url, text: options?.form ? "Account" : url === loginUrl ? login : listing });
       const result = await adapter.loadCosts({ fetchText, listingUrls: [listingUrl], env });
-      assert.deepEqual([...result.costs], [["10238", 1500]], markup);
+      assert.deepEqual(validCosts(result), [["10238", 1500]], markup);
       assert.deepEqual([...result.incompleteUrls], [listingUrl], markup);
     }
   });
@@ -299,9 +305,21 @@ describe("kalyanchik-opt dealer prices", () => {
     const retailOnly = dealer.replaceAll(/(1 [25]00 грн)/g, "<span>РРЦ:</span> $1");
     const fetchText = async (url, options) => ({ url, text: options?.form ? "Account" : url === loginUrl ? login : retailOnly });
     const result = await adapter.loadCosts({ fetchText, listingUrls: [listingUrl, `${listingUrl}?page=2`], env });
-    assert.equal(result.costs.size, 0);
+    assert.deepEqual(validCosts(result), []);
     assert.deepEqual([...result.incompleteUrls], [listingUrl, `${listingUrl}?page=2`]);
     assert.ok(adapter.parseListing(guest, listingUrl).items.every((item) => !Object.hasOwn(item, "costPrice")));
+  });
+
+  test("rejects a dealer card with a retail label followed by two price spans", async () => {
+    for (const label of ["РРЦ", "Р&#8203;РЦ"]) {
+      const listing = dealer.replace(
+        '<span class="prod-price__opt">1 200 грн</span>',
+        `<span>${label}:</span><span class="prod-price__opt">4800 грн</span><span>1500 грн</span>`
+      );
+      const fetchText = async (url, options) => ({ url, text: options?.form ? "Account" : url === loginUrl ? login : listing });
+      const result = await adapter.loadCosts({ fetchText, listingUrls: [listingUrl], env });
+      assert.deepEqual(validCosts(result), [["10238", 1500]]);
+    }
   });
 
   test("never posts credentials to an external action or a same-site non-login endpoint", async () => {

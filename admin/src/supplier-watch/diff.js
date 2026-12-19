@@ -124,7 +124,8 @@ const costOf = (entry, confirmedCosts) => {
   const item = entry?.link.item;
   if (!item) return {};
   const confirmed = confirmedCosts?.get(item.documentId);
-  if (confirmed || entry.link.supplier?.hasDealerCosts) return confirmed ?? {};
+  if (confirmed && confirmed.externalId === item.externalId) return confirmed;
+  if (entry.link.supplier?.hasDealerCosts) return {};
   return { price: positivePrice(item.costPrice), changedAt: item.costChangedAt };
 };
 

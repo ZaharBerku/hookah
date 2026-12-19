@@ -54,6 +54,14 @@ const normalizeUrl = (raw, base = BASE_URL) => {
   return url.href;
 };
 
+const supportedUrl = (raw, base) => {
+  try {
+    return normalizeUrl(raw, base);
+  } catch {
+    return null;
+  }
+};
+
 const externalIdFromUrl = (raw) => {
   const match = /^\/(\d+)_[^/]*\/?$/.exec(new URL(raw, BASE_URL).pathname);
   return match ? match[1] : null;
@@ -142,11 +150,13 @@ const parseCard = (card, pageUrl) => {
   const nameMatch = /<span\b[^>]*class="prod-name"[^>]*>([\s\S]*?)<\/span>/.exec(card);
   const name = nameMatch ? textOf(nameMatch[1]) : "";
   if (!name) throw new ParseError("product card without a name", url);
+  const { price, invalid } = cardPrice(card);
   return {
     externalId: externalIdFromUrl(url),
     url,
     name,
-    price: cardPrice(card),
+    price,
+    ...(invalid ? { priceInvalid: true } : {}),
     inStock: stockFromCard(card, url),
   };
 };
@@ -256,27 +266,29 @@ const cardPrice = (card, { dealer = false } = {}) => {
   const markup = card.replace(/(<span\b[^>]*>)([^<]*)<\/p\s*>/gi, (match, tag, value) =>
     hasClass(tag, CARD_PRICE_CLASS) ? `${tag}${value}</span>` : match
   );
-  const [root] = parseDOM(markup);
-  if (!root || (dealer && /РРЦ/i.test(DomUtils.textContent(root)))) return null;
+  const nodes = parseDOM(markup);
+  const [root] = nodes;
+  if (!root || (dealer && /Р[\s\u200b]*Р[\s\u200b]*Ц/i.test(DomUtils.textContent(nodes)))) return { price: null };
   const blocks = priceBlocks([root]);
-  return blocks.length === 1 ? singlePrice(priceTextOf(blocks[0])) : null;
+  const price = blocks.length === 1 ? singlePrice(priceTextOf(blocks[0])) : null;
+  const hasPrice = DomUtils.findOne((node) => node.attribs?.class?.split(/\s+/).includes(CARD_PRICE_CLASS), [root]);
+  return { price, invalid: price === null && Boolean(hasPrice) };
 };
 
-const readDealerListing = (html, pageUrl) => {
+const readDealerListing = (html, pageUrl, listingUrl) => {
   const page = stripNonContent(html, "\n");
   if (!hasDealerSession(page, pageUrl)) return null;
   const { cards, current, nextUrl } = readListing(page, pageUrl);
-  const costs = new Map();
+  const costs = [];
   let incomplete = false;
   for (const card of cards) {
-    const cost = cardPrice(card, { dealer: true });
+    const { price } = cardPrice(card, { dealer: true });
     const href = productLink(card);
-    if (cost === null || !href || openingTags(card, "a").some(([tag]) => hasClass(tag, GUEST_BUY_CLASS))) {
-      incomplete = true;
-      continue;
-    }
-    const url = normalizeUrl(href, current);
-    costs.set(externalIdFromUrl(url) ?? url, cost);
+    const url = href && supportedUrl(href, current);
+    const guestCard = openingTags(card, "a").some(([tag]) => hasClass(tag, GUEST_BUY_CLASS));
+    const cost = guestCard ? null : price;
+    if (!url || cost === null) incomplete = true;
+    if (url) costs.push({ externalId: externalIdFromUrl(url), url, price: cost, listingUrl });
   }
   return { costs, nextUrl, incomplete };
 };
@@ -296,7 +308,7 @@ const loadCosts = async ({ fetchText, listingUrls, env = process.env }) => {
     return loginFailed(Number.isInteger(error?.status) ? `HTTP ${error.status}` : null);
   }
 
-  const costs = new Map();
+  const costs = [];
   const incompleteUrls = new Set();
   let authenticated = false;
   let sessionMissing = false;
@@ -311,7 +323,7 @@ const loadCosts = async ({ fetchText, listingUrls, env = process.env }) => {
         }
         visited.add(url);
         const response = await fetchText(url);
-        const listing = readDealerListing(response.text, response.url ?? url);
+        const listing = readDealerListing(response.text, response.url ?? url, withoutCredentials(listingUrl));
         if (!listing) {
           sessionMissing = true;
           incompleteUrls.add(withoutCredentials(listingUrl));
@@ -319,7 +331,7 @@ const loadCosts = async ({ fetchText, listingUrls, env = process.env }) => {
         }
         authenticated = true;
         if (listing.incomplete) incompleteUrls.add(withoutCredentials(listingUrl));
-        for (const [key, cost] of listing.costs) costs.set(key, cost);
+        for (const cost of listing.costs) costs.push(cost);
         url = listing.nextUrl;
       }
     } catch {
@@ -334,7 +346,7 @@ const loadCosts = async ({ fetchText, listingUrls, env = process.env }) => {
   };
 };
 
-const parseProduct = (html, pageUrl, { brands } = {}) => {
+const parseProduct = (html, pageUrl, { brands, requestUrl } = {}) => {
   if (typeof html !== "string" || html.trim() === "") throw new ParseError("empty product page", pageUrl);
   const page = stripNonContent(html, "\n");
   const info = sectionBetween(page, /<div class="one-card__info"/, ['class="one-card__tabs', "</main>"]);
@@ -351,7 +363,7 @@ const parseProduct = (html, pageUrl, { brands } = {}) => {
   const label = DomUtils.findOne((node) => node.name === "span" && DomUtils.textContent(node).trim() === PRICE_LABEL, parseDOM(info));
   const priceNode = label && DomUtils.nextElementSibling(label);
   const priceText = priceNode?.name === "span" ? priceTextOf(priceNode) : "";
-  if (!priceText || !/\d/.test(priceText)) throw new ParseError("product page without a recommended retail price", pageUrl);
+  if (!requestUrl && !/\d/.test(priceText)) throw new ParseError("product page without a recommended retail price", pageUrl);
   const price = singlePrice(priceText);
 
   const available = openingTags(info, "span").map(([tag]) => tag);
@@ -362,12 +374,16 @@ const parseProduct = (html, pageUrl, { brands } = {}) => {
 
   const canonicalTag = openingTags(page, "link").find(([tag]) => attribute(tag, "rel") === "canonical");
   const canonical = canonicalTag ? attribute(canonicalTag[0], "href") : null;
-  const url = normalizeUrl(canonical || pageUrl, pageUrl);
+  const responseUrl = requestUrl ? supportedUrl(pageUrl) : null;
+  const url = requestUrl
+    ? (canonical && supportedUrl(canonical, pageUrl)) || responseUrl || requestUrl
+    : normalizeUrl(canonical || pageUrl, pageUrl);
   const knownBrands = Array.isArray(brands) && brands.length > 0 ? brands : menuBrands(page);
 
   return {
     externalId,
     url,
+    ...(requestUrl ? { responseUrl } : {}),
     name,
     brand: detectBrand(name, knownBrands),
     model: fieldValue(info, MODEL_LABEL) || null,

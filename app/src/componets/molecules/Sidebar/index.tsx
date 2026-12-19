@@ -220,7 +220,7 @@ const Sidebar: FC<SidebarProps> = observer(({ isCloseBanner }) => {
   }, [open]);
 
   useEffect(() => {
-    scrollRef.current?.scrollTo(0, 0);
+    if (open) scrollRef.current?.scrollTo(0, 0);
   }, [open, query]);
 
   const openLabel = (item: NavListType) =>

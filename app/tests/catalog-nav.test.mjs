@@ -424,6 +424,9 @@ test("a search picked before the delay is reported once", () => {
       captured.filter(([event]) => event === "catalog_menu_search");
     const picked = scheduleSearchReport(4, 3);
     mock.timers.tick(799);
+    assert.equal(searches().length, 0);
+    picked.flush();
+    assert.equal(searches().length, 1);
     picked.flush();
     mock.timers.tick(10);
     assert.equal(searches().length, 1);
@@ -434,7 +437,9 @@ test("a search picked before the delay is reported once", () => {
     assert.equal(searches().length, 1);
 
     scheduleSearchReport(1, 22);
-    mock.timers.tick(800);
+    mock.timers.tick(799);
+    assert.equal(searches().length, 1);
+    mock.timers.tick(1);
     assert.equal(searches().length, 2);
   } finally {
     mock.timers.reset();

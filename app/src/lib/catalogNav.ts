@@ -1,21 +1,19 @@
 import type { NavListType } from "@/utils/types";
 
-const CMS_MEDIA = "https://d2l5za98n7intq.cloudfront.net";
-
 export const BUNDLED_CATEGORY_ICONS: Record<string, string> = {
   hookah: "/icons/categories/hookah.svg",
   coal: "/icons/categories/coal.svg",
   accessory: "/icons/categories/accessory.svg",
-  bong: `${CMS_MEDIA}/bonhy_v2_bd6d59d315.webp`
+  bong: "/icons/categories/bonhy.svg"
 };
 
 export const NEW_PRODUCTS_ICON = "/icons/categories/new.svg";
 
 export const TYPE_ICONS: Record<string, string> = {
-  "/accessory/chasha": `${CMS_MEDIA}/bowl_6a578b9502.svg`,
-  "/accessory/kalaudi": `${CMS_MEDIA}/calaud_68491473dd.svg`,
-  "/accessory/kolbi": `${CMS_MEDIA}/flask_ac5fd2e257.svg`,
-  "/accessory/shlangi": `${CMS_MEDIA}/hose_6d79c43f26.svg`
+  "/accessory/chasha": "/icons/categories/chasha.svg",
+  "/accessory/kalaudi": "/icons/categories/kalaudi.svg",
+  "/accessory/kolbi": "/icons/categories/kolbi.svg",
+  "/accessory/shlangi": "/icons/categories/shlangi.svg"
 };
 
 // Sections that may be linked only as plain text: no tiles, icons or promo blocks.

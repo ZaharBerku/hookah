@@ -9,6 +9,7 @@ import { SKIP_REASON, startStrapi } from "./support/strapi.mjs";
 const require = createRequire(import.meta.url);
 const { HttpError } = require("../src/supplier-watch/http.js");
 const { STALE_RUN_MS, acquireDealerSampleLock, crawlSupplier, resetInterruptedRuns, withSupplierLock } = require("../src/supplier-watch/crawl.js");
+const { verifyCosts } = require("../src/supplier-watch/kalyanchik-costs.js");
 const { formatRunReport } = require("../src/supplier-watch/report.js");
 const { loadSupplierWorkList } = require("../src/supplier-watch/work-list.js");
 const { applyChanges, planChanges } = require("../src/supplier-watch/apply.js");
@@ -110,6 +111,45 @@ const createSite = () => {
   };
   return site;
 };
+
+describe("verifyCosts with dealer RRP", () => {
+  const externalId = "10252";
+  const url = "https://opt.kalyanchik.ua/10252_item/";
+  const listingUrl = "https://opt.kalyanchik.ua/listing/";
+  const card = (price, rrp) => ({ externalId, url, listingUrl, price, rrp });
+  const verify = (cards, incomplete = new Set()) => verifyCosts({
+    idsByUrl: new Map(),
+    redirected: new Set(),
+    retail: new Map([[externalId, [{ price: 55, name: "Item" }]]]),
+  }, cards, incomplete, () => listingUrl);
+
+  test("rejects a cost at or above the card RRP", () => {
+    for (const price of [39, 40]) {
+      const result = verify([card(price, 39)]);
+      assert.equal(result.verified.size, 0);
+      assert.deepEqual([...result.rejectedRetailCosts], [[externalId, "Item"]]);
+      assert.equal(result.dealerRrpRejected, true);
+    }
+  });
+
+  test("keeps RRP evidence from a duplicate card with no cost", () => {
+    const result = verify([card(null, 39), card(39, 59)]);
+    assert.equal(result.verified.size, 0);
+    assert.equal(result.dealerRrpRejected, true);
+  });
+
+  test("rejects conflicting RRPs even when the cost is below both", () => {
+    const incomplete = new Set();
+    assert.equal(verify([card(null, 39), card(30, 59)], incomplete).verified.size, 0);
+    assert.deepEqual([...incomplete], [listingUrl]);
+    assert.equal(verify([card(null, 39), card(30, 39)]).verified.get(externalId), 30);
+  });
+
+  test("rejects a cost when a duplicate card has an unreadable RRP", () => {
+    const result = verify([{ ...card(null, null), rrpInvalid: true }, card(30, 39)]);
+    assert.equal(result.verified.size, 0);
+  });
+});
 
 describe("supplier crawl on Strapi", { skip: SKIP_REASON }, () => {
   let app;
@@ -895,7 +935,7 @@ describe("supplier crawl on Strapi", { skip: SKIP_REASON }, () => {
     const listingUrl = `${dealerBase}component/shlangi-dlja-kaljana/`;
     const cards = [
       [`${dealerBase}10252_pruzhina_hornet_dlya_shlanga_black/`, 55],
-      [`${dealerBase}10253_shlang_hornet_silikon/`, 250],
+      [`${dealerBase}10253_shlang_hornet_silikon/`, 220],
       [`${dealerBase}10254_shlang_hornet_soft_touch/`, 350],
     ];
     const { supplier, guest, dealer, run } = await setupDealerRun([listingUrl], async (url) => {
@@ -917,9 +957,24 @@ describe("supplier crawl on Strapi", { skip: SKIP_REASON }, () => {
 
     assert.equal(result.crawl.watches[0].counts.costPricesRead, 1);
     assert.deepEqual(result.crawl.warnings.map(({ code, count }) => [code, count]), [["kalyanchik-retail-price-rejected", 2]]);
-    assert.match(formatRunReport(result).join("\n"), /at or above the dealer card's RRP/);
+    assert.match(formatRunReport(result).join("\n"), /дорівнювали РРЦ чи перевищили її.*За потреби задайте її вручну/);
+    assert.match(result.crawl.warnings[0].message, /дорівнювали РРЦ чи перевищили її/);
     assert.equal(Number((await itemOf(supplier, "10252")).costPrice), 15);
     assert.equal(Number((await itemOf(supplier, "10253")).costPrice), 130);
+
+    dealer.set(listingUrl, live
+      .replace("РРЦ: 199 грн", "РРЦ: <b>199 грн</b>")
+      .replace("ВАША ЦІНА: 130 грн", "ВАША ЦІНА: 199 грн"));
+    const product = await linkProduct(supplier, "10253");
+    const productRows = () => fixtures.products().where("document_id", product.documentId);
+    await productRows().update({ purchase_price: 130, price: 220, number_of: 10, stock_base: 10 });
+    const nested = await withSettings({ minMarginPercent: 20 }, () => run());
+
+    assert.equal(nested.crawl.watches[0].counts.costPricesRead, 2);
+    assert.deepEqual(nested.crawl.warnings.map(({ code, count }) => [code, count]), [["kalyanchik-retail-price-rejected", 1]]);
+    assert.equal(Number((await itemOf(supplier, "10253")).costPrice), 130);
+    const rows = await productRows().select("purchase_price", "price");
+    assert.ok(rows.length > 0 && rows.every(({ purchase_price, price }) => Number(purchase_price) === 130 && Number(price) === 220));
   });
 
   for (const paginate of [false, true]) {

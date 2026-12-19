@@ -26,11 +26,13 @@ const CARD_PRICE_CLASS = "prod-price__opt";
 const DEALER_PRICE_CLASS = "opt-price--close";
 const CARD_OPTIONS_CLASS = "options-category";
 const DEALER_PRICE_LABEL = /^Ваша\s+ц[еі]на(?=\s|:|$)/i;
-const CARD_RRP_LABEL = /^Р[\s\u200b]*Р[\s\u200b]*Ц\s*:/i;
+const CARD_RRP_LABEL = /(?<!\p{L})Р[\s\u200b]*Р[\s\u200b]*Ц(?!\p{L})/iu;
+const DEALER_RETAIL_LABEL = /роздріб|розничн/i;
 const DEALER_EMAIL_FIELD = /^(email|login|username)$/i;
 const GUEST_BUY_CLASS = "modal-login";
 const STRUCK_CLASS = /(?:^|[\s_-])(?:old|strike|strikethrough|through|line-through|crossed)(?=$|[\s_-])/i;
 const PRICE_NUMBER = /[+−-]?(?:\d{1,2}(?:[ \u00a0\u2009\u202f]\d{3}(?!\d))+|\d+)(?:[.,]\d+)?/g;
+const CARD_RRP_PRICE = new RegExp(`^${CARD_RRP_LABEL.source}[\\s\\u200b]*:\\s*(${PRICE_NUMBER.source})(?:\\s*грн\\.?)?$`, "iu");
 const MAX_PRICE = 200000;
 const MAX_DEALER_PAGES = 500;
 
@@ -314,13 +316,21 @@ const dealerCardPrice = (root) => {
 
   const spans = DomUtils.findAll((node) => node.name === "span" && nodeHasClass(node, DEALER_PRICE_CLASS), [root]);
   const dealerText = spans.length === 1 ? priceTextOf(spans[0]).trim() : "";
-  const price = DEALER_PRICE_LABEL.test(dealerText) ? singlePrice(dealerText) : null;
+  const price = DEALER_PRICE_LABEL.test(dealerText) && !CARD_RRP_LABEL.test(dealerText) &&
+    !DEALER_RETAIL_LABEL.test(DomUtils.textContent(spans[0]))
+    ? singlePrice(dealerText)
+    : null;
 
+  for (const node of [...spans, ...DomUtils.findAll((node) => nodeHasClass(node, "btn-buy"), [root])]) {
+    DomUtils.removeElement(node);
+  }
   const blocks = priceBlocks([root]);
-  const retailText = blocks.length === 1
-    ? (blocks[0].children ?? []).filter((node) => node.type === "text").map((node) => node.data).join("\n").trim()
-    : "";
-  const rrp = CARD_RRP_LABEL.test(retailText) ? singlePrice(retailText) : null;
+  const rrpLabels = priceTextOf(root).match(new RegExp(CARD_RRP_LABEL, "giu"));
+  const amount = blocks.length === 1 ? CARD_RRP_PRICE.exec(priceTextOf(blocks[0]).trim())?.[1] : null;
+  const rrp = rrpLabels?.length === 1 && amount ? singlePrice(amount) : null;
+  if (rrp === null && rrpLabels) {
+    return { price: null, rrp, rrpInvalid: true };
+  }
   return { price, rrp };
 };
 
@@ -345,12 +355,19 @@ const readDealerListing = (html, pageUrl, listingUrl) => {
   const costs = [];
   let incomplete = Boolean(paginationError);
   for (const card of cards) {
-    const { price, rrp } = cardPrice(card, { dealer: true });
+    const { price, rrp, rrpInvalid } = cardPrice(card, { dealer: true });
     const product = readProductLink(card, current);
     const guestCard = openingTags(card, "a").some(([tag]) => hasClass(tag, GUEST_BUY_CLASS));
     const cost = guestCard ? null : price;
     if (!product || cost === null) incomplete = true;
-    if (product) costs.push({ externalId: product.externalId, url: product.url, price: cost, rrp, listingUrl });
+    if (product) costs.push({
+      externalId: product.externalId,
+      url: product.url,
+      price: cost,
+      rrp,
+      listingUrl,
+      ...(rrpInvalid ? { rrpInvalid } : {}),
+    });
   }
   return { costs, nextUrl, incomplete };
 };

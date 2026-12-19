@@ -201,6 +201,11 @@ describe("kalyanchik-opt dealer prices", () => {
       '<span class="opt-price--close">Цена: 15 грн</span>',
       '<span class="opt-price--close">Скидка. Ваша цена: 15 грн</span>',
       '<span class="opt-price--close">Ваша цена: 15 грн 20 грн</span>',
+      '<span class="opt-price--close">Ваша ціна: <del>130 грн</del> <span>РРЦ: 199 грн</span></span>',
+      '<span class="opt-price--close">Ваша цена: 39 грн РРЦ</span>',
+      '<span class="opt-price--close">Ваша ціна: <span>роздріб: 199 грн</span></span>',
+      '<span class="opt-price--close">Ваша ціна: роз<span>дріб</span> 199 грн</span>',
+      '<span class="opt-price--close">Ваша цена: розничная 199 грн</span>',
       `<div class="options-category">${span}</div>`,
     ]) {
       const html = liveDealer.replace(span, replacement);
@@ -208,6 +213,22 @@ describe("kalyanchik-opt dealer prices", () => {
 
       assert.deepEqual(listing.costs.map(({ price }) => price), [null, 130, 171], replacement);
       assert.equal(listing.incomplete, true, replacement);
+    }
+  });
+
+  test("reads a single nested RRP amount and marks unclear RRP incomplete", () => {
+    const html = liveDealer.replace("ВАША ЦІНА: 130 грн", "ВАША ЦІНА: 199 грн");
+    const readWithRrp = (markup) => adapter.readDealerListing(html.replace("РРЦ: 199 грн", markup), liveListingUrl, liveListingUrl);
+    const listing = readWithRrp("РРЦ: <b>199 грн</b>");
+    assert.equal(listing.costs[1].price, 199);
+    assert.equal(listing.costs[1].rrp, 199);
+    assert.equal(listing.incomplete, false);
+
+    for (const markup of ["РРЦ:", "РРЦ: 199 грн <b>299 грн</b>", "РРЦ: РРЦ: 199 грн", "Р\u200bР\u200bЦ\u200b: <b></b>"]) {
+      const incomplete = readWithRrp(markup);
+      assert.equal(incomplete.costs[1].price, null, markup);
+      assert.equal(incomplete.costs[1].rrp, null, markup);
+      assert.equal(incomplete.incomplete, true, markup);
     }
   });
 

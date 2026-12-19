@@ -714,8 +714,8 @@ const verifyWholesaleCosts = (ctx, evidence, { costs, incompleteUrls }) => {
       names: [...rejectedRetailCosts.values()].sort().slice(0, 3).map((name) => scrubCredentials(name)),
       ...(dealerRrpRejected ? { dealerRrpRejected } : {}),
       message: dealerRrpRejected
-        ? "Dealer costs matched confirmed retail or were at or above the dealer card's RRP. Previous costs are kept."
-        : "dealer prices equal to confirmed retail were rejected; previous costs are kept",
+        ? "Дилерські ціни збіглися з підтвердженими роздрібними цінами або дорівнювали РРЦ чи перевищили її. Закупка лишається попередня. За потреби задайте її вручну."
+        : "Дилерські ціни збіглися з підтвердженими роздрібними цінами. Закупка лишається попередня. За потреби задайте її вручну.",
     });
   }
   if (incomplete.size > 0) {

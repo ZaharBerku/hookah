@@ -277,7 +277,7 @@ const CRAWL_WARNING_TEXT = {
     `не вдалося прочитати всі дилерські ціни Kalyanchik${warning.detail ? ` (${warning.detail})` : ""}, для цих товарів лишається попередня закупка`,
   "kalyanchik-retail-price-rejected": (warning) => {
     const names = warning.names.map((name) => shorten(name)).join(", ");
-    if (warning.dealerRrpRejected) return `Kalyanchik (${warning.count}, ${names}). ${warning.message}`;
+    if (warning.dealerRrpRejected) return `у Kalyanchik дилерські ціни для ${warning.count} товарів (${names}) збіглися з роздрібними або дорівнювали РРЦ чи перевищили її. Закупка лишається попередня. За потреби задайте її вручну`;
     return `у Kalyanchik дилерська ціна збігається з РРЦ для ${warning.count} товарів (${names}). Закупка лишається попередня. За потреби задайте її вручну`;
   },
   "dealer-cost-missing": (warning) =>

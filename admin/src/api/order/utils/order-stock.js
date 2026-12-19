@@ -143,6 +143,7 @@ const getOrderTable = (strapi) =>
     "originalItems",
     "promocode",
     "promocodeDiscount",
+    "updatedAt",
   ]);
 
 const tableOf = (db, table) =>

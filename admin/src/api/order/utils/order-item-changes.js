@@ -424,6 +424,7 @@ const changeOrderItems = async (
         .where("id", orderId)
         .update({
           [orders.columns.order]: JSON.stringify(nextLines),
+          ...(kind === "add" && { [orders.columns.updatedAt]: new Date() }),
           ...(nextBase !== null && {
             [orders.columns.originalItems]: JSON.stringify(nextBase),
           }),

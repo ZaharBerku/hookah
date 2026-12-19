@@ -15,6 +15,7 @@ const {
   stopOrderReportReconcile,
 } = require("../src/order-report/reconcile.js");
 const { resetLayoutCache } = require("../src/order-report/layout.js");
+const { changeOrderItems } = require("../src/api/order/utils/order-item-changes.js");
 
 const INCOME = "Доходи";
 const DAY_MS = 24 * 60 * 60 * 1000;
@@ -127,6 +128,21 @@ test("a second run finds nothing to write", async () => {
 
   assert.deepEqual(result, { ...SUMMARY, total: 2, unchanged: 2 });
   assert.equal(fake.writes().length, writes);
+});
+
+test("an addition to an old order brings it back into the reconciliation window", async () => {
+  const order = await createOrder({ created: daysAgo(90) });
+  const [item] = await f.storedItems(order);
+  const result = await changeOrderItems(strapi, order.id, {
+    kind: "add",
+    lines: [{ compositeId: item.compositeId, odId: item.odId, quantity: 2 }],
+  });
+  assert.equal(result.outcome, "changed");
+
+  const fake = createFakeSheet();
+  const summary = await reconcileOrders(strapi, { client: fake.client, pauseMs: 0 });
+  assert.deepEqual(summary, { ...SUMMARY, total: 1, synced: 1 });
+  assert.equal(fake.cell(INCOME, "G2"), 360);
 });
 
 test("one failing order is logged and the others are still synced", async () => {

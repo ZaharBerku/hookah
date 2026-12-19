@@ -103,7 +103,6 @@ const WARNING_MESSAGES = {
   "price-missing": "the best-ranked supplier that has the product in stock shows no price, so the price is left unchanged",
   "price-rule-invalid": "the price rule of the product gives no valid price (zero or below, or too large) for the supplier price, so the price is left unchanged",
   "min-margin-fixed": "the fixed price of the product is below the minimum margin over its cost; a fixed price is never raised, so change it by hand",
-  "cost-implausible": "the cost is at or above the supplier's retail price, so it is not used as the purchase price or for the minimum margin; check it",
 };
 
 const ruleSnapshot = (rule) => ({
@@ -138,8 +137,7 @@ const priceSource = (ranked) => {
  * 0 only when every link is fresh and out. Price: see `priceSource`, held back while a better-ranked link
  * is stale, then passed through the product's `priceRule`; a fixed price ignores the suppliers. With
  * `minMargin`, a price below that margin over the cost (the winner's costPrice, else our purchasePrice) is
- * raised to the floor; a fixed price only warns. The winner's cost becomes our purchasePrice. A cost at or above
- * the winner's retail price is never used.
+ * raised to the floor; a fixed price only warns. The winner's cost becomes our purchasePrice.
  */
 const diffProduct = ({ documentId, rows, priceRule = null }, links, { now = new Date(), minMargin = null } = {}) => {
   const product = summarizeRows(rows);
@@ -166,11 +164,8 @@ const diffProduct = ({ documentId, rows, priceRule = null }, links, { now = new 
   const differing = (to) => product.prices.find((price) => price === null || !samePrice(price, to));
   const staleAbove = (entry) => ranked.slice(0, ranked.indexOf(entry)).filter((other) => other.verdict.state === "stale");
   const rule = priceRule ? ruleSnapshot(priceRule) : null;
-  const retail = winner ? positivePrice(winner.link.item.price) : null;
-  const belowRetail = (value) => value !== null && (retail === null || value < retail);
-  const offeredCost = costOf(winner);
-  const winnerCost = belowRetail(offeredCost) ? offeredCost : null;
-  const cost = winnerCost ?? (belowRetail(product.purchasePrice) ? product.purchasePrice : null);
+  const winnerCost = costOf(winner);
+  const cost = winnerCost ?? product.purchasePrice;
   const marginFields = (price) => ({ cost, minMarginPercent: minMargin, marginPercent: roundedMargin(marginAt(price, product.discount, cost)) });
   if (rule?.kind === "fixed") {
     const to = rulePrice(rule, null);
@@ -185,11 +180,6 @@ const diffProduct = ({ documentId, rows, priceRule = null }, links, { now = new 
       warn(winner ?? main, "min-margin-fixed", { option: null, fixedPrice: to, floorPrice: floor, ...marginFields(to) });
     }
   } else {
-    if (offeredCost !== null && winnerCost === null) {
-      warn(winner, "cost-implausible", { option: null, cost: offeredCost, costSource: "supplier", supplierPrice: retail });
-    } else if (winnerCost === null && minMargin !== null && product.purchasePrice !== null && cost === null) {
-      warn(winner, "cost-implausible", { option: null, cost: product.purchasePrice, costSource: "purchase-price", supplierPrice: retail });
-    }
     if (missing) warn(missing, "price-missing", { option: null, supplierName: missing.link.supplier?.name ?? null });
     if (winner) {
       const supplierPrice = positivePrice(winner.link.item.price);

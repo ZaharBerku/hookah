@@ -22,6 +22,7 @@ const {
   SUPPLIER_ITEM_UID,
   SUPPLIER_PRICE_RULE_UID,
   SUPPLIER_UID,
+  SUPPLIER_WATCH_SETTINGS_UID,
   SUPPLIER_WATCH_UID,
   TYPE_UID,
 } = require("../src/supplier-watch/content-types.js");
@@ -666,13 +667,14 @@ describe("price rules on Strapi", { skip: SKIP_REASON }, () => {
     assert.deepEqual(await stocks(product), [10, 10]);
   });
 
-  test("retrying with a fixed rule drops only the old cost warning for that product", async () => {
+  test("retrying after a fixed price meets the margin drops only its old warning", async () => {
+    const settings = await strapi.documents(SUPPLIER_WATCH_SETTINGS_UID).create({ data: { minMarginPercent: 20 } });
     const { supplier, ids } = await createWatchedSupplier(["a"]);
-    const product = await productOf({ name: "Switched to fixed" });
-    const twin = await productOf({ name: "Kept markup", price: 2200 });
+    const product = await productOf({ name: "Fixed price increased" });
+    const twin = await productOf({ name: "Fixed price kept", price: 2100 });
     for (const entry of [product, twin]) {
       await linkTo(entry, supplier, ids[0]);
-      await setPriceRule(strapi, { target: "product", documentId: entry.documentId, rule: { kind: "markup", markupPercent: 10 } });
+      await setPriceRule(strapi, { target: "product", documentId: entry.documentId, rule: { kind: "fixed", fixedPrice: 2100 } });
     }
     const item = await itemOf(supplier, ids[0]);
     await strapi.db.query(SUPPLIER_ITEM_UID).update({ where: { id: item.id }, data: { costPrice: 2000 } });
@@ -683,16 +685,17 @@ describe("price rules on Strapi", { skip: SKIP_REASON }, () => {
     workList.warnings.push(workListWarning);
     const watch = await strapi.db.query(SUPPLIER_WATCH_UID).findOne({ where: { supplier: { documentId: supplier.documentId } } });
     const plan = planChanges({ workList, watchDocumentIds: new Set([watch.documentId]) });
-    const costWarnings = plan.warnings.filter((warning) => warning.code === "cost-implausible");
-    assert.deepEqual(new Set(costWarnings.map((warning) => warning.productDocumentId)), new Set([product.documentId, twin.documentId]));
-    assert.deepEqual(plan.changes.map((change) => [change.productDocumentId, change.field, change.to]), [[product.documentId, "price", 2200]]);
+    const marginWarnings = plan.warnings.filter((warning) => warning.code === "min-margin-fixed");
+    assert.deepEqual(new Set(marginWarnings.map((warning) => warning.productDocumentId)), new Set([product.documentId, twin.documentId]));
+    assert.deepEqual(plan.changes.filter((change) => change.field === "price").map((change) => [change.productDocumentId, change.to]), [[product.documentId, 2100]]);
 
-    await setPriceRule(strapi, { target: "product", documentId: product.documentId, rule: { kind: "fixed", fixedPrice: 1777 } });
+    await setPriceRule(strapi, { target: "product", documentId: product.documentId, rule: { kind: "fixed", fixedPrice: 2600 } });
     const { written, warnings } = await applyChanges(strapi, plan);
 
-    assert.equal(written, 1);
-    assert.deepEqual(await prices(product), [1777, 1777]);
-    assert.deepEqual([...plan.warnings, ...warnings], [workListWarning, costWarnings.find((warning) => warning.productDocumentId === twin.documentId)]);
+    assert.equal(written, 2);
+    assert.deepEqual(await prices(product), [2600, 2600]);
+    assert.deepEqual([...plan.warnings, ...warnings], [workListWarning, marginWarnings.find((warning) => warning.productDocumentId === twin.documentId)]);
+    await strapi.documents(SUPPLIER_WATCH_SETTINGS_UID).delete({ documentId: settings.documentId });
   });
 
   test("a rule is one entry per target, names it, follows its renames and goes with it", async () => {

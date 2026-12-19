@@ -255,8 +255,6 @@ const WARNING_TEXT = {
     `товар знято з продажу командою 🚫 у замовленні, наявність не повертається до ${heldUntilText(warning.until)}`,
   "min-margin-fixed": (warning) =>
     `фіксована ціна ${amount(warning.fixedPrice)} грн дає маржу ${percent(warning.marginPercent)}% при закупці ${amount(warning.cost)} грн, менше за мінімум ${percent(warning.minMarginPercent)}%; фіксовану ціну не змінюю${warning.floorPrice ? `, мінімальна ціна ${amount(warning.floorPrice)} грн` : ""}`,
-  "cost-implausible": (warning) =>
-    `${warning.costSource === "purchase-price" ? "наша закупка" : "закупка постачальника"} ${amount(warning.cost)} грн не нижча за його роздрібну ціну ${amount(warning.supplierPrice)} грн, тож її не враховано ні для закупки, ні для мінімальної маржі; перевірте`,
   "stock-rows-differ": () => "версії товару (мови, чернетка й опублікований) мають різну наявність, наявність не змінено",
 };
 

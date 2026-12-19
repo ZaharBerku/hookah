@@ -123,12 +123,12 @@ describe("diffProduct with a minimum margin", () => {
 
   test("a fixed price is never raised, it warns with the floor", () => {
     const priceRule = markup({ kind: "fixed", fixedPrice: 450, markupPercent: null });
-    for (const costPrice of [378, 600]) {
-      const { changes, warnings } = diff({ links: [link({ costPrice })], priceRule });
+    for (const [costPrice, floor] of [[378, 480], [450, 570], [600, 750]]) {
+      const { changes, warnings } = diff({ links: [link({ costPrice })], rows: [row({ purchasePrice: costPrice })], priceRule });
       assert.deepEqual(changes, []);
       assert.deepEqual(
         warnings.map((warning) => [warning.code, warning.fixedPrice, warning.floorPrice, warning.cost, warning.marginPercent]),
-        [["min-margin-fixed", 450, 480, 378, 16]]
+        [["min-margin-fixed", 450, floor, costPrice, Math.round((450 - costPrice) / 450 * 1000) / 10]]
       );
     }
     assert.deepEqual(diff({ priceRule: markup({ kind: "fixed", fixedPrice: 500, markupPercent: null }) }).warnings, []);
@@ -147,34 +147,27 @@ describe("diffProduct with a minimum margin", () => {
     assert.deepEqual(diff({ links: [link({ price: 600 })], rows: [row({ price: 600, purchasePrice: "378.00" })] }).changes, []);
   });
 
-  test("a supplier cost at or above its retail price is never used and warns", () => {
-    for (const costPrice of [450, 600]) {
+  test("a supplier cost at or above its retail price is written and sets the floor", () => {
+    for (const [costPrice, floor] of [[450, 570], [600, 750]]) {
       const { changes, warnings } = diff({ links: [link({ costPrice })], rows: [row({ purchasePrice: 300 })] });
-      assert.deepEqual(changes, [], "no purchase price write and no raise from it; 300 meets the margin at 450");
-      assert.deepEqual(warnings.map((warning) => [warning.code, warning.cost, warning.costSource, warning.supplierPrice]), [["cost-implausible", costPrice, "supplier", 450]]);
+      assert.deepEqual(changes.map(brief), [["price", 450, floor, "min-margin"], ["purchasePrice", 300, costPrice, "supplier-cost"]]);
+      assert.deepEqual(warnings, []);
     }
-    const kept = diff({ links: [link({ costPrice: 450 })], rows: [row({ purchasePrice: 400 })] });
-    assert.deepEqual(kept.changes.map(brief), [["price", 450, 500, "min-margin"]], "the purchase price is the cost instead");
     const off = diff({ links: [link({ costPrice: 450 })], minMargin: null });
-    assert.deepEqual([off.changes, off.warnings.map((warning) => warning.code)], [[], ["cost-implausible"]], "warned with the floor off too");
+    assert.deepEqual(off.changes.map(brief), [["purchasePrice", 378, 450, "supplier-cost"]]);
+    assert.deepEqual(off.warnings, []);
   });
 
-  test("a purchase price at or above the supplier's retail price is not used for the floor", () => {
-    const { changes, warnings } = diff({ links: [link({ costPrice: null })], rows: [row({ purchasePrice: 4000 })] });
-    assert.deepEqual(changes, []);
-    assert.deepEqual(warnings.map((warning) => [warning.code, warning.cost, warning.costSource]), [["cost-implausible", 4000, "purchase-price"]]);
-    assert.deepEqual(diff({ links: [link({ costPrice: null })], rows: [row({ purchasePrice: 4000 })], minMargin: null }).warnings, [], "silent with the floor off");
-  });
-
-  test("implausible costs warn with a markup rule but are silent with a fixed rule", () => {
-    const rows = [row({ price: 495, purchasePrice: 600 })];
-    const fixedRule = markup({ kind: "fixed", fixedPrice: 495, markupPercent: null });
-    for (const [costPrice, costSource] of [[450, "supplier"], [null, "purchase-price"]]) {
-      const links = [link({ costPrice })];
+  test("a purchase price at or above retail is used for the floor and the fixed-price warning", () => {
+    for (const [purchasePrice, floor] of [[450, 570], [600, 750]]) {
+      const links = [link({ costPrice: null })];
+      const rows = [row({ price: 495, purchasePrice })];
       const markedUp = diff({ rows, links, priceRule: markup({ rounding: "whole" }) });
-      assert.deepEqual(markedUp.changes, []);
-      assert.deepEqual(markedUp.warnings.map((warning) => [warning.code, warning.costSource]), [["cost-implausible", costSource]]);
-      assert.deepEqual(diff({ rows, links, priceRule: fixedRule }), { changes: [], warnings: [] });
+      assert.deepEqual(markedUp.changes.map(brief), [["price", 495, floor, "min-margin"]]);
+      assert.deepEqual(markedUp.warnings, []);
+      const fixed = diff({ rows, links, priceRule: markup({ kind: "fixed", fixedPrice: 495, markupPercent: null }) });
+      assert.deepEqual(fixed.changes, []);
+      assert.deepEqual(fixed.warnings.map(({ code, cost, floorPrice }) => [code, cost, floorPrice]), [["min-margin-fixed", purchasePrice, floor]]);
     }
   });
 
@@ -299,21 +292,18 @@ describe("the run report with a minimum margin", () => {
     assert.deepEqual(formatRunReport(result({ changes: [{ ...big, from: null }] })).length, 2, "a first cost is only counted");
   });
 
-  test("an implausible cost and kept dealer costs are warnings", () => {
-    const warning = { productDocumentId: "p1", productName: "Hornet", code: "cost-implausible", cost: 450, costSource: "supplier", supplierPrice: 450 };
-    const text = formatRunReport(result({ warnings: [warning] }, { crawl: { status: "ok", missesCounted: true, watches: [], warnings: [{ code: "dealer-cost-missing", count: 3 }] } })).join("\n");
-    assert.match(text, /• Hornet: закупка постачальника 450 грн не нижча за його роздрібну ціну 450 грн/);
+  test("kept dealer costs are reported", () => {
+    const text = formatRunReport(result({}, { crawl: { status: "ok", missesCounted: true, watches: [], warnings: [{ code: "dealer-cost-missing", count: 3 }] } })).join("\n");
     assert.match(text, /• 3 прив'язаних товарів у наявності цього разу без дилерської ціни/);
   });
 
   test("the MCP run result loses costs for a token that may not read purchase prices", () => {
-    const warning = { productDocumentId: "p1", code: "cost-implausible", cost: 450 };
     const fixed = { productDocumentId: "p2", code: "min-margin-fixed", fixedPrice: 450, floorPrice: 480, cost: 378, minMarginPercent: 20, marginPercent: 16 };
-    const shown = withoutCosts(result({ changes: [raised, cost("p1")], warnings: [warning, fixed] }, { crawl: { watches: [{ newItems: [{ name: "x", price: 500, costPrice: 400 }] }] } }));
+    const shown = withoutCosts(result({ changes: [raised, cost("p1")], warnings: [fixed] }, { crawl: { watches: [{ newItems: [{ name: "x", price: 500, costPrice: 400 }] }] } }));
     assert.deepEqual(shown.apply.changes.map((change) => [change.field, change.to, change.cost, change.marginPercent]), [["price", 480, undefined, undefined]]);
     assert.deepEqual(shown.apply.warnings.map((entry) => [entry.code, entry.cost, entry.floorPrice]), [["min-margin-fixed", undefined, undefined]]);
     assert.deepEqual(shown.crawl.watches[0].newItems[0], { name: "x", price: 500 });
-    const text = formatRunReport(withoutCosts(result({ changes: [raised, cost("p1")], warnings: [warning] }))).join("\n");
+    const text = formatRunReport(withoutCosts(result({ changes: [raised, cost("p1")] }))).join("\n");
     assert.match(text, /• Hornet: 450 → 480 грн \(мінімум 20%, за постачальником було б 450 грн\)/);
     assert.doesNotMatch(text, /закупка|378/i);
   });
@@ -446,14 +436,14 @@ describe("the minimum margin on Strapi", { skip: SKIP_REASON }, () => {
     assert.deepEqual(steady.apply.changes, [], "the floor is recomputed every run and holds");
 
     await backdateSetting();
-    site.product(ids[0], { costPrice: 420 });
+    site.product(ids[0], { costPrice: 460 });
     const costUp = await run(supplier);
     assert.equal(costUp.status, "blocked", "an old setting does not exempt a floor that moved with the cost");
     assert.deepEqual(await prices(plain), [480, 480]);
 
     await strapi.documents(SUPPLIER_UID).update({ documentId: supplier.documentId, data: { maxChangeShare: 1 } });
     const applied = await run(supplier);
-    assert.deepEqual(changesOf(applied, plain), [["price", 530, "min-margin", "applied"], ["purchasePrice", 420, "supplier-cost", "applied"]]);
+    assert.deepEqual(changesOf(applied, plain), [["price", 580, "min-margin", "applied"], ["purchasePrice", 460, "supplier-cost", "applied"]]);
 
     site.product(ids[0], { costPrice: 300 });
     const back = await run(supplier);
@@ -477,13 +467,13 @@ describe("the minimum margin on Strapi", { skip: SKIP_REASON }, () => {
     await writeSettings({ minMarginPercent: 20 });
     const { supplier, ids } = await createWatchedSupplier({ a: { price: 450 } });
     const product = await fixtures.createProduct({ name: "Margin manual cost", price: 450, stock: 10 });
-    await fixtures.products().where("document_id", product.documentId).update({ purchase_price: 400 });
+    await fixtures.products().where("document_id", product.documentId).update({ purchase_price: 600 });
     await linkTo(product, supplier, ids[0]);
 
     const result = await run(supplier);
 
-    assert.deepEqual(changesOf(result, product), [["price", 500, "min-margin", "applied"]]);
-    assert.deepEqual(await costs(product), [400, 400]);
+    assert.deepEqual(changesOf(result, product), [["price", 750, "min-margin", "applied"]]);
+    assert.deepEqual(await costs(product), [600, 600]);
     await writeSettings({ minMarginPercent: null });
   });
 });

@@ -31,19 +31,23 @@ const STRONG_PRIVATE_TOKENS = new Set([
   "долг", "баланс", "замовлення", "заказ", "рахунок", "счет", "счёт", "телефон",
   "адреса", "адрес", "менеджер", "кабінет", "кабинет",
 ]);
-const ORDER_CART_TOKENS = new Set(["order", "orders", "cart", "замовлення", "заказ", "кошик", "корзина"]);
-const ORDER_CART_WORD = String.raw`(?:orders?|cart|замовлення|заказ|кошик|корзина)(?![\p{L}\p{N}])`;
-const ORDER_CART_NOUN = new RegExp(
+const ORDER_TOKENS = new Set(["order", "orders", "замовлення", "заказ"]);
+const ORDER_WORD = String.raw`(?:orders?|замовлення|заказ)(?![\p{L}\p{N}])`;
+const ORDER_NOUN = new RegExp(
   String.raw`(?<![\p{L}\p{N}])(?:` +
-  String.raw`(?:your|my|recent|ваш[еаі]?|мой|моя|моє)\s+${ORDER_CART_WORD}|` +
-  String.raw`${ORDER_CART_WORD}\s*(?:[:#№]|\d|(?:number|id|total|history|details|status|номер|сума|сумма|статус)(?![\p{L}\p{N}]))` +
+  String.raw`(?:your|my|recent|ваш[еаі]?|мой|моя|моє)\s+${ORDER_WORD}|` +
+  String.raw`${ORDER_WORD}\s*(?:[:#№]|\d|(?:number|id|total|history|details|status|номер|сума|сумма|статус)(?![\p{L}\p{N}]))` +
   ")", "iu"
 );
-const LOCAL_PRIVATE_TEXT_TAGS = new Set(["li", "td", "dd", "p", "span"]);
+const STOCK_ORDER = /(?<![\p{L}\p{N}])(?:під\s+замовлення|под\s+заказ)(?![\p{L}\p{N}])/giu;
+const CART_TEXT_TOKEN = /^(?:cart|basket|(?:кошик|корзин)\p{L}*)$/u;
+const CART_ACTION = /^(?:add\s+to\s+(?:cart|basket)|(?:додати\s+)?[ву]\s+кошик|(?:добавить\s+)?в\s+корзину)$/iu;
+const LOCAL_PRIVATE_TEXT_TAGS = new Set(["li", "td", "th", "dd", "dt", "p", "span"]);
+const VALUE_LABELS = { td: "th", dd: "dt" };
 const WEAK_PRIVATE_TOKENS = new Set(["customer", "user", "client", "logged"]);
 const LAYOUT_PRIVATE_TOKENS = new Set(["header", "footer", "aside", "menu", "nav", "sidebar"]);
 const PRICE_TOKENS = new Set(["price", "cost", "opt"]);
-const PRICE_CLASS = /^(?:(?:[a-z0-9]+-)*(?:price|cost)|opt)(?:(?:__|--)[a-z0-9]+(?:-[a-z0-9]+)*){1,2}$/i;
+const PRICE_CLASS = /(?:^|[-_])(?:price|cost)(?:$|[-_])|^opt(?:(?:__|--)[a-z0-9]+(?:-[a-z0-9]+)*){0,2}$/i;
 const ALLOWED_IDS = new Set(["content", "main", "product-list", "products", "catalog"]);
 const SECTION_TAGS = new Set(["article", "aside", "details", "section", "summary"]);
 const LABEL_TAGS = new Set(["b", "em", "i", "label", "p", "small", "span", "strong", "h1", "h2", "h3", "h4", "h5", "h6"]);
@@ -93,24 +97,36 @@ const tokensOf = (node, inKnownCard = false) => {
   return splitTokens(`${classes.join(" ")} ${node.attribs.id ?? ""}`);
 };
 const isPriceBlock = (node) => node.attribs.itemprop === "price" ||
-  classesOf(node).some((token) => PRICE_TOKENS.has(token.toLowerCase()) || PRICE_CLASS.test(token));
+  classesOf(node).some((token) => PRICE_CLASS.test(token));
 const isPageWrapper = (node) => ["html", "body", "main"].includes(node.name) ||
   ALLOWED_IDS.has(node.attribs.id) || hasClass(node, "page");
 
-const privateTextTokens = (text, inKnownCard) => splitTokens(text).filter((token) =>
-  STRONG_PRIVATE_TOKENS.has(token) &&
-  (!inKnownCard || !ORDER_CART_TOKENS.has(token) || ORDER_CART_NOUN.test(text))
-);
+const privateTextTokens = (value, inKnownCard) => {
+  const text = value.replace(STOCK_ORDER, " ");
+  return splitTokens(text).filter((token) => {
+    if (CART_TEXT_TOKEN.test(token)) return !CART_ACTION.test(text.trim());
+    return STRONG_PRIVATE_TOKENS.has(token) &&
+      (!inKnownCard || !ORDER_TOKENS.has(token) || ORDER_NOUN.test(text));
+  });
+};
 
-const ownedText = (node, inKnownCard, depth = MAX_SAMPLE_DEPTH) => node.children.map((child) => {
-  if (child.type === "text") return child.data;
-  if (!depth || !LABEL_TAGS.has(child.name)) return "";
-  const text = ownedText(child, inKnownCard, depth - 1);
-  // Keep standalone private labels in scope so they can mask neighboring values.
-  if (LOCAL_PRIVATE_TEXT_TAGS.has(child.name) && /\p{Nd}/u.test(text) &&
-      privateTextTokens(text, inKnownCard).length) return "";
-  return text;
-}).join(" ");
+const ownedPrivateText = (node, inKnownCard, keepPrivateValues, depth = MAX_SAMPLE_DEPTH) => {
+  const tokens = [];
+  let hasDigits = false;
+  for (const child of node.children) {
+    if (child.type === "text") {
+      tokens.push(...privateTextTokens(child.data, inKnownCard));
+      hasDigits ||= /\p{Nd}/u.test(child.data);
+    } else if (depth && LABEL_TAGS.has(child.name)) {
+      const nested = ownedPrivateText(child, inKnownCard, keepPrivateValues, depth - 1);
+      // Let nested labels with their own values be masked independently.
+      if (!keepPrivateValues && LOCAL_PRIVATE_TEXT_TAGS.has(child.name) && nested.hasDigits && nested.tokens.length) continue;
+      tokens.push(...nested.tokens);
+      hasDigits ||= nested.hasDigits;
+    }
+  }
+  return { tokens, hasDigits };
+};
 
 const linkUrl = (node, pageUrl) =>
   node.name === "a" && node.attribs.href ? adapter.dealerUrl(node.attribs.href, pageUrl) : null;
@@ -134,7 +150,7 @@ const privateTokens = (node, url = null, inKnownCard = false) => {
 
   const textTokens = !isPageWrapper(node) &&
     (CONTAINER_TAGS.has(node.name) || SECTION_TAGS.has(node.name) || LOCAL_PRIVATE_TEXT_TAGS.has(node.name) || isPriceBlock(node))
-    ? privateTextTokens(ownedText(node, inKnownCard), inKnownCard) : [];
+    ? ownedPrivateText(node, inKnownCard, node.name === "th" || node.name === "dt").tokens : [];
   if (textTokens.length) return { strong: true, textOnly: true, tokens: textTokens };
 
   const cardHeader = hasClass(node, "card-header");
@@ -144,8 +160,7 @@ const privateTokens = (node, url = null, inKnownCard = false) => {
     strong: false,
     tokens: tokens.filter((token) =>
       LAYOUT_PRIVATE_TOKENS.has(token) && !(token === "header" && cardHeader) ||
-      WEAK_PRIVATE_TOKENS.has(token) && !isPriceBlock(node) &&
-        !(inKnownCard && token === "customer" && hasClass(node, "price-customer"))
+      WEAK_PRIVATE_TOKENS.has(token) && !isPriceBlock(node)
     ),
   };
 };
@@ -197,7 +212,12 @@ const indexMarkup = (nodes, html, pageUrl) => {
       const id = openCartProductId(url);
       if (id) product = { url: new URL(openCartProductPath(id), url).href, externalId: id };
     }
-    const { strong, textOnly, tokens } = privateTokens(node, url, confirmed);
+    const labelName = VALUE_LABELS[node.name];
+    const label = labelName && DomUtils.prevElementSibling(node);
+    const pairedTokens = label && label.name === labelName ? index.get(label)?.omitted : null;
+    const { strong, textOnly, tokens } = pairedTokens
+      ? { strong: true, textOnly: true, tokens: pairedTokens }
+      : privateTokens(node, url, confirmed);
     if (strong && !(knownCard && textOnly)) {
       if (textOnly && LOCAL_PRIVATE_TEXT_TAGS.has(node.name)) {
         const info = { omitted: tokens };

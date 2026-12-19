@@ -19,7 +19,9 @@ const WHOLESALE_PRICE = "Оптова ціна: 1 150 грн";
 const NORMALIZED_WHOLESALE_PRICE = "оптова ціна: 1 150 грн";
 const PRIVATE_DEBT = "Ваш борг 12 500 грн";
 const PRIVATE_ORDER = "Ваше замовлення № 12";
-const STOCK_AND_CART_LABELS = ["В наявності", "Під замовлення", "Под заказ", "В кошик", "В корзину", "Купити"];
+const STOCK_AND_CART_LABELS = [
+  "В наявності", "Немає в наявності", "Під замовлення", "Под заказ", "В кошик", "Додати в кошик", "В корзину", "Купити",
+];
 const { SUPPLIER_UID, SUPPLIER_WATCH_UID } = require("../src/supplier-watch/content-types.js");
 const { PRODUCT_UID } = require("../src/supplier-watch/permissions.js");
 const { registerSupplierWatchMcpTools } = require("../src/supplier-watch/mcp-tools.js");
@@ -622,13 +624,13 @@ test("uses the adapter's identified links for every card in the dealer fixture",
 });
 
 const realisticListing = ({
-  heading = "", stock = "", price = WHOLESALE_PRICE, extra = "", beforeDealerPrice = "",
+  heading = "", stock = "", dealerStock = "", price = WHOLESALE_PRICE, extra = "", beforeDealerPrice = "",
 } = {}) => '<a href="/logout/">Sign out</a>' + fixture("listing-first-page.html")
   .replace(/https?:\/\/(?:www\.)?kalyanchik\.ua\//g, SITE + "/")
   .replace('<div class="catalog-block__right production-opt">', '<div class="catalog-block__right production-opt">' + heading)
   .replace('<div class="prod-opt--padding" >', '<div class="prod-opt--padding">' + stock + extra)
   .replace('<div class="prod-opt__link">', beforeDealerPrice + '<div class="prod-opt__link">' +
-    '<span class="prod-price__opt">' + price + '</span>');
+    dealerStock + '<span class="prod-price__opt">' + price + '</span>');
 
 test("returns the entire adapter card including the sibling dealer price block", async () => {
   const { structuredContent: sample } = await setup({ listing: realisticListing() }).call();
@@ -650,6 +652,26 @@ test("keeps known cards with stock and cart labels", async () => {
   assert.ok(sample.cards[0].html.includes(NORMALIZED_WHOLESALE_PRICE));
   assert.equal(sample.cards[0].html.match(/class="stock"/g)?.length, STOCK_AND_CART_LABELS.length);
   assert.match(sample.cards[0].html, /class="btn add-to-cart"/);
+});
+
+test("keeps the dealer price immediately after a stock status in the listing fixture", async () => {
+  const price = "1150 грн";
+  const listing = realisticListing({ dealerStock: "<span>Під замовлення</span>", price });
+  const { structuredContent: sample } = await setup({ listing }).call({ maxCards: 1 });
+  const priceBlock = '<span class="prod-price__opt">' + price + '</span>';
+  assert.ok(sample.cards[0].html.includes(priceBlock));
+  assert.ok(sample.cards[0].priceBlocks.some((block) => block.includes(priceBlock)));
+});
+
+test("masks cart totals and paired cart values while retaining add-to-cart controls", async () => {
+  const extra = `<p>Ваш кошик: 1250 грн</p>
+    <table><tr><th><span>У кошику: 3</span></th><td>2460 грн</td></tr></table>
+    <dl><dt>В корзине</dt><dd>3570 грн</dd><dt>Basket</dt><dd>4680 грн</dd></dl>
+    <button class="btn add-to-cart"><span class="button-label">Додати в кошик</span></button>`;
+  const { structuredContent: sample } = await setup({ listing: realisticListing({ extra }) }).call({ maxCards: 1 });
+  assert.match(sample.cards[0].html, /<button class="btn add-to-cart"><span class="button-label">\[text\]<\/span><\/button>/);
+  assert.ok(sample.cards[0].html.includes(NORMALIZED_WHOLESALE_PRICE));
+  assert.doesNotMatch(JSON.stringify(sample), /1250|2460|3570|4680/);
 });
 
 test("keeps known cards when the catalog wrapper contains a heading", async () => {
@@ -760,6 +782,18 @@ test("drops arbitrary IDs and keeps prices below weak wrappers while masking oth
   assert.equal(sample.cards.length, 1);
   assert.deepEqual(sample.priceBlocks, ['<span class="price">1 500</span>']);
   assert.doesNotMatch(JSON.stringify(sample), /4312|48211|73900|jane|doe/);
+});
+
+test("recognizes hyphenated price and cost classes in fallback cards", async () => {
+  const blocks = ["price-new", "product-price", "wholesale-price", "price-customer", "product__cost--old"]
+    .map((name, index) => `<span class="${name}">${1500 + index}</span>`);
+  const listing = `<a href="/logout/">Sign out</a><main><article>
+    <a href="/123_product/">Product</a>${blocks.join("")}
+    <div class="prod-opt--padding">6120</div><div class="production-opt">7230</div></article></main>`;
+  const { structuredContent: sample } = await setup({ listing }).call({ maxCards: 1 });
+  assert.equal(sample.cards.length, 1);
+  assert.deepEqual(sample.cards[0].priceBlocks, blocks);
+  assert.doesNotMatch(sample.cards[0].html, /6120|7230/);
 });
 
 test("stops a supplier crawl queued behind a dealer sample before it can start", async () => {

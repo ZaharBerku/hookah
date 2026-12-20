@@ -1,6 +1,7 @@
 "use client";
 
 import { Typography } from "@/componets/atoms";
+import { CartPageCompanions } from "@/componets/molecules/CartCompanionStrip";
 import {
   ListCartCardSkeleton,
   OrderAmountSkeleton
@@ -52,7 +53,10 @@ const CartPage = observer(() => {
         </div>
       ) : (
         <div className="flex gap-5 flex-col lg:flex-row">
-          <ListCartCard />
+          <div className="flex min-w-0 flex-[60%] flex-col gap-4">
+            <ListCartCard />
+            <CartPageCompanions />
+          </div>
           <OrderAmount
             textButton={t("Button.Buy.text")}
             handleCheckout={handleCheckout}

@@ -95,8 +95,10 @@ export interface PartListItem {
 export function trackPartList(
   event: "view_item_list" | "select_item",
   items: PartListItem[],
-  listName = "compatible_parts"
+  listName = "compatible_parts",
+  { posthog = false }: { posthog?: boolean } = {}
 ) {
+  if (posthog) capturePostHog(event, { item_list_id: listName, items });
   const tag = getGoogleTag();
   if (tag) send(tag, event, { item_list_id: listName, items });
 }

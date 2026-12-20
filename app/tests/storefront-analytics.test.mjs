@@ -285,7 +285,10 @@ test("a pending click from another tab survives a later click during an earlier 
   source.session(1, 44);
   source.session(0, 44);
   await setImmediate();
-  assert.equal(checkout.events("begin_checkout")[0]?.banner_id, "home_hookah_gift");
+  assert.equal(
+    checkout.events("begin_checkout")[0]?.banner_id,
+    "home_hookah_gift"
+  );
 });
 
 test("replacing a confirmed click in another tab while checkout reads it preserves the preceding promotion", async () => {
@@ -703,4 +706,25 @@ test("view_item keeps brand, category and variant and drops unknown fields", () 
   assert.deepEqual(tab.events("view_item"), [
     { currency: "UAH", value: 8550, items: [item], send_to: id }
   ]);
+});
+
+test("companion list events also reach PostHog when asked, other part lists stay GA only", async () => {
+  const tab = openTab({ env: posthogEnv });
+  await tab.mountPostHog();
+  const items = [{ item_id: "20-coal", item_name: "Coal", index: 0 }];
+  tab.trackPartList("view_item_list", items, "compatible_parts");
+  tab.trackPartList("view_item_list", items, "companions_cart_page", {
+    posthog: true
+  });
+  tab.trackPartList("select_item", items, "companions_cart", {
+    posthog: true
+  });
+  assert.deepEqual(
+    tab.posthog.captured.map((call) => call.slice(0, 2)),
+    [
+      ["view_item_list", { item_list_id: "companions_cart_page", items }],
+      ["select_item", { item_list_id: "companions_cart", items }]
+    ]
+  );
+  assert.equal(tab.events("view_item_list").length, 2);
 });

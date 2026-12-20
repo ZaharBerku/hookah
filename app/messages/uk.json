@@ -2539,17 +2539,17 @@
           },
           "2x2-hookah": {
             "Metadata": {
-              "title": "Колби 2x2 для кальяну: Candy Loop, Drop | Hookah Store"
+              "title": "Колби 2x2 Hookah: Craft, Drop, Bell, Candy Loop | Hookah Store"
             },
             "title": "Колби 2x2 для кальянів",
             "faq": [
               {
                 "title": "Які колби 2x2 є в каталозі?",
-                "subtitle": "Колби Candy Loop під ущільнювач у блакитному, синьому, червоному й чорному кольорах, з гранованим візерунком на склі, висотою 24,5–24,7 см. Також є колби 2x2 Drop."
+                "subtitle": "Craft, Craft Mini, Craft M, Drop, Bell, Candy Loop, SS, Steamulation, HookahTree, Neo Lux, рельєфні Crystal 10–14 і Amy 630: прозорі, кракле, тоновані, блакитні та двоколірні."
               },
               {
-                "title": "Яка горловина в колби Candy Loop?",
-                "subtitle": "Внутрішній діаметр шийки 4,5 см, зовнішній — 6,8 см, шахта ставиться на ущільнювач. Ущільнювачі різних брендів зібрані в розділі [ущільнювачі](/uk/accessory/ushhilnyuvachi)."
+                "title": "Під ущільнювач чи під різьбу?",
+                "subtitle": "Більшість моделей — [під ущільнювач](/uk/accessory/kolbi/pid-ushchilnyuvach) з внутрішнім діаметром шийки близько 4,5 см. Craft, Candy Loop, SS, Steamulation і Amy 630 є також [під різьбу](/uk/accessory/kolbi/pid-rizbu-ta-klik). Ущільнювачі різних брендів зібрані в розділі [ущільнювачі](/uk/accessory/ushhilnyuvachi)."
               },
               {
                 "title": "Які ще колби є в каталозі?",
@@ -4734,6 +4734,26 @@
                 "subtitle": "Суміш у чаші зручно розпушувати [виделкою-шилом AROMA](/uk/accessory/vydelky-dlia-tiutiunu/aroma), а щипці інших брендів зібрані в розділі [щипці для кальяну](/uk/accessory/shhipczi)."
               }
             ]
+          },
+          "2x2-hookah": {
+            "Metadata": {
+              "title": "Щипці 2x2 Hookah для кальяну: Rider, Knife | Hookah Store"
+            },
+            "title": "Щипці 2x2 Hookah для кальяну",
+            "faq": [
+              {
+                "title": "Які щипці 2x2 Hookah є в каталозі?",
+                "subtitle": "Rider з кольоровими вставками на ручці (синя, зелена, помаранчева, рожева, жовта й червона), чорні Knife і Knife Matt з вигнутими кінцями та Classic Matt з матовим покриттям."
+              },
+              {
+                "title": "Якої довжини щипці 2x2?",
+                "subtitle": "Rider з нержавіючої сталі мають довжину 23 см, сталеві Knife і Knife Matt — 21,8 см."
+              },
+              {
+                "title": "Що ще є від 2x2 Hookah?",
+                "subtitle": "Бренд робить [колби](/uk/accessory/kolbi/2x2-hookah) під ущільнювач і під різьбу та [ковпаки Rider](/uk/accessory/kovpaky-dlia-kalianu/2x2-hookah). Щипці інших брендів зібрані в розділі [щипці для кальяну](/uk/accessory/shhipczi)."
+              }
+            ]
           }
         }
       },
@@ -5742,6 +5762,22 @@
                 "subtitle": "YAHYA робить шило [Skull](/uk/accessory/shyla-dlia-kalianu/yahya) завдовжки 17,5 см із чохлом. Для чаші також є [ущільнювачі YAHYA](/uk/accessory/ushhilnyuvachi/yahya) з внутрішнім діаметром від 1,2 до 2,2 см."
               }
             ]
+          },
+          "2x2-hookah": {
+            "Metadata": {
+              "title": "Виделка 2x2 Hookah Weave для тютюну | Hookah Store"
+            },
+            "title": "Виделка 2x2 Hookah Weave для тютюну",
+            "faq": [
+              {
+                "title": "Яка виделка 2x2 є в каталозі?",
+                "subtitle": "Weave — срібляста алюмінієва виделка довжиною 14 см з ажурним плетеним візерунком на ручці."
+              },
+              {
+                "title": "Навіщо виделка для тютюну?",
+                "subtitle": "Нею розпушують [тютюн](/uk/tobacco) і рівно розкладають його по [чаші](/uk/accessory/chasha). Інші моделі — у розділі [виделки для тютюну](/uk/accessory/vydelky-dlia-tiutiunu)."
+              }
+            ]
           }
         }
       },
@@ -5849,10 +5885,14 @@
           },
           "2x2-hookah": {
             "Metadata": {
-              "title": "Захисна сітка 2x2 для вугілля | Hookah Store"
+              "title": "Ковпаки 2x2 Rider і сітка 2x2 для вугілля | Hookah Store"
             },
             "title": "Ковпаки та сітки 2x2",
             "faq": [
+              {
+                "title": "Які ковпаки 2x2 є в каталозі?",
+                "subtitle": "Ковпак Rider з нержавіючої сталі заввишки 22 см: чорний корпус з прорізами і кольоровою смугою — синьою, зеленою, помаранчевою, рожевою, жовтою або червоною."
+              },
               {
                 "title": "Що таке захисна сітка 2x2 M?",
                 "subtitle": "Зелений алюмінієвий циліндр-сітка діаметром 12 см і довжиною 21 см. Його ставлять над чашею з вугіллям, щоб вітер не здував жар і попіл."

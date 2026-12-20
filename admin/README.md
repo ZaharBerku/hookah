@@ -610,7 +610,7 @@ Hiding and showing a review from Telegram are described in «Commands in the Tel
 
 ## Order notifications in Telegram
 
-New orders are posted to a Telegram channel; staff change an order's status by commenting on its post in the linked discussion group (`В обробці`, `Відправлено`, `Виконано`, `Скасовано`). Telegram delivers the comments to `POST /api/order-telegram/webhook`, which Strapi registers on every start. Code lives in `src/order-telegram/`.
+New orders are posted to a Telegram channel; staff change an order's status by commenting on its post in the linked discussion group (`В обробці`, `Підтверджено`, `Відправлено`, `Виконано`, `Скасовано`). Telegram delivers the comments to `POST /api/order-telegram/webhook`, which Strapi registers on every start. Code lives in `src/order-telegram/`.
 
 Environment variables (the feature is off until the first five are set):
 
@@ -636,7 +636,7 @@ Only group administrators can run commands; anyone else gets a reply and nothing
 
 | Comment | What it does | Stock |
 | --- | --- | --- |
-| `🔄`, `📦`, `✅` | Sets `В обробці`, `Відправлено` or `Виконано` and clears the cancel reason. | Leaving `Скасовано` reserves the items again; without enough stock the status stays. |
+| `🔄`, `👌`, `📦`, `✅` | Sets `В обробці`, `Підтверджено` (the client confirmed the order, it is not shipped yet), `Відправлено` or `Виконано` and clears the cancel reason. | Leaving `Скасовано` reserves the items again; without enough stock the status stays. |
 | `❌` | Cancels the order with the reason "клієнт відмовився". | Returns the reserved stock. |
 | `🚫` with no digits at all | Cancels the order with the reason "немає у постачальника". Any digit after `🚫`, even in a note, makes it an item command instead. | Sets every product of the order to 0 and holds it (see below); the reply lists the products that had stock on the site and how much. |
 | `➖ 3`, `➖ 3 х1` | Removes position 3, or one unit of it, as a client refusal. | Returns the removed units. |

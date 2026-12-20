@@ -1254,6 +1254,17 @@ test("a replay of an order that was never notified sends it once and marks it", 
   assert.deepEqual(marked, ["7"]);
 });
 
+test("a replay of a confirmed order is accepted like an open one", async () => {
+  for (const status of ["Підтверджено", "Pidtverdzheno"]) {
+    lookupReturns(
+      existingOrder({ status, notifiedAt: "2026-01-02T03:04:05.000Z" })
+    );
+    const result = await placeOrder(request(), deps());
+    assert.deepEqual(result, { status: 200, body: accepted(true) });
+    assert.equal(messages.length, 0);
+  }
+});
+
 test("a replay of an order that was already notified sends nothing", async () => {
   lookupReturns(existingOrder({ notifiedAt: "2026-01-02T03:04:05.000Z" }));
   const result = await placeOrder(request(), deps());

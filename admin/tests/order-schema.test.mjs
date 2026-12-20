@@ -42,6 +42,7 @@ test("the order schema stores the last name and the notification timestamps", ()
     "Виконано",
     "Скасовано",
     "В обробці",
+    "Підтверджено",
     "Відправлено",
   ]);
 });

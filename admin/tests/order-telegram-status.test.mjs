@@ -8,6 +8,10 @@ const { HEADER_MAX, formatHeader, replaceHeader } = require("../src/order-telegr
 test("formatHeader renders the status, author and Kyiv time", () => {
   assert.equal(formatHeader({ status: "В обробці" }), "🔄 В обробці");
   assert.equal(
+    formatHeader({ status: "Підтверджено", by: "Назар", at: new Date("2026-12-14T13:30:00Z") }),
+    "👌 Підтверджено · Назар · 14.12 15:30"
+  );
+  assert.equal(
     formatHeader({ status: "Відправлено", by: "Назар", at: new Date("2026-12-14T13:30:00Z") }),
     "📦 Відправлено · Назар · 14.12 15:30"
   );

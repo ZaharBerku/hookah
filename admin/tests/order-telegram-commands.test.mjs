@@ -10,6 +10,8 @@ const line = (position, quantity = null) => ({ position, quantity });
 
 test("parseComment maps status emojis to status results", () => {
   assert.deepEqual(parseComment("🔄 повернули"), { type: "status", status: "В обробці", cancelReason: null });
+  assert.deepEqual(parseComment("👌 клієнт підтвердив"), { type: "status", status: "Підтверджено", cancelReason: null });
+  assert.deepEqual(parseComment("👌🏽"), { type: "status", status: "Підтверджено", cancelReason: null });
   assert.deepEqual(parseComment("📦 ТТН 1"), { type: "status", status: "Відправлено", cancelReason: null });
   assert.deepEqual(parseComment("✅"), { type: "status", status: "Виконано", cancelReason: null });
   assert.deepEqual(parseComment("❌"), { type: "status", status: "Скасовано", cancelReason: "client_refused" });

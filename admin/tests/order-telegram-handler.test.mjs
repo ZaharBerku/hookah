@@ -4,6 +4,7 @@ import { createRequire } from "node:module";
 import { after, afterEach, before, beforeEach, test } from "node:test";
 import {
   CANCELLED,
+  CONFIRMED,
   DONE,
   ORDER_UID,
   PROCESSING,
@@ -230,6 +231,20 @@ test("a reply to a comment with 📦 changes the status by its thread", async ()
   assert.equal(await handle(update), "changed");
   assert.equal(await f.statusOf(order), SHIPPED);
   assert.equal((await commentRow(messageOf(update).message_id)).statusSet, SHIPPED);
+});
+
+test("a 👌 comment confirms the order and keeps its stock reserved", async () => {
+  const order = await postedOrder();
+  const reserved = await f.stock(order.coal);
+  const update = commentOn(order, "admin-comment", { text: "👌 клієнт підтвердив" });
+
+  assert.equal(await handle(update), "changed");
+
+  assert.equal(await f.statusOf(order), CONFIRMED);
+  assert.deepEqual(await f.stock(order.coal), reserved);
+  assert.equal((await commentRow(messageOf(update).message_id)).statusSet, CONFIRMED);
+  assertThumbsUp(messageOf(update).message_id);
+  assert.deepEqual(headerEdits(), [`👌 ${CONFIRMED} · Олег · 14.12 15:30`]);
 });
 
 test("a plain comment is stored as a note without Telegram calls", async () => {

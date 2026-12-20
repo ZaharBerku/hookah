@@ -8,6 +8,7 @@ export const PROMOCODE_UID = "api::promocode.promocode";
 
 export const CANCELLED = "Скасовано";
 export const PROCESSING = "В обробці";
+export const CONFIRMED = "Підтверджено";
 export const DONE = "Виконано";
 export const SHIPPED = "Відправлено";
 

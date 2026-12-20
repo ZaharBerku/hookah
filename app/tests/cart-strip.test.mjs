@@ -31,6 +31,7 @@ const ids = (list) => list.map(({ compositeId }) => compositeId);
 const loadStrip = () => createLoader({})(resolve(src, "lib/cartStrip.ts"));
 
 afterEach(() => {
+  delete globalThis.IntersectionObserver;
   delete globalThis.fetch;
   delete globalThis.window;
   delete globalThis.localStorage;
@@ -80,7 +81,7 @@ function loadCart(
   return new Cart({ localization: { locale: "uk" }, modal: {} });
 }
 
-function mountStrip({ fetchAnswer, narrow = true }) {
+function mountStrip({ fetchAnswer, narrow = true, page = false }) {
   const sent = [];
   const timers = [];
   const slots = [];
@@ -123,8 +124,15 @@ function mountStrip({ fetchAnswer, narrow = true }) {
     setTimeout: (callback) => timers.push(callback),
     clearTimeout: () => {}
   };
+  const observed = [];
+  if (page) {
+    globalThis.IntersectionObserver = function () {};
+  }
   globalThis.fetch = async (url) => {
     sent.push(["fetch", url]);
+    if (typeof fetchAnswer === "function") {
+      return { ok: true, json: async () => ({ items: fetchAnswer(url) }) };
+    }
     if (fetchAnswer instanceof Error) throw fetchAnswer;
     return {
       ok: fetchAnswer.status === 200,
@@ -152,8 +160,14 @@ function mountStrip({ fetchAnswer, narrow = true }) {
     "@/query/schema": { GET_PRODUCTS_BY_COMPOSITE_ID_QUERY: "query" },
     "@/lib/storefrontAnalytics": {
       trackCommerceEvent: (event, data) => sent.push([event, data]),
-      trackPartList: (event, list, listName) =>
-        sent.push([event, { items: list, item_list_id: listName }])
+      trackPartList: (event, list, listName, options) =>
+        sent.push([event, { items: list, item_list_id: listName, options }])
+    },
+    "@/componets/organisms/CompatibleParts/observePartRows": {
+      observePartRows: (element, onVisible) => {
+        observed.push({ element, onVisible });
+        return () => {};
+      }
     },
     "@/utils/variables": {
       cookiesKeys: {},
@@ -170,13 +184,20 @@ function mountStrip({ fetchAnswer, narrow = true }) {
     "next/link": () => null
   });
   cart = loadCart();
-  const { CartCompanionStrip } = load(
+  const { CartCompanionStrip, CartPageCompanions } = load(
     resolve(src, "componets/molecules/CartCompanionStrip/index.tsx")
   );
 
   const render = () => {
     cursor = 0;
-    const tree = CartCompanionStrip({ compositeId: "1-hookah" });
+    const tree = page
+      ? CartPageCompanions()
+      : CartCompanionStrip({ compositeId: "1-hookah" });
+    for (const { type, props } of walk(tree)) {
+      if (type === "ul" && props.ref && !props.ref.current) {
+        props.ref.current = { list: true };
+      }
+    }
     const pending = effects;
     effects = [];
     pending.forEach((effect) => effect());
@@ -185,9 +206,10 @@ function mountStrip({ fetchAnswer, narrow = true }) {
   const settle = async () => {
     render();
     await setImmediate();
+    await setImmediate();
     return render();
   };
-  return { cart, sent, timers, render, settle };
+  return { cart, sent, timers, observed, render, settle };
 }
 
 const walk = (node, found = []) => {
@@ -333,4 +355,210 @@ test("totals skip catalog rows no longer in the cart", () => {
   cart.setProductsToCart([row("1-a", 100), row("2-gone", 70)]);
   assert.equal(cart.amount, 200);
   assert.equal(cart.amountWithDiscount, 200);
+});
+
+const hookahRow = (compositeId, category, slugType) => ({
+  attributes: {
+    compositeId,
+    name: compositeId,
+    price: 1000,
+    discount: 0,
+    category: { data: { attributes: { name: category } } },
+    ...(slugType && { type: { data: { attributes: { slugType } } } })
+  }
+});
+
+const typed = (compositeId, category, type, overrides = {}) =>
+  companion(compositeId, {
+    category,
+    href: `/uk/${category}/${type}/brand/${compositeId}`,
+    ...overrides
+  });
+
+const kalaud = typed("61-kaloud", "accessory", "kalaudi");
+const kalaud2 = typed("62-kaloud-b", "accessory", "kalaudi");
+const coconut = typed("71-coco", "coal", "kokosove");
+const tongs = typed("81-tongs", "accessory", "shhipczi");
+const bowl = typed("91-bowl", "accessory", "chasha");
+const hose = typed("92-hose", "accessory", "shlangi");
+const mix = companion("101-swipe", {
+  category: "tobacco",
+  href: "/uk/tobacco/swipe/101-swipe"
+});
+
+const lines = (...rows) =>
+  rows.map(([compositeId, category, type]) => ({
+    compositeId,
+    category,
+    type
+  }));
+
+test("cart page picks essentials first, then the rules in order", () => {
+  const { pickCartPageItems } = loadStrip();
+  const pool = [bowl, hose, mix, tongs, coconut, kalaud, kalaud2];
+  assert.deepEqual(
+    ids(pickCartPageItems(pool, lines(["1-hookah", "hookah"]))),
+    ["61-kaloud", "71-coco", "81-tongs", "91-bowl"]
+  );
+  assert.deepEqual(
+    ids(pickCartPageItems(pool, lines(["101-swipe", "tobacco"]))),
+    ["61-kaloud", "71-coco", "91-bowl", "92-hose"],
+    "a mix alone does not ask for tongs first"
+  );
+  assert.deepEqual(
+    ids(pickCartPageItems(pool, lines(["91-bowl", "accessory", "chasha"]))),
+    ["92-hose", "81-tongs", "71-coco", "61-kaloud"],
+    "without a hookah or a mix the rule order stays"
+  );
+});
+
+test("cart page drops what the cart already covers", () => {
+  const { pickCartPageItems } = loadStrip();
+  const pool = [kalaud, coconut, tongs, bowl, hose];
+  assert.deepEqual(
+    ids(
+      pickCartPageItems(
+        pool,
+        lines(
+          ["1-hookah", "hookah"],
+          ["5-other-coal", "coal", "gorihove"],
+          ["6-kaloud", "accessory", "kalaudi"],
+          ["92-hose", "accessory", "shlangi"]
+        )
+      )
+    ),
+    ["81-tongs", "91-bowl"]
+  );
+  assert.deepEqual(
+    ids(
+      pickCartPageItems(
+        pool,
+        lines(["1-hookah", "hookah"], ["7-t", "accessory", "shhipczi"])
+      )
+    ),
+    ["61-kaloud", "71-coco", "91-bowl", "92-hose"]
+  );
+});
+
+test("cart page never shows mixes, dear items or doubles, and stops at four", () => {
+  const { pickCartPageItems, CART_PAGE_MAX_PRICE } = loadStrip();
+  assert.equal(CART_PAGE_MAX_PRICE, 300);
+  const pool = [
+    mix,
+    typed("93-dear", "accessory", "chasha", { price: 301 }),
+    typed("94-sale", "accessory", "chasha", { price: 400, discount: 25 }),
+    typed("95-free", "accessory", "chasha", { price: 0 }),
+    bowl,
+    bowl,
+    hose,
+    typed("96-a", "accessory", "kolbi"),
+    typed("97-b", "accessory", "kolbi")
+  ];
+  assert.deepEqual(
+    ids(pickCartPageItems(pool, lines(["2-other", "accessory", "sitky"]))),
+    ["94-sale", "91-bowl", "92-hose", "96-a"]
+  );
+});
+
+test("cart lines read the catalog, then the saved cart, then the companions", () => {
+  const { cartLinesOf } = loadStrip();
+  const cart = {
+    cart: [hookahRow("1-hookah", "hookah")],
+    selectedProducts: {
+      "1-hookah": { quantity: 1 },
+      "6-k": {
+        attributes: hookahRow("6-k", "accessory", "kalaudi").attributes
+      },
+      "71-coco": { quantity: 1 },
+      "9-unknown": { quantity: 1 }
+    }
+  };
+  assert.deepEqual(
+    cartLinesOf(cart, ["1-hookah", "6-k", "71-coco", "9-unknown"], [coconut]),
+    [
+      { compositeId: "1-hookah", category: "hookah", type: undefined },
+      { compositeId: "6-k", category: "accessory", type: "kalaudi" },
+      { compositeId: "71-coco", category: "coal", type: "kokosove" },
+      { compositeId: "9-unknown" }
+    ]
+  );
+});
+
+test("cart page block merges every cart item and reports as cart_page", async () => {
+  const answers = {
+    "/api/companions/uk/1-hookah": [kalaud, bowl, mix, coconut],
+    "/api/companions/uk/101-swipe": [coconut, tongs, hose]
+  };
+  const strip = mountStrip({
+    page: true,
+    fetchAnswer: (url) => answers[url] ?? []
+  });
+  strip.cart.addProductToCart({
+    attributes: hookahRow("1-hookah", "hookah").attributes
+  });
+  strip.cart.addProductToCart({
+    attributes: {
+      ...mix,
+      attributes: undefined,
+      compositeId: "101-swipe",
+      name: "Swipe",
+      price: 250,
+      category: { data: { attributes: { name: "tobacco" } } }
+    }
+  });
+  let tree = await strip.settle();
+  assert.deepEqual(
+    strip.sent.filter(([event]) => event === "fetch").map(([, url]) => url),
+    ["/api/companions/uk/101-swipe", "/api/companions/uk/1-hookah"],
+    "newest cart item first, as the cart lists them"
+  );
+  assert.deepEqual(cards(tree), [
+    "61-kaloud",
+    "71-coco",
+    "81-tongs",
+    "92-hose"
+  ]);
+
+  assert.equal(
+    strip.sent.filter(([event]) => event === "view_item_list").length,
+    0,
+    "no impression before the block is seen"
+  );
+  assert.equal(strip.observed.length, 1);
+  strip.observed[0].onVisible();
+  const [[, impression]] = strip.sent.filter(([e]) => e === "view_item_list");
+  assert.equal(impression.item_list_id, "companions_cart_page");
+  assert.deepEqual(impression.options, { posthog: true });
+  assert.deepEqual(
+    impression.items.map(({ item_id }) => item_id),
+    ["61-kaloud", "71-coco", "81-tongs", "92-hose"]
+  );
+
+  const link = walk(tree).find(({ props }) => props.href === kalaud.href).props;
+  link.onClick({ button: 0 });
+  const [, selected] = strip.sent.find(([event]) => event === "select_item");
+  assert.equal(selected.item_list_id, "companions_cart_page");
+  assert.deepEqual(selected.options, { posthog: true });
+
+  addButton(tree, coconut.name).onClick();
+  assert.equal(strip.cart.selectedProducts["71-coco"].quantity, 1);
+  const [, added] = strip.sent.find(([event]) => event === "add_to_cart");
+  assert.equal(added.add_surface, "cart_page");
+  assert.equal(added.item_list_id, "companions_cart_page");
+  assert.equal(added.items[0].item_id, "71-coco");
+
+  tree = await strip.settle();
+  assert.deepEqual(
+    cards(tree),
+    ["61-kaloud", "71-coco", "81-tongs", "92-hose"],
+    "the added card stays while it says added"
+  );
+  strip.timers.forEach((callback) => callback());
+  tree = strip.render();
+  assert.deepEqual(cards(tree), [
+    "61-kaloud",
+    "81-tongs",
+    "92-hose",
+    "91-bowl"
+  ]);
 });

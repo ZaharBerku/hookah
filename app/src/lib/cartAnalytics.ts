@@ -340,14 +340,22 @@ export function trackProductView(attributes: any) {
   }
 }
 
-const COMPANIONS_CART = "companions_cart";
+export type CompanionList = "companions_cart" | "companions_cart_page";
+
+const COMPANION_SURFACES: Record<CompanionList, AddSurface> = {
+  companions_cart: "mini_cart",
+  companions_cart_page: "cart_page"
+};
 
 type CompanionItem = Pick<Companion, "compositeId" | "name" | "price"> & {
   category?: string;
   discount: number | null;
 };
 
-export function trackCompanionImpression(items: CompanionItem[]) {
+export function trackCompanionImpression(
+  items: CompanionItem[],
+  list: CompanionList = "companions_cart"
+) {
   try {
     trackPartList(
       "view_item_list",
@@ -356,26 +364,36 @@ export function trackCompanionImpression(items: CompanionItem[]) {
         item_name: item.name,
         index
       })),
-      COMPANIONS_CART
+      list,
+      { posthog: true }
     );
   } catch {
     // Analytics never blocks the cart.
   }
 }
 
-export function trackCompanionSelect(item: CompanionItem, index: number) {
+export function trackCompanionSelect(
+  item: CompanionItem,
+  index: number,
+  list: CompanionList = "companions_cart"
+) {
   try {
     trackPartList(
       "select_item",
       [{ item_id: item.compositeId, item_name: item.name, index }],
-      COMPANIONS_CART
+      list,
+      { posthog: true }
     );
   } catch {
     // Analytics never blocks navigation.
   }
 }
 
-export function trackCompanionAdd(item: CompanionItem, index: number) {
+export function trackCompanionAdd(
+  item: CompanionItem,
+  index: number,
+  list: CompanionList = "companions_cart"
+) {
   try {
     const price = calculeteAmountWithDiscount(item.price, item.discount ?? 0);
     if (!nonEmpty(item.compositeId) || !Number.isFinite(price)) return;
@@ -392,8 +410,8 @@ export function trackCompanionAdd(item: CompanionItem, index: number) {
           index
         }
       ],
-      add_surface: "mini_cart",
-      item_list_id: COMPANIONS_CART
+      add_surface: COMPANION_SURFACES[list],
+      item_list_id: list
     });
   } catch {
     // Analytics never blocks the cart.

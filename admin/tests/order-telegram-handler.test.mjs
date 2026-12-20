@@ -241,6 +241,7 @@ test("a 👌 comment confirms the order and keeps its stock reserved", async () 
   assert.equal(await handle(update), "changed");
 
   assert.equal(await f.statusOf(order), CONFIRMED);
+  assert.equal(await f.isReserved(order), true);
   assert.deepEqual(await f.stock(order.coal), reserved);
   assert.equal((await commentRow(messageOf(update).message_id)).statusSet, CONFIRMED);
   assertThumbsUp(messageOf(update).message_id);

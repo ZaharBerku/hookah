@@ -117,7 +117,7 @@ export const createOrderFixtures = (strapi) => {
         stock: 5,
         category: "tobacco",
       }),
-    coal: () => createProduct({ name: "Coal", ruName: "Уголь" }),
+    coal: (stock) => createProduct({ name: "Coal", ruName: "Уголь", stock }),
     ukOnly: (stock = 4) => createProduct({ name: "Uk only", stock }),
   };
 

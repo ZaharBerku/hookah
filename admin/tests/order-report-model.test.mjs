@@ -483,6 +483,7 @@ test("paidDecision writes only cells the sync owns", async (t) => {
     ["done, empty cell", { status: "Виконано", cell: "", lastWritten: "" }, true, "Так"],
     ["cancelled, empty cell", { status: "Скасовано", cell: null, lastWritten: null }, true, "Ні"],
     ["in progress, empty cell", { status: "В обробці", cell: undefined, lastWritten: "" }, true, "Перевірити"],
+    ["confirmed, empty cell", { status: "Підтверджено", cell: "", lastWritten: "" }, true, "Перевірити"],
     ["shipped, empty cell", { status: "Відправлено", cell: "", lastWritten: "" }, true, "Перевірити"],
     ["no status", { status: null, cell: "", lastWritten: "" }, true, "Перевірити"],
     ["cell equals last written and differs", { status: "Виконано", cell: "Перевірити", lastWritten: "Перевірити" }, true, "Так"],

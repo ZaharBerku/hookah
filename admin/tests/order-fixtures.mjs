@@ -8,6 +8,7 @@ export const PROMOCODE_UID = "api::promocode.promocode";
 
 export const CANCELLED = "Скасовано";
 export const PROCESSING = "В обробці";
+export const CONFIRMED = "Підтверджено";
 export const DONE = "Виконано";
 export const SHIPPED = "Відправлено";
 
@@ -116,7 +117,7 @@ export const createOrderFixtures = (strapi) => {
         stock: 5,
         category: "tobacco",
       }),
-    coal: () => createProduct({ name: "Coal", ruName: "Уголь" }),
+    coal: (stock) => createProduct({ name: "Coal", ruName: "Уголь", stock }),
     ukOnly: (stock = 4) => createProduct({ name: "Uk only", stock }),
   };
 

@@ -4,6 +4,7 @@ import { createRequire } from "node:module";
 import { after, before, describe, test } from "node:test";
 import {
   CANCELLED,
+  CONFIRMED,
   DONE,
   ORDER_UID,
   PROCESSING,
@@ -449,9 +450,9 @@ describe("storefront GraphQL with the API token", () => {
   });
 
   test("every order status reads back with its GraphQL enum name and filters by its label", async () => {
-    const coal = await f.catalog.coal();
+    const coal = await f.catalog.coal(3);
     const created = [];
-    for (const label of [PROCESSING, CANCELLED, DONE]) {
+    for (const label of [PROCESSING, CANCELLED, CONFIRMED, DONE]) {
       const data = storefrontOrder([
         { compositeId: coal.compositeId, quantity: 1 },
       ]);
@@ -495,6 +496,7 @@ describe("storefront GraphQL with the API token", () => {
       [
         ["V_obrobczi", true],
         ["Skasovano", false],
+        ["Pidtverdzheno", true],
         ["Vikonano", true],
       ]
     );

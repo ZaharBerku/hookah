@@ -7,6 +7,7 @@ const FORWARDED_CONTINUATION = /^🛒 Замовлення № (\d+) · част
 
 const STATUS = {
   processing: "В обробці",
+  confirmed: "Підтверджено",
   shipped: "Відправлено",
   done: "Виконано",
   cancelled: "Скасовано",
@@ -14,6 +15,7 @@ const STATUS = {
 
 const EMOJI_BY_STATUS = {
   [STATUS.processing]: "🔄",
+  [STATUS.confirmed]: "👌",
   [STATUS.shipped]: "📦",
   [STATUS.done]: "✅",
   [STATUS.cancelled]: "❌",

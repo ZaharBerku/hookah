@@ -8,27 +8,6 @@ description: Add products (single items or color variants) and new brands to the
 Prod Strapi is `https://hookah-v5.onrender.com` (Strapi 5, admin at `/admin`), reached through the
 `hookah-store` MCP server. The storefront is `app/` (Next.js), deployed on Vercel from `main`.
 
-## Filter each incoming supplier list before import
-
-Use the supplied list and supplier links. Check whether each item or color variant already has a
-catalog entry, including drafts. Skip existing entries without editing them. Apply the rules below
-only to new items, before preparing media, creating brands or creating products.
-
-- **Exclude these brands at any stock level** (match brand spelling variants, including case,
-  spaces and hyphens): Hi-tech, T-Hookah, Oduman, Koress, Mamay Custom, Hoob,
-  Khalil Mamoon, Maklaud, Khmara, Alpha Hookah, Sky Hookah, Amy (including AMY Deluxe), Cascade,
-  Kaya, Dud, Nube, Easy Blow, Soft Smoke, Snake, Paradise, Sunpipe, Blade (not Gorilla Blade).
-- **Exclude the entire category** «Накладки для кальяну», regardless of brand or stock.
-- **Require confirmed supplier stock** for Yahya products and for these accessory types:
-  колби, чаші, мундштуки, шланги, тарілки, фільтри та дифузори, ущільнювачі, регулятори жару,
-  корзини для вугілля, розпалювачі для вугілля, охолоджувачі, щітки та очищувачі,
-  сумки для кальяну, щипці. Check availability for the specific variant being added.
-  Skip it if the supplier lists it as sold out or its availability is unclear.
-
-The brand and category exclusions take precedence even when the item is in stock.
-If an item's eligibility is otherwise uncertain, require confirmed supplier stock for that
-specific item or variant before adding it.
-
 ## Data model (read before creating anything)
 
 - Every product row = `product` (localized `uk` + `ru`) + one category entity linked through the
@@ -236,9 +215,6 @@ Same shape as the existing hookahs (e.g. GRAMM SOLO); facts only from the suppli
 
 **<Full product name>** можна замовити в інтернет-магазині **Hookah Store** з доставкою по всій Україні.
 ```
-
-Linking and city mentions in descriptions follow the "E-commerce SEO Texts" section of the `copywriting` skill (brand/category links are
-added by code; in «Де купити?» link the delivery page and name cities we ship to).
 
 Russian: Основные характеристики / Комплектация / Преимущества / Где купить?; product name in Russian
 (`Шахта кальяна … Черный`), no і/ї/є/ґ. For tobacco and coal use the same sections with their own facts.

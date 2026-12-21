@@ -13,7 +13,7 @@ const { loadSupplierWorkList } = require("../src/supplier-watch/work-list.js");
 const { linkProductToSupplierItem } = require("../src/supplier-watch/link.js");
 const { isDue } = require("../src/supplier-watch/scheduler.js");
 const { kyivHour } = require("../src/supplier-watch/schedule.js");
-const { SUPPLIER_ITEM_UID, SUPPLIER_LINK_UID, SUPPLIER_UID, SUPPLIER_WATCH_UID } = require("../src/supplier-watch/content-types.js");
+const { SUPPLIER_ITEM_UID, SUPPLIER_LINK_UID, SUPPLIER_UID, SUPPLIER_WATCH_SETTINGS_UID, SUPPLIER_WATCH_UID } = require("../src/supplier-watch/content-types.js");
 const { formatMcpRunReport } = require("../src/supplier-watch/mcp-report.js");
 
 describe("supplier watch safety valve", () => {
@@ -443,6 +443,31 @@ describe("supplier watch apply on Strapi", { skip: SKIP_REASON }, () => {
     ]);
     assert.equal(refreshCalls.length, 1);
     assert.equal((await supplierRow(supplier)).lastRunStatus, "partial");
+  });
+
+  test("a brand listed in keepCostBrands keeps its purchase price even when only the item's brand names it", async () => {
+    const { supplier, watches, path } = await setup();
+    const site = createSite();
+    site.product("801", { price: 120 });
+    site.listing(path(), ["801"]);
+    const crawled = await run(supplier, site, { mode: "report" });
+    const product = await createLinked(supplier, "801", { price: 120 });
+    await fixtures.products().where("document_id", product.documentId).update({ purchase_price: 70 });
+    const item = await itemOf(supplier, "801");
+    await strapi.db.query(SUPPLIER_ITEM_UID).update({ where: { id: item.id }, data: { brand: "Swipe" } });
+    const confirmedCosts = new Map([[item.documentId, { externalId: "801", price: 63, changedAt: null }]]);
+    const planned = async () => {
+      const workList = await loadSupplierWorkList({ strapi, supplier: supplier.documentId, runAt: crawled.crawl.startedAt, confirmedCosts });
+      return planChanges({ workList, watchDocumentIds: new Set([watches[0].documentId]) }).changes.map((change) => [change.field, change.from, change.to]);
+    };
+
+    assert.deepEqual(await planned(), [["purchasePrice", 70, 63]]);
+    const settings = await strapi.db.query(SUPPLIER_WATCH_SETTINGS_UID).create({ data: { keepCostBrands: ["swipe"] } });
+    try {
+      assert.deepEqual(await planned(), []);
+    } finally {
+      await strapi.db.query(SUPPLIER_WATCH_SETTINGS_UID).delete({ where: { id: settings.id } });
+    }
   });
 
   test("a stock change made after the work list was read is re-read, not overwritten", async () => {

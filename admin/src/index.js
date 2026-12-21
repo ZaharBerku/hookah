@@ -33,6 +33,7 @@ const { supplierWatchSettingsMiddleware } = require("./api/supplier-watch-settin
 const { registerOwnStockRoutes } = require("./supplier-watch/own-stock-routes");
 const { registerPriceRuleRoutes } = require("./supplier-watch/price-rule-routes");
 const { SUPPLIER_WATCH_UIDS } = require("./supplier-watch/content-types");
+const { ensureOrderTracking } = require("./order-tracking/store");
 const { ORDER_TELEGRAM_UIDS } = require("./order-telegram/content-types");
 const { REVIEW_UID } = require("./reviews/content-types");
 const { reviewDocumentMiddleware } = require("./reviews/document-middleware");
@@ -179,6 +180,7 @@ module.exports = {
     registerStorefrontOrderRoutes(strapi);
     registerReviewRoutes(strapi);
     registerOrderTelegramRoutes(strapi);
+    await ensureOrderTracking(strapi);
     await ensureCatalogState(strapi);
     await ensureStorefrontDelivery(strapi);
     await fillMissingStockBase(strapi);

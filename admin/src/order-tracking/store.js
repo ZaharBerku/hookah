@@ -1,0 +1,77 @@
+"use strict";
+
+const { createHash } = require("node:crypto");
+const { ORDER_UID } = require("../api/order/utils/order-stock");
+
+const TRACKING = "order_tracking";
+const SHIPMENTS = "order_tracking_shipments";
+const COMMANDS = "order_tracking_commands";
+const INSTALL_LOCK = 815_200_404;
+
+const ensureOrderTracking = (strapi) => strapi.db.connection.transaction(async (trx) => {
+  if (strapi.db.dialect.client === "postgres") {
+    await trx.raw("select pg_advisory_xact_lock(?)", [INSTALL_LOCK]);
+  }
+  const orders = strapi.db.metadata.get(ORDER_UID).tableName;
+  const orderId = (table) => table.integer("order_id").notNullable().references("id").inTable(orders).onDelete("CASCADE");
+  if (!(await trx.schema.hasTable(TRACKING))) {
+    await trx.schema.createTable(TRACKING, (table) => {
+      orderId(table);
+      table.primary("order_id");
+      table.integer("total").notNullable();
+      table.integer("version").notNullable();
+    });
+  }
+  if (!(await trx.schema.hasTable(SHIPMENTS))) {
+    await trx.schema.createTable(SHIPMENTS, (table) => {
+      orderId(table);
+      table.integer("slot").notNullable();
+      table.primary(["order_id", "slot"]);
+      table.string("ttn", 14).notNullable().unique();
+      table.text("carrier");
+      table.string("confirmed_for", 64);
+    });
+  }
+  if (!(await trx.schema.hasTable(COMMANDS))) {
+    await trx.schema.createTable(COMMANDS, (table) => {
+      orderId(table);
+      table.bigInteger("message_id").primary();
+      table.string("token", 12).unique();
+      table.text("proposal");
+      table.index("order_id");
+    });
+  }
+});
+
+const RECIPIENT_FIELDS = [
+  "name", "lastName", "phoneNumber", "address", "department", "deliveryType", "street", "house", "apartment",
+];
+
+const recipientKey = (order) =>
+  createHash("sha256").update(JSON.stringify(RECIPIENT_FIELDS.map((field) => order[field]))).digest("hex");
+
+const trackingEvent = (strapi, messageId) =>
+  strapi.db.connection(COMMANDS).where({ message_id: messageId }).first("message_id");
+
+const trackingRows = (db) => db(TRACKING)
+  .leftJoin(SHIPMENTS, TRACKING + ".order_id", SHIPMENTS + ".order_id")
+  .select(TRACKING + ".order_id", "total", "version", "slot", "ttn", "carrier", "confirmed_for");
+
+const readTracking = async (db, orderId) => {
+  const rows = await trackingRows(db).where(TRACKING + ".order_id", orderId).orderBy("slot");
+  return {
+    version: rows[0]?.version ?? 0,
+    total: rows[0]?.total ?? 0,
+    shipments: rows.filter((row) => row.slot != null).map((row) => ({
+      slot: row.slot,
+      ttn: row.ttn,
+      carrier: JSON.parse(row.carrier),
+      confirmedFor: row.confirmed_for,
+    })),
+  };
+};
+
+module.exports = {
+  TRACKING, SHIPMENTS, COMMANDS, RECIPIENT_FIELDS,
+  ensureOrderTracking, recipientKey, trackingEvent, trackingRows, readTracking,
+};

@@ -3,6 +3,8 @@
 const { ERROR_CODES, ORDER_UID, parseOrderItems } = require("../api/order/utils/order-stock");
 const { changeOrderItems, consumeOrderStock } = require("../api/order/utils/order-item-changes");
 const { queueOrderReport } = require("../order-report/events");
+const { applyTracking } = require("../order-tracking/operations");
+const { trackingEvent } = require("../order-tracking/store");
 const { scrub } = require("../supplier-watch/telegram");
 const { describeMessage, saveComment } = require("./comments");
 const { ORDER_COMMENT_UID } = require("./content-types");
@@ -41,7 +43,7 @@ const createUpdateHandler = (strapi, { client, config, now = () => new Date(), a
     return run;
   };
 
-  const reply = async (messageId, text) => {
+  const reply = async (messageId, text, { privateReply = false } = {}) => {
     for (const part of splitReply(text)) {
       try {
         await client.call("sendMessage", {
@@ -50,7 +52,8 @@ const createUpdateHandler = (strapi, { client, config, now = () => new Date(), a
           reply_parameters: { message_id: messageId },
         });
       } catch (error) {
-        strapi.log.error(`Order comment ${messageId} got no reply in Telegram: ${errorText(error)}`);
+        const detail = privateReply ? "" : `: ${errorText(error)}`;
+        strapi.log.error(`Order comment ${messageId} got no reply in Telegram${detail}`);
       }
     }
   };
@@ -67,11 +70,11 @@ const createUpdateHandler = (strapi, { client, config, now = () => new Date(), a
     }
   };
 
-  const isAdmin = async ({ anonymous, authorId }) => {
+  const isAdmin = async ({ anonymous, authorId }, refresh = false) => {
     if (anonymous) return true;
     if (authorId === null) return false;
     const cached = admins.get(authorId);
-    if (cached && now().getTime() - cached.at < adminCacheMs) return cached.admin;
+    if (!refresh && cached && now().getTime() - cached.at < adminCacheMs) return cached.admin;
     const member = await client.call("getChatMember", { chat_id: config.groupId, user_id: authorId });
     const admin = ADMIN_STATUSES.has(member?.status);
     admins.set(authorId, { admin, at: now().getTime() });
@@ -243,16 +246,40 @@ const createUpdateHandler = (strapi, { client, config, now = () => new Date(), a
     }
   };
 
-  const handleComment = async (orderId, described, isEdit) => {
+  const handleTracking = async (orderId, described, command, actor, isEdit) => {
+    const { messageId } = described;
+    try {
+      const comment = await saveComment(strapi, orderId, { ...described, text: "[tracking]" });
+      if (isEdit || comment.outdated) return "note";
+      const admin = await isAdmin(described, true);
+      const result = await applyTracking(strapi, orderId, command, { messageId, actor, admin, now });
+      if (result?.text) await reply(messageId, result.text, { privateReply: true });
+      return result?.outcome ?? "ignored";
+    } catch {
+      // Database errors can include the query and its bound tracking number.
+      throw new Error("Could not process a tracking command");
+    }
+  };
+
+  const handleComment = async (orderId, described, isEdit, senderChatId) => {
     const order = await strapi.db.query(ORDER_UID).findOne({
       where: { id: orderId },
       select: ["id", "documentId", "orderStatus", "statusCommentId", "cancelReason", "order", "originalItems"],
     });
     if (!order) return "ignored";
+    const incoming = parseComment(described.text);
+    if ((isEdit || incoming?.type === "tracking") && await trackingEvent(strapi, described.messageId)) {
+      return isEdit ? "note" : "duplicate";
+    }
+    if (incoming?.type === "tracking") {
+      const actor = described.anonymous ? `chat:${senderChatId}` : `user:${described.authorId}`;
+      return handleTracking(orderId, described, incoming, actor, isEdit);
+    }
     const comment = await saveComment(strapi, order.id, described);
     const { messageId } = described;
     if (isEdit && Number(order.statusCommentId) !== messageId) return "note";
-    const command = parseComment(comment.text);
+    const command = comment.text === described.text ? incoming : parseComment(comment.text);
+    if (command?.type === "tracking") return "note";
     if (!command || (isEdit && command.type === "items")) return "note";
 
     const redelivered = !comment.created && !isEdit;
@@ -288,7 +315,7 @@ const createUpdateHandler = (strapi, { client, config, now = () => new Date(), a
 
     const post = await findPostByThread(strapi, message.message_thread_id);
     if (!post?.orderId) return "ignored";
-    return serialize(post.orderId, () => handleComment(post.orderId, described, !update.message));
+    return serialize(post.orderId, () => handleComment(post.orderId, described, !update.message, message.sender_chat?.id));
   };
 
   return { handle };

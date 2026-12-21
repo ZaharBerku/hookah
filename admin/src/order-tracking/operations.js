@@ -1,0 +1,106 @@
+"use strict";
+
+const { randomBytes } = require("node:crypto");
+const { ORDER_UID, runLockedOrder } = require("../api/order/utils/order-stock");
+const { STATUS } = require("../order-telegram/texts");
+const { TRACKING, SHIPMENTS, COMMANDS, RECIPIENT_FIELDS, readTracking, recipientKey } = require("./store");
+const { replies } = require("./uk");
+
+const CONFIRM_MS = 10 * 60 * 1000;
+const reject = (text) => ({ outcome: "rejected", text });
+const suffix = (ttn) => ttn.slice(-4);
+
+const validate = async (trx, state, command, recipient) => {
+  const { kind, slot, ttn, total } = command;
+  const current = state.shipments.find((entry) => entry.slot === slot);
+  if (kind === "total") {
+    if (!state.total) return reject(replies.absent);
+    if (total === state.total) return reject(replies.same);
+    const removed = state.shipments.filter((entry) => entry.slot > total)
+      .map((entry) => `№${entry.slot} (…${suffix(entry.ttn)})`);
+    return { summary: replies.total(state.total, total, removed) };
+  }
+  if (kind === "verify") {
+    if (current?.ttn !== ttn) return reject(replies.absent);
+    if (current.carrier?.identity !== "missing" || current.carrier.recipientKey !== recipient) {
+      return reject(replies.blocked);
+    }
+    if (current.confirmedFor === recipient) return reject(replies.verified);
+    return { summary: replies.verify(slot, suffix(ttn)) };
+  }
+  if (state.total && state.total !== total) return reject(replies.conflict);
+  if (kind === "replace" && !current) return reject(replies.absent);
+  if (await trx(SHIPMENTS).where({ ttn }).first("slot")) return reject(replies.used);
+  if (kind === "add") return current ? reject(replies.occupied) : {};
+  return { summary: replies.replace(slot, suffix(current.ttn), suffix(ttn)) };
+};
+
+const mutate = async (trx, orderId, state, command, recipient) => {
+  const { kind, slot, ttn } = command;
+  const total = command.total ?? state.total;
+  const shipments = () => trx(SHIPMENTS).where({ order_id: orderId });
+  if (kind === "total") {
+    await shipments().where("slot", ">", total).delete();
+  } else if (kind === "verify") {
+    await shipments().where({ slot, ttn }).update({ confirmed_for: recipient });
+  } else {
+    // Another order can claim the number after validation. Roll back the replacement too.
+    try {
+      await trx.transaction(async (savepoint) => {
+        if (kind === "replace") {
+          await savepoint(SHIPMENTS).where({ order_id: orderId, slot })
+            .update({ ttn, carrier: null, confirmed_for: null });
+        } else {
+          await savepoint(SHIPMENTS).insert({ order_id: orderId, slot, ttn });
+        }
+      });
+    } catch (error) {
+      if (["23505", "SQLITE_CONSTRAINT_UNIQUE"].includes(error.code)) return reject(replies.used);
+      throw error;
+    }
+  }
+  await trx(TRACKING).insert({ order_id: orderId, total, version: state.version + 1 })
+    .onConflict("order_id").merge(["total", "version"]);
+  const count = state.shipments.filter((entry) => entry.slot <= total).length + Number(kind === "add");
+  return { outcome: "tracking", text: kind === "verify" ? replies.confirmed : replies.progress(count, total) };
+};
+
+const applyTracking = (strapi, orderId, command, { messageId, actor, admin, now }) =>
+  runLockedOrder(strapi, orderId, async ({ trx, row, orders }) => {
+    const [event] = await trx(COMMANDS).insert({ order_id: orderId, message_id: messageId })
+      .onConflict("message_id").ignore().returning("message_id");
+    if (!event) return { outcome: "duplicate" };
+    if (!admin) return { outcome: "denied", text: replies.denied };
+    if (command.kind === "invalid") return reject(replies.invalid);
+    if ([STATUS.done, STATUS.cancelled].includes(row[orders.columns.orderStatus])) return reject(replies.closed);
+
+    const order = await strapi.db.query(ORDER_UID).findOne({
+      where: { id: orderId },
+      select: [...RECIPIENT_FIELDS, "orderStatus", "statusChangedAt"],
+    });
+    const recipient = recipientKey(order);
+    const state = await readTracking(trx, orderId);
+    const stamp = JSON.stringify([state.version, recipient, order.orderStatus, order.statusChangedAt]);
+    const confirming = command.kind === "confirm";
+    if (confirming) {
+      const pending = trx(COMMANDS).where({ order_id: orderId, token: command.token });
+      const entry = await pending.clone().first("proposal");
+      if (!entry) return reject(replies.stale);
+      const proposal = JSON.parse(entry.proposal);
+      if (proposal.actor !== actor) return reject(replies.stale);
+      await pending.update({ token: null, proposal: null });
+      if (proposal.stamp !== stamp || proposal.expires <= now().getTime()) return reject(replies.stale);
+      command = proposal.command;
+    }
+    const check = await validate(trx, state, command, recipient);
+    if (check.outcome) return check;
+    if (check.summary && !confirming) {
+      const token = randomBytes(6).toString("hex");
+      const proposal = JSON.stringify({ actor, stamp, command, expires: now().getTime() + CONFIRM_MS });
+      await trx(COMMANDS).where({ message_id: messageId }).update({ token, proposal });
+      return { outcome: "pending", text: replies.confirm(check.summary, token) };
+    }
+    return mutate(trx, orderId, state, command, recipient);
+  });
+
+module.exports = { applyTracking };

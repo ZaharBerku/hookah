@@ -1,5 +1,6 @@
 "use strict";
 
+const { parseTracking } = require("../order-tracking/commands");
 const { REASON, STATUS, STATUS_BY_EMOJI } = require("./texts");
 const { MAX_COMPOSITE_ID_LENGTH, MAX_ITEM_QUANTITY } = require("../api/order/utils/order-stock");
 
@@ -125,6 +126,10 @@ function parseComment(text) {
 
   if (emoji in STATUS_BY_EMOJI) {
     const status = STATUS_BY_EMOJI[emoji];
+    if (status === STATUS.shipped) {
+      const tracking = parseTracking(rest);
+      if (tracking) return tracking;
+    }
     const cancelReason = status === STATUS.cancelled ? REASON.clientRefused : null;
     return { type: "status", status, cancelReason };
   }

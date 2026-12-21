@@ -191,7 +191,8 @@ const withoutSiteName = (title) => title.replace(/ \| Hookah Store$/, "");
 const everyText = (entry) => [
   entry.title ?? "",
   ...(entry.Metadata ? [entry.Metadata.title, entry.Metadata.description] : []),
-  ...allSections(entry).flatMap(({ title }) => [title]),
+  ...allSections(entry).flatMap(({ title }) => (title ? [title] : [])),
+  ...(entry.selectionText ? [entry.selectionText] : []),
   ...cityTexts(entry),
   ...(entry.faqTitle ? [entry.faqTitle] : []),
   ...entry.faq.flatMap(({ title, subtitle }) => [title, subtitle])
@@ -204,7 +205,13 @@ for (const locale of LOCALES) {
       const city = CITY_SLUGS.includes(key);
       assert.ok(entry.sections.length >= 1, key);
       for (const { title, paragraphs } of allSections(entry)) {
-        assert.ok(title.length > 0 && !title.includes("]("), key);
+        if (!city || title !== undefined)
+          assert.ok(
+            typeof title === "string" &&
+              title.length > 0 &&
+              !title.includes("]("),
+            key
+          );
         assert.ok(paragraphs.length >= 1, `${key}: ${title}`);
       }
       const min = key === "Main" ? 4 : city ? 2 : 3;

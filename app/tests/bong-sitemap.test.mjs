@@ -381,34 +381,42 @@ test("a totals read that never answers fails the sitemap", async (t) => {
   for (let turn = 0; turn < 100 && calls.length < 2; turn++)
     await setImmediate();
   assert.deepEqual(calls.sort(), ["ru", "uk"]);
-  t.mock.timers.tick(8_000);
+  t.mock.timers.tick(20_000);
   await rejected;
 });
 
-test("bong and landing totals are read together under one deadline", async (t) => {
+test("the sitemap reads at most one totals query per locale at a time under a shared deadline", async (t) => {
   t.mock.timers.enable({ apis: ["setTimeout"] });
   const calls = [];
   const signals = new Set();
-  const hang = (kind) => (locale, signal) => {
+  const released = Promise.withResolvers();
+  const read = (kind) => (locale, signal) => {
     assert.ok(signal instanceof AbortSignal);
     signals.add(signal);
     calls.push(`${kind}:${locale}`);
-    return new Promise(() => {});
+    return kind === "bong" ? released.promise : new Promise(() => {});
   };
   const sitemap = loadSitemap(t, {
     products: [OTHER_PRODUCTS[0], bong()],
     stubs: {
       "@/lib/bongTotals": {
         EMPTY_BONG_TOTALS: EMPTY_TOTALS,
-        fetchBongTotals: hang("bong")
+        fetchBongTotals: read("bong")
       },
-      "@/lib/landingTotals": { fetchLandingTotals: hang("landing") }
+      "@/lib/landingTotals": { fetchLandingTotals: read("landing") }
     }
   });
   let settled = false;
   const rejected = assert
     .rejects(sitemap(), /landing totals timed out/)
     .finally(() => (settled = true));
+  for (let turn = 0; turn < 100 && calls.length < 2; turn++)
+    await setImmediate();
+  assert.deepEqual(calls.sort(), ["bong:ru", "bong:uk"]);
+  t.mock.timers.tick(8_000);
+  await setImmediate();
+  assert.equal(settled, false);
+  released.resolve(EMPTY_TOTALS);
   for (let turn = 0; turn < 100 && calls.length < 4; turn++)
     await setImmediate();
   assert.deepEqual(calls.sort(), [
@@ -418,7 +426,7 @@ test("bong and landing totals are read together under one deadline", async (t) =
     "landing:uk"
   ]);
   assert.equal(signals.size, 1);
-  t.mock.timers.tick(7_999);
+  t.mock.timers.tick(11_999);
   await setImmediate();
   assert.equal(settled, false);
   t.mock.timers.tick(1);

@@ -61,10 +61,8 @@ export const fetchLandingTotals = async (
   signal: AbortSignal
 ): Promise<LandingTotals> => {
   const currentLocale = getLocale({ locale });
-  const [base, pod] = await Promise.all([
-    fetchGroupTotals(currentLocale, "base", signal),
-    fetchGroupTotals(currentLocale, "pod", signal)
-  ]);
+  const base = await fetchGroupTotals(currentLocale, "base", signal);
+  const pod = await fetchGroupTotals(currentLocale, "pod", signal);
   const merged = { ...base, ...pod };
   return markDegraded(
     Object.fromEntries(

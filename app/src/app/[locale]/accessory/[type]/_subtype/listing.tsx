@@ -34,6 +34,11 @@ import { productItemListJsonLd } from "@/utils/seo/itemListJsonLd";
 import { SITE_NAME } from "@/utils/seo/openGraph";
 import { Category } from "@/utils/types";
 
+const breadcrumbSegments = (
+  type: string,
+  current: { slug: string; name: string }
+) => [{ slug: "accessory" }, { slug: type }, current];
+
 export type SubtypePageProps = {
   params: Promise<{ locale: "uk" | "ru"; type: string; brand?: string }>;
   searchParams: Promise<ListSearchParams>;
@@ -78,6 +83,11 @@ export async function subtypeListingPage(
   ]);
   const laterPage = isLaterListPage(searchParams);
 
+  const breadcrumbs = await getBreadcrumbProps(
+    locale,
+    breadcrumbSegments(type, current)
+  );
+
   return (
     <>
       <Head
@@ -85,13 +95,7 @@ export async function subtypeListingPage(
           laterPage ? undefined : faqPageJsonLd(entry.faq) ?? undefined
         }
       />
-      <Breadcrumb
-        {...await getBreadcrumbProps(locale, [
-          { slug: "accessory" },
-          { slug: type },
-          { slug: subtype, name: current.name }
-        ])}
-      />
+      <Breadcrumb {...breadcrumbs} />
       <Head structuredData={productItemListJsonLd(locale, initialList)} />
       <ProductsPage
         initialList={initialList}
@@ -99,7 +103,8 @@ export async function subtypeListingPage(
         label={await listPageHeading(
           locale,
           searchParams,
-          entry.title as string
+          entry.title as string,
+          breadcrumbs
         )}
         list={brands}
         category={Category.ACCESSORY}
@@ -131,7 +136,7 @@ export async function subtypeListingMetadata(
   const searchParams = await props.searchParams;
   const locale = getLocale(params);
   const { type } = params;
-  await requireSubtype(locale, type, subtype);
+  const { current } = await requireSubtype(locale, type, subtype);
   const t = await getTranslations({
     locale,
     namespace: `Accessory.Types.${type}.Subtypes.${subtype}`
@@ -142,10 +147,15 @@ export async function subtypeListingMetadata(
   });
   const image =
     data.types?.data?.at(0)?.attributes?.logo?.data?.attributes?.url;
-  const { title, description } = await listPageText(locale, searchParams, {
-    title: t("Metadata.title"),
-    description: t("Metadata.description")
-  });
+  const { title, description } = await listPageText(
+    locale,
+    searchParams,
+    {
+      title: t("Metadata.title"),
+      description: t("Metadata.description")
+    },
+    breadcrumbSegments(type, current)
+  );
   return {
     title,
     description,

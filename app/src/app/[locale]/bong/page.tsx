@@ -34,6 +34,8 @@ import { Category } from "@/utils/types";
 export const dynamic = "force-dynamic";
 export const maxDuration = 45;
 
+const breadcrumbSegments = [{ slug: "bong" }];
+
 export default async function Bong(props: {
   params: Promise<{ locale: "uk" | "ru" }>;
   searchParams: Promise<ListSearchParams>;
@@ -56,6 +58,8 @@ export default async function Bong(props: {
   const types = bongHubTypes(data.types.data);
   const laterPage = isLaterListPage(searchParams);
 
+  const breadcrumbs = await getBreadcrumbProps(locale, breadcrumbSegments);
+
   return (
     <>
       <Head
@@ -63,12 +67,17 @@ export default async function Bong(props: {
           laterPage ? undefined : faqPageJsonLd(t.raw("Main.faq")) ?? undefined
         }
       />
-      <Breadcrumb {...await getBreadcrumbProps(locale, [{ slug: "bong" }])} />
+      <Breadcrumb {...breadcrumbs} />
       <Head structuredData={productItemListJsonLd(locale, initialList)} />
       <ProductsPage
         initialList={initialList}
         loading={loading}
-        label={await listPageHeading(locale, searchParams, t("title"))}
+        label={await listPageHeading(
+          locale,
+          searchParams,
+          t("title"),
+          breadcrumbs
+        )}
         list={types.length ? types : null}
         category={Category.BONG}
         filterMissing={filterMissing}
@@ -97,7 +106,8 @@ export async function generateMetadata(props: {
   const { title, description } = await listPageText(
     locale,
     searchParams,
-    await categoryMetadataText(Category.BONG, t)
+    await categoryMetadataText(Category.BONG, t),
+    breadcrumbSegments
   );
   return {
     title,

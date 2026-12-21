@@ -576,15 +576,15 @@ for (const locale of LOCALES) {
     const metadata = await route.generateMetadata(
       request(locale, { page: "3" })
     );
-    assert.ok(
-      metadata.title.endsWith(` ${pageSuffix} | Hookah Store`),
-      metadata.title
+    assert.equal(
+      metadata.title,
+      `${Hookah.Landings[slug].name} ${pageSuffix} | Hookah Store`
     );
     assert.deepEqual(metadata.alternates, alternates(locale, slug, "?page=3"));
     const tree = await route.default(request(locale, { page: "3" }));
     assert.equal(
       find(tree, ProductsPage).props.label,
-      `${Hookah.Landings[slug].title} ${pageSuffix}`
+      `${Hookah.Landings[slug].name} ${pageSuffix}`
     );
   });
 
@@ -789,6 +789,30 @@ test("landing totals come straight from Strapi and must be complete", async () =
     fetchLandingTotals("uk", signal),
     /incomplete landing totals/
   );
+});
+
+test("the base and pod totals for a locale share one read slot", async () => {
+  const calls = [];
+  const base = Promise.withResolvers();
+  const { fetchLandingTotals } = loadSource("lib/landingTotals.ts", {
+    "@/lib/server": {
+      fetchCatalogData: async (query, variables) => {
+        const operation = query.definitions[0].name.value;
+        calls.push(operation);
+        if (operation === "CatalogLandingTotals") await base.promise;
+        return Object.fromEntries(
+          Object.keys(variables)
+            .filter((key) => key !== "locale")
+            .map((key) => [key, { meta: { pagination: { total: 1 } } }])
+        );
+      }
+    }
+  });
+  const requested = fetchLandingTotals("uk", new AbortController().signal);
+  assert.deepEqual(calls, ["CatalogLandingTotals"]);
+  base.resolve();
+  await requested;
+  assert.deepEqual(calls, ["CatalogLandingTotals", "PodLandingTotals"]);
 });
 
 test("a rejected pod totals query zeroes only the pod landings", async (t) => {

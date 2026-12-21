@@ -34,6 +34,11 @@ import { Category } from "@/utils/types";
 export const dynamic = "force-dynamic";
 export const maxDuration = 45;
 
+const breadcrumbSegments = (
+  params: { type: string; brand: string },
+  name: string
+) => [{ slug: "bong" }, { slug: params.type }, { slug: params.brand, name }];
+
 const bongBrandTexts = async (
   locale: "uk" | "ru",
   type: string,
@@ -90,20 +95,24 @@ export default async function Brand(props: {
     data.brands.data.at(0)?.attributes?.name ?? params.brand
   );
 
+  const breadcrumbs = await getBreadcrumbProps(
+    locale,
+    breadcrumbSegments(params, data.brands.data.at(0).attributes.name)
+  );
+
   return (
     <>
-      <Breadcrumb
-        {...await getBreadcrumbProps(locale, [
-          { slug: "bong" },
-          { slug: params.type },
-          { slug: params.brand, name: data.brands.data.at(0).attributes.name }
-        ])}
-      />
+      <Breadcrumb {...breadcrumbs} />
       <Head structuredData={productItemListJsonLd(locale, initialList)} />
       <BrandPage
         initialList={initialList}
         loading={loading}
-        label={await listPageHeading(locale, searchParams, brandTexts.heading)}
+        label={await listPageHeading(
+          locale,
+          searchParams,
+          brandTexts.heading,
+          breadcrumbs
+        )}
         slugBrand={params.brand}
         category={Category.BONG}
         type={params.type}
@@ -148,13 +157,18 @@ export async function generateMetadata(props: {
     params.brand,
     brand?.name ?? params.brand
   );
-  const { title, description } = await listPageText(locale, searchParams, {
-    title: brandTitle,
-    description: t("description", {
-      name,
-      slug: params.brand.replace(/-/g, "_")
-    })
-  });
+  const { title, description } = await listPageText(
+    locale,
+    searchParams,
+    {
+      title: brandTitle,
+      description: t("description", {
+        name,
+        slug: params.brand.replace(/-/g, "_")
+      })
+    },
+    breadcrumbSegments(params, brand?.name ?? params.brand)
+  );
   return {
     title,
     description,

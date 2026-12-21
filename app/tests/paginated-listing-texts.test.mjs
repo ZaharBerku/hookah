@@ -162,6 +162,11 @@ const ROUTES = [
     "app/[locale]/accessory/[type]/[brand]/page.tsx",
     { type: "chasha", brand: "gorilla" }
   ],
+  [
+    "accessory kolbi",
+    "app/[locale]/accessory/[type]/page.tsx",
+    { type: "kolbi" }
+  ],
   ["coal hub", "app/[locale]/coal/page.tsx", {}],
   ["coal type", "app/[locale]/coal/[type]/page.tsx", { type: "kokosove" }],
   [
@@ -169,7 +174,7 @@ const ROUTES = [
     "app/[locale]/coal/[type]/[brand]/page.tsx",
     { type: "kokosove", brand: "yahya" }
   ],
-  ["coal city", "app/[locale]/coal/kyiv/page.tsx", {}],
+
   ["bong hub", "app/[locale]/bong/page.tsx", {}],
   ["bong type", "app/[locale]/bong/[type]/page.tsx", { type: "bonhy" }],
   [
@@ -189,7 +194,6 @@ const ROUTES = [
     "app/[locale]/pod/[type]/[brand]/page.tsx",
     { type: "pod-systemy", brand: "vaporesso" }
   ],
-  ["pod city", "app/[locale]/pod/pod-systemy/odesa/page.tsx", {}],
   ["tobacco hub", "app/[locale]/tobacco/page.tsx", {}],
   [
     "tobacco brand",
@@ -236,10 +240,15 @@ for (const locale of LOCALES) {
     test(`${locale} ${name}: a later page keeps the list and drops the category texts`, async () => {
       const first = await render(file, locale, params, {});
       const later = await render(file, locale, params, { page: "3" });
-      const heading = list(first).props.label;
+      const nameFromBreadcrumb = all(later, Breadcrumb)[0].props.items.at(
+        -1
+      ).name;
 
-      assert.ok(heading, name);
-      assert.equal(list(later).props.label, `${heading} ${suffix(3)}`);
+      assert.ok(list(first).props.label, name);
+      assert.equal(
+        list(later).props.label,
+        `${nameFromBreadcrumb} ${suffix(3)}`
+      );
       assert.equal(list(later).props.initialList.pagination.page, 3);
       assert.deepEqual(texts(later), [], name);
       assert.equal(schemaTypes(later).includes("FAQPage"), false, name);
@@ -301,6 +310,100 @@ for (const locale of LOCALES) {
       assert.ok(schemaTypes(tree).includes("FAQPage"));
     }
   });
+}
+
+const SEO_ROUTES = {
+  "bong type": {
+    path: "bong/bonhy",
+    name: { uk: "Бонги", ru: "Бонги" },
+    texts: (messages) => messages.Bong.Types.bonhy
+  },
+  "coal hub": {
+    path: "coal",
+    name: { uk: "Вугілля для кальяну", ru: "Уголь для кальяна" },
+    texts: (messages) => messages.Coal
+  },
+  "accessory kolbi": {
+    path: "accessory/kolbi",
+    name: { uk: "Колби", ru: "Колбы" },
+    texts: (messages) => messages.Accessory.Types.kolbi
+  },
+  "bong brand": {
+    path: "bong/bonhy/storm",
+    name: { uk: "Brand storm", ru: "Brand storm" },
+    texts: (messages) => {
+      const { title, Metadata, description } = messages.Bong.Types.bonhy.Brands;
+      const fill = (text) => text.replace("{name}", "Brand storm");
+      return {
+        title: fill(title),
+        Metadata: {
+          title: fill(Metadata.title),
+          description: fill(description)
+        }
+      };
+    }
+  }
+};
+
+for (const locale of LOCALES) {
+  for (const [route, file, params] of ROUTES) {
+    if (!Object.hasOwn(SEO_ROUTES, route)) continue;
+    const { path, name, texts: firstPageTexts } = SEO_ROUTES[route];
+
+    test(`${locale} ${route}: page 2 uses the breadcrumb name in its heading and metadata`, async () => {
+      const page = loadRoute(file);
+      const request = (searchParams) => ({
+        params: { locale, ...params },
+        searchParams
+      });
+      const first = firstPageTexts(messages[locale]);
+      for (const searchParams of [
+        {},
+        { page: "1" },
+        { page: "2", sort: "cheap" }
+      ]) {
+        const props = request(searchParams);
+        const tree = await page.default(props);
+        const metadata = await page.generateMetadata(props);
+        assert.equal(list(tree).props.label, first.title);
+        assert.equal(metadata.title, first.Metadata.title);
+        assert.equal(metadata.description, first.Metadata.description);
+      }
+      const number = locale === "uk" && route === "bong type" ? "3" : "2";
+      for (const current of new Set(["2", number])) {
+        const props = request({ page: current });
+        const tree = await page.default(props);
+        const metadata = await page.generateMetadata(props);
+        const heading = list(tree).props.label;
+        const breadcrumb = all(tree, Breadcrumb)[0].props.items.at(-1);
+        const label = name[locale];
+        const suffix = locale === "uk" ? "стор." : "стр.";
+        const description = locale === "uk" ? "сторінка" : "страница";
+        const catalog = locale === "uk" ? "каталогу" : "каталога";
+
+        assert.equal(breadcrumb.name, label);
+        assert.equal(heading, `${label} — ${suffix} ${current}`);
+        assert.equal(metadata.title, `${heading} | Hookah Store`);
+        assert.equal(
+          metadata.description,
+          `${label}: ${description} ${current} ${catalog} Hookah Store.`
+        );
+        for (const text of [heading, metadata.title, metadata.description]) {
+          assert.doesNotMatch(text, /купити|купить|грн/iu);
+        }
+        assert.equal(metadata.openGraph.title, metadata.title);
+        assert.equal(metadata.openGraph.description, metadata.description);
+        const query = `/${path}?page=${current}`;
+        assert.ok(metadata.alternates.canonical.endsWith(`/${locale}${query}`));
+        assert.ok(metadata.alternates.languages.uk.endsWith(`/uk${query}`));
+        assert.ok(metadata.alternates.languages.ru.endsWith(`/ru${query}`));
+        assert.equal(
+          metadata.alternates.languages["x-default"],
+          metadata.alternates.languages.uk
+        );
+      }
+    });
+  }
 }
 
 for (const locale of LOCALES) {

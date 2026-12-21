@@ -34,18 +34,19 @@ export default async function DiscountProducts(props: {
     defaultFilter
   });
 
+  const breadcrumbs = await getBreadcrumbProps(params.locale, [
+    { slug: "discount-products", name: t("title") }
+  ]);
+
   return (
     <>
-      <Breadcrumb
-        {...await getBreadcrumbProps(params.locale, [
-          { slug: "discount-products", name: t("title") }
-        ])}
-      />
+      <Breadcrumb {...breadcrumbs} />
       <ProductsPage
         label={await listPageHeading(
           getLocale(params),
           searchParams,
-          t("title")
+          t("title"),
+          breadcrumbs
         )}
         quary={GET_DISCOUNT_PRODUCTS_QUERY}
         defaultFilter={defaultFilter}

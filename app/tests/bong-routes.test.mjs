@@ -303,7 +303,7 @@ for (const locale of LOCALES) {
     const suffix = messages[locale].Pagination.pageSuffix.replace("{page}", 2);
     assert.equal(
       find(tree, ProductsPage).props.label,
-      `${Bong.title} ${suffix}`
+      `${find(tree, Breadcrumb).props.items.at(-1).name} ${suffix}`
     );
   });
 
@@ -539,7 +539,7 @@ for (const locale of LOCALES) {
     const params = { type: "hryndery", brand: "storm-hookah" };
     const route = loadRoute(BRAND, strapi({ brands: [STORM], total: 30 }));
     const suffix = messages[locale].Pagination.pageSuffix.replace("{page}", 2);
-    const heading = `${BRAND_HEADINGS[locale].hryndery} Storm`;
+    const heading = STORM.attributes.name;
     const second = request(locale, params, { page: "2" });
     const tree = await route.default(second);
     assert.equal(find(tree, BrandPage).props.label, `${heading} ${suffix}`);

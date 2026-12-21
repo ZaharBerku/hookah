@@ -67,6 +67,49 @@ describe("product reviews over GraphQL on Strapi 5", { skip: SKIP_REASON }, () =
       },
     });
 
+  test("city results require a visible review and a delivered order in that city", async () => {
+    const coal = await f.catalog.coal();
+    const tobacco = await f.catalog.bamboo();
+    const addOrderReview = async (product, address, department, orderStatus, extra = {}) => {
+      const order = await f.insertOrder({ address, department, status: orderStatus });
+      return addReview(product, "2026-12-17T12:00:00.000Z", { order: order.id, ...extra });
+    };
+    const first = await addOrderReview(coal, "м. Харків, Харківська обл.", null, "Виконано");
+    const second = await addOrderReview(coal, null, "Харьков, отделение №1", "Виконано");
+    const third = await addOrderReview(coal, null, "Відділення №2 (м. Харків)", "Виконано");
+    await addOrderReview(coal, null, "Відділення №3: Харківська, 12", "Виконано");
+    await addOrderReview(coal, "Харків", null, "Виконано", { hidden: true });
+    await addOrderReview(coal, "Харків", null, "Відправлено");
+    await addOrderReview(coal, "Харків", null, "Скасовано");
+    await addOrderReview(coal, "Харківське", null, "Виконано");
+    await addOrderReview(coal, "Львів", "Харків, відділення №1", "Виконано");
+    await addOrderReview(tobacco, "Харків", null, "Виконано");
+    await addReview(coal, "2026-12-17T12:00:00.000Z");
+
+    const query = `query CityReviews($locale: String!) {
+      cityReviews(section: "coal", city: "kharkiv", locale: $locale) {
+        id firstName text rating product
+      }
+    }`;
+    for (const [locale, product] of [["uk", "Coal"], ["ru", "Уголь"]]) {
+      const body = await request(query, { locale }, readOnlyToken);
+      assert.equal(body.errors, undefined, JSON.stringify(body.errors));
+      assert.deepEqual(body.data.cityReviews, [third, second, first].map(({ id }) => ({
+        id: String(id),
+        firstName: "Іван",
+        text: "Добрий товар",
+        rating: 5,
+        product,
+      })));
+    }
+    const body = await request(query, { locale: "uk" }, null);
+    assert.ok(body.errors?.length);
+    const privateFields = await request(`{ cityReviews(section: "coal", city: "kharkiv", locale: "uk") {
+      lastName phone order { address }
+    } }`, {}, readOnlyToken);
+    assert.equal(privateFields.errors.length, 3);
+  });
+
   test("visible reviews come newest first with the product rating", async () => {
     const coal = await f.catalog.coal();
     const oldest = await addReview(coal, "2026-12-14T10:00:00.000Z", { rating: 5, text: "Old" });

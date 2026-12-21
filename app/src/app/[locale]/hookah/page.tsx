@@ -37,6 +37,8 @@ import { Category } from "@/utils/types";
 export const dynamic = "force-dynamic";
 export const maxDuration = 45;
 
+const breadcrumbSegments = [{ slug: "hookah" }];
+
 export default async function Hookah(props: {
   params: Promise<{ locale: "uk" | "ru" }>;
   searchParams: Promise<ListSearchParams>;
@@ -84,17 +86,25 @@ export default async function Hookah(props: {
     mainEntity
   };
 
+  const breadcrumbs = await getBreadcrumbProps(
+    getLocale(params),
+    breadcrumbSegments
+  );
+
   return (
     <>
       <Head structuredData={laterPage ? undefined : faqSchema} />
-      <Breadcrumb
-        {...await getBreadcrumbProps(getLocale(params), [{ slug: "hookah" }])}
-      />
+      <Breadcrumb {...breadcrumbs} />
       <Head structuredData={productItemListJsonLd(locale, initialList)} />
       <ProductsPage
         initialList={initialList}
         loading={loading}
-        label={await listPageHeading(locale, searchParams, t("title"))}
+        label={await listPageHeading(
+          locale,
+          searchParams,
+          t("title"),
+          breadcrumbs
+        )}
         list={data.brands.data}
         category={Category.HOOKAH}
       />
@@ -126,7 +136,8 @@ export async function generateMetadata(props: {
   const { title, description } = await listPageText(
     locale,
     searchParams,
-    await categoryMetadataText(Category.HOOKAH, t, { withRange: true })
+    await categoryMetadataText(Category.HOOKAH, t, { withRange: true }),
+    breadcrumbSegments
   );
   return {
     title,

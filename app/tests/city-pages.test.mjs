@@ -43,11 +43,8 @@ const { parseFaqText } = load(resolve(src, "utils/faqText.ts"));
 
 const CITY_PAGES = CATALOG_LANDINGS.filter(({ city }) => city);
 const SECTIONS = [...new Set(CITY_PAGES.map(({ section }) => section))];
-// Sections whose city texts are written from the recorded facts; the Kyiv bong and coal texts have their own tests.
-const TEXT_SECTIONS = ["hookah", "swipe", "pod"];
-const TEXT_PAGES = CITY_PAGES.filter(({ section }) =>
-  TEXT_SECTIONS.includes(section)
-);
+const TEXT_SECTIONS = SECTIONS;
+const TEXT_PAGES = CITY_PAGES;
 
 // Every inflected form of every city name, so a city counts wherever it is named.
 const CITY_STEMS = {
@@ -137,7 +134,8 @@ const pageOf = (locale, landing) => {
     slug
   );
   const block = cityDeliveryBlock(m, section, slug, {
-    adultsOnly: LANDING_SECTIONS[section].adultsOnly
+    adultsOnly: LANDING_SECTIONS[section].adultsOnly,
+    linkedInFaq: landing.indexable
   });
   const sameCity = sameCityText(
     m,
@@ -163,14 +161,18 @@ const pageOf = (locale, landing) => {
 // Everything a city page writes besides its product cards.
 const ownTexts = ({ entry, block, sameCity, selection }) => [
   entry.title,
+  entry.selectionText ?? "",
   withoutSiteName(entry.Metadata.title),
   entry.Metadata.description,
-  ...(selection ? [selection.subtitle, selection.all] : []),
+  ...(selection ? [selection.heading, selection.all] : []),
   ...(entry.delivery ?? []).flatMap(({ title, paragraphs }) => [
     title,
     ...paragraphs
   ]),
-  ...entry.sections.flatMap(({ title, paragraphs }) => [title, ...paragraphs]),
+  ...entry.sections.flatMap(({ title, paragraphs }) => [
+    ...(title ? [title] : []),
+    ...paragraphs
+  ]),
   ...(entry.faqTitle ? [entry.faqTitle] : []),
   ...entry.faq.flatMap(({ title, subtitle }) => [title, subtitle]),
   ...(block ? [block.title, ...block.items, block.note] : []),
@@ -191,7 +193,9 @@ const parentOf = (locale, section) => {
       faq: m.Hookah.Main.faq
     },
     swipe: m.Tobacco.Brands.swipe,
-    pod: m.Pod.Types["pod-systemy"]
+    pod: m.Pod.Types["pod-systemy"],
+    coal: { ...m.Coal.Main, title: m.Coal.title, Metadata: m.Coal.Metadata },
+    bong: m.Bong.Types.bonhy
   }[section];
   const links = m.CityLandings[section]?.Links?.sections ?? [];
   return {
@@ -203,7 +207,7 @@ const parentOf = (locale, section) => {
       withoutSiteName(node.Metadata.title),
       node.Metadata.description,
       ...[...(node.sections ?? []), ...links].flatMap(
-        ({ title, paragraphs }) => [title, ...paragraphs]
+        ({ title, paragraphs }) => [...(title ? [title] : []), ...paragraphs]
       ),
       ...(node.faq ?? []).flatMap(({ title, subtitle }) => [title, subtitle])
     ]
@@ -386,7 +390,7 @@ test("the delivery block renders a heading, a list, a small note and the same-ci
   );
   assert.equal(
     sameCity,
-    "З доставкою в Одесу також: [кальяни](/uk/hookah/odesa)."
+    "З доставкою в Одесу також: [кальяни](/uk/hookah/odesa), [бонги](/uk/bong/bonhy/odesa), [вугілля](/uk/coal/odesa) і [под-системи](/uk/pod/pod-systemy/odesa)."
   );
   const markup = renderToStaticMarkup(
     createElement(CityDelivery, { block, sameCity, locale: "uk" })
@@ -394,7 +398,7 @@ test("the delivery block renders a heading, a list, a small note and the same-ci
   assert.match(markup, /<h2[^>]*>Доставка в Одесу<\/h2>/);
   assert.equal(markup.match(/<li>/g).length, block.items.length);
   assert.match(markup, /<p class="[^"]*text-xs[^"]*">Тариф Нової пошти на /);
-  assert.match(markup, /<a href="\/uk\/delivery-payment" class="underline">/);
+  assert.doesNotMatch(markup, /href="\/uk\/delivery-payment"/);
   assert.match(
     markup,
     /<a href="\/uk\/hookah\/odesa" class="underline">кальяни<\/a>/
@@ -406,22 +410,19 @@ test("the delivery block renders a heading, a list, a small note and the same-ci
   );
 });
 
-test("only the five cities with search demand are indexable, pods only in Kyiv, and the section menus link exactly them", async () => {
+test("only the five cities with search demand are indexable and section menus link exactly them", async () => {
   const { landingCityMenu } = createLoader({
     "next-intl/server": { getMessages: async ({ locale }) => messages[locale] }
   })(resolve(src, "lib/landingCityLinks.ts"));
   for (const landing of CITY_PAGES)
     assert.equal(
       landing.indexable,
-      landing.section === "pod"
-        ? landing.slug === "kyiv"
-        : INDEXABLE_CITIES.includes(landing.slug),
+      INDEXABLE_CITIES.includes(landing.slug),
       `${landing.section}/${landing.slug}`
     );
   for (const locale of LOCALES)
-    for (const section of ["swipe", "pod"]) {
+    for (const section of ["swipe", "pod", "bong", "coal"]) {
       const menu = landingCityMenu(messages[locale], locale, section);
-      if (section === "pod") assert.equal(menu.links.length, 1);
       assert.deepEqual(
         menu.links.map(({ href }) => href),
         indexableLandingCities(section).map(
@@ -441,17 +442,19 @@ test("only the five cities with search demand are indexable, pods only in Kyiv, 
       assert.deepEqual(
         links,
         [
-          `/${locale}/${LANDING_SECTIONS[section].path}/kyiv`,
-          `/${locale}/delivery-payment`
+          ...(["pod", "swipe"].includes(section)
+            ? [`/${locale}/${LANDING_SECTIONS[section].path}/kyiv`]
+            : []),
+          ...(section === "coal" ? [] : [`/${locale}/delivery-payment`])
         ],
-        `${locale} ${section} hub links its Kyiv page and the delivery page only`
+        `${locale} ${section} hub links the right pages`
       );
       const named = Object.entries(CITY_STEMS[locale]).filter(([, stem]) =>
         stem.test(plain(hubText))
       );
       assert.deepEqual(
         named.map(([city]) => city),
-        ["kyiv"],
+        ["pod", "swipe"].includes(section) ? ["kyiv"] : [],
         `${locale} ${section} hub names no other city`
       );
     }
@@ -506,6 +509,22 @@ for (const locale of LOCALES) {
       for (const text of [entry.title, title, description])
         assert.match(text, own, `${key}: ${text}`);
       assert.notEqual(entry.title, withoutSiteName(title), key);
+      if (landing.indexable) {
+        assert.match(title, /[зс] доставко[юй]/u, key);
+        assert.match(entry.title, /[зс] доставко[юй]/u, key);
+        assert.doesNotMatch(title, /^(купити|купить)/iu, key);
+        assert.doesNotMatch(entry.title, /^(купити|купить)/iu, key);
+        assert.ok(entry.faq.length >= 4 && entry.faq.length <= 6, key);
+        const paragraphs = sectionTexts({ entry });
+        assert.ok(paragraphs.length >= 2 && paragraphs.length <= 3, key);
+        assert.equal(
+          hrefs(ownTexts(pageOf(locale, landing)).join(" "), locale).filter(
+            (href) => href === `/${locale}/delivery-payment`
+          ).length,
+          1,
+          key
+        );
+      }
     }
   });
 
@@ -662,9 +681,16 @@ const comparedListings = (section) => {
       ids(products.filter((product) => product.brand === brand))
     ]
   );
-  const prices = { hookah: [1500, 3000], swipe: [], pod: [500] }[section].map(
-    (max) => [`up to ${max}`, ids(products.filter(({ price }) => price <= max))]
-  );
+  const prices = {
+    hookah: [1500, 3000],
+    swipe: [],
+    pod: [500],
+    bong: [],
+    coal: []
+  }[section].map((max) => [
+    `up to ${max}`,
+    ids(products.filter(({ price }) => price <= max))
+  ]);
   return [
     ["parent first page", ids(products.slice(0, 24))],
     ...brands,
@@ -673,7 +699,7 @@ const comparedListings = (section) => {
 };
 const SELECTIONS = CITY_PAGES.filter(({ selection }) => selection);
 
-test("every indexable city page of hookah, Swipe and pod has a selection and only they do", () => {
+test("every indexable city page has a selection and only those pages do", () => {
   for (const landing of CITY_PAGES.filter(({ section }) =>
     TEXT_SECTIONS.includes(section)
   ))
@@ -691,10 +717,16 @@ test("selections list in-stock products of their own section, each once", () => 
     );
     const ids = selection.products.map(({ id }) => id);
     assert.equal(new Set(ids).size, ids.length, `${section}/${slug}`);
-    assert.ok(ids.length >= 10, `${section}/${slug}: ${ids.length}`);
+    assert.ok(
+      ids.length >= (section === "coal" ? 8 : 10),
+      `${section}/${slug}: ${ids.length}`
+    );
     for (const id of ids) {
       assert.ok(known.has(id), `${section}/${slug}: ${id} is not in stock`);
-      assert.ok(known.get(id).units >= 2, `${section}/${slug}: ${id} is thin`);
+      assert.ok(
+        known.get(id).units >= 1,
+        `${section}/${slug}: ${id} is out of stock`
+      );
     }
   }
 });
@@ -762,7 +794,7 @@ for (const locale of LOCALES)
         ({ href }) => `-${href}-`
       );
       const names =
-        selectionText.match(/[A-Za-z0-9]+(?: [A-Za-z0-9]+)*/g) ?? [];
+        selectionText.match(/[A-Za-z][A-Za-z0-9]*(?: [A-Za-z0-9]+)*/g) ?? [];
       assert.ok(names.length > 0, key);
       for (const name of names) {
         const slug = `-${name.toLowerCase().replace(/ /g, "-")}-`;

@@ -38,6 +38,11 @@ import { Category } from "@/utils/types";
 export const dynamic = "force-dynamic";
 export const maxDuration = 45;
 
+const breadcrumbSegments = (params: { brand: string }, name: string) => [
+  { slug: "hookah" },
+  { slug: params.brand, name }
+];
+
 const TITLE_LIMIT = 65;
 
 const brandDisplayName = async (
@@ -101,7 +106,6 @@ const hookahBrandTitle = async (
           price: String(Math.floor(price))
         });
   return {
-    shortTitle,
     title: title.length > TITLE_LIMIT ? shortTitle : title
   };
 };
@@ -185,15 +189,15 @@ export default async function Brand(props: {
           )
         );
 
+  const breadcrumbs = await getBreadcrumbProps(
+    getLocale(params),
+    breadcrumbSegments(params, brandName)
+  );
+
   return (
     <>
       <Head structuredData={showFaq ? faqSchema : undefined} />
-      <Breadcrumb
-        {...await getBreadcrumbProps(getLocale(params), [
-          { slug: "hookah" },
-          { slug: params.brand, name: brandName }
-        ])}
-      />
+      <Breadcrumb {...breadcrumbs} />
       <Head
         structuredData={
           isUnbranded(params.brand)
@@ -207,7 +211,8 @@ export default async function Brand(props: {
         label={await listPageHeading(
           locale,
           searchParams,
-          await hookahBrandHeading(locale, params.brand, brandName, entry)
+          await hookahBrandHeading(locale, params.brand, brandName, entry),
+          breadcrumbs
         )}
         intro={intro}
         slugBrand={params.brand}
@@ -260,10 +265,15 @@ export async function generateMetadata(props: {
   const titleBrand = isUnbranded(params.brand)
     ? (await getTranslations({ locale, namespace: "Unbranded" }))("inline")
     : brandName;
-  const { title, description } = await listPageText(locale, searchParams, {
-    ...(await hookahBrandTitle(locale, params.brand, titleBrand)),
-    description: brandDescription ?? t("description", { brand: brandName })
-  });
+  const { title, description } = await listPageText(
+    locale,
+    searchParams,
+    {
+      ...(await hookahBrandTitle(locale, params.brand, titleBrand)),
+      description: brandDescription ?? t("description", { brand: brandName })
+    },
+    breadcrumbSegments(params, brandName)
+  );
   return {
     title,
     description,

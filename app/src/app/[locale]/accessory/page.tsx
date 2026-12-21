@@ -32,6 +32,8 @@ import { Category } from "@/utils/types";
 export const dynamic = "force-dynamic";
 export const maxDuration = 45;
 
+const breadcrumbSegments = [{ slug: "accessory" }];
+
 export default async function Accessory(props: {
   params: Promise<{ locale: "uk" | "ru" }>;
   searchParams: Promise<ListSearchParams>;
@@ -52,13 +54,14 @@ export default async function Accessory(props: {
     })
   ]);
 
+  const breadcrumbs = await getBreadcrumbProps(
+    getLocale(params),
+    breadcrumbSegments
+  );
+
   return (
     <>
-      <Breadcrumb
-        {...await getBreadcrumbProps(getLocale(params), [
-          { slug: "accessory" }
-        ])}
-      />
+      <Breadcrumb {...breadcrumbs} />
       <Head
         structuredData={productItemListJsonLd(getLocale(params), initialList)}
       />
@@ -68,7 +71,8 @@ export default async function Accessory(props: {
         label={await listPageHeading(
           getLocale(params),
           searchParams,
-          t("title")
+          t("title"),
+          breadcrumbs
         )}
         list={data.types.data}
         category={Category.ACCESSORY}
@@ -101,7 +105,8 @@ export async function generateMetadata(props: {
   const { title, description } = await listPageText(
     locale,
     searchParams,
-    await categoryMetadataText(Category.ACCESSORY, t)
+    await categoryMetadataText(Category.ACCESSORY, t),
+    breadcrumbSegments
   );
   return {
     title,

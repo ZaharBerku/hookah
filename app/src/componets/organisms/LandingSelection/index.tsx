@@ -1,4 +1,5 @@
 import { colorClasses } from "@/componets/atoms/Button/index.constants";
+import { TextLinks } from "@/componets/atoms/TextLinks";
 import { Typography } from "@/componets/atoms/Typography";
 import { ProductSection } from "@/componets/organisms/ProductSection";
 import clsx from "clsx";
@@ -8,7 +9,9 @@ import Link from "@/utils/navigation/link";
 
 interface LandingSelectionProps {
   label: string;
-  subtitle?: string;
+  heading?: string;
+  intro?: string[];
+  locale: "uk" | "ru";
   text?: string;
   products: unknown[];
   all: { href: string; label: string };
@@ -16,7 +19,9 @@ interface LandingSelectionProps {
 
 const LandingSelection: FC<LandingSelectionProps> = ({
   label,
-  subtitle,
+  heading,
+  intro = [],
+  locale,
   text,
   products,
   all
@@ -26,10 +31,21 @@ const LandingSelection: FC<LandingSelectionProps> = ({
     className="relative flex flex-col gap-4 w-full"
   >
     <Typography className="select-none" tag="h1" text={label} />
-    {subtitle ? (
-      <p className="text-black text-opacity-70 text-sm font-normal">
-        {subtitle}
+    {intro.map((paragraph) => (
+      <p
+        className="max-w-4xl text-black text-opacity-70 text-sm leading-relaxed"
+        key={paragraph}
+      >
+        <TextLinks text={paragraph} locale={locale} />
       </p>
+    ))}
+    {heading ? (
+      <Typography
+        tag="h2"
+        variant="h3"
+        className="!text-base-lg"
+        text={heading}
+      />
     ) : null}
     {text ? (
       <p className="text-black text-opacity-70 text-sm font-normal">{text}</p>

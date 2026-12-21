@@ -576,15 +576,15 @@ for (const locale of LOCALES) {
     const metadata = await route.generateMetadata(
       request(locale, { page: "3" })
     );
-    assert.ok(
-      metadata.title.endsWith(` ${pageSuffix} | Hookah Store`),
-      metadata.title
+    assert.equal(
+      metadata.title,
+      `${Hookah.Landings[slug].name} ${pageSuffix} | Hookah Store`
     );
     assert.deepEqual(metadata.alternates, alternates(locale, slug, "?page=3"));
     const tree = await route.default(request(locale, { page: "3" }));
     assert.equal(
       find(tree, ProductsPage).props.label,
-      `${Hookah.Landings[slug].title} ${pageSuffix}`
+      `${Hookah.Landings[slug].name} ${pageSuffix}`
     );
   });
 

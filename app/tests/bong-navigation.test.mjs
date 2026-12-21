@@ -232,13 +232,17 @@ test("FAQ structured data skips entries without a question and an answer", () =>
 });
 
 test("only a clean later page gets a numbered heading", async () => {
+  const breadcrumbs = {
+    label: "Breadcrumb",
+    items: [{ name: "Бонги", path: "/bong/bonhy" }]
+  };
   const { listPageHeading } = loadSource("lib/listPageText.ts");
   assert.equal(
-    await listPageHeading("uk", { page: "3" }, "Бонги"),
+    await listPageHeading("uk", { page: "3" }, "Бонги", breadcrumbs),
     "Бонги — стор. 3"
   );
   assert.equal(
-    await listPageHeading("ru", { page: "3" }, "Бонги"),
+    await listPageHeading("ru", { page: "3" }, "Бонги", breadcrumbs),
     "Бонги — стр. 3"
   );
   for (const searchParams of [
@@ -248,10 +252,19 @@ test("only a clean later page gets a numbered heading", async () => {
     {},
     undefined
   ]) {
-    assert.equal(await listPageHeading("uk", searchParams, "Бонги"), "Бонги");
+    assert.equal(
+      await listPageHeading("uk", searchParams, "Бонги", breadcrumbs),
+      "Бонги",
+      breadcrumbs
+    );
   }
   assert.equal(
-    await listPageHeading("uk", { page: "3", sort: "price-asc" }, "Бонги"),
+    await listPageHeading(
+      "uk",
+      { page: "3", sort: "price-asc" },
+      "Бонги",
+      breadcrumbs
+    ),
     "Бонги — стор. 3"
   );
 });

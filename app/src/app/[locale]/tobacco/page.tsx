@@ -36,6 +36,8 @@ import { Category } from "@/utils/types";
 export const dynamic = "force-dynamic";
 export const maxDuration = 45;
 
+const breadcrumbSegments = [{ slug: "tobacco" }];
+
 export async function generateStaticParams() {
   return [{ locale: "uk" }, { locale: "ru" }];
 }
@@ -51,7 +53,8 @@ export async function generateMetadata(props: {
   const { title, description } = await listPageText(
     locale,
     searchParams,
-    await categoryMetadataText(Category.TOBACCO, t)
+    await categoryMetadataText(Category.TOBACCO, t),
+    breadcrumbSegments
   );
   return {
     title,
@@ -125,17 +128,25 @@ export default async function TobaccoPage(props: {
         getCategoryPriceRange(Category.TOBACCO)
       );
 
+  const breadcrumbs = await getBreadcrumbProps(
+    getLocale(params),
+    breadcrumbSegments
+  );
+
   return (
     <>
       <Head structuredData={laterPage ? undefined : faqSchema} />
-      <Breadcrumb
-        {...await getBreadcrumbProps(getLocale(params), [{ slug: "tobacco" }])}
-      />
+      <Breadcrumb {...breadcrumbs} />
       <Head structuredData={productItemListJsonLd(locale, initialList)} />
       <ProductsPage
         initialList={initialList}
         loading={false}
-        label={await listPageHeading(locale, searchParams, t("title"))}
+        label={await listPageHeading(
+          locale,
+          searchParams,
+          t("title"),
+          breadcrumbs
+        )}
         intro={intro}
         list={data.brands.data}
         category={Category.TOBACCO}

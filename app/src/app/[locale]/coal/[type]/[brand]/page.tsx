@@ -33,6 +33,11 @@ import { Category } from "@/utils/types";
 export const dynamic = "force-dynamic";
 export const maxDuration = 45;
 
+const breadcrumbSegments = (
+  params: { type: string; brand: string },
+  name: string
+) => [{ slug: "coal" }, { slug: params.type }, { slug: params.brand, name }];
+
 export default async function Brand(props: {
   params: Promise<{ locale: "uk" | "ru"; brand: string; type: string }>;
   searchParams: Promise<ListSearchParams>;
@@ -85,16 +90,15 @@ export default async function Brand(props: {
 
   const showFaq = brandTexts.hasFaq && !isLaterListPage(searchParams);
 
+  const breadcrumbs = await getBreadcrumbProps(
+    getLocale(params),
+    breadcrumbSegments(params, brandName)
+  );
+
   return (
     <>
       <Head structuredData={showFaq ? faqSchema : undefined} />
-      <Breadcrumb
-        {...await getBreadcrumbProps(getLocale(params), [
-          { slug: "coal" },
-          { slug: params.type },
-          { slug: params.brand, name: brandName }
-        ])}
-      />
+      <Breadcrumb {...breadcrumbs} />
       <Head structuredData={productItemListJsonLd(locale, initialList)} />
       <BrandPage
         initialList={initialList}
@@ -102,7 +106,8 @@ export default async function Brand(props: {
         label={await listPageHeading(
           locale,
           searchParams,
-          data.brands?.data.at(0)?.attributes?.name
+          data.brands?.data.at(0)?.attributes?.name,
+          breadcrumbs
         )}
         slugBrand={params.brand}
         category={Category.COAL}
@@ -154,10 +159,15 @@ export async function generateMetadata(props: {
     brand.name,
     await listingTypeTitle(locale, "Coal", params.type)
   );
-  const { title, description } = await listPageText(locale, searchParams, {
-    title: brandTitle,
-    description: t("description", { name: brand.name })
-  });
+  const { title, description } = await listPageText(
+    locale,
+    searchParams,
+    {
+      title: brandTitle,
+      description: t("description", { name: brand.name })
+    },
+    breadcrumbSegments(params, brand.name)
+  );
   return {
     title,
     description,

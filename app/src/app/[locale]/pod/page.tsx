@@ -33,6 +33,8 @@ import { Category } from "@/utils/types";
 export const dynamic = "force-dynamic";
 export const maxDuration = 45;
 
+const breadcrumbSegments = [{ slug: "pod" }];
+
 export default async function Pod(props: {
   params: Promise<{ locale: "uk" | "ru" }>;
   searchParams: Promise<ListSearchParams>;
@@ -55,6 +57,8 @@ export default async function Pod(props: {
   const types = podHubTypes(data.types.data);
   const laterPage = isLaterListPage(searchParams);
 
+  const breadcrumbs = await getBreadcrumbProps(locale, breadcrumbSegments);
+
   return (
     <>
       <Head
@@ -62,11 +66,16 @@ export default async function Pod(props: {
           laterPage ? undefined : faqPageJsonLd(t.raw("Main.faq")) ?? undefined
         }
       />
-      <Breadcrumb {...await getBreadcrumbProps(locale, [{ slug: "pod" }])} />
+      <Breadcrumb {...breadcrumbs} />
       <ProductsPage
         initialList={initialList}
         loading={loading}
-        label={await listPageHeading(locale, searchParams, t("title"))}
+        label={await listPageHeading(
+          locale,
+          searchParams,
+          t("title"),
+          breadcrumbs
+        )}
         list={types.length ? types : null}
         category={Category.POD}
         filterMissing={filterMissing}
@@ -95,7 +104,8 @@ export async function generateMetadata(props: {
   const { title, description } = await listPageText(
     locale,
     searchParams,
-    await categoryMetadataText(Category.POD, t, { type: "pod-systemy" })
+    await categoryMetadataText(Category.POD, t, { type: "pod-systemy" }),
+    breadcrumbSegments
   );
   return {
     title,

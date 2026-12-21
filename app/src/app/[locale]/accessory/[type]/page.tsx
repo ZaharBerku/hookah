@@ -42,6 +42,11 @@ import { Category } from "@/utils/types";
 export const dynamic = "force-dynamic";
 export const maxDuration = 45;
 
+const breadcrumbSegments = (params: { type: string }) => [
+  { slug: "accessory" },
+  { slug: params.type }
+];
+
 export default async function CoalType(props: {
   params: Promise<{ locale: "uk" | "ru"; type: string }>;
   searchParams: Promise<ListSearchParams>;
@@ -101,6 +106,11 @@ export default async function CoalType(props: {
         }
       }));
 
+  const breadcrumbs = await getBreadcrumbProps(
+    getLocale(params),
+    breadcrumbSegments(params)
+  );
+
   return (
     <>
       <Head
@@ -108,17 +118,17 @@ export default async function CoalType(props: {
           laterPage ? undefined : faqPageJsonLd(t.raw("faq")) ?? undefined
         }
       />
-      <Breadcrumb
-        {...await getBreadcrumbProps(getLocale(params), [
-          { slug: "accessory" },
-          { slug: params.type }
-        ])}
-      />
+      <Breadcrumb {...breadcrumbs} />
       <Head structuredData={productItemListJsonLd(locale, initialList)} />
       <ProductsPage
         initialList={initialList}
         loading={brands?.loading ?? false}
-        label={await listPageHeading(locale, searchParams, t("title"))}
+        label={await listPageHeading(
+          locale,
+          searchParams,
+          t("title"),
+          breadcrumbs
+        )}
         intro={intro}
         list={list}
         category={Category.ACCESSORY}
@@ -163,7 +173,12 @@ export async function generateMetadata(props: {
   ]);
   const image =
     data.types?.data?.at(0)?.attributes?.logo?.data?.attributes?.url;
-  const { title, description } = await listPageText(locale, searchParams, text);
+  const { title, description } = await listPageText(
+    locale,
+    searchParams,
+    text,
+    breadcrumbSegments(params)
+  );
   return {
     title,
     description,

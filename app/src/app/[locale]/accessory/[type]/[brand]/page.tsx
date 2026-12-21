@@ -36,6 +36,15 @@ import { Category } from "@/utils/types";
 export const dynamic = "force-dynamic";
 export const maxDuration = 45;
 
+const breadcrumbSegments = (
+  params: { type: string; brand: string },
+  name: string
+) => [
+  { slug: "accessory" },
+  { slug: params.type },
+  { slug: params.brand, name }
+];
+
 const brandDisplayName = async (
   locale: "uk" | "ru",
   slug: string,
@@ -89,15 +98,14 @@ export default async function Brand(props: {
         getCategoryPriceRange(Category.ACCESSORY, params.brand, params.type)
       );
 
+  const breadcrumbs = await getBreadcrumbProps(
+    getLocale(params),
+    breadcrumbSegments(params, data.brands.data.at(0).attributes.name)
+  );
+
   return (
     <>
-      <Breadcrumb
-        {...await getBreadcrumbProps(getLocale(params), [
-          { slug: "accessory" },
-          { slug: params.type },
-          { slug: params.brand, name: data.brands.data.at(0).attributes.name }
-        ])}
-      />
+      <Breadcrumb {...breadcrumbs} />
       <Head structuredData={productItemListJsonLd(locale, initialList)} />
       <BrandPage
         initialList={initialList}
@@ -105,7 +113,8 @@ export default async function Brand(props: {
         label={await listPageHeading(
           locale,
           searchParams,
-          brandTexts.heading ?? brandName
+          brandTexts.heading ?? brandName,
+          breadcrumbs
         )}
         intro={intro}
         slugBrand={params.brand}
@@ -162,15 +171,20 @@ export async function generateMetadata(props: {
         : brandName,
       await listingTypeTitle(locale, "Accessory", params.type)
     );
-  const { title, description } = await listPageText(locale, searchParams, {
-    title: brandTitle,
-    description:
-      brandDescription ??
-      t("description", {
-        name: brandName,
-        slug: params.brand.replace(/-/g, "_")
-      })
-  });
+  const { title, description } = await listPageText(
+    locale,
+    searchParams,
+    {
+      title: brandTitle,
+      description:
+        brandDescription ??
+        t("description", {
+          name: brandName,
+          slug: params.brand.replace(/-/g, "_")
+        })
+    },
+    breadcrumbSegments(params, brand?.name ?? params.brand)
+  );
   const subtype = await brandSubtypeHome(locale, params.type, params.brand);
   const canonicalPath = subtype
     ? `accessory/${params.type}/${subtype}/${params.brand}`

@@ -49,6 +49,11 @@ import { Category } from "@/utils/types";
 export const dynamic = "force-dynamic";
 export const maxDuration = 45;
 
+const breadcrumbSegments = (params: { type: string }) => [
+  { slug: "bong" },
+  { slug: params.type }
+];
+
 export default async function BongType(props: {
   params: Promise<{ locale: "uk" | "ru"; type: string }>;
   searchParams: Promise<ListSearchParams>;
@@ -98,6 +103,11 @@ export default async function BongType(props: {
   ]);
   const articleSlugs = laterPage ? [] : typeArticleSlugs(params.type);
 
+  const breadcrumbs = await getBreadcrumbProps(
+    locale,
+    breadcrumbSegments(params)
+  );
+
   return (
     <>
       <Head
@@ -105,17 +115,17 @@ export default async function BongType(props: {
           laterPage ? undefined : faqPageJsonLd(t.raw("faq")) ?? undefined
         }
       />
-      <Breadcrumb
-        {...await getBreadcrumbProps(locale, [
-          { slug: "bong" },
-          { slug: params.type }
-        ])}
-      />
+      <Breadcrumb {...breadcrumbs} />
       <Head structuredData={productItemListJsonLd(locale, initialList)} />
       <ProductsPage
         initialList={initialList}
         loading={loading}
-        label={await listPageHeading(locale, searchParams, t("title"))}
+        label={await listPageHeading(
+          locale,
+          searchParams,
+          t("title"),
+          breadcrumbs
+        )}
         list={brands.length ? brands : null}
         category={Category.BONG}
         type={params.type}
@@ -186,7 +196,12 @@ export async function generateMetadata(props: {
   ]);
   const image =
     data.types?.data?.at(0)?.attributes?.logo?.data?.attributes?.url;
-  const { title, description } = await listPageText(locale, searchParams, text);
+  const { title, description } = await listPageText(
+    locale,
+    searchParams,
+    text,
+    breadcrumbSegments(params)
+  );
   return {
     title,
     description,

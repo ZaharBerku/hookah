@@ -31,6 +31,12 @@ import { productItemListJsonLd } from "@/utils/seo/itemListJsonLd";
 import { SITE_NAME, SITE_OPEN_GRAPH_IMAGES } from "@/utils/seo/openGraph";
 import { Category } from "@/utils/types";
 
+const breadcrumbSegments = (type: string, slug: string, name: string) => [
+  { slug: "bong" },
+  { slug: type },
+  { slug, name }
+];
+
 export type LandingPageProps = {
   params: Promise<{ locale: "uk" | "ru"; type: string }>;
   searchParams: Promise<ListSearchParams>;
@@ -80,6 +86,11 @@ export async function landingListingPage(
     listingFilterMissing({ locale, page, type, searchParams })
   ]);
 
+  const breadcrumbs = await getBreadcrumbProps(
+    locale,
+    breadcrumbSegments(type, slug, entry.name)
+  );
+
   return (
     <>
       <Head
@@ -89,18 +100,17 @@ export async function landingListingPage(
             : faqPageJsonLd(entry.faq) ?? undefined
         }
       />
-      <Breadcrumb
-        {...await getBreadcrumbProps(locale, [
-          { slug: "bong" },
-          { slug: type },
-          { slug, name: entry.name }
-        ])}
-      />
+      <Breadcrumb {...breadcrumbs} />
       <Head structuredData={productItemListJsonLd(locale, initialList)} />
       <ProductsPage
         initialList={initialList}
         loading={false}
-        label={await listPageHeading(locale, searchParams, entry.title)}
+        label={await listPageHeading(
+          locale,
+          searchParams,
+          entry.title,
+          breadcrumbs
+        )}
         list={null}
         category={Category.BONG}
         type={type}
@@ -136,7 +146,8 @@ export async function landingListingMetadata(
   const { title, description } = await listPageText(
     locale,
     searchParams,
-    entry.Metadata
+    entry.Metadata,
+    breadcrumbSegments(type, slug, entry.name)
   );
   return {
     title,

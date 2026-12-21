@@ -6,6 +6,7 @@ import { gunzipSync, gzipSync } from "node:zlib";
 import { isDegraded } from "./degradedMark";
 import {
   deleteSitemapValue,
+  deploymentFallback,
   readSitemapValue,
   writeSitemapValue
 } from "./sitemapStorage";
@@ -206,11 +207,12 @@ const generateSnapshot = async (
   const existing = await readSitemapValue(current);
   if (existing) return decode(existing);
   const superseded = (await readPublication()).current !== current;
+  const degraded = isDegraded(entries);
   // A superseded build can lose the race for the pointer and be left behind; let the cache drop it.
   // A build from failed landing totals expires soon so the next read rebuilds it.
   const ttl = superseded
     ? SUPERSEDED_TTL_SECONDS
-    : isDegraded(entries)
+    : degraded
       ? DEGRADED_TTL_SECONDS
       : undefined;
   await writeSitemapValue(current, packed, ttl);
@@ -220,6 +222,8 @@ const generateSnapshot = async (
     if (!kept && state.retired !== current) await deleteSitemapValue(current);
   } else if (!(await readSitemapValue(current))) {
     throw new Error("Sitemap snapshot was not stored");
+  } else if (!degraded) {
+    await deploymentFallback?.write(packed).catch(() => {});
   }
   return entries;
 };
@@ -229,7 +233,9 @@ export const readSitemap = async (
 ) => {
   const view = await readView();
   if (view.complete) return decode(view.complete);
-  const { state, fallback } = view;
+  const { state } = view;
+  const fallback =
+    view.fallback ?? (await deploymentFallback?.read().catch(() => undefined));
   const { current } = state;
   if (
     fallback &&

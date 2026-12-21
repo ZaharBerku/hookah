@@ -791,6 +791,30 @@ test("landing totals come straight from Strapi and must be complete", async () =
   );
 });
 
+test("the base and pod totals for a locale share one read slot", async () => {
+  const calls = [];
+  const base = Promise.withResolvers();
+  const { fetchLandingTotals } = loadSource("lib/landingTotals.ts", {
+    "@/lib/server": {
+      fetchCatalogData: async (query, variables) => {
+        const operation = query.definitions[0].name.value;
+        calls.push(operation);
+        if (operation === "CatalogLandingTotals") await base.promise;
+        return Object.fromEntries(
+          Object.keys(variables)
+            .filter((key) => key !== "locale")
+            .map((key) => [key, { meta: { pagination: { total: 1 } } }])
+        );
+      }
+    }
+  });
+  const requested = fetchLandingTotals("uk", new AbortController().signal);
+  assert.deepEqual(calls, ["CatalogLandingTotals"]);
+  base.resolve();
+  await requested;
+  assert.deepEqual(calls, ["CatalogLandingTotals", "PodLandingTotals"]);
+});
+
 test("a rejected pod totals query zeroes only the pod landings", async (t) => {
   t.mock.method(console, "warn", () => {});
   const { CATALOG_LANDINGS, landingPath } = loadSource(

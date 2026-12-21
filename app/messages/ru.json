@@ -8402,7 +8402,8 @@
   },
   "Pagination": {
     "label": "Страницы каталога",
-    "pageSuffix": "— стр. {page}"
+    "pageSuffix": "— стр. {page}",
+    "pageDescription": "{name}: страница {page} каталога Hookah Store."
   },
   "Button": {
     "Buy": {

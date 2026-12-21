@@ -47,6 +47,8 @@ import { Category } from "@/utils/types";
 export const dynamic = "force-dynamic";
 export const maxDuration = 45;
 
+const breadcrumbSegments = [{ slug: "coal" }];
+
 const PRICE_TABLE_TIMEOUT_MS = 40_000;
 
 type Named = { attributes: { name: string; slug?: string; slugType?: string } };
@@ -143,17 +145,25 @@ export default async function Coal(props: {
     mainEntity
   };
 
+  const breadcrumbs = await getBreadcrumbProps(
+    getLocale(params),
+    breadcrumbSegments
+  );
+
   return (
     <>
       <Head structuredData={laterPage ? undefined : faqSchema} />
-      <Breadcrumb
-        {...await getBreadcrumbProps(getLocale(params), [{ slug: "coal" }])}
-      />
+      <Breadcrumb {...breadcrumbs} />
       <Head structuredData={productItemListJsonLd(locale, initialList)} />
       <ProductsPage
         initialList={initialList}
         loading={loading}
-        label={await listPageHeading(locale, searchParams, t("title"))}
+        label={await listPageHeading(
+          locale,
+          searchParams,
+          t("title"),
+          breadcrumbs
+        )}
         intro={intro}
         list={data.types.data}
         category={Category.COAL}
@@ -197,7 +207,8 @@ export async function generateMetadata(props: {
   const { title, description } = await listPageText(
     locale,
     searchParams,
-    await categoryMetadataText(Category.COAL, t)
+    await categoryMetadataText(Category.COAL, t),
+    breadcrumbSegments
   );
   return {
     title,

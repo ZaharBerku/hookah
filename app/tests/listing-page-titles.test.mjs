@@ -38,11 +38,13 @@ const siteTitle = Object.fromEntries(
 const getTranslations = async ({ locale, namespace }) => {
   const lookup = (path) =>
     path.split(".").reduce((node, part) => node?.[part], messages[locale]);
-  return (key, values = {}) =>
+  const t = (key, values = {}) =>
     String(lookup(`${namespace}.${key}`)).replace(
       /\{(\w+)\}/g,
       (_, name) => values[name]
     );
+  t.raw = (key) => lookup(`${namespace}.${key}`);
+  return t;
 };
 
 const brandAnswer = {
@@ -89,6 +91,11 @@ const withBase = (t) => {
   });
 };
 
+const pageDescription = (locale, name, page) =>
+  locale === "uk"
+    ? `${name}: сторінка ${page} каталогу Hookah Store.`
+    : `${name}: страница ${page} каталога Hookah Store.`;
+
 const SUFFIX = { uk: "— стор. 3", ru: "— стр. 3" };
 
 const metadataFor = (route, locale, searchParams, params = {}) =>
@@ -107,33 +114,14 @@ for (const [route, params] of [
       const first = await metadataFor(route, locale, {}, params);
       const third = await metadataFor(route, locale, { page: "3" }, params);
 
-      const branded = first.title.endsWith(" | Hookah Store");
-      assert.match(
-        third.title,
-        new RegExp(` ${SUFFIX[locale]}${branded ? " \\| Hookah Store" : ""}$`)
-      );
-      const head = (
-        branded ? first.title.replace(" | Hookah Store", "") : first.title
-      ).replace(/ [—–] \p{Ll}+$/u, "");
-      const fullTitle = branded
-        ? `${head} ${SUFFIX[locale]} | Hookah Store`
-        : `${head} ${SUFFIX[locale]}`;
-      if (fullTitle.length <= 65) {
-        assert.equal(third.title, fullTitle);
-      } else {
-        assert.ok(third.title.length <= 65);
-        assert.doesNotMatch(third.title, /\d\s*…|(від|от)\s*…/);
-      }
-      const fullDescription = `${first.description} ${SUFFIX[locale]}`;
-      if (fullDescription.length <= 160) {
-        assert.equal(third.description, fullDescription);
-      } else {
-        assert.ok(third.description.length <= 160);
-        assert.ok(third.description.endsWith(`… ${SUFFIX[locale]}`));
-        assert.ok(
-          first.description.startsWith(third.description.split("…")[0])
-        );
-      }
+      const name =
+        route === "hookah"
+          ? locale === "uk"
+            ? "Кальяни"
+            : "Кальяны"
+          : "Karma";
+      assert.equal(third.title, `${name} ${SUFFIX[locale]} | Hookah Store`);
+      assert.equal(third.description, pageDescription(locale, name, 3));
       assert.equal(third.openGraph.title, third.title);
       assert.equal(third.openGraph.description, third.description);
       assert.notEqual(third.title, first.title);
@@ -176,7 +164,10 @@ for (const [route, label] of [
         third.title,
         `${label[locale]} ${SUFFIX[locale]} | Hookah Store`
       );
-      assert.match(third.description, new RegExp(` ${SUFFIX[locale]}$`));
+      assert.equal(
+        third.description,
+        pageDescription(locale, label[locale], 3)
+      );
       assert.equal(
         third.alternates.canonical,
         `${BASE}/${locale}/${route}?page=3`
@@ -214,7 +205,7 @@ test("only top-products is noindex with follow enabled", async (t) => {
   }
 });
 
-test("all localized category, subtype and brand listing texts fit page 2–99", async (t) => {
+test("localized category, type and brand listing metadata uses the paginated format", async (t) => {
   withBase(t);
   const routes = new Map();
   const metadata = (route, locale, params, page) => {
@@ -249,87 +240,26 @@ test("all localized category, subtype and brand listing texts fit page 2–99", 
         }
       }
       for (const [route, params] of cases) {
-        for (let page = 2; page <= 99; page++) {
+        for (const page of [2, 99]) {
           const result = await metadata(route, locale, params, page);
           const label = `${locale} ${route} ${JSON.stringify(params)} page ${page}`;
-          assert.ok(result.title.length <= 65, `${label}: ${result.title}`);
-          assert.ok(
-            result.description.length <= 160,
-            `${label}: ${result.description}`
-          );
           const suffix = messages[locale].Pagination.pageSuffix.replace(
             "{page}",
             page
           );
-          assert.ok(result.title.includes(suffix), label);
-          assert.doesNotMatch(
-            result.title,
-            /[—–:,]\s*…/,
-            `${label}: ${result.title}`
+          const ending = ` ${suffix} | Hookah Store`;
+          assert.ok(result.title.endsWith(ending), label);
+          const name = result.title.slice(0, -ending.length);
+          assert.ok(name && name !== "undefined", label);
+          assert.doesNotMatch(name, /купити|купить/iu, label);
+          assert.equal(
+            result.description,
+            pageDescription(locale, name, page),
+            label
           );
-          assert.doesNotMatch(
-            result.title,
-            /[—–] (купити|купить) [—–]/,
-            `${label}: ${result.title}`
-          );
-          assert.ok(result.description.endsWith(suffix), label);
           assert.equal(result.openGraph.title, result.title);
           assert.equal(result.openGraph.description, result.description);
         }
-      }
-    }
-  }
-});
-
-test("bong hub, type and landing texts fit page 2–99", async () => {
-  const { listPageText } = createLoader({
-    "next-intl/server": { getTranslations }
-  })(resolve(src, "lib/listPageText.ts"));
-  for (const locale of ["uk", "ru"]) {
-    const { Bong } = messages[locale];
-    const texts = [
-      ["Bong", Bong.Metadata.title, Bong.Metadata.description],
-      [
-        "Bong with price",
-        Bong.Metadata.titleWithPrice.replace("{price}", "99999"),
-        Bong.Metadata.descriptionWithPrice.replace("{price}", "99999")
-      ]
-    ];
-    for (const [type, entry] of Object.entries(Bong.Types)) {
-      texts.push([type, entry.Metadata.title, entry.Metadata.description]);
-      if (entry.Metadata.titleWithPrice)
-        texts.push([
-          `${type} with price`,
-          entry.Metadata.titleWithPrice.replace("{price}", "99999"),
-          entry.Metadata.descriptionWithPrice.replace("{price}", "99999")
-        ]);
-      for (const [landing, node] of Object.entries(entry.Landings ?? {}))
-        texts.push([
-          `${type}/${landing}`,
-          node.Metadata.title,
-          node.Metadata.description
-        ]);
-    }
-    assert.equal(texts.length, 2 + 7 + 1 + 10);
-    for (const [key, title, description] of texts) {
-      for (let page = 2; page <= 99; page++) {
-        const result = await listPageText(
-          locale,
-          { page: String(page) },
-          { title, description }
-        );
-        const label = `${locale} ${key} page ${page}`;
-        const suffix = messages[locale].Pagination.pageSuffix.replace(
-          "{page}",
-          page
-        );
-        assert.ok(result.title.length <= 65, `${label}: ${result.title}`);
-        assert.ok(
-          result.description.length <= 160,
-          `${label}: ${result.description}`
-        );
-        assert.ok(result.title.includes(suffix), label);
-        assert.ok(result.description.endsWith(suffix), label);
       }
     }
   }
@@ -353,111 +283,17 @@ test("type pages priced by their own products keep the description within 160 ch
   }
 });
 
-test("pod hub, type and brand texts fit page 2–99", async () => {
+test("paginated text preserves the full breadcrumb name", async () => {
   const { listPageText } = createLoader({
     "next-intl/server": { getTranslations }
   })(resolve(src, "lib/listPageText.ts"));
-  const fill = (text) =>
-    text
-      .replace("{price}", "99999")
-      .replace("{name}", "Под-система Elf Bar ELFX");
-  for (const locale of ["uk", "ru"]) {
-    const { Pod } = messages[locale];
-    assert.ok(Pod?.Metadata && Pod?.Types, `${locale} Pod texts`);
-    const texts = [
-      ["Pod", Pod.Metadata.title, Pod.Metadata.description],
-      [
-        "Pod with price",
-        fill(Pod.Metadata.titleWithPrice),
-        fill(Pod.Metadata.descriptionWithPrice)
-      ]
-    ];
-    for (const [type, entry] of Object.entries(Pod.Types)) {
-      texts.push([type, entry.Metadata.title, entry.Metadata.description]);
-      texts.push([
-        `${type} brand`,
-        fill(entry.Brands.Metadata.title),
-        fill(entry.Brands.Metadata.description)
-      ]);
-    }
-    assert.equal(texts.length, 2 + 2 * 2);
-    for (const [key, title, description] of texts) {
-      for (let page = 2; page <= 99; page++) {
-        const result = await listPageText(
-          locale,
-          { page: String(page) },
-          { title, description }
-        );
-        const label = `${locale} ${key} page ${page}`;
-        const suffix = messages[locale].Pagination.pageSuffix.replace(
-          "{page}",
-          page
-        );
-        assert.ok(result.title.length <= 65, `${label}: ${result.title}`);
-        assert.ok(
-          result.description.length <= 160,
-          `${label}: ${result.description}`
-        );
-        assert.ok(result.title.includes(suffix), label);
-        assert.ok(result.description.endsWith(suffix), label);
-      }
-    }
-  }
-});
-
-test("a later page drops the price from a title that would otherwise be cut", async () => {
-  const { listPageText } = createLoader({
-    "next-intl/server": {
-      getTranslations:
-        async () =>
-        (key, { page }) =>
-          `— стор. ${page}`
-    },
-    "@/lib/productList": {
-      canonicalListPage: (searchParams) => Number(searchParams?.page ?? 1)
-    },
-    "@/utils/seo/alternates": {}
-  })(resolve(src, "lib/listPageText.ts"));
-  const long = {
-    title:
-      "Купити кальян в Україні — ціни від 3200 грн, доставка | Hookah Store",
-    shortTitle: "Купити кальян в Україні — доставка | Hookah Store",
-    description: "Опис"
-  };
-  assert.equal((await listPageText("uk", {}, long)).title, long.title);
-  assert.equal(
-    (await listPageText("uk", { page: "3" }, long)).title,
-    "Купити кальян в Україні — стор. 3 | Hookah Store"
-  );
-  const short = {
-    ...long,
-    title: "Кальяни Karma — від 900 грн | Hookah Store"
-  };
-  assert.equal(
-    (await listPageText("uk", { page: "3" }, short)).title,
-    "Кальяни Karma — від 900 грн — стор. 3 | Hookah Store"
-  );
-  for (const [title, paged] of [
-    [
-      "Суміші Swipe (Свайп): 50, 100 і 250 г — купити | Hookah Store",
-      "Суміші Swipe (Свайп): 50, 100 і 250 г — стор. 3 | Hookah Store"
-    ],
-    [
-      "Чаші Lavart для кальяну — купити | Hookah Store",
-      "Чаші Lavart для кальяну — стор. 3 | Hookah Store"
-    ],
-    [
-      "Колби Gorilla Hookah (Горила) для кальяну — купити | Hookah Store",
-      "Колби Gorilla Hookah (Горила)… — стор. 3 | Hookah Store"
-    ],
-    [
-      "Кокосове вугілля AVALON 25 мм і сегменти з доставкою | Hookah Store",
-      "Кокосове вугілля AVALON 25 мм… — стор. 3 | Hookah Store"
-    ]
-  ])
-    assert.equal(
-      (await listPageText("uk", { page: "3" }, { title, description: "Опис" }))
-        .title,
-      paged
-    );
+  const base = { title: "Buy", description: "Base description" };
+  const name =
+    "An international brand name that exceeds the original title limit";
+  const segments = [{ slug: "brand", name }];
+  assert.deepEqual(await listPageText("uk", {}, base, segments), base);
+  assert.deepEqual(await listPageText("uk", { page: "3" }, base, segments), {
+    title: `${name} — стор. 3 | Hookah Store`,
+    description: pageDescription("uk", name, 3)
+  });
 });

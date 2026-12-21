@@ -35,6 +35,11 @@ import { Category } from "@/utils/types";
 export const dynamic = "force-dynamic";
 export const maxDuration = 45;
 
+const breadcrumbSegments = (params: { type: string }) => [
+  { slug: "pod" },
+  { slug: params.type }
+];
+
 export default async function PodType(props: {
   params: Promise<{ locale: "uk" | "ru"; type: string }>;
   searchParams: Promise<ListSearchParams>;
@@ -77,6 +82,11 @@ export default async function PodType(props: {
   ];
   const laterPage = isLaterListPage(searchParams);
 
+  const breadcrumbs = await getBreadcrumbProps(
+    locale,
+    breadcrumbSegments(params)
+  );
+
   return (
     <>
       <Head
@@ -84,16 +94,16 @@ export default async function PodType(props: {
           laterPage ? undefined : faqPageJsonLd(t.raw("faq")) ?? undefined
         }
       />
-      <Breadcrumb
-        {...await getBreadcrumbProps(locale, [
-          { slug: "pod" },
-          { slug: params.type }
-        ])}
-      />
+      <Breadcrumb {...breadcrumbs} />
       <ProductsPage
         initialList={initialList}
         loading={loading}
-        label={await listPageHeading(locale, searchParams, t("title"))}
+        label={await listPageHeading(
+          locale,
+          searchParams,
+          t("title"),
+          breadcrumbs
+        )}
         list={brands.length ? brands : null}
         category={Category.POD}
         type={params.type}
@@ -139,10 +149,15 @@ export async function generateMetadata(props: {
   });
   const image =
     data.types?.data?.at(0)?.attributes?.logo?.data?.attributes?.url;
-  const { title, description } = await listPageText(locale, searchParams, {
-    title: t("title"),
-    description: t("description")
-  });
+  const { title, description } = await listPageText(
+    locale,
+    searchParams,
+    {
+      title: t("title"),
+      description: t("description")
+    },
+    breadcrumbSegments(params)
+  );
   return {
     title,
     description,

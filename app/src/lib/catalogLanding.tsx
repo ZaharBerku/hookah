@@ -46,7 +46,10 @@ import {
 import { encodeFilterPage } from "@/utils/catalog/filterPageKey";
 import { getLocale } from "@/utils/helpers";
 import { buildAlternates } from "@/utils/seo/alternates";
-import { getBreadcrumbProps } from "@/utils/seo/breadcrumbs";
+import {
+  type BreadcrumbProps,
+  getBreadcrumbProps
+} from "@/utils/seo/breadcrumbs";
 import { faqPageJsonLd } from "@/utils/seo/faqJsonLd";
 import { productItemListJsonLd } from "@/utils/seo/itemListJsonLd";
 import { SITE_NAME, SITE_OPEN_GRAPH_IMAGES } from "@/utils/seo/openGraph";
@@ -85,19 +88,28 @@ async function requireLanding(
     ? withDeliveryFacts(messages, texts, sectionKey, slug)
     : texts;
   const section: LandingSection = LANDING_SECTIONS[sectionKey];
+  const crumbName = landingCrumbName(messages, sectionKey);
+  const parts = section.path.split("/");
+  const breadcrumbSegments = parts.map((part, index) =>
+    crumbName && index === parts.length - 1
+      ? { slug: part, name: crumbName }
+      : { slug: part }
+  );
+  breadcrumbSegments.push({ slug, name: entry.name });
   return {
     landing,
     entry,
     section,
     messages,
-    crumbName: landingCrumbName(messages, sectionKey)
+    breadcrumbSegments
   };
 }
 
 async function listingContent(
   locale: "uk" | "ru",
   { landing, entry, section }: Landing,
-  searchParams: ListSearchParams
+  searchParams: ListSearchParams,
+  breadcrumbs: BreadcrumbProps
 ) {
   const { category, type, brandSlug } = section;
   const filterPage = filterPageOf(section);
@@ -108,7 +120,12 @@ async function listingContent(
       ? undefined
       : listingFilterMissing({ locale, page: filterPage, type, searchParams })
   ]);
-  const label = await listPageHeading(locale, searchParams, entry.title);
+  const label = await listPageHeading(
+    locale,
+    searchParams,
+    entry.title,
+    breadcrumbs
+  );
   const content = brandSlug ? (
     <BrandPage
       key="list"
@@ -206,14 +223,9 @@ export async function catalogLandingPage(
   const searchParams = await props.searchParams;
   const locale = getLocale(params);
   const found = await requireLanding(locale, sectionKey, slug);
-  const { landing, entry, section, crumbName } = found;
+  const { landing, entry, breadcrumbSegments } = found;
   const laterPage = !landing.selection && isLaterListPage(searchParams);
-  const parts = section.path.split("/");
-  const crumbs = parts.map((part, index) =>
-    crumbName && index === parts.length - 1
-      ? { slug: part, name: crumbName }
-      : { slug: part }
-  );
+  const breadcrumbs = await getBreadcrumbProps(locale, breadcrumbSegments);
 
   return (
     <>
@@ -222,15 +234,10 @@ export async function catalogLandingPage(
           laterPage ? undefined : faqPageJsonLd(entry.faq) ?? undefined
         }
       />
-      <Breadcrumb
-        {...await getBreadcrumbProps(locale, [
-          ...crumbs,
-          { slug, name: entry.name }
-        ])}
-      />
+      <Breadcrumb {...breadcrumbs} />
       {landing.selection
         ? await selectionContent(locale, found, searchParams)
-        : await listingContent(locale, found, searchParams)}
+        : await listingContent(locale, found, searchParams, breadcrumbs)}
       {laterPage || !landing.city ? null : cityDelivery(locale, found)}
       {laterPage ? null : (
         <SectionText sections={entry.sections ?? []} locale={locale} />
@@ -265,14 +272,19 @@ export async function catalogLandingMetadata(
   const params = await props.params;
   const searchParams = await props.searchParams;
   const locale = getLocale(params);
-  const { landing, entry, section } = await requireLanding(
+  const { landing, entry, section, breadcrumbSegments } = await requireLanding(
     locale,
     sectionKey,
     slug
   );
   const { title, description } = landing.selection
     ? entry.Metadata
-    : await listPageText(locale, searchParams, entry.Metadata);
+    : await listPageText(
+        locale,
+        searchParams,
+        entry.Metadata,
+        breadcrumbSegments
+      );
   const path = landingPath(landing);
   // A city page indexes its first page only; later pages repeat the section listing.
   const robots = !landing.indexable

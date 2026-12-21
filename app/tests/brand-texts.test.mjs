@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { createRequire } from "node:module";
-import { dirname, resolve } from "node:path";
+import { resolve } from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 import { runInThisContext } from "node:vm";
@@ -46,7 +46,7 @@ const intl = {
 
 const load = (file, mocks = {}) => {
   const filename = resolve(src, file);
-  const module = { exports: {} };
+  const loaded = { exports: {} };
   const localRequire = (specifier) => {
     if (Object.hasOwn(mocks, specifier)) return mocks[specifier];
     if (specifier.startsWith("@/")) {
@@ -63,8 +63,8 @@ const load = (file, mocks = {}) => {
   });
   runInThisContext(`(function(require,module,exports){${outputText}\n})`, {
     filename
-  })(localRequire, module, module.exports);
-  return module.exports;
+  })(localRequire, loaded, loaded.exports);
+  return loaded.exports;
 };
 
 const SectionFAQ = () => null;
@@ -363,7 +363,7 @@ test("a written heading does not replace the hookah brand H1", async (t) => {
   }
 });
 
-test("page 2 of a hookah brand keeps the template title with the page suffix", async () => {
+test("page 2 of a hookah brand uses the unpriced breadcrumb name", async () => {
   const productList = {
     canonicalListPage: (searchParams) => Number(searchParams?.page ?? 1),
     getInitialProductList: async () => ({ products: [] })
@@ -389,8 +389,7 @@ test("page 2 of a hookah brand keeps the template title with the page suffix", a
       params: { locale, brand: "karma" },
       searchParams: { page: "2" }
     };
-    const kind = kindOf(locale, "karma").toLocaleLowerCase(locale);
-    const paged = `Karma (${aliasOf(locale, "karma")}): ${kind} ${suffix} | Hookah Store`;
+    const paged = `Karma ${suffix} | Hookah Store`;
     assert.equal((await priced.generateMetadata(request)).title, paged);
     assert.equal((await unpriced.generateMetadata(request)).title, paged);
   }

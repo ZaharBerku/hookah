@@ -45,6 +45,13 @@ async function requireSubtypeBrand(
   return { ...gate, brand, brandRow, name };
 }
 
+const breadcrumbSegments = (
+  type: string,
+  current: { slug: string; name: string },
+  brand: string,
+  name: string
+) => [{ slug: "accessory" }, { slug: type }, current, { slug: brand, name }];
+
 export async function subtypeBrandPage(
   subtype: string,
   props: SubtypePageProps
@@ -78,16 +85,14 @@ export async function subtypeBrandPage(
         getCategoryPriceRange(Category.ACCESSORY, brand, type, { subtype })
       );
 
+  const breadcrumbs = await getBreadcrumbProps(
+    locale,
+    breadcrumbSegments(type, current, brand, name)
+  );
+
   return (
     <>
-      <Breadcrumb
-        {...await getBreadcrumbProps(locale, [
-          { slug: "accessory" },
-          { slug: type },
-          { slug: subtype, name: current.name },
-          { slug: brand, name }
-        ])}
-      />
+      <Breadcrumb {...breadcrumbs} />
       <Head structuredData={productItemListJsonLd(locale, initialList)} />
       <BrandPage
         initialList={initialList}
@@ -95,7 +100,8 @@ export async function subtypeBrandPage(
         label={await listPageHeading(
           locale,
           searchParams,
-          brandTexts.heading ?? name
+          brandTexts.heading ?? name,
+          breadcrumbs
         )}
         intro={intro}
         slugBrand={brand}
@@ -119,7 +125,7 @@ export async function subtypeBrandMetadata(
   const searchParams = await props.searchParams;
   const locale = getLocale(params);
   const { type } = params;
-  const { entry, brand, brandRow, name } = await requireSubtypeBrand(
+  const { entry, current, brand, brandRow, name } = await requireSubtypeBrand(
     locale,
     type,
     subtype,
@@ -143,12 +149,17 @@ export async function subtypeBrandMetadata(
         : name,
       typeof entry.title === "string" ? entry.title : undefined
     );
-  const { title, description } = await listPageText(locale, searchParams, {
-    title: brandTitle,
-    description:
-      brandDescription ??
-      t("description", { name, slug: brand.replace(/-/g, "_") })
-  });
+  const { title, description } = await listPageText(
+    locale,
+    searchParams,
+    {
+      title: brandTitle,
+      description:
+        brandDescription ??
+        t("description", { name, slug: brand.replace(/-/g, "_") })
+    },
+    breadcrumbSegments(type, current, brand, name)
+  );
   return {
     title,
     description,

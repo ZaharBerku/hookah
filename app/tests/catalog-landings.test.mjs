@@ -33,18 +33,6 @@ const { CITY_SLUGS, LANDING_SECTIONS, LANDING_SECTION_KEYS, landingCities } =
   registry;
 const INDEXABLE = ["kyiv", "kharkiv", "lviv", "odesa", "dnipro"];
 
-// The registry with bong cities switched on, as the one config entry would do.
-const withBongCities = (code, options) =>
-  runInThisContext(
-    options.filename.endsWith(`${sep}catalogLandings.ts`)
-      ? code.replace(
-          /(namespace: "CityLandings\.bong\.Cities",[\s\S]*?cities: )\[[^\]]*\]/,
-          "$1exports.CITY_SLUGS"
-        )
-      : code,
-    options
-  );
-
 // The registry with one section's indexable cities narrowed, as the config field would do.
 const withIndexable = (path, cities) => (code, options) =>
   runInThisContext(
@@ -149,17 +137,28 @@ test("the registry keeps every section's landings on unique, product-free slugs"
   );
   assert.deepEqual([...landingCities("swipe")], [...CITY_SLUGS]);
   for (const key of ["bong", "coal"]) {
-    assert.deepEqual([...landingCities(key)], ["kyiv"], key);
-    assert.deepEqual([...registry.indexableLandingCities(key)], ["kyiv"], key);
+    assert.deepEqual(
+      [...landingCities(key)].sort(),
+      [...INDEXABLE].sort(),
+      key
+    );
+    assert.deepEqual(
+      [...registry.indexableLandingCities(key)].sort(),
+      [...INDEXABLE].sort(),
+      key
+    );
   }
   assert.equal(new Set(CITY_SLUGS).size, 12);
   for (const key of ["hookah", "swipe"])
     assert.deepEqual([...registry.indexableLandingCities(key)], INDEXABLE);
-  assert.deepEqual([...registry.indexableLandingCities("pod")], ["kyiv"]);
+  assert.deepEqual(
+    [...registry.indexableLandingCities("pod")].sort(),
+    [...INDEXABLE].sort()
+  );
   for (const { section, city, slug, indexable } of registry.CATALOG_LANDINGS)
     assert.equal(
       indexable,
-      !city || (section === "pod" ? slug === "kyiv" : INDEXABLE.includes(slug)),
+      !city || INDEXABLE.includes(slug),
       `${section}/${slug}`
     );
   assert.ok(
@@ -205,7 +204,12 @@ test("a city page links the same city's pages of other sections only while they 
     "pod"
   ]);
   assert.deepEqual(sameCity(registry, "swipe", "rivne"), []);
-  assert.deepEqual(sameCity(registry, "pod", "lviv"), ["hookah", "swipe"]);
+  assert.deepEqual(sameCity(registry, "pod", "lviv"), [
+    "hookah",
+    "swipe",
+    "bong",
+    "coal"
+  ]);
   const closed = createLoader(
     {},
     withSwipeIndexable(["kyiv"])
@@ -216,7 +220,11 @@ test("a city page links the same city's pages of other sections only while they 
     "coal",
     "pod"
   ]);
-  assert.deepEqual(sameCity(closed, "hookah", "odesa"), []);
+  assert.deepEqual(sameCity(closed, "hookah", "odesa"), [
+    "bong",
+    "coal",
+    "pod"
+  ]);
   assert.deepEqual(sameCity(closed, "hookah", "rivne"), []);
 });
 
@@ -355,6 +363,7 @@ const strapi =
       ...(request.variables.fill ? { fill: { data: [] } } : {})
     });
     const answers = {
+      GetCityReviews: () => ({ cityReviews: [] }),
       GetLandingPicks: selection,
       GetLandingFill: selection,
       GetLandingSelection: selection,
@@ -419,8 +428,7 @@ const loadLanding = ({
   messages = messagesWithTexts,
   answer = strapi(),
   calls = [],
-  bongCities = false,
-  transform = bongCities ? withBongCities : undefined
+  transform
 } = {}) =>
   createLoader(
     pageStubs(messages, answer, calls),
@@ -458,11 +466,6 @@ const alternates = (locale, path, suffix = "") => ({
     "x-default": `${BASE}/uk/${path}${suffix}`
   }
 });
-
-const listFilters = (calls) =>
-  calls.flatMap(({ variables }) =>
-    variables?.filters ? [variables.filters.and?.[0] ?? variables.filters] : []
-  );
 
 for (const locale of LOCALES) {
   const messages = messagesWithTexts[locale];
@@ -508,14 +511,7 @@ for (const locale of LOCALES) {
       assert.deepEqual(
         order,
         indexable
-          ? [
-              Head,
-              Breadcrumb,
-              LandingSelection,
-              CityDelivery,
-              SectionText,
-              SectionFAQ
-            ]
+          ? [Head, Breadcrumb, LandingSelection, CityDelivery, SectionFAQ]
           : [
               Head,
               Breadcrumb,
@@ -536,7 +532,7 @@ for (const locale of LOCALES) {
             .selection.products.map(({ id }) => id)
         );
         assert.match(
-          selection.subtitle,
+          selection.heading,
           new RegExp(messages.CityDelivery.Cities[city].of)
         );
         assert.deepEqual(selection.all, {
@@ -557,9 +553,11 @@ for (const locale of LOCALES) {
           new RegExp(`/${locale}/hookah/${city}\\)`)
         );
       else assert.equal(delivery.sameCity, undefined, city);
-      const { sections } = find(tree, SectionText).props;
-      assert.equal(sections.length, texts.sections.length);
-      assert.doesNotMatch(JSON.stringify(sections), /\{\w+\}/);
+      const copy = indexable
+        ? find(tree, LandingSelection).props.intro
+        : find(tree, SectionText).props.sections;
+      assert.ok(copy.length);
+      assert.doesNotMatch(JSON.stringify(copy), /\{\w+\}/);
       assert.equal(
         find(tree, SectionFAQ).props.nameTranslations,
         `CityLandings.swipe.Cities.${city}`
@@ -692,10 +690,10 @@ for (const locale of LOCALES) {
     };
     for (const [section, slug, options] of [
       ["swipe", "kyiv", { messages: withoutTexts }],
-      ["bong", "odesa", {}],
+      ["bong", "rivne", {}],
       ["bong", "kyiv", { messages: withoutTexts }],
-      ["bong", "odesa", { messages: withoutTexts, bongCities: true }],
-      ["coal", "odesa", {}],
+      ["bong", "odesa", { messages: withoutTexts }],
+      ["coal", "rivne", {}],
       ["coal", "kyiv", { messages: withoutTexts }]
     ]) {
       const { catalogLandingRoute } = loadLanding({
@@ -715,53 +713,6 @@ for (const locale of LOCALES) {
       catalogLandingRoute("swipe", "london").Page(request(locale)),
       isNotFound
     );
-  });
-
-  test(`bong city landings render once their config entry and texts exist in ${locale}`, async (t) => {
-    withBase(t);
-    const calls = [];
-    const { catalogLandingRoute } = loadLanding({
-      bongCities: true,
-      answer: strapi({ total: 5 }),
-      calls
-    });
-    const texts = messages.CityLandings.bong.Cities.odesa;
-    const route = catalogLandingRoute("bong", "odesa");
-    const metadata = await route.generateMetadata(request(locale));
-    assert.equal(metadata.title, texts.Metadata.title);
-    assert.equal(metadata.robots, undefined);
-    assert.deepEqual(
-      metadata.alternates,
-      alternates(locale, "bong/bonhy/odesa")
-    );
-    const tree = await route.Page(request(locale));
-    const { props } = find(tree, ProductsPage);
-    assert.equal(props.label, texts.title);
-    assert.equal(props.category, "bong");
-    assert.equal(props.type, "bonhy");
-    assert.equal(props.defaultPageFilter, "bong:bonhy");
-    assert.equal(props.landing, undefined);
-    const crumbs = breadcrumbJsonLd(
-      find(tree, Breadcrumb).props
-    ).itemListElement;
-    assert.deepEqual(
-      crumbs.map(({ item }) => item),
-      [
-        `${BASE}/${locale}`,
-        `${BASE}/${locale}/bong`,
-        `${BASE}/${locale}/bong/bonhy`,
-        `${BASE}/${locale}/bong/bonhy/odesa`
-      ]
-    );
-    assert.equal(crumbs.at(-1).name, texts.name);
-    for (const filters of listFilters(calls)) {
-      assert.deepEqual(filters.category, { name: { eq: "bong" } });
-      assert.deepEqual(filters.type, { slugType: { eq: "bonhy" } });
-    }
-    const empty = await loadLanding({ bongCities: true })
-      .catalogLandingRoute("bong", "odesa")
-      .generateMetadata(request(locale));
-    assert.deepEqual(empty.robots, { index: false, follow: true });
   });
 }
 
@@ -997,111 +948,61 @@ test("the sitemap skips landing totals when no product sits under a landing sect
   assert.ok(urls.includes(`${BASE}/uk/tobacco/darkside/3-darkside-mint`));
 });
 
-const KYIV_LISTINGS = [
-  {
-    section: "bong",
-    path: "bong/bonhy/kyiv",
-    category: "bong",
-    type: "bonhy",
-    filterPage: "bong:bonhy",
-    crumbs: ["bong", "bong/bonhy"]
-  },
-  {
-    section: "coal",
-    path: "coal/kyiv",
-    category: "coal",
-    type: undefined,
-    filterPage: "coal",
-    crumbs: ["coal"]
-  }
-];
+const EXPANDED_SECTIONS = ["bong", "coal"];
 
 for (const locale of LOCALES) {
-  test(`the Kyiv bong and coal pages list their whole section under their own texts in ${locale}`, async (t) => {
+  test(`bong and coal city pages select their own products and metadata in ${locale}`, async (t) => {
     withBase(t);
-    for (const {
-      section,
-      path,
-      category,
-      type,
-      filterPage,
-      crumbs
-    } of KYIV_LISTINGS) {
-      const texts = realMessages[locale].CityLandings[section].Cities.kyiv;
-      const calls = [];
-      const route = loadLanding({
-        messages: realMessages,
-        answer: strapi({ total: 5 }),
-        calls
-      }).catalogLandingRoute(section, "kyiv");
-      const metadata = await route.generateMetadata(request(locale));
-      assert.equal(metadata.title, texts.Metadata.title, path);
-      assert.equal(metadata.description, texts.Metadata.description, path);
-      assert.equal(metadata.robots, undefined, path);
-      assert.deepEqual(metadata.alternates, alternates(locale, path));
-
-      const tree = await route.Page(request(locale));
-      const { props } = find(tree, ProductsPage);
-      assert.equal(props.label, texts.title, path);
-      assert.equal(props.category, category, path);
-      assert.equal(props.type, type, path);
-      assert.equal(props.landing, undefined, path);
-      assert.equal(props.defaultPageFilter, filterPage, path);
-      const heads = [tree.props.children]
-        .flat(Infinity)
-        .filter((element) => element?.type === Head);
-      assert.equal(heads[0].props.structuredData["@type"], "FAQPage", path);
-      assert.equal(
-        heads[0].props.structuredData.mainEntity.length,
-        texts.faq.length
-      );
-      assert.ok(
-        heads.some(({ key }) => key === "item-list"),
-        `${path} renders the ItemList slot`
-      );
-      assert.deepEqual(find(tree, SectionText).props.sections, texts.sections);
-      const delivery = find(tree, CityDelivery).props;
-      assert.equal(delivery.block.items.length >= 4, true, path);
-      assert.deepEqual(
-        delivery.paragraphs,
-        texts.delivery.flatMap(({ paragraphs }) => paragraphs)
-      );
-      const crumbItems = breadcrumbJsonLd(
-        find(tree, Breadcrumb).props
-      ).itemListElement;
-      assert.deepEqual(
-        crumbItems.map(({ item }) => item),
-        [
-          `${BASE}/${locale}`,
-          ...crumbs.map((crumb) => `${BASE}/${locale}/${crumb}`),
-          `${BASE}/${locale}/${path}`
-        ]
-      );
-      assert.equal(crumbItems.at(-1).name, texts.name);
-      assert.ok(listFilters(calls).length > 0, path);
-      for (const filters of listFilters(calls)) {
-        assert.deepEqual(filters.category, { name: { eq: category } });
-        assert.deepEqual(filters.type, { slugType: { eq: type } });
+    for (const section of EXPANDED_SECTIONS) {
+      for (const city of INDEXABLE) {
+        const landing = registry.catalogLandingOf(section, city);
+        const path = registry.landingPath(landing);
+        const texts = realMessages[locale].CityLandings[section].Cities[city];
+        const calls = [];
+        const route = loadLanding({
+          messages: realMessages,
+          answer: strapi({ total: 5 }),
+          calls
+        }).catalogLandingRoute(section, city);
+        const metadata = await route.generateMetadata(request(locale));
+        assert.equal(metadata.title, texts.Metadata.title, path);
+        assert.doesNotMatch(metadata.description, /\{\w+\}/, path);
+        assert.equal(metadata.robots, undefined, path);
+        assert.deepEqual(metadata.alternates, alternates(locale, path));
+        const tree = await route.Page(request(locale));
+        const selection = find(tree, LandingSelection).props;
+        assert.equal(selection.label, texts.title);
+        assert.deepEqual(
+          selection.products.map(({ attributes }) => attributes.odId),
+          landing.selection.products.map(({ id }) => id)
+        );
+        assert.equal(
+          selection.all.href,
+          `/${locale}/${registry.LANDING_SECTIONS[section].path}`
+        );
+        assert.equal(
+          find(tree, Head).props.structuredData.mainEntity.length,
+          texts.faq.length
+        );
+        const delivery = find(tree, CityDelivery).props;
+        assert.equal(delivery.block.items.length, section === "bong" ? 5 : 4);
+        assert.equal(registry.sameCityLandings(landing).length, 4);
+        assert.ok(
+          calls.some(
+            ({ variables }) =>
+              variables.city === city && variables.section === section
+          )
+        );
+        const empty = await loadLanding({ messages: realMessages })
+          .catalogLandingRoute(section, city)
+          .generateMetadata(request(locale));
+        assert.deepEqual(empty.robots, { index: false, follow: true }, path);
       }
-
-      const empty = await loadLanding({ messages: realMessages })
-        .catalogLandingRoute(section, "kyiv")
-        .generateMetadata(request(locale));
-      assert.deepEqual(empty.robots, { index: false, follow: true }, path);
-
-      const later = await loadLanding({
-        messages: realMessages,
-        answer: strapi({ total: 60 })
-      })
-        .catalogLandingRoute(section, "kyiv")
-        .generateMetadata(request(locale, { page: "2" }));
-      assert.deepEqual(later.robots, { index: false, follow: true }, path);
-      assert.deepEqual(later.alternates, alternates(locale, path, "?page=2"));
     }
   });
 }
 
-test("clean Kyiv bong and coal URLs are served from their static copy", async () => {
+test("all five bong and coal selection routes serve the cached copy and strip list parameters", async () => {
   const { AsyncLocalStorage } = await import("node:async_hooks");
   globalThis.AsyncLocalStorage ??= AsyncLocalStorage;
   const { NextRequest } = appRequire("next/server");
@@ -1110,25 +1011,38 @@ test("clean Kyiv bong and coal URLs are served from their static copy", async ()
   try {
     const middleware = createLoader({})(join(src, "middleware.ts")).default;
     for (const locale of LOCALES) {
-      for (const { path } of KYIV_LISTINGS) {
-        const response = await middleware(
-          new NextRequest(`https://store.example/${locale}/${path}`)
-        );
-        assert.equal(
-          response.headers.get("x-middleware-rewrite"),
-          `https://store.example/${locale}/cached-listing/${path}`
-        );
-        const copy = join(
-          appDir,
-          "[locale]",
-          "cached-listing",
-          path,
-          "page.tsx"
-        );
-        assert.match(
-          readFileSync(copy, "utf8"),
-          new RegExp(`from "@/app/\\[locale\\]/${path}/page";`)
-        );
+      for (const section of EXPANDED_SECTIONS) {
+        for (const city of INDEXABLE) {
+          const path = registry.landingPath(
+            registry.catalogLandingOf(section, city)
+          );
+          const url = `https://store.example/${locale}/${path}`;
+          const response = await middleware(new NextRequest(url));
+          assert.equal(
+            response.headers.get("x-middleware-rewrite"),
+            `https://store.example/${locale}/cached-listing/${path}`
+          );
+          const redirect = await middleware(
+            new NextRequest(`${url}?page=2&sort=cheap&utm_source=test`)
+          );
+          assert.equal(redirect.status, 308);
+          assert.equal(
+            redirect.headers.get("location"),
+            `${url}?utm_source=test`
+          );
+          const copy = join(
+            appDir,
+            "[locale]",
+            "cached-listing",
+            path,
+            "page.tsx"
+          );
+          assert.ok(
+            readFileSync(copy, "utf8").includes(
+              `from "@/app/[locale]/${path}/page";`
+            )
+          );
+        }
       }
     }
   } finally {
@@ -1136,7 +1050,7 @@ test("clean Kyiv bong and coal URLs are served from their static copy", async ()
   }
 });
 
-test("a city page that lists its whole section is never dated before the city texts", (t) => {
+test("city sitemap entries are never dated before the city texts", (t) => {
   withBase(t);
   const sitemapLandings = createLoader({})(
     resolve(src, "app/sitemapCatalogLandings.ts")

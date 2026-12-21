@@ -1,6 +1,7 @@
 "use strict";
 
 const { REVIEW_UID } = require("./content-types");
+const { cityReviews } = require("./city");
 const { publicReview } = require("./create");
 
 const PRODUCT_UID = "api::product.product";
@@ -57,9 +58,28 @@ module.exports = (strapi) => ({ nexus }) => ({
         t.nonNull.list.nonNull.field("reviews", { type: "ProductReview" });
       },
     }),
+    nexus.objectType({
+      name: "CityReview",
+      definition(t) {
+        t.nonNull.id("id");
+        t.nonNull.int("rating");
+        t.string("text");
+        t.nonNull.string("firstName");
+        t.nonNull.string("product");
+      },
+    }),
     nexus.extendType({
       type: "Query",
       definition(t) {
+        t.nonNull.list.nonNull.field("cityReviews", {
+          type: "CityReview",
+          args: {
+            section: nexus.nonNull(nexus.stringArg()),
+            city: nexus.nonNull(nexus.stringArg()),
+            locale: nexus.nonNull(nexus.stringArg()),
+          },
+          resolve: (_, args) => cityReviews(strapi, args),
+        });
         t.nonNull.field("productReviews", {
           type: "ProductReviewsPayload",
           args: {
@@ -73,6 +93,7 @@ module.exports = (strapi) => ({ nexus }) => ({
     }),
   ],
   resolversConfig: {
+    "Query.cityReviews": { auth: { scope: ["api::product.product.find"] } },
     "Query.productReviews": { auth: { scope: ["api::product.product.find"] } },
   },
 });

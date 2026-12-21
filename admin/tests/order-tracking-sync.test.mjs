@@ -1,0 +1,488 @@
+import assert from "node:assert/strict";
+import { createRequire } from "node:module";
+import { after, afterEach, before, beforeEach, test } from "node:test";
+import { setTimeout as delay } from "node:timers/promises";
+import { CANCELLED, CONFIRMED, DONE, PROCESSING, SHIPPED, createOrderFixtures } from "./order-fixtures.mjs";
+import { startStrapi } from "./support/strapi.mjs";
+import { createFakeSheet } from "./support/fake-sheet.mjs";
+import { fakeClient } from "./support/telegram-client.mjs";
+
+const require = createRequire(import.meta.url);
+const { queuedOrderReports } = require("../src/order-report/events");
+const { reconcileOrders } = require("../src/order-report/reconcile");
+const { registerOrderPosts, postsOf } = require("../src/order-telegram/posts");
+const { parseTracking } = require("../src/order-tracking/commands");
+const { applyTracking } = require("../src/order-tracking/operations");
+const { readTrackingProgress } = require("../src/order-tracking/progress");
+const { startTracking, stopTracking } = require("../src/order-tracking/scheduler");
+const { TRACKING, SHIPMENTS, COMMANDS, POLL_MS, readTracking, expireProposals } = require("../src/order-tracking/store");
+const { syncTracking } = require("../src/order-tracking/sync");
+
+const phone = "380500000000";
+const placed = new Date("2026-12-18T09:00:00Z");
+const live = { mode: "live", apiKey: "local-test-key", verified: true };
+const sheet = "Доходи";
+let app, strapi, f, telegram, report, time;
+let id = 1000;
+const number = () => String(99000000000000 + ++id);
+const now = () => time;
+const next = () => { time += POLL_MS; };
+const settle = async () => {
+  await strapi.db.settleTransactionHooks();
+  const deadline = Date.now() + 5000;
+  while (queuedOrderReports(strapi).length) {
+    if (Date.now() > deadline) assert.fail("order report did not settle");
+    await delay(5);
+  }
+};
+
+before(async () => {
+  app = await startStrapi({ name: "tracking_sync", listen: true });
+  strapi = app.strapi;
+  f = createOrderFixtures(strapi);
+});
+beforeEach(async () => {
+  await f.db(TRACKING).delete();
+  await f.db(SHIPMENTS).delete();
+  time = Date.parse("2026-12-20T12:00:00Z");
+  strapi.config.set("order-tracking", { ...live });
+  strapi.config.set("order-telegram", { channelId: "-1001000" });
+  telegram = fakeClient();
+  report = createFakeSheet();
+  strapi.orderTelegramClient = telegram;
+});
+afterEach(async () => {
+  await stopTracking(strapi);
+  await settle();
+  delete strapi.orderTelegramClient;
+  delete strapi.orderReportClient;
+});
+after(() => app?.stop());
+
+const command = (order, text, messageId = ++id) => applyTracking(strapi, order.id, parseTracking(text), {
+  messageId, actor: "admin", admin: true, now: () => new Date(time),
+});
+const propose = async (order, text, messageId) => {
+  const result = await command(order, text, messageId);
+  assert.equal(result.outcome, "pending");
+  return result.text.match(/confirm [a-f0-9]+$/)[0];
+};
+const confirm = async (order, text) => {
+  const result = await command(order, await propose(order, text));
+  assert.equal(result.outcome, "tracking");
+};
+const add = async (order, text) => assert.equal((await command(order, text)).outcome, "tracking");
+const state = (order) => readTracking(f.db, order.id);
+const progress = async (order) => (await readTrackingProgress(strapi, [order.id], time)).get(order.id);
+const makeOrder = async (product) => {
+  const order = product
+    ? await f.createOrder([{ compositeId: product.compositeId, quantity: 1 }], { phoneNumber: phone })
+    : await f.insertOrder({ status: PROCESSING, name: "Client", phone_number: phone });
+  await f.orders().where({ id: order.id }).update({ created_at: placed });
+  await registerOrderPosts(strapi, order.id, [{ messageId: ++id, text: "order\nitems" }]);
+  await settle();
+  return order;
+};
+const tracked = async () => {
+  const order = await makeOrder();
+  const ttn = number();
+  await add(order, ttn);
+  return { order, ttn };
+};
+const row = (Number, code = 9, extra = {}) => ({
+  Number, StatusCode: String(code), OwnerDocumentType: "", LastCreatedOnTheBasisDocumentType: "",
+  PhoneRecipient: phone, DateCreated: "18-12-2026 13:00:00",
+  RecipientDateTime: [9, 10, 11].includes(code) ? "20.12.2026 12:00:00" : "",
+  ...extra,
+});
+const reply = (data) => Response.json({ success: true, data, errors: [], warnings: [] });
+const poll = async (rows, during) => {
+  const summary = await syncTracking(strapi, {
+    now,
+    fetchImpl: async (...args) => {
+      await during?.(...args);
+      return reply(rows);
+    },
+  });
+  await settle();
+  assert.equal(summary.failed, 0);
+  return summary;
+};
+
+test("never combines replies across polls, ships on acceptance and pays once on full receipt", async () => {
+  const product = await f.catalog.coal();
+  const order = await makeOrder(product);
+  const stock = await f.stock(product);
+  const a = number();
+  const b = number();
+  strapi.orderReportClient = report.client;
+  await add(order, "2/2 " + b);
+  assert.equal((await poll([row(b)])).problem, 1);
+  assert.deepEqual(await progress(order), { total: 2, registered: 1, delivered: 1, accepted: 1, problem: "slots" });
+  await add(order, "1/2 " + a);
+  await poll([row(a)]);
+  assert.equal((await progress(order)).problem, "retry");
+  next();
+  await poll([row(b), row(a, 1)]);
+  assert.equal(await f.statusOf(order), PROCESSING);
+  assert.deepEqual(report.calls, []);
+  assert.deepEqual(telegram.calls, []);
+  next();
+  assert.equal((await poll([row(b), row(a, 7)])).shipped, 1);
+  assert.equal(await f.statusOf(order), SHIPPED);
+  assert.equal(report.cell(sheet, "I2"), "Перевірити");
+  assert.equal((await progress(order)).problem, null);
+  next();
+  await poll([row(a, 8), row(b, 9)]);
+  assert.equal(await f.statusOf(order), SHIPPED);
+  next();
+  assert.equal((await poll([row(b, 11), row(a, 10)])).done, 1);
+  assert.equal(await f.statusOf(order), DONE);
+  assert.equal(report.cell(sheet, "I2"), "Так");
+  assert.equal(report.cell(sheet, "T2"), "Так");
+  assert.deepEqual(await f.stock(product), stock);
+  assert.equal(await f.isReserved(order), true);
+  const saved = await f.orderRow(order);
+  assert.equal(saved.status_comment_id, null);
+  assert.equal(saved.status_changed_by, "Нова пошта");
+  assert.match((await postsOf(strapi, order.id))[0].header, /^✅/);
+  assert.deepEqual(telegram.calls.map(({ method }) => method), ["editMessageText", "editMessageText"]);
+  assert.doesNotMatch(JSON.stringify([telegram.calls, await progress(order), report.calls]), new RegExp([a, b, phone].join("|")));
+  const writes = report.writes();
+  assert.equal(writes.filter(({ data }) => data.some(({ range }) => /[A-Z]2:/.test(range))).length, 2);
+  next();
+  let called = false;
+  await poll([], () => { called = true; });
+  assert.equal(called, false);
+  assert.deepEqual(report.writes(), writes);
+  assert.equal(telegram.calls.length, 2);
+});
+
+test("off and dry-run leave the order, evidence, Telegram, stock and report untouched", async () => {
+  const product = await f.catalog.coal();
+  const order = await makeOrder(product);
+  const ttn = number();
+  await add(order, ttn);
+  const stock = await f.stock(product);
+  const before = await f.orderRow(order);
+  const stored = await state(order);
+  strapi.orderReportClient = report.client;
+  let calls = 0;
+  const count = () => { calls += 1; };
+  strapi.config.set("order-tracking", { ...live, verified: false });
+  assert.equal((await poll([row(ttn)], count)).mode, "off");
+  assert.equal(calls, 0);
+  strapi.config.set("order-tracking", { ...live, mode: "dry-run" });
+  assert.equal((await poll([row(ttn)], count)).done, 1);
+  assert.equal(calls, 1);
+  assert.deepEqual(await state(order), stored);
+  assert.deepEqual(await f.orderRow(order), before);
+  assert.deepEqual(await f.stock(product), stock);
+  assert.deepEqual(report.calls, []);
+  assert.deepEqual(telegram.calls, []);
+});
+
+test("preserves a manual paid cell and retries a failed header without replaying completion", async () => {
+  const { order, ttn } = await tracked();
+  strapi.orderReportClient = report.client;
+  await poll([row(ttn, 4)]);
+  report.setCell(sheet, "I2", "Повернення");
+  telegram.fail("editMessageText", new Error("temporary"));
+  next();
+  assert.equal((await poll([row(ttn)])).done, 1);
+  assert.equal(report.cell(sheet, "H2"), DONE);
+  assert.equal(report.cell(sheet, "I2"), "Повернення");
+  assert.equal(report.cell(sheet, "T2"), "Перевірити");
+  assert.match((await postsOf(strapi, order.id))[0].header, /^📦/);
+  const writes = report.writes();
+  telegram.fail("editMessageText", null);
+  next();
+  await poll([]);
+  assert.match((await postsOf(strapi, order.id))[0].header, /^✅/);
+  assert.deepEqual(report.writes(), writes);
+  assert.equal((await f.db(TRACKING).where({ order_id: order.id }).first()).pending_header, null);
+});
+
+test("a confirmed association never replaces carrier proof and is revoked on an explicit conflict", async () => {
+  const { order, ttn } = await tracked();
+  const verify = "verify 1 " + ttn;
+  const missing = { PhoneRecipient: "", Phone: phone, PhoneSender: phone };
+  await poll([row(ttn, 9, missing)]);
+  assert.equal((await progress(order)).problem, "verify");
+  assert.equal(await f.statusOf(order), PROCESSING);
+  await confirm(order, verify);
+  assert.equal(await f.statusOf(order), PROCESSING);
+  await poll([row(ttn, 7, missing)]);
+  assert.equal(await f.statusOf(order), SHIPPED);
+  next();
+  await poll([row(ttn, 9, { PhoneRecipient: "380500000001" })]);
+  const stored = (await state(order)).shipments[0];
+  assert.equal(stored.confirmedFor, null);
+  assert.equal(stored.carrier.identity, "mismatch");
+  assert.doesNotMatch(JSON.stringify(stored.carrier), new RegExp([ttn, phone, "380500000001"].join("|")));
+  next();
+  await poll([row(ttn, 9, missing)]);
+  assert.equal((await progress(order)).problem, "mismatch");
+  assert.equal((await command(order, verify)).outcome, "rejected");
+  assert.equal(await f.statusOf(order), SHIPPED);
+});
+
+test("a verified partner can complete on fresh evidence even after a temporary error", async () => {
+  const { order, ttn } = await tracked();
+  const missing = row(ttn, 9, { PhoneRecipient: null });
+  await poll([missing]);
+  await confirm(order, "verify 1 " + ttn);
+  await poll([]);
+  assert.equal(await f.statusOf(order), PROCESSING);
+  next();
+  await poll([missing]);
+  assert.equal(await f.statusOf(order), DONE);
+});
+
+test("a refusal, a return link and an old document stay blocked even if a later reply omits the conflict", async () => {
+  const order = await makeOrder();
+  const numbers = [number(), number(), number()];
+  for (const [i, ttn] of numbers.entries()) await add(order, (i + 1) + "/3 " + ttn);
+  await poll([
+    row(numbers[0], 103), row(numbers[1], 9, { LightReturnNumber: number() }),
+    row(numbers[2], 9, { DateCreated: "17-12-2026 11:00:00" }),
+  ]);
+  next();
+  await poll(numbers.map((ttn) => row(ttn)));
+  assert.deepEqual((await state(order)).shipments.map(({ carrier }) => carrier.stage), ["refused", "return", "old"]);
+  assert.equal(await f.statusOf(order), PROCESSING);
+  assert.deepEqual(telegram.calls, []);
+});
+
+test("removal in flight invalidates the set even when the last slot becomes untracked", async () => {
+  const { order, ttn } = await tracked();
+  const other = await makeOrder();
+  const approval = await propose(order, "remove 1");
+  const result = await poll([row(ttn)], async () => {
+    await command(order, approval);
+    await add(other, ttn);
+  });
+  assert.equal(result.stale, 1);
+  assert.deepEqual(await progress(order), { total: 0, registered: 0, accepted: 0, delivered: 0, problem: null });
+  assert.equal((await state(other)).shipments[0].carrier, null);
+  assert.equal(await f.statusOf(order), PROCESSING);
+  next();
+  await poll([row(ttn)]);
+  assert.equal(await f.statusOf(order), PROCESSING);
+  assert.equal(await f.statusOf(other), DONE);
+});
+
+test("replacement, slot changes, and recipient edits during lookup all discard a pending receipt", async () => {
+  const { order, ttn } = await tracked();
+  const newer = number();
+  assert.equal((await poll([row(ttn)], () => confirm(order, "replace 1/1 " + newer))).stale, 1);
+  const [shipment] = (await state(order)).shipments;
+  assert.equal(shipment.ttn, newer);
+  assert.equal(shipment.carrier, null);
+  assert.equal((await poll([row(newer)], () => confirm(order, "total 2"))).stale, 1);
+  assert.equal((await state(order)).total, 2);
+  await confirm(order, "total 1");
+  assert.equal((await poll([row(newer)], () => f.updateOrder(order, { phoneNumber: "380500000001" }))).stale, 1);
+  assert.equal((await state(order)).shipments[0].carrier, null);
+  next();
+  await poll([row(newer)]);
+  assert.equal((await progress(order)).problem, "mismatch");
+  assert.equal(await f.statusOf(order), PROCESSING);
+});
+
+test("manual status changes including active-to-active and reopening take priority over stale and later polls", async () => {
+  const { order, ttn } = await tracked();
+  assert.equal((await poll([row(ttn)], () => f.updateOrder(order, { orderStatus: CONFIRMED }))).stale, 1);
+  assert.equal((await state(order)).shipments[0].carrier, null);
+  assert.equal((await progress(order)).problem, "manual");
+  next();
+  await poll([row(ttn)]);
+  assert.equal(await f.statusOf(order), CONFIRMED);
+  assert.equal((await progress(order)).delivered, 1);
+  const newer = number();
+  await confirm(order, "replace 1/1 " + newer);
+  await poll([row(newer)]);
+  assert.equal(await f.statusOf(order), DONE);
+  await f.updateOrder(order, { orderStatus: PROCESSING });
+  next();
+  await poll([row(newer)]);
+  assert.equal(await f.statusOf(order), PROCESSING);
+  assert.equal((await progress(order)).problem, "manual");
+});
+
+test("cancellation in flight keeps the stock released and never applies a late receipt", async () => {
+  const product = await f.catalog.coal();
+  const before = await f.stock(product);
+  const order = await makeOrder(product);
+  const ttn = number();
+  await add(order, ttn);
+  const result = await poll([row(ttn)], () => f.updateOrder(order, { orderStatus: CANCELLED }));
+  assert.equal(result.stale, 1);
+  next();
+  let calls = 0;
+  await poll([row(ttn)], () => { calls += 1; });
+  assert.equal(calls, 0);
+  assert.deepEqual(await f.stock(product), before);
+  assert.equal(await f.statusOf(order), CANCELLED);
+  assert.equal((await state(order)).shipments[0].carrier, null);
+});
+
+test("two workers in the same window make one lookup, and an expired worker cannot overwrite newer evidence", async () => {
+  const { order, ttn } = await tracked();
+  let calls = 0;
+  const during = async () => {
+    calls += 1;
+    await poll([row(ttn, 7)], () => { calls += 1; });
+    next();
+    await poll([row(ttn, 102)], () => { calls += 1; });
+  };
+  assert.equal((await poll([row(ttn)], during)).stale, 1);
+  assert.equal(calls, 2);
+  assert.equal((await progress(order)).problem, "refused");
+  assert.equal(await f.statusOf(order), PROCESSING);
+});
+
+test("a timeout or transport failure cannot pay and the next sweep recovers", async () => {
+  const { order, ttn } = await tracked();
+  const failure = await syncTracking(strapi, { now, fetchImpl: async () => { throw new Error(ttn + phone + live.apiKey); } });
+  assert.equal(failure.problem, 1);
+  assert.doesNotMatch(JSON.stringify([failure, await progress(order)]), new RegExp([ttn, phone, live.apiKey].join("|")));
+  next();
+  assert.equal((await poll([row(ttn)], () => { time += 61000; })).stale, 1);
+  assert.equal(await f.statusOf(order), PROCESSING);
+  next();
+  assert.equal((await poll([row(ttn)])).done, 1);
+});
+
+test("scheduler joins overlapping ticks, aborts the fetch at shutdown and restarts without accepting stale work", async () => {
+  const { order, ttn } = await tracked();
+  const started = Promise.withResolvers();
+  let calls = 0;
+  const fetchImpl = async (_, { signal }) => {
+    calls += 1;
+    started.resolve();
+    await new Promise((resolve) => signal.addEventListener("abort", resolve, { once: true }));
+    return reply([row(ttn)]);
+  };
+  const first = startTracking(strapi, { now, fetchImpl });
+  await started.promise;
+  assert.equal(first, startTracking(strapi, { now, fetchImpl }));
+  assert.equal(first.tick(), first.tick());
+  await stopTracking(strapi);
+  assert.equal(calls, 1);
+  assert.equal(first.tick(), undefined);
+  assert.equal((await state(order)).shipments[0].carrier, null);
+  next();
+  const second = startTracking(strapi, { now, fetchImpl: async () => reply([row(ttn)]) });
+  await second.tick();
+  await stopTracking(strapi);
+  assert.equal(await f.statusOf(order), DONE);
+});
+
+test("expired proposals lose their payload, fresh approvals and replay markers survive, even with polling off", async () => {
+  const { order, ttn } = await tracked();
+  const messageId = ++id;
+  const text = "replace 1/1 " + number();
+  const old = await propose(order, text, messageId);
+  time += 600000;
+  const current = await propose(order, "total 2");
+  strapi.config.set("order-tracking", { mode: "off" });
+  await startTracking(strapi, { now }).tick();
+  await stopTracking(strapi);
+  const event = await f.db(COMMANDS).where({ message_id: messageId }).first();
+  assert.equal(event.proposal, null);
+  assert.equal(event.token, null);
+  assert.equal((await command(order, text, messageId)).outcome, "duplicate");
+  assert.equal((await command(order, old)).outcome, "rejected");
+  assert.equal((await command(order, current)).outcome, "tracking");
+  assert.equal((await state(order)).shipments[0].ttn, ttn);
+  assert.equal((await state(order)).total, 2);
+  await expireProposals(f.db, time);
+});
+
+test("a failing stock reservation rolls back carrier evidence, the order and queued effects", async () => {
+  const product = await f.catalog.coal(1);
+  const order = await makeOrder(product);
+  const ttn = number();
+  await add(order, ttn);
+  await f.orders().where({ id: order.id }).update({ stock_reserved: false });
+  strapi.orderReportClient = report.client;
+  const result = await syncTracking(strapi, { now, fetchImpl: async () => reply([row(ttn)]) });
+  await settle();
+  assert.equal(result.failed, 1);
+  assert.equal(await f.statusOf(order), PROCESSING);
+  assert.equal((await state(order)).shipments[0].carrier, null);
+  assert.deepEqual(telegram.calls, []);
+  assert.deepEqual(report.calls, []);
+  await f.setStock(product, 1);
+  next();
+  assert.equal((await poll([row(ttn)])).done, 1);
+  assert.equal(await f.isReserved(order), true);
+  assert.ok((await f.stock(product)).every((stock) => stock === 0));
+});
+
+test("a failed report is recoverable by the existing reconciliation even after the order leaves the active list", async () => {
+  const { order, ttn } = await tracked();
+  strapi.orderReportClient = report.client;
+  report.failNext("sheetGrids");
+  assert.equal((await poll([row(ttn)])).done, 1);
+  assert.equal(report.findRow(sheet, "B", order.id), 0);
+  const result = await reconcileOrders(strapi, { pauseMs: 0 });
+  assert.equal(result.failed, 0);
+  const index = report.findRow(sheet, "B", order.id);
+  assert.equal(report.cell(sheet, "I" + index), "Так");
+  assert.equal(report.cell(sheet, "H" + index), DONE);
+});
+
+test("stale missing identity and an incomplete delivery never authorize manual verification", async () => {
+  const { order, ttn } = await tracked();
+  const verify = "verify 1 " + ttn;
+  await poll([row(ttn, 9, { PhoneRecipient: "", RecipientDateTime: "" })]);
+  assert.equal((await command(order, verify)).outcome, "rejected");
+  next();
+  await poll([row(ttn, 9, { PhoneRecipient: "" })]);
+  time += 2 * POLL_MS - 500;
+  const approval = await propose(order, verify);
+  time += 1000;
+  assert.equal((await command(order, approval)).outcome, "rejected");
+  assert.equal((await command(order, verify)).outcome, "rejected");
+  assert.equal((await state(order)).shipments[0].confirmedFor, null);
+});
+
+test("a malformed slot set cannot produce a payment even with the right number of receipts", async () => {
+  const order = await makeOrder();
+  const a = number(), b = number();
+  await add(order, "1/2 " + a);
+  await add(order, "2/2 " + b);
+  await f.db(SHIPMENTS).where({ order_id: order.id, slot: 2 }).update({ slot: 3 });
+  await poll([row(a), row(b)]);
+  assert.equal((await progress(order)).problem, "slots");
+  assert.equal(await f.statusOf(order), PROCESSING);
+});
+
+test("simultaneous workers cannot double-claim a status change", async () => {
+  const { order, ttn } = await tracked();
+  let calls = 0;
+  const fetchImpl = async () => {
+    calls += 1;
+    return reply([row(ttn)]);
+  };
+  const results = await Promise.all([syncTracking(strapi, { now, fetchImpl }), syncTracking(strapi, { now, fetchImpl })]);
+  await settle();
+  assert.equal(calls, 1);
+  assert.equal(results[0].done + results[1].done, 1);
+  assert.equal(results[0].failed + results[1].failed, 0);
+  assert.equal(await f.statusOf(order), DONE);
+  assert.equal(telegram.calls.length, 1);
+});
+
+test("removing and re-adding the same number still invalidates the original lookup", async () => {
+  const { order, ttn } = await tracked();
+  const result = await poll([row(ttn)], async () => {
+    await confirm(order, "remove 1");
+    await add(order, ttn);
+  });
+  assert.equal(result.stale, 1);
+  assert.equal((await state(order)).shipments[0].carrier, null);
+  assert.equal(await f.statusOf(order), PROCESSING);
+});

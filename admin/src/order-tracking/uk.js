@@ -1,6 +1,10 @@
 "use strict";
 
 const ttnLabel = /^ТТН\s+/iu;
+const novaName = "Нова пошта";
+const cityPrefix = /^(?:м|с|смт|с-ще|сел)\.\s*/iu;
+const deliveryLabel = /^відправлення отримано(?:[.\s]|$)/iu;
+const problemLabel = /повернен|поверну|відмов|не отриман|зворотн|переадрес|скасова|відправник(?:ом|у)/iu;
 
 const replies = {
   invalid: "Вкажи 14 цифр ТТН після 📦. Для кількох посилок напиши 📦 1/2 номер.",
@@ -26,4 +30,4 @@ const replies = {
   confirmed: "Прив’язку ТТН підтверджено. Видачу перевірить бот.",
 };
 
-module.exports = { ttnLabel, replies };
+module.exports = { ttnLabel, replies, novaName, cityPrefix, deliveryLabel, problemLabel };

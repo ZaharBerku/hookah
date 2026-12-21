@@ -655,6 +655,30 @@ Known limits:
 - The hold ends after seven days even when the supplier site still lists the product wrongly.
 - Analytics outside Strapi (Google Analytics) keep the original purchase.
 
+### Nova Poshta tracking
+
+The Strapi HTTP process checks open orders at startup and every 15 minutes. Private tracking tables live outside the public order schema. Telegram commands work with polling disabled. A bare 📦 still sets the shipping status manually.
+
+| Server setting | Effect |
+| --- | --- |
+| `ORDER_TRACKING_MODE=off` | Default. No carrier calls or automatic transitions. Expired command payloads are cleared in every mode. Replay markers remain. |
+| `ORDER_TRACKING_NOVA_API_KEY` | Private Strapi secret for `TrackingDocument.getStatusDocuments`. Use a dedicated server key. Never expose it to the storefront or print requests and responses. |
+| `ORDER_TRACKING_MODE=dry-run` | Sends registered numbers and the normalized recipient phone to Nova Poshta. Logs aggregate predictions only. Leaves evidence, orders, stock, reports and Telegram untouched. |
+| `ORDER_TRACKING_MODE=live` | Requires the key and `ORDER_TRACKING_VERIFIED=own-and-partner`. Missing credentials, missing confirmation or an unknown mode disable polling. |
+
+Keep live mode disabled until an authorized operator checks both shop and partner responses against known shipment histories. Confirm the date formats, direct shipment fields, masked and missing recipient data, recipient collection, refusals, returns and cash-on-delivery transfers. Compare dry-run totals on a controlled set. Set the verification flag only after both checks pass. To stop automatic writes, set the mode to `off` and restart Strapi.
+
+Register one number with `📦 <number>` or one slot at a time with `📦 2/3 <number>`. Use the final expected count. A missing slot prevents both transitions. To correct a link use `📦 replace 2/3 <number>`, `📦 remove 2` or `📦 total 3`. Reply under the same order with `📦 confirm <code>` within ten minutes. Removing the last number clears tracking. For a known direct shipment with missing recipient details, independently check the recipient and use `📦 verify 2 <number>` followed by confirmation. This approves the association only. Tracking comments are visible to members of the Telegram group.
+
+One sequential request per order covers at most 99 numbers, with a ten-second timeout and a 2 MiB response limit. Each transition requires a single successful response covering every slot from 1 through N. The poller checks `Number`, the creation time against the order, and `PhoneRecipient` against the order phone. It checks available recipient names, city and branch for conflicts. The request phone, a masked phone and the sender phone cannot establish identity. Dates are interpreted in Kyiv time to the second. Unknown formats and ambiguous times require review.
+
+- Code 1 means the label exists. Codes 4–8, 41 and 101 count as carrier acceptance. The order ships once all parcels are accepted or collected.
+- Codes 9–11 also require a valid `RecipientDateTime` after creation and by the time of the check. Only full collection completes an order. The [tracking field reference](https://pkg.go.dev/github.com/RomaBilka/parcel-tracking/pkg/determine-delivery/carriers/np) distinguishes collection from branch arrival. See also [Nova Poshta's return linkage](https://novaposhta.ua/additional-services/easy-return/).
+- Both `OwnerDocumentType` and `LastCreatedOnTheBasisDocumentType` must be present and empty. Related documents, redelivery, partial returns, refusal, redirection, deleted or older waybills and explicit recipient conflicts block the link even on later polls. This can leave cash-on-delivery shipments with a linked transfer for manual completion. Correct the link or handle the order manually. No return or payout is inferred.
+- A manual status change pauses automatic transitions until an administrator changes the tracking association, count or verification. Progress continues for open orders. Closed orders leave the polling list. Legacy links without a status stamp need the same manual review.
+
+Carrier calls run outside the order lock. The writer checks the poll claim, order, recipient and complete shipment snapshot again under the lock. Temporary errors retry on the next sweep. Status changes use the normal stock lifecycle, Telegram header refresh and sheet paid rule. The next live sweep repairs missed header updates, including completed orders. The existing report reconciliation covers recent changes. `readTrackingProgress(strapi, orderIds)` in `src/order-tracking/progress.js` returns a map of order IDs to counts and a problem code. It omits personal data and waybill numbers.
+
 ### Storefront settings
 
 The storefront posts the orders and needs `ORDER_TELEGRAM_BOT_TOKEN` and `ORDER_TELEGRAM_CHANNEL_ID` with the same values. Without them orders are still accepted and are sent once the variables are set.

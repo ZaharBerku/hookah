@@ -1,0 +1,131 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import { createRequire } from "node:module";
+
+const require = createRequire(import.meta.url);
+const { assess } = require("../src/order-tracking/evidence");
+const { getDocuments, phoneOf } = require("../src/order-tracking/nova");
+const { trackingConfig } = require("../src/order-tracking/sync");
+const { progressOf } = require("../src/order-tracking/progress");
+const config = require("../config/order-tracking");
+
+const at = Date.parse("2026-12-20T10:00:00Z");
+const order = {
+  createdAt: "2026-12-18T09:00:00Z", name: "Test", lastName: "User",
+  phoneNumber: "+380 50 000 00 00", address: "м. Київ, Київська обл.", department: "Відділення №42",
+};
+const ttn = "99999999999991";
+const phone = "380500000000";
+const row = {
+  Number: ttn, PhoneRecipient: phone, StatusCode: "9", Status: "Відправлення отримано",
+  OwnerDocumentType: "", LastCreatedOnTheBasisDocumentType: "", DateCreated: "18-12-2026 11:00:00",
+  RecipientDateTime: "20.12.2026 12:00:00", RecipientFullName: "User Test Other",
+  CityRecipient: "Київ", WarehouseRecipientNumber: "42", PossibilityLightReturn: true, PartialReturnGoods: [],
+};
+const assessWith = (fields) => assess(order, { ...row, ...fields }, at);
+const request = { shipments: [{ ttn }], apiKey: "test-only", phoneNumber: order.phoneNumber };
+
+test("tracking is opt-in and live requires separate verification and a private key", () => {
+  const read = (env) => trackingConfig({ config: { get: () => config({ env: (key, fallback) => env[key] ?? fallback }) } });
+  const live = { ORDER_TRACKING_MODE: "live", ORDER_TRACKING_NOVA_API_KEY: "local" };
+  const verified = { ORDER_TRACKING_VERIFIED: "own-and-partner" };
+  assert.equal(read({}).mode, "off");
+  assert.equal(read(live).mode, "off");
+  assert.equal(read({ ...verified, ORDER_TRACKING_MODE: "live", NEXT_PUBLIC_NOVA_API_KEY: "other" }).mode, "off");
+  assert.equal(read({ ...live, ...verified, ORDER_TRACKING_MODE: "LIVE" }).mode, "off");
+  assert.equal(read({ ...live, ...verified }).mode, "live");
+  assert.equal(read({ ...live, ORDER_TRACKING_MODE: "dry-run" }).mode, "dry-run");
+});
+
+test("only receipt codes with a timely recipient collection on a direct document count", () => {
+  for (const StatusCode of ["9", 9, 10, "11"]) {
+    assert.deepEqual(assessWith({ StatusCode }), { stage: "delivered", identity: "matched" });
+  }
+  const noReceipt = { RecipientDateTime: "", Status: undefined };
+  for (const StatusCode of [4, 41, "5", 6, 7, 8, "101"]) {
+    assert.equal(assessWith({ ...noReceipt, StatusCode }).stage, "accepted");
+  }
+  assert.equal(assessWith({ ...noReceipt, StatusCode: 1 }).stage, "created");
+  for (const StatusCode of [2, 3, 12, 102, 103, 104, 105, 106, 111, 112, 500, "09", "9 ", [9], null]) {
+    assert.ok(!["created", "accepted", "delivered"].includes(assessWith({ StatusCode }).stage));
+  }
+  for (const fields of [
+    { StatusCode: 7 }, { Status: "Прибув на відділення" }, { Status: "Відправлення отримано після повернення" },
+    { Status: "Відправлення отримано відправником" }, { Status: [row.Status] }, { PartialReturnGoods: [{}] },
+    { RecipientDateTime: null, ActualDeliveryDate: row.RecipientDateTime },
+    { RecipientDateTime: "20.12.2026 12:00:01" }, { RecipientDateTime: "18.12.2026 10:59:59" },
+    { RecipientDateTime: "20-12.2026 12:00:00" }, { RecipientDateTime: row.DateCreated },
+    { DateCreated: "18-12-2026 10:59:59" }, { DateCreated: "2026-12-20 12:00:01" },
+    { DateCreated: undefined }, { RecipientDateTime: "31.11.2026 11:00:00" },
+    { OwnerDocumentType: undefined }, { OwnerDocumentType: "Return" }, { OwnerDocumentNumber: ttn },
+    { LastCreatedOnTheBasisDocumentType: "Redirecting" }, { CreatedOnTheBasis: ttn },
+    { LightReturnNumber: ttn }, { IsLightReturn: true }, { Redelivery: "1" }, { PartialReturnGoods: true },
+    { UndeliveryReasons: "refused" }, { LastCreatedOnTheBasisNumber: ttn },
+  ]) {
+    const result = assessWith(fields);
+    assert.notEqual(result.stage, "delivered", JSON.stringify(fields));
+    assert.notEqual(result.identity, "missing");
+  }
+});
+
+test("compares explicit recipient evidence, never the request phone, sender or masked suffix", () => {
+  assert.equal(phoneOf("0500000000"), phone);
+  assert.equal(phoneOf("38050000000000"), null);
+  assert.equal(assessWith({ PhoneRecipient: "", Phone: phone, PhoneSender: phone }).identity, "missing");
+  assert.equal(assessWith({ PhoneRecipient: "38050*****00" }).identity, "missing");
+  for (const fields of [
+    { PhoneRecipient: "38050*****01" }, { PhoneRecipient: "380500000001" }, { PhoneRecipient: "0000" },
+    { RecipientFullName: "Another Client" }, { PhoneRecipient: "", CityRecipient: "Львів" },
+    { RecipientFullNameEW: "Another Client" }, { TrusteeRecipientPhone: "380500000001" },
+    { WarehouseRecipientNumber: 7 }, { WarehouseRecipient: "Відділення №7" },
+  ]) assert.equal(assessWith(fields).identity, "mismatch");
+});
+
+test("one bounded POST matches by number and keeps secrets out of the URL", async () => {
+  let call;
+  const fetchImpl = async (url, options) => {
+    call = { url, options };
+    return Response.json({ success: true, errors: [], data: [row] });
+  };
+  assert.deepEqual((await getDocuments({ ...request, fetchImpl })).get(ttn), row);
+  assert.equal(call.url, "https://api.novaposhta.ua/v2.0/json/");
+  assert.equal(call.options.redirect, "error");
+  assert.equal(call.options.method, "POST");
+  assert.ok(call.options.signal instanceof AbortSignal);
+  assert.deepEqual(JSON.parse(call.options.body), {
+    apiKey: request.apiKey, modelName: "TrackingDocument", calledMethod: "getStatusDocuments",
+    methodProperties: { Documents: [{ DocumentNumber: ttn, Phone: phone }] },
+  });
+  call = null;
+  for (const shipments of [[], [{ ttn: "junk" }], [{ ttn }, { ttn }],
+    Array.from({ length: 100 }, (_, i) => ({ ttn: String(99000000000000 + i) }))]) {
+    assert.equal(await getDocuments({ ...request, shipments, fetchImpl }), null);
+  }
+  assert.equal(call, null);
+});
+
+test("drops conflicting, oversized, malformed, unsuccessful or ambiguous replies", async () => {
+  const body = { success: true, data: [row] };
+  for (const extra of [
+    { success: "true" }, { success: false }, { errors: ["error"] }, { warnings: ["warning"] },
+    { errorCodes: [1] }, { data: {} }, { data: [row, row] }, { data: [row, { Number: "unknown" }] },
+    { data: [null] }, { data: [{ ...row, Number: Number(ttn) }] }, { noise: "x".repeat(2_100_000) },
+  ]) {
+    assert.equal(await getDocuments({ ...request, fetchImpl: async () => Response.json({ ...body, ...extra }) }), null);
+  }
+  for (const fetchImpl of [
+    async () => new Response("bad json"), async () => Response.json(body, { status: 429 }),
+    async () => { throw new Error(request.apiKey); },
+    async () => Response.json(body, { headers: { "content-length": "3000000" } }),
+  ]) assert.equal(await getDocuments({ ...request, fetchImpl }), null);
+});
+
+test("counts verified, fresh, contiguous slots and exposes only a fixed problem vocabulary", () => {
+  const slot = (slot) => ({ slot, carrier: { stage: "delivered", identity: "matched", checkedAt: at, recipientKey: "key" } });
+  const progress = (shipments) => progressOf({ shipments, total: 2 }, "key", at);
+  assert.equal(progress([slot(1), slot(3)]).problem, "slots");
+  assert.equal(progress([slot(1), slot(1)]).problem, "slots");
+  assert.equal(progress([slot(1), { slot: 2, carrier: { ...slot(2).carrier, stage: ttn } }]).problem, "unknown");
+  assert.equal(progress([slot(1), { slot: 2, carrier: { ...slot(2).carrier, recipientKey: "other" } }]).delivered, 1);
+  assert.equal(progressOf({ shipments: [slot(1)], total: 1 }, "key", at + 1800001).problem, "stale");
+});

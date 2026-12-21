@@ -7,6 +7,7 @@ const TRACKING = "order_tracking";
 const SHIPMENTS = "order_tracking_shipments";
 const COMMANDS = "order_tracking_commands";
 const INSTALL_LOCK = 815_200_404;
+const POLL_MS = 15 * 60_000;
 
 const ensureOrderTracking = (strapi) => strapi.db.connection.transaction(async (trx) => {
   if (strapi.db.dialect.client === "postgres") {
@@ -20,6 +21,13 @@ const ensureOrderTracking = (strapi) => strapi.db.connection.transaction(async (
       table.primary("order_id");
       table.integer("total").notNullable();
       table.integer("version").notNullable();
+    });
+  }
+  if (!(await trx.schema.hasColumn(TRACKING, "poll_at"))) {
+    await trx.schema.alterTable(TRACKING, (table) => {
+      table.bigInteger("poll_at");
+      table.text("status_stamp");
+      table.text("pending_header");
     });
   }
   if (!(await trx.schema.hasTable(SHIPMENTS))) {
@@ -50,6 +58,27 @@ const RECIPIENT_FIELDS = [
 const recipientKey = (order) =>
   createHash("sha256").update(JSON.stringify(RECIPIENT_FIELDS.map((field) => order[field]))).digest("hex");
 
+const statusStamp = (order) => JSON.stringify([order.orderStatus, order.statusChangedAt]);
+
+const freshEvidence = (carrier, key, now) =>
+  carrier?.recipientKey === key && Number.isFinite(carrier.checkedAt) &&
+  carrier.checkedAt <= now && now - carrier.checkedAt <= 2 * POLL_MS;
+
+const expireProposals = async (db, now) => {
+  let last = 0;
+  for (;;) {
+    const rows = await db(COMMANDS).whereNotNull("proposal").where("message_id", ">", last)
+      .orderBy("message_id").limit(200).select("message_id", "proposal");
+    if (!rows.length) return;
+    const expired = rows.filter(({ proposal }) => JSON.parse(proposal).expires <= now);
+    if (expired.length) {
+      await db(COMMANDS).whereIn("message_id", expired.map((row) => row.message_id))
+        .update({ token: null, proposal: null });
+    }
+    last = rows.at(-1).message_id;
+  }
+};
+
 const trackingEvent = (strapi, messageId) =>
   strapi.db.connection(COMMANDS).where({ message_id: messageId }).first("message_id");
 
@@ -73,5 +102,5 @@ const readTracking = async (db, orderId) => {
 
 module.exports = {
   TRACKING, SHIPMENTS, COMMANDS, RECIPIENT_FIELDS,
-  ensureOrderTracking, recipientKey, trackingEvent, trackingRows, readTracking,
+  POLL_MS, ensureOrderTracking, recipientKey, statusStamp, freshEvidence, expireProposals, trackingEvent, trackingRows, readTracking,
 };

@@ -52,7 +52,7 @@ const carrier = async (order, identity) => {
   const row = await strapi.db.query(ORDER_UID).findOne({ where: { id: order.id } });
   const key = recipientKey(row);
   await f.db(SHIPMENTS).where({ order_id: order.id }).update({
-    carrier: JSON.stringify({ identity, recipientKey: key }),
+    carrier: JSON.stringify({ identity, recipientKey: key, checkedAt: time }),
   });
   return key;
 };

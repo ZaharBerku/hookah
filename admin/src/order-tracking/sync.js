@@ -1,0 +1,122 @@
+"use strict";
+
+const { isDeepStrictEqual } = require("node:util");
+const { ORDER_UID, runLockedOrder } = require("../api/order/utils/order-stock");
+const { refreshOrderHeader } = require("../order-telegram/header");
+const { STATUS } = require("../order-telegram/texts");
+const { observe } = require("./evidence");
+const { getDocuments } = require("./nova");
+const { progressOf } = require("./progress");
+const {
+  TRACKING, SHIPMENTS, RECIPIENT_FIELDS, POLL_MS, readTracking, recipientKey, statusStamp,
+} = require("./store");
+const { novaName } = require("./uk");
+
+const ACTIVE = [STATUS.processing, STATUS.confirmed, STATUS.shipped];
+const orderOf = (strapi, id) => strapi.db.query(ORDER_UID).findOne({
+  where: { id },
+  select: ["id", "documentId", "orderStatus", "statusChangedAt", "createdAt", "updatedAt", ...RECIPIENT_FIELDS],
+});
+
+const trackingConfig = (strapi) => {
+  const { mode, apiKey, verified } = strapi.config.get("order-tracking", {});
+  if (typeof apiKey !== "string" || !apiKey.trim() ||
+    !(mode === "dry-run" || (mode === "live" && verified === true))) return { mode: "off" };
+  return { mode, apiKey: apiKey.trim() };
+};
+
+const claim = (strapi, id, at, live) => runLockedOrder(strapi, id, async ({ trx }) => {
+  const row = await trx(TRACKING).where({ order_id: id }).first();
+  if (!row?.total || (live && row.poll_at != null && Number(row.poll_at) >= at - at % POLL_MS)) return null;
+  const order = await orderOf(strapi, id);
+  if (!ACTIVE.includes(order.orderStatus)) return null;
+  const state = await readTracking(trx, id);
+  if (live) await trx(TRACKING).where({ order_id: id }).update({ poll_at: at });
+  return { order, state, at, stamp: row.status_stamp };
+});
+
+const reconcile = (strapi, snapshot, rows, { now, live, signal }) => {
+  const { order, state, at } = snapshot;
+  const id = order.id;
+  return runLockedOrder(strapi, id, async ({ trx }) => {
+    const tracking = trx(TRACKING).where({ order_id: id });
+    const current = await tracking.clone().first();
+    if (!current || (live && Number(current.poll_at) !== at) ||
+      current.status_stamp !== snapshot.stamp || !isDeepStrictEqual(await orderOf(strapi, id), order) ||
+      !isDeepStrictEqual(await readTracking(trx, id), state)) return "stale";
+
+    const checkedAt = now();
+    if (signal?.aborted || checkedAt < at || checkedAt - at > 60_000) return "stale";
+    const key = recipientKey(order);
+    const shipments = state.shipments.map((shipment) => observe(shipment, order, rows, key, checkedAt));
+    const { total, problem, accepted, delivered } = progressOf({ ...state, shipments }, key, checkedAt);
+    const manual = snapshot.stamp !== statusStamp(order);
+    const complete = total > 0 && !manual && !problem && rows?.size === total;
+    const done = complete && delivered === total;
+    const ship = complete && accepted === total && order.orderStatus !== STATUS.shipped;
+    const outcome = done ? "done" : ship ? "shipped" : problem || manual ? "problem" : "waiting";
+    if (!live) return outcome;
+
+    for (const { slot, ttn, carrier, confirmedFor } of shipments) {
+      const changed = await trx(SHIPMENTS).where({ order_id: id, slot, ttn })
+        .update({ carrier: JSON.stringify(carrier), confirmed_for: confirmedFor });
+      if (changed !== 1) throw new Error("Shipment changed during reconciliation");
+    }
+    if (done || ship) {
+      const orderStatus = done ? STATUS.done : STATUS.shipped;
+      const saved = await strapi.documents(ORDER_UID).update({
+        documentId: order.documentId,
+        data: { orderStatus, statusChangedBy: novaName, statusChangedAt: new Date(checkedAt), statusCommentId: null },
+      });
+      if (saved?.id !== id || saved.orderStatus !== orderStatus) throw new Error("Tracking transition was not saved");
+      const stamp = statusStamp(saved);
+      await tracking.update({ status_stamp: stamp, pending_header: stamp });
+    }
+    return outcome;
+  });
+};
+
+const repairHeaders = async (strapi, signal) => {
+  const db = strapi.db.connection;
+  const pending = await db(TRACKING).whereNotNull("pending_header").select("order_id", "pending_header");
+  for (const row of pending) {
+    if (signal?.aborted) return;
+    try {
+      const outcome = await refreshOrderHeader(strapi, row.order_id);
+      if (outcome !== "off") await db(TRACKING).where(row).update({ pending_header: null });
+    } catch {
+      strapi.log.warn("Tracking header refresh deferred");
+    }
+  }
+};
+
+const syncTracking = async (strapi, { now = Date.now, fetchImpl, signal } = {}) => {
+  const { mode, apiKey } = trackingConfig(strapi);
+  const summary = { mode, done: 0, shipped: 0, waiting: 0, problem: 0, stale: 0, failed: 0 };
+  if (mode === "off" || signal?.aborted) return summary;
+  const live = mode === "live";
+  if (live) await repairHeaders(strapi, signal);
+  const { tableName, attributes } = strapi.db.metadata.get(ORDER_UID);
+  const candidates = await strapi.db.connection(TRACKING)
+    .join(tableName, tableName + ".id", TRACKING + ".order_id")
+    .whereIn(tableName + "." + attributes.orderStatus.columnName, ACTIVE)
+    .where("total", ">", 0).orderBy("order_id").pluck("order_id");
+  for (const id of candidates) {
+    if (signal?.aborted) break;
+    try {
+      const snapshot = await claim(strapi, id, now(), live);
+      if (!snapshot || signal?.aborted) continue;
+      const rows = await getDocuments({
+        apiKey, shipments: snapshot.state.shipments, phoneNumber: snapshot.order.phoneNumber, signal, fetchImpl,
+      });
+      if (signal?.aborted) break;
+      const outcome = await reconcile(strapi, snapshot, rows, { now, live, signal });
+      summary[outcome ?? "stale"] += 1;
+    } catch {
+      summary.failed += 1;
+    }
+  }
+  return summary;
+};
+
+module.exports = { syncTracking, trackingConfig };

@@ -39,6 +39,8 @@ const progressValues = (run) => ({
   failed: run.failed,
 });
 
+const preparing = (run) => run.state === "running" && run.total === 0;
+
 const toggle = (list, value, on) => (on ? [...list, value] : list.filter((item) => item !== value));
 
 const CheckboxGroup = ({ label, values, chosen, onChange, disabled }) => {
@@ -70,10 +72,18 @@ const RunStatus = ({ run }) => {
   return (
     <Flex direction="column" alignItems="stretch" gap={2}>
       <Typography fontWeight="bold">{formatMessage(message(`state.${run.state}`))}</Typography>
-      <ProgressBar value={percent} style={{ width: "100%" }} />
-      <Typography variant="omega">
-        {formatMessage(message("progress"), progressValues(run))}
-      </Typography>
+      {run.state === "failed" ? (
+        <Typography variant="omega" textColor="danger600">
+          {formatMessage(message(`error.${KNOWN_ERRORS.has(run.error) ? run.error : "SITEMAP_FAILED"}`))}
+        </Typography>
+      ) : (
+        <>
+          <ProgressBar value={percent} style={{ width: "100%" }} />
+          <Typography variant="omega">
+            {formatMessage(message(preparing(run) ? "preparing" : "progress"), progressValues(run))}
+          </Typography>
+        </>
+      )}
       {run.failedSample?.length ? (
         <Typography variant="pi" textColor="danger600">
           {formatMessage(message("failedSample"), {
@@ -149,7 +159,7 @@ export const WarmCacheButton = () => {
       setRun(result.run);
       toggleNotification({
         type: "success",
-        message: formatMessage(message("started"), { total: result.run.total }),
+        message: formatMessage(message("started")),
       });
     } catch {
       fail(null);
@@ -180,7 +190,7 @@ export const WarmCacheButton = () => {
         </Modal.Trigger>
         {running ? (
           <Typography variant="pi" textColor="neutral600">
-            {formatMessage(message("progress"), progressValues(run))}
+            {formatMessage(message(preparing(run) ? "preparing" : "progress"), progressValues(run))}
           </Typography>
         ) : null}
       </Flex>

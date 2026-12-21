@@ -46,8 +46,8 @@ const registerStorefrontRefreshRoute = (strapi) => {
       {
         method: "POST",
         path: "/warm",
-        handler: async (ctx) => {
-          ctx.body = { data: await startWarm(strapi, ctx.request.body ?? {}) };
+        handler: (ctx) => {
+          ctx.body = { data: startWarm(strapi, ctx.request.body ?? {}) };
         },
         config: { policies: adminPolicies },
       },

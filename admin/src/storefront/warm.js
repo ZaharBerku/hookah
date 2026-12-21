@@ -192,20 +192,19 @@ const runWarm = async ({ origin, paths, run, concurrency = CONCURRENCY, load = r
       }
       failuresInARow = failed ? failuresInARow + 1 : 0;
       if (failuresInARow >= MAX_FAILURES_IN_A_ROW && run.state === "running") {
+        for (const [waiting, status] of awaitingRetry) recordFailure(run, waiting, status);
+        awaitingRetry.clear();
         run.state = "aborted";
         run.controller.abort();
       }
-      if ((failed || now() - startedAt > SLOW_MS) && now() >= pausedUntil) {
-        pausedUntil = now() + PAUSE_MS;
-        run.pauses += 1;
+      if (failed || now() - startedAt > SLOW_MS) {
+        if (now() >= pausedUntil) run.pauses += 1;
+        pausedUntil = Math.max(pausedUntil, now() + PAUSE_MS);
       }
     }
   };
 
   await Promise.all(Array.from({ length: concurrency }, worker));
-  if (run.state === "aborted") {
-    for (const [path, status] of awaitingRetry) recordFailure(run, path, status);
-  }
   if (run.state === "running") run.state = "done";
 };
 
@@ -222,6 +221,7 @@ const publicRun = (run) =>
     missing: run.missing,
     pauses: run.pauses,
     cache: { ...run.cache },
+    error: run.error,
     failedSample: run.failedSample.map((entry) => ({ ...entry })),
     missingSample: [...run.missingSample],
     startedAt: run.startedAt,
@@ -255,20 +255,43 @@ const finish = (strapi, run, now) => {
   );
 };
 
-/** Starts a run in the background and answers at once; one run at a time per Strapi process. */
-const startWarm = async (strapi, body, { load, wait, now = Date.now, loadSitemap = fetchSitemap } = {}) => {
-  const previous = runs.get(strapi);
-  if (previous?.state === "running") return { ok: false, error: "RUNNING", run: publicRun(previous) };
+const preparePaths = async (strapi, run, origin, selection, loadSitemap) => {
+  if (selection.paths) return selection.paths;
+  try {
+    const [xml, compositeIds] = await Promise.all([
+      readSitemap(origin, loadSitemap, run.controller.signal),
+      readCompositeIds(strapi),
+    ]);
+    return filterSitemap(sitemapPaths(xml, origin), selection, compositeIds);
+  } catch (error) {
+    run.controller.abort();
+    if (run.state === "running") strapi.log.warn(`Cache warm-up could not read the sitemap: ${error.message}`);
+    return null;
+  }
+};
+
+const fail = (run, error) => {
+  if (run.state !== "running") return;
+  run.state = "failed";
+  run.error = error;
+};
+
+/** Starts a run and answers at once: the sitemap is read and the pages requested in the background, one run at a time per Strapi process. */
+const startWarm = (strapi, body, { load, wait, now = Date.now, loadSitemap = fetchSitemap } = {}) => {
+  const current = runs.get(strapi);
+  if (current?.state === "running") return { ok: false, error: "RUNNING", run: publicRun(current) };
   const origin = siteOrigin(strapi);
   if (!origin) return { ok: false, error: "NOT_CONFIGURED" };
   const parsed = parseSelection(body, origin);
   if (parsed.error) return { ok: false, ...parsed, error: parsed.error };
+  const { selection } = parsed;
 
   const run = {
     id: `${now()}`,
     state: "running",
-    selection: parsed.selection.paths ? { paths: parsed.selection.paths.length } : parsed.selection,
-    total: 0,
+    error: null,
+    selection: selection.paths ? { paths: selection.paths.length } : selection,
+    total: selection.paths ? selection.paths.length : 0,
     requested: 0,
     failed: 0,
     missing: 0,
@@ -281,43 +304,19 @@ const startWarm = async (strapi, body, { load, wait, now = Date.now, loadSitemap
     controller: new AbortController(),
   };
   runs.set(strapi, run);
-  const giveUp = (error) => {
-    if (runs.get(strapi) === run) {
-      if (previous) runs.set(strapi, previous);
-      else runs.delete(strapi);
-    }
-    return { ok: false, error };
-  };
 
-  let paths = parsed.selection.paths;
-  if (!paths) {
-    try {
-      const [xml, compositeIds] = await Promise.all([
-        readSitemap(origin, loadSitemap, run.controller.signal),
-        readCompositeIds(strapi),
-      ]);
-      paths = filterSitemap(sitemapPaths(xml, origin), parsed.selection, compositeIds);
-    } catch (error) {
-      if (run.state !== "running") {
-        finish(strapi, run, now);
-        return { ok: true, run: publicRun(run) };
-      }
-      strapi.log.warn(`Cache warm-up could not read the sitemap: ${error.message}`);
-      return giveUp("SITEMAP_FAILED");
-    }
-    if (run.state !== "running") {
-      finish(strapi, run, now);
-      return { ok: true, run: publicRun(run) };
-    }
-    if (!paths.length) return giveUp("NOTHING_FOUND");
-  }
-
-  const ordered = warmOrder(paths);
-  run.total = ordered.length;
-  strapi.log.info(`Cache warm-up started for ${run.total} pages`);
-  run.done = runWarm({ origin, paths: ordered, run, load, wait, now })
+  run.done = (async () => {
+    const paths = await preparePaths(strapi, run, origin, selection, loadSitemap);
+    if (!paths) return fail(run, "SITEMAP_FAILED");
+    if (!paths.length) return fail(run, "NOTHING_FOUND");
+    if (run.state !== "running") return;
+    const ordered = warmOrder(paths);
+    run.total = ordered.length;
+    strapi.log.info(`Cache warm-up started for ${run.total} pages`);
+    await runWarm({ origin, paths: ordered, run, load, wait, now });
+  })()
     .catch((error) => {
-      run.state = "aborted";
+      if (run.state === "running") run.state = "aborted";
       run.controller.abort();
       strapi.log.warn(`Cache warm-up stopped: ${error.message}`);
     })

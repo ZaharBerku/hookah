@@ -217,8 +217,17 @@ describe("runWarm", () => {
     assert.ok(startedAt[1] - startedAt[0] >= 9000 + 15_000);
   });
 
-  test("a long run of failures ends the run as aborted", async () => {
+  test("a long run of failures ends the run as aborted, with every failure counted when it ends", async () => {
     const run = newRun();
+    let state = run.state;
+    let failedWhenAborted = null;
+    Object.defineProperty(run, "state", {
+      get: () => state,
+      set: (value) => {
+        if (value === "aborted") failedWhenAborted = run.failed;
+        state = value;
+      },
+    });
     const { now, wait } = clock();
     const paths = Array.from({ length: 40 }, (_, index) => `/p${index}`);
     await runWarm({ origin: ORIGIN, paths, run, concurrency: 2, now, wait, load: async () => ({ status: 503 }) });
@@ -226,8 +235,38 @@ describe("runWarm", () => {
     assert.ok(run.requested < paths.length);
     assert.equal(run.controller.signal.aborted, true);
     assert.ok(run.failed > 0);
+    assert.equal(failedWhenAborted, run.failed);
     assert.equal(run.failed, run.requested);
     assert.ok(run.failedSample.length > 0);
+  });
+
+  test("a failure during a pause extends it", async () => {
+    const run = newRun();
+    const c = clock();
+    const startedAt = [];
+    await runWarm({
+      origin: ORIGIN,
+      paths: ["/first", "/second", "/third"],
+      run,
+      concurrency: 2,
+      now: c.now,
+      wait: async (ms) => {
+        await c.wait(ms);
+        await new Promise((done) => setImmediate(done));
+      },
+      load: async (url) => {
+        startedAt.push(c.now());
+        if (url.endsWith("/first")) return { status: 503 };
+        if (url.endsWith("/second")) {
+          while (c.now() < 14_000) await new Promise((done) => setImmediate(done));
+          return { status: 503 };
+        }
+        return { status: 200, cache: "MISS" };
+      },
+    });
+    const later = startedAt.filter((time) => time > 0);
+    assert.ok(later.length > 0);
+    assert.ok(Math.min(...later) >= 14_000 + 15_000 - 1000, `next request at ${Math.min(...later)} ms`);
   });
 
   test("a stopped run sends no further requests", async () => {
@@ -262,10 +301,10 @@ const sitemapResponse = (body, status = 200) => async () => ({
 });
 
 describe("startWarm", () => {
-  test("warms the chosen sitemap pages in the background and reports progress", async () => {
+  test("answers at once and warms the chosen sitemap pages in the background", async () => {
     const strapi = fakeStrapi();
     const seen = [];
-    const result = await startWarm(
+    const result = startWarm(
       strapi,
       { kinds: ["products"], locales: ["uk"] },
       {
@@ -277,12 +316,13 @@ describe("startWarm", () => {
       }
     );
     assert.equal(result.ok, true);
-    assert.equal(result.run.total, 3);
     assert.equal(result.run.state, "running");
+    assert.equal(result.run.total, 0);
     await warmIdle(strapi);
     assert.deepEqual(seen.sort(), ["/uk/accessory/bowls/gamma/AC-3", "/uk/hookah/alpha/HK-1", "/uk/tobacco/beta/TB%207"]);
     const status = warmStatus(strapi);
     assert.equal(status.state, "done");
+    assert.equal(status.total, 3);
     assert.equal(status.requested, 3);
     assert.ok(status.finishedAt);
     assert.equal("controller" in status, false);
@@ -298,10 +338,11 @@ describe("startWarm", () => {
       await Promise.race([gate, new Promise((done) => signal.addEventListener("abort", done))]);
       return { status: 200, cache: "MISS" };
     };
-    const first = await startWarm(strapi, { paths: ["/uk", "/ru", "/uk/hookah"] }, { load });
+    const first = startWarm(strapi, { paths: ["/uk", "/ru", "/uk/hookah"] }, { load });
     assert.equal(first.ok, true);
+    assert.equal(first.run.total, 3);
     assert.deepEqual(first.run.selection, { paths: 3 });
-    const second = await startWarm(strapi, { paths: ["/uk"] }, { load });
+    const second = startWarm(strapi, { paths: ["/uk"] }, { load });
     assert.equal(second.error, "RUNNING");
     assert.equal(second.run.id, first.run.id);
     assert.equal(stopWarm(strapi).state, "stopped");
@@ -309,26 +350,37 @@ describe("startWarm", () => {
     release();
     assert.equal(warmStatus(strapi).state, "stopped");
     assert.ok(warmStatus(strapi).requested < 3);
-    assert.equal((await startWarm(strapi, { paths: ["/uk"] }, { load: async () => ({ status: 200 }) })).ok, true);
+    assert.equal(startWarm(strapi, { paths: ["/uk"] }, { load: async () => ({ status: 200 }) }).ok, true);
     await warmIdle(strapi);
   });
 
-  test("reports settings, sitemap and empty choices without starting", async () => {
-    assert.equal((await startWarm(fakeStrapi({ siteUrl: "" }), {})).error, "NOT_CONFIGURED");
-    assert.equal((await startWarm(fakeStrapi({ siteUrl: "ftp://x" }), {})).error, "NOT_CONFIGURED");
-    const failing = fakeStrapi();
-    assert.equal(
-      (await startWarm(failing, {}, { loadSitemap: sitemapResponse("", 500) })).error,
-      "SITEMAP_FAILED"
-    );
-    assert.equal(warmStatus(failing), null);
-    assert.equal(
-      (await startWarm(fakeStrapi(), { sections: ["bong"] }, { loadSitemap: sitemapResponse(sitemap(ORIGIN, SITEMAP_PATHS)) }))
-        .error,
-      "NOTHING_FOUND"
-    );
-    const bad = await startWarm(fakeStrapi(), { paths: ["https://elsewhere.example/"] });
-    assert.deepEqual(bad, { ok: false, error: "BAD_PATHS", invalid: ["https://elsewhere.example/"] });
+  test("refuses bad settings and choices without starting", () => {
+    assert.equal(startWarm(fakeStrapi({ siteUrl: "" }), {}).error, "NOT_CONFIGURED");
+    assert.equal(startWarm(fakeStrapi({ siteUrl: "ftp://x" }), {}).error, "NOT_CONFIGURED");
+    const strapi = fakeStrapi();
+    assert.deepEqual(startWarm(strapi, { paths: ["https://elsewhere.example/"] }), {
+      ok: false,
+      error: "BAD_PATHS",
+      invalid: ["https://elsewhere.example/"],
+    });
+    assert.equal(warmStatus(strapi), null);
+  });
+
+  test("a sitemap that cannot be read or has no matching pages ends the run as failed", async () => {
+    const unreadable = fakeStrapi();
+    assert.equal(startWarm(unreadable, {}, { loadSitemap: sitemapResponse("", 500) }).ok, true);
+    await warmIdle(unreadable);
+    assert.equal(warmStatus(unreadable).state, "failed");
+    assert.equal(warmStatus(unreadable).error, "SITEMAP_FAILED");
+
+    const empty = fakeStrapi();
+    startWarm(empty, { sections: ["bong"] }, { loadSitemap: sitemapResponse(sitemap(ORIGIN, SITEMAP_PATHS)) });
+    await warmIdle(empty);
+    assert.equal(warmStatus(empty).state, "failed");
+    assert.equal(warmStatus(empty).error, "NOTHING_FOUND");
+    assert.ok(warmStatus(empty).finishedAt);
+    assert.equal(startWarm(empty, { paths: ["/uk"] }, { load: async () => ({ status: 200 }) }).ok, true);
+    await warmIdle(empty);
   });
 });
 
@@ -336,16 +388,23 @@ describe("startWarm while the sitemap is read", () => {
   const pendingSitemap = () => {
     let answer;
     const calls = [];
+    const signals = [];
     const loadSitemap = (url, signal) =>
       new Promise((resolve, reject) => {
         calls.push(url);
+        signals.push(signal);
         answer = resolve;
         signal.addEventListener("abort", () => reject(new Error("aborted")));
       });
-    return { calls, loadSitemap, answer: (xml) => answer({ ok: true, status: 200, text: async () => xml }) };
+    return {
+      calls,
+      signals,
+      loadSitemap,
+      answer: (xml) => answer({ ok: true, status: 200, text: async () => xml }),
+    };
   };
 
-  test("a second start is refused before the first one has read the sitemap", async () => {
+  test("a second start is refused while the first one reads the sitemap", async () => {
     const strapi = fakeStrapi();
     const reading = pendingSitemap();
     const seen = [];
@@ -353,24 +412,21 @@ describe("startWarm while the sitemap is read", () => {
       seen.push(url);
       return { status: 200, cache: "MISS" };
     };
-    const first = startWarm(strapi, {}, { loadSitemap: reading.loadSitemap, load });
-    const second = await startWarm(strapi, {}, { loadSitemap: reading.loadSitemap, load });
-    assert.equal(second.error, "RUNNING");
+    assert.equal(startWarm(strapi, {}, { loadSitemap: reading.loadSitemap, load }).ok, true);
+    assert.equal(startWarm(strapi, {}, { loadSitemap: reading.loadSitemap, load }).error, "RUNNING");
     assert.equal(reading.calls.length, 1);
     reading.answer(sitemap(ORIGIN, ["/uk", "/ru", "/uk"]));
-    const started = await first;
-    assert.equal(started.ok, true);
-    assert.equal(started.run.total, 2);
     await warmIdle(strapi);
-    assert.equal(warmStatus(strapi).requested, warmStatus(strapi).total);
+    assert.equal(warmStatus(strapi).total, 2);
+    assert.equal(warmStatus(strapi).requested, 2);
     assert.equal(seen.length, 2);
   });
 
-  test("a stop during the sitemap read starts no requests", async () => {
+  test("a stop during the sitemap read ends the run without requests", async () => {
     const strapi = fakeStrapi();
     const reading = pendingSitemap();
     let calls = 0;
-    const started = startWarm(strapi, {}, {
+    startWarm(strapi, {}, {
       loadSitemap: reading.loadSitemap,
       load: async () => {
         calls += 1;
@@ -378,22 +434,24 @@ describe("startWarm while the sitemap is read", () => {
       },
     });
     assert.equal(stopWarm(strapi).state, "stopped");
-    const result = await started;
-    assert.equal(result.run.state, "stopped");
-    assert.ok(result.run.finishedAt);
+    await warmIdle(strapi);
+    assert.equal(warmStatus(strapi).state, "stopped");
+    assert.ok(warmStatus(strapi).finishedAt);
     assert.equal(calls, 0);
   });
 
-  test("a failed sitemap read leaves the previous run as the status", async () => {
+  test("a failed product read cancels the sitemap download", async () => {
     const strapi = fakeStrapi();
-    await startWarm(strapi, { paths: ["/uk"] }, { load: async () => ({ status: 200, cache: "HIT" }) });
+    strapi.db.query = () => ({
+      findMany: async () => {
+        throw new Error("database is down");
+      },
+    });
+    const reading = pendingSitemap();
+    startWarm(strapi, {}, { loadSitemap: reading.loadSitemap });
     await warmIdle(strapi);
-    const before = warmStatus(strapi);
-    assert.equal(
-      (await startWarm(strapi, {}, { loadSitemap: sitemapResponse("", 503) })).error,
-      "SITEMAP_FAILED"
-    );
-    assert.deepEqual(warmStatus(strapi), before);
+    assert.equal(warmStatus(strapi).error, "SITEMAP_FAILED");
+    assert.equal(reading.signals[0].aborted, true);
   });
 });
 
@@ -500,10 +558,10 @@ describe("cache warm-up in a running Strapi", () => {
     const started = await admin("POST", "/storefront/warm", { kinds: ["products"] });
     assert.equal(started.status, 200);
     assert.equal(started.body.data.ok, true);
-    assert.equal(started.body.data.run.total, 1);
     await warmIdle(strapi);
     const { body } = await admin("GET", "/storefront/warm");
     assert.equal(body.data.state, "done");
+    assert.equal(body.data.total, 1);
     assert.deepEqual(body.data.cache, { MISS: 1 });
     assert.deepEqual(requests, ["/sitemap.xml", `/uk/coal/type/brand/${product.compositeId}`]);
   });

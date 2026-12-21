@@ -29,8 +29,8 @@ beforeEach(() => {
   time = Date.now();
 });
 
-const postedOrder = async (status = PROCESSING) => {
-  const order = await f.insertOrder({ status, phone_number: "380000000000", name: "Test" });
+const postedOrder = async (existing) => {
+  const order = existing ?? await f.insertOrder({ status: PROCESSING, phone_number: "380000000000", name: "Test" });
   const channelMessageId = ++id;
   const thread = ++id;
   await registerOrderPosts(strapi, order.id, [{ messageId: channelMessageId, text: "order" }]);
@@ -123,6 +123,101 @@ test("ignores registration and confirmation on closed orders", async () => {
     assert.equal((await state(order)).version, 1);
     assert.equal(await f.statusOf(order), status);
   }
+});
+
+test("removal keeps missing slots open until the last number is released and invalidates old approvals", async () => {
+  const order = await postedOrder();
+  const other = await postedOrder();
+  const first = number();
+  const last = number();
+  assert.equal(await send(order, `1/3 ${first}`), "tracking");
+  assert.equal(await send(order, `3/3 ${last}`), "tracking");
+  assert.equal(await send(order, "remove 2"), "rejected");
+  assert.equal(await send(order, "remove 1", 502), "denied");
+  const before = await state(order);
+  const stale = await propose(order, "remove 3");
+  const approval = await propose(order, "remove 1");
+  assert.ok(replies().at(-1).includes(first.slice(-4)));
+  assert.equal(await send(other, first, 502), "denied");
+  const denied = replies().at(-1);
+  assert.equal(await send(other, number(), 502), "denied");
+  assert.equal(replies().at(-1), denied);
+  assert.equal(await send(other, first), "rejected");
+  assert.match(replies().at(-1), /📦 remove N/);
+  assert.equal(await send(order, approval, 503), "rejected");
+  assert.equal(await send(other, approval), "rejected");
+  assert.deepEqual(await state(order), before);
+  const confirmation = { message: message(order, approval) };
+  assert.equal(await handler.handle(confirmation), "tracking");
+  assert.match(replies().at(-1), /1\/3/);
+  assert.equal(await makeHandler().handle(confirmation), "duplicate");
+  assert.equal(await send(order, approval), "rejected");
+  assert.equal(await send(order, number()), "rejected");
+  assert.deepEqual(await state(order), { version: 3, total: 3, shipments: [before.shipments[1]] });
+  assert.equal(await send(other, first), "tracking");
+  assert.equal(await send(order, await propose(order, "remove 3")), "tracking");
+  assert.deepEqual(await state(order), { version: 4, total: 0, shipments: [] });
+  assert.equal(await send(order, `3/4 ${number()}`), "tracking");
+  assert.equal(await send(order, stale), "rejected");
+  assert.equal((await state(order)).version, 5);
+  assert.equal(await f.statusOf(order), PROCESSING);
+  assert.doesNotMatch(JSON.stringify(replies()), new RegExp(first + "|" + last));
+});
+
+test("cancelled orders only release a link with fresh approval and leave order, stock and reports alone", async (t) => {
+  const product = await f.catalog.coal();
+  const order = await postedOrder(await f.createOrder([{ compositeId: product.compositeId, quantity: 1 }]));
+  const ttn = number();
+  assert.equal(await send(order, ttn), "tracking");
+  const previous = await propose(order, "remove 1");
+  await f.updateOrder(order, { orderStatus: CANCELLED });
+  await strapi.db.settleTransactionHooks();
+  const row = await f.orderRow(order);
+  const stock = await f.stock(product);
+  const reports = [];
+  const sinks = strapi.orderReportSinks;
+  strapi.orderReportSinks = [{ name: "test", run: (_, orderId) => reports.push(orderId) }];
+  t.after(() => { strapi.orderReportSinks = sinks; });
+  await carrier(order, "missing");
+  for (const input of [previous, number(), `replace 1/1 ${number()}`, "total 2", `verify 1 ${ttn}`]) {
+    assert.equal(await send(order, input), "rejected", input);
+  }
+  const approval = await propose(order, "remove 1");
+  assert.equal((await state(order)).shipments[0].ttn, ttn);
+  members[501] = "member";
+  assert.equal(await send(order, approval), "denied");
+  members[501] = "administrator";
+  assert.equal(await send(order, approval), "tracking");
+  assert.equal(await send(order, approval), "rejected");
+  assert.deepEqual(await state(order), { version: 2, total: 0, shipments: [] });
+  await strapi.db.settleTransactionHooks();
+  assert.deepEqual(await f.orderRow(order), row);
+  assert.deepEqual(await f.stock(product), stock);
+  assert.deepEqual(reports, []);
+  assert.equal(await send(await postedOrder(), ttn), "tracking");
+});
+
+test("completion blocks both pending and new removals and keeps the number reserved", async () => {
+  const order = await postedOrder();
+  const ttn = number();
+  assert.equal(await send(order, ttn), "tracking");
+  const approval = await propose(order, "remove 1");
+  await f.orders().where({ id: order.id }).update({ status: DONE });
+  assert.equal(await send(order, approval), "rejected");
+  assert.equal(await send(order, "remove 1"), "rejected");
+  assert.equal(await send(await postedOrder(), ttn), "rejected");
+  assert.equal((await state(order)).version, 1);
+});
+
+test("notes still ship orders while malformed tracking commands are redacted and cannot ship", async () => {
+  const order = await postedOrder();
+  const malformed = "note 2045 0000 0000 01";
+  assert.equal(await send(order, malformed), "rejected");
+  assert.equal(await f.statusOf(order), PROCESSING);
+  const comments = await strapi.db.query(ORDER_COMMENT_UID).findMany({ where: { order: { id: order.id } } });
+  assert.equal(comments[0].text, "[tracking]");
+  assert.equal(await send(order, "відправлено 2 посилки"), "changed");
+  assert.equal(await f.statusOf(order), SHIPPED);
 });
 
 test("rechecks replacement ownership, version and expiry before changing a slot", async () => {

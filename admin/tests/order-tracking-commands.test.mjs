@@ -9,12 +9,22 @@ const ttn = "20450000000001";
 test("parcel commands use one explicit slot or default to one of one", () => {
   const add = { type: "tracking", kind: "add", slot: 1, total: 1, ttn };
   assert.deepEqual(parseComment(` 📦️ ${ttn} `), add);
+  assert.deepEqual(parseComment(`📦 ТТН ${ttn}`), add);
+  assert.deepEqual(parseComment("📦 2045 0000 0000 01"), add);
+  assert.deepEqual(parseComment("📦 2/3 ттн 2045 0000 0000 01"), { ...add, slot: 2, total: 3 });
   assert.deepEqual(parseComment(`📦 2/3 ${ttn}`), { ...add, slot: 2, total: 3 });
   assert.deepEqual(parseComment(`📦 replace 1/1 ${ttn}`), { ...add, kind: "replace" });
   assert.deepEqual(parseComment("📦 total 2"), { type: "tracking", kind: "total", total: 2 });
+  assert.deepEqual(parseComment("📦 remove 2"), { type: "tracking", kind: "remove", slot: 2 });
   assert.deepEqual(parseComment(`📦 verify 1 ${ttn}`), { type: "tracking", kind: "verify", slot: 1, ttn });
   assert.deepEqual(parseComment("📦 confirm abcdef123456"), { type: "tracking", kind: "confirm", token: "abcdef123456" });
   assert.equal(parseComment("📦").type, "status");
+});
+
+test("parcel notes without tracking intent keep the manual status command", () => {
+  for (const note of ["ok", "👍", "- відправлено", ".", "відправлено 2 посилки", "ТТН 1234", "ТТН 1"]) {
+    assert.deepEqual(parseComment(`📦${note}`), parseComment("📦"), note);
+  }
 });
 
 test("malformed tracking input must never mark an order shipped", () => {
@@ -22,5 +32,8 @@ test("malformed tracking input must never mark an order shipped", () => {
     "123", "00000000000000", `${ttn}0`, `${ttn} extra`, `${ttn} ${ttn}`, `TTN ${ttn}`,
     `1/0 ${ttn}`, `2/1 ${ttn}`, `0/1 ${ttn}`, `1/100 ${ttn}`, `01/2 ${ttn}`, `/2 ${ttn}`,
     "1/2", "total", "total 0", "replace", `replace ${ttn}`, "verify 1", "confirm", "confirm xyz", "１２３",
+    "remove", "remove 0", "remove 01", "remove 100", "remove 2/3", "remove 1 extra", "remove1",
+    "REMOVE ?", "Confirm 123", "Total -1", "ТТН 1234567890", "ТТН 0000 0000 0000 00",
+    "відправлено 2045 0000 0000 01", "note 2045-0000-0000-01", "ТТН 2045 0000 0000 0", "-123",
   ]) assert.deepEqual(parseComment(`📦 ${text}`), { type: "tracking", kind: "invalid" }, text);
 });

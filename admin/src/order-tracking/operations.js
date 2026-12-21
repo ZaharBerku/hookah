@@ -13,6 +13,10 @@ const suffix = (ttn) => ttn.slice(-4);
 const validate = async (trx, state, command, recipient) => {
   const { kind, slot, ttn, total } = command;
   const current = state.shipments.find((entry) => entry.slot === slot);
+  if (kind === "remove") {
+    if (!current) return reject(replies.absent);
+    return { summary: replies.remove(slot, suffix(current.ttn)) };
+  }
   if (kind === "total") {
     if (!state.total) return reject(replies.absent);
     if (total === state.total) return reject(replies.same);
@@ -37,10 +41,14 @@ const validate = async (trx, state, command, recipient) => {
 
 const mutate = async (trx, orderId, state, command, recipient) => {
   const { kind, slot, ttn } = command;
-  const total = command.total ?? state.total;
+  let total = command.total ?? state.total;
+  let count = state.shipments.length;
   const shipments = () => trx(SHIPMENTS).where({ order_id: orderId });
-  if (kind === "total") {
-    await shipments().where("slot", ">", total).delete();
+  if (kind === "remove") {
+    count -= await shipments().where({ slot }).delete();
+    if (!count) total = 0;
+  } else if (kind === "total") {
+    count -= await shipments().where("slot", ">", total).delete();
   } else if (kind === "verify") {
     await shipments().where({ slot, ttn }).update({ confirmed_for: recipient });
   } else {
@@ -52,6 +60,7 @@ const mutate = async (trx, orderId, state, command, recipient) => {
             .update({ ttn, carrier: null, confirmed_for: null });
         } else {
           await savepoint(SHIPMENTS).insert({ order_id: orderId, slot, ttn });
+          count += 1;
         }
       });
     } catch (error) {
@@ -61,7 +70,7 @@ const mutate = async (trx, orderId, state, command, recipient) => {
   }
   await trx(TRACKING).insert({ order_id: orderId, total, version: state.version + 1 })
     .onConflict("order_id").merge(["total", "version"]);
-  const count = state.shipments.filter((entry) => entry.slot <= total).length + Number(kind === "add");
+  if (!total) return { outcome: "tracking", text: replies.cleared };
   return { outcome: "tracking", text: kind === "verify" ? replies.confirmed : replies.progress(count, total) };
 };
 
@@ -72,7 +81,8 @@ const applyTracking = (strapi, orderId, command, { messageId, actor, admin, now 
     if (!event) return { outcome: "duplicate" };
     if (!admin) return { outcome: "denied", text: replies.denied };
     if (command.kind === "invalid") return reject(replies.invalid);
-    if ([STATUS.done, STATUS.cancelled].includes(row[orders.columns.orderStatus])) return reject(replies.closed);
+    const status = row[orders.columns.orderStatus];
+    if (status === STATUS.done) return reject(replies.closed);
 
     const order = await strapi.db.query(ORDER_UID).findOne({
       where: { id: orderId },
@@ -92,6 +102,7 @@ const applyTracking = (strapi, orderId, command, { messageId, actor, admin, now 
       if (proposal.stamp !== stamp || proposal.expires <= now().getTime()) return reject(replies.stale);
       command = proposal.command;
     }
+    if (status === STATUS.cancelled && command.kind !== "remove") return reject(replies.closed);
     const check = await validate(trx, state, command, recipient);
     if (check.outcome) return check;
     if (check.summary && !confirming) {

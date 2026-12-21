@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { useIntl } from "react-intl";
 import {
   Button,
@@ -106,6 +106,11 @@ export const WarmCacheButton = () => {
   const { formatMessage } = useIntl();
   const [open, setOpen] = useState(false);
   const [run, setRun] = useState(null);
+  const latest = useRef(0);
+  const showRun = (next) => {
+    latest.current += 1;
+    setRun(next);
+  };
   const [busy, setBusy] = useState(false);
   const [source, setSource] = useState("sitemap");
   const [kinds, setKinds] = useState(KINDS);
@@ -115,9 +120,10 @@ export const WarmCacheButton = () => {
   const running = run?.state === "running";
 
   const refreshStatus = useCallback(async () => {
+    const asked = latest.current;
     try {
       const { data } = await get("/storefront/warm");
-      setRun(data?.data ?? null);
+      if (asked === latest.current) setRun(data?.data ?? null);
     } catch {
       // The next poll tries again.
     }
@@ -142,7 +148,7 @@ export const WarmCacheButton = () => {
         paths: (result?.invalid ?? []).join(", "),
       }),
     });
-    if (result?.run) setRun(result.run);
+    if (result?.run) showRun(result.run);
   };
 
   const start = async () => {
@@ -156,7 +162,7 @@ export const WarmCacheButton = () => {
         fail(result);
         return;
       }
-      setRun(result.run);
+      showRun(result.run);
       toggleNotification({
         type: "success",
         message: formatMessage(message("started")),
@@ -171,8 +177,8 @@ export const WarmCacheButton = () => {
   const stop = async () => {
     setBusy(true);
     try {
-      const { data } = await del("/storefront/warm");
-      setRun(data?.data ?? null);
+      const { data } = await del(`/storefront/warm?id=${encodeURIComponent(run.id)}`);
+      showRun(data?.data ?? null);
     } catch {
       fail(null);
     } finally {

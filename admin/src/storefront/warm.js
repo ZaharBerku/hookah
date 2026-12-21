@@ -1,5 +1,7 @@
 "use strict";
 
+const { randomUUID } = require("node:crypto");
+
 const PRODUCT_UID = "api::product.product";
 const USER_AGENT = "hookahstore-cache-warmer";
 const SECTIONS = ["hookah", "tobacco", "coal", "accessory", "pod", "bong", "blog", "other"];
@@ -72,7 +74,6 @@ const pick = (values, allowed) => {
   return chosen.length === values.length ? chosen : null;
 };
 
-/** Validates the admin's choice: pages from the sitemap by kind, section and language, or a list of addresses. */
 const parseSelection = (body, origin) => {
   if (body && body.paths !== undefined) {
     if (!Array.isArray(body.paths)) return { error: "BAD_PATHS", invalid: [] };
@@ -276,7 +277,7 @@ const fail = (run, error) => {
   run.error = error;
 };
 
-/** Starts a run and answers at once: the sitemap is read and the pages requested in the background, one run at a time per Strapi process. */
+/** One run at a time per Strapi process; the sitemap is read and the pages requested in the background. */
 const startWarm = (strapi, body, { load, wait, now = Date.now, loadSitemap = fetchSitemap } = {}) => {
   const current = runs.get(strapi);
   if (current?.state === "running") return { ok: false, error: "RUNNING", run: publicRun(current) };
@@ -287,7 +288,7 @@ const startWarm = (strapi, body, { load, wait, now = Date.now, loadSitemap = fet
   const { selection } = parsed;
 
   const run = {
-    id: `${now()}`,
+    id: randomUUID(),
     state: "running",
     error: null,
     selection: selection.paths ? { paths: selection.paths.length } : selection,
@@ -326,9 +327,9 @@ const startWarm = (strapi, body, { load, wait, now = Date.now, loadSitemap = fet
 
 const warmStatus = (strapi) => publicRun(runs.get(strapi)) ?? null;
 
-const stopWarm = (strapi) => {
+const stopWarm = (strapi, id) => {
   const run = runs.get(strapi);
-  if (run?.state === "running") {
+  if (run?.state === "running" && (id === undefined || run.id === id)) {
     run.state = "stopped";
     run.controller.abort();
   }

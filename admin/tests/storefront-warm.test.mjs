@@ -345,7 +345,8 @@ describe("startWarm", () => {
     const second = startWarm(strapi, { paths: ["/uk"] }, { load });
     assert.equal(second.error, "RUNNING");
     assert.equal(second.run.id, first.run.id);
-    assert.equal(stopWarm(strapi).state, "stopped");
+    assert.equal(stopWarm(strapi, "another-run").state, "running");
+    assert.equal(stopWarm(strapi, first.run.id).state, "stopped");
     await warmIdle(strapi);
     release();
     assert.equal(warmStatus(strapi).state, "stopped");
@@ -569,7 +570,9 @@ describe("cache warm-up in a running Strapi", () => {
   test("an admin warms chosen addresses and can stop a run", async () => {
     const started = await admin("POST", "/storefront/warm", { paths: [`${site.origin}/uk/coal`, "/uk"] });
     assert.equal(started.body.data.ok, true);
-    const stopped = await admin("DELETE", "/storefront/warm");
+    const other = await admin("DELETE", "/storefront/warm?id=another-run");
+    assert.equal(other.body.data.id, started.body.data.run.id);
+    const stopped = await admin("DELETE", `/storefront/warm?id=${started.body.data.run.id}`);
     assert.equal(stopped.status, 200);
     assert.ok(["stopped", "done"].includes(stopped.body.data.state));
     await warmIdle(strapi);

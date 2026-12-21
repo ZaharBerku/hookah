@@ -55,7 +55,8 @@ const registerStorefrontRefreshRoute = (strapi) => {
         method: "DELETE",
         path: "/warm",
         handler: (ctx) => {
-          ctx.body = { data: stopWarm(strapi) };
+          const id = typeof ctx.query.id === "string" ? ctx.query.id : undefined;
+          ctx.body = { data: stopWarm(strapi, id) };
         },
         config: { policies: adminPolicies },
       },

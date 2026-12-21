@@ -14,13 +14,22 @@ export async function GET(
   if (locale !== "uk" && locale !== "ru") {
     return NextResponse.json({ path: null }, { status: 404 });
   }
+  const { searchParams } = new URL(request.url);
+  const storedOnly = searchParams.has("stored");
   try {
     const { path, current } = await findProductRoute(locale, compositeId, {
       signal: request.signal,
-      fresh: new URL(request.url).searchParams.has("fresh")
+      fresh: searchParams.has("fresh"),
+      storedOnly
     });
     return NextResponse.json({ path: path ?? null, current });
   } catch {
+    if (storedOnly) {
+      return new NextResponse(null, {
+        status: 204,
+        headers: { "Cache-Control": "no-store" }
+      });
+    }
     if (!request.signal.aborted) console.error("Product path lookup failed");
     return NextResponse.json(
       { path: null },

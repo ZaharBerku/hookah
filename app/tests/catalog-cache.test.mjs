@@ -982,3 +982,37 @@ test("preview deployments keep their own catalog entries and production keys ign
   assert.equal(oldProduction, newProduction);
   assert.doesNotMatch(oldProduction, /dpl_/);
 });
+
+test("an offline state read never asks the CMS: it answers from the remembered state or the shared copy", async () => {
+  const { load, incrementalCache, catalog } = setUp();
+  const state = load(join(src, "lib/catalogState.ts"));
+  state.resetCatalogStateForTests();
+  const answer = globalThis.fetch;
+  const stateReads = [];
+  globalThis.fetch = (url, init) => {
+    if (String(url).includes(STATE_PATH)) stateReads.push(String(url));
+    return answer(url, init);
+  };
+  const offline = () =>
+    state.currentCatalogState(incrementalCache, {
+      authoritative: false,
+      offline: true
+    });
+
+  await assert.rejects(offline(), { code: "STATE_UNAVAILABLE" });
+  assert.deepEqual(stateReads, []);
+
+  const live = await state.currentCatalogState(incrementalCache, {
+    authoritative: true
+  });
+  const asked = stateReads.length;
+  catalog.publish({ all: true });
+  assert.equal((await offline()).state.revision, live.state.revision);
+  assert.equal(stateReads.length, asked);
+
+  await state.confirmPublishedState(incrementalCache, { revision: 0 });
+  state.resetCatalogStateForTests();
+  const confirmed = stateReads.length;
+  assert.equal((await offline()).state.revision, catalog.get().revision);
+  assert.equal(stateReads.length, confirmed);
+});

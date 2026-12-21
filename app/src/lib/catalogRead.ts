@@ -37,6 +37,8 @@ export type CatalogReadOptions<T> = {
   fresh?: boolean;
   // Off: a dynamic read answers from an old remembered state without waiting for the CMS.
   idleCheck?: boolean;
+  // Answers only from stored data and never loads from the CMS; a miss throws CatalogStoredMissError.
+  storedOnly?: boolean;
   load: (signal: AbortSignal) => Promise<T>;
   scopes?: CatalogScope[];
   // Identities (`locale:compositeId`) whose withdrawal or new publication by the CMS outdates the answer.
@@ -100,6 +102,13 @@ const HEAL_DELAY_MS = 2000;
 const HEAL_RETRY_MS = 5000;
 /** How long after a publication its previous answer may still be served while the new one fails to load. */
 export const STALE_LIMIT_MS = 60 * 60 * 1000;
+
+export class CatalogStoredMissError extends Error {
+  constructor() {
+    super("No stored catalog answer");
+    this.name = "CatalogStoredMissError";
+  }
+}
 
 const loads = new Map<string, Load>();
 const failures = new Map<string, number>();
@@ -451,15 +460,22 @@ const stateFor = (
   {
     authoritative,
     brief = false,
-    idleCheck
-  }: { authoritative: boolean; brief?: boolean; idleCheck?: boolean },
+    idleCheck,
+    offline
+  }: {
+    authoritative: boolean;
+    brief?: boolean;
+    idleCheck?: boolean;
+    offline?: boolean;
+  },
   signal?: AbortSignal
 ) => {
-  if (!store || !authoritative) {
+  if (!store || !authoritative || offline) {
     return currentCatalogState(cache, {
       authoritative,
       brief,
       idleCheck,
+      offline,
       signal
     });
   }
@@ -839,9 +855,10 @@ async function readCatalog<T>(options: CatalogReadOptions<T>, recheck = false) {
     store,
     cache,
     {
-      authoritative: isr || Boolean(options.fresh),
+      authoritative: !options.storedOnly && (isr || Boolean(options.fresh)),
       brief: !isr,
-      idleCheck: options.idleCheck
+      idleCheck: options.idleCheck,
+      offline: options.storedOnly
     },
     signal
   );
@@ -910,6 +927,10 @@ async function readCatalog<T>(options: CatalogReadOptions<T>, recheck = false) {
   // Past the limit only an answer naming no products, such as a list, stands in for a busy CMS.
   const lastResort =
     !fallback && usable && !identitiesOf(usable).length ? usable : undefined;
+  if (options.storedOnly) {
+    if (fallback) return answer(fallback.value as T, false);
+    throw new CatalogStoredMissError();
+  }
   const publication = snapshotOf(state);
   const hashed = `${ownKey}${
     options.id === undefined ? "" : `#${options.id}`

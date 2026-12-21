@@ -15,7 +15,7 @@ const priced = (price, discount = 0) => ({ attributes: { price, discount } });
 
 const setUp = (answer) => {
   const calls = [];
-  const module = createLoader({
+  const helpers = createLoader({
     "@/lib/server": {
       cachedQuery: async (options) => {
         calls.push(options);
@@ -23,7 +23,7 @@ const setUp = (answer) => {
       }
     }
   })(resolve(src, "lib/categoryPrice.ts"));
-  return { ...module, calls };
+  return { ...helpers, calls };
 };
 
 test("the price hook is the lowest in-stock price after discounts", async () => {
@@ -244,7 +244,6 @@ for (const [locale, from, to, delivery] of [
     for (const { t, text } of [noMax, sameMax, missingRead]) {
       assert.deepEqual(text, {
         title: t("titleWithPrice", { price: "3200" }),
-        shortTitle: t("title"),
         description: t("descriptionWithPrice", { price: "3200" })
       });
     }
@@ -266,7 +265,6 @@ test("other categories keep the lowest-price description", async () => {
         await categoryMetadataText(namespace.toLowerCase(), t),
         {
           title: t("titleWithPrice", { price: "250" }),
-          shortTitle: t("title"),
           description: t("descriptionWithPrice", { price: "250" })
         },
         `${locale} ${namespace}`
@@ -296,8 +294,10 @@ test("a type price reads only the in-stock products of that type", async () => {
     namespace: "Bong.Types.bonhy.Metadata"
   });
   const text = await categoryMetadataText("bong", t, { type: "bonhy" });
-  assert.equal(text.title, t("titleWithPrice", { price: "1450" }));
-  assert.equal(text.shortTitle, t("title"));
+  assert.deepEqual(text, {
+    title: t("titleWithPrice", { price: "1450" }),
+    description: t("descriptionWithPrice", { price: "1450" })
+  });
   const { filters, discountedFilters, undiscountedFilters } =
     calls[0].variables;
   for (const variables of [filters, discountedFilters, undiscountedFilters])

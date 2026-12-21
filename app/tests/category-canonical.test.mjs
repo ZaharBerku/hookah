@@ -1,10 +1,19 @@
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { test } from "node:test";
 
 import { createLoader, src } from "./support/load-tsx.mjs";
 
 const BASE = "https://hookahstore.com.ua";
+const menus = Object.fromEntries(
+  ["uk", "ru"].map((locale) => [
+    locale,
+    JSON.parse(
+      readFileSync(new URL(`../messages/${locale}.json`, import.meta.url))
+    ).Nav.menu
+  ])
+);
 
 const loadCategory = (category, { priceFails = false } = {}) =>
   createLoader({
@@ -16,8 +25,15 @@ const loadCategory = (category, { priceFails = false } = {}) =>
     "@/query/type": {},
     "@/lib/listingRobots": { getListingRobots: async () => undefined },
     "next-intl/server": {
-      getTranslations: async () => (key, values) =>
-        values ? `${key}:${values.price}` : key
+      getTranslations: async ({ locale, namespace }) => {
+        const t = (key, values) => (values ? `${key}:${values.price}` : key);
+        t.raw = (key) => {
+          assert.equal(namespace, "Nav");
+          assert.equal(key, "menu");
+          return menus[locale];
+        };
+        return t;
+      }
     },
     "@/lib/server": {
       cachedQuery: async () => {
@@ -75,6 +91,11 @@ for (const category of [
         paged.alternates.canonical,
         `${BASE}/${locale}/${category}?page=2`
       );
+      assert.deepEqual(paged.alternates.languages, {
+        uk: `${BASE}/uk/${category}?page=2`,
+        ru: `${BASE}/ru/${category}?page=2`,
+        "x-default": `${BASE}/uk/${category}?page=2`
+      });
     }
     const fallback = await loadCategory(category, {
       priceFails: true

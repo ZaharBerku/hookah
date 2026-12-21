@@ -12,6 +12,7 @@ const {
   describePath,
   filterSitemap,
   parseSelection,
+  request,
   runWarm,
   sitemapPaths,
   startWarm,
@@ -67,6 +68,13 @@ describe("reading the sitemap", () => {
     assert.deepEqual(described["/uk/blog/how-to-pack"], { locale: "uk", section: "blog", kind: "listings" });
     assert.deepEqual(described["/ru"], { locale: "ru", section: "other", kind: "listings" });
     assert.deepEqual(described["/uk/delivery-payment"], { locale: "uk", section: "other", kind: "listings" });
+  });
+
+  test("a filter whose last segment looks like a product ID stays a listing", () => {
+    const ids = new Set(["21-35-sm", "HK-1"]);
+    assert.equal(describePath("/uk/bong/bonhy/21-35-sm", ids).kind, "listings");
+    assert.equal(describePath("/uk/bong/bonhy/brand/21-35-sm", ids).kind, "products");
+    assert.equal(describePath("/uk/hookah/alpha/type/HK-1", ids).kind, "listings");
   });
 
   test("filters by kind, section and language together", () => {
@@ -154,6 +162,7 @@ const newRun = () => ({
   pauses: 0,
   cache: {},
   failedSample: [],
+  missingSample: [],
   controller: new AbortController(),
 });
 
@@ -183,6 +192,7 @@ describe("runWarm", () => {
     assert.equal(run.missing, 1);
     assert.deepEqual(run.cache, { HIT: 1, MISS: 1 });
     assert.deepEqual(run.failedSample, [{ path: "/b", status: 502 }]);
+    assert.deepEqual(run.missingSample, ["/c"]);
     assert.ok(run.pauses >= 1);
   });
 
@@ -214,6 +224,10 @@ describe("runWarm", () => {
     await runWarm({ origin: ORIGIN, paths, run, concurrency: 2, now, wait, load: async () => ({ status: 503 }) });
     assert.equal(run.state, "aborted");
     assert.ok(run.requested < paths.length);
+    assert.equal(run.controller.signal.aborted, true);
+    assert.ok(run.failed > 0);
+    assert.equal(run.failed, run.requested);
+    assert.ok(run.failedSample.length > 0);
   });
 
   test("a stopped run sends no further requests", async () => {
@@ -318,6 +332,125 @@ describe("startWarm", () => {
   });
 });
 
+describe("startWarm while the sitemap is read", () => {
+  const pendingSitemap = () => {
+    let answer;
+    const calls = [];
+    const loadSitemap = (url, signal) =>
+      new Promise((resolve, reject) => {
+        calls.push(url);
+        answer = resolve;
+        signal.addEventListener("abort", () => reject(new Error("aborted")));
+      });
+    return { calls, loadSitemap, answer: (xml) => answer({ ok: true, status: 200, text: async () => xml }) };
+  };
+
+  test("a second start is refused before the first one has read the sitemap", async () => {
+    const strapi = fakeStrapi();
+    const reading = pendingSitemap();
+    const seen = [];
+    const load = async (url) => {
+      seen.push(url);
+      return { status: 200, cache: "MISS" };
+    };
+    const first = startWarm(strapi, {}, { loadSitemap: reading.loadSitemap, load });
+    const second = await startWarm(strapi, {}, { loadSitemap: reading.loadSitemap, load });
+    assert.equal(second.error, "RUNNING");
+    assert.equal(reading.calls.length, 1);
+    reading.answer(sitemap(ORIGIN, ["/uk", "/ru", "/uk"]));
+    const started = await first;
+    assert.equal(started.ok, true);
+    assert.equal(started.run.total, 2);
+    await warmIdle(strapi);
+    assert.equal(warmStatus(strapi).requested, warmStatus(strapi).total);
+    assert.equal(seen.length, 2);
+  });
+
+  test("a stop during the sitemap read starts no requests", async () => {
+    const strapi = fakeStrapi();
+    const reading = pendingSitemap();
+    let calls = 0;
+    const started = startWarm(strapi, {}, {
+      loadSitemap: reading.loadSitemap,
+      load: async () => {
+        calls += 1;
+        return { status: 200 };
+      },
+    });
+    assert.equal(stopWarm(strapi).state, "stopped");
+    const result = await started;
+    assert.equal(result.run.state, "stopped");
+    assert.ok(result.run.finishedAt);
+    assert.equal(calls, 0);
+  });
+
+  test("a failed sitemap read leaves the previous run as the status", async () => {
+    const strapi = fakeStrapi();
+    await startWarm(strapi, { paths: ["/uk"] }, { load: async () => ({ status: 200, cache: "HIT" }) });
+    await warmIdle(strapi);
+    const before = warmStatus(strapi);
+    assert.equal(
+      (await startWarm(strapi, {}, { loadSitemap: sitemapResponse("", 503) })).error,
+      "SITEMAP_FAILED"
+    );
+    assert.deepEqual(warmStatus(strapi), before);
+  });
+});
+
+describe("request", () => {
+  let server;
+  let origin;
+  const hits = [];
+
+  before(async () => {
+    server = createServer((incoming, response) => {
+      hits.push(incoming.url);
+      if (incoming.url === "/") {
+        response.writeHead(308, { location: "/uk" });
+        response.end();
+      } else if (incoming.url === "/away") {
+        response.writeHead(307, { location: "https://elsewhere.example/uk" });
+        response.end();
+      } else if (incoming.url === "/loop") {
+        response.writeHead(302, { location: "/loop" });
+        response.end();
+      } else if (incoming.url === "/slow") {
+        response.writeHead(200, { "x-vercel-cache": "MISS" });
+        response.write("<html>");
+        setTimeout(() => response.end("</html>"), 300);
+      } else {
+        response.writeHead(200, { "x-vercel-cache": "HIT" });
+        response.end("ok");
+      }
+    });
+    await new Promise((done) => server.listen(0, "127.0.0.1", done));
+    origin = `http://127.0.0.1:${server.address().port}`;
+  });
+  beforeEach(() => {
+    hits.length = 0;
+  });
+  after(() => new Promise((done) => server.close(done)));
+
+  const signal = () => new AbortController().signal;
+
+  test("follows a redirect on the same site and reports the page it lands on", async () => {
+    assert.deepEqual(await request(`${origin}/`, signal()), { status: 200, cache: "HIT" });
+    assert.deepEqual(hits, ["/", "/uk"]);
+  });
+
+  test("a redirect to another site or an endless redirect is not a warmed page", async () => {
+    assert.equal((await request(`${origin}/away`, signal())).status, 307);
+    assert.equal((await request(`${origin}/loop`, signal())).status, 302);
+    assert.equal(hits.filter((path) => path === "/loop").length, 6);
+  });
+
+  test("waits for the whole page, not only its headers", async () => {
+    const startedAt = Date.now();
+    assert.deepEqual(await request(`${origin}/slow`, signal()), { status: 200, cache: "MISS" });
+    assert.ok(Date.now() - startedAt >= 250);
+  });
+});
+
 describe("cache warm-up in a running Strapi", () => {
   let site;
   let app;
@@ -331,7 +464,7 @@ describe("cache warm-up in a running Strapi", () => {
       requests.push(request.url);
       if (request.url === "/sitemap.xml") {
         response.writeHead(200, { "content-type": "application/xml" });
-        response.end(sitemap(site.origin, ["/uk", "/uk/coal", `/uk/coal/brand/${product.compositeId}`]));
+        response.end(sitemap(site.origin, ["/uk", "/uk/coal", `/uk/coal/type/brand/${product.compositeId}`]));
         return;
       }
       response.writeHead(200, { "x-vercel-cache": "MISS" });
@@ -372,7 +505,7 @@ describe("cache warm-up in a running Strapi", () => {
     const { body } = await admin("GET", "/storefront/warm");
     assert.equal(body.data.state, "done");
     assert.deepEqual(body.data.cache, { MISS: 1 });
-    assert.deepEqual(requests, ["/sitemap.xml", `/uk/coal/brand/${product.compositeId}`]);
+    assert.deepEqual(requests, ["/sitemap.xml", `/uk/coal/type/brand/${product.compositeId}`]);
   });
 
   test("an admin warms chosen addresses and can stop a run", async () => {

@@ -5,16 +5,17 @@ const USER_AGENT = "hookahstore-cache-warmer";
 const SECTIONS = ["hookah", "tobacco", "coal", "accessory", "pod", "bong", "blog", "other"];
 const KINDS = ["listings", "products"];
 const LOCALES = ["uk", "ru"];
-const PRODUCT_SECTIONS = new Set(["hookah", "tobacco", "coal", "accessory", "pod", "bong"]);
+const PRODUCT_DEPTH = { hookah: 3, tobacco: 3, coal: 4, accessory: 4, bong: 4, pod: 4 };
 const MAX_PATHS = 500;
 const MAX_PATH_LENGTH = 2000;
+const MAX_REDIRECTS = 5;
 const CONCURRENCY = 2;
 const REQUEST_TIMEOUT_MS = 60_000;
 const SITEMAP_TIMEOUT_MS = 90_000;
 const SLOW_MS = 8000;
 const PAUSE_MS = 15_000;
 const MAX_FAILURES_IN_A_ROW = 20;
-const FAILED_SAMPLE = 20;
+const SAMPLE = 20;
 
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
@@ -50,9 +51,7 @@ const describePath = (path, compositeIds) => {
   const locale = LOCALES.includes(segments[0]) ? segments.shift() : "uk";
   const section = SECTIONS.includes(segments[0]) && segments[0] !== "other" ? segments[0] : "other";
   const product =
-    PRODUCT_SECTIONS.has(section) &&
-    segments.length >= 3 &&
-    segments.length <= 4 &&
+    PRODUCT_DEPTH[section] === segments.length &&
     !path.includes("?") &&
     compositeIds.has(segments[segments.length - 1]);
   return { locale, section, kind: product ? "products" : "listings" };
@@ -92,7 +91,7 @@ const parseSelection = (body, origin) => {
         return [];
       }
     });
-    if (invalid.length) return { error: "BAD_PATHS", invalid: invalid.slice(0, FAILED_SAMPLE) };
+    if (invalid.length) return { error: "BAD_PATHS", invalid: invalid.slice(0, SAMPLE) };
     return { selection: { paths: [...new Set(paths)] } };
   }
   const kinds = pick(body?.kinds, KINDS);
@@ -109,16 +108,45 @@ const filterSitemap = (paths, { kinds, sections, locales }, compositeIds) =>
     return kinds.includes(kind) && sections.includes(section) && locales.includes(locale);
   });
 
-const served = (status) => (status >= 200 && status < 400) || status === 404;
+const served = (status) => (status >= 200 && status < 300) || status === 404;
 
+const drain = async (body) => {
+  if (!body) return;
+  const reader = body.getReader();
+  for (;;) {
+    const { done } = await reader.read();
+    if (done) return;
+  }
+};
+
+/** Follows redirects that stay on the site and reads the whole page, so a slow render counts as slow. */
 const request = async (url, signal) => {
-  const response = await fetch(url, {
-    redirect: "manual",
-    headers: { "user-agent": USER_AGENT },
-    signal: AbortSignal.any([signal, AbortSignal.timeout(REQUEST_TIMEOUT_MS)]),
-  });
-  await response.body?.cancel().catch(() => {});
-  return { status: response.status, cache: response.headers.get("x-vercel-cache") ?? "none" };
+  const deadline = AbortSignal.any([signal, AbortSignal.timeout(REQUEST_TIMEOUT_MS)]);
+  const origin = new URL(url).origin;
+  let current = url;
+  for (let hop = 0; ; hop += 1) {
+    const response = await fetch(current, {
+      redirect: "manual",
+      headers: { "user-agent": USER_AGENT },
+      signal: deadline,
+    });
+    const location = response.headers.get("location");
+    if (response.status >= 300 && response.status < 400 && location && hop < MAX_REDIRECTS) {
+      await response.body?.cancel().catch(() => {});
+      const next = new URL(location, current);
+      if (next.origin !== origin) return { status: response.status, cache: "none" };
+      current = next.href;
+      continue;
+    }
+    await drain(response.body);
+    return { status: response.status, cache: response.headers.get("x-vercel-cache") ?? "none" };
+  }
+};
+
+const recordFailure = (run, path, status) => {
+  run.requested += 1;
+  run.failed += 1;
+  if (run.failedSample.length < SAMPLE) run.failedSample.push({ path, status });
 };
 
 /**
@@ -127,7 +155,7 @@ const request = async (url, signal) => {
  */
 const runWarm = async ({ origin, paths, run, concurrency = CONCURRENCY, load = request, wait = sleep, now = Date.now }) => {
   const queue = [...paths];
-  const retried = new Set();
+  const awaitingRetry = new Map();
   let pausedUntil = 0;
   let failuresInARow = 0;
 
@@ -147,21 +175,26 @@ const runWarm = async ({ origin, paths, run, concurrency = CONCURRENCY, load = r
       }
       if (run.state !== "running") break;
       const failed = !served(answer.status);
-      if (failed && !retried.has(path)) {
-        retried.add(path);
+      if (failed && !awaitingRetry.has(path)) {
+        awaitingRetry.set(path, answer.status);
         queue.push(path);
       } else {
-        run.requested += 1;
-        if (failed) {
-          run.failed += 1;
-          if (run.failedSample.length < FAILED_SAMPLE) run.failedSample.push({ path, status: answer.status });
-        } else {
-          if (answer.status === 404) run.missing += 1;
+        awaitingRetry.delete(path);
+        if (failed) recordFailure(run, path, answer.status);
+        else {
+          run.requested += 1;
+          if (answer.status === 404) {
+            run.missing += 1;
+            if (run.missingSample.length < SAMPLE) run.missingSample.push(path);
+          }
           run.cache[answer.cache] = (run.cache[answer.cache] ?? 0) + 1;
         }
       }
       failuresInARow = failed ? failuresInARow + 1 : 0;
-      if (failuresInARow >= MAX_FAILURES_IN_A_ROW && run.state === "running") run.state = "aborted";
+      if (failuresInARow >= MAX_FAILURES_IN_A_ROW && run.state === "running") {
+        run.state = "aborted";
+        run.controller.abort();
+      }
       if ((failed || now() - startedAt > SLOW_MS) && now() >= pausedUntil) {
         pausedUntil = now() + PAUSE_MS;
         run.pauses += 1;
@@ -170,6 +203,9 @@ const runWarm = async ({ origin, paths, run, concurrency = CONCURRENCY, load = r
   };
 
   await Promise.all(Array.from({ length: concurrency }, worker));
+  if (run.state === "aborted") {
+    for (const [path, status] of awaitingRetry) recordFailure(run, path, status);
+  }
   if (run.state === "running") run.state = "done";
 };
 
@@ -187,6 +223,7 @@ const publicRun = (run) =>
     pauses: run.pauses,
     cache: { ...run.cache },
     failedSample: run.failedSample.map((entry) => ({ ...entry })),
+    missingSample: [...run.missingSample],
     startedAt: run.startedAt,
     finishedAt: run.finishedAt,
   };
@@ -199,64 +236,92 @@ const readCompositeIds = async (strapi) => {
   return new Set(rows.map((row) => row.compositeId).filter(Boolean));
 };
 
-const readSitemap = async (origin, load) => {
-  const response = await load(`${origin}/sitemap.xml`);
+const fetchSitemap = (url, signal) =>
+  fetch(url, {
+    headers: { "user-agent": USER_AGENT },
+    signal: AbortSignal.any([signal, AbortSignal.timeout(SITEMAP_TIMEOUT_MS)]),
+  });
+
+const readSitemap = async (origin, load, signal) => {
+  const response = await load(`${origin}/sitemap.xml`, signal);
   if (!response.ok) throw new Error(`the sitemap answered HTTP ${response.status}`);
   return response.text();
 };
 
-const fetchSitemap = (url) =>
-  fetch(url, { headers: { "user-agent": USER_AGENT }, signal: AbortSignal.timeout(SITEMAP_TIMEOUT_MS) });
+const finish = (strapi, run, now) => {
+  run.finishedAt = new Date(now()).toISOString();
+  strapi.log.info(
+    `Cache warm-up ${run.state}: ${run.requested} of ${run.total} pages, ${run.failed} failed, ${run.pauses} pauses`,
+  );
+};
 
 /** Starts a run in the background and answers at once; one run at a time per Strapi process. */
 const startWarm = async (strapi, body, { load, wait, now = Date.now, loadSitemap = fetchSitemap } = {}) => {
-  const current = runs.get(strapi);
-  if (current?.state === "running") return { ok: false, error: "RUNNING", run: publicRun(current) };
+  const previous = runs.get(strapi);
+  if (previous?.state === "running") return { ok: false, error: "RUNNING", run: publicRun(previous) };
   const origin = siteOrigin(strapi);
   if (!origin) return { ok: false, error: "NOT_CONFIGURED" };
   const parsed = parseSelection(body, origin);
   if (parsed.error) return { ok: false, ...parsed, error: parsed.error };
 
-  let paths = parsed.selection.paths;
-  if (!paths) {
-    try {
-      const [xml, compositeIds] = await Promise.all([readSitemap(origin, loadSitemap), readCompositeIds(strapi)]);
-      paths = filterSitemap(sitemapPaths(xml, origin), parsed.selection, compositeIds);
-    } catch (error) {
-      strapi.log.warn(`Cache warm-up could not read the sitemap: ${error.message}`);
-      return { ok: false, error: "SITEMAP_FAILED" };
-    }
-    if (!paths.length) return { ok: false, error: "NOTHING_FOUND" };
-  }
-
   const run = {
     id: `${now()}`,
     state: "running",
     selection: parsed.selection.paths ? { paths: parsed.selection.paths.length } : parsed.selection,
-    total: paths.length,
+    total: 0,
     requested: 0,
     failed: 0,
     missing: 0,
     pauses: 0,
     cache: {},
     failedSample: [],
+    missingSample: [],
     startedAt: new Date(now()).toISOString(),
     finishedAt: null,
     controller: new AbortController(),
   };
   runs.set(strapi, run);
+  const giveUp = (error) => {
+    if (runs.get(strapi) === run) {
+      if (previous) runs.set(strapi, previous);
+      else runs.delete(strapi);
+    }
+    return { ok: false, error };
+  };
+
+  let paths = parsed.selection.paths;
+  if (!paths) {
+    try {
+      const [xml, compositeIds] = await Promise.all([
+        readSitemap(origin, loadSitemap, run.controller.signal),
+        readCompositeIds(strapi),
+      ]);
+      paths = filterSitemap(sitemapPaths(xml, origin), parsed.selection, compositeIds);
+    } catch (error) {
+      if (run.state !== "running") {
+        finish(strapi, run, now);
+        return { ok: true, run: publicRun(run) };
+      }
+      strapi.log.warn(`Cache warm-up could not read the sitemap: ${error.message}`);
+      return giveUp("SITEMAP_FAILED");
+    }
+    if (run.state !== "running") {
+      finish(strapi, run, now);
+      return { ok: true, run: publicRun(run) };
+    }
+    if (!paths.length) return giveUp("NOTHING_FOUND");
+  }
+
+  const ordered = warmOrder(paths);
+  run.total = ordered.length;
   strapi.log.info(`Cache warm-up started for ${run.total} pages`);
-  run.done = runWarm({ origin, paths: warmOrder(paths), run, load, wait, now })
+  run.done = runWarm({ origin, paths: ordered, run, load, wait, now })
     .catch((error) => {
       run.state = "aborted";
+      run.controller.abort();
       strapi.log.warn(`Cache warm-up stopped: ${error.message}`);
     })
-    .finally(() => {
-      run.finishedAt = new Date(now()).toISOString();
-      strapi.log.info(
-        `Cache warm-up ${run.state}: ${run.requested} of ${run.total} pages, ${run.failed} failed, ${run.pauses} pauses`,
-      );
-    });
+    .finally(() => finish(strapi, run, now));
   return { ok: true, run: publicRun(run) };
 };
 
@@ -283,6 +348,7 @@ module.exports = {
   describePath,
   filterSitemap,
   parseSelection,
+  request,
   runWarm,
   sitemapPaths,
   startWarm,

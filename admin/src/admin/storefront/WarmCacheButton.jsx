@@ -31,6 +31,14 @@ const KNOWN_ERRORS = new Set([
   "TOO_MANY_PATHS",
 ]);
 
+const progressValues = (run) => ({
+  requested: run.requested,
+  total: run.total,
+  cached: run.cache?.HIT ?? 0,
+  missing: run.missing ?? 0,
+  failed: run.failed,
+});
+
 const toggle = (list, value, on) => (on ? [...list, value] : list.filter((item) => item !== value));
 
 const CheckboxGroup = ({ label, values, chosen, onChange, disabled }) => {
@@ -64,18 +72,18 @@ const RunStatus = ({ run }) => {
       <Typography fontWeight="bold">{formatMessage(message(`state.${run.state}`))}</Typography>
       <ProgressBar value={percent} style={{ width: "100%" }} />
       <Typography variant="omega">
-        {formatMessage(message("progress"), {
-          requested: run.requested,
-          total: run.total,
-          cached: run.cache?.HIT ?? 0,
-          failed: run.failed,
-        })}
+        {formatMessage(message("progress"), progressValues(run))}
       </Typography>
       {run.failedSample?.length ? (
         <Typography variant="pi" textColor="danger600">
           {formatMessage(message("failedSample"), {
             paths: run.failedSample.map(({ path, status }) => `${path} (${status || "—"})`).join(", "),
           })}
+        </Typography>
+      ) : null}
+      {run.missingSample?.length ? (
+        <Typography variant="pi" textColor="warning600">
+          {formatMessage(message("missingSample"), { paths: run.missingSample.join(", ") })}
         </Typography>
       ) : null}
     </Flex>
@@ -172,12 +180,7 @@ export const WarmCacheButton = () => {
         </Modal.Trigger>
         {running ? (
           <Typography variant="pi" textColor="neutral600">
-            {formatMessage(message("progress"), {
-              requested: run.requested,
-              total: run.total,
-              cached: run.cache?.HIT ?? 0,
-              failed: run.failed,
-            })}
+            {formatMessage(message("progress"), progressValues(run))}
           </Typography>
         ) : null}
       </Flex>

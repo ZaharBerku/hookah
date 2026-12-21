@@ -1,9 +1,10 @@
 "use strict";
 
-const { ERROR_CODES, ORDER_UID, parseOrderItems } = require("../api/order/utils/order-stock");
+const { ERROR_CODES, ORDER_UID, parseOrderItems, runLockedOrder } = require("../api/order/utils/order-stock");
 const { changeOrderItems, consumeOrderStock } = require("../api/order/utils/order-item-changes");
 const { queueOrderReport } = require("../order-report/events");
 const { applyTracking } = require("../order-tracking/operations");
+const { replies: trackingReplies } = require("../order-tracking/uk");
 const { trackingEvent } = require("../order-tracking/store");
 const { scrub } = require("../supplier-watch/telegram");
 const { describeMessage, saveComment } = require("./comments");
@@ -26,6 +27,9 @@ const {
 
 const ADMIN_STATUSES = new Set(["creator", "administrator"]);
 const THUMBS_UP = [{ type: "emoji", emoji: "👍" }];
+
+const isClosed = (status) => status === STATUS.cancelled || status === STATUS.done;
+const isShippingNote = (command, text) => command?.status === STATUS.shipped && !/^📦\uFE0F?$/u.test(text.trim());
 
 const createUpdateHandler = (strapi, { client, config, now = () => new Date(), adminCacheMs = 300000 }) => {
   const admins = new Map();
@@ -99,8 +103,15 @@ const createUpdateHandler = (strapi, { client, config, now = () => new Date(), a
   };
 
   // A supplier cancel zeroes the stock instead of returning it, so the status update must find nothing reserved.
-  const updateStatus = async (order, data, consumesStock) => {
+  const updateStatus = async (order, data, { consumesStock, shippingNote }) => {
     const update = () => strapi.documents(ORDER_UID).update({ documentId: order.documentId, data });
+    if (shippingNote) {
+      return runLockedOrder(strapi, order.id, async ({ row, orders }) => {
+        if (isClosed(row[orders.columns.orderStatus])) return { closed: true };
+        await update();
+        return { unmatched: [], zeroed: [] };
+      });
+    }
     if (!consumesStock) {
       await update();
       return { unmatched: [], zeroed: [] };
@@ -139,7 +150,13 @@ const createUpdateHandler = (strapi, { client, config, now = () => new Date(), a
     let unmatched;
     let zeroed;
     try {
-      ({ unmatched, zeroed } = await updateStatus(order, data, consumesStock));
+      const result = await updateStatus(order, data, { consumesStock, shippingNote: isShippingNote(command, comment.text) });
+      if (!result) return "ignored";
+      if (result.closed) {
+        if (!redelivered) await reply(messageId, trackingReplies.closed);
+        return "rejected";
+      }
+      ({ unmatched, zeroed } = result);
     } catch (error) {
       const outOfStock = error?.details?.code === ERROR_CODES.outOfStock;
       if (!outOfStock) {
@@ -267,7 +284,13 @@ const createUpdateHandler = (strapi, { client, config, now = () => new Date(), a
       select: ["id", "documentId", "orderStatus", "statusCommentId", "cancelReason", "order", "originalItems"],
     });
     if (!order) return "ignored";
-    const incoming = parseComment(described.text);
+    const parse = (text) => {
+      const command = parseComment(text);
+      return isClosed(order.orderStatus) && isShippingNote(command, text)
+        ? { type: "tracking", kind: "invalid" }
+        : command;
+    };
+    const incoming = parse(described.text);
     if ((isEdit || incoming?.type === "tracking") && await trackingEvent(strapi, described.messageId)) {
       return isEdit ? "note" : "duplicate";
     }
@@ -278,7 +301,7 @@ const createUpdateHandler = (strapi, { client, config, now = () => new Date(), a
     const comment = await saveComment(strapi, order.id, described);
     const { messageId } = described;
     if (isEdit && Number(order.statusCommentId) !== messageId) return "note";
-    const command = comment.text === described.text ? incoming : parseComment(comment.text);
+    const command = comment.text === described.text ? incoming : parse(comment.text);
     if (command?.type === "tracking") return "note";
     if (!command || (isEdit && command.type === "items")) return "note";
 

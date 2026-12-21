@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { createRequire } from "node:module";
 import { after, before, beforeEach, test } from "node:test";
-import { CANCELLED, DONE, ORDER_UID, PROCESSING, SHIPPED, captureErrorLogs, createOrderFixtures } from "./order-fixtures.mjs";
+import { CANCELLED, CONFIRMED, DONE, ORDER_UID, PROCESSING, SHIPPED, captureErrorLogs, createOrderFixtures } from "./order-fixtures.mjs";
 import { startStrapi } from "./support/strapi.mjs";
 import { fakeClient } from "./support/telegram-client.mjs";
 
@@ -183,6 +183,7 @@ test("cancelled orders only release a link with fresh approval and leave order, 
     assert.equal(await send(order, input), "rejected", input);
   }
   const approval = await propose(order, "remove 1");
+  assert.equal(await send(order, approval.replace("confirm", "confrim")), "rejected");
   assert.equal((await state(order)).shipments[0].ttn, ttn);
   members[501] = "member";
   assert.equal(await send(order, approval), "denied");
@@ -206,7 +207,58 @@ test("completion blocks both pending and new removals and keeps the number reser
   assert.equal(await send(order, approval), "rejected");
   assert.equal(await send(order, "remove 1"), "rejected");
   assert.equal(await send(await postedOrder(), ttn), "rejected");
+  assert.match(replies().at(-1), /не виконане/);
   assert.equal((await state(order)).version, 1);
+});
+
+for (const [name, emoji, status] of [
+  ["active", "👌", CONFIRMED], ["cancelled", "❌", CANCELLED], ["completed", "✅", DONE],
+]) {
+  test(`ambiguous parcel messages and edits leave ${name} orders, stock and tracking unchanged`, async () => {
+    const product = await f.catalog.coal();
+    const order = await postedOrder(await f.createOrder([{ compositeId: product.compositeId, quantity: 1 }]));
+    assert.equal(await send(order, number()), "tracking");
+    const original = { ...message(order, ""), text: emoji };
+    assert.equal(await handler.handle({ message: original }), "changed");
+    assert.equal(await f.statusOf(order), status);
+    const row = await f.orderRow(order);
+    assert.equal(Number(row.status_comment_id), original.message_id);
+    const stock = await f.stock(product);
+    const tracked = await state(order);
+    const inputs = ["куьщму 1", "remve 1", "totl 2", "confrim 3fa9b1c2d4e5"];
+    if (status !== CONFIRMED) inputs.push("ok", "👍", "відправлено 2 посилки", "ТТН 1");
+    let editDate = original.date;
+    for (const input of inputs) {
+      const edited_message = { ...original, text: `📦️ ${input}`, edit_date: ++editDate };
+      assert.equal(await handler.handle({ edited_message }), "note", input);
+      assert.equal(await send(order, input), "rejected", input);
+    }
+    assert.deepEqual(await f.orderRow(order), row);
+    assert.deepEqual(await f.stock(product), stock);
+    assert.deepEqual(await state(order), tracked);
+    assert.equal(await send(order, ""), "changed");
+    assert.equal(await f.statusOf(order), SHIPPED);
+  });
+}
+
+test("a cancellation during the admin check prevents a shipping note from reserving stock", async () => {
+  const product = await f.catalog.coal();
+  const order = await postedOrder(await f.createOrder([{ compositeId: product.compositeId, quantity: 1 }]));
+  assert.equal(await send(order, number()), "tracking");
+  const tracked = await state(order);
+  const call = client.call;
+  let stock;
+  client.call = async (method, params) => {
+    if (method === "getChatMember") {
+      await f.updateOrder(order, { orderStatus: CANCELLED });
+      stock = await f.stock(product);
+    }
+    return call(method, params);
+  };
+  assert.equal(await makeHandler().handle({ message: message(order, "ok") }), "rejected");
+  assert.equal(await f.statusOf(order), CANCELLED);
+  assert.deepEqual(await f.stock(product), stock);
+  assert.deepEqual(await state(order), tracked);
 });
 
 test("notes still ship orders while malformed tracking commands are redacted and cannot ship", async () => {

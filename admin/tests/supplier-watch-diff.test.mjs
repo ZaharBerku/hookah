@@ -118,6 +118,24 @@ describe("fixed prices with a minimum margin", () => {
   });
 });
 
+describe("brands whose purchase price the watch keeps", () => {
+  const supplier = { id: 1, priority: 0, hasDealerCosts: true };
+  const item = supplierItem({ externalId: "1", name: "Pineapple 50g", brand: "Swipe", price: 120 });
+  const confirmedCosts = new Map([[item.documentId, { externalId: "1", price: 63, changedAt: "2026-12-21T01:00:00.000Z" }]]);
+  const product = { documentId: "product-1", rows: [row({ price: 120, purchasePrice: 70 })] };
+
+  test("leaves the purchase price of a kept brand and floors the price on it", () => {
+    const { changes, warnings } = diffProduct(product, [link(item, null, { supplier })], { minMargin: 50, confirmedCosts, keepCostBrands: ["swipe"] });
+    assert.deepEqual(changes.map(({ field, from, to, reason, cost }) => [field, from, to, reason, cost]), [["price", 120, 140, "min-margin", 70]]);
+    assert.deepEqual(warnings, []);
+  });
+
+  test("still writes the dealer cost of other brands", () => {
+    const { changes } = diffProduct(product, [link(item, null, { supplier })], { confirmedCosts, keepCostBrands: ["Tangiers"] });
+    assert.deepEqual(changes.map(({ field, from, to }) => [field, from, to]), [["purchasePrice", 70, 63]]);
+  });
+});
+
 describe("diffProduct with one link", () => {
   const cases = [
     { title: "nothing differs", item: supplierItem(), rows: [row()], expected: [] },

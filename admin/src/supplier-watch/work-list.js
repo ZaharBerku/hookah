@@ -30,7 +30,7 @@ const loadSupplierWorkList = async ({ strapi, supplier, runAt, confirmedCosts = 
   if (!documentId) throw new Error("loadSupplierWorkList needs a supplier documentId");
   const runTime = toTime(runAt);
   if (runTime === null) throw new Error("loadSupplierWorkList needs the start time of the crawl");
-  const settings = (await strapi.db.query(SUPPLIER_WATCH_SETTINGS_UID).findOne({ select: ["minMarginPercent", "minMarginChangedAt"] })) ?? {};
+  const settings = (await strapi.db.query(SUPPLIER_WATCH_SETTINGS_UID).findOne({ select: ["minMarginPercent", "minMarginChangedAt", "keepCostBrands"] })) ?? {};
   const linked = await loadProductEntries(strapi, await productsLinkedToSupplier(strapi, documentId));
   const products = linked.filter((entry) => !entry.ownStock);
   const excluded = new Map();
@@ -51,6 +51,7 @@ const loadSupplierWorkList = async ({ strapi, supplier, runAt, confirmedCosts = 
       now: toTime(now) ?? Date.now(),
       minMargin: minMarginOf(settings),
       minMarginChangedAt: settings.minMarginChangedAt ?? null,
+      keepCostBrands: settings.keepCostBrands ?? null,
     },
     products,
     linkedProducts: products.length,

@@ -950,6 +950,43 @@ test("the sitemap skips landing totals when no product sits under a landing sect
 
 const EXPANDED_SECTIONS = ["bong", "coal"];
 
+test("city landings remain indexable and render when the CMS predates city reviews", async (t) => {
+  withBase(t);
+  const oldCms = strapi({ total: 5 });
+  const calls = [];
+  const route = loadLanding({
+    messages: realMessages,
+    calls,
+    answer: (request) => {
+      if (operationOf(request) === "GetCityReviews") {
+        throw new (appRequire("@apollo/client").ApolloError)({
+          graphQLErrors: [
+            {
+              message: 'Cannot query field "cityReviews" on type "Query".',
+              extensions: { code: "GRAPHQL_VALIDATION_FAILED" }
+            }
+          ]
+        });
+      }
+      return oldCms(request);
+    }
+  }).catalogLandingRoute("coal", "kharkiv");
+
+  const props = request("uk");
+  const metadata = await route.generateMetadata(props);
+  assert.equal(metadata.robots, undefined);
+  const page = await route.Page(props);
+  assert.deepEqual(
+    page.props.children.filter(Boolean).map(({ type }) => type),
+    [Head, Breadcrumb, LandingSelection, CityDelivery, SectionFAQ]
+  );
+  assert.ok(find(page, LandingSelection).props.products.length > 0);
+  assert.equal(
+    calls.filter((request) => operationOf(request) === "GetCityReviews").length,
+    1
+  );
+});
+
 for (const locale of LOCALES) {
   test(`bong and coal city pages select their own products and metadata in ${locale}`, async (t) => {
     withBase(t);

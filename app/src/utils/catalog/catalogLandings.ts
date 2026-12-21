@@ -39,7 +39,7 @@ const INDEXABLE_CITIES = [
 ] as const satisfies readonly CitySlug[];
 
 // Bump with every edit of city texts or delivery data: no city sitemap entry is older.
-export const CITY_PAGES_EDITED_AT = new Date("2026-12-11T16:00:00.000Z");
+export const CITY_PAGES_EDITED_AT = new Date("2026-12-21T17:00:00.000Z");
 
 export interface LandingSection {
   path: string;
@@ -138,13 +138,16 @@ export const LANDING_SECTIONS = {
     namespace: "CityLandings.bong.Cities",
     cityLinks: "CityLandings.bong.Links",
     adultsOnly: true,
-    cities: ["kyiv"]
+    selections: LANDING_SELECTIONS.bong,
+    cities: INDEXABLE_CITIES
   },
   coal: {
     path: "coal",
     category: Category.COAL,
     namespace: "CityLandings.coal.Cities",
-    cities: ["kyiv"]
+    cityLinks: "CityLandings.coal.Links",
+    selections: LANDING_SELECTIONS.coal,
+    cities: INDEXABLE_CITIES
   },
   pod: {
     path: "pod/pod-systemy",
@@ -155,8 +158,7 @@ export const LANDING_SECTIONS = {
     selections: LANDING_SELECTIONS.pod,
     adultsOnly: true,
     cities: POD_CITIES,
-    // Five pod series in stock cannot make five distinct city selections yet.
-    indexable: ["kyiv"],
+    indexable: INDEXABLE_CITIES,
     extra: POD_LANDINGS["pod-systemy"]
   },
   cartridge: {

@@ -4,6 +4,7 @@ import {
   type BrandLinkGroup,
   BrandLinks
 } from "@/componets/organisms/BrandLinks";
+import { CityMenu } from "@/componets/organisms/CityMenu";
 import { PriceTable } from "@/componets/organisms/PriceTable";
 import { SectionArticles } from "@/componets/organisms/SectionArticles";
 import { SectionFAQ } from "@/componets/organisms/SectionFAQ";
@@ -20,6 +21,7 @@ import {
   getCategoryPriceRange
 } from "@/lib/categoryPrice";
 import { getPopulatedCategoryTypes } from "@/lib/categoryTypes";
+import { listingCityMenu } from "@/lib/landingCityLinks";
 import {
   isLaterListPage,
   listPageHeading,
@@ -104,22 +106,26 @@ export default async function Coal(props: {
 
   const laterPage = isLaterListPage(searchParams);
 
-  const [{ data, loading }, initialList, popularList] = await Promise.all([
-    getPopulatedCategoryTypes(locale, Category.COAL),
-    getInitialProductList({
-      locale: params.locale,
-      searchParams,
-      category: Category.COAL
-    }),
-    laterPage
-      ? null
-      : getInitialProductList({
-          locale: params.locale,
-          searchParams: { [SORT_PARAM]: "popular" },
-          category: Category.COAL,
-          timeoutMs: PRICE_TABLE_TIMEOUT_MS
-        })
-  ]);
+  const [{ data, loading }, initialList, popularList, cityMenu] =
+    await Promise.all([
+      getPopulatedCategoryTypes(locale, Category.COAL),
+      getInitialProductList({
+        locale: params.locale,
+        searchParams,
+        category: Category.COAL
+      }),
+      laterPage
+        ? null
+        : getInitialProductList({
+            locale: params.locale,
+            searchParams: { [SORT_PARAM]: "popular" },
+            category: Category.COAL,
+            timeoutMs: PRICE_TABLE_TIMEOUT_MS
+          }),
+      laterPage
+        ? undefined
+        : listingCityMenu(locale, { category: Category.COAL })
+    ]);
   const priceRows = priceTableRows(locale, popularList?.products);
   const intro = laterPage
     ? undefined
@@ -172,7 +178,10 @@ export default async function Coal(props: {
       <SectionArticles locale={locale} category={Category.COAL} />
       {laterPage ? null : (
         <SectionText
-          sections={tFAQ.raw("sections") as TextSection[]}
+          sections={[
+            ...(tFAQ.raw("sections") as TextSection[]),
+            ...(cityMenu?.sections ?? [])
+          ]}
           locale={locale}
         >
           <PriceTable
@@ -187,6 +196,9 @@ export default async function Coal(props: {
               tFAQ("priceTable.priceValue", { price: String(price) })
             }
           />
+          {cityMenu && (
+            <CityMenu summary={cityMenu.summary} links={cityMenu.links} />
+          )}
         </SectionText>
       )}
       {laterPage ? null : (

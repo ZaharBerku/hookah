@@ -174,7 +174,7 @@ const ROUTES = [
     "app/[locale]/coal/[type]/[brand]/page.tsx",
     { type: "kokosove", brand: "yahya" }
   ],
-  ["coal city", "app/[locale]/coal/kyiv/page.tsx", {}],
+
   ["bong hub", "app/[locale]/bong/page.tsx", {}],
   ["bong type", "app/[locale]/bong/[type]/page.tsx", { type: "bonhy" }],
   [
@@ -194,7 +194,6 @@ const ROUTES = [
     "app/[locale]/pod/[type]/[brand]/page.tsx",
     { type: "pod-systemy", brand: "vaporesso" }
   ],
-  ["pod city", "app/[locale]/pod/pod-systemy/odesa/page.tsx", {}],
   ["tobacco hub", "app/[locale]/tobacco/page.tsx", {}],
   [
     "tobacco brand",

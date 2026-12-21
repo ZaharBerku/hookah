@@ -162,6 +162,7 @@ const strapi =
       ...(request.variables.fill ? { fill: { data: [] } } : {})
     });
     const answers = {
+      GetCityReviews: () => ({ cityReviews: [] }),
       GetLandingPicks: selection,
       GetLandingFill: selection,
       GetLandingSelection: selection,
@@ -282,7 +283,7 @@ for (const locale of LOCALES) {
     );
   });
 
-  test(`only the Kyiv pod city page is indexable, while its selection shows products, in ${locale}`, async (t) => {
+  test(`the five pod city pages are indexable when their selection has products, in ${locale}`, async (t) => {
     withBase(t);
     for (const city of CITIES) {
       const empty = loadLanding(0).catalogLandingRoute("pod", city);
@@ -295,7 +296,9 @@ for (const locale of LOCALES) {
       const metadata = await route.generateMetadata(request(locale));
       assert.deepEqual(
         metadata.robots,
-        city === "kyiv" ? undefined : { index: false, follow: true },
+        ["kyiv", "kharkiv", "lviv", "odesa", "dnipro"].includes(city)
+          ? undefined
+          : { index: false, follow: true },
         city
       );
       assert.equal(

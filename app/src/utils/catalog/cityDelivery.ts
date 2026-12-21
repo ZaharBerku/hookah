@@ -60,6 +60,9 @@ type DeliveryTexts = {
   points: string;
   adults: string;
   note: string;
+  tariffNote: string;
+  selectionHeading: string;
+  reviewsHeading: string;
   sameCity: string;
   and: string;
   // Noun forms for one, a few and many, keyed by the "many" form the texts write after a count.
@@ -72,7 +75,6 @@ type DeliveryTexts = {
   conjunctions: string[];
   sections: Record<string, string>;
   all: Record<string, string>;
-  selection: Record<string, string>;
   Cities: Record<string, CityForms>;
 };
 
@@ -125,7 +127,7 @@ export const cityDeliveryBlock = (
   messages: unknown,
   section: string,
   city: string,
-  { adultsOnly = false } = {}
+  { adultsOnly = false, linkedInFaq = false } = {}
 ): CityDeliveryBlock | undefined => {
   const texts = deliveryTexts(messages);
   const forms = texts?.Cities?.[city];
@@ -151,7 +153,7 @@ export const cityDeliveryBlock = (
       }),
       ...(adultsOnly ? [texts.adults] : [])
     ],
-    note: fill(texts.note, {
+    note: fill(linkedInFaq ? texts.tariffNote : texts.note, {
       ...values,
       weight: decimal(facts.parcel.weight),
       cost: facts.parcel.cost,
@@ -256,16 +258,18 @@ export const citySelectionTexts = (
 ) => {
   const texts = deliveryTexts(messages);
   const forms = texts?.Cities?.[city];
-  const facts = cityDeliveryOf(section, city);
-  const note = texts?.selection?.[section];
   const all = texts?.all?.[section];
-  if (!texts || !forms || !facts || !note || !all) return;
+  if (!texts || !forms || !all) return;
   return {
-    subtitle: fill(note, {
-      of: forms.of,
-      into: forms.into,
-      term: term(texts, facts.days.branch)
-    }),
+    heading: fill(texts.selectionHeading, { of: forms.of }),
     all
   };
+};
+
+export const cityReviewsHeading = (messages: unknown, city: string) => {
+  const texts = deliveryTexts(messages);
+  const forms = texts?.Cities?.[city];
+  return texts && forms
+    ? fill(texts.reviewsHeading, { of: forms.of })
+    : undefined;
 };

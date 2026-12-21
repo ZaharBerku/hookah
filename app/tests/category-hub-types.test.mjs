@@ -25,6 +25,8 @@ for (const [category, types] of [
     const calls = [];
     const ProductsPage = () => null;
     const BrandLinks = () => null;
+    const CityMenu = () => null;
+    const SectionText = () => null;
     const brandReads = [];
     const brands = [
       { attributes: { name: "YAHYA", slug: "yahya" } },
@@ -35,9 +37,10 @@ for (const [category, types] of [
       "@/componets/molecules": { Breadcrumb: () => null, Head: () => null },
       "@/componets/organisms": {
         BrandLinks,
+        CityMenu,
         SectionArticles: () => null,
         SectionFAQ: () => null,
-        SectionText: () => null
+        SectionText
       },
       "@/componets/pages": { ProductsPage },
       "@/lib/productList": {
@@ -90,6 +93,7 @@ for (const [category, types] of [
         }
       },
       "next-intl/server": {
+        getMessages: async ({ locale }) => messages[locale],
         getTranslations: async ({ locale, namespace }) =>
           createTranslator({
             locale,
@@ -111,6 +115,18 @@ for (const [category, types] of [
         assert.deepEqual(grid.props.list, fail ? rows : populated);
         assert.deepEqual(calls, fail ? [true, false] : [true]);
         if (category === "coal") {
+          const section = tree.props.children.find(
+            (child) => child?.type === SectionText
+          );
+          const menu = section.props.children.find(
+            (child) => child?.type === CityMenu
+          );
+          assert.deepEqual(
+            menu.props.links.map(({ href }) => href),
+            ["kyiv", "kharkiv", "odesa", "dnipro", "lviv"].map(
+              (city) => `/${locale}/coal/${city}`
+            )
+          );
           const links = tree.props.children.find(
             (child) => child.type === BrandLinks
           );

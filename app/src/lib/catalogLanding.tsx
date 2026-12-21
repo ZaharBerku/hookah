@@ -1,3 +1,4 @@
+import { Typography } from "@/componets/atoms/Typography";
 import { Breadcrumb } from "@/componets/molecules/Breadcrumb";
 import { Head } from "@/componets/molecules/Head";
 import { CityDelivery } from "@/componets/organisms/CityDelivery";
@@ -12,6 +13,7 @@ import { ProductsPage } from "@/componets/pages/ProductsPage";
 import { getMessages } from "next-intl/server";
 import { notFound } from "next/navigation";
 
+import { loadCityReviews } from "@/lib/cityReviews";
 import { getLandingSelection } from "@/lib/landingSelection";
 import {
   isLaterListPage,
@@ -39,6 +41,7 @@ import {
 import { NO_PROMO_CATEGORIES } from "@/utils/catalog/categories";
 import {
   cityDeliveryBlock,
+  cityReviewsHeading,
   citySelectionTexts,
   sameCityText,
   withDeliveryFacts
@@ -174,7 +177,9 @@ async function selectionContent(
   return (
     <LandingSelection
       label={entry.title}
-      subtitle={texts?.subtitle}
+      heading={texts?.heading}
+      intro={entry.sections?.flatMap(({ paragraphs }) => paragraphs)}
+      locale={locale}
       text={entry.selectionText}
       products={products}
       all={{
@@ -193,7 +198,8 @@ const cityDelivery = (
 ) => {
   const { adultsOnly }: LandingSection = LANDING_SECTIONS[landing.section];
   const block = cityDeliveryBlock(messages, landing.section, landing.slug, {
-    adultsOnly
+    adultsOnly,
+    linkedInFaq: landing.indexable
   });
   if (!block) return null;
   const sameCity = sameCityText(
@@ -214,6 +220,40 @@ const cityDelivery = (
   );
 };
 
+async function cityReviews(
+  locale: "uk" | "ru",
+  { landing, messages }: Landing
+) {
+  const title = cityReviewsHeading(messages, landing.slug);
+  if (!title) return null;
+  const reviews = await loadCityReviews(locale, landing);
+  if (!reviews.length) return null;
+  return (
+    <section className="flex flex-col w-full max-w-4xl gap-4 mt-24 mx-auto">
+      <Typography
+        tag="h2"
+        variant="h3"
+        className="!text-base-lg"
+        text={title}
+      />
+      <ul className="grid gap-4 sm:grid-cols-2">
+        {reviews.map(({ id, product, firstName, rating, text }) => (
+          <li
+            key={id}
+            className="flex flex-col gap-2 rounded-lg border p-4 text-sm"
+          >
+            <p className="font-medium">{product}</p>
+            <p>
+              {firstName} · {rating}/5
+            </p>
+            {text ? <p className="whitespace-pre-wrap">{text}</p> : null}
+          </li>
+        ))}
+      </ul>
+    </section>
+  );
+}
+
 export async function catalogLandingPage(
   sectionKey: LandingSectionKey,
   slug: string,
@@ -227,6 +267,15 @@ export async function catalogLandingPage(
   const laterPage = !landing.selection && isLaterListPage(searchParams);
   const breadcrumbs = await getBreadcrumbProps(locale, breadcrumbSegments);
 
+  const [listing, reviews] = await Promise.all([
+    landing.selection
+      ? selectionContent(locale, found, searchParams)
+      : listingContent(locale, found, searchParams, breadcrumbs),
+    landing.city && landing.indexable && !laterPage
+      ? cityReviews(locale, found)
+      : null
+  ]);
+
   return (
     <>
       <Head
@@ -235,13 +284,12 @@ export async function catalogLandingPage(
         }
       />
       <Breadcrumb {...breadcrumbs} />
-      {landing.selection
-        ? await selectionContent(locale, found, searchParams)
-        : await listingContent(locale, found, searchParams, breadcrumbs)}
+      {listing}
       {laterPage || !landing.city ? null : cityDelivery(locale, found)}
-      {laterPage ? null : (
+      {laterPage || landing.selection ? null : (
         <SectionText sections={entry.sections ?? []} locale={locale} />
       )}
+      {reviews}
       {laterPage ? null : (
         <SectionFAQ
           nameTranslations={landingNamespace(landing)}

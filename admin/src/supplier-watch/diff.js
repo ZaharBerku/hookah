@@ -2,6 +2,7 @@
 
 const { DEFAULT_ROUNDING, cents, rulePrice } = require("./price-rules");
 const { floorPrice, marginAt, meetsMargin, roundedMargin } = require("./margin");
+const { findBrand } = require("./rules");
 
 const RESTOCK_QUANTITY = 10;
 const DEFAULT_PRIORITY = 100;
@@ -120,9 +121,10 @@ const ruleSnapshot = (rule) => ({
 
 const hasPrice = (entry) => positivePrice(entry.link.item?.price) !== null;
 
-const costOf = (entry, confirmedCosts) => {
+const costOf = (entry, confirmedCosts, keepCostBrands) => {
   const item = entry?.link.item;
   if (!item) return {};
+  if (findBrand([item.brand, item.name].filter(Boolean), keepCostBrands)) return {};
   const confirmed = confirmedCosts?.get(item.documentId);
   if (confirmed && confirmed.externalId === item.externalId) return confirmed;
   if (entry.link.supplier?.hasDealerCosts) return {};
@@ -145,7 +147,7 @@ const priceSource = (ranked) => {
  * is stale, then passed through the product's `priceRule`; a fixed rule sets the target independently.
  * The minimum margin uses the purchase price that will remain on the product after the run.
  */
-const diffProduct = ({ documentId, rows, priceRule = null }, links, { now = new Date(), minMargin = null, confirmedCosts = null } = {}) => {
+const diffProduct = ({ documentId, rows, priceRule = null }, links, { now = new Date(), minMargin = null, confirmedCosts = null, keepCostBrands = null } = {}) => {
   const product = summarizeRows(rows);
   const ranked = rankLinks(links).map((link) => ({ link, verdict: linkVerdict(link) }));
   const changes = [];
@@ -173,7 +175,7 @@ const diffProduct = ({ documentId, rows, priceRule = null }, links, { now = new 
   const fixed = rule?.kind === "fixed";
   const priceEntry = winner ?? (fixed ? missing : null);
   const costEntry = priceEntry && staleAbove(priceEntry).length === 0 ? priceEntry : null;
-  const { price: rawCost = null, changedAt: costChangedAt = null } = costOf(costEntry, confirmedCosts);
+  const { price: rawCost = null, changedAt: costChangedAt = null } = costOf(costEntry, confirmedCosts, keepCostBrands);
   const observedCost = rawCost === null ? null : cents(rawCost);
   const purchasePriceFrom = observedCost === null ? undefined : product.purchasePrices.find((price) => price === null || !samePrice(price, observedCost));
   const cost = purchasePriceFrom === undefined ? product.purchasePrice : positivePrice(observedCost);

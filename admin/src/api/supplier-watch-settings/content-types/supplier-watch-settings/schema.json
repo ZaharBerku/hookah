@@ -54,6 +54,9 @@
     "inStockOnlyBrands": {
       "type": "json"
     },
+    "keepCostBrands": {
+      "type": "json"
+    },
     "minMarginPercent": {
       "type": "decimal",
       "min": 0,

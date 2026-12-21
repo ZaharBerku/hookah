@@ -114,6 +114,7 @@ describe("supplier watch content types", () => {
       "bannedBrands",
       "bannedCategoryUrls",
       "inStockOnlyBrands",
+      "keepCostBrands",
       "minMarginPercent",
       "minMarginChangedAt",
       "telegramUpdateOffset",

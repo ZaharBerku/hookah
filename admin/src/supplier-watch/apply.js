@@ -81,6 +81,7 @@ const planEntry = (entry, context, okWatches) => {
     ...(context?.now == null ? {} : { now: new Date(context.now) }),
     minMargin: context?.minMargin ?? null,
     confirmedCosts: context?.confirmedCosts ?? null,
+    keepCostBrands: context?.keepCostBrands ?? null,
   });
   return {
     links,

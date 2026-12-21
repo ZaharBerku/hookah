@@ -8,6 +8,7 @@ const {
 const { queueHeaderRefresh } = require("../../../../order-telegram/header");
 const { queueOrderReport } = require("../../../../order-report/events");
 const { ADMIN_PANEL } = require("../../../../order-telegram/texts");
+const { trackStatusChange } = require("../../../../order-tracking/store");
 
 const instantOf = (value) => {
   if (value === undefined || value === null || value === "") return null;
@@ -16,12 +17,16 @@ const instantOf = (value) => {
 };
 
 // The admin form echoes the stamp it loaded; only a time later than the stored one is set by the caller.
-const carriesFreshStamp = async (where, data) => {
+const stampStatusChange = (data) => async (trx, orderId, previous) => {
   const sent = instantOf(data.statusChangedAt);
-  if (sent === null) return false;
-  const stored = await strapi.db.query(ORDER_UID).findOne({ where, select: ["statusChangedAt"] });
-  const storedAt = instantOf(stored?.statusChangedAt);
-  return storedAt === null || sent > storedAt;
+  const storedAt = instantOf(previous.statusChangedAt);
+  if (sent === null || (storedAt !== null && sent <= storedAt)) {
+    data.statusChangedBy = ADMIN_PANEL;
+    data.statusChangedAt = new Date();
+    data.statusCommentId = null;
+  }
+  if (data.orderStatus !== CANCELLED_STATUS) data.cancelReason = null;
+  await trackStatusChange(trx, orderId, previous, data);
 };
 
 module.exports = {
@@ -60,14 +65,7 @@ module.exports = {
     delete data.originalItems;
     delete data.notifyClaimedAt;
     if (data.notifiedAt === null) delete data.notifiedAt;
-    const nextStatus = data.orderStatus;
-    const { statusChanged } = await syncOrderUpdate(strapi, where, data);
-    if (statusChanged && nextStatus !== CANCELLED_STATUS) data.cancelReason = null;
-    if (statusChanged && !(await carriesFreshStamp(where, data))) {
-      data.statusChangedBy = ADMIN_PANEL;
-      data.statusChangedAt = new Date();
-      data.statusCommentId = null;
-    }
+    await syncOrderUpdate(strapi, where, data, stampStatusChange(data));
   },
   afterUpdate(event) {
     if (event.result?.id == null) return;

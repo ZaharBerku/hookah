@@ -4,7 +4,7 @@ const { randomBytes } = require("node:crypto");
 const { ORDER_UID, runLockedOrder } = require("../api/order/utils/order-stock");
 const { STATUS } = require("../order-telegram/texts");
 const {
-  TRACKING, SHIPMENTS, COMMANDS, RECIPIENT_FIELDS, freshEvidence, readTracking, recipientKey, statusStamp,
+  TRACKING, SHIPMENTS, COMMANDS, RECIPIENT_FIELDS, ACTIVE, freshEvidence, readTracking, recipientKey, statusStamp,
 } = require("./store");
 const { replies } = require("./uk");
 
@@ -12,8 +12,15 @@ const CONFIRM_MS = 10 * 60 * 1000;
 const reject = (text) => ({ outcome: "rejected", text });
 const suffix = (ttn) => ttn.slice(-4);
 
-const validate = async (trx, state, command, recipient, now) => {
+const validate = async (trx, state, command, recipient, now, order) => {
   const { kind, slot, ttn, total } = command;
+  if (kind === "resume") {
+    if (!state.total || !state.shipments.length) return reject(replies.absent);
+    if (!ACTIVE.includes(order.orderStatus)) return reject(replies.closed);
+    const row = await trx(TRACKING).where({ order_id: order.id }).first("status_stamp");
+    if (row.status_stamp === statusStamp(order)) return reject(replies.running);
+    return { summary: replies.resume };
+  }
   const current = state.shipments.find((entry) => entry.slot === slot);
   if (kind === "remove") {
     if (!current) return reject(replies.absent);
@@ -53,7 +60,7 @@ const mutate = async (trx, orderId, state, command, recipient, order) => {
     count -= await shipments().where("slot", ">", total).delete();
   } else if (kind === "verify") {
     await shipments().where({ slot, ttn }).update({ confirmed_for: recipient });
-  } else {
+  } else if (kind !== "resume") {
     // Another order can claim the number after validation. Roll back the replacement too.
     try {
       await trx.transaction(async (savepoint) => {
@@ -70,8 +77,10 @@ const mutate = async (trx, orderId, state, command, recipient, order) => {
       throw error;
     }
   }
-  const update = { total, version: state.version + 1, status_stamp: statusStamp(order), poll_at: null };
+  const update = { total, version: state.version + 1, poll_at: null };
+  if (!state.total || kind === "resume") update.status_stamp = statusStamp(order);
   await trx(TRACKING).insert({ order_id: orderId, ...update }).onConflict("order_id").merge(update);
+  if (kind === "resume") return { outcome: "tracking", text: replies.resumed };
   if (!total) return { outcome: "tracking", text: replies.cleared };
   return { outcome: "tracking", text: kind === "verify" ? replies.confirmed : replies.progress(count, total) };
 };
@@ -88,7 +97,7 @@ const applyTracking = (strapi, orderId, command, { messageId, actor, admin, now 
 
     const order = await strapi.db.query(ORDER_UID).findOne({
       where: { id: orderId },
-      select: [...RECIPIENT_FIELDS, "orderStatus", "statusChangedAt"],
+      select: ["id", ...RECIPIENT_FIELDS, "orderStatus", "statusChangedAt"],
     });
     const recipient = recipientKey(order);
     const state = await readTracking(trx, orderId);
@@ -106,7 +115,7 @@ const applyTracking = (strapi, orderId, command, { messageId, actor, admin, now 
       command = proposal.command;
     }
     if (status === STATUS.cancelled && command.kind !== "remove") return reject(replies.closed);
-    const check = await validate(trx, state, command, recipient, now);
+    const check = await validate(trx, state, command, recipient, now, order);
     if (check.outcome) return check;
     if (check.summary && !confirming) {
       const token = randomBytes(6).toString("hex");

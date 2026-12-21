@@ -2,7 +2,7 @@
 
 const { ttnLabel } = require("./uk");
 
-const trackingStart = /^[^\p{L}\p{N}]*(?:\p{N}|replace|remove|verify|total|confirm)/iu;
+const trackingStart = /^[^\p{L}\p{N}]*(?:\p{N}|replace|remove|resume|verify|total|confirm)/iu;
 const slotArgument = /^[^\p{L}\p{N}]*\p{L}+[^\p{L}\p{N}]*\p{N}+(?:\/\p{N}+)?[^\p{L}\p{N}]*$/u;
 const latinSlotStart = /^[^\p{L}\p{N}]*[a-z]+[^\p{L}\p{N}]*\p{N}/iu;
 const tokenArgument = /(?:^|[^\p{L}\p{N}])[a-f0-9]{12}(?![\p{L}\p{N}])/iu;
@@ -14,6 +14,7 @@ const confirm = /^confirm\s+([a-f0-9]{12})$/;
 
 const parseTracking = (rest) => {
   const text = rest.trim();
+  if (text === "resume") return { type: "tracking", kind: "resume" };
   const looksLikeCommand = trackingStart.test(text) || tokenArgument.test(text) ||
     latinSlotStart.test(text) || (slotArgument.test(text) && !ttnLabel.test(text));
   if (!looksLikeCommand && (text.match(/\p{N}/gu)?.length ?? 0) < 10) return null;

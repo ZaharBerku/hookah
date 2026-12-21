@@ -16,6 +16,7 @@ test("parcel commands use one explicit slot or default to one of one", () => {
   assert.deepEqual(parseComment(`📦 replace 1/1 ${ttn}`), { ...add, kind: "replace" });
   assert.deepEqual(parseComment("📦 total 2"), { type: "tracking", kind: "total", total: 2 });
   assert.deepEqual(parseComment("📦 remove 2"), { type: "tracking", kind: "remove", slot: 2 });
+  assert.deepEqual(parseComment("📦 resume"), { type: "tracking", kind: "resume" });
   assert.deepEqual(parseComment(`📦 verify 1 ${ttn}`), { type: "tracking", kind: "verify", slot: 1, ttn });
   assert.deepEqual(parseComment("📦 confirm abcdef123456"), { type: "tracking", kind: "confirm", token: "abcdef123456" });
   assert.equal(parseComment("📦").type, "status");
@@ -32,7 +33,7 @@ test("malformed tracking input must never mark an order shipped", () => {
     "123", "00000000000000", `${ttn}0`, `${ttn} extra`, `${ttn} ${ttn}`, `TTN ${ttn}`,
     `1/0 ${ttn}`, `2/1 ${ttn}`, `0/1 ${ttn}`, `1/100 ${ttn}`, `01/2 ${ttn}`, `/2 ${ttn}`,
     "1/2", "total", "total 0", "replace", `replace ${ttn}`, "verify 1", "confirm", "confirm xyz", "１２３",
-    "remove", "remove 0", "remove 01", "remove 100", "remove 2/3", "remove 1 extra", "remove1",
+    "remove", "remove 0", "remove 01", "remove 100", "remove 2/3", "remove 1 extra", "remove1", "resume 1", "Resume",
     "куьщму 1", "remve 1", "totl 2", "confrim 3fa9b1c2d4e5", "сщташкь abcdefabcdef",
     "remvoe1", "totla: 2", "remve 2/3", "remve 1 extra", "confrm abcdefabcdef", "ещефд 2",
     "REMOVE ?", "Confirm 123", "Total -1", "ТТН 1234567890", "ТТН 0000 0000 0000 00",

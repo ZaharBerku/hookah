@@ -10,7 +10,8 @@ import { fakeClient } from "./support/telegram-client.mjs";
 const require = createRequire(import.meta.url);
 const { queuedOrderReports } = require("../src/order-report/events");
 const { reconcileOrders } = require("../src/order-report/reconcile");
-const { registerOrderPosts, postsOf } = require("../src/order-telegram/posts");
+const { createUpdateHandler } = require("../src/order-telegram/handler");
+const { registerOrderPosts, recordThread, postsOf } = require("../src/order-telegram/posts");
 const { parseTracking } = require("../src/order-tracking/commands");
 const { applyTracking } = require("../src/order-tracking/operations");
 const { readTrackingProgress } = require("../src/order-tracking/progress");
@@ -88,6 +89,17 @@ const tracked = async () => {
   const ttn = number();
   await add(order, ttn);
   return { order, ttn };
+};
+const threadFor = async (order) => {
+  const config = { channelId: -1001000, groupId: -1002000 };
+  const handler = createUpdateHandler(strapi, { client: telegram, config, now: () => new Date(++time) });
+  const [{ channelMessageId }] = await postsOf(strapi, order.id);
+  const threadMessageId = ++id;
+  await recordThread(strapi, { channelMessageId, threadMessageId });
+  return (text, user = 501) => handler.handle({ message: {
+    message_id: ++id, message_thread_id: threadMessageId, chat: { id: config.groupId },
+    from: { id: user, first_name: "Admin" }, text, date: Math.floor(time / 1000),
+  } });
 };
 const row = (Number, code = 9, extra = {}) => ({
   Number, StatusCode: String(code), OwnerDocumentType: "", LastCreatedOnTheBasisDocumentType: "",
@@ -239,6 +251,80 @@ test("a verified partner can complete on fresh evidence even after a temporary e
   assert.equal(await f.statusOf(order), DONE);
 });
 
+test("a linked transfer or failed attempt blocks both transitions until fresh direct proof arrives", async () => {
+  const { order, ttn } = await tracked();
+  for (const parcel of [
+    row(ttn, 7, { Redelivery: 1 }), row(ttn, 10, { RedeliveryNum: number() }),
+    row(ttn, 11, { LastCreatedOnTheBasisDocumentType: "MoneyTransfer" }),
+    row(ttn, 9, { UndeliveryReasonsSubtypeDescription: "absent", PhoneRecipient: "" }),
+  ]) {
+    assert.equal((await poll([parcel])).problem, 1);
+    assert.deepEqual(await progress(order), { total: 1, registered: 1, accepted: 0, delivered: 0, problem: "linked" });
+    assert.equal((await command(order, "verify 1 " + ttn)).outcome, "rejected");
+    assert.equal(await f.statusOf(order), PROCESSING);
+    next();
+  }
+  assert.equal((await poll([row(ttn, 7)])).shipped, 1);
+  next();
+  assert.equal((await poll([row(ttn, 10)])).done, 1);
+});
+
+test("fresh evidence can resolve corrected recipient fields without bypassing a previous conflict", async () => {
+  const { order, ttn } = await tracked();
+  await f.updateOrder(order, { address: "Львів", department: "Відділення №7" });
+  const parcel = row(ttn, 9, { CityRecipient: "Київ", WarehouseRecipientNumber: "42" });
+  const verify = "verify 1 " + ttn;
+  await poll([parcel]);
+  assert.equal((await progress(order)).problem, "mismatch");
+  await f.updateOrder(order, { address: "м Київ" });
+  next();
+  await poll([row(ttn, 9, { PhoneRecipient: "" })]);
+  assert.equal((await command(order, verify)).outcome, "rejected");
+  next();
+  await poll([parcel]);
+  assert.equal((await progress(order)).problem, "mismatch");
+  await f.updateOrder(order, { department: "Відділення №42" });
+  next();
+  await poll([]);
+  next();
+  assert.equal((await poll([parcel])).done, 1);
+});
+
+test("neither a linked document nor a masked phone clears a phone conflict after an edit", async () => {
+  const { order, ttn } = await tracked();
+  const corrected = "380500000001";
+  await poll([row(ttn, 9, { PhoneRecipient: corrected })]);
+  await f.updateOrder(order, { phoneNumber: corrected });
+  for (const fields of [
+    { PhoneRecipient: corrected, Redelivery: 1 }, { PhoneRecipient: corrected, DateCreated: null },
+    { PhoneRecipient: "38050*****01" },
+  ]) {
+    next();
+    await poll([row(ttn, 9, fields)]);
+    assert.equal((await command(order, "verify 1 " + ttn)).outcome, "rejected");
+    assert.equal(await f.statusOf(order), PROCESSING);
+  }
+  next();
+  assert.equal((await poll([row(ttn, 9, { PhoneRecipient: corrected })])).done, 1);
+});
+
+test("an exact phone and compatible spelling require approval, but a different person revokes it", async () => {
+  const { order, ttn } = await tracked();
+  await f.updateOrder(order, { name: "Ivan", lastName: "Petrenko", address: "Киев" });
+  const recipient = { RecipientFullName: "Петренко Іван", CityRecipient: "Київ" };
+  const verify = "verify 1 " + ttn;
+  await poll([row(ttn, 7, recipient)]);
+  assert.equal((await progress(order)).problem, "verify");
+  await confirm(order, verify);
+  assert.equal((await poll([row(ttn, 7, recipient)])).shipped, 1);
+  next();
+  await poll([row(ttn, 9, { ...recipient, RecipientFullNameEW: "Петренко Петро" })]);
+  assert.equal((await progress(order)).problem, "mismatch");
+  assert.equal((await command(order, verify)).outcome, "rejected");
+  assert.equal((await state(order)).shipments[0].confirmedFor, null);
+  assert.equal(await f.statusOf(order), SHIPPED);
+});
+
 test("a refusal, a return link and an old document stay blocked even if a later reply omits the conflict", async () => {
   const order = await makeOrder();
   const numbers = [number(), number(), number()];
@@ -290,24 +376,107 @@ test("replacement, slot changes, and recipient edits during lookup all discard a
   assert.equal(await f.statusOf(order), PROCESSING);
 });
 
-test("manual status changes including active-to-active and reopening take priority over stale and later polls", async () => {
+test("a forward status change discards the in-flight response but allows a fresh receipt", async () => {
   const { order, ttn } = await tracked();
   assert.equal((await poll([row(ttn)], () => f.updateOrder(order, { orderStatus: CONFIRMED }))).stale, 1);
   assert.equal((await state(order)).shipments[0].carrier, null);
-  assert.equal((await progress(order)).problem, "manual");
+  assert.equal((await progress(order)).problem, null);
   next();
-  await poll([row(ttn)]);
-  assert.equal(await f.statusOf(order), CONFIRMED);
-  assert.equal((await progress(order)).delivered, 1);
-  const newer = number();
-  await confirm(order, "replace 1/1 " + newer);
-  await poll([row(newer)]);
+  assert.equal((await poll([row(ttn)])).done, 1);
   assert.equal(await f.statusOf(order), DONE);
   await f.updateOrder(order, { orderStatus: PROCESSING });
   next();
-  await poll([row(newer)]);
+  await poll([row(ttn)]);
   assert.equal(await f.statusOf(order), PROCESSING);
   assert.equal((await progress(order)).problem, "manual");
+});
+
+for (const sequence of [["📦"], ["👌"], ["👌", "📦"]]) {
+  test("forward Telegram statuses preserve automatic collection after " + sequence.join(" "), async () => {
+    const order = await makeOrder();
+    const send = await threadFor(order);
+    const ttn = number();
+    assert.equal(await send("📦 " + ttn), "tracking");
+    const result = await poll([row(ttn)], async () => {
+      for (const emoji of sequence) assert.equal(await send(emoji), "changed");
+    });
+    assert.equal(result.stale, 1);
+    assert.equal((await state(order)).shipments[0].carrier, null);
+    assert.equal((await progress(order)).problem, null);
+    next();
+    assert.equal((await poll([row(ttn)])).done, 1);
+  });
+}
+
+test("an unseen backstep or reopen pauses tracking even after a later forward command", async () => {
+  const { order, ttn } = await tracked();
+  const send = await threadFor(order);
+  for (const emoji of ["👌", "🔄", "📦"]) assert.equal(await send(emoji), "changed");
+  await poll([row(ttn)]);
+  assert.equal((await progress(order)).problem, "manual");
+  assert.equal(await f.statusOf(order), SHIPPED);
+  assert.equal(await send("📦 resume", 502), "denied");
+  const stale = await propose(order, "resume");
+  assert.equal(await send("✅"), "changed");
+  assert.equal(await send("📦 resume"), "rejected");
+  assert.equal(await send("👌"), "changed");
+  assert.equal(await send("📦"), "changed");
+  assert.equal((await command(order, stale)).outcome, "rejected");
+  next();
+  await poll([row(ttn)]);
+  assert.equal((await progress(order)).problem, "manual");
+  assert.equal(await f.statusOf(order), SHIPPED);
+  assert.equal(await send("📦 resume"), "pending");
+  const approval = telegram.calls.filter(({ method }) => method === "sendMessage").at(-1).params.text;
+  assert.equal(await send(approval.match(/📦 confirm [a-f0-9]+$/u)[0]), "tracking");
+  assert.equal(await f.statusOf(order), SHIPPED);
+  assert.equal(await send("📦 resume"), "rejected");
+  assert.equal((await poll([row(ttn)])).done, 1);
+});
+
+test("a missing status stamp cannot be repaired by an ordinary forward command or obscure a refusal", async () => {
+  const { order, ttn } = await tracked();
+  await f.db(TRACKING).where({ order_id: order.id }).update({ status_stamp: null });
+  await f.updateOrder(order, { orderStatus: CONFIRMED });
+  await poll([row(ttn)]);
+  assert.equal((await progress(order)).problem, "manual");
+  next();
+  await poll([row(ttn, 103)]);
+  assert.equal((await progress(order)).problem, "refused");
+  await confirm(order, "resume");
+  await poll([row(ttn)]);
+  assert.equal((await progress(order)).problem, "refused");
+  assert.equal(await f.statusOf(order), CONFIRMED);
+});
+
+test("a cancellation and reopen in one lookup require resume even after recipient verification", async () => {
+  const product = await f.catalog.coal();
+  const order = await makeOrder(product);
+  const stock = await f.stock(product);
+  const ttn = number();
+  await add(order, ttn);
+  const send = await threadFor(order);
+  const result = await poll([row(ttn)], async () => {
+    for (const emoji of ["❌", "🔄", "👌"]) assert.equal(await send(emoji), "changed");
+  });
+  assert.equal(result.stale, 1);
+  assert.equal((await state(order)).shipments[0].carrier, null);
+  next();
+  const missing = row(ttn, 9, { PhoneRecipient: "" });
+  await poll([missing]);
+  assert.equal((await progress(order)).problem, "verify");
+  await confirm(order, "verify 1 " + ttn);
+  await poll([missing]);
+  assert.equal((await progress(order)).problem, "manual");
+  assert.equal(await f.statusOf(order), CONFIRMED);
+  const expired = await propose(order, "resume");
+  next();
+  assert.equal((await command(order, expired)).outcome, "rejected");
+  const resume = await propose(order, "resume");
+  assert.equal((await poll([missing], () => add(order, resume))).stale, 1);
+  assert.equal(await f.statusOf(order), CONFIRMED);
+  assert.equal((await poll([missing])).done, 1);
+  assert.deepEqual(await f.stock(product), stock);
 });
 
 test("cancellation in flight keeps the stock released and never applies a late receipt", async () => {

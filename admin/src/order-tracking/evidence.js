@@ -1,7 +1,10 @@
 "use strict";
 
 const { phoneOf } = require("./nova");
-const { cityPrefix, deliveryLabel, problemLabel } = require("./uk");
+const { recipientKey } = require("./store");
+const {
+  cityPrefix, branchNumber, spellingVariant, deliveryLabel, returnLabel, refusalLabel, redirectLabel, problemLabel,
+} = require("./uk");
 
 const ACCEPTED = new Set(["4", "41", "5", "6", "7", "8", "101"]);
 const RECEIVED = new Set(["9", "10", "11"]);
@@ -20,79 +23,121 @@ const carrierTime = (value) => {
 };
 
 const filled = (value) => ![undefined, null, "", false, 0, "0", "false"].includes(value);
+const positive = (value) => [true, 1, "1", "true"].includes(value);
+const returned = (row) =>
+  [row.LightReturnNumber, row.ReturnNumber].some((value) => typeof value === "string" && /^[1-9]\d{13}$/.test(value)) ||
+  [row.IsLightReturn, row.IsReturn, row.PartialReturnGoods].some(positive) ||
+  (Array.isArray(row.PartialReturnGoods) && row.PartialReturnGoods.length > 0);
 const indirect = (row) => [
-  row.OwnerDocumentType, row.OwnerDocumentNumber, row.CreatedOnTheBasis,
-  row.LastCreatedOnTheBasisDocumentType, row.LastCreatedOnTheBasisNumber, row.LastCreatedOnTheBasisDateTime,
-  row.Redelivery, row.RedeliveryNum, row.LightReturnNumber, row.IsLightReturn,
+  row.LightReturnNumber, row.ReturnNumber, row.IsLightReturn, row.IsReturn,
   Array.isArray(row.PartialReturnGoods) ? row.PartialReturnGoods.length : row.PartialReturnGoods,
-  row.ReturnNumber, row.IsReturn, row.UndeliveryReasons, row.UndeliveryReasonsSubtypeDescription,
-].some(filled);
+].some(filled) || Object.entries(row).some(([field, value]) =>
+  /^(?:OwnerDocument|CreatedOnTheBasis|LastCreatedOnTheBasis|Redelivery|UndeliveryReasons)/.test(field) && filled(value));
 
 const words = (value) => String(value ?? "").toLowerCase().replace(/[’'ʼ]/gu, "").match(/[\p{L}\p{N}]+/gu) ?? [];
-const city = (value) => words(String(value).split(/[,(]/)[0].trim().replace(cityPrefix, "")).join(" ");
-const branch = (value) => /(?:№\s*|^)(\d+)/u.exec(value)?.[1];
+const city = (value) => words(String(value ?? "").split(/[,(]/)[0].trim().replace(cityPrefix, ""));
+const branch = (value) => branchNumber.exec(value)?.[1];
 
-const recipientIdentity = (order, row) => {
-  for (const value of [row.RecipientFullName, row.RecipientFullNameEW]) {
-    if (!value) continue;
-    const name = words(value);
-    const expected = [...words(order.name), ...words(order.lastName)];
-    if (!name.length || expected.some((word) => !name.includes(word))) return "mismatch";
-  }
-  if (row.CityRecipient && order.address && city(order.address) !== city(row.CityRecipient)) return "mismatch";
-  const number = branch(order.department);
-  if (number && [row.WarehouseRecipientNumber, branch(row.WarehouseRecipient)]
-    .some((value) => filled(value) && number !== String(value))) return "mismatch";
-
-  const phone = phoneOf(order.phoneNumber);
-  if (filled(row.TrusteeRecipientPhone) && (!phone || phoneOf(row.TrusteeRecipientPhone) !== phone)) return "mismatch";
-  const returned = row.PhoneRecipient;
-  if (returned == null || returned === "") return "missing";
-  if (typeof returned === "string" && returned.includes("*")) {
-    const mask = returned.replace(/[\s()+-]/g, "").replace(/^0/, "380");
+const comparePhone = (phone, value) => {
+  if (value == null || value === "") return "missing";
+  if (typeof value === "string" && value.includes("*")) {
+    const mask = value.replace(/[\s()+-]/g, "").replace(/^0/, "380");
     if (phone && /^[\d*]{12}$/.test(mask) &&
       [...mask].every((char, index) => char === "*" || char === phone[index])) return "missing";
     return "mismatch";
   }
-  return phone && phoneOf(returned) === phone ? "matched" : "mismatch";
+  return phone && phoneOf(value) === phone ? "matched" : "mismatch";
 };
 
-const assess = (order, row, now) => {
-  if (!row) return { stage: "retry" };
+const compareWords = (expected, value, ordered = false) => {
+  if (!expected.length || value == null || value === "") return "missing";
+  if (typeof value !== "string") return "mismatch";
+  const actual = ordered ? city(value) : words(value);
+  if (!actual.length) return "mismatch";
+  if (ordered && expected.length !== actual.length) return "mismatch";
+  let result = "matched";
+  for (const [index, word] of expected.entries()) {
+    const options = ordered ? [actual[index]] : actual;
+    if (options.includes(word)) continue;
+    if (!options.some((other) => spellingVariant(word, other))) return "mismatch";
+    result = "variant";
+  }
+  return result;
+};
+
+const recipientChecks = (order, row) => {
+  const phone = phoneOf(order.phoneNumber);
+  const name = [...words(order.name), ...words(order.lastName)];
+  const number = branch(order.department);
+  const branches = [row.WarehouseRecipientNumber, branch(row.WarehouseRecipient)].filter(filled);
+  return {
+    phone: comparePhone(phone, row.PhoneRecipient),
+    trustee: !filled(row.TrusteeRecipientPhone) ? "missing" :
+      phone && phoneOf(row.TrusteeRecipientPhone) === phone ? "matched" : "mismatch",
+    name: compareWords(name, row.RecipientFullName),
+    nameEW: compareWords(name, row.RecipientFullNameEW),
+    city: compareWords(city(order.address), row.CityRecipient, true),
+    branch: !number || !branches.length ? "missing" :
+      branches.every((value) => number === String(value)) ? "matched" : "mismatch",
+  };
+};
+
+const stageOf = (order, row, now) => {
   const code = typeof row.StatusCode === "string" || Number.isInteger(row.StatusCode) ? String(row.StatusCode) : "";
-  if (code === "102" || code === "103") return { stage: "refused" };
-  if (code === "2") return { stage: "deleted" };
-  if (code === "104") return { stage: "redirected" };
-  if (code === "105" || code === "106" || indirect(row) || problemLabel.test(row.Status)) return { stage: "return" };
-  const identity = recipientIdentity(order, row);
-  if (identity === "mismatch") return { stage: "mismatch", identity };
+  const label = typeof row.Status === "string" ? row.Status : "";
+  if (code === "102" || code === "103" || refusalLabel.test(label)) return "refused";
+  if (code === "2") return "deleted";
+  if (code === "104" || redirectLabel.test(label)) return "redirected";
+  if (code === "105" || code === "106" || returned(row) || returnLabel.test(label)) return "return";
   const created = carrierTime(row.DateCreated);
   const placed = order.createdAt ? new Date(order.createdAt).getTime() : NaN;
-  if (created < Math.floor(placed / 1000) * 1000) return { stage: "old" };
+  if (created < Math.floor(placed / 1000) * 1000) return "old";
+  if (indirect(row) || problemLabel.test(label)) return "linked";
   if (!Number.isFinite(placed) || !Number.isFinite(created) || created > now ||
     row.OwnerDocumentType !== "" || row.LastCreatedOnTheBasisDocumentType !== "" ||
-    (row.Status != null && typeof row.Status !== "string")) return { stage: "unknown" };
+    (row.Status != null && typeof row.Status !== "string")) return "unknown";
   if (RECEIVED.has(code)) {
     const collected = carrierTime(row.RecipientDateTime);
     if (!(collected > created && collected <= now) || (row.Status != null && !deliveryLabel.test(row.Status))) {
-      return { stage: "unknown" };
+      return "unknown";
     }
-    return { stage: "delivered", identity };
+    return "delivered";
   }
-  if (filled(row.RecipientDateTime) || deliveryLabel.test(row.Status)) return { stage: "unknown" };
-  if (code === "1") return { stage: "created", identity };
-  if (ACCEPTED.has(code)) return { stage: "accepted", identity };
-  return { stage: "unknown" };
+  if (filled(row.RecipientDateTime) || deliveryLabel.test(row.Status)) return "unknown";
+  if (code === "1") return "created";
+  return ACCEPTED.has(code) ? "accepted" : "unknown";
 };
 
-const observe = (shipment, order, rows, recipientKey, checkedAt) => {
+const assess = (order, row, now, previous, key = recipientKey(order)) => {
+  const mismatch = previous?.stage === "mismatch";
+  if (!row) return mismatch ? previous : { stage: "retry" };
+  const stage = stageOf(order, row, now);
+  if (BLOCKED.has(stage)) return { stage };
+  const direct = ["created", "accepted", "delivered"].includes(stage);
+  const checks = recipientChecks(order, row);
+  const conflicts = mismatch ? { ...(previous.conflicts ?? { phone: previous.recipientKey }) } : {};
+  for (const [field, result] of Object.entries(checks)) {
+    if (result === "mismatch") conflicts[field] = key;
+    // Only new, direct evidence for the disputed field can clear a conflict after a recipient edit.
+    const compatible = result === "matched" || (result === "variant" && checks.phone === "matched");
+    if (direct && compatible && conflicts[field] !== key) delete conflicts[field];
+  }
+  if (Object.keys(conflicts).length) return { stage: "mismatch", identity: "mismatch", conflicts };
+  if (!direct) return { stage };
+  const variant = Object.values(checks).includes("variant");
+  if (variant && checks.phone !== "matched") return { stage: "unknown" };
+  return { stage, identity: variant ? "missing" : checks.phone };
+};
+
+const observe = (shipment, order, rows, key, checkedAt) => {
   const previous = shipment.carrier;
-  const result = BLOCKED.has(previous?.stage) ? previous : assess(order, rows?.get(shipment.ttn), checkedAt);
-  const confirmedFor = !BLOCKED.has(result.stage) && shipment.confirmedFor === recipientKey ? recipientKey : null;
+  const permanent = BLOCKED.has(previous?.stage) && previous.stage !== "mismatch";
+  const result = permanent ? previous : assess(order, rows?.get(shipment.ttn), checkedAt, previous, key);
+  const confirmedFor = !BLOCKED.has(result.stage) && shipment.confirmedFor === key ? key : null;
   return {
     ...shipment,
     confirmedFor,
-    carrier: { stage: result.stage, identity: result.identity ?? null, recipientKey, checkedAt },
+    carrier: { ...result, identity: result.identity ?? null, recipientKey: key, checkedAt },
   };
 };
 

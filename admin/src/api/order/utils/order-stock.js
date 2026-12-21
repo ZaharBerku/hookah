@@ -138,6 +138,7 @@ const getProductTable = (strapi) =>
 const getOrderTable = (strapi) =>
   getTable(strapi, ORDER_UID, [
     "orderStatus",
+    "statusChangedAt",
     "order",
     "stockReserved",
     "originalItems",
@@ -627,6 +628,7 @@ const lockOrder = (trx, orders, orderId) =>
     .forUpdate()
     .first(
       orders.columns.orderStatus,
+      orders.columns.statusChangedAt,
       orders.columns.order,
       orders.columns.stockReserved,
       orders.columns.originalItems,
@@ -789,7 +791,7 @@ const reserveStockForOrder = async (strapi, orderId) => {
   }
 };
 
-const syncOrderUpdate = async (strapi, where, data) => {
+const syncOrderUpdate = async (strapi, where, data, onStatusChange) => {
   const nextStatus =
     typeof data.orderStatus === "string" ? data.orderStatus : undefined;
   const clearsStatus = data.orderStatus === null;
@@ -849,6 +851,13 @@ const syncOrderUpdate = async (strapi, where, data) => {
         changes[orders.columns.orderStatus] = nextStatus;
         changes[orders.columns.stockReserved] = shouldHold;
       }
+      const statusChanged = nextStatus !== undefined && nextStatus !== currentStatus;
+      if (statusChanged) {
+        await onStatusChange(trx, orderId, {
+          orderStatus: currentStatus,
+          statusChangedAt: row[orders.columns.statusChangedAt],
+        });
+      }
       if (Object.keys(changes).length) {
         await tableOf(trx, orders).where("id", orderId).update(changes);
       }
@@ -862,8 +871,7 @@ const syncOrderUpdate = async (strapi, where, data) => {
       return {
         shortages: [],
         unreleased,
-        statusChanged:
-          nextStatus !== undefined && nextStatus !== currentStatus,
+        statusChanged,
       };
     },
     "Cannot restore the order, not enough stock"

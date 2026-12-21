@@ -81,6 +81,51 @@ test("compares explicit recipient evidence, never the request phone, sender or m
   ]) assert.equal(assessWith(fields).identity, "mismatch");
 });
 
+test("ambiguous links and failed attempts do not prove a return or a collection", () => {
+  for (const fields of [
+    { Redelivery: 1 }, { RedeliveryNum: ttn }, { RedeliverySum: "500" }, { OwnerDocumentNumber: ttn },
+    { LastCreatedOnTheBasisDocumentType: "MoneyTransfer" }, { LastCreatedOnTheBasisNumber: ttn },
+    { CreatedOnTheBasis: ttn }, { UndeliveryReasons: "attempt" }, { UndeliveryReasonsSubtypeDescription: "absent" },
+    { Status: "Відправлення отримано. Зворотня доставка коштів" }, { Status: "Не отримано" },
+    { Status: "Не отримано відправником" }, { IsReturn: "unknown" }, { LightReturnNumber: "pending" },
+  ]) {
+    for (const StatusCode of [7, 9, 10, 11]) {
+      assert.deepEqual(assessWith({ StatusCode, ...fields }), { stage: "linked" });
+    }
+  }
+  for (const fields of [
+    { IsReturn: true }, { ReturnNumber: ttn }, { LightReturnNumber: ttn }, { PartialReturnGoods: [{}] },
+    { Status: "Відправлення отримано відправником" }, { Status: "Відправлення повернуто" }, { StatusCode: 105 },
+  ]) assert.equal(assessWith({ ...fields, Redelivery: 1 }).stage, "return");
+  assert.equal(assessWith({ Redelivery: 1, PhoneRecipient: "380500000001" }).stage, "mismatch");
+  assert.notEqual(assessWith({ RecipientFullName: "***" }).stage, "delivered");
+  assert.notEqual(assessWith({ CityRecipient: {} }).stage, "delivered");
+});
+
+test("settlement prefixes normalize safely and only known spelling variants with exact phones allow review", () => {
+  const recipient = { ...order, name: "Іван", lastName: "Петренко" };
+  const parcel = { ...row, RecipientFullName: "Петренко Іван" };
+  for (const prefix of ["м.", "м ", "с. ", "с ", "смт ", "смт. ", "с-ще ", "с-ще. ", "сел ", "селище "]) {
+    assert.equal(assess({ ...recipient, address: prefix + "Козин, обл." },
+      { ...parcel, CityRecipient: "Козин" }, at).identity, "matched", prefix);
+  }
+  for (const fields of [
+    { address: "Киев" }, { address: "Kyiv" }, { name: "Ivan", lastName: "Petrenko" }, { name: "Иван" },
+  ]) {
+    const variant = { ...recipient, ...fields };
+    assert.equal(assess(variant, parcel, at).identity, "missing");
+    for (const extra of [
+      { PhoneRecipient: "" }, { PhoneRecipient: "38050*****00" }, { PhoneRecipient: "380500000001" },
+      { TrusteeRecipientPhone: "380500000001" }, { WarehouseRecipientNumber: 44 },
+      { WarehouseRecipient: "Відділення 43" }, { RecipientFullNameEW: "Петренко Петро" },
+      { CityRecipient: "Львів" },
+    ]) assert.ok(["mismatch", "unknown"].includes(assess(variant, { ...parcel, ...extra }, at).stage));
+  }
+  for (const fields of [
+    { address: "Суми" }, { name: "Petro" }, { name: "Ivan", lastName: "Petryk" }, { department: "Відділення 43" },
+  ]) assert.equal(assess({ ...recipient, ...fields }, parcel, at).stage, "mismatch");
+});
+
 test("one bounded POST matches by number and keeps secrets out of the URL", async () => {
   let call;
   const fetchImpl = async (url, options) => {
@@ -128,4 +173,26 @@ test("counts verified, fresh, contiguous slots and exposes only a fixed problem 
   assert.equal(progress([slot(1), { slot: 2, carrier: { ...slot(2).carrier, stage: ttn } }]).problem, "unknown");
   assert.equal(progress([slot(1), { slot: 2, carrier: { ...slot(2).carrier, recipientKey: "other" } }]).delivered, 1);
   assert.equal(progressOf({ shipments: [slot(1)], total: 1 }, "key", at + 1800001).problem, "stale");
+});
+
+test("problem priority is stable across slots, missing parcels and manual holds", () => {
+  const problems = ["refused", "return", "redirected", "deleted", "old", "mismatch", "linked",
+    "slots", "verify", "manual", "unknown", "stale", "retry"];
+  const check = (pair) => {
+    const shipments = pair.filter((problem) => !["slots", "manual"].includes(problem)).map((problem, i) => ({
+      slot: i + 1,
+      carrier: {
+        stage: problem === "verify" ? "delivered" : problem,
+        identity: "missing", checkedAt: problem === "stale" ? 0 : at, recipientKey: "key",
+      },
+    }));
+    const total = shipments.length + Number(pair.includes("slots"));
+    return progressOf({ total, shipments }, "key", at, pair.includes("manual")).problem;
+  };
+  for (const [i, first] of problems.entries()) {
+    for (const second of problems.slice(i + 1)) {
+      assert.equal(check([first, second]), first, first + " before " + second);
+      assert.equal(check([second, first]), first, second + " before " + first);
+    }
+  }
 });

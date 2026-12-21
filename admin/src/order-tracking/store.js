@@ -2,12 +2,14 @@
 
 const { createHash } = require("node:crypto");
 const { ORDER_UID } = require("../api/order/utils/order-stock");
+const { STATUS } = require("../order-telegram/texts");
 
 const TRACKING = "order_tracking";
 const SHIPMENTS = "order_tracking_shipments";
 const COMMANDS = "order_tracking_commands";
 const INSTALL_LOCK = 815_200_404;
 const POLL_MS = 15 * 60_000;
+const ACTIVE = [STATUS.processing, STATUS.confirmed, STATUS.shipped];
 
 const ensureOrderTracking = (strapi) => strapi.db.connection.transaction(async (trx) => {
   if (strapi.db.dialect.client === "postgres") {
@@ -58,7 +60,19 @@ const RECIPIENT_FIELDS = [
 const recipientKey = (order) =>
   createHash("sha256").update(JSON.stringify(RECIPIENT_FIELDS.map((field) => order[field]))).digest("hex");
 
-const statusStamp = (order) => JSON.stringify([order.orderStatus, order.statusChangedAt]);
+const statusStamp = ({ orderStatus, statusChangedAt }) =>
+  JSON.stringify([orderStatus, statusChangedAt == null ? null : new Date(statusChangedAt)]);
+
+const trackStatusChange = async (trx, orderId, previous, next) => {
+  const tracking = trx(TRACKING).where({ order_id: orderId }).where("total", ">", 0);
+  const row = await tracking.clone().first("status_stamp");
+  if (!row) return;
+  const before = ACTIVE.indexOf(previous.orderStatus);
+  const forward = before >= 0 && ACTIVE.indexOf(next.orderStatus) > before;
+  const follow = forward && row.status_stamp === statusStamp(previous);
+  await tracking.update({ status_stamp: follow ? statusStamp(next) : null });
+  await trx(COMMANDS).where({ order_id: orderId }).whereNotNull("proposal").update({ token: null, proposal: null });
+};
 
 const freshEvidence = (carrier, key, now) =>
   carrier?.recipientKey === key && Number.isFinite(carrier.checkedAt) &&
@@ -101,6 +115,6 @@ const readTracking = async (db, orderId) => {
 };
 
 module.exports = {
-  TRACKING, SHIPMENTS, COMMANDS, RECIPIENT_FIELDS,
-  POLL_MS, ensureOrderTracking, recipientKey, statusStamp, freshEvidence, expireProposals, trackingEvent, trackingRows, readTracking,
+  TRACKING, SHIPMENTS, COMMANDS, RECIPIENT_FIELDS, ACTIVE, POLL_MS, ensureOrderTracking,
+  recipientKey, statusStamp, trackStatusChange, freshEvidence, expireProposals, trackingEvent, trackingRows, readTracking,
 };

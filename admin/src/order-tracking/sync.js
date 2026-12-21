@@ -8,11 +8,10 @@ const { observe } = require("./evidence");
 const { getDocuments } = require("./nova");
 const { progressOf } = require("./progress");
 const {
-  TRACKING, SHIPMENTS, RECIPIENT_FIELDS, POLL_MS, readTracking, recipientKey, statusStamp,
+  TRACKING, SHIPMENTS, RECIPIENT_FIELDS, ACTIVE, POLL_MS, readTracking, recipientKey, statusStamp,
 } = require("./store");
 const { novaName } = require("./uk");
 
-const ACTIVE = [STATUS.processing, STATUS.confirmed, STATUS.shipped];
 const orderOf = (strapi, id) => strapi.db.query(ORDER_UID).findOne({
   where: { id },
   select: ["id", "documentId", "orderStatus", "statusChangedAt", "createdAt", "updatedAt", ...RECIPIENT_FIELDS],
@@ -49,12 +48,12 @@ const reconcile = (strapi, snapshot, rows, { now, live, signal }) => {
     if (signal?.aborted || checkedAt < at || checkedAt - at > 60_000) return "stale";
     const key = recipientKey(order);
     const shipments = state.shipments.map((shipment) => observe(shipment, order, rows, key, checkedAt));
-    const { total, problem, accepted, delivered } = progressOf({ ...state, shipments }, key, checkedAt);
     const manual = snapshot.stamp !== statusStamp(order);
+    const { total, problem, accepted, delivered } = progressOf({ ...state, shipments }, key, checkedAt, manual);
     const complete = total > 0 && !manual && !problem && rows?.size === total;
     const done = complete && delivered === total;
     const ship = complete && accepted === total && order.orderStatus !== STATUS.shipped;
-    const outcome = done ? "done" : ship ? "shipped" : problem || manual ? "problem" : "waiting";
+    const outcome = done ? "done" : ship ? "shipped" : problem ? "problem" : "waiting";
     if (!live) return outcome;
 
     for (const { slot, ttn, carrier, confirmedFor } of shipments) {

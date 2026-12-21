@@ -5,25 +5,35 @@ const { BLOCKED } = require("./evidence");
 const { MAX_DOCUMENTS } = require("./nova");
 const { TRACKING, RECIPIENT_FIELDS, freshEvidence, recipientKey, statusStamp, trackingRows } = require("./store");
 
-const progressOf = ({ total, shipments }, key, now) => {
+const PROBLEM_PRIORITY = Object.freeze([
+  "refused", "return", "redirected", "deleted", "old", "mismatch", "linked",
+  "slots", "verify", "manual", "unknown", "stale", "retry",
+]);
+
+const progressOf = ({ total, shipments }, key, now, manual = false) => {
   const result = { total, registered: shipments.length, delivered: 0, accepted: 0, problem: null };
   if (!total && !shipments.length) return result;
+  const problems = new Set();
+  if (manual) problems.add("manual");
   if (!Number.isInteger(total) || total < 1 || total > MAX_DOCUMENTS || shipments.length !== total ||
-    shipments.some(({ slot }, index) => slot !== index + 1)) result.problem = "slots";
+    shipments.some(({ slot }, index) => slot !== index + 1)) problems.add("slots");
   for (const { carrier, confirmedFor } of shipments) {
     if (!carrier) continue;
     const { stage, identity } = carrier;
-    if (!freshEvidence(carrier, key, now)) {
-      result.problem = "stale";
+    if (BLOCKED.has(stage)) {
+      problems.add(stage);
+    } else if (!freshEvidence(carrier, key, now)) {
+      problems.add("stale");
     } else if (!["accepted", "created", "delivered"].includes(stage)) {
-      result.problem = stage === "retry" || BLOCKED.has(stage) ? stage : "unknown";
+      problems.add(stage === "retry" || stage === "linked" ? stage : "unknown");
     } else if (identity !== "matched" && !(identity === "missing" && confirmedFor === key)) {
-      result.problem = "verify";
+      problems.add("verify");
     } else if (stage !== "created") {
       result.accepted += 1;
       if (stage === "delivered") result.delivered += 1;
     }
   }
+  result.problem = PROBLEM_PRIORITY.find((problem) => problems.has(problem)) ?? null;
   return result;
 };
 
@@ -44,12 +54,12 @@ const readTrackingProgress = async (strapi, orderIds, now = Date.now()) => {
       const shipments = group.filter((row) => row.slot != null).map((row) => ({
         slot: row.slot, carrier: JSON.parse(row.carrier), confirmedFor: row.confirmed_for,
       }));
-      const progress = progressOf({ total, shipments }, recipientKey(order), now);
-      if (total && group[0].status_stamp !== statusStamp(order)) progress.problem = "manual";
+      const manual = group[0]?.status_stamp !== statusStamp(order);
+      const progress = progressOf({ total, shipments }, recipientKey(order), now, manual);
       result.set(order.id, progress);
     }
   }
   return result;
 };
 
-module.exports = { progressOf, readTrackingProgress };
+module.exports = { PROBLEM_PRIORITY, progressOf, readTrackingProgress };

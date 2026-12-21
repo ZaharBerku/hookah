@@ -2,9 +2,29 @@
 
 const ttnLabel = /^ТТН\s+/iu;
 const novaName = "Нова пошта";
-const cityPrefix = /^(?:м|с|смт|с-ще|сел)\.\s*/iu;
+const cityPrefix = /^(?:м|місто|с|село|смт|с-ще|сел|селище)(?:\.\s*|\s+)/iu;
+const branchNumber = /(?:^|№|#|відділення|поштомат)\s*(\d+)/iu;
 const deliveryLabel = /^відправлення отримано(?:[.\s]|$)/iu;
+const returnLabel = /^(?:(?:відправлення |посилку )?(?:повернуто|повернено)|повернення(?: відправнику)?$|відправлення отримано (?:після повернення|відправником))/iu;
+const refusalLabel = /відмов(?:а від отримання|ився|илася|ивсь)/iu;
+const redirectLabel = /переадресовано/iu;
 const problemLabel = /повернен|поверну|відмов|не отриман|зворотн|переадрес|скасова|відправник(?:ом|у)/iu;
+
+const aliases = { киев: "київ", kiev: "kyiv", иван: "іван" };
+const latin = {
+  а: "a", б: "b", в: "v", г: "h", ґ: "g", д: "d", е: "e", є: "ie", ж: "zh", з: "z",
+  и: "y", і: "i", ї: "i", й: "i", к: "k", л: "l", м: "m", н: "n", о: "o", п: "p",
+  р: "r", с: "s", т: "t", у: "u", ф: "f", х: "kh", ц: "ts", ч: "ch", ш: "sh",
+  щ: "shch", ь: "", ю: "iu", я: "ia",
+};
+const spellingVariant = (left, right) => {
+  const a = Object.hasOwn(aliases, left) ? aliases[left] : left;
+  const b = Object.hasOwn(aliases, right) ? aliases[right] : right;
+  if (a === b) return true;
+  const [native, roman] = /^[a-z]+$/.test(a) ? [b, a] : [a, b];
+  if (!/^[a-z]+$/.test(roman) || !/^[а-яіїєґ]+$/u.test(native)) return false;
+  return [...native].map((char) => latin[char] ?? char).join("") === roman;
+};
 
 const replies = {
   invalid: "Вкажи 14 цифр ТТН після 📦. Для кількох посилок напиши 📦 1/2 номер.",
@@ -16,7 +36,10 @@ const replies = {
     "напиши під тим замовленням 📦 remove N, де N — місце посилки, і підтвердь вилучення.",
   absent: "Немає такої посилки. Перевір місце й номер ТТН.",
   same: "Кількість посилок не змінилася.",
-  blocked: "Підтвердити можна лише ТТН, для якої перевізник не надав достатньо даних отримувача.",
+  blocked: "Підтвердження доступне лише за браку даних або неоднозначного написання без явних суперечностей.",
+  running: "Автоматичні зміни статусу для цього замовлення вже дозволені.",
+  resume: "Дозволити автоматичну зміну статусу після наступної перевірки всіх ТТН?",
+  resumed: "Автоматичні зміни статусу дозволено. ТТН не змінено.",
   verified: "Прив’язку вже підтверджено.",
   stale: "Підтвердження недійсне. Перевір дані та надішли команду ще раз.",
   progress: (count, total) => `📦 Зареєстровано ТТН: ${count}/${total}.`,
@@ -30,4 +53,7 @@ const replies = {
   confirmed: "Прив’язку ТТН підтверджено. Видачу перевірить бот.",
 };
 
-module.exports = { ttnLabel, replies, novaName, cityPrefix, deliveryLabel, problemLabel };
+module.exports = {
+  ttnLabel, replies, novaName, cityPrefix, branchNumber, spellingVariant,
+  deliveryLabel, returnLabel, refusalLabel, redirectLabel, problemLabel,
+};

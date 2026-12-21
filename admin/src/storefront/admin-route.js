@@ -2,9 +2,14 @@
 
 const { notifyStorefront, refreshStorefrontCoalesced } = require("./refresh");
 const { productsOfDocument } = require("./product-scope");
+const { startWarm, stopWarm, warmStatus } = require("./warm");
 
 const PRODUCT_UID = "api::product.product";
 const REFRESH_PERMISSION = ["plugin::content-manager.explorer.update", PRODUCT_UID];
+const adminPolicies = [
+  "admin::isAuthenticatedAdmin",
+  { name: "admin::hasPermissions", config: { actions: [REFRESH_PERMISSION] } },
+];
 
 /** Admin API only (admin session or admin token), never the content API. */
 const registerStorefrontRefreshRoute = (strapi) => {
@@ -28,12 +33,31 @@ const registerStorefrontRefreshRoute = (strapi) => {
               : { ok: false, error: "NOT_PUBLISHED" },
           };
         },
-        config: {
-          policies: [
-            "admin::isAuthenticatedAdmin",
-            { name: "admin::hasPermissions", config: { actions: [REFRESH_PERMISSION] } },
-          ],
+        config: { policies: adminPolicies },
+      },
+      {
+        method: "GET",
+        path: "/warm",
+        handler: (ctx) => {
+          ctx.body = { data: warmStatus(strapi) };
         },
+        config: { policies: adminPolicies },
+      },
+      {
+        method: "POST",
+        path: "/warm",
+        handler: async (ctx) => {
+          ctx.body = { data: await startWarm(strapi, ctx.request.body ?? {}) };
+        },
+        config: { policies: adminPolicies },
+      },
+      {
+        method: "DELETE",
+        path: "/warm",
+        handler: (ctx) => {
+          ctx.body = { data: stopWarm(strapi) };
+        },
+        config: { policies: adminPolicies },
       },
     ],
   });

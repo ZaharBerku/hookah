@@ -18,7 +18,11 @@ const aliasSlot = (segment: string, number: number) => {
 export const findProductRoute = async (
   locale: "uk" | "ru",
   compositeId: string,
-  { signal, fresh = false }: { signal?: AbortSignal; fresh?: boolean } = {}
+  {
+    signal,
+    fresh = false,
+    storedOnly = false
+  }: { signal?: AbortSignal; fresh?: boolean; storedOnly?: boolean } = {}
 ): Promise<{ path?: string[]; current: boolean }> => {
   signal?.throwIfAborted();
   const number = parseOdId(compositeId);
@@ -31,7 +35,8 @@ export const findProductRoute = async (
       ...(path ? [`${locale}:${path[path.length - 1]}`] : [])
     ],
     signal,
-    fresh,
+    fresh: fresh && !storedOnly,
+    storedOnly,
     idleCheck: false,
     load: async (loadSignal) => {
       const route = await readProductRoute(locale, compositeId, loadSignal);

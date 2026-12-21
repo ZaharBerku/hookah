@@ -439,7 +439,8 @@ export const currentCatalogState = async (
     notBefore,
     signal,
     idleCheck = true,
-    brief = false
+    brief = false,
+    offline = false
   }: {
     authoritative: boolean;
     notBefore?: number;
@@ -448,9 +449,21 @@ export const currentCatalogState = async (
     idleCheck?: boolean;
     // A worker that remembers a state waits for the CMS only as long as an idle check does.
     brief?: boolean;
+    // Never asks the CMS: the remembered state, updated from the shared copy, answers.
+    offline?: boolean;
   }
 ): Promise<CurrentState> => {
   signal?.throwIfAborted();
+  if (offline) {
+    await mergeShared(cache, signal);
+    if (memo) {
+      return effective(cache, { state: memo.state, confirmed: failures === 0 });
+    }
+    throw new CatalogStateError(
+      "STATE_UNAVAILABLE",
+      "No catalog publication state is stored"
+    );
+  }
   if (
     !authoritative &&
     idleCheck &&

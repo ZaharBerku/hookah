@@ -29,8 +29,8 @@ export default async function middleware(request: NextRequest) {
   return (
     selectionRedirect(request) ??
     removedCatalog(request) ??
-    headRequest(request) ??
     (await productRedirect(request)) ??
+    headRequest(request) ??
     (await articleRedirect(request)) ??
     serveCachedListing(request, intlMiddleware(request))
   );

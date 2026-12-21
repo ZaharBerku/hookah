@@ -232,6 +232,7 @@ const setUpRoute = ({ answer } = {}) => {
   const cache = createIncrementalCache();
   globalThis.__incrementalCache = cache;
   const calls = [];
+  const stateCalls = [];
   const hooks = {};
   const route = createLoader({
     "@/lib/catalogState": {
@@ -242,10 +243,10 @@ const setUpRoute = ({ answer } = {}) => {
         current.revision,
         Date.parse(current.publishedAt)
       ],
-      currentCatalogState: async () => ({
-        state: state.get(),
-        confirmed: true
-      })
+      currentCatalogState: async (_cache, options) => {
+        stateCalls.push(options);
+        return { state: state.get(), confirmed: true };
+      }
     },
     "@/lib/server": {
       fetchCatalogData: async (query, variables, signal) => {
@@ -272,7 +273,9 @@ const setUpRoute = ({ answer } = {}) => {
     routes,
     state,
     stored,
-    findProductPath: route.findProductPath
+    stateCalls,
+    findProductPath: route.findProductPath,
+    findProductRoute: route.findProductRoute
   };
 };
 
@@ -596,6 +599,72 @@ test("a warmed historical address cannot redirect a different exact product duri
   assert.deepEqual(await world.findProductPath("uk", "808"), LEGACY);
 });
 
+test("a stored-only lookup answers from stored data and never asks Strapi", async () => {
+  const world = setUpRoute();
+  const storedOnly = (id) =>
+    world.findProductRoute("uk", id, { storedOnly: true, fresh: true });
+  await assert.rejects(storedOnly("443-old"), {
+    name: "CatalogStoredMissError"
+  });
+  await assert.rejects(storedOnly("443-cola"), {
+    name: "CatalogStoredMissError"
+  });
+  assert.deepEqual(world.calls, []);
+  assert.ok(world.stateCalls.length > 0);
+  for (const options of world.stateCalls) {
+    assert.equal(options.offline, true);
+    assert.equal(options.authoritative, false);
+  }
+
+  assert.deepEqual(await world.findProductPath("uk", "443-old"), TOBACCO);
+  assert.deepEqual(await world.findProductPath("uk", "443-cola"), TOBACCO);
+  await settle();
+  const before = world.calls.length;
+  assert.deepEqual(await storedOnly("443-old"), {
+    path: TOBACCO,
+    current: true
+  });
+  assert.deepEqual(await storedOnly("443-cola"), {
+    path: TOBACCO,
+    current: true
+  });
+
+  world.routes.uk = world.routes.uk.filter(
+    (route) => route.compositeId !== "443-cola"
+  );
+  world.state.publish({
+    products: [{ odId: 443, compositeId: "443-cola" }],
+    withdraw: ["uk:443-cola"]
+  });
+  await assert.rejects(storedOnly("443-cola"), {
+    name: "CatalogStoredMissError"
+  });
+  assert.equal(world.calls.length, before);
+
+  assert.equal(await world.findProductPath("uk", "443-cola"), undefined);
+  await settle();
+  const loaded = world.calls.length;
+  assert.deepEqual(await storedOnly("443-cola"), {
+    path: undefined,
+    current: true
+  });
+  assert.equal(world.calls.length, loaded);
+});
+
+test("a stored-only lookup gives the previous answer as not current while a newer one is unloaded", async () => {
+  const world = setUpRoute();
+  assert.deepEqual(await world.findProductPath("uk", "443-old"), TOBACCO);
+  await settle();
+  world.state.publish({ products: [{ odId: 443, compositeId: "443-cola" }] });
+  const before = world.calls.length;
+  assert.deepEqual(
+    await world.findProductRoute("uk", "443-old", { storedOnly: true }),
+    { path: TOBACCO, current: false }
+  );
+  await settle();
+  assert.equal(world.calls.length, before);
+});
+
 test("the route lookup reads one segment, not a list or the sitemap", () => {
   for (const file of ["lib/productRoute.ts", "lib/productRouteSource.ts"]) {
     const source = readFileSync(join(src, file), "utf8");
@@ -642,6 +711,40 @@ test("the path endpoint answers JSON for known locales only", async () => {
     ["ru", "1-none", false],
     ["ru", "2-outdated", true]
   ]);
+});
+
+test("a stored-only path request answers 204 on a miss or failure, without logging", async (t) => {
+  const logged = [];
+  const originalError = console.error;
+  console.error = (...args) => logged.push(args);
+  t.after(() => {
+    console.error = originalError;
+  });
+  const asked = [];
+  const handler = createLoader({
+    "@/lib/productRoute": {
+      findProductRoute: async (locale, compositeId, options) => {
+        asked.push([compositeId, options.storedOnly, options.fresh]);
+        if (compositeId === "443-old") return { path: TOBACCO, current: true };
+        throw new Error("No stored catalog answer");
+      }
+    }
+  })(join(src, "app/api/product-path/[locale]/[compositeId]/route.ts"));
+  const call = (compositeId) =>
+    handler.GET(new Request("https://x.example/?stored=1"), {
+      params: { locale: "uk", compositeId }
+    });
+  let response = await call("443-old");
+  assert.equal(response.status, 200);
+  assert.deepEqual(await response.json(), { path: TOBACCO, current: true });
+  response = await call("1-miss");
+  assert.equal(response.status, 204);
+  assert.match(response.headers.get("cache-control"), /no-store/);
+  assert.deepEqual(asked, [
+    ["443-old", true, false],
+    ["1-miss", true, false]
+  ]);
+  assert.deepEqual(logged, []);
 });
 
 test("a failed path lookup answers 503 without logging the requested URL", async (t) => {
@@ -945,12 +1048,14 @@ test("middleware redirects before the locale handling", async (t) => {
   );
 });
 
-test("HEAD on product and listing pages answers headers without a lookup or the page", async (t) => {
+test("HEAD with nothing stored answers 200 without rendering, asking only for stored answers", async (t) => {
   const calls = [];
   const originalFetch = globalThis.fetch;
   globalThis.fetch = async (url) => {
     calls.push(String(url));
-    return Response.json({ path: TOBACCO, current: true });
+    return String(url).endsWith("?stored=1")
+      ? new Response(null, { status: 204 })
+      : Response.json({ path: TOBACCO, current: true });
   };
   t.after(() => {
     globalThis.fetch = originalFetch;
@@ -993,9 +1098,15 @@ test("HEAD on product and listing pages answers headers without a lookup or the 
     assert.equal(response.headers.get("location"), null, path);
     assert.equal(response.headers.get("x-middleware-rewrite"), null, path);
   }
-  assert.deepEqual(calls, []);
+  assert.deepEqual(calls, [
+    "https://store.example/api/product-path/uk/443-cola?stored=1",
+    "https://store.example/api/product-path/ru/443-old-name?stored=1",
+    "https://store.example/api/product-path/uk/443-cola?stored=1",
+    "https://store.example/api/product-path/uk/600-coco?stored=1"
+  ]);
   assert.equal(localeCalls, 0);
 
+  calls.length = 0;
   const removed = await head("/uk/tobacco/absolem");
   assert.equal(removed.status, 410);
   assert.equal(await head("/uk/cart"), localeResponse);
@@ -1010,7 +1121,85 @@ test("HEAD on product and listing pages answers headers without a lookup or the 
     get.headers.get("location"),
     "https://store.example/ru/tobacco/darkside/443-cola"
   );
-  assert.equal(calls.length, 2);
+  assert.deepEqual(calls, [
+    "https://store.example/api/product-path/ru/443-old-name",
+    "https://store.example/api/product-path/ru/443-old-name?fresh=1"
+  ]);
+});
+
+test("HEAD repeats GET's redirect or 404 when the answer is stored", async (t) => {
+  const answers = {};
+  const { calls, request } = setUpMiddleware(t, (url) => {
+    const stored = url.endsWith("?stored=1");
+    const segment = url.split("/").pop().split("?")[0];
+    const answer = answers[segment];
+    if (stored && answer === undefined)
+      return new Response(null, { status: 204 });
+    if (answer instanceof Error) throw answer;
+    return Response.json(answer ?? { path: null, current: true });
+  });
+  const both = async (path) => {
+    const head = await request(path, { method: "HEAD" });
+    const get = await request(path, {
+      headers: { "sec-fetch-dest": "document" }
+    });
+    return { head, get };
+  };
+
+  answers["443-old"] = { path: TOBACCO, current: true };
+  let { head, get } = await both("/uk/tobacco/darkside/443-old?utm_source=x");
+  assert.equal(head.status, 308);
+  assert.equal(get.status, 308);
+  assert.equal(
+    head.headers.get("location"),
+    "https://store.example/uk/tobacco/darkside/443-cola?utm_source=x"
+  );
+  assert.equal(head.headers.get("location"), get.headers.get("location"));
+
+  answers["443-moved"] = { path: TOBACCO, current: false };
+  ({ head, get } = await both("/uk/tobacco/darkside/443-moved"));
+  assert.equal(head.status, 307);
+  assert.equal(get.status, 307);
+  assert.equal(head.headers.get("location"), get.headers.get("location"));
+
+  answers["999-gone"] = { path: null, current: true };
+  head = await request("/uk/tobacco/darkside/999-gone", { method: "HEAD" });
+  assert.equal(head.status, 404);
+  assert.equal(head.body, null);
+  assert.equal(head.headers.get("location"), null);
+
+  answers["998-unsure"] = { path: null, current: false };
+  head = await request("/uk/tobacco/darkside/998-unsure", { method: "HEAD" });
+  assert.equal(head.status, 200);
+
+  answers["443-cola"] = { path: TOBACCO, current: true };
+  head = await request("/uk/tobacco/darkside/443-cola", { method: "HEAD" });
+  assert.equal(head.status, 200);
+  assert.equal(head.headers.get("location"), null);
+
+  answers["443-evil"] = {
+    path: ["tobacco", "//evil.example", "443-cola"],
+    current: true
+  };
+  head = await request("/uk/tobacco/darkside/443-evil", { method: "HEAD" });
+  assert.equal(head.status, 200);
+
+  answers["443-down"] = new TypeError("fetch failed");
+  head = await request("/uk/tobacco/darkside/443-down", { method: "HEAD" });
+  assert.equal(head.status, 200);
+
+  head = await request("/uk/tobacco/darkside/700-unknown", { method: "HEAD" });
+  assert.equal(head.status, 200);
+
+  assert.deepEqual(
+    calls
+      .map(({ url }) => url)
+      .filter((url) => url.includes("999-gone") || url.includes("700-unknown")),
+    [
+      "https://store.example/api/product-path/uk/999-gone?stored=1",
+      "https://store.example/api/product-path/uk/700-unknown?stored=1"
+    ]
+  );
 });
 
 test("only product and listing paths are treated as catalog pages", () => {

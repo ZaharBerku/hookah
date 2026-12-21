@@ -3,6 +3,7 @@ import { type NextRequest, NextResponse } from "next/server";
 
 import { articleRedirect } from "@/lib/articleRedirect";
 import { isCachedListingPath, serveCachedListing } from "@/lib/cachedListing";
+import { headRequest } from "@/lib/headRequest";
 import { productRedirect } from "@/lib/productRedirect";
 import { removedCatalog } from "@/lib/removedCatalog";
 import { selectionRedirect } from "@/lib/selectionRedirect";
@@ -28,6 +29,7 @@ export default async function middleware(request: NextRequest) {
   return (
     selectionRedirect(request) ??
     removedCatalog(request) ??
+    headRequest(request) ??
     (await productRedirect(request)) ??
     (await articleRedirect(request)) ??
     serveCachedListing(request, intlMiddleware(request))

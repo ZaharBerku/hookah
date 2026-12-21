@@ -944,3 +944,96 @@ test("middleware redirects before the locale handling", async (t) => {
     localeResponse
   );
 });
+
+test("HEAD on product and listing pages answers headers without a lookup or the page", async (t) => {
+  const calls = [];
+  const originalFetch = globalThis.fetch;
+  globalThis.fetch = async (url) => {
+    calls.push(String(url));
+    return Response.json({ path: TOBACCO, current: true });
+  };
+  t.after(() => {
+    globalThis.fetch = originalFetch;
+  });
+  let localeCalls = 0;
+  const localeResponse = new Response("locale response");
+  const middleware = createLoader({
+    "next-intl/middleware": {
+      __esModule: true,
+      default: () => () => {
+        localeCalls += 1;
+        return localeResponse;
+      }
+    },
+    "@/utils/navigation": {}
+  })(join(src, "middleware.ts")).default;
+  const head = (path) =>
+    middleware(
+      new NextRequest(`https://store.example${path}`, { method: "HEAD" })
+    );
+
+  for (const path of [
+    "/uk/tobacco/darkside/443-cola",
+    "/ru/tobacco/darkside/443-old-name",
+    "/uk/tobacco/darkside/443-cola?utm_source=x",
+    "/uk/coal/kokosove/crown/600-coco",
+    "/uk/hookah",
+    "/ru/tobacco/darkside",
+    "/uk/accessory/chasha/hlyniani",
+    "/uk/bong/bonhy/sklyani"
+  ]) {
+    const response = await head(path);
+    assert.equal(response.status, 200, path);
+    assert.equal(response.body, null, path);
+    assert.equal(
+      response.headers.get("content-type"),
+      "text/html; charset=utf-8",
+      path
+    );
+    assert.equal(response.headers.get("location"), null, path);
+    assert.equal(response.headers.get("x-middleware-rewrite"), null, path);
+  }
+  assert.deepEqual(calls, []);
+  assert.equal(localeCalls, 0);
+
+  const removed = await head("/uk/tobacco/absolem");
+  assert.equal(removed.status, 410);
+  assert.equal(await head("/uk/cart"), localeResponse);
+  assert.equal(await head("/uk"), localeResponse);
+  assert.deepEqual(calls, []);
+
+  const get = await middleware(
+    new NextRequest("https://store.example/ru/tobacco/darkside/443-old-name")
+  );
+  assert.equal(get.status, 308);
+  assert.equal(
+    get.headers.get("location"),
+    "https://store.example/ru/tobacco/darkside/443-cola"
+  );
+  assert.equal(calls.length, 2);
+});
+
+test("only product and listing paths are treated as catalog pages", () => {
+  const { isCatalogPagePath } = createLoader({})(
+    join(src, "lib/headRequest.ts")
+  );
+  for (const path of [
+    "/uk/tobacco/darkside/443-cola",
+    "/uk/hookah",
+    "/ru/hookah/alpha",
+    "/uk/pod/pod-systemy/brand"
+  ]) {
+    assert.equal(isCatalogPagePath(path), true, path);
+  }
+  for (const path of [
+    "/",
+    "/uk",
+    "/uk/cart",
+    "/uk/blog/vybir-vuhillya",
+    "/uk/tobacco/darkside/cola",
+    "/en/hookah",
+    "/uk/cached-listing/hookah"
+  ]) {
+    assert.equal(isCatalogPagePath(path), false, path);
+  }
+});

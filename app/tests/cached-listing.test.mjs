@@ -300,21 +300,28 @@ test("middleware serves clean listing URLs from their static copy", async (t) =>
       "/uk/cached-listing/hookah/%D0%B1%D1%80%D0%B5%D0%BD%D0%B4"
     ]
   ]) {
-    for (const method of ["GET", "HEAD"]) {
-      const response = await middleware(
-        new NextRequest(`https://store.example${path}`, { method })
-      );
-      assert.equal(
-        response.headers.get("x-middleware-rewrite"),
-        `https://store.example${target}`,
-        `${method} ${path}`
-      );
-      assert.equal(
-        response.headers.get("x-middleware-request-x-next-intl-locale"),
-        path.split("/")[1],
-        path
-      );
-    }
+    const response = await middleware(
+      new NextRequest(`https://store.example${path}`)
+    );
+    assert.equal(
+      response.headers.get("x-middleware-rewrite"),
+      `https://store.example${target}`,
+      path
+    );
+    assert.equal(
+      response.headers.get("x-middleware-request-x-next-intl-locale"),
+      path.split("/")[1],
+      path
+    );
+    const head = await middleware(
+      new NextRequest(`https://store.example${path}`, { method: "HEAD" })
+    );
+    assert.equal(head.status, 200, `HEAD ${path}`);
+    assert.equal(
+      head.headers.get("x-middleware-rewrite"),
+      null,
+      `HEAD ${path}`
+    );
   }
 });
 

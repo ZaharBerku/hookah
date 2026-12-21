@@ -20,25 +20,14 @@ import sitemapProducts from "./sitemapProducts";
 import sitemapTypes from "./sitemapTypes";
 
 const CATEGORIES = ["hookah", "tobacco", "coal", "accessory"];
-const SOURCES_TIMEOUT_MS = 45_000;
-const LANDING_TOTALS_TIMEOUT_MS = 8_000;
+const SOURCES_TIMEOUT_MS = 50_000;
+const LANDING_TOTALS_TIMEOUT_MS = 20_000;
 
-const fetchSitemapSources = async () => {
-  const controller = new AbortController();
-  const timeout = setTimeout(() => controller.abort(), SOURCES_TIMEOUT_MS);
-  try {
-    return await Promise.all([
-      fetchSitemapProducts(controller.signal),
-      loadArticleSitemap(controller.signal)
-    ]);
-  } finally {
-    clearTimeout(timeout);
-    controller.abort();
-  }
-};
-
-const generateSitemap = async (): Promise<MetadataRoute.Sitemap> => {
-  const [{ uk, ru }, articles] = await fetchSitemapSources();
+const generateSitemap = async (
+  signal: AbortSignal
+): Promise<MetadataRoute.Sitemap> => {
+  const { uk, ru } = await fetchSitemapProducts(signal);
+  const articles = await loadArticleSitemap(signal);
   const ruUpdatedAt = new Map(
     ru.map(({ attributes }) => [attributes.compositeId, attributes.updatedAt])
   );
@@ -71,24 +60,21 @@ const generateSitemap = async (): Promise<MetadataRoute.Sitemap> => {
   const hasLandings = products.some(({ attributes }) =>
     hasLandingSection(getProductPath(attributes))
   );
-  const [bongTotals, landingTotals] = await withReadDeadline(
-    (signal) =>
-      Promise.all([
-        hasBongs
-          ? Promise.all([
-              fetchBongTotals("uk", signal),
-              fetchBongTotals("ru", signal)
-            ])
-          : undefined,
-        hasLandings
-          ? Promise.all([
-              fetchLandingTotals("uk", signal),
-              fetchLandingTotals("ru", signal)
-            ])
-          : undefined
-      ]),
+  const [ukTotals, ruTotals] = await withReadDeadline(
+    (totalsSignal) =>
+      Promise.all(
+        (["uk", "ru"] as const).map(async (locale) => ({
+          bong: hasBongs
+            ? await fetchBongTotals(locale, totalsSignal)
+            : undefined,
+          landings: hasLandings
+            ? await fetchLandingTotals(locale, totalsSignal)
+            : undefined
+        }))
+      ),
     LANDING_TOTALS_TIMEOUT_MS,
-    "Strapi landing totals timed out"
+    "Strapi landing totals timed out",
+    signal
   );
 
   const entries: MetadataRoute.Sitemap = [
@@ -105,20 +91,29 @@ const generateSitemap = async (): Promise<MetadataRoute.Sitemap> => {
     ...sitemapProducts(products),
     ...sitemapBrands(index).filter(({ url }) => populated.has(url)),
     ...sitemapTypes(index, products),
-    ...(bongTotals
-      ? sitemapLandings(index, { uk: bongTotals[0], ru: bongTotals[1] })
+    ...(ukTotals.bong && ruTotals.bong
+      ? sitemapLandings(index, { uk: ukTotals.bong, ru: ruTotals.bong })
       : []),
-    ...(landingTotals
+    ...(ukTotals.landings && ruTotals.landings
       ? sitemapCatalogLandings(index, {
-          uk: landingTotals[0],
-          ru: landingTotals[1]
+          uk: ukTotals.landings,
+          ru: ruTotals.landings
         })
       : []),
     ...articles
   ];
-  return markDegraded(entries, landingTotals?.some(isDegraded) ?? false);
+  return markDegraded(
+    entries,
+    isDegraded(ukTotals.landings) || isDegraded(ruTotals.landings)
+  );
 };
 
 export default function sitemap() {
-  return readSitemap(generateSitemap);
+  return readSitemap(() =>
+    withReadDeadline(
+      generateSitemap,
+      SOURCES_TIMEOUT_MS,
+      "Strapi sitemap sources timed out"
+    )
+  );
 }

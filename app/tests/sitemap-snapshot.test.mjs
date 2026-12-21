@@ -41,6 +41,82 @@ const holdable = () => {
 
 const pending = () => new Promise(() => {});
 
+test("a production deployment builds a new sitemap while retaining the last complete response", async (t) => {
+  const names = [
+    "VERCEL",
+    "VERCEL_ENV",
+    "VERCEL_DEPLOYMENT_ID",
+    "VERCEL_URL",
+    "VERCEL_GIT_COMMIT_SHA"
+  ];
+  const saved = names.map((name) => process.env[name]);
+  t.after(() => {
+    for (const [index, name] of names.entries()) {
+      if (saved[index] === undefined) delete process.env[name];
+      else process.env[name] = saved[index];
+    }
+  });
+  process.env.VERCEL = "1";
+  process.env.VERCEL_ENV = "production";
+  delete process.env.VERCEL_URL;
+  delete process.env.VERCEL_GIT_COMMIT_SHA;
+
+  const values = new Map();
+  const background = [];
+  const getCache = ({ keyHashFunction }) => ({
+    get: async (key) => values.get(keyHashFunction(key)) ?? null,
+    set: async (key, value) => values.set(keyHashFunction(key), value),
+    delete: async (key) => values.delete(keyHashFunction(key))
+  });
+  const start = (deployment) => {
+    if (deployment) process.env.VERCEL_DEPLOYMENT_ID = deployment;
+    else delete process.env.VERCEL_DEPLOYMENT_ID;
+    return createLoader({
+      "@vercel/functions": {
+        getCache,
+        waitUntil: (task) => background.push(task)
+      }
+    })(join(src, "lib/sitemapSnapshot.ts"));
+  };
+  const legacy = entries("legacy");
+  const city = entries("city");
+  const previous = start();
+  await previous.readSitemap(async () => legacy);
+  await previous.invalidateSitemap();
+
+  const build = holdable();
+  assert.deepEqual(
+    await start("dpl_city").readSitemap(() => build.promise),
+    legacy
+  );
+  assert.equal(
+    background.length,
+    1,
+    "the previous deployment is only the fallback"
+  );
+  build.release(city);
+  await Promise.all(background.splice(0));
+  assert.deepEqual(await start("dpl_city").readSitemap(pending), city);
+
+  const { markDegraded } = createLoader({})(join(src, "lib/degradedMark.ts"));
+  assert.deepEqual(
+    await start("dpl_degraded").readSitemap(async () =>
+      markDegraded(entries("partial"))
+    ),
+    city
+  );
+  await Promise.all(background.splice(0));
+
+  t.mock.method(console, "error", () => {});
+  assert.deepEqual(
+    await start("dpl_next").readSitemap(async () => {
+      throw Error("CMS busy");
+    }),
+    city
+  );
+  await Promise.all(background.splice(0));
+});
+
 const workers = async (t) => {
   const cwd = process.cwd();
   const vercel = process.env.VERCEL;

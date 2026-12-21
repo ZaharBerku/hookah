@@ -5,29 +5,57 @@ import { join } from "node:path";
 
 import { baseUrl } from "@/utils/seo/alternates";
 
-const scope = createHash("sha256")
-  .update(
-    JSON.stringify([
-      process.env.STRAPI_URL || "http://127.0.0.1:1337",
-      baseUrl(),
-      process.env.VERCEL_PROJECT_ID,
-      process.env.VERCEL_ENV === "preview"
-        ? process.env.VERCEL_DEPLOYMENT_ID ??
-          process.env.VERCEL_URL ??
-          process.env.VERCEL_GIT_COMMIT_SHA
-        : null
-    ])
-  )
-  .digest("hex");
+const scopeOf = (deployment?: string) =>
+  createHash("sha256")
+    .update(
+      JSON.stringify([
+        process.env.STRAPI_URL || "http://127.0.0.1:1337",
+        baseUrl(),
+        process.env.VERCEL_PROJECT_ID,
+        deployment ?? null
+      ])
+    )
+    .digest("hex");
+
+const environment = process.env.VERCEL_ENV;
+const deployment =
+  environment === "production" || environment === "preview"
+    ? process.env.VERCEL_DEPLOYMENT_ID ??
+      process.env.VERCEL_URL ??
+      process.env.VERCEL_GIT_COMMIT_SHA
+    : undefined;
+const scope = scopeOf(deployment);
+const cacheFor = (scope: string) =>
+  getCache({
+    namespace: "sitemap-v1",
+    keyHashFunction: (key) => scope + "-" + key
+  });
 
 const directory = join(process.cwd(), ".next", "cache", "sitemap-v1", scope);
-const remote =
-  process.env.VERCEL === "1"
-    ? getCache({
-        namespace: "sitemap-v1",
-        keyHashFunction: (key) => scope + "-" + key
-      })
+const remote = process.env.VERCEL === "1" ? cacheFor(scope) : null;
+const shared =
+  remote && environment === "production" && deployment
+    ? cacheFor(scopeOf())
     : null;
+
+export const deploymentFallback = shared
+  ? {
+      async read(): Promise<string | undefined> {
+        const latest = await shared.get("last-complete");
+        if (typeof latest === "string") return latest;
+        const previous = await shared.get("publication");
+        const legacy =
+          typeof previous === "string"
+            ? (JSON.parse(previous) as { current?: string; fallback?: string })
+            : undefined;
+        const complete = await shared.get(legacy?.current ?? "initial");
+        return typeof complete === "string" ? complete : legacy?.fallback;
+      },
+      async write(value: string) {
+        await shared.set("last-complete", value);
+      }
+    }
+  : null;
 
 export const readSitemapValue = async (key: string): Promise<string | null> => {
   if (remote) {

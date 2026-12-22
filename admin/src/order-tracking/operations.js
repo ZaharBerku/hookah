@@ -3,10 +3,11 @@
 const { randomBytes } = require("node:crypto");
 const { isDeepStrictEqual } = require("node:util");
 const { ORDER_UID, parseOrderItems, runLockedOrder, toInteger } = require("../api/order/utils/order-stock");
+const { queueOrderReport } = require("../order-report/events");
 const { STATUS } = require("../order-telegram/texts");
 const { queueActiveRefresh } = require("../order-telegram/active-scheduler");
 const {
-  TRACKING, SHIPMENTS, COMMANDS, RECIPIENT_FIELDS, ACTIVE, freshEvidence, readTracking, recipientKey, statusStamp,
+  TRACKING, SHIPMENTS, COMMANDS, RECIPIENT_FIELDS, ACTIVE, trackingConfig, freshEvidence, readTracking, recipientKey, statusStamp,
 } = require("./store");
 const { replies } = require("./uk");
 
@@ -102,7 +103,7 @@ const mutate = async (trx, orderId, state, command, recipient, order) => {
       await trx.transaction(async (savepoint) => {
         if (kind === "replace") {
           await savepoint(SHIPMENTS).where({ order_id: orderId, slot })
-            .update({ ttn, carrier: null, confirmed_for: null, ...contents });
+            .update({ ttn, carrier: null, confirmed_for: null, collected_for: null, ...contents });
         } else {
           await savepoint(SHIPMENTS).insert({ order_id: orderId, slot, ttn, ...contents });
           count += 1;
@@ -174,7 +175,13 @@ const applyTracking = (strapi, orderId, command, { messageId, actor, admin, now 
       return { outcome: "pending", text: replies.confirm(check.summary, token) };
     }
     const result = await mutate(trx, orderId, state, command, recipient, order);
-    if (result.outcome === "tracking") queueActiveRefresh(strapi);
+    if (result.outcome === "tracking") {
+      queueActiveRefresh(strapi);
+      // Commands can clear a receipt, but only a carrier poll can create one.
+      if (state.shipments.some(({ collectedFor }) => collectedFor != null) && trackingConfig(strapi).mode === "live") {
+        queueOrderReport(strapi, orderId);
+      }
+    }
     return result;
   });
 

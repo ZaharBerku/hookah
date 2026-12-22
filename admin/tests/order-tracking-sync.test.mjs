@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { createRequire } from "node:module";
 import { after, afterEach, before, beforeEach, test } from "node:test";
 import { setTimeout as delay } from "node:timers/promises";
-import { CANCELLED, CONFIRMED, DONE, PROCESSING, SHIPPED, createOrderFixtures } from "./order-fixtures.mjs";
+import { CANCELLED, CONFIRMED, DONE, ORDER_UID, PROCESSING, SHIPPED, createOrderFixtures } from "./order-fixtures.mjs";
 import { dialect, startStrapi } from "./support/strapi.mjs";
 import { createFakeSheet } from "./support/fake-sheet.mjs";
 import { fakeClient } from "./support/telegram-client.mjs";
@@ -13,11 +13,12 @@ const { reconcileOrders } = require("../src/order-report/reconcile");
 const { createUpdateHandler } = require("../src/order-telegram/handler");
 const { loadActiveOrders, buildActivePages } = require("../src/order-telegram/active-pages");
 const { registerOrderPosts, recordThread, postsOf } = require("../src/order-telegram/posts");
+const { collectedPositions } = require("../src/order-tracking/collected");
 const { parseTracking } = require("../src/order-tracking/commands");
 const { applyTracking } = require("../src/order-tracking/operations");
 const { readTrackingProgress } = require("../src/order-tracking/progress");
 const { startTracking, stopTracking } = require("../src/order-tracking/scheduler");
-const { TRACKING, SHIPMENTS, COMMANDS, POLL_MS, readTracking, expireProposals } = require("../src/order-tracking/store");
+const { TRACKING, SHIPMENTS, COMMANDS, POLL_MS, readTracking, recipientKey, expireProposals } = require("../src/order-tracking/store");
 const { syncTracking } = require("../src/order-tracking/sync");
 
 const phone = "380500000000";
@@ -58,6 +59,7 @@ afterEach(async () => {
   await settle();
   delete strapi.orderTelegramClient;
   delete strapi.orderReportClient;
+  delete strapi.orderReportSinks;
 });
 after(() => app?.stop());
 
@@ -122,6 +124,117 @@ const poll = async (rows, during) => {
   return summary;
 };
 
+const direct = { CreatedOnTheBasis: [], Redelivery: 0 };
+const recipient = (order) => strapi.db.query(ORDER_UID).findOne({ where: { id: order.id } });
+const splitOrder = async (registerSecond = true) => {
+  const order = await f.insertOrder({
+    status: SHIPPED, phone_number: phone, created_at: placed, order: [{ quantity: 1 }, { quantity: 2 }],
+  });
+  const first = number(), second = number();
+  await add(order, "1/2 " + first + ": 1-2");
+  if (registerSecond) await add(order, "2/2 " + second);
+  const reports = [];
+  strapi.orderReportSinks = [{ name: "test", run: (_, id) => reports.push(id) }];
+  return { order, first, second, reports, delivery: row(first, 9, direct), transit: row(second, 5, direct) };
+};
+
+test("a partial receipt queues one report and survives missing, linked and repeated evidence", async () => {
+  const { order, first, delivery, transit, reports } = await splitOrder();
+  const key = recipientKey(await recipient(order));
+  await poll([delivery, transit]);
+  assert.equal(await f.statusOf(order), SHIPPED);
+  assert.deepEqual((await state(order)).shipments.map((s) => s.collectedFor), [key, null]);
+  assert.deepEqual(reports, [order.id]);
+  for (const rows of [[transit], [row(first, 106), transit], [delivery, transit]]) {
+    next();
+    await poll(rows);
+    assert.equal((await state(order)).shipments[0].collectedFor, key);
+    assert.deepEqual(reports, [order.id]);
+  }
+  next();
+  await poll([row(first, 103), transit]);
+  assert.equal((await state(order)).shipments[0].collectedFor, null);
+  assert.deepEqual(reports, [order.id, order.id]);
+});
+
+test("swapping the collected slot queues a report even when the count stays unchanged", async () => {
+  const { order, first, second, delivery, transit, reports } = await splitOrder();
+  await poll([delivery, transit]);
+  next();
+  await poll([row(first, 103), row(second, 9, direct)]);
+  const key = recipientKey(await recipient(order));
+  assert.deepEqual((await state(order)).shipments.map((s) => s.collectedFor), [null, key]);
+  assert.deepEqual(reports, [order.id, order.id]);
+});
+
+test("an unregistered second slot blocks completion but not the first receipt", async () => {
+  const { order, delivery, reports } = await splitOrder(false);
+  await poll([delivery]);
+  assert.equal(await f.statusOf(order), SHIPPED);
+  assert.equal((await progress(order)).problem, "slots");
+  assert.equal((await state(order)).shipments[0].collectedFor, recipientKey(await recipient(order)));
+  assert.deepEqual(reports, [order.id]);
+});
+
+test("missing identity requires confirmation and another delivery observation before collection", async () => {
+  const { order, first, delivery, reports } = await splitOrder(false);
+  const missing = { ...delivery, PhoneRecipient: "" };
+  await poll([missing]);
+  await confirm(order, "verify 1 " + first);
+  assert.equal((await state(order)).shipments[0].collectedFor, null);
+  assert.deepEqual(reports, []);
+  await poll([missing]);
+  assert.equal((await state(order)).shipments[0].collectedFor, recipientKey(await recipient(order)));
+  assert.deepEqual(reports, [order.id]);
+});
+
+test("dry-run never records a partial receipt or queues its report", async () => {
+  const { order, delivery, transit, reports } = await splitOrder();
+  strapi.config.set("order-tracking", { ...live, mode: "dry-run" });
+  await poll([delivery, transit]);
+  assert.deepEqual((await state(order)).shipments.map((s) => s.collectedFor), [null, null]);
+  assert.deepEqual(reports, []);
+});
+
+test("commands cannot trigger reports from earlier receipts in dry-run or off mode", async () => {
+  const { order, first, delivery, transit, reports } = await splitOrder();
+  await poll([delivery, transit]);
+  strapi.config.set("order-tracking", { ...live, mode: "dry-run" });
+  await confirm(order, "1/2 " + first + ": 1");
+  strapi.config.set("order-tracking", { mode: "off" });
+  await confirm(order, "remove 1");
+  await settle();
+  assert.deepEqual(reports, [order.id]);
+});
+
+test("collected positions follow the current recipient and expose the effective tracking mode", async () => {
+  const { order, delivery, transit } = await splitOrder();
+  await poll([delivery, transit]);
+  const read = async () => collectedPositions(strapi, f.db, await recipient(order));
+  assert.deepEqual(await read(), { live: true, positions: [1, 2] });
+  strapi.config.set("order-tracking", { ...live, mode: "dry-run" });
+  assert.deepEqual(await read(), { live: false, positions: [1, 2] });
+  await f.orders().where({ id: order.id }).update({ phone_number: "380500000001" });
+  assert.deepEqual(await read(), { live: false, positions: [] });
+});
+
+test("collected positions form a sorted union and tolerate missing tracking tables", async () => {
+  const { order } = await splitOrder();
+  const current = await recipient(order);
+  const slots = () => f.db(SHIPMENTS).where({ order_id: order.id });
+  await slots().update({ collected_for: recipientKey(current) });
+  assert.deepEqual(await collectedPositions(strapi, f.db, current), { live: true, positions: [1, 2] });
+  await slots().where({ slot: 2 }).update({ positions: "[2,10,3]" });
+  assert.deepEqual(await collectedPositions(strapi, f.db, current), { live: true, positions: [1, 2, 3, 10] });
+  const trx = await f.db.transaction();
+  try {
+    await trx.schema.renameTable(SHIPMENTS, "hidden_shipments");
+    assert.deepEqual(await collectedPositions(strapi, trx, current), { live: true, positions: [] });
+  } finally {
+    await trx.rollback();
+  }
+});
+
 test("never combines replies across polls, ships on acceptance and pays once on full receipt", async () => {
   const product = await f.catalog.coal();
   const order = await makeOrder(product);
@@ -138,7 +251,8 @@ test("never combines replies across polls, ships on acceptance and pays once on 
   next();
   await poll([row(b), row(a, 1)]);
   assert.equal(await f.statusOf(order), PROCESSING);
-  assert.deepEqual(report.calls, []);
+  assert.equal(report.cell(sheet, "H2"), PROCESSING);
+  assert.equal(report.cell(sheet, "I2"), "Перевірити");
   assert.deepEqual(telegram.calls, []);
   next();
   assert.equal((await poll([row(b), row(a, 7)])).shipped, 1);
@@ -162,7 +276,7 @@ test("never combines replies across polls, ships on acceptance and pays once on 
   assert.deepEqual(telegram.calls.map(({ method }) => method), ["editMessageText", "editMessageText"]);
   assert.doesNotMatch(JSON.stringify([telegram.calls, await progress(order), report.calls]), new RegExp([a, b, phone].join("|")));
   const writes = report.writes();
-  assert.equal(writes.filter(({ data }) => data.some(({ range }) => /[A-Z]2:/.test(range))).length, 2);
+  assert.equal(writes.filter(({ data }) => data.some(({ range }) => /[A-Z]2:/.test(range))).length, 3);
   next();
   let called = false;
   await poll([], () => { called = true; });
@@ -173,7 +287,6 @@ test("never combines replies across polls, ships on acceptance and pays once on 
 
 test("an empty basis list permits transit and a separate trustee phone does not block collection", async () => {
   const { order, ttn } = await tracked();
-  const direct = { CreatedOnTheBasis: [], Redelivery: 0 };
   for (const [code, Status] of [
     [5, "Відправлення прямує до м. Дніпро."],
     [6, "Відправлення у м. Чернівці. Очікуйте повідомлення про прибуття"],
@@ -702,6 +815,7 @@ test("a failing stock reservation rolls back carrier evidence, the order and que
   assert.equal(result.failed, 1);
   assert.equal(await f.statusOf(order), PROCESSING);
   assert.equal((await state(order)).shipments[0].carrier, null);
+  assert.equal((await state(order)).shipments[0].collectedFor, null);
   assert.deepEqual(telegram.calls, []);
   assert.deepEqual(report.calls, []);
   assert.equal((await progress(order)).problem, "transition");

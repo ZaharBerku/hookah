@@ -2,6 +2,7 @@
 
 const { isDeepStrictEqual } = require("node:util");
 const { ORDER_UID, runLockedOrder } = require("../api/order/utils/order-stock");
+const { queueOrderReport } = require("../order-report/events");
 const { refreshOrderHeader } = require("../order-telegram/header");
 const { queueActiveRefresh } = require("../order-telegram/active-scheduler");
 const { STATUS } = require("../order-telegram/texts");
@@ -9,7 +10,7 @@ const { BLOCKED, observe } = require("./evidence");
 const { getDocuments } = require("./nova");
 const { PROBLEM_PRIORITY, progressOf } = require("./progress");
 const {
-  TRACKING, SHIPMENTS, RECIPIENT_FIELDS, ACTIVE, POLL_MS, readTracking, recipientKey, statusStamp,
+  TRACKING, SHIPMENTS, RECIPIENT_FIELDS, ACTIVE, POLL_MS, trackingConfig, readTracking, recipientKey, statusStamp,
 } = require("./store");
 const { novaName } = require("./uk");
 
@@ -17,13 +18,6 @@ const orderOf = (strapi, id) => strapi.db.query(ORDER_UID).findOne({
   where: { id },
   select: ["id", "documentId", "orderStatus", "statusChangedAt", "createdAt", "updatedAt", ...RECIPIENT_FIELDS],
 });
-
-const trackingConfig = (strapi) => {
-  const { mode, apiKey, verified } = strapi.config.get("order-tracking", {});
-  if (typeof apiKey !== "string" || !apiKey.trim() ||
-    !(mode === "dry-run" || (mode === "live" && verified === true))) return { mode: "off" };
-  return { mode, apiKey: apiKey.trim() };
-};
 
 const claim = (strapi, id, at, live) => runLockedOrder(strapi, id, async ({ trx }) => {
   const row = await trx(TRACKING).where({ order_id: id }).first();
@@ -61,6 +55,13 @@ const withCurrentPoll = (strapi, snapshot, { now, live, signal }, work) => {
   });
 };
 
+const collectionKey = ({ carrier, confirmedFor, collectedFor }, key) => {
+  if (BLOCKED.has(carrier.stage)) return null;
+  if (carrier.stage === "delivered" &&
+    (carrier.identity === "matched" || (carrier.identity === "missing" && confirmedFor === key))) return key;
+  return collectedFor;
+};
+
 const reconcile = (strapi, snapshot, rows, options, summary) => {
   const { order, state } = snapshot;
   const { id } = order;
@@ -80,9 +81,13 @@ const reconcile = (strapi, snapshot, rows, options, summary) => {
     }
 
     transition = done || ship;
-    for (const { slot, ttn, carrier, confirmedFor } of shipments) {
+    let collectionChanged = false;
+    for (const shipment of shipments) {
+      const { slot, ttn, carrier, confirmedFor, collectedFor } = shipment;
+      const collected = collectionKey(shipment, key);
+      if ((collectedFor === key) !== (collected === key)) collectionChanged = true;
       const changed = await trx(SHIPMENTS).where({ order_id: id, slot, ttn })
-        .update({ carrier: JSON.stringify(carrier), confirmed_for: confirmedFor });
+        .update({ carrier: JSON.stringify(carrier), confirmed_for: confirmedFor, collected_for: collected });
       if (changed !== 1) throw new Error("Shipment changed during reconciliation");
     }
     if (transition) {
@@ -97,6 +102,7 @@ const reconcile = (strapi, snapshot, rows, options, summary) => {
     } else if (current.failed_for != null) {
       await tracking.update({ failed_for: null });
     }
+    if (collectionChanged) queueOrderReport(strapi, id);
     queueActiveRefresh(strapi);
     return outcome;
   }).catch(async (error) => {

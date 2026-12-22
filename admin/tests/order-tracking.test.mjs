@@ -193,6 +193,41 @@ test("replacement preserves positions unless the confirmed command supplies a ne
   assert.equal((await state(order)).shipments[0].ttn, next);
 });
 
+test("only mutations involving an order with a receipt queue a report, including replacement", async (t) => {
+  const order = await parcelOrder();
+  const ttn = number();
+  const reports = [];
+  const config = strapi.config.get("order-tracking");
+  const sinks = strapi.orderReportSinks;
+  t.after(() => {
+    strapi.config.set("order-tracking", config);
+    strapi.orderReportSinks = sinks;
+  });
+  strapi.config.set("order-tracking", { mode: "live", verified: true, apiKey: "local-test-key" });
+  strapi.orderReportSinks = [{ name: "test", run: (_, id) => reports.push(id) }];
+  assert.equal(await send(order, ttn + ": 1"), "tracking");
+  await strapi.db.settleTransactionHooks();
+  assert.deepEqual(reports, []);
+
+  const key = await carrier(order, "matched");
+  await f.db(SHIPMENTS).where({ order_id: order.id }).update({ collected_for: key });
+  const change = await propose(order, ttn + ": 2");
+  await strapi.db.settleTransactionHooks();
+  assert.deepEqual(reports, []);
+  assert.equal(await send(order, change), "tracking");
+  await strapi.db.settleTransactionHooks();
+  assert.equal((await state(order)).shipments[0].collectedFor, key);
+  assert.deepEqual(reports, [order.id]);
+  assert.equal(await send(order, ttn + ": 2"), "tracking");
+  await strapi.db.settleTransactionHooks();
+  assert.deepEqual(reports, [order.id]);
+
+  assert.equal(await send(order, await propose(order, `replace 1/1 ${number()}`)), "tracking");
+  await strapi.db.settleTransactionHooks();
+  assert.equal((await state(order)).shipments[0].collectedFor, null);
+  assert.deepEqual(reports, [order.id, order.id]);
+});
+
 test("removing a slot or shrinking the total frees its positions", async () => {
   const order = await parcelOrder();
   assert.equal(await send(order, `1/3 ${number()}: 1`), "tracking");
@@ -586,7 +621,9 @@ test("manual identity verification requires missing evidence for this recipient 
   assert.equal(await send(order, verify), "rejected");
   const next = number();
   assert.equal(await send(order, await propose(order, `replace 1/1 ${next}`)), "tracking");
-  assert.deepEqual((await state(order)).shipments, [{ slot: 1, ttn: next, carrier: null, confirmedFor: null, positions: null }]);
+  assert.deepEqual((await state(order)).shipments, [
+    { slot: 1, ttn: next, carrier: null, confirmedFor: null, collectedFor: null, positions: null },
+  ]);
 });
 
 test("two handlers cannot claim the same TTN or apply the same event twice", async () => {

@@ -35,6 +35,7 @@ const { registerPriceRuleRoutes } = require("./supplier-watch/price-rule-routes"
 const { SUPPLIER_WATCH_UIDS } = require("./supplier-watch/content-types");
 const { ensureOrderTracking } = require("./order-tracking/store");
 const { ensureActiveIndex } = require("./order-telegram/active-index");
+const { startOrderPins, stopOrderPins } = require("./order-telegram/pins");
 const { startActiveIndex, stopActiveIndex } = require("./order-telegram/active-scheduler");
 const { bootTrackingWhenListening, stopTracking } = require("./order-tracking/scheduler");
 const { ORDER_TELEGRAM_UIDS } = require("./order-telegram/content-types");
@@ -195,13 +196,17 @@ module.exports = {
     await bootSupplierLinks(strapi);
     bootSupplierWatchWhenListening(strapi);
     bootOrderTelegramWhenListening(strapi);
-    if (process.env.NODE_ENV !== "test") startActiveIndex(strapi);
+    if (process.env.NODE_ENV !== "test") {
+      startActiveIndex(strapi);
+      startOrderPins(strapi);
+    }
     bootOrderReportWhenListening(strapi);
     bootTrackingWhenListening(strapi);
     ratingChecks.set(strapi, reconcileProductRatings(strapi));
   },
   async destroy({ strapi }) {
     await stopActiveIndex(strapi);
+    await stopOrderPins(strapi);
     await stopTracking(strapi);
     await ratingChecks.get(strapi);
     await stopSupplierWatchScheduler(strapi);

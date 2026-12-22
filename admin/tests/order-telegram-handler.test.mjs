@@ -13,15 +13,18 @@ import {
   createOrderFixtures,
 } from "./order-fixtures.mjs";
 import { startStrapi } from "./support/strapi.mjs";
+import { createFakeSheet } from "./support/fake-sheet.mjs";
 import { fakeClient } from "./support/telegram-client.mjs";
 
 const require = createRequire(import.meta.url);
-const { ORDER_COMMENT_UID } = require("../src/order-telegram/content-types.js");
+const { ORDER_COMMENT_UID, ORDER_POST_UID } = require("../src/order-telegram/content-types.js");
 const { findPostByThread, registerOrderPosts } = require("../src/order-telegram/posts.js");
 const { readOrderTelegramConfig } = require("../src/order-telegram/settings.js");
 const { REPLIES } = require("../src/order-telegram/texts.js");
 const { describeMessage, saveComment } = require("../src/order-telegram/comments.js");
 const { createUpdateHandler } = require("../src/order-telegram/handler.js");
+const { syncOrderToSheet } = require("../src/order-report/sheet-sync");
+const { SHIPMENTS, recipientKey, readTracking } = require("../src/order-tracking/store");
 const { REVIEW_UID } = require("../src/reviews/content-types.js");
 
 const CHANNEL_ID = -1001000000001;
@@ -231,6 +234,12 @@ test("a reply to a comment with 📦 changes the status by its thread", async ()
   assert.equal(await handle(update), "changed");
   assert.equal(await f.statusOf(order), SHIPPED);
   assert.equal((await commentRow(messageOf(update).message_id)).statusSet, SHIPPED);
+});
+
+test("a shipping note with a time marks the order shipped", async () => {
+  const order = await postedOrder();
+  assert.equal(await handle(say(order, "📦 відправлено о 14:30")), "changed");
+  assert.equal(await f.statusOf(order), SHIPPED);
 });
 
 test("a 👌 comment confirms the order and keeps its stock reserved", async () => {
@@ -1328,7 +1337,7 @@ test("an item command is refused when the order lines no longer match the post",
       .update({ order: JSON.stringify(edit(order.items)) });
     const before = await snapshotOf(order);
     const otherStock = await f.stock(other);
-    for (const text of ["➖ 2", "🚫 2"]) {
+    for (const text of ["➖ 2", "🚫 2", "📦 20450000000001: 1"]) {
       client.calls.length = 0;
       const update = say(order, text);
       assert.equal(await handle(update), "rejected", `${label}: ${text}`);
@@ -1672,3 +1681,65 @@ test("a long product rejection is sent as bounded replies to the same comment", 
     `посилання вказує на кілька товарів (${ambiguous}), дай повне посилання на товар.`);
   await assertUntouched(order, before);
 });
+
+for (const { name, edit, viaDone, lookupFails } of [
+  { name: "reopening preserves unchanged parcel positions and cash" },
+  { name: "reopening clears swapped parcel positions and cash", edit: "swap" },
+  { name: "reopening clears positions and cash after a bot removal and a manual replacement", edit: "replace" },
+  { name: "leaving cancellation for completion clears swapped positions before reopening", edit: "swap", viaDone: true },
+  { name: "reopening clears positions without blocking the order when the post query fails in SQL", lookupFails: true },
+]) {
+  test(name, async (t) => {
+    const previous = strapi.config.get("order-tracking");
+    t.after(() => strapi.config.set("order-tracking", previous));
+    strapi.config.set("order-tracking", { mode: "live", verified: true, apiKey: "test" });
+    const order = await itemOrder([1, 1]);
+    if (edit === "replace") assert.equal(await handle(say(order, "➖ 2")), "items");
+    const ttn = String(20450000000000 + order.id);
+    assert.equal(await handle(say(order, `📦 1/2 ${ttn}: 1`)), "tracking");
+    const recipient = await strapi.db.query(ORDER_UID).findOne({ where: { id: order.id } });
+    const key = recipientKey(recipient);
+    await f.db(SHIPMENTS).where({ order_id: order.id }).update({ collected_for: key });
+    await f.products().where("od_id", order.items[0].odId).update({ purchase_price: 50 });
+    const fake = createFakeSheet();
+    const cash = async () => {
+      await syncOrderToSheet(strapi, fake.client, order.id);
+      return fake.cell("Доходи", "W2") ?? "";
+    };
+    assert.equal(await cash(), 50);
+    await f.updateOrder(order, { orderStatus: CANCELLED });
+    if (edit === "swap") await f.updateOrder(order, { order: [...order.items].reverse() });
+    if (edit === "replace") {
+      await f.updateOrder(order, { order: [{ ...order.items[1], position: 1, quantity: 3 }] });
+    }
+    if (viaDone) {
+      await f.updateOrder(order, { orderStatus: DONE });
+      assert.equal((await readTracking(f.db, order.id)).shipments[0].positions, null);
+    }
+    const warnings = [];
+    if (lookupFails) {
+      await settle();
+      t.mock.method(strapi.log, "warn", (...args) => warnings.push(args));
+      const unsubscribe = strapi.db.lifecycles.subscribe({
+        models: [ORDER_POST_UID],
+        beforeFindMany({ params }) {
+          unsubscribe();
+          params.select = ["missing_post_column"];
+        },
+      });
+    }
+    await f.updateOrder(order, { orderStatus: PROCESSING });
+    await settle();
+    assert.equal(await f.statusOf(order), PROCESSING);
+    if (lookupFails) {
+      const code = app.dialect === "postgres" ? "42703" : "SQLITE_ERROR";
+      const postWarnings = warnings.filter(([message]) => String(message).startsWith("Post lookup failed"));
+      assert.deepEqual(postWarnings, [[`Post lookup failed, clearing parcel positions (${code})`]]);
+    }
+    const [shipment] = (await readTracking(f.db, order.id)).shipments;
+    assert.equal(shipment.ttn, ttn);
+    assert.equal(shipment.collectedFor, key);
+    assert.deepEqual(shipment.positions, edit || lookupFails ? null : [1]);
+    assert.equal(await cash(), edit || lookupFails ? "" : 50);
+  });
+}

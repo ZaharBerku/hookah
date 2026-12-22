@@ -1,7 +1,7 @@
 "use strict";
 
 const { ORDER_UID } = require("../api/order/utils/order-stock");
-const { BLOCKED } = require("./evidence");
+const { BLOCKED, verifiedRecipient, provenReceipt } = require("./evidence");
 const { MAX_DOCUMENTS } = require("./nova");
 const { TRACKING, RECIPIENT_FIELDS, freshEvidence, recipientKey, statusStamp, trackingRows } = require("./store");
 
@@ -17,20 +17,23 @@ const progressOf = ({ total, shipments }, key, now, manual = false) => {
   if (manual) problems.add("manual");
   if (!Number.isInteger(total) || total < 1 || total > MAX_DOCUMENTS || shipments.length !== total ||
     shipments.some(({ slot }, index) => slot !== index + 1)) problems.add("slots");
-  for (const { carrier, confirmedFor } of shipments) {
+  for (const shipment of shipments) {
+    const { carrier } = shipment;
     if (!carrier) continue;
-    const { stage, identity } = carrier;
+    const { stage } = carrier;
     if (BLOCKED.has(stage)) {
       problems.add(stage);
     } else if (!freshEvidence(carrier, key, now)) {
       problems.add("stale");
     } else if (!["accepted", "created", "delivered"].includes(stage)) {
       problems.add(stage === "retry" || stage === "linked" ? stage : "unknown");
-    } else if (identity !== "matched" && !(identity === "missing" && confirmedFor === key)) {
-      problems.add("verify");
-    } else if (stage !== "created") {
+    } else if (provenReceipt(shipment, key)) {
       result.accepted += 1;
-      if (stage === "delivered") result.delivered += 1;
+      result.delivered += 1;
+    } else if (!verifiedRecipient(shipment, key)) {
+      problems.add("verify");
+    } else if (stage === "accepted") {
+      result.accepted += 1;
     }
   }
   result.problem = PROBLEM_PRIORITY.find((problem) => problems.has(problem)) ?? null;

@@ -11,6 +11,13 @@ const INSTALL_LOCK = 815_200_404;
 const POLL_MS = 15 * 60_000;
 const ACTIVE = [STATUS.processing, STATUS.confirmed, STATUS.shipped];
 
+const trackingConfig = (strapi) => {
+  const { mode, apiKey, verified } = strapi.config.get("order-tracking", {});
+  if (typeof apiKey !== "string" || !apiKey.trim() ||
+    !(mode === "dry-run" || (mode === "live" && verified === true))) return { mode: "off" };
+  return { mode, apiKey: apiKey.trim() };
+};
+
 const ensureOrderTracking = (strapi) => strapi.db.connection.transaction(async (trx) => {
   if (strapi.db.dialect.client === "postgres") {
     await trx.raw("select pg_advisory_xact_lock(?)", [INSTALL_LOCK]);
@@ -47,6 +54,16 @@ const ensureOrderTracking = (strapi) => strapi.db.connection.transaction(async (
       table.string("confirmed_for", 64);
     });
   }
+  if (!(await trx.schema.hasColumn(SHIPMENTS, "positions"))) {
+    await trx.schema.alterTable(SHIPMENTS, (table) => {
+      table.text("positions");
+    });
+  }
+  if (!(await trx.schema.hasColumn(SHIPMENTS, "collected_for"))) {
+    await trx.schema.alterTable(SHIPMENTS, (table) => {
+      table.string("collected_for", 64);
+    });
+  }
   if (!(await trx.schema.hasTable(COMMANDS))) {
     await trx.schema.createTable(COMMANDS, (table) => {
       orderId(table);
@@ -68,10 +85,14 @@ const recipientKey = (order) =>
 const statusStamp = ({ orderStatus, statusChangedAt }) =>
   JSON.stringify([orderStatus, statusChangedAt == null ? null : new Date(statusChangedAt)]);
 
-const trackStatusChange = async (trx, orderId, previous, next) => {
+const trackStatusChange = async (trx, orderId, previous, next, matchesPost) => {
   const tracking = trx(TRACKING).where({ order_id: orderId }).where("total", ">", 0);
   const row = await tracking.clone().first("status_stamp");
   if (!row) return;
+  if (previous.orderStatus === STATUS.cancelled && next.orderStatus !== STATUS.cancelled) {
+    const keepPositions = previous.originalItems == null && await matchesPost().catch(() => false);
+    if (!keepPositions) await trx(SHIPMENTS).where({ order_id: orderId }).update({ positions: null });
+  }
   const before = ACTIVE.indexOf(previous.orderStatus);
   const forward = before >= 0 && ACTIVE.indexOf(next.orderStatus) > before;
   const follow = forward && row.status_stamp === statusStamp(previous);
@@ -103,7 +124,7 @@ const trackingEvent = (strapi, messageId) =>
 
 const trackingRows = (db) => db(TRACKING)
   .leftJoin(SHIPMENTS, TRACKING + ".order_id", SHIPMENTS + ".order_id")
-  .select(TRACKING + ".order_id", "total", "version", "slot", "ttn", "carrier", "confirmed_for");
+  .select(TRACKING + ".order_id", "total", "version", "slot", "ttn", "carrier", "confirmed_for", "collected_for", "positions");
 
 const readTracking = async (db, orderId) => {
   const rows = await trackingRows(db).where(TRACKING + ".order_id", orderId).orderBy("slot");
@@ -115,11 +136,13 @@ const readTracking = async (db, orderId) => {
       ttn: row.ttn,
       carrier: JSON.parse(row.carrier),
       confirmedFor: row.confirmed_for,
+      collectedFor: row.collected_for,
+      positions: JSON.parse(row.positions),
     })),
   };
 };
 
 module.exports = {
-  TRACKING, SHIPMENTS, COMMANDS, RECIPIENT_FIELDS, ACTIVE, POLL_MS, ensureOrderTracking,
+  TRACKING, SHIPMENTS, COMMANDS, RECIPIENT_FIELDS, ACTIVE, POLL_MS, trackingConfig, ensureOrderTracking,
   recipientKey, statusStamp, trackStatusChange, freshEvidence, expireProposals, trackingEvent, trackingRows, readTracking,
 };

@@ -2,6 +2,7 @@
 
 const { parseOrderItems, toInteger } = require("../api/order/utils/order-stock");
 const { orderAmounts } = require("../api/order/utils/order-item-changes");
+const { ACTIVE } = require("../order-tracking/store");
 const { STATUS, REASON_HEADER, ACTION_LABELS } = require("../order-telegram/texts");
 
 const TIME_ZONE = "Europe/Kyiv";
@@ -17,7 +18,7 @@ const CATEGORY_LABELS = {
   pod: "Под-системи",
 };
 
-const PAID = { yes: "Так", no: "Ні", check: "Перевірити" };
+const PAID = { yes: "Так", no: "Ні", check: "Перевірити", partial: "Частково" };
 
 const kyivParts = new Intl.DateTimeFormat("en-GB", {
   timeZone: TIME_ZONE,
@@ -115,6 +116,7 @@ const positionRows = (order, view) => {
     const odId = toInteger((now ?? baseLine)?.odId);
     return {
       key: `${textOf(order?.documentId)}:${entry.position}`,
+      position: entry.position,
       date,
       id: order?.id,
       name: textOf(entry.name),
@@ -127,12 +129,16 @@ const positionRows = (order, view) => {
   });
 };
 
+const discountedUnitPrice = (price, discount) => {
+  const listed = Number(price) || 0;
+  const cut = Number(discount) || 0;
+  return cut ? Math.floor(listed - listed * (cut / 100)) : listed;
+};
+
 const marginPercent = ({ price, discount, purchasePrice }) => {
   if (purchasePrice === null || purchasePrice === undefined || purchasePrice === "") return null;
   const cost = Number(purchasePrice);
-  const listed = Number(price) || 0;
-  const cut = Number(discount) || 0;
-  const sold = cut ? Math.floor(listed - listed * (cut / 100)) : listed;
+  const sold = discountedUnitPrice(price, discount);
   if (!Number.isFinite(cost) || cost < 0 || sold <= 0) return null;
   return ((sold - cost) / sold) * 100;
 };
@@ -162,14 +168,27 @@ const changeRows = (order, changes) =>
       stockBefore: toInteger(change.stockBefore) ?? "",
     }));
 
-const desiredPaid = (status) => {
-  if (status === STATUS.done) return PAID.yes;
-  if (status === STATUS.cancelled) return PAID.no;
-  return PAID.check;
+const partialCash = ({ rows, collected, packing }) => {
+  const positions = new Set(collected);
+  let cash = 0;
+  for (const { position, quantity, price, discount, share } of rows) {
+    if (!positions.has(position) || !Number.isFinite(share)) continue;
+    const sheetUnitPrice = Math.floor((Number(price) || 0) * (100 - (Number(discount) || 0)) / 100);
+    cash += quantity * sheetUnitPrice * share / 100;
+  }
+  const net = cash - packing;
+  return Math.sign(net) * Math.round(Math.abs(net) * 100 + 1e-6) / 100;
 };
 
-const paidDecision = ({ status, cell, lastWritten }) => {
-  const value = desiredPaid(status);
+const desiredPaid = (status, partial) => {
+  if (status === STATUS.done) return PAID.yes;
+  if (status === STATUS.cancelled) return PAID.no;
+  return partial && ACTIVE.includes(status) ? PAID.partial : PAID.check;
+};
+
+const paidDecision = ({ status, cell, lastWritten, partial, live }) => {
+  if (!live && !partial && ACTIVE.includes(status) && lastWritten === PAID.partial) return { write: false, frozen: true };
+  const value = desiredPaid(status, partial);
   const current = textOf(cell).trim();
   const owned = current === "" || current === textOf(lastWritten).trim();
   return { write: owned && current !== value, value };
@@ -192,6 +211,7 @@ module.exports = {
   positionRows,
   shippedProductIds,
   changeRows,
+  partialCash,
   paidDecision,
   packingDecision,
 };

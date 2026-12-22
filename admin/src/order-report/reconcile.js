@@ -1,6 +1,7 @@
 "use strict";
 
 const { getTable, tableOf } = require("../api/order/utils/order-stock");
+const { ACTIVE, TRACKING, trackingConfig } = require("../order-tracking/store");
 const { orderReportClient, readOrderReportConfig } = require("./settings");
 const { syncOrderToSheet } = require("./sheet-sync");
 
@@ -30,15 +31,19 @@ const kyivClock = (date) => {
 };
 
 const ordersToReconcile = async (strapi, since) => {
-  const orders = getTable(strapi, ORDER_UID, ["createdAt", "updatedAt"]);
-  const { createdAt, updatedAt } = orders.columns;
-  const rows = await tableOf(strapi.db.connection, orders)
-    .where((query) => query.where(createdAt, ">=", since).orWhere(updatedAt, ">=", since))
-    .orderBy([
-      { column: createdAt, order: "asc" },
-      { column: "id", order: "asc" },
-    ])
-    .select("id");
+  const db = strapi.db.connection;
+  const orders = getTable(strapi, ORDER_UID, ["createdAt", "updatedAt", "orderStatus"]);
+  const { createdAt, updatedAt, orderStatus } = orders.columns;
+  const candidates = tableOf(db, orders)
+    .where((query) => query.where(createdAt, ">=", since).orWhere(updatedAt, ">=", since));
+  if (trackingConfig(strapi).mode === "live" && await db.schema.hasTable(TRACKING)) {
+    const tracked = db(TRACKING).select("order_id");
+    candidates.orWhere((query) => query.whereIn(orderStatus, ACTIVE).whereIn("id", tracked));
+  }
+  const rows = await candidates.orderBy([
+    { column: createdAt, order: "asc" },
+    { column: "id", order: "asc" },
+  ]).select("id");
   return rows.map((row) => row.id);
 };
 

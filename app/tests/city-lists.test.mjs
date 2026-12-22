@@ -12,6 +12,7 @@ import {
   citiesIn,
   cityListAdvisory,
   linksOf,
+  pageCityForms,
   sentencesOf,
   typedFormsAlreadyInData,
   visibleText
@@ -38,7 +39,6 @@ const HUB_TEXTS = [
   /^Tobacco\.Main\.sections\./,
   /^Accessory\.Main\.faq\./
 ];
-const NAME_FORM_KEYS = new Set(["name", "in", "into", "of"]);
 
 const strings = (node, path = [], found = []) => {
   if (typeof node === "string") found.push([path, node]);
@@ -47,9 +47,6 @@ const strings = (node, path = [], found = []) => {
       strings(value, [...path, key], found);
   return found;
 };
-
-const isNameForm = (path) =>
-  CITY_SLUGS.includes(path.at(-2)) && NAME_FORM_KEYS.has(path.at(-1));
 
 const deliveryLinkIn = (text, locale) =>
   linksOf(text, locale).some(
@@ -64,14 +61,6 @@ export function hubDeliverySentences(texts, hub, locale) {
       sentencesOf(text).filter((sentence) => deliveryLinkIn(sentence, locale))
     );
 }
-
-const WHOLE_STRING =
-  /(?:^|\.)Metadata\.|(?<![Ss]ub)(?:[Tt]itle|[Hh]eading|[Hh]1)\w*$|(?:meta|page)Description$/;
-
-// Titles, headings and metadata are read whole, never split into sentences.
-export const isWholeString = (key) => WHOLE_STRING.test(key);
-export const partsOf = (key, text) =>
-  isWholeString(key) ? [text] : sentencesOf(text);
 
 test("every city with its own pages has name forms", () => {
   assert.deepEqual([...PAGE_CITY_IDS].sort(), [...CITY_SLUGS].sort());
@@ -90,18 +79,26 @@ test("every city name form in the messages is detected as that city only", () =>
         );
 });
 
-test("name-form keys are exempt, titles and headings are not", () => {
-  assert.ok(isNameForm(["CityDelivery", "Cities", "kyiv", "in"]));
-  assert.ok(isNameForm(["Hookah", "Landings", "kyiv", "name"]));
-  assert.ok(!isNameForm(["Hookah", "Landings", "kyiv", "title"]));
-  assert.ok(!isNameForm(["CityLandings", "coal", "Cities", "kyiv", "title"]));
-  for (const locale of LOCALES) {
-    const checked = strings(messages[locale])
-      .filter(([path]) => !isNameForm(path))
-      .map(([path]) => path.join("."));
-    assert.ok(checked.includes("Hookah.Landings.kyiv.title"), locale);
-    assert.ok(checked.includes("Hookah.Landings.kyiv.Metadata.title"), locale);
-  }
+test("every case form of a page city starts like its name and belongs to that city only", () => {
+  const start = (word) => word.slice(0, 2).toLowerCase();
+  for (const locale of LOCALES)
+    for (const slug of PAGE_CITY_IDS) {
+      const name = messages[locale].CityDelivery.Cities[slug].name.split(" ");
+      for (const form of pageCityForms(locale, slug)) {
+        const words = form.split(" ");
+        assert.ok(
+          name.every(
+            (word, index) => words[index] && start(words[index]) === start(word)
+          ),
+          `${locale} ${slug}: ${form}`
+        );
+        assert.deepEqual(
+          [...citiesIn(form, locale).ids],
+          [slug],
+          `${locale} ${slug}: ${form}`
+        );
+      }
+    }
 });
 
 const CASE_FORMS = [
@@ -281,6 +278,16 @@ const TERMS = {
 const REJECTED = [
   ["uk", "Київ, Харків, Львів, Одеса."],
   ["ru", "Киев, Харьков, Львов, Одесса."],
+  ["uk", "Київ, Харків, Львів, Одеса"],
+  ["ru", "Киев, Харьков, Львов, Одесса"],
+  ["uk", "Рівне • Київ"],
+  ["ru", "Ровно • Киев"],
+  ["uk", "Рівне · Київ"],
+  ["ru", "Ровно · Киев"],
+  ["uk", "Рівне | Київ"],
+  ["ru", "Ровно | Киев"],
+  ["uk", "Рівне; Київ"],
+  ["ru", "Ровно; Киев"],
   ["uk", "Рівне / Київ"],
   ["ru", "Ровно / Киев"],
   ["uk", "Київ / Рівне"],
@@ -299,6 +306,22 @@ const REJECTED = [
 ];
 
 const ACCEPTED = [
+  ["uk", "[Під](/uk/pod/pod-systemy) у Києві й Львові."],
+  ["ru", "[Под](/ru/pod/pod-systemy) в Киеве и Львове."],
+  ["uk", "Київ-центр, Львів-центр."],
+  ["ru", "Киев-центр, Львов-центр."],
+  ["uk", "Нова пошта обслуговує з 2020 р. Київ і Львів."],
+  ["ru", "Новая почта обслуживает с 2020 г. Киев и Львов."],
+  ["uk", "Строки відрізняються (див. Київ і Львів)."],
+  ["ru", "Сроки отличаются (см. Киев и Львов)."],
+  ["uk", "Київ і Львів. Вугілля {name} відправляємо Новою поштою."],
+  ["ru", "Киев и Львов. Уголь {name} отправляем Новой почтой."],
+  ["uk", "Доставка є. Київ, Львів."],
+  ["ru", "Доставка есть. Киев, Львов."],
+  ["uk", "Кальяни з Києва до Львова. Доставка Новою поштою за {days}."],
+  ["ru", "Кальяны из Киева во Львов. Доставка Новой почтой за {days}."],
+  ["uk", "Звідки відправляємо? З Києва. Кальяни їдуть у Львів і Харків."],
+  ["ru", "Откуда отправляем? Из Киева. Кальяны едут во Львов и Харьков."],
   ["uk", "Київ і Львів — 2 дні."],
   ["ru", "Киев и Львов — 2 дня."],
   ["uk", "Доставку в Київ і Львів оплачує отримувач."],
@@ -337,17 +360,14 @@ const ACCEPTED = [
   ["ru", "Ровно столько угля, сколько нужно, и никакого Киева."]
 ];
 
-test("the hard check rejects a sentence that names cities and states nothing", () => {
+test("the hard check rejects a message that names cities and states nothing", () => {
   for (const [locale, sentence] of REJECTED)
     assert.ok(bareCityList(sentence, locale), `${locale}: ${sentence}`);
 });
 
-test("the hard check lets every sentence with a word or a fact through, split or whole", () => {
-  for (const [locale, sentence] of ACCEPTED) {
-    assert.equal(bareCityList(sentence, locale), null, sentence);
-    for (const part of sentencesOf(sentence))
-      assert.equal(bareCityList(part, locale), null, part);
-  }
+test("the hard check lets every message with a word or a fact through", () => {
+  for (const [locale, message] of ACCEPTED)
+    assert.equal(bareCityList(message, locale), null, message);
 });
 
 test("the hard check asks for one statement, not for a number of words or cities", () => {
@@ -370,6 +390,16 @@ test("the hard check asks for one statement, not for a number of words or cities
   ])
     assert.equal(bareCityList(sentence, "uk"), null, sentence);
 });
+
+const THIRTEEN = {
+  uk: "Нова пошта привозить замовлення в Київ, Харків, Львів, Одесу, Дніпро, Запоріжжя, Вінницю, Житомир, Хмельницький, Полтаву, Черкаси, Рівне, Суми.",
+  ru: "Новая почта привозит заказы в Киев, Харьков, Львов, Одессу, Днепр, Запорожье, Винницу, Житомир, Хмельницкий, Полтаву, Черкассы, Ровно, Сумы."
+};
+
+const SEVENTEEN = {
+  uk: "Нова пошта привозить замовлення в Київ, Харків, Львів, Одесу, Дніпро, Запоріжжя, Вінницю, Житомир, Хмельницький, Полтаву, Черкаси, Рівне, Суми, Луцьк, Тернопіль, Ужгород, Чернігів.",
+  ru: "Новая почта привозит заказы в Киев, Харьков, Львов, Одессу, Днепр, Запорожье, Винницу, Житомир, Хмельницкий, Полтаву, Черкассы, Ровно, Сумы, Луцк, Тернополь, Ужгород, Чернигов."
+};
 
 const TWENTY = {
   uk: "Нова пошта привозить замовлення в Київ, Харків, Львів, Одесу, Дніпро, Запоріжжя, Вінницю, Житомир, Хмельницький, Полтаву, Черкаси, Рівне, Суми, Луцьк, Тернопіль, Ужгород, Чернігів, Миколаїв, Херсон, Чернівці.",
@@ -546,8 +576,42 @@ const ADVISED = [
     undefined,
     ["no-fact", "thin"]
   ],
+  ["uk", THIRTEEN.uk, undefined, ["ratio"]],
+  ["ru", THIRTEEN.ru, undefined, ["ratio"]],
+  ["uk", SEVENTEEN.uk, undefined, ["ratio"]],
+  ["ru", SEVENTEEN.ru, undefined, ["ratio"]],
   ["uk", TWENTY.uk, undefined, ["ratio"]],
-  ["ru", TWENTY.ru, undefined, ["ratio"]]
+  ["ru", TWENTY.ru, undefined, ["ratio"]],
+  [
+    "uk",
+    "Наші міста доставки: Київ • Львів • Харків • Одеса",
+    undefined,
+    ["no-fact", "list-run"]
+  ],
+  [
+    "ru",
+    "Наши города доставки: Киев · Львов · Харьков · Одесса",
+    undefined,
+    ["no-fact", "list-run"]
+  ],
+  [
+    "uk",
+    "Наші міста доставки: Київ | Львів | Харків | Одеса",
+    undefined,
+    ["no-fact", "list-run"]
+  ],
+  [
+    "ru",
+    "Наши города доставки: Киев / Львов / Харьков / Одесса",
+    undefined,
+    ["no-fact", "list-run"]
+  ],
+  [
+    "uk",
+    "Наші міста доставки: Київ; Львів; Харків; Одеса",
+    undefined,
+    ["no-fact", "list-run"]
+  ]
 ];
 
 test("every advised sentence passes the hard check and gets its advisory", () => {
@@ -561,15 +625,20 @@ test("every advised sentence passes the hard check and gets its advisory", () =>
   }
 });
 
-test("twenty cities in one sentence are advised on words, never failed", () => {
-  for (const locale of LOCALES) {
-    assert.equal(citiesIn(TWENTY[locale], locale).count, 20);
-    assert.equal(bareCityList(TWENTY[locale], locale), null);
-    assert.match(
-      cityListAdvisory(TWENTY[locale], locale).detail,
-      /20 cities, 4 other/
-    );
-  }
+test("many cities in one sentence are advised on words, never failed", () => {
+  for (const locale of LOCALES)
+    for (const [sentences, count] of [
+      [THIRTEEN, 13],
+      [SEVENTEEN, 17],
+      [TWENTY, 20]
+    ]) {
+      assert.equal(citiesIn(sentences[locale], locale).count, count);
+      assert.equal(bareCityList(sentences[locale], locale), null);
+      assert.match(
+        cityListAdvisory(sentences[locale], locale).detail,
+        new RegExp(`${count} cities, 4 other`)
+      );
+    }
 });
 
 test("sentences that carry a fact give no advisory", () => {
@@ -649,50 +718,18 @@ test("the advisory path never throws and writes one record", () => {
   }
 });
 
-const EXTRA_CITIES = {
-  uk: "Суми Луцьк Тернопіль Ужгород Чернігів Миколаїв Херсон Чернівці Кременчук Бровари Ковель Дрогобич".split(
-    " "
-  ),
-  ru: "Сумы Луцк Тернополь Ужгород Чернигов Николаев Херсон Черновцы Кременчуг Бровары Ковель Дрогобыч".split(
-    " "
-  )
-};
-
 for (const locale of LOCALES) {
-  const texts = strings(messages[locale])
-    .filter(([path]) => !isNameForm(path))
-    .map(([path, text]) => [path.join("."), text]);
+  const texts = strings(messages[locale]).map(([path, text]) => [
+    path.join("."),
+    text
+  ]);
 
-  test(`${locale} the hookah hub delivery paragraph takes more cities in every sentence`, () => {
-    const paragraph = strings(messages[locale].Hookah.Main.sections)
-      .map(([, text]) => text)
-      .find((text) => deliveryLinkIn(text, locale));
-    assert.ok(paragraph, "the hookah hub links the delivery page");
-    for (const sentence of sentencesOf(paragraph)) {
-      const tail = / та інші| и другие/;
-      const at = [
-        sentence.search(tail),
-        sentence.search(/[.!?…]$/),
-        sentence.length
-      ].find((index) => index >= 0);
-      for (const added of [1, 2, 3, 8]) {
-        const longer = `${sentence.slice(0, at)}, ${EXTRA_CITIES[locale].slice(0, added).join(", ")}${sentence.slice(at)}`;
-        assert.equal(bareCityList(longer, locale), null, longer);
-        assert.doesNotThrow(() => cityListAdvisory(longer, locale, paragraph));
-      }
-    }
-  });
-
-  test(`no ${locale} sentence is a bare list of city names`, () => {
-    for (const [key, text] of texts)
-      for (const sentence of partsOf(key, text)) {
-        assert.equal(
-          bareCityList(sentence, locale),
-          null,
-          `${key}: ${sentence}`
-        );
+  test(`no ${locale} message is a bare list of city names`, () => {
+    for (const [key, text] of texts) {
+      assert.equal(bareCityList(text, locale), null, `${key}: ${text}`);
+      for (const sentence of sentencesOf(text))
         adviseCityList(`${locale} ${key}`, sentence, locale, text);
-      }
+    }
   });
 
   test(`each ${locale} hub keeps a delivery sentence that links the delivery page, worded differently from the other hubs`, () => {
@@ -714,45 +751,6 @@ for (const locale of LOCALES) {
     }
   });
 }
-
-test("titles, headings and metadata are checked whole, text is split into sentences", () => {
-  for (const key of [
-    "Hookah.Landings.kyiv.title",
-    "Hookah.Landings.kyiv.Metadata.title",
-    "Hookah.Landings.kyiv.Metadata.description",
-    "Hookah.Landings.kyiv.Metadata.titleWithPrice",
-    "Hookah.Main.sections.0.title",
-    "Hookah.Main.heading",
-    "Home.heading",
-    "Hookah.Main.metaTitle",
-    "Hookah.Main.metaDescription"
-  ])
-    assert.ok(isWholeString(key), key);
-  for (const key of [
-    "Hookah.Main.sections.5.paragraphs.0",
-    "Hookah.Main.sections.5.subtitle",
-    "Hookah.Main.faq.0.text"
-  ])
-    assert.ok(!isWholeString(key), key);
-  const metadata =
-    "Кальяни з Києва до Львова. Доставка Новою поштою за {days}.";
-  assert.deepEqual(partsOf("Hookah.Metadata.description", metadata), [
-    metadata
-  ]);
-  assert.equal(bareCityList(metadata, "uk"), null);
-  assert.ok(bareCityList("Київ, Харків, Львів, Одеса", "uk"));
-  assert.equal(
-    partsOf("Hookah.Main.sections.0.paragraphs.0", metadata).length,
-    2
-  );
-});
-
-test("a sentence added to a paragraph never turns it into a failure", () => {
-  const paragraph =
-    "Кальяни відправляємо Новою поштою. У Києві й Львові доступна післяплата.";
-  for (const sentence of sentencesOf(paragraph))
-    assert.equal(bareCityList(sentence, "uk"), null, sentence);
-});
 
 test("hub wording is compared by its visible text, links must be complete", () => {
   const hub = /^Hub\./;

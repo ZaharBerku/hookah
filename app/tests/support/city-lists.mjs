@@ -134,7 +134,7 @@ const dataForms = (locale, slug) =>
 const extraForms = (locale, slug) =>
   (PAGE_CITY_EXTRA_FORMS[locale][slug] ?? "").split(" ").filter(Boolean);
 
-const pageCityForms = (locale, slug) => [
+export const pageCityForms = (locale, slug) => [
   ...new Set([...dataForms(locale, slug), ...extraForms(locale, slug)])
 ];
 
@@ -189,12 +189,14 @@ const CITY_ENTRIES = Object.fromEntries(
 
 const words = (list) => new Set(list.split(" "));
 
+const CITY_ABBREVIATIONS = "м г";
+
 const FUNCTION_WORDS = {
   uk: words(
-    "в у на до з із зі від по за для при про під над між через без біля коло перед після навколо замість крім серед й і та а але або чи ні що як м г"
+    `в у на до з із зі від по за для при про під над між через без біля після навколо замість крім серед й і та а але або чи ні ${CITY_ABBREVIATIONS}`
   ),
   ru: words(
-    "в во на до из с со от по за для при про под над между через без около перед после вокруг вместо кроме среди и а но или либо ни что как к ко о об м г"
+    `в во на до из с со от по за для при про над между через без около после вокруг вместо кроме среди и а но или либо ни к ко о об ${CITY_ABBREVIATIONS}`
   )
 };
 
@@ -219,7 +221,7 @@ const DELIVERY_DETAIL = {
 
 const SENTENCE_BREAK = /(?<=[.!?…]["»”’)]*)\s+(?=[\p{Lu}\d«"“„([{])/gu;
 const LINK_SHAPE = /(?<!!)\[[^\]\n]+\]\([^)\n]*\)/g;
-const TOKEN = /\{\s*[^}\s][^}]*\}|\d[\d.,]*|[\p{L}\p{M}][\p{L}\p{M}'’ʼ-]*/gu;
+const TOKEN = /\{\s*[^}\s][^}]*\}|\d[\d.,]*|[\p{L}\p{M}][\p{L}\p{M}'’ʼ]*/gu;
 const FACT_TOKEN = /^[{\d]/u;
 const LAST_WORD = /(?<![\p{L}\p{M}])([\p{L}\p{M}]+)\.$/u;
 const ABBREVIATIONS = words(
@@ -229,7 +231,7 @@ const NUMBERED_END = /№\s*\d+[.!?…]*$/u;
 const RUN_GAP_WORDS = new Set(["також", "также"]);
 
 // One- and two-letter tokens and listed abbreviations never end a sentence,
-// except a unit right after a number («100 г.»).
+// except a unit right after a number.
 function endsWithAbbreviation(before) {
   const last = before.match(LAST_WORD);
   if (!last) return false;
@@ -296,9 +298,7 @@ export const linksOf = (text, locale = "uk") => flatten(text, locale).links;
 const normalizeApostrophe = (word) => word.replace(/[’ʼ]/g, "'").toLowerCase();
 
 const isNumberWord = (word, locale) =>
-  normalizeApostrophe(word)
-    .split("-")
-    .some((part) => NUMBER_WORDS[locale].has(part));
+  NUMBER_WORDS[locale].has(normalizeApostrophe(word));
 
 function hasFact(text, locale) {
   return wordsOf(text).some(
@@ -317,7 +317,7 @@ const withoutAnchors = (text, anchors) =>
 
 const isRunGap = (gap, locale) =>
   gap.length > 0 &&
-  /^[\p{L}\s,;./|–—-]*$/u.test(gap) &&
+  /^[\p{L}\s,;./|•·–—-]*$/u.test(gap) &&
   wordsOf(gap).every(
     ([word]) =>
       FUNCTION_WORDS[locale].has(word.toLowerCase()) ||
@@ -356,15 +356,15 @@ export function citiesIn(text, locale) {
   };
 }
 
-function contentWords(text, locale, spans, anchors = []) {
-  return wordsOf(text).filter(
-    ({ 0: word, index }) =>
-      !spans.some(([from, to]) => index < to && index + word.length > from) &&
-      !FUNCTION_WORDS[locale].has(word.toLowerCase()) &&
-      !(
-        GENERIC_ANCHOR_WORDS.has(word.toLowerCase()) && !outside(index, anchors)
-      )
-  );
+function contentWords(text, locale, spans, anchors) {
+  return wordsOf(text).filter(({ 0: word, index }) => {
+    if (spans.some(([from, to]) => index < to && index + word.length > from))
+      return false;
+    const lower = word.toLowerCase();
+    return outside(index, anchors)
+      ? !FUNCTION_WORDS[locale].has(lower)
+      : !GENERIC_ANCHOR_WORDS.has(lower);
+  });
 }
 
 function analyse(sentence, locale) {
@@ -380,10 +380,10 @@ function analyse(sentence, locale) {
   };
 }
 
-// The only hard failure: two or more cities and no statement at all, that is
-// no word besides the cities and no number, number word or placeholder.
-export function bareCityList(sentence, locale) {
-  const { count, words, fact } = analyse(sentence, locale);
+// The only hard failure, read on a whole message string: two or more cities and
+// no word besides them and no number, number word or placeholder.
+export function bareCityList(message, locale) {
+  const { count, words, fact } = analyse(message, locale);
   if (count < 2 || fact || words > 0) return null;
   return `names ${count} cities and states nothing else`;
 }

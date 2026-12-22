@@ -108,7 +108,6 @@ const isLiveCatalogLanding = (m, segments) =>
   CATALOG_LANDINGS.some(
     (landing) =>
       landing.section !== "hookah" &&
-      landing.indexable &&
       landingPath(landing) === segments.join("/") &&
       getCatalogLandingMessages(m, landing.section, landing.slug) !== undefined
   );

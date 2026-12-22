@@ -5,6 +5,9 @@ import { test } from "node:test";
 
 import { appRequire, createLoader, src } from "./support/load-tsx.mjs";
 
+const { CITY_SLUGS, getCatalogLandingMessages } = createLoader({})(
+  resolve(src, "utils/catalog/catalogLandings.ts")
+);
 const { createTranslator } = appRequire("next-intl");
 const messages = Object.fromEntries(
   ["uk", "ru"].map((locale) => [
@@ -123,9 +126,9 @@ for (const [category, types] of [
           );
           assert.deepEqual(
             menu.props.links.map(({ href }) => href),
-            ["kyiv", "kharkiv", "odesa", "dnipro", "lviv"].map(
-              (city) => `/${locale}/coal/${city}`
-            )
+            CITY_SLUGS.filter((city) =>
+              getCatalogLandingMessages(messages[locale], "coal", city)
+            ).map((city) => `/${locale}/coal/${city}`)
           );
           const links = tree.props.children.find(
             (child) => child.type === BrandLinks

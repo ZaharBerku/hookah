@@ -19,10 +19,8 @@ const messages = Object.fromEntries(
 );
 
 const load = createLoader({});
-const { POD_CITIES, POD_LANDINGS, POD_TYPES } = load(
-  resolve(src, "utils/catalog/pod.ts")
-);
-const { CATALOG_LANDINGS, getCatalogLandingMessages } = load(
+const { POD_LANDINGS, POD_TYPES } = load(resolve(src, "utils/catalog/pod.ts"));
+const { CATALOG_LANDINGS, CITY_SLUGS, getCatalogLandingMessages } = load(
   resolve(src, "utils/catalog/catalogLandings.ts")
 );
 
@@ -115,7 +113,7 @@ const newTexts = (m) => [
   ...LANDINGS.flatMap(({ type, slug }) =>
     strings(landingNode(m, type, slug), `${type}.${slug}`)
   ),
-  ...POD_CITIES.flatMap((city) =>
+  ...CITY_SLUGS.flatMap((city) =>
     strings(landingNode(m, "pod-systemy", city), city)
   ),
   ...strings(m.CityLandings?.pod, "CityLandings.pod")
@@ -362,21 +360,16 @@ test("pod landing and city routes are live only with their texts", () => {
   );
   assert.deepEqual(
     cities.map(({ slug }) => slug),
-    [...POD_CITIES]
+    [...CITY_SLUGS]
   );
   const withoutCities = structuredClone(messages.uk);
-  for (const city of POD_CITIES)
+  for (const city of CITY_SLUGS)
     delete withoutCities.Pod.Types["pod-systemy"].Landings[city];
   for (const landing of cities) {
-    assert.equal(
-      landing.indexable,
-      ["kyiv", "kharkiv", "lviv", "odesa", "dnipro"].includes(landing.slug),
-      landing.slug
-    );
     const href = `/uk/pod/pod-systemy/${landing.slug}`;
     assert.equal(
       isLiveRoute(messages.uk, href),
-      landing.indexable,
+      Boolean(getCatalogLandingMessages(messages.uk, "pod", landing.slug)),
       landing.slug
     );
     assert.equal(isLiveRoute(withoutCities, href), false, landing.slug);

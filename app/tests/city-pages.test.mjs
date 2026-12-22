@@ -34,7 +34,7 @@ const {
   CITY_SLUGS,
   LANDING_SECTIONS,
   getCatalogLandingMessages,
-  indexableLandingCities,
+  MAIN_CITIES,
   landingNamespace,
   landingPath,
   sameCityLandings
@@ -51,7 +51,10 @@ const { parseFaqText } = load(resolve(src, "utils/faqText.ts"));
 const CITY_PAGES = CATALOG_LANDINGS.filter(({ city }) => city);
 const SECTIONS = [...new Set(CITY_PAGES.map(({ section }) => section))];
 const TEXT_SECTIONS = SECTIONS;
-const TEXT_PAGES = CITY_PAGES;
+const pagesWithTexts = (locale) =>
+  CITY_PAGES.filter(({ section, slug }) =>
+    getCatalogLandingMessages(messages[locale], section, slug)
+  );
 
 // Every inflected form of every city name, so a city counts wherever it is named.
 const CITY_STEMS = {
@@ -119,7 +122,6 @@ const ASK_MANAGER = {
 const POD_FORBIDDEN =
   /купит|купуй|купить|знижк|скидк|акці|акци|хіт|хит|найкращ|лучш|вигідн|выгодн|шкод|вред|здоров|дешев|бонус|безпечн|безопасн|промо|безкоштовн|бесплатн/i;
 const SIMILARITY_LIMIT = 0.3;
-const INDEXABLE_CITIES = ["kyiv", "kharkiv", "lviv", "odesa", "dnipro"];
 
 const plain = (text) => text.replace(/\[([^\]]+)\]\([^)]*\)/g, "$1");
 const wordCount = (texts) =>
@@ -150,12 +152,12 @@ const pageOf = (locale, landing) => {
   );
   const block = cityDeliveryBlock(m, section, slug, {
     adultsOnly: LANDING_SECTIONS[section].adultsOnly,
-    linkedInFaq: landing.indexable
+    linkedInFaq: true
   });
   const sameCity = sameCityText(
     m,
     slug,
-    sameCityLandings(landing).map((other) => ({
+    sameCityLandings(landing, m).map((other) => ({
       section: other.section,
       href: `/${locale}/${landingPath(other)}`
     }))
@@ -364,7 +366,7 @@ test("city texts quote recorded facts through placeholders that always resolve",
     c: "0,3 кг, 700 грн, {unknown}"
   });
   for (const locale of LOCALES)
-    for (const landing of CITY_PAGES) {
+    for (const landing of pagesWithTexts(locale)) {
       const page = pageOf(locale, landing);
       assert.ok(page.block, page.key);
       for (const text of ownTexts(page))
@@ -399,7 +401,7 @@ test("the delivery block renders a heading, a list, a small note and the same-ci
   const sameCity = sameCityText(
     messages.uk,
     "odesa",
-    sameCityLandings(landing).map((other) => ({
+    sameCityLandings(landing, messages.uk).map((other) => ({
       section: other.section,
       href: `/uk/${landingPath(other)}`
     }))
@@ -426,24 +428,18 @@ test("the delivery block renders a heading, a list, a small note and the same-ci
   );
 });
 
-test("only the five cities with search demand are indexable and section menus link exactly them", async () => {
+test("section menus link exactly the cities with texts in their locale", async () => {
   const { landingCityMenu } = createLoader({
     "next-intl/server": { getMessages: async ({ locale }) => messages[locale] }
   })(resolve(src, "lib/landingCityLinks.ts"));
-  for (const landing of CITY_PAGES)
-    assert.equal(
-      landing.indexable,
-      INDEXABLE_CITIES.includes(landing.slug),
-      `${landing.section}/${landing.slug}`
-    );
   for (const locale of LOCALES)
     for (const section of ["swipe", "pod", "bong", "coal"]) {
       const menu = landingCityMenu(messages[locale], locale, section);
       assert.deepEqual(
         menu.links.map(({ href }) => href),
-        indexableLandingCities(section).map(
-          (slug) => `/${locale}/${LANDING_SECTIONS[section].path}/${slug}`
-        ),
+        CITY_SLUGS.filter((slug) =>
+          getCatalogLandingMessages(messages[locale], section, slug)
+        ).map((slug) => `/${locale}/${LANDING_SECTIONS[section].path}/${slug}`),
         `${locale} ${section}`
       );
       assert.ok(menu.summary, section);
@@ -483,13 +479,28 @@ test("indexable city pages enter the sitemap in both locales once their section 
     for (const locale of LOCALES)
       assert.equal(
         urls.includes(`/${locale}/${landingPath(landing)}`),
-        landing.indexable,
+        Boolean(
+          getCatalogLandingMessages(
+            messages[locale],
+            landing.section,
+            landing.slug
+          )
+        ),
         `${locale} ${landingPath(landing)}`
       );
 });
 
 for (const locale of LOCALES) {
-  const pages = TEXT_PAGES.map((landing) => pageOf(locale, landing));
+  const translated = pagesWithTexts(locale);
+  test(`${locale} every registered city page has texts`, () => {
+    assert.deepEqual(
+      CITY_PAGES.filter((landing) => !translated.includes(landing)).map(
+        landingPath
+      ),
+      []
+    );
+  });
+  const pages = translated.map((landing) => pageOf(locale, landing));
 
   test(`${locale} city page metadata is unique and fits search snippets`, () => {
     const parents = TEXT_SECTIONS.map((section) => parentOf(locale, section));
@@ -533,29 +544,26 @@ for (const locale of LOCALES) {
         landing.section === "hookah" &&
           (count < 2 || count > 5) &&
           `${count} questions (hookah city guide: 2–5)`,
-        landing.indexable &&
-          (count < 4 || count > 6) &&
+        (count < 4 || count > 6) &&
           `${count} questions (indexable city guide: 4–6)`
       );
-      if (landing.indexable) {
-        assert.match(title, /[зс] доставко[юй]/u, key);
-        assert.match(entry.title, /[зс] доставко[юй]/u, key);
-        adviseFacts(`${where}.Metadata.title`, title, BUY_PREFIX);
-        adviseFacts(`${where}.title`, entry.title, BUY_PREFIX);
-        adviseUnless(
-          paragraphs.length >= 2 && paragraphs.length <= 3,
-          "paragraphs",
-          where,
-          `${paragraphs.length} paragraphs (guide: 2–3)`
-        );
-        assert.equal(
-          hrefs(ownTexts(pageOf(locale, landing)).join(" "), locale).filter(
-            (href) => href === `/${locale}/delivery-payment`
-          ).length,
-          1,
-          key
-        );
-      }
+      assert.match(title, /[зс] доставко[юй]/u, key);
+      assert.match(entry.title, /[зс] доставко[юй]/u, key);
+      adviseFacts(`${where}.Metadata.title`, title, BUY_PREFIX);
+      adviseFacts(`${where}.title`, entry.title, BUY_PREFIX);
+      adviseUnless(
+        paragraphs.length >= 2 && paragraphs.length <= 3,
+        "paragraphs",
+        where,
+        `${paragraphs.length} paragraphs (guide: 2–3)`
+      );
+      assert.equal(
+        hrefs(ownTexts(pageOf(locale, landing)).join(" "), locale).filter(
+          (href) => href === `/${locale}/delivery-payment`
+        ).length,
+        1,
+        key
+      );
     }
   });
 
@@ -679,7 +687,7 @@ test("Ukrainian city texts put в or у before a city as the sounds around it as
     "gu"
   );
   let checked = 0;
-  for (const landing of TEXT_PAGES) {
+  for (const landing of pagesWithTexts("uk")) {
     const page = pageOf("uk", landing);
     const text = plain(ownTexts(page).join(" \n "));
     for (const [match, before, preposition, word] of text.matchAll(pattern)) {
@@ -733,15 +741,15 @@ const comparedListings = (section) => {
 };
 const SELECTIONS = CITY_PAGES.filter(({ selection }) => selection);
 
-test("every indexable city page has a selection and only those pages do", () => {
-  for (const landing of CITY_PAGES.filter(({ section }) =>
-    TEXT_SECTIONS.includes(section)
-  ))
-    assert.equal(
-      Boolean(landing.selection),
-      landing.indexable,
-      `${landing.section}/${landing.slug}`
-    );
+test("hookah and Swipe always have selections, other sections only in main cities", () => {
+  const mismatches = CITY_PAGES.filter(
+    ({ section, slug, selection }) =>
+      Boolean(selection) !==
+      (section === "hookah" ||
+        section === "swipe" ||
+        MAIN_CITIES.includes(slug))
+  );
+  assert.deepEqual(mismatches.map(landingPath), []);
 });
 
 test("selections list in-stock products of their own section, each once", () => {

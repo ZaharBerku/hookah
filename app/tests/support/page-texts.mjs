@@ -259,10 +259,7 @@ async function pagesOf(locale) {
     }
   }
 
-  // Noindex city pages still render, so their texts are compared too.
-  for (const landing of CATALOG_LANDINGS.filter(
-    (item) => item.indexable || item.city
-  )) {
+  for (const landing of CATALOG_LANDINGS) {
     const texts = getCatalogLandingMessages(all, landing.section, landing.slug);
     if (!texts) continue;
     const entry = landing.city
@@ -273,7 +270,8 @@ async function pagesOf(locale) {
     const cityTexts = [];
     if (landing.city) {
       const block = cityDeliveryBlock(all, landing.section, landing.slug, {
-        adultsOnly: LANDING_SECTIONS[landing.section].adultsOnly
+        adultsOnly: LANDING_SECTIONS[landing.section].adultsOnly,
+        linkedInFaq: true
       });
       const selection = landing.selection
         ? citySelectionTexts(all, landing.section, landing.slug)
@@ -285,7 +283,7 @@ async function pagesOf(locale) {
         sameCityText(
           all,
           landing.slug,
-          sameCityLandings(landing).map((other) => ({
+          sameCityLandings(landing, all).map((other) => ({
             section: other.section,
             href: `/${locale}/${landingPath(other)}`
           }))
@@ -452,9 +450,7 @@ async function pagesOf(locale) {
     for (const [type, entry] of typesOf(types)) {
       const namespace = `${category === "bong" ? "Bong" : "Pod"}.Types.${type}.Brands`;
       const texts = t(namespace);
-      const landings = CATALOG_LANDINGS.filter((item) => item.indexable).map(
-        landingPath
-      );
+      const landings = CATALOG_LANDINGS.map(landingPath);
       for (const slug of withTextsOrLive(entry.Brands, `${category}/${type}`)) {
         if (landings.includes(`${category}/${type}/${slug}`)) continue;
         const name = nameOf(slug, "inline");

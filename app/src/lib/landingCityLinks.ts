@@ -5,7 +5,8 @@ import {
   LANDING_SECTIONS,
   type LandingSection,
   type LandingSectionKey,
-  indexableLandingCities,
+  getCatalogLandingMessages,
+  landingCities,
   landingSectionOf,
   messageAt
 } from "@/utils/catalog/catalogLandings";
@@ -29,7 +30,8 @@ export const landingCityMenu = (
     | MenuTexts
     | undefined;
   if (!Array.isArray(texts?.sections)) return;
-  const links = indexableLandingCities(sectionKey).flatMap((slug) => {
+  const links = landingCities(sectionKey).flatMap((slug) => {
+    if (!getCatalogLandingMessages(messages, sectionKey, slug)) return [];
     const name = cityForms(messages, slug)?.name;
     return name ? [{ href: `/${locale}/${path}/${slug}`, name }] : [];
   });

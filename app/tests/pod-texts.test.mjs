@@ -1,11 +1,16 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
+import { resolve } from "node:path";
 import { test } from "node:test";
 
 import { adviseDetails, adviseUnless } from "./support/advisories.mjs";
 import { linkDensityAdvice } from "./support/link-norm.mjs";
 import { isLiveRoute } from "./support/live-routes.mjs";
+import { createLoader, src } from "./support/load-tsx.mjs";
 
+const { CITY_SLUGS } = createLoader({})(
+  resolve(src, "utils/catalog/catalogLandings.ts")
+);
 const LOCALES = ["uk", "ru"];
 const POD_TYPES = ["pod-systemy", "kartrydzhi"];
 const messages = Object.fromEntries(
@@ -188,7 +193,7 @@ for (const locale of LOCALES) {
     const entries = strings(pod, "Pod").filter(
       ([path]) =>
         /\.Metadata\.\w+$/.test(path) &&
-        !/\.Landings\.(kyiv|kharkiv|odesa|dnipro|lviv)\./.test(path)
+        !CITY_SLUGS.some((city) => path.includes(`.Landings.${city}.`))
     );
     assert.ok(entries.length >= 4 + 2 + 2 * 2 + 2 * 2, `${entries.length}`);
     for (const [path, raw] of entries) {

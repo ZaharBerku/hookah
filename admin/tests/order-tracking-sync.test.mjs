@@ -138,6 +138,39 @@ const splitOrder = async (registerSecond = true) => {
   return { order, first, second, reports, delivery: row(first, 9, direct), transit: row(second, 5, direct) };
 };
 
+test("live waybill commands and carrier polls update partial cash until all parcels arrive", async () => {
+  const products = [];
+  for (let i = 0; i < 3; i++) {
+    products.push(await f.createProduct({ name: `Parcel item ${++id}`, price: 100, stock: 10 }));
+  }
+  products.sort((a, b) => a.compositeId < b.compositeId ? -1 : 1);
+  await f.products().whereIn("od_id", products.map((product) => product.odId)).update({ purchase_price: 60 });
+  const order = await f.createOrder(products.map(({ compositeId }, i) => ({ compositeId, quantity: 2 ** i })),
+    { phoneNumber: phone });
+  await f.orders().where({ id: order.id }).update({ created_at: placed });
+  const text = (await f.storedItems(order)).map((item, i) => [
+    `${i + 1}️⃣ <b>Назва:</b> ${item.name}`,
+    `<b>Кількість:</b> ${item.quantity}`,
+    "<b>Ціна:</b> 100 грн",
+    "<b>Знижка:</b> 0%",
+  ].join("\n")).join("\n");
+  await registerOrderPosts(strapi, order.id, [{ messageId: ++id, text: "order\n" + text }]);
+  await settle();
+  strapi.orderReportClient = report.client;
+  const send = await threadFor(order);
+  const first = number(), second = number();
+  assert.equal(await send(`📦 1/2 ${first}: 1-2`), "tracking");
+  assert.equal(await send(`📦 2/2 ${second}: 3`), "tracking");
+  await poll([row(first), row(second, 5)]);
+  assert.equal(report.cell(sheet, "I2"), "Частково");
+  assert.equal(report.cell(sheet, "W2"), 120);
+  next();
+  await poll([row(first), row(second)]);
+  assert.equal(await f.statusOf(order), DONE);
+  assert.equal(report.cell(sheet, "I2"), "Так");
+  assert.equal(report.cell(sheet, "W2"), undefined);
+});
+
 test("a partial receipt queues one report and survives missing, linked and repeated evidence", async () => {
   const { order, first, delivery, transit, reports } = await splitOrder();
   const key = recipientKey(await recipient(order));
@@ -837,6 +870,34 @@ test("a failed stock reservation keeps a proven receipt and reports it only once
   assert.equal(await f.isReserved(order), true);
   assert.equal((await progress(order)).problem, null);
   assert.ok((await f.stock(product)).every((stock) => stock === 0));
+});
+
+test("a receipt resolving a mismatch survives rollback, missing rows and indirect replies", async () => {
+  const product = await f.catalog.coal(1);
+  const order = await makeOrder(product);
+  const ttn = number();
+  await add(order, ttn);
+  const corrected = "380500000001";
+  const delivery = row(ttn, 9, { PhoneRecipient: corrected });
+  await poll([delivery]);
+  assert.equal((await progress(order)).problem, "mismatch");
+  await f.updateOrder(order, { phoneNumber: corrected });
+  await f.orders().where({ id: order.id }).update({ stock_reserved: false });
+  const key = recipientKey(await recipient(order));
+  next();
+  assert.equal((await syncTracking(strapi, { now, fetchImpl: async () => reply([delivery]) })).failed, 1);
+  await settle();
+  assert.equal((await state(order)).shipments[0].collectedFor, key);
+  await f.setStock(product, 1);
+  for (const rows of [[], [row(ttn, 106, { PhoneRecipient: corrected })]]) {
+    next();
+    await poll(rows);
+    assert.equal((await state(order)).shipments[0].collectedFor, key);
+    assert.equal(await f.statusOf(order), PROCESSING);
+  }
+  next();
+  assert.equal((await poll([delivery])).done, 1);
+  assert.equal(await f.statusOf(order), DONE);
 });
 
 test("a rolled-back transition warning cannot follow changed recipients, slots or status", async () => {

@@ -60,14 +60,17 @@ const collectionKey = (shipment, key) => {
   return provenReceipt(shipment, key) ? key : shipment.collectedFor;
 };
 
-const saveShipments = async (trx, id, shipments, key, receiptOnly = false) => {
+const saveShipments = async (trx, id, shipments, key, recoverySnapshot) => {
   let collectionChanged = false;
-  for (const shipment of shipments) {
+  for (const [index, shipment] of shipments.entries()) {
     const { slot, ttn, carrier, confirmedFor, collectedFor } = shipment;
     const collected = collectionKey(shipment, key);
     if ((collectedFor === key) !== (collected === key)) collectionChanged = true;
-    const fields = receiptOnly ? { collected_for: collected } :
-      { carrier: JSON.stringify(carrier), confirmed_for: confirmedFor, collected_for: collected };
+    const fields = { collected_for: collected };
+    if (!recoverySnapshot || (recoverySnapshot[index].carrier?.stage === "mismatch" && carrier.stage !== "mismatch")) {
+      fields.carrier = JSON.stringify(carrier);
+    }
+    if (!recoverySnapshot) fields.confirmed_for = confirmedFor;
     const changed = await trx(SHIPMENTS).where({ order_id: id, slot, ttn }).update(fields);
     if (changed !== 1) throw new Error("Shipment changed during reconciliation");
   }
@@ -113,7 +116,7 @@ const reconcile = (strapi, snapshot, rows, options, summary) => {
     if (!transitionShipments) throw error;
     // The rollback released the order lock. A newer poll or manual edit may already have won.
     await withCurrentPoll(strapi, snapshot, options, async ({ trx, tracking }) => {
-      const collectionChanged = await saveShipments(trx, id, transitionShipments, key, true);
+      const collectionChanged = await saveShipments(trx, id, transitionShipments, key, state.shipments);
       await tracking.update({ failed_for: key });
       if (collectionChanged) queueOrderReport(strapi, id);
       queueActiveRefresh(strapi);

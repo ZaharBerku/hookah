@@ -763,7 +763,7 @@ Removed positions: a position removed with `➖` or `🚫` keeps its row in `П�
 When it runs:
 
 - After every committed change of an order: creation, an admin edit, a status command or an item command in Telegram. The write runs after the commit, so a Sheets failure never blocks or rolls back the order, the admin save or the bot reply; it is only logged, without secrets.
-- Once a night: from `ORDER_REPORT_RECONCILE_HOUR` (Kyiv time) a check that runs every 15 minutes syncs every order created or updated in the last `ORDER_REPORT_RECONCILE_DAYS` days and every active order with a tracking total above zero, regardless of age. It processes each order once, oldest first, one at a time with a 1.5 s pause between orders (a service account may make about 60 reads a minute). It runs once per Kyiv day; the day is kept in memory, so a restart after the hour runs it again about a minute after the start. That is harmless because a sync only writes what differs. It stops early on shutdown and after three failed orders in a row (usually wrong sheet headers), and logs one line with the counts at the end. Only the process that serves HTTP runs it.
+- Once a night: from `ORDER_REPORT_RECONCILE_HOUR` (Kyiv time) a check that runs every 15 minutes syncs every order created or updated in the last `ORDER_REPORT_RECONCILE_DAYS` days. In `live` tracking mode it also checks every active order with a tracking row, even after the last waybill is removed. It processes each order once, oldest first, one at a time with a 1.5 s pause between orders (a service account may make about 60 reads a minute). It runs once per Kyiv day; the day is kept in memory, so a restart after the hour runs it again about a minute after the start. That is harmless because a sync only writes what differs. It stops early on shutdown and after three failed orders in a row (usually wrong sheet headers), and logs one line with the counts at the end. Only the process that serves HTTP runs it.
 - By hand: a restart after the reconcile hour runs it once. Or open `npm run strapi -- console` on the server and run `await require("./src/order-report/reconcile").reconcileOrders(strapi)`; it prints `{ total, synced, unchanged, failed, stopped }`.
 
 Environment variables (the feature is off until the first three are set):
@@ -795,7 +795,7 @@ Known limits:
 - Do not delete or move columns P, M, T, S, U, V or W, and do not rename `Доходи`, `Позиції` or `Зміни складу`. The sync checks the headers and stops when they are wrong, but a lost key column can also make it add the column again and append duplicate rows, and a renamed or deleted `Зміни складу` is created again, empty.
 - A person who sorts or inserts rows in the second between the sync's read and its write can make one update land in the wrong row.
 - A position removed completely keeps the product id of the original line.
-- Outside the reconcile window, only active orders with a positive tracking total get another nightly check.
+- Outside the reconcile window, only active orders with a tracking row get another nightly check, and only in `live` tracking mode.
 - Failures never block orders and are only logged; nobody is notified.
 - Test orders are not detected; mark them `Тест` in I by hand.
 - Customer and product text is stored as plain text and is safe inside the spreadsheet, but a CSV export opened in a spreadsheet program can treat text starting with `=`, `+`, `-` or `@` as a formula.

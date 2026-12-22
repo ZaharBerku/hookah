@@ -165,6 +165,161 @@ test("a change scoped to products touches their pages, their groups' pages and l
   );
 });
 
+test("a change limited to listings touches those and pages showing its products instead of every listing", () => {
+  const { pageTagsFor, normalizeChange } = setUp();
+  const products = [{ odId: 808, compositeId: "808-a" }];
+  const lists = ["hookah", "hookah:b:amy", "hookah:t:shafts"];
+  assert.deepEqual(
+    pageTagsFor({ products, groups: ["tobacco:swipe"], lists }),
+    [
+      "catalog:lists:any",
+      "catalog:l:hookah",
+      "catalog:l:hookah:b:amy",
+      "catalog:l:hookah:t:shafts",
+      "catalog:c:808-a",
+      "catalog:g:tobacco%3Aswipe"
+    ]
+  );
+  assert.deepEqual(
+    pageTagsFor({
+      products,
+      lists: ["coal", "hookah", "hookah:b:amy"],
+      stockLists: ["hookah", "hookah:b:amy"],
+      stockProducts: [808]
+    }),
+    [
+      "catalog:lists:any",
+      "catalog:lists:stock",
+      "catalog:lists:promo",
+      "catalog:s:hookah",
+      "catalog:s:hookah:b:amy",
+      "catalog:n:808",
+      "catalog:l:coal",
+      "catalog:l:hookah",
+      "catalog:l:hookah:b:amy",
+      "catalog:c:808-a"
+    ]
+  );
+  assert.deepEqual(
+    pageTagsFor({
+      products,
+      lists: ["hookah", "pod", "pod:t:pod-systemy"],
+      stockLists: ["pod", "pod:t:pod-systemy"]
+    }),
+    [
+      "catalog:lists:any",
+      "catalog:lists:stock",
+      "catalog:s:pod",
+      "catalog:s:pod:t:pod-systemy",
+      "catalog:l:hookah",
+      "catalog:l:pod",
+      "catalog:l:pod:t:pod-systemy",
+      "catalog:c:808-a"
+    ]
+  );
+  assert.deepEqual(pageTagsFor({ products, lists: [] }), [
+    "catalog:lists:any",
+    "catalog:c:808-a"
+  ]);
+  assert.deepEqual(
+    normalizeChange({
+      products,
+      lists: ["hookah:b:amy", "hookah", "hookah"],
+      stockLists: ["hookah", "hookah"]
+    }),
+    { products, lists: ["hookah", "hookah:b:amy"], stockLists: ["hookah"] }
+  );
+  assert.deepEqual(normalizeChange({ products, lists: [], stockLists: [] }), {
+    products,
+    lists: []
+  });
+  for (const unknown of [
+    undefined,
+    "hookah",
+    ["hookah", "Hookah"],
+    ["hookah", 7],
+    ["hookah:x:amy"],
+    [`hookah:b:${"a".repeat(61)}`],
+    Array.from({ length: 151 }, (_, index) => `hookah:b:brand-${index}`)
+  ]) {
+    const change = normalizeChange({
+      products,
+      lists: unknown,
+      stockLists: ["hookah"]
+    });
+    assert.deepEqual(change, { products }, JSON.stringify(unknown));
+    assert.deepEqual(pageTagsFor(change), ["catalog:lists", "catalog:c:808-a"]);
+  }
+  for (const unknown of [null, "hookah", true, ["Hookah"], [7]]) {
+    assert.deepEqual(
+      normalizeChange({ products, lists: ["hookah"], stockLists: unknown }),
+      { products },
+      JSON.stringify(unknown)
+    );
+  }
+  assert.deepEqual(
+    normalizeChange({
+      products,
+      lists: ["hookah"],
+      stockLists: ["hookah"],
+      stockProducts: [808, 5, 808]
+    }),
+    {
+      products,
+      lists: ["hookah"],
+      stockLists: ["hookah"],
+      stockProducts: [5, 808]
+    }
+  );
+  for (const unknown of [null, 808, ["808"], [0], [1.5], [-3]]) {
+    assert.deepEqual(
+      normalizeChange({ products, lists: ["hookah"], stockProducts: unknown }),
+      { products },
+      JSON.stringify(unknown)
+    );
+  }
+  assert.deepEqual(normalizeChange({ all: true, lists: ["hookah"] }), {
+    all: true
+  });
+  const groups = (count) =>
+    Array.from({ length: count }, (_, index) => `tobacco:brand-${index}`);
+  assert.equal(
+    normalizeChange({ products, groups: groups(50) }).all,
+    undefined
+  );
+  assert.deepEqual(normalizeChange({ products, groups: groups(51) }), {
+    all: true
+  });
+});
+
+test("a limited change delivered by the CMS marks only its listings stale", async () => {
+  const world = setUp({ purge: async () => {} });
+  world.catalog.publish({ all: true });
+  const result = await world.run(() =>
+    world.publishCatalogChange({
+      revision: 2,
+      epoch: "test-epoch",
+      products: [{ odId: 5, compositeId: "5-a" }],
+      lists: ["coal", "coal:b:ember", "hookah"],
+      stockLists: ["coal"]
+    })
+  );
+  assert.deepEqual(result.scope.lists, ["coal", "coal:b:ember", "hookah"]);
+  assert.deepEqual(result.scope.stockLists, ["coal"]);
+  assert.deepEqual(world.purged, [
+    [
+      "catalog:lists:any",
+      "catalog:lists:stock",
+      "catalog:lists:promo",
+      "catalog:s:coal",
+      "catalog:l:coal",
+      "catalog:l:coal:b:ember",
+      "catalog:l:hookah",
+      "catalog:c:5-a"
+    ]
+  ]);
+});
+
 test("a full refresh records a publication with the CMS, stores the confirmed state, then marks pages stale", async () => {
   const world = setUp({ purge: async () => {} });
   const result = await world.run(() =>
@@ -305,7 +460,23 @@ test("page refreshes match tags from the same preview deployment and stay shared
         products: [{ odId: 12, compositeId: "12-x" }]
       })
     );
-    assert.deepEqual(world.purged.flat().sort(), [...tags].sort());
+    await world.run(() =>
+      world.publishCatalogChange({
+        revision: 1,
+        products: [{ odId: 12, compositeId: "12-x" }],
+        lists: ["hookah"],
+        stockLists: ["hookah"]
+      })
+    );
+    const purged = new Set(world.purged.flat());
+    assert.deepEqual(
+      tags.filter((tag) => !purged.has(tag)),
+      []
+    );
+    if (environment === "preview") {
+      for (const tag of purged)
+        assert.ok(tag.startsWith(`${deployment}:`), tag);
+    }
     return tags;
   };
   const first = await check("preview", "dpl_first");
@@ -314,7 +485,12 @@ test("page refreshes match tags from the same preview deployment and stay shared
     first.some((tag) => second.includes(tag)),
     false
   );
-  const production = ["catalog", "catalog:c:12-x", "catalog:lists"];
+  const production = [
+    "catalog",
+    "catalog:c:12-x",
+    "catalog:lists",
+    "catalog:lists:stock"
+  ];
   assert.deepEqual(await check("production", "dpl_first"), production);
   assert.deepEqual(await check("production", "dpl_second"), production);
 });

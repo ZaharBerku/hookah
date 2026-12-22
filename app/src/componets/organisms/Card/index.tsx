@@ -13,7 +13,7 @@ import { PRODUCT_IMAGE_PLACEHOLDER } from "@/utils/helpers/productImage";
 import { Link } from "@/utils/navigation";
 import { getProductHref } from "@/utils/seo/productPath";
 
-import { CardBody } from "./CardBody";
+import { CardBody, type CardHeading } from "./CardBody";
 import { CardFooter } from "./CardFooter";
 import { CardHeader } from "./CardHeader";
 import { DisabledCape } from "./DisabledCape";
@@ -39,6 +39,7 @@ export interface CardProps {
   imageFetchPriority?: "high";
   inProductList?: boolean;
   imageSizes?: string;
+  heading?: CardHeading;
 }
 
 const PodLine = ({ attributes }: { attributes: unknown }) => {
@@ -59,7 +60,8 @@ const Card = memo<CardProps>(
     initiallyLoaded,
     imageFetchPriority,
     inProductList,
-    imageSizes
+    imageSizes,
+    heading
   }) => {
     const { id, attributes } = card;
     const { name, price, previewImage, compositeId, numberOf } = attributes;
@@ -92,6 +94,7 @@ const Card = memo<CardProps>(
           discount={discount}
           weight={getCardPackWeight(attributes)}
           rating={cardRating(attributes)}
+          heading={heading}
           line={
             hasCardPodLine(attributes) ? (
               <PodLine attributes={attributes} />

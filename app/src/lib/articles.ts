@@ -5,7 +5,12 @@ import {
 } from "@/query/article";
 import { type DocumentNode, print } from "graphql";
 
-import { LISTS_PAGE_TAG, markCatalogDegraded } from "@/lib/catalogRead";
+import {
+  FIXED_LIST_PAGE_TAGS,
+  addPageTags,
+  markCatalogDegraded,
+  shownProductPageTags
+} from "@/lib/catalogRead";
 import { cachedCatalog, fetchCatalogData, getCachedQuery } from "@/lib/server";
 import { withReadDeadline } from "@/lib/withTimeout";
 import { isArticleSlug } from "@/utils/seo/articleRoute";
@@ -178,15 +183,18 @@ export const getArticle = async (
     params: { locale },
     query: GET_ARTICLE_BY_SLUG_QUERY,
     variables: { slug },
-    pageTags: [LISTS_PAGE_TAG]
+    pageTags: FIXED_LIST_PAGE_TAGS
   });
   const article: Article | undefined = data.articles.data[0]?.attributes;
   if (!article) return null;
 
-  return {
-    ...article,
-    products: { data: filterArticleProducts(article.products.data) }
-  };
+  const products = filterArticleProducts(article.products.data);
+  addPageTags(
+    shownProductPageTags(
+      products.flatMap(({ attributes }) => attributes.compositeId ?? [])
+    )
+  );
+  return { ...article, products: { data: products } };
 };
 
 export type OtherLocaleArticle =

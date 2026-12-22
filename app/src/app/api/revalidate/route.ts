@@ -48,7 +48,14 @@ const readRequest = async (request: NextRequest): Promise<PublishRequest> => {
     ...(Array.isArray(body.products) && body.all !== true
       ? {
           products: body.products,
-          ...(Array.isArray(body.groups) && { groups: body.groups })
+          ...(Array.isArray(body.groups) && { groups: body.groups }),
+          ...(Array.isArray(body.lists) && { lists: body.lists }),
+          ...(body.stockLists !== undefined && {
+            stockLists: body.stockLists
+          }),
+          ...(body.stockProducts !== undefined && {
+            stockProducts: body.stockProducts
+          })
         }
       : { all: true }),
     ...(revision !== undefined && { revision }),

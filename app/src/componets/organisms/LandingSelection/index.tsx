@@ -50,7 +50,7 @@ const LandingSelection: FC<LandingSelectionProps> = ({
     {text ? (
       <p className="text-black text-opacity-70 text-sm font-normal">{text}</p>
     ) : null}
-    <ProductSection data={products} />
+    <ProductSection data={products} cardHeading={heading ? "h3" : "h2"} />
     <Link
       href={all.href}
       data-landing-all=""

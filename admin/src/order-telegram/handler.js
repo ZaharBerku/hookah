@@ -1,7 +1,7 @@
 "use strict";
 
 const { errors } = require("@strapi/utils");
-const { ERROR_CODES, ORDER_UID, parseOrderItems, runLockedOrder } = require("../api/order/utils/order-stock");
+const { ERROR_CODES, ORDER_UID, runLockedOrder } = require("../api/order/utils/order-stock");
 const { changeOrderItems, consumeOrderStock } = require("../api/order/utils/order-item-changes");
 const { queueOrderReport } = require("../order-report/events");
 const { applyTracking } = require("../order-tracking/operations");
@@ -12,8 +12,7 @@ const { describeMessage, saveComment } = require("./comments");
 const { ORDER_COMMENT_UID } = require("./content-types");
 const { parseComment } = require("./commands");
 const { PostBodyError, refreshOrderHeader } = require("./header");
-const { postMatchesItems } = require("./post-body");
-const { findPostByThread, postsOf, recordThread } = require("./posts");
+const { findPostByThread, linesMatchPost, recordThread } = require("./posts");
 const {
   REASON,
   REPLIES,
@@ -221,17 +220,6 @@ const createUpdateHandler = (strapi, { client, config, now = () => new Date(), a
     return "changed";
   };
 
-  // Before the first item change the post is the only record of which line each position number means.
-  const linesMatchPost = async (order) => {
-    if (order.orderStatus === STATUS.cancelled || parseOrderItems(order.originalItems) != null) return true;
-    const items = parseOrderItems(order.order);
-    const posts = await postsOf(strapi, order.id);
-    return postMatchesItems(
-      posts.map((post) => post.baseText ?? post.text ?? ""),
-      Array.isArray(items) ? items : [],
-    );
-  };
-
   const handleItems = async (order, comment, described, command, redelivered) => {
     const { messageId } = described;
     const answer = (text) => (redelivered ? undefined : reply(messageId, text));
@@ -240,7 +228,7 @@ const createUpdateHandler = (strapi, { client, config, now = () => new Date(), a
       await answer(REPLIES.noPositions);
       return "rejected";
     }
-    if (!(await linesMatchPost(order))) {
+    if (!(await linesMatchPost(strapi, order))) {
       await answer(REPLIES.itemsEdited);
       return "rejected";
     }
@@ -303,9 +291,15 @@ const createUpdateHandler = (strapi, { client, config, now = () => new Date(), a
     }
   };
 
-  const handleTracking = async (orderId, described, command, actor, isEdit) => {
+  const handleTracking = async (order, described, command, actor, isEdit) => {
     const { messageId } = described;
     try {
+      const orderId = order.id;
+      if (!isEdit && command.positions && !isClosed(order.orderStatus) && !(await linesMatchPost(strapi, order))) {
+        const admin = await isAdmin(described, true);
+        await reply(messageId, admin ? REPLIES.itemsEdited : trackingReplies.denied, { privateReply: true });
+        return admin ? "rejected" : "denied";
+      }
       const comment = await saveComment(strapi, orderId, { ...described, text: "[tracking]" });
       if (isEdit || comment.outdated) return "note";
       const admin = await isAdmin(described, true);
@@ -331,7 +325,7 @@ const createUpdateHandler = (strapi, { client, config, now = () => new Date(), a
     }
     if (incoming?.type === "tracking") {
       const actor = described.anonymous ? `chat:${senderChatId}` : `user:${described.authorId}`;
-      return handleTracking(orderId, described, incoming, actor, isEdit);
+      return handleTracking(order, described, incoming, actor, isEdit);
     }
     const comment = await saveComment(strapi, order.id, described);
     const { messageId } = described;

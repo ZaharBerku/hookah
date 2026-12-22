@@ -36,7 +36,8 @@ const openTab = ({
   blockedStorage = false,
   ssr = false,
   host = "hookahstore.com.ua",
-  posthogFailCount = 0
+  posthogFailCount = 0,
+  recorderFails = false
 } = {}) => {
   const win = Object.assign(new EventTarget(), {
     location: new URL(`https://${host}/uk`),
@@ -72,6 +73,7 @@ const openTab = ({
   });
   shared.tabs.push(win);
   const posthog = { inits: [], captured: [] };
+  const recordings = { started: 0 };
   const posthogFailures = { count: posthogFailCount };
   const context = createContext({
     ...(ssr ? {} : { window: win, document: { readyState: "complete" } }),
@@ -106,7 +108,11 @@ const openTab = ({
               event,
               structuredClone(properties),
               options?.timestamp
-            ])
+            ]),
+          startSessionRecording: () => {
+            recordings.started++;
+            if (recorderFails) throw new Error("recorder failed");
+          }
         }
       }
     },
@@ -140,6 +146,7 @@ const openTab = ({
       for (const effect of effects.splice(0)) effect();
     },
     posthog,
+    recordings,
     posthogApi: () => load(resolve(src, "lib/posthog.ts")),
     async mountPostHog() {
       const { PostHogAnalytics } = load(
@@ -586,6 +593,64 @@ test("PostHog loads only on the production storefront host with a key", async ()
   assert.equal(live.posthog.inits.length, 1);
   assert.equal(live.posthog.inits[0].key, "phc_test");
   assert.equal(live.posthog.inits[0].config.api_host, "/ingest");
+});
+
+test("PostHog skips the surveys bundle and records a session from the first interaction", async () => {
+  const tab = openTab({ env: posthogEnv });
+  await tab.mountPostHog();
+  const [{ config }] = tab.posthog.inits;
+  assert.equal(config.disable_surveys, true);
+  assert.equal(config.disable_session_recording, true);
+  assert.equal(tab.recordings.started, 0);
+  tab.win.dispatchEvent(new Event("scroll"));
+  tab.win.dispatchEvent(new Event("pointerdown"));
+  tab.win.dispatchEvent(new Event("keydown"));
+  assert.equal(tab.recordings.started, 1);
+});
+
+test("an interaction before PostHog loads starts the recording as soon as it loads", async () => {
+  const tab = openTab({ env: posthogEnv });
+  const idle = [];
+  tab.win.requestIdleCallback = (callback) => idle.push(callback);
+  await tab.mountPostHog();
+  tab.win.dispatchEvent(new Event("touchstart"));
+  assert.deepEqual(tab.posthog.inits, []);
+  assert.equal(tab.recordings.started, 0);
+  for (const callback of idle.splice(0)) callback();
+  await setImmediate();
+  assert.equal(tab.posthog.inits.length, 1);
+  assert.equal(tab.recordings.started, 1);
+  tab.win.dispatchEvent(new Event("touchstart"));
+  assert.equal(tab.recordings.started, 1);
+});
+
+test("a recorder that fails to start loses no PostHog events", async () => {
+  const early = openTab({ env: posthogEnv, recorderFails: true });
+  const idle = [];
+  early.win.requestIdleCallback = (callback) => idle.push(callback);
+  early.win.location = new URL("https://hookahstore.com.ua/uk?gclid=abc");
+  await early.mountPostHog();
+  early.win.dispatchEvent(new Event("scroll"));
+  early.win.location = new URL("https://hookahstore.com.ua/uk/tobacco");
+  early.trackCommerceEvent("view_item", basket);
+  for (const callback of idle.splice(0)) callback();
+  await setImmediate();
+  early.trackSearch("mint");
+  assert.equal(early.recordings.started, 1);
+  assert.deepEqual(
+    early.posthog.captured.map(([event]) => event),
+    ["$pageview", "view_item", "search"]
+  );
+
+  const late = openTab({ env: posthogEnv, recorderFails: true });
+  await late.mountPostHog();
+  late.win.dispatchEvent(new Event("pointerdown"));
+  late.trackSearch("mint");
+  assert.equal(late.recordings.started, 1);
+  assert.deepEqual(
+    late.posthog.captured.map(([event]) => event),
+    ["search"]
+  );
 });
 
 test("PostHog receives commerce events sent before and after it loads", async () => {

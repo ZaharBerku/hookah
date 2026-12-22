@@ -13,7 +13,7 @@ const FacetCount: FC<FacetCountProps> = ({ count, label, stale }) => (
       aria-hidden="true"
       className={clsx(
         "text-sm text-black tabular-nums transition-colors animate-fade-in motion-reduce:animate-none",
-        stale ? "text-opacity-25" : "text-opacity-40"
+        stale ? "text-opacity-25" : "text-opacity-60"
       )}
     >
       {count}

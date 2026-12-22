@@ -757,16 +757,22 @@ test("selections list in-stock products of their own section, each once", () => 
       catalog.sections[section].map((product) => [product.odId, product])
     );
     const ids = selection.products.map(({ id }) => id);
-    assert.equal(new Set(ids).size, ids.length, `${section}/${slug}`);
+    const reserves = (selection.fill ?? []).flatMap(
+      ({ field, operator, value }) =>
+        field === "odId" && operator === "in" ? value : []
+    );
+    const all = [...ids, ...reserves];
+    assert.equal(new Set(all).size, all.length, `${section}/${slug}`);
     assert.ok(
       ids.length >= (section === "coal" ? 8 : 10),
       `${section}/${slug}: ${ids.length}`
     );
-    for (const id of ids) {
-      assert.ok(known.has(id), `${section}/${slug}: ${id} is not in stock`);
+    for (const id of all) {
+      assert.ok(known.has(id), `${section}/${slug}: unknown product ${id}`);
+      const minimum = reserves.includes(id) ? FILL_MIN_UNITS : 1;
       assert.ok(
-        known.get(id).units >= 1,
-        `${section}/${slug}: ${id} is out of stock`
+        known.get(id).units >= minimum,
+        `${section}/${slug}: ${id} needs at least ${minimum} units`
       );
     }
   }
@@ -797,7 +803,7 @@ test(`city selections share at most ${PRODUCT_LIMIT} of their products with each
   }
 });
 
-const { orderSelection } = load(
+const { FILL_MIN_UNITS, orderSelection } = load(
   resolve(src, "utils/catalog/landingSelections.ts")
 );
 
@@ -817,7 +823,7 @@ const reachable = (section, selection) => {
 };
 
 for (const locale of LOCALES)
-  test(`${locale} selection texts name only products their selection can show and no counts`, () => {
+  test(`${locale} selection texts name reachable products without promising stock counts`, () => {
     for (const landing of SELECTIONS) {
       const key = `${landing.section}/${landing.slug}`;
       const { selectionText } = getCatalogLandingMessages(
@@ -828,14 +834,16 @@ for (const locale of LOCALES)
       assert.equal(typeof selectionText, "string", key);
       assert.doesNotMatch(
         selectionText,
-        /\d+\s*(г|гр|шт|моделей|моделі|пач)/u,
+        /\d+\s*(шт|моделей|моделі|пач)/u,
         key
       );
       const slugs = reachable(landing.section, landing.selection).map(
         ({ href }) => `-${href}-`
       );
       const names =
-        selectionText.match(/[A-Za-z][A-Za-z0-9]*(?: [A-Za-z0-9]+)*/g) ?? [];
+        selectionText
+          .replace(/\s+\d+(?:[.,]\d+)?\s*(?:см|г|бал\p{L}*)(?!\p{L})/gu, " ")
+          .match(/[A-Za-z][A-Za-z0-9]*(?: [A-Za-z0-9]+)*/g) ?? [];
       assert.ok(names.length > 0, key);
       for (const name of names) {
         const slug = `-${name.toLowerCase().replace(/ /g, "-")}-`;

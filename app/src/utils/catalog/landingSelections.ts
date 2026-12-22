@@ -161,20 +161,20 @@ export const LANDING_SELECTIONS: Record<
     },
     zhytomyr: {
       products: [
+        product(922, "kalyan-hornet-flash-fioletovij"),
+        product(926, "kalyan-hornet-m490-bilij"),
+        product(928, "kalyan-hornet-max-chervonij"),
+        product(918, "kalyan-hornet-eco-01"),
+        product(923, "kalyan-hornet-flash-sinij"),
+        product(927, "kalyan-hornet-m490-chornij"),
+        product(929, "kalyan-hornet-max-chornij"),
+        product(924, "kalyan-hornet-flash-zhovtij"),
+        product(930, "kalyan-hornet-max-fioletovij"),
+        product(931, "kalyan-hornet-max-zelenij"),
         product(234, "kalyan-yahya-stick"),
-        product(2230, "kalyan-yahya-stick-full-version"),
-        product(187, "kal-ya-n-yahya-sky-sriblyastij"),
-        product(2229, "kalyan-yahya-sky-full-version"),
-        product(191, "kal-ya-n-gramm-solo-chornij"),
-        product(587, "shahta-kalyanu-gramm-solo-black"),
-        product(190, "kal-ya-n-gramm-solo-sriblyastij"),
-        product(586, "shahta-kalyanu-gramm-solo-silver"),
-        product(227, "kalyan-yahya-snake"),
-        product(204, "kal-ya-n-yahya-kernel-mini-chornij"),
-        product(244, "kalyan-yahya-lotus-click-mini-sinij"),
-        product(245, "kalyan-yahya-lotus-click-mini-chervonij")
+        product(2230, "kalyan-yahya-stick-full-version")
       ],
-      fill: byId(589, 590, 588, 225, 222, 248)
+      fill: byId(919, 920, 935, 936, 937)
     },
     khmelnytskyi: {
       products: [
@@ -225,24 +225,24 @@ export const LANDING_SELECTIONS: Record<
         product(662, "shahta-kalyanu-karma-3-2-yellow"),
         product(667, "shahta-kalyanu-karma-3-3-brown")
       ],
-      fill: byId(642, 645, 654, 657, 658, 664, 665, 666)
+      fill: byId(642, 645, 654, 657, 664, 665, 666)
     },
     rivne: {
       products: [
         product(892, "kalyan-totem-monolit-micra-space-black"),
-        product(652, "shahta-kalyanu-karma-3-0-mini-black"),
-        product(280, "shahta-kalyanu-gramm-eco-mini-chorno-zolotij"),
+        product(222, "kalyan-yahya-skull-sinij"),
+        product(739, "shahta-kalyanu-aroma-mini-chornij"),
         product(891, "kalyan-totem-monolit-micra-silver-shine"),
-        product(651, "shahta-kalyanu-karma-3-0-mini-walnut"),
-        product(283, "shahta-kalyanu-gramm-eco-mini-svitle-derevo"),
+        product(934, "kalyan-hornet-tower-mini"),
+        product(740, "shahta-kalyanu-aroma-mini-bilij"),
         product(887, "kalyan-totem-monolit-micra-orange-acid"),
-        product(281, "shahta-kalyanu-gramm-eco-mini-chorno-chervonij"),
+        product(225, "kalyan-yahya-skull-chervonij"),
         product(882, "kalyan-totem-monolit-micra-green-acid"),
-        product(284, "shahta-kalyanu-gramm-eco-mini-chorno-fioletovij"),
+        product(752, "shahta-kalyanu-aroma-charlie-mini-chornij"),
         product(881, "kalyan-totem-monolit-micra-emerald-green"),
-        product(282, "shahta-kalyanu-gramm-eco-mini-chorno-sriblyastij")
+        product(751, "shahta-kalyanu-aroma-charlie-mini-bilij")
       ],
-      fill: byId(879, 624, 752, 751, 784, 785)
+      fill: byId(879, 784, 785, 741, 742)
     }
   },
   swipe: {
@@ -595,8 +595,8 @@ export const LANDING_SELECTIONS: Record<
     vinnytsia: {
       products: [
         product(
-          126,
-          "beztyutyunova-sumish-swipe-apple-tart-yablunevij-pirig-50-gr"
+          2287,
+          "beztyutyunova-sumish-swipe-zhushenka-zgushhene-moloko-50-gr"
         ),
         product(
           674,
@@ -625,7 +625,7 @@ export const LANDING_SELECTIONS: Record<
         ),
         product(1356, "beztyutyunova-sumish-swipe-banana-jelly-250-g")
       ],
-      fill: byId(2287, 716, 1369, 133, 698, 1395)
+      fill: byId(716, 1369, 133, 698, 1395)
     },
     zhytomyr: {
       products: [
@@ -642,7 +642,7 @@ export const LANDING_SELECTIONS: Record<
         product(711, "beznikotinova-sumish-swipe-strawberry-poluniczya-100-gr"),
         product(1393, "beztyutyunova-sumish-swipe-strawberry-250-g")
       ],
-      fill: byId(160, 712, 1415, 139, 1414, 2300, 678, 1416)
+      fill: byId(160, 712, 1415, 1414, 2300, 678, 1416)
     },
     khmelnytskyi: {
       products: [
@@ -668,7 +668,7 @@ export const LANDING_SELECTIONS: Record<
         product(705, "beznikotinova-sumish-swipe-peach-persik-100-gr"),
         product(1390, "beztyutyunova-sumish-swipe-peach-250-g")
       ],
-      fill: byId(151, 703, 1392, 126, 674, 1411)
+      fill: byId(151, 703, 1392, 674, 1411)
     },
     poltava: {
       products: [

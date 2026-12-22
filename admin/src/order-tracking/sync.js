@@ -6,7 +6,7 @@ const { queueOrderReport } = require("../order-report/events");
 const { refreshOrderHeader } = require("../order-telegram/header");
 const { queueActiveRefresh } = require("../order-telegram/active-scheduler");
 const { STATUS } = require("../order-telegram/texts");
-const { BLOCKED, observe } = require("./evidence");
+const { BLOCKED, observe, provenReceipt } = require("./evidence");
 const { getDocuments } = require("./nova");
 const { PROBLEM_PRIORITY, progressOf } = require("./progress");
 const {
@@ -55,18 +55,30 @@ const withCurrentPoll = (strapi, snapshot, { now, live, signal }, work) => {
   });
 };
 
-const collectionKey = ({ carrier, confirmedFor, collectedFor }, key) => {
-  if (BLOCKED.has(carrier.stage)) return null;
-  if (carrier.stage === "delivered" &&
-    (carrier.identity === "matched" || (carrier.identity === "missing" && confirmedFor === key))) return key;
-  return collectedFor;
+const collectionKey = (shipment, key) => {
+  if (BLOCKED.has(shipment.carrier.stage)) return null;
+  return provenReceipt(shipment, key) ? key : shipment.collectedFor;
+};
+
+const saveShipments = async (trx, id, shipments, key, receiptOnly = false) => {
+  let collectionChanged = false;
+  for (const shipment of shipments) {
+    const { slot, ttn, carrier, confirmedFor, collectedFor } = shipment;
+    const collected = collectionKey(shipment, key);
+    if ((collectedFor === key) !== (collected === key)) collectionChanged = true;
+    const fields = receiptOnly ? { collected_for: collected } :
+      { carrier: JSON.stringify(carrier), confirmed_for: confirmedFor, collected_for: collected };
+    const changed = await trx(SHIPMENTS).where({ order_id: id, slot, ttn }).update(fields);
+    if (changed !== 1) throw new Error("Shipment changed during reconciliation");
+  }
+  return collectionChanged;
 };
 
 const reconcile = (strapi, snapshot, rows, options, summary) => {
   const { order, state } = snapshot;
   const { id } = order;
   const key = recipientKey(order);
-  let transition = false;
+  let transitionShipments;
   return withCurrentPoll(strapi, snapshot, options, async ({ trx, tracking, current, checkedAt }) => {
     const shipments = state.shipments.map((shipment) => observe(shipment, order, rows, key, checkedAt));
     const manual = snapshot.stamp !== statusStamp(order);
@@ -80,17 +92,9 @@ const reconcile = (strapi, snapshot, rows, options, summary) => {
       return outcome;
     }
 
-    transition = done || ship;
-    let collectionChanged = false;
-    for (const shipment of shipments) {
-      const { slot, ttn, carrier, confirmedFor, collectedFor } = shipment;
-      const collected = collectionKey(shipment, key);
-      if ((collectedFor === key) !== (collected === key)) collectionChanged = true;
-      const changed = await trx(SHIPMENTS).where({ order_id: id, slot, ttn })
-        .update({ carrier: JSON.stringify(carrier), confirmed_for: confirmedFor, collected_for: collected });
-      if (changed !== 1) throw new Error("Shipment changed during reconciliation");
-    }
-    if (transition) {
+    if (done || ship) transitionShipments = shipments;
+    const collectionChanged = await saveShipments(trx, id, shipments, key);
+    if (done || ship) {
       const orderStatus = done ? STATUS.done : STATUS.shipped;
       const saved = await strapi.documents(ORDER_UID).update({
         documentId: order.documentId,
@@ -106,10 +110,12 @@ const reconcile = (strapi, snapshot, rows, options, summary) => {
     queueActiveRefresh(strapi);
     return outcome;
   }).catch(async (error) => {
-    if (!transition) throw error;
+    if (!transitionShipments) throw error;
     // The rollback released the order lock. A newer poll or manual edit may already have won.
-    await withCurrentPoll(strapi, snapshot, options, async ({ tracking }) => {
+    await withCurrentPoll(strapi, snapshot, options, async ({ trx, tracking }) => {
+      const collectionChanged = await saveShipments(trx, id, transitionShipments, key, true);
       await tracking.update({ failed_for: key });
+      if (collectionChanged) queueOrderReport(strapi, id);
       queueActiveRefresh(strapi);
     });
     return "failed";

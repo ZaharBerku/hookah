@@ -211,4 +211,10 @@ const observe = (shipment, order, rows, key, checkedAt) => {
   };
 };
 
-module.exports = { assess, observe, BLOCKED };
+const verifiedRecipient = ({ carrier, confirmedFor }, key) =>
+  carrier.identity === "matched" || (carrier.identity === "missing" && confirmedFor === key);
+
+const provenReceipt = (shipment, key) =>
+  shipment.carrier.stage === "delivered" && verifiedRecipient(shipment, key);
+
+module.exports = { assess, observe, BLOCKED, verifiedRecipient, provenReceipt };

@@ -803,21 +803,25 @@ test("expired proposals lose their payload, fresh approvals and replay markers s
   await expireProposals(f.db, time);
 });
 
-test("a failing stock reservation rolls back carrier evidence, the order and queued effects", async () => {
+test("a failed stock reservation keeps a proven receipt and reports it only once across repeated polls", async () => {
   const product = await f.catalog.coal(1);
   const order = await makeOrder(product);
   const ttn = number();
   await add(order, ttn);
   await f.orders().where({ id: order.id }).update({ stock_reserved: false });
-  strapi.orderReportClient = report.client;
+  await settle();
+  const key = recipientKey(await recipient(order));
+  const reports = [];
+  strapi.orderReportSinks = [{ name: "test", run: (_, id) => reports.push(id) }];
   const result = await syncTracking(strapi, { now, fetchImpl: async () => reply([row(ttn)]) });
   await settle();
   assert.equal(result.failed, 1);
   assert.equal(await f.statusOf(order), PROCESSING);
   assert.equal((await state(order)).shipments[0].carrier, null);
-  assert.equal((await state(order)).shipments[0].collectedFor, null);
+  assert.equal((await state(order)).shipments[0].collectedFor, key);
+  assert.equal((await f.db(TRACKING).where({ order_id: order.id }).first()).failed_for, key);
   assert.deepEqual(telegram.calls, []);
-  assert.deepEqual(report.calls, []);
+  assert.deepEqual(reports, [order.id]);
   assert.equal((await progress(order)).problem, "transition");
   const orders = await loadActiveOrders(strapi, time);
   const entry = orders.find(({ id }) => id === order.id);
@@ -825,6 +829,8 @@ test("a failing stock reservation rolls back carrier evidence, the order and que
   next();
   assert.equal((await syncTracking(strapi, { now, fetchImpl: async () => reply([row(ttn)]) })).failed, 1);
   assert.equal((await progress(order)).problem, "transition");
+  await settle();
+  assert.deepEqual(reports, [order.id]);
   await f.setStock(product, 1);
   next();
   assert.equal((await poll([row(ttn)])).done, 1);

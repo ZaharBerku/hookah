@@ -24,7 +24,10 @@ test("parcel commands use one explicit slot or default to one of one", () => {
 });
 
 test("parcel notes without tracking intent keep the manual status command", () => {
-  for (const note of ["ok", "👍", "- відправлено", ".", "відправлено 2 посилки", "ТТН 1234", "ТТН 1234: 2 місця", "ТТН 1"]) {
+  for (const note of [
+    "ok", "👍", "- відправлено", ".", "відправлено 2 посилки", "ТТН 1234", "ТТН 1234: 2 місця", "ТТН 1",
+    "відправлено о 14:30", "сьогодні о 9:15", "відправлено, місць: 2", "дзвонити: 22 33 44",
+  ]) {
     assert.deepEqual(parseComment(`📦${note}`), parseComment("📦"), note);
   }
 });

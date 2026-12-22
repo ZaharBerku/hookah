@@ -48,7 +48,7 @@ const parseTracking = (rest) => {
     latinSlotStart.test(text) || (slotArgument.test(text) && !ttnLabel.test(text));
   const shipment = parcel.exec(text);
   if (!looksLikeCommand && (text.match(/\p{N}/gu)?.length ?? 0) < 10 &&
-    !(shipment?.[5] && parsePositions(shipment[5]))) return null;
+    !(ttnLabel.test(text) && shipment?.[5] && parsePositions(shipment[5]))) return null;
   if (shipment) {
     const [, replace, position, count, input, list] = shipment;
     const ttn = input.replace(ttnLabel, "").replace(/\p{Zs}/gu, "");

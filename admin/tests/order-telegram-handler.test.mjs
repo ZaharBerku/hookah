@@ -17,7 +17,7 @@ import { createFakeSheet } from "./support/fake-sheet.mjs";
 import { fakeClient } from "./support/telegram-client.mjs";
 
 const require = createRequire(import.meta.url);
-const { ORDER_COMMENT_UID } = require("../src/order-telegram/content-types.js");
+const { ORDER_COMMENT_UID, ORDER_POST_UID } = require("../src/order-telegram/content-types.js");
 const { findPostByThread, registerOrderPosts } = require("../src/order-telegram/posts.js");
 const { readOrderTelegramConfig } = require("../src/order-telegram/settings.js");
 const { REPLIES } = require("../src/order-telegram/texts.js");
@@ -234,6 +234,12 @@ test("a reply to a comment with 📦 changes the status by its thread", async ()
   assert.equal(await handle(update), "changed");
   assert.equal(await f.statusOf(order), SHIPPED);
   assert.equal((await commentRow(messageOf(update).message_id)).statusSet, SHIPPED);
+});
+
+test("a shipping note with a time marks the order shipped", async () => {
+  const order = await postedOrder();
+  assert.equal(await handle(say(order, "📦 відправлено о 14:30")), "changed");
+  assert.equal(await f.statusOf(order), SHIPPED);
 });
 
 test("a 👌 comment confirms the order and keeps its stock reserved", async () => {
@@ -1676,12 +1682,19 @@ test("a long product rejection is sent as bounded replies to the same comment", 
   await assertUntouched(order, before);
 });
 
-for (const edited of [true, false]) {
-  test(`reopening ${edited ? "clears swapped" : "preserves unchanged"} parcel positions and cash`, async (t) => {
+for (const { name, edit, viaDone, lookupFails } of [
+  { name: "reopening preserves unchanged parcel positions and cash" },
+  { name: "reopening clears swapped parcel positions and cash", edit: "swap" },
+  { name: "reopening clears positions and cash after a bot removal and a manual replacement", edit: "replace" },
+  { name: "leaving cancellation for completion clears swapped positions before reopening", edit: "swap", viaDone: true },
+  { name: "reopening clears positions without blocking the order when the post check fails", lookupFails: true },
+]) {
+  test(name, async (t) => {
     const previous = strapi.config.get("order-tracking");
     t.after(() => strapi.config.set("order-tracking", previous));
     strapi.config.set("order-tracking", { mode: "live", verified: true, apiKey: "test" });
     const order = await itemOrder([1, 1]);
+    if (edit === "replace") assert.equal(await handle(say(order, "➖ 2")), "items");
     const ttn = String(20450000000000 + order.id);
     assert.equal(await handle(say(order, `📦 1/2 ${ttn}: 1`)), "tracking");
     const recipient = await strapi.db.query(ORDER_UID).findOne({ where: { id: order.id } });
@@ -1695,13 +1708,30 @@ for (const edited of [true, false]) {
     };
     assert.equal(await cash(), 50);
     await f.updateOrder(order, { orderStatus: CANCELLED });
-    if (edited) await f.updateOrder(order, { order: [...order.items].reverse() });
+    if (edit === "swap") await f.updateOrder(order, { order: [...order.items].reverse() });
+    if (edit === "replace") {
+      await f.updateOrder(order, { order: [{ ...order.items[1], position: 1, quantity: 3 }] });
+    }
+    if (viaDone) {
+      await f.updateOrder(order, { orderStatus: DONE });
+      assert.equal((await readTracking(f.db, order.id)).shipments[0].positions, null);
+    }
+    if (lookupFails) {
+      await settle();
+      const unsubscribe = strapi.db.lifecycles.subscribe({
+        models: [ORDER_POST_UID],
+        beforeFindMany() {
+          unsubscribe();
+          throw new Error("post lookup failed");
+        },
+      });
+    }
     await f.updateOrder(order, { orderStatus: PROCESSING });
     await settle();
     const [shipment] = (await readTracking(f.db, order.id)).shipments;
     assert.equal(shipment.ttn, ttn);
     assert.equal(shipment.collectedFor, key);
-    assert.deepEqual(shipment.positions, edited ? null : [1]);
-    assert.equal(await cash(), edited ? "" : 50);
+    assert.deepEqual(shipment.positions, edit || lookupFails ? null : [1]);
+    assert.equal(await cash(), edit || lookupFails ? "" : 50);
   });
 }

@@ -267,6 +267,22 @@ test("retryAfter pauses the entire sweep and queued pins until the deadline", as
   assert.deepEqual(calls, [pin(first), pin(first), pin(second)]);
 });
 
+test("closing during retryAfter never unpins a post whose first pin was denied", async () => {
+  const order = await post(PROCESSING);
+  const limited = await post(SHIPPED);
+  intercept = () => { throw new TelegramError("denied", 403); };
+  await reconcile(order);
+  intercept = () => { throw new TelegramError("slow down", 429, 13); };
+  await reconcile(limited);
+  intercept = null;
+  await reconcile(order);
+  await setStatus(order, DONE);
+  await reconcile(order);
+  time += 60_000;
+  await start().tick();
+  assert.deepEqual(calls, [pin(order), pin(limited), pin(limited)]);
+});
+
 test("closing and reopening a manually unpinned order during retryAfter restores its pin once", async () => {
   const order = await post(PROCESSING);
   const limited = await post(SHIPPED);

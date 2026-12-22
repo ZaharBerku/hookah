@@ -704,7 +704,7 @@ The recipient can name a trusted person to collect the parcel in the Nova Poshta
 
 Forward changes between processing, confirmed and shipped keep tracking active, including standalone 👌 and 📦. A backstep, reopening a closed order or a missing or inconsistent status stamp pauses automatic transitions. Later forward commands, slot edits and recipient verification preserve the pause. To resume an open tracked order, send `📦 resume` and then `📦 confirm <code>`. This keeps all numbers and waits for fresh carrier evidence. Repeating a number without a position list or repeating a count has no effect.
 
-If the order lines no longer match the published post, the bot rejects new position lists and clears stored lists when a cancelled order reopens. Waybill numbers and recorded receipts stay in place.
+The bot rejects new position lists if the order lines no longer match the published post. When an order leaves the cancelled status, it keeps stored lists only if the items have never changed and still match the post. Otherwise the bot clears the lists and you must send them again. Waybill numbers and recorded receipts stay in place.
 
 One sequential request per order covers at most 99 numbers, with a ten-second timeout and a 2 MiB response limit. Each transition requires a single successful response covering every slot from 1 through N. The poller checks `Number`, the creation time against the order, and `PhoneRecipient` against the order phone. It checks available recipient names, city and branch for conflicts. The request phone, a masked phone and the sender phone cannot establish identity. Dates are interpreted in Kyiv time to the second. Unknown formats and ambiguous times require review.
 

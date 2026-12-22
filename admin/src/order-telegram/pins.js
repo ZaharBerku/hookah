@@ -81,7 +81,7 @@ const apply = async (strapi, worker, orderId, { call, now = Date.now, signal, ba
   const samePost = Number(saved?.message_id) === messageId;
   if (samePost && saved.missing) return;
   if (worker.pauseUntil > now()) {
-    if (saved && !pending) {
+    if (saved?.state === "pinned") {
       await db(TABLE).where({ order_id: orderId }).update({ state: "pending", message_id: messageId, missing: false });
     }
     return;

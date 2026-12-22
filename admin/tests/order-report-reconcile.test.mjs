@@ -14,7 +14,7 @@ const {
   startOrderReportReconcile,
   stopOrderReportReconcile,
 } = require("../src/order-report/reconcile.js");
-const { TRACKING, SHIPMENTS } = require("../src/order-tracking/store");
+const { TRACKING, SHIPMENTS, trackingConfig } = require("../src/order-tracking/store");
 const { resetLayoutCache } = require("../src/order-report/layout.js");
 const { changeOrderItems } = require("../src/api/order/utils/order-item-changes.js");
 const { REASON } = require("../src/order-telegram/texts.js");
@@ -424,13 +424,20 @@ for (const mode of ["live", "off", "dry-run"]) {
 }
 
 test("reconciliation still covers recent orders without tracking tables", async (t) => {
-  await createOrder({ created: daysAgo(1) });
+  const previous = strapi.config.get("order-tracking");
+  t.after(() => strapi.config.set("order-tracking", previous));
+  strapi.config.set("order-tracking", { mode: "live", apiKey: "test", verified: true });
+  assert.equal(trackingConfig(strapi).mode, "live");
+  await createOrder({ created: daysAgo(30) });
+  const recent = await createOrder({ created: daysAgo(1) });
   for (const table of [TRACKING, SHIPMENTS]) {
     await f.db.schema.renameTable(table, table + "_hidden");
     t.after(async () => {
       await f.db.schema.renameTable(table + "_hidden", table);
     });
   }
-  const result = await reconcileOrders(strapi, { now: NOW, client: createFakeSheet().client, pauseMs: 0 });
+  const fake = createFakeSheet();
+  const result = await reconcileOrders(strapi, { now: NOW, client: fake.client, pauseMs: 0 });
   assert.deepEqual(result, { ...SUMMARY, total: 1, synced: 1 });
+  assert.equal(fake.findRow(INCOME, "B", recent.id), 2);
 });

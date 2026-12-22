@@ -32,21 +32,6 @@ const { CITY_SLUGS, LANDING_SECTIONS, LANDING_SECTION_KEYS, landingCities } =
   registry;
 const { MAIN_CITIES } = registry;
 
-const cityTexts = (city, prefix) => ({
-  name: `${prefix} ${city}`,
-  title: `${prefix} ${city} heading`,
-  Metadata: {
-    title: `${prefix} ${city} title | Hookah Store`,
-    description: `${prefix} ${city} description`
-  },
-  delivery: [{ title: `Delivery ${city}`, paragraphs: ["Delivery text"] }],
-  sections: [{ title: `About ${city}`, paragraphs: ["About text"] }],
-  faq: [
-    { title: "Question one?", subtitle: "Answer one." },
-    { title: "Question two?", subtitle: "Answer two." }
-  ]
-});
-
 const markdownLinks = (text) =>
   [...text.matchAll(/\[([^\]]+)\]\(([^)]+)\)/g)].map(([, name, href]) => [
     href,
@@ -123,6 +108,60 @@ test("the registry keeps every section's landings on unique, product-free slugs"
     parseProductUrl("/uk/tobacco/swipe/126-beztyutyunova-sumish-swipe")?.path,
     ["tobacco", "swipe", "126-beztyutyunova-sumish-swipe"]
   );
+});
+
+test("city pages require nonempty fields, paragraphs, answers and selection copy", () => {
+  const messages = structuredClone(realMessages.uk);
+  const original = messages.Hookah.Landings.rivne;
+  for (const patch of [
+    { name: " " },
+    { title: " " },
+    { Metadata: { ...original.Metadata, description: "" } },
+    { Metadata: { ...original.Metadata, title: " " } },
+    { sections: [{ paragraphs: ["  "] }] },
+    { faq: [{ title: "Question", subtitle: "" }] },
+    { faq: [{ title: "", subtitle: "Answer" }] },
+    { selectionText: " " }
+  ]) {
+    messages.Hookah.Landings.rivne = { ...original, ...patch };
+    assert.equal(
+      registry.getCatalogLandingMessages(messages, "hookah", "rivne"),
+      undefined,
+      JSON.stringify(patch)
+    );
+  }
+});
+
+test("every static city link in hub texts leads to a ready translation", () => {
+  for (const locale of LOCALES) {
+    const m = realMessages[locale];
+    const hubs = [
+      m.Hookah.Main,
+      m.Coal.Main,
+      m.Tobacco.Brands.swipe,
+      m.Bong.Types.bonhy,
+      m.Pod.Types["pod-systemy"],
+      ...Object.values(m.CityLandings).map(({ Links }) => Links)
+    ];
+    const links = new Set(
+      hubs.flatMap((hub) =>
+        markdownLinks(
+          JSON.stringify([hub?.sections, hub?.faq, hub?.intro])
+        ).map(([href]) => href)
+      )
+    );
+    for (const landing of registry.CATALOG_LANDINGS.filter(
+      ({ city }) => city
+    )) {
+      const href = `/${locale}/${registry.landingPath(landing)}`;
+      if (landing.section === "hookah") assert.ok(links.has(href), href);
+      if (links.has(href))
+        assert.ok(
+          registry.getCatalogLandingMessages(m, landing.section, landing.slug),
+          href
+        );
+    }
+  }
 });
 
 test("same-city links only lead to translated pages in other sections", () => {
@@ -553,75 +592,94 @@ for (const locale of LOCALES) {
     }
   });
 
-  test(`missing city texts prevent indexing and links only in the affected locale in ${locale}`, async (t) => {
-    withBase(t);
-    const other = locale === "uk" ? "ru" : "uk";
-    const localized = structuredClone(realMessages);
-    const slug = "rivne";
-    const entries = (m) => [
-      m.Hookah.Landings,
-      m.CityLandings.swipe.Cities,
-      m.CityLandings.bong.Cities,
-      m.CityLandings.coal.Cities,
-      m.Pod.Types["pod-systemy"].Landings
-    ];
-    for (const entriesByCity of entries(localized[locale]))
-      delete entriesByCity[slug];
-    for (const entriesByCity of entries(localized[other]))
-      entriesByCity[slug] ??= cityTexts(slug, "Test");
-    const loader = createLoader({
-      ...pageStubs(localized, strapi({ total: 5 }), []),
-      "../../messages/uk.json": localized.uk,
-      "../../messages/ru.json": localized.ru
-    });
-    const sitemap = loader(
-      resolve(src, "app/sitemapCatalogLandings.ts")
-    ).default;
-    const { landingCityMenu } = loader(resolve(src, "lib/landingCityLinks.ts"));
-    const { catalogLandingRoute } = loader(
-      resolve(src, "lib/catalogLanding.tsx")
-    );
-    for (const section of ["hookah", "swipe", "bong", "coal", "pod"]) {
-      const landing = registry.catalogLandingOf(section, slug);
-      const path = registry.landingPath(landing);
-      const totals = { [path]: 5 };
-      assert.deepEqual(
-        sitemap(
-          { uk: new Map(), ru: new Map() },
-          { uk: totals, ru: totals }
-        ).map(({ url }) => url),
-        [`${BASE}/${other}/${path}`],
-        path
-      );
-      const route = catalogLandingRoute(section, slug);
-      const missing = await route.generateMetadata(request(locale));
-      assert.equal(missing.robots.index, false, path);
-      assert.equal(missing.alternates, undefined, path);
-      await assert.rejects(route.Page(request(locale)), isNotFound, path);
-      const translated = await route.generateMetadata(request(other));
-      assert.equal(translated.robots, undefined, path);
-      assert.equal(translated.alternates.canonical, `${BASE}/${other}/${path}`);
-      assert.equal(translated.alternates.languages, undefined);
-      if (["bong", "coal", "pod"].includes(section)) {
-        const tree = await route.Page(request(other));
-        assert.equal(
-          find(tree, ProductsPage).props.category,
-          LANDING_SECTIONS[section].category
-        );
-        assert.equal(find(tree, LandingSelection), undefined);
+  for (const [scenario, incomplete] of [
+    ["missing", () => undefined],
+    ["blank heading only", () => ({ title: "" })],
+    [
+      "metadata without content",
+      (entry) => ({ ...entry, sections: [], faq: [] })
+    ]
+  ]) {
+    test(`${scenario} city texts prevent indexing and links only in the affected locale in ${locale}`, async (t) => {
+      withBase(t);
+      const other = locale === "uk" ? "ru" : "uk";
+      const localized = structuredClone(realMessages);
+      const slug = "rivne";
+      const entries = (m) => [
+        m.Hookah.Landings,
+        m.CityLandings.swipe.Cities,
+        m.CityLandings.bong.Cities,
+        m.CityLandings.coal.Cities,
+        m.Pod.Types["pod-systemy"].Landings
+      ];
+      for (const entriesByCity of entries(localized[locale])) {
+        const entry = incomplete(entriesByCity[slug]);
+        if (entry) entriesByCity[slug] = entry;
+        else delete entriesByCity[slug];
       }
-      if (section !== "hookah") {
-        for (const language of LOCALES) {
-          const menu = landingCityMenu(localized[language], language, section);
+      const loader = createLoader({
+        ...pageStubs(localized, strapi({ total: 5 }), []),
+        "../../messages/uk.json": localized.uk,
+        "../../messages/ru.json": localized.ru
+      });
+      const sitemap = loader(
+        resolve(src, "app/sitemapCatalogLandings.ts")
+      ).default;
+      const { landingCityMenu } = loader(
+        resolve(src, "lib/landingCityLinks.ts")
+      );
+      const { catalogLandingRoute } = loader(
+        resolve(src, "lib/catalogLanding.tsx")
+      );
+      for (const section of ["hookah", "swipe", "bong", "coal", "pod"]) {
+        const landing = registry.catalogLandingOf(section, slug);
+        const path = registry.landingPath(landing);
+        const totals = { [path]: 5 };
+        assert.deepEqual(
+          sitemap(
+            { uk: new Map(), ru: new Map() },
+            { uk: totals, ru: totals }
+          ).map(({ url }) => url),
+          [`${BASE}/${other}/${path}`],
+          path
+        );
+        const route = catalogLandingRoute(section, slug);
+        const missing = await route.generateMetadata(request(locale));
+        assert.equal(missing.robots.index, false, path);
+        assert.equal(missing.alternates, undefined, path);
+        await assert.rejects(route.Page(request(locale)), isNotFound, path);
+        const translated = await route.generateMetadata(request(other));
+        assert.equal(translated.robots, undefined, path);
+        assert.equal(
+          translated.alternates.canonical,
+          `${BASE}/${other}/${path}`
+        );
+        assert.equal(translated.alternates.languages, undefined);
+        if (["bong", "coal", "pod"].includes(section)) {
+          const tree = await route.Page(request(other));
           assert.equal(
-            menu.links.some(({ href }) => href === `/${language}/${path}`),
-            language === other,
-            path
+            find(tree, ProductsPage).props.category,
+            LANDING_SECTIONS[section].category
           );
+          assert.equal(find(tree, LandingSelection), undefined);
+        }
+        if (section !== "hookah") {
+          for (const language of LOCALES) {
+            const menu = landingCityMenu(
+              localized[language],
+              language,
+              section
+            );
+            assert.equal(
+              menu.links.some(({ href }) => href === `/${language}/${path}`),
+              language === other,
+              path
+            );
+          }
         }
       }
-    }
-  });
+    });
+  }
 
   test(`unregistered city routes return not found in ${locale}`, async () => {
     const route = loadLanding().catalogLandingRoute("swipe", "london");

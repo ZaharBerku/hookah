@@ -823,9 +823,8 @@ test(`city selections share at most ${PRODUCT_LIMIT} of their products with each
   }
 });
 
-const { FILL_MIN_UNITS, orderSelection } = load(
-  resolve(src, "utils/catalog/landingSelections.ts")
-);
+const { FILL_MIN_UNITS, MIN_SELECTION_SIZE, orderSelection, selectionFilters } =
+  load(resolve(src, "utils/catalog/landingSelections.ts"));
 
 // The products a selection can show: its picks, and every product its fill-up conditions admit.
 const reachable = (section, selection) => {
@@ -870,6 +869,47 @@ for (const locale of LOCALES)
       }
     }
   });
+
+const showAvailable = (section, slug, soldOut) => {
+  const { selection } = SELECTIONS.find(
+    (page) => page.section === section && page.slug === slug
+  );
+  const { ids, fill } = selectionFilters(selection, {});
+  const reserves = fill.and.find(({ odId }) => odId?.in).odId.in;
+  const cards = (list) =>
+    list
+      .filter((id) => !soldOut.has(id))
+      .map((odId) => ({ attributes: { odId } }));
+  return new Set(
+    orderSelection(ids, cards(ids), cards(reserves)).map(
+      ({ attributes }) => attributes.odId
+    )
+  );
+};
+
+test("one missing pack is replaced by an eligible reserve", () => {
+  const shown = showAvailable("swipe", "zhytomyr", new Set([140]));
+  assert.equal(shown.size, 12);
+  assert.ok(!shown.has(140));
+  assert.ok(shown.has(160));
+});
+
+test("an exhausted reserve leaves a shorter selection", () => {
+  const missing = new Set([140, 160, 712, 1415, 1414, 2300, 678, 1416]);
+  const shown = showAvailable("swipe", "zhytomyr", missing);
+  assert.equal(shown.size, 11);
+  assert.equal(shown.intersection(missing).size, 0);
+});
+
+test("hookah selections remain distinct after replacing sold-out products", () => {
+  const missing = new Set([
+    750, 749, 782, 783, 800, 802, 803, 804, 892, 222, 891, 934, 887, 225, 882
+  ]);
+  const first = showAvailable("hookah", "khmelnytskyi", missing);
+  const second = showAvailable("hookah", "rivne", missing);
+  assert.ok(Math.min(first.size, second.size) >= MIN_SELECTION_SIZE);
+  assert.ok(setJaccard(first, second) <= PRODUCT_LIMIT);
+});
 
 test("a selection keeps its own order, refills sold-out picks from the fill-up and never grows past its list", () => {
   const card = (odId) => ({ attributes: { odId } });

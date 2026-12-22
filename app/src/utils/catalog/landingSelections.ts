@@ -191,7 +191,7 @@ export const LANDING_SELECTIONS: Record<
         product(742, "shahta-kalyanu-aroma-x-ray-mini-bilij"),
         product(780, "shahta-kalyanu-aroma-x-ray-bilij")
       ],
-      fill: byId(739, 740, 800, 802, 803, 804)
+      fill: byId(800, 802, 803, 804)
     },
     poltava: {
       products: [
@@ -242,7 +242,7 @@ export const LANDING_SELECTIONS: Record<
         product(881, "kalyan-totem-monolit-micra-emerald-green"),
         product(751, "shahta-kalyanu-aroma-charlie-mini-bilij")
       ],
-      fill: byId(879, 784, 785, 741, 742)
+      fill: byId(879, 244, 245, 204)
     }
   },
   swipe: {

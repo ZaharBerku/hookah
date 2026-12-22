@@ -301,6 +301,27 @@ export const messageAt = (messages: unknown, path: string): unknown =>
 export const landingNamespace = ({ section, slug }: CatalogLanding) =>
   `${LANDING_SECTIONS[section].namespace}.${slug}`;
 
+const hasText = (value: unknown) =>
+  typeof value === "string" && value.trim().length > 0;
+
+const cityTextsReady = (entry: MessageObject, landing: CatalogLanding) =>
+  hasText(entry.name) &&
+  hasText(entry.title) &&
+  hasText(messageAt(entry, "Metadata.title")) &&
+  hasText(messageAt(entry, "Metadata.description")) &&
+  (!landing.selection || hasText(entry.selectionText)) &&
+  Array.isArray(entry.sections) &&
+  entry.sections.length > 0 &&
+  entry.sections.every(
+    (section) =>
+      Array.isArray(section?.paragraphs) &&
+      section.paragraphs.length > 0 &&
+      section.paragraphs.every(hasText)
+  ) &&
+  Array.isArray(entry.faq) &&
+  entry.faq.length > 0 &&
+  entry.faq.every((item) => hasText(item?.title) && hasText(item?.subtitle));
+
 export function getCatalogLandingMessages(
   messages: unknown,
   section: LandingSectionKey,
@@ -309,13 +330,14 @@ export function getCatalogLandingMessages(
   const landing = catalogLandingOf(section, slug);
   if (!landing) return;
   const entry = messageAt(messages, landingNamespace(landing));
+  if (!entry || typeof entry !== "object" || Array.isArray(entry)) return;
+  const texts = entry as MessageObject;
   if (
-    entry !== null &&
-    typeof entry === "object" &&
-    typeof (entry as MessageObject).title === "string"
-  ) {
-    return entry as MessageObject;
-  }
+    landing.city
+      ? cityTextsReady(texts, landing)
+      : typeof texts.title === "string"
+  )
+    return texts;
 }
 
 export const landingCrumbName = (

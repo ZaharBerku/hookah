@@ -22,7 +22,15 @@ let nextId = 7000;
 let nextChannel = -1001000000000;
 const clock = { now: () => time, pause: async (ms) => { time += ms; } };
 const refresh = () => refreshActiveIndex(strapi, clock);
+const drain = async () => {
+  for (let i = 0; i < 100; i++) {
+    const result = await refresh();
+    if (result !== "pending") return result;
+  }
+  assert.fail("index did not finish a sweep");
+};
 const sends = () => calls.filter(({ method }) => method === "sendMessage");
+const edits = () => calls.filter(({ method }) => method === "editMessageText");
 const pinCalls = () => calls.filter(({ method }) => method === "pinChatMessage");
 const root = () => [...pinned].find((id) => id !== 100);
 const summary = () => messages.get(root());
@@ -143,7 +151,7 @@ test("reuses the one pin and extra pages across restarts, clears stale pages and
   assert.ok(calls.every(({ method }) => ["editMessageText", "sendMessage", "pinChatMessage"].includes(method)));
 });
 
-test("repair restores deleted active pages and a lost pin even without changes", async () => {
+test("repairs deleted pages but respects manual unpins until the first ID is replaced", async () => {
   await batch(51);
   await refresh();
   const first = root();
@@ -152,19 +160,58 @@ test("repair restores deleted active pages and a lost pin even without changes",
   pinned.delete(first);
   time += 3600_000;
   await refresh();
-  assert.equal(root(), first);
+  assert.equal(root(), undefined);
+  assert.equal(pinCalls().length, 1);
   const replacement = [...messages.keys()].find((id) => id !== first && id !== last);
-  assert.ok(summary().includes("/" + replacement + '"'));
+  assert.ok(messages.get(first).includes("/" + replacement + '"'));
   assert.ok(messages.get(last).includes("/" + replacement + '"'));
   assert.equal(messages.size, 3);
+  await insert();
+  await refresh();
+  assert.match(messages.get(first), /Активні замовлення · 52/);
+  assert.equal(root(), undefined);
   messages.delete(first);
-  pinned.delete(first);
   time += 3600_000;
   await refresh();
   assert.notEqual(root(), first);
+  assert.equal(pinCalls().length, 2);
   assert.deepEqual([...pinned], [100, root()]);
   assert.ok(messages.get(replacement).includes("/" + root() + '"'));
   assert.equal(messages.size, 3);
+});
+
+test("a lost pin acknowledgement retries once and CHAT_NOT_MODIFIED completes the pin", async () => {
+  client.intercept = (method, params) => {
+    if (method !== "pinChatMessage") return;
+    if (pinned.has(params.message_id)) throw new TelegramError("Bad Request: CHAT_NOT_MODIFIED", 400);
+    pinned.add(params.message_id);
+    throw new Error("lost acknowledgement");
+  };
+  assert.equal(await refresh(), "failed");
+  time += 60_000;
+  assert.equal(await refresh(), "ok");
+  assert.equal(pinCalls().length, 2);
+  time += 3600_000;
+  assert.equal(await refresh(), "ok");
+  assert.equal(pinCalls().length, 2);
+  assert.equal(sends().length, 1);
+});
+
+test("a page deleted between publication and pin is replaced and pinned only once", async () => {
+  await batch(26);
+  client.intercept = (method, params) => {
+    if (method === "pinChatMessage" && pinCalls().length === 1) messages.delete(params.message_id);
+  };
+  assert.equal(await drain(), "ok");
+  const first = root();
+  assert.equal(pinCalls().length, 2);
+  assert.notEqual(first, pinCalls()[0].message_id);
+  assert.match(summary(), /Активні замовлення · 26/);
+  assert.equal(messages.size, 2);
+  assert.ok([...messages.values()].some((text) => text.includes("/" + first + '"')));
+  time += 3600_000;
+  assert.equal(await drain(), "ok");
+  assert.equal(pinCalls().length, 2);
 });
 
 test("a permission failure or unknown edit error keeps the saved ID and never leaks request data", async (t) => {
@@ -380,12 +427,135 @@ test("a multi-batch load includes the last open order, even with a continuation 
   const orders = await batch(201);
   const last = orders.at(-1);
   await registerOrderPosts(strapi, last.id, [{ messageId: 5533, text: "Private Buyer" }], { firstPart: 2 });
-  await refresh();
+  assert.equal(await drain(), "ok");
   assert.match(summary(), /Активні замовлення.*201/);
   const all = [...messages.values()].join("\n");
   assert.ok(all.includes("№" + last.id + " · без допису"));
   assert.doesNotMatch(all, /5533">/);
   assert.equal(all.match(/№/g).length, 201);
+  assert.equal(pinCalls().length, 1);
+});
+
+test("appends edit the summary first and only the tail, even when a new page opens", async () => {
+  const orders = await batch(240);
+  assert.equal(await drain(), "ok");
+  assert.equal(messages.size, 10);
+  assert.equal(edits()[0].message_id, root());
+  assert.ok(calls.indexOf(pinCalls()[0]) < 6);
+  for (const [id, text] of messages) {
+    if (id !== root()) assert.doesNotMatch(text, /Активні замовлення · 240/);
+  }
+  calls.length = 0;
+  const latest = await insert();
+  assert.equal(await drain(), "ok");
+  assert.equal(edits().length, 2);
+  assert.equal(edits()[0].message_id, root());
+  assert.match(summary(), /Активні замовлення · 241/);
+  assert.ok(edits()[1].text.includes("№" + latest.id));
+
+  calls.length = 0;
+  await batch(10);
+  assert.equal(await drain(), "ok");
+  assert.equal(sends().length, 1);
+  assert.equal(edits().length, 3);
+  assert.equal(edits()[0].message_id, root());
+  const last = edits().at(-1).message_id;
+  assert.ok(summary().includes("/" + last + '"'));
+  calls.length = 0;
+  await f.orders().where({ id: orders[0].id }).update({ status: DONE });
+  assert.equal(await drain(), "ok");
+  assert.equal(edits()[0].message_id, root());
+  assert.equal(edits().at(-1).message_id, last);
+  assert.doesNotMatch(messages.get(last), /№|href/);
+  assert.equal(new Set([...messages.values()].join("").match(/№\d+/g)).size, 250);
+});
+
+test("the channel budget spans rapid refreshes and leaves room under 20 requests per minute", async () => {
+  let recent = [];
+  let peak = 0;
+  client.intercept = () => {
+    recent = recent.filter((at) => time - at < 60_000);
+    if (recent.length >= 20) throw new TelegramError("Too Many Requests", 429, 60);
+    recent.push(time);
+    peak = Math.max(peak, recent.length);
+  };
+  await batch(240);
+  assert.equal(await drain(), "ok");
+  for (let i = 1; i <= 35; i++) {
+    await insert();
+    assert.equal(await drain(), "ok");
+    assert.ok(summary().includes("Активні замовлення · " + (240 + i)));
+  }
+  assert.ok(peak <= 15, "peak calls: " + peak);
+  assert.equal(pinCalls().length, 1);
+});
+
+test("a restarted scheduler finishes the sweep and picks up changes behind the cursor", async () => {
+  const orders = await batch(240);
+  assert.equal(await refresh(), "pending");
+  const second = [...messages.keys()].find((id) => messages.get(id).includes("№" + orders[25].id + " ·"));
+  assert.ok(second);
+  await f.orders().where({ id: orders[25].id }).update({ status: CONFIRMED });
+  await start().tick();
+  await waitFor(() => messages.get(second).includes(CONFIRMED));
+  await waitFor(() => [...messages.values()].join("").match(/№/g).length === 240);
+  assert.equal(sends().length, 10);
+  assert.equal(pinCalls().length, 1);
+});
+
+test("a mid-sweep shrink updates every remaining page before retiring the tail", async () => {
+  const orders = await batch(500);
+  assert.equal(await drain(), "ok");
+  time += 16 * 60_000;
+  assert.equal(await refresh(), "pending");
+  calls.length = 0;
+  await f.orders().where("id", "<=", orders[299].id).update({ status: DONE });
+  assert.equal(await drain(), "ok");
+  assert.equal(edits()[0].message_id, root());
+  assert.equal(edits().findIndex(({ text }) => !text.includes("№")), 8);
+  assert.ok(edits().slice(8).every(({ text }) => !text.includes("№")));
+  assert.equal([...messages.values()].join("").match(/№/g).length, 200);
+});
+
+test("large sweeps keep the summary fresh and finish the tail despite repairs and rate limits", async () => {
+  const orders = await batch(1000);
+  await f.orders().where({ id: orders[0].id }).update({ created_at: new Date("2024-06-01") });
+  assert.equal(await refresh(), "pending");
+  assert.match(summary(), /Активні замовлення · 1000/);
+  assert.ok(summary().includes("№" + orders[0].id));
+  assert.ok(messages.size < 40);
+  client.intercept = (method, params) => {
+    if (method === "editMessageText" && params.message_id !== root()) {
+      throw new TelegramError("Too Many Requests", 429, 90);
+    }
+  };
+  await insert();
+  assert.equal(await refresh(), "failed");
+  assert.match(summary(), /Активні замовлення · 1001/);
+  const count = calls.length;
+  delete client.intercept;
+  time += 89_999;
+  assert.equal(await refresh(), "busy");
+  assert.equal(calls.length, count);
+  time += 1;
+  let total = 1001;
+  for (let round = 0; round < 20; round++) {
+    time += 16 * 60_000;
+    await insert();
+    total++;
+    const result = await refresh();
+    assert.ok(summary().includes("Активні замовлення · " + total));
+    if (result === "ok") break;
+    assert.equal(result, "pending");
+    assert.ok(round < 19, "the oldest pages must not starve later ones");
+  }
+  assert.equal(await drain(), "ok");
+  assert.equal(messages.size, 41);
+  const all = [...messages.values()].join("\n");
+  assert.equal(new Set(all.match(/№\d+/g)).size, total);
+  assert.equal(all.match(/№/g).length, total);
+  assert.ok(all.includes("№" + orders.at(-1).id));
+  assert.doesNotMatch(all, /undefined|null/);
   assert.equal(pinCalls().length, 1);
 });
 

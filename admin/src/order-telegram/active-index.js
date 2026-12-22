@@ -2,26 +2,34 @@
 
 const { createHash, randomUUID } = require("node:crypto");
 const { setTimeout: delay } = require("node:timers/promises");
-const { buildActivePages, loadActiveOrders } = require("./active-pages");
+const { buildActivePages, loadActiveOrders, navigationTargets } = require("./active-pages");
 const { orderTelegramClient, readOrderTelegramConfig } = require("./settings");
 const { ACTIVE_LIST, TEXT_MAX } = require("./texts");
 
 const TABLE = "order_telegram_active_index";
 const INSTALL_LOCK = 815_200_405;
 const REPAIR_MS = 15 * 60_000;
-const CALL_SPACING_MS = 1100;
+const CALL_SPACING_MS = 4000;
+const BATCH_CALLS = 12;
 
 const ensureActiveIndex = (strapi) => strapi.db.connection.transaction(async (trx) => {
   if (strapi.db.dialect.client === "postgres") {
     await trx.raw("select pg_advisory_xact_lock(?)", [INSTALL_LOCK]);
   }
-  if (await trx.schema.hasTable(TABLE)) return;
-  await trx.schema.createTable(TABLE, (table) => {
-    table.bigInteger("channel_id").primary();
-    table.text("pages").notNullable().defaultTo("[]");
-    table.string("owner", 36);
-    table.bigInteger("available_at").notNullable().defaultTo(0);
-  });
+  if (!(await trx.schema.hasTable(TABLE))) {
+    await trx.schema.createTable(TABLE, (table) => {
+      table.bigInteger("channel_id").primary();
+      table.text("pages").notNullable().defaultTo("[]");
+      table.string("owner", 36);
+      table.bigInteger("available_at").notNullable().defaultTo(0);
+    });
+  }
+  if (!(await trx.schema.hasColumn(TABLE, "next_call_at"))) {
+    await trx.schema.alterTable(TABLE, (table) => {
+      table.bigInteger("next_call_at").notNullable().defaultTo(0);
+      table.integer("next_page").notNullable().defaultTo(1);
+    });
+  }
 });
 
 const enabled = (strapi) => {
@@ -38,7 +46,7 @@ const claim = async (strapi, channelId, timeoutMs, now) => {
   const lease = () => now() + timeoutMs + 60_000;
   await db(TABLE).insert(channel).onConflict("channel_id").ignore();
   const [row] = await db(TABLE).where(channel).where("available_at", "<=", now())
-    .update({ owner, available_at: lease() }).returning("pages");
+    .update({ owner, available_at: lease() }).returning(["pages", "next_call_at", "next_page"]);
   if (!row) return null;
   const pages = JSON.parse(row.pages);
   const write = async (data) => {
@@ -47,27 +55,34 @@ const claim = async (strapi, channelId, timeoutMs, now) => {
   };
   return {
     pages,
+    nextCall: Number(row.next_call_at),
+    nextPage: row.next_page,
     renew: () => write({ available_at: lease() }),
     save: () => write({ pages: JSON.stringify(pages), available_at: lease() }),
-    release: (retryAt) => write({ owner: null, available_at: retryAt }),
+    release(retryAt) {
+      return write({ owner: null, available_at: retryAt, next_call_at: this.nextCall, next_page: this.nextPage });
+    },
   };
 };
 
 const missing = (error) => error.status === 400 && /message(?: to edit| to pin)? not found|message_id_invalid/i.test(error.message);
 const unchanged = (error) => error.status === 400 && /message is not modified/i.test(error.message);
+const digestOf = (text) => createHash("sha256").update(text).digest("hex");
 
-const publish = async (lease, renderers, call, now) => {
+const publish = async (lease, renderers, call, now, full) => {
   const { pages } = lease;
+  const ids = pages.map((page) => page?.id);
   const allocate = async (index) => {
     // An ambiguous send timeout can leave a spare heading, never a second list of orders.
     const sent = await call("sendMessage", { text: ACTIVE_LIST.placeholder, disable_notification: true });
     if (!Number.isSafeInteger(sent?.message_id) || sent.message_id <= 0) throw new Error("Invalid message ID");
     pages[index] = { id: sent.message_id };
+    ids[index] = sent.message_id;
     await lease.save();
   };
   const edit = async (index, text) => {
     const page = pages[index];
-    const digest = createHash("sha256").update(text).digest("hex");
+    const digest = digestOf(text);
     const retired = index >= renderers.length;
     if (page.digest === digest && (retired || now() - page.checkedAt < REPAIR_MS)) return;
     if (text.length > TEXT_MAX) throw new Error("Active list page too long");
@@ -76,11 +91,6 @@ const publish = async (lease, renderers, call, now) => {
         message_id: page.id, text, parse_mode: "HTML", link_preview_options: { is_disabled: true },
       });
     } catch (error) {
-      if (missing(error)) {
-        pages[index] = null;
-        await lease.save();
-        return;
-      }
       if (!unchanged(error)) throw error;
     }
     page.digest = digest;
@@ -88,34 +98,63 @@ const publish = async (lease, renderers, call, now) => {
     await lease.save();
   };
 
-  for (let i = renderers.length; i < pages.length; i++) {
-    if (pages[i]) await edit(i, ACTIVE_LIST.retired);
-  }
-  // A replacement ID can invalidate navigation on pages already processed.
-  for (let attempt = 0; attempt < 2; attempt++) {
-    for (let i = 0; i < renderers.length; i++) {
-      if (!pages[i]) await allocate(i);
-    }
-    const ids = pages.map((page) => page?.id);
-    for (let i = renderers.length - 1; i >= 0; i--) await edit(i, renderers[i](ids));
-    if (pages.slice(0, renderers.length).includes(null)) continue;
+  const pin = async () => {
     const first = pages[0];
-    if (first.pinnedAt != null && now() - first.pinnedAt < REPAIR_MS) return;
+    if (first.pinnedAt != null) return;
     try {
       await call("pinChatMessage", { message_id: first.id, disable_notification: true });
     } catch (error) {
-      if (missing(error)) {
-        pages[0] = null;
-        await lease.save();
-        continue;
-      }
-      if (!unchanged(error) && !(error.status === 400 && /already pinned/i.test(error.message))) throw error;
+      if (error.status !== 400 || !/chat_not_modified|message is not modified|already pinned/i.test(error.message)) throw error;
     }
     first.pinnedAt = now();
     await lease.save();
-    return;
+  };
+
+  const replaced = new Set();
+  const update = async (index, text) => {
+    try {
+      await edit(index, text);
+      if (index === 0) await pin();
+    } catch (error) {
+      if (!missing(error)) throw error;
+      pages[index] = null;
+      await lease.save();
+      if (replaced.has(index)) throw error;
+      replaced.add(index);
+    }
+  };
+
+  // Always publish the summary first, then resume the sweep even if earlier checks are due again.
+  const resume = Math.min(lease.nextPage, renderers.length);
+  let index = 0;
+  while (index < renderers.length) {
+    if (full()) return "pending";
+    for (const target of navigationTargets(index, renderers.length)) {
+      if (!pages[target]) await allocate(target);
+    }
+    await update(index, renderers[index](ids));
+    if (!pages[index]) {
+      // The previous page and the summary can link to the replaced ID.
+      lease.nextPage = Math.max(1, index - 1);
+      index = 0;
+      continue;
+    }
+    if (index > 0) lease.nextPage = index + 1;
+    index = lease.nextPage;
   }
-  throw new Error("Active list changed during repair");
+  // A newer snapshot can change pages already covered by an earlier batch.
+  for (let i = 1; i < resume; i++) {
+    if (pages[i]?.digest !== digestOf(renderers[i](ids))) {
+      lease.nextPage = i;
+      return "pending";
+    }
+  }
+  for (let i = renderers.length; i < pages.length; i++) {
+    if (full()) return "pending";
+    if (pages[i]) await update(i, ACTIVE_LIST.retired);
+  }
+  lease.nextPage = 1;
+  return "ok";
 };
 
 const refreshActiveIndex = async (strapi, { now = Date.now, pause = delay, signal } = {}) => {
@@ -125,19 +164,19 @@ const refreshActiveIndex = async (strapi, { now = Date.now, pause = delay, signa
   const lease = await claim(strapi, channelId, timeoutMs, now);
   if (!lease) return "busy";
   let retryAt = 0;
-  let nextCall = 0;
+  let calls = 0;
   const call = async (method, params) => {
-    if (nextCall > now()) await pause(nextCall - now(), undefined, { signal });
+    if (lease.nextCall > now()) await pause(lease.nextCall - now(), undefined, { signal });
     signal?.throwIfAborted();
     await lease.renew();
     signal?.throwIfAborted();
-    nextCall = now() + CALL_SPACING_MS;
+    calls++;
+    lease.nextCall = now() + CALL_SPACING_MS;
     return client.call(method, { chat_id: channelId, ...params });
   };
   try {
     const orders = await loadActiveOrders(strapi, now());
-    await publish(lease, buildActivePages(channelId, orders), call, now);
-    return "ok";
+    return await publish(lease, buildActivePages(channelId, orders), call, now, () => calls >= BATCH_CALLS);
   } catch (error) {
     if (signal?.aborted && error.name === "AbortError") return "off";
     const seconds = Number.isSafeInteger(error.retryAfter) && error.retryAfter > 0 ? error.retryAfter : 60;

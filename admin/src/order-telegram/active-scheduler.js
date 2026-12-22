@@ -19,6 +19,9 @@ const startActiveIndex = (strapi, { debounceMs = 1500, intervalMs = 60_000, ...o
       timer = null;
       pending = false;
       current = refreshActiveIndex(strapi, { ...options, signal })
+        .then((result) => {
+          if (result === "pending") pending = true;
+        })
         .catch(() => strapi.log.warn("Active order list refresh deferred"))
         .finally(() => {
           current = null;

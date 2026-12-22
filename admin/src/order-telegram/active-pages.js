@@ -42,6 +42,11 @@ const loadActiveOrders = async (strapi, now) => {
 
 const priority = ({ problem }) => problem ? PROBLEM_PRIORITY.indexOf(problem) : PROBLEM_PRIORITY.length;
 
+const navigationTargets = (page, count) => {
+  const targets = page === 0 ? [0, 1, count - 1] : [0, page - 1, page, page + 1];
+  return [...new Set(targets)].filter((index) => index < count);
+};
+
 const buildActivePages = (channelId, orders) => {
   const base = "https://t.me/c/" + String(channelId).slice(4) + "/";
   const link = (id, label) => `<a href="${base}${id}">${label}</a>`;
@@ -63,17 +68,16 @@ const buildActivePages = (channelId, orders) => {
     bodies[bodies.length - 1] += line;
     size++;
   }
-  const title = ACTIVE_LIST.title(orders.length);
   const count = bodies.length;
   return bodies.map((body, page) => (ids) => {
-    if (count === 1) return title + body;
+    if (count === 1) return ACTIVE_LIST.title(orders.length) + body;
+    const title = page === 0 ? `${ACTIVE_LIST.title(orders.length)} · 1/${count}` : ACTIVE_LIST.pageTitle(page + 1);
     const navigation = [];
-    for (const index of new Set([0, page - 1, page, page + 1, count - 1])) {
-      if (index < 0 || index >= count) continue;
+    for (const index of navigationTargets(page, count)) {
       navigation.push(index === page ? `[${index + 1}]` : link(ids[index], index + 1));
     }
-    return `${title} · ${page + 1}/${count}\n${body}\n\n${navigation.join("   ")}`;
+    return `${title}\n${body}\n\n${navigation.join("   ")}`;
   });
 };
 
-module.exports = { buildActivePages, loadActiveOrders };
+module.exports = { buildActivePages, loadActiveOrders, navigationTargets };

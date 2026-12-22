@@ -44,7 +44,7 @@ const Catalog = () => {
       {open && (
         <div
           className="fixed inset-0 z-10 hidden md:block"
-          onClick={dismiss}
+          onClick={() => setOpen(false)}
         ></div>
       )}
       <div
